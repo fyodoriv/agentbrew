@@ -40,8 +40,7 @@ What you will see:
 4. It works alone and prints a `Goal check` line per criterion.
 5. It ends with a published Artifact report, a retro, and updates to the skills it used.
 
-Tips: name an end state, not an activity. Add "and ship it" if a PR is approved. A filled-in example: [references/goal-contract.md](references/goal-contract.md).
-`/goal deliver` alone takes this session's work to merged, live, and proved, wherever you are: [shorthand goals](references/goal-intake.md#shorthand-goals).
+Tips: name an end state, not an activity. Add "and ship it" if a PR is approved. A filled-in example: [references/goal-contract.md](references/goal-contract.md). `/goal deliver` alone takes this session's work to merged, live, and proved, wherever you are: [shorthand goals](references/goal-intake.md#shorthand-goals).
 
 ## Order of work
 
@@ -83,9 +82,7 @@ So:
 
 ## Phase 1 — Intake (read only, a few minutes at most)
 
-0. Errand goal (the owner acts now, for example "I am going to the store now"):
-   show the thing they asked to see first, before intake or the contract.
-   Then write a short contract and do the rest.
+0. Errand goal (the owner acts now, "I am going to the store now"): show what they asked to see first, then a short contract and the rest.
 1. Copy the raw goal text verbatim. You will compare against it at the end.
    Shape a long, dictated, or vague goal first: [references/goal-intake.md](references/goal-intake.md).
    A word that can name two deliverables is a question in the one round:

@@ -157,7 +157,7 @@
   - **Hypothesis**: PATH entries that run a stale build drop from at least 1 to 0.
   - **Measurement**: run `--version` and the manifest comparison from `rebuild-stale-runtime-copy` for each `type -ap agentbrew` entry.
   - **Success**: 0 stale entries.
-  - **Pivot**: if fnm global installs keep coming back, uninstall the npm global and document the shim as the only entry.
+  - **Pivot**: if 1 or more stale entries return within 7 days because fnm global installs keep coming back, uninstall the npm global and document the shim as the only entry.
   - **Anchor**: Forsgren, Humble, Kim 2018 (DORA change failure rate).
 
 - [ ] The verify-before-completion hook counts a CI watch inside a compound command

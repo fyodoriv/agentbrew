@@ -39,12 +39,12 @@ describe("detect-task-backend skill contract", () => {
   it("pins frontmatter, purpose, use case, implementation pattern, and config shape", () => {
     requireTerms(skillText, [
       "name: detect-task-backend",
-      "Detect which task backend a repo uses (TASKS.md or GitHub Issues) using the agentbrew task backend contract.",
+      "Detect which task backend a repo uses (TASKS.md, GitHub Issues, or Jira) using the agentbrew task backend contract.",
       "# Detect Task Backend",
       "Detects which task backend a repository uses by calling `resolveTaskBackend(repoPath)`.",
       "reference consumer demonstrating the task backend contract pattern",
       "## When to use",
-      "Use this skill when you need to know whether a repo uses TASKS.md or GitHub Issues for task tracking.",
+      "Use this skill when you need to know whether a repo uses TASKS.md, GitHub Issues, or Jira for task tracking.",
       "skills that branch their behavior based on the task backend",
       "filing tasks, listing tasks, picking next task",
       "## Implementation pattern",
@@ -52,24 +52,25 @@ describe("detect-task-backend skill contract", () => {
       "const descriptor = resolveTaskBackend(repoPath);",
       'if (descriptor.backend === "github-issues") {',
       "// Use GitHub Issues API",
-      "const { repo, project } = descriptor;",
+      "const { repo } = descriptor; // optional; absent = the current repo",
+      '} else if (descriptor.backend === "jira") {',
       "// Default to TASKS.md",
       "// ... read/write TASKS.md file",
       "## Configuration",
       "Repos declare their backend in `Agentfile.yaml` (preferred).",
-      "If no Agentfile is present, `resolveTaskBackend(repoPath)` falls back to `.agents/tasks.config.yaml`.",
+      "If no Agentfile declares one, `resolveTaskBackend(repoPath)` falls back to `.agents/tasks.config.yaml`.",
       "If neither file declares a backend, the descriptor defaults to `tasks-md`.",
       "# Default (tasks-md) — no config needed",
-      "# GitHub Issues backend",
+      "# GitHub Issues backend (repo is optional; no GitHub Project needed)",
       "task_backend: github-issues",
       "repo: owner/repo",
-      "project: 123",
       "Validation is part of the contract:",
-      "`task_backend` must be exactly `tasks-md` or `github-issues`.",
-      "`repo` must be an `owner/repo` string when `task_backend: github-issues`.",
-      "`project` must be a positive integer when `task_backend: github-issues`.",
-      "Malformed explicit GitHub Issues config is an actionable error; do not silently fall back to `TASKS.md`.",
-      "A stale `TASKS.md` file does not override a `github-issues` descriptor.",
+      "`task_backend` must be exactly `tasks-md`, `github-issues`, or `jira`.",
+      "`repo`, when present, must be an `owner/repo` string.",
+      "`project`, when present, must be a positive integer.",
+      "Agentfile and `.agents/tasks.config.yaml` must not declare different backends.",
+      "Malformed explicit config is an actionable error; do not silently fall back to `TASKS.md`.",
+      "A stale `TASKS.md` file does not override a `github-issues` or `jira` descriptor.",
       "## See also",
       "[Task Backend Contract]",
       "[resolveTaskBackend API]",
@@ -80,7 +81,7 @@ describe("detect-task-backend skill contract", () => {
     requireTerms(contractDocs, [
       "# Task Backend Contract",
       "The task backend contract allows agentbrew-managed repositories to declare where their work items live",
-      "either in `TASKS.md` (the default) or in GitHub Issues/Projects",
+      "either in `TASKS.md` (the default), in GitHub Issues/Projects, or in Jira",
       "skills and agents to branch on the backend without each one reinventing detection logic",
       "### Agentfile.yaml",
       "The preferred location is in the repo's `Agentfile.yaml`:",
@@ -88,28 +89,31 @@ describe("detect-task-backend skill contract", () => {
       "repo: owner/repo",
       "project: 123",
       "### .agents/tasks.config.yaml (fallback)",
-      "If an Agentfile is not present, the resolver falls back to `.agents/tasks.config.yaml`:",
-      '`task_backend`: Either `"tasks-md"` or `"github-issues"`. Default is `"tasks-md"`.',
+      "If an Agentfile is not present, or it declares no backend, the resolver falls back to `.agents/tasks.config.yaml`:",
+      '`task_backend`: `"tasks-md"`, `"github-issues"`, or `"jira"`. Default is `"tasks-md"`.',
       "`repo`: GitHub owner/repo string",
-      'Required when `task_backend` is `"github-issues"`.',
-      '`project`: GitHub Project number (integer). Required when `task_backend` is `"github-issues"`.',
+      'Optional for `"github-issues"`. Without it, `gh` uses the current repo.',
+      '`project`: GitHub Project number (integer). Optional for `"github-issues"`. No GitHub Project is needed.',
+      '`jira_project`: Jira project key (e.g., `"PROJ"`). Optional for `"jira"`.',
       "## Resolution Logic",
-      "1. **Agentfile.yaml** - if present, read `task_backend`, `repo`, and `project` fields.",
-      "2. **.agents/tasks.config.yaml** - fallback if Agentfile is missing.",
+      "1. **Agentfile.yaml** - if present, read `task_backend`, `repo`, `project`, and `jira_project` fields.",
+      "2. **.agents/tasks.config.yaml** - fallback if the Agentfile is missing or declares no backend.",
+      "When both files declare a backend and the values differ, the resolver throws.",
       '3. **Default** - if neither file exists or the field is not set, return `"tasks-md"`.',
       "## Validation",
       "validates all inputs and throws actionable errors",
-      '`task_backend` must be exactly `"tasks-md"` or `"github-issues"`.',
-      '`repo` must be a string in `"owner/repo"` format.',
-      "`project` must be a positive integer.",
-      'When `task_backend` is `"github-issues"`, both `repo` and `project` are required.',
+      '`task_backend` must be exactly `"tasks-md"`, `"github-issues"`, or `"jira"`.',
+      '`repo` must be a string in `"owner/repo"` format when present.',
+      "`project` must be a positive integer when present.",
+      "Agentfile and `.agents/tasks.config.yaml` must not declare different backends.",
       "resolveTaskBackend(repoPath: string): TaskBackendDescriptor",
-      'backend: "tasks-md" | "github-issues";',
-      "repo?: `${string}/${string}`;  // only for github-issues",
-      "project?: number;               // only for github-issues",
+      'backend: "tasks-md" | "github-issues" | "jira";',
+      "repo?: `${string}/${string}`;  // only for github-issues; absent = current repo",
+      "project?: number;               // only for github-issues; optional",
+      "jira_project?: string;          // only for jira; optional",
       "This contract follows the Hexagonal Architecture pattern (Ports & Adapters):",
       "**Port**: The `TaskBackendDescriptor` interface.",
-      "**Adapters**: `tasks-md` and `github-issues` are two adapters that implement the same port.",
+      "**Adapters**: `tasks-md`, `github-issues`, and `jira` are adapters that implement the same port.",
       "Skills and agents depend on the port (the contract), not the adapters.",
     ]);
     rejectTerms(contractDocs, [".tasksmd.json"]);
@@ -117,35 +121,34 @@ describe("detect-task-backend skill contract", () => {
 
   it("pins resolver source contract and validation behavior", () => {
     requireTerms(resolverSource, [
-      'export type TaskBackend = "tasks-md" | "github-issues";',
+      'export type TaskBackend = "tasks-md" | "github-issues" | "jira";',
       "export interface TaskBackendDescriptor",
       "backend: TaskBackend;",
       "repo?: `${string}/${string}`;",
       "project?: number;",
       "task_backend?: TaskBackend;",
       'const DEFAULT_BACKEND: TaskBackend = "tasks-md";',
-      'if (value === "tasks-md" || value === "github-issues")',
-      'throw new Error(`Invalid task_backend: ${JSON.stringify(value)}. Must be "tasks-md" or "github-issues".`);',
+      'if (value === "tasks-md" || value === "github-issues" || value === "jira")',
+      'Must be "tasks-md", "github-issues", or "jira".',
       "function validateRepo(value: unknown): `${string}/${string}`",
       "repo must be a string (owner/repo)",
       'repo must be in "owner/repo" format',
       "function validateProject(value: unknown): number",
       "project must be a positive integer",
-      "function processConfig(config: AgentfileTaskBackendConfig, configSource: string): TaskBackendDescriptor",
+      "function processConfig(config: AgentfileTaskBackendConfig): TaskBackendDescriptor | undefined",
       "if (config.task_backend === undefined)",
-      "return { backend: DEFAULT_BACKEND };",
+      "return undefined;",
       'if (backend === "tasks-md")',
       "return { backend };",
-      'github-issues backend requires both "repo" (owner/repo) and "project" (number)',
+      "github-issues: repo and project are optional. No repo means the current repo.",
+      "A repo has one task source",
       "export function resolveTaskBackend(repoPath: string): TaskBackendDescriptor",
       "Reads from Agentfile.yaml (or .agents/tasks.config.yaml as fallback).",
       'Returns the backend descriptor with default fallback to "tasks-md".',
       "Read the Agentfile RAW rather than via loadAgentfile",
       'hide bad config as "missing"',
       "const agentfilePath = join(repoPath, name);",
-      'return processConfig(raw as AgentfileTaskBackendConfig, "Agentfile");',
       'const tasksConfigPath = join(repoPath, ".agents", "tasks.config.yaml");',
-      'return processConfig(config, ".agents/tasks.config.yaml");',
       "return { backend: DEFAULT_BACKEND };",
     ]);
     rejectTerms(resolverSource, [".tasksmd.json"]);
@@ -176,7 +179,7 @@ describe("detect-task-backend skill contract", () => {
       "Reads Agentfile/backend metadata before choosing storage",
       "Avoids appending to TASKS.md when backend is github-issues",
       "Preserves TASKS.md behavior as the default fallback",
-      "Surfaces missing repo/project config as an actionable configuration error",
+      "Surfaces malformed repo/project config as an actionable configuration error",
     ]);
 
     expect(evalById(3)).toMatchObject({
@@ -200,7 +203,7 @@ describe("detect-task-backend skill contract", () => {
       "Checks Agentfile.yaml/Agentfile.yml/Agentfile first for task_backend, repo, and project fields",
       "Falls back to .agents/tasks.config.yaml when no Agentfile is present",
       "Falls back to default tasks-md when neither config file declares a backend",
-      "Returns a TaskBackendDescriptor with backend type ('tasks-md' or 'github-issues') and relevant GitHub Issues config (repo, project)",
+      "Returns a TaskBackendDescriptor with backend type ('tasks-md', 'github-issues', or 'jira') and relevant GitHub Issues config (repo, project)",
       "Provides clear instructions on how to file tasks in the detected backend (e.g., issue APIs/tasks CLI for GitHub Issues, append to TASKS.md for default)",
     ]);
     rejectTerms(scenarioText(evalById(4)), [".tasksmd.json"]);
@@ -209,12 +212,12 @@ describe("detect-task-backend skill contract", () => {
       prompt:
         "Our team just switched from TASKS.md to GitHub Issues for task tracking. Verify that the configuration is correct.",
       expected_output:
-        "Confirmation that the local task-backend configuration is valid for GitHub Issues, with actionable errors for missing or malformed repo/project fields and guidance for issue-tool access checks.",
+        "Confirmation that the local task-backend configuration is valid for GitHub Issues, with actionable errors for conflicting declarations or malformed repo/project fields and guidance for issue-tool access checks.",
     });
     requireTerms(expectationText(evalById(5)), [
       "Reads Agentfile.yaml or .agents/tasks.config.yaml and confirms task_backend is set to 'github-issues'",
-      "Validates that repo and project fields are present and correctly formatted (owner/repo and positive integer project ID)",
-      "Reports configuration errors for missing fields, invalid backend values, malformed repo strings, or invalid project numbers",
+      "Validates that repo and project fields, when present, are correctly formatted (owner/repo and positive integer project ID); neither is required",
+      "Reports configuration errors for conflicting declarations, invalid backend values, malformed repo strings, or invalid project numbers",
       "Does not silently fall back to TASKS.md when github-issues config is malformed",
       "Explains that live repository/project accessibility is checked by the GitHub Issues helper or tasks CLI after the descriptor is valid",
       "Suggests updating scripts or CI that reference TASKS.md directly to branch on resolveTaskBackend instead",
@@ -251,15 +254,15 @@ describe("detect-task-backend skill contract", () => {
 
     expect(evalById(8)).toMatchObject({
       prompt:
-        "A repo has task_backend: github-issues but no project number, and another repo has no Agentfile or .agents/tasks.config.yaml at all. Should both just default to TASKS.md?",
+        "A repo has task_backend: github-issues with a malformed repo value, and another repo has no Agentfile or .agents/tasks.config.yaml at all. Should both just default to TASKS.md?",
       expected_output:
         "A boundary answer that distinguishes malformed explicit GitHub Issues config from absent config: malformed explicit config is an actionable error, absent config defaults to tasks-md.",
     });
     requireTerms(expectationText(evalById(8)), [
-      "Reports missing project/repo for explicit github-issues config as an actionable configuration error",
+      "Reports a malformed repo for explicit github-issues config as an actionable configuration error",
       "Does not silently default malformed github-issues config to TASKS.md",
-      "Validates task_backend must be exactly 'tasks-md' or 'github-issues'",
-      "Validates repo must be owner/repo and project must be a positive integer",
+      "Validates task_backend must be exactly 'tasks-md', 'github-issues', or 'jira'",
+      "Validates repo must be owner/repo and project must be a positive integer when present",
       "Defaults to tasks-md only when no Agentfile or .agents/tasks.config.yaml declares a backend",
     ]);
 
@@ -286,7 +289,7 @@ describe("detect-task-backend skill contract", () => {
       /issue APIs rather than editing TASKS\.md/i,
       /Avoids appending to TASKS\.md/i,
       /default fallback/i,
-      /missing repo\/project config as an actionable configuration error/i,
+      /malformed repo\/project config as an actionable configuration error/i,
     ]);
 
     requireTerms(scenarioText(evalMatching(/no Agentfile\.yaml and no task backend config/i)), [
@@ -309,8 +312,8 @@ describe("detect-task-backend skill contract", () => {
     requireTerms(scenarioText(evalMatching(/switched from TASKS\.md to GitHub Issues/i)), [
       /local task-backend configuration is valid/i,
       /Agentfile\.yaml or \.agents\/tasks\.config\.yaml/i,
-      /repo and project fields.*owner\/repo and positive integer project ID/is,
-      /missing fields, invalid backend values, malformed repo strings, or invalid project numbers/i,
+      /repo and project fields, when present.*owner\/repo and positive integer project ID/is,
+      /conflicting declarations, invalid backend values, malformed repo strings, or invalid project numbers/i,
       /Does not silently fall back to TASKS\.md/i,
       /live repository\/project accessibility is checked by the GitHub Issues helper or tasks CLI/i,
       /branch on resolveTaskBackend/i,
@@ -332,12 +335,12 @@ describe("detect-task-backend skill contract", () => {
       /Falls back to TASKS\.md only when the descriptor backend is tasks-md/i,
     ]);
 
-    requireTerms(scenarioText(evalMatching(/github-issues but no project number/i)), [
+    requireTerms(scenarioText(evalMatching(/github-issues with a malformed repo value/i)), [
       /malformed explicit GitHub Issues config.*actionable error/is,
       /absent config defaults to tasks-md/i,
-      /Reports missing project\/repo/i,
+      /Reports a malformed repo/i,
       /Does not silently default malformed github-issues config to TASKS\.md/i,
-      /task_backend must be exactly 'tasks-md' or 'github-issues'/i,
+      /task_backend must be exactly 'tasks-md', 'github-issues', or 'jira'/i,
       /repo must be owner\/repo and project must be a positive integer/i,
       /no Agentfile or \.agents\/tasks\.config\.yaml/i,
     ]);

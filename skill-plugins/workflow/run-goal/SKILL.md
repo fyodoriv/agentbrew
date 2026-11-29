@@ -88,7 +88,7 @@ So:
    A word that can name two deliverables is a question in the one round:
    "command" can mean a CLI command or an agent slash command. For an intended slash command, compare matching live skills and commands; record evidenced collisions or unknown precedence in Assumptions and Risks. Keep literal CLI requests unchanged. Follow the [identity procedure](references/execution.md#skill-discovery-and-command-identity).
 2. Load the repo context: `AGENTS.md`/`CLAUDE.md`, the task backend, and the
-   project-entry script if the repo has one.
+   project-entry script if the repo has one. Add, claim, and close tasks only in that backend ([references/task-backend.md](references/task-backend.md)); for `github-issues`, never create or edit `TASKS.md`.
 3. Search memory and mistake notes for the goal's topic, if a memory tool exists.
 4. List the skills that look relevant. Load them when you reach their step, not
    all at once. After an install or refresh that can change relevant skills, read supported discovery again and reconsider original conditional steps with the [identity procedure](references/execution.md#skill-discovery-and-command-identity).
@@ -123,8 +123,7 @@ So:
    drafts included, and unmerged branches and worktrees (`wrap-up`'s
    `scripts/open-work.sh`, or `gh pr list --state open`). Continue a draft
    or branch that already does part of the goal, and say so in the
-   contract. Work another session already shipped (recently merged PRs,
-   linked sessions) is evidence, not a task.
+   contract. Work another session already shipped (recently merged PRs, linked sessions) is evidence, not a task.
 
 ## Phase 2 — Goal contract
 
@@ -174,8 +173,7 @@ docs, memory, or a quick experiment can answer.
   user, and where to do it. Never ask about a hook, flag, file, domain term,
   or internal name without explaining it first; it wastes the round. The same
   holds for every later ask: the BLOCKED report and the final "Needed from you" line.
-- Prefer the structured question tool when it exists (`AskUserQuestion` in
-  Claude Code).
+- Prefer the structured question tool when it exists (`AskUserQuestion` in Claude Code).
 - Someone is at the keyboard when the structured question tool exists and
   nothing says the run is unattended. Then every assumption that changes
   what you build (which feature, which interface, which storage, what is in
@@ -228,8 +226,7 @@ When only an external wait remains, use the supported [quiet wait](references/ex
 - A tool's "fixed" or "auto-fixed" line is a claim, not evidence. Check
   it with a fresh read-only run (for example the doctor without `--fix`).
   A check that "auto-fixes" on every run is a bug to find, not a pass:
-  one doctor printed "fixed" on every run for a fix that only echoed a
-  hint.
+  one doctor printed "fixed" on every run for a fix that only echoed a hint.
 - Never write a result before it exists. A reviewer verdict, a check
   status, or a CI result is `pending` until the reviewer or check has run and
   you have read its output. Filling it in early is a false claim, even if you

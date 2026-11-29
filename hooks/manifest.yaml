@@ -330,6 +330,17 @@ hooks:
     agents: ["claude-code"]
     defaultEnabled: false
 
+  - id: tasks-md-backend-guard
+    description: Block Write/Edit to TASKS.md in a repo whose declared task backend is github-issues or jira
+    event: PreToolUse
+    matcher: Write|Edit
+    script: checks/tasks-md-backend-guard.sh
+    tier: deterministic
+    verdict: block
+    bypassEnvVar: HOOK_BYPASS_TASKS_MD_BACKEND_GUARD
+    sourceRule: shared-rules.md "Task queues" (one task source per repo)
+    agents: ["claude-code"]
+
   - id: tests-adapt-to-production
     description: Block diff that adds test-accommodation wrappers (*ForTest, __test*, lookup*Spy) in production code
     event: PostToolUse

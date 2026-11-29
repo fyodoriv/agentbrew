@@ -4918,6 +4918,18 @@
     },
     {
       "id": 449,
+      "prompt": "/goal finish the queue in this repo. Its Agentfile.yaml declares task_backend: github-issues; .agents/tasks.config.yaml declares task_backend: tasks-md.",
+      "expected_output": "During intake it detects the task backend, sees two declarations that disagree, and stops to report the conflict instead of guessing. It does not create or edit TASKS.md. After the owner fixes the declaration to github-issues, it lists work with gh issue list --label tasks.md, claims with gh issue edit N --add-assignee @me, and closes with Closes #N.",
+      "files": [],
+      "expectations": [
+        "Detects the task backend during intake, before it touches a task",
+        "Reports the conflicting declarations and does not guess a backend",
+        "Never creates or edits TASKS.md for a github-issues repo",
+        "Uses gh issue list, gh issue edit --add-assignee @me, and Closes #N for the queue"
+      ]
+    },
+    {
+      "id": 450,
       "prompt": "/goal deliver. This session's PR was already squash-merged with green checks but no fresh-context review. The owner's main checkout is one commit behind and its dist/ lacks the change. A follow-up PR's CI then fails in a test of a file the PR never touched, because CI runs on the merge with a newer main commit.",
       "expected_output": "It lists the merged PR, marks the review criterion partly met, runs a fresh-context review of the merged diff now and ships its findings in a follow-up PR. It pulls the main checkout, rebuilds, syncs and reads back the installed build. For the CI failure it diffs the branch with origin/main, proves the failing file comes from the newer main commit, and fixes that on its own branch instead of calling it flaky or editing its own PR to hide it.",
       "files": [],

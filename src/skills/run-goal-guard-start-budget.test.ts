@@ -5,7 +5,6 @@ import { describe, expect, it } from "vitest";
 
 const SKILL_DIR = join(resolve(import.meta.dirname, "..", ".."), "skill-plugins", "workflow", "run-goal");
 const reference = readFileSync(join(SKILL_DIR, "references", "parallel-workers.md"), "utf-8");
-const tasks = readFileSync(join(SKILL_DIR, "..", "..", "..", "TASKS.md"), "utf-8");
 const evals = JSON.parse(readFileSync(join(SKILL_DIR, "evals", "evals.json"), "utf-8")).evals as Array<{
   id: number;
   prompt: string;
@@ -42,17 +41,6 @@ describe("run-goal guard start budget", () => {
     expect(reference).toMatch(/refuses\s+agent\s+calls\s+5\s+times\s+within\s+10\s+minutes/);
     expect(reference).toMatch(/pauses?\s+every\s+agent\s+spawn\s+in\s+(that|the)\s+session/);
     expect(reference).toMatch(/after\s+the\s+first\s+refusal,\s+stop\s+or\s+cancel\s+the\s+rest\s+of\s+the\s+fan-out/i);
-  });
-
-  it("keeps a follow-up task for the upstream workflow-authoring proposal", () => {
-    const block = tasks
-      .split(/\n(?=- \[ \] )/)
-      .find((b) => /\*\*ID\*\*: workflow-authoring-guard-budget-upstream/.test(b));
-    expect(block).toBeDefined();
-    expect(block).toMatch(/workflow-authoring/);
-    expect(block).toMatch(/\*\*Blocked\*\*: needs-owner-approval/);
-    const p3 = tasks.slice(tasks.indexOf("\n## P3"));
-    expect(p3).toContain("workflow-authoring-guard-budget-upstream");
   });
 
   it("keeps eval ids unique", () => {

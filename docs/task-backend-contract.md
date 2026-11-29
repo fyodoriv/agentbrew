@@ -8,7 +8,9 @@ check the descriptor before adding or updating a task.
 
 ## Overview
 
-The task backend contract allows agentbrew-managed repositories to declare where their work items live: either in `TASKS.md` (the default) or in GitHub Issues/Projects. This enables skills and agents to branch on the backend without each one reinventing detection logic.
+The task backend contract allows agentbrew-managed repositories to declare where their work items live: either in `TASKS.md` (the default), in GitHub Issues/Projects, or in Jira. This enables skills and agents to branch on the backend without each one reinventing detection logic.
+
+A repo has one task source. Parallel agent sessions conflict when two places hold tasks.
 
 ## Configuration
 
@@ -21,44 +23,67 @@ The preferred location is in the repo's `Agentfile.yaml`:
 # mcp:
 #   - context7
 
-# Explicit github-issues backend
+# GitHub Issues backend (repo and project are optional)
 task_backend: github-issues
 repo: owner/repo
 project: 123
+```
+
+```yaml
+# Jira backend (jira_project is optional)
+task_backend: jira
+jira_project: PROJ
 ```
 
 ### .agents/tasks.config.yaml (fallback)
 
-If an Agentfile is not present, the resolver falls back to `.agents/tasks.config.yaml`:
+If an Agentfile is not present, or it declares no backend, the resolver falls back to `.agents/tasks.config.yaml`:
 
 ```yaml
 task_backend: github-issues
 repo: owner/repo
-project: 123
 ```
 
 ### Field Definitions
 
-- `task_backend`: Either `"tasks-md"` or `"github-issues"`. Default is `"tasks-md"`.
-- `repo`: GitHub owner/repo string (e.g., `"acme/my-service"`). Required when `task_backend` is `"github-issues"`.
-- `project`: GitHub Project number (integer). Required when `task_backend` is `"github-issues"`.
+- `task_backend`: `"tasks-md"`, `"github-issues"`, or `"jira"`. Default is `"tasks-md"`.
+- `repo`: GitHub owner/repo string (e.g., `"acme/my-service"`). Optional for `"github-issues"`. Without it, `gh` uses the current repo.
+- `project`: GitHub Project number (integer). Optional for `"github-issues"`. No GitHub Project is needed.
+- `jira_project`: Jira project key (e.g., `"PROJ"`). Optional for `"jira"`.
 
 ## Resolution Logic
 
 The resolver (`resolveTaskBackend(repoPath)` follows this priority:
 
-1. **Agentfile.yaml** - if present, read `task_backend`, `repo`, and `project` fields.
-2. **.agents/tasks.config.yaml** - fallback if Agentfile is missing.
+1. **Agentfile.yaml** - if present, read `task_backend`, `repo`, `project`, and `jira_project` fields.
+2. **.agents/tasks.config.yaml** - fallback if the Agentfile is missing or declares no backend.
 3. **Default** - if neither file exists or the field is not set, return `"tasks-md"`.
+
+When both files declare a backend and the values differ, the resolver throws. Fix or remove one declaration.
 
 ## Validation
 
 The resolver validates all inputs and throws actionable errors:
 
-- `task_backend` must be exactly `"tasks-md"` or `"github-issues"`.
-- `repo` must be a string in `"owner/repo"` format.
-- `project` must be a positive integer.
-- When `task_backend` is `"github-issues"`, both `repo` and `project` are required.
+- `task_backend` must be exactly `"tasks-md"`, `"github-issues"`, or `"jira"`.
+- `repo` must be a string in `"owner/repo"` format when present.
+- `project` must be a positive integer when present.
+- `jira_project` must be an uppercase Jira key when present.
+- Agentfile and `.agents/tasks.config.yaml` must not declare different backends.
+
+## Issue template (github-issues)
+
+One issue is one task:
+
+- Title: the task title.
+- Body: the task's field lines (`- **ID**: …`, `- **Hypothesis**: …`, `- **Measurement**: …`, `- **Success**: …`, `- **Pivot**: …`, `- **Anchor**: …`).
+- Labels: `tasks.md` and one of `priority/P0` … `priority/P3`.
+- List: `gh issue list --label tasks.md --state open`.
+- Add: `gh issue create --title "…" --body "…" --label tasks.md --label priority/P2`.
+- Claim: `gh issue edit N --add-assignee @me`.
+- Close: the PR body says `Closes #N`, or `gh issue close N`.
+
+Under `github-issues` or `jira`, the repo keeps no tasks in `TASKS.md`. `tasks-lint` fails when declarations disagree or when such a repo still has `TASKS.md` tasks. The `tasks-md-backend-guard` hook blocks agent edits to `TASKS.md` in those repos.
 
 ## API
 
@@ -68,9 +93,10 @@ Returns a descriptor object:
 
 ```typescript
 interface TaskBackendDescriptor {
-  backend: "tasks-md" | "github-issues";
-  repo?: `${string}/${string}`;  // only for github-issues
-  project?: number;               // only for github-issues
+  backend: "tasks-md" | "github-issues" | "jira";
+  repo?: `${string}/${string}`;  // only for github-issues; absent = current repo
+  project?: number;               // only for github-issues; optional
+  jira_project?: string;          // only for jira; optional
 }
 ```
 
@@ -93,12 +119,11 @@ With configuration:
 # Agentfile.yaml
 task_backend: github-issues
 repo: acme/my-service
-project: 123
 ```
 
 ```bash
 resolveTaskBackend("/path/to/repo")
-# → { backend: "github-issues", repo: "acme/my-service", project: 123 }
+# → { backend: "github-issues", repo: "acme/my-service" }
 ```
 
 ## Architecture
@@ -106,7 +131,7 @@ resolveTaskBackend("/path/to/repo")
 This contract follows the Hexagonal Architecture pattern (Ports & Adapters):
 
 - **Port**: The `TaskBackendDescriptor` interface.
-- **Adapters**: `tasks-md` and `github-issues` are two adapters that implement the same port.
+- **Adapters**: `tasks-md`, `github-issues`, and `jira` are adapters that implement the same port.
 
 Skills and agents depend on the port (the contract), not the adapters. Adding a new backend in the future is a matter of adding a new adapter without changing consumer code.
 

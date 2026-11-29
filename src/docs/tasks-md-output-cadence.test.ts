@@ -3,6 +3,12 @@ import { resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+// This repo keeps its tasks in GitHub issues, so its TASKS.md is usually absent.
+function readRepoTasks(repoRoot: string): string {
+  const path = resolve(repoRoot, "TASKS.md");
+  return existsSync(path) ? readFileSync(path, "utf-8") : "";
+}
+
 /**
  * Allowed values for the `**Output**:` metadata field in TASKS.md /
  * RECURRING.md task blocks. The next-task workflow filters by output
@@ -101,7 +107,7 @@ describe("TASKS.md required fields", () => {
 
   it("requires both fields on every queued task", () => {
     const repoRoot = resolve(import.meta.dirname, "..", "..");
-    const tasks = readFileSync(resolve(repoRoot, "TASKS.md"), "utf8");
+    const tasks = readRepoTasks(repoRoot);
     const violations = splitIntoTaskBlocks(tasks).flatMap((block) => {
       const missing = missingRequiredFields(block);
       return missing.length ? [`${block.split("\n")[0]} is missing ${missing.join(", ")}`] : [];
@@ -154,7 +160,7 @@ describe("TASKS.md output / cadence schema enforcement — integration", () => {
     // driven and lives in RECURRING.md so the next-task workflow doesn't
     // burn claim slots on tasks that aren't due.
     const repoRoot = resolve(import.meta.dirname, "..", "..");
-    const tasksMd = readFileSync(resolve(repoRoot, "TASKS.md"), "utf-8");
+    const tasksMd = readRepoTasks(repoRoot);
     const blocks = splitIntoTaskBlocks(tasksMd);
 
     const violations: string[] = [];
@@ -182,7 +188,7 @@ describe("TASKS.md output / cadence schema enforcement — integration", () => {
 
   it("every task in TASKS.md whose `**Output**:` is set uses an allowed value", () => {
     const repoRoot = resolve(import.meta.dirname, "..", "..");
-    const tasksMd = readFileSync(resolve(repoRoot, "TASKS.md"), "utf-8");
+    const tasksMd = readRepoTasks(repoRoot);
     const blocks = splitIntoTaskBlocks(tasksMd);
 
     const violations: string[] = [];

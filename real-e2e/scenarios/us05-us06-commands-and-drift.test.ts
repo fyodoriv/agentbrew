@@ -9,7 +9,7 @@ describe("us05/us06 commands and drift", () => {
     await runWithScenarioSandbox("us05-us06-commands-and-drift", async ({ fixtureDir, rootDir }) => {
       const repoRoot = resolve(import.meta.dirname, "..", "..");
       const tasksFile = join(repoRoot, "TASKS.md");
-      const tasksBefore = readFileSync(tasksFile, "utf-8");
+      const tasksBefore = existsSync(tasksFile) ? readFileSync(tasksFile, "utf-8") : undefined;
       const homeDir = join(rootDir, "home");
 
       cpSync(join(fixtureDir, "home"), homeDir, { recursive: true });
@@ -30,7 +30,7 @@ describe("us05/us06 commands and drift", () => {
       expect(readFileSync(claudeManagedCommand, "utf-8")).toContain("description: Deploy the current repo");
       expect(readFileSync(opencodeManagedCommand, "utf-8")).toContain("# Deploy");
       expect(readFileSync(opencodeUserCommand, "utf-8")).toContain("Keep my local workflow");
-      expect(readFileSync(tasksFile, "utf-8")).toBe(tasksBefore);
+      expect(existsSync(tasksFile) ? readFileSync(tasksFile, "utf-8") : undefined).toBe(tasksBefore);
 
       rmSync(opencodeManagedCommand);
       expect(existsSync(opencodeManagedCommand)).toBe(false);

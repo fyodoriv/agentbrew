@@ -100,8 +100,8 @@ describe("load-project-context.sh", () => {
 
   it.each([
     {
-      label: "Agentfile takes precedence over fallback config",
-      files: { "Agentfile.yaml": githubDescriptor, ".agents/tasks.config.yaml": "task_backend: tasks-md\n" },
+      label: "Agentfile and fallback config agree",
+      files: { "Agentfile.yaml": githubDescriptor, ".agents/tasks.config.yaml": "task_backend: github-issues\n" },
     },
     {
       label: "fallback config supplies the backend",

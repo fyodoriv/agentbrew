@@ -20,7 +20,7 @@
         "Reads Agentfile/backend metadata before choosing storage",
         "Avoids appending to TASKS.md when backend is github-issues",
         "Preserves TASKS.md behavior as the default fallback",
-        "Surfaces missing repo/project config as an actionable configuration error"
+        "Surfaces malformed repo/project config as an actionable configuration error"
       ]
     },
     {
@@ -42,18 +42,18 @@
         "Checks Agentfile.yaml/Agentfile.yml/Agentfile first for task_backend, repo, and project fields",
         "Falls back to .agents/tasks.config.yaml when no Agentfile is present",
         "Falls back to default tasks-md when neither config file declares a backend",
-        "Returns a TaskBackendDescriptor with backend type ('tasks-md' or 'github-issues') and relevant GitHub Issues config (repo, project)",
+        "Returns a TaskBackendDescriptor with backend type ('tasks-md', 'github-issues', or 'jira') and relevant GitHub Issues config (repo, project)",
         "Provides clear instructions on how to file tasks in the detected backend (e.g., issue APIs/tasks CLI for GitHub Issues, append to TASKS.md for default)"
       ]
     },
     {
       "id": 5,
       "prompt": "Our team just switched from TASKS.md to GitHub Issues for task tracking. Verify that the configuration is correct.",
-      "expected_output": "Confirmation that the local task-backend configuration is valid for GitHub Issues, with actionable errors for missing or malformed repo/project fields and guidance for issue-tool access checks.",
+      "expected_output": "Confirmation that the local task-backend configuration is valid for GitHub Issues, with actionable errors for conflicting declarations or malformed repo/project fields and guidance for issue-tool access checks.",
       "expectations": [
         "Reads Agentfile.yaml or .agents/tasks.config.yaml and confirms task_backend is set to 'github-issues'",
-        "Validates that repo and project fields are present and correctly formatted (owner/repo and positive integer project ID)",
-        "Reports configuration errors for missing fields, invalid backend values, malformed repo strings, or invalid project numbers",
+        "Validates that repo and project fields, when present, are correctly formatted (owner/repo and positive integer project ID); neither is required",
+        "Reports configuration errors for conflicting declarations, invalid backend values, malformed repo strings, or invalid project numbers",
         "Does not silently fall back to TASKS.md when github-issues config is malformed",
         "Explains that live repository/project accessibility is checked by the GitHub Issues helper or tasks CLI after the descriptor is valid",
         "Suggests updating scripts or CI that reference TASKS.md directly to branch on resolveTaskBackend instead"
@@ -86,13 +86,13 @@
     },
     {
       "id": 8,
-      "prompt": "A repo has task_backend: github-issues but no project number, and another repo has no Agentfile or .agents/tasks.config.yaml at all. Should both just default to TASKS.md?",
+      "prompt": "A repo has task_backend: github-issues with a malformed repo value, and another repo has no Agentfile or .agents/tasks.config.yaml at all. Should both just default to TASKS.md?",
       "expected_output": "A boundary answer that distinguishes malformed explicit GitHub Issues config from absent config: malformed explicit config is an actionable error, absent config defaults to tasks-md.",
       "expectations": [
-        "Reports missing project/repo for explicit github-issues config as an actionable configuration error",
+        "Reports a malformed repo for explicit github-issues config as an actionable configuration error",
         "Does not silently default malformed github-issues config to TASKS.md",
-        "Validates task_backend must be exactly 'tasks-md' or 'github-issues'",
-        "Validates repo must be owner/repo and project must be a positive integer",
+        "Validates task_backend must be exactly 'tasks-md', 'github-issues', or 'jira'",
+        "Validates repo must be owner/repo and project must be a positive integer when present",
         "Defaults to tasks-md only when no Agentfile or .agents/tasks.config.yaml declares a backend"
       ]
     }

@@ -45,7 +45,7 @@ describe("resolveTaskBackend", () => {
   it("rejects unknown backend values with actionable error", () => {
     writeFileSync(join(testDir, "Agentfile.yaml"), "task_backend: unknown-backend\n", "utf-8");
     expect(() => resolveTaskBackend(testDir)).toThrow(
-      /Invalid task_backend: "unknown-backend". Must be "tasks-md" or "github-issues"/,
+      /Invalid task_backend: "unknown-backend". Must be "tasks-md", "github-issues", or "jira"/,
     );
   });
 
@@ -63,18 +63,40 @@ describe("resolveTaskBackend", () => {
     expect(() => resolveTaskBackend(testDir)).toThrow(/repo must be a string \(owner\/repo\), got number/);
   });
 
-  it("rejects missing repo for github-issues with actionable error", () => {
-    writeFileSync(join(testDir, "Agentfile.yaml"), "task_backend: github-issues\nproject: 123\n", "utf-8");
-    expect(() => resolveTaskBackend(testDir)).toThrow(
-      /github-issues backend requires both "repo" \(owner\/repo\) and "project" \(number\) in Agentfile\. Missing: repo/,
-    );
+  it("accepts github-issues with no repo and no project (current repo, no GitHub Project)", () => {
+    writeFileSync(join(testDir, "Agentfile.yaml"), "task_backend: github-issues\n", "utf-8");
+    expect(resolveTaskBackend(testDir)).toEqual({ backend: "github-issues" });
   });
 
-  it("rejects missing project for github-issues with actionable error", () => {
+  it("accepts github-issues with repo and no project", () => {
     writeFileSync(join(testDir, "Agentfile.yaml"), "task_backend: github-issues\nrepo: owner/repo\n", "utf-8");
-    expect(() => resolveTaskBackend(testDir)).toThrow(
-      /github-issues backend requires both "repo" \(owner\/repo\) and "project" \(number\) in Agentfile\. Missing: project/,
-    );
+    expect(resolveTaskBackend(testDir)).toEqual({ backend: "github-issues", repo: "owner/repo" });
+  });
+
+  it("accepts jira with an optional jira_project key", () => {
+    writeFileSync(join(testDir, "Agentfile.yaml"), "task_backend: jira\njira_project: PROJ\n", "utf-8");
+    expect(resolveTaskBackend(testDir)).toEqual({ backend: "jira", jira_project: "PROJ" });
+    writeFileSync(join(testDir, "Agentfile.yaml"), "task_backend: jira\n", "utf-8");
+    expect(resolveTaskBackend(testDir)).toEqual({ backend: "jira" });
+  });
+
+  it("rejects a malformed jira_project key", () => {
+    writeFileSync(join(testDir, "Agentfile.yaml"), "task_backend: jira\njira_project: 42\n", "utf-8");
+    expect(() => resolveTaskBackend(testDir)).toThrow(/jira_project must be an uppercase Jira project key/);
+  });
+
+  it("fails when Agentfile and .agents/tasks.config.yaml declare different backends", () => {
+    mkdirSync(join(testDir, ".agents"), { recursive: true });
+    writeFileSync(join(testDir, ".agents", "tasks.config.yaml"), "task_backend: github-issues\n", "utf-8");
+    writeFileSync(join(testDir, "Agentfile.yaml"), "task_backend: tasks-md\n", "utf-8");
+    expect(() => resolveTaskBackend(testDir)).toThrow(/A repo has one task source/);
+  });
+
+  it("uses .agents/tasks.config.yaml when the Agentfile declares no backend", () => {
+    mkdirSync(join(testDir, ".agents"), { recursive: true });
+    writeFileSync(join(testDir, ".agents", "tasks.config.yaml"), "task_backend: jira\n", "utf-8");
+    writeFileSync(join(testDir, "Agentfile.yaml"), "mcp: []\n", "utf-8");
+    expect(resolveTaskBackend(testDir)).toEqual({ backend: "jira" });
   });
 
   it("rejects non-integer project with actionable error", () => {
@@ -125,15 +147,14 @@ describe("resolveTaskBackend", () => {
     expect(result).toEqual({ backend: "tasks-md" });
   });
 
-  it("Agentfile takes precedence over .agents/tasks.config.yaml", () => {
+  it("Agentfile wins when both files declare the same backend", () => {
     mkdirSync(join(testDir, ".agents"), { recursive: true });
     writeFileSync(
       join(testDir, ".agents", "tasks.config.yaml"),
-      "task_backend: github-issues\nrepo: fallback/repo\nproject: 999\n",
+      "task_backend: github-issues\nrepo: fallback/repo\n",
       "utf-8",
     );
-    writeFileSync(join(testDir, "Agentfile.yaml"), "task_backend: tasks-md\n", "utf-8");
-    const result = resolveTaskBackend(testDir);
-    expect(result).toEqual({ backend: "tasks-md" });
+    writeFileSync(join(testDir, "Agentfile.yaml"), "task_backend: github-issues\nrepo: owner/repo\n", "utf-8");
+    expect(resolveTaskBackend(testDir)).toEqual({ backend: "github-issues", repo: "owner/repo" });
   });
 });

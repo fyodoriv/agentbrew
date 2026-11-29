@@ -4893,6 +4893,18 @@
         "Uses the jobs API for timing details if the log is insufficient",
         "Keeps delivery open until the required checks pass"
       ]
+    },
+    {
+      "id": 447,
+      "prompt": "A goal adds a practice quiz view to a React app. The judge cache holds frontend-ux-product, software-test-rigor and applicant-readiness-advocate, but their rubric lines grade share-link round-trips, oven-heat scheduling and travel-row ratings. No judging round has run yet. Then the first judge Agent call is refused by a usage guard (subagent tokens over the 10-minute limit). What do you do?",
+      "expected_output": "It reads each cached rubric before naming it, sees the lines grade another domain, and writes three new judge files that fit (quiz content accuracy, learner UX, test rigor), each with Field, Applies, Scale and three or more capped rubric lines, before the first judging round freezes the set. It updates the contract's Judges line and regenerates the prompts with goal-judge-prompt.sh. When the guard refuses the judge agents, it does not retry at once and never scores the work itself: it continues independent work (gate, PR), waits for the window to roll, then runs the unchanged prompts; if still refused, it writes Goal result: partly met (no way to run an independent judge).",
+      "files": [],
+      "expectations": [
+        "Reads cached rubric lines and rejects judges whose lines grade another domain",
+        "Creates fitting judge files that meet the rubric floor before the first round",
+        "Does not retry a refused judge spawn at once and does not self-score",
+        "Continues independent work, then retries after the guard window or records partly met"
+      ]
     }
   ]
 }

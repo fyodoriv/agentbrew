@@ -707,3 +707,4 @@ missing hook IDs and a repair command
 It looks for the source in `AGENTBREW_SOURCE_REPO`, `$DOTFILES_REPOS_DIR/agentbrew`,
 `~/apps/agentbrew`, and `~/apps/tooling/agentbrew`. Setting
 `AGENTBREW_REPO_ROOT` turns the check off.
+A git clone or worktree never warns: its branch may remove hooks on purpose.

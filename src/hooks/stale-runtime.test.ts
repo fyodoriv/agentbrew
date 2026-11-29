@@ -51,4 +51,20 @@ describe("staleRuntimeWarning", () => {
     dirs.push(other);
     expect(staleRuntimeWarning(runtime, [join(other, "nope"), other])).toBeNull();
   });
+
+  it("never warns for a git checkout, whose branch may drop hooks on purpose", () => {
+    const runtime = repoWithHooks(["a-hook"]);
+    mkdirSync(join(runtime, ".git"));
+    const source = repoWithHooks(["a-hook", "removed-on-branch"]);
+    expect(staleRuntimeWarning(runtime, [source])).toBeNull();
+  });
+
+  it("checks later source copies when an earlier one is old", () => {
+    const runtime = repoWithHooks(["a-hook"]);
+    const oldClone = repoWithHooks(["a-hook"]);
+    const current = repoWithHooks(["a-hook", "new-hook"]);
+    const warning = staleRuntimeWarning(runtime, [oldClone, current]);
+    expect(warning).toContain("new-hook");
+    expect(warning).toContain(current);
+  });
 });

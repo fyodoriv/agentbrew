@@ -136,6 +136,42 @@
 
 ## P0
 
+- [ ] Agentbrew runtime copies rebuild from the current source
+  - **ID**: rebuild-stale-runtime-copy
+  - **Tags**: hooks, sync, reliability
+  - **Output**: code
+  - **Details**: Found 2026-11-29. `~/.local/share/agentbrew-runtimes/memory-129-*` is a copy of agentbrew from 2026-11-14 with no `.git`. Its manifest lacks 11 hooks that the source has (`staleRuntimeWarning` lists them). Find which tool creates these copies (likely the dotfiles memory-sync LaunchAgent), and make it rebuild the copy when the source `hooks/manifest.yaml` changes, or run from the repo build.
+  - **Acceptance**: after a source hook change, the next scheduled run uses a copy whose manifest matches the source.
+  - **Hypothesis**: runtime copies that lag the source manifest drop from 1 to 0.
+  - **Measurement**: compare `yq '.hooks[].id'` of `~/apps/tooling/agentbrew/hooks/manifest.yaml` with each `~/.local/share/agentbrew-runtimes/*/hooks/manifest.yaml` and count ids missing from the copy.
+  - **Success**: 0 missing ids one day after a manifest change.
+  - **Pivot**: if the copy cannot be tied to its creator in 1 day, delete the runtime copies and point the scheduler at the repo build.
+  - **Anchor**: Forsgren, Humble, Kim 2018 (DORA change failure rate).
+
+- [ ] The dotfiles agentbrew shim never runs an older copy than the repo build
+  - **ID**: shim-prefers-repo-build
+  - **Tags**: hooks, sync, dotfiles
+  - **Output**: code
+  - **Details**: Found 2026-11-29. `type -a agentbrew` lists six entries, including an fnm global install and fnm multishell copies. The dotfiles shim (`agent-hooks/bin/agentbrew`) resolves the checkout with `agentbrew_locate`, but other PATH entries can win. File in dotfiles: make every PATH entry resolve to the repo build, or have `agentbrew doctor` flag an older entry.
+  - **Acceptance**: every `type -a agentbrew` entry runs a `dist/cli.js` whose manifest matches the source.
+  - **Hypothesis**: PATH entries that run a stale build drop from at least 1 to 0.
+  - **Measurement**: run `--version` and the manifest comparison from `rebuild-stale-runtime-copy` for each `type -ap agentbrew` entry.
+  - **Success**: 0 stale entries.
+  - **Pivot**: if fnm global installs keep coming back, uninstall the npm global and document the shim as the only entry.
+  - **Anchor**: Forsgren, Humble, Kim 2018 (DORA change failure rate).
+
+- [ ] The verify-before-completion hook counts a CI watch inside a compound command
+  - **ID**: verify-hook-compound-watch
+  - **Tags**: hooks, reliability
+  - **Output**: code
+  - **Details**: Found 2026-11-29. `hooks/lib/verification-results.jq` drops any check command that contains a separator, pipe, ampersand or newline. A CI watch run after a leading `cd` printed `completed with 'success'` and did not count, so Stop was blocked 3 times after CI was already green. Accept a leading `cd <dir>` step and a trailing filter that keeps the success line.
+  - **Acceptance**: fixtures: a watch after `cd` with a success line (allow), a piped watch with a success line (allow), a watch with no success line (block).
+  - **Hypothesis**: false Stop blocks after a green CI watch drop from 3 in one session to 0.
+  - **Measurement**: `HOOK_FIXTURE_FILTER=verify-before-completion bash scripts/run-hook-fixtures.sh`.
+  - **Success**: all three fixtures pass.
+  - **Pivot**: if accepting pipes lets a filtered-out failure count as success in any fixture, accept only the leading `cd` form.
+  - **Anchor**: Claude Code hooks reference (Stop), https://code.claude.com/docs/en/hooks.
+
 - [ ] Check the end-of-turn closeout in one Stop hook
   - **ID**: hook-closeout-stop
   - **Tags**: hooks, reliability, owner-rules

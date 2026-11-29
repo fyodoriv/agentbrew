@@ -38,19 +38,22 @@ function realOrSelf(path: string): string {
  * Warn when sync runs from a copy of agentbrew (for example a runtime under
  * `~/.local/share/agentbrew-runtimes/`) whose hook manifest lacks hooks that
  * the source checkout has. Such a sync reports success but skips those hooks.
+ * A git checkout (a clone or worktree) is a working copy, not a runtime copy:
+ * its branch may remove hooks on purpose, so it never warns.
  * Returns the warning text, or null when the runtime is current.
  */
 export function staleRuntimeWarning(runtimeRoot: string, sourceRoots: string[]): string | null {
+  if (existsSync(join(runtimeRoot, ".git"))) return null;
   const runtimeIds = hookIds(runtimeRoot);
   if (!runtimeIds) return null;
   const runtimeReal = realOrSelf(runtimeRoot);
   for (const source of sourceRoots) {
     if (!existsSync(canonicalManifestPath(source))) continue;
-    if (realOrSelf(source) === runtimeReal) return null;
+    if (realOrSelf(source) === runtimeReal) continue;
     const sourceIds = hookIds(source);
     if (!sourceIds) continue;
     const missing = [...sourceIds].filter((id) => !runtimeIds.has(id)).sort();
-    if (missing.length === 0) return null;
+    if (missing.length === 0) continue;
     return [
       `This agentbrew runtime is older than the source repo, so sync skipped ${missing.length} hook(s): ${missing.join(", ")}.`,
       `  Runtime: ${runtimeRoot}`,

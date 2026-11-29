@@ -44,9 +44,10 @@ When work starts from **TASKS.md**, a **Jira epic/ticket**, a **Slack thread**, 
 
 ## Task backend
 
-Pending work lives in the repo-declared backend. Detect it from `Agentfile.yaml` first, then `.agents/tasks.config.yaml`, then default to `TASKS.md`.
+Pending work lives in the repo-declared backend. Each repo has one task source. Detect it from `Agentfile.yaml` `task_backend:` first, then `.agents/tasks.config.yaml`, then `.tasksmd.json`, then default to `TASKS.md`.
 
-- Use the declared issue/task CLI for `task_backend: github-issues`; do not recreate `TASKS.md`.
+- `github-issues`: list with `gh issue list --label tasks.md`, add with `gh issue create` (labels `tasks.md` + `priority/P0`..`P3`), claim with `--add-assignee @me`, close with `Closes #N`.
+- Never edit `TASKS.md` in a repo whose backend is not the file. `tasks-lint` fails when declarations disagree, or when an issue or Jira backend still has `TASKS.md` tasks.
 - For `TASKS.md`, keep the tasks.md shape and validate it with the repo's task linter. Remove completed blocks.
 - Every task carries its measurement: `Hypothesis`, `Measurement`, `Success`, `Pivot`, `Anchor`, at every priority. A user-facing change also names the event, tile, or metrics command that shows its effect in use. Details: shared-rules **## Task queues**.
 - If `.minsky/repo.yaml` exists, keep its required P0/P1 evidence fields.

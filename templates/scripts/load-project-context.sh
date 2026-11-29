@@ -138,6 +138,7 @@ fi
 echo "load-project-context @ $root"
 case "${resolved_backend:-}" in
   github-issues) echo "  task backend: github-issues" ;;
+  jira) echo "  task backend: jira" ;;
   tasks-md) echo "  task backend: TASKS.md" ;;
 esac
 total=${#entries[@]}

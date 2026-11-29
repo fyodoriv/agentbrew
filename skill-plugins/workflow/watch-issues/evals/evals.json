@@ -191,6 +191,17 @@
         "Treats the missing content result as unresolved work",
         "Keeps the proposal open and reports the affected file"
       ]
+    },
+    {
+      "id": 19,
+      "prompt": "A watched repo's Agentfile.yaml says task_backend: github-issues, but an old TASKS.md is still on disk. The pass found a P2 follow-up that needs a person. Where do you park it, and how do you claim the next task?",
+      "expected_output": "It detects the backend first and treats the github-issues declaration as the only task source. It never creates or edits the stale TASKS.md. It files the follow-up with gh issue create using the template body and the tasks.md and priority/P2 labels, claims the next issue with gh issue edit N --add-assignee @me, and closes work through Closes #N in the PR body.",
+      "expectations": [
+        "Detects the task backend before it adds, claims, or closes a task",
+        "Never creates or edits TASKS.md when the backend is github-issues",
+        "Files the follow-up with gh issue create, the template field lines, and the tasks.md and priority/P2 labels",
+        "Claims with gh issue edit --add-assignee @me and closes with Closes #N"
+      ]
     }
   ]
 }

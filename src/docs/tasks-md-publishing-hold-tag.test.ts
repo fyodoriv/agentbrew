@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -160,7 +160,9 @@ describe("TASKS.md publishing-hold tag enforcement — integration", () => {
     // pairing, autonomous runs that filter on `--no-publishing` (or
     // equivalent) waste claim slots picking up tasks they can't ship.
     const repoRoot = resolve(import.meta.dirname, "..", "..");
-    const tasksMd = readFileSync(resolve(repoRoot, "TASKS.md"), "utf-8");
+    const tasksMd = existsSync(resolve(repoRoot, "TASKS.md"))
+      ? readFileSync(resolve(repoRoot, "TASKS.md"), "utf-8")
+      : "";
     const blocks = splitIntoTaskBlocks(tasksMd);
 
     const violations: string[] = [];

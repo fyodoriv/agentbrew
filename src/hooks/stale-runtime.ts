@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { logSkipped } from "../core/logger.js";
 import { expandHome } from "../utils.js";
@@ -27,14 +27,6 @@ function hookIds(root: string): Set<string> | null {
   }
 }
 
-function realOrSelf(path: string): string {
-  try {
-    return realpathSync(path);
-  } catch {
-    return path;
-  }
-}
-
 /**
  * Warn when sync runs from a copy of agentbrew (for example a runtime under
  * `~/.local/share/agentbrew-runtimes/`) whose hook manifest lacks hooks that
@@ -49,8 +41,9 @@ export function staleRuntimeWarning(runtimeRoot: string, sourceRoots: string[]):
   if (!runtimeIds) return null;
   // Compare with the one source copy whose manifest was committed last, so an
   // old clone that still lists a removed hook cannot cause a false warning.
+  // The runtime has no .git, so it can never be that source.
   const source = newestSource(sourceRoots);
-  if (!source || realOrSelf(source) === realOrSelf(runtimeRoot)) return null;
+  if (!source) return null;
   const sourceIds = hookIds(source);
   if (!sourceIds) return null;
   const missing = [...sourceIds].filter((id) => !runtimeIds.has(id)).sort();
@@ -66,17 +59,26 @@ export function staleRuntimeWarning(runtimeRoot: string, sourceRoots: string[]):
 /**
  * When the manifest was last committed, or null for a copy with no git
  * history. Only git checkouts count as sources: a plain copy's file time
- * says when it was written, not how current its hooks are.
+ * says when it was written, not how current its hooks are. Uncommitted
+ * manifest edits do not count. An inherited GIT_DIR, GIT_WORK_TREE or
+ * GIT_INDEX_FILE (git exports them to its hooks) is removed, so git reads
+ * `root` and not another repo.
  */
 function manifestCommittedAt(root: string): number | null {
+  const env = { ...process.env };
+  delete env.GIT_DIR;
+  delete env.GIT_WORK_TREE;
+  delete env.GIT_INDEX_FILE;
   try {
     const out = execFileSync("git", ["-C", root, "log", "-1", "--format=%ct", "--", "hooks/manifest.yaml"], {
       encoding: "utf-8",
+      env,
       stdio: ["ignore", "pipe", "ignore"],
       timeout: 2000,
     }).trim();
     return out ? Number(out) * 1000 : null;
-  } catch {
+  } catch (err) {
+    logSkipped(`stale runtime: cannot read git history in ${root}`, err);
     return null;
   }
 }

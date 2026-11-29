@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -69,6 +70,24 @@ describe("staleRuntimeWarning", () => {
     expect(warning).toContain("new-hook");
     expect(warning).not.toContain("removed-later");
     expect(warning).toContain(current);
+  });
+
+  it("picks the newest source by git commit time, not file time", () => {
+    const commit = (root: string, date: string) => {
+      const env = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date };
+      const git = (...args: string[]) => execFileSync("git", ["-C", root, ...args], { env, stdio: "ignore" });
+      git("init", "-q");
+      git("add", "hooks/manifest.yaml");
+      git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "m");
+    };
+    const runtime = repoWithHooks(["a-hook"]);
+    const current = repoWithHooks(["a-hook", "new-hook"]);
+    commit(current, "2026-06-01T00:00:00Z");
+    const oldClone = repoWithHooks(["a-hook", "removed-later"]);
+    commit(oldClone, "2020-01-01T00:00:00Z");
+    const warning = staleRuntimeWarning(runtime, [current, oldClone]);
+    expect(warning).toContain("new-hook");
+    expect(warning).not.toContain("removed-later");
   });
 
   it("stays quiet when the runtime is the newest source copy", () => {

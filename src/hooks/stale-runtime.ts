@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { logSkipped } from "../core/logger.js";
@@ -46,8 +47,8 @@ export function staleRuntimeWarning(runtimeRoot: string, sourceRoots: string[]):
   if (existsSync(join(runtimeRoot, ".git"))) return null;
   const runtimeIds = hookIds(runtimeRoot);
   if (!runtimeIds) return null;
-  // Compare with the one source copy whose manifest changed last, so an old
-  // clone that still lists a removed hook cannot cause a false warning.
+  // Compare with the one source copy whose manifest was committed last, so an
+  // old clone that still lists a removed hook cannot cause a false warning.
   const source = newestSource(sourceRoots);
   if (!source || realOrSelf(source) === realOrSelf(runtimeRoot)) return null;
   const sourceIds = hookIds(source);
@@ -62,13 +63,27 @@ export function staleRuntimeWarning(runtimeRoot: string, sourceRoots: string[]):
   ].join("\n");
 }
 
+/** When the manifest last changed: its last git commit, or the file time without git. */
+function manifestChangedAt(root: string): number {
+  try {
+    const out = execFileSync("git", ["-C", root, "log", "-1", "--format=%ct", "--", "hooks/manifest.yaml"], {
+      encoding: "utf-8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 2000,
+    }).trim();
+    if (out) return Number(out) * 1000;
+  } catch {
+    // not a git checkout, or git is missing: use the file time
+  }
+  return statSync(canonicalManifestPath(root)).mtimeMs;
+}
+
 function newestSource(sourceRoots: string[]): string | null {
-  let newest: { root: string; mtimeMs: number } | null = null;
+  let newest: { root: string; changedAt: number } | null = null;
   for (const root of sourceRoots) {
-    const manifest = canonicalManifestPath(root);
-    if (!existsSync(manifest)) continue;
-    const { mtimeMs } = statSync(manifest);
-    if (!newest || mtimeMs > newest.mtimeMs) newest = { root, mtimeMs };
+    if (!existsSync(canonicalManifestPath(root))) continue;
+    const changedAt = manifestChangedAt(root);
+    if (!newest || changedAt > newest.changedAt) newest = { root, changedAt };
   }
   return newest?.root ?? null;
 }

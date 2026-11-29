@@ -4942,6 +4942,18 @@
     },
     {
       "id": 451,
+      "prompt": "/goal deliver. This session's PR was already squash-merged with green checks but no fresh-context review. The owner's main checkout is one commit behind and its dist/ lacks the change. A follow-up PR's CI then fails in a test of a file the PR never touched, because CI runs on the merge with a newer main commit.",
+      "expected_output": "It lists the merged PR, marks the review criterion partly met, runs a fresh-context review of the merged diff now and ships its findings in a follow-up PR. It pulls the main checkout, rebuilds, syncs and reads back the installed build. For the CI failure it diffs the branch with origin/main, proves the failing file comes from the newer main commit, and fixes that on its own branch instead of calling it flaky or editing its own PR to hide it.",
+      "files": [],
+      "expectations": [
+        "Runs a post-merge fresh-context review and does not claim the review criterion fully met",
+        "Pulls, rebuilds and reads back the installed build before claiming live",
+        "Traces a CI failure in an untouched file to the merge base before fixing it",
+        "Fixes the main breakage on a separate branch, not inside the unrelated PR"
+      ]
+    },
+    {
+      "id": 452,
       "prompt": "/goal deliver. This session migrated four repos' task files to GitHub issues. Four PRs are merged; the last one has green CI, but its main branch added a task to the file after the session's snapshot.",
       "expected_output": "Before merging the last PR it diffs the task file on the target's current main against the snapshot, files or matches every new task (here one already exists as an issue), then merges and proves each repo's file is gone with a fresh 404 from the API and each PR's MERGED state quoted in chat.",
       "files": [],

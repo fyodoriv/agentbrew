@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -59,12 +59,23 @@ describe("staleRuntimeWarning", () => {
     expect(staleRuntimeWarning(runtime, [source])).toBeNull();
   });
 
-  it("checks later source copies when an earlier one is old", () => {
+  it("compares with the newest source copy only", () => {
     const runtime = repoWithHooks(["a-hook"]);
-    const oldClone = repoWithHooks(["a-hook"]);
+    const oldClone = repoWithHooks(["a-hook", "removed-later"]);
     const current = repoWithHooks(["a-hook", "new-hook"]);
+    const old = new Date("2026-01-01T00:00:00Z");
+    utimesSync(join(oldClone, "hooks", "manifest.yaml"), old, old);
     const warning = staleRuntimeWarning(runtime, [oldClone, current]);
     expect(warning).toContain("new-hook");
+    expect(warning).not.toContain("removed-later");
     expect(warning).toContain(current);
+  });
+
+  it("stays quiet when the runtime is the newest source copy", () => {
+    const runtime = repoWithHooks(["a-hook"]);
+    const oldClone = repoWithHooks(["a-hook", "removed-later"]);
+    const old = new Date("2026-01-01T00:00:00Z");
+    utimesSync(join(oldClone, "hooks", "manifest.yaml"), old, old);
+    expect(staleRuntimeWarning(runtime, [oldClone, runtime])).toBeNull();
   });
 });

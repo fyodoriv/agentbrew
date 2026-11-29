@@ -1,4 +1,4 @@
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { logSkipped } from "../core/logger.js";
 import { expandHome } from "../utils.js";
@@ -46,20 +46,29 @@ export function staleRuntimeWarning(runtimeRoot: string, sourceRoots: string[]):
   if (existsSync(join(runtimeRoot, ".git"))) return null;
   const runtimeIds = hookIds(runtimeRoot);
   if (!runtimeIds) return null;
-  const runtimeReal = realOrSelf(runtimeRoot);
-  for (const source of sourceRoots) {
-    if (!existsSync(canonicalManifestPath(source))) continue;
-    if (realOrSelf(source) === runtimeReal) continue;
-    const sourceIds = hookIds(source);
-    if (!sourceIds) continue;
-    const missing = [...sourceIds].filter((id) => !runtimeIds.has(id)).sort();
-    if (missing.length === 0) continue;
-    return [
-      `This agentbrew runtime is older than the source repo, so sync skipped ${missing.length} hook(s): ${missing.join(", ")}.`,
-      `  Runtime: ${runtimeRoot}`,
-      `  Source:  ${source}`,
-      `  Repair:  cd ${source} && npm run build && node dist/cli.js sync`,
-    ].join("\n");
+  // Compare with the one source copy whose manifest changed last, so an old
+  // clone that still lists a removed hook cannot cause a false warning.
+  const source = newestSource(sourceRoots);
+  if (!source || realOrSelf(source) === realOrSelf(runtimeRoot)) return null;
+  const sourceIds = hookIds(source);
+  if (!sourceIds) return null;
+  const missing = [...sourceIds].filter((id) => !runtimeIds.has(id)).sort();
+  if (missing.length === 0) return null;
+  return [
+    `This agentbrew runtime is older than the source repo, so sync skipped ${missing.length} hook(s): ${missing.join(", ")}.`,
+    `  Runtime: ${runtimeRoot}`,
+    `  Source:  ${source}`,
+    `  Repair:  cd ${source} && npm run build && node dist/cli.js sync`,
+  ].join("\n");
+}
+
+function newestSource(sourceRoots: string[]): string | null {
+  let newest: { root: string; mtimeMs: number } | null = null;
+  for (const root of sourceRoots) {
+    const manifest = canonicalManifestPath(root);
+    if (!existsSync(manifest)) continue;
+    const { mtimeMs } = statSync(manifest);
+    if (!newest || mtimeMs > newest.mtimeMs) newest = { root, mtimeMs };
   }
-  return null;
+  return newest?.root ?? null;
 }

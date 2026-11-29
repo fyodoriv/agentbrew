@@ -27,7 +27,7 @@ Tests run on CI ([opt-out](docs/ci.md#tests-run-on-hosted-ci-only)).
 | All tests | `npm run test:all` |
 | Typecheck / lint changed files | `npx tsc --noEmit` / `npm run lint:changed` |
 | Task queue lint | `node scripts/lint-tasks-stability.mjs TASKS.md` |
-| Hook fixtures | `bash scripts/run-hook-fixtures.sh` (`HOOK_FIXTURE_FILTER=<id>` runs one) |
+| Hook fixtures | `bash scripts/run-hook-fixtures.sh` |
 | Inner-loop gate (what the diff can break); may say `merge-ready` | `npm run verify:changed` |
 | Full gate (hosted CI runs it per PR; `NO_CACHE=1` runs all) | `npm run verify` — in background |
 | Repo checkup (doctor, gate, metrics, speed, audit) | `npm run checkup` |

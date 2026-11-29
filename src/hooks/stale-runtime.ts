@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, realpathSync, statSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { logSkipped } from "../core/logger.js";
 import { expandHome } from "../utils.js";
@@ -63,26 +63,30 @@ export function staleRuntimeWarning(runtimeRoot: string, sourceRoots: string[]):
   ].join("\n");
 }
 
-/** When the manifest last changed: its last git commit, or the file time without git. */
-function manifestChangedAt(root: string): number {
+/**
+ * When the manifest was last committed, or null for a copy with no git
+ * history. Only git checkouts count as sources: a plain copy's file time
+ * says when it was written, not how current its hooks are.
+ */
+function manifestCommittedAt(root: string): number | null {
   try {
     const out = execFileSync("git", ["-C", root, "log", "-1", "--format=%ct", "--", "hooks/manifest.yaml"], {
       encoding: "utf-8",
       stdio: ["ignore", "pipe", "ignore"],
       timeout: 2000,
     }).trim();
-    if (out) return Number(out) * 1000;
+    return out ? Number(out) * 1000 : null;
   } catch {
-    // not a git checkout, or git is missing: use the file time
+    return null;
   }
-  return statSync(canonicalManifestPath(root)).mtimeMs;
 }
 
 function newestSource(sourceRoots: string[]): string | null {
   let newest: { root: string; changedAt: number } | null = null;
   for (const root of sourceRoots) {
     if (!existsSync(canonicalManifestPath(root))) continue;
-    const changedAt = manifestChangedAt(root);
+    const changedAt = manifestCommittedAt(root);
+    if (changedAt === null) continue;
     if (!newest || changedAt > newest.changedAt) newest = { root, changedAt };
   }
   return newest?.root ?? null;

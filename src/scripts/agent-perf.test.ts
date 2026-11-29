@@ -7,12 +7,15 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  blockedPct,
+  blockedPctCommand,
   buildBrief,
   buildReport,
   buildTurn,
   formatMs,
   formatReport,
   formatStatusline,
+  guardsHash,
   projectForDir,
   sessionStats,
   summarize,
@@ -705,5 +708,70 @@ describe.skipIf(!hasJq)("perf-record step keys (privacy)", () => {
     expect(log).not.toContain(token);
     expect(log).not.toContain("/srv/team-x");
     expect(log).not.toContain("plan.md");
+  });
+});
+
+describe("blocked-pct bet measure", () => {
+  function guardEnv(hooks: unknown, scriptBody = "exit 2\n") {
+    const home = join(base, "home");
+    mkdirSync(join(home, ".claude"), { recursive: true });
+    writeFileSync(join(home, "guard.sh"), scriptBody);
+    writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({ hooks }));
+    return { HOME: home } as NodeJS.ProcessEnv;
+  }
+  const hooks = { PreToolUse: [{ matcher: "Bash", hooks: [{ command: "bash ~/guard.sh" }] }] };
+
+  function run(opts: Record<string, unknown>, env: NodeJS.ProcessEnv) {
+    const out: string[] = [];
+    const err: string[] = [];
+    const code = blockedPctCommand(
+      opts,
+      (l: string) => out.push(l),
+      (l: string) => err.push(l),
+      ctx(),
+      env,
+    );
+    return { code, out, err };
+  }
+
+  it("computes blocked ÷ all main-thread calls in one project, one decimal on the last line", () => {
+    const rows: Row[] = [];
+    for (let i = 0; i < 7; i++) rows.push(tool("npm test", 10, { id: `ok${i}` }));
+    rows.push(attempt("npx vitest", "b1"), attempt("git push", "b2"));
+    // Another project must not count.
+    rows.push(tool("npm test", 10, { project: "beta" }), attempt("x", "b3", { project: "beta" }));
+    writeRows(rows);
+    const env = guardEnv(hooks);
+    const res = run({ project: "alpha", days: "7", blockedPct: true, guardsHash: guardsHash(env) }, env);
+    expect(res.code).toBe(0);
+    expect(res.out.at(-1)).toBe("28.6");
+    expect(res.out.join("\n")).not.toMatch(/npx|git push|\//);
+  });
+
+  it("refuses with no number when a guard script or entry changes", () => {
+    writeRows([tool("npm test", 10, { id: "a" })]);
+    const env = guardEnv(hooks);
+    const frozen = guardsHash(env);
+    guardEnv(hooks, "exit 0\n");
+    const res = run({ project: "alpha", blockedPct: true, guardsHash: frozen }, env);
+    expect(res.code).toBe(3);
+    expect(res.out).toEqual([]);
+    expect(res.err[0]).toMatch(/Refused/);
+    guardEnv({ PreToolUse: [] });
+    expect(guardsHash(env)).not.toBe(frozen);
+  });
+
+  it("hashes in a stable order and needs a fixed scope", () => {
+    const two = [
+      { matcher: "Bash", hooks: [{ command: "a.sh" }] },
+      { matcher: "Edit", hooks: [{ command: "b.sh" }] },
+    ];
+    const env = guardEnv({ PreToolUse: two });
+    const h = guardsHash(env);
+    guardEnv({ PreToolUse: [...two].reverse() });
+    expect(guardsHash(env)).toBe(h);
+    expect(run({ all: true, blockedPct: true, guardsHash: h }, env).code).toBe(2);
+    expect(run({ project: "alpha", blockedPct: true }, env).code).toBe(2);
+    expect(blockedPct({ calls: 0, blocked: 0 })).toBeNull();
   });
 });

@@ -152,12 +152,12 @@
   - **ID**: shim-prefers-repo-build
   - **Tags**: hooks, sync, dotfiles
   - **Output**: code
-  - **Details**: Found 2026-11-29. `type -a agentbrew` lists six entries, including an fnm global install and fnm multishell copies. The dotfiles shim (`agent-hooks/bin/agentbrew`) resolves the checkout with `agentbrew_locate`, but other PATH entries can win. File in dotfiles: make every PATH entry resolve to the repo build, or have `agentbrew doctor` flag an older entry.
+  - **Details**: Found 2026-11-29. `type -a agentbrew` lists several entries, including an fnm global install and fnm multishell copies. The dotfiles shim (`agent-hooks/bin/agentbrew`) resolves the checkout with `agentbrew_locate`, but other PATH entries can win. File in dotfiles: make every PATH entry resolve to the repo build, or have `agentbrew doctor` flag an older entry.
   - **Acceptance**: every `type -a agentbrew` entry runs a `dist/cli.js` whose manifest matches the source.
   - **Hypothesis**: PATH entries that run a stale build drop from at least 1 to 0.
   - **Measurement**: run `--version` and the manifest comparison from `rebuild-stale-runtime-copy` for each `type -ap agentbrew` entry.
-  - **Success**: 0 stale entries.
-  - **Pivot**: if 1 or more stale entries return within 7 days because fnm global installs keep coming back, uninstall the npm global and document the shim as the only entry.
+  - **Success**: stale PATH builds found: 0.
+  - **Pivot**: if stale PATH builds found stays at 1 or more after 7 days because fnm global installs keep coming back, uninstall the npm global and document the shim as the only entry.
   - **Anchor**: Forsgren, Humble, Kim 2018 (DORA change failure rate).
 
 - [ ] The verify-before-completion hook counts a CI watch inside a compound command

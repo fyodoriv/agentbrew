@@ -26,10 +26,19 @@ function repoWithHooks(ids: string[]): string {
   return root;
 }
 
+/** The test env without inherited git repo pointers, so git only touches the fixture. */
+function gitEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null" };
+  delete env.GIT_DIR;
+  delete env.GIT_WORK_TREE;
+  delete env.GIT_INDEX_FILE;
+  return env;
+}
+
 /** A source checkout: the same files, committed to git at `date`. */
 function sourceRepo(ids: string[], date = "2026-06-01T00:00:00Z"): string {
   const root = repoWithHooks(ids);
-  const env = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date };
+  const env = { ...gitEnv(), GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date };
   const git = (...args: string[]) => execFileSync("git", ["-C", root, ...args], { env, stdio: "ignore" });
   git("init", "-q");
   git("add", "hooks/manifest.yaml");
@@ -87,5 +96,78 @@ describe("staleRuntimeWarning", () => {
     const current = sourceRepo(["a-hook"], "2020-01-01T00:00:00Z");
     const plainCopy = repoWithHooks(["a-hook", "only-in-plain-copy"]);
     expect(staleRuntimeWarning(runtime, [plainCopy, current])).toBeNull();
+  });
+
+  it("prints the exact warning, with missing hooks sorted and counted", () => {
+    const runtime = repoWithHooks(["a-hook"]);
+    const source = sourceRepo(["z-hook", "a-hook", "m-hook"]);
+    expect(staleRuntimeWarning(runtime, [source])).toBe(
+      [
+        "This agentbrew runtime is older than the source repo, so sync skipped 2 hook(s): m-hook, z-hook.",
+        `  Runtime: ${runtime}`,
+        `  Source:  ${source}`,
+        `  Repair:  cd ${source} && npm run build && node dist/cli.js sync`,
+      ].join("\n"),
+    );
+  });
+
+  it("picks the newest source in either candidate order", () => {
+    const runtime = repoWithHooks(["a-hook"]);
+    const current = sourceRepo(["a-hook", "new-hook"], "2026-06-01T00:00:00Z");
+    const oldClone = sourceRepo(["a-hook", "removed-later"], "2020-01-01T00:00:00Z");
+    const warning = staleRuntimeWarning(runtime, [current, oldClone]);
+    expect(warning).toContain("new-hook");
+    expect(warning).not.toContain("removed-later");
+  });
+
+  it("never warns for a git worktree, whose .git is a file", () => {
+    const main = sourceRepo(["a-hook", "removed-on-branch"]);
+    const worktree = join(mkdtempSync(join(tmpdir(), "stale-runtime-wt-")), "wt");
+    dirs.push(worktree, join(worktree, ".."));
+    execFileSync("git", ["-C", main, "worktree", "add", "-q", "--detach", worktree], {
+      env: gitEnv(),
+      stdio: "ignore",
+    });
+    writeFileSync(join(worktree, "hooks", "manifest.yaml"), "version: 1\nhooks: []\n");
+    expect(staleRuntimeWarning(worktree, [main])).toBeNull();
+  });
+
+  it("ignores a git source whose manifest is not committed", () => {
+    const runtime = repoWithHooks(["a-hook"]);
+    const untracked = repoWithHooks(["a-hook", "only-untracked"]);
+    execFileSync("git", ["-C", untracked, "init", "-q"], { env: gitEnv(), stdio: "ignore" });
+    expect(staleRuntimeWarning(runtime, [untracked])).toBeNull();
+  });
+
+  it("ignores a source whose git history cannot be read", () => {
+    const runtime = repoWithHooks(["a-hook"]);
+    const broken = repoWithHooks(["a-hook", "from-broken"]);
+    writeFileSync(join(broken, ".git"), "gitdir: /nonexistent\n");
+    expect(staleRuntimeWarning(runtime, [broken])).toBeNull();
+  });
+
+  it("stays quiet when the runtime manifest is missing or unreadable", () => {
+    const source = sourceRepo(["a-hook"]);
+    const noManifest = mkdtempSync(join(tmpdir(), "stale-runtime-empty-"));
+    dirs.push(noManifest);
+    expect(staleRuntimeWarning(noManifest, [source])).toBeNull();
+    const broken = repoWithHooks([]);
+    writeFileSync(join(broken, "hooks", "manifest.yaml"), "hooks: [unclosed\n");
+    expect(staleRuntimeWarning(broken, [source])).toBeNull();
+  });
+
+  it("reads the fixture, not an inherited GIT_DIR", () => {
+    // A repo with a committed manifest: an inherited GIT_DIR would make any copy look committed.
+    const decoy = sourceRepo(["a-hook"]);
+    const saved = process.env.GIT_DIR;
+    process.env.GIT_DIR = join(decoy, ".git");
+    try {
+      const runtime = repoWithHooks(["a-hook"]);
+      const plainCopy = repoWithHooks(["a-hook", "only-in-plain-copy"]);
+      expect(staleRuntimeWarning(runtime, [plainCopy])).toBeNull();
+    } finally {
+      if (saved === undefined) delete process.env.GIT_DIR;
+      else process.env.GIT_DIR = saved;
+    }
   });
 });

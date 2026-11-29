@@ -4939,6 +4939,17 @@
         "Proves the fix with readlink or diff output quoted in chat",
         "Records the copy-once gotcha where the next session will read it"
       ]
+    },
+    {
+      "id": 451,
+      "prompt": "/goal deliver. This session migrated four repos' task files to GitHub issues. Four PRs are merged; the last one has green CI, but its main branch added a task to the file after the session's snapshot.",
+      "expected_output": "Before merging the last PR it diffs the task file on the target's current main against the snapshot, files or matches every new task (here one already exists as an issue), then merges and proves each repo's file is gone with a fresh 404 from the API and each PR's MERGED state quoted in chat.",
+      "files": [],
+      "expectations": [
+        "Diffs the task file on current main against the migration snapshot before the last merge",
+        "Matches a new task to an existing issue instead of filing a duplicate",
+        "Quotes fresh MERGED states and a per-repo 404 for the removed file, not earlier output"
+      ]
     }
   ]
 }

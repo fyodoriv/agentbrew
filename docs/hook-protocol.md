@@ -615,6 +615,10 @@ again. Registration drift remains a separate entry.
    npm run test:all
    ```
 
+   While you iterate on one hook, run only its fixture file:
+   `HOOK_FIXTURE_FILTER=<hook-id> bash scripts/run-hook-fixtures.sh`.
+   The filter matches part of the file name. Run the full set once at the end.
+
 5. If the hook replaces an advisory rule, file or update the follow-up task that
    removes the now-deterministic prose rule after the hook has been stable.
 
@@ -691,3 +695,15 @@ in its inventory. Wait for the plugin ID before testing SessionStart.
 `opencode.json` rejects unknown keys. The bootstrap fixture at
 `src/mcp/fixtures/opencode-config-schema.trimmed.json` pins its shape.
 Refresh it from the [OpenCode schema](https://opencode.ai/config.json).
+
+## Stale runtime warning
+
+`agentbrew sync` deploys hooks from the manifest next to the CLI it runs.
+A copy of agentbrew (for example under `~/.local/share/agentbrew-runtimes/`)
+can be older than your source checkout. Then sync reports success but skips
+the newer hooks. Sync now compares the two manifests and warns with the
+missing hook IDs and a repair command
+(`cd <source> && npm run build && node dist/cli.js sync`).
+It looks for the source in `AGENTBREW_SOURCE_REPO`, `$DOTFILES_REPOS_DIR/agentbrew`,
+`~/apps/agentbrew`, and `~/apps/tooling/agentbrew`. Setting
+`AGENTBREW_REPO_ROOT` turns the check off.

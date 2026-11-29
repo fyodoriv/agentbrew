@@ -10,6 +10,7 @@ import { logSkipped } from "../core/logger.js";
 import { findAgentbrewRepoRoot } from "../core/repo-root.js";
 import { defaultDeployDir, deployHookScripts } from "../hooks/deploy.js";
 import { loadManagedHooksFromManifest } from "../hooks/manifest.js";
+import { defaultSourceRepoCandidates, staleRuntimeWarning } from "../hooks/stale-runtime.js";
 import type { Manifest } from "../manifest.js";
 import { loadManifest, saveManifest } from "../manifest.js";
 import { loadState } from "../state.js";
@@ -614,6 +615,10 @@ export async function syncHooks(options?: SyncOptions, ctx?: Partial<Context>): 
 
   const repoRoot = process.env.AGENTBREW_REPO_ROOT ?? findAgentbrewRepoRoot("hooks/manifest.yaml") ?? process.cwd();
   const deployDir = defaultDeployDir();
+  if (!process.env.AGENTBREW_REPO_ROOT) {
+    const stale = staleRuntimeWarning(repoRoot, defaultSourceRepoCandidates());
+    if (stale) log.warn(stale);
+  }
 
   const targets = getHooksTargets(state.agents);
   const manifestHooks = await loadAndDeployManifestHooks(repoRoot, deployDir, {

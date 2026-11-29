@@ -4927,6 +4927,18 @@
         "Never creates or edits TASKS.md for a github-issues repo",
         "Uses gh issue list, gh issue edit --add-assignee @me, and Closes #N for the queue"
       ]
+    },
+    {
+      "id": 450,
+      "prompt": "/goal deliver. This session changed two private skills and installed them with `agentbrew install <name> --from <repo>/skills/<name>`. A reviewer then asked for fixes, which were pushed.",
+      "expected_output": "For the live criterion it compares the installed skill with the pushed source after the last fix, not only after the first install. It finds the installed copy stale (a single-skill folder source is copied once), switches to a folder-of-skills source that agentbrew links, proves ~/.claude/skills/<name> is a symlink to the source, and records the gotcha in the repo docs and memory.",
+      "files": [],
+      "expectations": [
+        "Re-checks the installed copy against the source after every source change, not only the first install",
+        "Treats a stale installed copy as an unmet live criterion, not a pass",
+        "Proves the fix with readlink or diff output quoted in chat",
+        "Records the copy-once gotcha where the next session will read it"
+      ]
     }
   ]
 }

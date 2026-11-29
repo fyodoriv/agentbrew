@@ -126,8 +126,7 @@ So:
    drafts included, and unmerged branches and worktrees (`wrap-up`'s
    `scripts/open-work.sh`, or `gh pr list --state open`). Continue a draft
    or branch that already does part of the goal, and say so in the
-   contract. Work another session already shipped (recently merged PRs,
-   linked sessions) is evidence, not a task.
+   contract. Work another session already shipped (recently merged PRs, linked sessions) is evidence, not a task.
 
 ## Phase 2 — Goal contract
 
@@ -177,8 +176,7 @@ docs, memory, or a quick experiment can answer.
   user, and where to do it. Never ask about a hook, flag, file, domain term,
   or internal name without explaining it first; it wastes the round. The same
   holds for every later ask: the BLOCKED report and the final "Needed from you" line.
-- Prefer the structured question tool when it exists (`AskUserQuestion` in
-  Claude Code).
+- Prefer the structured question tool when it exists (`AskUserQuestion` in Claude Code).
 - Someone is at the keyboard when the structured question tool exists and
   nothing says the run is unattended. Then every assumption that changes
   what you build (which feature, which interface, which storage, what is in
@@ -231,8 +229,7 @@ When only an external wait remains, use the supported [quiet wait](references/ex
 - A tool's "fixed" or "auto-fixed" line is a claim, not evidence. Check
   it with a fresh read-only run (for example the doctor without `--fix`).
   A check that "auto-fixes" on every run is a bug to find, not a pass:
-  one doctor printed "fixed" on every run for a fix that only echoed a
-  hint.
+  one doctor printed "fixed" on every run for a fix that only echoed a hint.
 - Never write a result before it exists. A reviewer verdict, a check
   status, or a CI result is `pending` until the reviewer or check has run and
   you have read its output. Filling it in early is a false claim, even if you

@@ -51,7 +51,7 @@ Tests run on CI ([opt-out](docs/ci.md#tests-run-on-hosted-ci-only)).
 | Change the Agentfile format | `src/agentfile*.ts` | README "Agentfile" |
 | Change default models | `src/sync/model-sync.ts` | README "Agentfile" |
 | Change context-budget measurement | `src/measure/` | README "Context budget measurement" |
-| Add or close a task | `TASKS.md` (every block needs the rule-9 fields) | [`docs/task-backend-contract.md`](docs/task-backend-contract.md) |
+| Add or close a task | a GitHub issue (`scripts/add-task.sh`); no `TASKS.md` | [`docs/task-backend-contract.md`](docs/task-backend-contract.md) |
 | Change a leak or privacy gate | `src/oss/no-internal-refs.test.ts` | [`SECURITY.md`](SECURITY.md) |
 | Add a docs test | `src/docs/*.test.ts` | [`docs/README.md`](docs/README.md) |
 
@@ -72,7 +72,7 @@ maps each rule to its check. Other files cite these numbers.
 8b. Career-data features belong to careerbrew; agentbrew only deploys their commands from careerbrew's source. Never hand-copy a repo-owned command.
 9. Keep the CLI small. Add a visible command only for a distinct user problem.
 10. Write tasks as outcomes ("users can do X"), with the why.
-11. Scout while you work: record bugs, stale docs, and gaps as new tasks in the same PR.
+11. Scout while you work: file bugs, stale docs, and gaps as new GitHub issues.
 12. A ticket key is optional. Never invent one.
 13. Commits use conventional headers (`type: description`, <= 72 chars). Never bypass the hook.
 14. Publishing outside `fyodoriv/agentbrew` (npm, releases, other repos, Slack, Jira) needs explicit approval in the current session.
@@ -93,7 +93,7 @@ Keep removed agents out. See the [retirement note](README.md#supported-agents).
 - Develop in a worktree under `~/apps/tooling/wt/` (not `.wt/`: vitest skips it).
   A symlinked `node_modules` breaks `src/cli.test.ts`.
 - `src/cli.test.ts` can time out under load; re-run it.
-- A test that writes this repo's `TASKS.md` fails (`vitest.tasks-guard.ts`); stub writers such as `writeFollowups`.
+- A test that creates this repo's `TASKS.md` fails (`vitest.tasks-guard.ts`); stub writers such as `writeFollowups`.
 - Each test file gets a scratch `HOME` and scrubbed `AGENTBREW_*`/`NO_CACHE` env (`vitest.isolated-home.ts`). It fails on writes to the real `~/.config/agentbrew` or `~/.claude`, and on new repo files. Instructions sync writes `context/*.md` under `AGENTBREW_DIR`, so never point it at the repo root in a test; use a scratch copy (`scratchRepoRoot()` in `src/integration.test.ts`).
 - The owner's global gitignore lists `TASKS.md`. Fixture git repos need `GIT_CONFIG_GLOBAL=/dev/null`; store templates as `*.template.md`.
 - A vitest `globalSetup` teardown error only logs, never fails the run. Use a `setupFiles` `afterAll` hook.
@@ -111,7 +111,7 @@ Keep removed agents out. See the [retirement note](README.md#supported-agents).
 - Tests run with `AGENTBREW_EVENTS=0`. A new event field must pass `sanitizeEvent` ([`docs/observability.md`](docs/observability.md)).
 - Name a real-e2e scenario after its stories (`usNN-usMM-...`) and list it in `real-e2e/SCENARIO_MAP.md`.
 - [OpenCode](docs/hook-protocol.md#opencode-hooks) can admit sessions before V2 hooks load. Bootstrap settings use a schema fixture.
-- Fast gate order: `git diff --check "$base"`, then the `@tasks-md/lint` check. Fix schema, whitespace and conflict errors first.
+- Fast gate order: `git diff --check "$base"`, then the task lints. Fix schema, whitespace and conflict errors first.
 
 ## Delivery
 

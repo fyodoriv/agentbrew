@@ -7,16 +7,18 @@ import { AGENTFILE_NAMES } from "./agentfile-names.js";
 // ── Types ─────────────────────────────────────────────────────────────────────
 
 /** Valid task backend types. */
-export type TaskBackend = "tasks-md" | "github-issues";
+export type TaskBackend = "tasks-md" | "github-issues" | "jira";
 
 /** Task backend descriptor. */
 export interface TaskBackendDescriptor {
   /** The backend type. */
   backend: TaskBackend;
-  /** GitHub owner/repo (only for github-issues). */
+  /** GitHub owner/repo (only for github-issues). Absent means the current repo. */
   repo?: `${string}/${string}`;
-  /** GitHub Project number (only for github-issues). */
+  /** GitHub Project number (only for github-issues). Optional. */
   project?: number;
+  /** Jira project key (only for jira). Optional. */
+  jira_project?: string;
 }
 
 /** Agentfile task backend config. */
@@ -24,6 +26,7 @@ interface AgentfileTaskBackendConfig {
   task_backend?: TaskBackend;
   repo?: `${string}/${string}`;
   project?: number;
+  jira_project?: string;
 }
 
 // ── Constants ───────────────────────────────────────────────────────────────────
@@ -38,10 +41,10 @@ const DEFAULT_BACKEND: TaskBackend = "tasks-md";
  * @throws Error if the value is not a valid backend.
  */
 function validateBackend(value: unknown): TaskBackend {
-  if (value === "tasks-md" || value === "github-issues") {
+  if (value === "tasks-md" || value === "github-issues" || value === "jira") {
     return value;
   }
-  throw new Error(`Invalid task_backend: ${JSON.stringify(value)}. Must be "tasks-md" or "github-issues".`);
+  throw new Error(`Invalid task_backend: ${JSON.stringify(value)}. Must be "tasks-md", "github-issues", or "jira".`);
 }
 
 /**
@@ -70,17 +73,28 @@ function validateProject(value: unknown): number {
   return value;
 }
 
+/**
+ * Validate a Jira project key (for example "PROJ").
+ * @throws Error if the value is not a valid key.
+ */
+function validateJiraProject(value: unknown): string {
+  if (typeof value !== "string" || !/^[A-Z][A-Z0-9_]+$/.test(value)) {
+    throw new Error(`jira_project must be an uppercase Jira project key such as "PROJ", got ${JSON.stringify(value)}`);
+  }
+  return value;
+}
+
 // ── Resolver ───────────────────────────────────────────────────────────────────
 
 /**
  * Process a task backend config object and return a descriptor.
+ * Returns undefined when the config declares no backend.
  * @param config - The config object from Agentfile or tasks.config.yaml.
- * @param configSource - Name of the config source (for error messages).
- * @returns Task backend descriptor.
+ * @returns Task backend descriptor, or undefined when nothing is declared.
  */
-function processConfig(config: AgentfileTaskBackendConfig, configSource: string): TaskBackendDescriptor {
+function processConfig(config: AgentfileTaskBackendConfig): TaskBackendDescriptor | undefined {
   if (config.task_backend === undefined) {
-    return { backend: DEFAULT_BACKEND };
+    return undefined;
   }
 
   const backend = validateBackend(config.task_backend);
@@ -89,16 +103,15 @@ function processConfig(config: AgentfileTaskBackendConfig, configSource: string)
     return { backend };
   }
 
-  const repo = config.repo ? validateRepo(config.repo) : undefined;
-  const project = config.project ? validateProject(config.project) : undefined;
-
-  if (!repo || !project) {
-    throw new Error(
-      `github-issues backend requires both "repo" (owner/repo) and "project" (number) in ${configSource}. Missing: ${!repo ? "repo" : ""}${!project ? "project" : ""}`,
-    );
+  if (backend === "jira") {
+    const jiraProject = config.jira_project === undefined ? undefined : validateJiraProject(config.jira_project);
+    return jiraProject ? { backend, jira_project: jiraProject } : { backend };
   }
 
-  return { backend, repo, project };
+  // github-issues: repo and project are optional. No repo means the current repo.
+  const repo = config.repo === undefined ? undefined : validateRepo(config.repo);
+  const project = config.project === undefined ? undefined : validateProject(config.project);
+  return { backend, ...(repo ? { repo } : {}), ...(project ? { project } : {}) };
 }
 
 function readTaskConfig(path: string): unknown {
@@ -111,15 +124,8 @@ function readTaskConfig(path: string): unknown {
   }
 }
 
-/**
- * Resolve the task backend for a given repo path.
- * Reads from Agentfile.yaml (or .agents/tasks.config.yaml as fallback).
- * Returns the backend descriptor with default fallback to "tasks-md".
- *
- * @param repoPath - Path to the repository root.
- * @returns Task backend descriptor.
- */
-export function resolveTaskBackend(repoPath: string): TaskBackendDescriptor {
+/** Read the first Agentfile RAW. Returns undefined when absent or unreadable. */
+function readAgentfileConfig(repoPath: string): AgentfileTaskBackendConfig | undefined {
   // Read the Agentfile RAW rather than via loadAgentfile: parseAgentfile sanitizes
   // task_backend/repo/project (dropping malformed values to undefined), which would
   // hide bad config as "missing". The resolver needs the raw values so processConfig
@@ -127,29 +133,53 @@ export function resolveTaskBackend(repoPath: string): TaskBackendDescriptor {
   for (const name of AGENTFILE_NAMES) {
     const agentfilePath = join(repoPath, name);
     if (!existsSync(agentfilePath)) continue;
-    let raw: unknown;
     try {
-      raw = readTaskConfig(agentfilePath);
+      const raw = readTaskConfig(agentfilePath);
+      return raw && typeof raw === "object" ? (raw as AgentfileTaskBackendConfig) : undefined;
     } catch (error) {
       console.error(chalk.yellow(`⚠ Failed to parse ${name}: ${errorMessage(error)}`));
-      break;
+      return undefined;
     }
-    if (raw && typeof raw === "object") {
-      return processConfig(raw as AgentfileTaskBackendConfig, "Agentfile");
-    }
-    break;
   }
+  return undefined;
+}
 
+/** Read .agents/tasks.config.yaml. Returns undefined when absent or unreadable. */
+function readTasksConfig(repoPath: string): AgentfileTaskBackendConfig | undefined {
   const tasksConfigPath = join(repoPath, ".agents", "tasks.config.yaml");
-  if (existsSync(tasksConfigPath)) {
-    try {
-      const config = readTaskConfig(tasksConfigPath) as AgentfileTaskBackendConfig;
-      return processConfig(config, ".agents/tasks.config.yaml");
-    } catch (error) {
-      console.error(chalk.yellow(`⚠ Failed to parse .agents/tasks.config.yaml: ${errorMessage(error)}`));
-    }
+  if (!existsSync(tasksConfigPath)) return undefined;
+  try {
+    const raw = readTaskConfig(tasksConfigPath);
+    return raw && typeof raw === "object" ? (raw as AgentfileTaskBackendConfig) : undefined;
+  } catch (error) {
+    console.error(chalk.yellow(`⚠ Failed to parse .agents/tasks.config.yaml: ${errorMessage(error)}`));
+    return undefined;
+  }
+}
+
+/**
+ * Resolve the task backend for a given repo path.
+ * Reads from Agentfile.yaml (or .agents/tasks.config.yaml as fallback).
+ * Returns the backend descriptor with default fallback to "tasks-md".
+ * Throws when both files declare different backends: a repo has one task source.
+ *
+ * @param repoPath - Path to the repository root.
+ * @returns Task backend descriptor.
+ */
+export function resolveTaskBackend(repoPath: string): TaskBackendDescriptor {
+  const agentfileConfig = readAgentfileConfig(repoPath);
+  const fromAgentfile = agentfileConfig ? processConfig(agentfileConfig) : undefined;
+  const tasksConfig = readTasksConfig(repoPath);
+  const fromTasksConfig = tasksConfig ? processConfig(tasksConfig) : undefined;
+
+  if (fromAgentfile && fromTasksConfig && fromAgentfile.backend !== fromTasksConfig.backend) {
+    throw new Error(
+      `Agentfile declares task_backend "${fromAgentfile.backend}" but .agents/tasks.config.yaml declares "${fromTasksConfig.backend}". A repo has one task source: remove or fix one declaration.`,
+    );
   }
 
+  const declared = fromAgentfile ?? fromTasksConfig;
+  if (declared) return declared;
   return { backend: DEFAULT_BACKEND };
 }
 

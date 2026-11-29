@@ -2,7 +2,7 @@
 
 > Roadmap-shaped view of where agentbrew is and what comes next. See [`VISION.md`](VISION.md) for the strategic frame and [`docs/user-stories/`](docs/user-stories/) for per-feature acceptance criteria.
 
-This file is the root-level milestone summary that the `load-project-context` rule expects. The detailed state is tracked in [`TASKS.md`](TASKS.md) (work queue) and [`RECURRING.md`](RECURRING.md) (calendar-driven sweeps).
+This file is the root-level milestone summary that the `load-project-context` rule expects. The detailed state is tracked in [GitHub issues](https://github.com/fyodoriv/agentbrew/issues?q=is%3Aissue+is%3Aopen+label%3Atasks.md) (work queue) and [`RECURRING.md`](RECURRING.md) (calendar-driven sweeps).
 
 ## Strategic milestone tracker
 
@@ -32,7 +32,7 @@ Valid answers (from VISION.md § "Strategy: delegate, contribute, absorb"):
 
 | Surface | Authoritative file | Cadence |
 |---|---|---|
-| Open tasks | [`TASKS.md`](TASKS.md) (P0–P3) | Continuous; agents claim with `(@agent-id)` |
+| Open tasks | [GitHub issues](https://github.com/fyodoriv/agentbrew/issues?q=is%3Aissue+is%3Aopen+label%3Atasks.md) (`priority/P0`–`priority/P3`) | Continuous; agents claim with `gh issue edit N --add-assignee @me` |
 | Recurring sweeps | [`RECURRING.md`](RECURRING.md) | Quarterly competitor review, weekly health audits |
 | User stories (acceptance criteria) | [`docs/user-stories/`](docs/user-stories/) | New US per feature; numbered |
 | Competitive landscape | [`docs/COMPETITION.md`](docs/COMPETITION.md) + [`docs/competition/`](docs/competition/) | Refreshed when a competitor ships a relevant change |

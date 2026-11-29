@@ -80,7 +80,6 @@ const USER_FACING_VOLATILE_COUNT_ROOT_FILES = [
   "ARCHITECTURE.md",
   "AGENTS.md",
   "docs/shared-rules.md",
-  "TASKS.md",
   "CHANGELOG.md",
   "RECURRING.md",
 ] as const;

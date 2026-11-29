@@ -51,6 +51,7 @@ These apply to skills, chains, and wizards that perform work (real edits), not r
 
 - **Clarify first:** before coding a task, list each open question as `[NEEDS CLARIFICATION: <question>]` in the task or plan. Answer it from the repo or ask; never guess silently.
 
+- **One task source per repo:** the declared backend (`Agentfile.yaml` `task_backend:`, then `.agents/tasks.config.yaml`, then `.tasksmd.json`, else `TASKS.md`) is the only place tasks live. `tasks-lint` fails when declarations disagree, or when an issue or Jira backend still has `TASKS.md` tasks. Never edit `TASKS.md` in a repo whose backend is not the file. For `github-issues`, use `gh issue list/create --label tasks.md --label priority/P*`, claim with `gh issue edit N --add-assignee @me`, and close with `Closes #N`.
 - Default task file format is tasks.md: `# Tasks`, `## P0`..`## P3`, checkbox tasks, metadata labels (`ID`, `Tags`, `Details`, `Files`, `Acceptance`).
 - Completed tasks are removed, not checked off.
 - Across task queues, work on the highest-priority runnable item. Compare P0,

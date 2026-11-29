@@ -77,7 +77,7 @@ step_inputs() {
   case "$1" in
   lockfile-sync) echo "package.json package-lock.json scripts/check-lockfile-sync.sh scripts/stubs" ;;
   lint-artifacts) echo "scripts/lint-repo-artifacts.sh scripts/verify.sh" ;;
-  lint-tasks) echo "TASKS.md .tasks-stability-allowlist scripts/lint-tasks-stability.mjs scripts/verify.sh" ;;
+  lint-tasks) echo "TASKS.md .tasks-stability-allowlist Agentfile.yaml .agents/tasks.config.yaml scripts/lint-tasks-stability.mjs scripts/verify.sh" ;;
   # The fixtures run hook scripts, the perf helper, and the wrap-up skill's
   # open-work script, and the goal-judge claims test greps the run-goal judge
   # guide (src/scripts/verify-cache.test.ts checks this list).
@@ -218,6 +218,8 @@ step() {
 
 # The steps, one per line: <name> <command...> (no quoting; tests swap the
 # plan through VERIFY_PLAN=<file>).
+# tasks-md-cache only caches the pinned @tasks-md/lint: this repo keeps tasks in
+# GitHub issues, and src/verify-changed.test.ts runs that cached copy.
 default_plan() {
   cat <<'PLAN'
 lockfile-sync bash scripts/check-lockfile-sync.sh
@@ -231,7 +233,7 @@ leak-audit npx tsx src/cli.ts plugin leak-audit
 lint-artifacts bash scripts/lint-repo-artifacts.sh
 hook-fixtures bash scripts/run-hook-fixtures.sh
 lint-tasks node scripts/lint-tasks-stability.mjs TASKS.md
-tasks-md-lint npx --yes @tasks-md/lint@0.10.2 --require-prereg TASKS.md
+tasks-md-cache npm exec --yes --package=@tasks-md/lint@0.10.2 -- node -e 0
 rule-3 node scripts/check-rule-3-test-first.mjs
 rule-8 node scripts/check-rule-8-pattern-conformance.mjs
 rule-16 node scripts/check-rule-16-defaults.mjs

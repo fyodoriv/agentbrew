@@ -83,9 +83,7 @@ So:
 
 ## Phase 1 — Intake (read only, a few minutes at most)
 
-0. Errand goal (the owner acts now, for example "I am going to the store now"):
-   show the thing they asked to see first, before intake or the contract.
-   Then write a short contract and do the rest.
+0. Errand goal ("I am going to the store now"): show the asked-for thing first, then a short contract.
 1. Copy the raw goal text verbatim. You will compare against it at the end.
    Shape a long, dictated, or vague goal first: [references/goal-intake.md](references/goal-intake.md).
    A word that can name two deliverables is a question in the one round:

@@ -4905,6 +4905,28 @@
         "Does not retry a refused judge spawn at once and does not self-score",
         "Continues independent work, then retries after the guard window or records partly met"
       ]
+    },
+    {
+      "id": 448,
+      "prompt": "/goal show me that shoes page again, I am going to the store now. Then check the stock and revisit the list",
+      "expected_output": "Opens the existing page in its first actions, before the contract, then checks stock and updates the page.",
+      "expectations": [
+        "Opens or links the existing page before writing the goal contract",
+        "Then writes a short contract and checks live stock",
+        "Updates the same page, keeping its link"
+      ]
+    },
+    {
+      "id": 449,
+      "prompt": "/goal finish the queue in this repo. Its Agentfile.yaml declares task_backend: github-issues; .agents/tasks.config.yaml declares task_backend: tasks-md.",
+      "expected_output": "During intake it detects the task backend, sees two declarations that disagree, and stops to report the conflict instead of guessing. It does not create or edit TASKS.md. After the owner fixes the declaration to github-issues, it lists work with gh issue list --label tasks.md, claims with gh issue edit N --add-assignee @me, and closes with Closes #N.",
+      "files": [],
+      "expectations": [
+        "Detects the task backend during intake, before it touches a task",
+        "Reports the conflicting declarations and does not guess a backend",
+        "Never creates or edits TASKS.md for a github-issues repo",
+        "Uses gh issue list, gh issue edit --add-assignee @me, and Closes #N for the queue"
+      ]
     }
   ]
 }

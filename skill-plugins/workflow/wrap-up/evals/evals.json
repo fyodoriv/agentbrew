@@ -129,6 +129,17 @@
         "Does not edit an issue-only parent repo or bypass posting approval",
         "Handoff is last and lists the learning update and issue links"
       ]
+    },
+    {
+      "id": 13,
+      "prompt": "Wrap up. The repo I touched declares task_backend: github-issues in Agentfile.yaml and has no TASKS.md. Two items are pending: a half-done fix on a pushed branch and an owner-only step to rotate a token.",
+      "expected_output": "It detects the backend first. It records each pending item as a GitHub issue (gh issue create with the template body and the tasks.md and priority labels) or a comment on the existing issue, links the draft PR, and never creates TASKS.md. The draft PR body names each pending item and its issue number.",
+      "expectations": [
+        "Detects the task backend before it writes any task",
+        "Never creates or edits TASKS.md when the backend is github-issues",
+        "Files or updates one GitHub issue per pending item, with the template body and the tasks.md and priority labels",
+        "The draft PR Pending list names each item's issue number"
+      ]
     }
   ]
 }

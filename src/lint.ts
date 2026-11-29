@@ -58,6 +58,7 @@ const AGENTFILE_KNOWN_KEYS = new Set([
   "task_backend",
   "repo",
   "project",
+  "jira_project",
 ]);
 
 function findUnknownAgentfileKeys(raw: Record<string, unknown> | undefined): string[] {

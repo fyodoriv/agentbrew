@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -368,8 +368,12 @@ describe("findStaleDocTaskRefs", () => {
   });
 });
 
+// This repo moved its queue to GitHub issues. The repo-level checks run only
+// while a TASKS.md exists; the fixture tests below still cover the verifier.
+const hasRepoTasks = existsSync(resolve(import.meta.dirname, "..", "..", "TASKS.md"));
+
 describe("verifyVisionTaskRefs — integration", () => {
-  it("passes against the real docs/VISION.md + TASKS.md in this repo", () => {
+  it.skipIf(!hasRepoTasks)("passes against the real docs/VISION.md + TASKS.md in this repo", () => {
     const repoRoot = resolve(import.meta.dirname, "..", "..");
     expect(() =>
       verifyVisionTaskRefs(
@@ -412,7 +416,7 @@ function collectFiles(dir: string, accept: (entry: string) => boolean): string[]
 }
 
 describe("verifyDocTaskRefs — integration", () => {
-  it("passes against every markdown doc under docs/ — auto-discovers new docs", () => {
+  it.skipIf(!hasRepoTasks)("passes against every markdown doc under docs/ — auto-discovers new docs", () => {
     // Walks all `*.md` under docs/ and runs the verifier on each. Catches
     // stale task ID refs (link or prose form) regardless of which file
     // introduces them, so new docs that mention task IDs get coverage
@@ -430,40 +434,46 @@ describe("verifyDocTaskRefs — integration", () => {
     }
   });
 
-  it("passes against root-level docs that cite TASKS.md task IDs (CHANGELOG, AGENTS, README)", () => {
-    // CHANGELOG.md frequently references shipped tasks by ID; AGENTS.md
-    // and README.md both link to TASKS.md and could carry stale prose
-    // refs. Same drift class as the docs/ walk — covers the root-level
-    // markdown that the docs/ walk doesn't reach.
-    const repoRoot = resolve(import.meta.dirname, "..", "..");
-    const tasksMd = join(repoRoot, "TASKS.md");
-    const recurringMd = join(repoRoot, "RECURRING.md");
-    const rootDocs = ["CHANGELOG.md", "AGENTS.md", "README.md"]
-      .map((name) => join(repoRoot, name))
-      .filter((path) => statSync(path).isFile());
-    expect(rootDocs.length).toBeGreaterThan(0);
-    for (const docPath of rootDocs) {
-      expect(() => verifyDocTaskRefs(docPath, tasksMd, recurringMd), `stale task refs in ${docPath}`).not.toThrow();
-    }
-  });
+  it.skipIf(!hasRepoTasks)(
+    "passes against root-level docs that cite TASKS.md task IDs (CHANGELOG, AGENTS, README)",
+    () => {
+      // CHANGELOG.md frequently references shipped tasks by ID; AGENTS.md
+      // and README.md both link to TASKS.md and could carry stale prose
+      // refs. Same drift class as the docs/ walk — covers the root-level
+      // markdown that the docs/ walk doesn't reach.
+      const repoRoot = resolve(import.meta.dirname, "..", "..");
+      const tasksMd = join(repoRoot, "TASKS.md");
+      const recurringMd = join(repoRoot, "RECURRING.md");
+      const rootDocs = ["CHANGELOG.md", "AGENTS.md", "README.md"]
+        .map((name) => join(repoRoot, name))
+        .filter((path) => statSync(path).isFile());
+      expect(rootDocs.length).toBeGreaterThan(0);
+      for (const docPath of rootDocs) {
+        expect(() => verifyDocTaskRefs(docPath, tasksMd, recurringMd), `stale task refs in ${docPath}`).not.toThrow();
+      }
+    },
+  );
 
-  it("passes against every production source file under src/ — catches stale task refs in code comments", () => {
-    // Source-code comments often cite TASKS.md task IDs as rationale for a
-    // change ("Per `<id>` in TASKS.md: ..."). When the underlying task
-    // ships and is removed from TASKS.md, the comment silently rots.
-    // Walking src/**/*.ts (excluding *.test.ts) closes the same drift class
-    // the doc walk closes for markdown — using the same extractor and the
-    // same TASKS.md authoritative-list source.
-    const repoRoot = resolve(import.meta.dirname, "..", "..");
-    const tasksMd = join(repoRoot, "TASKS.md");
-    const recurringMd = join(repoRoot, "RECURRING.md");
-    const srcDir = join(repoRoot, "src");
-    const srcFiles = collectFiles(srcDir, (entry) => entry.endsWith(".ts") && !entry.endsWith(".test.ts"));
-    expect(srcFiles.length).toBeGreaterThan(0);
-    for (const srcPath of srcFiles) {
-      expect(() => verifyDocTaskRefs(srcPath, tasksMd, recurringMd), `stale task refs in ${srcPath}`).not.toThrow();
-    }
-  });
+  it.skipIf(!hasRepoTasks)(
+    "passes against every production source file under src/ — catches stale task refs in code comments",
+    () => {
+      // Source-code comments often cite TASKS.md task IDs as rationale for a
+      // change ("Per `<id>` in TASKS.md: ..."). When the underlying task
+      // ships and is removed from TASKS.md, the comment silently rots.
+      // Walking src/**/*.ts (excluding *.test.ts) closes the same drift class
+      // the doc walk closes for markdown — using the same extractor and the
+      // same TASKS.md authoritative-list source.
+      const repoRoot = resolve(import.meta.dirname, "..", "..");
+      const tasksMd = join(repoRoot, "TASKS.md");
+      const recurringMd = join(repoRoot, "RECURRING.md");
+      const srcDir = join(repoRoot, "src");
+      const srcFiles = collectFiles(srcDir, (entry) => entry.endsWith(".ts") && !entry.endsWith(".test.ts"));
+      expect(srcFiles.length).toBeGreaterThan(0);
+      for (const srcPath of srcFiles) {
+        expect(() => verifyDocTaskRefs(srcPath, tasksMd, recurringMd), `stale task refs in ${srcPath}`).not.toThrow();
+      }
+    },
+  );
 
   it("throws with a clear error when a doc cites a renamed task ID via an inline link", () => {
     const directory = mkdtempSync(join(tmpdir(), "doc-task-refs-"));

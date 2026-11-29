@@ -3,7 +3,8 @@ name: watch-issues
 description: >
   Keep watching a set of repos and fix new work as soon as it appears: each
   pass lists new open GitHub issues (including safe reports users file with
-  agentbrew report), new unblocked TASKS.md tasks, and your own red or
+  agentbrew report), new unblocked tasks (TASKS.md or the declared issue
+  backend), and your own red or
   conflicting PRs, then ships each one through the repo's delivery rules and
   repeats on a schedule. Use when the user says "watch for new issues", "keep
   implementing new tasks", "keep on the lookup", "/watch-issues", or when a
@@ -24,6 +25,14 @@ Pass repo paths as arguments, or list them one per line in
 `~/.config/watch-issues/repos` (comments with `#`). With neither, watch the
 current repo. Watch only repos whose rules let you ship (a standing approval,
 or the user's words in this session).
+
+## Step 0: Detect the task backend
+
+Before you add, claim, or close a task, detect each repo's backend
+([references/task-backend.md](references/task-backend.md)): Agentfile
+`task_backend:`, then `.agents/tasks.config.yaml`, then `.tasksmd.json`, else
+`TASKS.md`. For `github-issues`, never create or edit `TASKS.md`; use
+`gh issue list/create/edit --add-assignee @me` and `Closes #N`. Do not fall back to `TASKS.md`.
 
 ## One pass
 

@@ -4,7 +4,7 @@ description: >
   Wrap up the current session: find every unfinished piece of work in this
   session and every repo it touched, deliver what can ship now, and put the
   rest in a safe draft pull request whose body lists what is pending, with a
-  TASKS.md task for each pending item. Use when the user says "wrap up",
+  task for each pending item (TASKS.md or the repo's declared backend). Use when the user says "wrap up",
   "wrap it up", "save state", or ends a session (cloud sessions especially).
 argument-hint: "[extra repo paths]"
 ---
@@ -14,6 +14,14 @@ argument-hint: "[extra repo paths]"
 Leave nothing only in this session. Every piece of work ends in one of two
 places: merged, or on a pushed branch with a draft PR and a task that say
 exactly what is left.
+
+## Step 0: Detect the task backend
+
+Before you add, claim, or close a task, detect each repo's backend
+([references/task-backend.md](references/task-backend.md)): Agentfile
+`task_backend:`, then `.agents/tasks.config.yaml`, then `.tasksmd.json`, else
+`TASKS.md`. For `github-issues`, never create or edit `TASKS.md`; use
+`gh issue list/create/edit --add-assignee @me` and `Closes #N`. Do not fall back to `TASKS.md`.
 
 ## 1. Find the open work
 
@@ -69,8 +77,8 @@ For each repo with `draft` items:
    owner's private-reference check. Never stage a path that `open-work.sh`
    lists as `do-not-stage`. Stage files by name, never `git add -A`. A draft
    PR is still published: treat it as public.
-2. **Task.** Update the task in `TASKS.md` that the work belongs to, or
-   create one. Use the repo's task shape (for tasks.md: an outcome title, the
+2. **Task.** Update the task the work belongs to in the repo's backend
+   (`TASKS.md`, or a `gh issue` for `github-issues`), or create one. Use the repo's task shape (for tasks.md: an outcome title, the
    why, and the pre-registered Hypothesis, Success, Pivot, Measurement, and
    Anchor). Write the exact next step and what blocks it, and add
    `**PR**: <url>` so `next-task` matches the task to this PR. Steps that need
@@ -96,8 +104,9 @@ For each repo with `draft` items:
 
    Never paste personal data, secrets, or raw command output that holds them.
 
-Owner-only steps with no code change go straight into `TASKS.md` on the
-default branch (through a PR when the repo forbids direct pushes).
+Owner-only steps with no code change go straight into the backend: `TASKS.md`
+on the default branch (through a PR when the repo forbids direct pushes), or a
+new issue for `github-issues`.
 
 When the user's rules forbid a push (an employer's GitHub Enterprise from a
 personal machine, a pipeline branch without its token, a third-party repo with

@@ -493,6 +493,18 @@ describe("canonical hook manifest", () => {
     expect(managed.find((hook) => hook.command?.includes("tasks-md-lint-on-edit.sh"))).toBeUndefined();
   });
 
+  it("wires the TASKS.md backend guard by default, before Claude Code edits", () => {
+    const repoRoot = resolve(import.meta.dirname, "../..");
+    const { managed } = loadManagedHooksFromManifest(repoRoot, "/tmp/deployed-hooks", {
+      overlayPath: join(tempRoot(), "missing-overlay.yaml"),
+    });
+    const usesGuard = (hook: { command?: string }) => hook.command?.endsWith("/tasks-md-backend-guard.sh");
+    expect(filterHooksForTarget(managed, "claude-code").find(usesGuard)).toMatchObject({
+      event: "PreToolUse",
+      matcher: "Write|Edit",
+    });
+  });
+
   it("wires the enabled task edit check into Claude Code only", () => {
     const repoRoot = resolve(import.meta.dirname, "../..");
     const overlayPath = join(tempRoot(), "overlay.yaml");

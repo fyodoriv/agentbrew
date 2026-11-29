@@ -1,0 +1,63 @@
+#!/bin/bash
+# Fixture test for tasks-md-backend-guard.sh.
+set -euo pipefail
+
+script="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/tasks-md-backend-guard.sh"
+fixture="$(mktemp -d)"
+trap 'rm -rf -- "$fixture"' EXIT
+jq_bin="$(command -v jq)"
+
+make_repo() {
+  local dir="$fixture/$1"
+  mkdir -p "$dir/.git" "$dir/nested"
+  printf '%s\n' "$dir"
+}
+
+run_case() {
+  local label="$1" tool="$2" repo="$3" file="$4" expected="$5" message="${6:-}"
+  local payload output rc=0
+  payload=$("$jq_bin" -nc --arg tool "$tool" --arg file "$file" --arg cwd "$repo" \
+    '{hook_event_name:"PreToolUse",tool_name:$tool,cwd:$cwd,tool_input:{file_path:$file}}')
+  output=$(env -u HOOK_BYPASS_TASKS_MD_BACKEND_GUARD HOOK_DECISIONS_LOG="$fixture/decisions.jsonl" \
+    /bin/bash "$script" <<<"$payload" 2>&1) || rc=$?
+  if [[ "$rc" != "$expected" ]]; then
+    printf '%s: expected exit %s, received %s: %s\n' "$label" "$expected" "$rc" "$output" >&2
+    exit 1
+  fi
+  if [[ -n "$message" && "$output" != *"$message"* ]]; then
+    printf '%s: missing message %s in: %s\n' "$label" "$message" "$output" >&2
+    exit 1
+  fi
+  printf '%s: exit %s\n' "$label" "$rc"
+}
+
+issues="$(make_repo issues)"
+printf 'skills: []\ntask_backend: github-issues\nrepo: owner/repo\n' > "$issues/Agentfile.yaml"
+run_case "Write to TASKS.md in a github-issues repo" Write "$issues" "$issues/TASKS.md" 2 "gh issue create"
+run_case "Relative Edit in a github-issues repo" Edit "$issues" TASKS.md 2 "--label tasks.md"
+run_case "Nested TASKS.md in a github-issues repo" Edit "$issues" "$issues/nested/TASKS.md" 2 "github-issues"
+run_case "Other file in a github-issues repo" Write "$issues" "$issues/README.md" 0
+run_case "Read-only tool" Bash "$issues" "$issues/TASKS.md" 0
+
+jira="$(make_repo jira)"
+mkdir -p "$jira/.agents"
+printf 'task_backend: jira\njira_project: PROJ\n' > "$jira/.agents/tasks.config.yaml"
+run_case "Edit TASKS.md in a jira repo" Edit "$jira" "$jira/TASKS.md" 2 "Jira"
+
+legacy="$(make_repo legacy)"
+printf '{"backend":"github-issues"}\n' > "$legacy/.tasksmd.json"
+run_case "Legacy .tasksmd.json github-issues" Write "$legacy" "$legacy/TASKS.md" 2 "gh issue create"
+
+file_repo="$(make_repo file)"
+printf 'skills: []\n' > "$file_repo/Agentfile.yaml"
+run_case "Default file backend" Edit "$file_repo" "$file_repo/TASKS.md" 0
+
+no_git="$fixture/no-git"
+mkdir -p "$no_git"
+run_case "Outside a git repo" Write "$no_git" "$no_git/TASKS.md" 0
+
+payload=$("$jq_bin" -nc --arg file "$issues/TASKS.md" --arg cwd "$issues" \
+  '{hook_event_name:"PreToolUse",tool_name:"Write",cwd:$cwd,tool_input:{file_path:$file}}')
+HOOK_BYPASS_TASKS_MD_BACKEND_GUARD=1 HOOK_DECISIONS_LOG="$fixture/decisions.jsonl" \
+  /bin/bash "$script" <<<"$payload" >/dev/null 2>&1
+printf '%s\n' "Bypass env var: exit 0"

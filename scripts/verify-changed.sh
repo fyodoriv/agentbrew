@@ -178,9 +178,14 @@ if [[ "$dry_run" == 1 ]]; then
 fi
 
 step git diff --check "$base"
-step npx --yes @tasks-md/lint@0.10.2 --require-prereg TASKS.md
-if has '^TASKS\.md$'; then
-  step check_changed_task_predictions
+# This repo keeps its tasks in GitHub issues (Agentfile task_backend), so the
+# file lints run only while a TASKS.md exists. lint-tasks-stability.mjs below
+# still fails when a TASKS.md holds tasks under a non-file backend.
+if [[ -e TASKS.md ]]; then
+  step npx --yes @tasks-md/lint@0.10.2 --require-prereg TASKS.md
+  if has '^TASKS\.md$'; then
+    step check_changed_task_predictions
+  fi
 fi
 step node scripts/lint-tasks-stability.mjs TASKS.md
 step node scripts/check-rule-8-pattern-conformance.mjs

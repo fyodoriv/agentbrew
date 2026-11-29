@@ -36,7 +36,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
  * Author: 2026-05-26 partial impl of `vitest-test-for-scripts-add-task-sh`.
  */
 
-import { copyFileSync, mkdirSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync } from "node:fs";
 
 let tmpRoot: string;
 let scriptPath: string;
@@ -237,5 +237,67 @@ describe("add-task.sh", () => {
     expect(slice).not.toMatch(/^\s+-\s+\*\*ID\*\*:/m);
     expect(slice).toMatch(/^\s{2}\*\*Tags\*\*:/m);
     expect(slice).not.toMatch(/^\s+-\s+\*\*Tags\*\*:/m);
+  });
+});
+
+describe("add-task.sh with task_backend: github-issues", () => {
+  let ghLog: string;
+
+  beforeEach(() => {
+    writeFileSync(join(tmpRoot, "Agentfile.yaml"), "task_backend: github-issues\nrepo: owner/repo\n");
+    mkdirSync(join(tmpRoot, "bin"));
+    ghLog = join(tmpRoot, "gh.log");
+    const fakeGh = join(tmpRoot, "bin", "gh");
+    writeFileSync(
+      fakeGh,
+      `#!/bin/sh\nfor a in "$@"; do printf '%s\\n' "$a"; done > "${ghLog}"\necho https://github.com/owner/repo/issues/7\n`,
+    );
+    chmodSync(fakeGh, 0o755);
+  });
+
+  function runWithFakeGh(args: string[]): { stdout: string; exitCode: number } {
+    const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${join(tmpRoot, "bin")}:${process.env.PATH ?? ""}` };
+    delete env.BASH_ENV;
+    delete env.ENV;
+    try {
+      const stdout = execFileSync("bash", [scriptPath, ...args], {
+        encoding: "utf-8",
+        env,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      return { stdout, exitCode: 0 };
+    } catch (e) {
+      const err = e as { stdout?: string; status?: number };
+      return { stdout: err.stdout ?? "", exitCode: err.status ?? -1 };
+    }
+  }
+
+  it("files a gh issue with the template body and labels, and leaves TASKS.md alone", () => {
+    const before = readFileSync(tasksPath, "utf-8");
+    const { stdout, exitCode } = runWithFakeGh([
+      "--title",
+      "Users can file tasks as issues",
+      "--priority",
+      "P1",
+      "--hypothesis",
+      "One source stops conflicts",
+    ]);
+    expect(exitCode).toBe(0);
+    expect(stdout).toContain("filed a GitHub issue");
+    const args = readFileSync(ghLog, "utf-8").split("\n");
+    expect(args.slice(0, 4)).toEqual(["issue", "create", "--title", "Users can file tasks as issues"]);
+    const body = args[args.indexOf("--body") + 1];
+    expect(body).toBe("- **ID**: users-can-file-tasks-as-issues");
+    expect(args).toContain("- **Hypothesis**: One source stops conflicts");
+    expect(args.join(" ")).toContain("--label tasks.md --label priority/P1 --repo owner/repo");
+    expect(readFileSync(tasksPath, "utf-8")).toBe(before);
+  });
+
+  it("--dry-run prints the gh command and calls nothing", () => {
+    const { stdout, exitCode } = runWithFakeGh(["--title", "Dry issue", "--dry-run"]);
+    expect(exitCode).toBe(0);
+    expect(stdout).toContain("Would run: gh issue create");
+    expect(stdout).toContain("--label priority/P2");
+    expect(existsSync(ghLog)).toBe(false);
   });
 });

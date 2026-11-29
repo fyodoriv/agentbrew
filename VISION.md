@@ -157,7 +157,7 @@ All user stories live under [`docs/user-stories/`](user-stories/README.md) — e
 
 ## What We're Building — Status
 
-Every capability is in one of four lifecycle states. Changes of state track in [`TASKS.md`](../TASKS.md).
+Every capability is in one of four lifecycle states. Changes of state track in [GitHub issues](https://github.com/fyodoriv/agentbrew/issues?q=is%3Aissue+is%3Aopen+label%3Atasks.md).
 
 ### Shipped and staying
 

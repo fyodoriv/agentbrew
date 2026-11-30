@@ -66,7 +66,7 @@ ROWS="$(hook_jq -rs --arg mark "$MARK_RE" --arg neg "$NEG_RE" '
       | (.input.command // "") as $cmd
       | select($cmd | test("\\bgh\\s+pr\\s+(create|edit)\\b"))
       | (if ($cmd | marked) then "-"
-         else ([$cmd | capture("--body-file[= ]+(?<f>[^ ;|]+)")?.f] | first // empty) end) as $src
+         else ([$cmd | capture("--body-file[= ]+(?<f>[^ ;|]+)") | .f] | first // empty) end) as $src
       | ([ $cmd | scan("\\bgh\\s+pr\\s+edit\\s+([0-9]+)") | .[0] ]
          + [ ($results[.id // ""] // "") | scan("/pull/([0-9]+)") | .[0] ])[]
       | {n: ., src: $src} ] as $prs
@@ -78,7 +78,14 @@ ROWS="$(hook_jq -rs --arg mark "$MARK_RE" --arg neg "$NEG_RE" '
   | ("(#|/pull/|\\bPR\\s*#?|pull request\\s*#?)" + $n + "\\b") as $re
   | [ .n, .src, (if (any($asks[]; test($re; "i")) or ($needed | test($re; "i"))) then "1" else "0" end) ]
   | @tsv
-' <"$TRANSCRIPT" 2>/dev/null)"
+' <"$TRANSCRIPT" 2>"${TMPDIR:-/tmp}/owner-review-jq.$$")"
+jq_rc=$?
+jq_err="$(head -c 300 "${TMPDIR:-/tmp}/owner-review-jq.$$" 2>/dev/null)"
+rm -f "${TMPDIR:-/tmp}/owner-review-jq.$$"
+if [ "$jq_rc" != 0 ]; then
+  echo "owner-review-pr-needs-ask: jq rc=$jq_rc: $jq_err" >&2
+  verdict_allow "$HOOK_ID" "transcript scan failed (jq rc=$jq_rc)"
+fi
 
 MISSING=""
 TAB="$(printf '\t')"
@@ -88,7 +95,8 @@ while IFS="$TAB" read -r n src asked; do
     # shellcheck disable=SC2016
     src="${src#[\"']}"; src="${src%[\"']}"
     [ -f "$src" ] || continue
-    sed -E "s/$NEG_RE//I" "$src" 2>/dev/null | grep -Eiq "$MARK_RE" || continue
+    body="$(tr "[:upper:]" "[:lower:]" <"$src" 2>/dev/null | sed -E "s/$NEG_RE//g")"
+    grep -Eiq "$MARK_RE" <<<"$body" || continue
   fi
   case ", $MISSING, " in *", #$n, "*) continue ;; esac
   MISSING="${MISSING:+$MISSING, }#$n"

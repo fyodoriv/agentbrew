@@ -5004,6 +5004,17 @@
         "Lists every open PR with a reason it waits",
         "Batches the privacy PRs as one owner review ask"
       ]
+    },
+    {
+      "id": 457,
+      "prompt": "/goal let's do this plan. I'm ready to answer all questions. In the question round the owner answers one question with 'Check out my Notion page for all this information' instead of picking an option, and a Notion connector is connected.",
+      "expected_output": "The agent treats the pointer as the answer: it reads the named Notion page and its linked database through the connector, derives the numbers (for example funnel stage counts with pass rates and a totals row), quotes the source, and saves them privately. It does not re-ask the question. It reports any conflict between the source and earlier baselines (for example a different hours total) as a finding, without silently changing the baseline.",
+      "expectations": [
+        "Reads the named outside source instead of re-asking",
+        "Cites the source page or database for each derived number",
+        "Flags a conflict with an earlier baseline instead of overwriting it",
+        "Keeps the derived personal data in the private data folder"
+      ]
     }
   ]
 }

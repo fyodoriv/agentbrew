@@ -20,9 +20,16 @@
 #
 # **What does NOT get blocked**:
 #   - Read-only sessions (no Write/Edit calls)
+#   - Edits outside any git working tree (scratch scripts in /tmp, $TMPDIR,
+#     ~/.cache, the agent scratchpad): no repo gate applies to them
 #   - Pure docs / markdown sessions (no code-shaped files touched)
-#   - A successful foreground check after the latest code edit
-#   - An explicit hosted run watch that reports success for the same run ID
+#   - A successful foreground check after the latest code edit, also as
+#     `cd <path> && <check>` (one leading cd only) or `uv run pytest`,
+#     `uv run ruff check`, `uv run pyright`
+#   - An explicit hosted run watch that reports success for the same run ID,
+#     also cut by one trailing `| tail -N` or `| head -N` when the visible
+#     output keeps the success line (a local check with a pipe never counts:
+#     the pipe hides its exit status)
 #
 # **Bypass**: `HOOK_BYPASS_VERIFY_BEFORE_COMPLETION=1` for the genuinely
 # read-only sessions that the heuristic miscategorizes (rare). Or
@@ -67,8 +74,31 @@ if [ -z "$TRANSCRIPT_PATH" ] || [ ! -f "$TRANSCRIPT_PATH" ]; then
   verdict_bypass "$HOOK_ID" "no transcript path (best-effort)"
 fi
 
+# An edit counts only inside a git working tree. A throwaway script in a
+# scratch folder (/tmp, $TMPDIR, ~/.cache, the agent scratchpad) has no gate.
+# A path that does not exist yet is judged by its nearest existing folder.
+# Only git's own "not a git repository" answer skips an edit. Without git,
+# for a relative path, or on any other git error, the edit still counts.
+in_no_work_tree() {
+  local dir answer
+  case "$1" in /*) ;; *) return 1 ;; esac
+  dir="$(dirname "$1")"
+  while [ ! -d "$dir" ]; do dir="$(dirname "$dir")"; done
+  if answer="$(env -u GIT_DIR -u GIT_WORK_TREE LC_ALL=C git -C "$dir" rev-parse --is-inside-work-tree 2>&1)"; then
+    return 1
+  fi
+  case "$answer" in *"not a git repository"*) return 0 ;; *) return 1 ;; esac
+}
+OUTSIDE='[]'
+if command -v git >/dev/null 2>&1; then
+  OUTSIDE="$(hook_jq -nr --arg mode edited-paths -f "$__HOOK_LIB_DIR/verification-results.jq" "$TRANSCRIPT_PATH" 2>/dev/null |
+    sort -u | while IFS= read -r path; do
+      if [ -n "$path" ] && in_no_work_tree "$path"; then printf '%s\n' "$path"; fi
+    done | hook_jq -Rnc '[inputs]')" || OUTSIDE='[]'
+fi
+
 # The parser counts this turn's edits and matches checks to successful results.
-COUNTS="$(hook_jq -nr -f "$__HOOK_LIB_DIR/verification-results.jq" "$TRANSCRIPT_PATH" 2>/dev/null)" ||
+COUNTS="$(hook_jq -nr --argjson outside "$OUTSIDE" -f "$__HOOK_LIB_DIR/verification-results.jq" "$TRANSCRIPT_PATH" 2>/dev/null)" ||
   verdict_bypass "$HOOK_ID" "could not read the transcript"
 IFS=$'\t' read -r CODE_EDITS VERIFY_CMDS <<< "$COUNTS"
 

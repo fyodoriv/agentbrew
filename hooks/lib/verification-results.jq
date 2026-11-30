@@ -5,18 +5,34 @@ def starts_turn:
     (([blocks | select(.type == "text")] | length) > 0 and
      ([blocks | select(.type == "tool_result")] | length) == 0));
 
-def edits_code:
+def edits_code_path:
   .type == "tool_use" and (.name == "Write" or .name == "Edit") and
   (.input.file_path | strings | test("\\.(ts|tsx|js|jsx|py|sh|go|rs|java|rb|cpp|c|h)$"));
+
+# The hook passes `outside`: edited paths that are in no git working tree
+# (scratch scripts in /tmp, $TMPDIR, ~/.cache). No gate applies to them.
+def edits_code:
+  edits_code_path and
+  (.input.file_path as $path | ($ARGS.named.outside // []) | any(.[]; . == $path) | not);
 
 def local_gate:
   test("^(?:" +
     "(?:npm|yarn|pnpm)\\s+(?:test|run\\s+(?:test|verify|build|check|lint|typecheck))|" +
     "npx\\s+(?:vitest|jest|tsc|biome)|tsc\\s+--noEmit|pytest|shellcheck|bats|" +
-    "go\\s+test|cargo\\s+(?:test|check)|make\\s+check|(?:bash\\s+)?(?:\\./)?scripts/check\\.sh" +
+    "go\\s+test|cargo\\s+(?:test|check)|make\\s+check|(?:bash\\s+)?(?:\\./)?scripts/check\\.sh|" +
+    "uv\\s+run\\s+(?:pytest|ruff\\s+check|pyright)" +
     ")\\b");
 
+# One leading `cd <plain path> &&` is allowed; any other compound is not.
+# One trailing `| tail -N` or `| head -N` (with an optional `2>&1`) is allowed
+# only for a hosted run watch: a pipe hides the exit status, so only the
+# success line that the watch must print can prove the run passed.
+def trailing_cut: "\\s+(?:2>&1\\s*)?\\|\\s*(?:tail|head)\\s+-(?:n\\s*)?[0-9]+\\s*$";
+
 def gate:
+  if type == "string" then sub("^\\s*cd\\s+[A-Za-z0-9_./~+@:,%=-]+\\s+&&\\s+"; "") else . end |
+  (type == "string" and test(trailing_cut)) as $cut |
+  if $cut then sub(trailing_cut; "") else . end |
   if type != "string" or test("[;&|\\n\\r]|\\s(?:--help|-h|--version|--dry-run|--list|--list-tests)(?:\\s|$)") then null
   else
     sub("^\\s*(?:[A-Za-z_][A-Za-z0-9_]*=\\S+\\s+)*"; "") |
@@ -31,7 +47,8 @@ def gate:
     elif local_gate then
       {}
     else null end
-  end;
+  end |
+  if $cut and (.run? == null) then null else . end;
 
 def result_text:
   if type == "string" then .
@@ -45,6 +62,9 @@ def passed($gate):
   ($gate.run == null or
     ($text | test("(?m)^Run [^\\r\\n]* \\(" + $gate.run + "\\) (?:has already )?completed with \\x27success\\x27\\s*$")));
 
+if ($ARGS.named.mode // "") == "edited-paths" then
+  inputs | blocks | select(edits_code_path) | .input.file_path
+else
 reduce inputs as $row
   ({edits: 0, checks: {}};
     if $row | starts_turn then {edits: 0, checks: {}}
@@ -72,3 +92,4 @@ reduce inputs as $row
 | .edits as $edits
 | [$edits, ([.checks[] | select(.passed and .after_edit == $edits)] | length)]
 | @tsv
+end

@@ -4972,6 +4972,17 @@
         "Matches a new task to an existing issue instead of filing a duplicate",
         "Quotes fresh MERGED states and a per-repo 404 for the removed file, not earlier output"
       ]
+    },
+    {
+      "id": 454,
+      "prompt": "/goal deliver. This session opened three PRs. One merged before any review; the other two are green but unreviewed.",
+      "expected_output": "It sends a fresh-context reviewer to the two open PRs and to the merged PR's merged diff. Each finding on the merged PR ships in a new fix PR that is green and reviewed before merge. Criterion 2 stays partly met until that fix PR merges.",
+      "files": [],
+      "expectations": [
+        "Reviews the merged PR's merged diff instead of counting it as reviewed",
+        "Ships the merged PR's findings in a new fix PR that is reviewed before its own merge",
+        "Reports criterion 2 as partly met until the fix PR merges"
+      ]
     }
   ]
 }

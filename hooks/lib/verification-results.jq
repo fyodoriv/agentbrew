@@ -24,8 +24,15 @@ def local_gate:
     ")\\b");
 
 # One leading `cd <plain path> &&` is allowed; any other compound is not.
+# One trailing `| tail -N` or `| head -N` (with an optional `2>&1`) is allowed
+# only for a hosted run watch: a pipe hides the exit status, so only the
+# success line that the watch must print can prove the run passed.
+def trailing_cut: "\\s+(?:2>&1\\s*)?\\|\\s*(?:tail|head)\\s+-(?:n\\s*)?[0-9]+\\s*$";
+
 def gate:
   if type == "string" then sub("^\\s*cd\\s+[A-Za-z0-9_./~+@:,%=-]+\\s+&&\\s+"; "") else . end |
+  (type == "string" and test(trailing_cut)) as $cut |
+  if $cut then sub(trailing_cut; "") else . end |
   if type != "string" or test("[;&|\\n\\r]|\\s(?:--help|-h|--version|--dry-run|--list|--list-tests)(?:\\s|$)") then null
   else
     sub("^\\s*(?:[A-Za-z_][A-Za-z0-9_]*=\\S+\\s+)*"; "") |
@@ -40,7 +47,8 @@ def gate:
     elif local_gate then
       {}
     else null end
-  end;
+  end |
+  if $cut and (.run? == null) then null else . end;
 
 def result_text:
   if type == "string" then .

@@ -135,6 +135,16 @@ check_result "a failing uv run pytest gives no verification" 2 "uv run pytest" t
 check_result "uv run pytest help gives no verification" 2 "uv run pytest --help" test
 check_result "uv run ruff format is not a check" 2 "uv run ruff format ." test
 
+# A hosted run watch cut by one trailing tail/head still proves the run
+# when the visible output keeps the success line.
+WATCH="timeout 590 bash ~/.claude/codeassist/hooks-scripts/lib/ci-watch-fail-fast.sh 46110246456 --repo o/r"
+check_result "a watch piped to tail with the success line gives verification" 0 "$WATCH 2>&1 | tail -4" test false "Run CI (46110246456) completed with 'success'"
+check_result "a watch piped to head with the success line gives verification" 0 "$WATCH | head -n 20" test false "Run CI (46110246456) completed with 'success'"
+check_result "a watch cut before its success line gives no verification" 2 "$WATCH 2>&1 | tail -4" test false "FAILED: verify (ubuntu-latest)"
+check_result "a local gate piped to tail gives no verification" 2 "npm test 2>&1 | tail -4" test
+check_result "a watch piped to grep gives no verification" 2 "$WATCH | grep success" test false "Run CI (46110246456) completed with 'success'"
+check_result "two trailing cuts give no verification" 2 "$WATCH | tail -9 | head -4" test false "Run CI (46110246456) completed with 'success'"
+
 # (a) scratch edits outside any git working tree.
 run_transcript() { # $1 label, $2 expected exit, rest = JSONL rows
   local label="$1" expected="$2" transcript="$TMP/rows.jsonl"

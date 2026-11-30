@@ -26,7 +26,10 @@
 #   - A successful foreground check after the latest code edit, also as
 #     `cd <path> && <check>` (one leading cd only) or `uv run pytest`,
 #     `uv run ruff check`, `uv run pyright`
-#   - An explicit hosted run watch that reports success for the same run ID
+#   - An explicit hosted run watch that reports success for the same run ID,
+#     also cut by one trailing `| tail -N` or `| head -N` when the visible
+#     output keeps the success line (a local check with a pipe never counts:
+#     the pipe hides its exit status)
 #
 # **Bypass**: `HOOK_BYPASS_VERIFY_BEFORE_COMPLETION=1` for the genuinely
 # read-only sessions that the heuristic miscategorizes (rare). Or

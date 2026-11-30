@@ -150,7 +150,7 @@ For inline comments, include the target lines in the proposed review. Send
 the whole draft to a fresh judge subagent with the PR facts, as
 [references/draft-judge.md](references/draft-judge.md) says. Fix each
 `REJECTED` line in `merged.json` or `verdicts.json` (never in `report.md`,
-which `report` rewrites), re-run `report`, and judge again, at most 3 rounds.
+which `report` rewrites), re-run `report`, and judge again, at most 2 rounds.
 After `APPROVED`, run the separate
 [fresh-reader review](../../../docs/shared-rules.md#fresh-reader-review) in the
 shared rules. Give the fresh reader the exact artifact the user will see,

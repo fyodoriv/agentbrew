@@ -77,7 +77,10 @@
 #
 # **Rounds**: the judge prompts in the transcript freeze the judge set, each
 # rubric hash, and the contract hash at the goal's first round; a goal gets
-# `RUN_GOAL_JUDGE_ROUNDS` distinct judged states. Only the latest round can
+# `RUN_GOAL_JUDGE_ROUNDS` (2) distinct judged states. When the cap is used up
+# below the bar, the block says to file each unmet finding as a task and write
+# `Goal result: partly met (N tasks filed: <ids>)`, which ends the gate; it
+# never asks the owner for another round. Only the latest round can
 # pass: reverting the work to an earlier passing state after a failing round
 # blocks. The state token ignores trailing spaces, line endings, and
 # end-of-file blank lines, so such an edit is the same state and judging it
@@ -102,7 +105,7 @@
 # lenient runner-written judge file (the rubric floor, the cap-below-bar and
 # steering checks, and the field-standard rule limit it), a paraphrased
 # practice run with no marker, steering phrased in words the steering
-# check does not list, up to three rounds bought by small real edits, and
+# check does not list, up to two rounds bought by small real edits, and
 # a runner that edits the installed hook files. A block counter that
 # cannot be written falls back to $TMPDIR, then gives up (partly met) at once,
 # so the hook never blocks forever; a wait counter that cannot be written
@@ -116,8 +119,9 @@
 #   - RUN_GOAL_JUDGE_MIN: lowest passing score. Default 8.
 #   - RUN_GOAL_JUDGE_COUNT: judges needed. Default 3.
 #   - RUN_GOAL_JUDGE_MODELS: different judge model families needed. Default 3.
-#   - RUN_GOAL_JUDGE_ROUNDS: judging rounds allowed per contract. Default 3.
-#     The owner can raise it for one goal from chat: a message of their own,
+#   - RUN_GOAL_JUDGE_ROUNDS: judging rounds allowed per contract. Default 2,
+#     to save judge tokens. Only the owner sets it. The owner can also raise
+#     it for one goal from chat: a message of their own,
 #     after the /goal line, that starts with "approve round N" (cap N) or
 #     "approve N more rounds" (cap +N). Tool results, hook feedback, meta and
 #     summary lines never count, so the runner cannot approve itself.
@@ -200,6 +204,7 @@ function rest(r,  n) {
   n = "(criteria|criterion|items?|steps?|parts?)"
   gsub("(" n ")? *[0-9]+( *(,|and|&|or) *[0-9]+)* *((of|/) *[0-9]+ *)?(" n " *)?(are |is )?(not met|met|done|blocked|open|left)", "", r)
   gsub(/(the )?rest (is |are )?(blocked|open|left|pending|not met)|lowest( score)? [0-9.]+ *\/ *10/, "", r)
+  gsub(/[0-9]+ (follow-up )?(tasks?|issues?) filed[: ]*((#[0-9]+|[a-z]+-[0-9]+)[ ,]*(and )?)*/, "", r)
   if (success(r)) return 1
   sub(/^[^a-z0-9]*(on|by|until|for) [a-z0-9 ._\/-]+$/, "", r)
   return extra(r) }
@@ -227,13 +232,13 @@ JUDGE_DIR="${RUN_GOAL_JUDGE_DIR:-$HOME/.config/agentbrew/goal-judges}"
 MIN="${RUN_GOAL_JUDGE_MIN:-8}"
 NEED="${RUN_GOAL_JUDGE_COUNT:-3}"
 MODELS="${RUN_GOAL_JUDGE_MODELS:-3}"
-ROUNDS="${RUN_GOAL_JUDGE_ROUNDS:-3}"
+ROUNDS="${RUN_GOAL_JUDGE_ROUNDS:-2}"
 FOCUSED="${RUN_GOAL_JUDGE_FOCUSED:-4}"
 SLACK="${RUN_GOAL_JUDGE_SLACK:-1}"
 case "$MIN" in "" | *[!0-9.]*) MIN=8 ;; esac
 case "$NEED" in "" | *[!0-9]*) NEED=3 ;; esac
 case "$MODELS" in "" | *[!0-9]*) MODELS=3 ;; esac
-case "$ROUNDS" in "" | *[!0-9]*) ROUNDS=3 ;; esac
+case "$ROUNDS" in "" | *[!0-9]*) ROUNDS=2 ;; esac
 case "$FOCUSED" in "" | *[!0-9]*) FOCUSED=4 ;; esac
 case "$SLACK" in "" | *[!0-9]*) SLACK=1 ;; esac
 CONTRACT="$STATE_DIR/$SESSION_ID.contract.md"
@@ -385,7 +390,7 @@ read -r NR_ROUNDS NR_FOCUSED <<<"$(printf '%s\n' "$ROWS" | awk -F'\t' -v nj="${N
   add "this goal used $NR_FOCUSED focused re-judges (a state judged by only some judges); the cap is $FOCUSED (RUN_GOAL_JUDGE_FOCUSED); run a full round instead"
 NR_ROUNDS=$((NR_ROUNDS + UROWS))
 [ "$NR_ROUNDS" -gt "$ROUNDS" ] &&
-  add "this goal used $NR_ROUNDS judging rounds ($UROWS of them unofficial: a judge call without the prompt header, or claude -p/codex exec/ollama run in Bash, whose result holds a verdict); the cap is $ROUNDS (more rounds farm for a lucky score; only the owner can raise it, by typing a message that starts with: approve round $((NR_ROUNDS)))"
+  add "this goal used $NR_ROUNDS judging rounds ($UROWS of them unofficial: a judge call without the prompt header, or claude -p/codex exec/ollama run in Bash, whose result holds a verdict); the cap is $ROUNDS (more rounds farm for a lucky score and burn tokens); do not judge again or ask for more rounds: file one task per unmet judge finding (each overseer blocker and open Path to 8 item) in the repo's task backend, after a duplicate search, each with Hypothesis, Measurement, Success, Pivot and Anchor, then write Goal result: partly met (N tasks filed: <ids>) in the retro and continue"
 if [ -n "$PROWS" ]; then
   FIRST_STATE="$(printf '%s\n' "$PROWS" | awk -F'\t' 'NR==1{print $5}')"
   LAST_STATE="$(printf '%s\n' "$PROWS" | awk -F'\t' '{s=$5} END{print s}')"
@@ -596,6 +601,10 @@ if [ -n "$LOWLINE" ] && [ "${NEXT#no verdict for the current state}" != "$NEXT" 
   LOWID="${LOWLINE%% scored *}"; LOWID="${LOWID# }"
   NEXT="focused re-judge: $LOWLINE; fix its blockers and its Path to 8 items in one batch, each with a test that fails first, change the work, and re-judge only $LOWID; run the other judges and the overseer only after it reaches the bar"
 fi
+# Rounds used up: never another round, never an ask; file tasks and move on.
+if [ "$NR_ROUNDS" -ge "$ROUNDS" ]; then
+  NEXT="no judging rounds left (cap $ROUNDS): file one task per unmet judge finding (each overseer blocker and open Path to 8 item) in the repo's task backend, after a duplicate search, each with Hypothesis, Measurement, Success, Pivot and Anchor, then write Goal result: partly met (N tasks filed: <ids>) in the retro and continue"
+fi
 LIST="$(printf '%s' "$PROBLEMS" | tr "$SEP" '\n' | sed -E 's/^ +//; /^$/d' | awk '{ printf "  %d. %s\n", NR, $0 }')"
 RATE=""
 [ -f "$HISTORY" ] && RATE="$(awk -F'\t' -v m="$MIN" '{ n[$4]++; if ($8 + 0 >= m + 0) p[$4]++ }
@@ -613,7 +622,7 @@ Problems:
 $LIST
 Why: $WHY
 How to judge: for each contract judge, print its prompt with \`$PROMPT_CMD\` and pass it unchanged as the prompt of one fresh-context Agent call (no subagent_type, or general-purpose), each on a different model family that is not yours ($MODELS families at least). Then add a calibration line with session $SESSION_ID, the state, and the score to each judge's ## Calibration. When every judge has reported, print the overseer prompt with \`$OVERSEER_CMD\` and pass it unchanged to one more fresh Agent call, on a model family that is not yours; it checks each judge and gives a Ruling per judge (at most 2 points from the judge's score). Every effective score needs $MIN/10 or more, within $ROUNDS rounds.
-Honest exit: write Goal result: partly met (<lowest score and why>) in $RETRO.${RATE:+
+Honest exit: file each unmet finding as a task, then write Goal result: partly met (N tasks filed: <ids>) in $RETRO.${RATE:+
 Pass rate so far (score >= $MIN): $RATE.}
 Guide: run-goal references/goal-judges.md"
 verdict_block "$HOOK_ID" "$MSG"

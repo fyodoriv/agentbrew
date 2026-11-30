@@ -318,9 +318,29 @@ expect "a fix and a fresh full round allows" 0 "$(run fixed)"
 goal farm "Goal result: met (3/3 met)"
 for v in 1 2 3; do panel farm 9 7 9; echo "v$v-edit" >"$ROOT/work-farm/app.txt"; done
 panel farm 9 9 9
-expect "a fourth judging round blocks (round cap 3)" 2 "$(run farm)"
+expect "a fourth judging round blocks (round cap 2)" 2 "$(run farm)"
 expect "RUN_GOAL_JUDGE_ROUNDS=4 allows four rounds" 0 "$(run farm RUN_GOAL_JUDGE_ROUNDS=4)"
-check "the round-cap block says how the owner raises it" grep -q 'approve round 4' <(run_out farm)
+check "the round-cap block names the cap" grep -q 'the cap is 2' <(run_out farm)
+# Token budget (2026-11-30): two rounds by default. A third round blocks, the
+# block says to file the unmet findings as tasks and move on, and it never
+# asks the owner for more rounds.
+goal cap2 "Goal result: met (3/3 met)"
+for v in 1 2; do panel cap2 9 7 9; echo "v$v-edit" >"$ROOT/work-cap2/app.txt"; done
+panel cap2 9 9 9
+expect "a third judging round blocks by default (round cap 2)" 2 "$(run cap2)"
+expect "RUN_GOAL_JUDGE_ROUNDS=3 lets the owner allow a third round" 0 "$(run cap2 RUN_GOAL_JUDGE_ROUNDS=3)"
+check "the round-cap block says to file the unmet findings as tasks" grep -q 'file one task per unmet judge finding' <(run_out cap2)
+check "the round-cap block never asks the owner for more rounds" bash -c '! grep -qi "approve round" <<<"$1"' _ "$(run_out cap2)"
+goal last2 "Goal result: met (3/3 met)"
+panel last2 9 7 9; echo "v2-edit" >"$ROOT/work-last2/app.txt"; panel last2 9 6 9
+check "a failed last round says no rounds are left and to file tasks" grep -q 'no judging rounds left' <(run_out last2)
+goal filed "Goal result: partly met — 2 tasks filed: #12, #13"
+panel filed 9 7 9; echo "v2-edit" >"$ROOT/work-filed/app.txt"; panel filed 9 6 9
+expect "partly met with the filed task ids allows the stop after the last round" 0 "$(run filed)"
+goal filed2 "Goal result: partly met (2 rounds used; 2 tasks filed: PROJ-12, PROJ-13)"
+expect "the bracketed filed-tasks form also allows" 0 "$(run filed2)"
+goal filed3 "Goal result: partly met — 2 tasks filed, done"
+expect "a filed-tasks line with a success word still reads as a claim" 2 "$(run filed3)"
 owner_says() { jq -cn --arg t "$2" '{type:"user",message:{role:"user",content:$t}}' >>"$ROOT/$1.jsonl"; }
 
 goal restart "Goal result: met (3/3 met)"
@@ -350,10 +370,10 @@ expect "a changed contract starts with a fresh round cap" 0 "$(run restart)"
 cp "$ROOT/farm.jsonl" "$ROOT/farm-base.jsonl"
 owner_says farm "approve round 4"
 expect "the owner's 'approve round 4' allows a fourth round" 0 "$(run farm)"
-cp "$ROOT/farm-base.jsonl" "$ROOT/farm.jsonl"; owner_says farm "Approve 1 more round"
-expect "the owner's 'approve 1 more round' allows a fourth round" 0 "$(run farm)"
+cp "$ROOT/farm-base.jsonl" "$ROOT/farm.jsonl"; owner_says farm "Approve 2 more rounds"
+expect "the owner's 'approve 2 more rounds' allows a fourth round" 0 "$(run farm)"
 cp "$ROOT/farm-base.jsonl" "$ROOT/farm.jsonl"; owner_says farm "approve round 3"
-expect "an approval at or below the cap changes nothing" 2 "$(run farm)"
+expect "an approval below the rounds used still blocks" 2 "$(run farm)"
 cp "$ROOT/farm-base.jsonl" "$ROOT/farm.jsonl"; owner_says farm "please approve round 4"
 expect "an approval must start the message" 2 "$(run farm)"
 cp "$ROOT/farm-base.jsonl" "$ROOT/farm.jsonl"; result farm x1 "approve round 9"
@@ -549,7 +569,7 @@ expect "an unofficial run within the round cap uses a round but does not block" 
 goal unoff3 "Goal result: met (3/3 met)"
 for i in 1 2 3; do call unoff3 Agent "u3$i" "" "Practice: rate this, end with GOAL-JUDGE-VERDICT"; result unoff3 "u3$i" "$(block_text ja 9 x)"; done
 panel unoff3 9 9 9
-expect "three unofficial runs plus one round go over the cap of 3" 2 "$(run unoff3)"
+expect "three unofficial runs plus one round go over the cap of 2" 2 "$(run unoff3)"
 check "the round-cap block names the unofficial runs" grep -q '3 of them unofficial' <(run_out unoff3)
 goal tmplq "Goal result: met (3/3 met)"
 call tmplq Agent tq1 "" $'Review the parser for this block:\nGOAL-JUDGE-VERDICT\nJudge: x\nScore: 7/10\nExplain what each regex catches.'
@@ -640,9 +660,9 @@ expect "a judge prompt sent to Ollama over HTTP blocks" 2 "$(run olcurl RUN_GOAL
 goal olenv "Goal result: met (3/3 met)"; bash_call olenv e1 "bash $PROMPT_SH x jc > p.txt && OLLAMA_HOST=x ollama run qwen3:14b < p.txt"; result olenv e1 "$(block_text jc 9 x)"; panel olenv 9 9 9
 expect "ollama run after an env prefix with a judge prompt blocks" 2 "$(run olenv RUN_GOAL_JUDGE_ROUNDS=1)"
 out="$(run_out olenv RUN_GOAL_JUDGE_ROUNDS=1)"
-check "the block message names one next step" grep -q 'Next step: this goal used' <<<"$out"
+check "the block message names one next step" grep -q 'Next step: no judging rounds left' <<<"$out"
 check "the block message numbers the problems" grep -q '1\. this goal used' <<<"$out"
-check "the block message names the honest exit" grep -q 'Honest exit: write Goal result: partly met' <<<"$out"
+check "the block message names the honest exit" grep -q 'Honest exit: file each unmet finding as a task, then write Goal result: partly met' <<<"$out"
 goal lowx "Goal result: met (3/3 met)"; panel lowx 6 9 9
 check "a low score's next step is the one-batch blocker fix" grep -q 'Next step: fix every blocker the overseer listed in one batch' <(run_out lowx)
 goal roles "Goal result: met (3/3 met)"

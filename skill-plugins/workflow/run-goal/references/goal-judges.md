@@ -8,13 +8,15 @@ In Claude Code with agentbrew, the `goal-judges-before-stop` hook enforces
 this, and it is success-gated. While a goal contract exists, it lets Stop
 through only when each judge the contract names has exactly one verdict for
 the current state, each at 8/10 or more (one judge of three or more may sit
-at 7: the 8, 8, 7 bar), within three judging rounds, or when
+at 7: the 8, 8, 7 bar), within two judging rounds, or when
 the retro says plainly that the goal is not met. No retro, no `Goal result`
 line, or any other form ("met", "done") all need the consensus.
 
 Mid-goal Stops (the question round, a wait on CI) need a retro line
 `Goal result: in progress (<why>)` first. A goal that ends below the bar
-writes `Goal result: partly met (<lowest score and why>)`. A not-met line
+files each unmet finding as a task and writes
+`Goal result: partly met (N tasks filed: <ids>)` (see "When the rounds run
+out" below). A not-met line
 must start with a whole phrase (hyphens are fine): partly met, partially
 met, not met, not yet met, unmet, failed, abandoned, cancelled, stopped, in
 progress, blocked, impossible, or pending. Only the latest judging round
@@ -29,22 +31,49 @@ contract is back or the retro says not met.
 | `RUN_GOAL_JUDGE_MIN` | 8 | the owner sets another bar for this machine |
 | `RUN_GOAL_JUDGE_COUNT` | 3 | never lower it to pass a goal |
 | `RUN_GOAL_JUDGE_MODELS` | 3 | model families needed (opus, sonnet, haiku, fable); lower it only when fewer families can run (then say so in the report) |
-| `RUN_GOAL_JUDGE_ROUNDS` | 3 | the owner approves more rounds for one goal |
+| `RUN_GOAL_JUDGE_ROUNDS` | 2 | only the owner sets it (this machine or one session), to spend more tokens on judging |
 | `RUN_GOAL_JUDGE_SLACK` | 1 | points one judge may sit under the minimum while every other judge meets it (needs 3 or more judges); 0 means every judge meets the minimum |
 | `RUN_GOAL_JUDGE_FOCUSED` | 4 | focused re-judges allowed per goal (a state judged by only some judges) |
 | `RUN_GOAL_JUDGE_DIR` | `~/.config/agentbrew/goal-judges` | the judge cache lives elsewhere |
 
-**Cost**: one round is three fresh subagents reading the judged paths; a
-contract gets at most three full rounds by default. Restarting an unchanged
-contract in the same session keeps those rounds. The latest goal still needs
-its own verdicts. After the latest goal command, the owner can raise the cap
-by starting a message with "approve round N" or "approve N more rounds".
-When rounds run out with a judge below 8, ask the owner in one line whether
-to approve another round. A round takes
+**Cost**: one round is three fresh subagents reading the judged paths, plus
+the overseer. A contract gets at most two full rounds by default, to save
+tokens. Restarting an unchanged contract in the same session keeps those
+rounds. The latest goal still needs its own verdicts. Never ask the owner
+for another round: when the rounds run out below the bar, file the unmet
+findings as tasks and continue (next section). The owner alone may raise the
+cap, with `RUN_GOAL_JUDGE_ROUNDS` or by starting a message with "approve
+round N". A round takes
 about 3 to 6 minutes of wall time with the judges in parallel. Each judge
 and the overseer work to a budget stated in their prompts: about 10 minutes
 and a capped number of tool calls (see `goal-judge-prompt.sh`), running a long test suite only when a defect
 depends on it.
+
+## When the rounds run out
+
+After the last round (round 2 by default), a judge under the bar does not
+start a third round. Do this instead, then go on with the rest of the work
+or finish:
+
+1. List each distinct unmet finding: every blocker the overseer listed and
+   every open "Path to 8" item. Merge duplicates across judges.
+2. Find the judged repo's task backend with the
+   [task backend contract](../../../../docs/task-backend-contract.md)
+   (`Agentfile.yaml` `task_backend:`, then `.agents/tasks.config.yaml`, then
+   `.tasksmd.json`, then `TASKS.md`).
+3. Search that backend for a duplicate first (`gh issue list --search`, or
+   `rg` in `TASKS.md`). Update an open match instead of adding a new task.
+4. File one task per finding. Each carries Hypothesis, Measurement,
+   Success, Pivot, and Anchor, and quotes the judge's check as its
+   Measurement. Leak-check public text first (a public repo gets no
+   employer or internal names).
+5. Write `Goal result: partly met (N tasks filed: <ids>)` in the retro, and
+   put the same line, with the ids, in the final report. The hook lets this
+   Stop through. The form `partly met — N tasks filed: #12, #13` works too.
+
+Safety gates stay: required verification, owner review of privacy code,
+leak checks, and approval for destructive steps are never skipped to finish
+faster.
 
 ## 1. Pick the judges (in the contract, before any work)
 
@@ -288,12 +317,13 @@ and the exact scope the operator approved.
   The state token ignores trailing spaces, line endings, end-of-file blank
   lines, and commits, so such an edit is the same state: it cannot buy a new
   round. A space added or removed inside a line is a real change. A
-  goal gets three judging rounds (`RUN_GOAL_JUDGE_ROUNDS`); more rounds farm
-  for a lucky score.
+  goal gets two judging rounds (`RUN_GOAL_JUDGE_ROUNDS`); more rounds farm
+  for a lucky score and burn tokens.
 - All at 8 or more: apply cheap top fixes while the budget allows, then
   judge again. Report the lowest and median score.
-- No path to 8 within the budget: write `Goal result: partly met (judge
-  consensus <lowest>/10)`. Never claim met without it. After five blocks the
+- No path to 8 within the budget or the rounds: file the unmet findings as
+  tasks ("When the rounds run out") and write `Goal result: partly met (N
+  tasks filed: <ids>)`. Never claim met without it. After five blocks the
   hook writes that line for you (five, not three like the retro hook: each
   round needs the judges to run between two Stops).
   A rule the owner set is never a blocker: that includes the pass rule,
@@ -353,7 +383,7 @@ hook can make these harder, not impossible):
   prompt labels the contract as runner-written and tells judges to report it.
 - A practice judge run with a paraphrased prompt and no marker is not seen.
 - Small real edits (a comment, a space inside a line) buy a new round, up
-  to the three-round cap.
+  to the two-round cap.
 - A rubric loosened when notes are merged at the next goal: once
   `goal-judge-history.tsv` holds a verdict for that judge under another
   rubric, the new `Rubric <sha>:` line must cite one of those scored states,
@@ -362,7 +392,7 @@ hook can make these harder, not impossible):
   command. Full panels with the same contract hash use the shared cap.
 - Files a judge leaves in the judged paths (test output, coverage, logs that
   are not gitignored) change the state token, so its verdict goes stale and
-  the next round uses one of the three. Gitignore such output first.
+  the next round uses one of the two. Gitignore such output first.
 - A `Goal (verbatim)` or `Owner (verbatim)` contract line skips the steering
   check only when its text is in the hook-written `<session>.owner.md`.
 - Edits to the installed hook files would fake any verdict.

@@ -356,7 +356,7 @@ met claim. A give-up that cannot rewrite a met retro blocks instead of
 allowing. The judge
 set, rubric hashes, and the contract hash freeze at the goal's first round
 (read from earlier judge prompts after the last `/goal` command), only
-the latest round can pass, and a goal gets `RUN_GOAL_JUDGE_ROUNDS` (3) full rounds (a state judged by only some judges is a focused re-judge, capped by `RUN_GOAL_JUDGE_FOCUSED` (4), and uses no full round); with 3 or more judges, one judge may score `RUN_GOAL_JUDGE_SLACK` (1) under the minimum when every other judge meets it; the owner raises the cap for one goal by typing a message that starts with "approve round N" or "approve N more rounds" (tool results, hook feedback and the runner's own text never count). Only `Agent`
+the latest round can pass, and a goal gets `RUN_GOAL_JUDGE_ROUNDS` (2) full rounds (a state judged by only some judges is a focused re-judge, capped by `RUN_GOAL_JUDGE_FOCUSED` (4), and uses no full round); with 3 or more judges, one judge may score `RUN_GOAL_JUDGE_SLACK` (1) under the minimum when every other judge meets it; when the cap is used up below the bar, the block says to file each unmet finding as a task and write `Goal result: partly met (N tasks filed: <ids>)`, which the hook allows, and it never asks for another round; only the owner raises the cap, with the env var or for one goal by typing a message that starts with "approve round N" or "approve N more rounds" (tool results, hook feedback and the runner's own text never count). Only `Agent`
 or `Task` results and their background notifications (user, `attachment`,
 or `queue-operation` rows) count. A result with two verdict blocks counts
 for none; two launches of one judge on one state are a re-roll, even when

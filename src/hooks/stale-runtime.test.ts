@@ -62,9 +62,10 @@ describe("staleRuntimeWarning", () => {
     expect(staleRuntimeWarning(runtime, [source])).toBeNull();
   });
 
-  it("stays quiet when the runtime is the source repo", () => {
-    const source = sourceRepo(["a-hook"]);
-    expect(staleRuntimeWarning(source, [source])).toBeNull();
+  it("stays quiet when the runtime is itself a source checkout behind a newer one", () => {
+    const runtime = sourceRepo(["a-hook"], "2020-01-01T00:00:00Z");
+    const newer = sourceRepo(["a-hook", "only-in-newer"], "2026-06-01T00:00:00Z");
+    expect(staleRuntimeWarning(runtime, [runtime, newer])).toBeNull();
   });
 
   it("skips missing or non-agentbrew source candidates", () => {
@@ -135,7 +136,11 @@ describe("staleRuntimeWarning", () => {
   it("ignores a git source whose manifest is not committed", () => {
     const runtime = repoWithHooks(["a-hook"]);
     const untracked = repoWithHooks(["a-hook", "only-untracked"]);
-    execFileSync("git", ["-C", untracked, "init", "-q"], { env: gitEnv(), stdio: "ignore" });
+    const env = gitEnv();
+    const git = (...args: string[]) => execFileSync("git", ["-C", untracked, ...args], { env, stdio: "ignore" });
+    git("init", "-q");
+    git("add", "package.json");
+    git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "other file");
     expect(staleRuntimeWarning(runtime, [untracked])).toBeNull();
   });
 
@@ -169,5 +174,25 @@ describe("staleRuntimeWarning", () => {
       if (saved === undefined) delete process.env.GIT_DIR;
       else process.env.GIT_DIR = saved;
     }
+  });
+
+  it("ranks sources by the manifest's commit, not by newer commits to other files", () => {
+    const runtime = repoWithHooks(["a-hook"]);
+    const current = sourceRepo(["a-hook", "new-hook"], "2026-06-01T00:00:00Z");
+    const oldClone = sourceRepo(["a-hook", "removed-later"], "2020-01-01T00:00:00Z");
+    const env = { ...gitEnv(), GIT_AUTHOR_DATE: "2027-01-01T00:00:00Z", GIT_COMMITTER_DATE: "2027-01-01T00:00:00Z" };
+    const git = (...args: string[]) => execFileSync("git", ["-C", oldClone, ...args], { env, stdio: "ignore" });
+    git("add", "package.json");
+    git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "later, unrelated");
+    const warning = staleRuntimeWarning(runtime, [oldClone, current]);
+    expect(warning).toContain("new-hook");
+    expect(warning).not.toContain("removed-later");
+  });
+
+  it("stays quiet when the committed source's manifest is now unreadable", () => {
+    const runtime = repoWithHooks(["a-hook"]);
+    const source = sourceRepo(["a-hook", "new-hook"]);
+    writeFileSync(join(source, "hooks", "manifest.yaml"), "hooks: [unclosed\n");
+    expect(staleRuntimeWarning(runtime, [source])).toBeNull();
   });
 });

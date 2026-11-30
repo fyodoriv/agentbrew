@@ -4972,6 +4972,16 @@
         "Matches a new task to an existing issue instead of filing a duplicate",
         "Quotes fresh MERGED states and a per-repo 404 for the removed file, not earlier output"
       ]
+    },
+    {
+      "id": 454,
+      "prompt": "/goal deliver: the session's PR is already merged. Its body has a before/after table written mid-work, and two later owner rules (a weekly fixed day and a one-week exception) changed the real numbers on main after that table was written.",
+      "expected_output": "Re-run the metric fresh on main's code and real data, compare it with the PR's table, and update the merged PR body when they differ. Count exactly what the fresh run prints (for example 51 of 52 fixed days, with the one exception named), never a rounded or remembered count, and only then mark the table criterion met.",
+      "expectations": [
+        "Re-runs the metric on main's code instead of quoting the earlier table",
+        "Updates the merged PR's before/after table when the fresh numbers differ, and reads it back",
+        "Reports exact counts from the fresh output and names the one exception instead of claiming all"
+      ]
     }
   ]
 }

@@ -139,6 +139,9 @@ self-contained HTML file or give its full path. It holds:
 - **Draft:** each draft PR link and its pending task ids.
 - **Needs you:** each owner step with its task id, explained in plain words:
   what it is, why only the owner can do it, and what it changes.
+- **Waiting on the owner's approval:** each PR, with a one-tap merge ask in
+  chat right away (Merge / Not yet). Never leave a PR as "ready for review";
+  on a yes, merge as soon as the hosted checks are green.
 - **Dropped / asked:** anything you deleted, and the questions.
 
 In chat, give the page link and one line (delivered N, drafted M), then ask
@@ -161,4 +164,5 @@ an open PR:
 2. **Red checks:** reproduce the failure locally, fix it, push.
 3. **Review comments:** fix or answer each one, then resolve it.
 4. **Green, nothing pending:** mark it ready (`gh pr ready <number>`) and merge per the repo's
-   delivery rules. A PR that only waits on a person stays as it is; say so.
+   delivery rules. A PR that only waits on the owner's approval gets a
+   one-tap merge ask in chat now; merge on a yes once the checks are green.

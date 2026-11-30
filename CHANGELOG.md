@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Merge approval: a PR that needs the owner's review or approval gets a
+  one-tap merge ask in chat right away, never a "ready for review" ending.
+  On a yes, it merges once the hosted checks are green. The
+  `owner-review-pr-needs-ask` Stop hook now blocks a final "ready for review"
+  or "awaiting your approval" report with no merge ask. Shared rules,
+  run-goal and wrap-up say the same.
 - run-goal judging: a goal now gets at most 2 judging rounds by default
   (was 3), to save judge tokens. When round 2 ends below the bar, the runner
   files each unmet finding as a task in the repo's task backend, writes

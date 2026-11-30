@@ -837,10 +837,43 @@ describe("blocked-pct bet measure", () => {
     expect(guardsHash(env)).not.toBe(guardsHash({ HOME: join(base, "nohome") } as NodeJS.ProcessEnv));
   });
 
+  it("counts a background launch as ran, a duplicate completion once, and pins the in-flight boundary", () => {
+    writeRows([attempt("x", "bg1", { bg: true }), attempt("x", "b1")]);
+    const env = guardEnv(hooks);
+    const h = guardsHash(env);
+    let res = run({ project: "alpha", blockedPct: true, guardsHash: h }, env);
+    expect(res.out).toEqual(["blocked 1 of 2 calls", "50.0"]);
+    writeRows([tool("x", 10, { id: "d1" }), tool("x", 10, { id: "d1" })]);
+    res = run({ project: "alpha", blockedPct: true, guardsHash: h }, env);
+    expect(res.out[0]).toBe("blocked 1 of 3 calls");
+    writeRows([
+      attempt("x", "edge", { ts: new Date(NOW - 600_000).toISOString() }),
+      attempt("x", "inside", { ts: new Date(NOW - 599_999).toISOString() }),
+    ]);
+    res = run({ project: "alpha", blockedPct: true, guardsHash: h }, env);
+    expect(res.out[0]).toBe("blocked 2 of 4 calls");
+  });
+
+  it("changes the hash on any hook field: async, if, type, prompt, url", () => {
+    const home = join(base, "home");
+    const env = guardEnv(hooks);
+    const seen = new Set([guardsHash(env)]);
+    const base0 = { command: "bash ~/guard.sh" };
+    for (const extra of [{ async: true }, { if: "Bash(git *)" }, { if: "Bash(rm *)" }, { type: "agent" }, { prompt: "p" }, { url: "https://hook.example.com" }]) {
+      writeFileSync(
+        join(home, ".claude", "settings.json"),
+        JSON.stringify({ hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ ...base0, ...extra }] }] } }),
+      );
+      const h = guardsHash(env);
+      expect(seen.has(h)).toBe(false);
+      seen.add(h);
+    }
+  });
+
   it("refuses a bad --days, --session, and an empty scope", () => {
     const env = guardEnv(hooks);
     const h = guardsHash(env);
-    for (const days of ["abc", "-3", "0"]) {
+    for (const days of ["abc", "-3", "0", "1e3", "7.0", "100000000"]) {
       const res = run({ project: "alpha", days, blockedPct: true, guardsHash: h }, env);
       expect(res.code).toBe(2);
       expect(res.out).toEqual([]);

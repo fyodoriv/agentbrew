@@ -278,6 +278,13 @@ export function pairCalls(rows, pairRows = rows) {
     }
   }
   const done = new Set();
+  // Main-thread calls in scope that ran, one per call: background launches and long calls too.
+  const mainRan = new Set();
+  rows.forEach((row, i) => {
+    if (!isMainThread(row)) return;
+    const call = hasId(row) ? `${row.sid}\u0000${row.id}` : `row\u0000${i}`;
+    if (isCompletion(row) || (row.ev === "attempt" && row.bg === true)) mainRan.add(call);
+  });
   const attempted = new Set();
   const launched = new Set();
   const denied = new Set();
@@ -312,6 +319,7 @@ export function pairCalls(rows, pairRows = rows) {
     blocked,
     blockedKeys,
     mainBlockedTs,
+    mainRanCalls: [...mainRan].filter((call) => !denied.has(call)).length,
     captureRate: seen.size === 0 ? null : recorded / seen.size,
   };
 }
@@ -730,11 +738,21 @@ function scriptPaths(command, home) {
     .filter((word) => /\.(sh|mjs|js|py)$/.test(word) || (word.includes("/") && fileDigest(word) !== "missing"));
 }
 
+/** JSON with sorted keys, so field order never changes the hash. */
+function stableJson(value) {
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
+  if (value && typeof value === "object")
+    return `{${Object.keys(value)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${stableJson(value[k])}`)
+      .join(",")}}`;
+  return JSON.stringify(value ?? null);
+}
+
+/** Every field of the hook (command, if, type, async, prompt, url, timeout, ...) plus a digest of each script it names. */
 function hookEntry(event, matcher, hook, home) {
-  const command = String(hook?.command ?? "");
-  const scripts = scriptPaths(command, home).map(fileDigest);
-  const timeout = String(hook?.timeout ?? "");
-  return ["hook", event, String(matcher ?? ""), command, timeout, scripts.join(",")].join("\u0000");
+  const scripts = scriptPaths(String(hook?.command ?? ""), home).map(fileDigest);
+  return ["hook", event, String(matcher ?? ""), stableJson(hook), scripts.join(",")].join("\u0000");
 }
 
 export function guardList(env = process.env) {
@@ -780,8 +798,8 @@ export function blockedPctCommand(opts, write, warn, ctx = {}, env = process.env
     warn("--blocked-pct needs --project NAME and no --all or --session");
     return 2;
   }
-  if (opts.days !== undefined && !(Number.isInteger(Number(opts.days)) && Number(opts.days) > 0)) {
-    warn("--days must be a whole number above 0");
+  if (opts.days !== undefined && !(/^[1-9][0-9]{0,3}$/.test(String(opts.days)) && Number(opts.days) <= 3650)) {
+    warn("--days must be a whole number from 1 to 3650");
     return 2;
   }
   if (!opts.guardsHash) {
@@ -795,7 +813,7 @@ export function blockedPctCommand(opts, write, warn, ctx = {}, env = process.env
   const full = buildReport(opts, ctx);
   const cutoff = (ctx.nowMs ?? Date.now()) - IN_FLIGHT_MS;
   const blocked = (full.mainBlockedTs ?? []).filter((ts) => !(ts > cutoff)).length;
-  const report = { calls: full.calls, blocked };
+  const report = { calls: full.mainRanCalls ?? full.calls, blocked };
   const pct = blockedPct(report);
   if (pct === null) {
     warn("No tool calls in scope. No number printed.");

@@ -32,8 +32,17 @@ run_hook() { # $1 = input json, rest = env assignments via caller
   printf '%s' "$rc" | tail -1
 }
 
+# Only edits inside a git working tree count, so the code edit lives in a
+# scratch repo. src/ does not exist yet: its nearest folder decides.
+REPO="$TMP/repo"
+git init -q "$REPO"
+SCRATCH="$TMP/scratchpad"
+mkdir -p "$SCRATCH"
+
 # Build transcript fixtures (JSONL — one tool_use event per line)
-EDIT_TS='{"message":{"content":[{"type":"tool_use","name":"Edit","input":{"file_path":"/repo/src/foo.ts","old_string":"a","new_string":"b"}}]}}'
+EDIT_TS="$(jq -cn --arg path "$REPO/src/foo.ts" '{message:{content:[{type:"tool_use",name:"Edit",input:{file_path:$path,old_string:"a",new_string:"b"}}]}}')"
+EDIT_SCRATCH="$(jq -cn --arg path "$SCRATCH/lv.py" '{message:{content:[{type:"tool_use",name:"Write",input:{file_path:$path,content:"x"}}]}}')"
+EDIT_SCRATCH_NEW="$(jq -cn --arg path "$SCRATCH/new/dir/probe.sh" '{message:{content:[{type:"tool_use",name:"Write",input:{file_path:$path,content:"x"}}]}}')"
 BASH_TEST='{"message":{"content":[{"type":"tool_use","name":"Bash","id":"test","input":{"command":"npm test"}}]}}'
 BASH_OK='{"message":{"content":[{"type":"tool_result","tool_use_id":"test","is_error":false,"content":"All checks passed"}]}}'
 BASH_ECHO='{"message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"echo hello"}}]}}'
@@ -107,6 +116,50 @@ check_result "a hosted error gives no verification" 2 "gh run watch 123 --exit-s
 check_result "a hosted result must match the explicit run ID" 2 "gh run watch 123 --exit-status" test false "Run CI (321) completed with 'success'"
 check_result "a hosted check needs a run ID" 2 "gh run watch --repo example/repo --exit-status" test false "Run CI (123) completed with 'success'"
 check_result "a hosted check rejects disabled exit status" 2 "gh run watch 123 --exit-status --exit-status=false" test false "Run CI (123) completed with 'success'"
+
+# (b) one leading `cd <path> &&` before a gate.
+check_result "a gate after one leading cd gives verification" 0 "cd $REPO && npm test" test
+check_result "a cd before a failing command gives no verification" 2 "cd $REPO && false" test
+check_result "a cd joined with a semicolon gives no verification" 2 "cd $REPO; npm test" test
+check_result "two cd prefixes give no verification" 2 "cd $REPO && cd src && npm test" test
+check_result "a cd gate that suppresses failure gives no verification" 2 "cd $REPO && npm test || true" test
+check_result "a failing gate after cd gives no verification" 2 "cd $REPO && npm test" test true "Exit code 1"
+check_result "gate help after cd gives no verification" 2 "cd $REPO && npm test --help" test
+
+# (c) Python checks run through uv.
+check_result "uv run pytest gives verification" 0 "uv run pytest -q" test
+check_result "uv run ruff check gives verification" 0 "uv run ruff check ." test
+check_result "uv run pyright gives verification" 0 "uv run pyright" test
+check_result "uv run pytest after cd gives verification" 0 "cd $REPO && uv run pytest" test
+check_result "a failing uv run pytest gives no verification" 2 "uv run pytest" test true "Exit code 1"
+check_result "uv run pytest help gives no verification" 2 "uv run pytest --help" test
+check_result "uv run ruff format is not a check" 2 "uv run ruff format ." test
+
+# (a) scratch edits outside any git working tree.
+run_transcript() { # $1 label, $2 expected exit, rest = JSONL rows
+  local label="$1" expected="$2" transcript="$TMP/rows.jsonl"
+  shift 2
+  printf '%s\n' "$@" > "$transcript"
+  assert_exit_code "$label" "$expected" \
+    "$(run_hook "$(jq -cn --arg t "$transcript" '{hook_event_name:"Stop",transcript_path:$t}')")"
+}
+BG_PYTEST='{"message":{"content":[{"type":"tool_use","name":"Bash","id":"test","input":{"command":"uv run pytest","run_in_background":true}}]}}'
+run_transcript "a scratch script edit needs no check" 0 "$EDIT_SCRATCH" "$BASH_ECHO"
+run_transcript "a new scratch folder edit needs no check" 0 "$EDIT_SCRATCH_NEW"
+run_transcript "a scratch edit beside a repo edit still needs a check" 2 "$EDIT_SCRATCH" "$EDIT_TS" "$BASH_ECHO"
+run_transcript "a repo edit after a scratch edit is verified by a check" 0 "$EDIT_SCRATCH" "$EDIT_TS" "$BASH_TEST" "$BASH_OK"
+run_transcript "a background uv run pytest gives no verification" 2 "$EDIT_TS" "$BG_PYTEST" "$BASH_OK"
+
+# Any git error other than "not a git repository" keeps the edit counted.
+# A folder git cannot enter gives "Permission denied" (root can enter it).
+if [ "$(id -u)" != "0" ]; then
+  LOCKED="$TMP/locked"
+  mkdir -p "$LOCKED"
+  chmod 000 "$LOCKED"
+  EDIT_LOCKED="$(jq -cn --arg path "$LOCKED/x.py" '{message:{content:[{type:"tool_use",name:"Write",input:{file_path:$path,content:"x"}}]}}')"
+  run_transcript "a git error keeps an edit counted" 2 "$EDIT_LOCKED"
+  chmod 700 "$LOCKED"
+fi
 
 CHECK_TRANSCRIPT="$TMP/check-sequence.jsonl"
 CHECK_INPUT="{\"hook_event_name\":\"Stop\",\"transcript_path\":\"$CHECK_TRANSCRIPT\"}"

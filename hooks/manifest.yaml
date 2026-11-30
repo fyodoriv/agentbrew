@@ -249,7 +249,7 @@ hooks:
     defaultEnabled: false
 
   - id: no-binary-screenshots
-    description: Block git add of PNG/JPG/GIF outside __storyshots__/favicon/fixtures paths
+    description: Block git add of PNG/JPG/GIF outside __storyshots__/__screenshots__/snapshots/favicon/fixtures paths
     event: PreToolUse
     matcher: Bash
     script: checks/no-binary-screenshots.sh
@@ -271,7 +271,7 @@ hooks:
     defaultEnabled: false  # owner workflow; opt in via the overlay `enabled:`
 
   - id: verify-before-completion
-    description: Block Stop event when turn edited code files but never ran verify commands
+    description: Block Stop event when turn edited code files in a git work tree but never ran verify commands
     event: Stop
     script: checks/verify-before-completion.sh
     tier: deterministic

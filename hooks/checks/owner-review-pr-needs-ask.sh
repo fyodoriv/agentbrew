@@ -85,6 +85,7 @@ TAB="$(printf '\t')"
 while IFS="$TAB" read -r n src asked; do
   [ -n "$n" ] && [ "$asked" = "0" ] || continue
   if [ "$src" != "-" ]; then
+    # shellcheck disable=SC2016
     src="${src#[\"']}"; src="${src%[\"']}"
     [ -f "$src" ] || continue
     sed -E "s/$NEG_RE//I" "$src" 2>/dev/null | grep -Eiq "$MARK_RE" || continue

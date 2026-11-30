@@ -118,7 +118,7 @@ OUT="$(run_hook "$T12" s12)"
 check "Test 12 chained create → names #1 and #2 ($OUT)" "$(case "$OUT" in (2\|*"#1, #2"*) echo 0 ;; (*) echo 1 ;; esac)"
 
 # 13. After giving up, a new unasked PR blocks again.
-for i in 1 2 3 4; do run_hook "$T1" s13 >/dev/null; done
+for _ in 1 2 3 4; do run_hook "$T1" s13 >/dev/null; done
 T13="$TMP/t13.jsonl"
 { cat "$T1"; call c9 Bash "$CREATE"; result c9 "https://github.com/o/r/pull/99"; } >"$T13"
 OUT="$(run_hook "$T13" s13)"

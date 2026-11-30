@@ -689,6 +689,16 @@ hooks:
     agents: ["claude-code"]
     defaultEnabled: false  # owner workflow; opt in via the overlay `enabled:`
 
+  - id: owner-review-pr-needs-ask
+    description: Hold Stop until each PR this session marked for the owner's review was put to the owner (AskUserQuestion naming it, or the final Needed-from-you line)
+    event: Stop
+    script: checks/owner-review-pr-needs-ask.sh
+    tier: deterministic
+    verdict: block
+    bypassEnvVar: HOOK_BYPASS_OWNER_REVIEW_PR_NEEDS_ASK
+    sourceRule: 'docs/hook-protocol.md "Ask the owner about owner-review PRs" (15 owner-review drafts waited unasked)'
+    agents: ["claude-code"]
+
   - id: poll-loop-hint
     description: Hint, never block, when a Bash call polls with an until/while loop that sleeps; name background runs and blocking waits instead
     event: PreToolUse

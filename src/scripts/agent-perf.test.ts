@@ -860,7 +860,14 @@ describe("blocked-pct bet measure", () => {
     const env = guardEnv(hooks);
     const seen = new Set([guardsHash(env)]);
     const base0 = { command: "bash ~/guard.sh" };
-    for (const extra of [{ async: true }, { if: "Bash(git *)" }, { if: "Bash(rm *)" }, { type: "agent" }, { prompt: "p" }, { url: "https://hook.example.com" }]) {
+    for (const extra of [
+      { async: true },
+      { if: "Bash(git *)" },
+      { if: "Bash(rm *)" },
+      { type: "agent" },
+      { prompt: "p" },
+      { url: "https://hook.example.com" },
+    ]) {
       writeFileSync(
         join(home, ".claude", "settings.json"),
         JSON.stringify({ hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ ...base0, ...extra }] }] } }),

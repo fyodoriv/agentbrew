@@ -98,6 +98,38 @@ check "Test 9a bypass → allow" "$([ "${OUT%%|*}" = 0 ] && echo 0 || echo 1)"
 OUT="$(run_hook "$TMP/missing.jsonl" s9)"
 check "Test 9b no transcript → allow" "$([ "${OUT%%|*}" = 0 ] && echo 0 || echo 1)"
 
+# 10. A --body-file body marked for the owner → block.
+printf 'Summary\nNeeds owner review (privacy).\n' >"$TMP/body.md"
+T10="$TMP/t10.jsonl"
+{ user "x"; call b1 Bash "{\"command\":\"gh pr create --title t --body-file $TMP/body.md\"}"; result b1 "https://github.com/o/r/pull/5"; } >"$T10"
+OUT="$(run_hook "$T10" s10)"
+check "Test 10 --body-file marked → block naming #5 ($OUT)" "$(case "$OUT" in (2\|*"#5"*) echo 0 ;; (*) echo 1 ;; esac)"
+
+# 11. A negated marking does not count → allow.
+T11="$TMP/t11.jsonl"
+{ user "x"; call n1 Bash '{"command":"gh pr edit 7 --body \"This does not need the owner review; routine fix.\""}'; result n1 "ok"; } >"$T11"
+OUT="$(run_hook "$T11" s11)"
+check "Test 11 negated marking → allow ($OUT)" "$([ "${OUT%%|*}" = 0 ] && echo 0 || echo 1)"
+
+# 12. Two PRs created in one command → both named.
+T12="$TMP/t12.jsonl"
+{ user "x"; call m1 Bash "$CREATE"; result m1 "https://github.com/o/r/pull/1\nhttps://github.com/o/r/pull/2"; } >"$T12"
+OUT="$(run_hook "$T12" s12)"
+check "Test 12 chained create → names #1 and #2 ($OUT)" "$(case "$OUT" in (2\|*"#1, #2"*) echo 0 ;; (*) echo 1 ;; esac)"
+
+# 13. After giving up, a new unasked PR blocks again.
+for i in 1 2 3 4; do run_hook "$T1" s13 >/dev/null; done
+T13="$TMP/t13.jsonl"
+{ cat "$T1"; call c9 Bash "$CREATE"; result c9 "https://github.com/o/r/pull/99"; } >"$T13"
+OUT="$(run_hook "$T13" s13)"
+check "Test 13 new PR after give-up → block ($OUT)" "$([ "${OUT%%|*}" = 2 ] && echo 0 || echo 1)"
+
+# 14. "PR 381" without a hash counts as naming it.
+T14="$TMP/t14.jsonl"
+{ cat "$T1"; call q3 AskUserQuestion '{"questions":[{"question":"Approve PR 381?"}]}'; } >"$T14"
+OUT="$(run_hook "$T14" s14)"
+check "Test 14 'PR 381' in the ask → allow ($OUT)" "$([ "${OUT%%|*}" = 0 ] && echo 0 || echo 1)"
+
 echo ""
 echo "owner-review-pr-needs-ask.sh: $PASS passed, $FAIL failed"
 if [ "$FAIL" -gt 0 ]; then

@@ -79,6 +79,10 @@ depends on it.
    `<state dir>/<session id>.paths`; later prompts and the state token read
    that file, so editing `Judged paths:` mid-goal does not change what is
    judged. A new `/goal` starts a new list.
+   When proof lives where a judge cannot reach (a signed-in site, Apple
+   Reminders, a phone), write the fresh read-backs to
+   `<state dir>/<session id>.evidence.md` and list it in `Judged paths:`
+   before the first judge prompt: added later, it never reaches the list.
    The judge set, each rubric, and the contract freeze at the goal's first
    judging round: the hook rejects a swapped judge, an edited rubric, or an
    edited contract later, even in a new round. Rubric changes go into `## Calibration` notes and are merged at the

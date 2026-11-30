@@ -40,6 +40,7 @@ interface Row {
   agent?: string | null;
   ev?: "turn" | "attempt" | "denied";
   id?: string;
+  bg?: boolean;
 }
 
 let base: string;

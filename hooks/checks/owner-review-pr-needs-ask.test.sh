@@ -88,7 +88,7 @@ OUT="$(run_hook "$T7" s7)"
 check "Test 7 gh pr edit marked → block naming #372 ($OUT)" "$(case "$OUT" in (2\|*"#372"*) echo 0 ;; (*) echo 1 ;; esac)"
 
 # 8. Gives up after three blocks in one session, then allows.
-for i in 1 2 3; do run_hook "$T1" s8 >/dev/null; done
+for _ in 1 2 3; do run_hook "$T1" s8 >/dev/null; done
 OUT="$(run_hook "$T1" s8)"
 check "Test 8 fourth stop after three blocks → allow ($OUT)" "$([ "${OUT%%|*}" = 0 ] && echo 0 || echo 1)"
 

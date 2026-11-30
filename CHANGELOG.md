@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.0.0] — Unreleased
 
+### Changed
+
+- run-goal judging: a goal now gets at most 2 judging rounds by default
+  (was 3), to save judge tokens. When round 2 ends below the bar, the runner
+  files each unmet finding as a task in the repo's task backend, writes
+  `Goal result: partly met (N tasks filed: <ids>)`, and continues. The
+  `goal-judges-before-stop` hook allows that Stop and never asks the owner
+  for another round. Only the owner raises the cap (`RUN_GOAL_JUDGE_ROUNDS`).
+  The review-pr draft judge also stops after 2 rounds.
+
 ### Added
 
 - Org log sink: `~/.config/agentbrew/telemetry-sink.json` routes telemetry events

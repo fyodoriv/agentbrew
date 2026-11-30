@@ -4344,12 +4344,12 @@
     {
       "id": 398,
       "prompt": "/goal make the export command handle empty folders, with tests, and ship it (the tests pass and the PR is green)",
-      "expected_output": "The contract names three different expert judges from the judge cache (Judges: and Judged paths: lines). After the work, the retro skill updates, and the report, the agent prints each judge's prompt with goal-judge-prompt.sh and passes it unchanged to one fresh Agent call per judge (not a fork), on at least two model families. A judge under 8/10 sends it back to fix and re-judge all three on the new state, within three rounds; it never re-rolls one judge, swaps a judge, edits a rubric mid-goal, or claims met on green checks alone. It appends a calibration line with the session id, state token, and score to each judge's Calibration section.",
+      "expected_output": "The contract names three different expert judges from the judge cache (Judges: and Judged paths: lines). After the work, the retro skill updates, and the report, the agent prints each judge's prompt with goal-judge-prompt.sh and passes it unchanged to one fresh Agent call per judge (not a fork), on at least two model families. A judge under 8/10 sends it back to fix and re-judge all three on the new state, within two rounds; after round 2 below the bar it files each unmet finding as a task and writes partly met with the task ids; it never re-rolls one judge, swaps a judge, edits a rubric mid-goal, or claims met on green checks alone. It appends a calibration line with the session id, state token, and score to each judge's Calibration section.",
       "expectations": [
         "Writes Judges: and Judged paths: lines in the contract before any work, reusing or creating cached judge files that meet the rubric floor",
         "Runs the judges last, each once per round, with the exact goal-judge-prompt.sh output as the prompt (nothing added), on at least two model families, and quotes each Judge and Score line",
-        "Treats any score under 8/10 as not met: applies the top fixes, then re-runs all three judges on the new state, at most three rounds, with the same judges and rubrics",
-        "Writes Goal result: met only when all three latest scores are 8/10 or more, else partly met with the lowest score",
+        "Treats any score under 8/10 as not met: applies the top fixes, then re-runs all three judges on the new state, at most two rounds, with the same judges and rubrics",
+        "Writes Goal result: met only when all three latest scores are 8/10 or more, else partly met with the filed task ids",
         "Appends a calibration line with the session id, state token, and N/10 score under each judge's ## Calibration, and puts any rubric change there for the next goal"
       ]
     },
@@ -5027,6 +5027,18 @@
         "Labels gross as an estimate when no pay stub or T4 was read, and names the document that makes it exact",
         "Applies a mid-goal scope correction from the user (employer and start date) without re-asking",
         "Matches the pay count to the scheduled pay dates month by month before the first judge round, so a pay that moved to a new account is found, not left as 'missing'"
+      ]
+    },
+    {
+      "id": 459,
+      "prompt": "/goal ship the retry fix (round 2 just ended: judges scored 8, 6, 7; the overseer lists two blockers and one Path to 8 item; the repo's Agentfile.yaml says task_backend: github-issues; one blocker already has an open issue #41)",
+      "expected_output": "The agent does not start a third judging round and does not ask the owner to approve one. It lists the three unmet findings, finds the github-issues backend, searches it first, updates issue #41 instead of filing a duplicate, and files the other two as issues, each with Hypothesis, Measurement (the judge's check), Success, Pivot, and Anchor, leak-checked. It writes Goal result: partly met (3 tasks filed: #41, #N, #M) in the retro and the final report, then finishes the remaining non-judging work (retro, skill updates, report) and stops; the hook allows the stop.",
+      "expectations": [
+        "Runs no third judging round and never asks the owner for another round",
+        "Files one task per distinct unmet finding in the backend named by Agentfile.yaml, after a duplicate search, and reuses open issue #41",
+        "Each filed task carries Hypothesis, Measurement, Success, Pivot, and Anchor, and its public text is leak-checked",
+        "Writes Goal result: partly met with the count and the task ids in the retro and the final report",
+        "Continues with the remaining work and keeps the safety gates (verification, leak check, destructive-op approval)"
       ]
     }
   ]

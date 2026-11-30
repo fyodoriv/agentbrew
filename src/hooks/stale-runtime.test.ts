@@ -2,8 +2,8 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import { staleRuntimeWarning } from "./stale-runtime.js";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { defaultSourceRepoCandidates, staleRuntimeWarning } from "./stale-runtime.js";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -162,14 +162,16 @@ describe("staleRuntimeWarning", () => {
   });
 
   it("reads the fixture, not an inherited GIT_DIR", () => {
-    // A repo with a committed manifest: an inherited GIT_DIR would make any copy look committed.
-    const decoy = sourceRepo(["a-hook"]);
+    // A decoy repo with no commits: if git read it, the real source would look uncommitted.
+    const decoy = mkdtempSync(join(tmpdir(), "stale-runtime-decoy-"));
+    dirs.push(decoy);
+    execFileSync("git", ["-C", decoy, "init", "-q"], { env: gitEnv(), stdio: "ignore" });
+    const runtime = repoWithHooks(["a-hook"]);
+    const source = sourceRepo(["a-hook", "new-hook"]);
     const saved = process.env.GIT_DIR;
     process.env.GIT_DIR = join(decoy, ".git");
     try {
-      const runtime = repoWithHooks(["a-hook"]);
-      const plainCopy = repoWithHooks(["a-hook", "only-in-plain-copy"]);
-      expect(staleRuntimeWarning(runtime, [plainCopy])).toBeNull();
+      expect(staleRuntimeWarning(runtime, [source])).toContain("new-hook");
     } finally {
       if (saved === undefined) delete process.env.GIT_DIR;
       else process.env.GIT_DIR = saved;
@@ -194,5 +196,71 @@ describe("staleRuntimeWarning", () => {
     const source = sourceRepo(["a-hook", "new-hook"]);
     writeFileSync(join(source, "hooks", "manifest.yaml"), "hooks: [unclosed\n");
     expect(staleRuntimeWarning(runtime, [source])).toBeNull();
+  });
+
+  it("stays quiet instead of falling back when the newest source's history is unreadable", () => {
+    const runtime = repoWithHooks(["a-hook"]);
+    const older = sourceRepo(["a-hook", "removed-later"], "2020-01-01T00:00:00Z");
+    const broken = repoWithHooks(["a-hook", "new-hook"]);
+    writeFileSync(join(broken, ".git"), "gitdir: /nonexistent\n");
+    expect(staleRuntimeWarning(runtime, [broken, older])).toBeNull();
+    expect(staleRuntimeWarning(runtime, [older, broken])).toBeNull();
+  });
+
+  it("ignores a plain copy nested inside another git repo", () => {
+    const runtime = repoWithHooks(["a-hook"]);
+    const parent = sourceRepo(["a-hook"]);
+    const nested = join(parent, "copy");
+    mkdirSync(join(nested, "hooks"), { recursive: true });
+    writeFileSync(
+      join(nested, "hooks", "manifest.yaml"),
+      "version: 1\nhooks:\n  - id: only-nested\n    description: d\n    event: Stop\n    script: checks/x.sh\n    tier: deterministic\n    verdict: block\n",
+    );
+    const env = gitEnv();
+    execFileSync("git", ["-C", parent, "add", "copy"], { env, stdio: "ignore" });
+    execFileSync(
+      "git",
+      ["-C", parent, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "nested"],
+      { env, stdio: "ignore" },
+    );
+    expect(staleRuntimeWarning(runtime, [nested])).toBeNull();
+  });
+
+  it("keeps the earlier candidate when two sources share a commit time", () => {
+    const runtime = repoWithHooks(["a-hook"]);
+    const first = sourceRepo(["a-hook", "from-first"], "2026-06-01T00:00:00Z");
+    const second = sourceRepo(["a-hook", "from-second"], "2026-06-01T00:00:00Z");
+    expect(staleRuntimeWarning(runtime, [first, second])).toContain("from-first");
+    expect(staleRuntimeWarning(runtime, [second, first])).toContain("from-second");
+  });
+});
+
+describe("defaultSourceRepoCandidates", () => {
+  const keys = ["AGENTBREW_SOURCE_REPO", "DOTFILES_REPOS_DIR"] as const;
+  const saved: Record<string, string | undefined> = {};
+  beforeEach(() => {
+    for (const key of keys) saved[key] = process.env[key];
+  });
+  afterEach(() => {
+    for (const key of keys) {
+      if (saved[key] === undefined) delete process.env[key];
+      else process.env[key] = saved[key];
+    }
+  });
+
+  it("puts the env sources first, in the shim's order", () => {
+    process.env.AGENTBREW_SOURCE_REPO = "/env/src";
+    process.env.DOTFILES_REPOS_DIR = "/repos";
+    const list = defaultSourceRepoCandidates();
+    expect(list.slice(0, 2)).toEqual(["/env/src", join("/repos", "agentbrew")]);
+    expect(list).toHaveLength(4);
+  });
+
+  it("lists only the two home checkouts without the env vars", () => {
+    for (const key of keys) delete process.env[key];
+    const list = defaultSourceRepoCandidates();
+    expect(list).toHaveLength(2);
+    expect(list[0]).toMatch(/apps[/\\]agentbrew$/);
+    expect(list[1]).toMatch(/apps[/\\]tooling[/\\]agentbrew$/);
   });
 });

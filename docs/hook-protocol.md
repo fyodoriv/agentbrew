@@ -717,3 +717,4 @@ It looks for the source in `AGENTBREW_SOURCE_REPO`, `$DOTFILES_REPOS_DIR/agentbr
 A git clone or worktree never warns: its branch may remove hooks on purpose.
 Only git checkouts count as sources; the one whose manifest was committed last wins.
 Uncommitted manifest edits in a source do not count until you commit them.
+A source must be the top of its own checkout. If a source checkout cannot be read, sync stays quiet rather than fall back to an older one.

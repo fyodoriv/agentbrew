@@ -88,7 +88,8 @@ while IFS="$TAB" read -r n src asked; do
     # shellcheck disable=SC2016
     src="${src#[\"']}"; src="${src%[\"']}"
     [ -f "$src" ] || continue
-    sed -E "s/$NEG_RE//I" "$src" 2>/dev/null | grep -Eiq "$MARK_RE" || continue
+    body="$(sed -E "s/$NEG_RE//I" "$src" 2>/dev/null)"
+    grep -Eiq "$MARK_RE" <<<"$body" || continue
   fi
   case ", $MISSING, " in *", #$n, "*) continue ;; esac
   MISSING="${MISSING:+$MISSING, }#$n"

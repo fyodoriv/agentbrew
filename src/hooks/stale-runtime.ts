@@ -64,7 +64,7 @@ export function staleRuntimeWarning(runtimeRoot: string, sourceRoots: string[]):
  * GIT_INDEX_FILE (git exports them to its hooks) is removed, so git reads
  * `root` and not another repo.
  */
-function manifestCommittedAt(root: string): number | null {
+function manifestCommittedAt(root: string): number | null | "unreadable" {
   const env = { ...process.env };
   delete env.GIT_DIR;
   delete env.GIT_WORK_TREE;
@@ -79,16 +79,22 @@ function manifestCommittedAt(root: string): number | null {
     return out ? Number(out) * 1000 : null;
   } catch (err) {
     logSkipped(`stale runtime: cannot read git history in ${root}`, err);
-    return null;
+    return "unreadable";
   }
 }
 
 function newestSource(sourceRoots: string[]): string | null {
   let newest: { root: string; changedAt: number } | null = null;
   for (const root of sourceRoots) {
-    if (!existsSync(canonicalManifestPath(root))) continue;
+    // Only the top of a git checkout counts: a plain copy nested inside some
+    // other repo would borrow that repo's history.
+    if (!existsSync(canonicalManifestPath(root)) || !existsSync(join(root, ".git"))) continue;
     const changedAt = manifestCommittedAt(root);
+    // An unreadable checkout may be the newest one; an older fallback could
+    // still list hooks it removed, so stay quiet rather than warn wrongly.
+    if (changedAt === "unreadable") return null;
     if (changedAt === null) continue;
+    // Ties keep the earlier candidate, the order the dotfiles shim looks.
     if (!newest || changedAt > newest.changedAt) newest = { root, changedAt };
   }
   return newest?.root ?? null;

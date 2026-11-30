@@ -660,9 +660,9 @@ expect "a judge prompt sent to Ollama over HTTP blocks" 2 "$(run olcurl RUN_GOAL
 goal olenv "Goal result: met (3/3 met)"; bash_call olenv e1 "bash $PROMPT_SH x jc > p.txt && OLLAMA_HOST=x ollama run qwen3:14b < p.txt"; result olenv e1 "$(block_text jc 9 x)"; panel olenv 9 9 9
 expect "ollama run after an env prefix with a judge prompt blocks" 2 "$(run olenv RUN_GOAL_JUDGE_ROUNDS=1)"
 out="$(run_out olenv RUN_GOAL_JUDGE_ROUNDS=1)"
-check "the block message names one next step" grep -q 'Next step: this goal used' <<<"$out"
+check "the block message names one next step" grep -q 'Next step: no judging rounds left' <<<"$out"
 check "the block message numbers the problems" grep -q '1\. this goal used' <<<"$out"
-check "the block message names the honest exit" grep -q 'Honest exit: write Goal result: partly met' <<<"$out"
+check "the block message names the honest exit" grep -q 'Honest exit: file each unmet finding as a task, then write Goal result: partly met' <<<"$out"
 goal lowx "Goal result: met (3/3 met)"; panel lowx 6 9 9
 check "a low score's next step is the one-batch blocker fix" grep -q 'Next step: fix every blocker the overseer listed in one batch' <(run_out lowx)
 goal roles "Goal result: met (3/3 met)"

@@ -543,6 +543,19 @@ and prompts the agent to
 verify uncertain outcomes before repeating an authorized, safe action.
 The reminder runs once. `stop_hook_active` allows the next stop.
 Use `HOOK_BYPASS_RETRY_FAILED_BEFORE_STOP=1` to bypass this reminder.
+
+## Ask the owner about owner-review PRs
+
+`owner-review-pr-needs-ask` (Stop) finds each PR that the session created
+or edited with `gh pr create` or `gh pr edit` and marked for the owner's
+review ("needs owner review", "owner should review", "do not merge without
+the owner", "owner's review"). Each one must be put to the owner before the
+session stops: an `AskUserQuestion` call that names it (`#12` or
+`/pull/12`), or, in an unattended run, the last message's "Needed from you"
+line. Otherwise the hook blocks and names the PRs. The ask says what the PR
+does, what privacy code it touches, the risk, and Approve / Reject options.
+After three blocks in one session it allows, so nothing is trapped. Use
+`HOOK_BYPASS_OWNER_REVIEW_PR_NEEDS_ASK=1` to bypass it.
 Enable it in the hooks overlay `enabled:` list.
 
 ## Cross-workspace publishing

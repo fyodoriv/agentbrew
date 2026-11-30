@@ -734,7 +734,7 @@ describe("blocked-pct bet measure", () => {
     return { code, out, err };
   }
 
-  it("computes blocked ÷ all main-thread calls in one project, one decimal on the last line", () => {
+  it("computes blocked ÷ (ran + blocked) main-thread calls in one project, one decimal on the last line", () => {
     const rows: Row[] = [];
     for (let i = 0; i < 7; i++) rows.push(tool("npm test", 10, { id: `ok${i}` }));
     rows.push(attempt("npx vitest", "b1"), attempt("git push", "b2"));
@@ -744,7 +744,8 @@ describe("blocked-pct bet measure", () => {
     const env = guardEnv(hooks);
     const res = run({ project: "alpha", days: "7", blockedPct: true, guardsHash: guardsHash(env) }, env);
     expect(res.code).toBe(0);
-    expect(res.out.at(-1)).toBe("28.6");
+    expect(res.out.at(-1)).toBe("22.2");
+    expect(res.out[0]).toBe("blocked 2 of 9 calls");
     expect(res.out.join("\n")).not.toMatch(/npx|git push|\//);
   });
 
@@ -773,5 +774,78 @@ describe("blocked-pct bet measure", () => {
     expect(run({ all: true, blockedPct: true, guardsHash: h }, env).code).toBe(2);
     expect(run({ project: "alpha", blockedPct: true }, env).code).toBe(2);
     expect(blockedPct({ calls: 0, blocked: 0 })).toBeNull();
+  });
+
+  it("counts main-thread attempts only, stays in 0..100, and skips calls still running", () => {
+    writeRows([
+      tool("npm test", 10, { id: "m1" }),
+      tool("npm test", 10, { id: "m2" }),
+      attempt("x", "s1", { agent: "helper" }),
+      attempt("x", "s2", { agent: "helper" }),
+    ]);
+    const env = guardEnv(hooks);
+    const h = guardsHash(env);
+    expect(run({ project: "alpha", blockedPct: true, guardsHash: h }, env).out.at(-1)).toBe("0.0");
+    writeRows([attempt("x", "b1"), attempt("x", "b2"), attempt("x", "b3")]);
+    expect(run({ project: "alpha", blockedPct: true, guardsHash: h }, env).out.at(-1)).toBe("60.0");
+    writeRows([attempt("x", "fresh", { ts: new Date(NOW - 1000).toISOString() })]);
+    expect(run({ project: "alpha", blockedPct: true, guardsHash: h }, env).out.at(-1)).toBe("60.0");
+    for (let ran = 0; ran < 5; ran++)
+      for (let b = 0; b < 5; b++) {
+        const pct = blockedPct({ calls: ran, blocked: b });
+        if (ran + b > 0) expect(pct).toBeGreaterThanOrEqual(0);
+        if (ran + b > 0) expect(pct).toBeLessThanOrEqual(100);
+      }
+    expect(blockedPct({ calls: 0, blocked: 3 })).toBe(100);
+  });
+
+  it("counts a completion row with a null ms as ran", () => {
+    writeRows([
+      tool("npm test", 10, { id: "r1" }),
+      attempt("x", "n1"),
+      { ...tool("x", 0, { id: "n1" }), ms: null } as unknown as Row,
+    ]);
+    const env = guardEnv(hooks);
+    expect(run({ project: "alpha", blockedPct: true, guardsHash: guardsHash(env) }, env).out.at(-1)).toBe("0.0");
+  });
+
+  it("changes the hash when a switch, allow rule, timeout, or quoted script changes", () => {
+    const home = join(base, "home");
+    const set = (s: unknown) => writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify(s));
+    const env = guardEnv(hooks);
+    const seen = new Set([guardsHash(env)]);
+    const variants: unknown[] = [
+      { hooks, disableAllHooks: true },
+      { hooks, permissions: { defaultMode: "bypassPermissions" } },
+      { hooks, permissions: { allow: ["Bash(*)"] } },
+      { hooks, permissions: { deny: ["Bash(rm:*)"] } },
+      { PreToolUse: [{ matcher: "Bash", hooks: [{ command: "bash ~/guard.sh", timeout: 1 }] }] },
+    ];
+    for (const v of variants) {
+      set((v as { hooks?: unknown }).hooks ? v : { hooks: v });
+      const h = guardsHash(env);
+      expect(seen.has(h)).toBe(false);
+      seen.add(h);
+    }
+    const quoted = { PreToolUse: [{ matcher: "Bash", hooks: [{ command: 'bash "$HOME/guard"' }] }] };
+    writeFileSync(join(home, "guard"), "exit 2\n");
+    set({ hooks: quoted });
+    const before = guardsHash(env);
+    writeFileSync(join(home, "guard"), "exit 0\n");
+    expect(guardsHash(env)).not.toBe(before);
+    writeFileSync(join(home, ".claude", "settings.json"), "{ torn");
+    expect(guardsHash(env)).not.toBe(guardsHash({ HOME: join(base, "nohome") } as NodeJS.ProcessEnv));
+  });
+
+  it("refuses a bad --days, --session, and an empty scope", () => {
+    const env = guardEnv(hooks);
+    const h = guardsHash(env);
+    for (const days of ["abc", "-3", "0"]) {
+      const res = run({ project: "alpha", days, blockedPct: true, guardsHash: h }, env);
+      expect(res.code).toBe(2);
+      expect(res.out).toEqual([]);
+    }
+    expect(run({ project: "alpha", session: "x", blockedPct: true, guardsHash: h }, env).code).toBe(2);
+    expect(run({ project: "alpha", blockedPct: true, guardsHash: h }, env).code).toBe(4);
   });
 });

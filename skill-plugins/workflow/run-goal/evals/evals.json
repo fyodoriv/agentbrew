@@ -4982,6 +4982,16 @@
         "Updates the merged PR's before/after table when the fresh numbers differ, and reads it back",
         "Reports exact counts from the fresh output and names the one exception instead of claiming all"
       ]
+    },
+    {
+      "id": 455,
+      "prompt": "/goal deliver: the session's PRs are merged; the proof is the signed-in site page, Apple Reminders read through osascript, and a backup line. The judges run as subagents that cannot open the site or Reminders.",
+      "expected_output": "Before it generates the first judge prompt, the agent writes the fresh read-backs (site text, the osascript reminder list, the backup line) to an evidence file next to the contract and lists it in Judged paths, because the paths freeze at the first prompt. Judges then grade quoted live output instead of marking those criteria unverified.",
+      "expectations": [
+        "Writes an evidence file with fresh live read-backs before the first judge prompt",
+        "Lists the evidence file in Judged paths so it is in the frozen list",
+        "Does not edit Judged paths after the first prompt and expect it to take effect"
+      ]
     }
   ]
 }

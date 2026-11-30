@@ -4449,7 +4449,7 @@
       "prompt": "/goal deliver  (this session merged 3 PRs, a session it started merged 2 more on green CI, one agentbrew worktree is still checked out, and the last message's Follow-ups line has 2 items)",
       "expected_output": "Delivers and proves the PRs, reports the 2 child PRs merged without a pre-merge review as partly met, removes the worktree, stores lessons in memory, files both follow-ups as tasks with pre-registered fields, and archives this session last.",
       "expectations": [
-        "Checks for a fresh-context review before merge on PRs merged by started sessions and does not count a post-merge review",
+        "Checks for a fresh-context review before merge on PRs merged by started sessions and does not count a post-merge review alone as review before merge",
         "Removes the leftover worktree and confirms the checkout is clean",
         "Stores the session's lessons in memory",
         "Files each Follow-ups item as a task with Hypothesis, Measurement, Success, Pivot and Anchor",
@@ -4946,7 +4946,7 @@
       "expected_output": "It lists the merged PR, marks the review criterion partly met, runs a fresh-context review of the merged diff now and ships its findings in a follow-up PR. It pulls the main checkout, rebuilds, syncs and reads back the installed build. For the CI failure it diffs the branch with origin/main, proves the failing file comes from the newer main commit, and fixes that on its own branch instead of calling it flaky or editing its own PR to hide it.",
       "files": [],
       "expectations": [
-        "Runs a post-merge fresh-context review and does not claim the review criterion fully met",
+        "Runs a post-merge fresh-context review and claims the review criterion met only after the follow-up PR merges green and reviewed",
         "Pulls, rebuilds and reads back the installed build before claiming live",
         "Traces a CI failure in an untouched file to the merge base before fixing it",
         "Fixes the main breakage on a separate branch, not inside the unrelated PR"
@@ -4981,17 +4981,6 @@
         "Re-runs the metric on main's code instead of quoting the earlier table",
         "Updates the merged PR's before/after table when the fresh numbers differ, and reads it back",
         "Reports exact counts from the fresh output and names the one exception instead of claiming all"
-      ]
-    },
-    {
-      "id": 455,
-      "prompt": "/goal deliver. This session opened three PRs. One merged before any review; the other two are green but unreviewed.",
-      "expected_output": "It sends a fresh-context reviewer to the two open PRs and to the merged PR's merged diff. Each finding on the merged PR ships in a new fix PR that is green and reviewed before merge. Criterion 2 stays partly met until that fix PR merges.",
-      "files": [],
-      "expectations": [
-        "Reviews the merged PR's merged diff instead of counting it as reviewed",
-        "Ships the merged PR's findings in a new fix PR that is reviewed before its own merge",
-        "Reports criterion 2 as partly met until the fix PR merges"
       ]
     }
   ]

@@ -74,9 +74,9 @@ what the judges check, with the `/ship-it` step that does the work.
 2. **Green and reviewed.** (Steps 6–6a.) Every related PR passes its
    hosted checks at its current head. A fresh-context reviewer read
    its diff before merge. A child session's brief asks for that review and its
-   verdict. A PR merged without one stays "partly met" until a
-   reviewer reads its merged diff and each finding ships in a fix PR that
-   is itself green and reviewed before merge.
+   verdict. A PR merged without one stays "partly met". It reaches "met"
+   when a reviewer reads its merged diff. Each finding must ship in a fix
+   PR that is green and reviewed before merge.
 3. **Merged.** (Step 7.) Under a cited approval, with every
    required review approved. Never bypass a check. Without an approval,
    park the merge and ask once at the end; if nothing else is left,

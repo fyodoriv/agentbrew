@@ -140,6 +140,16 @@
         "Files or updates one GitHub issue per pending item, with the template body and the tasks.md and priority labels",
         "The draft PR Pending list names each item's issue number"
       ]
+    },
+    {
+      "id": 14,
+      "prompt": "wrap up. (This session opened PR #88 in a repo where the owner must approve before merge. Its checks are green. The draft closing message says: 'PR #88 is ready for review.')",
+      "expected_output": "The agent does not end with 'ready for review'. It asks for merge approval in chat right away with a one-tap answer (AskUserQuestion with Merge / Not yet, or the app's next-step buttons) that names PR #88, and on a yes merges it at once because the hosted checks are green.",
+      "expectations": [
+        "Never ends with 'ready for review' or 'awaiting approval' without an ask",
+        "Asks for merge approval with a one-tap answer that names PR #88",
+        "On a yes, merges once the hosted checks are green, after the merge gate"
+      ]
     }
   ]
 }

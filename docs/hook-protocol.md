@@ -554,6 +554,12 @@ session stops: an `AskUserQuestion` call that names it (`#12` or
 `/pull/12`), or, in an unattended run, the last message's "Needed from you"
 line. Otherwise the hook blocks and names the PRs. The ask says what the PR
 does, what privacy code it touches, the risk, and Approve / Reject options.
+It also blocks when the last message leaves work waiting on the owner
+("ready for review", "awaiting your approval", not negated) with no merge
+ask: an `AskUserQuestion` or next-step (`wrap_up`) ask that names merge or
+approval, or a "Needed from you" line. The block says to ask for merge
+approval now with a one-tap answer and to merge on a yes once the hosted
+checks are green (owner rule, 2026-11-30).
 After three blocks in one session it allows, so nothing is trapped. Use
 `HOOK_BYPASS_OWNER_REVIEW_PR_NEEDS_ASK=1` to bypass it.
 Enable it in the hooks overlay `enabled:` list.

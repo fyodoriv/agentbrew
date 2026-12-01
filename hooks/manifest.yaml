@@ -690,7 +690,7 @@ hooks:
     defaultEnabled: false  # owner workflow; opt in via the overlay `enabled:`
 
   - id: owner-review-pr-needs-ask
-    description: Hold Stop until each PR this session marked for the owner's review was put to the owner (AskUserQuestion naming it, or the final Needed-from-you line)
+    description: Hold Stop until each PR this session marked for the owner's review was put to the owner (AskUserQuestion naming it, or the final Needed-from-you line), and until a final "ready for review" report comes with a one-tap merge-approval ask
     event: Stop
     script: checks/owner-review-pr-needs-ask.sh
     tier: deterministic

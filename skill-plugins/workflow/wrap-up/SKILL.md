@@ -127,9 +127,9 @@ created for it. Leave nothing that rebuilds itself or holds no unique work:
 
 Never remove a worktree another session or process still uses (check
 `lsof +D <path>`), the owner's main checkout, or anything in a `private/`
-folder. Report what you removed and the space it freed. On 2026-12-01 the
-owner's Mac had 1.6 GB free out of 926 GB from leftover agent worktrees and
-build output; dotfiles `agent-scratch-prune` is the backstop, not the plan.
+folder. Report what you removed and the space it freed. Leftover agent
+worktrees and build output once filled the owner's whole disk; dotfiles
+`agent-scratch-prune` is the backstop, not the plan.
 
 ## Learn and file before handoff
 

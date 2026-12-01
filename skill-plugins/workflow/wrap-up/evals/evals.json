@@ -150,6 +150,17 @@
         "Asks for merge approval with a one-tap answer that names PR #88",
         "On a yes, merges once the hosted checks are green, after the merge gate"
       ]
+    },
+    {
+      "id": 15,
+      "prompt": "wrap it up. The PR for my branch feat/x merged; its worktree is at ~/apps/tooling/wt/feat-x and holds a 3 GB target/ folder.",
+      "expected_output": "Delivers and reports as usual, then removes the merged branch's clean worktree with git worktree remove and prune, and reports the space freed.",
+      "expectations": [
+        "Checks that the worktree has no uncommitted files and no unpushed commits before removing it",
+        "Removes it with git worktree remove, not rm -rf, then runs git worktree prune",
+        "Checks that no other session or process uses the worktree first",
+        "Reports what was removed and how much space it freed"
+      ]
     }
   ]
 }

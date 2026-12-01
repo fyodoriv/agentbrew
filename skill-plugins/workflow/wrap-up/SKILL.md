@@ -113,6 +113,24 @@ personal machine, a pipeline branch without its token, a third-party repo with
 no fork), commit on the branch, keep it local, and say where it is in the task
 and the report. Never post anywhere else (Slack, Jira, email) to wrap up.
 
+## Clean up what this session made
+
+After a branch is merged, or pushed to its remote, remove what this session
+created for it. Leave nothing that rebuilds itself or holds no unique work:
+
+1. Its worktrees: `git worktree remove <path>` (never `rm -rf`), then
+   `git worktree prune`. Only when `git status --porcelain` is empty and
+   `git rev-list --count HEAD --not --remotes` prints `0`.
+2. Build output it made in those worktrees or its scratchpad: Rust
+   `target/` folders, `node_modules`, `.venv`.
+3. Its own scratch files (the session scratchpad, mktemp folders).
+
+Never remove a worktree another session or process still uses (check
+`lsof +D <path>`), the owner's main checkout, or anything in a `private/`
+folder. Report what you removed and the space it freed. Leftover agent
+worktrees and build output once filled the owner's whole disk; dotfiles
+`agent-scratch-prune` is the backstop, not the plan.
+
 ## Learn and file before handoff
 
 Finish the current step before wrapping up; do not leave a half-written edit.

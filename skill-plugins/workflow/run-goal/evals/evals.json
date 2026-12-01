@@ -5055,7 +5055,12 @@
       "id": 461,
       "prompt": "/goal not bad, I suggested some options. Learn from this session so we always get similar quality of selection, then wrap up and archive",
       "expected_output": "Short contract; reads the owner own added options as taste data; writes the learned bar into the producing skill with an eval; stages files by name, never commit -a in a shared checkout; archives the session after the retro.",
-      "files": []
+      "expectations": [
+        "Reads the owner own added items as taste data before writing the bar",
+        "Writes the learned bar into the skill that makes the picks, with an eval case",
+        "Stages files by name and never uses commit -a in a shared checkout",
+        "Archives the session only after the retro file is complete"
+      ]
     }
   ]
 }

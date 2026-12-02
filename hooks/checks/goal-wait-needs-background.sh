@@ -105,9 +105,14 @@ if [ -z "$LAST" ]; then
 fi
 LAST_LC="$(printf '%s' "$LAST" | tr '[:upper:]' '[:lower:]')"
 
-# A wait on CI: "waiting on CI", "waiting for the checks", "checks are still
-# queued", "CI is pending", "gate still running".
-WAIT_RE='(wait(ing)? (on|for)([^.]{0,60}[^a-z-])?(ci|checks?|gate|hosted|workflow|pipeline|build)([^a-z-]|$))|((ci|checks?|gate|jobs?|workflow|build)( [a-z]+){0,3} (is |are )?still (queued|pending|running))|((ci|checks?|jobs?) (is|are) (queued|pending|running))'
+# A wait on CI: "waiting on CI", "waiting for the hosted checks", "checks are
+# still queued", "CI is pending". At most three words sit between "waiting
+# on/for" and the CI noun, and the noun must end the phrase (punctuation, end
+# of text, or a word such as "jobs", "to", "for"), so "waiting for the pipeline
+# owner" and "the build-up" do not count.
+NOUN='(ci|checks?|gate|hosted|workflows?|pipelines?|builds?)'
+TAIL='([.,;:!?)]|$| (jobs?|runs?|checks?|to|is|are|on|for|in|again|now|and|then|first|before|after))'
+WAIT_RE="(wait(ing)? (on|for)( [^ .]+){0,3} $NOUN$TAIL)|(^|[^a-z])(ci|checks?|gate|jobs?|workflows?|builds?)( [a-z]+){0,3} (is |are )?still (queued|pending|running)|(^|[^a-z])(ci|checks?|jobs?) (is|are) (queued|pending|running)"
 if ! grep -qE "$WAIT_RE" <<<"$LAST_LC"; then
   verdict_allow "$HOOK_ID" "last reply does not wait on CI"
 fi

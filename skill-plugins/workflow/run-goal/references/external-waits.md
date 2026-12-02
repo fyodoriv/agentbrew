@@ -91,6 +91,17 @@ On wake, read the PR once. A check still queued gets one new timer sized the sam
 auto-merge: it would merge before the queued check ends.
 The `goal-wait-needs-background` Stop hook blocks a reply that waits on CI while no
 background task runs (two blocks at most), so this sleep is the expected exit.
+To see it work, count the native re-fires that arrive while the sleep runs (the
+rows between the sleep's launch result and its completion notice; `<id>` is the
+sleep's tool-use id). It must print 0:
+
+```bash
+jq -s --arg id <id> '[to_entries[] | select(.value.type == "user" and (.value.message.content | tostring | contains($id))) | .key] as $k
+  | .[$k[0] + 1:($k[1] // length)]
+  | [.[] | select(.type == "user" and (.message.content | tostring | test("^\\s*Stop hook feedback")))] | length' <transcript.jsonl>
+```
+
+A live goal (2026-12-02) had 41 re-fires before its sleep and 0 during it.
 
 ### Local gates that end in a push
 

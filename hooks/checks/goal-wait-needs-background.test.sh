@@ -12,7 +12,8 @@ PASS=0
 FAIL=0
 FAIL_DETAILS=()
 
-ROOT="$(mktemp -d)"
+ROOT="$(mktemp -d)" || { echo "mktemp failed" >&2; exit 2; }
+[ -n "$ROOT" ] && [ -d "$ROOT" ] || { echo "no temp folder" >&2; exit 2; }
 trap 'rm -rf "$ROOT"' EXIT
 export RUN_GOAL_STATE_DIR="$ROOT/state"
 mkdir -p "$RUN_GOAL_STATE_DIR"
@@ -82,7 +83,10 @@ for text in \
   "Goal check 3/5 ✅ the build is green." \
   "Waiting on your answer to the question above." \
   "I will check CI later." \
-  "The circuit is waiting for the build-up of charge."; do
+  "The circuit is waiting for the build-up of charge." \
+  "Waiting for the pipeline owner to reply." \
+  "Waiting on the gatekeeper." \
+  "I am waiting for a checkup slot."; do
   T="$ROOT/other.jsonl"; : >"$T"; say "$T" "$text"
   expect "no CI wait allows: $text" 0 "$(run s5 "$T")"
 done
@@ -103,7 +107,30 @@ QUIET="$ROOT/quiet.jsonl"
 say "$QUIET" "Done for now."
 expect "the host's last_assistant_message wins over the transcript" 2 "$(run s7 "$QUIET" X=1 "Waiting on CI for PR 9.")"
 
-expect "bypass allows" 0 "$(run s1 "$WAIT" HOOK_BYPASS_GOAL_WAIT_NEEDS_BACKGROUND=1)"
+# Bypass on a fresh session with no blocks yet: without the bypass it blocks.
+touch "$RUN_GOAL_STATE_DIR/s9.contract.md"
+expect "bypass allows a fresh blocking case" 0 "$(run s9 "$WAIT" HOOK_BYPASS_GOAL_WAIT_NEEDS_BACKGROUND=1)"
+expect "bypass writes no counter" none "$(blocks s9)"
+expect "the same case blocks without the bypass" 2 "$(run s9 "$WAIT")"
+
+# The block message names the exact next step.
+touch "$RUN_GOAL_STATE_DIR/s10.contract.md"
+MSG="$(jq -cn --arg p "$WAIT" '{hook_event_name:"Stop",session_id:"s10",transcript_path:$p}' | bash "$SCRIPT" 2>&1 >/dev/null)"
+for want in "run_in_background: true" "sleep 1200" "never calls GitHub" "Host forbids polling" "never enable auto-merge"; do
+  case "$MSG" in *"$want"*) PASS=$((PASS + 1)) ;; *) FAIL=$((FAIL + 1)); FAIL_DETAILS+=("block message names: $want") ;; esac
+done
+
+# A corrupt counter reads as zero blocks.
+touch "$RUN_GOAL_STATE_DIR/s11.contract.md"
+printf 'x\n' >"$RUN_GOAL_STATE_DIR/s11.waitblocks"
+expect "a corrupt counter still blocks" 2 "$(run s11 "$WAIT")"
+expect "a corrupt counter is reset to one block" 1 "$(blocks s11)"
+
+# No assistant text at all: nothing waits.
+touch "$RUN_GOAL_STATE_DIR/s12.contract.md"
+TOOLS="$ROOT/tools.jsonl"
+jq -cn '{type:"assistant",message:{content:[{type:"tool_use",id:"tu_x",name:"Read",input:{file_path:"/x"}}]}}' >"$TOOLS"
+expect "a transcript with no assistant text allows" 0 "$(run s12 "$TOOLS")"
 touch "$RUN_GOAL_STATE_DIR/s8.contract.md"
 expect "a missing transcript allows" 0 "$(run s8 "$ROOT/missing.jsonl")"
 expect "an unsafe session id allows" 0 "$(run '../s1' "$WAIT")"

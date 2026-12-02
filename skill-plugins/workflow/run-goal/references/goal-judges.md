@@ -30,7 +30,8 @@ contract is back or the retro says not met.
 |---|---|---|
 | `RUN_GOAL_JUDGE_MIN` | 8 | the owner sets another bar for this machine |
 | `RUN_GOAL_JUDGE_COUNT` | 3 | never lower it to pass a goal |
-| `RUN_GOAL_JUDGE_MODELS` | 3 | model families needed (opus, sonnet, haiku, fable); lower it only when fewer families can run (then say so in the report) |
+| `RUN_GOAL_JUDGE_MODELS` | 2 | model families needed among the allowed ones; lower it only when fewer families can run (then say so in the report) |
+| `RUN_GOAL_JUDGE_ALLOWED_FAMILIES` | `sonnet haiku` | model families a judge or the overseer may run on (spaces or commas); only the owner adds an expensive one |
 | `RUN_GOAL_JUDGE_ROUNDS` | 2 | only the owner sets it (this machine or one session), to spend more tokens on judging |
 | `RUN_GOAL_JUDGE_SLACK` | 1 | points one judge may sit under the minimum while every other judge meets it (needs 3 or more judges); 0 means every judge meets the minimum |
 | `RUN_GOAL_JUDGE_FOCUSED` | 4 | focused re-judges allowed per goal (a state judged by only some judges) |
@@ -188,9 +189,11 @@ round when its judges started while the main gate on the final sha still ran.
    follow-up question is fine (section 3). Never run practice judges
    (judge markers without the header, or `claude -p` with a judge prompt):
    the hook counts both as a used round.
-   Give each judge a different model family, none of them your own (no
-   self-judging): on Opus, run `sonnet`, `haiku`, and `fable`. An Agent call
-   with no `model`, or `model: inherit`, counts as your own model. Each
+   Run every judge on a cheap model, never an expensive one: set `model`
+   to `sonnet` or `haiku` on each call, and use both (for example `sonnet`,
+   `haiku`, `sonnet`). Opus and Fable judges block, to save tokens. An Agent
+   call with no `model`, or `model: inherit`, runs on your own model, so it
+   blocks when you run on Opus or Fable. Each
    prompt names the judge's role (refuter, spec auditor, or first-time
    user); the script picks it from the session id, so you cannot choose it,
    and a judge keeps the same role in every round of the goal.
@@ -220,8 +223,9 @@ verdicts. Other background tasks, and a launch with any other prompt, never
 excuse a met claim.
 
 4. When every judge has reported, run the **overseer**: one more fresh
-   Agent call, on a model family that is not yours. Set `model` on that
-   call: with no `model`, it runs on your own family and the round cannot pass.
+   Agent call, on a cheap model (`sonnet` or `haiku`). Set `model` on that
+   call: with no `model`, it runs on your own model and, on Opus or Fable,
+   the round cannot pass.
    The script reads the transcript, which can lag a just-finished
    judge. If its `State:` or a quoted report is from an older round, wait and
    print it again before you launch. Print its prompt with
@@ -247,7 +251,7 @@ Ruling <judge id>: <0-10>/10 - <one-line reason>
    One Ruling line per judge. The hook uses each ruling as that judge's
    effective score, moved at most 2 points from the judge's own score. A
    round with no overseer, an edited overseer prompt, a second overseer on
-   one state, or an overseer on your own model family cannot pass. Fix the
+   one state, or an overseer on an expensive model cannot pass. Fix the
    overseer's blockers first: that is how a round stays short.
 5. **Focused re-judge.** When only one judge is under the bar, fix its
    blockers and re-judge only that judge, as often as needed (each run

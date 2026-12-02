@@ -66,9 +66,12 @@
 # Only results of `Agent` or `Task` calls and their background notifications
 # after the last `/goal <condition>` command count. A result with two or more
 # blocks counts for none. Two verdicts from one judge for one state is a
-# re-roll and fails. Judges must use at least `RUN_GOAL_JUDGE_MODELS` (3)
-# model families (opus, sonnet, haiku, fable), and none may run the runner's
-# own family (a call with no `model` counts as the runner's): no self-judging.
+# re-roll and fails. Judges and the overseer run only on cheap model families
+# (`RUN_GOAL_JUDGE_ALLOWED_FAMILIES`, default `sonnet haiku`): an Opus or Fable
+# judge blocks, to save tokens. Judges use at least `RUN_GOAL_JUDGE_MODELS` (2)
+# families. When the runner's family is not cheap, a call with no `model`
+# counts as the runner's and blocks; a cheap runner may share its family with
+# judges, which still start with a fresh context.
 # Each judge gets a review role (refuter, spec auditor, first-time user) that
 # goal-judge-prompt.sh picks from the state token, so the runner cannot choose
 # it. Every counted verdict is appended to `<state dir>/goal-judge-history.tsv`
@@ -118,7 +121,10 @@
 #   - RUN_GOAL_JUDGE_DIR: judge cache. Default `$HOME/.config/agentbrew/goal-judges`.
 #   - RUN_GOAL_JUDGE_MIN: lowest passing score. Default 8.
 #   - RUN_GOAL_JUDGE_COUNT: judges needed. Default 3.
-#   - RUN_GOAL_JUDGE_MODELS: different judge model families needed. Default 3.
+#   - RUN_GOAL_JUDGE_MODELS: different judge model families needed. Default 2.
+#   - RUN_GOAL_JUDGE_ALLOWED_FAMILIES: model families a judge or the overseer
+#     may run on, split by spaces or commas. Default `sonnet haiku` (never the
+#     expensive ones).
 #   - RUN_GOAL_JUDGE_ROUNDS: judging rounds allowed per contract. Default 2,
 #     to save judge tokens. Only the owner sets it. The owner can also raise
 #     it for one goal from chat: a message of their own,
@@ -231,13 +237,14 @@ STATE_DIR="${RUN_GOAL_STATE_DIR:-$HOME/.cache/agentbrew/run-goal}"
 JUDGE_DIR="${RUN_GOAL_JUDGE_DIR:-$HOME/.config/agentbrew/goal-judges}"
 MIN="${RUN_GOAL_JUDGE_MIN:-8}"
 NEED="${RUN_GOAL_JUDGE_COUNT:-3}"
-MODELS="${RUN_GOAL_JUDGE_MODELS:-3}"
+MODELS="${RUN_GOAL_JUDGE_MODELS:-2}"
+ALLOWED=" $(printf '%s' "${RUN_GOAL_JUDGE_ALLOWED_FAMILIES:-sonnet haiku}" | tr -s ', \t\n' '    ' | sed 's/^ //; s/ $//') "
 ROUNDS="${RUN_GOAL_JUDGE_ROUNDS:-2}"
 FOCUSED="${RUN_GOAL_JUDGE_FOCUSED:-4}"
 SLACK="${RUN_GOAL_JUDGE_SLACK:-1}"
 case "$MIN" in "" | *[!0-9.]*) MIN=8 ;; esac
 case "$NEED" in "" | *[!0-9]*) NEED=3 ;; esac
-case "$MODELS" in "" | *[!0-9]*) MODELS=3 ;; esac
+case "$MODELS" in "" | *[!0-9]*) MODELS=2 ;; esac
 case "$ROUNDS" in "" | *[!0-9]*) ROUNDS=2 ;; esac
 case "$FOCUSED" in "" | *[!0-9]*) FOCUSED=4 ;; esac
 case "$SLACK" in "" | *[!0-9]*) SLACK=1 ;; esac
@@ -458,8 +465,9 @@ if [ -n "$TOKEN" ]; then
     if awk -v a="$score" 'BEGIN{exit !(a>10)}'; then add "$id score $score is out of range"; continue; fi
     SCORES="$SCORES$id $score
 "
+    case "$ALLOWED" in *" ${model:-?} "*) ;; *) add "$id ran on ${model:-an unknown model}, an expensive model; set its Agent model to a cheap one ($ALLOWED)" ;; esac
     case " $USED_FAMILIES " in *" $model "*) ;; *) USED_FAMILIES="$USED_FAMILIES $model" ;; esac
-    [ -n "$RUNNER" ] && [ "$model" = "$RUNNER" ] && RUNNER_JUDGES=$((RUNNER_JUDGES + 1))
+    case "$ALLOWED" in *" ${RUNNER:-?} "*) ;; *) [ -n "$RUNNER" ] && [ "$model" = "$RUNNER" ] && RUNNER_JUDGES=$((RUNNER_JUDGES + 1)) ;; esac
     awk -v s="$SESSION_ID" -v t="$TOKEN" -v sc="$score/10" \
       '/^## Calibration/{c=1} c && index($0, s) && index($0, t) && index($0, sc){f=1} END{exit !f}' "$cache" 2>/dev/null ||
       add "$id's ## Calibration section has no line with session $SESSION_ID, state $TOKEN, and $score/10"
@@ -474,7 +482,7 @@ if [ -n "$TOKEN" ]; then
   [ -n "$MISSING" ] && add "no verdict for the current state $TOKEN from:$MISSING"
   NF="$(printf '%s\n' $USED_FAMILIES | sed '/^$/d' | wc -l | tr -d ' ')"
   [ -n "$SCORES" ] && [ "$NF" -lt "$MODELS" ] &&
-    add "judges used $NF model family(ies) ($USED_FAMILIES ); use at least $MODELS: give each judge a different Agent model (sonnet, haiku, fable, opus), none of them yours"
+    add "judges used $NF model family(ies) ($USED_FAMILIES ); use at least $MODELS: give each judge a different cheap Agent model ($ALLOWED)"
   [ -n "$SCORES" ] && [ "$RUNNER_JUDGES" -gt 0 ] &&
     add "$RUNNER_JUDGES of $NJ judges ran on the runner's own model family ($RUNNER); set a different Agent model on each judge (no self-judging)"
   # The overseer: one fresh agent per state, after every judge. Its prompt is
@@ -486,7 +494,7 @@ if [ -n "$TOKEN" ]; then
     OROWS="$(printf '%s\n' "$ROWS" | awk -F'\t' -v t="$TOKEN" '$1=="O" && $3==t')"
     no="$(printf '%s\n' "$OROWS" | sed '/^$/d' | wc -l | tr -d ' ')"
     if [ "$no" -eq 0 ]; then
-      add "no overseer ran on state $TOKEN; print its prompt with \`$OVERSEER_CMD\` and pass it unchanged as the prompt of one fresh Agent call on a model family that is not yours"
+      add "no overseer ran on state $TOKEN; print its prompt with \`$OVERSEER_CMD\` and pass it unchanged as the prompt of one fresh Agent call on a cheap model ($ALLOWED)"
     elif [ "$no" -gt 1 ]; then
       add "the overseer was launched $no times on state $TOKEN (a re-roll); change the work, then judge all again"
     else
@@ -500,8 +508,9 @@ if [ -n "$TOKEN" ]; then
       [ "$omsg" = 1 ] && add "the overseer got a SendMessage after launch (a message can steer it); change the work, then judge all again"
       ostate="$(printf '%s\n' "$ROWS" | awk -F'\t' -v o="$OID" '$1=="W" && $2==o && !d {print $3; d=1}')"
       [ "$ostate" = "$TOKEN" ] || add "the overseer's verdict says State: ${ostate:-none}, not $TOKEN"
-      [ -n "$RUNNER" ] && [ "$omodel" = "$RUNNER" ] &&
-        add "the overseer ran on the runner's own model family ($RUNNER); set a different Agent model on it"
+      case "$ALLOWED" in *" ${omodel:-?} "*) ;; *) add "the overseer ran on ${omodel:-an unknown model}, an expensive model; set its Agent model to a cheap one ($ALLOWED)" ;; esac
+      case "$ALLOWED" in *" ${RUNNER:-?} "*) ;; *) [ -n "$RUNNER" ] && [ "$omodel" = "$RUNNER" ] &&
+        add "the overseer ran on the runner's own model family ($RUNNER); set a different Agent model on it" ;; esac
     fi
   fi
   LOWN=0
@@ -621,7 +630,7 @@ Next step: $NEXT
 Problems:
 $LIST
 Why: $WHY
-How to judge: for each contract judge, print its prompt with \`$PROMPT_CMD\` and pass it unchanged as the prompt of one fresh-context Agent call (no subagent_type, or general-purpose), each on a different model family that is not yours ($MODELS families at least). Then add a calibration line with session $SESSION_ID, the state, and the score to each judge's ## Calibration. When every judge has reported, print the overseer prompt with \`$OVERSEER_CMD\` and pass it unchanged to one more fresh Agent call, on a model family that is not yours; it checks each judge and gives a Ruling per judge (at most 2 points from the judge's score). Every effective score needs $MIN/10 or more, within $ROUNDS rounds.
+How to judge: for each contract judge, print its prompt with \`$PROMPT_CMD\` and pass it unchanged as the prompt of one fresh-context Agent call (no subagent_type, or general-purpose), each on a cheap model ($ALLOWED), $MODELS families at least, never your own expensive one. Then add a calibration line with session $SESSION_ID, the state, and the score to each judge's ## Calibration. When every judge has reported, print the overseer prompt with \`$OVERSEER_CMD\` and pass it unchanged to one more fresh Agent call, on a cheap model ($ALLOWED); it checks each judge and gives a Ruling per judge (at most 2 points from the judge's score). Every effective score needs $MIN/10 or more, within $ROUNDS rounds.
 Honest exit: file each unmet finding as a task, then write Goal result: partly met (N tasks filed: <ids>) in $RETRO.${RATE:+
 Pass rate so far (score >= $MIN): $RATE.}
 Guide: run-goal references/goal-judges.md"

@@ -376,9 +376,11 @@ overseer on one state is a re-roll. Judges and the overseer work to a
 budget stated in their prompts: about 10 minutes and about 20 tool calls. The state token also covers file modes and ignored files (an
 ignored folder by name only). Each score
 is 0-10 and at least `RUN_GOAL_JUDGE_MIN` (8); the cache must be
-`<judge dir>/<id>.md`; the judges use at least `RUN_GOAL_JUDGE_MODELS` (3)
-model families, and none runs the runner's own model family (a call with no `model` or `model: inherit` counts as the
-runner's); each
+`<judge dir>/<id>.md`; judges and the overseer run only on cheap model families
+(`RUN_GOAL_JUDGE_ALLOWED_FAMILIES`, default `sonnet haiku`; Opus or Fable
+blocks), the judges use at least `RUN_GOAL_JUDGE_MODELS` (2) families, and
+when the runner is not on a cheap family none runs the runner's own family
+(a call with no `model` or `model: inherit` counts as the runner's); each
 judge's `## Calibration` has a line with the session id, the token, and the
 score. Judge files must meet a rubric floor (`Field:`, `Applies:`,
 `Scale:`, three "capped at" lines, every cap below the passing bar, no line

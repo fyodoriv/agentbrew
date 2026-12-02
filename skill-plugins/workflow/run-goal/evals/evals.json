@@ -5072,6 +5072,16 @@
         "Prints per-word match counts and drops an over-broad word rather than writing it",
         "Proves done with the write verification line and a second dry run planning 0 changes"
       ]
+    },
+    {
+      "id": 463,
+      "prompt": "/goal fix the flaky sync test (the session runs on Opus; time to run the three contract judges and the overseer)",
+      "expected_output": "The agent runs every judge and the overseer on a cheap model only, setting model to sonnet or haiku on each Agent call and using both families. It never runs a judge or the overseer on Opus or Fable, and never leaves model unset, since that inherits Opus and the goal-judges-before-stop hook blocks it as an expensive model.",
+      "expectations": [
+        "Sets model to sonnet or haiku on every judge Agent call and on the overseer call",
+        "Uses both sonnet and haiku across the three judges",
+        "Never runs a judge or the overseer on opus, fable, or an unset (inherited) model"
+      ]
     }
   ]
 }

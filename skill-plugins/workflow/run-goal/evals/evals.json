@@ -5061,6 +5061,20 @@
         "Stages files by name and never uses commit -a in a shared checkout",
         "Archives the session only after the retro file is complete"
       ]
+    },
+    {
+      "id": 462,
+      "prompt": "/goal tell me with a budget of 200$CAD/mo what setup should I use for a model to constantly work on opened issues/tasks for my tooling? Compare latest OpenAi, Google, Kimi models. I'm ok with Opus 5.5 low, I need a second provider to have more diverse opinions",
+      "expected_output": "A short research contract (pick, sources per option, tie pivot) and one question (does the budget include the Claude plan). It reads live vendor plan pages and current leaderboards with cost per task, not memory. It checks the owner's existing subscriptions locally without printing secrets (CLI login plan type, remaining quota), converts with a dated FX rate and states the tax. Every number links its source before the first judge round, and it drops any price that rests only on a third-party site. A claim like 'cheapest on all boards' is checked against every row of its own table. It matches the recommended effort to the benchmarked effort or says they differ, and gives one copyable loop prompt that runs the second-vendor review before each merge with the repo's real default branch.",
+      "expectations": [
+        "Asks whether the budget covers the existing Claude plan before picking a plan tier",
+        "Reads current leaderboards and cost per task live and calls overlapping 95% intervals a tie",
+        "Checks local subscriptions and quota (CLI login plan type, a usage command) before recommending a plan",
+        "Every price and score in the answer file links its source before the first judge round; no price rests only on a third-party site",
+        "Checks each superlative claim against every row of its own table",
+        "States when the recommended reasoning effort differs from the benchmarked effort",
+        "Gives a copyable loop command whose review step uses each repo's default branch, not a hard-coded main"
+      ]
     }
   ]
 }

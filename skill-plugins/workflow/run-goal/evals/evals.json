@@ -5096,6 +5096,16 @@
         "States when the recommended reasoning effort differs from the benchmarked effort",
         "Gives a copyable loop command whose review step uses each repo's default branch, not a hard-coded main"
       ]
+    },
+    {
+      "id": 465,
+      "prompt": "/goal let's speed up all judgements: each check must not take too long. Review shouldn't take more than 30 minutes",
+      "expected_output": "A contract whose metric is the slowest judge's duration_ms in a round (baseline from the session transcript, target <= 600 s) and a whole review <= 30 minutes. Before launching judges, the runner records each suite over 2 minutes in a judge-evidence.md in the judged paths (command, exit code, last lines). The judge and overseer prompts it passes unchanged carry the hard rules: report by minute 8 (overseer 5), every command under timeout 120, no background jobs or waits; a check that needs longer is unverified. It proves the target with the judges' duration_ms from this round.",
+      "expectations": [
+        "Writes judge-evidence.md with each long suite's command, exit code, and last lines before launching judges",
+        "Passes the generated judge and overseer prompts unchanged, which include 'timeout 120' and 'never start background jobs'",
+        "Reports each judge's and the overseer's duration_ms and the review's wall time against the 600 s and 30 minute targets"
+      ]
     }
   ]
 }

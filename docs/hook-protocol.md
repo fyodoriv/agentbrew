@@ -373,7 +373,7 @@ lines set each effective score,
 clamped to 2 points from the judge's own; each ruling needs a one-line
 reason, and the verdict's `State:` must be the current token. A second
 overseer on one state is a re-roll. Judges and the overseer work to a
-budget stated in their prompts: about 10 minutes and about 20 tool calls. The state token also covers file modes and ignored files (an
+hard time limits stated in their prompts: a judge reports by minute 8 and the overseer by minute 5, every command runs under `timeout 120`, and neither starts or waits on background jobs. The state token also covers file modes and ignored files (an
 ignored folder by name only). Each score
 is 0-10 and at least `RUN_GOAL_JUDGE_MIN` (8); the cache must be
 `<judge dir>/<id>.md`; judges and the overseer run only on cheap model families

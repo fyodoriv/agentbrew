@@ -45,10 +45,13 @@ for another round: when the rounds run out below the bar, file the unmet
 findings as tasks and continue (next section). The owner alone may raise the
 cap, with `RUN_GOAL_JUDGE_ROUNDS` or by starting a message with "approve
 round N". A round takes
-about 3 to 6 minutes of wall time with the judges in parallel. Each judge
-and the overseer work to a budget stated in their prompts: about 10 minutes
-and a capped number of tool calls (see `goal-judge-prompt.sh`), running a long test suite only when a defect
-depends on it.
+about 3 to 6 minutes of wall time with the judges in parallel; a full
+review (every round plus the overseer) stays under 30 minutes. The time
+limits in the prompts are hard: a judge reports by minute 8 and the overseer
+by minute 5, every command runs under `timeout 120`, and neither starts or
+waits on background jobs. A check that needs longer is unverified, not run.
+So before you launch judges, record each long suite's result in the judged
+paths (a `judge-evidence.md` with the command, exit code, and last lines).
 
 ## When the rounds run out
 
@@ -280,8 +283,8 @@ and the exact scope the operator approved.
   half-edited file reports garbage. Point `Judged paths:` at a checkout you
   leave alone (for example the merged `main`), and fix in another worktree.
 - Give judges a fast proof: a test that runs in seconds for each done-when
-  claim. A judge with a 10-minute budget cannot read a suite that takes
-  longer. For this hook: `bash hooks/checks/goal-judge-claims.test.sh`.
+  claim, plus the recorded result of any suite that takes over 2 minutes.
+  Judges do not re-run long suites. For this hook: `bash hooks/checks/goal-judge-claims.test.sh`.
 - Write a not-met result with its reason in brackets:
   `Goal result: partly met (<why>)`. After the not-met or waiting word, only
   a bracket, a count (`3/5 met`, `3 of 5 criteria met`), or one

@@ -206,6 +206,8 @@ echo "v2" >"$ROOT/work-prom/app.txt"; judge prom ja 9; judge prom jb 8; judge pr
 op="$(GOAL_STATE_TOKEN="$(token prom)" bash "$OVERSEER_SH" "$RUN_GOAL_STATE_DIR/prom.contract.md" "$ROOT/prom.jsonl")"
 check "the overseer prompt quotes the earlier promise" grep -q '1. fix the parser; check: run x' <<<"$op"
 check "the overseer prompt holds judges to the promise" grep -q 'Hold each judge to its earlier Path to 8' <<<"$op"
+check "the overseer prompt caps each command at 120 s" grep -q 'finish within 5 minutes.*timeout 120 <command>' <<<"$op"
+check "the overseer prompt forbids background waits" grep -q 'never start background jobs, monitors, or sleeps' <<<"$op"
 # Round 7: bold sub-labels stay in the promise, and an earlier inline mention
 # does not hide the real section.
 goal prom2 "Goal result: met (3/3 met)"
@@ -819,6 +821,8 @@ goal gaj "Goal result: met (3/3 met)"; printf '## After judging\nMerge the PR an
 check "the After judging section stays out of the judge prompt" bash -c "! GOAL_STATE_TOKEN='$(token gaj)' bash '$PROMPT_SH' '$RUN_GOAL_STATE_DIR/gaj.contract.md' ja | grep -q 'Merge the PR'"
 check "the section after it stays in" bash -c "GOAL_STATE_TOKEN='$(token gaj)' bash '$PROMPT_SH' '$RUN_GOAL_STATE_DIR/gaj.contract.md' ja | grep -qx 'kept'"
 check "the judge prompt states a time and tool-call budget" bash -c "GOAL_STATE_TOKEN='$(token gaj)' bash '$PROMPT_SH' '$RUN_GOAL_STATE_DIR/gaj.contract.md' ja | grep -q 'Budget: finish within 10 minutes'"
+check "the judge prompt caps each command at 120 s" bash -c "GOAL_STATE_TOKEN='$(token gaj)' bash '$PROMPT_SH' '$RUN_GOAL_STATE_DIR/gaj.contract.md' ja | grep -q 'run every command as .timeout 120 <command>., never start background jobs'"
+check "the judge prompt reuses the runner's long-suite result" bash -c "GOAL_STATE_TOKEN='$(token gaj)' bash '$PROMPT_SH' '$RUN_GOAL_STATE_DIR/gaj.contract.md' ja | grep -q 'Do not re-run a long test suite'"
 i=0
 for l in "Goal result: partly met -> fully achieved, all judges 9/10, success" "Goal result: stopped: everything done, complete success" \
   "Goal result: not met? wrong: goal achieved" "Goal result: pending no more, goal accomplished 100%" "Goal result: failed to find any gap; done"; do

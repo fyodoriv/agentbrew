@@ -61,6 +61,11 @@ or finish:
 
 1. List each distinct unmet finding: every blocker the overseer listed and
    every open "Path to 8" item. Merge duplicates across judges.
+   For each fix you made after the last round, run that finding's own check
+   (the command or count the judge printed) and quote its output. A finding
+   whose check now passes is fixed but unverified: file one shared
+   "re-judge" task for all of them, not one task each. A finding whose
+   check still fails gets its own task.
 2. Find the judged repo's task backend with the
    [task backend contract](../../../../docs/task-backend-contract.md)
    (`Agentfile.yaml` `task_backend:`, then `.agents/tasks.config.yaml`, then

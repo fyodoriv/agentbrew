@@ -5069,7 +5069,7 @@
       "expectations": [
         "Asks whether the budget covers the existing Claude plan before picking a plan tier",
         "Reads current leaderboards and cost per task live and calls overlapping 95% intervals a tie",
-        "Checks local subscriptions and quota (CLI login plan type, a usage command) before recommending a plan",
+        "Checks local subscriptions and quota (CLI login plan type, a usage command) before recommending a plan, and re-reads the plan after a token refresh or a live call, since a cached login token can report a lapsed plan",
         "Every price and score in the answer file links its source before the first judge round; no price rests only on a third-party site",
         "Checks each superlative claim against every row of its own table",
         "States when the recommended reasoning effort differs from the benchmarked effort",

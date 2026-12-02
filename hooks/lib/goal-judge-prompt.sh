@@ -135,7 +135,8 @@ Rules:
 - A check you could not finish within your budget is unverified, not a deduction: name it and what would settle it.
 - Report the score per rubric line, the blockers worst first, the follow-ups, then the top three fixes, most valuable first.
 - When your score is under 8, end the report (before the verdict block) with a section headed "Path to 8:". List every fix that would raise your score to at least 8, numbered, each with the check that proves it: a command and the output it must show. This is a promise to the runner, so it must not be a guess: if every item is fixed, its check shows it, and nothing you already passed regresses, you score at least 8 next round. Next round, add a new deduction only for a regression or for code that changed since, and say which.
-- Budget: finish within 10 minutes and about 20 tool calls. Run a long test suite only when a defect depends on its result; prefer the narrowest check that shows the defect.
+- Budget: finish within 10 minutes and about 20 tool calls; send your report by minute 8. Time limits are hard: run every command as \`timeout 120 <command>\`, never start background jobs, monitors, or sleeps, and never wait for one. A check that needs longer is unverified: name it and the command that would settle it.
+- Do not re-run a long test suite. Use the runner's recorded result in the judged paths (command, exit code, last lines); spot-check it with the narrowest test that shows the defect.
 - An overseer agent reviews your report after you: report only defects you reproduced, in scope of the owner request and the contract.
 
 Judged paths:

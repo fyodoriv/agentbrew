@@ -39,6 +39,13 @@ bg_launch() {
 bg_done() {
   jq -cn --arg id "$2" '{type:"user",message:{content:("<task-notification><tool-use-id>" + $id + "</tool-use-id><status>completed</status></task-notification>")}}' >>"$1"
 }
+# The shapes this host writes (2026-12-02): an attachment row and a queue row.
+bg_done_attachment() {
+  jq -cn --arg id "$2" '{type:"attachment",attachment:{type:"queued_command",commandMode:"task-notification",prompt:("<task-notification>\n<task-id>b1abc</task-id>\n<tool-use-id>" + $id + "</tool-use-id>\n<status>completed</status>\n</task-notification>")}}' >>"$1"
+}
+bg_done_queue() {
+  jq -cn --arg id "$2" '{type:"queue-operation",operation:"enqueue",content:("<task-notification>\n<task-id>b1abc</task-id>\n<tool-use-id>" + $id + "</tool-use-id>\n</task-notification>")}' >>"$1"
+}
 blocks() { cat "$RUN_GOAL_STATE_DIR/$1.waitblocks" 2>/dev/null || echo none; }
 
 WAIT="$ROOT/wait.jsonl"
@@ -69,6 +76,72 @@ bg_done "$ENDED" tu_old
 say "$ENDED" "The checks are still pending."
 expect "a finished background sleep no longer allows a wait" 2 "$(run s3 "$ENDED")"
 
+# The host's real notice rows finish a launch too.
+touch "$RUN_GOAL_STATE_DIR/s3a.contract.md"
+ATT="$ROOT/att.jsonl"
+bg_launch "$ATT" tu_att
+bg_done_attachment "$ATT" tu_att
+say "$ATT" "Waiting on CI."
+expect "an attachment-row notice finishes the launch" 2 "$(run s3a "$ATT")"
+touch "$RUN_GOAL_STATE_DIR/s3b.contract.md"
+QUE="$ROOT/queue.jsonl"
+bg_launch "$QUE" tu_que
+bg_done_queue "$QUE" tu_que
+say "$QUE" "Waiting on CI."
+expect "a queue-operation notice finishes the launch" 2 "$(run s3b "$QUE")"
+
+# A tool result that only quotes the marker does not finish a running launch.
+touch "$RUN_GOAL_STATE_DIR/s3c.contract.md"
+QUOTE="$ROOT/quote.jsonl"
+bg_launch "$QUOTE" tu_q
+jq -cn '{type:"user",message:{content:[{type:"tool_result",tool_use_id:"tu_read",content:"docs say: <tool-use-id>tu_q</tool-use-id>"}]}}' >>"$QUOTE"
+jq -cn '{type:"attachment",attachment:{type:"queued_command",prompt:"see <tool-use-id>tu_q</tool-use-id>"}}' >>"$QUOTE"
+say "$QUOTE" "Waiting on CI."
+expect "a quoted marker leaves the launch running" 0 "$(run s3c "$QUOTE")"
+
+# A launch stopped with TaskStop is finished even with no notice.
+touch "$RUN_GOAL_STATE_DIR/s3d.contract.md"
+STOP="$ROOT/stop.jsonl"
+bg_launch "$STOP" tu_s
+jq -cn '{type:"assistant",message:{content:[{type:"tool_use",id:"tu_stop",name:"TaskStop",input:{task_id:"b1abc"}}]}}' >>"$STOP"
+jq -cn '{type:"user",message:{content:[{type:"tool_result",tool_use_id:"tu_stop",content:"Successfully stopped task: b1abc"}]}}' >>"$STOP"
+say "$STOP" "Waiting on CI."
+expect "a TaskStop of the launch's task finishes it" 2 "$(run s3d "$STOP")"
+touch "$RUN_GOAL_STATE_DIR/s3e.contract.md"
+STOPX="$ROOT/stopx.jsonl"
+bg_launch "$STOPX" tu_s2
+jq -cn '{type:"assistant",message:{content:[{type:"tool_use",id:"tu_stop2",name:"TaskStop",input:{task_id:"other9"}}]}}' >>"$STOPX"
+jq -cn '{type:"user",message:{content:[{type:"tool_result",tool_use_id:"tu_stop2",content:"Successfully stopped task: other9"}]}}' >>"$STOPX"
+say "$STOPX" "Waiting on CI."
+expect "a TaskStop of another task leaves the launch running" 0 "$(run s3e "$STOPX")"
+
+# A launch whose notice never came counts as finished after the age limit.
+touch "$RUN_GOAL_STATE_DIR/s3g.contract.md"
+OLD="$ROOT/old.jsonl"
+jq -cn '{type:"assistant",message:{content:[{type:"tool_use",id:"tu_old2",name:"Bash",input:{command:"sleep 9",run_in_background:true}}]}}' >>"$OLD"
+jq -cn '{type:"user",timestamp:"2020-01-01T00:00:00.000Z",message:{content:[{type:"tool_result",tool_use_id:"tu_old2",content:"Command running in background with ID: b9old"}]}}' >>"$OLD"
+say "$OLD" "Waiting on CI."
+expect "a launch older than the limit with no notice no longer allows" 2 "$(run s3g "$OLD")"
+touch "$RUN_GOAL_STATE_DIR/s3h.contract.md"
+NEW="$ROOT/new.jsonl"
+jq -cn '{type:"assistant",message:{content:[{type:"tool_use",id:"tu_new2",name:"Bash",input:{command:"sleep 9",run_in_background:true}}]}}' >>"$NEW"
+jq -cn --arg ts "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" '{type:"user",timestamp:$ts,message:{content:[{type:"tool_result",tool_use_id:"tu_new2",content:"Command running in background with ID: b9new"}]}}' >>"$NEW"
+say "$NEW" "Waiting on CI."
+expect "a fresh launch with no notice still allows" 0 "$(run s3h "$NEW")"
+expect "a short age limit ends the fresh launch's allowance" 2 "$(run s3h "$NEW" RUN_GOAL_WAIT_MAX_AGE=0)"
+
+# Two blocks per wait: a new background launch resets the count.
+touch "$RUN_GOAL_STATE_DIR/s3f.contract.md"
+CYC="$ROOT/cycle.jsonl"
+say "$CYC" "Waiting on CI."
+run s3f "$CYC" >/dev/null; run s3f "$CYC" >/dev/null
+expect "two blocks used up" 2 "$(blocks s3f)"
+bg_launch "$CYC" tu_c
+expect "a running launch allows and resets" 0 "$(run s3f "$CYC")"
+bg_done_attachment "$CYC" tu_c
+say "$CYC" "Still waiting for CI."
+expect "the next wait gets a fresh block" 2 "$(run s3f "$CYC")"
+
 # A foreground Bash call is not background work, even with the same text.
 touch "$RUN_GOAL_STATE_DIR/s4.contract.md"
 FG="$ROOT/fg.jsonl"
@@ -96,7 +169,13 @@ for text in \
   "Still waiting for CI." \
   "CI is queued." \
   "The gate jobs are still running." \
-  "waiting on the workflow run"; do
+  "waiting on the workflow run" \
+  "**Waiting on:** PR 482 CI (check: one look at 00:10)" \
+  "Awaiting CI." \
+  "Checks pending; nothing to do until they finish." \
+  "8 checks in progress." \
+  "PR 482 hosted checks: 3 queued, 5 in progress." \
+  "Waiting on the hosted gate (ubuntu) to finish."; do
   T="$ROOT/w6.jsonl"; : >"$T"; say "$T" "$text"
   rm -f "$RUN_GOAL_STATE_DIR/s6.waitblocks"
   expect "a CI wait blocks: $text" 2 "$(run s6 "$T")"

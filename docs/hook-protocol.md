@@ -405,8 +405,10 @@ waits on CI or checks ("waiting on CI", "checks are still queued") when no
 background Bash or subagent launch is still running. Claude Code's native
 `/goal` check holds off only while background work runs, so the block tells the
 agent to start one bounded background `sleep` that never calls GitHub. It blocks
-twice at most per goal (`<session_id>.waitblocks`); a running background launch
-clears the count. Bypass: `HOOK_BYPASS_GOAL_WAIT_NEEDS_BACKGROUND=1`.
+two times per wait (`<session_id>.waitblocks`); a running background launch
+clears the count. A launch is finished when a task notice names it (in a `user`,
+`attachment` or `queue-operation` row), when TaskStop or KillShell stopped it, or
+after `RUN_GOAL_WAIT_MAX_AGE` seconds (default 7200) with neither. Bypass: `HOOK_BYPASS_GOAL_WAIT_NEEDS_BACKGROUND=1`.
 
 `goal-retro-before-stop` also checks the closeout. When the retro has a
 final `Goal result:` line (anything but `in progress`), it needs non-empty

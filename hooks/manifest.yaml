@@ -549,7 +549,7 @@ hooks:
     agents: ["claude-code"]
 
   - id: goal-wait-needs-background
-    description: During an active /goal, block a Stop whose last reply waits on CI while no background task runs, and point to one bounded background sleep (two blocks at most)
+    description: During an active /goal, block a Stop whose last reply waits on CI while no background task runs, and point to one bounded background sleep (two blocks per wait)
     event: Stop
     script: checks/goal-wait-needs-background.sh
     tier: deterministic

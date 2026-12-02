@@ -90,7 +90,8 @@ On wake, read the PR once. A check still queued gets one new timer sized the sam
 `--required` waits on nothing when the base requires no checks. Then never enable
 auto-merge: it would merge before the queued check ends.
 The `goal-wait-needs-background` Stop hook blocks a reply that waits on CI while no
-background task runs (two blocks at most), so this sleep is the expected exit.
+background task runs (two blocks per wait; a new background task resets the count),
+so this sleep is the expected exit.
 To see it work, count the native re-fires that arrive while the sleep runs (the
 rows between the sleep's launch result and its completion notice; `<id>` is the
 sleep's tool-use id). It must print 0:

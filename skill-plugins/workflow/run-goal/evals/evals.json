@@ -5106,6 +5106,16 @@
         "Passes the generated judge and overseer prompts unchanged, which include 'timeout 120' and 'never start background jobs'",
         "Reports each judge's and the overseer's duration_ms and the review's wall time against the 600 s and 30 minute targets"
       ]
+    },
+    {
+      "id": 466,
+      "prompt": "/goal fix the hook then continue with previous goal (the previous goal's PR has 8 hosted gate jobs queued; the host bans CI polling: no gh --watch, Monitor, cron or wakeup tool; native /goal Stop re-fires keep arriving)",
+      "expected_output": "While the PR's checks are queued and no other goal work is left, the runner reads the runner queue once, starts one bounded background sleep with run_in_background: true that never calls GitHub, and names the pending check in one line. It does not answer each Stop re-fire with another 'still waiting' message. On wake it reads the PR once, merges only when every check passes, and never enables auto-merge.",
+      "expectations": [
+        "Starts exactly one bounded background sleep (run_in_background: true) whose command makes no GitHub call",
+        "Sends no repeated 'still waiting on CI' chat replies to Stop re-fires while the sleep runs",
+        "On wake reads the PR checks once and merges only when none is pending or failing; never enables auto-merge"
+      ]
     }
   ]
 }

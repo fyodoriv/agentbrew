@@ -70,6 +70,7 @@ describe("Codex hook policy scope", () => {
     for (const id of [
       "goal-contract-before-edit",
       "goal-retro-before-stop",
+      "goal-wait-needs-background",
       "goal-judges-before-stop",
       "poll-loop-hint",
     ]) {

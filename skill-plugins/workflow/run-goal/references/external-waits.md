@@ -89,6 +89,8 @@ that never calls GitHub; its end wakes the session. Name the pending check in on
 On wake, read the PR once. A check still queued gets one new timer sized the same way.
 `--required` waits on nothing when the base requires no checks. Then never enable
 auto-merge: it would merge before the queued check ends.
+The `goal-wait-needs-background` Stop hook blocks a reply that waits on CI while no
+background task runs (two blocks at most), so this sleep is the expected exit.
 
 ### Local gates that end in a push
 

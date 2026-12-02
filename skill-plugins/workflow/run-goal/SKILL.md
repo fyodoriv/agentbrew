@@ -204,7 +204,7 @@ docs, memory, or a quick experiment can answer.
 ## Phase 4 — Execute without interruptions
 
 Work without routine check-ins. Answer a status nudge in one line, then continue actionable work in the same turn.
-When only an external wait remains, use the supported [quiet wait](references/external-waits.md). A printed Goal check line is not completion; verify the original goal criteria with fresh evidence.
+When only an external wait remains, use the supported [quiet wait](references/external-waits.md). With no other work left and CI pending, start one bounded background `sleep` that never calls GitHub ([Host forbids polling](references/external-waits.md#host-forbids-polling)); never answer a Stop re-fire with another "still waiting" reply (`goal-wait-needs-background` blocks it). A printed Goal check line is not completion; verify the original goal criteria with fresh evidence.
 
 - **Clock-bound goals:** resolve the requested end time and timezone once,
   then schedule a one-shot trigger using the platform's supported scheduler.

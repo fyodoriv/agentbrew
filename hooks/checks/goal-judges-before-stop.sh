@@ -238,7 +238,7 @@ JUDGE_DIR="${RUN_GOAL_JUDGE_DIR:-$HOME/.config/agentbrew/goal-judges}"
 MIN="${RUN_GOAL_JUDGE_MIN:-8}"
 NEED="${RUN_GOAL_JUDGE_COUNT:-3}"
 MODELS="${RUN_GOAL_JUDGE_MODELS:-2}"
-ALLOWED=" $(printf '%s' "${RUN_GOAL_JUDGE_ALLOWED_FAMILIES:-sonnet haiku}" | tr ',' ' ') "
+ALLOWED=" $(printf '%s' "${RUN_GOAL_JUDGE_ALLOWED_FAMILIES:-sonnet haiku}" | tr -s ', \t\n' '    ' | sed 's/^ //; s/ $//') "
 ROUNDS="${RUN_GOAL_JUDGE_ROUNDS:-2}"
 FOCUSED="${RUN_GOAL_JUDGE_FOCUSED:-4}"
 SLACK="${RUN_GOAL_JUDGE_SLACK:-1}"
@@ -465,9 +465,9 @@ if [ -n "$TOKEN" ]; then
     if awk -v a="$score" 'BEGIN{exit !(a>10)}'; then add "$id score $score is out of range"; continue; fi
     SCORES="$SCORES$id $score
 "
-    case "$ALLOWED" in *" $model "*) ;; *) add "$id ran on $model, an expensive model; set its Agent model to a cheap one ($ALLOWED)" ;; esac
+    case "$ALLOWED" in *" ${model:-?} "*) ;; *) add "$id ran on ${model:-an unknown model}, an expensive model; set its Agent model to a cheap one ($ALLOWED)" ;; esac
     case " $USED_FAMILIES " in *" $model "*) ;; *) USED_FAMILIES="$USED_FAMILIES $model" ;; esac
-    case "$ALLOWED" in *" $RUNNER "*) ;; *) [ -n "$RUNNER" ] && [ "$model" = "$RUNNER" ] && RUNNER_JUDGES=$((RUNNER_JUDGES + 1)) ;; esac
+    case "$ALLOWED" in *" ${RUNNER:-?} "*) ;; *) [ -n "$RUNNER" ] && [ "$model" = "$RUNNER" ] && RUNNER_JUDGES=$((RUNNER_JUDGES + 1)) ;; esac
     awk -v s="$SESSION_ID" -v t="$TOKEN" -v sc="$score/10" \
       '/^## Calibration/{c=1} c && index($0, s) && index($0, t) && index($0, sc){f=1} END{exit !f}' "$cache" 2>/dev/null ||
       add "$id's ## Calibration section has no line with session $SESSION_ID, state $TOKEN, and $score/10"
@@ -508,8 +508,8 @@ if [ -n "$TOKEN" ]; then
       [ "$omsg" = 1 ] && add "the overseer got a SendMessage after launch (a message can steer it); change the work, then judge all again"
       ostate="$(printf '%s\n' "$ROWS" | awk -F'\t' -v o="$OID" '$1=="W" && $2==o && !d {print $3; d=1}')"
       [ "$ostate" = "$TOKEN" ] || add "the overseer's verdict says State: ${ostate:-none}, not $TOKEN"
-      case "$ALLOWED" in *" $omodel "*) ;; *) add "the overseer ran on $omodel, an expensive model; set its Agent model to a cheap one ($ALLOWED)" ;; esac
-      case "$ALLOWED" in *" $RUNNER "*) ;; *) [ -n "$RUNNER" ] && [ "$omodel" = "$RUNNER" ] &&
+      case "$ALLOWED" in *" ${omodel:-?} "*) ;; *) add "the overseer ran on ${omodel:-an unknown model}, an expensive model; set its Agent model to a cheap one ($ALLOWED)" ;; esac
+      case "$ALLOWED" in *" ${RUNNER:-?} "*) ;; *) [ -n "$RUNNER" ] && [ "$omodel" = "$RUNNER" ] &&
         add "the overseer ran on the runner's own model family ($RUNNER); set a different Agent model on it" ;; esac
     fi
   fi

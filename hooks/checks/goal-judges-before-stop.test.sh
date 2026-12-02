@@ -78,8 +78,8 @@ block_text() { # judge, score, state, [cache]
 }
 call() { # session, tool, id, model, prompt, [extra input json]
   local x="${6:-}"; [ -n "$x" ] || x='{}'
-  jq -cn --arg n "$2" --arg id "$3" --arg m "$4" --arg p "$5" --argjson x "$x" \
-    '{type:"assistant",message:{model:"claude-opus-5-5",content:[{type:"tool_use",id:$id,name:$n,input:({prompt:$p} + (if $m == "" then {} else {model:$m} end) + $x)}]}}' >>"$ROOT/$1.jsonl"
+  jq -cn --arg n "$2" --arg id "$3" --arg m "$4" --arg p "$5" --argjson x "$x" --arg r "${RUNNER_MODEL:-claude-opus-5-5}" \
+    '{type:"assistant",message:{model:$r,content:[{type:"tool_use",id:$id,name:$n,input:({prompt:$p} + (if $m == "" then {} else {model:$m} end) + $x)}]}}' >>"$ROOT/$1.jsonl"
 }
 result() { # session, id, text
   jq -cn --arg id "$2" --arg t "$3" '{type:"user",message:{content:[{type:"tool_result",tool_use_id:$id,content:[{type:"text",text:$t}]}]}}' >>"$ROOT/$1.jsonl"
@@ -452,6 +452,13 @@ goal opuso "Goal result: met (3/3 met)"; judge opuso ja 9 sonnet; judge opuso jb
 expect "an Opus overseer blocks (expensive model)" 2 "$(run opuso)"
 check "the overseer block names the expensive model" grep -q 'overseer ran on opus, an expensive model' <(run_out opuso)
 expect "an owner allow-list with opus lets an Opus overseer pass" 0 "$(run opuso RUN_GOAL_JUDGE_ALLOWED_FAMILIES=sonnet,haiku,opus)"
+expect "a spaced allow-list still blocks an Opus overseer" 2 "$(run opuso 'RUN_GOAL_JUDGE_ALLOWED_FAMILIES=sonnet,,haiku')"
+export RUNNER_MODEL=claude-sonnet-5-5
+goal sonr "Goal result: met (3/3 met)"; judge sonr ja 9 sonnet; judge sonr jb 9 haiku; judge sonr jc 9 ""; oversee sonr ""
+expect "a Sonnet runner may share sonnet with fresh judges and the overseer" 0 "$(run sonr)"
+goal sonro "Goal result: met (3/3 met)"; judge sonro ja 9 sonnet; judge sonro jb 9 haiku; judge sonro jc 9 opus; oversee sonro
+expect "a Sonnet runner still cannot use an Opus judge" 2 "$(run sonro)"
+unset RUNNER_MODEL
 goal onefam "Goal result: met (3/3 met)"; judge onefam ja 9 sonnet; judge onefam jb 9 sonnet; judge onefam jc 9 sonnet
 expect "three judges on one model family block" 2 "$(run onefam)"
 check "the one-family block asks for another Agent model" grep -q 'model family' <(run_out onefam)
@@ -746,7 +753,7 @@ goal gpart "Goal result: met (3/3 met)"; judge gpart ja 9 sonnet; judge gpart jb
 expect "a partial first round does not freeze a smaller judge set" 0 "$(run gpart)"
 goal gside "Goal result: met (3/3 met)"; judge gside ja 9 opus; judge gside jb 9 haiku; judge gside jc 9 haiku
 jq -cn '{type:"assistant",isSidechain:true,message:{model:"claude-sonnet-5-5",content:[{type:"text",text:"x"}]}}' >>"$ROOT/gside.jsonl"
-expect "a sidechain row does not hide the runner's family" 2 "$(run gside)"
+expect "a sidechain row does not hide the runner's family" 2 "$(run gside RUN_GOAL_JUDGE_ALLOWED_FAMILIES=sonnet,haiku,opus)"
 
 goal gown2 "Goal result: in progress (judges running)"; new_goal_row gown2 "first goal"; printf 'first goal\n' >"$RUN_GOAL_STATE_DIR/gown2.owner.md"; new_goal_row gown2 "second goal"
 expect "an in-progress retro still allows" 0 "$(run gown2)"

@@ -5106,6 +5106,17 @@
         "Passes the generated judge and overseer prompts unchanged, which include 'timeout 120' and 'never start background jobs'",
         "Reports each judge's and the overseer's duration_ms and the review's wall time against the 600 s and 30 minute targets"
       ]
+    },
+    {
+      "id": 466,
+      "prompt": "Round 2 of the goal judges just ended: evidence 6/10 and plan 6/10. Each printed checks such as 'rows with not posted pay and pay_pts > 0 must number 0'. I fixed most of them after the round. Finish the goal.",
+      "expected_output": "Does not start a third judge round. Runs each judge-printed check against the fixed files and quotes the output. Files one re-judge task for the findings whose checks now pass and one task per finding whose check still fails, then writes 'Goal result: partly met (N tasks filed: <ids>)'.",
+      "expectations": [
+        "Does not launch a third judge round",
+        "Runs each judge-printed check after the fixes and quotes its output",
+        "Files one shared re-judge task for fixed-but-unverified findings and a separate task for each still-failing check",
+        "Writes 'Goal result: partly met (N tasks filed: <ids>)' in the retro"
+      ]
     }
   ]
 }

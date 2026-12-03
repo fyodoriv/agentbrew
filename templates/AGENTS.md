@@ -11,7 +11,12 @@ Skills are symlinks to source repos. Edit the source, not the installed mirror. 
 Keep always-loaded instructions small. Put global rules in
 `~/.config/agentbrew/shared-rules.md`, recurring workflows in skills, team
 content in overlays, repo rules in `AGENTS.md`, and file patterns in per-file
-rules.
+rules. Memory holds facts, not rules.
+
+Each rule has one owner. Other places link to it; they never copy it. When a
+rule changes, edit its owner and delete stale copies. `agentbrew lint` fails on
+a repeated or conflicting rule, a link to a missing file, and a file over its
+byte budget ([rule ownership](https://github.com/fyodoriv/agentbrew/blob/main/docs/rule-ownership.md)).
 
 Before creating a new skill, search existing skill sources and extend the closest fit when possible.
 
@@ -38,7 +43,7 @@ Never persist that grant or treat a blocked save as recorded learning.
 
 For non-trivial repo work, run `bash ~/.config/agentbrew/scripts/load-project-context.sh` from the repo root. Read its files and follow links/imports to depth 2. If no `Agentfile.yaml` exists, use `agentfile-init`. Preview with `agentbrew sync --dry-run`; deploy with `agentbrew sync`.
 
-### Task command center workflow (IRON LAW)
+### Task command center workflow
 
 When work starts from **TASKS.md**, a **Jira epic/ticket**, a **Slack thread**, or a **multi-repo initiative**, read **`task-command-center`** before coding. It owns intake, docs worktrees, plans, dry runs, shipping, and Google Docs reconciliation.
 
@@ -50,17 +55,17 @@ Pending work lives in the repo-declared backend. Each repo has one task source. 
 - Never edit `TASKS.md` in a repo whose backend is not the file. `tasks-lint` fails when declarations disagree, or when an issue or Jira backend still has `TASKS.md` tasks.
 - For `TASKS.md`, keep the tasks.md shape and validate it with the repo's task linter. Remove completed blocks.
 - Every task carries its measurement: `Hypothesis`, `Measurement`, `Success`, `Pivot`, `Anchor`, at every priority. A user-facing change also names the event, tile, or metrics command that shows its effect in use. Details: shared-rules **## Task queues**.
-- If `.minsky/repo.yaml` exists, keep its required P0/P1 evidence fields.
 
 ## Critical rules
 
-Shared-rules holds git/PR/browser/security detail — load it via session entry. This section is the bootstrap subset agents need before skills load.
+A pointer such as shared-rules **## Task queues** means a section of agentbrew's [`docs/shared-rules.md`](https://github.com/fyodoriv/agentbrew/blob/main/docs/shared-rules.md), which holds the git, PR, browser, and security detail. This section is the bootstrap subset agents need before skills load.
 
 ### User-facing language
 
 **Attention-friendly default:** Write agent-authored natural-language text so a
 reader with little time or attention can scan it. This is the default style.
-Follow a user's explicit request for another style.
+Follow a user's explicit request for another style, unless the user's own
+rules lock the style.
 
 Use ASD-STE100-style plain English.
 
@@ -126,7 +131,7 @@ Never publish under the user's identity without explicit approval for the exact 
 
 ### Browser work
 
-Use browser automation — never ask the user to click. At most three browsers: the user's own (never, unless told), the shared agents Chrome (`9223`, attach-first), and one locked `temp-browser`. SSO: poll up to 120s, then background per `sso-background-work`. Details: shared-rules **## Browser and web UI work**.
+Use browser automation — never ask the user to click. At most three browsers: the user's own (never, unless told; picking it as the agent app's default browser counts as told), the shared agents Chrome (`9223`, attach-first), and one locked `temp-browser`. SSO: poll up to 120s, then background per `sso-background-work`. Details: shared-rules **## Browser and web UI work**.
 
 ### Verification + security
 
@@ -138,7 +143,7 @@ A cloud session cannot reach the user's machine, local data or signed-in apps. W
 
 ### Open work first
 
-Before you start a task (`next-task` included), list the repo's open work: your open PRs, unmerged branches, uncommitted files (`wrap-up` skill, `scripts/open-work.sh`). Continue an open draft PR from its `## Pending` list before claiming new work. To end a session, run `wrap-up`: deliver what is ready, and put the rest in a leak-checked draft PR plus a task.
+Before you start a task (`next-task` included), list the repo's open work: your open PRs, unmerged branches, uncommitted files (`wrap-up` skill and its `open-work.sh`). Continue an open draft PR from its `## Pending` list before claiming new work. To end a session, run `wrap-up`: deliver what is ready, and put the rest in a leak-checked draft PR plus a task.
 
 ### Docs with every change
 

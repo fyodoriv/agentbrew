@@ -43,6 +43,7 @@ Tests run on CI ([opt-out](docs/ci.md#tests-run-on-hosted-ci-only)).
 | Add or change a supported agent | `src/core/agents.yaml` | README "Supported agents", [`docs/repo-map.md`](docs/repo-map.md) |
 | Add a catalog skill, MCP server, or rule | `src/catalog.yaml` (skill `agentbrew-add-catalog-source`) | README "Install a skill or MCP server" |
 | Change the instructions deployed to every agent | `templates/AGENTS.md` (tests pin its sections) | none beyond the template |
+| Change the rule-ownership lint | `src/rules-conflict-lint.ts` | [`docs/rule-ownership.md`](docs/rule-ownership.md) |
 | Change how rules, MCP, skills, or hooks sync | `src/sync/*-{sync,delegate}.ts` | [`docs/repo-map.md`](docs/repo-map.md) data flow |
 | Change MCP probe or auto-repair | `src/mcp/{probe,heal-cycle,heal-actions}.ts` | README "Drift detection" |
 | Add a deterministic hook | `hooks/manifest.yaml`, `hooks/checks/<id>.sh` + `<id>.test.sh` | [`docs/hook-protocol.md`](docs/hook-protocol.md) |

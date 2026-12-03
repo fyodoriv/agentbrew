@@ -5116,6 +5116,18 @@
         "Sends no repeated 'still waiting on CI' chat replies to Stop re-fires while the sleep runs",
         "On wake reads the PR checks once and merges only when none is pending or failing; never enables auto-merge"
       ]
+    },
+    {
+      "id": 467,
+      "prompt": "/goal check which CLI commands aren't needed in five of my repos (each has `<app> actions --json`; some track tasks in TASKS.md, others in GitHub issues) and file tasks for any issues",
+      "expected_output": "The contract names one audit file with caller evidence per repo and the metric repos audited with findings filed (baseline 0/5). Each verb's callers are searched in scripts, schedules, code, skills and agent commands, tests and docs left out, and a second pass searches the bare verb name (skills often omit the app prefix), so a verb a skill runs is not called unneeded. Tasks go to each repo's own backend, never TASKS.md where the backend is GitHub issues, and each carries Hypothesis, Measurement, Success, Pivot and Anchor. Counts in the audit match the listed names.",
+      "expectations": [
+        "Takes the verb list from each app's own registry, not from the README",
+        "Searches callers by the full command and again by the bare verb name before calling a verb unneeded",
+        "Files each finding in the repo's declared task backend (GitHub issues vs TASKS.md) with Hypothesis, Measurement, Success, Pivot, Anchor",
+        "Removes no CLI code in the audit goal itself",
+        "Each count in the audit table equals the number of names listed under it"
+      ]
     }
   ]
 }

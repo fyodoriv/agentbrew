@@ -56,7 +56,11 @@
 # belongs at the end, so the hook allows (and does not count a block) while
 # a background launch in the transcript has no `<tool-use-id>` completion
 # notification yet. Match each launch result to its original tool call.
-# Bash workers also need an explicit background request.
+# Bash workers also need an explicit background request. The running list
+# comes from the shared `lib/background-launches.jq`: notices count in
+# `user`, `attachment` and `queue-operation` rows, a TaskStop ends a launch,
+# and a launch older than RUN_GOAL_WAIT_MAX_AGE (default 7200 s) counts as
+# finished (issue 1563).
 #
 # **Bypass**: `HOOK_BYPASS_GOAL_RETRO_BEFORE_STOP=1`
 #
@@ -140,29 +144,12 @@ $(hook_jq -r -s '
 EOF_READS
 fi
 if [ -n "$TRANSCRIPT" ] && [ -f "$TRANSCRIPT" ]; then
-  RUNNING="$(hook_jq -r -s '
-    def texts: if type == "string" then . elif type == "array" then map(texts) | join("\n")
-      elif type == "object" then ((.text // .content // "") | texts) else "" end;
-    . as $rows
-    | [ $rows[] | select(.type == "assistant") | .message.content[]?
-      | select(.type == "tool_use" and (.id | type == "string"))
-      | select(.name == "Agent" or .name == "Task" or .name == "Bash")
-      | {key: .id, value: {name, background: (.input.run_in_background == true)}}
-    ] | from_entries as $calls
-    | [ $rows[] | select(.type == "user") | .message.content ] as $c
-    | ([ $c[] | arrays | .[]
-         | select(.type? == "tool_result" and .is_error != true)
-         | select(.tool_use_id | type == "string")
-         | $calls[.tool_use_id] as $call
-         | (.content | texts) as $text
-         | select(
-             (($call.name == "Agent" or $call.name == "Task")
-               and ($text | test("^\\s*Async agent launched")))
-             or ($call.name == "Bash" and $call.background
-               and ($text | test("^\\s*Command running in background with ID: [A-Za-z0-9_-]+"))))
-         | .tool_use_id ] | unique) as $launched
-    | ([ $c[] | texts | scan("<tool-use-id>([^<]+)</tool-use-id>") | .[0] ]) as $done
-    | ($launched - $done) | length' "$TRANSCRIPT" 2>/dev/null || echo 0)"
+  # Shared with goal-wait-needs-background (issue 1563): notices in
+  # `attachment` and `queue-operation` rows finish a launch too.
+  MAX_AGE="${RUN_GOAL_WAIT_MAX_AGE:-7200}"
+  case "$MAX_AGE" in "" | *[!0-9]*) MAX_AGE=7200 ;; esac
+  RUNNING="$(hook_jq -r -s -L "$__HOOK_LIB_DIR" --argjson maxage "$MAX_AGE" '
+    include "background-launches"; background_launches($maxage).running | length' "$TRANSCRIPT" 2>/dev/null || echo 0)"
   case "$RUNNING" in "" | *[!0-9]*) RUNNING=0 ;; esac
   if [ "$RUNNING" -gt 0 ]; then
     verdict_allow "$HOOK_ID" "goal still waiting on $RUNNING background task(s); retro runs at the end"

@@ -12,7 +12,7 @@ PASS=0
 FAIL=0
 FAIL_DETAILS=()
 
-ROOT="$(mktemp -d)" || { echo "mktemp failed" >&2; exit 2; }
+ROOT="$(mktemp -d "${TMPDIR:-/tmp}/gwnb.XXXXXX")" || { echo "mktemp failed" >&2; exit 2; }
 [ -n "$ROOT" ] && [ -d "$ROOT" ] || { echo "no temp folder" >&2; exit 2; }
 trap 'rm -rf "$ROOT"' EXIT
 export RUN_GOAL_STATE_DIR="$ROOT/state"
@@ -46,7 +46,7 @@ bg_done_attachment() {
 bg_done_queue() {
   jq -cn --arg id "$2" '{type:"queue-operation",operation:"enqueue",content:("<task-notification>\n<task-id>b1abc</task-id>\n<tool-use-id>" + $id + "</tool-use-id>\n</task-notification>")}' >>"$1"
 }
-blocks() { cat "$RUN_GOAL_STATE_DIR/$1.waitblocks" 2>/dev/null || echo none; }
+blocks() { if [ -f "$RUN_GOAL_STATE_DIR/$1.waitblocks" ]; then read -r b _ <"$RUN_GOAL_STATE_DIR/$1.waitblocks"; echo "${b:-none}"; else echo none; fi; }
 
 WAIT="$ROOT/wait.jsonl"
 say "$WAIT" "PR 482: 8 gate jobs still queued. Waiting on CI."
@@ -159,7 +159,8 @@ for text in \
   "The circuit is waiting for the build-up of charge." \
   "Waiting for the pipeline owner to reply." \
   "Waiting on the gatekeeper." \
-  "I am waiting for a checkup slot."; do
+  "I am waiting for a checkup slot." \
+  "Waiting for your actions on the form."; do
   T="$ROOT/other.jsonl"; : >"$T"; say "$T" "$text"
   expect "no CI wait allows: $text" 0 "$(run s5 "$T")"
 done
@@ -175,7 +176,11 @@ for text in \
   "Checks pending; nothing to do until they finish." \
   "8 checks in progress." \
   "PR 482 hosted checks: 3 queued, 5 in progress." \
-  "Waiting on the hosted gate (ubuntu) to finish."; do
+  "Waiting on the hosted gate (ubuntu) to finish." \
+  "I am waiting for GitHub Actions to finish." \
+  "Waiting for the build to finish." \
+  "Waiting on the hosted macOS gate." \
+  "Waiting on the two hosted macOS gate jobs."; do
   T="$ROOT/w6.jsonl"; : >"$T"; say "$T" "$text"
   rm -f "$RUN_GOAL_STATE_DIR/s6.waitblocks"
   expect "a CI wait blocks: $text" 2 "$(run s6 "$T")"
@@ -195,9 +200,25 @@ expect "the same case blocks without the bypass" 2 "$(run s9 "$WAIT")"
 # The block message names the exact next step.
 touch "$RUN_GOAL_STATE_DIR/s10.contract.md"
 MSG="$(jq -cn --arg p "$WAIT" '{hook_event_name:"Stop",session_id:"s10",transcript_path:$p}' | bash "$SCRIPT" 2>&1 >/dev/null)"
-for want in "run_in_background: true" "sleep 1200" "never calls GitHub" "Host forbids polling" "never enable auto-merge"; do
+for want in "run_in_background: true" "sleep 1200" "600 to 1800 seconds" "never calls GitHub" "Host forbids polling" "never enable auto-merge"; do
   case "$MSG" in *"$want"*) PASS=$((PASS + 1)) ;; *) FAIL=$((FAIL + 1)); FAIL_DETAILS+=("block message names: $want") ;; esac
 done
+
+# Issue 1565: a launch that starts and ends between two Stops starts a new
+# wait, so a counter at the limit gets two fresh blocks.
+touch "$RUN_GOAL_STATE_DIR/s13.contract.md"
+AGAIN="$ROOT/again.jsonl"
+say "$AGAIN" "Waiting on CI."
+expect "first wait blocks" 2 "$(run s13 "$AGAIN")"
+expect "first wait blocks twice" 2 "$(run s13 "$AGAIN")"
+expect "first wait gives up" 0 "$(run s13 "$AGAIN")"
+bg_launch "$AGAIN" tu_quick
+bg_done_attachment "$AGAIN" tu_quick
+say "$AGAIN" "The sleep ended; CI is still queued."
+expect "a launch that ended with no Stop between starts a new wait" 2 "$(run s13 "$AGAIN")"
+expect "the new wait counts from one" 1 "$(blocks s13)"
+expect "the new wait blocks twice" 2 "$(run s13 "$AGAIN")"
+expect "the new wait gives up too" 0 "$(run s13 "$AGAIN")"
 
 # A corrupt counter reads as zero blocks.
 touch "$RUN_GOAL_STATE_DIR/s11.contract.md"

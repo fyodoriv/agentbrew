@@ -9,7 +9,7 @@
 set -uo pipefail
 
 SCRIPT="$(dirname "$(readlink -f "$0" 2>/dev/null || realpath "$0")")/verify-before-completion.sh"
-TMP="$(mktemp -d)"
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/vbc.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 PASS=0
 FAIL=0
@@ -183,6 +183,19 @@ printf '%s\n' "$EDIT_TS" "$BASH_TEST" "$BASH_FAILED" "$BASH_TEST" "$BASH_OK" > "
 assert_exit_code "a replay cannot replace a refusal" 2 "$(run_hook "$CHECK_INPUT")"
 printf '%s\n' "$EDIT_TS" "$BASH_TEST" "$BASH_OK" "$BASH_FAILED" > "$CHECK_TRANSCRIPT"
 assert_exit_code "conflicting results give no verification" 2 "$(run_hook "$CHECK_INPUT")"
+
+# Issue 1564: a running background CI watch allows without verifying.
+WATCH_USE='{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu_watch","name":"Bash","input":{"command":"bash ~/.config/agentbrew/hooks/lib/ci-watch-fail-fast.sh 47118695931","run_in_background":true}}]}}'
+WATCH_RES='{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu_watch","content":"Command running in background with ID: bwatch1. Output is being written to: /x"}]}}'
+WATCH_DONE='{"type":"attachment","attachment":{"type":"queued_command","prompt":"<task-notification>\n<task-id>bwatch1</task-id>\n<tool-use-id>tu_watch</tool-use-id>\n<status>completed</status>\n</task-notification>"}}'
+SLEEP_USE='{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu_sleep","name":"Bash","input":{"command":"sleep 1200","run_in_background":true}}]}}'
+SLEEP_RES='{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu_sleep","content":"Command running in background with ID: bsleep. Output is being written to: /x"}]}}'
+printf '%s\n' "$EDIT_TS" "$WATCH_USE" "$WATCH_RES" > "$CHECK_TRANSCRIPT"
+assert_exit_code "a running background CI watch allows" 0 "$(run_hook "$CHECK_INPUT")"
+printf '%s\n' "$EDIT_TS" "$WATCH_USE" "$WATCH_RES" "$WATCH_DONE" > "$CHECK_TRANSCRIPT"
+assert_exit_code "a finished watch with no success line blocks again" 2 "$(run_hook "$CHECK_INPUT")"
+printf '%s\n' "$EDIT_TS" "$SLEEP_USE" "$SLEEP_RES" > "$CHECK_TRANSCRIPT"
+assert_exit_code "a running background sleep (no CI watch) still blocks" 2 "$(run_hook "$CHECK_INPUT")"
 
 echo ""
 echo "verify-before-completion.sh: $PASS passed, $FAIL failed"

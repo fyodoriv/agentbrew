@@ -30,6 +30,9 @@
 #     also cut by one trailing `| tail -N` or `| head -N` when the visible
 #     output keeps the success line (a local check with a pipe never counts:
 #     the pipe hides its exit status)
+#   - A background `ci-watch-fail-fast.sh` watch that is still running (no
+#     task notice yet, shared `lib/background-launches.jq`): allowed but not
+#     counted as verified; the block returns once the watch ends unread
 #
 # **Bypass**: `HOOK_BYPASS_VERIFY_BEFORE_COMPLETION=1` for the genuinely
 # read-only sessions that the heuristic miscategorizes (rare). Or
@@ -107,6 +110,20 @@ if [ "$CODE_EDITS" = "0" ]; then
 fi
 
 if [ "$VERIFY_CMDS" = "0" ]; then
+  # Issue 1564: while a background ci-watch-fail-fast.sh watch of the hosted
+  # gate still runs, the check result is on its way. Allow without counting
+  # it as verified; the block comes back once the watch ends with no success.
+  MAX_AGE="${RUN_GOAL_WAIT_MAX_AGE:-7200}"
+  case "$MAX_AGE" in "" | *[!0-9]*) MAX_AGE=7200 ;; esac
+  # shellcheck disable=SC2016 # $maxage is a jq variable
+  WATCHING="$(hook_jq -r -s -L "$__HOOK_LIB_DIR" --argjson maxage "$MAX_AGE" '
+    include "background-launches";
+    [ background_launches($maxage).running[] | select(.name == "Bash" and (.command | test("ci-watch-fail-fast\\.sh"))) ] | length' \
+    "$TRANSCRIPT_PATH" 2>/dev/null || echo 0)"
+  case "$WATCHING" in "" | *[!0-9]*) WATCHING=0 ;; esac
+  if [ "$WATCHING" -gt 0 ]; then
+    verdict_allow "$HOOK_ID" "not verified yet: a background ci-watch-fail-fast.sh watch is still running"
+  fi
   verdict_block "$HOOK_ID" "Verify Before Completion: found $CODE_EDITS code edit(s) and no successful check result. Use the gate in the project guide. For a hosted gate, read the exact run once it ends with bash $__HOOK_LIB_DIR/ci-watch-fail-fast.sh <run-id>."
 fi
 

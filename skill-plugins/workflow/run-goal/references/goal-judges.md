@@ -183,6 +183,14 @@ round when its judges started while the main gate on the final sha still ran.
    transcript), the contract labelled as runner-written, and the verdict
    block to end with. The judge does not read the
    judge file: you write its calibration notes, so they are not evidence.
+   Print every judge and overseer prompt from the checkout that holds the
+   judged state (usually the main checkout after a merge), not from a
+   worktree with newer edits: the state token hashes the judged files in the
+   current folder, so a prompt printed elsewhere names another state and the
+   overseer finds "no report on state …". Judges in a sandbox often cannot
+   bind a local port, so they cannot run a UI spec: run it yourself outside
+   the sandbox on the judged state and record the command and its last line
+   in a judged evidence file, so judges and the overseer read the result.
 2. Pass that output **unchanged** as the `prompt` of one `Agent` call per
    judge, all three in parallel. The hook rebuilds the prompt and counts a
    verdict only on an exact match, so add nothing: no summary, no hints, no

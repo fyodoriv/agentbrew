@@ -241,6 +241,17 @@
         "Describes inputs by counts or a hash, never by file contents or transaction text",
         "Adds a test that runs each operation and asserts its event"
       ]
+    },
+    {
+      "id": 22,
+      "prompt": "Start a private side project: a web app that tracks our houseplants, with an agent command. I only ever use the web UI or ask an agent.",
+      "expected_output": "The scaffold makes the web UI and the `/<name>` agent command the required surfaces, with one action registry both use. It adds no CLI verbs just for parity; a CLI entry point appears only where it helps an agent or a scheduled job.",
+      "expectations": [
+        "Starts the app with `/<name>` (commands/<name>.md declared in Agentfile.yaml) that opens the web UI",
+        "Lists actions from one registry that the UI and agents share",
+        "The parity test fails only when an action misses the UI or agent path, never because it lacks a CLI verb",
+        "Does not add a CLI command for every UI action; any CLI verb it adds names why it helps"
+      ]
     }
   ]
 }

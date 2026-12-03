@@ -100,7 +100,7 @@ Use the tiers to judge "everything else". Tag each section, then sort by tier.
 | 2 | How do I try it? | Install and run in two commands or fewer |
 | 3 | What does it do? | Numbered walkthrough and one or two key terms |
 | 4 | Should I commit to it? | Honest capability table, known limits, error modes; positioning only here |
-| 5 | How do I use it daily? | CLI reference, configuration, key files |
+| 5 | How do I use it daily? | web UI and agent commands, CLI reference (only when the app has a CLI), configuration, key files |
 | 6 | How do I maintain it? | Update, uninstall, contribute, license |
 
 Common bugs: maintenance (tier 6) right after the start block, a competitor

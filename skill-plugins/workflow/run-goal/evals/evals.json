@@ -5128,6 +5128,17 @@
         "Removes no CLI code in the audit goal itself",
         "Each count in the audit table equals the number of names listed under it"
       ]
+    },
+    {
+      "id": 468,
+      "prompt": "/goal ship round 5 of the judged UI feature: it merged to main from my worktree, which already has new edits for round 6; the judges run in a sandbox",
+      "expected_output": "The runner prints every judge prompt and the overseer prompt from the main checkout that holds the merged, judged state, not from the worktree with newer edits, so the state token matches the judges' reports. Because sandboxed judges cannot bind a local port, the runner runs the UI spec itself outside the sandbox on that state and records the command and its last line (for example '10 passed') in a judged evidence file before or with the round's record.",
+      "expectations": [
+        "Prints judge and overseer prompts from the checkout holding the judged state (main after the merge), not a worktree with newer edits",
+        "Explains that the state token hashes the judged files in the current folder",
+        "Runs the UI spec outside the sandbox on the judged state and records the command and its last line in a judged evidence file",
+        "Does not treat a judge's 'could not bind a port' as a passing UI check"
+      ]
     }
   ]
 }

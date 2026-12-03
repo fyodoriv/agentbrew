@@ -266,3 +266,11 @@ makes that commit unsafe or confusing, preserve it and use a clean docs-only
 worktree for the prediction record. Never override hooks to save queue time.
 If a record was made after a result was observed, disclose that ordering;
 do not relabel it as a fresh preregistration.
+
+Agent slots are shared. A machine-wide guard caps how many agents run at
+once and how many tokens they spend. A new workflow's spawns can take the
+slots that an earlier workflow's review and merge stages still need, and the
+guard then refuses those stages: their PRs are left with no owner. Start the
+next group only after the earlier group's merge stages have run, or reserve
+slots for them. Check the journal for refused agents (`failed` with an empty
+`agentId`) and take over each orphaned PR yourself.

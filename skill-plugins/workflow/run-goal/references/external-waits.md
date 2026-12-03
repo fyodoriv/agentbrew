@@ -91,7 +91,8 @@ On wake, read the PR once. A check still queued gets one new timer sized the sam
 auto-merge: it would merge before the queued check ends.
 The `goal-wait-needs-background` Stop hook blocks a reply that waits on CI while no
 background task runs (two blocks per wait; any background task started since the
-last block resets the count, even one that already ended), so this sleep is the
+last block resets the count, even one that already ended; six blocks per session at
+most), so this sleep is the
 expected exit. Size it 600 to 1800 seconds from the runner queue. While a background
 `ci-watch-fail-fast.sh` watch runs, `verify-before-completion` and
 `goal-retro-before-stop` also wait instead of blocking; all three read running

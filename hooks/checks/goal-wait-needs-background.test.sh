@@ -160,7 +160,12 @@ for text in \
   "Waiting for the pipeline owner to reply." \
   "Waiting on the gatekeeper." \
   "I am waiting for a checkup slot." \
-  "Waiting for your actions on the form."; do
+  "Waiting for your actions on the form." \
+  "Waiting on the two hosted macOS gate jobs." \
+  "waiting for bob to finish the build" \
+  "waiting on the owner of the pipeline" \
+  "waiting for you to review the checks" \
+  "awaiting your decision on the build"; do
   T="$ROOT/other.jsonl"; : >"$T"; say "$T" "$text"
   expect "no CI wait allows: $text" 0 "$(run s5 "$T")"
 done
@@ -179,8 +184,7 @@ for text in \
   "Waiting on the hosted gate (ubuntu) to finish." \
   "I am waiting for GitHub Actions to finish." \
   "Waiting for the build to finish." \
-  "Waiting on the hosted macOS gate." \
-  "Waiting on the two hosted macOS gate jobs."; do
+  "Waiting on the hosted macOS gate."; do
   T="$ROOT/w6.jsonl"; : >"$T"; say "$T" "$text"
   rm -f "$RUN_GOAL_STATE_DIR/s6.waitblocks"
   expect "a CI wait blocks: $text" 2 "$(run s6 "$T")"
@@ -219,6 +223,26 @@ expect "a launch that ended with no Stop between starts a new wait" 2 "$(run s13
 expect "the new wait counts from one" 1 "$(blocks s13)"
 expect "the new wait blocks twice" 2 "$(run s13 "$AGAIN")"
 expect "the new wait gives up too" 0 "$(run s13 "$AGAIN")"
+
+# A short launch before every Stop cannot block forever: six blocks per
+# session at most.
+touch "$RUN_GOAL_STATE_DIR/s14.contract.md"
+LOOP="$ROOT/loop.jsonl"
+for i in 1 2 3; do
+  bg_launch "$LOOP" "tu_loop$i"; bg_done "$LOOP" "tu_loop$i"; say "$LOOP" "Waiting on CI."
+  expect "loop $i: a new launch starts a new wait" 2 "$(run s14 "$LOOP")"
+  expect "loop $i: second block" 2 "$(run s14 "$LOOP")"
+done
+bg_launch "$LOOP" tu_loop4; bg_done "$LOOP" tu_loop4
+expect "after six blocks the session allows for good" 0 "$(run s14 "$LOOP")"
+bg_launch "$LOOP" tu_loop5; bg_done "$LOOP" tu_loop5
+expect "even after a new launch" 0 "$(run s14 "$LOOP")"
+# An old one-number counter keeps its launches as seen: no extra blocks.
+touch "$RUN_GOAL_STATE_DIR/s15.contract.md"
+OLDC="$ROOT/oldc.jsonl"
+bg_launch "$OLDC" tu_old1; bg_done "$OLDC" tu_old1; say "$OLDC" "Waiting on CI."
+printf '2\n' >"$RUN_GOAL_STATE_DIR/s15.waitblocks"
+expect "an old counter at the limit still allows" 0 "$(run s15 "$OLDC")"
 
 # A corrupt counter reads as zero blocks.
 touch "$RUN_GOAL_STATE_DIR/s11.contract.md"

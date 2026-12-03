@@ -148,6 +148,7 @@ if [ -n "$TRANSCRIPT" ] && [ -f "$TRANSCRIPT" ]; then
   # `attachment` and `queue-operation` rows finish a launch too.
   MAX_AGE="${RUN_GOAL_WAIT_MAX_AGE:-7200}"
   case "$MAX_AGE" in "" | *[!0-9]*) MAX_AGE=7200 ;; esac
+  MAX_AGE=$((10#$MAX_AGE))
   RUNNING="$(hook_jq -r -s -L "$__HOOK_LIB_DIR" --argjson maxage "$MAX_AGE" '
     include "background-launches"; background_launches($maxage).running | length' "$TRANSCRIPT" 2>/dev/null || echo 0)"
   case "$RUNNING" in "" | *[!0-9]*) RUNNING=0 ;; esac

@@ -196,6 +196,14 @@ printf '%s\n' "$EDIT_TS" "$WATCH_USE" "$WATCH_RES" "$WATCH_DONE" > "$CHECK_TRANS
 assert_exit_code "a finished watch with no success line blocks again" 2 "$(run_hook "$CHECK_INPUT")"
 printf '%s\n' "$EDIT_TS" "$SLEEP_USE" "$SLEEP_RES" > "$CHECK_TRANSCRIPT"
 assert_exit_code "a running background sleep (no CI watch) still blocks" 2 "$(run_hook "$CHECK_INPUT")"
+CAT_USE='{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu_cat","name":"Bash","input":{"command":"cat hooks/lib/ci-watch-fail-fast.sh; sleep 999","run_in_background":true}}]}}'
+CAT_RES='{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu_cat","content":"Command running in background with ID: bcat. Output is being written to: /x"}]}}'
+printf '%s\n' "$EDIT_TS" "$CAT_USE" "$CAT_RES" > "$CHECK_TRANSCRIPT"
+assert_exit_code "a command that only names the watcher still blocks" 2 "$(run_hook "$CHECK_INPUT")"
+CD_USE='{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu_cd","name":"Bash","input":{"command":"cd /x && timeout 2700 bash lib/ci-watch-fail-fast.sh 12345","run_in_background":true}}]}}'
+CD_RES='{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu_cd","content":"Command running in background with ID: bcd. Output is being written to: /x"}]}}'
+printf '%s\n' "$EDIT_TS" "$CD_USE" "$CD_RES" > "$CHECK_TRANSCRIPT"
+assert_exit_code "a watch after cd and timeout allows" 0 "$(run_hook "$CHECK_INPUT")"
 
 echo ""
 echo "verify-before-completion.sh: $PASS passed, $FAIL failed"

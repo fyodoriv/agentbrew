@@ -19,8 +19,8 @@
 #     `queue-operation` rows (`.content`). Only text that starts with
 #     `<task-notification>` counts, so a quoted marker never finishes a launch;
 #   - a TaskStop/KillShell/KillBash call stopped its task id, or the newest
-#     `task_status` attachment row for its task id has a status other than
-#     `running` (for example `completed`); or
+#     `task_status` attachment row for its task id has an end status
+#     (completed, failed, killed, stopped, cancelled, error); or
 #   - it is older than $maxage seconds (a lost notice must not hold forever).
 #     A launch with no readable timestamp stays running.
 
@@ -47,7 +47,7 @@ def background_launches($maxage):
   | ([ $results[] | $stops[.tool_use_id] // empty | select(. != "") ]
      + ([ $rows[] | select(.type == "attachment" and .attachment.type? == "task_status")
           | .attachment | {task: (.taskId // "" | tostring), status: (.status // "" | tostring)} ]
-        | group_by(.task) | map(last) | map(select(.task != "" and .status != "" and .status != "running")) | map(.task))) as $stopped
+        | group_by(.task) | map(last) | map(select(.task != "" and (.status | test("^(completed|failed|killed|stopped|cancell?ed|error)$")))) | map(.task))) as $stopped
   | ([ $results[]
        | $calls[.tool_use_id] as $call | select($call != null)
        | (.content | texts) as $text

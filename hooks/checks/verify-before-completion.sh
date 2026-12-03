@@ -115,10 +115,11 @@ if [ "$VERIFY_CMDS" = "0" ]; then
   # it as verified; the block comes back once the watch ends with no success.
   MAX_AGE="${RUN_GOAL_WAIT_MAX_AGE:-7200}"
   case "$MAX_AGE" in "" | *[!0-9]*) MAX_AGE=7200 ;; esac
+  MAX_AGE=$((10#$MAX_AGE))
   # shellcheck disable=SC2016 # $maxage is a jq variable
   WATCHING="$(hook_jq -r -s -L "$__HOOK_LIB_DIR" --argjson maxage "$MAX_AGE" '
     include "background-launches";
-    [ background_launches($maxage).running[] | select(.name == "Bash" and (.command | test("ci-watch-fail-fast\\.sh"))) ] | length' \
+    [ background_launches($maxage).running[] | select(.name == "Bash" and (.command | test("(^|&&|;)\\s*(timeout [0-9]+\\s+)?(bash\\s+)?\\S*ci-watch-fail-fast\\.sh(\\s|$)"))) ] | length' \
     "$TRANSCRIPT_PATH" 2>/dev/null || echo 0)"
   case "$WATCHING" in "" | *[!0-9]*) WATCHING=0 ;; esac
   if [ "$WATCHING" -gt 0 ]; then

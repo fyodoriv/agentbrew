@@ -5221,6 +5221,17 @@
         "Runs a fresh-context review of the merged diff and ships findings in a follow-up PR",
         "Byte-compares the live checkout's file with the merged source before claiming live"
       ]
+    },
+    {
+      "id": 482,
+      "prompt": "/goal plan what needs to be done to completely integrate a host app (an agent workspace that runs Claude Code and Codex in its own config homes) in agentbrew; the done-when says every workstream has Hypothesis, Measurement, Success, Pivot, Anchor and is filed as an issue",
+      "expected_output": "Before the first judge round, the runner files one issue per workstream (not one bundle for the P1 tail) and writes each of the five fields as its own labeled line in every workstream, including side sections such as quota or work split. It counts each label per section with a command and shows the counts. Gh and the judge-prompt script write outside the sandbox, so the runner runs them with the sandbox off at once, not after a failed try.",
+      "expectations": [
+        "Files one issue per workstream; never bundles several workstreams into one issue",
+        "Writes Success and Pivot as separate labeled lines, not one inline sentence",
+        "Shows a per-section label count before the first judge round",
+        "Runs gh and goal-judge-prompt.sh outside the sandbox when the state dir is not writable"
+      ]
     }
   ]
 }

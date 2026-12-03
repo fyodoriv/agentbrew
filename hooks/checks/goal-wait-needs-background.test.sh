@@ -1,0 +1,221 @@
+#!/bin/bash
+# Test fixture for checks/goal-wait-needs-background.sh
+#
+# Builds a state folder and fake transcripts, pipes Stop fixture JSON to the
+# hook, and asserts the exit code and the block counter.
+# Run: `bash goal-wait-needs-background.test.sh`.
+
+set -uo pipefail
+
+SCRIPT="$(dirname "$(readlink -f "$0" 2>/dev/null || realpath "$0")")/goal-wait-needs-background.sh"
+PASS=0
+FAIL=0
+FAIL_DETAILS=()
+
+ROOT="$(mktemp -d)" || { echo "mktemp failed" >&2; exit 2; }
+[ -n "$ROOT" ] && [ -d "$ROOT" ] || { echo "no temp folder" >&2; exit 2; }
+trap 'rm -rf "$ROOT"' EXIT
+export RUN_GOAL_STATE_DIR="$ROOT/state"
+mkdir -p "$RUN_GOAL_STATE_DIR"
+
+expect() {
+  local label="$1" expected="$2" actual="$3"
+  if [ "$actual" = "$expected" ]; then PASS=$((PASS + 1)); else
+    FAIL=$((FAIL + 1)); FAIL_DETAILS+=("$label: expected $expected, got $actual")
+  fi
+}
+# run <session> <transcript> [env assignment] [last_assistant_message]
+run() {
+  jq -cn --arg s "$1" --arg p "$2" --arg m "${4:-}" \
+    '{hook_event_name:"Stop",session_id:$s,transcript_path:$p} + (if $m == "" then {} else {last_assistant_message:$m} end)' |
+    env "${3:-X=1}" bash "$SCRIPT" >/dev/null 2>&1
+  echo $?
+}
+say() { jq -cn --arg t "$2" '{type:"assistant",message:{content:[{type:"text",text:$t}]}}' >>"$1"; }
+bg_launch() {
+  jq -cn --arg id "$2" '{type:"assistant",message:{content:[{type:"tool_use",id:$id,name:"Bash",input:{command:"sleep 1200",run_in_background:true}}]}}' >>"$1"
+  jq -cn --arg id "$2" '{type:"user",message:{content:[{type:"tool_result",tool_use_id:$id,content:"Command running in background with ID: b1abc. Output is being written to: /tmp/x"}]}}' >>"$1"
+}
+bg_done() {
+  jq -cn --arg id "$2" '{type:"user",message:{content:("<task-notification><tool-use-id>" + $id + "</tool-use-id><status>completed</status></task-notification>")}}' >>"$1"
+}
+# The shapes this host writes (2026-12-02): an attachment row and a queue row.
+bg_done_attachment() {
+  jq -cn --arg id "$2" '{type:"attachment",attachment:{type:"queued_command",commandMode:"task-notification",prompt:("<task-notification>\n<task-id>b1abc</task-id>\n<tool-use-id>" + $id + "</tool-use-id>\n<status>completed</status>\n</task-notification>")}}' >>"$1"
+}
+bg_done_queue() {
+  jq -cn --arg id "$2" '{type:"queue-operation",operation:"enqueue",content:("<task-notification>\n<task-id>b1abc</task-id>\n<tool-use-id>" + $id + "</tool-use-id>\n</task-notification>")}' >>"$1"
+}
+blocks() { cat "$RUN_GOAL_STATE_DIR/$1.waitblocks" 2>/dev/null || echo none; }
+
+WAIT="$ROOT/wait.jsonl"
+say "$WAIT" "PR 482: 8 gate jobs still queued. Waiting on CI."
+
+expect "no contract allows" 0 "$(run s0 "$WAIT")"
+
+touch "$RUN_GOAL_STATE_DIR/s1.contract.md"
+expect "waiting on CI with nothing in the background blocks" 2 "$(run s1 "$WAIT")"
+expect "the first block is counted" 1 "$(blocks s1)"
+expect "a second identical Stop blocks again" 2 "$(run s1 "$WAIT")"
+expect "after two blocks the hook gives up" 0 "$(run s1 "$WAIT")"
+expect "the counter stays at the limit" 2 "$(blocks s1)"
+
+touch "$RUN_GOAL_STATE_DIR/s2.contract.md"
+RUNNING="$ROOT/running.jsonl"
+say "$RUNNING" "Checks are running."
+bg_launch "$RUNNING" tu_sleep
+say "$RUNNING" "Waiting on CI: one background sleep runs, no GitHub calls."
+printf '1\n' >"$RUN_GOAL_STATE_DIR/s2.waitblocks"
+expect "a running background sleep allows" 0 "$(run s2 "$RUNNING")"
+expect "a running background sleep clears the counter" none "$(blocks s2)"
+
+touch "$RUN_GOAL_STATE_DIR/s3.contract.md"
+ENDED="$ROOT/ended.jsonl"
+bg_launch "$ENDED" tu_old
+bg_done "$ENDED" tu_old
+say "$ENDED" "The checks are still pending."
+expect "a finished background sleep no longer allows a wait" 2 "$(run s3 "$ENDED")"
+
+# The host's real notice rows finish a launch too.
+touch "$RUN_GOAL_STATE_DIR/s3a.contract.md"
+ATT="$ROOT/att.jsonl"
+bg_launch "$ATT" tu_att
+bg_done_attachment "$ATT" tu_att
+say "$ATT" "Waiting on CI."
+expect "an attachment-row notice finishes the launch" 2 "$(run s3a "$ATT")"
+touch "$RUN_GOAL_STATE_DIR/s3b.contract.md"
+QUE="$ROOT/queue.jsonl"
+bg_launch "$QUE" tu_que
+bg_done_queue "$QUE" tu_que
+say "$QUE" "Waiting on CI."
+expect "a queue-operation notice finishes the launch" 2 "$(run s3b "$QUE")"
+
+# A tool result that only quotes the marker does not finish a running launch.
+touch "$RUN_GOAL_STATE_DIR/s3c.contract.md"
+QUOTE="$ROOT/quote.jsonl"
+bg_launch "$QUOTE" tu_q
+jq -cn '{type:"user",message:{content:[{type:"tool_result",tool_use_id:"tu_read",content:"docs say: <tool-use-id>tu_q</tool-use-id>"}]}}' >>"$QUOTE"
+jq -cn '{type:"attachment",attachment:{type:"queued_command",prompt:"see <tool-use-id>tu_q</tool-use-id>"}}' >>"$QUOTE"
+say "$QUOTE" "Waiting on CI."
+expect "a quoted marker leaves the launch running" 0 "$(run s3c "$QUOTE")"
+
+# A launch stopped with TaskStop is finished even with no notice.
+touch "$RUN_GOAL_STATE_DIR/s3d.contract.md"
+STOP="$ROOT/stop.jsonl"
+bg_launch "$STOP" tu_s
+jq -cn '{type:"assistant",message:{content:[{type:"tool_use",id:"tu_stop",name:"TaskStop",input:{task_id:"b1abc"}}]}}' >>"$STOP"
+jq -cn '{type:"user",message:{content:[{type:"tool_result",tool_use_id:"tu_stop",content:"Successfully stopped task: b1abc"}]}}' >>"$STOP"
+say "$STOP" "Waiting on CI."
+expect "a TaskStop of the launch's task finishes it" 2 "$(run s3d "$STOP")"
+touch "$RUN_GOAL_STATE_DIR/s3e.contract.md"
+STOPX="$ROOT/stopx.jsonl"
+bg_launch "$STOPX" tu_s2
+jq -cn '{type:"assistant",message:{content:[{type:"tool_use",id:"tu_stop2",name:"TaskStop",input:{task_id:"other9"}}]}}' >>"$STOPX"
+jq -cn '{type:"user",message:{content:[{type:"tool_result",tool_use_id:"tu_stop2",content:"Successfully stopped task: other9"}]}}' >>"$STOPX"
+say "$STOPX" "Waiting on CI."
+expect "a TaskStop of another task leaves the launch running" 0 "$(run s3e "$STOPX")"
+
+# A launch whose notice never came counts as finished after the age limit.
+touch "$RUN_GOAL_STATE_DIR/s3g.contract.md"
+OLD="$ROOT/old.jsonl"
+jq -cn '{type:"assistant",message:{content:[{type:"tool_use",id:"tu_old2",name:"Bash",input:{command:"sleep 9",run_in_background:true}}]}}' >>"$OLD"
+jq -cn '{type:"user",timestamp:"2020-01-01T00:00:00.000Z",message:{content:[{type:"tool_result",tool_use_id:"tu_old2",content:"Command running in background with ID: b9old"}]}}' >>"$OLD"
+say "$OLD" "Waiting on CI."
+expect "a launch older than the limit with no notice no longer allows" 2 "$(run s3g "$OLD")"
+touch "$RUN_GOAL_STATE_DIR/s3h.contract.md"
+NEW="$ROOT/new.jsonl"
+jq -cn '{type:"assistant",message:{content:[{type:"tool_use",id:"tu_new2",name:"Bash",input:{command:"sleep 9",run_in_background:true}}]}}' >>"$NEW"
+jq -cn --arg ts "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" '{type:"user",timestamp:$ts,message:{content:[{type:"tool_result",tool_use_id:"tu_new2",content:"Command running in background with ID: b9new"}]}}' >>"$NEW"
+say "$NEW" "Waiting on CI."
+expect "a fresh launch with no notice still allows" 0 "$(run s3h "$NEW")"
+expect "a short age limit ends the fresh launch's allowance" 2 "$(run s3h "$NEW" RUN_GOAL_WAIT_MAX_AGE=0)"
+
+# Two blocks per wait: a new background launch resets the count.
+touch "$RUN_GOAL_STATE_DIR/s3f.contract.md"
+CYC="$ROOT/cycle.jsonl"
+say "$CYC" "Waiting on CI."
+run s3f "$CYC" >/dev/null; run s3f "$CYC" >/dev/null
+expect "two blocks used up" 2 "$(blocks s3f)"
+bg_launch "$CYC" tu_c
+expect "a running launch allows and resets" 0 "$(run s3f "$CYC")"
+bg_done_attachment "$CYC" tu_c
+say "$CYC" "Still waiting for CI."
+expect "the next wait gets a fresh block" 2 "$(run s3f "$CYC")"
+
+# A foreground Bash call is not background work, even with the same text.
+touch "$RUN_GOAL_STATE_DIR/s4.contract.md"
+FG="$ROOT/fg.jsonl"
+jq -cn '{type:"assistant",message:{content:[{type:"tool_use",id:"tu_fg",name:"Bash",input:{command:"gh pr checks 1"}}]}}' >>"$FG"
+jq -cn '{type:"user",message:{content:[{type:"tool_result",tool_use_id:"tu_fg",content:"Command running in background with ID: fake"}]}}' >>"$FG"
+say "$FG" "Waiting for the hosted checks."
+expect "a foreground call that prints a background line does not count" 2 "$(run s4 "$FG")"
+
+touch "$RUN_GOAL_STATE_DIR/s5.contract.md"
+for text in \
+  "All checks passed; merged PR 482." \
+  "Goal check 3/5 ✅ the build is green." \
+  "Waiting on your answer to the question above." \
+  "I will check CI later." \
+  "The circuit is waiting for the build-up of charge." \
+  "Waiting for the pipeline owner to reply." \
+  "Waiting on the gatekeeper." \
+  "I am waiting for a checkup slot."; do
+  T="$ROOT/other.jsonl"; : >"$T"; say "$T" "$text"
+  expect "no CI wait allows: $text" 0 "$(run s5 "$T")"
+done
+
+touch "$RUN_GOAL_STATE_DIR/s6.contract.md"
+for text in \
+  "Still waiting for CI." \
+  "CI is queued." \
+  "The gate jobs are still running." \
+  "waiting on the workflow run" \
+  "**Waiting on:** PR 482 CI (check: one look at 00:10)" \
+  "Awaiting CI." \
+  "Checks pending; nothing to do until they finish." \
+  "8 checks in progress." \
+  "PR 482 hosted checks: 3 queued, 5 in progress." \
+  "Waiting on the hosted gate (ubuntu) to finish."; do
+  T="$ROOT/w6.jsonl"; : >"$T"; say "$T" "$text"
+  rm -f "$RUN_GOAL_STATE_DIR/s6.waitblocks"
+  expect "a CI wait blocks: $text" 2 "$(run s6 "$T")"
+done
+
+touch "$RUN_GOAL_STATE_DIR/s7.contract.md"
+QUIET="$ROOT/quiet.jsonl"
+say "$QUIET" "Done for now."
+expect "the host's last_assistant_message wins over the transcript" 2 "$(run s7 "$QUIET" X=1 "Waiting on CI for PR 9.")"
+
+# Bypass on a fresh session with no blocks yet: without the bypass it blocks.
+touch "$RUN_GOAL_STATE_DIR/s9.contract.md"
+expect "bypass allows a fresh blocking case" 0 "$(run s9 "$WAIT" HOOK_BYPASS_GOAL_WAIT_NEEDS_BACKGROUND=1)"
+expect "bypass writes no counter" none "$(blocks s9)"
+expect "the same case blocks without the bypass" 2 "$(run s9 "$WAIT")"
+
+# The block message names the exact next step.
+touch "$RUN_GOAL_STATE_DIR/s10.contract.md"
+MSG="$(jq -cn --arg p "$WAIT" '{hook_event_name:"Stop",session_id:"s10",transcript_path:$p}' | bash "$SCRIPT" 2>&1 >/dev/null)"
+for want in "run_in_background: true" "sleep 1200" "never calls GitHub" "Host forbids polling" "never enable auto-merge"; do
+  case "$MSG" in *"$want"*) PASS=$((PASS + 1)) ;; *) FAIL=$((FAIL + 1)); FAIL_DETAILS+=("block message names: $want") ;; esac
+done
+
+# A corrupt counter reads as zero blocks.
+touch "$RUN_GOAL_STATE_DIR/s11.contract.md"
+printf 'x\n' >"$RUN_GOAL_STATE_DIR/s11.waitblocks"
+expect "a corrupt counter still blocks" 2 "$(run s11 "$WAIT")"
+expect "a corrupt counter is reset to one block" 1 "$(blocks s11)"
+
+# No assistant text at all: nothing waits.
+touch "$RUN_GOAL_STATE_DIR/s12.contract.md"
+TOOLS="$ROOT/tools.jsonl"
+jq -cn '{type:"assistant",message:{content:[{type:"tool_use",id:"tu_x",name:"Read",input:{file_path:"/x"}}]}}' >"$TOOLS"
+expect "a transcript with no assistant text allows" 0 "$(run s12 "$TOOLS")"
+touch "$RUN_GOAL_STATE_DIR/s8.contract.md"
+expect "a missing transcript allows" 0 "$(run s8 "$ROOT/missing.jsonl")"
+expect "an unsafe session id allows" 0 "$(run '../s1' "$WAIT")"
+
+echo "goal-wait-needs-background: $PASS passed, $FAIL failed"
+if [ "$FAIL" -gt 0 ]; then
+  printf '  %s\n' "${FAIL_DETAILS[@]}"
+  exit 1
+fi

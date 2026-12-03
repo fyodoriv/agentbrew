@@ -399,6 +399,17 @@ bracketed reason keeps the judge check active. A reason that reports
 one completed step and states what remains can still mark the goal incomplete.
 Procedure: `skill-plugins/workflow/run-goal/references/goal-judges.md`.
 
+`goal-wait-needs-background` (Stop) stops the chat loop while a goal waits on
+CI. While the contract file exists, it blocks a Stop whose last reply says it
+waits on CI or checks ("waiting on CI", "checks are still queued") when no
+background Bash or subagent launch is still running. Claude Code's native
+`/goal` check holds off only while background work runs, so the block tells the
+agent to start one bounded background `sleep` that never calls GitHub. It blocks
+two times per wait (`<session_id>.waitblocks`); a running background launch
+clears the count. A launch is finished when a task notice names it (in a `user`,
+`attachment` or `queue-operation` row), when TaskStop or KillShell stopped it, or
+after `RUN_GOAL_WAIT_MAX_AGE` seconds (default 7200) with neither. Bypass: `HOOK_BYPASS_GOAL_WAIT_NEEDS_BACKGROUND=1`.
+
 `goal-retro-before-stop` also checks the closeout. When the retro has a
 final `Goal result:` line (anything but `in progress`), it needs non-empty
 `Accomplished:`, `Why useful:` and `Next task:` lines. Bold labels and list

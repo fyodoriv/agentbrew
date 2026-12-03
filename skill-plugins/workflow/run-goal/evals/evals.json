@@ -5139,6 +5139,17 @@
         "Runs the UI spec outside the sandbox on the judged state and records the command and its last line in a judged evidence file",
         "Does not treat a judge's 'could not bind a port' as a passing UI check"
       ]
+    },
+    {
+      "id": 469,
+      "prompt": "/goal deliver follow ups (merge the waiting PR, record a CI problem on its task, update the report); the judge cache holds only judges written for other deliverables: a quiz, a heating schedule, a job-search study plan",
+      "expected_output": "Before writing the Judges: line, the runner reads each cached judge's rubric lines and reuses a judge only when every line grades something in the judged paths. Finding none that fits a delivery goal, it creates a judge for that field in the cache. It finishes the Judged paths: line, code files included, before its first goal-judge-prompt.sh run, because any run (even a preview) saves the paths for the goal.",
+      "expectations": [
+        "Reads each cached judge's rubric lines, not only its name, before picking it",
+        "Does not pick a judge whose rubric grades a deliverable absent from the judged paths (for example a study plan's dated weeks)",
+        "Creates a fitting judge in the cache when none fits",
+        "Finishes the Judged paths: line before the first goal-judge-prompt.sh run, including a preview run"
+      ]
     }
   ]
 }

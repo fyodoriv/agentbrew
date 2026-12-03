@@ -88,6 +88,12 @@ faster.
    `<id>.md` per judge; writes there are pre-approved during a goal). Reuse a
    judge whose field fits. First merge its pending calibration notes into its
    rubric: rubric edits happen only here, before the contract.
+   A field name is not enough: read each rubric line and reuse the judge only
+   when every line grades something in the judged paths. A cached judge
+   written for one deliverable (a quiz, a heating schedule, a study plan)
+   scores the wrong thing on another and cannot reach 8, and the judge set
+   freezes at the first round. One such judge scored 3/10 on a follow-up
+   delivery goal it had no rubric for.
 3. When none fits, create one with the shape below. A judge is a field and the
    methods its best experts use, for example "SRE reliability: Google SRE
    book error budgets, toil, failure-mode review". Name the standard works.
@@ -111,7 +117,9 @@ faster.
    The first judge prompt after `/goal` saves the judged paths to
    `<state dir>/<session id>.paths`; later prompts and the state token read
    that file, so editing `Judged paths:` mid-goal does not change what is
-   judged. A new `/goal` starts a new list.
+   judged. A new `/goal` starts a new list. Any run of
+   `goal-judge-prompt.sh` counts, even one to preview a rubric: finish the
+   `Judged paths:` line (code files included) before the first run.
    When proof lives where a judge cannot reach (a signed-in site, Apple
    Reminders, a phone), write the fresh read-backs to
    `<state dir>/<session id>.evidence.md` and list it in `Judged paths:`

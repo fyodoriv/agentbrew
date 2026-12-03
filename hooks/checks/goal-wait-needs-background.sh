@@ -3,7 +3,7 @@
 #
 # **Hook**: goal-wait-needs-background
 # **Event**: Stop
-# **Verdict**: block (gives up after two blocks per wait)
+# **Verdict**: block (gives up after two blocks per wait, six per session)
 # **Source rule**: skill-plugins/workflow/run-goal/references/external-waits.md "Host forbids polling"
 #
 # Claude Code's native /goal evaluator re-fires Stop while the goal is not
@@ -25,8 +25,9 @@
 # **State** (session-file scope, shared with the other goal hooks): blocks
 # are counted in `<session_id>.waitblocks`. After two blocks the hook allows,
 # so a host that ignores background work never traps the agent. A running
-# background launch clears the counter, so each new wait gets two blocks at
-# most ("two blocks per wait").
+# background launch clears the counter, and so does any launch seen since the
+# last block, so each new wait gets two blocks at most ("two blocks per
+# wait"). Running launches come from the shared `lib/background-launches.jq`.
 #
 # **Bypass**: `HOOK_BYPASS_GOAL_WAIT_NEEDS_BACKGROUND=1`
 #
@@ -46,10 +47,12 @@ source "$__HOOK_LIB_DIR/verdict.sh"
 
 readonly HOOK_ID="goal-wait-needs-background"
 readonly MAX_BLOCKS=2
+readonly MAX_SESSION_BLOCKS=6
 # A launch with no notice and no stop counts as finished after this many
 # seconds, so a lost notice never allows every later wait.
 MAX_AGE="${RUN_GOAL_WAIT_MAX_AGE:-7200}"
 case "$MAX_AGE" in "" | *[!0-9]*) MAX_AGE=7200 ;; esac
+MAX_AGE=$((10#$MAX_AGE))
 
 if [ "${HOOK_BYPASS_GOAL_WAIT_NEEDS_BACKGROUND:-0}" = "1" ]; then
   verdict_bypass "$HOOK_ID" "HOOK_BYPASS_GOAL_WAIT_NEEDS_BACKGROUND=1"
@@ -75,11 +78,11 @@ fi
 
 # A wait on CI: "waiting on CI", "Waiting on: PR 9 CI", "awaiting the checks",
 # "checks are still queued", "8 checks in progress". At most three words sit
-# between "waiting on/for" and the CI noun, and the noun must end the phrase
+# between "waiting on/for" and the CI noun (four since issue 1565), and the noun must end the phrase
 # (punctuation, end of text, or a word such as "jobs", "to", "for"), so
 # "waiting for the pipeline owner" and "the build-up" do not count.
-NOUN='(ci|checks?|gate|hosted|workflows?|pipelines?|builds?)'
-TAIL='([.,;:!?)]|$| \(| (jobs?|runs?|checks?|ci|gate|to|is|are|on|for|in|again|now|and|then|first|before|after))'
+NOUN='(ci|checks?|gate|hosted|workflows?|pipelines?|builds?|github actions)'
+TAIL='([.,;:!?)]|$| \(| (jobs?|runs?|checks?|ci|gate|to|is|are|on|for|in|again|now|and|then|first|before|after|finish(es)?|complete|run))'
 WAIT_RE="((a)?wait(ing)?( (on|for))?:?(\*\*)?( [^ .]+){0,3} $NOUN$TAIL)|(^|[^a-z])(ci|checks?|gate|jobs?|workflows?|builds?)( [a-z]+){0,3} (is |are )?still (queued|pending|running)|(^|[^a-z])(ci|checks?|jobs?|gate)[^a-z.]{0,4}([a-z0-9]+[ ,]+){0,2}(is |are )?(queued|pending|running|in progress)"
 is_wait() { grep -qE "$WAIT_RE" <<<"$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"; }
 
@@ -96,38 +99,16 @@ fi
 # `user` rows, `attachment` rows (`queued_command`, `.attachment.prompt`) or
 # `queue-operation` rows (`.content`); only text that starts with
 # `<task-notification>` counts, so a quoted marker never finishes a launch.
-SCAN="$(hook_jq -r -s '
-  def texts: if type == "string" then . elif type == "array" then map(texts) | join("\n")
-    elif type == "object" then ((.text // .content // "") | texts) else "" end;
-  . as $rows
-  | [ $rows[] | select(.type == "assistant") | .message.content[]?
-    | select(.type == "tool_use" and (.id | type == "string")) ] as $uses
-  | ([ $uses[] | select(.name == "Agent" or .name == "Task" or .name == "Bash")
-      | {key: .id, value: {name, background: (.input.run_in_background == true)}} ] | from_entries) as $calls
-  | ([ $uses[] | select(.name == "TaskStop" or .name == "KillShell" or .name == "KillBash")
-      | {key: .id, value: ((.input.task_id // .input.shell_id // .input.bash_id // .input.id // "") | tostring)} ] | from_entries) as $stops
-  | [ $rows[] | select(.type == "user") | .message.content ] as $c
-  | [ $rows[] | select(.type == "user") | (.timestamp // null) as $ts | .message.content | arrays | .[]
-      | select(.type? == "tool_result" and .is_error != true and (.tool_use_id | type == "string")) | . + {ts: $ts} ] as $results
-  | ([ $results[] | $stops[.tool_use_id] // empty | select(. != "") ]) as $stopped
-  | ([ $results[]
-       | $calls[.tool_use_id] as $call | select($call != null)
-       | (.content | texts) as $text
-       | if ($call.name == "Agent" or $call.name == "Task") and ($text | test("^\\s*Async agent launched")) then
-           {id: .tool_use_id, ts, task: (($text | capture("agentId: (?<t>[A-Za-z0-9_-]+)").t)? // "")}
-         elif $call.name == "Bash" and $call.background and ($text | test("^\\s*Command running in background with ID: [A-Za-z0-9_-]+")) then
-           {id: .tool_use_id, ts, task: ($text | capture("with ID: (?<t>[A-Za-z0-9_-]+)").t)}
-         else empty end ]) as $launched
-  | ([ ($c[] | select(type == "string")),
-       ($rows[] | select(.type == "attachment" and .attachment.type? == "queued_command") | .attachment.prompt // "" | tostring),
-       ($rows[] | select(.type == "queue-operation") | .content // "" | tostring)
-     | select(test("^\\s*<task-notification>")) | scan("<tool-use-id>([^<]+)</tool-use-id>") | .[0] ] | unique) as $done
-  | ([ $launched[] | select((.id as $i | $done | index($i)) == null) | select((.task as $k | $stopped | index($k)) == null or .task == "")
-      | select((.ts | tostring | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601? // null) as $at | $at == null or (now - $at) < $maxage) ] | length) as $running
-  | ([ $rows[] | select(.type == "assistant") | .message.content[]? | select(.type == "text") | .text ] | last // "") as $last
-  | "\($running)\n\($last)"' --argjson maxage "$MAX_AGE" "$TRANSCRIPT" 2>/dev/null || printf '0\n')"
-RUNNING="${SCAN%%$'\n'*}"
+SCAN="$(hook_jq -r -s -L "$__HOOK_LIB_DIR" --argjson maxage "$MAX_AGE" '
+  include "background-launches";
+  (background_launches($maxage)) as $bg
+  | ([ .[] | select(.type == "assistant") | .message.content[]? | select(.type == "text") | .text ] | last // "") as $last
+  | "\($bg.running | length)\t\($bg.launched)\n\($last)"' "$TRANSCRIPT" 2>/dev/null || printf '0\t0\n')"
+HEAD="${SCAN%%$'\n'*}"
+RUNNING="${HEAD%%$'\t'*}"
+LAUNCHED="${HEAD#*$'\t'}"
 case "$RUNNING" in "" | *[!0-9]*) RUNNING=0 ;; esac
+case "$LAUNCHED" in "" | *[!0-9]*) LAUNCHED=0 ;; esac
 if [ "$RUNNING" -gt 0 ]; then
   rm -f "$COUNTER"
   verdict_allow "$HOOK_ID" "a background task is running; the native goal check waits for it"
@@ -139,12 +120,28 @@ if [ -z "$LAST" ]; then
   fi
 fi
 
+# The counter file holds "<blocks> <launches seen>". A new background launch
+# since the last block starts a new wait, even when it started and finished
+# between two Stops (issue 1565: the counter stayed at 2 and the next wait
+# got no block).
+# A third field counts every block this session: after MAX_SESSION_BLOCKS
+# the hook allows for good, so a turn that starts a short launch each time
+# can never be blocked forever. A counter written by an older version (one
+# number) keeps its launches as seen.
 blocks=0
-[ -f "$COUNTER" ] && blocks="$(cat "$COUNTER" 2>/dev/null || echo 0)"
+seen=""
+total=0
+[ -f "$COUNTER" ] && read -r blocks seen total <"$COUNTER" 2>/dev/null || true
 case "$blocks" in "" | *[!0-9]*) blocks=0 ;; esac
+case "$seen" in "") seen="$LAUNCHED" ;; *[!0-9]*) seen=0 ;; esac
+case "$total" in "" | *[!0-9]*) total="$blocks" ;; esac
+if [ "$total" -ge "$MAX_SESSION_BLOCKS" ]; then
+  verdict_allow "$HOOK_ID" "gave up after $MAX_SESSION_BLOCKS blocks this session"
+fi
+if [ "$LAUNCHED" -ne "$seen" ]; then blocks=0; fi
 if [ "$blocks" -ge "$MAX_BLOCKS" ]; then
   verdict_allow "$HOOK_ID" "gave up after $MAX_BLOCKS blocks"
 fi
-echo $((blocks + 1)) >"$COUNTER"
+echo "$((blocks + 1)) $LAUNCHED $((total + 1))" >"$COUNTER"
 
-verdict_block "$HOOK_ID" "You are waiting on CI with nothing running in the background, so the native /goal check will re-fire Stop and you would answer it again in chat. If other goal work is left, do it now. Otherwise start one bounded background sleep that never calls GitHub: Bash with run_in_background: true, for example \`sleep 1200; echo wake\`, sized to the runner queue (run-goal references/external-waits.md \"Host forbids polling\"). Name the pending check in one line. On wake, read the PR once; never enable auto-merge."
+verdict_block "$HOOK_ID" "You are waiting on CI with nothing running in the background, so the native /goal check will re-fire Stop and you would answer it again in chat. If other goal work is left, do it now. Otherwise start one bounded background sleep that never calls GitHub: Bash with run_in_background: true, for example \`sleep 1200; echo wake\`, sized to the runner queue: 600 to 1800 seconds (run-goal references/external-waits.md \"Host forbids polling\"). Name the pending check in one line. On wake, read the PR once; never enable auto-merge."

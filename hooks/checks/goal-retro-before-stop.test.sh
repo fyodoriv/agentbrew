@@ -12,7 +12,7 @@ PASS=0
 FAIL=0
 FAIL_DETAILS=()
 
-ROOT="$(mktemp -d)"
+ROOT="$(mktemp -d "${TMPDIR:-/tmp}/grbs.XXXXXX")"
 trap 'rm -rf "$ROOT"' EXIT
 export RUN_GOAL_STATE_DIR="$ROOT/state"
 mkdir -p "$RUN_GOAL_STATE_DIR"
@@ -132,6 +132,26 @@ bg_done toolu_quote
 touch "$RUN_GOAL_STATE_DIR/false_bash.contract.md"
 bg_launch toolu_false "Command running in background with ID: quoted" Bash
 expect "launch-like Bash output without a background request requires the retro" 2 "$(run false_bash)"
+# Issue 1563: current hosts write the notice as an `attachment` row or a
+# `queue-operation` row, not a `user` row.
+touch "$RUN_GOAL_STATE_DIR/attach.contract.md"
+bg_launch toolu_att "Async agent launched successfully."
+expect "a running launch allows (attachment case)" 0 "$(run attach)"
+jq -cn '{type:"attachment",attachment:{type:"queued_command",commandMode:"task-notification",prompt:"<task-notification>\n<task-id>x</task-id>\n<tool-use-id>toolu_att</tool-use-id>\n<status>completed</status>\n</task-notification>"}}' >>"$TX"
+expect "an attachment-row notice finishes the launch: retro demanded" 2 "$(run attach)"
+touch "$RUN_GOAL_STATE_DIR/queue.contract.md"
+bg_launch toolu_q "Command running in background with ID: b9. Output is being written to: /x" Bash true
+expect "a running launch allows (queue case)" 0 "$(run queue)"
+jq -cn '{type:"user",message:{content:[{type:"tool_result",tool_use_id:"toolu_other",content:"<task-notification><tool-use-id>toolu_q</tool-use-id>"}]}}' >>"$TX"
+expect "a quoted notice inside a tool result does not finish the launch" 0 "$(run queue)"
+jq -cn '{type:"queue-operation",operation:"enqueue",content:"<task-notification>\n<tool-use-id>toolu_q</tool-use-id>\n</task-notification>"}' >>"$TX"
+expect "a queue-operation notice finishes the launch: retro demanded" 2 "$(run queue)"
+touch "$RUN_GOAL_STATE_DIR/status.contract.md"
+bg_launch toolu_st "Command running in background with ID: bst1. Output is being written to: /x" Bash true
+jq -cn '{type:"attachment",attachment:{type:"task_status",taskId:"bst1",status:"running"}}' >>"$TX"
+expect "a task_status row that says running keeps the launch running" 0 "$(run status)"
+jq -cn '{type:"attachment",attachment:{type:"task_status",taskId:"bst1",status:"completed"}}' >>"$TX"
+expect "a newer task_status row that says completed finishes it: retro demanded" 2 "$(run status)"
 TX="$TX_SAVE"
 
 # Clock goals have a numeric deadline in the session contract. The draft

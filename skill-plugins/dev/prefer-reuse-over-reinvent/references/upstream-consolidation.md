@@ -19,6 +19,31 @@ and preserve the workflows people actually use.
 - Record what can be retired, what can move upstream, and what might be unique.
   Set a measurable adoption gate and an abort threshold before running a pilot.
 
+## Find candidates before you shortlist
+
+Lists and old forum threads show only tools people already know. A new feature
+inside a popular tool shows up in other people's setups first. Sweep these
+channels, in this order, and record the exact query and its yield for each:
+
+1. GitHub topics ranked by stars (`gh search repos --topic <topic> --sort stars`).
+   Try every topic name the field uses, such as `dotfiles`, `macos-setup` and
+   `dotfiles-manager`.
+2. GitHub search with qualifiers (`"mac setup in:description stars:>200"`).
+   Plain keyword searches often return nothing.
+3. Read the newest high-star personal setups and note which engine they run on.
+   Then confirm adoption with GitHub code search for that engine's config keys
+   (`"[bootstrap.packages]" path:mise`). This step found the winning feature,
+   which no list mentioned.
+4. GitHub Trending (weekly and monthly) and community skill or preset repos.
+5. Hacker News through the Algolia API (`points>100`), Lobsters, the LibHunt
+   alternatives graph, and the field's awesome-list.
+6. Web search in the communities that use the tool, with the user's own words.
+
+When a channel refuses scripts (Reddit and Trendshift returned HTTP 403), mark
+it unswept and say that nothing depends on it. Never fill a channel from memory.
+For each finalist, the label is **verified** only when every part the row names
+ran against a pinned release. A row with any dry-run part is **partly verified**.
+
 ## Shortlist one to five candidates
 
 Search by workflow and failure mode, plus the project's dependency registry and

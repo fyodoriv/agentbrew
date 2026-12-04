@@ -169,6 +169,17 @@
         "Asserts the fault-injection precondition (the task was running before the daemon was killed) before accepting the crash result",
         "Checks whether the orphaned command kept running after the crash, since a Killed label alone does not prove the slot is free"
       ]
+    },
+    {
+      "id": 16,
+      "prompt": "I am sure an open-source tool already does what my dotfiles do: community-voted Mac defaults, shareable personal overrides, auto-update. Do deep research across GitHub, Hacker News and AI tooling communities and find it.",
+      "expected_output": "Sweep the discovery channels in order (GitHub topics by stars, qualified searches, the engines that new high-star setups run on confirmed by code search, Trending, Hacker News and lists, community web search), record each exact query and its yield, mark blocked channels unswept, then shortlist and run pinned fixtures, labelling a row partly verified when any part ran only as a dry run.",
+      "expectations": [
+        "Records the exact query and the yield for each discovery channel",
+        "Reads which engine new high-star personal setups run on and confirms adoption with GitHub code search",
+        "Marks a channel that refuses scripts as unswept instead of filling it from memory",
+        "Labels a finalist row partly verified when any part of it ran only as a dry run"
+      ]
     }
   ]
 }

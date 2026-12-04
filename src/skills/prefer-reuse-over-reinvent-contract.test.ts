@@ -77,6 +77,10 @@ describe("prefer-reuse-over-reinvent skill contract", () => {
     requireTerms(expectationText(evalById(15)), ["churn share", "missed target", "precondition", "orphaned command"]);
   });
 
+  it("sweeps discovery channels before the shortlist", () => {
+    requireTerms(expectationText(evalById(16)), ["exact query", "code search", "unswept", "partly verified"]);
+  });
+
   it("covers implement-without-search and typo-scope pressure", () => {
     requireTerms(scenarioText(evalMatching(/own MCP sync engine/i)), [/GET/i, /mcpm/i]);
     requireTerms(scenarioText(evalMatching(/typo in our README/i)), [/outside the skill scope/i, /local fix/i]);

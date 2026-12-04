@@ -164,8 +164,8 @@ describe("sync and an Orca restart", () => {
       { syncWrites: 0, orcaChanges: 0, dryRun: 0 },
     ]);
     expect({ claude: orcaSlots(claude), codex: orcaSlots(codex) }).toEqual(slots);
-    // Codex keeps Orca's group first, as the live file has it.
-    expect(read(codex).hooks.PreToolUse.map((group) => group.matcher ?? "-")).toEqual(["-", "Bash"]);
+    // Codex keeps Orca's group first, as the live file has it; agentbrew's new groups go at the end.
+    expect(read(codex).hooks.PreToolUse.map((group) => group.matcher ?? "-")).toEqual(["-", "Bash", "Bash", "*"]);
   });
 
   it("keeps an interleaved layout [agentbrew, Orca, user] stable: 0 agentbrew writes", async () => {

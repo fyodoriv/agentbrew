@@ -467,8 +467,13 @@ describe("computeHooksDiff", () => {
     const desired = {
       PreToolUse: [{ hooks: [{ type: "command" as const, command: "echo new" }] }],
     };
-    const diff = computeHooksDiff(current, desired, new Set());
-    expect(diff).toEqual([{ key: "PreToolUse:*", type: "update" }]);
+    // Without a managed key, "echo old" is the person's: the merge keeps it and adds the new hook.
+    expect(computeHooksDiff(current, desired, new Set())).toEqual([{ key: "PreToolUse:*", type: "add" }]);
+    // Once agentbrew owns the key and the old hook, the same change is an update.
+    const options = { previousManagedIds: new Set(["PreToolUse:* echo old"]) };
+    expect(computeHooksDiff(current, desired, new Set(["PreToolUse:*"]), options)).toEqual([
+      { key: "PreToolUse:*", type: "update" },
+    ]);
   });
 
   it("should return empty when nothing changed", () => {

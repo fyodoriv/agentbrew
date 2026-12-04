@@ -3,6 +3,15 @@ import { describe, expect, it } from "vitest";
 import { editTomlServers } from "../mcp/toml-server-edits.js";
 
 describe("Orca MCP TOML edits", () => {
+  it.each(["\n", "\r\n"])("separates a new table with one blank %j line", (eol) => {
+    const changes = new Map([["managed", { command: "echo" }]]);
+    const ownerText = ["[features]", "example = true"].join(eol);
+    const expected = [ownerText, "", "[mcp_servers.managed]", 'command = "echo"', ""].join(eol);
+    for (const suffix of ["", eol, eol + eol]) {
+      expect(editTomlServers(ownerText + suffix, "mcp_servers", changes)).toBe(expected);
+    }
+  });
+
   it.each(["\n", "\r\n"])("preserves all other bytes after three updates with %j line endings", (eol) => {
     const fixture = readFileSync(new URL("./fixtures/orca-codex.toml", import.meta.url), "utf-8").replaceAll("\n", eol);
     const section = [

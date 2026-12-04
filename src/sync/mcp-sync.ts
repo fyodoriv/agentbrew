@@ -50,7 +50,7 @@ import {
   mcpServerConfigEquals,
   readMcpmServer,
 } from "./mcp-delegate.js";
-import { getOrcaCodexHomes, readOrcaBotToolNames } from "./orca-codex-homes.js";
+import { getOrcaCodexHomes, readOrcaUrlToolNames } from "./orca-codex-homes.js";
 
 /**
  * Carve-out: shared (mcpm-bridge informational logging).
@@ -286,18 +286,18 @@ function collectPruneActions(
   serverNames: Set<string>,
   forcePruneNames: Set<string>,
   managedNames: Set<string> | undefined,
-  adapter: Pick<McpFormatAdapter, "isPrunable">,
+  canPrune: McpFormatAdapter["isPrunable"],
 ): McpDiffAction[] {
   const actions: McpDiffAction[] = [];
 
   for (const name of forcePruneNames) {
-    if (existingEntries[name] && adapter.isPrunable(name, existingEntries[name])) {
+    if (existingEntries[name] && canPrune(name, existingEntries[name])) {
       actions.push({ type: "prune", serverName: name });
     }
   }
 
   for (const name of Object.keys(existingEntries)) {
-    if (!serverNames.has(name) && !forcePruneNames.has(name) && adapter.isPrunable(name, existingEntries[name])) {
+    if (!serverNames.has(name) && !forcePruneNames.has(name) && canPrune(name, existingEntries[name])) {
       // Only prune servers that agentbrew previously managed (tracked in manifest).
       // User-added servers (not in managedNames) are preserved.
       if (!managedNames || managedNames.has(name)) {
@@ -320,6 +320,7 @@ export function computeDiffWithAdapter(
     prune?: boolean;
     forcePruneNames?: Set<string>;
     managedNames?: Set<string>;
+    canPrune?: McpFormatAdapter["isPrunable"];
   },
 ): McpAgentDiff {
   const prune = options?.prune ?? false;
@@ -341,7 +342,9 @@ export function computeDiffWithAdapter(
 
   // Force-prune names only when --prune is set.
   if (prune) {
-    actions.push(...collectPruneActions(existingEntries, serverNames, forcePruneNames, managedNames, adapter));
+    const canPrune: McpFormatAdapter["isPrunable"] = (name, entry) =>
+      adapter.isPrunable(name, entry) && (options?.canPrune?.(name, entry) ?? true);
+    actions.push(...collectPruneActions(existingEntries, serverNames, forcePruneNames, managedNames, canPrune));
   }
 
   return {
@@ -407,6 +410,7 @@ export function syncWithAdapter(
     mcpKey?: string;
     forcePruneNames?: Set<string>;
     managedNames?: Set<string>;
+    canPrune?: McpFormatAdapter["isPrunable"];
   },
 ): { added: number; updated: number; pruned: number; error?: string } {
   const dryRun = options?.dryRun ?? false;
@@ -426,6 +430,7 @@ export function syncWithAdapter(
       prune: options?.prune,
       forcePruneNames: options?.forcePruneNames,
       managedNames: options?.managedNames,
+      canPrune: options?.canPrune,
     });
   } catch (err) {
     return { added: 0, updated: 0, pruned: 0, error: errorMessage(err) };
@@ -916,6 +921,13 @@ function fanOutMcpWrites(
         dryRun,
         prune,
         managedNames: orca.managedNames,
+        canPrune: (name, entry) => {
+          const skipped = orca.skippedServers.get(name);
+          return (
+            !skipped ||
+            (!entry.url && orcaCodexMcpAdapter.entriesMatch(entry, orcaCodexMcpAdapter.toEntry(skipped, "codex")))
+          );
+        },
         mcpKey: "mcp_servers",
       }),
     })),
@@ -940,24 +952,32 @@ function planOrcaMcpSync(
   agents: AgentConfig[],
   servers: McpServer[],
   managedNames: Set<string>,
-  log: Logger,
-  quiet: boolean,
+  previouslyManaged: ReadonlySet<string>,
+  { log, quiet }: { log: Logger; quiet: boolean },
 ) {
   const targets = getOrcaMcpTargets(agents);
-  if (targets.length === 0) return { targets, servers, managedNames };
-  const injected = readOrcaBotToolNames();
-  if (!injected) {
+  const skippedServers = new Map<string, McpServer>();
+  if (targets.length === 0) return { targets, servers, managedNames, skippedServers };
+  const urlTools = readOrcaUrlToolNames();
+  if (!urlTools) {
     if (!quiet) log.warn("  Skipping Orca MCP sync because its bot-tools server names could not be read.");
-    return { targets: [], servers, managedNames };
+    return { targets: [], servers, managedNames, skippedServers };
   }
-  for (const server of servers) {
-    if (injected.has(server.name) && !quiet)
-      log.log(`  Skipping ${server.name} in Orca homes because Orca already provides it.`);
+  const eligible = servers.filter((server) => {
+    if (server.url || !urlTools.has(server.name)) return true;
+    skippedServers.set(server.name, server);
+    return false;
+  });
+  if (!quiet) {
+    for (const name of skippedServers.keys()) {
+      log.log(`  Skipping ${name} in Orca homes because its stdio entry would hide Orca's URL tool.`);
+    }
   }
   return {
     targets,
-    servers: servers.filter((server) => !injected.has(server.name)),
-    managedNames: new Set([...managedNames].filter((name) => !injected.has(name))),
+    servers: eligible,
+    skippedServers,
+    managedNames: new Set([...managedNames].filter((name) => !skippedServers.has(name) || previouslyManaged.has(name))),
   };
 }
 
@@ -993,7 +1013,10 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
   // on the first call. The bridge runs before the carve-out native sync below;
   // the two paths are independent.
   const { manifest, managedNames, sharedManifest } = loadMcpManifest(servers, ctx);
-  const orca = planOrcaMcpSync(state.agents, servers, managedNames, log, quiet);
+  const orca = planOrcaMcpSync(state.agents, servers, managedNames, new Set(manifest.managedMcpServers), {
+    log,
+    quiet,
+  });
 
   // Remote HTTPS servers are withheld from mcpm and written natively to every
   // client instead — see `requiresNativeHttpTransport`.
@@ -1020,10 +1043,11 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
   if (!dryRun) {
     runPostSyncResilientSweep(state.agents, log, quiet);
     // Catalog pins are the only post-sync sweep that handles Codex TOML.
+    const orcaPinNames = new Set([...orca.managedNames].filter((name) => !orca.skippedServers.has(name)));
     const orcaConfigs = orca.targets.map(({ configPath, label }) => ({
       path: configPath,
       agentName: label,
-      serverNames: orca.managedNames,
+      serverNames: orcaPinNames,
     }));
     runPostSyncCatalogPinSweep(state.agents, log, quiet, orcaConfigs);
     runPostSyncPlaywrightIsolatedSweep(state.agents, log, quiet);

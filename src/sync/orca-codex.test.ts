@@ -135,15 +135,29 @@ describe("sync for Codex in Orca", () => {
     expect(readlinkSync(join(skills, "example-skill"))).toBe("/example/native-skill");
   });
 
-  it("skips each Orca bot tool once and still syncs the terminal home and other servers", async () => {
+  it("keeps plain entries and skips a stdio entry that would hide an Orca URL tool", async () => {
     const { runtime, account, botTools } = homes();
     mkdirSync(runtime, { recursive: true });
     mkdirSync(account, { recursive: true });
     mkdirSync(join(botTools, ".."), { recursive: true });
-    writeFileSync(botTools, JSON.stringify({ servers: [{ name: "playwright" }, { name: "memory" }] }));
+    const url = "https://example.com/mcp";
+    writeFileSync(
+      botTools,
+      JSON.stringify({
+        servers: [
+          { name: "playwright", command: "orca-tool" },
+          { name: "memory", url },
+          { name: "levels", url },
+        ],
+      }),
+    );
     const state = loadState()!;
     const server = state.mcpServers![0];
-    state.mcpServers!.push({ ...server, name: "playwright" }, { ...server, name: "memory" });
+    state.mcpServers!.push(
+      { ...server, name: "playwright" },
+      { ...server, name: "memory", url },
+      { ...server, name: "levels" },
+    );
     saveState(state);
 
     const context = createTestContext(state);
@@ -151,16 +165,51 @@ describe("sync for Codex in Orca", () => {
     await syncMcpServers({ verbose: true }, context);
     for (const home of [runtime, account]) {
       const entries = TOML.parse(readFileSync(join(home, "config.toml"), "utf-8")).mcp_servers;
-      expect(Object.keys(entries as object)).toEqual(["example-server"]);
+      expect(entries).toMatchObject({
+        "example-server": { command: "example-tool" },
+        playwright: { command: "example-tool" },
+        memory: { url },
+      });
+      expect(entries).not.toHaveProperty("levels");
     }
     const terminal = TOML.parse(readFileSync(join(homedir(), ".codex", "config.toml"), "utf-8")).mcp_servers;
-    expect(terminal).toHaveProperty("playwright");
-    expect(terminal).toHaveProperty("memory");
-    for (const name of ["playwright", "memory"]) {
-      expect(
-        log.mock.calls.filter(([line]) => line.includes(name) && line.includes("Orca already provides")),
-      ).toHaveLength(1);
-    }
+    expect(terminal).toHaveProperty("levels");
+    expect(log.mock.calls.filter(([line]) => line.includes("would hide Orca's URL tool"))).toEqual([
+      ["  Skipping levels in Orca homes because its stdio entry would hide Orca's URL tool."],
+    ]);
+  });
+
+  it("prunes a previously managed stdio collision and preserves a same-name URL entry", async () => {
+    const { runtime, account, botTools } = homes();
+    for (const home of [runtime, account]) mkdirSync(home, { recursive: true });
+    mkdirSync(join(botTools, ".."), { recursive: true });
+    const state = loadState()!;
+    state.mcpServers!.push({ ...state.mcpServers![0], name: "levels" });
+    saveState(state);
+    await syncMcpServers({ quiet: true });
+    const runtimeConfig = join(runtime, "config.toml");
+    const accountConfig = join(account, "config.toml");
+    const runtimeBefore = readFileSync(runtimeConfig, "utf-8");
+    const accountUrl = '[mcp_servers.levels]\nurl = "https://example.com/account"\n';
+    writeFileSync(accountConfig, accountUrl);
+    writeFileSync(botTools, JSON.stringify({ servers: [{ name: "levels", url: "https://example.com/orca" }] }));
+    await syncMcpServers({ quiet: true, prune: true, dryRun: true });
+    expect(readFileSync(runtimeConfig, "utf-8")).toBe(runtimeBefore);
+    await syncMcpServers({ quiet: true, prune: true });
+    expect(TOML.parse(readFileSync(runtimeConfig, "utf-8")).mcp_servers).not.toHaveProperty("levels");
+    expect(readFileSync(accountConfig, "utf-8")).toContain(accountUrl);
+  });
+
+  it("warns once and skips Orca homes when the bot tool file is malformed", async () => {
+    const { runtime, botTools } = homes();
+    mkdirSync(runtime, { recursive: true });
+    mkdirSync(join(botTools, ".."), { recursive: true });
+    writeFileSync(botTools, "{ malformed");
+    const context = createTestContext(loadState()!);
+    const warn = vi.spyOn(context.logger, "warn");
+    await syncMcpServers({}, context);
+    expect(warn.mock.calls.filter(([line]) => line.includes("Skipping Orca MCP sync"))).toHaveLength(1);
+    expect(existsSync(join(runtime, "config.toml"))).toBe(false);
   });
 
   it("leaves config, rules, and skill links unchanged on the second sync", async () => {

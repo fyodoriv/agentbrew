@@ -163,7 +163,9 @@ Then run `agentbrew sync`. The source repo owns the skill files — agentbrew ju
 MCP, rules, and skills sync also use existing Orca directories on macOS.
 `src/sync/orca-codex-homes.ts` finds `codex-runtime-home/home` and
 `codex-accounts/<id>/home` under `~/Library/Application Support/orca/`.
-MCP sync uses the server names from Orca's bot tool list to skip duplicates.
+Terminal panes read the synced MCP entries. Orca's native chat uses its
+thread overrides. Sync skips a stdio entry only if Orca's bot tool list
+defines a URL tool with the same name.
 The MCP writer edits only the changed server definitions in each
 `config.toml`, so Orca's project trust and other settings keep their
 original bytes. The catalog pin sweep runs on managed TOML server entries

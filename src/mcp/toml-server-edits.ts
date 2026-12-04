@@ -72,7 +72,8 @@ export function editTomlServers(
       .map(({ append }) => append)
       .filter(Boolean)
       .join(eol);
-    if (append) next += `${next && !next.endsWith("\n") ? eol : ""}${append}`;
+    if (append && next && !next.endsWith(eol + eol)) next += next.endsWith(eol) ? eol : eol + eol;
+    next += append;
     parse(next);
     return next;
   } catch {

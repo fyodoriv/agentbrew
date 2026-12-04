@@ -9,8 +9,8 @@ description: >
   question is "how do I GET this outcome?" not "how do I implement this in
   our tool?" Don't use for purely local fixes that are clearly bespoke to the
   current project (e.g. a README typo). Also use to research replacing a
-  maintained repo with open-source projects or a thin mediator, including
-  scheduled dependency updates and an upstream contribution.
+  maintained repo by adopting one best-fit open-source project and becoming a
+  contributor, with scheduled updates and a thin mediator as a fallback.
 ---
 
 ## When to invoke
@@ -31,8 +31,9 @@ and absorbs only with evidence. It does not implement features or open PRs itsel
 
 When the user asks whether to retire, merge upstream, or shrink a whole repo,
 read [the consolidation workflow](references/upstream-consolidation.md). It
-covers a ranked shortlist, versioned behavior probes, retained maintenance,
-a scheduled update gate, rollback, and a concrete upstream contribution.
+prioritizes one upstream and retirement of the local repo. It covers versioned
+behavior probes, a scheduled update gate, rollback, and a path to contributing
+regularly to the chosen project.
 
 ## Execution and verification safety
 

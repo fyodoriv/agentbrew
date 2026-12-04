@@ -1,8 +1,10 @@
 # Research how to retire or shrink a repository
 
-Use this workflow when the owner wants to lower maintenance by adopting an
-active open-source project or keeping a thin mediator over upstreams. Agree on
-the maintenance outcome and preserve the workflows people actually use.
+Use this workflow when the owner wants to lower maintenance by moving to an
+active open-source project. Aim to adopt one best-fit upstream, retire the
+local implementation, and contribute to the project that takes over. A thin
+mediator is a fallback for a required gap. Agree on the maintenance outcome
+and preserve the workflows people actually use.
 
 ## Establish the replacement contract
 
@@ -12,7 +14,8 @@ the maintenance outcome and preserve the workflows people actually use.
 - Write a short list of user journeys. For each one, record the input, expected
   outcome, and failure behavior. Mark which gaps rule out a migration.
   Include storage ownership, compatibility, data export, and any consistency
-  guarantees that affect users.
+  guarantees that affect users. Ask whether consumers can adopt the upstream
+  file format and commands. Require compatibility where callers depend on it.
 - Record what can be retired, what can move upstream, and what might be unique.
   Set a measurable adoption gate and an abort threshold before running a pilot.
 
@@ -39,12 +42,23 @@ receipt and actual output. Use independent review when available and authorized.
 
 ## Decide what to adopt
 
+Choose one primary upstream when its released behavior satisfies the required
+workflows and the data can move safely. Prefer its native workflow and ownership
+model. Bring over a small missing capability only when it serves upstream users
+and maintainers welcome it. A practical consolidation can mean user migration,
+an upstream patch, and retirement of the old repo. Confirm maintainer approval
+before promising a code transfer or project merger.
+
 Compare direct adoption, one thin mediator design, and maintaining the current
-repo. Make every important behavior traceable to one upstream or one explicit
-remaining responsibility. Prefer an upstream stable interface over copied
-implementation. Name the ownership of each store, data translation, process,
-and test. A thin mediator keeps compatibility and policy. It delegates storage,
-sync, locking, and scheduling wherever an upstream already provides them.
+repo. Recommend the mediator only if a required gap survives the upstream fit
+and migration checks. Name the gap, who owns the remaining work, and when the
+wrapper can be deleted or reconsidered. Keep the current source in use when
+no upstream meets a correctness gate. Name which findings could change that.
+
+Make each required behavior traceable to one upstream or one explicit remaining
+responsibility. Name the owner of each store, data translation, process, and
+test. A thin mediator owns only essential compatibility or policy and delegates
+storage, sync, locking, and scheduling where upstream provides them.
 
 Estimate one-time migration work and recurring owner work for each option.
 Count release fixes, dependency PRs, compatibility changes, on-call recovery,
@@ -55,14 +69,18 @@ a missing correctness guarantee.
 Give a reversible rollout. Export and reconcile identifiers and active state
 before a one-writer cutover. Exercise rollback with a fixture, including how to
 capture changes accepted after cutover. Keep the current source authoritative
-until the gate passes. Give retirement criteria for old packages or code paths.
+until the gate passes. Define a time-limited rollback window and the evidence
+needed to stop old releases, remove production write paths, and archive the
+repo while preserving links and migration instructions.
 
 ## Make updates a scheduled workflow
 
 Name the exact package, binary, image, or Git pin the updater will manage. Use
 the repo's existing updater when it can monitor that type. Otherwise choose a
 maintained updater with a supported package manager or data source. Pin released
-versions and lock or verify the artifacts.
+versions and lock or verify the artifacts. For direct adoption, put the scheduled
+gate where consumers still own a pin. Track the upstream release process and
+retire the old repo's release automation when consumers have switched.
 
 Specify cadence, time zone, who runs the updater, the version policy, and what
 happens when a release fails. Separate update discovery from promotion. Test
@@ -77,15 +95,19 @@ Use a dry run in an isolated checkout when available. Distinguish a local dry
 run from proof that the hosted schedule has run. Deploy or merge only with the
 authorization that applies to the target repo.
 
-## Pick the contribution
+## Become a contributor to the chosen upstream
 
 Check contribution rules, maintainer direction, and overlapping open or merged
 issues and PRs. Find the smallest upstream change that removes a reason to keep
 local code. Prefer a reproducible failing case, a narrow patch, and a docs or test
 fixture. Name where it belongs, its acceptance case, and why maintainers and
 users benefit. Recommend supporting an active PR when it already owns the gap.
-Offer a next step that lets the user practice design and review. Keep posting
-or opening a PR subject to the applicable authorization.
+Plan a repeatable contribution path with the chosen project. Start with a
+maintainer-agreed issue and a local regression case. Follow the review and the
+first release that contains it. Then take on a related test, docs improvement,
+or small design task in the same area. Explain what the user can learn and what
+public work they can point to. Keep maintainer acceptance and career results
+conditional. Keep posting or opening a PR subject to the applicable authorization.
 
 ## Deliver
 

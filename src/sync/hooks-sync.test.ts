@@ -284,7 +284,8 @@ describe("mergeHooksConfig", () => {
     const desired = { PreToolUse: [{ matcher: "Bash", hooks: [endpoint] }] };
     const existing = { PreToolUse: [{ matcher: "Bash", hooks: [endpoint, unrelated] }] };
     const { merged } = mergeHooksConfig(existing, desired, new Set());
-    expect(merged.PreToolUse.flatMap((group) => group.hooks)).toEqual([unrelated, endpoint]);
+    // The adopted hook keeps its handler slot.
+    expect(merged.PreToolUse.flatMap((group) => group.hooks)).toEqual([endpoint, unrelated]);
     expect(mergeHooksConfig(merged, desired, new Set()).merged).toEqual(merged);
   });
 
@@ -297,7 +298,9 @@ describe("mergeHooksConfig", () => {
         desired.PreToolUse[0],
       ],
     };
-    expect(computeHooksDiff(existing, desired, new Set(["PreToolUse:Bash"]))).toEqual([]);
+    // Diff and merge share one ownership rule; the recorded id list keeps personal-check the person's.
+    const options = { previousManagedIds: new Set(["PreToolUse:Bash endpoint-check"]) };
+    expect(computeHooksDiff(existing, desired, new Set(["PreToolUse:Bash"]), options)).toEqual([]);
   });
 
   it("reports duplicate desired hooks even when the first group already matches", () => {

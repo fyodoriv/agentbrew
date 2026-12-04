@@ -1,118 +1,136 @@
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// In-memory files: hooks-sync and json-text-edit read and write through these mocks.
-const files = new Map<string, string>();
-
-vi.mock("node:fs", () => ({
-  existsSync: vi.fn((path: string) => files.has(String(path))),
-  mkdirSync: vi.fn(),
-  readFileSync: vi.fn((path: string) => {
-    const text = files.get(String(path));
-    if (text === undefined) throw Object.assign(new Error(`ENOENT: ${path}`), { code: "ENOENT" });
-    return text;
-  }),
-}));
-
-vi.mock("write-file-atomic", () => ({
-  sync: vi.fn((path: string, text: string) => files.set(String(path), text)),
-}));
-
+// Real files in a scratch HOME. Only the write is wrapped, to count agentbrew writes.
+vi.mock("write-file-atomic", async () => {
+  const actual = await vi.importActual<typeof import("write-file-atomic")>("write-file-atomic");
+  return { sync: vi.fn((...args: Parameters<typeof actual.sync>) => actual.sync(...args)) };
+});
 vi.mock("../manifest.js", () => ({ loadManifest: vi.fn(), saveManifest: vi.fn() }));
 vi.mock("../state.js", () => ({ loadState: vi.fn() }));
 vi.mock("../hooks/manifest.js", () => ({
   loadManagedHooksFromManifest: vi.fn(() => ({ managed: [], resolved: { hooks: [] } })),
+  manifestEntryToManagedHook: vi.fn(),
 }));
 vi.mock("./statusline-sync.js", () => ({ syncStatusLine: vi.fn(() => "unchanged") }));
 vi.mock("../hooks/deploy.js", () => ({
-  defaultDeployDir: vi.fn(() => "/home/test/.claude/codeassist/hooks-scripts"),
+  defaultDeployDir: vi.fn(() => "/deploy"),
   deployHookScripts: vi.fn(() => ({ deployed: 0, errors: [], orphans: [], orphansRemoved: false })),
+  readDeployedHookIds: vi.fn(() => []),
+  readRegularHookFile: vi.fn(),
+  resolveHookScriptSource: vi.fn(),
 }));
-vi.mock("../utils.js", async (importOriginal) => {
-  const original = await importOriginal<typeof import("../utils.js")>();
-  return { ...original, expandHome: vi.fn((p: string) => p.replace(/^~/, "/home/test")) };
-});
 
-import { sync as writeFileSync } from "write-file-atomic";
+import { sync as atomicWrite } from "write-file-atomic";
+import { checkHooksDrift } from "../drift-checks/hooks.js";
 import { loadManifest } from "../manifest.js";
 import { loadState } from "../state.js";
 import type { ManagedHook } from "../types.js";
 import { computeHooksDiff, mergeHooksConfig, syncHooks } from "./hooks-sync.js";
-import { isOrcaHookItem, orcaScriptPaths } from "./orca-hooks.js";
+import { findOrcaHookIssues, isOrcaHookItem, orcaHookIdentity, orcaScriptPaths } from "./orca-hooks.js";
 
-const actualFs = await vi.importActual<typeof import("node:fs")>("node:fs");
-const fixture = (name: string): string =>
-  actualFs.readFileSync(new URL(`./fixtures/orca/${name}`, import.meta.url), "utf-8");
+const FIXTURES = join(dirname(new URL(import.meta.url).pathname), "fixtures", "orca");
+const fixture = (name: string): string => readFileSync(join(FIXTURES, name), "utf-8");
 
-const CLAUDE = "/home/test/.claude/settings.json";
-const CODEX = "/home/test/.codex/hooks.json";
-const CLAUDE_SCRIPT = "/home/test/.orca/agent-hooks/claude-hook.sh";
-const CODEX_SCRIPT = "/home/test/.orca/agent-hooks/codex-hook.sh";
-const DEPLOY = "/home/test/.claude/codeassist/hooks-scripts";
+type Item = { type?: string; command?: string; timeout?: number };
+type Group = { matcher?: string; hooks: Item[] };
+type HooksFile = { hooks: Record<string, Group[]> };
 
 const hooks: ManagedHook[] = [
   {
     event: "PreToolUse",
     matcher: "Bash",
     type: "command",
-    command: `bash ${DEPLOY}/no-git-add-all.sh`,
+    command: "bash /deploy/no-git-add-all.sh",
     source: "agentfile",
   },
-  { event: "PreToolUse", matcher: "*", type: "command", command: `bash ${DEPLOY}/audit.sh`, source: "agentfile" },
-  { event: "Stop", type: "command", command: `bash ${DEPLOY}/stop-check.sh`, source: "agentfile" },
-  { event: "SessionStart", type: "command", command: `bash ${DEPLOY}/brief.sh`, source: "agentfile" },
+  { event: "PreToolUse", matcher: "*", type: "command", command: "bash /deploy/audit.sh", source: "agentfile" },
+  { event: "Stop", type: "command", command: "bash /deploy/stop-check.sh", source: "agentfile" },
+  { event: "SessionStart", type: "command", command: "bash /deploy/brief.sh", source: "agentfile" },
 ];
 
-type Group = { matcher?: string; hooks: Array<{ command?: string }> };
-type HooksFile = { hooks: Record<string, Group[]> };
+// Orca's markers as the test sees them, apart from the code under test.
+const isOrcaCommand = (command = "") =>
+  command.startsWith(": orca-agent-hook-form=") ||
+  command.includes('/bin/sh "${HOME-}/.orca/agent-hooks/claude-hook.sh"');
 
-// Orca's own marker test, kept apart from the code under test.
-const ORCA_COMMAND = /orca-agent-hook-form|\.orca\/agent-hooks\//;
-const isOrcaGroup = (group: Group): boolean => group.hooks.some((item) => ORCA_COMMAND.test(item.command ?? ""));
+let home: string;
+let claude: string;
+let codex: string;
+let manifest: Record<string, unknown>;
 
-/** Model of an Orca restart: Orca puts its own groups last in each event, as
- *  it does in the real files, and writes only when that changes something. */
-function orcaRestart(path: string, template: string): boolean {
-  const before = JSON.parse(files.get(path) ?? "{}") as HooksFile;
+const read = (path: string) => JSON.parse(readFileSync(path, "utf-8")) as HooksFile;
+const write = (path: string, value: unknown) => {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);
+};
+
+/**
+ * Model of an Orca restart, after Orca's own reconciler: an Orca handler
+ * keeps its group and handler index, and Orca appends its group only when the
+ * event has none. Orca always rewrites the whole file. Returns true when the
+ * content (not only the bytes) changed.
+ */
+function orcaRestart(path: string, template: HooksFile): boolean {
+  const before = read(path);
   const next = structuredClone(before);
-  next.hooks ??= {};
-  for (const [event, groups] of Object.entries((JSON.parse(template) as HooksFile).hooks)) {
-    const orcaGroups = groups.filter(isOrcaGroup);
-    if (orcaGroups.length === 0) continue;
-    next.hooks[event] = [...(next.hooks[event] ?? []).filter((group) => !isOrcaGroup(group)), ...orcaGroups];
+  for (const [event, groups] of Object.entries(template.hooks)) {
+    const canonical = groups.filter((group) => group.hooks.some((item) => isOrcaCommand(item.command)));
+    if (canonical.length === 0) continue;
+    const current = next.hooks[event] ?? [];
+    const anchored = current.some((group) => group.hooks.some((item) => isOrcaCommand(item.command)));
+    if (anchored) {
+      const item = canonical[0].hooks[0];
+      for (const group of current) group.hooks = group.hooks.map((h) => (isOrcaCommand(h.command) ? { ...item } : h));
+    } else {
+      next.hooks[event] = [...current, ...structuredClone(canonical)];
+    }
   }
-  if (isDeepStrictEqual(before, next)) return false;
-  files.set(path, `${JSON.stringify(next, null, 2)}\n`);
-  return true;
+  writeFileSync(path, `${JSON.stringify(next, null, 2)}\n`);
+  return !isDeepStrictEqual(before, next);
 }
 
-function orcaGroups(path: string): Array<[string, Group]> {
-  const config = JSON.parse(files.get(path) ?? "{}") as HooksFile;
-  return Object.entries(config.hooks).flatMap(([event, groups]) =>
-    groups.filter(isOrcaGroup).map((group): [string, Group] => [event, group]),
+/** Where each Orca handler sits: event, group index, handler index. */
+function orcaSlots(path: string): string[] {
+  return Object.entries(read(path).hooks).flatMap(([event, groups]) =>
+    groups.flatMap((group, g) =>
+      group.hooks.flatMap((item, h) => (isOrcaCommand(item.command) ? [`${event}[${g}][${h}]`] : [])),
+    ),
   );
 }
 
-const logged = (spy: "log" | "error"): string => vi.mocked(console[spy]).mock.calls.flat().join("\n");
+const errors = () => vi.mocked(console.error).mock.calls.flat().join("\n").split("\n");
 
 async function dryRunChanges(): Promise<number> {
   vi.mocked(console.log).mockClear();
   await syncHooks({ dryRun: true });
-  return Number(/Would apply: (\d+)/.exec(logged("log"))?.[1] ?? 0);
+  const text = vi.mocked(console.log).mock.calls.flat().join("\n");
+  return Number(/Would apply: (\d+)/.exec(text)?.[1] ?? 0);
 }
 
-let manifest: Record<string, unknown>;
+async function syncWrites(options = { quiet: true }): Promise<number> {
+  vi.mocked(atomicWrite).mockClear();
+  await syncHooks(options);
+  return vi.mocked(atomicWrite).mock.calls.length;
+}
 
 beforeEach(() => {
   vi.clearAllMocks();
+  home = mkdtempSync(join(tmpdir(), "orca-hooks-"));
+  vi.stubEnv("HOME", home);
   vi.stubEnv("AGENTBREW_REPO_ROOT", "/repo");
+  vi.stubEnv("ORCA_AGENT_HOOK_ROOT", "");
   vi.spyOn(console, "log").mockImplementation(() => {});
   vi.spyOn(console, "error").mockImplementation(() => {});
-  files.clear();
-  files.set(CLAUDE, fixture("claude-settings.json"));
-  files.set(CODEX, fixture("codex-hooks.json"));
-  files.set(CLAUDE_SCRIPT, "#!/bin/sh\n");
-  files.set(CODEX_SCRIPT, "#!/bin/sh\n");
+  claude = join(home, ".claude/settings.json");
+  codex = join(home, ".codex/hooks.json");
+  write(claude, JSON.parse(fixture("claude-settings.json")));
+  write(codex, JSON.parse(fixture("codex-hooks.json")));
+  write(join(home, ".orca/agent-hooks/claude-hook.sh"), "");
+  write(join(home, ".orca/agent-hooks/codex-hook.sh"), "");
   manifest = { hashes: {} };
   vi.mocked(loadManifest).mockReturnValue(manifest as never);
   vi.mocked(loadState).mockReturnValue({
@@ -124,109 +142,278 @@ beforeEach(() => {
   } as never);
 });
 
-describe("Orca hook entries", () => {
-  it("sync, Orca restart, sync --dry-run: 0 changes across 3 cycles", async () => {
-    const orcaBefore = { claude: orcaGroups(CLAUDE), codex: orcaGroups(CODEX) };
-    const perCycle: Array<{ syncWrites: number; orcaWrites: number; dryRun: number }> = [];
+afterEach(() => {
+  vi.unstubAllEnvs();
+  rmSync(home, { recursive: true, force: true });
+});
+
+describe("sync and an Orca restart", () => {
+  it("sync, Orca restart, sync --dry-run: 0 changes across 3 cycles, Orca slots unchanged", async () => {
+    const slots = { claude: orcaSlots(claude), codex: orcaSlots(codex) };
+    const templates = { claude: read(claude), codex: read(codex) };
+    const perCycle: Array<{ syncWrites: number; orcaChanges: number; dryRun: number }> = [];
     for (let cycle = 1; cycle <= 3; cycle++) {
-      vi.mocked(writeFileSync).mockClear();
-      await syncHooks({ quiet: true });
-      const syncWrites = vi.mocked(writeFileSync).mock.calls.length;
-      const orcaWrites =
-        Number(orcaRestart(CLAUDE, fixture("claude-settings.json"))) +
-        Number(orcaRestart(CODEX, fixture("codex-hooks.json")));
-      perCycle.push({ syncWrites, orcaWrites, dryRun: await dryRunChanges() });
+      const writes = await syncWrites();
+      const orcaChanges = Number(orcaRestart(claude, templates.claude)) + Number(orcaRestart(codex, templates.codex));
+      perCycle.push({ syncWrites: writes, orcaChanges, dryRun: await dryRunChanges() });
     }
-    // Cycle 1 adds agentbrew's hooks to both files; nothing changes after that.
+    // Cycle 1 adds agentbrew's hooks to both files. After that nobody changes anything.
     expect(perCycle).toEqual([
-      { syncWrites: 2, orcaWrites: 0, dryRun: 0 },
-      { syncWrites: 0, orcaWrites: 0, dryRun: 0 },
-      { syncWrites: 0, orcaWrites: 0, dryRun: 0 },
+      { syncWrites: 2, orcaChanges: 0, dryRun: 0 },
+      { syncWrites: 0, orcaChanges: 0, dryRun: 0 },
+      { syncWrites: 0, orcaChanges: 0, dryRun: 0 },
     ]);
-    expect({ claude: orcaGroups(CLAUDE), codex: orcaGroups(CODEX) }).toEqual(orcaBefore);
-    const stop = (JSON.parse(files.get(CLAUDE) ?? "{}") as HooksFile).hooks.Stop;
-    expect(stop.map((group) => group.hooks[0].command)).toEqual([
+    expect({ claude: orcaSlots(claude), codex: orcaSlots(codex) }).toEqual(slots);
+    // Codex keeps Orca's group first, as the live file has it.
+    expect(read(codex).hooks.PreToolUse.map((group) => group.matcher ?? "-")).toEqual(["-", "Bash"]);
+  });
+
+  it("keeps an interleaved layout [agentbrew, Orca, user] stable: 0 agentbrew writes", async () => {
+    await syncWrites();
+    for (const path of [claude, codex]) {
+      const config = read(path);
+      const pre = config.hooks.PreToolUse;
+      const managed = pre.filter((group) => group.hooks.every((item) => item.command?.startsWith("bash /deploy/")));
+      config.hooks.PreToolUse = [...managed, ...pre.filter((group) => !managed.includes(group))];
+      write(path, config);
+    }
+    const before = { claude: read(claude), codex: read(codex) };
+    for (let cycle = 1; cycle <= 3; cycle++) {
+      expect(await syncWrites()).toBe(0);
+      expect(orcaRestart(claude, before.claude)).toBe(false);
+      expect(orcaRestart(codex, before.codex)).toBe(false);
+      expect(await dryRunChanges()).toBe(0);
+    }
+    expect(read(claude)).toEqual(before.claude);
+    expect(read(codex)).toEqual(before.codex);
+  });
+
+  it("works as before when Orca is absent", async () => {
+    const plain = (path: string) => {
+      const config = read(path);
+      for (const event of Object.keys(config.hooks)) {
+        config.hooks[event] = config.hooks[event].filter((group) => !group.hooks.some((i) => isOrcaCommand(i.command)));
+        if (config.hooks[event].length === 0) delete config.hooks[event];
+      }
+      write(path, config);
+    };
+    plain(claude);
+    plain(codex);
+    expect(await syncWrites({ quiet: false })).toBe(2);
+    expect(errors().filter((line) => line.includes("Orca"))).toEqual([]);
+    expect(read(claude).hooks.Stop.map((group) => group.hooks[0].command)).toEqual([
       "bash ~/my/stop-note.sh",
-      `bash ${DEPLOY}/stop-check.sh`,
-      expect.stringContaining(".orca/agent-hooks/claude-hook.sh"),
+      "bash /deploy/stop-check.sh",
     ]);
-  });
-
-  it("keeps an Orca group that shares a managed matcher when the manifest has no id list", () => {
-    const orca = { type: "command" as const, command: '/bin/sh "${HOME-}/.orca/agent-hooks/claude-hook.sh"' };
-    const existing = {
-      PreToolUse: [
-        { matcher: "*", hooks: [{ type: "command" as const, command: `bash ${DEPLOY}/old.sh` }] },
-        { matcher: "*", hooks: [orca] },
-      ],
-    };
-    const desired = {
-      PreToolUse: [{ matcher: "*", hooks: [{ type: "command" as const, command: `bash ${DEPLOY}/new.sh` }] }],
-    };
-    const { merged } = mergeHooksConfig(existing, desired, new Set(["PreToolUse:*"]), { deployDir: DEPLOY });
-    expect(merged.PreToolUse).toEqual([...desired.PreToolUse, { matcher: "*", hooks: [orca] }]);
-  });
-
-  it("does not count an Orca item inside an agentbrew group as drift", () => {
-    const managed = { type: "command" as const, command: `bash ${DEPLOY}/audit.sh` };
-    const orca = { type: "command" as const, command: ": orca-agent-hook-form=2; /bin/sh x" };
-    const desired = { PreToolUse: [{ matcher: "*", hooks: [managed] }] };
-    const existing = { PreToolUse: [{ matcher: "*", hooks: [managed, orca] }] };
-    expect(computeHooksDiff(existing, desired, new Set(["PreToolUse:*"]))).toEqual([]);
-  });
-
-  it("keeps a stale Orca entry whose script is missing and warns once per run", async () => {
-    files.delete(CLAUDE_SCRIPT);
-    files.delete(CODEX_SCRIPT);
-    const orcaBefore = orcaGroups(CLAUDE);
-    await syncHooks();
-    const warnings = logged("error")
-      .split("\n")
-      .filter((line) => line.includes("missing script"));
-    expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toContain(CLAUDE_SCRIPT);
-    expect(warnings[0]).toContain(CODEX_SCRIPT);
-    expect(warnings[0]).not.toContain(".cmd");
-    expect(orcaGroups(CLAUDE)).toEqual(orcaBefore);
-  });
-
-  it("keeps a duplicated Orca entry, reports no change for it, and warns once", async () => {
-    const config = JSON.parse(fixture("claude-settings.json")) as HooksFile;
-    config.hooks.Stop.push(config.hooks.Stop[1]);
-    files.set(CLAUDE, `${JSON.stringify(config, null, 2)}\n`);
-    await syncHooks({ quiet: true });
-    expect(orcaGroups(CLAUDE).filter(([event]) => event === "Stop")).toHaveLength(2);
-    expect(await dryRunChanges()).toBe(0);
-    const warnings = logged("error")
-      .split("\n")
-      .filter((line) => line.includes("repeats"));
-    expect(warnings).toHaveLength(1);
-    expect(warnings[0]).toContain("Stop");
+    expect(await syncWrites()).toBe(0);
   });
 });
 
-describe("isOrcaHookItem / orcaScriptPaths", () => {
-  it("knows Orca's Claude, Codex, and plugin commands and leaves other commands alone", () => {
-    for (const name of ["claude-settings.json", "codex-hooks.json"]) {
-      const config = JSON.parse(fixture(name)) as HooksFile;
-      const items = Object.values(config.hooks).flatMap((groups) => groups.flatMap((group) => group.hooks));
-      expect(items.filter((item) => isOrcaHookItem(item)).length).toBeGreaterThan(0);
-      expect(items.filter((item) => !isOrcaHookItem(item)).map((item) => item.command)).toEqual(
-        expect.arrayContaining(["bash ~/my/pre-bash.sh"]),
-      );
+describe("Orca warnings on a normal sync", () => {
+  it("keeps entries whose script is missing and warns once for both formats", async () => {
+    rmSync(join(home, ".orca"), { recursive: true });
+    vi.stubEnv("ORCA_AGENT_HOOK_ROOT", join(home, "orca-root"));
+    const slots = { claude: orcaSlots(claude), codex: orcaSlots(codex) };
+    await syncWrites({ quiet: false });
+    const warnings = errors().filter((line) => line.includes("missing script"));
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain(join(home, ".orca/agent-hooks/claude-hook.sh"));
+    expect(warnings[0]).toContain(join(home, "orca-root/agent-hooks/codex-hook.sh"));
+    expect(warnings[0]).not.toContain(".cmd");
+    expect({ claude: orcaSlots(claude), codex: orcaSlots(codex) }).toEqual(slots);
+  });
+
+  it("does not call a Codex fallback missing when Orca's own folder is unknown", async () => {
+    rmSync(join(home, ".orca/agent-hooks/codex-hook.sh"));
+    await syncWrites({ quiet: false });
+    expect(errors().filter((line) => line.includes("missing script"))).toEqual([]);
+  });
+
+  it("keeps a duplicated Orca entry in both formats, reports no change for it, and warns once", async () => {
+    for (const [path, event] of [
+      [claude, "Stop"],
+      [codex, "Stop"],
+    ] as const) {
+      const config = read(path);
+      const orca = config.hooks[event].find((group) => group.hooks.some((i) => isOrcaCommand(i.command)));
+      if (orca) config.hooks[event].push(structuredClone(orca));
+      write(path, config);
     }
-    expect(isOrcaHookItem({ command: "node '/Applications/Orca.app/Contents/Resources/hooks/status.js'" })).toBe(true);
-    expect(isOrcaHookItem({ command: `bash ${DEPLOY}/orca-notes.sh` })).toBe(false);
+    await syncWrites({ quiet: false });
+    const warnings = errors().filter((line) => line.includes("repeats"));
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain(`Stop in ${claude}`);
+    expect(warnings[0]).toContain(`Stop in ${codex}`);
+    for (const path of [claude, codex]) {
+      expect(orcaSlots(path).filter((slot) => slot.startsWith("Stop"))).toHaveLength(2);
+    }
+    expect(await dryRunChanges()).toBe(0);
+  });
+
+  it("drift stays empty with stale and duplicated Orca entries", async () => {
+    await syncWrites();
+    const config = read(claude);
+    config.hooks.Stop.push(structuredClone(config.hooks.Stop[1]));
+    write(claude, config);
+    rmSync(join(home, ".orca"), { recursive: true });
+    expect(checkHooksDrift()).toEqual([]);
+  });
+});
+
+const ORCA_CLAUDE = {
+  type: "command" as const,
+  command: (read0().hooks.Stop[1].hooks[0].command ?? "") as string,
+  timeout: 10,
+};
+function read0(): HooksFile {
+  return JSON.parse(fixture("claude-settings.json")) as HooksFile;
+}
+const ORCA_CODEX = {
+  type: "command" as const,
+  command: ((JSON.parse(fixture("codex-hooks.json")) as HooksFile).hooks.Stop[0].hooks[0].command ?? "") as string,
+  timeout: 10,
+};
+const cmd = (command: string) => ({ type: "command" as const, command });
+const ids = (...list: string[]) => ({ previousManagedIds: new Set(list) });
+
+describe("merge keeps foreign hooks in place", () => {
+  it("Claude: [old, Orca, user] becomes [new, Orca, user]", () => {
+    const existing = {
+      PreToolUse: [
+        { matcher: "*", hooks: [cmd("bash /deploy/old.sh")] },
+        { matcher: "*", hooks: [ORCA_CLAUDE] },
+        { matcher: "*", hooks: [cmd("bash ~/mine.sh")] },
+      ],
+    };
+    const desired = { PreToolUse: [{ matcher: "*", hooks: [cmd("bash /deploy/new.sh")] }] };
+    const options = ids("PreToolUse:* bash /deploy/old.sh");
+    const { merged } = mergeHooksConfig(existing, desired, new Set(["PreToolUse:*"]), options);
+    expect(merged.PreToolUse).toEqual([desired.PreToolUse[0], existing.PreToolUse[1], existing.PreToolUse[2]]);
+  });
+
+  it("Codex: [Orca, old] becomes [Orca, new]", () => {
+    const existing = {
+      PreToolUse: [{ hooks: [ORCA_CODEX] }, { matcher: "Bash", hooks: [cmd("bash /deploy/old.sh")] }],
+    };
+    const desired = { PreToolUse: [{ matcher: "Bash", hooks: [cmd("bash /deploy/new.sh")] }] };
+    const { merged } = mergeHooksConfig(
+      existing,
+      desired,
+      new Set(["PreToolUse:Bash"]),
+      ids("PreToolUse:Bash bash /deploy/old.sh"),
+    );
+    expect(merged.PreToolUse).toEqual([existing.PreToolUse[0], desired.PreToolUse[0]]);
+  });
+
+  it.each([
+    ["Claude", ORCA_CLAUDE],
+    ["Codex", ORCA_CODEX],
+  ])("%s: a shared group keeps each handler index", (_name, orca) => {
+    const existing = { Stop: [{ hooks: [cmd("bash /deploy/old.sh"), orca, cmd("bash ~/mine.sh")] }] };
+    const desired = { Stop: [{ matcher: "*", hooks: [cmd("bash /deploy/new.sh")] }] };
+    const options = ids("Stop:* bash /deploy/old.sh");
+    const { merged } = mergeHooksConfig(existing, desired, new Set(["Stop:*"]), options);
+    expect(merged.Stop).toEqual([{ hooks: [cmd("bash /deploy/new.sh"), orca, cmd("bash ~/mine.sh")] }]);
+    expect(computeHooksDiff(merged, desired, new Set(["Stop:*"]), ids("Stop:* bash /deploy/new.sh"))).toEqual([]);
+  });
+
+  it("keeps an Orca group with a managed matcher when the manifest has no id list", () => {
+    const existing = {
+      PreToolUse: [
+        { matcher: "*", hooks: [cmd("bash /deploy/old.sh")] },
+        { matcher: "*", hooks: [ORCA_CLAUDE] },
+      ],
+    };
+    const desired = { PreToolUse: [{ matcher: "*", hooks: [cmd("bash /deploy/new.sh")] }] };
+    const { merged } = mergeHooksConfig(existing, desired, new Set(["PreToolUse:*"]), { deployDir: "/deploy" });
+    expect(merged.PreToolUse).toEqual([desired.PreToolUse[0], existing.PreToolUse[1]]);
+  });
+});
+
+describe("a desired hook with the same command as an Orca hook", () => {
+  it.each([
+    ["an Orca-only group", { Stop: [{ hooks: [ORCA_CLAUDE] }] }],
+    ["a shared group", { Stop: [{ hooks: [cmd("bash ~/mine.sh"), ORCA_CLAUDE] }] }],
+  ])("in %s: Orca keeps it, with its timeout, and no copy is added", (_name, existing) => {
+    const desired = { Stop: [{ hooks: [{ type: "command" as const, command: ORCA_CLAUDE.command }] }] };
+    const keys = new Set(["Stop:*"]);
+    const options = ids(`Stop:* ${ORCA_CLAUDE.command}`);
+    expect(computeHooksDiff(existing, desired, keys, options)).toEqual([]);
+    expect(mergeHooksConfig(existing, desired, keys, options).merged).toEqual(existing);
+  });
+});
+
+describe("Orca ownership", () => {
+  it("knows Orca's anchored forms", () => {
+    for (const command of [
+      ORCA_CLAUDE.command,
+      ORCA_CODEX.command,
+      "node '/Applications/Orca.app/Contents/Resources/hooks/status.js'",
+      "node /Applications/Utilities/Orca.app/Contents/Resources/status.js",
+      '"${HOME-}/Library/Application Support/orca/claude-hook-plugin/orca-status-hooks/hooks/status.sh"',
+      "/bin/sh ~/.orca/agent-hooks/codex-hook.sh",
+      'sh "/opt/agent/.orca/agent-hooks/codex-hook.sh"',
+    ]) {
+      expect(isOrcaHookItem({ command }), command).toBe(true);
+    }
+  });
+
+  it("does not claim a command that only mentions Orca", () => {
+    for (const command of [
+      "bash ~/my/check.sh # orca-status-hooks",
+      "bash /deploy/a.sh --label orca-agent-hook-form=2",
+      "bash /Applications/Other.app/Contents/Resources/orca-status-hooks/x.sh",
+      "echo ~/.orca/agent-hooks/claude-hook.sh",
+      "cat ~/.orca/agent-hooks/codex-hook.sh",
+      "bash ~/my/ORCA_AGENT_HOOK_ROOT.sh",
+    ]) {
+      expect(isOrcaHookItem({ command }), command).toBe(false);
+    }
     expect(isOrcaHookItem({ prompt: "orca" })).toBe(false);
   });
 
-  it("lists the script paths that run on this OS, not Windows .cmd or env-rooted ones", () => {
-    const claude = (JSON.parse(fixture("claude-settings.json")) as HooksFile).hooks.Stop[1].hooks[0].command ?? "";
-    const codex = (JSON.parse(fixture("codex-hooks.json")) as HooksFile).hooks.Stop[0].hooks[0].command ?? "";
-    expect(orcaScriptPaths(claude, "/home/test")).toEqual([CLAUDE_SCRIPT]);
-    expect(orcaScriptPaths(codex, "/home/test")).toEqual([CODEX_SCRIPT]);
-    expect(orcaScriptPaths("node '/Applications/Orca.app/Contents/Resources/hooks/status.js'", "/h")).toEqual([
-      "/Applications/Orca.app/Contents/Resources/hooks/status.js",
-    ]);
+  it("replaces a tracked agentbrew hook that has an Orca word in a comment", () => {
+    const old = "bash /deploy/check.sh # orca-status-hooks";
+    const existing = { Stop: [{ matcher: "*", hooks: [cmd(old)] }] };
+    const desired = { Stop: [{ matcher: "*", hooks: [cmd("bash /deploy/check2.sh")] }] };
+    const { merged } = mergeHooksConfig(existing, desired, new Set(["Stop:*"]), ids(`Stop:* ${old}`));
+    expect(merged.Stop).toEqual(desired.Stop);
+  });
+});
+
+describe("Orca script paths", () => {
+  it("resolves home spellings and quoted absolute paths", () => {
+    const want = ["/h/.orca/agent-hooks/codex-hook.sh"];
+    expect(orcaScriptPaths({ command: "/bin/sh ~/.orca/agent-hooks/codex-hook.sh" }, "/h").checked).toEqual(want);
+    expect(orcaScriptPaths({ command: "sh $HOME/.orca/agent-hooks/codex-hook.sh" }, "/h").checked).toEqual(want);
+    expect(orcaScriptPaths({ command: '"${HOME}/.orca/agent-hooks/codex-hook.sh"' }, "/h").checked).toEqual(want);
+    expect(orcaScriptPaths({ command: 'sh "/h/.orca/agent-hooks/codex-hook.sh"' }, "/h").checked).toEqual(want);
+    expect(orcaScriptPaths(ORCA_CLAUDE, "/h").checked).toEqual(["/h/.orca/agent-hooks/claude-hook.sh"]);
+  });
+
+  it("calls the Codex home fallback unchecked unless Orca's own folder is known", () => {
+    expect(orcaScriptPaths(ORCA_CODEX, "/h")).toEqual({ checked: [], unchecked: want() });
+    expect(orcaScriptPaths(ORCA_CODEX, "/h", "/root")).toEqual({
+      checked: ["/root/agent-hooks/codex-hook.sh"],
+      unchecked: want(),
+    });
+    function want() {
+      return ["/h/.orca/agent-hooks/codex-hook.sh"];
+    }
+  });
+
+  it("treats home spellings and quotes as one hook for the duplicate check", () => {
+    const a = orcaHookIdentity({ command: '/bin/sh "${HOME-}/.orca/agent-hooks/x.sh"' }, "/h");
+    const b = orcaHookIdentity({ command: "/bin/sh ~/.orca/agent-hooks/x.sh" }, "/h");
+    const c = orcaHookIdentity({ command: "/bin/sh ~/.orca/agent-hooks/x.sh --other" }, "/h");
+    expect(a).toBe(b);
+    expect(c).not.toBe(a);
+    const config = {
+      Stop: [
+        { hooks: [{ command: '"${HOME-}/.orca/agent-hooks/x.sh"' }] },
+        { hooks: [{ command: "~/.orca/agent-hooks/x.sh" }] },
+      ],
+    };
+    expect(findOrcaHookIssues(config, "/h", () => true).duplicateEvents).toEqual(["Stop"]);
   });
 });

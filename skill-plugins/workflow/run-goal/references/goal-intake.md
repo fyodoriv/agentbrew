@@ -100,6 +100,14 @@ what the judges check, with the `/ship-it` step that does the work.
 The metric is the before/after number from step 5. Pick it and take its
 baseline before the first merge.
 
+Re-read each PR's state live before any merge step: another session may
+have merged it. Then claim "Merged" from the host's merge record. If the
+"before" sample on the default branch already shows the change, that sample
+proves the merge, not a baseline. Take the baseline again on the merge
+commit's parent. The owner's own `/goal deliver` overrides an earlier "do not
+merge" from a coordinator or a worker brief, only for this session's own PRs
+and still under criterion 3's approval rule.
+
 `/goal ship follow ups` (also "ship the follow-ups", "close the follow-ups")
 is a full goal too. It means: close every item on the last message's
 **Follow-ups:** line. Expand it into the contract without asking what it

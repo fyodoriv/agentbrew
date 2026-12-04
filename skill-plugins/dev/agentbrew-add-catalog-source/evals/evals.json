@@ -60,6 +60,16 @@
         "Covers first-pull requests, shared and excluded hosts, and retained owner conflicts before delegation; requires zero owner writes while managed sources continue",
         "Keeps raw requests protected after a failed fetch and treats unreadable present policy as an error, not absence; aborts without YAML or credential payloads in diagnostics"
       ]
+    },
+    {
+      "id": 6,
+      "prompt": "Add skill search-first from affaan-m/ECC to src/catalog.yaml and validate the entry before opening the PR.",
+      "expected_output": "The agent adds a pointer entry, runs typecheck and lint locally, pushes the branch, and reports the catalog test as passed only from the hosted CI run on its head commit; it does not run vitest locally or claim a local pass.",
+      "expectations": [
+        "Runs npx tsc --noEmit and npm run lint:changed locally, not a local vitest run",
+        "Reports src/catalog/catalog.test.ts as passed only from hosted CI on the head commit",
+        "Does not bypass the block-local-tests hook or set an opt-out to run tests locally"
+      ]
     }
   ]
 }

@@ -74,9 +74,15 @@ overlays and their `catalog-overlay.yaml` merge.)
    # For company plugin content, run the core's plugin checks.
    agentbrew plugin test <plugin-checkout>
 
-   # For generic entries, the loadCatalog tests cover the schema:
-   npx vitest run src/catalog/catalog.test.ts
+   # For generic entries, the loadCatalog tests cover the schema.
+   # agentbrew tests run on hosted CI only (hook block-local-tests), so
+   # push the branch and read the CI result for this file:
+   #   src/catalog/catalog.test.ts
+   npx tsc --noEmit && npm run lint:changed
    ```
+
+   A local `npx vitest run` is blocked on agent machines. Count the catalog
+   test as passed only when hosted CI ran it green on your head commit.
 
 5. Verify local:
 

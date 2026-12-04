@@ -35,6 +35,7 @@ import { AGENT_DEFINITIONS, DEFAULT_SUPPORTED_SKILL_FEATURES, VENDOR_NEUTRAL_SKI
 import { dormantCatalogOwnerPaths } from "../update-owner-preservation.js";
 import { expandHome } from "../utils.js";
 import { protectedLocalSkillPaths, reconcileLocalSkillLinks } from "./local-skill-links.js";
+import { getOrcaCodexHomes } from "./orca-codex-homes.js";
 
 interface SkillSource {
   label: string;
@@ -644,6 +645,7 @@ function deployDiffTarget(
     dryRun: boolean;
     log: Logger;
     protectedPaths: ReadonlySet<string>;
+    preserveExisting: boolean;
     onDeployed: (dest: string, source: string) => void;
   },
 ): { label: string; deployed: number; failed: number; skipped: number } {
@@ -651,7 +653,7 @@ function deployDiffTarget(
   if (!dryRun) {
     try {
       mkdirSync(diff.skillsDir, { recursive: true });
-      cleanSymlinks(diff.skillsDir, knownSourcePaths, options.protectedPaths);
+      prepareSkillLinks(diff.skillsDir, knownSourcePaths, options);
     } catch (error) {
       if (!quiet) log.log(`  ${log.red("✗")} ${diff.label}: cannot create skills dir — ${errorMessage(error)}`);
       return { label: diff.label, deployed: 0, failed: 1, skipped: 0 };
@@ -675,6 +677,14 @@ function deployDiffTarget(
     else skipped++;
   }
   return { label: diff.label, deployed, failed, skipped };
+}
+
+function prepareSkillLinks(
+  directory: string,
+  knownSourcePaths: Set<string>,
+  options: { preserveExisting: boolean; protectedPaths: ReadonlySet<string> },
+): void {
+  if (!options.preserveExisting) cleanSymlinks(directory, knownSourcePaths, options.protectedPaths);
 }
 
 /** Carve-out: shared (per-carve-out summary line for the sync log). */
@@ -742,6 +752,7 @@ interface DeployTarget {
   label: string;
   skillsDir: string;
   supportedSkillFeatures?: SkillFeature[];
+  preserveExisting?: boolean;
 }
 
 /** Carve-out: shared (filters AGENT_DEFINITIONS to detected carve-outs +
@@ -771,6 +782,20 @@ function buildDeployTargets(
     skillsDir: expandHome(agent.skillsDir),
     supportedSkillFeatures: agent.supportedSkillFeatures,
   }));
+  const codex = filteredAgents.find((agent) => agent.name === "codex");
+  if (codex) {
+    for (const { path, label } of getOrcaCodexHomes()) {
+      const skillsDir = join(path, "skills");
+      const stat = lstatSync(skillsDir, { throwIfNoEntry: false });
+      if (stat && !stat.isDirectory()) continue;
+      targets.push({
+        label,
+        skillsDir,
+        supportedSkillFeatures: codex.supportedSkillFeatures,
+        preserveExisting: true,
+      });
+    }
+  }
   if (vendorNeutralEnabled) {
     targets.push({
       label: ".agents",
@@ -910,6 +935,9 @@ export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>):
   }
   const { detectedAgents, allSkills, bySource, deployTargets, vendorNeutralEnabled, diffs, knownSourcePaths } = plan;
   const manifest = ctx?.manifest ?? loadManifest();
+  const ownerPreservingDirs = new Set(
+    deployTargets.filter((target) => target.preserveExisting).map((t) => t.skillsDir),
+  );
   const previousLinkReceipts = JSON.stringify([manifest.localSkillLinks, manifest.localSkillConflicts]);
   const declaredRoots = (_state?.skillSourceDirs ?? [])
     .filter((dir) => dir.origin === LOCAL_SKILL_DIRECTORY_ORIGIN)
@@ -923,7 +951,10 @@ export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>):
   const declaredLinks = new Set([
     ...[...desiredLinks]
       .filter(
-        ([, source]) => preservedCatalogPaths.has(source) || declaredRoots.some((root) => isWithinPath(source, root)),
+        ([dest, source]) =>
+          ownerPreservingDirs.has(dirname(dest)) ||
+          preservedCatalogPaths.has(source) ||
+          declaredRoots.some((root) => isWithinPath(source, root)),
       )
       .map(([dest]) => dest),
     ...dormantCatalogOwnerPaths(_state, desiredLinks, options?.requestedSkills),
@@ -949,6 +980,7 @@ export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>):
       dryRun,
       log,
       protectedPaths,
+      preserveExisting: ownerPreservingDirs.has(diff.skillsDir),
       onDeployed: (dest, source) => {
         if (!declaredLinks.has(dest)) return;
         manifest.localSkillLinks ??= {};

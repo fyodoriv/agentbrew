@@ -1,5 +1,6 @@
 // Pattern: Adapter (Gamma et al. 1994, Design Patterns). See VISION.md "Pattern conformance index".
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
+import { sync as writeFileSync } from "write-file-atomic";
 import type { AgentConfig, McpFormatAdapter, McpServer, McpServerEntry } from "../types.js";
 import { expandHome } from "../utils.js";
 import { applyEntryUpdate, convertEnvVars, toCanonical } from "./env-vars.js";
@@ -16,6 +17,7 @@ import {
   writeMcpJson,
   writeToml,
 } from "./mcp.js";
+import { editTomlServers } from "./toml-server-edits.js";
 
 // Slice 4b of `delegate-mcp-to-mcpm`: the `claude mcp add-json` /
 // `claude mcp remove` CLI bridge (`ClaudeAdapter.syncViaCli`,
@@ -408,6 +410,30 @@ const jsonAdapter = new JsonAdapter();
 const opencodeAdapter = new OpenCodeAdapter();
 const yamlAdapter = new YamlAdapter();
 const tomlAdapter = new TomlAdapter();
+
+class OrcaCodexAdapter extends TomlAdapter {
+  override readEntries(configPath: string, mcpKey: string): Record<string, Record<string, unknown>> {
+    const stat = lstatSync(configPath, { throwIfNoEntry: false });
+    if (stat && !stat.isFile()) throw new Error("The Orca Codex config must be a regular file.");
+    try {
+      return super.readEntries(configPath, mcpKey);
+    } catch {
+      throw new Error("Could not read the Orca Codex config as TOML.");
+    }
+  }
+
+  writeChanges(configPath: string, mcpKey: string, changes: Map<string, Record<string, unknown> | undefined>): void {
+    const stat = lstatSync(configPath, { throwIfNoEntry: false });
+    if (stat && !stat.isFile()) throw new Error("The Orca Codex config must be a regular file.");
+    const text = stat ? readFileSync(configPath, "utf-8") : "";
+    writeFileSync(configPath, editTomlServers(text, mcpKey, changes), {
+      encoding: "utf-8",
+      mode: stat ? stat.mode & 0o7777 : 0o600,
+    });
+  }
+}
+
+export const orcaCodexMcpAdapter: McpFormatAdapter = new OrcaCodexAdapter();
 
 /**
  * Returns the adapter for an agent's MCP config format.

@@ -1,0 +1,11 @@
+# Orca settings
+model   =   'example-model'
+
+[projects.'/example/worktree']
+trust_level = 'trusted'  # Set by Orca
+
+[mcp_servers.owner]
+command = 'owner-tool'  # Set by the user
+
+[features]
+example = true

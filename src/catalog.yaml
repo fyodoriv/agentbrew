@@ -497,6 +497,13 @@ skills:
     category: workflow
     recommended: false
 
+  # Tool hunt: measured recipe and benchmark in docs/plans/tool-hunt-benchmark.md.
+  - name: search-first
+    description: "Find an existing open-source tool, package, MCP server, or skill before writing custom code, then adopt, extend, or build. Use when the user asks to find a tool that does X or you are about to write a utility. Don't use for one-line local fixes."
+    source: affaan-m/ECC
+    category: workflow
+    recommended: false
+
   - name: test-driven-development
     description: "Strict RED-GREEN-REFACTOR enforcement — iron law: no production code without failing test first. Anti-patterns, rationalizations, deletion rules."
     source: obra/superpowers

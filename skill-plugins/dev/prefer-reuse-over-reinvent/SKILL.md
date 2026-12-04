@@ -10,7 +10,8 @@ description: >
   our tool?" Don't use for purely local fixes that are clearly bespoke to the
   current project (e.g. a README typo). Also use to research replacing a
   maintained repo by adopting one best-fit open-source project and becoming a
-  contributor, with scheduled updates and a thin mediator as a fallback.
+  contributor, with scheduled updates and a thin mediator as a fallback. Also
+  use for "find an existing open-source tool that does X" research.
 ---
 
 ## When to invoke
@@ -30,7 +31,8 @@ and absorbs only with evidence. It does not implement features or open PRs itsel
 ## Repository consolidation
 
 When the user asks whether to retire, merge upstream, or shrink a whole repo,
-read [the consolidation workflow](references/upstream-consolidation.md). It
+or asks you to find an existing tool, read
+[the consolidation workflow](references/upstream-consolidation.md). It
 prioritizes one upstream and retirement of the local repo. It covers versioned
 behavior probes, a scheduled update gate, rollback, and a path to contributing
 regularly to the chosen project.

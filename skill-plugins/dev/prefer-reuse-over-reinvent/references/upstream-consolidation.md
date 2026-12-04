@@ -19,6 +19,29 @@ and preserve the workflows people actually use.
 - Record what can be retired, what can move upstream, and what might be unique.
   Set a measurable adoption gate and an abort threshold before running a pilot.
 
+## Find candidates before you shortlist
+
+Use existing search tools, not a custom crawler. For the general workflow,
+install the `search-first` skill (`agentbrew install search-first`). A
+14-need benchmark ([results](../../../../docs/plans/tool-hunt-benchmark.md))
+ranked these channels:
+
+1. GitHub repository search with qualifiers found every answer in its top 10:
+   `gh search repos "<3-5 words> in:name,description,readme stars:>50"`, or the
+   GitHub MCP `search_repositories` tool. Run two or three short keyword variants.
+   A long phrase or a plain keyword search often returns nothing.
+2. Ask the model for candidates first. Its memory found all but one answer, but
+   it missed a new feature inside a known tool, and it cannot give current stats.
+3. Web search adds names, but its top results are mostly forks. Resolve each
+   name to the upstream repo.
+4. To find a feature inside a known tool, read which engine new high-star
+   setups run on. Confirm adoption with GitHub code search for its config keys.
+
+Record each exact query and its yield. When a site refuses scripts, mark that
+channel unswept and say that nothing depends on it. Never fill it from memory.
+Label a finalist row **verified** only when every part it names ran against a
+pinned release. A row with any dry-run part is **partly verified**.
+
 ## Shortlist one to five candidates
 
 Search by workflow and failure mode, plus the project's dependency registry and
@@ -39,6 +62,9 @@ lookup, interrupted write, or two workers racing. Keep customer data and live
 credentials out of the fixture. If the owner requests Orca or a model, use the
 available runner's documented launch and model options. Record a successful
 receipt and actual output. Use independent review when available and authorized.
+Before a fault injection, assert its precondition and print it, for example
+that the task is running before you kill its daemon. A paused queue once made
+a crash test pass for the wrong reason.
 
 ## Decide what to adopt
 
@@ -59,6 +85,12 @@ Make each required behavior traceable to one upstream or one explicit remaining
 responsibility. Name the owner of each store, data translation, process, and
 test. A thin mediator owns only essential compatibility or policy and delegates
 storage, sync, locking, and scheduling where upstream provides them.
+
+Measure maintenance by churn as well as size. Count the commits and fix
+commits that touched each retirable file set over a fixed window, and report
+both shares. Small files that churn often can carry twice their line share of
+the work. Set the success and pivot thresholds on the measured share, and
+report a miss plainly with the narrower wins.
 
 Estimate one-time migration work and recurring owner work for each option.
 Count release fixes, dependency PRs, compatibility changes, on-call recovery,

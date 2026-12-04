@@ -476,7 +476,7 @@ export function lintRuleOwnership(cwd = process.cwd()): { errors: number; warnin
   console.log("");
   console.log(chalk.bold("Rule conflicts\n"));
   const canonicalPath = getCanonicalInstructionsPath();
-  const canonical = readRuleSource(canonicalPath, { budgetBytes: GLOBAL_INSTRUCTIONS_BYTE_BUDGET });
+  const canonical = readRuleSource(canonicalPath, { budgetBytes: GLOBAL_INSTRUCTIONS_BYTE_BUDGET, homePaths: true });
   const sources: RuleSource[] = canonical ? [canonical] : [];
   const repoGuide = readRuleSource(join(cwd, "AGENTS.md"), { budgetBytes: REPO_GUIDE_BYTE_BUDGET, repoRoot: cwd });
   if (repoGuide && resolve(repoGuide.path) !== canonicalPath) sources.push(repoGuide);

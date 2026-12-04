@@ -30,7 +30,7 @@ it (such as `~/.claude/CLAUDE.md`), and on `AGENTS.md` in the current folder.
 |---|---|---|
 | `rule-duplicate` | A sentence of 10+ words appears twice, exactly or nearly (word overlap at least 85%). | Keep the owner's copy; replace the other with a link. |
 | `rule-topic-owner` | A one-owner topic (memory protocol, task budget, plan preamble, attribution footer, iteration cache, standing PR approval) appears in two sections. | Keep one section; link from the other. |
-| `rule-missing-path` | A backticked `~/` path, a repo path (`docs/…`, `scripts/…`), or an agentbrew GitHub link names a file that does not exist. | Fix the path or delete the stale rule. |
+| `rule-missing-path` | A repo path (`docs/…`, `scripts/…`) or an agentbrew GitHub link names a file that does not exist. In the deployed global file, `~/` paths are checked too; shared guides skip them, since home folders differ per machine. | Fix the path or delete the stale rule. |
 | `rule-missing-anchor` | A link anchor, or a pointer such as shared-rules **## Task queues**, names a heading that does not exist. | Point at a real heading. |
 | `rule-retired-name` | A retired tool (Windsurf, Devin, minsky) is named in a sentence that does not say it was removed or archived. | Delete the rule or say it is history. |
 | `rule-byte-budget` | The global instructions file is over 28,000 bytes, or a repo `AGENTS.md` over 16,000 bytes. | Move detail into a skill or an on-demand file. |

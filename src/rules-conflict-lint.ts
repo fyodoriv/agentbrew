@@ -42,6 +42,11 @@ export interface RuleSource {
   budgetBytes?: number;
   /** Root for repo-relative paths (`docs/x.md`) and repo links. */
   repoRoot?: string;
+  /**
+   * Check `~/` paths too. Only for the user's own deployed file: a shared
+   * guide names home paths that exist on some machines and not on others.
+   */
+  homePaths?: boolean;
 }
 
 /** A topic that must live in one section only; other places link to it. */
@@ -239,10 +244,10 @@ function finding(ref: LineRef, ruleId: RuleConflictId, message: string): RuleCon
 }
 
 /** Resolve a backticked token to a local file, or undefined when it is not a path. */
-function backtickTarget(raw: string, repoRoot: string | undefined): string | undefined {
+function backtickTarget(raw: string, source: RuleSource): string | undefined {
   if (PLACEHOLDER.test(raw)) return undefined;
-  if (HOME_PATH.test(raw)) return expandHome(raw.replace(/^\$HOME\//, "~/"));
-  if (repoRoot && REPO_PATH.test(raw)) return join(repoRoot, raw);
+  if (HOME_PATH.test(raw)) return source.homePaths ? expandHome(raw.replace(/^\$HOME\//, "~/")) : undefined;
+  if (source.repoRoot && REPO_PATH.test(raw)) return join(source.repoRoot, raw);
   return undefined;
 }
 
@@ -250,7 +255,7 @@ function missingBacktickPaths(ref: LineRef): RuleConflictFinding[] {
   const out: RuleConflictFinding[] = [];
   for (const match of ref.line.matchAll(/`([^`\s]+)`/g)) {
     const raw = (match[1] ?? "").replace(/[.,:;]+$/, "");
-    const target = backtickTarget(raw, ref.source.repoRoot);
+    const target = backtickTarget(raw, ref.source);
     if (target && !existsSync(target))
       out.push(finding(ref, RULE_CONFLICT.MISSING_PATH, `names \`${raw}\`, which does not exist`));
   }

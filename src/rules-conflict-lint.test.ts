@@ -66,6 +66,12 @@ describe("lintRuleConflicts", () => {
     expect(ids([source])).toEqual([]);
   });
 
+  it("checks home paths only in the user's own deployed file", () => {
+    const shared: RuleSource = { path: "AGENTS.md", content: "Read `~/.rules-lint-missing/notes.md` first.\n" };
+    expect(ids([shared])).toEqual([]);
+    expect(ids([{ ...shared, homePaths: true }])).toEqual([RULE_CONFLICT.MISSING_PATH]);
+  });
+
   it("checks shared-rules section pointers and repo link anchors", () => {
     const root = mkdtempSync(join(tmpdir(), "rules-lint-"));
     mkdirSync(join(root, "docs"));

@@ -47,6 +47,11 @@ Before you add, claim, or close a task, detect each repo's backend
    left, review comments you did not answer, and steps that need the owner
    (a real export, a consent grant, a password, a physical machine).
 
+Sessions share one GitHub account, so `pr` and `branch` lines include other
+sessions' work. Act only on items this session made (check the transcript);
+list the rest under Dropped / asked, untouched. Stop the background watchers
+this session started, and name any check still queued on the host.
+
 Each item gets one verdict:
 
 | Verdict | When | Do |

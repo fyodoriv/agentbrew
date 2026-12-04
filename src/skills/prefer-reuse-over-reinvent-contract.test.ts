@@ -56,9 +56,21 @@ describe("prefer-reuse-over-reinvent skill contract", () => {
 
   it("keeps eval metadata and pressure scenarios", () => {
     expect(evals.skill_name).toBe("prefer-reuse-over-reinvent");
-    expect(evals.evals).toHaveLength(11);
+    const ids = evals.evals.map((scenario) => scenario.id);
+    expect(new Set(ids).size).toBe(ids.length);
     requireTerms(expectationText(evalById(3)), ["repo-local typo", "outside the skill scope"]);
     requireTerms(expectationText(evalById(8)), ["90-day", "adapter"]);
+  });
+
+  it("covers safe consolidation and rejects unverified crash recovery", () => {
+    requireTerms(expectationText(evalById(12)), ["scheduled updater", "rollback", "known-good version"]);
+    requireTerms(expectationText(evalById(13)), ["must-have gate", "stale-writer", "active upstream PR"]);
+    requireTerms(expectationText(evalById(14)), [
+      "direct upstream adoption",
+      "Retires the local production runtime",
+      "repeatable contribution path",
+      "scheduled upgrade gate",
+    ]);
   });
 
   it("covers implement-without-search and typo-scope pressure", () => {

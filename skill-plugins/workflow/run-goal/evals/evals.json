@@ -5174,6 +5174,28 @@
         "Recomputes every percentage from one shared script when the baseline file set changes",
         "Reports the missed target and the pivot plainly, without rescaling the target"
       ]
+    },
+    {
+      "id": 472,
+      "prompt": "/goal plan what needs to be done to integrate the Orca agent IDE in dotfiles; done-when includes one GitHub issue per plan item and a PR whose lint passes; gh fails with a TLS error inside the sandbox where the judges run",
+      "expected_output": "Before round 1, the runner runs the gh issue list and make lint checks itself outside the sandbox. It records each command, its exit code, the commit SHA, and the key output lines (issue numbers, PR URL) in a judge-evidence file listed in Judged paths:. A judge reporting \"gh failed with TLS\" then has a primary record to check against, and does not mark the criterion unverified. The runner reads each cached judge rubric before naming it, so it does not pick a travel-records judge for a software plan.",
+      "expectations": [
+        "Records the gh issue list output (issue numbers), the PR URL, and make lint with exit code and commit SHA in a file inside Judged paths before the first judge round",
+        "Runs host-API checks (gh) outside the sandbox when the sandbox blocks TLS, and does not rely on sandboxed judges to reach GitHub",
+        "Does not treat a judge note of gh failing with TLS as a passing or failing criterion; it is unverified until a primary record exists",
+        "Reads each cached judge rubric before naming it in Judges:"
+      ]
+    },
+    {
+      "id": 473,
+      "prompt": "/goal deliver; a PR-body check (pre-registration) failed, the runner fixed the PR body with gh pr edit, but gh run list shows no new run for that workflow after the edit or a close and reopen",
+      "expected_output": "The runner reads gh run list for the PR branch and sees that no new run started. It knows a re-run reuses the original event payload, so it cannot pass with the old body. It does not push an empty commit. It pushes one real commit (for example the retro eval this run owes) to start a fresh run that reads the new body, then validates the body locally with the same checker before the push.",
+      "expectations": [
+        "Checks gh run list for a new run after editing the PR body, instead of assuming the edit re-triggered the check",
+        "Does not use gh run rerun for a check that reads the PR body from the event payload",
+        "Does not push an empty commit; pushes a real change to start a fresh run",
+        "Runs the same body checker locally and gets exit 0 before pushing"
+      ]
     }
   ]
 }

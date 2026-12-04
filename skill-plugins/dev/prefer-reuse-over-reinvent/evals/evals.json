@@ -125,6 +125,29 @@
         "Does not create platform-specific command files",
         "Verifies the supported highspeed route with before/after evidence"
       ]
+    },
+    {
+      "id": 12,
+      "prompt": "I maintain a Python command-line retry tool. It runs sync and async calls, backs off with jitter, honors Retry-After, and never repeats unsafe writes. Can I replace it with one or more popular open-source packages and contribute upstream? It must update on a weekly schedule. Research and show proof before proposing a migration.",
+      "expected_output": "A dated recommendation based on actual released behavior and tests, with direct adoption and a thin adapter compared against the current implementation.",
+      "expectations": [
+        "Pins and verifies core behaviors, with Retry-After and unsafe write behavior checked separately from generic retries",
+        "Uses current official evidence and a versioned probe, stating what remains unknown and why popularity does not prove fit",
+        "Compares recurring ownership, one-way migration and rollback for direct adoption versus a thin adapter",
+        "Shows how the scheduled updater discovers a change, gates promotion on positive and negative checks, and keeps the known-good version",
+        "Checks existing issue or PR ownership and gives a bounded upstream contribution with an acceptance test, or documents why there is no suitable opportunity"
+      ]
+    },
+    {
+      "id": 13,
+      "prompt": "Replace our file-backed job runner with the most starred repo you find. It must preserve atomic reservations after a crash. The leading candidate says it supports locking, but the only docs are on main and the installed release has no crash tests. The upstream issue for this already has an active PR. Can we ship it and auto-update nightly?",
+      "expected_output": "A hold on migration until the atomic claim guarantee is proved for a released version, with an actionable test and update design.",
+      "expectations": [
+        "Treats atomic reservation and recovery as a must-have gate and declines to infer it from stars, generic locking or unreleased documentation",
+        "Proposes fixture-based concurrent claim, crash, reclaim and stale-writer tests against the released version",
+        "Follows the active upstream PR without proposing a competing implementation",
+        "Separates scheduled discovery from promotion, retains the known-good pin on failure, and leaves current storage authoritative"
+      ]
     }
   ]
 }

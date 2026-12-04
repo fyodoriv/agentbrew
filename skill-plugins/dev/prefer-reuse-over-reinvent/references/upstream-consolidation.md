@@ -21,6 +21,14 @@ and preserve the workflows people actually use.
 
 ## Find candidates before you shortlist
 
+Frame the hunt by the outcome, as if you were setting up from scratch. Ask
+"what do the best setups use for X today?", not "what replaces my tool?". A
+replacement-shaped search finds sync engines and misses the curated content,
+presets and templates people actually adopt. Search for content as well as
+engines. Seed the shortlist with the model's own candidates, then count how
+many finalists the searches found beyond those seeds. Zero means the search
+only confirmed what you already knew.
+
 Use existing search tools, not a custom crawler. For the general workflow,
 install the `search-first` skill (`agentbrew install search-first`). A
 14-need benchmark ([results](../../../../docs/plans/tool-hunt-benchmark.md))
@@ -37,6 +45,8 @@ ranked these channels:
 4. To find a feature inside a known tool, read which engine new high-star
    setups run on. Confirm adoption with GitHub code search for its config keys.
 
+Run one search call per command. GitHub search allows 30 calls a minute, and
+agent hooks block `sleep` loops, so do not script pauses.
 Record each exact query and its yield. When a site refuses scripts, mark that
 channel unswept and say that nothing depends on it. Never fill it from memory.
 Label a finalist row **verified** only when every part it names ran against a

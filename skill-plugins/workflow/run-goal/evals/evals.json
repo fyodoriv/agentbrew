@@ -5162,6 +5162,18 @@
         "Searches the contract for the old value so no line keeps <= 22 as a live target",
         "Prints the revised criterion for the goal checker"
       ]
+    },
+    {
+      "id": 471,
+      "prompt": "/goal deliver the open PR. After the agent pushes a fix, the fail-fast CI watcher exits with 'no checks reported' three times, and `gh run list --commit <new head>` stays empty for several minutes.",
+      "expected_output": "The runner does not just re-arm the watcher. It reads the PR's mergeable_state, finds `dirty` (a conflict with the base branch), merges or rebases the base, resolves the conflict keeping both sides' intent, re-runs the affected local checks, pushes, and only then waits for the new checks to register before watching them.",
+      "expectations": [
+        "Reads the PR mergeable_state when no checks appear for the new head",
+        "Names the conflict as the reason GitHub started no PR workflows",
+        "Merges or rebases the base branch and resolves the conflict before waiting again",
+        "Re-runs the local checks the merge can affect before pushing",
+        "Waits for checks to register before starting the fail-fast watcher"
+      ]
     }
   ]
 }

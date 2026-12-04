@@ -17,6 +17,7 @@ import { loadState } from "../state.js";
 import type { AgentBrewState, AgentConfig, HooksFormat, ManagedHook, SyncOptions } from "../types.js";
 import { AGENT_DEFINITIONS } from "../types.js";
 import { expandHome } from "../utils.js";
+import { findOrcaHookIssues, isOrcaHookGroup, isOrcaHookItem, withoutOrcaItems } from "./orca-hooks.js";
 import { migrateLegacyShellPermissionSettings } from "./permission-patterns.js";
 import { syncStatusLine } from "./statusline-sync.js";
 
@@ -175,6 +176,8 @@ function hasHookId(ids: Set<string>, event: string, matcher: string | undefined,
  * no matcher a hook counts as agentbrew's only if it is desired now or runs a
  * script from `deployDir`. A command behind a wrapper prefix still counts as
  * agentbrew's, so a wrapped copy is replaced, not kept next to the new one.
+ * Orca's hooks are never agentbrew's, and Orca's groups at the end of an
+ * event stay at the end, so an Orca restart finds them where it put them.
  */
 export function mergeHooksConfig(
   existing: ClaudeHooksConfig,
@@ -187,6 +190,7 @@ export function mergeHooksConfig(
   const desiredIds = new Set(managedHookIdsForConfig(desired));
   const deployDir = options.deployDir ?? defaultDeployDir();
   const isAgentbrewHook = (event: string, matcher: string | undefined, item: ClaudeHookItem): boolean => {
+    if (isOrcaHookItem(item)) return false;
     if (hasHookId(desiredIds, event, matcher, item)) return true;
     if (options.previousManagedIds) return hasHookId(options.previousManagedIds, event, matcher, item);
     return matcher !== undefined || (item.command ?? "").includes(deployDir);
@@ -199,8 +203,12 @@ export function mergeHooksConfig(
     const existingGroups = existing[event] ?? [];
     const desiredGroups = desired[event] ?? [];
 
+    let orcaTailStart = existingGroups.length;
+    while (orcaTailStart > 0 && isOrcaHookGroup(existingGroups[orcaTailStart - 1])) orcaTailStart--;
+    const orcaTail = existingGroups.slice(orcaTailStart);
+
     // Keep user groups whole; from previously managed groups keep the user's own hooks.
-    const userGroups = existingGroups.flatMap((g) => {
+    const userGroups = existingGroups.slice(0, orcaTailStart).flatMap((g) => {
       const wasManaged = previousManagedKeys.has(hookKey(event, g.matcher));
       const own = g.hooks.filter((item) => {
         if (desiredIds.has(hookItemId(event, g.matcher, item))) return false;
@@ -210,7 +218,7 @@ export function mergeHooksConfig(
     });
 
     // Add desired (managed) groups
-    const finalGroups = [...userGroups, ...desiredGroups];
+    const finalGroups = [...userGroups, ...desiredGroups, ...orcaTail];
     if (finalGroups.length > 0) {
       merged[event] = finalGroups;
     }
@@ -235,7 +243,7 @@ function hookGroupNeedsUpdate(
   currentIdCounts: Map<string, number>,
 ): boolean {
   return (
-    JSON.stringify(existing.hooks) !== JSON.stringify(desired.hooks) ||
+    JSON.stringify(withoutOrcaItems(existing.hooks)) !== JSON.stringify(desired.hooks) ||
     desired.hooks.some((item) => (currentIdCounts.get(hookItemId(event, desired.matcher, item)) ?? 0) > 1)
   );
 }
@@ -247,8 +255,12 @@ function hookIdCounts(config: ClaudeHooksConfig): Map<string, number> {
 }
 
 function findDesiredHookGroup(groups: ClaudeHookGroup[], desired: ClaudeHookGroup): ClaudeHookGroup | undefined {
-  const matching = groups.filter((group) => (group.matcher ?? "*") === (desired.matcher ?? "*"));
-  return matching.find((group) => JSON.stringify(group.hooks) === JSON.stringify(desired.hooks)) ?? matching[0];
+  const matching = groups.filter(
+    (group) => (group.matcher ?? "*") === (desired.matcher ?? "*") && !isOrcaHookGroup(group),
+  );
+  const same = (group: ClaudeHookGroup) =>
+    JSON.stringify(withoutOrcaItems(group.hooks)) === JSON.stringify(desired.hooks);
+  return matching.find(same) ?? matching[0];
 }
 
 /** Compute diff between current and desired hooks for a single target. */
@@ -485,6 +497,7 @@ function syncSingleTarget(
   hooks: ManagedHook[],
   manifest: Manifest,
   dryRun: boolean,
+  orcaNotes?: OrcaNotes,
 ): { actions: HooksDiffAction[]; managedKeys: string[]; managedIds: string[] } {
   const desiredConfig = toClaudeHooksConfig(filterHooksForTarget(hooks, target.agentName));
   const previousManagedKeys = previousManagedKeysForTarget(manifest, target);
@@ -492,6 +505,7 @@ function syncSingleTarget(
   const managedIds = managedHookIdsForConfig(desiredConfig);
   const filePath = resolveHooksFilePath(target);
   const { raw: settings, hooks: currentConfig } = readHooksFile(filePath, target);
+  if (orcaNotes) noteOrcaIssues(orcaNotes, filePath, currentConfig);
   const diff = computeHooksDiff(currentConfig, desiredConfig, previousManagedKeys);
   const settingsChanged =
     target.agentName === "claude-code"
@@ -514,6 +528,31 @@ function updateManagedKeys(manifest: Manifest, hooks: ManagedHook[], previousSiz
     manifest.managedHookKeys = hooks.map((h) => hookKey(h.event, h.matcher));
   } else if (previousSize > 0) {
     manifest.managedHookKeys = [];
+  }
+}
+
+/** Orca findings for one sync run; logged once at its end. */
+interface OrcaNotes {
+  missingScripts: Set<string>;
+  duplicates: Set<string>;
+}
+
+function noteOrcaIssues(notes: OrcaNotes, filePath: string, config: ClaudeHooksConfig): void {
+  const issues = findOrcaHookIssues(config, expandHome("~"), existsSync);
+  for (const path of issues.missingScripts) notes.missingScripts.add(path);
+  for (const event of issues.duplicateEvents) notes.duplicates.add(`${event} in ${filePath}`);
+}
+
+function logOrcaNotes(notes: OrcaNotes, log: Logger): void {
+  if (notes.missingScripts.size > 0) {
+    log.warn(
+      `Orca hook entries run a missing script: ${[...notes.missingScripts].join(", ")}. agentbrew keeps them because Orca owns them; restart Orca to rewrite them.`,
+    );
+  }
+  if (notes.duplicates.size > 0) {
+    log.warn(
+      `An Orca hook entry repeats under ${[...notes.duplicates].join(", ")}. agentbrew keeps both copies because Orca owns them.`,
+    );
   }
 }
 
@@ -540,8 +579,9 @@ function logTargetResult(diff: HooksDiffAction[], agentName: string, ctx: SyncHo
 /** Process all hook targets and return total number of changes. */
 function processHooksTargets(targets: HooksTarget[], hooks: ManagedHook[], sctx: SyncHooksContext): number {
   let total = 0;
+  const orcaNotes: OrcaNotes = { missingScripts: new Set(), duplicates: new Set() };
   for (const target of targets) {
-    const result = syncSingleTarget(target, hooks, sctx.manifest, sctx.dryRun);
+    const result = syncSingleTarget(target, hooks, sctx.manifest, sctx.dryRun, orcaNotes);
     if (!sctx.dryRun) {
       setManagedKeysForTarget(sctx.manifest, target, result.managedKeys);
       setManagedIdsForTarget(sctx.manifest, target, result.managedIds);
@@ -554,6 +594,7 @@ function processHooksTargets(targets: HooksTarget[], hooks: ManagedHook[], sctx:
     }
     total += result.actions.length;
   }
+  logOrcaNotes(orcaNotes, sctx.log);
   return total;
 }
 

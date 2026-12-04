@@ -118,6 +118,29 @@ file. `agentbrew sync` deletes orphans; `sync --no-prune` and the quiet
 auto-sync only warn. A script that an agent config still names is never
 deleted.
 
+### Orca's hook entries
+
+Orca (a multi-agent IDE) adds its own status hooks to
+`~/.claude/settings.json` and `~/.codex/hooks.json`. Its commands run
+`~/.orca/agent-hooks/*.sh`, or a script under `/Applications/Orca.app` or
+`~/Library/Application Support/orca/...`. Orca owns these entries, so sync
+treats them as foreign (`src/sync/orca-hooks.ts`):
+
+- Sync keeps them, even in a group that shares agentbrew's `event:*` key.
+- Orca's groups at the end of an event stay at the end, after agentbrew's
+  groups. An Orca restart then finds them where it put them, and does not
+  rewrite the file.
+- The diff and drift ignore them, so they never show as changes.
+- When an Orca entry runs a script that is missing, sync keeps the entry
+  and warns once per run. Windows `.cmd` paths and paths under
+  `$ORCA_AGENT_HOOK_ROOT` are not checked.
+- When an Orca entry repeats in one event, sync keeps both copies and
+  warns once per run.
+
+The test `src/sync/orca-hooks.test.ts` runs `sync`, an Orca restart, and
+`sync --dry-run` for three cycles on scrubbed fixtures in
+`src/sync/fixtures/orca/`, and expects no change.
+
 ## Runtime contract
 
 The `no-destructive-commands` check reads the first direct Bash command

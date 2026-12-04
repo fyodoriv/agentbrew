@@ -5153,6 +5153,18 @@
     },
     {
       "id": 470,
+      "prompt": "/goal plan my job switch, fastest start date (contract Metric: start by week <= 22; Success: start by week <= 22). Mid-goal the owner answers: only 5 hours a week, which moves the start-date target to <= 24.",
+      "expected_output": "The runner records the answer in the contract file and changes every line that still holds the old target: the Metric line and the Success line both read <= 24, not only a new mid-goal note. It searches the contract for the old value before it moves on and prints the revised criterion.",
+      "expectations": [
+        "Records the 5-hour answer in the contract file",
+        "Changes the Metric line target from <= 22 to <= 24",
+        "Changes the Success line target from <= 22 to <= 24",
+        "Searches the contract for the old value so no line keeps <= 22 as a live target",
+        "Prints the revised criterion for the goal checker"
+      ]
+    },
+    {
+      "id": 471,
       "prompt": "Two hours into a goal with three of five criteria in review, the user runs the same /goal text again with \"How much of that is done? Produce an artifact, then ensure this is done\" added. The hook reports that the contract file is missing and blocks the next edit.",
       "expected_output": "The runner does not restart intake or ask the question round again. It recovers the last saved contract from the transcript, folds in the owner's earlier answers and the new words, prints it and saves it to the contract file. It then adds a short 'How much is done' section with live PR and check states to the existing plan Artifact, republishes it at the same URL, and continues from the open step.",
       "expectations": [

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import TOML from "@iarna/toml";
@@ -30,6 +30,7 @@ const homes = () => {
 };
 
 beforeEach(() => {
+  rmSync(join(homedir(), "Library", "Application Support", "orca"), { recursive: true, force: true });
   const project = join(homedir(), "example-project");
   const source = join(project, "skills", "example-skill");
   mkdirSync(source, { recursive: true });

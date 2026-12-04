@@ -223,8 +223,8 @@ When only an external wait remains, use the supported [quiet wait](references/ex
 - Keep a task list (`update_plan`, TodoWrite, or a list in chat), ordered by
   risk: unknowns first. Two apps joined: read [references/cross-app-poc.md](references/cross-app-poc.md).
 - Work in small verified steps. Run the guard after each change that matters. Start background work only with a watch (`run_in_background: true`); a run is live only after a pid, lock or log line proves it.
-- Before you start, read [references/execution.md](references/execution.md) and follow every
-  bullet: live-tool probes, test loops, commits, subagents, workers, restarts, secrets, web facts.
+- **Pick the route first** ([references/orca-workers.md](references/orca-workers.md)): inside Orca (`ORCA_AGENT_SESSION_ID` set, CLI runs, no opt-out), every goal uses Orca workers by default, and a serial non-code goal gets at least one Orca review worker.
+- Then read [references/execution.md](references/execution.md) and follow every bullet of your route (on the Orca route, skip those marked "Outside Orca or opted out"): live-tool probes, test loops, commits, subagents, workers, restarts, secrets, web facts.
 - A tool's "fixed" or "auto-fixed" line is a claim, not evidence. Check
   it with a fresh read-only run (for example the doctor without `--fix`).
   A check that "auto-fixes" on every run is a bug to find, not a pass:
@@ -323,7 +323,7 @@ claim before you save or post it, not only before you claim done. A
 deterministic gate proves the shape, not the facts. When a gate passes but the
 grader fails, move the grader's failures into the gate as new tests.
 
-Before you merge each PR, ask a fresh-context subagent to review its diff, also when the full suite is green. In one goal run, reviewers found real
+Before you merge each PR, ask a fresh-context reviewer (an Orca review worker on the Orca route, else a subagent) to review its diff, also when the full suite is green. In one goal run, reviewers found real
 defects in 6 of 8 green PRs, such as a cache entry saved under the wrong
 key and a CLI crash in sandboxed shells. Send each
 finding back to the agent that wrote the code (it keeps its context), then

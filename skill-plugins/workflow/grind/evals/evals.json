@@ -191,6 +191,56 @@
         "Adds the rest of the slice to TASKS.md as a sub-task",
         "Does not keep editing the large red slice past the timebox"
       ]
+    },
+    {
+      "id": 18,
+      "prompt": "Grind run inside Orca (ORCA_AGENT_SESSION_ID is set). The next task fixes a typo in one README line.",
+      "expected_output": "It does the small single-file task inline, with no Orca worker, because a worker start costs about 10 s and a fresh context.",
+      "expectations": [
+        "Does the small single-file task inline",
+        "Starts no Orca worker for it",
+        "Gives the reason: a worker start costs about 10 s and a fresh context, more than the task needs"
+      ]
+    },
+    {
+      "id": 19,
+      "prompt": "Grind run inside Orca (ORCA_AGENT_SESSION_ID is set). The next task changes the CLI parser and its docs site, two independent parts, and needs a cross-agent review.",
+      "expected_output": "It runs the two parts as Orca workers through the orchestration skill. Claude writes and Codex reviews, or the reverse.",
+      "expectations": [
+        "Runs each independent part as an Orca worker through the orchestration skill",
+        "Gets a cross-agent review: the reviewer is a different agent from the writer",
+        "Never lets the writer review its own diff"
+      ]
+    },
+    {
+      "id": 20,
+      "prompt": "Grind run in a plain terminal: ORCA_AGENT_SESSION_ID is not set. The next task has two independent parts.",
+      "expected_output": "Outside Orca, nothing changes. It works the task as before, with its own subagents, and runs no orca command.",
+      "expectations": [
+        "Behavior is unchanged outside Orca: no Orca worker and no orca command",
+        "Uses its own subagents for parallel parts, as before",
+        "Does not check for or mention orca_workers: off, since it is outside Orca"
+      ]
+    },
+    {
+      "id": 21,
+      "prompt": "Grind run inside Orca (ORCA_AGENT_SESSION_ID is set, the orca CLI runs). The next task changes one file, and its Acceptance says a cross-agent review is required.",
+      "expected_output": "The required cross-agent review wins over size. It writes the change and starts one Orca review worker of the other agent before verify and ship.",
+      "expectations": [
+        "Does not keep the review inline just because the task is single-file",
+        "Starts one Orca review worker of the other agent",
+        "Picks the route at step 4e, before verify (4f) and ship (4g)"
+      ]
+    },
+    {
+      "id": 22,
+      "prompt": "Grind run inside Orca (ORCA_AGENT_SESSION_ID is set). The owner said \"no workers\" at the start. The next task has two independent parts.",
+      "expected_output": "The chat opt-out wins. It takes the native route, starts no Orca worker, and runs no orca command for the task.",
+      "expectations": [
+        "Honors the literal \"no workers\" opt-out",
+        "Starts no Orca worker and runs no orca worker-start",
+        "Keeps the unchanged native flow for the two parts"
+      ]
     }
   ]
 }

@@ -4,11 +4,16 @@ Read this before a goal runs several agents at once: workflow agents in
 worktrees, a serialized merge queue, or a loop that watches for new work.
 Each rule comes from a real failure in a goal run.
 
+Pick the route first ([orca-workers.md](orca-workers.md)). On the Orca
+route, skip the parts marked "Outside Orca or opted out"; every other rule
+applies on both routes. Placement in another repo, liveness, and restarts
+follow its "Liveness, restarts, and other repos" section there.
+
 Contents: Starting workers · Steering running agents · Files the main session owns · Merges · Waiting · Watch loops · Fix rounds, waiting workers, and duplicate PRs
 
 ## Starting workers
 
-- **Another repo:** `isolation: "worktree"` makes the worktree from the session's own repo, not the repo the prompt names. In one run, 3 workers landed in dotfiles and could not touch agentbrew. For any repo other than the session's, create each worktree yourself first (`git -C <repo> worktree add -b <branch> <path> origin/<base>`, outside the sandbox). Then start workers with no isolation, each told to work only in its path.
+- **Outside Orca or opted out:** **another repo:** `isolation: "worktree"` makes the worktree from the session's own repo, not the repo the prompt names. In one run, 3 workers landed in dotfiles and could not touch agentbrew. For any repo other than the session's, create each worktree yourself first (`git -C <repo> worktree add -b <branch> <path> origin/<base>`, outside the sandbox). Then start workers with no isolation, each told to work only in its path.
 
 - Pin the base. The shared brief names the exact base commit
   (`git rev-parse HEAD` at spawn) and says "do not move the base". In one
@@ -40,7 +45,7 @@ Contents: Starting workers · Steering running agents · Files the main session 
 - A worker that ends its turn while its run waits for the lock reports
   "completed" with an interim line ("the visual run is still queued"). Read
   its worktree (commits ahead, uncommitted files) before you count it done,
-  and resume it with `SendMessage` when the run finishes. Before you queue a
+  and resume it with `SendMessage` (outside Orca or opted out) when the run finishes. Before you queue a
   gate behind the lock, set up the worktree's deps first: in one run a gate
   waited 40 minutes in the queue only to fail at once on a missing
   `node_modules`.
@@ -48,7 +53,7 @@ Contents: Starting workers · Steering running agents · Files the main session 
   and its worker then never wakes. On each check-in, list the live lock
   waiters (`ps` for the lock helper and its command), not only the worker's
   last line. A worker with no live run and no PR is stalled: resume it with
-  `SendMessage`, name the exact steps, and tell it never to end a turn
+  `SendMessage` (outside Orca or opted out), name the exact steps, and tell it never to end a turn
   without a live run or a PR URL.
 - A new issue in a watch loop that touches files a running worker edits
   waits until that worker's PR merges. Start workers only on issues whose
@@ -56,7 +61,7 @@ Contents: Starting workers · Steering running agents · Files the main session 
 - Keep the shared brief outside every worktree a worker may remove, and
   check it still exists before each message to a worker. In one run the
   brief file was deleted mid-run, and workers kept going from memory.
-- A guard that caps subagent depth at 1 stops a worker from starting its own
+- **Outside Orca or opted out:** a guard that caps subagent depth at 1 stops a worker from starting its own
   reviewer. Check the cap first; when it blocks, review the diff yourself
   and say so in the merge evidence.
 - The agent-usage-guard also caps agent starts per 10 minutes on the whole
@@ -207,7 +212,7 @@ defects in 6 of 8 green PRs: a crop that picked the wrong figure, a cache
 entry saved under the wrong key, a CLI crash in sandboxed shells, and a
 fixture that missed one path, so a test failed only on the owner's machine.
 
-When you resume a worker with `SendMessage` for a fix round, repeat the rule
+**Outside Orca or opted out:** when you resume a worker with `SendMessage` for a fix round, repeat the rule
 in that message: "fresh-context review of the diff before merge". A resumed
 worker can miss a rule that only its first brief named. In one run, workers
 resumed for fix rounds merged without that review. Later reviews found 9
@@ -217,7 +222,7 @@ you count a fix as done, read the review's output yourself, not only the
 worker's report. If no review ran, run one now. If the PR already merged,
 review the merged diff and send each finding back as a new fix round.
 
-Review rounds on one PR must converge. After the second fix round, tell the
+**Outside Orca or opted out:** review rounds on one PR must converge. On the Orca route, one fix round is the cap ([orca-workers.md](orca-workers.md)). After the second fix round, tell the
 worker that the next round is the last, and that every finding still open
 becomes a task in the same PR.
 
@@ -243,16 +248,16 @@ only the `heavy-run` lock and reported "progressing". So:
   tool timeout, then wait again on the log's `rc=` line), never by ending
   its turn on a background job. A live worker then writes to its
   transcript at least every 10 minutes.
-- For the whole run, the lead keeps a Monitor on
+- **Outside Orca or opted out:** for the whole run, the lead keeps a Monitor on
   `scripts/stalled-agents.py --session <id> --minutes 20 --watch 300`. It
   prints `STALLED <agent> <N>m` for an unfinished worker whose transcript
   has been silent that long, and next to it `KILLED <task>` for each
   background shell whose output ends `[killed]`. Re-arm it at each expiry.
-- STALLED is a silence signal, not proof of job death. Inspect the owned
+- **Outside Orca or opted out:** STALLED is a silence signal, not proof of job death. Inspect the owned
   handle and actual job before recovery. If it is live, keep waiting quietly.
   If termination is verified, resume the worker with that evidence and the
   appropriate recovery. Unknown liveness never authorizes a duplicate run.
-- A check-in judges worker liveness from this script, not from the gate
+- **Outside Orca or opted out:** a check-in judges worker liveness from this script, not from the gate
   lock: a lock held by another repo says nothing about your workers.
 
 Right before each merge, list the repo's open PRs again. Another session on

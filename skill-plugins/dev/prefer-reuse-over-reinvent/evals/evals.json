@@ -181,6 +181,17 @@
         "Marks a channel that refuses scripts as unswept instead of filling it from memory",
         "Labels a finalist row partly verified when any part of it ran only as a dry run"
       ]
+    },
+    {
+      "id": 17,
+      "prompt": "Find what should replace my agentbrew repo, which syncs skills and MCP servers across my AI agents.",
+      "expected_output": "Reframe the search by outcome, as setting up a fresh machine: look for the best curated skills, commands and plugin packs people adopt, not only another sync engine. Seed with the model's own candidates, count finalists found beyond the seeds, and run one search call per command without sleep loops.",
+      "expectations": [
+        "Reframes the hunt by outcome as a from-scratch setup instead of a one-to-one replacement of the owner's tool",
+        "Searches for curated content and presets as well as engines",
+        "Reports how many finalists the searches found beyond the seed list",
+        "Runs one search call per command without scripted sleep loops"
+      ]
     }
   ]
 }

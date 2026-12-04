@@ -88,6 +88,15 @@ describe("prefer-reuse-over-reinvent skill contract", () => {
     ]);
   });
 
+  it("frames a tool hunt by outcome and counts finds beyond the seeds", () => {
+    requireTerms(expectationText(evalById(17)), [
+      "from-scratch setup",
+      "curated content",
+      "beyond the seed list",
+      "without scripted sleep loops",
+    ]);
+  });
+
   it("covers implement-without-search and typo-scope pressure", () => {
     requireTerms(scenarioText(evalMatching(/own MCP sync engine/i)), [/GET/i, /mcpm/i]);
     requireTerms(scenarioText(evalMatching(/typo in our README/i)), [/outside the skill scope/i, /local fix/i]);

@@ -1078,7 +1078,7 @@ Skills-only agents are experimental. Sync only writes to their `skillsDir`, and 
 
 ### Hosts
 
-A host is an app that runs agents and changes where they read config. It is not an agent, so it has no row above. agentbrew detects [Orca](docs/support-matrix.md#hosts-orca) (`com.stablyai.orca`) from its env vars and app path. `agentbrew status` and the doctor (`status --ci`) then print the Orca version, its user-data dir, and both Codex homes: the system `~/.codex` and Orca's `~/Library/Application Support/orca/codex-runtime-home/home`. `agentbrew status --json` puts this under `hosts.orca`.
+A host is an app that runs agents and changes where they read config. It is not an agent, so it has no row above. agentbrew detects [Orca](docs/support-matrix.md#hosts-orca) (`com.stablyai.orca`) from its env vars and app path. `agentbrew status` and the doctor (`status --ci`) then print the Orca version when known, its user-data dir, and both Codex homes: the system `~/.codex` and Orca's `<user-data dir>/codex-runtime-home/home` (by default `~/Library/Application Support/orca/codex-runtime-home/home`). `agentbrew status --json` puts this under `hosts.orca`.
 
 ## How agentbrew compares
 

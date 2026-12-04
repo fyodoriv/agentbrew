@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { expandHome } from "../utils.js";
 import { logSkipped } from "./logger.js";
 
 /**
@@ -34,42 +35,84 @@ export interface Hosts {
 interface DetectOptions {
   env?: NodeJS.ProcessEnv;
   home?: string;
+  /** Default app locations, searched after the paths from the Orca CLI env vars. */
   appPaths?: string[];
+  platform?: NodeJS.Platform;
 }
+
+const ORCA_BUNDLE_ID = "com.stablyai.orca";
 
 function defaultAppPaths(home: string): string[] {
   return ["/Applications/Orca.app", join(home, "Applications", "Orca.app")];
 }
 
-/** Read CFBundleShortVersionString from the app's Info.plist (XML form). */
-function readAppVersion(appPath: string): string | undefined {
+/** The `.app` folder that holds an Orca CLI path, such as `<app>/Contents/Resources/bin/orca`. */
+function appFromCliPath(path: string | undefined): string | undefined {
+  return path ? expandHome(path).match(/^(.*?\.app)(?:\/|$)/)?.[1] : undefined;
+}
+
+/** App paths to search, in order: a custom install the Orca CLI env vars point at, then the defaults. */
+function candidateAppPaths(env: NodeJS.ProcessEnv, defaults: string[]): string[] {
+  const fromCli = [env.ORCA_CLI_COMMAND, env.ORCA_CLI_BIN_DIR].map(appFromCliPath);
+  return [...new Set([...fromCli.filter((path): path is string => Boolean(path)), ...defaults])];
+}
+
+function plistString(plist: string, key: string): string | undefined {
+  return plist.match(new RegExp(`<key>${key}</key>\\s*<string>([^<]+)</string>`))?.[1];
+}
+
+/** Read an app's Info.plist (XML form). Returns undefined unless it is the Orca bundle. */
+function readOrcaBundle(appPath: string): { version?: string } | undefined {
+  const plistPath = join(appPath, "Contents", "Info.plist");
+  if (!existsSync(plistPath)) return undefined;
   try {
-    const plist = readFileSync(join(appPath, "Contents", "Info.plist"), "utf8");
-    return plist.match(/<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)<\/string>/)?.[1];
+    const plist = readFileSync(plistPath, "utf8");
+    if (plistString(plist, "CFBundleIdentifier") !== ORCA_BUNDLE_ID) return undefined;
+    return { version: plistString(plist, "CFBundleShortVersionString") };
   } catch (e) {
-    logSkipped("hosts/readAppVersion", e);
+    logSkipped("hosts/readOrcaBundle", e);
     return undefined;
   }
 }
 
-/** Detect Orca from its env vars and app path. Returns null when Orca is absent. */
+/** Electron's default user-data dir for an app named orca. */
+function defaultUserDataPath(platform: NodeJS.Platform, env: NodeJS.ProcessEnv, home: string): string {
+  if (platform === "darwin") return join(home, "Library", "Application Support", "orca");
+  return join(env.XDG_CONFIG_HOME || join(home, ".config"), "orca");
+}
+
+/**
+ * Detect Orca from its env vars and app path. Returns null when Orca is absent.
+ * The env vars apply on every platform; the app bundle probe runs only on macOS.
+ */
 export function detectOrcaHost(options: DetectOptions = {}): OrcaHost | null {
   const env = options.env ?? process.env;
   const home = options.home ?? homedir();
-  const appPath = (options.appPaths ?? defaultAppPaths(home)).find((path) => existsSync(path));
+  const platform = options.platform ?? process.platform;
+  const candidates = platform === "darwin" ? candidateAppPaths(env, options.appPaths ?? defaultAppPaths(home)) : [];
+  let appPath: string | undefined;
+  let bundle: { version?: string } | undefined;
+  for (const candidate of candidates) {
+    bundle = readOrcaBundle(candidate);
+    if (bundle) {
+      appPath = candidate;
+      break;
+    }
+  }
   const inSession = Boolean(env.ORCA_APP_VERSION || env.ORCA_USER_DATA_PATH);
   if (!inSession && !appPath) return null;
 
   const warnings: string[] = [];
-  if (inSession && !appPath) {
-    const searched = (options.appPaths ?? defaultAppPaths(home)).join(" or ");
-    warnings.push(`Orca env is set, but Orca.app is not at ${searched}`);
+  if (inSession && candidates.length > 0 && !appPath) {
+    warnings.push(`Orca env is set, but no Orca.app (${ORCA_BUNDLE_ID}) is at ${candidates.join(" or ")}`);
   }
-  const userDataPath = env.ORCA_USER_DATA_PATH || join(home, "Library", "Application Support", "orca");
+  const userDataPath = env.ORCA_USER_DATA_PATH
+    ? expandHome(env.ORCA_USER_DATA_PATH)
+    : defaultUserDataPath(platform, env, home);
   const systemCodex = join(home, ".codex");
   const orcaCodex = join(userDataPath, "codex-runtime-home", "home");
   return {
-    version: env.ORCA_APP_VERSION || (appPath ? readAppVersion(appPath) : undefined),
+    version: env.ORCA_APP_VERSION || bundle?.version,
     inSession,
     appPath,
     userDataPath,

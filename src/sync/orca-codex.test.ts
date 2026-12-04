@@ -1,10 +1,10 @@
-import { existsSync, mkdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readlinkSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import TOML from "@iarna/toml";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { applyAgentfile } from "../agentfile-apply.js";
-import { saveState } from "../state.js";
+import { loadState, saveState } from "../state.js";
 import { syncMcpServers } from "./mcp-sync.js";
 import { syncRules } from "./rules-sync.js";
 import { syncSkills } from "./skills-sync.js";
@@ -89,5 +89,31 @@ describe("sync for Codex in Orca", () => {
     await syncSkills({ quiet: true });
     expect(existsSync(homes().runtime)).toBe(false);
     expect(existsSync(homes().account)).toBe(false);
+  });
+
+  it("updates and prunes managed MCP entries while keeping foreign settings and native links", async () => {
+    const { runtime } = homes();
+    const file = join(runtime, "config.toml");
+    const skills = join(runtime, "skills");
+    mkdirSync(skills, { recursive: true });
+    symlinkSync("/example/native-skill", join(skills, "example-skill"));
+    writeFileSync(file, config);
+    await syncMcpServers({ quiet: true });
+    const state = loadState()!;
+    state.mcpServers![0].command = "updated-tool";
+    saveState(state);
+    await syncMcpServers({ quiet: true });
+    const updated = readFileSync(file, "utf-8");
+    expect(updated).toContain(config);
+    expect(TOML.parse(updated).mcp_servers).toMatchObject({ "example-server": { command: "updated-tool" } });
+
+    saveState({ ...state, mcpServers: [] });
+    await syncMcpServers({ quiet: true, prune: true });
+    const pruned = readFileSync(file, "utf-8");
+    expect(pruned).toContain(config);
+    expect(TOML.parse(pruned).mcp_servers).toEqual({ owner: { command: "owner-tool" } });
+
+    await syncSkills({ quiet: true });
+    expect(readlinkSync(join(skills, "example-skill"))).toBe("/example/native-skill");
   });
 });

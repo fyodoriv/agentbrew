@@ -1028,6 +1028,12 @@ Local artifact checkouts remain owner-managed. The output names the read path an
 
 Claude Code and Codex are first-class. The matrix also lists existing best-effort and experimental integrations.
 
+On macOS, `agentbrew sync` sends managed Codex MCP servers, rules, and skills
+to existing Orca Codex homes. It uses the shared runtime home and any
+managed account homes under `~/Library/Application Support/orca/`. The
+sync preserves Orca project trust settings and leaves authentication files
+alone. Run `agentbrew sync --dry-run` to preview changes.
+
 > Cursor and Grok support was removed on purpose on 2026-10-19, because the author is certain that the companies behind these tools support war crimes in Ukraine. This is the author’s position. Please do not add support for these tools back. Slava Ukraini!
 
 <!-- agent-matrix:start -->

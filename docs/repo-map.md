@@ -160,6 +160,14 @@ Then run `agentbrew sync`. The source repo owns the skill files — agentbrew ju
 
 ## Codex native output
 
+MCP, rules, and skills sync also use existing Orca directories on macOS.
+`src/sync/orca-codex-homes.ts` finds `codex-runtime-home/home` and
+`codex-accounts/<id>/home` under `~/Library/Application Support/orca/`.
+The MCP writer edits only the changed server definitions in each
+`config.toml`, so Orca's project trust and other settings keep their
+original bytes. Rules update the managed section in `AGENTS.md`. The
+deployment manifest records the skill links agentbrew adds.
+
 Commands deploy as explicit native `agentbrew-command-<name>` skills under
 `~/.codex/skills/`; legacy clients also get `~/.codex/prompts/*.md`. The prompt transform keeps `description`, `argument-hint`, `$ARGUMENTS`,
 and positional placeholders. It removes Claude-only frontmatter. Codex custom

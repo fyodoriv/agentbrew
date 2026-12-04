@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { getStateServers } from "../agentfile.js";
 import { loadCatalog } from "../catalog/types.js";
 import { keepsClaudePermissions } from "../core/claude-permissions.js";
@@ -12,7 +13,7 @@ import type { SecretFinding } from "../core/secret-detector.js";
 import { detectSecretsInServers } from "../core/secret-detector.js";
 import type { Manifest } from "../manifest.js";
 import { loadManifest, saveManifest } from "../manifest.js";
-import { getAdapter, OpenCodeAdapter } from "../mcp/adapters.js";
+import { getAdapter, OpenCodeAdapter, orcaCodexMcpAdapter } from "../mcp/adapters.js";
 import { sweepCatalogPins } from "../mcp/catalog-pin-sweep.js";
 import {
   type EndpointRepairFileResult,
@@ -49,6 +50,7 @@ import {
   mcpServerConfigEquals,
   readMcpmServer,
 } from "./mcp-delegate.js";
+import { getOrcaCodexHomes } from "./orca-codex-homes.js";
 
 /**
  * Carve-out: shared (mcpm-bridge informational logging).
@@ -432,7 +434,12 @@ export function syncWithAdapter(
   if (!dryRun && diff.actions.length > 0) {
     applyDiffToEntries(entries, diff.actions, adapter);
     try {
-      adapter.writeEntries(expanded, entries, mcpKey);
+      if (adapter.writeChanges) {
+        const changes = new Map(diff.actions.map(({ serverName }) => [serverName, entries[serverName]]));
+        adapter.writeChanges(expanded, mcpKey, changes);
+      } else {
+        adapter.writeEntries(expanded, entries, mcpKey);
+      }
     } catch (err) {
       return { added: 0, updated: 0, pruned: 0, error: `write failed: ${errorMessage(err)}` };
     }
@@ -902,6 +909,15 @@ function fanOutMcpWrites(
         managedNames,
       }),
     ),
+    ...getOrcaMcpTargets(stateAgents).map(({ configPath, label }) => ({
+      name: label,
+      ...syncWithAdapter(orcaCodexMcpAdapter, configPath, servers, "codex", {
+        dryRun,
+        prune,
+        managedNames,
+        mcpKey: "mcp_servers",
+      }),
+    })),
     // Intersection clients get only the carve-out servers, and never with
     // `prune`, so this pass cannot disturb the entries mcpm owns for them.
     // Stdio-only clients are skipped: their config file cannot load them.
@@ -912,6 +928,11 @@ function fanOutMcpWrites(
           syncSingleAgent(agent, nativeOnly, { dryRun, prune: false, managedNames }),
         )),
   ];
+}
+
+function getOrcaMcpTargets(stateAgents: AgentConfig[]) {
+  if (!stateAgents.some((agent) => agent.name === "codex" && agent.detected)) return [];
+  return getOrcaCodexHomes().map(({ path, label }) => ({ configPath: join(path, "config.toml"), label }));
 }
 
 export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Context>): Promise<void> {

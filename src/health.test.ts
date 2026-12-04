@@ -113,12 +113,18 @@ vi.mock("./drift-checks/claude-desktop-mcp.js", () => ({
   checkClaudeDesktopMcpDrift: vi.fn(() => []),
 }));
 
+vi.mock("./core/hosts.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./core/hosts.js")>()),
+  detectHosts: vi.fn(() => ({ orca: null })),
+}));
+
 vi.mock("./sync/auto-repair-health.js", () => ({
   probeAutoRepairHealth: vi.fn(() => ({ backend: "launchagent", state: "not-loaded", loaded: false })),
 }));
 
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync } from "node:fs";
 import { checkEnvHygiene } from "./core/env-sanitize.js";
+import { detectHosts, type OrcaHost } from "./core/hosts.js";
 import { checkClaudeDesktopMcpDrift } from "./drift-checks/claude-desktop-mcp.js";
 import { fix, healthCheck } from "./health.js";
 import { runMcpHealCycle } from "./mcp/heal-cycle.js";
@@ -147,6 +153,18 @@ beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   process.exitCode = undefined;
 });
+
+const orcaHost: OrcaHost = {
+  version: "1.4.287",
+  inSession: true,
+  appPath: "/Applications/Orca.app",
+  userDataPath: "/home/user/Library/Application Support/orca",
+  codexHomes: {
+    system: { path: "/home/user/.codex", exists: true },
+    orca: { path: "/home/user/Library/Application Support/orca/codex-runtime-home/home", exists: true },
+  },
+  warnings: [],
+};
 
 function makeState(overrides: Record<string, unknown> = {}) {
   return {
@@ -286,6 +304,23 @@ describe("healthCheck", () => {
 });
 
 describe("healthCheck --ci mode", () => {
+  it("prints the Orca version and both Codex homes, and warns when the app is missing", async () => {
+    mockLoadState.mockReturnValue(makeState());
+    mockExistsSync.mockReturnValue(false);
+    const warning = "Orca env is set, but Orca.app is not at /Applications/Orca.app";
+    vi.mocked(detectHosts).mockReturnValueOnce({
+      orca: { ...orcaHost, appPath: undefined, warnings: [warning] },
+    });
+    await healthCheck({ autoFix: false, ci: true });
+    expect(console.log).toHaveBeenCalledWith("host=orca version=1.4.287 session=1");
+    expect(console.log).toHaveBeenCalledWith("orca-codex-home-system=/home/user/.codex");
+    expect(console.log).toHaveBeenCalledWith(
+      "orca-codex-home-orca=/home/user/Library/Application Support/orca/codex-runtime-home/home",
+    );
+    expect(console.log).toHaveBeenCalledWith(`warning: orca [host] ${warning}`);
+    expect(process.exitCode).toBe(0);
+  });
+
   it("reports caller CLAUDECODE as a warning, not drift, with ignoreSessionEnv (#348)", async () => {
     mockLoadState.mockReturnValue(
       makeState({
@@ -653,6 +688,24 @@ describe("checkRulesDrift hardening", () => {
 });
 
 describe("healthCheck --json", () => {
+  it("reports the Orca host under hosts.orca", async () => {
+    mockLoadState.mockReturnValue(makeState());
+    mockExistsSync.mockReturnValue(false);
+    vi.mocked(detectHosts).mockReturnValueOnce({ orca: orcaHost });
+    await healthCheck({ json: true });
+    const data = JSON.parse((console.log as ReturnType<typeof vi.fn>).mock.calls[0][0]);
+    expect(data.hosts.orca).toEqual(orcaHost);
+    expect(data.driftCount).toBe(0);
+  });
+
+  it("reports hosts.orca as null when Orca is absent", async () => {
+    mockLoadState.mockReturnValue(makeState());
+    mockExistsSync.mockReturnValue(false);
+    await healthCheck({ json: true });
+    const data = JSON.parse((console.log as ReturnType<typeof vi.fn>).mock.calls[0][0]);
+    expect(data.hosts).toEqual({ orca: null });
+  });
+
   it("outputs valid JSON with clean status", async () => {
     mockLoadState.mockReturnValue(makeState());
     mockExistsSync.mockReturnValue(false);

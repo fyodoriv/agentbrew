@@ -42,6 +42,11 @@ describe("agentbrew-add-catalog-source skill contract", () => {
     ]);
     expect(validateEvals(skillRoot).filter((issue) => issue.severity === "error")).toEqual([]);
   });
+  it("validates catalog entries on hosted CI, not with a local vitest run", () => {
+    const scenario = evalMatching(/validate the entry before opening the PR/i);
+    requireTerms(skillText, ["hosted CI only (hook block-local-tests)", "npx tsc --noEmit && npm run lint:changed"]);
+    requireTerms(expectationText(scenario), ["hosted CI on the head commit", "block-local-tests"]);
+  });
   it("pins shared catalog versus company plugin routing", () => {
     requireTerms(skillText, [
       "Decision tree — which catalog file?",
@@ -137,7 +142,7 @@ describe("agentbrew-add-catalog-source skill contract", () => {
 
   it("keeps eval metadata spec-valid and scenario-rich", () => {
     expect(evals.skill_name).toBe("agentbrew-add-catalog-source");
-    expect(evals.evals).toHaveLength(5);
+    expect(evals.evals).toHaveLength(6);
     expect(new Set(evals.evals.map((skillEval) => skillEval.id)).size).toBe(evals.evals.length);
 
     for (const skillEval of evals.evals) {

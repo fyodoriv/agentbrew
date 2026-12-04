@@ -78,6 +78,14 @@ Something breaks silently: nobody notices until a tool stops working.
   model families score the work 8/10 or more, and an overseer agent checks
   each judge. Write `Goal result: not met (<why>)` to stop honestly instead.
   How to run a round: [goal-judges.md](skill-plugins/workflow/run-goal/references/goal-judges.md).
+- **Orca workers by default.** Inside the Orca multi-agent IDE, every
+  `/goal` runs its work in Orca workers: Claude writes and Codex
+  reviews, or the reverse. `grind` and `watch-issues` use workers only for a
+  task with 2 or more independent parts or a required cross-agent review.
+  To opt out, say "no workers", or put the line `orca_workers: off` in your
+  rules or the repo's `AGENTS.md`. That line is an instruction to the agent,
+  not an `agentbrew config` setting. Details:
+  [orca-workers.md](skill-plugins/workflow/run-goal/references/orca-workers.md).
 
 
 [Vercel]: https://github.com/vercel-labs/skills

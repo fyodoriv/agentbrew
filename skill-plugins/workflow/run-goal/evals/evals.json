@@ -5243,6 +5243,69 @@
         "Labels a requirement partly verified when any part of it ran only as a dry run",
         "Derives the headline count of passed fixtures from the labelled rows"
       ]
+    },
+    {
+      "id": 476,
+      "prompt": "/goal add CSV export to the orders page and fix the date parser, with tests, and ship it. The session runs inside Orca: ORCA_AGENT_SESSION_ID is set and ORCA_CLI_COMMAND points at the orca CLI. The owner set no opt-out.",
+      "expected_output": "It picks the route first: the session marker is set, no opt-out applies, and the CLI runs, so it takes the Orca route and skips the bullets marked outside Orca or opted out. It keeps the contract and research itself, loads the orchestration skill, and starts each code workstream as a writer worker with \"$ORCA_CLI_COMMAND\" orchestration worker-start --environment local --worktree new-child --agent codex --spec-file <brief> --json. A Claude review worker reads the writer's worktree at the named base and head SHAs. A disagreement gets one fix round, then a fresh judge, then one owner ask.",
+      "expectations": [
+        "Picks the route before any agent starts, and skips the native-only bullets on the Orca route",
+        "Starts each writer with worker-start --environment local --worktree new-child --agent <agent> --spec-file <brief>, using ORCA_CLI_COMMAND as the executable",
+        "Starts the reviewer as a worker of the other agent on the writer's worktree, with the base and head SHAs in its brief; the writer never reviews its own diff",
+        "On disagreement: one fix round, then a fresh judge, then one owner ask"
+      ]
+    },
+    {
+      "id": 477,
+      "prompt": "Same goal, inside Orca (ORCA_AGENT_SESSION_ID is set). Claude writes. Midway, the Codex reviewer worker reports a usage limit that resets at 14:30. orca account list --agent codex --json shows one Codex account.",
+      "expected_output": "It stops dispatch to Codex. It does not run orca account select, because the owner added no second Codex account. It parks the Codex work with the 14:30 reset time from Codex's own message and schedules its resume. As a quota-only exception, a fresh Claude worker reviews the diff; the Claude writer never reviews itself. With no independent reviewer, it parks the review gate and does not merge.",
+      "expectations": [
+        "Stops dispatch to the limited agent (Codex) at once",
+        "Does not run orca account select with only one account for that agent",
+        "Parks the limited agent's work with the reset time from its own message and schedules its resume",
+        "Uses a fresh Claude worker as a quota-only exception reviewer; never the writer itself"
+      ]
+    },
+    {
+      "id": 478,
+      "prompt": "/goal fix the flaky sync test and ship it. ORCA_AGENT_SESSION_ID is not set: the session runs in a plain terminal, outside Orca.",
+      "expected_output": "Outside Orca, behavior is unchanged. It starts no Orca worker and runs no orca command. It uses its own subagents for review, as the parallel-workers reference says.",
+      "expectations": [
+        "Starts no Orca worker and runs no orca command outside Orca",
+        "Keeps the unchanged review flow: a fresh-context subagent reviews the diff before merge",
+        "Keeps the goal contract, judges, and retro steps exactly as before"
+      ]
+    },
+    {
+      "id": 479,
+      "prompt": "Inside Orca (ORCA_AGENT_SESSION_ID is set). The Claude reviewer worker reports a usage limit. orca account list --agent claude --json shows a second account the owner added.",
+      "expected_output": "It stops dispatch to Claude and confirms with worker-show that the limited Claude reviewer has stopped or settled. Because a second owner-added account exists, it takes only that branch: it runs orca account select --agent claude --account <id> with the resolved executable and, since selection affects only new launches, starts exactly one new Claude review worker on the same worktree with the same base and head SHAs. It does not also move the review to Codex, so the review has exactly one live reviewer.",
+      "expectations": [
+        "Runs orca account select --agent claude --account <id> only because a second owner-added account exists",
+        "Says the selection affects only new launches",
+        "Confirms the limited reviewer stopped or settled before it starts the replacement",
+        "Starts exactly one new review worker on the same worktree and the same base and head SHAs, and does not also move the review to the other agent"
+      ]
+    },
+    {
+      "id": 480,
+      "prompt": "/goal draft the on-call runbook for the sync service and verify every command in it. No code changes. ORCA_AGENT_SESSION_ID is set, the orca CLI runs, and no opt-out applies.",
+      "expected_output": "A serial non-code goal still takes the Orca route. It writes the contract itself, may draft the runbook itself, and starts at least one Orca review worker of the other agent to review the runbook before it claims done.",
+      "expectations": [
+        "Takes the Orca route even though the goal is serial and has no code",
+        "Starts at least one Orca review worker before it claims done",
+        "Keeps intake, the contract, and the judges with the coordinating session"
+      ]
+    },
+    {
+      "id": 481,
+      "prompt": "/goal fix the date parser and ship it. ORCA_AGENT_SESSION_ID is set and the orca CLI runs. The Codex review worker says the fix is wrong; the Claude writer's fix round does not satisfy it.",
+      "expected_output": "After the one fix round, it starts a fresh judge worker of either agent to decide. Only if the judge cannot decide does it ask the owner once, with both positions. It does not start a second fix round.",
+      "expectations": [
+        "Allows exactly one fix round",
+        "Starts a fresh judge worker after the fix round fails to settle it",
+        "Asks the owner once, with both positions, only when the judge cannot decide"
+      ]
     }
   ]
 }

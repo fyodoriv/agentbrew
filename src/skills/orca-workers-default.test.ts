@@ -1,0 +1,347 @@
+/** run-goal, grind, watch-issues: Orca workers are the default inside Orca (#1590). */
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+
+const ROOT = resolve(import.meta.dirname, "..", "..");
+const WORKFLOW = join(ROOT, "skill-plugins", "workflow");
+const raw = (...parts: string[]) => readFileSync(join(WORKFLOW, ...parts), "utf-8");
+// Flatten line wraps so a phrase matches wherever the markdown breaks it.
+const read = (...parts: string[]) => raw(...parts).replace(/\s+/g, " ");
+const evalsOf = (skill: string) =>
+  JSON.parse(raw(skill, "evals", "evals.json")).evals as Array<{ id: number; prompt: string; expectations: string[] }>;
+
+const runGoal = read("run-goal", "SKILL.md");
+const runGoalLines = raw("run-goal", "SKILL.md").split("\n").length;
+const referenceRaw = raw("run-goal", "references", "orca-workers.md");
+const reference = read("run-goal", "references", "orca-workers.md");
+const NATIVE_ONLY = "**Outside Orca or opted out:**";
+
+/** Fenced `sh` blocks whose first line is `# orca-<name>`, keyed by name. */
+function commandBlocks(markdown: string): Map<string, string> {
+  const blocks = new Map<string, string>();
+  for (const match of markdown.matchAll(/```sh\n# (orca-[a-z-]+)[^\n]*\n([\s\S]*?)```/g)) {
+    blocks.set(match[1], match[2]);
+  }
+  return blocks;
+}
+
+interface Scenario {
+  marker?: boolean;
+  cliFails?: boolean;
+  /** AGENTS.md content at the repo root. */
+  agentsMd?: string;
+  /** Run from `src/` inside a git repo instead of the repo root. */
+  subdir?: boolean;
+  /**
+   * How the executable reaches the block: `path` sets `orca` to the
+   * resolved non-bare executable, `cli-command` sets ORCA_CLI_COMMAND only,
+   * `none` sets neither.
+   */
+  resolved?: "path" | "cli-command" | "none";
+}
+
+const FAKE_CLI = `#!/bin/sh\nfor a in "$@"; do printf '%s\\n' "$a"; done >> "$FAKE_LOG"\necho '<<end>>' >> "$FAKE_LOG"\n[ "\${ORCA_FAKE_FAIL:-0}" = 1 ] && exit 1\nexit 0\n`;
+
+function readCalls(log: string): string[][] {
+  try {
+    return readFileSync(log, "utf-8")
+      .split("<<end>>\n")
+      .filter(Boolean)
+      .map((call) => call.split("\n").filter(Boolean));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Run a script with a fake resolved CLI (`orca-dev`) that logs each call's
+ * argv, and a bare `orca` decoy on PATH that must never run.
+ */
+function runWithFakeOrca(script: string, scenario: Scenario) {
+  const dir = mkdtempSync(join(tmpdir(), "orca-route-"));
+  const bin = join(dir, "bin");
+  const repo = join(dir, "repo");
+  mkdirSync(bin);
+  mkdirSync(repo);
+  const log = join(dir, "calls.log");
+  const decoyLog = join(dir, "decoy.log");
+  const fake = join(bin, "orca-dev");
+  const decoy = join(bin, "orca");
+  writeFileSync(fake, FAKE_CLI.replaceAll("$FAKE_LOG", log));
+  writeFileSync(decoy, FAKE_CLI.replaceAll("$FAKE_LOG", decoyLog));
+  chmodSync(fake, 0o755);
+  chmodSync(decoy, 0o755);
+  const env: NodeJS.ProcessEnv = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null" };
+  delete env.BASH_ENV;
+  delete env.ENV;
+  for (const key of Object.keys(env)) if (key.startsWith("ORCA_")) delete env[key];
+  env.PATH = `${bin}:${process.env.PATH ?? ""}`;
+  if (scenario.marker) env.ORCA_AGENT_SESSION_ID = "placeholder-session";
+  if (scenario.cliFails) env.ORCA_FAKE_FAIL = "1";
+  const resolvedBy = scenario.resolved ?? "path";
+  if (resolvedBy === "cli-command") env.ORCA_CLI_COMMAND = fake;
+  if (scenario.agentsMd) writeFileSync(join(repo, "AGENTS.md"), scenario.agentsMd);
+  let cwd = repo;
+  if (scenario.subdir) {
+    spawnSync("git", ["init", "-q"], { cwd: repo, env });
+    cwd = join(repo, "src");
+    mkdirSync(cwd);
+  }
+  const prelude = [
+    resolvedBy === "path" ? `orca=${fake}` : "",
+    `brief=${dir}/brief.md`,
+    `review_brief=${dir}/review.md`,
+    `writer_worktree=${dir}/wt`,
+    "",
+  ].join("\n");
+  const result = spawnSync("bash", ["-c", prelude + script], { cwd, env, encoding: "utf-8" });
+  return {
+    stdout: result.stdout.trim(),
+    status: result.status,
+    calls: readCalls(log),
+    decoyCalls: readCalls(decoyLog),
+    dir,
+  };
+}
+
+const blocks = commandBlocks(referenceRaw);
+const route = blocks.get("orca-route") ?? "";
+
+describe("Orca workers by default (#1590)", () => {
+  it("run-goal picks the route first and stays under its line cap", () => {
+    expect(runGoal).toMatch(/Pick the route first[\s\S]{0,120}references\/orca-workers\.md/);
+    expect(runGoal).toMatch(/serial non-code goal gets at least one Orca review worker/);
+    expect(runGoal).toContain('skip those marked "Outside Orca or opted out"');
+    expect(runGoal).toMatch(/an Orca review worker on the Orca route, else a subagent/);
+    expect(runGoalLines).toBeLessThan(400);
+  });
+
+  it("checks the session marker, then both opt-outs, then the CLI", () => {
+    expect(reference).toMatch(/Session marker[\s\S]*Opt-out[\s\S]*Usable CLI/);
+    expect(reference).toMatch(/"no workers"/);
+    expect(reference).toMatch(/`AGENTS\.md` hold the line `orca_workers: off`/);
+    expect(reference).toMatch(/not an `agentbrew config` setting/);
+    expect(reference).toContain("ORCA_CLI_COMMAND");
+  });
+
+  it("marks the native-only bullets in execution.md and parallel-workers.md", () => {
+    const execution = raw("run-goal", "references", "execution.md");
+    const parallel = raw("run-goal", "references", "parallel-workers.md");
+    expect(execution).toContain(`${NATIVE_ONLY} parallel workers (subagents)`);
+    expect(execution).toContain(`${NATIVE_ONLY} a subagent that stops on a usage limit`);
+    expect(parallel).toContain(`${NATIVE_ONLY} a guard that caps subagent depth`);
+    expect(parallel).toContain(`${NATIVE_ONLY} when you resume a worker with \`SendMessage\``);
+    expect(parallel).toContain(`${NATIVE_ONLY} review rounds on one PR must converge`);
+    expect(parallel).toContain(`${NATIVE_ONLY} for the whole run, the lead keeps a Monitor`);
+    for (const text of ["**another repo:**", "STALLED is a silence signal", "a check-in judges worker liveness"]) {
+      expect(parallel).toContain(`${NATIVE_ONLY} ${text}`);
+    }
+    expect(execution.replace(/\s+/g, " ")).toContain(
+      `${NATIVE_ONLY} resume each stopped worker with its saved context`,
+    );
+    expect(execution.replace(/\s+/g, " ")).toMatch(/never retry on `unverifiable` liveness/);
+    expect(parallel.replace(/\s+/g, " ")).toContain(
+      'Pick the route first ([orca-workers.md](orca-workers.md)). On the Orca route, skip the parts marked "Outside Orca or opted out"',
+    );
+  });
+
+  it("gives serial non-code goals a review worker and splits writer and reviewer", () => {
+    expect(reference).toMatch(/Serial non-code goal[^.]*at least one Orca review worker/);
+    expect(reference).toMatch(/Claude writes and a Codex worker reviews/);
+    expect(reference).toMatch(/The writer never reviews its own work/);
+    expect(reference).toMatch(/one fix round, then a fresh judge, then one owner ask/i);
+  });
+
+  it("states the quota rules with the real account syntax", () => {
+    expect(reference).toMatch(/Stop dispatch to the limited agent/);
+    expect(reference).toContain('"$orca" account list --agent <codex|claude> --json');
+    expect(reference).toContain('"$orca" account select --agent <codex|claude> --account <id>');
+    expect(reference).toMatch(/affects only new launches/);
+    expect(reference).toMatch(/quota-only exception\. The writer never reviews itself/);
+    expect(reference).toMatch(/park the review gate; do not merge/);
+  });
+
+  it("keeps exactly one live reviewer per review after a quota limit", () => {
+    expect(reference).toMatch(/Each affected review gets exactly one live reviewer/);
+    expect(reference).toMatch(/confirm with `worker-show` that the limited worker has stopped or settled/);
+    expect(reference).toMatch(/take the first branch that applies, and only that one/);
+    expect(reference).toMatch(/Do not also move the review to the other agent/);
+  });
+
+  it("routes other repos, liveness, and restarts through Orca", () => {
+    expect(reference).toMatch(/## Liveness, restarts, and other repos/);
+    expect(reference).toContain("--worktree new-top-level --repo id:<repoId>");
+    expect(reference).toMatch(/Do not create the checkout yourself/);
+    expect(reference).toMatch(/Never retry on `unverifiable`/);
+    expect(reference).toMatch(/with `worker-show` before you resume anything/);
+  });
+
+  it("has one shared task rule where a required review wins over size", () => {
+    expect(reference).toMatch(/One shared rule for `grind` and `watch-issues`/);
+    expect(reference).toMatch(/A required cross-agent review wins over size/);
+    expect(reference).toMatch(/Coverage: only `grind` and `watch-issues`/);
+    const loop = read("grind", "references", "the-loop.md");
+    expect(read("grind", "SKILL.md")).toMatch(
+      /pick the route with the task rule in `run-goal` `references\/orca-workers\.md`/,
+    );
+    const watch = read("watch-issues", "SKILL.md");
+    for (const text of [loop, watch]) {
+      expect(text).toContain("ORCA_AGENT_SESSION_ID");
+      expect(text).toContain('"no workers"');
+      expect(text).toMatch(/`orca_workers: off`[^.]*owner's rules or the repo's `AGENTS\.md`/);
+      expect(text).toMatch(/2 or more independent parts/);
+      expect(text).toMatch(/review wins over size|cross-agent review wins over size/);
+    }
+    expect(loop).toMatch(/4e[\s\S]*pick the route[\s\S]*4f/);
+  });
+
+  it("documents the default and both opt-outs in the README", () => {
+    const readme = readFileSync(join(ROOT, "README.md"), "utf-8").replace(/\s+/g, " ");
+    expect(readme).toMatch(/Orca workers by default/);
+    expect(readme).toMatch(/say "no workers", or put the line `orca_workers: off`/);
+    expect(readme).toMatch(/not an `agentbrew config` setting/);
+  });
+});
+
+describe("Orca route and start recipes (fake orca on PATH)", () => {
+  it("has the route and both start blocks", () => {
+    expect([...blocks.keys()].sort()).toEqual(["orca-route", "orca-start-reviewer", "orca-start-writer"]);
+  });
+
+  it("makes zero Orca calls without the session marker", () => {
+    const run = runWithFakeOrca(route, {});
+    expect(run.stdout).toBe("native");
+    expect(run.calls).toEqual([]);
+  });
+
+  it("makes zero Orca calls when the repo AGENTS.md opts out", () => {
+    const run = runWithFakeOrca(route, { marker: true, agentsMd: "# Rules\n\n- `orca_workers: off`\n" });
+    expect(run.stdout).toBe("native");
+    expect(run.calls).toEqual([]);
+  });
+
+  it("does not opt out on prose that only mentions the line", () => {
+    const run = runWithFakeOrca(route, { marker: true, agentsMd: "Write `orca_workers: off` to opt out.\n" });
+    expect(run.stdout).toBe("orca");
+  });
+
+  it("falls back to native when the CLI does not run", () => {
+    const run = runWithFakeOrca(route, { marker: true, cliFails: true });
+    expect(run.stdout).toBe("native");
+    expect(run.calls).toEqual([["orchestration", "worker-start", "--help"]]);
+  });
+
+  it("starts the writer and the reviewer with the exact arguments", () => {
+    const script = [route, blocks.get("orca-start-writer"), blocks.get("orca-start-reviewer")].join("\n");
+    const run = runWithFakeOrca(script, { marker: true });
+    expect(run.status).toBe(0);
+    expect(run.stdout).toBe("orca");
+    expect(run.calls).toEqual([
+      ["orchestration", "worker-start", "--help"],
+      [
+        "orchestration",
+        "worker-start",
+        "--environment",
+        "local",
+        "--worktree",
+        "new-child",
+        "--agent",
+        "codex",
+        "--spec-file",
+        `${run.dir}/brief.md`,
+        "--json",
+      ],
+      [
+        "orchestration",
+        "worker-start",
+        "--environment",
+        "local",
+        "--worktree",
+        `path:${run.dir}/wt`,
+        "--agent",
+        "claude",
+        "--spec-file",
+        `${run.dir}/review.md`,
+        "--json",
+      ],
+    ]);
+  });
+
+  it("makes zero Orca calls when the repo root opts out and the check runs from a subdirectory", () => {
+    const run = runWithFakeOrca(route, {
+      marker: true,
+      subdir: true,
+      agentsMd: "# Rules\n\n- `orca_workers: off`\n",
+    });
+    expect(run.stdout).toBe("native");
+    expect(run.calls).toEqual([]);
+  });
+
+  it("keeps the resolved non-bare executable when ORCA_CLI_COMMAND is unset", () => {
+    const run = runWithFakeOrca(`${route}\n${blocks.get("orca-start-writer")}`, { marker: true, resolved: "path" });
+    expect(run.stdout).toBe("orca");
+    expect(run.calls).toHaveLength(2);
+    expect(run.decoyCalls).toEqual([]);
+  });
+
+  it("uses ORCA_CLI_COMMAND when nothing else was resolved", () => {
+    const run = runWithFakeOrca(`${route}\n${blocks.get("orca-start-writer")}`, {
+      marker: true,
+      resolved: "cli-command",
+    });
+    expect(run.stdout).toBe("orca");
+    expect(run.calls).toHaveLength(2);
+    expect(run.decoyCalls).toEqual([]);
+  });
+
+  it("never falls back to a bare orca on PATH", () => {
+    const run = runWithFakeOrca(route, { marker: true, resolved: "none" });
+    expect(run.stdout).toBe("native");
+    expect(run.calls).toEqual([]);
+    expect(run.decoyCalls).toEqual([]);
+  });
+});
+
+describe("Orca evals", () => {
+  for (const skill of ["run-goal", "grind", "watch-issues"]) {
+    it(`${skill}: has inside, outside, and opt-out or inline cases, each with 3+ expectations`, () => {
+      const evals = evalsOf(skill);
+      const orca = evals.filter((e) => /ORCA_AGENT_SESSION_ID/.test(e.prompt));
+      expect(orca.length).toBeGreaterThanOrEqual(4);
+      // skills:coverage needs at least 3 expectations per eval.
+      for (const e of orca) expect(e.expectations.length).toBeGreaterThanOrEqual(3);
+      expect(orca.some((e) => /ORCA_AGENT_SESSION_ID is not set/.test(e.prompt))).toBe(true);
+      const all = orca.map((e) => e.expectations.join(" ")).join(" ");
+      expect(all).toMatch(/Orca (review )?worker/i);
+      if (skill !== "run-goal") expect(all).toMatch(/no Orca (worker|call)/i);
+      expect(new Set(evals.map((e) => e.id)).size).toBe(evals.length);
+    });
+  }
+
+  it("run-goal covers one and two accounts, serial non-code goals, and disagreement", () => {
+    const prompts = evalsOf("run-goal")
+      .filter((e) => /ORCA_AGENT_SESSION_ID/.test(e.prompt))
+      .map((e) => e.prompt)
+      .join(" ");
+    expect(prompts).toMatch(/shows one Codex account/);
+    expect(prompts).toMatch(/shows a second account/);
+    expect(prompts).toMatch(/No code changes/);
+    expect(prompts).toMatch(/fix round does not satisfy it/);
+  });
+
+  it("run-goal expects exactly one reviewer after a two-account quota switch", () => {
+    const twoAccounts = evalsOf("run-goal").find((e) => /shows a second account/.test(e.prompt));
+    const expected = twoAccounts?.expectations.join(" ") ?? "";
+    expect(expected).toMatch(/stopped or settled before it starts the replacement/);
+    expect(expected).toMatch(/exactly one new review worker/);
+    expect(expected).toMatch(/does not also move the review to the other agent/);
+  });
+
+  it("grind covers a single-file task that requires a cross-agent review", () => {
+    const grind = evalsOf("grind").find((e) => /cross-agent review is required/.test(e.prompt));
+    expect(grind?.expectations.join(" ")).toMatch(/Does not keep the review inline/);
+  });
+});

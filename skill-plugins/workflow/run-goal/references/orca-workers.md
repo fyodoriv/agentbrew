@@ -1,0 +1,160 @@
+# Orca workers for goals and tasks
+
+Read this when a goal or a task runs inside Orca, a multi-agent IDE. Orca
+workers are agents in their own worktrees that report back to you.
+
+Contents: Pick the route first · Goals on the Orca route · Start recipes ·
+Disagreement · Quota limits · Liveness, restarts, and other repos · Tasks
+(grind, watch-issues)
+
+## Pick the route first
+
+Pick the route once, at the start of execution, before any agent starts.
+Check in this order:
+
+1. **Session marker.** `ORCA_AGENT_SESSION_ID` is not set: native route.
+   Make no Orca call.
+2. **Opt-out.** The owner said "no workers", or their rules or the repo's
+   `AGENTS.md` hold the line `orca_workers: off`: native route. This line is
+   an instruction in a rules file, not an `agentbrew config` setting.
+3. **Usable CLI.** The Orca CLI runs `orchestration worker-start --help`:
+   Orca route. Else native route.
+
+Set `orca` to the executable the `orchestration` skill resolved
+(`ORCA_CLI_COMMAND` when it is set, for example `orca-dev` in a dev
+checkout). Never replace it with a bare `orca`: on Linux that can be the
+screen reader. Run the check from inside the target repo. It reads
+`AGENTS.md` and `CLAUDE.md` at the repo root (`git rev-parse
+--show-toplevel`) and in the current directory. It covers steps 1, 3, and
+that part of step 2. You check the chat and the owner rules you loaded for
+step 2 yourself.
+
+```sh
+# orca-route: prints "orca" or "native"
+orca="${orca:-${ORCA_CLI_COMMAND:-}}"
+root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+if [ -z "${ORCA_AGENT_SESSION_ID:-}" ] || [ -z "$orca" ]; then
+  echo native
+elif grep -qsxE '[[:space:]>*-]*`?orca_workers: off`?[[:space:]]*' \
+  "$root/AGENTS.md" "$root/CLAUDE.md" AGENTS.md CLAUDE.md; then
+  echo native
+elif "$orca" orchestration worker-start --help >/dev/null 2>&1; then
+  echo orca
+else
+  echo native
+fi
+```
+
+- **Native route:** behavior is unchanged. Follow every bullet of
+  [execution.md](execution.md) and [parallel-workers.md](parallel-workers.md).
+- **Orca route:** skip the bullets marked "Outside Orca or opted out" there:
+  native subagent spawns, review subagents, `SendMessage` fix rounds and
+  resumes, self-review when a depth cap blocks, your own checkout for
+  another repo, and the `stalled-agents.py` watch and its liveness rules.
+  Use the `orchestration` skill's dispatch handles and mail instead (see
+  Liveness, restarts, and other repos). The shared rules apply on both
+  routes: the base commit, the heavy-run queue, the repo gate, fresh
+  evidence, merges, and judges.
+
+## Goals on the Orca route
+
+- **Default on, for every goal.** Load the `orchestration` skill first.
+  Intake, the contract, and the judges stay with you.
+- **Parallel or code work:** each workstream runs in a writer worker.
+- **Serial non-code goal** (for example, draft and verify one runbook): you
+  may do the work yourself, but at least one Orca review worker reviews the
+  result before you claim done.
+- **Write and review split:** Claude writes and a Codex worker reviews, or
+  Codex writes and a Claude worker reviews. The writer never reviews its
+  own work.
+
+## Start recipes
+
+Write each brief to a file outside every worktree a worker may remove.
+A writer brief holds the task, the base commit, and the delivery rules.
+
+```sh
+# orca-start-writer
+"$orca" orchestration worker-start --environment local --worktree new-child \
+  --agent codex --spec-file "$brief" --json
+```
+
+The reviewer reads the writer's worktree and does not edit it. Its brief
+names the PR number (or the worktree path) and the exact base and head SHAs
+to diff (`git diff <base>..<head>`).
+
+```sh
+# orca-start-reviewer
+"$orca" orchestration worker-start --environment local \
+  --worktree "path:$writer_worktree" \
+  --agent claude --spec-file "$review_brief" --json
+```
+
+Swap `codex` and `claude` when Claude writes. Use the `orchestration`
+skill's placement rules for folders and other repos.
+
+## Disagreement
+
+Allow one fix round, then a fresh judge, then one owner ask. The fresh
+judge is a new worker of either agent. Ask the owner only when the judge
+cannot decide, and give both positions.
+
+## Quota limits
+
+When an agent reports a usage limit:
+
+1. Stop dispatch to the limited agent.
+2. List its accounts: `"$orca" account list --agent <codex|claude> --json`.
+3. Each affected review gets exactly one live reviewer. Before you start a
+   replacement, confirm with `worker-show` that the limited worker has
+   stopped or settled. Then take the first branch that applies, and only
+   that one:
+   - **A second account the owner added:** run
+     `"$orca" account select --agent <codex|claude> --account <id>`. This
+     affects only new launches. Start one new review worker of the same
+     agent on the same worktree and the same base and head. Do not also
+     move the review to the other agent.
+   - **No second account:** start one fresh review worker of the other
+     agent. When that is the writer's own agent, this is a quota-only
+     exception. The writer never reviews itself.
+   - **No independent reviewer left:** park the review gate; do not merge.
+4. Without a second account, park the limited agent's writing work with the
+   reset time from the agent's own message, and schedule its resume.
+
+## Liveness, restarts, and other repos
+
+- **Another repo:** let `worker-start` place the worker, with the
+  `orchestration` skill's placement rules (for example `--worktree
+  new-top-level --repo id:<repoId> --name <name>`). Do not create the
+  checkout yourself.
+- **Liveness:** follow Orca's escalation, not a transcript silence script.
+  An `escalation` with `stopReason` means the worker stopped without
+  `worker_done`. For `lost`, inspect `worker-show` first: the agent may
+  still run. For `exited`, the exit is confirmed: retry it with
+  `--retry-of` or report it.
+- **Never retry on `unverifiable`:** that liveness does not authorize mail
+  or a retry. Report the uncertainty instead.
+- **After a session restart:** re-measure from `origin` and list each
+  worktree's state, as on the native route. Then read each dispatch's state
+  with `worker-show` before you resume anything.
+
+## Tasks (grind, watch-issues)
+
+One shared rule for `grind` and `watch-issues`. Apply it per task, at the
+implementation step, before any worker or subagent starts:
+
+1. Pick the route as above: session marker first, then both opt-outs, then
+   the CLI.
+2. **Native route:** unchanged. Subagents follow the skill's own rules.
+3. **Orca route:** use Orca workers when the task has 2 or more independent
+   parts, or needs a cross-agent review. A required cross-agent review wins
+   over size: a single-file task that needs one gets one Orca review worker.
+   Any other small single-file task stays inline.
+4. Read-only exploration subagents stay allowed on both routes.
+
+Coverage: only `grind` and `watch-issues` carry this rule. `next-task`
+(tasks.md repo) and `ship-it` (dotfiles) do not yet.
+
+Cost: a worker start takes about 10 s and a fresh context. A goal pays it
+back with parallel work and a review that does not share the writer's
+context.

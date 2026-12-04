@@ -16,7 +16,7 @@ Contents: During execution · Skill discovery and command identity · Gate exit 
   background agent a time box and tell it to write each result file as soon
   as it is done. A watchdog that times out with few files means a stalled
   agent: stop it, keep what it wrote, and relaunch smaller.
-- A subagent that stops on a usage limit keeps its work. After the reset,
+- **Outside Orca or opted out:** a subagent that stops on a usage limit keeps its work. After the reset,
   resume it with `SendMessage`; do not redo its work or start a new agent.
 - Research subagents use web fetch and search only, never browser tools: a
   browser call can hang for hours. Give each fact two fetch attempts, then
@@ -66,7 +66,7 @@ Contents: During execution · Skill discovery and command identity · Gate exit 
   machine), not only in a quiet or exclusive slot. One gate had 0 false
   alarms in 5 quiet runs and 2 in 20 on the real path.
 - Log each non-obvious decision in one line: what you chose, and why.
-- Parallel workers (subagents): give them one shared brief file with the
+- **Outside Orca or opted out:** parallel workers (subagents): give them one shared brief file with the
   delivery rules, unique log names (`$TMPDIR` is shared), and the exact base
   commit (`git rev-parse HEAD` at spawn) with "do not move the base". Keep
   within the user's parallel cap. The cap also counts the review subagent each
@@ -103,9 +103,12 @@ Contents: During execution · Skill discovery and command identity · Gate exit 
   user's own limit is removed, not patched, with a test that it stays gone.
 - After a session restart (`/goal continue …`, or workers reported as
   stopped): re-measure from `origin` first, then list every worktree with
-  its commits ahead, uncommitted files, and push state. Resume each stopped
-  worker with its saved context (`SendMessage` to its id) and give it that
-  state; never assume a stopped worker's PR landed.
+  its commits ahead, uncommitted files, and push state. Never assume a
+  stopped worker's PR landed. **Outside Orca or opted out:** resume each
+  stopped worker with its saved context (`SendMessage` to its id) and give
+  it that state. On the Orca route, read each dispatch with `worker-show`
+  and follow the Orca escalation; never retry on `unverifiable` liveness
+  ([orca-workers.md](orca-workers.md), Liveness, restarts, and other repos).
 - After a usage-limit gap, check that each step produced its output, not
   only that it exited 0. A judge step that scored 0 items failed; rerun
   only that step.

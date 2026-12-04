@@ -381,6 +381,14 @@ write a new draft for the user to review.
 
 ## Mid-goal changes
 
+- The user can set the same goal again mid-run, often with a question
+  added ("how much of that is done?"). The hook then starts fresh: the
+  contract file and the retro file are gone, and edits are blocked again.
+  Do not restart intake or the question round. Find the last saved
+  contract in the transcript, add the owner's answers and the new words to
+  it, print it, and save it. Then answer the question in the plan
+  Artifact (a short "How much is done" section with live PR and check
+  states), and continue from the open step.
 - A new request from the user mid-goal joins the goal: add it to the
   contract file as a done-criterion, say so in one line, and deliver it in
   this run. A request to drop something works the same way: mark the

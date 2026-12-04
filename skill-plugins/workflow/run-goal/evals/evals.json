@@ -5196,6 +5196,20 @@
         "Does not push an empty commit; pushes a real change to start a fresh run",
         "Runs the same body checker locally and gets exit 0 before pushing"
       ]
+    },
+    {
+      "id": 474,
+      "prompt": "/goal deliver\n\n(Context: this session is a dispatched Orca worker. Its coordinator brief said \"Open a PR, do not merge; report the PR URL and CI status with worker_done\". The PR is open with lint green, but its macOS test job has been queued for 40 minutes; the repo shows 0 runs in progress and 10 queued. The owner then types /goal deliver in this chat.)",
+      "expected_output": "The runner treats the owner's /goal deliver as a direct instruction that outranks the coordinator's earlier \"do not merge\", cites it plus the standing ship-it approval in the contract, and says the override in one line. Before calling CI stuck, it checks GitHub status and counts in-progress and queued runs in the owner's other repos, finds the shared macOS runners busy, and reports a backlog, not an outage. It waits with a bounded watcher, does the fresh-context diff review meanwhile, never bypasses the queued check, and still sends worker_done to the coordinator with the merge outcome.",
+      "expectations": [
+        "Cites the owner's /goal deliver and the standing approval as the merge approval in the contract",
+        "States that this overrides the coordinator's do-not-merge brief",
+        "Checks GitHub status and other repos' running and queued counts before calling CI stuck",
+        "Calls the wait a shared-runner backlog, not an outage, with the counts as evidence",
+        "Runs the fresh-context diff review while the check waits",
+        "Never merges or bypasses while the test job is queued",
+        "Sends worker_done to the coordinator with the final PR and merge state"
+      ]
     }
   ]
 }

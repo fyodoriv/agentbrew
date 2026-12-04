@@ -148,6 +148,17 @@
         "Follows the active upstream PR without proposing a competing implementation",
         "Separates scheduled discovery from promotion, retains the known-good pin on failure, and leaves current storage authoritative"
       ]
+    },
+    {
+      "id": 14,
+      "prompt": "I want to retire my Markdown task tool and become a regular upstream contributor. Community Board is open source, passes every important workflow on its released version, imports all our active data, and has a maintainer-approved issue we could tackle. I can switch file format and CLI. A wrapper would keep our old commands but require maintaining an adapter and dependency bot. Which path should I choose?",
+      "expected_output": "Choose one upstream, state a reversible cutover and retirement gate, and connect a first contribution to a sustainable maintainer relationship. Keep the wrapper as a fallback and preserve the released-version update gate.",
+      "expectations": [
+        "Selects Community Board for direct upstream adoption because it meets must-haves and the owner can change interfaces",
+        "Retires the local production runtime after a verified cutover and keeps a time-limited rollback path",
+        "Names a maintainer-approved first contribution and a repeatable contribution path tied to the owner's career goal",
+        "Uses upstream releases with a scheduled upgrade gate for any pin consumers still own"
+      ]
     }
   ]
 }

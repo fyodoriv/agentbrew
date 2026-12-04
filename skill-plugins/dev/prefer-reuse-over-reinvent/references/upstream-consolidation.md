@@ -39,6 +39,9 @@ lookup, interrupted write, or two workers racing. Keep customer data and live
 credentials out of the fixture. If the owner requests Orca or a model, use the
 available runner's documented launch and model options. Record a successful
 receipt and actual output. Use independent review when available and authorized.
+Before a fault injection, assert its precondition and print it, for example
+that the task is running before you kill its daemon. A paused queue once made
+a crash test pass for the wrong reason.
 
 ## Decide what to adopt
 
@@ -59,6 +62,12 @@ Make each required behavior traceable to one upstream or one explicit remaining
 responsibility. Name the owner of each store, data translation, process, and
 test. A thin mediator owns only essential compatibility or policy and delegates
 storage, sync, locking, and scheduling where upstream provides them.
+
+Measure maintenance by churn as well as size. Count the commits and fix
+commits that touched each retirable file set over a fixed window, and report
+both shares. Small files that churn often can carry twice their line share of
+the work. Set the success and pivot thresholds on the measured share, and
+report a miss plainly with the narrower wins.
 
 Estimate one-time migration work and recurring owner work for each option.
 Count release fixes, dependency PRs, compatibility changes, on-call recovery,

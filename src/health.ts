@@ -3,6 +3,7 @@ import { getConfigServers, getStateSources } from "./agentfile.js";
 import { checkRetiredModsDrift } from "./catalog/claude-plugin.js";
 import { installedSkillClashes } from "./catalog/skill-owners.js";
 import { builtCliRoot, checkCliBuildDrift, rebuildCli } from "./cli-build-health.js";
+import { detectHosts, orcaHostCiLines, orcaHostLines } from "./core/hosts.js";
 import type { DriftItem } from "./drift.js";
 import {
   checkAgentDefsDrift,
@@ -47,6 +48,8 @@ function outputHealthJson(state: AgentBrewState, allDrift: DriftItem[], userAddi
     status: allDrift.length === 0 ? "clean" : "drift",
     drift: allDrift,
     autoRepair: probeAutoRepairHealth(),
+    // Apps that host agents and change their config homes (null when absent).
+    hosts: detectHosts(),
     // User-created skills/commands/MCP servers are NOT drift — they are
     // intentional additions agentbrew will never touch. Reported as a
     // separate field so JSON consumers can see them without inflating the
@@ -80,6 +83,11 @@ function outputHealthCi(
   console.log(
     `agents=${detectedAgents.length} servers=${getConfigServers().length} sources=${getStateSources(state).length}`,
   );
+  const { orca } = detectHosts();
+  if (orca) {
+    for (const line of orcaHostCiLines(orca)) console.log(line);
+    for (const warning of orca.warnings) console.log(`warning: orca [host] ${warning}`);
+  }
   if (userAdditions.length > 0) {
     // Informational only — never fails CI, never counted as drift.
     console.log(`user-additions=${userAdditions.length}`);
@@ -108,6 +116,10 @@ function printHealthHeader(state: AgentBrewState): void {
   console.log(`  Agents: ${detectedAgents.length} detected`);
   console.log(`  MCP servers: ${getConfigServers().length} registered`);
   console.log(`  Sources: ${getStateSources(state).length} tracked`);
+  const { orca } = detectHosts();
+  if (!orca) return;
+  console.log(`  Host: ${orcaHostLines(orca).join("; ")}`);
+  for (const warning of orca.warnings) console.log(chalk.yellow(`  ${ICON_WARNING} ${warning}`));
 }
 
 /** The fix for one drift item, dimmed, for human output. */

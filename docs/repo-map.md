@@ -15,7 +15,8 @@ agentbrew/
 │   ├── sync/                       # Sync engines (mcp-sync, rules-sync, skills-sync, etc.)
 │   ├── mcp/                        # MCP management (adapters, mcp-git, mcp-setup, mcp-status, mcp-validation, mcp-wizard, etc.)
 │   ├── skills/                     # Skill tools (init-skill, validate, skill-versions, etc.)
-│   ├── core/                       # Core infra (agents.yaml, context, env-sanitize, errors, logger, state-manager, transforms)
+│   ├── core/                       # Core infra (agents.yaml, context, env-sanitize, errors, hosts, logger, state-manager, transforms)
+│   │   └── hosts.ts                # Host apps that run agents (Orca): env and file detection for status
 │   ├── ui/                         # Terminal output icons (agentbrew has no UI)
 │   ├── health.ts                   # Drift detection + auto-repair
 │   ├── portable.ts                 # Config export/import as portable bundles

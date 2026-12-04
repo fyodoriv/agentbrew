@@ -22,6 +22,30 @@ On macOS, Codex checks also look for `ChatGPT.app` in `/Applications` and the
 user's Applications folder. The terminal CLI and desktop host are separate
 installations; use `brew install --cask chatgpt` for the desktop host.
 
+## Hosts: Orca
+
+A host is an app that runs agents and changes where they read config. A host
+is not an agent: sync does not write into it. `src/core/hosts.ts` detects
+hosts.
+
+Orca (`com.stablyai.orca`) runs Claude Code and Codex in its own panes.
+agentbrew finds it from the `ORCA_APP_VERSION` and `ORCA_USER_DATA_PATH` env
+vars, or from `Orca.app` in `/Applications` or `~/Applications`. Detection
+reads only env vars and files. It never calls the Orca socket.
+
+When Orca is found, `agentbrew status`, `status --verbose`, and the doctor
+(`status --ci`) print:
+
+- the Orca version (from the env var, else the app's `Info.plist`),
+- the Orca user-data dir, by default `~/Library/Application Support/orca`,
+- both Codex homes: the system `~/.codex`, and Orca's
+  `~/Library/Application Support/orca/codex-runtime-home/home`. Codex in an
+  Orca pane reads Orca's home, not `~/.codex`.
+
+`agentbrew status --json` puts the same data under `hosts.orca`. It is `null`
+when Orca is absent. When the Orca env is set but the app is not found,
+status prints a warning. The warning is not drift.
+
 ## Skills that are not shared
 
 Status reports real skill folders with a `SKILL.md` under a detected agent's

@@ -76,8 +76,8 @@ overlays and their `catalog-overlay.yaml` merge.)
 
    # For generic entries, the loadCatalog tests cover the schema.
    # agentbrew tests run on hosted CI only (hook block-local-tests), so
-   # push the branch and read the CI result for this file:
-   #   src/catalog/catalog.test.ts
+   # push the branch and read the CI result of this command:
+   #   npx vitest run src/catalog/catalog.test.ts
    npx tsc --noEmit && npm run lint:changed
    ```
 

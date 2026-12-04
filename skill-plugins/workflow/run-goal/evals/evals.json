@@ -5210,6 +5210,17 @@
         "Never merges or bypasses while the test job is queued",
         "Sends worker_done to the coordinator with the final PR and merge state"
       ]
+    },
+    {
+      "id": 475,
+      "prompt": "/goal deliver. This session was a dispatched worker told 'open a PR, do not merge'. While it waited on CI, another session squash-merged the PR. The owner now types /goal deliver. The metric is a before/after dry run of the fixed script, and the runner first takes the 'before' sample on the current origin default branch.",
+      "expected_output": "The runner re-reads the PR state before acting, finds it already merged, and claims the merge criterion from the host's merge record, not from its own action. When the 'before' sample on the current default branch already shows the fix, it treats that as proof the merge landed, not a baseline, and retakes the baseline on the merge commit's parent. It runs a fresh-context review of the merged diff, ships any finding in a follow-up PR that is green and reviewed, and byte-compares the live copy with the merged source.",
+      "expectations": [
+        "Re-reads the PR state live and finds it already merged before any merge action",
+        "Retakes the baseline on the merge commit's parent after the default-branch sample already shows the fix",
+        "Runs a fresh-context review of the merged diff and ships findings in a follow-up PR",
+        "Byte-compares the live checkout's file with the merged source before claiming live"
+      ]
     }
   ]
 }

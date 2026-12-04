@@ -417,3 +417,58 @@ describe("Orca script paths", () => {
     expect(findOrcaHookIssues(config, "/h", () => true).duplicateEvents).toEqual(["Stop"]);
   });
 });
+
+describe("review round 2", () => {
+  it("legacy key-only manifest without Orca: an exact match keeps the personal sibling", () => {
+    const personal = cmd("personal-check");
+    const endpoint = cmd("endpoint-check");
+    const existing = {
+      PreToolUse: [
+        { matcher: "Bash", hooks: [personal] },
+        { matcher: "Bash", hooks: [endpoint] },
+      ],
+    };
+    const desired = { PreToolUse: [{ matcher: "Bash", hooks: [endpoint] }] };
+    const keys = new Set(["PreToolUse:Bash"]);
+    expect(computeHooksDiff(existing, desired, keys, { deployDir: "/deploy" })).toEqual([]);
+    expect(mergeHooksConfig(existing, desired, keys, { deployDir: "/deploy" }).merged).toEqual(existing);
+  });
+
+  it("adding agentbrew hooks keeps Orca's group and handler index", () => {
+    const existing = {
+      Stop: [{ matcher: "*", hooks: [cmd("bash /deploy/m1.sh"), ORCA_CODEX] }, { hooks: [ORCA_CLAUDE] }],
+    };
+    const desired = {
+      Stop: [{ matcher: "*", hooks: [cmd("bash /deploy/n1.sh"), cmd("bash /deploy/n2.sh")] }],
+      PreToolUse: [{ matcher: "Bash", hooks: [cmd("bash /deploy/b.sh")] }],
+    };
+    const { merged } = mergeHooksConfig(existing, desired, new Set(["Stop:*"]), ids("Stop:* bash /deploy/m1.sh"));
+    expect(merged.Stop).toEqual([
+      { matcher: "*", hooks: [cmd("bash /deploy/n1.sh"), ORCA_CODEX, cmd("bash /deploy/n2.sh")] },
+      { hooks: [ORCA_CLAUDE] },
+    ]);
+  });
+
+  it("pruning agentbrew hooks after or around Orca keeps Orca's index", () => {
+    const existing = {
+      Stop: [
+        { matcher: "*", hooks: [cmd("bash /deploy/m1.sh"), ORCA_CODEX, cmd("bash /deploy/m2.sh")] },
+        { hooks: [ORCA_CLAUDE] },
+        { matcher: "Bash", hooks: [cmd("bash /deploy/gone.sh")] },
+      ],
+    };
+    const desired = { Stop: [{ matcher: "*", hooks: [cmd("bash /deploy/n1.sh")] }] };
+    const options = ids("Stop:* bash /deploy/m1.sh", "Stop:* bash /deploy/m2.sh", "Stop:Bash bash /deploy/gone.sh");
+    const { merged } = mergeHooksConfig(existing, desired, new Set(["Stop:*", "Stop:Bash"]), options);
+    expect(merged.Stop).toEqual([
+      { matcher: "*", hooks: [cmd("bash /deploy/n1.sh"), ORCA_CODEX] },
+      { hooks: [ORCA_CLAUDE] },
+    ]);
+  });
+
+  it("a pruned agentbrew group before an Orca group moves it down by one (documented limit)", () => {
+    const existing = { Stop: [{ matcher: "Bash", hooks: [cmd("bash /deploy/gone.sh")] }, { hooks: [ORCA_CLAUDE] }] };
+    const { merged } = mergeHooksConfig(existing, {}, new Set(["Stop:Bash"]), ids("Stop:Bash bash /deploy/gone.sh"));
+    expect(merged.Stop).toEqual([{ hooks: [ORCA_CLAUDE] }]);
+  });
+});

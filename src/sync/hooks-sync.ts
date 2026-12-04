@@ -176,6 +176,8 @@ interface OwnerContext {
   desiredIds: Set<string>;
   previousManagedKeys: Set<string>;
   options: OwnershipOptions;
+  /** Keys whose desired hooks are all in the file already (legacy manifests only). */
+  exactKeys: Set<string>;
 }
 
 function hookOwner(event: string, group: ClaudeHookGroup, item: ClaudeHookItem, ctx: OwnerContext): HookOwner {
@@ -186,8 +188,24 @@ function hookOwner(event: string, group: ClaudeHookGroup, item: ClaudeHookItem, 
   if (hasHookId(desiredIds, event, group.matcher, item)) return "agentbrew";
   if (options.previousManagedIds)
     return hasHookId(options.previousManagedIds, event, group.matcher, item) ? "agentbrew" : "other";
+  // A legacy manifest records keys, not hooks. A script in deployDir is
+  // agentbrew's. When the desired hooks are already in the file, a sibling
+  // with the same key needs that evidence; otherwise the old matcher rule
+  // stays, so an update or a prune still replaces the old managed hook.
   const deployDir = options.deployDir ?? defaultDeployDir();
-  return group.matcher !== undefined || (item.command ?? "").includes(deployDir) ? "agentbrew" : "other";
+  if ((item.command ?? "").includes(deployDir)) return "agentbrew";
+  if (ctx.exactKeys.has(hookKey(event, group.matcher))) return "other";
+  return group.matcher !== undefined ? "agentbrew" : "other";
+}
+
+/** Keys whose desired hooks all appear in the existing groups with the same key. */
+function exactlyPresentKeys(event: string, existingGroups: ClaudeHookGroup[], desiredGroups: ClaudeHookGroup[]) {
+  const current = new Set(managedHookIdsForConfig({ [event]: existingGroups }));
+  return new Set(
+    desiredGroups
+      .filter((group) => group.hooks.every((item) => current.has(hookItemId(event, group.matcher, item))))
+      .map((group) => hookKey(event, group.matcher)),
+  );
 }
 
 /** Drop desired hooks that are already an Orca hook in the same group key: Orca owns that entry. */
@@ -230,13 +248,36 @@ function desiredTargets(existingGroups: ClaudeHookGroup[], owners: HookOwner[][]
       .map((group, index) => ({ group, index }))
       .filter(({ group, index }) => matcherOf(group) === matcherOf(desired) && !used.has(index))
       .map(({ index }) => index);
-    const pure = candidates.find((i) => owners[i].length > 0 && owners[i].every((owner) => owner === "agentbrew"));
+    const isPure = (i: number) => owners[i].length > 0 && owners[i].every((owner) => owner === "agentbrew");
+    const same = (i: number) => JSON.stringify(existingGroups[i].hooks) === JSON.stringify(desired.hooks);
+    const pure = candidates.find((i) => isPure(i) && same(i)) ?? candidates.find(isPure);
     const index = pure ?? candidates.find((i) => owners[i].includes("agentbrew"));
     if (index === undefined) continue;
     used.add(index);
     targets.set(index, { desired, pure: index === pure });
   }
   return targets;
+}
+
+/**
+ * Put desired hooks into one group. Desired hooks reuse agentbrew's handler
+ * positions one by one, so other hooks keep their index. Extra desired hooks
+ * go right after agentbrew's last position, or at the end of the group when an
+ * Orca hook follows it. A removed agentbrew hook before an Orca hook still
+ * moves that Orca hook down by one: a JSON array cannot keep an empty slot.
+ */
+function placeDesiredHooks(items: ClaudeHookItem[], owners: HookOwner[], desired: ClaudeHookItem[]): ClaudeHookItem[] {
+  const lastManaged = owners.lastIndexOf("agentbrew");
+  const orcaAfter = owners.slice(lastManaged + 1).includes("orca");
+  const out: ClaudeHookItem[] = [];
+  let next = 0;
+  items.forEach((item, j) => {
+    if (owners[j] !== "agentbrew") out.push(item);
+    else if (next < desired.length) out.push(desired[next++]);
+    if (j === lastManaged && !orcaAfter) out.push(...desired.slice(next));
+  });
+  if (orcaAfter) out.push(...desired.slice(next));
+  return out;
 }
 
 /**
@@ -254,8 +295,9 @@ function planEvent(
 ): EventPlan {
   const desiredGroups = withoutOrcaCollisions(event, existingGroups, allDesired);
   const desiredIds = new Set(managedHookIdsForConfig({ [event]: desiredGroups }));
+  const exactKeys = exactlyPresentKeys(event, existingGroups, desiredGroups);
   const owners = existingGroups.map((group) =>
-    group.hooks.map((item) => hookOwner(event, group, item, { desiredIds, previousManagedKeys, options })),
+    group.hooks.map((item) => hookOwner(event, group, item, { desiredIds, previousManagedKeys, options, exactKeys })),
   );
   const targets = desiredTargets(existingGroups, owners, desiredGroups);
   const groups: ClaudeHookGroup[] = [];
@@ -263,15 +305,11 @@ function planEvent(
   const strayKeys = new Set<string>();
   existingGroups.forEach((group, i) => {
     const target = targets.get(i);
-    const hooks: ClaudeHookItem[] = [];
-    let placed = false;
-    group.hooks.forEach((item, j) => {
-      if (owners[i][j] !== "agentbrew") hooks.push(item);
-      else if (target && !placed) {
-        hooks.push(...target.desired.hooks);
-        placed = true;
-      } else if (!target) strayKeys.add(hookKey(event, group.matcher));
-    });
+    if (!target && owners[i].includes("agentbrew")) strayKeys.add(hookKey(event, group.matcher));
+    const hooks = target
+      ? placeDesiredHooks(group.hooks, owners[i], target.desired.hooks)
+      : group.hooks.filter((_, j) => owners[i][j] !== "agentbrew");
+    const placed = target !== undefined;
     const next = { ...group, hooks };
     if (target) {
       placements.push({

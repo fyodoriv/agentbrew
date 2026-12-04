@@ -136,10 +136,18 @@ the command:
 
 What sync does with them:
 
-- Every hook that is not agentbrew's keeps its group and its handler index.
-  Orca's reconciler uses those indexes, and the live Codex file has Orca's
-  group first. Sync replaces its own hooks in place and adds a new group
-  only at the end of an event.
+- Sync keeps Orca's group and handler indexes when it adds or updates its
+  own hooks. Orca's reconciler uses those indexes, and the live Codex file
+  has Orca's group first. Desired hooks reuse agentbrew's handler slots one
+  by one. Extra hooks go after an Orca hook in the same group, and a new
+  group goes only at the end of an event.
+- Limit: when sync removes one of its own hooks or groups that sits before
+  an Orca hook, that Orca hook moves down by one. A JSON array cannot keep an
+  empty slot. Orca's trust record uses indexes, so that hook may need to be\n  trusted again.
+- With an older manifest that records keys but not hooks, sync keeps a
+  person's hook that shares a key with an agentbrew hook already in the
+  file. It removes such a sibling only when the sibling runs a script from
+  the deploy folder.
 - Ownership is decided once, Orca first, and the diff and the merge use the
   same decision. A desired hook with the same command as an Orca hook stays
   Orca's: sync keeps it with its fields (for example `timeout`) and adds no

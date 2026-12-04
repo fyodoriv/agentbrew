@@ -118,6 +118,58 @@ file. `agentbrew sync` deletes orphans; `sync --no-prune` and the quiet
 auto-sync only warn. A script that an agent config still names is never
 deleted.
 
+### Orca's hook entries
+
+Orca (a multi-agent IDE) adds its own status hooks to
+`~/.claude/settings.json` and `~/.codex/hooks.json`. Orca owns these
+entries. Sync treats them as foreign (`src/sync/orca-hooks.ts`).
+
+Sync knows an Orca hook only by Orca's anchored forms, never by a word in
+the command:
+
+- the Codex wrapper, which starts with `: orca-agent-hook-form=N;`;
+- the Claude wrapper, a shell `if` that runs
+  `/bin/sh "${HOME-}/.orca/agent-hooks/claude-hook.sh"`;
+- a command that runs a script under an Orca folder:
+  `~/.orca/agent-hooks/`, `~/Library/Application Support/orca/...`, or any
+  `Orca.app/Contents/Resources/`.
+
+What sync does with them:
+
+- Sync keeps Orca's group and handler indexes when it adds or updates its
+  own hooks. Orca's reconciler uses those indexes, and the live Codex file
+  has Orca's group first. Desired hooks reuse agentbrew's handler slots one
+  by one. Extra hooks go after an Orca hook in the same group, and a new
+  group goes only at the end of an event.
+- Limit: when sync removes one of its own hooks or groups that sits before
+  an Orca hook, that Orca hook moves down by one. A JSON array cannot keep an
+  empty slot. Orca's trust record uses indexes, so that hook may need to be\n  trusted again.
+- With an older manifest that records keys but not hooks, sync keeps a
+  person's hook that shares a key with an agentbrew hook already in the
+  file. It removes such a sibling only when the sibling runs a script from
+  the deploy folder.
+- Ownership is decided once, Orca first, and the diff and the merge use the
+  same decision. A desired hook with the same command as an Orca hook stays
+  Orca's: sync keeps it with its fields (for example `timeout`) and adds no
+  copy.
+- When an Orca entry runs a script that is missing, sync keeps the entry and
+  warns once per run. It resolves `~`, `$HOME`, `${HOME-}`, and quoted
+  absolute paths. The Codex wrapper runs `$ORCA_AGENT_HOOK_ROOT/...` first;
+  sync checks that script only when the variable is set. Without it, the
+  home-folder fallback is listed as unchecked (in `--verbose`), not missing.
+  Windows `.cmd` paths are never checked.
+- When an Orca entry repeats in one event, sync keeps both copies and warns
+  once per run. Home spelling and quotes do not make two copies different.
+- Drift and doctor check only agentbrew's own hooks, so stale or repeated
+  Orca entries never show there.
+
+`src/sync/orca-hooks.test.ts` proves this with real files in a scratch HOME.
+Between syncs, an Orca model rewrites the whole file and keeps each Orca
+handler in its slot, as Orca does. Across three cycles of `sync`, Orca
+restart, and `sync --dry-run`, agentbrew writes only on cycle 1 and finds
+no change after it. The fixtures in `src/sync/fixtures/orca/` are scrubbed
+copies of Orca's real layout.
+
 ## Runtime contract
 
 The `no-destructive-commands` check reads the first direct Bash command

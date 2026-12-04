@@ -8,6 +8,8 @@ AgentBrew syncs skills, MCP servers, rules, commands, and instructions across ev
 
 Each story names its outcome metric (`**Metric**:`, a row in [`metrics.md`](../metrics.md)) and the real end-to-end scenarios that prove it (`**E2E**:`, mapped in [`real-e2e/SCENARIO_MAP.md`](../../real-e2e/SCENARIO_MAP.md)). `src/docs/scenario-map.test.ts` fails when they drift.
 
+The [ranked feature guide](../feature-guide.md) helps you choose which flows to use.
+
 ## Flows
 
 | # | Use Case | One-liner | Command |

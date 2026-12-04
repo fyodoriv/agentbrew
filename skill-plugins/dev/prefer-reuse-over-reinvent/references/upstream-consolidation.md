@@ -19,6 +19,29 @@ and preserve the workflows people actually use.
 - Record what can be retired, what can move upstream, and what might be unique.
   Set a measurable adoption gate and an abort threshold before running a pilot.
 
+## Find candidates before you shortlist
+
+Use existing search tools, not a custom crawler. For the general workflow,
+install the `search-first` skill (`agentbrew install search-first`). A
+14-need benchmark ([results](../../../../docs/plans/tool-hunt-benchmark.md))
+ranked these channels:
+
+1. GitHub repository search with qualifiers found every answer in its top 10:
+   `gh search repos "<3-5 words> in:name,description,readme stars:>50"`, or the
+   GitHub MCP `search_repositories` tool. Run two or three short keyword variants.
+   A long phrase or a plain keyword search often returns nothing.
+2. Ask the model for candidates first. Its memory found all but one answer, but
+   it missed a new feature inside a known tool, and it cannot give current stats.
+3. Web search adds names, but its top results are mostly forks. Resolve each
+   name to the upstream repo.
+4. To find a feature inside a known tool, read which engine new high-star
+   setups run on. Confirm adoption with GitHub code search for its config keys.
+
+Record each exact query and its yield. When a site refuses scripts, mark that
+channel unswept and say that nothing depends on it. Never fill it from memory.
+Label a finalist row **verified** only when every part it names ran against a
+pinned release. A row with any dry-run part is **partly verified**.
+
 ## Shortlist one to five candidates
 
 Search by workflow and failure mode, plus the project's dependency registry and

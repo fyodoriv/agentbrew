@@ -126,7 +126,7 @@ Keep removed agents out. See the [retirement note](README.md#supported-agents).
 
 ## Docs upkeep
 
-- Update the [feature guide](docs/feature-guide.md) and routed docs with public behavior changes.
+- Update routed docs with behavior changes. See the public [feature guide](docs/feature-guide.md).
 - A gotcha that cost you time goes into `## Gotchas` in the same PR, or becomes a test or lint.
 - Every PR body has a `## Docs` section: the docs you changed, or `Docs: none — <reason>`. The opt-in hook `gh-pr-body-requires-docs` enforces it.
 - A new top-level `docs/*.md` file needs a row in [`docs/README.md`](docs/README.md). `src/docs/agent-guide-contract.test.ts` checks it, this file, and the README opening.

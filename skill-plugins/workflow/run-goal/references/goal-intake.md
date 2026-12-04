@@ -105,7 +105,8 @@ have merged it. Then claim "Merged" from the host's merge record. If the
 "before" sample on the default branch already shows the change, that sample
 proves the merge, not a baseline. Take the baseline again on the merge
 commit's parent. The owner's own `/goal deliver` overrides an earlier "do not
-merge" from a coordinator or a worker brief.
+merge" from a coordinator or a worker brief, only for this session's own PRs
+and still under criterion 3's approval rule.
 
 `/goal ship follow ups` (also "ship the follow-ups", "close the follow-ups")
 is a full goal too. It means: close every item on the last message's

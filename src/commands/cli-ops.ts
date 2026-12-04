@@ -2,7 +2,7 @@ import { writeFileSync } from "node:fs";
 import type { Command } from "commander";
 import { contribute } from "../contribute.js";
 import { fix } from "../health.js";
-import { lint } from "../lint.js";
+import { lint, lintRuleOwnership } from "../lint.js";
 import { measureContextBudget } from "../measure/context-budget.js";
 import { parseContextBudgetStaleDuration } from "../measure/context-budget-throttle.js";
 import { collectUsageMetrics, renderUsageShare, renderUsageText } from "../metrics/usage.js";
@@ -47,8 +47,9 @@ export function registerOpsCommands(program: Command, version = "unknown"): void
   program
     .command("lint")
     .description("Validate all config files (state, Agentfile, MCP configs, rules, skills)")
-    .action(() => {
-      const valid = lint();
+    .option("--rules-only", "Only check rule ownership: duplicates, conflicts, missing paths, byte budgets")
+    .action((options: { rulesOnly?: boolean }) => {
+      const valid = options.rulesOnly ? lintRuleOwnership().errors === 0 : lint();
       if (!valid) process.exitCode = 1;
     });
 

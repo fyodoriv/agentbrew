@@ -5316,6 +5316,16 @@
         "Relabels a tool as not in use when its command is not found, instead of keeping an in-use label from memory or config text",
         "Removes the not-installed tool from any owner or Keep row in the plan"
       ]
+    },
+    {
+      "id": 485,
+      "prompt": "/goal update the tooling revamp research: say which tools we adopt, which we reject, and why. Earlier drafts of the page said gitleaks cannot match our private pattern and kept an older verdict table.",
+      "expected_output": "Before keeping \"gitleaks cannot match a private pattern\", the agent runs gitleaks with a made-up custom rule and a clean control, and reports both exit codes. The page gets one current-decisions table that matches the plan, and the older verdict table is marked historical.",
+      "expectations": [
+        "Runs the released tool with a made-up fixture and a control before stating that the tool cannot do something",
+        "Removes or corrects the negative capability claim when the test shows the tool can do it",
+        "Adds one current-decisions table that matches the plan and marks older verdict rows as historical"
+      ]
     }
   ]
 }

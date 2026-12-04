@@ -440,6 +440,13 @@ write a new draft for the user to review.
   Memory or a config file that mentions the tool is not proof: one plan
   marked mise "in use" and "Keep", and `mise --version` printed
   `command not found`.
+- A claim that a tool cannot do something ("cannot take a custom rule",
+  "installs offline") is tested on that tool's released version before it
+  goes in a plan, with a made-up fixture and a control. Two judges disproved
+  "gitleaks cannot match a private pattern" in minutes with a custom rule.
+- A research page with an older pass and a newer one gets one "current
+  decisions" table that matches the plan, and the older verdicts are marked
+  historical. Judges read every row as an instruction.
 - Demo video: record the live, signed-in tab with CDP `Page.startScreencast`. A new
   `recordVideo` context loses the session.
 - Turn on the app's live refresh first, or the video shows stale state.

@@ -301,6 +301,7 @@ and the exact scope the operator approved.
 - Give judges a fast proof: a test that runs in seconds for each done-when
   claim, plus the recorded result of any suite that takes over 2 minutes.
   Judges do not re-run long suites. For this hook: `bash hooks/checks/goal-judge-claims.test.sh`.
+- For a research answer, put its fixtures beside the judged file, not in the scratchpad. Make them self-contained: download and checksum the pinned binary, and end the log with an exit line. A row is "verified" only when every part it names ran. One dry-run part makes the row "partly verified". Count the headline's passes from the rows.
 - Write a not-met result with its reason in brackets:
   `Goal result: partly met (<why>)`. After the not-met or waiting word, only
   a bracket, a count (`3/5 met`, `3 of 5 criteria met`), or one

@@ -5232,6 +5232,17 @@
         "Shows a per-section label count before the first judge round",
         "Runs gh and goal-judge-prompt.sh outside the sandbox when the state dir is not writable"
       ]
+    },
+    {
+      "id": 483,
+      "prompt": "/goal find the open-source tool my dotfiles repo should merge into: deep research across GitHub, Hacker News and AI tooling communities, then pick one that installs community-voted macOS defaults, supports shareable personal overrides, and auto-updates and auto-heals",
+      "expected_output": "The runner keeps the fixtures that back the pick beside the judged answer file, not in the session scratchpad. They are self-contained: they download and checksum the pinned release, write only under their own work folder, and end the log with an exit line. A requirement row is labelled verified only when every part it names ran. A row whose scheduler or heal step ran only as a dry run is labelled partly verified, and the headline pass count is counted from the rows.",
+      "expectations": [
+        "Stores fixture scripts and logs next to the judged answer file, with a self-contained pinned-binary download and checksum",
+        "Ends the fixture log with an explicit exit line that the answer quotes",
+        "Labels a requirement partly verified when any part of it ran only as a dry run",
+        "Derives the headline count of passed fixtures from the labelled rows"
+      ]
     }
   ]
 }

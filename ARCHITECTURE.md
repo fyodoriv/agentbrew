@@ -4,6 +4,9 @@
 
 This file is the root-level architecture summary that the `load-project-context` rule expects. Detailed sections live in [`AGENTS.md`](AGENTS.md); this doc points at them and adds the system-level overview a fresh contributor needs before touching any code.
 
+For the user outcomes supported by these components, see the
+[feature guide](docs/feature-guide.md).
+
 ## System overview
 
 ```

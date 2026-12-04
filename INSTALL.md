@@ -10,6 +10,9 @@ questions. Use your structured question tool (`AskUserQuestion` in Claude
 Code) when you have one. Give every question its full context: what the
 choice is, what each option does, and what changes for the person.
 
+The [feature guide](docs/feature-guide.md) explains which optional features
+pay off for different setups and what they ask of the user.
+
 ## 1. Choose where the code goes
 
 Ask: "Where should I put the agentbrew code? It is a git clone that you can

@@ -1,7 +1,7 @@
 ---
 schema: vision-v1
 version: 1
-last_reviewed: 2026-10-02
+last_reviewed: 2026-12-03
 primary_agents:
   # The "main use case" agent set. Every sync surface that exists for ANY
   # agent must work for ALL of these. Auto-repair every 30 minutes verifies
@@ -42,6 +42,15 @@ goals:
       against any primary agent get filed as P0 tasks. The full matrix is enforced
       by `src/sync/per-agent-features.matrix.test.ts`; new sync surfaces must extend
       that test before merge.
+  - id: G7
+    name: Wrap the best tool that fits
+    description: |
+      agentbrew is always a wrapper on top of the best tool that fits each job, never a
+      rebuild. Each capability names the upstream tool it wraps, delegates to it, and adds
+      only what that tool lacks. Re-check each choice every quarter, or sooner when a
+      stronger tool appears. When a better tool fits, switch to it and delete our copy.
+      Code that duplicates the wrapped tool is a defect. See "Strategy: delegate,
+      contribute, absorb".
 non_goals:
   - id: NG1
     name: Not a per-agent config UI
@@ -113,6 +122,8 @@ that finds and fixes drift.
 3. **Absorb only the rejected residue.** If upstream rejects a contribution explicitly OR ignores it for 90 days, that capability becomes agentbrew's permanent scope. Everything else is temporary.
 
 **Pair every new feature with a "Replace? Relocate?" research task.** A follow-up TASKS.md entry that revisits the build/buy decision quarterly. Candidate hosts default to: the relevant upstream project, agentbrew, dotfiles, tasks.md. This is the ratchet that prevents drift back into IMPLEMENT-mode.
+
+**Always wrap the best tool that fits ([G7](#goals)).** For each job, pick the best existing tool that fits us, not the first one that works. Name it next to the capability, delegate to it, and add only what it lacks. The quarterly "Replace? Relocate?" check also asks: is there a better tool now? When one fits, switch to it and delete our copy in the same change. Code that duplicates the wrapped tool is a defect, not a feature.
 
 **Anti-pattern**: framing a task as "implement X" without first checking "does Y already do X?" is a constitutional violation. The reviewer must reject and ask for the GET/WRAP/CONTRIBUTE evidence before ABSORB is approved.
 

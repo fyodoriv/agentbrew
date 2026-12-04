@@ -435,6 +435,11 @@ write a new draft for the user to review.
   not solve it. Write by API, then read the value back.
 - A connector reconnect runs at turn end. Re-check its status next turn before
   you call it fixed.
+- A research row that says a tool is "in use" or "verified" quotes a
+  command from this session and its output, such as `<tool> --version`.
+  Memory or a config file that mentions the tool is not proof: one plan
+  marked mise "in use" and "Keep", and `mise --version` printed
+  `command not found`.
 - Demo video: record the live, signed-in tab with CDP `Page.startScreencast`. A new
   `recordVideo` context loses the session.
 - Turn on the app's live refresh first, or the video shows stale state.

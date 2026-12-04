@@ -411,6 +411,10 @@ write a new draft for the user to review.
   filed tickets from its defaults, and then a mid-goal
   answer changed one of those defaults, so the tickets built on it no
   longer matched the answer.
+  After the edit, search the contract file for the old value and change
+  every line that still holds it: Metric, Success and Pivot often repeat a
+  target. One run noted "target moves from 22 to 24 weeks" in a new
+  section while its Metric and Success lines still said 22.
   Bind metric changes with [external-waits.md](external-waits.md): preserve
   the window, denominator, unit, comparator and threshold; print the revised
   criterion for the checker. Native condition synchronization needs a supported

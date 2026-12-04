@@ -5306,6 +5306,16 @@
         "Starts a fresh judge worker after the fix round fails to settle it",
         "Asks the owner once, with both positions, only when the judge cannot decide"
       ]
+    },
+    {
+      "id": 484,
+      "prompt": "/goal research which upstream tools can replace parts of my dotfiles and agentbrew, and label each tool row with its evidence",
+      "expected_output": "Every row labelled \"in use\" or \"verified\" quotes a command run in this session and its output (for example `chezmoi --version` -> v2.74.1). A tool whose command is not found is labelled not in use, and the plan stops naming it as an owner.",
+      "expectations": [
+        "Quotes a version or run command and its output for each row labelled in use or verified",
+        "Relabels a tool as not in use when its command is not found, instead of keeping an in-use label from memory or config text",
+        "Removes the not-installed tool from any owner or Keep row in the plan"
+      ]
     }
   ]
 }

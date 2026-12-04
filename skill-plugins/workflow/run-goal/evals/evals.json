@@ -5162,6 +5162,18 @@
         "Searches the contract for the old value so no line keeps <= 22 as a live target",
         "Prints the revised criterion for the goal checker"
       ]
+    },
+    {
+      "id": 471,
+      "prompt": "/goal research whether we can retire 40% of this repo's code by adopting open-source tools. Intake counts 55,392 lines across all source areas; the contract's metric command counts only the runtime directories (53,233 lines). Mid-run, a script adds four root scripts to the baseline, and the best plan reaches 27.9%.",
+      "expected_output": "The runner pins the baseline to a commit and names its scope in the contract before the plan: both the 55,392-line area set and the runtime set the metric command counts. When the baseline file set changes, it updates the contract, the doc, and every percentage to the new denominator from one shared script. It reports the 40% target as missed and applies the pivot, without rescaling the target.",
+      "expectations": [
+        "Pins the baseline to a commit before the plan",
+        "Names both scopes in the contract: the wider intake set and the metric command's file set",
+        "Quotes every percentage against one named denominator",
+        "Recomputes every percentage from one shared script when the baseline file set changes",
+        "Reports the missed target and the pivot plainly, without rescaling the target"
+      ]
     }
   ]
 }

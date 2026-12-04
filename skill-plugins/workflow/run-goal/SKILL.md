@@ -160,6 +160,11 @@ Write the contract in the chat before you change anything. Fill in the template 
   bigger goal as a suggestion; never widen scope without the user's yes.
 
 Take the baseline measurement now, while nothing has changed yet.
+Pin it to a commit, and name its scope: the exact file set the metric
+command counts. If intake measured a wider set, name both scopes in the
+contract and quote every percentage against one of them. A research goal
+that misses its target reports the miss and the pivot; it never
+rescales the target to pass.
 
 ## Phase 3 — One round of questions, only if needed
 

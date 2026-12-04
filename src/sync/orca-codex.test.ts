@@ -1,9 +1,20 @@
-import { existsSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import TOML from "@iarna/toml";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { applyAgentfile } from "../agentfile-apply.js";
+import { createTestContext } from "../core/context.js";
 import { loadState, saveState } from "../state.js";
 import { syncMcpServers } from "./mcp-sync.js";
 import { syncRules } from "./rules-sync.js";
@@ -26,6 +37,7 @@ const homes = () => {
     runtime: join(orca, "codex-runtime-home", "home"),
     account: join(orca, "codex-accounts", "example", "home"),
     missing: join(orca, "codex-accounts", "missing", "home"),
+    botTools: join(orca, "mcp-servers", ".orca", "bot-tools.json"),
   };
 };
 
@@ -46,6 +58,17 @@ beforeEach(() => {
   applyAgentfile(project, { quiet: true, authoritative: false });
 });
 
+function digest(path: string): string {
+  return createHash("sha256").update(readFileSync(path)).digest("hex");
+}
+
+async function syncCodexSurfaces(dryRun = false) {
+  const options = { quiet: true, dryRun };
+  await syncMcpServers(options);
+  await syncRules(options);
+  await syncSkills(options);
+}
+
 describe("sync for Codex in Orca", () => {
   it("previews changes and adds only managed entries to both existing home layouts", async () => {
     const { runtime, account, missing } = homes();
@@ -56,18 +79,12 @@ describe("sync for Codex in Orca", () => {
     }
     writeFileSync(join(runtime, "AGENTS.md"), rules);
 
-    const sync = async (dryRun: boolean) => {
-      const options = { quiet: true, dryRun };
-      await syncMcpServers(options);
-      await syncRules(options);
-      await syncSkills(options);
-    };
-    await sync(true);
+    await syncCodexSurfaces(true);
     expect(readFileSync(join(runtime, "config.toml"), "utf-8")).toBe(config);
     expect(readFileSync(join(runtime, "AGENTS.md"), "utf-8")).toBe(rules);
     expect(existsSync(join(runtime, "skills"))).toBe(false);
 
-    await sync(false);
+    await syncCodexSurfaces();
     for (const home of [runtime, account]) {
       const updated = readFileSync(join(home, "config.toml"), "utf-8");
       expect(updated).toContain(config);
@@ -116,5 +133,82 @@ describe("sync for Codex in Orca", () => {
 
     await syncSkills({ quiet: true });
     expect(readlinkSync(join(skills, "example-skill"))).toBe("/example/native-skill");
+  });
+
+  it("skips each Orca bot tool once and still syncs the terminal home and other servers", async () => {
+    const { runtime, account, botTools } = homes();
+    mkdirSync(runtime, { recursive: true });
+    mkdirSync(account, { recursive: true });
+    mkdirSync(join(botTools, ".."), { recursive: true });
+    writeFileSync(botTools, JSON.stringify({ servers: [{ name: "playwright" }, { name: "memory" }] }));
+    const state = loadState()!;
+    const server = state.mcpServers![0];
+    state.mcpServers!.push({ ...server, name: "playwright" }, { ...server, name: "memory" });
+    saveState(state);
+
+    const context = createTestContext(state);
+    const log = vi.spyOn(context.logger, "log");
+    await syncMcpServers({ verbose: true }, context);
+    for (const home of [runtime, account]) {
+      const entries = TOML.parse(readFileSync(join(home, "config.toml"), "utf-8")).mcp_servers;
+      expect(Object.keys(entries as object)).toEqual(["example-server"]);
+    }
+    const terminal = TOML.parse(readFileSync(join(homedir(), ".codex", "config.toml"), "utf-8")).mcp_servers;
+    expect(terminal).toHaveProperty("playwright");
+    expect(terminal).toHaveProperty("memory");
+    for (const name of ["playwright", "memory"]) {
+      expect(
+        log.mock.calls.filter(([line]) => line.includes(name) && line.includes("Orca already provides")),
+      ).toHaveLength(1);
+    }
+  });
+
+  it("leaves config, rules, and skill links unchanged on the second sync", async () => {
+    const { runtime } = homes();
+    mkdirSync(runtime, { recursive: true });
+    await syncCodexSurfaces();
+    const configPath = join(runtime, "config.toml");
+    const rulesPath = join(runtime, "AGENTS.md");
+    const skillPath = join(runtime, "skills", "example-skill");
+    const snapshot = () => ({
+      config: [digest(configPath), lstatSync(configPath).ino],
+      rules: [digest(rulesPath), lstatSync(rulesPath).ino],
+      skill: [readlinkSync(skillPath), lstatSync(skillPath).ino],
+    });
+    const before = snapshot();
+    await syncCodexSurfaces();
+    expect(snapshot()).toEqual(before);
+  });
+
+  it("leaves auth and Orca account metadata unchanged", async () => {
+    const { account } = homes();
+    mkdirSync(account, { recursive: true });
+    const files = [join(account, "auth.json"), join(account, "..", "account.json")];
+    for (const file of files) writeFileSync(file, JSON.stringify({ fixture: "placeholder" }));
+    const before = files.map(digest);
+    await syncCodexSurfaces(true);
+    expect(files.map(digest)).toEqual(before);
+    await syncCodexSurfaces();
+    expect(files.map(digest)).toEqual(before);
+  });
+
+  it("re-pins managed catalog entries in an Orca home without changing unrelated bytes", async () => {
+    const { runtime } = homes();
+    mkdirSync(runtime, { recursive: true });
+    const configPath = join(runtime, "config.toml");
+    writeFileSync(configPath, config);
+    const state = loadState()!;
+    state.mcpServers!.push({
+      name: "tasks-mcp",
+      command: "npx",
+      args: ["-y", "tasks-mcp@latest"],
+      env: {},
+      source: "user",
+    });
+    saveState(state);
+    await syncMcpServers({ quiet: true });
+    const updated = readFileSync(configPath, "utf-8");
+    expect(updated).toContain(config);
+    expect(updated).toContain('"tasks-mcp@0.10.2"');
   });
 });

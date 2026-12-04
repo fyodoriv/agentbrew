@@ -14,7 +14,7 @@ import { detectSecretsInServers } from "../core/secret-detector.js";
 import type { Manifest } from "../manifest.js";
 import { loadManifest, saveManifest } from "../manifest.js";
 import { getAdapter, OpenCodeAdapter, orcaCodexMcpAdapter } from "../mcp/adapters.js";
-import { sweepCatalogPins } from "../mcp/catalog-pin-sweep.js";
+import { type CatalogPinSweepOptions, sweepCatalogPins } from "../mcp/catalog-pin-sweep.js";
 import {
   type EndpointRepairFileResult,
   type EndpointRepairKind,
@@ -50,7 +50,7 @@ import {
   mcpServerConfigEquals,
   readMcpmServer,
 } from "./mcp-delegate.js";
-import { getOrcaCodexHomes } from "./orca-codex-homes.js";
+import { getOrcaCodexHomes, readOrcaBotToolNames } from "./orca-codex-homes.js";
 
 /**
  * Carve-out: shared (mcpm-bridge informational logging).
@@ -895,6 +895,7 @@ function fanOutMcpWrites(
   stateAgents: AgentConfig[],
   targetAgents: AgentConfig[],
   servers: McpServer[],
+  orca: ReturnType<typeof planOrcaMcpSync>,
   options: { dryRun: boolean; prune: boolean; managedNames: Set<string>; mcpmAvailable: boolean },
 ): ReturnType<typeof syncSingleAgent>[] {
   const { dryRun, prune, managedNames, mcpmAvailable } = options;
@@ -909,12 +910,12 @@ function fanOutMcpWrites(
         managedNames,
       }),
     ),
-    ...getOrcaMcpTargets(stateAgents).map(({ configPath, label }) => ({
+    ...orca.targets.map(({ configPath, label }) => ({
       name: label,
-      ...syncWithAdapter(orcaCodexMcpAdapter, configPath, servers, "codex", {
+      ...syncWithAdapter(orcaCodexMcpAdapter, configPath, orca.servers, "codex", {
         dryRun,
         prune,
-        managedNames,
+        managedNames: orca.managedNames,
         mcpKey: "mcp_servers",
       }),
     })),
@@ -933,6 +934,31 @@ function fanOutMcpWrites(
 function getOrcaMcpTargets(stateAgents: AgentConfig[]) {
   if (!stateAgents.some((agent) => agent.name === "codex" && agent.detected)) return [];
   return getOrcaCodexHomes().map(({ path, label }) => ({ configPath: join(path, "config.toml"), label }));
+}
+
+function planOrcaMcpSync(
+  agents: AgentConfig[],
+  servers: McpServer[],
+  managedNames: Set<string>,
+  log: Logger,
+  quiet: boolean,
+) {
+  const targets = getOrcaMcpTargets(agents);
+  if (targets.length === 0) return { targets, servers, managedNames };
+  const injected = readOrcaBotToolNames();
+  if (!injected) {
+    if (!quiet) log.warn("  Skipping Orca MCP sync because its bot-tools server names could not be read.");
+    return { targets: [], servers, managedNames };
+  }
+  for (const server of servers) {
+    if (injected.has(server.name) && !quiet)
+      log.log(`  Skipping ${server.name} in Orca homes because Orca already provides it.`);
+  }
+  return {
+    targets,
+    servers: servers.filter((server) => !injected.has(server.name)),
+    managedNames: new Set([...managedNames].filter((name) => !injected.has(name))),
+  };
 }
 
 export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Context>): Promise<void> {
@@ -967,6 +993,7 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
   // on the first call. The bridge runs before the carve-out native sync below;
   // the two paths are independent.
   const { manifest, managedNames, sharedManifest } = loadMcpManifest(servers, ctx);
+  const orca = planOrcaMcpSync(state.agents, servers, managedNames, log, quiet);
 
   // Remote HTTPS servers are withheld from mcpm and written natively to every
   // client instead — see `requiresNativeHttpTransport`.
@@ -974,7 +1001,7 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
   if (mcpmAvailable) bridgeStateMcpToMcpm(viaMcpm, state.agents, log, { dryRun, quiet }, manifest);
 
   const agentResults = await Promise.all(
-    fanOutMcpWrites(state.agents, detectedAgents, servers, { dryRun, prune, managedNames, mcpmAvailable }),
+    fanOutMcpWrites(state.agents, detectedAgents, servers, orca, { dryRun, prune, managedNames, mcpmAvailable }),
   );
   warnOpenCodeDroppedEnv(detectedAgents, servers, log, quiet);
   runStdioOnlyRemotePrune(state.agents, managedNames, log, { dryRun, quiet });
@@ -992,7 +1019,13 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
   // (`checkBarePlaceholdersDrift`) will re-flag any leftovers on the next status.
   if (!dryRun) {
     runPostSyncResilientSweep(state.agents, log, quiet);
-    runPostSyncCatalogPinSweep(state.agents, log, quiet);
+    // Catalog pins are the only post-sync sweep that handles Codex TOML.
+    const orcaConfigs = orca.targets.map(({ configPath, label }) => ({
+      path: configPath,
+      agentName: label,
+      serverNames: orca.managedNames,
+    }));
+    runPostSyncCatalogPinSweep(state.agents, log, quiet, orcaConfigs);
     runPostSyncPlaywrightIsolatedSweep(state.agents, log, quiet);
     runPostSyncEndpointRepairSweep(servers, quarantined, log, quiet);
     runPostSyncMcpmHygieneSweep(state.agents, servers, quarantined, log, quiet);
@@ -1044,9 +1077,14 @@ function runStdioOnlyRemotePrune(
   }
 }
 
-function runPostSyncCatalogPinSweep(agents: AgentConfig[], log: Logger, quiet: boolean): void {
+function runPostSyncCatalogPinSweep(
+  agents: AgentConfig[],
+  log: Logger,
+  quiet: boolean,
+  extraTomlConfigs: CatalogPinSweepOptions["extraTomlConfigs"],
+): void {
   try {
-    const results = sweepCatalogPins({ detected: agents });
+    const results = sweepCatalogPins({ detected: agents, extraTomlConfigs });
     const totalFixed = results.reduce((sum, result) => sum + result.fixedCount, 0);
     if (totalFixed === 0 || quiet) return;
     log.log(

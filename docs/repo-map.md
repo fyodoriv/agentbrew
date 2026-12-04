@@ -163,10 +163,13 @@ Then run `agentbrew sync`. The source repo owns the skill files — agentbrew ju
 MCP, rules, and skills sync also use existing Orca directories on macOS.
 `src/sync/orca-codex-homes.ts` finds `codex-runtime-home/home` and
 `codex-accounts/<id>/home` under `~/Library/Application Support/orca/`.
+MCP sync uses the server names from Orca's bot tool list to skip duplicates.
 The MCP writer edits only the changed server definitions in each
 `config.toml`, so Orca's project trust and other settings keep their
-original bytes. Rules update the managed section in `AGENTS.md`. The
-deployment manifest records the skill links agentbrew adds.
+original bytes. The catalog pin sweep runs on managed TOML server entries
+in these homes, as it does for terminal Codex. The other post-sync sweeps
+use formats other than Codex TOML. Rules update the managed section in
+`AGENTS.md`. The deployment manifest records the skill links agentbrew adds.
 
 Commands deploy as explicit native `agentbrew-command-<name>` skills under
 `~/.codex/skills/`; legacy clients also get `~/.codex/prompts/*.md`. The prompt transform keeps `description`, `argument-hint`, `$ARGUMENTS`,

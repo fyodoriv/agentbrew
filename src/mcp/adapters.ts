@@ -426,7 +426,10 @@ class OrcaCodexAdapter extends TomlAdapter {
     const stat = lstatSync(configPath, { throwIfNoEntry: false });
     if (stat && !stat.isFile()) throw new Error("The Orca Codex config must be a regular file.");
     const text = stat ? readFileSync(configPath, "utf-8") : "";
-    writeFileSync(configPath, editTomlServers(text, mcpKey, changes), { encoding: "utf-8", mode: stat?.mode ?? 0o600 });
+    writeFileSync(configPath, editTomlServers(text, mcpKey, changes), {
+      encoding: "utf-8",
+      mode: stat ? stat.mode & 0o7777 : 0o600,
+    });
   }
 }
 

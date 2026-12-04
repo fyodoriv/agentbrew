@@ -51,7 +51,10 @@ Do not invent a goal-update tool, edit host storage, or spoof user origin.
    `run_in_background: true`. A GitHub CLI example: find the main workflow's
    run for the full head SHA with
    `gh run list --repo <OWNER/REPO> --workflow <name> --commit <full-sha>`
-   (empty means it does not exist yet: wait and list again), then
+   (empty means it does not exist yet: wait and list again; if it stays empty
+   after a push, read `gh api repos/<OWNER/REPO>/pulls/<N> -q .mergeable_state`
+   first: `dirty` means a merge conflict, and GitHub starts no PR workflows
+   until you merge or rebase the base), then
    `bash ~/.claude/codeassist/hooks-scripts/lib/ci-watch-fail-fast.sh <run-id> --repo <OWNER/REPO>`.
    It ends on the first failed job (see "Act on the first failure" below).
    Do not wait with `gh run watch` or `gh pr checks --watch`: they return only

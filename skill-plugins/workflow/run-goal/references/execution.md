@@ -679,3 +679,11 @@ A goal that publishes a repo from one fresh root commit (the old history stays p
   public only after the push allowlist and the history check pass.
 - Keep the old-history remote out of `origin` until every side branch has
   moved: a guard that allows the public name also allows an old-history push.
+
+## Live writes
+
+- A write preview that grows between two runs with no new decision (24
+  deletes, then 216) is a stop. Break it down per target, read-only, and
+  compare it with an independent read-only check before any write. In one
+  run the growth was a planner bug: the independent check found 7 missing
+  rows, and the preview had planned 216 deletes to add them.

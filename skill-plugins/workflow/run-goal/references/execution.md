@@ -547,6 +547,11 @@ write a new draft for the user to review.
   an id, a count, or owner text. One such review found a reading's value
   and a success line printed to agents; the author's own check missed
   both.
+- When one adapter serves several targets (banks, providers, sites),
+  test each hazard (drift, signed out, pop-up) on every real target, not
+  only on a fake one, before the first judge round. In one goal the
+  hazards ran on a fake site only; a judge scored 6, and the per-target
+  test then found a crash on 2 of 8 sites.
 - Give each subagent its own scratch file names. One session subagent
   wrote its PR body to the lead's `pr-body.md` in the shared scratch
   folder and replaced it.

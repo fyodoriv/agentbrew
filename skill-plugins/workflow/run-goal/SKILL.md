@@ -112,6 +112,9 @@ So:
    Before a write to a live store (migration, sync, move), list the target
    read-only and compare it with the goal's stated state. A mismatch changes
    the plan, not the facts: 20 "unmoved" items were already in the list.
+   A write preview that grows between two runs with no new decision (24
+   deletes, then 216) is a stop: break it down per target, read-only, and
+   compare with an independent read-only check before any write.
 7. Check each tool path a criterion needs in its config, not its label (a Send
    needs a connector or token, a Save an endpoint; a scheduled job needs its own
    credential or connector, not a session-only one). Check it where its consumer

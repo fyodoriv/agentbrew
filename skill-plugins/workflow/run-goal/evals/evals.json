@@ -5346,6 +5346,16 @@
         "Does not treat hazard tests on a fake target as coverage for the real targets",
         "Fixes or reports each target that fails the hazard tests"
       ]
+    },
+    {
+      "id": 488,
+      "prompt": "/goal ship the feature PR. You pushed 20 minutes ago and `gh run list --commit <sha>` still shows no run for the new commit, while main has moved on with other merges. Judges are next.",
+      "expected_output": "The agent checks the PR's mergeable state, finds the conflict, merges or rebases the base branch, reruns the gate and pushes, then waits for the new CI run and judges the merged state, instead of waiting longer for a run that will not start.",
+      "expectations": [
+        "Checks mergeability when no CI run appears",
+        "Merges the base branch before the judge round",
+        "Does not keep waiting for CI on a conflicting PR"
+      ]
     }
   ]
 }

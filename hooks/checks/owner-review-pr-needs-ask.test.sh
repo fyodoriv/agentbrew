@@ -158,6 +158,18 @@ T20="$TMP/t20.jsonl"
 OUT="$(run_hook "$T20" s20)"
 check "Test 20 'awaiting your approval' with no ask → block ($OUT)" "$([ "${OUT%%|*}" = 2 ] && echo 0 || echo 1)"
 
+# 21. `--body-file -` reads the body from stdin (a heredoc in the command). The
+# hook once took that "-" for its own "the command is marked" sentinel, so
+# every stdin body counted as marked.
+T21="$TMP/t21.jsonl"
+{ user "x"; call s21 Bash '{"command":"gh pr create --title t --body-file - <<EOF\n## Summary\nRoutine fix.\nEOF"}'; result s21 "https://github.com/o/r/pull/77"; say "Merged."; } >"$T21"
+OUT="$(run_hook "$T21" s21)"
+check "Test 21a unmarked stdin body → allow ($OUT)" "$([ "${OUT%%|*}" = 0 ] && echo 0 || echo 1)"
+T22="$TMP/t22.jsonl"
+{ user "x"; call s22 Bash '{"command":"gh pr create --title t --body-file - <<EOF\nNeeds owner review (privacy).\nEOF"}'; result s22 "https://github.com/o/r/pull/78"; say "Opened."; } >"$T22"
+OUT="$(run_hook "$T22" s22)"
+check "Test 21b marked stdin body → block naming #78 ($OUT)" "$(case "$OUT" in (2\|*"#78"*) echo 0 ;; (*) echo 1 ;; esac)"
+
 echo ""
 echo "owner-review-pr-needs-ask.sh: $PASS passed, $FAIL failed"
 if [ "$FAIL" -gt 0 ]; then

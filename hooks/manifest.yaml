@@ -67,6 +67,17 @@ hooks:
     agents: ["claude-code"]
     defaultEnabled: false  # PreToolUse:Bash hooks are opt-in; enable via the overlay `enabled:`
 
+  - id: no-shell-xtrace
+    description: Block shell tracing (bash -x, set -x, set -o xtrace), which prints variable values and secrets into the transcript
+    event: PreToolUse
+    matcher: Bash
+    script: checks/no-shell-xtrace.sh
+    tier: deterministic
+    verdict: block
+    sourceRule: shared-rules.md "Security and secrets" — never expose secrets
+    agents: ["claude-code"]
+    defaultEnabled: false  # PreToolUse:Bash hooks are opt-in; enable via the overlay `enabled:`
+
   - id: start-refused-caught
     description: After a start, stop the agent when the output says it was refused (lock held, already running)
     event: PostToolUse

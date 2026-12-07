@@ -11,7 +11,7 @@ A check turns green only when the story is true on this Mac and in the repos.
 - `run.sh` exits non-zero and leaves the old results alone when bats is missing (2), the TAP output is truncated or empty (3), or the story ids differ from this file (4).
 - Negative controls: `bats revamp/tests/acceptance-integrity.bats`. It runs every story check against fixtures (stub commands first on `PATH`, small git repos) and shows that broken inputs turn red or incomplete, never green.
 - Metrics: `bash revamp/metrics.sh` sends each story's status and its gauges to PostHog; `bash revamp/metrics.sh due` says when they were last sent. Theories, targets and pivots per story: [`METRICS.md`](METRICS.md).
-- The first run is kept as history in `baseline-2026-12-06.tsv` (0 of 19 green).
+- The first run is kept as history in `baseline-2026-12-06.tsv` (0 of 19 green; S20–S23 and the new S07 were added on 2026-12-07 before execution started).
 - The checks are read-only toward repos and this Mac. Behavior checks (Rulesync render, restic round trip, chezmoi add/forget and verify) run only in scratch folders. The checks need `bats`, `jq`, `rg`, `gh` (signed in) and `npm`.
 
 Source: the 12 research reports merged on 2026-12-06 (`SYNTHESIS.md` in the plan's scratch folder).
@@ -25,7 +25,7 @@ Main finding: no outside project replaces a whole tool. Most upkeep comes from o
 | S04 | see net upkeep down 75% for real | S03 holds, and over the 4 current weeks gross minus bot (revamp and adoption work count as upkeep) is at most 25% of the 8 baseline weeks per 4 weeks |
 | S05 | know every merged PR answers a real request and passed two judges | every PR merged in the last 14 days closes an issue that GitHub itself resolved (`closingIssuesReferences`) and names two different judges with `Judge: <name> Score: <n>/10` of 8 or more (the denominator must be 10); a full page of results is incomplete |
 | S06 | find every tooling task in GitHub Issues with its five fields filled | the four tooling repos track no `TASKS.md`, every open `tasks.md` issue has a non-blank Hypothesis, Measurement, Success, Pivot and Anchor (a full page is incomplete), and the filing path (`tasks-md check-issue`) accepts a complete body and rejects each field left out or blank |
-| S07 | keep a working task lint in my apps that still use `TASKS.md` | comic-studio, sidequest and cashcast call `tasks-md lint` and pass it, with no npm tasks.md package left |
+| S07 | find my app tasks in GitHub Issues too, with none lost | comic-studio, sidequest and cashcast track no `TASKS.md`, declare `task_backend: github-issues`, call no npm tasks.md package, and each has a row in `data/task-migration.tsv` where `issues_made` is at least `tasks_before` (owner answer Q3, 2026-12-07) |
 | S08 | install the first native tool with one brew command | `fyodoriv/tap/agentbrew-hook` is installed by Homebrew and the `agentbrew-hook` on PATH is that native executable |
 | S09 | see old npm packages point to Homebrew, only after brew works | each old npm package is deprecated with a notice that names its brew formula, and that formula is installed through brew |
 | S10 | get fast guard hooks from one native binary | every Claude hook command runs `agentbrew-hook`, with a median under 10 ms on its fixtures |
@@ -38,6 +38,10 @@ Main finding: no outside project replaces a whole tool. Most upkeep comes from o
 | S17 | see upstream fixes land, not only get filed | each of the four M14 contributions (X07, X08, X14, X26) has its own PR in the expected upstream repo that names the feature (`data/contributions.tsv`), merged with the row's behavior check passing, or closed with a working fallback; one PR never counts for two rows |
 | S18 | see every core item of the replace list done | every `core` row in `replacements.tsv` passes (old path gone and check passes, or upstream declined and fallback passes) |
 | S19 | keep plans in issues, not repo files | agentbrew and dotfiles track no files under `docs/plans/`, and each has at least one issue labelled `plan` |
+| S20 | read one private progress page a day, pivot items first | the receipt `~/.local/state/revamp/daily-report.json` names a `https://claude.ai/` page, `pivots_first: true`, a `prs` list, and a `published` time at most 36 hours old (the evening reporter writes it after each publish) |
+| S21 | spend less of my own time on tooling | `upkeep-report --json` has `owner_minutes` on each of the latest 4 complete weeks, and their mean is at most 230 minutes a week |
+| S22 | use every tool in every agent I work with | the newest row per agent in `data/agent-matrix.tsv` is a `pass` with a commit sha and evidence, dated within 30 days, for each of claude-code, codex, opencode, orca, kimi, openhands and aider |
+| S23 | restore all agent config from a backup rehearsed in the last 30 days | the receipt `~/.local/state/revamp/restore-rehearsal.tsv` has, as the newest row per target, `identical` = `yes` within 30 days for each of `.claude`, `.claude.json`, `.codex`, `.config/opencode` and `.kiro` |
 
 ## Replace list
 

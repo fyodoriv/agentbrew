@@ -51,6 +51,17 @@ GIT_SCHED_LABEL=org.git-scm.git.hourly
 TODAY="${REVAMP_TODAY:-$(date +%F)}"
 GH_LIMIT="${REVAMP_GH_LIMIT:-1000}"
 GOAL_LOG="${REVAMP_GOAL_LOG:-$HOME_DIR/.local/state/agentbrew/goal-retros.jsonl}"
+# Readiness stories (S20-S23, added 2026-12-07). Receipts on this Mac, data in the repo.
+STORY_NOW="${REVAMP_NOW_EPOCH:-$(date +%s)}"
+DAILY_REPORT="${REVAMP_DAILY_REPORT:-$HOME_DIR/.local/state/revamp/daily-report.json}"
+RESTORE_RECEIPT="${REVAMP_RESTORE_RECEIPT:-$HOME_DIR/.local/state/revamp/restore-rehearsal.tsv}"
+AGENT_MATRIX="${REVAMP_AGENT_MATRIX:-$DATA_DIR/agent-matrix.tsv}"
+TASK_MIGRATION="${REVAMP_TASK_MIGRATION:-$DATA_DIR/task-migration.tsv}"
+# The agents every tool must work in (owner rule, 2026-12-06).
+read -r -a AGENT_ENVS <<<"${REVAMP_AGENT_ENVS:-claude-code codex opencode orca kimi openhands aider}"
+# What the agent-config restore rehearsal must cover (plan: "If something goes wrong").
+read -r -a RESTORE_TARGETS <<<"${REVAMP_RESTORE_TARGETS:-.claude .claude.json .codex .config/opencode .kiro}"
+OWNER_MINUTES_MAX="${REVAMP_OWNER_MINUTES_MAX:-230}"
 # The four upstream contributions named in milestone M14.
 M14_CONTRIBUTIONS=(X07 X08 X14 X26)
 # Old npm package = Homebrew formula that must work before its notice ships.
@@ -1006,23 +1017,35 @@ story_S06() {
   check_issue_body_lint || return
 }
 
+# Owner answer Q3 (2026-12-07): issues everywhere. Each app tracks no TASKS.md,
+# declares the github-issues backend, calls no npm tasks.md package, and its
+# migration row shows every old task became an issue.
+app_backend() { # repo: prints the declared task backend, empty when none
+  local r="$1" b
+  b="$(sed -n 's/^task_backend: *\([A-Za-z0-9_-]*\).*/\1/p' "$r/Agentfile.yaml" 2>/dev/null | head -1)"
+  [ -n "$b" ] || b="$(sed -n 's/^ *backend: *\([A-Za-z0-9_-]*\).*/\1/p' "$r/.agents/tasks.config.yaml" 2>/dev/null | head -1)"
+  printf '%s' "$b"
+}
 story_S07() {
   need_cmd rg || return
-  local app r rc
+  local app r rc row before made
   for app in "${TASKS_APPS[@]}"; do
     r="$APPS/$app"
     need_repo "$r" || return
-    [ -f "$r/TASKS.md" ] || continue # this app moved to issues
-    rg -q --hidden -g '!node_modules' -g '!.git' -g '!TASKS.md' -g '!*lock*' '@tasks-md/|tasks-mcp|npx +tasks-md' "$r"; rc=$?
+    git -C "$r" ls-files --error-unmatch TASKS.md >/dev/null 2>&1 && { red "$app still tracks TASKS.md"; return; }
+    [ "$(app_backend "$r")" = github-issues ] || { red "$app does not declare task_backend: github-issues"; return; }
+    rg -q --hidden -g '!node_modules' -g '!.git' -g '!*lock*' '@tasks-md/|tasks-mcp|npx +tasks-md' "$r"; rc=$?
     case "$rc" in
       0) red "$app still calls the npm tasks.md packages"; return ;;
       1) ;;
       *) incomplete "rg could not search $app"; return ;;
     esac
-    rg -q --hidden -g '!node_modules' -g '!.git' -g '!TASKS.md' 'tasks-md +lint' "$r" \
-      || { red "$app does not call tasks-md lint in its checks"; return; }
-    command -v tasks-md >/dev/null 2>&1 || { red "no native tasks-md on PATH"; return; }
-    (cd "$r" && tasks-md lint TASKS.md >/dev/null 2>&1) || { red "tasks-md lint fails in $app"; return; }
+    [ -r "$TASK_MIGRATION" ] || { red "no task migration record ($TASK_MIGRATION)"; return; }
+    row="$(awk -F'\t' -v a="$app" 'NR > 1 && $1 == a' "$TASK_MIGRATION")"
+    [ -n "$row" ] || { red "$app has no row in the task migration record"; return; }
+    before="$(awk -F'\t' '{ print $2 }' <<<"$row")"; made="$(awk -F'\t' '{ print $3 }' <<<"$row")"
+    [[ "$before" =~ ^[0-9]+$ && "$made" =~ ^[0-9]+$ ]] || { red "$app migration row has no task counts"; return; }
+    [ "$made" -ge "$before" ] || { red "$app moved $made of $before tasks to issues"; return; }
   done
 }
 
@@ -1217,4 +1240,87 @@ story_S19() {
       || { incomplete "gh could not list plan issues in $repo: $(last_line "$json")"; return; }
     [ "$(jq 'length' <<<"$json" 2>/dev/null)" = 1 ] || { red "$repo has no issue labelled plan; the plans have no new home"; return; }
   done
+}
+
+# ---- readiness stories (added 2026-12-07, before execution starts) -------
+
+# Age in hours of an ISO-8601 UTC time (YYYY-MM-DDTHH:MM:SSZ), or fails.
+age_hours() { jq -nr --arg t "$1" --argjson now "$STORY_NOW" '($t | fromdateiso8601) as $s | (($now - $s) / 3600 | floor)' 2>/dev/null; }
+# Age in days of a YYYY-MM-DD date, or fails.
+age_days() { jq -nr --arg d "$1" --argjson now "$STORY_NOW" '(($now - ($d | strptime("%Y-%m-%d") | mktime)) / 86400 | floor)' 2>/dev/null; }
+
+# The owner reads one private progress page a day, pivots first. The evening
+# reporter writes the receipt after each publish: {"url", "published", "pivots_first", "prs"}.
+story_S20() {
+  local j h
+  [ -e "$DAILY_REPORT" ] || { red "no daily report has been published yet (no $DAILY_REPORT)"; return; }
+  j="$(jq -c . "$DAILY_REPORT" 2>/dev/null)" && [ -n "$j" ] || { incomplete "the daily report receipt is empty or not valid JSON"; return; }
+  jq -e '.url | type == "string" and test("^https://claude\\.ai/")' <<<"$j" >/dev/null || { red "the daily report receipt has no claude.ai page url"; return; }
+  jq -e '.pivots_first == true' <<<"$j" >/dev/null || { red "the daily report does not put pivot items first"; return; }
+  jq -e '.prs | type == "array"' <<<"$j" >/dev/null || { red "the daily report lists no merged PRs field"; return; }
+  h="$(age_hours "$(jq -r '.published // ""' <<<"$j")")" || { red "the daily report receipt has no valid published time"; return; }
+  [[ "$h" =~ ^-?[0-9]+$ ]] || { red "the daily report receipt has no valid published time"; return; }
+  [ "$h" -ge 0 ] || { red "the daily report time is in the future"; return; }
+  [ "$h" -le 36 ] || { red "the daily report is $h hours old (limit 36)"; return; }
+}
+
+# The owner's own typed time on tooling falls: the mean of the latest 4 weeks of
+# owner_minutes in the upkeep report is at most OWNER_MINUTES_MAX (plan: "Your time").
+owner_minutes_mean() {
+  local out
+  out="$(upkeep_json)" || return 1
+  jq -e '[.weeks[]? | select(.complete == true)] | sort_by(.start) | .[-4:]
+    | if length == 4 and all(.owner_minutes | type == "number" and . >= 0)
+      then (map(.owner_minutes) | add / 4 | floor) else error("no owner minutes") end' <<<"$out" 2>/dev/null
+}
+story_S21() {
+  local m
+  command -v upkeep-report >/dev/null 2>&1 || { red "no upkeep-report command yet (M3), so owner minutes are not measured"; return; }
+  m="$(owner_minutes_mean)" || { red "the upkeep report has no owner_minutes for its latest 4 complete weeks"; return; }
+  [ "$m" -le "$OWNER_MINUTES_MAX" ] || { red "owner minutes average $m a week over 4 weeks (target $OWNER_MINUTES_MAX)"; return; }
+}
+
+# Every tool works in every agent the owner uses: the agent matrix has a pass row
+# for each agent, dated within 30 days. Columns: env result date revision evidence.
+agent_envs_passing() {
+  local env n=0 d a
+  [ -r "$AGENT_MATRIX" ] || return 1
+  for env in "${AGENT_ENVS[@]}"; do
+    # The newest row for this agent decides; it must be a pass with a commit and evidence.
+    d="$(awk -F'\t' -v e="$env" 'NR > 1 && $1 == e { print $3 "\t" $2 "\t" $4 "\t" $5 }' "$AGENT_MATRIX" | sort | tail -1 \
+      | awk -F'\t' '$2 == "pass" && $3 ~ /^[0-9a-f]{7,40}$/ && $4 != "" && $4 != "-" { print $1 }')"
+    [ -n "$d" ] || continue
+    a="$(age_days "$d")" || continue
+    [[ "$a" =~ ^[0-9]+$ ]] && [ "$a" -le 30 ] && n=$((n + 1))
+  done
+  echo "$n"
+}
+story_S22() {
+  local n
+  [ -r "$AGENT_MATRIX" ] || { red "no agent matrix ($AGENT_MATRIX)"; return; }
+  [ "$(head -1 "$AGENT_MATRIX")" = $'env\tresult\tdate\trevision\tevidence' ] || { incomplete "the agent matrix header is wrong"; return; }
+  n="$(agent_envs_passing)"
+  [ "$n" = "${#AGENT_ENVS[@]}" ] || { red "$n of ${#AGENT_ENVS[@]} agents have a pass row with a revision and evidence from the last 30 days"; return; }
+}
+
+# The agent-config backup restores byte-identical, rehearsed within 30 days.
+# Receipt columns: target identical date (one row per target).
+restore_rehearsal_age() {
+  local t d oldest=-1 a
+  [ -r "$RESTORE_RECEIPT" ] || return 1
+  for t in "${RESTORE_TARGETS[@]}"; do
+    # The newest row for this target decides; it must say identical = yes.
+    d="$(awk -F'\t' -v t="$t" '$1 == t { print $3 "\t" $2 }' "$RESTORE_RECEIPT" | sort | tail -1 | awk -F'\t' '$2 == "yes" { print $1 }')"
+    [ -n "$d" ] || return 1
+    a="$(age_days "$d")" || return 1
+    [[ "$a" =~ ^[0-9]+$ ]] || return 1
+    [ "$a" -gt "$oldest" ] && oldest="$a"
+  done
+  echo "$oldest"
+}
+story_S23() {
+  local a
+  [ -e "$RESTORE_RECEIPT" ] || { red "the agent-config restore has not been rehearsed (no $RESTORE_RECEIPT)"; return; }
+  a="$(restore_rehearsal_age)" || { red "the restore receipt is missing an identical row for one of: ${RESTORE_TARGETS[*]}"; return; }
+  [ "$a" -le 30 ] || { red "the last full restore rehearsal is $a days old (limit 30)"; return; }
 }

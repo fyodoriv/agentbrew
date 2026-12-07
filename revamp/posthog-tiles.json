@@ -26,7 +26,7 @@
                   "suffix": ""
                 },
                 "display": {
-                  "label": "Stories green (of 19)"
+                  "label": "Stories green (of 23)"
                 }
               }
             }
@@ -60,7 +60,7 @@
         "kind": "DataTableNode",
         "source": {
           "kind": "HogQLQuery",
-          "query": "SELECT properties.story AS story, transform(properties.name, ['stories_green', 'undo_tags_on_origin', 'eval_only_commits_28d', 'goals_zero_skill_edits_28d', 'upkeep_weeks_reported', 'net_upkeep_pct_of_baseline', 'prs_merged_14d', 'prs_14d_closing_issue_pct', 'prs_14d_two_judges_pct', 'tasks_md_files_in_tooling', 'open_task_issues', 'task_issues_missing_fields', 'apps_with_npm_tasks_md', 'agentbrew_hook_brew_installed', 'npm_packages_deprecated', 'claude_hook_commands', 'claude_hook_commands_native', 'skills_missing_outside_claude', 'sync_delegates_left', 'launchagents_installed', 'ollama_launchagents_ours', 'careerbrew_py_files', 'job_search_parity_pass', 'upstream_contributions_merged', 'core_rows_old_path_left', 'plan_files_in_repos', 'plan_issues', 'prs_merged_7d', 'pr_lead_time_median_h', 'main_ci_success_pct', 'commits_7d_human'], ['Stories green (of 19)', 'Repos with an undo tag on GitHub', 'Eval-only commits, worst skill-week', 'Goals with no skill edit, 28 days', 'Weeks with an upkeep report', 'Upkeep, % of the start level', 'PRs merged, 14 days', 'PRs that close an issue, %', 'PRs with two judge passes, %', 'TASKS.md files left in tooling', 'Open task issues', 'Task issues missing a field', 'Apps still on the npm tasks.md', 'Hook tool installed by brew (1 = yes)', 'Old npm packages marked deprecated', 'Claude hooks run by our scripts', 'Claude hooks run natively', 'Skills missing in other agents', 'Sync delegate files left', 'Background jobs (LaunchAgents) installed', 'Our Ollama background jobs', 'careerbrew Python files left', 'Job-search features at parity', 'Fixes merged upstream', 'Core rows still on the old path', 'Plan files kept in repos', 'Plans kept as issues', 'PRs merged per week', 'PR lead time, median hours', 'Main-branch CI pass rate, %', 'Commits per week'], properties.name) AS gauge, if(argMax(properties.readable, timestamp) = 'true' OR argMax(properties.readable, timestamp) = '1', toString(argMax(properties.value, timestamp)), 'not readable yet') AS latest, argMax(properties.target, timestamp) AS target, if(argMax(properties.direction, timestamp) = 'up', 'higher', 'lower') AS better FROM events WHERE event = 'revamp.gauge' AND timestamp > now() - INTERVAL 180 DAY GROUP BY story, properties.name ORDER BY story, gauge"
+          "query": "SELECT properties.story AS story, transform(properties.name, ['stories_green', 'undo_tags_on_origin', 'eval_only_commits_28d', 'goals_zero_skill_edits_28d', 'upkeep_weeks_reported', 'net_upkeep_pct_of_baseline', 'prs_merged_14d', 'prs_14d_closing_issue_pct', 'prs_14d_two_judges_pct', 'tasks_md_files_in_tooling', 'open_task_issues', 'task_issues_missing_fields', 'apps_with_npm_tasks_md', 'apps_on_issues', 'agentbrew_hook_brew_installed', 'npm_packages_deprecated', 'claude_hook_commands', 'claude_hook_commands_native', 'skills_missing_outside_claude', 'sync_delegates_left', 'launchagents_installed', 'ollama_launchagents_ours', 'careerbrew_py_files', 'job_search_parity_pass', 'upstream_contributions_merged', 'core_rows_old_path_left', 'plan_files_in_repos', 'plan_issues', 'daily_report_age_h', 'owner_minutes_week_4w', 'agent_envs_passing', 'restore_rehearsal_age_days', 'prs_merged_7d', 'pr_lead_time_median_h', 'main_ci_success_pct', 'commits_7d_human', 'open_prs_older_7d', 'reverted_merges_14d_pct', 'ci_minutes_per_merge_7d', 'owner_decisions_open'], ['Stories green (of 23)', 'Repos with an undo tag on GitHub', 'Eval-only commits, worst skill-week', 'Goals with no skill edit, 28 days', 'Weeks with an upkeep report', 'Upkeep, % of the start level', 'PRs merged, 14 days', 'PRs that close an issue, %', 'PRs with two judge passes, %', 'TASKS.md files left in tooling', 'Open task issues', 'Task issues missing a field', 'Apps still on the npm tasks.md', 'Apps with tasks in GitHub Issues', 'Hook tool installed by brew (1 = yes)', 'Old npm packages marked deprecated', 'Claude hooks run by our scripts', 'Claude hooks run natively', 'Skills missing in other agents', 'Sync delegate files left', 'Background jobs (LaunchAgents) installed', 'Our Ollama background jobs', 'careerbrew Python files left', 'Job-search features at parity', 'Fixes merged upstream', 'Core rows still on the old path', 'Plan files kept in repos', 'Plans kept as issues', 'Daily report age, hours', 'Your minutes a week, 4-week mean', 'Agents with a recent pass', 'Days since restore rehearsal', 'PRs merged per week', 'PR lead time, median hours', 'Main-branch CI pass rate, %', 'Commits per week', 'Open PRs older than a week', 'Reverted merges, % (14 days)', 'CI minutes per merged PR', 'Decisions waiting on you'], properties.name) AS gauge, if(argMax(properties.readable, timestamp) = 'true' OR argMax(properties.readable, timestamp) = '1', toString(argMax(properties.value, timestamp)), 'not readable yet') AS latest, argMax(properties.target, timestamp) AS target, if(argMax(properties.direction, timestamp) = 'up', 'higher', 'lower') AS better FROM events WHERE event = 'revamp.gauge' AND timestamp > now() - INTERVAL 180 DAY GROUP BY story, properties.name ORDER BY story, gauge"
         }
       }
     },
@@ -94,7 +94,7 @@
           ]
         }
       },
-      "description": "Theory: we believe an undo tag in every repo makes the revamp safe to start. Success: 4 of 4. Pivot: dotfiles stays at 3 after the owner's leak-gate decision: record why and accept 3. See revamp/METRICS.md."
+      "description": "Theory: we believe an undo tag in every repo makes the revamp safe to start. Success: 4 of 4. Pivot: dotfiles still has no tag when M1 ends: M1 stays open (owner decision 2026-12-07: repair the dotfiles root commit first, never accept 3). See revamp/METRICS.md."
     },
     {
       "name": "Revamp S02: see a good goal end with no skill or eval edit",
@@ -317,13 +317,13 @@
       "description": "Theory: we believe tasks in GitHub Issues with five fields are easier to act on and to measure. Success: 0 files, 0 missing fields, open issues trend down. Pivot: open issues keep rising for 4 weeks: filing outpaces doing, so add a WIP cap. See revamp/METRICS.md."
     },
     {
-      "name": "Revamp S07: keep a working task lint in my apps that still use TASKS.md",
+      "name": "Revamp S07: find my app tasks in GitHub Issues too, with none lost",
       "order": 9,
       "query": {
         "kind": "DataVisualizationNode",
         "source": {
           "kind": "HogQLQuery",
-          "query": "SELECT toDate(timestamp) AS day, maxIf(toFloat(properties.value), properties.name = 'apps_with_npm_tasks_md') AS apps_with_npm_tasks_md FROM events WHERE event = 'revamp.gauge' AND timestamp > now() - INTERVAL 180 DAY GROUP BY day ORDER BY day"
+          "query": "SELECT toDate(timestamp) AS day, maxIf(toFloat(properties.value), properties.name = 'apps_with_npm_tasks_md') AS apps_with_npm_tasks_md, maxIf(toFloat(properties.value), properties.name = 'apps_on_issues') AS apps_on_issues FROM events WHERE event = 'revamp.gauge' AND timestamp > now() - INTERVAL 180 DAY GROUP BY day ORDER BY day"
         },
         "display": "ActionsLineGraph",
         "chartSettings": {
@@ -342,11 +342,23 @@
                   "label": "Apps still on the npm tasks.md"
                 }
               }
+            },
+            {
+              "column": "apps_on_issues",
+              "settings": {
+                "formatting": {
+                  "prefix": "",
+                  "suffix": ""
+                },
+                "display": {
+                  "label": "Apps with tasks in GitHub Issues"
+                }
+              }
             }
           ]
         }
       },
-      "description": "Theory: we believe a native lint keeps TASKS.md apps healthy without npm. Success: 0. Pivot: the native lint is missing a check an app needs: keep npm for that app. See revamp/METRICS.md."
+      "description": "Theory: we believe one task store for every repo is simpler than a second lint to keep (owner answer Q3). Success: 3 apps on issues, 0 on npm, 0 tasks lost. Pivot: an app loses a task in the move (issues_made < tasks_before): stop, restore its TASKS.md from git, fix the import. See revamp/METRICS.md."
     },
     {
       "name": "Revamp S08: install the first native tool with one brew command",
@@ -757,8 +769,136 @@
       "description": "Theory: we believe plans in issues stay current; plan files go stale. Success: 0 files; ≥ 1 issue per repo. Pivot: — (data only). See revamp/METRICS.md."
     },
     {
-      "name": "Revamp health: PRs merged per week",
+      "name": "Revamp S20: read one private progress page a day, pivot items first",
       "order": 22,
+      "query": {
+        "kind": "DataVisualizationNode",
+        "source": {
+          "kind": "HogQLQuery",
+          "query": "SELECT toDate(timestamp) AS day, maxIf(toFloat(properties.value), properties.name = 'daily_report_age_h') AS daily_report_age_h FROM events WHERE event = 'revamp.gauge' AND timestamp > now() - INTERVAL 180 DAY GROUP BY day ORDER BY day"
+        },
+        "display": "ActionsLineGraph",
+        "chartSettings": {
+          "xAxis": {
+            "column": "day"
+          },
+          "yAxis": [
+            {
+              "column": "daily_report_age_h",
+              "settings": {
+                "formatting": {
+                  "prefix": "",
+                  "suffix": ""
+                },
+                "display": {
+                  "label": "Daily report age, hours"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "description": "Theory: we believe the owner steers by one page a day, so a missed report means a missed pivot. Success: ≤ 24 h every evening. Pivot: > 36 h twice in one week: the reporter is not reliable, so make it a step of every merge instead of an evening job. See revamp/METRICS.md."
+    },
+    {
+      "name": "Revamp S21: spend less of my own time on tooling",
+      "order": 23,
+      "query": {
+        "kind": "DataVisualizationNode",
+        "source": {
+          "kind": "HogQLQuery",
+          "query": "SELECT toDate(timestamp) AS day, maxIf(toFloat(properties.value), properties.name = 'owner_minutes_week_4w') AS owner_minutes_week_4w FROM events WHERE event = 'revamp.gauge' AND timestamp > now() - INTERVAL 180 DAY GROUP BY day ORDER BY day"
+        },
+        "display": "ActionsLineGraph",
+        "chartSettings": {
+          "xAxis": {
+            "column": "day"
+          },
+          "yAxis": [
+            {
+              "column": "owner_minutes_week_4w",
+              "settings": {
+                "formatting": {
+                  "prefix": "",
+                  "suffix": ""
+                },
+                "display": {
+                  "label": "Your minutes a week, 4-week mean"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "description": "Theory: we believe less upkeep means less of the owner's own time (baseline 301 typed minutes a week, plan \"Your time\"). Success: ≤ 230. Pivot: > 270 after 4 weeks of new rules: commits fall but time does not, so stop cutting tooling and ask what the time goes to. See revamp/METRICS.md."
+    },
+    {
+      "name": "Revamp S22: use every tool in every agent I work with",
+      "order": 24,
+      "query": {
+        "kind": "DataVisualizationNode",
+        "source": {
+          "kind": "HogQLQuery",
+          "query": "SELECT toDate(timestamp) AS day, maxIf(toFloat(properties.value), properties.name = 'agent_envs_passing') AS agent_envs_passing FROM events WHERE event = 'revamp.gauge' AND timestamp > now() - INTERVAL 180 DAY GROUP BY day ORDER BY day"
+        },
+        "display": "ActionsLineGraph",
+        "chartSettings": {
+          "xAxis": {
+            "column": "day"
+          },
+          "yAxis": [
+            {
+              "column": "agent_envs_passing",
+              "settings": {
+                "formatting": {
+                  "prefix": "",
+                  "suffix": ""
+                },
+                "display": {
+                  "label": "Agents with a recent pass"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "description": "Theory: we believe checking each tool in all seven agents catches \"works in Claude only\" before a deletion. Success: 7 of 7 within 30 days. Pivot: an agent cannot run a check for 2 milestones: name it unsupported in the plan instead of counting it. See revamp/METRICS.md."
+    },
+    {
+      "name": "Revamp S23: restore all agent config from a backup rehearsed in the last 30 days",
+      "order": 25,
+      "query": {
+        "kind": "DataVisualizationNode",
+        "source": {
+          "kind": "HogQLQuery",
+          "query": "SELECT toDate(timestamp) AS day, maxIf(toFloat(properties.value), properties.name = 'restore_rehearsal_age_days') AS restore_rehearsal_age_days FROM events WHERE event = 'revamp.gauge' AND timestamp > now() - INTERVAL 180 DAY GROUP BY day ORDER BY day"
+        },
+        "display": "ActionsLineGraph",
+        "chartSettings": {
+          "xAxis": {
+            "column": "day"
+          },
+          "yAxis": [
+            {
+              "column": "restore_rehearsal_age_days",
+              "settings": {
+                "formatting": {
+                  "prefix": "",
+                  "suffix": ""
+                },
+                "display": {
+                  "label": "Days since restore rehearsal"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "description": "Theory: we believe a rehearsed restore makes the deletions in M8 safe. Success: ≤ 30 before each M8 batch. Pivot: a restore is not byte-identical: no M8 deletion until it is. See revamp/METRICS.md."
+    },
+    {
+      "name": "Revamp health: PRs merged per week",
+      "order": 26,
       "query": {
         "kind": "DataVisualizationNode",
         "source": {
@@ -790,7 +930,7 @@
     },
     {
       "name": "Revamp health: PR lead time, median hours",
-      "order": 23,
+      "order": 27,
       "query": {
         "kind": "DataVisualizationNode",
         "source": {
@@ -822,7 +962,7 @@
     },
     {
       "name": "Revamp health: Main-branch CI pass rate, %",
-      "order": 24,
+      "order": 28,
       "query": {
         "kind": "DataVisualizationNode",
         "source": {
@@ -854,7 +994,7 @@
     },
     {
       "name": "Revamp health: Commits per week",
-      "order": 25,
+      "order": 29,
       "query": {
         "kind": "DataVisualizationNode",
         "source": {
@@ -883,6 +1023,134 @@
         }
       },
       "description": "Repo health gauge commits_7d_human, unit commits, lower is better, target 0. See revamp/METRICS.md, Repo health."
+    },
+    {
+      "name": "Revamp health: Open PRs older than a week",
+      "order": 30,
+      "query": {
+        "kind": "DataVisualizationNode",
+        "source": {
+          "kind": "HogQLQuery",
+          "query": "SELECT toDate(timestamp) AS day, maxIf(toFloat(properties.value), properties.name = 'open_prs_older_7d') AS open_prs_older_7d FROM events WHERE event = 'revamp.gauge' AND timestamp > now() - INTERVAL 180 DAY GROUP BY day ORDER BY day"
+        },
+        "display": "ActionsLineGraph",
+        "chartSettings": {
+          "xAxis": {
+            "column": "day"
+          },
+          "yAxis": [
+            {
+              "column": "open_prs_older_7d",
+              "settings": {
+                "formatting": {
+                  "prefix": "",
+                  "suffix": ""
+                },
+                "display": {
+                  "label": "Open PRs older than a week"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "description": "Repo health gauge open_prs_older_7d, unit prs, lower is better, target 0. See revamp/METRICS.md, Repo health."
+    },
+    {
+      "name": "Revamp health: Reverted merges, % (14 days)",
+      "order": 31,
+      "query": {
+        "kind": "DataVisualizationNode",
+        "source": {
+          "kind": "HogQLQuery",
+          "query": "SELECT toDate(timestamp) AS day, maxIf(toFloat(properties.value), properties.name = 'reverted_merges_14d_pct') AS reverted_merges_14d_pct FROM events WHERE event = 'revamp.gauge' AND timestamp > now() - INTERVAL 180 DAY GROUP BY day ORDER BY day"
+        },
+        "display": "ActionsLineGraph",
+        "chartSettings": {
+          "xAxis": {
+            "column": "day"
+          },
+          "yAxis": [
+            {
+              "column": "reverted_merges_14d_pct",
+              "settings": {
+                "formatting": {
+                  "prefix": "",
+                  "suffix": ""
+                },
+                "display": {
+                  "label": "Reverted merges, % (14 days)"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "description": "Repo health gauge reverted_merges_14d_pct, unit pct, lower is better, target 2. See revamp/METRICS.md, Repo health."
+    },
+    {
+      "name": "Revamp health: CI minutes per merged PR",
+      "order": 32,
+      "query": {
+        "kind": "DataVisualizationNode",
+        "source": {
+          "kind": "HogQLQuery",
+          "query": "SELECT toDate(timestamp) AS day, maxIf(toFloat(properties.value), properties.name = 'ci_minutes_per_merge_7d') AS ci_minutes_per_merge_7d FROM events WHERE event = 'revamp.gauge' AND timestamp > now() - INTERVAL 180 DAY GROUP BY day ORDER BY day"
+        },
+        "display": "ActionsLineGraph",
+        "chartSettings": {
+          "xAxis": {
+            "column": "day"
+          },
+          "yAxis": [
+            {
+              "column": "ci_minutes_per_merge_7d",
+              "settings": {
+                "formatting": {
+                  "prefix": "",
+                  "suffix": ""
+                },
+                "display": {
+                  "label": "CI minutes per merged PR"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "description": "Repo health gauge ci_minutes_per_merge_7d, unit minutes, lower is better, target 0. See revamp/METRICS.md, Repo health."
+    },
+    {
+      "name": "Revamp health: Decisions waiting on you",
+      "order": 33,
+      "query": {
+        "kind": "DataVisualizationNode",
+        "source": {
+          "kind": "HogQLQuery",
+          "query": "SELECT toDate(timestamp) AS day, maxIf(toFloat(properties.value), properties.name = 'owner_decisions_open') AS owner_decisions_open FROM events WHERE event = 'revamp.gauge' AND timestamp > now() - INTERVAL 180 DAY GROUP BY day ORDER BY day"
+        },
+        "display": "ActionsLineGraph",
+        "chartSettings": {
+          "xAxis": {
+            "column": "day"
+          },
+          "yAxis": [
+            {
+              "column": "owner_decisions_open",
+              "settings": {
+                "formatting": {
+                  "prefix": "",
+                  "suffix": ""
+                },
+                "display": {
+                  "label": "Decisions waiting on you"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "description": "Repo health gauge owner_decisions_open, unit decisions, lower is better, target 0. See revamp/METRICS.md, Repo health."
     }
   ]
 }

@@ -20,7 +20,7 @@ TAG="revamp"
 DAYS="${REVAMP_TILE_DAYS:-180}"
 
 # Plain label of every gauge in metrics.sh, shown on tiles instead of the raw gauge name.
-LABELS='stories_green|Stories green (of 19)
+LABELS='stories_green|Stories green (of 23)
 undo_tags_on_origin|Repos with an undo tag on GitHub
 eval_only_commits_28d|Eval-only commits, worst skill-week
 goals_zero_skill_edits_28d|Goals with no skill edit, 28 days
@@ -33,6 +33,7 @@ tasks_md_files_in_tooling|TASKS.md files left in tooling
 open_task_issues|Open task issues
 task_issues_missing_fields|Task issues missing a field
 apps_with_npm_tasks_md|Apps still on the npm tasks.md
+apps_on_issues|Apps with tasks in GitHub Issues
 agentbrew_hook_brew_installed|Hook tool installed by brew (1 = yes)
 npm_packages_deprecated|Old npm packages marked deprecated
 claude_hook_commands|Claude hooks run by our scripts
@@ -47,10 +48,18 @@ upstream_contributions_merged|Fixes merged upstream
 core_rows_old_path_left|Core rows still on the old path
 plan_files_in_repos|Plan files kept in repos
 plan_issues|Plans kept as issues
+daily_report_age_h|Daily report age, hours
+owner_minutes_week_4w|Your minutes a week, 4-week mean
+agent_envs_passing|Agents with a recent pass
+restore_rehearsal_age_days|Days since restore rehearsal
 prs_merged_7d|PRs merged per week
 pr_lead_time_median_h|PR lead time, median hours
 main_ci_success_pct|Main-branch CI pass rate, %
-commits_7d_human|Commits per week'
+commits_7d_human|Commits per week
+open_prs_older_7d|Open PRs older than a week
+reverted_merges_14d_pct|Reverted merges, % (14 days)
+ci_minutes_per_merge_7d|CI minutes per merged PR
+owner_decisions_open|Decisions waiting on you'
 labels_json() { jq -R -s 'split("\n") | map(select(length > 0) | split("|") | {key: .[0], value: .[1]}) | from_entries' <<<"$LABELS"; }
 LBL="$(labels_json)"
 

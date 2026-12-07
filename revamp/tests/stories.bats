@@ -18,7 +18,7 @@ load helpers
 
 @test "S06 tooling tasks live only in GitHub Issues, with all five fields filled in" { check_story S06; }
 
-@test "S07 apps that keep TASKS.md lint it with the native tasks-md, not npm" { check_story S07; }
+@test "S07 app tasks moved to GitHub Issues, none lost, no npm tasks.md" { check_story S07; }
 
 @test "S08 brew installs the first native tool, agentbrew-hook" { check_story S08; }
 
@@ -43,3 +43,11 @@ load helpers
 @test "S18 every core row of the replace list is done" { check_story S18; }
 
 @test "S19 plans live in issues: no docs/plans files in agentbrew or dotfiles" { check_story S19; }
+
+@test "S20 a daily report page was published in the last 36 hours, pivots first" { check_story S20; }
+
+@test "S21 owner minutes on tooling average at most 230 a week over 4 weeks" { check_story S21; }
+
+@test "S22 every agent has a pass row in the agent matrix from the last 30 days" { check_story S22; }
+
+@test "S23 the agent-config restore was rehearsed byte-identical in the last 30 days" { check_story S23; }

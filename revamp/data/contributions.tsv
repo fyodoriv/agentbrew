@@ -1,0 +1,5 @@
+id	upstream_repo	feature_regex
+X07	dyoshikawa/rulesync	strict
+X08	jdx/mise	watch_?paths
+X14	topgrade-rs/topgrade	(exclu|skip)
+X26	doobidoo/mcp-memory-service	install_macos_service|service_utils|macOS installer

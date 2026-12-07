@@ -1,0 +1,8 @@
+# Job-search features the replacement must match, one per line (S16).
+# Seeded from the careerbrew research report ("Posting feeds", 2026-12-06).
+# The M11 owner adds every other job-search command before the parity run.
+employer-board feeds
+remote-job feeds
+compensation research
+alerts
+owner criteria

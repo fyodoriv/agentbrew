@@ -1,0 +1,2 @@
+old_label	new_label	watch_paths	program_arguments
+com.dotfiles.pmset-drift-watch	TBD	/Library/Preferences/com.apple.PowerManagement.plist	/bin/bash ~/apps/tooling/dotfiles/bin/dotfiles-pmset-drift-watch

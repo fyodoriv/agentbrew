@@ -10,7 +10,7 @@ load helpers
 
 @test "S02 a good goal ends without edits: at most one eval-only commit per skill per week" { check_story S02; }
 
-@test "S03 weekly upkeep report has 8 weeks and the gross, bot, revamp, self_made columns" { check_story S03; }
+@test "S03 weekly upkeep report has 8 dated baseline weeks and the latest 4 weeks, with gross, bot, revamp, self_made" { check_story S03; }
 
 @test "S04 net upkeep (gross minus bot; revamp work counts) in the last 4 weeks is at most 25% of the baseline" { check_story S04; }
 

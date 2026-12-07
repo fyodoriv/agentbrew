@@ -1,30 +1,30 @@
-id	verdict	repo	path	check	upstream_pr	kind
-X01	REPLACE	tooling/dotfiles	bin/git-maintain	test ! -e $HOME/apps/tooling/dotfiles/bin/git-maintain && git config --global --get-all maintenance.repo >/dev/null	-	core
-X02	REPLACE	tooling/tasks.md	commands	test ! -e $HOME/apps/tooling/tasks.md/commands	-	core
-X03	REPLACE	tooling/tasks.md	packages/mcp	test ! -e $HOME/apps/tooling/tasks.md/packages/mcp	-	core
-X04	REPLACE	tooling/tasks.md	packages/cli/src/backend/github-issues.ts	test ! -e $HOME/apps/tooling/tasks.md/packages/cli/src/backend/github-issues.ts	-	core
-X05	REPLACE	tooling/tasks.md	packages/parser	test ! -e $HOME/apps/tooling/tasks.md/packages/parser && test -e $HOME/apps/tooling/tasks.md/spec.md	-	bet
-X06	WRAP	tooling/tasks.md	packages/lint	test ! -e $HOME/apps/tooling/tasks.md/packages/lint && ls $HOME/apps/tooling/tasks.md/.github/ISSUE_TEMPLATE/*.yml >/dev/null 2>&1	-	core
-X07	WRAP	tooling/agentbrew	src/sync/rules-delegate.ts	command -v rulesync >/dev/null && test ! -e $HOME/apps/tooling/agentbrew/src/sync/rules-delegate.ts && test ! -e $HOME/apps/tooling/agentbrew/src/sync/commands-delegate.ts	-	core
-X08	CONTRIBUTE	tooling/dotfiles	bin/dotfiles-reload-launchagents	command -v mise >/dev/null && test ! -e $HOME/apps/tooling/dotfiles/bin/dotfiles-reload-launchagents	-	core
-X09	WRAP	careerbrew	src/careerbrew/backup.py	command -v restic >/dev/null && test ! -e $HOME/apps/careerbrew/src/careerbrew/backup.py	-	core
-X10	REPLACE	tooling/dotfiles	bin/dotfiles-add	test ! -e $HOME/apps/tooling/dotfiles/bin/dotfiles-add && test ! -e $HOME/apps/tooling/dotfiles/bin/dotfiles-unmanage	-	core
-X11	WRAP	tooling/agentbrew	hooks/checks/git-commit-conventional.sh	test ! -e $HOME/apps/tooling/agentbrew/hooks/checks/git-commit-conventional.sh && grep -q commitlint $HOME/apps/tooling/dotfiles/git-hooks/commit-msg	-	core
-X12	WRAP	tooling/agentbrew	-	! grep -qE '^(render_path|render|scaffold_with_copy)[[:space:]]*\(\)' $HOME/apps/tooling/agentbrew/skill-plugins/workflow/new-project/scripts/scaffold.sh	-	core
-X13	WRAP	tooling/dotfiles	bin/setup-dock	test ! -e $HOME/apps/tooling/dotfiles/bin/setup-dock && test ! -e $HOME/apps/tooling/dotfiles/lib/apply-defaults.sh	-	core
-X14	CONTRIBUTE	tooling/dotfiles	bin/dotfiles-mas-upgrade	test ! -e $HOME/apps/tooling/dotfiles/bin/dotfiles-mas-upgrade	-	core
-X15	WRAP	tooling/dotfiles	launchagents/com.dotfiles.ollama.plist.tmpl	test ! -e $HOME/apps/tooling/dotfiles/launchagents/com.dotfiles.ollama.plist.tmpl && curl -fsS http://127.0.0.1:11434/api/version >/dev/null	-	core
-X16	WRAP	tooling/dotfiles	lib/secret-scan.sh	command -v gitleaks >/dev/null && test ! -e $HOME/apps/tooling/dotfiles/lib/secret-scan.sh && test -e $HOME/apps/tooling/dotfiles/lib/gh-public-leak.sh	-	core
-X17	WRAP	tooling/dotfiles	-	rg -q --glob '!*.md' 'chezmoi verify' $HOME/apps/tooling/dotfiles/bin $HOME/apps/tooling/dotfiles/lib	-	core
-X18	WRAP	tooling/dotfiles	-	ls $HOME/apps/tooling/dotfiles/Brewfile.* >/dev/null 2>&1	-	core
-X19	WRAP	tooling/dotfiles	-	command -v topgrade >/dev/null && test -e $HOME/apps/tooling/dotfiles/dot_config/topgrade.toml.tmpl	-	core
-X20	WRAP	tooling/agentbrew	src/memory/mcp-client.ts	test ! -e $HOME/apps/tooling/agentbrew/src/memory/mcp-client.ts	-	bet
-X21	WRAP	tooling/agentbrew	-	rg -qi duckdb $HOME/apps/tooling/agentbrew/src/metrics	-	bet
-X22	WRAP	careerbrew	src/careerbrew/msauth.py	test ! -e $HOME/apps/careerbrew/src/careerbrew/msauth.py	-	bet
-X23	WRAP	tooling/agentbrew	-	-	-	bet
-X24	WRAP	careerbrew	evals/run.py	test ! -e $HOME/apps/careerbrew/evals/run.py && ls $HOME/apps/careerbrew/evals/promptfooconfig.* >/dev/null 2>&1	-	bet
-X25	WRAP	tooling/agentbrew	skill-plugins/workflow/handoff	test ! -e $HOME/apps/tooling/agentbrew/skill-plugins/workflow/handoff && test ! -e $HOME/apps/tooling/agentbrew/skill-plugins/workflow/analyze	-	bet
-X26	CONTRIBUTE	-	-	-	-	core
-X27	WRAP	tooling/agentbrew	-	command -v npx >/dev/null	-	done-already
-X28	WRAP	tooling/agentbrew	-	command -v mcpm >/dev/null	-	done-already
-X29	WRAP	tooling/agentbrew	-	-	-	done-already
+id	verdict	repo	path	check	upstream_pr	kind	fallback
+X01	REPLACE	tooling/dotfiles	bin/git-maintain	check_git_maintenance	-	core	-
+X02	REPLACE	tooling/tasks.md	commands	check_skill_folders	-	core	-
+X03	REPLACE	tooling/tasks.md	packages/mcp	check_skill_folders	-	core	-
+X04	REPLACE	tooling/tasks.md	packages/cli/src/backend/github-issues.ts	check_skills_call_gh	-	core	-
+X05	REPLACE	tooling/tasks.md	packages/parser	test -e "$TASKSMD/spec.md"	-	bet	-
+X06	WRAP	tooling/tasks.md	packages/lint	check_issue_body_lint	-	core	-
+X07	WRAP	tooling/agentbrew	src/sync/rules-delegate.ts	check_rulesync_render && ! git -C "$AGENTBREW" ls-files --error-unmatch src/sync/commands-delegate.ts >/dev/null 2>&1	pending	core	test -e "$AGENTBREW/src/sync/rules-delegate.ts" && test -e "$AGENTBREW/src/sync/commands-delegate.ts"
+X08	CONTRIBUTE	tooling/dotfiles	bin/dotfiles-reload-launchagents	check_watchpaths	pending	core	test -x "$DOTFILES/bin/dotfiles-reload-launchagents" && check_watchpaths_kept
+X09	WRAP	careerbrew	src/careerbrew/backup.py	check_restic_roundtrip && check_careerbrew_uses_restic	-	core	-
+X10	REPLACE	tooling/dotfiles	-	check_enrollment_choice	-	core	-
+X11	WRAP	tooling/agentbrew	hooks/checks/git-commit-conventional.sh	check_commit_msg_hook	-	core	-
+X12	WRAP	tooling/agentbrew	-	command -v copier >/dev/null && ! grep -qE '^(render_path|render|scaffold_with_copy)[[:space:]]*\(\)' "$AGENTBREW/skill-plugins/workflow/new-project/scripts/scaffold.sh"	-	core	-
+X13	WRAP	tooling/dotfiles	bin/setup-dock	! git -C "$DOTFILES" ls-files --error-unmatch lib/apply-defaults.sh >/dev/null 2>&1 && check_defaults_applied	-	core	-
+X14	CONTRIBUTE	tooling/dotfiles	bin/dotfiles-mas-upgrade	check_mas_exclusions	pending	core	check_mas_script_keeps_ids
+X15	WRAP	tooling/dotfiles	launchagents/com.dotfiles.ollama.plist.tmpl	check_ollama_owner	-	core	-
+X16	WRAP	tooling/dotfiles	lib/secret-scan.sh	command -v gitleaks >/dev/null && test -e "$DOTFILES/lib/gh-public-leak.sh"	-	core	-
+X17	WRAP	tooling/dotfiles	-	grep -rqs 'chezmoi verify' "$DOTFILES/bin" "$DOTFILES/lib" && check_chezmoi_verify_drift	-	core	-
+X18	WRAP	tooling/dotfiles	-	check_brewfiles	-	core	-
+X19	WRAP	tooling/dotfiles	-	command -v topgrade >/dev/null && topgrade --version >/dev/null 2>&1 && test -e "$DOTFILES/dot_config/topgrade.toml.tmpl"	-	core	-
+X20	WRAP	tooling/agentbrew	src/memory/mcp-client.ts	-	-	bet	-
+X21	WRAP	tooling/agentbrew	-	grep -rqsi duckdb "$AGENTBREW/src/metrics"	-	bet	-
+X22	WRAP	careerbrew	src/careerbrew/msauth.py	-	-	bet	-
+X23	WRAP	tooling/agentbrew	-	-	-	bet	-
+X24	WRAP	careerbrew	evals/run.py	compgen -G "$CAREERBREW/evals/promptfooconfig.*" >/dev/null	-	bet	-
+X25	WRAP	tooling/agentbrew	skill-plugins/workflow/handoff	! git -C "$AGENTBREW" ls-files --error-unmatch skill-plugins/workflow/analyze >/dev/null 2>&1	-	bet	-
+X26	CONTRIBUTE	-	-	agentbrew memory doctor >/dev/null	pending	core	agentbrew memory doctor >/dev/null
+X27	WRAP	tooling/agentbrew	-	command -v npx >/dev/null	-	done-already	-
+X28	WRAP	tooling/agentbrew	-	command -v mcpm >/dev/null	-	done-already	-
+X29	WRAP	tooling/agentbrew	-	-	-	done-already	-

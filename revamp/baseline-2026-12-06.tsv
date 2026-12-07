@@ -1,0 +1,20 @@
+story	status	reason
+S01	red	no pre-revamp-2026-12 tag on origin of agentbrew
+S02	red	a skill got 31 eval-only commits in one week (last 4 weeks)
+S03	red	no upkeep-report command
+S04	red	no upkeep-report command
+S05	red	667 problems in recently merged PRs
+S06	red	10 open tasks.md issues miss a field
+S07	red	comic-studio still calls the npm tasks.md packages
+S08	red	fyodoriv/tap/agentbrew-hook is not installed through Homebrew
+S09	red	npm package agentbrew has no deprecation notice that names brew
+S10	red	69 Claude hook commands do not run agentbrew-hook
+S11	red	94 skill copies missing across agents
+S12	red	replace-list row X07 (Rulesync render-only) is not done
+S13	red	replace-list rows not done: X01 X08 X10 X13 X14 X18
+S14	red	2 LaunchAgents of ours still start Ollama
+S15	red	careerbrew still tracks 540 Python files
+S16	red	careerbrew has no job-search parity record
+S17	red	3 upstream contributions not landed or closed
+S18	red	core rows not done: X01 X02 X03 X04 X06 X07 X08 X09 X10 X11 X12 X13 X14 X15 X16 X18
+S19	red	agentbrew still tracks 243 files in docs/plans

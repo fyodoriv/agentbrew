@@ -30,12 +30,15 @@ setup() {
   export REVAMP_JOB_FEATURES="$T/job-features.txt" REVAMP_TODAY=2026-11-04
   export REVAMP_GOAL_LOG="$T/goal-retros.jsonl" REVAMP_PLAN_REPOS="fixture/one"
   export REVAMP_MEMORY_SERVICE_SRC="$T/mms"
+  export REVAMP_DAILY_REPORT="$T/daily.json" REVAMP_AGENT_MATRIX="$T/agents.tsv"
+  export REVAMP_RESTORE_RECEIPT="$T/restore.tsv" REVAMP_TASK_MIGRATION="$T/task-migration.tsv"
   export FIX="$T"
   mkdir -p "$T/launchd/args" "$T/launchd/denied"
   cp "$REAL_DIR/replacements.tsv" "$REVAMP_MANIFEST"
   cp "$REAL_DIR/decisions.tsv" "$REVAMP_DECISIONS"
   # shellcheck source=helpers.bash
   source "$REAL_DIR/tests/helpers.bash"
+  STORY_NOW=1796650000 # 2026-12-07 13:26:40 UTC, for the S20-S23 receipt ages
   for r in tooling/agentbrew tooling/dotfiles tooling/tasks.md careerbrew; do mkrepo "$T/apps/$r"; done
   stub_launchctl
 }
@@ -411,12 +414,12 @@ EOF
 }
 
 @test "runner integrity: missing story id exits non-zero" {
-  tap_fixture | sed 's/ S19 story/ S20 story/' >"$T/tap"; stub_bats 1
+  tap_fixture | sed 's/ S19 story/ S99 story/' >"$T/tap"; stub_bats 1
   run bash "$REAL_DIR/run.sh" "$T/out.tsv"
   [ "$status" -eq 4 ]
 }
 
-@test "runner integrity: complete run keeps 19 verdicts; skip and incomplete are never green" {
+@test "runner integrity: complete run keeps one verdict per story; skip and incomplete are never green" {
   tap_fixture | awk '
     / S01 story/ { sub(/^not ok/, "ok"); print; next }
     / S02 story/ { sub(/^not ok/, "ok"); print $0 " # skip no gh"; next }
@@ -425,7 +428,7 @@ EOF
   stub_bats 1
   run bash "$REAL_DIR/run.sh" "$T/out.tsv"
   [ "$status" -eq 0 ]
-  [ "$(tail -n +2 "$T/out.tsv" | wc -l | tr -d ' ')" -eq 19 ]
+  [ "$(tail -n +2 "$T/out.tsv" | wc -l | tr -d ' ')" -eq "$(grep -cE '^\| S[0-9]+ \|' "$REAL_DIR/STORIES.md")" ]
   grep -q $'^S01\tgreen\t' "$T/out.tsv"
   grep -q $'^S02\tincomplete\tskipped' "$T/out.tsv"
   grep -q $'^S03\tincomplete\tincomplete: gh could not list' "$T/out.tsv"
@@ -433,7 +436,7 @@ EOF
   grep -q '^bats_exit=1$' "$T/out.tsv.receipt"
   grep -q '^command=' "$T/out.tsv.receipt"
   grep -q '^revision=' "$T/out.tsv.receipt"
-  grep -q '^tap_plan=1..19$' "$T/out.tsv.receipt"
+  grep -q "^tap_plan=1..$(grep -cE '^\| S[0-9]+ \|' "$REAL_DIR/STORIES.md")\$" "$T/out.tsv.receipt"
   grep -q '^green=1$' "$T/out.tsv.receipt"
 }
 
@@ -605,26 +608,61 @@ FULL_ISSUE=$'**Hypothesis**: faster\n**Measurement**: bench\n**Success**: 10ms\n
 
 # --------------------------------------------------------------------- S07
 
-@test "S07 positive: the app lints TASKS.md with native tasks-md" {
-  mkrepo "$T/apps/app1"; commit_files "$T/apps/app1" TASKS.md scripts/check.sh
-  echo 'tasks-md lint TASKS.md' >"$T/apps/app1/scripts/check.sh"
-  stub tasks-md <<<'exit 0'
+app_on_issues() { # app: no TASKS.md, github-issues backend, a migration row 5 -> 5
+  mkrepo "$T/apps/$1"
+  printf 'task_backend: github-issues\n' >"$T/apps/$1/Agentfile.yaml"
+  git -C "$T/apps/$1" add -A; git -C "$T/apps/$1" commit -qm backend
+  printf 'app\ttasks_before\tissues_made\tdate\n%s\t5\t5\t2026-11-01\n' "$1" >"$REVAMP_TASK_MIGRATION"
+}
+
+@test "S07 positive: an app on GitHub Issues with every task moved passes" {
+  app_on_issues app1
   run story_S07
   [ "$status" -eq 0 ]
 }
 
 @test "S07 unavailable evidence: a missing app is incomplete, not green" {
-  stub tasks-md <<<'exit 0'
   run story_S07
   [ "$status" -eq 2 ]
 }
 
-@test "S07 false success: an app still calling the npm package is red" {
-  mkrepo "$T/apps/app1"; commit_files "$T/apps/app1" TASKS.md scripts/check.sh
-  echo 'npx @tasks-md/lint TASKS.md; tasks-md lint TASKS.md' >"$T/apps/app1/scripts/check.sh"
-  stub tasks-md <<<'exit 0'
+@test "S07 false success: an app that still tracks TASKS.md is red" {
+  app_on_issues app1; commit_files "$T/apps/app1" TASKS.md
   run story_S07
-  [ "$status" -eq 1 ]
+  [ "$status" -eq 1 ]; [[ "$output" == *"still tracks TASKS.md"* ]]
+}
+
+@test "S07 false success: no github-issues backend is red" {
+  app_on_issues app1; printf 'task_backend: tasks-md\n' >"$T/apps/app1/Agentfile.yaml"
+  run story_S07
+  [ "$status" -eq 1 ]; [[ "$output" == *"github-issues"* ]]
+}
+
+@test "S07 false success: an app still calling the npm package is red" {
+  app_on_issues app1; commit_files "$T/apps/app1" scripts/check.sh
+  echo 'npx @tasks-md/lint TASKS.md' >"$T/apps/app1/scripts/check.sh"
+  run story_S07
+  [ "$status" -eq 1 ]; [[ "$output" == *"npm tasks.md"* ]]
+}
+
+@test "S07 false success: a lost task (4 issues for 5 tasks) or no migration row is red" {
+  app_on_issues app1
+  printf 'app\ttasks_before\tissues_made\tdate\napp1\t5\t4\t2026-11-01\n' >"$REVAMP_TASK_MIGRATION"
+  run story_S07
+  [ "$status" -eq 1 ]; [[ "$output" == *"moved 4 of 5"* ]]
+  printf 'app\ttasks_before\tissues_made\tdate\nother\t5\t5\t2026-11-01\n' >"$REVAMP_TASK_MIGRATION"
+  run story_S07
+  [ "$status" -eq 1 ]; [[ "$output" == *"no row"* ]]
+  printf 'app\ttasks_before\tissues_made\tdate\napp1\tmany\t5\t2026-11-01\n' >"$REVAMP_TASK_MIGRATION"
+  run story_S07
+  [ "$status" -eq 1 ]; [[ "$output" == *"no task counts"* ]]
+}
+
+@test "S07 backend from .agents/tasks.config.yaml also counts" {
+  app_on_issues app1; git -C "$T/apps/app1" rm -q Agentfile.yaml; git -C "$T/apps/app1" commit -qm rm
+  mkdir -p "$T/apps/app1/.agents"; printf 'backend: github-issues\n' >"$T/apps/app1/.agents/tasks.config.yaml"
+  run story_S07
+  [ "$status" -eq 0 ]
 }
 
 # --------------------------------------------------------------------- S08
@@ -1145,17 +1183,24 @@ contrib_good() { # the behavior each of the four contributions was for works
 
 # ------------------------------------------------------- dashboard refresh
 
+full_run_from_baseline() { # baseline rows plus a red row for each story added after it
+  cp "$REAL_DIR/baseline-2026-12-06.tsv" "$T/base.tsv"
+  sed -n 's/^| \(S[0-9][0-9]*\) |.*/\1/p' "$REAL_DIR/STORIES.md" | while read -r s; do
+    grep -q "^$s"$'\t' "$T/base.tsv" || printf '%s\tred\tadded after the baseline\n' "$s" >>"$T/base.tsv"
+  done
+}
+
 @test "dashboard refresh: one row turned green moves the count 0 to 1 and keeps the baseline" {
-  cp "$REAL_DIR/baseline-2026-12-06.tsv" "$T/run.tsv"
+  full_run_from_baseline; cp "$T/base.tsv" "$T/run.tsv"
   run python3 -I "$REAL_DIR/dashboard_stories.py" "$T/run.tsv" "$REAL_DIR/baseline-2026-12-06.tsv"
   [ "$status" -eq 0 ]
   [ "$(jq .green <<<"$output")" -eq 0 ]
-  awk -F'\t' -v OFS='\t' '$1 == "S01" { $2 = "green"; $3 = "" } { print }' "$REAL_DIR/baseline-2026-12-06.tsv" >"$T/run.tsv"
+  awk -F'\t' -v OFS='\t' '$1 == "S01" { $2 = "green"; $3 = "" } { print }' "$T/base.tsv" >"$T/run.tsv"
   printf 'finished=2026-12-07 09:00:00 EST\nrevision=abc1234\n' >"$T/run.tsv.receipt"
   run python3 -I "$REAL_DIR/dashboard_stories.py" "$T/run.tsv" "$REAL_DIR/baseline-2026-12-06.tsv"
   [ "$status" -eq 0 ]
   [ "$(jq .green <<<"$output")" -eq 1 ]
-  jq -r .kpi <<<"$output" | grep -q '1 of 19'
+  jq -r .kpi <<<"$output" | grep -q "1 of $(grep -cE '^\| S[0-9]+ \|' "$REAL_DIR/STORIES.md")"
   jq -r .section <<<"$output" | grep -q 'S01</td><td>As the owner, I can undo the revamp in any repo with one tag</td><td>.*pill pass'
   jq -r .section <<<"$output" | grep -q 'Baseline 2026-12-06: 0 of 19 green'
   jq -r .section <<<"$output" | grep -q 'abc1234'
@@ -1814,6 +1859,106 @@ EOF
   [ "$status" -eq 1 ]; [[ "$output" == *"rows not done: X12 (cannot check: X18)"* ]]
 }
 
+# ------------------------------------------------------ S20-S23 (readiness)
+# REVAMP_NOW_EPOCH 1796650000 = 2026-12-07 13:26:40 UTC.
+
+daily_report() { # published time; writes a good receipt
+  printf '{"url":"https://claude.ai/artifact/abc","published":"%s","pivots_first":true,"prs":[]}\n' "$1" >"$REVAMP_DAILY_REPORT"
+}
+
+@test "S20 positive: a report published 12 hours ago with pivots first passes" {
+  daily_report 2026-12-07T01:26:40Z
+  run story_S20
+  [ "$status" -eq 0 ]
+}
+
+@test "S20 false success: no receipt, a stale report, a future time or pivots not first is red" {
+  run story_S20; [ "$status" -eq 1 ]; [[ "$output" == *"no daily report"* ]]
+  daily_report 2026-12-05T13:26:40Z
+  run story_S20; [ "$status" -eq 1 ]; [[ "$output" == *"48 hours old"* ]]
+  daily_report 2026-12-08T13:26:40Z
+  run story_S20; [ "$status" -eq 1 ]; [[ "$output" == *"future"* ]]
+  daily_report 2026-12-07T01:26:40Z; jq '.pivots_first = false' "$T/daily.json" >"$T/d2" && mv "$T/d2" "$T/daily.json"
+  run story_S20; [ "$status" -eq 1 ]; [[ "$output" == *"pivot"* ]]
+  daily_report 2026-12-07T01:26:40Z; jq '.url = "https://example.com/x"' "$T/daily.json" >"$T/d2" && mv "$T/d2" "$T/daily.json"
+  run story_S20; [ "$status" -eq 1 ]; [[ "$output" == *"claude.ai"* ]]
+  daily_report yesterday
+  run story_S20; [ "$status" -eq 1 ]; [[ "$output" == *"published time"* ]]
+}
+
+@test "S20 unavailable evidence: a receipt that is not JSON is incomplete" {
+  daily_report 2026-12-07T01:26:40Z; echo '{bad' >"$T/daily.json"
+  run story_S20
+  [ "$status" -eq 2 ]
+}
+
+owner_minutes_fixture() { # four owner_minutes values for the current weeks
+  upkeep_fixture 10 10 0 0 10 0 0 10 0 0 10 0 0
+  upkeep_edit ".weeks |= [to_entries[] | if .key >= 8 then .value + {owner_minutes: ([$1, $2, $3, $4][.key - 8])} else .value end]"
+}
+
+@test "S21 positive: a 4-week mean of 220 minutes passes" {
+  owner_minutes_fixture 200 220 240 220
+  run story_S21
+  [ "$status" -eq 0 ]
+}
+
+@test "S21 false success: a mean over 230, a missing week value or no report is red" {
+  owner_minutes_fixture 240 240 240 240
+  run story_S21; [ "$status" -eq 1 ]; [[ "$output" == *"average 240"* ]]
+  owner_minutes_fixture 200 200 200 null
+  run story_S21; [ "$status" -eq 1 ]; [[ "$output" == *"no owner_minutes"* ]]
+  rm "$T/bin/upkeep-report"
+  run story_S21; [ "$status" -eq 1 ]; [[ "$output" == *"no upkeep-report"* ]]
+}
+
+agent_matrix() { # date for every env
+  { printf 'env\tresult\tdate\trevision\tevidence\n'
+    for e in claude-code codex opencode orca kimi openhands aider; do printf '%s\tpass\t%s\tabc1234\tlog.txt\n' "$e" "$1"; done; } >"$REVAMP_AGENT_MATRIX"
+}
+
+@test "S22 positive: seven agents with a recent pass row pass" {
+  agent_matrix 2026-11-30
+  run story_S22
+  [ "$status" -eq 0 ]
+}
+
+@test "S22 false success: an old row, a fail row, a row with no evidence or no file is red" {
+  agent_matrix 2026-10-01
+  run story_S22; [ "$status" -eq 1 ]; [[ "$output" == *"0 of 7"* ]]
+  agent_matrix 2026-11-30; sed -i.bak 's/^kimi\tpass/kimi\tfail/' "$T/agents.tsv"
+  run story_S22; [ "$status" -eq 1 ]; [[ "$output" == *"6 of 7"* ]]
+  agent_matrix 2026-11-30; sed -i.bak 's/^aider\tpass\t2026-11-30\tabc1234\tlog.txt/aider\tpass\t2026-11-30\tabc1234\t/' "$T/agents.tsv"
+  run story_S22; [ "$status" -eq 1 ]; [[ "$output" == *"6 of 7"* ]]
+  rm "$T/agents.tsv"
+  run story_S22; [ "$status" -eq 1 ]
+}
+
+@test "S22 unavailable evidence: a wrong header is incomplete" {
+  agent_matrix 2026-11-30; sed -i.bak '1s/.*/env\tresult/' "$T/agents.tsv"
+  run story_S22
+  [ "$status" -eq 2 ]
+}
+
+restore_receipt() { # date for every target
+  for t in .claude .claude.json .codex .config/opencode .kiro; do printf '%s\tyes\t%s\n' "$t" "$1"; done >"$REVAMP_RESTORE_RECEIPT"
+}
+
+@test "S23 positive: every target restored identical 10 days ago passes" {
+  restore_receipt 2026-11-27
+  run story_S23
+  [ "$status" -eq 0 ]
+}
+
+@test "S23 false success: an old rehearsal, a non-identical target or no receipt is red" {
+  restore_receipt 2026-10-01
+  run story_S23; [ "$status" -eq 1 ]; [[ "$output" == *"days old"* ]]
+  restore_receipt 2026-11-27; sed -i.bak 's/^\.codex\tyes/.codex\tno/' "$T/restore.tsv"
+  run story_S23; [ "$status" -eq 1 ]; [[ "$output" == *"missing an identical row"* ]]
+  rm "$T/restore.tsv"
+  run story_S23; [ "$status" -eq 1 ]; [[ "$output" == *"not been rehearsed"* ]]
+}
+
 # ------------------------------------------------------------------ metrics.sh (PostHog events)
 
 metrics_fixture() { # results file with every story id from STORIES.md; consent yes; a key; a curl stub
@@ -1873,12 +2018,58 @@ run_metrics() { run bash "$REAL_DIR/metrics.sh" --results "$M/last-run.tsv" --ou
   jq -e -s '[.[] | select(.properties.name == "tasks_md_files_in_tooling")][0].properties | .readable == true and .value == 0' "$M/events.jsonl"
 }
 
+@test "metrics: net upkeep baseline uses only the 8 weeks before the first rule change" {
+  metrics_fixture
+  # baseline 10 a week (40 per 4 weeks); current 4 weeks: 5 each (gross - bot) -> 50%
+  upkeep_fixture 10 5 0 0 5 0 0 5 0 0 5 0 0
+  REVAMP_GAUGES='net_upkeep_pct_of_baseline|S04|pct|down|25' run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  jq -e -s '[.[] | select(.properties.name == "net_upkeep_pct_of_baseline")][0].properties | .readable == true and .value == 50' "$M/events.jsonl"
+  # a first_rule_change after every week leaves no current weeks: unreadable, never a number
+  upkeep_edit '.first_rule_change = "2026-12-28"'
+  REVAMP_GAUGES='net_upkeep_pct_of_baseline|S04|pct|down|25' run_metrics --dry-run
+  jq -e -s '[.[] | select(.properties.name == "net_upkeep_pct_of_baseline")][0].properties | .readable == false' "$M/events.jsonl"
+}
+
+@test "metrics: decisions waiting on the owner count only pending rows" {
+  metrics_fixture
+  printf 'id\tanswer\tsource\nQ1\ta\towner 2026-12-07\nD2\tx\tpending owner yes, before M1\nD3\ty\tpending owner step, before M4\n' >"$REVAMP_DECISIONS"
+  REVAMP_GAUGES='owner_decisions_open|health|decisions|down|0' run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  jq -e -s '[.[] | select(.properties.name == "owner_decisions_open")][0].properties | .value == 2' "$M/events.jsonl"
+}
+
+@test "metrics: apps on issues counts only apps with no TASKS.md and the issues backend" {
+  metrics_fixture
+  app_on_issues app1
+  REVAMP_GAUGES='apps_on_issues|S07|apps|up|3' run_metrics --dry-run
+  jq -e -s '[.[] | select(.properties.name == "apps_on_issues")][0].properties | .value == 1' "$M/events.jsonl"
+  commit_files "$T/apps/app1" TASKS.md
+  REVAMP_GAUGES='apps_on_issues|S07|apps|up|3' run_metrics --dry-run
+  jq -e -s '[.[] | select(.properties.name == "apps_on_issues")][0].properties | .value == 0' "$M/events.jsonl"
+}
+
+@test "metrics: readiness gauges read their receipts, and are unreadable without them" {
+  metrics_fixture
+  daily_report 2026-12-07T01:26:40Z; agent_matrix 2026-11-30; restore_receipt 2026-11-27
+  REVAMP_GAUGES='daily_report_age_h|S20|hours|down|24
+agent_envs_passing|S22|agents|up|7
+restore_rehearsal_age_days|S23|days|down|30' run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  jq -e -s 'map(select(.event == "revamp.gauge") | {(.properties.name): .properties.value}) | add
+    | .daily_report_age_h == 12 and .agent_envs_passing == 7 and .restore_rehearsal_age_days == 10' "$M/events.jsonl"
+  rm "$T/daily.json" "$T/restore.tsv"
+  REVAMP_GAUGES='daily_report_age_h|S20|hours|down|24
+restore_rehearsal_age_days|S23|days|down|30' run_metrics --dry-run
+  jq -e -s '[.[] | select(.event == "revamp.gauge")] | all(.properties.readable == false)' "$M/events.jsonl"
+}
+
 @test "metrics: stories_green counts green rows of the results file" {
   metrics_fixture
   sed -i.bak '2s/\tred\t/\tgreen\t/; 3s/\tred\t/\tgreen\t/' "$M/last-run.tsv"
   run_metrics --dry-run
   [ "$status" -eq 0 ]
-  jq -e -s '[.[] | select(.properties.name == "stories_green")][0].properties | .value == 2 and .target == 19 and .story == "all"' "$M/events.jsonl"
+  jq -e -s --argjson n "$(grep -cE '^\| S[0-9]+ \|' "$REAL_DIR/STORIES.md")" '[.[] | select(.properties.name == "stories_green")][0].properties | .value == 2 and .target == $n and .story == "all"' "$M/events.jsonl"
 }
 
 @test "metrics: run.sh reasons are never sent (they can hold paths)" {

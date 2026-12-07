@@ -1,4 +1,8 @@
 id	answer	source
-Q1	a (switch fully; merged branches no longer deleted)	default: recommended option, owner has not answered
-Q2	a (copies with chezmoi add/forget)	default: recommended option, owner has not answered
-Q3	no (issues everywhere)	default: recommended option, owner has not answered
+Q1	a (switch fully; merged branches no longer deleted)	owner 2026-12-07
+Q2	a (copies with chezmoi add/forget)	owner 2026-12-07
+Q3	no (issues everywhere; comic-studio, sidequest and cashcast move to GitHub Issues)	owner 2026-12-07
+D1	dotfiles: remove the private-pattern lines from public root commit 53630a18 before M1, then tag	owner 2026-12-07
+D2	the exact dotfiles history rewrite and force-push command (dotfiles issue)	pending owner yes, before M1
+D3	HOMEBREW_TAP_TOKEN secret for fyodoriv/homebrew-tap	pending owner step, before M4
+D4	submitting the M14 upstream PRs (X07, X08, X14, X26) to third-party repos	pending owner yes, before M14

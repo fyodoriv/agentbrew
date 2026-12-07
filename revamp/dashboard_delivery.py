@@ -79,8 +79,8 @@ def render(rec):
 <h2 id="ready">Ready to work</h2>
 <p class="sub">From the delivery record checked %s.</p>
 <ul>
-<li><b>Acceptance suite:</b> <a href="%s">draft PR #%s</a> (%s) on branch <code>%s</code>. %s</li>
-<li><b>Open questions Q1–Q3:</b> the plan uses the recommended answers until you reply (<code>revamp/decisions.tsv</code>).</li>
+<li><b>Acceptance suite:</b> <a href="%s">PR #%s</a> (%s) on branch <code>%s</code>. %s</li>
+<li><b>Open questions Q1–Q3:</b> answered by you on 2026-12-07 with the recommended options (<code>revamp/decisions.tsv</code>).</li>
 </ul>
 <h3>Undo tag <code>pre-revamp-2026-12</code></h3>
 <ul>%s</ul>

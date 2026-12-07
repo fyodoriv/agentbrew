@@ -51,7 +51,7 @@ ghq() { to gh "$@" 2>/dev/null; }
 # Each g_<name> prints one number and returns 0, or returns non-zero when the
 # evidence cannot be read. The table maps it to a story and a target.
 # name|story|unit|direction|target   (direction: up = higher is better; story "all" = the whole suite)
-GAUGES='stories_green|all|stories|up|19
+GAUGES='stories_green|all|stories|up|23
 undo_tags_on_origin|S01|repos|up|4
 eval_only_commits_28d|S02|commits|down|1
 goals_zero_skill_edits_28d|S02|goals|up|1
@@ -64,6 +64,7 @@ tasks_md_files_in_tooling|S06|files|down|0
 open_task_issues|S06|issues|down|0
 task_issues_missing_fields|S06|issues|down|0
 apps_with_npm_tasks_md|S07|apps|down|0
+apps_on_issues|S07|apps|up|3
 agentbrew_hook_brew_installed|S08|bool|up|1
 npm_packages_deprecated|S09|packages|up|5
 claude_hook_commands|S10|commands|down|0
@@ -78,10 +79,18 @@ upstream_contributions_merged|S17|prs|up|4
 core_rows_old_path_left|S18|rows|down|0
 plan_files_in_repos|S19|files|down|0
 plan_issues|S19|issues|up|2
+daily_report_age_h|S20|hours|down|24
+owner_minutes_week_4w|S21|minutes|down|230
+agent_envs_passing|S22|agents|up|7
+restore_rehearsal_age_days|S23|days|down|30
 prs_merged_7d|health|prs|up|0
 pr_lead_time_median_h|health|hours|down|24
 main_ci_success_pct|health|pct|up|95
-commits_7d_human|health|commits|down|0'
+commits_7d_human|health|commits|down|0
+open_prs_older_7d|health|prs|down|0
+reverted_merges_14d_pct|health|pct|down|2
+ci_minutes_per_merge_7d|health|minutes|down|0
+owner_decisions_open|health|decisions|down|0'
 
 g_stories_green() { [ -r "$RESULTS" ] && awk -F'\t' 'NR > 1 && $2 == "green"' "$RESULTS" | count_lines; }
 g_undo_tags_on_origin() {
@@ -110,12 +119,16 @@ g_goals_zero_skill_edits_28d() {
 upkeep_json() { command -v upkeep-report >/dev/null 2>&1 && upkeep-report --json 2>/dev/null; }
 g_upkeep_weeks_reported() { upkeep_json | jq -e '[.weeks[]? | select(.complete == true)] | length'; }
 g_net_upkeep_pct_of_baseline() {
+  # Baseline = the 8 weeks that end on or before first_rule_change (top level), as in
+  # helpers WEEK_WINDOWS_JQ; current = the latest 4 weeks that start on or after it.
   upkeep_json | jq -e '
-    (.weeks | map(select(.complete == true))) as $w
-    | ($w | map(select(.start < .first_rule_change // "9999")) | .[-8:]) as $b
-    | ($w | .[-4:]) as $c
+    def day: strptime("%Y-%m-%d") | mktime;
+    (.first_rule_change | day) as $cut
+    | (.weeks | map(select(.complete == true)) | sort_by(.start)) as $w
+    | ([$w[] | select((.start | day) + 604800 <= $cut)] | .[-8:]) as $b
+    | ([$w[] | select((.start | day) >= $cut)] | .[-4:]) as $c
     | (($b | map(.gross - .bot) | add) / 2) as $base
-    | if ($b | length) == 8 and $base > 0 then (($c | map(.gross - .bot) | add) * 100 / $base | floor) else error("no baseline") end'
+    | if ($b | length) == 8 and ($c | length) == 4 and $base > 0 then (($c | map(.gross - .bot) | add) * 100 / $base | floor) else error("no baseline") end'
 }
 merged_prs_json() {
   local r out='[]' page
@@ -264,6 +277,61 @@ g_commits_7d_human() {
     n=$((n + $(git -C "$r" log "$GIT_REF" --since="$(days_ago 7)" --format='%an' 2>/dev/null | grep -vc '\[bot\]' || true)))
   done
   echo "$n"
+}
+
+g_apps_on_issues() {
+  local a n=0 seen=0
+  for a in "${TASKS_APPS[@]}"; do
+    need_repo "$APPS/$a" 2>/dev/null || continue
+    seen=1
+    git -C "$APPS/$a" ls-files --error-unmatch TASKS.md >/dev/null 2>&1 && continue
+    [ "$(app_backend "$APPS/$a")" = github-issues ] && n=$((n + 1))
+  done
+  [ "$seen" = 1 ] && echo "$n"
+}
+g_daily_report_age_h() {
+  [ -r "$DAILY_REPORT" ] || return 1
+  local h; h="$(age_hours "$(jq -r '.published // ""' "$DAILY_REPORT" 2>/dev/null)")" || return 1
+  [[ "$h" =~ ^[0-9]+$ ]] && echo "$h"
+}
+g_owner_minutes_week_4w() { owner_minutes_mean; }
+g_agent_envs_passing() { [ -r "$AGENT_MATRIX" ] || return 1; agent_envs_passing; }
+g_restore_rehearsal_age_days() { restore_rehearsal_age; }
+g_open_prs_older_7d() {
+  local r n=0 c
+  for r in "${GH_REPOS[@]}"; do
+    c="$(ghq pr list -R "$r" --state open --limit "$GH_LIMIT" --json createdAt \
+      --jq "[.[] | select((.createdAt | fromdate) < $((NOW_EPOCH - 7 * 86400)))] | length")" || return 1
+    n=$((n + c))
+  done
+  echo "$n"
+}
+g_reverted_merges_14d_pct() {
+  # Revert commits on the default branch per merged PR, 14 days (DORA change failure proxy).
+  local r n=0 m
+  for r in "${TOOL_REPOS[@]}"; do
+    need_repo "$r" 2>/dev/null || return 1
+    n=$((n + $(git -C "$r" log "$GIT_REF" --since="$(days_ago 14)" --format='%s' 2>/dev/null | grep -c '^Revert ' || true)))
+  done
+  m="$(g_prs_merged_14d)" || return 1
+  [ "${m:-0}" -gt 0 ] || return 1
+  echo $((n * 100 / m))
+}
+g_ci_minutes_per_merge_7d() {
+  # Wall minutes of every workflow run created in 7 days (retries included) per merged PR.
+  local r out='[]' page m
+  for r in "${GH_REPOS[@]}"; do
+    page="$(ghq run list -R "$r" --created ">=$(days_ago 7)" --limit "$GH_LIMIT" --json startedAt,updatedAt,status)" || return 1
+    out="$(jq -c --argjson a "$out" '$a + .' <<<"$page")" || return 1
+  done
+  m="$(g_prs_merged_7d)" || return 1
+  [ "${m:-0}" -gt 0 ] || return 1
+  jq -e --argjson m "$m" '[.[] | select(.status == "completed") | ((.updatedAt | fromdate) - (.startedAt | fromdate)) / 60] | add // 0 | . / $m | floor' <<<"$out"
+}
+g_owner_decisions_open() {
+  # Rows in decisions.tsv still waiting on the owner (source starts with "pending").
+  [ -r "$DECISIONS" ] || return 1
+  awk -F'\t' 'NR > 1 && $3 ~ /^pending/' "$DECISIONS" | count_lines
 }
 
 # ---- events -------------------------------------------------------------

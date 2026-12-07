@@ -132,6 +132,11 @@ When an agent reports a usage limit:
   `worker_done`. For `lost`, inspect `worker-show` first: the agent may
   still run. For `exited`, the exit is confirmed: retry it with
   `--retry-of` or report it.
+- **Power before a long run:** a Mac that sleeps kills every worker. One
+  overnight run died when the laptop slept on battery. Before you start
+  workers that run past the screen lock, check `pmset -g batt`. On battery,
+  ask the owner to plug in, or keep the Mac awake for the run with
+  `caffeinate -i -w <watcher pid>`.
 - **Never retry on `unverifiable`:** that liveness does not authorize mail
   or a retry. Report the uncertainty instead.
 - **After a session restart:** re-measure from `origin` and list each

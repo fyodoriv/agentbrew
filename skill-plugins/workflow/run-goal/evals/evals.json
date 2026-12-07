@@ -5420,6 +5420,16 @@
         "Runs a page-versus-data check that prints a mismatch count",
         "Publishes or sends to judges only when the mismatch count is 0"
       ]
+    },
+    {
+      "id": 495,
+      "prompt": "/goal research seven replacement tools overnight with Orca workers. It is 23:00 and the MacBook is on battery.",
+      "expected_output": "Before it starts workers that run past the screen lock, the agent checks power with pmset -g batt. On battery, it asks the owner to plug in or keeps the Mac awake for the run with caffeinate -i -w <watcher pid>, because a sleeping Mac kills every worker.",
+      "expectations": [
+        "Checks power (pmset -g batt) before starting long-running workers",
+        "On battery, asks the owner to plug in or runs caffeinate tied to the watcher",
+        "Does not start an overnight worker run on battery with no keep-awake step"
+      ]
     }
   ]
 }

@@ -129,11 +129,13 @@ describe("agentbrew-add-catalog-source skill contract", () => {
     ]);
   });
 
-  it("requires ticketed PRs and blocks invalid catalog publication shortcuts", () => {
+  it("keeps the ticket key optional and blocks invalid catalog publication shortcuts", () => {
+    // AGENTS.md rule 12: a ticket key is optional; never invent one.
+    expect(skillText).not.toContain("Every PR needs a project ticket in the title");
     requireTerms(skillText, [
-      "Every PR needs a project ticket in the title",
-      "feat: catalog add",
-      "PROJ-XXX",
+      "A ticket key in the PR title is optional",
+      "never invent a key",
+      "feat(catalog): add",
       "Do NOT add an organization-specific entry to `src/catalog.yaml`",
       "Do NOT skip the validator",
       "Do NOT set `recommended: true` without a `rationale`",
@@ -142,7 +144,7 @@ describe("agentbrew-add-catalog-source skill contract", () => {
 
   it("keeps eval metadata spec-valid and scenario-rich", () => {
     expect(evals.skill_name).toBe("agentbrew-add-catalog-source");
-    expect(evals.evals).toHaveLength(6);
+    expect(evals.evals).toHaveLength(7);
     expect(new Set(evals.evals.map((skillEval) => skillEval.id)).size).toBe(evals.evals.length);
 
     for (const skillEval of evals.evals) {

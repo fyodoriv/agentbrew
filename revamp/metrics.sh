@@ -304,7 +304,9 @@ main() {
   done
   RESULTS="$results"
   [ -r "$results" ] || { echo "metrics.sh: no results file $results; run revamp/run.sh first" >&2; return 2; }
-  [ -n "$out" ] || out="$(mktemp)"
+  # macOS mktemp with no template ignores $TMPDIR; name the folder and stop on failure.
+  tmpf() { mktemp "${TMPDIR:-/tmp}/revamp-metrics.XXXXXX" 2>/dev/null || { echo "metrics.sh: cannot make a temp file in ${TMPDIR:-/tmp}" >&2; return 1; }; }
+  if [ -z "$out" ]; then out="$(tmpf)" || return 1; fi
   local rev run_id distinct ts
   rev="$(sed -n 's/^revision=//p' "$results.receipt" 2>/dev/null | head -1)"
   rev="${rev/+uncommitted/-dirty}"
@@ -318,7 +320,7 @@ main() {
     '{distinct_id: $d, timestamp: $ts, properties: {run_id: $run, suite_rev: $rev, "$geoip_disable": true, "$process_person_profile": false}}')"
 
   local raw
-  raw="$(mktemp)"
+  raw="$(tmpf)" || return 1
   local story status
   while IFS=$'\t' read -r story status _; do
     [ "$story" = story ] && continue

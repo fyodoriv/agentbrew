@@ -26,9 +26,15 @@
                   "suffix": ""
                 },
                 "display": {
-                  "label": "stories_green"
+                  "label": "Stories green (of 19)"
                 }
               }
+            }
+          ],
+          "goalLines": [
+            {
+              "label": "Target: 19",
+              "value": 19
             }
           ]
         }
@@ -49,12 +55,12 @@
     {
       "name": "Revamp: latest value per gauge",
       "order": 2,
-      "description": "Latest value of every gauge with its target. better = up means higher is better. readable = false means the evidence could not be read on that run; no value is shown then, never 0.",
+      "description": "Latest value of every gauge, its target, and whether higher or lower is better. \"not readable yet\" means the evidence could not be read on the last run; it is never shown as 0.",
       "query": {
         "kind": "DataTableNode",
         "source": {
           "kind": "HogQLQuery",
-          "query": "SELECT properties.story AS story, properties.name AS gauge, argMax(properties.value, timestamp) AS latest, argMax(properties.target, timestamp) AS target, argMax(properties.direction, timestamp) AS better, argMax(properties.readable, timestamp) AS readable, max(timestamp) AS last_run FROM events WHERE event = 'revamp.gauge' AND timestamp > now() - INTERVAL 180 DAY GROUP BY story, gauge ORDER BY story, gauge"
+          "query": "SELECT properties.story AS story, transform(properties.name, ['stories_green', 'undo_tags_on_origin', 'eval_only_commits_28d', 'goals_zero_skill_edits_28d', 'upkeep_weeks_reported', 'net_upkeep_pct_of_baseline', 'prs_merged_14d', 'prs_14d_closing_issue_pct', 'prs_14d_two_judges_pct', 'tasks_md_files_in_tooling', 'open_task_issues', 'task_issues_missing_fields', 'apps_with_npm_tasks_md', 'agentbrew_hook_brew_installed', 'npm_packages_deprecated', 'claude_hook_commands', 'claude_hook_commands_native', 'skills_missing_outside_claude', 'sync_delegates_left', 'launchagents_installed', 'ollama_launchagents_ours', 'careerbrew_py_files', 'job_search_parity_pass', 'upstream_contributions_merged', 'core_rows_old_path_left', 'plan_files_in_repos', 'plan_issues', 'prs_merged_7d', 'pr_lead_time_median_h', 'main_ci_success_pct', 'commits_7d_human'], ['Stories green (of 19)', 'Repos with an undo tag on GitHub', 'Eval-only commits, worst skill-week', 'Goals with no skill edit, 28 days', 'Weeks with an upkeep report', 'Upkeep, % of the start level', 'PRs merged, 14 days', 'PRs that close an issue, %', 'PRs with two judge passes, %', 'TASKS.md files left in tooling', 'Open task issues', 'Task issues missing a field', 'Apps still on the npm tasks.md', 'Hook tool installed by brew (1 = yes)', 'Old npm packages marked deprecated', 'Claude hooks run by our scripts', 'Claude hooks run natively', 'Skills missing in other agents', 'Sync delegate files left', 'Background jobs (LaunchAgents) installed', 'Our Ollama background jobs', 'careerbrew Python files left', 'Job-search features at parity', 'Fixes merged upstream', 'Core rows still on the old path', 'Plan files kept in repos', 'Plans kept as issues', 'PRs merged per week', 'PR lead time, median hours', 'Main-branch CI pass rate, %', 'Commits per week'], properties.name) AS gauge, if(argMax(properties.readable, timestamp) = 'true' OR argMax(properties.readable, timestamp) = '1', toString(argMax(properties.value, timestamp)), 'not readable yet') AS latest, argMax(properties.target, timestamp) AS target, if(argMax(properties.direction, timestamp) = 'up', 'higher', 'lower') AS better FROM events WHERE event = 'revamp.gauge' AND timestamp > now() - INTERVAL 180 DAY GROUP BY story, properties.name ORDER BY story, gauge"
         }
       }
     },
@@ -81,7 +87,7 @@
                   "suffix": ""
                 },
                 "display": {
-                  "label": "undo_tags_on_origin"
+                  "label": "Repos with an undo tag on GitHub"
                 }
               }
             }
@@ -113,7 +119,7 @@
                   "suffix": ""
                 },
                 "display": {
-                  "label": "eval_only_commits_28d"
+                  "label": "Eval-only commits, worst skill-week"
                 }
               }
             },
@@ -125,7 +131,7 @@
                   "suffix": ""
                 },
                 "display": {
-                  "label": "goals_zero_skill_edits_28d"
+                  "label": "Goals with no skill edit, 28 days"
                 }
               }
             }
@@ -157,7 +163,7 @@
                   "suffix": ""
                 },
                 "display": {
-                  "label": "upkeep_weeks_reported"
+                  "label": "Weeks with an upkeep report"
                 }
               }
             }
@@ -189,7 +195,7 @@
                   "suffix": ""
                 },
                 "display": {
-                  "label": "net_upkeep_pct_of_baseline"
+                  "label": "Upkeep, % of the start level"
                 }
               }
             }
@@ -221,7 +227,7 @@
                   "suffix": ""
                 },
                 "display": {
-                  "label": "prs_merged_14d"
+                  "label": "PRs merged, 14 days"
                 }
               }
             },
@@ -233,7 +239,7 @@
                   "suffix": ""
                 },
                 "display": {
-                  "label": "prs_14d_closing_issue_pct"
+                  "label": "PRs that close an issue, %"
                 }
               }
             },
@@ -245,7 +251,7 @@
                   "suffix": ""
                 },
                 "display": {
-                  "label": "prs_14d_two_judges_pct"
+                  "label": "PRs with two judge passes, %"
                 }
               }
             }
@@ -277,7 +283,7 @@
                   "suffix": ""
                 },
                 "display": {
-                  "label": "tasks_md_files_in_tooling"
+                  "label": "TASKS.md files left in tooling"
                 }
               }
             },
@@ -289,7 +295,7 @@
                   "suffix": ""
                 },
                 "display": {
-                  "label": "open_task_issues"
+                  "label": "Open task issues"
                 }
               }
             },
@@ -301,7 +307,7 @@
                   "suffix": ""
                 },
                 "display": {
-                  "label": "task_issues_missing_fields"
+                  "label": "Task issues missing a field"
                 }
               }
             }
@@ -333,7 +339,7 @@
                   "suffix": ""
                 },
                 "display": {
-                  "label": "apps_with_npm_tasks_md"
+                  "label": "Apps still on the npm tasks.md"
                 }
               }
             }
@@ -365,7 +371,7 @@
                   "suffix": ""
                 },
                 "display": {
-                  "label": "agentbrew_hook_brew_installed"
+                  "label": "Hook tool installed by brew (1 = yes)"
                 }
               }
             }
@@ -397,7 +403,7 @@
                   "suffix": ""
                 },
                 "display": {
-                  "label": "npm_packages_deprecated"
+                  "label": "Old npm packages marked deprecated"
                 }
               }
             }
@@ -429,7 +435,7 @@
                   "suffix": ""
                 },
                 "display": {
-                  "label": "claude_hook_commands"
+                  "label": "Claude hooks run by our scripts"
                 }
               }
             },
@@ -441,7 +447,7 @@
                   "suffix": ""
                 },
                 "display": {
-                  "label": "claude_hook_commands_native"
+                  "label": "Claude hooks run natively"
                 }
               }
             }
@@ -473,7 +479,7 @@
                   "suffix": ""
                 },
                 "display": {
-                  "label": "skills_missing_outside_claude"
+                  "label": "Skills missing in other agents"
                 }
               }
             }
@@ -505,7 +511,7 @@
                   "suffix": ""
                 },
                 "display": {
-                  "label": "sync_delegates_left"
+                  "label": "Sync delegate files left"
                 }
               }
             }
@@ -537,7 +543,7 @@
                   "suffix": ""
                 },
                 "display": {
-                  "label": "launchagents_installed"
+                  "label": "Background jobs (LaunchAgents) installed"
                 }
               }
             }
@@ -569,7 +575,7 @@
                   "suffix": ""
                 },
                 "display": {
-                  "label": "ollama_launchagents_ours"
+                  "label": "Our Ollama background jobs"
                 }
               }
             }
@@ -601,7 +607,7 @@
                   "suffix": ""
                 },
                 "display": {
-                  "label": "careerbrew_py_files"
+                  "label": "careerbrew Python files left"
                 }
               }
             }
@@ -633,7 +639,7 @@
                   "suffix": ""
                 },
                 "display": {
-                  "label": "job_search_parity_pass"
+                  "label": "Job-search features at parity"
                 }
               }
             }
@@ -665,7 +671,7 @@
                   "suffix": ""
                 },
                 "display": {
-                  "label": "upstream_contributions_merged"
+                  "label": "Fixes merged upstream"
                 }
               }
             }
@@ -697,7 +703,7 @@
                   "suffix": ""
                 },
                 "display": {
-                  "label": "core_rows_old_path_left"
+                  "label": "Core rows still on the old path"
                 }
               }
             }
@@ -729,7 +735,7 @@
                   "suffix": ""
                 },
                 "display": {
-                  "label": "plan_files_in_repos"
+                  "label": "Plan files kept in repos"
                 }
               }
             },
@@ -741,7 +747,7 @@
                   "suffix": ""
                 },
                 "display": {
-                  "label": "plan_issues"
+                  "label": "Plans kept as issues"
                 }
               }
             }
@@ -751,7 +757,7 @@
       "description": "Theory: we believe plans in issues stay current; plan files go stale. Success: 0 files; ≥ 1 issue per repo. Pivot: — (data only). See revamp/METRICS.md."
     },
     {
-      "name": "Revamp health: prs_merged_7d",
+      "name": "Revamp health: PRs merged per week",
       "order": 22,
       "query": {
         "kind": "DataVisualizationNode",
@@ -773,17 +779,17 @@
                   "suffix": ""
                 },
                 "display": {
-                  "label": "prs_merged_7d"
+                  "label": "PRs merged per week"
                 }
               }
             }
           ]
         }
       },
-      "description": "Repo health gauge, unit prs, higher is better, target 0. See revamp/METRICS.md, Repo health."
+      "description": "Repo health gauge prs_merged_7d, unit prs, higher is better, target 0. See revamp/METRICS.md, Repo health."
     },
     {
-      "name": "Revamp health: pr_lead_time_median_h",
+      "name": "Revamp health: PR lead time, median hours",
       "order": 23,
       "query": {
         "kind": "DataVisualizationNode",
@@ -805,17 +811,17 @@
                   "suffix": ""
                 },
                 "display": {
-                  "label": "pr_lead_time_median_h"
+                  "label": "PR lead time, median hours"
                 }
               }
             }
           ]
         }
       },
-      "description": "Repo health gauge, unit hours, lower is better, target 24. See revamp/METRICS.md, Repo health."
+      "description": "Repo health gauge pr_lead_time_median_h, unit hours, lower is better, target 24. See revamp/METRICS.md, Repo health."
     },
     {
-      "name": "Revamp health: main_ci_success_pct",
+      "name": "Revamp health: Main-branch CI pass rate, %",
       "order": 24,
       "query": {
         "kind": "DataVisualizationNode",
@@ -837,17 +843,17 @@
                   "suffix": ""
                 },
                 "display": {
-                  "label": "main_ci_success_pct"
+                  "label": "Main-branch CI pass rate, %"
                 }
               }
             }
           ]
         }
       },
-      "description": "Repo health gauge, unit pct, higher is better, target 95. See revamp/METRICS.md, Repo health."
+      "description": "Repo health gauge main_ci_success_pct, unit pct, higher is better, target 95. See revamp/METRICS.md, Repo health."
     },
     {
-      "name": "Revamp health: commits_7d_human",
+      "name": "Revamp health: Commits per week",
       "order": 25,
       "query": {
         "kind": "DataVisualizationNode",
@@ -869,14 +875,14 @@
                   "suffix": ""
                 },
                 "display": {
-                  "label": "commits_7d_human"
+                  "label": "Commits per week"
                 }
               }
             }
           ]
         }
       },
-      "description": "Repo health gauge, unit commits, lower is better, target 0. See revamp/METRICS.md, Repo health."
+      "description": "Repo health gauge commits_7d_human, unit commits, lower is better, target 0. See revamp/METRICS.md, Repo health."
     }
   ]
 }

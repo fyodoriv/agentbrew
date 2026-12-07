@@ -1908,8 +1908,68 @@ run_metrics() { run bash "$REAL_DIR/metrics.sh" --results "$M/last-run.tsv" --ou
   metrics_fixture
   run_metrics
   [ "$status" -eq 0 ]; [[ "$output" == *"sent "*" events (HTTP 200)"* ]]
-  jq -e '(.api_key | startswith("phc_")) and (.batch | length) > 19' "$FIX/curl.body"
+  local stories gauges
+  stories="$(grep -cE '^\| S[0-9]+ \|' "$REAL_DIR/STORIES.md")"
+  gauges="$(sed -n "/^GAUGES='/,/'\$/p" "$REAL_DIR/metrics.sh" | grep -c '|')"
+  jq -e --argjson n "$((stories + gauges))" '(.api_key | startswith("phc_")) and (.batch | length) == $n' "$FIX/curl.body"
+  # Every story event carries its status and a matching green flag (the fixture marks every story red).
+  jq -e '[.batch[] | select(.event == "revamp.story")] | length > 0 and all(.[]; .properties.status == "red" and .properties.green == false)' "$FIX/curl.body"
   [ "$(cat "$M/last-sync")" = 1796650000 ]
+}
+
+@test "metrics: a green row is sent as status green with green=true" {
+  metrics_fixture
+  sed -i.bak '2s/\tred\t/\tgreen\t/' "$M/last-run.tsv"
+  run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  jq -e -s '[.[] | select(.event == "revamp.story")] | (map(select(.properties.green)) | length == 1) and all(.[]; .properties.green == (.properties.status == "green"))' "$M/events.jsonl"
+}
+
+@test "metrics: consent other than the exact string yes is not sent" {
+  metrics_fixture
+  local c
+  for c in '{"consent":"Yes"}' '{"consent":true}' '{}' '{"consent":"yes"' '{"consent":"no"}'; do
+    rm -f "$FIX/curl.body"
+    printf '%s\n' "$c" >"$M/logs/telemetry.json"
+    run_metrics
+    [ "$status" -eq 0 ] || { echo "consent $c exit $status"; return 1; }
+    [[ "$output" == *"not sent: agentbrew telemetry consent is not yes"* ]] || { echo "consent $c: $output"; return 1; }
+    [ ! -e "$FIX/curl.body" ]
+  done
+}
+
+@test "metrics: project key length boundary, empty and missing key file" {
+  metrics_fixture
+  printf 'phc_%s\n' "$(printf 'a%.0s' $(seq 19))" >"$M/key.txt"
+  run_metrics; [[ "$output" == *"not sent: no PostHog project key"* ]]; [ ! -e "$FIX/curl.body" ]
+  : >"$M/key.txt"
+  run_metrics; [[ "$output" == *"not sent: no PostHog project key"* ]]; [ ! -e "$FIX/curl.body" ]
+  rm "$M/key.txt"
+  run_metrics; [[ "$output" == *"not sent: no PostHog project key"* ]]; [ ! -e "$FIX/curl.body" ]
+  printf 'phc_%s\n' "$(printf 'a%.0s' $(seq 20))" >"$M/key.txt"
+  run_metrics; [[ "$output" == *"sent "*" events (HTTP 200)"* ]]; [ -e "$FIX/curl.body" ]
+}
+
+@test "metrics: privacy cap is 64 characters (64 sent, 65 dropped)" {
+  metrics_fixture
+  local s64 s65
+  s64="S$(printf 'x%.0s' $(seq 63))"; s65="S$(printf 'x%.0s' $(seq 64))"
+  printf 'story\tstatus\treason\n%s\tred\tr\n' "$s64" >"$M/last-run.tsv"
+  REVAMP_GAUGES='stories_green|all|stories|up|19' run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  printf 'story\tstatus\treason\n%s\tred\tr\n' "$s65" >"$M/last-run.tsv"
+  REVAMP_GAUGES='stories_green|all|stories|up|19' run_metrics --dry-run
+  [ "$status" -eq 5 ]; [[ "$output" == *"privacy check dropped 1 event"* ]]
+}
+
+@test "metrics: a missing install id falls back to revamp-unknown, and an unknown argument exits 64" {
+  metrics_fixture
+  printf '{"consent":"yes"}\n' >"$M/logs/telemetry.json"
+  run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  jq -e -s 'all(.[]; .distinct_id == "revamp-unknown")' "$M/events.jsonl"
+  run bash "$REAL_DIR/metrics.sh" --bogus
+  [ "$status" -eq 64 ]; [[ "$output" == *"unknown argument --bogus"* ]]
 }
 
 @test "metrics: consent no is not sent" {
@@ -1962,6 +2022,14 @@ run_metrics() { run bash "$REAL_DIR/metrics.sh" --results "$M/last-run.tsv" --ou
   [ "$status" -eq 2 ]
 }
 
+@test "metrics: an unwritable temp folder stops the run with one clear error, not blank counts" {
+  metrics_fixture
+  TMPDIR="$T/no-such-dir" run bash "$REAL_DIR/metrics.sh" --results "$M/last-run.tsv" --dry-run
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"cannot make a temp file"* ]]
+  [[ "$output" != *"integer expected"* ]]; [[ "$output" != *"dry run, nothing sent"* ]]
+}
+
 @test "metrics due: never sent, fresh and stale" {
   metrics_fixture
   run bash "$REAL_DIR/metrics.sh" due
@@ -1972,6 +2040,16 @@ run_metrics() { run bash "$REAL_DIR/metrics.sh" --results "$M/last-run.tsv" --ou
   echo $((1796650000 - 8 * 86400)) >"$M/last-sync"
   run bash "$REAL_DIR/metrics.sh" due --days 7
   [ "$status" -eq 1 ]; [[ "$output" == *"due:"* ]]
+}
+
+@test "metrics due: 7-day boundary (6 days fresh, exactly 7 days due)" {
+  metrics_fixture
+  echo $((1796650000 - 6 * 86400)) >"$M/last-sync"
+  run bash "$REAL_DIR/metrics.sh" due
+  [ "$status" -eq 0 ]; [[ "$output" == *"(6 days ago)"* ]]; [[ "$output" != *"due:"* ]]
+  echo $((1796650000 - 7 * 86400)) >"$M/last-sync"
+  run bash "$REAL_DIR/metrics.sh" due
+  [ "$status" -eq 1 ]; [[ "$output" == *"(7 days ago)"* ]]; [[ "$output" == *"due:"* ]]
 }
 
 @test "dashboard: posthog-tiles.json is the current output of posthog-dashboard.sh tiles" {
@@ -1988,6 +2066,17 @@ run_metrics() { run bash "$REAL_DIR/metrics.sh" --results "$M/last-run.tsv" --ou
     jq -e --arg g "$g" '[.tiles[].query | select(.kind == "DataVisualizationNode") | select(.chartSettings.yAxis | map(.column) | index($g))] | length >= 1' "$REAL_DIR/posthog-tiles.json" >/dev/null \
       || { echo "gauge $g has no chart"; return 1; }
   done
+}
+
+@test "dashboard: every gauge has a plain label, tables have at most 6 columns, and unreadable shows as words" {
+  local g
+  for g in $(sed -n "/^GAUGES='/,/'\$/p" "$REAL_DIR/metrics.sh" | sed "s/^GAUGES='//; s/'\$//" | cut -d'|' -f1); do
+    jq -e --arg g "$g" '[.tiles[].query | select(.kind == "DataVisualizationNode") | .chartSettings.yAxis[] | select(.column == $g) | .settings.display.label | select(. != $g and test(" "))] | length >= 1' "$REAL_DIR/posthog-tiles.json" >/dev/null \
+      || { echo "gauge $g has no plain label"; return 1; }
+  done
+  jq -e '[.tiles[].query | select(.kind == "DataTableNode") | .source.query | capture("^SELECT (?<c>.*) FROM events").c | [scan(" AS [a-z_]+")] | length] | all(. <= 6)' "$REAL_DIR/posthog-tiles.json" >/dev/null
+  jq -e '[.tiles[] | select(.name == "Revamp: latest value per gauge") | .query.source.query | test("not readable yet")] == [true]' "$REAL_DIR/posthog-tiles.json" >/dev/null
+  jq -e '.tiles[0].query.chartSettings.goalLines[0].value == 19' "$REAL_DIR/posthog-tiles.json" >/dev/null
 }
 
 @test "dashboard: a story missing from METRICS.md shows as a missing theory, not a silent pass" {

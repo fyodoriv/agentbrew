@@ -1,0 +1,192 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016
+# SC2016: jq programs and HogQL are single-quoted on purpose.
+# Build the "Tooling revamp" PostHog dashboard from the gauge table in
+# metrics.sh and the theories in METRICS.md, so tiles never drift from what is sent.
+#
+#   posthog-dashboard.sh tiles      print the tile definitions (JSON); posthog-tiles.json is this output
+#   posthog-dashboard.sh apply      create or update the dashboard and every tile (idempotent, by tile name)
+#   posthog-dashboard.sh check      run every tile's query and print rows per tile
+#
+# apply and check need the owner's personal API key (phx_...), read from
+# POSTHOG_PERSONAL_KEY or the Keychain (service agentbrew, account
+# posthog_personal_key). The key is never printed. Project: REVAMP_POSTHOG_PROJECT (default 322071).
+set -u
+here="$(cd "$(dirname "$0")" && pwd)"
+API="${REVAMP_POSTHOG_API:-https://eu.posthog.com}"
+PROJECT="${REVAMP_POSTHOG_PROJECT:-322071}"
+DASH_NAME="Tooling revamp"
+TAG="revamp"
+DAYS="${REVAMP_TILE_DAYS:-180}"
+
+# Plain label of every gauge in metrics.sh, shown on tiles instead of the raw gauge name.
+LABELS='stories_green|Stories green (of 19)
+undo_tags_on_origin|Repos with an undo tag on GitHub
+eval_only_commits_28d|Eval-only commits, worst skill-week
+goals_zero_skill_edits_28d|Goals with no skill edit, 28 days
+upkeep_weeks_reported|Weeks with an upkeep report
+net_upkeep_pct_of_baseline|Upkeep, % of the start level
+prs_merged_14d|PRs merged, 14 days
+prs_14d_closing_issue_pct|PRs that close an issue, %
+prs_14d_two_judges_pct|PRs with two judge passes, %
+tasks_md_files_in_tooling|TASKS.md files left in tooling
+open_task_issues|Open task issues
+task_issues_missing_fields|Task issues missing a field
+apps_with_npm_tasks_md|Apps still on the npm tasks.md
+agentbrew_hook_brew_installed|Hook tool installed by brew (1 = yes)
+npm_packages_deprecated|Old npm packages marked deprecated
+claude_hook_commands|Claude hooks run by our scripts
+claude_hook_commands_native|Claude hooks run natively
+skills_missing_outside_claude|Skills missing in other agents
+sync_delegates_left|Sync delegate files left
+launchagents_installed|Background jobs (LaunchAgents) installed
+ollama_launchagents_ours|Our Ollama background jobs
+careerbrew_py_files|careerbrew Python files left
+job_search_parity_pass|Job-search features at parity
+upstream_contributions_merged|Fixes merged upstream
+core_rows_old_path_left|Core rows still on the old path
+plan_files_in_repos|Plan files kept in repos
+plan_issues|Plans kept as issues
+prs_merged_7d|PRs merged per week
+pr_lead_time_median_h|PR lead time, median hours
+main_ci_success_pct|Main-branch CI pass rate, %
+commits_7d_human|Commits per week'
+labels_json() { jq -R -s 'split("\n") | map(select(length > 0) | split("|") | {key: .[0], value: .[1]}) | from_entries' <<<"$LABELS"; }
+LBL="$(labels_json)"
+
+gauge_rows() { sed -n "/^GAUGES='/,/'\$/p" "$here/metrics.sh" | sed "s/^GAUGES='//; s/'\$//"; }
+
+# METRICS.md theory rows as JSON: {S01: {theory, success, pivot}, ...}
+theories() {
+  awk -F' \\| ' '/^\| S[0-9]+ \|/ { s = $1; sub(/^\| /, "", s); gsub(/`/, "", $4); gsub(/`/, "", $5); sub(/ *\|$/, "", $5)
+      printf "%s\t%s\t%s\t%s\n", s, $2, $4, $5 }' "$here/METRICS.md" \
+    | jq -R -s 'split("\n") | map(select(length > 0) | split("\t") | {key: .[0], value: {theory: .[1], success: .[2], pivot: .[3]}}) | from_entries'
+}
+titles() {
+  awk -F' \\| ' '/^\| S[0-9]+ \|/ { s = $1; sub(/^\| /, "", s); gsub(/`/, "", $2); print s "\t" $2 }' "$here/STORIES.md" \
+    | jq -R -s 'split("\n") | map(select(length > 0) | split("\t") | {key: .[0], value: .[1]}) | from_entries'
+}
+
+trend() { # gauge name... -> HogQL line chart, one column per gauge, one row per day.
+  # A HogQL chart draws a real 0; PostHog's TrendsQuery shows "no matching events" for an all-zero series.
+  # A day where a gauge was unreadable has no value (NULL), never 0.
+  local cols
+  cols="$(printf '%s\n' "$@" | jq -R -s -r 'split("\n") | map(select(length > 0) | "maxIf(toFloat(properties.value), properties.name = '"'"'" + . + "'"'"') AS " + .) | join(", ")')"
+  jq -n --arg q "SELECT toDate(timestamp) AS day, $cols FROM events WHERE event = 'revamp.gauge' AND timestamp > now() - INTERVAL $DAYS DAY GROUP BY day ORDER BY day" --argjson lbl "$LBL" --args \
+    '{kind: "DataVisualizationNode", source: {kind: "HogQLQuery", query: $q}, display: "ActionsLineGraph",
+      chartSettings: {xAxis: {column: "day"}, yAxis: [$ARGS.positional[] | {column: ., settings: {formatting: {prefix: "", suffix: ""}, display: {label: ($lbl[.] // .)}}}]}}' "$@"
+}
+table() { # HogQL -> DataTableNode JSON
+  jq -n --arg q "$1" '{kind: "DataTableNode", source: {kind: "HogQLQuery", query: $q}}'
+}
+
+cmd_tiles() {
+  local th ti rows
+  th="$(theories)"; ti="$(titles)"; rows="$(gauge_rows)"
+  {
+    jq -n --argjson q "$(trend stories_green | jq '.chartSettings.goalLines = [{label: "Target: 19", value: 19}]')" '{name: "Revamp: stories green (of 19)", order: 0,
+      description: "How many of the 19 end-state stories pass, per day (max of the day'"'"'s runs). Target 19. Source: revamp.gauge stories_green from revamp/metrics.sh.", query: $q}'
+    jq -n --argjson q "$(table "SELECT properties.story AS story, argMax(properties.status, timestamp) AS status, max(timestamp) AS last_run, argMax(properties.suite_rev, timestamp) AS suite_rev FROM events WHERE event = 'revamp.story' AND timestamp > now() - INTERVAL $DAYS DAY GROUP BY story ORDER BY story")" \
+      '{name: "Revamp: latest status per story", order: 1, description: "The latest run'"'"'s status of each story (green, red, incomplete). Reasons stay local in revamp/last-run.tsv.", query: $q}'
+    local names_arr labels_arr
+    names_arr="$(jq -r '[keys_unsorted[] | "'"'"'" + . + "'"'"'"] | join(", ")' <<<"$LBL")"
+    labels_arr="$(jq -r '[.[] | "'"'"'" + . + "'"'"'"] | join(", ")' <<<"$LBL")"
+    jq -n --argjson q "$(table "SELECT properties.story AS story, transform(properties.name, [$names_arr], [$labels_arr], properties.name) AS gauge, if(argMax(properties.readable, timestamp) = 'true' OR argMax(properties.readable, timestamp) = '1', toString(argMax(properties.value, timestamp)), 'not readable yet') AS latest, argMax(properties.target, timestamp) AS target, if(argMax(properties.direction, timestamp) = 'up', 'higher', 'lower') AS better FROM events WHERE event = 'revamp.gauge' AND timestamp > now() - INTERVAL $DAYS DAY GROUP BY story, properties.name ORDER BY story, gauge")" \
+      '{name: "Revamp: latest value per gauge", order: 2, description: "Latest value of every gauge, its target, and whether higher or lower is better. \"not readable yet\" means the evidence could not be read on the last run; it is never shown as 0.", query: $q}'
+    local s i=3 names
+    while read -r s; do
+      # shellcheck disable=SC2207
+      names=($(awk -F'|' -v s="$s" '$2 == s { print $1 }' <<<"$rows"))
+      jq -n --arg s "$s" --argjson th "$th" --argjson ti "$ti" --argjson q "$(trend "${names[@]}")" --argjson o "$i" \
+        '{name: ("Revamp " + $s + ": " + ($ti[$s] // $s)), order: $o, query: $q,
+          description: ("Theory: we believe " + ($th[$s].theory // "?") + ". Success: " + ($th[$s].success // "?") + ". Pivot: " + ($th[$s].pivot // "?") + ". See revamp/METRICS.md.")}'
+      i=$((i + 1))
+    done < <(cut -d'|' -f2 <<<"$rows" | grep -E '^S[0-9]+$' | sort -u -V)
+    local name unit dir target
+    while IFS='|' read -r name s unit dir target; do
+      [ "$s" = health ] || continue
+      jq -n --arg n "$name" --argjson lbl "$LBL" --arg u "$unit" --arg d "$dir" --arg t "$target" --argjson q "$(trend "$name")" --argjson o "$i" \
+        '{name: ("Revamp health: " + ($lbl[$n] // $n)), order: $o, query: $q,
+          description: ("Repo health gauge " + $n + ", unit " + $u + ", " + (if $d == "up" then "higher" else "lower" end) + " is better, target " + $t + ". See revamp/METRICS.md, Repo health.")}'
+      i=$((i + 1))
+    done <<<"$rows"
+  } | jq -s '{dashboard: "Tooling revamp", tag: "revamp", tiles: .}'
+}
+
+# The key never sits in a shell variable or an argument, so a shell trace (bash -x) or a
+# process list cannot show it: it flows from printenv or the Keychain through pipes only.
+key_stream() {
+  if [ -n "${POSTHOG_PERSONAL_KEY:+set}" ]; then printenv POSTHOG_PERSONAL_KEY
+  else security find-generic-password -s agentbrew -a posthog_personal_key -w 2>/dev/null; fi
+}
+key_ok() {
+  key_stream | grep -qE '^phx_[A-Za-z0-9_]{20,}$' \
+    || { echo "posthog-dashboard.sh: no personal key (phx_...) in POSTHOG_PERSONAL_KEY or the Keychain (service agentbrew, account posthog_personal_key)" >&2; return 1; }
+}
+api() { # method path [json-body]
+  local m="$1" p="$2"; shift 2
+  key_stream | sed 's/^/Authorization: Bearer /' \
+    | curl -sS --max-time 120 -X "$m" -H @- -H 'Content-Type: application/json' \
+      "$API/api/projects/$PROJECT$p" "$@"
+}
+
+cmd_apply() {
+  key_ok || return 1
+  local defs dash_id
+  defs="$(cmd_tiles)"
+  dash_id="$(api GET "/dashboards/?limit=200" | jq -r --arg n "$DASH_NAME" '[.results[]? | select(.name == $n and (.deleted | not))][0].id // empty')"
+  if [ -z "$dash_id" ]; then
+    dash_id="$(api POST /dashboards/ --data-binary "$(jq -nc --arg n "$DASH_NAME" --arg t "$TAG" '{name: $n, tags: [$t],
+      description: "End-state stories of the tooling revamp and repo health. Sent by revamp/metrics.sh; theories in revamp/METRICS.md."}')" | jq -r '.id // empty')"
+    [ -n "$dash_id" ] || { echo "posthog-dashboard.sh: could not create the dashboard" >&2; return 3; }
+    echo "created dashboard $dash_id"
+  else
+    echo "dashboard $dash_id exists"
+  fi
+  local existing n body id resp extra
+  # The insights list ignores a dashboards= filter, so match tiles by the dashboard ids each insight lists.
+  existing="$(api GET "/insights/?limit=500&saved=true&search=Revamp" \
+    | jq -c --argjson d "$dash_id" '[.results[]? | select((.deleted | not) and ((.dashboards // []) | index($d))) | {id, name}] | sort_by(.id)')"
+  [ -n "$existing" ] || { echo "posthog-dashboard.sh: could not list the dashboard's tiles" >&2; return 3; }
+  n="$(jq '.tiles | length' <<<"$defs")"
+  for i in $(seq 0 $((n - 1))); do
+    body="$(jq -c --argjson i "$i" --argjson d "$dash_id" --arg t "$TAG" '.tiles[$i] | {name, description, query, tags: [$t], dashboards: [$d], saved: true}' <<<"$defs")"
+    # Keep the newest tile of this name; earlier copies (from an older, non-idempotent run) are deleted.
+    id="$(jq -r --arg n "$(jq -r .name <<<"$body")" '[.[] | select(.name == $n)] | last | .id // empty' <<<"$existing")"
+    for extra in $(jq -r --arg n "$(jq -r .name <<<"$body")" '[.[] | select(.name == $n)] | .[:-1][] | .id' <<<"$existing"); do
+      api PATCH "/insights/$extra/" --data-binary '{"deleted": true}' | jq -e '.id' >/dev/null && echo "deleted duplicate tile $extra"
+    done
+    if [ -n "$id" ]; then resp="$(api PATCH "/insights/$id/" --data-binary "$body")"; else resp="$(api POST /insights/ --data-binary "$body")"; fi
+    jq -e '.id' >/dev/null <<<"$resp" || { echo "posthog-dashboard.sh: tile failed: $(jq -r .name <<<"$body"): $(jq -c '{type, code, detail}' <<<"$resp" 2>/dev/null | cut -c1-300)" >&2; return 3; }
+    echo "$( [ -n "$id" ] && echo updated || echo created ) tile $(jq -r .id <<<"$resp"): $(jq -r .name <<<"$body")"
+  done
+  # Tiles whose name is no longer defined (a renamed tile) are deleted, so the dashboard holds only current tiles.
+  for extra in $(jq -r --argjson defs "$defs" '($defs.tiles | map(.name)) as $keep | .[] | select(.name as $n | $keep | index($n) | not) | .id' <<<"$existing"); do
+    api PATCH "/insights/$extra/" --data-binary '{"deleted": true}' | jq -e '.id' >/dev/null && echo "deleted old tile $extra"
+  done
+  echo "dashboard: $API/project/$PROJECT/dashboard/$dash_id"
+}
+
+cmd_check() {
+  key_ok || return 1
+  local defs n q resp rows name
+  defs="$(cmd_tiles)"
+  n="$(jq '.tiles | length' <<<"$defs")"
+  for i in $(seq 0 $((n - 1))); do
+    name="$(jq -r --argjson i "$i" '.tiles[$i].name' <<<"$defs")"
+    q="$(jq -c --argjson i "$i" '{query: .tiles[$i].query.source}' <<<"$defs")"
+    resp="$(api POST /query/ --data-binary "$q")"
+    rows="$(jq -r 'if .results == null then "error: " + ((.detail // .error // "no results") | tostring | .[0:120])
+      elif (.results | type) == "array" and (.results[0] | type) == "object" and (.results[0] | has("data"))
+        then ([.results[] | .data | map(select(. != 0)) | length] | add | tostring) + " non-zero days, latest " + ([.results[] | (.data | last | tostring)] | join(","))
+      else (.results | length | tostring) + " rows" + (if (.results | length) > 0 and (.columns[0] == "day") then ", latest " + (.results | last | map(if . == null then "not-readable-yet" else tostring end) | join(" ")) + (if (.results | length) == 1 then " (1 day so far: no trend yet)" else "" end) else "" end) end' <<<"$resp")"
+    printf '%s\t%s\n' "$name" "$rows"
+  done
+}
+
+case "${1:-}" in
+  tiles) cmd_tiles ;;
+  apply) cmd_apply ;;
+  check) cmd_check ;;
+  *) echo "usage: posthog-dashboard.sh tiles|apply|check" >&2; exit 64 ;;
+esac

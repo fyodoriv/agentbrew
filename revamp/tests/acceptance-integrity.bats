@@ -1,0 +1,2109 @@
+#!/usr/bin/env bats
+# Negative and positive controls for the acceptance suite.
+# Each test runs the REAL story function (story_SNN from helpers.bash), the
+# real replace-list rows, run.sh and dashboard_stories.py against fixtures:
+# stub commands first on PATH and small git repos under $BATS_TEST_TMPDIR.
+# Exit status of a story: 0 green, 1 red, 2 incomplete.
+# Run: heavy-run bats revamp/tests/acceptance-integrity.bats
+
+REAL_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
+
+setup() {
+  T="$BATS_TEST_TMPDIR"
+  unset BASH_ENV ENV
+  local jq_bin rg_bin cz_bin py_bin
+  jq_bin="$(PATH=/opt/homebrew/bin:/usr/local/bin:$PATH command -v jq)"
+  rg_bin="$(command -v rg)"; cz_bin="$(command -v chezmoi || true)"; py_bin="$(command -v python3)"
+  mkdir -p "$T/bin" "$T/sys" "$T/home/Library/LaunchAgents" "$T/home/.config" "$T/apps/tooling" "$T/launchd/loaded"
+  ln -s "$jq_bin" "$T/sys/jq"; ln -s "$rg_bin" "$T/sys/rg"; ln -s "$py_bin" "$T/sys/python3"
+  [ -z "$cz_bin" ] || ln -s "$cz_bin" "$T/sys/chezmoi"
+  export PATH="$T/bin:$T/sys:/usr/bin:/bin:/usr/sbin:/sbin"
+  export GIT_CONFIG_GLOBAL="$T/gitconfig" GIT_CONFIG_NOSYSTEM=1
+  : >"$GIT_CONFIG_GLOBAL"
+  export GIT_AUTHOR_NAME=fixture GIT_AUTHOR_EMAIL=fixture@example.com
+  export GIT_COMMITTER_NAME=fixture GIT_COMMITTER_EMAIL=fixture@example.com
+  export REVAMP_APPS="$T/apps" REVAMP_HOME="$T/home" REVAMP_REF=HEAD
+  export REVAMP_GH_REPOS="fixture/one" REVAMP_TASKS_APPS="app1"
+  export REVAMP_MANIFEST="$T/manifest.tsv" REVAMP_DECISIONS="$T/decisions.tsv"
+  export REVAMP_LAUNCHD_SNAPSHOT="$T/launchd-before-M7.tsv" REVAMP_DEFAULTS_JSON="$T/defaults.json"
+  export REVAMP_LABEL_MAP="$T/label-map.tsv" REVAMP_BREW_PROFILES="$T/brew-profiles.tsv"
+  export REVAMP_JOB_FEATURES="$T/job-features.txt" REVAMP_TODAY=2026-11-04
+  export REVAMP_GOAL_LOG="$T/goal-retros.jsonl" REVAMP_PLAN_REPOS="fixture/one"
+  export REVAMP_MEMORY_SERVICE_SRC="$T/mms"
+  export FIX="$T"
+  mkdir -p "$T/launchd/args" "$T/launchd/denied"
+  cp "$REAL_DIR/replacements.tsv" "$REVAMP_MANIFEST"
+  cp "$REAL_DIR/decisions.tsv" "$REVAMP_DECISIONS"
+  # shellcheck source=helpers.bash
+  source "$REAL_DIR/tests/helpers.bash"
+  for r in tooling/agentbrew tooling/dotfiles tooling/tasks.md careerbrew; do mkrepo "$T/apps/$r"; done
+  stub_launchctl
+}
+
+# ------------------------------------------------------------------ fixtures
+
+stub() { # name; body on stdin
+  { echo '#!/bin/bash'; cat; } >"$T/bin/$1"; chmod +x "$T/bin/$1"
+}
+
+mkrepo() { # path [file...]: a repo with one commit and a bare origin
+  mkdir -p "$1"; git -C "$1" init -q -b main
+  echo seed >"$1/README.md"; git -C "$1" add -A; git -C "$1" commit -qm seed
+  git init -q --bare "$1.origin.git"; git -C "$1" remote add origin "$1.origin.git"
+  git -C "$1" push -q origin main
+}
+
+commit_files() { # repo file...: create and commit files
+  local r="$1" f; shift
+  for f in "$@"; do mkdir -p "$(dirname "$r/$f")"; echo "$f $RANDOM" >"$r/$f"; done
+  git -C "$r" add -A; git -C "$r" commit -qm "add $*"
+}
+
+tag_all() {
+  local r
+  for r in tooling/agentbrew tooling/dotfiles tooling/tasks.md careerbrew; do
+    git -C "$T/apps/$r" tag pre-revamp-2026-12; git -C "$T/apps/$r" push -q origin pre-revamp-2026-12
+  done
+}
+
+set_upstream() { # id=value ...: replace the upstream_pr cell of fixture manifest rows
+  local pair
+  for pair in "$@"; do
+    awk -F'\t' -v OFS='\t' -v id="${pair%%=*}" -v v="${pair#*=}" '$1 == id { $6 = v } { print }' \
+      "$REVAMP_MANIFEST" >"$T/m.tmp" && mv "$T/m.tmp" "$REVAMP_MANIFEST"
+  done
+}
+
+stub_gh() { # pr list, issue list and pr view read fixture files; GH_FAIL=1 fails
+  # pr-states lines: <url> <STATE> <title words...>
+  stub gh <<'EOF'
+[ -z "$GH_FAIL" ] || { echo "error connecting to api.github.com" >&2; exit 1; }
+case "$1 $2" in
+  "pr list") cat "$FIX/gh-prs.json" ;;
+  "issue list") case " $* " in
+      *" --label plan "*) cat "$FIX/gh-plan.json" 2>/dev/null || echo '[{"number":1}]' ;;
+      *) cat "$FIX/gh-issues.json" ;;
+    esac ;;
+  "pr view") line="$(awk -v u="$3" '$1 == u' "$FIX/pr-states")"
+    set -- $line
+    jq -n --arg s "${2:-OPEN}" --arg t "${*:3}" '{state: $s, title: $t, body: ""}' ;;
+  *) exit 1 ;;
+esac
+EOF
+}
+
+stub_launchctl() { # state in $T/launchd: loaded/<label>, args/<label> (one per line), denied/<label>, disabled
+  : >"$T/launchd/disabled"
+  stub launchctl <<'EOF'
+l="${2##*/}"
+case "$1" in
+  print) [ ! -e "$FIX/launchd/denied/$l" ] || { echo "Operation not permitted" >&2; exit 77; }
+         [ -e "$FIX/launchd/loaded/$l" ] || { echo "Could not find service \"$l\"" >&2; exit 113; }
+         echo "$l = {"; echo "	state = running"
+         if [ -r "$FIX/launchd/args/$l" ]; then
+           echo "	arguments = {"; sed 's/^/		/' "$FIX/launchd/args/$l"; echo "	}"
+         fi
+         echo "}" ;;
+  print-disabled) echo "disabled services = {"; cat "$FIX/launchd/disabled"; echo "}" ;;
+  bootout) rm -f "$FIX/launchd/loaded/$l" ;;
+  *) exit 1 ;;
+esac
+EOF
+}
+
+plist_job() { # path label watchpath arg...
+  local p="$1" label="$2" wp="$3"; shift 3
+  { printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>\n'
+    printf '<key>Label</key><string>%s</string>\n<key>ProgramArguments</key><array>' "$label"
+    printf '<string>%s</string>' "$@"
+    printf '</array>\n'
+    [ -z "$wp" ] || printf '<key>WatchPaths</key><array><string>%s</string></array>\n' "$wp"
+    printf '</dict></plist>\n'; } >"$p"
+}
+
+plist_with_watchpaths() { # path
+  plist_job "$1" com.dotfiles.pmset-drift-watch /Library/Preferences/com.apple.PowerManagement.plist /bin/echo drift
+}
+
+load_job() { # label arg...: loaded, with these live arguments
+  local l="$1"; shift
+  touch "$T/launchd/loaded/$l"; printf '%s\n' "$@" >"$T/launchd/args/$l"
+}
+
+# Upkeep report with dated ISO weeks. First rule change 2026-10-05 (a Monday).
+# 8 baseline weeks from 2026-08-10, then 4 current weeks from 2026-10-05;
+# REVAMP_TODAY 2026-11-04 makes the last week 2 days old.
+# Args: baseline gross per week, then 4 current "gross bot revamp" triples.
+upkeep_fixture() {
+  local b="$1"; shift
+  local weeks="" i start label g bo rv
+  for i in 0 1 2 3 4 5 6 7 8 9 10 11; do
+    start="$(date -j -v+"$((i * 7))"d -f %F 2026-08-10 +%F)"
+    label="$(date -j -f %F "$start" +%G-W%V)"
+    if [ "$i" -lt 8 ]; then g="$b" bo=0 rv=0; else g="$1" bo="$2" rv="$3"; shift 3; fi
+    weeks="$weeks{\"week\":\"$label\",\"start\":\"$start\",\"gross\":$g,\"bot\":$bo,\"revamp\":$rv,\"self_made\":$((g - bo - rv)),\"complete\":true},"
+  done
+  echo "{\"first_rule_change\":\"2026-10-05\",\"weeks\":[${weeks%,}]}" >"$T/upkeep.json"
+  stub upkeep-report <<<'cat "$FIX/upkeep.json"'
+}
+
+upkeep_edit() { jq "$1" "$T/upkeep.json" >"$T/u2" && mv "$T/u2" "$T/upkeep.json"; }
+
+# defaults stub over $T/defaults.db: "host domain key type value" (host any|current).
+stub_defaults() {
+  stub defaults <<'EOF'
+db="$FIX/defaults.db"; h=any
+[ "$1" = -currentHost ] && { h=current; shift; }
+row() { awk -v h="$h" -v d="$1" -v k="$2" '$1 == h && $2 == d && $3 == k' "$db"; }
+case "$1" in
+  read) r="$(row "$2" "$3")"; [ -n "$r" ] || exit 1; cut -d' ' -f5- <<<"$r" ;;
+  read-type) r="$(row "$2" "$3")"; [ -n "$r" ] || exit 1; echo "Type is $(cut -d' ' -f4 <<<"$r")" ;;
+  write) case "$4" in -bool) t=boolean; [ "$5" = true ] && v=1 || v=0 ;; -int) t=integer v="$5" ;;
+           -float) t=float v="$5" ;; *) t=string v="${5:-$4}" ;; esac
+         awk -v h="$h" -v d="$2" -v k="$3" '!($1 == h && $2 == d && $3 == k)' "$db" >"$db.t"
+         echo "$h $2 $3 $t $v" >>"$db.t"; mv "$db.t" "$db" ;;
+  delete) awk -v h="$h" -v d="$2" -v k="$3" '!($1 == h && $2 == d && $3 == k)' "$db" >"$db.t"; mv "$db.t" "$db" ;;
+  *) exit 1 ;;
+esac
+EOF
+}
+
+defaults_good() {
+  echo '[{"domain":"com.apple.dock","key":"autohide","type":"bool","value":true},
+         {"domain":"com.apple.dock","key":"tilesize","type":"int","value":36},
+         {"domain":"com.apple.dock","key":"magnification-scale","type":"float","value":0.5},
+         {"domain":"com.apple.finder","key":"NewWindowTargetPath","type":"string","value":"file://$HOME/","expand_vars":true},
+         {"domain":"com.apple.screensaver","key":"idleTime","type":"int","value":0,"currenthost":true}]' >"$REVAMP_DEFAULTS_JSON"
+  printf '%s\n' 'any com.apple.dock autohide boolean 1' 'any com.apple.dock tilesize integer 36' \
+    'any com.apple.dock magnification-scale float 0.5' "any com.apple.finder NewWindowTargetPath string file://$T/home/" \
+    'current com.apple.screensaver idleTime integer 0' >"$T/defaults.db"
+  stub_defaults
+  # The re-apply entry point: applies again only when the macOS major version changed.
+  mkdir -p "$T/apps/tooling/dotfiles/bin"
+  cat >"$T/apps/tooling/dotfiles/bin/dotfiles-defaults-reapply" <<'EOF'
+#!/bin/bash
+m="$(sw_vers -productVersion)"; m="${m%%.*}"; f="$HOME/.defaults-major"
+[ "$(cat "$f" 2>/dev/null)" = "$m" ] && exit 0
+defaults write com.apple.dock autohide -bool true
+echo "$m" >"$f"
+EOF
+  chmod +x "$T/apps/tooling/dotfiles/bin/dotfiles-defaults-reapply"
+}
+
+stub_topgrade() { # mode: good | version-only
+  echo "$1" >"$T/topgrade-mode"
+  stub topgrade <<'EOF'
+[ "$1" = --version ] && { echo "topgrade 18.0.0"; exit 0; }
+[ "$(cat "$FIX/topgrade-mode")" = good ] || exit 0
+case "$*" in
+  *"--only mas"*) ex=" $(grep -oE '[0-9]{6,}' "$HOME/.config/topgrade.toml" | tr '\n' ' ') " out=""
+    for id in $(mas outdated | awk '{ print $1 }'); do case "$ex" in *" $id "*) ;; *) out="$out $id" ;; esac; done
+    echo "Dry running: $(command -v mas) upgrade$out" ;;
+  *"--only brew_formula"*) echo "Dry running: /opt/homebrew/bin/brew upgrade --formula -y" ;;
+esac
+EOF
+}
+
+stub_brew_bundle() {
+  stub brew <<'EOF'
+case "$1" in
+  --prefix) echo "$FIX/brew" ;;
+  bundle) f="${4#--file=}"; [ -r "$f" ] || exit 1; sed -n 's/^brew "\(.*\)"$/\1/p' "$f" ;;
+  *) exit 1 ;;
+esac
+EOF
+}
+
+doctor_fixture() { # mode: verify | comment
+  local f="$T/apps/tooling/dotfiles/bin/dotfiles-doctor"
+  mkdir -p "$(dirname "$f")"
+  if [ "$1" = verify ]; then
+    printf '#!/bin/bash\nif chezmoi verify >/dev/null 2>&1; then echo "{\\"status\\":\\"ok\\"}"; else echo "{\\"status\\":\\"fail\\"}"; exit 1; fi\n' >"$f"
+  else
+    printf '#!/bin/bash\n# managed files: chezmoi verify\necho "{\\"status\\":\\"ok\\"}"\n' >"$f"
+  fi
+  chmod +x "$f"
+}
+
+mas_script() { # mode: working | comment -> dotfiles-mas-upgrade
+  local f="$T/apps/tooling/dotfiles/bin/dotfiles-mas-upgrade"
+  mkdir -p "$(dirname "$f")"
+  if [ "$1" = working ]; then
+    printf '#!/bin/bash\nskip=" 497799835 ${DOTFILES_MAS_SKIP_IDS-310633997} "\nfor id in $("$MAS_BIN" outdated | awk %s); do\n  case "$skip" in *" $id "*) continue ;; esac\n  "$MAS_BIN" upgrade "$id"\ndone\n' "'{ print \$1 }'" >"$f"
+  else
+    printf '#!/bin/bash\n# skips 497799835 and 310633997\n' >"$f"
+  fi
+  chmod +x "$f"
+}
+
+mac_good() { # every Mac row of S13 done, with upstream PRs merged
+  local d="$T/apps/tooling/dotfiles" la="$T/home/Library/LaunchAgents" r git_bin
+  commit_files "$d" Brewfile.core dot_config/topgrade.toml.tmpl
+  printf 'brew "git"\nbrew "jq"\n' >"$d/Brewfile.core"; git -C "$d" commit -qam brewfile
+  printf 'profile\tpackage\ncore\tgit\ncore\tjq\n' >"$REVAMP_BREW_PROFILES"
+  stub_brew_bundle
+  doctor_fixture verify
+  # X01: the four repos registered, git's own scheduler loaded and runnable.
+  for r in tooling/agentbrew tooling/dotfiles tooling/tasks.md careerbrew; do
+    git config --global --add maintenance.repo "$T/apps/$r"
+  done
+  git_bin="$(command -v git)"
+  plist_job "$la/org.git-scm.git.hourly.plist" org.git-scm.git.hourly "" \
+    "$git_bin" for-each-repo --config=maintenance.repo maintenance run --schedule=hourly
+  load_job org.git-scm.git.hourly "$git_bin" for-each-repo --config=maintenance.repo maintenance run --schedule=hourly
+  # X08: label map old -> new; the new jobs keep paths, arguments and disabled state.
+  printf 'old_label\tnew_label\twatch_paths\tprogram_arguments\n' >"$REVAMP_LABEL_MAP"
+  printf 'com.dotfiles.pmset-drift-watch\tdev.mise.pmset-drift-watch\t/Library/Preferences/com.apple.PowerManagement.plist\t/bin/bash ~/bin/drift-watch\n' >>"$REVAMP_LABEL_MAP"
+  printf 'com.dotfiles.mcp-memory\tdev.mise.mcp-memory\t/tmp/x\t/bin/true\n' >>"$REVAMP_LABEL_MAP"
+  printf 'com.dotfiles.pmset-drift-watch\tpresent\tloaded\tdefault\t/bin/bash %s/bin/drift-watch\t/bin/bash %s/bin/drift-watch\n' "$T/home" "$T/home" >"$REVAMP_LAUNCHD_SNAPSHOT"
+  printf 'com.dotfiles.mcp-memory\tabsent\tunloaded\tdisabled\t-\t-\n' >>"$REVAMP_LAUNCHD_SNAPSHOT"
+  plist_job "$la/dev.mise.pmset-drift-watch.plist" dev.mise.pmset-drift-watch \
+    /Library/Preferences/com.apple.PowerManagement.plist /bin/bash "$T/home/bin/drift-watch"
+  load_job dev.mise.pmset-drift-watch /bin/bash "$T/home/bin/drift-watch"
+  printf '\t"dev.mise.mcp-memory" => disabled\n' >"$T/launchd/disabled"
+  stub mise <<<'echo "mise 2026.12.4"'
+  stub_topgrade good
+  defaults_good
+  printf '[mas]\nexclude = [497799835, 310633997]\n' >"$T/home/.config/topgrade.toml"
+  set_upstream X08=https://github.com/jdx/mise/pull/1 X14=https://github.com/topgrade-rs/topgrade/pull/2
+  printf '%s\n' 'https://github.com/jdx/mise/pull/1 MERGED feat: launchd watch_paths for tasks' \
+    'https://github.com/topgrade-rs/topgrade/pull/2 MERGED feat(mas): exclude apps by id' >"$T/pr-states"
+  stub_gh
+}
+
+ollama_good() {
+  stub curl <<<'echo "{\"version\":\"0.40.19\"}"'
+  echo 1067 >"$T/listeners"
+  stub lsof <<<'cat "$FIX/listeners"'
+  stub ps <<'EOF'
+pid="${*: -1}"
+case "$*" in
+  *ppid=*) [ "$pid" = 2000 ] && echo " 1" || echo " 910" ;;
+  *) case "$pid" in
+       910) echo "/Applications/Ollama.app/Contents/MacOS/Ollama" ;;
+       2000 | 1) echo "/usr/local/bin/ollama" ;;
+       *) echo "/Applications/Ollama.app/Contents/Resources/ollama" ;;
+     esac ;;
+esac
+EOF
+}
+
+restic_stub() { # mode: good | norestore
+  echo "$1" >"$T/restic-mode"
+  stub restic <<'EOF'
+repo="$RESTIC_REPOSITORY"
+case "$1" in
+  init) mkdir -p "$repo" ;;
+  backup) mkdir -p "$repo/snap"; cp -R "${@: -1}" "$repo/snap/" ; echo "${@: -1}" >"$repo/src" ;;
+  restore) [ "$(cat "$FIX/restic-mode")" = good ] || exit 0
+           t="$4"; s="$(cat "$repo/src")"; mkdir -p "$t$(dirname "$s")"; cp -R "$repo/snap/$(basename "$s")" "$t$s" ;;
+esac
+EOF
+}
+
+# A tasks-md whose check-issue rejects a missing or blank field (mode smart),
+# or accepts anything (mode lax). lint always passes.
+stub_tasks_md() {
+  echo "${1:-smart}" >"$T/tasks-md-mode"
+  mkdir -p "$T/apps/tooling/tasks.md/.github/ISSUE_TEMPLATE"
+  printf 'name: Task\nbody: []\n' >"$T/apps/tooling/tasks.md/.github/ISSUE_TEMPLATE/task.yml"
+  stub tasks-md <<'EOF'
+[ "$1" = check-issue ] || exit 0
+[ "$(cat "$FIX/tasks-md-mode")" = smart ] || exit 0
+for f in Hypothesis Measurement Success Pivot Anchor; do
+  awk -v f="$f" '$0 == "### " f { getline; getline; if ($0 != "" && $0 != "_No response_") ok = 1 } END { exit !ok }' "$2" || exit 1
+done
+EOF
+}
+
+# agentbrew: render-staging (the kept X07 renderer) and memory doctor.
+stub_agentbrew() { # render mode: good | fail | rule-only
+  echo "$1" >"$T/agentbrew-mode"
+  stub agentbrew <<'EOF'
+case "$1" in
+  render-staging) m="$(cat "$FIX/agentbrew-mode")"; [ "$m" != fail ] || exit 1
+    mkdir -p "$3/.claude/commands"; sed -n 5p "$2/.rulesync/rules/overview.md" >"$3/CLAUDE.md"
+    [ "$m" = rule-only ] || sed -n 5p "$2/.rulesync/commands/revamp-fixture.md" >"$3/.claude/commands/revamp-fixture.md" ;;
+  memory) [ -z "$MEMDOC_FAIL" ] ;;
+  *) exit 1 ;;
+esac
+EOF
+}
+
+mms_fixture() { # mode: good | broken-import
+  local f="$REVAMP_MEMORY_SERVICE_SRC/scripts/installation/install_macos_service.py"
+  mkdir -p "$(dirname "$f")"
+  if [ "$1" = good ]; then
+    printf 'import sys\nprint("usage: install_macos_service.py [--help]")\n' >"$f"
+  else
+    printf 'from scripts.installation.service_utils_gone import x\n' >"$f"
+  fi
+}
+
+# gitleaks: working (flags a ghp_ token only), always-fail, never-fail.
+stub_gitleaks() {
+  echo "$1" >"$T/gitleaks-mode"
+  mkdir -p "$T/apps/tooling/dotfiles/lib"
+  printf 'title = "fixture"\n' >"$T/apps/tooling/dotfiles/.gitleaks.toml"
+  echo '#!/bin/bash' >"$T/apps/tooling/dotfiles/lib/gh-public-leak.sh"
+  stub gitleaks <<'EOF'
+code=1; prev=""
+for a in "$@"; do [ "$prev" = --exit-code ] && code="$a"; prev="$a"; done
+case "$(cat "$FIX/gitleaks-mode")" in
+  always-fail) exit "$code" ;;
+  never-fail) exit 0 ;;
+esac
+grep -rqE 'ghp_[A-Za-z0-9]{36}' "$2" && exit "$code"; exit 0
+EOF
+}
+
+copier_stub() { # renders the one-file fixture template
+  stub copier <<'EOF'
+[ "$1" = copy ] || exit 1
+mkdir -p "$5"; sed 's/{{ name }}/fixture/' "$4/README.md.jinja" >"$5/README.md"
+EOF
+}
+
+goal_log() { # finished date, skill_edits
+  printf '{"goal":"fixture","finished":"%s","outcome":"success","skill_edits":%s}\n' "$1" "$2" >"$REVAMP_GOAL_LOG"
+}
+
+# ------------------------------------------------------- runner integrity
+
+tap_fixture() { # prints a full 19-story TAP; $1 = optional awk filter
+  local ids
+  ids="$(sed -n 's/^| \(S[0-9][0-9]*\) |.*/\1/p' "$REAL_DIR/STORIES.md")"
+  echo "1..$(grep -c . <<<"$ids")"
+  awk '{ n++; print "not ok " n " " $1 " story"; print "# RED: fixture reason " $1 }' <<<"$ids"
+}
+
+stub_bats() { # TAP from $T/tap, exit code $1
+  stub bats <<EOF
+cat "$T/tap"; exit ${1:-1}
+EOF
+}
+
+@test "runner integrity: missing bats exits non-zero and keeps the old verdicts" {
+  echo keep >"$T/out.tsv"
+  run bash "$REAL_DIR/run.sh" "$T/out.tsv"
+  [ "$status" -eq 2 ]
+  [ "$(cat "$T/out.tsv")" = keep ]
+}
+
+@test "runner integrity: bats that dies without TAP exits non-zero" {
+  : >"$T/tap"; stub_bats 127; echo keep >"$T/out.tsv"
+  run bash "$REAL_DIR/run.sh" "$T/out.tsv"
+  [ "$status" -eq 3 ]
+  [ "$(cat "$T/out.tsv")" = keep ]
+}
+
+@test "runner integrity: truncated TAP exits non-zero" {
+  tap_fixture | head -11 >"$T/tap"; stub_bats 1
+  run bash "$REAL_DIR/run.sh" "$T/out.tsv"
+  [ "$status" -eq 3 ]
+  [ ! -e "$T/out.tsv" ]
+}
+
+@test "runner integrity: duplicate story id exits non-zero" {
+  tap_fixture | sed 's/ S02 story/ S01 story/' >"$T/tap"; stub_bats 1
+  run bash "$REAL_DIR/run.sh" "$T/out.tsv"
+  [ "$status" -eq 4 ]
+}
+
+@test "runner integrity: missing story id exits non-zero" {
+  tap_fixture | sed 's/ S19 story/ S20 story/' >"$T/tap"; stub_bats 1
+  run bash "$REAL_DIR/run.sh" "$T/out.tsv"
+  [ "$status" -eq 4 ]
+}
+
+@test "runner integrity: complete run keeps 19 verdicts; skip and incomplete are never green" {
+  tap_fixture | awk '
+    / S01 story/ { sub(/^not ok/, "ok"); print; next }
+    / S02 story/ { sub(/^not ok/, "ok"); print $0 " # skip no gh"; next }
+    /RED: fixture reason S03/ { print "# INCOMPLETE: gh could not list"; next }
+    { print }' >"$T/tap"
+  stub_bats 1
+  run bash "$REAL_DIR/run.sh" "$T/out.tsv"
+  [ "$status" -eq 0 ]
+  [ "$(tail -n +2 "$T/out.tsv" | wc -l | tr -d ' ')" -eq 19 ]
+  grep -q $'^S01\tgreen\t' "$T/out.tsv"
+  grep -q $'^S02\tincomplete\tskipped' "$T/out.tsv"
+  grep -q $'^S03\tincomplete\tincomplete: gh could not list' "$T/out.tsv"
+  grep -q $'^S04\tred\tfixture reason S04' "$T/out.tsv"
+  grep -q '^bats_exit=1$' "$T/out.tsv.receipt"
+  grep -q '^command=' "$T/out.tsv.receipt"
+  grep -q '^revision=' "$T/out.tsv.receipt"
+  grep -q '^tap_plan=1..19$' "$T/out.tsv.receipt"
+  grep -q '^green=1$' "$T/out.tsv.receipt"
+}
+
+# --------------------------------------------------------------------- S01
+
+@test "S01 positive: tags on every origin pass" {
+  tag_all
+  run story_S01
+  [ "$status" -eq 0 ]
+}
+
+@test "S01 false success: one repo without the tag is red" {
+  tag_all; git -C "$T/apps/careerbrew.origin.git" tag -d pre-revamp-2026-12 >/dev/null
+  run story_S01
+  [ "$status" -eq 1 ]; [[ "$output" == *"careerbrew"* ]]
+}
+
+@test "S01 unavailable evidence: an unreachable origin is incomplete" {
+  tag_all; git -C "$T/apps/tooling/dotfiles" remote set-url origin "$T/nowhere.git"
+  run story_S01
+  [ "$status" -eq 2 ]; [[ "$output" == *INCOMPLETE* ]]
+}
+
+@test "S01 unavailable evidence: a missing repo is incomplete, not skipped" {
+  rm -rf "$T/apps/tooling/tasks.md"
+  run story_S01
+  [ "$status" -eq 2 ]
+}
+
+# --------------------------------------------------------------------- S02
+
+@test "S02 positive: one eval-only commit per skill per week passes" {
+  commit_files "$T/apps/tooling/agentbrew" skills/run-goal/evals/evals.json
+  goal_log 2026-11-01 0
+  run story_S02
+  [ "$status" -eq 0 ]
+}
+
+@test "S02 false success: two eval-only commits in one week are red" {
+  commit_files "$T/apps/tooling/agentbrew" skills/run-goal/evals/a.json
+  commit_files "$T/apps/tooling/agentbrew" skills/run-goal/evals/b.json
+  run story_S02
+  [ "$status" -eq 1 ]; [[ "$output" == *"2 eval-only"* ]]
+}
+
+@test "S02 unavailable evidence: a failed git history read is incomplete" {
+  export REVAMP_REF=refs/heads/no-such-branch; source "$REAL_DIR/tests/helpers.bash"
+  run story_S02
+  [ "$status" -eq 2 ]
+}
+
+# ----------------------------------------------------------------- S03, S04
+
+@test "S03 positive: eight complete weeks with all columns pass" {
+  upkeep_fixture 25 6 0 1 6 0 1 6 0 1 6 0 1
+  run story_S03
+  [ "$status" -eq 0 ]
+}
+
+@test "S03 false success: twelve weeks with eleven null weeks are red" {
+  upkeep_fixture 25 6 0 1 6 0 1 6 0 1 6 0 1
+  upkeep_edit '.weeks |= [.[0]] + [range(11) | null]'
+  run story_S03
+  [ "$status" -eq 1 ]; [[ "$output" == *"not objects"* ]]
+}
+
+@test "S03 false success: a missing report command is red, not green" {
+  run story_S03
+  [ "$status" -eq 1 ]
+}
+
+@test "S04 net upkeep: a 76% cut on gross minus bot passes" {
+  upkeep_fixture 25 6 0 1 6 0 1 6 0 1 6 0 1
+  run story_S04
+  [ "$status" -eq 0 ]
+}
+
+@test "S04 net upkeep: baseline 100, 24 self-made and 10 revamp events is a 66% cut and misses 75%" {
+  upkeep_fixture 25 10 1 3 10 1 3 9 1 2 9 1 2
+  run story_S04
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"cut 66%"* ]]
+  [[ "$output" == *"self-made 24 + revamp 10"* ]]
+}
+
+@test "S04 net upkeep: a negative event count is rejected" {
+  upkeep_fixture 25 6 0 1 6 0 1 6 0 1 -6 0 1
+  run story_S04
+  [ "$status" -eq 1 ]; [[ "$output" == *"negative"* ]]
+}
+
+@test "S04 net upkeep: an incomplete week is rejected" {
+  upkeep_fixture 25 6 0 1 6 0 1 6 0 1 6 0 1
+  jq '.weeks[3].revamp = null' "$T/upkeep.json" >"$T/u2" && mv "$T/u2" "$T/upkeep.json"
+  run story_S04
+  [ "$status" -eq 1 ]; [[ "$output" == *"no number for revamp"* ]]
+}
+
+# --------------------------------------------------------------------- S05
+
+pr_body() { # body [resolved closing refs, default 1]
+  jq -n --arg b "$1" --argjson n "${2:-1}" '[{number: 7, body: $b, closingIssuesReferences: [range($n) | {number: 12}]}]' >"$T/gh-prs.json"
+}
+
+@test "S05 positive: Closes #N and two distinct judges at 8+ pass" {
+  pr_body $'Closes #12\n\nJudge: alpha\nScore: 9/10\n\nJudge: beta\nScore: 8/10'; stub_gh
+  run story_S05
+  [ "$status" -eq 0 ]
+}
+
+@test "S05 false success: the same judge counted twice is red" {
+  pr_body $'Closes #12\nJudge: alpha\nScore: 9/10\nJudge: alpha\nScore: 9/10'; stub_gh
+  run story_S05
+  [ "$status" -eq 1 ]; [[ "$output" == *"distinct judges"* ]]
+}
+
+@test "S05 false success: unnamed judge text twice is red" {
+  pr_body $'Closes #12\njudge 8\njudge 8'; stub_gh
+  run story_S05
+  [ "$status" -eq 1 ]
+}
+
+@test "S05 unavailable evidence: a failed GitHub read is incomplete" {
+  pr_body 'x'; stub_gh; export GH_FAIL=1
+  run story_S05
+  [ "$status" -eq 2 ]
+}
+
+@test "S05 unavailable evidence: no gh is incomplete" {
+  run story_S05
+  [ "$status" -eq 2 ]
+}
+
+# --------------------------------------------------------------------- S06
+
+issue_body() { jq -n --arg b "$1" '[{number: 3, body: $b}]' >"$T/gh-issues.json"; }
+FULL_ISSUE=$'**Hypothesis**: faster\n**Measurement**: bench\n**Success**: 10ms\n**Pivot**: 30ms\n**Anchor**: PR 1'
+
+@test "S06 positive: five filled fields, no TASKS.md and a native check pass" {
+  issue_body "$FULL_ISSUE"; stub_gh; stub_tasks_md smart
+  run story_S06
+  [ "$status" -eq 0 ]
+}
+
+@test "S06 false success: five empty field headings are red" {
+  issue_body $'**Hypothesis**:\n**Measurement**:\n**Success**:\n**Pivot**:\n**Anchor**:'; stub_gh; stub tasks-md <<<'exit 0'
+  run story_S06
+  [ "$status" -eq 1 ]; [[ "$output" == *"#3"* ]]
+}
+
+@test "S06 false success: an Issue Form field left as _No response_ is red" {
+  issue_body $'### Hypothesis\n\nx\n\n### Measurement\n\n_No response_\n\n### Success\n\ny\n\n### Pivot\n\nz\n\n### Anchor\n\nw'
+  stub_gh; stub tasks-md <<<'exit 0'
+  run story_S06
+  [ "$status" -eq 1 ]; [[ "$output" == *"Measurement"* ]]
+}
+
+@test "S06 unavailable evidence: a failed issue read is incomplete" {
+  issue_body "$FULL_ISSUE"; stub_gh; export GH_FAIL=1
+  run story_S06
+  [ "$status" -eq 2 ]
+}
+
+@test "S06 false success: a tracked TASKS.md is red" {
+  commit_files "$T/apps/tooling/dotfiles" TASKS.md
+  run story_S06
+  [ "$status" -eq 1 ]
+}
+
+# --------------------------------------------------------------------- S07
+
+@test "S07 positive: the app lints TASKS.md with native tasks-md" {
+  mkrepo "$T/apps/app1"; commit_files "$T/apps/app1" TASKS.md scripts/check.sh
+  echo 'tasks-md lint TASKS.md' >"$T/apps/app1/scripts/check.sh"
+  stub tasks-md <<<'exit 0'
+  run story_S07
+  [ "$status" -eq 0 ]
+}
+
+@test "S07 unavailable evidence: a missing app is incomplete, not green" {
+  stub tasks-md <<<'exit 0'
+  run story_S07
+  [ "$status" -eq 2 ]
+}
+
+@test "S07 false success: an app still calling the npm package is red" {
+  mkrepo "$T/apps/app1"; commit_files "$T/apps/app1" TASKS.md scripts/check.sh
+  echo 'npx @tasks-md/lint TASKS.md; tasks-md lint TASKS.md' >"$T/apps/app1/scripts/check.sh"
+  stub tasks-md <<<'exit 0'
+  run story_S07
+  [ "$status" -eq 1 ]
+}
+
+# --------------------------------------------------------------------- S08
+
+brew_hook() { # file to install as agentbrew-hook
+  mkdir -p "$T/brew/bin"; cp "$1" "$T/brew/bin/agentbrew-hook"; chmod +x "$T/brew/bin/agentbrew-hook"
+  export PATH="$T/brew/bin:$PATH"
+  stub brew <<'EOF'
+case "$1" in --prefix) echo "$FIX/brew" ;; list) exit 0 ;; *) exit 1 ;; esac
+EOF
+}
+
+@test "S08 positive: a brew-installed native executable passes" {
+  brew_hook /bin/echo
+  run story_S08
+  [ "$status" -eq 0 ]
+}
+
+@test "S08 false success: a shared library is not the native executable" {
+  lib="$(ls /opt/homebrew/lib/*.dylib /usr/local/lib/*.dylib 2>/dev/null | head -1)"
+  [ -n "$lib" ] || lib=/usr/lib/dyld
+  brew_hook "$lib"
+  run story_S08
+  [ "$status" -eq 1 ]
+}
+
+@test "S08 false success: a script is not the native executable" {
+  printf '#!/bin/sh\necho hi\n' >"$T/script"; brew_hook "$T/script"
+  run story_S08
+  [ "$status" -eq 1 ]
+}
+
+@test "S08 unavailable evidence: no brew is incomplete" {
+  run story_S08
+  [ "$status" -eq 2 ]
+}
+
+# --------------------------------------------------------------------- S09
+
+npm_stub() { # deprecation text
+  echo "$1" >"$T/npm-dep"
+  stub npm <<<'[ -z "$NPM_FAIL" ] || exit 1; cat "$FIX/npm-dep"'
+}
+
+@test "S09 positive: notice names brew and the formula is installed" {
+  npm_stub 'Moved: brew install fyodoriv/tap/agentbrew or fyodoriv/tap/tasks-md'
+  stub brew <<<'exit 0'
+  run story_S09
+  [ "$status" -eq 0 ]
+}
+
+@test "S09 false success: a notice that names brew while brew fails is premature" {
+  npm_stub 'Moved: brew install fyodoriv/tap/agentbrew or fyodoriv/tap/tasks-md'
+  stub brew <<<'exit 1'
+  run story_S09
+  [ "$status" -eq 1 ]; [[ "$output" == *premature* ]]
+}
+
+@test "S09 unavailable evidence: a failed npm read is incomplete" {
+  npm_stub x; stub brew <<<'exit 0'; export NPM_FAIL=1
+  run story_S09
+  [ "$status" -eq 2 ]
+}
+
+# --------------------------------------------------------------------- S10
+
+hooks_cfg() { mkdir -p "$T/home/.claude"; echo "$1" >"$T/home/.claude/settings.json"; }
+GOOD_HOOKS='{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"agentbrew-hook run x"}]}]}}'
+
+@test "S10 positive: every hook runs agentbrew-hook under 10 ms" {
+  hooks_cfg "$GOOD_HOOKS"; stub agentbrew-hook <<<'echo "{\"median_ms\": 3.1}"'
+  run story_S10
+  [ "$status" -eq 0 ]
+}
+
+@test "S10 false success: invalid hook config is not green" {
+  hooks_cfg '{"hooks": ['; stub agentbrew-hook <<<'echo "{\"median_ms\": 3.1}"'
+  run story_S10
+  [ "$status" -ne 0 ]
+}
+
+@test "S10 false success: a failed benchmark is red" {
+  hooks_cfg "$GOOD_HOOKS"; stub agentbrew-hook <<<'exit 1'
+  run story_S10
+  [ "$status" -eq 1 ]
+}
+
+@test "S10 unavailable evidence: missing settings are incomplete" {
+  run story_S10
+  [ "$status" -eq 2 ]
+}
+
+# --------------------------------------------------------------------- S11
+
+skills_fixture() {
+  local d
+  for d in .claude/skills .codex/skills .config/opencode/skills .agents/skills; do
+    mkdir -p "$T/home/$d/demo"; echo x >"$T/home/$d/demo/SKILL.md"
+  done
+}
+
+@test "S11 positive: every skill everywhere and aider read: AGENTS.md" {
+  skills_fixture; printf 'read:\n  - AGENTS.md\n' >"$T/home/.aider.conf.yml"
+  run story_S11
+  [ "$status" -eq 0 ]
+}
+
+@test "S11 false success: an aider comment that mentions AGENTS.md is red" {
+  skills_fixture; printf '# read: AGENTS.md\nmodel: x\n' >"$T/home/.aider.conf.yml"
+  run story_S11
+  [ "$status" -eq 1 ]
+}
+
+@test "S11 unavailable evidence: no skills folder is incomplete" {
+  run story_S11
+  [ "$status" -eq 2 ]
+}
+
+# --------------------------------------------- S12 replacement behavior (X07)
+
+rulesync_stub() { # mode: good | fail | empty | clobber | rule-only
+  echo "$1" >"$T/rulesync-mode"
+  stub rulesync <<'EOF'
+m="$(cat "$FIX/rulesync-mode")"
+case "$m" in
+  fail) exit 42 ;;
+  empty) exit 0 ;;
+  clobber) echo overwritten >"$HOME/.claude/CLAUDE.md" ;;
+esac
+sed -n '5p' .rulesync/rules/overview.md >CLAUDE.md
+[ "$m" = rule-only ] && exit 0
+mkdir -p .claude/commands; sed -n '5p' .rulesync/commands/revamp-fixture.md >.claude/commands/revamp-fixture.md
+EOF
+}
+
+x07_merged() {
+  set_upstream X07=https://github.com/dyoshikawa/rulesync/pull/9
+  echo "https://github.com/dyoshikawa/rulesync/pull/9 MERGED feat: strict staging output" >"$T/pr-states"; stub_gh
+}
+
+@test "S12 replacement behavior: Rulesync renders into staging and keeps the hand edit" {
+  x07_merged; rulesync_stub good
+  run story_S12
+  [ "$status" -eq 0 ]
+}
+
+@test "S12 replacement behavior: a renderer that always fails is red even with the delegates gone" {
+  x07_merged; rulesync_stub fail
+  run story_S12
+  [ "$status" -eq 1 ]
+}
+
+@test "S12 replacement behavior: a renderer that writes nothing is red" {
+  x07_merged; rulesync_stub empty
+  run story_S12
+  [ "$status" -eq 1 ]
+}
+
+@test "S12 replacement behavior: a renderer that overwrites a hand edit is red" {
+  x07_merged; rulesync_stub clobber
+  run story_S12
+  [ "$status" -eq 1 ]; [[ "$output" == *"hand-edited"* ]]
+}
+
+@test "S12 replacement behavior: a tracked delegate keeps X07 red" {
+  x07_merged; rulesync_stub good; commit_files "$T/apps/tooling/agentbrew" src/sync/rules-delegate.ts
+  run story_S12
+  [ "$status" -eq 1 ]
+}
+
+# ------------------------------------------------------ S13 Mac cutover rows
+
+@test "S13 Mac cutover: positive control with every row done" {
+  [ -e "$T/sys/chezmoi" ] || { echo "chezmoi is needed for this control" >&2; false; }
+  mac_good
+  run story_S13
+  echo "$output"
+  [ "$status" -eq 0 ]
+}
+
+@test "S13 Mac cutover: an unrelated git maintenance registration is red" {
+  mac_good; : >"$GIT_CONFIG_GLOBAL"; git config --global --add maintenance.repo /unrelated
+  run row_eval X01
+  [ "$status" -eq 1 ]; [[ "$output" == *"not registered"* ]]
+}
+
+@test "S13 Mac cutover: an absent git maintenance scheduler is red" {
+  mac_good; rm "$T/home/Library/LaunchAgents/org.git-scm.git.hourly.plist"
+  run row_eval X01
+  [ "$status" -eq 1 ]; [[ "$output" == *scheduler* ]]
+}
+
+@test "S13 Mac cutover: the old git-maintain LaunchAgent still installed is red" {
+  mac_good; touch "$T/home/Library/LaunchAgents/com.dotfiles.git-maintain.plist"
+  run row_eval X01
+  [ "$status" -eq 1 ]
+}
+
+@test "S13 Mac cutover: a rendered plist that lost WatchPaths is red" {
+  mac_good; plutil -remove WatchPaths "$T/home/Library/LaunchAgents/dev.mise.pmset-drift-watch.plist"
+  run row_eval X08
+  [ "$status" -eq 1 ]; [[ "$output" == *"watched paths"* ]]
+}
+
+@test "S13 Mac cutover: mise that always fails is red" {
+  mac_good; stub mise <<<'exit 42'
+  run row_eval X08
+  [ "$status" -eq 1 ]
+}
+
+@test "S13 Mac cutover: a job disabled before M7 and enabled now is red" {
+  mac_good; printf '\t"dev.mise.mcp-memory" => enabled\n' >"$T/launchd/disabled"
+  run row_eval X08
+  [ "$status" -eq 1 ]; [[ "$output" == *"was disabled"* ]]
+}
+
+@test "S13 Mac cutover: no LaunchAgent snapshot from before M7 is incomplete" {
+  mac_good; rm "$REVAMP_LAUNCHD_SNAPSHOT"
+  run row_eval X08
+  [ "$status" -eq 2 ]
+}
+
+@test "S13 Mac cutover: a missing preference is red" {
+  mac_good; printf 'com.apple.dock tilesize 36\n' >"$T/defaults.db"
+  run row_eval X13
+  [ "$status" -eq 1 ]; [[ "$output" == *"differ"* ]]
+}
+
+@test "S13 Mac cutover: lost mas exclusions are red" {
+  mac_good; printf '[mas]\nexclude = [497799835]\n# 310633997\n' >"$T/home/.config/topgrade.toml"
+  run row_eval X14
+  [ "$status" -eq 1 ]; [[ "$output" == *310633997* ]]
+}
+
+@test "S13 Mac cutover: deleted scripts with no working replacement are red" {
+  mac_good; stub topgrade <<<'exit 42'
+  run row_eval X19
+  [ "$status" -eq 1 ]
+}
+
+@test "S13 enrollment choice: Q2 copies passes after a chezmoi add/forget round trip" {
+  [ -e "$T/sys/chezmoi" ] || { echo "chezmoi is needed for this control" >&2; false; }
+  printf 'id\tanswer\tsource\nQ2\ta (copies)\towner\n' >"$REVAMP_DECISIONS"
+  run row_eval X10
+  [ "$status" -eq 0 ]
+}
+
+@test "S13 enrollment choice: Q2 copies with the scripts still tracked is red" {
+  printf 'id\tanswer\tsource\nQ2\ta (copies)\towner\n' >"$REVAMP_DECISIONS"
+  commit_files "$T/apps/tooling/dotfiles" bin/dotfiles-add
+  run row_eval X10
+  [ "$status" -eq 1 ]
+}
+
+@test "S13 enrollment choice: Q2 links passes when both scripts stay and parse" {
+  printf 'id\tanswer\tsource\nQ2\tb (links)\towner\n' >"$REVAMP_DECISIONS"
+  commit_files "$T/apps/tooling/dotfiles" bin/dotfiles-add bin/dotfiles-unmanage
+  printf '#!/bin/bash\necho ok\n' | tee "$T/apps/tooling/dotfiles/bin/dotfiles-add" >"$T/apps/tooling/dotfiles/bin/dotfiles-unmanage"
+  chmod +x "$T/apps/tooling/dotfiles/bin/dotfiles-add" "$T/apps/tooling/dotfiles/bin/dotfiles-unmanage"
+  run row_eval X10
+  [ "$status" -eq 0 ]
+}
+
+@test "S13 enrollment choice: no Q2 answer is red" {
+  printf 'id\tanswer\tsource\n' >"$REVAMP_DECISIONS"
+  run row_eval X10
+  [ "$status" -eq 1 ]; [[ "$output" == *Q2* ]]
+}
+
+@test "S13 Mac cutover: a missing dotfiles repo is incomplete" {
+  mac_good; rm -rf "$T/apps/tooling/dotfiles"
+  run story_S13
+  [ "$status" -eq 2 ]
+}
+
+# -------------------------------------------------------- Mac rollback
+
+@test "Mac rollback: restored LaunchAgent state equal to the snapshot passes" {
+  touch "$T/home/Library/LaunchAgents/com.agentbrew.ollama.plist" "$T/launchd/loaded/com.agentbrew.ollama"
+  printf '\t"com.dotfiles.ollama" => disabled\n' >"$T/launchd/disabled"
+  launchd_state com.agentbrew.ollama com.dotfiles.ollama >"$T/snap"
+  run launchd_rollback_ok "$T/snap"
+  [ "$status" -eq 0 ]
+}
+
+@test "Mac rollback: a job left unloaded after the undo is red" {
+  touch "$T/home/Library/LaunchAgents/com.agentbrew.ollama.plist" "$T/launchd/loaded/com.agentbrew.ollama"
+  launchd_state com.agentbrew.ollama >"$T/snap"
+  rm "$T/launchd/loaded/com.agentbrew.ollama"
+  run launchd_rollback_ok "$T/snap"
+  [ "$status" -eq 1 ]
+}
+
+@test "Mac rollback: a disabled override not restored is red" {
+  printf '\t"com.dotfiles.ollama" => disabled\n' >"$T/launchd/disabled"
+  launchd_state com.dotfiles.ollama >"$T/snap"
+  : >"$T/launchd/disabled"
+  run launchd_rollback_ok "$T/snap"
+  [ "$status" -eq 1 ]
+}
+
+@test "Mac rollback: changed loaded arguments are red" {
+  plist_with_watchpaths "$T/home/Library/LaunchAgents/com.dotfiles.pmset-drift-watch.plist"
+  launchd_state com.dotfiles.pmset-drift-watch >"$T/snap"
+  plutil -replace ProgramArguments -json '["/bin/echo","other"]' "$T/home/Library/LaunchAgents/com.dotfiles.pmset-drift-watch.plist"
+  run launchd_rollback_ok "$T/snap"
+  [ "$status" -eq 1 ]
+}
+
+@test "Mac rollback: live arguments that differ from the snapshot are red" {
+  plist_with_watchpaths "$T/home/Library/LaunchAgents/com.dotfiles.pmset-drift-watch.plist"
+  load_job com.dotfiles.pmset-drift-watch /bin/echo drift
+  launchd_state com.dotfiles.pmset-drift-watch >"$T/snap"
+  load_job com.dotfiles.pmset-drift-watch /bin/echo other
+  run launchd_rollback_ok "$T/snap"
+  [ "$status" -eq 1 ]
+}
+
+# --------------------------------------------------------------------- S14
+
+@test "S14 positive: no launcher of ours and the app owns the port" {
+  ollama_good
+  run story_S14
+  [ "$status" -eq 0 ]
+}
+
+@test "S14 false success: an unrelated HTTP responder is red" {
+  ollama_good; stub curl <<<'echo not-ollama'
+  run story_S14
+  [ "$status" -eq 1 ]; [[ "$output" == *"not as Ollama"* ]]
+}
+
+@test "S14 false success: a listener owned by another process is red" {
+  ollama_good
+  stub ps <<<'echo /usr/local/bin/ollama'
+  run story_S14
+  [ "$status" -eq 1 ]; [[ "$output" == *"not the Ollama app"* ]]
+}
+
+@test "S14 false success: a launcher plist still installed is red" {
+  ollama_good; touch "$T/home/Library/LaunchAgents/com.agentbrew.ollama.plist"
+  run story_S14
+  [ "$status" -eq 1 ]
+}
+
+@test "S14 unavailable evidence: an unreadable LaunchAgents folder is incomplete" {
+  ollama_good; rm -rf "$T/home/Library/LaunchAgents"
+  run story_S14
+  [ "$status" -eq 2 ]
+}
+
+# ------------------------------------------------ S15 replacement behavior (X09)
+
+@test "S15 replacement behavior: no Python and a restic round trip pass" {
+  restic_stub good; commit_files "$T/apps/careerbrew" crates/vault/src/backup.rs
+  echo 'Command::new("restic")' >"$T/apps/careerbrew/crates/vault/src/backup.rs"
+  run story_S15
+  [ "$status" -eq 0 ]
+}
+
+@test "S15 replacement behavior: restic that cannot restore is red" {
+  restic_stub norestore; commit_files "$T/apps/careerbrew" crates/vault/src/backup.rs
+  echo 'Command::new("restic")' >"$T/apps/careerbrew/crates/vault/src/backup.rs"
+  run story_S15
+  [ "$status" -eq 1 ]; [[ "$output" == *"same bytes"* ]]
+}
+
+@test "S15 replacement behavior: no restic at all is red" {
+  run story_S15
+  [ "$status" -eq 1 ]
+}
+
+# --------------------------------------------------------------------- S16
+
+parity() { commit_files "$T/apps/careerbrew" docs/job-search-parity.md; printf '%s\n' "$@" >"$T/apps/careerbrew/docs/job-search-parity.md"; }
+
+features() { printf '%s\n' '# fixture inventory' 'feeds' 'alerts' >"$REVAMP_JOB_FEATURES"; }
+
+@test "S16 positive: a parity record with a candidate and a pass row per feature passes" {
+  features; parity 'candidate: career-ops@abc1234' '| feature | result |' '| feeds | pass |' '| alerts | pass |'
+  run story_S16
+  [ "$status" -eq 0 ]
+}
+
+@test "S16 unavailable evidence: an unreadable parity record is incomplete" {
+  features; parity '| feeds | pass |'; rm "$T/apps/careerbrew/docs/job-search-parity.md"
+  run story_S16
+  [ "$status" -eq 2 ]
+}
+
+@test "S16 false success: a parity record with no rows is red" {
+  features; parity '# empty'
+  run story_S16
+  [ "$status" -eq 1 ]
+}
+
+@test "S16 false success: a fail row is red" {
+  features; parity 'candidate: career-ops@abc1234' '| feeds | pass |' '| alerts | fail |'
+  run story_S16
+  [ "$status" -eq 1 ]
+}
+
+# ------------------------------------------ S17 contribution outcome/lifecycle
+
+R7=https://github.com/dyoshikawa/rulesync/pull/7 R8=https://github.com/jdx/mise/pull/8
+R14=https://github.com/topgrade-rs/topgrade/pull/14 R26=https://github.com/doobidoo/mcp-memory-service/pull/26
+
+four_prs() { # state for X07 X08 X14 X26, each in its expected upstream repo and naming its feature
+  set_upstream X07=$R7 X08=$R8 X14=$R14 X26=$R26
+  printf '%s\n' "$R7 $1 feat: strict staging output" "$R8 $2 feat: launchd watch_paths" \
+    "$R14 $3 feat(mas): exclude apps by id" "$R26 $4 fix: install_macos_service import" >"$T/pr-states"
+  stub_gh
+}
+
+contrib_good() { # the behavior each of the four contributions was for works
+  mac_good; rulesync_stub good; stub_agentbrew good; mms_fixture good
+}
+
+@test "S17 contribution lifecycle: the real replace list tracks all four M14 contributions" {
+  for id in X07 X08 X14 X26; do
+    v="$(awk -F'\t' -v id="$id" '$1 == id { print $6 }' "$REAL_DIR/replacements.tsv")"
+    [ -n "$v" ] && [ "$v" != "-" ]
+    f="$(awk -F'\t' -v id="$id" '$1 == id { print $8 }' "$REAL_DIR/replacements.tsv")"
+    [ -n "$f" ] && [ "$f" != "-" ]
+  done
+}
+
+@test "S17 contribution outcome: four merged PRs pass and are reported as landed" {
+  contrib_good; four_prs MERGED MERGED MERGED MERGED
+  run story_S17
+  [ "$status" -eq 0 ]; [[ "$output" == *"landed: X07 X08 X14 X26"* ]]
+}
+
+@test "S17 contribution outcome: closed unmerged with a failing fallback is red" {
+  stub_agentbrew fail; mms_fixture broken-import; four_prs CLOSED CLOSED CLOSED CLOSED
+  run story_S17
+  [ "$status" -eq 1 ]; [[ "$output" == *"declined and fallback fails"* ]]
+}
+
+@test "S17 contribution outcome: closed unmerged is not landed; it passes only with a working fallback" {
+  contrib_good; four_prs MERGED MERGED CLOSED MERGED; mas_script working
+  run story_S17
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"landed: X07 X08 X26"* ]]
+  [[ "$output" == *"declined with a working fallback: X14"* ]]
+}
+
+@test "S17 contribution outcome: an open or unfiled PR is red" {
+  four_prs MERGED OPEN MERGED MERGED; set_upstream X26=pending
+  run story_S17
+  [ "$status" -eq 1 ]; [[ "$output" == *"X08"* ]]; [[ "$output" == *"X26"* ]]
+}
+
+@test "S17 contribution outcome: an untracked M14 contribution is red" {
+  contrib_good; four_prs MERGED MERGED MERGED MERGED; set_upstream X07=-
+  run story_S17
+  [ "$status" -eq 1 ]; [[ "$output" == *"X07 is not tracked"* ]]
+}
+
+@test "S17 unavailable evidence: unreadable GitHub is incomplete" {
+  four_prs MERGED MERGED MERGED MERGED; export GH_FAIL=1
+  run story_S17
+  [ "$status" -eq 2 ]
+}
+
+# --------------------------------------------------------------------- S18
+
+@test "S18 positive: a core row whose behavior check passes is done" {
+  { head -1 "$REAL_DIR/replacements.tsv"; grep $'^X12\t' "$REAL_DIR/replacements.tsv"; } >"$REVAMP_MANIFEST"
+  commit_files "$T/apps/tooling/agentbrew" skill-plugins/workflow/new-project/scripts/scaffold.sh
+  copier_stub
+  run story_S18
+  [ "$status" -eq 0 ]
+}
+
+@test "S18 false success: a header-only replace list is red" {
+  head -1 "$REAL_DIR/replacements.tsv" >"$REVAMP_MANIFEST"
+  run story_S18
+  [ "$status" -eq 1 ]; [[ "$output" == *"no core rows"* ]]
+}
+
+@test "S18 false success: a core row with no check is red" {
+  { head -1 "$REAL_DIR/replacements.tsv"; printf 'X99\tWRAP\t-\t-\t-\t-\tcore\t-\n'; } >"$REVAMP_MANIFEST"
+  run story_S18
+  [ "$status" -eq 1 ]
+}
+
+@test "S18 false success: X26 with no upstream PR is red" {
+  run row_eval X26
+  [ "$status" -eq 1 ]; [[ "$output" == *"not filed"* ]]
+}
+
+@test "S18 unavailable evidence: an unreadable replace list is incomplete" {
+  rm "$REVAMP_MANIFEST"
+  run story_S18
+  [ "$status" -eq 2 ]
+}
+
+# --------------------------------------------------------------------- S19
+
+@test "S19 positive: no docs/plans files and a plan issue pass" {
+  stub_gh
+  run story_S19
+  [ "$status" -eq 0 ]
+}
+
+@test "S19 false success: a tracked plan is red" {
+  commit_files "$T/apps/tooling/agentbrew" docs/plans/x.md
+  run story_S19
+  [ "$status" -eq 1 ]
+}
+
+@test "S19 unavailable evidence: a failed file listing is incomplete" {
+  rm -rf "$T/apps/tooling/dotfiles/.git"
+  run story_S19
+  [ "$status" -eq 2 ]
+}
+
+# ------------------------------------------------------- dashboard refresh
+
+@test "dashboard refresh: one row turned green moves the count 0 to 1 and keeps the baseline" {
+  cp "$REAL_DIR/baseline-2026-12-06.tsv" "$T/run.tsv"
+  run python3 -I "$REAL_DIR/dashboard_stories.py" "$T/run.tsv" "$REAL_DIR/baseline-2026-12-06.tsv"
+  [ "$status" -eq 0 ]
+  [ "$(jq .green <<<"$output")" -eq 0 ]
+  awk -F'\t' -v OFS='\t' '$1 == "S01" { $2 = "green"; $3 = "" } { print }' "$REAL_DIR/baseline-2026-12-06.tsv" >"$T/run.tsv"
+  printf 'finished=2026-12-07 09:00:00 EST\nrevision=abc1234\n' >"$T/run.tsv.receipt"
+  run python3 -I "$REAL_DIR/dashboard_stories.py" "$T/run.tsv" "$REAL_DIR/baseline-2026-12-06.tsv"
+  [ "$status" -eq 0 ]
+  [ "$(jq .green <<<"$output")" -eq 1 ]
+  jq -r .kpi <<<"$output" | grep -q '1 of 19'
+  jq -r .section <<<"$output" | grep -q 'S01</td><td>As the owner, I can undo the revamp in any repo with one tag</td><td>.*pill pass'
+  jq -r .section <<<"$output" | grep -q 'Baseline 2026-12-06: 0 of 19 green'
+  jq -r .section <<<"$output" | grep -q 'abc1234'
+}
+
+@test "dashboard refresh: a run TSV with a missing story is refused" {
+  head -5 "$REAL_DIR/baseline-2026-12-06.tsv" >"$T/run.tsv"
+  run python3 -I "$REAL_DIR/dashboard_stories.py" "$T/run.tsv"
+  [ "$status" -ne 0 ]
+}
+
+# ===================================================== round 3: judge filters
+# Each test name starts with the filter a judge asked for. A second filter in
+# brackets selects the same test from the other judge's list.
+
+# ------------------------------------------------- contribution identity
+
+@test "contribution identity: a merged PR in an unrelated repo is red (provenance: outcomes)" {
+  mac_good; set_upstream X08=https://github.com/example/unrelated/pull/1
+  echo 'https://github.com/example/unrelated/pull/1 MERGED feat: launchd watch_paths' >"$T/pr-states"
+  run row_eval X08
+  [ "$status" -eq 1 ]; [[ "$output" == *"not the expected upstream jdx/mise"* ]]
+}
+
+@test "contribution identity: one PR reused for all four rows is red, never landed (provenance: outcomes)" {
+  contrib_good; u=https://github.com/example/unrelated/pull/1
+  set_upstream X07=$u X08=$u X14=$u X26=$u; echo "$u MERGED anything" >"$T/pr-states"
+  run story_S17
+  [ "$status" -eq 1 ]; [[ "$output" == *"landed: none"* ]]
+}
+
+@test "contribution identity: the same upstream PR on two rows is red" {
+  contrib_good; four_prs MERGED MERGED MERGED MERGED; set_upstream X14=$R8
+  run row_eval X08
+  [ "$status" -eq 1 ]; [[ "$output" == *"used by 2 rows"* ]]
+}
+
+@test "contribution identity: a PR in the right repo that does not name the feature is red" {
+  mac_good; echo 'https://github.com/jdx/mise/pull/1 MERGED fix: typo in README' >"$T/pr-states"
+  run row_eval X08
+  [ "$status" -eq 1 ]; [[ "$output" == *"does not mention the feature"* ]]
+}
+
+@test "contribution identity: the expected upstream repo naming the feature is accepted" {
+  mac_good
+  run row_eval X08
+  [ "$status" -eq 0 ]
+}
+
+@test "contribution identity: X26 merged with a broken installer import is red even with a healthy daemon" {
+  contrib_good; mms_fixture broken-import; four_prs MERGED MERGED MERGED MERGED
+  run story_S17
+  [ "$status" -eq 1 ]; [[ "$output" == *"X26: merged upstream, but the behavior it was for fails"* ]]
+}
+
+@test "contribution identity: X26 declined with a broken installer import fails its fallback too" {
+  contrib_good; mms_fixture broken-import; four_prs MERGED MERGED MERGED CLOSED
+  run row_eval X26
+  [ "$status" -eq 1 ]; [[ "$output" == *"broken import"* || "$output" == *"installer fails"* ]]
+}
+
+@test "contribution identity: X26 merged with a working installer and daemon is landed" {
+  contrib_good; four_prs MERGED MERGED MERGED MERGED
+  run row_eval X26
+  [ "$status" -eq 0 ]
+}
+
+# --------------------------------------------------- retirement behavior
+
+@test "retirement behavior: a kept renderer that fails is red" {
+  four_prs CLOSED MERGED MERGED MERGED; stub_agentbrew fail
+  commit_files "$T/apps/tooling/agentbrew" src/sync/rules-delegate.ts src/sync/commands-delegate.ts
+  set_upstream X07=$R7
+  { head -1 "$REVAMP_MANIFEST"; grep $'^X07\t' "$REVAMP_MANIFEST" | awk -F'\t' -v OFS='\t' '{ $4 = "-"; print }'; } >"$T/m" && mv "$T/m" "$REVAMP_MANIFEST"
+  run row_eval X07
+  [ "$status" -eq 1 ]; [[ "$output" == *"kept renderer"* ]]
+}
+
+@test "retirement behavior: a kept renderer that writes only the rule is red" {
+  four_prs CLOSED MERGED MERGED MERGED; stub_agentbrew rule-only
+  commit_files "$T/apps/tooling/agentbrew" src/sync/rules-delegate.ts src/sync/commands-delegate.ts
+  { head -1 "$REVAMP_MANIFEST"; grep $'^X07\t' "$REVAMP_MANIFEST" | awk -F'\t' -v OFS='\t' '{ $4 = "-"; print }'; } >"$T/m" && mv "$T/m" "$REVAMP_MANIFEST"
+  run row_eval X07
+  [ "$status" -eq 1 ]; [[ "$output" == *"no command"* ]]
+}
+
+@test "retirement behavior: a working kept renderer is done by fallback" {
+  four_prs CLOSED MERGED MERGED MERGED; stub_agentbrew good
+  commit_files "$T/apps/tooling/agentbrew" src/sync/rules-delegate.ts src/sync/commands-delegate.ts
+  { head -1 "$REVAMP_MANIFEST"; grep $'^X07\t' "$REVAMP_MANIFEST" | awk -F'\t' -v OFS='\t' '{ $4 = "-"; print }'; } >"$T/m" && mv "$T/m" "$REVAMP_MANIFEST"
+  run row_eval X07
+  [ "$status" -eq 0 ]; [[ "$output" == *"done by fallback"* ]]
+}
+
+@test "retirement behavior: a comment-only App Store script is red (Mac package behavior)" {
+  four_prs MERGED MERGED CLOSED MERGED; mas_script comment
+  run row_eval X14
+  [ "$status" -eq 1 ]; [[ "$output" == *"eligible app was not upgraded"* ]]
+}
+
+@test "retirement behavior: the kept App Store script upgrades the eligible app and skips both ids (Mac package behavior)" {
+  four_prs MERGED MERGED CLOSED MERGED; mas_script working
+  run row_eval X14
+  [ "$status" -eq 0 ]; [[ "$output" == *"done by fallback"* ]]
+}
+
+@test "retirement behavior: a scanner that flags everything is red (provenance: story behavior)" {
+  stub_gitleaks always-fail
+  run row_eval X16
+  [ "$status" -eq 1 ]; [[ "$output" == *"flagged clean text"* ]]
+}
+
+@test "retirement behavior: a scanner that flags nothing is red" {
+  stub_gitleaks never-fail
+  run row_eval X16
+  [ "$status" -eq 1 ]; [[ "$output" == *"missed"* ]]
+}
+
+@test "retirement behavior: a scanner that passes clean text and catches a token is done (provenance: story behavior)" {
+  stub_gitleaks working
+  run row_eval X16
+  [ "$status" -eq 0 ]
+}
+
+@test "retirement behavior: a feeds-only parity record is red (provenance: story behavior)" {
+  features; parity '| feeds | pass |'
+  run story_S16
+  [ "$status" -eq 1 ]; [[ "$output" == *"candidate"* ]]
+}
+
+@test "retirement behavior: a parity record missing one feature is red" {
+  features; parity 'candidate: career-ops@abc1234' '| feeds | pass |'
+  run story_S16
+  [ "$status" -eq 1 ]; [[ "$output" == *"alerts"* ]]
+}
+
+@test "retirement behavior: an empty feature inventory is incomplete" {
+  printf '# nothing yet\n' >"$REVAMP_JOB_FEATURES"; parity 'candidate: x' '| feeds | pass |'
+  run story_S16
+  [ "$status" -eq 2 ]
+}
+
+# ------------------------------------------------------- outcome evidence
+
+@test "outcome evidence: 8 baseline and 4 current dated weeks pass (provenance: outcomes)" {
+  upkeep_fixture 25 6 0 1 6 0 1 6 0 1 6 0 1
+  run story_S03
+  [ "$status" -eq 0 ]
+}
+
+@test "outcome evidence: one stale week repeated twelve times is red (provenance: outcomes)" {
+  upkeep_fixture 25 6 0 1 6 0 1 6 0 1 6 0 1
+  upkeep_edit '.weeks |= map(.week = "1999-W01" | .start = "1999-01-04")'
+  run story_S04
+  [ "$status" -eq 1 ]; [[ "$output" == *"more than once"* ]]
+}
+
+@test "outcome evidence: a duplicate week is red (provenance: outcomes)" {
+  upkeep_fixture 25 6 0 1 6 0 1 6 0 1 6 0 1
+  upkeep_edit '.weeks[10] = .weeks[9]'
+  run story_S03
+  [ "$status" -eq 1 ]; [[ "$output" == *"more than once"* ]]
+}
+
+@test "outcome evidence: overlapping weeks are red" {
+  upkeep_fixture 25 6 0 1 6 0 1 6 0 1 6 0 1
+  upkeep_edit '.weeks[10].start = "2026-10-20" | .weeks[10].week = "2026-W43"'
+  run story_S03
+  [ "$status" -eq 1 ]; [[ "$output" == *"Monday"* || "$output" == *"overlap"* ]]
+}
+
+@test "outcome evidence: a week label that does not match its date is red" {
+  upkeep_fixture 25 6 0 1 6 0 1 6 0 1 6 0 1
+  upkeep_edit '.weeks[0].week = "2026-W01"'
+  run story_S03
+  [ "$status" -eq 1 ]; [[ "$output" == *"does not match"* ]]
+}
+
+@test "outcome evidence: a stale report is red (provenance: outcomes)" {
+  upkeep_fixture 25 6 0 1 6 0 1 6 0 1 6 0 1
+  export REVAMP_TODAY=2026-11-20; source "$REAL_DIR/tests/helpers.bash"
+  run story_S03
+  [ "$status" -eq 1 ]; [[ "$output" == *"stale"* ]]
+}
+
+@test "outcome evidence: too few baseline weeks are red" {
+  upkeep_fixture 25 6 0 1 6 0 1 6 0 1 6 0 1
+  upkeep_edit '.weeks |= .[2:]'
+  run story_S03
+  [ "$status" -eq 1 ]; [[ "$output" == *"baseline needs 8"* ]]
+}
+
+@test "outcome evidence: current weeks from before the first rule change are red" {
+  upkeep_fixture 25 6 0 1 6 0 1 6 0 1 6 0 1
+  upkeep_edit '.first_rule_change = "2026-11-02"'
+  run story_S03
+  [ "$status" -eq 1 ]
+}
+
+@test "outcome evidence: a week not marked complete is red" {
+  upkeep_fixture 25 6 0 1 6 0 1 6 0 1 6 0 1
+  upkeep_edit '.weeks[11].complete = false'
+  run story_S03
+  [ "$status" -eq 1 ]; [[ "$output" == *"not marked complete"* ]]
+}
+
+@test "outcome evidence: a judge score of 9/100 is not 9/10 (provenance: outcomes)" {
+  pr_body $'Judge: alpha\nScore: 9/100\n\nJudge: beta\nScore: 8/10'; stub_gh
+  run story_S05
+  [ "$status" -eq 1 ]; [[ "$output" == *"distinct judges"* ]]
+}
+
+@test "outcome evidence: scores without a judge name are red (provenance: outcomes)" {
+  pr_body $'Score: 9/10\nScore: 10/10'; stub_gh
+  run story_S05
+  [ "$status" -eq 1 ]
+}
+
+@test "outcome evidence: Closes #N that GitHub did not resolve is red (provenance: outcomes)" {
+  pr_body $'Closes #12\nJudge: alpha\nScore: 9/10\nJudge: beta\nScore: 8/10' 0; stub_gh
+  run story_S05
+  [ "$status" -eq 1 ]; [[ "$output" == *"closes no issue"* ]]
+}
+
+@test "outcome evidence: a full page of merged PRs is incomplete, not green (provenance: outcomes)" {
+  jq -n '[range(2) | {number: ., body: "Judge: a\nScore: 9/10\nJudge: b\nScore: 9/10", closingIssuesReferences: [{number: 1}]}]' >"$T/gh-prs.json"
+  stub_gh; export REVAMP_GH_LIMIT=2; source "$REAL_DIR/tests/helpers.bash"
+  run story_S05
+  [ "$status" -eq 2 ]; [[ "$output" == *"not read"* ]]
+}
+
+@test "outcome evidence: a full page of open issues is incomplete, not green (provenance: outcomes)" {
+  FULL=$'**Hypothesis**: a\n**Measurement**: b\n**Success**: c\n**Pivot**: d\n**Anchor**: e'
+  jq -n --arg b "$FULL" '[range(2) | {number: ., body: $b}]' >"$T/gh-issues.json"
+  stub_gh; stub_tasks_md smart; export REVAMP_GH_LIMIT=2; source "$REAL_DIR/tests/helpers.bash"
+  run story_S06
+  [ "$status" -eq 2 ]; [[ "$output" == *"not read"* ]]
+}
+
+@test "outcome evidence: the filing path accepts a complete issue body" {
+  stub_tasks_md smart
+  run check_issue_body_lint
+  [ "$status" -eq 0 ]
+}
+
+@test "outcome evidence: a filing path that accepts a blank or missing field is red" {
+  stub_tasks_md lax
+  run check_issue_body_lint
+  [ "$status" -eq 1 ]; [[ "$output" == *"accepted a body with Hypothesis"* ]]
+}
+
+@test "outcome evidence: the smart filing path rejects each of the five fields omitted or blank" {
+  stub_tasks_md smart
+  for f in Hypothesis Measurement Success Pivot Anchor; do
+    for mode in omit blank; do
+      issue_body_fixture "$mode" "$f" >"$T/bad.md"
+      run tasks-md check-issue "$T/bad.md"
+      [ "$status" -ne 0 ]
+    done
+  done
+}
+
+# ---------------------------------------------------- Mac launchd handover
+
+@test "Mac launchd handover: old to new label with the same paths, arguments and disabled state passes" {
+  mac_good
+  run check_launchd_handover
+  [ "$status" -eq 0 ]
+}
+
+@test "Mac launchd handover: the undo restores the old job exactly" {
+  la="$T/home/Library/LaunchAgents"
+  plist_job "$la/com.dotfiles.pmset-drift-watch.plist" com.dotfiles.pmset-drift-watch /Library/Preferences/com.apple.PowerManagement.plist /bin/bash "$T/home/bin/drift-watch"
+  load_job com.dotfiles.pmset-drift-watch /bin/bash "$T/home/bin/drift-watch"
+  launchd_state com.dotfiles.pmset-drift-watch dev.mise.pmset-drift-watch >"$T/snap"
+  mv "$la/com.dotfiles.pmset-drift-watch.plist" "$T/old.plist"; launchctl bootout "gui/$(id -u)/com.dotfiles.pmset-drift-watch"
+  plist_job "$la/dev.mise.pmset-drift-watch.plist" dev.mise.pmset-drift-watch /Library/Preferences/com.apple.PowerManagement.plist /bin/bash "$T/home/bin/drift-watch"
+  load_job dev.mise.pmset-drift-watch /bin/bash "$T/home/bin/drift-watch"
+  run launchd_rollback_ok "$T/snap"
+  [ "$status" -eq 1 ]
+  rm "$la/dev.mise.pmset-drift-watch.plist"; launchctl bootout "gui/$(id -u)/dev.mise.pmset-drift-watch"
+  mv "$T/old.plist" "$la/com.dotfiles.pmset-drift-watch.plist"; load_job com.dotfiles.pmset-drift-watch /bin/bash "$T/home/bin/drift-watch"
+  run launchd_rollback_ok "$T/snap"
+  [ "$status" -eq 0 ]
+}
+
+@test "Mac launchd handover: old and new labels both loaded is red" {
+  mac_good; load_job com.dotfiles.pmset-drift-watch /bin/bash "$T/home/bin/drift-watch"
+  run check_launchd_handover
+  [ "$status" -eq 1 ]; [[ "$output" == *"two owners"* ]]
+}
+
+@test "Mac launchd handover: the old plist left installed is red" {
+  mac_good; plist_with_watchpaths "$T/home/Library/LaunchAgents/com.dotfiles.pmset-drift-watch.plist"
+  run check_launchd_handover
+  [ "$status" -eq 1 ]; [[ "$output" == *"old plist"* ]]
+}
+
+@test "Mac launchd handover: a wrong watched path is red" {
+  mac_good
+  plist_job "$T/home/Library/LaunchAgents/dev.mise.pmset-drift-watch.plist" dev.mise.pmset-drift-watch /tmp/elsewhere /bin/bash "$T/home/bin/drift-watch"
+  run check_launchd_handover
+  [ "$status" -eq 1 ]; [[ "$output" == *"watched paths"* ]]
+}
+
+@test "Mac launchd handover: stale live arguments are red" {
+  mac_good; load_job dev.mise.pmset-drift-watch /bin/bash "$T/home/bin/old-drift-watch"
+  run check_launchd_handover
+  [ "$status" -eq 1 ]; [[ "$output" == *"launchd runs"* ]]
+}
+
+@test "Mac launchd handover: a job disabled before and enabled after is red" {
+  mac_good; : >"$T/launchd/disabled"
+  run check_launchd_handover
+  [ "$status" -eq 1 ]; [[ "$output" == *"was disabled before M7"* ]]
+}
+
+@test "Mac launchd handover: an empty snapshot is incomplete" {
+  mac_good; : >"$REVAMP_LAUNCHD_SNAPSHOT"
+  run check_launchd_handover
+  [ "$status" -eq 2 ]
+}
+
+@test "Mac launchd handover: a denied launchctl query is incomplete" {
+  mac_good; touch "$T/launchd/denied/com.dotfiles.pmset-drift-watch"
+  run check_launchd_handover
+  [ "$status" -eq 2 ]
+}
+
+@test "Mac launchd handover: the real label map with no new label yet is incomplete" {
+  mac_good; cp "$REAL_DIR/data/launchd-label-map.tsv" "$REVAMP_LABEL_MAP"
+  run check_launchd_handover
+  [ "$status" -eq 2 ]; [[ "$output" == *"no new label"* ]]
+}
+
+# ------------------------------------------------------ Mac Git scheduler
+
+@test "Mac Git scheduler: the loaded scheduler runs maintenance on a fixture repo" {
+  mac_good
+  run row_eval X01
+  [ "$status" -eq 0 ]
+}
+
+@test "Mac Git scheduler: an inert scheduler command is red" {
+  mac_good
+  plist_job "$T/home/Library/LaunchAgents/org.git-scm.git.hourly.plist" org.git-scm.git.hourly "" \
+    /bin/echo for-each-repo --config=maintenance.repo maintenance run --schedule=hourly
+  run row_eval X01
+  [ "$status" -eq 1 ]; [[ "$output" == *"did no maintenance"* ]]
+}
+
+@test "Mac Git scheduler: an unloaded scheduler is red" {
+  mac_good; launchctl bootout "gui/$(id -u)/org.git-scm.git.hourly"
+  run row_eval X01
+  [ "$status" -eq 1 ]; [[ "$output" == *"not loaded"* ]]
+}
+
+@test "Mac Git scheduler: a scheduler missing --schedule=hourly is red" {
+  mac_good
+  plist_job "$T/home/Library/LaunchAgents/org.git-scm.git.hourly.plist" org.git-scm.git.hourly "" \
+    "$(command -v git)" for-each-repo --config=maintenance.repo maintenance run
+  run row_eval X01
+  [ "$status" -eq 1 ]
+}
+
+@test "Mac Git scheduler: the undo keeps a registration and a scheduler that existed before" {
+  git config --global --add maintenance.repo /kept/repo
+  plist_job "$T/home/Library/LaunchAgents/org.git-scm.git.hourly.plist" org.git-scm.git.hourly "" /bin/echo x
+  load_job org.git-scm.git.hourly /bin/echo x
+  git_maintenance_record >"$T/rec"
+  git config --global --add maintenance.repo /added/by/m8
+  run git_maintenance_undo "$T/rec"
+  [ "$status" -eq 0 ]
+  [ "$(git config --global --get-all maintenance.repo)" = /kept/repo ]
+  [ -e "$T/home/Library/LaunchAgents/org.git-scm.git.hourly.plist" ]
+  [ -e "$T/launchd/loaded/org.git-scm.git.hourly" ]
+}
+
+@test "Mac Git scheduler: the undo removes a scheduler that M8 added" {
+  git_maintenance_record >"$T/rec"
+  plist_job "$T/home/Library/LaunchAgents/org.git-scm.git.hourly.plist" org.git-scm.git.hourly "" /bin/echo x
+  load_job org.git-scm.git.hourly /bin/echo x
+  git config --global --add maintenance.repo /added/by/m8
+  run git_maintenance_undo "$T/rec"
+  [ "$status" -eq 0 ]
+  [ -z "$(git config --global --get-all maintenance.repo)" ]
+  [ ! -e "$T/home/Library/LaunchAgents/org.git-scm.git.hourly.plist" ]
+  [ ! -e "$T/launchd/loaded/org.git-scm.git.hourly" ]
+}
+
+# ----------------------------------------------------- Mac typed defaults
+
+@test "Mac typed defaults: every key with its type and host passes" {
+  defaults_good
+  run check_defaults_applied
+  [ "$status" -eq 0 ]
+}
+
+@test "Mac typed defaults: a string where a bool belongs is red" {
+  defaults_good; sed -i.b 's/^any com.apple.dock autohide boolean 1$/any com.apple.dock autohide string 1/' "$T/defaults.db"
+  run check_defaults_applied
+  [ "$status" -eq 1 ]; [[ "$output" == *"autohide"* ]]
+}
+
+@test "Mac typed defaults: a wrong float is red" {
+  defaults_good; sed -i.b 's/magnification-scale float 0.5/magnification-scale float 0.6/' "$T/defaults.db"
+  run check_defaults_applied
+  [ "$status" -eq 1 ]; [[ "$output" == *"magnification-scale"* ]]
+}
+
+@test "Mac typed defaults: a currentHost key written for any host is red" {
+  defaults_good; sed -i.b 's/^current com.apple.screensaver/any com.apple.screensaver/' "$T/defaults.db"
+  run check_defaults_applied
+  [ "$status" -eq 1 ]; [[ "$output" == *"current host"* ]]
+}
+
+@test "Mac typed defaults: a major macOS upgrade re-applies, a minor one does not" {
+  defaults_good
+  run check_defaults_upgrade_trigger
+  [ "$status" -eq 0 ]
+}
+
+@test "Mac typed defaults: re-applying on every minor update is red" {
+  defaults_good
+  printf '#!/bin/bash\ndefaults write com.apple.dock autohide -bool true\n' >"$T/apps/tooling/dotfiles/bin/dotfiles-defaults-reapply"
+  run check_defaults_upgrade_trigger
+  [ "$status" -eq 1 ]; [[ "$output" == *"minor"* ]]
+}
+
+@test "Mac typed defaults: no re-apply entry point is red" {
+  defaults_good; rm "$T/apps/tooling/dotfiles/bin/dotfiles-defaults-reapply"
+  run check_defaults_upgrade_trigger
+  [ "$status" -eq 1 ]
+}
+
+@test "Mac typed defaults: the key-level undo restores recorded keys and leaves others alone" {
+  defaults_good; sed -i.b '/magnification-scale/d' "$T/defaults.db"
+  defaults_record >"$T/rec"
+  defaults write com.apple.dock tilesize -int 64
+  defaults write com.apple.dock magnification-scale -float 0.9
+  defaults write com.apple.other untouched -string keep
+  run defaults_restore "$T/rec"
+  [ "$status" -eq 0 ]
+  [ "$(defaults read com.apple.dock tilesize)" = 36 ]
+  [ "$(defaults read-type com.apple.dock tilesize)" = "Type is integer" ]
+  run defaults read com.apple.dock magnification-scale
+  [ "$status" -ne 0 ]
+  [ "$(defaults read com.apple.other untouched)" = keep ]
+  [ "$(defaults -currentHost read com.apple.screensaver idleTime)" = 0 ]
+}
+
+# ---------------------------------------------------- Mac package behavior
+
+@test "Mac package behavior: topgrade's mas step dispatches the eligible app and omits both excluded ids" {
+  mac_good
+  run check_mas_exclusions
+  [ "$status" -eq 0 ]
+}
+
+@test "Mac package behavior: exclusions only in a comment are red" {
+  mac_good; printf '[mas]\n# exclude = [497799835, 310633997]\n' >"$T/home/.config/topgrade.toml"
+  run check_mas_exclusions
+  [ "$status" -eq 1 ]; [[ "$output" == *"does not exclude"* ]]
+}
+
+@test "Mac package behavior: an updater that only prints its version is red on both steps" {
+  mac_good; stub_topgrade version-only
+  run check_mas_exclusions
+  [ "$status" -eq 1 ]; [[ "$output" == *"did not dispatch the eligible app"* ]]
+  run check_topgrade_dispatch
+  [ "$status" -eq 1 ]; [[ "$output" == *"no brew upgrade"* ]]
+}
+
+@test "Mac package behavior: every profile Brewfile with its packages passes" {
+  mac_good
+  run check_brewfiles
+  [ "$status" -eq 0 ]
+}
+
+@test "Mac package behavior: an empty profile Brewfile is red" {
+  mac_good; : >"$T/apps/tooling/dotfiles/Brewfile.core"
+  run check_brewfiles
+  [ "$status" -eq 1 ]; [[ "$output" == *"lists no packages"* ]]
+}
+
+@test "Mac package behavior: a missing profile Brewfile is red" {
+  mac_good; printf 'work\tgit\n' >>"$REVAMP_BREW_PROFILES"
+  run check_brewfiles
+  [ "$status" -eq 1 ]; [[ "$output" == *"no Brewfile for profile work"* ]]
+}
+
+@test "Mac package behavior: an empty profile inventory is incomplete" {
+  mac_good; cp "$REAL_DIR/data/brew-profiles.tsv" "$REVAMP_BREW_PROFILES"
+  run check_brewfiles
+  [ "$status" -eq 2 ]
+}
+
+# ---------------------------------------------- Mac integration boundaries
+
+@test "Mac integration boundaries: one listener owned by another process is red" {
+  ollama_good; printf '1067\n2000\n' >"$T/listeners"
+  run check_ollama_owner
+  [ "$status" -eq 1 ]; [[ "$output" == *"pid 2000"* ]]
+}
+
+@test "Mac integration boundaries: the Ollama app owning every listener passes" {
+  ollama_good; printf '1067\n910\n' >"$T/listeners"
+  run check_ollama_owner
+  [ "$status" -eq 0 ]
+}
+
+@test "Mac integration boundaries: a scanner that cannot tell clean from secret is red" {
+  stub_gitleaks always-fail
+  run check_secret_scanner
+  [ "$status" -eq 1 ]
+}
+
+@test "Mac integration boundaries: a doctor that only mentions chezmoi verify in a comment is red" {
+  doctor_fixture comment
+  run check_doctor_uses_verify
+  [ "$status" -eq 1 ]; [[ "$output" == *"never ran chezmoi verify"* ]]
+}
+
+@test "Mac integration boundaries: a doctor that runs chezmoi verify and reports it passes" {
+  doctor_fixture verify
+  run check_doctor_uses_verify
+  [ "$status" -eq 0 ]
+}
+
+@test "Mac integration boundaries: an unreadable git index makes the enrollment check incomplete" {
+  printf 'id\tanswer\tsource\nQ2\ta (copies)\towner\n' >"$REVAMP_DECISIONS"
+  echo garbage >"$T/apps/tooling/dotfiles/.git/index"
+  run check_enrollment_choice
+  [ "$status" -eq 2 ]
+}
+
+# ----------------------------------------- Dashboard delivery consistency
+
+delivery() { # writes a consistent delivery record to $T/delivery.json
+  python3 -I - "$T/delivery.json" <<'EOF'
+import json, sys
+t = lambda r, n: {"ref": "#%d" % n, "url": "https://github.com/%s/issues/%d" % (r, n), "what": "x"}
+rec = {"checked_at": "2026-12-06 23:30 EST",
+       "suite": {"branch": "test/revamp-acceptance", "local_commit": "1234567890abcdef"},
+       "pr": {"url": "https://github.com/fyodoriv/agentbrew/pull/1650", "number": 1650, "state": "draft", "head_sha": "1234567890abcdef"},
+       "repos": {"agentbrew": {"tag": {"sha": "fc9152bb"}, "tasks": [t("fyodoriv/agentbrew", 1647)]},
+                 "dotfiles": {"tag": {"blocked": "leak gate"}, "tasks": [t("fyodoriv/dotfiles", 988)]},
+                 "tasks.md": {"tag": {"sha": "e49cb170"}, "tasks": [t("tasksmd/tasks.md", 76)]},
+                 "careerbrew": {"tag": {"sha": "f558a27a"}, "tasks": [t("fyodoriv/careerbrew", 550)]}},
+       "log": {"time": "23:30", "text": "fix round 2"}}
+json.dump(rec, open(sys.argv[1], "w"))
+EOF
+}
+
+@test "Dashboard delivery consistency: four repos with tasks and a draft PR render one state" {
+  delivery
+  run python3 -I "$REAL_DIR/dashboard_delivery.py" "$T/delivery.json"
+  [ "$status" -eq 0 ]
+  jq -r .ready <<<"$output" | grep -q 'pull/1650'
+  jq -r .ready <<<"$output" | grep -q 'careerbrew/issues/550'
+  ! jq -r .ready <<<"$output" | grep -qi 'not pushed'
+}
+
+@test "Dashboard delivery consistency: a log that says not pushed while a PR exists is rejected" {
+  delivery; jq '.log.text = "branch not pushed yet"' "$T/delivery.json" >"$T/d2"
+  run python3 -I "$REAL_DIR/dashboard_delivery.py" "$T/d2"
+  [ "$status" -ne 0 ]; [[ "$output" == *"not pushed"* ]]
+}
+
+@test "Dashboard delivery consistency: a repo without a first task is rejected" {
+  delivery; jq '.repos.careerbrew.tasks = []' "$T/delivery.json" >"$T/d2"
+  run python3 -I "$REAL_DIR/dashboard_delivery.py" "$T/d2"
+  [ "$status" -ne 0 ]; [[ "$output" == *"careerbrew: no first task"* ]]
+}
+
+@test "Dashboard delivery consistency: a PR head behind the suite commit says so" {
+  delivery; jq '.pr.head_sha = "35df70fb00000000"' "$T/delivery.json" >"$T/d2"
+  run python3 -I "$REAL_DIR/dashboard_delivery.py" "$T/d2"
+  [ "$status" -eq 0 ]; jq -r .ready <<<"$output" | grep -q 'goes to the same PR'
+}
+
+# ------------------------------------------------ provenance: story behavior
+
+@test "provenance: story behavior: S02 with a skill edit and no goal record is red" {
+  commit_files "$T/apps/tooling/agentbrew" skills/run-goal/evals/evals.json
+  run story_S02
+  [ "$status" -eq 1 ]; [[ "$output" == *"no goal retro record"* ]]
+}
+
+@test "provenance: story behavior: S02 with only a goal that edited skills is red" {
+  goal_log 2026-11-01 2
+  run story_S02
+  [ "$status" -eq 1 ]; [[ "$output" == *"zero skill edits"* ]]
+}
+
+@test "provenance: story behavior: S02 with an old clean goal is red" {
+  goal_log 2026-09-01 0
+  run story_S02
+  [ "$status" -eq 1 ]
+}
+
+@test "provenance: story behavior: S19 with no plan issue is red" {
+  stub_gh; echo '[]' >"$T/gh-plan.json"
+  run story_S19
+  [ "$status" -eq 1 ]; [[ "$output" == *"no issue labelled plan"* ]]
+}
+
+@test "provenance: story behavior: S12 with a renderer that writes the rule but no command is red" {
+  x07_merged; rulesync_stub rule-only
+  run story_S12
+  [ "$status" -eq 1 ]; [[ "$output" == *"no command"* ]]
+}
+
+@test "provenance: story behavior: S12 with a rule and a command rendered passes" {
+  x07_merged; rulesync_stub good
+  run story_S12
+  [ "$status" -eq 0 ]
+}
+
+@test "provenance: story behavior: X12 with the scaffold missing is red" {
+  copier_stub
+  run row_eval X12
+  [ "$status" -eq 1 ]; [[ "$output" == *"scaffold script is missing"* ]]
+}
+
+@test "provenance: story behavior: X12 with a copier that renders nothing is red" {
+  commit_files "$T/apps/tooling/agentbrew" skill-plugins/workflow/new-project/scripts/scaffold.sh
+  stub copier <<<'exit 0'
+  run row_eval X12
+  [ "$status" -eq 1 ]; [[ "$output" == *"did not render"* ]]
+}
+
+@test "provenance: story behavior: X12 with the scaffold and a rendering copier passes" {
+  commit_files "$T/apps/tooling/agentbrew" skill-plugins/workflow/new-project/scripts/scaffold.sh
+  copier_stub
+  run row_eval X12
+  [ "$status" -eq 0 ]
+}
+
+@test "provenance: story behavior: aider reading FAKE-AGENTS.md.bak is red" {
+  skills_fixture; printf 'read:\n  - FAKE-AGENTS.md.bak\n' >"$T/home/.aider.conf.yml"
+  run story_S11
+  [ "$status" -eq 1 ]
+}
+
+@test "provenance: story behavior: aider reading FAKE-AGENTS.md is red" {
+  skills_fixture; printf 'read: FAKE-AGENTS.md\n' >"$T/home/.aider.conf.yml"
+  run story_S11
+  [ "$status" -eq 1 ]
+}
+
+@test "unavailable evidence: a red row outranks an unreadable row in a story" {
+  { head -1 "$REAL_DIR/replacements.tsv"; grep -E $'^X(12|18)\t' "$REAL_DIR/replacements.tsv"; } >"$REVAMP_MANIFEST"
+  stub_brew_bundle; cp "$REAL_DIR/data/brew-profiles.tsv" "$REVAMP_BREW_PROFILES"
+  run story_S18
+  [ "$status" -eq 1 ]; [[ "$output" == *"rows not done: X12 (cannot check: X18)"* ]]
+}
+
+# ------------------------------------------------------------------ metrics.sh (PostHog events)
+
+metrics_fixture() { # results file with every story id from STORIES.md; consent yes; a key; a curl stub
+  M="$T/metrics"; mkdir -p "$M/logs" "$T/home/.config/agentbrew"
+  { printf 'story\tstatus\treason\n'
+    sed -n 's/^| \(S[0-9][0-9]*\) |.*/\1/p' "$REAL_DIR/STORIES.md" | while read -r s; do printf '%s\tred\tsecret reason ~/apps/private/x\n' "$s"; done
+  } >"$M/last-run.tsv"
+  printf 'revision=abc1234+uncommitted\n' >"$M/last-run.tsv.receipt"
+  printf '{"consent":"yes","installId":"0b1c2d3e-aaaa-bbbb-cccc-0123456789ab"}\n' >"$M/logs/telemetry.json"
+  printf 'phc_%s\n' "abcdefghijklmnopqrstuvwxyz0123456789ABCD" >"$M/key.txt"
+  export REVAMP_TELEMETRY_DIR="$M/logs" REVAMP_KEY_FILE="$M/key.txt" REVAMP_LAST_SYNC="$M/last-sync"
+  export REVAMP_NOW_EPOCH=1796650000 REVAMP_POSTHOG_URL="https://example.invalid/batch/"
+  unset DO_NOT_TRACK AGENTBREW_TELEMETRY AGENTBREW_TELEMETRY_STATE AGENTBREW_TELEMETRY_SINK_FILE
+  stub gh <<<'exit 1'
+  stub npm <<<'exit 1'
+  stub curl <<'SH'
+cat >"$FIX/curl.body"; echo "${CURL_CODE:-200}"
+SH
+}
+run_metrics() { run bash "$REAL_DIR/metrics.sh" --results "$M/last-run.tsv" --out "$M/events.jsonl" "$@"; }
+
+@test "metrics: dry run writes one story event per story and one gauge event per gauge row" {
+  metrics_fixture
+  run_metrics --dry-run
+  [ "$status" -eq 0 ]; [[ "$output" == *"dry run, nothing sent"* ]]
+  local stories gauges rows
+  stories="$(grep -c '"event":"revamp.story"' "$M/events.jsonl")"
+  [ "$stories" -eq "$(grep -cE '^\| S[0-9]+ \|' "$REAL_DIR/STORIES.md")" ]
+  gauges="$(grep -c '"event":"revamp.gauge"' "$M/events.jsonl")"
+  rows="$(sed -n "/^GAUGES='/,/'\$/p" "$REAL_DIR/metrics.sh" | grep -c '|')"
+  [ "$gauges" -eq "$rows" ]
+  [ ! -e "$FIX/curl.body" ]
+  jq -e -s 'all(.[]; .distinct_id == "0b1c2d3e-aaaa-bbbb-cccc-0123456789ab" and .properties.run_id == "r1796650000"
+    and .properties.suite_rev == "abc1234-dirty" and .properties["$process_person_profile"] == false)' "$M/events.jsonl"
+}
+
+@test "metrics: every gauge row maps to a story id from STORIES.md, health or all" {
+  local ids
+  ids="$(sed -n 's/^| \(S[0-9][0-9]*\) |.*/\1/p' "$REAL_DIR/STORIES.md"; echo health; echo all)"
+  sed -n "/^GAUGES='/,/'\$/p" "$REAL_DIR/metrics.sh" | sed "s/^GAUGES='//; s/'\$//" | cut -d'|' -f2 | while read -r s; do
+    grep -qx "$s" <<<"$ids" || { echo "unknown story $s"; return 1; }
+  done
+  # every story has at least one gauge
+  for s in $(sed -n 's/^| \(S[0-9][0-9]*\) |.*/\1/p' "$REAL_DIR/STORIES.md"); do
+    grep -q "|$s|" "$REAL_DIR/metrics.sh" || { echo "no gauge for $s"; return 1; }
+  done
+}
+
+@test "metrics: unreadable evidence is sent as readable=false with no value, never as 0" {
+  metrics_fixture
+  run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  # gh fails in the fixture, so every GitHub gauge is unreadable
+  jq -e -s '[.[] | select(.properties.name == "prs_merged_14d")][0].properties | .readable == false and (has("value") | not)' "$M/events.jsonl"
+  jq -e -s '[.[] | select(.properties.name == "open_task_issues")][0].properties | .readable == false and (has("value") | not)' "$M/events.jsonl"
+  # a fixture repo has no TASKS.md: readable and 0
+  jq -e -s '[.[] | select(.properties.name == "tasks_md_files_in_tooling")][0].properties | .readable == true and .value == 0' "$M/events.jsonl"
+}
+
+@test "metrics: stories_green counts green rows of the results file" {
+  metrics_fixture
+  sed -i.bak '2s/\tred\t/\tgreen\t/; 3s/\tred\t/\tgreen\t/' "$M/last-run.tsv"
+  run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  jq -e -s '[.[] | select(.properties.name == "stories_green")][0].properties | .value == 2 and .target == 19 and .story == "all"' "$M/events.jsonl"
+}
+
+@test "metrics: run.sh reasons are never sent (they can hold paths)" {
+  metrics_fixture
+  run_metrics
+  [ "$status" -eq 0 ]
+  ! grep -q 'secret reason' "$FIX/curl.body"
+  ! grep -q 'apps/private' "$FIX/curl.body"
+  ! grep -q 'secret reason' "$M/events.jsonl"
+}
+
+@test "metrics: privacy check drops an event with a path in a property and sends nothing" {
+  metrics_fixture
+  printf 'S01\t/Users/someone/private\tx\n' >>"$M/last-run.tsv"
+  run_metrics
+  [ "$status" -eq 5 ]; [[ "$output" == *"privacy check dropped 1 event"* ]]
+  [ ! -e "$FIX/curl.body" ]; [ ! -e "$M/last-sync" ]
+}
+
+@test "metrics: privacy check drops a gauge name with spaces" {
+  metrics_fixture
+  REVAMP_GAUGES='tasks_md_files_in_tooling|S06 owner name|files|down|0' run_metrics
+  [ "$status" -eq 5 ]; [ ! -e "$FIX/curl.body" ]
+}
+
+@test "metrics: consent yes, key and no sink policy sends one batch and records the sync time" {
+  metrics_fixture
+  run_metrics
+  [ "$status" -eq 0 ]; [[ "$output" == *"sent "*" events (HTTP 200)"* ]]
+  local stories gauges
+  stories="$(grep -cE '^\| S[0-9]+ \|' "$REAL_DIR/STORIES.md")"
+  gauges="$(sed -n "/^GAUGES='/,/'\$/p" "$REAL_DIR/metrics.sh" | grep -c '|')"
+  jq -e --argjson n "$((stories + gauges))" '(.api_key | startswith("phc_")) and (.batch | length) == $n' "$FIX/curl.body"
+  # Every story event carries its status and a matching green flag (the fixture marks every story red).
+  jq -e '[.batch[] | select(.event == "revamp.story")] | length > 0 and all(.[]; .properties.status == "red" and .properties.green == false)' "$FIX/curl.body"
+  [ "$(cat "$M/last-sync")" = 1796650000 ]
+}
+
+@test "metrics: a green row is sent as status green with green=true" {
+  metrics_fixture
+  sed -i.bak '2s/\tred\t/\tgreen\t/' "$M/last-run.tsv"
+  run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  jq -e -s '[.[] | select(.event == "revamp.story")] | (map(select(.properties.green)) | length == 1) and all(.[]; .properties.green == (.properties.status == "green"))' "$M/events.jsonl"
+}
+
+@test "metrics: consent other than the exact string yes is not sent" {
+  metrics_fixture
+  local c
+  for c in '{"consent":"Yes"}' '{"consent":true}' '{}' '{"consent":"yes"' '{"consent":"no"}'; do
+    rm -f "$FIX/curl.body"
+    printf '%s\n' "$c" >"$M/logs/telemetry.json"
+    run_metrics
+    [ "$status" -eq 0 ] || { echo "consent $c exit $status"; return 1; }
+    [[ "$output" == *"not sent: agentbrew telemetry consent is not yes"* ]] || { echo "consent $c: $output"; return 1; }
+    [ ! -e "$FIX/curl.body" ]
+  done
+}
+
+@test "metrics: project key length boundary, empty and missing key file" {
+  metrics_fixture
+  printf 'phc_%s\n' "$(printf 'a%.0s' $(seq 19))" >"$M/key.txt"
+  run_metrics; [[ "$output" == *"not sent: no PostHog project key"* ]]; [ ! -e "$FIX/curl.body" ]
+  : >"$M/key.txt"
+  run_metrics; [[ "$output" == *"not sent: no PostHog project key"* ]]; [ ! -e "$FIX/curl.body" ]
+  rm "$M/key.txt"
+  run_metrics; [[ "$output" == *"not sent: no PostHog project key"* ]]; [ ! -e "$FIX/curl.body" ]
+  printf 'phc_%s\n' "$(printf 'a%.0s' $(seq 20))" >"$M/key.txt"
+  run_metrics; [[ "$output" == *"sent "*" events (HTTP 200)"* ]]; [ -e "$FIX/curl.body" ]
+}
+
+@test "metrics: privacy cap is 64 characters (64 sent, 65 dropped)" {
+  metrics_fixture
+  local s64 s65
+  s64="S$(printf 'x%.0s' $(seq 63))"; s65="S$(printf 'x%.0s' $(seq 64))"
+  printf 'story\tstatus\treason\n%s\tred\tr\n' "$s64" >"$M/last-run.tsv"
+  REVAMP_GAUGES='stories_green|all|stories|up|19' run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  printf 'story\tstatus\treason\n%s\tred\tr\n' "$s65" >"$M/last-run.tsv"
+  REVAMP_GAUGES='stories_green|all|stories|up|19' run_metrics --dry-run
+  [ "$status" -eq 5 ]; [[ "$output" == *"privacy check dropped 1 event"* ]]
+}
+
+@test "metrics: a missing install id falls back to revamp-unknown, and an unknown argument exits 64" {
+  metrics_fixture
+  printf '{"consent":"yes"}\n' >"$M/logs/telemetry.json"
+  run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  jq -e -s 'all(.[]; .distinct_id == "revamp-unknown")' "$M/events.jsonl"
+  run bash "$REAL_DIR/metrics.sh" --bogus
+  [ "$status" -eq 64 ]; [[ "$output" == *"unknown argument --bogus"* ]]
+}
+
+@test "metrics: consent no is not sent" {
+  metrics_fixture
+  printf '{"consent":"no","installId":"0b1c2d3e-aaaa-bbbb-cccc-0123456789ab"}\n' >"$M/logs/telemetry.json"
+  run_metrics
+  [ "$status" -eq 0 ]; [[ "$output" == *"not sent: agentbrew telemetry consent is not yes"* ]]
+  [ ! -e "$FIX/curl.body" ]; [ ! -e "$M/last-sync" ]
+}
+
+@test "metrics: an unreadable consent file is not sent" {
+  metrics_fixture
+  rm "$M/logs/telemetry.json"
+  run_metrics
+  [ "$status" -eq 0 ]; [[ "$output" == *"not sent"* ]]; [ ! -e "$FIX/curl.body" ]
+}
+
+@test "metrics: an org sink policy (corporate machine) is never sent to PostHog" {
+  metrics_fixture
+  echo '{"kind":"off"}' >"$T/home/.config/agentbrew/telemetry-sink.json"
+  run_metrics
+  [ "$status" -eq 0 ]; [[ "$output" == *"sink policy"* ]]; [ ! -e "$FIX/curl.body" ]
+}
+
+@test "metrics: DO_NOT_TRACK=1 and AGENTBREW_TELEMETRY=0 each block the send" {
+  metrics_fixture
+  DO_NOT_TRACK=1 run_metrics
+  [[ "$output" == *"not sent: DO_NOT_TRACK=1"* ]]; [ ! -e "$FIX/curl.body" ]
+  AGENTBREW_TELEMETRY=0 run_metrics
+  [[ "$output" == *"not sent: AGENTBREW_TELEMETRY=0"* ]]; [ ! -e "$FIX/curl.body" ]
+}
+
+@test "metrics: a key that is not a phc_ key is not sent" {
+  metrics_fixture
+  echo 'phx_personal_secret_key_value_1234567890' >"$M/key.txt"
+  run_metrics
+  [[ "$output" == *"not sent: no PostHog project key"* ]]; [ ! -e "$FIX/curl.body" ]
+}
+
+@test "metrics: a failed send exits 3 and keeps the old sync time" {
+  metrics_fixture
+  echo 1796000000 >"$M/last-sync"
+  CURL_CODE=500 run_metrics
+  [ "$status" -eq 3 ]; [ "$(cat "$M/last-sync")" = 1796000000 ]
+}
+
+@test "metrics: a missing results file exits 2" {
+  metrics_fixture
+  run bash "$REAL_DIR/metrics.sh" --results "$M/nope.tsv" --dry-run
+  [ "$status" -eq 2 ]
+}
+
+@test "metrics: an unwritable temp folder stops the run with one clear error, not blank counts" {
+  metrics_fixture
+  TMPDIR="$T/no-such-dir" run bash "$REAL_DIR/metrics.sh" --results "$M/last-run.tsv" --dry-run
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"cannot make a temp file"* ]]
+  [[ "$output" != *"integer expected"* ]]; [[ "$output" != *"dry run, nothing sent"* ]]
+}
+
+@test "metrics due: never sent, fresh and stale" {
+  metrics_fixture
+  run bash "$REAL_DIR/metrics.sh" due
+  [ "$status" -eq 1 ]; [[ "$output" == *"never sent"* ]]
+  echo $((1796650000 - 2 * 86400)) >"$M/last-sync"
+  run bash "$REAL_DIR/metrics.sh" due
+  [ "$status" -eq 0 ]; [[ "$output" == *"(2 days ago)"* ]]
+  echo $((1796650000 - 8 * 86400)) >"$M/last-sync"
+  run bash "$REAL_DIR/metrics.sh" due --days 7
+  [ "$status" -eq 1 ]; [[ "$output" == *"due:"* ]]
+}
+
+@test "metrics due: 7-day boundary (6 days fresh, exactly 7 days due)" {
+  metrics_fixture
+  echo $((1796650000 - 6 * 86400)) >"$M/last-sync"
+  run bash "$REAL_DIR/metrics.sh" due
+  [ "$status" -eq 0 ]; [[ "$output" == *"(6 days ago)"* ]]; [[ "$output" != *"due:"* ]]
+  echo $((1796650000 - 7 * 86400)) >"$M/last-sync"
+  run bash "$REAL_DIR/metrics.sh" due
+  [ "$status" -eq 1 ]; [[ "$output" == *"(7 days ago)"* ]]; [[ "$output" == *"due:"* ]]
+}
+
+@test "dashboard: posthog-tiles.json is the current output of posthog-dashboard.sh tiles" {
+  diff <(bash "$REAL_DIR/posthog-dashboard.sh" tiles) "$REAL_DIR/posthog-tiles.json"
+}
+
+@test "dashboard: every story S01-S19 has a tile with its theory, and every gauge is charted" {
+  local s g
+  for s in $(sed -n 's/^| \(S[0-9][0-9]*\) |.*/\1/p' "$REAL_DIR/STORIES.md"); do
+    jq -e --arg s "Revamp $s:" '[.tiles[] | select(.name | startswith($s)) | select(.description | test("^Theory: we believe .+Success: .+Pivot: "))] | length == 1' "$REAL_DIR/posthog-tiles.json" >/dev/null \
+      || { echo "no tile with a theory for $s"; return 1; }
+  done
+  for g in $(sed -n "/^GAUGES='/,/'\$/p" "$REAL_DIR/metrics.sh" | sed "s/^GAUGES='//; s/'\$//" | cut -d'|' -f1); do
+    jq -e --arg g "$g" '[.tiles[].query | select(.kind == "DataVisualizationNode") | select(.chartSettings.yAxis | map(.column) | index($g))] | length >= 1' "$REAL_DIR/posthog-tiles.json" >/dev/null \
+      || { echo "gauge $g has no chart"; return 1; }
+  done
+}
+
+@test "dashboard: every gauge has a plain label, tables have at most 6 columns, and unreadable shows as words" {
+  local g
+  for g in $(sed -n "/^GAUGES='/,/'\$/p" "$REAL_DIR/metrics.sh" | sed "s/^GAUGES='//; s/'\$//" | cut -d'|' -f1); do
+    jq -e --arg g "$g" '[.tiles[].query | select(.kind == "DataVisualizationNode") | .chartSettings.yAxis[] | select(.column == $g) | .settings.display.label | select(. != $g and test(" "))] | length >= 1' "$REAL_DIR/posthog-tiles.json" >/dev/null \
+      || { echo "gauge $g has no plain label"; return 1; }
+  done
+  jq -e '[.tiles[].query | select(.kind == "DataTableNode") | .source.query | capture("^SELECT (?<c>.*) FROM events").c | [scan(" AS [a-z_]+")] | length] | all(. <= 6)' "$REAL_DIR/posthog-tiles.json" >/dev/null
+  jq -e '[.tiles[] | select(.name == "Revamp: latest value per gauge") | .query.source.query | test("not readable yet")] == [true]' "$REAL_DIR/posthog-tiles.json" >/dev/null
+  jq -e '.tiles[0].query.chartSettings.goalLines[0].value == 19' "$REAL_DIR/posthog-tiles.json" >/dev/null
+}
+
+@test "dashboard: a story missing from METRICS.md shows as a missing theory, not a silent pass" {
+  mkdir -p "$T/d"; cp "$REAL_DIR"/{metrics.sh,posthog-dashboard.sh,STORIES.md} "$T/d/"
+  grep -v '^| S05 |' "$REAL_DIR/METRICS.md" >"$T/d/METRICS.md"
+  run bash "$T/d/posthog-dashboard.sh" tiles
+  [ "$status" -eq 0 ]
+  jq -e '.tiles[] | select(.name | startswith("Revamp S05:")) | .description | startswith("Theory: we believe ?.")' <<<"$output"
+}
+
+@test "dashboard: apply and check refuse without a personal key and never print one" {
+  POSTHOG_PERSONAL_KEY=phc_notapersonalkey_abcdefghijklmnop run bash "$REAL_DIR/posthog-dashboard.sh" apply
+  [ "$status" -eq 1 ]; [[ "$output" == *"no personal key"* ]]; [[ "$output" != *notapersonalkey* ]]
+}
+
+@test "dashboard: the personal key never appears in a shell trace (bash -x), from env or Keychain" {
+  metrics_fixture
+  stub curl <<'SH'
+cat >/dev/null 2>&1; echo '{}'
+SH
+  stub security <<'SH'
+echo phx_KEYCHAINSECRETabcdefghijklmnop
+SH
+  POSTHOG_PERSONAL_KEY=phx_ENVSECRETabcdefghijklmnopqrst run bash -x "$REAL_DIR/posthog-dashboard.sh" apply
+  [ "$status" -ne 0 ]
+  [[ "$output" != *ENVSECRET* ]] || { echo "env key leaked into the trace"; return 1; }
+  run env -u POSTHOG_PERSONAL_KEY bash -x "$REAL_DIR/posthog-dashboard.sh" apply
+  [ "$status" -ne 0 ]
+  [[ "$output" != *KEYCHAINSECRET* ]] || { echo "Keychain key leaked into the trace"; return 1; }
+}

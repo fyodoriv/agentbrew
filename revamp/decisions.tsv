@@ -1,0 +1,4 @@
+id	answer	source
+Q1	a (switch fully; merged branches no longer deleted)	default: recommended option, owner has not answered
+Q2	a (copies with chezmoi add/forget)	default: recommended option, owner has not answered
+Q3	no (issues everywhere)	default: recommended option, owner has not answered

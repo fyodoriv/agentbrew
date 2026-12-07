@@ -1,0 +1,30 @@
+id	verdict	repo	path	check	upstream_pr	kind	fallback
+X01	REPLACE	tooling/dotfiles	bin/git-maintain	check_git_maintenance	-	core	-
+X02	REPLACE	tooling/tasks.md	commands	check_skill_folders	-	core	-
+X03	REPLACE	tooling/tasks.md	packages/mcp	check_skill_folders	-	core	-
+X04	REPLACE	tooling/tasks.md	packages/cli/src/backend/github-issues.ts	check_skills_call_gh	-	core	-
+X05	REPLACE	tooling/tasks.md	packages/parser	test -e "$TASKSMD/spec.md"	-	bet	-
+X06	WRAP	tooling/tasks.md	packages/lint	check_issue_body_lint	-	core	-
+X07	WRAP	tooling/agentbrew	src/sync/rules-delegate.ts	check_rulesync_render && gone "$AGENTBREW" src/sync/commands-delegate.ts	pending	core	check_retained_renderer
+X08	CONTRIBUTE	tooling/dotfiles	bin/dotfiles-reload-launchagents	check_watchpaths	pending	core	test -x "$DOTFILES/bin/dotfiles-reload-launchagents" && check_watchpaths_kept
+X09	WRAP	careerbrew	src/careerbrew/backup.py	check_restic_roundtrip && check_careerbrew_uses_restic	-	core	-
+X10	REPLACE	tooling/dotfiles	-	check_enrollment_choice	-	core	-
+X11	WRAP	tooling/agentbrew	hooks/checks/git-commit-conventional.sh	check_commit_msg_hook	-	core	-
+X12	WRAP	tooling/agentbrew	-	check_copier_render	-	core	-
+X13	WRAP	tooling/dotfiles	bin/setup-dock	gone "$DOTFILES" lib/apply-defaults.sh && check_defaults_applied && check_defaults_upgrade_trigger	-	core	-
+X14	CONTRIBUTE	tooling/dotfiles	bin/dotfiles-mas-upgrade	check_mas_exclusions	pending	core	check_mas_script_keeps_ids
+X15	WRAP	tooling/dotfiles	launchagents/com.dotfiles.ollama.plist.tmpl	check_ollama_owner	-	core	-
+X16	WRAP	tooling/dotfiles	lib/secret-scan.sh	check_secret_scanner	-	core	-
+X17	WRAP	tooling/dotfiles	-	check_doctor_uses_verify && check_chezmoi_verify_drift	-	core	-
+X18	WRAP	tooling/dotfiles	-	check_brewfiles	-	core	-
+X19	WRAP	tooling/dotfiles	-	check_topgrade_dispatch	-	core	-
+X20	WRAP	tooling/agentbrew	src/memory/mcp-client.ts	-	-	bet	-
+X21	WRAP	tooling/agentbrew	-	grep -rqsi duckdb "$AGENTBREW/src/metrics"	-	bet	-
+X22	WRAP	careerbrew	src/careerbrew/msauth.py	-	-	bet	-
+X23	WRAP	tooling/agentbrew	-	-	-	bet	-
+X24	WRAP	careerbrew	evals/run.py	compgen -G "$CAREERBREW/evals/promptfooconfig.*" >/dev/null	-	bet	-
+X25	WRAP	tooling/agentbrew	skill-plugins/workflow/handoff	! git -C "$AGENTBREW" ls-files --error-unmatch skill-plugins/workflow/analyze >/dev/null 2>&1	-	bet	-
+X26	CONTRIBUTE	-	-	check_memory_installer	pending	core	check_memory_installer
+X27	WRAP	tooling/agentbrew	-	command -v npx >/dev/null	-	done-already	-
+X28	WRAP	tooling/agentbrew	-	command -v mcpm >/dev/null	-	done-already	-
+X29	WRAP	tooling/agentbrew	-	-	-	done-already	-

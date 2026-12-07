@@ -7,7 +7,8 @@ when the record contradicts itself, so the page never shows two delivery states.
 The record (one JSON object, stamped with the time it was checked):
   checked_at   "YYYY-MM-DD HH:MM TZ"
   suite        {"branch", "local_commit"}
-  pr           {"url", "number", "state": "draft"|"open"|"merged", "head_sha", "checked_with"}
+  pr           {"url", "number", "state": "draft"|"open"|"merged", "head_sha", "checked_with"},
+               plus "merge_commit" when merged: a merged PR takes no new commits
   repos        {"<repo>": {"tag": {"sha"} or {"blocked": "<why>"}, "tasks": [{"ref", "url", "what"}]}}
   log          {"time", "text"}
 Every repo needs an undo-tag result (a sha, or the reason it is blocked) and a first task.
@@ -37,6 +38,8 @@ def problems(rec):
         out.append('pr.head_sha is not a commit')
     if not re.fullmatch(r'[0-9a-f]{7,40}', suite.get('local_commit', '')):
         out.append('suite.local_commit is not a commit')
+    if pr.get('state') == 'merged' and not re.fullmatch(r'[0-9a-f]{7,40}', pr.get('merge_commit', '')):
+        out.append('a merged pr needs merge_commit')
     for name, value in (('log.text', rec['log'].get('text', '')), ('suite.note', suite.get('note', ''))):
         if STALE.search(value):
             out.append('%s says the branch is not pushed, but a pull request exists' % name)
@@ -61,8 +64,11 @@ def render(rec):
     if bad:
         raise SystemExit('delivery record rejected: ' + '; '.join(bad))
     pr, suite = rec['pr'], rec['suite']
+    if pr['state'] == 'merged':
+        head = ('It merged as <code>%s</code> (its last head was <code>%s</code>); the suite commit this page was built from is <code>%s</code>.'
+                % (pr['merge_commit'][:8], pr['head_sha'][:8], suite['local_commit'][:8]))
     same = suite['local_commit'][:7] == pr['head_sha'][:7]
-    head = ('Its head is <code>%s</code>, the suite commit this page was built from.' % pr['head_sha'][:8]) if same else (
+    head = head if pr['state'] == 'merged' else ('Its head is <code>%s</code>, the suite commit this page was built from.' % pr['head_sha'][:8]) if same else (
         'Its head is <code>%s</code>; the newer suite commit <code>%s</code> goes to the same PR when the runner pushes next.'
         % (pr['head_sha'][:8], suite['local_commit'][:8]))
     tags, rows = [], []

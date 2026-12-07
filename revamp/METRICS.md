@@ -48,11 +48,11 @@ Targets marked "trend" have no fixed end value. They should move in the stated d
 |---|---|---|---|---|
 | S01 | an undo tag in every repo makes the revamp safe to start | `undo_tags_on_origin` | 4 of 4 | dotfiles still has no tag when M1 ends: M1 stays open (owner decision 2026-12-07: repair the dotfiles root commit first, never accept 3) |
 | S02 | goals that finish with no skill edits mean the skills are stable, and the churn was rule-driven | `eval_only_commits_28d` (worst skill-week), `goals_zero_skill_edits_28d` | worst week ≤ 1; ≥ 1 clean goal in 28 days | still > 3 after M3: churn is not rule-driven, so revisit the rule cut |
-| S03 | one weekly report with history makes upkeep visible | `upkeep_weeks_reported` | 12 complete weeks | report not built by M2's end: build it before any other milestone |
-| S04 | most upkeep comes from our own rules, so changing the rules cuts net upkeep by 75% | `net_upkeep_pct_of_baseline` | ≤ 25 | > 60 after 4 weeks of new rules: rules are not the cause, so re-plan |
-| S05 | linking each PR to a real issue and two judges stops work nobody asked for | `prs_merged_14d`, `prs_14d_closing_issue_pct`, `prs_14d_two_judges_pct` | 100% and 100% | < 50% two weeks after the rule: the rule is too costly, so simplify it |
+| S03 | one weekly report with history makes upkeep visible | `upkeep_baseline_weeks`, `upkeep_weeks_reported` (valid weeks only: dated, distinct, ended) | 8 baseline weeks before the first rule (the M3 rule gate); 12 complete weeks by M15 | baseline below 8 when a rule PR is ready: hold the rule; report not built by week 1: build it before any other M3 work |
+| S04 | most upkeep comes from our own rules, so changing the rules cuts net upkeep by 75% | `net_upkeep_pct_of_baseline` (one decimal, rounded down; the same windows as S04) | ≤ 25.0 | > 60 after 4 weeks of new rules: rules are not the cause, so re-plan |
+| S05 | linking each PR to a real issue and two judges stops work nobody asked for | `prs_merged_14d`, `prs_14d_closing_issue_pct`, `prs_14d_two_judges_pct` (the S05 judge rule: two rounds, two judges at 8+/10, merged head) | 100% and 100% | < 50% two weeks after the rule: the rule is too costly, so simplify it; below 100% once #1670 is on: stop merging and fix the gate |
 | S06 | tasks in GitHub Issues with five fields are easier to act on and to measure | `tasks_md_files_in_tooling`, `open_task_issues`, `task_issues_missing_fields` | 0 files, 0 missing fields, open issues trend down | open issues keep rising for 4 weeks: filing outpaces doing, so add a WIP cap |
-| S07 | one task store for every repo is simpler than a second lint to keep (owner answer Q3) | `apps_on_issues`, `apps_with_npm_tasks_md` | 3 apps on issues, 0 on npm, 0 tasks lost | an app loses a task in the move (`issues_made` < `tasks_before`): stop, restore its TASKS.md from git, fix the import |
+| S07 | one task store for every repo is simpler than a second lint to keep (owner answer Q3) | `apps_on_issues`, `apps_with_npm_tasks_md` | 3 apps on issues, 0 on npm, 0 tasks lost (S07 maps each task to its own issue) | an app loses a task in the move (S07 names it): stop, restore its TASKS.md from git, fix the import |
 | S08 | one brew command is the simplest install | `agentbrew_hook_brew_installed` | 1 | brew tap fails on a clean Mac: ship a release binary instead |
 | S09 | old npm users find the new home only when the notice names it | `npm_packages_deprecated` | 5 of 5 | — (data only) |
 | S10 | a native hook binary makes every agent turn faster | `claude_hook_commands`, `claude_hook_commands_native` | native = total, median < 10 ms | median ≥ 10 ms after the port: profile before porting more |
@@ -65,10 +65,10 @@ Targets marked "trend" have no fixed end value. They should move in the stated d
 | S17 | fixes upstream cost less than keeping them ourselves | `upstream_contributions_merged` | 4 of 4 | a PR open 6 weeks with no review: fall back and keep ours |
 | S18 | the replace list is real only when the old code is gone | `core_rows_old_path_left` | 0 | — (data only; S13–S17 carry the pivots) |
 | S19 | plans in issues stay current; plan files go stale | `plan_files_in_repos`, `plan_issues` | 0 files; ≥ 1 issue per repo | — (data only) |
-| S20 | the owner steers by one page a day, so a missed report means a missed pivot | `daily_report_age_h` | ≤ 24 h every evening | > 36 h twice in one week: the reporter is not reliable, so make it a step of every merge instead of an evening job |
-| S21 | less upkeep means less of the owner's own time (baseline 301 typed minutes a week, plan "Your time") | `owner_minutes_week_4w` | ≤ 230 | > 270 after 4 weeks of new rules: commits fall but time does not, so stop cutting tooling and ask what the time goes to |
-| S22 | checking each tool in all seven agents catches "works in Claude only" before a deletion | `agent_envs_passing` | 7 of 7 within 30 days | an agent cannot run a check for 2 milestones: name it unsupported in the plan instead of counting it |
-| S23 | a rehearsed restore makes the deletions in M8 safe | `restore_rehearsal_age_days` | ≤ 30 before each M8 batch | a restore is not byte-identical: no M8 deletion until it is |
+| S20 | the owner steers by one page a day, so a missed report means a missed pivot | `daily_report_age_h` (one decimal), `daily_report_late_7d` | ≤ 36 h at every check; 0 late in 7 days | `daily_report_late_7d` ≥ 2: the reporter is not reliable, so make it a step of every merge instead of an evening job. No first report by day 1 evening: no revamp PR merges until it exists |
+| S21 | less upkeep means less of the owner's own time (baseline 301 typed minutes a week, plan "Your time"; it leaves out multi-repo sessions, so the upkeep report counts the same population on both sides from M3) | `owner_minutes_week_4w` (mean of 4 distinct current weeks, not rounded) | ≤ 230 (an operating cap: a 71-minute change is under the plan's ~80-minute noise over 4 weeks, so a real cut needs 8 weeks below 230) | > 270 after 4 weeks of new rules: commits fall but time does not, so stop cutting tooling and ask what the time goes to |
+| S22 | checking each tool in all seven agents catches "works in Claude only" before a deletion | `agent_envs_passing` (newest row decides; evidence names the agent and commit) | 7 of 7 within 30 days | below 7 when an M8 batch is ready: hold the batch; an agent cannot run a check for 2 milestones: name it unsupported in the plan instead of counting it |
+| S23 | a rehearsed restore makes the deletions in M6, M7 and M8 safe | `restore_rehearsal_age_days` (newest row per target decides) | ≤ 30 before each deletion batch | unreadable or > 30 days when a deletion PR is ready: hold it; 1 or more newest rows not identical: no deletion until a full rerun passes |
 
 ## Repo health
 
@@ -77,13 +77,23 @@ These answer "are our repos going well?" outside any one story.
 | Gauge | Theory | Healthy |
 |---|---|---|
 | `prs_merged_7d` | output stays steady while upkeep drops | trend: flat or up |
-| `pr_lead_time_median_h` | smaller PRs merge faster | ≤ 24 h |
-| `main_ci_success_pct` | the main branch stays green | ≥ 95% over the last 20 runs per repo |
+| `pr_lead_time_median_h` | smaller PRs merge faster (median; mean of the two middle PRs for an even count) | ≤ 24 h |
+| `main_ci_success_pct` | the main branch stays green; timed-out and failed runs count, skipped and cancelled do not | ≥ 95% over the last 20 runs per repo |
 | `commits_7d_human` | gross change volume falls as upkeep falls | trend: down while `prs_merged_7d` holds |
 | `open_prs_older_7d` | work in progress stays small, so nothing rots (Little's law: fewer open items, shorter waits) | 0; pivot: rises 2 weeks in a row, so stop starting and finish open PRs |
-| `reverted_merges_14d_pct` | judge-gated merges stay safe without owner review (DORA change failure rate) | ≤ 2%; pivot: > 5%, so add a third judge or owner review for that area |
+| `reverted_merges_14d_pct` | judge-gated merges stay safe without owner review (DORA change failure rate; one decimal, so 1 in 19 reads 5.2) | ≤ 2%; pivot: > 5%, so add a third judge and a second passing round for that area (the owner does not review code) |
 | `ci_minutes_per_merge_7d` | the revamp does not buy speed with CI time | trend: flat or down; pivot: up 25% from the first run for 2 weeks, so find the slow job first |
-| `owner_decisions_open` | execution never waits on the owner by surprise; every wait has a date (`decisions.tsv`) | 0 past its date; pivot: a milestone blocked by a pending row, so ask in that day's report |
+| `owner_decisions_open` | execution never waits on the owner by surprise; every wait has a due date (`decisions.tsv`) | a count to read, not a target: each pending row closes by its due date |
+| `owner_decisions_overdue` | the same, past the due date | 0; pivot: 1 or more, so the daily report puts it first and the blocked stream stops |
+
+## Not measured yet
+
+Two guards have no data source yet. Each has a task with a milestone, so neither is forgotten:
+
+- Hook false blocks: logged in each hook's report-only week, before its M6 port ([#1675](https://github.com/fyodoriv/agentbrew/issues/1675)).
+- Agent hours per merged PR: a field in the upkeep report from M3, read at M15 ([#1676](https://github.com/fyodoriv/agentbrew/issues/1676)). CI minutes per merged PR is a different cost.
+
+A gauge with no reading yet (S20, S21, S23 today) shows "not readable yet" and its story stays red; the work it gates waits for its first reading, as the pivot lines say.
 
 ## Checking results against theories
 
@@ -95,4 +105,4 @@ At each milestone review:
 4. Never fix a number by changing its gauge. A gauge change needs its own PR, with the reason.
 
 The PostHog tiles are defined in [`posthog-tiles.json`](posthog-tiles.json). `bash revamp/posthog-dashboard.sh` creates or updates them. It needs the owner's personal key in the Keychain (service `agentbrew`, account `posthog_personal_key`).
-Tiles show each gauge by its plain label (the `LABELS` table in `posthog-dashboard.sh`); a test fails when a gauge has none. `apply` deletes tiles whose name is no longer defined. `check` marks a chart with one day of data as "no trend yet".
+Tiles show each gauge by its plain label (the `LABELS` table in `posthog-dashboard.sh`); a test fails when a gauge has none. `apply` deletes tiles whose name is no longer defined. `check [--run rNNN]` marks a chart with one day of data as "no trend yet", and exits 4 when a tile query fails or returns no rows, or when the run (default: the last send) is missing a gauge or story that `metrics.sh` sends.

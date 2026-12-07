@@ -49,13 +49,16 @@ ghq() { to gh "$@" 2>/dev/null; }
 
 # ---- gauges -------------------------------------------------------------
 # Each g_<name> prints one number and returns 0, or returns non-zero when the
-# evidence cannot be read. The table maps it to a story and a target.
+# evidence cannot be read: a failed git or gh read, a missing repo or file, or a
+# page of results that may be cut off. Then it is sent as unreadable, never as 0.
+# A gauge that tests the same thing as a story calls the story's own helper.
 # name|story|unit|direction|target   (direction: up = higher is better; story "all" = the whole suite)
 GAUGES='stories_green|all|stories|up|23
 undo_tags_on_origin|S01|repos|up|4
 eval_only_commits_28d|S02|commits|down|1
 goals_zero_skill_edits_28d|S02|goals|up|1
 upkeep_weeks_reported|S03|weeks|up|12
+upkeep_baseline_weeks|S03|weeks|up|8
 net_upkeep_pct_of_baseline|S04|pct|down|25
 prs_merged_14d|S05|prs|up|1
 prs_14d_closing_issue_pct|S05|pct|up|100
@@ -79,7 +82,8 @@ upstream_contributions_merged|S17|prs|up|4
 core_rows_old_path_left|S18|rows|down|0
 plan_files_in_repos|S19|files|down|0
 plan_issues|S19|issues|up|2
-daily_report_age_h|S20|hours|down|24
+daily_report_age_h|S20|hours|down|36
+daily_report_late_7d|S20|times|down|0
 owner_minutes_week_4w|S21|minutes|down|230
 agent_envs_passing|S22|agents|up|7
 restore_rehearsal_age_days|S23|days|down|30
@@ -90,7 +94,8 @@ commits_7d_human|health|commits|down|0
 open_prs_older_7d|health|prs|down|0
 reverted_merges_14d_pct|health|pct|down|2
 ci_minutes_per_merge_7d|health|minutes|down|0
-owner_decisions_open|health|decisions|down|0'
+owner_decisions_open|health|decisions|down|0
+owner_decisions_overdue|health|decisions|down|0'
 
 g_stories_green() { [ -r "$RESULTS" ] && awk -F'\t' 'NR > 1 && $2 == "green"' "$RESULTS" | count_lines; }
 g_undo_tags_on_origin() {
@@ -102,41 +107,48 @@ g_undo_tags_on_origin() {
   done
   [ "$ok" = 1 ] && echo "$n"
 }
+# One decimal, rounded down, so a value just over a pivot line never reads as on it.
+dec1() { awk -v x="$1" 'BEGIN { printf "%.1f\n", int(x * 10) / 10 }'; }
+# gh page that may be cut off (as many items as asked for) -> fail.
+not_full() { jq -e --argjson lim "$GH_LIMIT" 'type == "array" and length < $lim' >/dev/null <<<"$1"; }
 g_eval_only_commits_28d() {
   # The worst skill-week: most eval-only commits to one skill in one ISO week (S02 allows 1).
+  local log
   need_repo "$AGENTBREW" 2>/dev/null || return 1
-  git -C "$AGENTBREW" log "$GIT_REF" --since="$(days_ago 28)" --date=format:%G-W%V --format='@%cd %H' --name-only 2>/dev/null | awk '
+  log="$(git -C "$AGENTBREW" log "$GIT_REF" --since="$(days_ago 28)" --date=format:%G-W%V --format='@%cd %H' --name-only 2>/dev/null)" || return 1
+  awk '
     function flush() { if (h != "" && all && files == 1) n[wk " " skill]++ }
     /^@/ { flush(); split(substr($0, 2), a, " "); wk = a[1]; h = a[2]; all = 1; files = 0; skill = ""; next }
     NF { files++; if ($0 ~ /evals\/evals\.json$/) { skill = $0; sub(/\/evals\/evals\.json$/, "", skill) } else all = 0 }
-    END { flush(); m = 0; for (k in n) if (n[k] > m) m = n[k]; print m }' | {
-    read -r m; echo "$m"; }
+    END { flush(); m = 0; for (k in n) if (n[k] > m) m = n[k]; print m }' <<<"$log"
 }
-g_goals_zero_skill_edits_28d() {
-  [ -r "$GOAL_LOG" ] || return 1
-  jq -s --arg since "$(days_ago 28)" '[.[] | select((.date // .ended // "") >= $since and (.skill_edits // -1) == 0 and ((.result // "") | test("^met")))] | length' "$GOAL_LOG" 2>/dev/null
+g_goals_zero_skill_edits_28d() { clean_goals_28d; }
+g_upkeep_weeks_reported() {
+  local out
+  out="$(upkeep_json 2>/dev/null)" || return 1
+  [ -z "$(week_problems <<<"$out")" ] || return 1
+  jq -e '[.weeks[] | select(.complete == true)] | length' <<<"$out"
 }
-upkeep_json() { command -v upkeep-report >/dev/null 2>&1 && upkeep-report --json 2>/dev/null; }
-g_upkeep_weeks_reported() { upkeep_json | jq -e '[.weeks[]? | select(.complete == true)] | length'; }
+g_upkeep_baseline_weeks() { upkeep_baseline_weeks; }
 g_net_upkeep_pct_of_baseline() {
-  # Baseline = the 8 weeks that end on or before first_rule_change (top level), as in
-  # helpers WEEK_WINDOWS_JQ; current = the latest 4 weeks that start on or after it.
-  upkeep_json | jq -e '
-    def day: strptime("%Y-%m-%d") | mktime;
-    (.first_rule_change | day) as $cut
-    | (.weeks | map(select(.complete == true)) | sort_by(.start)) as $w
-    | ([$w[] | select((.start | day) + 604800 <= $cut)] | .[-8:]) as $b
-    | ([$w[] | select((.start | day) >= $cut)] | .[-4:]) as $c
-    | (($b | map(.gross - .bot) | add) / 2) as $base
-    | if ($b | length) == 8 and ($c | length) == 4 and $base > 0 then (($c | map(.gross - .bot) | add) * 100 / $base | floor) else error("no baseline") end'
+  # The same windows as story S04 (helpers upkeep_windows): an invalid report is unreadable.
+  local nums base now
+  nums="$(upkeep_windows 2>/dev/null)" || return 1
+  IFS=$'\t' read -r _ _ _ _ base now _ <<<"$nums"
+  awk -v b="$base" 'BEGIN { exit !(b > 0) }' || return 1
+  dec1 "$(awk -v n="$now" -v b="$base" 'BEGIN { print n * 100 / b }')"
 }
 merged_prs_json() {
-  local r out='[]' page
+  local r out='[]' page cache="${PR_CACHE:+$PR_CACHE/merged-$1.json}"
+  # Several gauges read the same list; one run reads it from GitHub once.
+  if [ -n "$cache" ] && [ -s "$cache" ]; then cat "$cache"; return; fi
   for r in "${GH_REPOS[@]}"; do
-    page="$(ghq pr list -R "$r" --state merged --search "merged:>=$(days_ago "$1")" --limit 200 \
-      --json number,body,createdAt,mergedAt,closingIssuesReferences)" || return 1
+    page="$(ghq pr list -R "$r" --state merged --search "merged:>=$(days_ago "$1")" --limit "$GH_LIMIT" \
+      --json number,body,createdAt,mergedAt,closingIssuesReferences,comments,headRefOid,statusCheckRollup)" || return 1
+    not_full "$page" || return 1
     out="$(jq -c --argjson a "$out" '$a + .' <<<"$page")" || return 1
   done
+  [ -z "$cache" ] || printf '%s' "$out" >"$cache"
   printf '%s' "$out"
 }
 g_prs_merged_14d() { merged_prs_json 14 | jq -e 'length'; }
@@ -145,18 +157,30 @@ g_prs_14d_closing_issue_pct() {
   merged_prs_json 14 | jq -e 'if length == 0 then error("none") else ([.[] | select((.closingIssuesReferences | length) > 0)] | length) * 100 / length | floor end'
 }
 g_prs_14d_two_judges_pct() {
-  merged_prs_json 14 | jq -e 'if length == 0 then error("none") else
-    ([.[] | [(.body // "") | scan("Judge: *([A-Za-z0-9_.-]+)[^\\n]*?Score: *([0-9]+)/10") | select((.[1] | tonumber) >= 8) | .[0]] | unique | select(length >= 2)] | length) * 100 / length | floor end'
+  # Story S05's own rule (helpers PR_GATE_JQ): two rounds, two judges at 8+/10, the merged head.
+  local v
+  v="$(merged_prs_json 14 | jq -e "$PR_GATE_JQ"' if length == 0 then error("none") else
+    ([.[] | select([judge_problems] | length == 0)] | length) * 100 / length end')" || return 1
+  dec1 "$v"
 }
 g_pr_lead_time_median_h() {
-  merged_prs_json 14 | jq -e 'if length == 0 then error("none") else
-    [.[] | ((.mergedAt | fromdate) - (.createdAt | fromdate)) / 3600] | sort | .[(length / 2 | floor)] | floor end'
+  local v
+  v="$(merged_prs_json 14 | jq -e 'if length == 0 then error("none") else
+    [.[] | ((.mergedAt | fromdate) - (.createdAt | fromdate)) / 3600] | sort
+    | if length % 2 == 1 then .[length / 2 | floor] else (.[length / 2 - 1] + .[length / 2]) / 2 end end')" || return 1
+  dec1 "$v"
+}
+tree_files() { # repo [path] -> tracked file names at GIT_REF, or fails when git cannot read them
+  local out
+  out="$(git -C "$1" ls-tree -r --name-only "$GIT_REF" -- "${2:-.}" 2>/dev/null)" || return 1
+  printf '%s\n' "$out"
 }
 g_tasks_md_files_in_tooling() {
-  local r n=0
+  local r n=0 files
   for r in "${TOOL_REPOS[@]}"; do
     need_repo "$r" 2>/dev/null || return 1
-    git -C "$r" ls-tree -r --name-only "$GIT_REF" 2>/dev/null | grep -qx 'TASKS.md' && n=$((n + 1))
+    files="$(tree_files "$r")" || return 1
+    grep -qx 'TASKS.md' <<<"$files" && n=$((n + 1))
   done
   echo "$n"
 }
@@ -164,11 +188,13 @@ open_task_issues_json() {
   local r out='[]' page
   for r in "${GH_REPOS[@]}"; do
     page="$(ghq issue list -R "$r" --state open --label tasks.md --limit "$GH_LIMIT" --json body)" || return 1
+    not_full "$page" || return 1
     out="$(jq -c --argjson a "$out" '$a + .' <<<"$page")" || return 1
   done
   printf '%s' "$out"
 }
 g_open_task_issues() { open_task_issues_json | jq -e 'length'; }
+# (open_task_issues_json fails on a page that may be cut off; see below.)
 g_task_issues_missing_fields() {
   open_task_issues_json | jq -e '[.[] | (.body // "") as $b
     | select(["Hypothesis", "Measurement", "Success", "Pivot", "Anchor"]
@@ -212,15 +238,22 @@ g_skills_missing_outside_claude() {
   echo "$n"
 }
 g_sync_delegates_left() {
+  local files
   need_repo "$AGENTBREW" 2>/dev/null || return 1
-  git -C "$AGENTBREW" ls-tree -r --name-only "$GIT_REF" -- src/sync 2>/dev/null | grep -cE -- '-delegate\.ts$' || true
+  files="$(tree_files "$AGENTBREW" src/sync)" || return 1
+  grep -cE -- '-delegate\.ts$' <<<"$files" || true
 }
 g_launchagents_installed() { [ -d "$HOME_DIR/Library/LaunchAgents" ] || return 1; find "$HOME_DIR/Library/LaunchAgents" -maxdepth 1 -name '*.plist' | count_lines; }
 g_ollama_launchagents_ours() {
   [ -d "$HOME_DIR/Library/LaunchAgents" ] || return 1
   find "$HOME_DIR/Library/LaunchAgents" -maxdepth 1 -iname '*ollama*.plist' ! -name 'com.electron.ollama*' | count_lines
 }
-g_careerbrew_py_files() { need_repo "$CAREERBREW" 2>/dev/null || return 1; git -C "$CAREERBREW" ls-tree -r --name-only "$GIT_REF" 2>/dev/null | grep -c '\.py$' || true; }
+g_careerbrew_py_files() {
+  local files
+  need_repo "$CAREERBREW" 2>/dev/null || return 1
+  files="$(tree_files "$CAREERBREW")" || return 1
+  grep -c '\.py$' <<<"$files" || true
+}
 g_job_search_parity_pass() {
   local rec="${REVAMP_PARITY_RECORD:-$CAREERBREW/docs/job-search-parity.tsv}"
   [ -r "$rec" ] || { echo 0; return 0; }
@@ -241,15 +274,19 @@ g_core_rows_old_path_left() {
   local n=0 id repo path kind
   while IFS=$'\t' read -r id _ repo path _ _ kind _; do
     [ "$id" = id ] || [ "$kind" != core ] || [ "$path" = - ] && continue
+    # A repo that is not on this Mac cannot show that its old path is gone.
+    [ -d "$APPS/$repo" ] || return 1
     [ -e "$APPS/$repo/$path" ] && n=$((n + 1))
   done <"$MANIFEST"
   echo "$n"
 }
 g_plan_files_in_repos() {
   local r n=0
+  local files
   for r in "$AGENTBREW" "$DOTFILES"; do
     need_repo "$r" 2>/dev/null || return 1
-    n=$((n + $(git -C "$r" ls-tree -r --name-only "$GIT_REF" -- docs/plans 2>/dev/null | count_lines)))
+    files="$(tree_files "$r" docs/plans)" || return 1
+    n=$((n + $(count_lines <<<"$files")))
   done
   echo "$n"
 }
@@ -267,14 +304,20 @@ g_main_ci_success_pct() {
     page="$(ghq run list -R "$r" --branch main --limit 20 --json conclusion,status)" || return 1
     out="$(jq -c --argjson a "$out" '$a + .' <<<"$page")" || return 1
   done
-  jq -e '[.[] | select(.status == "completed" and (.conclusion == "success" or .conclusion == "failure"))]
-    | if length == 0 then error("none") else (map(select(.conclusion == "success")) | length) * 100 / length | floor end' <<<"$out"
+  # Every finished run counts, timed_out and startup_failure included; only skipped,
+  # cancelled (a newer push replaced it) and neutral runs are left out.
+  local v
+  v="$(jq -e '[.[] | select(.status == "completed" and ((.conclusion // "") | IN("skipped", "cancelled", "neutral") | not))]
+    | if length == 0 then error("none") else (map(select(.conclusion == "success")) | length) * 100 / length end' <<<"$out")" || return 1
+  dec1 "$v"
 }
 g_commits_7d_human() {
   local r n=0
+  local log
   for r in "${TOOL_REPOS[@]}"; do
     need_repo "$r" 2>/dev/null || return 1
-    n=$((n + $(git -C "$r" log "$GIT_REF" --since="$(days_ago 7)" --format='%an' 2>/dev/null | grep -vc '\[bot\]' || true)))
+    log="$(git -C "$r" log "$GIT_REF" --since="$(days_ago 7)" --format='%an' 2>/dev/null)" || return 1
+    n=$((n + $(grep -v '\[bot\]' <<<"$log" | count_lines)))
   done
   echo "$n"
 }
@@ -290,39 +333,48 @@ g_apps_on_issues() {
   [ "$seen" = 1 ] && echo "$n"
 }
 g_daily_report_age_h() {
-  [ -r "$DAILY_REPORT" ] || return 1
-  local h; h="$(age_hours "$(jq -r '.published // ""' "$DAILY_REPORT" 2>/dev/null)")" || return 1
-  [[ "$h" =~ ^[0-9]+$ ]] && echo "$h"
+  # The same receipt checks as story S20; one decimal, so 36 h 59 min reads 36.9, over 36.
+  local j age
+  j="$(report_receipt 2>/dev/null)" || return 1
+  age=$((STORY_NOW - $(jq -r '.published | fromdateiso8601' <<<"$j")))
+  [ "$age" -ge 0 ] || return 1
+  dec1 "$(awk -v a="$age" 'BEGIN { print a / 3600 }')"
+}
+g_daily_report_late_7d() {
+  local j
+  j="$(report_receipt 2>/dev/null)" || return 1
+  jq -r --argjson now "$STORY_NOW" --argjson lim "$REPORT_LIMIT_S" "$REPORT_GAPS_JQ" <<<"$j"
 }
 g_owner_minutes_week_4w() { owner_minutes_mean; }
 g_agent_envs_passing() { [ -r "$AGENT_MATRIX" ] || return 1; agent_envs_passing; }
 g_restore_rehearsal_age_days() { restore_rehearsal_age; }
 g_open_prs_older_7d() {
-  local r n=0 c
+  local r n=0 page
   for r in "${GH_REPOS[@]}"; do
-    c="$(ghq pr list -R "$r" --state open --limit "$GH_LIMIT" --json createdAt \
-      --jq "[.[] | select((.createdAt | fromdate) < $((NOW_EPOCH - 7 * 86400)))] | length")" || return 1
-    n=$((n + c))
+    page="$(ghq pr list -R "$r" --state open --limit "$GH_LIMIT" --json createdAt)" || return 1
+    not_full "$page" || return 1
+    n=$((n + $(jq --argjson cut "$((NOW_EPOCH - 7 * 86400))" '[.[] | select((.createdAt | fromdate) < $cut)] | length' <<<"$page")))
   done
   echo "$n"
 }
 g_reverted_merges_14d_pct() {
   # Revert commits on the default branch per merged PR, 14 days (DORA change failure proxy).
-  local r n=0 m
+  local r n=0 m log
   for r in "${TOOL_REPOS[@]}"; do
     need_repo "$r" 2>/dev/null || return 1
-    git -C "$r" rev-parse --verify -q "$GIT_REF" >/dev/null || return 1
-    n=$((n + $(git -C "$r" log "$GIT_REF" --since="$(days_ago 14)" --format='%s' 2>/dev/null | grep -c '^Revert ' || true)))
+    log="$(git -C "$r" log "$GIT_REF" --since="$(days_ago 14)" --format='%s' 2>/dev/null)" || return 1
+    n=$((n + $(grep -c '^Revert ' <<<"$log" || true)))
   done
   m="$(g_prs_merged_14d)" || return 1
   [ "${m:-0}" -gt 0 ] || return 1
-  echo $((n * 100 / m))
+  dec1 "$(awk -v n="$n" -v m="$m" 'BEGIN { print n * 100 / m }')"
 }
 g_ci_minutes_per_merge_7d() {
   # Wall minutes of every workflow run created in 7 days (retries included) per merged PR.
   local r out='[]' page m
   for r in "${GH_REPOS[@]}"; do
     page="$(ghq run list -R "$r" --created ">=$(days_ago 7)" --limit "$GH_LIMIT" --json startedAt,updatedAt,status)" || return 1
+    not_full "$page" || return 1
     out="$(jq -c --argjson a "$out" '$a + .' <<<"$page")" || return 1
   done
   m="$(g_prs_merged_7d)" || return 1
@@ -330,10 +382,17 @@ g_ci_minutes_per_merge_7d() {
   jq -e --argjson m "$m" '[.[] | select(.status == "completed") | ((.updatedAt | fromdate) - (.startedAt | fromdate)) / 60]
     | if length == 0 then error("no completed runs") else add / $m | floor end' <<<"$out"
 }
+# decisions.tsv: id answer source due trigger. A pending row (source starts with
+# "pending") waits on the owner; due is the date it must be answered by, or "on trigger"
+# for a wait that only starts when its trigger happens (a pivot fires, a rollback needs a package).
+decisions_ok() { [ -r "$DECISIONS" ] && [ "$(head -1 "$DECISIONS")" = $'id\tanswer\tsource\tdue\ttrigger' ]; }
 g_owner_decisions_open() {
-  # Rows in decisions.tsv still waiting on the owner (source starts with "pending").
-  [ -r "$DECISIONS" ] || return 1
+  decisions_ok || return 1
   awk -F'\t' 'NR > 1 && $3 ~ /^pending/' "$DECISIONS" | count_lines
+}
+g_owner_decisions_overdue() {
+  decisions_ok || return 1
+  awk -F'\t' -v t="$TODAY" 'NR > 1 && $3 ~ /^pending/ && $4 ~ /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/ && $4 < t' "$DECISIONS" | count_lines
 }
 
 # ---- events -------------------------------------------------------------
@@ -391,6 +450,7 @@ main() {
 
   local raw
   raw="$(tmpf)" || return 1
+  PR_CACHE="$(mktemp -d "${TMPDIR:-/tmp}/revamp-prs.XXXXXX" 2>/dev/null)" || PR_CACHE=""
   local story status
   while IFS=$'\t' read -r story status _; do
     [ "$story" = story ] && continue
@@ -412,6 +472,7 @@ main() {
   local before after
   before="$(count_lines <"$raw")"; after="$(count_lines <"$out")"
   rm -f "$raw"
+  [ -z "$PR_CACHE" ] || rm -rf "$PR_CACHE"
   echo "metrics.sh: run $run_id, $after events ($(grep -c '"revamp.story"' "$out") stories, $(grep -c '"readable":true' "$out") readable gauges, $(grep -c '"readable":false' "$out") unreadable) in $out"
   if [ "$after" -ne "$before" ]; then
     echo "metrics.sh: privacy check dropped $((before - after)) event(s); nothing sent" >&2

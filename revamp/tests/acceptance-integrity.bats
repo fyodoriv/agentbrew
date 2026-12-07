@@ -537,26 +537,55 @@ EOF
 
 # --------------------------------------------------------------------- S05
 
-pr_body() { # body [resolved closing refs, default 1]
-  jq -n --arg b "$1" --argjson n "${2:-1}" '[{number: 7, body: $b, closingIssuesReferences: [range($n) | {number: 12}]}]' >"$T/gh-prs.json"
+PR_HEAD=abc1234def5678
+GREEN_CHECKS='[{"conclusion":"SUCCESS"},{"conclusion":"SKIPPED"}]'
+verdict() { # judge score round [head]: one PR-JUDGE-VERDICT block
+  printf 'PR-JUDGE-VERDICT\nJudge: %s\nScore: %s\nHead: %s\nRound: %s\n\n' "$1" "$2" "${4:-abc1234}" "$3"
+}
+two_rounds() { # two judges at 9 and 8 in rounds 1 and 2, the last on the merged head
+  verdict alpha 9/10 1 0000000; verdict beta 8/10 1 0000000; verdict alpha 9/10 2; verdict beta 8/10 2
+}
+pr_body() { # body [resolved closing refs, default 1] [head] [checks JSON] [comment body]
+  jq -n --arg b "$1" --argjson n "${2:-1}" --arg h "${3:-$PR_HEAD}" --argjson c "${4:-$GREEN_CHECKS}" --arg cm "${5:-}" \
+    '[{number: 7, body: $b, closingIssuesReferences: [range($n) | {number: 12}], headRefOid: $h, statusCheckRollup: $c,
+       comments: (if $cm == "" then [] else [{body: $cm}] end)}]' >"$T/gh-prs.json"
 }
 
-@test "S05 positive: Closes #N and two distinct judges at 8+ pass" {
-  pr_body $'Closes #12\n\nJudge: alpha\nScore: 9/10\n\nJudge: beta\nScore: 8/10'; stub_gh
+@test "S05 positive: Closes #N and two distinct judges at 8+ in two rounds on the head pass" {
+  pr_body "Closes #12"$'\n\n'"$(two_rounds)"; stub_gh
   run story_S05
   [ "$status" -eq 0 ]
 }
 
 @test "S05 false success: the same judge counted twice is red" {
-  pr_body $'Closes #12\nJudge: alpha\nScore: 9/10\nJudge: alpha\nScore: 9/10'; stub_gh
+  pr_body "Closes #12"$'\n'"$(verdict alpha 9/10 1; verdict alpha 9/10 1; verdict alpha 9/10 2; verdict alpha 8/10 2)"; stub_gh
   run story_S05
-  [ "$status" -eq 1 ]; [[ "$output" == *"distinct judges"* ]]
+  [ "$status" -eq 1 ]; [[ "$output" == *"two different judges"* ]]
 }
 
 @test "S05 false success: unnamed judge text twice is red" {
   pr_body $'Closes #12\njudge 8\njudge 8'; stub_gh
   run story_S05
   [ "$status" -eq 1 ]
+}
+
+@test "release evidence: judge and PR coverage fails one round, a wrong head, missing or failed checks" {
+  pr_body "Closes #12"$'\n'"$(verdict alpha 9/10 1; verdict beta 9/10 1)"; stub_gh
+  run story_S05; [ "$status" -eq 1 ]; [[ "$output" == *"last two judge rounds"* ]]
+  pr_body "Closes #12"$'\n'"$(two_rounds)" 1 fff0000aaaa; stub_gh
+  run story_S05; [ "$status" -eq 1 ]; [[ "$output" == *"merged head"* ]]
+  pr_body "Closes #12"$'\n'"$(two_rounds)" 1 "$PR_HEAD" '[]'; stub_gh
+  run story_S05; [ "$status" -eq 1 ]; [[ "$output" == *"no check results"* ]]
+  pr_body "Closes #12"$'\n'"$(two_rounds)" 1 "$PR_HEAD" '[{"conclusion":"SUCCESS"},{"conclusion":"TIMED_OUT"}]'; stub_gh
+  run story_S05; [ "$status" -eq 1 ]; [[ "$output" == *"did not pass"* ]]
+  pr_body "Closes #12"$'\n'"$(verdict alpha 9/10 1 0000000; verdict beta 8/10 1 0000000; verdict alpha 9/10 2; verdict beta 7/10 2)"; stub_gh
+  run story_S05; [ "$status" -eq 1 ]; [[ "$output" == *"two different judges"* ]]
+}
+
+@test "release evidence: judge and PR coverage accepts verdict blocks posted as a PR comment" {
+  pr_body "Closes #12" 1 "$PR_HEAD" "$GREEN_CHECKS" "$(two_rounds)"; stub_gh
+  run story_S05
+  [ "$status" -eq 0 ]
 }
 
 @test "S05 unavailable evidence: a failed GitHub read is incomplete" {
@@ -608,11 +637,21 @@ FULL_ISSUE=$'**Hypothesis**: faster\n**Measurement**: bench\n**Success**: 10ms\n
 
 # --------------------------------------------------------------------- S07
 
-app_on_issues() { # app: no TASKS.md, github-issues backend, a migration row 5 -> 5
-  mkrepo "$T/apps/$1"
-  printf 'task_backend: github-issues\n' >"$T/apps/$1/Agentfile.yaml"
-  git -C "$T/apps/$1" add -A; git -C "$T/apps/$1" commit -qm backend
-  printf 'app\ttasks_before\tissues_made\tdate\n%s\t5\t5\t2026-11-01\n' "$1" >"$REVAMP_TASK_MIGRATION"
+app_on_issues() { # app: its TASKS.md (two open tasks, one done) moved to issues #21 and #22
+  local r="$T/apps/$1" rev
+  rm -rf "$r" "$r.origin.git"
+  mkrepo "$r"
+  printf '# Tasks\n\n- [ ] add export\n- [x] old done task\n- [ ] fix login\n' >"$r/TASKS.md"
+  git -C "$r" add -A; git -C "$r" commit -qm tasks; rev="$(git -C "$r" rev-parse --short HEAD)"
+  git -C "$r" rm -q TASKS.md
+  printf 'task_backend: github-issues\n' >"$r/Agentfile.yaml"
+  git -C "$r" add -A; git -C "$r" commit -qm backend
+  printf 'app\tsrc_rev\ttask\tissue\n%s\t%s\tadd export\t21\n%s\t%s\tfix login\t22\n' "$1" "$rev" "$1" "$rev" >"$REVAMP_TASK_MIGRATION"
+  jq -n --arg b "$FULL_ISSUE" '[{number: 21, body: $b}, {number: 22, body: $b}, {number: 5, body: ""}]' >"$T/gh-issues.json"
+  stub_gh
+}
+migration_edit() { # awk program applied to the migration record
+  awk -F'\t' -v OFS='\t' "$1" "$REVAMP_TASK_MIGRATION" >"$T/m2" && mv "$T/m2" "$REVAMP_TASK_MIGRATION"
 }
 
 @test "S07 positive: an app on GitHub Issues with every task moved passes" {
@@ -645,20 +684,30 @@ app_on_issues() { # app: no TASKS.md, github-issues backend, a migration row 5 -
   [ "$status" -eq 1 ]; [[ "$output" == *"npm tasks.md"* ]]
 }
 
-@test "S07 false success: a lost task (4 issues for 5 tasks) or no migration row is red" {
-  app_on_issues app1
-  printf 'app\ttasks_before\tissues_made\tdate\napp1\t5\t4\t2026-11-01\n' >"$REVAMP_TASK_MIGRATION"
-  run story_S07
-  [ "$status" -eq 1 ]; [[ "$output" == *"moved 4 of 5"* ]]
-  printf 'app\ttasks_before\tissues_made\tdate\nother\t5\t5\t2026-11-01\n' >"$REVAMP_TASK_MIGRATION"
-  run story_S07
-  [ "$status" -eq 1 ]; [[ "$output" == *"no row"* ]]
-  printf 'app\ttasks_before\tissues_made\tdate\napp1\tmany\t5\t2026-11-01\n' >"$REVAMP_TASK_MIGRATION"
-  run story_S07
-  [ "$status" -eq 1 ]; [[ "$output" == *"no task counts"* ]]
-  printf 'app\ttasks_before\tissues_made\tdate\napp1\t\t3\t3\n' >"$REVAMP_TASK_MIGRATION"
-  run story_S07
-  [ "$status" -eq 1 ]; [[ "$output" == *"no task counts"* ]]
+@test "migration identity coverage: a lost task, an extra row, a shared issue or no rows is red" {
+  app_on_issues app1; migration_edit 'NR != 3'
+  run story_S07; [ "$status" -eq 1 ]; [[ "$output" == *"lost 1 of 2"* ]]
+  app_on_issues app1; migration_edit '{ print } END { print "app1", $2, "made up task", 23 }'
+  run story_S07; [ "$status" -eq 1 ]; [[ "$output" == *"match no task"* ]]
+  app_on_issues app1; migration_edit 'NR == 3 { $4 = 21 } { print }'
+  run story_S07; [ "$status" -eq 1 ]; [[ "$output" == *"same issue #21"* ]]
+  app_on_issues app1; migration_edit 'NR == 1 || $1 != "app1"'
+  run story_S07; [ "$status" -eq 1 ]; [[ "$output" == *"no rows"* ]]
+  app_on_issues app1; migration_edit 'NR == 3 { $4 = "x" } { print }'
+  run story_S07; [ "$status" -eq 1 ]; [[ "$output" == *"without an issue number"* ]]
+}
+
+@test "migration identity coverage: a missing issue, a blank field or a wrong source commit is red" {
+  app_on_issues app1; migration_edit 'NR == 3 { $4 = 99 } { print }'
+  run story_S07; [ "$status" -eq 1 ]; [[ "$output" == *"#99 does not exist"* ]]
+  app_on_issues app1; jq '.[1].body = "**Hypothesis**: x"' "$T/gh-issues.json" >"$T/i2" && mv "$T/i2" "$T/gh-issues.json"
+  run story_S07; [ "$status" -eq 1 ]; [[ "$output" == *"#22 Measurement"* ]]
+  app_on_issues app1; migration_edit 'NR > 1 { $2 = "deadbeef" } { print }'
+  run story_S07; [ "$status" -eq 1 ]; [[ "$output" == *"has no TASKS.md"* ]]
+  app_on_issues app1; sed -i.bak '1s/.*/app\ttasks_before\tissues_made\tdate/' "$REVAMP_TASK_MIGRATION"
+  run story_S07; [ "$status" -eq 2 ]
+  app_on_issues app1; export GH_FAIL=1
+  run story_S07; [ "$status" -eq 2 ]
 }
 
 @test "S07 backend from .agents/tasks.config.yaml also counts" {
@@ -1411,25 +1460,25 @@ full_run_from_baseline() { # baseline rows plus a red row for each story added a
 }
 
 @test "outcome evidence: a judge score of 9/100 is not 9/10 (provenance: outcomes)" {
-  pr_body $'Judge: alpha\nScore: 9/100\n\nJudge: beta\nScore: 8/10'; stub_gh
+  pr_body "Closes #12"$'\n'"$(verdict alpha 9/10 1; verdict beta 8/10 1; verdict alpha 9/100 2; verdict beta 8/10 2)"; stub_gh
   run story_S05
-  [ "$status" -eq 1 ]; [[ "$output" == *"distinct judges"* ]]
+  [ "$status" -eq 1 ]; [[ "$output" == *"two different judges"* ]]
 }
 
 @test "outcome evidence: scores without a judge name are red (provenance: outcomes)" {
-  pr_body $'Score: 9/10\nScore: 10/10'; stub_gh
+  pr_body $'Closes #12\nPR-JUDGE-VERDICT\nScore: 9/10\nHead: abc1234\nRound: 1\nPR-JUDGE-VERDICT\nScore: 10/10\nHead: abc1234\nRound: 2'; stub_gh
   run story_S05
-  [ "$status" -eq 1 ]
+  [ "$status" -eq 1 ]; [[ "$output" == *"no complete PR-JUDGE-VERDICT"* ]]
 }
 
 @test "outcome evidence: Closes #N that GitHub did not resolve is red (provenance: outcomes)" {
-  pr_body $'Closes #12\nJudge: alpha\nScore: 9/10\nJudge: beta\nScore: 8/10' 0; stub_gh
+  pr_body "Closes #12"$'\n'"$(two_rounds)" 0; stub_gh
   run story_S05
   [ "$status" -eq 1 ]; [[ "$output" == *"closes no issue"* ]]
 }
 
 @test "outcome evidence: a full page of merged PRs is incomplete, not green (provenance: outcomes)" {
-  jq -n '[range(2) | {number: ., body: "Judge: a\nScore: 9/10\nJudge: b\nScore: 9/10", closingIssuesReferences: [{number: 1}]}]' >"$T/gh-prs.json"
+  jq -n --arg b "$(two_rounds)" '[range(2) | {number: ., body: $b, closingIssuesReferences: [{number: 1}], headRefOid: "abc1234ff", statusCheckRollup: [{conclusion: "SUCCESS"}], comments: []}]' >"$T/gh-prs.json"
   stub_gh; export REVAMP_GH_LIMIT=2; source "$REAL_DIR/tests/helpers.bash"
   run story_S05
   [ "$status" -eq 2 ]; [[ "$output" == *"not read"* ]]
@@ -1865,8 +1914,10 @@ EOF
 # ------------------------------------------------------ S20-S23 (readiness)
 # REVAMP_NOW_EPOCH 1796650000 = 2026-12-07 13:26:40 UTC.
 
-daily_report() { # published time; writes a good receipt
-  printf '{"url":"https://claude.ai/artifact/abc","published":"%s","pivots_first":true,"prs":[]}\n' "$1" >"$REVAMP_DAILY_REPORT"
+daily_report() { # published time [earlier history times...]; writes a good receipt
+  local pub="$1"; shift
+  jq -n --arg p "$pub" --args '{url: "https://claude.ai/artifact/AbCdEf123", published: $p, pivots_first: true,
+    prs: [{repo: "fyodoriv/agentbrew", number: 1669}], history: ($ARGS.positional + [$p])}' "$@" >"$REVAMP_DAILY_REPORT"
 }
 
 @test "S20 positive: a report published 12 hours ago with pivots first passes" {
@@ -1878,15 +1929,31 @@ daily_report() { # published time; writes a good receipt
 @test "S20 false success: no receipt, a stale report, a future time or pivots not first is red" {
   run story_S20; [ "$status" -eq 1 ]; [[ "$output" == *"no daily report"* ]]
   daily_report 2026-12-05T13:26:40Z
-  run story_S20; [ "$status" -eq 1 ]; [[ "$output" == *"48 hours old"* ]]
+  run story_S20; [ "$status" -eq 1 ]; [[ "$output" == *"48 h 0 min old"* ]]
   daily_report 2026-12-08T13:26:40Z
   run story_S20; [ "$status" -eq 1 ]; [[ "$output" == *"future"* ]]
   daily_report 2026-12-07T01:26:40Z; jq '.pivots_first = false' "$T/daily.json" >"$T/d2" && mv "$T/d2" "$T/daily.json"
   run story_S20; [ "$status" -eq 1 ]; [[ "$output" == *"pivot"* ]]
   daily_report 2026-12-07T01:26:40Z; jq '.url = "https://example.com/x"' "$T/daily.json" >"$T/d2" && mv "$T/d2" "$T/daily.json"
-  run story_S20; [ "$status" -eq 1 ]; [[ "$output" == *"claude.ai"* ]]
+  run story_S20; [ "$status" -eq 1 ]; [[ "$output" == *"private report page"* ]]
   daily_report yesterday
   run story_S20; [ "$status" -eq 1 ]; [[ "$output" == *"published time"* ]]
+}
+
+@test "owner and report windows: a homepage URL, a bad prs list, 36h59m or two late gaps in 7 days is red" {
+  daily_report 2026-12-07T01:26:40Z; jq '.url = "https://claude.ai/"' "$T/daily.json" >"$T/d2" && mv "$T/d2" "$T/daily.json"
+  run story_S20; [ "$status" -eq 1 ]; [[ "$output" == *"private report page"* ]]
+  daily_report 2026-12-07T01:26:40Z; jq '.prs = [7]' "$T/daily.json" >"$T/d2" && mv "$T/d2" "$T/daily.json"
+  run story_S20; [ "$status" -eq 1 ]; [[ "$output" == *"prs list"* ]]
+  daily_report 2026-12-06T00:27:40Z
+  run story_S20; [ "$status" -eq 1 ]; [[ "$output" == *"36 h 59 min old"* ]]
+  daily_report 2026-12-06T01:26:40Z
+  run story_S20; [ "$status" -eq 0 ]
+  # gaps: 12-01 -> 12-03 (48 h) and 12-03 -> 12-05 14:00 (62 h) are both over 36 h
+  daily_report 2026-12-07T01:26:40Z 2026-12-01T00:00:00Z 2026-12-03T00:00:00Z 2026-12-05T14:00:00Z
+  run story_S20; [ "$status" -eq 1 ]; [[ "$output" == *"late (over 36 h) 2 times"* ]]
+  daily_report 2026-12-07T01:26:40Z 2026-12-03T00:00:00Z 2026-12-04T00:00:00Z 2026-12-05T14:00:00Z
+  run story_S20; [ "$status" -eq 0 ]
 }
 
 @test "S20 unavailable evidence: a receipt that is not JSON or empty is incomplete" {
@@ -1913,14 +1980,20 @@ owner_minutes_fixture() { # four owner_minutes values for the current weeks
   owner_minutes_fixture 240 240 240 240
   run story_S21; [ "$status" -eq 1 ]; [[ "$output" == *"average 240"* ]]
   owner_minutes_fixture 200 200 200 null
-  run story_S21; [ "$status" -eq 1 ]; [[ "$output" == *"no owner_minutes"* ]]
+  run story_S21; [ "$status" -eq 1 ]; [[ "$output" == *"no valid owner_minutes"* ]]
   rm "$T/bin/upkeep-report"
   run story_S21; [ "$status" -eq 1 ]; [[ "$output" == *"no upkeep-report"* ]]
 }
 
-agent_matrix() { # date for every env
+agent_matrix() { # date for every env; each row names a real agentbrew commit and its own evidence file
+  local rev e
+  rev="$(git -C "$T/apps/tooling/agentbrew" rev-parse --short HEAD)"; AGENT_REV="$rev"
+  mkdir -p "$T/home/agent-logs"
   { printf 'env\tresult\tdate\trevision\tevidence\n'
-    for e in claude-code codex opencode orca kimi openhands aider; do printf '%s\tpass\t%s\tabc1234\tlog.txt\n' "$e" "$1"; done; } >"$REVAMP_AGENT_MATRIX"
+    for e in claude-code codex opencode orca kimi openhands aider; do
+      printf 'revamp-agent-check: %s %s pass\n' "$e" "$rev" >"$T/home/agent-logs/$e.txt"
+      printf '%s\tpass\t%s\t%s\t~/agent-logs/%s.txt\n' "$e" "$1" "$rev" "$e"
+    done; } >"$REVAMP_AGENT_MATRIX"
 }
 
 @test "S22 positive: seven agents with a recent pass row pass" {
@@ -1934,17 +2007,44 @@ agent_matrix() { # date for every env
   run story_S22; [ "$status" -eq 1 ]; [[ "$output" == *"0 of 7"* ]]
   agent_matrix 2026-11-30; sed -i.bak 's/^kimi\tpass/kimi\tfail/' "$T/agents.tsv"
   run story_S22; [ "$status" -eq 1 ]; [[ "$output" == *"6 of 7"* ]]
-  agent_matrix 2026-11-30; sed -i.bak 's/^aider\tpass\t2026-11-30\tabc1234\tlog.txt/aider\tpass\t2026-11-30\tabc1234\t/' "$T/agents.tsv"
+  agent_matrix 2026-11-30; sed -i.bak 's|^\(aider\tpass\t2026-11-30\t[0-9a-f]*\t\).*|\1|' "$T/agents.tsv"
   run story_S22; [ "$status" -eq 1 ]; [[ "$output" == *"6 of 7"* ]]
   rm "$T/agents.tsv"
   run story_S22; [ "$status" -eq 1 ]
 }
 
 @test "S22 false success: a newer fail row overrides an older pass, and a placeholder is no evidence" {
-  agent_matrix 2026-11-30; printf 'codex\tfail\t2026-12-05\tabc1234\tlog.txt\n' >>"$T/agents.tsv"
+  agent_matrix 2026-11-30; printf 'codex\tfail\t2026-12-05\t%s\t~/agent-logs/codex.txt\n' "$AGENT_REV" >>"$T/agents.tsv"
   run story_S22; [ "$status" -eq 1 ]; [[ "$output" == *"6 of 7"* ]]
-  agent_matrix 2026-11-30; sed -i.bak 's/^orca\tpass\t2026-11-30\tabc1234\tlog.txt/orca\tpass\t2026-11-30\t-\t-/' "$T/agents.tsv"
+  agent_matrix 2026-11-30; sed -i.bak 's|^orca\tpass\t2026-11-30\t.*|orca\tpass\t2026-11-30\t-\t-|' "$T/agents.tsv"
   run story_S22; [ "$status" -eq 1 ]; [[ "$output" == *"6 of 7"* ]]
+}
+
+@test "destructive readiness: same-day receipt reversal, so a later fail on the same date decides" {
+  agent_matrix 2026-12-05; printf 'codex\tfail\t2026-12-05\t%s\t~/agent-logs/codex.txt\n' "$AGENT_REV" >>"$T/agents.tsv"
+  run story_S22; [ "$status" -eq 1 ]; [[ "$output" == *"6 of 7"* ]]
+  restore_receipt 2026-12-05; printf '.codex\tno\t2026-12-05\n' >>"$T/restore.tsv"
+  run story_S23; [ "$status" -eq 1 ]; [[ "$output" == *"not identical"* ]]
+  # the reverse order: a fail, then a later same-day pass, releases
+  restore_receipt 2026-12-05; { printf '.codex\tno\t2026-12-05\n'; cat "$T/restore.tsv"; } >"$T/r2" && mv "$T/r2" "$T/restore.tsv"
+  run story_S23; [ "$status" -eq 0 ]
+}
+
+@test "destructive readiness: missing evidence, evidence for another agent or a commit not in agentbrew holds S22" {
+  agent_matrix 2026-12-05; rm "$T/home/agent-logs/kimi.txt"
+  run story_S22; [ "$status" -eq 1 ]; [[ "$output" == *"6 of 7"* ]]
+  agent_matrix 2026-12-05; cp "$T/home/agent-logs/codex.txt" "$T/home/agent-logs/kimi.txt"
+  run story_S22; [ "$status" -eq 1 ]; [[ "$output" == *"6 of 7"* ]]
+  agent_matrix 2026-12-05; sed -i.bak "s/^aider\tpass\t2026-12-05\t$AGENT_REV/aider\tpass\t2026-12-05\tdeadbee/" "$T/agents.tsv"
+  printf 'revamp-agent-check: aider deadbee pass\n' >"$T/home/agent-logs/aider.txt"
+  run story_S22; [ "$status" -eq 1 ]; [[ "$output" == *"6 of 7"* ]]
+}
+
+@test "destructive readiness: a target absent from this Mac is deferred, and no target at all is incomplete" {
+  restore_receipt 2026-12-05; rm -rf "$T/home/.kiro"; sed -i.bak '/^\.kiro/d' "$T/restore.tsv"
+  run story_S23; [ "$status" -eq 0 ]
+  rm -rf "$T/home/.claude" "$T/home/.claude.json" "$T/home/.codex" "$T/home/.config/opencode"
+  run story_S23; [ "$status" -eq 2 ]
 }
 
 @test "S22 unavailable evidence: a wrong header is incomplete" {
@@ -1953,7 +2053,8 @@ agent_matrix() { # date for every env
   [ "$status" -eq 2 ]
 }
 
-restore_receipt() { # date for every target
+restore_receipt() { # date for every target; the targets exist in the fixture home
+  mkdir -p "$T/home/.claude" "$T/home/.codex" "$T/home/.config/opencode" "$T/home/.kiro"; : >"$T/home/.claude.json"
   for t in .claude .claude.json .codex .config/opencode .kiro; do printf '%s\tyes\t%s\n' "$t" "$1"; done >"$REVAMP_RESTORE_RECEIPT"
 }
 
@@ -1972,7 +2073,7 @@ restore_receipt() { # date for every target
   restore_receipt 2026-10-01
   run story_S23; [ "$status" -eq 1 ]; [[ "$output" == *"days old"* ]]
   restore_receipt 2026-11-27; sed -i.bak 's/^\.codex\tyes/.codex\tno/' "$T/restore.tsv"
-  run story_S23; [ "$status" -eq 1 ]; [[ "$output" == *"missing an identical row"* ]]
+  run story_S23; [ "$status" -eq 1 ]; [[ "$output" == *"not identical"* ]]
   rm "$T/restore.tsv"
   run story_S23; [ "$status" -eq 1 ]; [[ "$output" == *"not been rehearsed"* ]]
 }
@@ -2049,12 +2150,135 @@ run_metrics() { run bash "$REAL_DIR/metrics.sh" --results "$M/last-run.tsv" --ou
   jq -e -s '[.[] | select(.properties.name == "net_upkeep_pct_of_baseline")][0].properties | .readable == false' "$M/events.jsonl"
 }
 
-@test "metrics: decisions waiting on the owner count only pending rows" {
+gauge() { # name -> its properties from the last dry run
+  jq -c -s --arg g "$1" '[.[] | select(.event == "revamp.gauge" and .properties.name == $g)][0].properties' "$M/events.jsonl"
+}
+
+@test "health pivot boundaries: decisions waiting on the owner count pending rows, overdue only past due" {
   metrics_fixture
-  printf 'id\tanswer\tsource\nQ1\ta\towner 2026-12-07\nD2\tx\tpending owner yes, before M1\nD3\ty\tpending owner step, before M4\n' >"$REVAMP_DECISIONS"
-  REVAMP_GAUGES='owner_decisions_open|health|decisions|down|0' run_metrics --dry-run
+  printf 'id\tanswer\tsource\tdue\ttrigger\nQ1\ta\towner 2026-12-07\t-\t-\nD2\tx\tpending owner yes\t2026-01-01\t-\nD3\ty\tpending owner step\t2027-06-01\t-\nD5\tz\ton trigger\ton trigger\ta pivot fires\n' >"$REVAMP_DECISIONS"
+  REVAMP_GAUGES='owner_decisions_open|health|decisions|down|0
+owner_decisions_overdue|health|decisions|down|0' run_metrics --dry-run
   [ "$status" -eq 0 ]
-  jq -e -s '[.[] | select(.properties.name == "owner_decisions_open")][0].properties | .value == 2' "$M/events.jsonl"
+  gauge owner_decisions_open | jq -e '.value == 2'
+  gauge owner_decisions_overdue | jq -e '.value == 1'
+  # the old 3-column register is unreadable, never 0
+  printf 'id\tanswer\tsource\nD2\tx\tpending owner yes\n' >"$REVAMP_DECISIONS"
+  REVAMP_GAUGES='owner_decisions_overdue|health|decisions|down|0' run_metrics --dry-run
+  gauge owner_decisions_overdue | jq -e '.readable == false'
+}
+
+stub_gh_files() { # gh pr list / run list read $T/gh-prs.json and $T/gh-runs.json
+  stub gh <<'SH'
+case "$1 $2" in "pr list") cat "$FIX/gh-prs.json" ;; "run list") cat "$FIX/gh-runs.json" ;; *) exit 1 ;; esac
+SH
+}
+
+@test "health pivot boundaries: 1 of 19 CI runs reads 5.2, timed_out counts, skipped and cancelled do not" {
+  metrics_fixture; stub_gh_files
+  jq -n '[{conclusion: "success"}] + [range(17) | {conclusion: "failure"}] + [{conclusion: "timed_out"}, {conclusion: "skipped"}, {conclusion: "cancelled"}] | map(. + {status: "completed"})' >"$T/gh-runs.json"
+  REVAMP_GAUGES='main_ci_success_pct|health|pct|up|95' run_metrics --dry-run
+  gauge main_ci_success_pct | jq -e '.readable == true and .value == 5.2'
+}
+
+@test "health pivot boundaries: an even count of PRs has the mean of the two middle lead times, and a full page is unreadable" {
+  metrics_fixture; stub_gh_files
+  jq -n '[{number: 1, createdAt: "2026-11-01T00:00:00Z", mergedAt: "2026-11-01T02:00:00Z"}, {number: 2, createdAt: "2026-11-01T00:00:00Z", mergedAt: "2026-11-01T04:00:00Z"}]
+    | map(. + {body: "", closingIssuesReferences: [], comments: [], headRefOid: "abc1234", statusCheckRollup: []})' >"$T/gh-prs.json"
+  REVAMP_GAUGES='pr_lead_time_median_h|health|hours|down|24' run_metrics --dry-run
+  gauge pr_lead_time_median_h | jq -e '.readable == true and .value == 3'
+  REVAMP_GH_LIMIT=2 REVAMP_GAUGES='pr_lead_time_median_h|health|hours|down|24
+open_prs_older_7d|health|prs|down|0' run_metrics --dry-run
+  gauge pr_lead_time_median_h | jq -e '.readable == false'
+  gauge open_prs_older_7d | jq -e '.readable == false'
+}
+
+@test "collector evidence parity: the judge gauge agrees with story S05 on valid and invalid verdicts" {
+  metrics_fixture; stub_gh_files
+  local good bad
+  good="$(jq -n --arg b "$(two_rounds)" '{number: 1, body: $b, createdAt: "2026-11-01T00:00:00Z", mergedAt: "2026-11-01T01:00:00Z", closingIssuesReferences: [{number: 3}], comments: [], headRefOid: "abc1234ff", statusCheckRollup: [{conclusion: "SUCCESS"}]}')"
+  bad="$(jq -n --arg b "$(verdict alpha 99/10 1; verdict beta 99/10 1)" '{number: 2, body: $b, createdAt: "2026-11-01T00:00:00Z", mergedAt: "2026-11-01T01:00:00Z", closingIssuesReferences: [{number: 3}], comments: [], headRefOid: "abc1234ff", statusCheckRollup: [{conclusion: "SUCCESS"}]}')"
+  jq -n --argjson g "$good" --argjson b "$bad" '[$g, $b]' >"$T/gh-prs.json"
+  REVAMP_GAUGES='prs_14d_two_judges_pct|S05|pct|up|100' run_metrics --dry-run
+  gauge prs_14d_two_judges_pct | jq -e '.readable == true and .value == 50'
+}
+
+@test "collector evidence parity: a clean goal in the S02 record format counts once, and a git failure is unreadable" {
+  metrics_fixture
+  printf '%s\n' '{"goal":"a","finished":"2026-11-01","outcome":"success","skill_edits":0}' \
+    '{"goal":"b","finished":"2026-11-02","outcome":"failed","skill_edits":0}' \
+    '{"goal":"c","finished":"2026-11-03","outcome":"success","skill_edits":2}' >"$REVAMP_GOAL_LOG"
+  REVAMP_GAUGES='goals_zero_skill_edits_28d|S02|goals|up|1' run_metrics --dry-run
+  gauge goals_zero_skill_edits_28d | jq -e '.readable == true and .value == 1'
+  REVAMP_REF=no-such-ref REVAMP_GAUGES='tasks_md_files_in_tooling|S06|files|down|0
+plan_files_in_repos|S19|files|down|0
+eval_only_commits_28d|S02|commits|down|1' run_metrics --dry-run
+  jq -e -s '[.[] | select(.event == "revamp.gauge")] | length == 3 and all(.properties.readable == false)' "$M/events.jsonl"
+}
+
+@test "pre-change baseline gate: 8 valid weeks read 8; duplicate or future weeks are unreadable; 101 of 400 reads 25.2" {
+  metrics_fixture
+  upkeep_fixture 100 26 0 0 25 0 0 25 0 0 25 0 0
+  REVAMP_GAUGES='upkeep_baseline_weeks|S03|weeks|up|8
+net_upkeep_pct_of_baseline|S04|pct|down|25' run_metrics --dry-run
+  gauge upkeep_baseline_weeks | jq -e '.readable == true and .value == 8'
+  gauge net_upkeep_pct_of_baseline | jq -e '.readable == true and .value == 25.2'
+  upkeep_edit '.weeks[1] = .weeks[0]'
+  REVAMP_GAUGES='upkeep_baseline_weeks|S03|weeks|up|8' run_metrics --dry-run
+  gauge upkeep_baseline_weeks | jq -e '.readable == false'
+  upkeep_fixture 100 26 0 0 25 0 0 25 0 0 25 0 0
+  upkeep_edit '.weeks += [{week: "2026-W46", start: "2026-11-09", gross: 1, bot: 0, revamp: 0, self_made: 1, complete: true}]'
+  REVAMP_GAUGES='upkeep_baseline_weeks|S03|weeks|up|8' run_metrics --dry-run
+  gauge upkeep_baseline_weeks | jq -e '.readable == false'
+}
+
+@test "pre-change baseline gate: story S03 says the 4-week outcome waits while 8 baseline weeks exist" {
+  upkeep_fixture 100 26 0 0 25 0 0 25 0 0 25 0 0
+  upkeep_edit '.first_rule_change = "2026-11-02"'
+  run story_S03
+  [ "$status" -eq 1 ]
+  [ "$(upkeep_baseline_weeks)" = 8 ]
+}
+
+stub_posthog() { # curl stub: the run query reads $T/ph-run.json, tile queries $T/ph-tile.json
+  stub curl <<'SH'
+cat >/dev/null; body=""; while [ $# -gt 0 ]; do [ "$1" = --data-binary ] && body="$2"; shift; done
+case "$body" in *"SELECT DISTINCT"*) cat "$FIX/ph-run.json" ;; *) cat "$FIX/ph-tile.json" ;; esac
+SH
+}
+all_run_ids() { # every gauge name and story id the run must hold, as HogQL rows
+  { sed -n "/^GAUGES='/,/'\$/p" "$REAL_DIR/metrics.sh" | sed "s/^GAUGES='//; s/'\$//" | cut -d'|' -f1
+    sed -n 's/^| \(S[0-9][0-9]*\) |.*/\1/p' "$REAL_DIR/STORIES.md"; } | jq -R . | jq -s 'map([.])'
+}
+
+@test "dashboard run verification: check exits 4 on an error, an empty result or a missing gauge, and 0 on a full run" {
+  metrics_fixture; stub_posthog
+  export POSTHOG_PERSONAL_KEY=phx_testkeyabcdefghijklmnopqrstu
+  echo '{"results": [[1]], "columns": ["n"]}' >"$T/ph-tile.json"
+  all_run_ids | jq '{results: .}' >"$T/ph-run.json"
+  run bash "$REAL_DIR/posthog-dashboard.sh" check --run r123
+  [ "$status" -eq 0 ]; [[ "$output" == *"run r123: all"* ]]
+  all_run_ids | jq '{results: (. - [["stories_green"]])}' >"$T/ph-run.json"
+  run bash "$REAL_DIR/posthog-dashboard.sh" check --run r123
+  [ "$status" -eq 4 ]; [[ "$output" == *"missing in PostHog: stories_green"* ]]
+  all_run_ids | jq '{results: .}' >"$T/ph-run.json"
+  echo '{"results": [], "columns": ["n"]}' >"$T/ph-tile.json"
+  run bash "$REAL_DIR/posthog-dashboard.sh" check --run r123
+  [ "$status" -eq 4 ]
+  echo '{"detail": "unavailable"}' >"$T/ph-tile.json"
+  run bash "$REAL_DIR/posthog-dashboard.sh" check --run r123
+  [ "$status" -eq 4 ]; [[ "$output" == *"error: unavailable"* ]]
+  run bash "$REAL_DIR/posthog-dashboard.sh" check --run latest
+  [ "$status" -eq 4 ]
+  [[ "$output" != *testkeyabcdef* ]]
+}
+
+@test "dashboard run verification: the goal tile shows every story as its target" {
+  run bash "$REAL_DIR/posthog-dashboard.sh" tiles
+  [ "$status" -eq 0 ]
+  local n; n="$(grep -cE '^\| S[0-9]+ \|' "$REAL_DIR/STORIES.md")"
+  jq -e --argjson n "$n" '.tiles[0].query.chartSettings.goalLines[0].value == $n' <<<"$output"
+  diff <(jq -S . <<<"$output") <(jq -S . "$REAL_DIR/posthog-tiles.json")
 }
 
 @test "metrics: reverted merges are unreadable when a repo has no readable default ref" {
@@ -2274,7 +2498,7 @@ restore_rehearsal_age_days|S23|days|down|30' run_metrics --dry-run
   diff <(bash "$REAL_DIR/posthog-dashboard.sh" tiles) "$REAL_DIR/posthog-tiles.json"
 }
 
-@test "dashboard: every story S01-S19 has a tile with its theory, and every gauge is charted" {
+@test "dashboard: every story in STORIES.md has a tile with its theory, and every gauge is charted" {
   local s g
   for s in $(sed -n 's/^| \(S[0-9][0-9]*\) |.*/\1/p' "$REAL_DIR/STORIES.md"); do
     jq -e --arg s "Revamp $s:" '[.tiles[] | select(.name | startswith($s)) | select(.description | test("^Theory: we believe .+Success: .+Pivot: "))] | length == 1' "$REAL_DIR/posthog-tiles.json" >/dev/null \
@@ -2294,7 +2518,7 @@ restore_rehearsal_age_days|S23|days|down|30' run_metrics --dry-run
   done
   jq -e '[.tiles[].query | select(.kind == "DataTableNode") | .source.query | capture("^SELECT (?<c>.*) FROM events").c | [scan(" AS [a-z_]+")] | length] | all(. <= 6)' "$REAL_DIR/posthog-tiles.json" >/dev/null
   jq -e '[.tiles[] | select(.name == "Revamp: latest value per gauge") | .query.source.query | test("not readable yet")] == [true]' "$REAL_DIR/posthog-tiles.json" >/dev/null
-  jq -e '.tiles[0].query.chartSettings.goalLines[0].value == 19' "$REAL_DIR/posthog-tiles.json" >/dev/null
+  jq -e --argjson n "$(grep -cE '^\| S[0-9]+ \|' "$REAL_DIR/STORIES.md")" '.tiles[0].query.chartSettings.goalLines[0].value == $n and (.tiles[0].name | contains("of \($n)"))' "$REAL_DIR/posthog-tiles.json" >/dev/null
 }
 
 @test "dashboard: a story missing from METRICS.md shows as a missing theory, not a silent pass" {

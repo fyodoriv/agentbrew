@@ -60,7 +60,12 @@ TASK_MIGRATION="${REVAMP_TASK_MIGRATION:-$DATA_DIR/task-migration.tsv}"
 # The agents every tool must work in (owner rule, 2026-12-06).
 read -r -a AGENT_ENVS <<<"${REVAMP_AGENT_ENVS:-claude-code codex opencode orca kimi openhands aider}"
 # What the agent-config restore rehearsal must cover (plan: "If something goes wrong").
+# A target that does not exist on this Mac is deferred to the first Mac that has it.
 read -r -a RESTORE_TARGETS <<<"${REVAMP_RESTORE_TARGETS:-.claude .claude.json .codex .config/opencode .kiro}"
+# GitHub owner of the three app repos (S07 reads their issues).
+APP_GH_OWNER="${REVAMP_APP_GH_OWNER:-fyodoriv}"
+# Pages of the daily report: the stable private page (task #1671). Empty = any claude.ai artifact page.
+DAILY_REPORT_URL="${REVAMP_DAILY_REPORT_URL:-}"
 OWNER_MINUTES_MAX="${REVAMP_OWNER_MINUTES_MAX:-230}"
 # The four upstream contributions named in milestone M14.
 M14_CONTRIBUTIONS=(X07 X08 X14 X26)
@@ -870,11 +875,19 @@ story_S02() {
   # The story is about a good goal that ends with no edit, so one must be on record.
   # GOAL_LOG lines: {"goal", "finished": "YYYY-MM-DD", "outcome": "success", "skill_edits": N}.
   [ -r "$GOAL_LOG" ] || { red "no goal retro record at $GOAL_LOG"; return; }
-  local since n
-  since="$(date -j -v-28d -f %F "$TODAY" +%F 2>/dev/null)" || { incomplete "cannot compute the 4-week window"; return; }
-  n="$(jq -rs --arg since "$since" '[.[] | select(.outcome == "success" and .finished >= $since and (.skill_edits | type) == "number" and .skill_edits == 0)] | length' "$GOAL_LOG" 2>/dev/null)" \
-    || { incomplete "goal retro record is not JSON lines: $GOAL_LOG"; return; }
+  local n
+  n="$(clean_goals_28d)" || { incomplete "goal retro record is not JSON lines, or the 4-week window cannot be computed: $GOAL_LOG"; return; }
   [ "$n" -gt 0 ] || { red "no successful goal in the last 4 weeks ended with zero skill edits"; return; }
+}
+
+# Successful goals in the 28 days before TODAY that ended with zero skill edits.
+# Story S02 and the goals_zero_skill_edits_28d gauge both use it, so they cannot disagree.
+clean_goals_28d() {
+  local since
+  [ -r "$GOAL_LOG" ] || return 1
+  since="$(date -j -v-28d -f %F "$TODAY" +%F 2>/dev/null || date -d "$TODAY - 28 days" +%F 2>/dev/null)" || return 1
+  jq -rs --arg since "$since" --arg today "$TODAY" '[.[] | select(.outcome == "success" and (.finished | type) == "string"
+    and .finished >= $since and .finished <= $today and (.skill_edits | type) == "number" and .skill_edits == 0)] | length' "$GOAL_LOG" 2>/dev/null
 }
 
 upkeep_json() {
@@ -906,7 +919,8 @@ WEEK_PROBLEMS_JQ='def day: strptime("%Y-%m-%d") | mktime;
         (if ([$w.gross, $w.bot, $w.revamp, $w.self_made] | all(type == "number"))
             and ($w.self_made != $w.gross - $w.bot - $w.revamp)
          then "\($id) self_made is not gross - bot - revamp" else empty end),
-        (if $w.complete != true then "\($id) is not marked complete" else empty end) )),
+        (if $w.complete != true then "\($id) is not marked complete" else empty end),
+        (if ($w.start | isdate) and (($w.start | day) + 604800 > ($today | day)) then "\($id) has not ended yet on \($today)" else empty end) )),
   ([.weeks[] | objects | .week] | group_by(.) | map(select(length > 1) | .[0]) | .[] | "\(.) appears more than once"),
   ([.weeks[] | objects | select(.start | isdate) | .start | day] | sort | . as $s
     | range(1; length) | select($s[.] - $s[. - 1] != 604800)
@@ -927,11 +941,22 @@ WEEK_WINDOWS_JQ='def day: strptime("%Y-%m-%d") | mktime;
      ([$c[] | .gross - .bot - .revamp] | add // 0),
      ([$c[] | .revamp] | add // 0)] | @tsv'
 
+week_problems() { jq -r --arg today "$TODAY" "$WEEK_PROBLEMS_JQ" 2>&1 | head -3 | paste -sd ';' -; }
+
+# Valid weeks that end on or before the first rule change (at most 8): the
+# baseline the M3 rules wait for. Prints the count, or fails on an invalid report.
+upkeep_baseline_weeks() {
+  local out
+  out="$(upkeep_json 2>/dev/null)" || return 1
+  [ -z "$(week_problems <<<"$out")" ] || return 1
+  jq -r --arg today "$TODAY" "$WEEK_WINDOWS_JQ" <<<"$out" 2>/dev/null | cut -f1
+}
+
 # Prints the window numbers, or a RED reason. Shared by S03 and S04.
 upkeep_windows() {
   local out bad nums nb nc age before
   out="$(upkeep_json)" || return
-  bad="$(jq -r "$WEEK_PROBLEMS_JQ" <<<"$out" 2>&1 | head -3 | paste -sd ';' -)"
+  bad="$(week_problems <<<"$out")"
   [ -z "$bad" ] || { red "report weeks are invalid: $bad"; return; }
   nums="$(jq -r --arg today "$TODAY" "$WEEK_WINDOWS_JQ" <<<"$out" 2>&1)" || { red "report weeks cannot be read: $(last_line "$nums")"; return; }
   IFS=$'\t' read -r nb nc age before _ <<<"$nums"
@@ -955,13 +980,31 @@ story_S04() {
         printf "net upkeep cut %d%% (last 4 weeks %g = self-made %g + revamp %g, baseline %g per 4 weeks); target 75%%", (b > 0 ? int((1 - n / b) * 100 + 0.5) : 0), n, s, r, b }')"; return; }
 }
 
-# One PR body -> number of distinct judges with a verdict block scored 8, 9 or 10 out of 10.
-# The block is the judges' own output: "Judge: <name>" then "Score: <n>/10".
-judges_8plus() {
-  grep -oiE 'judge:[[:space:]]*[A-Za-z0-9_.@-]+[[:space:]|,;]*score:[[:space:]]*[0-9]+[[:space:]]*/[[:space:]]*[0-9]+' <<<"$1" \
-    | sed -E 's/^[^:]*:[[:space:]]*([^[:space:]|,;]+).*:[[:space:]]*([0-9]+)[[:space:]]*\/[[:space:]]*([0-9]+)$/\1 \2 \3/' \
-    | awk '$3 == 10 && $2 >= 8 && $2 <= 10 { k = tolower($1); if (!(k in s)) { s[k] = 1; n++ } } END { print n + 0 }'
-}
+# The PR judge gate (owner, 2026-12-06): two different judges at 8+/10 in each of
+# the last two rounds, the last round on the merged head, and every check green.
+# The gate (#1670) posts one block per judge, in the PR body or a comment:
+#   PR-JUDGE-VERDICT
+#   Judge: <name>
+#   Score: <n>/10
+#   Head: <commit sha the judge read>
+#   Round: <n>
+# A block missing a line, or with a score over 10, does not count. Story S05 and the
+# prs_14d_two_judges_pct gauge both use these jq functions on gh pr list JSON.
+PR_GATE_JQ='def field($k): (capture("(?m)^" + $k + ":[ \t]*(?<v>[^ \t\r\n]+)[ \t]*\r?$") | .v) // null;
+  def verdicts: [((.body // "") + "\n" + ([.comments[]?.body // ""] | join("\n"))) | split("PR-JUDGE-VERDICT")[1:][]
+    | {j: field("Judge"), s: field("Score"), h: field("Head"), r: field("Round")}
+    | select((.j // "" | test("^[A-Za-z0-9_.@-]+$")) and (.s // "" | test("^([0-9]|10)/10$"))
+        and (.h // "" | test("^[0-9a-f]{7,40}$")) and (.r // "" | test("^[0-9]+$")))
+    | {j: (.j | ascii_downcase), s: (.s | split("/")[0] | tonumber), h, r: (.r | tonumber)}];
+  def round_ok($v; $r): [$v[] | select(.r == $r)] | group_by(.j) | map(min_by(.s)) | length >= 2 and all(.s >= 8);
+  def judge_problems: (.headRefOid // "") as $head | verdicts as $v | ($v | map(.r) | max) as $R
+    | if $R == null then "no complete PR-JUDGE-VERDICT block (Judge, Score n/10, Head, Round)"
+      else (if round_ok($v; $R) and round_ok($v; $R - 1) then empty else "the last two judge rounds do not each have two different judges at 8+/10" end),
+           (if ($head != "") and ([$v[] | select(.r == $R) | .h] | all(. as $h | $head | startswith($h))) then empty else "the last judge round did not read the merged head" end)
+      end;
+  def check_problems: (.statusCheckRollup // []) | if length == 0 then "no check results"
+    elif all(((.conclusion // .state // "") | ascii_upcase) as $c | ["SUCCESS", "SKIPPED", "NEUTRAL"] | index($c)) then empty
+    else "a check did not pass" end;'
 
 # gh lists at most GH_LIMIT items; a full page means some were not read.
 gh_list_full() { [ "$(jq 'length' <<<"$1")" -ge "$GH_LIMIT" ]; }
@@ -971,18 +1014,17 @@ story_S05() {
   local repo json since num body refs total=0 bad=0
   since="$(date -v-14d +%F)"
   for repo in "${GH_REPOS[@]}"; do
-    json="$(gh pr list -R "$repo" --state merged --limit "$GH_LIMIT" --search "merged:>=$since" --json number,body,closingIssuesReferences 2>&1)" \
+    json="$(gh pr list -R "$repo" --state merged --limit "$GH_LIMIT" --search "merged:>=$since" --json number,body,closingIssuesReferences,comments,headRefOid,statusCheckRollup 2>&1)" \
       || { incomplete "gh could not list merged PRs in $repo: $(last_line "$json")"; return; }
     jq -e 'type == "array"' >/dev/null 2>&1 <<<"$json" || { incomplete "gh gave no PR list for $repo"; return; }
     ! gh_list_full "$json" || { incomplete "$repo has $GH_LIMIT or more merged PRs in 14 days; the rest were not read"; return; }
-    while IFS=$'\t' read -r num refs body; do
+    while IFS=$'\t' read -r num refs probs; do
       [ -n "$num" ] || continue
       total=$((total + 1))
       # GitHub resolves "Closes #N" itself; a reference it did not resolve does not count.
       [ "$refs" -gt 0 ] || { echo "  $repo#$num: closes no issue that GitHub resolved" >&2; bad=$((bad + 1)); }
-      [ "$(judges_8plus "$body")" -ge 2 ] \
-        || { echo "  $repo#$num: fewer than two distinct judges scored 8+/10" >&2; bad=$((bad + 1)); }
-    done < <(jq -r '.[] | [.number, ((.closingIssuesReferences // []) | length), ((.body // "") | gsub("[\r\n\t]+"; " "))] | @tsv' <<<"$json")
+      [ -z "$probs" ] || { echo "  $repo#$num: $probs" >&2; bad=$((bad + 1)); }
+    done < <(jq -r "$PR_GATE_JQ"' .[] | [.number, ((.closingIssuesReferences // []) | length), ([judge_problems, check_problems] | join("; "))] | @tsv' <<<"$json")
   done
   [ "$total" -gt 0 ] || { incomplete "no PR merged in 14 days in ${GH_REPOS[*]}; nothing to check"; return; }
   [ "$bad" -eq 0 ] || { red "$bad problems in $total recently merged PRs"; return; }
@@ -1018,8 +1060,10 @@ story_S06() {
 }
 
 # Owner answer Q3 (2026-12-07): issues everywhere. Each app tracks no TASKS.md,
-# declares the github-issues backend, calls no npm tasks.md package, and its
-# migration row shows every old task became an issue.
+# declares the github-issues backend, calls no npm tasks.md package, and the
+# migration record maps every open task of its last TASKS.md to its own issue.
+# data/task-migration.tsv columns: app src_rev task issue. src_rev is the app commit
+# whose TASKS.md was moved; task is the text after "- [ ] " on that task's line.
 app_backend() { # repo: prints the declared task backend, empty when none
   local r="$1" b
   b="$(sed -n 's/^task_backend: *\([A-Za-z0-9_-]*\).*/\1/p' "$r/Agentfile.yaml" 2>/dev/null | head -1)"
@@ -1040,13 +1084,37 @@ story_S07() {
       1) ;;
       *) incomplete "rg could not search $app"; return ;;
     esac
-    [ -r "$TASK_MIGRATION" ] || { red "no task migration record ($TASK_MIGRATION)"; return; }
-    row="$(awk -F'\t' -v a="$app" 'NR > 1 && $1 == a' "$TASK_MIGRATION")"
-    [ -n "$row" ] || { red "$app has no row in the task migration record"; return; }
-    before="$(awk -F'\t' '{ print $2 }' <<<"$row")"; made="$(awk -F'\t' '{ print $3 }' <<<"$row")"
-    [[ "$before" =~ ^[0-9]+$ && "$made" =~ ^[0-9]+$ ]] || { red "$app migration row has no task counts"; return; }
-    [ "$made" -ge "$before" ] || { red "$app moved $made of $before tasks to issues"; return; }
+    task_migration_ok "$app" "$r" || return
   done
+}
+
+task_migration_ok() { # app repo -> 0 when every open task of the moved TASKS.md has its own issue with the five fields
+  local app="$1" r="$2" rows revs rev src mapped lost extra dup json bad
+  [ -r "$TASK_MIGRATION" ] || { red "no task migration record ($TASK_MIGRATION)"; return; }
+  [ "$(head -1 "$TASK_MIGRATION")" = $'app\tsrc_rev\ttask\tissue' ] || { incomplete "the task migration record header is wrong"; return; }
+  rows="$(awk -F'\t' -v a="$app" 'NR > 1 && $1 == a' "$TASK_MIGRATION")"
+  [ -n "$rows" ] || { red "$app has no rows in the task migration record"; return; }
+  revs="$(cut -f2 <<<"$rows" | sort -u)"
+  [ "$(wc -l <<<"$revs" | tr -d ' ')" = 1 ] || { red "$app migration rows name more than one source commit"; return; }
+  rev="$revs"
+  src="$(git -C "$r" show "$rev:TASKS.md" 2>/dev/null)" || { red "$app source commit $rev has no TASKS.md"; return; }
+  src="$(sed -n 's/^- \[ \] //p' <<<"$src" | sort)"
+  mapped="$(cut -f3 <<<"$rows" | sort)"
+  lost="$(comm -23 <(printf '%s\n' "$src") <(printf '%s\n' "$mapped") | grep -c . || true)"
+  extra="$(comm -13 <(printf '%s\n' "$src") <(printf '%s\n' "$mapped") | grep -c . || true)"
+  [ "$lost" = 0 ] || { red "$app lost $lost of $(grep -c . <<<"$src") tasks in the move (no issue row)"; return; }
+  [ "$extra" = 0 ] || { red "$app has $extra migration rows that match no task in $rev:TASKS.md"; return; }
+  cut -f4 <<<"$rows" | grep -qvE '^[1-9][0-9]*$' && { red "$app has a migration row without an issue number"; return; }
+  dup="$(cut -f4 <<<"$rows" | sort | uniq -d | head -1)"
+  [ -z "$dup" ] || { red "$app maps two tasks to the same issue #$dup"; return; }
+  need_cmd gh || return
+  json="$(gh issue list -R "$APP_GH_OWNER/$app" --state all --limit "$GH_LIMIT" --json number,body 2>&1)" \
+    || { incomplete "gh could not list issues in $APP_GH_OWNER/$app: $(last_line "$json")"; return; }
+  jq -e 'type == "array"' >/dev/null 2>&1 <<<"$json" || { incomplete "gh gave no issue list for $APP_GH_OWNER/$app"; return; }
+  ! gh_list_full "$json" || { incomplete "$APP_GH_OWNER/$app has $GH_LIMIT or more issues; the rest were not read"; return; }
+  bad="$(jq -r --argjson want "$(cut -f4 <<<"$rows" | jq -R -s 'split("\n") | map(select(length > 0) | tonumber)')" \
+    '($want - map(.number)) as $miss | ($miss[] | "#\(.) does not exist"), ([.[] | select(.number as $n | $want | index($n))] | '"$FIELDS_JQ"')' <<<"$json" | head -3 | paste -sd ';' -)"
+  [ -z "$bad" ] || { red "$app migrated issues are missing or incomplete: $bad"; return; }
 }
 
 is_native_exe() { [ -n "$1" ] && file -L "$1" 2>/dev/null | grep -qE 'Mach-O.*executable'; }
@@ -1249,47 +1317,80 @@ age_hours() { jq -nr --arg t "$1" --argjson now "$STORY_NOW" '($t | fromdateiso8
 # Age in days of a YYYY-MM-DD date, or fails.
 age_days() { jq -nr --arg d "$1" --argjson now "$STORY_NOW" '(($now - ($d | strptime("%Y-%m-%d") | mktime)) / 86400 | floor)' 2>/dev/null; }
 
-# The owner reads one private progress page a day, pivots first. The evening
-# reporter writes the receipt after each publish: {"url", "published", "pivots_first", "prs"}.
-story_S20() {
-  local j h
+# The owner reads one private progress page a day, pivots first, also on a day
+# with no merge. The reporter writes the receipt after each publish:
+# {"url", "published", "pivots_first", "prs": [{"repo", "number"}], "history": [published times]}.
+REPORT_LIMIT_S=$((36 * 3600))
+# Gaps over 36 hours between publishes (and up to now) in the last 7 days.
+REPORT_GAPS_JQ='[(.history // []) | map(fromdateiso8601) | sort | . + [$now] | . as $t
+  | range(1; length) | select($t[.] > $now - 7 * 86400 and $t[.] - $t[. - 1] > $lim)] | length'
+report_receipt() { # -> the receipt as one JSON line, or a RED or INCOMPLETE reason
+  local j
   [ -e "$DAILY_REPORT" ] || { red "no daily report has been published yet (no $DAILY_REPORT)"; return; }
   j="$(jq -c . "$DAILY_REPORT" 2>/dev/null)" && [ -n "$j" ] || { incomplete "the daily report receipt is empty or not valid JSON"; return; }
-  jq -e '.url | type == "string" and test("^https://claude\\.ai/")' <<<"$j" >/dev/null || { red "the daily report receipt has no claude.ai page url"; return; }
+  jq -e --arg want "$DAILY_REPORT_URL" '.url | type == "string" and test("^https://claude\\.ai/(code/)?artifact/[A-Za-z0-9_-]{6,}$")
+    and ($want == "" or . == $want)' <<<"$j" >/dev/null || { red "the daily report receipt does not name the private report page"; return; }
   jq -e '.pivots_first == true' <<<"$j" >/dev/null || { red "the daily report does not put pivot items first"; return; }
-  jq -e '.prs | type == "array"' <<<"$j" >/dev/null || { red "the daily report lists no merged PRs field"; return; }
-  h="$(age_hours "$(jq -r '.published // ""' <<<"$j")")" || { red "the daily report receipt has no valid published time"; return; }
-  [[ "$h" =~ ^-?[0-9]+$ ]] || { red "the daily report receipt has no valid published time"; return; }
-  [ "$h" -ge 0 ] || { red "the daily report time is in the future"; return; }
-  [ "$h" -le 36 ] || { red "the daily report is $h hours old (limit 36)"; return; }
+  jq -e '.prs | type == "array" and all(type == "object" and (.repo | type == "string" and test("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"))
+    and (.number | type == "number" and . > 0 and floor == .))' <<<"$j" >/dev/null || { red "the daily report receipt has no valid prs list"; return; }
+  jq -e '.published as $pub | ($pub | fromdateiso8601) as $p | (.history | type == "array")
+    and all(.history[]; type == "string" and fromdateiso8601 <= $p) and any(.history[]; . == $pub)' <<<"$j" >/dev/null 2>&1 \
+    || { red "the daily report receipt has no valid published time and history"; return; }
+  printf '%s\n' "$j"
+}
+story_S20() {
+  local j age late
+  j="$(report_receipt)" || return
+  age=$((STORY_NOW - $(jq -r '.published | fromdateiso8601' <<<"$j")))
+  [ "$age" -ge 0 ] || { red "the daily report time is in the future"; return; }
+  [ "$age" -le "$REPORT_LIMIT_S" ] || { red "the daily report is $((age / 3600)) h $((age % 3600 / 60)) min old (limit 36 h)"; return; }
+  late="$(jq -r --argjson now "$STORY_NOW" --argjson lim "$REPORT_LIMIT_S" "$REPORT_GAPS_JQ" <<<"$j")"
+  [ "$late" -lt 2 ] || { red "the daily report was late (over 36 h) $late times in 7 days"; return; }
 }
 
 # The owner's own typed time on tooling falls: the mean of the latest 4 weeks of
 # owner_minutes in the upkeep report is at most OWNER_MINUTES_MAX (plan: "Your time").
+# The weeks must pass the same checks as S03 (dated, distinct, consecutive, ended),
+# and the latest one must have ended less than 7 days before TODAY. The mean is not rounded.
 owner_minutes_mean() {
   local out
-  out="$(upkeep_json)" || return 1
-  jq -e '[.weeks[]? | select(.complete == true)] | sort_by(.start) | .[-4:]
+  out="$(upkeep_json 2>/dev/null)" || return 1
+  [ -z "$(week_problems <<<"$out")" ] || return 1
+  jq -er --arg today "$TODAY" 'def day: strptime("%Y-%m-%d") | mktime;
+    [.weeks[] | select(.complete == true)] | sort_by(.start) | .[-4:]
     | if length == 4 and all(.owner_minutes | type == "number" and . >= 0)
-      then (map(.owner_minutes) | add / 4 | floor) else error("no owner minutes") end' <<<"$out" 2>/dev/null
+        and (($today | day) - ((.[-1].start | day) + 604800) < 7 * 86400)
+      then (map(.owner_minutes) | add / 4) else error("no owner minutes") end' <<<"$out" 2>/dev/null
 }
 story_S21() {
   local m
   command -v upkeep-report >/dev/null 2>&1 || { red "no upkeep-report command yet (M3), so owner minutes are not measured"; return; }
-  m="$(owner_minutes_mean)" || { red "the upkeep report has no owner_minutes for its latest 4 complete weeks"; return; }
-  [ "$m" -le "$OWNER_MINUTES_MAX" ] || { red "owner minutes average $m a week over 4 weeks (target $OWNER_MINUTES_MAX)"; return; }
+  m="$(owner_minutes_mean)" || { red "the upkeep report has no valid owner_minutes for 4 distinct weeks, the latest ended within 7 days"; return; }
+  awk -v m="$m" -v x="$OWNER_MINUTES_MAX" 'BEGIN { exit !(m <= x) }' || { red "owner minutes average $m a week over 4 weeks (target $OWNER_MINUTES_MAX)"; return; }
 }
 
+# Rows are appended in the order the attempts ran. The newest row per key decides:
+# the latest date, and on the same date the later line. So a retry that fails after
+# a pass on the same day decides, and sorting the result text never breaks a tie.
+newest_row() { # file key-column -> for each key, its newest row (date in column 3)
+  awk -F'\t' -v k="$2" 'NR > 1 && $k != "" { if (!($k in d) || $3 >= d[$k]) { d[$k] = $3; row[$k] = $0 } }
+    END { for (x in row) print row[x] }' "$1"
+}
 # Every tool works in every agent the owner uses: the agent matrix has a pass row
 # for each agent, dated within 30 days. Columns: env result date revision evidence.
+# The revision must be an agentbrew commit, and the evidence a file on this Mac whose
+# own line "revamp-agent-check: <env> <revision> pass" binds it to that agent and revision.
 agent_envs_passing() {
-  local env n=0 d a
+  local env n=0 row res d rev ev a
   [ -r "$AGENT_MATRIX" ] || return 1
   for env in "${AGENT_ENVS[@]}"; do
-    # The newest row for this agent decides; it must be a pass with a commit and evidence.
-    d="$(awk -F'\t' -v e="$env" 'NR > 1 && $1 == e { print $3 "\t" $2 "\t" $4 "\t" $5 }' "$AGENT_MATRIX" | sort | tail -1 \
-      | awk -F'\t' '$2 == "pass" && $3 ~ /^[0-9a-f]{7,40}$/ && $4 != "" && $4 != "-" { print $1 }')"
-    [ -n "$d" ] || continue
+    row="$(newest_row "$AGENT_MATRIX" 1 | awk -F'\t' -v e="$env" '$1 == e')"
+    [ -n "$row" ] || continue
+    IFS=$'\t' read -r _ res d rev ev <<<"$row"
+    [ "$res" = pass ] && [[ "$rev" =~ ^[0-9a-f]{7,40}$ ]] || continue
+    git -C "$AGENTBREW" cat-file -e "$rev^{commit}" 2>/dev/null || continue
+    ev="${ev/#\~/$HOME_DIR}"
+    [ -f "$ev" ] && grep -qxF "revamp-agent-check: $env $rev pass" "$ev" || continue
     a="$(age_days "$d")" || continue
     [[ "$a" =~ ^[0-9]+$ ]] && [ "$a" -le 30 ] && n=$((n + 1))
   done
@@ -1300,27 +1401,35 @@ story_S22() {
   [ -r "$AGENT_MATRIX" ] || { red "no agent matrix ($AGENT_MATRIX)"; return; }
   [ "$(head -1 "$AGENT_MATRIX")" = $'env\tresult\tdate\trevision\tevidence' ] || { incomplete "the agent matrix header is wrong"; return; }
   n="$(agent_envs_passing)"
-  [ "$n" = "${#AGENT_ENVS[@]}" ] || { red "$n of ${#AGENT_ENVS[@]} agents have a pass row with a revision and evidence from the last 30 days"; return; }
+  [ "$n" = "${#AGENT_ENVS[@]}" ] || { red "$n of ${#AGENT_ENVS[@]} agents have a newest row that passes, with an agentbrew commit and evidence for that agent and commit, from the last 30 days"; return; }
 }
 
-# The agent-config backup restores byte-identical, rehearsed within 30 days.
-# Receipt columns: target identical date (one row per target).
+# The agent-config backup restores byte-identical, rehearsed within 30 days. Every
+# M6, M7 and M8 deletion waits for it. Receipt columns: target identical date, one row
+# per attempt, appended in order. Targets that do not exist on this Mac are deferred.
+restore_targets_here() {
+  local t
+  for t in "${RESTORE_TARGETS[@]}"; do [ ! -e "$HOME_DIR/$t" ] || echo "$t"; done
+}
 restore_rehearsal_age() {
-  local t d oldest=-1 a
+  local t row d oldest=-1 a targets
   [ -r "$RESTORE_RECEIPT" ] || return 1
-  for t in "${RESTORE_TARGETS[@]}"; do
-    # The newest row for this target decides; it must say identical = yes.
-    d="$(awk -F'\t' -v t="$t" '$1 == t { print $3 "\t" $2 }' "$RESTORE_RECEIPT" | sort | tail -1 | awk -F'\t' '$2 == "yes" { print $1 }')"
-    [ -n "$d" ] || return 1
+  targets="$(restore_targets_here)"
+  [ -n "$targets" ] || return 1
+  while read -r t; do
+    row="$( { echo header; cat "$RESTORE_RECEIPT"; } | newest_row /dev/stdin 1 | awk -F'\t' -v t="$t" '$1 == t')"
+    [ "$(cut -f2 <<<"$row")" = yes ] || return 1
+    d="$(cut -f3 <<<"$row")"
     a="$(age_days "$d")" || return 1
     [[ "$a" =~ ^[0-9]+$ ]] || return 1
     [ "$a" -gt "$oldest" ] && oldest="$a"
-  done
+  done <<<"$targets"
   echo "$oldest"
 }
 story_S23() {
   local a
+  [ -n "$(restore_targets_here)" ] || { incomplete "none of ${RESTORE_TARGETS[*]} exists on this Mac"; return; }
   [ -e "$RESTORE_RECEIPT" ] || { red "the agent-config restore has not been rehearsed (no $RESTORE_RECEIPT)"; return; }
-  a="$(restore_rehearsal_age)" || { red "the restore receipt is missing an identical row for one of: ${RESTORE_TARGETS[*]}"; return; }
+  a="$(restore_rehearsal_age)" || { red "the newest restore row is not identical = yes for one of: $(restore_targets_here | paste -sd ' ' -)"; return; }
   [ "$a" -le 30 ] || { red "the last full restore rehearsal is $a days old (limit 30)"; return; }
 }

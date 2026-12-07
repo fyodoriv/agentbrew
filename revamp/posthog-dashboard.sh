@@ -6,7 +6,8 @@
 #
 #   posthog-dashboard.sh tiles      print the tile definitions (JSON); posthog-tiles.json is this output
 #   posthog-dashboard.sh apply      create or update the dashboard and every tile (idempotent, by tile name)
-#   posthog-dashboard.sh check      run every tile's query and print rows per tile
+#   posthog-dashboard.sh check [--run rNNN]   run every tile's query and print rows per tile;
+#                                   exit 4 on a failed or empty tile, or a run missing a gauge or story
 #
 # apply and check need the owner's personal API key (phx_...), read from
 # POSTHOG_PERSONAL_KEY or the Keychain (service agentbrew, account
@@ -20,7 +21,7 @@ TAG="revamp"
 DAYS="${REVAMP_TILE_DAYS:-180}"
 
 # Plain label of every gauge in metrics.sh, shown on tiles instead of the raw gauge name.
-LABELS='stories_green|Stories green (of 23)
+LABELS='stories_green|Stories green
 undo_tags_on_origin|Repos with an undo tag on GitHub
 eval_only_commits_28d|Eval-only commits, worst skill-week
 goals_zero_skill_edits_28d|Goals with no skill edit, 28 days
@@ -59,7 +60,10 @@ commits_7d_human|Commits per week
 open_prs_older_7d|Open PRs older than a week
 reverted_merges_14d_pct|Reverted merges, % (14 days)
 ci_minutes_per_merge_7d|CI minutes per merged PR
-owner_decisions_open|Decisions waiting on you'
+owner_decisions_open|Decisions waiting on you
+owner_decisions_overdue|Decisions past their due date
+upkeep_baseline_weeks|Baseline weeks before the first rule (of 8)
+daily_report_late_7d|Daily report late (over 36 h), 7 days'
 labels_json() { jq -R -s 'split("\n") | map(select(length > 0) | split("|") | {key: .[0], value: .[1]}) | from_entries' <<<"$LABELS"; }
 LBL="$(labels_json)"
 
@@ -90,11 +94,13 @@ table() { # HogQL -> DataTableNode JSON
 }
 
 cmd_tiles() {
-  local th ti rows
+  local th ti rows ns
   th="$(theories)"; ti="$(titles)"; rows="$(gauge_rows)"
+  # The story count comes from STORIES.md, so the goal line, title and label always agree.
+  ns="$(jq 'length' <<<"$ti")"
   {
-    jq -n --argjson q "$(trend stories_green | jq '.chartSettings.goalLines = [{label: "Target: 19", value: 19}]')" '{name: "Revamp: stories green (of 19)", order: 0,
-      description: "How many of the 19 end-state stories pass, per day (max of the day'"'"'s runs). Target 19. Source: revamp.gauge stories_green from revamp/metrics.sh.", query: $q}'
+    jq -n --argjson q "$(trend stories_green | jq --argjson n "$ns" '.chartSettings.goalLines = [{label: "Target: \($n)", value: $n}]')" --argjson n "$ns" '{name: "Revamp: stories green (of \($n))", order: 0,
+      description: "How many of the \($n) end-state stories pass, per day (max of the day'"'"'s runs). Target \($n). Source: revamp.gauge stories_green from revamp/metrics.sh.", query: $q}'
     jq -n --argjson q "$(table "SELECT properties.story AS story, argMax(properties.status, timestamp) AS status, max(timestamp) AS last_run, argMax(properties.suite_rev, timestamp) AS suite_rev FROM events WHERE event = 'revamp.story' AND timestamp > now() - INTERVAL $DAYS DAY GROUP BY story ORDER BY story")" \
       '{name: "Revamp: latest status per story", order: 1, description: "The latest run'"'"'s status of each story (green, red, incomplete). Reasons stay local in revamp/last-run.tsv.", query: $q}'
     local names_arr labels_arr
@@ -176,26 +182,41 @@ cmd_apply() {
   echo "dashboard: $API/project/$PROJECT/dashboard/$dash_id"
 }
 
+# check [--run rNNN]: run every tile's query and print rows per tile. It exits 4 when a
+# tile query fails or returns no rows, and when the run (default: the last send, from
+# metrics.sh's sync file) is missing a story or a gauge that metrics.sh sends.
 cmd_check() {
   key_ok || return 1
-  local defs n q resp rows name
+  local defs n q resp rows name run fail=0 want_g want_s got
+  run="${1:-r$(cat "${REVAMP_LAST_SYNC:-$HOME/.local/state/revamp/metrics-last-sync}" 2>/dev/null)}"
+  [[ "$run" =~ ^r[0-9]+$ ]] || { echo "posthog-dashboard.sh: no run to check (send with metrics.sh first, or pass --run rNNN)" >&2; return 4; }
   defs="$(cmd_tiles)"
   n="$(jq '.tiles | length' <<<"$defs")"
   for i in $(seq 0 $((n - 1))); do
     name="$(jq -r --argjson i "$i" '.tiles[$i].name' <<<"$defs")"
     q="$(jq -c --argjson i "$i" '{query: .tiles[$i].query.source}' <<<"$defs")"
     resp="$(api POST /query/ --data-binary "$q")"
+    jq -e '(.results | type) == "array" and (.results | length) > 0' >/dev/null 2>&1 <<<"$resp" || fail=$((fail + 1))
     rows="$(jq -r 'if .results == null then "error: " + ((.detail // .error // "no results") | tostring | .[0:120])
       elif (.results | type) == "array" and (.results[0] | type) == "object" and (.results[0] | has("data"))
         then ([.results[] | .data | map(select(. != 0)) | length] | add | tostring) + " non-zero days, latest " + ([.results[] | (.data | last | tostring)] | join(","))
       else (.results | length | tostring) + " rows" + (if (.results | length) > 0 and (.columns[0] == "day") then ", latest " + (.results | last | map(if . == null then "not-readable-yet" else tostring end) | join(" ")) + (if (.results | length) == 1 then " (1 day so far: no trend yet)" else "" end) else "" end) end' <<<"$resp")"
     printf '%s\t%s\n' "$name" "$rows"
   done
+  # The run itself: every gauge name and every story id that metrics.sh sends must be there.
+  want_g="$(gauge_rows | cut -d'|' -f1 | sort)"
+  want_s="$(titles | jq -r 'keys[]' | sort)"
+  resp="$(api POST /query/ --data-binary "$(jq -nc --arg r "$run" '{query: {kind: "HogQLQuery", query: ("SELECT DISTINCT if(event = '"'"'revamp.gauge'"'"', properties.name, properties.story) FROM events WHERE event IN ('"'"'revamp.gauge'"'"', '"'"'revamp.story'"'"') AND properties.run_id = '"'"'" + $r + "'"'"' AND timestamp > now() - INTERVAL 30 DAY")}}')")"
+  got="$(jq -r '.results[]?[0]' <<<"$resp" 2>/dev/null | sort)"
+  local miss
+  miss="$(comm -23 <(printf '%s\n%s\n' "$want_g" "$want_s" | sort) <(printf '%s\n' "$got") | paste -sd ' ' -)"
+  if [ -n "$miss" ]; then echo "run $run: missing in PostHog: $miss"; fail=$((fail + 1)); else echo "run $run: all $(wc -l <<<"$want_g" | tr -d ' ') gauges and $(wc -l <<<"$want_s" | tr -d ' ') stories are in PostHog"; fi
+  [ "$fail" -eq 0 ] || { echo "posthog-dashboard.sh: check failed ($fail problems)" >&2; return 4; }
 }
 
 case "${1:-}" in
   tiles) cmd_tiles ;;
   apply) cmd_apply ;;
-  check) cmd_check ;;
+  check) shift; [ "${1:-}" = --run ] && shift; cmd_check "${1:-}" ;;
   *) echo "usage: posthog-dashboard.sh tiles|apply|check" >&2; exit 64 ;;
 esac

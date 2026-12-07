@@ -656,6 +656,9 @@ app_on_issues() { # app: no TASKS.md, github-issues backend, a migration row 5 -
   printf 'app\ttasks_before\tissues_made\tdate\napp1\tmany\t5\t2026-11-01\n' >"$REVAMP_TASK_MIGRATION"
   run story_S07
   [ "$status" -eq 1 ]; [[ "$output" == *"no task counts"* ]]
+  printf 'app\ttasks_before\tissues_made\tdate\napp1\t\t3\t3\n' >"$REVAMP_TASK_MIGRATION"
+  run story_S07
+  [ "$status" -eq 1 ]; [[ "$output" == *"no task counts"* ]]
 }
 
 @test "S07 backend from .agents/tasks.config.yaml also counts" {
@@ -1886,8 +1889,11 @@ daily_report() { # published time; writes a good receipt
   run story_S20; [ "$status" -eq 1 ]; [[ "$output" == *"published time"* ]]
 }
 
-@test "S20 unavailable evidence: a receipt that is not JSON is incomplete" {
+@test "S20 unavailable evidence: a receipt that is not JSON or empty is incomplete" {
   daily_report 2026-12-07T01:26:40Z; echo '{bad' >"$T/daily.json"
+  run story_S20
+  [ "$status" -eq 2 ]
+  : >"$T/daily.json"
   run story_S20
   [ "$status" -eq 2 ]
 }
@@ -1934,6 +1940,13 @@ agent_matrix() { # date for every env
   run story_S22; [ "$status" -eq 1 ]
 }
 
+@test "S22 false success: a newer fail row overrides an older pass, and a placeholder is no evidence" {
+  agent_matrix 2026-11-30; printf 'codex\tfail\t2026-12-05\tabc1234\tlog.txt\n' >>"$T/agents.tsv"
+  run story_S22; [ "$status" -eq 1 ]; [[ "$output" == *"6 of 7"* ]]
+  agent_matrix 2026-11-30; sed -i.bak 's/^orca\tpass\t2026-11-30\tabc1234\tlog.txt/orca\tpass\t2026-11-30\t-\t-/' "$T/agents.tsv"
+  run story_S22; [ "$status" -eq 1 ]; [[ "$output" == *"6 of 7"* ]]
+}
+
 @test "S22 unavailable evidence: a wrong header is incomplete" {
   agent_matrix 2026-11-30; sed -i.bak '1s/.*/env\tresult/' "$T/agents.tsv"
   run story_S22
@@ -1948,6 +1961,11 @@ restore_receipt() { # date for every target
   restore_receipt 2026-11-27
   run story_S23
   [ "$status" -eq 0 ]
+}
+
+@test "S23 false success: a newer non-identical row overrides an older identical one" {
+  restore_receipt 2026-11-27; printf '.codex\tno\t2026-12-01\n' >>"$T/restore.tsv"
+  run story_S23; [ "$status" -eq 1 ]
 }
 
 @test "S23 false success: an old rehearsal, a non-identical target or no receipt is red" {
@@ -2037,6 +2055,15 @@ run_metrics() { run bash "$REAL_DIR/metrics.sh" --results "$M/last-run.tsv" --ou
   REVAMP_GAUGES='owner_decisions_open|health|decisions|down|0' run_metrics --dry-run
   [ "$status" -eq 0 ]
   jq -e -s '[.[] | select(.properties.name == "owner_decisions_open")][0].properties | .value == 2' "$M/events.jsonl"
+}
+
+@test "metrics: reverted merges are unreadable when a repo has no readable default ref" {
+  metrics_fixture
+  stub gh <<<'echo "[{\"number\":1,\"body\":\"\",\"createdAt\":\"2026-12-06T00:00:00Z\",\"mergedAt\":\"2026-12-06T01:00:00Z\",\"closingIssuesReferences\":[]}]"'
+  REVAMP_GAUGES='reverted_merges_14d_pct|health|pct|down|2' run_metrics --dry-run
+  jq -e -s '[.[] | select(.properties.name == "reverted_merges_14d_pct")][0].properties | .readable == true and .value == 0' "$M/events.jsonl"
+  REVAMP_REF=no-such-ref REVAMP_GAUGES='reverted_merges_14d_pct|health|pct|down|2' run_metrics --dry-run
+  jq -e -s '[.[] | select(.properties.name == "reverted_merges_14d_pct")][0].properties | .readable == false' "$M/events.jsonl"
 }
 
 @test "metrics: apps on issues counts only apps with no TASKS.md and the issues backend" {

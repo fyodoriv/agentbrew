@@ -282,7 +282,7 @@ g_commits_7d_human() {
 g_apps_on_issues() {
   local a n=0 seen=0
   for a in "${TASKS_APPS[@]}"; do
-    need_repo "$APPS/$a" 2>/dev/null || continue
+    need_repo "$APPS/$a" 2>/dev/null || return 1
     seen=1
     git -C "$APPS/$a" ls-files --error-unmatch TASKS.md >/dev/null 2>&1 && continue
     [ "$(app_backend "$APPS/$a")" = github-issues ] && n=$((n + 1))
@@ -311,6 +311,7 @@ g_reverted_merges_14d_pct() {
   local r n=0 m
   for r in "${TOOL_REPOS[@]}"; do
     need_repo "$r" 2>/dev/null || return 1
+    git -C "$r" rev-parse --verify -q "$GIT_REF" >/dev/null || return 1
     n=$((n + $(git -C "$r" log "$GIT_REF" --since="$(days_ago 14)" --format='%s' 2>/dev/null | grep -c '^Revert ' || true)))
   done
   m="$(g_prs_merged_14d)" || return 1
@@ -326,7 +327,8 @@ g_ci_minutes_per_merge_7d() {
   done
   m="$(g_prs_merged_7d)" || return 1
   [ "${m:-0}" -gt 0 ] || return 1
-  jq -e --argjson m "$m" '[.[] | select(.status == "completed") | ((.updatedAt | fromdate) - (.startedAt | fromdate)) / 60] | add // 0 | . / $m | floor' <<<"$out"
+  jq -e --argjson m "$m" '[.[] | select(.status == "completed") | ((.updatedAt | fromdate) - (.startedAt | fromdate)) / 60]
+    | if length == 0 then error("no completed runs") else add / $m | floor end' <<<"$out"
 }
 g_owner_decisions_open() {
   # Rows in decisions.tsv still waiting on the owner (source starts with "pending").

@@ -1043,7 +1043,7 @@ story_S07() {
     [ -r "$TASK_MIGRATION" ] || { red "no task migration record ($TASK_MIGRATION)"; return; }
     row="$(awk -F'\t' -v a="$app" 'NR > 1 && $1 == a' "$TASK_MIGRATION")"
     [ -n "$row" ] || { red "$app has no row in the task migration record"; return; }
-    IFS=$'\t' read -r _ before made _ <<<"$row"
+    before="$(awk -F'\t' '{ print $2 }' <<<"$row")"; made="$(awk -F'\t' '{ print $3 }' <<<"$row")"
     [[ "$before" =~ ^[0-9]+$ && "$made" =~ ^[0-9]+$ ]] || { red "$app migration row has no task counts"; return; }
     [ "$made" -ge "$before" ] || { red "$app moved $made of $before tasks to issues"; return; }
   done
@@ -1254,7 +1254,7 @@ age_days() { jq -nr --arg d "$1" --argjson now "$STORY_NOW" '(($now - ($d | strp
 story_S20() {
   local j h
   [ -e "$DAILY_REPORT" ] || { red "no daily report has been published yet (no $DAILY_REPORT)"; return; }
-  j="$(jq -c . "$DAILY_REPORT" 2>/dev/null)" || { incomplete "the daily report receipt is not valid JSON"; return; }
+  j="$(jq -c . "$DAILY_REPORT" 2>/dev/null)" && [ -n "$j" ] || { incomplete "the daily report receipt is empty or not valid JSON"; return; }
   jq -e '.url | type == "string" and test("^https://claude\\.ai/")' <<<"$j" >/dev/null || { red "the daily report receipt has no claude.ai page url"; return; }
   jq -e '.pivots_first == true' <<<"$j" >/dev/null || { red "the daily report does not put pivot items first"; return; }
   jq -e '.prs | type == "array"' <<<"$j" >/dev/null || { red "the daily report lists no merged PRs field"; return; }
@@ -1286,7 +1286,9 @@ agent_envs_passing() {
   local env n=0 d a
   [ -r "$AGENT_MATRIX" ] || return 1
   for env in "${AGENT_ENVS[@]}"; do
-    d="$(awk -F'\t' -v e="$env" 'NR > 1 && $1 == e && $2 == "pass" && $4 != "" && $5 != "" { print $3 }' "$AGENT_MATRIX" | sort | tail -1)"
+    # The newest row for this agent decides; it must be a pass with a commit and evidence.
+    d="$(awk -F'\t' -v e="$env" 'NR > 1 && $1 == e { print $3 "\t" $2 "\t" $4 "\t" $5 }' "$AGENT_MATRIX" | sort | tail -1 \
+      | awk -F'\t' '$2 == "pass" && $3 ~ /^[0-9a-f]{7,40}$/ && $4 != "" && $4 != "-" { print $1 }')"
     [ -n "$d" ] || continue
     a="$(age_days "$d")" || continue
     [[ "$a" =~ ^[0-9]+$ ]] && [ "$a" -le 30 ] && n=$((n + 1))
@@ -1307,7 +1309,8 @@ restore_rehearsal_age() {
   local t d oldest=-1 a
   [ -r "$RESTORE_RECEIPT" ] || return 1
   for t in "${RESTORE_TARGETS[@]}"; do
-    d="$(awk -F'\t' -v t="$t" '$1 == t && $2 == "yes" { print $3 }' "$RESTORE_RECEIPT" | sort | tail -1)"
+    # The newest row for this target decides; it must say identical = yes.
+    d="$(awk -F'\t' -v t="$t" '$1 == t { print $3 "\t" $2 }' "$RESTORE_RECEIPT" | sort | tail -1 | awk -F'\t' '$2 == "yes" { print $1 }')"
     [ -n "$d" ] || return 1
     a="$(age_days "$d")" || return 1
     [[ "$a" =~ ^[0-9]+$ ]] || return 1

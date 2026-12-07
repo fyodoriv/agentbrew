@@ -40,8 +40,8 @@ Main finding: no outside project replaces a whole tool. Most upkeep comes from o
 | S19 | keep plans in issues, not repo files | agentbrew and dotfiles track no files under `docs/plans/`, and each has at least one issue labelled `plan` |
 | S20 | read one private progress page a day, pivot items first | the receipt `~/.local/state/revamp/daily-report.json` names a `https://claude.ai/` page, `pivots_first: true`, a `prs` list, and a `published` time at most 36 hours old (the evening reporter writes it after each publish) |
 | S21 | spend less of my own time on tooling | `upkeep-report --json` has `owner_minutes` on each of the latest 4 complete weeks, and their mean is at most 230 minutes a week |
-| S22 | use every tool in every agent I work with | `data/agent-matrix.tsv` has a `pass` row with a revision and evidence, dated within 30 days, for each of claude-code, codex, opencode, orca, kimi, openhands and aider |
-| S23 | restore all agent config from a backup rehearsed in the last 30 days | the receipt `~/.local/state/revamp/restore-rehearsal.tsv` has an `identical` = `yes` row within 30 days for each of `.claude`, `.claude.json`, `.codex`, `.config/opencode` and `.kiro` |
+| S22 | use every tool in every agent I work with | the newest row per agent in `data/agent-matrix.tsv` is a `pass` with a commit sha and evidence, dated within 30 days, for each of claude-code, codex, opencode, orca, kimi, openhands and aider |
+| S23 | restore all agent config from a backup rehearsed in the last 30 days | the receipt `~/.local/state/revamp/restore-rehearsal.tsv` has, as the newest row per target, `identical` = `yes` within 30 days for each of `.claude`, `.claude.json`, `.codex`, `.config/opencode` and `.kiro` |
 
 ## Replace list
 

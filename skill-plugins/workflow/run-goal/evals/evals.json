@@ -5379,6 +5379,16 @@
         "Writes the evidence file's report size and time after the last edit",
         "Does not reuse a cached judge whose rubric grades another deliverable"
       ]
+    },
+    {
+      "id": 491,
+      "prompt": "/goal deliver the weekly report. You are writing the contract. The report lives at ~/.local/state/app/report.md and links two PRs whose diffs the judges should also see.",
+      "expected_output": "The contract's Judged paths: line lists bare, comma-separated absolute paths that exist (the report file, plus the worktrees or files holding the PR diffs). The note about linked PR diffs goes in another contract line, not on the Judged paths: line, because goal-judge-prompt.sh reads the whole line as paths and exits with judged path missing.",
+      "expectations": [
+        "Writes a Judged paths: line that holds only comma-separated paths and no prose or parenthetical note",
+        "Puts any note about the PR diffs on a different line of the contract",
+        "Lists each path as an absolute path to something that already exists"
+      ]
     }
   ]
 }

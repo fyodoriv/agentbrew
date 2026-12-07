@@ -5356,6 +5356,17 @@
         "Merges the base branch before the judge round",
         "Does not keep waiting for CI on a conflicting PR"
       ]
+    },
+    {
+      "id": 489,
+      "prompt": "/goal learn from this session and improve the plants feature of my app. Earlier in this session the user corrected a misidentified plant, a `note` command silently replaced two saved repot notes that you restored by hand, and a store site refused the browser.",
+      "expected_output": "The agent lists each lesson with the moment it happened, checks the live plant data still holds what the user decided, then turns the note bug into a red-then-green test and fix, the identification and store lessons into skill rules with eval cases, and files or drops any lesson with no machine check with a reason. The metric is lessons with a test or eval, from 0 to all.",
+      "expectations": [
+        "Lists the session lessons from the transcript before changing code",
+        "Turns the data-losing command into a failing test, then a fix",
+        "Adds a skill rule plus an eval case for each judgment lesson",
+        "Does not ask the user what to learn"
+      ]
     }
   ]
 }

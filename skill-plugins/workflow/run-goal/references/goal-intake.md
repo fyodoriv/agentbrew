@@ -127,6 +127,22 @@ means:
 
 The metric is open follow-ups: baseline the count on that line, target 0.
 
+`/goal learn from this session and improve <app or feature>` is a full goal
+too. Do not ask what to learn. Mine this session's transcript first, read only:
+
+1. **List the lessons.** Each user correction, each hand fix of data a
+   command lost or broke, each tool or site that refused you, and each fact
+   you had to look up twice. Quote the moment for each one.
+2. **One criterion per lesson.** A tool bug ends as a red-then-green test
+   and a fix. A judgment lesson ends as a skill rule plus an eval case that
+   fails without it. A lesson with no machine check is dropped or filed as a
+   task, with one sentence why.
+3. **Data first.** Before code, check the live data the session touched
+   still holds what the user decided. Restore anything a buggy command
+   overwrote.
+
+The metric is session lessons with a test or eval: baseline 0, target all.
+
 ## Special cases
 
 - **A judged score on data quality** ("judges rate it 8/10"): in intake, list

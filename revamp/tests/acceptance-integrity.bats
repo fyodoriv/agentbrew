@@ -2203,6 +2203,16 @@ open_prs_older_7d|health|prs|down|0' run_metrics --dry-run
   gauge prs_14d_two_judges_pct | jq -e '.readable == true and .value == 50'
 }
 
+@test "collector evidence parity: PR pages over 1 MB in total, from several repos, still read" {
+  metrics_fixture; stub_gh_files
+  export REVAMP_GH_REPOS="fixture/one fixture/two fixture/three"
+  # each repo page is about 700 KB, so the pages read before the third exceed the 1 MB argument limit
+  jq -n --arg b "$(head -c 350000 /dev/zero | tr '\0' x)" '[range(2) | {number: ., body: $b, createdAt: "2026-11-01T00:00:00Z", mergedAt: "2026-11-01T01:00:00Z",
+    closingIssuesReferences: [{number: 3}], comments: [], headRefOid: "abc1234", statusCheckRollup: []}]' >"$T/gh-prs.json"
+  REVAMP_GAUGES='prs_merged_14d|S05|prs|up|1' run_metrics --dry-run
+  gauge prs_merged_14d | jq -e '.readable == true and .value == 6'
+}
+
 @test "collector evidence parity: a clean goal in the S02 record format counts once, and a git failure is unreadable" {
   metrics_fixture
   printf '%s\n' '{"goal":"a","finished":"2026-11-01","outcome":"success","skill_edits":0}' \

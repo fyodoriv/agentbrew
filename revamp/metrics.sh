@@ -110,6 +110,9 @@ g_undo_tags_on_origin() {
 # One decimal, rounded down, so a value just over a pivot line never reads as on it.
 dec1() { awk -v x="$1" 'BEGIN { printf "%.1f\n", int(x * 10) / 10 }'; }
 # gh page that may be cut off (as many items as asked for) -> fail.
+# Two JSON arrays -> one. Read from stdin, not from an argument: a page list can pass
+# the 1 MB argument limit (three repos of merged PRs with comments and checks do).
+json_concat() { printf '%s\n%s\n' "$1" "$2" | jq -c -s '.[0] + .[1]'; }
 not_full() { jq -e --argjson lim "$GH_LIMIT" 'type == "array" and length < $lim' >/dev/null <<<"$1"; }
 g_eval_only_commits_28d() {
   # The worst skill-week: most eval-only commits to one skill in one ISO week (S02 allows 1).
@@ -146,7 +149,7 @@ merged_prs_json() {
     page="$(ghq pr list -R "$r" --state merged --search "merged:>=$(days_ago "$1")" --limit "$GH_LIMIT" \
       --json number,body,createdAt,mergedAt,closingIssuesReferences,comments,headRefOid,statusCheckRollup)" || return 1
     not_full "$page" || return 1
-    out="$(jq -c --argjson a "$out" '$a + .' <<<"$page")" || return 1
+    out="$(json_concat "$out" "$page")" || return 1
   done
   [ -z "$cache" ] || printf '%s' "$out" >"$cache"
   printf '%s' "$out"
@@ -189,7 +192,7 @@ open_task_issues_json() {
   for r in "${GH_REPOS[@]}"; do
     page="$(ghq issue list -R "$r" --state open --label tasks.md --limit "$GH_LIMIT" --json body)" || return 1
     not_full "$page" || return 1
-    out="$(jq -c --argjson a "$out" '$a + .' <<<"$page")" || return 1
+    out="$(json_concat "$out" "$page")" || return 1
   done
   printf '%s' "$out"
 }
@@ -302,7 +305,7 @@ g_main_ci_success_pct() {
   local r out='[]' page
   for r in "${GH_REPOS[@]}"; do
     page="$(ghq run list -R "$r" --branch main --limit 20 --json conclusion,status)" || return 1
-    out="$(jq -c --argjson a "$out" '$a + .' <<<"$page")" || return 1
+    out="$(json_concat "$out" "$page")" || return 1
   done
   # Every finished run counts, timed_out and startup_failure included; only skipped,
   # cancelled (a newer push replaced it) and neutral runs are left out.
@@ -375,7 +378,7 @@ g_ci_minutes_per_merge_7d() {
   for r in "${GH_REPOS[@]}"; do
     page="$(ghq run list -R "$r" --created ">=$(days_ago 7)" --limit "$GH_LIMIT" --json startedAt,updatedAt,status)" || return 1
     not_full "$page" || return 1
-    out="$(jq -c --argjson a "$out" '$a + .' <<<"$page")" || return 1
+    out="$(json_concat "$out" "$page")" || return 1
   done
   m="$(g_prs_merged_7d)" || return 1
   [ "${m:-0}" -gt 0 ] || return 1

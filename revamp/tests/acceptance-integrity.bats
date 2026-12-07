@@ -1813,3 +1813,192 @@ EOF
   run story_S18
   [ "$status" -eq 1 ]; [[ "$output" == *"rows not done: X12 (cannot check: X18)"* ]]
 }
+
+# ------------------------------------------------------------------ metrics.sh (PostHog events)
+
+metrics_fixture() { # results file with every story id from STORIES.md; consent yes; a key; a curl stub
+  M="$T/metrics"; mkdir -p "$M/logs" "$T/home/.config/agentbrew"
+  { printf 'story\tstatus\treason\n'
+    sed -n 's/^| \(S[0-9][0-9]*\) |.*/\1/p' "$REAL_DIR/STORIES.md" | while read -r s; do printf '%s\tred\tsecret reason ~/apps/private/x\n' "$s"; done
+  } >"$M/last-run.tsv"
+  printf 'revision=abc1234+uncommitted\n' >"$M/last-run.tsv.receipt"
+  printf '{"consent":"yes","installId":"0b1c2d3e-aaaa-bbbb-cccc-0123456789ab"}\n' >"$M/logs/telemetry.json"
+  printf 'phc_%s\n' "abcdefghijklmnopqrstuvwxyz0123456789ABCD" >"$M/key.txt"
+  export REVAMP_TELEMETRY_DIR="$M/logs" REVAMP_KEY_FILE="$M/key.txt" REVAMP_LAST_SYNC="$M/last-sync"
+  export REVAMP_NOW_EPOCH=1796650000 REVAMP_POSTHOG_URL="https://example.invalid/batch/"
+  unset DO_NOT_TRACK AGENTBREW_TELEMETRY AGENTBREW_TELEMETRY_STATE AGENTBREW_TELEMETRY_SINK_FILE
+  stub gh <<<'exit 1'
+  stub npm <<<'exit 1'
+  stub curl <<'SH'
+cat >"$FIX/curl.body"; echo "${CURL_CODE:-200}"
+SH
+}
+run_metrics() { run bash "$REAL_DIR/metrics.sh" --results "$M/last-run.tsv" --out "$M/events.jsonl" "$@"; }
+
+@test "metrics: dry run writes one story event per story and one gauge event per gauge row" {
+  metrics_fixture
+  run_metrics --dry-run
+  [ "$status" -eq 0 ]; [[ "$output" == *"dry run, nothing sent"* ]]
+  local stories gauges rows
+  stories="$(grep -c '"event":"revamp.story"' "$M/events.jsonl")"
+  [ "$stories" -eq "$(grep -cE '^\| S[0-9]+ \|' "$REAL_DIR/STORIES.md")" ]
+  gauges="$(grep -c '"event":"revamp.gauge"' "$M/events.jsonl")"
+  rows="$(sed -n "/^GAUGES='/,/'\$/p" "$REAL_DIR/metrics.sh" | grep -c '|')"
+  [ "$gauges" -eq "$rows" ]
+  [ ! -e "$FIX/curl.body" ]
+  jq -e -s 'all(.[]; .distinct_id == "0b1c2d3e-aaaa-bbbb-cccc-0123456789ab" and .properties.run_id == "r1796650000"
+    and .properties.suite_rev == "abc1234-dirty" and .properties["$process_person_profile"] == false)' "$M/events.jsonl"
+}
+
+@test "metrics: every gauge row maps to a story id from STORIES.md, health or all" {
+  local ids
+  ids="$(sed -n 's/^| \(S[0-9][0-9]*\) |.*/\1/p' "$REAL_DIR/STORIES.md"; echo health; echo all)"
+  sed -n "/^GAUGES='/,/'\$/p" "$REAL_DIR/metrics.sh" | sed "s/^GAUGES='//; s/'\$//" | cut -d'|' -f2 | while read -r s; do
+    grep -qx "$s" <<<"$ids" || { echo "unknown story $s"; return 1; }
+  done
+  # every story has at least one gauge
+  for s in $(sed -n 's/^| \(S[0-9][0-9]*\) |.*/\1/p' "$REAL_DIR/STORIES.md"); do
+    grep -q "|$s|" "$REAL_DIR/metrics.sh" || { echo "no gauge for $s"; return 1; }
+  done
+}
+
+@test "metrics: unreadable evidence is sent as readable=false with no value, never as 0" {
+  metrics_fixture
+  run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  # gh fails in the fixture, so every GitHub gauge is unreadable
+  jq -e -s '[.[] | select(.properties.name == "prs_merged_14d")][0].properties | .readable == false and (has("value") | not)' "$M/events.jsonl"
+  jq -e -s '[.[] | select(.properties.name == "open_task_issues")][0].properties | .readable == false and (has("value") | not)' "$M/events.jsonl"
+  # a fixture repo has no TASKS.md: readable and 0
+  jq -e -s '[.[] | select(.properties.name == "tasks_md_files_in_tooling")][0].properties | .readable == true and .value == 0' "$M/events.jsonl"
+}
+
+@test "metrics: stories_green counts green rows of the results file" {
+  metrics_fixture
+  sed -i.bak '2s/\tred\t/\tgreen\t/; 3s/\tred\t/\tgreen\t/' "$M/last-run.tsv"
+  run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  jq -e -s '[.[] | select(.properties.name == "stories_green")][0].properties | .value == 2 and .target == 19 and .story == "all"' "$M/events.jsonl"
+}
+
+@test "metrics: run.sh reasons are never sent (they can hold paths)" {
+  metrics_fixture
+  run_metrics
+  [ "$status" -eq 0 ]
+  ! grep -q 'secret reason' "$FIX/curl.body"
+  ! grep -q 'apps/private' "$FIX/curl.body"
+  ! grep -q 'secret reason' "$M/events.jsonl"
+}
+
+@test "metrics: privacy check drops an event with a path in a property and sends nothing" {
+  metrics_fixture
+  printf 'S01\t/Users/someone/private\tx\n' >>"$M/last-run.tsv"
+  run_metrics
+  [ "$status" -eq 5 ]; [[ "$output" == *"privacy check dropped 1 event"* ]]
+  [ ! -e "$FIX/curl.body" ]; [ ! -e "$M/last-sync" ]
+}
+
+@test "metrics: privacy check drops a gauge name with spaces" {
+  metrics_fixture
+  REVAMP_GAUGES='tasks_md_files_in_tooling|S06 owner name|files|down|0' run_metrics
+  [ "$status" -eq 5 ]; [ ! -e "$FIX/curl.body" ]
+}
+
+@test "metrics: consent yes, key and no sink policy sends one batch and records the sync time" {
+  metrics_fixture
+  run_metrics
+  [ "$status" -eq 0 ]; [[ "$output" == *"sent "*" events (HTTP 200)"* ]]
+  jq -e '(.api_key | startswith("phc_")) and (.batch | length) > 19' "$FIX/curl.body"
+  [ "$(cat "$M/last-sync")" = 1796650000 ]
+}
+
+@test "metrics: consent no is not sent" {
+  metrics_fixture
+  printf '{"consent":"no","installId":"0b1c2d3e-aaaa-bbbb-cccc-0123456789ab"}\n' >"$M/logs/telemetry.json"
+  run_metrics
+  [ "$status" -eq 0 ]; [[ "$output" == *"not sent: agentbrew telemetry consent is not yes"* ]]
+  [ ! -e "$FIX/curl.body" ]; [ ! -e "$M/last-sync" ]
+}
+
+@test "metrics: an unreadable consent file is not sent" {
+  metrics_fixture
+  rm "$M/logs/telemetry.json"
+  run_metrics
+  [ "$status" -eq 0 ]; [[ "$output" == *"not sent"* ]]; [ ! -e "$FIX/curl.body" ]
+}
+
+@test "metrics: an org sink policy (corporate machine) is never sent to PostHog" {
+  metrics_fixture
+  echo '{"kind":"off"}' >"$T/home/.config/agentbrew/telemetry-sink.json"
+  run_metrics
+  [ "$status" -eq 0 ]; [[ "$output" == *"sink policy"* ]]; [ ! -e "$FIX/curl.body" ]
+}
+
+@test "metrics: DO_NOT_TRACK=1 and AGENTBREW_TELEMETRY=0 each block the send" {
+  metrics_fixture
+  DO_NOT_TRACK=1 run_metrics
+  [[ "$output" == *"not sent: DO_NOT_TRACK=1"* ]]; [ ! -e "$FIX/curl.body" ]
+  AGENTBREW_TELEMETRY=0 run_metrics
+  [[ "$output" == *"not sent: AGENTBREW_TELEMETRY=0"* ]]; [ ! -e "$FIX/curl.body" ]
+}
+
+@test "metrics: a key that is not a phc_ key is not sent" {
+  metrics_fixture
+  echo 'phx_personal_secret_key_value_1234567890' >"$M/key.txt"
+  run_metrics
+  [[ "$output" == *"not sent: no PostHog project key"* ]]; [ ! -e "$FIX/curl.body" ]
+}
+
+@test "metrics: a failed send exits 3 and keeps the old sync time" {
+  metrics_fixture
+  echo 1796000000 >"$M/last-sync"
+  CURL_CODE=500 run_metrics
+  [ "$status" -eq 3 ]; [ "$(cat "$M/last-sync")" = 1796000000 ]
+}
+
+@test "metrics: a missing results file exits 2" {
+  metrics_fixture
+  run bash "$REAL_DIR/metrics.sh" --results "$M/nope.tsv" --dry-run
+  [ "$status" -eq 2 ]
+}
+
+@test "metrics due: never sent, fresh and stale" {
+  metrics_fixture
+  run bash "$REAL_DIR/metrics.sh" due
+  [ "$status" -eq 1 ]; [[ "$output" == *"never sent"* ]]
+  echo $((1796650000 - 2 * 86400)) >"$M/last-sync"
+  run bash "$REAL_DIR/metrics.sh" due
+  [ "$status" -eq 0 ]; [[ "$output" == *"(2 days ago)"* ]]
+  echo $((1796650000 - 8 * 86400)) >"$M/last-sync"
+  run bash "$REAL_DIR/metrics.sh" due --days 7
+  [ "$status" -eq 1 ]; [[ "$output" == *"due:"* ]]
+}
+
+@test "dashboard: posthog-tiles.json is the current output of posthog-dashboard.sh tiles" {
+  diff <(bash "$REAL_DIR/posthog-dashboard.sh" tiles) "$REAL_DIR/posthog-tiles.json"
+}
+
+@test "dashboard: every story S01-S19 has a tile with its theory, and every gauge is charted" {
+  local s g
+  for s in $(sed -n 's/^| \(S[0-9][0-9]*\) |.*/\1/p' "$REAL_DIR/STORIES.md"); do
+    jq -e --arg s "Revamp $s:" '[.tiles[] | select(.name | startswith($s)) | select(.description | test("^Theory: we believe .+Success: .+Pivot: "))] | length == 1' "$REAL_DIR/posthog-tiles.json" >/dev/null \
+      || { echo "no tile with a theory for $s"; return 1; }
+  done
+  for g in $(sed -n "/^GAUGES='/,/'\$/p" "$REAL_DIR/metrics.sh" | sed "s/^GAUGES='//; s/'\$//" | cut -d'|' -f1); do
+    jq -e --arg g "$g" '[.tiles[].query.source.series[]? | select(.custom_name == $g)] | length >= 1' "$REAL_DIR/posthog-tiles.json" >/dev/null \
+      || { echo "gauge $g has no chart"; return 1; }
+  done
+}
+
+@test "dashboard: a story missing from METRICS.md shows as a missing theory, not a silent pass" {
+  mkdir -p "$T/d"; cp "$REAL_DIR"/{metrics.sh,posthog-dashboard.sh,STORIES.md} "$T/d/"
+  grep -v '^| S05 |' "$REAL_DIR/METRICS.md" >"$T/d/METRICS.md"
+  run bash "$T/d/posthog-dashboard.sh" tiles
+  [ "$status" -eq 0 ]
+  jq -e '.tiles[] | select(.name | startswith("Revamp S05:")) | .description | startswith("Theory: we believe ?.")' <<<"$output"
+}
+
+@test "dashboard: apply and check refuse without a personal key and never print one" {
+  POSTHOG_PERSONAL_KEY=phc_notapersonalkey_abcdefghijklmnop run bash "$REAL_DIR/posthog-dashboard.sh" apply
+  [ "$status" -eq 1 ]; [[ "$output" == *"no personal key"* ]]; [[ "$output" != *notapersonalkey* ]]
+}

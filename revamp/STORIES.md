@@ -10,6 +10,7 @@ A check turns green only when the story is true on this Mac and in the repos.
 - Status is `green`, `red` (not done yet) or `incomplete` (the evidence could not be read: a tool is missing, GitHub or the network failed, a file or repo is unreadable). A skipped test is `incomplete`. Only `green` counts. A story built from several rows is `red` when any row is red (unreadable rows are listed too), and `incomplete` only when no row is red.
 - `run.sh` exits non-zero and leaves the old results alone when bats is missing (2), the TAP output is truncated or empty (3), or the story ids differ from this file (4).
 - Negative controls: `bats revamp/tests/acceptance-integrity.bats`. It runs every story check against fixtures (stub commands first on `PATH`, small git repos) and shows that broken inputs turn red or incomplete, never green.
+- Metrics: `bash revamp/metrics.sh` sends each story's status and its gauges to PostHog; `bash revamp/metrics.sh due` says when they were last sent. Theories, targets and pivots per story: [`METRICS.md`](METRICS.md).
 - The first run is kept as history in `baseline-2026-12-06.tsv` (0 of 19 green).
 - The checks are read-only toward repos and this Mac. Behavior checks (Rulesync render, restic round trip, chezmoi add/forget and verify) run only in scratch folders. The checks need `bats`, `jq`, `rg`, `gh` (signed in) and `npm`.
 

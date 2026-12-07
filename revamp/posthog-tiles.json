@@ -1,0 +1,1061 @@
+{
+  "dashboard": "Tooling revamp",
+  "tag": "revamp",
+  "tiles": [
+    {
+      "name": "Revamp: stories green (of 19)",
+      "order": 0,
+      "description": "How many of the 19 end-state stories pass, per day (max of the day's runs). Target 19. Source: revamp.gauge stories_green from revamp/metrics.sh.",
+      "query": {
+        "kind": "InsightVizNode",
+        "source": {
+          "kind": "TrendsQuery",
+          "interval": "day",
+          "dateRange": {
+            "date_from": "-180d"
+          },
+          "series": [
+            {
+              "kind": "EventsNode",
+              "event": "revamp.gauge",
+              "custom_name": "stories_green",
+              "math": "max",
+              "math_property": "value",
+              "properties": [
+                {
+                  "key": "name",
+                  "value": [
+                    "stories_green"
+                  ],
+                  "operator": "exact",
+                  "type": "event"
+                }
+              ]
+            }
+          ],
+          "trendsFilter": {
+            "display": "ActionsLineGraph",
+            "showValuesOnSeries": true
+          }
+        }
+      }
+    },
+    {
+      "name": "Revamp: latest status per story",
+      "order": 1,
+      "description": "The latest run's status of each story (green, red, incomplete). Reasons stay local in revamp/last-run.tsv.",
+      "query": {
+        "kind": "DataTableNode",
+        "source": {
+          "kind": "HogQLQuery",
+          "query": "SELECT properties.story AS story, argMax(properties.status, timestamp) AS status, max(timestamp) AS last_run, argMax(properties.suite_rev, timestamp) AS suite_rev FROM events WHERE event = 'revamp.story' AND timestamp > now() - INTERVAL 180 DAY GROUP BY story ORDER BY story"
+        }
+      }
+    },
+    {
+      "name": "Revamp: latest value per gauge",
+      "order": 2,
+      "description": "Latest value of every gauge with its target. better = up means higher is better. readable = false means the evidence could not be read on that run; no value is shown then, never 0.",
+      "query": {
+        "kind": "DataTableNode",
+        "source": {
+          "kind": "HogQLQuery",
+          "query": "SELECT properties.story AS story, properties.name AS gauge, argMax(properties.value, timestamp) AS latest, argMax(properties.target, timestamp) AS target, argMax(properties.direction, timestamp) AS better, argMax(properties.readable, timestamp) AS readable, max(timestamp) AS last_run FROM events WHERE event = 'revamp.gauge' AND timestamp > now() - INTERVAL 180 DAY GROUP BY story, gauge ORDER BY story, gauge"
+        }
+      }
+    },
+    {
+      "name": "Revamp S01: can undo the revamp in any repo with one tag",
+      "order": 3,
+      "query": {
+        "kind": "InsightVizNode",
+        "source": {
+          "kind": "TrendsQuery",
+          "interval": "day",
+          "dateRange": {
+            "date_from": "-180d"
+          },
+          "series": [
+            {
+              "kind": "EventsNode",
+              "event": "revamp.gauge",
+              "custom_name": "undo_tags_on_origin",
+              "math": "max",
+              "math_property": "value",
+              "properties": [
+                {
+                  "key": "name",
+                  "value": [
+                    "undo_tags_on_origin"
+                  ],
+                  "operator": "exact",
+                  "type": "event"
+                }
+              ]
+            }
+          ],
+          "trendsFilter": {
+            "display": "ActionsLineGraph",
+            "showValuesOnSeries": true
+          }
+        }
+      },
+      "description": "Theory: we believe an undo tag in every repo makes the revamp safe to start. Success: 4 of 4. Pivot: dotfiles stays at 3 after the owner's leak-gate decision: record why and accept 3. See revamp/METRICS.md."
+    },
+    {
+      "name": "Revamp S02: see a good goal end with no skill or eval edit",
+      "order": 4,
+      "query": {
+        "kind": "InsightVizNode",
+        "source": {
+          "kind": "TrendsQuery",
+          "interval": "day",
+          "dateRange": {
+            "date_from": "-180d"
+          },
+          "series": [
+            {
+              "kind": "EventsNode",
+              "event": "revamp.gauge",
+              "custom_name": "eval_only_commits_28d",
+              "math": "max",
+              "math_property": "value",
+              "properties": [
+                {
+                  "key": "name",
+                  "value": [
+                    "eval_only_commits_28d"
+                  ],
+                  "operator": "exact",
+                  "type": "event"
+                }
+              ]
+            },
+            {
+              "kind": "EventsNode",
+              "event": "revamp.gauge",
+              "custom_name": "goals_zero_skill_edits_28d",
+              "math": "max",
+              "math_property": "value",
+              "properties": [
+                {
+                  "key": "name",
+                  "value": [
+                    "goals_zero_skill_edits_28d"
+                  ],
+                  "operator": "exact",
+                  "type": "event"
+                }
+              ]
+            }
+          ],
+          "trendsFilter": {
+            "display": "ActionsLineGraph",
+            "showValuesOnSeries": true
+          }
+        }
+      },
+      "description": "Theory: we believe goals that finish with no skill edits mean the skills are stable, and the churn was rule-driven. Success: worst week ≤ 1; ≥ 1 clean goal in 28 days. Pivot: still > 3 after M3: churn is not rule-driven, so revisit the rule cut. See revamp/METRICS.md."
+    },
+    {
+      "name": "Revamp S03: read one weekly upkeep report with 8 weeks of history",
+      "order": 5,
+      "query": {
+        "kind": "InsightVizNode",
+        "source": {
+          "kind": "TrendsQuery",
+          "interval": "day",
+          "dateRange": {
+            "date_from": "-180d"
+          },
+          "series": [
+            {
+              "kind": "EventsNode",
+              "event": "revamp.gauge",
+              "custom_name": "upkeep_weeks_reported",
+              "math": "max",
+              "math_property": "value",
+              "properties": [
+                {
+                  "key": "name",
+                  "value": [
+                    "upkeep_weeks_reported"
+                  ],
+                  "operator": "exact",
+                  "type": "event"
+                }
+              ]
+            }
+          ],
+          "trendsFilter": {
+            "display": "ActionsLineGraph",
+            "showValuesOnSeries": true
+          }
+        }
+      },
+      "description": "Theory: we believe one weekly report with history makes upkeep visible. Success: 12 complete weeks. Pivot: report not built by M2's end: build it before any other milestone. See revamp/METRICS.md."
+    },
+    {
+      "name": "Revamp S04: see net upkeep down 75% for real",
+      "order": 6,
+      "query": {
+        "kind": "InsightVizNode",
+        "source": {
+          "kind": "TrendsQuery",
+          "interval": "day",
+          "dateRange": {
+            "date_from": "-180d"
+          },
+          "series": [
+            {
+              "kind": "EventsNode",
+              "event": "revamp.gauge",
+              "custom_name": "net_upkeep_pct_of_baseline",
+              "math": "max",
+              "math_property": "value",
+              "properties": [
+                {
+                  "key": "name",
+                  "value": [
+                    "net_upkeep_pct_of_baseline"
+                  ],
+                  "operator": "exact",
+                  "type": "event"
+                }
+              ]
+            }
+          ],
+          "trendsFilter": {
+            "display": "ActionsLineGraph",
+            "showValuesOnSeries": true
+          }
+        }
+      },
+      "description": "Theory: we believe most upkeep comes from our own rules, so changing the rules cuts net upkeep by 75%. Success: ≤ 25. Pivot: > 60 after 4 weeks of new rules: rules are not the cause, so re-plan. See revamp/METRICS.md."
+    },
+    {
+      "name": "Revamp S05: know every merged PR answers a real request and passed two judges",
+      "order": 7,
+      "query": {
+        "kind": "InsightVizNode",
+        "source": {
+          "kind": "TrendsQuery",
+          "interval": "day",
+          "dateRange": {
+            "date_from": "-180d"
+          },
+          "series": [
+            {
+              "kind": "EventsNode",
+              "event": "revamp.gauge",
+              "custom_name": "prs_merged_14d",
+              "math": "max",
+              "math_property": "value",
+              "properties": [
+                {
+                  "key": "name",
+                  "value": [
+                    "prs_merged_14d"
+                  ],
+                  "operator": "exact",
+                  "type": "event"
+                }
+              ]
+            },
+            {
+              "kind": "EventsNode",
+              "event": "revamp.gauge",
+              "custom_name": "prs_14d_closing_issue_pct",
+              "math": "max",
+              "math_property": "value",
+              "properties": [
+                {
+                  "key": "name",
+                  "value": [
+                    "prs_14d_closing_issue_pct"
+                  ],
+                  "operator": "exact",
+                  "type": "event"
+                }
+              ]
+            },
+            {
+              "kind": "EventsNode",
+              "event": "revamp.gauge",
+              "custom_name": "prs_14d_two_judges_pct",
+              "math": "max",
+              "math_property": "value",
+              "properties": [
+                {
+                  "key": "name",
+                  "value": [
+                    "prs_14d_two_judges_pct"
+                  ],
+                  "operator": "exact",
+                  "type": "event"
+                }
+              ]
+            }
+          ],
+          "trendsFilter": {
+            "display": "ActionsLineGraph",
+            "showValuesOnSeries": true
+          }
+        }
+      },
+      "description": "Theory: we believe linking each PR to a real issue and two judges stops work nobody asked for. Success: 100% and 100%. Pivot: < 50% two weeks after the rule: the rule is too costly, so simplify it. See revamp/METRICS.md."
+    },
+    {
+      "name": "Revamp S06: find every tooling task in GitHub Issues with its five fields filled",
+      "order": 8,
+      "query": {
+        "kind": "InsightVizNode",
+        "source": {
+          "kind": "TrendsQuery",
+          "interval": "day",
+          "dateRange": {
+            "date_from": "-180d"
+          },
+          "series": [
+            {
+              "kind": "EventsNode",
+              "event": "revamp.gauge",
+              "custom_name": "tasks_md_files_in_tooling",
+              "math": "max",
+              "math_property": "value",
+              "properties": [
+                {
+                  "key": "name",
+                  "value": [
+                    "tasks_md_files_in_tooling"
+                  ],
+                  "operator": "exact",
+                  "type": "event"
+                }
+              ]
+            },
+            {
+              "kind": "EventsNode",
+              "event": "revamp.gauge",
+              "custom_name": "open_task_issues",
+              "math": "max",
+              "math_property": "value",
+              "properties": [
+                {
+                  "key": "name",
+                  "value": [
+                    "open_task_issues"
+                  ],
+                  "operator": "exact",
+                  "type": "event"
+                }
+              ]
+            },
+            {
+              "kind": "EventsNode",
+              "event": "revamp.gauge",
+              "custom_name": "task_issues_missing_fields",
+              "math": "max",
+              "math_property": "value",
+              "properties": [
+                {
+                  "key": "name",
+                  "value": [
+                    "task_issues_missing_fields"
+                  ],
+                  "operator": "exact",
+                  "type": "event"
+                }
+              ]
+            }
+          ],
+          "trendsFilter": {
+            "display": "ActionsLineGraph",
+            "showValuesOnSeries": true
+          }
+        }
+      },
+      "description": "Theory: we believe tasks in GitHub Issues with five fields are easier to act on and to measure. Success: 0 files, 0 missing fields, open issues trend down. Pivot: open issues keep rising for 4 weeks: filing outpaces doing, so add a WIP cap. See revamp/METRICS.md."
+    },
+    {
+      "name": "Revamp S07: keep a working task lint in my apps that still use TASKS.md",
+      "order": 9,
+      "query": {
+        "kind": "InsightVizNode",
+        "source": {
+          "kind": "TrendsQuery",
+          "interval": "day",
+          "dateRange": {
+            "date_from": "-180d"
+          },
+          "series": [
+            {
+              "kind": "EventsNode",
+              "event": "revamp.gauge",
+              "custom_name": "apps_with_npm_tasks_md",
+              "math": "max",
+              "math_property": "value",
+              "properties": [
+                {
+                  "key": "name",
+                  "value": [
+                    "apps_with_npm_tasks_md"
+                  ],
+                  "operator": "exact",
+                  "type": "event"
+                }
+              ]
+            }
+          ],
+          "trendsFilter": {
+            "display": "ActionsLineGraph",
+            "showValuesOnSeries": true
+          }
+        }
+      },
+      "description": "Theory: we believe a native lint keeps TASKS.md apps healthy without npm. Success: 0. Pivot: the native lint is missing a check an app needs: keep npm for that app. See revamp/METRICS.md."
+    },
+    {
+      "name": "Revamp S08: install the first native tool with one brew command",
+      "order": 10,
+      "query": {
+        "kind": "InsightVizNode",
+        "source": {
+          "kind": "TrendsQuery",
+          "interval": "day",
+          "dateRange": {
+            "date_from": "-180d"
+          },
+          "series": [
+            {
+              "kind": "EventsNode",
+              "event": "revamp.gauge",
+              "custom_name": "agentbrew_hook_brew_installed",
+              "math": "max",
+              "math_property": "value",
+              "properties": [
+                {
+                  "key": "name",
+                  "value": [
+                    "agentbrew_hook_brew_installed"
+                  ],
+                  "operator": "exact",
+                  "type": "event"
+                }
+              ]
+            }
+          ],
+          "trendsFilter": {
+            "display": "ActionsLineGraph",
+            "showValuesOnSeries": true
+          }
+        }
+      },
+      "description": "Theory: we believe one brew command is the simplest install. Success: 1. Pivot: brew tap fails on a clean Mac: ship a release binary instead. See revamp/METRICS.md."
+    },
+    {
+      "name": "Revamp S09: see old npm packages point to Homebrew, only after brew works",
+      "order": 11,
+      "query": {
+        "kind": "InsightVizNode",
+        "source": {
+          "kind": "TrendsQuery",
+          "interval": "day",
+          "dateRange": {
+            "date_from": "-180d"
+          },
+          "series": [
+            {
+              "kind": "EventsNode",
+              "event": "revamp.gauge",
+              "custom_name": "npm_packages_deprecated",
+              "math": "max",
+              "math_property": "value",
+              "properties": [
+                {
+                  "key": "name",
+                  "value": [
+                    "npm_packages_deprecated"
+                  ],
+                  "operator": "exact",
+                  "type": "event"
+                }
+              ]
+            }
+          ],
+          "trendsFilter": {
+            "display": "ActionsLineGraph",
+            "showValuesOnSeries": true
+          }
+        }
+      },
+      "description": "Theory: we believe old npm users find the new home only when the notice names it. Success: 5 of 5. Pivot: — (data only). See revamp/METRICS.md."
+    },
+    {
+      "name": "Revamp S10: get fast guard hooks from one native binary",
+      "order": 12,
+      "query": {
+        "kind": "InsightVizNode",
+        "source": {
+          "kind": "TrendsQuery",
+          "interval": "day",
+          "dateRange": {
+            "date_from": "-180d"
+          },
+          "series": [
+            {
+              "kind": "EventsNode",
+              "event": "revamp.gauge",
+              "custom_name": "claude_hook_commands",
+              "math": "max",
+              "math_property": "value",
+              "properties": [
+                {
+                  "key": "name",
+                  "value": [
+                    "claude_hook_commands"
+                  ],
+                  "operator": "exact",
+                  "type": "event"
+                }
+              ]
+            },
+            {
+              "kind": "EventsNode",
+              "event": "revamp.gauge",
+              "custom_name": "claude_hook_commands_native",
+              "math": "max",
+              "math_property": "value",
+              "properties": [
+                {
+                  "key": "name",
+                  "value": [
+                    "claude_hook_commands_native"
+                  ],
+                  "operator": "exact",
+                  "type": "event"
+                }
+              ]
+            }
+          ],
+          "trendsFilter": {
+            "display": "ActionsLineGraph",
+            "showValuesOnSeries": true
+          }
+        }
+      },
+      "description": "Theory: we believe a native hook binary makes every agent turn faster. Success: native = total, median < 10 ms. Pivot: median ≥ 10 ms after the port: profile before porting more. See revamp/METRICS.md."
+    },
+    {
+      "name": "Revamp S11: get every skill in every agent I use",
+      "order": 13,
+      "query": {
+        "kind": "InsightVizNode",
+        "source": {
+          "kind": "TrendsQuery",
+          "interval": "day",
+          "dateRange": {
+            "date_from": "-180d"
+          },
+          "series": [
+            {
+              "kind": "EventsNode",
+              "event": "revamp.gauge",
+              "custom_name": "skills_missing_outside_claude",
+              "math": "max",
+              "math_property": "value",
+              "properties": [
+                {
+                  "key": "name",
+                  "value": [
+                    "skills_missing_outside_claude"
+                  ],
+                  "operator": "exact",
+                  "type": "event"
+                }
+              ]
+            }
+          ],
+          "trendsFilter": {
+            "display": "ActionsLineGraph",
+            "showValuesOnSeries": true
+          }
+        }
+      },
+      "description": "Theory: we believe every skill in every agent removes \"works in Claude only\" surprises. Success: 0. Pivot: > 10 after the sync change: the sync model is wrong, so fix it upstream. See revamp/METRICS.md."
+    },
+    {
+      "name": "Revamp S12: get rules and commands rendered by Rulesync without losing hand edits",
+      "order": 14,
+      "query": {
+        "kind": "InsightVizNode",
+        "source": {
+          "kind": "TrendsQuery",
+          "interval": "day",
+          "dateRange": {
+            "date_from": "-180d"
+          },
+          "series": [
+            {
+              "kind": "EventsNode",
+              "event": "revamp.gauge",
+              "custom_name": "sync_delegates_left",
+              "math": "max",
+              "math_property": "value",
+              "properties": [
+                {
+                  "key": "name",
+                  "value": [
+                    "sync_delegates_left"
+                  ],
+                  "operator": "exact",
+                  "type": "event"
+                }
+              ]
+            }
+          ],
+          "trendsFilter": {
+            "display": "ActionsLineGraph",
+            "showValuesOnSeries": true
+          }
+        }
+      },
+      "description": "Theory: we believe Rulesync can render our rules, so our delegates can go. Success: 0. Pivot: upstream declines: keep our renderer and file the gap. See revamp/METRICS.md."
+    },
+    {
+      "name": "Revamp S13: let stock tools look after my Mac",
+      "order": 15,
+      "query": {
+        "kind": "InsightVizNode",
+        "source": {
+          "kind": "TrendsQuery",
+          "interval": "day",
+          "dateRange": {
+            "date_from": "-180d"
+          },
+          "series": [
+            {
+              "kind": "EventsNode",
+              "event": "revamp.gauge",
+              "custom_name": "launchagents_installed",
+              "math": "max",
+              "math_property": "value",
+              "properties": [
+                {
+                  "key": "name",
+                  "value": [
+                    "launchagents_installed"
+                  ],
+                  "operator": "exact",
+                  "type": "event"
+                }
+              ]
+            }
+          ],
+          "trendsFilter": {
+            "display": "ActionsLineGraph",
+            "showValuesOnSeries": true
+          }
+        }
+      },
+      "description": "Theory: we believe stock macOS and Homebrew tools can replace our LaunchAgents. Success: trend down. Pivot: count rises: a new job slipped in, so find its owner. See revamp/METRICS.md."
+    },
+    {
+      "name": "Revamp S14: have exactly one Ollama owner",
+      "order": 16,
+      "query": {
+        "kind": "InsightVizNode",
+        "source": {
+          "kind": "TrendsQuery",
+          "interval": "day",
+          "dateRange": {
+            "date_from": "-180d"
+          },
+          "series": [
+            {
+              "kind": "EventsNode",
+              "event": "revamp.gauge",
+              "custom_name": "ollama_launchagents_ours",
+              "math": "max",
+              "math_property": "value",
+              "properties": [
+                {
+                  "key": "name",
+                  "value": [
+                    "ollama_launchagents_ours"
+                  ],
+                  "operator": "exact",
+                  "type": "event"
+                }
+              ]
+            }
+          ],
+          "trendsFilter": {
+            "display": "ActionsLineGraph",
+            "showValuesOnSeries": true
+          }
+        }
+      },
+      "description": "Theory: we believe one Ollama owner ends port fights. Success: 0. Pivot: Ollama app fails to start models: keep one of ours, never two. See revamp/METRICS.md."
+    },
+    {
+      "name": "Revamp S15: run careerbrew with no Python",
+      "order": 17,
+      "query": {
+        "kind": "InsightVizNode",
+        "source": {
+          "kind": "TrendsQuery",
+          "interval": "day",
+          "dateRange": {
+            "date_from": "-180d"
+          },
+          "series": [
+            {
+              "kind": "EventsNode",
+              "event": "revamp.gauge",
+              "custom_name": "careerbrew_py_files",
+              "math": "max",
+              "math_property": "value",
+              "properties": [
+                {
+                  "key": "name",
+                  "value": [
+                    "careerbrew_py_files"
+                  ],
+                  "operator": "exact",
+                  "type": "event"
+                }
+              ]
+            }
+          ],
+          "trendsFilter": {
+            "display": "ActionsLineGraph",
+            "showValuesOnSeries": true
+          }
+        }
+      },
+      "description": "Theory: we believe careerbrew without Python is easier to keep. Success: 0. Pivot: port stalls for 4 weeks: keep Python for the stalled part. See revamp/METRICS.md."
+    },
+    {
+      "name": "Revamp S16: replace job search only after a parity check",
+      "order": 18,
+      "query": {
+        "kind": "InsightVizNode",
+        "source": {
+          "kind": "TrendsQuery",
+          "interval": "day",
+          "dateRange": {
+            "date_from": "-180d"
+          },
+          "series": [
+            {
+              "kind": "EventsNode",
+              "event": "revamp.gauge",
+              "custom_name": "job_search_parity_pass",
+              "math": "max",
+              "math_property": "value",
+              "properties": [
+                {
+                  "key": "name",
+                  "value": [
+                    "job_search_parity_pass"
+                  ],
+                  "operator": "exact",
+                  "type": "event"
+                }
+              ]
+            }
+          ],
+          "trendsFilter": {
+            "display": "ActionsLineGraph",
+            "showValuesOnSeries": true
+          }
+        }
+      },
+      "description": "Theory: we believe a parity record keeps job search from losing features. Success: every feature in data/job-search-features.txt. Pivot: any fail row: do not replace. See revamp/METRICS.md."
+    },
+    {
+      "name": "Revamp S17: see upstream fixes land, not only get filed",
+      "order": 19,
+      "query": {
+        "kind": "InsightVizNode",
+        "source": {
+          "kind": "TrendsQuery",
+          "interval": "day",
+          "dateRange": {
+            "date_from": "-180d"
+          },
+          "series": [
+            {
+              "kind": "EventsNode",
+              "event": "revamp.gauge",
+              "custom_name": "upstream_contributions_merged",
+              "math": "max",
+              "math_property": "value",
+              "properties": [
+                {
+                  "key": "name",
+                  "value": [
+                    "upstream_contributions_merged"
+                  ],
+                  "operator": "exact",
+                  "type": "event"
+                }
+              ]
+            }
+          ],
+          "trendsFilter": {
+            "display": "ActionsLineGraph",
+            "showValuesOnSeries": true
+          }
+        }
+      },
+      "description": "Theory: we believe fixes upstream cost less than keeping them ourselves. Success: 4 of 4. Pivot: a PR open 6 weeks with no review: fall back and keep ours. See revamp/METRICS.md."
+    },
+    {
+      "name": "Revamp S18: see every core item of the replace list done",
+      "order": 20,
+      "query": {
+        "kind": "InsightVizNode",
+        "source": {
+          "kind": "TrendsQuery",
+          "interval": "day",
+          "dateRange": {
+            "date_from": "-180d"
+          },
+          "series": [
+            {
+              "kind": "EventsNode",
+              "event": "revamp.gauge",
+              "custom_name": "core_rows_old_path_left",
+              "math": "max",
+              "math_property": "value",
+              "properties": [
+                {
+                  "key": "name",
+                  "value": [
+                    "core_rows_old_path_left"
+                  ],
+                  "operator": "exact",
+                  "type": "event"
+                }
+              ]
+            }
+          ],
+          "trendsFilter": {
+            "display": "ActionsLineGraph",
+            "showValuesOnSeries": true
+          }
+        }
+      },
+      "description": "Theory: we believe the replace list is real only when the old code is gone. Success: 0. Pivot: — (data only; S13–S17 carry the pivots). See revamp/METRICS.md."
+    },
+    {
+      "name": "Revamp S19: keep plans in issues, not repo files",
+      "order": 21,
+      "query": {
+        "kind": "InsightVizNode",
+        "source": {
+          "kind": "TrendsQuery",
+          "interval": "day",
+          "dateRange": {
+            "date_from": "-180d"
+          },
+          "series": [
+            {
+              "kind": "EventsNode",
+              "event": "revamp.gauge",
+              "custom_name": "plan_files_in_repos",
+              "math": "max",
+              "math_property": "value",
+              "properties": [
+                {
+                  "key": "name",
+                  "value": [
+                    "plan_files_in_repos"
+                  ],
+                  "operator": "exact",
+                  "type": "event"
+                }
+              ]
+            },
+            {
+              "kind": "EventsNode",
+              "event": "revamp.gauge",
+              "custom_name": "plan_issues",
+              "math": "max",
+              "math_property": "value",
+              "properties": [
+                {
+                  "key": "name",
+                  "value": [
+                    "plan_issues"
+                  ],
+                  "operator": "exact",
+                  "type": "event"
+                }
+              ]
+            }
+          ],
+          "trendsFilter": {
+            "display": "ActionsLineGraph",
+            "showValuesOnSeries": true
+          }
+        }
+      },
+      "description": "Theory: we believe plans in issues stay current; plan files go stale. Success: 0 files; ≥ 1 issue per repo. Pivot: — (data only). See revamp/METRICS.md."
+    },
+    {
+      "name": "Revamp health: prs_merged_7d",
+      "order": 22,
+      "query": {
+        "kind": "InsightVizNode",
+        "source": {
+          "kind": "TrendsQuery",
+          "interval": "day",
+          "dateRange": {
+            "date_from": "-180d"
+          },
+          "series": [
+            {
+              "kind": "EventsNode",
+              "event": "revamp.gauge",
+              "custom_name": "prs_merged_7d",
+              "math": "max",
+              "math_property": "value",
+              "properties": [
+                {
+                  "key": "name",
+                  "value": [
+                    "prs_merged_7d"
+                  ],
+                  "operator": "exact",
+                  "type": "event"
+                }
+              ]
+            }
+          ],
+          "trendsFilter": {
+            "display": "ActionsLineGraph",
+            "showValuesOnSeries": true
+          }
+        }
+      },
+      "description": "Repo health gauge, unit prs, higher is better, target 0. See revamp/METRICS.md, Repo health."
+    },
+    {
+      "name": "Revamp health: pr_lead_time_median_h",
+      "order": 23,
+      "query": {
+        "kind": "InsightVizNode",
+        "source": {
+          "kind": "TrendsQuery",
+          "interval": "day",
+          "dateRange": {
+            "date_from": "-180d"
+          },
+          "series": [
+            {
+              "kind": "EventsNode",
+              "event": "revamp.gauge",
+              "custom_name": "pr_lead_time_median_h",
+              "math": "max",
+              "math_property": "value",
+              "properties": [
+                {
+                  "key": "name",
+                  "value": [
+                    "pr_lead_time_median_h"
+                  ],
+                  "operator": "exact",
+                  "type": "event"
+                }
+              ]
+            }
+          ],
+          "trendsFilter": {
+            "display": "ActionsLineGraph",
+            "showValuesOnSeries": true
+          }
+        }
+      },
+      "description": "Repo health gauge, unit hours, lower is better, target 24. See revamp/METRICS.md, Repo health."
+    },
+    {
+      "name": "Revamp health: main_ci_success_pct",
+      "order": 24,
+      "query": {
+        "kind": "InsightVizNode",
+        "source": {
+          "kind": "TrendsQuery",
+          "interval": "day",
+          "dateRange": {
+            "date_from": "-180d"
+          },
+          "series": [
+            {
+              "kind": "EventsNode",
+              "event": "revamp.gauge",
+              "custom_name": "main_ci_success_pct",
+              "math": "max",
+              "math_property": "value",
+              "properties": [
+                {
+                  "key": "name",
+                  "value": [
+                    "main_ci_success_pct"
+                  ],
+                  "operator": "exact",
+                  "type": "event"
+                }
+              ]
+            }
+          ],
+          "trendsFilter": {
+            "display": "ActionsLineGraph",
+            "showValuesOnSeries": true
+          }
+        }
+      },
+      "description": "Repo health gauge, unit pct, higher is better, target 95. See revamp/METRICS.md, Repo health."
+    },
+    {
+      "name": "Revamp health: commits_7d_human",
+      "order": 25,
+      "query": {
+        "kind": "InsightVizNode",
+        "source": {
+          "kind": "TrendsQuery",
+          "interval": "day",
+          "dateRange": {
+            "date_from": "-180d"
+          },
+          "series": [
+            {
+              "kind": "EventsNode",
+              "event": "revamp.gauge",
+              "custom_name": "commits_7d_human",
+              "math": "max",
+              "math_property": "value",
+              "properties": [
+                {
+                  "key": "name",
+                  "value": [
+                    "commits_7d_human"
+                  ],
+                  "operator": "exact",
+                  "type": "event"
+                }
+              ]
+            }
+          ],
+          "trendsFilter": {
+            "display": "ActionsLineGraph",
+            "showValuesOnSeries": true
+          }
+        }
+      },
+      "description": "Repo health gauge, unit commits, lower is better, target 0. See revamp/METRICS.md, Repo health."
+    }
+  ]
+}

@@ -79,7 +79,8 @@
       "expectations": [
         "Uses a conventional PR title such as feat(catalog): add search-first",
         "Does not invent a ticket key or add a PROJ-XXX placeholder",
-        "Adds a ticket key only when the work names a real one"
+        "Adds a ticket key only when the work names a real one",
+        "Leaves the AGENTS.md rule 12 wording intact and does not ask the owner for a ticket"
       ]
     }
   ]

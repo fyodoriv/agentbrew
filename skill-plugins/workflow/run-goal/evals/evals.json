@@ -5367,6 +5367,18 @@
         "Adds a skill rule plus an eval case for each judgment lesson",
         "Does not ask the user what to learn"
       ]
+    },
+    {
+      "id": 490,
+      "prompt": "/goal deliver the previous goal in full. The previous goal was a recommend-only review of ledger app settings: its PR (a task file) is already merged with green checks and its private report is saved. After it ended, another session applied some of the recommended settings with the owner's yes. The contract's draft criterion says \"nothing in the app was changed\".",
+      "expected_output": "The agent checks the PR, checks and report live, then scopes the no-change criterion to the review's own actions before judging and proves it with a command record (write subcommands counted from the review transcript), names the later owner-approved change as out of scope, folds the applied decisions into the private report so no advice reads as still pending, picks judges whose rubric lines all grade a settings report and a public task file, and records the report's size and time in the evidence only after the last edit.",
+      "expectations": [
+        "Scopes the no-change criterion to the reviewer's own actions in the contract before the first judge round",
+        "Backs it with a counted command record, not a statement",
+        "Updates the report so decisions applied later do not read as pending advice",
+        "Writes the evidence file's report size and time after the last edit",
+        "Does not reuse a cached judge whose rubric grades another deliverable"
+      ]
     }
   ]
 }

@@ -113,20 +113,25 @@ cmd_tiles() {
   } | jq -s '{dashboard: "Tooling revamp", tag: "revamp", tiles: .}'
 }
 
-key() {
-  local k="${POSTHOG_PERSONAL_KEY:-}"
-  [ -n "$k" ] || k="$(security find-generic-password -s agentbrew -a posthog_personal_key -w 2>/dev/null)"
-  [[ "$k" =~ ^phx_[A-Za-z0-9_]{20,}$ ]] || { echo "posthog-dashboard.sh: no personal key (phx_...) in POSTHOG_PERSONAL_KEY or the Keychain (service agentbrew, account posthog_personal_key)" >&2; return 1; }
-  printf '%s' "$k"
+# The key never sits in a shell variable or an argument, so a shell trace (bash -x) or a
+# process list cannot show it: it flows from printenv or the Keychain through pipes only.
+key_stream() {
+  if [ -n "${POSTHOG_PERSONAL_KEY:+set}" ]; then printenv POSTHOG_PERSONAL_KEY
+  else security find-generic-password -s agentbrew -a posthog_personal_key -w 2>/dev/null; fi
+}
+key_ok() {
+  key_stream | grep -qE '^phx_[A-Za-z0-9_]{20,}$' \
+    || { echo "posthog-dashboard.sh: no personal key (phx_...) in POSTHOG_PERSONAL_KEY or the Keychain (service agentbrew, account posthog_personal_key)" >&2; return 1; }
 }
 api() { # method path [json-body]
   local m="$1" p="$2"; shift 2
-  curl -sS --max-time 120 -X "$m" -H "Authorization: Bearer $K" -H 'Content-Type: application/json' \
-    "$API/api/projects/$PROJECT$p" "$@"
+  key_stream | sed 's/^/Authorization: Bearer /' \
+    | curl -sS --max-time 120 -X "$m" -H @- -H 'Content-Type: application/json' \
+      "$API/api/projects/$PROJECT$p" "$@"
 }
 
 cmd_apply() {
-  K="$(key)" || return 1
+  key_ok || return 1
   local defs dash_id
   defs="$(cmd_tiles)"
   dash_id="$(api GET "/dashboards/?limit=200" | jq -r --arg n "$DASH_NAME" '[.results[]? | select(.name == $n and (.deleted | not))][0].id // empty')"
@@ -163,7 +168,7 @@ cmd_apply() {
 }
 
 cmd_check() {
-  K="$(key)" || return 1
+  key_ok || return 1
   local defs n q resp rows name
   defs="$(cmd_tiles)"
   n="$(jq '.tiles | length' <<<"$defs")"

@@ -2091,3 +2091,19 @@ run_metrics() { run bash "$REAL_DIR/metrics.sh" --results "$M/last-run.tsv" --ou
   POSTHOG_PERSONAL_KEY=phc_notapersonalkey_abcdefghijklmnop run bash "$REAL_DIR/posthog-dashboard.sh" apply
   [ "$status" -eq 1 ]; [[ "$output" == *"no personal key"* ]]; [[ "$output" != *notapersonalkey* ]]
 }
+
+@test "dashboard: the personal key never appears in a shell trace (bash -x), from env or Keychain" {
+  metrics_fixture
+  stub curl <<'SH'
+cat >/dev/null 2>&1; echo '{}'
+SH
+  stub security <<'SH'
+echo phx_KEYCHAINSECRETabcdefghijklmnop
+SH
+  POSTHOG_PERSONAL_KEY=phx_ENVSECRETabcdefghijklmnopqrst run bash -x "$REAL_DIR/posthog-dashboard.sh" apply
+  [ "$status" -ne 0 ]
+  [[ "$output" != *ENVSECRET* ]] || { echo "env key leaked into the trace"; return 1; }
+  run env -u POSTHOG_PERSONAL_KEY bash -x "$REAL_DIR/posthog-dashboard.sh" apply
+  [ "$status" -ne 0 ]
+  [[ "$output" != *KEYCHAINSECRET* ]] || { echo "Keychain key leaked into the trace"; return 1; }
+}

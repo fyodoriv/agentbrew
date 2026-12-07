@@ -111,6 +111,7 @@ faster.
    files. List each as an absolute path to a file or directory that already
    exists. A description such as "worktree diff" causes a `judged path missing`
    error and prevents the judges from starting.
+   The line holds bare paths only, comma-separated: put notes such as "(and the PR diffs it links)" elsewhere, because `goal-judge-prompt.sh` reads the whole line as paths.
    A research or Q&A goal with no repo writes its answer to
    `<state dir>/<session id>.answer.md` (next to the contract; the write is
    pre-approved) and judges that file.

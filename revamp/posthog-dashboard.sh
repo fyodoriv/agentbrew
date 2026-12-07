@@ -32,12 +32,14 @@ titles() {
     | jq -R -s 'split("\n") | map(select(length > 0) | split("\t") | {key: .[0], value: .[1]}) | from_entries'
 }
 
-trend() { # name custom series... -> InsightVizNode JSON; each series: gauge name
-  jq -n --arg days "-${DAYS}d" --args '{kind: "InsightVizNode", source: {kind: "TrendsQuery", interval: "day",
-    dateRange: {date_from: $days},
-    series: [$ARGS.positional[] | {kind: "EventsNode", event: "revamp.gauge", custom_name: ., math: "max", math_property: "value",
-      properties: [{key: "name", value: [.], operator: "exact", type: "event"}]}],
-    trendsFilter: {display: "ActionsLineGraph", showValuesOnSeries: true}}}' "$@"
+trend() { # gauge name... -> HogQL line chart, one column per gauge, one row per day.
+  # A HogQL chart draws a real 0; PostHog's TrendsQuery shows "no matching events" for an all-zero series.
+  # A day where a gauge was unreadable has no value (NULL), never 0.
+  local cols
+  cols="$(printf '%s\n' "$@" | jq -R -s -r 'split("\n") | map(select(length > 0) | "maxIf(toFloat(properties.value), properties.name = '"'"'" + . + "'"'"') AS " + .) | join(", ")')"
+  jq -n --arg q "SELECT toDate(timestamp) AS day, $cols FROM events WHERE event = 'revamp.gauge' AND timestamp > now() - INTERVAL $DAYS DAY GROUP BY day ORDER BY day" --args \
+    '{kind: "DataVisualizationNode", source: {kind: "HogQLQuery", query: $q}, display: "ActionsLineGraph",
+      chartSettings: {xAxis: {column: "day"}, yAxis: [$ARGS.positional[] | {column: ., settings: {formatting: {prefix: "", suffix: ""}, display: {label: .}}}]}}' "$@"
 }
 table() { # HogQL -> DataTableNode JSON
   jq -n --arg q "$1" '{kind: "DataTableNode", source: {kind: "HogQLQuery", query: $q}}'
@@ -98,12 +100,19 @@ cmd_apply() {
   else
     echo "dashboard $dash_id exists"
   fi
-  local existing n body id resp
-  existing="$(api GET "/insights/?limit=500&saved=true&dashboards=$dash_id" | jq -c '[.results[]? | {id, name}]')"
+  local existing n body id resp extra
+  # The insights list ignores a dashboards= filter, so match tiles by the dashboard ids each insight lists.
+  existing="$(api GET "/insights/?limit=500&saved=true&search=Revamp" \
+    | jq -c --argjson d "$dash_id" '[.results[]? | select((.deleted | not) and ((.dashboards // []) | index($d))) | {id, name}] | sort_by(.id)')"
+  [ -n "$existing" ] || { echo "posthog-dashboard.sh: could not list the dashboard's tiles" >&2; return 3; }
   n="$(jq '.tiles | length' <<<"$defs")"
   for i in $(seq 0 $((n - 1))); do
     body="$(jq -c --argjson i "$i" --argjson d "$dash_id" --arg t "$TAG" '.tiles[$i] | {name, description, query, tags: [$t], dashboards: [$d], saved: true}' <<<"$defs")"
-    id="$(jq -r --arg n "$(jq -r .name <<<"$body")" '[.[] | select(.name == $n)][0].id // empty' <<<"$existing")"
+    # Keep the newest tile of this name; earlier copies (from an older, non-idempotent run) are deleted.
+    id="$(jq -r --arg n "$(jq -r .name <<<"$body")" '[.[] | select(.name == $n)] | last | .id // empty' <<<"$existing")"
+    for extra in $(jq -r --arg n "$(jq -r .name <<<"$body")" '[.[] | select(.name == $n)] | .[:-1][] | .id' <<<"$existing"); do
+      api PATCH "/insights/$extra/" --data-binary '{"deleted": true}' | jq -e '.id' >/dev/null && echo "deleted duplicate tile $extra"
+    done
     if [ -n "$id" ]; then resp="$(api PATCH "/insights/$id/" --data-binary "$body")"; else resp="$(api POST /insights/ --data-binary "$body")"; fi
     jq -e '.id' >/dev/null <<<"$resp" || { echo "posthog-dashboard.sh: tile failed: $(jq -r .name <<<"$body"): $(jq -c '{type, code, detail}' <<<"$resp" 2>/dev/null | cut -c1-300)" >&2; return 3; }
     echo "$( [ -n "$id" ] && echo updated || echo created ) tile $(jq -r .id <<<"$resp"): $(jq -r .name <<<"$body")"
@@ -122,8 +131,8 @@ cmd_check() {
     resp="$(api POST /query/ --data-binary "$q")"
     rows="$(jq -r 'if .results == null then "error: " + ((.detail // .error // "no results") | tostring | .[0:120])
       elif (.results | type) == "array" and (.results[0] | type) == "object" and (.results[0] | has("data"))
-        then ([.results[] | .data | map(select(. != 0)) | length] | add | tostring) + " days with data, latest " + ([.results[] | (.data | last | tostring)] | join(","))
-      else (.results | length | tostring) + " rows" end' <<<"$resp")"
+        then ([.results[] | .data | map(select(. != 0)) | length] | add | tostring) + " non-zero days, latest " + ([.results[] | (.data | last | tostring)] | join(","))
+      else (.results | length | tostring) + " rows" + (if (.results | length) > 0 and (.columns[0] == "day") then ", latest " + (.results | last | map(tostring) | join(" ")) else "" end) end' <<<"$resp")"
     printf '%s\t%s\n' "$name" "$rows"
   done
 }

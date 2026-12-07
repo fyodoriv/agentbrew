@@ -1985,7 +1985,7 @@ run_metrics() { run bash "$REAL_DIR/metrics.sh" --results "$M/last-run.tsv" --ou
       || { echo "no tile with a theory for $s"; return 1; }
   done
   for g in $(sed -n "/^GAUGES='/,/'\$/p" "$REAL_DIR/metrics.sh" | sed "s/^GAUGES='//; s/'\$//" | cut -d'|' -f1); do
-    jq -e --arg g "$g" '[.tiles[].query.source.series[]? | select(.custom_name == $g)] | length >= 1' "$REAL_DIR/posthog-tiles.json" >/dev/null \
+    jq -e --arg g "$g" '[.tiles[].query | select(.kind == "DataVisualizationNode") | select(.chartSettings.yAxis | map(.column) | index($g))] | length >= 1' "$REAL_DIR/posthog-tiles.json" >/dev/null \
       || { echo "gauge $g has no chart"; return 1; }
   done
 }

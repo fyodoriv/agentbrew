@@ -206,7 +206,9 @@ round when its judges started while the main gate on the final sha still ran.
    score. Leave `subagent_type` out (or use `general-purpose`): a fork
    shares your context, and a custom agent type brings its own system prompt.
    Never message a judge while it runs (SendMessage); after its verdict, a
-   follow-up question is fine (section 3). Never run practice judges
+   follow-up question is fine (section 3). A follow-up never re-scores a
+   changed state: that judge read the old files and the hook does not count
+   it as a round. Re-judge with a fresh Agent, within the round cap. Never run practice judges
    (judge markers without the header, or `claude -p` with a judge prompt):
    the hook counts both as a used round.
    Run every judge on a cheap model, never an expensive one: set `model`

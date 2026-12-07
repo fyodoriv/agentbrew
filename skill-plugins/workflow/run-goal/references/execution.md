@@ -125,6 +125,11 @@ Contents: During execution · Skill discovery and command identity · Gate exit 
   keys), never print a value, even through a redaction filter. Count or
   test the values in a script that prints only pass/fail. A filter that
   hid strings of 20+ characters leaked 16-character lamp tokens.
+  Never trace a script that reads a secret (`bash -x`, `set -x`): the trace
+  prints the line that loads the key, and a later `grep -v` missed it and
+  leaked a PostHog key. Pipe the key straight into its consumer
+  (`security ... -w | sed 's/^/Authorization: Bearer /' | curl -H @-`),
+  never into a variable; the opt-in `no-shell-xtrace` hook blocks tracing.
 - Facts from the web (company processes, API terms, research claims): give
   a research subagent a written file to fill, a rule to open every URL it
   cites, and an "omit what you cannot verify" rule. Run it in parallel with

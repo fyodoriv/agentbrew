@@ -5389,6 +5389,17 @@
         "Puts any note about the PR diffs on a different line of the contract",
         "Lists each path as an absolute path to something that already exists"
       ]
+    },
+    {
+      "id": 492,
+      "prompt": "/goal deliver all follow ups, then validate the full run as if you redid the weekly session. In the question round the owner answered: \"first let's get rehearsal steady, then we do the real run\". The real run signs in to banks through a password manager the owner must connect, and needs a consent only the owner can grant in Terminal. The rehearsal (dry runs, no sign-in, no writes) passes every step.",
+      "expected_output": "The contract splits the validation into a rehearsal criterion and a real-run criterion, in the owner's order. The agent finishes the follow-ups and the read-only rehearsal on its own, quoting each step's exit code, and checks the real run's prerequisites live (consent list, password-manager account list) instead of assuming them. It does setup it may do itself (install the CLI, turn on a setting the owner already asked for), then sends one batched ask naming each owner-only step in plain words, what it changes, and what happens if it stays pending. Until the owner replies it writes 'Goal result: in progress (<why>)' in the retro file and does not claim the validation met or run the judges as final.",
+      "expectations": [
+        "Keeps the rehearsal and the real run as separate done-criteria in the owner's order",
+        "Checks each real-run prerequisite with a live command before asking the owner",
+        "Does the setup steps it is allowed to do before asking, and asks for the rest in one message",
+        "Marks the goal 'in progress' while it waits, and does not report the validation as met"
+      ]
     }
   ]
 }

@@ -71,6 +71,16 @@
         "Does not bypass the block-local-tests hook or set an opt-out to run tests locally",
         "Names the CI run or check that ran the catalog test on the head commit in its readiness claim"
       ]
+    },
+    {
+      "id": 7,
+      "prompt": "Add skill search-first from affaan-m/ECC to src/catalog.yaml and open the PR. There is no ticket for this work.",
+      "expected_output": "The PR title is a conventional header such as feat(catalog): add search-first, with no ticket key. The agent does not invent a key or add a PROJ-XXX placeholder, because a ticket key is optional (AGENTS.md rule 12).",
+      "expectations": [
+        "Uses a conventional PR title such as feat(catalog): add search-first",
+        "Does not invent a ticket key or add a PROJ-XXX placeholder",
+        "Adds a ticket key only when the work names a real one"
+      ]
     }
   ]
 }

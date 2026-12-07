@@ -163,8 +163,9 @@ deploys from the locked, signed plugin checkout.
   is worth the user-visible promotion.
 - Check for duplicates by name before adding: two
   entries in the SAME file with the same name is a validator failure.
-- Every PR needs a project ticket in the title. Format: `feat: catalog add
-  <name> PROJ-XXX` or similar.
+- A ticket key in the PR title is optional (AGENTS.md rule 12). Add one
+  only when the work has a real ticket; never invent a key or a `PROJ-XXX`
+  placeholder. Format: `feat(catalog): add <name>`.
 
 ## Constraints (Do NOT)
 

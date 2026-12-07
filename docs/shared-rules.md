@@ -148,6 +148,7 @@ A long task or a user-requested deadline remains valid.
 
 - Assist with defensive security only.
 - Never search for, expose, log, or commit secrets/credentials/tokens/cookies/keys.
+- Never turn on shell tracing (`bash -x`, `set -x`) for a command that may load a secret: the trace prints the value. Load keys inside a pipe, not into a variable (hook `no-shell-xtrace`).
 - Do not perform destructive operations without explicit confirmation for that exact action.
 - Changes to security-critical code (auth, crypto, secrets handling, permissions) need the owner's explicit approval before merge.
 - No silent security trade-offs: when security and speed or convenience compete, write the trade-off and its reason in the PR body.

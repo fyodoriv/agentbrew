@@ -564,6 +564,18 @@ without a watch. Run the command through the tool's `run_in_background: true`
 option, or check the child in the same call after starting it. Confirm a PID,
 lock, or log line before reporting that it started.
 
+## Never trace a shell near a secret
+
+`no-shell-xtrace` blocks a Bash command that turns on shell tracing:
+`bash -x`, `sh -ex`, `set -x`, `set -o xtrace`, `shopt -os xtrace`, or
+`SHELLOPTS=xtrace`. Tracing prints each command with its variables
+filled in, so a script that loads a key prints the key into the
+transcript. A filter after it cannot take the key back. Debug with
+lengths, exit codes, or the response shape instead. Load a key inside a
+pipe, never into a variable. Quoted or heredoc text that only mentions
+tracing is allowed. Bypass once with `HOOK_BYPASS_NO_SHELL_XTRACE=1`, and
+only for a script that reads no secret.
+
 ## Check for a live watch before stop
 
 `always-on-watch-stop` is an opt-in Claude Code Stop hook. It reminds a

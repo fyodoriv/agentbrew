@@ -190,7 +190,7 @@ g_tasks_md_files_in_tooling() {
 open_task_issues_json() {
   local r out='[]' page
   for r in "${GH_REPOS[@]}"; do
-    page="$(ghq issue list -R "$r" --state open --label tasks.md --limit "$GH_LIMIT" --json body)" || return 1
+    page="$(ghq issue list -R "$r" --state open --label tasks.md --limit "$GH_LIMIT" --json number,body)" || return 1
     not_full "$page" || return 1
     out="$(json_concat "$out" "$page")" || return 1
   done
@@ -199,16 +199,18 @@ open_task_issues_json() {
 g_open_task_issues() { open_task_issues_json | jq -e 'length'; }
 # (open_task_issues_json fails on a page that may be cut off; see below.)
 g_task_issues_missing_fields() {
-  open_task_issues_json | jq -e '[.[] | (.body // "") as $b
-    | select(["Hypothesis", "Measurement", "Success", "Pivot", "Anchor"]
-      | map(. as $f | $b | test("\\*{0,2}" + $f + ":?\\*{0,2}:? *\\S")) | all | not)] | length'
+  # The same field parser as story S06, so the gauge and the story agree.
+  local j
+  j="$(open_task_issues_json)" || return 1
+  jq -r "$FIELDS_JQ" <<<"$j" | cut -d' ' -f1 | sort -u | count_lines
 }
 g_apps_with_npm_tasks_md() {
   local a n=0 seen=0
   for a in "${TASKS_APPS[@]}"; do
     [ -d "$APPS/$a" ] || continue
     seen=1
-    grep -qE '"@tasks-md/|"tasks-md"' "$APPS/$a/package.json" 2>/dev/null && n=$((n + 1))
+    [ -r "$APPS/$a/package.json" ] || return 1
+    grep -qE '"@tasks-md/|"tasks-md"' "$APPS/$a/package.json" && n=$((n + 1))
   done
   [ "$seen" = 1 ] && echo "$n"
 }
@@ -259,7 +261,7 @@ g_careerbrew_py_files() {
 }
 g_job_search_parity_pass() {
   local rec="${REVAMP_PARITY_RECORD:-$CAREERBREW/docs/job-search-parity.tsv}"
-  [ -r "$rec" ] || { echo 0; return 0; }
+  [ -r "$rec" ] || return 1
   awk -F'\t' '$2 == "pass"' "$rec" | count_lines
 }
 g_upstream_contributions_merged() {
@@ -274,6 +276,7 @@ g_upstream_contributions_merged() {
 }
 g_core_rows_old_path_left() {
   [ -r "$MANIFEST" ] || return 1
+  [ "$(head -1 "$MANIFEST")" = $'id\tverdict\trepo\tpath\tcheck\tupstream_pr\tkind\tfallback' ] || return 1
   local n=0 id repo path kind
   while IFS=$'\t' read -r id _ repo path _ _ kind _; do
     [ "$id" = id ] || [ "$kind" != core ] || [ "$path" = - ] && continue
@@ -349,7 +352,10 @@ g_daily_report_late_7d() {
   jq -r --argjson now "$STORY_NOW" --argjson lim "$REPORT_LIMIT_S" "$REPORT_GAPS_JQ" <<<"$j"
 }
 g_owner_minutes_week_4w() { owner_minutes_mean; }
-g_agent_envs_passing() { [ -r "$AGENT_MATRIX" ] || return 1; agent_envs_passing; }
+g_agent_envs_passing() {
+  [ -r "$AGENT_MATRIX" ] && [ "$(head -1 "$AGENT_MATRIX")" = $'env\tresult\tdate\trevision\tevidence' ] || return 1
+  agent_envs_passing
+}
 g_restore_rehearsal_age_days() { restore_rehearsal_age; }
 g_open_prs_older_7d() {
   local r n=0 page
@@ -395,6 +401,8 @@ g_owner_decisions_open() {
 }
 g_owner_decisions_overdue() {
   decisions_ok || return 1
+  # A pending row without a calendar due date cannot be checked: unreadable, never 0.
+  awk -F'\t' 'NR > 1 && $3 ~ /^pending/ && $4 !~ /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/ { bad = 1 } END { exit bad }' "$DECISIONS" || return 1
   awk -F'\t' -v t="$TODAY" 'NR > 1 && $3 ~ /^pending/ && $4 ~ /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/ && $4 < t' "$DECISIONS" | count_lines
 }
 

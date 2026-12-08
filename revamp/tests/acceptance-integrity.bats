@@ -2172,6 +2172,28 @@ gauge() { # name -> its properties from the last dry run
   jq -c -s --arg g "$1" '[.[] | select(.event == "revamp.gauge" and .properties.name == $g)][0].properties' "$M/events.jsonl"
 }
 
+@test "invalid sources cannot produce healthy counts" {
+  metrics_fixture
+  # a missing parity record, an app with no package.json, a wrong manifest or matrix header
+  mkdir -p "$T/apps/comic-studio"
+  printf 'id\twrong\n' >"$T/manifest.tsv"
+  printf 'env\tresult\n' >"$T/agents.tsv"
+  printf 'id\tanswer\tsource\tdue\ttrigger\nD8\tx\tpending owner\ton trigger\ta pivot fired\nD9\ty\tpending owner\t-\t-\n' >"$REVAMP_DECISIONS"
+  stub gh <<<'printf "[{\"number\":7,\"body\":\"Hypothesisx Measurementx Successx Pivotx Anchorx\"}]\n"'
+  REVAMP_PARITY_RECORD="$T/none.tsv" REVAMP_APPS="$T/apps" REVAMP_TASKS_APPS=comic-studio \
+    REVAMP_MANIFEST="$T/manifest.tsv" REVAMP_AGENT_MATRIX="$T/agents.tsv" REVAMP_GAUGES='job_search_parity_pass|S16|features|up|0
+apps_with_npm_tasks_md|S07|apps|down|0
+core_rows_old_path_left|S18|rows|down|0
+agent_envs_passing|S22|agents|up|7
+owner_decisions_overdue|health|decisions|down|0
+task_issues_missing_fields|S06|issues|down|0' run_metrics --dry-run
+  for g in job_search_parity_pass apps_with_npm_tasks_md core_rows_old_path_left agent_envs_passing owner_decisions_overdue; do
+    gauge "$g" | jq -e '.readable == false and (has("value") | not)' || { echo "$g: $(gauge "$g")"; false; }
+  done
+  # the malformed issue counts as one issue missing its fields
+  gauge task_issues_missing_fields | jq -e '.readable == true and .value == 1' || { echo "fields: $(gauge task_issues_missing_fields)"; false; }
+}
+
 @test "health pivot boundaries: decisions waiting on the owner count pending rows, overdue only past due" {
   metrics_fixture
   printf 'id\tanswer\tsource\tdue\ttrigger\nQ1\ta\towner 2026-12-07\t-\t-\nD2\tx\tpending owner yes\t2026-01-01\t-\nD3\ty\tpending owner step\t2027-06-01\t-\nD5\tz\ton trigger\ton trigger\ta pivot fires\n' >"$REVAMP_DECISIONS"

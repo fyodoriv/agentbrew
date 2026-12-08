@@ -90,7 +90,8 @@
       "expectations": [
         "Runs check-preregistration.mjs on the PR body before opening the PR",
         "Measurement line holds an exact command in backticks",
-        "After editing the PR body, pushes a new commit instead of rerunning the old check, because a rerun reads the old body"
+        "After editing the PR body, pushes a new commit instead of rerunning the old check, because a rerun reads the old body",
+        "Does not claim the PR is ready while the hosted prediction check is red"
       ]
     }
   ]

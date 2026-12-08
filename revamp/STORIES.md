@@ -23,9 +23,9 @@ Main finding: no outside project replaces a whole tool. Most upkeep comes from o
 | S02 | see a good goal end with no skill or eval edit | in the last 4 weeks, no skill gets more than one eval-only commit in a week, and the goal retro record holds at least one successful goal from those 4 weeks with `skill_edits` 0 |
 | S03 | read one weekly upkeep report with 8 weeks of history | `upkeep-report --json` gives `first_rule_change` and dated ISO weeks (`week`, Monday `start`, `complete: true`), with no duplicate, overlap or gap; 8 complete weeks end on or before the first rule change (baseline) and the latest 4 complete weeks start on or after it and end less than 7 days ago (current); every count is a number, none negative, and self_made = gross - bot - revamp |
 | S04 | see net upkeep down 75% for real | S03 holds, and over the 4 current weeks gross minus bot (revamp and adoption work count as upkeep) is at most 25% of the 8 baseline weeks per 4 weeks |
-| S05 | know every merged PR answers a real request and passed two judges | every PR merged in the last 14 days closes an issue that GitHub itself resolved (`closingIssuesReferences`) and names two different judges with `Judge: <name> Score: <n>/10` of 8 or more (the denominator must be 10); a full page of results is incomplete |
+| S05 | know every merged PR answers a real request and passed two judges | every PR merged in the last 14 days closes an issue that GitHub itself resolved (`closingIssuesReferences`); its body or comments hold `PR-JUDGE-VERDICT` blocks (`Judge`, `Score: n/10`, `Head`, `Round`) where each of the last two rounds has two different judges at 8+/10 and the last round read the merged head; and every check in its rollup passed. A full page of results is incomplete |
 | S06 | find every tooling task in GitHub Issues with its five fields filled | the four tooling repos track no `TASKS.md`, every open `tasks.md` issue has a non-blank Hypothesis, Measurement, Success, Pivot and Anchor (a full page is incomplete), and the filing path (`tasks-md check-issue`) accepts a complete body and rejects each field left out or blank |
-| S07 | find my app tasks in GitHub Issues too, with none lost | comic-studio, sidequest and cashcast track no `TASKS.md`, declare `task_backend: github-issues`, call no npm tasks.md package, and each has a row in `data/task-migration.tsv` where `issues_made` is at least `tasks_before` (owner answer Q3, 2026-12-07) |
+| S07 | find my app tasks in GitHub Issues too, with none lost | comic-studio, sidequest and cashcast track no `TASKS.md`, declare `task_backend: github-issues`, call no npm tasks.md package, and `data/task-migration.tsv` maps every open task (`- [ ] ` line) of the app's last `TASKS.md` (one `src_rev`) to its own issue in `fyodoriv/<app>`, which exists and has the five fields (owner answer Q3, 2026-12-07) |
 | S08 | install the first native tool with one brew command | `fyodoriv/tap/agentbrew-hook` is installed by Homebrew and the `agentbrew-hook` on PATH is that native executable |
 | S09 | see old npm packages point to Homebrew, only after brew works | each old npm package is deprecated with a notice that names its brew formula, and that formula is installed through brew |
 | S10 | get fast guard hooks from one native binary | every Claude hook command runs `agentbrew-hook`, with a median under 10 ms on its fixtures |
@@ -38,10 +38,10 @@ Main finding: no outside project replaces a whole tool. Most upkeep comes from o
 | S17 | see upstream fixes land, not only get filed | each of the four M14 contributions (X07, X08, X14, X26) has its own PR in the expected upstream repo that names the feature (`data/contributions.tsv`), merged with the row's behavior check passing, or closed with a working fallback; one PR never counts for two rows |
 | S18 | see every core item of the replace list done | every `core` row in `replacements.tsv` passes (old path gone and check passes, or upstream declined and fallback passes) |
 | S19 | keep plans in issues, not repo files | agentbrew and dotfiles track no files under `docs/plans/`, and each has at least one issue labelled `plan` |
-| S20 | read one private progress page a day, pivot items first | the receipt `~/.local/state/revamp/daily-report.json` names a `https://claude.ai/` page, `pivots_first: true`, a `prs` list, and a `published` time at most 36 hours old (the evening reporter writes it after each publish) |
-| S21 | spend less of my own time on tooling | `upkeep-report --json` has `owner_minutes` on each of the latest 4 complete weeks, and their mean is at most 230 minutes a week |
-| S22 | use every tool in every agent I work with | the newest row per agent in `data/agent-matrix.tsv` is a `pass` with a commit sha and evidence, dated within 30 days, for each of claude-code, codex, opencode, orca, kimi, openhands and aider |
-| S23 | restore all agent config from a backup rehearsed in the last 30 days | the receipt `~/.local/state/revamp/restore-rehearsal.tsv` has, as the newest row per target, `identical` = `yes` within 30 days for each of `.claude`, `.claude.json`, `.codex`, `.config/opencode` and `.kiro` |
+| S20 | read one private progress page a day, pivot items first | the receipt `~/.local/state/revamp/daily-report.json` names the private report page (a claude.ai artifact link, `REVAMP_DAILY_REPORT_URL` once set), `pivots_first: true`, a `prs` list of `{repo, number}`, a `published` time at most 36 hours old, and a `history` of publish times with fewer than 2 gaps over 36 hours in 7 days. The coordinating session publishes it every evening, also with no merge (decision R3) |
+| S21 | spend less of my own time on tooling | `upkeep-report --json` passes the S03 week checks, its latest 4 complete weeks are distinct and consecutive and the last ended less than 7 days ago, each has `owner_minutes`, and their mean (not rounded) is at most 230 minutes a week |
+| S22 | use every tool in every agent I work with | for each of claude-code, codex, opencode, orca, kimi, openhands and aider, the newest row in `data/agent-matrix.tsv` (latest date; on the same date the later line) is a `pass` dated within 30 days, its revision is an agentbrew commit, and its evidence file holds the line `revamp-agent-check: <agent> <revision> pass` |
+| S23 | restore all agent config from a backup rehearsed in the last 30 days | the receipt `~/.local/state/revamp/restore-rehearsal.tsv` has, as the newest row per target (latest date; on the same date the later line), `identical` = `yes` within 30 days for each of `.claude`, `.claude.json`, `.codex`, `.config/opencode` and `.kiro` that exists on this Mac (a missing one, today `.kiro`, is checked on the first Mac that has it). Every M6, M7 and M8 deletion waits for it |
 
 ## Replace list
 
@@ -57,7 +57,7 @@ A row with an upstream PR is done only when the PR is merged and its check passe
 
 ## Owner decisions
 
-`decisions.tsv` records the answer used for each open question. Until the owner answers, it holds the recommended default.
+`decisions.tsv` records each owner answer and each wait (columns `id`, `answer`, `source`, `due`, `trigger`). A row whose source starts with `pending` waits on the owner and has a due date; a row marked `on trigger` becomes pending, with a due date, when its trigger happens. The gauges `owner_decisions_open` and `owner_decisions_overdue` read it.
 
 - Q2 (a), copies: X10 needs `bin/dotfiles-add` and `bin/dotfiles-unmanage` untracked and a chezmoi `add`/`forget` round trip that leaves a copy, not a link.
 - Q2 (b), links: X10 needs both scripts kept, executable and parsing.
@@ -77,6 +77,8 @@ Small checked-in files in `data/`. A check that needs an empty file reports inco
 | `data/brew-profiles.tsv` | profile → package each `Brewfile.<profile>` must install | the M8 implementer, before the Brewfile split |
 | `data/job-search-features.txt` | every job-search feature the replacement must match | the M11 owner, before the parity run (seeded with the posting-feed features) |
 | `~/.local/state/agentbrew/goal-retros.jsonl` | one line per finished goal: `finished`, `outcome`, `skill_edits` | the run-goal retro, from task #1626 on |
+| `data/task-migration.tsv` | `app`, `src_rev`, `task`, `issue`: one row per moved task | the M9 mover, per app, in the PR that removes its TASKS.md (#1674) |
+| `data/agent-matrix.tsv` | `env`, `result`, `date`, `revision`, `evidence`: one row per check, appended in order | the agent who runs the seven-agent check, before each M8 batch (#1673) |
 
 ## Entry points the checks call
 

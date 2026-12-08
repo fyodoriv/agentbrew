@@ -7,7 +7,10 @@
 #   posthog-dashboard.sh tiles      print the tile definitions (JSON); posthog-tiles.json is this output
 #   posthog-dashboard.sh apply      create or update the dashboard and every tile (idempotent, by tile name)
 #   posthog-dashboard.sh check [--run rNNN]   run every tile's query and print rows per tile;
-#                                   exit 4 on a failed or empty tile, or a run missing a gauge or story
+#                                   exit 4 on a failed or empty tile, a saved dashboard whose tiles
+#                                   differ from these definitions, or a run whose PostHog rows differ
+#                                   from metrics.sh's local copy of that send (metrics-last-sent.jsonl)
+#                                   or that came from a dirty or unknown suite revision
 #
 # apply and check need the owner's personal API key (phx_...), read from
 # POSTHOG_PERSONAL_KEY or the Keychain (service agentbrew, account
@@ -158,7 +161,7 @@ cmd_apply() {
   else
     echo "dashboard $dash_id exists"
   fi
-  local existing n body id resp extra
+  local existing n body id resp extra del_fail=0
   # The insights list ignores a dashboards= filter, so match tiles by the dashboard ids each insight lists.
   existing="$(api GET "/insights/?limit=500&saved=true&search=Revamp" \
     | jq -c --argjson d "$dash_id" '[.results[]? | select((.deleted | not) and ((.dashboards // []) | index($d))) | {id, name}] | sort_by(.id)')"
@@ -169,7 +172,8 @@ cmd_apply() {
     # Keep the newest tile of this name; earlier copies (from an older, non-idempotent run) are deleted.
     id="$(jq -r --arg n "$(jq -r .name <<<"$body")" '[.[] | select(.name == $n)] | last | .id // empty' <<<"$existing")"
     for extra in $(jq -r --arg n "$(jq -r .name <<<"$body")" '[.[] | select(.name == $n)] | .[:-1][] | .id' <<<"$existing"); do
-      api PATCH "/insights/$extra/" --data-binary '{"deleted": true}' | jq -e '.id' >/dev/null && echo "deleted duplicate tile $extra"
+      if api PATCH "/insights/$extra/" --data-binary '{"deleted": true}' | jq -e '.id' >/dev/null; then echo "deleted duplicate tile $extra"
+      else echo "posthog-dashboard.sh: could not delete duplicate tile $extra" >&2; del_fail=$((del_fail + 1)); fi
     done
     if [ -n "$id" ]; then resp="$(api PATCH "/insights/$id/" --data-binary "$body")"; else resp="$(api POST /insights/ --data-binary "$body")"; fi
     jq -e '.id' >/dev/null <<<"$resp" || { echo "posthog-dashboard.sh: tile failed: $(jq -r .name <<<"$body"): $(jq -c '{type, code, detail}' <<<"$resp" 2>/dev/null | cut -c1-300)" >&2; return 3; }
@@ -177,9 +181,11 @@ cmd_apply() {
   done
   # Tiles whose name is no longer defined (a renamed tile) are deleted, so the dashboard holds only current tiles.
   for extra in $(jq -r --argjson defs "$defs" '($defs.tiles | map(.name)) as $keep | .[] | select(.name as $n | $keep | index($n) | not) | .id' <<<"$existing"); do
-    api PATCH "/insights/$extra/" --data-binary '{"deleted": true}' | jq -e '.id' >/dev/null && echo "deleted old tile $extra"
+    if api PATCH "/insights/$extra/" --data-binary '{"deleted": true}' | jq -e '.id' >/dev/null; then echo "deleted old tile $extra"
+    else echo "posthog-dashboard.sh: could not delete old tile $extra" >&2; del_fail=$((del_fail + 1)); fi
   done
   echo "dashboard: $API/project/$PROJECT/dashboard/$dash_id"
+  [ "$del_fail" -eq 0 ] || { echo "posthog-dashboard.sh: $del_fail stale tiles are still on the dashboard" >&2; return 3; }
 }
 
 # check [--run rNNN]: run every tile's query and print rows per tile. It exits 4 when a
@@ -187,7 +193,7 @@ cmd_apply() {
 # metrics.sh's sync file) is missing a story or a gauge that metrics.sh sends.
 cmd_check() {
   key_ok || return 1
-  local defs n q resp rows name run fail=0 want_g want_s got
+  local defs n q resp rows name run fail=0 want_g want_s
   run="${1:-r$(cat "${REVAMP_LAST_SYNC:-$HOME/.local/state/revamp/metrics-last-sync}" 2>/dev/null)}"
   [[ "$run" =~ ^r[0-9]+$ ]] || { echo "posthog-dashboard.sh: no run to check (send with metrics.sh first, or pass --run rNNN)" >&2; return 4; }
   defs="$(cmd_tiles)"
@@ -203,14 +209,37 @@ cmd_check() {
       else (.results | length | tostring) + " rows" + (if (.results | length) > 0 and (.columns[0] == "day") then ", latest " + (.results | last | map(if . == null then "not-readable-yet" else tostring end) | join(" ")) + (if (.results | length) == 1 then " (1 day so far: no trend yet)" else "" end) else "" end) end' <<<"$resp")"
     printf '%s\t%s\n' "$name" "$rows"
   done
-  # The run itself: every gauge name and every story id that metrics.sh sends must be there.
-  want_g="$(gauge_rows | cut -d'|' -f1 | sort)"
-  want_s="$(titles | jq -r 'keys[]' | sort)"
-  resp="$(api POST /query/ --data-binary "$(jq -nc --arg r "$run" '{query: {kind: "HogQLQuery", query: ("SELECT DISTINCT if(event = '"'"'revamp.gauge'"'"', properties.name, properties.story) FROM events WHERE event IN ('"'"'revamp.gauge'"'"', '"'"'revamp.story'"'"') AND properties.run_id = '"'"'" + $r + "'"'"' AND timestamp > now() - INTERVAL 30 DAY")}}')")"
-  got="$(jq -r '.results[]?[0]' <<<"$resp" 2>/dev/null | sort)"
-  local miss
-  miss="$(comm -23 <(printf '%s\n%s\n' "$want_g" "$want_s" | sort) <(printf '%s\n' "$got") | paste -sd ' ' -)"
-  if [ -n "$miss" ]; then echo "run $run: missing in PostHog: $miss"; fail=$((fail + 1)); else echo "run $run: all $(wc -l <<<"$want_g" | tr -d ' ') gauges and $(wc -l <<<"$want_s" | tr -d ' ') stories are in PostHog"; fi
+  # The saved dashboard must hold exactly these tiles, with these queries.
+  local dash_id saved diff
+  dash_id="$(api GET "/dashboards/?limit=200" | jq -r --arg n "$DASH_NAME" '[.results[]? | select(.name == $n and (.deleted | not))][0].id // empty')"
+  saved="$( [ -n "$dash_id" ] && api GET "/dashboards/$dash_id/" | jq -c '[.tiles[]? | .insight | select(. != null and (.deleted | not)) | {name, q: (.query.source.query // null)}] | sort_by(.name)' 2>/dev/null)"
+  if [ -z "$saved" ]; then echo "saved dashboard: could not be read"; fail=$((fail + 1))
+  else
+    diff="$(jq -r --argjson want "$(jq -c '[.tiles[] | {name, q: (.query.source.query // null)}] | sort_by(.name)' <<<"$defs")" \
+      '. as $got | ([$want[] | select(. as $w | $got | index([$w]) | not) | .name] | map("missing or changed: " + .)) + ([$got[] | select(. as $g | $want | index([$g]) | not) | .name] | map("extra or changed: " + .)) | .[]' <<<"$saved")"
+    if [ -n "$diff" ]; then printf 'saved dashboard: %s\n' "$diff" | head -5; fail=$((fail + 1)); else echo "saved dashboard $dash_id: all $(jq length <<<"$saved") tiles match"; fi
+  fi
+  # The run itself: PostHog must hold exactly what metrics.sh sent in that run, from a clean revision.
+  local sent="${REVAMP_LAST_SENT:-$HOME/.local/state/revamp/metrics-last-sent.jsonl}" local_rows ph_rows rev miss
+  local_rows="$(jq -c --arg r "$run" 'select(.properties.run_id == $r) | .properties
+    | if has("name") then [.name, (if .readable then (.value | tostring) else "unreadable" end)] else [.story, .status] end' "$sent" 2>/dev/null | sort)"
+  if [ -z "$local_rows" ]; then echo "run $run: no local record of this send in $sent"; fail=$((fail + 1))
+  else
+    rev="$(jq -r --arg r "$run" 'select(.properties.run_id == $r) | .properties.suite_rev' "$sent" | sort -u)"
+    [[ "$rev" =~ ^[0-9a-f]{7,12}$ ]] || { echo "run $run: suite revision '$(printf '%s' "$rev" | paste -sd, -)' is dirty or unknown; a run counts only from a clean commit"; fail=$((fail + 1)); }
+    resp="$(api POST /query/ --data-binary "$(jq -nc --arg r "$run" '{query: {kind: "HogQLQuery", query: ("SELECT if(event = '"'"'revamp.gauge'"'"', properties.name, properties.story), properties.value, properties.readable, properties.status FROM events WHERE event IN ('"'"'revamp.gauge'"'"', '"'"'revamp.story'"'"') AND properties.run_id = '"'"'" + $r + "'"'"' AND timestamp > now() - INTERVAL 30 DAY")}}')")"
+    ph_rows="$(jq -c '.results[]? | if (.[3] // "") != "" then [.[0], .[3]]
+      elif ((.[2] | tostring) == "true" or (.[2] | tostring) == "1") then [.[0], (if .[1] == null then "null" else (.[1] | tostring | tonumber? // . | tostring) end)]
+      else [.[0], "unreadable"] end' <<<"$resp" 2>/dev/null | sort)"
+    miss="$(comm -3 <(printf '%s\n' "$local_rows") <(printf '%s\n' "$ph_rows") | head -5 | tr -d '\t' | paste -sd ' ' -)"
+    want_g="$(gauge_rows | cut -d'|' -f1 | sort)"
+    want_s="$(titles | jq -r 'keys[]' | sort)"
+    local absent
+    absent="$(comm -23 <(printf '%s\n%s\n' "$want_g" "$want_s" | sort) <(jq -r '.[0]' <<<"$local_rows" | sort) | paste -sd ' ' -)"
+    [ -z "$absent" ] || { echo "run $run: missing in the send: $absent"; fail=$((fail + 1)); }
+    if [ -n "$miss" ]; then echo "run $run: PostHog differs from what was sent: $miss"; fail=$((fail + 1))
+    else echo "run $run: all $(wc -l <<<"$local_rows" | tr -d ' ') sent gauges and stories match PostHog"; fi
+  fi
   [ "$fail" -eq 0 ] || { echo "posthog-dashboard.sh: check failed ($fail problems)" >&2; return 4; }
 }
 

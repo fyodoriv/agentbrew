@@ -36,6 +36,7 @@ SINK_FILE="${AGENTBREW_TELEMETRY_SINK_FILE:-$HOME_DIR/.config/agentbrew/telemetr
 KEY_FILE="${REVAMP_KEY_FILE:-$AGENTBREW/src/core/telemetry-default-key.txt}"
 URL="${REVAMP_POSTHOG_URL:-https://eu.i.posthog.com/batch/}"
 LAST_SYNC="${REVAMP_LAST_SYNC:-$HOME_DIR/.local/state/revamp/metrics-last-sync}"
+LAST_SENT="${REVAMP_LAST_SENT:-$(dirname "$LAST_SYNC")/metrics-last-sent.jsonl}"
 NOW_EPOCH="${REVAMP_NOW_EPOCH:-$(date +%s)}"
 GH_TIMEOUT="${REVAMP_GH_TIMEOUT:-60}"
 
@@ -500,6 +501,8 @@ main() {
     | curl -sS -o /dev/null -w '%{http_code}' --max-time 30 -H 'Content-Type: application/json' --data-binary @- "$URL")" || code=000
   [ "$code" = 200 ] || { echo "metrics.sh: send failed (HTTP $code)" >&2; return 3; }
   mkdir -p "$(dirname "$LAST_SYNC")" && echo "$NOW_EPOCH" >"$LAST_SYNC"
+  # posthog-dashboard.sh check compares PostHog with this copy of the send.
+  cp "$out" "$LAST_SENT"
   echo "metrics.sh: sent $after events (HTTP 200); run_id $run_id"
 }
 

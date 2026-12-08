@@ -2,9 +2,11 @@
 
 Usage: python3 -I dashboard_stories.py <last-run.tsv> [<baseline.tsv>]
 Prints JSON: {"green": n, "total": n, "kpi": html, "section": html}.
-The counts, statuses and reasons come only from the TSV (and its .receipt).
+The counts, statuses and reasons come only from the TSV, and only when its
+.receipt (written by run.sh) holds the TSV's sha256 and the same counts.
 The baseline line comes only from the baseline TSV, so it never moves.
 """
+import hashlib
 import html
 import json
 import os
@@ -31,6 +33,8 @@ def read_tsv(path):
         parts = (line.split('\t') + ['', '', ''])[:3]
         if parts[1] not in PILL:
             raise SystemExit('bad status %r in %s' % (parts[1], path))
+        if parts[0] in rows:
+            raise SystemExit('story %s has more than one row in %s' % (parts[0], path))
         rows[parts[0]] = (parts[1], parts[2])
     return rows
 
@@ -42,6 +46,23 @@ def read_receipt(path):
             k, _, v = line.partition('=')
             out[k] = v
     return out
+
+
+def check_receipt(run_path, run, rec):
+    """The receipt must be run.sh's own: it names this exact TSV and its counts."""
+    need = ('finished', 'revision', 'results', 'green', 'red', 'incomplete', 'tsv_sha256')
+    missing = [k for k in need if not rec.get(k)]
+    if missing:
+        raise SystemExit('no run.sh receipt for %s (missing: %s)' % (run_path, ', '.join(missing)))
+    with open(run_path, 'rb') as f:
+        if hashlib.sha256(f.read()).hexdigest() != rec['tsv_sha256']:
+            raise SystemExit('the receipt does not match %s (sha256 differs)' % run_path)
+    counts = {'results': len(run)}
+    for st in PILL:
+        counts[st] = sum(1 for v in run.values() if v[0] == st)
+    for k, v in counts.items():
+        if rec[k] != str(v):
+            raise SystemExit('the receipt says %s=%s, the TSV has %d' % (k, rec[k], v))
 
 
 def stories():
@@ -59,6 +80,7 @@ def code(s):
 def render(run_path, base_path=None):
     run = read_tsv(run_path)
     rec = read_receipt(run_path + '.receipt')
+    check_receipt(run_path, run, rec)
     st = stories()
     ids = [s[0] for s in st]
     if sorted(run) != sorted(ids):

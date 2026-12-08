@@ -6,7 +6,7 @@ A check turns green only when the story is true on this Mac and in the repos.
 
 ## Run
 
-- All stories: `bash revamp/run.sh [out.tsv]`. It writes one row per story (`story`, `status`, `reason`) and a receipt `out.tsv.receipt` with the command, suite revision, start and end time, bats exit code and TAP counts. The plan dashboard reads both.
+- All stories: `bash revamp/run.sh [out.tsv]`. It writes one row per story (`story`, `status`, `reason`) and a receipt `out.tsv.receipt` with the command, suite revision, start and end time, bats exit code, TAP counts and the TSV's sha256. The plan dashboard reads both, and refuses a TSV with no receipt, a sha256 or count that differs, or two rows for one story.
 - Status is `green`, `red` (not done yet) or `incomplete` (the evidence could not be read: a tool is missing, GitHub or the network failed, a file or repo is unreadable). A skipped test is `incomplete`. Only `green` counts. A story built from several rows is `red` when any row is red (unreadable rows are listed too), and `incomplete` only when no row is red.
 - `run.sh` exits non-zero and leaves the old results alone when bats is missing (2), the TAP output is truncated or empty (3), or the story ids differ from this file (4).
 - Negative controls: `bats revamp/tests/acceptance-integrity.bats`. It runs every story check against fixtures (stub commands first on `PATH`, small git repos) and shows that broken inputs turn red or incomplete, never green.

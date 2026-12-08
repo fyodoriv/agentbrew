@@ -1,0 +1,8 @@
+# Tools every agent must run (S22). One per line; each needs a
+# "revamp-tool-check: <agent> <tool> <revision> pass" line in its evidence file.
+skills
+mcp
+guard-hooks
+handoff
+analyze
+rulesync

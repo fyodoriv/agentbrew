@@ -58,6 +58,9 @@ RESTORE_RECEIPT="${REVAMP_RESTORE_RECEIPT:-$HOME_DIR/.local/state/revamp/restore
 AGENT_MATRIX="${REVAMP_AGENT_MATRIX:-$DATA_DIR/agent-matrix.tsv}"
 TASK_MIGRATION="${REVAMP_TASK_MIGRATION:-$DATA_DIR/task-migration.tsv}"
 ROLLOUT="${REVAMP_ROLLOUT:-$DATA_DIR/rollout.tsv}"
+AGENT_TOOLS="${REVAMP_AGENT_TOOLS:-$DATA_DIR/agent-tools.txt}"
+LAUNCHD_RESTORE_RECEIPT="${REVAMP_LAUNCHD_RESTORE_RECEIPT:-$HOME_DIR/.local/state/revamp/launchd-restore.tsv}"
+DOTFILES_BUNDLE_RECEIPT="${REVAMP_DOTFILES_BUNDLE_RECEIPT:-$HOME_DIR/.local/state/revamp/dotfiles-bundle.tsv}"
 # The agents every tool must work in (owner rule, 2026-12-06).
 read -r -a AGENT_ENVS <<<"${REVAMP_AGENT_ENVS:-claude-code codex opencode orca kimi openhands aider}"
 # What the agent-config restore rehearsal must cover (plan: "If something goes wrong").
@@ -853,6 +856,24 @@ story_S01() {
     [ -n "$out" ] || bad="$bad $(basename "$r")"
   done
   [ -z "$bad" ] || { red "no pre-revamp-2026-12 tag on origin of:$bad"; return; }
+  dotfiles_bundle_ok || return
+}
+
+# Before the dotfiles history rewrite (D2), a bundle of every ref is made and
+# verified, so the old history can come back. Receipt header: date bundle sha256
+# head (the pre-rewrite main commit); the last row decides.
+dotfiles_bundle_ok() {
+  local row d b sum head
+  [ -r "$DOTFILES_BUNDLE_RECEIPT" ] || { red "no backup bundle of dotfiles history before the rewrite ($DOTFILES_BUNDLE_RECEIPT)"; return; }
+  [ "$(head -1 "$DOTFILES_BUNDLE_RECEIPT")" = $'date\tbundle\tsha256\thead' ] || { red "the dotfiles bundle receipt has the wrong header"; return; }
+  row="$(tail -n +2 "$DOTFILES_BUNDLE_RECEIPT" | grep . | tail -1)"
+  IFS=$'\t' read -r d b sum head <<<"$row"
+  b="${b/#\~/$HOME_DIR}"
+  [ -n "$b" ] && [ -f "$b" ] || { red "the dotfiles bundle named in the receipt is missing"; return; }
+  [ "$(shasum -a 256 "$b" | cut -d' ' -f1)" = "$sum" ] || { red "the dotfiles bundle does not match its checksum"; return; }
+  git -C "$DOTFILES" bundle verify "$b" >/dev/null 2>&1 || { red "git cannot verify the dotfiles bundle"; return; }
+  [[ "$head" =~ ^[0-9a-f]{7,40}$ ]] && git bundle list-heads "$b" 2>/dev/null | cut -d' ' -f1 | grep -q "^$head" \
+    || { red "the dotfiles bundle does not hold the recorded pre-rewrite head"; return; }
 }
 
 # Highest number of eval-only commits one skill got in one ISO week, last 4 weeks.
@@ -1443,9 +1464,20 @@ newest_row() { # file key-column -> for each key, its newest row (date in column
 # for each agent, dated within 30 days. Columns: env result date revision evidence.
 # The revision must be an agentbrew commit, and the evidence a file on this Mac whose
 # own line "revamp-agent-check: <env> <revision> pass" binds it to that agent and revision.
+# Each agent's evidence file needs one line per tool in data/agent-tools.txt:
+#   revamp-tool-check: <agent> <tool> <revision> pass
+# An agent marker alone proves no tool works there.
+agent_tools() { grep -vE '^[[:space:]]*(#|$)' "$AGENT_TOOLS" 2>/dev/null; }
+tool_results_pass() { # env rev evidence
+  local tool
+  while read -r tool; do
+    grep -qxF "revamp-tool-check: $1 $tool $2 pass" "$3" || return 1
+  done < <(agent_tools)
+}
 agent_envs_passing() {
   local env n=0 row res d rev ev a
   [ -r "$AGENT_MATRIX" ] || return 1
+  [ -n "$(agent_tools)" ] || return 1
   for env in "${AGENT_ENVS[@]}"; do
     row="$(newest_row "$AGENT_MATRIX" 1 | awk -F'\t' -v e="$env" '$1 == e')"
     [ -n "$row" ] || continue
@@ -1454,6 +1486,7 @@ agent_envs_passing() {
     git -C "$AGENTBREW" cat-file -e "$rev^{commit}" 2>/dev/null || continue
     ev="${ev/#\~/$HOME_DIR}"
     [ -f "$ev" ] && grep -qxF "revamp-agent-check: $env $rev pass" "$ev" || continue
+    tool_results_pass "$env" "$rev" "$ev" || continue
     a="$(age_days "$d")" || continue
     [[ "$a" =~ ^[0-9]+$ ]] && [ "$a" -le 30 ] && n=$((n + 1))
   done
@@ -1463,8 +1496,9 @@ story_S22() {
   local n
   [ -r "$AGENT_MATRIX" ] || { red "no agent matrix ($AGENT_MATRIX)"; return; }
   [ "$(head -1 "$AGENT_MATRIX")" = $'env\tresult\tdate\trevision\tevidence' ] || { incomplete "the agent matrix header is wrong"; return; }
+  [ -n "$(agent_tools)" ] || { incomplete "no tool list ($AGENT_TOOLS)"; return; }
   n="$(agent_envs_passing)"
-  [ "$n" = "${#AGENT_ENVS[@]}" ] || { red "$n of ${#AGENT_ENVS[@]} agents have a newest row that passes, with an agentbrew commit and evidence for that agent and commit, from the last 30 days"; return; }
+  [ "$n" = "${#AGENT_ENVS[@]}" ] || { red "$n of ${#AGENT_ENVS[@]} agents have a newest row that passes, with an agentbrew commit and evidence for that agent, commit and each of $(agent_tools | paste -sd ' ' -), from the last 30 days"; return; }
 }
 
 # The agent-config backup restores byte-identical, rehearsed within 30 days. Every
@@ -1490,7 +1524,24 @@ restore_rehearsal_age() {
     [[ "$a" =~ ^[0-9]+$ ]] || return 1
     [ "$a" -gt "$oldest" ] && oldest="$a"
   done <<<"$targets"
+  launchd_restore_age >/dev/null || return 1
+  a="$(launchd_restore_age)"
+  [ "$a" -gt "$oldest" ] && oldest="$a"
   echo "$oldest"
+}
+# The LaunchAgent restore was rehearsed (restore from the undo tag, then
+# launchd_rollback_ok passed) against the snapshot that M7 will compare with.
+# Receipt header: date snapshot_sha256 result; the last row decides.
+launchd_restore_age() {
+  local row d sum res a
+  [ -r "$LAUNCHD_RESTORE_RECEIPT" ] && [ -r "$LAUNCHD_SNAPSHOT" ] || { RESTORE_WHY="the LaunchAgent restore has not been rehearsed (no $LAUNCHD_RESTORE_RECEIPT or no snapshot)"; return 1; }
+  [ "$(head -1 "$LAUNCHD_RESTORE_RECEIPT")" = $'date\tsnapshot_sha256\tresult' ] || { RESTORE_WHY="the LaunchAgent restore receipt has the wrong header"; return 1; }
+  row="$(tail -n +2 "$LAUNCHD_RESTORE_RECEIPT" | grep . | tail -1)"
+  IFS=$'\t' read -r d sum res <<<"$row"
+  [ "$res" = pass ] || { RESTORE_WHY="the last LaunchAgent restore rehearsal did not pass"; return 1; }
+  [ "$sum" = "$(shasum -a 256 "$LAUNCHD_SNAPSHOT" | cut -d' ' -f1)" ] || { RESTORE_WHY="the LaunchAgent restore was rehearsed against another snapshot"; return 1; }
+  a="$(age_days "$d")" && [[ "$a" =~ ^[0-9]+$ ]] || { RESTORE_WHY="the LaunchAgent restore receipt has no valid date"; return 1; }
+  echo "$a"
 }
 RESTORE_WHY=""
 restore_archive_holds() { # target archive sha256 -> 0 when the archive proves the target

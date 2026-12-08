@@ -32,7 +32,8 @@ setup() {
   export REVAMP_MEMORY_SERVICE_SRC="$T/mms"
   export REVAMP_DAILY_REPORT="$T/daily.json" REVAMP_AGENT_MATRIX="$T/agents.tsv"
   export REVAMP_RESTORE_RECEIPT="$T/restore.tsv" REVAMP_TASK_MIGRATION="$T/task-migration.tsv"
-  export REVAMP_ROLLOUT="$T/rollout.tsv"
+  export REVAMP_ROLLOUT="$T/rollout.tsv" REVAMP_LAUNCHD_RESTORE_RECEIPT="$T/launchd-restore.tsv"
+  export REVAMP_DOTFILES_BUNDLE_RECEIPT="$T/dotfiles-bundle.tsv"
   printf 'change\tdate\nfirst_rule_change\t2026-10-05\njudge_gate_active\t2026-10-01\n' >"$REVAMP_ROLLOUT"
   export FIX="$T"
   mkdir -p "$T/launchd/args" "$T/launchd/denied"
@@ -69,6 +70,13 @@ tag_all() {
   for r in tooling/agentbrew tooling/dotfiles tooling/tasks.md careerbrew; do
     git -C "$T/apps/$r" tag pre-revamp-2026-12; git -C "$T/apps/$r" push -q origin pre-revamp-2026-12
   done
+  dotfiles_bundle
+}
+dotfiles_bundle() { # a verified bundle of dotfiles history and its receipt
+  mkdir -p "$T/home/backups"
+  git -C "$T/apps/tooling/dotfiles" bundle create -q "$T/home/backups/dotfiles.bundle" --all 2>/dev/null
+  printf 'date\tbundle\tsha256\thead\n2026-12-08\t~/backups/dotfiles.bundle\t%s\t%s\n' \
+    "$(shasum -a 256 "$T/home/backups/dotfiles.bundle" | cut -d' ' -f1)" "$(git -C "$T/apps/tooling/dotfiles" rev-parse HEAD)" >"$REVAMP_DOTFILES_BUNDLE_RECEIPT"
 }
 
 set_upstream() { # id=value ...: replace the upstream_pr cell of fixture manifest rows
@@ -2139,14 +2147,44 @@ owner_minutes_fixture() { # eight owner_minutes values for the 8 weeks after a 2
 }
 
 agent_matrix() { # date for every env; each row names a real agentbrew commit and its own evidence file
-  local rev e
+  local rev e tool
   rev="$(git -C "$T/apps/tooling/agentbrew" rev-parse --short HEAD)"; AGENT_REV="$rev"
   mkdir -p "$T/home/agent-logs"
   { printf 'env\tresult\tdate\trevision\tevidence\n'
     for e in claude-code codex opencode orca kimi openhands aider; do
-      printf 'revamp-agent-check: %s %s pass\n' "$e" "$rev" >"$T/home/agent-logs/$e.txt"
+      { printf 'revamp-agent-check: %s %s pass\n' "$e" "$rev"
+        grep -vE '^[[:space:]]*(#|$)' "$REAL_DIR/data/agent-tools.txt" | while read -r tool; do
+          printf 'revamp-tool-check: %s %s %s pass\n' "$e" "$tool" "$rev"; done; } >"$T/home/agent-logs/$e.txt"
       printf '%s\tpass\t%s\t%s\t~/agent-logs/%s.txt\n' "$e" "$1" "$rev" "$e"
     done; } >"$REVAMP_AGENT_MATRIX"
+}
+
+@test "destructive entry rehearsal" {
+  # S22: an agent marker with no per-tool result, or one tool missing, is red
+  agent_matrix 2026-11-30
+  run story_S22; [ "$status" -eq 0 ]
+  sed -i.bak '/revamp-tool-check/d' "$T/home/agent-logs/kimi.txt"
+  run story_S22; [ "$status" -eq 1 ]; [[ "$output" == *"6 of 7 agents"* ]]
+  agent_matrix 2026-11-30; sed -i.bak '/ rulesync /d' "$T/home/agent-logs/aider.txt"
+  run story_S22; [ "$status" -eq 1 ]
+  # S23: the LaunchAgent restore must be rehearsed against the current snapshot
+  restore_receipt 2026-11-27
+  run story_S23; [ "$status" -eq 0 ]
+  rm "$T/launchd-restore.tsv"
+  run story_S23; [ "$status" -eq 1 ]; [[ "$output" == *"LaunchAgent restore has not been rehearsed"* ]]
+  restore_receipt 2026-11-27; printf 'com.example.other\t-\tloaded\tenabled\t-\t-\n' >>"$REVAMP_LAUNCHD_SNAPSHOT"
+  run story_S23; [ "$status" -eq 1 ]; [[ "$output" == *"against another snapshot"* ]]
+  rm "$REVAMP_LAUNCHD_SNAPSHOT"; restore_receipt 2026-11-27; printf '2026-11-28\tabc\tfail\n' >>"$T/launchd-restore.tsv"
+  run story_S23; [ "$status" -eq 1 ]; [[ "$output" == *"did not pass"* ]]
+  # S01 (D2): the dotfiles tag counts only with a verified bundle of the pre-rewrite history
+  tag_all
+  run story_S01; [ "$status" -eq 0 ]
+  rm "$T/dotfiles-bundle.tsv"
+  run story_S01; [ "$status" -eq 1 ]; [[ "$output" == *"no backup bundle of dotfiles"* ]]
+  dotfiles_bundle; printf 'x' >>"$T/home/backups/dotfiles.bundle"
+  run story_S01; [ "$status" -eq 1 ]; [[ "$output" == *"does not match its checksum"* ]]
+  dotfiles_bundle; sed -i.bak 's/\t[0-9a-f]*$/\t1234567890abcdef/' "$T/dotfiles-bundle.tsv"
+  run story_S01; [ "$status" -eq 1 ]; [[ "$output" == *"pre-rewrite head"* ]]
 }
 
 @test "S22 positive: seven agents with a recent pass row pass" {
@@ -2214,6 +2252,9 @@ restore_receipt() { # date for every target; the targets exist in the fixture ho
   for t in .claude .claude.json .codex .config/opencode .kiro; do
     printf '%s\tyes\t%s\t~/backups/agent-config.tar\t%s\n' "$t" "$1" "$sha"
   done >"$REVAMP_RESTORE_RECEIPT"
+  # the LaunchAgent restore, rehearsed the same day against the current snapshot
+  [ -s "$REVAMP_LAUNCHD_SNAPSHOT" ] || printf 'com.example.job\t-\tloaded\tenabled\t-\t-\n' >"$REVAMP_LAUNCHD_SNAPSHOT"
+  printf 'date\tsnapshot_sha256\tresult\n%s\t%s\tpass\n' "$1" "$(shasum -a 256 "$REVAMP_LAUNCHD_SNAPSHOT" | cut -d' ' -f1)" >"$REVAMP_LAUNCHD_RESTORE_RECEIPT"
 }
 
 @test "trace B1 deletion evidence: a yes row needs the archive it restored from" {

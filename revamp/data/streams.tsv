@@ -1,0 +1,8 @@
+stream	name	milestones	entry	stories
+0	Undo tags and quick safety fixes	M1	dotfiles#989	S01
+A	Rules and reports	M3,M12,M15	#1670,#1671,R1,#1627,#1672	S02,S03,S04,S05,S12,S18,S20,S21
+B	Native hooks and install	M4,M5,M6	#1670,#1671,R1,D3	S08,S10
+C	Mac and dotfiles	M7,M8	#1670,#1671,R1,dotfiles#989,#1673	S11,S13,S14,S19,S22,S23
+D	Task store	M9	#1670,#1671,R1,#1674	S06,S07,S09
+E	careerbrew	M11	#1670,#1671,R1	S15,S16
+F	Pilots and upstream	M10,M13,M14	#1670,#1671,R1,D4	S17

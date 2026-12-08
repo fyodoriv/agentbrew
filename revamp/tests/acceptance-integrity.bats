@@ -1346,6 +1346,40 @@ run_receipt() { # tsv: the receipt run.sh writes for it
   jq -r .section <<<"$output" | grep -q 'abc1234'
 }
 
+@test "prestart dependency parity" {
+  local pre="$REAL_DIR/data/prestart.tsv" str="$REAL_DIR/data/streams.tsv"
+  run python3 -I "$REAL_DIR/dashboard_prestart.py" "$pre" "$str"
+  [ "$status" -eq 0 ]
+  # with only #1672 open, stream A waits on it and every other stream starts
+  jq -n '{"#1670": "closed", "#1671": "closed", R1: "closed", "#1627": "closed", "#1672": "open", "dotfiles#989": "closed",
+    "#1673": "closed", "#1674": "closed", D3: "closed", D4: "closed"}' >"$T/st.json"
+  run python3 -I "$REAL_DIR/dashboard_prestart.py" "$pre" "$str" "$T/st.json"
+  [ "$status" -eq 0 ]
+  jq -e '.waiting == {"0": [], A: ["#1672"], B: [], C: [], D: [], E: [], F: []}' <<<"$output"
+  jq -r .streams <<<"$output" | grep -q 'Rules and reports.*waits on #1672'
+  # a blocker missing from its stream's entry checks
+  sed 's/,#1672\t/\t/' "$str" >"$T/str.tsv"
+  run python3 -I "$REAL_DIR/dashboard_prestart.py" "$pre" "$T/str.tsv"
+  [ "$status" -eq 1 ]; [[ "$output" == *"#1672 blocks M3 but is not an entry check of stream A"* ]]
+  # #1674 blocks M9, so stream D must wait on it; R1 must gate every stream
+  sed 's/,#1674\t/\t/; s/,R1,/,/' "$str" >"$T/str.tsv"
+  run python3 -I "$REAL_DIR/dashboard_prestart.py" "$pre" "$T/str.tsv"
+  [ "$status" -eq 1 ]; [[ "$output" == *"#1674 blocks M9"* ]]; [[ "$output" == *"R1 blocks"* ]]
+  # an entry check that blocks none of the stream's milestones
+  sed 's/^E\t\(.*\)\t#1670,#1671,R1\t/E\t\1\t#1670,#1671,R1,#1674\t/' "$str" >"$T/str.tsv"
+  run python3 -I "$REAL_DIR/dashboard_prestart.py" "$pre" "$T/str.tsv"
+  [ "$status" -eq 1 ]; [[ "$output" == *"stream E waits on #1674, which blocks none"* ]]
+  # a rule or open question without an owner, a task or a day-1 effect
+  awk -F'\t' -v OFS='\t' '$1 == "N10" { $4 = "-" } $1 == "U3" { $5 = "-" } $1 == "U4" { $8 = "" } { print }' "$pre" >"$T/pre.tsv"
+  run python3 -I "$REAL_DIR/dashboard_prestart.py" "$T/pre.tsv" "$str"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"rule N10 has no owner"* ]]; [[ "$output" == *"question U3 has no task"* ]]; [[ "$output" == *"question U4 has no day1"* ]]
+  # a story in two streams, or in a stream that owns none of its milestones
+  sed 's/^E\t\(.*\)\tS15,S16$/E\t\1\tS15,S16,S05/' "$str" >"$T/str.tsv"
+  run python3 -I "$REAL_DIR/dashboard_prestart.py" "$pre" "$T/str.tsv"
+  [ "$status" -eq 1 ]; [[ "$output" == *"S05 is in 2 streams"* ]]; [[ "$output" == *"S05 is in stream E"* ]]
+}
+
 @test "dashboard refresh: a run TSV with a missing story is refused" {
   head -5 "$REAL_DIR/baseline-2026-12-06.tsv" >"$T/run.tsv"
   run python3 -I "$REAL_DIR/dashboard_stories.py" "$T/run.tsv"

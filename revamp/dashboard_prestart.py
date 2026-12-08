@@ -1,0 +1,133 @@
+"""Render the "Before we start" tables of the revamp plan page from one record.
+
+Usage: python3 -I dashboard_prestart.py <prestart.tsv> <streams.tsv> [<states.json>]
+Prints JSON: {"first", "rules", "questions", "streams"} (HTML) and exits 0,
+or prints every mismatch and exits 1. states.json maps an id ("#1672", "D3",
+"R1", "dotfiles#989") to "open", "closed" or "pending"; without it the status
+column decides. A stream starts only when every entry id is closed.
+
+Checks: each blocker of a milestone is an entry check of the stream that owns
+the milestone, and each entry check blocks one of its stream's milestones;
+every rule and question has an owner, a task, a status and a day-1 effect
+(a "dropped" one needs no task); every story in STORIES.md is in exactly one
+stream, which owns one of the story's milestones on the stories table.
+"""
+import html
+import json
+import os
+import re
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+from dashboard_stories import MILESTONE  # noqa: E402
+
+PRE_HEAD = ['id', 'kind', 'what', 'owner', 'task', 'status', 'blocks', 'day1']
+STREAM_HEAD = ['stream', 'name', 'milestones', 'entry', 'stories']
+
+
+def read(path, head):
+    lines = open(path).read().splitlines()
+    if not lines or lines[0].split('\t') != head:
+        raise SystemExit('wrong header in %s' % path)
+    rows = []
+    for n, line in enumerate(lines[1:], 2):
+        parts = line.split('\t')
+        if len(parts) != len(head):
+            raise SystemExit('%s line %d has %d columns, not %d' % (path, n, len(parts), len(head)))
+        rows.append(dict(zip(head, parts)))
+    return rows
+
+
+def split(v):
+    return [] if v in ('', '-') else v.split(',')
+
+
+def problems(pre, streams):
+    out = []
+    ids = {r['id'] for r in pre}
+    owner = {}
+    for s in streams:
+        for m in split(s['milestones']):
+            owner[m] = s
+    for r in pre:
+        for m in split(r['blocks']):
+            s = owner.get(m)
+            if s is None:
+                out.append('%s blocks %s, which no stream owns' % (r['id'], m))
+            elif r['id'] not in split(s['entry']):
+                out.append('%s blocks %s but is not an entry check of stream %s' % (r['id'], m, s['stream']))
+        if r['kind'] in ('rule', 'question'):
+            dropped = r['status'].startswith('dropped')
+            for k in ('owner', 'task', 'status', 'day1'):
+                if r[k] in ('', '-') and not (dropped and k in ('owner', 'task')):
+                    out.append('%s %s has no %s' % (r['kind'], r['id'], k))
+    blocks = {r['id']: set(split(r['blocks'])) for r in pre}
+    seen = {}
+    for s in streams:
+        ms = set(split(s['milestones']))
+        for e in split(s['entry']):
+            if e not in ids:
+                out.append('stream %s entry %s is not in the record' % (s['stream'], e))
+            elif not blocks[e] & ms:
+                out.append('stream %s waits on %s, which blocks none of %s' % (s['stream'], e, s['milestones']))
+        for sid in split(s['stories']):
+            seen.setdefault(sid, []).append(s['stream'])
+            mine = set(re.findall(r'M\d+', MILESTONE.get(sid, '')))
+            if not mine & ms:
+                out.append('%s is in stream %s, but its milestones (%s) are not' % (sid, s['stream'], MILESTONE.get(sid, 'none')))
+    story_ids = re.findall(r'^\| (S\d\d) \|', open(os.path.join(HERE, 'STORIES.md')).read(), re.M)
+    for sid in story_ids:
+        if len(seen.get(sid, [])) != 1:
+            out.append('%s is in %d streams, not 1' % (sid, len(seen.get(sid, []))))
+    return out
+
+
+def cell(s):
+    return html.escape(s, quote=False)
+
+
+def table(head, rows):
+    h = ''.join('<th>%s</th>' % x for x in head)
+    b = '\n'.join('<tr>%s</tr>' % ''.join('<td>%s</td>' % c for c in r) for r in rows)
+    return '<div class="tw"><table>\n<tr>%s</tr>\n%s\n</table></div>' % (h, b)
+
+
+def render(pre, streams, states):
+    def state(i, default):
+        return states.get(i, default)
+    status = {r['id']: state(r['id'], r['status']) for r in pre}
+    first = [(cell(r['what']), cell(r['owner']), cell(r['blocks'].replace(',', ', ')), cell(r['day1']),
+              '%s %s' % (cell(r['task']), cell(status[r['id']])))
+             for r in pre if r['kind'] in ('task', 'gate', 'decision')]
+    rules = [(cell(r['id']), cell(r['what']), cell(r['owner']), cell(r['task']), cell(r['status']), cell(r['day1']))
+             for r in pre if r['kind'] == 'rule']
+    questions = [(cell(r['id']), cell(r['what']), cell(r['owner']), cell(r['task']), cell(r['status']), cell(r['day1']))
+                 for r in pre if r['kind'] == 'question']
+    srows = []
+    for s in streams:
+        waits = [e for e in split(s['entry']) if status.get(e) != 'closed']
+        checks = ' '.join('%s %s' % ('&#10003;' if status.get(e) == 'closed' else '&#10007;', cell(e)) for e in split(s['entry']))
+        srows.append(('%s &middot; %s' % (cell(s['stream']), cell(s['name'])), cell(s['milestones'].replace(',', ', ')),
+                      checks, 'waits on ' + ', '.join(cell(w) for w in waits) if waits else 'starts',
+                      cell(s['stories'].replace(',', ', '))))
+    return {
+        'first': table(['Item', 'Who acts', 'Blocks', 'Effect on day 1', 'Task'], first),
+        'rules': table(['Id', 'Rule', 'Owner', 'Task', 'Status', 'Effect on day 1'], rules),
+        'questions': table(['Id', 'Not checked yet', 'Owner', 'Task', 'Status', 'Effect on day 1'], questions),
+        'streams': table(['Stream', 'Milestones', 'Entry checks', 'Today', 'Done when green'], srows),
+        'waiting': {s['stream']: [e for e in split(s['entry']) if status.get(e) != 'closed'] for s in streams},
+    }
+
+
+if __name__ == '__main__':
+    if len(sys.argv) < 3:
+        raise SystemExit(__doc__)
+    pre = read(sys.argv[1], PRE_HEAD)
+    streams = read(sys.argv[2], STREAM_HEAD)
+    states = json.load(open(sys.argv[3])) if len(sys.argv) > 3 else {}
+    bad = problems(pre, streams)
+    if bad:
+        print('\n'.join(bad))
+        sys.exit(1)
+    print(json.dumps(render(pre, streams, states)))

@@ -1405,8 +1405,10 @@ story_S22() {
 }
 
 # The agent-config backup restores byte-identical, rehearsed within 30 days. Every
-# M6, M7 and M8 deletion waits for it. Receipt columns: target identical date, one row
-# per attempt, appended in order. Targets that do not exist on this Mac are deferred.
+# M6, M7 and M8 deletion waits for it. Receipt columns: target identical date archive
+# sha256, one row per attempt, appended in order. The check reads the archive itself:
+# it must exist, match its checksum and hold the target. Targets that do not exist on
+# this Mac are deferred.
 restore_targets_here() {
   local t
   for t in "${RESTORE_TARGETS[@]}"; do [ ! -e "$HOME_DIR/$t" ] || echo "$t"; done
@@ -1419,6 +1421,7 @@ restore_rehearsal_age() {
   while read -r t; do
     row="$( { echo header; cat "$RESTORE_RECEIPT"; } | newest_row /dev/stdin 1 | awk -F'\t' -v t="$t" '$1 == t')"
     [ "$(cut -f2 <<<"$row")" = yes ] || return 1
+    restore_archive_holds "$t" "$(cut -f4 <<<"$row")" "$(cut -f5 <<<"$row")" || return 1
     d="$(cut -f3 <<<"$row")"
     a="$(age_days "$d")" || return 1
     [[ "$a" =~ ^[0-9]+$ ]] || return 1
@@ -1426,10 +1429,19 @@ restore_rehearsal_age() {
   done <<<"$targets"
   echo "$oldest"
 }
+RESTORE_WHY=""
+restore_archive_holds() { # target archive sha256 -> 0 when the archive proves the target
+  local t="$1" ar="${2/#\~/$HOME_DIR}" sum="$3"
+  [ -n "$2" ] && [ -f "$ar" ] || { RESTORE_WHY="no archive for $t"; return 1; }
+  [ "$(shasum -a 256 "$ar" | cut -d' ' -f1)" = "$sum" ] || { RESTORE_WHY="the archive for $t does not match its checksum"; return 1; }
+  tar -tf "$ar" 2>/dev/null | grep -qE "^(\./)?${t//./\\.}(/|$)" || { RESTORE_WHY="$t is not in its archive"; return 1; }
+}
 story_S23() {
   local a
   [ -n "$(restore_targets_here)" ] || { incomplete "none of ${RESTORE_TARGETS[*]} exists on this Mac"; return; }
   [ -e "$RESTORE_RECEIPT" ] || { red "the agent-config restore has not been rehearsed (no $RESTORE_RECEIPT)"; return; }
+  RESTORE_WHY=""; restore_rehearsal_age >/dev/null || true
+  [ -z "$RESTORE_WHY" ] || { red "$RESTORE_WHY"; return; }
   a="$(restore_rehearsal_age)" || { red "the newest restore row is not identical = yes for one of: $(restore_targets_here | paste -sd ' ' -)"; return; }
   [ "$a" -le 30 ] || { red "the last full restore rehearsal is $a days old (limit 30)"; return; }
 }

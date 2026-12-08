@@ -2531,6 +2531,12 @@ restore_rehearsal_age_days|S23|days|down|30' run_metrics --dry-run
   jq -e --argjson n "$(grep -cE '^\| S[0-9]+ \|' "$REAL_DIR/STORIES.md")" '.tiles[0].query.chartSettings.goalLines[0].value == $n and (.tiles[0].name | contains("of \($n)"))' "$REAL_DIR/posthog-tiles.json" >/dev/null
 }
 
+@test "dashboard run verification: every tile description fits PostHog's 400-character limit" {
+  run bash "$REAL_DIR/posthog-dashboard.sh" tiles
+  [ "$status" -eq 0 ]
+  jq -e '[.tiles[] | select((.description | length) > 400) | .name] | if length == 0 then true else error("too long: \(join(", "))") end' <<<"$output"
+}
+
 @test "dashboard: a story missing from METRICS.md shows as a missing theory, not a silent pass" {
   mkdir -p "$T/d"; cp "$REAL_DIR"/{metrics.sh,posthog-dashboard.sh,STORIES.md} "$T/d/"
   grep -v '^| S05 |' "$REAL_DIR/METRICS.md" >"$T/d/METRICS.md"

@@ -854,7 +854,7 @@
           ]
         }
       },
-      "description": "Theory: we believe less upkeep means less of the owner's own time (baseline 301 typed minutes a week, plan \"Your time\"; it leaves out multi-repo sessions, so the upkeep report counts the same population on both sides from M3). Success: ≤ 230 (an operating cap: a 71-minute change is under the plan's ~80-minute noise over 4 weeks, so a real cut needs 8 weeks below 230). Pivot: > 270 after 4 weeks of new rules: commits fall but time does not, so stop cutting tooling and ask what the time goes to. See revamp/METRICS.md."
+      "description": "Theory: we believe less upkeep means less of the owner's own time (baseline 301 typed minutes a week; from M3 the upkeep report counts the same sessions on both sides). Success: ≤ 230; 4-week noise is about 80 minutes, so only 8 weeks below 230 count as a real cut. Pivot: > 270 after 4 weeks of new rules: stop cutting tooling and ask where the time goes. See revamp/METRICS.md."
     },
     {
       "name": "Revamp S22: use every tool in every agent I work with",

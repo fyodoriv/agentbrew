@@ -930,14 +930,15 @@ WEEK_PROBLEMS_JQ='def day: strptime("%Y-%m-%d") | mktime;
 # The first rule change is locked in rollout.tsv (header "change<TAB>date") before
 # M3 starts, so a report cannot move its own cutoff to pick a better baseline.
 # Prints the locked date, or the reason there is none on stderr.
-locked_cutoff() {
+rollout_date() { # key -> its locked date in rollout.tsv, or the reason on stderr
   local d
   [ -r "$ROLLOUT" ] || { echo "rollout.tsv is missing or unreadable" >&2; return 1; }
   [ "$(head -1 "$ROLLOUT")" = $'change\tdate' ] || { echo "rollout.tsv has the wrong header" >&2; return 1; }
-  d="$(awk -F'\t' 'NR > 1 && $1 == "first_rule_change" { n++; d = $2 } END { if (n == 1) print d }' "$ROLLOUT")"
-  [[ "$d" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || { echo "rollout.tsv has no locked first_rule_change date yet" >&2; return 1; }
+  d="$(awk -F'\t' -v k="$1" 'NR > 1 && $1 == k { n++; d = $2 } END { if (n == 1) print d }' "$ROLLOUT")"
+  [[ "$d" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || { echo "rollout.tsv has no locked $1 date yet" >&2; return 1; }
   printf '%s\n' "$d"
 }
+locked_cutoff() { rollout_date first_rule_change; }
 
 # Report JSON on stdin. Prints nothing when its first_rule_change is the locked date.
 cutoff_problem() {
@@ -1007,52 +1008,78 @@ story_S04() {
 
 # The PR judge gate (owner, 2026-12-06): two different judges at 8+/10 in each of
 # the last two rounds, the last round on the merged head, and every check green.
-# The gate (#1670) posts one block per judge, in the PR body or a comment:
+# The gate (#1670) posts one block per judge, as a PR comment by JUDGE_BOT:
 #   PR-JUDGE-VERDICT
 #   Judge: <name>
 #   Score: <n>/10
 #   Head: <commit sha the judge read>
 #   Round: <n>
-# A block missing a line, or with a score over 10, does not count. Story S05 and the
-# prs_14d_two_judges_pct gauge both use these jq functions on gh pr list JSON.
+# Blocks typed in the PR body or by anyone else do not count. A gate block missing
+# a line, or with a score over 10, makes the PR red: it may hide a newer low score.
+# Both judged rounds must read commits of this PR. Only PRs merged on or after the
+# locked judge_gate_active date (rollout.tsv) count. Story S05 and the
+# prs_14d_two_judges_pct gauge both use these jq functions on gh pr list JSON,
+# with --arg bot "$JUDGE_BOT" --arg since <judge_gate_active>.
+JUDGE_BOT="${REVAMP_JUDGE_BOT:-github-actions}"
 PR_GATE_JQ='def field($k): (capture("(?m)^" + $k + ":[ \t]*(?<v>[^ \t\r\n]+)[ \t]*\r?$") | .v) // null;
-  def verdicts: [((.body // "") + "\n" + ([.comments[]?.body // ""] | join("\n"))) | split("PR-JUDGE-VERDICT")[1:][]
-    | {j: field("Judge"), s: field("Score"), h: field("Head"), r: field("Round")}
-    | select((.j // "" | test("^[A-Za-z0-9_.@-]+$")) and (.s // "" | test("^([0-9]|10)/10$"))
-        and (.h // "" | test("^[0-9a-f]{7,40}$")) and (.r // "" | test("^[0-9]+$")))
-    | {j: (.j | ascii_downcase), s: (.s | split("/")[0] | tonumber), h, r: (.r | tonumber)}];
+  def blocks: [.comments[]? | select((.author.login // "") == $bot) | (.body // "") | split("PR-JUDGE-VERDICT")[1:][]
+    | {j: field("Judge"), s: field("Score"), h: field("Head"), r: field("Round")}];
+  def valid: (.j // "" | test("^[A-Za-z0-9_.@-]+$")) and (.s // "" | test("^([0-9]|10)/10$"))
+    and (.h // "" | test("^[0-9a-f]{7,40}$")) and (.r // "" | test("^[0-9]+$"));
+  def verdicts: [blocks[] | select(valid) | {j: (.j | ascii_downcase), s: (.s | split("/")[0] | tonumber), h, r: (.r | tonumber)}];
   def round_ok($v; $r): [$v[] | select(.r == $r)] | group_by(.j) | map(min_by(.s)) | length >= 2 and all(.s >= 8);
-  def judge_problems: (.headRefOid // "") as $head | verdicts as $v | ($v | map(.r) | max) as $R
-    | if $R == null then "no complete PR-JUDGE-VERDICT block (Judge, Score n/10, Head, Round)"
-      else (if round_ok($v; $R) and round_ok($v; $R - 1) then empty else "the last two judge rounds do not each have two different judges at 8+/10" end),
-           (if ($head != "") and ([$v[] | select(.r == $R) | .h] | all(. as $h | $head | startswith($h))) then empty else "the last judge round did not read the merged head" end)
+  def in_cohort: (.mergedAt // "") >= $since;
+  def judge_problems: (.headRefOid // "") as $head | [(.commits // [])[] | .oid // ""] as $oids
+    | verdicts as $v | ($v | map(.r) | max) as $R | ([blocks[] | select(valid | not)] | length) as $bad
+    | if $R == null then "no complete PR-JUDGE-VERDICT block from the gate (Judge, Score n/10, Head, Round)"
+      else (if $bad == 0 then empty else "\($bad) incomplete PR-JUDGE-VERDICT blocks from the gate" end),
+           (if round_ok($v; $R) and round_ok($v; $R - 1) then empty else "the last two judge rounds do not each have two different judges at 8+/10" end),
+           (if ($head != "") and ([$v[] | select(.r == $R) | .h] | all(. as $h | $head | startswith($h))) then empty else "the last judge round did not read the merged head" end),
+           (if [$v[] | select(.r >= $R - 1) | .h] | all(. as $h | any($oids[]; startswith($h))) then empty else "a judged round read a commit that is not in this PR" end)
       end;
-  def check_problems: (.statusCheckRollup // []) | if length == 0 then "no check results"
-    elif all(((.conclusion // .state // "") | ascii_upcase) as $c | ["SUCCESS", "SKIPPED", "NEUTRAL"] | index($c)) then empty
-    else "a check did not pass" end;'
+  def check_problems: (.statusCheckRollup // []) | map((.conclusion // .state // "") | ascii_upcase) as $c
+    | if length == 0 then "no check results"
+      elif ($c | all(. as $x | ["SUCCESS", "SKIPPED", "NEUTRAL"] | index($x)) | not) then "a check did not pass"
+      elif ($c | index("SUCCESS")) == null then "no check succeeded (all skipped or neutral)"
+      else empty end;'
+
+# Story S05 only (args $repo and $tasks, the numbers of tasks.md issues in $repo).
+# The PR must close a tasks.md issue in its own repo (the owner's request queue),
+# or be a critical repair: label critical-repair and a "Critical: security|data-loss" line.
+REQUEST_JQ='def request_problems: [(.closingIssuesReferences // [])[] | select((.url // "") | startswith("https://github.com/" + $repo + "/issues/"))] as $same
+    | if ([(.labels // [])[] | .name] | index("critical-repair")) and ((.body // "") | test("(?m)^Critical:[ \t]*(security|data-loss)\\b"))
+      then empty
+      elif ($same | length) == 0 then "closes no issue in \($repo) that GitHub resolved"
+      elif any($same[]; .number as $n | $tasks | index($n)) then empty
+      else "its closing issue has no tasks.md label, so it is no owner request" end;'
 
 # gh lists at most GH_LIMIT items; a full page means some were not read.
 gh_list_full() { [ "$(jq 'length' <<<"$1")" -ge "$GH_LIMIT" ]; }
 
 story_S05() {
   need_cmd gh || return
-  local repo json since num body refs total=0 bad=0
+  local repo json tasks since active num probs total=0 bad=0 old=0
+  active="$(rollout_date judge_gate_active 2>&1)" || { incomplete "the judge gate is not on yet: $active"; return; }
   since="$(date -v-14d +%F)"
   for repo in "${GH_REPOS[@]}"; do
-    json="$(gh pr list -R "$repo" --state merged --limit "$GH_LIMIT" --search "merged:>=$since" --json number,body,closingIssuesReferences,comments,headRefOid,statusCheckRollup 2>&1)" \
+    json="$(gh pr list -R "$repo" --state merged --limit "$GH_LIMIT" --search "merged:>=$since" --json number,body,labels,mergedAt,closingIssuesReferences,comments,commits,headRefOid,statusCheckRollup 2>&1)" \
       || { incomplete "gh could not list merged PRs in $repo: $(last_line "$json")"; return; }
     jq -e 'type == "array"' >/dev/null 2>&1 <<<"$json" || { incomplete "gh gave no PR list for $repo"; return; }
     ! gh_list_full "$json" || { incomplete "$repo has $GH_LIMIT or more merged PRs in 14 days; the rest were not read"; return; }
-    while IFS=$'\t' read -r num refs probs; do
+    tasks="$(gh issue list -R "$repo" --label tasks.md --state all --limit "$GH_LIMIT" --json number 2>&1)" \
+      || { incomplete "gh could not list tasks.md issues in $repo: $(last_line "$tasks")"; return; }
+    tasks="$(jq -c 'map(.number)' <<<"$tasks" 2>/dev/null)" || { incomplete "gh gave no issue list for $repo"; return; }
+    [ "$(jq length <<<"$tasks")" -lt "$GH_LIMIT" ] || { incomplete "$repo has $GH_LIMIT or more tasks.md issues; the rest were not read"; return; }
+    old=$((old + $(jq --arg since "$active" '[.[] | select((.mergedAt // "") < $since)] | length' <<<"$json")))
+    while IFS=$'\t' read -r num probs; do
       [ -n "$num" ] || continue
       total=$((total + 1))
-      # GitHub resolves "Closes #N" itself; a reference it did not resolve does not count.
-      [ "$refs" -gt 0 ] || { echo "  $repo#$num: closes no issue that GitHub resolved" >&2; bad=$((bad + 1)); }
       [ -z "$probs" ] || { echo "  $repo#$num: $probs" >&2; bad=$((bad + 1)); }
-    done < <(jq -r "$PR_GATE_JQ"' .[] | [.number, ((.closingIssuesReferences // []) | length), ([judge_problems, check_problems] | join("; "))] | @tsv' <<<"$json")
+    done < <(jq -r --arg bot "$JUDGE_BOT" --arg since "$active" --arg repo "$repo" --argjson tasks "$tasks" \
+      "$PR_GATE_JQ $REQUEST_JQ"' .[] | select(in_cohort) | [.number, ([request_problems, judge_problems, check_problems] | join("; "))] | @tsv' <<<"$json")
   done
-  [ "$total" -gt 0 ] || { incomplete "no PR merged in 14 days in ${GH_REPOS[*]}; nothing to check"; return; }
-  [ "$bad" -eq 0 ] || { red "$bad problems in $total recently merged PRs"; return; }
+  [ "$total" -gt 0 ] || { incomplete "no PR merged since the judge gate went on ($active) in ${GH_REPOS[*]}; nothing to check ($old older PRs not counted)"; return; }
+  [ "$bad" -eq 0 ] || { red "$bad problems in $total PRs merged since the judge gate went on ($old older PRs not counted)"; return; }
 }
 
 # Each line: "#N Field" for an open tasks.md issue whose field is missing or blank.

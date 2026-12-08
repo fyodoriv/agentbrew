@@ -147,7 +147,7 @@ merged_prs_json() {
   if [ -n "$cache" ] && [ -s "$cache" ]; then cat "$cache"; return; fi
   for r in "${GH_REPOS[@]}"; do
     page="$(ghq pr list -R "$r" --state merged --search "merged:>=$(days_ago "$1")" --limit "$GH_LIMIT" \
-      --json number,body,createdAt,mergedAt,closingIssuesReferences,comments,headRefOid,statusCheckRollup)" || return 1
+      --json number,body,createdAt,mergedAt,closingIssuesReferences,comments,commits,headRefOid,statusCheckRollup)" || return 1
     not_full "$page" || return 1
     out="$(json_concat "$out" "$page")" || return 1
   done
@@ -160,10 +160,12 @@ g_prs_14d_closing_issue_pct() {
   merged_prs_json 14 | jq -e 'if length == 0 then error("none") else ([.[] | select((.closingIssuesReferences | length) > 0)] | length) * 100 / length | floor end'
 }
 g_prs_14d_two_judges_pct() {
-  # Story S05's own rule (helpers PR_GATE_JQ): two rounds, two judges at 8+/10, the merged head.
-  local v
-  v="$(merged_prs_json 14 | jq -e "$PR_GATE_JQ"' if length == 0 then error("none") else
-    ([.[] | select([judge_problems] | length == 0)] | length) * 100 / length end')" || return 1
+  # Story S05's own rule (helpers PR_GATE_JQ): two rounds, two judges at 8+/10, the
+  # merged head, over PRs merged since the locked judge_gate_active date only.
+  local v active
+  active="$(rollout_date judge_gate_active 2>/dev/null)" || return 1
+  v="$(merged_prs_json 14 | jq -e --arg bot "$JUDGE_BOT" --arg since "$active" "$PR_GATE_JQ"' [.[] | select(in_cohort)]
+    | if length == 0 then error("none") else ([.[] | select([judge_problems] | length == 0)] | length) * 100 / length end')" || return 1
   dec1 "$v"
 }
 g_pr_lead_time_median_h() {

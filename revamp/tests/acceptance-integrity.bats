@@ -33,7 +33,7 @@ setup() {
   export REVAMP_DAILY_REPORT="$T/daily.json" REVAMP_AGENT_MATRIX="$T/agents.tsv"
   export REVAMP_RESTORE_RECEIPT="$T/restore.tsv" REVAMP_TASK_MIGRATION="$T/task-migration.tsv"
   export REVAMP_ROLLOUT="$T/rollout.tsv"
-  printf 'change\tdate\nfirst_rule_change\t2026-10-05\n' >"$REVAMP_ROLLOUT"
+  printf 'change\tdate\nfirst_rule_change\t2026-10-05\njudge_gate_active\t2026-10-01\n' >"$REVAMP_ROLLOUT"
   export FIX="$T"
   mkdir -p "$T/launchd/args" "$T/launchd/denied"
   cp "$REAL_DIR/replacements.tsv" "$REVAMP_MANIFEST"
@@ -87,6 +87,7 @@ case "$1 $2" in
   "pr list") cat "$FIX/gh-prs.json" ;;
   "issue list") case " $* " in
       *" --label plan "*) cat "$FIX/gh-plan.json" 2>/dev/null || echo '[{"number":1}]' ;;
+      *" --label tasks.md --state all "*) cat "$FIX/gh-task-issues.json" 2>/dev/null || echo '[{"number":12}]' ;;
       *) cat "$FIX/gh-issues.json" ;;
     esac ;;
   "pr view") line="$(awk -v u="$3" '$1 == u' "$FIX/pr-states")"
@@ -155,7 +156,7 @@ upkeep_fixture() {
 upkeep_edit() { jq "$1" "$T/upkeep.json" >"$T/u2" && mv "$T/u2" "$T/upkeep.json"; }
 
 # Moves the first rule change in both the report and the locked rollout.tsv.
-move_cutoff() { upkeep_edit ".first_rule_change = \"$1\""; printf 'change\tdate\nfirst_rule_change\t%s\n' "$1" >"$REVAMP_ROLLOUT"; }
+move_cutoff() { upkeep_edit ".first_rule_change = \"$1\""; printf 'change\tdate\nfirst_rule_change\t%s\njudge_gate_active\t2026-10-01\n' "$1" >"$REVAMP_ROLLOUT"; }
 
 # defaults stub over $T/defaults.db: "host domain key type value" (host any|current).
 stub_defaults() {
@@ -551,10 +552,14 @@ two_rounds() { # two judges at 9 and 8 in rounds 1 and 2, the last on the merged
   verdict alpha 9/10 1 0000000; verdict beta 8/10 1 0000000; verdict alpha 9/10 2; verdict beta 8/10 2
 }
 pr_body() { # body [resolved closing refs, default 1] [head] [checks JSON] [comment body]
+  # The body text is also posted by the gate bot as a comment, the only place verdicts count.
   jq -n --arg b "$1" --argjson n "${2:-1}" --arg h "${3:-$PR_HEAD}" --argjson c "${4:-$GREEN_CHECKS}" --arg cm "${5:-}" \
-    '[{number: 7, body: $b, closingIssuesReferences: [range($n) | {number: 12}], headRefOid: $h, statusCheckRollup: $c,
-       comments: (if $cm == "" then [] else [{body: $cm}] end)}]' >"$T/gh-prs.json"
+    '[{number: 7, body: $b, labels: [], mergedAt: "2026-11-01T01:00:00Z",
+       closingIssuesReferences: [range($n) | {number: 12, url: "https://github.com/fixture/one/issues/12"}],
+       headRefOid: $h, commits: [{oid: "0000000aaaa"}, {oid: $h}], statusCheckRollup: $c,
+       comments: [{author: {login: "github-actions"}, body: ($b + "\n" + $cm)}]}]' >"$T/gh-prs.json"
 }
+pr_edit() { jq "$1" "$T/gh-prs.json" >"$T/p2" && mv "$T/p2" "$T/gh-prs.json"; }
 
 @test "S05 positive: Closes #N and two distinct judges at 8+ in two rounds on the head pass" {
   pr_body "Closes #12"$'\n\n'"$(two_rounds)"; stub_gh
@@ -591,6 +596,54 @@ pr_body() { # body [resolved closing refs, default 1] [head] [checks JSON] [comm
   pr_body "Closes #12" 1 "$PR_HEAD" "$GREEN_CHECKS" "$(two_rounds)"; stub_gh
   run story_S05
   [ "$status" -eq 0 ]
+}
+
+@test "judge gate uses rollout cohort" {
+  stub_gh
+  pr_body "Closes #12"$'\n'"$(two_rounds)"
+  # one pre-gate PR with no verdicts beside one compliant post-gate PR
+  pr_edit '. + [.[0] + {number: 8, mergedAt: "2026-09-01T00:00:00Z", comments: []}]'
+  run story_S05; [ "$status" -eq 0 ]
+  # the same bad PR merged after activation holds the gate
+  pr_edit '.[1].mergedAt = "2026-11-02T00:00:00Z"'
+  run story_S05; [ "$status" -eq 1 ]; [[ "$output" == *"#8: no complete PR-JUDGE-VERDICT"* ]]
+  # zero eligible PRs is incomplete, never 100%
+  pr_edit 'map(.mergedAt = "2026-09-01T00:00:00Z")'
+  run story_S05; [ "$status" -eq 2 ]; [[ "$output" == *"no PR merged since the judge gate went on"* ]]
+  # no locked activation date: the gate is not on, so nothing passes
+  printf 'change\tdate\nfirst_rule_change\t2026-10-05\njudge_gate_active\t-\n' >"$REVAMP_ROLLOUT"
+  run story_S05; [ "$status" -eq 2 ]; [[ "$output" == *"judge gate is not on yet"* ]]
+}
+
+@test "trace B2 PR approval" {
+  stub_gh
+  # an issue without the tasks.md label is no owner request
+  pr_body "Closes #12"$'\n'"$(two_rounds)"; echo '[{"number":99}]' >"$T/gh-task-issues.json"
+  run story_S05; [ "$status" -eq 1 ]; [[ "$output" == *"no tasks.md label"* ]]
+  rm "$T/gh-task-issues.json"
+  # an issue in another repo is not this repo's request
+  pr_body "Closes #12"$'\n'"$(two_rounds)"; pr_edit '.[0].closingIssuesReferences[0].url = "https://github.com/other/repo/issues/12"'
+  run story_S05; [ "$status" -eq 1 ]; [[ "$output" == *"closes no issue in fixture/one"* ]]
+  # the first judged round read a commit that is not in this PR
+  pr_body "Closes #12"$'\n'"$(verdict alpha 9/10 1 fff0000; verdict beta 8/10 1 fff0000; verdict alpha 9/10 2; verdict beta 8/10 2)"
+  run story_S05; [ "$status" -eq 1 ]; [[ "$output" == *"not in this PR"* ]]
+  # a rollup of only skipped checks proves nothing ran
+  pr_body "Closes #12"$'\n'"$(two_rounds)" 1 "$PR_HEAD" '[{"conclusion":"SKIPPED"},{"conclusion":"SKIPPED"}]'
+  run story_S05; [ "$status" -eq 1 ]; [[ "$output" == *"no check succeeded"* ]]
+  # verdicts typed in the PR body, or posted by someone other than the gate, do not count
+  pr_body "Closes #12"$'\n'"$(two_rounds)"; pr_edit '.[0].comments = []'
+  run story_S05; [ "$status" -eq 1 ]; [[ "$output" == *"no complete PR-JUDGE-VERDICT"* ]]
+  pr_body "Closes #12"$'\n'"$(two_rounds)"; pr_edit '.[0].comments[0].author.login = "someone"'
+  run story_S05; [ "$status" -eq 1 ]; [[ "$output" == *"no complete PR-JUDGE-VERDICT"* ]]
+  # a newer 1/10 verdict missing its head is not silently dropped
+  pr_body "Closes #12"$'\n'"$(two_rounds)"$'\nPR-JUDGE-VERDICT\nJudge: gamma\nScore: 1/10\nRound: 3\n'
+  run story_S05; [ "$status" -eq 1 ]; [[ "$output" == *"1 incomplete PR-JUDGE-VERDICT"* ]]
+  # the critical repair path: no issue, label critical-repair and a Critical: line, still judged
+  pr_body $'Critical: data-loss - sync deletes skills\n'"$(two_rounds)" 0
+  pr_edit '.[0].labels = [{name: "critical-repair"}]'
+  run story_S05; [ "$status" -eq 0 ]
+  pr_edit '.[0].labels = []'
+  run story_S05; [ "$status" -eq 1 ]; [[ "$output" == *"closes no issue"* ]]
 }
 
 @test "S05 unavailable evidence: a failed GitHub read is incomplete" {
@@ -2272,11 +2325,19 @@ open_prs_older_7d|health|prs|down|0' run_metrics --dry-run
 @test "collector evidence parity: the judge gauge agrees with story S05 on valid and invalid verdicts" {
   metrics_fixture; stub_gh_files
   local good bad
-  good="$(jq -n --arg b "$(two_rounds)" '{number: 1, body: $b, createdAt: "2026-11-01T00:00:00Z", mergedAt: "2026-11-01T01:00:00Z", closingIssuesReferences: [{number: 3}], comments: [], headRefOid: "abc1234ff", statusCheckRollup: [{conclusion: "SUCCESS"}]}')"
-  bad="$(jq -n --arg b "$(verdict alpha 99/10 1; verdict beta 99/10 1)" '{number: 2, body: $b, createdAt: "2026-11-01T00:00:00Z", mergedAt: "2026-11-01T01:00:00Z", closingIssuesReferences: [{number: 3}], comments: [], headRefOid: "abc1234ff", statusCheckRollup: [{conclusion: "SUCCESS"}]}')"
+  good="$(jq -n --arg b "$(two_rounds)" '{number: 1, body: "", createdAt: "2026-11-01T00:00:00Z", mergedAt: "2026-11-01T01:00:00Z", closingIssuesReferences: [{number: 3}], comments: [{author: {login: "github-actions"}, body: $b}], commits: [{oid: "0000000aa"}, {oid: "abc1234ff"}], headRefOid: "abc1234ff", statusCheckRollup: [{conclusion: "SUCCESS"}]}')"
+  bad="$(jq -n --arg b "$(verdict alpha 99/10 1; verdict beta 99/10 1)" '{number: 2, body: "", createdAt: "2026-11-01T00:00:00Z", mergedAt: "2026-11-01T01:00:00Z", closingIssuesReferences: [{number: 3}], comments: [{author: {login: "github-actions"}, body: $b}], commits: [{oid: "abc1234ff"}], headRefOid: "abc1234ff", statusCheckRollup: [{conclusion: "SUCCESS"}]}')"
   jq -n --argjson g "$good" --argjson b "$bad" '[$g, $b]' >"$T/gh-prs.json"
   REVAMP_GAUGES='prs_14d_two_judges_pct|S05|pct|up|100' run_metrics --dry-run
   gauge prs_14d_two_judges_pct | jq -e '.readable == true and .value == 50'
+  # cohort: the bad PR merged before the gate went on reads 100, not 50
+  jq '.[1].mergedAt = "2026-09-01T00:00:00Z"' "$T/gh-prs.json" >"$T/p2" && mv "$T/p2" "$T/gh-prs.json"
+  REVAMP_GAUGES='prs_14d_two_judges_pct|S05|pct|up|100' run_metrics --dry-run
+  gauge prs_14d_two_judges_pct | jq -e '.readable == true and .value == 100'
+  # no eligible PR, or no locked activation date: unreadable, never 100
+  jq 'map(.mergedAt = "2026-09-01T00:00:00Z")' "$T/gh-prs.json" >"$T/p2" && mv "$T/p2" "$T/gh-prs.json"
+  REVAMP_GAUGES='prs_14d_two_judges_pct|S05|pct|up|100' run_metrics --dry-run
+  gauge prs_14d_two_judges_pct | jq -e '.readable == false'
 }
 
 @test "collector evidence parity: PR pages over 1 MB in total, from several repos, still read" {

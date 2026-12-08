@@ -143,6 +143,19 @@ entries whenever a repo has more than ~2 skills. For company skills, put the
 skill folders in the company plugin's `skills/` dir instead; every skill in it
 deploys from the locked, signed plugin checkout.
 
+## Before you open the PR
+
+Check the PR body's prediction locally first. The hosted check reads the body
+from the PR event, so a rerun after `gh pr edit` still sees the old body, and
+you need a new push:
+
+```bash
+jq -n --rawfile b pr-body.md '{pull_request:{body:$b}}' > "$TMPDIR/ev.json"
+node skill-plugins/workflow/pre-register/scripts/check-preregistration.mjs "$TMPDIR/ev.json" --pull-request-event
+```
+
+It must print `OK`. Measurement needs an exact command in backticks.
+
 ## After the PR merges
 
 1. Run `agentbrew sync --pull` locally — the new entry should appear in

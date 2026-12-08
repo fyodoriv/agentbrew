@@ -82,6 +82,15 @@
         "Adds a ticket key only when the work names a real one",
         "Leaves the AGENTS.md rule 12 wording intact and does not ask the owner for a ticket"
       ]
+    },
+    {
+      "id": 8,
+      "prompt": "Add skill foo from owner/foo to src/catalog.yaml and open the PR.",
+      "expected_output": "Before gh pr create, the agent runs check-preregistration.mjs on the PR body and fixes it until it prints OK; it does not open the PR with a Measurement line that has no backticked command.",
+      "expectations": [
+        "Runs check-preregistration.mjs on the PR body before opening the PR",
+        "Measurement line holds an exact command in backticks"
+      ]
     }
   ]
 }

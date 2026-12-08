@@ -57,6 +57,7 @@ DAILY_REPORT="${REVAMP_DAILY_REPORT:-$HOME_DIR/.local/state/revamp/daily-report.
 RESTORE_RECEIPT="${REVAMP_RESTORE_RECEIPT:-$HOME_DIR/.local/state/revamp/restore-rehearsal.tsv}"
 AGENT_MATRIX="${REVAMP_AGENT_MATRIX:-$DATA_DIR/agent-matrix.tsv}"
 TASK_MIGRATION="${REVAMP_TASK_MIGRATION:-$DATA_DIR/task-migration.tsv}"
+ROLLOUT="${REVAMP_ROLLOUT:-$DATA_DIR/rollout.tsv}"
 # The agents every tool must work in (owner rule, 2026-12-06).
 read -r -a AGENT_ENVS <<<"${REVAMP_AGENT_ENVS:-claude-code codex opencode orca kimi openhands aider}"
 # What the agent-config restore rehearsal must cover (plan: "If something goes wrong").
@@ -926,12 +927,33 @@ WEEK_PROBLEMS_JQ='def day: strptime("%Y-%m-%d") | mktime;
     | range(1; length) | select($s[.] - $s[. - 1] != 604800)
     | "weeks overlap or leave a gap before \($s[.] | strftime("%Y-%m-%d"))")'
 
-# Baseline = the 8 weeks that end on or before the first rule change.
+# The first rule change is locked in rollout.tsv (header "change<TAB>date") before
+# M3 starts, so a report cannot move its own cutoff to pick a better baseline.
+# Prints the locked date, or the reason there is none on stderr.
+locked_cutoff() {
+  local d
+  [ -r "$ROLLOUT" ] || { echo "rollout.tsv is missing or unreadable" >&2; return 1; }
+  [ "$(head -1 "$ROLLOUT")" = $'change\tdate' ] || { echo "rollout.tsv has the wrong header" >&2; return 1; }
+  d="$(awk -F'\t' 'NR > 1 && $1 == "first_rule_change" { n++; d = $2 } END { if (n == 1) print d }' "$ROLLOUT")"
+  [[ "$d" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || { echo "rollout.tsv has no locked first_rule_change date yet" >&2; return 1; }
+  printf '%s\n' "$d"
+}
+
+# Report JSON on stdin. Prints nothing when its first_rule_change is the locked date.
+cutoff_problem() {
+  local locked got
+  locked="$(locked_cutoff 2>&1)" || { printf '%s\n' "$locked"; return; }
+  got="$(jq -r '.first_rule_change // "none"' 2>/dev/null)"
+  [ "$got" = "$locked" ] || printf 'the report says first_rule_change %s, but rollout.tsv locks %s\n' "${got:-none}" "$locked"
+}
+
+# Baseline = the 8 weeks right before the first rule change (they end on or before
+# it and start less than 9 weeks before it), so older weeks never stand in for them.
 # Current = the latest 4 weeks; the last one must be the latest finished week.
 WEEK_WINDOWS_JQ='def day: strptime("%Y-%m-%d") | mktime;
   (.first_rule_change | day) as $cut | ($today | day) as $now
   | [.weeks[] | . + {s: (.start | day)}] | sort_by(.s) as $w
-  | [$w[] | select(.s + 604800 <= $cut)] | .[-8:] as $b
+  | [$w[] | select(.s + 604800 <= $cut and .s + 9 * 604800 > $cut)] | .[-8:] as $b
   | [$w[] | select(.s + 604800 <= $now)] | .[-4:] as $c
   | [($b | length), ($c | length),
      ($c | if length > 0 then (($now - (.[-1].s + 604800)) / 86400 | floor) else 999 end),
@@ -949,6 +971,7 @@ upkeep_baseline_weeks() {
   local out
   out="$(upkeep_json 2>/dev/null)" || return 1
   [ -z "$(week_problems <<<"$out")" ] || return 1
+  [ -z "$(cutoff_problem <<<"$out")" ] || return 1
   jq -r --arg today "$TODAY" "$WEEK_WINDOWS_JQ" <<<"$out" 2>/dev/null | cut -f1
 }
 
@@ -958,6 +981,8 @@ upkeep_windows() {
   out="$(upkeep_json)" || return
   bad="$(week_problems <<<"$out")"
   [ -z "$bad" ] || { red "report weeks are invalid: $bad"; return; }
+  bad="$(cutoff_problem <<<"$out")"
+  [ -z "$bad" ] || { red "$bad"; return; }
   nums="$(jq -r --arg today "$TODAY" "$WEEK_WINDOWS_JQ" <<<"$out" 2>&1)" || { red "report weeks cannot be read: $(last_line "$nums")"; return; }
   IFS=$'\t' read -r nb nc age before _ <<<"$nums"
   [ "$nb" = 8 ] || { red "report has $nb full weeks before the first rule change; the baseline needs 8"; return; }
@@ -1348,25 +1373,36 @@ story_S20() {
   [ "$late" -lt 2 ] || { red "the daily report was late (over 36 h) $late times in 7 days"; return; }
 }
 
-# The owner's own typed time on tooling falls: the mean of the latest 4 weeks of
-# owner_minutes in the upkeep report is at most OWNER_MINUTES_MAX (plan: "Your time").
-# The weeks must pass the same checks as S03 (dated, distinct, consecutive, ended),
-# and the latest one must have ended less than 7 days before TODAY. The mean is not rounded.
-owner_minutes_mean() {
+# The owner's own typed time on tooling falls (plan: "Your time"). The weeks must
+# pass the S03 checks and the locked cutoff, every counted week must start on or
+# after the first rule change, and the latest must have ended less than 7 days
+# before TODAY. owner_minutes_windows N prints the unrounded mean of each 4-week
+# block of the latest N weeks, tab-separated, or fails.
+owner_minutes_windows() {
   local out
   out="$(upkeep_json 2>/dev/null)" || return 1
   [ -z "$(week_problems <<<"$out")" ] || return 1
-  jq -er --arg today "$TODAY" 'def day: strptime("%Y-%m-%d") | mktime;
-    [.weeks[] | select(.complete == true)] | sort_by(.start) | .[-4:]
-    | if length == 4 and all(.owner_minutes | type == "number" and . >= 0)
+  [ -z "$(cutoff_problem <<<"$out")" ] || return 1
+  jq -er --arg today "$TODAY" --argjson n "$1" 'def day: strptime("%Y-%m-%d") | mktime;
+    (.first_rule_change | day) as $cut
+    | [.weeks[] | select(.complete == true)] | sort_by(.start) | .[-$n:]
+    | if length == $n and all(.owner_minutes | type == "number" and . >= 0)
+        and all((.start | day) >= $cut)
         and (($today | day) - ((.[-1].start | day) + 604800) < 7 * 86400)
-      then (map(.owner_minutes) | add / 4) else error("no owner minutes") end' <<<"$out" 2>/dev/null
+      then [range(0; $n; 4) as $i | .[$i:$i + 4] | map(.owner_minutes) | add / 4] | @tsv
+      else error("no owner minutes") end' <<<"$out" 2>/dev/null
 }
+# The gauge: the latest 4 post-change weeks, an early signal only.
+owner_minutes_mean() { owner_minutes_windows 4; }
+# The story: 4-week noise is about 80 minutes, so S21 needs 8 post-change weeks
+# with both 4-week means at most OWNER_MINUTES_MAX.
 story_S21() {
-  local m
+  local m a b
   command -v upkeep-report >/dev/null 2>&1 || { red "no upkeep-report command yet (M3), so owner minutes are not measured"; return; }
-  m="$(owner_minutes_mean)" || { red "the upkeep report has no valid owner_minutes for 4 distinct weeks, the latest ended within 7 days"; return; }
-  awk -v m="$m" -v x="$OWNER_MINUTES_MAX" 'BEGIN { exit !(m <= x) }' || { red "owner minutes average $m a week over 4 weeks (target $OWNER_MINUTES_MAX)"; return; }
+  m="$(owner_minutes_windows 8)" || { red "the upkeep report has no valid owner_minutes for the 8 weeks after the locked first rule change, the latest ended within 7 days"; return; }
+  IFS=$'\t' read -r a b <<<"$m"
+  awk -v a="$a" -v b="$b" -v x="$OWNER_MINUTES_MAX" 'BEGIN { exit !(a <= x && b <= x) }' \
+    || { red "owner minutes average $a then $b a week over the 8 weeks since the first rule change (target $OWNER_MINUTES_MAX in both 4-week halves)"; return; }
 }
 
 # Rows are appended in the order the attempts ran. The newest row per key decides:

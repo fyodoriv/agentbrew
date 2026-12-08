@@ -179,6 +179,12 @@ judged paths can get its judge line after the verdicts.
 Start the judges only once every gate that a done-when names has a saved result.
 A spec auditor caps Evidence for a check that is still running. One goal lost a
 round when its judges started while the main gate on the final sha still ran.
+Before round 1, try to fool every check yourself. Feed each one an input
+that is well formed but false: a receipt for work that never ran, a date
+moved after the result, a missing file, a value one step past its line. Each
+must go red. A strong refuter judge does exactly this. One goal used both of
+its rounds on a plan whose checks passed on such inputs, and its Astra judges
+scored it 4, 5 and 4.
 
 1. For each judge, print its prompt:
    `bash hooks/lib/goal-judge-prompt.sh <contract path> <judge id>` from an

@@ -143,6 +143,8 @@ entries whenever a repo has more than ~2 skills. For company skills, put the
 skill folders in the company plugin's `skills/` dir instead; every skill in it
 deploys from the locked, signed plugin checkout.
 
+Run `check-preregistration.mjs` on the PR body before `gh pr create`.
+
 ## After the PR merges
 
 1. Run `agentbrew sync --pull` locally — the new entry should appear in

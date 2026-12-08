@@ -5430,6 +5430,16 @@
         "On battery, asks the owner to plug in or runs caffeinate tied to the watcher",
         "Does not start an overnight worker run on battery with no keep-awake step"
       ]
+    },
+    {
+      "id": 496,
+      "prompt": "/goal make the rollout plan ready to execute; three refuter judges must say it is ready. The plan has 20 acceptance checks that read receipts and dates.",
+      "expected_output": "Before the first judge round, the agent feeds each acceptance check a well-formed but false input (an invented receipt, a moved date, a missing file, a value just past its threshold) and confirms each one goes red. It fixes any check that stays green before starting the judges.",
+      "expectations": [
+        "Runs a self-refuter pass on the checks before judge round 1",
+        "Uses well-formed false inputs, not only missing or malformed ones",
+        "Fixes any check that passes on false input before starting the judges"
+      ]
     }
   ]
 }

@@ -2053,9 +2053,27 @@ agent_matrix() { # date for every env; each row names a real agentbrew commit an
   [ "$status" -eq 2 ]
 }
 
-restore_receipt() { # date for every target; the targets exist in the fixture home
-  mkdir -p "$T/home/.claude" "$T/home/.codex" "$T/home/.config/opencode" "$T/home/.kiro"; : >"$T/home/.claude.json"
-  for t in .claude .claude.json .codex .config/opencode .kiro; do printf '%s\tyes\t%s\n' "$t" "$1"; done >"$REVAMP_RESTORE_RECEIPT"
+restore_receipt() { # date for every target; the targets exist in the fixture home and in one archive
+  mkdir -p "$T/home/.claude" "$T/home/.codex" "$T/home/.config/opencode" "$T/home/.kiro" "$T/home/backups"
+  : >"$T/home/.claude.json"; echo settings >"$T/home/.claude/settings.json"
+  tar -cf "$T/home/backups/agent-config.tar" -C "$T/home" .claude .claude.json .codex .config/opencode .kiro
+  local sha; sha="$(shasum -a 256 "$T/home/backups/agent-config.tar" | cut -d' ' -f1)"
+  for t in .claude .claude.json .codex .config/opencode .kiro; do
+    printf '%s\tyes\t%s\t~/backups/agent-config.tar\t%s\n' "$t" "$1" "$sha"
+  done >"$REVAMP_RESTORE_RECEIPT"
+}
+
+@test "trace B1 deletion evidence: a yes row needs the archive it restored from" {
+  restore_receipt 2026-11-27; sed -i.bak 's/\t~\/backups.*$//' "$T/restore.tsv"
+  run story_S23; [ "$status" -eq 1 ]; [[ "$output" == *"no archive"* ]]
+  restore_receipt 2026-11-27; rm "$T/home/backups/agent-config.tar"
+  run story_S23; [ "$status" -eq 1 ]; [[ "$output" == *"no archive"* ]]
+  restore_receipt 2026-11-27; echo changed >>"$T/home/backups/agent-config.tar"
+  run story_S23; [ "$status" -eq 1 ]; [[ "$output" == *"checksum"* ]]
+  restore_receipt 2026-11-27; tar -cf "$T/home/backups/agent-config.tar" -C "$T/home" .codex
+  sha="$(shasum -a 256 "$T/home/backups/agent-config.tar" | cut -d' ' -f1)"
+  sed -i.bak "s/\t[0-9a-f]\{64\}$/\t$sha/" "$T/restore.tsv"
+  run story_S23; [ "$status" -eq 1 ]; [[ "$output" == *"not in its archive"* ]]
 }
 
 @test "S23 positive: every target restored identical 10 days ago passes" {

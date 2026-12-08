@@ -32,6 +32,8 @@ setup() {
   export REVAMP_MEMORY_SERVICE_SRC="$T/mms"
   export REVAMP_DAILY_REPORT="$T/daily.json" REVAMP_AGENT_MATRIX="$T/agents.tsv"
   export REVAMP_RESTORE_RECEIPT="$T/restore.tsv" REVAMP_TASK_MIGRATION="$T/task-migration.tsv"
+  export REVAMP_ROLLOUT="$T/rollout.tsv"
+  printf 'change\tdate\nfirst_rule_change\t2026-10-05\n' >"$REVAMP_ROLLOUT"
   export FIX="$T"
   mkdir -p "$T/launchd/args" "$T/launchd/denied"
   cp "$REAL_DIR/replacements.tsv" "$REVAMP_MANIFEST"
@@ -151,6 +153,9 @@ upkeep_fixture() {
 }
 
 upkeep_edit() { jq "$1" "$T/upkeep.json" >"$T/u2" && mv "$T/u2" "$T/upkeep.json"; }
+
+# Moves the first rule change in both the report and the locked rollout.tsv.
+move_cutoff() { upkeep_edit ".first_rule_change = \"$1\""; printf 'change\tdate\nfirst_rule_change\t%s\n' "$1" >"$REVAMP_ROLLOUT"; }
 
 # defaults stub over $T/defaults.db: "host domain key type value" (host any|current).
 stub_defaults() {
@@ -1447,7 +1452,7 @@ full_run_from_baseline() { # baseline rows plus a red row for each story added a
 
 @test "outcome evidence: current weeks from before the first rule change are red" {
   upkeep_fixture 25 6 0 1 6 0 1 6 0 1 6 0 1
-  upkeep_edit '.first_rule_change = "2026-11-02"'
+  move_cutoff 2026-11-02
   run story_S03
   [ "$status" -eq 1 ]
 }
@@ -1965,24 +1970,55 @@ daily_report() { # published time [earlier history times...]; writes a good rece
   [ "$status" -eq 2 ]
 }
 
-owner_minutes_fixture() { # four owner_minutes values for the current weeks
+owner_minutes_fixture() { # eight owner_minutes values for the 8 weeks after a 2026-09-07 rule change
   upkeep_fixture 10 10 0 0 10 0 0 10 0 0 10 0 0
-  upkeep_edit ".weeks |= [to_entries[] | if .key >= 8 then .value + {owner_minutes: ([$1, $2, $3, $4][.key - 8])} else .value end]"
+  move_cutoff 2026-09-07
+  upkeep_edit ".weeks |= [to_entries[] | if .key >= 4 then .value + {owner_minutes: ([$1, $2, $3, $4, $5, $6, $7, $8][.key - 4])} else .value end]"
 }
 
-@test "S21 positive: a 4-week mean of 220 minutes passes" {
-  owner_minutes_fixture 200 220 240 220
+@test "S21 positive: 8 post-change weeks with both 4-week means at most 230 pass" {
+  owner_minutes_fixture 200 220 240 220 220 220 220 220
   run story_S21
   [ "$status" -eq 0 ]
 }
 
 @test "S21 false success: a mean over 230, a missing week value or no report is red" {
-  owner_minutes_fixture 240 240 240 240
+  owner_minutes_fixture 240 240 240 240 240 240 240 240
   run story_S21; [ "$status" -eq 1 ]; [[ "$output" == *"average 240"* ]]
-  owner_minutes_fixture 200 200 200 null
+  owner_minutes_fixture 200 200 200 200 200 200 200 null
   run story_S21; [ "$status" -eq 1 ]; [[ "$output" == *"no valid owner_minutes"* ]]
   rm "$T/bin/upkeep-report"
   run story_S21; [ "$status" -eq 1 ]; [[ "$output" == *"no upkeep-report"* ]]
+}
+
+@test "owner time requires eligible weeks" {
+  # one good 4-week mean after a bad month is an early signal, not the 8-week cut
+  owner_minutes_fixture 400 400 400 400 220 220 220 220
+  [ "$(owner_minutes_mean)" = 220 ]
+  run story_S21; [ "$status" -eq 1 ]; [[ "$output" == *"average 400 then 220"* ]]
+  # weeks from before the first rule change never count as owner time after it
+  owner_minutes_fixture 200 200 200 200 200 200 200 200
+  move_cutoff 2026-10-12
+  run owner_minutes_mean; [ "$status" -ne 0 ]; [ -z "$output" ]
+  run story_S21; [ "$status" -eq 1 ]; [[ "$output" == *"no valid owner_minutes"* ]]
+}
+
+@test "locked baseline rejects a moved cutoff" {
+  upkeep_fixture 25 6 0 1 6 0 1 6 0 1 6 0 1
+  run story_S03; [ "$status" -eq 0 ]
+  # the report moves its own cutoff; the locked date in rollout.tsv does not move
+  upkeep_edit '.first_rule_change = "2026-11-02"'
+  run story_S03; [ "$status" -eq 1 ]; [[ "$output" == *"rollout.tsv locks 2026-10-05"* ]]
+  run upkeep_baseline_weeks; [ "$status" -eq 1 ]
+  # no locked date yet: nothing before or after the cutoff can be counted
+  upkeep_edit '.first_rule_change = "2026-10-05"'
+  printf 'change\tdate\nfirst_rule_change\t-\n' >"$REVAMP_ROLLOUT"
+  run story_S03; [ "$status" -eq 1 ]; [[ "$output" == *"no locked first_rule_change"* ]]
+  run owner_minutes_mean; [ "$status" -ne 0 ]
+  # a baseline must be the 8 weeks right before the cutoff, not weeks months earlier
+  move_cutoff 2027-03-01
+  REVAMP_TODAY=2027-03-03 TODAY=2027-03-03 run upkeep_baseline_weeks
+  [ "$status" -eq 0 ]; [ "$output" = 0 ]
 }
 
 agent_matrix() { # date for every env; each row names a real agentbrew commit and its own evidence file
@@ -2163,7 +2199,7 @@ run_metrics() { run bash "$REAL_DIR/metrics.sh" --results "$M/last-run.tsv" --ou
   [ "$status" -eq 0 ]
   jq -e -s '[.[] | select(.properties.name == "net_upkeep_pct_of_baseline")][0].properties | .readable == true and .value == 50' "$M/events.jsonl"
   # a first_rule_change after every week leaves no current weeks: unreadable, never a number
-  upkeep_edit '.first_rule_change = "2026-12-28"'
+  move_cutoff 2026-12-28
   REVAMP_GAUGES='net_upkeep_pct_of_baseline|S04|pct|down|25' run_metrics --dry-run
   jq -e -s '[.[] | select(.properties.name == "net_upkeep_pct_of_baseline")][0].properties | .readable == false' "$M/events.jsonl"
 }
@@ -2262,7 +2298,7 @@ net_upkeep_pct_of_baseline|S04|pct|down|25' run_metrics --dry-run
 
 @test "pre-change baseline gate: story S03 says the 4-week outcome waits while 8 baseline weeks exist" {
   upkeep_fixture 100 26 0 0 25 0 0 25 0 0 25 0 0
-  upkeep_edit '.first_rule_change = "2026-11-02"'
+  move_cutoff 2026-11-02
   run story_S03
   [ "$status" -eq 1 ]
   [ "$(upkeep_baseline_weeks)" = 8 ]

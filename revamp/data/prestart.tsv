@@ -1,0 +1,28 @@
+id	kind	what	owner	task	status	blocks	day1
+dotfiles#989	task	Repair dotfiles history, then tag it	you (yes on the exact force-push, D2), then an agent	dotfiles#989	open	M1,M7,M8	no dotfiles PR merges
+#1627	task	Weekly upkeep report with 8 baseline weeks	agent	#1627	open	M3	M3 rules (#1626, #1633) stay off
+#1670	task	PR judge gate: two judges, two rounds, merged head	agent; its own PR is judged by hand (R2)	#1670	open	M3,M4,M5,M6,M7,M8,M9,M10,M11,M12,M13,M14,M15	no implementation merge
+#1671	task	Daily report page every evening, pivots first	the coordinating session (R3)	#1671	open	M3,M4,M5,M6,M7,M8,M9,M10,M11,M12,M13,M14,M15	no merge after the first evening
+#1672	task	Finish or close open PRs older than a week	agent; you see the list in the daily report	#1672	open	M3	M3 does not start
+#1673	task	Restore rehearsal and seven-agent check (also gates the M6 hook deletion step)	agent	#1673	open	M7,M8	no deletion
+#1674	task	Move app tasks to GitHub Issues, none lost (Q3)	agent	#1674	open	M9	M9 does not start
+D3	decision	HOMEBREW_TAP_TOKEN secret for fyodoriv/homebrew-tap	you	D3	pending	M4	M4 does not start
+D4	decision	Submit the upstream PRs to third-party repos	you	D4	pending	M14	our own versions stay
+R1	gate	Plan judged ready: three Astra 6.2 high judges and the goal hook's judges	the coordinating session	R1	open	M3,M4,M5,M6,M7,M8,M9,M10,M11,M12,M13,M14,M15	no implementation stream starts
+N1	rule	Retro rule: a successful goal may end with zero skill or eval edits	run-goal retro	#1626	waits for the baseline (#1627)	-	none until 8 baseline weeks
+N2	rule	Issue link: agents merge only work linked to an owner issue	the judge gate	#1633	waits for the baseline (#1627)	-	none until 8 baseline weeks
+N6	rule	No new generators: new workflows are plain SKILL.md folders	every agent	#1648	on	-	a new workflow is a SKILL.md folder
+N7	rule	Docs change only with the code they describe	hook gh-pr-body-requires-docs	hook:gh-pr-body-requires-docs	on	-	every PR body has a Docs section
+N8	rule	Plans out of git: plans live in issues and PR bodies	every agent	#1628	on	-	no new plan file in a repo
+N9	rule	Version bumps come from tags, not commits	agent	#1701	on, checked in the daily report	-	no hand version bump
+N10	rule	Fix forward in the same PR: a fix within 8 hours on the same files joins the original change	the coordinating session	#1700	on, checked in the daily report	-	no split fix PRs
+N11	rule	Before any deletion batch, check one non-Claude host too	agent	#1673	on	-	no deletion on Claude logs alone
+U1	question	Skill and hook use in Codex, OpenCode and on the second machine	agent	#1673	open, answered by the seven-agent check	-	none before M8
+U2	question	Each adopted or piloted tool in Codex, OpenCode, Kimi, OpenHands and aider	agent	#1673	open, answered by the S22 matrix	-	none before M8
+U3	question	Hooks outside Claude Code, Codex and OpenCode need a fallback	agent	#1702	open, before M6	-	none before M6
+U4	question	Our real private pattern in gitleaks' regex engine	agent	#1703	open, before M8	-	none before M8
+U5	question	career-ops and the Rust identity crate for Outlook sign-in (X22)	agent	#1704	open, before M11	-	none before M11
+U6	question	Where /schedule runs, and whether ruler supports hooks	-	-	dropped: no schedule (your call, 2026-12-07); ruler is not adopted (Rulesync is)	-	none
+U7	question	apm with a real private HTTPS overlay host	-	-	dropped: apm is not adopted	-	none
+U8	question	How much repair time a freeze really costs (4-week freeze trial)	-	-	dropped: the M15 outcome check measures your minutes instead	-	none
+U9	question	Who filed the issues behind issue-linked commits	story S05	#1682	answered: S05 needs a tasks.md issue in the PR's own repo	-	none

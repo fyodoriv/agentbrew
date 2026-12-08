@@ -6,7 +6,7 @@ A check turns green only when the story is true on this Mac and in the repos.
 
 ## Run
 
-- All stories: `bash revamp/run.sh [out.tsv]`. It writes one row per story (`story`, `status`, `reason`) and a receipt `out.tsv.receipt` with the command, suite revision, start and end time, bats exit code, TAP counts and the TSV's sha256. The plan dashboard reads both, and refuses a TSV with no receipt, a sha256 or count that differs, or two rows for one story.
+- All stories: `bash revamp/run.sh [out.tsv]`. It writes one row per story (`story`, `status`, `reason`) and a receipt `out.tsv.receipt` with the command, suite revision, start and end time, bats exit code, TAP counts and the TSV's sha256. The plan page's start tables come from `python3 -I revamp/dashboard_prestart.py revamp/data/prestart.tsv revamp/data/streams.tsv [states.json]`. The plan dashboard reads both, and refuses a TSV with no receipt, a sha256 or count that differs, or two rows for one story.
 - Status is `green`, `red` (not done yet) or `incomplete` (the evidence could not be read: a tool is missing, GitHub or the network failed, a file or repo is unreadable). A skipped test is `incomplete`. Only `green` counts. A story built from several rows is `red` when any row is red (unreadable rows are listed too), and `incomplete` only when no row is red.
 - `run.sh` exits non-zero and leaves the old results alone when bats is missing (2), the TAP output is truncated or empty (3), or the story ids differ from this file (4).
 - Negative controls: `bats revamp/tests/acceptance-integrity.bats`. It runs every story check against fixtures (stub commands first on `PATH`, small git repos) and shows that broken inputs turn red or incomplete, never green.
@@ -80,6 +80,8 @@ Small checked-in files in `data/`. A check that needs an empty file reports inco
 | `data/task-migration.tsv` | `app`, `src_rev`, `task`, `issue`: one row per moved task | the M9 mover, per app, in the PR that removes its TASKS.md (#1674) |
 | `data/agent-matrix.tsv` | `env`, `result`, `date`, `revision`, `evidence`: one row per check, appended in order | the agent who runs the seven-agent check, before each M8 batch (#1673) |
 | `data/rollout.tsv` | `change`, `date`: the locked `first_rule_change` and `judge_gate_active` dates (`-` until set) | the owner, in its own PR: `first_rule_change` before the first M3 rule PR (S03, S04 and S21 stay red while it is `-` or differs from the report, #1684); `judge_gate_active` the day the #1670 gate turns on (S05 is incomplete until then, #1682) |
+| `data/prestart.tsv` | `id`, `kind` (task, decision, gate, rule, question), `what`, `owner`, `task`, `status`, `blocks` (milestones), `day1`: every pre-start blocker, rule that starts now, and question not checked yet | the coordinating session, when a blocker, rule or question is added or closed (#1681) |
+| `data/streams.tsv` | `stream`, `name`, `milestones`, `entry` (prestart ids), `stories` | the coordinating session; `dashboard_prestart.py` refuses a blocker missing from its stream, an entry that blocks none of the stream's milestones, a rule or question without owner, task, status or day-1 effect, and a story in 0 or 2 streams (#1681) |
 
 ## Entry points the checks call
 

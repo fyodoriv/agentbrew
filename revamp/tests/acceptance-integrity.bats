@@ -1300,13 +1300,43 @@ full_run_from_baseline() { # baseline rows plus a red row for each story added a
   done
 }
 
+run_receipt() { # tsv: the receipt run.sh writes for it
+  local f="$1"
+  { echo 'finished=2026-12-07 09:00:00 EST'; echo 'revision=abc1234'
+    echo "results=$(($(wc -l <"$f") - 1))"
+    for st in green red incomplete; do echo "$st=$(awk -F'\t' -v s="$st" 'NR > 1 && $2 == s' "$f" | wc -l | tr -d ' ')"; done
+    echo "tsv_sha256=$(shasum -a 256 "$f" | cut -d' ' -f1)"; } >"$f.receipt"
+}
+
+@test "dashboard receipt parity" {
+  full_run_from_baseline; cp "$T/base.tsv" "$T/run.tsv"; run_receipt "$T/run.tsv"
+  run python3 -I "$REAL_DIR/dashboard_stories.py" "$T/run.tsv"
+  [ "$status" -eq 0 ]
+  # a hand-made TSV with no receipt
+  rm "$T/run.tsv.receipt"
+  run python3 -I "$REAL_DIR/dashboard_stories.py" "$T/run.tsv"
+  [ "$status" -ne 0 ]; [[ "$output" == *"no run.sh receipt"* ]]
+  # every row turned green by hand after the run: the sha256 no longer matches
+  run_receipt "$T/run.tsv"; awk -F'\t' -v OFS='\t' 'NR > 1 { $2 = "green" } { print }' "$T/run.tsv" >"$T/r2" && mv "$T/r2" "$T/run.tsv"
+  run python3 -I "$REAL_DIR/dashboard_stories.py" "$T/run.tsv"
+  [ "$status" -ne 0 ]; [[ "$output" == *"sha256 differs"* ]]
+  # a receipt whose counts disagree with its TSV
+  run_receipt "$T/run.tsv"; sed -i.bak 's/^green=.*/green=0/' "$T/run.tsv.receipt"
+  run python3 -I "$REAL_DIR/dashboard_stories.py" "$T/run.tsv"
+  [ "$status" -ne 0 ]; [[ "$output" == *"the receipt says green=0"* ]]
+  # two conflicting rows for one story
+  printf 'S01\tred\tlater row\n' >>"$T/run.tsv"; run_receipt "$T/run.tsv"
+  run python3 -I "$REAL_DIR/dashboard_stories.py" "$T/run.tsv"
+  [ "$status" -ne 0 ]; [[ "$output" == *"more than one row"* ]]
+}
+
 @test "dashboard refresh: one row turned green moves the count 0 to 1 and keeps the baseline" {
-  full_run_from_baseline; cp "$T/base.tsv" "$T/run.tsv"
+  full_run_from_baseline; cp "$T/base.tsv" "$T/run.tsv"; run_receipt "$T/run.tsv"
   run python3 -I "$REAL_DIR/dashboard_stories.py" "$T/run.tsv" "$REAL_DIR/baseline-2026-12-06.tsv"
   [ "$status" -eq 0 ]
   [ "$(jq .green <<<"$output")" -eq 0 ]
   awk -F'\t' -v OFS='\t' '$1 == "S01" { $2 = "green"; $3 = "" } { print }' "$T/base.tsv" >"$T/run.tsv"
-  printf 'finished=2026-12-07 09:00:00 EST\nrevision=abc1234\n' >"$T/run.tsv.receipt"
+  run_receipt "$T/run.tsv"
   run python3 -I "$REAL_DIR/dashboard_stories.py" "$T/run.tsv" "$REAL_DIR/baseline-2026-12-06.tsv"
   [ "$status" -eq 0 ]
   [ "$(jq .green <<<"$output")" -eq 1 ]
@@ -2387,28 +2417,44 @@ net_upkeep_pct_of_baseline|S04|pct|down|25' run_metrics --dry-run
   [ "$(upkeep_baseline_weeks)" = 8 ]
 }
 
-stub_posthog() { # curl stub: the run query reads $T/ph-run.json, tile queries $T/ph-tile.json
+stub_posthog() { # curl stub: run query -> ph-run.json, tile queries -> ph-tile.json, dashboards -> ph-dash*.json
   stub curl <<'SH'
-cat >/dev/null; body=""; while [ $# -gt 0 ]; do [ "$1" = --data-binary ] && body="$2"; shift; done
-case "$body" in *"SELECT DISTINCT"*) cat "$FIX/ph-run.json" ;; *) cat "$FIX/ph-tile.json" ;; esac
+cat >/dev/null; body=""; m=GET; url=""
+while [ $# -gt 0 ]; do case "$1" in --data-binary) body="$2"; shift ;; -X) m="$2"; shift ;; http*) url="$1" ;; esac; shift; done
+case "$m $url $body" in
+  *"properties.run_id"*) cat "$FIX/ph-run.json" ;;
+  "GET "*"/dashboards/?"*) cat "$FIX/ph-dash-list.json" 2>/dev/null || echo '{"results": [{"id": 5, "name": "Tooling revamp"}]}' ;;
+  "GET "*"/dashboards/5/"*) cat "$FIX/ph-dash.json" ;;
+  "GET "*"/insights/"*) cat "$FIX/ph-insights.json" ;;
+  "PATCH "*'{"deleted": true}'*) cat "$FIX/ph-delete.json" 2>/dev/null || echo '{"id": 1}' ;;
+  "PATCH "*|"POST "*"/insights/"*) echo '{"id": 2}' ;;
+  *) cat "$FIX/ph-tile.json" ;;
+esac
 SH
 }
 all_run_ids() { # every gauge name and story id the run must hold, as HogQL rows
   { sed -n "/^GAUGES='/,/'\$/p" "$REAL_DIR/metrics.sh" | sed "s/^GAUGES='//; s/'\$//" | cut -d'|' -f1
     sed -n 's/^| \(S[0-9][0-9]*\) |.*/\1/p' "$REAL_DIR/STORIES.md"; } | jq -R . | jq -s 'map([.])'
 }
+posthog_run() { # suite revision: a local send record for r123 and the same rows in PostHog; the saved dashboard matches
+  export REVAMP_LAST_SENT="$T/sent.jsonl"
+  all_run_ids | jq -c --arg rev "$1" '.[] | .[0] | {properties: ({run_id: "r123", suite_rev: $rev} + (if test("^S[0-9]+$") then {story: ., status: "green"} else {name: ., value: 1, readable: true} end))}' >"$T/sent.jsonl"
+  jq -s '{results: [.[].properties | if has("story") then [.story, null, null, .status] else [.name, "1", "true", null] end]}' "$T/sent.jsonl" >"$T/ph-run.json"
+  bash "$REAL_DIR/posthog-dashboard.sh" tiles | jq '{tiles: [.tiles[] | {insight: {name, query}}]}' >"$T/ph-dash.json"
+}
 
 @test "dashboard run verification: check exits 4 on an error, an empty result or a missing gauge, and 0 on a full run" {
   metrics_fixture; stub_posthog
   export POSTHOG_PERSONAL_KEY=phx_testkeyabcdefghijklmnopqrstu
   echo '{"results": [[1]], "columns": ["n"]}' >"$T/ph-tile.json"
-  all_run_ids | jq '{results: .}' >"$T/ph-run.json"
+  posthog_run abc1234
   run bash "$REAL_DIR/posthog-dashboard.sh" check --run r123
   [ "$status" -eq 0 ]; [[ "$output" == *"run r123: all"* ]]
-  all_run_ids | jq '{results: (. - [["stories_green"]])}' >"$T/ph-run.json"
+  jq -c 'select(.properties.name != "stories_green")' "$T/sent.jsonl" >"$T/s2" && mv "$T/s2" "$T/sent.jsonl"
+  jq '.results |= map(select(.[0] != "stories_green"))' "$T/ph-run.json" >"$T/r2" && mv "$T/r2" "$T/ph-run.json"
   run bash "$REAL_DIR/posthog-dashboard.sh" check --run r123
-  [ "$status" -eq 4 ]; [[ "$output" == *"missing in PostHog: stories_green"* ]]
-  all_run_ids | jq '{results: .}' >"$T/ph-run.json"
+  [ "$status" -eq 4 ]; [[ "$output" == *"missing in the send: stories_green"* ]]
+  posthog_run abc1234
   echo '{"results": [], "columns": ["n"]}' >"$T/ph-tile.json"
   run bash "$REAL_DIR/posthog-dashboard.sh" check --run r123
   [ "$status" -eq 4 ]
@@ -2417,6 +2463,49 @@ all_run_ids() { # every gauge name and story id the run must hold, as HogQL rows
   [ "$status" -eq 4 ]; [[ "$output" == *"error: unavailable"* ]]
   run bash "$REAL_DIR/posthog-dashboard.sh" check --run latest
   [ "$status" -eq 4 ]
+  [[ "$output" != *testkeyabcdef* ]]
+}
+
+@test "PostHog verifies clean run contents" {
+  metrics_fixture; stub_posthog
+  export POSTHOG_PERSONAL_KEY=phx_testkeyabcdefghijklmnopqrstu
+  echo '{"results": [[1]], "columns": ["n"]}' >"$T/ph-tile.json"
+  posthog_run abc1234
+  run bash "$REAL_DIR/posthog-dashboard.sh" check --run r123
+  [ "$status" -eq 0 ]; [[ "$output" == *"tiles match"* ]]
+  # a value in PostHog that differs from what was sent
+  jq '.results |= map(if .[0] == "stories_green" then .[1] = "9" else . end)' "$T/ph-run.json" >"$T/r2" && mv "$T/r2" "$T/ph-run.json"
+  run bash "$REAL_DIR/posthog-dashboard.sh" check --run r123
+  [ "$status" -eq 4 ]; [[ "$output" == *"PostHog differs from what was sent"* ]]
+  # a readable gauge with a null value
+  posthog_run abc1234
+  jq '.results |= map(if .[0] == "stories_green" then .[1] = null else . end)' "$T/ph-run.json" >"$T/r2" && mv "$T/r2" "$T/ph-run.json"
+  run bash "$REAL_DIR/posthog-dashboard.sh" check --run r123
+  [ "$status" -eq 4 ]; [[ "$output" == *"differs"* ]]
+  # a dirty, unknown or missing revision
+  for rev in abc1234-dirty unknown ""; do
+    posthog_run "$rev"
+    run bash "$REAL_DIR/posthog-dashboard.sh" check --run r123
+    [ "$status" -eq 4 ]; [[ "$output" == *"dirty or unknown"* ]]
+  done
+  # no local record of the send
+  posthog_run abc1234; rm "$T/sent.jsonl"
+  run bash "$REAL_DIR/posthog-dashboard.sh" check --run r123
+  [ "$status" -eq 4 ]; [[ "$output" == *"no local record"* ]]
+  # the saved dashboard lacks a tile, or holds a changed query
+  posthog_run abc1234; jq '.tiles |= .[1:]' "$T/ph-dash.json" >"$T/d2" && mv "$T/d2" "$T/ph-dash.json"
+  run bash "$REAL_DIR/posthog-dashboard.sh" check --run r123
+  [ "$status" -eq 4 ]; [[ "$output" == *"missing or changed"* ]]
+  posthog_run abc1234; jq '.tiles[0].insight.query.source.query = "SELECT 1"' "$T/ph-dash.json" >"$T/d2" && mv "$T/d2" "$T/ph-dash.json"
+  run bash "$REAL_DIR/posthog-dashboard.sh" check --run r123
+  [ "$status" -eq 4 ]
+  # apply: a stale tile the API refuses to delete fails the run
+  bash "$REAL_DIR/posthog-dashboard.sh" tiles | jq '{results: ([.tiles[] | {name}] + [{name: "Revamp old tile"}] | to_entries | map(.value + {id: (.key + 1), dashboards: [5]}))}' >"$T/ph-insights.json"
+  run bash "$REAL_DIR/posthog-dashboard.sh" apply
+  [ "$status" -eq 0 ]; [[ "$output" == *"deleted old tile"* ]]
+  echo '{"detail": "forbidden"}' >"$T/ph-delete.json"
+  run bash "$REAL_DIR/posthog-dashboard.sh" apply
+  [ "$status" -eq 3 ]; [[ "$output" == *"stale tiles are still on the dashboard"* ]]
   [[ "$output" != *testkeyabcdef* ]]
 }
 

@@ -42,6 +42,8 @@ GH_TIMEOUT="${REVAMP_GH_TIMEOUT:-60}"
 
 # date from epoch: BSD date takes -r, GNU date takes -d @.
 fmt_epoch() { date -u -r "$1" "$2" 2>/dev/null || date -u -d "@$1" "$2"; }
+# A calendar day like 2026-02-30 or 2026-99-99 is malformed, not "not overdue".
+valid_day() { date -j -f %F "$1" +%F >/dev/null 2>&1 || date -d "$1" +%F >/dev/null 2>&1; }
 days_ago() { fmt_epoch "$((NOW_EPOCH - $1 * 86400))" +%Y-%m-%d; }
 count_lines() { awk 'NF' | wc -l | tr -d ' '; }
 # GNU timeout is not on a stock Mac; without it the command runs unbounded.
@@ -420,7 +422,7 @@ g_owner_decisions_overdue() {
   while IFS=$'\t' read -r _ _ src due _; do
     case "$src" in pending*) ;; *) continue ;; esac
     [[ "$due" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || continue
-    date -j -f %F "$due" +%F >/dev/null 2>&1 || return 1
+    valid_day "$due" || return 1
   done <"$DECISIONS"
   awk -F'\t' -v t="$TODAY" 'NR > 1 && $3 ~ /^pending/ && $4 ~ /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/ && $4 < t' "$DECISIONS" | count_lines
 }

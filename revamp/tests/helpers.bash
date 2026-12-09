@@ -1046,7 +1046,7 @@ story_S04() {
 #   Round: <n>
 # Blocks typed in the PR body or by anyone else do not count. A gate block missing
 # a line, or with a score over 10, makes the PR red: it may hide a newer low score.
-# Both judged rounds must read commits of this PR. Only PRs merged on or after the
+# Both judged rounds must read the full merged head SHA. Only PRs merged on or after the
 # locked judge_gate_active date (rollout.tsv) count. Story S05 and the
 # prs_14d_two_judges_pct gauge both use these jq functions on gh pr list JSON,
 # with --arg bot "$JUDGE_BOT" --arg since <judge_gate_active>.
@@ -1064,7 +1064,7 @@ PR_GATE_JQ='def field($k): (capture("(?m)^" + $k + ":[ \t]*(?<v>[^ \t\r\n]+)[ \t
     | if $R == null then "no complete PR-JUDGE-VERDICT block from the gate (Judge, Score n/10, Head, Round)"
       else (if $bad == 0 then empty else "\($bad) incomplete PR-JUDGE-VERDICT blocks from the gate" end),
            (if round_ok($v; $R) and round_ok($v; $R - 1) then empty else "the last two judge rounds do not each have two different judges at 8+/10" end),
-           (if ($head != "") and ([$v[] | select(.r == $R) | .h] | all(. as $h | $head | startswith($h))) then empty else "the last judge round did not read the merged head" end),
+           (if ($head != "") and ([$v[] | select(.r >= $R - 1) | .h] | all(. == $head)) then empty else "a judge round did not read the merged head" end),
            (if [$v[] | select(.r >= $R - 1) | .h] | all(. as $h | any($oids[]; startswith($h))) then empty else "a judged round read a commit that is not in this PR" end)
       end;
   def check_problems: (.statusCheckRollup // []) | map((.conclusion // .state // "") | ascii_upcase) as $c

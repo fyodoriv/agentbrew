@@ -42,6 +42,8 @@ GH_TIMEOUT="${REVAMP_GH_TIMEOUT:-60}"
 
 # date from epoch: BSD date takes -r, GNU date takes -d @.
 fmt_epoch() { date -u -r "$1" "$2" 2>/dev/null || date -u -d "@$1" "$2"; }
+# A calendar day like 2026-02-30 or 2026-99-99 is malformed, not "not overdue".
+valid_day() { date -j -f %F "$1" +%F >/dev/null 2>&1 || date -d "$1" +%F >/dev/null 2>&1; }
 days_ago() { fmt_epoch "$((NOW_EPOCH - $1 * 86400))" +%Y-%m-%d; }
 count_lines() { awk 'NF' | wc -l | tr -d ' '; }
 # GNU timeout is not on a stock Mac; without it the command runs unbounded.
@@ -195,6 +197,8 @@ open_task_issues_json() {
   for r in "${GH_REPOS[@]}"; do
     page="$(ghq issue list -R "$r" --state open --label tasks.md --limit "$GH_LIMIT" --json number,body)" || return 1
     not_full "$page" || return 1
+    # Annotate the repo, so issue numbers stay repo-qualified when pages merge.
+    page="$(jq -c --arg r "$r" 'map(. + {repo: $r})' <<<"$page")" || return 1
     out="$(json_concat "$out" "$page")" || return 1
   done
   printf '%s' "$out"
@@ -203,6 +207,7 @@ g_open_task_issues() { open_task_issues_json | jq -e 'length'; }
 # (open_task_issues_json fails on a page that may be cut off; see below.)
 g_task_issues_missing_fields() {
   # The same field parser as story S06, so the gauge and the story agree.
+  # The identity is "repo#number": the same number in two repos counts twice.
   local j
   j="$(open_task_issues_json)" || return 1
   jq -r "$FIELDS_JQ" <<<"$j" | cut -d' ' -f1 | sort -u | count_lines
@@ -265,7 +270,8 @@ g_careerbrew_py_files() {
 g_job_search_parity_pass() {
   local rec="${REVAMP_PARITY_RECORD:-$CAREERBREW/docs/job-search-parity.tsv}"
   [ -r "$rec" ] || return 1
-  awk -F'\t' '$2 == "pass"' "$rec" | count_lines
+  # One per distinct feature: repeated rows for one feature count once.
+  awk -F'\t' '$1 != "" && $2 == "pass" { print $1 }' "$rec" | sort -u | count_lines
 }
 g_upstream_contributions_merged() {
   local id repo rx m n=0
@@ -398,14 +404,26 @@ g_ci_minutes_per_merge_7d() {
 # "pending") waits on the owner; due is the date it must be answered by, or "on trigger"
 # for a wait that only starts when its trigger happens (a pivot fires, a rollback needs a package).
 decisions_ok() { [ -r "$DECISIONS" ] && [ "$(head -1 "$DECISIONS")" = $'id\tanswer\tsource\tdue\ttrigger' ]; }
-g_owner_decisions_open() {
+decisions_rows_ok() {
+  # Every register row is complete (5 fields). A truncated row is not evidence.
   decisions_ok || return 1
+  awk -F'\t' 'NR > 1 && NF != 5 { bad = 1 } END { exit bad }' "$DECISIONS" || return 1
+}
+g_owner_decisions_open() {
+  decisions_rows_ok || return 1
   awk -F'\t' 'NR > 1 && $3 ~ /^pending/' "$DECISIONS" | count_lines
 }
 g_owner_decisions_overdue() {
-  decisions_ok || return 1
+  decisions_rows_ok || return 1
   # A pending row without a calendar due date cannot be checked: unreadable, never 0.
   awk -F'\t' 'NR > 1 && $3 ~ /^pending/ && $4 !~ /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/ { bad = 1 } END { exit bad }' "$DECISIONS" || return 1
+  # A due date that is not a real calendar day is malformed, never "not overdue".
+  local src due
+  while IFS=$'\t' read -r _ _ src due _; do
+    case "$src" in pending*) ;; *) continue ;; esac
+    [[ "$due" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || continue
+    valid_day "$due" || return 1
+  done <"$DECISIONS"
   awk -F'\t' -v t="$TODAY" 'NR > 1 && $3 ~ /^pending/ && $4 ~ /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/ && $4 < t' "$DECISIONS" | count_lines
 }
 

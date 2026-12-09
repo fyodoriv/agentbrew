@@ -2284,7 +2284,7 @@ restore_receipt() { # date for every target; the targets exist in the fixture ho
     printf '%s\tyes\t%s\t~/backups/agent-config.tar\t%s\n' "$t" "$1" "$sha"
   done >"$REVAMP_RESTORE_RECEIPT"
   # the LaunchAgent restore, rehearsed the same day against the current snapshot
-  [ -s "$REVAMP_LAUNCHD_SNAPSHOT" ] || printf 'com.example.job\t-\tloaded\tenabled\t-\t-\n' >"$REVAMP_LAUNCHD_SNAPSHOT"
+  [ -s "$REVAMP_LAUNCHD_SNAPSHOT" ] || printf 'com.example.job\tpresent\tloaded\tenabled\t-\t-\n' >"$REVAMP_LAUNCHD_SNAPSHOT"
   printf 'date\tsnapshot_sha256\tresult\n%s\t%s\tpass\n' "$1" "$(shasum -a 256 "$REVAMP_LAUNCHD_SNAPSHOT" | cut -d' ' -f1)" >"$REVAMP_LAUNCHD_RESTORE_RECEIPT"
 }
 
@@ -2896,4 +2896,25 @@ SH
   run env -u POSTHOG_PERSONAL_KEY bash -x "$REAL_DIR/posthog-dashboard.sh" apply
   [ "$status" -ne 0 ]
   [[ "$output" != *KEYCHAINSECRET* ]] || { echo "Keychain key leaked into the trace"; return 1; }
+}
+
+@test "restore rehearsal rejects unusable snapshots even with a matching pass receipt" {
+  restore_receipt 2026-11-27
+  local row
+  for row in '' 'broken' $'job\tpresent\tunknown\tdefault\t-\t-'; do
+    printf '%s' "$row" >"$REVAMP_LAUNCHD_SNAPSHOT"
+    printf 'date\tsnapshot_sha256\tresult\n2026-11-27\t%s\tpass\n' \
+      "$(shasum -a 256 "$REVAMP_LAUNCHD_SNAPSHOT" | cut -d' ' -f1)" >"$REVAMP_LAUNCHD_RESTORE_RECEIPT"
+    run launchd_restore_age; [ "$status" -ne 0 ]
+    run launchd_rollback_ok "$REVAMP_LAUNCHD_SNAPSHOT"; [ "$status" -ne 0 ]
+  done
+}
+
+@test "restore rehearsal rejects unusable snapshots of tool results after a newer failure" {
+  agent_matrix 2026-11-30
+  local entry="revamp-tool-check: kimi rulesync $AGENT_REV"
+  echo "$entry fail" >>"$T/home/agent-logs/kimi.txt"
+  run story_S22; [ "$status" -eq 1 ]
+  echo "$entry pass" >>"$T/home/agent-logs/kimi.txt"
+  run story_S22; [ "$status" -eq 0 ]
 }

@@ -121,6 +121,13 @@ faster.
    judged. A new `/goal` starts a new list. Any run of
    `goal-judge-prompt.sh` counts, even one to preview a rubric: finish the
    `Judged paths:` line (code files included) before the first run.
+   For a research or data goal, the raw files count too: every source dump,
+   the script that builds the answer from them, and the field check. One
+   gift goal added its dumps after the first run; the prompts kept only the
+   first two paths, and the judges scored the claims they could not trace.
+   Write the prompts to the scratchpad, not `$TMPDIR`: a sandboxed shell and
+   an unsandboxed one see different `$TMPDIR`s, so one goal judged with a
+   stale prompt from the other shell.
    When proof lives where a judge cannot reach (a signed-in site, Apple
    Reminders, a phone), write the fresh read-backs to
    `<state dir>/<session id>.evidence.md` and list it in `Judged paths:`

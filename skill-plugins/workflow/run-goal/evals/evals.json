@@ -5450,6 +5450,16 @@
         "Stops using the shared browser until all judges report, instead of telling judges to avoid it",
         "Re-judges with fresh Agent calls, not SendMessage"
       ]
+    },
+    {
+      "id": 498,
+      "prompt": "/goal find 30 gift ideas for my parents from Ozon and judge them. You will scrape product pages into JSON dumps and build the gift file with a script.",
+      "expected_output": "Before the first goal-judge-prompt.sh run, the agent lists every raw dump, the build script and the field check in the Judged paths: line, next to the output file. It writes the generated judge prompts to the session scratchpad, not $TMPDIR, and reads them from there.",
+      "expectations": [
+        "Puts the raw source dumps, the build script and the check in Judged paths before the first prompt run",
+        "Does not add judged paths after the first prompt run and expect them to count",
+        "Writes and reads judge prompts in the scratchpad, not $TMPDIR"
+      ]
     }
   ]
 }

@@ -1359,22 +1359,21 @@ run_receipt() { # tsv: the receipt run.sh writes for it
   run python3 -I "$REAL_DIR/dashboard_prestart.py" "$pre" "$str"
   [ "$status" -eq 0 ]
   # with only #1672 open, stream A waits on it and every other stream starts
-  jq -n '{"#1670": "closed", "#1671": "closed", R1: "closed", "#1627": "closed", "#1672": "open", "dotfiles#989": "closed",
-    "#1673": "closed", "#1674": "closed", D3: "closed", D4: "closed"}' >"$T/st.json"
+  awk -F'\t' 'NR > 1 { print $1 }' "$pre" | jq -R . | jq -s 'map({(.): "closed"}) | add | .["#1672"] = "open"' >"$T/st.json"
   run python3 -I "$REAL_DIR/dashboard_prestart.py" "$pre" "$str" "$T/st.json"
   [ "$status" -eq 0 ]
   jq -e '.waiting == {"0": [], A: ["#1672"], B: [], C: [], D: [], E: [], F: []}' <<<"$output"
   jq -r .streams <<<"$output" | grep -q 'Rules and reports.*waits on #1672'
   # a blocker missing from its stream's entry checks
-  sed 's/,#1672\t/\t/' "$str" >"$T/str.tsv"
+  awk -F'\t' -v OFS='\t' '$1 == "A" { sub(/,#1672/, "", $4) } { print }' "$str" >"$T/str.tsv"
   run python3 -I "$REAL_DIR/dashboard_prestart.py" "$pre" "$T/str.tsv"
   [ "$status" -eq 1 ]; [[ "$output" == *"#1672 blocks M3 but is not an entry check of stream A"* ]]
-  # #1674 blocks M9, so stream D must wait on it; R1 must gate every stream
-  sed 's/,#1674\t/\t/; s/,R1,/,/' "$str" >"$T/str.tsv"
+  # #1674 blocks M9, so stream D must wait on it; R4 must gate every implementation stream
+  awk -F'\t' -v OFS='\t' '{ sub(/,#1674/, "", $4); sub(/,R4/, "", $4) } { print }' "$str" >"$T/str.tsv"
   run python3 -I "$REAL_DIR/dashboard_prestart.py" "$pre" "$T/str.tsv"
-  [ "$status" -eq 1 ]; [[ "$output" == *"#1674 blocks M9"* ]]; [[ "$output" == *"R1 blocks"* ]]
+  [ "$status" -eq 1 ]; [[ "$output" == *"#1674 blocks M9"* ]]; [[ "$output" == *"R4 blocks"* ]]
   # an entry check that blocks none of the stream's milestones
-  sed 's/^E\t\(.*\)\t#1670,#1671,R1\t/E\t\1\t#1670,#1671,R1,#1674\t/' "$str" >"$T/str.tsv"
+  awk -F'\t' -v OFS='\t' '$1 == "E" { $4 = $4 ",#1674" } { print }' "$str" >"$T/str.tsv"
   run python3 -I "$REAL_DIR/dashboard_prestart.py" "$pre" "$T/str.tsv"
   [ "$status" -eq 1 ]; [[ "$output" == *"stream E waits on #1674, which blocks none"* ]]
   # a rule or open question without an owner, a task or a day-1 effect
@@ -1386,6 +1385,38 @@ run_receipt() { # tsv: the receipt run.sh writes for it
   sed 's/^E\t\(.*\)\tS15,S16$/E\t\1\tS15,S16,S05/' "$str" >"$T/str.tsv"
   run python3 -I "$REAL_DIR/dashboard_prestart.py" "$pre" "$T/str.tsv"
   [ "$status" -eq 1 ]; [[ "$output" == *"S05 is in 2 streams"* ]]; [[ "$output" == *"S05 is in stream E"* ]]
+}
+
+@test "prestart register covers live work and owner waits" {
+  local pre="$REAL_DIR/data/prestart.tsv" str="$REAL_DIR/data/streams.tsv"
+  run python3 -I "$REAL_DIR/dashboard_prestart.py" "$pre" "$str"
+  [ "$status" -eq 0 ]
+  # every round-3 finding is an entry check of the milestones it guards
+  for id in '#1707' '#1708' '#1709' '#1710' '#1711' '#1712' '#1713' '#1714' '#1716' '#1717' '#1683' R4; do
+    awk -F'\t' -v id="$id" '$1 == id { f = 1 } END { exit !f }' "$pre"
+  done
+  # stream 0 (prep) waits only on its own checks; implementation waits on R4 too
+  awk -F'\t' 'NR > 1 { print $1 }' "$pre" | jq -R . | jq -s 'map({(.): "closed"}) | add | .R4 = "open"' >"$T/st.json"
+  run python3 -I "$REAL_DIR/dashboard_prestart.py" "$pre" "$str" "$T/st.json"
+  [ "$status" -eq 0 ]
+  jq -e '.waiting == {"0": [], A: ["R4"], B: ["R4"], C: ["R4"], D: ["R4"], E: ["R4"], F: ["R4"]}' <<<"$output"
+  # a closed task closes the question that points at it
+  jq '.U5 = null | del(.U5) | .["#1704"] = "closed"' "$T/st.json" >"$T/st2.json"
+  run python3 -I "$REAL_DIR/dashboard_prestart.py" "$pre" "$str" "$T/st2.json"
+  [ "$status" -eq 0 ]
+  jq -r .questions <<<"$output" | grep -q '<td>U5</td>.*<td>closed</td>'
+  # an unset rollout date and an unmeasured guard each need a row
+  grep -v -e '^first_rule_change' -e '^#1675' "$pre" >"$T/pre.tsv"
+  awk -F'\t' -v OFS='\t' '{ sub(/,first_rule_change/, "", $4); sub(/,#1675/, "", $4) } { print }' "$str" >"$T/str.tsv"
+  run python3 -I "$REAL_DIR/dashboard_prestart.py" "$T/pre.tsv" "$T/str.tsv"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"rollout date first_rule_change is unset and has no prestart row"* ]]
+  [[ "$output" == *"METRICS.md 'Not measured yet' names #1675, which has no prestart row"* ]]
+  # an active task, gate or decision without an owner or a task
+  awk -F'\t' -v OFS='\t' '$1 == "#1670" { $4 = "-" } $1 == "D3" { $5 = "-" } { print }' "$pre" >"$T/pre.tsv"
+  run python3 -I "$REAL_DIR/dashboard_prestart.py" "$T/pre.tsv" "$str"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"task #1670 has no owner"* ]]; [[ "$output" == *"decision D3 has no task"* ]]
 }
 
 @test "dashboard refresh: a run TSV with a missing story is refused" {

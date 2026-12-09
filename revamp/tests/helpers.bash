@@ -822,10 +822,19 @@ launchd_state() {
   done
 }
 
+valid_launchd_snapshot() {
+  [ -f "$1" ] && [ -r "$1" ] && awk -F'\t' '
+    NF != 6 || $1 !~ /^[A-Za-z0-9_.-]+$/ || seen[$1]++ ||
+      $2 !~ /^(present|absent)$/ || $3 !~ /^(loaded|unloaded)$/ ||
+      $4 !~ /^(enabled|disabled|default)$/ || $5 == "" || $6 == "" { bad=1 }
+    END { exit (NR == 0 || bad) }
+  ' "$1"
+}
+
 # Rollback passes when the current state of every recorded label equals the snapshot.
 launchd_rollback_ok() { # snapshot
   [ -r "$1" ] || { incomplete "no LaunchAgent snapshot at $1"; return; }
-  grep -q . "$1" || { incomplete "the LaunchAgent snapshot at $1 is empty"; return; }
+  valid_launchd_snapshot "$1" || { red "empty or malformed LaunchAgent snapshot at $1"; return; }
   local now labels
   labels="$(cut -f1 "$1")"
   # shellcheck disable=SC2086  # one label per word
@@ -856,7 +865,27 @@ story_S01() {
     [ -n "$out" ] || bad="$bad $(basename "$r")"
   done
   [ -z "$bad" ] || { red "no pre-revamp-2026-12 tag on origin of:$bad"; return; }
+  dotfiles_tag_repaired || return
   dotfiles_bundle_ok || return
+}
+
+# Read the advertised tag target, including annotated tags, and the current main.
+dotfiles_tag_repaired() {
+  local refs tag main roots
+  refs="$(git -C "$DOTFILES" ls-remote origin refs/heads/main refs/tags/pre-revamp-2026-12 'refs/tags/pre-revamp-2026-12^{}')" \
+    || { incomplete "cannot read the dotfiles origin"; return; }
+  main="$(awk '$2 == "refs/heads/main" {print $1}' <<<"$refs")"
+  tag="$(awk '$2 == "refs/tags/pre-revamp-2026-12" {t=$1}
+    $2 == "refs/tags/pre-revamp-2026-12^{}" {p=$1} END {print p ? p : t}' <<<"$refs")"
+  [ -n "$main" ] && [ -n "$tag" ] && [ "$(git -C "$DOTFILES" rev-parse --is-shallow-repository)" = false ] \
+    || { incomplete "cannot check the full dotfiles history"; return; }
+  roots="$(git -C "$DOTFILES" rev-list --max-parents=0 "$main")" \
+    || { incomplete "cannot read the dotfiles main history"; return; }
+  if grep -qxF 53630a18df75a3c67324a641c4d19fb820c806db <<<"$roots"; then
+    red "dotfiles main still has its pre-repair root"; return
+  fi
+  git -C "$DOTFILES" cat-file -e "$tag^{commit}" 2>/dev/null || { incomplete "cannot read the dotfiles tag target"; return; }
+  git -C "$DOTFILES" merge-base --is-ancestor "$tag" "$main" || { red "dotfiles tag is outside repaired main history"; return; }
 }
 
 # Before the dotfiles history rewrite (D2), a bundle of every ref is made and
@@ -1471,7 +1500,10 @@ agent_tools() { grep -vE '^[[:space:]]*(#|$)' "$AGENT_TOOLS" 2>/dev/null; }
 tool_results_pass() { # env rev evidence
   local tool
   while read -r tool; do
-    grep -qxF "revamp-tool-check: $1 $tool $2 pass" "$3" || return 1
+    awk -v agent="$1" -v tool="$tool" -v rev="$2" '
+      $1 == "revamp-tool-check:" && $2 == agent && $3 == tool && $4 == rev { pass=(NF == 5 && $5 == "pass") }
+      END { exit !pass }
+    ' "$3" || return 1
   done < <(agent_tools)
 }
 agent_envs_passing() {
@@ -1540,6 +1572,7 @@ launchd_restore_age() {
   IFS=$'\t' read -r d sum res <<<"$row"
   [ "$res" = pass ] || { RESTORE_WHY="the last LaunchAgent restore rehearsal did not pass"; return 1; }
   [ "$sum" = "$(shasum -a 256 "$LAUNCHD_SNAPSHOT" | cut -d' ' -f1)" ] || { RESTORE_WHY="the LaunchAgent restore was rehearsed against another snapshot"; return 1; }
+  valid_launchd_snapshot "$LAUNCHD_SNAPSHOT" || { RESTORE_WHY="empty or malformed LaunchAgent snapshot"; return 1; }
   a="$(age_days "$d")" && [[ "$a" =~ ^[0-9]+$ ]] || { RESTORE_WHY="the LaunchAgent restore receipt has no valid date"; return 1; }
   echo "$a"
 }

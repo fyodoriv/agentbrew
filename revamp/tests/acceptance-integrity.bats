@@ -2253,7 +2253,7 @@ restore_receipt() { # date for every target; the targets exist in the fixture ho
     printf '%s\tyes\t%s\t~/backups/agent-config.tar\t%s\n' "$t" "$1" "$sha"
   done >"$REVAMP_RESTORE_RECEIPT"
   # the LaunchAgent restore, rehearsed the same day against the current snapshot
-  [ -s "$REVAMP_LAUNCHD_SNAPSHOT" ] || printf 'com.example.job\t-\tloaded\tenabled\t-\t-\n' >"$REVAMP_LAUNCHD_SNAPSHOT"
+  [ -s "$REVAMP_LAUNCHD_SNAPSHOT" ] || printf 'com.example.job\tpresent\tloaded\tenabled\t-\t-\n' >"$REVAMP_LAUNCHD_SNAPSHOT"
   printf 'date\tsnapshot_sha256\tresult\n%s\t%s\tpass\n' "$1" "$(shasum -a 256 "$REVAMP_LAUNCHD_SNAPSHOT" | cut -d' ' -f1)" >"$REVAMP_LAUNCHD_RESTORE_RECEIPT"
 }
 
@@ -2865,4 +2865,48 @@ SH
   run env -u POSTHOG_PERSONAL_KEY bash -x "$REAL_DIR/posthog-dashboard.sh" apply
   [ "$status" -ne 0 ]
   [[ "$output" != *KEYCHAINSECRET* ]] || { echo "Keychain key leaked into the trace"; return 1; }
+}
+
+@test "restore rehearsal rejects unusable snapshots even with a matching pass receipt" {
+  restore_receipt 2026-11-27
+  local row
+  for row in '' 'broken' $'job\tpresent\tunknown\tdefault\t-\t-'; do
+    printf '%s' "$row" >"$REVAMP_LAUNCHD_SNAPSHOT"
+    printf 'date\tsnapshot_sha256\tresult\n2026-11-27\t%s\tpass\n' \
+      "$(shasum -a 256 "$REVAMP_LAUNCHD_SNAPSHOT" | cut -d' ' -f1)" >"$REVAMP_LAUNCHD_RESTORE_RECEIPT"
+    run launchd_restore_age; [ "$status" -ne 0 ]
+    run launchd_rollback_ok "$REVAMP_LAUNCHD_SNAPSHOT"; [ "$status" -ne 0 ]
+  done
+}
+
+@test "restore rehearsal rejects unusable snapshots of tool results after a newer failure" {
+  agent_matrix 2026-11-30
+  local entry="revamp-tool-check: kimi rulesync $AGENT_REV"
+  echo "$entry fail" >>"$T/home/agent-logs/kimi.txt"
+  run story_S22; [ "$status" -eq 1 ]
+  echo "$entry pass" >>"$T/home/agent-logs/kimi.txt"
+  run story_S22; [ "$status" -eq 0 ]
+}
+
+@test "restore rehearsal rejects unusable snapshots of dotfiles history after a root repair" {
+  tag_all
+  git -C "$DOTFILES" checkout -q --orphan repaired
+  git -C "$DOTFILES" commit -qm "repair root"
+  git -C "$DOTFILES" push -q origin repaired:refs/heads/repaired
+  git -C "$DOTFILES.origin.git" update-ref refs/heads/main "$(git -C "$DOTFILES" rev-parse HEAD)"
+  run story_S01; [ "$status" -eq 1 ]
+  git -C "$DOTFILES.origin.git" tag -fa pre-revamp-2026-12 -m repaired main
+  run story_S01; [ "$status" -eq 0 ]
+}
+
+@test "restore rehearsal rejects unusable snapshots when the tag and main share the known old root" {
+  tag_all
+  git() {
+    if [ "$3" = rev-list ] && [ "$4" = --max-parents=0 ]; then
+      echo 53630a18df75a3c67324a641c4d19fb820c806db
+    else
+      command git "$@"
+    fi
+  }
+  run story_S01; [ "$status" -eq 1 ]; [[ "$output" == *"pre-repair root"* ]]
 }

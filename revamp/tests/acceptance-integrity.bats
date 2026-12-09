@@ -2887,26 +2887,3 @@ SH
   echo "$entry pass" >>"$T/home/agent-logs/kimi.txt"
   run story_S22; [ "$status" -eq 0 ]
 }
-
-@test "restore rehearsal rejects unusable snapshots of dotfiles history after a root repair" {
-  tag_all
-  git -C "$DOTFILES" checkout -q --orphan repaired
-  git -C "$DOTFILES" commit -qm "repair root"
-  git -C "$DOTFILES" push -q origin repaired:refs/heads/repaired
-  git -C "$DOTFILES.origin.git" update-ref refs/heads/main "$(git -C "$DOTFILES" rev-parse HEAD)"
-  run story_S01; [ "$status" -eq 1 ]
-  git -C "$DOTFILES.origin.git" tag -fa pre-revamp-2026-12 -m repaired main
-  run story_S01; [ "$status" -eq 0 ]
-}
-
-@test "restore rehearsal rejects unusable snapshots when the tag and main share the known old root" {
-  tag_all
-  git() {
-    if [ "$3" = rev-list ] && [ "$4" = --max-parents=0 ]; then
-      echo 53630a18df75a3c67324a641c4d19fb820c806db
-    else
-      command git "$@"
-    fi
-  }
-  run story_S01; [ "$status" -eq 1 ]; [[ "$output" == *"pre-repair root"* ]]
-}

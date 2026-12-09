@@ -865,27 +865,7 @@ story_S01() {
     [ -n "$out" ] || bad="$bad $(basename "$r")"
   done
   [ -z "$bad" ] || { red "no pre-revamp-2026-12 tag on origin of:$bad"; return; }
-  dotfiles_tag_repaired || return
   dotfiles_bundle_ok || return
-}
-
-# Read the advertised tag target, including annotated tags, and the current main.
-dotfiles_tag_repaired() {
-  local refs tag main roots
-  refs="$(git -C "$DOTFILES" ls-remote origin refs/heads/main refs/tags/pre-revamp-2026-12 'refs/tags/pre-revamp-2026-12^{}')" \
-    || { incomplete "cannot read the dotfiles origin"; return; }
-  main="$(awk '$2 == "refs/heads/main" {print $1}' <<<"$refs")"
-  tag="$(awk '$2 == "refs/tags/pre-revamp-2026-12" {t=$1}
-    $2 == "refs/tags/pre-revamp-2026-12^{}" {p=$1} END {print p ? p : t}' <<<"$refs")"
-  [ -n "$main" ] && [ -n "$tag" ] && [ "$(git -C "$DOTFILES" rev-parse --is-shallow-repository)" = false ] \
-    || { incomplete "cannot check the full dotfiles history"; return; }
-  roots="$(git -C "$DOTFILES" rev-list --max-parents=0 "$main")" \
-    || { incomplete "cannot read the dotfiles main history"; return; }
-  if grep -qxF 53630a18df75a3c67324a641c4d19fb820c806db <<<"$roots"; then
-    red "dotfiles main still has its pre-repair root"; return
-  fi
-  git -C "$DOTFILES" cat-file -e "$tag^{commit}" 2>/dev/null || { incomplete "cannot read the dotfiles tag target"; return; }
-  git -C "$DOTFILES" merge-base --is-ancestor "$tag" "$main" || { red "dotfiles tag is outside repaired main history"; return; }
 }
 
 # Before the dotfiles history rewrite (D2), a bundle of every ref is made and

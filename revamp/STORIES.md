@@ -45,15 +45,22 @@ Main finding: no outside project replaces a whole tool. Most upkeep comes from o
 
 ## Run the S05 judge gate
 
-The coordinator runs the watcher from a trusted checkout of main on a Mac signed in to Claude Code. Use Node 22+, Git, and the GitHub CLI. Set `REVAMP_JUDGE_BOT` to a dedicated machine account. Authenticate `gh` as that account with read access to the repo and its issues, write access to PR comments, and write access to commit statuses. Set the same bot login when running S05 and its metrics.
+The coordinator runs the watcher from a trusted checkout of main on a Mac signed in to Claude Code. Use Node 22+, Git, the GitHub CLI, and Claude Code with `--safe-mode` (tested with 2.1.336). Set `REVAMP_JUDGE_BOT` to a dedicated machine account. Authenticate `gh` as that account with read access to the repo and its issues, write access to PR comments, and write access to commit statuses. Set the same bot login when running S05 and its metrics.
 
 ```sh
 node revamp/pr-judge.mjs watch OWNER/REPO
 ```
 
-Keep one watcher running per repo. It checks open PRs targeting main every minute and fetches the commits into the local Git object store. Each judge reads the diff and the linked task issue in a fresh, tool-free Sonnet session. A labelled critical repair can supply its request in the PR body. A score below 8 ends the run. A new head starts both rounds again. The comment records each score, head and round. The terminal shows the judges' reasons.
+Keep one watcher running per repo. It checks open PRs targeting main every minute and fetches the commits into the local Git object store. Each judge reads the diff and the linked task issue in a fresh, tool-free Sonnet session. A labelled critical repair can supply its request in the PR body. A score below 8 ends the run. Empty or binary diffs and review inputs above 400,000 bytes fail closed. Split oversized changes before retrying. A new head starts both rounds again. The comment records each score, head and round. The terminal shows the judges' reasons.
 
-When activating the gate, require the commit status **Sonnet PR judges** alongside the existing CI checks in the main branch rules. Record the activation date in `data/rollout.tsv`. While the watcher is offline a new head waits for its required status. Before merging, the coordinator runs `node revamp/pr-judge.mjs ready OWNER/REPO NUMBER`. This read-only check verifies the bot, request, head and CI results. Use the printed SHA as the merge precondition (`--match-head-commit`).
+At activation, the coordinator creates the checked-in [agentbrew branch ruleset](data/pr-judge-ruleset.json) once with an admin account:
+
+```sh
+gh api --method POST repos/fyodoriv/agentbrew/rulesets --input revamp/data/pr-judge-ruleset.json
+gh api repos/fyodoriv/agentbrew/rules/branches/main --jq '.[] | select(.type=="required_status_checks") | .parameters.required_status_checks[].context'
+```
+
+The ruleset requires a pull request, **Sonnet PR judges**, and agentbrew's hosted checks. Record the activation date in `data/rollout.tsv`. While the watcher is offline a new head waits for its required status. Before merging, the coordinator runs `node revamp/pr-judge.mjs ready OWNER/REPO NUMBER`. This read-only check verifies the bot, request, head and CI results. Use the printed SHA as the merge precondition (`--match-head-commit`).
 
 To retry a PR after fixing a runner error or correcting its issue link, run `node revamp/pr-judge.mjs run OWNER/REPO NUMBER`. For the gate's own PR, R2 uses `node revamp/pr-judge.mjs bootstrap OWNER/REPO NUMBER`. It prints the verdict blocks for the PR body and leaves publishing to the coordinator or worker. Run it again if the head changes.
 

@@ -102,6 +102,8 @@ function requestKey(request) {
   return createHash("sha256").update(JSON.stringify(request)).digest("hex");
 }
 
+class UnreviewableDiff extends Error {}
+
 function readEvidence(head, request) {
   const diff = command("git", [
     "diff",
@@ -111,9 +113,11 @@ function readEvidence(head, request) {
     `${request.mergeBase}..${head}`,
     "--",
   ]);
-  if (!diff.trim() || diff.includes("\nGIT binary patch\n")) throw new Error("Expected a reviewable text diff");
+  if (!diff.trim() || diff.includes("\nGIT binary patch\n"))
+    throw new UnreviewableDiff("Expected a reviewable text diff");
   const evidence = { head, ...request, diff };
-  if (Buffer.byteLength(JSON.stringify(evidence)) > 400_000) throw new Error("Review input exceeds the size limit");
+  if (Buffer.byteLength(JSON.stringify(evidence)) > 400_000)
+    throw new UnreviewableDiff("Review input exceeds the size limit");
   return evidence;
 }
 
@@ -221,7 +225,8 @@ function judgePr(repo, pr, bootstrap, request) {
     }
     return result.passed;
   } catch (error) {
-    if (!bootstrap) postStatus(repo, head, "error", `${prefix} review incomplete`);
+    if (!bootstrap)
+      postStatus(repo, head, error instanceof UnreviewableDiff ? "failure" : "error", `${prefix} review incomplete`);
     throw error;
   }
 }

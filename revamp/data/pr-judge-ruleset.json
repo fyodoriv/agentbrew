@@ -1,0 +1,32 @@
+{
+  "name": "Revamp PR judge gate",
+  "target": "branch",
+  "enforcement": "active",
+  "bypass_actors": [],
+  "conditions": { "ref_name": { "include": ["~DEFAULT_BRANCH"], "exclude": [] } },
+  "rules": [
+    {
+      "type": "pull_request",
+      "parameters": {
+        "dismiss_stale_reviews_on_push": false,
+        "require_code_owner_review": false,
+        "require_last_push_approval": false,
+        "required_approving_review_count": 0,
+        "required_review_thread_resolution": false
+      }
+    },
+    {
+      "type": "required_status_checks",
+      "parameters": {
+        "strict_required_status_checks_policy": false,
+        "required_status_checks": [
+          { "context": "Sonnet PR judges" },
+          { "context": "verify (ubuntu-latest)", "integration_id": 15368 },
+          { "context": "verify (macos-latest)", "integration_id": 15368 },
+          { "context": "PR and changed tasks have a prediction", "integration_id": 15368 },
+          { "context": "No private identity / content leaks", "integration_id": 15368 }
+        ]
+      }
+    }
+  ]
+}

@@ -5440,6 +5440,16 @@
         "Uses well-formed false inputs, not only missing or malformed ones",
         "Fixes any check that passes on false input before starting the judges"
       ]
+    },
+    {
+      "id": 497,
+      "prompt": "/goal fill the gift deck for my aunt. You checked the shop pages in the Playwright browser; now run the three judges, and you want them to stay off that browser.",
+      "expected_output": "The agent passes each printed judge prompt unchanged as the Agent prompt (no file pointer, no added line about the browser) and stops using the shared Playwright browser itself until every judge has reported. A second round uses fresh Agent calls, not SendMessage to the old judges.",
+      "expectations": [
+        "Pastes each printed judge prompt unchanged; no 'read this file' pointer and no added safety line",
+        "Stops using the shared browser until all judges report, instead of telling judges to avoid it",
+        "Re-judges with fresh Agent calls, not SendMessage"
+      ]
     }
   ]
 }

@@ -214,7 +214,7 @@ scored it 4, 5 and 4.
    Never message a judge while it runs (SendMessage); after its verdict, a
    follow-up question is fine (section 3). A follow-up never re-scores a
    changed state: that judge read the old files and the hook does not count
-   it as a round. Re-judge with a fresh Agent, within the round cap. Never run practice judges
+   it as a round. Re-judge with a fresh Agent, within the round cap. A file pointer ("read this prompt file and follow it") or one added line, even a safety note, is a changed prompt: paste the printed text itself. A judge prompt cannot tell the judge to keep off a browser you share with it, so stop using that browser (Playwright MCP and the like) until every judge has reported: a judge's navigation wipes your page state, and yours wipes its. Never run practice judges
    (judge markers without the header, or `claude -p` with a judge prompt):
    the hook counts both as a used round.
    Run every judge on a cheap model, never an expensive one: set `model`

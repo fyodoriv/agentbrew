@@ -822,10 +822,19 @@ launchd_state() {
   done
 }
 
+valid_launchd_snapshot() {
+  [ -f "$1" ] && [ -r "$1" ] && awk -F'\t' '
+    NF != 6 || $1 !~ /^[A-Za-z0-9_.-]+$/ || seen[$1]++ ||
+      $2 !~ /^(present|absent)$/ || $3 !~ /^(loaded|unloaded)$/ ||
+      $4 !~ /^(enabled|disabled|default)$/ || $5 == "" || $6 == "" { bad=1 }
+    END { exit (NR == 0 || bad) }
+  ' "$1"
+}
+
 # Rollback passes when the current state of every recorded label equals the snapshot.
 launchd_rollback_ok() { # snapshot
   [ -r "$1" ] || { incomplete "no LaunchAgent snapshot at $1"; return; }
-  grep -q . "$1" || { incomplete "the LaunchAgent snapshot at $1 is empty"; return; }
+  valid_launchd_snapshot "$1" || { red "empty or malformed LaunchAgent snapshot at $1"; return; }
   local now labels
   labels="$(cut -f1 "$1")"
   # shellcheck disable=SC2086  # one label per word
@@ -1471,7 +1480,10 @@ agent_tools() { grep -vE '^[[:space:]]*(#|$)' "$AGENT_TOOLS" 2>/dev/null; }
 tool_results_pass() { # env rev evidence
   local tool
   while read -r tool; do
-    grep -qxF "revamp-tool-check: $1 $tool $2 pass" "$3" || return 1
+    awk -v agent="$1" -v tool="$tool" -v rev="$2" '
+      $1 == "revamp-tool-check:" && $2 == agent && $3 == tool && $4 == rev { pass=(NF == 5 && $5 == "pass") }
+      END { exit !pass }
+    ' "$3" || return 1
   done < <(agent_tools)
 }
 agent_envs_passing() {
@@ -1540,6 +1552,7 @@ launchd_restore_age() {
   IFS=$'\t' read -r d sum res <<<"$row"
   [ "$res" = pass ] || { RESTORE_WHY="the last LaunchAgent restore rehearsal did not pass"; return 1; }
   [ "$sum" = "$(shasum -a 256 "$LAUNCHD_SNAPSHOT" | cut -d' ' -f1)" ] || { RESTORE_WHY="the LaunchAgent restore was rehearsed against another snapshot"; return 1; }
+  valid_launchd_snapshot "$LAUNCHD_SNAPSHOT" || { RESTORE_WHY="empty or malformed LaunchAgent snapshot"; return 1; }
   a="$(age_days "$d")" && [[ "$a" =~ ^[0-9]+$ ]] || { RESTORE_WHY="the LaunchAgent restore receipt has no valid date"; return 1; }
   echo "$a"
 }

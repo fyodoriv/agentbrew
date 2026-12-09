@@ -52,11 +52,14 @@ vi.mock("./logger.js", async (original) => ({
 }));
 
 const ROOT = join(import.meta.dirname, "../..");
-const NOW = Date.parse("2026-11-09T12:00:00.000Z");
+// Yesterday at 12:00 UTC: fixture events must stay inside the 30-day send backlog on the real clock too
+// (a fixed date failed every run 30 days after it was written).
+const DAY = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+const NOW = Date.parse(`${DAY}T12:00:00.000Z`);
 const ID = "0123456789abcdef0123456789abcdef";
 const lines = [
-  JSON.stringify({ ts: "2026-11-09T10:00:00.000Z", event: "sync", story: "US06", ok: true, ms: 900 }),
-  JSON.stringify({ ts: "2026-11-09T11:00:00.000Z", event: "command", command: "status", ok: true, ms: 41 }),
+  JSON.stringify({ ts: `${DAY}T10:00:00.000Z`, event: "sync", story: "US06", ok: true, ms: 900 }),
+  JSON.stringify({ ts: `${DAY}T11:00:00.000Z`, event: "command", command: "status", ok: true, ms: 41 }),
 ];
 const ok = () => vi.fn(async () => new Response("{}", { status: 200 }));
 const bodyOf = (fetchImpl: ReturnType<typeof vi.fn>, call = 0) =>
@@ -620,7 +623,7 @@ describe("field telemetry", () => {
       expect(body.batch[0]).toMatchObject({
         event: "agentbrew.sync",
         distinct_id: ID,
-        timestamp: "2026-11-09T10:00:00.000Z",
+        timestamp: `${DAY}T10:00:00.000Z`,
       });
       expect(body.batch[1].properties).toEqual({
         ok: true,
@@ -650,7 +653,7 @@ describe("field telemetry", () => {
 
     it("the request body names the duration duration_ms, never ms, for every event with a duration", () => {
       const lines = ["command", "sync", "repair"].map((event) =>
-        JSON.stringify({ ts: "2026-11-09T12:00:00.000Z", event, command: "status", ok: true, ms: 41 }),
+        JSON.stringify({ ts: `${DAY}T12:00:00.000Z`, event, command: "status", ok: true, ms: 41 }),
       );
       const batch = buildBatch(lines, "<posthog_key>", ID, "1.0.0").batch as { properties: Record<string, unknown> }[];
       expect(batch).toHaveLength(lines.length);
@@ -667,7 +670,7 @@ describe("field telemetry", () => {
 
     it("an install event is sent as agentbrew.install with duration_ms and ok, and no other new name", () => {
       const line = JSON.stringify({
-        ts: "2026-11-09T12:00:00.000Z",
+        ts: `${DAY}T12:00:00.000Z`,
         event: "install",
         story: "US01",
         ok: true,
@@ -702,7 +705,7 @@ describe("field telemetry", () => {
 
     it("the request body gains seconds_saved and agents, and no other new name", () => {
       const line = JSON.stringify({
-        ts: "2026-11-09T12:00:00.000Z",
+        ts: `${DAY}T12:00:00.000Z`,
         event: "sync",
         story: "US08",
         ok: true,
@@ -764,7 +767,7 @@ describe("field telemetry", () => {
       ];
       const tampered = canaries.flatMap((canary) => [
         JSON.stringify({
-          ts: "2026-11-09T12:00:00.000Z",
+          ts: `${DAY}T12:00:00.000Z`,
           event: "command",
           story: canary,
           command: canary,
@@ -852,7 +855,7 @@ describe("field telemetry", () => {
 
     it("keeps a command name only from the known command list", () => {
       const rows = ["status", "sync", "janedoe", "my-private-skill", "status --json"].map((command) =>
-        JSON.stringify({ ts: "2026-11-09T12:00:00.000Z", event: "command", command, ok: true, ms: 1 }),
+        JSON.stringify({ ts: `${DAY}T12:00:00.000Z`, event: "command", command, ok: true, ms: 1 }),
       );
       const batch = buildBatch(rows, "k", ID, "1.0.0").batch as { properties: { command?: string } }[];
       expect(batch.map((b) => b.properties.command)).toEqual(["status", "sync", undefined, undefined, undefined]);

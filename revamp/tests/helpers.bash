@@ -1112,13 +1112,16 @@ story_S05() {
   [ "$bad" -eq 0 ] || { red "$bad problems in $total PRs merged since the judge gate went on ($old older PRs not counted)"; return; }
 }
 
-# Each line: "#N Field" for an open tasks.md issue whose field is missing or blank.
+# Each line: "#N Field" for an issue whose field is missing or blank, with the
+# list's repo in front when it carries one ("repo#N Field"), so one id in two
+# repos stays two issues. A body that is not a string has no readable fields:
+# it counts as missing all five, never as a healthy count.
 FIELDS_JQ='def has($f):
     test("(?m)^[ \\t>*-]*\\*{0,2}" + $f + "\\*{0,2}[ \\t]*:[ \\t]*\\*{0,2}[ \\t]*[^ \\t\\r\\n*_]")
     or test("(?m)^[ \\t>*-]*\\*{0,2}" + $f + ":\\*{0,2}[ \\t]*[^ \\t\\r\\n*_]")
     or test("(?m)^#{1,6}[ \\t]*" + $f + "[ \\t]*\\r?\\n([ \\t]*\\r?\\n)*[ \\t]*[^#\\s_]");
-  .[] | (.body // "") as $b | ["Hypothesis", "Measurement", "Success", "Pivot", "Anchor"][] as $f
-  | select(($b | has($f)) | not) | "#\(.number) \($f)"'
+  .[] as $i | (($i.body | strings) // "") as $b | ["Hypothesis", "Measurement", "Success", "Pivot", "Anchor"][] as $f
+  | select(($b | has($f)) | not) | "\($i.repo // "")#\($i.number) \($f)"'
 
 story_S06() {
   local r repo json bad="" tracked_in="" rc

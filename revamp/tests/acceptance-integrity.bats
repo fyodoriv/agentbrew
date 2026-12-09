@@ -2555,6 +2555,74 @@ net_upkeep_pct_of_baseline|S04|pct|down|25' run_metrics --dry-run
   gauge daily_report_age_h | jq -e '.readable == false and (has("success_met") | not) and (has("pivot_met") | not)'
 }
 
+# ------------------------------------------------------- counts keep evidence
+# A count gauge must not turn malformed evidence into a healthy number, and its
+# identities are repo-qualified, so the same id in two repos counts twice (#1708).
+
+@test "counts preserve evidence and identity: a numeric issue body counts as missing fields, not a healthy 0" {
+  metrics_fixture
+  stub gh <<'SH'
+[ "$1 $2" = "issue list" ] && { printf '[{"number":7,"body":123}]\n'; exit 0; }
+exit 1
+SH
+  REVAMP_GAUGES='task_issues_missing_fields|S06|issues|down|0' run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  gauge task_issues_missing_fields | jq -e '.readable == true and .value == 1'
+  # the story agrees: the malformed issue is red, not silently green
+  stub_tasks_md smart
+  run story_S06
+  [ "$status" -eq 1 ]; [[ "$output" == *"#7"* ]]
+}
+
+@test "counts preserve evidence and identity: the same issue number in two repos counts two defective issues" {
+  metrics_fixture
+  export REVAMP_GH_REPOS="fixture/one fixture/two"
+  stub gh <<'SH'
+[ "$1 $2" = "issue list" ] || exit 1
+case "$4" in
+  fixture/one) printf '[{"number":42,"body":""}]\n' ;;
+  fixture/two) printf '[{"number":42,"body":""}]\n' ;;
+  *) exit 1 ;;
+esac
+SH
+  REVAMP_GAUGES='task_issues_missing_fields|S06|issues|down|0' run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  gauge task_issues_missing_fields | jq -e '.readable == true and .value == 2'
+}
+
+@test "counts preserve evidence and identity: an impossible due date or a truncated decision row is unreadable" {
+  metrics_fixture
+  # 2026-99-99 matches a shape check but is not a calendar day: never a healthy 0 overdue
+  printf 'id\tanswer\tsource\tdue\ttrigger\nD9\ty\tpending owner\t2026-99-99\t-\n' >"$REVAMP_DECISIONS"
+  REVAMP_GAUGES='owner_decisions_overdue|health|decisions|down|0' run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  gauge owner_decisions_overdue | jq -e '.readable == false and (has("value") | not)'
+  # a truncated row (four fields) makes the register malformed for both counts
+  printf 'id\tanswer\tsource\tdue\ttrigger\nD9\ty\tpending owner\t2027-01-01\n' >"$REVAMP_DECISIONS"
+  REVAMP_GAUGES='owner_decisions_overdue|health|decisions|down|0
+owner_decisions_open|health|decisions|down|0' run_metrics --dry-run
+  gauge owner_decisions_overdue | jq -e '.readable == false'
+  gauge owner_decisions_open | jq -e '.readable == false'
+  # a valid register is unchanged: one pending decision, not overdue
+  printf 'id\tanswer\tsource\tdue\ttrigger\nD9\ty\tpending owner\t2027-01-01\t-\n' >"$REVAMP_DECISIONS"
+  REVAMP_GAUGES='owner_decisions_overdue|health|decisions|down|0
+owner_decisions_open|health|decisions|down|0' run_metrics --dry-run
+  gauge owner_decisions_overdue | jq -e '.readable == true and .value == 0'
+  gauge owner_decisions_open | jq -e '.readable == true and .value == 1'
+}
+
+@test "counts preserve evidence and identity: five copies of one parity feature count once" {
+  metrics_fixture
+  printf 'feature\tresult\nfeeds\tpass\nfeeds\tpass\nfeeds\tpass\nfeeds\tpass\nfeeds\tpass\nalerts\tpass\n' >"$T/parity.tsv"
+  REVAMP_PARITY_RECORD="$T/parity.tsv" REVAMP_GAUGES='job_search_parity_pass|S16|features|up|0' run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  gauge job_search_parity_pass | jq -e '.readable == true and .value == 2'
+  # a valid record with one pass row per feature is unchanged
+  printf 'feature\tresult\nfeeds\tpass\nalerts\tpass\n' >"$T/parity.tsv"
+  REVAMP_PARITY_RECORD="$T/parity.tsv" REVAMP_GAUGES='job_search_parity_pass|S16|features|up|0' run_metrics --dry-run
+  gauge job_search_parity_pass | jq -e '.readable == true and .value == 2'
+}
+
 stub_posthog() { # curl stub: run query -> ph-run.json, tile queries -> ph-tile.json, dashboards -> ph-dash*.json
   stub curl <<'SH'
 cat >/dev/null; body=""; m=GET; url=""

@@ -91,7 +91,7 @@ These answer "are our repos going well?" outside any one story.
 Two guards have no data source yet. Each has a task with a milestone, so neither is forgotten:
 
 - Hook false blocks: logged in each hook's report-only week, before its M6 port ([#1675](https://github.com/fyodoriv/agentbrew/issues/1675)).
-- Agent hours per merged PR: a field in the upkeep report from M3, read at M15 ([#1676](https://github.com/fyodoriv/agentbrew/issues/1676)). CI minutes per merged PR is a different cost.
+- Agent hours per merged PR: a field in the upkeep report from M3, read at M15 ([#1676](https://github.com/fyodoriv/agentbrew/issues/1676)). This is the unit of the agent-cost guard; money spent on models is not measured. CI minutes per merged PR is a different cost.
 
 A gauge with no reading yet (S20, S21, S23 today) shows "not readable yet" and its story stays red; the work it gates waits for its first reading, as the pivot lines say.
 

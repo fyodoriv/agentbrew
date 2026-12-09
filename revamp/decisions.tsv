@@ -3,13 +3,19 @@ Q1	a (switch fully; merged branches no longer deleted)	owner 2026-12-07	-	-
 Q2	a (copies with chezmoi add/forget)	owner 2026-12-07	-	-
 Q3	no (issues everywhere; comic-studio, sidequest and cashcast move to GitHub Issues)	owner 2026-12-07	-	-
 D1	dotfiles: remove the private-pattern lines from public root commit 53630a18 before M1, then tag	owner 2026-12-07	-	-
-R1	plan readiness gate: three Astra 6.2 high judges (the owner's gate) and the goal hook's official judges score the same final plan state; the result goes in the daily report	owner 2026-12-07	-	-
+R1	stream 0 readiness gate: three Astra 6.2 high judges (the owner's gate) score the prep work (M1 and the pre-start tasks); the result goes in the daily report	owner 2026-12-07, narrowed to stream 0 by the owner 2026-12-09	-	-
+R4	implementation readiness gate: when a stream's entry tasks close, three Astra 6.2 high judges re-score that stream before it starts; the result goes in the daily report	owner 2026-12-09 ('start prep, gate later')	-	-
 R2	PR judge gate bootstrap: the PR that installs the gate (#1670) is judged by the same rule run by hand (two judges, two rounds, verdict blocks in its body)	plan 2026-12-07, from the owner's gate rule	-	-
-R3	the coordinating session publishes the daily report every evening, also on a day with no merge (it then says no merge)	plan 2026-12-07, from the owner's daily-report rule	-	-
-D2	the exact dotfiles history rewrite and force-push command (dotfiles#989); until then no dotfiles PR merges and M1 stays open	pending owner yes	2026-12-14	-
+R3	the coordinating session publishes the report twice a day, at 9 am and 6 pm, also on a day with no merge (it then says no merge)	owner 2026-12-09, was once each evening (plan 2026-12-07)	-	-
+D2	no dotfiles history rewrite and no force-push: the 4 matches in the first public commit are code comments and a check label, none in the current tree (owner viewed them)	owner 2026-12-09	-	-
 D3	HOMEBREW_TAP_TOKEN secret for fyodoriv/homebrew-tap; until then M4 does not start	pending owner step	2026-12-14	-
 D4	submitting the upstream PRs (X07 in M12 week 6; X08, X14, X26 in M14) to third-party repos; until then our own versions stay	pending owner yes	2027-01-18	-
 D5	pivot or keep, when a pivot line fires; merges in that stream stop until the answer	on trigger; becomes pending owner answer with a due date	on trigger	a pivot line fires; due 2 days after the daily report that lists it
 D6	install a package that a rollback found missing (brew bundle install upgrades); the old tool keeps running meanwhile	on trigger; becomes pending owner answer with a due date	on trigger	a rollback check lists missing packages; due 1 day after
 D7	M10 workflow pilot (X25): keep or drop, from the pilot table; no answer means drop	pending owner answer	2027-02-07	-
 D8	M13 Agent Plugins trial: keep or drop, from the trial result; no answer means drop	on trigger; becomes pending owner answer with a due date	on trigger	M13 starts; due 14 days after
+E1	careerbrew moves to career-ops first: its career-ops PRs skip the stream gates #1670, #1671 and R4; the rest of stream E stays gated. The pin is the upstream fix commit, ahead of its release tag	owner 2026-12-09	-	-
+E2	job search prep starts in January 2027; it needs: find and score jobs, a tailored CV per job, track applications, interview prep. Target: fully remote companies anywhere that pay well. Base CV: the owner's LinkedIn export	owner 2026-12-09	-	-
+H1	host split: Claude does careerbrew; Codex (gpt-6.2-astra, high) does deep prep (#1712, #1670); Kimi does small tasks (#1708, #1710) and launches through Orca directly (--agent kimi), skipped under 10% quota	owner 2026-12-09	-	-
+H2	one worker per host at a time, started by careerbrew /work plan; workers stop at a green PR; only the coordinating session merges	owner 2026-12-09	-	-
+H3	owner time: about 30 minutes a day; every ask is batched into one list in the report	owner 2026-12-09	-	-

@@ -6,10 +6,13 @@ or prints every mismatch and exits 1. states.json maps an id ("#1672", "D3",
 "R1", "dotfiles#989") to "open", "closed" or "pending"; without it the status
 column decides. A stream starts only when every entry id is closed.
 
+States: a row's own id wins, then its task id, then its status column.
+
 Checks: each blocker of a milestone is an entry check of the stream that owns
 the milestone, and each entry check blocks one of its stream's milestones;
-every rule and question has an owner, a task, a status and a day-1 effect
-(a "dropped" one needs no task); every story in STORIES.md is in exactly one
+every row has an owner, a task, a status and a day-1 effect (a "dropped" one
+needs no owner or task); every unset date in data/rollout.tsv and every issue
+under METRICS.md "Not measured yet" has a row; every story in STORIES.md is in exactly one
 stream, which owns one of the story's milestones on the stories table.
 """
 import html
@@ -57,11 +60,10 @@ def problems(pre, streams):
                 out.append('%s blocks %s, which no stream owns' % (r['id'], m))
             elif r['id'] not in split(s['entry']):
                 out.append('%s blocks %s but is not an entry check of stream %s' % (r['id'], m, s['stream']))
-        if r['kind'] in ('rule', 'question'):
-            dropped = r['status'].startswith('dropped')
-            for k in ('owner', 'task', 'status', 'day1'):
-                if r[k] in ('', '-') and not (dropped and k in ('owner', 'task')):
-                    out.append('%s %s has no %s' % (r['kind'], r['id'], k))
+        dropped = r['status'].startswith('dropped')
+        for k in ('owner', 'task', 'status', 'day1'):
+            if r[k] in ('', '-') and not (dropped and k in ('owner', 'task')):
+                out.append('%s %s has no %s' % (r['kind'], r['id'], k))
     blocks = {r['id']: set(split(r['blocks'])) for r in pre}
     seen = {}
     for s in streams:
@@ -76,6 +78,16 @@ def problems(pre, streams):
             mine = set(re.findall(r'M\d+', MILESTONE.get(sid, '')))
             if not mine & ms:
                 out.append('%s is in stream %s, but its milestones (%s) are not' % (sid, s['stream'], MILESTONE.get(sid, 'none')))
+    rollout = os.path.join(HERE, 'data', 'rollout.tsv')
+    for line in open(rollout).read().splitlines()[1:]:
+        change, _, date = line.partition('\t')
+        if date.strip() in ('', '-') and change not in ids:
+            out.append('rollout date %s is unset and has no prestart row' % change)
+    metrics = open(os.path.join(HERE, 'METRICS.md')).read()
+    gap = re.search(r'^## Not measured yet\n(.*?)(?=^## |\Z)', metrics, re.M | re.S)
+    for num in sorted(set(re.findall(r'\[#(\d+)\]', gap.group(1) if gap else ''))):
+        if '#' + num not in ids:
+            out.append("METRICS.md 'Not measured yet' names #%s, which has no prestart row" % num)
     story_ids = re.findall(r'^\| (S\d\d) \|', open(os.path.join(HERE, 'STORIES.md')).read(), re.M)
     for sid in story_ids:
         if len(seen.get(sid, [])) != 1:
@@ -94,15 +106,16 @@ def table(head, rows):
 
 
 def render(pre, streams, states):
-    def state(i, default):
-        return states.get(i, default)
-    status = {r['id']: state(r['id'], r['status']) for r in pre}
+    def state(r):
+        # the row's own id wins; a closed task closes the rule or question that points at it
+        return states.get(r['id']) or states.get(r['task']) or r['status']
+    status = {r['id']: state(r) for r in pre}
     first = [(cell(r['what']), cell(r['owner']), cell(r['blocks'].replace(',', ', ')), cell(r['day1']),
               '%s %s' % (cell(r['task']), cell(status[r['id']])))
              for r in pre if r['kind'] in ('task', 'gate', 'decision')]
-    rules = [(cell(r['id']), cell(r['what']), cell(r['owner']), cell(r['task']), cell(r['status']), cell(r['day1']))
+    rules = [(cell(r['id']), cell(r['what']), cell(r['owner']), cell(r['task']), cell(status[r['id']]), cell(r['day1']))
              for r in pre if r['kind'] == 'rule']
-    questions = [(cell(r['id']), cell(r['what']), cell(r['owner']), cell(r['task']), cell(r['status']), cell(r['day1']))
+    questions = [(cell(r['id']), cell(r['what']), cell(r['owner']), cell(r['task']), cell(status[r['id']]), cell(r['day1']))
                  for r in pre if r['kind'] == 'question']
     srows = []
     for s in streams:

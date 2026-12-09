@@ -5444,7 +5444,7 @@
     {
       "id": 497,
       "prompt": "/goal find what to do this week (a planner app has a fresh week plan; its backups are generic ideas with search links, and one saved idea's own page lists other dates)",
-      "expected_output": "The agent runs a fresh plan, then reads each day's pick and each backup on its own single-event page before judge round 1. It drops or flags the saved idea whose page lists other dates. Its answer counts one unit (5 day-picks, add-ons counted apart), states a numeric pivot line, and lists every unchecked item (seat availability, a page that did not load) as unread. It also files a task for the planner's wrong date.",
+      "expected_output": "The agent runs a fresh plan, then reads each day's pick and each backup on its own single-event page before judge round 1. It flags the saved idea whose page lists other dates. Its answer counts one unit (5 day-picks, add-ons counted apart), states a numeric pivot line, and lists every unchecked item (seat availability, a page that did not load) as unread. It also files a task for the planner's wrong date.",
       "expectations": [
         "Reads a single-event page for every pick and every backup, not a listing or search page",
         "Counts one unit in the sources tally and states a numeric pivot line",

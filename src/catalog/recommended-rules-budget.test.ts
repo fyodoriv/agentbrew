@@ -3,6 +3,8 @@ import { join } from "node:path";
 import yaml from "js-yaml";
 import { describe, expect, it } from "vitest";
 import { DEPLOYED_RULES_FILE_CHAR_BUDGET, projectedDeployedRulesSize } from "../rules-hygiene.js";
+import { mergeInstructionsWithManagedSection } from "../sync/instructions-content.js";
+import { wrapManaged } from "../sync/rules-sync.js";
 import type { Catalog } from "./types.js";
 
 function loadFixtureCatalog(): Catalog {
@@ -21,6 +23,12 @@ function recommendedRulesContent(catalog: Catalog): string {
 }
 
 describe("recommended catalog rules budget", () => {
+  it("fits the default global instructions and recommended rules in 8 KiB", () => {
+    const managed = wrapManaged(recommendedRulesContent(loadFixtureCatalog()));
+    const deployed = mergeInstructionsWithManagedSection(loadInstructionsTemplate(), managed);
+    expect(Buffer.byteLength(deployed)).toBeLessThanOrEqual(8192);
+  });
+
   it("keeps generated instruction files under the deployed rules budget", () => {
     const projectedSize = projectedDeployedRulesSize(
       loadInstructionsTemplate(),

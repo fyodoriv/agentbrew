@@ -865,6 +865,8 @@ agentbrew lint                     # actionable static failures (duplicate headi
 bunx ccusage claude daily --json   # optional Claude runtime (skipped gracefully if missing)
 ```
 
+`agentbrew lint` fails when a deployed global instruction file exceeds 8 KiB (8,192 bytes). It measures the whole file, including user text and managed rules. Move detailed procedures into on-demand skills in the source repo, then sync.
+
 **What gets captured:**
 
 - projected deployed rules tokens and soft-token headroom

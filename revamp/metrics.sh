@@ -158,8 +158,9 @@ merged_prs_json() {
   if [ -n "$cache" ] && [ -s "$cache" ]; then cat "$cache"; return; fi
   for r in "${GH_REPOS[@]}"; do
     page="$(ghq pr list -R "$r" --state merged --search "merged:>=$(days_ago "$1")" --limit "$GH_LIMIT" \
-      --json number,body,createdAt,mergedAt,closingIssuesReferences,comments,commits,headRefOid,statusCheckRollup)" || return 1
+      --json number,url,labels,body,createdAt,mergedAt,closingIssuesReferences,comments,commits,headRefOid,statusCheckRollup)" || return 1
     not_full "$page" || return 1
+    page="$(jq -c --arg repo "$r" 'map(. + {repo:$repo})' <<<"$page")" || return 1
     out="$(json_concat "$out" "$page")" || return 1
   done
   [ -z "$cache" ] || printf '%s' "$out" >"$cache"
@@ -168,14 +169,23 @@ merged_prs_json() {
 g_prs_merged_14d() { merged_prs_json 14 | jq -e 'length'; }
 g_prs_merged_7d() { merged_prs_json 7 | jq -e 'length'; }
 g_prs_14d_closing_issue_pct() {
-  merged_prs_json 14 | jq -e 'if length == 0 then error("none") else ([.[] | select((.closingIssuesReferences | length) > 0)] | length) * 100 / length | floor end'
+  local active prs repo tasks counts passed=0 total=0
+  active="$(rollout_date judge_gate_active)" || return 1
+  prs="$(merged_prs_json 14)" || return 1
+  for repo in "${GH_REPOS[@]}"; do
+    tasks="$(request_tasks "$repo" ghq)" || return 1
+    counts="$(jq -r --arg repo "$repo" --argjson tasks "$tasks" --arg since "$active" --arg bootstrap "" --arg bot "$JUDGE_BOT" "$PR_GATE_JQ $REQUEST_JQ"' [.[] | select(.repo == $repo and in_cohort)] | [map(select([request_problems] == []))|length] + [length] | @tsv' <<<"$prs")" || return 1
+    passed=$((passed + ${counts%%$'\t'*}))
+    total=$((total + ${counts##*$'\t'}))
+  done
+  [ "$total" -gt 0 ] && echo "$((100 * passed / total))"
 }
 g_prs_14d_two_judges_pct() {
   # Story S05's own rule (helpers PR_GATE_JQ): two rounds, two judges at 8+/10, the
   # merged head, over PRs merged since the locked judge_gate_active date only.
   local v active
   active="$(rollout_date judge_gate_active 2>/dev/null)" || return 1
-  v="$(merged_prs_json 14 | jq -e --arg bot "$JUDGE_BOT" --arg since "$active" "$PR_GATE_JQ"' [.[] | select(in_cohort)]
+  v="$(merged_prs_json 14 | jq -e --arg bootstrap "$(bootstrap_url)" --arg bot "$JUDGE_BOT" --arg since "$active" "$PR_GATE_JQ"' [.[] | select(in_cohort)]
     | if length == 0 then error("none") else ([.[] | select([judge_problems] | length == 0)] | length) * 100 / length end')" || return 1
   dec1 "$v"
 }

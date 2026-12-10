@@ -23,7 +23,7 @@ setup() {
   export GIT_AUTHOR_NAME=fixture GIT_AUTHOR_EMAIL=fixture@example.com
   export GIT_COMMITTER_NAME=fixture GIT_COMMITTER_EMAIL=fixture@example.com
   export REVAMP_APPS="$T/apps" REVAMP_HOME="$T/home" REVAMP_REF=HEAD
-  export REVAMP_GH_REPOS="fixture/one" REVAMP_TASKS_APPS="app1"
+  export REVAMP_APP_GH_OWNER=fixture REVAMP_GH_REPOS="fixture/one" REVAMP_TASKS_APPS="app1"
   export REVAMP_MANIFEST="$T/manifest.tsv" REVAMP_DECISIONS="$T/decisions.tsv"
   export REVAMP_LAUNCHD_SNAPSHOT="$T/launchd-before-M7.tsv" REVAMP_DEFAULTS_JSON="$T/defaults.json"
   export REVAMP_LABEL_MAP="$T/label-map.tsv" REVAMP_BREW_PROFILES="$T/brew-profiles.tsv"
@@ -34,7 +34,7 @@ setup() {
   export REVAMP_RESTORE_RECEIPT="$T/restore.tsv" REVAMP_TASK_MIGRATION="$T/task-migration.tsv"
   export REVAMP_ROLLOUT="$T/rollout.tsv" REVAMP_LAUNCHD_RESTORE_RECEIPT="$T/launchd-restore.tsv"
   export REVAMP_DOTFILES_BUNDLE_RECEIPT="$T/dotfiles-bundle.tsv" REVAMP_WORKERS="$T/workers.tsv"
-  printf 'change\tdate\nfirst_rule_change\t2026-10-05\njudge_gate_active\t2026-10-01\n' >"$REVAMP_ROLLOUT"
+  printf 'change\tdate\nfirst_rule_change\t2026-10-05\njudge_gate_active\t2026-10-01T12:00:00Z\n' >"$REVAMP_ROLLOUT"
   export FIX="$T"
   mkdir -p "$T/launchd/args" "$T/launchd/denied"
   cp "$REAL_DIR/replacements.tsv" "$REVAMP_MANIFEST"
@@ -95,7 +95,7 @@ case "$1 $2" in
   "pr list") cat "$FIX/gh-prs.json" ;;
   "issue list") case " $* " in
       *" --label plan "*) cat "$FIX/gh-plan.json" 2>/dev/null || echo '[{"number":1}]' ;;
-      *" --label tasks.md --state all "*) cat "$FIX/gh-task-issues.json" 2>/dev/null || echo '[{"number":12}]' ;;
+      *" --label tasks.md --state all "*) cat "$FIX/gh-task-issues.json" 2>/dev/null || echo '[{"number":12,"comments":[{"author":{"login":"fixture"},"body":"Requested: https://github.com/fixture/one/pull/7"}]}]' ;;
       *) cat "$FIX/gh-issues.json" ;;
     esac ;;
   "pr view") line="$(awk -v u="$3" '$1 == u' "$FIX/pr-states")"
@@ -164,7 +164,7 @@ upkeep_fixture() {
 upkeep_edit() { jq "$1" "$T/upkeep.json" >"$T/u2" && mv "$T/u2" "$T/upkeep.json"; }
 
 # Moves the first rule change in both the report and the locked rollout.tsv.
-move_cutoff() { upkeep_edit ".first_rule_change = \"$1\""; printf 'change\tdate\nfirst_rule_change\t%s\njudge_gate_active\t2026-10-01\n' "$1" >"$REVAMP_ROLLOUT"; }
+move_cutoff() { upkeep_edit ".first_rule_change = \"$1\""; printf 'change\tdate\nfirst_rule_change\t%s\njudge_gate_active\t2026-10-01T12:00:00Z\n' "$1" >"$REVAMP_ROLLOUT"; }
 
 # defaults stub over $T/defaults.db: "host domain key type value" (host any|current).
 stub_defaults() {
@@ -562,12 +562,33 @@ two_rounds() { # two judges at 9 and 8 in rounds 1 and 2, the last on the merged
 pr_body() { # body [resolved closing refs, default 1] [head] [checks JSON] [comment body]
   # The body text is also posted by the gate bot as a comment, the only place verdicts count.
   jq -n --arg b "$1" --argjson n "${2:-1}" --arg h "${3:-$PR_HEAD}" --argjson c "${4:-$GREEN_CHECKS}" --arg cm "${5:-}" \
-    '[{number: 7, body: $b, labels: [], mergedAt: "2026-11-01T01:00:00Z",
+    '[{number: 7, url:"https://github.com/fixture/one/pull/7", body: $b, labels: [], mergedAt: "2026-11-01T01:00:00Z",
        closingIssuesReferences: [range($n) | {number: 12, url: "https://github.com/fixture/one/issues/12"}],
        headRefOid: $h, commits: [{oid: "0000000aaaa"}, {oid: $h}], statusCheckRollup: $c,
        comments: [{author: {login: "github-actions"}, body: ($b + "\n" + $cm)}]}]' >"$T/gh-prs.json"
 }
 pr_edit() { jq "$1" "$T/gh-prs.json" >"$T/p2" && mv "$T/p2" "$T/gh-prs.json"; }
+
+@test "request provenance and gate bootstrap" {
+  stub_gh
+  pr_body "Closes #12"$'\n'"$(two_rounds)"
+  echo '[{"number":12,"author":{"login":"fixture"},"body":"Written by an agent"}]' >"$T/gh-task-issues.json"
+  run story_S05; [ "$status" -eq 1 ]
+  rm "$T/gh-task-issues.json"
+  pr_edit '.[0].comments = []'
+  printf 'judge_gate_bootstrap\thttps://github.com/fixture/one/pull/7\n' >>"$REVAMP_ROLLOUT"
+  run story_S05; [ "$status" -eq 0 ]
+  pr_edit '.[0] |= (.number = 8 | .url = "https://github.com/fixture/one/pull/8")'
+  run story_S05; [ "$status" -eq 1 ]; [[ "$output" == *"no complete PR-JUDGE"* ]]
+}
+
+@test "request gauge matches the eligible PRs" {
+  metrics_fixture; stub_gh
+  pr_body "Closes #12"
+  pr_edit '. + [.[0] + {number:8}, .[0] + {number:9,mergedAt:"2026-10-01T11:59:59Z"}]'
+  REVAMP_GAUGES='prs_14d_closing_issue_pct|S05|pct|up|100' run_metrics --dry-run
+  gauge prs_14d_closing_issue_pct | jq -e '.readable and .value == 50'
+}
 
 @test "S05 positive: Closes #N and two distinct judges at 8+ in two rounds on the head pass" {
   pr_body "Closes #12"$'\n\n'"$(two_rounds)"; stub_gh
@@ -610,13 +631,13 @@ pr_edit() { jq "$1" "$T/gh-prs.json" >"$T/p2" && mv "$T/p2" "$T/gh-prs.json"; }
   stub_gh
   pr_body "Closes #12"$'\n'"$(two_rounds)"
   # one pre-gate PR with no verdicts beside one compliant post-gate PR
-  pr_edit '. + [.[0] + {number: 8, mergedAt: "2026-09-01T00:00:00Z", comments: []}]'
+  pr_edit '. + [.[0] + {number: 8, mergedAt: "2026-10-01T11:59:59Z", comments: []}]'
   run story_S05; [ "$status" -eq 0 ]
   # the same bad PR merged after activation holds the gate
   pr_edit '.[1].mergedAt = "2026-11-02T00:00:00Z"'
   run story_S05; [ "$status" -eq 1 ]; [[ "$output" == *"#8: no complete PR-JUDGE-VERDICT"* ]]
   # zero eligible PRs is incomplete, never 100%
-  pr_edit 'map(.mergedAt = "2026-09-01T00:00:00Z")'
+  pr_edit 'map(.mergedAt = "2026-10-01T11:59:59Z")'
   run story_S05; [ "$status" -eq 2 ]; [[ "$output" == *"no PR merged since the judge gate went on"* ]]
   # no locked activation date: the gate is not on, so nothing passes
   printf 'change\tdate\nfirst_rule_change\t2026-10-05\njudge_gate_active\t-\n' >"$REVAMP_ROLLOUT"
@@ -2637,11 +2658,11 @@ open_prs_older_7d|health|prs|down|0' run_metrics --dry-run
   REVAMP_GAUGES='prs_14d_two_judges_pct|S05|pct|up|100' run_metrics --dry-run
   gauge prs_14d_two_judges_pct | jq -e '.readable == true and .value == 50'
   # cohort: the bad PR merged before the gate went on reads 100, not 50
-  jq '.[1].mergedAt = "2026-09-01T00:00:00Z"' "$T/gh-prs.json" >"$T/p2" && mv "$T/p2" "$T/gh-prs.json"
+  jq '.[1].mergedAt = "2026-10-01T11:59:59Z"' "$T/gh-prs.json" >"$T/p2" && mv "$T/p2" "$T/gh-prs.json"
   REVAMP_GAUGES='prs_14d_two_judges_pct|S05|pct|up|100' run_metrics --dry-run
   gauge prs_14d_two_judges_pct | jq -e '.readable == true and .value == 100'
   # no eligible PR, or no locked activation date: unreadable, never 100
-  jq 'map(.mergedAt = "2026-09-01T00:00:00Z")' "$T/gh-prs.json" >"$T/p2" && mv "$T/p2" "$T/gh-prs.json"
+  jq 'map(.mergedAt = "2026-10-01T11:59:59Z")' "$T/gh-prs.json" >"$T/p2" && mv "$T/p2" "$T/gh-prs.json"
   REVAMP_GAUGES='prs_14d_two_judges_pct|S05|pct|up|100' run_metrics --dry-run
   gauge prs_14d_two_judges_pct | jq -e '.readable == false'
 }

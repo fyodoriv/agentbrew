@@ -21,12 +21,12 @@ jobs:
   controls:
     name: Revamp negative controls
     runs-on: macos-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install bats and ripgrep
-        run: brew install bats-core ripgrep
+      - name: Install bats, ripgrep and chezmoi
+        run: brew install bats-core ripgrep chezmoi
       - name: Run the negative controls
         run: bats --print-output-on-failure revamp/tests/acceptance-integrity.bats

@@ -758,7 +758,9 @@ check_secret_scanner() {
   t="$(scratch)" || return; mkdir -p "$t/clean" "$t/token"
   printf 'plain notes, nothing secret\n' >"$t/clean/notes.txt"
   # A made-up token built at run time, so no token-like string is stored anywhere.
-  tok="ghp_$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom 2>/dev/null | head -c 36)"
+  # Read a bounded slice: CI runners can ignore SIGPIPE, so an endless
+  # `tr </dev/urandom | head` never stops there.
+  tok="ghp_$(head -c 4096 /dev/urandom | LC_ALL=C tr -dc 'A-Za-z0-9' | head -c 36)"
   printf 'token = "%s"\n' "$tok" >"$t/token/config.txt"
   gitleaks dir "$t/clean" --config "$GITLEAKS_CONFIG" --no-banner --exit-code 42 >/dev/null 2>&1; rc=$?
   [ "$rc" -eq 0 ] || { red "gitleaks flagged clean text (exit $rc)"; return; }

@@ -3,9 +3,9 @@
   "tag": "revamp",
   "tiles": [
     {
-      "name": "Revamp: stories green (of 23)",
+      "name": "Revamp: stories green (of 25)",
       "order": 0,
-      "description": "How many of the 23 end-state stories pass, per day (max of the day's runs). Target 23. Source: revamp.gauge stories_green from revamp/metrics.sh.",
+      "description": "How many of the 25 end-state stories pass, per day (max of the day's runs). Target 25. Source: revamp.gauge stories_green from revamp/metrics.sh.",
       "query": {
         "kind": "DataVisualizationNode",
         "source": {
@@ -33,8 +33,8 @@
           ],
           "goalLines": [
             {
-              "label": "Target: 23",
-              "value": 23
+              "label": "Target: 25",
+              "value": 25
             }
           ]
         }
@@ -60,7 +60,7 @@
         "kind": "DataTableNode",
         "source": {
           "kind": "HogQLQuery",
-          "query": "SELECT properties.story AS story, transform(properties.name, ['stories_green', 'undo_tags_on_origin', 'eval_only_commits_28d', 'goals_zero_skill_edits_28d', 'upkeep_weeks_reported', 'net_upkeep_pct_of_baseline', 'prs_merged_14d', 'prs_14d_closing_issue_pct', 'prs_14d_two_judges_pct', 'tasks_md_files_in_tooling', 'open_task_issues', 'task_issues_missing_fields', 'apps_with_npm_tasks_md', 'apps_on_issues', 'agentbrew_hook_brew_installed', 'npm_packages_deprecated', 'claude_hook_commands', 'claude_hook_commands_native', 'skills_missing_outside_claude', 'sync_delegates_left', 'launchagents_installed', 'ollama_launchagents_ours', 'careerbrew_py_files', 'job_search_parity_pass', 'upstream_contributions_merged', 'core_rows_old_path_left', 'plan_files_in_repos', 'plan_issues', 'daily_report_age_h', 'owner_minutes_week_4w', 'agent_envs_passing', 'restore_rehearsal_age_days', 'prs_merged_7d', 'pr_lead_time_median_h', 'main_ci_success_pct', 'commits_7d_human', 'open_prs_older_7d', 'reverted_merges_14d_pct', 'ci_minutes_per_merge_7d', 'owner_decisions_open', 'owner_decisions_overdue', 'upkeep_baseline_weeks', 'daily_report_late_7d'], ['Stories green', 'Repos with an undo tag on GitHub', 'Eval-only commits, worst skill-week', 'Goals with no skill edit, 28 days', 'Weeks with an upkeep report', 'Upkeep, % of the start level', 'PRs merged, 14 days', 'PRs that close an issue, %', 'PRs with two judge passes, %', 'TASKS.md files left in tooling', 'Open task issues', 'Task issues missing a field', 'Apps still on the npm tasks.md', 'Apps with tasks in GitHub Issues', 'Hook tool installed by brew (1 = yes)', 'Old npm packages marked deprecated', 'Claude hooks run by our scripts', 'Claude hooks run natively', 'Skills missing in other agents', 'Sync delegate files left', 'Background jobs (LaunchAgents) installed', 'Our Ollama background jobs', 'careerbrew Python files left', 'Job-search features at parity', 'Fixes merged upstream', 'Core rows still on the old path', 'Plan files kept in repos', 'Plans kept as issues', 'Daily report age, hours', 'Your minutes a week, 4-week mean', 'Agents with a recent pass', 'Days since restore rehearsal', 'PRs merged per week', 'PR lead time, median hours', 'Main-branch CI pass rate, %', 'Commits per week', 'Open PRs older than a week', 'Reverted merges, % (14 days)', 'CI minutes per merged PR', 'Decisions waiting on you', 'Decisions past their due date', 'Baseline weeks before the first rule (of 8)', 'Daily report late (over 36 h), 7 days'], properties.name) AS gauge, if(argMax(properties.readable, timestamp) = 'true' OR argMax(properties.readable, timestamp) = '1', toString(argMax(properties.value, timestamp)), 'not readable yet') AS latest, argMax(properties.target, timestamp) AS target, if(argMax(properties.direction, timestamp) = 'up', 'higher', 'lower') AS better FROM events WHERE event = 'revamp.gauge' AND timestamp > now() - INTERVAL 180 DAY GROUP BY story, properties.name ORDER BY story, gauge"
+          "query": "SELECT properties.story AS story, transform(properties.name, ['stories_green', 'undo_tags_on_origin', 'eval_only_commits_28d', 'goals_zero_skill_edits_28d', 'upkeep_weeks_reported', 'net_upkeep_pct_of_baseline', 'prs_merged_14d', 'prs_14d_closing_issue_pct', 'prs_14d_two_judges_pct', 'tasks_md_files_in_tooling', 'open_task_issues', 'task_issues_missing_fields', 'apps_with_npm_tasks_md', 'apps_on_issues', 'agentbrew_hook_brew_installed', 'npm_packages_deprecated', 'claude_hook_commands', 'claude_hook_commands_native', 'skills_missing_outside_claude', 'sync_delegates_left', 'launchagents_installed', 'ollama_launchagents_ours', 'careerbrew_py_files', 'job_search_parity_pass', 'upstream_contributions_merged', 'core_rows_old_path_left', 'plan_files_in_repos', 'plan_issues', 'daily_report_age_h', 'owner_minutes_week_4w', 'agent_envs_passing', 'restore_rehearsal_age_days', 'career_ops_pin_ok', 'worker_hosts_active', 'prs_merged_7d', 'pr_lead_time_median_h', 'main_ci_success_pct', 'commits_7d_human', 'open_prs_older_7d', 'reverted_merges_14d_pct', 'ci_minutes_per_merge_7d', 'owner_decisions_open', 'owner_decisions_overdue', 'upkeep_baseline_weeks', 'daily_report_late_7d'], ['Stories green', 'Repos with an undo tag on GitHub', 'Eval-only commits, worst skill-week', 'Goals with no skill edit, 28 days', 'Weeks with an upkeep report', 'Upkeep, % of the start level', 'PRs merged, 14 days', 'PRs that close an issue, %', 'PRs with two judge passes, %', 'TASKS.md files left in tooling', 'Open task issues', 'Task issues missing a field', 'Apps still on the npm tasks.md', 'Apps with tasks in GitHub Issues', 'Hook tool installed by brew (1 = yes)', 'Old npm packages marked deprecated', 'Claude hooks run by our scripts', 'Claude hooks run natively', 'Skills missing in other agents', 'Sync delegate files left', 'Background jobs (LaunchAgents) installed', 'Our Ollama background jobs', 'careerbrew Python files left', 'Job-search features at parity', 'Fixes merged upstream', 'Core rows still on the old path', 'Plan files kept in repos', 'Plans kept as issues', 'Daily report age, hours', 'Your minutes a week, 4-week mean', 'Agents with a recent pass', 'Days since restore rehearsal', 'career-ops pin includes the location fix (1 = yes)', 'Hosts with a worker on plan tasks (of 3)', 'PRs merged per week', 'PR lead time, median hours', 'Main-branch CI pass rate, %', 'Commits per week', 'Open PRs older than a week', 'Reverted merges, % (14 days)', 'CI minutes per merged PR', 'Decisions waiting on you', 'Decisions past their due date', 'Baseline weeks before the first rule (of 8)', 'Daily report late (over 16 h), 7 days'], properties.name) AS gauge, if(argMax(properties.readable, timestamp) = 'true' OR argMax(properties.readable, timestamp) = '1', toString(argMax(properties.value, timestamp)), 'not readable yet') AS latest, argMax(properties.target, timestamp) AS target, if(argMax(properties.direction, timestamp) = 'up', 'higher', 'lower') AS better FROM events WHERE event = 'revamp.gauge' AND timestamp > now() - INTERVAL 180 DAY GROUP BY story, properties.name ORDER BY story, gauge"
         }
       }
     },
@@ -781,7 +781,7 @@
       "description": "Theory: we believe plans in issues stay current; plan files go stale. Success: 0 files; ≥ 1 issue per repo. Pivot: — (data only). See revamp/METRICS.md."
     },
     {
-      "name": "Revamp S20: read one private progress page a day, pivot items first",
+      "name": "Revamp S20: read one private progress page twice a day, pivot items first",
       "order": 22,
       "query": {
         "kind": "DataVisualizationNode",
@@ -815,14 +815,14 @@
                   "suffix": ""
                 },
                 "display": {
-                  "label": "Daily report late (over 36 h), 7 days"
+                  "label": "Daily report late (over 16 h), 7 days"
                 }
               }
             }
           ]
         }
       },
-      "description": "Theory: we believe the owner steers by one page a day, so a missed report means a missed pivot. Success: ≤ 36 h at every check; 0 late in 7 days. Pivot: daily_report_late_7d ≥ 2: the reporter is not reliable, so make it a step of every merge instead of an evening job. No first report by day 1 evening: no revamp PR merges until it exists. See revamp/METRICS.md."
+      "description": "Theory: we believe the owner steers by one page at 9 am and 6 pm (R3), so a missed report means a missed pivot. Success: ≤ 16 h at every check (night gap: 15 h); 0 late in 7 days. Pivot: daily_report_late_7d ≥ 2: the reporter is not reliable, so make it a step of every merge. No first report by day 1 evening: no revamp PR merges until it exists. See revamp/METRICS.md."
     },
     {
       "name": "Revamp S21: spend less of my own time on tooling",
@@ -921,8 +921,72 @@
       "description": "Theory: we believe a rehearsed restore makes the deletions in M6, M7 and M8 safe. Success: ≤ 30 before each deletion batch. Pivot: unreadable or > 30 days when a deletion PR is ready: hold it; 1 or more newest rows not identical: no deletion until a full rerun passes. See revamp/METRICS.md."
     },
     {
-      "name": "Revamp health: PRs merged per week",
+      "name": "Revamp S24: start a job search from careerbrew backed by career-ops",
       "order": 26,
+      "query": {
+        "kind": "DataVisualizationNode",
+        "source": {
+          "kind": "HogQLQuery",
+          "query": "SELECT toDate(timestamp) AS day, maxIf(toFloat(properties.value), properties.name = 'career_ops_pin_ok') AS career_ops_pin_ok FROM events WHERE event = 'revamp.gauge' AND timestamp > now() - INTERVAL 180 DAY GROUP BY day ORDER BY day"
+        },
+        "display": "ActionsLineGraph",
+        "chartSettings": {
+          "xAxis": {
+            "column": "day"
+          },
+          "yAxis": [
+            {
+              "column": "career_ops_pin_ok",
+              "settings": {
+                "formatting": {
+                  "prefix": "",
+                  "suffix": ""
+                },
+                "display": {
+                  "label": "career-ops pin includes the location fix (1 = yes)"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "description": "Theory: we believe a careerbrew job search on a pinned career-ops commit with the US-only location fix does not drift with upstream releases (E1, E2; baseline 2026-12-09: pin = cd3a80d7, green). Success: 1 at every check. Pivot: 0 when job search prep starts (January 2027): hold the search and re-pin to a full SHA with the fix. See revamp/METRICS.md."
+    },
+    {
+      "name": "Revamp S25: have one worker per host on plan tasks",
+      "order": 27,
+      "query": {
+        "kind": "DataVisualizationNode",
+        "source": {
+          "kind": "HogQLQuery",
+          "query": "SELECT toDate(timestamp) AS day, maxIf(toFloat(properties.value), properties.name = 'worker_hosts_active') AS worker_hosts_active FROM events WHERE event = 'revamp.gauge' AND timestamp > now() - INTERVAL 180 DAY GROUP BY day ORDER BY day"
+        },
+        "display": "ActionsLineGraph",
+        "chartSettings": {
+          "xAxis": {
+            "column": "day"
+          },
+          "yAxis": [
+            {
+              "column": "worker_hosts_active",
+              "settings": {
+                "formatting": {
+                  "prefix": "",
+                  "suffix": ""
+                },
+                "display": {
+                  "label": "Hosts with a worker on plan tasks (of 3)"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "description": "Theory: we believe one worker per host (Claude, Codex, Kimi) keeps plan tasks moving without the owner starting each one (decisions H1, H2; baseline 2026-12-09: all three hosts have a working row). Success: 3 of 3. Pivot: < 2: the worker setup is not paying off, so drop to the hosts that work, record it in decisions.tsv, and fix the launch before adding hosts back. See revamp/METRICS.md."
+    },
+    {
+      "name": "Revamp health: PRs merged per week",
+      "order": 28,
       "query": {
         "kind": "DataVisualizationNode",
         "source": {
@@ -954,7 +1018,7 @@
     },
     {
       "name": "Revamp health: PR lead time, median hours",
-      "order": 27,
+      "order": 29,
       "query": {
         "kind": "DataVisualizationNode",
         "source": {
@@ -986,7 +1050,7 @@
     },
     {
       "name": "Revamp health: Main-branch CI pass rate, %",
-      "order": 28,
+      "order": 30,
       "query": {
         "kind": "DataVisualizationNode",
         "source": {
@@ -1018,7 +1082,7 @@
     },
     {
       "name": "Revamp health: Commits per week",
-      "order": 29,
+      "order": 31,
       "query": {
         "kind": "DataVisualizationNode",
         "source": {
@@ -1050,7 +1114,7 @@
     },
     {
       "name": "Revamp health: Open PRs older than a week",
-      "order": 30,
+      "order": 32,
       "query": {
         "kind": "DataVisualizationNode",
         "source": {
@@ -1082,7 +1146,7 @@
     },
     {
       "name": "Revamp health: Reverted merges, % (14 days)",
-      "order": 31,
+      "order": 33,
       "query": {
         "kind": "DataVisualizationNode",
         "source": {
@@ -1114,7 +1178,7 @@
     },
     {
       "name": "Revamp health: CI minutes per merged PR",
-      "order": 32,
+      "order": 34,
       "query": {
         "kind": "DataVisualizationNode",
         "source": {
@@ -1146,7 +1210,7 @@
     },
     {
       "name": "Revamp health: Decisions waiting on you",
-      "order": 33,
+      "order": 35,
       "query": {
         "kind": "DataVisualizationNode",
         "source": {
@@ -1178,7 +1242,7 @@
     },
     {
       "name": "Revamp health: Decisions past their due date",
-      "order": 34,
+      "order": 36,
       "query": {
         "kind": "DataVisualizationNode",
         "source": {

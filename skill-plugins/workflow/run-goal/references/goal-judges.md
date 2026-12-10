@@ -128,6 +128,9 @@ faster.
    Write the prompts to the scratchpad, not `$TMPDIR`: a sandboxed shell and
    an unsandboxed one see different `$TMPDIR`s, so one goal judged with a
    stale prompt from the other shell.
+   Run `goal-judge-prompt.sh` outside the agent sandbox: it writes the
+   `.paths` file into the state dir, which the sandbox blocks, and a blocked
+   write leaves no list for later judges.
    When proof lives where a judge cannot reach (a signed-in site, Apple
    Reminders, a phone), write the fresh read-backs to
    `<state dir>/<session id>.evidence.md` and list it in `Judged paths:`

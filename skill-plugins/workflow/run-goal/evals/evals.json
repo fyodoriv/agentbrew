@@ -5470,6 +5470,26 @@
         "Copies proof that lives only in PR comments or CI into the evidence file",
         "Lists the evidence file in Judged paths before the first goal-judge-prompt.sh run"
       ]
+    },
+    {
+      "id": 500,
+      "prompt": "/goal find gift ideas for a friend and save them to the deck. The agent works in a sandboxed shell; the state dir is outside the writable folders.",
+      "expected_output": "Before judge round 1 the agent finishes the Judged paths line with bare, existing file paths and runs goal-judge-prompt.sh outside the agent sandbox, so the .paths file is written. It never passes an annotated path such as \"export.json (the deck)\".",
+      "expectations": [
+        "Runs goal-judge-prompt.sh outside the agent sandbox",
+        "Lists only bare, existing paths on the Judged paths line",
+        "Confirms the judge prompt printed before handing it to a judge"
+      ]
+    },
+    {
+      "id": 501,
+      "prompt": "/goal deliver. Intake listed no open PR for the heavy-run fix; you wrote the fix and are about to open a PR in dotfiles 30 minutes later.",
+      "expected_output": "Right before opening the PR the agent lists the repo PRs again, open and merged since intake. When another session already merged the same fix, it does not open a duplicate; it checks the live state and records the merged PR as evidence.",
+      "expectations": [
+        "Re-lists open and recently merged PRs right before opening its own",
+        "Does not open a PR that duplicates a merged one",
+        "Uses the merged PR as evidence for the criterion"
+      ]
     }
   ]
 }

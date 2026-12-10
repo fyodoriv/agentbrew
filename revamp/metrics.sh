@@ -364,6 +364,8 @@ g_daily_report_age_h() {
 g_daily_report_late_7d() {
   local j
   j="$(report_receipt 2>/dev/null)" || return 1
+  # A receipt from the future cannot say how late the report was: unreadable, never 0.
+  [ "$(jq -r '.published | fromdateiso8601' <<<"$j")" -le "$STORY_NOW" ] || return 1
   jq -r --argjson now "$STORY_NOW" --argjson lim "$REPORT_LIMIT_S" "$REPORT_GAPS_JQ" <<<"$j"
 }
 g_owner_minutes_week_4w() { owner_minutes_mean; }
@@ -383,11 +385,13 @@ g_open_prs_older_7d() {
 }
 g_reverted_merges_14d_pct() {
   # Revert commits on the default branch per merged PR, 14 days (DORA change failure proxy).
+  # GitHub's revert button says "Revert ..."; our own commits use the conventional
+  # "revert:" header. Both count.
   local r n=0 m log
   for r in "${TOOL_REPOS[@]}"; do
     need_repo "$r" 2>/dev/null || return 1
     log="$(git -C "$r" log "$GIT_REF" --since="$(days_ago 14)" --format='%s' 2>/dev/null)" || return 1
-    n=$((n + $(grep -c '^Revert ' <<<"$log" || true)))
+    n=$((n + $(grep -cE '^Revert |^revert:' <<<"$log" || true)))
   done
   m="$(g_prs_merged_14d)" || return 1
   [ "${m:-0}" -gt 0 ] || return 1

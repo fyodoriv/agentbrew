@@ -4,7 +4,7 @@ Usage: python3 -I dashboard_prestart.py <prestart.tsv> <streams.tsv> [<states.js
 Prints JSON: {"first", "rules", "questions", "streams"} (HTML) and exits 0,
 or prints every mismatch and exits 1. states.json maps an id ("#1672", "D3",
 "R1", "dotfiles#989") to "open", "closed" or "pending"; without it the status
-column decides. A stream starts only when every entry id is closed.
+column decides. Each milestone waits on its own entry checks. Submission checks gate submission.
 
 States: a row's own id wins, then its task id, then its status column.
 
@@ -112,23 +112,46 @@ def render(pre, streams, states):
     status = {r['id']: state(r) for r in pre}
     first = [(cell(r['what']), cell(r['owner']), cell(r['blocks'].replace(',', ', ')), cell(r['day1']),
               '%s %s' % (cell(r['task']), cell(status[r['id']])))
-             for r in pre if r['kind'] in ('task', 'gate', 'decision')]
+             for r in pre if r['kind'] in ('task', 'gate', 'decision', 'submission')]
     rules = [(cell(r['id']), cell(r['what']), cell(r['owner']), cell(r['task']), cell(status[r['id']]), cell(r['day1']))
              for r in pre if r['kind'] == 'rule']
     questions = [(cell(r['id']), cell(r['what']), cell(r['owner']), cell(r['task']), cell(status[r['id']]), cell(r['day1']))
                  for r in pre if r['kind'] == 'question']
     srows = []
+    milestone_waiting = {}
+    submission_waiting = {}
     for s in streams:
-        waits = [e for e in split(s['entry']) if status.get(e) != 'closed']
-        checks = ' '.join('%s %s' % ('&#10003;' if status.get(e) == 'closed' else '&#10007;', cell(e)) for e in split(s['entry']))
-        srows.append(('%s &middot; %s' % (cell(s['stream']), cell(s['name'])), cell(s['milestones'].replace(',', ', ')),
-                      checks, 'waits on ' + ', '.join(cell(w) for w in waits) if waits else 'starts',
-                      cell(s['stories'].replace(',', ', '))))
+        for milestone in split(s['milestones']):
+            entry = []
+            submission = []
+            checks = []
+            for row in pre:
+                if milestone not in split(row['blocks']):
+                    continue
+                label = row['task'] if row['kind'] == 'question' else row['id']
+                closed = status[row['id']] == 'closed'
+                checks.append('%s %s' % ('&#10003;' if closed else '&#10007;', cell(label)))
+                if row['kind'] == 'submission':
+                    submission_waiting.setdefault(milestone, submission)
+                    if not closed:
+                        submission.append(label)
+                elif not closed:
+                    entry.append(label)
+            milestone_waiting[milestone] = entry
+            today = 'waits on ' + ', '.join(entry) if entry else 'starts'
+            if submission:
+                today += ' (submission waits on %s)' % ', '.join(submission)
+            exits = [sid for sid, milestones in MILESTONE.items()
+                     if milestone in milestones.split(' (')[0].split(', ')]
+            srows.append(('%s &middot; %s' % (cell(s['stream']), cell(s['name'])), cell(milestone),
+                          ' '.join(checks), cell(today), cell(', '.join(exits))))
     return {
         'first': table(['Item', 'Who acts', 'Blocks', 'Effect on day 1', 'Task'], first),
         'rules': table(['Id', 'Rule', 'Owner', 'Task', 'Status', 'Effect on day 1'], rules),
         'questions': table(['Id', 'Not checked yet', 'Owner', 'Task', 'Status', 'Effect on day 1'], questions),
-        'streams': table(['Stream', 'Milestones', 'Entry checks', 'Today', 'Done when green'], srows),
+        'streams': table(['Stream', 'Milestones', 'Checks', 'Today', 'Done when green'], srows),
+        'milestone_waiting': milestone_waiting,
+        'submission_waiting': submission_waiting,
         'waiting': {s['stream']: [e for e in split(s['entry']) if status.get(e) != 'closed'] for s in streams},
     }
 

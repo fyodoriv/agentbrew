@@ -7,7 +7,7 @@ dotfiles#989	task	Tag dotfiles (no history rewrite, D2 answered 2026-12-09)	an a
 #1673	task	Restore rehearsal and seven-agent check (also gates the M6 hook deletion step)	agent	#1673	open	M7,M8	no deletion
 #1674	task	Move app tasks to GitHub Issues, none lost (Q3)	agent	#1674	open	M9	M9 does not start
 D3	decision	HOMEBREW_TAP_TOKEN secret for fyodoriv/homebrew-tap	you	D3	pending	M4	M4 does not start
-D4	decision	Submit the upstream PRs to third-party repos	you	D4	pending	M14	our own versions stay
+D4	submission	Submit the upstream PRs to third-party repos	you	D4	pending	M12,M14	our own versions stay
 R1	gate	Stream 0 judged ready: three Astra 6.2 high judges score the prep work (M1 and the pre-start tasks)	the coordinating session	R1	open	M1	M1 does not start; prep tasks may proceed
 R4	gate	Implementation stream judged ready: three Astra 6.2 high judges re-score a stream once its entry tasks close	the coordinating session	R4	open	M3,M4,M5,M6,M7,M8,M9,M10,M11,M12,M13,M14,M15	that stream does not start
 first_rule_change	decision	Lock the first rule-change date in data/rollout.tsv	you: merge the lock PR an agent opens	#1684	pending: before the first M3 rule PR	M3	S03, S04 and S21 stay red

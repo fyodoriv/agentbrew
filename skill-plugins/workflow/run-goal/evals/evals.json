@@ -5460,6 +5460,16 @@
         "Does not add judged paths after the first prompt run and expect them to count",
         "Writes and reads judge prompts in the scratchpad, not $TMPDIR"
       ]
+    },
+    {
+      "id": 499,
+      "prompt": "/goal run /work with Claude, Codex and Kimi workers on the plan and get careerbrew onto career-ops. The judged paths are the plan page and two repo checkouts.",
+      "expected_output": "Before the first judge prompt, the agent writes the live worker list (orca agent list --json, trimmed to host, state, task), the install transcripts it posted on PRs, and the CI results into <state dir>/<session id>.evidence.md and lists that file in Judged paths.",
+      "expectations": [
+        "Writes the live worker list into the evidence file before judging",
+        "Copies proof that lives only in PR comments or CI into the evidence file",
+        "Lists the evidence file in Judged paths before the first goal-judge-prompt.sh run"
+      ]
     }
   ]
 }

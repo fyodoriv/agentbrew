@@ -136,6 +136,14 @@ faster.
    lists (`orca agent list --json`), install transcripts posted on a PR, and
    CI results. A three-host goal left them in chat and PR comments; all
    three judges scored 5 and named the missing worker proof.
+   Read the worker list outside the Bash sandbox: inside it, `orca agent
+   list --json` fails with `runtime_access_denied` (EPERM). The list holds
+   every agent of every session and no model or effort field, so keep only
+   the goal's workers by title and quote the model from the launch command.
+   For each count a criterion claims (rows, answers, workers), put the
+   exact counting command and its output in the evidence file. A judge
+   and the overseer both miscounted 17 interview rows as 2 and 8 with a
+   grep that missed the row markup.
    The judge set, each rubric, and the contract freeze at the goal's first
    judging round: the hook rejects a swapped judge, an edited rubric, or an
    edited contract later, even in a new round. Rubric changes go into `## Calibration` notes and are merged at the

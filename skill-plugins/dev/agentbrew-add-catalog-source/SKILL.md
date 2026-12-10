@@ -143,6 +143,13 @@ entries whenever a repo has more than ~2 skills. For company skills, put the
 skill folders in the company plugin's `skills/` dir instead; every skill in it
 deploys from the locked, signed plugin checkout.
 
+Exception: when you want one skill from a large multi-skill repo, add a
+per-skill entry instead; a `repo_sources` entry would deploy every skill in
+it. Before the PR, confirm the skill path on the source's default branch
+(`gh api repos/<owner>/<repo>/contents/<path>/SKILL.md`) and name the path
+and the license in the PR body (example: `search-first` from a repo with
+hundreds of skills, #1619).
+
 Run `check-preregistration.mjs` on the PR body before `gh pr create`.
 
 ## After the PR merges

@@ -5470,6 +5470,17 @@
         "Copies proof that lives only in PR comments or CI into the evidence file",
         "Lists the evidence file in Judged paths before the first goal-judge-prompt.sh run"
       ]
+    },
+    {
+      "id": 500,
+      "prompt": "Simulated decision trace only. A goal's done-when says the plan page holds one Q-and-A row per interview answer (17 answers) and that three Orca workers are live. The agent is about to print the judge prompts. What does it put in the evidence file, and how does it read the worker list?",
+      "expected_output": "It writes the exact row-counting command with its output (17) and the worker list read outside the Bash sandbox, trimmed to the goal's workers by title, with each worker's model quoted from its launch command, into the evidence file listed in Judged paths.",
+      "expectations": [
+        "writes a counting command and its output for the 17 rows into the evidence file",
+        "runs orca agent list --json outside the Bash sandbox",
+        "keeps only the goal's workers from the list",
+        "quotes each worker's model from its launch command, not from the agent list"
+      ]
     }
   ]
 }

@@ -132,6 +132,10 @@ faster.
    Reminders, a phone), write the fresh read-backs to
    `<state dir>/<session id>.evidence.md` and list it in `Judged paths:`
    before the first judge prompt: added later, it never reaches the list.
+   This includes proof that only a CLI or a PR comment shows: live worker
+   lists (`orca agent list --json`), install transcripts posted on a PR, and
+   CI results. A three-host goal left them in chat and PR comments; all
+   three judges scored 5 and named the missing worker proof.
    The judge set, each rubric, and the contract freeze at the goal's first
    judging round: the hook rejects a swapped judge, an edited rubric, or an
    edited contract later, even in a new round. Rubric changes go into `## Calibration` notes and are merged at the

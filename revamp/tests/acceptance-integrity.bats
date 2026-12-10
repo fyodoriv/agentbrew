@@ -707,17 +707,50 @@ app_on_issues() { # app: its TASKS.md (two open tasks, one done) moved to issues
   local r="$T/apps/$1" rev
   rm -rf "$r" "$r.origin.git"
   mkrepo "$r"
-  printf '# Tasks\n\n- [ ] add export\n- [x] old done task\n- [ ] fix login\n' >"$r/TASKS.md"
+  printf '# Tasks\n\n- [ ] add export\n- [x] old done task\n' >"$r/TASKS.md"
+  git -C "$r" add TASKS.md; git -C "$r" commit -qm 'first task'
+  echo '- [ ] fix login' >>"$r/TASKS.md"
   git -C "$r" add -A; git -C "$r" commit -qm tasks; rev="$(git -C "$r" rev-parse --short HEAD)"
   git -C "$r" rm -q TASKS.md
   printf 'task_backend: github-issues\n' >"$r/Agentfile.yaml"
   git -C "$r" add -A; git -C "$r" commit -qm backend
   printf 'app\tsrc_rev\ttask\tissue\n%s\t%s\tadd export\t21\n%s\t%s\tfix login\t22\n' "$1" "$rev" "$1" "$rev" >"$REVAMP_TASK_MIGRATION"
-  jq -n --arg b "$FULL_ISSUE" '[{number: 21, body: $b}, {number: 22, body: $b}, {number: 5, body: ""}]' >"$T/gh-issues.json"
+  jq -n --arg b "$FULL_ISSUE" '[{number: 21, title: "add export", body: $b}, {number: 22, title: "fix login", body: $b}, {number: 5, body: ""}]' >"$T/gh-issues.json"
   stub_gh
 }
 migration_edit() { # awk program applied to the migration record
   awk -F'\t' -v OFS='\t' "$1" "$REVAMP_TASK_MIGRATION" >"$T/m2" && mv "$T/m2" "$REVAMP_TASK_MIGRATION"
+}
+
+@test "task migration keeps every task: a stale source that omits the final task is red" {
+  app_on_issues app1
+  local old
+  old="$(git -C "$T/apps/app1" rev-parse HEAD~2)"
+  migration_edit "NR == 2 { \$2 = \"$old\" } NR != 3"
+  run story_S07
+  [ "$status" -eq 1 ]; [[ "$output" == *"before removal"* ]]
+}
+
+@test "task migration keeps every task: an unrelated closed destination is red" {
+  app_on_issues app1
+  jq '.[1] += {title: "unrelated task", state: "CLOSED"}' "$T/gh-issues.json" >"$T/issues"
+  mv "$T/issues" "$T/gh-issues.json"
+  run story_S07
+  [ "$status" -eq 1 ]; [[ "$output" == *"#22"* ]]
+}
+
+@test "task migration keeps every task: a missing final row is red" {
+  app_on_issues app1; migration_edit 'NR != 3'
+  run story_S07
+  [ "$status" -eq 1 ]; [[ "$output" == *"lost 1 of 2"* ]]
+}
+
+@test "task migration keeps every task: complete rows with the checked-in header are green" {
+  app_on_issues app1
+  { head -1 "$REAL_DIR/data/task-migration.tsv"; tail -n +2 "$REVAMP_TASK_MIGRATION"; } >"$T/record"
+  mv "$T/record" "$REVAMP_TASK_MIGRATION"
+  run story_S07
+  [ "$status" -eq 0 ]
 }
 
 @test "S07 positive: an app on GitHub Issues with every task moved passes" {

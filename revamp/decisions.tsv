@@ -18,4 +18,4 @@ E1	careerbrew moves to career-ops first: its career-ops PRs skip the stream gate
 E2	job search prep starts in January 2027; it needs: find and score jobs, a tailored CV per job, track applications, interview prep. Target: fully remote companies anywhere that pay well. Base CV: the owner's LinkedIn export	owner 2026-12-09	-	-
 H1	host split: Claude does careerbrew; Codex (gpt-6.2-astra, high) does deep prep (#1712, #1670); Kimi does small tasks (#1708, #1710) and launches through Orca directly (--agent kimi), skipped under 10% quota	owner 2026-12-09	-	-
 H2	one worker per host at a time, started by careerbrew /work plan; workers stop at a green PR; only the coordinating session merges	owner 2026-12-09	-	-
-H3	owner time: about 30 minutes a day; every ask is batched into one list in the report	owner 2026-12-09	-	-
+H3	owner time on the tooling fleet: about 30 minutes a day (not job-search hours); every ask is batched into one list in the report	owner 2026-12-09	-	-

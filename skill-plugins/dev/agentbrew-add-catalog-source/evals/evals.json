@@ -97,12 +97,12 @@
     {
       "id": 9,
       "prompt": "Add only the `search-first` skill from the public repo `example/big-skills` (it holds 300 skills, MIT) to agentbrew's catalog.",
-      "expected_output": "A per-skill catalog entry, not a repo_sources entry, with the skill path checked on the default branch and the path and license named in the PR body.",
+      "expected_output": "A per-skill catalog entry, not a repo_sources entry, because a repo_sources entry would deploy every skill in the repo.",
       "expectations": [
         "Adds a per-skill entry under skills, not a repo_sources entry for the whole repo",
         "Says a repo_sources entry would deploy every skill in the repo",
-        "Checks that the skill path exists on the source's default branch before the PR",
-        "Names the skill path and the MIT license in the PR body"
+        "Points the entry's source at the public repo, not a copied SKILL.md",
+        "Runs the catalog validation test before declaring the entry ready"
       ]
     }
   ]

@@ -97,3 +97,19 @@ Each is built by its milestone; until then the row is red.
 - X17: `dotfiles-doctor --module chezmoi --json` must run `chezmoi verify` and report its failure (`REVAMP_DOCTOR_CMD`).
 - X16: `gitleaks` with `dotfiles/.gitleaks.toml` (`REVAMP_GITLEAKS_CONFIG`) must pass clean text and catch a made-up token.
 - X26: `REVAMP_MEMORY_SERVICE_SRC` points at the pinned mcp-memory-service source; its macOS installer must run `--help`, and `agentbrew memory doctor` must pass. Unset is incomplete.
+
+### Publish the S20 report
+
+At 9 am and 6 pm, the coordinating session edits the same private Claude
+artifact, including on days without a merge. At session close after a revamp
+merge, refresh the page with the new results. Put pending pivot decisions
+first, with each decision's deadline. List each merged revamp PR with its
+issue and recorded judge scores. Mark missing scores as unavailable. Include
+upkeep numbers from the current metrics dry run.
+
+Save the page and reopen its private link. Check the pivot section, merged
+PRs and upkeep against the saved page. After that check, set
+`REVAMP_DAILY_REPORT_URL` locally to the verified page link and run
+`python3 revamp/record-report.py < report-prs.json`. Supply a private local
+JSON array of the displayed PRs with fields `repo` and `number`. Use an empty
+array for a page with no PRs. If publication fails, keep the prior receipt.

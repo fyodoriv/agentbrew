@@ -68,7 +68,7 @@ ci_minutes_per_merge_7d|CI minutes per merged PR
 owner_decisions_open|Decisions waiting on you
 owner_decisions_overdue|Decisions past their due date
 upkeep_baseline_weeks|Baseline weeks before the first rule (of 8)
-daily_report_late_7d|Daily report late (over 16 h), 7 days'
+daily_report_late_7d|Missed daily report slots, 7 days'
 labels_json() { jq -R -s 'split("\n") | map(select(length > 0) | split("|") | {key: .[0], value: .[1]}) | from_entries' <<<"$LABELS"; }
 LBL="$(labels_json)"
 

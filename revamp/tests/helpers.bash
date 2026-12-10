@@ -1460,7 +1460,7 @@ report_receipt() { # -> the receipt as one JSON line, or a RED or INCOMPLETE rea
     || { red "the daily report receipt has no valid published time and history"; return; }
   [ -n "$DAILY_REPORT_URL" ] && [ -n "${REVAMP_DAILY_REPORT_READER:-}" ] || { incomplete "configure the private page and publication reader"; return; }
   page="$("$REVAMP_DAILY_REPORT_READER" "$DAILY_REPORT_URL")" || { incomplete "could not read the published page"; return; }
-  jq -e --argjson receipt "$j" '.url == $receipt.url and .published == $receipt.published' <<<"$page" >/dev/null || { red "page publication differs from receipt"; return; }
+  jq -se --argjson receipt "$j" 'length == 1 and (.[0] | .url == $receipt.url and .published == $receipt.published)' <<<"$page" >/dev/null || { red "page publication differs from receipt"; return; }
   printf '%s\n' "$j"
 }
 story_S20() {

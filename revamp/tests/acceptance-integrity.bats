@@ -588,6 +588,12 @@ pr_edit() { jq "$1" "$T/gh-prs.json" >"$T/p2" && mv "$T/p2" "$T/gh-prs.json"; }
   pr_edit '. + [.[0] + {number:8}, .[0] + {number:9,mergedAt:"2026-10-01T11:59:59Z"}]'
   REVAMP_GAUGES='prs_14d_closing_issue_pct|S05|pct|up|100' run_metrics --dry-run
   gauge prs_14d_closing_issue_pct | jq -e '.readable and .value == 50'
+  pr_edit '.[0].closingIssuesReferences[0].url = "https://github.com/other/repo/issues/12"'
+  REVAMP_GAUGES='prs_14d_closing_issue_pct|S05|pct|up|100' run_metrics --dry-run
+  gauge prs_14d_closing_issue_pct | jq -e '.readable and .value == 0'
+  pr_edit 'map(.mergedAt = "2026-10-01T11:59:59Z")'
+  REVAMP_GAUGES='prs_14d_closing_issue_pct|S05|pct|up|100' run_metrics --dry-run
+  gauge prs_14d_closing_issue_pct | jq -e '.readable == false'
 }
 
 @test "S05 positive: Closes #N and two distinct judges at 8+ in two rounds on the head pass" {

@@ -1405,13 +1405,28 @@ run_receipt() { # tsv: the receipt run.sh writes for it
   run python3 -I "$REAL_DIR/dashboard_prestart.py" "$pre" "$str" "$T/st2.json"
   [ "$status" -eq 0 ]
   jq -r .questions <<<"$output" | grep -q '<td>U5</td>.*<td>closed</td>'
-  # an unset rollout date and an unmeasured guard each need a row
-  grep -v -e '^first_rule_change' -e '^#1675' "$pre" >"$T/pre.tsv"
-  awk -F'\t' -v OFS='\t' '{ sub(/,first_rule_change/, "", $4); sub(/,#1675/, "", $4) } { print }' "$str" >"$T/str.tsv"
-  run python3 -I "$REAL_DIR/dashboard_prestart.py" "$T/pre.tsv" "$T/str.tsv"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"rollout date first_rule_change is unset and has no prestart row"* ]]
-  [[ "$output" == *"METRICS.md 'Not measured yet' names #1675, which has no prestart row"* ]]
+  # Each missing wait must fail even when its stream entry is also removed.
+  for id in first_rule_change judge_gate_active '#1675' '#1676' O1; do
+    awk -F'\t' -v id="$id" '$1 != id' "$pre" >"$T/pre.tsv"
+    awk -F'\t' -v OFS='\t' -v id="$id" '{ gsub("," id, "", $4); print }' "$str" >"$T/str.tsv"
+    run python3 -I "$REAL_DIR/dashboard_prestart.py" "$T/pre.tsv" "$T/str.tsv"
+    [ "$status" -eq 1 ]
+    case "$id" in
+      O1) [[ "$output" == *"stablyai/orca#60746 has no prestart question"* ]] ;;
+      '#'* ) [[ "$output" == *"METRICS.md 'Not measured yet' names $id, which has no prestart row"* ]] ;;
+      *) [[ "$output" == *"rollout date $id is unset and has no prestart row"* ]] ;;
+    esac
+  done
+  # Remove each owner lock from an isolated copy of the decision register.
+  mkdir -p "$T/plan/data"
+  cp "$REAL_DIR"/dashboard_{prestart,stories}.py "$REAL_DIR"/{METRICS,STORIES}.md "$T/plan/"
+  cp "$REAL_DIR/data/rollout.tsv" "$T/plan/data/"
+  for id in first_rule_change judge_gate_active; do
+    awk -F'\t' -v id="$id" '$1 != id' "$REAL_DIR/decisions.tsv" >"$T/plan/decisions.tsv"
+    run python3 -I "$T/plan/dashboard_prestart.py" "$pre" "$str"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"rollout date $id is unset and has no decision row"* ]]
+  done
   # an active task, gate or decision without an owner or a task
   awk -F'\t' -v OFS='\t' '$1 == "#1670" { $4 = "-" } $1 == "D3" { $5 = "-" } { print }' "$pre" >"$T/pre.tsv"
   run python3 -I "$REAL_DIR/dashboard_prestart.py" "$T/pre.tsv" "$str"

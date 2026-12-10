@@ -30,6 +30,12 @@ setup() {
   export REVAMP_JOB_FEATURES="$T/job-features.txt" REVAMP_TODAY=2026-11-04
   export REVAMP_GOAL_LOG="$T/goal-retros.jsonl" REVAMP_PLAN_REPOS="fixture/one"
   export REVAMP_MEMORY_SERVICE_SRC="$T/mms"
+  export REVAMP_DAILY_REPORT_START=2026-12-06 REVAMP_DAILY_REPORT_TZ=UTC
+  export REVAMP_DAILY_REPORT_URL=https://claude.ai/artifact/AbCdEf123
+  export REVAMP_DAILY_REPORT_READER="$T/bin/read-report"
+  stub read-report <<'SH'
+[ "$1" = "https://claude.ai/artifact/AbCdEf123" ] && cat "$FIX/page.json"
+SH
   export REVAMP_DAILY_REPORT="$T/daily.json" REVAMP_AGENT_MATRIX="$T/agents.tsv"
   export REVAMP_RESTORE_RECEIPT="$T/restore.tsv" REVAMP_TASK_MIGRATION="$T/task-migration.tsv"
   export REVAMP_ROLLOUT="$T/rollout.tsv" REVAMP_LAUNCHD_RESTORE_RECEIPT="$T/launchd-restore.tsv"
@@ -2079,6 +2085,37 @@ daily_report() { # published time [earlier history times...]; writes a good rece
   local pub="$1"; shift
   jq -n --arg p "$pub" --args '{url: "https://claude.ai/artifact/AbCdEf123", published: $p, pivots_first: true,
     prs: [{repo: "fyodoriv/agentbrew", number: 1669}], history: ($ARGS.positional + [$p])}' "$@" >"$REVAMP_DAILY_REPORT"
+  jq '{url,published}' "$REVAMP_DAILY_REPORT" >"$T/page.json"
+}
+
+@test "daily coverage detects missed reports in sparse and truncated history and verifies publication" {
+  metrics_fixture
+  export REVAMP_DAILY_REPORT_START=2026-11-30
+  daily_report 2026-12-07T09:00:00Z 2026-11-30T18:00:00Z
+  run story_S20; [ "$status" -eq 1 ]
+  REVAMP_GAUGES='daily_report_late_7d|S20|times|down|0' run_metrics --dry-run
+  gauge daily_report_late_7d | jq -e '.value == 12'
+  daily_report 2026-12-07T09:00:00Z
+  run story_S20; [ "$status" -eq 1 ]
+  REVAMP_GAUGES='daily_report_late_7d|S20|times|down|0' run_metrics --dry-run
+  gauge daily_report_late_7d | jq -e '.value == 13'
+  twice_daily
+  run story_S20; [ "$status" -eq 0 ]
+  REVAMP_GAUGES='daily_report_late_7d|S20|times|down|0' run_metrics --dry-run
+  gauge daily_report_late_7d | jq -e '.value == 0'
+  echo '{"url":"https://claude.ai/artifact/invented","published":"2026-12-07T09:00:00Z"}' >"$T/page.json"
+  run story_S20; [ "$status" -eq 1 ]
+  rm "$T/page.json"
+  run story_S20; [ "$status" -eq 2 ]
+}
+
+@test "daily coverage detects missed reports from the first evening deadline" {
+  export REVAMP_DAILY_REPORT_START=2026-12-07
+  run story_S20; [ "$status" -eq 2 ]; [[ "$output" == *"first evening"* ]]
+  STORY_NOW=$(jq -nr '"2026-12-07T19:00:00Z"|fromdateiso8601')
+  run story_S20; [ "$status" -eq 1 ]; [[ "$output" == *"no daily report"* ]]
+  daily_report 2026-12-07T18:00:00Z
+  run story_S20; [ "$status" -eq 0 ]
 }
 
 @test "S20 positive: a report published 12 hours ago with pivots first passes" {

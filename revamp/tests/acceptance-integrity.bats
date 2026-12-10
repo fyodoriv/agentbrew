@@ -2160,6 +2160,7 @@ twice_daily() { # skipped times...: a receipt published at 9 am and 6 pm UTC fro
   run story_S20; [ "$status" -eq 1 ]; [[ "$output" == *"16 h 59 min old"* ]]
   daily_report 2026-12-06T21:26:40Z
   run story_S20; [ "$status" -eq 0 ]
+  export REVAMP_DAILY_REPORT_START=2026-11-30
   # every 9 am and 6 pm report for 7 days: the night gap is 15 h, under the 16 h limit
   twice_daily
   run story_S20; [ "$status" -eq 0 ]
@@ -2168,10 +2169,10 @@ twice_daily() { # skipped times...: a receipt published at 9 am and 6 pm UTC fro
   run story_S20; [ "$status" -eq 0 ]
   # two missed reports in 7 days are two late gaps
   twice_daily 2026-12-03T18:00:00Z 2026-12-05T09:00:00Z
-  run story_S20; [ "$status" -eq 1 ]; [[ "$output" == *"late (over 16 h) 2 times"* ]]
+  run story_S20; [ "$status" -eq 1 ]; [[ "$output" == *"missed 2 slots"* ]]
   # once a day (the old rule) is late every day
   daily_report 2026-12-07T09:00:00Z 2026-12-01T18:00:00Z 2026-12-02T18:00:00Z 2026-12-03T18:00:00Z 2026-12-04T18:00:00Z 2026-12-05T18:00:00Z 2026-12-06T18:00:00Z
-  run story_S20; [ "$status" -eq 1 ]; [[ "$output" == *"late (over 16 h)"* ]]
+  run story_S20; [ "$status" -eq 1 ]; [[ "$output" == *"missed"* ]]
 }
 
 @test "S20 unavailable evidence: a receipt that is not JSON or empty is incomplete" {
@@ -2886,8 +2887,8 @@ daily_report_age_h|S20|hours|down|16' run_metrics --dry-run
   [ "$status" -eq 0 ]
   gauge daily_report_late_7d | jq -e '.readable == false and (has("value") | not)'
   gauge daily_report_age_h | jq -e '.readable == false'
-  # a fresh receipt, published 12 h ago, still reads 0 late
-  daily_report 2026-12-07T01:26:40Z
+  # complete coverage reads zero misses
+  twice_daily
   REVAMP_GAUGES='daily_report_late_7d|S20|times|down|0' run_metrics --dry-run
   gauge daily_report_late_7d | jq -e '.readable == true and .value == 0'
 }

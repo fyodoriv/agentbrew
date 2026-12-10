@@ -1459,11 +1459,16 @@ owner_minutes_windows() {
   [ -z "$(cutoff_problem <<<"$out")" ] || return 1
   jq -er --arg today "$TODAY" --argjson n "$1" 'def day: strptime("%Y-%m-%d") | mktime;
     (.first_rule_change | day) as $cut
-    | [.weeks[] | select(.complete == true)] | sort_by(.start) | .[-$n:]
+    | [.weeks[] | select(.complete == true)] | sort_by(.start) as $weeks
+    | ($weeks | map(select((.start | day) + 604800 <= $cut)) | .[-4:]) as $pre
+    | $weeks[-$n:]
     | if length == $n and all(.owner_minutes | type == "number" and . >= 0)
         and all((.start | day) >= $cut)
         and (($today | day) - ((.[-1].start | day) + 604800) < 7 * 86400)
-      then [range(0; $n; 4) as $i | .[$i:$i + 4] | map(.owner_minutes) | add / 4] | @tsv
+      then [range(0; $n; 4) as $i | .[$i:$i + 4] | map(.owner_minutes) | add / 4] + (if $n == 8 then
+        [if ($pre | length) == 4 and ($pre | all(.owner_minutes | type == "number" and . >= 0))
+         then ($pre | map(.owner_minutes) | add / 4) else "missing" end]
+        else [] end) | @tsv
       else error("no owner minutes") end' <<<"$out" 2>/dev/null
 }
 # The gauge: the latest 4 post-change weeks, an early signal only.
@@ -1471,11 +1476,13 @@ owner_minutes_mean() { owner_minutes_windows 4; }
 # The story: 4-week noise is about 80 minutes, so S21 needs 8 post-change weeks
 # with both 4-week means at most OWNER_MINUTES_MAX.
 story_S21() {
-  local m a b
+  local m a b baseline
   command -v upkeep-report >/dev/null 2>&1 || { red "no upkeep-report command yet (M3), so owner minutes are not measured"; return; }
   m="$(owner_minutes_windows 8)" || { red "the upkeep report has no valid owner_minutes for the 8 weeks after the locked first rule change, the latest ended within 7 days"; return; }
-  IFS=$'\t' read -r a b <<<"$m"
-  awk -v a="$a" -v b="$b" -v x="$OWNER_MINUTES_MAX" 'BEGIN { exit !(a <= x && b <= x) }' \
+  IFS=$'\t' read -r a b baseline <<<"$m"
+  [ "$baseline" != missing ] || { incomplete "owner minutes need four complete pre-change baseline weeks (target $OWNER_MINUTES_MAX)"; return; }
+  echo "owner minutes average $a then $b (baseline $baseline, target $OWNER_MINUTES_MAX)"
+  awk -v baseline="$baseline" -v a="$a" -v b="$b" -v x="$OWNER_MINUTES_MAX" 'BEGIN { exit !(a <= x && b <= x && a < baseline && b < baseline) }' \
     || { red "owner minutes average $a then $b a week over the 8 weeks since the first rule change (target $OWNER_MINUTES_MAX in both 4-week halves)"; return; }
 }
 

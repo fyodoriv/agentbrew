@@ -2523,6 +2523,69 @@ net_upkeep_pct_of_baseline|S04|pct|down|25' run_metrics --dry-run
   [ "$(upkeep_baseline_weeks)" = 8 ]
 }
 
+# ------------------------------------------- decisions use unrounded readings
+# A pass/pivot decision is computed before rounding and sent as its own field,
+# so a display value at the line can no longer hide a triggered rule (#1710).
+
+@test "rounding preserves threshold decisions: 25.09% upkeep reads 25.0 but fails the S04 success line" {
+  metrics_fixture
+  # baseline 2500 a week (10000 per 4 weeks); current 2509 -> 25.09%
+  upkeep_fixture 2500 627 0 0 628 0 0 627 0 0 627 0 0
+  REVAMP_GAUGES='net_upkeep_pct_of_baseline|S04|pct|down|25|60' run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  gauge net_upkeep_pct_of_baseline | jq -e '.value == 25.0 and .success_met == false and .pivot_met == false'
+  # exactly 25.0 keeps the documented side (at most 25.0 passes)
+  upkeep_fixture 2500 625 0 0 625 0 0 625 0 0 625 0 0
+  REVAMP_GAUGES='net_upkeep_pct_of_baseline|S04|pct|down|25|60' run_metrics --dry-run
+  gauge net_upkeep_pct_of_baseline | jq -e '.value == 25.0 and .success_met == true'
+}
+
+@test "rounding preserves threshold decisions: 60.09% upkeep reads 60.0 but fires the S04 pivot" {
+  metrics_fixture
+  upkeep_fixture 2500 1502 0 0 1503 0 0 1502 0 0 1502 0 0
+  REVAMP_GAUGES='net_upkeep_pct_of_baseline|S04|pct|down|25|60' run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  gauge net_upkeep_pct_of_baseline | jq -e '.value == 60.0 and .pivot_met == true'
+  # exactly 60.0 stays off the pivot side (the pivot fires strictly past 60)
+  upkeep_fixture 2500 1500 0 0 1500 0 0 1500 0 0 1500 0 0
+  REVAMP_GAUGES='net_upkeep_pct_of_baseline|S04|pct|down|25|60' run_metrics --dry-run
+  gauge net_upkeep_pct_of_baseline | jq -e '.value == 60.0 and .pivot_met == false'
+}
+
+@test "rounding preserves threshold decisions: 5 reverts in 99 merged PRs reads 5.0% but fires the >5% stop" {
+  metrics_fixture; stub_gh_files
+  jq -n '[range(20) | {number: ., createdAt: "2026-12-01T00:00:00Z", mergedAt: "2026-12-01T01:00:00Z"}]
+    | map(. + {body: "", closingIssuesReferences: [], comments: [], headRefOid: "abc1234", statusCheckRollup: []})' >"$T/gh-prs.json"
+  echo x >"$T/apps/tooling/agentbrew/r1"; git -C "$T/apps/tooling/agentbrew" add -A; git -C "$T/apps/tooling/agentbrew" commit -qm "Revert first"
+  REVAMP_GAUGES='reverted_merges_14d_pct|health|pct|down|2|5' run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  # 1 of 20 is exactly 5.0%: the pivot fires strictly past 5
+  gauge reverted_merges_14d_pct | jq -e '.value == 5.0 and .success_met == false and .pivot_met == false'
+  jq -n '[range(99) | {number: ., createdAt: "2026-12-01T00:00:00Z", mergedAt: "2026-12-01T01:00:00Z"}]
+    | map(. + {body: "", closingIssuesReferences: [], comments: [], headRefOid: "abc1234", statusCheckRollup: []})' >"$T/gh-prs.json"
+  local f
+  for f in 2 3 4 5; do echo "$f" >"$T/apps/tooling/agentbrew/r$f"; git -C "$T/apps/tooling/agentbrew" add -A; git -C "$T/apps/tooling/agentbrew" commit -qm "Revert more $f"; done
+  REVAMP_GAUGES='reverted_merges_14d_pct|health|pct|down|2|5' run_metrics --dry-run
+  # 5 of 99 is 5.05%: reads 5.0, hides its trigger only without the pivot field
+  gauge reverted_merges_14d_pct | jq -e '.value == 5.0 and .pivot_met == true'
+}
+
+@test "rounding preserves threshold decisions: a report 36 h 1 s old reads 36.0 but fails the S20 line" {
+  metrics_fixture
+  daily_report 2026-12-06T01:26:39Z # 36 h 1 s before STORY_NOW
+  REVAMP_GAUGES='daily_report_age_h|S20|hours|down|36' run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  gauge daily_report_age_h | jq -e '.value == 36.0 and .success_met == false'
+  # exactly 36 h old keeps the documented side (at most 36 h passes)
+  daily_report 2026-12-06T01:26:40Z
+  REVAMP_GAUGES='daily_report_age_h|S20|hours|down|36' run_metrics --dry-run
+  gauge daily_report_age_h | jq -e '.value == 36.0 and .success_met == true'
+  # an unreadable gauge carries no decision fields
+  rm "$T/daily.json"
+  REVAMP_GAUGES='daily_report_age_h|S20|hours|down|36' run_metrics --dry-run
+  gauge daily_report_age_h | jq -e '.readable == false and (has("success_met") | not) and (has("pivot_met") | not)'
+}
+
 # ------------------------------------------------------- counts keep evidence
 # A count gauge must not turn malformed evidence into a healthy number, and its
 # identities are repo-qualified, so the same id in two repos counts twice (#1708).

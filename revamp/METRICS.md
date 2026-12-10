@@ -22,11 +22,13 @@ Two events, both content-free:
 | Event | Properties | One per |
 |---|---|---|
 | `revamp.story` | `story` (S01…S23), `status` (green, red, incomplete), `green` (true/false) | story, per run |
-| `revamp.gauge` | `story` (S01…S23 or `health`), `name`, `value`, `unit`, `direction` (up = higher is better), `target`, `readable` | gauge, per run |
+| `revamp.gauge` | `story` (S01…S23 or `health`), `name`, `value`, `unit`, `direction` (up = higher is better), `target`, `readable`, `success_met` (true/false), `pivot_met` (true/false, gauges with a documented pivot only) | gauge, per run |
 
 Both carry `run_id` (one per run), `suite_rev` (the suite's commit) and agentbrew's random install id.
 They never carry names, paths, titles or the reasons from `run.sh`. Every property must be a number, a boolean or a short token (`[A-Za-z0-9_.:$-]`, at most 64 characters). An event with any other value is dropped, nothing is sent and the run exits 5.
 A gauge whose evidence cannot be read (GitHub down, a tool not built yet) is sent as `readable: false` with no value. It is never sent as 0. The dashboard shows it as "not readable yet".
+
+A pass or pivot decision never uses the rounded display value: `success_met` says whether the unrounded reading meets `target` (down: at or under; up: at or over), and each gauge with a documented pivot line sends `pivot_met` for the unrounded reading (down: strictly past the pivot; up: strictly under it). So 25.09% upkeep reads `value: 25.0` with `success_met: false`, and 5 reverts in 99 merged PRs reads `5.0` with `pivot_met: true`.
 
 ### When it sends
 

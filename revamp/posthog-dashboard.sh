@@ -121,7 +121,7 @@ cmd_tiles() {
       i=$((i + 1))
     done < <(cut -d'|' -f2 <<<"$rows" | grep -E '^S[0-9]+$' | sort -u -V)
     local name unit dir target
-    while IFS='|' read -r name s unit dir target; do
+    while IFS='|' read -r name s unit dir target _; do
       [ "$s" = health ] || continue
       jq -n --arg n "$name" --argjson lbl "$LBL" --arg u "$unit" --arg d "$dir" --arg t "$target" --argjson q "$(trend "$name")" --argjson o "$i" \
         '{name: ("Revamp health: " + ($lbl[$n] // $n)), order: $o, query: $q,

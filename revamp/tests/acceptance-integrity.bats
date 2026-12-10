@@ -2654,6 +2654,60 @@ owner_decisions_open|health|decisions|down|0' run_metrics --dry-run
   gauge job_search_parity_pass | jq -e '.readable == true and .value == 2'
 }
 
+# --------------------------------------- tripwires at unrounded boundaries
+# A tripwire (a pass/pivot decision or the story) sees the unrounded value, so
+# the gauge and its story agree at every boundary (#1686).
+
+@test "tripwires compare unrounded valid evidence: a 36 h 1 s old report is red and its gauge breaches" {
+  metrics_fixture
+  daily_report 2026-12-06T01:26:39Z # 36 h 1 s before STORY_NOW
+  run story_S20
+  [ "$status" -eq 1 ]; [[ "$output" == *"36 h 0 min old"* ]]
+  REVAMP_GAUGES='daily_report_age_h|S20|hours|down|36' run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  # the display reads 36.0, on the target; the unrounded decision still breaches
+  gauge daily_report_age_h | jq -e '.value == 36.0 and .success_met == false'
+}
+
+@test "tripwires compare unrounded valid evidence: a future publication is unreadable, never 0 late" {
+  metrics_fixture
+  daily_report 2026-12-08T13:26:40Z # 24 h in the future
+  run story_S20
+  [ "$status" -eq 1 ]; [[ "$output" == *"future"* ]]
+  REVAMP_GAUGES='daily_report_late_7d|S20|times|down|0
+daily_report_age_h|S20|hours|down|36' run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  gauge daily_report_late_7d | jq -e '.readable == false and (has("value") | not)'
+  gauge daily_report_age_h | jq -e '.readable == false'
+  # a fresh receipt, published exactly 36 h ago, still reads 0 late
+  daily_report 2026-12-07T01:26:40Z
+  REVAMP_GAUGES='daily_report_late_7d|S20|times|down|0' run_metrics --dry-run
+  gauge daily_report_late_7d | jq -e '.readable == true and .value == 0'
+}
+
+@test "tripwires compare unrounded valid evidence: 6 reverts in 119 merges is 5.042%, past the 5 percent pivot" {
+  metrics_fixture; stub_gh_files
+  jq -n '[range(119) | {number: ., createdAt: "2026-12-01T00:00:00Z", mergedAt: "2026-12-01T01:00:00Z"}]
+    | map(. + {body: "", closingIssuesReferences: [], comments: [], headRefOid: "abc1234", statusCheckRollup: []})' >"$T/gh-prs.json"
+  local f
+  for f in 1 2 3 4 5 6; do echo "$f" >"$T/apps/tooling/agentbrew/r$f"; git -C "$T/apps/tooling/agentbrew" add -A; git -C "$T/apps/tooling/agentbrew" commit -qm "Revert something $f"; done
+  REVAMP_GAUGES='reverted_merges_14d_pct|health|pct|down|2|5' run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  # 5.042% reads 5.0, on neither documented side when rounded; unrounded it breaches the pivot
+  gauge reverted_merges_14d_pct | jq -e '.value == 5.0 and .pivot_met == true'
+}
+
+@test "tripwires compare unrounded valid evidence: a conventional revert subject counts one revert" {
+  metrics_fixture; stub_gh_files
+  jq -n '[range(40) | {number: ., createdAt: "2026-12-01T00:00:00Z", mergedAt: "2026-12-01T01:00:00Z"}]
+    | map(. + {body: "", closingIssuesReferences: [], comments: [], headRefOid: "abc1234", statusCheckRollup: []})' >"$T/gh-prs.json"
+  echo x >"$T/apps/tooling/agentbrew/x"; git -C "$T/apps/tooling/agentbrew" add -A; git -C "$T/apps/tooling/agentbrew" commit -qm "revert: accidental scaffold removal"
+  REVAMP_GAUGES='reverted_merges_14d_pct|health|pct|down|2|5' run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  # 1 of 40 is 2.5%: counted once, past the 2% success line, short of the 5% pivot
+  gauge reverted_merges_14d_pct | jq -e '.value == 2.5 and .success_met == false and .pivot_met == false'
+}
+
 stub_posthog() { # curl stub: run query -> ph-run.json, tile queries -> ph-tile.json, dashboards -> ph-dash*.json
   stub curl <<'SH'
 cat >/dev/null; body=""; m=GET; url=""

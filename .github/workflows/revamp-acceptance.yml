@@ -3,15 +3,11 @@ name: Revamp acceptance controls
 # Runs the revamp negative controls (revamp/tests/acceptance-integrity.bats).
 # Each story check runs against fixtures: stub commands first on PATH and small
 # git repos. The live story run (revamp/tests/stories.bats) reads this Mac and
-# GitHub, so it stays local (bash revamp/run.sh).
+# GitHub, so it stays local (bash revamp/run.sh). The scripts are macOS-only
+# (BSD date -j, plutil, launchctl), so the job runs on a macOS runner.
 
 on:
   pull_request:
-    branches: [main]
-    paths:
-      - "revamp/**"
-      - ".github/workflows/revamp-acceptance.yml"
-  push:
     branches: [main]
     paths:
       - "revamp/**"
@@ -24,13 +20,13 @@ permissions:
 jobs:
   controls:
     name: Revamp negative controls
-    runs-on: ubuntu-latest
+    runs-on: macos-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Install bats and ripgrep
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq bats ripgrep
+        run: brew install bats-core ripgrep
       - name: Run the negative controls
         run: bats --print-output-on-failure revamp/tests/acceptance-integrity.bats

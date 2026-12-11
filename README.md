@@ -388,7 +388,7 @@ The above list is anchored to the 4 failure-mode scenarios pinned in `src/add-so
 
 ## Agentfile
 
-A declarative manifest — like `Brewfile` for Homebrew. Catalog items use shorthand names; custom servers use the full spec. Both sync identically.
+A declarative manifest — like `Brewfile` for Homebrew. Catalog items use shorthand names; custom servers use the full spec. Both sync identically. The built-in catalog pins npm server packages to exact versions.
 
 ```yaml
 # Agentfile.yaml

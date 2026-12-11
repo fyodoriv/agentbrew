@@ -520,6 +520,14 @@ describe("catalog MCP smoke calls", () => {
     expect(missing).toEqual([]);
   });
 
+  it("pins the npm package for each npx MCP server", () => {
+    mockLoadState.mockReturnValue(makeState());
+    for (const server of loadCatalog().mcp_servers.filter((entry) => entry.command === "npx")) {
+      const pkg = server.args?.find((arg) => !arg.startsWith("-"));
+      expect(pkg, server.name).toMatch(/@\d+\.\d+\.\d+$/u);
+    }
+  });
+
   it("requires explicit selection for local browser servers", () => {
     mockLoadState.mockReturnValue(makeState());
     const recommended = loadCatalog().mcp_servers.filter((server) => server.recommended);
@@ -587,7 +595,7 @@ describe("code-context MCP catalog entries", () => {
 
     expect(context7?.recommended).toBe(true);
     expect(context7?.command).toBe("npx");
-    expect(context7?.args).toContain("@upstash/context7-mcp@latest");
+    expect(context7?.args).toContainEqual(expect.stringMatching(/^@upstash\/context7-mcp@/u));
     expect(context7?.smokeCall?.tool).toBe("resolve-library-id");
   });
 

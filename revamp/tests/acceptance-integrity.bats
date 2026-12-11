@@ -23,7 +23,7 @@ setup() {
   export GIT_AUTHOR_NAME=fixture GIT_AUTHOR_EMAIL=fixture@example.com
   export GIT_COMMITTER_NAME=fixture GIT_COMMITTER_EMAIL=fixture@example.com
   export REVAMP_APPS="$T/apps" REVAMP_HOME="$T/home" REVAMP_REF=HEAD
-  export REVAMP_GH_REPOS="fixture/one" REVAMP_TASKS_APPS="app1"
+  export REVAMP_APP_GH_OWNER=fixture REVAMP_GH_REPOS="fixture/one" REVAMP_TASKS_APPS="app1"
   export REVAMP_MANIFEST="$T/manifest.tsv" REVAMP_DECISIONS="$T/decisions.tsv"
   export REVAMP_LAUNCHD_SNAPSHOT="$T/launchd-before-M7.tsv" REVAMP_DEFAULTS_JSON="$T/defaults.json"
   export REVAMP_LABEL_MAP="$T/label-map.tsv" REVAMP_BREW_PROFILES="$T/brew-profiles.tsv"
@@ -34,7 +34,7 @@ setup() {
   export REVAMP_RESTORE_RECEIPT="$T/restore.tsv" REVAMP_TASK_MIGRATION="$T/task-migration.tsv"
   export REVAMP_ROLLOUT="$T/rollout.tsv" REVAMP_LAUNCHD_RESTORE_RECEIPT="$T/launchd-restore.tsv"
   export REVAMP_DOTFILES_BUNDLE_RECEIPT="$T/dotfiles-bundle.tsv" REVAMP_WORKERS="$T/workers.tsv"
-  printf 'change\tdate\nfirst_rule_change\t2026-10-05\njudge_gate_active\t2026-10-01\n' >"$REVAMP_ROLLOUT"
+  printf 'change\tdate\nfirst_rule_change\t2026-10-05\njudge_gate_active\t2026-10-01T12:00:00Z\n' >"$REVAMP_ROLLOUT"
   export FIX="$T"
   mkdir -p "$T/launchd/args" "$T/launchd/denied"
   cp "$REAL_DIR/replacements.tsv" "$REVAMP_MANIFEST"
@@ -95,7 +95,7 @@ case "$1 $2" in
   "pr list") cat "$FIX/gh-prs.json" ;;
   "issue list") case " $* " in
       *" --label plan "*) cat "$FIX/gh-plan.json" 2>/dev/null || echo '[{"number":1}]' ;;
-      *" --label tasks.md --state all "*) cat "$FIX/gh-task-issues.json" 2>/dev/null || echo '[{"number":12}]' ;;
+      *" --label tasks.md --state all "*) cat "$FIX/gh-task-issues.json" 2>/dev/null || echo '[{"number":12,"comments":[{"author":{"login":"fixture"},"body":"Requested: https://github.com/fixture/one/pull/7"}]}]' ;;
       *) cat "$FIX/gh-issues.json" ;;
     esac ;;
   "pr view") line="$(awk -v u="$3" '$1 == u' "$FIX/pr-states")"
@@ -164,7 +164,7 @@ upkeep_fixture() {
 upkeep_edit() { jq "$1" "$T/upkeep.json" >"$T/u2" && mv "$T/u2" "$T/upkeep.json"; }
 
 # Moves the first rule change in both the report and the locked rollout.tsv.
-move_cutoff() { upkeep_edit ".first_rule_change = \"$1\""; printf 'change\tdate\nfirst_rule_change\t%s\njudge_gate_active\t2026-10-01\n' "$1" >"$REVAMP_ROLLOUT"; }
+move_cutoff() { upkeep_edit ".first_rule_change = \"$1\""; printf 'change\tdate\nfirst_rule_change\t%s\njudge_gate_active\t2026-10-01T12:00:00Z\n' "$1" >"$REVAMP_ROLLOUT"; }
 
 # defaults stub over $T/defaults.db: "host domain key type value" (host any|current).
 stub_defaults() {
@@ -562,12 +562,39 @@ two_rounds() { # two judges at 9 and 8 in rounds 1 and 2, the last on the merged
 pr_body() { # body [resolved closing refs, default 1] [head] [checks JSON] [comment body]
   # The body text is also posted by the gate bot as a comment, the only place verdicts count.
   jq -n --arg b "$1" --argjson n "${2:-1}" --arg h "${3:-$PR_HEAD}" --argjson c "${4:-$GREEN_CHECKS}" --arg cm "${5:-}" \
-    '[{number: 7, body: $b, labels: [], mergedAt: "2026-11-01T01:00:00Z",
+    '[{number: 7, url:"https://github.com/fixture/one/pull/7", body: $b, labels: [], mergedAt: "2026-11-01T01:00:00Z",
        closingIssuesReferences: [range($n) | {number: 12, url: "https://github.com/fixture/one/issues/12"}],
        headRefOid: $h, commits: [{oid: "0000000aaaa"}, {oid: $h}], statusCheckRollup: $c,
        comments: [{author: {login: "github-actions"}, body: ($b + "\n" + $cm)}]}]' >"$T/gh-prs.json"
 }
 pr_edit() { jq "$1" "$T/gh-prs.json" >"$T/p2" && mv "$T/p2" "$T/gh-prs.json"; }
+
+@test "request provenance and gate bootstrap" {
+  stub_gh
+  pr_body "Closes #12"$'\n'"$(two_rounds)"
+  echo '[{"number":12,"author":{"login":"fixture"},"body":"Written by an agent"}]' >"$T/gh-task-issues.json"
+  run story_S05; [ "$status" -eq 1 ]
+  rm "$T/gh-task-issues.json"
+  pr_edit '.[0].comments = []'
+  printf 'judge_gate_bootstrap\thttps://github.com/fixture/one/pull/7\n' >>"$REVAMP_ROLLOUT"
+  run story_S05; [ "$status" -eq 0 ]
+  pr_edit '.[0] |= (.number = 8 | .url = "https://github.com/fixture/one/pull/8")'
+  run story_S05; [ "$status" -eq 1 ]; [[ "$output" == *"no complete PR-JUDGE"* ]]
+}
+
+@test "request gauge matches the eligible PRs" {
+  metrics_fixture; stub_gh
+  pr_body "Closes #12"
+  pr_edit '. + [.[0] + {number:8}, .[0] + {number:9,mergedAt:"2026-10-01T11:59:59Z"}]'
+  REVAMP_GAUGES='prs_14d_closing_issue_pct|S05|pct|up|100' run_metrics --dry-run
+  gauge prs_14d_closing_issue_pct | jq -e '.readable and .value == 50'
+  pr_edit '.[0].closingIssuesReferences[0].url = "https://github.com/other/repo/issues/12"'
+  REVAMP_GAUGES='prs_14d_closing_issue_pct|S05|pct|up|100' run_metrics --dry-run
+  gauge prs_14d_closing_issue_pct | jq -e '.readable and .value == 0'
+  pr_edit 'map(.mergedAt = "2026-10-01T11:59:59Z")'
+  REVAMP_GAUGES='prs_14d_closing_issue_pct|S05|pct|up|100' run_metrics --dry-run
+  gauge prs_14d_closing_issue_pct | jq -e '.readable == false'
+}
 
 @test "S05 positive: Closes #N and two distinct judges at 8+ in two rounds on the head pass" {
   pr_body "Closes #12"$'\n\n'"$(two_rounds)"; stub_gh
@@ -610,13 +637,13 @@ pr_edit() { jq "$1" "$T/gh-prs.json" >"$T/p2" && mv "$T/p2" "$T/gh-prs.json"; }
   stub_gh
   pr_body "Closes #12"$'\n'"$(two_rounds)"
   # one pre-gate PR with no verdicts beside one compliant post-gate PR
-  pr_edit '. + [.[0] + {number: 8, mergedAt: "2026-09-01T00:00:00Z", comments: []}]'
+  pr_edit '. + [.[0] + {number: 8, mergedAt: "2026-10-01T11:59:59Z", comments: []}]'
   run story_S05; [ "$status" -eq 0 ]
   # the same bad PR merged after activation holds the gate
   pr_edit '.[1].mergedAt = "2026-11-02T00:00:00Z"'
   run story_S05; [ "$status" -eq 1 ]; [[ "$output" == *"#8: no complete PR-JUDGE-VERDICT"* ]]
   # zero eligible PRs is incomplete, never 100%
-  pr_edit 'map(.mergedAt = "2026-09-01T00:00:00Z")'
+  pr_edit 'map(.mergedAt = "2026-10-01T11:59:59Z")'
   run story_S05; [ "$status" -eq 2 ]; [[ "$output" == *"no PR merged since the judge gate went on"* ]]
   # no locked activation date: the gate is not on, so nothing passes
   printf 'change\tdate\nfirst_rule_change\t2026-10-05\njudge_gate_active\t-\n' >"$REVAMP_ROLLOUT"
@@ -707,17 +734,50 @@ app_on_issues() { # app: its TASKS.md (two open tasks, one done) moved to issues
   local r="$T/apps/$1" rev
   rm -rf "$r" "$r.origin.git"
   mkrepo "$r"
-  printf '# Tasks\n\n- [ ] add export\n- [x] old done task\n- [ ] fix login\n' >"$r/TASKS.md"
+  printf '# Tasks\n\n- [ ] add export\n- [x] old done task\n' >"$r/TASKS.md"
+  git -C "$r" add TASKS.md; git -C "$r" commit -qm 'first task'
+  echo '- [ ] fix login' >>"$r/TASKS.md"
   git -C "$r" add -A; git -C "$r" commit -qm tasks; rev="$(git -C "$r" rev-parse --short HEAD)"
   git -C "$r" rm -q TASKS.md
   printf 'task_backend: github-issues\n' >"$r/Agentfile.yaml"
   git -C "$r" add -A; git -C "$r" commit -qm backend
   printf 'app\tsrc_rev\ttask\tissue\n%s\t%s\tadd export\t21\n%s\t%s\tfix login\t22\n' "$1" "$rev" "$1" "$rev" >"$REVAMP_TASK_MIGRATION"
-  jq -n --arg b "$FULL_ISSUE" '[{number: 21, body: $b}, {number: 22, body: $b}, {number: 5, body: ""}]' >"$T/gh-issues.json"
+  jq -n --arg b "$FULL_ISSUE" '[{number: 21, title: "add export", body: $b}, {number: 22, title: "fix login", body: $b}, {number: 5, body: ""}]' >"$T/gh-issues.json"
   stub_gh
 }
 migration_edit() { # awk program applied to the migration record
   awk -F'\t' -v OFS='\t' "$1" "$REVAMP_TASK_MIGRATION" >"$T/m2" && mv "$T/m2" "$REVAMP_TASK_MIGRATION"
+}
+
+@test "task migration keeps every task: a stale source that omits the final task is red" {
+  app_on_issues app1
+  local old
+  old="$(git -C "$T/apps/app1" rev-parse HEAD~2)"
+  migration_edit "NR == 2 { \$2 = \"$old\" } NR != 3"
+  run story_S07
+  [ "$status" -eq 1 ]; [[ "$output" == *"before removal"* ]]
+}
+
+@test "task migration keeps every task: an unrelated closed destination is red" {
+  app_on_issues app1
+  jq '.[1] += {title: "unrelated task", state: "CLOSED"}' "$T/gh-issues.json" >"$T/issues"
+  mv "$T/issues" "$T/gh-issues.json"
+  run story_S07
+  [ "$status" -eq 1 ]; [[ "$output" == *"#22"* ]]
+}
+
+@test "task migration keeps every task: a missing final row is red" {
+  app_on_issues app1; migration_edit 'NR != 3'
+  run story_S07
+  [ "$status" -eq 1 ]; [[ "$output" == *"lost 1 of 2"* ]]
+}
+
+@test "task migration keeps every task: complete rows with the checked-in header are green" {
+  app_on_issues app1
+  { head -1 "$REAL_DIR/data/task-migration.tsv"; tail -n +2 "$REVAMP_TASK_MIGRATION"; } >"$T/record"
+  mv "$T/record" "$REVAMP_TASK_MIGRATION"
+  run story_S07
+  [ "$status" -eq 0 ]
 }
 
 @test "S07 positive: an app on GitHub Issues with every task moved passes" {
@@ -2149,7 +2209,17 @@ twice_daily() { # skipped times...: a receipt published at 9 am and 6 pm UTC fro
 owner_minutes_fixture() { # eight owner_minutes values for the 8 weeks after a 2026-09-07 rule change
   upkeep_fixture 10 10 0 0 10 0 0 10 0 0 10 0 0
   move_cutoff 2026-09-07
-  upkeep_edit ".weeks |= [to_entries[] | if .key >= 4 then .value + {owner_minutes: ([$1, $2, $3, $4, $5, $6, $7, $8][.key - 4])} else .value end]"
+  upkeep_edit ".weeks |= [to_entries[] | if .key >= 4 then .value + {owner_minutes: ([$1, $2, $3, $4, $5, $6, $7, $8][.key - 4])} else .value + {owner_minutes: 300} end]"
+}
+
+@test "owner time proves a reduction" {
+  owner_minutes_fixture 220 220 220 220 220 220 220 220
+  upkeep_edit 'del(.weeks[0].owner_minutes)'
+  run story_S21; [ "$status" -eq 2 ]
+  upkeep_edit '.weeks[:4] |= map(.owner_minutes = 100)'
+  run story_S21; [ "$status" -eq 1 ]; [[ "$output" == *"baseline 100"* ]]
+  upkeep_edit '.weeks[:4] |= map(.owner_minutes = 300)'
+  run story_S21; [ "$status" -eq 0 ]; [[ "$output" == *"baseline 300"* ]]
 }
 
 @test "S21 positive: 8 post-change weeks with both 4-week means at most 230 pass" {
@@ -2637,11 +2707,11 @@ open_prs_older_7d|health|prs|down|0' run_metrics --dry-run
   REVAMP_GAUGES='prs_14d_two_judges_pct|S05|pct|up|100' run_metrics --dry-run
   gauge prs_14d_two_judges_pct | jq -e '.readable == true and .value == 50'
   # cohort: the bad PR merged before the gate went on reads 100, not 50
-  jq '.[1].mergedAt = "2026-09-01T00:00:00Z"' "$T/gh-prs.json" >"$T/p2" && mv "$T/p2" "$T/gh-prs.json"
+  jq '.[1].mergedAt = "2026-10-01T11:59:59Z"' "$T/gh-prs.json" >"$T/p2" && mv "$T/p2" "$T/gh-prs.json"
   REVAMP_GAUGES='prs_14d_two_judges_pct|S05|pct|up|100' run_metrics --dry-run
   gauge prs_14d_two_judges_pct | jq -e '.readable == true and .value == 100'
   # no eligible PR, or no locked activation date: unreadable, never 100
-  jq 'map(.mergedAt = "2026-09-01T00:00:00Z")' "$T/gh-prs.json" >"$T/p2" && mv "$T/p2" "$T/gh-prs.json"
+  jq 'map(.mergedAt = "2026-10-01T11:59:59Z")' "$T/gh-prs.json" >"$T/p2" && mv "$T/p2" "$T/gh-prs.json"
   REVAMP_GAUGES='prs_14d_two_judges_pct|S05|pct|up|100' run_metrics --dry-run
   gauge prs_14d_two_judges_pct | jq -e '.readable == false'
 }
@@ -3116,6 +3186,16 @@ restore_rehearsal_age_days|S23|days|down|30' run_metrics --dry-run
   printf '{"consent":"no","installId":"0b1c2d3e-aaaa-bbbb-cccc-0123456789ab"}\n' >"$M/logs/telemetry.json"
   run_metrics
   [ "$status" -eq 0 ]; [[ "$output" == *"not sent: agentbrew telemetry consent is not yes"* ]]
+  [ ! -e "$FIX/curl.body" ]; [ ! -e "$M/last-sync" ]
+}
+
+@test "metrics: dry run with consent no writes events and sends nothing" {
+  metrics_fixture
+  printf '{"consent":"no","installId":"0b1c2d3e-aaaa-bbbb-cccc-0123456789ab"}\n' >"$M/logs/telemetry.json"
+  run_metrics --dry-run
+  [ "$status" -eq 0 ]; [[ "$output" == *"dry run, nothing sent"* ]]
+  [[ "$output" != *"not sent: agentbrew telemetry consent is not yes"* ]]
+  [ -s "$M/events.jsonl" ]
   [ ! -e "$FIX/curl.body" ]; [ ! -e "$M/last-sync" ]
 }
 

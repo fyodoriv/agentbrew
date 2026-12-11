@@ -5,7 +5,7 @@ Q3	no (issues everywhere; comic-studio, sidequest and cashcast move to GitHub Is
 D1	dotfiles: remove the private-pattern lines from public root commit 53630a18 before M1, then tag	owner 2026-12-07	-	-
 R1	stream 0 readiness gate: three Astra 6.2 high judges (the owner's gate) score the prep work (M1 and the pre-start tasks); the result goes in the daily report	owner 2026-12-07, narrowed to stream 0 by the owner 2026-12-09	-	-
 R4	implementation readiness gate: when a stream's entry tasks close, three Astra 6.2 high judges re-score that stream before it starts; the result goes in the daily report	owner 2026-12-09 ('start prep, gate later')	-	-
-R2	PR judge gate bootstrap: the PR that installs the gate (#1670) is judged by the same rule run by hand (two judges, two rounds, verdict blocks in its body)	plan 2026-12-07, from the owner's gate rule	-	-
+R2	PR judge gate bootstrap: the PR that installs the gate (#1670) is judged by the same rule run by hand (two judges, two rounds, verdict blocks in its body). Lock its exact PR URL under judge_gate_bootstrap and its UTC merge timestamp under judge_gate_active in data/rollout.tsv	plan 2026-12-07, from the owner's gate rule	-	-
 R3	the coordinating session publishes the report twice a day, at 9 am and 6 pm, also on a day with no merge (it then says no merge)	owner 2026-12-09, was once each evening (plan 2026-12-07)	-	-
 D2	no dotfiles history rewrite and no force-push: the 4 matches in the first public commit are code comments and a check label, none in the current tree (owner viewed them)	owner 2026-12-09	-	-
 D3	HOMEBREW_TAP_TOKEN secret for fyodoriv/homebrew-tap; until then M4 does not start	pending owner step	2026-12-14	-

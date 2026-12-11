@@ -3,6 +3,9 @@
 This is reference detail for [`AGENTS.md`](../AGENTS.md). `AGENTS.md` keeps the
 rules; this file keeps the diagrams and tables they point to.
 
+For the user benefits and attention costs behind this layout, see the
+[feature guide](feature-guide.md).
+
 ## Repo layout
 
 ```
@@ -31,7 +34,7 @@ agentbrew/
 ├── docs/                           # Vision, competition research, user stories, RFCs
 ├── commands/agentbrew.md           # /agentbrew, built in: sync deploys it (src/sync/builtin-commands.ts)
 ├── Agentfile.yaml                  # Repo-local MCP/skill/source manifest for agentbrew work
-├── TASKS.md                        # Task queue
+├── .github/                        # Hosted checks and issue templates
 └── README.md
 ```
 

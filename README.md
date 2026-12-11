@@ -30,7 +30,10 @@ npm install -g agentbrew   # or install globally for faster startup + tab comple
 
 Requires Node.js 20.11+ and git.
 
-**First run:** In an interactive terminal, `agentbrew` auto-runs `init` — detects agents, installs recommended items, schedules background drift repair. In CI, pipes, and agents, it changes nothing and prints the command to run (`agentbrew init`). Opt out with `AGENTBREW_NO_AUTO_INIT=1`. `agentbrew config set autoRepair off` turns the background repair job off for good (`AGENTBREW_NO_AUTO_SYNC=1` does it for one run), and `AGENTBREW_NO_SHELL_HOOK=1` leaves your shell rc file alone (the one-step installer applies your answers).
+**First run:** In an interactive terminal, `agentbrew` auto-runs `init` — detects agents, installs recommended items, schedules background drift repair. In CI, pipes, and agents, it changes nothing and prints the command to run (`agentbrew init`). Opt out with `AGENTBREW_NO_AUTO_INIT=1`. `agentbrew config set autoRepair off` prevents new repair scheduling through init.
+Use `agentbrew auto-sync uninstall` to remove a job that already exists.
+`AGENTBREW_NO_AUTO_SYNC=1` opts out for one invocation.
+`AGENTBREW_NO_SHELL_HOOK=1` leaves your shell rc file alone.
 
 **One command after that:** `agentbrew` (no arguments) in the shell, or `/agentbrew` in an agent ([`commands/agentbrew.md`](commands/agentbrew.md)). It ships in the package, and every `agentbrew sync` deploys it, to Claude Code too without `ai-rules`.
 
@@ -57,13 +60,16 @@ If agentbrew saves you time, you can [sponsor its author on GitHub](https://gith
 
 ## Features
 
+Use the [feature guide](docs/feature-guide.md) to compare what Agentbrew
+can do, what each feature saves you, and how much attention it takes.
+
 Most developers use multiple AI coding tools. Each stores config in its own format (JSON, TOML, YAML, markdown). Add an MCP server: edit several config files. Add a skill: copy into each agent's skill directory.
 
 Something breaks silently: nobody notices until a tool stops working.
 
 - **One source of truth, every agent gets it.** Install once, deploy to every agent in its native format. Custom servers get the same treatment as catalog items.
 - **Self-healing.** Background drift checks every 30 minutes. If an agent update or manual edit breaks the deployed config, it auto-repairs.
-- **Never destroys your data.** Manual edits, user-added servers, custom rules — all survive every sync, update, and auto-repair.
+- **Managed ownership.** Sync uses ownership records to preserve user files and edits. Review the [sync rules](#sync) and preview before applying a change.
 - **Declarative.** Commit an `Agentfile.yaml` to your dotfiles; a fresh machine bootstraps in one command.
 - **Curated 200+-item catalog.** It holds skills from [Vercel][], [Anthropic][], [obra/superpowers][], [Every Compound Engineering][], [gstack][], [Supabase][], [Trail of Bits][], [slavingia/skills][], and [awesome-design-md][]. The team overlay adds more when enabled.
 - **Restore the last snapshot.** A real sync saves the previous configuration. Run `sync --rollback` to restore it. The CLI rejects `--rollback` and `--dry-run` together.
@@ -1120,6 +1126,9 @@ A host is an app that runs agents and changes where they read config. It is not 
 See [docs/COMPETITION.md](docs/COMPETITION.md) for the full analysis. Run `npm run docs:competition` after editing `docs/competition-snapshot.json`.
 
 ## CLI reference
+
+The [command-family map](docs/feature-guide.md#command-coverage) links
+every public family to the job it does. The examples below cover common commands.
 
 ```
 agentbrew                              The one start command: state, what needs you, Next: command

@@ -16,6 +16,7 @@ New top-level `docs/*.md` file? Add a row here in the same PR.
 |---|---|---|
 | [`../README.md`](../README.md) | What is agentbrew, how do I install it, which commands exist? | human |
 | [`../AGENTS.md`](../AGENTS.md) | How do I change this repo fast and safely? Commands, routing table, gotchas. | agent |
+| [Feature guide](feature-guide.md) | Which features save the most work for the attention they need? | human |
 | [`user-stories/`](user-stories/) | What should a user be able to do, step by step? | both |
 
 ## How-to guides

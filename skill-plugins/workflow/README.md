@@ -16,6 +16,21 @@ Select a skill by name. Either:
 The agentbrew repo's own `Agentfile.yaml` registers this directory as a local
 source (`./skill-plugins/workflow`).
 
+## Find a workflow
+
+| Job | Skills | What you handle |
+|---|---|---|
+| Set up a project or plan a change | `new-project`, `writing-plans`, `rfc`, `pre-register`, `failure-modes`, `to-issues` | Choose the outcome, scope, and success checks. |
+| Inspect code or product quality | `analyze`, `project-audit`, `strategic-review`, `git-diagnose-codebase`, `perf-review`, `cli-design`, `ui-ux-rankings`, `sourced-calculations` | Supply the evidence and decide which findings warrant a change. |
+| Guide implementation | `karpathy-disciplines`, `code-smells-aware`, `modern-web-guidance`, `ubiquitous-language`, `rule-to-lint`, `split-roles`, `confirm-setup-works` | Set acceptance criteria and review results. |
+| Run a longer work loop | `run-goal`, `iterate`, `grind`, `sweep`, `task-command-center`, `watch-issues` | Set boundaries, access, and a stopping condition. |
+| Get a focused second pass | `companion-researcher`, `companion-competitor-watch`, `companion-docs-sync`, `companion-skill-curate`, `companion-task-groom`, `companion-test-gaps` | Pick the question and decide what to do with the findings. |
+| Review, report, and hand off work | `review-pr`, `report-upstream`, `handoff`, `wrap-up` | Review any proposed changes or external submission. |
+| Handle a specific communication task | `readme`, `caveman`, `markdown-for-gdoc`, `browser-forms` | Supply the audience or form inputs and review the result. |
+
+Compare these workflows with configuration and recovery features in the
+[feature guide](../../docs/feature-guide.md).
+
 ## Rules for skills in this directory
 
 - Every skill ships a spec-valid `evals/evals.json`.

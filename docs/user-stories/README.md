@@ -1,8 +1,8 @@
 # Use Cases
 
-AgentBrew syncs skills, MCP servers, rules, commands, and instructions across every agent listed in `src/core/agents.yaml`. Every mutation auto-syncs — one command does everything.
+Agentbrew deploys shared skills, MCP servers, rules, commands, and instructions where each agent supports them. Check the [sync surfaces](../../README.md#sync-surfaces-per-agent).
 
-**Data safety guarantee:** AgentBrew never destroys data it didn't create. Your manual edits to agent config files — custom MCP servers, personal rules, edited commands — are preserved across every sync, update, and auto-repair cycle.
+**Data ownership.** Sync uses ownership records to preserve user configuration. Review the [sync rules](../../README.md#sync) and preview a change when you need to see exactly what it will touch.
 
 **Lifecycle status.** Each user story below is one of three states: shipped-and-staying, shipped-being-removed (⚠ marked inline), or planned. The full lifecycle map lives in [`docs/VISION.md` § "What We're Building — Status"](../VISION.md#what-were-building--status); the queue of in-flight work is in [GitHub issues](https://github.com/fyodoriv/agentbrew/issues?q=is%3Aissue+is%3Aopen+label%3Atasks.md). See [`VISION.md`](../VISION.md) for project direction.
 
@@ -28,11 +28,11 @@ Each story names its outcome metric (`**Metric**:`, a row in [`metrics.md`](../m
 | 14 | [Recommended changes](14-recommended-changes.md) | Get new recommended items after upgrade | `agentbrew install --recommended` |
 | 15 | [Add new agent](15-add-new-agent.md) | Deploy everything to a newly installed agent | `agentbrew init --force` |
 | 16 | [Agentfile & project config](16-agentfile-project-config.md) | Declarative manifest, project detection, per-file rules | `agentbrew init --from-state` |
-| 17 | [Existing setup](17-existing-setup.md) | Already have servers & skills — agentbrew preserves everything | `agentbrew init` |
+| 17 | [Existing setup](17-existing-setup.md) | Keep an existing setup while adopting shared tools | `agentbrew init` |
 | 18 | [Lint & validate](18-lint-validate.md) | Validate all config files before syncing | `agentbrew lint` |
 | 19 | [Export & import](19-export-import.md) | Move your setup to a new machine or share without git | `agentbrew export` / `agentbrew import --bundle` |
 | 20 | [Agent definitions](20-agent-definitions.md) | Write a persona once, deploy to every tool | `agentbrew sync --only agents` |
-| 21 | [Completions & hooks](21-completions-hooks.md) | Tab-complete + auto-sync on shell open and git checkout | `agentbrew completions install` |
+| 21 | [Completions & hooks](21-completions-hooks.md) | Shell completions and optional shell or Git hooks | `agentbrew completions install` |
 | 22 | [Lock & reproducible installs](22-lock-reproducible.md) | Pin sources to exact commits for team consistency | `agentbrew lock --verify` |
 | 23 | [Cross-repo discovery](23-cross-repo-discovery.md) | Commit an Agentfile; teammates run sync and get identical setup | `agentbrew sync` |
 | 24 | [Browse the catalog](24-browse-catalog.md) | See what skills, MCP servers, and rules are available | `agentbrew catalog` |

@@ -854,7 +854,7 @@
           ]
         }
       },
-      "description": "Theory: we believe less upkeep means less of the owner's own time (baseline: the first M3 upkeep-report reading; no earlier number is sourced). Success: ≤ 230; noise is about 80 minutes, so the story needs 8 post-change weeks, both 4-week means ≤ 230. Pivot: > 270 after 4 weeks of new rules: stop cutting tooling and ask where the time goes. See revamp/METRICS.md."
+      "description": "Theory: we believe less upkeep saves owner time (baseline: mean minutes in the last four complete weeks ending by the locked change). Success: both 4-week means below baseline and ≤ 230 across 8 post-change weeks. Pivot: > 270 after 4 weeks of new rules: stop cutting tooling and ask where the time goes. See revamp/METRICS.md."
     },
     {
       "name": "Revamp S22: use every tool in every agent I work with",

@@ -3353,3 +3353,23 @@ SH
   echo "$entry pass" >>"$T/home/agent-logs/kimi.txt"
   run story_S22; [ "$status" -eq 0 ]
 }
+
+@test "milestones obey their own entry and exit checks" {
+  local pre="$REAL_DIR/data/prestart.tsv"
+  awk -F'\t' 'NR > 1 { print $1 }' "$pre" | jq -Rn '[inputs | {(.) : "closed"}] | add | del(.U5) | .["#1704"]="open" | .D4="pending"' >"$T/st.json"
+  run python3 -I "$REAL_DIR/dashboard_prestart.py" "$pre" "$REAL_DIR/data/streams.tsv" "$T/st.json"
+  [ "$status" -eq 0 ]
+  jq -e '.milestone_waiting.M10 == [] and .milestone_waiting.M11 == ["#1704"] and .submission_waiting == {M12:["D4"], M14:["D4"]}' <<<"$output"
+}
+
+@test "prestart shows an exit for every milestone including research and pilots" {
+  run python3 -I "$REAL_DIR/dashboard_prestart.py" "$REAL_DIR/data/prestart.tsv" "$REAL_DIR/data/streams.tsv"
+  [ "$status" -eq 0 ]
+  jq -e '(.milestone_waiting | length) == 15 and (.streams | contains("<td>M2</td>") and contains("D7") and contains("D8") and (contains("<td></td></tr>") | not))' <<<"$output"
+}
+
+@test "prestart labels distinguish rules and list tag evidence first" {
+  run python3 -I "$REAL_DIR/dashboard_prestart.py" "$REAL_DIR/data/prestart.tsv" "$REAL_DIR/data/streams.tsv"
+  [ "$status" -eq 0 ]
+  jq -e '(.first | index("#1712") < index("Tag dotfiles")) and (.rules | contains("Issue-link rule") and contains("Docs-change rule"))' <<<"$output"
+}

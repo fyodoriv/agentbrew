@@ -1,4 +1,5 @@
 id	kind	what	owner	task	status	blocks	day1
+#1712	task	Restore gates reject empty snapshots, the old dotfiles root and conflicting results	agent	#1712	open	M1,M7,M8	no dotfiles tag counts; no deletion
 dotfiles#989	task	Tag dotfiles (no history rewrite, D2 answered 2026-12-09)	an agent	dotfiles#989	open	M1,M7,M8	M1 stays open until the tag is on origin
 #1627	task	Weekly upkeep report with 8 baseline weeks	agent	#1627	open	M3	M3 rules (#1626, #1633) stay off
 #1670	task	PR judge gate: two judges, two rounds, merged head	agent; its own PR is judged by hand (R2)	#1670	open	M3,M4,M5,M6,M7,M8,M9,M10,M11,M12,M13,M14,M15	no implementation merge
@@ -7,7 +8,7 @@ dotfiles#989	task	Tag dotfiles (no history rewrite, D2 answered 2026-12-09)	an a
 #1673	task	Restore rehearsal and seven-agent check (also gates the M6 hook deletion step)	agent	#1673	open	M7,M8	no deletion
 #1674	task	Move app tasks to GitHub Issues, none lost (Q3)	agent	#1674	open	M9	M9 does not start
 D3	decision	HOMEBREW_TAP_TOKEN secret for fyodoriv/homebrew-tap	you	D3	pending	M4	M4 does not start
-D4	decision	Submit the upstream PRs to third-party repos	you	D4	pending	M14	our own versions stay
+D4	submission	Submit the upstream PRs to third-party repos	you	D4	pending	M12,M14	our own versions stay
 R1	gate	Stream 0 judged ready: three Astra 6.2 high judges score the prep work (M1 and the pre-start tasks)	the coordinating session	R1	open	M1	M1 does not start; prep tasks may proceed
 R4	gate	Implementation stream judged ready: three Astra 6.2 high judges re-score a stream once its entry tasks close	the coordinating session	R4	open	M3,M4,M5,M6,M7,M8,M9,M10,M11,M12,M13,M14,M15	that stream does not start
 first_rule_change	decision	Lock the first rule-change date in data/rollout.tsv	you: merge the lock PR an agent opens	#1684	pending: before the first M3 rule PR	M3	S03, S04 and S21 stay red
@@ -19,7 +20,6 @@ judge_gate_active	decision	Lock the gate PR URL and UTC merge timestamp in data/
 #1709	task	S05 proves the owner asked, and the bootstrap PR has a path	agent	#1709	open	M3	M3 does not start
 #1710	task	Thresholds decide at full precision, not after rounding	agent	#1710	open	M3	M3 does not start
 #1711	task	S20 counts missed daily reports and proves publication	agent	#1711	open	M3	M3 does not start
-#1712	task	Restore gates reject empty snapshots, the old dotfiles root and conflicting results	agent	#1712	open	M1,M7,M8	no dotfiles tag counts; no deletion
 #1713	task	Q3 task migration proves every last task arrived	agent	#1713	open	M9	M9 does not start
 #1714	task	Entry and exit checks per milestone instead of per stream	agent	#1714	open	M3,M4,M5,M6,M7,M8,M9,M10,M11,M12,M13,M14,M15	no implementation stream starts
 #1716	task	PostHog check compares the remote suite revision	agent	#1716	open	M3	M3 does not start

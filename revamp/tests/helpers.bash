@@ -1193,6 +1193,11 @@ task_migration_ok() { # app repo -> 0 when every open task of the moved TASKS.md
   [ "$(wc -l <<<"$revs" | tr -d ' ')" = 1 ] || { red "$app migration rows name more than one source commit"; return; }
   rev="$revs"
   src="$(git -C "$r" show "$rev:TASKS.md" 2>/dev/null)" || { red "$app source commit $rev has no TASKS.md"; return; }
+  local removal parent
+  removal="$(git -C "$r" log --first-parent --diff-filter=D --no-renames -1 --format=%H HEAD -- TASKS.md)"
+  parent="$(git -C "$r" rev-parse --verify "$removal^1" 2>/dev/null)"
+  [ -n "$removal" ] && [ "$parent" = "$(git -C "$r" rev-parse --verify "$rev^{commit}")" ] \
+    || { red "$app source must be the commit before removal of TASKS.md"; return; }
   src="$(sed -n 's/^- \[ \] //p' <<<"$src" | sort)"
   mapped="$(cut -f3 <<<"$rows" | sort)"
   lost="$(comm -23 <(printf '%s\n' "$src") <(printf '%s\n' "$mapped") | grep -c . || true)"
@@ -1203,13 +1208,19 @@ task_migration_ok() { # app repo -> 0 when every open task of the moved TASKS.md
   dup="$(cut -f4 <<<"$rows" | sort | uniq -d | head -1)"
   [ -z "$dup" ] || { red "$app maps two tasks to the same issue #$dup"; return; }
   need_cmd gh || return
-  json="$(gh issue list -R "$APP_GH_OWNER/$app" --state all --limit "$GH_LIMIT" --json number,body 2>&1)" \
+  json="$(gh issue list -R "$APP_GH_OWNER/$app" --state all --limit "$GH_LIMIT" --json number,title,body 2>&1)" \
     || { incomplete "gh could not list issues in $APP_GH_OWNER/$app: $(last_line "$json")"; return; }
   jq -e 'type == "array"' >/dev/null 2>&1 <<<"$json" || { incomplete "gh gave no issue list for $APP_GH_OWNER/$app"; return; }
   ! gh_list_full "$json" || { incomplete "$APP_GH_OWNER/$app has $GH_LIMIT or more issues; the rest were not read"; return; }
   bad="$(jq -r --argjson want "$(cut -f4 <<<"$rows" | jq -R -s 'split("\n") | map(select(length > 0) | tonumber)')" \
     '($want - map(.number)) as $miss | ($miss[] | "#\(.) does not exist"), ([.[] | select(.number as $n | $want | index($n))] | '"$FIELDS_JQ"')' <<<"$json" | head -3 | paste -sd ';' -)"
   [ -z "$bad" ] || { red "$app migrated issues are missing or incomplete: $bad"; return; }
+  bad="$(jq -r --arg rows "$rows" '
+    INDEX(.[]; .number | tostring) as $issues
+    | $rows | split("\n")[] | split("\t")
+    | select($issues[.[3]].title != .[2]) | "#\(.[3])"
+  ' <<<"$json")" || { incomplete "$app could not compare migration titles"; return; }
+  [ -z "$bad" ] || { red "$app mapped task title differs from issue $bad"; return; }
 }
 
 is_native_exe() { [ -n "$1" ] && file -L "$1" 2>/dev/null | grep -qE 'Mach-O.*executable'; }

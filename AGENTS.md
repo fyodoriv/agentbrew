@@ -86,6 +86,8 @@ Keep removed agents out. See the [retirement note](README.md#supported-agents).
 
 ## Gotchas
 
+- Draft PRs run Linux only. Mark a PR ready for review to run macOS. Use one manual repro run per branch.
+
 - Test rule [rewrite/removal order](docs/plans/trusted-rule-rewrite-provenance.md).
 - [Hosts](docs/support-matrix.md), [owners](docs/skill-directories.md), [headless](docs/shared-memory-research.md#headless-session-save).
 

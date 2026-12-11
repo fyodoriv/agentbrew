@@ -107,6 +107,35 @@ describe("hosted workflows", () => {
     }
   });
 
+  it.each(workflows)("$name groups manual runs by branch", ({ text }) => {
+    const workflow = load(text) as {
+      on: Record<string, unknown>;
+      concurrency?: { group: string; "cancel-in-progress": boolean | string };
+    };
+    if (!("workflow_dispatch" in workflow.on)) return;
+    const group = workflow.concurrency?.group;
+    expect(group).toContain("github.ref");
+    expect(group).not.toContain("github.run_id");
+    if ("pull_request" in workflow.on) expect(group).toContain("github.head_ref");
+    expect(workflow.concurrency?.["cancel-in-progress"]).toBe(
+      "push" in workflow.on ? "${{ github.event_name != 'push' }}" : true,
+    );
+  });
+
+  it.each(workflows)("$name defers macOS jobs until a PR is ready", ({ text }) => {
+    const workflow = load(text) as {
+      on: { pull_request?: { types?: string[] } };
+      jobs: Record<string, Record<string, unknown>>;
+    };
+    for (const job of Object.values(workflow.jobs)) {
+      if (job["runs-on"] !== "macos-latest" || !workflow.on.pull_request) continue;
+      expect(job.if).toBe("github.event_name != 'pull_request' || !github.event.pull_request.draft");
+      expect(workflow.on.pull_request.types).toEqual(
+        expect.arrayContaining(["opened", "synchronize", "reopened", "ready_for_review"]),
+      );
+    }
+  });
+
   it("ci.yml runs the same gate as a local checkout", () => {
     const text = workflows.find((w) => w.name === "ci.yml")?.text ?? "";
     expect(text).toMatch(/run: npm run verify$/m);

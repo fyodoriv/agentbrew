@@ -2209,7 +2209,17 @@ twice_daily() { # skipped times...: a receipt published at 9 am and 6 pm UTC fro
 owner_minutes_fixture() { # eight owner_minutes values for the 8 weeks after a 2026-09-07 rule change
   upkeep_fixture 10 10 0 0 10 0 0 10 0 0 10 0 0
   move_cutoff 2026-09-07
-  upkeep_edit ".weeks |= [to_entries[] | if .key >= 4 then .value + {owner_minutes: ([$1, $2, $3, $4, $5, $6, $7, $8][.key - 4])} else .value end]"
+  upkeep_edit ".weeks |= [to_entries[] | if .key >= 4 then .value + {owner_minutes: ([$1, $2, $3, $4, $5, $6, $7, $8][.key - 4])} else .value + {owner_minutes: 300} end]"
+}
+
+@test "owner time proves a reduction" {
+  owner_minutes_fixture 220 220 220 220 220 220 220 220
+  upkeep_edit 'del(.weeks[0].owner_minutes)'
+  run story_S21; [ "$status" -eq 2 ]
+  upkeep_edit '.weeks[:4] |= map(.owner_minutes = 100)'
+  run story_S21; [ "$status" -eq 1 ]; [[ "$output" == *"baseline 100"* ]]
+  upkeep_edit '.weeks[:4] |= map(.owner_minutes = 300)'
+  run story_S21; [ "$status" -eq 0 ]; [[ "$output" == *"baseline 300"* ]]
 }
 
 @test "S21 positive: 8 post-change weeks with both 4-week means at most 230 pass" {

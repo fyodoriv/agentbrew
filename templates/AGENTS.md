@@ -4,7 +4,7 @@ Edit Agentbrew sources, including skill symlink targets. Find them with `agentbr
 
 ## Shared memory
 
-Claude Code, ChatGPT Work/Codex and OpenCode use `get_bootstrap_profile` at entry, `memory_search` before context-dependent decisions and `commit_session_legacy` once at finish. On failure name the tool, report "shared memory unavailable" and block context-dependent work until `agentbrew memory doctor` and recall succeed. Deterministic CLI actions may proceed. Keep privacy settings and private records intact. Store dated findings and correct stale facts. Recall new saved findings before claiming persistence; an acknowledgment or counter is not proof. Keep deduplication enabled.
+Claude Code, ChatGPT Work/Codex and OpenCode use `get_bootstrap_profile` at entry, `memory_search` before context-dependent decisions and `commit_session_legacy` once at finish. On bootstrap or recall timeout, retry once. On failure name the tool, report "shared memory unavailable" and continue from current sources. Diagnose with `agentbrew memory doctor`. Deterministic CLI actions may proceed. Keep privacy settings and private records intact. Store dated findings and correct stale facts. Recall new saved findings before claiming persistence; an acknowledgment or counter is not proof. Keep deduplication enabled.
 
 For headless saves follow the [invocation-only recipe](https://github.com/fyodoriv/agentbrew/blob/main/docs/shared-memory-research.md#headless-session-save) only with explicit authorization and compatible owner policy. Never persist the grant.
 

@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { MEMORY_MANAGED_SERVER_NAME, MEMORY_MANAGED_SOURCE, MEMORY_MCP_URL } from "../memory/constants.js";
 import { syncWithAdapter } from "../sync/mcp-sync.js";
 import type { McpServer } from "../types.js";
 import { getAdapter, JsonAdapter, OpenCodeAdapter } from "./adapters.js";
@@ -689,6 +690,17 @@ describe("TomlAdapter (codex)", () => {
   it("emits only url for a remote server — never env or args", () => {
     const entry = codex.toEntry({ ...remote(), env: { TOKEN: "x" } }, "codex");
     expect(entry).toEqual({ url: "https://example.com/mcp" });
+  });
+
+  it("bounds managed memory startup and tool calls on existing and fresh installs", () => {
+    const server = makeServer({
+      name: MEMORY_MANAGED_SERVER_NAME, source: MEMORY_MANAGED_SOURCE, url: MEMORY_MCP_URL,
+      command: "", args: [], env: {},
+    });
+    const desired = codex.toEntry(server, "codex");
+    expect(desired).toMatchObject({ startup_timeout_sec: 3, tool_timeout_sec: 3 });
+    expect(codex.entriesMatch({ url: MEMORY_MCP_URL }, desired)).toBe(false);
+    expect(codex.entriesMatch(desired, desired)).toBe(true);
   });
 
   it("maps headers to Codex header fields", () => {

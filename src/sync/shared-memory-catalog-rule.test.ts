@@ -33,7 +33,8 @@ describe("shared-memory research catalog rule", () => {
       "memory_update",
       "prep note",
       "shared memory unavailable",
-      "block context-dependent work",
+      "retry once",
+      "continue from current sources",
       "deterministic CLI",
       "privacy",
     ]) {

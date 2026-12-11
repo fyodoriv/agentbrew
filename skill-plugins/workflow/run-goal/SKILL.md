@@ -123,7 +123,7 @@ So:
    drafts included, and unmerged branches and worktrees (`wrap-up`'s
    `scripts/open-work.sh`, or `gh pr list --state open`). Continue a draft
    or branch that already does part of the goal, and say so in the
-   contract. Work another session already shipped (recently merged PRs, linked sessions) is evidence, not a task.
+   contract. Work another session already shipped (recently merged PRs, linked sessions) is evidence, not a task. List PRs again (open, and merged since intake) right before you open your own: one duplicate came 20 minutes after intake.
 
 ## Phase 2 — Goal contract
 

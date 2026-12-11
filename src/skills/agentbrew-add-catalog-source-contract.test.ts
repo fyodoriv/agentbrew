@@ -144,7 +144,7 @@ describe("agentbrew-add-catalog-source skill contract", () => {
 
   it("keeps eval metadata spec-valid and scenario-rich", () => {
     expect(evals.skill_name).toBe("agentbrew-add-catalog-source");
-    expect(evals.evals).toHaveLength(8);
+    expect(evals.evals).toHaveLength(9);
     expect(new Set(evals.evals.map((skillEval) => skillEval.id)).size).toBe(evals.evals.length);
 
     for (const skillEval of evals.evals) {

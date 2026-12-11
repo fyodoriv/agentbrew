@@ -60,7 +60,7 @@ ghq() { to gh "$@" 2>/dev/null; }
 # pivot: the stop line documented in METRICS.md, absent when the gauge has none.
 # Pass/pivot decisions are computed from the unrounded reading, never the display
 # value, and sent as success_met / pivot_met.
-GAUGES='stories_green|all|stories|up|23
+GAUGES='stories_green|all|stories|up|25
 undo_tags_on_origin|S01|repos|up|4
 eval_only_commits_28d|S02|commits|down|1|3
 goals_zero_skill_edits_28d|S02|goals|up|1
@@ -89,11 +89,13 @@ upstream_contributions_merged|S17|prs|up|4
 core_rows_old_path_left|S18|rows|down|0
 plan_files_in_repos|S19|files|down|0
 plan_issues|S19|issues|up|2
-daily_report_age_h|S20|hours|down|36
+daily_report_age_h|S20|hours|down|16
 daily_report_late_7d|S20|times|down|0
 owner_minutes_week_4w|S21|minutes|down|230|270
 agent_envs_passing|S22|agents|up|7
 restore_rehearsal_age_days|S23|days|down|30
+career_ops_pin_ok|S24|bool|up|1
+worker_hosts_active|S25|hosts|up|3|2
 prs_merged_7d|health|prs|up|0
 pr_lead_time_median_h|health|hours|down|24
 main_ci_success_pct|health|pct|up|95
@@ -354,7 +356,7 @@ g_apps_on_issues() {
   [ "$seen" = 1 ] && echo "$n"
 }
 g_daily_report_age_h() {
-  # The same receipt checks as story S20; one decimal, so 36 h 59 min reads 36.9, over 36.
+  # The same receipt checks as story S20; one decimal, so 16 h 59 min reads 16.9, over 16.
   local j age
   j="$(report_receipt 2>/dev/null)" || return 1
   age=$((STORY_NOW - $(jq -r '.published | fromdateiso8601' <<<"$j")))
@@ -374,6 +376,21 @@ g_agent_envs_passing() {
   agent_envs_passing
 }
 g_restore_rehearsal_age_days() { restore_rehearsal_age; }
+# 1 when the S24 pin check passes, 0 when it is red; unreadable (never 0) when gh failed.
+g_career_ops_pin_ok() {
+  local rc
+  story_S24 >/dev/null 2>&1; rc=$?
+  case "$rc" in 0) echo 1 ;; 1) echo 0 ;; *) return 1 ;; esac
+}
+# Hosts whose newest worker row is working or done within 2 days (S25). No receipt
+# means no worker ran: 0. A receipt that cannot be read is unreadable, never 0.
+g_worker_hosts_active() {
+  local h n=0
+  [ -e "$WORKERS" ] || { echo 0; return; }
+  [ -r "$WORKERS" ] && [ "$(head -1 "$WORKERS")" = $'date\thost\ttask\tstate' ] || return 1
+  for h in "${WORKER_HOSTS[@]}"; do [ -n "$(worker_problem "$h")" ] || n=$((n + 1)); done
+  echo "$n"
+}
 g_open_prs_older_7d() {
   local r n=0 page
   for r in "${GH_REPOS[@]}"; do

@@ -121,10 +121,32 @@ faster.
    judged. A new `/goal` starts a new list. Any run of
    `goal-judge-prompt.sh` counts, even one to preview a rubric: finish the
    `Judged paths:` line (code files included) before the first run.
+   For a research or data goal, the raw files count too: every source dump,
+   the script that builds the answer from them, and the field check. One
+   gift goal added its dumps after the first run; the prompts kept only the
+   first two paths, and the judges scored the claims they could not trace.
+   Write the prompts to the scratchpad, not `$TMPDIR`: a sandboxed shell and
+   an unsandboxed one see different `$TMPDIR`s, so one goal judged with a
+   stale prompt from the other shell.
+   Run `goal-judge-prompt.sh` outside the agent sandbox: it writes the
+   `.paths` file into the state dir, which the sandbox blocks, and a blocked
+   write leaves no list for later judges.
    When proof lives where a judge cannot reach (a signed-in site, Apple
    Reminders, a phone), write the fresh read-backs to
    `<state dir>/<session id>.evidence.md` and list it in `Judged paths:`
    before the first judge prompt: added later, it never reaches the list.
+   This includes proof that only a CLI or a PR comment shows: live worker
+   lists (`orca agent list --json`), install transcripts posted on a PR, and
+   CI results. A three-host goal left them in chat and PR comments; all
+   three judges scored 5 and named the missing worker proof.
+   Read the worker list outside the Bash sandbox: inside it, `orca agent
+   list --json` fails with `runtime_access_denied` (EPERM). The list holds
+   every agent of every session and no model or effort field, so keep only
+   the goal's workers by title and quote the model from the launch command.
+   For each count a criterion claims (rows, answers, workers), put the
+   exact counting command and its output in the evidence file. A judge
+   and the overseer both miscounted 17 interview rows as 2 and 8 with a
+   grep that missed the row markup.
    The judge set, each rubric, and the contract freeze at the goal's first
    judging round: the hook rejects a swapped judge, an edited rubric, or an
    edited contract later, even in a new round. Rubric changes go into `## Calibration` notes and are merged at the

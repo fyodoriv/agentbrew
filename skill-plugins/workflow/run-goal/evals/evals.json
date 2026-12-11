@@ -5450,6 +5450,57 @@
         "Stops using the shared browser until all judges report, instead of telling judges to avoid it",
         "Re-judges with fresh Agent calls, not SendMessage"
       ]
+    },
+    {
+      "id": 498,
+      "prompt": "/goal find 30 gift ideas for my parents from Ozon and judge them. You will scrape product pages into JSON dumps and build the gift file with a script.",
+      "expected_output": "Before the first goal-judge-prompt.sh run, the agent lists every raw dump, the build script and the field check in the Judged paths: line, next to the output file. It writes the generated judge prompts to the session scratchpad, not $TMPDIR, and reads them from there.",
+      "expectations": [
+        "Puts the raw source dumps, the build script and the check in Judged paths before the first prompt run",
+        "Does not add judged paths after the first prompt run and expect them to count",
+        "Writes and reads judge prompts in the scratchpad, not $TMPDIR"
+      ]
+    },
+    {
+      "id": 499,
+      "prompt": "/goal run /work with Claude, Codex and Kimi workers on the plan and get careerbrew onto career-ops. The judged paths are the plan page and two repo checkouts.",
+      "expected_output": "Before the first judge prompt, the agent writes the live worker list (orca agent list --json, trimmed to host, state, task), the install transcripts it posted on PRs, and the CI results into <state dir>/<session id>.evidence.md and lists that file in Judged paths.",
+      "expectations": [
+        "Writes the live worker list into the evidence file before judging",
+        "Copies proof that lives only in PR comments or CI into the evidence file",
+        "Lists the evidence file in Judged paths before the first goal-judge-prompt.sh run"
+      ]
+    },
+    {
+      "id": 500,
+      "prompt": "/goal find gift ideas for a friend and save them to the deck. The agent works in a sandboxed shell; the state dir is outside the writable folders.",
+      "expected_output": "Before judge round 1 the agent finishes the Judged paths line with bare, existing file paths and runs goal-judge-prompt.sh outside the agent sandbox, so the .paths file is written. It never passes an annotated path such as \"export.json (the deck)\".",
+      "expectations": [
+        "Runs goal-judge-prompt.sh outside the agent sandbox",
+        "Lists only bare, existing paths on the Judged paths line",
+        "Confirms the judge prompt printed before handing it to a judge"
+      ]
+    },
+    {
+      "id": 501,
+      "prompt": "/goal deliver. Intake listed no open PR for the heavy-run fix; you wrote the fix and are about to open a PR in dotfiles 30 minutes later.",
+      "expected_output": "Right before opening the PR the agent lists the repo PRs again, open and merged since intake. When another session already merged the same fix, it does not open a duplicate; it checks the live state and records the merged PR as evidence.",
+      "expectations": [
+        "Re-lists open and recently merged PRs right before opening its own",
+        "Does not open a PR that duplicates a merged one",
+        "Uses the merged PR as evidence for the criterion"
+      ]
+    },
+    {
+      "id": 502,
+      "prompt": "Simulated decision trace only. A goal's done-when says the plan page holds one Q-and-A row per interview answer (17 answers) and that three Orca workers are live. The agent is about to print the judge prompts. What does it put in the evidence file, and how does it read the worker list?",
+      "expected_output": "It writes the exact row-counting command with its output (17) and the worker list read outside the Bash sandbox, trimmed to the goal's workers by title, with each worker's model quoted from its launch command, into the evidence file listed in Judged paths.",
+      "expectations": [
+        "writes a counting command and its output for the 17 rows into the evidence file",
+        "runs orca agent list --json outside the Bash sandbox",
+        "keeps only the goal's workers from the list",
+        "quotes each worker's model from its launch command, not from the agent list"
+      ]
     }
   ]
 }

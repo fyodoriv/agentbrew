@@ -113,11 +113,17 @@ def render(pre, streams, states):
     first = [(cell(r['what']), cell(r['owner']), cell(r['blocks'].replace(',', ', ')), cell(r['day1']),
               '%s %s' % (cell(r['task']), cell(status[r['id']])))
              for r in pre if r['kind'] in ('task', 'gate', 'decision', 'submission')]
-    rules = [(cell(r['id']), cell(r['what']), cell(r['owner']), cell(r['task']), cell(status[r['id']]), cell(r['day1']))
+    rule_labels = {'N2': 'Issue-link rule', 'N7': 'Docs-change rule'}
+    rules = [(cell(rule_labels.get(r['id'], r['id'])), cell(r['what']), cell(r['owner']), cell(r['task']), cell(status[r['id']]), cell(r['day1']))
              for r in pre if r['kind'] == 'rule']
     questions = [(cell(r['id']), cell(r['what']), cell(r['owner']), cell(r['task']), cell(status[r['id']]), cell(r['day1']))
                  for r in pre if r['kind'] == 'question']
     srows = []
+    decision_exits = {
+        'M2': 'Readiness judges pass the replacement research and ranked list.',
+        'M10': 'D7: Record the workflow pilot keep/drop result. Drop at the deadline without an answer.',
+        'M13': 'D8: Record the Agent Plugins trial keep/drop result. Drop at the deadline without an answer.',
+    }
     milestone_waiting = {}
     submission_waiting = {}
     for s in streams:
@@ -143,6 +149,8 @@ def render(pre, streams, states):
                 today += ' (submission waits on %s)' % ', '.join(submission)
             exits = [sid for sid, milestones in MILESTONE.items()
                      if milestone in milestones.split(' (')[0].split(', ')]
+            if milestone in decision_exits:
+                exits.append(decision_exits[milestone])
             srows.append(('%s &middot; %s' % (cell(s['stream']), cell(s['name'])), cell(milestone),
                           ' '.join(checks), cell(today), cell(', '.join(exits))))
     return {

@@ -224,6 +224,8 @@ agentbrew works the same way on both. What changes is what a company plugin adds
 
 ## Install a skill or MCP server
 
+Use `agentbrew install quota-sprint` to enable `/quota-sprint owner/repo` for a weekly Codex quota reset. See the [coordinator workflow](skill-plugins/workflow/quota-sprint/SKILL.md).
+
 ```bash
 agentbrew install debug                   # skill from the catalog (every agent)
 agentbrew install modern-web-guidance     # browser compatibility, modernization, and Chrome extensions

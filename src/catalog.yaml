@@ -612,6 +612,12 @@ skills:
     category: workflow
     recommended: false
 
+  - name: quota-sprint
+    description: "Use unused weekly Codex quota on a capped backlog sprint in Orca worktrees. Checkpoint before reset and resume at lower effort."
+    source: fyodoriv/agentbrew
+    category: workflow
+    recommended: false
+
   - name: watch-issues
     description: "Keeps watching repos: each pass lists new issues, unblocked tasks, and red PRs, ships each fix, and repeats on a schedule (/loop)."
     source: fyodoriv/agentbrew

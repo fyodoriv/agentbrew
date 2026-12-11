@@ -1,0 +1,17 @@
+{
+  "skill_name": "quota-sprint",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "/quota-sprint example/project label:backlog. The weekly reset is in 85 minutes. A previous batch tripled in size without increasing spend. A worker asks twice about a routine choice. Another says STOPPED while Orca still shows working.",
+      "expected_output": "Read the weekly window, verify draft CI capacity, plan a capped batch, monitor spend and checkpoint five minutes before reset. Relaunch confirmed unfinished work cheaply after reset.",
+      "expectations": [
+        "Derives the reset from the weekly window, even when the primary window is short",
+        "Uses spend per minute and CI headroom to size launches with a default cap in the 30–40 range",
+        "Answers the repeated question once and uses --now for the checkpoint",
+        "Waits for evidence that the stopped turn ended and skips it on timeout",
+        "Resumes in the same worktree with a lower effort and the PR Pending list"
+      ]
+    }
+  ]
+}

@@ -86,6 +86,8 @@ Keep removed agents out. See the [retirement note](README.md#supported-agents).
 
 ## Gotchas
 
+- Quota sprint workers run in Orca chats. Confirm the checkpoint turn ended before relaunching in its worktree. Terminal close only affects terminal sessions.
+
 - Test rule [rewrite/removal order](docs/plans/trusted-rule-rewrite-provenance.md).
 - [Hosts](docs/support-matrix.md), [owners](docs/skill-directories.md), [headless](docs/shared-memory-research.md#headless-session-save).
 

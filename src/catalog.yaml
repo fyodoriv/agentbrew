@@ -1902,7 +1902,7 @@ mcp_servers:
   - name: memory
     description: "Local-first semantic memory for agents — SQLite-vec, ONNX embeddings, BM25/vector hybrid retrieval, RRF fusion, and autonomous consolidation."
     command: uvx
-    args: ["--system-certs", "--from", "mcp-memory-service[sqlite]", "memory", "server"]
+    args: ["--system-certs", "--from", "mcp-memory-service[sqlite]==12.9.0", "memory", "server"]
     env:
       MCP_MEMORY_STORAGE_BACKEND: sqlite_vec
       MCP_HYBRID_FUSION_METHOD: rrf
@@ -1934,7 +1934,7 @@ mcp_servers:
   - name: mempalace
     description: "Local-first AI memory MCP — verbatim conversation storage, ChromaDB semantic search, 29 tools. 49k★. Run `mempalace init <path>` before first use. Overlaps openviking; pick one."
     command: uvx
-    args: ["mempalace"]
+    args: ["mempalace@3.12.0"]
     category: memory
     recommended: false
     note: "Run `mempalace init ~/.mempalace` once before first use to seed the local store."

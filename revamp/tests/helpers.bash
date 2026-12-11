@@ -1443,11 +1443,34 @@ age_days() { jq -nr --arg d "$1" --argjson now "$STORY_NOW" '(($now - ($d | strp
 # a morning report up to 1 h late still passes, a missed one does not.
 REPORT_LIMIT_H=16
 REPORT_LIMIT_S=$((REPORT_LIMIT_H * 3600))
-# Gaps over the limit between publishes (and up to now) in the last 7 days.
-REPORT_GAPS_JQ='[(.history // []) | map(fromdateiso8601) | sort | . + [$now] | . as $t
-  | range(1; length) | select($t[.] > $now - 7 * 86400 and $t[.] - $t[. - 1] > $lim)] | length'
+report_slots() {
+  TZ="${REVAMP_DAILY_REPORT_TZ:-UTC}" python3 -c '
+import datetime as dt, json, os, sys, time
+time.tzset()
+start = dt.date.fromisoformat(os.environ["REVAMP_DAILY_REPORT_START"])
+now = int(sys.argv[1])
+def slot(day, hour):
+    return dt.datetime.combine(day, dt.time(hour)).timestamp()
+first = slot(start, 18)
+if now < first:
+    sys.exit(2)
+history = [dt.datetime.fromisoformat(t.replace("Z", "+00:00")).timestamp()
+           for t in json.load(sys.stdin)["history"]]
+today = dt.date.fromtimestamp(now)
+missed = 0
+for offset in range(8):
+    day = today - dt.timedelta(days=offset)
+    for hour in (9, 18):
+        due = slot(day, hour)
+        end = slot(day, 18) if hour == 9 else slot(day + dt.timedelta(days=1), 9)
+        if due >= first and now - 604800 < due <= now:
+            missed += not any(due <= t < end and t <= now for t in history)
+print(missed)' "$STORY_NOW"
+}
 report_receipt() { # -> the receipt as one JSON line, or a RED or INCOMPLETE reason
-  local j
+  local j page
+  [ -n "${REVAMP_DAILY_REPORT_START:-}" ] || { incomplete "configure the reporting start date"; return; }
+  report_slots <<< '{"history":[]}' >/dev/null 2>&1 || { incomplete "waiting for the first evening or a valid schedule"; return; }
   [ -e "$DAILY_REPORT" ] || { red "no daily report has been published yet (no $DAILY_REPORT)"; return; }
   j="$(jq -c . "$DAILY_REPORT" 2>/dev/null)" && [ -n "$j" ] || { incomplete "the daily report receipt is empty or not valid JSON"; return; }
   jq -e --arg want "$DAILY_REPORT_URL" '.url | type == "string" and test("^https://claude\\.ai/(code/)?artifact/[A-Za-z0-9_-]{6,}$")
@@ -1458,6 +1481,9 @@ report_receipt() { # -> the receipt as one JSON line, or a RED or INCOMPLETE rea
   jq -e '.published as $pub | ($pub | fromdateiso8601) as $p | (.history | type == "array")
     and all(.history[]; type == "string" and fromdateiso8601 <= $p) and any(.history[]; . == $pub)' <<<"$j" >/dev/null 2>&1 \
     || { red "the daily report receipt has no valid published time and history"; return; }
+  [ -n "$DAILY_REPORT_URL" ] && [ -n "${REVAMP_DAILY_REPORT_READER:-}" ] || { incomplete "configure the private page and publication reader"; return; }
+  page="$("$REVAMP_DAILY_REPORT_READER" "$DAILY_REPORT_URL")" || { incomplete "could not read the published page"; return; }
+  jq -se --argjson receipt "$j" 'length == 1 and (.[0] | .url == $receipt.url and .published == $receipt.published)' <<<"$page" >/dev/null || { red "page publication differs from receipt"; return; }
   printf '%s\n' "$j"
 }
 story_S20() {
@@ -1466,8 +1492,8 @@ story_S20() {
   age=$((STORY_NOW - $(jq -r '.published | fromdateiso8601' <<<"$j")))
   [ "$age" -ge 0 ] || { red "the daily report time is in the future"; return; }
   [ "$age" -le "$REPORT_LIMIT_S" ] || { red "the daily report is $((age / 3600)) h $((age % 3600 / 60)) min old (limit $REPORT_LIMIT_H h)"; return; }
-  late="$(jq -r --argjson now "$STORY_NOW" --argjson lim "$REPORT_LIMIT_S" "$REPORT_GAPS_JQ" <<<"$j")"
-  [ "$late" -lt 2 ] || { red "the daily report was late (over $REPORT_LIMIT_H h) $late times in 7 days"; return; }
+  late="$(report_slots <<<"$j")"
+  [ "$late" -lt 2 ] || { red "the daily report missed $late slots in 7 days"; return; }
 }
 
 # The owner's own typed time on tooling falls (plan: "Your time"). The weeks must

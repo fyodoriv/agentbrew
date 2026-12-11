@@ -378,7 +378,7 @@ g_daily_report_late_7d() {
   j="$(report_receipt 2>/dev/null)" || return 1
   # A receipt from the future cannot say how late the report was: unreadable, never 0.
   [ "$(jq -r '.published | fromdateiso8601' <<<"$j")" -le "$STORY_NOW" ] || return 1
-  jq -r --argjson now "$STORY_NOW" --argjson lim "$REPORT_LIMIT_S" "$REPORT_GAPS_JQ" <<<"$j"
+  report_slots <<<"$j"
 }
 g_owner_minutes_week_4w() { owner_minutes_mean; }
 g_agent_envs_passing() {

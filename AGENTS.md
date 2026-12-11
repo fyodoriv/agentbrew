@@ -2,7 +2,7 @@
 
 ## Start here
 
-Use this guide to find the source, docs, and checks for an Agentbrew change.
+Find source, docs, and checks below.
 
 agentbrew syncs skills, MCP, rules, commands, and agent definitions.
 Repo: `github.com/fyodoriv/agentbrew` (`main`).
@@ -86,7 +86,7 @@ Keep removed agents out. See the [retirement note](README.md#supported-agents).
 
 ## Gotchas
 
-- Quota sprint workers run in Orca chats. Confirm the checkpoint turn ended before relaunching in its worktree. Terminal close only affects terminal sessions.
+- Quota sprint: confirm chat turn end before relaunch.
 
 - Test rule [rewrite/removal order](docs/plans/trusted-rule-rewrite-provenance.md).
 - [Hosts](docs/support-matrix.md), [owners](docs/skill-directories.md), [headless](docs/shared-memory-research.md#headless-session-save).

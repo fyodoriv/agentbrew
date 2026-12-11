@@ -2190,7 +2190,7 @@ rules:
     recommended: true
     rationale: "The single most effective quality gate. Prevents shipping broken code."
     content: |
-      Run tests before each commit; use red/green TDD for bugs. See shared-rules **## Verification**.
+      Run tests before each commit, or let hosted CI run them where the repo says tests run only on CI. Use red/green TDD for bugs. See shared-rules **## Verification**.
 
   - name: minimal-changes
     description: Prefer minimal, focused edits
@@ -2262,7 +2262,7 @@ rules:
     description: "Require a tool-neutral attribution footer on every agent-authored prose posted under the user's account"
     category: collaboration
     recommended: true
-    rationale: "Readers shouldn't have to guess whether a human or an agent wrote a Slack message, PR comment, commit, or Jira ticket posted under the user's name. A small tool-neutral footer disambiguates up-front without binding the user's identity to whichever specific agent happened to run the command (Devin, Windsurf, Claude, etc.)."
+    rationale: "Readers shouldn't have to guess whether a human or an agent wrote a Slack message, PR comment, commit, or Jira ticket posted under the user's name. A small tool-neutral footer disambiguates up-front without binding the user's identity to whichever specific agent happened to run the command."
     content: |
       Agent-authored public prose under the user's account ends with:
           ---
@@ -2270,5 +2270,5 @@ rules:
 
       Required on GitHub PR descriptions/comments/reviews, Jira/Slack/email, and commit message bodies; omit code, titles, subjects, local notes.
 
-      NO TOOL-SPECIFIC ATTRIBUTION: never `Generated with [Devin]`, `Co-Authored-By: Devin`, or any tool-specific footer.
+      No tool-specific attribution: this footer replaces `Generated with [<tool>]`, `Co-Authored-By: <model or tool>`, and any other tool footer, including ones a harness suggests.
 

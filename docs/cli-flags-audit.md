@@ -78,6 +78,7 @@ Decision record: [`decisions/adopt-rule-16-default-by-default.md`](decisions/ado
 | `--result` | knob | Supplies the assessment outcome. The recorder cannot infer it. |
 | `--rollback` | disruptive | Restores the last snapshot over current configs; must stay explicit. |
 | `--rules` | knob | Filters browse output to rules. |
+| `--rules-only` | knob | Narrows `lint` to the rule-ownership check; the default runs every lint check. |
 | `--schedule` | knob | Opts in to (or out of) the weekly metrics send; sending data must never be a default. |
 | `--search` | knob | Search text for browse; input, not behavior. |
 | `--send` | disruptive | Sends metrics without the first-run dry-run review; data leaving the machine is never a default. |

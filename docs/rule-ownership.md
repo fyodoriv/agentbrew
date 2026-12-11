@@ -1,0 +1,46 @@
+# Rule ownership
+
+Each agent rule has one owner file. Other places link to the owner; they never
+copy the rule. Copies drift, and drifted copies become conflicts.
+
+## Where each kind of rule lives
+
+| Kind of rule | Owner | Loaded |
+|---|---|---|
+| Bootstrap every agent needs | agentbrew `templates/AGENTS.md` | always |
+| Shared detail the bootstrap points at | agentbrew `docs/shared-rules.md` | on demand (link) |
+| A user's global rules | `~/.config/agentbrew/shared-rules.md` (head) and the Agentfile `rules:` text | always |
+| A user's long personal workflow | `~/.config/agentbrew/owner-rules/*.md`, one short pointer line in the always-loaded file | on demand |
+| A catalog rule | `src/catalog.yaml` `rules:` | always, once installed |
+| Rules for one repo | that repo's `AGENTS.md` (`CLAUDE.md` links to it) | in that repo |
+| Rules for file patterns | per-file `.mdc` rules | when a matching file is open |
+| Recurring workflows | skills | when the skill loads |
+| Facts (who, what, when) | memory | when recalled |
+
+Memory holds facts, not rules. A rule found in memory moves to its owner.
+
+## The check
+
+`agentbrew lint` runs the rule-ownership check on the deployed global
+instructions (`~/.config/agentbrew/AGENTS.md`), on every separate agent copy of
+it (such as `~/.claude/CLAUDE.md`), and on `AGENTS.md` in the current folder.
+`agentbrew lint --rules-only` runs only this check. It fails on:
+
+| Finding | Meaning | Fix |
+|---|---|---|
+| `rule-duplicate` | A sentence of 10+ words appears twice, exactly or nearly (word overlap at least 85%). | Keep the owner's copy; replace the other with a link. |
+| `rule-topic-owner` | A one-owner topic (memory protocol, task budget, plan preamble, attribution footer, iteration cache, standing PR approval) appears in two sections. | Keep one section; link from the other. |
+| `rule-missing-path` | A repo path (`docs/…`, `scripts/…`) or an agentbrew GitHub link names a file that does not exist. In the deployed global file, `~/` paths are checked too; shared guides skip them, since home folders differ per machine. | Fix the path or delete the stale rule. |
+| `rule-missing-anchor` | A link anchor, or a pointer such as shared-rules **## Task queues**, names a heading that does not exist. | Point at a real heading. |
+| `rule-retired-name` | A retired tool (Windsurf, Devin, minsky) is named in a sentence that does not say it was removed or archived. | Delete the rule or say it is history. |
+| `rule-byte-budget` | The global instructions file is over 28,000 bytes, or a repo `AGENTS.md` over 16,000 bytes. | Move detail into a skill or an on-demand file. |
+| `rule-personal-drift` | The hand-kept text outside the agentbrew markers differs between the canonical file and a separate agent copy. | Copy the canonical text into the copy. |
+
+CI runs the same check on the public sources (`templates/AGENTS.md`, this
+repo's `AGENTS.md`, and the recommended catalog rules) in
+`src/rules-conflict-lint.repo.test.ts`.
+
+The check cannot see two rules that contradict each other in different words.
+When you find one, keep the newer or more specific rule, delete the other, and
+add a topic to `DEFAULT_TOPICS` in `src/rules-conflict-lint.ts` so the topic
+keeps one owner.

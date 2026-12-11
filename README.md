@@ -1157,6 +1157,7 @@ agentbrew remove [name]                Remove any item (auto-detects type)
 
 agentbrew catalog [--search <term>]    Browse available items
 agentbrew lint                         Validate all config files (exit 1 on errors)
+agentbrew lint --rules-only            Only check rule ownership (duplicates, conflicts, budgets)
 agentbrew skills validate [--builtins] [--verbose]
                                        Check SKILL.md frontmatter and body (exit 1 on errors)
 agentbrew skills coverage [--builtins] [--ci]
@@ -1221,6 +1222,7 @@ A hidden command needs a reason in `NOT_ACTIONS`. Some commands are scheduled fo
 - deployed rules files projected above the 40k-character budget
 - built-in skill token/line budgets (with regression vs `docs/skill-baselines.json`)
 - command size caps, and `.mdc` rule template scope/size checks
+- one owner per rule: repeated or conflicting rules, links to missing files or headings, retired tool names, byte budgets, and drift between deployed copies (`agentbrew lint --rules-only` runs only this; see [`docs/rule-ownership.md`](docs/rule-ownership.md))
 
 ## Status and roadmap
 

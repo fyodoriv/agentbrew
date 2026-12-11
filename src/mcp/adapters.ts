@@ -1,6 +1,7 @@
 // Pattern: Adapter (Gamma et al. 1994, Design Patterns). See VISION.md "Pattern conformance index".
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { sync as writeFileSync } from "write-file-atomic";
+import { isManagedMemoryServer } from "../memory/enable.js";
 import type { AgentConfig, McpFormatAdapter, McpServer, McpServerEntry } from "../types.js";
 import { expandHome } from "../utils.js";
 import { applyEntryUpdate, convertEnvVars, toCanonical } from "./env-vars.js";
@@ -320,6 +321,10 @@ function assertCodexHelperUpdateAllowed(existing: JsonEntry, desired: JsonEntry)
  *  Codex field that can carry it. */
 function toCodexRemoteEntry(server: McpServer, url: string): Record<string, unknown> {
   const entry: Record<string, unknown> = { url };
+  if (isManagedMemoryServer(server)) {
+    entry.startup_timeout_sec = 3;
+    entry.tool_timeout_sec = 3;
+  }
   const httpHeaders: Record<string, string> = {};
   const envHttpHeaders: Record<string, string> = {};
   for (const [header, raw] of Object.entries(server.headers ?? {})) {
@@ -366,6 +371,8 @@ class TomlAdapter extends JsonAdapter {
     const matches =
       "url" in desired
         ? existing.url === desired.url &&
+          (desired.startup_timeout_sec === undefined || existing.startup_timeout_sec === desired.startup_timeout_sec) &&
+          (desired.tool_timeout_sec === undefined || existing.tool_timeout_sec === desired.tool_timeout_sec) &&
           existing.command === undefined &&
           existing.bearer_token_env_var === desired.bearer_token_env_var &&
           desiredKeysMatch(existing.http_headers, desired.http_headers) &&

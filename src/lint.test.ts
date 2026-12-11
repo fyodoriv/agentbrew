@@ -90,6 +90,27 @@ describe("lint", () => {
     expect(calls).toContain("All config valid");
   });
 
+  it("lints the complete deployed global instructions in UTF-8 bytes", () => {
+    const template = join(testDir, "template.md");
+    writeFileSync(template, "# Short bootstrap");
+    vi.mocked(getInstructionsSourcePath).mockReturnValue(template);
+
+    const host = { name: "codex", rulesFile: "~/.codex/AGENTS.md", skillsDir: "", detected: true };
+    const definitions = AGENT_DEFINITIONS as AgentConfig[];
+    definitions.push(host);
+    try {
+      mkdirSync(join(mockHome, ".codex"));
+      const target = expandHome(host.rulesFile);
+      writeFileSync(target, "é".repeat(4096));
+      expect(lint()).toBe(true);
+      writeFileSync(target, `${"é".repeat(4096)}!`);
+      expect(lint()).toBe(false);
+      expect(console.error).toHaveBeenCalledWith(expect.stringContaining("8193 bytes"));
+    } finally {
+      definitions.pop();
+    }
+  });
+
   it("returns false when AGENTS.md is missing", () => {
     vi.mocked(getInstructionsSourcePath).mockReturnValue(join(testDir, "nonexistent.md"));
 

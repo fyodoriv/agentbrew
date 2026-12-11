@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { MEMORY_PINNED_SPEC } from "../memory/constants.js";
 import type { AgentConfig, McpServer, SkillSourceDir, Source } from "../types.js";
 
 vi.mock("node:child_process", () => ({
@@ -520,6 +521,21 @@ describe("catalog MCP smoke calls", () => {
     expect(missing).toEqual([]);
   });
 
+  it("pins the npm package for each npx MCP server", () => {
+    mockLoadState.mockReturnValue(makeState());
+    for (const server of loadCatalog().mcp_servers.filter((entry) => entry.command === "npx")) {
+      const pkg = server.args?.find((arg) => !arg.startsWith("-"));
+      expect(pkg, server.name).toMatch(/@\d+\.\d+\.\d+$/u);
+    }
+  });
+
+  it("requires explicit selection for local browser servers", () => {
+    mockLoadState.mockReturnValue(makeState());
+    const recommended = loadCatalog().mcp_servers.filter((server) => server.recommended);
+    expect(recommended.map((server) => server.name)).not.toContain("playwright");
+    expect(recommended.map((server) => server.name)).not.toContain("chrome-devtools");
+  });
+
   it("keeps profile-owning browser MCPs isolated for multi-agent probes", () => {
     mockLoadState.mockReturnValue(makeState());
 
@@ -580,7 +596,7 @@ describe("code-context MCP catalog entries", () => {
 
     expect(context7?.recommended).toBe(true);
     expect(context7?.command).toBe("npx");
-    expect(context7?.args).toContain("@upstash/context7-mcp@latest");
+    expect(context7?.args).toContainEqual(expect.stringMatching(/^@upstash\/context7-mcp@/u));
     expect(context7?.smokeCall?.tool).toBe("resolve-library-id");
   });
 
@@ -631,7 +647,7 @@ describe("memory in catalog", () => {
     const memory = data.mcpServers.find((server) => server.name === "memory");
     expect(memory).toBeDefined();
     expect(memory!.command).toBe("uvx");
-    expect(memory!.args).toEqual(["--system-certs", "--from", "mcp-memory-service[sqlite]", "memory", "server"]);
+    expect(memory!.args).toEqual(["--system-certs", "--from", MEMORY_PINNED_SPEC, "memory", "server"]);
     expect(memory!.env).toEqual({
       MCP_MEMORY_STORAGE_BACKEND: "sqlite_vec",
       MCP_HYBRID_FUSION_METHOD: "rrf",

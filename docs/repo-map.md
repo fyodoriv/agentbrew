@@ -170,7 +170,7 @@ defines a URL tool with the same name.
 The MCP writer edits only the changed server definitions in each
 `config.toml`, so Orca's project trust and other settings keep their
 original bytes. The catalog pin sweep runs on managed TOML server entries
-in these homes, as it does for terminal Codex. The other post-sync sweeps
+in these homes, as it does for terminal Codex. It updates the package argument and preserves the configured endpoint and launch flags. The other post-sync sweeps
 use formats other than Codex TOML. Rules update the managed section in
 `AGENTS.md`. The deployment manifest records the skill links agentbrew adds.
 

@@ -1540,7 +1540,7 @@ mcp_servers:
   - name: context7
     description: "Live library/framework docs via @upstash/context7-mcp — works without an API key up to the free monthly quota; a free key from context7.com/dashboard raises it. Deploys to every MCP-capable agent through agentbrew sync."
     command: npx
-    args: ["-y", "@upstash/context7-mcp@latest"]
+    args: ["-y", "@upstash/context7-mcp@4.9.9"]
     category: docs
     recommended: true
     smokeCall:
@@ -1661,9 +1661,9 @@ mcp_servers:
     # start; the stable channel is faster and already present on dev machines.
     # Orthogonal to `--isolated` (which controls the profile, not the binary),
     # so the multi-agent collision fix above still holds.
-    args: ["-y", "@playwright/mcp@latest", "--isolated", "--browser", "chrome"]
+    args: ["-y", "@playwright/mcp@0.0.87", "--isolated", "--browser", "chrome"]
     category: browser
-    recommended: true
+    recommended: false
     smokeCall:
       tool: browser_console_messages
       arguments:
@@ -1675,9 +1675,9 @@ mcp_servers:
   - name: chrome-devtools
     description: "Google ChromeDevTools team's official MCP — Lighthouse audits, performance traces, accessibility tree, live DOM, console errors, network logs. Bundles MCP + Skills."
     command: npx
-    args: ["-y", "chrome-devtools-mcp@latest", "--isolated"]
+    args: ["-y", "chrome-devtools-mcp@1.16.0", "--isolated"]
     category: browser
-    recommended: true
+    recommended: false
     smokeCall:
       tool: list_pages
     probe: fast
@@ -1686,7 +1686,7 @@ mcp_servers:
   - name: shadcn-mcp
     description: "shadcn/ui MCP server (CLI 3.0, zero-config) — browse, search, view, and install components from any shadcn-compatible registry via natural language. May 2026 added registry include + validate."
     command: npx
-    args: ["-y", "shadcn@latest", "mcp"]
+    args: ["-y", "shadcn@4.24.1", "mcp"]
     category: design
     recommended: true
     smokeCall:
@@ -1731,14 +1731,14 @@ mcp_servers:
   - name: filesystem
     description: Sandboxed file read/write with security controls
     command: npx
-    args: ["-y", "@modelcontextprotocol/server-filesystem@latest", "${HOME}"]
+    args: ["-y", "@modelcontextprotocol/server-filesystem@2.4.3", "${HOME}"]
     category: development
     recommended: false
 
   - name: sentry
     description: "Error tracking and performance monitoring — issues, events, releases. 173★."
     command: npx
-    args: ["-y", "@sentry/mcp-server@latest"]
+    args: ["-y", "@sentry/mcp-server@4.8.0"]
     env:
       SENTRY_AUTH_TOKEN: "${SENTRY_AUTH_TOKEN}"
     category: observability
@@ -1756,7 +1756,7 @@ mcp_servers:
   - name: splunk
     description: "Official Splunk MCP — execute SPL queries, natural-language search, index metadata, knowledge objects. RBAC enforced."
     command: npx
-    args: ["-y", "mcp-remote@latest", "${SPLUNK_MCP_URL}", "--header", "Authorization: Bearer ${SPLUNK_TOKEN}"]
+    args: ["-y", "mcp-remote@0.18.1", "${SPLUNK_MCP_URL}", "--header", "Authorization: Bearer ${SPLUNK_TOKEN}"]
     env:
       NODE_TLS_REJECT_UNAUTHORIZED: "0"
     category: observability
@@ -1789,7 +1789,7 @@ mcp_servers:
   - name: jenkins
     description: "Jenkins CI/CD — trigger builds, check status, stream logs, manage pipelines. Enterprise-grade with caching and retry logic."
     command: npx
-    args: ["-y", "@ashwinighuge/jenkins-mcp-server@latest"]
+    args: ["-y", "@ashwinighuge/jenkins-mcp-server@1.0.7"]
     env:
       JENKINS_URL: "${JENKINS_URL}"
       JENKINS_USER: "${JENKINS_USER}"
@@ -1825,7 +1825,7 @@ mcp_servers:
   - name: postgres
     description: Direct Postgres database access — natural-language SQL queries, schema exploration
     command: npx
-    args: ["-y", "@modelcontextprotocol/server-postgres@latest"]
+    args: ["-y", "@modelcontextprotocol/server-postgres@0.6.2"]
     category: database
     recommended: false
 
@@ -1834,7 +1834,7 @@ mcp_servers:
   - name: brave-search
     description: "Privacy-first web search — current results without tracking"
     command: npx
-    args: ["-y", "@modelcontextprotocol/server-brave-search@latest"]
+    args: ["-y", "@modelcontextprotocol/server-brave-search@0.6.2"]
     env:
       BRAVE_API_KEY: "${BRAVE_API_KEY}"
     category: search
@@ -1854,7 +1854,7 @@ mcp_servers:
   - name: tinyfish
     description: "Live-web layer — Search/Fetch/Browser/Agent in one MCP. Stealth Chromium, anti-bot, structured outputs. Hosted SaaS; complementary to local playwright."
     command: npx
-    args: ["-y", "mcp-remote", "https://agent.tinyfish.ai/mcp"]
+    args: ["-y", "mcp-remote@0.18.1", "https://agent.tinyfish.ai/mcp"]
     env:
       TINYFISH_API_KEY: "${TINYFISH_API_KEY}"
     category: web
@@ -1895,14 +1895,14 @@ mcp_servers:
   - name: sequential-thinking
     description: Step-by-step reasoning for complex problem solving
     command: npx
-    args: ["-y", "@modelcontextprotocol/server-sequential-thinking@latest"]
+    args: ["-y", "@modelcontextprotocol/server-sequential-thinking@2.2.1"]
     category: reasoning
     recommended: false
 
   - name: memory
     description: "Local-first semantic memory for agents — SQLite-vec, ONNX embeddings, BM25/vector hybrid retrieval, RRF fusion, and autonomous consolidation."
     command: uvx
-    args: ["--system-certs", "--from", "mcp-memory-service[sqlite]", "memory", "server"]
+    args: ["--system-certs", "--from", "mcp-memory-service[sqlite]==12.9.0", "memory", "server"]
     env:
       MCP_MEMORY_STORAGE_BACKEND: sqlite_vec
       MCP_HYBRID_FUSION_METHOD: rrf
@@ -1934,7 +1934,7 @@ mcp_servers:
   - name: mempalace
     description: "Local-first AI memory MCP — verbatim conversation storage, ChromaDB semantic search, 29 tools. 49k★. Run `mempalace init <path>` before first use. Overlaps openviking; pick one."
     command: uvx
-    args: ["mempalace"]
+    args: ["mempalace@3.12.0"]
     category: memory
     recommended: false
     note: "Run `mempalace init ~/.mempalace` once before first use to seed the local store."
@@ -2165,8 +2165,8 @@ rules:
       with a non-empty semantic query. Prefer current, dated findings and source
       links over stale recall. If memory is unconfigured, state that scope.
 
-      If configured recall fails, report "shared memory unavailable", name the
-      failed tool, and block context-dependent work until memory is repaired.
+      On recall timeout, retry once. If recall fails, name the failed tool,
+      report "shared memory unavailable" and continue from current sources.
       A deterministic CLI action can still run locally without a model.
 
       After research, store dated, reusable findings with their source links.

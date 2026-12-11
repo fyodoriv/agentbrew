@@ -54,8 +54,8 @@ host API. A missing dependency must fail readiness or name the blocked step.
 When shared memory is configured, agent workflows use its bootstrap, ranked
 recall and session learning on both hosts. Local app records and private
 provider credentials stay with their existing owner. Missing shared memory
-must be reported with its failed tool; block context-dependent work until recall
-is repaired. Do not silently disable configured memory. Deterministic
+must be reported with its failed tool. Retry a timed-out read once, then continue
+from current source documents. Do not silently disable configured memory. Deterministic
 CLI actions still work without a model; tests use synthetic memory fixtures.
 Recall new saved findings before claiming persistence;
 an acknowledgment or counter is not proof. Keep deduplication enabled.

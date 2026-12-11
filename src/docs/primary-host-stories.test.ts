@@ -52,7 +52,8 @@ describe("primary-host story acceptance", () => {
       "memory_search",
       "commit_session_legacy",
       "memory doctor",
-      "block context-dependent work",
+      "retry once",
+      "continue from current sources",
       "Deterministic CLI actions",
     ])
       expect(sharedMemory).toContain(word);

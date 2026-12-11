@@ -81,8 +81,9 @@ and its content. It is an invocation-only exception, not a persistent setting:
    never claim learning was saved from assistant prose or a process exit alone.
    Check the actual tool result. Independent recall is needed before claiming
    durable retrieval. If configured bootstrap or recall also fails, report
-   **shared memory unavailable** and block context-dependent work until
-   `agentbrew memory doctor` and recall succeed.
+   **shared memory unavailable** and continue with the current source documents.
+   Managed Codex memory calls have a three-second timeout. Retry bootstrap or recall once
+   on timeout. Diagnose persistent failures with `agentbrew memory doctor`.
 
 `approve` explicitly approves this tool for the invocation. `auto` uses the
 runtime's normal approval behavior; it does not mean pre-approved. This grant

@@ -388,7 +388,7 @@ The above list is anchored to the 4 failure-mode scenarios pinned in `src/add-so
 
 ## Agentfile
 
-A declarative manifest — like `Brewfile` for Homebrew. Catalog items use shorthand names; custom servers use the full spec. Both sync identically.
+A declarative manifest — like `Brewfile` for Homebrew. Catalog items use shorthand names; custom servers use the full spec. Both sync identically. The built-in catalog pins npm server packages to exact versions.
 
 ```yaml
 # Agentfile.yaml
@@ -396,7 +396,7 @@ recommended: true               # install all curated defaults
 
 mcp:
   - context7                    # catalog shorthand
-  - playwright
+  - playwright                  # opt in to local browser automation
   - name: my-server             # custom spec
     command: npx
     args: [tsx, ./mcp-server.ts]
@@ -864,6 +864,8 @@ bash scripts/measure-context-budget.sh   # cron/launchd wrapper
 agentbrew lint                     # actionable static failures (duplicate headings, section budgets)
 bunx ccusage claude daily --json   # optional Claude runtime (skipped gracefully if missing)
 ```
+
+`agentbrew lint` fails when a deployed global instruction file exceeds 8 KiB (8,192 bytes). It measures the whole file, including user text and managed rules. Move detailed procedures into on-demand skills in the source repo, then sync.
 
 **What gets captured:**
 

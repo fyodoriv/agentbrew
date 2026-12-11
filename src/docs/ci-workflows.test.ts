@@ -129,7 +129,11 @@ describe("hosted workflows", () => {
     };
     for (const job of Object.values(workflow.jobs)) {
       if (job["runs-on"] !== "macos-latest" || !workflow.on.pull_request) continue;
-      expect(job.if).toBe("github.event_name != 'pull_request' || !github.event.pull_request.draft");
+      if (job.name === "verify timeout probe (macos-latest)") {
+        expect(job.if).toBe("github.event_name == 'workflow_dispatch' && inputs.gate_timeout_probe");
+        continue;
+      }
+      expect(job.if).toContain("github.event_name != 'pull_request' || !github.event.pull_request.draft");
       expect(workflow.on.pull_request.types).toEqual(
         expect.arrayContaining(["opened", "synchronize", "reopened", "ready_for_review"]),
       );

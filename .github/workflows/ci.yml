@@ -137,8 +137,15 @@ jobs:
           path: ${{ runner.temp }}/gate-trace.tsv
 
   verify-macos:
-    name: ${{ inputs.gate_timeout_probe && 'verify timeout probe' || 'verify' }} (macos-latest)
-    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    name: verify (macos-latest)
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !inputs.gate_timeout_probe
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps: *verify-steps
+
+  timeout-probe:
+    name: verify timeout probe (macos-latest)
+    if: github.event_name == 'workflow_dispatch' && inputs.gate_timeout_probe
     runs-on: macos-latest
     timeout-minutes: 45
     steps: *verify-steps

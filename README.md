@@ -396,7 +396,7 @@ recommended: true               # install all curated defaults
 
 mcp:
   - context7                    # catalog shorthand
-  - playwright
+  - playwright                  # opt in to local browser automation
   - name: my-server             # custom spec
     command: npx
     args: [tsx, ./mcp-server.ts]

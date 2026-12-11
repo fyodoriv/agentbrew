@@ -1663,7 +1663,7 @@ mcp_servers:
     # so the multi-agent collision fix above still holds.
     args: ["-y", "@playwright/mcp@latest", "--isolated", "--browser", "chrome"]
     category: browser
-    recommended: true
+    recommended: false
     smokeCall:
       tool: browser_console_messages
       arguments:
@@ -1677,7 +1677,7 @@ mcp_servers:
     command: npx
     args: ["-y", "chrome-devtools-mcp@latest", "--isolated"]
     category: browser
-    recommended: true
+    recommended: false
     smokeCall:
       tool: list_pages
     probe: fast

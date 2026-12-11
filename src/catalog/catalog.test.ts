@@ -520,6 +520,13 @@ describe("catalog MCP smoke calls", () => {
     expect(missing).toEqual([]);
   });
 
+  it("requires explicit selection for local browser servers", () => {
+    mockLoadState.mockReturnValue(makeState());
+    const recommended = loadCatalog().mcp_servers.filter((server) => server.recommended);
+    expect(recommended.map((server) => server.name)).not.toContain("playwright");
+    expect(recommended.map((server) => server.name)).not.toContain("chrome-devtools");
+  });
+
   it("keeps profile-owning browser MCPs isolated for multi-agent probes", () => {
     mockLoadState.mockReturnValue(makeState());
 

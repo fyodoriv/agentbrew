@@ -3119,6 +3119,16 @@ restore_rehearsal_age_days|S23|days|down|30' run_metrics --dry-run
   [ ! -e "$FIX/curl.body" ]; [ ! -e "$M/last-sync" ]
 }
 
+@test "metrics: dry run with consent no writes events and sends nothing" {
+  metrics_fixture
+  printf '{"consent":"no","installId":"0b1c2d3e-aaaa-bbbb-cccc-0123456789ab"}\n' >"$M/logs/telemetry.json"
+  run_metrics --dry-run
+  [ "$status" -eq 0 ]; [[ "$output" == *"dry run, nothing sent"* ]]
+  [[ "$output" != *"not sent: agentbrew telemetry consent is not yes"* ]]
+  [ -s "$M/events.jsonl" ]
+  [ ! -e "$FIX/curl.body" ]; [ ! -e "$M/last-sync" ]
+}
+
 @test "metrics: an unreadable consent file is not sent" {
   metrics_fixture
   rm "$M/logs/telemetry.json"

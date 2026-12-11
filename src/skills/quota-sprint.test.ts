@@ -1,0 +1,29 @@
+import { execFileSync } from "node:child_process";
+import { expect, it } from "vitest";
+
+const sprintFixtureTimeoutMs = 30_000;
+const sprintTestTimeoutMs = sprintFixtureTimeoutMs + 5_000;
+
+it(
+  "checkpoints quota sprint workers and resumes only confirmed unfinished work",
+  () => {
+    const output = execFileSync("bash", ["skill-plugins/workflow/quota-sprint/tests/sprint.sh"], {
+      encoding: "utf8",
+      timeout: sprintFixtureTimeoutMs,
+    });
+    expect(output).toContain("PASS weekly reset");
+  },
+  sprintTestTimeoutMs,
+);
+
+it(
+  "reaps only eligible sprint worktrees",
+  () => {
+    const output = execFileSync("bash", ["skill-plugins/workflow/quota-sprint/tests/reap.sh"], {
+      encoding: "utf8",
+      timeout: sprintFixtureTimeoutMs,
+    });
+    expect(output).toContain("PASS safe removal");
+  },
+  sprintTestTimeoutMs,
+);

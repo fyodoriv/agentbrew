@@ -84,10 +84,12 @@ Keep removed agents out. See the [retirement note](README.md#supported-agents).
 
 ## Gotchas
 
+- Quota sprint: confirm stop before relaunch.
+
 - Test rule [rewrite/removal order](docs/plans/trusted-rule-rewrite-provenance.md).
 - [Hosts](docs/support-matrix.md), [owners](docs/skill-directories.md), [headless](docs/shared-memory-research.md#headless-session-save).
 
-- [CI](docs/ci.md): Draft PRs run Linux only. Mark ready for macOS. Use one manual repro run per branch. See [perf limits](docs/agent-perf.md).
+- [CI](docs/ci.md): Linux drafts, macOS on ready. One manual repro/branch. [Perf](docs/agent-perf.md).
 - Develop in a worktree under `~/apps/tooling/wt/` (not `.wt/`: vitest skips it).
   A symlinked `node_modules` breaks `src/cli.test.ts`.
 - `src/cli.test.ts` can time out under load; re-run it.

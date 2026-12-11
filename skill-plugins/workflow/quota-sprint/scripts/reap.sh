@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# Called by sprint.sh while it owns the sprint lock.
+set -euo pipefail
+worker=${1:?worker record}
+path=$(cat "$worker/path")
+repo=$(cat "$worker/repo")
+issue=${worker##*-}
+selector="path:$path"
+timer=$(command -v timeout || command -v gtimeout)
+keep() { printf 'Keep %s: %s\n' "$worker" "$*"; exit 0; }
+[[ -d $path && -f $path/.git ]] || keep "missing linked Git worktree"
+repo_id=$(awk -F '\t' -v repo="$repo" -v issue="$issue" '$1==repo && $3==issue {print $2}' queue)
+[[ -n $repo_id ]] || keep "missing sprint queue entry"
+tree=$("$timer" 30 orca worktree show --worktree "$selector" --json)
+jq -e --arg path "$path" --arg repo "$repo_id" --arg issue "$issue" '
+  .ok == true and (.result.worktree | .path == $path and .repoId == $repo
+  and .hostId == "local" and .isMainWorktree == false and (.linkedIssue|tostring) == $issue)
+' <<< "$tree" >/dev/null || keep "worktree identity changed"
+
+ended() {
+  "$timer" 30 orca agent list --worktree "$selector" --json | jq -e '
+    .ok == true and (.result | .truncated == false and (.agents|type) == "array"
+    and all(.agents[]; .state == "done" or .state == "idle"))
+  ' >/dev/null
+}
+ended || keep "worker busy or session state unknown"
+branch=$(git -C "$path" branch --show-current)
+[[ -n $branch && $branch != main ]] || keep "detached or main branch"
+head=$(git -C "$path" rev-parse HEAD)
+prs() {
+  "$timer" 30 gh pr list --repo "$repo" --head "$branch" --state "$1" --limit 1 --json state,headRefOid,isCrossRepository
+}
+no_open_pr() { prs open | jq -e 'type=="array" and length==0' >/dev/null; }
+no_open_pr || keep "open PR or unknown PR status"
+history=$(prs all)
+closed=$(jq -er --arg head "$head" '
+  if type!="array" then error("invalid PR list")
+  elif length==0 then "none"
+  elif (first | (.state=="MERGED" or .state=="CLOSED") and .isCrossRepository==false and .headRefOid==$head)
+  then "closed" else "unknown" end' <<< "$history")
+case "$closed" in
+  none)
+    main=$("$timer" 30 gh api "repos/$repo/commits/main" --jq .sha)
+    git -C "$path" merge-base --is-ancestor "$head" "$main" || keep "commits ahead of main or unknown main"
+    ;;
+  unknown) keep "PR head or state changed" ;;
+esac
+status() { git -C "$path" status --porcelain=v1 --untracked-files=all --ignore-submodules=none; }
+dirty=$(status)
+if [[ -n $dirty ]]; then
+  case "$closed:$dirty" in
+    'closed: M package-lock.json'|'closed:M  package-lock.json'|'closed:MM package-lock.json') ;;
+    *) keep "dirty worktree" ;;
+  esac
+fi
+
+# Repeat live guards immediately before changing files or stopping sessions.
+ended || keep "agent state changed"
+no_open_pr || keep "PR state changed"
+[[ $(git -C "$path" branch --show-current) == "$branch" && $(git -C "$path" rev-parse HEAD) == "$head" ]] || keep "branch changed"
+current=$(status)
+[[ $current == "$dirty" ]] || keep "worktree changed"
+if [[ -n $dirty ]]; then
+  git -C "$path" restore --source=HEAD --staged --worktree -- package-lock.json
+fi
+remaining=$(status)
+[[ -z $remaining ]] || keep "worktree changed"
+receipt=$("$timer" 30 orca worktree rm --worktree "$selector" --delete-branch --json)
+outcome=$(jq -er 'select(.ok==true) | .result.branchDeleteOutcome // "unreported"' <<< "$receipt")
+printf '%s\n' "$outcome" > "$worker/reaped"
+printf 'Reaped %s (branch %s)\n' "$worker" "$outcome"

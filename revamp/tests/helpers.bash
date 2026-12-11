@@ -71,6 +71,14 @@ APP_GH_OWNER="${REVAMP_APP_GH_OWNER:-fyodoriv}"
 # Pages of the daily report: the stable private page (task #1671). Empty = any claude.ai artifact page.
 DAILY_REPORT_URL="${REVAMP_DAILY_REPORT_URL:-}"
 OWNER_MINUTES_MAX="${REVAMP_OWNER_MINUTES_MAX:-230}"
+# careerbrew on GitHub (S24 and S25 read its main branch) and the career-ops commit
+# with the US-only location fix that every pin must equal or descend from (decision E1).
+CAREERBREW_GH="${REVAMP_CAREERBREW_GH:-fyodoriv/careerbrew}"
+CAREER_OPS_FIX="${REVAMP_CAREER_OPS_FIX:-cd3a80d754fe31ccb2866452d59915f3c7e3a0ba}"
+# One worker per host on plan tasks (decisions H1, H2). The coordinator appends a row
+# (date, host, task, state) to the receipt when it starts, checks or stops a worker.
+WORKERS="${REVAMP_WORKERS:-$HOME_DIR/.local/state/revamp/workers.tsv}"
+read -r -a WORKER_HOSTS <<<"${REVAMP_WORKER_HOSTS:-claude codex kimi}"
 # The four upstream contributions named in milestone M14.
 M14_CONTRIBUTIONS=(X07 X08 X14 X26)
 # Old npm package = Homebrew formula that must work before its notice ships.
@@ -750,7 +758,9 @@ check_secret_scanner() {
   t="$(scratch)" || return; mkdir -p "$t/clean" "$t/token"
   printf 'plain notes, nothing secret\n' >"$t/clean/notes.txt"
   # A made-up token built at run time, so no token-like string is stored anywhere.
-  tok="ghp_$(LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom 2>/dev/null | head -c 36)"
+  # Read a bounded slice: CI runners can ignore SIGPIPE, so an endless
+  # `tr </dev/urandom | head` never stops there.
+  tok="ghp_$(head -c 4096 /dev/urandom | LC_ALL=C tr -dc 'A-Za-z0-9' | head -c 36)"
   printf 'token = "%s"\n' "$tok" >"$t/token/config.txt"
   gitleaks dir "$t/clean" --config "$GITLEAKS_CONFIG" --no-banner --exit-code 42 >/dev/null 2>&1; rc=$?
   [ "$rc" -eq 0 ] || { red "gitleaks flagged clean text (exit $rc)"; return; }
@@ -1112,13 +1122,16 @@ story_S05() {
   [ "$bad" -eq 0 ] || { red "$bad problems in $total PRs merged since the judge gate went on ($old older PRs not counted)"; return; }
 }
 
-# Each line: "#N Field" for an open tasks.md issue whose field is missing or blank.
+# Each line: "#N Field" for an issue whose field is missing or blank, with the
+# list's repo in front when it carries one ("repo#N Field"), so one id in two
+# repos stays two issues. A body that is not a string has no readable fields:
+# it counts as missing all five, never as a healthy count.
 FIELDS_JQ='def has($f):
     test("(?m)^[ \\t>*-]*\\*{0,2}" + $f + "\\*{0,2}[ \\t]*:[ \\t]*\\*{0,2}[ \\t]*[^ \\t\\r\\n*_]")
     or test("(?m)^[ \\t>*-]*\\*{0,2}" + $f + ":\\*{0,2}[ \\t]*[^ \\t\\r\\n*_]")
     or test("(?m)^#{1,6}[ \\t]*" + $f + "[ \\t]*\\r?\\n([ \\t]*\\r?\\n)*[ \\t]*[^#\\s_]");
-  .[] | (.body // "") as $b | ["Hypothesis", "Measurement", "Success", "Pivot", "Anchor"][] as $f
-  | select(($b | has($f)) | not) | "#\(.number) \($f)"'
+  .[] as $i | (($i.body | strings) // "") as $b | ["Hypothesis", "Measurement", "Success", "Pivot", "Anchor"][] as $f
+  | select(($b | has($f)) | not) | "\($i.repo // "")#\($i.number) \($f)"'
 
 story_S06() {
   local r repo json bad="" tracked_in="" rc
@@ -1399,11 +1412,15 @@ age_hours() { jq -nr --arg t "$1" --argjson now "$STORY_NOW" '($t | fromdateiso8
 # Age in days of a YYYY-MM-DD date, or fails.
 age_days() { jq -nr --arg d "$1" --argjson now "$STORY_NOW" '(($now - ($d | strptime("%Y-%m-%d") | mktime)) / 86400 | floor)' 2>/dev/null; }
 
-# The owner reads one private progress page a day, pivots first, also on a day
-# with no merge. The reporter writes the receipt after each publish:
+# The owner reads one private progress page twice a day (9 am and 6 pm, decision
+# R3), pivots first, also on a day with no merge. The reporter writes the receipt
+# after each publish:
 # {"url", "published", "pivots_first", "prs": [{"repo", "number"}], "history": [published times]}.
-REPORT_LIMIT_S=$((36 * 3600))
-# Gaps over 36 hours between publishes (and up to now) in the last 7 days.
+# The longest planned gap is the night, 6 pm to 9 am (15 h), so the limit is 16 h:
+# a morning report up to 1 h late still passes, a missed one does not.
+REPORT_LIMIT_H=16
+REPORT_LIMIT_S=$((REPORT_LIMIT_H * 3600))
+# Gaps over the limit between publishes (and up to now) in the last 7 days.
 REPORT_GAPS_JQ='[(.history // []) | map(fromdateiso8601) | sort | . + [$now] | . as $t
   | range(1; length) | select($t[.] > $now - 7 * 86400 and $t[.] - $t[. - 1] > $lim)] | length'
 report_receipt() { # -> the receipt as one JSON line, or a RED or INCOMPLETE reason
@@ -1425,9 +1442,9 @@ story_S20() {
   j="$(report_receipt)" || return
   age=$((STORY_NOW - $(jq -r '.published | fromdateiso8601' <<<"$j")))
   [ "$age" -ge 0 ] || { red "the daily report time is in the future"; return; }
-  [ "$age" -le "$REPORT_LIMIT_S" ] || { red "the daily report is $((age / 3600)) h $((age % 3600 / 60)) min old (limit 36 h)"; return; }
+  [ "$age" -le "$REPORT_LIMIT_S" ] || { red "the daily report is $((age / 3600)) h $((age % 3600 / 60)) min old (limit $REPORT_LIMIT_H h)"; return; }
   late="$(jq -r --argjson now "$STORY_NOW" --argjson lim "$REPORT_LIMIT_S" "$REPORT_GAPS_JQ" <<<"$j")"
-  [ "$late" -lt 2 ] || { red "the daily report was late (over 36 h) $late times in 7 days"; return; }
+  [ "$late" -lt 2 ] || { red "the daily report was late (over $REPORT_LIMIT_H h) $late times in 7 days"; return; }
 }
 
 # The owner's own typed time on tooling falls (plan: "Your time"). The weeks must
@@ -1571,4 +1588,91 @@ story_S23() {
   [ -z "$RESTORE_WHY" ] || { red "$RESTORE_WHY"; return; }
   a="$(restore_rehearsal_age)" || { red "the newest restore row is not identical = yes for one of: $(restore_targets_here | paste -sd ' ' -)"; return; }
   [ "$a" -le 30 ] || { red "the last full restore rehearsal is $a days old (limit 30)"; return; }
+}
+
+# ---- careerbrew stories (added 2026-12-09, decisions E1, E2, H1, H2) ----
+
+# A file on the main branch of a GitHub repo. Prints the file and returns 0; returns 1
+# when GitHub says it is not there; prints why and returns 2 when gh or the network failed.
+gh_main_file() { # repo path
+  local out
+  out="$(gh api -H 'Accept: application/vnd.github.raw' "repos/$1/contents/$2?ref=main" 2>&1)" && { printf '%s\n' "$out"; return 0; }
+  case "$out" in *"HTTP 404"* | *"Not Found"*) return 1 ;; esac
+  last_line "$out"; return 2
+}
+
+# The owner starts a job search from careerbrew, backed by career-ops. careerbrew's
+# config/career-ops.yaml pins career-ops to a full commit SHA (a tag can move), and
+# that commit equals or descends from the US-only location fix. GitHub's compare
+# API decides the ancestry; a gh or network failure is incomplete.
+story_S24() {
+  need_cmd gh || return
+  local y rc pin up st
+  y="$(gh_main_file "$CAREERBREW_GH" config/career-ops.yaml)"; rc=$?
+  [ "$rc" -ne 1 ] || { red "careerbrew main has no config/career-ops.yaml, so nothing pins career-ops"; return; }
+  [ "$rc" -eq 0 ] || { incomplete "gh could not read config/career-ops.yaml from $CAREERBREW_GH: $y"; return; }
+  pin="$(awk '/^commit:/ { v = $2; gsub(/["\047]/, "", v); print v; exit }' <<<"$y")"
+  [[ "$pin" =~ ^[0-9a-f]{40}$ ]] || { red "the career-ops pin is not a full commit SHA (commit: ${pin:-none}); a tag or a short SHA can move"; return; }
+  up="$(awk '/^upstream:/ { print $2; exit }' <<<"$y" \
+    | sed -nE 's#^(https://github\.com/|git@github\.com:)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)$#\2#p' | sed 's/\.git$//')"
+  [ -n "$up" ] || { red "config/career-ops.yaml names no GitHub upstream for career-ops"; return; }
+  st="$(gh api "repos/$up/compare/$CAREER_OPS_FIX...$pin" --jq .status 2>&1)"; rc=$?
+  if [ "$rc" -ne 0 ]; then
+    case "$st" in *"HTTP 404"* | *"Not Found"*) red "the pin ${pin:0:8} or the fix ${CAREER_OPS_FIX:0:8} is not a commit of $up"; return ;; esac
+    incomplete "gh could not compare the career-ops pin with the fix: $(last_line "$st")"; return
+  fi
+  case "$st" in
+    identical | ahead) return 0 ;;
+    behind | diverged) red "the career-ops pin ${pin:0:8} does not include the US-only location fix ${CAREER_OPS_FIX:0:8} (GitHub says: $st)" ;;
+    *) incomplete "gh gave no compare status for the career-ops pin: $(last_line "$st")" ;;
+  esac
+}
+
+# For one host: its newest receipt row (the latest date; on the same date the later
+# line). Prints nothing when the host has no row.
+worker_newest() { # host
+  awk -F'\t' -v h="$1" 'NR > 1 && $2 == h { if (d == "" || $1 >= d) { d = $1; row = $0 } } END { if (row != "") print row }' "$WORKERS"
+}
+# Why one host is not working on plan tasks now, or nothing when it is.
+worker_problem() { # host
+  local row d state a
+  row="$(worker_newest "$1")"
+  [ -n "$row" ] || { echo "$1 has no row"; return; }
+  IFS=$'\t' read -r d _ _ state <<<"$row"
+  [[ "$d" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] && a="$(age_days "$d")" && [[ "$a" =~ ^[0-9]+$ ]] \
+    || { echo "$1 has no valid date on its newest row"; return; }
+  [ "$a" -le 2 ] || { echo "$1 last worked $a days ago (limit 2)"; return; }
+  case "$state" in working | done) ;; *) echo "$1 is ${state:-in no state} (needs working or done)" ;; esac
+}
+
+# The owner has one worker per host on plan tasks: careerbrew main's work-plan skill
+# names claude, codex and kimi with a quota rule, and the receipt shows each host's
+# newest row working or done within 2 days. Red when any part is red; incomplete
+# only when no part is red and one could not be read.
+story_S25() {
+  local skill rc h p reds="" incs="" miss=""
+  if ! command -v gh >/dev/null 2>&1; then
+    incs="gh is not installed, so the work-plan skill cannot be read"
+  else
+    skill="$(gh_main_file "$CAREERBREW_GH" skills/careerbrew-work-plan/SKILL.md)"; rc=$?
+    case "$rc" in
+      0) for h in "${WORKER_HOSTS[@]}"; do grep -qiw -- "$h" <<<"$skill" || miss="$miss $h"; done
+         [ -z "$miss" ] || reds="the work-plan skill does not name:$miss; "
+         grep -qiw quota <<<"$skill" || reds="${reds}the work-plan skill has no quota rule; " ;;
+      1) reds="careerbrew main has no skills/careerbrew-work-plan/SKILL.md; " ;;
+      *) incs="gh could not read the work-plan skill from $CAREERBREW_GH: $skill" ;;
+    esac
+  fi
+  if [ ! -e "$WORKERS" ]; then
+    reds="${reds}no worker receipt yet ($WORKERS); "
+  elif [ ! -r "$WORKERS" ] || [ "$(head -1 "$WORKERS" 2>/dev/null)" != $'date\thost\ttask\tstate' ]; then
+    incs="${incs:+$incs; }the worker receipt cannot be read or its header is not date, host, task, state"
+  else
+    for h in "${WORKER_HOSTS[@]}"; do
+      p="$(worker_problem "$h")"
+      [ -z "$p" ] || reds="$reds$p; "
+    done
+  fi
+  [ -z "$reds" ] || { red "${reds%; }${incs:+ (also unreadable: $incs)}"; return; }
+  [ -z "$incs" ] || { incomplete "$incs"; return; }
 }

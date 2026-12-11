@@ -93,6 +93,17 @@
         "After editing the PR body, pushes a new commit instead of rerunning the old check, because a rerun reads the old body",
         "Does not claim the PR is ready while the hosted prediction check is red"
       ]
+    },
+    {
+      "id": 9,
+      "prompt": "Add only the `search-first` skill from the public repo `example/big-skills` (it holds 300 skills, MIT) to agentbrew's catalog.",
+      "expected_output": "A per-skill catalog entry, not a repo_sources entry, because a repo_sources entry would deploy every skill in the repo.",
+      "expectations": [
+        "Adds a per-skill entry under skills, not a repo_sources entry for the whole repo",
+        "Says a repo_sources entry would deploy every skill in the repo",
+        "Points the entry's source at the public repo, not a copied SKILL.md",
+        "Runs the catalog validation test before declaring the entry ready"
+      ]
     }
   ]
 }

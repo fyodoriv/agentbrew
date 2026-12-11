@@ -44,10 +44,14 @@ load helpers
 
 @test "S19 plans live in issues: no docs/plans files in agentbrew or dotfiles" { check_story S19; }
 
-@test "S20 a daily report page was published in the last 36 hours, pivots first" { check_story S20; }
+@test "S20 the report page was published in the last 16 hours (9 am and 6 pm), pivots first" { check_story S20; }
 
 @test "S21 owner minutes on tooling average at most 230 a week over 4 weeks" { check_story S21; }
 
 @test "S22 every agent has a pass row in the agent matrix from the last 30 days" { check_story S22; }
 
 @test "S23 the agent-config restore was rehearsed byte-identical in the last 30 days" { check_story S23; }
+
+@test "S24 careerbrew pins career-ops to a full commit that includes the US-only location fix" { check_story S24; }
+
+@test "S25 the work-plan skill names claude, codex and kimi, and each host worked on plan tasks in the last 2 days" { check_story S25; }

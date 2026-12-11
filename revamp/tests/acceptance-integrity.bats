@@ -33,7 +33,7 @@ setup() {
   export REVAMP_DAILY_REPORT="$T/daily.json" REVAMP_AGENT_MATRIX="$T/agents.tsv"
   export REVAMP_RESTORE_RECEIPT="$T/restore.tsv" REVAMP_TASK_MIGRATION="$T/task-migration.tsv"
   export REVAMP_ROLLOUT="$T/rollout.tsv" REVAMP_LAUNCHD_RESTORE_RECEIPT="$T/launchd-restore.tsv"
-  export REVAMP_DOTFILES_BUNDLE_RECEIPT="$T/dotfiles-bundle.tsv"
+  export REVAMP_DOTFILES_BUNDLE_RECEIPT="$T/dotfiles-bundle.tsv" REVAMP_WORKERS="$T/workers.tsv"
   printf 'change\tdate\nfirst_rule_change\t2026-10-05\njudge_gate_active\t2026-10-01\n' >"$REVAMP_ROLLOUT"
   export FIX="$T"
   mkdir -p "$T/launchd/args" "$T/launchd/denied"
@@ -1365,22 +1365,21 @@ run_receipt() { # tsv: the receipt run.sh writes for it
   run python3 -I "$REAL_DIR/dashboard_prestart.py" "$pre" "$str"
   [ "$status" -eq 0 ]
   # with only #1672 open, stream A waits on it and every other stream starts
-  jq -n '{"#1670": "closed", "#1671": "closed", R1: "closed", "#1627": "closed", "#1672": "open", "dotfiles#989": "closed",
-    "#1673": "closed", "#1674": "closed", D3: "closed", D4: "closed"}' >"$T/st.json"
+  awk -F'\t' 'NR > 1 { print $1 }' "$pre" | jq -R . | jq -s 'map({(.): "closed"}) | add | .["#1672"] = "open"' >"$T/st.json"
   run python3 -I "$REAL_DIR/dashboard_prestart.py" "$pre" "$str" "$T/st.json"
   [ "$status" -eq 0 ]
   jq -e '.waiting == {"0": [], A: ["#1672"], B: [], C: [], D: [], E: [], F: []}' <<<"$output"
   jq -r .streams <<<"$output" | grep -q 'Rules and reports.*waits on #1672'
   # a blocker missing from its stream's entry checks
-  sed 's/,#1672\t/\t/' "$str" >"$T/str.tsv"
+  awk -F'\t' -v OFS='\t' '$1 == "A" { sub(/,#1672/, "", $4) } { print }' "$str" >"$T/str.tsv"
   run python3 -I "$REAL_DIR/dashboard_prestart.py" "$pre" "$T/str.tsv"
   [ "$status" -eq 1 ]; [[ "$output" == *"#1672 blocks M3 but is not an entry check of stream A"* ]]
-  # #1674 blocks M9, so stream D must wait on it; R1 must gate every stream
-  sed 's/,#1674\t/\t/; s/,R1,/,/' "$str" >"$T/str.tsv"
+  # #1674 blocks M9, so stream D must wait on it; R4 must gate every implementation stream
+  awk -F'\t' -v OFS='\t' '{ sub(/,#1674/, "", $4); sub(/,R4/, "", $4) } { print }' "$str" >"$T/str.tsv"
   run python3 -I "$REAL_DIR/dashboard_prestart.py" "$pre" "$T/str.tsv"
-  [ "$status" -eq 1 ]; [[ "$output" == *"#1674 blocks M9"* ]]; [[ "$output" == *"R1 blocks"* ]]
+  [ "$status" -eq 1 ]; [[ "$output" == *"#1674 blocks M9"* ]]; [[ "$output" == *"R4 blocks"* ]]
   # an entry check that blocks none of the stream's milestones
-  sed 's/^E\t\(.*\)\t#1670,#1671,R1\t/E\t\1\t#1670,#1671,R1,#1674\t/' "$str" >"$T/str.tsv"
+  awk -F'\t' -v OFS='\t' '$1 == "E" { $4 = $4 ",#1674" } { print }' "$str" >"$T/str.tsv"
   run python3 -I "$REAL_DIR/dashboard_prestart.py" "$pre" "$T/str.tsv"
   [ "$status" -eq 1 ]; [[ "$output" == *"stream E waits on #1674, which blocks none"* ]]
   # a rule or open question without an owner, a task or a day-1 effect
@@ -1389,9 +1388,41 @@ run_receipt() { # tsv: the receipt run.sh writes for it
   [ "$status" -eq 1 ]
   [[ "$output" == *"rule N10 has no owner"* ]]; [[ "$output" == *"question U3 has no task"* ]]; [[ "$output" == *"question U4 has no day1"* ]]
   # a story in two streams, or in a stream that owns none of its milestones
-  sed 's/^E\t\(.*\)\tS15,S16$/E\t\1\tS15,S16,S05/' "$str" >"$T/str.tsv"
+  sed 's/^E\t\(.*\)\tS15,S16,S24$/E\t\1\tS15,S16,S24,S05/' "$str" >"$T/str.tsv"
   run python3 -I "$REAL_DIR/dashboard_prestart.py" "$pre" "$T/str.tsv"
   [ "$status" -eq 1 ]; [[ "$output" == *"S05 is in 2 streams"* ]]; [[ "$output" == *"S05 is in stream E"* ]]
+}
+
+@test "prestart register covers live work and owner waits" {
+  local pre="$REAL_DIR/data/prestart.tsv" str="$REAL_DIR/data/streams.tsv"
+  run python3 -I "$REAL_DIR/dashboard_prestart.py" "$pre" "$str"
+  [ "$status" -eq 0 ]
+  # every round-3 finding is an entry check of the milestones it guards
+  for id in '#1707' '#1708' '#1709' '#1710' '#1711' '#1712' '#1713' '#1714' '#1716' '#1717' '#1683' R4; do
+    awk -F'\t' -v id="$id" '$1 == id { f = 1 } END { exit !f }' "$pre"
+  done
+  # stream 0 (prep) waits only on its own checks; implementation waits on R4 too
+  awk -F'\t' 'NR > 1 { print $1 }' "$pre" | jq -R . | jq -s 'map({(.): "closed"}) | add | .R4 = "open"' >"$T/st.json"
+  run python3 -I "$REAL_DIR/dashboard_prestart.py" "$pre" "$str" "$T/st.json"
+  [ "$status" -eq 0 ]
+  jq -e '.waiting == {"0": [], A: ["R4"], B: ["R4"], C: ["R4"], D: ["R4"], E: ["R4"], F: ["R4"]}' <<<"$output"
+  # a closed task closes the question that points at it
+  jq '.U5 = null | del(.U5) | .["#1704"] = "closed"' "$T/st.json" >"$T/st2.json"
+  run python3 -I "$REAL_DIR/dashboard_prestart.py" "$pre" "$str" "$T/st2.json"
+  [ "$status" -eq 0 ]
+  jq -r .questions <<<"$output" | grep -q '<td>U5</td>.*<td>closed</td>'
+  # an unset rollout date and an unmeasured guard each need a row
+  grep -v -e '^first_rule_change' -e '^#1675' "$pre" >"$T/pre.tsv"
+  awk -F'\t' -v OFS='\t' '{ sub(/,first_rule_change/, "", $4); sub(/,#1675/, "", $4) } { print }' "$str" >"$T/str.tsv"
+  run python3 -I "$REAL_DIR/dashboard_prestart.py" "$T/pre.tsv" "$T/str.tsv"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"rollout date first_rule_change is unset and has no prestart row"* ]]
+  [[ "$output" == *"METRICS.md 'Not measured yet' names #1675, which has no prestart row"* ]]
+  # an active task, gate or decision without an owner or a task
+  awk -F'\t' -v OFS='\t' '$1 == "#1670" { $4 = "-" } $1 == "D3" { $5 = "-" } { print }' "$pre" >"$T/pre.tsv"
+  run python3 -I "$REAL_DIR/dashboard_prestart.py" "$T/pre.tsv" "$str"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"task #1670 has no owner"* ]]; [[ "$output" == *"decision D3 has no task"* ]]
 }
 
 @test "dashboard refresh: a run TSV with a missing story is refused" {
@@ -2076,20 +2107,40 @@ daily_report() { # published time [earlier history times...]; writes a good rece
   run story_S20; [ "$status" -eq 1 ]; [[ "$output" == *"published time"* ]]
 }
 
-@test "owner and report windows: a homepage URL, a bad prs list, 36h59m or two late gaps in 7 days is red" {
+twice_daily() { # skipped times...: a receipt published at 9 am and 6 pm UTC from 11-30 to 12-07 9 am, minus the skipped ones
+  local d h t hist=()
+  for d in 2026-11-30 2026-12-01 2026-12-02 2026-12-03 2026-12-04 2026-12-05 2026-12-06 2026-12-07; do
+    for h in 09 18; do
+      t="${d}T$h:00:00Z"
+      [ "$t" != 2026-12-07T18:00:00Z ] || continue
+      [[ " $* " == *" $t "* ]] || hist+=("$t")
+    done
+  done
+  # the last time is the published one; daily_report adds it to the history
+  daily_report 2026-12-07T09:00:00Z "${hist[@]:0:${#hist[@]}-1}"
+}
+
+@test "owner and report windows: a homepage URL, a bad prs list, 16h59m or two late gaps in 7 days is red" {
   daily_report 2026-12-07T01:26:40Z; jq '.url = "https://claude.ai/"' "$T/daily.json" >"$T/d2" && mv "$T/d2" "$T/daily.json"
   run story_S20; [ "$status" -eq 1 ]; [[ "$output" == *"private report page"* ]]
   daily_report 2026-12-07T01:26:40Z; jq '.prs = [7]' "$T/daily.json" >"$T/d2" && mv "$T/d2" "$T/daily.json"
   run story_S20; [ "$status" -eq 1 ]; [[ "$output" == *"prs list"* ]]
-  daily_report 2026-12-06T00:27:40Z
-  run story_S20; [ "$status" -eq 1 ]; [[ "$output" == *"36 h 59 min old"* ]]
-  daily_report 2026-12-06T01:26:40Z
+  daily_report 2026-12-06T20:27:40Z
+  run story_S20; [ "$status" -eq 1 ]; [[ "$output" == *"16 h 59 min old"* ]]
+  daily_report 2026-12-06T21:26:40Z
   run story_S20; [ "$status" -eq 0 ]
-  # gaps: 12-01 -> 12-03 (48 h) and 12-03 -> 12-05 14:00 (62 h) are both over 36 h
-  daily_report 2026-12-07T01:26:40Z 2026-12-01T00:00:00Z 2026-12-03T00:00:00Z 2026-12-05T14:00:00Z
-  run story_S20; [ "$status" -eq 1 ]; [[ "$output" == *"late (over 36 h) 2 times"* ]]
-  daily_report 2026-12-07T01:26:40Z 2026-12-03T00:00:00Z 2026-12-04T00:00:00Z 2026-12-05T14:00:00Z
+  # every 9 am and 6 pm report for 7 days: the night gap is 15 h, under the 16 h limit
+  twice_daily
   run story_S20; [ "$status" -eq 0 ]
+  # one missed report is one 24 h gap: still fewer than 2
+  twice_daily 2026-12-03T18:00:00Z
+  run story_S20; [ "$status" -eq 0 ]
+  # two missed reports in 7 days are two late gaps
+  twice_daily 2026-12-03T18:00:00Z 2026-12-05T09:00:00Z
+  run story_S20; [ "$status" -eq 1 ]; [[ "$output" == *"late (over 16 h) 2 times"* ]]
+  # once a day (the old rule) is late every day
+  daily_report 2026-12-07T09:00:00Z 2026-12-01T18:00:00Z 2026-12-02T18:00:00Z 2026-12-03T18:00:00Z 2026-12-04T18:00:00Z 2026-12-05T18:00:00Z 2026-12-06T18:00:00Z
+  run story_S20; [ "$status" -eq 1 ]; [[ "$output" == *"late (over 16 h)"* ]]
 }
 
 @test "S20 unavailable evidence: a receipt that is not JSON or empty is incomplete" {
@@ -2296,6 +2347,156 @@ restore_receipt() { # date for every target; the targets exist in the fixture ho
   run story_S23; [ "$status" -eq 1 ]; [[ "$output" == *"not been rehearsed"* ]]
 }
 
+# ------------------------------------------------------ S24-S25 (careerbrew)
+# careerbrew's main branch is read with gh api: the stub serves files from
+# $T/gh-files/<path> and the compare status from $T/gh-compare. A missing file is
+# GitHub's 404; GH_FAIL=1 is a network failure, GH_COMPARE_FAIL=1 fails only the compare.
+
+FIX_SHA=cd3a80d754fe31ccb2866452d59915f3c7e3a0ba
+stub_gh_api() {
+  stub gh <<'EOF'
+[ -z "$GH_FAIL" ] || { echo "error connecting to api.github.com" >&2; exit 1; }
+[ "$1" = api ] || exit 1
+case "$*" in
+  *"/compare/"*)
+    echo "$*" >>"$FIX/gh-compare.calls"
+    [ -z "$GH_COMPARE_FAIL" ] || { echo "error connecting to api.github.com" >&2; exit 1; }
+    [ -r "$FIX/gh-compare" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+    cat "$FIX/gh-compare" ;;
+  *"/contents/"*)
+    p="${!#}"; p="${p#*/contents/}"; p="${p%\?ref=main}"
+    [ -r "$FIX/gh-files/$p" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+    cat "$FIX/gh-files/$p" ;;
+  *) exit 1 ;;
+esac
+EOF
+}
+career_ops_yaml() { # commit value [upstream]: careerbrew's pin file on main
+  mkdir -p "$T/gh-files/config"
+  printf '# pin\nupstream: %s\ntag: career-ops-v1.41.0\ncommit: %s\nfeatures:\n  "mode:scan": {via: mode}\n' \
+    "${2:-https://github.com/career-ops-hq/career-ops.git}" "$1" >"$T/gh-files/config/career-ops.yaml"
+}
+work_plan_skill() { # text: careerbrew's work-plan skill on main
+  mkdir -p "$T/gh-files/skills/careerbrew-work-plan"
+  printf '%s\n' "$1" >"$T/gh-files/skills/careerbrew-work-plan/SKILL.md"
+}
+GOOD_SKILL='One worker per host: **Claude** for careerbrew, **Codex** for deep tasks, **Kimi** for small tasks. Skip Kimi when its quota shows under 10% left.'
+workers_receipt() { # rows "date host state"...: writes the worker receipt
+  local r d h st
+  printf 'date\thost\ttask\tstate\n' >"$T/workers.tsv"
+  for r in "$@"; do read -r d h st <<<"$r"; printf '%s\t%s\tplan task #1\t%s\n' "$d" "$h" "$st" >>"$T/workers.tsv"; done
+}
+good_workers() { workers_receipt "2026-12-06 claude working" "2026-12-07 codex done" "2026-12-05 kimi working"; }
+
+@test "S24 positive: a full SHA equal to or ahead of the location fix passes" {
+  stub_gh_api; career_ops_yaml "$FIX_SHA"; echo identical >"$T/gh-compare"
+  run story_S24; [ "$status" -eq 0 ]
+  grep -q "repos/career-ops-hq/career-ops/compare/$FIX_SHA...$FIX_SHA" "$T/gh-compare.calls"
+  career_ops_yaml 1111111111111111111111111111111111111111; echo ahead >"$T/gh-compare"
+  run story_S24; [ "$status" -eq 0 ]
+  # a quoted SHA and an ssh upstream are read too
+  career_ops_yaml "\"$FIX_SHA\"" git@github.com:career-ops-hq/career-ops.git; echo identical >"$T/gh-compare"
+  run story_S24; [ "$status" -eq 0 ]
+}
+
+@test "S24 false success: a tag, a short SHA, an older or diverged pin, no file or no upstream is red" {
+  stub_gh_api; echo identical >"$T/gh-compare"
+  run story_S24; [ "$status" -eq 1 ]; [[ "$output" == *"no config/career-ops.yaml"* ]]
+  career_ops_yaml career-ops-v1.41.0
+  run story_S24; [ "$status" -eq 1 ]; [[ "$output" == *"not a full commit SHA"* ]]
+  career_ops_yaml cd3a80d7
+  run story_S24; [ "$status" -eq 1 ]; [[ "$output" == *"not a full commit SHA"* ]]
+  career_ops_yaml ''
+  run story_S24; [ "$status" -eq 1 ]; [[ "$output" == *"not a full commit SHA"* ]]
+  career_ops_yaml "$FIX_SHA"; echo behind >"$T/gh-compare"
+  run story_S24; [ "$status" -eq 1 ]; [[ "$output" == *"does not include the US-only location fix"* ]]
+  echo diverged >"$T/gh-compare"
+  run story_S24; [ "$status" -eq 1 ]; [[ "$output" == *"diverged"* ]]
+  rm "$T/gh-compare"
+  run story_S24; [ "$status" -eq 1 ]; [[ "$output" == *"is not a commit of career-ops-hq/career-ops"* ]]
+  echo identical >"$T/gh-compare"; career_ops_yaml "$FIX_SHA" https://example.com/career-ops.git
+  run story_S24; [ "$status" -eq 1 ]; [[ "$output" == *"no GitHub upstream"* ]]
+}
+
+@test "S24 unavailable evidence: no gh, a network failure or an empty compare is incomplete" {
+  career_ops_yaml "$FIX_SHA"; echo identical >"$T/gh-compare"
+  run story_S24; [ "$status" -eq 2 ]; [[ "$output" == *"gh is not installed"* ]]
+  stub_gh_api
+  GH_FAIL=1 run story_S24; [ "$status" -eq 2 ]; [[ "$output" == *"could not read config/career-ops.yaml"* ]]
+  GH_COMPARE_FAIL=1 run story_S24; [ "$status" -eq 2 ]; [[ "$output" == *"could not compare"* ]]
+  : >"$T/gh-compare"
+  run story_S24; [ "$status" -eq 2 ]; [[ "$output" == *"no compare status"* ]]
+}
+
+@test "S25 positive: the skill names the three hosts with a quota rule, and each worked within 2 days" {
+  stub_gh_api; work_plan_skill "$GOOD_SKILL"; good_workers
+  run story_S25; [ "$status" -eq 0 ]
+  # an older blocked row is replaced by a newer working one; on one date the later line wins
+  workers_receipt "2026-12-01 claude blocked" "2026-12-06 claude working" "2026-12-07 codex blocked" "2026-12-07 codex done" "2026-12-07 kimi working"
+  run story_S25; [ "$status" -eq 0 ]
+}
+
+@test "S25 false success: no receipt, a stale, blocked, missing or undated host, or a weak skill is red" {
+  stub_gh_api; work_plan_skill "$GOOD_SKILL"
+  run story_S25; [ "$status" -eq 1 ]; [[ "$output" == *"no worker receipt"* ]]
+  workers_receipt "2026-12-06 claude working" "2026-12-07 codex done" "2026-12-04 kimi working"
+  run story_S25; [ "$status" -eq 1 ]; [[ "$output" == *"kimi last worked 3 days ago"* ]]
+  workers_receipt "2026-12-06 claude working" "2026-12-07 codex done" "2026-12-05 kimi working" "2026-12-07 kimi blocked"
+  run story_S25; [ "$status" -eq 1 ]; [[ "$output" == *"kimi is blocked"* ]]
+  workers_receipt "2026-12-06 claude working" "2026-12-07 kimi done"
+  run story_S25; [ "$status" -eq 1 ]; [[ "$output" == *"codex has no row"* ]]
+  workers_receipt "2026-12-06 claude working" "2026-12-07 codex done" "yesterday kimi working"
+  run story_S25; [ "$status" -eq 1 ]; [[ "$output" == *"kimi has no valid date"* ]]
+  workers_receipt "2026-12-06 claude working" "2026-12-07 codex done" "2026-12-09 kimi working"
+  run story_S25; [ "$status" -eq 1 ]; [[ "$output" == *"kimi has no valid date"* ]]
+  workers_receipt "2026-12-06 claude working" "2026-12-07 codex done" "2026-12-07 kimi"
+  run story_S25; [ "$status" -eq 1 ]; [[ "$output" == *"kimi is in no state"* ]]
+  good_workers
+  work_plan_skill 'Claude and Codex share the plan. Skip a host when its quota is low.'
+  run story_S25; [ "$status" -eq 1 ]; [[ "$output" == *"does not name: kimi"* ]]
+  work_plan_skill 'Claude, Codex and Kimi each take one task.'
+  run story_S25; [ "$status" -eq 1 ]; [[ "$output" == *"no quota rule"* ]]
+  rm -r "$T/gh-files/skills"
+  run story_S25; [ "$status" -eq 1 ]; [[ "$output" == *"no skills/careerbrew-work-plan/SKILL.md"* ]]
+  # red wins over unreadable: gh down and no receipt is red
+  work_plan_skill "$GOOD_SKILL"; rm "$T/workers.tsv"
+  GH_FAIL=1 run story_S25; [ "$status" -eq 1 ]; [[ "$output" == *"no worker receipt"* ]]; [[ "$output" == *"also unreadable"* ]]
+}
+
+@test "S25 unavailable evidence: a wrong header, an unreadable receipt, no gh or a network failure is incomplete" {
+  work_plan_skill "$GOOD_SKILL"; good_workers
+  run story_S25; [ "$status" -eq 2 ]; [[ "$output" == *"gh is not installed"* ]]
+  stub_gh_api
+  GH_FAIL=1 run story_S25; [ "$status" -eq 2 ]; [[ "$output" == *"could not read the work-plan skill"* ]]
+  printf 'host\tdate\ttask\tstate\n' >"$T/workers.tsv"
+  run story_S25; [ "$status" -eq 2 ]; [[ "$output" == *"header"* ]]
+  : >"$T/workers.tsv"
+  run story_S25; [ "$status" -eq 2 ]
+  good_workers; chmod 000 "$T/workers.tsv"
+  run story_S25; [ "$status" -eq 2 ]
+  chmod 644 "$T/workers.tsv"
+}
+
+@test "metrics: the S24 and S25 gauges keep unreadable apart from 0" {
+  metrics_fixture
+  local g='career_ops_pin_ok|S24|bool|up|1
+worker_hosts_active|S25|hosts|up|3|2'
+  REVAMP_GAUGES="$g" run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  # gh fails in the fixture: the pin is unreadable; no receipt means no worker ran
+  gauge career_ops_pin_ok | jq -e '.readable == false and (has("value") | not)'
+  gauge worker_hosts_active | jq -e '.readable == true and .value == 0 and .pivot_met == true'
+  stub_gh_api; career_ops_yaml "$FIX_SHA"; echo identical >"$T/gh-compare"
+  workers_receipt "2026-12-06 claude working" "2026-12-07 codex done" "2026-12-01 kimi working"
+  REVAMP_GAUGES="$g" run_metrics --dry-run
+  gauge career_ops_pin_ok | jq -e '.readable == true and .value == 1 and .success_met == true'
+  gauge worker_hosts_active | jq -e '.value == 2 and .success_met == false and .pivot_met == false'
+  echo behind >"$T/gh-compare"; printf 'bad\n' >"$T/workers.tsv"
+  REVAMP_GAUGES="$g" run_metrics --dry-run
+  gauge career_ops_pin_ok | jq -e '.readable == true and .value == 0'
+  gauge worker_hosts_active | jq -e '.readable == false and (has("value") | not)'
+}
+
 # ------------------------------------------------------------------ metrics.sh (PostHog events)
 
 metrics_fixture() { # results file with every story id from STORIES.md; consent yes; a key; a curl stub
@@ -2496,6 +2697,191 @@ net_upkeep_pct_of_baseline|S04|pct|down|25' run_metrics --dry-run
   run story_S03
   [ "$status" -eq 1 ]
   [ "$(upkeep_baseline_weeks)" = 8 ]
+}
+
+# ------------------------------------------- decisions use unrounded readings
+# A pass/pivot decision is computed before rounding and sent as its own field,
+# so a display value at the line can no longer hide a triggered rule (#1710).
+
+@test "rounding preserves threshold decisions: 25.09% upkeep reads 25.0 but fails the S04 success line" {
+  metrics_fixture
+  # baseline 2500 a week (10000 per 4 weeks); current 2509 -> 25.09%
+  upkeep_fixture 2500 627 0 0 628 0 0 627 0 0 627 0 0
+  REVAMP_GAUGES='net_upkeep_pct_of_baseline|S04|pct|down|25|60' run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  gauge net_upkeep_pct_of_baseline | jq -e '.value == 25.0 and .success_met == false and .pivot_met == false'
+  # exactly 25.0 keeps the documented side (at most 25.0 passes)
+  upkeep_fixture 2500 625 0 0 625 0 0 625 0 0 625 0 0
+  REVAMP_GAUGES='net_upkeep_pct_of_baseline|S04|pct|down|25|60' run_metrics --dry-run
+  gauge net_upkeep_pct_of_baseline | jq -e '.value == 25.0 and .success_met == true'
+}
+
+@test "rounding preserves threshold decisions: 60.09% upkeep reads 60.0 but fires the S04 pivot" {
+  metrics_fixture
+  upkeep_fixture 2500 1502 0 0 1503 0 0 1502 0 0 1502 0 0
+  REVAMP_GAUGES='net_upkeep_pct_of_baseline|S04|pct|down|25|60' run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  gauge net_upkeep_pct_of_baseline | jq -e '.value == 60.0 and .pivot_met == true'
+  # exactly 60.0 stays off the pivot side (the pivot fires strictly past 60)
+  upkeep_fixture 2500 1500 0 0 1500 0 0 1500 0 0 1500 0 0
+  REVAMP_GAUGES='net_upkeep_pct_of_baseline|S04|pct|down|25|60' run_metrics --dry-run
+  gauge net_upkeep_pct_of_baseline | jq -e '.value == 60.0 and .pivot_met == false'
+}
+
+@test "rounding preserves threshold decisions: 5 reverts in 99 merged PRs reads 5.0% but fires the >5% stop" {
+  metrics_fixture; stub_gh_files
+  jq -n '[range(20) | {number: ., createdAt: "2026-12-01T00:00:00Z", mergedAt: "2026-12-01T01:00:00Z"}]
+    | map(. + {body: "", closingIssuesReferences: [], comments: [], headRefOid: "abc1234", statusCheckRollup: []})' >"$T/gh-prs.json"
+  echo x >"$T/apps/tooling/agentbrew/r1"; git -C "$T/apps/tooling/agentbrew" add -A; git -C "$T/apps/tooling/agentbrew" commit -qm "Revert first"
+  REVAMP_GAUGES='reverted_merges_14d_pct|health|pct|down|2|5' run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  # 1 of 20 is exactly 5.0%: the pivot fires strictly past 5
+  gauge reverted_merges_14d_pct | jq -e '.value == 5.0 and .success_met == false and .pivot_met == false'
+  jq -n '[range(99) | {number: ., createdAt: "2026-12-01T00:00:00Z", mergedAt: "2026-12-01T01:00:00Z"}]
+    | map(. + {body: "", closingIssuesReferences: [], comments: [], headRefOid: "abc1234", statusCheckRollup: []})' >"$T/gh-prs.json"
+  local f
+  for f in 2 3 4 5; do echo "$f" >"$T/apps/tooling/agentbrew/r$f"; git -C "$T/apps/tooling/agentbrew" add -A; git -C "$T/apps/tooling/agentbrew" commit -qm "Revert more $f"; done
+  REVAMP_GAUGES='reverted_merges_14d_pct|health|pct|down|2|5' run_metrics --dry-run
+  # 5 of 99 is 5.05%: reads 5.0, hides its trigger only without the pivot field
+  gauge reverted_merges_14d_pct | jq -e '.value == 5.0 and .pivot_met == true'
+}
+
+@test "rounding preserves threshold decisions: a report 16 h 1 s old reads 16.0 but fails the S20 line" {
+  metrics_fixture
+  daily_report 2026-12-06T21:26:39Z # 16 h 1 s before STORY_NOW
+  REVAMP_GAUGES='daily_report_age_h|S20|hours|down|16' run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  gauge daily_report_age_h | jq -e '.value == 16.0 and .success_met == false'
+  # exactly 16 h old keeps the documented side (at most 16 h passes)
+  daily_report 2026-12-06T21:26:40Z
+  REVAMP_GAUGES='daily_report_age_h|S20|hours|down|16' run_metrics --dry-run
+  gauge daily_report_age_h | jq -e '.value == 16.0 and .success_met == true'
+  # an unreadable gauge carries no decision fields
+  rm "$T/daily.json"
+  REVAMP_GAUGES='daily_report_age_h|S20|hours|down|16' run_metrics --dry-run
+  gauge daily_report_age_h | jq -e '.readable == false and (has("success_met") | not) and (has("pivot_met") | not)'
+}
+
+# ------------------------------------------------------- counts keep evidence
+# A count gauge must not turn malformed evidence into a healthy number, and its
+# identities are repo-qualified, so the same id in two repos counts twice (#1708).
+
+@test "counts preserve evidence and identity: a numeric issue body counts as missing fields, not a healthy 0" {
+  metrics_fixture
+  stub gh <<'SH'
+[ "$1 $2" = "issue list" ] && { printf '[{"number":7,"body":123}]\n'; exit 0; }
+exit 1
+SH
+  REVAMP_GAUGES='task_issues_missing_fields|S06|issues|down|0' run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  gauge task_issues_missing_fields | jq -e '.readable == true and .value == 1'
+  # the story agrees: the malformed issue is red, not silently green
+  stub_tasks_md smart
+  run story_S06
+  [ "$status" -eq 1 ]; [[ "$output" == *"#7"* ]]
+}
+
+@test "counts preserve evidence and identity: the same issue number in two repos counts two defective issues" {
+  metrics_fixture
+  export REVAMP_GH_REPOS="fixture/one fixture/two"
+  stub gh <<'SH'
+[ "$1 $2" = "issue list" ] || exit 1
+case "$4" in
+  fixture/one) printf '[{"number":42,"body":""}]\n' ;;
+  fixture/two) printf '[{"number":42,"body":""}]\n' ;;
+  *) exit 1 ;;
+esac
+SH
+  REVAMP_GAUGES='task_issues_missing_fields|S06|issues|down|0' run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  gauge task_issues_missing_fields | jq -e '.readable == true and .value == 2'
+}
+
+@test "counts preserve evidence and identity: an impossible due date or a truncated decision row is unreadable" {
+  metrics_fixture
+  # 2026-99-99 matches a shape check but is not a calendar day: never a healthy 0 overdue
+  printf 'id\tanswer\tsource\tdue\ttrigger\nD9\ty\tpending owner\t2026-99-99\t-\n' >"$REVAMP_DECISIONS"
+  REVAMP_GAUGES='owner_decisions_overdue|health|decisions|down|0' run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  gauge owner_decisions_overdue | jq -e '.readable == false and (has("value") | not)'
+  # a truncated row (four fields) makes the register malformed for both counts
+  printf 'id\tanswer\tsource\tdue\ttrigger\nD9\ty\tpending owner\t2027-01-01\n' >"$REVAMP_DECISIONS"
+  REVAMP_GAUGES='owner_decisions_overdue|health|decisions|down|0
+owner_decisions_open|health|decisions|down|0' run_metrics --dry-run
+  gauge owner_decisions_overdue | jq -e '.readable == false'
+  gauge owner_decisions_open | jq -e '.readable == false'
+  # a valid register is unchanged: one pending decision, not overdue
+  printf 'id\tanswer\tsource\tdue\ttrigger\nD9\ty\tpending owner\t2027-01-01\t-\n' >"$REVAMP_DECISIONS"
+  REVAMP_GAUGES='owner_decisions_overdue|health|decisions|down|0
+owner_decisions_open|health|decisions|down|0' run_metrics --dry-run
+  gauge owner_decisions_overdue | jq -e '.readable == true and .value == 0'
+  gauge owner_decisions_open | jq -e '.readable == true and .value == 1'
+}
+
+@test "counts preserve evidence and identity: five copies of one parity feature count once" {
+  metrics_fixture
+  printf 'feature\tresult\nfeeds\tpass\nfeeds\tpass\nfeeds\tpass\nfeeds\tpass\nfeeds\tpass\nalerts\tpass\n' >"$T/parity.tsv"
+  REVAMP_PARITY_RECORD="$T/parity.tsv" REVAMP_GAUGES='job_search_parity_pass|S16|features|up|0' run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  gauge job_search_parity_pass | jq -e '.readable == true and .value == 2'
+  # a valid record with one pass row per feature is unchanged
+  printf 'feature\tresult\nfeeds\tpass\nalerts\tpass\n' >"$T/parity.tsv"
+  REVAMP_PARITY_RECORD="$T/parity.tsv" REVAMP_GAUGES='job_search_parity_pass|S16|features|up|0' run_metrics --dry-run
+  gauge job_search_parity_pass | jq -e '.readable == true and .value == 2'
+}
+
+# --------------------------------------- tripwires at unrounded boundaries
+# A tripwire (a pass/pivot decision or the story) sees the unrounded value, so
+# the gauge and its story agree at every boundary (#1686).
+
+@test "tripwires compare unrounded valid evidence: a 16 h 1 s old report is red and its gauge breaches" {
+  metrics_fixture
+  daily_report 2026-12-06T21:26:39Z # 16 h 1 s before STORY_NOW
+  run story_S20
+  [ "$status" -eq 1 ]; [[ "$output" == *"16 h 0 min old"* ]]
+  REVAMP_GAUGES='daily_report_age_h|S20|hours|down|16' run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  # the display reads 16.0, on the target; the unrounded decision still breaches
+  gauge daily_report_age_h | jq -e '.value == 16.0 and .success_met == false'
+}
+
+@test "tripwires compare unrounded valid evidence: a future publication is unreadable, never 0 late" {
+  metrics_fixture
+  daily_report 2026-12-08T13:26:40Z # 24 h in the future
+  run story_S20
+  [ "$status" -eq 1 ]; [[ "$output" == *"future"* ]]
+  REVAMP_GAUGES='daily_report_late_7d|S20|times|down|0
+daily_report_age_h|S20|hours|down|16' run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  gauge daily_report_late_7d | jq -e '.readable == false and (has("value") | not)'
+  gauge daily_report_age_h | jq -e '.readable == false'
+  # a fresh receipt, published 12 h ago, still reads 0 late
+  daily_report 2026-12-07T01:26:40Z
+  REVAMP_GAUGES='daily_report_late_7d|S20|times|down|0' run_metrics --dry-run
+  gauge daily_report_late_7d | jq -e '.readable == true and .value == 0'
+}
+
+@test "tripwires compare unrounded valid evidence: 6 reverts in 119 merges is 5.042%, past the 5 percent pivot" {
+  metrics_fixture; stub_gh_files
+  jq -n '[range(119) | {number: ., createdAt: "2026-12-01T00:00:00Z", mergedAt: "2026-12-01T01:00:00Z"}]
+    | map(. + {body: "", closingIssuesReferences: [], comments: [], headRefOid: "abc1234", statusCheckRollup: []})' >"$T/gh-prs.json"
+  local f
+  for f in 1 2 3 4 5 6; do echo "$f" >"$T/apps/tooling/agentbrew/r$f"; git -C "$T/apps/tooling/agentbrew" add -A; git -C "$T/apps/tooling/agentbrew" commit -qm "Revert something $f"; done
+  REVAMP_GAUGES='reverted_merges_14d_pct|health|pct|down|2|5' run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  # 5.042% reads 5.0, on neither documented side when rounded; unrounded it breaches the pivot
+  gauge reverted_merges_14d_pct | jq -e '.value == 5.0 and .pivot_met == true'
+}
+
+@test "tripwires compare unrounded valid evidence: a conventional revert subject counts one revert" {
+  metrics_fixture; stub_gh_files
+  jq -n '[range(40) | {number: ., createdAt: "2026-12-01T00:00:00Z", mergedAt: "2026-12-01T01:00:00Z"}]
+    | map(. + {body: "", closingIssuesReferences: [], comments: [], headRefOid: "abc1234", statusCheckRollup: []})' >"$T/gh-prs.json"
+  echo x >"$T/apps/tooling/agentbrew/x"; git -C "$T/apps/tooling/agentbrew" add -A; git -C "$T/apps/tooling/agentbrew" commit -qm "revert: accidental scaffold removal"
+  REVAMP_GAUGES='reverted_merges_14d_pct|health|pct|down|2|5' run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  # 1 of 40 is 2.5%: counted once, past the 2% success line, short of the 5% pivot
+  gauge reverted_merges_14d_pct | jq -e '.value == 2.5 and .success_met == false and .pivot_met == false'
 }
 
 stub_posthog() { # curl stub: run query -> ph-run.json, tile queries -> ph-tile.json, dashboards -> ph-dash*.json

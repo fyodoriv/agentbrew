@@ -56,6 +56,8 @@ daily_report_age_h|Daily report age, hours
 owner_minutes_week_4w|Your minutes a week, 4-week mean
 agent_envs_passing|Agents with a recent pass
 restore_rehearsal_age_days|Days since restore rehearsal
+career_ops_pin_ok|career-ops pin includes the location fix (1 = yes)
+worker_hosts_active|Hosts with a worker on plan tasks (of 3)
 prs_merged_7d|PRs merged per week
 pr_lead_time_median_h|PR lead time, median hours
 main_ci_success_pct|Main-branch CI pass rate, %
@@ -66,7 +68,7 @@ ci_minutes_per_merge_7d|CI minutes per merged PR
 owner_decisions_open|Decisions waiting on you
 owner_decisions_overdue|Decisions past their due date
 upkeep_baseline_weeks|Baseline weeks before the first rule (of 8)
-daily_report_late_7d|Daily report late (over 36 h), 7 days'
+daily_report_late_7d|Daily report late (over 16 h), 7 days'
 labels_json() { jq -R -s 'split("\n") | map(select(length > 0) | split("|") | {key: .[0], value: .[1]}) | from_entries' <<<"$LABELS"; }
 LBL="$(labels_json)"
 
@@ -121,7 +123,7 @@ cmd_tiles() {
       i=$((i + 1))
     done < <(cut -d'|' -f2 <<<"$rows" | grep -E '^S[0-9]+$' | sort -u -V)
     local name unit dir target
-    while IFS='|' read -r name s unit dir target; do
+    while IFS='|' read -r name s unit dir target _; do
       [ "$s" = health ] || continue
       jq -n --arg n "$name" --argjson lbl "$LBL" --arg u "$unit" --arg d "$dir" --arg t "$target" --argjson q "$(trend "$name")" --argjson o "$i" \
         '{name: ("Revamp health: " + ($lbl[$n] // $n)), order: $o, query: $q,

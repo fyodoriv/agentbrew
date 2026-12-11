@@ -120,3 +120,6 @@ Small bugs, data loss, and safety gaps get a fix PR instead (see step 5).
   person's file contents into a report, even scrubbed.
 - If the re-scan reports anything left (`✗`), edit the draft; never post it.
 - One report per finding. Never batch-post or retry a refused report.
+- A saved draft that waits on the person's yes stays visible: name it and its
+  saved path in the follow-ups of every closing message until they answer.
+  Never let it lapse silently, and never post it while it waits.

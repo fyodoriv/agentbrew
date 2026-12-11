@@ -4,6 +4,8 @@ GitHub Actions runs the gate for `fyodoriv/agentbrew`, so a pull request no long
 
 ## What runs where
 
+Draft PRs run Linux only. Mark a PR ready for review to run macOS. Use one manual repro run per branch. A new manual or PR run supersedes earlier runs of the same workflow on that branch. Main push checks keep a separate group per commit so each merged revision can finish verification.
+
 The full and changed-file lint commands include shipped skill scripts in
 `skill-plugins/*/*/scripts/`. Skill pages and eval data use their own checks.
 
@@ -11,7 +13,7 @@ The full and changed-file lint commands include shipped skill scripts in
 |---|---|---|
 | Full gate, `npm run verify` | Every pull request to `main`, every push to `main`, and by hand (`gh workflow run ci.yml`) | Only when Actions is off, or to reproduce a hosted failure. Iterate with `npm run verify:changed` |
 | Rust inventory core | Pull requests changing the shared core or its workflow | Runs focused offline Rust controls |
-| Revamp negative controls (`revamp-acceptance.yml`, `revamp/tests/acceptance-integrity.bats` on fixtures) | Pull requests changing `revamp/**` (macOS runner: the scripts use BSD `date`, `plutil`, `launchctl`), and by hand | `bats revamp/tests/acceptance-integrity.bats`; the live story run (`bash revamp/run.sh`) stays local |
+| Revamp negative controls (`revamp-acceptance.yml`, `revamp/tests/acceptance-integrity.bats` on fixtures) | Ready pull requests changing `revamp/**` or its workflow (macOS runner: the scripts use BSD `date`, `plutil`, `launchctl`), and by hand | `bats revamp/tests/acceptance-integrity.bats`; the live story run (`bash revamp/run.sh`) stays local |
 | PR pre-registration | Pull request source or description changes | The changed-task check also runs in `npm run verify:changed` |
 | `oss-readiness` (no-internal-refs test, private-email check) | Every pull request and push to `main` | Part of `npm run verify` |
 | Private-pattern leak gates (pre-commit, pre-push, `gh` guard) | Never | Always |

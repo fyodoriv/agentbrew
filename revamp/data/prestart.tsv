@@ -11,7 +11,7 @@ D4	decision	Submit the upstream PRs to third-party repos	you	D4	pending	M14	our 
 R1	gate	Stream 0 judged ready: three Astra 6.2 high judges score the prep work (M1 and the pre-start tasks)	the coordinating session	R1	open	M1	M1 does not start; prep tasks may proceed
 R4	gate	Implementation stream judged ready: three Astra 6.2 high judges re-score a stream once its entry tasks close	the coordinating session	R4	open	M3,M4,M5,M6,M7,M8,M9,M10,M11,M12,M13,M14,M15	that stream does not start
 first_rule_change	decision	Lock the first rule-change date in data/rollout.tsv	you: merge the lock PR an agent opens	#1684	pending: before the first M3 rule PR	M3	S03, S04 and S21 stay red
-judge_gate_active	decision	Lock the judge-gate activation date in data/rollout.tsv	you: merge the lock PR the day #1670 turns on	#1682	pending: the day #1670 turns on	M3	S05 stays incomplete
+judge_gate_active	decision	Lock the gate PR URL and UTC merge timestamp in data/rollout.tsv	you: merge the lock PR the day #1670 turns on	#1682	pending: the day #1670 turns on	M3	S05 stays incomplete
 #1675	task	Log hook false blocks in each hook's report-only week	agent	#1675	open	M6	no hook port in M6
 #1676	task	Agent hours per merged PR in the upkeep report (agent cost is measured in hours; money is not measured)	agent	#1676	open	M15	M15 cannot read agent cost
 #1707	task	S21 proves a real owner-time cut, not only a ceiling	agent	#1707	open	M15	M15 cannot close

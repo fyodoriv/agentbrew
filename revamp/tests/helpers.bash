@@ -975,7 +975,11 @@ rollout_date() { # key -> its locked date in rollout.tsv, or the reason on stder
   [ -r "$ROLLOUT" ] || { echo "rollout.tsv is missing or unreadable" >&2; return 1; }
   [ "$(head -1 "$ROLLOUT")" = $'change\tdate' ] || { echo "rollout.tsv has the wrong header" >&2; return 1; }
   d="$(awk -F'\t' -v k="$1" 'NR > 1 && $1 == k { n++; d = $2 } END { if (n == 1) print d }' "$ROLLOUT")"
-  [[ "$d" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || { echo "rollout.tsv has no locked $1 date yet" >&2; return 1; }
+  if [ "$1" = judge_gate_active ]; then
+    jq -en --arg t "$d" '$t == ($t | fromdate | todate)' >/dev/null 2>&1 || { echo "missing or invalid UTC activation timestamp" >&2; return 1; }
+  else
+    [[ "$d" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || { echo "rollout.tsv has no locked $1 date yet" >&2; return 1; }
+  fi
   printf '%s\n' "$d"
 }
 locked_cutoff() { rollout_date first_rule_change; }
@@ -1062,7 +1066,7 @@ story_S04() {
 # with --arg bot "$JUDGE_BOT" --arg since <judge_gate_active>.
 JUDGE_BOT="${REVAMP_JUDGE_BOT:-github-actions}"
 PR_GATE_JQ='def field($k): (capture("(?m)^" + $k + ":[ \t]*(?<v>[^ \t\r\n]+)[ \t]*\r?$") | .v) // null;
-  def blocks: [.comments[]? | select((.author.login // "") == $bot) | (.body // "") | split("PR-JUDGE-VERDICT")[1:][]
+  def blocks: [(if (.url // "") != "" and .url == $bootstrap then .body else (.comments[]? | select((.author.login // "") == $bot) | .body) end) // "" | split("PR-JUDGE-VERDICT")[1:][]
     | {j: field("Judge"), s: field("Score"), h: field("Head"), r: field("Round")}];
   def valid: (.j // "" | test("^[A-Za-z0-9_.@-]+$")) and (.s // "" | test("^([0-9]|10)/10$"))
     and (.h // "" | test("^[0-9a-f]{7,40}$")) and (.r // "" | test("^[0-9]+$"));
@@ -1083,14 +1087,24 @@ PR_GATE_JQ='def field($k): (capture("(?m)^" + $k + ":[ \t]*(?<v>[^ \t\r\n]+)[ \t
       elif ($c | index("SUCCESS")) == null then "no check succeeded (all skipped or neutral)"
       else empty end;'
 
-# Story S05 only (args $repo and $tasks, the numbers of tasks.md issues in $repo).
-# The PR must close a tasks.md issue in its own repo (the owner's request queue),
-# or be a critical repair: label critical-repair and a "Critical: security|data-loss" line.
-REQUEST_JQ='def request_problems: [(.closingIssuesReferences // [])[] | select((.url // "") | startswith("https://github.com/" + $repo + "/issues/"))] as $same
+bootstrap_url() {
+  awk -F'\t' '$1 == "judge_gate_bootstrap" {n++; url=$2} END {if(n == 1) print url}' "$ROLLOUT"
+}
+
+request_tasks() {
+  local repo="$1" page
+  shift
+  page="$("$@" issue list -R "$repo" --label tasks.md --state all --limit "$GH_LIMIT" --json number,comments)" || return 1
+  jq -ce --arg owner "$APP_GH_OWNER" --argjson limit "$GH_LIMIT" 'select(type == "array" and length < $limit)
+    | map({number, requests: [.comments[]? | select(.author.login == $owner) | .body | select(startswith("Requested: https://github.com/"))]})' <<<"$page"
+}
+
+REQUEST_JQ='def request_problems: ("Requested: https://github.com/" + $repo + "/pull/" + (.number|tostring)) as $request | [(.closingIssuesReferences // [])[] | select((.url // "") | startswith("https://github.com/" + $repo + "/issues/"))] as $same
     | if ([(.labels // [])[] | .name] | index("critical-repair")) and ((.body // "") | test("(?m)^Critical:[ \t]*(security|data-loss)\\b"))
       then empty
       elif ($same | length) == 0 then "closes no issue in \($repo) that GitHub resolved"
-      elif any($same[]; .number as $n | $tasks | index($n)) then empty
+      elif any($same[]; .number as $n | any($tasks[]; .number == $n and any(.requests[]?; . == $request))) then empty
+      elif any($same[]; .number as $n | any($tasks[]; .number == $n)) then "no owner request for this PR"
       else "its closing issue has no tasks.md label, so it is no owner request" end;'
 
 # gh lists at most GH_LIMIT items; a full page means some were not read.
@@ -1098,25 +1112,23 @@ gh_list_full() { [ "$(jq 'length' <<<"$1")" -ge "$GH_LIMIT" ]; }
 
 story_S05() {
   need_cmd gh || return
-  local repo json tasks since active num probs total=0 bad=0 old=0
+  local repo json tasks since active rows num probs total=0 bad=0 old=0
   active="$(rollout_date judge_gate_active 2>&1)" || { incomplete "the judge gate is not on yet: $active"; return; }
   since="$(date -v-14d +%F)"
   for repo in "${GH_REPOS[@]}"; do
-    json="$(gh pr list -R "$repo" --state merged --limit "$GH_LIMIT" --search "merged:>=$since" --json number,body,labels,mergedAt,closingIssuesReferences,comments,commits,headRefOid,statusCheckRollup 2>&1)" \
+    json="$(gh pr list -R "$repo" --state merged --limit "$GH_LIMIT" --search "merged:>=$since" --json number,url,body,labels,mergedAt,closingIssuesReferences,comments,commits,headRefOid,statusCheckRollup 2>&1)" \
       || { incomplete "gh could not list merged PRs in $repo: $(last_line "$json")"; return; }
     jq -e 'type == "array"' >/dev/null 2>&1 <<<"$json" || { incomplete "gh gave no PR list for $repo"; return; }
     ! gh_list_full "$json" || { incomplete "$repo has $GH_LIMIT or more merged PRs in 14 days; the rest were not read"; return; }
-    tasks="$(gh issue list -R "$repo" --label tasks.md --state all --limit "$GH_LIMIT" --json number 2>&1)" \
-      || { incomplete "gh could not list tasks.md issues in $repo: $(last_line "$tasks")"; return; }
-    tasks="$(jq -c 'map(.number)' <<<"$tasks" 2>/dev/null)" || { incomplete "gh gave no issue list for $repo"; return; }
-    [ "$(jq length <<<"$tasks")" -lt "$GH_LIMIT" ] || { incomplete "$repo has $GH_LIMIT or more tasks.md issues; the rest were not read"; return; }
+    tasks="$(request_tasks "$repo" gh)" || { incomplete "could not read the complete tasks.md issue list for $repo"; return; }
     old=$((old + $(jq --arg since "$active" '[.[] | select((.mergedAt // "") < $since)] | length' <<<"$json")))
+    rows="$(jq -r --arg bootstrap "$(bootstrap_url)" --arg bot "$JUDGE_BOT" --arg since "$active" --arg repo "$repo" --argjson tasks "$tasks" \
+      "$PR_GATE_JQ $REQUEST_JQ"' .[] | select(in_cohort) | [.number, ([judge_problems, request_problems, check_problems] | join("; "))] | @tsv' <<<"$json")" || { incomplete "could not evaluate the PR evidence for $repo"; return; }
     while IFS=$'\t' read -r num probs; do
       [ -n "$num" ] || continue
       total=$((total + 1))
       [ -z "$probs" ] || { echo "  $repo#$num: $probs" >&2; bad=$((bad + 1)); }
-    done < <(jq -r --arg bot "$JUDGE_BOT" --arg since "$active" --arg repo "$repo" --argjson tasks "$tasks" \
-      "$PR_GATE_JQ $REQUEST_JQ"' .[] | select(in_cohort) | [.number, ([request_problems, judge_problems, check_problems] | join("; "))] | @tsv' <<<"$json")
+    done <<<"$rows"
   done
   [ "$total" -gt 0 ] || { incomplete "no PR merged since the judge gate went on ($active) in ${GH_REPOS[*]}; nothing to check ($old older PRs not counted)"; return; }
   [ "$bad" -eq 0 ] || { red "$bad problems in $total PRs merged since the judge gate went on ($old older PRs not counted)"; return; }
@@ -1193,6 +1205,11 @@ task_migration_ok() { # app repo -> 0 when every open task of the moved TASKS.md
   [ "$(wc -l <<<"$revs" | tr -d ' ')" = 1 ] || { red "$app migration rows name more than one source commit"; return; }
   rev="$revs"
   src="$(git -C "$r" show "$rev:TASKS.md" 2>/dev/null)" || { red "$app source commit $rev has no TASKS.md"; return; }
+  local removal parent
+  removal="$(git -C "$r" log --first-parent --diff-filter=D --no-renames -1 --format=%H HEAD -- TASKS.md)"
+  parent="$(git -C "$r" rev-parse --verify "$removal^1" 2>/dev/null)"
+  [ -n "$removal" ] && [ "$parent" = "$(git -C "$r" rev-parse --verify "$rev^{commit}")" ] \
+    || { red "$app source must be the commit before removal of TASKS.md"; return; }
   src="$(sed -n 's/^- \[ \] //p' <<<"$src" | sort)"
   mapped="$(cut -f3 <<<"$rows" | sort)"
   lost="$(comm -23 <(printf '%s\n' "$src") <(printf '%s\n' "$mapped") | grep -c . || true)"
@@ -1203,13 +1220,19 @@ task_migration_ok() { # app repo -> 0 when every open task of the moved TASKS.md
   dup="$(cut -f4 <<<"$rows" | sort | uniq -d | head -1)"
   [ -z "$dup" ] || { red "$app maps two tasks to the same issue #$dup"; return; }
   need_cmd gh || return
-  json="$(gh issue list -R "$APP_GH_OWNER/$app" --state all --limit "$GH_LIMIT" --json number,body 2>&1)" \
+  json="$(gh issue list -R "$APP_GH_OWNER/$app" --state all --limit "$GH_LIMIT" --json number,title,body 2>&1)" \
     || { incomplete "gh could not list issues in $APP_GH_OWNER/$app: $(last_line "$json")"; return; }
   jq -e 'type == "array"' >/dev/null 2>&1 <<<"$json" || { incomplete "gh gave no issue list for $APP_GH_OWNER/$app"; return; }
   ! gh_list_full "$json" || { incomplete "$APP_GH_OWNER/$app has $GH_LIMIT or more issues; the rest were not read"; return; }
   bad="$(jq -r --argjson want "$(cut -f4 <<<"$rows" | jq -R -s 'split("\n") | map(select(length > 0) | tonumber)')" \
     '($want - map(.number)) as $miss | ($miss[] | "#\(.) does not exist"), ([.[] | select(.number as $n | $want | index($n))] | '"$FIELDS_JQ"')' <<<"$json" | head -3 | paste -sd ';' -)"
   [ -z "$bad" ] || { red "$app migrated issues are missing or incomplete: $bad"; return; }
+  bad="$(jq -r --arg rows "$rows" '
+    INDEX(.[]; .number | tostring) as $issues
+    | $rows | split("\n")[] | split("\t")
+    | select($issues[.[3]].title != .[2]) | "#\(.[3])"
+  ' <<<"$json")" || { incomplete "$app could not compare migration titles"; return; }
+  [ -z "$bad" ] || { red "$app mapped task title differs from issue $bad"; return; }
 }
 
 is_native_exe() { [ -n "$1" ] && file -L "$1" 2>/dev/null | grep -qE 'Mach-O.*executable'; }
@@ -1485,11 +1508,16 @@ owner_minutes_windows() {
   [ -z "$(cutoff_problem <<<"$out")" ] || return 1
   jq -er --arg today "$TODAY" --argjson n "$1" 'def day: strptime("%Y-%m-%d") | mktime;
     (.first_rule_change | day) as $cut
-    | [.weeks[] | select(.complete == true)] | sort_by(.start) | .[-$n:]
+    | [.weeks[] | select(.complete == true)] | sort_by(.start) as $weeks
+    | ($weeks | map(select((.start | day) + 604800 <= $cut)) | .[-4:]) as $pre
+    | $weeks[-$n:]
     | if length == $n and all(.owner_minutes | type == "number" and . >= 0)
         and all((.start | day) >= $cut)
         and (($today | day) - ((.[-1].start | day) + 604800) < 7 * 86400)
-      then [range(0; $n; 4) as $i | .[$i:$i + 4] | map(.owner_minutes) | add / 4] | @tsv
+      then [range(0; $n; 4) as $i | .[$i:$i + 4] | map(.owner_minutes) | add / 4] + (if $n == 8 then
+        [if ($pre | length) == 4 and ($pre | all(.owner_minutes | type == "number" and . >= 0))
+         then ($pre | map(.owner_minutes) | add / 4) else "missing" end]
+        else [] end) | @tsv
       else error("no owner minutes") end' <<<"$out" 2>/dev/null
 }
 # The gauge: the latest 4 post-change weeks, an early signal only.
@@ -1497,11 +1525,13 @@ owner_minutes_mean() { owner_minutes_windows 4; }
 # The story: 4-week noise is about 80 minutes, so S21 needs 8 post-change weeks
 # with both 4-week means at most OWNER_MINUTES_MAX.
 story_S21() {
-  local m a b
+  local m a b baseline
   command -v upkeep-report >/dev/null 2>&1 || { red "no upkeep-report command yet (M3), so owner minutes are not measured"; return; }
   m="$(owner_minutes_windows 8)" || { red "the upkeep report has no valid owner_minutes for the 8 weeks after the locked first rule change, the latest ended within 7 days"; return; }
-  IFS=$'\t' read -r a b <<<"$m"
-  awk -v a="$a" -v b="$b" -v x="$OWNER_MINUTES_MAX" 'BEGIN { exit !(a <= x && b <= x) }' \
+  IFS=$'\t' read -r a b baseline <<<"$m"
+  [ "$baseline" != missing ] || { incomplete "owner minutes need four complete pre-change baseline weeks (target $OWNER_MINUTES_MAX)"; return; }
+  echo "owner minutes average $a then $b (baseline $baseline, target $OWNER_MINUTES_MAX)"
+  awk -v baseline="$baseline" -v a="$a" -v b="$b" -v x="$OWNER_MINUTES_MAX" 'BEGIN { exit !(a <= x && b <= x && a < baseline && b < baseline) }' \
     || { red "owner minutes average $a then $b a week over the 8 weeks since the first rule change (target $OWNER_MINUTES_MAX in both 4-week halves)"; return; }
 }
 

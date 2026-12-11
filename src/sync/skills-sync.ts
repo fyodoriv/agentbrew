@@ -492,7 +492,8 @@ export function collectSkills(
  *  the target agent doesn't support are routed to `skipped` not `symlinks`). */
 export function computeSkillsDiff(
   filteredSkills: Map<string, CollectedSkill>,
-  targets: Array<{ label: string; skillsDir: string; supportedSkillFeatures?: SkillFeature[] }>,
+  targets: DeployTarget[],
+  requestedSkills: readonly string[] = [],
 ): SkillTargetDiff[] {
   return targets.map((target) => {
     const symlinks: Array<{ name: string; sourcePath: string }> = [];
@@ -508,6 +509,16 @@ export function computeSkillsDiff(
           reason: `unsupported ${suffix}: ${missing.join(", ")}`,
           missingFeatures: missing,
         });
+      }
+    }
+    if (target.startupSkillLimit !== undefined && symlinks.length > target.startupSkillLimit) {
+      const priorities = new Map([...new Set([...requestedSkills, ...CODEX_CORE_SKILLS])].map((name, i) => [name, i]));
+      symlinks.sort(
+        (a, b) =>
+          (priorities.get(a.name) ?? Infinity) - (priorities.get(b.name) ?? Infinity) || a.name.localeCompare(b.name),
+      );
+      for (const { name } of symlinks.splice(target.startupSkillLimit)) {
+        skipped.push({ name, reason: "startup skill limit", missingFeatures: [] });
       }
     }
     return { label: target.label, skillsDir: target.skillsDir, symlinks, skipped };
@@ -698,7 +709,7 @@ function formatTargetLine(
   if (!verbose && !hasChanges) return null;
   const failedSuffix = result.failed > 0 ? ` (${result.failed} failed)` : "";
   const skippedSuffix = result.skipped > 0 ? ` (${result.skipped} user-owned, skipped)` : "";
-  const incompatibleSuffix = (result.incompatible ?? 0) > 0 ? ` (${result.incompatible} incompatible, skipped)` : "";
+  const incompatibleSuffix = (result.incompatible ?? 0) > 0 ? ` (${result.incompatible} excluded from deployment)` : "";
   const icon = dryRun ? log.blue("~") : log.green("✓");
   return `  ${icon} ${result.label}: ${result.deployed} skills${failedSuffix}${skippedSuffix}${incompatibleSuffix}`;
 }
@@ -748,7 +759,11 @@ function logSyncSummary(
   log.log(`\n${summaryIcon} ${verb} ${allSkillsSize} skills to ${targetCount} targets (${sourceBreakdown})`);
 }
 
+const CODEX_CORE_SKILLS = ["load-project-context", "task-command-center", "context-budget", "wrap-up"];
+const CODEX_STARTUP_SKILL_LIMIT = 24;
+
 interface DeployTarget {
+  startupSkillLimit?: number;
   label: string;
   skillsDir: string;
   supportedSkillFeatures?: SkillFeature[];
@@ -779,6 +794,7 @@ function buildDeployTargets(
 ): DeployTarget[] {
   const targets: DeployTarget[] = filteredAgents.map((agent) => ({
     label: agent.name,
+    startupSkillLimit: agent.name === "codex" ? CODEX_STARTUP_SKILL_LIMIT : undefined,
     skillsDir: expandHome(agent.skillsDir),
     supportedSkillFeatures: agent.supportedSkillFeatures,
   }));
@@ -792,6 +808,7 @@ function buildDeployTargets(
         label,
         skillsDir,
         supportedSkillFeatures: codex.supportedSkillFeatures,
+        startupSkillLimit: CODEX_STARTUP_SKILL_LIMIT,
         preserveExisting: true,
       });
     }
@@ -820,9 +837,9 @@ interface SkillsPlan {
 /** Carve-out: shared (read and pure diff phases of {@link syncSkills};
  *  {@link findSkillCopies} reuses them, so `status` checks the same targets
  *  sync writes). Returns null when no agent is detected. */
-function planSkillsSync(stateAgents: Array<{ name: string; detected: boolean }>): SkillsPlan | null {
+function planSkillsSync(state: AgentBrewState | undefined, requestedSkills: readonly string[] = []): SkillsPlan | null {
   const sources = getSkillSources();
-  const detectedAgents = resolveDetectedAgents(stateAgents);
+  const detectedAgents = resolveDetectedAgents(state?.agents ?? []);
   if (detectedAgents.length === 0) return null;
 
   const rawScannedSources = sources.map((source) => ({
@@ -849,7 +866,7 @@ function planSkillsSync(stateAgents: Array<{ name: string; detected: boolean }>)
   const vendorNeutralEnabled = process.env.AGENTBREW_VENDOR_NEUTRAL !== "0";
   const deployTargets = buildDeployTargets(filteredAgents, vendorNeutralEnabled);
 
-  const diffs = computeSkillsDiff(allSkills, deployTargets);
+  const diffs = computeSkillsDiff(allSkills, deployTargets, [...requestedSkills, ...(state?.agentfileSkills ?? [])]);
 
   // Collect all known skill source paths so cleanSymlinks can identify agentbrew-managed symlinks
   const knownSourcePaths = new Set<string>();
@@ -882,7 +899,7 @@ function copiesInPlan(plan: SkillsPlan): SkillCopy[] {
  *  symlink, in every deploy target). `status` reports them as skills drift;
  *  `sync` moves them to the backups folder and links the source (#366). */
 export function findSkillCopies(): SkillCopy[] {
-  const plan = planSkillsSync(loadState()?.agents ?? []);
+  const plan = planSkillsSync(loadState());
   return plan ? copiesInPlan(plan) : [];
 }
 
@@ -927,7 +944,7 @@ export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>):
 
   // ── Read and pure diff phases ───────────────────────────────────────────
   const _state = ctx?.state ? ctx.state.load() : loadState();
-  const plan = planSkillsSync(_state?.agents ?? []);
+  const plan = planSkillsSync(_state, options?.requestedSkills);
 
   if (!plan) {
     if (!quiet) log.warn("No agents detected — skipping skills sync.");

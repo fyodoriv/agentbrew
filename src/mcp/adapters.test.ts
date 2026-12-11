@@ -694,8 +694,12 @@ describe("TomlAdapter (codex)", () => {
 
   it("bounds managed memory startup and tool calls on existing and fresh installs", () => {
     const server = makeServer({
-      name: MEMORY_MANAGED_SERVER_NAME, source: MEMORY_MANAGED_SOURCE, url: MEMORY_MCP_URL,
-      command: "", args: [], env: {},
+      name: MEMORY_MANAGED_SERVER_NAME,
+      source: MEMORY_MANAGED_SOURCE,
+      url: MEMORY_MCP_URL,
+      command: "",
+      args: [],
+      env: {},
     });
     const desired = codex.toEntry(server, "codex");
     expect(desired).toMatchObject({ startup_timeout_sec: 3, tool_timeout_sec: 3 });

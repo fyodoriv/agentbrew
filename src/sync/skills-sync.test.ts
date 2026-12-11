@@ -638,6 +638,25 @@ describe("syncSkills", () => {
     expect(logCalls.some((msg) => msg.includes("debug"))).toBe(true);
   });
 
+  it("reserves Codex startup slots for requested and core skills", () => {
+    const names = [...Array.from({ length: 30 }, (_, i) => `extra-${i}`), "wrap-up", "requested"];
+    const skills = new Map(names.map((name) => [name, { name, sourcePath: name, sourceLabel: "dev", features: [] }]));
+    const [codex, other] = computeSkillsDiff(
+      skills,
+      [
+        { label: "codex", skillsDir: "/codex/skills", startupSkillLimit: 24 },
+        { label: "other", skillsDir: "/other/skills" },
+      ],
+      ["requested"],
+    );
+    const linked = codex.symlinks.map((link) => link.name);
+    expect(linked).toHaveLength(24);
+    expect(linked).toContain("requested");
+    expect(linked).toContain("wrap-up");
+    expect(codex.skipped.map((entry) => entry.name)).toHaveLength(names.length - 24);
+    expect(other.symlinks).toHaveLength(names.length);
+  });
+
   it("skips hooks-using skills on agents that don't support hooks (integration)", async () => {
     // AGENT_DEFINITIONS mock has claude-code (supports hooks) and amp (no hooks).
     const defs = AGENT_DEFINITIONS as Array<{ name: string; skillsDir: string; supportedSkillFeatures?: string[] }>;

@@ -822,7 +822,7 @@
           ]
         }
       },
-      "description": "Theory: we believe the owner steers by one page at 9 am and 6 pm (R3), so a missed report means a missed pivot. Success: ≤ 16 h at every check (night gap: 15 h); 0 missed morning or evening slots in the rolling 7 days. Pivot: daily_report_late_7d ≥ 2: the reporter is not reliable, so make it a step of every merge. No first report by day 1 evening: no revamp PR merges until it exists. See revamp/METRICS.md."
+      "description": "Theory: we believe the owner steers by one page at 9 am and 6 pm (R3), so a missed report means a missed pivot. Success: ≤ 16 h at every check (night gap: 15 h); 0 missed slots in the past 7 days. Pivot: daily_report_late_7d ≥ 2: the reporter is not reliable, so make it a step of every merge. No first report by day 1 evening: no revamp PR merges until it exists. See revamp/METRICS.md."
     },
     {
       "name": "Revamp S21: spend less of my own time on tooling",

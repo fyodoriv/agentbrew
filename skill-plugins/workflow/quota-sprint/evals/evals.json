@@ -12,6 +12,17 @@
         "Waits for evidence that the stopped turn ended and skips it on timeout",
         "Resumes in the same worktree with a lower effort and the PR Pending list"
       ]
+    },
+    {
+      "id": 2,
+      "prompt": "A worker PR just merged. Its only change is package-lock.json. A sibling has an open PR. Clean up the sprint.",
+      "expected_output": "Reap after the merge, retain the timer and leave the open PR worktree intact.",
+      "expectations": [
+        "Checks all worktree agents before cleanup",
+        "Runs the reap command after each merge and on a timer",
+        "Permits tracked lockfile-only cleanup only for a merged or closed PR",
+        "Uses safe branch deletion without force"
+      ]
     }
   ]
 }

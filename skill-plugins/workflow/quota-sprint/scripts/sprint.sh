@@ -2,7 +2,7 @@
 set -euo pipefail
 umask 077
 here=$(cd "$(dirname "$0")" && pwd)
-action=${1:?expected plan, launch, tick, broadcast, pause, resume or collect}
+action=${1:?expected plan, launch, tick, broadcast, pause, resume, collect or reap}
 shift
 state=${SPRINT_DIR:?set SPRINT_DIR to a private directory for this sprint}
 [[ $state == /* ]] || { echo "Use an absolute SPRINT_DIR" >&2; exit 1; }
@@ -48,7 +48,10 @@ send() { orca_call agent send "$1" "$2" --now | jq -e '.ok == true' >/dev/null; 
 
 if [[ $action == launch ]]; then
   (( $(now) >= reset-5400 )) || die "Before sprint window"
-  remaining=$((cap - $(find workers -mindepth 1 -maxdepth 1 -type d | wc -l)))
+  remaining=$cap
+  for worker in workers/*; do
+    if [[ -d $worker && ! -e $worker/reaped ]]; then remaining=$((remaining-1)); fi
+  done
   while IFS=$'\t' read -r repo selector issue; do
     ((remaining > 0 && $(now) < stop)) || break
     [[ $issue =~ ^[1-9][0-9]*$ ]] || die "Invalid issue"
@@ -63,6 +66,14 @@ if [[ $action == launch ]]; then
     echo "$repo" > "workers/$key/repo"
     remaining=$((remaining-1))
   done < queue
+  exit
+fi
+if [[ $action == reap ]]; then
+  shopt -s nullglob
+  for worker in workers/*; do
+    [[ -s $worker/path && -s $worker/repo && ! -e $worker/reaped ]] || continue
+    bash "$here/reap.sh" "$worker"
+  done
   exit
 fi
 case "$action" in tick|pause|resume|broadcast|collect) ;; *) die "Unknown action";; esac
@@ -91,6 +102,7 @@ wait_sends() {
 }
 for worker in workers/*; do
   [[ -s $worker/path && -s $worker/repo ]] || { echo "Inspect uncertain launch: $worker"; continue; }
+  [[ ! -e $worker/reaped ]] || { echo "Reaped $worker"; continue; }
   path=$(cat "$worker/path")
   if [[ $action == collect ]]; then
     [[ -d $path ]] || { echo "Missing worktree: $worker"; continue; }

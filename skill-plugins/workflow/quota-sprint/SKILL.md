@@ -37,3 +37,9 @@ At the checkpoint, pause requests a draft PR with exact remaining steps under `#
 Effort is fixed at launch. After reset, leave workers paused or run `RESUME_EFFORT=low bash scripts/sprint.sh resume`. It sends a CONTINUATION brief in a fresh chat in each confirmed unfinished worktree. The brief points to git status, git log and the PR's pending steps. If Orca still shows working after STOPPED, wait briefly for the checkpoint turn receipt. Leave an unconfirmed worker paused. Closing a terminal cannot stop a chat.
 
 An uncertain answer in answers/ needs manual reconciliation before retry. A lost create or resume receipt leaves a reservation under workers/. Inspect the worktree and chat in Orca before repairing it. If a coordinator dies holding lock/, verify its command and child sends have ended before removing that empty directory. Keep the sprint directory until every PR and local change has a recorded disposition. Report results with the quota samples, PR links, CI state and first remaining step.
+
+## Reap finished workers
+
+Register a five-minute cleanup timer before launch. Its command is `bash scripts/sprint.sh reap` with the same SPRINT_DIR. The coordinator also runs it immediately after each merge. The worker ends its turn first so Orca can stop its sessions during removal. Retry a busy sprint lock on the next wake. Keep the timer until each worker is reaped or handed off.
+
+Reap checks the recorded worktree, current branch, GitHub PR and all Orca agents there. It keeps open PRs, busy workers and dirty trees. A clean branch with no PR qualifies if HEAD is already in main. A closed or merged PR qualifies at its exact head. Only then may the script restore tracked changes confined to package-lock.json. The removal requests safe local branch deletion. Orca can preserve the branch and reports that outcome in the worker record.

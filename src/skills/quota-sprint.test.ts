@@ -15,3 +15,15 @@ it(
   },
   sprintTestTimeoutMs,
 );
+
+it(
+  "reaps only eligible sprint worktrees",
+  () => {
+    const output = execFileSync("bash", ["skill-plugins/workflow/quota-sprint/tests/reap.sh"], {
+      encoding: "utf8",
+      timeout: sprintFixtureTimeoutMs,
+    });
+    expect(output).toContain("PASS safe removal");
+  },
+  sprintTestTimeoutMs,
+);

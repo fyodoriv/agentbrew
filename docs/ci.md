@@ -54,6 +54,8 @@ The build preflight compares installed package versions with the tracked
 lockfile before running the build. It refuses missing or incomplete npm
 comparison data. A declared optional package can be absent, and checked-in
 local package links must still point to their recorded targets.
+When an npm call times out, nothing was compared: the preflight exits 75 and
+says to retry, not to run `npm ci`.
 
 Before `npm ci`, hosted CI compares the npm lockfile with the first parent
 of GitHub's verified PR merge checkout or the validated previous push

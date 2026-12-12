@@ -231,6 +231,14 @@ SHA. If the list is empty, the run does not exist yet: wait and list again. Do n
 `OSS Readiness` check is listed and `CI` has not started. Before you merge, confirm with
 one `gh pr checks <n>` that no check is pending.
 
+When the base keeps moving, run
+`python3 scripts/pr_readiness.py <number> --repo fyodoriv/agentbrew`.
+It merges the latest base into a behind PR and polls its checks again.
+`FAIL` stops the wait. `READY <sha>` identifies the head whose reported
+checks passed or were skipped. Confirm the expected CI run and apply the
+merge guard with `--match-head-commit <sha>`. The helper exits after
+30 minutes by default. Use `--timeout <seconds>` for a shorter wait.
+
 ## When a hosted check fails
 
 The volatile inventory checker accepts numeric durations. It still flags

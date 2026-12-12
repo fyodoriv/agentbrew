@@ -893,6 +893,31 @@ dotfiles_bundle_ok() {
   git -C "$DOTFILES" bundle verify "$b" >/dev/null 2>&1 || { red "git cannot verify the dotfiles bundle"; return; }
   [[ "$head" =~ ^[0-9a-f]{7,40}$ ]] && git bundle list-heads "$b" 2>/dev/null | cut -d' ' -f1 | grep -q "^$head" \
     || { red "the dotfiles bundle does not hold the recorded pre-rewrite head"; return; }
+  dotfiles_tag_after_repair "$b"
+}
+
+# The repair (decision D1) rewrites the dotfiles root commit, so every commit id
+# changes: history tagged after it shares no root commit with the pre-rewrite
+# bundle. A tag that still does was made before the repair. With no rewrite
+# (decision D2 answered "no ...") there is no repair to wait for.
+dotfiles_tag_after_repair() { # bundle
+  local out tag roots c old rc=0
+  [ "$(decision D2)" != n ] || return 0
+  out="$(git -C "$DOTFILES" ls-remote origin 'refs/tags/pre-revamp-2026-12*' 2>&1)" \
+    || { incomplete "cannot read origin of dotfiles: $(last_line "$out")"; return; }
+  # An annotated tag lists its commit last, as the peeled ^{} line.
+  tag="$(awk '$2 ~ /^refs\/tags\/pre-revamp-2026-12(\^\{\})?$/ { sha = $1 } END { print sha }' <<<"$out")"
+  [ -n "$tag" ] || { red "no pre-revamp-2026-12 tag on origin of: dotfiles"; return; }
+  roots="$(git -C "$DOTFILES" rev-list --max-parents=0 "$tag" 2>/dev/null)" && [ -n "$roots" ] \
+    || { incomplete "the dotfiles commit tagged on origin is not in the local repo, so its history cannot be read; fetch the tags"; return; }
+  old="$(scratch)" || return
+  git init -q --bare "$old" 2>/dev/null && git -C "$old" fetch -q "$1" 'refs/*:refs/*' 2>/dev/null \
+    || { rm -rf "$old"; incomplete "cannot read the commits in the dotfiles bundle"; return; }
+  for c in $roots; do
+    ! git -C "$old" cat-file -e "$c^{commit}" 2>/dev/null || rc=1
+  done
+  rm -rf "$old"
+  [ "$rc" -eq 0 ] || red "the dotfiles tag was made before the repair: its history still starts at the pre-rewrite root commit"
 }
 
 # Highest number of eval-only commits one skill got in one ISO week, last 4 weeks.

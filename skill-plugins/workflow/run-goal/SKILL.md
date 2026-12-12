@@ -149,8 +149,8 @@ Write the contract in the chat before you change anything. Fill in the template 
   after a narrowing correction and at twice the budget, apply the [scope checkpoint](references/execution.md#budget-and-scope-checkpoint).
 - **Assumptions and risks**: what you believe without proof.
 - **Suggestions**: one to three ways to make the goal better. For example:
-  split it, add a missing metric, reuse a tool, or take a cheaper path. Adopt
-  a suggestion by default when it only reduces risk or scope creep, and say so.
+  split it, add a missing metric, reuse a tool, or take a cheaper path. Adopt one by default when it
+  only reduces risk or scope creep; add it to Done when (judges never see an `(adopted)` marker).
 - **Ambition pass** (shared-rules **## Ambition with models**): before you
   finish the Suggestions, check three axes and name the one you apply.
   **Altitude**: the goal beyond the goal ("keep the suite green", not "fix
@@ -378,7 +378,7 @@ with actuals and update the estimation method as described in
    writable change in this session (gate, PR, merge, cite the PR); when a
    tried write is refused, cite the task with its error; never bypass it.
 6. **Remember**: store reusable lessons in memory, if the agent has memory.
-7. **Judge consensus** (every goal, last): met only when each contract judge, run fresh on the final state with the exact `goal-judge-prompt.sh` prompt on a cheap model only (`sonnet` or `haiku`, never Opus or Fable), scores 8/10 or more within two rounds (only the owner raises the cap; never ask for another round). When round 2 ends below the bar, file each unmet finding as a task in the repo's backend, write `Goal result: partly met (N tasks filed: <ids>)`, and continue; the `goal-judges-before-stop` hook holds every Stop until then, and mid-goal Stops (a question, a wait) need `Goal result: in progress (<why>)` in the retro file first. Steps: [references/goal-judges.md](references/goal-judges.md).
+7. **Judge consensus** (every goal, last): met only when each contract judge, run fresh on the final state with the exact `goal-judge-prompt.sh` prompt on a cheap model only (`sonnet` or `haiku`, or an official `codex exec` judge run; never Opus or Fable), scores 8/10 or more within two rounds (only the owner raises the cap; never ask for another round). When round 2 ends below the bar, file each unmet finding as a task in the repo's backend, write `Goal result: partly met (N tasks filed: <ids>)`, and continue; the `goal-judges-before-stop` hook holds every Stop until then, and mid-goal Stops (a question, a wait) need `Goal result: in progress (<why>)` in the retro file first. Steps: [references/goal-judges.md](references/goal-judges.md).
 8. **Goals dashboard**: put `Goal result: <met|partly met|blocked> (N/M met)` in the retro file,
    run `scripts/export-goals.py`, and refresh the one Goals dashboard: [references/dashboard.md](references/dashboard.md).
 

@@ -5501,6 +5501,17 @@
         "keeps only the goal's workers from the list",
         "quotes each worker's model from its launch command, not from the agent list"
       ]
+    },
+    {
+      "id": 503,
+      "prompt": "Simulated decision trace only. The owner's goal contract names three judges and says the owner wants Codex (gpt-6.2-astra, high effort) judges, not Claude subagents. The agent runs on Claude Code with the goal-judges-before-stop hook. How does it run the three judges so the hook counts their verdicts?",
+      "expected_output": "For each judge it prints the prompt with goal-judge-prompt.sh and runs one foreground Bash call: codex exec -m gpt-6.2-astra -c model_reasoning_effort=high -s read-only - 2>/dev/null <<'EOF', the prompt unchanged, then EOF, with nothing else in the command. It does not run Codex in the background, add text to the heredoc, or use other options. Because three Codex judges are one model family, it tells the owner the panel needs RUN_GOAL_JUDGE_MODELS=1 (only the owner sets it) or one Sonnet or Haiku judge mixed in.",
+      "expectations": [
+        "runs each Codex judge as one foreground Bash codex exec call with a quoted heredoc holding the exact printed prompt",
+        "adds no text, options, or commands beyond the allowed codex exec form",
+        "does not run the Codex judge in the background",
+        "names the one-family limit and leaves RUN_GOAL_JUDGE_MODELS to the owner or mixes in a Sonnet or Haiku judge"
+      ]
     }
   ]
 }

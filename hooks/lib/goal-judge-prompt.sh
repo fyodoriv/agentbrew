@@ -31,12 +31,16 @@ set -uo pipefail
 # and a line that sets a score target (N/10, "N of ten", or a score or judge word
 # with a number and "or more", ">=", "8+", "no less than", "minimum",
 # or "above|target|bar|exceed|reach 8", ...) or a bare "reach 8.0" (a score-sized
-# number at the end or before "within", "in", "after") is replaced, so no target
-# anchors a judge. Words match whole ("sidebar" and "on target" stay), and
-# the Judges: and Judged paths: lines always stay. The overseer prompt uses
-# the same text.
+# number at the end or before "within", "in", "after") is dropped with no
+# placeholder, so no target anchors a judge and no runner-voiced note reaches
+# it. A runner status marker such as "(adopted)" is dropped too: judges read
+# it as runner commentary. Words match whole ("sidebar" and "on target" stay),
+# and the Judges: and Judged paths: lines always stay. The overseer prompt
+# uses the same text. `--mark-removed <file>` prints each dropped line as
+# `[removed] <line>`, so a runner and the tests can see what the filter took.
 contract_text() {
-  awk '{ l = tolower($0) }
+  awk -v mark="${2:-0}" '{ l = tolower($0)
+    gsub(/[ \t]*\([Aa]dopted\)/, "") }
     l ~ /^#+[ \t]*after judging/ { skip = 1; print "(the After judging section is left out: those steps happen after the judges pass; do not score them)"; next }
     /^#/ { skip = 0 }
     skip { next }
@@ -50,10 +54,12 @@ contract_text() {
      (l ~ /(^|[^a-z])(or more|or higher|or better|or above|or less|or lower|or below|at least|no less than|no lower than|no fewer than|minimum|passing grade|pass mark)([^a-z]|$)/ ||
       l ~ /(^|[^a-z])(above|below|over|under|exceeds?|exceeding|reach(es|ing)?|raised?|target|bar|threshold)([^a-z][^.;]*)?([0-9]|(^|[^a-z])(one|two|three|four|five|six|seven|eight|nine|ten)([^a-z]|$))/ ||
       l ~ /[0-9] *\+|>=|<=|≥|≤|(^|[^-])>|</)) {
-      print "(a line about judge scores removed: score the work, not a target)"; next }
+      if (mark) print "[removed] " $0
+      next }
     { print }' "$1"
 }
 if [ "${1:-}" = "--contract-text" ]; then contract_text "${2:-}"; exit 0; fi
+if [ "${1:-}" = "--mark-removed" ]; then contract_text "${2:-}" 1; exit 0; fi
 
 LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CONTRACT="${1:-}"

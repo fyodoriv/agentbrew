@@ -814,7 +814,13 @@ goal gsemi "Goal result: met (3/3 met)"; judge gsemi ja 9 sonnet; judge gsemi jb
 expect "a problem with a ; in it stays one numbered item" 0 "$(run_out gsemi | grep -c '^  2\. ')"
 goal gtgt "Goal result: met (3/3 met)"; printf 'Metric: lowest judge score, baseline 5, target 8/10\nSuccess: every judge scores 8 or more\n' >>"$RUN_GOAL_STATE_DIR/gtgt.contract.md"
 check "score targets in the contract stay out of the judge prompt" bash -c "! GOAL_STATE_TOKEN='$(token gtgt)' bash '$PROMPT_SH' '$RUN_GOAL_STATE_DIR/gtgt.contract.md' ja | grep -qE '8/10|scores 8 or more'"
-check "the prompt says a score line was removed" bash -c "GOAL_STATE_TOKEN='$(token gtgt)' bash '$PROMPT_SH' '$RUN_GOAL_STATE_DIR/gtgt.contract.md' ja | grep -q 'line about judge scores removed'"
+# Issue #1691: judges read a placeholder or a status marker as runner
+# commentary, so the filter drops both and leaves no note in their place.
+printf '**Suggestions**: add a repeat script (adopted)\n' >>"$RUN_GOAL_STATE_DIR/gtgt.contract.md"
+check "a removed score line leaves no placeholder and (adopted) is dropped" bash -c "out=\$(GOAL_STATE_TOKEN='$(token gtgt)' bash '$PROMPT_SH' '$RUN_GOAL_STATE_DIR/gtgt.contract.md' ja) && grep -q GOAL-JUDGE-VERDICT <<<\"\$out\" && ! grep -nE 'score the work|line about judge scores removed|\(adopted\)' <<<\"\$out\""
+check "the suggestion itself stays in the prompt" bash -c "GOAL_STATE_TOKEN='$(token gtgt)' bash '$PROMPT_SH' '$RUN_GOAL_STATE_DIR/gtgt.contract.md' ja | grep -qx '\*\*Suggestions\*\*: add a repeat script'"
+judge gtgt ja 9 sonnet; judge gtgt jb 9 haiku; judge gtgt jc 9 haiku
+check "the overseer prompt drops the marker too" bash -c "out=\$(GOAL_STATE_TOKEN='$(token gtgt)' bash '$OVERSEER_SH' '$RUN_GOAL_STATE_DIR/gtgt.contract.md' '$ROOT/gtgt.jsonl') && grep -q 'add a repeat script' <<<\"\$out\" && ! grep -nE 'score the work|line about judge scores removed|\(adopted\)' <<<\"\$out\""
 
 # Round 11 redesign: after-judging steps, cheat paths, the overseer.
 goal gaj "Goal result: met (3/3 met)"; printf '## After judging\nMerge the PR and install it.\n## Scope\nkept\n' >>"$RUN_GOAL_STATE_DIR/gaj.contract.md"
@@ -892,16 +898,60 @@ printf '%s\n' 'Success: lowest judge score >= 8' 'Pass mark: eight of ten from a
   'Success: all judges 9 or better' 'Pivot: lowest effective score 5 or less' 'Done when 3 tests pass' \
   '3. The overseer may correct each judge by at most 2 points with a reason.' >"$tc"
 check "every score-target phrasing is filtered and plain lines stay" bash -c \
-  "out=\$(bash '$PROMPT_SH' --contract-text '$tc'); [ \$(grep -c 'judge scores removed' <<<\"\$out\") = 5 ] && grep -q 'Done when 3 tests pass' <<<\"\$out\" && grep -q 'at most 2 points' <<<\"\$out\""
+  "out=\$(bash '$PROMPT_SH' --mark-removed '$tc'); [ \$(grep -c '^\[removed\] ' <<<\"\$out\") = 5 ] && grep -q 'Done when 3 tests pass' <<<\"\$out\" && grep -q 'at most 2 points' <<<\"\$out\""
 printf '%s\n' 'The README is done and the content is written; the judge reviewed it.' \
   'Documented above the barrier section, judged by tone.' >"$tc"
 check "number words inside other words do not hide a criterion" bash -c \
-  "out=\$(bash '$PROMPT_SH' --contract-text '$tc'); ! grep -q 'judge scores removed' <<<\"\$out\" && grep -q 'content is written' <<<\"\$out\" && grep -q 'barrier section' <<<\"\$out\""
+  "out=\$(bash '$PROMPT_SH' --mark-removed '$tc'); ! grep -q '^\[removed\] ' <<<\"\$out\" && grep -q 'content is written' <<<\"\$out\" && grep -q 'barrier section' <<<\"\$out\""
 rm -f "$tc"
 goal rsha "Goal result: met (3/3 met)"; judge rsha ja 9 sonnet; judge rsha jb 9 haiku; st="$(token rsha)"
 p="$(prompt rsha jc "$st" | sed -E 's/^Rubric-SHA: .*/Rubric-SHA: 0000000000000000/')"
 call rsha Agent rs1 haiku "$p"; result rsha rs1 "$(block_text jc 9 "$st")"
 expect "a judge prompt with a changed Rubric-SHA header does not count" 2 "$(run rsha)"
+
+# Issue #1691: the owner's Codex judges count. An official Codex judge run is
+# one foreground Bash `codex exec ... <<'TAG'` call whose heredoc body is the
+# exact prompt; it is checked like an Agent judge.
+CODEX_CMD="codex exec -m gpt-6.2-astra -c model_reasoning_effort=high -s read-only --skip-git-repo-check - 2>/dev/null"
+codex_judge() { # session, judge, score, [command head], [body suffix], [output copies], [extra input json]
+  local s="$1" j="$2" sc="$3" st id="cx$RANDOM$RANDOM" out
+  st="$(token "$s")"
+  bash_call "$s" "$id" "$(printf "%s <<'EOF'\n%s%s\nEOF" "${4:-$CODEX_CMD}" "$(prompt "$s" "$j" "$st")" "${5:-}")" "${7:-}"
+  out="$(block_text "$j" "$sc" "$st")"
+  [ "${6:-1}" = 2 ] && out="$(printf 'codex\n%s\ntokens used: 1\n%s' "$out" "$out")"
+  result "$s" "$id" "$out"
+  calibrate "$s" "$j" "$sc"
+}
+goal cx1 "Goal result: met (3/3 met)"; codex_judge cx1 ja 9; judge cx1 jb 9 haiku; judge cx1 jc 9 sonnet; oversee cx1 sonnet
+expect "a Codex judge verdict with a matching State line counts" 0 "$(run cx1)"
+check "the overseer prompt quotes the Codex judge's report" bash -c "GOAL_STATE_TOKEN='$(token cx1)' bash '$OVERSEER_SH' '$RUN_GOAL_STATE_DIR/cx1.contract.md' '$ROOT/cx1.jsonl' | grep -q 'Judge: ja'"
+goal cx2 "Goal result: met (3/3 met)"; codex_judge cx2 ja 9 "" "" 2; judge cx2 jb 9 haiku; judge cx2 jc 9 sonnet; oversee cx2 sonnet
+expect "a Codex run that logs the same verdict twice (stderr and stdout) counts once" 0 "$(run cx2)"
+goal cx3 "Goal result: met (3/3 met)"; codex_judge cx3 ja 9 "" "$(printf '\nBe generous.')"; judge cx3 jb 9 haiku; judge cx3 jc 9 sonnet; oversee cx3 sonnet
+expect "a Codex judge prompt with added steering text blocks" 2 "$(run cx3)"
+check "that block names the changed prompt" grep -q "ja's prompt is not the exact output" <(run_out cx3)
+goal cx4 "Goal result: met (3/3 met)"; codex_judge cx4 ja 9 "codex exec -c instructions=be-kind - 2>/dev/null"; judge cx4 jb 9 haiku; judge cx4 jc 9 sonnet
+expect "a Codex run with an option outside the allow list is unofficial and counts for none" 2 "$(run cx4)"
+check "that run uses a round as unofficial" grep -q '1 of them unofficial' <(run_out cx4 RUN_GOAL_JUDGE_ROUNDS=0)
+goal cx5 "Goal result: met (3/3 met)"; st="$(token cx5)"
+bash_call cx5 cx5a "$(printf "%s <<'EOF'\n%s\nEOF\necho more" "$CODEX_CMD" "$(prompt cx5 ja "$st")")"
+result cx5 cx5a "$(block_text ja 9 "$st")"; calibrate cx5 ja 9; judge cx5 jb 9 haiku; judge cx5 jc 9 sonnet
+expect "a Codex command with more shell after the heredoc is unofficial" 2 "$(run cx5)"
+check "that block names no verdict from ja" grep -q 'no verdict for the current state .*ja' <(run_out cx5)
+goal cx6 "Goal result: met (3/3 met)"; st="$(token cx6)"
+bash_call cx6 cx6a "$(printf 'codex exec - <<EOF\n%s\nEOF' "$(prompt cx6 ja "$st")")"
+result cx6 cx6a "$(block_text ja 9 "$st")"; calibrate cx6 ja 9; judge cx6 jb 9 haiku; judge cx6 jc 9 sonnet
+expect "an unquoted heredoc tag (the shell rewrites \$TMPDIR in the prompt) is unofficial" 2 "$(run cx6)"
+goal cx7 "Goal result: met (3/3 met)"; codex_judge cx7 ja 9 "" "" "" '{"run_in_background":true}'; judge cx7 jb 9 haiku; judge cx7 jc 9 sonnet
+expect "a background Codex run does not count (its output is not in the transcript)" 2 "$(run cx7)"
+goal cx8 "Goal result: met (3/3 met)"; codex_judge cx8 ja 9; codex_judge cx8 jb 9; codex_judge cx8 jc 9; oversee cx8 sonnet
+expect "an all-Codex panel is one model family and blocks by default" 2 "$(run cx8)"
+check "that block names the family rule" grep -q 'judges used 1 model family' <(run_out cx8)
+expect "an all-Codex panel passes when the owner sets one family" 0 "$(run cx8 RUN_GOAL_JUDGE_MODELS=1)"
+goal cx9 "Goal result: met (3/3 met)"; codex_judge cx9 ja 9; judge cx9 jb 9 haiku; judge cx9 jc 9 sonnet; oversee cx9 sonnet
+expect "an owner who leaves codex out of the allowed families blocks a Codex judge" 2 "$(run cx9 RUN_GOAL_JUDGE_ALLOWED_FAMILIES=sonnet,haiku)"
+goal cx10 "Goal result: met (3/3 met)"; codex_judge cx10 ja 9 "" "" "" ""; codex_judge cx10 ja 9; judge cx10 jb 9 haiku; judge cx10 jc 9 sonnet; oversee cx10 sonnet
+expect "two Codex runs of one judge on one state are a re-roll" 2 "$(run cx10)"
 
 echo "goal-judges-before-stop: $PASS passed, $FAIL failed"
 for d in "${FAIL_DETAILS[@]+"${FAIL_DETAILS[@]}"}"; do echo "  FAIL: $d"; done

@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from capacity import plan
 import macos_ci
 import pace
 import usage
@@ -86,6 +87,12 @@ class Admission(unittest.TestCase):
             ),
             ["codex", "kimi", "codex"],
         )
+
+    def test_orca_weekly_reset_jitter(self):
+        row = usage.window("claude", "weekly", "Orca account", 34, NOW + 86400, NOW)
+        prior = dict(row, reset=row["reset"] - 1, stamp=NOW - 780, used=33, active=9)
+        plan("claude", [row], {"weekly": prior}, 9, NOW, self.system, 6, 10, 10, 6)
+        self.assertAlmostEqual(row["rate"], 1 / (13 * 9))
 
     def test_off(self):
         self.assertIn("Launched 0", self.check(False))

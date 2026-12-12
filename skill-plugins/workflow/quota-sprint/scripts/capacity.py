@@ -282,8 +282,15 @@ def plan(host, rows, previous, active, now, machine_data, ci, review, backlog, c
         if reset and used is not None:
             target = max(0, min(95, 95 * (1 - (reset - now) / duration(name, reset))))
             room = min(room, target - used)
+            # Orca reconstructs Claude reset epochs with sub-second jitter.
+            tolerance = 2 if host == "claude" and row["source"] == "Orca account" else 0
+            same_window = (
+                past.get("source") == row["source"]
+                and past.get("reset") is not None
+                and abs(past["reset"] - reset) <= tolerance
+            )
             if (
-                past.get("reset") == reset
+                same_window
                 and past.get("active") == active
                 and active > 0
                 and past.get("used") is not None
@@ -292,11 +299,7 @@ def plan(host, rows, previous, active, now, machine_data, ci, review, backlog, c
                 if 0 < elapsed <= 1800 and used > past["used"]:
                     rate = (used - past["used"]) * 60 / (elapsed * active)
                     measured = row["stamp"]
-            if (
-                not rate
-                and past.get("reset") == reset
-                and now - past.get("measured", 0) <= 3600
-            ):
+            if not rate and same_window and now - past.get("measured", 0) <= 3600:
                 rate = past.get("rate")
                 measured = past.get("measured", 0)
             if (

@@ -178,7 +178,7 @@ for worker in workers/*; do
         if ! "$timer" 10 orca agent wait "$request" --timeout 8 --json >/dev/null; then continue; fi
       fi
       [[ -f host ]] || : "${MODEL:?set MODEL}"
-      resume_options=()
+      resume_options=(${options[@]+"${options[@]}"})
       if [[ ! -f host ]]; then resume_options=(--model "$MODEL" --effort "${RESUME_EFFORT:-low}"); fi
       touch "$worker/resume-attempt"
       orca_call agent launch --agent "$host" --worktree "path:$path" --surface chat ${resume_options[@]+"${resume_options[@]}"} --prompt "CONTINUATION for $(cat "$worker/repo")#${worker##*-}. Read git status, git log, issue and branch PR ## Pending. Finish only unfinished steps under repo gates. Keep the draft until green. Never merge." | jq -e '.ok == true' ;;

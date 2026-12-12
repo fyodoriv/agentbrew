@@ -965,6 +965,37 @@ check_identity_gate() {
   esac
 }
 
+# Who serves 11434: one "listener command<TAB>parent command" line per listener,
+# sorted. PIDs change on restart, so the record keeps commands only.
+# Take it before M7 with `ollama_owner_record > ~/.local/state/revamp/ollama-owner-before-M7.tsv`.
+# Returns 2 when lsof shows no listener (no rights to see it, or nothing serves).
+ollama_owner_record() {
+  local pids pid ppid c1 c2
+  pids="$(lsof -nP -a -iTCP:11434 -sTCP:LISTEN -t 2>/dev/null | sort -u)"
+  [ -n "$pids" ] || return 2
+  for pid in $pids; do
+    ppid="$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')"
+    c1="$(ps -ww -o comm= -p "$pid" 2>/dev/null)"
+    c2="$( [ -n "$ppid" ] && ps -ww -o comm= -p "$ppid" 2>/dev/null)"
+    printf '%s\t%s\n' "${c1:--}" "${c2:--}"
+  done | sort -u
+}
+
+# Ollama undo: LaunchAgent state equals its snapshot, the API answers, and the
+# process that serves the port is the one recorded before M7. An HTTP answer
+# alone passes whichever process serves, so the owner record decides.
+ollama_rollback_ok() { # launchd snapshot, owner record
+  [ -r "$2" ] && grep -q . "$2" || { incomplete "no Ollama owner record at $2"; return; }
+  launchd_rollback_ok "$1" || return
+  local out now
+  out="$(curl -fsS --max-time 3 http://127.0.0.1:11434/api/version 2>&1)" \
+    || { red "Ollama API does not answer on 11434"; return; }
+  jq -e '.version | type == "string" and length > 0' <<<"$out" >/dev/null 2>&1 \
+    || { red "port 11434 answers, but not as Ollama: $(last_line "$out")"; return; }
+  now="$(ollama_owner_record)" || { incomplete "lsof shows no listener on 11434 (no rights to see it?)"; return; }
+  diff -u "$2" - <<<"$now" >&2 || { red "the process serving 11434 is not the recorded owner"; return; }
+}
+
 # -- X16: gitleaks with our config passes clean text and catches a token.
 check_secret_scanner() {
   command -v gitleaks >/dev/null 2>&1 || { red "gitleaks is not installed"; return; }

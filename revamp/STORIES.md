@@ -66,7 +66,13 @@ A row with an upstream PR is done only when the PR is merged and its check passe
 
 ## LaunchAgent snapshot
 
-X08 and the rollback check read a snapshot of LaunchAgent state taken **before M7** (the first launcher removal) at `~/.local/state/revamp/launchd-before-M7.tsv`. Take it with `launchd_state <labels> > <file>` from `tests/helpers.bash`. Each row has 6 columns: label, plist present or absent, loaded or unloaded, disabled state, the plist's arguments and the arguments launchd really runs. Both argument columns are JSON arrays, so one argument `two words` differs from the two arguments `two`, `words`. Rollback and rehearsal require at least one complete six-column row, valid states and unique labels. With no snapshot, or an empty one, X08 is incomplete.
+X08 and the rollback check read a snapshot of LaunchAgent state taken **before M7** (the first launcher removal) at `~/.local/state/revamp/launchd-before-M7.tsv`. Take it with `launchd_state <labels> > <file>` from `tests/helpers.bash`. Each row has 6 columns: label, plist present or absent, loaded or unloaded, disabled state, the plist's arguments and the arguments launchd really runs. Both argument columns are JSON arrays, so one argument `two words` differs from the two arguments `two`, `words`. Rollback and rehearsal require at least one complete six-column row, valid states and unique labels. With no snapshot, or an empty one, X08 is incomplete. A retired job loaded on purpose after a restore makes `launchd_rollback_ok` red.
+
+At the same time, record which process serves Ollama's port: `ollama_owner_record > ~/.local/state/revamp/ollama-owner-before-M7.tsv`. Each line holds a listener's command and its parent's command (`lsof -nP -a -iTCP:11434 -sTCP:LISTEN`, then `ps`). The Ollama undo check `ollama_rollback_ok <snapshot> <owner record>` passes only when the LaunchAgent state equals the snapshot, the API answers, and the serving process matches the record. An HTTP answer alone passes whichever process serves, so the record decides.
+
+## gitleaks test
+
+`bash revamp/gitleaks-repro.sh` repeats the plan's gitleaks test (row X16). It runs a made-up private-name rule alone and then with `[extend] useDefault = true`, over clean text, the made-up name and a synthetic GitHub token. On gitleaks 8.30.1 it prints `0/42/0` and `0/42/42` and exits 0. The token is the same on every machine (`bash revamp/gitleaks-repro.sh token`) and is built at run time.
 
 ## Data the checks read
 

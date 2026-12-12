@@ -1,10 +1,39 @@
 ---
 name: quota-sprint
-description: Coordinate a bounded backlog sprint when unused weekly Codex quota is about to reset. Use /quota-sprint with GitHub repositories and an issue query to plan, launch Orca chats, checkpoint and continue at lower effort.
+description: Pace Orca backlog workers across Codex, Claude and Kimi subscription windows. Use /quota-sprint with GitHub repositories and an issue query to plan, launch Orca chats, checkpoint and continue at lower effort.
 argument-hint: "[owner/repo ...] [issue query] [model, effort, cap or reset override]"
 ---
 
-# Weekly quota sprint
+# Subscription quota sprint
+
+## Switch on
+
+After merge, update the local agentbrew CLI and install the updated skill. Run these commands from the coordinator on the Mac. Keep the same private absolute `SPRINT_DIR` for manual and scheduled checks. To take over an existing sprint, export its directory before this block.
+
+```bash
+agentbrew install quota-sprint
+export SPRINT_DIR="${SPRINT_DIR:-$HOME/.local/state/agentbrew/quota-sprint}"
+sprint="$HOME/.config/agentbrew/installed-skills/quota-sprint/scripts/sprint.sh"
+bash "$sprint" pace --dry-run
+bash "$sprint" schedule on
+bash "$sprint" pace
+```
+
+Run `bash "$sprint" schedule off` to close admission, checkpoint owned workers and remove the user LaunchAgent. The job wakes every minute for deadlines and runs admission every 15 minutes. The coordinator can also run `pace` directly. A lock serializes admission. Durable issue reservations survive restart. Keep the private directory until the coordinator has merged or handed off every PR.
+
+### Read the plan
+
+Each row shows percentage used, target, Unix reset time and points per worker-minute. The target rises from zero to 95% over the five-hour, weekly or calendar-month window. The tightest window controls admission. The check subtracts already working agents and reserves capacity across hosts. It assigns tasks to the host with the most percentage points remaining under its tightest target.
+
+Orca supplies Claude and Codex usage through `orca account list --json`. The reader uses the active account’s healthy, fresh windows and converts millisecond reset times to seconds. Codex falls back to bounded session tails if the primary reading is unavailable. Kimi reads `kimi-usage`. A non-null extraUsage record closes admission. The coordinator never redeems reset credits. Use subscription-only sign-ins with paid usage disabled. Automatic Claude workers use a listed Sonnet model. Fable’s separate weekly balance is printed for reference. No Claude status-line setup is required.
+
+Burn measurements need two observations from the same window with working Orca agents on both checks. A cold host waits for ordinary Orca activity. Machine limits use measured provider-process-tree RSS, free memory, pressure and load. A quarter of RAM and a fifth of CPU capacity stay available for other apps. The account has five hosted macOS slots. Admission closes when the owner-wide queued macOS job count reaches the threshold. The table also shows macOS jobs on each repo’s latest observed PR push. Linux and self-hosted jobs consume zero hosted macOS slots. When a workflow changes, the check verifies its draft runner and job conditions. A conditional Ubuntu runner is eligible when the pull-request event selects it.
+
+Set `repos`, `hosts`, `host_cap`, `ci` and `review` in `$SPRINT_DIR/settings.json`. The defaults select agentbrew and dotfiles, all three hosts, six workers per host, a threshold of three queued hosted macOS jobs and ten green PRs. The reader checks the repo’s task backend using yq. GitHub issue queues use the tasks.md label. File queues use the tasks CLI on the default branch’s TASKS.md with unblocked and unclaimed filters. A Jira backend without a reader stays on hold. The `draft_workflows` setting maps each repo to its reviewed Git workflows directory tree SHA. For a changed tree, the check reads the new workflow definitions and verifies their runner labels and draft guards. An unclassified runner or condition closes admission. The reviewed dotfiles workflows select Ubuntu or skip macOS jobs on draft PR pushes.
+
+A deadline requests a checkpoint five minutes before reset. A checkpoint is asynchronous. The table limits projected usage over the next interval. The coordinator must keep subscription billing controls in place during an in-flight turn. Inspect uncertain receipts before retrying or resuming. Review all green PRs centrally and run `pace` after a merge to reap eligible trees.
+
+## Manual weekly sprint
 
 Run these steps as the coordinator. Use the scripts relative to this skill. Start about 90 minutes before the weekly reset. Keep a single coordinator for the run.
 

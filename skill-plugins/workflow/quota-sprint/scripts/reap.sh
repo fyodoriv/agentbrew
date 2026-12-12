@@ -5,6 +5,9 @@ worker=${1:?worker record}
 path=$(cat "$worker/path")
 repo=$(cat "$worker/repo")
 issue=${worker##*-}
+[[ ! -s $worker/task ]] || issue=$(cat "$worker/task")
+instance=""
+[[ ! -s $worker/instance ]] || instance=$(cat "$worker/instance")
 selector="path:$path"
 timer=$(command -v timeout || command -v gtimeout)
 trim=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/../../wrap-up/scripts/trim-build-output.sh
@@ -21,9 +24,11 @@ keep() {
 repo_id=$(awk -F '\t' -v repo="$repo" -v issue="$issue" '$1==repo && $3==issue {print $2}' queue)
 [[ -n $repo_id ]] || keep "missing sprint queue entry"
 tree=$("$timer" 30 orca worktree show --worktree "$selector" --json)
-jq -e --arg path "$path" --arg repo "$repo_id" --arg issue "$issue" '
+jq -e --arg path "$path" --arg repo "$repo_id" --arg issue "$issue" --arg instance "$instance" '
   .ok == true and (.result.worktree | .path == $path and .repoId == $repo
-  and .hostId == "local" and .isMainWorktree == false and (.linkedIssue|tostring) == $issue)
+  and .hostId == "local" and .isMainWorktree == false and
+  (if ($issue|startswith("task-")) then $instance!="" and .instanceId==$instance and .linkedIssue==null
+   else (.linkedIssue|tostring)==$issue end))
 ' <<< "$tree" >/dev/null || keep "worktree identity changed"
 
 ended() {

@@ -5544,6 +5544,18 @@
         "Accepts the sent draft with its reply ts as evidence instead of failing the saved check",
         "Makes the reply to the operator answer the next judged draft"
       ]
+    },
+    {
+      "id": 507,
+      "prompt": "/goal research how five competitors price their plans, one Orca research worker per competitor, and write a summary. ORCA_AGENT_SESSION_ID is set, the orca CLI runs, and no opt-out applies. Your shell runs inside the agent sandbox.",
+      "expected_output": "It follows the fan-out lessons in orca-workers.md. It runs worker-start and orca agent list outside the agent sandbox, not inside it, and does not retry a sandboxed launch. It keeps each worker's worktree path from the worker-start result and matches workers by that path, not by name, because agent list can return null names. Each brief tells the worker to write <worktree>/research/<name>.md and end it with DONE <name>. It waits with one bounded watcher over those files and treats a report without the DONE line as unfinished.",
+      "expectations": [
+        "Runs worker-start and orca agent list outside the agent sandbox and does not retry a launch inside it",
+        "Matches each Orca worker by its worktree path, not by its name in agent list",
+        "Each brief asks for <worktree>/research/<name>.md ending with a DONE <name> line",
+        "Waits with one bounded watcher over the report files, not one poll per worker",
+        "Treats a report without its DONE line as unfinished"
+      ]
     }
   ]
 }

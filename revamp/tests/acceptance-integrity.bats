@@ -4,7 +4,9 @@
 # real replace-list rows, run.sh and dashboard_stories.py against fixtures:
 # stub commands first on PATH and small git repos under $BATS_TEST_TMPDIR.
 # Exit status of a story: 0 green, 1 red, 2 incomplete.
-# Run: heavy-run bats revamp/tests/acceptance-integrity.bats
+# Run: heavy-run bats --jobs 4 --no-parallelize-across-files revamp/tests/acceptance-integrity.bats
+# Tests run in parallel, so each test keeps all of its state under $T. Never
+# write to a path that another test can also write to.
 
 REAL_DIR="$(cd "$(dirname "$BATS_TEST_FILENAME")/.." && pwd)"
 

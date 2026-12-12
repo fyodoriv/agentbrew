@@ -80,6 +80,11 @@ theories() {
       printf "%s\t%s\t%s\t%s\n", s, $2, $4, $5 }' "$here/METRICS.md" \
     | jq -R -s 'split("\n") | map(select(length > 0) | split("\t") | {key: .[0], value: {theory: .[1], success: .[2], pivot: .[3]}}) | from_entries'
 }
+# METRICS.md "Repo health" rows as JSON: {gauge: the written Healthy rule}
+health_rules() {
+  awk -F' \\| ' '/^\| `[a-z0-9_]+` \|/ { n = $1; gsub(/[|` ]/, "", n); h = $3; gsub(/`/, "", h); sub(/ *\|$/, "", h); print n "\t" h }' "$here/METRICS.md" \
+    | jq -R -s 'split("\n") | map(select(length > 0) | split("\t") | {key: .[0], value: .[1]}) | from_entries'
+}
 titles() {
   awk -F' \\| ' '/^\| S[0-9]+ \|/ { s = $1; sub(/^\| /, "", s); gsub(/`/, "", $2); print s "\t" $2 }' "$here/STORIES.md" \
     | jq -R -s 'split("\n") | map(select(length > 0) | split("\t") | {key: .[0], value: .[1]}) | from_entries'
@@ -99,8 +104,8 @@ table() { # HogQL -> DataTableNode JSON
 }
 
 cmd_tiles() {
-  local th ti rows ns
-  th="$(theories)"; ti="$(titles)"; rows="$(gauge_rows)"
+  local th ti rows ns hr
+  th="$(theories)"; ti="$(titles)"; rows="$(gauge_rows)"; hr="$(health_rules)"
   # The story count comes from STORIES.md, so the goal line, title and label always agree.
   ns="$(jq 'length' <<<"$ti")"
   {
@@ -112,7 +117,7 @@ cmd_tiles() {
     names_arr="$(jq -r '[keys_unsorted[] | "'"'"'" + . + "'"'"'"] | join(", ")' <<<"$LBL")"
     labels_arr="$(jq -r '[.[] | "'"'"'" + . + "'"'"'"] | join(", ")' <<<"$LBL")"
     jq -n --argjson q "$(table "SELECT properties.story AS story, transform(properties.name, [$names_arr], [$labels_arr], properties.name) AS gauge, if(argMax(properties.readable, timestamp) = 'true' OR argMax(properties.readable, timestamp) = '1', toString(argMax(properties.value, timestamp)), 'not readable yet') AS latest, argMax(properties.target, timestamp) AS target, if(argMax(properties.direction, timestamp) = 'up', 'higher', 'lower') AS better FROM events WHERE event = 'revamp.gauge' AND timestamp > now() - INTERVAL $DAYS DAY GROUP BY story, properties.name ORDER BY story, gauge")" \
-      '{name: "Revamp: latest value per gauge", order: 2, description: "Latest value of every gauge, its target, and whether higher or lower is better. \"not readable yet\" means the evidence could not be read on the last run; it is never shown as 0.", query: $q}'
+      '{name: "Revamp: latest value per gauge", order: 2, description: "Latest value of every gauge, its target (a number, or a labelled rule such as trend_down when the rule is relative: see revamp/METRICS.md), and whether higher or lower is better. \"not readable yet\" means the evidence could not be read on the last run; it is never shown as 0.", query: $q}'
     local s i=3 names
     while read -r s; do
       # shellcheck disable=SC2207
@@ -122,12 +127,12 @@ cmd_tiles() {
           description: ("Theory: we believe " + ($th[$s].theory // "?") + ". Success: " + ($th[$s].success // "?") + ". Pivot: " + ($th[$s].pivot // "?") + ". See revamp/METRICS.md.")}'
       i=$((i + 1))
     done < <(cut -d'|' -f2 <<<"$rows" | grep -E '^S[0-9]+$' | sort -u -V)
-    local name unit dir target
-    while IFS='|' read -r name s unit dir target _; do
+    local name unit dir
+    while IFS='|' read -r name s unit dir _; do
       [ "$s" = health ] || continue
-      jq -n --arg n "$name" --argjson lbl "$LBL" --arg u "$unit" --arg d "$dir" --arg t "$target" --argjson q "$(trend "$name")" --argjson o "$i" \
+      jq -n --arg n "$name" --argjson lbl "$LBL" --arg u "$unit" --arg d "$dir" --argjson hr "$hr" --argjson q "$(trend "$name")" --argjson o "$i" \
         '{name: ("Revamp health: " + ($lbl[$n] // $n)), order: $o, query: $q,
-          description: ("Repo health gauge " + $n + ", unit " + $u + ", " + (if $d == "up" then "higher" else "lower" end) + " is better, target " + $t + ". See revamp/METRICS.md, Repo health.")}'
+          description: ("Repo health gauge " + $n + ", unit " + $u + ", " + (if $d == "up" then "higher" else "lower" end) + " is better. Healthy: " + ($hr[$n] // "?") + ". See revamp/METRICS.md, Repo health.")}'
       i=$((i + 1))
     done <<<"$rows"
   } | jq -s '{dashboard: "Tooling revamp", tag: "revamp", tiles: .}'

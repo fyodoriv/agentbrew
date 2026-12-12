@@ -535,6 +535,47 @@ the existing Git command on PATH.
 The wrapper refuses a command-line replacement of the commit hook path.
 The commit hooks and remote protections also apply.
 
+## Guard agents with no hook system
+
+Kimi, OpenHands, aider and other agents may have no hook system, so no
+command hook can stop them. Start such an agent through `guard-run`. It
+puts the managed Git wrapper first on PATH for the agent and every child
+process:
+
+```sh
+~/.claude/codeassist/hooks-scripts/lib/guard-run aider
+```
+
+`agentbrew sync` deploys `guard-run` with the other hook files. The agent
+then gets the same refusals as the section above: a commit that skips the
+commit hooks, a forced push to a protected branch, a stash removal, and a
+whole-tree change in a shared checkout. `guard-run` fails closed: when the
+wrapper file is missing, it starts nothing and exits 127.
+
+A Git `pre-commit` hook cannot be this fallback. `git commit --no-verify`
+skips it, and that is the first case to block. The wrapper reads the
+arguments before Git runs.
+
+Limits: the wrapper is a guard against accidental damage, not a security
+boundary. An agent that replaces PATH or calls Git by its full path passes
+it. Hooks that read tool input other than Git arguments (PR bodies, file
+edits) have no fallback. The commit hooks and remote protections still apply.
+
+Check every agent's guard path with the guard fixture (two commits that
+skip the hooks, one normal commit):
+
+```sh
+bash scripts/agent-guard-check.sh
+```
+
+It prints one line per agent for the seven-agent matrix
+(`revamp/data/agent-matrix.tsv`, story S22):
+`revamp-tool-check: <agent> guard-hooks <revision> pass`. An agent that the
+manifest gives the `no-commit-no-verify` hook is checked through that hook.
+Every other agent is checked through `guard-run`. The check proves the guard
+path, not a live model session. It exits 1 when any agent fails. Tests:
+`src/hooks/agent-guard-check.test.ts`.
+
 ## Check task files after an edit
 
 To check a project's root `TASKS.md` after Claude Code writes or edits it,

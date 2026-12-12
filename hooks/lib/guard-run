@@ -1,0 +1,28 @@
+#!/bin/bash -p
+# Start an agent that has no hook system behind the managed Git guard.
+#
+# Usage: guard-run <command> [arguments...]
+#
+# It puts this folder first on PATH, so every `git` call of the command and
+# of its child processes goes through the argument guard (`lib/git`). It
+# fails closed: with no guard file it starts nothing.
+set -e
+
+if [[ $# -eq 0 ]]; then
+  printf '%s\n' 'Usage: guard-run <command> [arguments...]' >&2
+  exit 64
+fi
+
+lib_dir="$(CDPATH='' cd -- "${BASH_SOURCE[0]%/*}" && pwd)"
+if [[ ! -f "$lib_dir/git" || ! -x "$lib_dir/git" ]]; then
+  printf '%s\n' 'agentbrew guard-run: the managed Git guard is missing. Run agentbrew sync.' >&2
+  exit 127
+fi
+
+export AGENTBREW_SESSION_GIT_GUARD="$lib_dir/git"
+case "${PATH:-}:" in
+  "$lib_dir":*) ;;
+  *) export PATH="$lib_dir:${PATH:-}" ;;
+esac
+
+exec "$@"

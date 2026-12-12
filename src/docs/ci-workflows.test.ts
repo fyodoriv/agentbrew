@@ -59,12 +59,12 @@ describe("hosted workflows", () => {
     const allowed: Record<string, string[]> = {
       "auto-publish.yml": ["workflow_dispatch"],
       "ci-flake-report.yml": ["workflow_dispatch"],
-      "ci.yml": ["pull_request", "push", "workflow_dispatch"],
+      "ci.yml": ["pull_request", "push", "schedule", "workflow_dispatch"],
       "oss-readiness.yml": ["pull_request", "push", "workflow_dispatch"],
       "pr-vision-trace.yml": ["workflow_dispatch"],
       "preregistration.yml": ["pull_request"],
       "publish.yml": ["push"],
-      "revamp-acceptance.yml": ["pull_request", "workflow_dispatch"],
+      "revamp-acceptance.yml": ["push", "schedule", "workflow_dispatch"],
       "rust-inventory-core.yml": ["pull_request"],
     };
     for (const { name, text } of workflows) {
@@ -138,6 +138,26 @@ describe("hosted workflows", () => {
         expect.arrayContaining(["opened", "synchronize", "reopened", "ready_for_review"]),
       );
     }
+  });
+
+  it("admits only one macOS runner across all ready-PR workflows", () => {
+    const admitted = [];
+    for (const { name, text } of workflows) {
+      const workflow = load(text) as {
+        on: Record<string, unknown>;
+        jobs: Record<string, Record<string, unknown>>;
+      };
+      if (!("pull_request" in workflow.on)) continue;
+      for (const [id, job] of Object.entries(workflow.jobs)) {
+        if (job.if === "github.event_name == 'workflow_dispatch' && inputs.gate_timeout_probe") continue;
+        // A dynamic runner or reusable workflow needs an explicit budget review.
+        if (job["runs-on"] === "ubuntu-latest") continue;
+        expect(job["runs-on"], name).toBe("macos-latest");
+        expect(job.strategy, name).toBeUndefined();
+        admitted.push(`${name}/${id}`);
+      }
+    }
+    expect(admitted).toEqual(["ci.yml/verify-macos"]);
   });
 
   it("ci.yml runs the same gate as a local checkout", () => {

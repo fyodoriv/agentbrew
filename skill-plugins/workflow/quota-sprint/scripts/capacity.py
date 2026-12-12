@@ -156,34 +156,57 @@ def excluded(text):
     )
 
 
+def required_guard_terms(guard):
+    # A top-level OR can bypass any conjunct. Quoted literals do not group terms.
+    depth = start = 0
+    terms = []
+    for token in re.finditer(r"'(?:''|[^'])*'|[()']|&&|\|\|", guard):
+        value = token.group()
+        if value == "'" or (value == ")" and not depth):
+            return []
+        if value == "(":
+            depth += 1
+        elif value == ")":
+            depth -= 1
+        elif depth == 0 and value == "||":
+            return []
+        elif depth == 0 and value == "&&":
+            terms.append(guard[start:token.start()].strip())
+            start = token.end()
+    return [] if depth else terms + [guard[start:].strip()]
+
+
 def draft_job_skips(job, event):
     runner = job.get("runs-on")
-    if isinstance(runner, str) and re.fullmatch(
-        r"ubuntu-(?:latest|[0-9]+\.[0-9]+)(?:-arm)?", runner
-    ):
-        return True
+    if isinstance(runner, str):
+        if re.fullmatch(r"ubuntu-(?:latest|[0-9]+\.[0-9]+)(?:-arm)?", runner):
+            return True
+        if event == "pull_request" and runner.strip() == (
+            "${{ github.event_name == 'pull_request' && 'ubuntu-latest' || 'macos-latest' }}"
+        ):
+            return True
     guard = (
         str(job.get("if", "")).strip().removeprefix("${{").removesuffix("}}").strip()
     )
-    false_conditions = ["github.event_name == 'workflow_dispatch'"]
+    false_conditions = {
+        "github.event_name == 'workflow_dispatch'",
+        f"github.event_name != '{event}'",
+    }
     if event in ("pull_request", "pull_request_target"):
-        false_conditions.extend(
+        false_conditions.update(
             [
                 "!github.event.pull_request.draft",
                 f"github.event_name != '{event}' || !github.event.pull_request.draft",
             ]
         )
-    for condition in false_conditions:
-        if guard == condition or re.fullmatch(
-            r"(?:\("
-            + re.escape(condition)
-            + r"\)|"
-            + re.escape(condition)
-            + r")(?: && !?inputs\.\w+)+",
-            guard,
-        ):
-            return True
-    return False
+    # GitHub evaluates && before ||. An OR containing the draft guard must
+    # itself be the whole expression or a parenthesized required term.
+    required = set(required_guard_terms(guard))
+    return guard in false_conditions or any(
+        f"({condition})" in required
+        or ("||" not in condition and condition in required)
+        for condition in false_conditions
+    )
 
 
 def linux_only_drafts(workflow):

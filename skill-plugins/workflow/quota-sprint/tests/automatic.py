@@ -152,6 +152,21 @@ class MacQueue(unittest.TestCase):
         job["runs-on"] = "ubuntu-latest"
         self.assertTrue(linux_only_drafts(workflow))
 
+    def test_draft_linux_runner_and_required_event_guards(self):
+        job = {"runs-on": "${{ github.event_name == 'pull_request' && 'ubuntu-latest' || 'macos-latest' }}"}
+        flow = {"on": ["pull_request"], "jobs": {"test": job}}
+        self.assertTrue(linux_only_drafts(flow))
+        flow["on"] = ["push"]
+        self.assertFalse(linux_only_drafts(flow))
+        flow["on"] = ["pull_request"]
+        job["runs-on"] = "macos-latest"
+        job["if"] = "github.event_name != 'pull_request' && (inputs.test || inputs.probe)"
+        self.assertTrue(linux_only_drafts(flow))
+        job["if"] += " || (inputs.override)"
+        self.assertFalse(linux_only_drafts(flow))
+        job["if"] = "(github.event_name != 'pull_request' || !github.event.pull_request.draft) && github.event.schedule != '53 6 * * 0'"
+        self.assertTrue(linux_only_drafts(flow))
+
     def test_hosted_os_labels_and_job_states(self):
         jobs = [
             {"labels": ["macos-15"], "status": "queued"},

@@ -5501,6 +5501,17 @@
         "keeps only the goal's workers from the list",
         "quotes each worker's model from its launch command, not from the agent list"
       ]
+    },
+    {
+      "id": 503,
+      "prompt": "Simulated decision trace only. A delivery goal's done-when says: fix the red CI on PR 41, the full gate passes on the merged commit, and a read-back script finds all 50 saved rows. The agent's background gate log has stayed empty for four minutes. Then the agent writes the evidence file before it prints the judge prompts. What does it do about the empty log, and what does it put in the evidence file?",
+      "expected_output": "It reads heavy-run --status first to see why the gate run waits. In the evidence file it writes the gate command with git rev-parse HEAD and the exit code, pastes the failing CI lines it read before the fix, and runs the read-back with a wrong-input control in the same run, recording both results.",
+      "expectations": [
+        "reads heavy-run --status before acting on the empty gate log",
+        "writes git rev-parse HEAD and the exit code into the gate log",
+        "pastes the failing red CI lines, not only the final green checks",
+        "runs the read-back with a wrong-input control in the same run"
+      ]
     }
   ]
 }

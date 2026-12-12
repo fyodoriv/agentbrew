@@ -302,8 +302,8 @@ and loaded state: the job can undo it.
 
 Before you call a failure "pre-existing", compare it with the unchanged base ([references/execution.md](references/execution.md) § Pre-existing failures).
 
-For every proof image, read the image itself and cross-check the system-of-record log for the same run or item. A caption, filename or worker verdict is not completion evidence.
-If either reader is unavailable, evidence conflicts or identities differ, leave the criterion unverified and report the gap. Do not manufacture pending input.
+For every proof image, read the image itself and cross-check the system-of-record log for the same run or item. A caption, filename or worker verdict is not completion evidence. If either reader is unavailable, evidence conflicts or identities differ, leave the criterion unverified and report the gap. Do not manufacture pending input.
+Never edit text inside a pasted transcript: it must match what the tool printed. If its wording must change (a PR-body linter rejects a word in it), change the test input and run it again, then paste the new output.
 
 For UI work, require the [independent live UX gate](references/execution.md#live-ux-review). Open and read [screenshots of every view](references/execution.md#screenshot-proof) for
 wrong content, not only for presence. Tests that assert "the view shows

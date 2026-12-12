@@ -1,0 +1,253 @@
+"""Exercise the same pace entry point with bounded synthetic probes."""
+
+import contextlib
+import io
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from capacity import linux_only_drafts, plan
+import macos_ci
+import pace
+import usage
+
+NOW = 1800000000
+
+
+class Admission(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.rows = [
+            usage.window("codex", n, "fixture", 12, NOW + seconds, NOW)
+            for n, seconds in (("weekly", 302400), ("5-hour", 9000))
+        ]
+        self.system = dict(
+            available=1000,
+            total=1000,
+            pressure=1,
+            cost={"codex": 10},
+            cores=100,
+            load=0,
+        )
+        self.conf = dict(hosts=["codex"], ci=90, review=90, host_cap=90)
+        self.tasks = [("sample/repo", "repo", i + 1) for i in range(90)]
+        self.waiting = self.green = 0
+
+    def check(self, dry=True):
+        (self.root / "settings.json").write_text(json.dumps(self.conf))
+        samples = {
+            r["window"]: dict(r, stamp=NOW - 600, used=10, active=1) for r in self.rows
+        }
+        (self.root / "samples.json").write_text(json.dumps({"codex": samples}))
+        output = io.StringIO()
+        agents = {
+            "result": {
+                "agents": [{"agent": "codex", "state": "working"}],
+                "truncated": False,
+            }
+        }
+        with (
+            patch.object(pace, "STATE", self.root),
+            patch.object(pace.time, "time", return_value=NOW),
+            patch.object(pace, "mac_queue", return_value=(self.waiting, 5)),
+            patch.object(pace, "jobs_per_push", return_value=0),
+            patch.object(pace, "machine", return_value=self.system),
+            patch.object(pace, "command", return_value=json.dumps(agents)),
+            patch.object(
+                pace, "work", return_value=(self.tasks, self.waiting, self.green)
+            ),
+            patch.object(pace, "orca_accounts", return_value={}),
+            patch.object(pace, "read", return_value=self.rows),
+            patch.object(pace, "lifecycle") as launch,
+            contextlib.redirect_stdout(output),
+        ):
+            pace.pace(dry, False)
+            if dry or not (self.root / "enabled").exists():
+                launch.assert_not_called()
+        return output.getvalue()
+
+    def test_behind(self):
+        self.assertIn("workers=10", self.check())
+        self.assertFalse((self.root / "runs").exists())
+
+    def test_reassign_to_host_with_more_room_after_each_admission(self):
+        limits = {"codex": {"usage": 4}, "kimi": {"usage": 4}}
+        samples = {h: {"weekly": {"target": 50, "used": 10, "rate": 1}} for h in limits}
+        self.system["cost"]["kimi"] = 10
+        self.assertEqual(
+            pace.allocate(
+                limits, samples, self.system, {"codex": 40, "kimi": 39}, 3, 3
+            ),
+            ["codex", "kimi", "codex"],
+        )
+
+    def test_orca_weekly_reset_jitter(self):
+        row = usage.window("claude", "weekly", "Orca account", 34, NOW + 86400, NOW)
+        prior = dict(row, reset=row["reset"] - 1, stamp=NOW - 780, used=33, active=9)
+        plan("claude", [row], {"weekly": prior}, 9, NOW, self.system, 6, 10, 10, 6)
+        self.assertAlmostEqual(row["rate"], 1 / (13 * 9))
+
+    def test_off(self):
+        self.assertIn("Launched 0", self.check(False))
+
+    def test_ahead(self):
+        self.rows[0]["used"] = 50
+        self.assertIn("binding=usage:weekly workers=0", self.check())
+
+    def test_short_window_cap_and_pause(self):
+        self.rows[1]["used"] = 95
+        self.assertIn("workers=0", self.check())
+        self.rows[1].update(used=12, reset=NOW + 300)
+        self.assertIn("workers=0", self.check())
+
+    def test_limits(self):
+        for key in ("machine", "ci", "review", "backlog", "host"):
+            with self.subTest(key=key):
+                self.setUp()
+                if key == "machine":
+                    self.system["pressure"] = 2
+                if key == "ci":
+                    self.waiting = 90
+                if key == "review":
+                    self.green = 90
+                if key == "backlog":
+                    self.tasks = []
+                if key == "host":
+                    self.conf["host_cap"] = 1
+                self.assertIn("binding=" + key + " workers=0", self.check())
+
+    def test_admitted_once(self):
+        self.tasks = self.tasks[:1]
+        (self.root / "enabled").touch()
+        self.assertIn("workers=1", self.check(False))
+        with patch.object(pace, "STATE", self.root):
+            run = next((self.root / "runs").iterdir())
+            self.assertEqual((run / "host").read_text(), "codex")
+
+    def test_extra_billing(self):
+        self.rows[0]["reason"] = "credits or overage"
+        self.assertIn("workers=0", self.check())
+
+
+class MacQueue(unittest.TestCase):
+    def test_changed_draft_workflows(self):
+        job = {
+            "runs-on": "macos-latest",
+            "if": "(github.event_name != 'pull_request' || !github.event.pull_request.draft) && !inputs.probe",
+        }
+        workflow = {
+            "on": {"pull_request": None, "push": {"branches": ["main"]}},
+            "jobs": {"smoke": job},
+        }
+        self.assertTrue(linux_only_drafts(workflow))
+        job["if"] += " || always()"
+        self.assertFalse(linux_only_drafts(workflow))
+        job["runs-on"] = "ubuntu-latest"
+        self.assertTrue(linux_only_drafts(workflow))
+
+    def test_draft_linux_runner_and_required_event_guards(self):
+        job = {"runs-on": "${{ github.event_name == 'pull_request' && 'ubuntu-latest' || 'macos-latest' }}"}
+        flow = {"on": ["pull_request"], "jobs": {"test": job}}
+        self.assertTrue(linux_only_drafts(flow))
+        flow["on"] = ["push"]
+        self.assertFalse(linux_only_drafts(flow))
+        flow["on"] = ["pull_request"]
+        job["runs-on"] = "macos-latest"
+        job["if"] = "github.event_name != 'pull_request' && (inputs.test || inputs.probe)"
+        self.assertTrue(linux_only_drafts(flow))
+        job["if"] += " || (inputs.override)"
+        self.assertFalse(linux_only_drafts(flow))
+        job["if"] = "(github.event_name != 'pull_request' || !github.event.pull_request.draft) && github.event.schedule != '53 6 * * 0'"
+        self.assertTrue(linux_only_drafts(flow))
+
+    def test_hosted_os_labels_and_job_states(self):
+        jobs = [
+            {"labels": ["macos-15"], "status": "queued"},
+            {"labels": ["macos-latest"], "status": "in_progress"},
+            {"labels": ["ubuntu-latest"], "status": "queued"},
+            {"labels": ["self-hosted", "macOS"], "status": "queued"},
+        ]
+        self.assertEqual(
+            macos_ci.count_jobs([j for j in jobs if macos_ci.hosted_mac(j)]), (1, 1)
+        )
+        with self.assertRaises(ValueError):
+            macos_ci.hosted_mac({"labels": [], "status": "queued"})
+
+
+class Readers(unittest.TestCase):
+    def test_kimi(self):
+        now = 1797082287
+        rows = usage.parse_kimi(
+            "Weekly: no weekly limit reported for this plan\n5-hour: 84/100 quota units left (84.38%); resets Sat Dec 12 15:48 UTC\nMonthly: 77.55% quota left; resets Fri Jan 8 21:48 UTC",
+            now,
+        )
+        self.assertEqual(
+            [(r["used"], r["reset"]) for r in rows],
+            [(15.62, 1797090480), (22.45, 1799444880)],
+        )
+        self.assertTrue(all(r["reason"] for r in usage.parse_kimi("", now)))
+
+    def test_orca_primary_and_billing(self):
+        account = {
+            "status": "ok",
+            "updatedAt": NOW * 1000,
+            "weekly": {"usedPercent": 33, "resetsAt": (NOW + 80000) * 1000},
+            "session": None,
+            "extraUsage": None,
+        }
+        for host in ("claude", "codex"):
+            rows = usage.read(host, {host: account}, NOW)
+            self.assertEqual(
+                [(r["source"], r["used"], r["reset"]) for r in rows],
+                [("Orca account", 33, NOW + 80000)],
+            )
+        account["session"] = {"usedPercent": 95, "resetsAt": (NOW + 600) * 1000}
+        self.assertEqual(usage.account_rows("claude", account, NOW)[1]["used"], 95)
+        account["extraUsage"] = {}
+        self.assertTrue(
+            all(
+                r["reason"] == "extra usage reported"
+                for r in usage.account_rows("claude", account, NOW)
+            )
+        )
+        self.assertIsNotNone(usage.read("claude", {}, NOW)[0]["reason"])
+
+    def test_codex(self):
+        with (
+            tempfile.TemporaryDirectory() as root,
+            patch.dict(os.environ, CODEX_SESSIONS=root),
+        ):
+            self.assertTrue(all(r["reason"] for r in usage.codex()))
+            day = Path(root) / "2027/01/15"
+            day.mkdir(parents=True)
+            (day / "session.jsonl").write_text(
+                json.dumps(
+                    {
+                        "timestamp": "2027-01-15T08:00:00Z",
+                        "rate_limits": {
+                            "primary": {
+                                "window_minutes": 300,
+                                "resets_at": NOW,
+                                "used_percent": 23,
+                            },
+                            "secondary": {
+                                "window_minutes": 10080,
+                                "resets_at": NOW,
+                                "used_percent": 30,
+                            },
+                        },
+                    }
+                )
+            )
+            self.assertEqual([r["used"] for r in usage.codex()], [23, 30])
+
+
+if __name__ == "__main__":
+    unittest.main()

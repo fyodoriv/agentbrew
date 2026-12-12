@@ -53,14 +53,18 @@ def main():
             ["gh", "pr", command, str(args.number), "--repo", args.repo, *fields],
             capture_output=True, text=True, timeout=remaining(deadline),
         )
-        if command == "checks" and result.stderr.startswith("no checks reported"):
+        if (command == "checks" and result.returncode == 1
+                and result.stderr.startswith("no checks reported")):
             return []
         if result.returncode and not (
-            command == "checks" and result.returncode in (1, 8) and result.stdout.strip()
+            command == "checks" and result.returncode == 8
         ):
             raise ValueError(result.stderr.strip() or f"gh pr {command} failed")
         if command != "update-branch":
-            return json.loads(result.stdout)
+            data = json.loads(result.stdout)
+            if result.returncode == 8 and not any(c["bucket"] == "pending" for c in data):
+                raise ValueError("pending exit status without a pending check")
+            return data
 
     try:
         head = wait(gh, deadline)

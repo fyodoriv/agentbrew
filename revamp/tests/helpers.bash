@@ -907,6 +907,31 @@ dotfiles_bundle_ok() {
   git -C "$DOTFILES" bundle verify "$b" >/dev/null 2>&1 || { red "git cannot verify the dotfiles bundle"; return; }
   [[ "$head" =~ ^[0-9a-f]{7,40}$ ]] && git bundle list-heads "$b" 2>/dev/null | cut -d' ' -f1 | grep -q "^$head" \
     || { red "the dotfiles bundle does not hold the recorded pre-rewrite head"; return; }
+  dotfiles_tag_after_repair "$b"
+}
+
+# The repair (decision D1) rewrites the dotfiles root commit, so every commit id
+# changes: history tagged after it shares no root commit with the pre-rewrite
+# bundle. A tag that still does was made before the repair. With no rewrite
+# (decision D2 answered "no ...") there is no repair to wait for.
+dotfiles_tag_after_repair() { # bundle
+  local out tag roots c old rc=0
+  [ "$(decision D2)" != n ] || return 0
+  out="$(git -C "$DOTFILES" ls-remote origin 'refs/tags/pre-revamp-2026-12*' 2>&1)" \
+    || { incomplete "cannot read origin of dotfiles: $(last_line "$out")"; return; }
+  # An annotated tag lists its commit last, as the peeled ^{} line.
+  tag="$(awk '$2 ~ /^refs\/tags\/pre-revamp-2026-12(\^\{\})?$/ { sha = $1 } END { print sha }' <<<"$out")"
+  [ -n "$tag" ] || { red "no pre-revamp-2026-12 tag on origin of: dotfiles"; return; }
+  roots="$(git -C "$DOTFILES" rev-list --max-parents=0 "$tag" 2>/dev/null)" && [ -n "$roots" ] \
+    || { incomplete "the dotfiles commit tagged on origin is not in the local repo, so its history cannot be read; fetch the tags"; return; }
+  old="$(scratch)" || return
+  git init -q --bare "$old" 2>/dev/null && git -C "$old" fetch -q "$1" 'refs/*:refs/*' 2>/dev/null \
+    || { rm -rf "$old"; incomplete "cannot read the commits in the dotfiles bundle"; return; }
+  for c in $roots; do
+    ! git -C "$old" cat-file -e "$c^{commit}" 2>/dev/null || rc=1
+  done
+  rm -rf "$old"
+  [ "$rc" -eq 0 ] || red "the dotfiles tag was made before the repair: its history still starts at the pre-rewrite root commit"
 }
 
 # Highest number of eval-only commits one skill got in one ISO week, last 4 weeks.
@@ -1124,16 +1149,44 @@ REQUEST_JQ='def request_problems: ("Requested: https://github.com/" + $repo + "/
 # gh lists at most GH_LIMIT items; a full page means some were not read.
 gh_list_full() { [ "$(jq 'length' <<<"$1")" -ge "$GH_LIMIT" ]; }
 
+# gh pr list --json commits also asks for 100 authors of each of 100 commits per PR.
+# A page of 100 PRs is then 1,000,000 nodes, over GitHub's 500,000-node limit, and
+# the read fails (#1779). So merged-PR lists leave commits out, and this query reads
+# only the commit ids: 100 + 100 x 100 = 10,100 nodes a page. last: 100 keeps the
+# newest commits of a PR, the ones the judge rounds read.
+MERGED_PR_FIELDS=number,url,body,labels,createdAt,mergedAt,closingIssuesReferences,comments,headRefOid,statusCheckRollup
+PR_COMMITS_QUERY='query($q: String!, $endCursor: String) {
+  search(query: $q, type: ISSUE, first: 100, after: $endCursor) {
+    pageInfo { hasNextPage endCursor }
+    nodes { ... on PullRequest { number commits(last: 100) { nodes { commit { oid } } } } }
+  }
+}'
+# repo since gh-command...; a merged-PR list of that repo on stdin. Prints the list
+# with commits: [{oid}] on each PR. A listed PR the query did not return fails the
+# read, so no PR is judged with an empty commit list.
+add_pr_commits() {
+  local repo="$1" since="$2" pages
+  shift 2
+  pages="$("$@" api graphql --paginate -f q="repo:$repo is:pr is:merged merged:>=$since" -f query="$PR_COMMITS_QUERY")" || return 1
+  { cat; printf '\n%s\n' "$pages"; } | jq -c -s '.[0] as $prs | .[1:] as $pages
+    | if ($prs | type) != "array" or ($pages | length) == 0 or any($pages[]; (.data.search.nodes | type) != "array")
+      then error("no commit ids read")
+      else ([$pages[].data.search.nodes[] | select(.number != null) | {key: (.number | tostring), value: [.commits.nodes[] | {oid: .commit.oid}]}] | from_entries) as $c
+        | $prs | map(. + {commits: ($c[.number | tostring] // error("no commit ids for #\(.number)"))}) end'
+}
+
 story_S05() {
   need_cmd gh || return
   local repo json tasks since active rows num probs total=0 bad=0 old=0
   active="$(rollout_date judge_gate_active 2>&1)" || { incomplete "the judge gate is not on yet: $active"; return; }
   since="$(date -v-14d +%F)"
   for repo in "${GH_REPOS[@]}"; do
-    json="$(gh pr list -R "$repo" --state merged --limit "$GH_LIMIT" --search "merged:>=$since" --json number,url,body,labels,mergedAt,closingIssuesReferences,comments,commits,headRefOid,statusCheckRollup 2>&1)" \
+    json="$(gh pr list -R "$repo" --state merged --limit "$GH_LIMIT" --search "merged:>=$since" --json "$MERGED_PR_FIELDS" 2>&1)" \
       || { incomplete "gh could not list merged PRs in $repo: $(last_line "$json")"; return; }
     jq -e 'type == "array"' >/dev/null 2>&1 <<<"$json" || { incomplete "gh gave no PR list for $repo"; return; }
     ! gh_list_full "$json" || { incomplete "$repo has $GH_LIMIT or more merged PRs in 14 days; the rest were not read"; return; }
+    json="$(add_pr_commits "$repo" "$since" gh <<<"$json" 2>&1)" \
+      || { incomplete "gh could not read the commits of merged PRs in $repo: $(last_line "$json")"; return; }
     tasks="$(request_tasks "$repo" gh)" || { incomplete "could not read the complete tasks.md issue list for $repo"; return; }
     old=$((old + $(jq --arg since "$active" '[.[] | select((.mergedAt // "") < $since)] | length' <<<"$json")))
     rows="$(jq -r --arg bootstrap "$(bootstrap_url)" --arg bot "$JUDGE_BOT" --arg since "$active" --arg repo "$repo" --argjson tasks "$tasks" \
@@ -1466,11 +1519,34 @@ age_days() { jq -nr --arg d "$1" --argjson now "$STORY_NOW" '(($now - ($d | strp
 # a morning report up to 1 h late still passes, a missed one does not.
 REPORT_LIMIT_H=16
 REPORT_LIMIT_S=$((REPORT_LIMIT_H * 3600))
-# Gaps over the limit between publishes (and up to now) in the last 7 days.
-REPORT_GAPS_JQ='[(.history // []) | map(fromdateiso8601) | sort | . + [$now] | . as $t
-  | range(1; length) | select($t[.] > $now - 7 * 86400 and $t[.] - $t[. - 1] > $lim)] | length'
+report_slots() {
+  TZ="${REVAMP_DAILY_REPORT_TZ:-UTC}" python3 -c '
+import datetime as dt, json, os, sys, time
+time.tzset()
+start = dt.date.fromisoformat(os.environ["REVAMP_DAILY_REPORT_START"])
+now = int(sys.argv[1])
+def slot(day, hour):
+    return dt.datetime.combine(day, dt.time(hour)).timestamp()
+first = slot(start, 18)
+if now < first:
+    sys.exit(2)
+history = [dt.datetime.fromisoformat(t.replace("Z", "+00:00")).timestamp()
+           for t in json.load(sys.stdin)["history"]]
+today = dt.date.fromtimestamp(now)
+missed = 0
+for offset in range(8):
+    day = today - dt.timedelta(days=offset)
+    for hour in (9, 18):
+        due = slot(day, hour)
+        end = slot(day, 18) if hour == 9 else slot(day + dt.timedelta(days=1), 9)
+        if due >= first and now - 604800 < due <= now:
+            missed += not any(due <= t < end and t <= now for t in history)
+print(missed)' "$STORY_NOW"
+}
 report_receipt() { # -> the receipt as one JSON line, or a RED or INCOMPLETE reason
-  local j
+  local j page
+  [ -n "${REVAMP_DAILY_REPORT_START:-}" ] || { incomplete "configure the reporting start date"; return; }
+  report_slots <<< '{"history":[]}' >/dev/null 2>&1 || { incomplete "waiting for the first evening or a valid schedule"; return; }
   [ -e "$DAILY_REPORT" ] || { red "no daily report has been published yet (no $DAILY_REPORT)"; return; }
   j="$(jq -c . "$DAILY_REPORT" 2>/dev/null)" && [ -n "$j" ] || { incomplete "the daily report receipt is empty or not valid JSON"; return; }
   jq -e --arg want "$DAILY_REPORT_URL" '.url | type == "string" and test("^https://claude\\.ai/(code/)?artifact/[A-Za-z0-9_-]{6,}$")
@@ -1481,6 +1557,9 @@ report_receipt() { # -> the receipt as one JSON line, or a RED or INCOMPLETE rea
   jq -e '.published as $pub | ($pub | fromdateiso8601) as $p | (.history | type == "array")
     and all(.history[]; type == "string" and fromdateiso8601 <= $p) and any(.history[]; . == $pub)' <<<"$j" >/dev/null 2>&1 \
     || { red "the daily report receipt has no valid published time and history"; return; }
+  [ -n "$DAILY_REPORT_URL" ] && [ -n "${REVAMP_DAILY_REPORT_READER:-}" ] || { incomplete "configure the private page and publication reader"; return; }
+  page="$("$REVAMP_DAILY_REPORT_READER" "$DAILY_REPORT_URL")" || { incomplete "could not read the published page"; return; }
+  jq -se --argjson receipt "$j" 'length == 1 and (.[0] | .url == $receipt.url and .published == $receipt.published)' <<<"$page" >/dev/null || { red "page publication differs from receipt"; return; }
   printf '%s\n' "$j"
 }
 story_S20() {
@@ -1489,8 +1568,8 @@ story_S20() {
   age=$((STORY_NOW - $(jq -r '.published | fromdateiso8601' <<<"$j")))
   [ "$age" -ge 0 ] || { red "the daily report time is in the future"; return; }
   [ "$age" -le "$REPORT_LIMIT_S" ] || { red "the daily report is $((age / 3600)) h $((age % 3600 / 60)) min old (limit $REPORT_LIMIT_H h)"; return; }
-  late="$(jq -r --argjson now "$STORY_NOW" --argjson lim "$REPORT_LIMIT_S" "$REPORT_GAPS_JQ" <<<"$j")"
-  [ "$late" -lt 2 ] || { red "the daily report was late (over $REPORT_LIMIT_H h) $late times in 7 days"; return; }
+  late="$(report_slots <<<"$j")"
+  [ "$late" -lt 2 ] || { red "the daily report missed $late slots in 7 days"; return; }
 }
 
 # The owner's own typed time on tooling falls (plan: "Your time"). The weeks must

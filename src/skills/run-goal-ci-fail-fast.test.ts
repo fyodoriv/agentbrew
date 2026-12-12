@@ -27,6 +27,8 @@ describe("run-goal CI fail-fast loop", () => {
     expect(loop).toMatch(/never cancels the run/i);
     expect(loop).toMatch(/\*\*Fix\.\*\*[\s\S]*Do not push yet/);
     expect(loop).toMatch(/\*\*More failures\.\*\*[\s\S]*--rest/);
+    // agentbrew#1656: a foreground --rest blocked the session; a short background limit cut the wait.
+    expect(loop).toMatch(/`--rest`, in the\s+background\.[\s\S]*background timeout at least as long/);
     expect(loop).toMatch(/\*\*Fold or push\.\*\*[\s\S]*push\s+once/);
   });
 
@@ -40,6 +42,7 @@ describe("run-goal CI fail-fast loop", () => {
     expect(hook).toMatch(/run\[\[:space:\]\]\+watch/);
     expect(hook).toMatch(/--watch\)/);
     expect(hook).toMatch(/ci-watch-fail-fast\.sh/);
+    expect(hook).toMatch(/--rest in the background, with a background timeout at least/);
   });
 
   it("has one eval that replaces a full-run wait on run 46110246456", () => {

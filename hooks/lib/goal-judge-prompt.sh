@@ -33,11 +33,13 @@ set -uo pipefail
 # or "above|target|bar|exceed|reach 8", ...) or a bare "reach 8.0" (a score-sized
 # number at the end or before "within", "in", "after") is replaced, so no target
 # anchors a judge. The marker is neutral: judges read words aimed at them as
-# runner steering (issue 1718). Words match whole ("sidebar" and "on target" stay), and
+# runner steering (issue 1718). A runner status marker "(adopted)" is dropped
+# for the same reason (issue 1691). Words match whole ("sidebar" and "on target" stay), and
 # the Judges: and Judged paths: lines always stay. The overseer prompt uses
 # the same text.
 contract_text() {
-  awk '{ l = tolower($0) }
+  awk '{ l = tolower($0)
+    gsub(/[ \t]*\([Aa]dopted\)/, "") }
     l ~ /^#+[ \t]*after judging/ { skip = 1; print "(the After judging section is left out: those steps happen after the judges pass; do not score them)"; next }
     /^#/ { skip = 0 }
     skip { next }

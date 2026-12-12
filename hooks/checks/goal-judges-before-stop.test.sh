@@ -253,13 +253,21 @@ check "a judge keeps one role across states of one goal" test -n "$r1" -a "$r1" 
 goal pfrz "Goal result: met (3/3 met)"
 echo "freeze the paths" >"$RUN_GOAL_STATE_DIR/pfrz.owner.md"
 prompt pfrz ja gs2-aaaa >/dev/null
+mkdir -p "$ROOT/elsewhere"; echo "round-2 evidence" >"$ROOT/elsewhere/evidence.md"
 sed -i.bak "s|^Judged paths: .*|Judged paths: $ROOT/elsewhere|" "$RUN_GOAL_STATE_DIR/pfrz.contract.md"
 check "an edited Judged paths line does not change the judged paths" grep -qF -- "- $ROOT/work-pfrz" <(prompt pfrz ja gs2-aaaa)
-check "the edited path is not shown to judges" bash -c '! grep -qF -- "$1" <<<"$2"' _ "- $ROOT/elsewhere" "$(prompt pfrz ja gs2-aaaa)"
+# Issue 1719: a path added between rounds reaches the round-2 judges.
+check "a path added mid-goal is shown to judges after the frozen ones" bash -c 'grep -A2 "^Judged paths:" <<<"$3" | tr "\n" "|" | grep -qF -- "|$1|$2|"' _ "- $ROOT/work-pfrz" "- $ROOT/elsewhere" "$(prompt pfrz ja gs2-aaaa)"
+check "the added path is saved to the goal's paths file" grep -qxF -- "- $ROOT/elsewhere" "$RUN_GOAL_STATE_DIR/pfrz.paths"
+sed -i.bak "s|^Judged paths: .*|Judged paths: $ROOT/work-pfrz|" "$RUN_GOAL_STATE_DIR/pfrz.contract.md"
+check "a path dropped from the contract again stays judged" grep -qF -- "- $ROOT/elsewhere" <(prompt pfrz ja gs2-aaaa)
+PFRZ_T1="$(bash "$STATE_SH" "$RUN_GOAL_STATE_DIR/pfrz.contract.md")"
+echo "round-2 evidence, read back" >"$ROOT/elsewhere/evidence.md"
+check "the state token hashes a path added mid-goal" test "$PFRZ_T1" != "$(bash "$STATE_SH" "$RUN_GOAL_STATE_DIR/pfrz.contract.md")"
 NOCAL=1 judge pfrz ja 8; NOCAL=1 judge pfrz jb 8; NOCAL=1 judge pfrz jc 8
 OPFRZ="$(GOAL_STATE_TOKEN="$(token pfrz)" bash "$OVERSEER_SH" "$RUN_GOAL_STATE_DIR/pfrz.contract.md" "$ROOT/pfrz.jsonl")"
 check "the overseer prompt uses the frozen judged paths" grep -qF -- "- $ROOT/work-pfrz" <<<"$OPFRZ"
-check "the overseer prompt hides the edited path" bash -c '! grep -qF -- "$1" <<<"$2"' _ "- $ROOT/elsewhere" "$OPFRZ"
+check "the overseer prompt shows the path added mid-goal" grep -qF -- "- $ROOT/elsewhere" <<<"$OPFRZ"
 NOCAL=1 judge pfrz jc 7
 OPFRZ="$(GOAL_STATE_TOKEN="$(token pfrz)" bash "$OVERSEER_SH" "$RUN_GOAL_STATE_DIR/pfrz.contract.md" "$ROOT/pfrz.jsonl")"
 check "the overseer prompt quotes a judge's latest report on the state" grep -qF -- "Score: 7/10" <<<"$OPFRZ"

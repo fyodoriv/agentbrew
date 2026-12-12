@@ -58,7 +58,7 @@ Follow this order, even for a small goal:
    For a research or Q&A goal, print it as soon as the questions are known, before you gather evidence for any one answer.
 3. Ask the one question round, or record your defaults (Phase 3).
 4. Create a plan Artifact in the task outputs before execution. Update the same Artifact
-   at every milestone; on resume, find and reuse it. Verify visibility and follow the private fallback in the [goal report](references/goal-report.md).
+   at every milestone; on resume, find and reuse it. A goal owns one Artifact per topic: search before you publish, and edit in place ([one artifact per topic](references/goal-report.md#one-artifact-per-topic)). Verify visibility and follow the private fallback in the [goal report](references/goal-report.md).
    At creation and each milestone, request an independent review using the
    [plan artifact judge](references/plan-artifact-judge.md); on resume, review the existing artifact and its identity before continuing.
 5. Work, printing a `Goal check` line after each done-criterion (Phase 4).

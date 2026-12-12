@@ -3461,3 +3461,162 @@ JSON
   run bash "$REAL_DIR/split-fixes.sh" --weeks 1
   [ "$status" -eq 64 ]
 }
+
+# ------------------------------------------------------------- pilot exits (#1689)
+
+pilot_fixture() { # result rows on stdin; the real pilot table, results in $T
+  export REVAMP_PILOTS="$REAL_DIR/data/pilots.tsv" REVAMP_PILOT_RESULTS="$T/pilot-results.tsv"
+  PILOTS="$REVAMP_PILOTS" PILOT_RESULTS="$REVAMP_PILOT_RESULTS"
+  mkdir -p "$T/home/pilot"; echo "pilot transcript" >"$T/home/pilot/run.txt"
+  { head -1 "$REAL_DIR/data/pilot-results.tsv"; cat; } >"$PILOT_RESULTS"
+}
+pilot_outs() { awk -F'\t' -v r="$1" 'NR > 1 && $1 == r { print $5 }' "$REAL_DIR/data/pilots.tsv"; }
+pilot_results() { # row result day outcome...: one row per outcome, evidence ~/pilot/run.txt
+  local row="$1" res="$2" day="$3" o; shift 3
+  for o in "$@"; do printf '%s\t%s\t%s\t%s\t~/pilot/run.txt\n' "$row" "$o" "$res" "$day"; done
+}
+set_decision() { # id answer source due
+  awk -F'\t' -v OFS='\t' -v id="$1" -v a="$2" -v s="$3" -v due="$4" \
+    'NR > 1 && $1 == id { $2 = a; $3 = s; $4 = due } { print }' "$REVAMP_DECISIONS" >"$T/dec.tmp"
+  mv "$T/dec.tmp" "$REVAMP_DECISIONS"
+}
+
+@test "pilot decision exits: missing pilot evidence cannot release a replacement" {
+  pilot_fixture </dev/null
+  set_decision D7 'keep (pilot passed)' 'owner 2026-11-03' -
+  run row_eval X25
+  [ "$status" -eq 1 ]; [[ "$output" == *"no pilot evidence for handoff-parity analyze-parity"* ]]
+  pilot_results X25 pass 2026-11-01 handoff-parity >>"$PILOT_RESULTS"
+  run row_eval X25
+  [ "$status" -eq 1 ]; [[ "$output" == *"no pilot evidence for analyze-parity"* ]]
+  # a placeholder or a missing file is no evidence
+  printf 'X25\tanalyze-parity\tpass\t2026-11-01\tTBD\n' >>"$PILOT_RESULTS"
+  run row_eval X25
+  [ "$status" -eq 1 ]; [[ "$output" == *"analyze-parity(no evidence)"* ]]
+  printf 'X25\tanalyze-parity\tpass\t2026-11-02\t~/pilot/none.txt\n' >>"$PILOT_RESULTS"
+  run row_eval X25
+  [ "$status" -eq 1 ]; [[ "$output" == *"analyze-parity(evidence not found)"* ]]
+  # a failed outcome (the later line on the same day wins)
+  pilot_results X25 fail 2026-11-02 analyze-parity >>"$PILOT_RESULTS"
+  run row_eval X25
+  [ "$status" -eq 1 ]; [[ "$output" == *"pilot outcomes failed: analyze-parity"* ]]
+  # every outcome passes and the dated keep follows the evidence: released
+  pilot_results X25 pass 2026-11-03 analyze-parity >>"$PILOT_RESULTS"
+  run row_eval X25
+  [ "$status" -eq 0 ]
+  # a keep dated before the evidence, or no keep at all, does not release it
+  set_decision D7 keep 'owner 2026-11-01' -
+  run row_eval X25
+  [ "$status" -eq 1 ]; [[ "$output" == *"predates the pilot evidence (2026-11-03)"* ]]
+  cp "$REAL_DIR/decisions.tsv" "$REVAMP_DECISIONS"
+  run row_eval X25
+  [ "$status" -eq 1 ]; [[ "$output" == *"D7 is 'open', not a dated keep"* ]]
+  # X23 no longer has an empty check: with no evidence it is red
+  run row_eval X23
+  [ "$status" -eq 1 ]; [[ "$output" == *"no pilot evidence for claude-install"* ]]
+}
+
+@test "pilot decision exits: keep or drop closes the right pilot" {
+  pilot_fixture < <(pilot_results X25 pass 2026-11-01 $(pilot_outs X25))
+  commit_files "$T/apps/tooling/agentbrew" src/sync/mcp-sync.ts
+  set_decision D7 'keep (pilot passed)' 'owner 2026-11-02' -
+  run pilot_exit X25
+  [ "$status" -eq 0 ]; [[ "$output" == *"X25 (M10) closed: kept on 2026-11-02"* ]]
+  run pilot_exit X23
+  [ "$status" -eq 1 ]; [[ "$output" == *"D8 has no keep or drop answer yet"* ]]
+  # an owner drop needs a result for every expected outcome
+  set_decision D8 'drop (codex remove left files)' 'owner 2026-11-03' -
+  run pilot_exit X23
+  [ "$status" -eq 1 ]; [[ "$output" == *"an owner drop needs a result for every expected outcome"* ]]
+  pilot_results X23 pass 2026-11-02 $(pilot_outs X23) >>"$PILOT_RESULTS"
+  printf 'X23\tcodex-remove\tfail\t2026-11-02\thttps://example.com/run/1\n' >>"$PILOT_RESULTS"
+  run pilot_exit X23
+  [ "$status" -eq 0 ]; [[ "$output" == *"X23 (M13) closed: drop on 2026-11-03; the old tool stays"* ]]
+  run row_eval X23
+  [ "$status" -eq 1 ]
+  # the D8 answer does not close X25 while D7 is open
+  set_decision D7 'M10 workflow pilot (X25): keep or drop' 'pending owner answer' 2027-02-07
+  run pilot_exit X25
+  [ "$status" -eq 1 ]; [[ "$output" == *"D7 has no keep or drop answer yet"* ]]
+  # a keep is closed only when the row is done: the old path must be gone
+  set_decision D7 keep 'owner 2026-11-02' -
+  commit_files "$T/apps/tooling/agentbrew" skill-plugins/workflow/handoff/SKILL.md
+  run pilot_exit X25
+  [ "$status" -eq 1 ]; [[ "$output" == *"kept on 2026-11-02 but not done"*"still tracked"* ]]
+  run bash "$REAL_DIR/pilots.sh"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"X25 (M10): kept on 2026-11-02 but not done"* ]]
+  [[ "$output" == *"X23 (M13) closed: drop on 2026-11-03"* ]]
+}
+
+@test "pilot decision exits: expiry records the drop and keeps the old tool" {
+  pilot_fixture </dev/null
+  commit_files "$T/apps/tooling/agentbrew" skill-plugins/workflow/handoff/SKILL.md skill-plugins/workflow/analyze/SKILL.md
+  TODAY=2027-02-07 run pilot_exit X25
+  [ "$status" -eq 1 ]; [[ "$output" == *"D7 has no keep or drop answer yet"* ]]
+  export REVAMP_TODAY=2027-02-08; TODAY=2027-02-08
+  run pilot_exit X25
+  [ "$status" -eq 1 ]; [[ "$output" == *"D7 passed its due day 2027-02-07 with no answer"* ]]
+  cp "$REVAMP_DECISIONS" "$T/before.tsv"
+  run bash "$REAL_DIR/pilots.sh" expire
+  [ "$status" -eq 0 ]
+  [ "$output" = "D7: recorded drop (no owner answer by 2027-02-07); the old tool stays" ]
+  grep -qx $'D7\tdrop (no owner answer by 2027-02-07)\texpired 2027-02-07\t2027-02-07\t-' "$REVAMP_DECISIONS"
+  diff <(grep -v '^D7' "$T/before.tsv") <(grep -v '^D7' "$REVAMP_DECISIONS")
+  run pilot_exit X25
+  [ "$status" -eq 0 ]; [[ "$output" == *"X25 (M10) closed: expired on 2027-02-07; the old tool stays"* ]]
+  # a drop never releases the replacement, and a second run records nothing
+  run row_eval X25
+  [ "$status" -eq 1 ]
+  run bash "$REAL_DIR/pilots.sh" expire
+  [ "$status" -eq 0 ]; [ -z "$output" ]
+  # a drop whose old tool was deleted does not close
+  git -C "$T/apps/tooling/agentbrew" rm -rq skill-plugins/workflow/analyze
+  git -C "$T/apps/tooling/agentbrew" commit -qm "remove analyze"
+  run pilot_exit X25
+  [ "$status" -eq 1 ]; [[ "$output" == *"the old tool is gone: skill-plugins/workflow/analyze"* ]]
+}
+
+@test "pilot decision exits: an unreadable pilot table, result or decision is incomplete" {
+  pilot_fixture </dev/null
+  PILOTS="$T/none.tsv" run row_eval X25
+  [ "$status" -eq 2 ]
+  PILOTS="$T/none.tsv" run pilot_exit X23
+  [ "$status" -eq 2 ]
+  set_decision D7 keep 'owner soon' -
+  run row_eval X25
+  [ "$status" -eq 2 ]; [[ "$output" == *"no valid day"* ]]
+  set_decision D7 maybe 'owner 2026-11-01' -
+  run pilot_exit X25
+  [ "$status" -eq 2 ]; [[ "$output" == *"not a dated keep or drop"* ]]
+  set_decision D7 keep 'owner 2026-11-03' -
+  printf 'row\toutcome\n' >"$PILOT_RESULTS"
+  run row_eval X25
+  [ "$status" -eq 2 ]
+  REVAMP_PILOTS="$T/none.tsv" run bash "$REAL_DIR/pilots.sh"
+  [ "$status" -eq 2 ]
+  run bash "$REAL_DIR/pilots.sh" --now
+  [ "$status" -eq 64 ]
+}
+
+@test "pilot decision exits: the checked-in pilot table matches the replace list, decisions and old tools" {
+  local p="$REAL_DIR/data/pilots.tsv" row old
+  [ "$(head -1 "$p")" = "$PILOTS_HEADER" ]
+  [ "$(head -1 "$REAL_DIR/data/pilot-results.tsv")" = "$PILOT_RESULTS_HEADER" ]
+  [ "$(awk -F'\t' 'NR > 1 { print $1, $2, $3 }' "$p")" = $'X25 M10 D7\nX23 M13 D8' ]
+  for row in X23 X25; do
+    awk -F'\t' -v r="$row" '$1 == r && $7 == "bet" && index($5, "check_pilot_release " r) == 1 { ok = 1 } END { exit !ok }' "$REAL_DIR/replacements.tsv"
+  done
+  grep -q $'^D7\tM10 workflow pilot (X25)' "$REAL_DIR/decisions.tsv"
+  grep -q $'^D8\tM13 Agent Plugins trial' "$REAL_DIR/decisions.tsv"
+  # every old tool a drop keeps is tracked in agentbrew today
+  for old in $(awk -F'\t' 'NR > 1 { print $4 }' "$p"); do
+    git -C "$REAL_DIR/.." ls-files --error-unmatch "$old" >/dev/null
+  done
+  # with no answers yet, both pilots are open
+  export REVAMP_PILOTS="$p" REVAMP_PILOT_RESULTS="$REAL_DIR/data/pilot-results.tsv"
+  run bash "$REAL_DIR/pilots.sh"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"X25 (M10): D7 has no keep or drop answer yet"* ]]
+  [[ "$output" == *"X23 (M13): D8 has no keep or drop answer yet"* ]]
+}

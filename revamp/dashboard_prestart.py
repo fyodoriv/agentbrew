@@ -121,8 +121,8 @@ def render(pre, streams, states):
     srows = []
     decision_exits = {
         'M2': 'Readiness judges pass the replacement research and ranked list.',
-        'M10': 'D7: Record the workflow pilot keep/drop result. Drop at the deadline without an answer.',
-        'M13': 'D8: Record the Agent Plugins trial keep/drop result. Drop at the deadline without an answer.',
+        'M10': 'D7: Record the workflow pilot keep/drop result. Drop at the deadline without an answer. Checked by bash revamp/pilots.sh.',
+        'M13': 'D8: Record the Agent Plugins trial keep/drop result. Drop at the deadline without an answer. Checked by bash revamp/pilots.sh.',
     }
     milestone_waiting = {}
     submission_waiting = {}

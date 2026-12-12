@@ -30,7 +30,7 @@ describe("run-goal evidence a judge can re-perform", () => {
     expect(step).toMatch(/background gate log stays empty, read `heavy-run --status` first/);
   });
 
-  it("has eval 503 covering all four lines", () => {
+  it("has an eval that covers every evidence line", () => {
     const fixture = evals.find(({ id }) => id === 503);
     const expectations = fixture?.expectations.join(" ") ?? "";
     expect(fixture?.prompt).toMatch(/gate log has stayed empty/);

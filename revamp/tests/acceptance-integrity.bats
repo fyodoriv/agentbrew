@@ -32,6 +32,12 @@ setup() {
   export REVAMP_JOB_FEATURES="$T/job-features.txt" REVAMP_TODAY=2026-11-04
   export REVAMP_GOAL_LOG="$T/goal-retros.jsonl" REVAMP_PLAN_REPOS="fixture/one"
   export REVAMP_MEMORY_SERVICE_SRC="$T/mms"
+  export REVAMP_DAILY_REPORT_START=2026-12-06 REVAMP_DAILY_REPORT_TZ=UTC
+  export REVAMP_DAILY_REPORT_URL=https://claude.ai/artifact/AbCdEf123
+  export REVAMP_DAILY_REPORT_READER="$T/bin/read-report"
+  stub read-report <<'SH'
+[ "$1" = "https://claude.ai/artifact/AbCdEf123" ] && cat "$FIX/page.json"
+SH
   export REVAMP_DAILY_REPORT="$T/daily.json" REVAMP_AGENT_MATRIX="$T/agents.tsv"
   export REVAMP_RESTORE_RECEIPT="$T/restore.tsv" REVAMP_TASK_MIGRATION="$T/task-migration.tsv"
   export REVAMP_ROLLOUT="$T/rollout.tsv" REVAMP_LAUNCHD_RESTORE_RECEIPT="$T/launchd-restore.tsv"
@@ -89,9 +95,27 @@ set_upstream() { # id=value ...: replace the upstream_pr cell of fixture manifes
   done
 }
 
+# Shared head of every gh stub that serves merged PRs from $FIX/gh-prs.json.
+# Like GitHub, a PR list that asks for commits fails on the 500,000-node limit
+# (#1779). The commit-id query (helpers PR_COMMITS_QUERY) answers from the same
+# fixture; GH_COMMITS_DROP=<n> leaves PR n out, GH_COMMITS_FAIL=1 fails it.
+read -r -d '' GH_PRS_STUB <<'EOF' || true
+case " $* " in " pr list "*" --json "*commits*)
+  echo "GraphQL: By the time this query traverses to the authors connection, it is requesting up to 1,000,000 possible nodes which exceeds the maximum limit of 500,000." >&2
+  exit 1 ;;
+esac
+if [ "$1 $2" = "api graphql" ]; then
+  [ -z "$GH_COMMITS_FAIL" ] || { echo "GraphQL: something went wrong" >&2; exit 1; }
+  jq -c --argjson drop "${GH_COMMITS_DROP:-null}" '{data: {search: {pageInfo: {hasNextPage: false, endCursor: null},
+    nodes: [.[] | select(.number != $drop) | {number, commits: {nodes: [(.commits // [])[] | {commit: {oid}}]}}]}}}' "$FIX/gh-prs.json"
+  exit
+fi
+EOF
+stub_gh_prs() { stub gh < <(printf '%s\n' "$GH_PRS_STUB"; cat); } # body on stdin, after the shared head
+
 stub_gh() { # pr list, issue list and pr view read fixture files; GH_FAIL=1 fails
   # pr-states lines: <url> <STATE> <title words...>
-  stub gh <<'EOF'
+  stub_gh_prs <<'EOF'
 [ -z "$GH_FAIL" ] || { echo "error connecting to api.github.com" >&2; exit 1; }
 case "$1 $2" in
   "pr list") cat "$FIX/gh-prs.json" ;;
@@ -689,6 +713,27 @@ pr_edit() { jq "$1" "$T/gh-prs.json" >"$T/p2" && mv "$T/p2" "$T/gh-prs.json"; }
   [ "$status" -eq 2 ]
 }
 
+@test "S05 unavailable evidence: a failed or partial commit-id read is incomplete, never judged" {
+  pr_body "Closes #12"$'\n\n'"$(two_rounds)"; stub_gh
+  run story_S05; [ "$status" -eq 0 ]
+  GH_COMMITS_FAIL=1 run story_S05
+  [ "$status" -eq 2 ]; [[ "$output" == *"could not read the commits of merged PRs"* ]]
+  GH_COMMITS_DROP=7 run story_S05
+  [ "$status" -eq 2 ]; [[ "$output" == *"no commit ids for #7"* ]]
+}
+
+@test "S05 query size: merged-PR reads stay under the GitHub node limit (#1779)" {
+  # GitHub counts a connection's nodes as the product of the page sizes down to it.
+  local nodes
+  nodes="$(grep -oE '(first|last): *[0-9]+' <<<"$PR_COMMITS_QUERY" | grep -oE '[0-9]+$' | awk 'BEGIN {p = 1} {p *= $1; s += p} END {print s}')"
+  [ "$nodes" -eq 10100 ]
+  # gh pr list --json commits also reads 100 authors a commit: 1,000,000 nodes a page
+  [[ ",$MERGED_PR_FIELDS," != *",commits,"* ]]
+  stub_gh
+  run gh pr list -R fixture/one --json number,commits
+  [ "$status" -eq 1 ]; [[ "$output" == *"maximum limit of 500,000"* ]]
+}
+
 @test "S05 unavailable evidence: no gh is incomplete" {
   run story_S05
   [ "$status" -eq 2 ]
@@ -843,6 +888,44 @@ migration_edit() { # awk program applied to the migration record
   mkdir -p "$T/apps/app1/.agents"; printf 'backend: github-issues\n' >"$T/apps/app1/.agents/tasks.config.yaml"
   run story_S07
   [ "$status" -eq 0 ]
+}
+
+@test "trace B3 migration and undo" {
+  local old d="$T/apps/tooling/dotfiles"
+  # S07: the record follows a history file with 1 task; the final TASKS.md had 2
+  app_on_issues app1; old="$(git -C "$T/apps/app1" rev-parse HEAD~2)"
+  migration_edit "NR == 2 { \$2 = \"$old\" } NR != 3"
+  run story_S07; [ "$status" -eq 1 ]; [[ "$output" == *"before removal"* ]]
+  # the final source, with one task left out of the record
+  app_on_issues app1; migration_edit 'NR != 3'
+  run story_S07; [ "$status" -eq 1 ]; [[ "$output" == *"lost 1 of 2"* ]]
+  # the destination is an unrelated closed issue
+  app_on_issues app1
+  jq '.[1] += {title: "unrelated task", state: "CLOSED"}' "$T/gh-issues.json" >"$T/issues" && mv "$T/issues" "$T/gh-issues.json"
+  run story_S07; [ "$status" -eq 1 ]; [[ "$output" == *"differs from issue #22"* ]]
+  # a full migration: every task of the final source has its own issue
+  app_on_issues app1
+  run story_S07; [ "$status" -eq 0 ]
+  # S01, no rewrite (owner decision D2): there is no repair to wait for
+  tag_all
+  run story_S01; [ "$status" -eq 0 ]
+  # repair decided (D1) and not cancelled (no D2 row): four tags answer, but the
+  # dotfiles tag was made before the root commit was repaired
+  grep -v '^D2'$'\t' "$REAL_DIR/decisions.tsv" >"$REVAMP_DECISIONS"
+  run story_S01; [ "$status" -eq 1 ]; [[ "$output" == *"before the repair"* ]]
+  # a new commit on the old root is still the unrepaired history
+  commit_files "$d" later.txt; git -C "$d" push -q origin main
+  git -C "$d" tag -f pre-revamp-2026-12 >/dev/null; git -C "$d" push -qf origin pre-revamp-2026-12
+  run story_S01; [ "$status" -eq 1 ]; [[ "$output" == *"before the repair"* ]]
+  # the tagged commit is not in the local repo: the order cannot be read
+  git -C "$d.origin.git" fetch -q "$T/apps/careerbrew" main
+  git -C "$d.origin.git" update-ref refs/tags/pre-revamp-2026-12 "$(git -C "$T/apps/careerbrew" rev-parse HEAD)"
+  run story_S01; [ "$status" -eq 2 ]; [[ "$output" == *"not in the local repo"* ]]
+  # repaired first (a new root commit), then tagged: green
+  git -C "$d" checkout -q --orphan repaired; git -C "$d" commit -qm 'seed, repaired'
+  git -C "$d" push -qf origin repaired:main
+  git -C "$d" tag -f pre-revamp-2026-12 >/dev/null; git -C "$d" push -qf origin pre-revamp-2026-12
+  run story_S01; [ "$status" -eq 0 ]
 }
 
 # --------------------------------------------------------------------- S08
@@ -2141,6 +2224,70 @@ daily_report() { # published time [earlier history times...]; writes a good rece
   local pub="$1"; shift
   jq -n --arg p "$pub" --args '{url: "https://claude.ai/artifact/AbCdEf123", published: $p, pivots_first: true,
     prs: [{repo: "fyodoriv/agentbrew", number: 1669}], history: ($ARGS.positional + [$p])}' "$@" >"$REVAMP_DAILY_REPORT"
+  jq '{url,published}' "$REVAMP_DAILY_REPORT" >"$T/page.json"
+}
+
+@test "daily coverage detects missed reports in sparse and truncated history and verifies publication" {
+  metrics_fixture
+  export REVAMP_DAILY_REPORT_START=2026-11-30
+  daily_report 2026-12-07T09:00:00Z 2026-11-30T18:00:00Z
+  run story_S20; [ "$status" -eq 1 ]
+  REVAMP_GAUGES='daily_report_late_7d|S20|times|down|0' run_metrics --dry-run
+  gauge daily_report_late_7d | jq -e '.value == 12'
+  daily_report 2026-12-07T09:00:00Z
+  run story_S20; [ "$status" -eq 1 ]
+  REVAMP_GAUGES='daily_report_late_7d|S20|times|down|0' run_metrics --dry-run
+  gauge daily_report_late_7d | jq -e '.value == 13'
+  twice_daily
+  run story_S20; [ "$status" -eq 0 ]
+  REVAMP_GAUGES='daily_report_late_7d|S20|times|down|0' run_metrics --dry-run
+  gauge daily_report_late_7d | jq -e '.value == 0'
+  echo '{"url":"https://claude.ai/artifact/invented","published":"2026-12-07T09:00:00Z"}' >"$T/page.json"
+  run story_S20; [ "$status" -eq 1 ]
+  rm "$T/page.json"
+  run story_S20; [ "$status" -eq 2 ]
+}
+
+@test "daily coverage detects missed reports from the first evening deadline" {
+  export REVAMP_DAILY_REPORT_START=2026-12-07
+  run story_S20; [ "$status" -eq 2 ]; [[ "$output" == *"first evening"* ]]
+  STORY_NOW=$(jq -nr '"2026-12-07T19:00:00Z"|fromdateiso8601')
+  run story_S20; [ "$status" -eq 1 ]; [[ "$output" == *"no daily report"* ]]
+  daily_report 2026-12-07T18:00:00Z
+  run story_S20; [ "$status" -eq 0 ]
+}
+
+evening_report() { # [jq edit]: every slot from 11-30 to 12-07 6 pm published, the last with no merge
+  twice_daily
+  jq '(.published = "2026-12-07T18:00:00Z" | .history += [.published] | .prs = []) | '"${1:-.}" "$T/daily.json" >"$T/d2" && mv "$T/d2" "$T/daily.json"
+  jq '{url, published}' "$T/daily.json" >"$T/page.json"
+}
+
+@test "trace B4 evening publication" {
+  export REVAMP_DAILY_REPORT_START=2026-11-30
+  STORY_NOW=$(jq -nr '"2026-12-07T18:30:00Z" | fromdateiso8601')
+  # a verified evening with no merge: an empty prs list, read back from the page
+  evening_report
+  run story_S20; [ "$status" -eq 0 ]
+  # unpublished: the receipt says 6 pm, the page still shows the morning report
+  jq '.published = "2026-12-07T09:00:00Z"' "$T/page.json" >"$T/p2" && mv "$T/p2" "$T/page.json"
+  run story_S20; [ "$status" -eq 1 ]; [[ "$output" == *"page publication differs"* ]]
+  # an invented artifact link, also when the receipt and a page copy agree on it
+  evening_report '.url = "https://claude.ai/artifact/Invented999"'
+  run story_S20; [ "$status" -eq 1 ]; [[ "$output" == *"private report page"* ]]
+  # a page that cannot be read is no publication evidence
+  evening_report; rm "$T/page.json"
+  run story_S20; [ "$status" -eq 2 ]; [[ "$output" == *"could not read the published page"* ]]
+  # skipped evenings: a morning report every day, no 6 pm report for three days
+  evening_report '.history -= ["2026-12-04T18:00:00Z", "2026-12-05T18:00:00Z", "2026-12-06T18:00:00Z"]'
+  run story_S20; [ "$status" -eq 1 ]; [[ "$output" == *"missed 3 slots"* ]]
+  # six days between two receipts
+  evening_report '.history = ["2026-12-01T18:00:00Z", .published]'
+  run story_S20; [ "$status" -eq 1 ]; [[ "$output" == *"missed 12 slots"* ]]
+  # the pivot keeps both daily reports, also with no merge (decision R3)
+  grep '^| S20 ' "$REAL_DIR/METRICS.md" | awk -F'|' '{ print $6 }' >"$T/pivot"
+  grep -q 'also with no merge' "$T/pivot"
+  ! grep -q 'step of every merge' "$T/pivot"
 }
 
 @test "S20 positive: a report published 12 hours ago with pivots first passes" {
@@ -2185,6 +2332,7 @@ twice_daily() { # skipped times...: a receipt published at 9 am and 6 pm UTC fro
   run story_S20; [ "$status" -eq 1 ]; [[ "$output" == *"16 h 59 min old"* ]]
   daily_report 2026-12-06T21:26:40Z
   run story_S20; [ "$status" -eq 0 ]
+  export REVAMP_DAILY_REPORT_START=2026-11-30
   # every 9 am and 6 pm report for 7 days: the night gap is 15 h, under the 16 h limit
   twice_daily
   run story_S20; [ "$status" -eq 0 ]
@@ -2193,10 +2341,10 @@ twice_daily() { # skipped times...: a receipt published at 9 am and 6 pm UTC fro
   run story_S20; [ "$status" -eq 0 ]
   # two missed reports in 7 days are two late gaps
   twice_daily 2026-12-03T18:00:00Z 2026-12-05T09:00:00Z
-  run story_S20; [ "$status" -eq 1 ]; [[ "$output" == *"late (over 16 h) 2 times"* ]]
+  run story_S20; [ "$status" -eq 1 ]; [[ "$output" == *"missed 2 slots"* ]]
   # once a day (the old rule) is late every day
   daily_report 2026-12-07T09:00:00Z 2026-12-01T18:00:00Z 2026-12-02T18:00:00Z 2026-12-03T18:00:00Z 2026-12-04T18:00:00Z 2026-12-05T18:00:00Z 2026-12-06T18:00:00Z
-  run story_S20; [ "$status" -eq 1 ]; [[ "$output" == *"late (over 16 h)"* ]]
+  run story_S20; [ "$status" -eq 1 ]; [[ "$output" == *"missed"* ]]
 }
 
 @test "S20 unavailable evidence: a receipt that is not JSON or empty is incomplete" {
@@ -2678,7 +2826,7 @@ owner_decisions_overdue|health|decisions|down|0' run_metrics --dry-run
 }
 
 stub_gh_files() { # gh pr list / run list read $T/gh-prs.json and $T/gh-runs.json
-  stub gh <<'SH'
+  stub_gh_prs <<'SH'
 case "$1 $2" in "pr list") cat "$FIX/gh-prs.json" ;; "run list") cat "$FIX/gh-runs.json" ;; *) exit 1 ;; esac
 SH
 }
@@ -2710,6 +2858,11 @@ open_prs_older_7d|health|prs|down|0' run_metrics --dry-run
   jq -n --argjson g "$good" --argjson b "$bad" '[$g, $b]' >"$T/gh-prs.json"
   REVAMP_GAUGES='prs_14d_two_judges_pct|S05|pct|up|100' run_metrics --dry-run
   gauge prs_14d_two_judges_pct | jq -e '.readable == true and .value == 50'
+  # a PR the commit-id query did not return, or a failed query, is unreadable, never judged
+  GH_COMMITS_DROP=2 REVAMP_GAUGES='prs_14d_two_judges_pct|S05|pct|up|100' run_metrics --dry-run
+  gauge prs_14d_two_judges_pct | jq -e '.readable == false'
+  GH_COMMITS_FAIL=1 REVAMP_GAUGES='prs_14d_two_judges_pct|S05|pct|up|100' run_metrics --dry-run
+  gauge prs_14d_two_judges_pct | jq -e '.readable == false'
   # cohort: the bad PR merged before the gate went on reads 100, not 50
   jq '.[1].mergedAt = "2026-10-01T11:59:59Z"' "$T/gh-prs.json" >"$T/p2" && mv "$T/p2" "$T/gh-prs.json"
   REVAMP_GAUGES='prs_14d_two_judges_pct|S05|pct|up|100' run_metrics --dry-run
@@ -2733,7 +2886,7 @@ open_prs_older_7d|health|prs|down|0' run_metrics --dry-run
 gh_store_fixture() { # n merged PRs in $T/gh-prs.json; gh logs each call to $T/gh-calls; the default 10-minute reuse is on
   metrics_fixture
   unset REVAMP_GH_CACHE_TTL
-  stub gh <<'SH'
+  stub_gh_prs <<'SH'
 echo "$1 $2" >>"$FIX/gh-calls"
 case "$1 $2" in "pr list") cat "$FIX/gh-prs.json" ;; "run list") cat "$FIX/gh-runs.json" ;; *) exit 1 ;; esac
 SH
@@ -3078,8 +3231,8 @@ daily_report_age_h|S20|hours|down|16' run_metrics --dry-run
   [ "$status" -eq 0 ]
   gauge daily_report_late_7d | jq -e '.readable == false and (has("value") | not)'
   gauge daily_report_age_h | jq -e '.readable == false'
-  # a fresh receipt, published 12 h ago, still reads 0 late
-  daily_report 2026-12-07T01:26:40Z
+  # complete coverage reads zero misses
+  twice_daily
   REVAMP_GAUGES='daily_report_late_7d|S20|times|down|0' run_metrics --dry-run
   gauge daily_report_late_7d | jq -e '.readable == true and .value == 0'
 }

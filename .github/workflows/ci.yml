@@ -16,6 +16,8 @@ on:
     branches: [main]
   push:
     branches: [main]
+  schedule:
+    - cron: "27 5 * * *"
   workflow_dispatch:
     inputs:
       gate_timeout_probe:
@@ -37,7 +39,7 @@ env:
 
 jobs:
   verify:
-    name: verify (ubuntu-latest)
+    name: Linux verification
     if: ${{ !inputs.gate_timeout_probe }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -48,21 +50,28 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Run Mac launchd handover controls
+        if: env.MAC_SMOKE == 'true'
+        run: |
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install bats-core ripgrep chezmoi
+          bats --filter '^Mac launchd handover:' --print-output-on-failure revamp/tests/acceptance-integrity.bats
+
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: env.MAC_SMOKE != 'true'
         with:
           node-version-file: .node-version
           # No npm cache: measured slower than a cold `npm ci` (docs/ci.md).
 
       - name: Check lockfile integrity before install
-        if: ${{ !inputs.gate_timeout_probe }}
+        if: ${{ !inputs.gate_timeout_probe && env.MAC_SMOKE != 'true' }}
         run: node scripts/check-lockfile-integrity.mjs --github-actions
 
       - name: Install
-        if: ${{ !inputs.gate_timeout_probe }}
+        if: ${{ !inputs.gate_timeout_probe && env.MAC_SMOKE != 'true' }}
         run: npm ci
 
       - name: Install test tools
-        if: ${{ !inputs.gate_timeout_probe }}
+        if: ${{ !inputs.gate_timeout_probe && env.MAC_SMOKE != 'true' }}
         # git-filter-repo: the test of scripts/sanitize-history.sh needs it.
         run: |
           if [ "$RUNNER_OS" = "macOS" ]; then
@@ -75,7 +84,7 @@ jobs:
           fi
 
       - name: Cache Playwright browsers
-        if: ${{ !inputs.gate_timeout_probe }}
+        if: ${{ !inputs.gate_timeout_probe && env.MAC_SMOKE != 'true' }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -84,7 +93,7 @@ jobs:
           key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
 
       - name: Identify the gate cache runner image
-        if: ${{ !inputs.gate_timeout_probe }}
+        if: ${{ !inputs.gate_timeout_probe && env.MAC_SMOKE != 'true' }}
         id: gate-image
         run: |
           if [ -z "${ImageOS:-}" ] || [ -z "${ImageVersion:-}" ] || [ -z "${RUNNER_ARCH:-}" ]; then
@@ -106,6 +115,7 @@ jobs:
             ${{ steps.gate-image.outputs.scope }}-
 
       - name: Prepare the gate trace and cache
+        if: env.MAC_SMOKE != 'true'
         run: |
           printf 'AGENTBREW_GATE_TRACE=%s/gate-trace.tsv\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
           printf 'AGENTBREW_GATE_CACHE_DIR=%s/gate-cache\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
@@ -117,7 +127,13 @@ jobs:
           printf 'probe-sleep sleep 75\n' > "$RUNNER_TEMP/gate-probe.plan"
           printf 'VERIFY_PLAN=%s/gate-probe.plan\nNO_CACHE=1\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
 
+      - name: Linux gate with hook fixtures running alongside
+        if: runner.os == 'Linux'
+        timeout-minutes: 40
+        run: npm run verify -- --without-hook-fixtures
+
       - name: Gate (npm run verify)
+        if: runner.os == 'macOS' && env.MAC_SMOKE != 'true'
         timeout-minutes: ${{ inputs.gate_timeout_probe && 1 || 40 }}
         run: npm run verify
 
@@ -136,7 +152,37 @@ jobs:
           name: gate-log-${{ runner.os == 'macOS' && 'macos-latest' || 'ubuntu-latest' }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/gate-trace.tsv
 
+  hooks:
+    name: Linux hook fixtures
+    if: ${{ !inputs.gate_timeout_probe }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The gate compares the branch with origin/main.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+      - run: node scripts/check-lockfile-integrity.mjs --github-actions
+      - run: npm ci
+      - run: bash scripts/run-hook-fixtures.sh
+
+  linux-gate:
+    name: verify (ubuntu-latest)
+    needs: [verify, hooks]
+    if: always() && !inputs.gate_timeout_probe
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: test "${{ needs.verify.result }}" = success && test "${{ needs.hooks.result }}" = success
+
   verify-macos:
+    env:
+      MAC_SMOKE: ${{ github.event_name == 'pull_request' }}
     name: verify (macos-latest)
     if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !inputs.gate_timeout_probe
     runs-on: macos-latest

@@ -57,7 +57,8 @@ fresh first
 echo "{\"jobs\":[$(job A in_progress '' 11),$(job B in_progress '' 12)]}" >"$FIX/jobs-1.json"
 echo "{\"jobs\":[$(job A completed failure 11),$(job B in_progress '' 12)]}" >"$FIX/jobs-2.json"
 run_case "first failure" 1 "run=1234567 workflow=CI head=abc123 attempt=1" "FAILED: A" \
-  "AssertionError: expected 406 to be less than 400" "FAIL  src/a.test.ts" "1 job(s) still running" "--rest" -- 1234567
+  "AssertionError: expected 406 to be less than 400" "FAIL  src/a.test.ts" "1 job(s) still running" "--rest in the background" \
+  "background timeout of at least 2700 s" -- 1234567
 [ "$(cat "$FIX/jobs.n")" = 2 ] || { echo "FAIL first failure: expected 2 job reads, got $(cat "$FIX/jobs.n")"; FAIL=1; }
 
 # 2. --rest waits for every job, then lists all failures in one list.

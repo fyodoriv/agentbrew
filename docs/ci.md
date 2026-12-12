@@ -13,7 +13,7 @@ The full and changed-file lint commands include shipped skill scripts in
 |---|---|---|
 | Full gate, `npm run verify` | Linux on pull requests, main pushes, nightly and manual runs. Hook fixtures run alongside the remaining steps. Both must pass for `verify (ubuntu-latest)`. macOS runs the full gate on main pushes, nightly and by hand (`gh workflow run ci.yml`) | Only when Actions is off, or to reproduce a hosted failure. Iterate with `npm run verify:changed` |
 | Rust inventory core | Pull requests changing the shared core or its workflow | Runs focused offline Rust controls |
-| Revamp negative controls (`revamp-acceptance.yml`, `revamp/tests/acceptance-integrity.bats` on fixtures) | Full suite on main pushes, nightly and by hand on macOS. Ready PRs run the launchd handover cases in CI | `bats revamp/tests/acceptance-integrity.bats`; the live story run (`bash revamp/run.sh`) stays local |
+| Revamp negative controls (`revamp-acceptance.yml`, `revamp/tests/acceptance-integrity.bats` on fixtures) | Full suite on main pushes, nightly and by hand on macOS. Ready PRs run the launchd handover cases in CI | `bats --jobs 4 --no-parallelize-across-files revamp/tests/acceptance-integrity.bats` (parallel tests, no GNU `parallel` needed); the live story run (`bash revamp/run.sh`) stays local |
 | PR pre-registration | Pull request source or description changes | The changed-task check also runs in `npm run verify:changed` |
 | `oss-readiness` (no-internal-refs test, private-email check) | Every pull request and push to `main` | Part of `npm run verify` |
 | Private-pattern leak gates (pre-commit, pre-push, `gh` guard) | Never | Always |
@@ -226,8 +226,8 @@ uses local Git refs.
 
 Merge only when every hosted check on the pull request is green. Never merge on a pending or red check. Wait on the `CI` run for your head commit by its ID:
 `gh run list --repo fyodoriv/agentbrew --workflow CI --commit "$(git rev-parse HEAD)"`, then
-`bash hooks/lib/ci-watch-fail-fast.sh <run-id> --repo fyodoriv/agentbrew` in the background
-(deployed as `~/.claude/codeassist/hooks-scripts/lib/ci-watch-fail-fast.sh`). `--commit` needs the full
+`bash hooks/lib/ci-watch-fail-fast.sh <run-id> --repo fyodoriv/agentbrew` in the background,
+with a Bash tool timeout of at least 2700000 ms (deployed as `~/.claude/codeassist/hooks-scripts/lib/ci-watch-fail-fast.sh`). `--commit` needs the full
 SHA. If the list is empty, the run does not exist yet: wait and list again. Do not start
 `gh pr checks <n> --watch` right after a push: it can exit green while only the fast
 `OSS Readiness` check is listed and `CI` has not started. Before you merge, confirm with
@@ -246,8 +246,12 @@ names the watcher.
 1. The watcher exits 1 on the first failed job and prints its failed log lines. It never
    cancels the run, so the other jobs keep going.
 2. Reproduce that failure locally with the failing step's command, and fix the cause.
-3. Before you push, run the same watcher command with `--rest`. It waits for the other jobs
-   and lists every failure. Fold them into the same fix, then push once.
+3. Before you push, run the same watcher command with `--rest`, in the background. It waits
+   for the other jobs and lists every failure. Fold them into the same fix, then push once.
+   Give the background run a time limit at least as long as the watcher's own limit
+   (`--timeout`, default 2700 s). The hook blocks a background watcher whose limit
+   (a `timeout N` wrapper, `--timeout`, or else the 2700 s default) is longer than the
+   tool's background limit (default 1800 s).
 4. Never push an empty commit to start the run again.
 
 ## Turn it off or on

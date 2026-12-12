@@ -21,7 +21,8 @@
         "Checks all worktree agents before cleanup",
         "Runs the reap command after each merge and on a timer",
         "Permits tracked lockfile-only cleanup only for a merged or closed PR",
-        "Uses safe branch deletion without force"
+        "Uses safe branch deletion without force",
+        "Trims the ignored build output of an ended worker it keeps for an open PR, unless a heavy-run check runs there"
       ]
     },
     {

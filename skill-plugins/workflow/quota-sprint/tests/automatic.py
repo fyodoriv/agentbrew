@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import macos_ci
 import pace
 import usage
 
@@ -54,6 +55,8 @@ class Admission(unittest.TestCase):
         with (
             patch.object(pace, "STATE", self.root),
             patch.object(pace.time, "time", return_value=NOW),
+            patch.object(pace, "mac_queue", return_value=(self.waiting, 5)),
+            patch.object(pace, "jobs_per_push", return_value=0),
             patch.object(pace, "machine", return_value=self.system),
             patch.object(pace, "command", return_value=json.dumps(agents)),
             patch.object(
@@ -112,6 +115,21 @@ class Admission(unittest.TestCase):
     def test_extra_billing(self):
         self.rows[0]["reason"] = "credits or overage"
         self.assertIn("workers=0", self.check())
+
+
+class MacQueue(unittest.TestCase):
+    def test_hosted_os_labels_and_job_states(self):
+        jobs = [
+            {"labels": ["macos-15"], "status": "queued"},
+            {"labels": ["macos-latest"], "status": "in_progress"},
+            {"labels": ["ubuntu-latest"], "status": "queued"},
+            {"labels": ["self-hosted", "macOS"], "status": "queued"},
+        ]
+        self.assertEqual(
+            macos_ci.count_jobs([j for j in jobs if macos_ci.hosted_mac(j)]), (1, 1)
+        )
+        with self.assertRaises(ValueError):
+            macos_ci.hosted_mac({"labels": [], "status": "queued"})
 
 
 class Readers(unittest.TestCase):

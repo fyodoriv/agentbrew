@@ -11,6 +11,7 @@ import tempfile
 import time
 
 from capacity import command, machine, plan, work
+from macos_ci import mac_queue, jobs_per_push
 from usage import read, WINDOWS
 
 SCRIPT = Path(__file__).resolve().with_name("sprint.sh")
@@ -20,7 +21,7 @@ STATE = Path(
 DEFAULTS = dict(
     repos=["fyodoriv/agentbrew", "fyodoriv/dotfiles"],
     hosts=list(WINDOWS),
-    ci=6,
+    ci=3,
     review=10,
     host_cap=6,
     draft_workflows={"fyodoriv/agentbrew": "efb371fbdd15ce59ccb86734a0051982475cca5f"},
@@ -111,6 +112,20 @@ def pace(dry, scheduled):
             ):
                 lifecycle(run, "pause")
     tasks, waiting, green = work(config["repos"], config["draft_workflows"])
+    try:
+        queued, running = mac_queue()
+        print(
+            f"Hosted macOS jobs running={running}/5 queued={queued} threshold={config['ci']}"
+        )
+        for repo in config["repos"]:
+            jobs = jobs_per_push(repo)
+            print(
+                f"{repo} macOS jobs on latest PR push={jobs if jobs is not None else 'unknown'}"
+            )
+        ci_capacity = config["host_cap"] if queued < config["ci"] else 0
+    except (ValueError, KeyError, OSError, subprocess.SubprocessError):
+        print("Hosted macOS queue or push cost unknown. CI admission closed.")
+        ci_capacity = 0
     agents = json.loads(command("orca", "agent", "list", "--json"))["result"]
     if agents["truncated"]:
         raise ValueError("incomplete Orca agent list")
@@ -131,11 +146,12 @@ def pace(dry, scheduled):
                     by_host[runhost] += 1
     tasks = [t for t in tasks if (t[0], t[2]) not in reserved]
     system = machine()
+    now = int(time.time())
     print(
         f"Memory free={system['available'] // 1048576} MiB, reserve=25%, pressure={system['pressure']}, load={system['load']:.2f}/{system['cores']} CPUs"
     )
     print(
-        f"Worker PRs waiting={waiting}/{config['ci']}, green={green}/{config['review']}, outstanding reservations={pending}"
+        f"Worker PRs waiting={waiting}, green={green}/{config['review']}, outstanding reservations={pending}"
     )
     all_limits = {}
     samples = {"checked": now, "admitted": previous.get("admitted", 0)}
@@ -153,7 +169,7 @@ def pace(dry, scheduled):
             active,
             now,
             system,
-            config["ci"] - waiting,
+            ci_capacity,
             config["review"] - green,
             len(tasks),
             config["host_cap"],
@@ -200,7 +216,7 @@ def pace(dry, scheduled):
     for host in sorted(hosts, key=ranking.get, reverse=True):
         limits = all_limits[host]
         limits.update(
-            ci=max(0, config["ci"] - waiting - pending),
+            ci=ci_capacity,
             review=max(0, config["review"] - green - pending),
             backlog=len(tasks),
         )

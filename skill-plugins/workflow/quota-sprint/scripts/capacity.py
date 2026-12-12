@@ -221,8 +221,11 @@ def plan(host, rows, previous, active, now, machine_data, ci, review, backlog, c
                 and 0 <= now - row["stamp"] <= 900
                 and reset - now > 300
             ):
+                spent_since_sample = active * rate * (now - row["stamp"]) / 60
                 budget = max(
-                    0, math.floor((min(95, target) - used) / (rate * 15)) - active
+                    0,
+                    math.floor((target - used - spent_since_sample) / (rate * 15))
+                    - active,
                 )
         if name == "5-hour":
             limits["5-hour cap"] = (

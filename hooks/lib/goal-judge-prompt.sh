@@ -32,7 +32,8 @@ set -uo pipefail
 # with a number and "or more", ">=", "8+", "no less than", "minimum",
 # or "above|target|bar|exceed|reach 8", ...) or a bare "reach 8.0" (a score-sized
 # number at the end or before "within", "in", "after") is replaced, so no target
-# anchors a judge. Words match whole ("sidebar" and "on target" stay), and
+# anchors a judge. The marker is neutral: judges read words aimed at them as
+# runner steering (issue 1718). Words match whole ("sidebar" and "on target" stay), and
 # the Judges: and Judged paths: lines always stay. The overseer prompt uses
 # the same text.
 contract_text() {
@@ -50,7 +51,7 @@ contract_text() {
      (l ~ /(^|[^a-z])(or more|or higher|or better|or above|or less|or lower|or below|at least|no less than|no lower than|no fewer than|minimum|passing grade|pass mark)([^a-z]|$)/ ||
       l ~ /(^|[^a-z])(above|below|over|under|exceeds?|exceeding|reach(es|ing)?|raised?|target|bar|threshold)([^a-z][^.;]*)?([0-9]|(^|[^a-z])(one|two|three|four|five|six|seven|eight|nine|ten)([^a-z]|$))/ ||
       l ~ /[0-9] *\+|>=|<=|≥|≤|(^|[^-])>|</)) {
-      print "(a line about judge scores removed: score the work, not a target)"; next }
+      print "(1 line removed by the prompt builder)"; next }
     { print }' "$1"
 }
 if [ "${1:-}" = "--contract-text" ]; then contract_text "${2:-}"; exit 0; fi

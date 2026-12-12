@@ -76,6 +76,9 @@ if [ "$1" != ci ]; then
     printf '\n' >> "$2/package-lock.json"
     exit
   fi
+  if [ "${"$"}{SLOW_COMPARE:-}" = 1 ]; then
+    exec sleep 5
+  fi
   exec npm "$@"
 fi
 echo "$@" >> "${log}"
@@ -299,6 +302,17 @@ printf '%s\\n' '{"name":"leaf","version":"1.0.0"}' > "$5/leaf/package.json"
     expect(result.status).toBe(1);
     expect(result.stdout).not.toContain("already matches");
     expect(readFileSync(leaf, "utf8")).toBe(stale);
+    expect(npmCalls().trim().split("\n")).toHaveLength(1);
+  });
+
+  it("asks for a retry, not a reinstall, when the npm comparison times out", () => {
+    const { wt, runIn, npmCalls } = setup({ worktreeLock: '{"lock":2}' });
+    expect(runIn(wt).status).toBe(0);
+    const result = runIn(wt, { SLOW_COMPARE: "1", AGENTBREW_DEPS_COMPARE_TIMEOUT_MS: "200" });
+    expect(result.status).toBe(75);
+    expect(result.stderr).toContain("npm comparison timed out after 200 ms");
+    expect(result.stderr).toContain("retry this script, no reinstall needed");
+    expect(result.stderr).not.toContain("run npm ci");
     expect(npmCalls().trim().split("\n")).toHaveLength(1);
   });
 });

@@ -15,6 +15,18 @@ Instead, `bash revamp/metrics.sh due` prints when the numbers were last sent. It
 Agents run it at the start of revamp work. When it says `due`, they suggest a new run to the owner, then a look at the dashboard.
 The last send time is kept on this Mac in `~/.local/state/revamp/metrics-last-sync`.
 
+### Repeat dry runs are fast
+
+Most of a run is the read of merged PRs from GitHub (14 days, every repo, with comments and checks).
+Each run that reads them keeps the list in `~/.cache/revamp/prs/` (owner-only files; they hold PR text and never leave this Mac).
+
+- A `--dry-run` reuses a kept list that is under 10 minutes old. It prints `merged PRs come from a run under 600 s ago` when it does.
+- A send (no `--dry-run`) always reads GitHub again, so the numbers in PostHog are as new as their timestamp.
+- A kept list is reused only for the same repos, day window, start day, page limit and fields. A failed or cut-off read is never kept.
+- `REVAMP_PR_CACHE_TTL=<seconds>` changes the 10 minutes; `0` reads GitHub every time and keeps nothing. `REVAMP_PR_CACHE_DIR` moves the folder.
+
+Other GitHub reads (open issues, CI runs, open PRs) are not kept: they are small.
+
 ## What is sent
 
 Two events, both content-free:

@@ -103,6 +103,14 @@ These answer "are our repos going well?" outside any one story.
 | `owner_decisions_open` | execution never waits on the owner by surprise; every wait has a due date (`decisions.tsv`) | a count to read, not a target: each pending row closes by its due date |
 | `owner_decisions_overdue` | the same, past the due date | 0; pivot: 1 or more, so the daily report puts it first and the blocked stream stops |
 
+## Daily report checks
+
+These rule checks go in the daily report, not to PostHog.
+
+| Rule | Theory | Check | Success | Pivot |
+|---|---|---|---|---|
+| N10 (#1700) | a fix within 8 hours on the same files belongs in the original PR, so a daily list of split fixes cuts them | `bash revamp/split-fixes.sh` lists each split fix of the last 7 days: a `fix` or `revert` PR, opened after an earlier PR in the same repo merged, merged at most 8 hours after it, on one of its files. Exit 1 when it finds one; exit 2 when GitHub cannot be read (never 0) | 0 a week by week 2 (baseline 2026-12-12: 6 in 7 days) | more than 2 a week after week 2: make it a merge-gate check |
+
 ## Not measured yet
 
 Two guards have no data source yet. Each has a task with a milestone, so neither is forgotten:

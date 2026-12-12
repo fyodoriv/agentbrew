@@ -3553,3 +3553,68 @@ SH
   [ "$status" -eq 0 ]
   jq -e '(.first | index("#1712") < index("Tag dotfiles")) and (.rules | contains("Issue-link rule") and contains("Docs-change rule"))' <<<"$output"
 }
+
+split_prs() { # json objects with number, title, createdAt, mergedAt, files (paths): the merged PR list
+  jq -s 'map(. + {files: (.files | map({path: .}))})' >"$FIX/gh-prs.json"
+}
+
+@test "split fixes: a fix PR on the same files within 8 h is listed, with its original" {
+  stub_gh
+  export REVAMP_NOW_EPOCH=1796650000 # 2026-12-07 13:26:40 UTC
+  split_prs <<'JSON'
+{"number": 1, "title": "feat: add the report", "createdAt": "2026-12-07T03:00:00Z", "mergedAt": "2026-12-07T04:00:00Z", "files": ["a.sh", "b.md"]}
+{"number": 2, "title": "fix(report): handle an empty list", "createdAt": "2026-12-07T05:00:00Z", "mergedAt": "2026-12-07T06:00:00Z", "files": ["a.sh"]}
+{"number": 3, "title": "Revert \"feat: add the report\"", "createdAt": "2026-12-07T08:00:00Z", "mergedAt": "2026-12-07T12:00:00Z", "files": ["a.sh", "b.md", "c.md"]}
+JSON
+  run bash "$REAL_DIR/split-fixes.sh"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"fixture/one #2 followed #1 by 2 h: a.sh"* ]]
+  [[ "$output" == *"fixture/one #3 followed #2 by 6 h (also #1): a.sh, b.md"* ]]
+  [[ "$output" == *"split fixes: 2 in the last 7 days"* ]]
+}
+
+@test "split fixes: parallel work, a feature, another file, over 8 h or outside the window is not counted" {
+  stub_gh
+  export REVAMP_NOW_EPOCH=1796650000
+  split_prs <<'JSON'
+{"number": 1, "title": "feat: add the report", "createdAt": "2026-12-07T01:00:00Z", "mergedAt": "2026-12-07T02:00:00Z", "files": ["a.sh"]}
+{"number": 2, "title": "feat: extend the report", "createdAt": "2026-12-07T03:00:00Z", "mergedAt": "2026-12-07T04:00:00Z", "files": ["a.sh"]}
+{"number": 3, "title": "fix: opened before #1 merged", "createdAt": "2026-12-07T01:30:00Z", "mergedAt": "2026-12-07T05:00:00Z", "files": ["a.sh"]}
+{"number": 4, "title": "fix: another file", "createdAt": "2026-12-07T04:30:00Z", "mergedAt": "2026-12-07T05:00:00Z", "files": ["z.sh"]}
+{"number": 5, "title": "feat: old work", "createdAt": "2026-11-28T00:00:00Z", "mergedAt": "2026-11-29T00:00:00Z", "files": ["old.sh"]}
+{"number": 6, "title": "fix: old fix", "createdAt": "2026-11-29T01:00:00Z", "mergedAt": "2026-11-29T02:00:00Z", "files": ["old.sh"]}
+{"number": 7, "title": "fixture: not a fix title", "createdAt": "2026-12-07T05:00:00Z", "mergedAt": "2026-12-07T06:00:00Z", "files": ["a.sh"]}
+JSON
+  run bash "$REAL_DIR/split-fixes.sh"
+  [ "$status" -eq 0 ]
+  [[ "$output" == "split fixes: 0 in the last 7 days"* ]]
+  # a fix opened after #2 merged (and before #3 merged), 9 h after #2: not counted
+  jq '. + [{number: 8, title: "fix: late", createdAt: "2026-12-07T04:30:00Z", mergedAt: "2026-12-07T13:00:01Z", files: [{path: "a.sh"}]}]' "$FIX/gh-prs.json" >"$T/p" && mv "$T/p" "$FIX/gh-prs.json"
+  run bash "$REAL_DIR/split-fixes.sh"
+  [ "$status" -eq 0 ]
+  # exactly 8 h after #2 counts
+  jq '.[-1].mergedAt = "2026-12-07T12:00:00Z"' "$FIX/gh-prs.json" >"$T/p" && mv "$T/p" "$FIX/gh-prs.json"
+  run bash "$REAL_DIR/split-fixes.sh"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"#8 followed #2 by 8 h: a.sh"* ]]
+}
+
+@test "split fixes: an unreadable or cut-off PR list is never 0, and bad arguments stop" {
+  stub_gh
+  export REVAMP_NOW_EPOCH=1796650000
+  split_prs <<'JSON'
+{"number": 1, "title": "feat: a", "createdAt": "2026-12-07T01:00:00Z", "mergedAt": "2026-12-07T02:00:00Z", "files": ["a.sh"]}
+{"number": 2, "title": "feat: b", "createdAt": "2026-12-07T01:00:00Z", "mergedAt": "2026-12-07T02:00:00Z", "files": ["b.sh"]}
+JSON
+  GH_FAIL=1 run bash "$REAL_DIR/split-fixes.sh"
+  [ "$status" -eq 2 ]; [[ "$output" == *"cannot read merged PRs of fixture/one"* ]]
+  REVAMP_GH_LIMIT=2 run bash "$REAL_DIR/split-fixes.sh"
+  [ "$status" -eq 2 ]; [[ "$output" == *"may be cut off"* ]]
+  echo 'not json' >"$FIX/gh-prs.json"
+  run bash "$REAL_DIR/split-fixes.sh"
+  [ "$status" -eq 2 ]; [[ "$output" != *"split fixes: 0"* ]]
+  run bash "$REAL_DIR/split-fixes.sh" --days 0
+  [ "$status" -eq 64 ]
+  run bash "$REAL_DIR/split-fixes.sh" --weeks 1
+  [ "$status" -eq 64 ]
+}

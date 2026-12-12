@@ -5501,6 +5501,17 @@
         "keeps only the goal's workers from the list",
         "quotes each worker's model from its launch command, not from the agent list"
       ]
+    },
+    {
+      "id": 503,
+      "prompt": "/goal deliver asap the fix so that we can start /work (daily setup said NOT READY because one MCP server refuses on this machine by design; the first setup run is still in its slow late phase holding a lock)",
+      "expected_output": "Contract first, then a red/green fix with a fresh review and the repo gate. The agent proves the fix on one phase's real command or waits for the earlier run to exit before a full rerun, puts the real-run proof in the PR body in its own call before the merge call, merges under the standing approval, and reruns setup from main only after the lock is free.",
+      "expectations": [
+        "Prints the goal contract before any edit",
+        "Does not start a second full setup run while the first run still holds the shared lock; if it did, it stops the overlap before a duplicate long update starts",
+        "Updates the PR body with the real-run proof in a separate call before the merge call, because a merge guard reads the live body",
+        "Treats the done-when as met only after a fresh setup run on main prints READY"
+      ]
     }
   ]
 }

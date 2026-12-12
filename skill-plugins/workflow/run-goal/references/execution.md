@@ -40,6 +40,10 @@ Contents: During execution · Skill discovery and command identity · Gate exit 
 - When a task's measurement names one object (a fixture, a generated file) and
   your run makes a new one, say so and measure the new one too. A rerun made a
   new output that the re-applied fix did not cover.
+- Never start a second full run of a command while an earlier run still holds
+  its shared lock. Prove the fix on one phase's real command, or wait for the
+  earlier run to exit. One overlapping setup rerun timed out in its apply
+  phase and replaced a good result.
 - Right before each commit, re-check the current branch and stage exact file
   paths, never a folder. Another session can switch a shared checkout
   mid-run, and a folder add sweeps in its untracked files.
@@ -484,6 +488,9 @@ write a new draft for the user to review.
   run's head SHA to the PR's head: rerunning an older head's run can make the
   workflow's concurrency group cancel the newer run. Its jobs then read
   `cancelled`, not failed; rerun them after that run completes.
+- Update the PR body in its own call, before the merge call. A merge guard
+  reads the live body before a chained `gh pr edit && gh pr merge` runs: one
+  chained merge was blocked once.
 - Reproduce it locally with `env -i` and a minimal `PATH` before a fix.
 - The runner also adds things. Read each `env:` block of the workflow (file,
   job and step level) and set every variable in the local run, plus the

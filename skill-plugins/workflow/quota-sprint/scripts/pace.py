@@ -25,8 +25,8 @@ DEFAULTS = dict(
     review=10,
     host_cap=6,
     draft_workflows={
-        "fyodoriv/agentbrew": "efb371fbdd15ce59ccb86734a0051982475cca5f",
-        "fyodoriv/dotfiles": "dc17e37f4faa8655995ee64949b0b84f23b8541a",
+        "fyodoriv/agentbrew": "bb85edf5f0c809cd8d0eaa215c6a3ef76112ce7b",
+        "fyodoriv/dotfiles": "0a2042015bf609f7eab2019d5bc03db7a2f38593",
         "fyodoriv/careerbrew": "02811d2c27ebc11eb85f9febb1beba6cc01d4f2e",
         "fyodoriv/cashcast": "fc1b7fa949db3e1a18a6d4830a538a549fcb0799",
     },

@@ -16,8 +16,9 @@
 # background, and names lib/ci-watch-fail-fast.sh: it exits on the first failed job with its log
 # lines, keeps the run going, and its --rest mode lists every other failure for one combined fix.
 #
-# Allowed: `pytest --maxfail=N`, `pytest -x`, `--bail`, `--fail-fast`, `--max-failures`, or an env
-# var whose name has FAIL_FAST or STORM (a repo's own early stop), and every foreground run.
+# Allowed: `pytest --maxfail=N`, `pytest -x`, `--bail`, `--fail-fast`, `--max-failures`, `bats --abort`
+# (only in the same bats command, as other tools use --abort for other things), or an env var whose
+# name has FAIL_FAST or STORM (a repo's own early stop), and every foreground run.
 # Allowed CI reads: one-shot `gh pr checks`, `gh run view`, and the watcher itself.
 # Bypass: HOOK_BYPASS_BACKGROUND_SUITE_FAIL_FAST=1.
 # Test: bash background-suite-fail-fast.test.sh
@@ -56,4 +57,7 @@ fi
 if grep -qE -- '--maxfail|(^|[[:space:]])-x([[:space:]]|$)|--exitfirst|--bail|--fail-fast|--max-failures|[A-Z_]*(FAIL_FAST|STORM)[A-Z_]*=' <<<"$CMD"; then
   verdict_allow "$HOOK_ID" "has a fail-fast limit"
 fi
-verdict_block "$HOOK_ID" "a background test suite needs a fail-fast limit, or a broken setup fails every test for hours unseen — add --maxfail=50 (pytest), --bail=50 (vitest/jest) or the repo's early-stop env var, then run it again. On the first failure: fix it, then rerun the suite once with a higher limit to list the rest, and fold them into the same fix."
+if grep -qE -- '(^|[^[:alnum:]_-])bats([[:space:]]+[^;&|]*)?[[:space:]]--abort([[:space:]]|$)' <<<"$CMD"; then
+  verdict_allow "$HOOK_ID" "bats --abort stops on the first failure"
+fi
+verdict_block "$HOOK_ID" "a background test suite needs a fail-fast limit, or a broken setup fails every test for hours unseen — add --maxfail=50 (pytest), --bail=50 (vitest/jest), --abort (bats) or the repo's early-stop env var, then run it again. On the first failure: fix it, then rerun the suite once with a higher limit to list the rest, and fold them into the same fix."

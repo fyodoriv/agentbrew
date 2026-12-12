@@ -83,10 +83,16 @@ text_is_data() {
   done < <(sed -E 's/&&|\|\|/\n/g; s/[;&|(){}!]/\n/g' <<<"$TEXTLESS")
   return 0
 }
-if text_is_data; then CODE="$TEXTLESS"; else CODE="$CMD"; fi
+# When another command is not data-only (`python3 - <<'EOF' … EOF; bash t.sh`), the stdin
+# interpreter's heredoc body is still its own language, so drop that body alone. It must be a
+# quoted tag (an unquoted one expands `$(…)` as shell) on `<interpreter> - <<'TAG'` at a command
+# start (`sh -s python3 - <<'EOF'` feeds a shell). The rest of the line and all other text stay code.
+INTERP_RE="$(sed -E 's/^ +| +$//g; s/ +/|/g' <<<"$STDIN_INTERP")"
+CODE_CMD="$(INTERP_RE="$INTERP_RE" perl -0777 -pe 's/((?:^|[\n;&|({])[ \t]*(?:$ENV{INTERP_RE})[ \t]+-[ \t]*<<-?[ \t]*([\x27"])(\w+)\2[^\n]*\n)(?:.*?\n)??[ \t]*\3[ \t]*(?=\n|\z)/$1/sg' <<<"$CMD")"
+if text_is_data; then CODE="$TEXTLESS"; DATA_ONLY=1; else CODE="$CODE_CMD"; DATA_ONLY=0; fi
 # Drop `&&`, `2>&1`, `&>` and `>&` so only a real detaching `&` is left.
 STRIPPED="$(sed -E 's/&&//g; s/[0-9]?>&[0-9]?//g; s/&>//g' <<<"$CODE")"
-[ "$CODE" = "$CMD" ] && STRIPPED="$(tr -d "'\"\\\\" <<<"$STRIPPED")"
+[ "$DATA_ONLY" = 0 ] && STRIPPED="$(tr -d "'\"\\\\" <<<"$STRIPPED")"
 if ! grep -qE '(^|[^[:alnum:]_-])(nohup|setsid|disown|coproc)([^[:alnum:]_-]|$)|&' <<<"$STRIPPED"; then
   verdict_allow "$HOOK_ID" "no detach"
 fi

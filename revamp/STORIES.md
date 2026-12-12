@@ -81,7 +81,7 @@ Small checked-in files in `data/`. A check that needs an empty file reports inco
 | `~/.local/state/agentbrew/goal-retros.jsonl` | one line per finished goal: `finished`, `outcome`, `skill_edits` | the run-goal retro, from task #1626 on |
 | `data/task-migration.tsv` | `app`, `src_rev`, `task`, `issue`: one row per moved task | the M9 mover, per app, in the PR that removes its TASKS.md (#1674) |
 | `data/agent-matrix.tsv` | `env`, `result`, `date`, `revision`, `evidence`: one row per check, appended in order | the agent who runs the seven-agent check, before each M8 batch (#1673) |
-| `data/agent-tools.txt` | the tools every agent must run for S22, one per line | the agent who runs the seven-agent check, when a tool is adopted or dropped (#1680) |
+| `data/agent-tools.txt` | the tools every agent must run for S22, one per line | the agent who runs the seven-agent check, when a tool is adopted or dropped (#1680). `bash scripts/agent-guard-check.sh` prints the `guard-hooks` lines (#1702) |
 | `data/rollout.tsv` | `change`, `date`: the locked `first_rule_change` and `judge_gate_active` dates (`-` until set) | the owner, in its own PR: `first_rule_change` before the first M3 rule PR (S03, S04 and S21 stay red while it is `-` or differs from the report, #1684); `judge_gate_active` records the bootstrap merge time in YYYY-MM-DDTHH:MM:SSZ format. Add `judge_gate_bootstrap` with the exact merged #1670 PR URL in the same lock (S05 is incomplete until then, #1682) |
 | `data/prestart.tsv` | `id`, `kind` (submission, task, decision, gate, rule, question), `what`, `owner`, `task`, `status`, `blocks` (milestones), `day1`: every pre-start blocker, rule that starts now, and question not checked yet. Submission rows hold upstream submission while other work can start. Each milestone displays its own waits and exit criteria. M2 closes on research review. M10 and M13 close on the D7 and D8 pilot outcomes. R1 gates stream 0 (prep, M1); R4 gates each implementation stream, re-judged when its entry tasks close | the coordinating session, when a blocker, rule or question is added or closed (#1681, #1715) |
 | `~/.local/state/revamp/workers.tsv` | `date`, `host`, `task`, `state` (`working`, `done`, `blocked`, `stopped`): one row per worker event, appended in order (S25) | the coordinating session, each time `/work plan` starts, checks or stops a worker |
@@ -105,7 +105,9 @@ artifact, including on days without a merge. At session close after a revamp
 merge, refresh the page with the new results. Put pending pivot decisions
 first, with each decision's deadline. List each merged revamp PR with its
 issue and recorded judge scores. Mark missing scores as unavailable. Include
-upkeep numbers from the current metrics dry run.
+upkeep numbers from the current metrics dry run. Include the split fixes of
+the last 7 days from `bash revamp/split-fixes.sh` (rule N10; see
+[`METRICS.md`](METRICS.md#daily-report-checks)).
 
 Save the page and reopen its private link. Check the pivot section, merged
 PRs and upkeep against the saved page. After that check, set

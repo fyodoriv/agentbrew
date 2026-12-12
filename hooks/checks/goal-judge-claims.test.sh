@@ -92,7 +92,7 @@ tc="$(mktemp "${TMPDIR:-/tmp}/gjc.XXXXXX")"
 printf '%s\n' 'Success: lowest judge score >= 8' 'Pass mark: eight of ten from all judges' 'Success: scores of 8 minimum' \
   'Success: all judges 9 or better' 'Pivot: lowest effective score 5 or less' \
   'The README is done and the content is written; the judge reviewed it.' >"$tc"
-out="$(bash "$PROMPT_SH" --mark-removed "$tc")"
+out="$(bash "$PROMPT_SH" --contract-text "$tc")"
 rm -f "$tc"
 # Round-4 follow-ups: more target forms go; plain lines with target words
 # inside other words, or with no number after them, stay.
@@ -102,30 +102,30 @@ printf '%s\n' 'Success: every judge scores 8+' 'Success: judges give no less tha
   'Success: every judge reaches 8' 'Each judge >= 8' 'Each judge must assign at least 8' \
   'Require 8 or better from each judge' 'At least 3 judges must assign at least 8' \
   'At least 3 judges give 8' >"$tc"
-out2="$(bash "$PROMPT_SH" --mark-removed "$tc")"
-n2="$(grep -c '^\[removed\] ' <<<"$out2" || true)"
-if [ "$n2" = 13 ]; then PASS=$((PASS + 1)); else FAIL=$((FAIL + 1)); echo "  FAIL: $n2 of 13 score targets removed"; grep -v '^\[removed\] ' <<<"$out2" | sed 's/^/    kept: /'; fi
+out2="$(bash "$PROMPT_SH" --contract-text "$tc")"
+n2="$(grep -c 'line removed by the prompt builder' <<<"$out2" || true)"
+if [ "$n2" = 13 ]; then PASS=$((PASS + 1)); else FAIL=$((FAIL + 1)); echo "  FAIL: $n2 of 13 score targets removed"; grep -v 'line removed by the prompt builder' <<<"$out2" | sed 's/^/    kept: /'; fi
 printf '%s\n' 'Judges read 3 files; the sidebar lists them' 'File one task per follow-up the judge lists above the verdict' \
   'Each judge labels every defect; the runner fixes all in one batch, on target' 'Judges: sre-2, devex-bar, llm-eval' \
   'Judged paths: /a/wt/ab-judge2/target/x.sh' '2. The judge prompt keeps the README line -> proof: test 3' \
   'At least 3 judges read the README' 'At least 3 judges read 2 files' 'At least 3 judges score the README' \
   'Quote the owner words "re-judge 1" and "Path to 8" in the report.' >"$tc"
-out3="$(bash "$PROMPT_SH" --mark-removed "$tc")"
+out3="$(bash "$PROMPT_SH" --contract-text "$tc")"
 rm -f "$tc"
-n3="$(grep -c '^\[removed\] ' <<<"$out3" || true)"
+n3="$(grep -c 'line removed by the prompt builder' <<<"$out3" || true)"
 if [ "$n3" = 0 ]; then PASS=$((PASS + 1)); else FAIL=$((FAIL + 1)); echo "  FAIL: $n3 plain lines hidden"; fi
 # Goal iteration 2: a bare "reach N" score target goes; "reach N users" stays.
 tc="$(mktemp "${TMPDIR:-/tmp}/gjc.XXXXXX")"
 printf '%s\n' '1. Reach 8.0 within two rounds.' 'Reach 8 after one iteration' 'Goal: reach 9.' >"$tc"
-out4="$(bash "$PROMPT_SH" --mark-removed "$tc")"
+out4="$(bash "$PROMPT_SH" --contract-text "$tc")"
 printf '%s\n' 'Reach 3 users in the pilot' 'The doc must reach 2 teams' >"$tc"
-out5="$(bash "$PROMPT_SH" --mark-removed "$tc")"
+out5="$(bash "$PROMPT_SH" --contract-text "$tc")"
 rm -f "$tc"
-n4="$(grep -c '^\[removed\] ' <<<"$out4" || true)"
+n4="$(grep -c 'line removed by the prompt builder' <<<"$out4" || true)"
 if [ "$n4" = 3 ]; then PASS=$((PASS + 1)); else FAIL=$((FAIL + 1)); echo "  FAIL: $n4 of 3 bare reach targets removed"; fi
-n5="$(grep -c '^\[removed\] ' <<<"$out5" || true)"
+n5="$(grep -c 'line removed by the prompt builder' <<<"$out5" || true)"
 if [ "$n5" = 0 ]; then PASS=$((PASS + 1)); else FAIL=$((FAIL + 1)); echo "  FAIL: $n5 plain reach lines hidden"; fi
-n="$(grep -c '^\[removed\] ' <<<"$out" || true)"
+n="$(grep -c 'line removed by the prompt builder' <<<"$out" || true)"
 if [ "$n" = 5 ]; then PASS=$((PASS + 1)); else FAIL=$((FAIL + 1)); echo "  FAIL: $n of 5 score targets removed"; fi
 if grep -q 'content is written' <<<"$out"; then PASS=$((PASS + 1)); else FAIL=$((FAIL + 1)); echo "  FAIL: a plain line was hidden"; fi
 

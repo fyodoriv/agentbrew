@@ -90,6 +90,14 @@ These answer "are our repos going well?" outside any one story.
 | `owner_decisions_open` | execution never waits on the owner by surprise; every wait has a due date (`decisions.tsv`) | a count to read, not a target: each pending row closes by its due date |
 | `owner_decisions_overdue` | the same, past the due date | 0; pivot: 1 or more, so the daily report puts it first and the blocked stream stops |
 
+## Daily report checks
+
+These rule checks go in the daily report, not to PostHog.
+
+| Rule | Theory | Check | Success | Pivot |
+|---|---|---|---|---|
+| N10 (#1700) | a fix within 8 hours on the same files belongs in the original PR, so a daily list of split fixes cuts them | `bash revamp/split-fixes.sh` lists each split fix of the last 7 days: a `fix` or `revert` PR, opened after an earlier PR in the same repo merged, merged at most 8 hours after it, on one of its files. Exit 1 when it finds one; exit 2 when GitHub cannot be read (never 0) | 0 a week by week 2 (baseline 2026-12-12: 6 in 7 days) | more than 2 a week after week 2: make it a merge-gate check |
+
 ## Not measured yet
 
 Two guards have no data source yet. Each has a task with a milestone, so neither is forgotten:
@@ -109,4 +117,4 @@ At each milestone review:
 4. Never fix a number by changing its gauge. A gauge change needs its own PR, with the reason.
 
 The PostHog tiles are defined in [`posthog-tiles.json`](posthog-tiles.json). `bash revamp/posthog-dashboard.sh` creates or updates them. It needs the owner's personal key in the Keychain (service `agentbrew`, account `posthog_personal_key`).
-Tiles show each gauge by its plain label (the `LABELS` table in `posthog-dashboard.sh`); a test fails when a gauge has none. `apply` deletes tiles whose name is no longer defined, and exits 3 when the API refuses a delete. `check [--run rNNN]` marks a chart with one day of data as "no trend yet", and exits 4 when a tile query fails or returns no rows; when the saved dashboard's tiles or queries differ from these definitions; or when the run (default: the last send) is missing a gauge or story, came from a dirty or unknown suite revision, or holds values in PostHog that differ from `metrics.sh`'s local copy of that send (`~/.local/state/revamp/metrics-last-sent.jsonl`). A run sent before this copy existed cannot pass `check`; send again.
+Tiles show each gauge by its plain label (the `LABELS` table in `posthog-dashboard.sh`); a test fails when a gauge has none. `apply` deletes tiles whose name is no longer defined, and exits 3 when the API refuses a delete. `check [--run rNNN]` marks a chart with one day of data as "no trend yet", and exits 4 when a tile query fails or returns no rows; when the saved dashboard's tiles or queries differ from these definitions; or when the run (default: the last send) is missing a gauge or story, came from a dirty or unknown suite revision, has a row whose PostHog `suite_rev` differs from the sent one (dirty, missing, mixed or foreign), or holds values in PostHog that differ from `metrics.sh`'s local copy of that send (`~/.local/state/revamp/metrics-last-sent.jsonl`). A run sent before this copy existed cannot pass `check`; send again.

@@ -2970,7 +2970,7 @@ all_run_ids() { # every gauge name and story id the run must hold, as HogQL rows
 posthog_run() { # suite revision: a local send record for r123 and the same rows in PostHog; the saved dashboard matches
   export REVAMP_LAST_SENT="$T/sent.jsonl"
   all_run_ids | jq -c --arg rev "$1" '.[] | .[0] | {properties: ({run_id: "r123", suite_rev: $rev} + (if test("^S[0-9]+$") then {story: ., status: "green"} else {name: ., value: 1, readable: true} end))}' >"$T/sent.jsonl"
-  jq -s '{results: [.[].properties | if has("story") then [.story, null, null, .status] else [.name, "1", "true", null] end]}' "$T/sent.jsonl" >"$T/ph-run.json"
+  jq -s '{results: [.[].properties | if has("story") then [.story, null, null, .status, .suite_rev] else [.name, "1", "true", null, .suite_rev] end]}' "$T/sent.jsonl" >"$T/ph-run.json"
   bash "$REAL_DIR/posthog-dashboard.sh" tiles | jq '{tiles: [.tiles[] | {insight: {name, query}}]}' >"$T/ph-dash.json"
 }
 
@@ -3037,6 +3037,29 @@ posthog_run() { # suite revision: a local send record for r123 and the same rows
   echo '{"detail": "forbidden"}' >"$T/ph-delete.json"
   run bash "$REAL_DIR/posthog-dashboard.sh" apply
   [ "$status" -eq 3 ]; [[ "$output" == *"stale tiles are still on the dashboard"* ]]
+  [[ "$output" != *testkeyabcdef* ]]
+}
+
+@test "PostHog check: remote revision matches every sent row" {
+  metrics_fixture; stub_posthog
+  export POSTHOG_PERSONAL_KEY=phx_testkeyabcdefghijklmnopqrstu
+  echo '{"results": [[1]], "columns": ["n"]}' >"$T/ph-tile.json"
+  posthog_run abc1234
+  run bash "$REAL_DIR/posthog-dashboard.sh" check --run r123
+  [ "$status" -eq 0 ]; [[ "$output" != *"PostHog suite revision"* ]]
+  # every tile and value matches, but PostHog holds a dirty, missing, mixed or different revision
+  local case
+  for case in '.[4] = "deadbee-dirty"' '.[4] = null' 'del(.[4])' '.[4] = "deadbee"'; do
+    posthog_run abc1234
+    jq '.results |= map('"$case"')' "$T/ph-run.json" >"$T/r2" && mv "$T/r2" "$T/ph-run.json"
+    run bash "$REAL_DIR/posthog-dashboard.sh" check --run r123
+    [ "$status" -eq 4 ]; [[ "$output" == *"PostHog suite revision"*"differs from the sent 'abc1234'"* ]]
+    [[ "$output" == *"run r123: all"*"match PostHog"* ]]
+  done
+  posthog_run abc1234
+  jq '.results |= (.[0][4] = "deadbee")' "$T/ph-run.json" >"$T/r2" && mv "$T/r2" "$T/ph-run.json"
+  run bash "$REAL_DIR/posthog-dashboard.sh" check --run r123
+  [ "$status" -eq 4 ]; [[ "$output" == *"'abc1234,deadbee' differs"* ]]
   [[ "$output" != *testkeyabcdef* ]]
 }
 
@@ -3372,4 +3395,69 @@ SH
   run python3 -I "$REAL_DIR/dashboard_prestart.py" "$REAL_DIR/data/prestart.tsv" "$REAL_DIR/data/streams.tsv"
   [ "$status" -eq 0 ]
   jq -e '(.first | index("#1712") < index("Tag dotfiles")) and (.rules | contains("Issue-link rule") and contains("Docs-change rule"))' <<<"$output"
+}
+
+split_prs() { # json objects with number, title, createdAt, mergedAt, files (paths): the merged PR list
+  jq -s 'map(. + {files: (.files | map({path: .}))})' >"$FIX/gh-prs.json"
+}
+
+@test "split fixes: a fix PR on the same files within 8 h is listed, with its original" {
+  stub_gh
+  export REVAMP_NOW_EPOCH=1796650000 # 2026-12-07 13:26:40 UTC
+  split_prs <<'JSON'
+{"number": 1, "title": "feat: add the report", "createdAt": "2026-12-07T03:00:00Z", "mergedAt": "2026-12-07T04:00:00Z", "files": ["a.sh", "b.md"]}
+{"number": 2, "title": "fix(report): handle an empty list", "createdAt": "2026-12-07T05:00:00Z", "mergedAt": "2026-12-07T06:00:00Z", "files": ["a.sh"]}
+{"number": 3, "title": "Revert \"feat: add the report\"", "createdAt": "2026-12-07T08:00:00Z", "mergedAt": "2026-12-07T12:00:00Z", "files": ["a.sh", "b.md", "c.md"]}
+JSON
+  run bash "$REAL_DIR/split-fixes.sh"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"fixture/one #2 followed #1 by 2 h: a.sh"* ]]
+  [[ "$output" == *"fixture/one #3 followed #2 by 6 h (also #1): a.sh, b.md"* ]]
+  [[ "$output" == *"split fixes: 2 in the last 7 days"* ]]
+}
+
+@test "split fixes: parallel work, a feature, another file, over 8 h or outside the window is not counted" {
+  stub_gh
+  export REVAMP_NOW_EPOCH=1796650000
+  split_prs <<'JSON'
+{"number": 1, "title": "feat: add the report", "createdAt": "2026-12-07T01:00:00Z", "mergedAt": "2026-12-07T02:00:00Z", "files": ["a.sh"]}
+{"number": 2, "title": "feat: extend the report", "createdAt": "2026-12-07T03:00:00Z", "mergedAt": "2026-12-07T04:00:00Z", "files": ["a.sh"]}
+{"number": 3, "title": "fix: opened before #1 merged", "createdAt": "2026-12-07T01:30:00Z", "mergedAt": "2026-12-07T05:00:00Z", "files": ["a.sh"]}
+{"number": 4, "title": "fix: another file", "createdAt": "2026-12-07T04:30:00Z", "mergedAt": "2026-12-07T05:00:00Z", "files": ["z.sh"]}
+{"number": 5, "title": "feat: old work", "createdAt": "2026-11-28T00:00:00Z", "mergedAt": "2026-11-29T00:00:00Z", "files": ["old.sh"]}
+{"number": 6, "title": "fix: old fix", "createdAt": "2026-11-29T01:00:00Z", "mergedAt": "2026-11-29T02:00:00Z", "files": ["old.sh"]}
+{"number": 7, "title": "fixture: not a fix title", "createdAt": "2026-12-07T05:00:00Z", "mergedAt": "2026-12-07T06:00:00Z", "files": ["a.sh"]}
+JSON
+  run bash "$REAL_DIR/split-fixes.sh"
+  [ "$status" -eq 0 ]
+  [[ "$output" == "split fixes: 0 in the last 7 days"* ]]
+  # a fix opened after #2 merged (and before #3 merged), 9 h after #2: not counted
+  jq '. + [{number: 8, title: "fix: late", createdAt: "2026-12-07T04:30:00Z", mergedAt: "2026-12-07T13:00:01Z", files: [{path: "a.sh"}]}]' "$FIX/gh-prs.json" >"$T/p" && mv "$T/p" "$FIX/gh-prs.json"
+  run bash "$REAL_DIR/split-fixes.sh"
+  [ "$status" -eq 0 ]
+  # exactly 8 h after #2 counts
+  jq '.[-1].mergedAt = "2026-12-07T12:00:00Z"' "$FIX/gh-prs.json" >"$T/p" && mv "$T/p" "$FIX/gh-prs.json"
+  run bash "$REAL_DIR/split-fixes.sh"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"#8 followed #2 by 8 h: a.sh"* ]]
+}
+
+@test "split fixes: an unreadable or cut-off PR list is never 0, and bad arguments stop" {
+  stub_gh
+  export REVAMP_NOW_EPOCH=1796650000
+  split_prs <<'JSON'
+{"number": 1, "title": "feat: a", "createdAt": "2026-12-07T01:00:00Z", "mergedAt": "2026-12-07T02:00:00Z", "files": ["a.sh"]}
+{"number": 2, "title": "feat: b", "createdAt": "2026-12-07T01:00:00Z", "mergedAt": "2026-12-07T02:00:00Z", "files": ["b.sh"]}
+JSON
+  GH_FAIL=1 run bash "$REAL_DIR/split-fixes.sh"
+  [ "$status" -eq 2 ]; [[ "$output" == *"cannot read merged PRs of fixture/one"* ]]
+  REVAMP_GH_LIMIT=2 run bash "$REAL_DIR/split-fixes.sh"
+  [ "$status" -eq 2 ]; [[ "$output" == *"may be cut off"* ]]
+  echo 'not json' >"$FIX/gh-prs.json"
+  run bash "$REAL_DIR/split-fixes.sh"
+  [ "$status" -eq 2 ]; [[ "$output" != *"split fixes: 0"* ]]
+  run bash "$REAL_DIR/split-fixes.sh" --days 0
+  [ "$status" -eq 64 ]
+  run bash "$REAL_DIR/split-fixes.sh" --weeks 1
+  [ "$status" -eq 64 ]
 }

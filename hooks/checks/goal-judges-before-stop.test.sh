@@ -814,10 +814,14 @@ goal gsemi "Goal result: met (3/3 met)"; judge gsemi ja 9 sonnet; judge gsemi jb
 expect "a problem with a ; in it stays one numbered item" 0 "$(run_out gsemi | grep -c '^  2\. ')"
 goal gtgt "Goal result: met (3/3 met)"; printf 'Metric: lowest judge score, baseline 5, target 8/10\nSuccess: every judge scores 8 or more\n' >>"$RUN_GOAL_STATE_DIR/gtgt.contract.md"
 check "score targets in the contract stay out of the judge prompt" bash -c "! GOAL_STATE_TOKEN='$(token gtgt)' bash '$PROMPT_SH' '$RUN_GOAL_STATE_DIR/gtgt.contract.md' ja | grep -qE '8/10|scores 8 or more'"
-# Issue #1691: judges read a placeholder or a status marker as runner
-# commentary, so the filter drops both and leaves no note in their place.
+check "the prompt says a score line was removed" bash -c "GOAL_STATE_TOKEN='$(token gtgt)' bash '$PROMPT_SH' '$RUN_GOAL_STATE_DIR/gtgt.contract.md' ja | grep -q '1 line removed by the prompt builder'"
+# Issue 1718: the marker is neutral. Words aimed at a reader ("score the work")
+# made judges flag the builder's own text as a judge-independence problem.
+check "the removed-line marker gives the judge no instruction" bash -c "! GOAL_STATE_TOKEN='$(token gtgt)' bash '$PROMPT_SH' '$RUN_GOAL_STATE_DIR/gtgt.contract.md' ja | grep -q 'not a target'"
+# Issue #1691: judges read a status marker as runner commentary, so the
+# filter drops "(adopted)" and keeps the suggestion.
 printf '**Suggestions**: add a repeat script (adopted)\n' >>"$RUN_GOAL_STATE_DIR/gtgt.contract.md"
-check "a removed score line leaves no placeholder and (adopted) is dropped" bash -c "out=\$(GOAL_STATE_TOKEN='$(token gtgt)' bash '$PROMPT_SH' '$RUN_GOAL_STATE_DIR/gtgt.contract.md' ja) && grep -q GOAL-JUDGE-VERDICT <<<\"\$out\" && ! grep -nE 'score the work|line about judge scores removed|\(adopted\)' <<<\"\$out\""
+check "the prompt has no placeholder note or (adopted) marker" bash -c "out=\$(GOAL_STATE_TOKEN='$(token gtgt)' bash '$PROMPT_SH' '$RUN_GOAL_STATE_DIR/gtgt.contract.md' ja) && grep -q GOAL-JUDGE-VERDICT <<<\"\$out\" && ! grep -nE 'score the work|line about judge scores removed|\(adopted\)' <<<\"\$out\""
 check "the suggestion itself stays in the prompt" bash -c "GOAL_STATE_TOKEN='$(token gtgt)' bash '$PROMPT_SH' '$RUN_GOAL_STATE_DIR/gtgt.contract.md' ja | grep -qx '\*\*Suggestions\*\*: add a repeat script'"
 judge gtgt ja 9 sonnet; judge gtgt jb 9 haiku; judge gtgt jc 9 haiku
 check "the overseer prompt drops the marker too" bash -c "out=\$(GOAL_STATE_TOKEN='$(token gtgt)' bash '$OVERSEER_SH' '$RUN_GOAL_STATE_DIR/gtgt.contract.md' '$ROOT/gtgt.jsonl') && grep -q 'add a repeat script' <<<\"\$out\" && ! grep -nE 'score the work|line about judge scores removed|\(adopted\)' <<<\"\$out\""
@@ -898,11 +902,11 @@ printf '%s\n' 'Success: lowest judge score >= 8' 'Pass mark: eight of ten from a
   'Success: all judges 9 or better' 'Pivot: lowest effective score 5 or less' 'Done when 3 tests pass' \
   '3. The overseer may correct each judge by at most 2 points with a reason.' >"$tc"
 check "every score-target phrasing is filtered and plain lines stay" bash -c \
-  "out=\$(bash '$PROMPT_SH' --mark-removed '$tc'); [ \$(grep -c '^\[removed\] ' <<<\"\$out\") = 5 ] && grep -q 'Done when 3 tests pass' <<<\"\$out\" && grep -q 'at most 2 points' <<<\"\$out\""
+  "out=\$(bash '$PROMPT_SH' --contract-text '$tc'); [ \$(grep -c 'line removed by the prompt builder' <<<\"\$out\") = 5 ] && grep -q 'Done when 3 tests pass' <<<\"\$out\" && grep -q 'at most 2 points' <<<\"\$out\""
 printf '%s\n' 'The README is done and the content is written; the judge reviewed it.' \
   'Documented above the barrier section, judged by tone.' >"$tc"
 check "number words inside other words do not hide a criterion" bash -c \
-  "out=\$(bash '$PROMPT_SH' --mark-removed '$tc'); ! grep -q '^\[removed\] ' <<<\"\$out\" && grep -q 'content is written' <<<\"\$out\" && grep -q 'barrier section' <<<\"\$out\""
+  "out=\$(bash '$PROMPT_SH' --contract-text '$tc'); ! grep -q 'line removed by the prompt builder' <<<\"\$out\" && grep -q 'content is written' <<<\"\$out\" && grep -q 'barrier section' <<<\"\$out\""
 rm -f "$tc"
 goal rsha "Goal result: met (3/3 met)"; judge rsha ja 9 sonnet; judge rsha jb 9 haiku; st="$(token rsha)"
 p="$(prompt rsha jc "$st" | sed -E 's/^Rubric-SHA: .*/Rubric-SHA: 0000000000000000/')"

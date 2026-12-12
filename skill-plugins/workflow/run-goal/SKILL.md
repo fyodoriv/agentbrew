@@ -149,9 +149,8 @@ Write the contract in the chat before you change anything. Fill in the template 
   after a narrowing correction and at twice the budget, apply the [scope checkpoint](references/execution.md#budget-and-scope-checkpoint).
 - **Assumptions and risks**: what you believe without proof.
 - **Suggestions**: one to three ways to make the goal better. For example:
-  split it, add a missing metric, reuse a tool, or take a cheaper path. Adopt
-  a suggestion by default when it only reduces risk or scope creep, and add
-  it to Done when as a criterion: the judge prompt drops an `(adopted)` marker.
+  split it, add a missing metric, reuse a tool, or take a cheaper path. Adopt one by default when it
+  only reduces risk or scope creep; add it to Done when (judges never see an `(adopted)` marker).
 - **Ambition pass** (shared-rules **## Ambition with models**): before you
   finish the Suggestions, check three axes and name the one you apply.
   **Altitude**: the goal beyond the goal ("keep the suite green", not "fix

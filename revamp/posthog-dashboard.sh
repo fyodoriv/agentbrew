@@ -229,11 +229,16 @@ cmd_check() {
   else
     rev="$(jq -r --arg r "$run" 'select(.properties.run_id == $r) | .properties.suite_rev' "$sent" | sort -u)"
     [[ "$rev" =~ ^[0-9a-f]{7,12}$ ]] || { echo "run $run: suite revision '$(printf '%s' "$rev" | paste -sd, -)' is dirty or unknown; a run counts only from a clean commit"; fail=$((fail + 1)); }
-    resp="$(api POST /query/ --data-binary "$(jq -nc --arg r "$run" '{query: {kind: "HogQLQuery", query: ("SELECT if(event = '"'"'revamp.gauge'"'"', properties.name, properties.story), properties.value, properties.readable, properties.status FROM events WHERE event IN ('"'"'revamp.gauge'"'"', '"'"'revamp.story'"'"') AND properties.run_id = '"'"'" + $r + "'"'"' AND timestamp > now() - INTERVAL 30 DAY")}}')")"
+    resp="$(api POST /query/ --data-binary "$(jq -nc --arg r "$run" '{query: {kind: "HogQLQuery", query: ("SELECT if(event = '"'"'revamp.gauge'"'"', properties.name, properties.story), properties.value, properties.readable, properties.status, properties.suite_rev FROM events WHERE event IN ('"'"'revamp.gauge'"'"', '"'"'revamp.story'"'"') AND properties.run_id = '"'"'" + $r + "'"'"' AND timestamp > now() - INTERVAL 30 DAY")}}')")"
     ph_rows="$(jq -c '.results[]? | if (.[3] // "") != "" then [.[0], .[3]]
       elif ((.[2] | tostring) == "true" or (.[2] | tostring) == "1") then [.[0], (if .[1] == null then "null" else (.[1] | tostring | tonumber? // . | tostring) end)]
       else [.[0], "unreadable"] end' <<<"$resp" 2>/dev/null | sort)"
     miss="$(comm -3 <(printf '%s\n' "$local_rows") <(printf '%s\n' "$ph_rows") | head -5 | tr -d '\t' | paste -sd ' ' -)"
+    # Every row in PostHog must carry the sent revision, so a dirty or foreign run cannot pass.
+    local ph_rev
+    ph_rev="$(jq -r '.results[]? | .[4] // "" | tostring' <<<"$resp" 2>/dev/null | sort -u)"
+    [ -z "$ph_rows" ] || [ "$ph_rev" = "$rev" ] \
+      || { echo "run $run: PostHog suite revision '$(printf '%s' "$ph_rev" | sed 's/^$/missing/' | paste -sd, -)' differs from the sent '$(printf '%s' "$rev" | paste -sd, -)'"; fail=$((fail + 1)); }
     want_g="$(gauge_rows | cut -d'|' -f1 | sort)"
     want_s="$(titles | jq -r 'keys[]' | sort)"
     local absent

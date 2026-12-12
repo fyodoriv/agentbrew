@@ -251,7 +251,8 @@ names the watcher.
    Give the background run a time limit at least as long as the watcher's own limit
    (`--timeout`, default 2700 s). The hook blocks a background watcher whose limit
    (a `timeout N` wrapper, `--timeout`, or else the 2700 s default) is longer than the
-   tool's background limit (default 1800 s).
+   tool's background limit (default 1800 s). It finds the watcher on any line of the
+   command, after `env` or `VAR=value` words, and inside `(...)`.
 4. Never push an empty commit to start the run again.
 
 ## Turn it off or on

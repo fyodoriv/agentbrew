@@ -57,6 +57,17 @@ check "other command timeout not matched" 0 "timeout 2700 sleep 1; $W 1373 --tim
 check "bg plain watcher over default blocked" 2 "$W 1373 --repo fyodoriv/agentbrew" true
 check "bg plain watcher with tool limit ok" 0 "$W 1373 --repo fyodoriv/agentbrew" true 2700000
 check "bg plain rest watcher over default blocked" 2 "cd repo && $W --rest 1373" true
+# agentbrew#1803: a watcher on a later line, after an env prefix, or in a subshell is still a watcher.
+check "bg watcher on second line blocked" 2 "cd repo
+$W 1373 --repo x/y" true
+check "bg watcher after env blocked" 2 "env GH_X=1 $W 1373" true
+check "bg watcher after var prefix blocked" 2 "GH_X=1 GH_Y=2 $W 1373" true
+check "bg watcher in subshell blocked" 2 "($W 1373)" true
+check "bg watcher in command substitution blocked" 2 "out=\$($W 1373)" true
+check "bg watcher on second line with tool limit ok" 0 "cd repo
+$W 1373" true 2700000
+check "bg read of watcher on second line not a watcher" 0 "cd repo
+cat hooks/lib/ci-watch-fail-fast.sh" true
 check "bg watcher test file not a watcher" 0 "bash hooks/lib/ci-watch-fail-fast.test.sh" true
 check "bg read of watcher not a watcher" 0 "cat hooks/lib/ci-watch-fail-fast.sh" true
 check "fg plain watcher ok" 0 "$W 1373 --repo fyodoriv/agentbrew" false

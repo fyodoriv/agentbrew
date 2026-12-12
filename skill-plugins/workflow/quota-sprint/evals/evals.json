@@ -33,6 +33,17 @@
         "Requests a verified weekly reset epoch before continuing",
         "Launches zero workers while the weekly deadline is unknown"
       ]
+    },
+    {
+      "id": 4,
+      "prompt": "Preview continuous pacing. Kimi is behind the monthly target but at 95 percent in its short window. The Mac has memory pressure and workers have green PRs waiting.",
+      "expected_output": "Show each capacity and its binding limit with zero eligible Kimi launches. Keep the schedule disabled during preview.",
+      "expectations": [
+        "Uses a 15-minute admission interval throughout the week",
+        "Shows both window targets, machine headroom, CI, review and backlog",
+        "Closes admission on missing samples, extra billing, or the short-window cap",
+        "Uses the shared sprint directory for repeated pace checks and reaping"
+      ]
     }
   ]
 }

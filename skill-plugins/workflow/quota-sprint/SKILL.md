@@ -1,10 +1,39 @@
 ---
 name: quota-sprint
-description: Coordinate a bounded backlog sprint when unused weekly Codex quota is about to reset. Use /quota-sprint with GitHub repositories and an issue query to plan, launch Orca chats, checkpoint and continue at lower effort.
+description: Pace Orca backlog workers across Codex, Claude and Kimi subscription windows. Use /quota-sprint with GitHub repositories and an issue query to plan, launch Orca chats, checkpoint and continue at lower effort.
 argument-hint: "[owner/repo ...] [issue query] [model, effort, cap or reset override]"
 ---
 
-# Weekly quota sprint
+# Subscription quota sprint
+
+## Switch on
+
+After merge, update the local agentbrew CLI and install the updated skill. Run these commands from the coordinator on the Mac. Keep the same private absolute `SPRINT_DIR` for manual and scheduled checks. To take over an existing sprint, export its directory before this block.
+
+```bash
+agentbrew install quota-sprint
+export SPRINT_DIR="${SPRINT_DIR:-$HOME/.local/state/agentbrew/quota-sprint}"
+sprint="$HOME/.config/agentbrew/installed-skills/quota-sprint/scripts/sprint.sh"
+bash "$sprint" pace --dry-run
+bash "$sprint" schedule on
+bash "$sprint" pace
+```
+
+Run `bash "$sprint" schedule off` to close admission, checkpoint owned workers and remove the user LaunchAgent. The job wakes every minute for deadlines and runs admission every 15 minutes. The coordinator can also run `pace` directly. A lock serializes admission. Durable issue reservations survive restart. Keep the private directory until the coordinator has merged or handed off every PR.
+
+### Read the plan
+
+Each row shows percentage used, target, Unix reset time and points per worker-minute. The target rises from zero to 95% over the five-hour, weekly or calendar-month window. The tightest window controls admission. The check subtracts already working agents and reserves capacity across hosts. It assigns tasks to the host with the most percentage points remaining under its tightest target.
+
+Codex reads bounded session tails. A Pro sample reporting only a weekly window uses that window. Kimi reads `kimi-usage`. Claude Code can feed its status-line JSON to `python3 -I "$HOME/.config/agentbrew/installed-skills/quota-sprint/scripts/usage.py" capture-claude` from the existing status-line script. Supply the same SPRINT_DIR there. Only the projected quota fields are saved. Missing or stale data, reported extra billing and missing burn measurements close admission. Select subscription-only accounts with extra usage disabled in the credential-owning tools. [Claude Code status line](https://code.claude.com/docs/en/statusline)
+
+Burn measurements need two observations from the same window with working Orca agents on both checks. A cold host waits for ordinary Orca activity. Machine limits use measured provider-process-tree RSS, free memory, pressure and load. A quarter of RAM and a fifth of CPU capacity stay available for other apps. The planner reserves capacity for outstanding workers as well as the visible CI and review queues.
+
+Set `repos`, `hosts`, `host_cap`, `ci` and `review` in `$SPRINT_DIR/settings.json`. The defaults select agentbrew and dotfiles, all three hosts, six workers per host, six queued PRs and ten green PRs. A repo must declare a GitHub issue backend for the existing issue-linked worker lifecycle. The `draft_workflows` setting maps each repo to its reviewed Git workflows directory tree SHA. A changed or unknown tree prevents admission. The current dotfiles draft workflow runs macOS jobs. Its tasks stay on hold until Linux-only draft CI is verified.
+
+A deadline requests a checkpoint five minutes before reset. A checkpoint is asynchronous. The table limits projected usage over the next interval. The coordinator must keep subscription billing controls in place during an in-flight turn. Inspect uncertain receipts before retrying or resuming. Review all green PRs centrally and run `pace` after a merge to reap eligible trees.
+
+## Manual weekly sprint
 
 Run these steps as the coordinator. Use the scripts relative to this skill. Start about 90 minutes before the weekly reset. Keep a single coordinator for the run.
 

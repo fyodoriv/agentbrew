@@ -1,0 +1,274 @@
+"""One coordinator per private sprint directory. Every create has a durable reservation."""
+
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+
+from capacity import command, machine, plan, work
+from usage import read, WINDOWS
+
+SCRIPT = Path(__file__).resolve().with_name("sprint.sh")
+STATE = Path(
+    os.environ.get("SPRINT_DIR", Path.home() / ".local/state/agentbrew/quota-sprint")
+).absolute()
+DEFAULTS = dict(
+    repos=["fyodoriv/agentbrew", "fyodoriv/dotfiles"],
+    hosts=list(WINDOWS),
+    ci=6,
+    review=10,
+    host_cap=6,
+    draft_workflows={"fyodoriv/agentbrew": "efb371fbdd15ce59ccb86734a0051982475cca5f"},
+)
+
+
+def write(path, data):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        f.write(data)
+    os.replace(f.name, path)
+
+
+def lifecycle(run, action):
+    subprocess.run(
+        ["bash", str(SCRIPT), action],
+        env=dict(os.environ, SPRINT_DIR=str(run), MAX_WORKERS="1"),
+        check=True,
+        timeout=180,
+    )
+
+
+def schedule(mode):
+    marker = STATE / "enabled"
+    if mode == "off":
+        marker.unlink(missing_ok=True)
+        for run in runs():
+            lifecycle(run, "pause")
+    command("agentbrew", "auto-sync", "quota-sprint", mode, str(STATE))
+    if mode == "on":
+        marker.touch()
+
+
+def runs():
+    dirs = sorted((STATE / "runs").glob("*/reset"))
+    if (STATE / "reset").is_file():
+        dirs.append(STATE / "reset")
+    return [
+        p.parent
+        for p in dirs
+        if not all((w / "reaped").exists() for w in (p.parent / "workers").glob("*"))
+    ]
+
+
+def pace(dry, scheduled):
+    enabled = (STATE / "enabled").is_file()
+    now = int(time.time())
+    if not dry and not enabled:
+        print("Schedule off. Launched 0 workers.")
+        return
+    previous = (
+        json.loads((STATE / "samples.json").read_text())
+        if (STATE / "samples.json").exists()
+        else {}
+    )
+    existing = runs()
+    if not dry:
+        for run in existing:
+            if now >= int((run / "reset").read_text()) - 300:
+                lifecycle(run, "pause")
+        if scheduled and now - previous.get("checked", 0) < 900:
+            return
+        for run in existing:
+            lifecycle(run, "reap")
+    config = DEFAULTS.copy()
+    if (STATE / "settings.json").is_file():
+        config.update(json.loads((STATE / "settings.json").read_text()))
+    hosts = config["hosts"]
+    if not hosts or len(set(hosts)) != len(hosts) or set(hosts) - WINDOWS.keys():
+        raise ValueError("invalid hosts")
+    for key in ("ci", "review", "host_cap"):
+        if type(config[key]) is not int or config[key] < 0:
+            raise ValueError("invalid capacity setting")
+    readings = {host: read(host, STATE, now) for host in hosts}
+    if not dry:
+        for run in existing:
+            runhost = (
+                (run / "host").read_text().strip()
+                if (run / "host").exists()
+                else "codex"
+            )
+            rows = readings.get(runhost)
+            if not rows or any(
+                r["reason"]
+                or r["used"] is None
+                or r["used"] >= 95
+                or not (0 <= now - r["stamp"] <= 900)
+                for r in rows
+            ):
+                lifecycle(run, "pause")
+    tasks, waiting, green = work(config["repos"], config["draft_workflows"])
+    agents = json.loads(command("orca", "agent", "list", "--json"))["result"]
+    if agents["truncated"]:
+        raise ValueError("incomplete Orca agent list")
+    reserved = set()
+    pending = 0
+    by_host = dict.fromkeys(hosts, 0)
+    for run in runs():
+        runhost = (
+            (run / "host").read_text().strip() if (run / "host").exists() else "codex"
+        )
+        for line in (run / "queue").read_text().splitlines():
+            repo, _, number = line.split("\t")
+            worker = run / "workers" / (repo.replace("/", "@") + "-" + number)
+            if worker.is_dir() and not (worker / "reaped").exists():
+                reserved.add((repo, int(number)))
+                pending += 1
+                if runhost in by_host:
+                    by_host[runhost] += 1
+    tasks = [t for t in tasks if (t[0], t[2]) not in reserved]
+    system = machine()
+    print(
+        f"Memory free={system['available'] // 1048576} MiB, reserve=25%, pressure={system['pressure']}, load={system['load']:.2f}/{system['cores']} CPUs"
+    )
+    print(
+        f"Worker PRs waiting={waiting}/{config['ci']}, green={green}/{config['review']}, outstanding reservations={pending}"
+    )
+    all_limits = {}
+    samples = {"checked": now, "admitted": previous.get("admitted", 0)}
+    ranking = {}
+    deadlines = {}
+    for host in hosts:
+        active = sum(
+            a["agent"] == host and a["state"] == "working" for a in agents["agents"]
+        )
+        rows = readings[host]
+        limits, room = plan(
+            host,
+            rows,
+            previous.get(host, {}),
+            active,
+            now,
+            system,
+            config["ci"] - waiting,
+            config["review"] - green,
+            len(tasks),
+            config["host_cap"],
+        )
+        if 0 <= now - previous.get("admitted", 0) < 900:
+            limits["previous admission"] = 0
+        limits["host"] = max(0, config["host_cap"] - max(active, by_host[host]))
+        all_limits[host] = limits
+        samples[host] = {r["window"]: r for r in rows}
+        ranking[host] = room
+        deadlines[host] = min((r["reset"] for r in rows if r["reset"]), default=0)
+        for row in rows:
+            target = row["target"]
+            print(
+                f"{host} {row['window']} used={row['used'] if row['used'] is not None else 'unknown'}% "
+                f"target={round(target, 2) if target is not None else 'unknown'}% reset={row['reset'] or 'unknown'} "
+                f"source={row['source']} rate={row['rate'] or 'unknown'} pts/worker/min {row['reason'] or ''}"
+            )
+        if not dry:
+            for run in existing:
+                runhost = (
+                    (run / "host").read_text().strip()
+                    if (run / "host").exists()
+                    else "codex"
+                )
+                if runhost != host:
+                    continue
+                unsafe = any(
+                    r["reason"]
+                    or r["used"] is None
+                    or r["used"] >= 95
+                    or not (0 <= now - r["stamp"] <= 900)
+                    or (r["rate"] and r["used"] + r["rate"] * active * 15 >= 95)
+                    for r in rows
+                )
+                lifecycle(
+                    run,
+                    "pause"
+                    if unsafe or now >= int((run / "reset").read_text()) - 300
+                    else "tick",
+                )
+    if not dry:
+        write(STATE / "samples.json", json.dumps(samples).encode())
+    for host in sorted(hosts, key=ranking.get, reverse=True):
+        limits = all_limits[host]
+        limits.update(
+            ci=max(0, config["ci"] - waiting - pending),
+            review=max(0, config["review"] - green - pending),
+            backlog=len(tasks),
+        )
+        cost = system["cost"].get(host, 0)
+        limits["machine"] = min(
+            limits["machine"],
+            max(0, system["available"] - system["total"] // 4) // cost if cost else 0,
+        )
+        count = min(limits.values())
+        binding = ",".join(k for k, v in limits.items() if v == count)
+        print(
+            f"{host} RSS={cost // 1048576} MiB "
+            + " ".join(f"{k}={v}" for k, v in limits.items())
+            + f" binding={binding} workers={count}"
+        )
+        for _ in range(count):
+            repo, selector, number = tasks.pop(0)
+            if (
+                not dry
+                and (STATE / "enabled").exists()
+                and time.time() < deadlines[host] - 300
+            ):
+                run = STATE / "runs" / f"{repo.replace('/', '@')}-{number}"
+                run.mkdir(parents=True, exist_ok=False)
+                (run / "workers").mkdir()
+                (run / "answers").mkdir()
+                (run / "queue").write_text(f"{repo}\t{selector}\t{number}\n")
+                (run / "host").write_text(host)
+                (run / "reset").write_text(str(deadlines[host]))
+                samples["admitted"] = now
+                write(STATE / "samples.json", json.dumps(samples).encode())
+                lifecycle(run, "launch")
+            pending += 1
+            system["available"] -= cost
+            for other in hosts:
+                all_limits[other]["machine"] = max(0, all_limits[other]["machine"] - 1)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("action", choices=["pace", "schedule"])
+    parser.add_argument("mode", nargs="?", choices=["on", "off"])
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--scheduled", action="store_true")
+    args = parser.parse_args()
+    os.umask(0o077)
+    if args.dry_run:
+        pace(True, False)
+        return
+    if args.action == "pace" and not (STATE / "enabled").exists():
+        pace(False, False)
+        return
+    STATE.mkdir(parents=True, exist_ok=True)
+    with (STATE / "pace.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            sys.exit("Another pace check is active")
+        if args.action == "schedule" and args.mode:
+            schedule(args.mode)
+        elif args.action == "pace":
+            pace(False, args.scheduled)
+        else:
+            parser.error("schedule requires on or off")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except subprocess.SubprocessError:
+        sys.exit("Quota check incomplete: required host or repository command failed")

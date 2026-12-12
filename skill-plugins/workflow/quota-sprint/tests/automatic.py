@@ -1,0 +1,171 @@
+"""Exercise the same pace entry point with bounded synthetic probes."""
+
+import contextlib
+import io
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import pace
+import usage
+
+NOW = 1800000000
+
+
+class Admission(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.rows = [
+            usage.window("codex", n, "fixture", 12, NOW + seconds, NOW)
+            for n, seconds in (("weekly", 302400), ("5-hour", 9000))
+        ]
+        self.system = dict(
+            available=1000,
+            total=1000,
+            pressure=1,
+            cost={"codex": 10},
+            cores=100,
+            load=0,
+        )
+        self.conf = dict(hosts=["codex"], ci=90, review=90, host_cap=90)
+        self.tasks = [("sample/repo", "repo", i + 1) for i in range(90)]
+        self.waiting = self.green = 0
+
+    def check(self, dry=True):
+        (self.root / "settings.json").write_text(json.dumps(self.conf))
+        samples = {
+            r["window"]: dict(r, stamp=NOW - 600, used=10, active=1) for r in self.rows
+        }
+        (self.root / "samples.json").write_text(json.dumps({"codex": samples}))
+        output = io.StringIO()
+        agents = {
+            "result": {
+                "agents": [{"agent": "codex", "state": "working"}],
+                "truncated": False,
+            }
+        }
+        with (
+            patch.object(pace, "STATE", self.root),
+            patch.object(pace.time, "time", return_value=NOW),
+            patch.object(pace, "machine", return_value=self.system),
+            patch.object(pace, "command", return_value=json.dumps(agents)),
+            patch.object(
+                pace, "work", return_value=(self.tasks, self.waiting, self.green)
+            ),
+            patch.object(pace, "read", return_value=self.rows),
+            patch.object(pace, "lifecycle") as launch,
+            contextlib.redirect_stdout(output),
+        ):
+            pace.pace(dry, False)
+            if dry or not (self.root / "enabled").exists():
+                launch.assert_not_called()
+        return output.getvalue()
+
+    def test_behind(self):
+        self.assertIn("workers=10", self.check())
+        self.assertFalse((self.root / "runs").exists())
+
+    def test_off(self):
+        self.assertIn("Launched 0", self.check(False))
+
+    def test_ahead(self):
+        self.rows[0]["used"] = 50
+        self.assertIn("binding=usage:weekly workers=0", self.check())
+
+    def test_short_window_cap_and_pause(self):
+        self.rows[1]["used"] = 95
+        self.assertIn("workers=0", self.check())
+        self.rows[1].update(used=12, reset=NOW + 300)
+        self.assertIn("workers=0", self.check())
+
+    def test_limits(self):
+        for key in ("machine", "ci", "review", "backlog", "host"):
+            with self.subTest(key=key):
+                self.setUp()
+                if key == "machine":
+                    self.system["pressure"] = 2
+                if key == "ci":
+                    self.waiting = 90
+                if key == "review":
+                    self.green = 90
+                if key == "backlog":
+                    self.tasks = []
+                if key == "host":
+                    self.conf["host_cap"] = 1
+                self.assertIn("binding=" + key + " workers=0", self.check())
+
+    def test_admitted_once(self):
+        self.tasks = self.tasks[:1]
+        (self.root / "enabled").touch()
+        self.assertIn("workers=1", self.check(False))
+        with patch.object(pace, "STATE", self.root):
+            run = next((self.root / "runs").iterdir())
+            self.assertEqual((run / "host").read_text(), "codex")
+
+    def test_extra_billing(self):
+        self.rows[0]["reason"] = "credits or overage"
+        self.assertIn("workers=0", self.check())
+
+
+class Readers(unittest.TestCase):
+    def test_kimi(self):
+        now = 1797082287
+        rows = usage.parse_kimi(
+            "Weekly: no weekly limit reported for this plan\n5-hour: 84/100 quota units left (84.38%); resets Sat Dec 12 15:48 UTC\nMonthly: 77.55% quota left; resets Fri Jan 8 21:48 UTC",
+            now,
+        )
+        self.assertEqual(
+            [(r["used"], r["reset"]) for r in rows],
+            [(15.62, 1797090480), (22.45, 1799444880)],
+        )
+        self.assertTrue(all(r["reason"] for r in usage.parse_kimi("", now)))
+
+    def test_claude(self):
+        record = {
+            "rate_limits": {"five_hour": {"used_percentage": 20, "resets_at": NOW}}
+        }
+        short, long = usage.claude(record, NOW)
+        self.assertEqual(short["used"], 20)
+        self.assertIsNotNone(long["reason"])
+        record["rate_limits"]["spend_limit"] = {}
+        self.assertIsNotNone(usage.claude(record, NOW)[0]["reason"])
+
+    def test_codex(self):
+        with (
+            tempfile.TemporaryDirectory() as root,
+            patch.dict(os.environ, CODEX_SESSIONS=root),
+        ):
+            self.assertTrue(all(r["reason"] for r in usage.codex()))
+            day = Path(root) / "2027/01/15"
+            day.mkdir(parents=True)
+            (day / "session.jsonl").write_text(
+                json.dumps(
+                    {
+                        "timestamp": "2027-01-15T08:00:00Z",
+                        "rate_limits": {
+                            "primary": {
+                                "window_minutes": 300,
+                                "resets_at": NOW,
+                                "used_percent": 23,
+                            },
+                            "secondary": {
+                                "window_minutes": 10080,
+                                "resets_at": NOW,
+                                "used_percent": 30,
+                            },
+                        },
+                    }
+                )
+            )
+            self.assertEqual([r["used"] for r in usage.codex()], [23, 30])
+
+
+if __name__ == "__main__":
+    unittest.main()

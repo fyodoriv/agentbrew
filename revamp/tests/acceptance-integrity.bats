@@ -707,6 +707,27 @@ pr_edit() { jq "$1" "$T/gh-prs.json" >"$T/p2" && mv "$T/p2" "$T/gh-prs.json"; }
   [ "$status" -eq 2 ]
 }
 
+@test "S05 unavailable evidence: a failed or partial commit-id read is incomplete, never judged" {
+  pr_body "Closes #12"$'\n\n'"$(two_rounds)"; stub_gh
+  run story_S05; [ "$status" -eq 0 ]
+  GH_COMMITS_FAIL=1 run story_S05
+  [ "$status" -eq 2 ]; [[ "$output" == *"could not read the commits of merged PRs"* ]]
+  GH_COMMITS_DROP=7 run story_S05
+  [ "$status" -eq 2 ]; [[ "$output" == *"no commit ids for #7"* ]]
+}
+
+@test "S05 query size: merged-PR reads stay under the GitHub node limit (#1779)" {
+  # GitHub counts a connection's nodes as the product of the page sizes down to it.
+  local nodes
+  nodes="$(grep -oE '(first|last): *[0-9]+' <<<"$PR_COMMITS_QUERY" | grep -oE '[0-9]+$' | awk 'BEGIN {p = 1} {p *= $1; s += p} END {print s}')"
+  [ "$nodes" -eq 10100 ]
+  # gh pr list --json commits also reads 100 authors a commit: 1,000,000 nodes a page
+  [[ ",$MERGED_PR_FIELDS," != *",commits,"* ]]
+  stub_gh
+  run gh pr list -R fixture/one --json number,commits
+  [ "$status" -eq 1 ]; [[ "$output" == *"maximum limit of 500,000"* ]]
+}
+
 @test "S05 unavailable evidence: no gh is incomplete" {
   run story_S05
   [ "$status" -eq 2 ]
@@ -2728,6 +2749,11 @@ open_prs_older_7d|health|prs|down|0' run_metrics --dry-run
   jq -n --argjson g "$good" --argjson b "$bad" '[$g, $b]' >"$T/gh-prs.json"
   REVAMP_GAUGES='prs_14d_two_judges_pct|S05|pct|up|100' run_metrics --dry-run
   gauge prs_14d_two_judges_pct | jq -e '.readable == true and .value == 50'
+  # a PR the commit-id query did not return, or a failed query, is unreadable, never judged
+  GH_COMMITS_DROP=2 REVAMP_GAUGES='prs_14d_two_judges_pct|S05|pct|up|100' run_metrics --dry-run
+  gauge prs_14d_two_judges_pct | jq -e '.readable == false'
+  GH_COMMITS_FAIL=1 REVAMP_GAUGES='prs_14d_two_judges_pct|S05|pct|up|100' run_metrics --dry-run
+  gauge prs_14d_two_judges_pct | jq -e '.readable == false'
   # cohort: the bad PR merged before the gate went on reads 100, not 50
   jq '.[1].mergedAt = "2026-10-01T11:59:59Z"' "$T/gh-prs.json" >"$T/p2" && mv "$T/p2" "$T/gh-prs.json"
   REVAMP_GAUGES='prs_14d_two_judges_pct|S05|pct|up|100' run_metrics --dry-run

@@ -149,8 +149,10 @@ the hidden time was a median 84 s and a p90 582 s
 1. **First failure.** The watcher exits 1 on the first failed job. It prints
    the job name, its link and its failed log lines. It never cancels the run.
 2. **Fix.** Reproduce that failure locally and fix the cause. Do not push yet.
-3. **More failures.** Run the same watcher command with `--rest`. It waits
-   for the other jobs and lists every failure in one list.
+3. **More failures.** Run the same watcher command with `--rest`, in the
+   background. Set the background timeout at least as long as the watcher's
+   own limit, or the tool stops the wait first. It waits for the other jobs
+   and lists every failure in one list.
 4. **Fold or push.** Fold each listed failure into the same fix, then push
    once. If `--rest` lists nothing new, push the fix.
 

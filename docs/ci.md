@@ -246,8 +246,11 @@ names the watcher.
 1. The watcher exits 1 on the first failed job and prints its failed log lines. It never
    cancels the run, so the other jobs keep going.
 2. Reproduce that failure locally with the failing step's command, and fix the cause.
-3. Before you push, run the same watcher command with `--rest`. It waits for the other jobs
-   and lists every failure. Fold them into the same fix, then push once.
+3. Before you push, run the same watcher command with `--rest`, in the background. It waits
+   for the other jobs and lists every failure. Fold them into the same fix, then push once.
+   Give the background run a time limit at least as long as the watcher's own limit
+   (`--timeout`, default 2700 s). The hook blocks a background watcher whose stated limit
+   (a `timeout N` wrapper or `--timeout`) is longer than the tool's background limit.
 4. Never push an empty commit to start the run again.
 
 ## Turn it off or on

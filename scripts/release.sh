@@ -74,7 +74,7 @@ fi
 git add package.json package-lock.json src/cli.ts
 git commit -m "chore: release v$NEW_VERSION"
 git tag "v$NEW_VERSION"
-git push && git push --tags
+git push --atomic origin HEAD "refs/tags/v$NEW_VERSION"
 
 echo "✅ Pushed v$NEW_VERSION"
 

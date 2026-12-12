@@ -50,6 +50,18 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Verify tags on package version changes
+        if: env.MAC_SMOKE != 'true'
+        run: |
+          bash scripts/check-version-tags.test.sh
+          case "$GITHUB_EVENT_NAME" in
+            pull_request) bash scripts/check-version-tags.sh HEAD^1..HEAD ;;
+            push)
+              before=$(jq -er '.before' "$GITHUB_EVENT_PATH")
+              bash scripts/check-version-tags.sh "$before..HEAD"
+              ;;
+          esac
+
       - name: Run Mac launchd handover controls
         if: env.MAC_SMOKE == 'true'
         run: |

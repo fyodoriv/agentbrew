@@ -1357,6 +1357,13 @@ Unavailable marketplace metadata is not proof that a mod was retired.
 
 ### Publishing to npm
 
+Each commit that changes the root `package.json` version must carry its matching
+`v<version>` tag. The release scripts push the commit and its tag together.
+CI checks the commits introduced by each PR or push to main. For the daily
+report, fetch main and the release tags, then run
+`bash scripts/check-version-tags.sh --since=30.days origin/main`. It lists
+each missing or misplaced tag and exits with an error if it finds one.
+
 The `Auto-release` workflow bumps the patch version on `main`, commits `release: vX.Y.Z [skip ci]`, and pushes a tag. It starts only by hand (`workflow_dispatch`), never on a push, and only when GitHub Actions is on for the repo. **npm publish is manual** (2FA OTP + maintainer credentials).
 
 ```bash

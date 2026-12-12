@@ -95,9 +95,27 @@ set_upstream() { # id=value ...: replace the upstream_pr cell of fixture manifes
   done
 }
 
+# Shared head of every gh stub that serves merged PRs from $FIX/gh-prs.json.
+# Like GitHub, a PR list that asks for commits fails on the 500,000-node limit
+# (#1779). The commit-id query (helpers PR_COMMITS_QUERY) answers from the same
+# fixture; GH_COMMITS_DROP=<n> leaves PR n out, GH_COMMITS_FAIL=1 fails it.
+read -r -d '' GH_PRS_STUB <<'EOF' || true
+case " $* " in " pr list "*" --json "*commits*)
+  echo "GraphQL: By the time this query traverses to the authors connection, it is requesting up to 1,000,000 possible nodes which exceeds the maximum limit of 500,000." >&2
+  exit 1 ;;
+esac
+if [ "$1 $2" = "api graphql" ]; then
+  [ -z "$GH_COMMITS_FAIL" ] || { echo "GraphQL: something went wrong" >&2; exit 1; }
+  jq -c --argjson drop "${GH_COMMITS_DROP:-null}" '{data: {search: {pageInfo: {hasNextPage: false, endCursor: null},
+    nodes: [.[] | select(.number != $drop) | {number, commits: {nodes: [(.commits // [])[] | {commit: {oid}}]}}]}}}' "$FIX/gh-prs.json"
+  exit
+fi
+EOF
+stub_gh_prs() { stub gh < <(printf '%s\n' "$GH_PRS_STUB"; cat); } # body on stdin, after the shared head
+
 stub_gh() { # pr list, issue list and pr view read fixture files; GH_FAIL=1 fails
   # pr-states lines: <url> <STATE> <title words...>
-  stub gh <<'EOF'
+  stub_gh_prs <<'EOF'
 [ -z "$GH_FAIL" ] || { echo "error connecting to api.github.com" >&2; exit 1; }
 case "$1 $2" in
   "pr list") cat "$FIX/gh-prs.json" ;;
@@ -693,6 +711,27 @@ pr_edit() { jq "$1" "$T/gh-prs.json" >"$T/p2" && mv "$T/p2" "$T/gh-prs.json"; }
   pr_body 'x'; stub_gh; export GH_FAIL=1
   run story_S05
   [ "$status" -eq 2 ]
+}
+
+@test "S05 unavailable evidence: a failed or partial commit-id read is incomplete, never judged" {
+  pr_body "Closes #12"$'\n\n'"$(two_rounds)"; stub_gh
+  run story_S05; [ "$status" -eq 0 ]
+  GH_COMMITS_FAIL=1 run story_S05
+  [ "$status" -eq 2 ]; [[ "$output" == *"could not read the commits of merged PRs"* ]]
+  GH_COMMITS_DROP=7 run story_S05
+  [ "$status" -eq 2 ]; [[ "$output" == *"no commit ids for #7"* ]]
+}
+
+@test "S05 query size: merged-PR reads stay under the GitHub node limit (#1779)" {
+  # GitHub counts a connection's nodes as the product of the page sizes down to it.
+  local nodes
+  nodes="$(grep -oE '(first|last): *[0-9]+' <<<"$PR_COMMITS_QUERY" | grep -oE '[0-9]+$' | awk 'BEGIN {p = 1} {p *= $1; s += p} END {print s}')"
+  [ "$nodes" -eq 10100 ]
+  # gh pr list --json commits also reads 100 authors a commit: 1,000,000 nodes a page
+  [[ ",$MERGED_PR_FIELDS," != *",commits,"* ]]
+  stub_gh
+  run gh pr list -R fixture/one --json number,commits
+  [ "$status" -eq 1 ]; [[ "$output" == *"maximum limit of 500,000"* ]]
 }
 
 @test "S05 unavailable evidence: no gh is incomplete" {
@@ -2787,7 +2826,7 @@ owner_decisions_overdue|health|decisions|down|0' run_metrics --dry-run
 }
 
 stub_gh_files() { # gh pr list / run list read $T/gh-prs.json and $T/gh-runs.json
-  stub gh <<'SH'
+  stub_gh_prs <<'SH'
 case "$1 $2" in "pr list") cat "$FIX/gh-prs.json" ;; "run list") cat "$FIX/gh-runs.json" ;; *) exit 1 ;; esac
 SH
 }
@@ -2819,6 +2858,11 @@ open_prs_older_7d|health|prs|down|0' run_metrics --dry-run
   jq -n --argjson g "$good" --argjson b "$bad" '[$g, $b]' >"$T/gh-prs.json"
   REVAMP_GAUGES='prs_14d_two_judges_pct|S05|pct|up|100' run_metrics --dry-run
   gauge prs_14d_two_judges_pct | jq -e '.readable == true and .value == 50'
+  # a PR the commit-id query did not return, or a failed query, is unreadable, never judged
+  GH_COMMITS_DROP=2 REVAMP_GAUGES='prs_14d_two_judges_pct|S05|pct|up|100' run_metrics --dry-run
+  gauge prs_14d_two_judges_pct | jq -e '.readable == false'
+  GH_COMMITS_FAIL=1 REVAMP_GAUGES='prs_14d_two_judges_pct|S05|pct|up|100' run_metrics --dry-run
+  gauge prs_14d_two_judges_pct | jq -e '.readable == false'
   # cohort: the bad PR merged before the gate went on reads 100, not 50
   jq '.[1].mergedAt = "2026-10-01T11:59:59Z"' "$T/gh-prs.json" >"$T/p2" && mv "$T/p2" "$T/gh-prs.json"
   REVAMP_GAUGES='prs_14d_two_judges_pct|S05|pct|up|100' run_metrics --dry-run
@@ -2842,7 +2886,7 @@ open_prs_older_7d|health|prs|down|0' run_metrics --dry-run
 gh_store_fixture() { # n merged PRs in $T/gh-prs.json; gh logs each call to $T/gh-calls; the default 10-minute reuse is on
   metrics_fixture
   unset REVAMP_GH_CACHE_TTL
-  stub gh <<'SH'
+  stub_gh_prs <<'SH'
 echo "$1 $2" >>"$FIX/gh-calls"
 case "$1 $2" in "pr list") cat "$FIX/gh-prs.json" ;; "run list") cat "$FIX/gh-runs.json" ;; *) exit 1 ;; esac
 SH

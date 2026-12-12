@@ -28,6 +28,12 @@ Each run keeps the reads that worked in `~/.cache/revamp/gh/` (owner-only files;
 
 Reads that do not go through `gh` (git, npm, brew) and the career-ops pin check are not kept.
 
+### Merged-PR commits are a second, small read
+
+The merged-PR list leaves out `commits`. With it, `gh pr list` asks GitHub for 100 authors of each of 100 commits of each of 100 PRs a page. That is 1,000,000 nodes, over GitHub's 500,000-node limit, so every read failed (#1779).
+Story S05 and `prs_14d_two_judges_pct` need the commit ids. They read them with one GraphQL search per repo (`PR_COMMITS_QUERY` in `tests/helpers.bash`): 10,100 nodes a page, the newest 100 commits of each PR.
+A listed PR that this search does not return makes S05 incomplete and the gauge unreadable. It is never judged with no commits.
+
 ## What is sent
 
 Two events, both content-free:

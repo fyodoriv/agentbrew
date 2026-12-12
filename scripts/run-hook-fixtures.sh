@@ -51,6 +51,9 @@ fi
 fixture_log_dir="$(mktemp -d "${TMPDIR:-/tmp}/hook-fixtures.XXXXXX")"
 trap 'rm -rf "$fixture_log_dir"' EXIT
 export HOOK_DECISIONS_LOG="$fixture_log_dir/hook-decisions.jsonl"
+# A report-only week on this machine must not turn a fixture block into a pass
+# (HOOK_FIXTURES_HOST_ENV=1 keeps the real HOME).
+export HOOK_REPORT_ONLY_FILE=/dev/null
 
 # Run each fixture the way a stock Mac runs hooks: /bin/bash (3.2 on macOS),
 # BSD tools from /usr/bin:/bin, Apple's /usr/bin/jq when present, and an empty

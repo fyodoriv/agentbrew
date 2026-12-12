@@ -1466,12 +1466,12 @@ run_receipt() { # tsv: the receipt run.sh writes for it
   [ "$status" -eq 0 ]
   jq -r .questions <<<"$output" | grep -q '<td>U5</td>.*<td>closed</td>'
   # an unset rollout date and an unmeasured guard each need a row
-  grep -v -e '^first_rule_change' -e '^#1675' "$pre" >"$T/pre.tsv"
-  awk -F'\t' -v OFS='\t' '{ sub(/,first_rule_change/, "", $4); sub(/,#1675/, "", $4) } { print }' "$str" >"$T/str.tsv"
+  grep -v -e '^first_rule_change' -e '^#1676' "$pre" >"$T/pre.tsv"
+  awk -F'\t' -v OFS='\t' '{ sub(/,first_rule_change/, "", $4); sub(/,#1676/, "", $4) } { print }' "$str" >"$T/str.tsv"
   run python3 -I "$REAL_DIR/dashboard_prestart.py" "$T/pre.tsv" "$T/str.tsv"
   [ "$status" -eq 1 ]
   [[ "$output" == *"rollout date first_rule_change is unset and has no prestart row"* ]]
-  [[ "$output" == *"METRICS.md 'Not measured yet' names #1675, which has no prestart row"* ]]
+  [[ "$output" == *"METRICS.md 'Not measured yet' names #1676, which has no prestart row"* ]]
   # an active task, gate or decision without an owner or a task
   awk -F'\t' -v OFS='\t' '$1 == "#1670" { $4 = "-" } $1 == "D3" { $5 = "-" } { print }' "$pre" >"$T/pre.tsv"
   run python3 -I "$REAL_DIR/dashboard_prestart.py" "$T/pre.tsv" "$str"
@@ -3617,4 +3617,119 @@ JSON
   [ "$status" -eq 64 ]
   run bash "$REAL_DIR/split-fixes.sh" --weeks 1
   [ "$status" -eq 64 ]
+}
+
+# -- hook false blocks before each M6 port (#1675) ----------------------------
+hfb() { run bash "$REAL_DIR/hook-false-blocks.sh" "$@"; }
+hfb_row() { # timestamp hook [session] [decision]: one decision-log row
+  mkdir -p "$T/home/.cache/agentbrew"
+  jq -nc --arg t "$1" --arg h "$2" --arg s "${3-s1}" --arg d "${4:-would-block}" \
+    '{timestamp: $t, hookId: $h, decision: $d, reason: "blocked: rm -rf ~/private/x"} + (if $s == "" then {} else {sessionId: $s} end)' \
+    >>"$T/home/.cache/agentbrew/hook-decisions.jsonl"
+}
+hfb_weeks() { # "hook since until"...
+  mkdir -p "$T/home/.config/agentbrew"
+  { printf 'hook\tsince\tuntil\n'; [ $# -eq 0 ] || printf '%s\n' "$@" | tr ' ' '\t'; } >"$T/home/.config/agentbrew/hook-report-only.tsv"
+}
+hfb_id() { bash "$REAL_DIR/hook-false-blocks.sh" list | awk -F'\t' -v n="$1" 'NR == n { print $1 }'; }
+
+@test "hook false blocks: a report-only week turns a block into a logged would-block, then ends" {
+  local lib="$REAL_DIR/../hooks/lib/verdict.sh" log="$T/home/.cache/agentbrew/hook-decisions.jsonl" id
+  id="$(awk '/^  - id:/ { print $3; exit }' "$REAL_DIR/../hooks/manifest.yaml")"
+  export HOME="$T/home" HOOK_DECISIONS_LOG="$log" HOOK_REPORT_ONLY_FILE="$T/home/.config/agentbrew/hook-report-only.tsv"
+  block() { run bash -c 'source "$1"; INPUT="{\"session_id\":\"s1\"}"; verdict_block "$2" "blocked: x"' _ "$lib" "$1"; }
+  # no file: the hook blocks
+  block "$id"; [ "$status" -eq 2 ]
+  hfb start not-a-hook; [ "$status" -eq 64 ]
+  hfb start "$id" --days 0; [ "$status" -eq 64 ]
+  hfb start "$id"; [ "$status" -eq 0 ]; [[ "$output" == *"report-only from"* ]]
+  hfb start "$id"; [ "$status" -eq 1 ]; [[ "$output" == *"already has a report-only week"* ]]
+  # in its week the hook lets the call run and logs a would-block; another hook still blocks
+  block "$id"; [ "$status" -eq 0 ]; [ -z "$output" ]
+  block other-hook; [ "$status" -eq 2 ]
+  [ "$(jq -r 'select(.hookId != "other-hook") | .decision' "$log" | tail -1)" = would-block ]
+  [ "$(jq -r 'select(.hookId == "other-hook") | .decision' "$log")" = block ]
+  # a week that has ended, a week that has not started, and a malformed file all block
+  hfb_weeks "$id 2020-01-01 2020-01-07"; block "$id"; [ "$status" -eq 2 ]
+  hfb_weeks "$id 2999-01-01 2999-01-07"; block "$id"; [ "$status" -eq 2 ]
+  printf 'hook\tsince\n%s\t2020-01-01\n' "$id" >"$HOOK_REPORT_ONLY_FILE"; block "$id"; [ "$status" -eq 2 ]
+  printf '%s\t2020-01-01\t2999-01-01\n' "$id" >"$HOOK_REPORT_ONLY_FILE"; block "$id"; [ "$status" -eq 2 ]
+  HOOK_REPORT_ONLY_FILE=/dev/null block "$id"; [ "$status" -eq 2 ]
+}
+
+@test "hook false blocks: marks decide the count per hook, and ready gates the port" {
+  export REVAMP_NOW_EPOCH=1796650000 # 2026-12-07
+  hfb report; [ "$status" -eq 1 ]; [[ "$output" == *"no report-only week yet"* ]]
+  hfb ready hook-a; [ "$status" -eq 1 ]
+  hfb_weeks "hook-a 2026-11-28 2026-12-04" "hook-b 2026-12-05 2026-12-11"
+  hfb_row 2026-12-01T10:00:00.000Z hook-a
+  hfb_row 2026-12-02T10:00:00.000Z hook-a
+  hfb_row 2026-12-06T10:00:00.000Z hook-b
+  hfb_row 2026-12-06T11:00:00.000Z hook-b "" # a fixture run without a session: not counted
+  hfb_row 2026-12-06T12:00:00.000Z hook-b s1 block # a real block is not a would-block
+  hfb_row 2026-12-05T10:00:00.000Z hook-a # after hook-a's week: outside its count
+  hfb list; [ "$status" -eq 0 ]; [ "$(wc -l <<<"$output" | tr -d ' ')" -eq 4 ]
+  [[ "$output" == *$'\ts1\tblocked: rm -rf ~/private/x'* ]]
+  hfb list --hook hook-b; [ "$(wc -l <<<"$output" | tr -d ' ')" -eq 1 ]
+  hfb ready hook-a; [ "$status" -eq 1 ]; [[ "$output" == *"2 of 2 would-blocks have no mark"* ]]
+  local a1 a2 b1
+  a1="$(hfb_id 1)"; a2="$(hfb_id 2)"; b1="$(hfb_id 3)"
+  hfb mark "$a1" wrong --by judge:kimi; [ "$status" -eq 0 ]; [[ "$output" == *"(hook-a): wrong, by judge:kimi"* ]]
+  hfb mark "$a2" maybe; [ "$status" -eq 64 ]
+  hfb mark 000000000000 right; [ "$status" -eq 1 ]
+  hfb mark "$a2" right --by someone; [ "$status" -eq 64 ]
+  hfb mark "$a2" right; [ "$status" -eq 0 ]
+  hfb ready hook-a; [ "$status" -eq 0 ]; [[ "$output" == "hook-a: 1 false blocks in 2 would-blocks (2026-11-28 to 2026-12-04)" ]]
+  hfb ready hook-b; [ "$status" -eq 1 ]; [[ "$output" == *"has not ended"* ]]
+  hfb report; [ "$status" -eq 0 ]
+  [[ "$output" == *$'hook-a\t2026-11-28\t2026-12-04\tended\t2\t1\t1\t0\t1'* ]]
+  [[ "$output" == *$'hook-b\t2026-12-05\t2026-12-11\trunning\t1\t0\t0\t1\tnot readable yet'* ]]
+  # the last mark of a row decides
+  hfb mark "$a1" right; hfb ready hook-a; [[ "$output" == "hook-a: 0 false blocks in 2 would-blocks"* ]]
+  # hook-b's week ends with every row marked: ready
+  hfb mark "$b1" wrong
+  REVAMP_NOW_EPOCH=$((1796650000 + 5 * 86400)) hfb ready hook-b
+  [ "$status" -eq 0 ]; [[ "$output" == "hook-b: 1 false blocks in 1 would-blocks"* ]]
+  # malformed evidence is never a count
+  printf 'bad\n' >"$T/home/.local/state/revamp/hook-block-marks.tsv"
+  hfb report; [ "$status" -eq 2 ]
+  hfb ready hook-a; [ "$status" -eq 2 ]
+}
+
+@test "metrics: hook_false_blocks_7d keeps unreadable apart from 0" {
+  metrics_fixture
+  local g='hook_false_blocks_7d|health|blocks|down|0'
+  unreadable() { REVAMP_GAUGES="$g" run_metrics --dry-run; [ "$status" -eq 0 ]; gauge hook_false_blocks_7d | jq -e '.readable == false and (has("value") | not)'; }
+  reads() { REVAMP_GAUGES="$g" run_metrics --dry-run; [ "$status" -eq 0 ]; gauge hook_false_blocks_7d | jq -e --argjson v "$1" '.readable == true and .value == $v'; }
+  # no report-only week yet, a week that has not started, or no hook log: no evidence
+  unreadable
+  hfb_weeks; unreadable
+  hfb_weeks "hook-a 2026-12-08 2026-12-14"; hfb_row 2026-12-01T10:00:00.000Z hook-a s1 allow; unreadable
+  hfb_weeks "hook-a 2026-12-01 2026-12-07"
+  rm "$T/home/.cache/agentbrew/hook-decisions.jsonl"; unreadable
+  # a week with no would-block reads 0 (the pivot case)
+  hfb_row 2026-12-01T10:00:00.000Z hook-a s1 allow
+  reads 0
+  # a row with no mark is never a low count
+  hfb_row 2026-12-02T10:00:00.000Z hook-a
+  hfb_row 2026-12-03T10:00:00.000Z hook-a
+  hfb_row 2026-11-20T10:00:00.000Z hook-a # older than 7 days: outside the gauge
+  unreadable
+  export REVAMP_NOW_EPOCH=1796650000
+  bash "$REAL_DIR/hook-false-blocks.sh" mark "$(hfb_id 2)" wrong
+  unreadable
+  bash "$REAL_DIR/hook-false-blocks.sh" mark "$(hfb_id 2)" right
+  unreadable
+  bash "$REAL_DIR/hook-false-blocks.sh" mark "$(hfb_id 1)" right
+  reads 1
+  gauge hook_false_blocks_7d | jq -e '.success_met == false and (has("pivot_met") | not) and .story == "health"'
+  # the event holds no hook id, reason or session
+  run grep -e hook-a -e private "$M/events.jsonl"; [ "$status" -eq 1 ]
+  # a would-block row that cannot be parsed, or a malformed marks or weeks file: unreadable
+  echo '{"decision":"would-block", broken' >>"$T/home/.cache/agentbrew/hook-decisions.jsonl"; unreadable
+  sed -i.bak '$d' "$T/home/.cache/agentbrew/hook-decisions.jsonl"; rm "$T/home/.cache/agentbrew/hook-decisions.jsonl.bak"; reads 1
+  cp "$T/home/.local/state/revamp/hook-block-marks.tsv" "$T/marks.ok"
+  printf 'x\thook-a\tmaybe\towner\t2026-12-07\n' >>"$T/home/.local/state/revamp/hook-block-marks.tsv"; unreadable
+  cp "$T/marks.ok" "$T/home/.local/state/revamp/hook-block-marks.tsv"; reads 1
+  hfb_weeks "hook-a 2026-12-07 2026-12-01"; unreadable
 }

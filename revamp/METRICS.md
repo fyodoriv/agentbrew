@@ -102,6 +102,22 @@ These answer "are our repos going well?" outside any one story.
 | `ci_minutes_per_merge_7d` | the revamp does not buy speed with CI time | trend: flat or down; pivot: up 25% from the first run for 2 weeks, so find the slow job first |
 | `owner_decisions_open` | execution never waits on the owner by surprise; every wait has a due date (`decisions.tsv`) | a count to read, not a target: each pending row closes by its due date |
 | `owner_decisions_overdue` | the same, past the due date | 0; pivot: 1 or more, so the daily report puts it first and the blocked stream stops |
+| `hook_false_blocks_7d` | hooks that block wrongly cost the owner time, so the M6 port order follows the false blocks each hook logged in its report-only week ([below](#hook-false-blocks)) | a count to read, not a target: readable for each hook before its M6 port starts; pivot: no hook logs a would-block in its week, so order the ports by churn only |
+
+### Hook false blocks
+
+A false block is a call that a hook stopped and should not have. Each hook gets a report-only week before its M6 port:
+
+1. Start the week: `bash revamp/hook-false-blocks.sh start <hook>`. For 7 days (UTC) the hook does not block. It logs each call it would have blocked as a `would-block` row in the hook decision log. The day after, it blocks again by itself.
+2. Mark each row. `bash revamp/hook-false-blocks.sh list` prints the rows with no mark: id, time, hook, session and the hook's message. The owner or a judge runs `bash revamp/hook-false-blocks.sh mark <id> right` (the block was correct) or `mark <id> wrong` (a false block). A judge adds `--by judge:<name>`.
+3. Read the result. `bash revamp/hook-false-blocks.sh report` prints one line per hook: its week, would-blocks, right, wrong, no mark, and its false-block count.
+4. Before a hook's M6 port starts, `bash revamp/hook-false-blocks.sh ready <hook>` must exit 0. It does when the week has ended and every row of it has a mark.
+
+- The gauge `hook_false_blocks_7d` is the number of rows marked `wrong` in the last 7 days, over all hooks. Only this number is sent.
+- It is not readable before the first week starts, while a row of the last 7 days has no mark, or when a file is malformed. It is never sent as 0 then.
+- Only rows from a real agent session count. The rows hold hook messages, which can quote commands and paths, so they stay on this Mac.
+- A hook in its week lets every call run. Start a week for a hook that guards data or secrets only when the owner says yes.
+- Files: the weeks are in `~/.config/agentbrew/hook-report-only.tsv` (`hook`, `since`, `until`), the marks in `~/.local/state/revamp/hook-block-marks.tsv` (`id`, `hook`, `mark`, `by`, `date`; the last line per id decides).
 
 ## Daily report checks
 
@@ -113,9 +129,8 @@ These rule checks go in the daily report, not to PostHog.
 
 ## Not measured yet
 
-Two guards have no data source yet. Each has a task with a milestone, so neither is forgotten:
+One guard has no data source yet. It has a task with a milestone, so it is not forgotten:
 
-- Hook false blocks: logged in each hook's report-only week, before its M6 port ([#1675](https://github.com/fyodoriv/agentbrew/issues/1675)).
 - Agent hours per merged PR: a field in the upkeep report from M3, read at M15 ([#1676](https://github.com/fyodoriv/agentbrew/issues/1676)). This is the unit of the agent-cost guard; money spent on models is not measured. CI minutes per merged PR is a different cost.
 
 A gauge with no reading yet (S20, S21, S23 today) shows "not readable yet" and its story stays red; the work it gates waits for its first reading, as the pivot lines say.

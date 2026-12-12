@@ -294,6 +294,27 @@ appends one JSON line to `~/.cache/agentbrew/hook-decisions.jsonl`.
 - A hook test that runs a check script directly should export
   `HOOK_DECISIONS_LOG` to a temp file too.
 
+## Report-only week
+
+A hook can run for a set time without blocking, so its false blocks can be
+counted before it is ported (agentbrew#1675).
+
+- `verdict_block` reads `~/.config/agentbrew/hook-report-only.tsv`
+  (`HOOK_REPORT_ONLY_FILE` overrides the path). Its columns are `hook`,
+  `since` and `until`, tab-separated, with UTC days as `YYYY-MM-DD`.
+- When the hook has a row and today is inside `since`..`until`, the helper
+  logs the decision `would-block` and exits `0`. The call runs.
+- A missing, unreadable or malformed file changes nothing: the hook blocks.
+  The hook blocks again by itself the day after `until`.
+- Only a block made through `verdict_block` can be report-only.
+- `scripts/run-hook-fixtures.sh` and `scripts/verify-changed.sh` set
+  `HOOK_REPORT_ONLY_FILE=/dev/null`, so a week on your machine cannot turn a
+  fixture block into a pass. A hook test you run directly should do the same.
+- Start a week, mark its rows and read the counts with
+  `revamp/hook-false-blocks.sh`; see `revamp/METRICS.md` "Hook false blocks".
+  A hook in its week lets every call run, so start one for a hook that guards
+  data or secrets only when the owner says yes.
+
 ## Home-folder searches
 
 `no-home-crawl` (PreToolUse on Bash, Grep, and Glob; opt-in) blocks a

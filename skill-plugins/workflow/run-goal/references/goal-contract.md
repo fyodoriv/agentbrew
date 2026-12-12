@@ -60,6 +60,9 @@ Judged paths: <worktrees and output files the judges grade>
 - **End-of-goal background work is accounted for.** List every background job
   and monitor that still runs (a published page arms a live-update monitor on
   its own). Stop each one or say why it stays, by its id.
+- **A draft criterion accepts "sent by the operator".** Write "saved, or sent
+  by the operator (reply ts as evidence)". Never stop a watcher a criterion
+  needs ([§ Drafts the operator may send](external-waits.md#drafts-the-operator-may-send)).
 
 ## Reachable criteria
 

@@ -228,6 +228,22 @@ write "Needed from you: nothing" while the queue waits on a lift. A silent
 wait at 84% held 7 merges for 8 hours (2026-11-08) while the user expected
 only Claude's own limit.
 
+## Drafts the operator may send
+
+A draft goal waits on the operator: they can send the draft while the goal
+runs. A sent draft leaves the drafts list, so a "saved" check then fails.
+One goal ("a judged draft is saved in the thread, with a watcher recorded")
+could not pass after the operator sent the draft and the agent stopped its
+watchers.
+
+- Write the done-when for a draft as "saved, or sent by the operator (reply
+  ts as evidence)". Quote the sent message's ts as proof of the sent branch.
+- Never stop a watcher that a done-when needs just to unblock deferred
+  evaluation. Report the watcher's state instead: its id, target and
+  whether it still runs.
+- When the operator sends the draft and a reply arrives, the next judged
+  draft is the reply to that answer. Judge it and save it as a new draft.
+
 ## Outside this goal
 
 - Open-ended goal ("fix all issues you see"): list the finite issues in the

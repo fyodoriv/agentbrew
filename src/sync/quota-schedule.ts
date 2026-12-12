@@ -21,7 +21,7 @@ export function quotaSchedule(mode: string, state: string): void {
   const script = join(expandHome(INSTALLED_SKILLS_DIR), "quota-sprint/scripts/sprint.sh");
   const file = join(homedir(), "Library/LaunchAgents", `${label}.plist`);
   const domain = `gui/${process.getuid?.()}`;
-  const loaded = probeLaunchctl(["print", `${domain}/${label}`]);
+  const loaded = probeLaunchctl(["print", `${domain}/${label}`], 10_000);
   if (!loaded) throw new Error("Could not inspect the quota schedule");
   const old = existsSync(file) ? readFileSync(file, "utf8") : "";
   if (old && !old.includes(`<key>SPRINT_DIR</key><string>${xml(state)}</string>`))

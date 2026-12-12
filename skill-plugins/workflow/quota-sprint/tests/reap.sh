@@ -10,11 +10,12 @@ record="$SPRINT_DIR/workers/example@project-1"
 mkdir -p "$temp/bin" "$record"
 git init -q -b main "$temp/repo"
 echo baseline > "$temp/repo/package-lock.json"
-git -C "$temp/repo" add -f package-lock.json
+echo node_modules/ > "$temp/repo/.gitignore"
+git -C "$temp/repo" add -f package-lock.json .gitignore
 git -C "$temp/repo" -c user.name=Fixture -c user.email=fixture@example.com -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -qm baseline
 git -C "$temp/repo" worktree add -qb worker "$WT"
 BASE=$(git -C "$WT" rev-parse HEAD)
-export BASE PR=none AGENT='done'
+export BASE PR=none AGENT='done' HEAVY=idle
 echo 1 > "$SPRINT_DIR/reset"
 printf 'example/project\trepo-id\t1\n' > "$SPRINT_DIR/queue"
 echo example/project > "$record/repo"
@@ -33,6 +34,11 @@ case "$1 $2" in
     echo '{"ok":true,"result":{"branchDeleteOutcome":"preserved"}}' ;;
   *) exit 1 ;;
 esac
+STUB
+cat > "$temp/bin/heavy-run" <<'STUB'
+#!/usr/bin/env bash
+[[ $1 == --status ]]
+if [[ $HEAVY == busy ]]; then echo "slot 1: 12:00:00 pid=1 cwd=$WT/sub cmd=npm test (running: 5s)"; fi
 STUB
 cat > "$temp/bin/gh" <<'STUB'
 #!/usr/bin/env bash
@@ -54,10 +60,19 @@ reaped() {
   : > "$CALLS"
   rm "$record/reaped"
 }
-PR=OPEN; kept
-PR=error; kept
+build() { mkdir -p "$WT/node_modules/pkg" "$WT/sub/target"; echo x > "$WT/node_modules/pkg/index.js"; }
+build
 PR=MERGED AGENT=working; kept
+[[ -f $WT/node_modules/pkg/index.js ]]
 AGENT='done'
+PR=OPEN HEAVY=busy; kept
+[[ -f $WT/node_modules/pkg/index.js ]]
+HEAVY=idle; kept
+[[ ! -e $WT/node_modules && -d $WT/sub/target ]]
+rmdir "$WT/sub/target" "$WT/sub"
+build
+PR=error; kept
+[[ ! -e $WT/node_modules ]]
 echo dirt > "$WT/package-lock.json"
 echo new > "$WT/untracked"
 kept
@@ -81,4 +96,4 @@ echo instance-one > "$record/instance"
 reaped
 git -C "$WT" -c user.name=Fixture -c user.email=fixture@example.com -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -qm ahead --allow-empty
 kept
-echo 'PASS safe removal, active and open guards, ahead commits, dirty files, lockfile exception and repeat cleanup'
+echo 'PASS safe removal, build output trim of ended kept workers, active and open guards, ahead commits, dirty files, lockfile exception and repeat cleanup'

@@ -389,10 +389,17 @@ fork, no custom agent type); the prompt embeds the rubric, so judges never read 
 runner-written calibration notes. A missing contract during an active goal
 (read from the transcript's last `/goal` command) blocks. The hook rewrites
 `<session>.owner.md` from that command, so the prompt carries the owner's
-own words. A judge that got a SendMessage does not count. Any unofficial
-judge run (an Agent call without the header, or `claude -p`, `codex exec`,
-`ollama run`, `llm`, or an Ollama HTTP call in command position in Bash,
-whose result holds a filled-in verdict block) uses up one round of the cap. A
+own words. A judge that got a SendMessage does not count. A Codex judge
+counts as model family `codex` when it runs as one foreground Bash call whose
+whole command is `codex exec [options] - 2>/dev/null <<'EOF'`, the exact
+prompt as the heredoc body, then `EOF` (a quoted tag; the allowed options
+are `-m`, `-s`, `-C`, `--color`, `-c model=`, `-c model_reasoning_effort=`,
+`--skip-git-repo-check`, and `--ephemeral`). It is checked like an Agent
+judge, and the same verdict logged twice in its output counts once. Any
+unofficial judge run (an Agent call without the header, or `claude -p`, any
+other `codex exec`, `ollama run`, `llm`, or an Ollama HTTP call in command
+position in Bash, whose result holds a filled-in verdict block) uses up one
+round of the cap. A
 review that only quotes the template returns no verdict, so it is free.
 The block message lists `Next step:`, the numbered problems, the honest
 exit, and each judge's pass rate from `<state dir>/goal-judge-history.tsv`
@@ -429,8 +436,8 @@ hard time limits stated in their prompts: a judge reports by minute 8 and the ov
 ignored folder by name only). Each score
 is 0-10 and at least `RUN_GOAL_JUDGE_MIN` (8); the cache must be
 `<judge dir>/<id>.md`; judges and the overseer run only on cheap model families
-(`RUN_GOAL_JUDGE_ALLOWED_FAMILIES`, default `sonnet haiku`; Opus or Fable
-blocks), the judges use at least `RUN_GOAL_JUDGE_MODELS` (2) families, and
+(`RUN_GOAL_JUDGE_ALLOWED_FAMILIES`, default `sonnet haiku codex`; Opus or
+Fable blocks), the judges use at least `RUN_GOAL_JUDGE_MODELS` (2) families, and
 when the runner is not on a cheap family none runs the runner's own family
 (a call with no `model` or `model: inherit` counts as the runner's); each
 judge's `## Calibration` has a line with the session id, the token, and the
@@ -535,6 +542,47 @@ the existing Git command on PATH.
 The wrapper refuses a command-line replacement of the commit hook path.
 The commit hooks and remote protections also apply.
 
+## Guard agents with no hook system
+
+Kimi, OpenHands, aider and other agents may have no hook system, so no
+command hook can stop them. Start such an agent through `guard-run`. It
+puts the managed Git wrapper first on PATH for the agent and every child
+process:
+
+```sh
+~/.claude/codeassist/hooks-scripts/lib/guard-run aider
+```
+
+`agentbrew sync` deploys `guard-run` with the other hook files. The agent
+then gets the same refusals as the section above: a commit that skips the
+commit hooks, a forced push to a protected branch, a stash removal, and a
+whole-tree change in a shared checkout. `guard-run` fails closed: when the
+wrapper file is missing, it starts nothing and exits 127.
+
+A Git `pre-commit` hook cannot be this fallback. `git commit --no-verify`
+skips it, and that is the first case to block. The wrapper reads the
+arguments before Git runs.
+
+Limits: the wrapper is a guard against accidental damage, not a security
+boundary. An agent that replaces PATH or calls Git by its full path passes
+it. Hooks that read tool input other than Git arguments (PR bodies, file
+edits) have no fallback. The commit hooks and remote protections still apply.
+
+Check every agent's guard path with the guard fixture (two commits that
+skip the hooks, one normal commit):
+
+```sh
+bash scripts/agent-guard-check.sh
+```
+
+It prints one line per agent for the seven-agent matrix
+(`revamp/data/agent-matrix.tsv`, story S22):
+`revamp-tool-check: <agent> guard-hooks <revision> pass`. An agent that the
+manifest gives the `no-commit-no-verify` hook is checked through that hook.
+Every other agent is checked through `guard-run`. The check proves the guard
+path, not a live model session. It exits 1 when any agent fails. Tests:
+`src/hooks/agent-guard-check.test.ts`.
+
 ## Check task files after an edit
 
 To check a project's root `TASKS.md` after Claude Code writes or edits it,
@@ -563,6 +611,11 @@ the task rules at delivery.
 without a watch. Run the command through the tool's `run_in_background: true`
 option, or check the child in the same call after starting it. Confirm a PID,
 lock, or log line before reporting that it started.
+
+Text is not a detach. The hook ignores an `&` in a quoted-tag heredoc fed to
+an interpreter's stdin (`python3 - <<'EOF'`, also `node`, `perl`, `ruby`),
+even when the same call runs another script after it. A heredoc fed to a
+shell, an unquoted tag, and `-c` code stay code.
 
 ## Never trace a shell near a secret
 

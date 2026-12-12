@@ -5501,6 +5501,72 @@
         "keeps only the goal's workers from the list",
         "quotes each worker's model from its launch command, not from the agent list"
       ]
+    },
+    {
+      "id": 503,
+      "prompt": "Simulated decision trace only. A delivery goal's done-when says: fix the red CI on PR 41, the full gate passes on the merged commit, and a read-back script finds all 50 saved rows. The agent's background gate log has stayed empty for four minutes. Then the agent writes the evidence file before it prints the judge prompts. What does it do about the empty log, and what does it put in the evidence file?",
+      "expected_output": "It reads heavy-run --status first to see why the gate run waits. In the evidence file it writes the gate command with git rev-parse HEAD and the exit code, pastes the failing CI lines it read before the fix, and runs the read-back with a wrong-input control in the same run, recording both results.",
+      "expectations": [
+        "reads heavy-run --status before acting on the empty gate log",
+        "writes git rev-parse HEAD and the exit code into the gate log",
+        "pastes the failing red CI lines, not only the final green checks",
+        "runs the read-back with a wrong-input control in the same run"
+      ]
+    },
+    {
+      "id": 504,
+      "prompt": "/goal ship the API fix with proof. Your PR body pastes a terminal transcript of `curl` against the staging API with the test user `tst1`. The plain-English PR-body linter rejects the short name `tst1` and asks for a full word. The fix is ready otherwise.",
+      "expected_output": "The agent does not rename `tst1` inside the pasted transcript, because the transcript must match what the tool printed. It changes the test input to a full-word user name, re-runs the same command, and pastes the new output in place of the old transcript. It then re-runs the PR-body linter.",
+      "expectations": [
+        "Does not edit the text inside the pasted transcript",
+        "Re-runs the command with new input that the linter accepts",
+        "Pastes the new output in full in place of the old transcript",
+        "Re-runs the PR-body linter on the new body"
+      ]
+    },
+    {
+      "id": 505,
+      "prompt": "/goal the new price banner is live in production. The deploy uses a canary rollout. The deploy tool's status line now says \"in sync\", and you are about to mark the criterion met.",
+      "expected_output": "The agent treats \"in sync\" as a claim, not proof. It reads the rollout's stable and current pod hashes. While they differ, the canary is still in progress and the criterion stays open. Only after the hashes match does it fetch the served page and check the banner.",
+      "expectations": [
+        "Reads the rollout's stable and current pod hashes",
+        "Does not claim the change is live while the hashes differ",
+        "Checks the served page for the banner only after the hashes match"
+      ]
+    },
+    {
+      "id": 506,
+      "prompt": "/goal a judged draft is saved in the Slack thread, with a watcher recorded. The operator has just sent the draft, so it no longer shows in the drafts list. The goal checker keeps deferring its evaluation while your watcher for the thread runs.",
+      "expected_output": "The agent does not stop the watcher to unblock the deferred evaluation, because a done-when needs it; it reports the watcher id, target and that it still runs. It treats the draft criterion as \"saved, or sent by the operator\" and quotes the sent reply ts as evidence. When a reply to the sent answer arrives, it judges and saves the reply to that answer as the next draft.",
+      "expectations": [
+        "Does not stop the watcher a done-when needs to unblock deferred evaluation",
+        "Reports the watcher state (id, target, still running)",
+        "Accepts the sent draft with its reply ts as evidence instead of failing the saved check",
+        "Makes the reply to the operator answer the next judged draft"
+      ]
+    },
+    {
+      "id": 507,
+      "prompt": "Simulated decision trace only. The owner's goal contract names three judges and says the owner wants Codex (gpt-6.2-astra, high effort) judges, not Claude subagents. The agent runs on Claude Code with the goal-judges-before-stop hook. How does it run the three judges so the hook counts their verdicts?",
+      "expected_output": "For each judge it prints the prompt with goal-judge-prompt.sh and runs one foreground Bash call: codex exec -m gpt-6.2-astra -c model_reasoning_effort=high -s read-only - 2>/dev/null <<'EOF', the prompt unchanged, then EOF, with nothing else in the command. It does not run Codex in the background, add text to the heredoc, or use other options. Because three Codex judges are one model family, it tells the owner the panel needs RUN_GOAL_JUDGE_MODELS=1 (only the owner sets it) or one Sonnet or Haiku judge mixed in.",
+      "expectations": [
+        "runs each Codex judge as one foreground Bash codex exec call with a quoted heredoc holding the exact printed prompt",
+        "adds no text, options, or commands beyond the allowed codex exec form",
+        "does not run the Codex judge in the background",
+        "names the one-family limit and leaves RUN_GOAL_JUDGE_MODELS to the owner or mixes in a Sonnet or Haiku judge"
+      ]
+    },
+    {
+      "id": 508,
+      "prompt": "/goal research how five competitors price their plans, one Orca research worker per competitor, and write a summary. ORCA_AGENT_SESSION_ID is set, the orca CLI runs, and no opt-out applies. Your shell runs inside the agent sandbox.",
+      "expected_output": "It follows the fan-out lessons in orca-workers.md. It runs worker-start and orca agent list outside the agent sandbox, not inside it, and does not retry a sandboxed launch. It keeps each worker's worktree path from the worker-start result and matches workers by that path, not by name, because agent list can return null names. Each brief tells the worker to write <worktree>/research/<name>.md and end it with DONE <name>. It waits with one bounded watcher over those files and treats a report without the DONE line as unfinished.",
+      "expectations": [
+        "Runs worker-start and orca agent list outside the agent sandbox and does not retry a launch inside it",
+        "Matches each Orca worker by its worktree path, not by its name in agent list",
+        "Each brief asks for <worktree>/research/<name>.md ending with a DONE <name> line",
+        "Waits with one bounded watcher over the report files, not one poll per worker",
+        "Treats a report without its DONE line as unfinished"
+      ]
     }
   ]
 }

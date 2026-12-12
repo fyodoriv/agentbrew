@@ -2753,7 +2753,7 @@ gauge_values() { jq -c -s '[.[] | select(.event == "revamp.gauge") | .properties
 @test "GitHub read store: a second dry run inside 10 minutes reads nothing from GitHub and gives the same values" {
   gh_store_fixture 2
   run_metrics --dry-run
-  [ "$status" -eq 0 ]; [[ "$output" != *"GitHub reads come from a run"* ]]
+  [ "$status" -eq 0 ]; [[ "$output" != *"GitHub reads reuse an answer"* ]]
   [ "$(gh_reads)" -eq 3 ] # merged PRs for 14 and 7 days, and the CI runs, one repo
   local first; first="$(gauge_values)"
   gauge prs_merged_14d | jq -e '.readable == true and .value == 2'
@@ -2762,12 +2762,12 @@ gauge_values() { jq -c -s '[.[] | select(.event == "revamp.gauge") | .properties
   set_prs 3
   jq -n '[{conclusion: "failure", status: "completed"}]' >"$T/gh-runs.json"
   REVAMP_NOW_EPOCH=$((REVAMP_NOW_EPOCH + 599)) run_metrics --dry-run
-  [ "$status" -eq 0 ]; [[ "$output" == *"3 GitHub reads come from a run under 600 s ago"* ]]
+  [ "$status" -eq 0 ]; [[ "$output" == *"3 GitHub reads reuse an answer under 600 s old"* ]]
   [ "$(gh_reads)" -eq 3 ]
   [ "$(gauge_values)" = "$first" ]
   # at 10 minutes the reads are too old: GitHub is read again
   REVAMP_NOW_EPOCH=$((REVAMP_NOW_EPOCH + 600)) run_metrics --dry-run
-  [ "$status" -eq 0 ]; [[ "$output" != *"GitHub reads come from a run"* ]]
+  [ "$status" -eq 0 ]; [[ "$output" != *"GitHub reads reuse an answer"* ]]
   [ "$(gh_reads)" -eq 6 ]
   gauge prs_merged_14d | jq -e '.readable == true and .value == 3'
   gauge pr_lead_time_median_h | jq -e '.readable == true and .value == 3'
@@ -2780,7 +2780,7 @@ gauge_values() { jq -c -s '[.[] | select(.event == "revamp.gauge") | .properties
   [ "$(gh_reads)" -eq 3 ]
   set_prs 3
   run_metrics
-  [ "$status" -eq 0 ]; [[ "$output" == *"sent "*" events (HTTP 200)"* ]]; [[ "$output" != *"GitHub reads come from a run"* ]]
+  [ "$status" -eq 0 ]; [[ "$output" == *"sent "*" events (HTTP 200)"* ]]; [[ "$output" != *"GitHub reads reuse an answer"* ]]
   [ "$(gh_reads)" -eq 6 ]
   jq -e '[.batch[] | select(.properties.name == "prs_merged_14d")][0].properties.value == 3' "$FIX/curl.body"
   set_prs 4
@@ -2849,7 +2849,7 @@ gauge_values() { jq -c -s '[.[] | select(.event == "revamp.gauge") | .properties
   REVAMP_GH_LIMIT=2 run_metrics --dry-run
   gauge prs_merged_14d | jq -e '.readable == false'
   REVAMP_GH_LIMIT=2 run_metrics --dry-run
-  [[ "$output" == *"1 GitHub reads come from a run"* ]]
+  [[ "$output" == *"1 GitHub reads reuse an answer"* ]]
   gauge prs_merged_14d | jq -e '.readable == false'
   rm -rf "$store"
   run_metrics --dry-run
@@ -2863,7 +2863,7 @@ gauge_values() { jq -c -s '[.[] | select(.event == "revamp.gauge") | .properties
   gauge prs_merged_14d | jq -e '.value == 3'
   REVAMP_GH_CACHE_TTL=ten run_metrics --dry-run
   gauge prs_merged_14d | jq -e '.value == 3'
-  [[ "$output" != *"GitHub reads come from a run"* ]]
+  [[ "$output" != *"GitHub reads reuse an answer"* ]]
   # gh down after a good run: the kept read answers a dry run, a send stays unreadable
   stub gh <<<'exit 1'
   run_metrics --dry-run

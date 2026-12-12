@@ -600,7 +600,7 @@ main() {
   rm -f "$raw"
   local reused=0
   [ -z "$RUN_TMP" ] || { [ ! -e "$RUN_TMP/reused" ] || reused="$(wc -l <"$RUN_TMP/reused" | tr -d ' ')"; rm -rf "$RUN_TMP"; }
-  [ "$reused" = 0 ] || echo "metrics.sh: $reused GitHub reads come from a run under $GH_TTL s ago; REVAMP_GH_CACHE_TTL=0 reads GitHub again"
+  [ "$reused" = 0 ] || echo "metrics.sh: $reused GitHub reads reuse an answer under $GH_TTL s old; REVAMP_GH_CACHE_TTL=0 reads GitHub again"
   # Kept reads are named by their command line, which holds dates: drop day-old files.
   [ "$GH_TTL" = 0 ] || find "$GH_STORE" -type f -mmin +1440 -delete 2>/dev/null
   echo "metrics.sh: run $run_id, $after events ($(grep -c '"revamp.story"' "$out") stories, $(grep -c '"readable":true' "$out") readable gauges, $(grep -c '"readable":false' "$out") unreadable) in $out"

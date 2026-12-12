@@ -8,6 +8,9 @@
 #       Reads the run.sh result (default: last-run.tsv and its .receipt), collects
 #       the gauges below, writes one JSON event per line to --out (default: a temp
 #       file), and sends them to PostHog unless --dry-run or consent says no.
+#       A dry run reuses each GitHub read of a run that made it under 10 minutes
+#       ago (REVAMP_GH_CACHE_TTL seconds; 0 turns it off). A send always reads
+#       GitHub again.
 #   metrics.sh due [--days N]
 #       Prints when metrics were last sent and exits 1 when that is N days ago or
 #       more (default 7), or never. Agents use it to suggest a new run.
@@ -40,6 +43,13 @@ LAST_SYNC="${REVAMP_LAST_SYNC:-$HOME_DIR/.local/state/revamp/metrics-last-sync}"
 LAST_SENT="${REVAMP_LAST_SENT:-$(dirname "$LAST_SYNC")/metrics-last-sent.jsonl}"
 NOW_EPOCH="${REVAMP_NOW_EPOCH:-$(date +%s)}"
 GH_TIMEOUT="${REVAMP_GH_TIMEOUT:-60}"
+# GitHub reads kept between runs (file scope: one owner-only file per gh command
+# line, replaced by each run that makes the read, deleted after a day). They hold PR
+# and issue text, so they stay on this Mac.
+GH_STORE="${REVAMP_GH_CACHE_DIR:-$HOME_DIR/.cache/revamp/gh}"
+GH_TTL="${REVAMP_GH_CACHE_TTL:-600}"
+# A TTL that is not a whole number of seconds keeps and reuses nothing.
+[[ "$GH_TTL" =~ ^[0-9]+$ ]] || GH_TTL=0
 
 # date from epoch: BSD date takes -r, GNU date takes -d @.
 fmt_epoch() { date -u -r "$1" "$2" 2>/dev/null || date -u -d "@$1" "$2"; }
@@ -49,7 +59,40 @@ days_ago() { fmt_epoch "$((NOW_EPOCH - $1 * 86400))" +%Y-%m-%d; }
 count_lines() { awk 'NF' | wc -l | tr -d ' '; }
 # GNU timeout is not on a stock Mac; without it the command runs unbounded.
 to() { if command -v timeout >/dev/null 2>&1; then timeout "$GH_TIMEOUT" "$@"; else "$@"; fi; }
-ghq() { to gh "$@" 2>/dev/null; }
+gh_store_write() { # file key; the output on stdin. A failed write only costs the next run its speed.
+  local tmp
+  (umask 077; mkdir -p "$GH_STORE") 2>/dev/null && tmp="$(mktemp "$GH_STORE/.new.XXXXXX" 2>/dev/null)" || return 0
+  # Write beside the file, then rename: a run that stops half way leaves no cut-off read.
+  if jq -Rsc --arg key "$2" --argjson now "$NOW_EPOCH" '{key: $key, fetched: $now, out: rtrimstr("\n")}' >"$tmp" 2>/dev/null; then
+    mv -f "$tmp" "$1" 2>/dev/null || rm -f "$tmp"
+  else
+    rm -f "$tmp"
+  fi
+}
+# One GitHub read. The whole gh command line is the key (repo, dates, limit and
+# fields are all in it), so a kept read answers only the same question. Only a dry
+# run reuses one (GH_REUSE, set in main), and only at an age from 0 up to the TTL: a
+# read stamped in the future, or a file of another shape, is made again. A failed
+# read is never kept. Callers still check each page for a cut-off list.
+ghq() {
+  local out key f="" IFS=$'\037'
+  key="$*"
+  if [ "$GH_TTL" -gt 0 ]; then
+    f="$(printf '%s' "$key" | shasum -a 256 2>/dev/null | cut -d' ' -f1)"
+    f="${f:+$GH_STORE/$f.json}"
+  fi
+  if [ -n "$f" ] && [ "${GH_REUSE:-0}" = 1 ] && [ -r "$f" ] \
+    && out="$(jq -r -j -e --arg key "$key" --argjson now "$NOW_EPOCH" --argjson ttl "$GH_TTL" \
+      'select(type == "object" and .key == $key and (.fetched | type) == "number" and (.out | type) == "string"
+        and ($now - .fetched) >= 0 and ($now - .fetched) < $ttl) | .out' "$f" 2>/dev/null)"; then
+    [ -z "${RUN_TMP:-}" ] || echo >>"$RUN_TMP/reused"
+    printf '%s\n' "$out"
+    return 0
+  fi
+  out="$(to gh "$@" 2>/dev/null)" || return
+  [ -z "$f" ] || gh_store_write "$f" "$key" <<<"$out"
+  printf '%s\n' "$out"
+}
 
 # ---- gauges -------------------------------------------------------------
 # Each g_<name> prints one number and returns 0, or returns non-zero when the
@@ -153,7 +196,7 @@ g_net_upkeep_pct_of_baseline() {
   dec1 "$(awk -v n="$now" -v b="$base" 'BEGIN { print n * 100 / b }')"
 }
 merged_prs_json() {
-  local r out='[]' page cache="${PR_CACHE:+$PR_CACHE/merged-$1.json}"
+  local r out='[]' page cache="${RUN_TMP:+$RUN_TMP/merged-$1.json}"
   # Several gauges read the same list; one run reads it from GitHub once.
   if [ -n "$cache" ] && [ -s "$cache" ]; then cat "$cache"; return; fi
   for r in "${GH_REPOS[@]}"; do
@@ -519,7 +562,10 @@ main() {
 
   local raw
   raw="$(tmpf)" || return 1
-  PR_CACHE="$(mktemp -d "${TMPDIR:-/tmp}/revamp-prs.XXXXXX" 2>/dev/null)" || PR_CACHE=""
+  RUN_TMP="$(mktemp -d "${TMPDIR:-/tmp}/revamp-prs.XXXXXX" 2>/dev/null)" || RUN_TMP=""
+  # Only a dry run reuses a kept GitHub read. A send reads GitHub again, so the
+  # numbers in PostHog are as new as their timestamp.
+  GH_REUSE="$dry"
   local story status
   while IFS=$'\t' read -r story status _; do
     [ "$story" = story ] && continue
@@ -552,7 +598,11 @@ main() {
   local before after
   before="$(count_lines <"$raw")"; after="$(count_lines <"$out")"
   rm -f "$raw"
-  [ -z "$PR_CACHE" ] || rm -rf "$PR_CACHE"
+  local reused=0
+  [ -z "$RUN_TMP" ] || { [ ! -e "$RUN_TMP/reused" ] || reused="$(wc -l <"$RUN_TMP/reused" | tr -d ' ')"; rm -rf "$RUN_TMP"; }
+  [ "$reused" = 0 ] || echo "metrics.sh: $reused GitHub reads reuse an answer under $GH_TTL s old; REVAMP_GH_CACHE_TTL=0 reads GitHub again"
+  # Kept reads are named by their command line, which holds dates: drop day-old files.
+  [ "$GH_TTL" = 0 ] || find "$GH_STORE" -type f -mmin +1440 -delete 2>/dev/null
   echo "metrics.sh: run $run_id, $after events ($(grep -c '"revamp.story"' "$out") stories, $(grep -c '"readable":true' "$out") readable gauges, $(grep -c '"readable":false' "$out") unreadable) in $out"
   if [ "$after" -ne "$before" ]; then
     echo "metrics.sh: privacy check dropped $((before - after)) event(s); nothing sent" >&2

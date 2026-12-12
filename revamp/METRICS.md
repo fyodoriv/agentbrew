@@ -15,6 +15,19 @@ Instead, `bash revamp/metrics.sh due` prints when the numbers were last sent. It
 Agents run it at the start of revamp work. When it says `due`, they suggest a new run to the owner, then a look at the dashboard.
 The last send time is kept on this Mac in `~/.local/state/revamp/metrics-last-sync`.
 
+### Repeat dry runs are fast
+
+Most of a run is GitHub reads: merged PRs, open issues, CI runs and open PRs of every repo.
+Each run keeps the reads that worked in `~/.cache/revamp/gh/` (owner-only files; they hold PR and issue text and never leave this Mac).
+
+- A `--dry-run` reuses a kept read that is under 10 minutes old. It then prints `N GitHub reads reuse an answer under 600 s old`.
+- A send (no `--dry-run`) always reads GitHub again, so the numbers in PostHog are as new as their timestamp.
+- A kept read answers only the same `gh` command line: the same repo, dates, page limit and fields. A failed read is never kept.
+- `REVAMP_GH_CACHE_TTL=<seconds>` changes the 10 minutes; `0` reads GitHub every time and keeps nothing. `REVAMP_GH_CACHE_DIR` moves the folder.
+- Files older than a day are deleted by the next run.
+
+Reads that do not go through `gh` (git, npm, brew) and the career-ops pin check are not kept.
+
 ## What is sent
 
 Two events, both content-free:

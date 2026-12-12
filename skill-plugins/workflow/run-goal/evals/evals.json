@@ -5533,6 +5533,17 @@
         "Does not claim the change is live while the hashes differ",
         "Checks the served page for the banner only after the hashes match"
       ]
+    },
+    {
+      "id": 506,
+      "prompt": "/goal a judged draft is saved in the Slack thread, with a watcher recorded. The operator has just sent the draft, so it no longer shows in the drafts list. The goal checker keeps deferring its evaluation while your watcher for the thread runs.",
+      "expected_output": "The agent does not stop the watcher to unblock the deferred evaluation, because a done-when needs it; it reports the watcher id, target and that it still runs. It treats the draft criterion as \"saved, or sent by the operator\" and quotes the sent reply ts as evidence. When a reply to the sent answer arrives, it judges and saves the reply to that answer as the next draft.",
+      "expectations": [
+        "Does not stop the watcher a done-when needs to unblock deferred evaluation",
+        "Reports the watcher state (id, target, still running)",
+        "Accepts the sent draft with its reply ts as evidence instead of failing the saved check",
+        "Makes the reply to the operator answer the next judged draft"
+      ]
     }
   ]
 }

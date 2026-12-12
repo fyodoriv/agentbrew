@@ -7,7 +7,16 @@ repo=$(cat "$worker/repo")
 issue=${worker##*-}
 selector="path:$path"
 timer=$(command -v timeout || command -v gtimeout)
-keep() { printf 'Keep %s: %s\n' "$worker" "$*"; exit 0; }
+trim=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/../../wrap-up/scripts/trim-build-output.sh
+ended_seen=0
+# A kept worker whose agents have ended loses only its rebuildable build output.
+keep() {
+  printf 'Keep %s: %s\n' "$worker" "$*"
+  if [[ $ended_seen == 1 ]] && ended; then
+    if [[ -f $trim ]]; then bash "$trim" "$path" || true; else echo "Trim skipped: wrap-up skill not found"; fi
+  fi
+  exit 0
+}
 [[ -d $path && -f $path/.git ]] || keep "missing linked Git worktree"
 repo_id=$(awk -F '\t' -v repo="$repo" -v issue="$issue" '$1==repo && $3==issue {print $2}' queue)
 [[ -n $repo_id ]] || keep "missing sprint queue entry"
@@ -24,6 +33,7 @@ ended() {
   ' >/dev/null
 }
 ended || keep "worker busy or session state unknown"
+ended_seen=1
 branch=$(git -C "$path" branch --show-current)
 [[ -n $branch && $branch != main ]] || keep "detached or main branch"
 head=$(git -C "$path" rev-parse HEAD)

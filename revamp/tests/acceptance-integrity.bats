@@ -2970,7 +2970,7 @@ all_run_ids() { # every gauge name and story id the run must hold, as HogQL rows
 posthog_run() { # suite revision: a local send record for r123 and the same rows in PostHog; the saved dashboard matches
   export REVAMP_LAST_SENT="$T/sent.jsonl"
   all_run_ids | jq -c --arg rev "$1" '.[] | .[0] | {properties: ({run_id: "r123", suite_rev: $rev} + (if test("^S[0-9]+$") then {story: ., status: "green"} else {name: ., value: 1, readable: true} end))}' >"$T/sent.jsonl"
-  jq -s '{results: [.[].properties | if has("story") then [.story, null, null, .status] else [.name, "1", "true", null] end]}' "$T/sent.jsonl" >"$T/ph-run.json"
+  jq -s '{results: [.[].properties | if has("story") then [.story, null, null, .status, .suite_rev] else [.name, "1", "true", null, .suite_rev] end]}' "$T/sent.jsonl" >"$T/ph-run.json"
   bash "$REAL_DIR/posthog-dashboard.sh" tiles | jq '{tiles: [.tiles[] | {insight: {name, query}}]}' >"$T/ph-dash.json"
 }
 
@@ -3037,6 +3037,29 @@ posthog_run() { # suite revision: a local send record for r123 and the same rows
   echo '{"detail": "forbidden"}' >"$T/ph-delete.json"
   run bash "$REAL_DIR/posthog-dashboard.sh" apply
   [ "$status" -eq 3 ]; [[ "$output" == *"stale tiles are still on the dashboard"* ]]
+  [[ "$output" != *testkeyabcdef* ]]
+}
+
+@test "PostHog check: remote revision matches every sent row" {
+  metrics_fixture; stub_posthog
+  export POSTHOG_PERSONAL_KEY=phx_testkeyabcdefghijklmnopqrstu
+  echo '{"results": [[1]], "columns": ["n"]}' >"$T/ph-tile.json"
+  posthog_run abc1234
+  run bash "$REAL_DIR/posthog-dashboard.sh" check --run r123
+  [ "$status" -eq 0 ]; [[ "$output" != *"PostHog suite revision"* ]]
+  # every tile and value matches, but PostHog holds a dirty, missing, mixed or different revision
+  local case
+  for case in '.[4] = "deadbee-dirty"' '.[4] = null' 'del(.[4])' '.[4] = "deadbee"'; do
+    posthog_run abc1234
+    jq '.results |= map('"$case"')' "$T/ph-run.json" >"$T/r2" && mv "$T/r2" "$T/ph-run.json"
+    run bash "$REAL_DIR/posthog-dashboard.sh" check --run r123
+    [ "$status" -eq 4 ]; [[ "$output" == *"PostHog suite revision"*"differs from the sent 'abc1234'"* ]]
+    [[ "$output" == *"run r123: all"*"match PostHog"* ]]
+  done
+  posthog_run abc1234
+  jq '.results |= (.[0][4] = "deadbee")' "$T/ph-run.json" >"$T/r2" && mv "$T/r2" "$T/ph-run.json"
+  run bash "$REAL_DIR/posthog-dashboard.sh" check --run r123
+  [ "$status" -eq 4 ]; [[ "$output" == *"'abc1234,deadbee' differs"* ]]
   [[ "$output" != *testkeyabcdef* ]]
 }
 

@@ -257,6 +257,9 @@ served output after the deploy, not only the pipeline's output.
   record and match the recorded commit to the current PR head or other exact
   revision in the goal contract. Give the judge both IDs. Keep an old or
   unmapped build out of the review and obtain the current build first.
+- A deploy-status line that says "in sync" is a claim. During a canary, read
+  the rollout's stable and current pod hashes. Prove a live change only after
+  they match.
 - Then fetch the served output and read every entry for wrong content.
   In one run, the plan audit was 100%, but the live calendar feed still had old
   entries with wrong end times, from a path the audit never read.

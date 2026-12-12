@@ -34,7 +34,7 @@ afterEach(() => {
 });
 
 describe("scripts/agent-guard-check.sh", () => {
-  it("prints a passing guard-hooks evidence line for each of the seven agents", () => {
+  it("prints a passing guard-hooks evidence line for every agent in the matrix", () => {
     const result = check([]);
     expect(result.status).toBe(0);
     expect(result.stdout.trim().split("\n")).toEqual(
@@ -62,7 +62,7 @@ describe("scripts/agent-guard-check.sh", () => {
     ]);
   });
 
-  it("rejects an agent outside the seven-agent matrix", () => {
+  it("rejects an agent outside the agent matrix", () => {
     const result = check(["unknown-agent"]);
     expect(result.status).toBe(64);
     expect(result.stdout).toBe("");

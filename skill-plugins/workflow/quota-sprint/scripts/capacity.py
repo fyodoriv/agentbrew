@@ -1,5 +1,6 @@
 """Read-only capacity probes and deterministic admission limits."""
 
+import base64
 import json
 import math
 import os
@@ -155,6 +156,99 @@ def excluded(text):
     )
 
 
+def draft_job_skips(job, event):
+    runner = job.get("runs-on")
+    if isinstance(runner, str) and re.fullmatch(
+        r"ubuntu-(?:latest|[0-9]+\.[0-9]+)(?:-arm)?", runner
+    ):
+        return True
+    guard = (
+        str(job.get("if", "")).strip().removeprefix("${{").removesuffix("}}").strip()
+    )
+    false_conditions = ["github.event_name == 'workflow_dispatch'"]
+    if event in ("pull_request", "pull_request_target"):
+        false_conditions.extend(
+            [
+                "!github.event.pull_request.draft",
+                f"github.event_name != '{event}' || !github.event.pull_request.draft",
+            ]
+        )
+    for condition in false_conditions:
+        if guard == condition or re.fullmatch(
+            r"(?:\("
+            + re.escape(condition)
+            + r"\)|"
+            + re.escape(condition)
+            + r")(?: && !?inputs\.\w+)+",
+            guard,
+        ):
+            return True
+    return False
+
+
+def linux_only_drafts(workflow):
+    events = workflow.get("on", {})
+    if isinstance(events, str):
+        events = [events]
+    if isinstance(events, list):
+        events = dict.fromkeys(events)
+    if not isinstance(events, dict):
+        return False
+    for event in events.keys() & {
+        "pull_request",
+        "pull_request_target",
+        "push",
+        "workflow_run",
+    }:
+        trigger = events[event] or {}
+        if event == "push":
+            branches = trigger.get("branches")
+            if branches and all(
+                re.fullmatch(r"[A-Za-z0-9_./-]+", b) and "sprint-" not in b
+                for b in branches
+            ):
+                continue
+            if (
+                "tags" in trigger
+                and "branches" not in trigger
+                and "branches-ignore" not in trigger
+            ):
+                continue
+        if not all(draft_job_skips(job, event) for job in workflow["jobs"].values()):
+            return False
+    return True
+
+
+def verify_workflows(repo, digest):
+    # Git trees and blobs are immutable, so the transport cache is keyed by content.
+    tree = json.loads(
+        command("gh", "api", "--cache", "24h", f"repos/{repo}/git/trees/{digest}")
+    )
+    if tree["truncated"]:
+        return False
+    for item in tree["tree"]:
+        if not item["path"].endswith((".yml", ".yaml")):
+            continue
+        if item["mode"] != "100644":
+            return False
+        blob = json.loads(
+            command(
+                "gh", "api", "--cache", "24h", f"repos/{repo}/git/blobs/{item['sha']}"
+            )
+        )
+        content = base64.b64decode(blob["content"])
+        parsed = subprocess.run(
+            ["yq", "-p=yaml", "-o=json", "explode(.)", "-"],
+            input=content,
+            capture_output=True,
+            check=True,
+            timeout=10,
+        )
+        if not linux_only_drafts(json.loads(parsed.stdout)):
+            return False
+    return True
+
+
 def work(repos, reviewed):
     registry = json.loads(command("orca", "repo", "list", "--json"))["result"]["repos"]
     tasks = []
@@ -215,8 +309,10 @@ def work(repos, reviewed):
         digest = next(
             (d["sha"] for d in workflow_tree if d["name"] == "workflows"), None
         )
-        if not digest or reviewed.get(repo) != digest:
-            print(f"{repo}: draft Linux-only workflow review missing or stale")
+        if not digest or (
+            reviewed.get(repo) != digest and not verify_workflows(repo, digest)
+        ):
+            print(f"{repo}: draft Linux-only jobs could not be verified")
             continue
         if backend == "tasks-md":
             tasks.extend(file_tasks(repo, matches[0]["id"], prs))

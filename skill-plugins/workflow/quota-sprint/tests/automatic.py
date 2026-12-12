@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from capacity import plan
+from capacity import linux_only_drafts, plan
 import macos_ci
 import pace
 import usage
@@ -137,6 +137,21 @@ class Admission(unittest.TestCase):
 
 
 class MacQueue(unittest.TestCase):
+    def test_changed_draft_workflows(self):
+        job = {
+            "runs-on": "macos-latest",
+            "if": "(github.event_name != 'pull_request' || !github.event.pull_request.draft) && !inputs.probe",
+        }
+        workflow = {
+            "on": {"pull_request": None, "push": {"branches": ["main"]}},
+            "jobs": {"smoke": job},
+        }
+        self.assertTrue(linux_only_drafts(workflow))
+        job["if"] += " || always()"
+        self.assertFalse(linux_only_drafts(workflow))
+        job["runs-on"] = "ubuntu-latest"
+        self.assertTrue(linux_only_drafts(workflow))
+
     def test_hosted_os_labels_and_job_states(self):
         jobs = [
             {"labels": ["macos-15"], "status": "queued"},

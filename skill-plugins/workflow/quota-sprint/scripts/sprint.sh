@@ -47,6 +47,7 @@ host=codex
 options=()
 if [[ -f host ]]; then
   host=$(cat host)
+  [[ ! -f model ]] || options=(--model "$(cat model)")
   case "$host" in codex|claude|kimi) ;; *) die "Unknown host";; esac
 else
   options=(--model "${MODEL:-}" --effort "${EFFORT:-high}")

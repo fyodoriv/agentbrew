@@ -8,7 +8,6 @@ import os
 from pathlib import Path
 import re
 import subprocess
-import time
 
 UTC = dt.timezone.utc
 WINDOWS = {
@@ -153,55 +152,88 @@ def parse_kimi(output, now):
     return rows
 
 
-def claude(data, stamp):
-    limits = data.get("rate_limits") or {}
-    result = []
-    for key, name in zip(("five_hour", "seven_day"), WINDOWS["claude"]):
-        item = limits.get(key) or {}
-        result.append(
+def orca_accounts():
+    try:
+        result = subprocess.run(
+            ["orca", "account", "list", "--json"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=True,
+        )
+        data = json.loads(result.stdout)
+        return data["result"]["rateLimits"] if data.get("ok") else {}
+    except (KeyError, ValueError, OSError, subprocess.SubprocessError):
+        return {}
+
+
+def account_rows(host, account, now):
+    source = "Orca account"
+    paid = (
+        account.get("extraUsage") is not None
+        or account.get("overage")
+        or account.get("extraUsageEnabled")
+    )
+    stamp_ms = account.get("updatedAt")
+    fresh = type(stamp_ms) is int and 0 <= now - stamp_ms // 1000 <= 900
+    if paid:
+        reason = "extra usage reported"
+    elif account.get("status") != "ok" or not fresh or account.get("error"):
+        return []
+    else:
+        reason = None
+    rows = []
+    for key, name in (
+        ("weekly", "weekly"),
+        ("session", "5-hour"),
+        ("monthly", "monthly"),
+        ("fableWeekly", "Fable weekly"),
+    ):
+        data = account.get(key)
+        if data is None and key != "weekly":
+            continue
+        data = data if isinstance(data, dict) else {}
+        reset_ms = data.get("resetsAt")
+        reset = reset_ms // 1000 if type(reset_ms) is int else None
+        rows.append(
             window(
-                "claude",
+                host,
                 name,
-                "Claude status line",
-                item.get("used_percentage"),
-                item.get("resets_at"),
-                stamp,
-                "extra billing"
-                if (
-                    "spend_limit" in limits
-                    or limits.get("overage")
-                    or data.get("extra_usage")
-                )
-                else None,
+                source,
+                data.get("usedPercent"),
+                reset,
+                stamp_ms // 1000 if type(stamp_ms) is int else None,
+                reason,
             )
         )
-    return result
+    return rows
 
 
-def read(host, state, now):
+def read(host, accounts, now):
+    source = "kimi-usage" if host == "kimi" else "Orca account"
     try:
-        if host == "codex":
-            return codex()
         if host == "kimi":
             result = subprocess.run(
                 ["kimi-usage"], capture_output=True, text=True, timeout=35, check=True
             )
             return parse_kimi(result.stdout, now)
-        return json.loads((state / "claude-windows.json").read_text())
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return [
-            window(
-                host,
-                n,
-                {
-                    "claude": "Claude status line",
-                    "kimi": "kimi-usage",
-                    "codex": "Codex session",
-                }[host],
-                reason="source unavailable",
+        rows = account_rows(host, accounts.get(host) or {}, now)
+        if rows and (
+            host == "claude"
+            or any(
+                r["used"] is not None or r["reason"] == "extra usage reported"
+                for r in rows
             )
-            for n in WINDOWS[host]
-        ]
+        ):
+            return rows
+        if host == "codex":
+            return codex()
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return [
+        window(host, n, source, reason="source unavailable or stale")
+        for n in WINDOWS[host]
+    ]
 
 
 def duration(name, reset):
@@ -225,15 +257,3 @@ if __name__ == "__main__":
                 "No weekly window in recent Codex log tails. Supply RESET_EPOCH to plan."
             )
         print(row["stamp"], row["reset"], row["used"], sep="\t")
-    elif sys.argv[1:] == ["capture-claude"]:
-        import tempfile
-
-        state = Path(
-            os.environ.get(
-                "SPRINT_DIR", Path.home() / ".local/state/agentbrew/quota-sprint"
-            )
-        )
-        state.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(mode="w", dir=state, delete=False) as f:
-            json.dump(claude(json.load(sys.stdin), int(time.time())), f)
-        os.replace(f.name, state / "claude-windows.json")

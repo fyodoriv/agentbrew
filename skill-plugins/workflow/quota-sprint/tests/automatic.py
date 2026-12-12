@@ -62,6 +62,7 @@ class Admission(unittest.TestCase):
             patch.object(
                 pace, "work", return_value=(self.tasks, self.waiting, self.green)
             ),
+            patch.object(pace, "orca_accounts", return_value={}),
             patch.object(pace, "read", return_value=self.rows),
             patch.object(pace, "lifecycle") as launch,
             contextlib.redirect_stdout(output),
@@ -156,15 +157,30 @@ class Readers(unittest.TestCase):
         )
         self.assertTrue(all(r["reason"] for r in usage.parse_kimi("", now)))
 
-    def test_claude(self):
-        record = {
-            "rate_limits": {"five_hour": {"used_percentage": 20, "resets_at": NOW}}
+    def test_orca_primary_and_billing(self):
+        account = {
+            "status": "ok",
+            "updatedAt": NOW * 1000,
+            "weekly": {"usedPercent": 33, "resetsAt": (NOW + 80000) * 1000},
+            "session": None,
+            "extraUsage": None,
         }
-        short, long = usage.claude(record, NOW)
-        self.assertEqual(short["used"], 20)
-        self.assertIsNotNone(long["reason"])
-        record["rate_limits"]["spend_limit"] = {}
-        self.assertIsNotNone(usage.claude(record, NOW)[0]["reason"])
+        for host in ("claude", "codex"):
+            rows = usage.read(host, {host: account}, NOW)
+            self.assertEqual(
+                [(r["source"], r["used"], r["reset"]) for r in rows],
+                [("Orca account", 33, NOW + 80000)],
+            )
+        account["session"] = {"usedPercent": 95, "resetsAt": (NOW + 600) * 1000}
+        self.assertEqual(usage.account_rows("claude", account, NOW)[1]["used"], 95)
+        account["extraUsage"] = {}
+        self.assertTrue(
+            all(
+                r["reason"] == "extra usage reported"
+                for r in usage.account_rows("claude", account, NOW)
+            )
+        )
+        self.assertIsNotNone(usage.read("claude", {}, NOW)[0]["reason"])
 
     def test_codex(self):
         with (

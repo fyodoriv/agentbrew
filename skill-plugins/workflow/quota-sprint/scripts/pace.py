@@ -12,7 +12,7 @@ import time
 
 from capacity import command, machine, plan, work
 from macos_ci import mac_queue, jobs_per_push
-from usage import read, WINDOWS
+from usage import orca_accounts, read, WINDOWS
 
 SCRIPT = Path(__file__).resolve().with_name("sprint.sh")
 STATE = Path(
@@ -99,7 +99,27 @@ def pace(dry, scheduled):
     for key in ("ci", "review", "host_cap"):
         if type(config[key]) is not int or config[key] < 0:
             raise ValueError("invalid capacity setting")
-    readings = {host: read(host, STATE, now) for host in hosts}
+    accounts = orca_accounts()
+    readings = {host: read(host, accounts, now) for host in hosts}
+    claude_model = None
+    if "claude" in hosts:
+        try:
+            models = json.loads(
+                command("orca", "agent", "models", "--agent", "claude", "--json")
+            )["result"]["models"]
+            claude_model = next(
+                (m["id"] for m in models if m["id"].startswith("claude-sonnet-")), None
+            )
+        except (OSError, KeyError, ValueError, subprocess.SubprocessError):
+            pass
+        for row in readings["claude"]:
+            if row["window"] == "Fable weekly":
+                print(
+                    f"claude Fable weekly used={row['used']}% reset={row['reset']} source=Orca account (automatic Claude workers use Sonnet)"
+                )
+        readings["claude"] = [
+            r for r in readings["claude"] if r["window"] != "Fable weekly"
+        ]
     if not dry:
         for run in existing:
             runhost = (
@@ -182,6 +202,8 @@ def pace(dry, scheduled):
         if 0 <= now - previous.get("admitted", 0) < 900:
             limits["previous admission"] = 0
         limits["host"] = max(0, config["host_cap"] - max(active, by_host[host]))
+        if host == "claude" and not claude_model:
+            limits["verified Sonnet model"] = 0
         all_limits[host] = limits
         samples[host] = {r["window"]: r for r in rows}
         ranking[host] = room
@@ -244,6 +266,8 @@ def pace(dry, scheduled):
         (run / "answers").mkdir()
         (run / "queue").write_text(f"{repo}\t{selector}\t{number}\n")
         (run / "host").write_text(host)
+        if host == "claude":
+            (run / "model").write_text(claude_model)
         (run / "reset").write_text(str(deadlines[host]))
         samples["admitted"] = now
         write(STATE / "samples.json", json.dumps(samples).encode())

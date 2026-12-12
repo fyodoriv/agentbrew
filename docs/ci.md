@@ -226,8 +226,8 @@ uses local Git refs.
 
 Merge only when every hosted check on the pull request is green. Never merge on a pending or red check. Wait on the `CI` run for your head commit by its ID:
 `gh run list --repo fyodoriv/agentbrew --workflow CI --commit "$(git rev-parse HEAD)"`, then
-`bash hooks/lib/ci-watch-fail-fast.sh <run-id> --repo fyodoriv/agentbrew` in the background
-(deployed as `~/.claude/codeassist/hooks-scripts/lib/ci-watch-fail-fast.sh`). `--commit` needs the full
+`bash hooks/lib/ci-watch-fail-fast.sh <run-id> --repo fyodoriv/agentbrew` in the background,
+with a Bash tool timeout of at least 2700000 ms (deployed as `~/.claude/codeassist/hooks-scripts/lib/ci-watch-fail-fast.sh`). `--commit` needs the full
 SHA. If the list is empty, the run does not exist yet: wait and list again. Do not start
 `gh pr checks <n> --watch` right after a push: it can exit green while only the fast
 `OSS Readiness` check is listed and `CI` has not started. Before you merge, confirm with
@@ -249,8 +249,9 @@ names the watcher.
 3. Before you push, run the same watcher command with `--rest`, in the background. It waits
    for the other jobs and lists every failure. Fold them into the same fix, then push once.
    Give the background run a time limit at least as long as the watcher's own limit
-   (`--timeout`, default 2700 s). The hook blocks a background watcher whose stated limit
-   (a `timeout N` wrapper or `--timeout`) is longer than the tool's background limit.
+   (`--timeout`, default 2700 s). The hook blocks a background watcher whose limit
+   (a `timeout N` wrapper, `--timeout`, or else the 2700 s default) is longer than the
+   tool's background limit (default 1800 s).
 4. Never push an empty commit to start the run again.
 
 ## Turn it off or on

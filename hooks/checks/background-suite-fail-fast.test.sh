@@ -18,6 +18,13 @@ check "foreground ok" 0 "pytest -q" false
 check "bg non-test ok" 0 "cargo build --release" true
 check "pytest-xdist word not matched" 0 "echo pytest-xdist" true
 
+# bats stops on its first failure with --abort (agentbrew#1697: a background heavy-run bats --abort was blocked).
+check "bg bats abort ok" 0 "heavy-run bats --abort revamp/tests/acceptance-integrity.bats" true
+check "bg bats abort after path ok" 0 "bats revamp/tests/acceptance-integrity.bats --abort" true
+check "bg bats blocked" 2 "heavy-run bats revamp/tests/acceptance-integrity.bats" true
+check "abort outside bats blocked" 2 "git rebase --abort; pytest -q" true
+check "abort for other tool blocked" 2 "npx vitest run --abort" true
+
 # Full-run CI waits, foreground or background (PR 1373: a job had failed while the agent still waited).
 check "pr 1373 run watch blocked" 2 "timeout 1800 gh run watch 46110246456 --repo fyodoriv/agentbrew --interval 60 --exit-status" false
 check "bg run watch blocked" 2 "gh run watch 46110246456 --exit-status" true

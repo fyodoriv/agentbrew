@@ -26,7 +26,7 @@ describe("run-goal pasted transcripts (#1721)", () => {
   });
 
   it("has an eval where a PR-body linter rejects a word inside a transcript", () => {
-    const all = text(503);
+    const all = text(504);
     expect(all).toMatch(/linter/i);
     expect(all).toMatch(/transcript/i);
     expect(all).toMatch(/Re-runs the command with new input/);
@@ -42,7 +42,7 @@ describe("run-goal canary rollout proof (#1721)", () => {
   });
 
   it("has an eval for a canary that reports in sync before the hashes match", () => {
-    const all = text(504);
+    const all = text(505);
     expect(all).toMatch(/canary/i);
     expect(all).toMatch(/Reads the rollout's stable and current pod hashes/);
     expect(all).toMatch(/Does not claim the change is live while the hashes differ/);

@@ -51,7 +51,8 @@ limits in the prompts are hard: a judge reports by minute 8 and the overseer
 by minute 5, every command runs under `timeout 120`, and neither starts or
 waits on background jobs. A check that needs longer is unverified, not run.
 So before you launch judges, record each long suite's result in the judged
-paths (a `judge-evidence.md` with the command, exit code, and last lines).
+paths (a `judge-evidence.md` with the command, `git rev-parse HEAD`, exit
+code, and last lines).
 
 ## When the rounds run out
 
@@ -147,6 +148,18 @@ faster.
    exact counting command and its output in the evidence file. A judge
    and the overseer both miscounted 17 interview rows as 2 and 8 with a
    grep that missed the row markup.
+   Make each proof one a judge can re-perform:
+   - Write `git rev-parse HEAD` and the exit code into each gate log, next
+     to the command. Without them a judge cannot tie a gate pass to the
+     merged commit.
+   - For a "fix red X" criterion, paste the failing lines you read before
+     the fix (the red CI log, the failing assertion), not only the final
+     green checks. One overseer ruled such a criterion unproven.
+   - Run each read-back script with a wrong-input control in the same run:
+     one input that must fail next to the real one. A script patched after
+     its first run printed 0/50 proved nothing without that control.
+   When a background gate log stays empty, read `heavy-run --status` first:
+   the queue may hold the run, and its status names the reason.
    The judge set, each rubric, and the contract freeze at the goal's first
    judging round: the hook rejects a swapped judge, an edited rubric, or an
    edited contract later, even in a new round. Rubric changes go into `## Calibration` notes and are merged at the

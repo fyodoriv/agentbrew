@@ -1110,16 +1110,44 @@ REQUEST_JQ='def request_problems: ("Requested: https://github.com/" + $repo + "/
 # gh lists at most GH_LIMIT items; a full page means some were not read.
 gh_list_full() { [ "$(jq 'length' <<<"$1")" -ge "$GH_LIMIT" ]; }
 
+# gh pr list --json commits also asks for 100 authors of each of 100 commits per PR.
+# A page of 100 PRs is then 1,000,000 nodes, over GitHub's 500,000-node limit, and
+# the read fails (#1779). So merged-PR lists leave commits out, and this query reads
+# only the commit ids: 100 + 100 x 100 = 10,100 nodes a page. last: 100 keeps the
+# newest commits of a PR, the ones the judge rounds read.
+MERGED_PR_FIELDS=number,url,body,labels,createdAt,mergedAt,closingIssuesReferences,comments,headRefOid,statusCheckRollup
+PR_COMMITS_QUERY='query($q: String!, $endCursor: String) {
+  search(query: $q, type: ISSUE, first: 100, after: $endCursor) {
+    pageInfo { hasNextPage endCursor }
+    nodes { ... on PullRequest { number commits(last: 100) { nodes { commit { oid } } } } }
+  }
+}'
+# repo since gh-command...; a merged-PR list of that repo on stdin. Prints the list
+# with commits: [{oid}] on each PR. A listed PR the query did not return fails the
+# read, so no PR is judged with an empty commit list.
+add_pr_commits() {
+  local repo="$1" since="$2" pages
+  shift 2
+  pages="$("$@" api graphql --paginate -f q="repo:$repo is:pr is:merged merged:>=$since" -f query="$PR_COMMITS_QUERY")" || return 1
+  { cat; printf '\n%s\n' "$pages"; } | jq -c -s '.[0] as $prs | .[1:] as $pages
+    | if ($prs | type) != "array" or ($pages | length) == 0 or any($pages[]; (.data.search.nodes | type) != "array")
+      then error("no commit ids read")
+      else ([$pages[].data.search.nodes[] | select(.number != null) | {key: (.number | tostring), value: [.commits.nodes[] | {oid: .commit.oid}]}] | from_entries) as $c
+        | $prs | map(. + {commits: ($c[.number | tostring] // error("no commit ids for #\(.number)"))}) end'
+}
+
 story_S05() {
   need_cmd gh || return
   local repo json tasks since active rows num probs total=0 bad=0 old=0
   active="$(rollout_date judge_gate_active 2>&1)" || { incomplete "the judge gate is not on yet: $active"; return; }
   since="$(date -v-14d +%F)"
   for repo in "${GH_REPOS[@]}"; do
-    json="$(gh pr list -R "$repo" --state merged --limit "$GH_LIMIT" --search "merged:>=$since" --json number,url,body,labels,mergedAt,closingIssuesReferences,comments,commits,headRefOid,statusCheckRollup 2>&1)" \
+    json="$(gh pr list -R "$repo" --state merged --limit "$GH_LIMIT" --search "merged:>=$since" --json "$MERGED_PR_FIELDS" 2>&1)" \
       || { incomplete "gh could not list merged PRs in $repo: $(last_line "$json")"; return; }
     jq -e 'type == "array"' >/dev/null 2>&1 <<<"$json" || { incomplete "gh gave no PR list for $repo"; return; }
     ! gh_list_full "$json" || { incomplete "$repo has $GH_LIMIT or more merged PRs in 14 days; the rest were not read"; return; }
+    json="$(add_pr_commits "$repo" "$since" gh <<<"$json" 2>&1)" \
+      || { incomplete "gh could not read the commits of merged PRs in $repo: $(last_line "$json")"; return; }
     tasks="$(request_tasks "$repo" gh)" || { incomplete "could not read the complete tasks.md issue list for $repo"; return; }
     old=$((old + $(jq --arg since "$active" '[.[] | select((.mergedAt // "") < $since)] | length' <<<"$json")))
     rows="$(jq -r --arg bootstrap "$(bootstrap_url)" --arg bot "$JUDGE_BOT" --arg since "$active" --arg repo "$repo" --argjson tasks "$tasks" \

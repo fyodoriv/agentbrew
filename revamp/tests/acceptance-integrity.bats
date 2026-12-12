@@ -89,9 +89,27 @@ set_upstream() { # id=value ...: replace the upstream_pr cell of fixture manifes
   done
 }
 
+# Shared head of every gh stub that serves merged PRs from $FIX/gh-prs.json.
+# Like GitHub, a PR list that asks for commits fails on the 500,000-node limit
+# (#1779). The commit-id query (helpers PR_COMMITS_QUERY) answers from the same
+# fixture; GH_COMMITS_DROP=<n> leaves PR n out, GH_COMMITS_FAIL=1 fails it.
+read -r -d '' GH_PRS_STUB <<'EOF' || true
+case " $* " in " pr list "*" --json "*commits*)
+  echo "GraphQL: By the time this query traverses to the authors connection, it is requesting up to 1,000,000 possible nodes which exceeds the maximum limit of 500,000." >&2
+  exit 1 ;;
+esac
+if [ "$1 $2" = "api graphql" ]; then
+  [ -z "$GH_COMMITS_FAIL" ] || { echo "GraphQL: something went wrong" >&2; exit 1; }
+  jq -c --argjson drop "${GH_COMMITS_DROP:-null}" '{data: {search: {pageInfo: {hasNextPage: false, endCursor: null},
+    nodes: [.[] | select(.number != $drop) | {number, commits: {nodes: [(.commits // [])[] | {commit: {oid}}]}}]}}}' "$FIX/gh-prs.json"
+  exit
+fi
+EOF
+stub_gh_prs() { stub gh < <(printf '%s\n' "$GH_PRS_STUB"; cat); } # body on stdin, after the shared head
+
 stub_gh() { # pr list, issue list and pr view read fixture files; GH_FAIL=1 fails
   # pr-states lines: <url> <STATE> <title words...>
-  stub gh <<'EOF'
+  stub_gh_prs <<'EOF'
 [ -z "$GH_FAIL" ] || { echo "error connecting to api.github.com" >&2; exit 1; }
 case "$1 $2" in
   "pr list") cat "$FIX/gh-prs.json" ;;
@@ -2678,7 +2696,7 @@ owner_decisions_overdue|health|decisions|down|0' run_metrics --dry-run
 }
 
 stub_gh_files() { # gh pr list / run list read $T/gh-prs.json and $T/gh-runs.json
-  stub gh <<'SH'
+  stub_gh_prs <<'SH'
 case "$1 $2" in "pr list") cat "$FIX/gh-prs.json" ;; "run list") cat "$FIX/gh-runs.json" ;; *) exit 1 ;; esac
 SH
 }
@@ -2733,7 +2751,7 @@ open_prs_older_7d|health|prs|down|0' run_metrics --dry-run
 gh_store_fixture() { # n merged PRs in $T/gh-prs.json; gh logs each call to $T/gh-calls; the default 10-minute reuse is on
   metrics_fixture
   unset REVAMP_GH_CACHE_TTL
-  stub gh <<'SH'
+  stub_gh_prs <<'SH'
 echo "$1 $2" >>"$FIX/gh-calls"
 case "$1 $2" in "pr list") cat "$FIX/gh-prs.json" ;; "run list") cat "$FIX/gh-runs.json" ;; *) exit 1 ;; esac
 SH

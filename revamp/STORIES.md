@@ -105,7 +105,9 @@ artifact, including on days without a merge. At session close after a revamp
 merge, refresh the page with the new results. Put pending pivot decisions
 first, with each decision's deadline. List each merged revamp PR with its
 issue and recorded judge scores. Mark missing scores as unavailable. Include
-upkeep numbers from the current metrics dry run.
+upkeep numbers from the current metrics dry run. Include the split fixes of
+the last 7 days from `bash revamp/split-fixes.sh` (rule N10; see
+[`METRICS.md`](METRICS.md#daily-report-checks)).
 
 Save the page and reopen its private link. Check the pivot section, merged
 PRs and upkeep against the saved page. After that check, set

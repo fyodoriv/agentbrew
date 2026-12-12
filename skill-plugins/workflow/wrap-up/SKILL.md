@@ -127,7 +127,12 @@ created for it. Leave nothing that rebuilds itself or holds no unique work:
    `git worktree prune`. Only when `git status --porcelain` is empty and
    `git rev-list --count HEAD --not --remotes` prints `0`.
 2. Build output it made in those worktrees or its scratchpad: Rust
-   `target/` folders, `node_modules`, `.venv`.
+   `target/` folders, `node_modules`, `.venv`. In a worktree you keep (a
+   worker whose PR waits for review or merge), run
+   `bash scripts/trim-build-output.sh <worktree>` before the turn ends. It
+   deletes only the git-ignored copies of those folders. It keeps them while
+   `heavy-run --status` lists a check in that worktree. Rerun the repo's
+   setup if you resume there.
 3. Its own scratch files (the session scratchpad, mktemp folders).
 
 Never remove a worktree another session or process still uses (check

@@ -15,6 +15,19 @@ Instead, `bash revamp/metrics.sh due` prints when the numbers were last sent. It
 Agents run it at the start of revamp work. When it says `due`, they suggest a new run to the owner, then a look at the dashboard.
 The last send time is kept on this Mac in `~/.local/state/revamp/metrics-last-sync`.
 
+### Repeat dry runs are fast
+
+Most of a run is GitHub reads: merged PRs, open issues, CI runs and open PRs of every repo.
+Each run keeps the reads that worked in `~/.cache/revamp/gh/` (owner-only files; they hold PR and issue text and never leave this Mac).
+
+- A `--dry-run` reuses a kept read that is under 10 minutes old. It then prints `N GitHub reads reuse an answer under 600 s old`.
+- A send (no `--dry-run`) always reads GitHub again, so the numbers in PostHog are as new as their timestamp.
+- A kept read answers only the same `gh` command line: the same repo, dates, page limit and fields. A failed read is never kept.
+- `REVAMP_GH_CACHE_TTL=<seconds>` changes the 10 minutes; `0` reads GitHub every time and keeps nothing. `REVAMP_GH_CACHE_DIR` moves the folder.
+- Files older than a day are deleted by the next run.
+
+Reads that do not go through `gh` (git, npm, brew) and the career-ops pin check are not kept.
+
 ## What is sent
 
 Two events, both content-free:
@@ -89,6 +102,14 @@ These answer "are our repos going well?" outside any one story.
 | `ci_minutes_per_merge_7d` | the revamp does not buy speed with CI time | trend: flat or down; pivot: up 25% from the first run for 2 weeks, so find the slow job first |
 | `owner_decisions_open` | execution never waits on the owner by surprise; every wait has a due date (`decisions.tsv`) | a count to read, not a target: each pending row closes by its due date |
 | `owner_decisions_overdue` | the same, past the due date | 0; pivot: 1 or more, so the daily report puts it first and the blocked stream stops |
+
+## Daily report checks
+
+These rule checks go in the daily report, not to PostHog.
+
+| Rule | Theory | Check | Success | Pivot |
+|---|---|---|---|---|
+| N10 (#1700) | a fix within 8 hours on the same files belongs in the original PR, so a daily list of split fixes cuts them | `bash revamp/split-fixes.sh` lists each split fix of the last 7 days: a `fix` or `revert` PR, opened after an earlier PR in the same repo merged, merged at most 8 hours after it, on one of its files. Exit 1 when it finds one; exit 2 when GitHub cannot be read (never 0) | 0 a week by week 2 (baseline 2026-12-12: 6 in 7 days) | more than 2 a week after week 2: make it a merge-gate check |
 
 ## Not measured yet
 

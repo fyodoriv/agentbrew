@@ -2575,6 +2575,8 @@ metrics_fixture() { # results file with every story id from STORIES.md; consent 
   printf 'phc_%s\n' "abcdefghijklmnopqrstuvwxyz0123456789ABCD" >"$M/key.txt"
   export REVAMP_TELEMETRY_DIR="$M/logs" REVAMP_KEY_FILE="$M/key.txt" REVAMP_LAST_SYNC="$M/last-sync"
   export REVAMP_NOW_EPOCH=1796650000 REVAMP_POSTHOG_URL="https://example.invalid/batch/"
+  # Each run reads its gh fixture again; the "GitHub read store" tests turn the 10-minute reuse back on.
+  export REVAMP_GH_CACHE_TTL=0
   unset DO_NOT_TRACK AGENTBREW_TELEMETRY AGENTBREW_TELEMETRY_STATE AGENTBREW_TELEMETRY_SINK_FILE
   stub gh <<<'exit 1'
   stub npm <<<'exit 1'
@@ -2726,6 +2728,161 @@ open_prs_older_7d|health|prs|down|0' run_metrics --dry-run
     closingIssuesReferences: [{number: 3}], comments: [], headRefOid: "abc1234", statusCheckRollup: []}]' >"$T/gh-prs.json"
   REVAMP_GAUGES='prs_merged_14d|S05|prs|up|1' run_metrics --dry-run
   gauge prs_merged_14d | jq -e '.readable == true and .value == 6'
+}
+
+gh_store_fixture() { # n merged PRs in $T/gh-prs.json; gh logs each call to $T/gh-calls; the default 10-minute reuse is on
+  metrics_fixture
+  unset REVAMP_GH_CACHE_TTL
+  stub gh <<'SH'
+echo "$1 $2" >>"$FIX/gh-calls"
+case "$1 $2" in "pr list") cat "$FIX/gh-prs.json" ;; "run list") cat "$FIX/gh-runs.json" ;; *) exit 1 ;; esac
+SH
+  set_prs "${1:-2}"
+  jq -n '[{conclusion: "success", status: "completed"}]' >"$T/gh-runs.json"
+  export REVAMP_GAUGES='prs_merged_14d|S05|prs|up|1
+prs_merged_7d|health|prs|up|0
+pr_lead_time_median_h|health|hours|down|24
+main_ci_success_pct|health|pct|up|95'
+}
+set_prs() { # n -> gh returns n merged PRs, each with a lead time of n hours
+  jq -n --argjson n "$1" '[range($n) | {number: ., body: "", createdAt: "2026-11-01T00:00:00Z", mergedAt: "2026-11-01T0\($n):00:00Z",
+    closingIssuesReferences: [], comments: [], headRefOid: "abc1234", statusCheckRollup: []}]' >"$T/gh-prs.json"
+}
+gh_reads() { wc -l <"$T/gh-calls" 2>/dev/null | tr -d ' '; }
+gh_kept() { find "$T/home/.cache/revamp/gh" -type f 2>/dev/null | wc -l | tr -d ' '; }
+gauge_values() { jq -c -s '[.[] | select(.event == "revamp.gauge") | .properties | {name, value, readable, success_met}]' "$M/events.jsonl"; }
+
+@test "GitHub read store: a second dry run inside 10 minutes reads nothing from GitHub and gives the same values" {
+  gh_store_fixture 2
+  run_metrics --dry-run
+  [ "$status" -eq 0 ]; [[ "$output" != *"GitHub reads reuse an answer"* ]]
+  [ "$(gh_reads)" -eq 3 ] # merged PRs for 14 and 7 days, and the CI runs, one repo
+  local first; first="$(gauge_values)"
+  gauge prs_merged_14d | jq -e '.readable == true and .value == 2'
+  gauge main_ci_success_pct | jq -e '.readable == true and .value == 100'
+  # GitHub now has 3 PRs and a failed run; 9 minutes 59 seconds later the kept reads still answer
+  set_prs 3
+  jq -n '[{conclusion: "failure", status: "completed"}]' >"$T/gh-runs.json"
+  REVAMP_NOW_EPOCH=$((REVAMP_NOW_EPOCH + 599)) run_metrics --dry-run
+  [ "$status" -eq 0 ]; [[ "$output" == *"3 GitHub reads reuse an answer under 600 s old"* ]]
+  [ "$(gh_reads)" -eq 3 ]
+  [ "$(gauge_values)" = "$first" ]
+  # at 10 minutes the reads are too old: GitHub is read again
+  REVAMP_NOW_EPOCH=$((REVAMP_NOW_EPOCH + 600)) run_metrics --dry-run
+  [ "$status" -eq 0 ]; [[ "$output" != *"GitHub reads reuse an answer"* ]]
+  [ "$(gh_reads)" -eq 6 ]
+  gauge prs_merged_14d | jq -e '.readable == true and .value == 3'
+  gauge pr_lead_time_median_h | jq -e '.readable == true and .value == 3'
+  gauge main_ci_success_pct | jq -e '.readable == true and .value == 0'
+}
+
+@test "GitHub read store: a send always reads GitHub again, and the next dry run reuses what the send read" {
+  gh_store_fixture 2
+  run_metrics --dry-run
+  [ "$(gh_reads)" -eq 3 ]
+  set_prs 3
+  run_metrics
+  [ "$status" -eq 0 ]; [[ "$output" == *"sent "*" events (HTTP 200)"* ]]; [[ "$output" != *"GitHub reads reuse an answer"* ]]
+  [ "$(gh_reads)" -eq 6 ]
+  jq -e '[.batch[] | select(.properties.name == "prs_merged_14d")][0].properties.value == 3' "$FIX/curl.body"
+  set_prs 4
+  run_metrics --dry-run
+  [ "$(gh_reads)" -eq 6 ]
+  gauge prs_merged_14d | jq -e '.readable == true and .value == 3'
+}
+
+@test "GitHub read store: other repos, another page limit, a later start day, a future stamp or a broken file all read GitHub again" {
+  gh_store_fixture 2
+  export REVAMP_GAUGES='prs_merged_14d|S05|prs|up|1'
+  local f
+  run_metrics --dry-run
+  [ "$(gh_reads)" -eq 1 ]
+  # a second repo is a new question; the first repo's kept read still answers
+  set_prs 3
+  REVAMP_GH_REPOS="fixture/one fixture/two" run_metrics --dry-run
+  [ "$(gh_reads)" -eq 2 ]; gauge prs_merged_14d | jq -e '.value == 5'
+  set_prs 4
+  REVAMP_GH_LIMIT=999 run_metrics --dry-run
+  [ "$(gh_reads)" -eq 3 ]; gauge prs_merged_14d | jq -e '.value == 4'
+  # the same question again is reused
+  set_prs 5
+  REVAMP_GH_LIMIT=999 run_metrics --dry-run
+  [ "$(gh_reads)" -eq 3 ]; gauge prs_merged_14d | jq -e '.value == 4'
+  # a read stamped after "now" is not trusted
+  REVAMP_GH_LIMIT=999 REVAMP_NOW_EPOCH=$((REVAMP_NOW_EPOCH - 1)) run_metrics --dry-run
+  [ "$(gh_reads)" -eq 4 ]; gauge prs_merged_14d | jq -e '.value == 5'
+  # a day later the window starts a day later: a new question, whatever the old files say
+  set_prs 6
+  for f in "$T"/home/.cache/revamp/gh/*.json; do
+    jq --argjson now "$((REVAMP_NOW_EPOCH + 86400 - 5))" '.fetched = $now' "$f" >"$T/p" && mv "$T/p" "$f"
+  done
+  REVAMP_GH_LIMIT=999 REVAMP_NOW_EPOCH=$((REVAMP_NOW_EPOCH + 86400)) run_metrics --dry-run
+  [ "$(gh_reads)" -eq 5 ]; gauge prs_merged_14d | jq -e '.value == 6'
+  # a cut-off file, or a file kept for another question, is no answer
+  set_prs 7
+  for f in "$T"/home/.cache/revamp/gh/*.json; do printf '{"key":' >"$f"; done
+  REVAMP_GH_LIMIT=999 REVAMP_NOW_EPOCH=$((REVAMP_NOW_EPOCH + 86400)) run_metrics --dry-run
+  [ "$(gh_reads)" -eq 6 ]; gauge prs_merged_14d | jq -e '.value == 7'
+  set_prs 8
+  for f in "$T"/home/.cache/revamp/gh/*.json; do
+    jq '.key = "pr list of another repo"' "$f" >"$T/p" 2>/dev/null && mv "$T/p" "$f" || true
+  done
+  REVAMP_GH_LIMIT=999 REVAMP_NOW_EPOCH=$((REVAMP_NOW_EPOCH + 86400)) run_metrics --dry-run
+  [ "$(gh_reads)" -eq 7 ]; gauge prs_merged_14d | jq -e '.value == 8'
+}
+
+@test "GitHub read store: a failed read is never kept, a cut-off page stays unreadable, files are owner-only, and TTL 0 or a bad TTL keeps and reuses nothing" {
+  gh_store_fixture 2
+  export REVAMP_GAUGES='prs_merged_14d|S05|prs|up|1'
+  local store="$T/home/.cache/revamp/gh" mode f
+  # TTL 0 and a TTL that is no number keep nothing
+  REVAMP_GH_CACHE_TTL=0 run_metrics --dry-run
+  gauge prs_merged_14d | jq -e '.value == 2'
+  REVAMP_GH_CACHE_TTL=ten run_metrics --dry-run
+  gauge prs_merged_14d | jq -e '.value == 2'
+  [ "$(gh_kept)" -eq 0 ]
+  # a failed read is not kept
+  stub gh <<<'echo "$1 $2" >>"$FIX/gh-calls"; echo "[]"; exit 1'
+  run_metrics --dry-run
+  gauge prs_merged_14d | jq -e '.readable == false'
+  [ "$(gh_kept)" -eq 0 ]
+  gh_store_fixture 2; export REVAMP_GAUGES='prs_merged_14d|S05|prs|up|1'
+  # a full page may be cut off: unreadable on the first run and on the reused one
+  REVAMP_GH_LIMIT=2 run_metrics --dry-run
+  gauge prs_merged_14d | jq -e '.readable == false'
+  REVAMP_GH_LIMIT=2 run_metrics --dry-run
+  [[ "$output" == *"1 GitHub reads reuse an answer"* ]]
+  gauge prs_merged_14d | jq -e '.readable == false'
+  rm -rf "$store"
+  run_metrics --dry-run
+  [ "$(gh_kept)" -eq 1 ] # one file per read, and no temp file left behind
+  [ -z "$(find "$store" -name '.new.*')" ]
+  mode="$(stat -f %Lp "$store" 2>/dev/null || stat -c %a "$store")"; [ "$mode" = 700 ]
+  for f in "$store"/*.json; do mode="$(stat -f %Lp "$f" 2>/dev/null || stat -c %a "$f")"; [ "$mode" = 600 ]; done
+  # a kept read is there, but TTL 0 and a bad TTL both read GitHub
+  set_prs 3
+  REVAMP_GH_CACHE_TTL=0 run_metrics --dry-run
+  gauge prs_merged_14d | jq -e '.value == 3'
+  REVAMP_GH_CACHE_TTL=ten run_metrics --dry-run
+  gauge prs_merged_14d | jq -e '.value == 3'
+  [[ "$output" != *"GitHub reads reuse an answer"* ]]
+  # gh down after a good run: the kept read answers a dry run, a send stays unreadable
+  stub gh <<<'exit 1'
+  run_metrics --dry-run
+  gauge prs_merged_14d | jq -e '.readable == true and .value == 2'
+  run_metrics
+  jq -e '[.batch[] | select(.properties.name == "prs_merged_14d")][0].properties.readable == false' "$FIX/curl.body"
+}
+
+@test "GitHub read store: files older than a day are deleted, newer ones stay" {
+  gh_store_fixture 2
+  export REVAMP_GAUGES='prs_merged_14d|S05|prs|up|1'
+  local store="$T/home/.cache/revamp/gh"
+  mkdir -p "$store"; echo '{}' >"$store/old.json"; echo '{}' >"$store/new.json"
+  touch -t 202001010000 "$store/old.json"
+  run_metrics --dry-run
+  [ ! -e "$store/old.json" ]; [ -e "$store/new.json" ]
+  [ "$(gh_kept)" -eq 2 ]
 }
 
 @test "collector evidence parity: a clean goal in the S02 record format counts once, and a git failure is unreadable" {
@@ -3397,4 +3554,69 @@ SH
   run python3 -I "$REAL_DIR/dashboard_prestart.py" "$REAL_DIR/data/prestart.tsv" "$REAL_DIR/data/streams.tsv"
   [ "$status" -eq 0 ]
   jq -e '(.first | index("#1712") < index("Tag dotfiles")) and (.rules | contains("Issue-link rule") and contains("Docs-change rule"))' <<<"$output"
+}
+
+split_prs() { # json objects with number, title, createdAt, mergedAt, files (paths): the merged PR list
+  jq -s 'map(. + {files: (.files | map({path: .}))})' >"$FIX/gh-prs.json"
+}
+
+@test "split fixes: a fix PR on the same files within 8 h is listed, with its original" {
+  stub_gh
+  export REVAMP_NOW_EPOCH=1796650000 # 2026-12-07 13:26:40 UTC
+  split_prs <<'JSON'
+{"number": 1, "title": "feat: add the report", "createdAt": "2026-12-07T03:00:00Z", "mergedAt": "2026-12-07T04:00:00Z", "files": ["a.sh", "b.md"]}
+{"number": 2, "title": "fix(report): handle an empty list", "createdAt": "2026-12-07T05:00:00Z", "mergedAt": "2026-12-07T06:00:00Z", "files": ["a.sh"]}
+{"number": 3, "title": "Revert \"feat: add the report\"", "createdAt": "2026-12-07T08:00:00Z", "mergedAt": "2026-12-07T12:00:00Z", "files": ["a.sh", "b.md", "c.md"]}
+JSON
+  run bash "$REAL_DIR/split-fixes.sh"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"fixture/one #2 followed #1 by 2 h: a.sh"* ]]
+  [[ "$output" == *"fixture/one #3 followed #2 by 6 h (also #1): a.sh, b.md"* ]]
+  [[ "$output" == *"split fixes: 2 in the last 7 days"* ]]
+}
+
+@test "split fixes: parallel work, a feature, another file, over 8 h or outside the window is not counted" {
+  stub_gh
+  export REVAMP_NOW_EPOCH=1796650000
+  split_prs <<'JSON'
+{"number": 1, "title": "feat: add the report", "createdAt": "2026-12-07T01:00:00Z", "mergedAt": "2026-12-07T02:00:00Z", "files": ["a.sh"]}
+{"number": 2, "title": "feat: extend the report", "createdAt": "2026-12-07T03:00:00Z", "mergedAt": "2026-12-07T04:00:00Z", "files": ["a.sh"]}
+{"number": 3, "title": "fix: opened before #1 merged", "createdAt": "2026-12-07T01:30:00Z", "mergedAt": "2026-12-07T05:00:00Z", "files": ["a.sh"]}
+{"number": 4, "title": "fix: another file", "createdAt": "2026-12-07T04:30:00Z", "mergedAt": "2026-12-07T05:00:00Z", "files": ["z.sh"]}
+{"number": 5, "title": "feat: old work", "createdAt": "2026-11-28T00:00:00Z", "mergedAt": "2026-11-29T00:00:00Z", "files": ["old.sh"]}
+{"number": 6, "title": "fix: old fix", "createdAt": "2026-11-29T01:00:00Z", "mergedAt": "2026-11-29T02:00:00Z", "files": ["old.sh"]}
+{"number": 7, "title": "fixture: not a fix title", "createdAt": "2026-12-07T05:00:00Z", "mergedAt": "2026-12-07T06:00:00Z", "files": ["a.sh"]}
+JSON
+  run bash "$REAL_DIR/split-fixes.sh"
+  [ "$status" -eq 0 ]
+  [[ "$output" == "split fixes: 0 in the last 7 days"* ]]
+  # a fix opened after #2 merged (and before #3 merged), 9 h after #2: not counted
+  jq '. + [{number: 8, title: "fix: late", createdAt: "2026-12-07T04:30:00Z", mergedAt: "2026-12-07T13:00:01Z", files: [{path: "a.sh"}]}]' "$FIX/gh-prs.json" >"$T/p" && mv "$T/p" "$FIX/gh-prs.json"
+  run bash "$REAL_DIR/split-fixes.sh"
+  [ "$status" -eq 0 ]
+  # exactly 8 h after #2 counts
+  jq '.[-1].mergedAt = "2026-12-07T12:00:00Z"' "$FIX/gh-prs.json" >"$T/p" && mv "$T/p" "$FIX/gh-prs.json"
+  run bash "$REAL_DIR/split-fixes.sh"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"#8 followed #2 by 8 h: a.sh"* ]]
+}
+
+@test "split fixes: an unreadable or cut-off PR list is never 0, and bad arguments stop" {
+  stub_gh
+  export REVAMP_NOW_EPOCH=1796650000
+  split_prs <<'JSON'
+{"number": 1, "title": "feat: a", "createdAt": "2026-12-07T01:00:00Z", "mergedAt": "2026-12-07T02:00:00Z", "files": ["a.sh"]}
+{"number": 2, "title": "feat: b", "createdAt": "2026-12-07T01:00:00Z", "mergedAt": "2026-12-07T02:00:00Z", "files": ["b.sh"]}
+JSON
+  GH_FAIL=1 run bash "$REAL_DIR/split-fixes.sh"
+  [ "$status" -eq 2 ]; [[ "$output" == *"cannot read merged PRs of fixture/one"* ]]
+  REVAMP_GH_LIMIT=2 run bash "$REAL_DIR/split-fixes.sh"
+  [ "$status" -eq 2 ]; [[ "$output" == *"may be cut off"* ]]
+  echo 'not json' >"$FIX/gh-prs.json"
+  run bash "$REAL_DIR/split-fixes.sh"
+  [ "$status" -eq 2 ]; [[ "$output" != *"split fixes: 0"* ]]
+  run bash "$REAL_DIR/split-fixes.sh" --days 0
+  [ "$status" -eq 64 ]
+  run bash "$REAL_DIR/split-fixes.sh" --weeks 1
+  [ "$status" -eq 64 ]
 }

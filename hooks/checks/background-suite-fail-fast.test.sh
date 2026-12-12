@@ -34,7 +34,7 @@ check "pr checks watch fail-fast blocked" 2 "gh pr checks 1373 --watch --fail-fa
 check "chained run watch blocked" 2 "cd repo && gh run watch 46110246456 --exit-status" false
 check "one-shot pr checks ok" 0 "gh pr checks 1373 --repo fyodoriv/agentbrew --json bucket" false
 check "run view ok" 0 "gh run view 46110246456 --log-failed" false
-check "watcher ok" 0 "bash ~/.claude/codeassist/hooks-scripts/lib/ci-watch-fail-fast.sh 46110246456 --repo fyodoriv/agentbrew" true
+check "watcher ok" 0 "bash ~/.claude/codeassist/hooks-scripts/lib/ci-watch-fail-fast.sh 46110246456 --repo fyodoriv/agentbrew" true 2700000
 check "watcher rest ok" 0 "bash hooks/lib/ci-watch-fail-fast.sh --rest 1373" false
 check "quoted mention ok" 0 "git commit -m 'stop using gh run watch'" false
 
@@ -52,7 +52,14 @@ check "bg watcher short wrapper ok" 0 "timeout 1800 $W 1373" true
 check "bg watcher minutes wrapper blocked" 2 "timeout 45m $W 1373" true
 check "bg watcher wrapper capped by flag ok" 0 "timeout 3600 $W 1373 --timeout 900" true
 check "fg watcher wrapper ok" 0 "timeout 2700 $W 1373" false
-check "other command timeout not matched" 0 "timeout 2700 sleep 1; $W 1373" true
+check "other command timeout not matched" 0 "timeout 2700 sleep 1; $W 1373 --timeout 600" true
+# agentbrew#1791: a plain watcher has the same 2700 s default limit as the wrapped one, so it gets the same verdict.
+check "bg plain watcher over default blocked" 2 "$W 1373 --repo fyodoriv/agentbrew" true
+check "bg plain watcher with tool limit ok" 0 "$W 1373 --repo fyodoriv/agentbrew" true 2700000
+check "bg plain rest watcher over default blocked" 2 "cd repo && $W --rest 1373" true
+check "bg watcher test file not a watcher" 0 "bash hooks/lib/ci-watch-fail-fast.test.sh" true
+check "bg read of watcher not a watcher" 0 "cat hooks/lib/ci-watch-fail-fast.sh" true
+check "fg plain watcher ok" 0 "$W 1373 --repo fyodoriv/agentbrew" false
 msg=$(jq -nc --arg c "timeout 2700 $W 1373" '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$c,run_in_background:true}}' | bash "$SCRIPT" 2>&1 >/dev/null)
 for want in '2700 s' '1800 s' '2700000' '--timeout'; do
   grep -Fq -- "$want" <<<"$msg" || { echo "FAIL: background limit message lacks: $want"; FAIL=1; }

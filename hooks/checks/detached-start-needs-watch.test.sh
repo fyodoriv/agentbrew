@@ -115,6 +115,34 @@ check "python heredoc then a detach still blocked" 2 "python3 - <<'EOF'
 x = 1
 EOF
 nohup y &" false
+# A quoted-tag heredoc fed to an interpreter's stdin stays text when another
+# command in the call is not data-only (#1763). A heredoc fed to a shell,
+# an unquoted tag, and an interpreter name used as an argument stay code.
+check "python stdin heredoc then a script run ok" 0 "python3 - <<'EOF'
+import re
+print(re.sub(r'a&b', 'x', 'a&b'))
+EOF
+git diff --stat; bash t.sh" false
+check "bash stdin heredoc that backgrounds a sleep, then a script, blocked" 2 "bash - <<'EOF'
+sleep 9 &
+EOF
+bash t.sh" false
+check "python heredoc, a script, then a detach still blocked" 2 "python3 - <<'EOF'
+x = 1 & 2
+EOF
+bash t.sh; nohup y &" false
+check "python heredoc with an unquoted tag next to a script blocked" 2 "python3 - <<EOF
+x = 1 & 2
+EOF
+bash t.sh" false
+check "interpreter name as a shell argument blocked" 2 "sh -s python3 - <<'EOF'
+sleep 9 &
+EOF
+bash t.sh" false
+check "detach on the python heredoc line blocked" 2 "python3 - <<'EOF' &
+x = 1
+EOF
+bash t.sh" false
 # Quoted ampersands in sed, jq, a piped curl, and after a bare assignment are text.
 check "sed with a quoted ampersand ok" 0 "sed -n 's/a&b/x/p' f" false
 check "jq with a quoted ampersand ok" 0 "jq -r \".a & .b\" f.json" false

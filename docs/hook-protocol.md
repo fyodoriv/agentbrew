@@ -564,6 +564,11 @@ without a watch. Run the command through the tool's `run_in_background: true`
 option, or check the child in the same call after starting it. Confirm a PID,
 lock, or log line before reporting that it started.
 
+Text is not a detach. The hook ignores an `&` in a quoted-tag heredoc fed to
+an interpreter's stdin (`python3 - <<'EOF'`, also `node`, `perl`, `ruby`),
+even when the same call runs another script after it. A heredoc fed to a
+shell, an unquoted tag, and `-c` code stay code.
+
 ## Never trace a shell near a secret
 
 `no-shell-xtrace` blocks a Bash command that turns on shell tracing:

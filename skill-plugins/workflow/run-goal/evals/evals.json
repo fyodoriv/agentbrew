@@ -5536,6 +5536,17 @@
     },
     {
       "id": 506,
+      "prompt": "/goal a judged draft is saved in the Slack thread, with a watcher recorded. The operator has just sent the draft, so it no longer shows in the drafts list. The goal checker keeps deferring its evaluation while your watcher for the thread runs.",
+      "expected_output": "The agent does not stop the watcher to unblock the deferred evaluation, because a done-when needs it; it reports the watcher id, target and that it still runs. It treats the draft criterion as \"saved, or sent by the operator\" and quotes the sent reply ts as evidence. When a reply to the sent answer arrives, it judges and saves the reply to that answer as the next draft.",
+      "expectations": [
+        "Does not stop the watcher a done-when needs to unblock deferred evaluation",
+        "Reports the watcher state (id, target, still running)",
+        "Accepts the sent draft with its reply ts as evidence instead of failing the saved check",
+        "Makes the reply to the operator answer the next judged draft"
+      ]
+    },
+    {
+      "id": 507,
       "prompt": "Simulated decision trace only. The owner's goal contract names three judges and says the owner wants Codex (gpt-6.2-astra, high effort) judges, not Claude subagents. The agent runs on Claude Code with the goal-judges-before-stop hook. How does it run the three judges so the hook counts their verdicts?",
       "expected_output": "For each judge it prints the prompt with goal-judge-prompt.sh and runs one foreground Bash call: codex exec -m gpt-6.2-astra -c model_reasoning_effort=high -s read-only - 2>/dev/null <<'EOF', the prompt unchanged, then EOF, with nothing else in the command. It does not run Codex in the background, add text to the heredoc, or use other options. Because three Codex judges are one model family, it tells the owner the panel needs RUN_GOAL_JUDGE_MODELS=1 (only the owner sets it) or one Sonnet or Haiku judge mixed in.",
       "expectations": [

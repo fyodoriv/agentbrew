@@ -1244,6 +1244,104 @@ x07_merged() {
   [ "$status" -eq 1 ]
 }
 
+@test "Mac rollback: loading a retired job on purpose is red" {
+  launchd_state com.dotfiles.mcp-memory >"$T/snap" # retired: no plist, not loaded
+  touch "$T/home/Library/LaunchAgents/com.dotfiles.mcp-memory.plist" "$T/launchd/loaded/com.dotfiles.mcp-memory"
+  run launchd_rollback_ok "$T/snap"
+  [ "$status" -eq 1 ]; [[ "$output" == *"differs from the snapshot"* ]]
+}
+
+# The fallback launcher is the LaunchAgent of ours that runs `ollama serve`.
+ollama_rollback_fixture() { # the fallback launcher stays loaded, as recorded
+  ollama_good
+  touch "$T/home/Library/LaunchAgents/com.agentbrew.ollama.plist" "$T/launchd/loaded/com.agentbrew.ollama"
+  launchd_state com.agentbrew.ollama >"$T/snap"
+}
+
+@test "Mac rollback: Ollama served by the recorded owner passes" {
+  ollama_rollback_fixture; ollama_owner_record >"$T/owner"
+  run ollama_rollback_ok "$T/snap" "$T/owner"
+  [ "$status" -eq 0 ]
+}
+
+@test "Mac rollback: the app serves and the fallback launcher is stopped is red" {
+  ollama_rollback_fixture
+  printf '/opt/homebrew/bin/ollama\t/sbin/launchd\n' >"$T/owner" # recorded: the launcher served
+  run ollama_rollback_ok "$T/snap" "$T/owner"                     # now: the app serves, HTTP answers
+  [ "$status" -eq 1 ]; [[ "$output" == *"not the recorded owner"* ]]
+}
+
+@test "Mac rollback: an Ollama listener of another process is red" {
+  ollama_rollback_fixture; ollama_owner_record >"$T/owner"
+  echo 2000 >"$T/listeners"
+  run ollama_rollback_ok "$T/snap" "$T/owner"
+  [ "$status" -eq 1 ]; [[ "$output" == *"not the recorded owner"* ]]
+}
+
+@test "Mac rollback: the fallback launcher left unloaded is red even when Ollama answers" {
+  ollama_rollback_fixture; ollama_owner_record >"$T/owner"
+  rm "$T/launchd/loaded/com.agentbrew.ollama"
+  run ollama_rollback_ok "$T/snap" "$T/owner"
+  [ "$status" -eq 1 ]; [[ "$output" == *"differs from the snapshot"* ]]
+}
+
+@test "Mac rollback: no Ollama owner record is incomplete" {
+  ollama_rollback_fixture
+  run ollama_rollback_ok "$T/snap" "$T/no-owner"
+  [ "$status" -eq 2 ]
+}
+
+@test "Mac rollback: no visible Ollama listener is incomplete" {
+  ollama_rollback_fixture; ollama_owner_record >"$T/owner"
+  : >"$T/listeners"
+  run ollama_rollback_ok "$T/snap" "$T/owner"
+  [ "$status" -eq 2 ]
+}
+
+# ---------------------------------------------------- gitleaks reproduction
+
+gitleaks_like_8_30_1() { # built-in github-pat rule only with [extend] useDefault
+  stub gitleaks <<'EOF'
+[ "$1" = version ] && { echo 8.30.1; exit 0; }
+dir="$2" cfg="" code=1 prev=""
+for a in "$@"; do
+  [ "$prev" = --config ] && cfg="$a"; [ "$prev" = --exit-code ] && code="$a"; prev="$a"
+done
+grep -rqE 'DEMO_SENTINEL_[0-9]{4}' "$dir" && exit "$code"
+grep -q useDefault "$cfg" && grep -rqE 'ghp_[0-9a-zA-Z]{36}' "$dir" && exit "$code"
+exit 0
+EOF
+}
+
+@test "gitleaks repro: the synthetic token is the same on every run and has the classic token shape" {
+  run bash "$REAL_DIR/gitleaks-repro.sh" token
+  [ "$status" -eq 0 ]; [[ "$output" =~ ^ghp_[0-9a-f]{36}$ ]]
+  [ "$output" = "$(bash "$REAL_DIR/gitleaks-repro.sh" token)" ]
+}
+
+@test "gitleaks repro: 0/42/0 without useDefault and 0/42/42 with it pass" {
+  gitleaks_like_8_30_1
+  run bash "$REAL_DIR/gitleaks-repro.sh"
+  [ "$status" -eq 0 ]
+  [[ "$output" =~ custom-only\ +0/42/0\ +want\ 0/42/0\ +pass ]]
+  [[ "$output" =~ extend\ +0/42/42\ +want\ 0/42/42\ +pass ]]
+}
+
+@test "gitleaks repro: a scanner that misses the token even with useDefault fails" {
+  stub gitleaks <<'EOF'
+[ "$1" = version ] && { echo 8.30.1; exit 0; }
+code=1 prev=""; for a in "$@"; do [ "$prev" = --exit-code ] && code="$a"; prev="$a"; done
+grep -rqE 'DEMO_SENTINEL_[0-9]{4}' "$2" && exit "$code"; exit 0
+EOF
+  run bash "$REAL_DIR/gitleaks-repro.sh"
+  [ "$status" -eq 1 ]; [[ "$output" =~ extend\ +0/42/0\ +want\ 0/42/42\ +fail ]]
+}
+
+@test "gitleaks repro: no gitleaks exits 2" {
+  run env PATH="/usr/bin:/bin" bash "$REAL_DIR/gitleaks-repro.sh"
+  [ "$status" -eq 2 ]
+}
+
 # --------------------------------------------------------------------- S14
 
 @test "S14 positive: no launcher of ours and the app owns the port" {

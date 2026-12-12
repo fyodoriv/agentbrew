@@ -21,6 +21,8 @@ The full and changed-file lint commands include shipped skill scripts in
 | Build check on a `v*` tag push (`publish.yml`, read-only) | Every tag push | Not needed |
 | npm publish | Never | By hand, with 2FA |
 
+The macOS full gate installs Homebrew coreutils so quota-sprint exercises its real GNU timeout deadlines during worker launch and cleanup.
+
 Hosted runners can start jobs with SIGPIPE ignored. A pipe that relies on
 it to stop, such as `tr </dev/urandom | head -c 36`, then hangs until the
 job timeout. Bound the input first: `head -c 4096 /dev/urandom | tr ...`.

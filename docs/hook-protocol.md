@@ -410,10 +410,17 @@ fork, no custom agent type); the prompt embeds the rubric, so judges never read 
 runner-written calibration notes. A missing contract during an active goal
 (read from the transcript's last `/goal` command) blocks. The hook rewrites
 `<session>.owner.md` from that command, so the prompt carries the owner's
-own words. A judge that got a SendMessage does not count. Any unofficial
-judge run (an Agent call without the header, or `claude -p`, `codex exec`,
-`ollama run`, `llm`, or an Ollama HTTP call in command position in Bash,
-whose result holds a filled-in verdict block) uses up one round of the cap. A
+own words. A judge that got a SendMessage does not count. A Codex judge
+counts as model family `codex` when it runs as one foreground Bash call whose
+whole command is `codex exec [options] - 2>/dev/null <<'EOF'`, the exact
+prompt as the heredoc body, then `EOF` (a quoted tag; the allowed options
+are `-m`, `-s`, `-C`, `--color`, `-c model=`, `-c model_reasoning_effort=`,
+`--skip-git-repo-check`, and `--ephemeral`). It is checked like an Agent
+judge, and the same verdict logged twice in its output counts once. Any
+unofficial judge run (an Agent call without the header, or `claude -p`, any
+other `codex exec`, `ollama run`, `llm`, or an Ollama HTTP call in command
+position in Bash, whose result holds a filled-in verdict block) uses up one
+round of the cap. A
 review that only quotes the template returns no verdict, so it is free.
 The block message lists `Next step:`, the numbered problems, the honest
 exit, and each judge's pass rate from `<state dir>/goal-judge-history.tsv`
@@ -450,8 +457,8 @@ hard time limits stated in their prompts: a judge reports by minute 8 and the ov
 ignored folder by name only). Each score
 is 0-10 and at least `RUN_GOAL_JUDGE_MIN` (8); the cache must be
 `<judge dir>/<id>.md`; judges and the overseer run only on cheap model families
-(`RUN_GOAL_JUDGE_ALLOWED_FAMILIES`, default `sonnet haiku`; Opus or Fable
-blocks), the judges use at least `RUN_GOAL_JUDGE_MODELS` (2) families, and
+(`RUN_GOAL_JUDGE_ALLOWED_FAMILIES`, default `sonnet haiku codex`; Opus or
+Fable blocks), the judges use at least `RUN_GOAL_JUDGE_MODELS` (2) families, and
 when the runner is not on a cheap family none runs the runner's own family
 (a call with no `model` or `model: inherit` counts as the runner's); each
 judge's `## Calibration` has a line with the session id, the token, and the

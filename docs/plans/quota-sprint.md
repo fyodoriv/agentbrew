@@ -25,3 +25,5 @@ Pivot: any unsafe admission or duplicate task rejects the planner.
 Anchor: the owner's continuous pacing contract and the [Claude Code status line fields](https://code.claude.com/docs/en/statusline).
 
 Plan: verify host sources, implement bounded admission and the opt-in timer, run fixture checks, then capture a real Mac dry run and the full local gate for review.
+
+The macOS admission threshold is 3 queued hosted jobs across the owner’s repositories. Linux and self-hosted jobs consume zero hosted macOS slots. Per-push measurements group jobs by PR head SHA. File-backed tasks keep their task ID and Orca worktree instance receipt through cleanup.

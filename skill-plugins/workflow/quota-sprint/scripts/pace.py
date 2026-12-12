@@ -24,7 +24,12 @@ DEFAULTS = dict(
     ci=3,
     review=10,
     host_cap=6,
-    draft_workflows={"fyodoriv/agentbrew": "efb371fbdd15ce59ccb86734a0051982475cca5f"},
+    draft_workflows={
+        "fyodoriv/agentbrew": "efb371fbdd15ce59ccb86734a0051982475cca5f",
+        "fyodoriv/dotfiles": "dc17e37f4faa8655995ee64949b0b84f23b8541a",
+        "fyodoriv/careerbrew": "02811d2c27ebc11eb85f9febb1beba6cc01d4f2e",
+        "fyodoriv/cashcast": "fc1b7fa949db3e1a18a6d4830a538a549fcb0799",
+    },
 )
 
 
@@ -140,11 +145,11 @@ def pace(dry, scheduled):
             repo, _, number = line.split("\t")
             worker = run / "workers" / (repo.replace("/", "@") + "-" + number)
             if worker.is_dir() and not (worker / "reaped").exists():
-                reserved.add((repo, int(number)))
+                reserved.add((repo, number))
                 pending += 1
                 if runhost in by_host:
                     by_host[runhost] += 1
-    tasks = [t for t in tasks if (t[0], t[2]) not in reserved]
+    tasks = [t for t in tasks if (t[0], str(t[2])) not in reserved]
     system = machine()
     now = int(time.time())
     print(
@@ -213,46 +218,61 @@ def pace(dry, scheduled):
                 )
     if not dry:
         write(STATE / "samples.json", json.dumps(samples).encode())
-    for host in sorted(hosts, key=ranking.get, reverse=True):
+    assignments = allocate(
+        all_limits, samples, system, ranking, len(tasks), config["review"] - green
+    )
+    for host in hosts:
         limits = all_limits[host]
-        limits.update(
-            ci=ci_capacity,
-            review=max(0, config["review"] - green - pending),
-            backlog=len(tasks),
-        )
-        cost = system["cost"].get(host, 0)
-        limits["machine"] = min(
-            limits["machine"],
-            max(0, system["available"] - system["total"] // 4) // cost if cost else 0,
-        )
-        count = min(limits.values())
-        binding = ",".join(k for k, v in limits.items() if v == count)
+        count = assignments.count(host)
+        tightest = min(limits.values())
+        binding = ",".join(k for k, v in limits.items() if v == tightest)
+        if count < tightest:
+            binding = "shared capacity or host fit"
         print(
-            f"{host} RSS={cost // 1048576} MiB "
+            f"{host} RSS={system['cost'].get(host, 0) // 1048576} MiB "
             + " ".join(f"{k}={v}" for k, v in limits.items())
             + f" binding={binding} workers={count}"
         )
-        for _ in range(count):
-            repo, selector, number = tasks.pop(0)
-            if (
-                not dry
-                and (STATE / "enabled").exists()
-                and time.time() < deadlines[host] - 300
-            ):
-                run = STATE / "runs" / f"{repo.replace('/', '@')}-{number}"
-                run.mkdir(parents=True, exist_ok=False)
-                (run / "workers").mkdir()
-                (run / "answers").mkdir()
-                (run / "queue").write_text(f"{repo}\t{selector}\t{number}\n")
-                (run / "host").write_text(host)
-                (run / "reset").write_text(str(deadlines[host]))
-                samples["admitted"] = now
-                write(STATE / "samples.json", json.dumps(samples).encode())
-                lifecycle(run, "launch")
-            pending += 1
-            system["available"] -= cost
-            for other in hosts:
-                all_limits[other]["machine"] = max(0, all_limits[other]["machine"] - 1)
+    if dry:
+        return
+    for host, (repo, selector, number) in zip(assignments, tasks):
+        if not (STATE / "enabled").exists() or time.time() >= deadlines[host] - 300:
+            continue
+        run = STATE / "runs" / f"{repo.replace('/', '@')}-{number}"
+        run.mkdir(parents=True, exist_ok=False)
+        (run / "workers").mkdir()
+        (run / "answers").mkdir()
+        (run / "queue").write_text(f"{repo}\t{selector}\t{number}\n")
+        (run / "host").write_text(host)
+        (run / "reset").write_text(str(deadlines[host]))
+        samples["admitted"] = now
+        write(STATE / "samples.json", json.dumps(samples).encode())
+        lifecycle(run, "launch")
+
+
+def allocate(limits, samples, machine_data, ranking, backlog, review):
+    counts = dict.fromkeys(limits, 0)
+    result = []
+    memory = machine_data["available"] - machine_data["total"] // 4
+    cpu_slots = int(machine_data["cores"] * 0.8 - machine_data["load"])
+    for _ in range(max(0, min(backlog, review, cpu_slots))):
+        choices = [
+            h
+            for h in counts
+            if counts[h] < min(limits[h].values())
+            and 0 < machine_data["cost"].get(h, 0) <= memory
+        ]
+        if not choices:
+            break
+        host = max(choices, key=ranking.get)
+        result.append(host)
+        counts[host] += 1
+        memory -= machine_data["cost"][host]
+        ranking[host] = min(
+            r["target"] - r["used"] - counts[host] * r["rate"] * 15
+            for r in samples[host].values()
+        )
+    return result
 
 
 def main():

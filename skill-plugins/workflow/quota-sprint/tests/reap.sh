@@ -24,7 +24,7 @@ cat > "$temp/bin/orca" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
 case "$1 $2" in
-  'worktree show') jq -n --arg path "$WT" '{ok:true,result:{worktree:{path:$path,repoId:"repo-id",linkedIssue:1,hostId:"local",isMainWorktree:false}}}' ;;
+  'worktree show') jq -n --arg path "$WT" '{ok:true,result:{worktree:{path:$path,repoId:"repo-id",linkedIssue:(if env.FILE_TASK=="1" then null else 1 end),instanceId:"instance-one",hostId:"local",isMainWorktree:false}}}' ;;
   'agent list') jq -n --arg state "$AGENT" '{ok:true,result:{truncated:false,agents:[{state:$state}]}}' ;;
   'worktree rm')
     [[ $# == 6 && $3 == --worktree && $4 == "path:$WT" && $5 == --delete-branch && $6 == --json ]]
@@ -72,6 +72,13 @@ echo staged > "$WT/package-lock.json"
 git -C "$WT" add package-lock.json
 PR=CLOSED; reaped
 PR=none; reaped
+export FILE_TASK=1
+echo task-fix-example > "$record/task"
+printf 'example/project\trepo-id\ttask-fix-example\n' > "$SPRINT_DIR/queue"
+echo different-instance > "$record/instance"
+kept
+echo instance-one > "$record/instance"
+reaped
 git -C "$WT" -c user.name=Fixture -c user.email=fixture@example.com -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -qm ahead --allow-empty
 kept
 echo 'PASS safe removal, active and open guards, ahead commits, dirty files, lockfile exception and repeat cleanup'

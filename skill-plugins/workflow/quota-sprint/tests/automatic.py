@@ -75,6 +75,17 @@ class Admission(unittest.TestCase):
         self.assertIn("workers=10", self.check())
         self.assertFalse((self.root / "runs").exists())
 
+    def test_reassign_to_host_with_more_room_after_each_admission(self):
+        limits = {"codex": {"usage": 4}, "kimi": {"usage": 4}}
+        samples = {h: {"weekly": {"target": 50, "used": 10, "rate": 1}} for h in limits}
+        self.system["cost"]["kimi"] = 10
+        self.assertEqual(
+            pace.allocate(
+                limits, samples, self.system, {"codex": 40, "kimi": 39}, 3, 3
+            ),
+            ["codex", "kimi", "codex"],
+        )
+
     def test_off(self):
         self.assertIn("Launched 0", self.check(False))
 

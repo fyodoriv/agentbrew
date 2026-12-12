@@ -10,9 +10,9 @@ import subprocess
 from usage import duration
 
 
-def command(*args):
+def command(*args, cwd=None):
     return subprocess.run(
-        args, check=True, text=True, capture_output=True, timeout=45
+        args, check=True, text=True, capture_output=True, timeout=45, cwd=cwd
     ).stdout
 
 
@@ -60,6 +60,101 @@ def machine():
     )
 
 
+def task_backend(local, repo):
+    declared = set()
+    for name in ("Agentfile.yaml", "Agentfile.yml", ".agents/tasks.config.yaml"):
+        path = local / name
+        if path.is_file():
+            data = (
+                json.loads(
+                    command(
+                        "yq",
+                        "-o=json",
+                        '{"task_backend": .task_backend, "repo": .repo}',
+                        str(path),
+                    )
+                )
+                or {}
+            )
+            if data.get("task_backend"):
+                if (data.get("repo") or repo) != repo:
+                    raise ValueError(
+                        "backend repository differs from the configured repository"
+                    )
+                declared.add(data["task_backend"])
+    if len(declared) > 1:
+        raise ValueError("conflicting task backends")
+    if declared:
+        return declared.pop()
+    config = local / ".tasksmd.json"
+    return (
+        json.loads(config.read_text()).get("backend", "tasks-md")
+        if config.is_file()
+        else "tasks-md"
+    )
+
+
+def file_tasks(repo, selector, prs):
+    import tempfile
+
+    # Parse the default branch's canonical queue with the tasks CLI.
+    raw = command(
+        "gh",
+        "api",
+        "-H",
+        "Accept: application/vnd.github.raw+json",
+        f"repos/{repo}/contents/TASKS.md",
+    )
+    with tempfile.TemporaryDirectory() as directory:
+        (Path(directory) / "TASKS.md").write_text(raw)
+        listed = json.loads(
+            command(
+                "tasks",
+                "list",
+                "--backend",
+                "tasks-md",
+                "--unclaimed",
+                "--unblocked",
+                "--json",
+                cwd=directory,
+            )
+        )
+    descriptions = " ".join(
+        p["headRefName"] + " " + p["body"] + " " + p["title"] for p in prs
+    )
+    lines = raw.splitlines()
+    eligible = []
+    for item in listed:
+        key = item.get("id") or ""
+        if (
+            not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,99}", key)
+            or key in descriptions
+        ):
+            continue
+        start = item["line"] - 1
+        if start < 0 or start >= len(lines) or not lines[start].startswith("- [ ]"):
+            continue
+        end = next(
+            (
+                j
+                for j in range(start + 1, len(lines))
+                if lines[j].startswith(("- [", "#"))
+            ),
+            len(lines),
+        )
+        if not excluded(" ".join(lines[start:end])):
+            eligible.append((repo, selector, "task-" + key))
+    return eligible
+
+
+def excluded(text):
+    return re.search(
+        r"\b(blocked|depends on|live data|secrets?|credentials?|api keys?|dependency|publishing hold|human-approval-required)\b",
+        text,
+        re.I,
+    )
+
+
 def work(repos, reviewed):
     registry = json.loads(command("orca", "repo", "list", "--json"))["result"]["repos"]
     tasks = []
@@ -76,20 +171,7 @@ def work(repos, reviewed):
         if len(matches) != 1:
             raise ValueError("repo registration unknown")
         local = Path(matches[0]["path"])
-        # Skip backends which cannot provide the issue identity required by reap.sh.
-        declarations = []
-        for name in ("Agentfile.yaml", ".agents/tasks.config.yaml"):
-            if (local / name).is_file():
-                declarations.extend(
-                    re.findall(
-                        r"^task_backend:\s*['\"]?([\w-]+)",
-                        (local / name).read_text(),
-                        re.M,
-                    )
-                )
-        if set(declarations) != {"github-issues"}:
-            print(f"{repo}: no GitHub issue backend, skipping")
-            continue
+        backend = task_backend(local, repo)
         prs = json.loads(
             command(
                 "gh",
@@ -136,6 +218,12 @@ def work(repos, reviewed):
         if not digest or reviewed.get(repo) != digest:
             print(f"{repo}: draft Linux-only workflow review missing or stale")
             continue
+        if backend == "tasks-md":
+            tasks.extend(file_tasks(repo, matches[0]["id"], prs))
+            continue
+        if backend != "github-issues":
+            print(f"{repo}: no configured issue reader for {backend}")
+            continue
         issues = json.loads(
             command(
                 "gh",
@@ -163,11 +251,7 @@ def work(repos, reviewed):
                         *(i["name"] for i in issue["labels"]),
                     ]
                 )
-                if re.search(
-                    r"\b(blocked|depends on|live data|secrets?|credentials?|api keys?|dependency)\b",
-                    details,
-                    re.I,
-                ):
+                if excluded(details):
                     continue
                 tasks.append((repo, matches[0]["id"], number))
     return tasks, waiting, green

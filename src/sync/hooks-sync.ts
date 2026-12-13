@@ -4,6 +4,8 @@ import { sync as writeFileSync } from "write-file-atomic";
 import { keepsClaudePermissions } from "../core/claude-permissions.js";
 import type { Context } from "../core/context.js";
 import { createContext } from "../core/context.js";
+import { ConfigError } from "../core/errors.js";
+import { readJsonFileStrict, throwUnparsableFiles } from "../core/json-strict-read.js";
 import { existingText, jsonTextFor } from "../core/json-text-edit.js";
 import type { Logger } from "../core/logger.js";
 import { logSkipped } from "../core/logger.js";
@@ -411,16 +413,10 @@ function isClaudeHooksConfig(value: unknown): value is ClaudeHooksConfig {
   return isJsonObject(value);
 }
 
+/** Throws a ConfigError on a syntax error: the result feeds a write. */
 function readSettingsFile(filePath: string): SettingsJson {
-  if (!existsSync(filePath)) return {};
-  try {
-    const content = readFileSync(filePath, "utf-8");
-    const parsed: unknown = JSON.parse(content);
-    return isJsonObject(parsed) ? parsed : {};
-  } catch (e) {
-    logSkipped("sync/hooks-sync/readSettingsFile", e);
-    return {};
-  }
+  const parsed = readJsonFileStrict(filePath, { allowComments: false });
+  return isJsonObject(parsed) ? parsed : {};
 }
 
 function settingsHooks(settings: SettingsJson, hooksKey: string): ClaudeHooksConfig {
@@ -673,6 +669,8 @@ interface SyncHooksContext {
   log: Logger;
   manifest: Manifest;
   sharedManifest: boolean;
+  /** Files left unchanged because they do not parse; reported once at the end. */
+  unparsable: ConfigError[];
 }
 
 /** Log a single target's result (up-to-date or changed). */
@@ -691,7 +689,14 @@ function processHooksTargets(targets: HooksTarget[], hooks: ManagedHook[], sctx:
   let total = 0;
   const orcaNotes: OrcaNotes = { missingScripts: new Set(), uncheckedScripts: new Set(), duplicates: new Set() };
   for (const target of targets) {
-    const result = syncSingleTarget(target, hooks, sctx.manifest, sctx.dryRun, orcaNotes);
+    let result: ReturnType<typeof syncSingleTarget>;
+    try {
+      result = syncSingleTarget(target, hooks, sctx.manifest, sctx.dryRun, orcaNotes);
+    } catch (error) {
+      if (!(error instanceof ConfigError)) throw error;
+      sctx.unparsable.push(error);
+      continue;
+    }
     if (!sctx.dryRun) {
       setManagedKeysForTarget(sctx.manifest, target, result.managedKeys);
       setManagedIdsForTarget(sctx.manifest, target, result.managedIds);
@@ -806,7 +811,15 @@ export async function syncHooks(options?: SyncOptions, ctx?: Partial<Context>): 
   if (targets.length === 0) return;
 
   const { manifest, previousManagedKeys } = prepareSyncContext(ctx);
-  const sctx: SyncHooksContext = { quiet, verbose, dryRun, log, manifest, sharedManifest: ctx?.manifest !== undefined };
+  const sctx: SyncHooksContext = {
+    quiet,
+    verbose,
+    dryRun,
+    log,
+    manifest,
+    sharedManifest: ctx?.manifest !== undefined,
+    unparsable: [],
+  };
 
   if (!quiet && (hooks.length > 0 || previousManagedKeys.size > 0)) {
     const label = dryRun ? "Dry run — hooks" : `Syncing ${hooks.length} hook(s)...`;
@@ -822,6 +835,7 @@ export async function syncHooks(options?: SyncOptions, ctx?: Partial<Context>): 
   if (!quiet && totalChanges > 0) {
     log.log(log.bold(`\n${dryRun ? "Would apply:" : "Done."} ${totalChanges} hook change(s).\n`));
   }
+  throwUnparsableFiles(sctx.unparsable);
 }
 
 /** Texts that may name a deployed hook script: every agent hook config file
@@ -864,32 +878,30 @@ async function loadAndDeployManifestHooks(
   opts: DeployManifestHooksOptions,
 ): Promise<ManagedHook[]> {
   const { dryRun, verbose, log } = opts;
-  try {
-    const { managed, resolved } = loadManagedHooksFromManifest(repoRoot, deployDir);
-    if (!dryRun) {
-      const deployResult = deployHookScripts({
-        repoRoot,
-        deployDir,
-        entries: resolved.hooks,
-        log,
-        referenceTexts: opts.referenceTexts,
-        removeOrphans: opts.prune,
-      });
-      logOrphanScripts(deployResult.orphans, deployResult.orphansRemoved, deployDir, log);
-      if (verbose && deployResult.deployed > 0) {
-        log.log(`Deployed ${deployResult.deployed} hook script(s) to ${deployDir}`);
-      }
-      if (deployResult.errors.length > 0) {
-        for (const err of deployResult.errors) {
-          log.warn(`hook deploy ${err.id}: ${err.error}`);
-        }
+  // A manifest that fails to load or is missing stops hook sync for this run.
+  // Returning [] here would read as "no hooks" and prune every deployed hook
+  // and script (#1911), so the error goes to the sync error collector instead.
+  const { managed, resolved } = loadManagedHooksFromManifest(repoRoot, deployDir, { requireCanonical: true });
+  if (!dryRun) {
+    const deployResult = deployHookScripts({
+      repoRoot,
+      deployDir,
+      entries: resolved.hooks,
+      log,
+      referenceTexts: opts.referenceTexts,
+      removeOrphans: opts.prune,
+    });
+    logOrphanScripts(deployResult.orphans, deployResult.orphansRemoved, deployDir, log);
+    if (verbose && deployResult.deployed > 0) {
+      log.log(`Deployed ${deployResult.deployed} hook script(s) to ${deployDir}`);
+    }
+    if (deployResult.errors.length > 0) {
+      for (const err of deployResult.errors) {
+        log.warn(`hook deploy ${err.id}: ${err.error}`);
       }
     }
-    return managed;
-  } catch (err) {
-    logSkipped("hook manifest", err);
-    return [];
   }
+  return managed;
 }
 
 /** Identity of one hook: its event:matcher group plus its command (or prompt). */

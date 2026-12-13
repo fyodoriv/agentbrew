@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.0.0] — Unreleased
 
+### Fixed
+
+- Sync no longer takes over a command or agent file you edited. The legacy
+  `Exec(`/`Shell(` → `Bash(` migration now changes only the permission keys of
+  the frontmatter (`allowed-tools`, `tools`, `permissions`), never prose or code
+  such as `db.Exec(x)`. It records no manifest hash for your file, so a later
+  sync keeps it and prune never deletes it. Sync counts the file as kept, not
+  updated (#1924).
+
 ### Changed
 
 - Merge approval: a PR that needs the owner's review or approval gets a
@@ -179,6 +188,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Hook sync: a hook manifest that fails to load, or cannot be found, no
+  longer reads as "no hooks". Sync keeps every deployed guard hook and
+  script and exits 1 with the manifest error. Repo-root lookup now works
+  when the install path holds a space (#1911).
 - A skill installed from a folder that holds one `SKILL.md`
   (`agentbrew install <name> --from <dir>`) now follows edits to that folder.
   `agentbrew sync` and `sync --pull` re-copy it into `installed-skills/` when

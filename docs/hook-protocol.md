@@ -14,7 +14,10 @@ surface.
 | `~/.config/agentbrew/hooks-overlay/manifest.yaml` | Optional per-machine overlay. Matching IDs replace canonical hooks; `disabled:` removes canonical hooks locally; `enabled:` turns on `defaultEnabled: false` hooks locally (`disabled:` wins when an ID is in both). |
 
 The parser rejects malformed manifests during sync so a broken guardrail fails
-before it can silently disappear from an agent.
+before it can silently disappear from an agent. When the canonical manifest or
+the overlay fails to load, or the canonical manifest cannot be found, hook sync
+stops for that run: it keeps every deployed hook and script, and `agentbrew
+sync` exits 1 with the manifest error. A missing overlay is fine.
 
 Sync finds `hooks/` in this order: `AGENTBREW_REPO_ROOT`, then the nearest
 ancestor of the running CLI that has an `agentbrew` `package.json` and

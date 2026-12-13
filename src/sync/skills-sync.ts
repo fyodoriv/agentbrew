@@ -281,6 +281,22 @@ export function getSkillSources(): SkillSource[] {
   });
 }
 
+/** Where a symlink in `directory` points. The OS resolves a relative target
+ *  against the real folder, so when `directory` is itself a symlink (for
+ *  example `~/.claude/skills` -> `~/dotfiles/claude/skills`), resolve it
+ *  against `realpath(directory)`, not the link text (#1920). */
+function symlinkTargetPath(entryPath: string, directory: string): string {
+  const linkTarget = readlinkSync(entryPath);
+  if (isAbsolute(linkTarget)) return resolve(linkTarget);
+  let realDirectory = directory;
+  try {
+    realDirectory = realpathSync(directory);
+  } catch (e) {
+    logSkipped("sync/skills-sync/symlinkTargetPath/realpath", e);
+  }
+  return resolve(realDirectory, linkTarget);
+}
+
 /** Carve-out: shared (per-entry user-data preserver; isolating this keeps
  *  {@link cleanSymlinks} under biome's cognitive-complexity limit).
  *  Removes broken/agentbrew-managed symlinks and `.agentbrew-filtered`-marked
@@ -289,9 +305,8 @@ function cleanEntry(entryPath: string, directory: string, knownSourcePaths: Set<
   try {
     const stat = lstatSync(entryPath);
     if (stat.isSymbolicLink()) {
-      const linkTarget = readlinkSync(entryPath);
-      const resolvedTarget = isAbsolute(linkTarget) ? resolve(linkTarget) : resolve(join(directory, linkTarget));
-      if (knownSourcePaths.has(resolvedTarget) || !existsSync(resolvedTarget)) {
+      // Dangling only when following the link fails, as the OS would.
+      if (!existsSync(entryPath) || knownSourcePaths.has(symlinkTargetPath(entryPath, directory))) {
         unlinkSync(entryPath);
         return true;
       }
@@ -330,9 +345,9 @@ function removeBrokenSymlinksFromDir(skillsDir: string, protectedPaths: Readonly
       if (protectedPaths.has(entryPath)) continue;
       try {
         if (!lstatSync(entryPath).isSymbolicLink()) continue;
-        const linkTarget = readlinkSync(entryPath);
-        const resolvedTarget = isAbsolute(linkTarget) ? resolve(linkTarget) : resolve(join(skillsDir, linkTarget));
-        if (!existsSync(resolvedTarget)) {
+        // Follow the link itself, so a relative target resolves against the
+        // real folder even when `skillsDir` is a symlink (#1920).
+        if (!existsSync(entryPath)) {
           unlinkSync(entryPath);
           removed++;
         }
@@ -575,8 +590,7 @@ function resolveExistingDest(
   if (!existsSync(dest)) return "none";
   const destStat = lstatSync(dest);
   if (destStat.isSymbolicLink()) {
-    const linkTarget = readlinkSync(dest);
-    const resolvedTarget = isAbsolute(linkTarget) ? resolve(linkTarget) : resolve(join(skillsDir, linkTarget));
+    const resolvedTarget = symlinkTargetPath(dest, skillsDir);
     const builtInSuffix = join(sep, "skill-plugins", "dev", symlink.name);
     const previousBuiltIn = resolvedTarget.endsWith(builtInSuffix) && symlink.sourcePath.endsWith(builtInSuffix);
     if (knownSourcePaths.has(resolvedTarget) || resolvedTarget === recordedSource || previousBuiltIn) {

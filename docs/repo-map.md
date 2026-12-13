@@ -82,7 +82,8 @@ state.yaml (mcpServers)          →  mcp-sync.ts                  →  Native M
                                                                       `mcpmBridgeFingerprint` (mcpm-bridge-fingerprint.ts).
                                                                       agents.yaml
                                                                       `mcpPermissionsConfig` also writes permissions.allow
-                                                                      (no core agent uses it today).
+                                                                      for Claude Code. Pruning uses managedMcpServers
+                                                                      from the manifest to preserve untracked grants.
 shared-rules.md                  →  rules-sync.ts                →  Native writes for `AGENTBREW_ONLY_RULES_AGENTS` (paths in
                                                                       src/sync/rules-sync-carveout-matrix.test.ts); agents in
                                                                       `CANARY_DELEGATED_AGENTS` go through `ai-rules generate`

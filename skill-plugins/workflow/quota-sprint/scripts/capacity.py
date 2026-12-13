@@ -376,6 +376,11 @@ def work(repos, reviewed):
     return tasks, waiting, green
 
 
+# Weekly points per worker-minute measured in the field sprint (#1760). It is
+# a stand-in until two samples give a fresh rate; it is never stored as one.
+FIELD_RATE = {("claude", "weekly"): 0.00616}
+
+
 def plan(host, rows, previous, active, now, machine_data, ci, review, backlog, cap):
     costs = machine_data.get("cost", {})
     cost = costs.get(host)
@@ -408,19 +413,23 @@ def plan(host, rows, previous, active, now, machine_data, ci, review, backlog, c
                 and past.get("reset") is not None
                 and abs(past["reset"] - reset) <= tolerance
             )
+            # Workers start and finish between checks, so use the mean count.
+            workers = ((past.get("active") or 0) + active) / 2
             if (
                 same_window
-                and past.get("active") == active
-                and active > 0
+                and past.get("active") is not None
+                and workers > 0
                 and past.get("used") is not None
             ):
                 elapsed = row["stamp"] - past["stamp"]
                 if 0 < elapsed <= 1800 and used > past["used"]:
-                    rate = (used - past["used"]) * 60 / (elapsed * active)
+                    rate = (used - past["used"]) * 60 / (elapsed * workers)
                     measured = row["stamp"]
             if not rate and same_window and now - past.get("measured", 0) <= 3600:
                 rate = past.get("rate")
                 measured = past.get("measured", 0)
+            if not rate:
+                rate = FIELD_RATE.get((host, name))
             if (
                 rate
                 and not row["reason"]

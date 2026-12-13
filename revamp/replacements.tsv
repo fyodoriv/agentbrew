@@ -21,9 +21,9 @@ X19	WRAP	tooling/dotfiles	-	check_topgrade_dispatch	-	core	-
 X20	WRAP	tooling/agentbrew	src/memory/mcp-client.ts	-	-	bet	-
 X21	WRAP	tooling/agentbrew	-	grep -rqsi duckdb "$AGENTBREW/src/metrics"	-	bet	-
 X22	WRAP	careerbrew	src/careerbrew/msauth.py	-	-	bet	-
-X23	WRAP	tooling/agentbrew	-	-	-	bet	-
+X23	WRAP	tooling/agentbrew	-	check_pilot_release X23	-	bet	-
 X24	WRAP	careerbrew	evals/run.py	compgen -G "$CAREERBREW/evals/promptfooconfig.*" >/dev/null	-	bet	-
-X25	WRAP	tooling/agentbrew	skill-plugins/workflow/handoff	! git -C "$AGENTBREW" ls-files --error-unmatch skill-plugins/workflow/analyze >/dev/null 2>&1	-	bet	-
+X25	WRAP	tooling/agentbrew	skill-plugins/workflow/handoff	check_pilot_release X25 && gone "$AGENTBREW" skill-plugins/workflow/analyze	-	bet	-
 X26	CONTRIBUTE	-	-	check_memory_installer	pending	core	check_memory_installer
 X27	WRAP	tooling/agentbrew	-	command -v npx >/dev/null	-	done-already	-
 X28	WRAP	tooling/agentbrew	-	command -v mcpm >/dev/null	-	done-already	-

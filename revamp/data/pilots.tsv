@@ -1,0 +1,3 @@
+row	milestone	decision	old	outcomes
+X25	M10	D7	skill-plugins/workflow/handoff skill-plugins/workflow/analyze	handoff-parity analyze-parity
+X23	M13	D8	src/sync/mcp-sync.ts	claude-install claude-update claude-remove codex-install codex-update codex-remove

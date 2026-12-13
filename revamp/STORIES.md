@@ -57,6 +57,14 @@ Main finding: no outside project replaces a whole tool. Most upkeep comes from o
 
 A row with an upstream PR is done only when the PR is merged and its check passes, or the PR is closed and its fallback passes. A pending or open PR is red. The PR must be in the upstream repo `data/contributions.tsv` names for that row, mention the row's feature and change a file under the row's path regex (a docs-only PR implements nothing); a PR used by two rows is red. The six-week deadline for an open PR is task #1683. A row done by its fallback is reported apart ("kept our own path because upstream declined"), not as a finished migration.
 
+## Pilot exits
+
+Two `bet` rows are pilots that end in a dated keep or drop: X25 (M10 workflow pilot, decision D7) and X23 (M13 Agent Plugins trial, decision D8, #1649). `data/pilots.tsv` names each pilot's milestone, its decision, the old tool's paths and the outcomes the pilot must report. `data/pilot-results.tsv` gets one row per outcome run.
+
+- Release: the row's check, `check_pilot_release <row>`, passes only on an owner `keep` (`answer` starts with `keep`, `source` is `owner YYYY-MM-DD`) dated on or after the newest result, when every expected outcome's newest result is `pass` with evidence (an `https://` link, or a non-empty file under `/` or `~/`). Missing evidence, a placeholder, a `fail`, a pending decision or a keep dated before the evidence is red.
+- Exit: `bash revamp/pilots.sh` prints one line per pilot: closed, or why it is open (exit 0 all closed, 1 one open, 2 unreadable). A keep closes the pilot when its row is done (released, old path gone). An owner `drop` needs a result for every expected outcome. Every drop keeps each old path tracked.
+- Expiry: when a pending pilot decision passes its due day, the pilot stays open until `bash revamp/pilots.sh expire` records the drop: `answer` `drop (no owner answer by DUE)`, `source` `expired DUE`. The old tool stays. The coordinating session runs it with the daily report.
+
 ## Owner decisions
 
 `decisions.tsv` records each owner answer and each wait (columns `id`, `answer`, `source`, `due`, `trigger`). A row whose source starts with `pending` waits on the owner and has a due date; a row marked `on trigger` becomes pending, with a due date, when its trigger happens. The gauges `owner_decisions_open` and `owner_decisions_overdue` read it.
@@ -94,6 +102,8 @@ Small checked-in files in `data/`. A check that needs an empty file reports inco
 
 | File | What it holds | Who fills it, and when |
 |---|---|---|
+| `data/pilots.tsv` | `row`, `milestone`, `decision`, `old` (the old tool's paths, kept on a drop), `outcomes` (the outcome ids the pilot must report): one row per pilot (X25, X23) | the coordinating session, when a pilot is added or its outcomes change |
+| `data/pilot-results.tsv` | `row`, `outcome`, `result` (`pass` or `fail`), `date`, `evidence` (an `https://` link or a file under `/` or `~/`): one row per outcome run, appended in order | the agent who runs the pilot, before the owner answers D7 or D8 |
 | `data/contributions.tsv` | per M14 row: the upstream repo the PR must be in, a feature regex its title or body must match, and a path regex one changed file must match | the M14 filer, when a PR is filed (the repo and feature are already set) |
 | `data/launchd-label-map.tsv` | old LaunchAgent label → new mise label, watched paths, program arguments (split on spaces; write a JSON array when an argument holds a space). A job that was disabled before M7 still needs its new plist with these paths and arguments; it is not started | the M7/M8 implementer, when mise renders the jobs (new labels are `TBD` until then) |
 | `data/gh-pin.txt` | the lowest `gh` version (x.y.z) the task skills were checked on; X04 is incomplete while it is empty | the M9 implementer, when the task skills are adopted |

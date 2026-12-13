@@ -39,6 +39,7 @@ class Admission(unittest.TestCase):
         self.conf = dict(hosts=["codex"], ci=90, review=90, host_cap=90)
         self.tasks = [("sample/repo", "repo", i + 1) for i in range(90)]
         self.waiting = self.green = 0
+        self.models = ["claude-opus-5-5", "claude-sonnet-5-5"]
 
     def check(self, dry=True):
         (self.root / "settings.json").write_text(json.dumps(self.conf))
@@ -53,13 +54,17 @@ class Admission(unittest.TestCase):
                 "truncated": False,
             }
         }
+        models = {"result": {"models": [{"id": i} for i in self.models]}}
+
+        def fake(*args, **_):
+            return json.dumps(models if "models" in args else agents)
         with (
             patch.object(pace, "STATE", self.root),
             patch.object(pace.time, "time", return_value=NOW),
             patch.object(pace, "mac_queue", return_value=(self.waiting, 5)),
             patch.object(pace, "jobs_per_push", return_value=0),
             patch.object(pace, "machine", return_value=self.system),
-            patch.object(pace, "command", return_value=json.dumps(agents)),
+            patch.object(pace, "command", side_effect=fake),
             patch.object(
                 pace, "work", return_value=(self.tasks, self.waiting, self.green)
             ),
@@ -160,6 +165,50 @@ class Admission(unittest.TestCase):
         with patch.object(pace, "STATE", self.root):
             run = next((self.root / "runs").iterdir())
             self.assertEqual((run / "host").read_text(), "codex")
+
+    def claude(self, used):
+        # Weekly reset 57297 s away puts the pace line at 86%.
+        self.rows = [usage.window("claude", "weekly", "fixture", used, NOW + 57297, NOW)]
+        self.conf["hosts"] = ["claude"]
+        self.system["cost"] = {"claude": 10}
+
+    def test_claude_opus_when_behind_the_line(self):
+        self.claude(50)
+        self.assertIn("claude model=opus id=claude-opus-5-5 reason=behind", self.check())
+        self.tasks = self.tasks[:1]
+        (self.root / "enabled").touch()
+        self.check(False)
+        run = next((self.root / "runs").iterdir())
+        self.assertEqual((run / "model").read_text(), "claude-opus-5-5")
+
+    def test_claude_sonnet_at_or_ahead_of_the_line(self):
+        self.claude(90)
+        self.assertIn("claude model=sonnet id=claude-sonnet-5-5 reason=ahead", self.check())
+
+    def test_claude_model_choice(self):
+        weekly = dict(window="weekly", used=50, target=86)
+        fable = usage.window("claude", "Fable weekly", "fixture", 28, NOW + 57297, NOW)
+        ids = self.models
+        cases = (
+            ("behind", ids, [weekly], [fable], ("opus", "claude-opus-5-5", "behind")),
+            ("ahead", ids, [dict(weekly, used=90)], [], ("sonnet", "claude-sonnet-5-5", "ahead")),
+            ("equal", ids, [dict(weekly, used=86)], [], ("sonnet", "claude-sonnet-5-5", "ahead")),
+            ("unknown", ids, [dict(weekly, target=None)], [], ("sonnet", "claude-sonnet-5-5", "weekly-unknown")),
+            ("unlisted", ids[1:], [weekly], [], ("sonnet", "claude-sonnet-5-5", "opus-unlisted")),
+            ("fable bound", ids, [weekly], [dict(fable, used=90)], ("sonnet", "claude-sonnet-5-5", "model-limit")),
+            ("fable unknown", ids, [weekly], [dict(fable, reason="x")], ("sonnet", "claude-sonnet-5-5", "model-limit")),
+            ("none listed", [], [dict(weekly, used=90)], [], ("sonnet", None, "ahead")),
+        )
+        for name, listed, rows, special, expected in cases:
+            with self.subTest(name):
+                self.assertEqual(pace.choose_claude(listed, rows, special, NOW), expected)
+
+    def test_claude_without_a_listed_model_admits_nothing(self):
+        self.claude(50)
+        self.models = []
+        output = self.check()
+        self.assertIn("claude model=sonnet id=unlisted reason=opus-unlisted", output)
+        self.assertIn("binding=verified Claude model workers=0", output)
 
     def test_extra_billing(self):
         self.rows[0]["reason"] = "credits or overage"

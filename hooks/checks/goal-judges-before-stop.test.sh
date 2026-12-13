@@ -997,17 +997,29 @@ goal cx10 "Goal result: met (3/3 met)"; codex_judge cx10 ja 9 "" "" "" ""; codex
 expect "two Codex runs of one judge on one state are a re-roll" 2 "$(run cx10)"
 }
 
-ALL_GROUPS="retro scores promise freeze rounds verdicts models background round4 round6 round9 giveup round10 round13 codex"
+# Largest CPU first (giveup about 98 s down to round13 about 25 s on a loaded
+# Mac), so a short group, not a long one, starts last. The summary line
+# prints each group's wall and CPU seconds; reorder when they drift.
+ALL_GROUPS="giveup rounds round10 round6 models background scores codex retro verdicts round4 promise round9 freeze round13"
+# Every group_<name> function must be listed, or its cases never run.
+for g in $(declare -F | sed -n 's/^declare -f group_//p'); do
+  case " $ALL_GROUPS " in *" $g "*) ;; *) echo "goal-judges-before-stop: group_$g is not in ALL_GROUPS" >&2; exit 2 ;; esac
+done
 
 run_group() { # name; call in a subshell: it sets ROOT and the exported folders
   GROUP="$1"; ROOT="$BASE/$1"; PASS=0; FAIL=0; FAIL_DETAILS=()
   export RUN_GOAL_STATE_DIR="$ROOT/state" RUN_GOAL_JUDGE_DIR="$ROOT/judges"
   export HOOK_DECISIONS_LOG="$ROOT/decisions.jsonl" TMPDIR="$ROOT/tmp"
   mkdir -p "$RUN_GOAL_STATE_DIR" "$RUN_GOAL_JUDGE_DIR" "$TMPDIR" || exit 1
+  local t0=$SECONDS cpu
   "group_$1"
   for d in "${FAIL_DETAILS[@]+"${FAIL_DETAILS[@]}"}"; do echo "  FAIL: [$1] $d"; done >"$BASE/$1.fails"
+  # CPU seconds of the group's child processes (user + sys), from `times`.
+  # `times` in a pipe would run in a fork and read zero, so it writes a file.
+  times >"$BASE/$1.times"
+  cpu="$(sed -n 2p "$BASE/$1.times" | awk '{ s = 0; for (i = 1; i <= 2; i++) { split($i, t, "m"); s += t[1] * 60 + t[2] } printf "%d", s }')"
   # The counts file is written last: a group that dies early has none.
-  echo "$PASS $FAIL" >"$BASE/$1.counts"
+  echo "$PASS $FAIL $((SECONDS - t0)) ${cpu:-0}" >"$BASE/$1.counts"
 }
 
 case "${1:-}" in
@@ -1030,14 +1042,16 @@ for g in $groups; do
 done
 wait
 
-PASS=0; FAIL=0
+PASS=0; FAIL=0; took=""
 for g in $groups; do
   if [ -f "$BASE/$g.counts" ]; then
-    read -r p f <"$BASE/$g.counts"; PASS=$((PASS + p)); FAIL=$((FAIL + f))
+    read -r p f w c <"$BASE/$g.counts"; PASS=$((PASS + p)); FAIL=$((FAIL + f)); took="$took$w $g ${c}s"$'\n'
   else
     FAIL=$((FAIL + 1)); echo "  FAIL: [$g] the group stopped before its last check" >"$BASE/$g.fails"
   fi
 done
 echo "goal-judges-before-stop: $PASS passed, $FAIL failed ($(echo $groups | wc -w | tr -d ' ') groups)"
+# Slowest first: the slowest group bounds the wall time; balance by its CPU.
+[ -z "$took" ] || echo "  group wall s (cpu): $(printf '%s' "$took" | sort -rn | awk '{ printf "%s%s %ss (%s)", (NR > 1 ? ", " : ""), $2, $1, $3 }')"
 for g in $groups; do cat "$BASE/$g.fails" 2>/dev/null; done
 [ "$FAIL" -eq 0 ]

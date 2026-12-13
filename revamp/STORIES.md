@@ -12,7 +12,7 @@ A check turns green only when the story is true on this Mac and in the repos.
 - Negative controls: `bats --jobs 4 --no-parallelize-across-files revamp/tests/acceptance-integrity.bats`. It runs every story check against fixtures (stub commands first on `PATH`, small git repos) and shows that broken inputs turn red or incomplete, never green. The tests run in parallel, so each one keeps its state in its own `$BATS_TEST_TMPDIR`. `--no-parallelize-across-files` keeps GNU `parallel` optional.
 - Metrics: `bash revamp/metrics.sh` sends each story's status and its gauges to PostHog; `bash revamp/metrics.sh due` says when they were last sent. Theories, targets and pivots per story: [`METRICS.md`](METRICS.md).
 - The first run is kept as history in `baseline-2026-12-06.tsv` (0 of 19 green; S20–S23 and the new S07 were added on 2026-12-07 before execution started; S24 and S25 were added on 2026-12-09 for the career-ops move and the `/work` workers, and S20 moved from once a day to twice a day).
-- The checks are read-only toward repos and this Mac. Behavior checks (Rulesync render, restic round trip, chezmoi add/forget and verify) run only in scratch folders. The checks need `bats`, `jq`, `rg`, `gh` (signed in) and `npm`.
+- The checks are read-only toward repos and this Mac. Behavior checks (Rulesync render, restic round trip, chezmoi add/forget, verify and rollback) run only in scratch folders. One gate is the exception: `memory_maintain_survivor_ok` runs the memory maintenance job once (see [Memory maintenance survivor](#memory-maintenance-survivor)). The checks need `bats`, `jq`, `rg`, `gh` (signed in) and `npm`.
 
 Source: the 12 research reports merged on 2026-12-06 (`SYNTHESIS.md` in the plan's scratch folder).
 Main finding: no outside project replaces a whole tool. Most upkeep comes from our own rules, so most stories are about rules and measurement, not rewrites.
@@ -77,6 +77,20 @@ Two `bet` rows are pilots that end in a dated keep or drop: X25 (M10 workflow pi
 X08 and the rollback check read a snapshot of LaunchAgent state taken **before M7** (the first launcher removal) at `~/.local/state/revamp/launchd-before-M7.tsv`. Take it with `launchd_state <labels> > <file>` from `tests/helpers.bash`. Each row has 6 columns: label, plist present or absent, loaded or unloaded, disabled state, the plist's arguments and the arguments launchd really runs. Both argument columns are JSON arrays, so one argument `two words` differs from the two arguments `two`, `words`. Rollback and rehearsal require at least one complete six-column row, valid states and unique labels. With no snapshot, or an empty one, X08 is incomplete. A retired job loaded on purpose after a restore makes `launchd_rollback_ok` red.
 
 At the same time, record which process serves Ollama's port: `ollama_owner_record > ~/.local/state/revamp/ollama-owner-before-M7.tsv`. Each line holds a listener's command and its parent's command (`lsof -nP -a -iTCP:11434 -sTCP:LISTEN`, then `ps`). The Ollama undo check `ollama_rollback_ok <snapshot> <owner record>` passes only when the LaunchAgent state equals the snapshot, the API answers, and the serving process matches the record. An HTTP answer alone passes whichever process serves, so the record decides.
+
+## Dotfiles rollback without scripts
+
+The Mac rollback re-applies the tagged dotfiles with `chezmoi apply --exclude=scripts`. A plain `chezmoi apply` also runs the `run_onchange` scripts, so it would install or change things before the package check. `check_chezmoi_rollback_no_scripts` proves the flag in a scratch tree: the drifted managed file comes back and the sentinel script does not run. Its control, the same tree applied without the flag, must run the script; if it does not, the check is incomplete. The arguments come from `REVAMP_CHEZMOI_ROLLBACK_ARGS`; set it empty and the check is red.
+
+## Memory maintenance survivor
+
+Delete the dotfiles copy of the memory maintenance LaunchAgent (`com.dotfiles.mcp-memory-maintain`) only after `memory_maintain_survivor_ok` passes on this Mac. Doctor and recall checks are not enough: they pass while no maintenance job runs. The gate checks the surviving job `com.agentbrew.mcp-memory-maintain`:
+
+1. `launchctl print` shows it loaded, with a calendar or interval trigger.
+2. `launchctl kickstart` exits 0, and the run it starts finishes with `last exit code = 0` (it waits up to `REVAMP_MAINTAIN_WAIT` seconds, 900 by default).
+3. `agentbrew memory verify-backup --json` names a backup newer than the one before the run, and it passes.
+
+The gate writes one backup, so run it only at the deletion step. If `launchctl kickstart` cannot run in the session (no GUI session, for example), keep both maintenance plists and drop the deletion.
 
 ## gitleaks test
 

@@ -1586,6 +1586,30 @@ EOF
   [ "$status" -eq 2 ]; [[ "$output" =~ "codex is not installed" ]]
 }
 
+@test "plugin bundle trial: a failed marketplace add exits 2 and names the command, not a pivot" {
+  stub node <<<'exit 0'
+  stub codex <<<'echo "codex boom: $*" >&2; exit 1'
+  stub claude <<<'exit 1'
+  run bash "$REAL_DIR/plugin-bundle-trial.sh"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"codex plugin marketplace add failed (exit 1)"* ]]
+  [[ "$output" == *"codex boom: plugin marketplace add"* ]]
+  [[ "$output" != *"verdict"* ]]
+}
+
+@test "plugin bundle trial: a missing Codex cache is a failing row; a failed Claude marketplace add exits 2" {
+  stub node <<<'echo "{}"'
+  stub timeout <<<'shift; "$@"'
+  stub codex <<<'exit 0'
+  stub claude <<<'[ "$2 $3" = "marketplace add" ] && exit 3; exit 0'
+  run bash "$REAL_DIR/plugin-bundle-trial.sh"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"codex   install"* ]]
+  [[ "$output" == *"codex   update   fail  cached=[]"* ]]
+  [[ "$output" == *"claude plugin marketplace add failed (exit 3)"* ]]
+  [[ "$output" != *"verdict"* ]]
+}
+
 # --------------------------------------------------------------------- S14
 
 @test "S14 positive: no launcher of ours and the app owns the port" {

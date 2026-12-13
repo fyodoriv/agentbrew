@@ -19,7 +19,8 @@
 #           copies stay, marked .orphaned_at)
 #   verdict pivot: keep the MCP writer and port it as M13 planned
 # Exit 0 when every row passes (success), 1 when a row fails (pivot), 2 when
-# node, jq, codex or claude is missing.
+# node, jq, codex or claude is missing or an agent's `plugin marketplace add`
+# fails: a broken CLI is no trial result, so it must not read as a pivot.
 set -euo pipefail
 
 PLUGIN=ab-trial
@@ -112,8 +113,8 @@ leftovers() { # home -> count of files whose path or text names the bundle
   { find "$1" -type f -path "*$PLUGIN*"; grep -rlF "$PLUGIN" "$1" 2>/dev/null || true; } | sort -u | grep -c . || true
 }
 
-cached_versions() { # cache dir -> its version folder names, space separated
-  find "$1" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sed 's|.*/||' | sort | tr '\n' ' ' | sed 's/ $//'
+cached_versions() { # cache dir -> its version folder names, space separated; empty when the dir is missing
+  { find "$1" -mindepth 1 -maxdepth 1 -type d 2>/dev/null || true; } | sed 's|.*/||' | sort | tr '\n' ' ' | sed 's/ $//'
 }
 
 fail=0
@@ -123,6 +124,15 @@ row() { # agent step ok detail
   printf '%-7s %-8s %-5s %s\n' "$1" "$2" "$v" "$4"
 }
 
+must_add_marketplace() { # home agent: stop with exit 2 when the agent cannot add the marketplace
+  local out rc=0
+  out="$(in_home "$1" "$2" plugin marketplace add "$t/mkt" 2>&1)" || rc=$?
+  [ "$rc" = 0 ] && return 0
+  echo "$2 plugin marketplace add failed (exit $rc); the trial cannot run:" >&2
+  printf '%s\n' "$out" | tail -5 >&2
+  exit 2
+}
+
 bump() { write_bundle "$t/mkt" 1.1.0 n7-trial-v2; }
 reset_bundle() { write_bundle "$t/mkt" 1.0.0 n7-trial-v1; }
 
@@ -130,7 +140,7 @@ echo "codex $(codex --version 2>/dev/null | tail -1), claude $(claude --version 
 
 # --- Codex
 h="$t/codex-home"; mkdir -p "$h/.codex"
-in_home "$h" codex plugin marketplace add "$t/mkt" >/dev/null 2>&1
+must_add_marketplace "$h" codex
 in_home "$h" codex plugin add "$PLUGIN@$MKT" >/dev/null 2>&1 || true
 probe="$(cd "$t" && in_home "$h" timeout 60 node "$t/codex-probe.mjs" "$t" 2>/dev/null || echo '{}')"
 skill="$(jq -r --arg s "$PLUGIN:$SKILL" '[.skills[]? | select(. == $s)] | length' <<<"$probe")"
@@ -152,7 +162,7 @@ row codex remove "$([ "$left" = 0 ] && echo yes || echo no)" "files_left=$left"
 
 # --- Claude Code
 h="$t/claude-home"; mkdir -p "$h"
-in_home "$h" claude plugin marketplace add "$t/mkt" >/dev/null 2>&1
+must_add_marketplace "$h" claude
 in_home "$h" claude plugin install "$PLUGIN@$MKT" >/dev/null 2>&1 || true
 details="$(in_home "$h" claude plugin details "$PLUGIN@$MKT" 2>/dev/null || true)"
 skill="$(grep -cE "Skills \(1\) +$SKILL" <<<"$details" || true)"

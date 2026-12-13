@@ -136,7 +136,10 @@ TEST7_OUT=$(
     local n
     n=$(($(wc -l <"$JQ_CALLS_FILE") + 1))
     echo call >>"$JQ_CALLS_FILE"
-    if [ "$n" -eq 1 ]; then return 137; fi
+    if [ "$n" -eq 1 ]; then
+      printf 'Wr'
+      return 137
+    fi
     real_hook_jq "$@"
   }
   json_get '{"tool_name":"Write"}' '.tool_name'

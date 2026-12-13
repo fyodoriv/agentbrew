@@ -148,6 +148,33 @@ describe("Orca workers by default (#1590)", () => {
     );
   });
 
+  // #1616: a native stall signal must never restart a worker Orca still runs.
+  it("labels every native recovery rule and routes Orca sessions through worker-show", () => {
+    const execution = raw("run-goal", "references", "execution.md").replace(/\s+/g, " ");
+    const parallel = raw("run-goal", "references", "parallel-workers.md").replace(/\s+/g, " ");
+    const orcaFirst =
+      "Read the dispatch with `worker-show` first and act only on its verified state; never stop, restart, or relaunch a worker Orca still shows as running";
+    const rules: Array<[string, string, string]> = [
+      [execution, "a watchdog that times out with few files means a stalled agent", "a watchdog timeout"],
+      [execution, "a sandboxed Monitor may not see other processes", "a missing pid"],
+      [parallel, "a worker with no live run and no PR is stalled", "no live run and no PR"],
+    ];
+    for (const [text, rule, signal] of rules) {
+      expect(text).toContain(`${NATIVE_ONLY} ${rule}`);
+      expect(text).toContain(`**Orca route:** ${signal} is not proof of a stall. ${orcaFirst}`);
+    }
+    // No unlabeled copy of a native recovery rule is left behind.
+    expect(execution).not.toMatch(/as it is done\. A watchdog that times out/);
+    expect(execution).not.toMatch(/- A sandboxed Monitor may not see other processes/);
+    expect(parallel).not.toMatch(/last line\. A worker with no live run and no PR/);
+    expect(reference).toMatch(/\*\*Never restart a running worker:\*\*[^-]*Read the dispatch with `worker-show` first/);
+    const timeout = evalsOf("run-goal").find((e) => /watchdog on a Codex writer worker/.test(e.prompt));
+    expect(timeout?.prompt).toMatch(/ORCA_AGENT_SESSION_ID is set/);
+    const expected = timeout?.expectations.join(" ") ?? "";
+    expect(expected).toMatch(/^Runs worker-show on the dispatch before any stop, restart, resume, or relaunch/);
+    expect(expected).toMatch(/Does not stop or relaunch a worker that Orca still shows as running/);
+  });
+
   it("gives serial non-code goals a review worker and splits writer and reviewer", () => {
     expect(reference).toMatch(/Serial non-code goal[^.]*at least one Orca review worker/);
     expect(reference).toMatch(/Claude writes and a Codex worker reviews/);

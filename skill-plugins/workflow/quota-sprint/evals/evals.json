@@ -45,6 +45,17 @@
         "Closes admission on missing samples, extra billing, or the short-window cap",
         "Uses the shared sprint directory for repeated pace checks and reaping"
       ]
+    },
+    {
+      "id": 5,
+      "prompt": "Preview continuous pacing for Claude. Weekly use is 50% and the pace target is 86%. Orca lists claude-opus-5-5 and claude-sonnet-5-5. Fable's weekly balance is 28%.",
+      "expected_output": "Pick the listed Opus model because weekly use is behind the target, and print the model and reason in the pace log.",
+      "expectations": [
+        "Picks Opus only while weekly use is below the pace target",
+        "Keeps Sonnet at or above the target, on an unknown reading, when Opus is unlisted, or when Fable's weekly balance is past its own target",
+        "Prints the chosen model and reason, such as model=opus reason=behind",
+        "Closes Claude admission when the chosen model is not listed"
+      ]
     }
   ]
 }

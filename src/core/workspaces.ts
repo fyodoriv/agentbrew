@@ -53,7 +53,7 @@ export interface WorkspaceSelectionOptions {
 }
 
 /** Fields that describe one repo, never the whole host; they stay out of the merged Agentfile. */
-const REPO_SCOPED_FIELDS = ["task_backend", "repo", "project"] as const;
+const REPO_SCOPED_FIELDS = ["task_backend", "repo", "project", "jira_project"] as const;
 
 const SKIPPED_DIRS = new Set(["node_modules"]);
 

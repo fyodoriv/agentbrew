@@ -31,8 +31,15 @@ if [[ -z "$main" ]]; then
   main="$(git worktree list --porcelain | sed -n '1s/^worktree //p')"
 fi
 
+# Exit 75 means npm timed out and nothing was compared: retry, do not reinstall.
 verified_versions() {
-  node "$script_dir/check-locked-dependencies.mjs" "$1" "$npm_bin" "${@:2}"
+  local status=0
+  node "$script_dir/check-locked-dependencies.mjs" "$1" "$npm_bin" "${@:2}" || status=$?
+  if ((status == 75)); then
+    echo "worktree-deps: npm comparison timed out; retry this script, no reinstall needed" >&2
+    exit 75
+  fi
+  return "$status"
 }
 
 publish_verified_stamp() {

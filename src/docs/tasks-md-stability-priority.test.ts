@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -77,5 +77,46 @@ describe("lint-tasks-stability.mjs", () => {
       const md = header + stabilityBlock(`t-${tag}`, `scout, ${tag}`);
       expect(runLint(md)).toBe(1);
     }
+  });
+});
+
+// One task source: the declared backend decides whether a TASKS.md may hold tasks.
+function runBackendLint(files: Record<string, string>): number {
+  const dir = mkdtempSync(join(tmpdir(), "tasks-backend-"));
+  try {
+    for (const [path, content] of Object.entries(files)) {
+      mkdirSync(join(dir, path, ".."), { recursive: true });
+      writeFileSync(join(dir, path), content);
+    }
+    execFileSync("node", [SCRIPT, join(dir, "TASKS.md")], { stdio: "pipe" });
+    return 0;
+  } catch (error) {
+    return (error as { status?: number }).status ?? 1;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+describe("lint-tasks-stability.mjs task backend", () => {
+  const issues = "task_backend: github-issues\n";
+
+  it("passes with no TASKS.md when the backend is github-issues or jira", () => {
+    expect(runBackendLint({ "Agentfile.yaml": issues })).toBe(0);
+    expect(runBackendLint({ ".agents/tasks.config.yaml": "task_backend: jira\n" })).toBe(0);
+  });
+
+  it("fails when an issues-backed repo still has tasks in TASKS.md", () => {
+    const md = header + stabilityBlock("foo-dx", "dx");
+    expect(runBackendLint({ "Agentfile.yaml": issues, "TASKS.md": md })).toBe(1);
+  });
+
+  it("fails when the Agentfile and .agents/tasks.config.yaml disagree", () => {
+    expect(runBackendLint({ "Agentfile.yaml": issues, ".agents/tasks.config.yaml": "task_backend: tasks-md\n" })).toBe(
+      1,
+    );
+  });
+
+  it("still needs a TASKS.md for the default file backend", () => {
+    expect(runBackendLint({})).toBe(2);
   });
 });

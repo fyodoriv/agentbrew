@@ -38,6 +38,9 @@ CONTRIBUTIONS="${REVAMP_CONTRIBUTIONS:-$DATA_DIR/contributions.tsv}"
 LABEL_MAP="${REVAMP_LABEL_MAP:-$DATA_DIR/launchd-label-map.tsv}"
 BREW_PROFILES="${REVAMP_BREW_PROFILES:-$DATA_DIR/brew-profiles.tsv}"
 JOB_FEATURES="${REVAMP_JOB_FEATURES:-$DATA_DIR/job-search-features.txt}"
+# Pilots (M10, M13): each pilot row, its decision and expected outcomes, and the results.
+PILOTS="${REVAMP_PILOTS:-$DATA_DIR/pilots.tsv}"
+PILOT_RESULTS="${REVAMP_PILOT_RESULTS:-$DATA_DIR/pilot-results.tsv}"
 # App Store ids that dotfiles-mas-upgrade skips today (Xcode, WhatsApp).
 read -r -a MAS_EXCLUDED_IDS <<<"${REVAMP_MAS_EXCLUDED_IDS:-497799835 310633997}"
 DEFAULTS_JSON="${REVAMP_DEFAULTS_JSON:-$DOTFILES/data/macos-defaults.json}"
@@ -95,6 +98,9 @@ NPM_TO_BREW=(
   tasks-mcp=fyodoriv/tap/tasks-md
 )
 MANIFEST_HEADER=$'id\tverdict\trepo\tpath\tcheck\tupstream_pr\tkind\tfallback'
+DECISIONS_HEADER=$'id\tanswer\tsource\tdue\ttrigger'
+PILOTS_HEADER=$'row\tmilestone\tdecision\told\toutcomes'
+PILOT_RESULTS_HEADER=$'row\toutcome\tresult\tdate\tevidence'
 
 red() { echo "RED: $*" >&2; return 1; }
 incomplete() { echo "INCOMPLETE: $*" >&2; return 2; }
@@ -245,6 +251,137 @@ rows_story() { # label ids...
   # One red row means the story is not done, whatever the unreadable rows say.
   [ -z "$reds" ] || { red "$label: rows not done:$reds${incs:+ (cannot check:$incs)}"; return; }
   [ -z "$incs" ] || { incomplete "$label: cannot check$incs"; return; }
+}
+
+# ---------------------------------------------------------------------- pilots
+# A pilot (M10: X25, decision D7; M13: X23, decision D8) ends in a dated keep or
+# drop. data/pilots.tsv names, per replace-list row, its milestone, its decision,
+# the old tool's paths (space-separated, in the row's repo) and the outcome ids the
+# pilot must report. data/pilot-results.tsv holds one row per outcome run.
+
+is_day() { # YYYY-MM-DD that is a real calendar day
+  [[ "$1" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] \
+    && [ "$(date -j -f %F "$1" +%F 2>/dev/null || date -d "$1" +%F 2>/dev/null)" = "$1" ]
+}
+
+pilot_meta() { # row -> "milestone<TAB>decision<TAB>old<TAB>outcomes"; 1 not a pilot, 2 unreadable
+  [ -r "$PILOTS" ] && [ "$(head -1 "$PILOTS")" = "$PILOTS_HEADER" ] \
+    || { echo "pilot table missing or malformed: $PILOTS"; return 2; }
+  local line
+  line="$(awk -F'\t' -v id="$1" 'NR > 1 && $1 == id { print; exit }' "$PILOTS")"
+  [ -n "$line" ] || { echo "$1 is not in the pilot table"; return 1; }
+  # Every cell is filled; an empty cell would shift the others when read.
+  awk -F'\t' 'NF != 5 { bad = 1 } { for (i = 1; i <= NF; i++) if ($i == "" || $i == "-") bad = 1 } END { exit bad }' <<<"$line" \
+    || { echo "$1: pilot table row needs 5 filled cells"; return 2; }
+  cut -f2- <<<"$line"
+}
+
+# pilot_decision D-id. Prints "keep DAY" or "drop DAY" (a dated owner answer),
+# "expired DAY" (the drop recorded when the due day passed with no answer),
+# "overdue DAY" (pending past its due day, drop not recorded yet) or "open".
+# Returns 2 when the register or the row cannot be read as one of those.
+pilot_decision() {
+  local d="$1" line answer source due verb who day
+  [ -r "$DECISIONS" ] && [ "$(head -1 "$DECISIONS")" = "$DECISIONS_HEADER" ] \
+    || { echo "decision register missing or malformed: $DECISIONS"; return 2; }
+  line="$(awk -F'\t' -v id="$d" 'NR > 1 && $1 == id { print; exit }' "$DECISIONS")"
+  [ -n "$line" ] || { echo "$d is not in the decision register"; return 2; }
+  [ "$(awk -F'\t' '{ print NF }' <<<"$line")" -eq 5 ] || { echo "$d: decision row needs 5 fields"; return 2; }
+  IFS=$'\t' read -r _ answer source due _ <<<"$line"
+  case "$source" in
+    pending*)
+      if is_day "$due" && [[ "$due" < "$TODAY" ]]; then echo "overdue $due"; else echo open; fi
+      return 0 ;;
+    "on trigger"*) echo open; return 0 ;;
+  esac
+  verb="${answer%%[ (]*}"
+  read -r who day _ <<<"${source//,/ }"
+  case "$who $verb" in
+    "owner keep" | "owner drop") ;;
+    "expired drop") verb=expired ;;
+    *) echo "$d: '$answer' ($source) is not a dated keep or drop"; return 2 ;;
+  esac
+  is_day "$day" || { echo "$d: the $verb answer has no valid day ($source)"; return 2; }
+  echo "$verb $day"
+}
+
+# pilot_evidence row "outcome ...". Reads the newest result per outcome (latest
+# date; on the same date the later line). Prints "pass LASTDAY" when all pass or
+# "fail LASTDAY: outcomes". Returns 1 when an outcome has no result, or its result
+# has no evidence (an https link, or a readable file under / or ~), and 2 when the
+# results cannot be read.
+pilot_evidence() {
+  local row="$1" o line res day ev path last="" fails="" missing=""
+  [ -r "$PILOT_RESULTS" ] && [ "$(head -1 "$PILOT_RESULTS")" = "$PILOT_RESULTS_HEADER" ] \
+    || { echo "pilot results missing or malformed: $PILOT_RESULTS"; return 2; }
+  for o in $2; do
+    line="$(awk -F'\t' -v r="$row" -v o="$o" 'NR > 1 && $1 == r && $2 == o && (best == "" || $4 >= bd) { best = $0; bd = $4 } END { print best }' "$PILOT_RESULTS")"
+    [ -n "$line" ] || { missing="$missing $o"; continue; }
+    IFS=$'\t' read -r _ _ res day ev <<<"$line"
+    is_day "$day" || { echo "$row $o: result date '$day' is not a day"; return 2; }
+    case "$ev" in
+      https://*) ;;
+      /* | \~/*) path="${ev/#\~/$HOME_DIR}"; [ -s "$path" ] || { missing="$missing $o(evidence not found)"; continue; } ;;
+      *) missing="$missing $o(no evidence)"; continue ;;
+    esac
+    case "$res" in pass) ;; fail) fails="$fails $o" ;; *) echo "$row $o: result '$res' is not pass or fail"; return 2 ;; esac
+    [[ "$day" < "$last" ]] || last="$day"
+  done
+  [ -z "$missing" ] || { echo "$row: no pilot evidence for$missing"; return 1; }
+  if [ -z "$fails" ]; then echo "pass $last"; else echo "fail $last:$fails"; fi
+}
+
+# The replace-list check of a pilot row. The replacement is released only on a
+# dated owner keep given on or after evidence for every expected outcome, all pass.
+check_pilot_release() {
+  local row="$1" meta rc milestone dec old outs d ev
+  meta="$(pilot_meta "$row")"; rc=$?
+  case "$rc" in 0) ;; 1) red "$meta"; return ;; *) incomplete "$meta"; return ;; esac
+  IFS=$'\t' read -r milestone dec old outs <<<"$meta"
+  d="$(pilot_decision "$dec")" || { incomplete "$d"; return; }
+  ev="$(pilot_evidence "$row" "$outs")"; rc=$?
+  case "$rc" in 0) ;; 1) red "$ev; the replacement is not released"; return ;; *) incomplete "$ev"; return ;; esac
+  case "$ev" in pass\ *) ;; *) red "$row: pilot outcomes failed:${ev#*:}; the replacement is not released"; return ;; esac
+  case "$d" in keep\ *) ;; *) red "$row: $dec is '$d', not a dated keep; the replacement is not released"; return ;; esac
+  [[ "${d#keep }" < "${ev#pass }" ]] \
+    && { red "$row: the $dec keep (${d#keep }) predates the pilot evidence (${ev#pass })"; return; }
+  return 0
+}
+
+# Does the pilot close? 0 closed, 1 open (red), 2 unreadable (incomplete).
+#   keep: the row itself is done (row_eval: released and the old path gone).
+#   drop: an owner drop needs a result for every expected outcome; a drop
+#         recorded at expiry needs only its record. Every old path stays tracked.
+pilot_exit() {
+  local row="$1" meta rc milestone dec old outs d why repo r p lost=""
+  meta="$(pilot_meta "$row")"; rc=$?
+  case "$rc" in 0) ;; 1) red "$meta"; return ;; *) incomplete "$meta"; return ;; esac
+  IFS=$'\t' read -r milestone dec old outs <<<"$meta"
+  d="$(pilot_decision "$dec")" || { incomplete "$d"; return; }
+  case "$d" in
+    open) red "$row ($milestone): $dec has no keep or drop answer yet"; return ;;
+    overdue\ *) red "$row ($milestone): $dec passed its due day ${d#overdue } with no answer; record the drop: bash revamp/pilots.sh expire"; return ;;
+    keep\ *)
+      why="$(row_eval "$row")"; rc=$?
+      case "$rc" in
+        0) echo "$row ($milestone) closed: kept on ${d#keep }"; return 0 ;;
+        1) red "$row ($milestone): kept on ${d#keep } but not done: $why"; return ;;
+        *) incomplete "$why"; return ;;
+      esac ;;
+    drop\ *)
+      why="$(pilot_evidence "$row" "$outs")"; rc=$?
+      case "$rc" in 0) ;; 1) red "$why; an owner drop needs a result for every expected outcome"; return ;; *) incomplete "$why"; return ;; esac ;;
+  esac
+  IFS=$'\t' read -r _ _ repo _ <<<"$(manifest_row "$row")"
+  [ -n "$repo" ] && [ "$repo" != - ] || { incomplete "$row has no repo in the replace list"; return; }
+  r="$APPS/$repo"
+  need_repo "$r" || return
+  for p in $old; do
+    tracked "$r" "$p"
+    case "$?" in 0) ;; 1) lost="$lost $p" ;; *) incomplete "cannot read the file list of $repo"; return ;; esac
+  done
+  [ -z "$lost" ] || { red "$row ($milestone): dropped (${d%% *} ${d#* }) but the old tool is gone:$lost"; return; }
+  echo "$row ($milestone) closed: ${d%% *} on ${d#* }; the old tool stays"
 }
 
 # ------------------------------------------------------------ behavior checks

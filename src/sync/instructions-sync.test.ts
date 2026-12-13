@@ -87,6 +87,7 @@ import {
   loadInstructions,
   measureSections,
   mergeInstructionsWithManagedSection,
+  projectRootFor,
   syncInstructions,
   usesAgentsMdStandardPath,
 } from "./instructions-sync.js";
@@ -184,6 +185,34 @@ describe("loadInstructions", () => {
     mkdirSync(agentsMdPath, { recursive: true });
     expect(loadInstructions()).toBeUndefined();
     rmSync(agentsMdPath, { recursive: true });
+  });
+});
+
+describe("projectRootFor", () => {
+  function layout(root: string, opts: { git: boolean }): string {
+    for (const dir of [join(root, "templates"), join(root, "dist", "templates")]) {
+      mkdirSync(join(dir, "scripts"), { recursive: true });
+      writeFileSync(join(dir, "AGENTS.md"), SAMPLE_AGENTS_MD);
+    }
+    if (opts.git) writeFileSync(join(root, ".git"), "gitdir: elsewhere\n");
+    return join(root, "dist");
+  }
+
+  it("prefers the live checkout over the build-time dist/templates copy (#1495)", () => {
+    const root = join(testDir, "checkout");
+    expect(projectRootFor(layout(root, { git: true }))).toBe(root);
+  });
+
+  it("uses dist/templates when dist/ is not inside a git checkout", () => {
+    const root = join(testDir, "runtime-copy");
+    expect(projectRootFor(layout(root, { git: false }))).toBe(join(root, "dist"));
+  });
+
+  it("uses the repo root in the dev layout (src/sync)", () => {
+    const root = join(testDir, "dev");
+    layout(root, { git: true });
+    mkdirSync(join(root, "src", "sync"), { recursive: true });
+    expect(projectRootFor(join(root, "src", "sync"))).toBe(root);
   });
 });
 

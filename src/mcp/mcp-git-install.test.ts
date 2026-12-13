@@ -27,6 +27,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 
 // Real git plus a real npm build: under a loaded full gate one test can pass
 // 30s, so these suites get more time (they finish in seconds when idle).
+// Give every new real-git describe block this limit, not a smaller per-test one.
 const REAL_GIT_TIMEOUT_MS = 120_000;
 
 vi.mock("../sync/mcp-sync.js", async (importOriginal) => ({
@@ -926,7 +927,7 @@ describe("an unattended SSH clone never waits on ssh's prompts (real git)", { ti
   }, 20_000);
 });
 
-describe("isolated candidate boundary", () => {
+describe("isolated candidate boundary", { timeout: REAL_GIT_TIMEOUT_MS }, () => {
   type Tree = Map<string, { inode: number; mode: number; kind: string; hash: string }>;
   type Active = { name: string; repo: string; dir: string; args: string[]; head: string };
   let boundaryState: AgentBrewState;
@@ -1322,7 +1323,7 @@ describe("isolated candidate boundary", () => {
       "undeclared old-runtime mutation",
     ).toEqual([]);
     expect(readFileSync(join(value.dir, "token.json"), "utf8") === "synthetic runtime update").toBe(true);
-  }, 45_000);
+  });
 
   it("N05 a legacy cache without records cannot supply the selected runtime", async () => {
     const value = await active("boundary-n05");
@@ -1420,7 +1421,7 @@ describe("isolated candidate boundary", () => {
     expect(changes(interrupted, tree(prepared)), "retry changed the interrupted directory").toEqual([]);
     expect(realpathSync(prepared) === value.dir, "preparation ran in active runtime").toBe(false);
     expect(changes(before, tree(value.dir))).toEqual([]);
-  }, 90_000);
+  });
 
   it("N09 external entrypoint targets and linked cache roots refuse without outside writes", async () => {
     const outside = join(root, "n09.outside.js");
@@ -1563,7 +1564,7 @@ describe("isolated candidate boundary", () => {
     expect(observations, "overlapping publication outcomes").toEqual(
       observations.map((value) => ({ ...value, disjoint: true, kept: true, pinned: true })),
     );
-  }, 90_000);
+  });
 
   it("N12 save or fan-out failure cannot produce an installed success claim", async () => {
     const outcomes: Array<{

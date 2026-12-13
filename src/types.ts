@@ -150,6 +150,7 @@ export interface McpFormatAdapter {
 
   /** Write the full entries record back to the config file. */
   writeEntries(configPath: string, entries: Record<string, Record<string, unknown>>, mcpKey: string): void;
+  writeChanges?(configPath: string, mcpKey: string, changes: Map<string, Record<string, unknown> | undefined>): void;
 
   /** Convert an McpServer to the format-specific entry object. */
   toEntry(server: McpServer, agentName: string): Record<string, unknown>;

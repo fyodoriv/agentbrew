@@ -117,7 +117,7 @@ Pace:
 Rules:
 - Run commands and reproduce what you rely on. Do not trust summaries or claims in the work, the contract, or the reports.
 - Do not read the judge folder. Do not edit the judged paths. Scratch files go under \$TMPDIR; remove them.
-- Budget: finish within 10 minutes and about 20 tool calls.
+- Budget: finish within 5 minutes and about 10 tool calls. Run every command as \`timeout 120 <command>\`; never start background jobs, monitors, or sleeps, and never wait for one. Rule from the reports and quick spot checks; do not re-run long suites.
 
 Judged paths:
 $PATHS

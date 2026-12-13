@@ -7,6 +7,11 @@ Artifact tool, keep one private local HTML report, give its path, and state the
 output limitation without claiming publication or blocking work. Update that
 same private report at every milestone and reuse it on resume.
 
+Never type a figure into the report by hand. Generate each table and number
+from the data file with a script, then run a check that compares every
+figure on the page with the data and prints the mismatch count (0 to pass).
+A judge found a hand-typed 133 where the data said 132.
+
 ```markdown
 ## Goal result: met | partly met | blocked
 

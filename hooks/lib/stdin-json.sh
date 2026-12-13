@@ -74,13 +74,17 @@ hook_python() {
 json_get() {
   local input="$1"
   local path="$2"
-  local rc=0
-  hook_jq -r "$path // empty" <<<"$input" 2>/dev/null || rc=$?
-  # Exit 126+ means jq never ran or was killed (memory pressure), not a
-  # missing path. Retry once so the hook does not silently skip (#1790).
-  if [ "$rc" -ge 126 ]; then
-    hook_jq -r "$path // empty" <<<"$input" 2>/dev/null || printf ''
-  fi
+  local attempt output
+  for attempt in 1 2; do
+    # The marker keeps command substitution from stripping jq's newlines.
+    if output="$(hook_jq -r "$path // empty" <<<"$input" 2>/dev/null && printf .)"; then
+      printf '%s' "${output%.}"
+      return 0
+    else
+      # Retry once if jq could not run or was killed (#1790).
+      [ "$?" -ge 126 ] && [ "$attempt" -eq 1 ] || return 0
+    fi
+  done
 }
 
 # Extract a value from the hook JSON, defaulting to the second arg if

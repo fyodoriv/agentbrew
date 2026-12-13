@@ -235,7 +235,8 @@ The task edit check uses system Python for executable filtering before it
 accepts tools from `PATH`.
 `json_get` in `stdin-json.sh` returns empty for a missing path or bad JSON,
 so the hook allows the call. When `jq` exits 126 or higher (it did not start,
-or memory pressure killed it), `json_get` runs it once more. Without that
+or memory pressure killed it), `json_get` runs it once more. Only a successful attempt returns output, so a
+killed process cannot add a partial value to the retry. Without that
 retry, a hook skips its check with no error. To test this, override `hook_jq`
 after you source `stdin-json.sh`. Do not use a fake `jq` on `PATH`: the
 bootstrap picks `jq` again.

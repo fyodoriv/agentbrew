@@ -179,6 +179,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Hook sync: a hook manifest that fails to load, or cannot be found, no
+  longer reads as "no hooks". Sync keeps every deployed guard hook and
+  script and exits 1 with the manifest error. Repo-root lookup now works
+  when the install path holds a space (#1911).
 - A skill installed from a folder that holds one `SKILL.md`
   (`agentbrew install <name> --from <dir>`) now follows edits to that folder.
   `agentbrew sync` and `sync --pull` re-copy it into `installed-skills/` when

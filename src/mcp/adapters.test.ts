@@ -523,6 +523,61 @@ describe("OpenCodeAdapter", () => {
       expect(entries.srv.timeout).toBe(5000);
       expect(entries.srv.command).toEqual(["npx", "-y", "@test/server"]);
     });
+
+    it("keeps resolved env values and user env keys when the command changes", () => {
+      const entries: Record<string, Record<string, unknown>> = {
+        srv: {
+          type: "local",
+          command: ["npx", "-y", "@old/pkg"],
+          args: ["legacy"],
+          environment: { GITHUB_TOKEN: "resolved-value", MY_EXTRA: "1" },
+        },
+      };
+      const newEntry = adapter.toEntry(
+        makeServer({ name: "srv", env: { GITHUB_TOKEN: "${GITHUB_TOKEN}" } }),
+        "opencode",
+      );
+      adapter.applyUpdate(entries, "srv", newEntry);
+      expect(entries.srv).toEqual({
+        type: "local",
+        command: ["npx", "-y", "@test/server"],
+        environment: { GITHUB_TOKEN: "resolved-value", MY_EXTRA: "1" },
+      });
+    });
+
+    it("keeps oauth and user headers on a remote entry", () => {
+      const entries: Record<string, Record<string, unknown>> = {
+        srv: {
+          type: "remote",
+          url: "https://old.example.com/mcp",
+          headers: { "X-User": "mine", Authorization: "Bearer old" },
+          oauth: { clientId: "client-id" },
+          env: { LEGACY: "1" },
+        },
+      };
+      const newEntry = adapter.toEntry(
+        makeServer({ name: "srv", url: "https://new.example.com/mcp", headers: { Authorization: "Bearer ${TOKEN}" } }),
+        "opencode",
+      );
+      adapter.applyUpdate(entries, "srv", newEntry);
+      expect(entries.srv).toEqual({
+        type: "remote",
+        url: "https://new.example.com/mcp",
+        headers: { "X-User": "mine", Authorization: "Bearer ${TOKEN:-}" },
+        oauth: { clientId: "client-id" },
+      });
+    });
+
+    it("drops oauth and environment that do not fit the new shape", () => {
+      // opencode's local schema has no `oauth`, and its remote schema has no
+      // `environment`; either would block opencode-serve.
+      const entries: Record<string, Record<string, unknown>> = {
+        srv: { type: "remote", url: "https://old.example.com/mcp", oauth: { clientId: "c" }, environment: { K: "v" } },
+      };
+      const newEntry = adapter.toEntry(makeServer({ name: "srv", env: {} }), "opencode");
+      adapter.applyUpdate(entries, "srv", newEntry);
+      expect(entries.srv).toEqual({ type: "local", command: ["npx", "-y", "@test/server"] });
+    });
   });
 
   describe("discoverServers", () => {

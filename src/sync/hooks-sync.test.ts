@@ -83,6 +83,7 @@ vi.mock("../utils.js", async (importOriginal) => {
 
 import { existsSync, readFileSync } from "node:fs";
 import { sync as writeFileSync } from "write-file-atomic";
+import { deployHookScripts } from "../hooks/deploy.js";
 import { loadManagedHooksFromManifest } from "../hooks/manifest.js";
 import { loadManifest, saveManifest } from "../manifest.js";
 import { loadState } from "../state.js";
@@ -105,6 +106,7 @@ const mockLoadState = vi.mocked(loadState);
 const mockLoadManifest = vi.mocked(loadManifest);
 const mockSaveManifest = vi.mocked(saveManifest);
 const mockLoadManagedHooks = vi.mocked(loadManagedHooksFromManifest);
+const mockDeployHookScripts = vi.mocked(deployHookScripts);
 const mockSyncStatusLine = vi.mocked(syncStatusLine);
 
 beforeEach(() => {
@@ -598,6 +600,36 @@ describe("syncHooks", () => {
       ),
     ).toEqual(["endpoint-check", "managed-check"]);
     expect(console.log).toHaveBeenCalledWith(expect.stringContaining("review and trust in /hooks"));
+  });
+
+  // #1911: a manifest error used to read as "no hooks", so sync pruned every
+  // guard hook from settings.json and every deployed script.
+  it("keeps deployed hooks and scripts when the hook manifest fails to load", async () => {
+    mockLoadState.mockReturnValue({
+      mcpServers: [],
+      agents: [{ name: "claude-code", detected: true }],
+      hooks: [],
+    } as never);
+    mockLoadManifest.mockReturnValue({ hashes: {}, managedHookKeys: ["PreToolUse:Bash"] } as never);
+    mockExistsSync.mockReturnValue(true);
+    mockReadFileSync.mockReturnValue(
+      JSON.stringify({
+        hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: "bash /deploy/guard.sh" }] }] },
+      }),
+    );
+    const manifestError = "hook manifest: overlay.yaml hooks[0] (typo): event 'PretoolUse' must be one of PreToolUse";
+    mockLoadManagedHooks.mockImplementationOnce(() => {
+      throw new Error(manifestError);
+    });
+
+    await expect(syncHooks({ quiet: true })).rejects.toThrow(manifestError);
+
+    expect(mockLoadManagedHooks).toHaveBeenCalledWith(expect.any(String), expect.any(String), {
+      requireCanonical: true,
+    });
+    expect(mockDeployHookScripts).not.toHaveBeenCalled();
+    expect(mockWriteFileSync).not.toHaveBeenCalled();
+    expect(mockSaveManifest).not.toHaveBeenCalled();
   });
 
   it("should return early when state is undefined", async () => {

@@ -69,6 +69,10 @@ def schedule(mode):
         marker.touch()
 
 
+def task_run(repo, number):
+    return STATE / "runs" / f"{repo.replace('/', '@')}-{number}"
+
+
 def runs():
     dirs = sorted((STATE / "runs").glob("*/reset"))
     if (STATE / "reset").is_file():
@@ -179,7 +183,15 @@ def pace(dry, scheduled):
                 pending += 1
                 if runhost in by_host:
                     by_host[runhost] += 1
-    tasks = [t for t in tasks if (t[0], str(t[2])) not in reserved]
+    eligible = []
+    for repo, selector, number in tasks:
+        if (repo, str(number)) in reserved:
+            continue
+        if task_run(repo, number).exists():
+            print(f"Skipping {repo}#{number}: sprint run already exists")
+            continue
+        eligible.append((repo, selector, number))
+    tasks = eligible
     system = machine()
     now = int(time.time())
     print(
@@ -283,7 +295,7 @@ def pace(dry, scheduled):
     for host, (repo, selector, number) in zip(assignments, tasks):
         if not (STATE / "enabled").exists() or time.time() >= deadlines[host] - 300:
             continue
-        run = STATE / "runs" / f"{repo.replace('/', '@')}-{number}"
+        run = task_run(repo, number)
         run.mkdir(parents=True, exist_ok=False)
         (run / "workers").mkdir()
         (run / "answers").mkdir()

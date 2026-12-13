@@ -99,17 +99,22 @@ sub doc { my ($q, $redir, $body) = @_;
   return (1, @t) }
 if ($ENV{DOC_MODE} eq "targets") { while (/$re/g) { my (undef, @t) = doc($3, "$2 $5", $6 // ""); print "$_\n" for @t } }
 else { s{$re}{my ($head, $all) = ($1, $&); (doc($3, "$2 $5", $6 // ""))[0] ? $head : $all}ge; print }'
-DOCLESS="$(DOC_MODE=drop perl -0777 -ne "$DOC_PERL" <<<"$CMD")"
-# A pipeline that names a target must be data-only in every part (`cat body.md | sh` runs it).
-while IFS= read -r target; do
-  base="${target##*/}"
-  while IFS= read -r pipeline; do
-    case "$pipeline" in *"$base"*) ;; *) continue ;; esac
-    while IFS= read -r seg; do
-      seg_is_data "$seg" || { DOCLESS="$CMD"; break 3; }
-    done < <(tr '|' '\n' <<<"$pipeline")
-  done < <(tr -d "'\"" <<<"$DOCLESS" | sed -E 's/&&|\|\|/\n/g; s/[;&(){}!]/\n/g')
-done < <(DOC_MODE=targets perl -0777 -ne "$DOC_PERL" <<<"$CMD")
+DOCLESS="$CMD"
+# Most calls hold no heredoc: skip the perl runs, since this hook runs on every Bash call.
+case "$CMD" in *"<<"*)
+  DOCLESS="$(DOC_MODE=drop perl -0777 -ne "$DOC_PERL" <<<"$CMD")"
+  # A pipeline that names a target must be data-only in every part (`cat body.md | sh` runs it).
+  while IFS= read -r target; do
+    base="${target##*/}"
+    while IFS= read -r pipeline; do
+      case "$pipeline" in *"$base"*) ;; *) continue ;; esac
+      while IFS= read -r seg; do
+        seg_is_data "$seg" || { DOCLESS="$CMD"; break 3; }
+      done < <(tr '|' '\n' <<<"$pipeline")
+    done < <(tr -d "'\"" <<<"$DOCLESS" | sed -E 's/&&|\|\|/\n/g; s/[;&(){}!]/\n/g')
+  done < <(DOC_MODE=targets perl -0777 -ne "$DOC_PERL" <<<"$CMD")
+  ;;
+esac
 text_is_data() {
   grep -qE '\$\(|`' <<<"$DOCLESS" && return 1
   local seg

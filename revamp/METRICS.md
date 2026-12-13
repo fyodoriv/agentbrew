@@ -6,8 +6,9 @@ The numbers go to PostHog, so we can compare them with the theory as the work go
 
 ## How it works
 
-1. Run the stories: `bash revamp/run.sh`. It writes `revamp/last-run.tsv` and a receipt.
+1. Run the stories: `heavy-run bash revamp/run.sh`. It is a full test suite, so it waits in the Mac-wide `heavy-run` queue; start it in the background and expect a wait. It writes `revamp/last-run.tsv` and a receipt.
 2. Send the numbers: `bash revamp/metrics.sh`. Use `--dry-run` to see the events without sending.
+   A clean checkout has no `revamp/last-run.tsv` (git ignores it). Then `metrics.sh` sends nothing, prints `no results file … (a clean checkout has none); run heavy-run bash revamp/run.sh first` and exits 2. Do step 1 first.
 3. Read the PostHog dashboard **Tooling revamp** in the owner's EU project (link in the plan page; the dashboard is private).
 
 Nothing runs on a schedule. The owner chose this on 2026-12-07: a LaunchAgent is too implicit.
@@ -62,52 +63,114 @@ Otherwise it prints why and exits 0.
 
 ## Theories and numbers
 
-Targets marked "trend" have no fixed end value. They should move in the stated direction from the first run.
-"Baseline" is the first run sent, on 2026-12-07.
+Every gauge has its own row, a baseline and a number on both lines.
+`metrics.sh` sends the Success number as `target`, and computes `success_met` and `pivot_met` from the same two numbers (its `GAUGES` table). A test fails when a row and that table disagree.
 
-| Story | Theory (we believe…) | Gauge | Success | Pivot |
-|---|---|---|---|---|
-| S01 | an undo tag in every repo makes the revamp safe to start | `undo_tags_on_origin` | 4 of 4 | dotfiles still has no tag when M1 ends: M1 stays open (owner decision 2026-12-07: repair the dotfiles root commit first, never accept 3) |
-| S02 | goals that finish with no skill edits mean the skills are stable, and the churn was rule-driven | `eval_only_commits_28d` (worst skill-week), `goals_zero_skill_edits_28d` | worst week ≤ 1; ≥ 1 clean goal in 28 days | still > 3 after M3: churn is not rule-driven, so revisit the rule cut |
-| S03 | one weekly report with history makes upkeep visible | `upkeep_baseline_weeks`, `upkeep_weeks_reported` (valid weeks only: dated, distinct, ended) | 8 baseline weeks before the first rule (the M3 rule gate); 12 complete weeks by M15 | baseline below 8 when a rule PR is ready: hold the rule; report not built by week 1: build it before any other M3 work |
-| S04 | most upkeep comes from our own rules, so changing the rules cuts net upkeep by 75% | `net_upkeep_pct_of_baseline` (one decimal, rounded down; the same windows as S04) | ≤ 25.0 | > 60 after 4 weeks of new rules: rules are not the cause, so re-plan |
-| S05 | linking each PR to a real issue and two judges stops work nobody asked for | `prs_merged_14d`, `prs_14d_closing_issue_pct`, `prs_14d_two_judges_pct` (both percentages use the S05 cohort from the locked UTC activation time and its respective request or judge rule; none is unreadable) | 100% and 100% | < 50% two weeks after the rule: the rule is too costly, so simplify it; below 100% once #1670 is on: stop merging and fix the gate |
-| S06 | tasks in GitHub Issues with five fields are easier to act on and to measure | `tasks_md_files_in_tooling`, `open_task_issues`, `task_issues_missing_fields` | 0 files, 0 missing fields, open issues trend down | open issues keep rising for 4 weeks: filing outpaces doing, so add a WIP cap |
-| S07 | one task store for every repo is simpler than a second lint to keep (owner answer Q3) | `apps_on_issues`, `apps_with_npm_tasks_md` | 3 apps on issues, 0 on npm, 0 tasks lost (S07 maps each task to its own issue) | an app loses a task in the move (S07 names it): stop, restore its TASKS.md from git, fix the import |
-| S08 | one brew command is the simplest install | `agentbrew_hook_brew_installed` | 1 | brew tap fails on a clean Mac: ship a release binary instead |
-| S09 | old npm users find the new home only when the notice names it | `npm_packages_deprecated` | 5 of 5 | — (data only) |
-| S10 | a native hook binary makes every agent turn faster | `claude_hook_commands`, `claude_hook_commands_native` | native = total, median < 10 ms | median ≥ 10 ms after the port: profile before porting more |
-| S11 | every skill in every agent removes "works in Claude only" surprises | `skills_missing_outside_claude` | 0 | > 10 after the sync change: the sync model is wrong, so fix it upstream |
-| S12 | Rulesync can render our rules, so our delegates can go | `sync_delegates_left` | 0 | upstream declines: keep our renderer and file the gap |
-| S13 | stock macOS and Homebrew tools can replace our LaunchAgents | `launchagents_installed` | trend down | count rises: a new job slipped in, so find its owner |
-| S14 | one Ollama owner ends port fights | `ollama_launchagents_ours` | 0 | Ollama app fails to start models: keep one of ours, never two |
-| S15 | careerbrew without Python is easier to keep | `careerbrew_py_files` | 0 | port stalls for 4 weeks: keep Python for the stalled part |
-| S16 | a parity record keeps job search from losing features | `job_search_parity_pass` | every feature in `data/job-search-features.txt` | any fail row: do not replace |
-| S17 | fixes upstream cost less than keeping them ourselves | `upstream_contributions_merged` | 4 of 4 | a PR open 6 weeks with no review: fall back and keep ours |
-| S18 | the replace list is real only when the old code is gone | `core_rows_old_path_left` | 0 | — (data only; S13–S17 carry the pivots) |
-| S19 | plans in issues stay current; plan files go stale | `plan_files_in_repos`, `plan_issues` | 0 files; ≥ 1 issue per repo | — (data only) |
-| S20 | the owner steers by one page at 9 am and 6 pm (R3), so a missed report means a missed pivot | `daily_report_age_h` (one decimal), `daily_report_late_7d` | ≤ 16 h at every check (night gap: 15 h); 0 missed slots in the past 7 days | `daily_report_late_7d` ≥ 2: the reporter is not reliable, so schedule it, also with no merge. No first report by day 1 evening: no revamp PR merges until it exists |
-| S21 | less upkeep saves owner time (baseline: mean minutes in the last four complete weeks ending by the locked change) | `owner_minutes_week_4w` (mean of the latest 4 weeks, all on or after the locked first rule change, not rounded; an early signal) | both 4-week means below baseline and ≤ 230 across 8 post-change weeks | > 270 after 4 weeks of new rules: stop cutting tooling and ask where the time goes |
-| S22 | checking each tool in all seven agents catches "works in Claude only" before a deletion | `agent_envs_passing` (newest row decides; evidence names the agent, commit and each tool in `data/agent-tools.txt`) | 7 of 7 within 30 days | below 7 when an M8 batch is ready: hold the batch; an agent cannot run a check for 2 milestones: name it unsupported in the plan instead of counting it |
-| S23 | a rehearsed restore makes the deletions in M6, M7 and M8 safe | `restore_rehearsal_age_days` (newest row per target decides, and the LaunchAgent restore rehearsal counts too) | ≤ 30 before each deletion batch | unreadable or > 30 days when a deletion PR is ready: hold it; 1 or more newest rows not identical: no deletion until a full rerun passes |
-| S24 | a careerbrew job search on a pinned career-ops commit with the US-only location fix does not drift with upstream releases (E1, E2; baseline 2026-12-09: pin = cd3a80d7, green) | `career_ops_pin_ok` (1 when the S24 check passes, 0 when red, unreadable when GitHub cannot be read) | 1 at every check | 0 when job search prep starts (January 2027): hold the search and re-pin to a full SHA with the fix |
-| S25 | one worker per host (Claude, Codex, Kimi) keeps plan tasks moving without the owner starting each one (decisions H1, H2; baseline 2026-12-09: all three hosts have a working row) | `worker_hosts_active` (hosts whose newest `workers.tsv` row is working or done within 2 days; no receipt reads 0) | 3 of 3 | < 2: the worker setup is not paying off, so drop to the hosts that work, record it in `decisions.tsv`, and fix the launch before adding hosts back |
+- **Success** starts with `≥ N` (higher is better) or `≤ N` (lower is better).
+- **Pivot** starts with `< N` or `> N`. It fires when the reading is strictly past N. The words after the number say when the line applies and what changes in the plan.
+
+### Where each baseline comes from
+
+| Key | Source | Date |
+|---|---|---|
+| P1 | PostHog `revamp.gauge` events, first send, run `r1796653230` (suite `ae34f559-dirty`) | 2026-12-07 14:20 UTC |
+| P4 | PostHog, run `r1796683624`: the first send with the gauges added in #1669 | 2026-12-07 22:47 UTC |
+| P5 | PostHog, run `r1796689109` | 2026-12-08 00:18 UTC |
+| GH | GitHub history (`gh pr list`, `gh run list`, the Actions jobs API) and `git log` of the four repos, for the window that ends at P1; read on 2026-12-13 | window to 2026-12-07 14:20 UTC |
+| DOC | the baseline line this file got in #1736 | 2026-12-09 |
+| none | unreadable in all five sends of 2026-12-07 and 2026-12-08. The first readable send sets the baseline; record it here in a docs PR | — |
+
+PostHog holds only those five sends (read on 2026-12-13). So the four weeks before the baseline come from GitHub history: see [Repo health history](#repo-health-history).
+
+### How the numbers were set (2026-12-13, #1690)
+
+- A number the owner set before stays.
+- "Remove all" counts: Success `≤ 0`. Pivot: over the baseline (a new one slipped in), unless the story names another stop line.
+- "Trend down" counts (S06 open issues, S13): Success is 10% under the baseline, rounded down. Pivot: over the baseline.
+- "Flat or up" output (`prs_merged_7d`): Success is the lowest of the four weeks before the baseline. Pivot: under half of their median, two weekly reads in a row.
+- "Down while output holds" (`commits_7d_human`, CI runner minutes): Success is at or under the baseline. Pivot: over the four-week median (commits) or 25% over the baseline (CI), two weekly reads in a row.
+
+| Story | Theory (we believe…) | Gauge | Baseline | Success | Pivot |
+|---|---|---|---|---|---|
+| S01 | an undo tag in every repo makes the revamp safe to start | `undo_tags_on_origin` | 3 (P1) | ≥ 4 (of 4) | < 4 when M1 ends: M1 stays open (owner decision 2026-12-07: repair the dotfiles root commit first, never accept 3) |
+| S02 | goals that finish with no skill edits mean the skills are stable, and the churn was rule-driven | `eval_only_commits_28d` (worst skill-week) | 31 (P1) | ≤ 1 | > 3 after M3: churn is not rule-driven, so revisit the rule cut |
+| S02 | | `goals_zero_skill_edits_28d` | none | ≥ 1 clean goal in 28 days | < 1 after M3: no goal finishes clean, so revisit the rule cut |
+| S03 | one weekly report with history makes upkeep visible | `upkeep_baseline_weeks` | none | ≥ 8 weeks before the first rule (the M3 rule gate) | < 8 when a rule PR is ready: hold the rule |
+| S03 | | `upkeep_weeks_reported` (valid weeks only: dated, distinct, ended) | none | ≥ 12 complete weeks by M15 | < 1 at the end of week 1: build the report before any other M3 work |
+| S04 | most upkeep comes from our own rules, so changing the rules cuts net upkeep by 75% | `net_upkeep_pct_of_baseline` (one decimal, rounded down; the same windows as S04) | none | ≤ 25.0 | > 60 after 4 weeks of new rules: rules are not the cause, so re-plan |
+| S05 | linking each PR to a real issue and two judges stops work nobody asked for | `prs_merged_14d` (the cohort size) | 333 (P1) | ≥ 1 | < 1: no cohort, so neither S05 percentage can be read; find out why nothing merges |
+| S05 | | `prs_14d_closing_issue_pct` (the S05 cohort from the locked UTC activation time and its request rule) | 13 (P1) | ≥ 100 | < 50 two weeks after the rule: the rule is too costly, so simplify it; under 100 once #1670 is on: stop merging and fix the gate |
+| S05 | | `prs_14d_two_judges_pct` (the same cohort and its judge rule; none is unreadable) | 0 (P1) | ≥ 100 | < 50 two weeks after the rule: simplify it; under 100 once #1670 is on: stop merging and fix the gate |
+| S06 | tasks in GitHub Issues with five fields are easier to act on and to measure | `tasks_md_files_in_tooling` | 0 (P1) | ≤ 0 | > 0: a `TASKS.md` came back, so remove it and find what wrote it |
+| S06 | | `open_task_issues` | 404 (P1) | ≤ 363 (10% under the baseline) | > 404 at 4 weekly reads in a row: filing outpaces doing, so add a WIP cap |
+| S06 | | `task_issues_missing_fields` | 10 (P1) | ≤ 0 | > 10: the filing gate lets incomplete issues in, so fix `tasks-md check-issue` first |
+| S07 | one task store for every repo is simpler than a second lint to keep (owner answer Q3) | `apps_on_issues` | 0 (P4) | ≥ 3, with 0 tasks lost (S07 maps each task to its own issue) | < 3 when the app move ends: S07 names the app; if it lost a task, stop, restore its TASKS.md from git and fix the import |
+| S07 | | `apps_with_npm_tasks_md` | 1 (P1) | ≤ 0 | > 1: another app took up the npm package, so move it in the same batch |
+| S08 | one brew command is the simplest install | `agentbrew_hook_brew_installed` (1 = yes) | 0 (P1) | ≥ 1 | < 1 because brew tap fails on a clean Mac: ship a release binary instead |
+| S09 | old npm users find the new home only when the notice names it | `npm_packages_deprecated` | 0 (P1) | ≥ 5 (of 5) | < 5 four weeks after S08 reads 1: the notices are stuck, so deprecate the rest by hand with the brew notice |
+| S10 | a native hook binary makes every agent turn faster | `claude_hook_commands` (every Claude hook command) | 69 (P1) | ≤ 69: no new hook command before the port | > 75 (the baseline + 10%): hooks grow faster than the port, so port or drop the new ones first |
+| S10 | | `claude_hook_commands_native` (S10 also needs native = total and a median under 10 ms) | 0 (P1) | ≥ 69 (the baseline total) | < 35 (half) when M6 ends: the port stalled, so profile one hook before porting more |
+| S11 | every skill in every agent removes "works in Claude only" surprises | `skills_missing_outside_claude` | 50 (P1) | ≤ 0 | > 10 after the sync change: the sync model is wrong, so fix it upstream |
+| S12 | Rulesync can render our rules, so our delegates can go | `sync_delegates_left` | 3 (P1) | ≤ 0 | > 3, or upstream declines: keep our renderer and file the gap |
+| S13 | stock macOS and Homebrew tools can replace our LaunchAgents | `launchagents_installed` | 46 (P1) | ≤ 41 (10% under the baseline) | > 46: a new job slipped in, so find its owner |
+| S14 | one Ollama owner ends port fights | `ollama_launchagents_ours` | 2 (P1) | ≤ 0 | > 1 after the Ollama app takes over, or the app fails to start models: keep one of ours, never two |
+| S15 | careerbrew without Python is easier to keep | `careerbrew_py_files` | 541 (P1) | ≤ 0 | > 540 (no drop) 4 weeks after the port starts: the port stalled, so keep Python for the stalled part |
+| S16 | a parity record keeps job search from losing features | `job_search_parity_pass` | 0 (P1) | ≥ 8: every feature in `data/job-search-features.txt` (8 today) | < 8 when the switch is due, or any fail row: do not replace |
+| S17 | fixes upstream cost less than keeping them ourselves | `upstream_contributions_merged` | 0 (P1) | ≥ 4 (of 4) | < 4 with a PR open 6 weeks and no review: fall back and keep ours |
+| S18 | the replace list is real only when the old code is gone | `core_rows_old_path_left` | 13 (P1) | ≤ 0 | > 13: a done row went back to its old path, so reopen it in the story that owns it (S13–S17) |
+| S19 | plans in issues stay current; plan files go stale | `plan_files_in_repos` | 518 (P1) | ≤ 0 | > 518: new plan files still land in repos, so add a check that refuses them |
+| S19 | | `plan_issues` | 0 (P1) | ≥ 2 (1 per repo) | < 2 when the plan move ends: file the missing plan issue before deleting that repo's plan files |
+| S20 | the owner steers by one page at 9 am and 6 pm (R3), so a missed report means a missed pivot | `daily_report_age_h` (one decimal) | none | ≤ 16 h at every check (night gap: 15 h) | > 24: a whole day without a report, so no revamp PR merges until a new one is out |
+| S20 | | `daily_report_late_7d` | none | ≤ 0 missed slots in the past 7 days | > 1: the reporter is not reliable, so schedule it, also with no merge. No first report by day 1 evening: no revamp PR merges until it exists |
+| S21 | less upkeep saves owner time (baseline: mean minutes in the last four complete weeks ending by the locked change) | `owner_minutes_week_4w` (mean of the latest 4 weeks, all on or after the locked first rule change, not rounded; an early signal) | none | ≤ 230 across 8 post-change weeks, and both 4-week means under the baseline | > 270 after 4 weeks of new rules: stop cutting tooling and ask where the time goes |
+| S22 | checking each tool in all seven agents catches "works in Claude only" before a deletion | `agent_envs_passing` (newest row decides; evidence names the agent, commit and each tool in `data/agent-tools.txt`) | 0 (P4) | ≥ 7 (of 7) within 30 days | < 7 when an M8 batch is ready: hold the batch; an agent cannot run a check for 2 milestones: name it unsupported in the plan instead of counting it |
+| S23 | a rehearsed restore makes the deletions in M6, M7 and M8 safe | `restore_rehearsal_age_days` (newest row per target decides, and the LaunchAgent restore rehearsal counts too) | none | ≤ 30 before each deletion batch | > 30, or unreadable, when a deletion PR is ready: hold it; 1 or more newest rows not identical: no deletion until a full rerun passes |
+| S24 | a careerbrew job search on a pinned career-ops commit with the US-only location fix does not drift with upstream releases (E1, E2) | `career_ops_pin_ok` (1 when the S24 check passes, 0 when red, unreadable when GitHub cannot be read) | 1 (DOC: pin `cd3a80d7`, green) | ≥ 1 at every check | < 1 when job search prep starts (January 2027): hold the search and re-pin to a full SHA with the fix |
+| S25 | one worker per host (Claude, Codex, Kimi) keeps plan tasks moving without the owner starting each one (decisions H1, H2) | `worker_hosts_active` (hosts whose newest `workers.tsv` row is working or done within 2 days; no receipt reads 0) | 3 (DOC: all three hosts have a working row) | ≥ 3 (of 3) | < 2: the worker setup is not paying off, so drop to the hosts that work, record it in `decisions.tsv`, and fix the launch before adding hosts back |
 
 ## Repo health
 
 These answer "are our repos going well?" outside any one story.
 
-| Gauge | Theory | Healthy |
-|---|---|---|
-| `prs_merged_7d` | output stays steady while upkeep drops | trend: flat or up |
-| `pr_lead_time_median_h` | smaller PRs merge faster (median; mean of the two middle PRs for an even count) | ≤ 24 h |
-| `main_ci_success_pct` | the main branch stays green; timed-out and failed runs count, skipped and cancelled do not | ≥ 95% over the last 20 runs per repo |
-| `commits_7d_human` | gross change volume falls as upkeep falls | trend: down while `prs_merged_7d` holds |
-| `open_prs_older_7d` | work in progress stays small, so nothing rots (Little's law: fewer open items, shorter waits) | 0; pivot: rises 2 weeks in a row, so stop starting and finish open PRs |
-| `reverted_merges_14d_pct` | judge-gated merges stay safe without owner review (DORA change failure rate; one decimal, so 1 in 19 reads 5.2) | ≤ 2%; pivot: > 5%, so add a third judge and a second passing round for that area (the owner does not review code) |
-| `ci_minutes_per_merge_7d` | the revamp does not buy speed with CI time | trend: flat or down; pivot: up 25% from the first run for 2 weeks, so find the slow job first |
-| `owner_decisions_open` | execution never waits on the owner by surprise; every wait has a due date (`decisions.tsv`) | a count to read, not a target: each pending row closes by its due date |
-| `owner_decisions_overdue` | the same, past the due date | 0; pivot: 1 or more, so the daily report puts it first and the blocked stream stops |
+| Gauge | Theory | Baseline | Success | Pivot |
+|---|---|---|---|---|
+| `stories_green` | the revamp lands story by story | 0 (P1) | ≥ 25 (every story in `STORIES.md`) | < 1 when M3 ends: no story is green, so re-plan before M4 |
+| `prs_merged_7d` | output stays steady while upkeep drops | 154 (P1); 135 (GH) | ≥ 135 (the lowest of the 4 weeks before the baseline) | < 111 (half the 4-week median of 222) at 2 weekly reads in a row: output halved, so find what blocks merges |
+| `pr_lead_time_median_h` | smaller PRs merge faster (median over 14 days; the mean of the two middle PRs for an even count) | 1.0 (P1) | ≤ 24 h | > 48 at 2 weekly reads in a row: PRs wait two days, so find what holds them |
+| `main_ci_success_pct` | the main branch stays green; timed-out and failed runs count, skipped and cancelled do not | 96.0 (P1) | ≥ 95 over the last 20 runs per repo | < 90 at 2 weekly reads in a row: stop merging features and fix main first |
+| `commits_7d_human` | gross change volume falls as upkeep falls | 133 (P1) | ≤ 133 while `prs_merged_7d` holds | > 223 (the 4-week median) at 2 weekly reads in a row: churn is back, so look for upkeep commits |
+| `open_prs_older_7d` | work in progress stays small, so nothing rots (Little's law: fewer open items, shorter waits) | 16 (P4) | ≤ 0 | > 16 at 2 weekly reads in a row: stop starting and finish open PRs |
+| `reverted_merges_14d_pct` | judge-gated merges stay safe without owner review (DORA change failure rate; one decimal, so 1 in 19 reads 5.2) | 0.0 (P4) | ≤ 2 | > 5: add a third judge and a second passing round for that area (the owner does not review code) |
+| `ci_runner_min_per_merge_7d` | the revamp does not buy speed with CI time ([runner minutes](#ci-runner-minutes) per merged PR) | 738.6 (GH: 99,709 runner minutes, 135 PRs) | ≤ 739 (flat or down) | > 923 (25% over the baseline) at 2 weekly reads in a row: find the slow job first |
+| `owner_decisions_open` | execution never waits on the owner by surprise; every wait has a due date (`decisions.tsv`) | 3 (P4) | ≤ 3, and each pending row closes by its due date | > 6 (double the baseline): put the waits in one owner session, first in the daily report |
+| `owner_decisions_overdue` | the same, past the due date | 0 (P5) | ≤ 0 | > 0: the daily report puts it first and the blocked stream stops |
+
+### Repo health history
+
+Weekly reads of the same gauges from GitHub history (key GH), each window ending at 14:20 UTC. They give the four weeks before the baseline and the latest week.
+PostHog windows start at a UTC midnight (`merged:>=date`), so their counts differ a little from these: 154 merged PRs at P1, against 135 here.
+
+| Week ending | `prs_merged_7d` | `pr_lead_time_median_h` | `main_ci_success_pct` | `commits_7d_human` | `open_prs_older_7d` | `reverted_merges_14d_pct` | `ci_runner_min_per_merge_7d` |
+|---|---|---|---|---|---|---|---|
+| 2026-11-16 | 267 | 0.0 | 100.0 | 269 | 5 | 0.0 | not read |
+| 2026-11-23 | 402 | 0.6 | 94.6 | 406 | 5 | 0.0 | not read |
+| 2026-11-30 | 177 | 1.3 | 97.8 | 177 | 8 | 0.0 | not read |
+| 2026-12-07 (baseline) | 135 | 2.0 | 96.0 | 133 | 16 | 0.0 | 738.6 |
+| 2026-12-13 (21:46 UTC) | 204 | 2.6 | 100.0 | 202 | 35 | 0.0 | RUNNER_NOW |
+
+`owner_decisions_open` in `decisions.tsv` history: 3 (2026-12-07 17:46), 4 (19:17), then 3 from 2026-12-09 to 2026-12-13. `owner_decisions_overdue` was 0 at every read.
+
+### CI runner minutes
+
+`ci_runner_min_per_merge_7d` is the run time of every job (its `completed_at` minus `started_at`, every attempt) of every completed workflow run created in 7 days, divided by the PRs merged in 7 days. Parallel jobs each count. It replaced `ci_minutes_per_merge_7d` on 2026-12-13 (#1690): that gauge summed each run's wall time, which hides parallel jobs and counts queue waits. Its old PostHog values (415 and 424) are kept under the old name.
+
+GitHub lists jobs only per run, so the gauge makes one API call per run: about 1,700 a week across the four repos.
+
+- A completed run never changes, so `metrics.sh` keeps its minutes in `~/.cache/revamp/runner-minutes.tsv` (repo, run id and minutes only; owner-only) and reads it from GitHub once. Each run prunes the file to the current 7 days. `REVAMP_RUNNER_STORE` moves it.
+- Before reading, it checks GitHub's API budget. When fewer than the reads plus 1,000 calls are left (`REVAMP_RUNNER_RESERVE`), the gauge is unreadable, so other agents keep their budget. Run again after the hourly reset.
+- A failed read makes the gauge unreadable, never a partial sum. The reads that worked are kept, so the next run reads only the rest.
+- Sampling was tried and rejected: 10 runs per workflow missed the exact dotfiles total by up to 60%, because a few runs carry most minutes (one dotfiles CI run had 581 of the week's 2,306).
+- The three weeks before the baseline were not read: one jobs read per run would cost about 5,000 API calls a week of history.
 
 ## Daily report checks
 
@@ -122,9 +185,9 @@ These rule checks go in the daily report, not to PostHog.
 Two guards have no data source yet. Each has a task with a milestone, so neither is forgotten:
 
 - Hook false blocks: logged in each hook's report-only week, before its M6 port ([#1675](https://github.com/fyodoriv/agentbrew/issues/1675)).
-- Agent hours per merged PR: a field in the upkeep report from M3, read at M15 ([#1676](https://github.com/fyodoriv/agentbrew/issues/1676)). This is the unit of the agent-cost guard; money spent on models is not measured. CI minutes per merged PR is a different cost.
+- Agent hours per merged PR: a field in the upkeep report from M3, read at M15 ([#1676](https://github.com/fyodoriv/agentbrew/issues/1676)). This is the unit of the agent-cost guard; money spent on models is not measured. CI runner minutes per merged PR is a different cost.
 
-A gauge with no reading yet (S20, S21, S23 today) shows "not readable yet" and its story stays red; the work it gates waits for its first reading, as the pivot lines say.
+A gauge with no reading yet (baseline "none" above) shows "not readable yet" and its story stays red; the work it gates waits for its first reading, as the pivot lines say.
 
 ## Checking results against theories
 

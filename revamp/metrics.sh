@@ -100,54 +100,55 @@ ghq() {
 # page of results that may be cut off. Then it is sent as unreadable, never as 0.
 # A gauge that tests the same thing as a story calls the story's own helper.
 # name|story|unit|direction|target|pivot  (direction: up = higher is better; story "all" = the whole suite)
-# pivot: the stop line documented in METRICS.md, absent when the gauge has none.
+# pivot: the stop line documented in METRICS.md. Every gauge has one; a test checks
+# that both numbers match the gauge's METRICS.md row.
 # Pass/pivot decisions are computed from the unrounded reading, never the display
 # value, and sent as success_met / pivot_met.
-GAUGES='stories_green|all|stories|up|25
-undo_tags_on_origin|S01|repos|up|4
+GAUGES='stories_green|all|stories|up|25|1
+undo_tags_on_origin|S01|repos|up|4|4
 eval_only_commits_28d|S02|commits|down|1|3
-goals_zero_skill_edits_28d|S02|goals|up|1
-upkeep_weeks_reported|S03|weeks|up|12
-upkeep_baseline_weeks|S03|weeks|up|8
+goals_zero_skill_edits_28d|S02|goals|up|1|1
+upkeep_weeks_reported|S03|weeks|up|12|1
+upkeep_baseline_weeks|S03|weeks|up|8|8
 net_upkeep_pct_of_baseline|S04|pct|down|25|60
-prs_merged_14d|S05|prs|up|1
-prs_14d_closing_issue_pct|S05|pct|up|100
+prs_merged_14d|S05|prs|up|1|1
+prs_14d_closing_issue_pct|S05|pct|up|100|50
 prs_14d_two_judges_pct|S05|pct|up|100|50
-tasks_md_files_in_tooling|S06|files|down|0
-open_task_issues|S06|issues|down|0
-task_issues_missing_fields|S06|issues|down|0
-apps_with_npm_tasks_md|S07|apps|down|0
-apps_on_issues|S07|apps|up|3
-agentbrew_hook_brew_installed|S08|bool|up|1
-npm_packages_deprecated|S09|packages|up|5
-claude_hook_commands|S10|commands|down|0
-claude_hook_commands_native|S10|commands|up|0
+tasks_md_files_in_tooling|S06|files|down|0|0
+open_task_issues|S06|issues|down|363|404
+task_issues_missing_fields|S06|issues|down|0|10
+apps_with_npm_tasks_md|S07|apps|down|0|1
+apps_on_issues|S07|apps|up|3|3
+agentbrew_hook_brew_installed|S08|bool|up|1|1
+npm_packages_deprecated|S09|packages|up|5|5
+claude_hook_commands|S10|commands|down|69|75
+claude_hook_commands_native|S10|commands|up|69|35
 skills_missing_outside_claude|S11|skills|down|0|10
-sync_delegates_left|S12|files|down|0
-launchagents_installed|S13|plists|down|0
-ollama_launchagents_ours|S14|plists|down|0
-careerbrew_py_files|S15|files|down|0
-job_search_parity_pass|S16|features|up|0
-upstream_contributions_merged|S17|prs|up|4
-core_rows_old_path_left|S18|rows|down|0
-plan_files_in_repos|S19|files|down|0
-plan_issues|S19|issues|up|2
-daily_report_age_h|S20|hours|down|16
-daily_report_late_7d|S20|times|down|0
+sync_delegates_left|S12|files|down|0|3
+launchagents_installed|S13|plists|down|41|46
+ollama_launchagents_ours|S14|plists|down|0|1
+careerbrew_py_files|S15|files|down|0|540
+job_search_parity_pass|S16|features|up|8|8
+upstream_contributions_merged|S17|prs|up|4|4
+core_rows_old_path_left|S18|rows|down|0|13
+plan_files_in_repos|S19|files|down|0|518
+plan_issues|S19|issues|up|2|2
+daily_report_age_h|S20|hours|down|16|24
+daily_report_late_7d|S20|times|down|0|1
 owner_minutes_week_4w|S21|minutes|down|230|270
-agent_envs_passing|S22|agents|up|7
-restore_rehearsal_age_days|S23|days|down|30
-career_ops_pin_ok|S24|bool|up|1
+agent_envs_passing|S22|agents|up|7|7
+restore_rehearsal_age_days|S23|days|down|30|30
+career_ops_pin_ok|S24|bool|up|1|1
 worker_hosts_active|S25|hosts|up|3|2
-prs_merged_7d|health|prs|up|0
-pr_lead_time_median_h|health|hours|down|24
-main_ci_success_pct|health|pct|up|95
-commits_7d_human|health|commits|down|0
-open_prs_older_7d|health|prs|down|0
+prs_merged_7d|health|prs|up|135|111
+pr_lead_time_median_h|health|hours|down|24|48
+main_ci_success_pct|health|pct|up|95|90
+commits_7d_human|health|commits|down|133|223
+open_prs_older_7d|health|prs|down|0|16
 reverted_merges_14d_pct|health|pct|down|2|5
-ci_minutes_per_merge_7d|health|minutes|down|0
-owner_decisions_open|health|decisions|down|0
-owner_decisions_overdue|health|decisions|down|0'
+ci_runner_min_per_merge_7d|health|minutes|down|739|923
+owner_decisions_open|health|decisions|down|3|6
+owner_decisions_overdue|health|decisions|down|0|0'
 
 g_stories_green() { [ -r "$RESULTS" ] && awk -F'\t' 'NR > 1 && $2 == "green"' "$RESULTS" | count_lines; }
 g_undo_tags_on_origin() {
@@ -476,18 +477,57 @@ g_reverted_merges_14d_pct() {
   [ "${m:-0}" -gt 0 ] || return 1
   dec1 "$(awk -v n="$n" -v m="$m" 'BEGIN { print n * 100 / m }')"
 }
-g_ci_minutes_per_merge_7d() {
-  # Wall minutes of every workflow run created in 7 days (retries included) per merged PR.
-  local r out='[]' page m
+# CI runner minutes: the run time of every job (completed_at - started_at), every
+# attempt, so parallel jobs each count. A run's wall time is not this: it hides
+# parallel jobs and counts queue waits. GitHub lists jobs only per run, so each run
+# costs one API call (about 1,700 a week across the four repos). Sampling a few runs
+# per workflow missed by up to 60% (#1690: a few runs carry most minutes), so every
+# completed run is read. A completed run never changes, so its minutes are kept in
+# RUNNER_STORE (file scope: repo, run id and minutes only, owner-only, pruned to the
+# current 7 days by each run) and read from GitHub once.
+RUNNER_STORE="${REVAMP_RUNNER_STORE:-$HOME_DIR/.cache/revamp/runner-minutes.tsv}"
+# API calls left for other work: with fewer, the gauge is unreadable instead.
+RUNNER_RESERVE="${REVAMP_RUNNER_RESERVE:-1000}"
+RUNNER_PARALLEL="${REVAMP_RUNNER_PARALLEL:-6}"
+# repo run-id -> "repo<TAB>id<TAB>minutes" (two decimals); prints nothing when the read fails.
+runner_read() {
+  local secs
+  secs="$(gh api --paginate "repos/$1/actions/runs/$2/jobs?filter=all&per_page=100" \
+    --jq '.jobs[] | select(.started_at != null and .completed_at != null)
+      | (.completed_at | fromdate) - (.started_at | fromdate)' 2>/dev/null)" || return 0
+  awk -v r="$1" -v id="$2" '{ if ($1 > 0) s += $1 } END { printf "%s\t%s\t%.2f\n", r, id, s / 60 }' <<<"$secs"
+}
+g_ci_runner_min_per_merge_7d() {
+  local r page runs='' m todo need left new
   for r in "${GH_REPOS[@]}"; do
-    page="$(ghq run list -R "$r" --created ">=$(days_ago 7)" --limit "$GH_LIMIT" --json startedAt,updatedAt,status)" || return 1
+    page="$(ghq run list -R "$r" --created ">=$(days_ago 7)" --limit "$GH_LIMIT" --json databaseId,status)" || return 1
     not_full "$page" || return 1
-    out="$(json_concat "$out" "$page")" || return 1
+    runs+="$(jq -r --arg r "$r" '.[] | select(.status == "completed") | "\($r)\t\(.databaseId)"' <<<"$page")"$'\n' || return 1
   done
+  runs="$(awk 'NF' <<<"$runs")"
+  [ -n "$runs" ] || return 1
   m="$(g_prs_merged_7d)" || return 1
   [ "${m:-0}" -gt 0 ] || return 1
-  jq -e --argjson m "$m" '[.[] | select(.status == "completed") | ((.updatedAt | fromdate) - (.startedAt | fromdate)) / 60]
-    | if length == 0 then error("no completed runs") else add / $m | floor end' <<<"$out"
+  (umask 077; mkdir -p "$(dirname "$RUNNER_STORE")" && touch "$RUNNER_STORE") 2>/dev/null || return 1
+  # Runs the store has no minutes for yet.
+  # (NR == FNR cannot tell the files apart when the store is empty: match the name.)
+  todo="$(awk -F'\t' -v store="$RUNNER_STORE" 'FILENAME == store { seen[$1 FS $2] = 1; next } !(($1 FS $2) in seen)' "$RUNNER_STORE" - <<<"$runs")"
+  need="$(count_lines <<<"$todo")"
+  if [ "$need" -gt 0 ]; then
+    left="$(to gh api rate_limit --jq .resources.core.remaining 2>/dev/null)" || return 1
+    [[ "$left" =~ ^[0-9]+$ ]] && [ "$left" -ge $((need + RUNNER_RESERVE)) ] || return 1
+    export -f runner_read
+    new="$(awk 'NF' <<<"$todo" | xargs -P "$RUNNER_PARALLEL" -n 2 bash -c 'runner_read "$0" "$1"')"
+    # Keep what was read, even when some reads failed: a later run reads only the rest.
+    [ -z "$new" ] || printf '%s\n' "$new" >>"$RUNNER_STORE"
+    [ "$(count_lines <<<"$new")" -eq "$need" ] || return 1
+  fi
+  # Prune the store to this window, then sum it: every listed run must have minutes.
+  local kept
+  kept="$(awk -F'\t' -v store="$RUNNER_STORE" 'FILENAME != store { want[$1 FS $2] = 1; next } (($1 FS $2) in want) && !(($1 FS $2) in seen) { seen[$1 FS $2] = 1; print }' - "$RUNNER_STORE" <<<"$runs")"
+  printf '%s\n' "$kept" >"$RUNNER_STORE"
+  [ "$(count_lines <<<"$kept")" -eq "$(count_lines <<<"$runs")" ] || return 1
+  dec1 "$(awk -F'\t' -v m="$m" '{ s += $3 } END { print s / m }' <<<"$kept")"
 }
 # decisions.tsv: id answer source due trigger. A pending row (source starts with
 # "pending") waits on the owner; due is the date it must be answered by, or "on trigger"
@@ -534,10 +574,10 @@ cmd_due() {
   local days=7 last
   [ "${1:-}" = --days ] && days="$2"
   last="$(cat "$LAST_SYNC" 2>/dev/null)"
-  if ! [[ "$last" =~ ^[0-9]+$ ]]; then echo "revamp metrics: never sent; run: bash revamp/run.sh && bash revamp/metrics.sh"; return 1; fi
+  if ! [[ "$last" =~ ^[0-9]+$ ]]; then echo "revamp metrics: never sent; run: heavy-run bash revamp/run.sh && bash revamp/metrics.sh"; return 1; fi
   local age=$(((NOW_EPOCH - last) / 86400))
   echo "revamp metrics: last sent $(fmt_epoch "$last" '+%Y-%m-%d %H:%M UTC') ($age days ago)"
-  [ "$age" -lt "$days" ] || { echo "due: run bash revamp/run.sh && bash revamp/metrics.sh, then read the dashboard"; return 1; }
+  [ "$age" -lt "$days" ] || { echo "due: run heavy-run bash revamp/run.sh && bash revamp/metrics.sh, then read the dashboard"; return 1; }
 }
 
 main() {
@@ -553,7 +593,7 @@ main() {
     shift
   done
   RESULTS="$results"
-  [ -r "$results" ] || { echo "metrics.sh: no results file $results; run revamp/run.sh first" >&2; return 2; }
+  [ -r "$results" ] || { echo "metrics.sh: no results file $results (a clean checkout has none); run heavy-run bash revamp/run.sh first" >&2; return 2; }
   # macOS mktemp with no template ignores $TMPDIR; name the folder and stop on failure.
   tmpf() { mktemp "${TMPDIR:-/tmp}/revamp-metrics.XXXXXX" 2>/dev/null || { echo "metrics.sh: cannot make a temp file in ${TMPDIR:-/tmp}" >&2; return 1; }; }
   if [ -z "$out" ]; then out="$(tmpf)" || return 1; fi

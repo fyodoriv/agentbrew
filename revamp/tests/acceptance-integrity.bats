@@ -2999,7 +2999,7 @@ evening_report() { # [jq edit]: every slot from 11-30 to 12-07 6 pm published, t
   evening_report '.history = ["2026-12-01T18:00:00Z", .published]'
   run story_S20; [ "$status" -eq 1 ]; [[ "$output" == *"missed 12 slots"* ]]
   # the pivot keeps both daily reports, also with no merge (decision R3)
-  grep '^| S20 ' "$REAL_DIR/METRICS.md" | awk -F'|' '{ print $6 }' >"$T/pivot"
+  grep '^| S20 ' "$REAL_DIR/METRICS.md" | awk -F'|' '{ print $7 }' >"$T/pivot"
   grep -q 'also with no merge' "$T/pivot"
   ! grep -q 'step of every merge' "$T/pivot"
 }
@@ -3541,6 +3541,87 @@ SH
   jq -n '[{conclusion: "success"}] + [range(17) | {conclusion: "failure"}] + [{conclusion: "timed_out"}, {conclusion: "skipped"}, {conclusion: "cancelled"}] | map(. + {status: "completed"})' >"$T/gh-runs.json"
   REVAMP_GAUGES='main_ci_success_pct|health|pct|up|95' run_metrics --dry-run
   gauge main_ci_success_pct | jq -e '.readable == true and .value == 5.2'
+}
+
+# gh for the CI runner-minute gauge: merged PRs, runs, the API budget (GH_LEFT) and each
+# run's jobs from $T/jobs-<id>.json through the gauge's own --jq program. Logs job reads.
+stub_gh_runner() {
+  stub_gh_prs <<'SH'
+case "$1 $2" in
+  "pr list") cat "$FIX/gh-prs.json" ;;
+  "run list") cat "$FIX/gh-runs.json" ;;
+  "api rate_limit") echo "${GH_LEFT:-5000}" ;;
+  "api --paginate")
+    [ -z "$GH_JOBS_FAIL" ] || exit 1
+    id="${3#*/runs/}"; id="${id%%/*}"; echo "$id" >>"$FIX/job-reads"
+    jq -r "$5" "$FIX/jobs-$id.json" ;;
+  *) exit 1 ;;
+esac
+SH
+}
+runner_fixture() { # 3 merged PRs; run 11: two parallel jobs (10 + 5 min) and a retried attempt (3 min); run 12: a skipped job only
+  metrics_fixture; stub_gh_runner
+  export REVAMP_GH_REPOS="fixture/one"
+  set_prs 3
+  jq -n '[{databaseId: 11, status: "completed"}, {databaseId: 12, status: "completed"}, {databaseId: 13, status: "in_progress"}]' >"$T/gh-runs.json"
+  jq -n '{total_count: 3, jobs: [
+    {started_at: "2026-12-01T00:00:00Z", completed_at: "2026-12-01T00:10:00Z"},
+    {started_at: "2026-12-01T00:00:00Z", completed_at: "2026-12-01T00:05:00Z"},
+    {started_at: "2026-12-01T01:00:00Z", completed_at: "2026-12-01T01:03:00Z"}]}' >"$T/jobs-11.json"
+  jq -n '{total_count: 1, jobs: [{started_at: null, completed_at: "2026-12-01T00:00:00Z"}]}' >"$T/jobs-12.json"
+  export REVAMP_GAUGES='ci_runner_min_per_merge_7d|health|minutes|down|5|6'
+}
+
+@test "CI runner minutes: parallel jobs and retries each count, per merged PR, and a finished run is read once" {
+  runner_fixture
+  run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  # (10 + 5 + 3) / 3 PRs = 6.0: over the 5 target, not past the 6 pivot; the run still in progress is not read
+  gauge ci_runner_min_per_merge_7d | jq -e '.readable == true and .value == 6 and .success_met == false and .pivot_met == false'
+  [ "$(sort "$T/job-reads" | tr '\n' ' ')" = "11 12 " ]
+  # the store holds numbers only, and a second run reads no job again
+  ! grep -qvE '^fixture/one	[0-9]+	[0-9]+\.[0-9]{2}$' "$T/home/.cache/revamp/runner-minutes.tsv"
+  GH_JOBS_FAIL=1 run_metrics --dry-run
+  gauge ci_runner_min_per_merge_7d | jq -e '.readable == true and .value == 6'
+  [ "$(wc -l <"$T/job-reads" | tr -d ' ')" -eq 2 ]
+  # a run that left the 7-day window leaves the store
+  jq '[.[] | select(.databaseId == 11)]' "$T/gh-runs.json" >"$T/r2" && mv "$T/r2" "$T/gh-runs.json"
+  run_metrics --dry-run
+  [ "$(cut -f2 "$T/home/.cache/revamp/runner-minutes.tsv" | awk 'NF' | tr '\n' ' ')" = "11 " ]
+}
+
+@test "CI runner minutes: a failed job read or a low API budget is unreadable, never a partial sum" {
+  runner_fixture
+  GH_JOBS_FAIL=1 run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  gauge ci_runner_min_per_merge_7d | jq -e '.readable == false and (has("value") | not)'
+  # 2 reads + the 1000-call reserve need 1002 calls left
+  GH_LEFT=1001 run_metrics --dry-run
+  gauge ci_runner_min_per_merge_7d | jq -e '.readable == false'
+  [ ! -e "$T/job-reads" ]
+  GH_LEFT=1002 run_metrics --dry-run
+  gauge ci_runner_min_per_merge_7d | jq -e '.readable == true and .value == 6'
+}
+
+@test "metrics: every gauge has one METRICS.md row whose Success and Pivot numbers are the sent target and pivot" {
+  local rows
+  rows="$(sed -n "/^GAUGES='/,/'\$/p" "$REAL_DIR/metrics.sh" | sed "s/^GAUGES='//; s/'\$//")"
+  # Story rows: Story | Theory | Gauge | Baseline | Success | Pivot. Health rows: Gauge | Theory | Baseline | Success | Pivot.
+  awk -F'|' -v rows="$rows" '
+    function trim(x) { gsub(/^ +| +$/, "", x); return x }
+    function num(x, op) { if (index(x, op " ") != 1) return "none"; x = substr(x, length(op) + 2); sub(/[^0-9.].*$/, "", x); return x == "" ? "none" : x + 0 }
+    BEGIN { n = split(rows, rl, "\n"); for (i = 1; i <= n; i++) { split(rl[i], f, "|"); dir[f[1]] = f[4]; tgt[f[1]] = f[5]; piv[f[1]] = f[6] } }
+    /^\| S[0-9]+ \|/ { g = trim($4); s = trim($6); p = trim($7) }
+    /^\| `[a-z0-9_]+` \|/ { g = trim($2); s = trim($5); p = trim($6) }
+    /^\| (S[0-9]+|`[a-z0-9_]+`) \|/ {
+      sub(/ .*/, "", g); gsub(/`/, "", g)
+      if (!(g in dir)) { print "row for unknown gauge " g; bad = 1; next }
+      seen[g]++
+      so = dir[g] == "up" ? "≥" : "≤"; po = dir[g] == "up" ? "<" : ">"
+      if (num(s, so) == "none" || num(s, so) != tgt[g] + 0) { print g ": Success \"" s "\" must start with " so " " tgt[g]; bad = 1 }
+      if (piv[g] == "" || num(p, po) == "none" || num(p, po) != piv[g] + 0) { print g ": Pivot \"" p "\" must start with " po " " piv[g]; bad = 1 }
+    }
+    END { for (g in dir) if (seen[g] != 1) { print g ": " (seen[g] + 0) " METRICS.md rows, want 1"; bad = 1 }; exit bad }' "$REAL_DIR/METRICS.md"
 }
 
 @test "health pivot boundaries: an even count of PRs has the mean of the two middle lead times, and a full page is unreadable" {

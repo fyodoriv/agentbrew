@@ -64,7 +64,7 @@ main_ci_success_pct|Main-branch CI pass rate, %
 commits_7d_human|Commits per week
 open_prs_older_7d|Open PRs older than a week
 reverted_merges_14d_pct|Reverted merges, % (14 days)
-ci_minutes_per_merge_7d|CI minutes per merged PR
+ci_runner_min_per_merge_7d|CI runner minutes per merged PR
 owner_decisions_open|Decisions waiting on you
 owner_decisions_overdue|Decisions past their due date
 upkeep_baseline_weeks|Baseline weeks before the first rule (of 8)
@@ -74,11 +74,25 @@ LBL="$(labels_json)"
 
 gauge_rows() { sed -n "/^GAUGES='/,/'\$/p" "$here/metrics.sh" | sed "s/^GAUGES='//; s/'\$//"; }
 
-# METRICS.md theory rows as JSON: {S01: {theory, success, pivot}, ...}
+# METRICS.md story rows (Story | Theory | Gauge | Baseline | Success | Pivot) as JSON:
+# {S01: {theory, success, pivot, success_short, pivot_short}, ...}. A story with several
+# gauges has one row per gauge and its theory on the first row; its cells join as
+# "gauge cell; gauge cell". The short form keeps each cell up to its first colon (the
+# number and when it applies), for a tile description over PostHog's 400 characters.
 theories() {
-  awk -F' \\| ' '/^\| S[0-9]+ \|/ { s = $1; sub(/^\| /, "", s); gsub(/`/, "", $4); gsub(/`/, "", $5); sub(/ *\|$/, "", $5)
-      printf "%s\t%s\t%s\t%s\n", s, $2, $4, $5 }' "$here/METRICS.md" \
-    | jq -R -s 'split("\n") | map(select(length > 0) | split("\t") | {key: .[0], value: {theory: .[1], success: .[2], pivot: .[3]}}) | from_entries'
+  awk -F'|' '/^\| S[0-9]+ \|/ { for (i = 2; i <= 7; i++) { gsub(/`/, "", $i); gsub(/^ +| +$/, "", $i) }
+      printf "%s\t%s\t%s\t%s\t%s\n", $2, $3, $4, $6, $7 }' "$here/METRICS.md" \
+    | jq -R -s 'def short: sub(":.*$"; "");
+      def cells(f): if length == 1 then .[0] | f else map((.gauge | split(" ")[0]) + " " + (. | f)) | join("; ") end;
+      split("\n") | map(select(length > 0) | split("\t") | {s: .[0], theory: .[1], gauge: .[2], success: .[3], pivot: .[4]})
+      | group_by(.s) | map({key: .[0].s, value: {theory: ([.[].theory | select(length > 0)][0] // "?"),
+          success: cells(.success), pivot: cells(.pivot), success_short: cells(.success | short), pivot_short: cells(.pivot | short)}})
+      | from_entries'
+}
+# story id, theories JSON -> the tile description: full cells, else short pivots, else short both.
+story_description() {
+  jq -r --arg s "$1" '.[$s] as $t | def d(su; pv): "Theory: we believe " + ($t.theory // "?") + ". Success: " + (su // "?") + ". Pivot: " + (pv // "?") + ". See revamp/METRICS.md.";
+    [d($t.success; $t.pivot), d($t.success; $t.pivot_short), d($t.success_short; $t.pivot_short)] | (map(select(length <= 400))[0] // last)' <<<"$2"
 }
 titles() {
   awk -F' \\| ' '/^\| S[0-9]+ \|/ { s = $1; sub(/^\| /, "", s); gsub(/`/, "", $2); print s "\t" $2 }' "$here/STORIES.md" \
@@ -117,17 +131,17 @@ cmd_tiles() {
     while read -r s; do
       # shellcheck disable=SC2207
       names=($(awk -F'|' -v s="$s" '$2 == s { print $1 }' <<<"$rows"))
-      jq -n --arg s "$s" --argjson th "$th" --argjson ti "$ti" --argjson q "$(trend "${names[@]}")" --argjson o "$i" \
-        '{name: ("Revamp " + $s + ": " + ($ti[$s] // $s)), order: $o, query: $q,
-          description: ("Theory: we believe " + ($th[$s].theory // "?") + ". Success: " + ($th[$s].success // "?") + ". Pivot: " + ($th[$s].pivot // "?") + ". See revamp/METRICS.md.")}'
+      jq -n --arg s "$s" --arg desc "$(story_description "$s" "$th")" --argjson ti "$ti" --argjson q "$(trend "${names[@]}")" --argjson o "$i" \
+        '{name: ("Revamp " + $s + ": " + ($ti[$s] // $s)), order: $o, query: $q, description: $desc}'
       i=$((i + 1))
     done < <(cut -d'|' -f2 <<<"$rows" | grep -E '^S[0-9]+$' | sort -u -V)
-    local name unit dir target
-    while IFS='|' read -r name s unit dir target _; do
+    local name unit dir target pivot
+    while IFS='|' read -r name s unit dir target pivot; do
       [ "$s" = health ] || continue
-      jq -n --arg n "$name" --argjson lbl "$LBL" --arg u "$unit" --arg d "$dir" --arg t "$target" --argjson q "$(trend "$name")" --argjson o "$i" \
+      jq -n --arg n "$name" --argjson lbl "$LBL" --arg u "$unit" --arg d "$dir" --arg t "$target" --arg p "${pivot:--}" --argjson q "$(trend "$name")" --argjson o "$i" \
         '{name: ("Revamp health: " + ($lbl[$n] // $n)), order: $o, query: $q,
-          description: ("Repo health gauge " + $n + ", unit " + $u + ", " + (if $d == "up" then "higher" else "lower" end) + " is better, target " + $t + ". See revamp/METRICS.md, Repo health.")}'
+          description: ("Repo health gauge " + $n + ", unit " + $u + ", " + (if $d == "up" then "higher" else "lower" end) + " is better, target " + $t
+            + ", pivot " + (if $d == "up" then "under " else "over " end) + $p + ". See revamp/METRICS.md, Repo health.")}'
       i=$((i + 1))
     done <<<"$rows"
   } | jq -s '{dashboard: "Tooling revamp", tag: "revamp", tiles: .}'

@@ -8,12 +8,16 @@
 #       Reads the run.sh result (default: last-run.tsv and its .receipt), collects
 #       the gauges below, writes one JSON event per line to --out (default: a temp
 #       file), and sends them to PostHog unless --dry-run or consent says no.
+#       A dry run reuses each GitHub read of a run that made it under 10 minutes
+#       ago (REVAMP_GH_CACHE_TTL seconds; 0 turns it off). A send always reads
+#       GitHub again.
 #   metrics.sh due [--days N]
 #       Prints when metrics were last sent and exits 1 when that is N days ago or
 #       more (default 7), or never. Agents use it to suggest a new run.
 #
 # Events: one `revamp.story` per story (story, status) and one `revamp.gauge` per
-# gauge (story, name, value, unit, direction, target). A gauge whose evidence
+# gauge (story, name, value, unit, direction, target, and success_met / pivot_met
+# computed from the unrounded reading). A gauge whose evidence
 # cannot be read is sent with readable=false and no value; it is never sent as 0.
 # Privacy: every property is a number, a boolean, or a short token of
 # [A-Za-z0-9_.:-]. Any other value drops the whole event and the run exits 5.
@@ -39,31 +43,76 @@ LAST_SYNC="${REVAMP_LAST_SYNC:-$HOME_DIR/.local/state/revamp/metrics-last-sync}"
 LAST_SENT="${REVAMP_LAST_SENT:-$(dirname "$LAST_SYNC")/metrics-last-sent.jsonl}"
 NOW_EPOCH="${REVAMP_NOW_EPOCH:-$(date +%s)}"
 GH_TIMEOUT="${REVAMP_GH_TIMEOUT:-60}"
+# GitHub reads kept between runs (file scope: one owner-only file per gh command
+# line, replaced by each run that makes the read, deleted after a day). They hold PR
+# and issue text, so they stay on this Mac.
+GH_STORE="${REVAMP_GH_CACHE_DIR:-$HOME_DIR/.cache/revamp/gh}"
+GH_TTL="${REVAMP_GH_CACHE_TTL:-600}"
+# A TTL that is not a whole number of seconds keeps and reuses nothing.
+[[ "$GH_TTL" =~ ^[0-9]+$ ]] || GH_TTL=0
 
 # date from epoch: BSD date takes -r, GNU date takes -d @.
 fmt_epoch() { date -u -r "$1" "$2" 2>/dev/null || date -u -d "@$1" "$2"; }
+# A calendar day like 2026-02-30 or 2026-99-99 is malformed, not "not overdue".
+valid_day() { date -j -f %F "$1" +%F >/dev/null 2>&1 || date -d "$1" +%F >/dev/null 2>&1; }
 days_ago() { fmt_epoch "$((NOW_EPOCH - $1 * 86400))" +%Y-%m-%d; }
 count_lines() { awk 'NF' | wc -l | tr -d ' '; }
 # GNU timeout is not on a stock Mac; without it the command runs unbounded.
 to() { if command -v timeout >/dev/null 2>&1; then timeout "$GH_TIMEOUT" "$@"; else "$@"; fi; }
-ghq() { to gh "$@" 2>/dev/null; }
+gh_store_write() { # file key; the output on stdin. A failed write only costs the next run its speed.
+  local tmp
+  (umask 077; mkdir -p "$GH_STORE") 2>/dev/null && tmp="$(mktemp "$GH_STORE/.new.XXXXXX" 2>/dev/null)" || return 0
+  # Write beside the file, then rename: a run that stops half way leaves no cut-off read.
+  if jq -Rsc --arg key "$2" --argjson now "$NOW_EPOCH" '{key: $key, fetched: $now, out: rtrimstr("\n")}' >"$tmp" 2>/dev/null; then
+    mv -f "$tmp" "$1" 2>/dev/null || rm -f "$tmp"
+  else
+    rm -f "$tmp"
+  fi
+}
+# One GitHub read. The whole gh command line is the key (repo, dates, limit and
+# fields are all in it), so a kept read answers only the same question. Only a dry
+# run reuses one (GH_REUSE, set in main), and only at an age from 0 up to the TTL: a
+# read stamped in the future, or a file of another shape, is made again. A failed
+# read is never kept. Callers still check each page for a cut-off list.
+ghq() {
+  local out key f="" IFS=$'\037'
+  key="$*"
+  if [ "$GH_TTL" -gt 0 ]; then
+    f="$(printf '%s' "$key" | shasum -a 256 2>/dev/null | cut -d' ' -f1)"
+    f="${f:+$GH_STORE/$f.json}"
+  fi
+  if [ -n "$f" ] && [ "${GH_REUSE:-0}" = 1 ] && [ -r "$f" ] \
+    && out="$(jq -r -j -e --arg key "$key" --argjson now "$NOW_EPOCH" --argjson ttl "$GH_TTL" \
+      'select(type == "object" and .key == $key and (.fetched | type) == "number" and (.out | type) == "string"
+        and ($now - .fetched) >= 0 and ($now - .fetched) < $ttl) | .out' "$f" 2>/dev/null)"; then
+    [ -z "${RUN_TMP:-}" ] || echo >>"$RUN_TMP/reused"
+    printf '%s\n' "$out"
+    return 0
+  fi
+  out="$(to gh "$@" 2>/dev/null)" || return
+  [ -z "$f" ] || gh_store_write "$f" "$key" <<<"$out"
+  printf '%s\n' "$out"
+}
 
 # ---- gauges -------------------------------------------------------------
 # Each g_<name> prints one number and returns 0, or returns non-zero when the
 # evidence cannot be read: a failed git or gh read, a missing repo or file, or a
 # page of results that may be cut off. Then it is sent as unreadable, never as 0.
 # A gauge that tests the same thing as a story calls the story's own helper.
-# name|story|unit|direction|target   (direction: up = higher is better; story "all" = the whole suite)
-GAUGES='stories_green|all|stories|up|23
+# name|story|unit|direction|target|pivot  (direction: up = higher is better; story "all" = the whole suite)
+# pivot: the stop line documented in METRICS.md, absent when the gauge has none.
+# Pass/pivot decisions are computed from the unrounded reading, never the display
+# value, and sent as success_met / pivot_met.
+GAUGES='stories_green|all|stories|up|25
 undo_tags_on_origin|S01|repos|up|4
-eval_only_commits_28d|S02|commits|down|1
+eval_only_commits_28d|S02|commits|down|1|3
 goals_zero_skill_edits_28d|S02|goals|up|1
 upkeep_weeks_reported|S03|weeks|up|12
 upkeep_baseline_weeks|S03|weeks|up|8
-net_upkeep_pct_of_baseline|S04|pct|down|25
+net_upkeep_pct_of_baseline|S04|pct|down|25|60
 prs_merged_14d|S05|prs|up|1
 prs_14d_closing_issue_pct|S05|pct|up|100
-prs_14d_two_judges_pct|S05|pct|up|100
+prs_14d_two_judges_pct|S05|pct|up|100|50
 tasks_md_files_in_tooling|S06|files|down|0
 open_task_issues|S06|issues|down|0
 task_issues_missing_fields|S06|issues|down|0
@@ -73,7 +122,7 @@ agentbrew_hook_brew_installed|S08|bool|up|1
 npm_packages_deprecated|S09|packages|up|5
 claude_hook_commands|S10|commands|down|0
 claude_hook_commands_native|S10|commands|up|0
-skills_missing_outside_claude|S11|skills|down|0
+skills_missing_outside_claude|S11|skills|down|0|10
 sync_delegates_left|S12|files|down|0
 launchagents_installed|S13|plists|down|0
 ollama_launchagents_ours|S14|plists|down|0
@@ -83,17 +132,19 @@ upstream_contributions_merged|S17|prs|up|4
 core_rows_old_path_left|S18|rows|down|0
 plan_files_in_repos|S19|files|down|0
 plan_issues|S19|issues|up|2
-daily_report_age_h|S20|hours|down|36
+daily_report_age_h|S20|hours|down|16
 daily_report_late_7d|S20|times|down|0
-owner_minutes_week_4w|S21|minutes|down|230
+owner_minutes_week_4w|S21|minutes|down|230|270
 agent_envs_passing|S22|agents|up|7
 restore_rehearsal_age_days|S23|days|down|30
+career_ops_pin_ok|S24|bool|up|1
+worker_hosts_active|S25|hosts|up|3|2
 prs_merged_7d|health|prs|up|0
 pr_lead_time_median_h|health|hours|down|24
 main_ci_success_pct|health|pct|up|95
 commits_7d_human|health|commits|down|0
 open_prs_older_7d|health|prs|down|0
-reverted_merges_14d_pct|health|pct|down|2
+reverted_merges_14d_pct|health|pct|down|2|5
 ci_minutes_per_merge_7d|health|minutes|down|0
 owner_decisions_open|health|decisions|down|0
 owner_decisions_overdue|health|decisions|down|0'
@@ -109,7 +160,9 @@ g_undo_tags_on_origin() {
   [ "$ok" = 1 ] && echo "$n"
 }
 # One decimal, rounded down, so a value just over a pivot line never reads as on it.
-dec1() { awk -v x="$1" 'BEGIN { printf "%.1f\n", int(x * 10) / 10 }'; }
+# Rounded gauges print two numbers: the display value and the full-precision value
+# the pass/pivot decision fields are computed from.
+dec1() { awk -v x="$1" 'BEGIN { printf "%.1f %s\n", int(x * 10) / 10, x }'; }
 # gh page that may be cut off (as many items as asked for) -> fail.
 # Two JSON arrays -> one. Read from stdin, not from an argument: a page list can pass
 # the 1 MB argument limit (three repos of merged PRs with comments and checks do).
@@ -143,29 +196,48 @@ g_net_upkeep_pct_of_baseline() {
   dec1 "$(awk -v n="$now" -v b="$base" 'BEGIN { print n * 100 / b }')"
 }
 merged_prs_json() {
-  local r out='[]' page cache="${PR_CACHE:+$PR_CACHE/merged-$1.json}"
+  local r out='[]' page cache="${RUN_TMP:+$RUN_TMP/merged-$1.json}"
   # Several gauges read the same list; one run reads it from GitHub once.
   if [ -n "$cache" ] && [ -s "$cache" ]; then cat "$cache"; return; fi
   for r in "${GH_REPOS[@]}"; do
     page="$(ghq pr list -R "$r" --state merged --search "merged:>=$(days_ago "$1")" --limit "$GH_LIMIT" \
-      --json number,body,createdAt,mergedAt,closingIssuesReferences,comments,commits,headRefOid,statusCheckRollup)" || return 1
+      --json "$MERGED_PR_FIELDS")" || return 1
     not_full "$page" || return 1
+    page="$(jq -c --arg repo "$r" 'map(. + {repo:$repo})' <<<"$page")" || return 1
     out="$(json_concat "$out" "$page")" || return 1
   done
   [ -z "$cache" ] || printf '%s' "$out" >"$cache"
   printf '%s' "$out"
 }
+merged_prs_with_commits() { # days -> merged_prs_json with each PR's commit ids (the judge rule needs them)
+  local r prs page out='[]'
+  prs="$(merged_prs_json "$1")" || return 1
+  for r in "${GH_REPOS[@]}"; do
+    page="$(jq -c --arg r "$r" 'map(select(.repo == $r))' <<<"$prs" | add_pr_commits "$r" "$(days_ago "$1")" ghq)" || return 1
+    out="$(json_concat "$out" "$page")" || return 1
+  done
+  printf '%s' "$out"
+}
 g_prs_merged_14d() { merged_prs_json 14 | jq -e 'length'; }
 g_prs_merged_7d() { merged_prs_json 7 | jq -e 'length'; }
 g_prs_14d_closing_issue_pct() {
-  merged_prs_json 14 | jq -e 'if length == 0 then error("none") else ([.[] | select((.closingIssuesReferences | length) > 0)] | length) * 100 / length | floor end'
+  local active prs repo tasks counts passed=0 total=0
+  active="$(rollout_date judge_gate_active)" || return 1
+  prs="$(merged_prs_json 14)" || return 1
+  for repo in "${GH_REPOS[@]}"; do
+    tasks="$(request_tasks "$repo" ghq)" || return 1
+    counts="$(jq -r --arg repo "$repo" --argjson tasks "$tasks" --arg since "$active" --arg bootstrap "" --arg bot "$JUDGE_BOT" "$PR_GATE_JQ $REQUEST_JQ"' [.[] | select(.repo == $repo and in_cohort)] | [map(select([request_problems] == []))|length] + [length] | @tsv' <<<"$prs")" || return 1
+    passed=$((passed + ${counts%%$'\t'*}))
+    total=$((total + ${counts##*$'\t'}))
+  done
+  [ "$total" -gt 0 ] && echo "$((100 * passed / total))"
 }
 g_prs_14d_two_judges_pct() {
   # Story S05's own rule (helpers PR_GATE_JQ): two rounds, two judges at 8+/10, the
   # merged head, over PRs merged since the locked judge_gate_active date only.
   local v active
   active="$(rollout_date judge_gate_active 2>/dev/null)" || return 1
-  v="$(merged_prs_json 14 | jq -e --arg bot "$JUDGE_BOT" --arg since "$active" "$PR_GATE_JQ"' [.[] | select(in_cohort)]
+  v="$(merged_prs_with_commits 14 | jq -e --arg bootstrap "$(bootstrap_url)" --arg bot "$JUDGE_BOT" --arg since "$active" "$PR_GATE_JQ"' [.[] | select(in_cohort)]
     | if length == 0 then error("none") else ([.[] | select([judge_problems] | length == 0)] | length) * 100 / length end')" || return 1
   dec1 "$v"
 }
@@ -195,6 +267,8 @@ open_task_issues_json() {
   for r in "${GH_REPOS[@]}"; do
     page="$(ghq issue list -R "$r" --state open --label tasks.md --limit "$GH_LIMIT" --json number,body)" || return 1
     not_full "$page" || return 1
+    # Annotate the repo, so issue numbers stay repo-qualified when pages merge.
+    page="$(jq -c --arg r "$r" 'map(. + {repo: $r})' <<<"$page")" || return 1
     out="$(json_concat "$out" "$page")" || return 1
   done
   printf '%s' "$out"
@@ -203,6 +277,7 @@ g_open_task_issues() { open_task_issues_json | jq -e 'length'; }
 # (open_task_issues_json fails on a page that may be cut off; see below.)
 g_task_issues_missing_fields() {
   # The same field parser as story S06, so the gauge and the story agree.
+  # The identity is "repo#number": the same number in two repos counts twice.
   local j
   j="$(open_task_issues_json)" || return 1
   jq -r "$FIELDS_JQ" <<<"$j" | cut -d' ' -f1 | sort -u | count_lines
@@ -265,12 +340,13 @@ g_careerbrew_py_files() {
 g_job_search_parity_pass() {
   local rec="${REVAMP_PARITY_RECORD:-$CAREERBREW/docs/job-search-parity.tsv}"
   [ -r "$rec" ] || return 1
-  awk -F'\t' '$2 == "pass"' "$rec" | count_lines
+  # One per distinct feature: repeated rows for one feature count once.
+  awk -F'\t' '$1 != "" && $2 == "pass" { print $1 }' "$rec" | sort -u | count_lines
 }
 g_upstream_contributions_merged() {
   local id repo rx m n=0
   [ -r "$CONTRIBUTIONS" ] || return 1
-  while IFS=$'\t' read -r id repo rx; do
+  while IFS=$'\t' read -r id repo rx _; do # the 4th column (changed-path regex) is for story S17
     [ "$id" = id ] && continue
     m="$(ghq pr list -R "$repo" --author fyodoriv --state merged --search "$rx in:title,body" --json number --jq length)" || return 1
     [ "${m:-0}" -gt 0 ] && n=$((n + 1))
@@ -342,7 +418,7 @@ g_apps_on_issues() {
   [ "$seen" = 1 ] && echo "$n"
 }
 g_daily_report_age_h() {
-  # The same receipt checks as story S20; one decimal, so 36 h 59 min reads 36.9, over 36.
+  # The same receipt checks as story S20; one decimal, so 16 h 59 min reads 16.9, over 16.
   local j age
   j="$(report_receipt 2>/dev/null)" || return 1
   age=$((STORY_NOW - $(jq -r '.published | fromdateiso8601' <<<"$j")))
@@ -352,7 +428,9 @@ g_daily_report_age_h() {
 g_daily_report_late_7d() {
   local j
   j="$(report_receipt 2>/dev/null)" || return 1
-  jq -r --argjson now "$STORY_NOW" --argjson lim "$REPORT_LIMIT_S" "$REPORT_GAPS_JQ" <<<"$j"
+  # A receipt from the future cannot say how late the report was: unreadable, never 0.
+  [ "$(jq -r '.published | fromdateiso8601' <<<"$j")" -le "$STORY_NOW" ] || return 1
+  report_slots <<<"$j"
 }
 g_owner_minutes_week_4w() { owner_minutes_mean; }
 g_agent_envs_passing() {
@@ -360,6 +438,21 @@ g_agent_envs_passing() {
   agent_envs_passing
 }
 g_restore_rehearsal_age_days() { restore_rehearsal_age; }
+# 1 when the S24 pin check passes, 0 when it is red; unreadable (never 0) when gh failed.
+g_career_ops_pin_ok() {
+  local rc
+  story_S24 >/dev/null 2>&1; rc=$?
+  case "$rc" in 0) echo 1 ;; 1) echo 0 ;; *) return 1 ;; esac
+}
+# Hosts whose newest worker row is working or done within 2 days (S25). No receipt
+# means no worker ran: 0. A receipt that cannot be read is unreadable, never 0.
+g_worker_hosts_active() {
+  local h n=0
+  [ -e "$WORKERS" ] || { echo 0; return; }
+  [ -r "$WORKERS" ] && [ "$(head -1 "$WORKERS")" = $'date\thost\ttask\tstate' ] || return 1
+  for h in "${WORKER_HOSTS[@]}"; do [ -n "$(worker_problem "$h")" ] || n=$((n + 1)); done
+  echo "$n"
+}
 g_open_prs_older_7d() {
   local r n=0 page
   for r in "${GH_REPOS[@]}"; do
@@ -371,11 +464,13 @@ g_open_prs_older_7d() {
 }
 g_reverted_merges_14d_pct() {
   # Revert commits on the default branch per merged PR, 14 days (DORA change failure proxy).
+  # GitHub's revert button says "Revert ..."; our own commits use the conventional
+  # "revert:" header. Both count.
   local r n=0 m log
   for r in "${TOOL_REPOS[@]}"; do
     need_repo "$r" 2>/dev/null || return 1
     log="$(git -C "$r" log "$GIT_REF" --since="$(days_ago 14)" --format='%s' 2>/dev/null)" || return 1
-    n=$((n + $(grep -c '^Revert ' <<<"$log" || true)))
+    n=$((n + $(grep -cE '^Revert |^revert:' <<<"$log" || true)))
   done
   m="$(g_prs_merged_14d)" || return 1
   [ "${m:-0}" -gt 0 ] || return 1
@@ -398,14 +493,26 @@ g_ci_minutes_per_merge_7d() {
 # "pending") waits on the owner; due is the date it must be answered by, or "on trigger"
 # for a wait that only starts when its trigger happens (a pivot fires, a rollback needs a package).
 decisions_ok() { [ -r "$DECISIONS" ] && [ "$(head -1 "$DECISIONS")" = $'id\tanswer\tsource\tdue\ttrigger' ]; }
-g_owner_decisions_open() {
+decisions_rows_ok() {
+  # Every register row is complete (5 fields). A truncated row is not evidence.
   decisions_ok || return 1
+  awk -F'\t' 'NR > 1 && NF != 5 { bad = 1 } END { exit bad }' "$DECISIONS" || return 1
+}
+g_owner_decisions_open() {
+  decisions_rows_ok || return 1
   awk -F'\t' 'NR > 1 && $3 ~ /^pending/' "$DECISIONS" | count_lines
 }
 g_owner_decisions_overdue() {
-  decisions_ok || return 1
+  decisions_rows_ok || return 1
   # A pending row without a calendar due date cannot be checked: unreadable, never 0.
   awk -F'\t' 'NR > 1 && $3 ~ /^pending/ && $4 !~ /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/ { bad = 1 } END { exit bad }' "$DECISIONS" || return 1
+  # A due date that is not a real calendar day is malformed, never "not overdue".
+  local src due
+  while IFS=$'\t' read -r _ _ src due _; do
+    case "$src" in pending*) ;; *) continue ;; esac
+    [[ "$due" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || continue
+    valid_day "$due" || return 1
+  done <"$DECISIONS"
   awk -F'\t' -v t="$TODAY" 'NR > 1 && $3 ~ /^pending/ && $4 ~ /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/ && $4 < t' "$DECISIONS" | count_lines
 }
 
@@ -464,29 +571,47 @@ main() {
 
   local raw
   raw="$(tmpf)" || return 1
-  PR_CACHE="$(mktemp -d "${TMPDIR:-/tmp}/revamp-prs.XXXXXX" 2>/dev/null)" || PR_CACHE=""
+  RUN_TMP="$(mktemp -d "${TMPDIR:-/tmp}/revamp-prs.XXXXXX" 2>/dev/null)" || RUN_TMP=""
+  # Only a dry run reuses a kept GitHub read. A send reads GitHub again, so the
+  # numbers in PostHog are as new as their timestamp.
+  GH_REUSE="$dry"
   local story status
   while IFS=$'\t' read -r story status _; do
     [ "$story" = story ] && continue
     jq -c --arg s "$story" --arg st "$status" '. + {event: "revamp.story"} | .properties += {story: $s, status: $st, green: ($st == "green")}' <<<"$base" >>"$raw"
   done <"$results"
 
-  local name sid unit dir target v
-  while IFS='|' read -r name sid unit dir target; do
-    if v="$("g_$name" 2>/dev/null)" && [[ "$v" =~ ^-?[0-9]+(\.[0-9]+)?$ ]]; then
-      jq -c --arg n "$name" --arg s "$sid" --arg u "$unit" --arg dr "$dir" --argjson t "$target" --argjson v "$v" \
-        '. + {event: "revamp.gauge"} | .properties += {story: $s, name: $n, value: $v, unit: $u, direction: $dr, target: $t, readable: true}' <<<"$base" >>"$raw"
-    else
-      jq -c --arg n "$name" --arg s "$sid" --arg u "$unit" --arg dr "$dir" --argjson t "$target" \
-        '. + {event: "revamp.gauge"} | .properties += {story: $s, name: $n, unit: $u, direction: $dr, target: $t, readable: false}' <<<"$base" >>"$raw"
+  local name sid unit dir target pivot gout v precise
+  while IFS='|' read -r name sid unit dir target pivot; do
+    pivot="${pivot:--}"
+    if gout="$("g_$name" 2>/dev/null)"; then
+      v="${gout%%[[:space:]]*}"
+      precise="${gout#*[[:space:]]}"
+      [ "$precise" = "$gout" ] && precise="$v"
+      if [[ "$v" =~ ^-?[0-9]+(\.[0-9]+)?$ && "$precise" =~ ^-?[0-9]+(\.[0-9]+)?$ ]]; then
+        # success_met / pivot_met use the unrounded reading: 25.09 reads 25.0
+        # and still fails a 25 line. Down: pass at or under target, pivot fires
+        # past it; up: pass at or over target, pivot fires under it.
+        jq -c --arg n "$name" --arg s "$sid" --arg u "$unit" --arg dr "$dir" --argjson t "$target" --argjson v "$v" --argjson precise "$precise" --arg p "$pivot" \
+          '. + {event: "revamp.gauge"} | .properties += {story: $s, name: $n, value: $v, unit: $u, direction: $dr, target: $t, readable: true,
+            success_met: (if $dr == "up" then $precise >= $t else $precise <= $t end)}
+          | (if $p == "-" then . else .properties.pivot_met = (if $dr == "up" then $precise < ($p | tonumber) else $precise > ($p | tonumber) end) end)' <<<"$base" >>"$raw"
+        continue
+      fi
     fi
+    jq -c --arg n "$name" --arg s "$sid" --arg u "$unit" --arg dr "$dir" --argjson t "$target" \
+      '. + {event: "revamp.gauge"} | .properties += {story: $s, name: $n, unit: $u, direction: $dr, target: $t, readable: false}' <<<"$base" >>"$raw"
   done <<<"${REVAMP_GAUGES:-$GAUGES}"
 
   jq -c "$PRIVACY_FILTER" "$raw" >"$out"
   local before after
   before="$(count_lines <"$raw")"; after="$(count_lines <"$out")"
   rm -f "$raw"
-  [ -z "$PR_CACHE" ] || rm -rf "$PR_CACHE"
+  local reused=0
+  [ -z "$RUN_TMP" ] || { [ ! -e "$RUN_TMP/reused" ] || reused="$(wc -l <"$RUN_TMP/reused" | tr -d ' ')"; rm -rf "$RUN_TMP"; }
+  [ "$reused" = 0 ] || echo "metrics.sh: $reused GitHub reads reuse an answer under $GH_TTL s old; REVAMP_GH_CACHE_TTL=0 reads GitHub again"
+  # Kept reads are named by their command line, which holds dates: drop day-old files.
+  [ "$GH_TTL" = 0 ] || find "$GH_STORE" -type f -mmin +1440 -delete 2>/dev/null
   echo "metrics.sh: run $run_id, $after events ($(grep -c '"revamp.story"' "$out") stories, $(grep -c '"readable":true' "$out") readable gauges, $(grep -c '"readable":false' "$out") unreadable) in $out"
   if [ "$after" -ne "$before" ]; then
     echo "metrics.sh: privacy check dropped $((before - after)) event(s); nothing sent" >&2

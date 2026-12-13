@@ -56,6 +56,8 @@ daily_report_age_h|Daily report age, hours
 owner_minutes_week_4w|Your minutes a week, 4-week mean
 agent_envs_passing|Agents with a recent pass
 restore_rehearsal_age_days|Days since restore rehearsal
+career_ops_pin_ok|career-ops pin includes the location fix (1 = yes)
+worker_hosts_active|Hosts with a worker on plan tasks (of 3)
 prs_merged_7d|PRs merged per week
 pr_lead_time_median_h|PR lead time, median hours
 main_ci_success_pct|Main-branch CI pass rate, %
@@ -66,7 +68,7 @@ ci_minutes_per_merge_7d|CI minutes per merged PR
 owner_decisions_open|Decisions waiting on you
 owner_decisions_overdue|Decisions past their due date
 upkeep_baseline_weeks|Baseline weeks before the first rule (of 8)
-daily_report_late_7d|Daily report late (over 36 h), 7 days'
+daily_report_late_7d|Missed daily report slots, 7 days'
 labels_json() { jq -R -s 'split("\n") | map(select(length > 0) | split("|") | {key: .[0], value: .[1]}) | from_entries' <<<"$LABELS"; }
 LBL="$(labels_json)"
 
@@ -121,7 +123,7 @@ cmd_tiles() {
       i=$((i + 1))
     done < <(cut -d'|' -f2 <<<"$rows" | grep -E '^S[0-9]+$' | sort -u -V)
     local name unit dir target
-    while IFS='|' read -r name s unit dir target; do
+    while IFS='|' read -r name s unit dir target _; do
       [ "$s" = health ] || continue
       jq -n --arg n "$name" --argjson lbl "$LBL" --arg u "$unit" --arg d "$dir" --arg t "$target" --argjson q "$(trend "$name")" --argjson o "$i" \
         '{name: ("Revamp health: " + ($lbl[$n] // $n)), order: $o, query: $q,
@@ -227,11 +229,16 @@ cmd_check() {
   else
     rev="$(jq -r --arg r "$run" 'select(.properties.run_id == $r) | .properties.suite_rev' "$sent" | sort -u)"
     [[ "$rev" =~ ^[0-9a-f]{7,12}$ ]] || { echo "run $run: suite revision '$(printf '%s' "$rev" | paste -sd, -)' is dirty or unknown; a run counts only from a clean commit"; fail=$((fail + 1)); }
-    resp="$(api POST /query/ --data-binary "$(jq -nc --arg r "$run" '{query: {kind: "HogQLQuery", query: ("SELECT if(event = '"'"'revamp.gauge'"'"', properties.name, properties.story), properties.value, properties.readable, properties.status FROM events WHERE event IN ('"'"'revamp.gauge'"'"', '"'"'revamp.story'"'"') AND properties.run_id = '"'"'" + $r + "'"'"' AND timestamp > now() - INTERVAL 30 DAY")}}')")"
+    resp="$(api POST /query/ --data-binary "$(jq -nc --arg r "$run" '{query: {kind: "HogQLQuery", query: ("SELECT if(event = '"'"'revamp.gauge'"'"', properties.name, properties.story), properties.value, properties.readable, properties.status, properties.suite_rev FROM events WHERE event IN ('"'"'revamp.gauge'"'"', '"'"'revamp.story'"'"') AND properties.run_id = '"'"'" + $r + "'"'"' AND timestamp > now() - INTERVAL 30 DAY")}}')")"
     ph_rows="$(jq -c '.results[]? | if (.[3] // "") != "" then [.[0], .[3]]
       elif ((.[2] | tostring) == "true" or (.[2] | tostring) == "1") then [.[0], (if .[1] == null then "null" else (.[1] | tostring | tonumber? // . | tostring) end)]
       else [.[0], "unreadable"] end' <<<"$resp" 2>/dev/null | sort)"
     miss="$(comm -3 <(printf '%s\n' "$local_rows") <(printf '%s\n' "$ph_rows") | head -5 | tr -d '\t' | paste -sd ' ' -)"
+    # Every row in PostHog must carry the sent revision, so a dirty or foreign run cannot pass.
+    local ph_rev
+    ph_rev="$(jq -r '.results[]? | .[4] // "" | tostring' <<<"$resp" 2>/dev/null | sort -u)"
+    [ -z "$ph_rows" ] || [ "$ph_rev" = "$rev" ] \
+      || { echo "run $run: PostHog suite revision '$(printf '%s' "$ph_rev" | sed 's/^$/missing/' | paste -sd, -)' differs from the sent '$(printf '%s' "$rev" | paste -sd, -)'"; fail=$((fail + 1)); }
     want_g="$(gauge_rows | cut -d'|' -f1 | sort)"
     want_s="$(titles | jq -r 'keys[]' | sort)"
     local absent

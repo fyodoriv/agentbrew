@@ -143,6 +143,8 @@ entries whenever a repo has more than ~2 skills. For company skills, put the
 skill folders in the company plugin's `skills/` dir instead; every skill in it
 deploys from the locked, signed plugin checkout.
 
+One skill of a large repo: per-skill entry, not `repo_sources` (#1619).
+
 Run `check-preregistration.mjs` on the PR body before `gh pr create`.
 
 ## After the PR merges
@@ -160,9 +162,8 @@ Run `check-preregistration.mjs` on the PR body before `gh pr create`.
 - **Never vendor content into `skill-plugins/dev/`** unless it documents
   agentbrew itself (see `skill-plugins/dev/README.md` bucket 1 vs 2).
 - Every entry must have a `description` that includes "Don't use for X".
-  Skills with vague descriptions get invoked at the wrong time.
-- `recommended: true` requires a `rationale` field explaining why this skill
-  is worth the user-visible promotion.
+  Vague descriptions make a skill fire at the wrong time.
+- `recommended: true` requires a `rationale` field: why it earns promotion.
 - Check for duplicates by name before adding: two
   entries in the SAME file with the same name is a validator failure.
 - A ticket key in the PR title is optional (AGENTS.md rule 12). Add one

@@ -1,0 +1,2 @@
+# The lowest gh version (x.y.z) the task skills were checked on (X04).
+# One line. Empty until M9 records it; X04 is incomplete until then.

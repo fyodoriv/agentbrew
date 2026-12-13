@@ -61,7 +61,9 @@ VERIFY_SCRIPT="$REPO_ROOT/hooks/checks/verify-before-completion.sh"
 if [ -x "$VERIFY_SCRIPT" ] || [ -f "$VERIFY_SCRIPT" ]; then
   TMP="$(mktemp -d)"
   trap 'rm -rf "$TMP"' EXIT
-  EDIT_TS='{"message":{"content":[{"type":"tool_use","name":"Edit","input":{"file_path":"/repo/src/foo.ts"}}]}}'
+  # The hook counts an edit only inside a git working tree.
+  git init -q "$TMP/repo"
+  EDIT_TS='{"message":{"content":[{"type":"tool_use","name":"Edit","input":{"file_path":"'"$TMP"'/repo/src/foo.ts"}}]}}'
   TRANSCRIPT="$TMP/transcript.jsonl"
   printf '%s\n' "$EDIT_TS" > "$TRANSCRIPT"
   RC="$(

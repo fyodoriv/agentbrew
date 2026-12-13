@@ -14,7 +14,10 @@ surface.
 | `~/.config/agentbrew/hooks-overlay/manifest.yaml` | Optional per-machine overlay. Matching IDs replace canonical hooks; `disabled:` removes canonical hooks locally; `enabled:` turns on `defaultEnabled: false` hooks locally (`disabled:` wins when an ID is in both). |
 
 The parser rejects malformed manifests during sync so a broken guardrail fails
-before it can silently disappear from an agent.
+before it can silently disappear from an agent. When the canonical manifest or
+the overlay fails to load, or the canonical manifest cannot be found, hook sync
+stops for that run: it keeps every deployed hook and script, and `agentbrew
+sync` exits 1 with the manifest error. A missing overlay is fine.
 
 Sync finds `hooks/` in this order: `AGENTBREW_REPO_ROOT`, then the nearest
 ancestor of the running CLI that has an `agentbrew` `package.json` and
@@ -233,6 +236,13 @@ It uses an explicit `HOOK_PYTHON` override first, then an installed macOS
 developer toolchain, then Python on `PATH`. It passes `-I` in each case.
 The task edit check uses system Python for executable filtering before it
 accepts tools from `PATH`.
+`json_get` in `stdin-json.sh` returns empty for a missing path or bad JSON,
+so the hook allows the call. When `jq` exits 126 or higher (it did not start,
+or memory pressure killed it), `json_get` runs it once more. Only a successful attempt returns output, so a
+killed process cannot add a partial value to the retry. Without that
+retry, a hook skips its check with no error. To test this, override `hook_jq`
+after you source `stdin-json.sh`. Do not use a fake `jq` on `PATH`: the
+bootstrap picks `jq` again.
 The managed command hook default is 15 seconds. Codex SessionEnd and
 Interrupt keep their three-second limit.
 
@@ -517,7 +527,12 @@ counts for `team:deploy`. Symlinked plugin folders are followed. So
 is any `SKILL.md` the session read that exists, wherever it is. Before this,
 such a goal blocked three Stops and then gave up. A line that says
 no update was made ("no new edit", "already covers", and similar) does not
-count, even when it cites an old commit. A rule that also required a merged
+count, even when it cites an old commit. Two lines need no commit (issue
+1626). Once the retro holds a final `Goal result: met` line (not "partly
+met"), `<skill>: goal met, no edit` passes. `<skill>: weekly batch` passes
+while the machine-local batch file `<state dir>/retro-batch.md` holds a
+line `- YYYY-MM-DD <skill>: <change>`; the retro ships that batch as one PR
+per repo once a week. A rule that also required a merged
 `run-goal` PR was removed: goal sessions in other folders cannot write the
 agentbrew repo through the sandbox, so the gate blocked three times and gave
 up. Such runs file a task and cite its id instead. It gives up after
@@ -638,6 +653,11 @@ an interpreter's stdin (`python3 - <<'EOF'`, also `node`, `perl`, `ruby`),
 even when the same call runs another script after it. A heredoc fed to a
 shell, an unquoted tag, and `-c` code stay code.
 
+A heredoc fed to `cat` that writes a `.md` or `.txt` file (a PR body) or
+stdout is text too, even next to a script run. Its body stays code when an
+unquoted tag holds `$(` or a backtick, when the `cat` line pipes on, or when
+a command that is not data-only names the file (`bash body.md`).
+
 ## Never trace a shell near a secret
 
 `no-shell-xtrace` blocks a Bash command that turns on shell tracing:
@@ -746,6 +766,9 @@ listed in `~/.config/agent-gh-allowlist.txt` pass `gh pr create` and
   and be covered by `scripts/run-hook-fixtures.sh`. That script (part of
   `npm run verify`) fails and names the missing file when a
   `hooks/checks/<id>.sh` has no `<id>.test.sh`.
+- The runner also runs every `hooks/lib/*.test.sh`, so a shared hook library
+  keeps its fixture next to it. A failing library fixture fails the gate. The
+  coverage rule above stays for `hooks/checks/` only.
 - The runner runs each fixture the way a stock Mac runs hooks: `/bin/bash`
   (3.2 on macOS), `PATH` of only `/usr/bin:/bin` plus a shim dir with that
   bash, the real `node`, and `/usr/bin/jq` (Apple's jq 1.7) when present, an
@@ -795,6 +818,11 @@ again. Registration drift remains a separate entry.
    While you iterate on one hook, run only its fixture file:
    `HOOK_FIXTURE_FILTER=<hook-id> bash scripts/run-hook-fixtures.sh`.
    The filter matches part of the file name. Run the full set once at the end.
+   A long fixture can split its cases into named groups that run in
+   parallel, each in its own scratch folder. `goal-judges-before-stop.test.sh`
+   does this: `--list` names its groups, `bash
+   hooks/checks/goal-judges-before-stop.test.sh round9 codex` runs only those,
+   and `GOAL_JUDGES_TEST_JOBS=<n>` caps how many groups run at once.
 
 5. If the hook replaces an advisory rule, file or update the follow-up task that
    removes the now-deterministic prose rule after the hook has been stable.

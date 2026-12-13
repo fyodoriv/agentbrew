@@ -130,7 +130,8 @@ created for it. Leave nothing that rebuilds itself or holds no unique work:
    `target/` folders, `node_modules`, `.venv`. In a worktree you keep (a
    worker whose PR waits for review or merge), run
    `bash scripts/trim-build-output.sh <worktree>` before the turn ends. It
-   deletes only the git-ignored copies of those folders. It keeps them while
+   checks that Git ignores the folder itself before deleting it. A folder
+   containing only ignored files can still be kept. It keeps all folders while
    `heavy-run --status` lists a check in that worktree. Rerun the repo's
    setup if you resume there.
 3. Its own scratch files (the session scratchpad, mktemp folders).

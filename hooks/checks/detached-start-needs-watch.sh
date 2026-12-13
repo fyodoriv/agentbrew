@@ -13,7 +13,8 @@
 # Allowed: `run_in_background: true` (the harness reports the exit), a command that checks the
 # child in the same call (`kill -0 $!`, `wait`, `pgrep`), and every command with no detach.
 # Known limits (it catches mistakes, not evasion): a name built from variables ($x"up"), and a
-# watch behind || or && or inside an unused function.
+# watch behind || or && or inside an unused function, and a heredoc-written text file that is
+# copied or renamed before a later command runs it.
 # Bypass: HOOK_BYPASS_DETACHED_START_NEEDS_WATCH=1.
 # Test: bash detached-start-needs-watch.test.sh
 
@@ -49,38 +50,77 @@ SAFE_CMDS=" echo printf cat ls cd pwd tee mkdir touch cp mv rm head tail wc cut 
 STDIN_INTERP=" python python3 node perl ruby "
 SAFE_GIT=" commit add status log show diff push fetch pull switch checkout branch "
 SAFE_GH=" pr issue run repo api "
+split_segs() { sed -E 's/&&|\|\|/\n/g; s/[;&|(){}!]/\n/g'; }
+# One command of the line, with its text already dropped: 0 when it is data-only.
+seg_is_data() {
+  local seg="$1" word sub
+  seg="${seg#"${seg%%[![:space:]]*}"}"
+  [ -z "$seg" ] && return 0
+  # A VAR=value prefix can name a program (GIT_SSH_COMMAND, EDITOR), so it keeps the text as code.
+  # A bare assignment (`X=1;`) runs nothing.
+  if grep -qE '^[A-Za-z_][A-Za-z0-9_]*=' <<<"$seg"; then
+    grep -qE '^[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*$' <<<"$seg" && return 0
+    return 1
+  fi
+  word="${seg%%[[:space:]]*}"
+  # sed's `e` command and `s///e` flag run the pattern space as shell code.
+  [ "$word" = sed ] && grep -qE "/[gpIiMm0-9w]*e|(^|[0-9\$/;{[:space:]'\"])e([[:space:]'\";]|$)" <<<"$CMD" && return 1
+  # git and gh options that may name a program (--upload-pack, --receive-pack, --exec and their
+  # prefixes, -x, `--` to git).
+  if [ "$word" = git ] || [ "$word" = gh ]; then
+    grep -qE -- '[[:space:]]--(u|r|e)[[:alpha:]-]*|(^|[[:space:]])-[[:alpha:]]*x([=[:space:]]|$)|[[:space:]]--([[:space:]]|$)' <<<"$seg" && return 1
+  fi
+  # rg --pre runs a program on each file.
+  [ "$word" = rg ] && grep -qE -- '(^|[[:space:]])--pre' <<<"$seg" && return 1
+  sub="$(awk '{print $2}' <<<"$seg")"
+  case "$word" in
+    git) case "$SAFE_GIT" in *" $sub "*) ;; *) return 1 ;; esac ;;
+    gh) case "$SAFE_GH" in *" $sub "*) ;; *) return 1 ;; esac ;;
+    *) case "$SAFE_CMDS" in
+         *" $word "*) ;;
+         *) case "$STDIN_INTERP" in *" $word "*) [ "$sub" = - ] || return 1 ;; *) return 1 ;; esac ;;
+       esac ;;
+  esac
+  return 0
+}
+# A heredoc fed to `cat` that writes a text file (a PR body, a commit message) or stdout is data,
+# even when another command in the call runs code (#1831). Its body is dropped when: the tag is
+# quoted, or the body has no `$(` or backtick (it then only expands variables); the `cat` line has
+# no pipe or substitution; every `>` target ends in .md, .markdown or .txt; and no command other
+# than a data-only one names a target (`bash body.md` runs it). The rest of the line stays code.
+# DOC_MODE=targets prints the targets of the bodies it would drop; DOC_MODE=drop drops them.
+# shellcheck disable=SC2016 # Perl code, not shell
+DOC_PERL='
+my $re = qr~((?:^|[\n;&|({])[ \t]*cat((?:[ \t]+[^\s;&|<`()]+)*)[ \t]*<<-?[ \t]*([\x27"]?)(\w+)\3([^\n|`()]*)\n)(.*?\n)??[ \t]*\4[ \t]*(?=\n|\z)~s;
+sub doc { my ($q, $redir, $body) = @_;
+  return () if $q eq "" && $body =~ /\$\(|`/;
+  my @t = map { s/[\x27"]//gr } ($redir =~ />>?[ \t]*([^\s>]+)/g);
+  return () if grep { !/\.(?:md|markdown|txt)\z/ } @t;
+  return (1, @t) }
+if ($ENV{DOC_MODE} eq "targets") { while (/$re/g) { my (undef, @t) = doc($3, "$2 $5", $6 // ""); print "$_\n" for @t } }
+else { s{$re}{my ($head, $all) = ($1, $&); (doc($3, "$2 $5", $6 // ""))[0] ? $head : $all}ge; print }'
+DOCLESS="$CMD"
+# Most calls hold no heredoc: skip the perl runs, since this hook runs on every Bash call.
+case "$CMD" in *"<<"*)
+  DOCLESS="$(DOC_MODE=drop perl -0777 -ne "$DOC_PERL" <<<"$CMD")"
+  # A pipeline that names a target must be data-only in every part (`cat body.md | sh` runs it).
+  while IFS= read -r target; do
+    base="${target##*/}"
+    while IFS= read -r pipeline; do
+      case "$pipeline" in *"$base"*) ;; *) continue ;; esac
+      while IFS= read -r seg; do
+        seg_is_data "$seg" || { DOCLESS="$CMD"; break 3; }
+      done < <(tr '|' '\n' <<<"$pipeline")
+    done < <(tr -d "'\"" <<<"$DOCLESS" | sed -E 's/&&|\|\|/\n/g; s/[;&(){}!]/\n/g')
+  done < <(DOC_MODE=targets perl -0777 -ne "$DOC_PERL" <<<"$CMD")
+  ;;
+esac
 text_is_data() {
-  grep -qE '\$\(|`' <<<"$CMD" && return 1
-  local seg word sub
+  grep -qE '\$\(|`' <<<"$DOCLESS" && return 1
+  local seg
   while IFS= read -r seg; do
-    seg="${seg#"${seg%%[![:space:]]*}"}"
-    [ -z "$seg" ] && continue
-    # A VAR=value prefix can name a program (GIT_SSH_COMMAND, EDITOR), so it keeps the text as code.
-    # A bare assignment (`X=1;`) runs nothing.
-    if grep -qE '^[A-Za-z_][A-Za-z0-9_]*=' <<<"$seg"; then
-      grep -qE '^[A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*$' <<<"$seg" && continue
-      return 1
-    fi
-    word="${seg%%[[:space:]]*}"
-    # sed's `e` command and `s///e` flag run the pattern space as shell code.
-    [ "$word" = sed ] && grep -qE "/[gpIiMm0-9w]*e|(^|[0-9\$/;{[:space:]'\"])e([[:space:]'\";]|$)" <<<"$CMD" && return 1
-    # git and gh options that may name a program (--upload-pack, --receive-pack, --exec and their
-    # prefixes, -x, `--` to git).
-    if [ "$word" = git ] || [ "$word" = gh ]; then
-      grep -qE -- '[[:space:]]--(u|r|e)[[:alpha:]-]*|(^|[[:space:]])-[[:alpha:]]*x([=[:space:]]|$)|[[:space:]]--([[:space:]]|$)' <<<"$seg" && return 1
-    fi
-    # rg --pre runs a program on each file.
-    [ "$word" = rg ] && grep -qE -- '(^|[[:space:]])--pre' <<<"$seg" && return 1
-    sub="$(awk '{print $2}' <<<"$seg")"
-    case "$word" in
-      git) case "$SAFE_GIT" in *" $sub "*) ;; *) return 1 ;; esac ;;
-      gh) case "$SAFE_GH" in *" $sub "*) ;; *) return 1 ;; esac ;;
-      *) case "$SAFE_CMDS" in
-           *" $word "*) ;;
-           *) case "$STDIN_INTERP" in *" $word "*) [ "$sub" = - ] || return 1 ;; *) return 1 ;; esac ;;
-         esac ;;
-    esac
-  done < <(sed -E 's/&&|\|\|/\n/g; s/[;&|(){}!]/\n/g' <<<"$TEXTLESS")
+    seg_is_data "$seg" || return 1
+  done < <(split_segs <<<"$TEXTLESS")
   return 0
 }
 # When another command is not data-only (`python3 - <<'EOF' … EOF; bash t.sh`), the stdin
@@ -88,7 +128,7 @@ text_is_data() {
 # quoted tag (an unquoted one expands `$(…)` as shell) on `<interpreter> - <<'TAG'` at a command
 # start (`sh -s python3 - <<'EOF'` feeds a shell). The rest of the line and all other text stay code.
 INTERP_RE="$(sed -E 's/^ +| +$//g; s/ +/|/g' <<<"$STDIN_INTERP")"
-CODE_CMD="$(INTERP_RE="$INTERP_RE" perl -0777 -pe 's/((?:^|[\n;&|({])[ \t]*(?:$ENV{INTERP_RE})[ \t]+-[ \t]*<<-?[ \t]*([\x27"])(\w+)\2[^\n]*\n)(?:.*?\n)??[ \t]*\3[ \t]*(?=\n|\z)/$1/sg' <<<"$CMD")"
+CODE_CMD="$(INTERP_RE="$INTERP_RE" perl -0777 -pe 's/((?:^|[\n;&|({])[ \t]*(?:$ENV{INTERP_RE})[ \t]+-[ \t]*<<-?[ \t]*([\x27"])(\w+)\2[^\n]*\n)(?:.*?\n)??[ \t]*\3[ \t]*(?=\n|\z)/$1/sg' <<<"$DOCLESS")"
 if text_is_data; then CODE="$TEXTLESS"; DATA_ONLY=1; else CODE="$CODE_CMD"; DATA_ONLY=0; fi
 # Drop `&&`, `2>&1`, `&>` and `>&` so only a real detaching `&` is left.
 STRIPPED="$(sed -E 's/&&//g; s/[0-9]?>&[0-9]?//g; s/&>//g' <<<"$CODE")"

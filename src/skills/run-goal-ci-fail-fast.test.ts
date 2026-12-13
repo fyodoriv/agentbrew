@@ -21,6 +21,31 @@ describe("run-goal CI fail-fast loop", () => {
     expect(waits).toMatch(/background-suite-fail-fast/);
   });
 
+  // agentbrew#1795: the example had no tool timeout, so the hook blocked every call that copied it.
+  it("names a Bash tool timeout the hook accepts, next to the watcher example", () => {
+    const start = waits.slice(
+      waits.indexOf("## Start or reuse an owned wait"),
+      waits.indexOf("## Act on the first failure"),
+    );
+    const stated =
+      /ci-watch-fail-fast\.sh <run-id> --repo <OWNER\/REPO>`[\s\S]{0,200}?tool `timeout` to at least\s+(\d+) ms/.exec(
+        start,
+      );
+    expect(stated).not.toBeNull();
+    const watcherDefault = /inner=(\d+)\n/.exec(hook)?.[1];
+    expect(Number(stated?.[1])).toBe(Number(watcherDefault) * 1000);
+    expect(start).toMatch(/1800 s[\s\S]{0,80}background default/);
+  });
+
+  it("has one eval that starts the watcher with the tool timeout", () => {
+    const cases = evals.filter((e) => /ci-watch-fail-fast\.sh/.test(e.prompt) && /Bash tool timeout/i.test(e.prompt));
+    expect(cases).toHaveLength(1);
+    const text = cases[0]?.expectations.join(" ") ?? "";
+    expect(text).toMatch(/2700000 ms/);
+    expect(text).toMatch(/run_in_background/);
+    expect(text).toMatch(/once/);
+  });
+
   it("writes the loop: first failure, fix, --rest for more, fold or push", () => {
     const loop = waits.slice(waits.indexOf("## Act on the first failure"));
     expect(loop).toMatch(/\*\*First failure\.\*\*/);

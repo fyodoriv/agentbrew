@@ -68,6 +68,7 @@ maps each rule to its check. Other files cite these numbers.
 8. Org-specific content goes to the `agentbrew-<org>` overlay, never into shared code or `src/catalog.yaml`.
 8a. New skills go to a source repo or `skill-plugins/workflow/`, not `skill-plugins/dev/`.
 8b. Career-data features belong to careerbrew; agentbrew only deploys their commands from careerbrew's source. Never hand-copy a repo-owned command.
+8c. New workflows are plain `SKILL.md` folders. Add no command-to-skill generator.
 9. Keep the CLI small. Add a visible command only for a distinct user problem.
 10. Write tasks as outcomes ("users can do X"), with the why.
 11. Scout while you work: file bugs, stale docs, and gaps as new GitHub issues.
@@ -75,12 +76,10 @@ maps each rule to its check. Other files cite these numbers.
 13. Commits use conventional headers (`type: description`, <= 72 chars). Never bypass the hook.
 14. Publishing outside `fyodoriv/agentbrew` (npm, releases, other repos, Slack, Jira) needs explicit approval in the current session.
 15. Never mock `expandHome` as identity in a test that writes files.
-16. Performance is a gate: `npm run perf:gate` must pass; new hot-path commands join `scripts/perf-budget.tsv`. [Details](docs/observability.md#performance-gate).
+16. Performance is a gate: `npm run perf:gate` must pass; new hot-path commands join `scripts/perf-budget.tsv`.
 
 Also: no counts of agents, skills, tests, or files in docs or comments.
-Windsurf and Devin were removed; Augment is frozen (keep it, never fix it).
-
-Keep removed agents out. See the [retirement note](README.md#supported-agents).
+Windsurf and Devin were removed: keep them out ([note](README.md#supported-agents)). Augment is frozen (keep it, never fix it).
 
 ## Gotchas
 

@@ -792,7 +792,9 @@ again. Registration drift remains a separate entry.
    parallel, each in its own scratch folder. `goal-judges-before-stop.test.sh`
    does this: `--list` names its groups, `bash
    hooks/checks/goal-judges-before-stop.test.sh round9 codex` runs only those,
-   and `GOAL_JUDGES_TEST_JOBS=<n>` caps how many groups run at once.
+   and `GOAL_JUDGES_TEST_JOBS=<n>` caps how many groups run at once. Its
+   summary prints each group's wall and CPU seconds; the slowest group bounds
+   the run, so split or reorder a group that grows.
 
 5. If the hook replaces an advisory rule, file or update the follow-up task that
    removes the now-deterministic prose rule after the hook has been stable.

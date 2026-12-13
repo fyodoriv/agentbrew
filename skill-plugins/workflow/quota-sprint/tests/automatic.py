@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from capacity import linux_only_drafts, plan
+import capacity
 import macos_ci
 import pace
 import usage
@@ -39,11 +40,15 @@ class Admission(unittest.TestCase):
         self.conf = dict(hosts=["codex"], ci=90, review=90, host_cap=90)
         self.tasks = [("sample/repo", "repo", i + 1) for i in range(90)]
         self.waiting = self.green = 0
+        self.prior = {}
 
     def check(self, dry=True):
         (self.root / "settings.json").write_text(json.dumps(self.conf))
         samples = {
-            r["window"]: dict(r, stamp=NOW - 600, used=10, active=1) for r in self.rows
+            r["window"]: dict(
+                r, stamp=NOW - 600, used=self.prior.get(r["window"], 10), active=1
+            )
+            for r in self.rows
         }
         (self.root / "samples.json").write_text(json.dumps({"codex": samples}))
         output = io.StringIO()
@@ -71,6 +76,7 @@ class Admission(unittest.TestCase):
             pace.pace(dry, False)
             if dry or not (self.root / "enabled").exists():
                 launch.assert_not_called()
+        self.actions = [c.args[1] for c in launch.call_args_list]
         return output.getvalue()
 
     def test_behind(self):
@@ -87,6 +93,81 @@ class Admission(unittest.TestCase):
             ),
             ["codex", "kimi", "codex"],
         )
+
+    def handoff_fixture(self, claude_used):
+        # #1825: claude near its limit, codex and kimi below 95%, 5 slots.
+        hosts = ("claude", "codex", "kimi")
+        limits = {h: {"usage": 5} for h in hosts}
+        samples = {
+            h: {"weekly": {"target": 50, "used": 10, "rate": 0.01}} for h in hosts
+        }
+        samples["claude"]["weekly"].update(target=95, used=claude_used)
+        self.system["cost"].update(claude=10, kimi=10)
+        ranking = {"claude": 95 - claude_used, "codex": 40, "kimi": 39}
+        return pace.allocate(limits, samples, self.system, ranking, 5, 5)
+
+    def test_handoff_keeps_at_most_a_fifth_on_a_near_limit_host(self):
+        result = self.handoff_fixture(96)
+        self.assertEqual(result.count("claude"), 1)
+        self.assertGreaterEqual(result.count("codex") + result.count("kimi"), 4)
+
+    def test_handoff_share_rounds_down_with_few_slots(self):
+        hosts = ("claude", "codex")
+        limits = {h: {"usage": 5} for h in hosts}
+        samples = {h: {"weekly": {"target": 50, "used": 10, "rate": 0.01}} for h in hosts}
+        samples["claude"]["weekly"]["used"] = 96
+        self.system["cost"]["claude"] = 10
+        result = pace.allocate(limits, samples, self.system, {"claude": -1, "codex": 40}, 4, 4)
+        self.assertEqual(result, ["codex"] * 4)
+
+    def test_near_limit_host_admits_until_hard_stop(self):
+        # Weekly at 96%, an hour to reset, a slow measured rate: handoff room.
+        row = usage.window("claude", "weekly", "fixture", 96, NOW + 3600, NOW)
+        prior = dict(row, stamp=NOW - 900, used=95.99, active=1)
+        limits, _ = plan("claude", [row], {"weekly": prior}, 1, NOW, self.system, 6, 10, 10, 90)
+        self.assertGreater(limits["usage:weekly"], 0)
+        for used in (99.5, 99):
+            with self.subTest(used=used):
+                row = usage.window("claude", "weekly", "fixture", used, NOW + 3600, NOW)
+                prior = dict(row, stamp=NOW - 900, used=used - 0.01, active=1)
+                limits, _ = plan("claude", [row], {"weekly": prior}, 1, NOW, self.system, 6, 10, 10, 90)
+                self.assertEqual(limits["usage:weekly"], 0)
+
+    def test_near_limit_host_stops_when_projection_crosses_100_before_reset(self):
+        # 96% with six days left: even one worker would cross 100% first.
+        row = usage.window("claude", "weekly", "fixture", 96, NOW + 518400, NOW)
+        prior = dict(row, stamp=NOW - 900, used=95.99, active=1)
+        limits, _ = plan("claude", [row], {"weekly": prior}, 1, NOW, self.system, 6, 10, 10, 90)
+        self.assertEqual(limits["usage:weekly"], 0)
+        self.assertTrue(capacity.hard_stop(row, 1, NOW))
+
+    def test_running_workers_keep_running_until_hard_stop(self):
+        (self.root / "enabled").touch()
+        run = self.root / "runs" / "sample@repo-999"
+        (run / "workers" / "sample@repo-999").mkdir(parents=True)
+        (run / "queue").write_text("sample/repo\trepo\t999\n")
+        (run / "host").write_text("codex")
+        (run / "reset").write_text(str(NOW + 3600))
+        self.tasks = []
+        self.rows[1].update(used=96, reset=NOW + 1800)
+        self.prior = {"5-hour": 95.99}
+        output = self.check(False)
+        self.assertIn("handoff codex>=95: codex=0", output)
+        self.assertNotIn("pause", self.actions)
+        self.assertIn("tick", self.actions)
+        self.rows[1]["used"] = 99.5
+        self.prior = {"5-hour": 99.49}
+        self.check(False)
+        self.assertIn("pause", self.actions)
+
+    def test_hard_stop(self):
+        row = dict(used=96, rate=0.001, reset=NOW + 1800)
+        self.assertFalse(capacity.hard_stop(row, 1, NOW))
+        self.assertTrue(capacity.hard_stop(dict(row, used=99), 1, NOW))
+        self.assertTrue(capacity.hard_stop(dict(row, rate=0.2), 1, NOW))
+        # Below 95% a long horizon does not pause; only the next tick counts.
+        self.assertFalse(capacity.hard_stop(dict(row, used=60, reset=NOW + 259200), 5, NOW))
+        self.assertTrue(capacity.hard_stop(dict(row, used=94, rate=0.2), 2, NOW))
 
     def test_orca_weekly_reset_jitter(self):
         row = usage.window("claude", "weekly", "Orca account", 34, NOW + 86400, NOW)

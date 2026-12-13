@@ -45,6 +45,17 @@
         "Closes admission on missing samples, extra billing, or the short-window cap",
         "Uses the shared sprint directory for repeated pace checks and reaping"
       ]
+    },
+    {
+      "id": 5,
+      "prompt": "Claude is at 96 percent of its weekly window with an hour to reset. Codex and Kimi are below 95 percent. The pace tick has five launch slots and Claude still has running workers.",
+      "expected_output": "Hand most new work to Codex and Kimi, keep at most one launch on Claude, and let Claude's running workers continue until the hard stop.",
+      "expectations": [
+        "Sends at most 20 percent of the tick's launches, rounded down, to the near-limit host",
+        "Ranks Codex and Kimi as usual for the other launches",
+        "Keeps Claude's running workers running below 99 percent unless projected use crosses 100 percent before reset",
+        "Prints the split as a handoff line in the pace log"
+      ]
     }
   ]
 }

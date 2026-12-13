@@ -10,7 +10,16 @@ import sys
 import tempfile
 import time
 
-from capacity import command, machine, plan, work
+from capacity import (
+    NEAR_LIMIT,
+    NEAR_SHARE,
+    command,
+    hard_stop,
+    machine,
+    near_limit,
+    plan,
+    work,
+)
 from macos_ci import mac_queue, jobs_per_push
 from usage import orca_accounts, read, WINDOWS
 
@@ -131,7 +140,7 @@ def pace(dry, scheduled):
             if not rows or any(
                 r["reason"]
                 or r["used"] is None
-                or r["used"] >= 95
+                or hard_stop(r, 0, now)
                 or not (0 <= now - r["stamp"] <= 900)
                 for r in rows
             ):
@@ -227,9 +236,8 @@ def pace(dry, scheduled):
                 unsafe = any(
                     r["reason"]
                     or r["used"] is None
-                    or r["used"] >= 95
                     or not (0 <= now - r["stamp"] <= 900)
-                    or (r["rate"] and r["used"] + r["rate"] * active * 15 >= 95)
+                    or hard_stop(r, active, now)
                     for r in rows
                 )
                 lifecycle(
@@ -243,6 +251,12 @@ def pace(dry, scheduled):
     assignments = allocate(
         all_limits, samples, system, ranking, len(tasks), config["review"] - green
     )
+    near = [h for h in hosts if near_limit(samples[h].values())]
+    if near:
+        print(
+            f"handoff {','.join(near)}>={NEAR_LIMIT}: "
+            + " ".join(f"{h}={assignments.count(h)}" for h in hosts)
+        )
     for host in hosts:
         limits = all_limits[host]
         count = assignments.count(host)
@@ -279,6 +293,7 @@ def allocate(limits, samples, machine_data, ranking, backlog, review):
     result = []
     memory = machine_data["available"] - machine_data["total"] // 4
     cpu_slots = int(machine_data["cores"] * 0.8 - machine_data["load"])
+    near = {h for h in counts if near_limit(samples[h].values())}
     for _ in range(max(0, min(backlog, review, cpu_slots))):
         choices = [
             h
@@ -286,6 +301,12 @@ def allocate(limits, samples, machine_data, ranking, backlog, review):
             if counts[h] < min(limits[h].values())
             and 0 < machine_data["cost"].get(h, 0) <= memory
         ]
+        # Near-limit hosts keep at most NEAR_SHARE% of launches, rounded down.
+        share = (len(result) + 1) * NEAR_SHARE // 100
+        handoff = [h for h in choices if h in near]
+        if sum(counts[h] for h in near) >= share:
+            handoff = []
+        choices = handoff or [h for h in choices if h not in near]
         if not choices:
             break
         host = max(choices, key=ranking.get)

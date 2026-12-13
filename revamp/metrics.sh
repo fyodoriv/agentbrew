@@ -346,7 +346,7 @@ g_job_search_parity_pass() {
 g_upstream_contributions_merged() {
   local id repo rx m n=0
   [ -r "$CONTRIBUTIONS" ] || return 1
-  while IFS=$'\t' read -r id repo rx; do
+  while IFS=$'\t' read -r id repo rx _; do # the 4th column (changed-path regex) is for story S17
     [ "$id" = id ] && continue
     m="$(ghq pr list -R "$repo" --author fyodoriv --state merged --search "$rx in:title,body" --json number --jq length)" || return 1
     [ "${m:-0}" -gt 0 ] && n=$((n + 1))

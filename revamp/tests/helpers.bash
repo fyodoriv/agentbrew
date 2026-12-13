@@ -1768,7 +1768,8 @@ for offset in range(8):
     for hour in (9, 18):
         due = slot(day, hour)
         end = slot(day, 18) if hour == 9 else slot(day + dt.timedelta(days=1), 9)
-        if due >= first and now - 604800 < due <= now:
+        # An open slot is not missed yet; the 16 h age check catches a late one first.
+        if due >= first and now - 604800 < due and end <= now:
             missed += not any(due <= t < end and t <= now for t in history)
 print(missed)' "$STORY_NOW"
 }

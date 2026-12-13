@@ -2754,6 +2754,36 @@ daily_report() { # published time [earlier history times...]; writes a good rece
   run story_S20; [ "$status" -eq 0 ]
 }
 
+@test "daily coverage counts a slot as missed only after its window ends" {
+  metrics_fixture
+  export REVAMP_DAILY_REPORT_START=2026-12-01
+  local d h hist=(2026-12-01T18:00:00Z)
+  for d in 02 03 04 05 06 07 08 09; do for h in 09 18; do hist+=("2026-12-${d}T$h:00:00Z"); done; done
+  # every slot from 12-01 6 pm to 12-09 6 pm published; the last one is the receipt
+  daily_report 2026-12-09T18:00:00Z "${hist[@]:0:${#hist[@]}-1}"
+  local t
+  for t in 2026-12-10T08:59:00Z 2026-12-10T09:00:30Z 2026-12-10T09:30:00Z; do
+    STORY_NOW=$(jq -nr --arg t "$t" '$t | fromdateiso8601'); export REVAMP_NOW_EPOCH=$STORY_NOW
+    REVAMP_GAUGES='daily_report_late_7d|S20|times|down|0' run_metrics --dry-run
+    gauge daily_report_late_7d | jq -e '.value == 0'
+    run story_S20; [ "$status" -eq 0 ]
+  done
+  # one real miss earlier in the week stays one while today's morning slot is open
+  local kept=()
+  for t in "${hist[@]:0:${#hist[@]}-1}"; do [ "$t" = 2026-12-05T09:00:00Z ] || kept+=("$t"); done
+  daily_report 2026-12-09T18:00:00Z "${kept[@]}"
+  STORY_NOW=$(jq -nr '"2026-12-10T09:00:30Z" | fromdateiso8601'); export REVAMP_NOW_EPOCH=$STORY_NOW
+  run story_S20; [ "$status" -eq 0 ]
+  # an unpublished morning counts once its window closes at 6 pm; the 16 h age check is red well before
+  STORY_NOW=$(jq -nr '"2026-12-10T17:59:00Z" | fromdateiso8601'); export REVAMP_NOW_EPOCH=$STORY_NOW
+  REVAMP_GAUGES='daily_report_late_7d|S20|times|down|0' run_metrics --dry-run
+  gauge daily_report_late_7d | jq -e '.value == 1'
+  run story_S20; [ "$status" -eq 1 ]; [[ "$output" == *"23 h 59 min old"* ]]
+  STORY_NOW=$(jq -nr '"2026-12-10T18:00:00Z" | fromdateiso8601'); export REVAMP_NOW_EPOCH=$STORY_NOW
+  REVAMP_GAUGES='daily_report_late_7d|S20|times|down|0' run_metrics --dry-run
+  gauge daily_report_late_7d | jq -e '.value == 2'
+}
+
 evening_report() { # [jq edit]: every slot from 11-30 to 12-07 6 pm published, the last with no merge
   twice_daily
   jq '(.published = "2026-12-07T18:00:00Z" | .history += [.published] | .prs = []) | '"${1:-.}" "$T/daily.json" >"$T/d2" && mv "$T/d2" "$T/daily.json"

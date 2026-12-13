@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
 import semver from "semver";
 import { sync as writeFileSync } from "write-file-atomic";
 import { type CatalogMcpServer, loadCatalog } from "../catalog/types.js";
@@ -28,6 +28,7 @@ export interface CatalogPinFileResult {
 export interface CatalogPinSweepOptions {
   dryRun?: boolean;
   detected?: AgentConfig[];
+  extraTomlConfigs?: readonly { path: string; agentName: string; serverNames: ReadonlySet<string> }[];
 }
 
 interface CatalogPin {
@@ -253,11 +254,12 @@ export function sweepOneTomlConfigForCatalogPins(
   path: string,
   mcpKey: string,
   dryRun: boolean,
+  serverNames?: ReadonlySet<string>,
 ): { fixedCount: number; findings: CatalogPinFinding[] } {
   if (!existsSync(path)) return { fixedCount: 0, findings: [] };
   const pins = getCatalogPins();
   const pin = pins.find((entry) => entry.serverName === "tasks-mcp");
-  if (!pin) return { fixedCount: 0, findings: [] };
+  if (!pin || (serverNames && !serverNames.has(pin.serverName))) return { fixedCount: 0, findings: [] };
   const parsed = readToml(path);
   const slices = collectCatalogPinSlices(parsed, mcpKey, [pin]);
   const findings = slices.map((slice) => ({
@@ -298,7 +300,7 @@ function escapeRegExp(value: string): string {
 }
 
 export function sweepCatalogPins(options: CatalogPinSweepOptions = {}): CatalogPinFileResult[] {
-  const { dryRun = false, detected } = options;
+  const { dryRun = false, detected, extraTomlConfigs = [] } = options;
   const detectedNames = detected
     ? new Set(detected.filter((agent) => agent.detected).map((agent) => agent.name))
     : undefined;
@@ -313,6 +315,19 @@ export function sweepCatalogPins(options: CatalogPinSweepOptions = {}): CatalogP
     const { fixedCount, findings } = sweepFn(path, mcpKey, dryRun);
     if (findings.length === 0) continue;
     results.push({ path, agentName: agent.name, fixedCount, findings });
+  }
+  return results.concat(sweepExtraTomlConfigs(extraTomlConfigs, dryRun));
+}
+
+function sweepExtraTomlConfigs(
+  targets: NonNullable<CatalogPinSweepOptions["extraTomlConfigs"]>,
+  dryRun: boolean,
+): CatalogPinFileResult[] {
+  const results: CatalogPinFileResult[] = [];
+  for (const { path, agentName, serverNames } of targets) {
+    if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) continue;
+    const { fixedCount, findings } = sweepOneTomlConfigForCatalogPins(path, "mcp_servers", dryRun, serverNames);
+    if (findings.length > 0) results.push({ path, agentName, fixedCount, findings });
   }
   return results;
 }

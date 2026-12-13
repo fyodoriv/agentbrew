@@ -11,7 +11,8 @@
 # review: the command text matches "needs owner review", "owner should review",
 # "do not merge without the owner" or "owner's review" (any case). The PR number
 # comes from the command (`gh pr edit 12`) or from each `/pull/<n>` URL in its result.
-# A `--body-file` body is read from the file. Negated text ("does not need the
+# A `--body-file` body is read from the file; `--body-file -` (a heredoc) is
+# part of the command text and is checked there. Negated text ("does not need the
 # owner's review") does not count.
 #
 # Each such PR must be put to the owner before the session stops, in one of two ways:
@@ -75,7 +76,10 @@ ROWS="$(hook_jq -rs --arg mark "$MARK_RE" --arg neg "$NEG_RE" --arg ready "$READ
       | (.input.command // "") as $cmd
       | select($cmd | test("\\bgh\\s+pr\\s+(create|edit)\\b"))
       | (if ($cmd | marked) then "-"
-         else ([$cmd | capture("--body-file[= ]+(?<f>[^ ;|]+)") | .f] | first // empty) end) as $src
+         # `--body-file -` (or /dev/stdin) reads the body from the command
+         # itself, which was checked above; never let it pass as the "-" sentinel.
+         else ([$cmd | capture("--body-file[= ]+(?<f>[^ ;|]+)") | .f
+                | select(. != "-" and . != "/dev/stdin")] | first // empty) end) as $src
       | ([ $cmd | scan("\\bgh\\s+pr\\s+edit\\s+([0-9]+)") | .[0] ]
          + [ ($results[.id // ""] // "") | scan("/pull/([0-9]+)") | .[0] ])[]
       | {n: ., src: $src} ] as $prs

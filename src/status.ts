@@ -163,12 +163,10 @@ function collectCommandsInfo(): StatusData["commands"] {
 
 /**
  * Count unique skills across all known sources, deduplicated by skill name
- * (first source wins) — same model `agentbrew sync` uses when it prints
- * `Deployed N skills to M targets`. Returns the canonical numbers all
- * status / sync / install-plan call sites must agree on:
+ * (first source wins). The sync summary lists this inventory separately from
+ * the number of skill links written across target directories.
  *
- *   - `unique` — distinct skill names available across sources. This is the
- *     value sync prints as "N skills" in its summary line.
+ *   - `unique` — distinct skill names available across sources.
  *   - `sources` — number of sources that contributed at least one unique
  *     skill (matches the count of entries in sync's per-source breakdown).
  *   - `localCount` — project-local skills under `.agentbrew/skills/`,

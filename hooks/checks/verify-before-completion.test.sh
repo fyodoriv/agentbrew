@@ -105,6 +105,7 @@ check_result "printing gate help gives no verification" 2 "npm test --help" test
 check_result "a dry run gives no verification" 2 "make check --dry-run" test
 check_result "a completed queued make check gives verification" 0 "heavy-run make check" test
 check_result "a timeout inside the queue still gives verification" 0 "heavy-run timeout 180 npm test" test
+check_result "a no-pause queued gate gives verification" 0 "heavy-run --no-pause npm run verify" test
 check_result "a completed repository check script gives verification" 0 "scripts/check.sh" test
 check_result "a blocking hosted check gives verification" 0 "gh run watch 123 --exit-status" test false "Run CI (123) has already completed with 'success'"
 check_result "a hosted check must propagate failure" 2 "gh run watch 123" test false "Run CI (123) completed with 'success'"

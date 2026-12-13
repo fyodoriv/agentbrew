@@ -44,8 +44,21 @@ python3 -I revamp/applied_state_check.py --seed-spec SPEC.tsv HOME_A HOME_B
 .codex/config.toml	comment	# hand comment
 ```
 
+Each spec path must end in `.json`, `.jsonc` or `.toml`. A `key` value is a
+`/`-separated key path.
+
 Exit codes: `0` the homes match and keep every seed item; `1` a difference or
-a lost seed item (the output names each one); `2` a usage error.
+a lost seed item (the output names each one); `2` a usage error. A usage error
+prints one line to stderr. These are usage errors:
+
+- A home path that is not a directory. Both homes are writer outputs, so a
+  missing one is a typo, never an empty home that passes.
+- A seed spec that cannot be read.
+- A spec row without exactly three tab-separated columns, with a kind other
+  than `key` or `comment`, or with a path that is not JSON, JSONC or TOML.
+
+TOML dates, times and datetimes compare by value. A date and the same text as
+a string are different values.
 
 ## Self-test controls
 

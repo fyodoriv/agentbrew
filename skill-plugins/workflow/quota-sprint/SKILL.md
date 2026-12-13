@@ -31,6 +31,12 @@ Burn measurements need two observations from the same window. Workers start and 
 
 Set `repos`, `hosts`, `host_cap`, `ci` and `review` in `$SPRINT_DIR/settings.json`. The defaults select agentbrew and dotfiles, all three hosts, six workers per host, a threshold of three queued hosted macOS jobs and ten green PRs. The reader checks the repo’s task backend using yq. GitHub issue queues use the tasks.md label. File queues use the tasks CLI on the default branch’s TASKS.md with unblocked and unclaimed filters. A Jira backend without a reader stays on hold. The `draft_workflows` setting maps each repo to its reviewed Git workflows directory tree SHA. For a changed tree, the check reads the new workflow definitions and verifies their runner labels and draft guards. An unclassified runner or condition closes admission. The reviewed dotfiles workflows select Ubuntu or skip macOS jobs on draft PR pushes.
 
+### AI distribution of work
+
+Work does not stop when one AI subscription nears its limit. A host at 95% or more on any window is near limit. In each pace tick, at most 20% of new launches (rounded down) go to near-limit hosts. The rest go to hosts below 95%, ranked as usual. With five launches, a near-limit Claude gets one and Codex and Kimi share four. With four or fewer launches it gets none.
+
+A near-limit host stops fully at the hard stop. The hard stop is 99% used, or projected use that crosses 100% before the window resets. Running workers keep running until the hard stop; they no longer pause at 95%. Below 95%, a run pauses only when the next 15 minutes would reach 99%. The pace log prints the split, for example `handoff claude>=95: claude=1 codex=2 kimi=2`.
+
 A deadline requests a checkpoint five minutes before reset. A checkpoint is asynchronous. The table limits projected usage over the next interval. The coordinator must keep subscription billing controls in place during an in-flight turn. Inspect uncertain receipts before retrying or resuming. Review all green PRs centrally and run `pace` after a merge to reap eligible trees.
 
 ## Manual weekly sprint

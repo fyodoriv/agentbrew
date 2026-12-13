@@ -380,6 +380,39 @@ def work(repos, reviewed):
 # a stand-in until two samples give a fresh rate; it is never stored as one.
 FIELD_RATE = {("claude", "weekly"): 0.00616}
 
+# Owner rule #1825: a host at NEAR_LIMIT% on any window keeps at most
+# NEAR_SHARE% of each tick's launches; it stops fully at HARD_STOP% or when
+# its projected use crosses 100% before reset.
+NEAR_LIMIT = 95
+NEAR_SHARE = 20
+HARD_STOP = 99
+
+
+def near_limit(rows):
+    return any(r.get("used") is not None and r["used"] >= NEAR_LIMIT for r in rows)
+
+
+def hard_stop(row, workers, now):
+    """True when workers on this window must pause."""
+    used, rate = row["used"], row.get("rate")
+    if used >= HARD_STOP:
+        return True
+    if not rate:
+        return False
+    if used + rate * workers * 15 >= HARD_STOP:
+        return True
+    minutes = max(0, row["reset"] - now) / 60
+    return used >= NEAR_LIMIT and used + rate * workers * minutes >= 100
+
+
+def handoff_room(used, rate, active, seconds_left):
+    """New workers a near-limit window can take before its hard stop."""
+    if used >= HARD_STOP:
+        return 0
+    before_reset = math.ceil((100 - used) / (rate * seconds_left / 60)) - 1
+    next_tick = math.floor((HARD_STOP - used) / (rate * 15))
+    return max(0, min(before_reset, next_tick) - active)
+
 
 def line(name, reset, now):
     """Pace target: 0% at window start, rising to 95% at reset."""
@@ -442,14 +475,21 @@ def plan(host, rows, previous, active, now, machine_data, ci, review, backlog, c
                 and reset - now > 300
             ):
                 spent_since_sample = active * rate * (now - row["stamp"]) / 60
-                budget = max(
-                    0,
-                    math.floor((target - used - spent_since_sample) / (rate * 15))
-                    - active,
-                )
+                if used >= NEAR_LIMIT:
+                    budget = handoff_room(
+                        used + spent_since_sample, rate, active, reset - now
+                    )
+                else:
+                    budget = max(
+                        0,
+                        math.floor((target - used - spent_since_sample) / (rate * 15))
+                        - active,
+                    )
         if name == "5-hour":
             limits["5-hour cap"] = (
-                max(0, math.floor((95 - used) / (rate * 15)) - active)
+                budget
+                if used is not None and used >= NEAR_LIMIT
+                else max(0, math.floor((NEAR_LIMIT - used) / (rate * 15)) - active)
                 if rate and used is not None
                 else 0
             )

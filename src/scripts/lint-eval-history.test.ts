@@ -1,0 +1,130 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { expect, it, type TestContext } from "vitest";
+
+const lint = fileURLToPath(new URL("../../scripts/lint-eval-history.mjs", import.meta.url));
+const addEval = fileURLToPath(new URL("../../scripts/add-eval.mjs", import.meta.url));
+const evalsPath = "skill-plugins/workflow/demo/evals/evals.json";
+
+// The old entry uses an escape that JSON.stringify would not write, so a
+// rewrite of the whole file would show up as changed bytes.
+const baseText = `{
+  "skill_name": "demo",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "first \\u2014 case",
+      "expectations": ["a"]
+    },
+    {
+      "id": 2,
+      "prompt": "second",
+      "expectations": ["b"]
+    }
+  ]
+}
+`;
+
+function fixture(t: TestContext) {
+  const cwd = mkdtempSync(join(tmpdir(), "eval-history-"));
+  t.onTestFinished(() => rmSync(cwd, { recursive: true, force: true }));
+  const env = {
+    PATH: process.env.PATH,
+    HOME: cwd,
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_AUTHOR_NAME: "Fixture",
+    GIT_COMMITTER_NAME: "Fixture",
+    GIT_AUTHOR_EMAIL: "fixture@example.com",
+    GIT_COMMITTER_EMAIL: "fixture@example.com",
+  };
+  const git = (...args: string[]) => execFileSync("git", args, { cwd, env, encoding: "utf8" });
+  git("init", "--quiet", "--template=", "--initial-branch=main");
+  mkdirSync(join(cwd, "skill-plugins/workflow/demo/evals"), { recursive: true });
+  const file = join(cwd, evalsPath);
+  writeFileSync(file, baseText);
+  git("add", ".");
+  git("commit", "--quiet", "-m", "base");
+  git("checkout", "--quiet", "-b", "feature");
+  const run = (script: string, ...args: string[]) =>
+    spawnSync(process.execPath, [script, ...args], { cwd, env, encoding: "utf8", timeout: 10_000 });
+  const evals = () => JSON.parse(readFileSync(file, "utf8")).evals as Array<Record<string, unknown>>;
+  const write = (entries: unknown[]) =>
+    writeFileSync(file, `${JSON.stringify({ skill_name: "demo", evals: entries }, null, 2)}\n`);
+  return { cwd, file, git, run, evals, write };
+}
+
+it("fails when an old eval reorders its keys", (t) => {
+  const { run, evals, write } = fixture(t);
+  const [first, second] = evals();
+  const { id, ...rest } = second;
+  write([first, { ...rest, id }]);
+  const result = run(lint, "--base", "main");
+  expect(result.status, result.stderr).toBe(1);
+  expect(result.stderr).toContain("eval id 2 (entry 2) changed; old entries must stay byte-identical");
+});
+
+it("fails when an old eval changes, moves, or disappears", (t) => {
+  const { run, evals, write } = fixture(t);
+  const [first, second] = evals();
+  write([{ ...first, prompt: "edited" }, second]);
+  expect(run(lint, "--base", "main").stderr).toContain("eval id 1 (entry 1) changed");
+  write([second, first]);
+  expect(run(lint, "--base", "main").stderr).toContain("eval id 1 (entry 1) moved to entry 2");
+  write([first]);
+  const removed = run(lint, "--base", "main");
+  expect(removed.status).toBe(1);
+  expect(removed.stderr).toContain("eval id 2 (entry 2) was removed");
+});
+
+it("fails when a new eval reuses an id", (t) => {
+  const { run, evals, write } = fixture(t);
+  write([...evals(), { id: 2, prompt: "parallel pick" }]);
+  const result = run(lint, "--base", "main");
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain("eval id 2 is used by entries 2 and 3; ids must be unique");
+});
+
+it("passes an append and keeps every old byte", (t) => {
+  const { file, run } = fixture(t);
+  const entry = join(file, "../new.json");
+  writeFileSync(entry, JSON.stringify({ id: 99, prompt: "third", expectations: ["c"] }));
+  const added = run(addEval, "skill-plugins/workflow/demo", entry, "--base", "main");
+  expect(added.status, added.stderr).toBe(0);
+  expect(added.stdout).toContain("added id 3");
+  rmSync(entry);
+  const text = readFileSync(file, "utf8");
+  expect(text.startsWith(baseText.slice(0, baseText.lastIndexOf("}\n  ]")))).toBe(true);
+  expect(JSON.parse(text).evals.at(-1)).toEqual({ id: 3, prompt: "third", expectations: ["c"] });
+  const result = run(lint, "--base", "main");
+  expect(result.status, result.stderr).toBe(0);
+  expect(result.stdout).toContain("lint-eval-history: ok (1 changed evals file(s) only append)");
+});
+
+it("picks an id above the ones the base ref already took", (t) => {
+  const { git, run, evals, write } = fixture(t);
+  git("checkout", "--quiet", "main");
+  write([...evals(), { id: 3, prompt: "landed on main" }]);
+  git("commit", "--quiet", "-am", "main takes id 3");
+  git("checkout", "--quiet", "feature");
+  const added = spawnSync(process.execPath, [addEval, evalsPath, "-", "--base", "main"], {
+    cwd: git("rev-parse", "--show-toplevel").trim(),
+    input: JSON.stringify([{ prompt: "x" }, { prompt: "y" }]),
+    encoding: "utf8",
+  });
+  expect(added.status, added.stderr).toBe(0);
+  expect(evals().map(({ id }) => id)).toEqual([1, 2, 4, 5]);
+  expect(run(lint, "--base", "feature").status).toBe(0);
+});
+
+it("passes a deleted evals file and skips without a merge base", (t) => {
+  const { file, run } = fixture(t);
+  rmSync(file);
+  expect(run(lint, "--base", "main").status).toBe(0);
+  const skipped = run(lint, "--base", "no-such-ref");
+  expect(skipped.status).toBe(0);
+  expect(skipped.stdout).toContain("skipped (no merge base with no-such-ref)");
+});

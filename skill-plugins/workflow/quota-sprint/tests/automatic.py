@@ -1,0 +1,444 @@
+"""Exercise the same pace entry point with bounded synthetic probes."""
+
+import contextlib
+import io
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from capacity import linux_only_drafts, plan
+import capacity
+import macos_ci
+import pace
+import usage
+
+NOW = 1800000000
+
+
+class Admission(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.rows = [
+            usage.window("codex", n, "fixture", 12, NOW + seconds, NOW)
+            for n, seconds in (("weekly", 302400), ("5-hour", 9000))
+        ]
+        self.system = dict(
+            available=1000,
+            total=1000,
+            pressure=1,
+            cost={"codex": 10},
+            cores=100,
+            load=0,
+        )
+        self.conf = dict(hosts=["codex"], ci=90, review=90, host_cap=90)
+        self.tasks = [("sample/repo", "repo", i + 1) for i in range(90)]
+        self.waiting = self.green = 0
+        self.prior = {}
+        self.models = ["claude-opus-5-5", "claude-sonnet-5-5"]
+
+    def check(self, dry=True):
+        (self.root / "settings.json").write_text(json.dumps(self.conf))
+        samples = {
+            r["window"]: dict(
+                r, stamp=NOW - 600, used=self.prior.get(r["window"], 10), active=1
+            )
+            for r in self.rows
+        }
+        (self.root / "samples.json").write_text(json.dumps({"codex": samples}))
+        output = io.StringIO()
+        agents = {
+            "result": {
+                "agents": [{"agent": "codex", "state": "working"}],
+                "truncated": False,
+            }
+        }
+        models = {"result": {"models": [{"id": i} for i in self.models]}}
+
+        def fake(*args, **_):
+            return json.dumps(models if "models" in args else agents)
+        with (
+            patch.object(pace, "STATE", self.root),
+            patch.object(pace.time, "time", return_value=NOW),
+            patch.object(pace, "mac_queue", return_value=(self.waiting, 5)),
+            patch.object(pace, "jobs_per_push", return_value=0),
+            patch.object(pace, "machine", return_value=self.system),
+            patch.object(pace, "command", side_effect=fake),
+            patch.object(
+                pace, "work", return_value=(self.tasks, self.waiting, self.green)
+            ),
+            patch.object(pace, "orca_accounts", return_value={}),
+            patch.object(pace, "read", return_value=self.rows),
+            patch.object(pace, "lifecycle") as launch,
+            contextlib.redirect_stdout(output),
+        ):
+            pace.pace(dry, False)
+            if dry or not (self.root / "enabled").exists():
+                launch.assert_not_called()
+        self.actions = [c.args[1] for c in launch.call_args_list]
+        return output.getvalue()
+
+    def test_reaped_task_leaves_slot_for_next_task(self):
+        (self.root / "enabled").touch()
+        self.tasks = self.tasks[:2]
+        self.conf["review"] = 1
+        runs = self.root / "runs"
+        old = runs / "sample@repo-1"
+        worker = old / "workers" / old.name
+        worker.mkdir(parents=True)
+        (worker / "reaped").write_text("finished")
+        (old / "reset").write_text(str(NOW))
+        (old / "queue").write_text("sample/repo\trepo\t1\n")
+
+        self.check(False)
+
+        self.assertEqual(self.actions, ["launch"])
+        self.assertEqual((runs / "sample@repo-2" / "queue").read_text(), "sample/repo\trepo\t2\n")
+        self.assertEqual((worker / "reaped").read_text(), "finished")
+
+    def test_behind(self):
+        self.assertIn("workers=10", self.check())
+        self.assertFalse((self.root / "runs").exists())
+
+    def test_reassign_to_host_with_more_room_after_each_admission(self):
+        limits = {"codex": {"usage": 4}, "kimi": {"usage": 4}}
+        samples = {h: {"weekly": {"target": 50, "used": 10, "rate": 1}} for h in limits}
+        self.system["cost"]["kimi"] = 10
+        self.assertEqual(
+            pace.allocate(
+                limits, samples, self.system, {"codex": 40, "kimi": 39}, 3, 3
+            ),
+            ["codex", "kimi", "codex"],
+        )
+
+    def handoff_fixture(self, claude_used):
+        # #1825: claude near its limit, codex and kimi below 95%, 5 slots.
+        hosts = ("claude", "codex", "kimi")
+        limits = {h: {"usage": 5} for h in hosts}
+        samples = {
+            h: {"weekly": {"target": 50, "used": 10, "rate": 0.01}} for h in hosts
+        }
+        samples["claude"]["weekly"].update(target=95, used=claude_used)
+        self.system["cost"].update(claude=10, kimi=10)
+        ranking = {"claude": 95 - claude_used, "codex": 40, "kimi": 39}
+        return pace.allocate(limits, samples, self.system, ranking, 5, 5)
+
+    def test_handoff_keeps_at_most_a_fifth_on_a_near_limit_host(self):
+        result = self.handoff_fixture(96)
+        self.assertEqual(result.count("claude"), 1)
+        self.assertGreaterEqual(result.count("codex") + result.count("kimi"), 4)
+
+    def test_handoff_share_rounds_down_with_few_slots(self):
+        hosts = ("claude", "codex")
+        limits = {h: {"usage": 5} for h in hosts}
+        samples = {h: {"weekly": {"target": 50, "used": 10, "rate": 0.01}} for h in hosts}
+        samples["claude"]["weekly"]["used"] = 96
+        self.system["cost"]["claude"] = 10
+        result = pace.allocate(limits, samples, self.system, {"claude": -1, "codex": 40}, 4, 4)
+        self.assertEqual(result, ["codex"] * 4)
+
+    def test_near_limit_host_admits_until_hard_stop(self):
+        # Weekly at 96%, an hour to reset, a slow measured rate: handoff room.
+        row = usage.window("claude", "weekly", "fixture", 96, NOW + 3600, NOW)
+        prior = dict(row, stamp=NOW - 900, used=95.99, active=1)
+        limits, _ = plan("claude", [row], {"weekly": prior}, 1, NOW, self.system, 6, 10, 10, 90)
+        self.assertGreater(limits["usage:weekly"], 0)
+        for used in (99.5, 99):
+            with self.subTest(used=used):
+                row = usage.window("claude", "weekly", "fixture", used, NOW + 3600, NOW)
+                prior = dict(row, stamp=NOW - 900, used=used - 0.01, active=1)
+                limits, _ = plan("claude", [row], {"weekly": prior}, 1, NOW, self.system, 6, 10, 10, 90)
+                self.assertEqual(limits["usage:weekly"], 0)
+
+    def test_near_limit_host_stops_when_projection_crosses_100_before_reset(self):
+        # 96% with six days left: even one worker would cross 100% first.
+        row = usage.window("claude", "weekly", "fixture", 96, NOW + 518400, NOW)
+        prior = dict(row, stamp=NOW - 900, used=95.99, active=1)
+        limits, _ = plan("claude", [row], {"weekly": prior}, 1, NOW, self.system, 6, 10, 10, 90)
+        self.assertEqual(limits["usage:weekly"], 0)
+        self.assertTrue(capacity.hard_stop(row, 1, NOW))
+
+    def test_running_workers_keep_running_until_hard_stop(self):
+        (self.root / "enabled").touch()
+        run = self.root / "runs" / "sample@repo-999"
+        (run / "workers" / "sample@repo-999").mkdir(parents=True)
+        (run / "queue").write_text("sample/repo\trepo\t999\n")
+        (run / "host").write_text("codex")
+        (run / "reset").write_text(str(NOW + 3600))
+        self.tasks = []
+        self.rows[1].update(used=96, reset=NOW + 1800)
+        self.prior = {"5-hour": 95.99}
+        output = self.check(False)
+        self.assertIn("handoff codex>=95: codex=0", output)
+        self.assertNotIn("pause", self.actions)
+        self.assertIn("tick", self.actions)
+        self.rows[1]["used"] = 99.5
+        self.prior = {"5-hour": 99.49}
+        self.check(False)
+        self.assertIn("pause", self.actions)
+
+    def test_hard_stop(self):
+        row = dict(used=96, rate=0.001, reset=NOW + 1800)
+        self.assertFalse(capacity.hard_stop(row, 1, NOW))
+        self.assertTrue(capacity.hard_stop(dict(row, used=99), 1, NOW))
+        self.assertTrue(capacity.hard_stop(dict(row, rate=0.2), 1, NOW))
+        # Below 95% a long horizon does not pause; only the next tick counts.
+        self.assertFalse(capacity.hard_stop(dict(row, used=60, reset=NOW + 259200), 5, NOW))
+        self.assertTrue(capacity.hard_stop(dict(row, used=94, rate=0.2), 2, NOW))
+
+    def test_orca_weekly_reset_jitter(self):
+        row = usage.window("claude", "weekly", "Orca account", 34, NOW + 86400, NOW)
+        prior = dict(row, reset=row["reset"] - 1, stamp=NOW - 780, used=33, active=9)
+        plan("claude", [row], {"weekly": prior}, 9, NOW, self.system, 6, 10, 10, 6)
+        self.assertAlmostEqual(row["rate"], 1 / (13 * 9))
+
+    def test_rate_while_worker_count_changes(self):
+        # 86% weekly target, as in the 2026-12-12 field run (#1808).
+        row = usage.window("claude", "weekly", "fixture", 50, NOW + 57297, NOW)
+        prior = dict(row, stamp=NOW - 900, used=49.9, active=15)
+        limits, _ = plan(
+            "claude", [row], {"weekly": prior}, 14, NOW, self.system, 6, 10, 10, 90
+        )
+        self.assertAlmostEqual(row["rate"], 0.1 / (15 * 14.5))
+        self.assertEqual(row["measured"], NOW)
+        self.assertGreater(limits["usage:weekly"], 0)
+
+    def test_no_rate_without_workers_or_old_sample(self):
+        row = usage.window("codex", "weekly", "fixture", 50, NOW + 57297, NOW)
+        for past_active, active in ((0, 0), (None, 3)):
+            with self.subTest(past_active=past_active, active=active):
+                prior = dict(row, stamp=NOW - 900, used=49.9, active=past_active)
+                plan("codex", [row], {"weekly": prior}, active, NOW, self.system, 6, 10, 10, 90)
+                self.assertIsNone(row["rate"])
+
+    def test_claude_weekly_field_rate_before_first_measurement(self):
+        rows = [
+            usage.window("claude", n, "fixture", 50, NOW + s, NOW)
+            for n, s in (("weekly", 57297), ("5-hour", 9000))
+        ]
+        limits, _ = plan("claude", rows, {}, 0, NOW, self.system, 6, 10, 10, 90)
+        self.assertEqual(rows[0]["rate"], 0.00616)
+        self.assertEqual(rows[0]["measured"], 0)
+        self.assertGreater(limits["usage:weekly"], 0)
+        self.assertIsNone(rows[1]["rate"])
+
+    def test_off(self):
+        self.assertIn("Launched 0", self.check(False))
+
+    def test_ahead(self):
+        self.rows[0]["used"] = 50
+        self.assertIn("binding=usage:weekly workers=0", self.check())
+
+    def test_short_window_cap_and_pause(self):
+        self.rows[1]["used"] = 95
+        self.assertIn("workers=0", self.check())
+        self.rows[1].update(used=12, reset=NOW + 300)
+        self.assertIn("workers=0", self.check())
+
+    def test_limits(self):
+        for key in ("machine", "ci", "review", "backlog", "host"):
+            with self.subTest(key=key):
+                self.setUp()
+                if key == "machine":
+                    self.system["pressure"] = 2
+                if key == "ci":
+                    self.waiting = 90
+                if key == "review":
+                    self.green = 90
+                if key == "backlog":
+                    self.tasks = []
+                if key == "host":
+                    self.conf["host_cap"] = 1
+                self.assertIn("binding=" + key + " workers=0", self.check())
+
+    def test_admitted_once(self):
+        self.tasks = self.tasks[:1]
+        (self.root / "enabled").touch()
+        self.assertIn("workers=1", self.check(False))
+        with patch.object(pace, "STATE", self.root):
+            run = next((self.root / "runs").iterdir())
+            self.assertEqual((run / "host").read_text(), "codex")
+
+    def claude(self, used):
+        # Weekly reset 57297 s away puts the pace line at 86%.
+        self.rows = [usage.window("claude", "weekly", "fixture", used, NOW + 57297, NOW)]
+        self.conf["hosts"] = ["claude"]
+        self.system["cost"] = {"claude": 10}
+
+    def test_claude_opus_when_behind_the_line(self):
+        self.claude(50)
+        self.assertIn("claude model=opus id=claude-opus-5-5 reason=behind", self.check())
+        self.tasks = self.tasks[:1]
+        (self.root / "enabled").touch()
+        self.check(False)
+        run = next((self.root / "runs").iterdir())
+        self.assertEqual((run / "model").read_text(), "claude-opus-5-5")
+
+    def test_claude_sonnet_at_or_ahead_of_the_line(self):
+        self.claude(90)
+        self.assertIn("claude model=sonnet id=claude-sonnet-5-5 reason=ahead", self.check())
+
+    def test_claude_model_choice(self):
+        weekly = dict(window="weekly", used=50, target=86)
+        fable = usage.window("claude", "Fable weekly", "fixture", 28, NOW + 57297, NOW)
+        ids = self.models
+        cases = (
+            ("behind", ids, [weekly], [fable], ("opus", "claude-opus-5-5", "behind")),
+            ("ahead", ids, [dict(weekly, used=90)], [], ("sonnet", "claude-sonnet-5-5", "ahead")),
+            ("equal", ids, [dict(weekly, used=86)], [], ("sonnet", "claude-sonnet-5-5", "ahead")),
+            ("unknown", ids, [dict(weekly, target=None)], [], ("sonnet", "claude-sonnet-5-5", "weekly-unknown")),
+            ("unlisted", ids[1:], [weekly], [], ("sonnet", "claude-sonnet-5-5", "opus-unlisted")),
+            ("fable bound", ids, [weekly], [dict(fable, used=90)], ("sonnet", "claude-sonnet-5-5", "model-limit")),
+            ("fable unknown", ids, [weekly], [dict(fable, reason="x")], ("sonnet", "claude-sonnet-5-5", "model-limit")),
+            ("none listed", [], [dict(weekly, used=90)], [], ("sonnet", None, "ahead")),
+        )
+        for name, listed, rows, special, expected in cases:
+            with self.subTest(name):
+                self.assertEqual(pace.choose_claude(listed, rows, special, NOW), expected)
+
+    def test_codex_model_choice(self):
+        # Owner 2026-12-13: Codex workers use the newest listed astra model, not the CLI default.
+        cases = (
+            ("newest astra", ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra"], "gpt-6.3-astra"),
+            ("order ignored", ["gpt-6.2-astra", "gpt-6.10-astra", "gpt-6.3-astra"], "gpt-6.10-astra"),
+            ("whole version", ["gpt-6-astra", "gpt-6.1-sol"], "gpt-6-astra"),
+            ("no astra", ["gpt-6.2-sol"], None),
+            ("none listed", [], None),
+        )
+        for name, listed, expected in cases:
+            with self.subTest(name):
+                self.assertEqual(pace.choose_codex(listed), expected)
+
+    def test_claude_without_a_listed_model_admits_nothing(self):
+        self.claude(50)
+        self.models = []
+        output = self.check()
+        self.assertIn("claude model=sonnet id=unlisted reason=opus-unlisted", output)
+        self.assertIn("binding=verified Claude model workers=0", output)
+
+    def test_extra_billing(self):
+        self.rows[0]["reason"] = "credits or overage"
+        self.assertIn("workers=0", self.check())
+
+
+class MacQueue(unittest.TestCase):
+    def test_changed_draft_workflows(self):
+        job = {
+            "runs-on": "macos-latest",
+            "if": "(github.event_name != 'pull_request' || !github.event.pull_request.draft) && !inputs.probe",
+        }
+        workflow = {
+            "on": {"pull_request": None, "push": {"branches": ["main"]}},
+            "jobs": {"smoke": job},
+        }
+        self.assertTrue(linux_only_drafts(workflow))
+        job["if"] += " || always()"
+        self.assertFalse(linux_only_drafts(workflow))
+        job["runs-on"] = "ubuntu-latest"
+        self.assertTrue(linux_only_drafts(workflow))
+
+    def test_draft_linux_runner_and_required_event_guards(self):
+        job = {"runs-on": "${{ github.event_name == 'pull_request' && 'ubuntu-latest' || 'macos-latest' }}"}
+        flow = {"on": ["pull_request"], "jobs": {"test": job}}
+        self.assertTrue(linux_only_drafts(flow))
+        flow["on"] = ["push"]
+        self.assertFalse(linux_only_drafts(flow))
+        flow["on"] = ["pull_request"]
+        job["runs-on"] = "macos-latest"
+        job["if"] = "github.event_name != 'pull_request' && (inputs.test || inputs.probe)"
+        self.assertTrue(linux_only_drafts(flow))
+        job["if"] += " || (inputs.override)"
+        self.assertFalse(linux_only_drafts(flow))
+        job["if"] = "(github.event_name != 'pull_request' || !github.event.pull_request.draft) && github.event.schedule != '53 6 * * 0'"
+        self.assertTrue(linux_only_drafts(flow))
+
+    def test_hosted_os_labels_and_job_states(self):
+        jobs = [
+            {"labels": ["macos-15"], "status": "queued"},
+            {"labels": ["macos-latest"], "status": "in_progress"},
+            {"labels": ["ubuntu-latest"], "status": "queued"},
+            {"labels": ["self-hosted", "macOS"], "status": "queued"},
+        ]
+        self.assertEqual(
+            macos_ci.count_jobs([j for j in jobs if macos_ci.hosted_mac(j)]), (1, 1)
+        )
+        with self.assertRaises(ValueError):
+            macos_ci.hosted_mac({"labels": [], "status": "queued"})
+
+
+class Readers(unittest.TestCase):
+    def test_kimi(self):
+        now = 1797082287
+        rows = usage.parse_kimi(
+            "Weekly: no weekly limit reported for this plan\n5-hour: 84/100 quota units left (84.38%); resets Sat Dec 12 15:48 UTC\nMonthly: 77.55% quota left; resets Fri Jan 8 21:48 UTC",
+            now,
+        )
+        self.assertEqual(
+            [(r["used"], r["reset"]) for r in rows],
+            [(15.62, 1797090480), (22.45, 1799444880)],
+        )
+        self.assertTrue(all(r["reason"] for r in usage.parse_kimi("", now)))
+
+    def test_orca_primary_and_billing(self):
+        account = {
+            "status": "ok",
+            "updatedAt": NOW * 1000,
+            "weekly": {"usedPercent": 33, "resetsAt": (NOW + 80000) * 1000},
+            "session": None,
+            "extraUsage": None,
+        }
+        for host in ("claude", "codex"):
+            rows = usage.read(host, {host: account}, NOW)
+            self.assertEqual(
+                [(r["source"], r["used"], r["reset"]) for r in rows],
+                [("Orca account", 33, NOW + 80000)],
+            )
+        account["session"] = {"usedPercent": 95, "resetsAt": (NOW + 600) * 1000}
+        self.assertEqual(usage.account_rows("claude", account, NOW)[1]["used"], 95)
+        account["extraUsage"] = {}
+        self.assertTrue(
+            all(
+                r["reason"] == "extra usage reported"
+                for r in usage.account_rows("claude", account, NOW)
+            )
+        )
+        self.assertIsNotNone(usage.read("claude", {}, NOW)[0]["reason"])
+
+    def test_codex(self):
+        with (
+            tempfile.TemporaryDirectory() as root,
+            patch.dict(os.environ, CODEX_SESSIONS=root),
+        ):
+            self.assertTrue(all(r["reason"] for r in usage.codex()))
+            day = Path(root) / "2027/01/15"
+            day.mkdir(parents=True)
+            (day / "session.jsonl").write_text(
+                json.dumps(
+                    {
+                        "timestamp": "2027-01-15T08:00:00Z",
+                        "rate_limits": {
+                            "primary": {
+                                "window_minutes": 300,
+                                "resets_at": NOW,
+                                "used_percent": 23,
+                            },
+                            "secondary": {
+                                "window_minutes": 10080,
+                                "resets_at": NOW,
+                                "used_percent": 30,
+                            },
+                        },
+                    }
+                )
+            )
+            self.assertEqual([r["used"] for r in usage.codex()], [23, 30])
+
+
+if __name__ == "__main__":
+    unittest.main()

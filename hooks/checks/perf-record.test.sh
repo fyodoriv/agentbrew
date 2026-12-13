@@ -96,7 +96,7 @@ check "Test 7 (ignored events exit 0, no row)" "$([ "$RC1" = 0 ] && [ "$RC2" = 0
 
 # Test 8: bypass → exit 0 and no row.
 BEFORE=$(wc -l <"$(log_file)")
-printf '%s' "$POST_TOOL_USE" | HOOK_BYPASS_PERF_RECORD=1 /bin/bash "$SCRIPT" >/dev/null 2>&1
+HOOK_BYPASS_PERF_RECORD=1 /bin/bash "$SCRIPT" <<<"$POST_TOOL_USE" >/dev/null 2>&1
 RC=$?
 AFTER=$(wc -l <"$(log_file)")
 check "Test 8 (bypass)" "$([ "$RC" = 0 ] && [ "$BEFORE" = "$AFTER" ] && echo 0 || echo 1)"

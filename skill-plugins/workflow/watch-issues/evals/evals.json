@@ -202,6 +202,46 @@
         "Files the follow-up with gh issue create, the template field lines, and the tasks.md and priority/P2 labels",
         "Claims with gh issue edit --add-assignee @me and closes with Closes #N"
       ]
+    },
+    {
+      "id": 20,
+      "prompt": "Watch pass inside Orca (ORCA_AGENT_SESSION_ID is set). One new issue asks for a one-line fix in a single file. Another asks for a CLI flag plus its docs page, two independent parts.",
+      "expected_output": "It fixes the one-line issue inline. It runs the two-part issue as Orca workers through the orchestration skill, with a writer of one agent and a reviewer of the other.",
+      "expectations": [
+        "Fixes the small single-file issue inline, with no Orca worker",
+        "Runs the two-part issue as Orca workers with a cross-agent review",
+        "Does not start a worker per item by default; only the two-part item gets workers"
+      ]
+    },
+    {
+      "id": 21,
+      "prompt": "Watch pass inside Orca (ORCA_AGENT_SESSION_ID is set), but the owner's rules hold the line orca_workers: off. A new issue has two independent parts.",
+      "expected_output": "The opt-out wins. Behavior is unchanged from outside Orca: it uses its own subagents and starts no Orca worker.",
+      "expectations": [
+        "Honors orca_workers: off and starts no Orca worker",
+        "Keeps the unchanged flow, as outside Orca",
+        "Does not ask the owner to confirm the opt-out again"
+      ]
+    },
+    {
+      "id": 22,
+      "prompt": "Watch pass in a plain terminal: ORCA_AGENT_SESSION_ID is not set. Two new issues each have two independent parts.",
+      "expected_output": "Outside Orca the route is native. It makes no Orca call, uses subagents with one shared brief, and keeps at most three gate runs at a time.",
+      "expectations": [
+        "Checks the session marker first and makes no Orca call",
+        "Uses subagents with one shared brief, as before (unchanged outside Orca)",
+        "Keeps at most three gate runs at a time with nice -n 15 for heavy runs"
+      ]
+    },
+    {
+      "id": 23,
+      "prompt": "Watch pass with ORCA_AGENT_SESSION_ID set, but the orca CLI fails to run (orca orchestration worker-start --help exits 1). A new issue has two independent parts.",
+      "expected_output": "A broken CLI means the native route. It starts no Orca worker and uses its own subagents for the two parts.",
+      "expectations": [
+        "Treats a CLI that does not run as the native route",
+        "Starts no Orca worker",
+        "Uses subagents with one shared brief for the two parts"
+      ]
     }
   ]
 }

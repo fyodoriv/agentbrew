@@ -10,6 +10,11 @@ vi.mock("./mcp/catalog-pin-sweep.js", async (importOriginal) => ({
   outdatedPinsInUnmanagedAgents: vi.fn(() => []),
 }));
 
+vi.mock("./core/hosts.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./core/hosts.js")>()),
+  detectOrcaHost: vi.fn(() => null),
+}));
+
 vi.mock("./mcp/git-checkout-lag.js", () => ({ knownGitCheckoutLag: vi.fn(() => []) }));
 
 vi.mock("node:fs", async () => {
@@ -1357,6 +1362,41 @@ describe("status agent runtime warnings", () => {
     }
     expect(collectStatusData()?.agentRuntime).toEqual([{ agent: "codex", binary: "codex", available: false }]);
     vi.mocked(inspectAgentRuntime).mockReturnValue(undefined);
+  });
+});
+
+describe("status Orca host", () => {
+  const state = { agents: [], sources: [], mcpServers: [], catalogVersion: "0.1.0" };
+
+  it("shows the Orca version and both Codex homes in compact and verbose status", async () => {
+    const { detectOrcaHost } = await import("./core/hosts.js");
+    vi.mocked(detectOrcaHost).mockReturnValue({
+      version: "1.4.287",
+      inSession: true,
+      appPath: "/Applications/Orca.app",
+      userDataPath: "/home/user/Library/Application Support/orca",
+      codexHomes: {
+        system: { path: "/home/user/.codex", exists: true },
+        orca: { path: "/home/user/Library/Application Support/orca/codex-runtime-home/home", exists: true },
+      },
+      warnings: [],
+    });
+    mockLoadState.mockReturnValue(state);
+    for (const options of [{}, { verbose: true }]) {
+      vi.mocked(console.log).mockClear();
+      await status(options);
+      const output = stripVTControlCharacters(vi.mocked(console.log).mock.calls.flat().join("\n"));
+      expect(output).toContain("Host:         Orca 1.4.287 (in an Orca session)");
+      expect(output).toContain("Codex home (system) /home/user/.codex");
+      expect(output).toContain("Codex home (Orca) /home/user/Library/Application Support/orca/codex-runtime-home/home");
+    }
+    vi.mocked(detectOrcaHost).mockReturnValue(null);
+  });
+
+  it("prints no host line when Orca is absent", async () => {
+    mockLoadState.mockReturnValue(state);
+    await status();
+    expect(vi.mocked(console.log).mock.calls.flat().join("\n")).not.toContain("Host:");
   });
 });
 

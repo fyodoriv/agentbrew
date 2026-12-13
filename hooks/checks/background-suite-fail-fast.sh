@@ -16,9 +16,13 @@
 # background, and names lib/ci-watch-fail-fast.sh: it exits on the first failed job with its log
 # lines, keeps the run going, and its --rest mode lists every other failure for one combined fix.
 #
-# Allowed: `pytest --maxfail=N`, `pytest -x`, `--bail`, `--fail-fast`, `--max-failures`, or an env
-# var whose name has FAIL_FAST or STORM (a repo's own early stop), and every foreground run.
+# Allowed: `pytest --maxfail=N`, `pytest -x`, `--bail`, `--fail-fast`, `--max-failures`, `bats --abort`
+# (only in the same bats command, as other tools use --abort for other things), or an env var whose
+# name has FAIL_FAST or STORM (a repo's own early stop), and every foreground run.
 # Allowed CI reads: one-shot `gh pr checks`, `gh run view`, and the watcher itself.
+# Blocked: a background watcher whose limit (`timeout N` wrapper, --timeout, or else the watcher's
+# default) is longer than the tool's background limit (tool_input.timeout, default 1800 s), as the
+# tool stops it first.
 # Bypass: HOOK_BYPASS_BACKGROUND_SUITE_FAIL_FAST=1.
 # Test: bash background-suite-fail-fast.test.sh
 
@@ -45,10 +49,35 @@ WATCHER="$__HOOK_LIB_DIR/ci-watch-fail-fast.sh"
 CODE="$(printf '%s' "$CMD" | perl "$__HOOK_LIB_DIR/shell-code-only.pl" 2>/dev/null)" || CODE="$CMD"
 if ! grep -qE 'ci-watch-fail-fast' <<<"$CODE" &&
   grep -qE '(^|[^[:alnum:]_-])gh[[:space:]]+(run[[:space:]]+watch|pr[[:space:]]+checks([[:space:]]+[^;&|]*)?[[:space:]]--watch)([^[:alnum:]_-]|$)' <<<"$CODE"; then
-  verdict_block "$HOOK_ID" "this CI wait returns only when the whole run ends, so a failed job stays unseen for minutes. Use the fail-fast watcher (run_in_background: true): bash $WATCHER <run-id|pr-number> --repo OWNER/REPO. It exits on the first failed job with its log lines and never cancels the run. Fix that failure, then run the same command with --rest: it waits for the other jobs and lists every failure, so one push fixes them all. It exits 0 only when every check passed."
+  verdict_block "$HOOK_ID" "this CI wait returns only when the whole run ends, so a failed job stays unseen for minutes. Use the fail-fast watcher (run_in_background: true, Bash tool timeout 2700000 ms for its default 2700 s limit): bash $WATCHER <run-id|pr-number> --repo OWNER/REPO. It exits on the first failed job with its log lines and never cancels the run. Fix that failure, then run the same command with --rest in the background, with a background timeout at least as long as the watcher's own limit (--timeout, default 2700 s): it waits for the other jobs and lists every failure, so one push fixes them all. It exits 0 only when every check passed."
 fi
 
 [ "$(json_get "$INPUT" '.tool_input.run_in_background')" = "true" ] || verdict_allow "$HOOK_ID" "foreground"
+
+# A background watcher that may run longer than the tool lets a background command run is stopped
+# before CI ends. Its limit is the `timeout N` wrapper or --timeout, else the watcher's own default
+# (agentbrew#1791: the plain form ran past the tool's 1800 s default). A newline starts a command
+# too, and `env`, VAR=value words, and `(` may come before it (agentbrew#1803).
+RE_RUN='(^|&&|\|\||;|\()[[:space:]]*(env[[:space:]]+)?([[:alpha:]_][[:alnum:]_]*=[^[:space:]]*[[:space:]]+)*(timeout[[:space:]]+[0-9]+[smh]?[[:space:]]+)?(bash[[:space:]]+)?[^[:space:]]*ci-watch-fail-fast\.sh([[:space:];&|)]|$)'
+RE_WRAP='(^|[^[:alnum:]_-])timeout[[:space:]]+([0-9]+)([smh]?)[[:space:]][^;&|]*ci-watch-fail-fast'
+RE_FLAG='ci-watch-fail-fast[^;&|]*[[:space:]]--timeout[=[:space:]]+([0-9]+)'
+wrap=""; flag=""
+if [[ "$CODE" =~ $RE_WRAP ]]; then
+  wrap="${BASH_REMATCH[2]}"
+  case "${BASH_REMATCH[3]}" in m) wrap=$((wrap * 60)) ;; h) wrap=$((wrap * 3600)) ;; esac
+fi
+if [[ "$CODE" =~ $RE_FLAG ]]; then flag="${BASH_REMATCH[1]}"; fi
+if [ -n "$wrap$flag" ] || [[ "${CODE//$'\n'/;}" =~ $RE_RUN ]]; then
+  inner="$flag"
+  [ -n "$inner" ] || inner="$(sed -n 's/^TIMEOUT=\([0-9][0-9]*\)$/\1/p' "$WATCHER" 2>/dev/null | head -n 1)"
+  [ -n "$inner" ] || inner=2700
+  if [ -n "$wrap" ] && [ "$wrap" -lt "$inner" ]; then inner="$wrap"; fi
+  limit_ms="$(json_get "$INPUT" '.tool_input.timeout')"
+  case "$limit_ms" in '' | *[!0-9]*) limit_ms="${HOOK_BACKGROUND_LIMIT_MS:-1800000}" ;; esac
+  if [ $((inner * 1000)) -gt "$limit_ms" ]; then
+    verdict_block "$HOOK_ID" "this background watcher may run $inner s, but the tool stops a background command after $((limit_ms / 1000)) s, so the wait ends before CI does. Run it again with the Bash tool timeout set to at least $((inner * 1000)) ms, or lower the watcher's --timeout."
+  fi
+fi
 
 if ! grep -qE '(^|[^[:alnum:]_-])(pytest|vitest|jest|bats)([^[:alnum:]_-]|$)|(npm|pnpm|yarn) (run )?test|cargo (nextest|test)' <<<"$CMD"; then
   verdict_allow "$HOOK_ID" "no test suite"
@@ -56,4 +85,7 @@ fi
 if grep -qE -- '--maxfail|(^|[[:space:]])-x([[:space:]]|$)|--exitfirst|--bail|--fail-fast|--max-failures|[A-Z_]*(FAIL_FAST|STORM)[A-Z_]*=' <<<"$CMD"; then
   verdict_allow "$HOOK_ID" "has a fail-fast limit"
 fi
-verdict_block "$HOOK_ID" "a background test suite needs a fail-fast limit, or a broken setup fails every test for hours unseen — add --maxfail=50 (pytest), --bail=50 (vitest/jest) or the repo's early-stop env var, then run it again. On the first failure: fix it, then rerun the suite once with a higher limit to list the rest, and fold them into the same fix."
+if grep -qE -- '(^|[^[:alnum:]_-])bats([[:space:]]+[^;&|]*)?[[:space:]]--abort([[:space:]]|$)' <<<"$CMD"; then
+  verdict_allow "$HOOK_ID" "bats --abort stops on the first failure"
+fi
+verdict_block "$HOOK_ID" "a background test suite needs a fail-fast limit, or a broken setup fails every test for hours unseen — add --maxfail=50 (pytest), --bail=50 (vitest/jest), --abort (bats) or the repo's early-stop env var, then run it again. On the first failure: fix it, then rerun the suite once with a higher limit to list the rest, and fold them into the same fix."

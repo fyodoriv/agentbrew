@@ -70,11 +70,38 @@ that is already installed; `sync --pull` also redeploys changed hook
 scripts). Then check that the installed copy shows the
 change. A merged edit that never reaches the agent helps nobody.
 
-Keep each edit small. Every skill used gets one update:
+Keep each edit small. Route each skill used by the severity of what you
+learned (issue 1626: one commit per goal retro made a quarter of all
+agentbrew commits):
 
-- It caused or missed a problem: the change that would have prevented it.
-- It worked as written: a new eval case built from this run's scenario, so
-  that behavior stays tested. This is a real update, not churn.
+| What you learned | Action | Retro line |
+|---|---|---|
+| The skill caused or missed a problem that cost time or changed the result | Edit it now and ship it in this session | `<skill>: <what changed>, PR #123` |
+| A low-severity learning: a small wording fix, or an optional eval case from a run that went as written | Add one line to the weekly batch file (below); no commit now | `<skill>: weekly batch` |
+| The goal is met and the skill worked as written | Nothing to edit | `<skill>: goal met, no edit` |
+
+`goal met, no edit` counts only after the retro holds `Goal result: met`
+(not `partly met`). A partly met or blocked goal still gets a real update or
+a batch entry per skill.
+
+### Weekly batch
+
+The batch file is `<state dir>/retro-batch.md` (in Claude Code with
+agentbrew, `~/.cache/agentbrew/run-goal/retro-batch.md`, next to the retro
+file). It is machine-local. Add one line per learning:
+
+`- YYYY-MM-DD <skill>: <the exact change> (<source repo and path>)`
+
+The `goal-retro-before-stop` hook accepts `<skill>: weekly batch` only while
+this file holds a line for that skill.
+
+Ship the batch once a week. At the end of a retro, when the oldest line is
+7 or more days old, ship every line as one branch and one PR per source
+repo (all skills in that repo together), through that repo's normal
+delivery flow. After the merge, delete the shipped lines. One batch PR a
+week replaces one commit per goal, so no skill gets more than one eval-only
+commit in a week.
+
 Follow the target repo's rules (`AGENTS.md`): tests, docs, commit style, and
 leak checks.
 
@@ -118,10 +145,10 @@ When the user corrected how you work, or a standing rule turned out to be
 missing, update the source of the user's rules too: `AGENTS.md`, or the file
 that generates `CLAUDE.md`. Keep it short: each rule must change behavior.
 
-A skill that worked as written still gets an edit, such as a new eval case.
-An existing eval that already covers the run is not an update. The
-`goal-retro-before-stop` hook rejects retro lines that say "no change",
-"already covers", or "skipped". Write the real commit SHA or PR instead.
+A retro line must name a real update: a commit SHA or PR, a weekly batch
+entry, or `goal met, no edit` on a met goal. The `goal-retro-before-stop`
+hook rejects other lines that say "no change", "already covers", or
+"skipped".
 `commit_session_legacy` needs `session_id`, `agent_id`, `task_summary`, and
 `outcome` (`success`, `partial`, or `failure`). Load its schema first.
 

@@ -135,20 +135,23 @@ esac
 EOF
 }
 
-stub_launchctl() { # state in $T/launchd: loaded/<label>, args/<label> (one per line), denied/<label>, disabled
+stub_launchctl() { # state in $T/launchd: loaded/<label>, args/<label> (one per line), denied/<label>, disabled,
+  # print/<label> (fields `print` shows), kick/<label> (what `kickstart` runs)
   : >"$T/launchd/disabled"
   stub launchctl <<'EOF'
 l="${2##*/}"
 case "$1" in
   print) [ ! -e "$FIX/launchd/denied/$l" ] || { echo "Operation not permitted" >&2; exit 77; }
          [ -e "$FIX/launchd/loaded/$l" ] || { echo "Could not find service \"$l\"" >&2; exit 113; }
-         echo "$l = {"; echo "	state = running"
+         echo "$l = {"
+         if [ -r "$FIX/launchd/print/$l" ]; then cat "$FIX/launchd/print/$l"; else echo "	state = running"; fi
          if [ -r "$FIX/launchd/args/$l" ]; then
            echo "	arguments = {"; sed 's/^/		/' "$FIX/launchd/args/$l"; echo "	}"
          fi
          echo "}" ;;
   print-disabled) echo "disabled services = {"; cat "$FIX/launchd/disabled"; echo "}" ;;
   bootout) rm -f "$FIX/launchd/loaded/$l" ;;
+  kickstart) [ -x "$FIX/launchd/kick/$l" ] || { echo "Could not kickstart \"$l\"" >&2; exit 1; }; "$FIX/launchd/kick/$l" ;;
   *) exit 1 ;;
 esac
 EOF
@@ -1424,6 +1427,118 @@ ollama_rollback_fixture() { # the fallback launcher stays loaded, as recorded
   ollama_rollback_fixture; ollama_owner_record >"$T/owner"
   : >"$T/listeners"
   run ollama_rollback_ok "$T/snap" "$T/owner"
+  [ "$status" -eq 2 ]
+}
+
+@test "Mac rollback: chezmoi apply --exclude=scripts restores files and runs no script" {
+  [ -e "$T/sys/chezmoi" ] || { echo "chezmoi is needed for this control" >&2; false; }
+  run check_chezmoi_rollback_no_scripts
+  echo "$output"
+  [ "$status" -eq 0 ]
+}
+
+@test "Mac rollback: a plain chezmoi apply runs the run_onchange script and is red" {
+  [ -e "$T/sys/chezmoi" ] || { echo "chezmoi is needed for this control" >&2; false; }
+  CHEZMOI_ROLLBACK_ARGS=""
+  run check_chezmoi_rollback_no_scripts
+  [ "$status" -eq 1 ]; [[ "$output" == *"ran a run_onchange script"* ]]
+}
+
+@test "Mac rollback: an apply that also skips files is red" {
+  [ -e "$T/sys/chezmoi" ] || { echo "chezmoi is needed for this control" >&2; false; }
+  CHEZMOI_ROLLBACK_ARGS="--exclude=scripts,files"
+  run check_chezmoi_rollback_no_scripts
+  [ "$status" -eq 1 ]; [[ "$output" == *"did not restore the managed file"* ]]
+}
+
+# ------------------------------------------- memory maintenance survivor
+
+MAINTAIN=com.agentbrew.mcp-memory-maintain
+maintain_print() { # runs, last exit code, state [trigger line]: what `launchctl print` shows
+  mkdir -p "$T/launchd/print"
+  printf '\tstate = %s\n\truns = %s\n\tlast exit code = %s\n\tevent triggers = {\n\t\t%s.1 => {\n\t\t\t%s\n\t\t}\n\t}\n' \
+    "$3" "$1" "$2" "$MAINTAIN" "${4-stream = com.apple.launchd.calendarinterval}" >"$T/launchd/print/$MAINTAIN"
+}
+
+# The surviving job: loaded, scheduled at 03:15, 3 runs so far. A kickstart runs it
+# once with exit code $MAINTAIN_EXIT and writes a new backup; verify-backup reads the
+# newest one and reports $BACKUP_OK.
+maintain_fixture() {
+  touch "$T/launchd/loaded/$MAINTAIN"; maintain_print 3 0 "not running"
+  mkdir -p "$T/launchd/kick" "$T/backups"; echo "$T/backups/old.db" >"$T/newest"
+  { echo '#!/bin/bash'
+    declare -f maintain_print
+    echo "T='$T' MAINTAIN='$MAINTAIN'"
+    echo 'maintain_print 4 "${MAINTAIN_EXIT:-0}" "not running"'
+    echo '[ -n "${NO_NEW_BACKUP:-}" ] || echo "$T/backups/new.db" >"$T/newest"'; } >"$T/launchd/kick/$MAINTAIN"
+  chmod +x "$T/launchd/kick/$MAINTAIN"
+  stub agentbrew <<'SH'
+[ "$*" = "memory verify-backup --json" ] || exit 64
+ok="${BACKUP_OK:-true}"
+printf '{"path":"%s","ok":%s,"activeCount":7}\n' "$(cat "$FIX/newest")" "$ok"
+[ "$ok" = true ]
+SH
+  MAINTAIN_POLL=0.1 MAINTAIN_WAIT=2
+}
+
+@test "Memory survivor: a scheduled job that runs with exit 0 and leaves a valid backup passes" {
+  maintain_fixture
+  run memory_maintain_survivor_ok
+  echo "$output"
+  [ "$status" -eq 0 ]
+}
+
+@test "Memory survivor: a job with a run interval also counts as scheduled" {
+  maintain_fixture; maintain_print 3 0 "not running" "run interval = 86400 seconds"
+  run memory_maintain_survivor_ok
+  [ "$status" -eq 0 ]
+}
+
+@test "Memory survivor: the job not loaded is red" {
+  maintain_fixture; rm "$T/launchd/loaded/$MAINTAIN"
+  run memory_maintain_survivor_ok
+  [ "$status" -eq 1 ]; [[ "$output" == *"is not loaded"* ]]
+}
+
+@test "Memory survivor: a loaded job with no schedule trigger is red" {
+  maintain_fixture; maintain_print 3 0 "not running" "stream = com.apple.notifyd.matching"
+  run memory_maintain_survivor_ok
+  [ "$status" -eq 1 ]; [[ "$output" == *"no schedule trigger"* ]]
+}
+
+@test "Memory survivor: a failed kickstart is red" {
+  maintain_fixture; rm "$T/launchd/kick/$MAINTAIN"
+  run memory_maintain_survivor_ok
+  [ "$status" -eq 1 ]; [[ "$output" == *"kickstart"*"exited 1"* ]]
+}
+
+@test "Memory survivor: a run that exits non-zero is red" {
+  maintain_fixture; export MAINTAIN_EXIT=1
+  run memory_maintain_survivor_ok
+  [ "$status" -eq 1 ]; [[ "$output" == *"run exited 1"* ]]
+}
+
+@test "Memory survivor: a run that never finishes is red" {
+  maintain_fixture; printf '#!/bin/bash\nexit 0\n' >"$T/launchd/kick/$MAINTAIN"
+  run memory_maintain_survivor_ok
+  [ "$status" -eq 1 ]; [[ "$output" == *"did not finish a run"* ]]
+}
+
+@test "Memory survivor: a run that writes no new backup is red" {
+  maintain_fixture; export NO_NEW_BACKUP=1
+  run memory_maintain_survivor_ok
+  [ "$status" -eq 1 ]; [[ "$output" == *"no new backup"* ]]
+}
+
+@test "Memory survivor: a new backup that fails verify-backup is red" {
+  maintain_fixture; export BACKUP_OK=false
+  run memory_maintain_survivor_ok
+  [ "$status" -eq 1 ]; [[ "$output" == *"verify-backup fails"* ]]
+}
+
+@test "Memory survivor: a denied launchctl query is incomplete" {
+  maintain_fixture; touch "$T/launchd/denied/$MAINTAIN"
+  run memory_maintain_survivor_ok
   [ "$status" -eq 2 ]
 }
 

@@ -50,8 +50,9 @@
 # out, or set it to `general-purpose`: a fork shares the runner's context and
 # a custom agent type brings its own system prompt. A judge that got a
 # SendMessage after launch does not count. An unofficial judge run (an
-# Agent call without the header, or `claude -p`/`codex exec`/`ollama run` in
-# Bash, whose result holds a filled-in verdict block) uses up one round of
+# Agent call without the header, or `claude -p`, `ollama run`, or a `codex
+# exec` that is not an official Codex judge run (below) in Bash, whose result
+# holds a filled-in verdict block) uses up one round of
 # the cap: practice runs would let the runner tune the work to the judges.
 # A review that only quotes the template returns no verdict, so it is free.
 #
@@ -63,12 +64,20 @@
 #     Cache: <judge dir>/<judge id>.md
 #     State: <token>
 #
-# Only results of `Agent` or `Task` calls and their background notifications
-# after the last `/goal <condition>` command count. A result with two or more
+# Only results of `Agent` or `Task` calls, their background notifications,
+# and official Codex judge runs after the last `/goal <condition>` command
+# count. An official Codex judge run is one foreground Bash call
+# `codex exec [-m <model>] [-c model_reasoning_effort=<v>] [-s read-only]
+# - 2>/dev/null <<'EOF'`, the exact prompt as the heredoc body, then `EOF`
+# (the options allowed are listed in lib/goal-judge-verdicts.jq). It is
+# checked like an Agent judge (exact prompt, State, one verdict, calibration
+# line) and counts as model family `codex`; any other `codex exec` with a
+# verdict is unofficial. A result with two or more
 # blocks counts for none. Two verdicts from one judge for one state is a
-# re-roll and fails. Judges and the overseer run only on cheap model families
-# (`RUN_GOAL_JUDGE_ALLOWED_FAMILIES`, default `sonnet haiku`): an Opus or Fable
-# judge blocks, to save tokens. Judges use at least `RUN_GOAL_JUDGE_MODELS` (2)
+# re-roll and fails. Judges and the overseer run only on allowed model families
+# (`RUN_GOAL_JUDGE_ALLOWED_FAMILIES`, default `sonnet haiku codex`): an Opus or
+# Fable judge blocks, to save tokens; Codex runs on the owner's separate
+# Codex plan, so the owner's Codex judges count. Judges use at least `RUN_GOAL_JUDGE_MODELS` (2)
 # families. When the runner's family is not cheap, a call with no `model`
 # counts as the runner's and blocks; a cheap runner may share its family with
 # judges, which still start with a fresh context.
@@ -123,8 +132,9 @@
 #   - RUN_GOAL_JUDGE_COUNT: judges needed. Default 3.
 #   - RUN_GOAL_JUDGE_MODELS: different judge model families needed. Default 2.
 #   - RUN_GOAL_JUDGE_ALLOWED_FAMILIES: model families a judge or the overseer
-#     may run on, split by spaces or commas. Default `sonnet haiku` (never the
-#     expensive ones).
+#     may run on, split by spaces or commas. Default `sonnet haiku codex`
+#     (never the expensive Claude ones). An all-Codex panel is one family:
+#     set RUN_GOAL_JUDGE_MODELS=1 for it, or mix in a Sonnet or Haiku judge.
 #   - RUN_GOAL_JUDGE_ROUNDS: judging rounds allowed per contract. Default 2,
 #     to save judge tokens. Only the owner sets it. The owner can also raise
 #     it for one goal from chat: a message of their own,
@@ -238,7 +248,7 @@ JUDGE_DIR="${RUN_GOAL_JUDGE_DIR:-$HOME/.config/agentbrew/goal-judges}"
 MIN="${RUN_GOAL_JUDGE_MIN:-8}"
 NEED="${RUN_GOAL_JUDGE_COUNT:-3}"
 MODELS="${RUN_GOAL_JUDGE_MODELS:-2}"
-ALLOWED=" $(printf '%s' "${RUN_GOAL_JUDGE_ALLOWED_FAMILIES:-sonnet haiku}" | tr -s ', \t\n' '    ' | sed 's/^ //; s/ $//') "
+ALLOWED=" $(printf '%s' "${RUN_GOAL_JUDGE_ALLOWED_FAMILIES:-sonnet haiku codex}" | tr -s ', \t\n' '    ' | sed 's/^ //; s/ $//') "
 ROUNDS="${RUN_GOAL_JUDGE_ROUNDS:-2}"
 FOCUSED="${RUN_GOAL_JUDGE_FOCUSED:-4}"
 SLACK="${RUN_GOAL_JUDGE_SLACK:-1}"
@@ -630,7 +640,7 @@ Next step: $NEXT
 Problems:
 $LIST
 Why: $WHY
-How to judge: for each contract judge, print its prompt with \`$PROMPT_CMD\` and pass it unchanged as the prompt of one fresh-context Agent call (no subagent_type, or general-purpose), each on a cheap model ($ALLOWED), $MODELS families at least, never your own expensive one. Then add a calibration line with session $SESSION_ID, the state, and the score to each judge's ## Calibration. When every judge has reported, print the overseer prompt with \`$OVERSEER_CMD\` and pass it unchanged to one more fresh Agent call, on a cheap model ($ALLOWED); it checks each judge and gives a Ruling per judge (at most 2 points from the judge's score). Every effective score needs $MIN/10 or more, within $ROUNDS rounds.
+How to judge: for each contract judge, print its prompt with \`$PROMPT_CMD\` and pass it unchanged as the prompt of one fresh-context Agent call (no subagent_type, or general-purpose), each on a cheap model ($ALLOWED), $MODELS families at least, never your own expensive one. A Codex judge instead runs as one foreground Bash call: codex exec - 2>/dev/null <<'EOF', the prompt, then EOF. Then add a calibration line with session $SESSION_ID, the state, and the score to each judge's ## Calibration. When every judge has reported, print the overseer prompt with \`$OVERSEER_CMD\` and pass it unchanged to one more fresh Agent call, on a cheap model ($ALLOWED); it checks each judge and gives a Ruling per judge (at most 2 points from the judge's score). Every effective score needs $MIN/10 or more, within $ROUNDS rounds.
 Honest exit: file each unmet finding as a task, then write Goal result: partly met (N tasks filed: <ids>) in $RETRO.${RATE:+
 Pass rate so far (score >= $MIN): $RATE.}
 Guide: run-goal references/goal-judges.md"

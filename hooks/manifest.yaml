@@ -67,6 +67,17 @@ hooks:
     agents: ["claude-code"]
     defaultEnabled: false  # PreToolUse:Bash hooks are opt-in; enable via the overlay `enabled:`
 
+  - id: no-shell-xtrace
+    description: Block shell tracing (bash -x, set -x, set -o xtrace), which prints variable values and secrets into the transcript
+    event: PreToolUse
+    matcher: Bash
+    script: checks/no-shell-xtrace.sh
+    tier: deterministic
+    verdict: block
+    sourceRule: shared-rules.md "Security and secrets" — never expose secrets
+    agents: ["claude-code"]
+    defaultEnabled: false  # PreToolUse:Bash hooks are opt-in; enable via the overlay `enabled:`
+
   - id: start-refused-caught
     description: After a start, stop the agent when the output says it was refused (lock held, already running)
     event: PostToolUse
@@ -546,6 +557,16 @@ hooks:
     verdict: block
     bypassEnvVar: HOOK_BYPASS_GOAL_RETRO_BEFORE_STOP
     sourceRule: 'skill-plugins/workflow/run-goal/SKILL.md Phase 6 (live retros skipped run-goal 1 of 2 times)'
+    agents: ["claude-code"]
+
+  - id: goal-wait-needs-background
+    description: During an active /goal, block a Stop whose last reply waits on CI while no background task runs, and point to one bounded background sleep (two blocks per wait)
+    event: Stop
+    script: checks/goal-wait-needs-background.sh
+    tier: deterministic
+    verdict: block
+    bypassEnvVar: HOOK_BYPASS_GOAL_WAIT_NEEDS_BACKGROUND
+    sourceRule: 'skill-plugins/workflow/run-goal/references/external-waits.md "Host forbids polling" (a live goal answered about 30 native Stop re-fires in chat while CI was queued, 2026-12-02)'
     agents: ["claude-code"]
 
   - id: goal-judges-before-stop

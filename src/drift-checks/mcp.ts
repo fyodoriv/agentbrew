@@ -3,6 +3,7 @@ import { getConfigServers, getStateServers } from "../agentfile.js";
 import { keepsClaudePermissions } from "../core/claude-permissions.js";
 import { logSkipped } from "../core/logger.js";
 import { MCP_INTERSECTION_AGENTS } from "../core/mcp-agent-map.js";
+import { loadManifest } from "../manifest.js";
 import { getAdapter } from "../mcp/adapters.js";
 import { sweepCatalogPins } from "../mcp/catalog-pin-sweep.js";
 import { validateMcpEnvVars } from "../mcp/mcp-setup.js";
@@ -182,7 +183,11 @@ function getMcpPermissionAgents(stateAgents: AgentConfig[]): Array<Omit<AgentCon
   return AGENT_DEFINITIONS.filter((agent) => agent.mcpPermissionsConfig && detectedNames.has(agent.name));
 }
 
-function checkMcpPermissionDriftForAgent(agent: Omit<AgentConfig, "detected">, stateNames: Set<string>): DriftItem[] {
+function checkMcpPermissionDriftForAgent(
+  agent: Omit<AgentConfig, "detected">,
+  stateNames: Set<string>,
+  managedNames?: ReadonlySet<string>,
+): DriftItem[] {
   if (!agent.mcpPermissionsConfig) return [];
   if (agent.name === "claude-code" && keepsClaudePermissions(loadState())) return [];
   const configPath = expandHome(agent.mcpPermissionsConfig.file);
@@ -209,6 +214,15 @@ function checkMcpPermissionDriftForAgent(agent: Omit<AgentConfig, "detected">, s
 
   for (const name of permissionedNames) {
     if (desiredPermissionNames.has(name)) continue;
+    if (!managedNames) {
+      drift.push({
+        agent: agent.name,
+        type: "mcp-user-added",
+        detail: `permission "mcp__${name}__*" kept because no ownership record exists`,
+      });
+      continue;
+    }
+    if (!managedNames.has(name)) continue;
     drift.push({
       agent: agent.name,
       type: "mcp-permissions",
@@ -224,7 +238,11 @@ export function checkMcpPermissionDrift(): DriftItem[] {
   if (!state) return [];
 
   const stateNames = new Set(deployableServers(state).map((server) => server.name));
-  return getMcpPermissionAgents(state.agents).flatMap((agent) => checkMcpPermissionDriftForAgent(agent, stateNames));
+  const managed = loadManifest().managedMcpServers;
+  const managedNames = managed && new Set(managed);
+  return getMcpPermissionAgents(state.agents).flatMap((agent) =>
+    checkMcpPermissionDriftForAgent(agent, stateNames, managedNames),
+  );
 }
 
 /** Check a single agent's MCP config for missing servers. */

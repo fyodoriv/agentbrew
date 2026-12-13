@@ -170,11 +170,10 @@ function handleUserModifiedAgent(opts: {
     const currentContent = readFileSync(targetPath, "utf-8");
     const migratedContent = migrateLegacyShellPermissionMarkdown(currentContent);
     if (migratedContent !== currentContent) {
-      const synced = writeIfChanged(targetPath, migratedContent, manifest);
-      if (synced && !quiet) {
+      // No manifest hash: the file stays the user's, so a later sync never takes it over (#1924).
+      if (writeIfChanged(targetPath, migratedContent) && !quiet) {
         log.log(`  ↻ ${targetAgentName}: migrated permission patterns in user-modified ${agent.name}`);
       }
-      return { synced, skipped: false };
     }
   } catch (e) {
     logSkipped("sync/agents-sync/inPlacePermissionMigration", e);

@@ -21,12 +21,39 @@ describe("run-goal CI fail-fast loop", () => {
     expect(waits).toMatch(/background-suite-fail-fast/);
   });
 
+  // agentbrew#1795: the example had no tool timeout, so the hook blocked every call that copied it.
+  it("names a Bash tool timeout the hook accepts, next to the watcher example", () => {
+    const start = waits.slice(
+      waits.indexOf("## Start or reuse an owned wait"),
+      waits.indexOf("## Act on the first failure"),
+    );
+    const stated =
+      /ci-watch-fail-fast\.sh <run-id> --repo <OWNER\/REPO>`[\s\S]{0,200}?tool `timeout` to at least\s+(\d+) ms/.exec(
+        start,
+      );
+    expect(stated).not.toBeNull();
+    const watcherDefault = /inner=(\d+)\n/.exec(hook)?.[1];
+    expect(Number(stated?.[1])).toBe(Number(watcherDefault) * 1000);
+    expect(start).toMatch(/1800 s[\s\S]{0,80}background default/);
+  });
+
+  it("has one eval that starts the watcher with the tool timeout", () => {
+    const cases = evals.filter((e) => /ci-watch-fail-fast\.sh/.test(e.prompt) && /Bash tool timeout/i.test(e.prompt));
+    expect(cases).toHaveLength(1);
+    const text = cases[0]?.expectations.join(" ") ?? "";
+    expect(text).toMatch(/2700000 ms/);
+    expect(text).toMatch(/run_in_background/);
+    expect(text).toMatch(/once/);
+  });
+
   it("writes the loop: first failure, fix, --rest for more, fold or push", () => {
     const loop = waits.slice(waits.indexOf("## Act on the first failure"));
     expect(loop).toMatch(/\*\*First failure\.\*\*/);
     expect(loop).toMatch(/never cancels the run/i);
     expect(loop).toMatch(/\*\*Fix\.\*\*[\s\S]*Do not push yet/);
     expect(loop).toMatch(/\*\*More failures\.\*\*[\s\S]*--rest/);
+    // agentbrew#1656: a foreground --rest blocked the session; a short background limit cut the wait.
+    expect(loop).toMatch(/`--rest`, in the\s+background\.[\s\S]*background timeout at least as long/);
     expect(loop).toMatch(/\*\*Fold or push\.\*\*[\s\S]*push\s+once/);
   });
 
@@ -40,6 +67,7 @@ describe("run-goal CI fail-fast loop", () => {
     expect(hook).toMatch(/run\[\[:space:\]\]\+watch/);
     expect(hook).toMatch(/--watch\)/);
     expect(hook).toMatch(/ci-watch-fail-fast\.sh/);
+    expect(hook).toMatch(/--rest in the background, with a background timeout at least/);
   });
 
   it("has one eval that replaces a full-run wait on run 46110246456", () => {

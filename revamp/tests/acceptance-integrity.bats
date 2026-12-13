@@ -2755,7 +2755,7 @@ EOF
 }
 
 @test "provenance regression: S02 date window: a future, malformed or impossible finished date is red" {
-  for d in 2027-12-06 nonsense 2026-10-32 2026-02-30 2026-1-01 ""; do
+  for d in 2027-12-06 nonsense 2026-10-32 2026-1-01 ""; do
     goal_log "$d" 0
     run story_S02
     [ "$status" -eq 1 ] || { echo "accepted finished=$d"; false; }
@@ -2763,6 +2763,17 @@ EOF
   printf '{"goal":"fixture","finished":20261101,"outcome":"success","skill_edits":0}\n' >"$REVAMP_GOAL_LOG"
   run story_S02
   [ "$status" -eq 1 ]
+}
+
+@test "provenance regression: S02 date window: reject February 30 inside the window" {
+  TODAY=2026-03-04
+  goal_log 2026-02-28 0
+  run clean_goals_28d
+  [ "$status" -eq 0 ]; [ "$output" = 1 ]
+
+  goal_log 2026-02-30 0
+  run clean_goals_28d
+  [ "$status" -eq 0 ]; [ "$output" = 0 ]
 }
 
 @test "provenance regression: S02 date window: both ends of the 4 weeks count, one day outside does not" {

@@ -1375,21 +1375,27 @@ warning names the user-scope `claude plugin uninstall` command. The check is
 read-only and does not change other marketplaces or project installations.
 Unavailable marketplace metadata is not proof that a mod was retired.
 
-### Publishing to npm
+### Releases
 
-The `Auto-release` workflow bumps the patch version on `main`, commits `release: vX.Y.Z [skip ci]`, and pushes a tag. It starts only by hand (`workflow_dispatch`), never on a push, and only when GitHub Actions is on for the repo. **npm publish is manual** (2FA OTP + maintainer credentials).
+GitHub Actions releases `main` on its own when a release is needed
+(`.github/workflows/release-on-need.yml`). Nobody runs a command.
 
-```bash
-npm login                              # once per machine — npm whoami to verify
-npm run publish:latest                 # fetch origin/main, build, publish
-npm run publish:latest -- --quick      # skip build when dist/ already matches CI
-npm run publish:latest -- --dry-run    # preflight + npm publish --dry-run
-npm run publish:latest -- --otp=123456 # required when npm prompts for 2FA
-```
+- **When**: after `CI`, `OSS Readiness` or `Revamp acceptance controls` finishes on `main`.
+  The job releases `main`'s head only when every check on it passed, including
+  `verify (ubuntu-latest)` and the leak check. Otherwise it prints why and exits green.
+- **Need**: at least one `feat`, `fix` or `perf` commit, or a breaking change, since the last `v*` tag.
+  `docs`, `chore` and `test` commits never cause a release.
+- **Version**: a breaking change bumps minor while 0.x, else major; `feat` bumps minor; `fix` and `perf` bump patch.
+  A `package.json` version above every tag was never released, so it is released as is.
+- **Output**: an annotated tag, a GitHub Release with notes from commit subjects, and the
+  `npm pack` build attached. The build takes its version from the tag; nothing is committed to `main`.
+- **Homebrew**: with the `HOMEBREW_TAP_TOKEN` secret set, the job writes `Formula/agentbrew.rb`
+  in `fyodoriv/homebrew-tap`. Without it, the job prints a notice and still succeeds.
+- **npm**: not published. npm stays frozen until the Homebrew install works.
 
-The script is worktree-safe: it `git fetch origin main --tags` and syncs `package.json` / lockfile / `src/cli.ts` from `origin/main` without checking out `main`. While publishing, `"private": true` is stripped temporarily and restored on exit (even on failure).
-
-Human-only steps: `npm login`, OTP at publish time, and explicit approval before running the command (see [rule 14](docs/editing-rules.md)).
+Run it by hand: `gh workflow run release-on-need.yml --ref main`. A re-run is safe: it
+finishes a half-done release and skips one that is already out.
+The rules live in `scripts/release-on-need.mjs` (tests: `src/release-on-need.test.ts`).
 
 See [AGENTS.md](AGENTS.md) for repo layout and editing rules.
 

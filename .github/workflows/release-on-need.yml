@@ -1,0 +1,151 @@
+name: Release on need
+
+# Releases main when a user-facing commit landed since the last tag and every
+# check on main's head passed. Rules: scripts/release-on-need.mjs. Docs: the
+# README "Releases" section and docs/ci.md.
+#
+# Safety:
+# - workflow_run always runs this file as it is on main. The job releases
+#   main's head, never the triggering run's commit, and a run started by a
+#   pull request never releases.
+# - It never commits to main: the version comes from the new tag.
+# - The only secret is HOMEBREW_TAP_TOKEN, given to the tap step alone.
+#   Without it the step prints a notice and the release still succeeds.
+on:
+  workflow_run:
+    # Each push to main starts these; whichever finishes last releases.
+    workflows: ["CI", "OSS Readiness", "Revamp acceptance controls"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # A release cut in half (tag without release) must finish, so never cancel.
+  cancel-in-progress: false
+
+permissions: {}
+
+env:
+  DO_NOT_TRACK: "1"
+  AGENTBREW_EVENTS: "0"
+
+jobs:
+  release:
+    name: Release on need
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event != 'pull_request'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      checks: read
+      statuses: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          # Tags and history decide the version.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Safe gate (every check on main's head passed)
+        id: gate
+        run: |
+          sha="$(git rev-parse HEAD)"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$sha/check-runs?per_page=100" \
+            --jq '.check_runs[] | {name, status, conclusion}' | jq -s '{check_runs: .}' > "$RUNNER_TEMP/runs.json"
+          gh api "repos/$GITHUB_REPOSITORY/commits/$sha/status" \
+            --jq '{statuses: [.statuses[] | {context, state}]}' > "$RUNNER_TEMP/statuses.json"
+          if reason="$(node scripts/release-on-need.mjs gate "$RUNNER_TEMP/runs.json" "$RUNNER_TEMP/statuses.json" "Release on need")"; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::No release for $sha: $reason"
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Need gate (a feat, fix, perf or breaking commit since the last tag)
+        id: plan
+        if: steps.gate.outputs.ok == 'true'
+        run: |
+          plan="$RUNNER_TEMP/plan.txt"
+          node scripts/release-on-need.mjs plan --notes "$RUNNER_TEMP/notes.md" | tee "$plan"
+          field() { sed -n "s/^$1=//p" "$plan"; }
+          release="$(field release)"
+          if [ "$release" != true ]; then
+            echo "::notice::No release needed: $(field reason)"
+          elif gh release view "$(field tag)" > /dev/null 2>&1; then
+            echo "::notice::$(field tag) is already released."
+            release=false
+          fi
+          grep -v '^release=' "$plan" >> "$GITHUB_OUTPUT"
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.plan.outputs.release == 'true'
+        with:
+          node-version-file: .node-version
+          cache: npm
+
+      - name: Build with the tag's version
+        if: steps.plan.outputs.release == 'true'
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          npm ci
+          # The tag is the version; package.json on main is not bumped.
+          npm version "$VERSION" --no-git-tag-version --allow-same-version
+          npm run build
+          test "$(node dist/cli.js --version)" = "$VERSION"
+          npm pack
+          test -f "agentbrew-$VERSION.tgz"
+
+      - name: Tag main's head
+        if: steps.plan.outputs.release == 'true'
+        env:
+          TAG: ${{ steps.plan.outputs.tag }}
+          SHA: ${{ steps.gate.outputs.sha }}
+        run: |
+          if git rev-parse -q --verify "refs/tags/$TAG" > /dev/null; then
+            # A re-run after a partial release: the tag must already be on this commit.
+            test "$(git rev-parse "$TAG^{commit}")" = "$SHA"
+            echo "$TAG already points at $SHA."
+            exit 0
+          fi
+          tag_object="$(gh api "repos/$GITHUB_REPOSITORY/git/tags" -f tag="$TAG" -f message="$TAG" \
+            -f object="$SHA" -f type=commit --jq .sha)"
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$TAG" -f sha="$tag_object" > /dev/null
+
+      - name: Publish the GitHub Release
+        if: steps.plan.outputs.release == 'true'
+        env:
+          TAG: ${{ steps.plan.outputs.tag }}
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          gh release create "$TAG" "agentbrew-$VERSION.tgz" --verify-tag --title "$TAG" \
+            --notes-file "$RUNNER_TEMP/notes.md"
+          echo "Released $TAG: https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Update the Homebrew formula
+        if: steps.plan.outputs.release == 'true'
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          TAG: ${{ steps.plan.outputs.tag }}
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          if [ -z "$TAP_TOKEN" ]; then
+            echo "::notice::HOMEBREW_TAP_TOKEN is not set, so fyodoriv/homebrew-tap was not updated."
+            exit 0
+          fi
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/agentbrew-$VERSION.tgz"
+          sha256="$(sha256sum "agentbrew-$VERSION.tgz" | cut -d' ' -f1)"
+          node scripts/release-on-need.mjs formula "$VERSION" "$url" "$sha256" > "$RUNNER_TEMP/agentbrew.rb"
+          path="repos/fyodoriv/homebrew-tap/contents/Formula/agentbrew.rb"
+          args=(-X PUT "$path" -f message="agentbrew $VERSION" -f content="$(base64 -w0 "$RUNNER_TEMP/agentbrew.rb")")
+          # An update must name the file's current blob; a 404 means a new file.
+          old_sha="$(GH_TOKEN="$TAP_TOKEN" gh api "$path" --jq .sha 2> /dev/null || true)"
+          if [[ "$old_sha" =~ ^[0-9a-f]{40}$ ]]; then args+=(-f sha="$old_sha"); fi
+          GH_TOKEN="$TAP_TOKEN" gh api "${args[@]}" > /dev/null
+          echo "Updated fyodoriv/homebrew-tap Formula/agentbrew.rb to $VERSION." >> "$GITHUB_STEP_SUMMARY"

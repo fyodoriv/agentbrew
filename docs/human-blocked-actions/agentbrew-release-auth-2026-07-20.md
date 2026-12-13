@@ -1,8 +1,13 @@
 # Human-blocked action: restore agentbrew release authentication
 
 > Update 2026-11-10: GitHub Actions is on for `fyodoriv/agentbrew` ([`docs/ci.md`](../ci.md)). The text below records the state on 2026-07-20.
+>
+> Update 2026-12-13: retired. Releases are automatic (README "Releases",
+> `.github/workflows/release-on-need.yml`). The `Auto-release` workflow and
+> `npm run publish:latest` are gone, and npm is not published. See
+> "Resolution" below.
 
-**Status**: pending
+**Status**: resolved (2026-12-13)
 **Filed**: 2026-07-20
 **TASKS.md entry**: restore-agentbrew-release-automation
 
@@ -88,3 +93,10 @@ trusted-publisher path removes the interactive OTP dependency.
 
 ## Resolution
 
+Resolved on 2026-12-13 by GitHub issue #1467. No human step remains for a
+GitHub Release: `release-on-need.yml` tags and releases `main` after every
+check on it passes, with no version-bump commit. npm publishing is retired
+(npm stays frozen until the Homebrew install works), so `npm login` and the
+OTP are no longer needed. The one open owner step is the
+`HOMEBREW_TAP_TOKEN` secret (revamp decision D3); until it exists, releases
+skip the Homebrew formula with a notice.

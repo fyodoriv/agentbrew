@@ -30,6 +30,10 @@ jobs:
       - name: Test
         run: npm test
 
+      - name: Stamp the tag's version
+        # Releases never bump package.json on main; the tag is the version.
+        run: npm version "${GITHUB_REF_NAME#v}" --no-git-tag-version --allow-same-version
+
       - name: Build
         run: npm run build
 
@@ -43,6 +47,6 @@ jobs:
           echo "Tag: $EXPECTED, Binary: $ACTUAL"
           [ "$EXPECTED" = "$ACTUAL" ] || { echo "ERROR: version mismatch"; exit 1; }
 
-      # The version bump runs via .github/workflows/auto-publish.yml, started by hand.
-      # Manual releases: npm run release [patch|minor|major] (see scripts/release.sh).
-      # This workflow only verifies that tagged releases have correct dist output.
+      # Releases are cut by .github/workflows/release-on-need.yml. Its tags come
+      # from the workflow token, which starts no other workflow, so this check
+      # runs for tags a person pushes. It only verifies the tagged dist output.

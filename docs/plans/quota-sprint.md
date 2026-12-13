@@ -29,3 +29,15 @@ Plan: verify host sources, implement bounded admission and the opt-in timer, run
 A changing worker count no longer blocks the burn rate ([#1808](https://github.com/fyodoriv/agentbrew/issues/1808)). The rate uses the mean of the two working-agent counts. Claude's weekly row starts from the recorded field rate until two samples give a fresh one.
 
 The macOS admission threshold is 3 queued hosted jobs across the owner’s repositories. Linux and self-hosted jobs consume zero hosted macOS slots. Per-push measurements group jobs by PR head SHA. File-backed tasks keep their task ID and Orca worktree instance receipt through cleanup.
+
+## Claude model by pace
+
+Hypothesis: choosing Opus for automatic Claude workers while weekly use is below the pace target raises Claude weekly use toward 95% at reset without crossing it ([#1823](https://github.com/fyodoriv/agentbrew/issues/1823)).
+
+Measurement: `python3 -B skill-plugins/workflow/quota-sprint/tests/automatic.py`, then the `claude model=... reason=...` lines in `schedule.log` and weekly used % at the reset checkpoint.
+
+Success: fixture used 50 / target 86 picks Opus; used 90 / target 86 picks Sonnet. Live weekly use ends between 85% and 95% at reset.
+
+Pivot: if weekly use passes 95% before reset, switch to Sonnet once use is within 5 points of the target.
+
+Anchor: the pacing design in [#1760](https://github.com/fyodoriv/agentbrew/pull/1760), 2026.

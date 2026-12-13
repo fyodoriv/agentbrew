@@ -8,7 +8,7 @@ import { logSkipped } from "./core/logger.js";
 const MANIFEST_PATH = join(homedir(), ".config", "agentbrew", "manifest.json");
 
 export interface Manifest {
-  /** Manifest-scoped exact links deployed from declared local folders or owner-preserving catalog selections. */
+  /** Manifest-scoped destination and source of each successfully deployed skill link. */
   localSkillLinks?: Record<string, string>;
   /** Exact owner destinations encountered by receipt-managed skill sync. Protection ends
    * when the destination is absent; these paths never grant write ownership. */
@@ -29,6 +29,9 @@ export interface Manifest {
   /** The Claude Code `statusLine` value agentbrew wrote last (src/sync/statusline-sync.ts).
    *  A different value in settings.json is the user's own and is kept. */
   managedStatusLine?: unknown;
+  /** Claude Code `sandbox.network.allowUnixSockets` entries agentbrew added (src/sync/sandbox-sync.ts).
+   *  An entry listed here but gone from settings.json was removed by the user and is not added again. */
+  managedSandboxSockets?: string[];
   /** Server names that the sync-time mcpm bridge tried to install via
    *  `mcpm install <name>` but mcpm could not resolve (server not in
    *  mcpm's registry). Skipped on subsequent syncs to avoid the

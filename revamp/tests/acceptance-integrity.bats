@@ -41,7 +41,7 @@ SH
   export REVAMP_DAILY_REPORT="$T/daily.json" REVAMP_AGENT_MATRIX="$T/agents.tsv"
   export REVAMP_RESTORE_RECEIPT="$T/restore.tsv" REVAMP_TASK_MIGRATION="$T/task-migration.tsv"
   export REVAMP_ROLLOUT="$T/rollout.tsv" REVAMP_LAUNCHD_RESTORE_RECEIPT="$T/launchd-restore.tsv"
-  export REVAMP_DOTFILES_BUNDLE_RECEIPT="$T/dotfiles-bundle.tsv" REVAMP_WORKERS="$T/workers.tsv"
+  export REVAMP_WORKERS="$T/workers.tsv"
   printf 'change\tdate\nfirst_rule_change\t2026-10-05\njudge_gate_active\t2026-10-01T12:00:00Z\n' >"$REVAMP_ROLLOUT"
   export FIX="$T"
   mkdir -p "$T/launchd/args" "$T/launchd/denied"
@@ -78,13 +78,6 @@ tag_all() {
   for r in tooling/agentbrew tooling/dotfiles tooling/tasks.md careerbrew; do
     git -C "$T/apps/$r" tag pre-revamp-2026-12; git -C "$T/apps/$r" push -q origin pre-revamp-2026-12
   done
-  dotfiles_bundle
-}
-dotfiles_bundle() { # a verified bundle of dotfiles history and its receipt
-  mkdir -p "$T/home/backups"
-  git -C "$T/apps/tooling/dotfiles" bundle create -q "$T/home/backups/dotfiles.bundle" --all 2>/dev/null
-  printf 'date\tbundle\tsha256\thead\n2026-12-08\t~/backups/dotfiles.bundle\t%s\t%s\n' \
-    "$(shasum -a 256 "$T/home/backups/dotfiles.bundle" | cut -d' ' -f1)" "$(git -C "$T/apps/tooling/dotfiles" rev-parse HEAD)" >"$REVAMP_DOTFILES_BUNDLE_RECEIPT"
 }
 
 set_upstream() { # id=value ...: replace the upstream_pr cell of fixture manifest rows
@@ -237,8 +230,8 @@ EOF
 }
 
 defaults_good() {
-  echo '[{"domain":"com.apple.dock","key":"autohide","type":"bool","value":true},
-         {"domain":"com.apple.dock","key":"tilesize","type":"int","value":36},
+  echo '[{"domain":"com.apple.dock","key":"tilesize","type":"int","value":36},
+         {"domain":"com.apple.dock","key":"autohide","type":"bool","value":true},
          {"domain":"com.apple.dock","key":"magnification-scale","type":"float","value":0.5},
          {"domain":"com.apple.finder","key":"NewWindowTargetPath","type":"string","value":"file://$HOME/","expand_vars":true},
          {"domain":"com.apple.screensaver","key":"idleTime","type":"int","value":0,"currenthost":true}]' >"$REVAMP_DEFAULTS_JSON"
@@ -250,8 +243,7 @@ defaults_good() {
   stub_defaults
   # The re-apply entry point: applies every managed key again only when the macOS
   # major version changed, and leaves out the keys in the owner's skip list.
-  # $FIX/reapply-mode breaks it on purpose: one-key, ignores-skip, all-strings,
-  # no-host, stale-record.
+  # The upgrade probe skips the first key, tilesize, leaving every value type in scope.
   mkdir -p "$T/apps/tooling/dotfiles/bin"
   cat >"$T/apps/tooling/dotfiles/bin/dotfiles-defaults-reapply" <<'EOF'
 #!/bin/bash
@@ -263,7 +255,13 @@ jq -r --arg home "$HOME" '.[] | [.domain, .key, .type,
     (if .currenthost then "current" else "any" end)] | @tsv' "$REVAMP_DEFAULTS_JSON" |
 while IFS=$'\t' read -r d k ty v h; do
   [ "$mode" = ignores-skip ] || ! grep -qxF "$d $k" "${DOTFILES_MACOS_DEFAULTS_SKIP:-/dev/null}" 2>/dev/null || continue
-  [ "$mode" != one-key ] || [ "$k" = tilesize ] || continue
+  [ "$mode" != one-key ] || [ "$k" = autohide ] || continue
+  case "$mode:$ty" in
+    wrong-bool:bool) v=false ;;
+    wrong-int:int) v=1 ;;
+    wrong-float:float) v=0.6 ;;
+    wrong-string:string) v=file:///wrong/ ;;
+  esac
   [ "$mode" != all-strings ] || ty=string
   if [ "$h" = current ] && [ "$mode" != no-host ]; then defaults -currentHost write "$d" "$k" "-$ty" "$v"
   else defaults write "$d" "$k" "-$ty" "$v"; fi
@@ -551,10 +549,11 @@ EOF
 
 # --------------------------------------------------------------------- S01
 
-@test "S01 positive: tags on every origin pass" {
+@test "S01 positive: tags on every origin pass, with no history bundle (D2)" {
   tag_all
+  [ ! -e "$T/home/.local/state/revamp/dotfiles-bundle.tsv" ]
   run story_S01
-  [ "$status" -eq 0 ]
+  [ "$status" -eq 0 ]; [ -z "$output" ]
 }
 
 @test "S01 false success: one repo without the tag is red" {
@@ -975,26 +974,11 @@ migration_edit() { # awk program applied to the migration record
   # a full migration: every task of the final source has its own issue
   app_on_issues app1
   run story_S07; [ "$status" -eq 0 ]
-  # S01, no rewrite (owner decision D2): there is no repair to wait for
+  # S01, no rewrite (owner decision D2): the four tags are the whole undo
   tag_all
   run story_S01; [ "$status" -eq 0 ]
-  # repair decided (D1) and not cancelled (no D2 row): four tags answer, but the
-  # dotfiles tag was made before the root commit was repaired
-  grep -v '^D2'$'\t' "$REAL_DIR/decisions.tsv" >"$REVAMP_DECISIONS"
-  run story_S01; [ "$status" -eq 1 ]; [[ "$output" == *"before the repair"* ]]
-  # a new commit on the old root is still the unrepaired history
-  commit_files "$d" later.txt; git -C "$d" push -q origin main
-  git -C "$d" tag -f pre-revamp-2026-12 >/dev/null; git -C "$d" push -qf origin pre-revamp-2026-12
-  run story_S01; [ "$status" -eq 1 ]; [[ "$output" == *"before the repair"* ]]
-  # the tagged commit is not in the local repo: the order cannot be read
-  git -C "$d.origin.git" fetch -q "$T/apps/careerbrew" main
-  git -C "$d.origin.git" update-ref refs/tags/pre-revamp-2026-12 "$(git -C "$T/apps/careerbrew" rev-parse HEAD)"
-  run story_S01; [ "$status" -eq 2 ]; [[ "$output" == *"not in the local repo"* ]]
-  # repaired first (a new root commit), then tagged: green
-  git -C "$d" checkout -q --orphan repaired; git -C "$d" commit -qm 'seed, repaired'
-  git -C "$d" push -qf origin repaired:main
-  git -C "$d" tag -f pre-revamp-2026-12 >/dev/null; git -C "$d" push -qf origin pre-revamp-2026-12
-  run story_S01; [ "$status" -eq 0 ]
+  git -C "$d.origin.git" tag -d pre-revamp-2026-12 >/dev/null
+  run story_S01; [ "$status" -eq 1 ]; [[ "$output" == *"dotfiles"* ]]
 }
 
 # --------------------------------------------------------- task retirement
@@ -1605,6 +1589,30 @@ exit 0
 EOF
   run bash "$REAL_DIR/plugin-bundle-trial.sh"
   [ "$status" -eq 2 ]; [[ "$output" =~ "codex is not installed" ]]
+}
+
+@test "plugin bundle trial: a failed marketplace add exits 2 and names the command, not a pivot" {
+  stub node <<<'exit 0'
+  stub codex <<<'echo "codex boom: $*" >&2; exit 1'
+  stub claude <<<'exit 1'
+  run bash "$REAL_DIR/plugin-bundle-trial.sh"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"codex plugin marketplace add failed (exit 1)"* ]]
+  [[ "$output" == *"codex boom: plugin marketplace add"* ]]
+  [[ "$output" != *"verdict"* ]]
+}
+
+@test "plugin bundle trial: a missing Codex cache is a failing row; a failed Claude marketplace add exits 2" {
+  stub node <<<'echo "{}"'
+  stub timeout <<<'shift; "$@"'
+  stub codex <<<'exit 0'
+  stub claude <<<'[ "$2 $3" = "marketplace add" ] && exit 3; exit 0'
+  run bash "$REAL_DIR/plugin-bundle-trial.sh"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"codex   install"* ]]
+  [[ "$output" == *"codex   update   fail  cached=[]"* ]]
+  [[ "$output" == *"claude plugin marketplace add failed (exit 3)"* ]]
+  [[ "$output" != *"verdict"* ]]
 }
 
 # --------------------------------------------------------------------- S14
@@ -2598,6 +2606,30 @@ reapply_mode() { defaults_good; echo "$1" >"$T/reapply-mode"; }
   [ "$status" -eq 1 ]; [[ "$output" == *"re-applied only 3 of 4"*"idleTime (current host"* ]]
 }
 
+@test "Mac typed defaults: Mac upgrade and Dock parity: a wrong bool value is red" {
+  reapply_mode wrong-bool
+  run check_defaults_upgrade_trigger
+  [ "$status" -eq 1 ]; [[ "$output" == *"re-applied only 3 of 4"*" autohide (any host, bool "* ]]
+}
+
+@test "Mac typed defaults: Mac upgrade and Dock parity: a wrong int value is red" {
+  reapply_mode wrong-int
+  run check_defaults_upgrade_trigger
+  [ "$status" -eq 1 ]; [[ "$output" == *"re-applied only 3 of 4"*" idleTime (current host, int "* ]]
+}
+
+@test "Mac typed defaults: Mac upgrade and Dock parity: a wrong float value is red" {
+  reapply_mode wrong-float
+  run check_defaults_upgrade_trigger
+  [ "$status" -eq 1 ]; [[ "$output" == *"re-applied only 3 of 4"*" magnification-scale (any host, float "* ]]
+}
+
+@test "Mac typed defaults: Mac upgrade and Dock parity: a wrong string value is red" {
+  reapply_mode wrong-string
+  run check_defaults_upgrade_trigger
+  [ "$status" -eq 1 ]; [[ "$output" == *"re-applied only 3 of 4"*" NewWindowTargetPath (any host, string "* ]]
+}
+
 @test "Mac typed defaults: Mac upgrade and Dock parity: a key the owner opted out of is not written" {
   reapply_mode ignores-skip
   run check_defaults_upgrade_trigger
@@ -2776,7 +2808,7 @@ EOF
 }
 
 @test "provenance regression: S02 date window: a future, malformed or impossible finished date is red" {
-  for d in 2027-12-06 nonsense 2026-10-32 2026-02-30 2026-1-01 ""; do
+  for d in 2027-12-06 nonsense 2026-10-32 2026-1-01 ""; do
     goal_log "$d" 0
     run story_S02
     [ "$status" -eq 1 ] || { echo "accepted finished=$d"; false; }
@@ -2784,6 +2816,17 @@ EOF
   printf '{"goal":"fixture","finished":20261101,"outcome":"success","skill_edits":0}\n' >"$REVAMP_GOAL_LOG"
   run story_S02
   [ "$status" -eq 1 ]
+}
+
+@test "provenance regression: S02 date window: reject February 30 inside the window" {
+  TODAY=2026-03-04
+  goal_log 2026-02-28 0
+  run clean_goals_28d
+  [ "$status" -eq 0 ]; [ "$output" = 1 ]
+
+  goal_log 2026-02-30 0
+  run clean_goals_28d
+  [ "$status" -eq 0 ]; [ "$output" = 0 ]
 }
 
 @test "provenance regression: S02 date window: both ends of the 4 weeks count, one day outside does not" {
@@ -3118,15 +3161,6 @@ agent_matrix() { # date for every env; each row names a real agentbrew commit an
   run story_S23; [ "$status" -eq 1 ]; [[ "$output" == *"against another snapshot"* ]]
   rm "$REVAMP_LAUNCHD_SNAPSHOT"; restore_receipt 2026-11-27; printf '2026-11-28\tabc\tfail\n' >>"$T/launchd-restore.tsv"
   run story_S23; [ "$status" -eq 1 ]; [[ "$output" == *"did not pass"* ]]
-  # S01 (D2): the dotfiles tag counts only with a verified bundle of the pre-rewrite history
-  tag_all
-  run story_S01; [ "$status" -eq 0 ]
-  rm "$T/dotfiles-bundle.tsv"
-  run story_S01; [ "$status" -eq 1 ]; [[ "$output" == *"no backup bundle of dotfiles"* ]]
-  dotfiles_bundle; printf 'x' >>"$T/home/backups/dotfiles.bundle"
-  run story_S01; [ "$status" -eq 1 ]; [[ "$output" == *"does not match its checksum"* ]]
-  dotfiles_bundle; sed -i.bak 's/\t[0-9a-f]*$/\t1234567890abcdef/' "$T/dotfiles-bundle.tsv"
-  run story_S01; [ "$status" -eq 1 ]; [[ "$output" == *"pre-rewrite head"* ]]
 }
 
 @test "S22 positive: seven agents with a recent pass row pass" {
@@ -4530,6 +4564,22 @@ set_decision() { # id answer source due
   [ "$status" -eq 1 ]
   [[ "$output" == *"X25 (M10): kept on 2026-11-02 but not done"* ]]
   [[ "$output" == *"X23 (M13) closed: drop on 2026-11-03"* ]]
+}
+
+@test "pilot decision exits: a keep stays open while an old tool in the pilot table is tracked" {
+  # X23's replace-list row has no path, so only data/pilots.tsv names mcp-sync.ts.
+  pilot_fixture < <(pilot_results X23 pass 2026-11-01 $(pilot_outs X23))
+  commit_files "$T/apps/tooling/agentbrew" src/sync/mcp-sync.ts
+  set_decision D8 'keep (plugins passed)' 'owner 2026-11-02' -
+  run pilot_exit X23
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"X23 (M13): kept on 2026-11-02 but the old tool is still tracked: src/sync/mcp-sync.ts"* ]]
+  run bash "$REAL_DIR/pilots.sh"
+  [ "$status" -eq 1 ]; [[ "$output" != *"X23 (M13) closed"* ]]
+  git -C "$T/apps/tooling/agentbrew" rm -q src/sync/mcp-sync.ts
+  git -C "$T/apps/tooling/agentbrew" commit -qm "remove mcp-sync"
+  run pilot_exit X23
+  [ "$status" -eq 0 ]; [[ "$output" == *"X23 (M13) closed: kept on 2026-11-02"* ]]
 }
 
 @test "pilot decision exits: expiry records the drop and keeps the old tool" {

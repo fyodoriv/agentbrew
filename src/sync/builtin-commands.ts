@@ -11,8 +11,22 @@ import { expandHome } from "../utils.js";
  * (tsup copies it). Undefined when neither exists.
  */
 export function builtinCommandsDir(): string | undefined {
-  const candidates = [join(import.meta.dirname, "commands"), join(import.meta.dirname, "..", "..", "commands")];
-  return candidates.find((dir) => existsSync(join(dir, "agentbrew.md")));
+  return builtinCommandsDirFor(import.meta.dirname);
+}
+
+/**
+ * Pick the built-in commands folder for code running in `moduleDir`, in this
+ * order (the same order `instructions-sync.ts` uses for `templates/`, #1495):
+ * - the git checkout around a built `dist/`: `git pull` updates its
+ *   `commands/`, but `dist/commands` stays a copy from the last build (#1835)
+ * - `dist/commands` with no checkout around it: the npm bundle
+ * - dev layout: `commands/` two dirs up from `src/sync/`
+ */
+export function builtinCommandsDirFor(moduleDir: string): string | undefined {
+  const hasCommands = (dir: string) => existsSync(join(dir, "agentbrew.md"));
+  const parent = join(moduleDir, "..");
+  if (existsSync(join(parent, ".git")) && hasCommands(join(parent, "commands"))) return join(parent, "commands");
+  return [join(moduleDir, "commands"), join(moduleDir, "..", "..", "commands")].find(hasCommands);
 }
 
 /** Names of the built-in commands, without `.md`. */

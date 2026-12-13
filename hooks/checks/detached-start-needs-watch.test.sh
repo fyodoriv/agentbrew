@@ -152,5 +152,50 @@ check "sed e flag with an ampersand still blocked" 2 "sed 's/x/sleep 9 \&/e' f" 
 check "assignment prefix to a command still blocked" 2 "EDITOR='x &' git commit" false
 check "bash -c with a quoted detach still blocked" 2 "bash -c \"sleep 9 &\"" false
 check "bare sleep detach still blocked" 2 "sleep 100 &" false
+# A cat heredoc that writes a text file (a PR body) is text, even with code
+# spans in it or a script run next to it (#1831). A body that can run code,
+# a file a later command runs, and a heredoc piped on stay code.
+check "unquoted heredoc to a file with a prose ampersand ok" 0 "cat > body.md <<EOF
+Thanks to Ann & Bob.
+EOF" false
+check "quoted heredoc body with code spans and an ampersand ok" 0 "cat > body.md <<'EOF'
+Ann & Bob fixed \`npm test\` and \$(x).
+EOF
+gh pr create --body-file body.md" false
+check "PR body heredoc then a script run ok" 0 "cat > \"\$TMPDIR/body.md\" <<EOF
+Ann & Bob
+EOF
+heavy-run npm test" false
+check "PR body heredoc then a command substitution ok" 0 "cat <<'EOF' > b.md
+Ann & Bob, see \`x\`.
+EOF
+gh pr create --body-file b.md --head \"\$(git branch --show-current)\"" false
+check "unquoted heredoc with a backtick detach blocked" 2 "cat > body.md <<EOF
+\`sleep 9 &\`
+EOF" false
+check "heredoc to a script that runs blocked" 2 "cat > t.sh <<'EOF'
+sleep 9 &
+EOF
+bash t.sh" false
+check "heredoc to a text file that runs blocked" 2 "cat > n.md <<'EOF'
+sleep 9 &
+EOF
+heavy-run true; bash n.md" false
+check "cat heredoc piped to a shell blocked" 2 "cat <<'EOF' | bash
+sleep 9 &
+EOF
+heavy-run true" false
+check "cat heredoc into a process substitution blocked" 2 "cat > >(sh) <<'EOF'
+sleep 9 &
+EOF
+heavy-run true" false
+check "text file piped to a shell later blocked" 2 "cat > n.md <<'EOF'
+sleep 9 &
+EOF
+heavy-run true; cat n.md | sh" false
+check "PR body heredoc then a real detach blocked" 2 "cat > body.md <<'EOF'
+Ann & Bob
+EOF
+nohup y &" false
 [ "$FAIL" = 0 ] && echo "detached-start-needs-watch: all passed"
 exit $FAIL

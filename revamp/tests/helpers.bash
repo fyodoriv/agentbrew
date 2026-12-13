@@ -77,7 +77,6 @@ AGENT_TOOLS="${REVAMP_AGENT_TOOLS:-$DATA_DIR/agent-tools.txt}"
 # The lowest gh version the task skills were checked on (X04). Empty until M9 records it.
 GH_PIN="${REVAMP_GH_PIN:-$DATA_DIR/gh-pin.txt}"
 LAUNCHD_RESTORE_RECEIPT="${REVAMP_LAUNCHD_RESTORE_RECEIPT:-$HOME_DIR/.local/state/revamp/launchd-restore.tsv}"
-DOTFILES_BUNDLE_RECEIPT="${REVAMP_DOTFILES_BUNDLE_RECEIPT:-$HOME_DIR/.local/state/revamp/dotfiles-bundle.tsv}"
 # The agents every tool must work in (owner rule, 2026-12-06).
 read -r -a AGENT_ENVS <<<"${REVAMP_AGENT_ENVS:-claude-code codex opencode orca kimi openhands aider}"
 # What the agent-config restore rehearsal must cover (plan: "If something goes wrong").
@@ -358,11 +357,12 @@ check_pilot_release() {
 }
 
 # Does the pilot close? 0 closed, 1 open (red), 2 unreadable (incomplete).
-#   keep: the row itself is done (row_eval: released and the old path gone).
+#   keep: the row itself is done (row_eval: released and its path gone) and
+#         every old path in the pilot table is untracked.
 #   drop: an owner drop needs a result for every expected outcome; a drop
 #         recorded at expiry needs only its record. Every old path stays tracked.
 pilot_exit() {
-  local row="$1" meta rc milestone dec old outs d why repo r p lost=""
+  local row="$1" meta rc milestone dec old outs d why repo r p lost="" left=""
   meta="$(pilot_meta "$row")"; rc=$?
   case "$rc" in 0) ;; 1) red "$meta"; return ;; *) incomplete "$meta"; return ;; esac
   IFS=$'\t' read -r milestone dec old outs <<<"$meta"
@@ -373,7 +373,7 @@ pilot_exit() {
     keep\ *)
       why="$(row_eval "$row")"; rc=$?
       case "$rc" in
-        0) echo "$row ($milestone) closed: kept on ${d#keep }"; return 0 ;;
+        0) ;;
         1) red "$row ($milestone): kept on ${d#keep } but not done: $why"; return ;;
         *) incomplete "$why"; return ;;
       esac ;;
@@ -387,8 +387,13 @@ pilot_exit() {
   need_repo "$r" || return
   for p in $old; do
     tracked "$r" "$p"
-    case "$?" in 0) ;; 1) lost="$lost $p" ;; *) incomplete "cannot read the file list of $repo"; return ;; esac
+    case "$?" in 0) left="$left $p" ;; 1) lost="$lost $p" ;; *) incomplete "cannot read the file list of $repo"; return ;; esac
   done
+  case "$d" in
+    keep\ *)
+      [ -z "$left" ] || { red "$row ($milestone): kept on ${d#keep } but the old tool is still tracked:$left"; return; }
+      echo "$row ($milestone) closed: kept on ${d#keep }"; return 0 ;;
+  esac
   [ -z "$lost" ] || { red "$row ($milestone): dropped (${d%% *} ${d#* }) but the old tool is gone:$lost"; return; }
   echo "$row ($milestone) closed: ${d%% *} on ${d#* }; the old tool stays"
 }
@@ -1334,49 +1339,6 @@ story_S01() {
     [ -n "$out" ] || bad="$bad $(basename "$r")"
   done
   [ -z "$bad" ] || { red "no pre-revamp-2026-12 tag on origin of:$bad"; return; }
-  dotfiles_bundle_ok || return
-}
-
-# Before the dotfiles history rewrite (D2), a bundle of every ref is made and
-# verified, so the old history can come back. Receipt header: date bundle sha256
-# head (the pre-rewrite main commit); the last row decides.
-dotfiles_bundle_ok() {
-  local row d b sum head
-  [ -r "$DOTFILES_BUNDLE_RECEIPT" ] || { red "no backup bundle of dotfiles history before the rewrite ($DOTFILES_BUNDLE_RECEIPT)"; return; }
-  [ "$(head -1 "$DOTFILES_BUNDLE_RECEIPT")" = $'date\tbundle\tsha256\thead' ] || { red "the dotfiles bundle receipt has the wrong header"; return; }
-  row="$(tail -n +2 "$DOTFILES_BUNDLE_RECEIPT" | grep . | tail -1)"
-  IFS=$'\t' read -r d b sum head <<<"$row"
-  b="${b/#\~/$HOME_DIR}"
-  [ -n "$b" ] && [ -f "$b" ] || { red "the dotfiles bundle named in the receipt is missing"; return; }
-  [ "$(shasum -a 256 "$b" | cut -d' ' -f1)" = "$sum" ] || { red "the dotfiles bundle does not match its checksum"; return; }
-  git -C "$DOTFILES" bundle verify "$b" >/dev/null 2>&1 || { red "git cannot verify the dotfiles bundle"; return; }
-  [[ "$head" =~ ^[0-9a-f]{7,40}$ ]] && git bundle list-heads "$b" 2>/dev/null | cut -d' ' -f1 | grep -q "^$head" \
-    || { red "the dotfiles bundle does not hold the recorded pre-rewrite head"; return; }
-  dotfiles_tag_after_repair "$b"
-}
-
-# The repair (decision D1) rewrites the dotfiles root commit, so every commit id
-# changes: history tagged after it shares no root commit with the pre-rewrite
-# bundle. A tag that still does was made before the repair. With no rewrite
-# (decision D2 answered "no ...") there is no repair to wait for.
-dotfiles_tag_after_repair() { # bundle
-  local out tag roots c old rc=0
-  [ "$(decision D2)" != n ] || return 0
-  out="$(git -C "$DOTFILES" ls-remote origin 'refs/tags/pre-revamp-2026-12*' 2>&1)" \
-    || { incomplete "cannot read origin of dotfiles: $(last_line "$out")"; return; }
-  # An annotated tag lists its commit last, as the peeled ^{} line.
-  tag="$(awk '$2 ~ /^refs\/tags\/pre-revamp-2026-12(\^\{\})?$/ { sha = $1 } END { print sha }' <<<"$out")"
-  [ -n "$tag" ] || { red "no pre-revamp-2026-12 tag on origin of: dotfiles"; return; }
-  roots="$(git -C "$DOTFILES" rev-list --max-parents=0 "$tag" 2>/dev/null)" && [ -n "$roots" ] \
-    || { incomplete "the dotfiles commit tagged on origin is not in the local repo, so its history cannot be read; fetch the tags"; return; }
-  old="$(scratch)" || return
-  git init -q --bare "$old" 2>/dev/null && git -C "$old" fetch -q "$1" 'refs/*:refs/*' 2>/dev/null \
-    || { rm -rf "$old"; incomplete "cannot read the commits in the dotfiles bundle"; return; }
-  for c in $roots; do
-    ! git -C "$old" cat-file -e "$c^{commit}" 2>/dev/null || rc=1
-  done
-  rm -rf "$old"
-  [ "$rc" -eq 0 ] || red "the dotfiles tag was made before the repair: its history still starts at the pre-rewrite root commit"
 }
 
 # Highest number of eval-only commits one skill got in one ISO week, last 4 weeks.

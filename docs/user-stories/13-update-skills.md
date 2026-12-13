@@ -31,6 +31,8 @@ agentbrew sync --pull               # equivalent — fetch latest from all sourc
 
 This pulls the latest from every tracked source (git pull for repos, rescan for local folders), **re-copies updated skill files** to the installed-skills staging directory, updates the lock file with new SHAs, and re-syncs to all agents.
 
+A skill you installed from a local folder (`agentbrew install <name> --from <dir>`) needs no pull: plain `agentbrew sync` re-copies it whenever the folder's files change.
+
 Your personal config is preserved — manual edits to agent configs, user-added MCP servers, and custom rules are never overwritten.
 
 ## Update a single skill

@@ -21,6 +21,9 @@
 #
 # **What does NOT get blocked**:
 #   - `git add **/__storyshots__/*.png` — storybook visual baselines
+#   - `git add web/visual/__screenshots__/home-linux.png` and
+#     `git add e2e/home.spec.ts-snapshots/home-linux.png` — Playwright
+#     `toHaveScreenshot` baselines (approved visual-regression pictures)
 #   - `git add docs/architecture.svg` — SVG is text, not a binary screenshot
 #   - `git add public/favicon.png` — root-level brand assets (small + stable)
 #   - `git add fixtures/test-image.png` — test data tied to a `.test.` neighbor
@@ -87,7 +90,8 @@ while IFS= read -r file; do
     *__storyshots__/*|*/__storyshots__/*) continue ;;  # storybook baselines
     *favicon*|*/favicon*) continue ;;                   # brand assets
     *fixtures/*|*/fixtures/*) continue ;;               # test fixtures
-    *snapshots/*|*/snapshots/*) continue ;;             # jest/vitest snapshots
+    *snapshots/*|*/snapshots/*) continue ;;             # jest/vitest snapshots, Playwright <spec>.ts-snapshots/
+    *__screenshots__/*) continue ;;                     # Playwright toHaveScreenshot baselines
   esac
   if grep -qiE "$BINARY_REGEX" <<<"$file"; then
     BLOCKED_FILES="$BLOCKED_FILES $file"
@@ -98,7 +102,7 @@ EOF
 
 if [ -n "$BLOCKED_FILES" ]; then
   verdict_block "$HOOK_ID" "Binary screenshots committed to repo compound forever (200 PNGs × 200KB = 40MB in every clone). Blocked files:$BLOCKED_FILES.
-Canonical alternative: upload to GitHub via the PR body (drag-drop image into the body editor; GitHub hosts it). For storybook visual baselines, put under \`__storyshots__/\`. Bypass: HOOK_BYPASS_NO_BINARY_SCREENSHOTS=1."
+Canonical alternative: upload to GitHub via the PR body (drag-drop image into the body editor; GitHub hosts it). For visual-regression baselines, put them under \`__storyshots__/\`, \`__screenshots__/\` or a Playwright \`<spec>-snapshots/\` folder. Bypass: HOOK_BYPASS_NO_BINARY_SCREENSHOTS=1."
 fi
 
 verdict_allow "$HOOK_ID" "all binary images exempt-located"

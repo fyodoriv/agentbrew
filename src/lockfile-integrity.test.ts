@@ -76,6 +76,11 @@ describe("npm lockfile integrity gate", () => {
 
   afterEach(() => rmSync(cwd, { recursive: true, force: true }));
 
+  it("checks scheduled runs against the default branch", () => {
+    git(["update-ref", "refs/remotes/origin/main", commit]);
+    expect(checkHosted("schedule", {}).status).toBe(0);
+  });
+
   it("refuses a new hash for a locked package version without printing the hashes", () => {
     writeLock({ ...baseline, [path]: { ...packageRecord, integrity: thirdHash } });
     const result = check();

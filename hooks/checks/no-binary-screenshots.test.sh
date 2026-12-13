@@ -72,6 +72,21 @@ TEST7_EXIT=$(echo "$TEST7_INPUT" | bash "$SCRIPT" 2>/dev/null; echo $?)
 TEST7_EXIT=$(echo "$TEST7_EXIT" | tail -1)
 assert_exit_code "Test 7 (svg allowed)" 0 "$TEST7_EXIT"
 
+check_add() { # $1 label, $2 expected exit, $3 git add command
+  local input rc
+  input="$(jq -cn --arg cmd "$3" '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$cmd}}')"
+  rc=$(printf '%s' "$input" | bash "$SCRIPT" >/dev/null 2>&1; echo $?)
+  assert_exit_code "$1" "$2" "$(printf '%s' "$rc" | tail -1)"
+}
+
+check_add "Playwright __screenshots__ baselines are allowed" 0 \
+  "git add web/visual/__screenshots__/us-75-today-linux.png web/visual/__screenshots__/us-75-setup-linux.png"
+check_add "Playwright spec-snapshots baselines are allowed" 0 \
+  "git add web/e2e/home.spec.ts-snapshots/home-chromium-linux.png"
+check_add "an ad-hoc screenshot beside a baseline is still blocked" 2 \
+  "git add web/visual/__screenshots__/a-linux.png docs/error.png"
+check_add "a screenshots folder is still blocked" 2 "git add screenshots/x.png"
+
 # Report
 echo ""
 echo "no-binary-screenshots.sh: $PASS passed, $FAIL failed"

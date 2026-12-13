@@ -8,7 +8,7 @@ import { logSkipped } from "./core/logger.js";
 const MANIFEST_PATH = join(homedir(), ".config", "agentbrew", "manifest.json");
 
 export interface Manifest {
-  /** Manifest-scoped exact links deployed from declared local folders or owner-preserving catalog selections. */
+  /** Manifest-scoped destination and source of each successfully deployed skill link. */
   localSkillLinks?: Record<string, string>;
   /** Exact owner destinations encountered by receipt-managed skill sync. Protection ends
    * when the destination is absent; these paths never grant write ownership. */

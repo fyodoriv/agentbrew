@@ -183,13 +183,18 @@ describe("skill link upgrades (#1919)", () => {
     const old = join(sourceDir, "previous-install", "skill-plugins", "dev", "alpha");
     const personal = join(sourceDir, "personal", "beta");
     useState([]);
-    for (const path of [join(current, "alpha"), join(current, "beta"), old, personal]) writeSkill(path, "skill");
+    for (const path of [join(current, "alpha"), join(current, "beta"), join(current, "gamma"), old, personal])
+      writeSkill(path, "skill");
     for (const dir of [claudeSkillsDir(), vendorNeutralDir()]) {
       mkdirSync(dir, { recursive: true });
       symlinkSync(old, join(dir, "alpha"));
       symlinkSync(personal, join(dir, "beta"));
+      symlinkSync(personal, join(dir, "gamma"));
     }
 
+    await syncSkills({ dryRun: true });
+    expect(readlinkSync(join(claudeSkillsDir(), "alpha"))).toBe(old);
+    expect(vi.mocked(console.log).mock.calls.flat().join(" ")).toContain("Would deploy 2 skill links");
     await syncSkills();
 
     expect(readlinkSync(join(claudeSkillsDir(), "alpha"))).toBe(join(current, "alpha"));

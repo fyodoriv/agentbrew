@@ -13,7 +13,7 @@ import {
   symlinkSync,
   unlinkSync,
 } from "node:fs";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import yaml from "js-yaml";
 import { LOCAL_SKILL_DIRECTORY_ORIGIN } from "../agentfile-skill-directories.js";
 import { getSourceCacheDir } from "../catalog/index-source.js";
@@ -570,15 +570,17 @@ function resolveExistingDest(
   symlink: { name: string; sourcePath: string },
   skillsDir: string,
   knownSourcePaths: Set<string>,
-): "replaced" | "copy" | "skip-symlink" | "skip-directory" | "none" {
+  recordedSource?: string,
+): "replace" | "copy" | "skip-symlink" | "skip-directory" | "none" {
   if (!existsSync(dest)) return "none";
   const destStat = lstatSync(dest);
   if (destStat.isSymbolicLink()) {
     const linkTarget = readlinkSync(dest);
     const resolvedTarget = isAbsolute(linkTarget) ? resolve(linkTarget) : resolve(join(skillsDir, linkTarget));
-    if (knownSourcePaths.has(resolvedTarget)) {
-      unlinkSync(dest);
-      return "replaced";
+    const builtInSuffix = join(sep, "skill-plugins", "dev", symlink.name);
+    const previousBuiltIn = resolvedTarget.endsWith(builtInSuffix) && symlink.sourcePath.endsWith(builtInSuffix);
+    if (knownSourcePaths.has(resolvedTarget) || resolvedTarget === recordedSource || previousBuiltIn) {
+      return "replace";
     }
     return "skip-symlink";
   }
@@ -594,7 +596,7 @@ function deploySymlinkEntry(
   diff: SkillTargetDiff,
   knownSourcePaths: Set<string>,
   backups: CopyBackups,
-  options: { verbose: boolean; log: Logger },
+  options: { verbose: boolean; log: Logger; dryRun: boolean; recordedSource?: string },
 ): "deployed" | "failed" | "skipped" {
   const { verbose, log } = options;
   const dest = join(diff.skillsDir, symlink.name);
@@ -605,7 +607,7 @@ function deploySymlinkEntry(
     return "skipped";
   }
   try {
-    const resolution = resolveExistingDest(dest, symlink, diff.skillsDir, knownSourcePaths);
+    const resolution = resolveExistingDest(dest, symlink, diff.skillsDir, knownSourcePaths, options.recordedSource);
     if (resolution === "skip-symlink" || resolution === "skip-directory") {
       if (verbose) {
         const reason = resolution === "skip-symlink" ? "user-created symlink" : "user-created directory";
@@ -613,6 +615,8 @@ function deploySymlinkEntry(
       }
       return "skipped";
     }
+    if (options.dryRun) return "deployed";
+    if (resolution === "replace") unlinkSync(dest);
     if (resolution === "copy") {
       const backupPath = join(backups.root, diff.label, symlink.name);
       backUpSkillCopy(dest, backupPath);
@@ -646,6 +650,7 @@ function deployDiffTarget(
     log: Logger;
     protectedPaths: ReadonlySet<string>;
     preserveExisting: boolean;
+    linkReceipts?: Record<string, string>;
     onDeployed: (dest: string, source: string) => void;
   },
 ): { label: string; deployed: number; failed: number; skipped: number } {
@@ -665,14 +670,15 @@ function deployDiffTarget(
   let skipped = diff.symlinks.length - available.length;
   for (const symlink of available) {
     const dest = join(diff.skillsDir, symlink.name);
-    if (dryRun) {
-      deployed++;
-      continue;
-    }
-    const result = deploySymlinkEntry(symlink, diff, knownSourcePaths, backups, { verbose, log });
+    const result = deploySymlinkEntry(symlink, diff, knownSourcePaths, backups, {
+      verbose,
+      log,
+      dryRun,
+      recordedSource: options.linkReceipts?.[dest],
+    });
     if (result === "deployed") {
       deployed++;
-      options.onDeployed(dest, symlink.sourcePath);
+      if (!dryRun) options.onDeployed(dest, symlink.sourcePath);
     } else if (result === "failed") failed++;
     else skipped++;
   }
@@ -735,7 +741,7 @@ function readSkillFeatures(skillPath: string): SkillFeature[] {
 /** Carve-out: shared (final summary line covering every carve-out + sources). */
 function logSyncSummary(
   bySource: Record<string, number>,
-  allSkillsSize: number,
+  deployedLinks: number,
   targetCount: number,
   dryRun: boolean,
   log: Logger,
@@ -745,7 +751,9 @@ function logSyncSummary(
     .join(", ");
   const summaryIcon = dryRun ? log.blue("~") : log.green("✓");
   const verb = dryRun ? "Would deploy" : "Deployed";
-  log.log(`\n${summaryIcon} ${verb} ${allSkillsSize} skills to ${targetCount} targets (${sourceBreakdown})`);
+  log.log(
+    `\n${summaryIcon} ${verb} ${deployedLinks} skill links across ${targetCount} targets (available: ${sourceBreakdown})`,
+  );
 }
 
 interface DeployTarget {
@@ -964,7 +972,6 @@ export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>):
     prune: options?.prune !== false,
     activeDirectories: new Set(diffs.map((diff) => diff.skillsDir)),
   });
-  for (const path of protectedLocalSkillPaths(manifest)) protectedPaths.add(path);
 
   // ── Apply phase ─────────────────────────────────────────────────────────
   if (!quiet) {
@@ -981,8 +988,8 @@ export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>):
       log,
       protectedPaths,
       preserveExisting: ownerPreservingDirs.has(diff.skillsDir),
+      linkReceipts: manifest.localSkillLinks,
       onDeployed: (dest, source) => {
-        if (!declaredLinks.has(dest)) return;
         manifest.localSkillLinks ??= {};
         manifest.localSkillLinks[dest] = resolve(source);
       },
@@ -1010,8 +1017,6 @@ export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>):
       targetResults,
       diffs,
       bySource,
-      allSkillsSize: allSkills.size,
-      targetCount: deployTargets.length,
       verbose,
       dryRun,
       log,
@@ -1032,8 +1037,6 @@ interface LogSyncOutputOpts {
   targetResults: Array<{ deployed: number; failed: number; skipped: number; label: string; incompatible?: number }>;
   diffs: SkillTargetDiff[];
   bySource: Record<string, number>;
-  allSkillsSize: number;
-  targetCount: number;
   verbose: boolean;
   dryRun: boolean;
   log: Logger;
@@ -1042,7 +1045,7 @@ interface LogSyncOutputOpts {
 /** Carve-out: shared (verbose-aware sync output dispatcher; extracted to keep
  *  {@link syncSkills} under biome's cognitive-complexity limit). */
 function logSyncOutput(opts: LogSyncOutputOpts): void {
-  const { targetResults, diffs, bySource, allSkillsSize, targetCount, verbose, dryRun, log } = opts;
+  const { targetResults, diffs, bySource, verbose, dryRun, log } = opts;
   for (const result of targetResults) {
     const line = formatTargetLine(result, verbose, dryRun, log);
     if (line) log.log(line);
@@ -1054,7 +1057,8 @@ function logSyncOutput(opts: LogSyncOutputOpts): void {
       }
     }
   }
-  logSyncSummary(bySource, allSkillsSize, targetCount, dryRun, log);
+  const deployedLinks = targetResults.reduce((count, target) => count + target.deployed, 0);
+  logSyncSummary(bySource, deployedLinks, targetResults.length, dryRun, log);
 }
 
 /** Carve-out: shared (post-sync global broken-symlink sweep — issue 3/4 of

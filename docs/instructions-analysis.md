@@ -12,7 +12,7 @@ An honest assessment of agentbrew's instruction files — what they buy you, wha
 
 ## What Instructions Are
 
-AgentBrew deploys a canonical template (`templates/AGENTS.md`) to every agent that supports a global rules file. The template is wrapped in HTML comment markers so user content outside the markers is never touched.
+AgentBrew deploys a canonical template (`templates/AGENTS.md`) to every agent that supports a global rules file. The template is wrapped in HTML comment markers so user content outside the markers is never touched. That includes text you add below the rules block's `<!-- agentbrew:end -->` marker: every instructions merge keeps it byte for byte, in place.
 
 **Source:** `templates/AGENTS.md`
 

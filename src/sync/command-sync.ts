@@ -363,18 +363,18 @@ function keptCommandWarning(agentName: string, filename: string, filePath: strin
 
 function handleWriteAction(opts: WriteActionOpts): boolean {
   const { filePath, action, agentName, manifest, quiet, log } = opts;
-  // Skip user-modified files — the user's edits take priority, except in-place
-  // Exec/Shell → Bash permission migration when that is the only needed change.
+  // Skip user-modified files: the user's edits take priority. Only legacy
+  // Exec/Shell → Bash permission lines change in place, and the file stays
+  // the user's: no manifest hash, so a later sync never takes it over (#1924).
   if (isUserModified(filePath, manifest)) {
     try {
       const currentContent = readFileSync(filePath, "utf-8");
       const migratedContent = migrateLegacyShellPermissionMarkdown(currentContent);
       if (migratedContent !== currentContent) {
-        writeIfChanged(filePath, migratedContent, manifest);
+        writeIfChanged(filePath, migratedContent);
         if (!quiet) {
           log.log(`  ↻ ${agentName}: migrated permission patterns in user-modified ${action.filename}`);
         }
-        return false;
       }
     } catch (e) {
       logSkipped("sync/command-sync/inPlacePermissionMigration", e);

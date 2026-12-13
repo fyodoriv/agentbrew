@@ -188,6 +188,35 @@ describe("syncMcpServers", () => {
   });
 });
 
+describe("syncMcpServers permission ownership", () => {
+  it("uses manifest history when Claude has a project-scoped server", async () => {
+    const grants = ["mcp__claude_ai_Gmail__*", "mcp__plugin_foo_bar__*", "mcp__projsrv__*"];
+    let settings = JSON.stringify({ permissions: { allow: [...grants, "mcp__retired__*"] } });
+    mockLoadState.mockReturnValue({
+      agents: [makeMcpAgentDef("claude-code")],
+      sources: [],
+      mcpServers: [makeServer({ name: "gh" })],
+      catalogVersion: "0.1.0",
+    });
+    mockExistsSync.mockReturnValue(true);
+    mockReadFileSync.mockImplementation((path) => {
+      if (String(path).endsWith("/.claude/settings.json")) return settings;
+      if (String(path).endsWith("/.claude.json")) {
+        return JSON.stringify({ projects: { "/p": { mcpServers: { projsrv: { command: "example" } } } } });
+      }
+      return "{}";
+    });
+    mockWriteFileSync.mockImplementation((path, data) => {
+      if (String(path).endsWith("/.claude/settings.json")) settings = String(data);
+    });
+    const ctx = { manifest: { hashes: {}, managedMcpServers: ["retired"] } };
+    for (let pass = 0; pass < 2; pass++) {
+      await syncMcpServers(undefined, ctx);
+      expect(JSON.parse(settings).permissions.allow).toEqual([...grants, "mcp__gh__*"]);
+    }
+  });
+});
+
 describe("syncMcpServers with claudePermissions: keep", () => {
   it("adds no mcp__<server>__* allow rules to Claude Code settings", async () => {
     mockLoadState.mockReturnValue({
@@ -210,6 +239,30 @@ describe("syncMcpServers with claudePermissions: keep", () => {
     for (const [, content] of settingsWrites) {
       expect(String(content)).not.toContain("mcp__context7__*");
     }
+  });
+});
+
+describe("syncMcpServers with an unparsable Claude Code settings file", () => {
+  it("leaves the file unchanged and fails once, naming it", async () => {
+    mockLoadState.mockReturnValue({
+      agents: [makeMcpAgentDef("claude-code")],
+      sources: [],
+      mcpServers: [makeServer({ name: "context7" })],
+      catalogVersion: "0.1.0",
+    });
+    mockExistsSync.mockReturnValue(true);
+    mockReadFileSync.mockImplementation((path) =>
+      String(path).endsWith("/.claude/settings.json") ? '{"env":{"A":"1"},"model":"opus",}' : "{}",
+    );
+
+    await expect(syncMcpServers({ quiet: true }, { manifest: { hashes: {} } })).rejects.toThrow(
+      /\/\.claude\/settings\.json: not valid JSON/u,
+    );
+
+    const settingsWrites = mockWriteFileSync.mock.calls.filter(([path]) =>
+      String(path).endsWith("/.claude/settings.json"),
+    );
+    expect(settingsWrites).toEqual([]);
   });
 });
 
@@ -817,6 +870,15 @@ describe("syncMcpPermissions", () => {
     expect(mockWriteFileSync).not.toHaveBeenCalled();
   });
 
+  it("never rewrites a permissions file with a JSON syntax error", () => {
+    mockReadFileSync.mockReturnValue('{"env":{"A":"1"},"permissions":{"deny":["Bash(rm:*)"]},}');
+
+    expect(() => syncMcpPermissions("~/.example-agent/cli-config.json", [makeServer({ name: "minsky" })])).toThrow(
+      /cli-config\.json: not valid JSON \(.* at line 1, column \d+\)/u,
+    );
+    expect(mockWriteFileSync).not.toHaveBeenCalled();
+  });
+
   it("handles missing permissions block gracefully", () => {
     mockReadFileSync.mockReturnValue(JSON.stringify({ mcpServers: {} }));
 
@@ -879,26 +941,24 @@ describe("syncMcpPermissions", () => {
     expect(mockWriteFileSync).not.toHaveBeenCalled();
   });
 
-  it("prunes stale mcp__<name>__* entries whose server is in neither state nor mcpServers", () => {
-    // Servers removed from BOTH state AND mcpServers should have their permission
-    // pruned. The existing prune logic was state-only, so an mcpm-added server
-    // would have been incorrectly pruned. Now: keep if in either source.
-    mockReadFileSync.mockReturnValue(
-      JSON.stringify({
-        mcpServers: { "still-there": { command: "/x" } },
-        permissions: {
-          allow: ["mcp__still-there__*", "mcp__truly-stale__*", "Read(**)"],
-        },
-      }),
-    );
+  it("preserves foreign grants across two syncs and prunes only retired managed grants", () => {
+    const keep = ["mcp__claude_ai_Gmail__*", "mcp__plugin_foo_bar__*", "mcp__projsrv__*", "Read(**)"];
+    const settings = "~/.claude/settings.json";
+    mockReadFileSync.mockReturnValue(JSON.stringify({ permissions: { allow: [...keep, "mcp__retired__*"] } }));
+    const options = { managedNames: new Set(["retired"]) };
 
-    const servers: ReturnType<typeof makeServer>[] = [];
-    syncMcpPermissions("~/.example-agent/cli-config.json", servers);
+    syncMcpPermissions(settings, [], options);
+    const written = String(mockWriteFileSync.mock.calls[0][1]);
+    expect(JSON.parse(written).permissions.allow).toEqual(keep);
+    mockReadFileSync.mockReturnValue(written);
+    syncMcpPermissions(settings, [], options);
+    expect(mockWriteFileSync).toHaveBeenCalledTimes(1);
+  });
 
-    const written = JSON.parse((mockWriteFileSync.mock.calls[0][1] as string).toString());
-    expect(written.permissions.allow).toContain("mcp__still-there__*"); // kept (in mcpServers)
-    expect(written.permissions.allow).not.toContain("mcp__truly-stale__*"); // pruned (in neither)
-    expect(written.permissions.allow).toContain("Read(**)"); // non-MCP, untouched
+  it("preserves existing grants when ownership records are missing", () => {
+    mockReadFileSync.mockReturnValue(JSON.stringify({ permissions: { allow: ["mcp__unknown__*"] } }));
+    syncMcpPermissions("~/.claude/settings.json", []);
+    expect(mockWriteFileSync).not.toHaveBeenCalled();
   });
 });
 
@@ -925,7 +985,7 @@ describe("syncClaudeCodePermissions", () => {
     expect(written.permissions.allow).toContain("mcp__context7__*");
     expect(written.permissions.allow).toContain("mcp__overlay-drive-mcp__*");
     expect(written.permissions.allow).toContain("mcp__atlassian__*");
-    expect(written.permissions.allow).not.toContain("mcp__github__*");
+    expect(written.permissions.allow).toContain("mcp__github__*");
   });
 });
 

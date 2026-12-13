@@ -1,5 +1,5 @@
-id	upstream_repo	feature_regex
-X07	dyoshikawa/rulesync	strict
-X08	jdx/mise	watch_?paths
-X14	topgrade-rs/topgrade	(exclu|skip)
-X26	doobidoo/mcp-memory-service	install_macos_service|service_utils|macOS installer
+id	upstream_repo	feature_regex	path_regex
+X07	dyoshikawa/rulesync	--strict|strict (mode|flag|option|output|staging)|fail.*(skipped|unsupported) target	^src/
+X08	jdx/mise	watch_?paths	^src/
+X14	topgrade-rs/topgrade	(mas|app store).*(exclu|skip|ignor)|(exclu|skip|ignor).*(mas|app store)	^src/
+X26	doobidoo/mcp-memory-service	install_macos_service|service_utils|macOS installer	^(scripts|src)/

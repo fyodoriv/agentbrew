@@ -623,6 +623,11 @@ an interpreter's stdin (`python3 - <<'EOF'`, also `node`, `perl`, `ruby`),
 even when the same call runs another script after it. A heredoc fed to a
 shell, an unquoted tag, and `-c` code stay code.
 
+A heredoc fed to `cat` that writes a `.md` or `.txt` file (a PR body) or
+stdout is text too, even next to a script run. Its body stays code when an
+unquoted tag holds `$(` or a backtick, when the `cat` line pipes on, or when
+a command that is not data-only names the file (`bash body.md`).
+
 ## Never trace a shell near a secret
 
 `no-shell-xtrace` blocks a Bash command that turns on shell tracing:

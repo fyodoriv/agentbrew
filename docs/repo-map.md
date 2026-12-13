@@ -101,9 +101,11 @@ agent-perf.mjs statusline        →  statusline-sync.ts           →  ~/.claud
   (called from hooks-sync.ts)                                         agentbrew-written values)
 Agentfile defaultModel/Effort    →  model-sync.ts                →  ~/.claude/settings.json (model, effortLevel),
                                                                       ~/.codex/config.toml (model, model_reasoning_effort).
+Orca app-support folder          →  sandbox-sync.ts              →  ~/.claude/settings.json (sandbox.network.allowUnixSockets;
+  (called from hooks-sync.ts)                                         add-only, macOS, when Orca is installed)
 ```
 
-These three modules write `~/.claude/settings.json` through `src/core/json-text-edit.ts`.
+These modules write `~/.claude/settings.json` through `src/core/json-text-edit.ts`.
 It edits only the values that changed, so the person's own text keeps its exact bytes
 (escapes such as `\u000a`, one-line arrays, CRLF line ends).
 

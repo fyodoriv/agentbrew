@@ -454,7 +454,7 @@ write a new draft for the user to review.
   - Open new tabs with `Target.createTarget {background: true}` over the
     browser socket, not a Playwright `newPage()` in a short-lived script. When
     that script dies, its tab stays paused for good.
-  - One goal trusted `/json/version` and spent about 15 tool calls on a browser
+  - One goal trusted `/json/version` and spent many tool calls on a browser
     whose every page load hung, even for a static JSON file.
 - A research row that says a tool is "in use" or "verified" quotes a
   command from this session and its output, such as `<tool> --version`.

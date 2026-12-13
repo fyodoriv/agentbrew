@@ -1110,6 +1110,19 @@ describe("checkMcpPermissionDrift", () => {
     expect(result.some((r) => r.agent === "claude-code" && r.detail.includes("atlassian"))).toBe(true);
   });
 
+  it("reports an unknown grant for review only when ownership records are missing", () => {
+    mockLoadState.mockReturnValue(makeClaudeCodeState());
+    mockExistsSync.mockReturnValue(true);
+    mockGetAdapter.mockReturnValue({ readEntries: () => ({}) } as never);
+    mockReadFileSync.mockReturnValue(JSON.stringify({ permissions: { allow: ["mcp__github__*", "mcp__plugin__*"] } }));
+    mockLoadManifest.mockReturnValueOnce({ hashes: {} });
+    expect(checkMcpPermissionDrift()).toMatchObject([{ type: "mcp-user-added" }]);
+    mockLoadManifest.mockReturnValueOnce({ hashes: {}, managedMcpServers: [] });
+    expect(checkMcpPermissionDrift()).toEqual([]);
+    mockLoadManifest.mockReturnValueOnce({ hashes: {}, managedMcpServers: ["plugin"] });
+    expect(checkMcpPermissionDrift()).toMatchObject([{ type: "mcp-permissions" }]);
+  });
+
   it("reports no Claude Code MCP permission drift when claudePermissions is keep", () => {
     mockLoadState.mockReturnValue({ ...makeClaudeCodeState(), claudePermissions: "keep" });
     mockExistsSync.mockReturnValue(true);

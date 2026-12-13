@@ -103,8 +103,8 @@ printf '%s\n' 'Success: every judge scores 8+' 'Success: judges give no less tha
   'Require 8 or better from each judge' 'At least 3 judges must assign at least 8' \
   'At least 3 judges give 8' >"$tc"
 out2="$(bash "$PROMPT_SH" --contract-text "$tc")"
-n2="$(grep -c 'judge scores removed' <<<"$out2" || true)"
-if [ "$n2" = 13 ]; then PASS=$((PASS + 1)); else FAIL=$((FAIL + 1)); echo "  FAIL: $n2 of 13 score targets removed"; grep -v 'judge scores removed' <<<"$out2" | sed 's/^/    kept: /'; fi
+n2="$(grep -c 'line removed by the prompt builder' <<<"$out2" || true)"
+if [ "$n2" = 13 ]; then PASS=$((PASS + 1)); else FAIL=$((FAIL + 1)); echo "  FAIL: $n2 of 13 score targets removed"; grep -v 'line removed by the prompt builder' <<<"$out2" | sed 's/^/    kept: /'; fi
 printf '%s\n' 'Judges read 3 files; the sidebar lists them' 'File one task per follow-up the judge lists above the verdict' \
   'Each judge labels every defect; the runner fixes all in one batch, on target' 'Judges: sre-2, devex-bar, llm-eval' \
   'Judged paths: /a/wt/ab-judge2/target/x.sh' '2. The judge prompt keeps the README line -> proof: test 3' \
@@ -112,7 +112,7 @@ printf '%s\n' 'Judges read 3 files; the sidebar lists them' 'File one task per f
   'Quote the owner words "re-judge 1" and "Path to 8" in the report.' >"$tc"
 out3="$(bash "$PROMPT_SH" --contract-text "$tc")"
 rm -f "$tc"
-n3="$(grep -c 'judge scores removed' <<<"$out3" || true)"
+n3="$(grep -c 'line removed by the prompt builder' <<<"$out3" || true)"
 if [ "$n3" = 0 ]; then PASS=$((PASS + 1)); else FAIL=$((FAIL + 1)); echo "  FAIL: $n3 plain lines hidden"; fi
 # Goal iteration 2: a bare "reach N" score target goes; "reach N users" stays.
 tc="$(mktemp "${TMPDIR:-/tmp}/gjc.XXXXXX")"
@@ -121,11 +121,11 @@ out4="$(bash "$PROMPT_SH" --contract-text "$tc")"
 printf '%s\n' 'Reach 3 users in the pilot' 'The doc must reach 2 teams' >"$tc"
 out5="$(bash "$PROMPT_SH" --contract-text "$tc")"
 rm -f "$tc"
-n4="$(grep -c 'judge scores removed' <<<"$out4" || true)"
+n4="$(grep -c 'line removed by the prompt builder' <<<"$out4" || true)"
 if [ "$n4" = 3 ]; then PASS=$((PASS + 1)); else FAIL=$((FAIL + 1)); echo "  FAIL: $n4 of 3 bare reach targets removed"; fi
-n5="$(grep -c 'judge scores removed' <<<"$out5" || true)"
+n5="$(grep -c 'line removed by the prompt builder' <<<"$out5" || true)"
 if [ "$n5" = 0 ]; then PASS=$((PASS + 1)); else FAIL=$((FAIL + 1)); echo "  FAIL: $n5 plain reach lines hidden"; fi
-n="$(grep -c 'judge scores removed' <<<"$out" || true)"
+n="$(grep -c 'line removed by the prompt builder' <<<"$out" || true)"
 if [ "$n" = 5 ]; then PASS=$((PASS + 1)); else FAIL=$((FAIL + 1)); echo "  FAIL: $n of 5 score targets removed"; fi
 if grep -q 'content is written' <<<"$out"; then PASS=$((PASS + 1)); else FAIL=$((FAIL + 1)); echo "  FAIL: a plain line was hidden"; fi
 

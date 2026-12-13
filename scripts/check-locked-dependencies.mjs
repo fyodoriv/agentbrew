@@ -4,7 +4,14 @@ import { dirname, join, sep } from "node:path";
 
 class ComparisonError extends Error {}
 
+// npm did not answer in time, so nothing was compared. Retry the check; a
+// reinstall does not help. Exit 75 is EX_TEMPFAIL from sysexits(3).
+class ComparisonTimeoutError extends ComparisonError {}
+const TIMEOUT_EXIT = 75;
+
 const npmBinary = process.argv[3] ?? "npm";
+const configuredTimeout = Number(process.env.AGENTBREW_DEPS_COMPARE_TIMEOUT_MS);
+const npmTimeoutMs = Number.isInteger(configuredTimeout) && configuredTimeout > 0 ? configuredTimeout : 30_000;
 
 function safeLocation(location) {
   return (
@@ -19,11 +26,16 @@ function npmData(root, args) {
     const output = execFileSync(npmBinary, ["--prefix", root, "--offline", ...args, "--json"], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
-      timeout: 30_000,
+      timeout: npmTimeoutMs,
       maxBuffer: 16 * 1024 * 1024,
     });
     return JSON.parse(output);
-  } catch {
+  } catch (error) {
+    if (error?.code === "ETIMEDOUT") {
+      throw new ComparisonTimeoutError(
+        `npm comparison timed out after ${npmTimeoutMs} ms; dependencies were not compared, so retry the check without reinstalling`,
+      );
+    }
     throw new ComparisonError("npm supplied missing, failed or invalid comparison data");
   }
 }
@@ -167,5 +179,5 @@ try {
   const reason =
     error instanceof ComparisonError ? error.message : "an installed manifest or lock record could not be read";
   console.error(`Build pipeline guard: ${reason}`);
-  process.exitCode = 1;
+  process.exitCode = error instanceof ComparisonTimeoutError ? TIMEOUT_EXIT : 1;
 }

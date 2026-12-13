@@ -149,6 +149,27 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe("sync --pull skill pruning", () => {
+  it.each(["--no-prune", "--agentfile", "--workspaces"])("keeps the managed skill with %s", async (flag) => {
+    const config = join(homedir(), ".config/agentbrew");
+    const root = join(homedir(), "workspace-policy-fixture");
+    const policy = join(root, "repo-fixture/Agentfile.yaml");
+    const sources = "sources: [example/managed-skills]\n";
+    requested([managed]);
+    write(join(config, "Agentfile.yaml"), `${sources}skills: []\n`);
+    write(policy, `${sources}skills: [${managed}]\n`);
+    const args = flag === "--no-prune" ? [] : [flag === "--agentfile" ? policy : root];
+
+    await buildProgram().parseAsync(["node", "test", "sync", "--pull", "--only", "skills", flag, ...args]);
+
+    expect(loadState()?.sources?.find((source) => source.url === "example/managed-skills")?.skillsInstalled).toContain(
+      managed,
+    );
+    expect(existsSync(join(config, "installed-skills", managed, "SKILL.md"))).toBe(true);
+    expect(process.exitCode ?? 0).toBe(0);
+  });
+});
+
 describe("external updater owner preservation", () => {
   it.each(["global", "project"])("reads a first %s request in the central update handler", async (scope) => {
     const path =

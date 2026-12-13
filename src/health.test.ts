@@ -453,6 +453,8 @@ describe("checkBrokenSymlinks", () => {
     mockLoadState.mockReturnValue(makeState());
     mockExistsSync.mockImplementation((p) => {
       const path = String(p);
+      // existsSync follows the link: false on the link path means dangling.
+      if (path.endsWith("/my-skill")) return false;
       if (path.includes("skills") && !path.includes("SKILL.md") && !path.includes("broken-target")) return true;
       if (path === "broken-target") return false;
       return false;

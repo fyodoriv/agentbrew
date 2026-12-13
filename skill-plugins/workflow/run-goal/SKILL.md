@@ -149,8 +149,8 @@ Write the contract in the chat before you change anything. Fill in the template 
   after a narrowing correction and at twice the budget, apply the [scope checkpoint](references/execution.md#budget-and-scope-checkpoint).
 - **Assumptions and risks**: what you believe without proof.
 - **Suggestions**: one to three ways to make the goal better. For example:
-  split it, add a missing metric, reuse a tool, or take a cheaper path. Adopt
-  a suggestion by default when it only reduces risk or scope creep, and say so.
+  split it, add a missing metric, reuse a tool, or take a cheaper path. Adopt one by default when it
+  only reduces risk or scope creep; add it to Done when (judges never see an `(adopted)` marker).
 - **Ambition pass** (shared-rules **## Ambition with models**): before you
   finish the Suggestions, check three axes and name the one you apply.
   **Altitude**: the goal beyond the goal ("keep the suite green", not "fix
@@ -302,8 +302,8 @@ and loaded state: the job can undo it.
 
 Before you call a failure "pre-existing", compare it with the unchanged base ([references/execution.md](references/execution.md) § Pre-existing failures).
 
-For every proof image, read the image itself and cross-check the system-of-record log for the same run or item. A caption, filename or worker verdict is not completion evidence.
-If either reader is unavailable, evidence conflicts or identities differ, leave the criterion unverified and report the gap. Do not manufacture pending input.
+For every proof image, read the image itself and cross-check the system-of-record log for the same run or item. A caption, filename or worker verdict is not completion evidence. If either reader is unavailable, evidence conflicts or identities differ, leave the criterion unverified and report the gap. Do not manufacture pending input.
+Never edit text inside a pasted transcript: it must match what the tool printed. If its wording must change (a PR-body linter rejects a word in it), change the test input and run it again, then paste the new output.
 
 For UI work, require the [independent live UX gate](references/execution.md#live-ux-review). Open and read [screenshots of every view](references/execution.md#screenshot-proof) for
 wrong content, not only for presence. Tests that assert "the view shows
@@ -345,20 +345,17 @@ with actuals and update the estimation method as described in
    tooling. Each item is concrete and small.
 3. **Skills used**: list every skill you loaded or followed in this session,
    including this one.
-4. **Update every one of those skills**: each skill used gets an update, not
-   a "no change". If the skill caused or missed a problem, make the edit that
-   would have prevented it. If it worked as written, add an eval case built
-   from this run's scenario, so the behavior that worked stays tested. First
-   list the existing eval prompts. If one already covers the scenario, add a
-   case for a new angle instead of a copy. Route
-   the update by owner (see the retro reference). For skills the user owns,
-   edit the source and ship the change through that repo's normal delivery
-   flow. Never edit an installed mirror. A third-party skill gets a task with
-   the proposed change. `run-goal` itself is never exempt: add an eval case
-   from this run to its `evals/evals.json` in its source, or fix the step
-   that went wrong. Its source is `skill-plugins/workflow/run-goal/` in the
-   agentbrew repo (`github.com/fyodoriv/agentbrew`); the retro reference
-   says how to find the local checkout and other skills' sources.
+4. **Route each of those skills by severity** (retro reference table): a
+   problem that cost time or changed the result gets the preventing edit,
+   shipped now. A low-severity learning (small wording fix, optional eval
+   case) goes into the weekly batch file, not its own commit. A met goal
+   whose skill worked needs no edit: `<skill>: goal met, no edit`. For an
+   eval case, list the existing prompts first; add a new angle, not a copy.
+   Route the update by owner (retro reference): edit an owned source and
+   ship it by that repo's delivery flow; never edit an installed mirror; a
+   third-party skill gets a task. `run-goal` is never exempt. Its source is
+   `skill-plugins/workflow/run-goal/` in agentbrew
+   (`github.com/fyodoriv/agentbrew`); the retro reference finds others.
    These updates are in scope for every goal: the user asked for them when
    they installed this skill. "Touch only what the request requires" does
    not exclude them. In Claude Code with agentbrew, the `/goal` hook names
@@ -372,13 +369,14 @@ with actuals and update the estimation method as described in
    cite `task <id>, write failed: <error>`; a bare task id does not pass. A host-served skill (no local `SKILL.md`): `<skill>: host-served, no source`.
 5. **Save the retro**: in Claude Code with agentbrew, write the Skills
    updated list to the retro file the `/goal` hook names (pre-approved).
-   One line per skill used, each with its commit SHA, PR, or task id. The
+   One line per skill used, each with its commit SHA, PR, task id,
+   `weekly batch`, or (met goal) `goal met, no edit`. The
    `goal-retro-before-stop` hook keeps the session from ending until every
    skill used has such a line (it gives up after three tries). Ship each
    writable change in this session (gate, PR, merge, cite the PR); when a
    tried write is refused, cite the task with its error; never bypass it.
 6. **Remember**: store reusable lessons in memory, if the agent has memory.
-7. **Judge consensus** (every goal, last): met only when each contract judge, run fresh on the final state with the exact `goal-judge-prompt.sh` prompt on a cheap model only (`sonnet` or `haiku`, never Opus or Fable), scores 8/10 or more within two rounds (only the owner raises the cap; never ask for another round). When round 2 ends below the bar, file each unmet finding as a task in the repo's backend, write `Goal result: partly met (N tasks filed: <ids>)`, and continue; the `goal-judges-before-stop` hook holds every Stop until then, and mid-goal Stops (a question, a wait) need `Goal result: in progress (<why>)` in the retro file first. Steps: [references/goal-judges.md](references/goal-judges.md).
+7. **Judge consensus** (every goal, last): met only when each contract judge, run fresh on the final state with the exact `goal-judge-prompt.sh` prompt on a cheap model only (`sonnet` or `haiku`, or an official `codex exec` judge run; never Opus or Fable), scores 8/10 or more within two rounds (only the owner raises the cap; never ask for another round). When round 2 ends below the bar, file each unmet finding as a task in the repo's backend, write `Goal result: partly met (N tasks filed: <ids>)`, and continue; the `goal-judges-before-stop` hook holds every Stop until then, and mid-goal Stops (a question, a wait) need `Goal result: in progress (<why>)` in the retro file first. Steps: [references/goal-judges.md](references/goal-judges.md).
 8. **Goals dashboard**: put `Goal result: <met|partly met|blocked> (N/M met)` in the retro file,
    run `scripts/export-goals.py`, and refresh the one Goals dashboard: [references/dashboard.md](references/dashboard.md).
 

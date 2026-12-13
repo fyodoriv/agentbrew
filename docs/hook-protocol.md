@@ -774,6 +774,11 @@ again. Registration drift remains a separate entry.
    While you iterate on one hook, run only its fixture file:
    `HOOK_FIXTURE_FILTER=<hook-id> bash scripts/run-hook-fixtures.sh`.
    The filter matches part of the file name. Run the full set once at the end.
+   A long fixture can split its cases into named groups that run in
+   parallel, each in its own scratch folder. `goal-judges-before-stop.test.sh`
+   does this: `--list` names its groups, `bash
+   hooks/checks/goal-judges-before-stop.test.sh round9 codex` runs only those,
+   and `GOAL_JUDGES_TEST_JOBS=<n>` caps how many groups run at once.
 
 5. If the hook replaces an advisory rule, file or update the follow-up task that
    removes the now-deterministic prose rule after the hook has been stable.

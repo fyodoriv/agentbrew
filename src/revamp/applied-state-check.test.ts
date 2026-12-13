@@ -73,6 +73,58 @@ describe("applied-state check for the sync cutover", () => {
     expect(r.status).toBe(1);
   });
 
+  it("compares TOML date values instead of crashing", () => {
+    const { root, spec } = scratch();
+    const a = home(root, "a", '# hand comment\nmodel = "m"\nseen = 2026-11-01\n');
+    const same = home(root, "b", '# hand comment\nseen = 2026-11-01\nmodel = "m"\n');
+    const ok = run(["--seed-spec", spec, a, same]);
+    expect(ok.stderr).toBe("");
+    expect(ok.stdout.trim()).toBe("identical, every seed item kept");
+    expect(ok.status).toBe(0);
+    // A date and the same text as a string are different TOML values.
+    const str = home(root, "c", '# hand comment\nmodel = "m"\nseen = "2026-11-01"\n');
+    const diff = run(["--seed-spec", spec, a, str]);
+    expect(diff.stderr).toBe("");
+    expect(diff.stdout.trim()).toBe(".codex/config.toml");
+    expect(diff.status).toBe(1);
+  });
+
+  it("exits 2 with a reason when a home path does not exist", () => {
+    const { root, spec } = scratch();
+    const a = home(root, "a", '# hand comment\nmodel = "m"\n');
+    const r = run(["--seed-spec", spec, a, join(root, "missing")]);
+    expect(r.stdout).toBe("");
+    expect(r.stderr.trim().split("\n")).toHaveLength(1);
+    expect(r.stderr).toContain("missing");
+    expect(r.status).toBe(2);
+  });
+
+  it.each([
+    ["a spec row for a file that is not JSON or TOML", "AGENTS.md\tcomment\t# rules\n"],
+    ["a spec row with a wrong kind", ".claude.json\tvalue\tx\n"],
+    ["a spec row with too few tabs", ".claude.json\tkey\n"],
+    ["a spec row with too many tabs", ".claude.json\tkey\ta\tb\n"],
+  ])("exits 2 with a one-line reason for %s", (_name, row) => {
+    const { root } = scratch();
+    const spec = join(root, "bad.tsv");
+    writeFileSync(spec, row);
+    const a = home(root, "a", 'model = "m"\n');
+    const b = home(root, "b", 'model = "m"\n');
+    const r = run(["--seed-spec", spec, a, b]);
+    expect(r.stdout).toBe("");
+    expect(r.stderr.trim().split("\n")).toHaveLength(1);
+    expect(r.stderr).toContain("seed spec line 1");
+    expect(r.status).toBe(2);
+  });
+
+  it("exits 2 when the seed spec file does not exist", () => {
+    const { root } = scratch();
+    const a = home(root, "a", 'model = "m"\n');
+    const r = run(["--seed-spec", join(root, "nope.tsv"), a, a]);
+    expect(r.stderr.trim().split("\n")).toHaveLength(1);
+    expect(r.status).toBe(2);
+  });
+
   it("refuses to run without a seed spec", () => {
     const r = run(["a", "b"]);
     expect(r.stderr).toContain("--seed-spec SPEC.tsv HOME_A HOME_B");

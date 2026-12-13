@@ -731,6 +731,9 @@ listed in `~/.config/agent-gh-allowlist.txt` pass `gh pr create` and
   and be covered by `scripts/run-hook-fixtures.sh`. That script (part of
   `npm run verify`) fails and names the missing file when a
   `hooks/checks/<id>.sh` has no `<id>.test.sh`.
+- The runner also runs every `hooks/lib/*.test.sh`, so a shared hook library
+  keeps its fixture next to it. A failing library fixture fails the gate. The
+  coverage rule above stays for `hooks/checks/` only.
 - The runner runs each fixture the way a stock Mac runs hooks: `/bin/bash`
   (3.2 on macOS), `PATH` of only `/usr/bin:/bin` plus a shim dir with that
   bash, the real `node`, and `/usr/bin/jq` (Apple's jq 1.7) when present, an

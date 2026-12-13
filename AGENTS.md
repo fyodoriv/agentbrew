@@ -27,7 +27,7 @@ Tests run on CI ([opt-out](docs/ci.md#tests-run-on-hosted-ci-only)).
 | Task queue lint | `node scripts/lint-tasks-stability.mjs TASKS.md` |
 | Hook fixtures | `bash scripts/run-hook-fixtures.sh` |
 | Inner-loop gate (what the diff can break); may say `merge-ready` | `npm run verify:changed` |
-| Full gate (hosted CI runs it per PR; `NO_CACHE=1` runs all) | `npm run verify` — in background; locally `heavy-run --no-pause npm run verify` ([why](docs/ci.md#run-the-local-gate-without-pauses)) |
+| Full gate, background (CI per PR; `NO_CACHE=1` runs all) | `heavy-run --no-pause npm run verify` |
 | Repo checkup (doctor, gate, metrics, speed, audit) | `npm run checkup` |
 | Install e2e (scratch HOME) | `npm run test:install-e2e` (gates run it on install paths) |
 | Build | `npm run build` ([native receipts](docs/plans/source-build-prebuilt-764.md)) |

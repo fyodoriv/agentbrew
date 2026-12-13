@@ -29,7 +29,7 @@ Judged paths: <worktrees and output files the judges grade>
 **Human-only steps**: <secrets, 2FA, payments, uncited approvals; when they happen>
 **Budget**: <rough time or turns>; past 2× → report and re-plan
 **Assumptions / risks**: <bullets>
-**Suggestions**: <one to three ways to make the goal better, and which you adopt>
+**Suggestions**: <one to three ways to make the goal better; put each one you adopt in Done when as a criterion>
 **Ambition**: <Altitude | Depth | Range: the one change it brings, or "none: <why>">
 **Review deliverable**: <what the user will review at the end: PR, report, demo>
 ```
@@ -60,6 +60,9 @@ Judged paths: <worktrees and output files the judges grade>
 - **End-of-goal background work is accounted for.** List every background job
   and monitor that still runs (a published page arms a live-update monitor on
   its own). Stop each one or say why it stays, by its id.
+- **A draft criterion accepts "sent by the operator".** Write "saved, or sent
+  by the operator (reply ts as evidence)". Never stop a watcher a criterion
+  needs ([§ Drafts the operator may send](external-waits.md#drafts-the-operator-may-send)).
 
 ## Reachable criteria
 
@@ -101,7 +104,7 @@ Judged paths: ~/apps/shop/wt/fix-checkout-flake
 **Human-only steps**: none
 **Budget**: about 1 hour
 **Assumptions / risks**: flakiness comes from timing, not from a shared fixture
-**Suggestions**: add a `--repeat 20` script so the next flake is cheap to prove (adopted)
+**Suggestions**: add a `--repeat 20` script so the next flake is cheap to prove (criterion 2)
 **Ambition**: Altitude: add the 20-run loop to the pre-merge gate, so "the suite stays stable" holds after this goal (suggested, needs a yes)
 **Review deliverable**: merged PR with root causes and the 20-run transcript
 ```

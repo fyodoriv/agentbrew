@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
-# scripts/add-task.sh — append a properly-formatted task entry to
-# agentbrew's TASKS.md.
+# scripts/add-task.sh — file a properly-formatted task in the repo's
+# declared task backend.
+#
+# Backend: the Agentfile's top-level `task_backend:` (then
+# `.agents/tasks.config.yaml`). With `github-issues`, the script runs
+# `gh issue create` with the template body and the `tasks.md` and
+# `priority/P<N>` labels, and never touches TASKS.md. Otherwise it appends
+# to TASKS.md as below. agentbrew itself uses `github-issues`.
 #
 # Parallel to dotfiles' bin/add-task. Same UX, different TASKS.md format:
 # agentbrew uses un-nested metadata rows (`  **Field**: value`) rather
@@ -27,7 +33,9 @@
 #   --details <text>    free-form description
 #   --files <csv>       comma-separated file paths the task touches
 #   --acceptance <text> acceptance criteria
-#   --dry-run           preview the entry without modifying TASKS.md
+#   --hypothesis, --measurement, --success, --pivot, --anchor <text>
+#                       the pre-registered fields (rule 9)
+#   --dry-run           preview the entry (or the gh command) and change nothing
 #   --help              this message
 #
 # Exit codes
@@ -47,6 +55,11 @@ TAGS=""
 DETAILS=""
 FILES=""
 ACCEPTANCE=""
+HYPOTHESIS=""
+MEASUREMENT=""
+SUCCESS=""
+PIVOT=""
+ANCHOR=""
 DRY_RUN=0
 
 while [ $# -gt 0 ]; do
@@ -58,6 +71,11 @@ while [ $# -gt 0 ]; do
     --details)    DETAILS="$2"; shift 2 ;;
     --files)      FILES="$2"; shift 2 ;;
     --acceptance) ACCEPTANCE="$2"; shift 2 ;;
+    --hypothesis) HYPOTHESIS="$2"; shift 2 ;;
+    --measurement) MEASUREMENT="$2"; shift 2 ;;
+    --success)    SUCCESS="$2"; shift 2 ;;
+    --pivot)      PIVOT="$2"; shift 2 ;;
+    --anchor)     ANCHOR="$2"; shift 2 ;;
     --dry-run)    DRY_RUN=1; shift ;;
     --help|-h)
       sed -n '/^# Usage/,/^# See/p' "$0" | sed 's/^# //; s/^#//'
@@ -84,6 +102,56 @@ if [ -z "$ID" ]; then
   ID=$(printf '%s' "$TITLE" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-+//; s/-+$//')
 fi
 
+# Read one top-level key from a YAML file (plain scalar values only).
+yaml_key() {
+  [ -f "$1" ] || return 0
+  sed -nE "s/^$2:[[:space:]]*['\"]?([^'\"#[:space:]]+)['\"]?.*$/\\1/p" "$1" | head -n 1
+}
+
+BACKEND="$(yaml_key "$REPO_ROOT/Agentfile.yaml" task_backend)"
+BACKEND_FILE="$REPO_ROOT/Agentfile.yaml"
+if [ -z "$BACKEND" ]; then
+  BACKEND="$(yaml_key "$REPO_ROOT/.agents/tasks.config.yaml" task_backend)"
+  BACKEND_FILE="$REPO_ROOT/.agents/tasks.config.yaml"
+fi
+BACKEND="${BACKEND:-tasks-md}"
+
+# The issue template body: the task's field lines, dedented.
+build_issue_body() {
+  printf -- '- **ID**: %s\n' "$ID"
+  if [ -n "$TAGS" ];        then printf -- '- **Tags**: %s\n' "$TAGS";               fi
+  if [ -n "$DETAILS" ];     then printf -- '- **Details**: %s\n' "$DETAILS";         fi
+  if [ -n "$FILES" ];       then printf -- '- **Files**: %s\n' "$FILES";             fi
+  if [ -n "$ACCEPTANCE" ];  then printf -- '- **Acceptance**: %s\n' "$ACCEPTANCE";   fi
+  if [ -n "$HYPOTHESIS" ];  then printf -- '- **Hypothesis**: %s\n' "$HYPOTHESIS";   fi
+  if [ -n "$MEASUREMENT" ]; then printf -- '- **Measurement**: %s\n' "$MEASUREMENT"; fi
+  if [ -n "$SUCCESS" ];     then printf -- '- **Success**: %s\n' "$SUCCESS";         fi
+  if [ -n "$PIVOT" ];       then printf -- '- **Pivot**: %s\n' "$PIVOT";             fi
+  if [ -n "$ANCHOR" ];      then printf -- '- **Anchor**: %s\n' "$ANCHOR";           fi
+}
+
+case "$BACKEND" in
+  github-issues)
+    GH_ARGS=(issue create --title "$TITLE" --body "$(build_issue_body)" --label tasks.md --label "priority/$PRIORITY")
+    GH_REPO="$(yaml_key "$BACKEND_FILE" repo)"
+    if [ -n "$GH_REPO" ]; then GH_ARGS+=(--repo "$GH_REPO"); fi
+    if [ "$DRY_RUN" -eq 1 ]; then
+      echo "Would run: gh issue create --title \"$TITLE\" --label tasks.md --label priority/$PRIORITY${GH_REPO:+ --repo $GH_REPO}"
+      echo "Body:"
+      build_issue_body | sed 's/^/  /'
+      exit 0
+    fi
+    gh "${GH_ARGS[@]}"
+    echo "✓ filed a GitHub issue: $TITLE (id=$ID). Claim it: gh issue edit <N> --add-assignee @me"
+    exit 0
+    ;;
+  tasks-md) ;;
+  *)
+    echo "task_backend '$BACKEND' is not supported by this script. File the task in that backend." >&2
+    exit 2
+    ;;
+esac
+
 # agentbrew TASKS.md format uses un-nested rows. The ID line shape is
 # `  **ID**: <slug>` (two spaces of indent, no leading dash).
 if grep -qE "^  \*\*ID\*\*: ${ID}\s*$" "$TASKS_FILE" 2>/dev/null; then
@@ -101,6 +169,11 @@ build_entry() {
   if [ -n "$DETAILS" ];    then printf -- '  **Details**: %s\n' "$DETAILS";       fi
   if [ -n "$FILES" ];      then printf -- '  **Files**: %s\n' "$FILES";           fi
   if [ -n "$ACCEPTANCE" ]; then printf -- '  **Acceptance**: %s\n' "$ACCEPTANCE"; fi
+  if [ -n "$HYPOTHESIS" ];  then printf -- '  **Hypothesis**: %s\n' "$HYPOTHESIS";   fi
+  if [ -n "$MEASUREMENT" ]; then printf -- '  **Measurement**: %s\n' "$MEASUREMENT"; fi
+  if [ -n "$SUCCESS" ];     then printf -- '  **Success**: %s\n' "$SUCCESS";         fi
+  if [ -n "$PIVOT" ];       then printf -- '  **Pivot**: %s\n' "$PIVOT";             fi
+  if [ -n "$ANCHOR" ];      then printf -- '  **Anchor**: %s\n' "$ANCHOR";           fi
 }
 
 if [ "$DRY_RUN" -eq 1 ]; then

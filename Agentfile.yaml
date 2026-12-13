@@ -26,3 +26,8 @@ sources:
 # ships built in; this line deploys a checkout's edits.
 commands:
   - ./commands
+
+# Tasks live in GitHub issues (label tasks.md + priority/P0..P3), not TASKS.md.
+# See docs/task-backend-contract.md.
+task_backend: github-issues
+repo: fyodoriv/agentbrew

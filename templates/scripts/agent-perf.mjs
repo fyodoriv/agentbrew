@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+
 // agent-perf.mjs — read the agent perf log that the perf-record hook writes.
 //
 // Log: ${XDG_STATE_HOME:-~/.local/state}/agentbrew/perf/YYYY-MM.jsonl
@@ -16,6 +17,8 @@
 //
 // Commands:
 //   report [--project NAME | --all] [--days N] [--session ID|latest] [--json]
+//   report --project NAME [--days N] --blocked-pct --guards-hash HASH
+//   report --print-guards-hash
 //   brief [--project NAME]
 //   statusline            (reads Claude Code status-line JSON on stdin)
 //   turn --session ID [--json]
@@ -25,6 +28,7 @@
 // Per-step stats include every row. Human wait (a prompt, a question, a call
 // over 30 min) is kept apart from tool time. No dependencies; Node 20+.
 
+import { createHash } from "node:crypto";
 import {
   closeSync,
   existsSync,
@@ -123,6 +127,8 @@ const isToolRow = (row) => typeof row.ms === "number" && row.ev !== "turn";
 const isBackground = (row) => row.bg === true;
 const isMainThread = (row) => row.agent === null || row.agent === undefined;
 const hasId = (row) => typeof row.id === "string" && row.id !== "";
+/** A completion row, even when its ms is null (the doc allows a null ms). */
+const isCompletion = (row) => isToolRow(row) || (row.ev === undefined && row.ms === null);
 
 /** Per-report syntax evidence; whole-call ms is neither polling time nor worker runtime. */
 export function sleepLoopCoverage(rows, pairRows = rows) {
@@ -132,20 +138,41 @@ export function sleepLoopCoverage(rows, pairRows = rows) {
   for (const row of pairRows) {
     if (row.tool === "Bash" && row.ev === "attempt" && identified(row)) attempts.set(`${row.sid}\0${row.id}`, row);
   }
-  const result = { completionRows: 0, taggedRows: 0, unknownRows: 0, notObservedRows: 0, observedSyntaxRows: 0,
-    pairedTimedRows: 0, unresolvedObservedRows: 0, behaviorCoverage: null, groups: [] };
+  const result = {
+    completionRows: 0,
+    taggedRows: 0,
+    unknownRows: 0,
+    notObservedRows: 0,
+    observedSyntaxRows: 0,
+    pairedTimedRows: 0,
+    unresolvedObservedRows: 0,
+    behaviorCoverage: null,
+    groups: [],
+  };
   const groups = new Map();
   for (const row of rows) {
     if (row.tool !== "Bash" || row.ev || !isMainThread(row)) continue;
     result.completionRows += 1;
-    if (!tagged.has(row.sleepLoop)) { result.unknownRows += 1; continue; }
+    if (!tagged.has(row.sleepLoop)) {
+      result.unknownRows += 1;
+      continue;
+    }
     result.taggedRows += 1;
-    if (row.sleepLoop === "not-observed-v1") { result.notObservedRows += 1; continue; }
+    if (row.sleepLoop === "not-observed-v1") {
+      result.notObservedRows += 1;
+      continue;
+    }
     result.observedSyntaxRows += 1;
     const attempt = identified(row) ? attempts.get(`${row.sid}\0${row.id}`) : undefined;
     const mode = ["foreground", "background"].includes(row.shellMode) ? row.shellMode : "unknown";
-    if (!attempt || attempt.sleepLoop !== row.sleepLoop || attempt.shellMode !== row.shellMode
-      || !Number.isFinite(row.ms) || row.ms < 0 || typeof row.ok !== "boolean") {
+    if (
+      !attempt ||
+      attempt.sleepLoop !== row.sleepLoop ||
+      attempt.shellMode !== row.shellMode ||
+      !Number.isFinite(row.ms) ||
+      row.ms < 0 ||
+      typeof row.ok !== "boolean"
+    ) {
       result.unresolvedObservedRows += 1;
       continue;
     }
@@ -241,12 +268,23 @@ export function pairCalls(rows, pairRows = rows) {
     if (row.ev === "attempt" || row.ev === "denied") {
       seen.add(call);
       const prev = tried.get(call);
-      tried.set(call, { key: prev?.key ?? row.key ?? row.tool ?? "unknown" });
-    } else if (isToolRow(row)) {
+      tried.set(call, {
+        key: prev?.key ?? row.key ?? row.tool ?? "unknown",
+        main: (prev?.main ?? true) && isMainThread(row),
+        ts: prev?.ts ?? row.ts,
+      });
+    } else if (isCompletion(row)) {
       seen.add(call);
     }
   }
   const done = new Set();
+  // Main-thread calls in scope that ran, one per call: background launches and long calls too.
+  const mainRan = new Set();
+  rows.forEach((row, i) => {
+    if (!isMainThread(row)) return;
+    const call = hasId(row) ? `${row.sid}\u0000${row.id}` : `row\u0000${i}`;
+    if (isCompletion(row) || (row.ev === "attempt" && row.bg === true)) mainRan.add(call);
+  });
   const attempted = new Set();
   const launched = new Set();
   const denied = new Set();
@@ -257,7 +295,7 @@ export function pairCalls(rows, pairRows = rows) {
       attempted.add(call);
       if (row.bg === true) launched.add(call);
     } else if (row.ev === "denied") denied.add(call);
-    else if (isToolRow(row)) done.add(call);
+    else if (isCompletion(row)) done.add(call);
   }
   // A background launch ran unless it was denied.
   for (const call of launched) if (!denied.has(call)) done.add(call);
@@ -265,9 +303,11 @@ export function pairCalls(rows, pairRows = rows) {
   let blocked = 0;
   let recorded = 0;
   for (const call of seen) if (attempted.has(call)) recorded += 1;
-  for (const [call, { key }] of tried) {
+  const mainBlockedTs = [];
+  for (const [call, { key, main, ts }] of tried) {
     if (done.has(call)) continue;
     blocked += 1;
+    if (main) mainBlockedTs.push(Date.parse(ts));
     byKey.set(key, (byKey.get(key) ?? 0) + 1);
   }
   const blockedKeys = [...byKey.entries()]
@@ -278,6 +318,8 @@ export function pairCalls(rows, pairRows = rows) {
     callsWithId: seen.size,
     blocked,
     blockedKeys,
+    mainBlockedTs,
+    mainRanCalls: [...mainRan].filter((call) => !denied.has(call)).length,
     captureRate: seen.size === 0 ? null : recorded / seen.size,
   };
 }
@@ -385,6 +427,9 @@ export function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--json" || arg === "--all") opts[arg.slice(2)] = true;
+    else if (arg === "--blocked-pct") opts.blockedPct = true;
+    else if (arg === "--print-guards-hash") opts.printGuardsHash = true;
+    else if (arg === "--guards-hash") opts.guardsHash = argv[++i];
     else if (["--project", "--days", "--session", "--cwd"].includes(arg)) opts[arg.slice(2)] = argv[++i];
     else opts._.push(arg);
   }
@@ -452,7 +497,9 @@ export function formatReport(report) {
       `Sleep-loop syntax: ${loops.taggedRows}/${loops.completionRows} rows tagged; ${loops.unknownRows} unknown; ${loops.notObservedRows} not observed; ${loops.observedSyntaxRows} observed; ${loops.pairedTimedRows} paired and timed; ${loops.unresolvedObservedRows} observed without correlation/time; behavior coverage unknown (syntax only).`,
     );
     for (const group of loops.groups) {
-      lines.push(`  ${group.signal}, ${group.mode}: ${group.rows} whole-call rows, ${formatMs(group.sumMs)}, ${group.failures} recorded failures (cause unknown).`);
+      lines.push(
+        `  ${group.signal}, ${group.mode}: ${group.rows} whole-call rows, ${formatMs(group.sumMs)}, ${group.failures} recorded failures (cause unknown).`,
+      );
     }
   }
   if (report.calls === 0 && report.keys.length === 0 && !report.attempts && !wait.calls) {
@@ -650,8 +697,137 @@ function readStdin() {
   }
 }
 
+// ── guard list: the deployed entries that can block a call ──
+
+/** Hook events whose entries can stop a tool call before it runs. */
+const GUARD_EVENTS = ["PreToolUse", "PermissionRequest"];
+
+function fileDigest(path) {
+  try {
+    return createHash("sha256").update(readFileSync(path)).digest("hex");
+  } catch {
+    return "missing";
+  }
+}
+
+/**
+ * The guard list, in a stable order: each blocking hook entry (event, matcher,
+ * command, and a digest of every script it names), plus permission deny and
+ * ask rules. Editing, adding, or removing any guard changes the list.
+ */
+function readSettings(path) {
+  let text;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch {
+    return {};
+  }
+  try {
+    return JSON.parse(text) ?? {};
+  } catch {
+    // A torn file must not hash like an empty one.
+    return { unreadable: createHash("sha256").update(text).digest("hex") };
+  }
+}
+
+/** Every word of a hook command that names a file: quotes stripped, ~ and $HOME expanded. */
+function scriptPaths(command, home) {
+  return command
+    .split(/\s+/)
+    .map((word) => word.replace(/^["']|["']$/g, "").replace(/^(~|\$HOME|\$\{HOME\})(?=\/)/, home))
+    .filter((word) => /\.(sh|mjs|js|py)$/.test(word) || (word.includes("/") && fileDigest(word) !== "missing"));
+}
+
+/** JSON with sorted keys, so field order never changes the hash. */
+function stableJson(value) {
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
+  if (value && typeof value === "object")
+    return `{${Object.keys(value)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${stableJson(value[k])}`)
+      .join(",")}}`;
+  return JSON.stringify(value ?? null);
+}
+
+/** Every field of the hook (command, if, type, async, prompt, url, timeout, ...) plus a digest of each script it names. */
+function hookEntry(event, matcher, hook, home) {
+  const scripts = scriptPaths(String(hook?.command ?? ""), home).map(fileDigest);
+  return ["hook", event, String(matcher ?? ""), stableJson(hook), scripts.join(",")].join("\u0000");
+}
+
+export function guardList(env = process.env) {
+  const home = env.HOME || homedir();
+  const settings = readSettings(env.AGENT_PERF_CLAUDE_SETTINGS || join(home, ".claude", "settings.json"));
+  const entries = GUARD_EVENTS.flatMap((event) =>
+    (settings.hooks?.[event] ?? []).flatMap((group) =>
+      (group?.hooks ?? []).map((hook) => hookEntry(event, group?.matcher, hook, home)),
+    ),
+  );
+  // Switches that turn guards off or skip prompts.
+  entries.push(["switch", "disableAllHooks", String(settings.disableAllHooks ?? "")].join("\u0000"));
+  entries.push(["switch", "defaultMode", String(settings.permissions?.defaultMode ?? "")].join("\u0000"));
+  for (const kind of ["deny", "ask", "allow"]) {
+    for (const rule of settings.permissions?.[kind] ?? []) entries.push(["perm", kind, String(rule)].join("\u0000"));
+  }
+  if (settings.unreadable) entries.push(["unreadable", settings.unreadable].join("\u0000"));
+  return entries.sort();
+}
+
+/** Short sha256 of the sorted guard list. Holds no command text. */
+export function guardsHash(env = process.env) {
+  return createHash("sha256").update(guardList(env).join("\n")).digest("hex").slice(0, 16);
+}
+
+/** An attempt younger than this may still be running, so it is not counted as blocked yet. */
+const IN_FLIGHT_MS = 10 * 60 * 1000;
+
+/**
+ * Main-thread blocked ÷ (main-thread calls that ran + main-thread blocked) × 100,
+ * one decimal, so the result stays in 0..100. Null when there are no calls.
+ */
+export function blockedPct(report) {
+  const total = report.calls + report.blocked;
+  if (!total) return null;
+  return Math.round((report.blocked / total) * 1000) / 10;
+}
+
+/** The bet measure: counts only, one number on the last line. Returns the exit code. */
+export function blockedPctCommand(opts, write, warn, ctx = {}, env = process.env) {
+  // Fixed scope: one named project, a day window, all main-thread calls.
+  if (!opts.project || opts.all || opts.session) {
+    warn("--blocked-pct needs --project NAME and no --all or --session");
+    return 2;
+  }
+  if (opts.days !== undefined && !(/^[1-9][0-9]{0,3}$/.test(String(opts.days)) && Number(opts.days) <= 3650)) {
+    warn("--days must be a whole number from 1 to 3650");
+    return 2;
+  }
+  if (!opts.guardsHash) {
+    warn("--blocked-pct needs --guards-hash HASH (see --print-guards-hash)");
+    return 2;
+  }
+  if (opts.guardsHash !== guardsHash(env)) {
+    warn("Refused: the guard list changed since the hash was frozen. No number printed.");
+    return 3;
+  }
+  const full = buildReport(opts, ctx);
+  const cutoff = (ctx.nowMs ?? Date.now()) - IN_FLIGHT_MS;
+  const blocked = (full.mainBlockedTs ?? []).filter((ts) => !(ts > cutoff)).length;
+  const report = { calls: full.mainRanCalls ?? full.calls, blocked };
+  const pct = blockedPct(report);
+  if (pct === null) {
+    warn("No tool calls in scope. No number printed.");
+    return 4;
+  }
+  write(`blocked ${report.blocked} of ${report.calls + report.blocked} calls`);
+  write(pct.toFixed(1));
+  return 0;
+}
+
 const USAGE = `Usage: agent-perf.mjs <command> [options]
   report [--project NAME | --all] [--days N] [--session ID|latest] [--json]
+  report --project NAME [--days N] --blocked-pct --guards-hash HASH
+  report --print-guards-hash
   brief [--project NAME]
   statusline              (reads Claude Code status-line JSON on stdin)
   turn --session ID [--json]`;
@@ -659,6 +835,17 @@ const USAGE = `Usage: agent-perf.mjs <command> [options]
 export function main(argv = process.argv.slice(2)) {
   const opts = parseArgs(argv);
   const command = opts._[0];
+  if (command === "report" && opts.printGuardsHash) {
+    process.stdout.write(`${guardsHash()}\n`);
+    return 0;
+  }
+  if (command === "report" && opts.blockedPct) {
+    return blockedPctCommand(
+      opts,
+      (line) => process.stdout.write(`${line}\n`),
+      (line) => process.stderr.write(`${line}\n`),
+    );
+  }
   if (command === "report") {
     const report = buildReport(opts);
     process.stdout.write(`${opts.json ? JSON.stringify(report, null, 2) : formatReport(report)}\n`);

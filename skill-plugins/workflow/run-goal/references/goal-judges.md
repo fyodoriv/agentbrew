@@ -8,13 +8,15 @@ In Claude Code with agentbrew, the `goal-judges-before-stop` hook enforces
 this, and it is success-gated. While a goal contract exists, it lets Stop
 through only when each judge the contract names has exactly one verdict for
 the current state, each at 8/10 or more (one judge of three or more may sit
-at 7: the 8, 8, 7 bar), within three judging rounds, or when
+at 7: the 8, 8, 7 bar), within two judging rounds, or when
 the retro says plainly that the goal is not met. No retro, no `Goal result`
 line, or any other form ("met", "done") all need the consensus.
 
 Mid-goal Stops (the question round, a wait on CI) need a retro line
 `Goal result: in progress (<why>)` first. A goal that ends below the bar
-writes `Goal result: partly met (<lowest score and why>)`. A not-met line
+files each unmet finding as a task and writes
+`Goal result: partly met (N tasks filed: <ids>)` (see "When the rounds run
+out" below). A not-met line
 must start with a whole phrase (hyphens are fine): partly met, partially
 met, not met, not yet met, unmet, failed, abandoned, cancelled, stopped, in
 progress, blocked, impossible, or pending. Only the latest judging round
@@ -28,18 +30,55 @@ contract is back or the retro says not met.
 |---|---|---|
 | `RUN_GOAL_JUDGE_MIN` | 8 | the owner sets another bar for this machine |
 | `RUN_GOAL_JUDGE_COUNT` | 3 | never lower it to pass a goal |
-| `RUN_GOAL_JUDGE_MODELS` | 3 | model families needed (opus, sonnet, haiku, fable); lower it only when fewer families can run (then say so in the report) |
-| `RUN_GOAL_JUDGE_ROUNDS` | 3 | the owner approves more rounds for one goal |
+| `RUN_GOAL_JUDGE_MODELS` | 2 | model families needed among the allowed ones; lower it only when fewer families can run (then say so in the report) |
+| `RUN_GOAL_JUDGE_ALLOWED_FAMILIES` | `sonnet haiku codex` | model families a judge or the overseer may run on (spaces or commas); only the owner adds an expensive one. `codex` is an official Codex judge run (section 2) |
+| `RUN_GOAL_JUDGE_ROUNDS` | 2 | only the owner sets it (this machine or one session), to spend more tokens on judging |
 | `RUN_GOAL_JUDGE_SLACK` | 1 | points one judge may sit under the minimum while every other judge meets it (needs 3 or more judges); 0 means every judge meets the minimum |
 | `RUN_GOAL_JUDGE_FOCUSED` | 4 | focused re-judges allowed per goal (a state judged by only some judges) |
 | `RUN_GOAL_JUDGE_DIR` | `~/.config/agentbrew/goal-judges` | the judge cache lives elsewhere |
 
-**Cost**: one round is three fresh subagents reading the judged paths; a
-goal gets at most three rounds, so at most nine judge runs, unless the owner types a message that starts with "approve round N" or "approve N more rounds": then the cap is N. When rounds run out with a judge below 8, ask the owner in one line whether to approve another round; never ask them to edit settings. A round takes
-about 3 to 6 minutes of wall time with the judges in parallel. Each judge
-and the overseer work to a budget stated in their prompts: about 10 minutes
-and a capped number of tool calls (see `goal-judge-prompt.sh`), running a long test suite only when a defect
-depends on it.
+**Cost**: one round is three fresh subagents reading the judged paths, plus
+the overseer. A contract gets at most two full rounds by default, to save
+tokens. Restarting an unchanged contract in the same session keeps those
+rounds. The latest goal still needs its own verdicts. Never ask the owner
+for another round: when the rounds run out below the bar, file the unmet
+findings as tasks and continue (next section). The owner alone may raise the
+cap, with `RUN_GOAL_JUDGE_ROUNDS` or by starting a message with "approve
+round N". A round takes
+about 3 to 6 minutes of wall time with the judges in parallel; a full
+review (every round plus the overseer) stays under 30 minutes. The time
+limits in the prompts are hard: a judge reports by minute 8 and the overseer
+by minute 5, every command runs under `timeout 120`, and neither starts or
+waits on background jobs. A check that needs longer is unverified, not run.
+So before you launch judges, record each long suite's result in the judged
+paths (a `judge-evidence.md` with the command, `git rev-parse HEAD`, exit
+code, and last lines).
+
+## When the rounds run out
+
+After the last round (round 2 by default), a judge under the bar does not
+start a third round. Do this instead, then go on with the rest of the work
+or finish:
+
+1. List each distinct unmet finding: every blocker the overseer listed and
+   every open "Path to 8" item. Merge duplicates across judges.
+2. Find the judged repo's task backend with the
+   [task backend contract](../../../../docs/task-backend-contract.md)
+   (`Agentfile.yaml` `task_backend:`, then `.agents/tasks.config.yaml`, then
+   `.tasksmd.json`, then `TASKS.md`).
+3. Search that backend for a duplicate first (`gh issue list --search`, or
+   `rg` in `TASKS.md`). Update an open match instead of adding a new task.
+4. File one task per finding. Each carries Hypothesis, Measurement,
+   Success, Pivot, and Anchor, and quotes the judge's check as its
+   Measurement. Leak-check public text first (a public repo gets no
+   employer or internal names).
+5. Write `Goal result: partly met (N tasks filed: <ids>)` in the retro, and
+   put the same line, with the ids, in the final report. The hook lets this
+   Stop through. The form `partly met — N tasks filed: #12, #13` works too.
+
+Safety gates stay: required verification, owner review of privacy code,
+leak checks, and approval for destructive steps are never skipped to finish
+faster.
 
 ## 1. Pick the judges (in the contract, before any work)
 
@@ -50,6 +89,12 @@ depends on it.
    `<id>.md` per judge; writes there are pre-approved during a goal). Reuse a
    judge whose field fits. First merge its pending calibration notes into its
    rubric: rubric edits happen only here, before the contract.
+   A field name is not enough: read each rubric line and reuse the judge only
+   when every line grades something in the judged paths. A cached judge
+   written for one deliverable (a quiz, a heating schedule, a study plan)
+   scores the wrong thing on another and cannot reach 8, and the judge set
+   freezes at the first round. One such judge scored 3/10 on a follow-up
+   delivery goal it had no rubric for.
 3. When none fits, create one with the shape below. A judge is a field and the
    methods its best experts use, for example "SRE reliability: Google SRE
    book error budgets, toil, failure-mode review". Name the standard works.
@@ -67,13 +112,54 @@ depends on it.
    files. List each as an absolute path to a file or directory that already
    exists. A description such as "worktree diff" causes a `judged path missing`
    error and prevents the judges from starting.
+   The line holds bare paths only, comma-separated: put notes such as "(and the PR diffs it links)" elsewhere, because `goal-judge-prompt.sh` reads the whole line as paths.
    A research or Q&A goal with no repo writes its answer to
    `<state dir>/<session id>.answer.md` (next to the contract; the write is
    pre-approved) and judges that file.
    The first judge prompt after `/goal` saves the judged paths to
    `<state dir>/<session id>.paths`; later prompts and the state token read
    that file, so editing `Judged paths:` mid-goal does not change what is
-   judged. A new `/goal` starts a new list.
+   judged. A new `/goal` starts a new list. Any run of
+   `goal-judge-prompt.sh` counts, even one to preview a rubric: finish the
+   `Judged paths:` line (code files included) before the first run.
+   For a research or data goal, the raw files count too: every source dump,
+   the script that builds the answer from them, and the field check. One
+   gift goal added its dumps after the first run; the prompts kept only the
+   first two paths, and the judges scored the claims they could not trace.
+   Write the prompts to the scratchpad, not `$TMPDIR`: a sandboxed shell and
+   an unsandboxed one see different `$TMPDIR`s, so one goal judged with a
+   stale prompt from the other shell.
+   Run `goal-judge-prompt.sh` outside the agent sandbox: it writes the
+   `.paths` file into the state dir, which the sandbox blocks, and a blocked
+   write leaves no list for later judges.
+   When proof lives where a judge cannot reach (a signed-in site, Apple
+   Reminders, a phone), write the fresh read-backs to
+   `<state dir>/<session id>.evidence.md` and list it in `Judged paths:`
+   before the first judge prompt: added later, it never reaches the list.
+   This includes proof that only a CLI or a PR comment shows: live worker
+   lists (`orca agent list --json`), install transcripts posted on a PR, and
+   CI results. A three-host goal left them in chat and PR comments; all
+   three judges scored 5 and named the missing worker proof.
+   Read the worker list outside the Bash sandbox: inside it, `orca agent
+   list --json` fails with `runtime_access_denied` (EPERM). The list holds
+   every agent of every session and no model or effort field, so keep only
+   the goal's workers by title and quote the model from the launch command.
+   For each count a criterion claims (rows, answers, workers), put the
+   exact counting command and its output in the evidence file. A judge
+   and the overseer both miscounted 17 interview rows as 2 and 8 with a
+   grep that missed the row markup.
+   Make each proof one a judge can re-perform:
+   - Write `git rev-parse HEAD` and the exit code into each gate log, next
+     to the command. Without them a judge cannot tie a gate pass to the
+     merged commit.
+   - For a "fix red X" criterion, paste the failing lines you read before
+     the fix (the red CI log, the failing assertion), not only the final
+     green checks. One overseer ruled such a criterion unproven.
+   - Run each read-back script with a wrong-input control in the same run:
+     one input that must fail next to the real one. A script patched after
+     its first run printed 0/50 proved nothing without that control.
+   When a background gate log stays empty, read `heavy-run --status` first:
+   the queue may hold the run, and its status names the reason.
    The judge set, each rubric, and the contract freeze at the goal's first
    judging round: the hook rejects a swapped judge, an edited rubric, or an
    edited contract later, even in a new round. Rubric changes go into `## Calibration` notes and are merged at the
@@ -128,6 +214,12 @@ judged paths can get its judge line after the verdicts.
 Start the judges only once every gate that a done-when names has a saved result.
 A spec auditor caps Evidence for a check that is still running. One goal lost a
 round when its judges started while the main gate on the final sha still ran.
+Before round 1, try to fool every check yourself. Feed each one an input
+that is well formed but false: a receipt for work that never ran, a date
+moved after the result, a missing file, a value one step past its line. Each
+must go red. A strong refuter judge does exactly this. One goal used both of
+its rounds on a plan whose checks passed on such inputs, and its Astra judges
+scored it 4, 5 and 4.
 
 1. For each judge, print its prompt:
    `bash hooks/lib/goal-judge-prompt.sh <contract path> <judge id>` from an
@@ -141,18 +233,48 @@ round when its judges started while the main gate on the final sha still ran.
    transcript), the contract labelled as runner-written, and the verdict
    block to end with. The judge does not read the
    judge file: you write its calibration notes, so they are not evidence.
+   Print every judge and overseer prompt from the checkout that holds the
+   judged state (usually the main checkout after a merge), not from a
+   worktree with newer edits: the state token hashes the judged files in the
+   current folder, so a prompt printed elsewhere names another state and the
+   overseer finds "no report on state …". Judges in a sandbox often cannot
+   bind a local port, so they cannot run a UI spec: run it yourself outside
+   the sandbox on the judged state and record the command and its last line
+   in a judged evidence file, so judges and the overseer read the result.
 2. Pass that output **unchanged** as the `prompt` of one `Agent` call per
    judge, all three in parallel. The hook rebuilds the prompt and counts a
    verdict only on an exact match, so add nothing: no summary, no hints, no
    score. Leave `subagent_type` out (or use `general-purpose`): a fork
    shares your context, and a custom agent type brings its own system prompt.
    Never message a judge while it runs (SendMessage); after its verdict, a
-   follow-up question is fine (section 3). Never run practice judges
+   follow-up question is fine (section 3). A follow-up never re-scores a
+   changed state: that judge read the old files and the hook does not count
+   it as a round. Re-judge with a fresh Agent, within the round cap. A file pointer ("read this prompt file and follow it") or one added line, even a safety note, is a changed prompt: paste the printed text itself. A judge prompt cannot tell the judge to keep off a browser you share with it, so stop using that browser (Playwright MCP and the like) until every judge has reported: a judge's navigation wipes your page state, and yours wipes its. Never run practice judges
    (judge markers without the header, or `claude -p` with a judge prompt):
    the hook counts both as a used round.
-   Give each judge a different model family, none of them your own (no
-   self-judging): on Opus, run `sonnet`, `haiku`, and `fable`. An Agent call
-   with no `model`, or `model: inherit`, counts as your own model. Each
+   **Codex judges** (for example the owner's Astra judges) run as one
+   foreground Bash call each, the printed prompt as a quoted heredoc body:
+
+   ```bash
+   codex exec -m <model> -c model_reasoning_effort=high -s read-only - 2>/dev/null <<'EOF'
+   <the printed prompt, unchanged>
+   EOF
+   ```
+
+   Nothing may come before or after it (only a `timeout N` prefix), the tag
+   must be quoted, and the only options allowed are `-m`, `-s`, `-C`,
+   `--color`, `-c model=`, `-c model_reasoning_effort=`,
+   `--skip-git-repo-check`, and `--ephemeral`. The hook then checks it like
+   an Agent judge, as model family `codex`. Run it in the foreground: a
+   background run's output never reaches the transcript. Any other shape
+   with a verdict is an unofficial run. Three Codex judges are one family:
+   the owner sets `RUN_GOAL_JUDGE_MODELS=1` for that panel, or mixes in a
+   Sonnet or Haiku judge.
+   Run every judge on a cheap model, never an expensive one: set `model`
+   to `sonnet` or `haiku` on each call, and use both (for example `sonnet`,
+   `haiku`, `sonnet`). Opus and Fable judges block, to save tokens. An Agent
+   call with no `model`, or `model: inherit`, runs on your own model, so it
+   blocks when you run on Opus or Fable. Each
    prompt names the judge's role (refuter, spec auditor, or first-time
    user); the script picks it from the session id, so you cannot choose it,
    and a judge keeps the same role in every round of the goal.
@@ -166,10 +288,11 @@ Cache: <full path of the judge file>
 State: <state token>
 ```
 
-The hook counts only `Agent` or `Task` results and their background
-notifications (bold field names are fine). Your own text and other Bash
-output never count. An Agent call without the header, or a `claude -p`,
-`codex exec`, or `ollama run` Bash call, whose result holds a filled-in
+The hook counts only `Agent` or `Task` results, their background
+notifications, and official Codex judge runs (bold field names are fine).
+Your own text and other Bash output never count. An Agent call without the
+header, or a `claude -p`, `ollama run`, or other `codex exec` Bash call,
+whose result holds a filled-in
 verdict block, is an unofficial run: it uses up one round of
 `RUN_GOAL_JUDGE_ROUNDS`, so practice runs cannot farm scores. A code review
 that only quotes the template returns no verdict, so it is free. The block
@@ -182,8 +305,9 @@ verdicts. Other background tasks, and a launch with any other prompt, never
 excuse a met claim.
 
 4. When every judge has reported, run the **overseer**: one more fresh
-   Agent call, on a model family that is not yours. Set `model` on that
-   call: with no `model`, it runs on your own family and the round cannot pass.
+   Agent call, on a cheap model (`sonnet` or `haiku`). Set `model` on that
+   call: with no `model`, it runs on your own model and, on Opus or Fable,
+   the round cannot pass.
    The script reads the transcript, which can lag a just-finished
    judge. If its `State:` or a quoted report is from an older round, wait and
    print it again before you launch. Print its prompt with
@@ -209,7 +333,7 @@ Ruling <judge id>: <0-10>/10 - <one-line reason>
    One Ruling line per judge. The hook uses each ruling as that judge's
    effective score, moved at most 2 points from the judge's own score. A
    round with no overseer, an edited overseer prompt, a second overseer on
-   one state, or an overseer on your own model family cannot pass. Fix the
+   one state, or an overseer on an expensive model cannot pass. Fix the
    overseer's blockers first: that is how a round stays short.
 5. **Focused re-judge.** When only one judge is under the bar, fix its
    blockers and re-judge only that judge, as often as needed (each run
@@ -238,8 +362,9 @@ and the exact scope the operator approved.
   half-edited file reports garbage. Point `Judged paths:` at a checkout you
   leave alone (for example the merged `main`), and fix in another worktree.
 - Give judges a fast proof: a test that runs in seconds for each done-when
-  claim. A judge with a 10-minute budget cannot read a suite that takes
-  longer. For this hook: `bash hooks/checks/goal-judge-claims.test.sh`.
+  claim, plus the recorded result of any suite that takes over 2 minutes.
+  Judges do not re-run long suites. For this hook: `bash hooks/checks/goal-judge-claims.test.sh`.
+- For a research answer, put its fixtures beside the judged file, not in the scratchpad. Make them self-contained: download and checksum the pinned binary, and end the log with an exit line. A row is "verified" only when every part it names ran. One dry-run part makes the row "partly verified". Count the headline's passes from the rows.
 - Write a not-met result with its reason in brackets:
   `Goal result: partly met (<why>)`. After the not-met or waiting word, only
   a bracket, a count (`3/5 met`, `3 of 5 criteria met`), or one
@@ -279,12 +404,13 @@ and the exact scope the operator approved.
   The state token ignores trailing spaces, line endings, end-of-file blank
   lines, and commits, so such an edit is the same state: it cannot buy a new
   round. A space added or removed inside a line is a real change. A
-  goal gets three judging rounds (`RUN_GOAL_JUDGE_ROUNDS`); more rounds farm
-  for a lucky score.
+  goal gets two judging rounds (`RUN_GOAL_JUDGE_ROUNDS`); more rounds farm
+  for a lucky score and burn tokens.
 - All at 8 or more: apply cheap top fixes while the budget allows, then
   judge again. Report the lowest and median score.
-- No path to 8 within the budget: write `Goal result: partly met (judge
-  consensus <lowest>/10)`. Never claim met without it. After five blocks the
+- No path to 8 within the budget or the rounds: file the unmet findings as
+  tasks ("When the rounds run out") and write `Goal result: partly met (N
+  tasks filed: <ids>)`. Never claim met without it. After five blocks the
   hook writes that line for you (five, not three like the retro hook: each
   round needs the judges to run between two Stops).
   A rule the owner set is never a blocker: that includes the pass rule,
@@ -344,17 +470,16 @@ hook can make these harder, not impossible):
   prompt labels the contract as runner-written and tells judges to report it.
 - A practice judge run with a paraphrased prompt and no marker is not seen.
 - Small real edits (a comment, a space inside a line) buy a new round, up
-  to the three-round cap.
+  to the two-round cap.
 - A rubric loosened when notes are merged at the next goal: once
   `goal-judge-history.tsv` holds a verdict for that judge under another
   rubric, the new `Rubric <sha>:` line must cite one of those scored states,
   wherever it sits in the file. Check its reason against the evidence.
-- The round cap counts per `/goal` command: a new `/goal` on the same work
-  starts a new cap. The score history keeps every round, so the pass rate
-  shows it.
+- Earlier unofficial runs and focused re-judges stay scoped to their goal
+  command. Full panels with the same contract hash use the shared cap.
 - Files a judge leaves in the judged paths (test output, coverage, logs that
   are not gitignored) change the state token, so its verdict goes stale and
-  the next round uses one of the three. Gitignore such output first.
+  the next round uses one of the two. Gitignore such output first.
 - A `Goal (verbatim)` or `Owner (verbatim)` contract line skips the steering
   check only when its text is in the hook-written `<session>.owner.md`.
 - Edits to the installed hook files would fake any verdict.

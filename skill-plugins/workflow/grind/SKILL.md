@@ -51,6 +51,7 @@ A long run needs preflight, sync, stuck-task, all-blocked,
 stall, empty-queue, and network checks. Do them yourself: read
 `references/run-guards.md` before the first task. To make a repo grind-ready (a committed
 grind prompt with skip rules), see `references/repo-setup.md`.
+Before each task, pick the route with the task rule in `run-goal` `references/orca-workers.md` (see loop step 4e).
 
 ## Related Skills
 

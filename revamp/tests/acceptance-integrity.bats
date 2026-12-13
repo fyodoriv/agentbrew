@@ -4502,6 +4502,22 @@ set_decision() { # id answer source due
   [[ "$output" == *"X23 (M13) closed: drop on 2026-11-03"* ]]
 }
 
+@test "pilot decision exits: a keep stays open while an old tool in the pilot table is tracked" {
+  # X23's replace-list row has no path, so only data/pilots.tsv names mcp-sync.ts.
+  pilot_fixture < <(pilot_results X23 pass 2026-11-01 $(pilot_outs X23))
+  commit_files "$T/apps/tooling/agentbrew" src/sync/mcp-sync.ts
+  set_decision D8 'keep (plugins passed)' 'owner 2026-11-02' -
+  run pilot_exit X23
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"X23 (M13): kept on 2026-11-02 but the old tool is still tracked: src/sync/mcp-sync.ts"* ]]
+  run bash "$REAL_DIR/pilots.sh"
+  [ "$status" -eq 1 ]; [[ "$output" != *"X23 (M13) closed"* ]]
+  git -C "$T/apps/tooling/agentbrew" rm -q src/sync/mcp-sync.ts
+  git -C "$T/apps/tooling/agentbrew" commit -qm "remove mcp-sync"
+  run pilot_exit X23
+  [ "$status" -eq 0 ]; [[ "$output" == *"X23 (M13) closed: kept on 2026-11-02"* ]]
+}
+
 @test "pilot decision exits: expiry records the drop and keeps the old tool" {
   pilot_fixture </dev/null
   commit_files "$T/apps/tooling/agentbrew" skill-plugins/workflow/handoff/SKILL.md skill-plugins/workflow/analyze/SKILL.md

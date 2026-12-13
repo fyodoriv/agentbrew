@@ -994,6 +994,7 @@ expect "an all-Codex panel passes when the owner sets one family" 0 "$(run cx8 R
 goal cx9 "Goal result: met (3/3 met)"; codex_judge cx9 ja 9; judge cx9 jb 9 haiku; judge cx9 jc 9 sonnet; oversee cx9 sonnet
 expect "an owner who leaves codex out of the allowed families blocks a Codex judge" 2 "$(run cx9 RUN_GOAL_JUDGE_ALLOWED_FAMILIES=sonnet,haiku)"
 goal cx10 "Goal result: met (3/3 met)"; codex_judge cx10 ja 9 "" "" "" ""; codex_judge cx10 ja 9; judge cx10 jb 9 haiku; judge cx10 jc 9 sonnet; oversee cx10 sonnet
+expect "two Codex runs of one judge on one state are a re-roll" 2 "$(run cx10)"
 }
 
 ALL_GROUPS="retro scores promise freeze rounds verdicts models background round4 round6 round9 giveup round10 round13 codex"

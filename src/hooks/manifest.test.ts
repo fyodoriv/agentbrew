@@ -393,6 +393,52 @@ describe("resolveManifest", () => {
   });
 });
 
+describe("loadManagedHooksFromManifest failures (#1911)", () => {
+  it("throws when requireCanonical is set and the canonical manifest is missing", () => {
+    const root = tempRoot();
+    const overlay = join(root, "no-overlay.yaml");
+    expect(() =>
+      loadManagedHooksFromManifest(root, "/deploy", { overlayPath: overlay, requireCanonical: true }),
+    ).toThrow(/hook manifest: .*manifest\.yaml not found/u);
+    // Without the option a missing canonical manifest still reads as empty.
+    expect(loadManagedHooksFromManifest(root, "/deploy", { overlayPath: overlay }).managed).toEqual([]);
+  });
+
+  it("throws on an overlay entry with an invalid event", () => {
+    const root = tempRoot();
+    const overlay = join(root, "overlay.yaml");
+    writeCanonical(
+      root,
+      `
+      version: 1
+      hooks:
+        - id: guard
+          description: Guard
+          event: PreToolUse
+          script: checks/guard.sh
+          tier: deterministic
+          verdict: block
+      `,
+    );
+    writeManifest(
+      overlay,
+      `
+      version: 1
+      hooks:
+        - id: typo
+          description: Typo in event
+          event: PretoolUse
+          script: checks/typo.sh
+          tier: deterministic
+          verdict: warn
+      `,
+    );
+    expect(() =>
+      loadManagedHooksFromManifest(root, "/deploy", { overlayPath: overlay, requireCanonical: true }),
+    ).toThrow(/event 'PretoolUse'/u);
+  });
+});
+
 describe("manifestEntryToManagedHook", () => {
   it("maps script metadata to a command hook while preserving target agents", () => {
     const managed = manifestEntryToManagedHook(

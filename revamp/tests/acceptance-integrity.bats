@@ -230,8 +230,8 @@ EOF
 }
 
 defaults_good() {
-  echo '[{"domain":"com.apple.dock","key":"autohide","type":"bool","value":true},
-         {"domain":"com.apple.dock","key":"tilesize","type":"int","value":36},
+  echo '[{"domain":"com.apple.dock","key":"tilesize","type":"int","value":36},
+         {"domain":"com.apple.dock","key":"autohide","type":"bool","value":true},
          {"domain":"com.apple.dock","key":"magnification-scale","type":"float","value":0.5},
          {"domain":"com.apple.finder","key":"NewWindowTargetPath","type":"string","value":"file://$HOME/","expand_vars":true},
          {"domain":"com.apple.screensaver","key":"idleTime","type":"int","value":0,"currenthost":true}]' >"$REVAMP_DEFAULTS_JSON"
@@ -243,8 +243,7 @@ defaults_good() {
   stub_defaults
   # The re-apply entry point: applies every managed key again only when the macOS
   # major version changed, and leaves out the keys in the owner's skip list.
-  # $FIX/reapply-mode breaks it on purpose: one-key, ignores-skip, all-strings,
-  # no-host, stale-record.
+  # The upgrade probe skips the first key, tilesize, leaving every value type in scope.
   mkdir -p "$T/apps/tooling/dotfiles/bin"
   cat >"$T/apps/tooling/dotfiles/bin/dotfiles-defaults-reapply" <<'EOF'
 #!/bin/bash
@@ -256,7 +255,13 @@ jq -r --arg home "$HOME" '.[] | [.domain, .key, .type,
     (if .currenthost then "current" else "any" end)] | @tsv' "$REVAMP_DEFAULTS_JSON" |
 while IFS=$'\t' read -r d k ty v h; do
   [ "$mode" = ignores-skip ] || ! grep -qxF "$d $k" "${DOTFILES_MACOS_DEFAULTS_SKIP:-/dev/null}" 2>/dev/null || continue
-  [ "$mode" != one-key ] || [ "$k" = tilesize ] || continue
+  [ "$mode" != one-key ] || [ "$k" = autohide ] || continue
+  case "$mode:$ty" in
+    wrong-bool:bool) v=false ;;
+    wrong-int:int) v=1 ;;
+    wrong-float:float) v=0.6 ;;
+    wrong-string:string) v=file:///wrong/ ;;
+  esac
   [ "$mode" != all-strings ] || ty=string
   if [ "$h" = current ] && [ "$mode" != no-host ]; then defaults -currentHost write "$d" "$k" "-$ty" "$v"
   else defaults write "$d" "$k" "-$ty" "$v"; fi
@@ -2575,6 +2580,30 @@ reapply_mode() { defaults_good; echo "$1" >"$T/reapply-mode"; }
   reapply_mode no-host
   run check_defaults_upgrade_trigger
   [ "$status" -eq 1 ]; [[ "$output" == *"re-applied only 3 of 4"*"idleTime (current host"* ]]
+}
+
+@test "Mac typed defaults: Mac upgrade and Dock parity: a wrong bool value is red" {
+  reapply_mode wrong-bool
+  run check_defaults_upgrade_trigger
+  [ "$status" -eq 1 ]; [[ "$output" == *"re-applied only 3 of 4"*" autohide (any host, bool "* ]]
+}
+
+@test "Mac typed defaults: Mac upgrade and Dock parity: a wrong int value is red" {
+  reapply_mode wrong-int
+  run check_defaults_upgrade_trigger
+  [ "$status" -eq 1 ]; [[ "$output" == *"re-applied only 3 of 4"*" idleTime (current host, int "* ]]
+}
+
+@test "Mac typed defaults: Mac upgrade and Dock parity: a wrong float value is red" {
+  reapply_mode wrong-float
+  run check_defaults_upgrade_trigger
+  [ "$status" -eq 1 ]; [[ "$output" == *"re-applied only 3 of 4"*" magnification-scale (any host, float "* ]]
+}
+
+@test "Mac typed defaults: Mac upgrade and Dock parity: a wrong string value is red" {
+  reapply_mode wrong-string
+  run check_defaults_upgrade_trigger
+  [ "$status" -eq 1 ]; [[ "$output" == *"re-applied only 3 of 4"*" NewWindowTargetPath (any host, string "* ]]
 }
 
 @test "Mac typed defaults: Mac upgrade and Dock parity: a key the owner opted out of is not written" {

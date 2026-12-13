@@ -281,6 +281,15 @@ names the watcher.
    command, after `env` or `VAR=value` words, and inside `(...)`.
 4. Never push an empty commit to start the run again.
 
+A job that GitHub cancelled before any step ran is often not a code failure. On busy
+macOS days no hosted runner takes the job, and only the check-run annotation says so.
+When a failed job is `cancelled` with 0 steps, the watcher reads its annotations. If one
+says the job was not acquired by a runner, it prints
+`RUNNER CAPACITY: not a code failure; rerun with gh run rerun <run-id> --failed` in place
+of `FAILED`. Rerun the job; do not change code. A cancel with no annotation (a newer push
+or a manual cancel) stays `FAILED`. If the annotations cannot be read, it prints
+`RUNNER CAPACITY (likely)`. The exit code stays 1 until the rerun passes.
+
 ## Turn it off or on
 
 This is a repo setting; the owner decides.

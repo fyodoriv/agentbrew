@@ -179,6 +179,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A skill installed from a folder that holds one `SKILL.md`
+  (`agentbrew install <name> --from <dir>`) now follows edits to that folder.
+  `agentbrew sync` and `sync --pull` re-copy it into `installed-skills/` when
+  its files change. Before, the first copy stayed forever (#1494).
 - The `background-suite-fail-fast` hook now also finds a background CI
   watcher on a later line, after `env` or `VAR=value` words, or inside `(...)`.
   Before, it missed such a watcher, and the tool stopped it at 1800 s, before

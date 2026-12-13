@@ -81,9 +81,20 @@ function refreshSkillResult(
 }
 
 /**
- * Cache path of each remote source with installed skills, plus the one owner
- * of every installed name (see installedSkillOwners). A source whose cache no
- * longer ships the skill can yield ownership, except for a recorded conversion.
+ * Where to read a source's installed skills from. A local source's folder is
+ * its cache, read in place on a dry run too (#1494); undefined once it is gone.
+ * A dry run never fetches a remote source: it reads an existing cache or none.
+ */
+function refreshCachePath(source: Source, dryRun: boolean): string | undefined {
+  if (source.type === "local" || !dryRun) return getSourceCachePath(source);
+  const cacheDir = getSourceCacheDir(source);
+  return existsSync(cacheDir) ? cacheDir : undefined;
+}
+
+/**
+ * Cache path of each source with installed skills, plus the one owner of every
+ * installed name (see installedSkillOwners). A source whose cache no longer
+ * ships the skill can yield ownership, except for a recorded conversion.
  */
 function refreshPlan(
   sources: Source[],
@@ -92,9 +103,8 @@ function refreshPlan(
 ): { cachePaths: Map<Source, string>; owners: Map<string, string> } {
   const cachePaths = new Map<Source, string>();
   for (const source of sources) {
-    if (source.type === "local" || source.skillsInstalled.length === 0) continue;
-    const cachePath = dryRun ? getSourceCacheDir(source) : getSourceCachePath(source);
-    if (dryRun && (!cachePath || !existsSync(cachePath))) continue;
+    if (source.skillsInstalled.length === 0) continue;
+    const cachePath = refreshCachePath(source, dryRun);
     if (cachePath) cachePaths.set(source, cachePath);
   }
   const owners = installedSkillOwners(ownershipSources, (source, name) => {

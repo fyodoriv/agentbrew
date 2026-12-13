@@ -491,6 +491,7 @@ function getConfiguredServerNames(config: Record<string, unknown>, mcpKey = "mcp
 interface SyncMcpPermissionsOptions {
   dryRun?: boolean;
   deployedServerNames?: Iterable<string>;
+  managedNames?: ReadonlySet<string>;
   mcpKey?: string;
 }
 
@@ -513,7 +514,7 @@ export function syncMcpPermissions(
   const toAdd = [...desiredPermissions].filter((permission) => !existingPermissions.has(permission));
   const pruned = existing.filter((entry) => {
     const match = MCP_PERMISSION_PATTERN.exec(entry);
-    return !match || desiredNames.has(match[1]);
+    return !match || !options.managedNames?.has(match[1]) || desiredNames.has(match[1]);
   });
   const updated = [...pruned, ...toAdd];
 
@@ -601,6 +602,7 @@ function syncDetectedMcpPermissions(
   servers: McpServer[],
   dryRun: boolean,
   keepClaudePermissions: boolean,
+  managedNames: ReadonlySet<string>,
 ): ConfigError[] {
   const unparsable: ConfigError[] = [];
   for (const agent of getMcpPermissionAgents(agents)) {
@@ -609,6 +611,7 @@ function syncDetectedMcpPermissions(
     try {
       syncMcpPermissions(agent.mcpPermissionsConfig.file, servers, {
         dryRun,
+        managedNames,
         deployedServerNames: readDeployedServerNames(agent),
         mcpKey: agent.mcpKey,
       });
@@ -1038,7 +1041,13 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
   );
   warnOpenCodeDroppedEnv(detectedAgents, servers, log, quiet);
   runStdioOnlyRemotePrune(state.agents, managedNames, log, { dryRun, quiet });
-  const unparsable = syncDetectedMcpPermissions(state.agents, servers, dryRun, keepsClaudePermissions(state));
+  const unparsable = syncDetectedMcpPermissions(
+    state.agents,
+    servers,
+    dryRun,
+    keepsClaudePermissions(state),
+    managedNames,
+  );
   const totals = aggregateAndLogResults(agentResults, log, { quiet, verbose, dryRun });
 
   // Post-sync sweep: rewrite bare `${VAR}` → `${VAR:-}` in every detected agent's MCP

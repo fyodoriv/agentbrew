@@ -19,7 +19,7 @@ bash "$sprint" schedule on
 bash "$sprint" pace
 ```
 
-Run `bash "$sprint" schedule off` to close admission, checkpoint owned workers and remove the user LaunchAgent. The job wakes every minute for deadlines and runs admission every 15 minutes. The coordinator can also run `pace` directly. A lock serializes admission. Durable issue reservations survive restart. Keep the private directory until the coordinator has merged or handed off every PR.
+Run `bash "$sprint" schedule off` to close admission, checkpoint owned workers and remove the user LaunchAgent. The job wakes every minute for deadlines and runs admission every 15 minutes. The coordinator can also run `pace` directly. A lock serializes admission. Durable issue reservations survive restart. If an issue returns to the queue while its automatic run directory still exists, pacing skips it and considers the next task. Keep the private directory until the coordinator has merged or handed off every PR.
 
 ### Read the plan
 

@@ -23,6 +23,8 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+# Keep __pycache__ out of the repo: python3 -I ignores PYTHONDONTWRITEBYTECODE.
+sys.dont_write_bytecode = True
 from dashboard_stories import MILESTONE  # noqa: E402
 
 PRE_HEAD = ['id', 'kind', 'what', 'owner', 'task', 'status', 'blocks', 'day1']

@@ -74,7 +74,13 @@ hook_python() {
 json_get() {
   local input="$1"
   local path="$2"
-  hook_jq -r "$path // empty" <<<"$input" 2>/dev/null || printf ''
+  local rc=0
+  hook_jq -r "$path // empty" <<<"$input" 2>/dev/null || rc=$?
+  # Exit 126+ means jq never ran or was killed (memory pressure), not a
+  # missing path. Retry once so the hook does not silently skip (#1790).
+  if [ "$rc" -ge 126 ]; then
+    hook_jq -r "$path // empty" <<<"$input" 2>/dev/null || printf ''
+  fi
 }
 
 # Extract a value from the hook JSON, defaulting to the second arg if
@@ -103,6 +109,6 @@ json_has() {
   local input="$1"
   local path="$2"
   local val
-  val="$(hook_jq -r "$path // empty" <<<"$input" 2>/dev/null || true)"
+  val="$(json_get "$input" "$path")"
   [ -n "$val" ]
 }

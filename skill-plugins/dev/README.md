@@ -13,6 +13,8 @@ via `agentbrew init` (symlinks under `~/.*/skills/<name>/SKILL.md`).
 > a `src/catalog.yaml` pointer.
 
 Every skill in this directory must ship a spec-valid `evals/evals.json`.
+Evals are append-only: add a case with `node scripts/add-eval.mjs`
+([details](../../docs/testing-agent-artifacts.md#evals-are-append-only)).
 `npm run skills:coverage` is part of `npm run verify` and hard-fails any
 missing or invalid eval file for these in-repo custom skills.
 

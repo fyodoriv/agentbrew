@@ -52,9 +52,14 @@ Contents: Starting workers · Steering running agents · Files the main session 
 - A queued run can die while it waits for the lock (exit 144, an empty log),
   and its worker then never wakes. On each check-in, list the live lock
   waiters (`ps` for the lock helper and its command), not only the worker's
-  last line. A worker with no live run and no PR is stalled: resume it with
-  `SendMessage` (outside Orca or opted out), name the exact steps, and tell it never to end a turn
-  without a live run or a PR URL.
+  last line.
+- **Outside Orca or opted out:** a worker with no live run and no PR is
+  stalled: resume it with `SendMessage`, name the exact steps, and tell it
+  never to end a turn without a live run or a PR URL.
+- **Orca route:** no live run and no PR is not proof of a stall.
+  Read the dispatch with `worker-show` first and act only on its verified
+  state; never stop, restart, or relaunch a worker Orca still shows as running
+  ([orca-workers.md](orca-workers.md), Liveness, restarts, and other repos).
 - A new issue in a watch loop that touches files a running worker edits
   waits until that worker's PR merges. Start workers only on issues whose
   files do not overlap.
@@ -163,8 +168,10 @@ Contents: Starting workers · Steering running agents · Files the main session 
   every merge. Merge main into a PR right before its gate, merge it as soon
   as the gate passes (`gh pr merge --match-head-commit <gated sha>`), and
   merge the next PR only after re-checking it is still MERGEABLE. Take a new
-  eval id from `origin/main`'s max at that moment: outside sessions take ids
-  too, and four PRs in one run collided on ids 128 to 131.
+  eval id from `origin/main`'s max at that moment (`node scripts/add-eval.mjs`
+  after `git fetch`): outside sessions take ids too, and four PRs in one run
+  collided on ids 128 to 131. `node scripts/lint-eval-history.mjs` fails on a
+  reused id or an edited old eval.
 - A gate whose base moved during the run cannot count. Stop it at once to
   free the lock, merge main, and queue it again. When the default branch
   moves under several open PRs, each one needs a new gate run: merge them in

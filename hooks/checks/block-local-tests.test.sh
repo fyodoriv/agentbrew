@@ -29,6 +29,7 @@ for c in "npx vitest run src/x.test.ts" "vitest" "npm test" "npm t" "npm run tes
          "npm run test:real-e2e" "npm run verify" "npm run verify:changed" "npm run check:oss" \
          "pnpm test" "yarn test:all" "node --test scripts/x.test.mjs" "npx playwright test" \
          "bash scripts/verify.sh" "bash scripts/run-hook-fixtures.sh" "heavy-run npm run verify" \
+         "heavy-run --no-pause npm run verify" \
          "NO_CACHE=1 npm run verify" "npm run lint && npm test" "cd sub && npx vitest run" \
          "npm --prefix . run test:all" "npm test | tail -5"; do
   check 2 "$c"

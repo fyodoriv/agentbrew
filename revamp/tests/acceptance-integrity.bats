@@ -3604,18 +3604,20 @@ runner_fixture() { # 3 merged PRs; run 11: two parallel jobs (10 + 5 min) and a 
   # a full run-list page may be cut off: unreadable; the run list has its own limit, not the 1000 of PR pages
   REVAMP_RUN_LIMIT=3 run_metrics --dry-run
   gauge ci_runner_min_per_merge_7d | jq -e '.readable == false'
+  set_prs 2
   REVAMP_GH_LIMIT=3 run_metrics --dry-run
-  gauge ci_runner_min_per_merge_7d | jq -e '.readable == true and .value == 6'
+  gauge ci_runner_min_per_merge_7d | jq -e '.readable == true and .value == 9'
 }
 
 @test "metrics: every gauge has one METRICS.md row whose Success and Pivot numbers are the sent target and pivot" {
   local rows
   rows="$(sed -n "/^GAUGES='/,/'\$/p" "$REAL_DIR/metrics.sh" | sed "s/^GAUGES='//; s/'\$//")"
   # Story rows: Story | Theory | Gauge | Baseline | Success | Pivot. Health rows: Gauge | Theory | Baseline | Success | Pivot.
-  awk -F'|' -v rows="$rows" '
+  # macOS awk refuses a newline in a -v value: pass the rows through the environment.
+  ROWS="$rows" awk -F'|' '
     function trim(x) { gsub(/^ +| +$/, "", x); return x }
     function num(x, op) { if (index(x, op " ") != 1) return "none"; x = substr(x, length(op) + 2); sub(/[^0-9.].*$/, "", x); return x == "" ? "none" : x + 0 }
-    BEGIN { n = split(rows, rl, "\n"); for (i = 1; i <= n; i++) { split(rl[i], f, "|"); dir[f[1]] = f[4]; tgt[f[1]] = f[5]; piv[f[1]] = f[6] } }
+    BEGIN { n = split(ENVIRON["ROWS"], rl, "\n"); for (i = 1; i <= n; i++) { split(rl[i], f, "|"); dir[f[1]] = f[4]; tgt[f[1]] = f[5]; piv[f[1]] = f[6] } }
     /^\| S[0-9]+ \|/ { g = trim($4); s = trim($6); p = trim($7) }
     /^\| `[a-z0-9_]+` \|/ { g = trim($2); s = trim($5); p = trim($6) }
     /^\| (S[0-9]+|`[a-z0-9_]+`) \|/ {

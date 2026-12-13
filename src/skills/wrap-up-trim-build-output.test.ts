@@ -73,6 +73,21 @@ describe("wrap-up trim-build-output.sh", () => {
     expect(git(wt, "status", "--porcelain")).toBe("");
   });
 
+  it("keeps a target folder when only its contents are ignored", () => {
+    heavyRun("busy: 0/1 slots");
+    const { wt } = worktree("ignored-file");
+    writeFileSync(join(wt, ".gitignore"), ".env\n");
+    const target = join(wt, "deploy", "target");
+    mkdirSync(target, { recursive: true });
+    const fixture = join(target, ".env");
+    writeFileSync(fixture, "fixture\n");
+
+    const r = run(wt);
+    expect(r.status).toBe(0);
+    expect(existsSync(fixture)).toBe(true);
+    expect(r.out).toContain("Nothing to trim");
+  });
+
   it("changes nothing on a dry run", () => {
     heavyRun("busy: 0/1 slots");
     const { wt } = worktree("dry");

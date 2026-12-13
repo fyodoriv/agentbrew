@@ -480,7 +480,7 @@ g_reverted_merges_14d_pct() {
 # CI runner minutes: the run time of every job (completed_at - started_at), every
 # attempt, so parallel jobs each count. A run's wall time is not this: it hides
 # parallel jobs and counts queue waits. GitHub lists jobs only per run, so each run
-# costs one API call (about 1,700 a week across the four repos). Sampling a few runs
+# costs one API call (1,700 to 2,700 a week across the four repos). Sampling a few runs
 # per workflow missed by up to 60% (#1690: a few runs carry most minutes), so every
 # completed run is read. A completed run never changes, so its minutes are kept in
 # RUNNER_STORE (file scope: repo, run id and minutes only, owner-only, pruned to the
@@ -488,7 +488,10 @@ g_reverted_merges_14d_pct() {
 RUNNER_STORE="${REVAMP_RUNNER_STORE:-$HOME_DIR/.cache/revamp/runner-minutes.tsv}"
 # API calls left for other work: with fewer, the gauge is unreadable instead.
 RUNNER_RESERVE="${REVAMP_RUNNER_RESERVE:-1000}"
-RUNNER_PARALLEL="${REVAMP_RUNNER_PARALLEL:-6}"
+RUNNER_PARALLEL="${REVAMP_RUNNER_PARALLEL:-4}"
+# A busy repo starts over 1,000 runs a week (agentbrew and careerbrew did in December
+# 2026), so the run list has its own page limit; a full page still reads as cut off.
+RUN_LIMIT="${REVAMP_RUN_LIMIT:-5000}"
 # repo run-id -> "repo<TAB>id<TAB>minutes" (two decimals); prints nothing when the read fails.
 runner_read() {
   local secs
@@ -500,8 +503,8 @@ runner_read() {
 g_ci_runner_min_per_merge_7d() {
   local r page runs='' m todo need left new
   for r in "${GH_REPOS[@]}"; do
-    page="$(ghq run list -R "$r" --created ">=$(days_ago 7)" --limit "$GH_LIMIT" --json databaseId,status)" || return 1
-    not_full "$page" || return 1
+    page="$(ghq run list -R "$r" --created ">=$(days_ago 7)" --limit "$RUN_LIMIT" --json databaseId,status)" || return 1
+    GH_LIMIT="$RUN_LIMIT" not_full "$page" || return 1
     runs+="$(jq -r --arg r "$r" '.[] | select(.status == "completed") | "\($r)\t\(.databaseId)"' <<<"$page")"$'\n' || return 1
   done
   runs="$(awk 'NF' <<<"$runs")"

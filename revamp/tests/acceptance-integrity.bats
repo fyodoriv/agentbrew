@@ -3601,6 +3601,11 @@ runner_fixture() { # 3 merged PRs; run 11: two parallel jobs (10 + 5 min) and a 
   [ ! -e "$T/job-reads" ]
   GH_LEFT=1002 run_metrics --dry-run
   gauge ci_runner_min_per_merge_7d | jq -e '.readable == true and .value == 6'
+  # a full run-list page may be cut off: unreadable; the run list has its own limit, not the 1000 of PR pages
+  REVAMP_RUN_LIMIT=3 run_metrics --dry-run
+  gauge ci_runner_min_per_merge_7d | jq -e '.readable == false'
+  REVAMP_GH_LIMIT=3 run_metrics --dry-run
+  gauge ci_runner_min_per_merge_7d | jq -e '.readable == true and .value == 6'
 }
 
 @test "metrics: every gauge has one METRICS.md row whose Success and Pivot numbers are the sent target and pivot" {

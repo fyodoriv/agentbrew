@@ -14,7 +14,10 @@ surface.
 | `~/.config/agentbrew/hooks-overlay/manifest.yaml` | Optional per-machine overlay. Matching IDs replace canonical hooks; `disabled:` removes canonical hooks locally; `enabled:` turns on `defaultEnabled: false` hooks locally (`disabled:` wins when an ID is in both). |
 
 The parser rejects malformed manifests during sync so a broken guardrail fails
-before it can silently disappear from an agent.
+before it can silently disappear from an agent. When the canonical manifest or
+the overlay fails to load, or the canonical manifest cannot be found, hook sync
+stops for that run: it keeps every deployed hook and script, and `agentbrew
+sync` exits 1 with the manifest error. A missing overlay is fine.
 
 Sync finds `hooks/` in this order: `AGENTBREW_REPO_ROOT`, then the nearest
 ancestor of the running CLI that has an `agentbrew` `package.json` and
@@ -235,7 +238,8 @@ The task edit check uses system Python for executable filtering before it
 accepts tools from `PATH`.
 `json_get` in `stdin-json.sh` returns empty for a missing path or bad JSON,
 so the hook allows the call. When `jq` exits 126 or higher (it did not start,
-or memory pressure killed it), `json_get` runs it once more. Without that
+or memory pressure killed it), `json_get` runs it once more. Only a successful attempt returns output, so a
+killed process cannot add a partial value to the retry. Without that
 retry, a hook skips its check with no error. To test this, override `hook_jq`
 after you source `stdin-json.sh`. Do not use a fake `jq` on `PATH`: the
 bootstrap picks `jq` again.
@@ -502,7 +506,12 @@ counts for `team:deploy`. Symlinked plugin folders are followed. So
 is any `SKILL.md` the session read that exists, wherever it is. Before this,
 such a goal blocked three Stops and then gave up. A line that says
 no update was made ("no new edit", "already covers", and similar) does not
-count, even when it cites an old commit. A rule that also required a merged
+count, even when it cites an old commit. Two lines need no commit (issue
+1626). Once the retro holds a final `Goal result: met` line (not "partly
+met"), `<skill>: goal met, no edit` passes. `<skill>: weekly batch` passes
+while the machine-local batch file `<state dir>/retro-batch.md` holds a
+line `- YYYY-MM-DD <skill>: <change>`; the retro ships that batch as one PR
+per repo once a week. A rule that also required a merged
 `run-goal` PR was removed: goal sessions in other folders cannot write the
 agentbrew repo through the sandbox, so the gate blocked three times and gave
 up. Such runs file a task and cite its id instead. It gives up after

@@ -73,6 +73,11 @@ included), and global rules (`~/.config/opencode/AGENTS.md`).
   subagent. Claude Code uses its built-in subagents; OpenCode uses its built-in
   `general` subagent through its task tool. agentbrew syncs no agent
   definitions for either, so nothing extra is needed.
+- **MCP updates**: when a managed server changes, sync rewrites its
+  `opencode.json` entry to the OpenCode schema and drops legacy keys such as
+  `args` and `env`. It keeps `enabled`, `timeout`, your `environment` values
+  and keys (a real value beats an agentbrew `${VAR}` placeholder), your
+  `headers` keys, and `oauth` on a remote server.
 - **Hooks (OpenCode 1.x)**: `agentbrew sync` deploys the `claude-hooks` plugin to
   `~/.config/opencode/plugin/claude-hooks.js` (source:
   `templates/opencode/claude-hooks.js`). It runs the same hooks Claude Code

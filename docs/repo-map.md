@@ -82,7 +82,8 @@ state.yaml (mcpServers)          →  mcp-sync.ts                  →  Native M
                                                                       `mcpmBridgeFingerprint` (mcpm-bridge-fingerprint.ts).
                                                                       agents.yaml
                                                                       `mcpPermissionsConfig` also writes permissions.allow
-                                                                      (no core agent uses it today).
+                                                                      for Claude Code. Pruning uses managedMcpServers
+                                                                      from the manifest to preserve untracked grants.
 shared-rules.md                  →  rules-sync.ts                →  Native writes for `AGENTBREW_ONLY_RULES_AGENTS` (paths in
                                                                       src/sync/rules-sync-carveout-matrix.test.ts); agents in
                                                                       `CANARY_DELEGATED_AGENTS` go through `ai-rules generate`
@@ -134,6 +135,8 @@ skillSourceDirs:
   - label: my-project
     path: /path/to/my-project/skill-plugins/dev
 ```
+
+Sync records the destination and source of each skill link it creates. If the source moves, sync replaces a link that still points to its recorded source. For older installs without a record, sync recognizes built-in links ending in `skill-plugins/dev/<skill-name>`.
 
 Then run `agentbrew sync`. The source repo owns the skill files — agentbrew just creates symlinks. **Always edit skills in the source repo, not in `~/.*/skills/`.** The source repo may have change propagation rules (e.g., the tasks.md repo requires updating all agent variants in the same commit). `.devin/skills/` paths may appear in legacy setups but are not a recommended location — shared skills belong in a tracked repo directory.
 

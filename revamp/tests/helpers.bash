@@ -357,11 +357,12 @@ check_pilot_release() {
 }
 
 # Does the pilot close? 0 closed, 1 open (red), 2 unreadable (incomplete).
-#   keep: the row itself is done (row_eval: released and the old path gone).
+#   keep: the row itself is done (row_eval: released and its path gone) and
+#         every old path in the pilot table is untracked.
 #   drop: an owner drop needs a result for every expected outcome; a drop
 #         recorded at expiry needs only its record. Every old path stays tracked.
 pilot_exit() {
-  local row="$1" meta rc milestone dec old outs d why repo r p lost=""
+  local row="$1" meta rc milestone dec old outs d why repo r p lost="" left=""
   meta="$(pilot_meta "$row")"; rc=$?
   case "$rc" in 0) ;; 1) red "$meta"; return ;; *) incomplete "$meta"; return ;; esac
   IFS=$'\t' read -r milestone dec old outs <<<"$meta"
@@ -372,7 +373,7 @@ pilot_exit() {
     keep\ *)
       why="$(row_eval "$row")"; rc=$?
       case "$rc" in
-        0) echo "$row ($milestone) closed: kept on ${d#keep }"; return 0 ;;
+        0) ;;
         1) red "$row ($milestone): kept on ${d#keep } but not done: $why"; return ;;
         *) incomplete "$why"; return ;;
       esac ;;
@@ -386,8 +387,13 @@ pilot_exit() {
   need_repo "$r" || return
   for p in $old; do
     tracked "$r" "$p"
-    case "$?" in 0) ;; 1) lost="$lost $p" ;; *) incomplete "cannot read the file list of $repo"; return ;; esac
+    case "$?" in 0) left="$left $p" ;; 1) lost="$lost $p" ;; *) incomplete "cannot read the file list of $repo"; return ;; esac
   done
+  case "$d" in
+    keep\ *)
+      [ -z "$left" ] || { red "$row ($milestone): kept on ${d#keep } but the old tool is still tracked:$left"; return; }
+      echo "$row ($milestone) closed: kept on ${d#keep }"; return 0 ;;
+  esac
   [ -z "$lost" ] || { red "$row ($milestone): dropped (${d%% *} ${d#* }) but the old tool is gone:$lost"; return; }
   echo "$row ($milestone) closed: ${d%% *} on ${d#* }; the old tool stays"
 }

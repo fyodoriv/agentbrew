@@ -69,6 +69,10 @@ def schedule(mode):
         marker.touch()
 
 
+def task_run(repo, number):
+    return STATE / "runs" / f"{repo.replace('/', '@')}-{number}"
+
+
 def runs():
     dirs = sorted((STATE / "runs").glob("*/reset"))
     if (STATE / "reset").is_file():
@@ -112,7 +116,19 @@ def pace(dry, scheduled):
     accounts = orca_accounts()
     readings = {host: read(host, accounts, now) for host in hosts}
     claude_model = None
+    codex_model = None
     claude_ids = []
+    if "codex" in hosts:
+        try:
+            codex_model = choose_codex(
+                m["id"]
+                for m in json.loads(
+                    command("orca", "agent", "models", "--agent", "codex", "--json")
+                )["result"]["models"]
+            )
+        except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError):
+            pass
+        print(f"codex model={codex_model or 'cli-default'}")
     fable = []
     if "claude" in hosts:
         try:
@@ -179,7 +195,15 @@ def pace(dry, scheduled):
                 pending += 1
                 if runhost in by_host:
                     by_host[runhost] += 1
-    tasks = [t for t in tasks if (t[0], str(t[2])) not in reserved]
+    eligible = []
+    for repo, selector, number in tasks:
+        if (repo, str(number)) in reserved:
+            continue
+        if task_run(repo, number).exists():
+            print(f"Skipping {repo}#{number}: sprint run already exists")
+            continue
+        eligible.append((repo, selector, number))
+    tasks = eligible
     system = machine()
     now = int(time.time())
     print(
@@ -283,7 +307,7 @@ def pace(dry, scheduled):
     for host, (repo, selector, number) in zip(assignments, tasks):
         if not (STATE / "enabled").exists() or time.time() >= deadlines[host] - 300:
             continue
-        run = STATE / "runs" / f"{repo.replace('/', '@')}-{number}"
+        run = task_run(repo, number)
         run.mkdir(parents=True, exist_ok=False)
         (run / "workers").mkdir()
         (run / "answers").mkdir()
@@ -291,10 +315,28 @@ def pace(dry, scheduled):
         (run / "host").write_text(host)
         if host == "claude":
             (run / "model").write_text(claude_model)
+        elif host == "codex" and codex_model:
+            (run / "model").write_text(codex_model)
         (run / "reset").write_text(str(deadlines[host]))
         samples["admitted"] = now
         write(STATE / "samples.json", json.dumps(samples).encode())
         lifecycle(run, "launch")
+
+
+def choose_codex(ids):
+    """Newest listed gpt-N-astra model, or None to keep the Codex CLI default."""
+    best = None
+    for i in ids:
+        parts = i.split("-")
+        if len(parts) != 3 or parts[0] != "gpt" or parts[2] != "astra":
+            continue
+        try:
+            version = tuple(int(n) for n in parts[1].split("."))
+        except ValueError:
+            continue
+        if best is None or version > best[0]:
+            best = (version, i)
+    return best and best[1]
 
 
 def choose_claude(ids, rows, fable, now):

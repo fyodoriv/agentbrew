@@ -84,6 +84,24 @@ class Admission(unittest.TestCase):
         self.actions = [c.args[1] for c in launch.call_args_list]
         return output.getvalue()
 
+    def test_reaped_task_leaves_slot_for_next_task(self):
+        (self.root / "enabled").touch()
+        self.tasks = self.tasks[:2]
+        self.conf["review"] = 1
+        runs = self.root / "runs"
+        old = runs / "sample@repo-1"
+        worker = old / "workers" / old.name
+        worker.mkdir(parents=True)
+        (worker / "reaped").write_text("finished")
+        (old / "reset").write_text(str(NOW))
+        (old / "queue").write_text("sample/repo\trepo\t1\n")
+
+        self.check(False)
+
+        self.assertEqual(self.actions, ["launch"])
+        self.assertEqual((runs / "sample@repo-2" / "queue").read_text(), "sample/repo\trepo\t2\n")
+        self.assertEqual((worker / "reaped").read_text(), "finished")
+
     def test_behind(self):
         self.assertIn("workers=10", self.check())
         self.assertFalse((self.root / "runs").exists())
@@ -283,6 +301,19 @@ class Admission(unittest.TestCase):
         for name, listed, rows, special, expected in cases:
             with self.subTest(name):
                 self.assertEqual(pace.choose_claude(listed, rows, special, NOW), expected)
+
+    def test_codex_model_choice(self):
+        # Owner 2026-12-13: Codex workers use the newest listed astra model, not the CLI default.
+        cases = (
+            ("newest astra", ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra"], "gpt-6.3-astra"),
+            ("order ignored", ["gpt-6.2-astra", "gpt-6.10-astra", "gpt-6.3-astra"], "gpt-6.10-astra"),
+            ("whole version", ["gpt-6-astra", "gpt-6.1-sol"], "gpt-6-astra"),
+            ("no astra", ["gpt-6.2-sol"], None),
+            ("none listed", [], None),
+        )
+        for name, listed, expected in cases:
+            with self.subTest(name):
+                self.assertEqual(pace.choose_codex(listed), expected)
 
     def test_claude_without_a_listed_model_admits_nothing(self):
         self.claude(50)

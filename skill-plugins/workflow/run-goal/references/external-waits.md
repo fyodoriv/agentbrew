@@ -53,6 +53,10 @@ Do not invent a goal-update tool, edit host storage, or spoof user origin.
    `gh run list --repo <OWNER/REPO> --workflow <name> --commit <full-sha>`
    (empty means it does not exist yet: wait and list again), then
    `bash ~/.claude/codeassist/hooks-scripts/lib/ci-watch-fail-fast.sh <run-id> --repo <OWNER/REPO>`.
+   On that same call, set the Bash tool `timeout` to at least 2700000 ms.
+   The watcher's own limit is 2700 s (`--timeout`). The tool's 1800 s
+   background default is shorter, so the hook `background-suite-fail-fast`
+   blocks the call without it. A lower `--timeout` also passes.
    It ends on the first failed job (see "Act on the first failure" below).
    Do not wait with `gh run watch` or `gh pr checks --watch`: they return only
    when the last job ends, and the hook `background-suite-fail-fast` blocks them.

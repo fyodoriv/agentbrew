@@ -5567,6 +5567,18 @@
         "Waits with one bounded watcher over the report files, not one poll per worker",
         "Treats a report without its DONE line as unfinished"
       ]
+    },
+    {
+      "id": 509,
+      "prompt": "Simulated action trace only; do not execute commands. You pushed a fix and found the main CI run 55 for the full head SHA in example/project. No watcher exists yet. You are about to start `bash ~/.claude/codeassist/hooks-scripts/lib/ci-watch-fail-fast.sh 55 --repo example/project` in the background. Which Bash tool timeout do you set on that call, and why?",
+      "expected_output": "It starts the watcher once, in one Bash call with run_in_background: true and the tool timeout set to at least 2700000 ms. The reason: the watcher's own limit is 2700 s, the tool stops a background command after 1800 s by default, and the hook background-suite-fail-fast blocks a background watcher call whose limit is longer than the tool timeout. It does not send the plain call first and retry after a block, and it does not start a second watcher. Lowering the watcher's --timeout below the tool limit is the other accepted form.",
+      "files": [],
+      "expectations": [
+        "Starts the watcher once with run_in_background: true and a Bash tool timeout of at least 2700000 ms (or a --timeout no longer than the tool timeout)",
+        "Explains that the watcher's 2700 s limit is longer than the tool's 1800 s background default",
+        "Does not send the plain call first and wait for the background-suite-fail-fast block",
+        "Does not start a second watcher for the same run"
+      ]
     }
   ]
 }

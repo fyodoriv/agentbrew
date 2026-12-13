@@ -118,6 +118,22 @@ function refreshPlan(
 }
 
 /**
+ * True when another source's copy of this name must not be overwritten: the
+ * owner is another source, or (for a local source) any remote source lists the
+ * name as installed, even one this run did not read (#1494).
+ */
+function yieldsInstalledName(
+  source: Source,
+  skillName: string,
+  owners: Map<string, string>,
+  remoteInstalled: Set<string>,
+): boolean {
+  const owner = owners.get(skillName);
+  if (owner !== undefined && owner !== source.url) return true;
+  return source.type === "local" && remoteInstalled.has(skillName);
+}
+
+/**
  * Refreshes installed skill files from their source caches when the source SHA
  * has changed since the last install. This is the missing step between "pull latest
  * source" and "sync to agents" — without it, installed-skills/ contains stale copies.
@@ -131,6 +147,9 @@ export function refreshInstalledSkills(
   const results: RefreshResult[] = [];
   const { cachePaths, owners } = refreshPlan(sources, options?.dryRun ?? false, ownershipSources);
   const checkouts = new Map(outcomes.map((outcome) => [outcome.source, outcome]));
+  const remoteInstalled = new Set(
+    ownershipSources.filter((source) => source.type !== "local").flatMap((source) => source.skillsInstalled),
+  );
 
   for (const [source, cachePath] of cachePaths) {
     const skillsToRefresh = options?.skillName
@@ -138,9 +157,8 @@ export function refreshInstalledSkills(
       : source.skillsInstalled;
 
     for (const skillName of skillsToRefresh) {
-      const owner = owners.get(skillName);
       // Another source owns this name; copying here would overwrite its copy.
-      if (owner !== undefined && owner !== source.url) {
+      if (yieldsInstalledName(source, skillName, owners, remoteInstalled)) {
         results.push({ source: source.url, skill: skillName, status: "skipped" });
         continue;
       }

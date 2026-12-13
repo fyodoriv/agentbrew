@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Action parity: every {{NAME}} action runs three ways (CLI, agents, UI). Shared rule
-# "Every action through CLI, agent, and UI". Exit 1 when an action misses a path.
+# Action parity: every {{NAME}} action runs in the web UI and through an agent, from one
+# registry. Shared rule "Every action through the web UI and an agent". A CLI verb is optional;
+# this test never fails because an action lacks one. Exit 1 when an action misses the UI path.
 # FILL: replace UI_CATALOG with the command that lists the actions your UI offers (for example
 # `curl -s localhost:<port>/api/actions | jq -r '.actions[].name'`), then delete this FILL line.
 set -euo pipefail

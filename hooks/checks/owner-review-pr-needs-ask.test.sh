@@ -1,0 +1,179 @@
+#!/bin/bash
+# Test fixture for checks/owner-review-pr-needs-ask.sh
+#
+# Stop hook: blocks when this session created or edited a PR marked for the
+# owner's review and never asked the owner about it (AskUserQuestion naming the
+# PR, or a final "Needed from you" line naming it). Gives up after three blocks.
+# Run: `bash owner-review-pr-needs-ask.test.sh`
+
+set -uo pipefail
+
+HERE="$(dirname "$(readlink -f "$0" 2>/dev/null || realpath "$0")")"
+SCRIPT="$HERE/owner-review-pr-needs-ask.sh"
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+DOTFILES_JQ="$(command -v jq)"
+export DOTFILES_JQ
+export HOME="$TMP/home" XDG_STATE_HOME="$TMP/state"
+mkdir -p "$HOME" "$XDG_STATE_HOME"
+unset HOOK_BYPASS_OWNER_REVIEW_PR_NEEDS_ASK
+PASS=0
+FAIL=0
+FAIL_DETAILS=()
+
+check() { # $1 label, $2 condition result (0 = pass)
+  if [ "$2" = "0" ]; then PASS=$((PASS + 1)); else
+    FAIL=$((FAIL + 1))
+    FAIL_DETAILS+=("$1")
+  fi
+}
+
+user() { printf '{"type":"user","message":{"role":"user","content":"%s"}}\n' "$1"; }
+call() { # $1 id, $2 tool, $3 input json
+  printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"%s","name":"%s","input":%s}]}}\n' "$1" "$2" "$3"
+}
+result() { # $1 id, $2 text
+  printf '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"%s","content":"%s"}]}}\n' "$1" "$2"
+}
+say() { printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"%s"}]}}\n' "$1"; }
+run_hook() { # $1 transcript, $2 session id; prints "rc|stderr"
+  local err rc
+  err="$(printf '{"hook_event_name":"Stop","session_id":"%s","transcript_path":"%s","stop_hook_active":false}' "$2" "$1" | bash "$SCRIPT" 2>&1 >/dev/null)"
+  rc=$?
+  printf '%s|%s' "$rc" "$err"
+}
+CREATE='{"command":"gh pr create --title \"feat: jail\" --body \"Needs owner review (privacy). Draft only.\""}'
+
+# 1. A marked PR, never asked → block, names the PR.
+T1="$TMP/t1.jsonl"
+{ user "port the jail"; call c1 Bash "$CREATE"; result c1 "https://github.com/o/r/pull/381"; say "Opened the PR."; } >"$T1"
+OUT="$(run_hook "$T1" s1)"
+check "Test 1a never asked → block ($OUT)" "$([ "${OUT%%|*}" = 2 ] && echo 0 || echo 1)"
+check "Test 1b names the PR" "$(case "$OUT" in (*"#381"*AskUserQuestion*) echo 0 ;; (*) echo 1 ;; esac)"
+
+# 2. Asked with AskUserQuestion naming the PR → allow.
+T2="$TMP/t2.jsonl"
+{ cat "$T1"; call q1 AskUserQuestion '{"questions":[{"question":"Approve PR #381 (jail stop guard)?","header":"PR 381","options":[{"label":"Approve","description":"merge"},{"label":"Reject","description":"change"}],"multiSelect":false}]}'; } >"$T2"
+OUT="$(run_hook "$T2" s2)"
+check "Test 2 asked with AskUserQuestion → allow ($OUT)" "$([ "${OUT%%|*}" = 0 ] && echo 0 || echo 1)"
+
+# 3. A question about another PR does not count (#38 is not #381, #3810 is not #381).
+T3="$TMP/t3.jsonl"
+{ cat "$T1"; call q2 AskUserQuestion '{"questions":[{"question":"Approve #38 or #3810?"}]}'; } >"$T3"
+OUT="$(run_hook "$T3" s3)"
+check "Test 3 a question naming other PRs → block ($OUT)" "$([ "${OUT%%|*}" = 2 ] && echo 0 || echo 1)"
+
+# 4. A PR without the owner-review marking → allow.
+T4="$TMP/t4.jsonl"
+{ user "fix"; call c2 Bash '{"command":"gh pr create --title \"fix: typo\" --body \"Summary\""}'; result c2 "https://github.com/o/r/pull/12"; } >"$T4"
+OUT="$(run_hook "$T4" s4)"
+check "Test 4 unmarked PR → allow ($OUT)" "$([ "${OUT%%|*}" = 0 ] && echo 0 || echo 1)"
+
+# 5. Unattended hand-over: the last message names the PR in its Needed-from-you line → allow.
+T5="$TMP/t5.jsonl"
+{ cat "$T1"; say "Done.\n**Needed from you:** review PR #381 (privacy) and say approve or reject."; } >"$T5"
+OUT="$(run_hook "$T5" s5)"
+check "Test 5 Needed-from-you line names the PR → allow ($OUT)" "$([ "${OUT%%|*}" = 0 ] && echo 0 || echo 1)"
+
+# 6. An older Needed-from-you line does not count once a later message drops it.
+T6="$TMP/t6.jsonl"
+{ cat "$T5"; say "All done."; } >"$T6"
+OUT="$(run_hook "$T6" s6)"
+check "Test 6 only the last message counts → block ($OUT)" "$([ "${OUT%%|*}" = 2 ] && echo 0 || echo 1)"
+
+# 7. gh pr edit N with a marked body → the number comes from the command.
+T7="$TMP/t7.jsonl"
+{ user "mark it"; call e1 Bash '{"command":"gh pr edit 372 --title \"Needs owner review (privacy): render\""}'; result e1 "https://github.com/o/r/pull/372"; } >"$T7"
+OUT="$(run_hook "$T7" s7)"
+check "Test 7 gh pr edit marked → block naming #372 ($OUT)" "$(case "$OUT" in (2\|*"#372"*) echo 0 ;; (*) echo 1 ;; esac)"
+
+# 8. Gives up after three blocks in one session, then allows.
+for _ in 1 2 3; do run_hook "$T1" s8 >/dev/null; done
+OUT="$(run_hook "$T1" s8)"
+check "Test 8 fourth stop after three blocks → allow ($OUT)" "$([ "${OUT%%|*}" = 0 ] && echo 0 || echo 1)"
+
+# 9. Bypass and a missing transcript allow.
+OUT="$(HOOK_BYPASS_OWNER_REVIEW_PR_NEEDS_ASK=1 run_hook "$T1" s9)"
+check "Test 9a bypass → allow" "$([ "${OUT%%|*}" = 0 ] && echo 0 || echo 1)"
+OUT="$(run_hook "$TMP/missing.jsonl" s9)"
+check "Test 9b no transcript → allow" "$([ "${OUT%%|*}" = 0 ] && echo 0 || echo 1)"
+
+# 10. A --body-file body marked for the owner → block.
+printf 'Summary\nNeeds owner review (privacy).\n' >"$TMP/body.md"
+T10="$TMP/t10.jsonl"
+{ user "x"; call b1 Bash "{\"command\":\"gh pr create --title t --body-file $TMP/body.md\"}"; result b1 "https://github.com/o/r/pull/5"; } >"$T10"
+OUT="$(run_hook "$T10" s10)"
+check "Test 10 --body-file marked → block naming #5 ($OUT)" "$(case "$OUT" in (2\|*"#5"*) echo 0 ;; (*) echo 1 ;; esac)"
+
+# 11. A negated marking does not count → allow.
+T11="$TMP/t11.jsonl"
+{ user "x"; call n1 Bash '{"command":"gh pr edit 7 --body \"This does not need the owner review; routine fix.\""}'; result n1 "ok"; } >"$T11"
+OUT="$(run_hook "$T11" s11)"
+check "Test 11 negated marking → allow ($OUT)" "$([ "${OUT%%|*}" = 0 ] && echo 0 || echo 1)"
+
+# 12. Two PRs created in one command → both named.
+T12="$TMP/t12.jsonl"
+{ user "x"; call m1 Bash "$CREATE"; result m1 "https://github.com/o/r/pull/1\nhttps://github.com/o/r/pull/2"; } >"$T12"
+OUT="$(run_hook "$T12" s12)"
+check "Test 12 chained create → names #1 and #2 ($OUT)" "$(case "$OUT" in (2\|*"#1, #2"*) echo 0 ;; (*) echo 1 ;; esac)"
+
+# 13. After giving up, a new unasked PR blocks again.
+for _ in 1 2 3 4; do run_hook "$T1" s13 >/dev/null; done
+T13="$TMP/t13.jsonl"
+{ cat "$T1"; call c9 Bash "$CREATE"; result c9 "https://github.com/o/r/pull/99"; } >"$T13"
+OUT="$(run_hook "$T13" s13)"
+check "Test 13 new PR after give-up → block ($OUT)" "$([ "${OUT%%|*}" = 2 ] && echo 0 || echo 1)"
+
+# 14. "PR 381" without a hash counts as naming it.
+T14="$TMP/t14.jsonl"
+{ cat "$T1"; call q3 AskUserQuestion '{"questions":[{"question":"Approve PR 381?"}]}'; } >"$T14"
+OUT="$(run_hook "$T14" s14)"
+check "Test 14 'PR 381' in the ask → allow ($OUT)" "$([ "${OUT%%|*}" = 0 ] && echo 0 || echo 1)"
+
+# Owner rule 2026-11-30: a PR that waits on the owner gets a merge-approval
+# ask right away; a final report must never leave it as "ready for review".
+TR="$TMP/tr.jsonl"
+{ user "ship the fix"; call r1 Bash '{"command":"gh pr create --title \"fix: x\" --body \"Fixes x.\""}'; result r1 "https://github.com/o/r/pull/500"; say "PR #500 is ready for review."; } >"$TR"
+OUT="$(run_hook "$TR" s15)"
+check "Test 15a 'ready for review' with no ask → block ($OUT)" "$([ "${OUT%%|*}" = 2 ] && echo 0 || echo 1)"
+check "Test 15b the block asks for merge approval with a one-tap answer" "$(case "$OUT" in (*"merge approval"*"one-tap"*) echo 0 ;; (*) echo 1 ;; esac)"
+T16="$TMP/t16.jsonl"
+{ cat "$TR"; call q16 AskUserQuestion '{"questions":[{"question":"Merge PR #500 now that checks are green?","options":[{"label":"Merge"},{"label":"Not yet"}]}]}'; } >"$T16"
+OUT="$(run_hook "$T16" s16)"
+check "Test 16 a merge-approval AskUserQuestion → allow ($OUT)" "$([ "${OUT%%|*}" = 0 ] && echo 0 || echo 1)"
+T17="$TMP/t17.jsonl"
+{ cat "$TR"; call w17 mcp__ccd_turn__wrap_up '{"recap":"PR #500 is open.","ask":"Merge PR #500?","actions":[{"label":"Merge it"}]}'; } >"$T17"
+OUT="$(run_hook "$T17" s17)"
+check "Test 17 a wrap-up ask with a button → allow ($OUT)" "$([ "${OUT%%|*}" = 0 ] && echo 0 || echo 1)"
+T18="$TMP/t18.jsonl"
+{ user "ship the fix"; say "PR #500 is ready for review.\nNeeded from you: merge approval for PR #500."; } >"$T18"
+OUT="$(run_hook "$T18" s18)"
+check "Test 18 a Needed-from-you line → allow ($OUT)" "$([ "${OUT%%|*}" = 0 ] && echo 0 || echo 1)"
+T19="$TMP/t19.jsonl"
+{ user "ship the fix"; say "The draft is not ready for review yet; CI is red."; } >"$T19"
+OUT="$(run_hook "$T19" s19)"
+check "Test 19 'not ready for review' → allow ($OUT)" "$([ "${OUT%%|*}" = 0 ] && echo 0 || echo 1)"
+T20="$TMP/t20.jsonl"
+{ user "ship the fix"; say "Awaiting your approval to merge PR #500."; } >"$T20"
+OUT="$(run_hook "$T20" s20)"
+check "Test 20 'awaiting your approval' with no ask → block ($OUT)" "$([ "${OUT%%|*}" = 2 ] && echo 0 || echo 1)"
+
+# 21. `--body-file -` reads the body from stdin (a heredoc in the command). The
+# hook once took that "-" for its own "the command is marked" sentinel, so
+# every stdin body counted as marked.
+T21="$TMP/t21.jsonl"
+{ user "x"; call s21 Bash '{"command":"gh pr create --title t --body-file - <<EOF\n## Summary\nRoutine fix.\nEOF"}'; result s21 "https://github.com/o/r/pull/77"; say "Merged."; } >"$T21"
+OUT="$(run_hook "$T21" s21)"
+check "Test 21a unmarked stdin body → allow ($OUT)" "$([ "${OUT%%|*}" = 0 ] && echo 0 || echo 1)"
+T22="$TMP/t22.jsonl"
+{ user "x"; call s22 Bash '{"command":"gh pr create --title t --body-file - <<EOF\nNeeds owner review (privacy).\nEOF"}'; result s22 "https://github.com/o/r/pull/78"; say "Opened."; } >"$T22"
+OUT="$(run_hook "$T22" s22)"
+check "Test 21b marked stdin body → block naming #78 ($OUT)" "$(case "$OUT" in (2\|*"#78"*) echo 0 ;; (*) echo 1 ;; esac)"
+
+echo ""
+echo "owner-review-pr-needs-ask.sh: $PASS passed, $FAIL failed"
+if [ "$FAIL" -gt 0 ]; then
+  for detail in "${FAIL_DETAILS[@]}"; do echo "  ✗ $detail"; done
+  exit 1
+fi
+exit 0

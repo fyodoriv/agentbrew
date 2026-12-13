@@ -52,7 +52,14 @@ Do not invent a goal-update tool, edit host storage, or spoof user origin.
    run for the full head SHA with
    `gh run list --repo <OWNER/REPO> --workflow <name> --commit <full-sha>`
    (empty means it does not exist yet: wait and list again), then
-   `timeout 1800 gh run watch <run-id> --repo <OWNER/REPO> --interval 60 --exit-status`.
+   `bash ~/.claude/codeassist/hooks-scripts/lib/ci-watch-fail-fast.sh <run-id> --repo <OWNER/REPO>`.
+   On that same call, set the Bash tool `timeout` to at least 2700000 ms.
+   The watcher's own limit is 2700 s (`--timeout`). The tool's 1800 s
+   background default is shorter, so the hook `background-suite-fail-fast`
+   blocks the call without it. A lower `--timeout` also passes.
+   It ends on the first failed job (see "Act on the first failure" below).
+   Do not wait with `gh run watch` or `gh pr checks --watch`: they return only
+   when the last job ends, and the hook `background-suite-fail-fast` blocks them.
    A `gh pr checks <PR> --watch` started right after a push can exit green
    while only a fast side check is listed and the main run has not started.
    Record the accepted task handle, exact target, bounded deadline and next
@@ -86,6 +93,25 @@ that never calls GitHub; its end wakes the session. Name the pending check in on
 On wake, read the PR once. A check still queued gets one new timer sized the same way.
 `--required` waits on nothing when the base requires no checks. Then never enable
 auto-merge: it would merge before the queued check ends.
+The `goal-wait-needs-background` Stop hook blocks a reply that waits on CI while no
+background task runs (two blocks per wait; any background task started since the
+last block resets the count, even one that already ended; six blocks per session at
+most), so this sleep is the
+expected exit. Size it 600 to 1800 seconds from the runner queue. While a background
+`ci-watch-fail-fast.sh` watch runs, `verify-before-completion` and
+`goal-retro-before-stop` also wait instead of blocking; all three read running
+launches from `hooks/lib/background-launches.jq`.
+To see it work, count the native re-fires that arrive while the sleep runs (the
+rows between the sleep's launch result and its completion notice; `<id>` is the
+sleep's tool-use id). It must print 0:
+
+```bash
+jq -s --arg id <id> '[to_entries[] | select(.value.type == "user" and (.value.message.content | tostring | contains($id))) | .key] as $k
+  | .[$k[0] + 1:($k[1] // length)]
+  | [.[] | select(.type == "user" and (.message.content | tostring | test("^\\s*Stop hook feedback")))] | length' <transcript.jsonl>
+```
+
+A live goal (2026-12-02) had 41 re-fires before its sleep and 0 during it.
 
 ### Local gates that end in a push
 
@@ -116,6 +142,30 @@ Do not claim that a skill changes the host's evaluator scheduling.
 Do not clear a goal, pause it, use blocked status as a CI-wait shortcut,
 disable hooks, or append an "or watcher armed" success condition. A passing
 metric does not finish a goal whose original shipping criteria are pending.
+
+## Act on the first failure
+
+A full-run wait hides a failed job until the last job ends. On PR 1373 one
+check had failed while the agent still waited. On 17 failed agentbrew CI runs
+the hidden time was a median 84 s and a p90 582 s
+(`bash scripts/ci-first-failure-lag.sh` in agentbrew). Use this loop:
+
+1. **First failure.** The watcher exits 1 on the first failed job. It prints
+   the job name, its link and its failed log lines. It never cancels the run.
+2. **Fix.** Reproduce that failure locally and fix the cause. Do not push yet.
+3. **More failures.** Run the same watcher command with `--rest`, in the
+   background. Set the background timeout at least as long as the watcher's
+   own limit, or the tool stops the wait first. It waits for the other jobs
+   and lists every failure in one list.
+4. **Fold or push.** Fold each listed failure into the same fix, then push
+   once. If `--rest` lists nothing new, push the fix.
+
+The watcher exits 0 only when every check passed, and 124 at its hard
+timeout (`--timeout`, default 2700 s). In run mode its success line matches
+`gh run watch --exit-status`, so `verify-before-completion` accepts it.
+For local suites, use the runner's fail-fast flag (`vitest --bail`,
+`pytest -x`, `--maxfail`), fix the first failure, then rerun once with a
+higher limit to list the rest.
 
 ## Changes, failures and expiry
 
@@ -183,6 +233,22 @@ lift command, and put that command in the "Needed from you" line. Never
 write "Needed from you: nothing" while the queue waits on a lift. A silent
 wait at 84% held 7 merges for 8 hours (2026-11-08) while the user expected
 only Claude's own limit.
+
+## Drafts the operator may send
+
+A draft goal waits on the operator: they can send the draft while the goal
+runs. A sent draft leaves the drafts list, so a "saved" check then fails.
+One goal ("a judged draft is saved in the thread, with a watcher recorded")
+could not pass after the operator sent the draft and the agent stopped its
+watchers.
+
+- Write the done-when for a draft as "saved, or sent by the operator (reply
+  ts as evidence)". Quote the sent message's ts as proof of the sent branch.
+- Never stop a watcher that a done-when needs just to unblock deferred
+  evaluation. Report the watcher's state instead: its id, target and
+  whether it still runs.
+- When the operator sends the draft and a reply arrives, the next judged
+  draft is the reply to that answer. Judge it and save it as a new draft.
 
 ## Outside this goal
 

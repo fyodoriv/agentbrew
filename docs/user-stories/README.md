@@ -4,7 +4,7 @@ AgentBrew syncs skills, MCP servers, rules, commands, and instructions across ev
 
 **Data safety guarantee:** AgentBrew never destroys data it didn't create. Your manual edits to agent config files — custom MCP servers, personal rules, edited commands — are preserved across every sync, update, and auto-repair cycle.
 
-**Lifecycle status.** Each user story below is one of three states: shipped-and-staying, shipped-being-removed (⚠ marked inline), or planned. The full lifecycle map lives in [`docs/VISION.md` § "What We're Building — Status"](../VISION.md#what-were-building--status); the queue of in-flight work is in [`TASKS.md`](../../TASKS.md). See [`VISION.md`](../VISION.md) for project direction.
+**Lifecycle status.** Each user story below is one of three states: shipped-and-staying, shipped-being-removed (⚠ marked inline), or planned. The full lifecycle map lives in [`docs/VISION.md` § "What We're Building — Status"](../VISION.md#what-were-building--status); the queue of in-flight work is in [GitHub issues](https://github.com/fyodoriv/agentbrew/issues?q=is%3Aissue+is%3Aopen+label%3Atasks.md). See [`VISION.md`](../VISION.md) for project direction.
 
 Each story names its outcome metric (`**Metric**:`, a row in [`metrics.md`](../metrics.md)) and the real end-to-end scenarios that prove it (`**E2E**:`, mapped in [`real-e2e/SCENARIO_MAP.md`](../../real-e2e/SCENARIO_MAP.md)). `src/docs/scenario-map.test.ts` fails when they drift.
 

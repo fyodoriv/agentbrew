@@ -14,7 +14,10 @@ surface.
 | `~/.config/agentbrew/hooks-overlay/manifest.yaml` | Optional per-machine overlay. Matching IDs replace canonical hooks; `disabled:` removes canonical hooks locally; `enabled:` turns on `defaultEnabled: false` hooks locally (`disabled:` wins when an ID is in both). |
 
 The parser rejects malformed manifests during sync so a broken guardrail fails
-before it can silently disappear from an agent.
+before it can silently disappear from an agent. When the canonical manifest or
+the overlay fails to load, or the canonical manifest cannot be found, hook sync
+stops for that run: it keeps every deployed hook and script, and `agentbrew
+sync` exits 1 with the manifest error. A missing overlay is fine.
 
 Sync finds `hooks/` in this order: `AGENTBREW_REPO_ROOT`, then the nearest
 ancestor of the running CLI that has an `agentbrew` `package.json` and
@@ -118,6 +121,58 @@ file. `agentbrew sync` deletes orphans; `sync --no-prune` and the quiet
 auto-sync only warn. A script that an agent config still names is never
 deleted.
 
+### Orca's hook entries
+
+Orca (a multi-agent IDE) adds its own status hooks to
+`~/.claude/settings.json` and `~/.codex/hooks.json`. Orca owns these
+entries. Sync treats them as foreign (`src/sync/orca-hooks.ts`).
+
+Sync knows an Orca hook only by Orca's anchored forms, never by a word in
+the command:
+
+- the Codex wrapper, which starts with `: orca-agent-hook-form=N;`;
+- the Claude wrapper, a shell `if` that runs
+  `/bin/sh "${HOME-}/.orca/agent-hooks/claude-hook.sh"`;
+- a command that runs a script under an Orca folder:
+  `~/.orca/agent-hooks/`, `~/Library/Application Support/orca/...`, or any
+  `Orca.app/Contents/Resources/`.
+
+What sync does with them:
+
+- Sync keeps Orca's group and handler indexes when it adds or updates its
+  own hooks. Orca's reconciler uses those indexes, and the live Codex file
+  has Orca's group first. Desired hooks reuse agentbrew's handler slots one
+  by one. Extra hooks go after an Orca hook in the same group, and a new
+  group goes only at the end of an event.
+- Limit: when sync removes one of its own hooks or groups that sits before
+  an Orca hook, that Orca hook moves down by one. A JSON array cannot keep an
+  empty slot. Orca's trust record uses indexes, so that hook may need to be\n  trusted again.
+- With an older manifest that records keys but not hooks, sync keeps a
+  person's hook that shares a key with an agentbrew hook already in the
+  file. It removes such a sibling only when the sibling runs a script from
+  the deploy folder.
+- Ownership is decided once, Orca first, and the diff and the merge use the
+  same decision. A desired hook with the same command as an Orca hook stays
+  Orca's: sync keeps it with its fields (for example `timeout`) and adds no
+  copy.
+- When an Orca entry runs a script that is missing, sync keeps the entry and
+  warns once per run. It resolves `~`, `$HOME`, `${HOME-}`, and quoted
+  absolute paths. The Codex wrapper runs `$ORCA_AGENT_HOOK_ROOT/...` first;
+  sync checks that script only when the variable is set. Without it, the
+  home-folder fallback is listed as unchecked (in `--verbose`), not missing.
+  Windows `.cmd` paths are never checked.
+- When an Orca entry repeats in one event, sync keeps both copies and warns
+  once per run. Home spelling and quotes do not make two copies different.
+- Drift and doctor check only agentbrew's own hooks, so stale or repeated
+  Orca entries never show there.
+
+`src/sync/orca-hooks.test.ts` proves this with real files in a scratch HOME.
+Between syncs, an Orca model rewrites the whole file and keeps each Orca
+handler in its slot, as Orca does. Across three cycles of `sync`, Orca
+restart, and `sync --dry-run`, agentbrew writes only on cycle 1 and finds
+no change after it. The fixtures in `src/sync/fixtures/orca/` are scrubbed
+copies of Orca's real layout.
+
 ## Runtime contract
 
 The `no-destructive-commands` check reads the first direct Bash command
@@ -181,6 +236,13 @@ It uses an explicit `HOOK_PYTHON` override first, then an installed macOS
 developer toolchain, then Python on `PATH`. It passes `-I` in each case.
 The task edit check uses system Python for executable filtering before it
 accepts tools from `PATH`.
+`json_get` in `stdin-json.sh` returns empty for a missing path or bad JSON,
+so the hook allows the call. When `jq` exits 126 or higher (it did not start,
+or memory pressure killed it), `json_get` runs it once more. Only a successful attempt returns output, so a
+killed process cannot add a partial value to the retry. Without that
+retry, a hook skips its check with no error. To test this, override `hook_jq`
+after you source `stdin-json.sh`. Do not use a fake `jq` on `PATH`: the
+bootstrap picks `jq` again.
 The managed command hook default is 15 seconds. Codex SessionEnd and
 Interrupt keep their three-second limit.
 
@@ -339,10 +401,17 @@ fork, no custom agent type); the prompt embeds the rubric, so judges never read 
 runner-written calibration notes. A missing contract during an active goal
 (read from the transcript's last `/goal` command) blocks. The hook rewrites
 `<session>.owner.md` from that command, so the prompt carries the owner's
-own words. A judge that got a SendMessage does not count. Any unofficial
-judge run (an Agent call without the header, or `claude -p`, `codex exec`,
-`ollama run`, `llm`, or an Ollama HTTP call in command position in Bash,
-whose result holds a filled-in verdict block) uses up one round of the cap. A
+own words. A judge that got a SendMessage does not count. A Codex judge
+counts as model family `codex` when it runs as one foreground Bash call whose
+whole command is `codex exec [options] - 2>/dev/null <<'EOF'`, the exact
+prompt as the heredoc body, then `EOF` (a quoted tag; the allowed options
+are `-m`, `-s`, `-C`, `--color`, `-c model=`, `-c model_reasoning_effort=`,
+`--skip-git-repo-check`, and `--ephemeral`). It is checked like an Agent
+judge, and the same verdict logged twice in its output counts once. Any
+unofficial judge run (an Agent call without the header, or `claude -p`, any
+other `codex exec`, `ollama run`, `llm`, or an Ollama HTTP call in command
+position in Bash, whose result holds a filled-in verdict block) uses up one
+round of the cap. A
 review that only quotes the template returns no verdict, so it is free.
 The block message lists `Next step:`, the numbered problems, the honest
 exit, and each judge's pass rate from `<state dir>/goal-judge-history.tsv`
@@ -358,7 +427,7 @@ met claim. A give-up that cannot rewrite a met retro blocks instead of
 allowing. The judge
 set, rubric hashes, and the contract hash freeze at the goal's first round
 (read from earlier judge prompts after the last `/goal` command), only
-the latest round can pass, and a goal gets `RUN_GOAL_JUDGE_ROUNDS` (3) full rounds (a state judged by only some judges is a focused re-judge, capped by `RUN_GOAL_JUDGE_FOCUSED` (4), and uses no full round); with 3 or more judges, one judge may score `RUN_GOAL_JUDGE_SLACK` (1) under the minimum when every other judge meets it; the owner raises the cap for one goal by typing a message that starts with "approve round N" or "approve N more rounds" (tool results, hook feedback and the runner's own text never count). Only `Agent`
+the latest round can pass, and a goal gets `RUN_GOAL_JUDGE_ROUNDS` (2) full rounds (a state judged by only some judges is a focused re-judge, capped by `RUN_GOAL_JUDGE_FOCUSED` (4), and uses no full round); with 3 or more judges, one judge may score `RUN_GOAL_JUDGE_SLACK` (1) under the minimum when every other judge meets it; when the cap is used up below the bar, the block says to file each unmet finding as a task and write `Goal result: partly met (N tasks filed: <ids>)`, which the hook allows, and it never asks for another round; only the owner raises the cap, with the env var or for one goal by typing a message that starts with "approve round N" or "approve N more rounds" (tool results, hook feedback and the runner's own text never count). Only `Agent`
 or `Task` results and their background notifications (user, `attachment`,
 or `queue-operation` rows) count. A result with two verdict blocks counts
 for none; two launches of one judge on one state are a re-roll, even when
@@ -369,16 +438,20 @@ verdict. A plain criterion such as "At least 3 judges read the README" stays
 in the prompt. After the judges, one overseer Agent call per state must run, on a
 family other than the runner's, with the exact output of
 `goal-overseer-prompt.sh` (it quotes each judge's report from the
-transcript). Its `Ruling <judge>: N/10` lines set each effective score,
+transcript). To print the prompt, pass the contract path and either a
+transcript path or `-` for report rows on stdin. Its `Ruling <judge>: N/10`
+lines set each effective score,
 clamped to 2 points from the judge's own; each ruling needs a one-line
 reason, and the verdict's `State:` must be the current token. A second
 overseer on one state is a re-roll. Judges and the overseer work to a
-budget stated in their prompts: about 10 minutes and about 20 tool calls. The state token also covers file modes and ignored files (an
+hard time limits stated in their prompts: a judge reports by minute 8 and the overseer by minute 5, every command runs under `timeout 120`, and neither starts or waits on background jobs. The state token also covers file modes and ignored files (an
 ignored folder by name only). Each score
 is 0-10 and at least `RUN_GOAL_JUDGE_MIN` (8); the cache must be
-`<judge dir>/<id>.md`; the judges use at least `RUN_GOAL_JUDGE_MODELS` (3)
-model families, and none runs the runner's own model family (a call with no `model` or `model: inherit` counts as the
-runner's); each
+`<judge dir>/<id>.md`; judges and the overseer run only on cheap model families
+(`RUN_GOAL_JUDGE_ALLOWED_FAMILIES`, default `sonnet haiku codex`; Opus or
+Fable blocks), the judges use at least `RUN_GOAL_JUDGE_MODELS` (2) families, and
+when the runner is not on a cheap family none runs the runner's own family
+(a call with no `model` or `model: inherit` counts as the runner's); each
 judge's `## Calibration` has a line with the session id, the token, and the
 score. Judge files must meet a rubric floor (`Field:`, `Applies:`,
 `Scale:`, three "capped at" lines, every cap below the passing bar, no line
@@ -396,6 +469,23 @@ An explicit completion count, `all done`, or `merged` as a standalone
 bracketed reason keeps the judge check active. A reason that reports
 one completed step and states what remains can still mark the goal incomplete.
 Procedure: `skill-plugins/workflow/run-goal/references/goal-judges.md`.
+
+`goal-wait-needs-background` (Stop) stops the chat loop while a goal waits on
+CI. While the contract file exists, it blocks a Stop whose last reply says it
+waits on CI or checks ("waiting on CI", "checks are still queued") when no
+background Bash or subagent launch is still running. Claude Code's native
+`/goal` check holds off only while background work runs, so the block tells the
+agent to start one bounded background `sleep` that never calls GitHub. It blocks
+two times per wait (`<session_id>.waitblocks`); a running background launch
+clears the count. A launch is finished when a task notice names it (in a `user`,
+`attachment` or `queue-operation` row), when TaskStop or KillShell stopped it, or
+after `RUN_GOAL_WAIT_MAX_AGE` seconds (default 7200) with neither. Bypass: `HOOK_BYPASS_GOAL_WAIT_NEEDS_BACKGROUND=1`.
+
+`goal-retro-before-stop` also checks the closeout. When the retro has a
+final `Goal result:` line (anything but `in progress`), it needs non-empty
+`Accomplished:`, `Why useful:` and `Next task:` lines. Bold labels and list
+markers are fine; a placeholder (`<...>`, pending, TBD, none, nothing, n/a)
+fails. It shares the three-block limit with the skills check.
 
 `goal-retro-before-stop` (Stop) closes the goal. While the session's
 contract file exists, it blocks Stop until `<session_id>.retro.md` has one
@@ -464,6 +554,47 @@ the existing Git command on PATH.
 The wrapper refuses a command-line replacement of the commit hook path.
 The commit hooks and remote protections also apply.
 
+## Guard agents with no hook system
+
+Kimi, OpenHands, aider and other agents may have no hook system, so no
+command hook can stop them. Start such an agent through `guard-run`. It
+puts the managed Git wrapper first on PATH for the agent and every child
+process:
+
+```sh
+~/.claude/codeassist/hooks-scripts/lib/guard-run aider
+```
+
+`agentbrew sync` deploys `guard-run` with the other hook files. The agent
+then gets the same refusals as the section above: a commit that skips the
+commit hooks, a forced push to a protected branch, a stash removal, and a
+whole-tree change in a shared checkout. `guard-run` fails closed: when the
+wrapper file is missing, it starts nothing and exits 127.
+
+A Git `pre-commit` hook cannot be this fallback. `git commit --no-verify`
+skips it, and that is the first case to block. The wrapper reads the
+arguments before Git runs.
+
+Limits: the wrapper is a guard against accidental damage, not a security
+boundary. An agent that replaces PATH or calls Git by its full path passes
+it. Hooks that read tool input other than Git arguments (PR bodies, file
+edits) have no fallback. The commit hooks and remote protections still apply.
+
+Check every agent's guard path with the guard fixture (two commits that
+skip the hooks, one normal commit):
+
+```sh
+bash scripts/agent-guard-check.sh
+```
+
+It prints one line per agent for the seven-agent matrix
+(`revamp/data/agent-matrix.tsv`, story S22):
+`revamp-tool-check: <agent> guard-hooks <revision> pass`. An agent that the
+manifest gives the `no-commit-no-verify` hook is checked through that hook.
+Every other agent is checked through `guard-run`. The check proves the guard
+path, not a live model session. It exits 1 when any agent fails. Tests:
+`src/hooks/agent-guard-check.test.ts`.
+
 ## Check task files after an edit
 
 To check a project's root `TASKS.md` after Claude Code writes or edits it,
@@ -478,6 +609,42 @@ A missing tool or timeout appears in hook diagnostics. The check keeps task
 text out of its output and logs. Use the project's commit check to enforce
 the task rules at delivery.
 
+`tasks-md-backend-guard` is on by default. It blocks a Write or Edit to any
+`TASKS.md` in a repo whose declared task backend is `github-issues` or `jira`
+(Agentfile `task_backend:`, then `.agents/tasks.config.yaml`, then
+`.tasksmd.json`). A repo has one task source. The block message names the
+`gh issue create` command to use instead. Bypass once with
+`HOOK_BYPASS_TASKS_MD_BACKEND_GUARD=1`.
+
+
+## Watch background commands
+
+`detached-start-needs-watch` blocks a Bash command that detaches a process
+without a watch. Run the command through the tool's `run_in_background: true`
+option, or check the child in the same call after starting it. Confirm a PID,
+lock, or log line before reporting that it started.
+
+Text is not a detach. The hook ignores an `&` in a quoted-tag heredoc fed to
+an interpreter's stdin (`python3 - <<'EOF'`, also `node`, `perl`, `ruby`),
+even when the same call runs another script after it. A heredoc fed to a
+shell, an unquoted tag, and `-c` code stay code.
+
+A heredoc fed to `cat` that writes a `.md` or `.txt` file (a PR body) or
+stdout is text too, even next to a script run. Its body stays code when an
+unquoted tag holds `$(` or a backtick, when the `cat` line pipes on, or when
+a command that is not data-only names the file (`bash body.md`).
+
+## Never trace a shell near a secret
+
+`no-shell-xtrace` blocks a Bash command that turns on shell tracing:
+`bash -x`, `sh -ex`, `set -x`, `set -o xtrace`, `shopt -os xtrace`, or
+`SHELLOPTS=xtrace`. Tracing prints each command with its variables
+filled in, so a script that loads a key prints the key into the
+transcript. A filter after it cannot take the key back. Debug with
+lengths, exit codes, or the response shape instead. Load a key inside a
+pipe, never into a variable. Quoted or heredoc text that only mentions
+tracing is allowed. Bypass once with `HOOK_BYPASS_NO_SHELL_XTRACE=1`, and
+only for a script that reads no secret.
 
 ## Check for a live watch before stop
 
@@ -523,6 +690,25 @@ and prompts the agent to
 verify uncertain outcomes before repeating an authorized, safe action.
 The reminder runs once. `stop_hook_active` allows the next stop.
 Use `HOOK_BYPASS_RETRY_FAILED_BEFORE_STOP=1` to bypass this reminder.
+
+## Ask the owner about owner-review PRs
+
+`owner-review-pr-needs-ask` (Stop) finds each PR that the session created
+or edited with `gh pr create` or `gh pr edit` and marked for the owner's
+review ("needs owner review", "owner should review", "do not merge without
+the owner", "owner's review"). Each one must be put to the owner before the
+session stops: an `AskUserQuestion` call that names it (`#12` or
+`/pull/12`), or, in an unattended run, the last message's "Needed from you"
+line. Otherwise the hook blocks and names the PRs. The ask says what the PR
+does, what privacy code it touches, the risk, and Approve / Reject options.
+It also blocks when the last message leaves work waiting on the owner
+("ready for review", "awaiting your approval", not negated) with no merge
+ask: an `AskUserQuestion` or next-step (`wrap_up`) ask that names merge or
+approval, or a "Needed from you" line. The block says to ask for merge
+approval now with a one-tap answer and to merge on a yes once the hosted
+checks are green (owner rule, 2026-11-30).
+After three blocks in one session it allows, so nothing is trapped. Use
+`HOOK_BYPASS_OWNER_REVIEW_PR_NEEDS_ASK=1` to bypass it.
 Enable it in the hooks overlay `enabled:` list.
 
 ## Cross-workspace publishing
@@ -543,6 +729,12 @@ listed in `~/.config/agent-gh-allowlist.txt` pass `gh pr create` and
 ## Timing and safety
 
 - Deterministic hooks should complete in under 2 seconds.
+- A blocking hook fixture should finish well within the deployed timeout.
+  Set a shorter deadline in the fixture. Report a missing decision as a
+  test failure. Measure the external commands you expect the hook to use
+  with recording shims and set a launch budget for those commands.
+  Keep a passing allow case and a passing block case.
+  Use `src/hooks/runtime-startup.test.ts` for an example.
 - Hooks must not call a model. A blocking hook that waits on an LLM stalls the tool loop.
 - Scripts must not mutate the repository unless their manifest verdict is
   `mutate` and the target event supports mutation.
@@ -550,6 +742,9 @@ listed in `~/.config/agent-gh-allowlist.txt` pass `gh pr create` and
   and be covered by `scripts/run-hook-fixtures.sh`. That script (part of
   `npm run verify`) fails and names the missing file when a
   `hooks/checks/<id>.sh` has no `<id>.test.sh`.
+- The runner also runs every `hooks/lib/*.test.sh`, so a shared hook library
+  keeps its fixture next to it. A failing library fixture fails the gate. The
+  coverage rule above stays for `hooks/checks/` only.
 - The runner runs each fixture the way a stock Mac runs hooks: `/bin/bash`
   (3.2 on macOS), `PATH` of only `/usr/bin:/bin` plus a shim dir with that
   bash, the real `node`, and `/usr/bin/jq` (Apple's jq 1.7) when present, an
@@ -569,6 +764,19 @@ listed in `~/.config/agent-gh-allowlist.txt` pass `gh pr create` and
   PR body. `gh-pr-agent-artifacts-require-tests` enforces this for `gh pr
   create` / `gh pr edit`.
 
+## Check deployed hook scripts
+
+Run `agentbrew hooks verify --agent claude-code --json` to check the
+registered commands and their tracked script copies. A stale deployed script
+gets its own drift entry with the hook ID. The check compares regular files
+for active manifest entries that the deployment inventory tracks. It uses
+the agent's exact managed hook IDs when available. Older records use the
+managed event group and the deployment inventory. User-owned copies stay
+untouched.
+
+Run `agentbrew sync --only hooks` to refresh a tracked copy, then run verify
+again. Registration drift remains a separate entry.
+
 ## Adding a hook
 
 1. Add or update the script under `hooks/checks/`.
@@ -582,6 +790,15 @@ listed in `~/.config/agent-gh-allowlist.txt` pass `gh pr create` and
    tsc --noEmit
    npm run test:all
    ```
+
+   While you iterate on one hook, run only its fixture file:
+   `HOOK_FIXTURE_FILTER=<hook-id> bash scripts/run-hook-fixtures.sh`.
+   The filter matches part of the file name. Run the full set once at the end.
+   A long fixture can split its cases into named groups that run in
+   parallel, each in its own scratch folder. `goal-judges-before-stop.test.sh`
+   does this: `--list` names its groups, `bash
+   hooks/checks/goal-judges-before-stop.test.sh round9 codex` runs only those,
+   and `GOAL_JUDGES_TEST_JOBS=<n>` caps how many groups run at once.
 
 5. If the hook replaces an advisory rule, file or update the follow-up task that
    removes the now-deterministic prose rule after the hook has been stable.
@@ -659,3 +876,19 @@ in its inventory. Wait for the plugin ID before testing SessionStart.
 `opencode.json` rejects unknown keys. The bootstrap fixture at
 `src/mcp/fixtures/opencode-config-schema.trimmed.json` pins its shape.
 Refresh it from the [OpenCode schema](https://opencode.ai/config.json).
+
+## Stale runtime warning
+
+`agentbrew sync` deploys hooks from the manifest next to the CLI it runs.
+A copy of agentbrew (for example under `~/.local/share/agentbrew-runtimes/`)
+can be older than your source checkout. Then sync reports success but skips
+the newer hooks. Sync now compares the two manifests and warns with the
+missing hook IDs and a repair command
+(`cd <source> && npm run build && node dist/cli.js sync`).
+It looks for the source in `AGENTBREW_SOURCE_REPO`, `$DOTFILES_REPOS_DIR/agentbrew`,
+`~/apps/agentbrew`, and `~/apps/tooling/agentbrew`. Setting
+`AGENTBREW_REPO_ROOT` turns the check off.
+A git clone or worktree never warns: its branch may remove hooks on purpose.
+Only git checkouts count as sources; the one whose manifest was committed last wins.
+Uncommitted manifest edits in a source do not count until you commit them.
+A source must be the top of its own checkout. If a source checkout cannot be read, sync stays quiet rather than fall back to an older one.

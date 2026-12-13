@@ -29,11 +29,27 @@ metrics_dir="${AGENTBREW_METRICS_DIR:-.metrics}"
 common_dir="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || echo "$metrics_dir")"
 cache_dir="${AGENTBREW_GATE_CACHE_DIR:-$common_dir/agentbrew-gate-cache}"
 timings="$metrics_dir/gate-timings.jsonl"
+gate_trace="${AGENTBREW_GATE_TRACE:-}"
+# Child gates must not append to this gate's trace.
+unset AGENTBREW_GATE_TRACE
 mkdir -p "$cache_dir" "$metrics_dir"
 find "$cache_dir" -type f -mtime +14 -delete 2>/dev/null || true
 
 now_ms() { node -e 'console.log(Date.now())'; }
 ts() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+
+trace_step() {
+  [ -n "$gate_trace" ] || return 0
+  local phase="$1" name="$2" outcome="${3:-}"
+  case "$name" in
+    ''|*[!a-zA-Z0-9_-]*) return 0 ;;
+  esac
+  if [ "$phase" = start ]; then
+    printf '%s\tstart\t%s\n' "$(ts)" "$name" >>"$gate_trace"
+  else
+    printf '%s\tend\t%s\t%s\n' "$(ts)" "$name" "$outcome" >>"$gate_trace"
+  fi
+}
 
 # input_hash [paths...]: one hash over the path and content of every file the
 # repo holds, or of the files under the given paths only (then origin/main is
@@ -61,7 +77,7 @@ step_inputs() {
   case "$1" in
   lockfile-sync) echo "package.json package-lock.json scripts/check-lockfile-sync.sh scripts/stubs" ;;
   lint-artifacts) echo "scripts/lint-repo-artifacts.sh scripts/verify.sh" ;;
-  lint-tasks) echo "TASKS.md .tasks-stability-allowlist scripts/lint-tasks-stability.mjs scripts/verify.sh" ;;
+  lint-tasks) echo "TASKS.md .tasks-stability-allowlist Agentfile.yaml .agents/tasks.config.yaml scripts/lint-tasks-stability.mjs scripts/verify.sh" ;;
   # The fixtures run hook scripts, the perf helper, and the wrap-up skill's
   # open-work script, and the goal-judge claims test greps the run-goal judge
   # guide (src/scripts/verify-cache.test.ts checks this list).
@@ -157,6 +173,7 @@ step() {
   local name="$1"
   shift
   steps=$((steps + 1))
+  trace_step start "$name"
   local scope key="" base="$inputs" paths
   scope="$(cache_scope "$name" "$@")"
   if [ -n "$scope" ]; then
@@ -170,6 +187,7 @@ step() {
   if [ -n "$key" ] && [ "${NO_CACHE:-0}" != 1 ] && [ -f "$cache_dir/$name/$key" ]; then
     cached_steps=$((cached_steps + 1))
     touch "$cache_dir/$name/$key"
+    trace_step end "$name" cached
     echo "--- $name: cached (inputs unchanged since it passed)"
     printf '{"ts":"%s","event":"step","step":"%s","ms":0,"ok":true,"cached":true}\n' "$(ts)" "$name" >>"$timings"
     return 0
@@ -185,6 +203,7 @@ step() {
   [ "$rc" = 0 ] || ok=false
   printf '{"ts":"%s","event":"step","step":"%s","ms":%s,"ok":%s,"cached":false}\n' "$(ts)" "$name" "$ms" "$ok" >>"$timings"
   if [ "$rc" != 0 ]; then
+    trace_step end "$name" failed
     [ -z "$key" ] || rm -f "$cache_dir/$name/$key"
     echo "--- $name: FAILED in ${ms} ms (rc=$rc)"
     finish false
@@ -193,11 +212,14 @@ step() {
   if [ -n "$key" ] && [ "$(cache_scope "$name" "$@")" = "$scope" ]; then
     mkdir -p "$cache_dir/$name" && : >"$cache_dir/$name/$key"
   fi
+  trace_step end "$name" ok
   echo "--- $name: ok in ${ms} ms"
 }
 
 # The steps, one per line: <name> <command...> (no quoting; tests swap the
 # plan through VERIFY_PLAN=<file>).
+# tasks-md-cache only caches the pinned @tasks-md/lint: this repo keeps tasks in
+# GitHub issues, and src/verify-changed.test.ts runs that cached copy.
 default_plan() {
   cat <<'PLAN'
 lockfile-sync bash scripts/check-lockfile-sync.sh
@@ -211,7 +233,7 @@ leak-audit npx tsx src/cli.ts plugin leak-audit
 lint-artifacts bash scripts/lint-repo-artifacts.sh
 hook-fixtures bash scripts/run-hook-fixtures.sh
 lint-tasks node scripts/lint-tasks-stability.mjs TASKS.md
-tasks-md-lint npx --yes @tasks-md/lint@0.10.2 --require-prereg TASKS.md
+tasks-md-cache npm exec --yes --package=@tasks-md/lint@0.10.2 -- node -e 0
 rule-3 node scripts/check-rule-3-test-first.mjs
 rule-8 node scripts/check-rule-8-pattern-conformance.mjs
 rule-16 node scripts/check-rule-16-defaults.mjs
@@ -230,6 +252,8 @@ plan_file="$metrics_dir/.gate-plan"
 if [ -n "${VERIFY_PLAN:-}" ]; then cp "$VERIFY_PLAN" "$plan_file"; else default_plan >"$plan_file"; fi
 while read -r -a line; do
   [ "${#line[@]}" -gt 1 ] || continue
+  # Hosted Linux runs the hook suite in the sibling job required by linux-gate.
+  if [ "${1:-}" = --without-hook-fixtures ] && [ "${line[0]}" = hook-fixtures ]; then continue; fi
   step "${line[@]}" </dev/null
 done <"$plan_file"
 

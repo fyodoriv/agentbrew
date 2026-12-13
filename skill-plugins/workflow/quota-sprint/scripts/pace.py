@@ -116,7 +116,19 @@ def pace(dry, scheduled):
     accounts = orca_accounts()
     readings = {host: read(host, accounts, now) for host in hosts}
     claude_model = None
+    codex_model = None
     claude_ids = []
+    if "codex" in hosts:
+        try:
+            codex_model = choose_codex(
+                m["id"]
+                for m in json.loads(
+                    command("orca", "agent", "models", "--agent", "codex", "--json")
+                )["result"]["models"]
+            )
+        except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError):
+            pass
+        print(f"codex model={codex_model or 'cli-default'}")
     fable = []
     if "claude" in hosts:
         try:
@@ -303,10 +315,28 @@ def pace(dry, scheduled):
         (run / "host").write_text(host)
         if host == "claude":
             (run / "model").write_text(claude_model)
+        elif host == "codex" and codex_model:
+            (run / "model").write_text(codex_model)
         (run / "reset").write_text(str(deadlines[host]))
         samples["admitted"] = now
         write(STATE / "samples.json", json.dumps(samples).encode())
         lifecycle(run, "launch")
+
+
+def choose_codex(ids):
+    """Newest listed gpt-N-astra model, or None to keep the Codex CLI default."""
+    best = None
+    for i in ids:
+        parts = i.split("-")
+        if len(parts) != 3 or parts[0] != "gpt" or parts[2] != "astra":
+            continue
+        try:
+            version = tuple(int(n) for n in parts[1].split("."))
+        except ValueError:
+            continue
+        if best is None or version > best[0]:
+            best = (version, i)
+    return best and best[1]
 
 
 def choose_claude(ids, rows, fable, now):

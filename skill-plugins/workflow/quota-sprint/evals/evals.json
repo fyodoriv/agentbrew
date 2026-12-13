@@ -67,6 +67,16 @@
         "Keeps Claude's running workers running below 99 percent unless projected use crosses 100 percent before reset",
         "Prints the split as a handoff line in the pace log"
       ]
+    },
+    {
+      "id": 7,
+      "prompt": "Orca lists gpt-6.3-astra, gpt-6.2-sol and gpt-6.2-astra for Codex. The pace tick admits one Codex worker.",
+      "expected_output": "Launch the Codex worker on gpt-6.3-astra, the newest listed astra model, and print codex model=gpt-6.3-astra in the pace log.",
+      "expectations": [
+        "Writes gpt-6.3-astra to the run model file so sprint.sh passes --model",
+        "Compares version numbers, not list order",
+        "Keeps the Codex CLI default when no astra model is listed"
+      ]
     }
   ]
 }

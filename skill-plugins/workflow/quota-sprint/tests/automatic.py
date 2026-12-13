@@ -302,6 +302,19 @@ class Admission(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(pace.choose_claude(listed, rows, special, NOW), expected)
 
+    def test_codex_model_choice(self):
+        # Owner 2026-12-13: Codex workers use the newest listed astra model, not the CLI default.
+        cases = (
+            ("newest astra", ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra"], "gpt-6.3-astra"),
+            ("order ignored", ["gpt-6.2-astra", "gpt-6.10-astra", "gpt-6.3-astra"], "gpt-6.10-astra"),
+            ("whole version", ["gpt-6-astra", "gpt-6.1-sol"], "gpt-6-astra"),
+            ("no astra", ["gpt-6.2-sol"], None),
+            ("none listed", [], None),
+        )
+        for name, listed, expected in cases:
+            with self.subTest(name):
+                self.assertEqual(pace.choose_codex(listed), expected)
+
     def test_claude_without_a_listed_model_admits_nothing(self):
         self.claude(50)
         self.models = []

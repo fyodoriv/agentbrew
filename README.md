@@ -1047,6 +1047,12 @@ when it would hide an Orca URL tool with the same name. Sync preserves
 Orca project trust settings and leaves authentication files alone.
 Run `agentbrew sync --dry-run` to preview changes.
 
+On macOS, when Orca is installed, `agentbrew sync` also adds
+`~/Library/Application Support/orca` to `sandbox.network.allowUnixSockets` in
+`~/.claude/settings.json`. Then the `orca` CLI reaches the Orca runtime socket
+from a sandboxed Bash call, with no escalation prompt. Sync only adds this
+entry and keeps your other entries. If you remove it, sync does not add it back.
+
 > Cursor and Grok support was removed on purpose on 2026-10-19, because the author is certain that the companies behind these tools support war crimes in Ukraine. This is the author’s position. Please do not add support for these tools back. Slava Ukraini!
 
 <!-- agent-matrix:start -->

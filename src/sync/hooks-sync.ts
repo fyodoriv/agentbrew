@@ -19,6 +19,7 @@ import { AGENT_DEFINITIONS } from "../types.js";
 import { expandHome } from "../utils.js";
 import { findOrcaHookIssues, isOrcaHookItem } from "./orca-hooks.js";
 import { migrateLegacyShellPermissionSettings } from "./permission-patterns.js";
+import { syncSandboxSockets } from "./sandbox-sync.js";
 import { syncStatusLine } from "./statusline-sync.js";
 
 // ── Pure types ──────────────────────────────────────────────────────────────
@@ -731,6 +732,28 @@ function syncClaudeStatusLine(targets: HooksTarget[], sctx: SyncHooksContext): n
   return 0;
 }
 
+/** Let the sandboxed `orca` CLI reach the Orca runtime socket. Returns 1 on a change. */
+function syncClaudeSandboxSockets(targets: HooksTarget[], sctx: SyncHooksContext): number {
+  const claude = targets.find((target) => target.agentName === "claude-code" && target.format === "claude-settings");
+  if (!claude) return 0;
+  const action = syncSandboxSockets({
+    settingsPath: resolveHooksFilePath(claude),
+    manifest: sctx.manifest,
+    dryRun: sctx.dryRun,
+  });
+  if (action === "added") {
+    if (!sctx.quiet) {
+      const icon = sctx.dryRun ? sctx.log.blue("~") : sctx.log.green("✓");
+      sctx.log.log(`  ${icon} claude-code — sandbox allows the Orca runtime socket`);
+    }
+    return 1;
+  }
+  if (action === "kept-user" && sctx.verbose && !sctx.quiet) {
+    sctx.log.log(`  ${sctx.log.dim("-")} claude-code — Orca sandbox socket kept off (removed by the user)`);
+  }
+  return 0;
+}
+
 /** Finalize the sync: update manifest and save if needed. */
 function finalizeSyncManifest(sctx: SyncHooksContext, hooks: ManagedHook[], previousSize: number): void {
   if (sctx.dryRun) return;
@@ -790,7 +813,10 @@ export async function syncHooks(options?: SyncOptions, ctx?: Partial<Context>): 
     log.log(log.bold(`\n${label}\n`));
   }
 
-  const totalChanges = processHooksTargets(targets, hooks, sctx) + syncClaudeStatusLine(targets, sctx);
+  const totalChanges =
+    processHooksTargets(targets, hooks, sctx) +
+    syncClaudeStatusLine(targets, sctx) +
+    syncClaudeSandboxSockets(targets, sctx);
   finalizeSyncManifest(sctx, hooks, previousManagedKeys.size);
 
   if (!quiet && totalChanges > 0) {

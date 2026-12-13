@@ -67,7 +67,7 @@ export function reconcileLocalSkillLinks(
   for (const [dest, source] of Object.entries(receipts)) {
     const result = reconcileReceipt(dest, source, { desired, declared, ...options });
     if (result === "owner") conflicts.add(dest);
-    if (result === "owner" || result === "defer") protectedPaths.add(dest);
+    if (result !== "remove") protectedPaths.add(dest);
     if (result !== "keep" && result !== "defer") delete receipts[dest];
   }
   // Opting into a source never adopts an existing owner's destination.

@@ -44,9 +44,10 @@ When work starts from **TASKS.md**, a **Jira epic/ticket**, a **Slack thread**, 
 
 ## Task backend
 
-Pending work lives in the repo-declared backend. Detect it from `Agentfile.yaml` first, then `.agents/tasks.config.yaml`, then default to `TASKS.md`.
+Pending work lives in the repo-declared backend. Each repo has one task source. Detect it from `Agentfile.yaml` `task_backend:` first, then `.agents/tasks.config.yaml`, then `.tasksmd.json`, then default to `TASKS.md`.
 
-- Use the declared issue/task CLI for `task_backend: github-issues`; do not recreate `TASKS.md`.
+- `github-issues`: list with `gh issue list --label tasks.md`, add with `gh issue create` (labels `tasks.md` + `priority/P0`..`P3`), claim with `--add-assignee @me`, close with `Closes #N`.
+- Never edit `TASKS.md` in a repo whose backend is not the file. `tasks-lint` fails when declarations disagree, or when an issue or Jira backend still has `TASKS.md` tasks.
 - For `TASKS.md`, keep the tasks.md shape and validate it with the repo's task linter. Remove completed blocks.
 - Every task carries its measurement: `Hypothesis`, `Measurement`, `Success`, `Pivot`, `Anchor`, at every priority. A user-facing change also names the event, tile, or metrics command that shows its effect in use. Details: shared-rules **## Task queues**.
 - If `.minsky/repo.yaml` exists, keep its required P0/P1 evidence fields.
@@ -101,7 +102,7 @@ without asking again. Report real delays and pending work.
 
 During each iteration, measure recurring slow steps and use affected checks or a validated cache when they give the needed signal. Key reuse to all relevant effective inputs, including external state, without exposing values or guessable hashes; verify invalidation. Unknown inputs require the full check. Keep the required final gate, and fix in-scope recurring delays when unblocked.
 
-When a run gets stuck or goes unwatched, fix the cause for good, ideally with a hook or a fail-fast check, not only this once. Give every background test run a fail-fast limit (hook `background-suite-fail-fast`). Start background work only with a watch, and confirm a pid, lock or log line before you call it started (hooks `detached-start-needs-watch`, `start-refused-caught`).
+When a run gets stuck or goes unwatched, fix the cause for good, ideally with a hook or a fail-fast check, not only this once. Give every background test run a fail-fast limit, and wait on CI with the fail-fast watcher, not `gh run watch` (hook `background-suite-fail-fast`): fix the first failure, collect the rest with `--rest`, and push once. Start background work only with a watch, and confirm a pid, lock or log line before you call it started (hooks `detached-start-needs-watch`, `start-refused-caught`).
 
 ### Reuse before implementation
 

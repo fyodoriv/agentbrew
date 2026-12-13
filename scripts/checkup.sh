@@ -87,8 +87,18 @@ else
   echo "(stub) no $timings yet; run npm run verify"
 fi
 
-section "5. Open P0 tasks (TASKS.md)"
-p0="$(awk '/^## P0/{f=1; next} /^## /{f=0} f && /^- \[ \]/' TASKS.md)"
+# Tasks live in the declared backend (Agentfile task_backend); agentbrew uses GitHub issues.
+backend="$(sed -nE 's/^task_backend:[[:space:]]*([a-z-]+).*/\1/p' Agentfile.yaml 2>/dev/null | head -n 1)"
+section "5. Open P0 tasks (${backend:-tasks-md})"
+if [ "$backend" = github-issues ]; then
+  if ! p0="$(gh issue list --label tasks.md --label priority/P0 --state open --json number,title \
+    --jq '.[] | "- #\(.number) \(.title)"' 2>/dev/null)"; then
+    echo "(could not list GitHub issues; run: gh issue list --label tasks.md --label priority/P0)"
+    p0=""
+  fi
+else
+  p0="$(awk '/^## P0/{f=1; next} /^## /{f=0} f && /^- \[ \]/' TASKS.md 2>/dev/null)"
+fi
 if [ -n "$p0" ]; then
   echo "$p0"
   ask "There are $(printf '%s\n' "$p0" | grep -c .) open P0 task(s). Are they still the top priority?"

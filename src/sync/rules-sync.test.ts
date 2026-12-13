@@ -27,6 +27,8 @@ vi.mock("./rules-delegate.js", () => ({
   delegateRulesGenerate: vi.fn(() => new Map()),
 }));
 
+vi.mock("./orca-codex-homes.js", () => ({ getOrcaCodexHomes: () => [] }));
+
 import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { sync as writeFileSync } from "write-file-atomic";
 import { saveManifest, writeIfChanged } from "../manifest.js";

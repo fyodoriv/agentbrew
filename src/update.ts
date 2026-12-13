@@ -42,6 +42,7 @@ interface UpdateOptions {
   only?: string;
   skillName?: string;
   requestedSkills?: readonly string[];
+  pruneGlobalAgentfileSkills?: boolean;
 }
 
 type RefreshStatus = "refreshed" | "unchanged" | "skipped" | "failed";
@@ -81,9 +82,20 @@ function refreshSkillResult(
 }
 
 /**
- * Cache path of each remote source with installed skills, plus the one owner
- * of every installed name (see installedSkillOwners). A source whose cache no
- * longer ships the skill can yield ownership, except for a recorded conversion.
+ * Where to read a source's installed skills from. A local source's folder is
+ * its cache, read in place on a dry run too (#1494); undefined once it is gone.
+ * A dry run never fetches a remote source: it reads an existing cache or none.
+ */
+function refreshCachePath(source: Source, dryRun: boolean): string | undefined {
+  if (source.type === "local" || !dryRun) return getSourceCachePath(source);
+  const cacheDir = getSourceCacheDir(source);
+  return existsSync(cacheDir) ? cacheDir : undefined;
+}
+
+/**
+ * Cache path of each source with installed skills, plus the one owner of every
+ * installed name (see installedSkillOwners). A source whose cache no longer
+ * ships the skill can yield ownership, except for a recorded conversion.
  */
 function refreshPlan(
   sources: Source[],
@@ -92,9 +104,8 @@ function refreshPlan(
 ): { cachePaths: Map<Source, string>; owners: Map<string, string> } {
   const cachePaths = new Map<Source, string>();
   for (const source of sources) {
-    if (source.type === "local" || source.skillsInstalled.length === 0) continue;
-    const cachePath = dryRun ? getSourceCacheDir(source) : getSourceCachePath(source);
-    if (dryRun && (!cachePath || !existsSync(cachePath))) continue;
+    if (source.skillsInstalled.length === 0) continue;
+    const cachePath = refreshCachePath(source, dryRun);
     if (cachePath) cachePaths.set(source, cachePath);
   }
   const owners = installedSkillOwners(ownershipSources, (source, name) => {
@@ -105,6 +116,22 @@ function refreshPlan(
     );
   });
   return { cachePaths, owners };
+}
+
+/**
+ * True when another source's copy of this name must not be overwritten: the
+ * owner is another source, or (for a local source) any remote source lists the
+ * name as installed, even one this run did not read (#1494).
+ */
+function yieldsInstalledName(
+  source: Source,
+  skillName: string,
+  owners: Map<string, string>,
+  remoteInstalled: Set<string>,
+): boolean {
+  const owner = owners.get(skillName);
+  if (owner !== undefined && owner !== source.url) return true;
+  return source.type === "local" && remoteInstalled.has(skillName);
 }
 
 /**
@@ -121,6 +148,9 @@ export function refreshInstalledSkills(
   const results: RefreshResult[] = [];
   const { cachePaths, owners } = refreshPlan(sources, options?.dryRun ?? false, ownershipSources);
   const checkouts = new Map(outcomes.map((outcome) => [outcome.source, outcome]));
+  const remoteInstalled = new Set(
+    ownershipSources.filter((source) => source.type !== "local").flatMap((source) => source.skillsInstalled),
+  );
 
   for (const [source, cachePath] of cachePaths) {
     const skillsToRefresh = options?.skillName
@@ -128,9 +158,8 @@ export function refreshInstalledSkills(
       : source.skillsInstalled;
 
     for (const skillName of skillsToRefresh) {
-      const owner = owners.get(skillName);
       // Another source owns this name; copying here would overwrite its copy.
-      if (owner !== undefined && owner !== source.url) {
+      if (yieldsInstalledName(source, skillName, owners, remoteInstalled)) {
         results.push({ source: source.url, skill: skillName, status: "skipped" });
         continue;
       }
@@ -366,8 +395,8 @@ function refreshCatalogRulesIfNeeded(isDryRun: boolean): void {
 }
 
 /** Apply the dropped-skill prune from the global Agentfile before skills are refreshed. */
-function pruneDroppedGlobalAgentfileSkills(state: AgentBrewState, dryRun: boolean): void {
-  if (dryRun) return;
+function pruneDroppedGlobalAgentfileSkills(state: AgentBrewState, options?: UpdateOptions): void {
+  if (options?.dryRun || options?.pruneGlobalAgentfileSkills === false) return;
   const agentfile = loadAgentfile(expandHome("~/.config/agentbrew"));
   if (!agentfile) return;
   const pruned = pruneDroppedAgentfileSkills(agentfile, state, {
@@ -412,7 +441,7 @@ export async function update(options?: UpdateOptions): Promise<void> {
   }
 
   // 2. Prune skills the global Agentfile dropped, so step 3 does not copy them back
-  if (selectedModules.has("skills")) pruneDroppedGlobalAgentfileSkills(state, isDryRun);
+  if (selectedModules.has("skills")) pruneDroppedGlobalAgentfileSkills(state, options);
 
   // 3. Re-index all sources (pulls latest via git)
   const sources = getStateSources(state);

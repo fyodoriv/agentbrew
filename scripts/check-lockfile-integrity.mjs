@@ -100,7 +100,7 @@ function hostedBase() {
       return event.before;
     }
   }
-  if (GITHUB_EVENT_NAME === "workflow_dispatch") return "origin/main";
+  if (GITHUB_EVENT_NAME === "workflow_dispatch" || GITHUB_EVENT_NAME === "schedule") return "origin/main";
   throw new Error("the hosted baseline could not be verified");
 }
 

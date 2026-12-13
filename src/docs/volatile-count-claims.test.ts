@@ -201,7 +201,7 @@ describe("volatile count claims guard — user-facing docs", () => {
     const repoRoot = resolveRepoRoot();
     const paths = getUserFacingVolatileCountFiles(repoRoot);
     expect(paths).toContain("VISION.md");
-    expect(paths).toContain("TASKS.md");
+    expect(paths).not.toContain("TASKS.md"); // tasks live in GitHub issues
     expect(paths).toContain("CHANGELOG.md");
     expect(paths).toContain("RECURRING.md");
     expect(paths).toContain("docs/user-stories/01-get-started.md");

@@ -38,15 +38,24 @@ export {
 } from "./instructions-content.js";
 
 /**
- * Resolve the agentbrew project root directory. Handles three cases:
- * - AGENTBREW_DIR env var (tests and explicit config)
- * - dist/ layout: templates/ copied alongside cli.js by tsup
+ * Pick the agentbrew root that holds `templates/` for code running in
+ * `moduleDir`, in this order:
+ * - the git checkout around a built `dist/`: `git pull` updates its
+ *   templates, but `dist/templates` stays a copy from the last build (#1495)
+ * - dist/ layout with no checkout around it: templates/ copied beside cli.js by tsup
  * - dev layout: two dirs up from src/sync/
  */
+export function projectRootFor(moduleDir: string): string {
+  const parent = resolve(moduleDir, "..");
+  const hasTemplates = (root: string) => existsSync(join(root, "templates", "AGENTS.md"));
+  if (existsSync(join(parent, ".git")) && hasTemplates(parent)) return parent;
+  const candidates = [resolve(moduleDir), resolve(moduleDir, "..", "..")];
+  return candidates.find(hasTemplates) ?? candidates[1];
+}
+
+/** The agentbrew root: AGENTBREW_DIR (tests and explicit config) first, then {@link projectRootFor}. */
 function resolveProjectRoot(): string {
-  if (process.env.AGENTBREW_DIR) return process.env.AGENTBREW_DIR;
-  const candidates = [resolve(import.meta.dirname), resolve(join(import.meta.dirname, "..", ".."))];
-  return candidates.find((candidate) => existsSync(join(candidate, "templates", "AGENTS.md"))) ?? candidates[1];
+  return process.env.AGENTBREW_DIR || projectRootFor(import.meta.dirname);
 }
 
 /** Get the path to the canonical AGENTS.md instructions file. */

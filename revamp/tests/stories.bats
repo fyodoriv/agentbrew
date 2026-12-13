@@ -46,7 +46,7 @@ load helpers
 
 @test "S20 the report page was published in the last 16 hours (9 am and 6 pm), pivots first" { check_story S20; }
 
-@test "S21 owner minutes on tooling average at most 230 a week over 4 weeks" { check_story S21; }
+@test "S21 owner minutes on tooling fall below baseline and average at most 230 a week over 4 weeks" { check_story S21; }
 
 @test "S22 every agent has a pass row in the agent matrix from the last 30 days" { check_story S22; }
 

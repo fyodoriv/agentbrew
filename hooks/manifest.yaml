@@ -550,7 +550,7 @@ hooks:
     agents: ["claude-code"]
 
   - id: goal-retro-before-stop
-    description: After a /goal contract is saved, hold Stop until the retro file lists every skill used with its commit, PR, or task
+    description: After a /goal contract is saved, hold Stop until the retro file lists every skill used with its commit, PR, task, weekly batch entry, or (met goal) no edit
     event: Stop
     script: checks/goal-retro-before-stop.sh
     tier: deterministic

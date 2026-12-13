@@ -13,8 +13,10 @@
 # Usage:
 #   ci-watch-fail-fast.sh [--repo OWNER/REPO] [--interval S] [--timeout S] [--rest] <run-id|pr-number|pr-url>
 #   A number with 6 or more digits is a run ID; a shorter number or a PR URL is a PR.
+#   Without --repo: GH_REPO, then the git origin of the current folder (no network).
 #
 # Exit codes: 0 every check passed; 1 a check failed; 124 timeout; 3 gh error.
+# A TLS or network error (as in an agent sandbox) exits 3 at once, with the cause.
 # On success in run mode it prints "Run <workflow> (<id>) completed with 'success'",
 # the same line `gh run watch --exit-status` prints, so verify-before-completion
 # accepts it as hosted proof.
@@ -30,7 +32,7 @@ REST=0
 TARGET=""
 LOG_LINES=40
 
-usage() { sed -n '13,15p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 3; }
+usage() { sed -n '13,16p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 3; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -55,10 +57,33 @@ elif [[ "$TARGET" =~ /pull/([0-9]+) ]]; then TARGET="${BASH_REMATCH[1]}"
 elif ! [[ "$TARGET" =~ ^[0-9]+$ ]]; then echo "ci-watch-fail-fast: target must be a run ID, PR number or PR URL" >&2; exit 3
 fi
 
+# OWNER/REPO (HOST/OWNER/REPO off github.com) from the git origin URL.
+origin_repo() {
+  local url
+  url="$(git remote get-url origin 2>/dev/null)" || return 1
+  url="${url%/}"; url="${url%.git}"
+  [[ "$url" =~ [@/]([^/@:]+\.[^/@:]+)[:/]([^/:]+/[^/:]+)$ ]] || return 1
+  if [ "${BASH_REMATCH[1]}" = github.com ]; then echo "${BASH_REMATCH[2]}"
+  else echo "${BASH_REMATCH[1]}/${BASH_REMATCH[2]}"; fi
+}
+
 if [ -z "$REPO" ]; then
-  REPO="$(gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null)" || true
-  [ -n "$REPO" ] || { echo "ci-watch-fail-fast: pass --repo OWNER/REPO" >&2; exit 3; }
+  REPO="${GH_REPO:-$(origin_repo)}"
+  [ -n "$REPO" ] || REPO="$(gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null)" || true
+  [ -n "$REPO" ] || {
+    echo "ci-watch-fail-fast: no git origin here to read the repo from. Re-run with it:" >&2
+    echo "  bash $0 --repo OWNER/REPO $([ "$REST" = 1 ] && echo '--rest ')$TARGET" >&2
+    exit 3
+  }
 fi
+
+# A TLS or network error will not heal on retry: stop at once and name it.
+die_if_unreachable() { # gh-output
+  grep -qiE 'x509|tls:|certificate|dial tcp|no such host|could not resolve|connection refused|network is unreachable|i/o timeout' <<<"$1" || return 0
+  echo "ci-watch-fail-fast: gh cannot reach GitHub (TLS or network error): $(grep -m1 -iE 'x509|tls|certificate|dial|host|resolve|refused|network|timeout' <<<"$1")" >&2
+  echo "ci-watch-fail-fast: run this watcher outside the agent sandbox, where gh can verify GitHub's certificate." >&2
+  exit 3
+}
 
 # One snapshot as TSV lines: name <TAB> state <TAB> job-id <TAB> link.
 # state is pass | fail | pending | skip.
@@ -97,11 +122,16 @@ print_failure() {
   while IFS= read -r l; do echo "  $l"; done <<<"$hits"
 }
 
-# Receipt: the target this watcher actually resolved.
+# Receipt: the target this watcher actually resolved. It is also the
+# preflight: a TLS or network error stops here, before the start line.
 if [ "$MODE" = run ]; then
-  RECEIPT="run=$TARGET $(gh run view "$TARGET" --repo "$REPO" --json workflowName,headSha,attempt -q '"workflow=\(.workflowName) head=\(.headSha) attempt=\(.attempt)"' 2>/dev/null)"
+  INFO="$(gh run view "$TARGET" --repo "$REPO" --json workflowName,headSha,attempt -q '"workflow=\(.workflowName) head=\(.headSha) attempt=\(.attempt)"' 2>&1)" ||
+    { die_if_unreachable "$INFO"; INFO=""; }
+  RECEIPT="run=$TARGET $INFO"
 else
-  RECEIPT="pr=$TARGET head=$(gh pr view "$TARGET" --repo "$REPO" --json headRefOid -q .headRefOid 2>/dev/null)"
+  INFO="$(gh pr view "$TARGET" --repo "$REPO" --json headRefOid -q .headRefOid 2>&1)" ||
+    { die_if_unreachable "$INFO"; INFO=""; }
+  RECEIPT="pr=$TARGET head=$INFO"
 fi
 echo "ci-watch-fail-fast: repo=$REPO $RECEIPT mode=$([ "$REST" = 1 ] && echo rest || echo first-failure)"
 
@@ -110,6 +140,7 @@ ERRORS=0
 LAST_ALL_PASS=""
 while :; do
   if ! SNAP="$(snapshot 2>&1)"; then
+    die_if_unreachable "$SNAP"
     ERRORS=$((ERRORS + 1))
     if [ "$ERRORS" -ge 3 ]; then echo "ci-watch-fail-fast: gh failed 3 times in a row: $SNAP" >&2; exit 3; fi
   else
@@ -129,7 +160,7 @@ while :; do
       print_failure "$name" "$job" "$link"
       n=$(grep -c . <<<"$failed")
       [ "$n" -gt 1 ] && echo "($((n - 1)) more failed already; --rest lists them.)"
-      echo "The run keeps going ($pending job(s) still running). Fix this failure, then run the same command with --rest to collect the other failures before you push."
+      echo "The run keeps going ($pending job(s) still running). Fix this failure, then run the same command with --rest in the background, with a background timeout of at least $TIMEOUT s (this watcher's --timeout), to collect the other failures before you push."
       exit 1
     fi
 

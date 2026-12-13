@@ -56,9 +56,45 @@ describe("prefer-reuse-over-reinvent skill contract", () => {
 
   it("keeps eval metadata and pressure scenarios", () => {
     expect(evals.skill_name).toBe("prefer-reuse-over-reinvent");
-    expect(evals.evals).toHaveLength(11);
+    const ids = evals.evals.map((scenario) => scenario.id);
+    expect(new Set(ids).size).toBe(ids.length);
     requireTerms(expectationText(evalById(3)), ["repo-local typo", "outside the skill scope"]);
     requireTerms(expectationText(evalById(8)), ["90-day", "adapter"]);
+  });
+
+  it("covers safe consolidation and rejects unverified crash recovery", () => {
+    requireTerms(expectationText(evalById(12)), ["scheduled updater", "rollback", "known-good version"]);
+    requireTerms(expectationText(evalById(13)), ["must-have gate", "stale-writer", "active upstream PR"]);
+    requireTerms(expectationText(evalById(14)), [
+      "direct upstream adoption",
+      "Retires the local production runtime",
+      "repeatable contribution path",
+      "scheduled upgrade gate",
+    ]);
+  });
+
+  it("measures churn and asserts fault preconditions in consolidation research", () => {
+    requireTerms(expectationText(evalById(15)), ["churn share", "missed target", "precondition", "orphaned command"]);
+  });
+
+  it("finds candidates with existing search tools before the shortlist", () => {
+    requireTerms(expectationText(evalById(16)), [
+      "qualified GitHub repository search",
+      "instead of writing a custom crawler",
+      "exact query",
+      "code search",
+      "unswept",
+      "partly verified",
+    ]);
+  });
+
+  it("frames a tool hunt by outcome and counts finds beyond the seeds", () => {
+    requireTerms(expectationText(evalById(17)), [
+      "from-scratch setup",
+      "curated content",
+      "beyond the seed list",
+      "without scripted sleep loops",
+    ]);
   });
 
   it("covers implement-without-search and typo-scope pressure", () => {

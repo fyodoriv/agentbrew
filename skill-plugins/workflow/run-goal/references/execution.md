@@ -14,9 +14,14 @@ Contents: During execution · Skill discovery and command identity · Gate exit 
   window, an agent, a build). Arm a background watchdog first: an until-loop
   on the expected output files with a hard cap (30 min). Give every
   background agent a time box and tell it to write each result file as soon
-  as it is done. A watchdog that times out with few files means a stalled
-  agent: stop it, keep what it wrote, and relaunch smaller.
-- A subagent that stops on a usage limit keeps its work. After the reset,
+  as it is done.
+- **Outside Orca or opted out:** a watchdog that times out with few files
+  means a stalled agent: stop it, keep what it wrote, and relaunch smaller.
+- **Orca route:** a watchdog timeout is not proof of a stall.
+  Read the dispatch with `worker-show` first and act only on its verified
+  state; never stop, restart, or relaunch a worker Orca still shows as running
+  ([orca-workers.md](orca-workers.md), Liveness, restarts, and other repos).
+- **Outside Orca or opted out:** a subagent that stops on a usage limit keeps its work. After the reset,
   resume it with `SendMessage`; do not redo its work or start a new agent.
 - Research subagents use web fetch and search only, never browser tools: a
   browser call can hang for hours. Give each fact two fetch attempts, then
@@ -66,7 +71,7 @@ Contents: During execution · Skill discovery and command identity · Gate exit 
   machine), not only in a quiet or exclusive slot. One gate had 0 false
   alarms in 5 quiet runs and 2 in 20 on the real path.
 - Log each non-obvious decision in one line: what you chose, and why.
-- Parallel workers (subagents): give them one shared brief file with the
+- **Outside Orca or opted out:** parallel workers (subagents): give them one shared brief file with the
   delivery rules, unique log names (`$TMPDIR` is shared), and the exact base
   commit (`git rev-parse HEAD` at spawn) with "do not move the base". Keep
   within the user's parallel cap. The cap also counts the review subagent each
@@ -98,14 +103,22 @@ Contents: During execution · Skill discovery and command identity · Gate exit 
   trace which process started it, log the process and its parent chain.
   Never kill processes that you or your workers did not start. Killing them
   broke another session's test run and this run's own gate.
-- A sandboxed Monitor may not see other processes: check a worker's pid
-  with the sandbox off before you restart it. A risky mode that breaks the
-  user's own limit is removed, not patched, with a test that it stays gone.
+- **Outside Orca or opted out:** a sandboxed Monitor may not see other
+  processes: check a worker's pid with the sandbox off before you restart it.
+- **Orca route:** a missing pid is not proof of a stall.
+  Read the dispatch with `worker-show` first and act only on its verified
+  state; never stop, restart, or relaunch a worker Orca still shows as running
+  ([orca-workers.md](orca-workers.md), Liveness, restarts, and other repos).
+- A risky mode that breaks the user's own limit is removed, not patched,
+  with a test that it stays gone.
 - After a session restart (`/goal continue …`, or workers reported as
   stopped): re-measure from `origin` first, then list every worktree with
-  its commits ahead, uncommitted files, and push state. Resume each stopped
-  worker with its saved context (`SendMessage` to its id) and give it that
-  state; never assume a stopped worker's PR landed.
+  its commits ahead, uncommitted files, and push state. Never assume a
+  stopped worker's PR landed. **Outside Orca or opted out:** resume each
+  stopped worker with its saved context (`SendMessage` to its id) and give
+  it that state. On the Orca route, read each dispatch with `worker-show`
+  and follow the Orca escalation; never retry on `unverifiable` liveness
+  ([orca-workers.md](orca-workers.md), Liveness, restarts, and other repos).
 - After a usage-limit gap, check that each step produced its output, not
   only that it exited 0. A judge step that scored 0 items failed; rerun
   only that step.
@@ -122,6 +135,11 @@ Contents: During execution · Skill discovery and command identity · Gate exit 
   keys), never print a value, even through a redaction filter. Count or
   test the values in a script that prints only pass/fail. A filter that
   hid strings of 20+ characters leaked 16-character lamp tokens.
+  Never trace a script that reads a secret (`bash -x`, `set -x`): the trace
+  prints the line that loads the key, and a later `grep -v` missed it and
+  leaked a PostHog key. Pipe the key straight into its consumer
+  (`security ... -w | sed 's/^/Authorization: Bearer /' | curl -H @-`),
+  never into a variable; the opt-in `no-shell-xtrace` hook blocks tracing.
 - Facts from the web (company processes, API terms, research claims): give
   a research subagent a written file to fill, a rule to open every URL it
   cites, and an "omit what you cannot verify" rule. Run it in parallel with
@@ -249,6 +267,9 @@ served output after the deploy, not only the pipeline's output.
   record and match the recorded commit to the current PR head or other exact
   revision in the goal contract. Give the judge both IDs. Keep an old or
   unmapped build out of the review and obtain the current build first.
+- A deploy-status line that says "in sync" is a claim. During a canary, read
+  the rollout's stable and current pod hashes. Prove a live change only after
+  they match.
 - Then fetch the served output and read every entry for wrong content.
   In one run, the plan audit was 100%, but the live calendar feed still had old
   entries with wrong end times, from a path the audit never read.
@@ -440,6 +461,18 @@ write a new draft for the user to review.
   not solve it. Write by API, then read the value back.
 - A connector reconnect runs at turn end. Re-check its status next turn before
   you call it fixed.
+- A research row that says a tool is "in use" or "verified" quotes a
+  command from this session and its output, such as `<tool> --version`.
+  Memory or a config file that mentions the tool is not proof: one plan
+  marked mise "in use" and "Keep", and `mise --version` printed
+  `command not found`.
+- A claim that a tool cannot do something ("cannot take a custom rule",
+  "installs offline") is tested on that tool's released version before it
+  goes in a plan, with a made-up fixture and a control. Two judges disproved
+  "gitleaks cannot match a private pattern" in minutes with a custom rule.
+- A research page with an older pass and a newer one gets one "current
+  decisions" table that matches the plan, and the older verdicts are marked
+  historical. Judges read every row as an instruction.
 - Demo video: record the live, signed-in tab with CDP `Page.startScreencast`. A new
   `recordVideo` context loses the session.
 - Turn on the app's live refresh first, or the video shows stale state.
@@ -540,6 +573,15 @@ write a new draft for the user to review.
   an id, a count, or owner text. One such review found a reading's value
   and a success line printed to agents; the author's own check missed
   both.
+- When one adapter serves several targets (banks, providers, sites),
+  test each hazard (drift, signed out, pop-up) on every real target, not
+  only on a fake one, before the first judge round. In one goal the
+  hazards ran on a fake site only; a judge scored 6, and the per-target
+  test then found a crash on 2 of 8 sites.
+- Before a judge round or a CI wait, merge the base branch and check the
+  PR is mergeable (`gh pr view N --json mergeable`). GitHub runs no CI on
+  a conflicting PR. In one goal that wait looked like slow CI for 35
+  minutes, and the late merge changed the judged state.
 - Give each subagent its own scratch file names. One session subagent
   wrote its PR body to the lead's `pr-body.md` in the shared scratch
   folder and replaced it.
@@ -672,3 +714,11 @@ A goal that publishes a repo from one fresh root commit (the old history stays p
   public only after the push allowlist and the history check pass.
 - Keep the old-history remote out of `origin` until every side branch has
   moved: a guard that allows the public name also allows an old-history push.
+
+## Live writes
+
+- A write preview that grows between two runs with no new decision (24
+  deletes, then 216) is a stop. Break it down per target, read-only, and
+  compare it with an independent read-only check before any write. In one
+  run the growth was a planner bug: the independent check found 7 missing
+  rows, and the preview had planned 216 deletes to add them.

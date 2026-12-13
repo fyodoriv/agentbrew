@@ -1,5 +1,6 @@
 // Pattern: Adapter (Gamma et al. 1994, Design Patterns). See VISION.md "Pattern conformance index".
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
+import { sync as writeFileSync } from "write-file-atomic";
 import type { AgentConfig, McpFormatAdapter, McpServer, McpServerEntry } from "../types.js";
 import { expandHome } from "../utils.js";
 import { applyEntryUpdate, convertEnvVars, toCanonical } from "./env-vars.js";
@@ -10,12 +11,14 @@ import {
   getServers,
   readGooseYaml,
   readMcpJson,
+  readMcpJsonStrict,
   readToml,
   readTomlStrict,
   setServers,
   writeMcpJson,
   writeToml,
 } from "./mcp.js";
+import { editTomlServers } from "./toml-server-edits.js";
 
 // Slice 4b of `delegate-mcp-to-mcpm`: the `claude mcp add-json` /
 // `claude mcp remove` CLI bridge (`ClaudeAdapter.syncViaCli`,
@@ -33,6 +36,10 @@ type JsonEntry = Record<string, unknown>;
 
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" ? (value as Record<string, unknown>) : {};
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
 function desiredKeysMatch(existingValue: unknown, desiredValue: unknown): boolean {
@@ -73,7 +80,7 @@ export class JsonAdapter implements McpFormatAdapter {
   }
 
   writeEntries(configPath: string, entries: Record<string, Record<string, unknown>>, mcpKey: string): void {
-    const config = readMcpJson(configPath);
+    const config = readMcpJsonStrict(configPath);
     setServers(config, entries as Record<string, McpServerEntry>, mcpKey);
     writeMcpJson(configPath, config);
   }
@@ -141,7 +148,7 @@ export class JsonAdapter implements McpFormatAdapter {
   }
 
   removeServer(configPath: string, serverName: string, mcpKey: string): boolean {
-    const config = readMcpJson(configPath);
+    const config = readMcpJsonStrict(configPath);
     const servers = getServers(config, mcpKey);
     if (!servers[serverName]) return false;
     delete servers[serverName];
@@ -169,7 +176,9 @@ export class JsonAdapter implements McpFormatAdapter {
 export class OpenCodeAdapter extends JsonAdapter {
   /** Keys agentbrew owns end-to-end — when applyUpdate runs, anything else on
    *  an existing entry that is NOT user-set metadata (`enabled`, `timeout`) is
-   *  stripped, because opencode's schema is `additionalProperties: false`. */
+   *  stripped, because opencode's schema is `additionalProperties: false`.
+   *  applyUpdate then merges back the user's `environment`, `headers`, and
+   *  (remote only) `oauth`. */
   private static readonly PRESERVED_USER_KEYS = new Set(["enabled", "timeout"]);
 
   /** One warning per URL server with env: {@link toEntry} drops that env,
@@ -225,12 +234,25 @@ export class OpenCodeAdapter extends JsonAdapter {
       return;
     }
 
+    // Save the user's values before the strip below deletes them.
+    const { environment, headers, oauth } = existing;
+
     // Strip legacy/extra keys from the existing entry — opencode's schema is
     // additionalProperties:false, so a leftover `args` or scalar `command` from
     // the old format would block opencode-serve. Preserve only the user-set
     // metadata keys (`enabled`, `timeout`).
     for (const key of Object.keys(existing)) {
       if (!OpenCodeAdapter.PRESERVED_USER_KEYS.has(key)) delete existing[key];
+    }
+
+    // Put the saved values back so the merge below can keep them. Only the
+    // remote schema has `oauth`; applyEntryUpdate clears `environment` and
+    // `headers` when the desired entry has none.
+    if (isPlainRecord(environment)) existing.environment = environment;
+    if (oauth !== undefined && entry.type === "remote") existing.oauth = oauth;
+    if (isPlainRecord(headers) && isPlainRecord(entry.headers)) {
+      // Same as JsonAdapter: user header keys stay, agentbrew keys win.
+      entry = { ...entry, headers: { ...headers, ...entry.headers } };
     }
 
     // Merge environment with user-resolved-wins semantics (same as JsonAdapter
@@ -408,6 +430,30 @@ const jsonAdapter = new JsonAdapter();
 const opencodeAdapter = new OpenCodeAdapter();
 const yamlAdapter = new YamlAdapter();
 const tomlAdapter = new TomlAdapter();
+
+class OrcaCodexAdapter extends TomlAdapter {
+  override readEntries(configPath: string, mcpKey: string): Record<string, Record<string, unknown>> {
+    const stat = lstatSync(configPath, { throwIfNoEntry: false });
+    if (stat && !stat.isFile()) throw new Error("The Orca Codex config must be a regular file.");
+    try {
+      return super.readEntries(configPath, mcpKey);
+    } catch {
+      throw new Error("Could not read the Orca Codex config as TOML.");
+    }
+  }
+
+  writeChanges(configPath: string, mcpKey: string, changes: Map<string, Record<string, unknown> | undefined>): void {
+    const stat = lstatSync(configPath, { throwIfNoEntry: false });
+    if (stat && !stat.isFile()) throw new Error("The Orca Codex config must be a regular file.");
+    const text = stat ? readFileSync(configPath, "utf-8") : "";
+    writeFileSync(configPath, editTomlServers(text, mcpKey, changes), {
+      encoding: "utf-8",
+      mode: stat ? stat.mode & 0o7777 : 0o600,
+    });
+  }
+}
+
+export const orcaCodexMcpAdapter: McpFormatAdapter = new OrcaCodexAdapter();
 
 /**
  * Returns the adapter for an agent's MCP config format.

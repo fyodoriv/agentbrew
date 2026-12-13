@@ -36,7 +36,7 @@ def gate:
   if type != "string" or test("[;&|\\n\\r]|\\s(?:--help|-h|--version|--dry-run|--list|--list-tests)(?:\\s|$)") then null
   else
     sub("^\\s*(?:[A-Za-z_][A-Za-z0-9_]*=\\S+\\s+)*"; "") |
-    sub("^(?:timeout\\s+\\S+\\s+|heavy-run\\s+(?:--exclusive\\s+)?)+";
+    sub("^(?:timeout\\s+\\S+\\s+|heavy-run\\s+(?:--(?:exclusive|no-pause)\\s+)?)+";
       "") |
     if test("^gh\\s+run\\s+watch\\s+[0-9]+(?:\\s|$)") and
        test("\\s--exit-status(?:=true)?(?:\\s|$)") and

@@ -22,7 +22,12 @@ check_deps() {
     fail "$remediation: node_modules is missing"
   fi
 
-  if ! node "$script_dir/check-locked-dependencies.mjs" "$repo_root"; then
+  local status=0
+  node "$script_dir/check-locked-dependencies.mjs" "$repo_root" || status=$?
+  if ((status == 75)); then
+    printf 'ERROR: %s\n' "npm comparison timed out — retry the check; no reinstall needed" >&2
+    exit 75
+  elif ((status != 0)); then
     fail "$remediation: installed version comparison did not qualify"
   fi
   printf 'Build pipeline guard: npm dependencies match package-lock.json\n'

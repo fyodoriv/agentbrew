@@ -52,6 +52,27 @@ describe("hook fixture coverage gate", () => {
     expect(result.stdout).toContain("jq=/usr/bin/jq");
   });
 
+  it("runs hooks/lib fixtures and fails when one fails (agentbrew#1787)", () => {
+    const root = repoWith({ "foo.sh": "#!/bin/bash\n", "foo.test.sh": "exit 0\n" });
+    mkdirSync(join(root, "hooks", "lib"));
+    writeFileSync(join(root, "hooks", "lib", "good.test.sh"), "echo lib-good-ran\n");
+
+    const passing = run(root);
+
+    expect(passing.status, passing.stderr).toBe(0);
+    expect(passing.stdout).toContain("lib-good-ran");
+    expect(passing.stdout).toContain("✓ hooks/lib/good.test.sh");
+
+    writeFileSync(join(root, "hooks", "lib", "bad.test.sh"), "echo lib-bad-ran\nexit 1\n");
+
+    const failing = run(root);
+
+    expect(failing.status).not.toBe(0);
+    expect(failing.stdout).toContain("→ hooks/lib/bad.test.sh");
+    expect(failing.stdout).not.toContain("✓ hooks/lib/bad.test.sh");
+    expect(failing.stdout).not.toContain("all passed");
+  });
+
   it("passes when every check script has a fixture", () => {
     const root = repoWith({ "foo.sh": "#!/bin/bash\n", "foo.test.sh": "exit 0\n" });
 

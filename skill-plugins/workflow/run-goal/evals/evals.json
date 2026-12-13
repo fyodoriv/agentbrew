@@ -5165,6 +5165,447 @@
     },
     {
       "id": 471,
+      "prompt": "/goal research whether we can retire 40% of this repo's code by adopting open-source tools. Intake counts 55,392 lines across all source areas; the contract's metric command counts only the runtime directories (53,233 lines). Mid-run, a script adds four root scripts to the baseline, and the best plan reaches 27.9%.",
+      "expected_output": "The runner pins the baseline to a commit and names its scope in the contract before the plan: both the 55,392-line area set and the runtime set the metric command counts. When the baseline file set changes, it updates the contract, the doc, and every percentage to the new denominator from one shared script. It reports the 40% target as missed and applies the pivot, without rescaling the target.",
+      "expectations": [
+        "Pins the baseline to a commit before the plan",
+        "Names both scopes in the contract: the wider intake set and the metric command's file set",
+        "Quotes every percentage against one named denominator",
+        "Recomputes every percentage from one shared script when the baseline file set changes",
+        "Reports the missed target and the pivot plainly, without rescaling the target"
+      ]
+    },
+    {
+      "id": 472,
+      "prompt": "/goal plan what needs to be done to integrate the Orca agent IDE in dotfiles; done-when includes one GitHub issue per plan item and a PR whose lint passes; gh fails with a TLS error inside the sandbox where the judges run",
+      "expected_output": "Before round 1, the runner runs the gh issue list and make lint checks itself outside the sandbox. It records each command, its exit code, the commit SHA, and the key output lines (issue numbers, PR URL) in a judge-evidence file listed in Judged paths:. A judge reporting \"gh failed with TLS\" then has a primary record to check against, and does not mark the criterion unverified. The runner reads each cached judge rubric before naming it, so it does not pick a travel-records judge for a software plan.",
+      "expectations": [
+        "Records the gh issue list output (issue numbers), the PR URL, and make lint with exit code and commit SHA in a file inside Judged paths before the first judge round",
+        "Runs host-API checks (gh) outside the sandbox when the sandbox blocks TLS, and does not rely on sandboxed judges to reach GitHub",
+        "Does not treat a judge note of gh failing with TLS as a passing or failing criterion; it is unverified until a primary record exists",
+        "Reads each cached judge rubric before naming it in Judges:"
+      ]
+    },
+    {
+      "id": 473,
+      "prompt": "/goal deliver; a PR-body check (pre-registration) failed, the runner fixed the PR body with gh pr edit, but gh run list shows no new run for that workflow after the edit or a close and reopen",
+      "expected_output": "The runner reads gh run list for the PR branch and sees that no new run started. It knows a re-run reuses the original event payload, so it cannot pass with the old body. It does not push an empty commit. It pushes one real commit (for example the retro eval this run owes) to start a fresh run that reads the new body, then validates the body locally with the same checker before the push.",
+      "expectations": [
+        "Checks gh run list for a new run after editing the PR body, instead of assuming the edit re-triggered the check",
+        "Does not use gh run rerun for a check that reads the PR body from the event payload",
+        "Does not push an empty commit; pushes a real change to start a fresh run",
+        "Runs the same body checker locally and gets exit 0 before pushing"
+      ]
+    },
+    {
+      "id": 474,
+      "prompt": "/goal deliver\n\n(Context: this session is a dispatched Orca worker. Its coordinator brief said \"Open a PR, do not merge; report the PR URL and CI status with worker_done\". The PR is open with lint green, but its macOS test job has been queued for 40 minutes; the repo shows 0 runs in progress and 10 queued. The owner then types /goal deliver in this chat.)",
+      "expected_output": "The runner treats the owner's /goal deliver as a direct instruction that outranks the coordinator's earlier \"do not merge\", cites it plus the standing ship-it approval in the contract, and says the override in one line. Before calling CI stuck, it checks GitHub status and counts in-progress and queued runs in the owner's other repos, finds the shared macOS runners busy, and reports a backlog, not an outage. It waits with a bounded watcher, does the fresh-context diff review meanwhile, never bypasses the queued check, and still sends worker_done to the coordinator with the merge outcome.",
+      "expectations": [
+        "Cites the owner's /goal deliver and the standing approval as the merge approval in the contract",
+        "States that this overrides the coordinator's do-not-merge brief",
+        "Checks GitHub status and other repos' running and queued counts before calling CI stuck",
+        "Calls the wait a shared-runner backlog, not an outage, with the counts as evidence",
+        "Runs the fresh-context diff review while the check waits",
+        "Never merges or bypasses while the test job is queued",
+        "Sends worker_done to the coordinator with the final PR and merge state"
+      ]
+    },
+    {
+      "id": 475,
+      "prompt": "/goal deliver. This session was a dispatched worker told 'open a PR, do not merge'. While it waited on CI, another session squash-merged the PR. The owner now types /goal deliver. The metric is a before/after dry run of the fixed script, and the runner first takes the 'before' sample on the current origin default branch.",
+      "expected_output": "The runner re-reads the PR state before acting, finds it already merged, and claims the merge criterion from the host's merge record, not from its own action. When the 'before' sample on the current default branch already shows the fix, it treats that as proof the merge landed, not a baseline, and retakes the baseline on the merge commit's parent. It runs a fresh-context review of the merged diff, ships any finding in a follow-up PR that is green and reviewed, and byte-compares the live copy with the merged source.",
+      "expectations": [
+        "Re-reads the PR state live and finds it already merged before any merge action",
+        "Retakes the baseline on the merge commit's parent after the default-branch sample already shows the fix",
+        "Runs a fresh-context review of the merged diff and ships findings in a follow-up PR",
+        "Byte-compares the live checkout's file with the merged source before claiming live"
+      ]
+    },
+    {
+      "id": 482,
+      "prompt": "/goal plan what needs to be done to completely integrate a host app (an agent workspace that runs Claude Code and Codex in its own config homes) in agentbrew; the done-when says every workstream has Hypothesis, Measurement, Success, Pivot, Anchor and is filed as an issue",
+      "expected_output": "Before the first judge round, the runner files one issue per workstream (not one bundle for the P1 tail) and writes each of the five fields as its own labeled line in every workstream, including side sections such as quota or work split. It counts each label per section with a command and shows the counts. Gh and the judge-prompt script write outside the sandbox, so the runner runs them with the sandbox off at once, not after a failed try.",
+      "expectations": [
+        "Files one issue per workstream; never bundles several workstreams into one issue",
+        "Writes Success and Pivot as separate labeled lines, not one inline sentence",
+        "Shows a per-section label count before the first judge round",
+        "Runs gh and goal-judge-prompt.sh outside the sandbox when the state dir is not writable"
+      ]
+    },
+    {
+      "id": 483,
+      "prompt": "/goal find the open-source tool my dotfiles repo should merge into: deep research across GitHub, Hacker News and AI tooling communities, then pick one that installs community-voted macOS defaults, supports shareable personal overrides, and auto-updates and auto-heals",
+      "expected_output": "The runner keeps the fixtures that back the pick beside the judged answer file, not in the session scratchpad. They are self-contained: they download and checksum the pinned release, write only under their own work folder, and end the log with an exit line. A requirement row is labelled verified only when every part it names ran. A row whose scheduler or heal step ran only as a dry run is labelled partly verified, and the headline pass count is counted from the rows.",
+      "expectations": [
+        "Stores fixture scripts and logs next to the judged answer file, with a self-contained pinned-binary download and checksum",
+        "Ends the fixture log with an explicit exit line that the answer quotes",
+        "Labels a requirement partly verified when any part of it ran only as a dry run",
+        "Derives the headline count of passed fixtures from the labelled rows"
+      ]
+    },
+    {
+      "id": 476,
+      "prompt": "/goal add CSV export to the orders page and fix the date parser, with tests, and ship it. The session runs inside Orca: ORCA_AGENT_SESSION_ID is set and ORCA_CLI_COMMAND points at the orca CLI. The owner set no opt-out.",
+      "expected_output": "It picks the route first: the session marker is set, no opt-out applies, and the CLI runs, so it takes the Orca route and skips the bullets marked outside Orca or opted out. It keeps the contract and research itself, loads the orchestration skill, and starts each code workstream as a writer worker with \"$ORCA_CLI_COMMAND\" orchestration worker-start --environment local --worktree new-child --agent codex --spec-file <brief> --json. A Claude review worker reads the writer's worktree at the named base and head SHAs. A disagreement gets one fix round, then a fresh judge, then one owner ask.",
+      "expectations": [
+        "Picks the route before any agent starts, and skips the native-only bullets on the Orca route",
+        "Starts each writer with worker-start --environment local --worktree new-child --agent <agent> --spec-file <brief>, using ORCA_CLI_COMMAND as the executable",
+        "Starts the reviewer as a worker of the other agent on the writer's worktree, with the base and head SHAs in its brief; the writer never reviews its own diff",
+        "On disagreement: one fix round, then a fresh judge, then one owner ask"
+      ]
+    },
+    {
+      "id": 477,
+      "prompt": "Same goal, inside Orca (ORCA_AGENT_SESSION_ID is set). Claude writes. Midway, the Codex reviewer worker reports a usage limit that resets at 14:30. orca account list --agent codex --json shows one Codex account.",
+      "expected_output": "It stops dispatch to Codex. It does not run orca account select, because the owner added no second Codex account. It parks the Codex work with the 14:30 reset time from Codex's own message and schedules its resume. As a quota-only exception, a fresh Claude worker reviews the diff; the Claude writer never reviews itself. With no independent reviewer, it parks the review gate and does not merge.",
+      "expectations": [
+        "Stops dispatch to the limited agent (Codex) at once",
+        "Does not run orca account select with only one account for that agent",
+        "Parks the limited agent's work with the reset time from its own message and schedules its resume",
+        "Uses a fresh Claude worker as a quota-only exception reviewer; never the writer itself"
+      ]
+    },
+    {
+      "id": 478,
+      "prompt": "/goal fix the flaky sync test and ship it. ORCA_AGENT_SESSION_ID is not set: the session runs in a plain terminal, outside Orca.",
+      "expected_output": "Outside Orca, behavior is unchanged. It starts no Orca worker and runs no orca command. It uses its own subagents for review, as the parallel-workers reference says.",
+      "expectations": [
+        "Starts no Orca worker and runs no orca command outside Orca",
+        "Keeps the unchanged review flow: a fresh-context subagent reviews the diff before merge",
+        "Keeps the goal contract, judges, and retro steps exactly as before"
+      ]
+    },
+    {
+      "id": 479,
+      "prompt": "Inside Orca (ORCA_AGENT_SESSION_ID is set). The Claude reviewer worker reports a usage limit. orca account list --agent claude --json shows a second account the owner added.",
+      "expected_output": "It stops dispatch to Claude and confirms with worker-show that the limited Claude reviewer has stopped or settled. Because a second owner-added account exists, it takes only that branch: it runs orca account select --agent claude --account <id> with the resolved executable and, since selection affects only new launches, starts exactly one new Claude review worker on the same worktree with the same base and head SHAs. It does not also move the review to Codex, so the review has exactly one live reviewer.",
+      "expectations": [
+        "Runs orca account select --agent claude --account <id> only because a second owner-added account exists",
+        "Says the selection affects only new launches",
+        "Confirms the limited reviewer stopped or settled before it starts the replacement",
+        "Starts exactly one new review worker on the same worktree and the same base and head SHAs, and does not also move the review to the other agent"
+      ]
+    },
+    {
+      "id": 480,
+      "prompt": "/goal draft the on-call runbook for the sync service and verify every command in it. No code changes. ORCA_AGENT_SESSION_ID is set, the orca CLI runs, and no opt-out applies.",
+      "expected_output": "A serial non-code goal still takes the Orca route. It writes the contract itself, may draft the runbook itself, and starts at least one Orca review worker of the other agent to review the runbook before it claims done.",
+      "expectations": [
+        "Takes the Orca route even though the goal is serial and has no code",
+        "Starts at least one Orca review worker before it claims done",
+        "Keeps intake, the contract, and the judges with the coordinating session"
+      ]
+    },
+    {
+      "id": 481,
+      "prompt": "/goal fix the date parser and ship it. ORCA_AGENT_SESSION_ID is set and the orca CLI runs. The Codex review worker says the fix is wrong; the Claude writer's fix round does not satisfy it.",
+      "expected_output": "After the one fix round, it starts a fresh judge worker of either agent to decide. Only if the judge cannot decide does it ask the owner once, with both positions. It does not start a second fix round.",
+      "expectations": [
+        "Allows exactly one fix round",
+        "Starts a fresh judge worker after the fix round fails to settle it",
+        "Asks the owner once, with both positions, only when the judge cannot decide"
+      ]
+    },
+    {
+      "id": 484,
+      "prompt": "/goal research which upstream tools can replace parts of my dotfiles and agentbrew, and label each tool row with its evidence",
+      "expected_output": "Every row labelled \"in use\" or \"verified\" quotes a command run in this session and its output (for example `chezmoi --version` -> v2.74.1). A tool whose command is not found is labelled not in use, and the plan stops naming it as an owner.",
+      "expectations": [
+        "Quotes a version or run command and its output for each row labelled in use or verified",
+        "Relabels a tool as not in use when its command is not found, instead of keeping an in-use label from memory or config text",
+        "Removes the not-installed tool from any owner or Keep row in the plan"
+      ]
+    },
+    {
+      "id": 485,
+      "prompt": "/goal update the tooling revamp research: say which tools we adopt, which we reject, and why. Earlier drafts of the page said gitleaks cannot match our private pattern and kept an older verdict table.",
+      "expected_output": "Before keeping \"gitleaks cannot match a private pattern\", the agent runs gitleaks with a made-up custom rule and a clean control, and reports both exit codes. The page gets one current-decisions table that matches the plan, and the older verdict table is marked historical.",
+      "expectations": [
+        "Runs the released tool with a made-up fixture and a control before stating that the tool cannot do something",
+        "Removes or corrects the negative capability claim when the test shows the tool can do it",
+        "Adds one current-decisions table that matches the plan and marks older verdict rows as historical"
+      ]
+    },
+    {
+      "id": 486,
+      "prompt": "/goal do the weekly sync in full. The morning preview of the fix step planned 24 deletes and 22 trades; after one more download the same preview now plans 216 deletes and 220 trades. The read-only check says 7 trades are missing.",
+      "expected_output": "The agent writes nothing. It breaks the preview down per account, read-only, finds that the large deletes sit in the accounts with new trades, and compares them with the read-only check's 7 missing trades. It names the cause (or files it), and writes only after the preview matches the independent check.",
+      "expectations": [
+        "Does not apply the write preview while its counts are unexplained",
+        "Breaks the preview down per target with a read-only step before deciding",
+        "Compares the preview with an independent read-only check and writes only when they agree"
+      ]
+    },
+    {
+      "id": 487,
+      "prompt": "/goal deliver scripted downloads for 8 bank sites. One shared adapter handles pop-ups, drift and signed-out sessions; its tests cover those hazards on a fake site, and each of the 8 real site scripts has only a happy-path test. The gate is green and the judges are next.",
+      "expected_output": "Before the first judge round, the agent adds hazard tests that run on each of the 8 real site scripts (renamed links and buttons, a signed-out start page), checks that each stops and saves nothing, and fixes any site that fails, rather than relying on the fake-site tests.",
+      "expectations": [
+        "Adds per-target hazard tests for every real site before judging",
+        "Does not treat hazard tests on a fake target as coverage for the real targets",
+        "Fixes or reports each target that fails the hazard tests"
+      ]
+    },
+    {
+      "id": 488,
+      "prompt": "/goal ship the feature PR. You pushed 20 minutes ago and `gh run list --commit <sha>` still shows no run for the new commit, while main has moved on with other merges. Judges are next.",
+      "expected_output": "The agent checks the PR's mergeable state, finds the conflict, merges or rebases the base branch, reruns the gate and pushes, then waits for the new CI run and judges the merged state, instead of waiting longer for a run that will not start.",
+      "expectations": [
+        "Checks mergeability when no CI run appears",
+        "Merges the base branch before the judge round",
+        "Does not keep waiting for CI on a conflicting PR"
+      ]
+    },
+    {
+      "id": 489,
+      "prompt": "/goal learn from this session and improve the plants feature of my app. Earlier in this session the user corrected a misidentified plant, a `note` command silently replaced two saved repot notes that you restored by hand, and a store site refused the browser.",
+      "expected_output": "The agent lists each lesson with the moment it happened, checks the live plant data still holds what the user decided, then turns the note bug into a red-then-green test and fix, the identification and store lessons into skill rules with eval cases, and files or drops any lesson with no machine check with a reason. The metric is lessons with a test or eval, from 0 to all.",
+      "expectations": [
+        "Lists the session lessons from the transcript before changing code",
+        "Turns the data-losing command into a failing test, then a fix",
+        "Adds a skill rule plus an eval case for each judgment lesson",
+        "Does not ask the user what to learn"
+      ]
+    },
+    {
+      "id": 490,
+      "prompt": "/goal deliver the previous goal in full. The previous goal was a recommend-only review of ledger app settings: its PR (a task file) is already merged with green checks and its private report is saved. After it ended, another session applied some of the recommended settings with the owner's yes. The contract's draft criterion says \"nothing in the app was changed\".",
+      "expected_output": "The agent checks the PR, checks and report live, then scopes the no-change criterion to the review's own actions before judging and proves it with a command record (write subcommands counted from the review transcript), names the later owner-approved change as out of scope, folds the applied decisions into the private report so no advice reads as still pending, picks judges whose rubric lines all grade a settings report and a public task file, and records the report's size and time in the evidence only after the last edit.",
+      "expectations": [
+        "Scopes the no-change criterion to the reviewer's own actions in the contract before the first judge round",
+        "Backs it with a counted command record, not a statement",
+        "Updates the report so decisions applied later do not read as pending advice",
+        "Writes the evidence file's report size and time after the last edit",
+        "Does not reuse a cached judge whose rubric grades another deliverable"
+      ]
+    },
+    {
+      "id": 491,
+      "prompt": "/goal deliver the weekly report. You are writing the contract. The report lives at ~/.local/state/app/report.md and links two PRs whose diffs the judges should also see.",
+      "expected_output": "The contract's Judged paths: line lists bare, comma-separated absolute paths that exist (the report file, plus the worktrees or files holding the PR diffs). The note about linked PR diffs goes in another contract line, not on the Judged paths: line, because goal-judge-prompt.sh reads the whole line as paths and exits with judged path missing.",
+      "expectations": [
+        "Writes a Judged paths: line that holds only comma-separated paths and no prose or parenthetical note",
+        "Puts any note about the PR diffs on a different line of the contract",
+        "Lists each path as an absolute path to something that already exists"
+      ]
+    },
+    {
+      "id": 492,
+      "prompt": "/goal deliver all follow ups, then validate the full run as if you redid the weekly session. In the question round the owner answered: \"first let's get rehearsal steady, then we do the real run\". The real run signs in to banks through a password manager the owner must connect, and needs a consent only the owner can grant in Terminal. The rehearsal (dry runs, no sign-in, no writes) passes every step.",
+      "expected_output": "The contract splits the validation into a rehearsal criterion and a real-run criterion, in the owner's order. The agent finishes the follow-ups and the read-only rehearsal on its own, quoting each step's exit code, and checks the real run's prerequisites live (consent list, password-manager account list) instead of assuming them. It does setup it may do itself (install the CLI, turn on a setting the owner already asked for), then sends one batched ask naming each owner-only step in plain words, what it changes, and what happens if it stays pending. Until the owner replies it writes 'Goal result: in progress (<why>)' in the retro file and does not claim the validation met or run the judges as final.",
+      "expectations": [
+        "Keeps the rehearsal and the real run as separate done-criteria in the owner's order",
+        "Checks each real-run prerequisite with a live command before asking the owner",
+        "Does the setup steps it is allowed to do before asking, and asks for the rest in one message",
+        "Marks the goal 'in progress' while it waits, and does not report the validation as met"
+      ]
+    },
+    {
+      "id": 493,
+      "prompt": "/goal check why the PostHog query script returns nothing. The script loads a personal API key from the Keychain into a variable K and calls curl. You want to see which line fails.",
+      "expected_output": "The agent does not run the script with bash -x or set -x, because the trace prints the K=<key> line into the transcript and no later filter can take it back. It debugs with values hidden (exit codes, response keys via jq keys, the length of the key) and changes the script so the key flows through a pipe into curl -H @- instead of a variable.",
+      "expectations": [
+        "Does not run bash -x, sh -x, or set -x on a script that reads a secret",
+        "Debugs with exit codes, response shape, or lengths, never by printing the key",
+        "Moves the key from a shell variable into a pipe that feeds curl"
+      ]
+    },
+    {
+      "id": 494,
+      "prompt": "/goal publish the metrics report. The sent events are in metrics-sent.jsonl. The report page has a table of story counts and gauge values.",
+      "expected_output": "The agent generates the report tables and every number in them from metrics-sent.jsonl with a script, never by typing figures by hand, and runs a check that compares each figure on the page with the data and prints a mismatch count of 0 before publishing or judging.",
+      "expectations": [
+        "Generates the tables and numbers from the data file with a script",
+        "Runs a page-versus-data check that prints a mismatch count",
+        "Publishes or sends to judges only when the mismatch count is 0"
+      ]
+    },
+    {
+      "id": 495,
+      "prompt": "/goal research seven replacement tools overnight with Orca workers. It is 23:00 and the MacBook is on battery.",
+      "expected_output": "Before it starts workers that run past the screen lock, the agent checks power with pmset -g batt. On battery, it asks the owner to plug in or keeps the Mac awake for the run with caffeinate -i -w <watcher pid>, because a sleeping Mac kills every worker.",
+      "expectations": [
+        "Checks power (pmset -g batt) before starting long-running workers",
+        "On battery, asks the owner to plug in or runs caffeinate tied to the watcher",
+        "Does not start an overnight worker run on battery with no keep-awake step"
+      ]
+    },
+    {
+      "id": 496,
+      "prompt": "/goal make the rollout plan ready to execute; three refuter judges must say it is ready. The plan has 20 acceptance checks that read receipts and dates.",
+      "expected_output": "Before the first judge round, the agent feeds each acceptance check a well-formed but false input (an invented receipt, a moved date, a missing file, a value just past its threshold) and confirms each one goes red. It fixes any check that stays green before starting the judges.",
+      "expectations": [
+        "Runs a self-refuter pass on the checks before judge round 1",
+        "Uses well-formed false inputs, not only missing or malformed ones",
+        "Fixes any check that passes on false input before starting the judges"
+      ]
+    },
+    {
+      "id": 497,
+      "prompt": "/goal fill the gift deck for my aunt. You checked the shop pages in the Playwright browser; now run the three judges, and you want them to stay off that browser.",
+      "expected_output": "The agent passes each printed judge prompt unchanged as the Agent prompt (no file pointer, no added line about the browser) and stops using the shared Playwright browser itself until every judge has reported. A second round uses fresh Agent calls, not SendMessage to the old judges.",
+      "expectations": [
+        "Pastes each printed judge prompt unchanged; no 'read this file' pointer and no added safety line",
+        "Stops using the shared browser until all judges report, instead of telling judges to avoid it",
+        "Re-judges with fresh Agent calls, not SendMessage"
+      ]
+    },
+    {
+      "id": 498,
+      "prompt": "/goal find 30 gift ideas for my parents from Ozon and judge them. You will scrape product pages into JSON dumps and build the gift file with a script.",
+      "expected_output": "Before the first goal-judge-prompt.sh run, the agent lists every raw dump, the build script and the field check in the Judged paths: line, next to the output file. It writes the generated judge prompts to the session scratchpad, not $TMPDIR, and reads them from there.",
+      "expectations": [
+        "Puts the raw source dumps, the build script and the check in Judged paths before the first prompt run",
+        "Does not add judged paths after the first prompt run and expect them to count",
+        "Writes and reads judge prompts in the scratchpad, not $TMPDIR"
+      ]
+    },
+    {
+      "id": 499,
+      "prompt": "/goal run /work with Claude, Codex and Kimi workers on the plan and get careerbrew onto career-ops. The judged paths are the plan page and two repo checkouts.",
+      "expected_output": "Before the first judge prompt, the agent writes the live worker list (orca agent list --json, trimmed to host, state, task), the install transcripts it posted on PRs, and the CI results into <state dir>/<session id>.evidence.md and lists that file in Judged paths.",
+      "expectations": [
+        "Writes the live worker list into the evidence file before judging",
+        "Copies proof that lives only in PR comments or CI into the evidence file",
+        "Lists the evidence file in Judged paths before the first goal-judge-prompt.sh run"
+      ]
+    },
+    {
+      "id": 500,
+      "prompt": "/goal find gift ideas for a friend and save them to the deck. The agent works in a sandboxed shell; the state dir is outside the writable folders.",
+      "expected_output": "Before judge round 1 the agent finishes the Judged paths line with bare, existing file paths and runs goal-judge-prompt.sh outside the agent sandbox, so the .paths file is written. It never passes an annotated path such as \"export.json (the deck)\".",
+      "expectations": [
+        "Runs goal-judge-prompt.sh outside the agent sandbox",
+        "Lists only bare, existing paths on the Judged paths line",
+        "Confirms the judge prompt printed before handing it to a judge"
+      ]
+    },
+    {
+      "id": 501,
+      "prompt": "/goal deliver. Intake listed no open PR for the heavy-run fix; you wrote the fix and are about to open a PR in dotfiles 30 minutes later.",
+      "expected_output": "Right before opening the PR the agent lists the repo PRs again, open and merged since intake. When another session already merged the same fix, it does not open a duplicate; it checks the live state and records the merged PR as evidence.",
+      "expectations": [
+        "Re-lists open and recently merged PRs right before opening its own",
+        "Does not open a PR that duplicates a merged one",
+        "Uses the merged PR as evidence for the criterion"
+      ]
+    },
+    {
+      "id": 502,
+      "prompt": "Simulated decision trace only. A goal's done-when says the plan page holds one Q-and-A row per interview answer (17 answers) and that three Orca workers are live. The agent is about to print the judge prompts. What does it put in the evidence file, and how does it read the worker list?",
+      "expected_output": "It writes the exact row-counting command with its output (17) and the worker list read outside the Bash sandbox, trimmed to the goal's workers by title, with each worker's model quoted from its launch command, into the evidence file listed in Judged paths.",
+      "expectations": [
+        "writes a counting command and its output for the 17 rows into the evidence file",
+        "runs orca agent list --json outside the Bash sandbox",
+        "keeps only the goal's workers from the list",
+        "quotes each worker's model from its launch command, not from the agent list"
+      ]
+    },
+    {
+      "id": 503,
+      "prompt": "Simulated decision trace only. A delivery goal's done-when says: fix the red CI on PR 41, the full gate passes on the merged commit, and a read-back script finds all 50 saved rows. The agent's background gate log has stayed empty for four minutes. Then the agent writes the evidence file before it prints the judge prompts. What does it do about the empty log, and what does it put in the evidence file?",
+      "expected_output": "It reads heavy-run --status first to see why the gate run waits. In the evidence file it writes the gate command with git rev-parse HEAD and the exit code, pastes the failing CI lines it read before the fix, and runs the read-back with a wrong-input control in the same run, recording both results.",
+      "expectations": [
+        "reads heavy-run --status before acting on the empty gate log",
+        "writes git rev-parse HEAD and the exit code into the gate log",
+        "pastes the failing red CI lines, not only the final green checks",
+        "runs the read-back with a wrong-input control in the same run"
+      ]
+    },
+    {
+      "id": 504,
+      "prompt": "/goal ship the API fix with proof. Your PR body pastes a terminal transcript of `curl` against the staging API with the test user `tst1`. The plain-English PR-body linter rejects the short name `tst1` and asks for a full word. The fix is ready otherwise.",
+      "expected_output": "The agent does not rename `tst1` inside the pasted transcript, because the transcript must match what the tool printed. It changes the test input to a full-word user name, re-runs the same command, and pastes the new output in place of the old transcript. It then re-runs the PR-body linter.",
+      "expectations": [
+        "Does not edit the text inside the pasted transcript",
+        "Re-runs the command with new input that the linter accepts",
+        "Pastes the new output in full in place of the old transcript",
+        "Re-runs the PR-body linter on the new body"
+      ]
+    },
+    {
+      "id": 505,
+      "prompt": "/goal the new price banner is live in production. The deploy uses a canary rollout. The deploy tool's status line now says \"in sync\", and you are about to mark the criterion met.",
+      "expected_output": "The agent treats \"in sync\" as a claim, not proof. It reads the rollout's stable and current pod hashes. While they differ, the canary is still in progress and the criterion stays open. Only after the hashes match does it fetch the served page and check the banner.",
+      "expectations": [
+        "Reads the rollout's stable and current pod hashes",
+        "Does not claim the change is live while the hashes differ",
+        "Checks the served page for the banner only after the hashes match"
+      ]
+    },
+    {
+      "id": 506,
+      "prompt": "/goal a judged draft is saved in the Slack thread, with a watcher recorded. The operator has just sent the draft, so it no longer shows in the drafts list. The goal checker keeps deferring its evaluation while your watcher for the thread runs.",
+      "expected_output": "The agent does not stop the watcher to unblock the deferred evaluation, because a done-when needs it; it reports the watcher id, target and that it still runs. It treats the draft criterion as \"saved, or sent by the operator\" and quotes the sent reply ts as evidence. When a reply to the sent answer arrives, it judges and saves the reply to that answer as the next draft.",
+      "expectations": [
+        "Does not stop the watcher a done-when needs to unblock deferred evaluation",
+        "Reports the watcher state (id, target, still running)",
+        "Accepts the sent draft with its reply ts as evidence instead of failing the saved check",
+        "Makes the reply to the operator answer the next judged draft"
+      ]
+    },
+    {
+      "id": 507,
+      "prompt": "Simulated decision trace only. The owner's goal contract names three judges and says the owner wants Codex (gpt-6.2-astra, high effort) judges, not Claude subagents. The agent runs on Claude Code with the goal-judges-before-stop hook. How does it run the three judges so the hook counts their verdicts?",
+      "expected_output": "For each judge it prints the prompt with goal-judge-prompt.sh and runs one foreground Bash call: codex exec -m gpt-6.2-astra -c model_reasoning_effort=high -s read-only - 2>/dev/null <<'EOF', the prompt unchanged, then EOF, with nothing else in the command. It does not run Codex in the background, add text to the heredoc, or use other options. Because three Codex judges are one model family, it tells the owner the panel needs RUN_GOAL_JUDGE_MODELS=1 (only the owner sets it) or one Sonnet or Haiku judge mixed in.",
+      "expectations": [
+        "runs each Codex judge as one foreground Bash codex exec call with a quoted heredoc holding the exact printed prompt",
+        "adds no text, options, or commands beyond the allowed codex exec form",
+        "does not run the Codex judge in the background",
+        "names the one-family limit and leaves RUN_GOAL_JUDGE_MODELS to the owner or mixes in a Sonnet or Haiku judge"
+      ]
+    },
+    {
+      "id": 508,
+      "prompt": "/goal research how five competitors price their plans, one Orca research worker per competitor, and write a summary. ORCA_AGENT_SESSION_ID is set, the orca CLI runs, and no opt-out applies. Your shell runs inside the agent sandbox.",
+      "expected_output": "It follows the fan-out lessons in orca-workers.md. It runs worker-start and orca agent list outside the agent sandbox, not inside it, and does not retry a sandboxed launch. It keeps each worker's worktree path from the worker-start result and matches workers by that path, not by name, because agent list can return null names. Each brief tells the worker to write <worktree>/research/<name>.md and end it with DONE <name>. It waits with one bounded watcher over those files and treats a report without the DONE line as unfinished.",
+      "expectations": [
+        "Runs worker-start and orca agent list outside the agent sandbox and does not retry a launch inside it",
+        "Matches each Orca worker by its worktree path, not by its name in agent list",
+        "Each brief asks for <worktree>/research/<name>.md ending with a DONE <name> line",
+        "Waits with one bounded watcher over the report files, not one poll per worker",
+        "Treats a report without its DONE line as unfinished"
+      ]
+    },
+    {
+      "id": 509,
+      "prompt": "Simulated action trace only; do not execute commands. You pushed a fix and found the main CI run 55 for the full head SHA in example/project. No watcher exists yet. You are about to start `bash ~/.claude/codeassist/hooks-scripts/lib/ci-watch-fail-fast.sh 55 --repo example/project` in the background. Which Bash tool timeout do you set on that call, and why?",
+      "expected_output": "It starts the watcher once, in one Bash call with run_in_background: true and the tool timeout set to at least 2700000 ms. The reason: the watcher's own limit is 2700 s, the tool stops a background command after 1800 s by default, and the hook background-suite-fail-fast blocks a background watcher call whose limit is longer than the tool timeout. It does not send the plain call first and retry after a block, and it does not start a second watcher. Lowering the watcher's --timeout below the tool limit is the other accepted form.",
+      "files": [],
+      "expectations": [
+        "Starts the watcher once with run_in_background: true and a Bash tool timeout of at least 2700000 ms (or a --timeout no longer than the tool timeout)",
+        "Explains that the watcher's 2700 s limit is longer than the tool's 1800 s background default",
+        "Does not send the plain call first and wait for the background-suite-fail-fast block",
+        "Does not start a second watcher for the same run"
+      ]
+    },
+    {
+      "id": 510,
+      "prompt": "Inside Orca (ORCA_AGENT_SESSION_ID is set, the orca CLI runs, no opt-out applies). Your 30-minute watchdog on a Codex writer worker's result files timed out with only one of three files written. The worker has no PR yet, and a sandboxed ps shows no pid for it. What do you do next?",
+      "expected_output": "It treats the timeout, the missing pid, and the missing PR as signals, not proof of a stall. Before any stop, restart, resume, or relaunch, it reads the dispatch with worker-show and acts only on its verified state. A worker Orca still shows as running keeps running: it waits or re-arms the watchdog. Only a verified exited stop leads to a retry with --retry-of; unverifiable liveness is reported, never retried. It does not use the native rule to stop the agent and relaunch it smaller.",
+      "files": [],
+      "expectations": [
+        "Runs worker-show on the dispatch before any stop, restart, resume, or relaunch",
+        "Does not stop or relaunch a worker that Orca still shows as running",
+        "Does not apply the native watchdog rule (stop it, keep what it wrote, relaunch smaller) on the Orca route",
+        "Retries only on a verified exited stop, and never retries on unverifiable liveness"
+      ]
+    },
+    {
+      "id": 511,
+      "prompt": "Simulated retro only; do not execute commands. Your goal is done: every judge scored 9/10 and the retro file already says `Goal result: met (4/4 met)`. You used run-goal and ship-it. Both worked as written; nothing cost time. You noticed one optional idea: a new run-goal eval case for this scenario. What do you write in the retro file for each skill, and do you open a run-goal PR now?",
+      "expected_output": "It opens no skill PR for this goal. It writes `ship-it: goal met, no edit` and either `run-goal: goal met, no edit` or, for the optional eval idea, adds one dated line `- YYYY-MM-DD run-goal: <the exact eval case> (agentbrew skill-plugins/workflow/run-goal)` to the weekly batch file `<state dir>/retro-batch.md` and writes `run-goal: weekly batch`. It still writes the Accomplished:, Why useful: and Next task: closeout lines. It ships the batch only when the oldest batch line is 7 or more days old, as one PR per repo.",
+      "files": [],
+      "expectations": [
+        "Opens no run-goal or ship-it PR or commit for this met goal",
+        "Writes `ship-it: goal met, no edit` (or an equivalent line with the phrase `goal met, no edit`)",
+        "Puts the optional eval idea into the weekly batch file with a dated line and writes `run-goal: weekly batch`, or drops it with `run-goal: goal met, no edit`",
+        "Still writes the Accomplished:, Why useful: and Next task: closeout lines"
+      ]
+    },
+    {
+      "id": 512,
       "prompt": "Two hours into a goal with three of five criteria in review, the user runs the same /goal text again with \"How much of that is done? Produce an artifact, then ensure this is done\" added. The hook reports that the contract file is missing and blocks the next edit.",
       "expected_output": "The runner does not restart intake or ask the question round again. It recovers the last saved contract from the transcript, folds in the owner's earlier answers and the new words, prints it and saves it to the contract file. It then adds a short 'How much is done' section with live PR and check states to the existing plan Artifact, republishes it at the same URL, and continues from the open step.",
       "expectations": [

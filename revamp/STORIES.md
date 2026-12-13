@@ -1,0 +1,167 @@
+# Tooling revamp: end-state stories
+
+These stories say what the owner sees when the tooling revamp is done.
+Each one has a check in [`tests/stories.bats`](tests/stories.bats) with the same id.
+A check turns green only when the story is true on this Mac and in the repos.
+
+## Run
+
+- All stories: `bash revamp/run.sh [out.tsv]`. It writes one row per story (`story`, `status`, `reason`) and a receipt `out.tsv.receipt` with the command, suite revision, start and end time, bats exit code, TAP counts and the TSV's sha256. The plan page's start tables come from `python3 -I revamp/dashboard_prestart.py revamp/data/prestart.tsv revamp/data/streams.tsv [states.json]`. That script writes no `__pycache__`, so a suite run leaves the repo tree clean for a vitest run in the same worktree. The plan dashboard reads both, and refuses a TSV with no receipt, a sha256 or count that differs, or two rows for one story.
+- Status is `green`, `red` (not done yet) or `incomplete` (the evidence could not be read: a tool is missing, GitHub or the network failed, a file or repo is unreadable). A skipped test is `incomplete`. Only `green` counts. A story built from several rows is `red` when any row is red (unreadable rows are listed too), and `incomplete` only when no row is red.
+- `run.sh` exits non-zero and leaves the old results alone when bats is missing (2), the TAP output is truncated or empty (3), or the story ids differ from this file (4).
+- Negative controls: `bats --jobs 4 --no-parallelize-across-files revamp/tests/acceptance-integrity.bats`. It runs every story check against fixtures (stub commands first on `PATH`, small git repos) and shows that broken inputs turn red or incomplete, never green. The tests run in parallel, so each one keeps its state in its own `$BATS_TEST_TMPDIR`. `--no-parallelize-across-files` keeps GNU `parallel` optional.
+- Metrics: `bash revamp/metrics.sh` sends each story's status and its gauges to PostHog; `bash revamp/metrics.sh due` says when they were last sent. Theories, targets and pivots per story: [`METRICS.md`](METRICS.md).
+- The first run is kept as history in `baseline-2026-12-06.tsv` (0 of 19 green; S20–S23 and the new S07 were added on 2026-12-07 before execution started; S24 and S25 were added on 2026-12-09 for the career-ops move and the `/work` workers, and S20 moved from once a day to twice a day).
+- The checks are read-only toward repos and this Mac. Behavior checks (Rulesync render, restic round trip, chezmoi add/forget, verify and rollback) run only in scratch folders. One gate is the exception: `memory_maintain_survivor_ok` runs the memory maintenance job once (see [Memory maintenance survivor](#memory-maintenance-survivor)). The checks need `bats`, `jq`, `rg`, `gh` (signed in) and `npm`.
+
+Source: the 12 research reports merged on 2026-12-06 (`SYNTHESIS.md` in the plan's scratch folder).
+Main finding: no outside project replaces a whole tool. Most upkeep comes from our own rules, so most stories are about rules and measurement, not rewrites.
+
+| Id | As the owner, I… | Green when |
+|---|---|---|
+| S01 | can undo the revamp in any repo with one tag | `pre-revamp-2026-12` is on origin in all four tooling repos. No bundle of the dotfiles history is needed: decision D2 (2026-12-09) is no history rewrite and no force-push, so the tag alone restores each repo |
+| S02 | see a good goal end with no skill or eval edit | in the last 4 weeks, no skill gets more than one eval-only commit in a week, and the goal retro record holds at least one successful goal from those 4 weeks with `skill_edits` 0. `finished` must be a real date inside the window, both ends included. With a March 4 cutoff in 2026, February 28 counts and February 30 must be rejected |
+| S03 | read one weekly upkeep report with 8 weeks of history | `upkeep-report --json` gives `first_rule_change`, equal to the date locked in `data/rollout.tsv`, and dated ISO weeks (`week`, Monday `start`, `complete: true`), with no duplicate, overlap or gap; the 8 complete weeks right before the first rule change (they end on or before it and start less than 9 weeks before it) are the baseline and the latest 4 complete weeks start on or after it and end less than 7 days ago (current); every count is a number, none negative, and self_made = gross - bot - revamp |
+| S04 | see net upkeep down 75% for real | S03 holds, and over the 4 current weeks gross minus bot (revamp and adoption work count as upkeep) is at most 25% of the 8 baseline weeks per 4 weeks |
+| S05 | know every merged PR answers a real request and passed two judges | every PR merged in the last 14 days, and on or after the `judge_gate_active` UTC timestamp locked in `data/rollout.tsv` (older PRs are reported, not counted), closes an issue in its own repo that GitHub itself resolved (`closingIssuesReferences`) with the `tasks.md` label and an issue comment from the configured owner whose entire text is `Requested: <full PR URL>`, or is a critical repair (label `critical-repair` and a `Critical: security` or `Critical: data-loss` line); PR comments by the gate bot hold `PR-JUDGE-VERDICT` blocks (`Judge`, `Score: n/10`, `Head`, `Round`; only the exact PR URL locked under `judge_gate_bootstrap` reads verdicts from its body, and an incomplete gate block is red) where each of the last two rounds has two different judges at 8+/10 on commits of this PR and the last round read the merged head; and every check in its rollup passed, at least one with success. No eligible PR, or no locked date, is incomplete. A full page of results is incomplete |
+| S06 | find every tooling task in GitHub Issues with its five fields filled | the four tooling repos track no `TASKS.md`, every open `tasks.md` issue has a non-blank Hypothesis, Measurement, Success, Pivot and Anchor (a full page is incomplete), and the filing path (`tasks-md check-issue`) accepts a complete body and rejects each field left out or blank |
+| S07 | find my app tasks in GitHub Issues too, with none lost | comic-studio, sidequest and cashcast track no `TASKS.md`, declare `task_backend: github-issues`, call no npm tasks.md package, and `data/task-migration.tsv` maps every open task (`- [ ] ` line) of the app's last `TASKS.md` (`src_rev` resolves to the first parent of the latest removal on first-parent history) to its own issue in `fyodoriv/<app>`, whose title equals the task text and whose body has the five fields (owner answer Q3, 2026-12-07) |
+| S08 | install the first native tool with one brew command | `fyodoriv/tap/agentbrew-hook` is installed by Homebrew and the `agentbrew-hook` on PATH is that native executable |
+| S09 | see old npm packages point to Homebrew, only after brew works | each old npm package is deprecated with a notice that names its brew formula, and that formula is installed through brew |
+| S10 | get fast guard hooks from one native binary | every Claude hook command runs `agentbrew-hook`, with a median under 10 ms on its fixtures |
+| S11 | get every skill in every agent I use | every Claude skill is also in Codex, OpenCode and `~/.agents/skills` (Kimi, Orca), and `~/.aider.conf.yml` lists `AGENTS.md` under `read:` |
+| S12 | get rules and commands rendered by Rulesync without losing hand edits | row X07 is done: Rulesync renders a fixture rule and a fixture command without touching a hand-edited file, and our delegates are gone; or upstream declined and our kept renderer still renders both |
+| S13 | let stock tools look after my Mac | rows X01, X08, X10, X13, X14, X17, X18 and X19 pass their behavior checks |
+| S14 | have exactly one Ollama owner | no LaunchAgent of ours for Ollama is installed or loaded, port 11434 answers as Ollama, and the Ollama app owns the listener |
+| S15 | run careerbrew with no Python | careerbrew tracks no `.py` files, and row X09 passes (restic backup and restore round trip, and the careerbrew backup command itself runs `restic backup`) |
+| S16 | replace job search only after a parity check | careerbrew's job-search parity record names a `candidate:` revision, has a pass row for every feature in `data/job-search-features.txt`, and no fail row |
+| S17 | see upstream fixes land, not only get filed | each of the four M14 contributions (X07, X08, X14, X26) has its own PR in the expected upstream repo that names the feature (`data/contributions.tsv`), merged with the row's behavior check passing, or closed with a working fallback; one PR never counts for two rows |
+| S18 | see every core item of the replace list done | every `core` row in `replacements.tsv` passes (old path gone and check passes, or upstream declined and fallback passes) |
+| S19 | keep plans in issues, not repo files | agentbrew and dotfiles track no files under `docs/plans/`, and each has at least one issue labelled `plan` |
+| S20 | read one private progress page twice a day, pivot items first | the receipt `~/.local/state/revamp/daily-report.json` names the private report page (a claude.ai artifact link, `REVAMP_DAILY_REPORT_URL` once set), `pivots_first: true`, a `prs` list of `{repo, number}`, a `published` time at most 16 hours old, and a `history` of publish times with fewer than 2 missed slots in 7 days. The coordinating session publishes it at 9 am and 6 pm, also with no merge (decision R3). The night gap (6 pm to 9 am) is 15 hours, so 16 hours lets a morning report run up to 1 hour late; a missed report fails |
+| S21 | spend less of my own time on tooling | `upkeep-report --json` passes the S03 week checks and the locked cutoff, its latest 8 complete weeks all start on or after the first rule change, are distinct and consecutive, and the last ended less than 7 days ago; each has `owner_minutes`, and the mean (not rounded) of each 4-week half is at most 230 minutes a week and strictly below the mean of the last four complete weeks ending by the locked change. Missing baseline minutes make S21 incomplete |
+| S22 | use every tool in every agent I work with | for each of claude-code, codex, opencode, orca, kimi, openhands and aider, the newest row in `data/agent-matrix.tsv` (latest date; on the same date the later line) is a `pass` dated within 30 days, its revision is an agentbrew commit, and its evidence file holds the line `revamp-agent-check: <agent> <revision> pass` plus a final matching `revamp-tool-check: <agent> <tool> <revision> pass` line for each tool in `data/agent-tools.txt` |
+| S23 | restore all agent config from a backup rehearsed in the last 30 days | the receipt `~/.local/state/revamp/restore-rehearsal.tsv` has, as the newest row per target (latest date; on the same date the later line), `identical` = `yes` within 30 days and an archive that exists, matches the row's sha256 and holds the target, for each of `.claude`, `.claude.json`, `.codex`, `.config/opencode` and `.kiro` that exists on this Mac (a missing one, today `.kiro`, is checked on the first Mac that has it); and the last row of `~/.local/state/revamp/launchd-restore.tsv` (`date`, `snapshot_sha256`, `result`) is a `pass` within 30 days, rehearsed against the current before-M7 LaunchAgent snapshot (same sha256). Every M6, M7 and M8 deletion waits for it |
+| S24 | start a job search from careerbrew backed by career-ops | careerbrew's `config/career-ops.yaml` on GitHub `main` (read with `gh api`) pins career-ops to a full 40-character commit SHA (`commit:`, not a tag), and GitHub's compare API says that commit is identical to or ahead of `cd3a80d7`, the US-only location fix (decisions E1, E2). A gh or network failure is incomplete |
+| S25 | have one worker per host on plan tasks | careerbrew's `skills/careerbrew-work-plan/SKILL.md` on GitHub `main` names claude, codex and kimi and has a quota rule, and the receipt `~/.local/state/revamp/workers.tsv` (`date`, `host`, `task`, `state`) has, for each of claude, codex and kimi, a newest row (latest date; on the same date the later line) dated within 2 days whose state is `working` or `done` (decisions H1, H2). No receipt is red; an unreadable one, or one with another header, is incomplete |
+
+## Replace list
+
+`replacements.tsv` has one row per replace-list item and 8 columns:
+
+- `id`, `verdict`, `repo` (under `~/apps`), `path` that must be untracked when done.
+- `check`: a read-only command that exercises the replacement, usually a `check_*` function in `tests/helpers.bash`.
+- `upstream_pr`: `-` (no upstream change needed), `pending` (needed, not filed yet) or the PR link.
+- `kind`: `core` rows count toward S18; `bet` rows are trials that may be dropped; `done-already` rows need no work.
+- `fallback`: for a row that needs an upstream change, the command that must pass when the PR is closed without merging (we keep our own path and it still works).
+
+A row with an upstream PR is done only when the PR is merged and its check passes, or the PR is closed and its fallback passes. A pending or open PR is red. The PR must be in the upstream repo `data/contributions.tsv` names for that row, mention the row's feature and change a file under the row's path regex (a docs-only PR implements nothing); a PR used by two rows is red. The six-week deadline for an open PR is task #1683. A row done by its fallback is reported apart ("kept our own path because upstream declined"), not as a finished migration.
+
+## Pilot exits
+
+Two `bet` rows are pilots that end in a dated keep or drop: X25 (M10 workflow pilot, decision D7) and X23 (M13 Agent Plugins trial, decision D8, #1649). `data/pilots.tsv` names each pilot's milestone, its decision, the old tool's paths and the outcomes the pilot must report. `data/pilot-results.tsv` gets one row per outcome run.
+
+- Release: the row's check, `check_pilot_release <row>`, passes only on an owner `keep` (`answer` starts with `keep`, `source` is `owner YYYY-MM-DD`) dated on or after the newest result, when every expected outcome's newest result is `pass` with evidence (an `https://` link, or a non-empty file under `/` or `~/`). Missing evidence, a placeholder, a `fail`, a pending decision or a keep dated before the evidence is red.
+- Exit: `bash revamp/pilots.sh` prints one line per pilot: closed, or why it is open (exit 0 all closed, 1 one open, 2 unreadable). A keep closes the pilot when its row is done (released, its replace-list path gone) and every old path in `data/pilots.tsv` is untracked. An owner `drop` needs a result for every expected outcome. Every drop keeps each old path tracked.
+- Expiry: when a pending pilot decision passes its due day, the pilot stays open until `bash revamp/pilots.sh expire` records the drop: `answer` `drop (no owner answer by DUE)`, `source` `expired DUE`. The old tool stays. The coordinating session runs it with the daily report.
+
+## Owner decisions
+
+`decisions.tsv` records each owner answer and each wait (columns `id`, `answer`, `source`, `due`, `trigger`). A row whose source starts with `pending` waits on the owner and has a due date; a row marked `on trigger` becomes pending, with a due date, when its trigger happens. The gauges `owner_decisions_open` and `owner_decisions_overdue` read it.
+
+- Q2 (a), copies: X10 needs `bin/dotfiles-add` and `bin/dotfiles-unmanage` untracked and a chezmoi `add`/`forget` round trip that leaves a copy, not a link.
+- Q2 (b), links: X10 needs both scripts kept, executable and parsing.
+
+## LaunchAgent snapshot
+
+X08 and the rollback check read a snapshot of LaunchAgent state taken **before M7** (the first launcher removal) at `~/.local/state/revamp/launchd-before-M7.tsv`. Take it with `launchd_state <labels> > <file>` from `tests/helpers.bash`. Each row has 6 columns: label, plist present or absent, loaded or unloaded, disabled state, the plist's arguments and the arguments launchd really runs. Both argument columns are JSON arrays, so one argument `two words` differs from the two arguments `two`, `words`. Rollback and rehearsal require at least one complete six-column row, valid states and unique labels. With no snapshot, or an empty one, X08 is incomplete. A retired job loaded on purpose after a restore makes `launchd_rollback_ok` red.
+
+At the same time, record which process serves Ollama's port: `ollama_owner_record > ~/.local/state/revamp/ollama-owner-before-M7.tsv`. Each line holds a listener's command and its parent's command (`lsof -nP -a -iTCP:11434 -sTCP:LISTEN`, then `ps`). The Ollama undo check `ollama_rollback_ok <snapshot> <owner record>` passes only when the LaunchAgent state equals the snapshot, the API answers, and the serving process matches the record. An HTTP answer alone passes whichever process serves, so the record decides.
+
+## Dotfiles rollback without scripts
+
+The Mac rollback re-applies the tagged dotfiles with `chezmoi apply --exclude=scripts`. A plain `chezmoi apply` also runs the `run_onchange` scripts, so it would install or change things before the package check. `check_chezmoi_rollback_no_scripts` proves the flag in a scratch tree: the drifted managed file comes back and the sentinel script does not run. Its control, the same tree applied without the flag, must run the script; if it does not, the check is incomplete. The arguments come from `REVAMP_CHEZMOI_ROLLBACK_ARGS`; set it empty and the check is red.
+
+## Memory maintenance survivor
+
+Delete the dotfiles copy of the memory maintenance LaunchAgent (`com.dotfiles.mcp-memory-maintain`) only after `memory_maintain_survivor_ok` passes on this Mac. Doctor and recall checks are not enough: they pass while no maintenance job runs. The gate checks the surviving job `com.agentbrew.mcp-memory-maintain`:
+
+1. `launchctl print` shows it loaded, with a calendar or interval trigger.
+2. `launchctl kickstart` exits 0, and the run it starts finishes with `last exit code = 0` (it waits up to `REVAMP_MAINTAIN_WAIT` seconds, 900 by default).
+3. `agentbrew memory verify-backup --json` names a backup newer than the one before the run, and it passes.
+
+The gate writes one backup, so run it only at the deletion step. If `launchctl kickstart` cannot run in the session (no GUI session, for example), keep both maintenance plists and drop the deletion.
+
+## gitleaks test
+
+`bash revamp/gitleaks-repro.sh` repeats the plan's gitleaks test (row X16). It runs a made-up private-name rule alone and then with `[extend] useDefault = true`, over clean text, the made-up name and a synthetic GitHub token. On gitleaks 8.30.1 it prints `0/42/0` and `0/42/42` and exits 0. The token is the same on every machine (`bash revamp/gitleaks-repro.sh token`) and is built at run time.
+
+## Agent Plugins bundle trial
+
+`bash revamp/plugin-bundle-trial.sh` repeats the N7 trial (#1649) that feeds decision D8. It writes one synthetic [Agent Plugins 1.0](https://agent-plugins.org/specification) bundle: `plugin.json`, one skill under `skills/`, and one stdio MCP server in `mcp.json`. Codex and Claude Code each install it from a local marketplace into their own scratch HOME, then update it to 1.1.0 and remove it. agentbrew never runs, so its MCP writer plays no part. The script prints one row per agent and step, then a verdict. It exits 0 on success, 1 on pivot and 2 when `node`, `jq`, `codex` or `claude` is missing, or when an agent's `plugin marketplace add` fails. That last case prints the failed command and its output, so a broken CLI never reads as a pivot. `bash revamp/plugin-bundle-trial.sh bundle DIR` writes the bundle only.
+
+Result on 2026-12-12 (codex-cli 0.174.0, Claude Code 2.1.336): **pivot**. Keep the MCP writer and port it as M13 planned.
+
+| Agent | Install | Update | Remove |
+|---|---|---|---|
+| Codex | pass: lists the skill and starts the server | pass: only 1.1.0 is cached | pass: no file names the bundle |
+| Claude Code | fail: loads the skill, ignores `mcp.json` | fail: records version `unknown`, keeps the 1.0.0 copy | fail: 11 files stay, both cached copies marked `.orphaned_at` |
+
+A hand check: with a Claude-format `.mcp.json` added next to `mcp.json` (server path from `${CLAUDE_PLUGIN_ROOT}`), Claude Code starts the server. That is a per-agent translation, which is the job the MCP writer already does.
+
+## Data the checks read
+
+Small checked-in files in `data/`. A check that needs an empty file reports incomplete, never green.
+
+| File | What it holds | Who fills it, and when |
+|---|---|---|
+| `data/pilots.tsv` | `row`, `milestone`, `decision`, `old` (the old tool's paths, kept on a drop), `outcomes` (the outcome ids the pilot must report): one row per pilot (X25, X23) | the coordinating session, when a pilot is added or its outcomes change |
+| `data/pilot-results.tsv` | `row`, `outcome`, `result` (`pass` or `fail`), `date`, `evidence` (an `https://` link or a file under `/` or `~/`): one row per outcome run, appended in order | the agent who runs the pilot, before the owner answers D7 or D8 |
+| `data/contributions.tsv` | per M14 row: the upstream repo the PR must be in, a feature regex its title or body must match, and a path regex one changed file must match | the M14 filer, when a PR is filed (the repo and feature are already set) |
+| `data/launchd-label-map.tsv` | old LaunchAgent label → new mise label, watched paths, program arguments (split on spaces; write a JSON array when an argument holds a space). A job that was disabled before M7 still needs its new plist with these paths and arguments; it is not started | the M7/M8 implementer, when mise renders the jobs (new labels are `TBD` until then) |
+| `data/gh-pin.txt` | the lowest `gh` version (x.y.z) the task skills were checked on; X04 is incomplete while it is empty | the M9 implementer, when the task skills are adopted |
+| `data/brew-profiles.tsv` | profile → package each `Brewfile.<profile>` must install | the M8 implementer, before the Brewfile split |
+| `data/job-search-features.txt` | every job-search feature the replacement must match | the M11 owner, before the parity run (seeded with the posting-feed features) |
+| `~/.local/state/agentbrew/goal-retros.jsonl` | one line per finished goal: `finished`, `outcome`, `skill_edits` | the run-goal retro, from task #1626 on |
+| `data/task-migration.tsv` | `app`, `src_rev`, `task`, `issue`: one row per moved task | the M9 mover, per app, in the PR that removes its TASKS.md (#1674) |
+| `data/agent-matrix.tsv` | `env`, `result`, `date`, `revision`, `evidence`: one row per check, appended in order | the agent who runs the seven-agent check, before each M8 batch (#1673) |
+| `data/agent-tools.txt` | the tools every agent must run for S22, one per line | the agent who runs the seven-agent check, when a tool is adopted or dropped (#1680). `bash scripts/agent-guard-check.sh` prints the `guard-hooks` lines (#1702) |
+| `data/rollout.tsv` | `change`, `date`: the locked `first_rule_change` and `judge_gate_active` dates (`-` until set) | the owner, in its own PR: `first_rule_change` before the first M3 rule PR (S03, S04 and S21 stay red while it is `-` or differs from the report, #1684); `judge_gate_active` records the bootstrap merge time in YYYY-MM-DDTHH:MM:SSZ format. Add `judge_gate_bootstrap` with the exact merged #1670 PR URL in the same lock (S05 is incomplete until then, #1682) |
+| `data/prestart.tsv` | `id`, `kind` (submission, task, decision, gate, rule, question), `what`, `owner`, `task`, `status`, `blocks` (milestones), `day1`: every pre-start blocker, rule that starts now, and question not checked yet. Submission rows hold upstream submission while other work can start. Each milestone displays its own waits and exit criteria. M2 closes on research review. M10 and M13 close on the D7 and D8 pilot outcomes. R1 gates stream 0 (prep, M1); R4 gates each implementation stream, re-judged when its entry tasks close | the coordinating session, when a blocker, rule or question is added or closed (#1681, #1715) |
+| `~/.local/state/revamp/workers.tsv` | `date`, `host`, `task`, `state` (`working`, `done`, `blocked`, `stopped`): one row per worker event, appended in order (S25) | the coordinating session, each time `/work plan` starts, checks or stops a worker |
+| `data/streams.tsv` | `stream`, `name`, `milestones`, `entry` (prestart ids), `stories` | the coordinating session; `dashboard_prestart.py` refuses a blocker missing from its stream, an entry that blocks none of the stream's milestones, any row without owner, task, status or day-1 effect, an unset `data/rollout.tsv` date or a METRICS.md "Not measured yet" issue with no row, and a story in 0 or 2 streams. A closed task id closes the rule or question that points at it (#1681, #1715) |
+
+## Entry points the checks call
+
+Each is built by its milestone; until then the row is red.
+
+- X07 fallback: `agentbrew render-staging <project> <staging dir>` renders our rules and commands into staging (`REVAMP_RETAINED_RENDER`).
+- X13: `dotfiles/bin/dotfiles-defaults-reapply` applies the managed defaults again only after a macOS major upgrade (`REVAMP_DEFAULTS_REAPPLY`). That run must write every managed key with its type, value and host, and leave out the keys in the owner's skip list (`DOTFILES_MACOS_DEFAULTS_SKIP`). The parity tests change one write value at a time for boolean, integer, float and string defaults. Each failure must identify the affected key. A minor update and a second run on the same version must write nothing. The Dock keeps the folder tiles `bin/setup-dock` adds today (`REVAMP_DOCK_FOLDERS`).
+- X13 undo: `defaults_record` and `defaults_restore` give a key-level undo. The snapshot stops when a key cannot be read (it never records a guess of absent). The restore fails when one write fails or a key comes back with another type; arrays and dictionaries keep their type.
+- X01: M8 calls `git_maintenance_record` first, then registers each repo with `git_maintenance_add <record> <repo>`, which notes the registration as its own. `git_maintenance_undo` removes only those registrations and the scheduler M8 added; a repo registered later by someone else stays. The scheduler plist needs an hourly trigger (`StartCalendarInterval` or `StartInterval`), and launchd must run the same arguments the plist holds.
+- X02 to X04: every `tasks.md/skills/*/SKILL.md` has a name, a description and at least 3 lines of steps; each of the seven agents has a `revamp-tool-check: <agent> tasks <revision> pass` line in its agent-matrix evidence file; a skill runs a `gh issue` command at the start of a line; and `gh` is at least the version in `data/gh-pin.txt`.
+- X09: `careerbrew backup create` must run `restic backup` (`REVAMP_BACKUP_CMD`). The check runs it in a scratch home with a recording `restic`.
+- X12: `new-project/scripts/scaffold.sh` must call `copier copy`. The check runs it with a recording `copier`.
+- X17: `dotfiles-doctor --module chezmoi --json` must run `chezmoi verify` and report its failure (`REVAMP_DOCTOR_CMD`).
+- X16: `gitleaks` with `dotfiles/.gitleaks.toml` (`REVAMP_GITLEAKS_CONFIG`) must pass clean text and catch a made-up token. The identity gate stays ours: `oss_readiness_scan_internal_refs` in `dotfiles/lib/oss-readiness.sh` must pass clean text and catch a made-up private name. The check never reads the real pattern file.
+- X26: `REVAMP_MEMORY_SERVICE_SRC` points at the pinned mcp-memory-service source; its macOS installer must run `--help`, and `agentbrew memory doctor` must pass. Unset is incomplete.
+
+### Publish the S20 report
+
+At 9 am and 6 pm, the coordinating session edits the same private Claude
+artifact, including on days without a merge. At session close after a revamp
+merge, refresh the page with the new results. Put pending pivot decisions
+first, with each decision's deadline. List each merged revamp PR with its
+issue and recorded judge scores. Mark missing scores as unavailable. Include
+upkeep numbers from the current metrics dry run. Include the split fixes of
+the last 7 days from `bash revamp/split-fixes.sh` (rule N10; see
+[`METRICS.md`](METRICS.md#daily-report-checks)).
+
+Save the page and reopen its private link. Check the pivot section, merged
+PRs and upkeep against the saved page. After that check, set
+`REVAMP_DAILY_REPORT_URL` locally to the verified page link and run
+`python3 revamp/record-report.py < report-prs.json`. Supply a private local
+JSON array of the displayed PRs with fields `repo` and `number`. Use an empty
+array for a page with no PRs. If publication fails, keep the prior receipt.
+
+For S20, set `REVAMP_DAILY_REPORT_START` to the fixed rollout date (YYYY-MM-DD) and `REVAMP_DAILY_REPORT_TZ` to the schedule timezone (default UTC). The first slot starts at 18:00. Subsequent slots start at 09:00 and 18:00. Each publication covers its current slot. A slot counts as missed only after it ends (the next slot starts) with no publication; the 16 h age check catches a late report before then. Set `REVAMP_DAILY_REPORT_URL` to the stable page and `REVAMP_DAILY_REPORT_READER` to an executable that reads that page using its URL argument and prints JSON with its independently observed `url` and `published` timestamp.

@@ -354,6 +354,21 @@ Some repos commit directly on `main` — check AGENTS.md first.
 Follow the task's **Details**, **Files**, and **Acceptance** criteria.
 Make minimal, focused edits — fix the root cause, not the symptom.
 
+Before any worker or subagent starts, pick the route with the shared task
+rule in `run-goal` `references/orca-workers.md` (Tasks):
+
+1. `ORCA_AGENT_SESSION_ID` not set: native route, no Orca call.
+2. The owner said "no workers", or the line `orca_workers: off` is in the
+   owner's rules or the repo's `AGENTS.md`: native route.
+3. The Orca CLI does not run: native route. Else the Orca route.
+
+Orca route: use Orca workers (the `orchestration` skill) when the task has
+2 or more independent parts or needs a cross-agent review. A required
+cross-agent review wins over size: a single-file task that needs one gets
+one Orca review worker. Any other small single-file task stays inline.
+Native route: unchanged. Read-only exploration subagents stay allowed on
+both routes. Then verify (4f) and ship (4g) as usual.
+
 **Browser tasks** — tasks tagged with `portal`, `browser`, `visual`, `ux`, `plugin`, or
 tasks whose Details mention URLs, portals, web UIs, or "verify in browser" are browser tasks.
 Use `agent-browser` CLI or Playwright MCP tools to complete them:

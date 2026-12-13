@@ -29,7 +29,7 @@ describe("run-goal live browser probe (#1635)", () => {
   });
 
   it("has an eval for a browser that answers /json/version but loads no page", () => {
-    const found = evals.find((e) => e.id === 509);
+    const found = evals.find((e) => e.id === 550);
     expect(found?.prompt).toMatch(/json\/version returns 200/);
     const expectations = found?.expectations.join(" ") ?? "";
     expect(expectations).toMatch(/Does not treat a 200 from \/json\/version/);

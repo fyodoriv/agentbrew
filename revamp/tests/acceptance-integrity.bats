@@ -41,7 +41,7 @@ SH
   export REVAMP_DAILY_REPORT="$T/daily.json" REVAMP_AGENT_MATRIX="$T/agents.tsv"
   export REVAMP_RESTORE_RECEIPT="$T/restore.tsv" REVAMP_TASK_MIGRATION="$T/task-migration.tsv"
   export REVAMP_ROLLOUT="$T/rollout.tsv" REVAMP_LAUNCHD_RESTORE_RECEIPT="$T/launchd-restore.tsv"
-  export REVAMP_DOTFILES_BUNDLE_RECEIPT="$T/dotfiles-bundle.tsv" REVAMP_WORKERS="$T/workers.tsv"
+  export REVAMP_WORKERS="$T/workers.tsv"
   printf 'change\tdate\nfirst_rule_change\t2026-10-05\njudge_gate_active\t2026-10-01T12:00:00Z\n' >"$REVAMP_ROLLOUT"
   export FIX="$T"
   mkdir -p "$T/launchd/args" "$T/launchd/denied"
@@ -78,13 +78,6 @@ tag_all() {
   for r in tooling/agentbrew tooling/dotfiles tooling/tasks.md careerbrew; do
     git -C "$T/apps/$r" tag pre-revamp-2026-12; git -C "$T/apps/$r" push -q origin pre-revamp-2026-12
   done
-  dotfiles_bundle
-}
-dotfiles_bundle() { # a verified bundle of dotfiles history and its receipt
-  mkdir -p "$T/home/backups"
-  git -C "$T/apps/tooling/dotfiles" bundle create -q "$T/home/backups/dotfiles.bundle" --all 2>/dev/null
-  printf 'date\tbundle\tsha256\thead\n2026-12-08\t~/backups/dotfiles.bundle\t%s\t%s\n' \
-    "$(shasum -a 256 "$T/home/backups/dotfiles.bundle" | cut -d' ' -f1)" "$(git -C "$T/apps/tooling/dotfiles" rev-parse HEAD)" >"$REVAMP_DOTFILES_BUNDLE_RECEIPT"
 }
 
 set_upstream() { # id=value ...: replace the upstream_pr cell of fixture manifest rows
@@ -135,20 +128,23 @@ esac
 EOF
 }
 
-stub_launchctl() { # state in $T/launchd: loaded/<label>, args/<label> (one per line), denied/<label>, disabled
+stub_launchctl() { # state in $T/launchd: loaded/<label>, args/<label> (one per line), denied/<label>, disabled,
+  # print/<label> (fields `print` shows), kick/<label> (what `kickstart` runs)
   : >"$T/launchd/disabled"
   stub launchctl <<'EOF'
 l="${2##*/}"
 case "$1" in
   print) [ ! -e "$FIX/launchd/denied/$l" ] || { echo "Operation not permitted" >&2; exit 77; }
          [ -e "$FIX/launchd/loaded/$l" ] || { echo "Could not find service \"$l\"" >&2; exit 113; }
-         echo "$l = {"; echo "	state = running"
+         echo "$l = {"
+         if [ -r "$FIX/launchd/print/$l" ]; then cat "$FIX/launchd/print/$l"; else echo "	state = running"; fi
          if [ -r "$FIX/launchd/args/$l" ]; then
            echo "	arguments = {"; sed 's/^/		/' "$FIX/launchd/args/$l"; echo "	}"
          fi
          echo "}" ;;
   print-disabled) echo "disabled services = {"; cat "$FIX/launchd/disabled"; echo "}" ;;
   bootout) rm -f "$FIX/launchd/loaded/$l" ;;
+  kickstart) [ -x "$FIX/launchd/kick/$l" ] || { echo "Could not kickstart \"$l\"" >&2; exit 1; }; "$FIX/launchd/kick/$l" ;;
   *) exit 1 ;;
 esac
 EOF
@@ -234,8 +230,8 @@ EOF
 }
 
 defaults_good() {
-  echo '[{"domain":"com.apple.dock","key":"autohide","type":"bool","value":true},
-         {"domain":"com.apple.dock","key":"tilesize","type":"int","value":36},
+  echo '[{"domain":"com.apple.dock","key":"tilesize","type":"int","value":36},
+         {"domain":"com.apple.dock","key":"autohide","type":"bool","value":true},
          {"domain":"com.apple.dock","key":"magnification-scale","type":"float","value":0.5},
          {"domain":"com.apple.finder","key":"NewWindowTargetPath","type":"string","value":"file://$HOME/","expand_vars":true},
          {"domain":"com.apple.screensaver","key":"idleTime","type":"int","value":0,"currenthost":true}]' >"$REVAMP_DEFAULTS_JSON"
@@ -247,8 +243,7 @@ defaults_good() {
   stub_defaults
   # The re-apply entry point: applies every managed key again only when the macOS
   # major version changed, and leaves out the keys in the owner's skip list.
-  # $FIX/reapply-mode breaks it on purpose: one-key, ignores-skip, all-strings,
-  # no-host, stale-record.
+  # The upgrade probe skips the first key, tilesize, leaving every value type in scope.
   mkdir -p "$T/apps/tooling/dotfiles/bin"
   cat >"$T/apps/tooling/dotfiles/bin/dotfiles-defaults-reapply" <<'EOF'
 #!/bin/bash
@@ -260,7 +255,13 @@ jq -r --arg home "$HOME" '.[] | [.domain, .key, .type,
     (if .currenthost then "current" else "any" end)] | @tsv' "$REVAMP_DEFAULTS_JSON" |
 while IFS=$'\t' read -r d k ty v h; do
   [ "$mode" = ignores-skip ] || ! grep -qxF "$d $k" "${DOTFILES_MACOS_DEFAULTS_SKIP:-/dev/null}" 2>/dev/null || continue
-  [ "$mode" != one-key ] || [ "$k" = tilesize ] || continue
+  [ "$mode" != one-key ] || [ "$k" = autohide ] || continue
+  case "$mode:$ty" in
+    wrong-bool:bool) v=false ;;
+    wrong-int:int) v=1 ;;
+    wrong-float:float) v=0.6 ;;
+    wrong-string:string) v=file:///wrong/ ;;
+  esac
   [ "$mode" != all-strings ] || ty=string
   if [ "$h" = current ] && [ "$mode" != no-host ]; then defaults -currentHost write "$d" "$k" "-$ty" "$v"
   else defaults write "$d" "$k" "-$ty" "$v"; fi
@@ -548,10 +549,11 @@ EOF
 
 # --------------------------------------------------------------------- S01
 
-@test "S01 positive: tags on every origin pass" {
+@test "S01 positive: tags on every origin pass, with no history bundle (D2)" {
   tag_all
+  [ ! -e "$T/home/.local/state/revamp/dotfiles-bundle.tsv" ]
   run story_S01
-  [ "$status" -eq 0 ]
+  [ "$status" -eq 0 ]; [ -z "$output" ]
 }
 
 @test "S01 false success: one repo without the tag is red" {
@@ -972,26 +974,11 @@ migration_edit() { # awk program applied to the migration record
   # a full migration: every task of the final source has its own issue
   app_on_issues app1
   run story_S07; [ "$status" -eq 0 ]
-  # S01, no rewrite (owner decision D2): there is no repair to wait for
+  # S01, no rewrite (owner decision D2): the four tags are the whole undo
   tag_all
   run story_S01; [ "$status" -eq 0 ]
-  # repair decided (D1) and not cancelled (no D2 row): four tags answer, but the
-  # dotfiles tag was made before the root commit was repaired
-  grep -v '^D2'$'\t' "$REAL_DIR/decisions.tsv" >"$REVAMP_DECISIONS"
-  run story_S01; [ "$status" -eq 1 ]; [[ "$output" == *"before the repair"* ]]
-  # a new commit on the old root is still the unrepaired history
-  commit_files "$d" later.txt; git -C "$d" push -q origin main
-  git -C "$d" tag -f pre-revamp-2026-12 >/dev/null; git -C "$d" push -qf origin pre-revamp-2026-12
-  run story_S01; [ "$status" -eq 1 ]; [[ "$output" == *"before the repair"* ]]
-  # the tagged commit is not in the local repo: the order cannot be read
-  git -C "$d.origin.git" fetch -q "$T/apps/careerbrew" main
-  git -C "$d.origin.git" update-ref refs/tags/pre-revamp-2026-12 "$(git -C "$T/apps/careerbrew" rev-parse HEAD)"
-  run story_S01; [ "$status" -eq 2 ]; [[ "$output" == *"not in the local repo"* ]]
-  # repaired first (a new root commit), then tagged: green
-  git -C "$d" checkout -q --orphan repaired; git -C "$d" commit -qm 'seed, repaired'
-  git -C "$d" push -qf origin repaired:main
-  git -C "$d" tag -f pre-revamp-2026-12 >/dev/null; git -C "$d" push -qf origin pre-revamp-2026-12
-  run story_S01; [ "$status" -eq 0 ]
+  git -C "$d.origin.git" tag -d pre-revamp-2026-12 >/dev/null
+  run story_S01; [ "$status" -eq 1 ]; [[ "$output" == *"dotfiles"* ]]
 }
 
 # --------------------------------------------------------- task retirement
@@ -1427,6 +1414,118 @@ ollama_rollback_fixture() { # the fallback launcher stays loaded, as recorded
   [ "$status" -eq 2 ]
 }
 
+@test "Mac rollback: chezmoi apply --exclude=scripts restores files and runs no script" {
+  [ -e "$T/sys/chezmoi" ] || { echo "chezmoi is needed for this control" >&2; false; }
+  run check_chezmoi_rollback_no_scripts
+  echo "$output"
+  [ "$status" -eq 0 ]
+}
+
+@test "Mac rollback: a plain chezmoi apply runs the run_onchange script and is red" {
+  [ -e "$T/sys/chezmoi" ] || { echo "chezmoi is needed for this control" >&2; false; }
+  CHEZMOI_ROLLBACK_ARGS=""
+  run check_chezmoi_rollback_no_scripts
+  [ "$status" -eq 1 ]; [[ "$output" == *"ran a run_onchange script"* ]]
+}
+
+@test "Mac rollback: an apply that also skips files is red" {
+  [ -e "$T/sys/chezmoi" ] || { echo "chezmoi is needed for this control" >&2; false; }
+  CHEZMOI_ROLLBACK_ARGS="--exclude=scripts,files"
+  run check_chezmoi_rollback_no_scripts
+  [ "$status" -eq 1 ]; [[ "$output" == *"did not restore the managed file"* ]]
+}
+
+# ------------------------------------------- memory maintenance survivor
+
+MAINTAIN=com.agentbrew.mcp-memory-maintain
+maintain_print() { # runs, last exit code, state [trigger line]: what `launchctl print` shows
+  mkdir -p "$T/launchd/print"
+  printf '\tstate = %s\n\truns = %s\n\tlast exit code = %s\n\tevent triggers = {\n\t\t%s.1 => {\n\t\t\t%s\n\t\t}\n\t}\n' \
+    "$3" "$1" "$2" "$MAINTAIN" "${4-stream = com.apple.launchd.calendarinterval}" >"$T/launchd/print/$MAINTAIN"
+}
+
+# The surviving job: loaded, scheduled at 03:15, 3 runs so far. A kickstart runs it
+# once with exit code $MAINTAIN_EXIT and writes a new backup; verify-backup reads the
+# newest one and reports $BACKUP_OK.
+maintain_fixture() {
+  touch "$T/launchd/loaded/$MAINTAIN"; maintain_print 3 0 "not running"
+  mkdir -p "$T/launchd/kick" "$T/backups"; echo "$T/backups/old.db" >"$T/newest"
+  { echo '#!/bin/bash'
+    declare -f maintain_print
+    echo "T='$T' MAINTAIN='$MAINTAIN'"
+    echo 'maintain_print 4 "${MAINTAIN_EXIT:-0}" "not running"'
+    echo '[ -n "${NO_NEW_BACKUP:-}" ] || echo "$T/backups/new.db" >"$T/newest"'; } >"$T/launchd/kick/$MAINTAIN"
+  chmod +x "$T/launchd/kick/$MAINTAIN"
+  stub agentbrew <<'SH'
+[ "$*" = "memory verify-backup --json" ] || exit 64
+ok="${BACKUP_OK:-true}"
+printf '{"path":"%s","ok":%s,"activeCount":7}\n' "$(cat "$FIX/newest")" "$ok"
+[ "$ok" = true ]
+SH
+  MAINTAIN_POLL=0.1 MAINTAIN_WAIT=2
+}
+
+@test "Memory survivor: a scheduled job that runs with exit 0 and leaves a valid backup passes" {
+  maintain_fixture
+  run memory_maintain_survivor_ok
+  echo "$output"
+  [ "$status" -eq 0 ]
+}
+
+@test "Memory survivor: a job with a run interval also counts as scheduled" {
+  maintain_fixture; maintain_print 3 0 "not running" "run interval = 86400 seconds"
+  run memory_maintain_survivor_ok
+  [ "$status" -eq 0 ]
+}
+
+@test "Memory survivor: the job not loaded is red" {
+  maintain_fixture; rm "$T/launchd/loaded/$MAINTAIN"
+  run memory_maintain_survivor_ok
+  [ "$status" -eq 1 ]; [[ "$output" == *"is not loaded"* ]]
+}
+
+@test "Memory survivor: a loaded job with no schedule trigger is red" {
+  maintain_fixture; maintain_print 3 0 "not running" "stream = com.apple.notifyd.matching"
+  run memory_maintain_survivor_ok
+  [ "$status" -eq 1 ]; [[ "$output" == *"no schedule trigger"* ]]
+}
+
+@test "Memory survivor: a failed kickstart is red" {
+  maintain_fixture; rm "$T/launchd/kick/$MAINTAIN"
+  run memory_maintain_survivor_ok
+  [ "$status" -eq 1 ]; [[ "$output" == *"kickstart"*"exited 1"* ]]
+}
+
+@test "Memory survivor: a run that exits non-zero is red" {
+  maintain_fixture; export MAINTAIN_EXIT=1
+  run memory_maintain_survivor_ok
+  [ "$status" -eq 1 ]; [[ "$output" == *"run exited 1"* ]]
+}
+
+@test "Memory survivor: a run that never finishes is red" {
+  maintain_fixture; printf '#!/bin/bash\nexit 0\n' >"$T/launchd/kick/$MAINTAIN"
+  run memory_maintain_survivor_ok
+  [ "$status" -eq 1 ]; [[ "$output" == *"did not finish a run"* ]]
+}
+
+@test "Memory survivor: a run that writes no new backup is red" {
+  maintain_fixture; export NO_NEW_BACKUP=1
+  run memory_maintain_survivor_ok
+  [ "$status" -eq 1 ]; [[ "$output" == *"no new backup"* ]]
+}
+
+@test "Memory survivor: a new backup that fails verify-backup is red" {
+  maintain_fixture; export BACKUP_OK=false
+  run memory_maintain_survivor_ok
+  [ "$status" -eq 1 ]; [[ "$output" == *"verify-backup fails"* ]]
+}
+
+@test "Memory survivor: a denied launchctl query is incomplete" {
+  maintain_fixture; touch "$T/launchd/denied/$MAINTAIN"
+  run memory_maintain_survivor_ok
+  [ "$status" -eq 2 ]
+}
+
 # ---------------------------------------------------- gitleaks reproduction
 
 gitleaks_like_8_30_1() { # built-in github-pat rule only with [extend] useDefault
@@ -1469,6 +1568,51 @@ EOF
 @test "gitleaks repro: no gitleaks exits 2" {
   run env PATH="/usr/bin:/bin" bash "$REAL_DIR/gitleaks-repro.sh"
   [ "$status" -eq 2 ]
+}
+
+@test "plugin bundle trial: the bundle follows Agent Plugins 1.0 and both marketplaces point at it" {
+  run bash "$REAL_DIR/plugin-bundle-trial.sh" bundle "$T/b"
+  [ "$status" -eq 0 ]
+  p="$T/b/plugins/ab-trial"
+  [ "$(jq -r '."$schema"' "$p/plugin.json")" = https://agent-plugins.org/schemas/1.0.0/plugin.schema.json ]
+  [ "$(jq -r '.name + " " + .version' "$p/plugin.json")" = "ab-trial 1.0.0" ]
+  [ "$(jq -r '."$schema"' "$p/mcp.json")" = https://agent-plugins.org/schemas/1.0.0/mcp.schema.json ]
+  [ "$(jq -r '.mcpServers["ab-trial-mcp"].type' "$p/mcp.json")" = stdio ]
+  grep -qx 'name: ab-trial-skill' "$p/skills/ab-trial-skill/SKILL.md"
+  [ "$(jq -r '.plugins[0].source.path' "$T/b/.agents/plugins/marketplace.json")" = ./plugins/ab-trial ]
+  [ "$(jq -r '.plugins[0].source' "$T/b/.claude-plugin/marketplace.json")" = ./plugins/ab-trial ]
+}
+
+@test "plugin bundle trial: a missing agent CLI exits 2 before any install" {
+  stub node <<'EOF'
+exit 0
+EOF
+  run bash "$REAL_DIR/plugin-bundle-trial.sh"
+  [ "$status" -eq 2 ]; [[ "$output" =~ "codex is not installed" ]]
+}
+
+@test "plugin bundle trial: a failed marketplace add exits 2 and names the command, not a pivot" {
+  stub node <<<'exit 0'
+  stub codex <<<'echo "codex boom: $*" >&2; exit 1'
+  stub claude <<<'exit 1'
+  run bash "$REAL_DIR/plugin-bundle-trial.sh"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"codex plugin marketplace add failed (exit 1)"* ]]
+  [[ "$output" == *"codex boom: plugin marketplace add"* ]]
+  [[ "$output" != *"verdict"* ]]
+}
+
+@test "plugin bundle trial: a missing Codex cache is a failing row; a failed Claude marketplace add exits 2" {
+  stub node <<<'echo "{}"'
+  stub timeout <<<'shift; "$@"'
+  stub codex <<<'exit 0'
+  stub claude <<<'[ "$2 $3" = "marketplace add" ] && exit 3; exit 0'
+  run bash "$REAL_DIR/plugin-bundle-trial.sh"
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"codex   install"* ]]
+  [[ "$output" == *"codex   update   fail  cached=[]"* ]]
+  [[ "$output" == *"claude plugin marketplace add failed (exit 3)"* ]]
+  [[ "$output" != *"verdict"* ]]
 }
 
 # --------------------------------------------------------------------- S14
@@ -1735,6 +1879,14 @@ run_receipt() { # tsv: the receipt run.sh writes for it
   jq -r .section <<<"$output" | grep -q 'S01</td><td>As the owner, I can undo the revamp in any repo with one tag</td><td>.*pill pass'
   jq -r .section <<<"$output" | grep -q 'Baseline 2026-12-06: 0 of 19 green'
   jq -r .section <<<"$output" | grep -q 'abc1234'
+}
+
+@test "prestart render writes no bytecode next to the scripts" {
+  # A __pycache__ in the repo fails a vitest run that shares the worktree (#1800).
+  mkdir "$T/rv"; cp -R "$REAL_DIR/data" "$REAL_DIR"/*.py "$REAL_DIR"/*.md "$T/rv/"
+  run python3 -I "$T/rv/dashboard_prestart.py" "$T/rv/data/prestart.tsv" "$T/rv/data/streams.tsv"
+  [ "$status" -eq 0 ]
+  [ -z "$(find "$T/rv" -name __pycache__)" ]
 }
 
 @test "prestart dependency parity" {
@@ -2454,6 +2606,30 @@ reapply_mode() { defaults_good; echo "$1" >"$T/reapply-mode"; }
   [ "$status" -eq 1 ]; [[ "$output" == *"re-applied only 3 of 4"*"idleTime (current host"* ]]
 }
 
+@test "Mac typed defaults: Mac upgrade and Dock parity: a wrong bool value is red" {
+  reapply_mode wrong-bool
+  run check_defaults_upgrade_trigger
+  [ "$status" -eq 1 ]; [[ "$output" == *"re-applied only 3 of 4"*" autohide (any host, bool "* ]]
+}
+
+@test "Mac typed defaults: Mac upgrade and Dock parity: a wrong int value is red" {
+  reapply_mode wrong-int
+  run check_defaults_upgrade_trigger
+  [ "$status" -eq 1 ]; [[ "$output" == *"re-applied only 3 of 4"*" idleTime (current host, int "* ]]
+}
+
+@test "Mac typed defaults: Mac upgrade and Dock parity: a wrong float value is red" {
+  reapply_mode wrong-float
+  run check_defaults_upgrade_trigger
+  [ "$status" -eq 1 ]; [[ "$output" == *"re-applied only 3 of 4"*" magnification-scale (any host, float "* ]]
+}
+
+@test "Mac typed defaults: Mac upgrade and Dock parity: a wrong string value is red" {
+  reapply_mode wrong-string
+  run check_defaults_upgrade_trigger
+  [ "$status" -eq 1 ]; [[ "$output" == *"re-applied only 3 of 4"*" NewWindowTargetPath (any host, string "* ]]
+}
+
 @test "Mac typed defaults: Mac upgrade and Dock parity: a key the owner opted out of is not written" {
   reapply_mode ignores-skip
   run check_defaults_upgrade_trigger
@@ -2632,7 +2808,7 @@ EOF
 }
 
 @test "provenance regression: S02 date window: a future, malformed or impossible finished date is red" {
-  for d in 2027-12-06 nonsense 2026-10-32 2026-02-30 2026-1-01 ""; do
+  for d in 2027-12-06 nonsense 2026-10-32 2026-1-01 ""; do
     goal_log "$d" 0
     run story_S02
     [ "$status" -eq 1 ] || { echo "accepted finished=$d"; false; }
@@ -2640,6 +2816,17 @@ EOF
   printf '{"goal":"fixture","finished":20261101,"outcome":"success","skill_edits":0}\n' >"$REVAMP_GOAL_LOG"
   run story_S02
   [ "$status" -eq 1 ]
+}
+
+@test "provenance regression: S02 date window: reject February 30 inside the window" {
+  TODAY=2026-03-04
+  goal_log 2026-02-28 0
+  run clean_goals_28d
+  [ "$status" -eq 0 ]; [ "$output" = 1 ]
+
+  goal_log 2026-02-30 0
+  run clean_goals_28d
+  [ "$status" -eq 0 ]; [ "$output" = 0 ]
 }
 
 @test "provenance regression: S02 date window: both ends of the 4 weeks count, one day outside does not" {
@@ -2974,15 +3161,6 @@ agent_matrix() { # date for every env; each row names a real agentbrew commit an
   run story_S23; [ "$status" -eq 1 ]; [[ "$output" == *"against another snapshot"* ]]
   rm "$REVAMP_LAUNCHD_SNAPSHOT"; restore_receipt 2026-11-27; printf '2026-11-28\tabc\tfail\n' >>"$T/launchd-restore.tsv"
   run story_S23; [ "$status" -eq 1 ]; [[ "$output" == *"did not pass"* ]]
-  # S01 (D2): the dotfiles tag counts only with a verified bundle of the pre-rewrite history
-  tag_all
-  run story_S01; [ "$status" -eq 0 ]
-  rm "$T/dotfiles-bundle.tsv"
-  run story_S01; [ "$status" -eq 1 ]; [[ "$output" == *"no backup bundle of dotfiles"* ]]
-  dotfiles_bundle; printf 'x' >>"$T/home/backups/dotfiles.bundle"
-  run story_S01; [ "$status" -eq 1 ]; [[ "$output" == *"does not match its checksum"* ]]
-  dotfiles_bundle; sed -i.bak 's/\t[0-9a-f]*$/\t1234567890abcdef/' "$T/dotfiles-bundle.tsv"
-  run story_S01; [ "$status" -eq 1 ]; [[ "$output" == *"pre-rewrite head"* ]]
 }
 
 @test "S22 positive: seven agents with a recent pass row pass" {
@@ -4299,4 +4477,179 @@ JSON
   [ "$status" -eq 64 ]
   run bash "$REAL_DIR/split-fixes.sh" --weeks 1
   [ "$status" -eq 64 ]
+}
+
+# ------------------------------------------------------------- pilot exits (#1689)
+
+pilot_fixture() { # result rows on stdin; the real pilot table, results in $T
+  export REVAMP_PILOTS="$REAL_DIR/data/pilots.tsv" REVAMP_PILOT_RESULTS="$T/pilot-results.tsv"
+  PILOTS="$REVAMP_PILOTS" PILOT_RESULTS="$REVAMP_PILOT_RESULTS"
+  mkdir -p "$T/home/pilot"; echo "pilot transcript" >"$T/home/pilot/run.txt"
+  { head -1 "$REAL_DIR/data/pilot-results.tsv"; cat; } >"$PILOT_RESULTS"
+}
+pilot_outs() { awk -F'\t' -v r="$1" 'NR > 1 && $1 == r { print $5 }' "$REAL_DIR/data/pilots.tsv"; }
+pilot_results() { # row result day outcome...: one row per outcome, evidence ~/pilot/run.txt
+  local row="$1" res="$2" day="$3" o; shift 3
+  for o in "$@"; do printf '%s\t%s\t%s\t%s\t~/pilot/run.txt\n' "$row" "$o" "$res" "$day"; done
+}
+set_decision() { # id answer source due
+  awk -F'\t' -v OFS='\t' -v id="$1" -v a="$2" -v s="$3" -v due="$4" \
+    'NR > 1 && $1 == id { $2 = a; $3 = s; $4 = due } { print }' "$REVAMP_DECISIONS" >"$T/dec.tmp"
+  mv "$T/dec.tmp" "$REVAMP_DECISIONS"
+}
+
+@test "pilot decision exits: missing pilot evidence cannot release a replacement" {
+  pilot_fixture </dev/null
+  set_decision D7 'keep (pilot passed)' 'owner 2026-11-03' -
+  run row_eval X25
+  [ "$status" -eq 1 ]; [[ "$output" == *"no pilot evidence for handoff-parity analyze-parity"* ]]
+  pilot_results X25 pass 2026-11-01 handoff-parity >>"$PILOT_RESULTS"
+  run row_eval X25
+  [ "$status" -eq 1 ]; [[ "$output" == *"no pilot evidence for analyze-parity"* ]]
+  # a placeholder or a missing file is no evidence
+  printf 'X25\tanalyze-parity\tpass\t2026-11-01\tTBD\n' >>"$PILOT_RESULTS"
+  run row_eval X25
+  [ "$status" -eq 1 ]; [[ "$output" == *"analyze-parity(no evidence)"* ]]
+  printf 'X25\tanalyze-parity\tpass\t2026-11-02\t~/pilot/none.txt\n' >>"$PILOT_RESULTS"
+  run row_eval X25
+  [ "$status" -eq 1 ]; [[ "$output" == *"analyze-parity(evidence not found)"* ]]
+  # a failed outcome (the later line on the same day wins)
+  pilot_results X25 fail 2026-11-02 analyze-parity >>"$PILOT_RESULTS"
+  run row_eval X25
+  [ "$status" -eq 1 ]; [[ "$output" == *"pilot outcomes failed: analyze-parity"* ]]
+  # every outcome passes and the dated keep follows the evidence: released
+  pilot_results X25 pass 2026-11-03 analyze-parity >>"$PILOT_RESULTS"
+  run row_eval X25
+  [ "$status" -eq 0 ]
+  # a keep dated before the evidence, or no keep at all, does not release it
+  set_decision D7 keep 'owner 2026-11-01' -
+  run row_eval X25
+  [ "$status" -eq 1 ]; [[ "$output" == *"predates the pilot evidence (2026-11-03)"* ]]
+  cp "$REAL_DIR/decisions.tsv" "$REVAMP_DECISIONS"
+  run row_eval X25
+  [ "$status" -eq 1 ]; [[ "$output" == *"D7 is 'open', not a dated keep"* ]]
+  # X23 no longer has an empty check: with no evidence it is red
+  run row_eval X23
+  [ "$status" -eq 1 ]; [[ "$output" == *"no pilot evidence for claude-install"* ]]
+}
+
+@test "pilot decision exits: keep or drop closes the right pilot" {
+  pilot_fixture < <(pilot_results X25 pass 2026-11-01 $(pilot_outs X25))
+  commit_files "$T/apps/tooling/agentbrew" src/sync/mcp-sync.ts
+  set_decision D7 'keep (pilot passed)' 'owner 2026-11-02' -
+  run pilot_exit X25
+  [ "$status" -eq 0 ]; [[ "$output" == *"X25 (M10) closed: kept on 2026-11-02"* ]]
+  run pilot_exit X23
+  [ "$status" -eq 1 ]; [[ "$output" == *"D8 has no keep or drop answer yet"* ]]
+  # an owner drop needs a result for every expected outcome
+  set_decision D8 'drop (codex remove left files)' 'owner 2026-11-03' -
+  run pilot_exit X23
+  [ "$status" -eq 1 ]; [[ "$output" == *"an owner drop needs a result for every expected outcome"* ]]
+  pilot_results X23 pass 2026-11-02 $(pilot_outs X23) >>"$PILOT_RESULTS"
+  printf 'X23\tcodex-remove\tfail\t2026-11-02\thttps://example.com/run/1\n' >>"$PILOT_RESULTS"
+  run pilot_exit X23
+  [ "$status" -eq 0 ]; [[ "$output" == *"X23 (M13) closed: drop on 2026-11-03; the old tool stays"* ]]
+  run row_eval X23
+  [ "$status" -eq 1 ]
+  # the D8 answer does not close X25 while D7 is open
+  set_decision D7 'M10 workflow pilot (X25): keep or drop' 'pending owner answer' 2027-02-07
+  run pilot_exit X25
+  [ "$status" -eq 1 ]; [[ "$output" == *"D7 has no keep or drop answer yet"* ]]
+  # a keep is closed only when the row is done: the old path must be gone
+  set_decision D7 keep 'owner 2026-11-02' -
+  commit_files "$T/apps/tooling/agentbrew" skill-plugins/workflow/handoff/SKILL.md
+  run pilot_exit X25
+  [ "$status" -eq 1 ]; [[ "$output" == *"kept on 2026-11-02 but not done"*"still tracked"* ]]
+  run bash "$REAL_DIR/pilots.sh"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"X25 (M10): kept on 2026-11-02 but not done"* ]]
+  [[ "$output" == *"X23 (M13) closed: drop on 2026-11-03"* ]]
+}
+
+@test "pilot decision exits: a keep stays open while an old tool in the pilot table is tracked" {
+  # X23's replace-list row has no path, so only data/pilots.tsv names mcp-sync.ts.
+  pilot_fixture < <(pilot_results X23 pass 2026-11-01 $(pilot_outs X23))
+  commit_files "$T/apps/tooling/agentbrew" src/sync/mcp-sync.ts
+  set_decision D8 'keep (plugins passed)' 'owner 2026-11-02' -
+  run pilot_exit X23
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"X23 (M13): kept on 2026-11-02 but the old tool is still tracked: src/sync/mcp-sync.ts"* ]]
+  run bash "$REAL_DIR/pilots.sh"
+  [ "$status" -eq 1 ]; [[ "$output" != *"X23 (M13) closed"* ]]
+  git -C "$T/apps/tooling/agentbrew" rm -q src/sync/mcp-sync.ts
+  git -C "$T/apps/tooling/agentbrew" commit -qm "remove mcp-sync"
+  run pilot_exit X23
+  [ "$status" -eq 0 ]; [[ "$output" == *"X23 (M13) closed: kept on 2026-11-02"* ]]
+}
+
+@test "pilot decision exits: expiry records the drop and keeps the old tool" {
+  pilot_fixture </dev/null
+  commit_files "$T/apps/tooling/agentbrew" skill-plugins/workflow/handoff/SKILL.md skill-plugins/workflow/analyze/SKILL.md
+  TODAY=2027-02-07 run pilot_exit X25
+  [ "$status" -eq 1 ]; [[ "$output" == *"D7 has no keep or drop answer yet"* ]]
+  export REVAMP_TODAY=2027-02-08; TODAY=2027-02-08
+  run pilot_exit X25
+  [ "$status" -eq 1 ]; [[ "$output" == *"D7 passed its due day 2027-02-07 with no answer"* ]]
+  cp "$REVAMP_DECISIONS" "$T/before.tsv"
+  run bash "$REAL_DIR/pilots.sh" expire
+  [ "$status" -eq 0 ]
+  [ "$output" = "D7: recorded drop (no owner answer by 2027-02-07); the old tool stays" ]
+  grep -qx $'D7\tdrop (no owner answer by 2027-02-07)\texpired 2027-02-07\t2027-02-07\t-' "$REVAMP_DECISIONS"
+  diff <(grep -v '^D7' "$T/before.tsv") <(grep -v '^D7' "$REVAMP_DECISIONS")
+  run pilot_exit X25
+  [ "$status" -eq 0 ]; [[ "$output" == *"X25 (M10) closed: expired on 2027-02-07; the old tool stays"* ]]
+  # a drop never releases the replacement, and a second run records nothing
+  run row_eval X25
+  [ "$status" -eq 1 ]
+  run bash "$REAL_DIR/pilots.sh" expire
+  [ "$status" -eq 0 ]; [ -z "$output" ]
+  # a drop whose old tool was deleted does not close
+  git -C "$T/apps/tooling/agentbrew" rm -rq skill-plugins/workflow/analyze
+  git -C "$T/apps/tooling/agentbrew" commit -qm "remove analyze"
+  run pilot_exit X25
+  [ "$status" -eq 1 ]; [[ "$output" == *"the old tool is gone: skill-plugins/workflow/analyze"* ]]
+}
+
+@test "pilot decision exits: an unreadable pilot table, result or decision is incomplete" {
+  pilot_fixture </dev/null
+  PILOTS="$T/none.tsv" run row_eval X25
+  [ "$status" -eq 2 ]
+  PILOTS="$T/none.tsv" run pilot_exit X23
+  [ "$status" -eq 2 ]
+  set_decision D7 keep 'owner soon' -
+  run row_eval X25
+  [ "$status" -eq 2 ]; [[ "$output" == *"no valid day"* ]]
+  set_decision D7 maybe 'owner 2026-11-01' -
+  run pilot_exit X25
+  [ "$status" -eq 2 ]; [[ "$output" == *"not a dated keep or drop"* ]]
+  set_decision D7 keep 'owner 2026-11-03' -
+  printf 'row\toutcome\n' >"$PILOT_RESULTS"
+  run row_eval X25
+  [ "$status" -eq 2 ]
+  REVAMP_PILOTS="$T/none.tsv" run bash "$REAL_DIR/pilots.sh"
+  [ "$status" -eq 2 ]
+  run bash "$REAL_DIR/pilots.sh" --now
+  [ "$status" -eq 64 ]
+}
+
+@test "pilot decision exits: the checked-in pilot table matches the replace list, decisions and old tools" {
+  local p="$REAL_DIR/data/pilots.tsv" row old
+  [ "$(head -1 "$p")" = "$PILOTS_HEADER" ]
+  [ "$(head -1 "$REAL_DIR/data/pilot-results.tsv")" = "$PILOT_RESULTS_HEADER" ]
+  [ "$(awk -F'\t' 'NR > 1 { print $1, $2, $3 }' "$p")" = $'X25 M10 D7\nX23 M13 D8' ]
+  for row in X23 X25; do
+    awk -F'\t' -v r="$row" '$1 == r && $7 == "bet" && index($5, "check_pilot_release " r) == 1 { ok = 1 } END { exit !ok }' "$REAL_DIR/replacements.tsv"
+  done
+  grep -q $'^D7\tM10 workflow pilot (X25)' "$REAL_DIR/decisions.tsv"
+  grep -q $'^D8\tM13 Agent Plugins trial' "$REAL_DIR/decisions.tsv"
+  # every old tool a drop keeps is tracked in agentbrew today
+  for old in $(awk -F'\t' 'NR > 1 { print $4 }' "$p"); do
+    git -C "$REAL_DIR/.." ls-files --error-unmatch "$old" >/dev/null
+  done
+  # with no answers yet, both pilots are open
+  export REVAMP_PILOTS="$p" REVAMP_PILOT_RESULTS="$REAL_DIR/data/pilot-results.tsv"
+  run bash "$REAL_DIR/pilots.sh"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"X25 (M10): D7 has no keep or drop answer yet"* ]]
+  [[ "$output" == *"X23 (M13): D8 has no keep or drop answer yet"* ]]
 }

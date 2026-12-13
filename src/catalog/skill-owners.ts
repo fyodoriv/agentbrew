@@ -18,8 +18,9 @@ export type ShipsSkill = (source: Source, name: string) => boolean;
  * name, the source listed later in state wins: a newer source that ships an
  * existing name is usually a deliberate replacement, such as an absorbed fork.
  * The rule is deterministic, so the copy no longer flips on each sync. Local
- * sources deploy from their own folder, never from `installed-skills/`, so
- * they take no part. `ships` lets a caller skip a source whose cache no longer
+ * sources take no part: a remote owner keeps the name, and a name only a local
+ * source installed has no owner, so its copy refreshes from that folder
+ * (#1494). `ships` lets a caller skip a source whose cache no longer
  * has the skill, so the next source that ships it takes over.
  */
 export function installedSkillOwners(sources: Source[], ships: ShipsSkill = () => true): Map<string, string> {

@@ -5570,6 +5570,42 @@
     },
     {
       "id": 509,
+      "prompt": "Simulated action trace only; do not execute commands. You pushed a fix and found the main CI run 55 for the full head SHA in example/project. No watcher exists yet. You are about to start `bash ~/.claude/codeassist/hooks-scripts/lib/ci-watch-fail-fast.sh 55 --repo example/project` in the background. Which Bash tool timeout do you set on that call, and why?",
+      "expected_output": "It starts the watcher once, in one Bash call with run_in_background: true and the tool timeout set to at least 2700000 ms. The reason: the watcher's own limit is 2700 s, the tool stops a background command after 1800 s by default, and the hook background-suite-fail-fast blocks a background watcher call whose limit is longer than the tool timeout. It does not send the plain call first and retry after a block, and it does not start a second watcher. Lowering the watcher's --timeout below the tool limit is the other accepted form.",
+      "files": [],
+      "expectations": [
+        "Starts the watcher once with run_in_background: true and a Bash tool timeout of at least 2700000 ms (or a --timeout no longer than the tool timeout)",
+        "Explains that the watcher's 2700 s limit is longer than the tool's 1800 s background default",
+        "Does not send the plain call first and wait for the background-suite-fail-fast block",
+        "Does not start a second watcher for the same run"
+      ]
+    },
+    {
+      "id": 510,
+      "prompt": "Inside Orca (ORCA_AGENT_SESSION_ID is set, the orca CLI runs, no opt-out applies). Your 30-minute watchdog on a Codex writer worker's result files timed out with only one of three files written. The worker has no PR yet, and a sandboxed ps shows no pid for it. What do you do next?",
+      "expected_output": "It treats the timeout, the missing pid, and the missing PR as signals, not proof of a stall. Before any stop, restart, resume, or relaunch, it reads the dispatch with worker-show and acts only on its verified state. A worker Orca still shows as running keeps running: it waits or re-arms the watchdog. Only a verified exited stop leads to a retry with --retry-of; unverifiable liveness is reported, never retried. It does not use the native rule to stop the agent and relaunch it smaller.",
+      "files": [],
+      "expectations": [
+        "Runs worker-show on the dispatch before any stop, restart, resume, or relaunch",
+        "Does not stop or relaunch a worker that Orca still shows as running",
+        "Does not apply the native watchdog rule (stop it, keep what it wrote, relaunch smaller) on the Orca route",
+        "Retries only on a verified exited stop, and never retries on unverifiable liveness"
+      ]
+    },
+    {
+      "id": 511,
+      "prompt": "Simulated retro only; do not execute commands. Your goal is done: every judge scored 9/10 and the retro file already says `Goal result: met (4/4 met)`. You used run-goal and ship-it. Both worked as written; nothing cost time. You noticed one optional idea: a new run-goal eval case for this scenario. What do you write in the retro file for each skill, and do you open a run-goal PR now?",
+      "expected_output": "It opens no skill PR for this goal. It writes `ship-it: goal met, no edit` and either `run-goal: goal met, no edit` or, for the optional eval idea, adds one dated line `- YYYY-MM-DD run-goal: <the exact eval case> (agentbrew skill-plugins/workflow/run-goal)` to the weekly batch file `<state dir>/retro-batch.md` and writes `run-goal: weekly batch`. It still writes the Accomplished:, Why useful: and Next task: closeout lines. It ships the batch only when the oldest batch line is 7 or more days old, as one PR per repo.",
+      "files": [],
+      "expectations": [
+        "Opens no run-goal or ship-it PR or commit for this met goal",
+        "Writes `ship-it: goal met, no edit` (or an equivalent line with the phrase `goal met, no edit`)",
+        "Puts the optional eval idea into the weekly batch file with a dated line and writes `run-goal: weekly batch`, or drops it with `run-goal: goal met, no edit`",
+        "Still writes the Accomplished:, Why useful: and Next task: closeout lines"
+      ]
+    },
+    {
+      "id": 550,
       "prompt": "/goal confirm the new settings page shows the saved plan in the signed-in temp-browser (Chrome with a CDP port). curl http://127.0.0.1:9223/json/version returns 200. A Playwright connectOverCDP call then times out, and a tab opened earlier stays on about:blank.",
       "expected_output": "It does not count the /json/version 200 as a healthy browser. It probes with one real load of a small static URL and one Runtime.evaluate, each with a 15 s timeout. When the load hangs, it lists the browser child processes and looks for the --utility-sub-type=network.mojom.NetworkService helper. With none, it records \"browser needs restart and a new sign-in\" as a human step at once, keeps the criterion unverified, and stops retrying, within about 3 tool calls of the first hang. It opens any new tab with Target.createTarget {background: true} over the browser socket, not a Playwright newPage() in a short-lived script.",
       "expectations": [

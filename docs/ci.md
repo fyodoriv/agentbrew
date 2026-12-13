@@ -178,6 +178,28 @@ by feel.
   takes more than a day, downgrade the job to non-blocking and file a
   follow-up.
 
+## Run the local gate without pauses
+
+Run the full local gate as `heavy-run --no-pause npm run verify`.
+
+- A plain `heavy-run` run can be paused under memory pressure. heavy-run
+  stops the whole process tree (SIGSTOP) and lets it go on later (SIGCONT).
+- Test time-outs use wall-clock time. They keep counting while the run is
+  stopped. So a test fails after the pause with no code fault: `Test timed
+  out in 30000ms`, or `spawnSync git ETIMEDOUT`.
+- `--no-pause` keeps the run in a normal shared slot that memory pressure
+  never pauses. A real-time app (a game) still pauses it.
+- A failed case from a paused run is not evidence. `heavy-run --status` and
+  the `heavy-run: paused` line in the log show a pause. Run the gate again
+  with `--no-pause`.
+- The `verify-before-completion` hook counts `heavy-run --no-pause <gate>`
+  as a local gate, the same as `heavy-run <gate>`.
+
+Seen on 2026-12-12 (#1797): a paused full gate failed three cases in
+`src/plugins/claude-native.test.ts` and one in
+`src/sync/pull-source-caches.test.ts`. The same files passed 43 of 43 with
+`--no-pause`.
+
 ## Test timeout check
 
 The gate runs `node scripts/check-vitest-timeouts.mjs` against the
@@ -255,7 +277,8 @@ names the watcher.
    Give the background run a time limit at least as long as the watcher's own limit
    (`--timeout`, default 2700 s). The hook blocks a background watcher whose limit
    (a `timeout N` wrapper, `--timeout`, or else the 2700 s default) is longer than the
-   tool's background limit (default 1800 s).
+   tool's background limit (default 1800 s). It finds the watcher on any line of the
+   command, after `env` or `VAR=value` words, and inside `(...)`.
 4. Never push an empty commit to start the run again.
 
 ## Turn it off or on

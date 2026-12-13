@@ -271,12 +271,16 @@ You are a senior developer with custom edits.
 
     await syncAgentDefs();
 
+    // No manifest argument: the migrated file stays the user's (#1924).
     expect(mockWriteIfChanged).toHaveBeenCalledWith(
       expect.stringMatching(/\.md$/),
       expect.stringContaining("Bash(git *)"),
-      expect.objectContaining({ hashes: manifestHashes }),
     );
-    expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining("claude-code: skipping"));
+    expect(mockWriteIfChanged).not.toHaveBeenCalledWith(
+      expect.stringMatching(/\.md$/),
+      expect.stringContaining("Bash(git *)"),
+      expect.anything(),
+    );
   });
 
   it("skips unreadable source files during sync and continues with remaining files", async () => {

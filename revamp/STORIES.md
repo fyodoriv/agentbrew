@@ -98,7 +98,7 @@ The gate writes one backup, so run it only at the deletion step. If `launchctl k
 
 ## Agent Plugins bundle trial
 
-`bash revamp/plugin-bundle-trial.sh` repeats the N7 trial (#1649) that feeds decision D8. It writes one synthetic [Agent Plugins 1.0](https://agent-plugins.org/specification) bundle: `plugin.json`, one skill under `skills/`, and one stdio MCP server in `mcp.json`. Codex and Claude Code each install it from a local marketplace into their own scratch HOME, then update it to 1.1.0 and remove it. agentbrew never runs, so its MCP writer plays no part. The script prints one row per agent and step, then a verdict. It exits 0 on success, 1 on pivot and 2 when `node`, `jq`, `codex` or `claude` is missing. `bash revamp/plugin-bundle-trial.sh bundle DIR` writes the bundle only.
+`bash revamp/plugin-bundle-trial.sh` repeats the N7 trial (#1649) that feeds decision D8. It writes one synthetic [Agent Plugins 1.0](https://agent-plugins.org/specification) bundle: `plugin.json`, one skill under `skills/`, and one stdio MCP server in `mcp.json`. Codex and Claude Code each install it from a local marketplace into their own scratch HOME, then update it to 1.1.0 and remove it. agentbrew never runs, so its MCP writer plays no part. The script prints one row per agent and step, then a verdict. It exits 0 on success, 1 on pivot and 2 when `node`, `jq`, `codex` or `claude` is missing, or when an agent's `plugin marketplace add` fails. That last case prints the failed command and its output, so a broken CLI never reads as a pivot. `bash revamp/plugin-bundle-trial.sh bundle DIR` writes the bundle only.
 
 Result on 2026-12-12 (codex-cli 0.174.0, Claude Code 2.1.336): **pivot**. Keep the MCP writer and port it as M13 planned.
 

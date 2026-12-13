@@ -352,6 +352,8 @@ async function handleSyncEarlyExits(options: SyncCommandOptions): Promise<"deplo
     // Agentfile newly requests.
     await installAgentfileItemsBeforePull(applied, options);
     await update({
+      // The apply step owns pruning for this pull, including workspace and explicit policies.
+      pruneGlobalAgentfileSkills: false,
       dryRun: options.dryRun ?? false,
       ...(options.only ? { only: options.only } : {}),
       ...(applied?.skillsToInstall.length ? { requestedSkills: applied.skillsToInstall } : {}),

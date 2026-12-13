@@ -54,6 +54,11 @@ Before you add, claim, or close a task, detect each repo's backend
    P3 tasks (they need the user's yes; `--include-p3`
    adds them), tasks claimed by another agent, blocked tasks, draft PRs, and
    PRs whose branch a worktree has checked out (another session is on it).
+   It also holds agent-filed issues (the body holds the "Written by an
+   agent" footer) until the owner's weekly triage adds the `triaged` label:
+   agent scouting and retro follow-ups otherwise turn into a commit stream
+   nobody asked for (issue 1626). A `hold  <repo>: N agent-filed issue(s)`
+   line counts them; it is not a failed read. Never add `triaged` yourself.
 2. **Read dashboard comments** (needs the ArtifactComments tool; load it
    with ToolSearch, and skip this step when it is missing):
    `bash <skill-dir>/scripts/list-dashboards.sh` prints `<skill><TAB><url>`
@@ -106,9 +111,16 @@ Before you add, claim, or close a task, detect each repo's backend
    gate, run the touched test files on the base branch (except the new
    reproduction test, which must fail there): a test that already
    fails there is a base fix for the same PR, not your regression, and you
-   save one failed full run. For more than one item, use subagents with one
-   shared brief, at most three gate runs at a time, and `nice -n 15` for
-   heavy runs.
+   save one failed full run.
+   Before any worker or subagent starts, pick the route per item with the
+   shared task rule in `run-goal` `references/orca-workers.md` (Tasks):
+   `ORCA_AGENT_SESSION_ID` first, then both opt-outs ("no workers", or the
+   line `orca_workers: off` in the owner's rules or the repo's `AGENTS.md`),
+   then the CLI. Orca route: Orca workers for an item with 2 or more
+   independent parts or a required cross-agent review (the review wins over
+   size); any other small single-file fix stays inline. Native route: for
+   more than one item, use subagents with one shared brief. Both routes: at
+   most three gate runs at a time, and `nice -n 15` for heavy runs.
 
    If a PR appears to replace another, run Agentbrew's
    `scripts/verify-pr-closure-is-lossless.mjs --closed <proposal> --survivor <replacement>`

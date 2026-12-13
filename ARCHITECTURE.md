@@ -57,7 +57,7 @@ Detailed table is in [`docs/repo-map.md` § "Data Flow"](docs/repo-map.md#data-f
 
 **Always-fresh managed skills.** Plain `agentbrew sync` (via `src/sync/soft-update.ts` + `refreshInstalledSkills` in `src/sync-runner.ts`) refetches stale caches and re-copies installed skills for agentbrew-managed sources only (`origin: catalog`, `team:<label>`, `global`). User/project/agentfile sources refresh on `agentbrew sync --pull` only. Built-in `skill-plugins/dev/` is read directly from the agentbrew checkout — no cache step.
 
-| `templates/AGENTS.md` | `instructions-sync.ts` | `~/.claude/CLAUDE.md`, etc. | merged with shared-rules.md |
+| `templates/AGENTS.md` | `instructions-sync.ts` | `~/.claude/CLAUDE.md`, etc. | merged with shared-rules.md; a `dist/` build inside a git checkout reads the checkout's `templates/`, not its build-time `dist/templates/` copy |
 | `templates/scripts/*`, `scripts/check-pr-vision-trace.mjs` | `helper-scripts.ts` (called by `instructions-sync.ts`) | `~/.config/agentbrew/scripts/*` | writes only missing files or files agentbrew wrote (manifest hash); keeps any other file |
 | Agentfile `hooks:` | `hooks-sync.ts` | `~/.claude/settings.json`, `~/.codex/hooks.json` | Per-agent native hook formats |
 

@@ -27,7 +27,8 @@ Run both writers from the same seed home into two scratch homes. Then:
 4. It checks each home on its own against a seed spec: the hand-written
    entries and comments that every writer must keep. This catches an entry
    that both writers drop.
-5. A file it cannot parse counts as a difference. It never passes silently.
+5. A file it cannot parse counts as a difference. It never passes silently,
+   even when both homes hold the same broken file (#1845).
 
 ## How to run it
 
@@ -50,19 +51,23 @@ a lost seed item (the output names each one); `2` a usage error.
 ## Self-test controls
 
 The self-test has 2 positive controls (the same writer; key order and spacing
-only) and 11 negative controls. The 7 from the issue: link replaced by an
+only) and 12 negative controls. The 7 from the issue: link replaced by an
 identical copy, link target changed, mode changed, hand-written entry dropped,
 TOML comment removed, JSONC comment removed, and the same entry dropped by
 both writers. Added on the way: one writer ignores an overlay, both writers
 ignore an overlay, a TOML end-of-line comment removed, and a JSONC comment
 that is not in the seed spec removed (only the comment compare can see that).
+Added for #1845: both homes hold the same unparsable file that no seed row
+names (only the unparsable rule can see that).
 
 Each part of the check has a mutant that the self-test kills: no comment
 compare, no seed check, a comment scan that ignores strings, no link target,
-no file mode, and end-of-line comments dropped.
+no file mode, end-of-line comments dropped, and identical unparsable files
+treated as equal.
 
 ## Limits
 
-- JSONC with trailing commas does not parse, so it shows as a difference.
+- JSONC with trailing commas does not parse, so it shows as a difference,
+  even when both homes have the same file.
 - A comment that moves to another line still matches; the check compares the
   comment texts in order, not their line numbers.

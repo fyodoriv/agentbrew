@@ -83,9 +83,15 @@ def snapshot(root):
     return out
 
 
+def unparsable(entry):
+    return entry is not None and entry[0] == 'file' and isinstance(entry[2], tuple) and entry[2][0] == 'unparsable'
+
+
 def compare(a, b):
+    """Paths that differ. An unparsable file is a difference even when both homes match."""
     sa, sb = snapshot(a), snapshot(b)
-    return [k for k in sorted(set(sa) | set(sb)) if sa.get(k) != sb.get(k)]
+    return [k for k in sorted(set(sa) | set(sb))
+            if sa.get(k) != sb.get(k) or unparsable(sa.get(k)) or unparsable(sb.get(k))]
 
 
 def read_spec(path):
@@ -158,12 +164,21 @@ def seed(root):
     write(os.path.join(root, '.config', 'opencode', 'opencode.jsonc'), JSONC)
 
 
+def both(change):
+    """Mark a control that changes both homes the same way."""
+    return ('both', change)
+
+
+def drop_both(*names):
+    return both(lambda h: write(h + '/.claude.json', servers(*names), 0o600))
+
+
 def relink(b, target):
     os.remove(b + '/AGENTS.md')
     os.symlink(target, b + '/AGENTS.md')
 
 
-CONTROLS = {  # name: (expect a difference, change one home, or a tuple of dropped servers for both)
+CONTROLS = {  # name: (expect a difference, change home B, or both(change) for both homes)
     'positive: same writer': (False, lambda b: None),
     'positive: key order and spacing only': (False, lambda b: (
         write(b + '/.claude.json', json.dumps({'mcpServers': dict(reversed(SERVERS.items()))}, indent=2)),
@@ -178,8 +193,10 @@ CONTROLS = {  # name: (expect a difference, change one home, or a tuple of dropp
     'JSONC comment only removed': (True, lambda b: write(b + '/.config/opencode/opencode.jsonc', JSONC.replace('  // hand note\n', ''))),
     # Not in the seed spec, so only the writer-vs-writer comment compare can see it.
     'JSONC unlisted comment removed': (True, lambda b: write(b + '/.config/opencode/opencode.jsonc', JSONC.replace(' /* managed */', ''))),
-    'both writers drop seed entry': (True, ('handmade',)),
-    'both writers ignore overlay': (True, ('overlay-only',)),
+    'both writers drop seed entry': (True, drop_both('handmade')),
+    'both writers ignore overlay': (True, drop_both('overlay-only')),
+    # Issue #1845: the same corruption in both homes, in a file no seed row names.
+    'both homes same unparsable file': (True, both(lambda h: write(h + '/.codex/other.toml', 'command = \n'))),
 }
 
 
@@ -190,10 +207,9 @@ def selftest():
             a, b = t + '/a', t + '/b'
             seed(a)
             seed(b)
-            for h in ((a, b) if isinstance(mutate, tuple) else ()):
-                write(h + '/.claude.json', servers(*mutate), 0o600)
-            if not isinstance(mutate, tuple):
-                mutate(b)
+            homes, change = ((a, b), mutate[1]) if isinstance(mutate, tuple) else ((b,), mutate)
+            for h in homes:
+                change(h)
             diff = gate(a, b, SELFTEST_SPEC)
             passed = bool(diff) == want_diff
             hits[want_diff] += passed

@@ -38,7 +38,7 @@ describe("applied-state check for the sync cutover", () => {
   it("self-test catches every negative control and passes the positive ones", () => {
     const r = run(["--selftest"]);
     expect(r.stderr).toBe("");
-    expect(r.stdout).toContain("negative controls detected: 11 of 11; positive controls equal: 2 of 2");
+    expect(r.stdout).toContain("negative controls detected: 12 of 12; positive controls equal: 2 of 2");
     expect(r.stdout).not.toContain("WRONG");
     expect(r.status).toBe(0);
   });
@@ -70,6 +70,21 @@ describe("applied-state check for the sync cutover", () => {
     const r = run(["--seed-spec", spec, a, b]);
     expect(r.stdout).toContain(".codex/config.toml");
     expect(r.stdout).toContain("B .codex/config.toml:model");
+    expect(r.status).toBe(1);
+  });
+
+  it("fails when both homes hold the same unparsable file (issue #1845)", () => {
+    const { root } = scratch();
+    const spec = join(root, "empty.tsv");
+    writeFileSync(spec, "# no seed rows\n");
+    const homes = ["a", "b"].map((name) => {
+      const dir = join(root, name, ".config", "opencode");
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "opencode.jsonc"), '{"x": 1,}\n');
+      return join(root, name);
+    });
+    const r = run(["--seed-spec", spec, ...homes]);
+    expect(r.stdout.trim()).toBe(".config/opencode/opencode.jsonc");
     expect(r.status).toBe(1);
   });
 

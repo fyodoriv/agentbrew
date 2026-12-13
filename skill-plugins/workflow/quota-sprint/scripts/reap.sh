@@ -5,16 +5,30 @@ worker=${1:?worker record}
 path=$(cat "$worker/path")
 repo=$(cat "$worker/repo")
 issue=${worker##*-}
+[[ ! -s $worker/task ]] || issue=$(cat "$worker/task")
+instance=""
+[[ ! -s $worker/instance ]] || instance=$(cat "$worker/instance")
 selector="path:$path"
 timer=$(command -v timeout || command -v gtimeout)
-keep() { printf 'Keep %s: %s\n' "$worker" "$*"; exit 0; }
+trim=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)/../../wrap-up/scripts/trim-build-output.sh
+ended_seen=0
+# A kept worker whose agents have ended loses only its rebuildable build output.
+keep() {
+  printf 'Keep %s: %s\n' "$worker" "$*"
+  if [[ $ended_seen == 1 ]] && ended; then
+    if [[ -f $trim ]]; then bash "$trim" "$path" || true; else echo "Trim skipped: wrap-up skill not found"; fi
+  fi
+  exit 0
+}
 [[ -d $path && -f $path/.git ]] || keep "missing linked Git worktree"
 repo_id=$(awk -F '\t' -v repo="$repo" -v issue="$issue" '$1==repo && $3==issue {print $2}' queue)
 [[ -n $repo_id ]] || keep "missing sprint queue entry"
 tree=$("$timer" 30 orca worktree show --worktree "$selector" --json)
-jq -e --arg path "$path" --arg repo "$repo_id" --arg issue "$issue" '
+jq -e --arg path "$path" --arg repo "$repo_id" --arg issue "$issue" --arg instance "$instance" '
   .ok == true and (.result.worktree | .path == $path and .repoId == $repo
-  and .hostId == "local" and .isMainWorktree == false and (.linkedIssue|tostring) == $issue)
+  and .hostId == "local" and .isMainWorktree == false and
+  (if ($issue|startswith("task-")) then $instance!="" and .instanceId==$instance and .linkedIssue==null
+   else (.linkedIssue|tostring)==$issue end))
 ' <<< "$tree" >/dev/null || keep "worktree identity changed"
 
 ended() {
@@ -24,6 +38,7 @@ ended() {
   ' >/dev/null
 }
 ended || keep "worker busy or session state unknown"
+ended_seen=1
 branch=$(git -C "$path" branch --show-current)
 [[ -n $branch && $branch != main ]] || keep "detached or main branch"
 head=$(git -C "$path" rev-parse HEAD)

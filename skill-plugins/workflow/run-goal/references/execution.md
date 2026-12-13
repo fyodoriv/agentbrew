@@ -14,8 +14,13 @@ Contents: During execution · Skill discovery and command identity · Gate exit 
   window, an agent, a build). Arm a background watchdog first: an until-loop
   on the expected output files with a hard cap (30 min). Give every
   background agent a time box and tell it to write each result file as soon
-  as it is done. A watchdog that times out with few files means a stalled
-  agent: stop it, keep what it wrote, and relaunch smaller.
+  as it is done.
+- **Outside Orca or opted out:** a watchdog that times out with few files
+  means a stalled agent: stop it, keep what it wrote, and relaunch smaller.
+- **Orca route:** a watchdog timeout is not proof of a stall.
+  Read the dispatch with `worker-show` first and act only on its verified
+  state; never stop, restart, or relaunch a worker Orca still shows as running
+  ([orca-workers.md](orca-workers.md), Liveness, restarts, and other repos).
 - **Outside Orca or opted out:** a subagent that stops on a usage limit keeps its work. After the reset,
   resume it with `SendMessage`; do not redo its work or start a new agent.
 - Research subagents use web fetch and search only, never browser tools: a
@@ -102,9 +107,14 @@ Contents: During execution · Skill discovery and command identity · Gate exit 
   trace which process started it, log the process and its parent chain.
   Never kill processes that you or your workers did not start. Killing them
   broke another session's test run and this run's own gate.
-- A sandboxed Monitor may not see other processes: check a worker's pid
-  with the sandbox off before you restart it. A risky mode that breaks the
-  user's own limit is removed, not patched, with a test that it stays gone.
+- **Outside Orca or opted out:** a sandboxed Monitor may not see other
+  processes: check a worker's pid with the sandbox off before you restart it.
+- **Orca route:** a missing pid is not proof of a stall.
+  Read the dispatch with `worker-show` first and act only on its verified
+  state; never stop, restart, or relaunch a worker Orca still shows as running
+  ([orca-workers.md](orca-workers.md), Liveness, restarts, and other repos).
+- A risky mode that breaks the user's own limit is removed, not patched,
+  with a test that it stays gone.
 - After a session restart (`/goal continue …`, or workers reported as
   stopped): re-measure from `origin` first, then list every worktree with
   its commits ahead, uncommitted files, and push state. Never assume a
@@ -261,6 +271,9 @@ served output after the deploy, not only the pipeline's output.
   record and match the recorded commit to the current PR head or other exact
   revision in the goal contract. Give the judge both IDs. Keep an old or
   unmapped build out of the review and obtain the current build first.
+- A deploy-status line that says "in sync" is a claim. During a canary, read
+  the rollout's stable and current pod hashes. Prove a live change only after
+  they match.
 - Then fetch the served output and read every entry for wrong content.
   In one run, the plan audit was 100%, but the live calendar feed still had old
   entries with wrong end times, from a path the audit never read.

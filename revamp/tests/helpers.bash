@@ -12,7 +12,9 @@
 # unreadable file or a missing repo is incomplete, not a pass and not a skip.
 #
 # Every check is read-only toward the repos and this Mac. Behavior checks
-# (render, backup round trip, chezmoi add/forget) run only inside mktemp dirs.
+# (render, backup round trip, chezmoi add/forget and rollback) run only inside
+# mktemp dirs. The one exception is memory_maintain_survivor_ok: it runs the
+# memory maintenance job once.
 # Every path and command can be pointed at a fixture with REVAMP_* variables,
 # which is how tests/acceptance-integrity.bats runs these same functions.
 
@@ -38,6 +40,9 @@ CONTRIBUTIONS="${REVAMP_CONTRIBUTIONS:-$DATA_DIR/contributions.tsv}"
 LABEL_MAP="${REVAMP_LABEL_MAP:-$DATA_DIR/launchd-label-map.tsv}"
 BREW_PROFILES="${REVAMP_BREW_PROFILES:-$DATA_DIR/brew-profiles.tsv}"
 JOB_FEATURES="${REVAMP_JOB_FEATURES:-$DATA_DIR/job-search-features.txt}"
+# Pilots (M10, M13): each pilot row, its decision and expected outcomes, and the results.
+PILOTS="${REVAMP_PILOTS:-$DATA_DIR/pilots.tsv}"
+PILOT_RESULTS="${REVAMP_PILOT_RESULTS:-$DATA_DIR/pilot-results.tsv}"
 # App Store ids that dotfiles-mas-upgrade skips today (Xcode, WhatsApp).
 read -r -a MAS_EXCLUDED_IDS <<<"${REVAMP_MAS_EXCLUDED_IDS:-497799835 310633997}"
 DEFAULTS_JSON="${REVAMP_DEFAULTS_JSON:-$DOTFILES/data/macos-defaults.json}"
@@ -45,8 +50,18 @@ DEFAULTS_JSON="${REVAMP_DEFAULTS_JSON:-$DOTFILES/data/macos-defaults.json}"
 RETAINED_RENDER="${REVAMP_RETAINED_RENDER:-agentbrew render-staging}"
 DOCTOR_CMD="${REVAMP_DOCTOR_CMD:-$DOTFILES/bin/dotfiles-doctor --module chezmoi --json}"
 DEFAULTS_REAPPLY="${REVAMP_DEFAULTS_REAPPLY:-$DOTFILES/bin/dotfiles-defaults-reapply}"
+# Folder tiles bin/setup-dock puts in the Dock today; X13 must keep them.
+read -r -a DOCK_FOLDERS <<<"${REVAMP_DOCK_FOLDERS:-/Applications ~/apps ~/Downloads}"
 GITLEAKS_CONFIG="${REVAMP_GITLEAKS_CONFIG:-$DOTFILES/.gitleaks.toml}"
+BACKUP_CMD="${REVAMP_BACKUP_CMD:-careerbrew backup create}"
 MEMORY_SERVICE_SRC="${REVAMP_MEMORY_SERVICE_SRC:-}"
+# Mac rollback re-applies the tagged dotfiles with these chezmoi arguments.
+CHEZMOI_ROLLBACK_ARGS="${REVAMP_CHEZMOI_ROLLBACK_ARGS-"--exclude=scripts"}"
+# The memory maintenance job that must keep working before its dotfiles copy is deleted.
+MAINTAIN_LABEL="${REVAMP_MAINTAIN_LABEL:-com.agentbrew.mcp-memory-maintain}"
+MEMORY_VERIFY_CMD="${REVAMP_MEMORY_VERIFY_CMD:-agentbrew memory verify-backup --json}"
+MAINTAIN_WAIT="${REVAMP_MAINTAIN_WAIT:-900}" # seconds a kickstarted run may take
+MAINTAIN_POLL="${REVAMP_MAINTAIN_POLL:-5}"
 GIT_SCHED_LABEL=org.git-scm.git.hourly
 TODAY="${REVAMP_TODAY:-$(date +%F)}"
 GH_LIMIT="${REVAMP_GH_LIMIT:-1000}"
@@ -59,8 +74,9 @@ AGENT_MATRIX="${REVAMP_AGENT_MATRIX:-$DATA_DIR/agent-matrix.tsv}"
 TASK_MIGRATION="${REVAMP_TASK_MIGRATION:-$DATA_DIR/task-migration.tsv}"
 ROLLOUT="${REVAMP_ROLLOUT:-$DATA_DIR/rollout.tsv}"
 AGENT_TOOLS="${REVAMP_AGENT_TOOLS:-$DATA_DIR/agent-tools.txt}"
+# The lowest gh version the task skills were checked on (X04). Empty until M9 records it.
+GH_PIN="${REVAMP_GH_PIN:-$DATA_DIR/gh-pin.txt}"
 LAUNCHD_RESTORE_RECEIPT="${REVAMP_LAUNCHD_RESTORE_RECEIPT:-$HOME_DIR/.local/state/revamp/launchd-restore.tsv}"
-DOTFILES_BUNDLE_RECEIPT="${REVAMP_DOTFILES_BUNDLE_RECEIPT:-$HOME_DIR/.local/state/revamp/dotfiles-bundle.tsv}"
 # The agents every tool must work in (owner rule, 2026-12-06).
 read -r -a AGENT_ENVS <<<"${REVAMP_AGENT_ENVS:-claude-code codex opencode orca kimi openhands aider}"
 # What the agent-config restore rehearsal must cover (plan: "If something goes wrong").
@@ -90,6 +106,9 @@ NPM_TO_BREW=(
   tasks-mcp=fyodoriv/tap/tasks-md
 )
 MANIFEST_HEADER=$'id\tverdict\trepo\tpath\tcheck\tupstream_pr\tkind\tfallback'
+DECISIONS_HEADER=$'id\tanswer\tsource\tdue\ttrigger'
+PILOTS_HEADER=$'row\tmilestone\tdecision\told\toutcomes'
+PILOT_RESULTS_HEADER=$'row\toutcome\tresult\tdate\tevidence'
 
 red() { echo "RED: $*" >&2; return 1; }
 incomplete() { echo "INCOMPLETE: $*" >&2; return 2; }
@@ -128,10 +147,12 @@ manifest_ok() {
 }
 
 # Contribution identity: data/contributions.tsv names, per row, the upstream
-# repo the PR must be in and an extended regex the PR title or body must match.
-contribution_meta() { # id -> "repo<TAB>feature regex", or nothing
+# repo the PR must be in, an extended regex the PR title or body must match, and
+# an extended regex one changed file path must match. A PR that only names the
+# feature, or only edits docs, did not implement it.
+contribution_meta() { # id -> "repo<TAB>feature regex<TAB>path regex", or nothing
   [ -r "$CONTRIBUTIONS" ] || return 0
-  awk -F'\t' -v id="$1" 'NR > 1 && $1 == id { print $2 "\t" $3; exit }' "$CONTRIBUTIONS"
+  awk -F'\t' -v id="$1" 'NR > 1 && $1 == id { print $2 "\t" $3 "\t" $4; exit }' "$CONTRIBUTIONS"
 }
 
 # contribution_state id url. Prints MERGED, CLOSED, OPEN or PENDING and returns 0.
@@ -139,24 +160,28 @@ contribution_meta() { # id -> "repo<TAB>feature regex", or nothing
 # upstream repo, no mention of the feature, or the same PR on two rows).
 # Returns 2 when GitHub or the identity data cannot be read.
 contribution_state() {
-  local id="$1" url="$2" meta want feature repo out state n
+  local id="$1" url="$2" meta want feature paths repo out state n
   [ "$url" = pending ] && { echo PENDING; return 0; }
   [[ "$url" =~ ^https://github\.com/([^/]+/[^/]+)/pull/[0-9]+$ ]] \
     || { echo "upstream_pr is neither pending nor a PR link: $url"; return 2; }
   repo="${BASH_REMATCH[1]}"
   meta="$(contribution_meta "$id")"
   [ -n "$meta" ] || { echo "$id has no expected upstream repo in $CONTRIBUTIONS"; return 2; }
-  IFS=$'\t' read -r want feature <<<"$meta"
+  IFS=$'\t' read -r want feature paths <<<"$meta"
+  [ -n "$feature" ] && [ -n "$paths" ] || { echo "$id has no feature or changed-path regex in $CONTRIBUTIONS"; return 2; }
   [ "$(tr '[:upper:]' '[:lower:]' <<<"$repo")" = "$(tr '[:upper:]' '[:lower:]' <<<"$want")" ] \
     || { echo "$id: $url is in $repo, not the expected upstream $want"; return 1; }
   n="$(awk -F'\t' -v u="$url" 'NR > 1 && $6 == u' "$MANIFEST" | grep -c .)"
   [ "$n" -le 1 ] || { echo "$id: $url is used by $n rows; one PR cannot satisfy two contributions"; return 1; }
   command -v gh >/dev/null 2>&1 || { echo "gh is not installed"; return 2; }
-  out="$(gh pr view "$url" --json state,title,body 2>&1)" || { echo "gh could not read $url: $(last_line "$out")"; return 2; }
+  out="$(gh pr view "$url" --json state,title,body,files 2>&1)" || { echo "gh could not read $url: $(last_line "$out")"; return 2; }
   state="$(jq -r '.state // empty' <<<"$out" 2>/dev/null)"
   case "$state" in MERGED | CLOSED | OPEN) ;; *) echo "gh gave no PR state for $url"; return 2 ;; esac
   jq -r '(.title // "") + " " + (.body // "")' <<<"$out" | grep -qiE -- "$feature" \
     || { echo "$id: $url does not mention the feature ($feature)"; return 1; }
+  jq -e '.files | type == "array"' <<<"$out" >/dev/null 2>&1 || { echo "gh gave no changed files for $url"; return 2; }
+  jq -r '.files[].path // empty' <<<"$out" | grep -qE -- "$paths" \
+    || { echo "$id: $url changes no file that implements the feature (no path matches $paths)"; return 1; }
   echo "$state"
 }
 
@@ -236,6 +261,143 @@ rows_story() { # label ids...
   [ -z "$incs" ] || { incomplete "$label: cannot check$incs"; return; }
 }
 
+# ---------------------------------------------------------------------- pilots
+# A pilot (M10: X25, decision D7; M13: X23, decision D8) ends in a dated keep or
+# drop. data/pilots.tsv names, per replace-list row, its milestone, its decision,
+# the old tool's paths (space-separated, in the row's repo) and the outcome ids the
+# pilot must report. data/pilot-results.tsv holds one row per outcome run.
+
+is_day() { # YYYY-MM-DD that is a real calendar day
+  [[ "$1" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] \
+    && [ "$(date -j -f %F "$1" +%F 2>/dev/null || date -d "$1" +%F 2>/dev/null)" = "$1" ]
+}
+
+pilot_meta() { # row -> "milestone<TAB>decision<TAB>old<TAB>outcomes"; 1 not a pilot, 2 unreadable
+  [ -r "$PILOTS" ] && [ "$(head -1 "$PILOTS")" = "$PILOTS_HEADER" ] \
+    || { echo "pilot table missing or malformed: $PILOTS"; return 2; }
+  local line
+  line="$(awk -F'\t' -v id="$1" 'NR > 1 && $1 == id { print; exit }' "$PILOTS")"
+  [ -n "$line" ] || { echo "$1 is not in the pilot table"; return 1; }
+  # Every cell is filled; an empty cell would shift the others when read.
+  awk -F'\t' 'NF != 5 { bad = 1 } { for (i = 1; i <= NF; i++) if ($i == "" || $i == "-") bad = 1 } END { exit bad }' <<<"$line" \
+    || { echo "$1: pilot table row needs 5 filled cells"; return 2; }
+  cut -f2- <<<"$line"
+}
+
+# pilot_decision D-id. Prints "keep DAY" or "drop DAY" (a dated owner answer),
+# "expired DAY" (the drop recorded when the due day passed with no answer),
+# "overdue DAY" (pending past its due day, drop not recorded yet) or "open".
+# Returns 2 when the register or the row cannot be read as one of those.
+pilot_decision() {
+  local d="$1" line answer source due verb who day
+  [ -r "$DECISIONS" ] && [ "$(head -1 "$DECISIONS")" = "$DECISIONS_HEADER" ] \
+    || { echo "decision register missing or malformed: $DECISIONS"; return 2; }
+  line="$(awk -F'\t' -v id="$d" 'NR > 1 && $1 == id { print; exit }' "$DECISIONS")"
+  [ -n "$line" ] || { echo "$d is not in the decision register"; return 2; }
+  [ "$(awk -F'\t' '{ print NF }' <<<"$line")" -eq 5 ] || { echo "$d: decision row needs 5 fields"; return 2; }
+  IFS=$'\t' read -r _ answer source due _ <<<"$line"
+  case "$source" in
+    pending*)
+      if is_day "$due" && [[ "$due" < "$TODAY" ]]; then echo "overdue $due"; else echo open; fi
+      return 0 ;;
+    "on trigger"*) echo open; return 0 ;;
+  esac
+  verb="${answer%%[ (]*}"
+  read -r who day _ <<<"${source//,/ }"
+  case "$who $verb" in
+    "owner keep" | "owner drop") ;;
+    "expired drop") verb=expired ;;
+    *) echo "$d: '$answer' ($source) is not a dated keep or drop"; return 2 ;;
+  esac
+  is_day "$day" || { echo "$d: the $verb answer has no valid day ($source)"; return 2; }
+  echo "$verb $day"
+}
+
+# pilot_evidence row "outcome ...". Reads the newest result per outcome (latest
+# date; on the same date the later line). Prints "pass LASTDAY" when all pass or
+# "fail LASTDAY: outcomes". Returns 1 when an outcome has no result, or its result
+# has no evidence (an https link, or a readable file under / or ~), and 2 when the
+# results cannot be read.
+pilot_evidence() {
+  local row="$1" o line res day ev path last="" fails="" missing=""
+  [ -r "$PILOT_RESULTS" ] && [ "$(head -1 "$PILOT_RESULTS")" = "$PILOT_RESULTS_HEADER" ] \
+    || { echo "pilot results missing or malformed: $PILOT_RESULTS"; return 2; }
+  for o in $2; do
+    line="$(awk -F'\t' -v r="$row" -v o="$o" 'NR > 1 && $1 == r && $2 == o && (best == "" || $4 >= bd) { best = $0; bd = $4 } END { print best }' "$PILOT_RESULTS")"
+    [ -n "$line" ] || { missing="$missing $o"; continue; }
+    IFS=$'\t' read -r _ _ res day ev <<<"$line"
+    is_day "$day" || { echo "$row $o: result date '$day' is not a day"; return 2; }
+    case "$ev" in
+      https://*) ;;
+      /* | \~/*) path="${ev/#\~/$HOME_DIR}"; [ -s "$path" ] || { missing="$missing $o(evidence not found)"; continue; } ;;
+      *) missing="$missing $o(no evidence)"; continue ;;
+    esac
+    case "$res" in pass) ;; fail) fails="$fails $o" ;; *) echo "$row $o: result '$res' is not pass or fail"; return 2 ;; esac
+    [[ "$day" < "$last" ]] || last="$day"
+  done
+  [ -z "$missing" ] || { echo "$row: no pilot evidence for$missing"; return 1; }
+  if [ -z "$fails" ]; then echo "pass $last"; else echo "fail $last:$fails"; fi
+}
+
+# The replace-list check of a pilot row. The replacement is released only on a
+# dated owner keep given on or after evidence for every expected outcome, all pass.
+check_pilot_release() {
+  local row="$1" meta rc milestone dec old outs d ev
+  meta="$(pilot_meta "$row")"; rc=$?
+  case "$rc" in 0) ;; 1) red "$meta"; return ;; *) incomplete "$meta"; return ;; esac
+  IFS=$'\t' read -r milestone dec old outs <<<"$meta"
+  d="$(pilot_decision "$dec")" || { incomplete "$d"; return; }
+  ev="$(pilot_evidence "$row" "$outs")"; rc=$?
+  case "$rc" in 0) ;; 1) red "$ev; the replacement is not released"; return ;; *) incomplete "$ev"; return ;; esac
+  case "$ev" in pass\ *) ;; *) red "$row: pilot outcomes failed:${ev#*:}; the replacement is not released"; return ;; esac
+  case "$d" in keep\ *) ;; *) red "$row: $dec is '$d', not a dated keep; the replacement is not released"; return ;; esac
+  [[ "${d#keep }" < "${ev#pass }" ]] \
+    && { red "$row: the $dec keep (${d#keep }) predates the pilot evidence (${ev#pass })"; return; }
+  return 0
+}
+
+# Does the pilot close? 0 closed, 1 open (red), 2 unreadable (incomplete).
+#   keep: the row itself is done (row_eval: released and its path gone) and
+#         every old path in the pilot table is untracked.
+#   drop: an owner drop needs a result for every expected outcome; a drop
+#         recorded at expiry needs only its record. Every old path stays tracked.
+pilot_exit() {
+  local row="$1" meta rc milestone dec old outs d why repo r p lost="" left=""
+  meta="$(pilot_meta "$row")"; rc=$?
+  case "$rc" in 0) ;; 1) red "$meta"; return ;; *) incomplete "$meta"; return ;; esac
+  IFS=$'\t' read -r milestone dec old outs <<<"$meta"
+  d="$(pilot_decision "$dec")" || { incomplete "$d"; return; }
+  case "$d" in
+    open) red "$row ($milestone): $dec has no keep or drop answer yet"; return ;;
+    overdue\ *) red "$row ($milestone): $dec passed its due day ${d#overdue } with no answer; record the drop: bash revamp/pilots.sh expire"; return ;;
+    keep\ *)
+      why="$(row_eval "$row")"; rc=$?
+      case "$rc" in
+        0) ;;
+        1) red "$row ($milestone): kept on ${d#keep } but not done: $why"; return ;;
+        *) incomplete "$why"; return ;;
+      esac ;;
+    drop\ *)
+      why="$(pilot_evidence "$row" "$outs")"; rc=$?
+      case "$rc" in 0) ;; 1) red "$why; an owner drop needs a result for every expected outcome"; return ;; *) incomplete "$why"; return ;; esac ;;
+  esac
+  IFS=$'\t' read -r _ _ repo _ <<<"$(manifest_row "$row")"
+  [ -n "$repo" ] && [ "$repo" != - ] || { incomplete "$row has no repo in the replace list"; return; }
+  r="$APPS/$repo"
+  need_repo "$r" || return
+  for p in $old; do
+    tracked "$r" "$p"
+    case "$?" in 0) left="$left $p" ;; 1) lost="$lost $p" ;; *) incomplete "cannot read the file list of $repo"; return ;; esac
+  done
+  case "$d" in
+    keep\ *)
+      [ -z "$left" ] || { red "$row ($milestone): kept on ${d#keep } but the old tool is still tracked:$left"; return; }
+      echo "$row ($milestone) closed: kept on ${d#keep }"; return 0 ;;
+  esac
+  [ -z "$lost" ] || { red "$row ($milestone): dropped (${d%% *} ${d#* }) but the old tool is gone:$lost"; return; }
+  echo "$row ($milestone) closed: ${d%% *} on ${d#* }; the old tool stays"
+}
+
 # ------------------------------------------------------------ behavior checks
 # Each one is called from a replacements.tsv check or fallback cell. Each one
 # exercises the replacement (or the kept path) on a fixture in a scratch
@@ -248,17 +410,41 @@ launchd_loaded() {
   case "$rc" in 0) return 0 ;; 113) return 1 ;; *) return 2 ;; esac
 }
 
-# Arguments of a loaded job, as launchd runs them (not as the plist says), one line.
+# Arguments of a loaded job, as launchd runs them (not as the plist says).
+# One JSON array on one line, or nothing. A JSON array keeps the argument
+# boundaries: one argument "two words" differs from the two arguments "two", "words".
 launchd_live_args() {
   launchctl print "gui/$(id -u)/$1" 2>/dev/null | awk '
     /^[[:space:]]*arguments = \{/ { on = 1; next }
     on && /^[[:space:]]*\}/ { exit }
-    on { sub(/^[[:space:]]+/, ""); out = out (out == "" ? "" : " ") $0 }
-    END { print out }'
+    on { sub(/^[[:space:]]+/, ""); print }' \
+    | jq -R -s -c 'split("\n") | map(select(length > 0)) | if length == 0 then empty else . end' 2>/dev/null
 }
 
-plist_args() { # plist -> ProgramArguments joined by spaces, or nothing
-  plutil -extract ProgramArguments json -o - "$1" 2>/dev/null | jq -r 'join(" ")' 2>/dev/null
+plist_args() { # plist -> ProgramArguments as one JSON array, or nothing
+  plutil -extract ProgramArguments json -o - "$1" 2>/dev/null | jq -c . 2>/dev/null
+}
+
+# A label-map arguments cell -> one JSON array. A cell that starts with "[" is a JSON
+# array already (the only way to write an argument that holds a space); any other
+# cell is split on spaces. "~" is the home folder.
+map_args() {
+  if [[ "$1" == \[* ]]; then jq -c --arg h "$HOME_DIR" 'map(gsub("~"; $h))' <<<"$1" 2>/dev/null
+  else jq -R -c --arg h "$HOME_DIR" 'split(" ") | map(select(length > 0) | gsub("~"; $h))' <<<"$1" 2>/dev/null; fi
+}
+
+# The plist can make launchd start the job every hour: StartInterval of at most
+# 3600 seconds, or StartCalendarInterval entries that fire each hour (git's own
+# scheduler lists hours 1 to 23 with one minute; an entry with no Hour fires every hour).
+plist_fires_hourly() {
+  local n
+  n="$(plutil -extract StartInterval raw -o - "$1" 2>/dev/null)"
+  if [[ "$n" =~ ^[0-9]+$ ]]; then [ "$n" -ge 1 ] && [ "$n" -le 3600 ]; return; fi
+  plutil -extract StartCalendarInterval json -o - "$1" 2>/dev/null | jq -e '
+    (if type == "array" then . else [.] end) as $e
+    | ($e | length) > 0
+      and all($e[]; type == "object" and has("Minute") and ((has("Day") or has("Weekday") or has("Month")) | not))
+      and (any($e[]; has("Hour") | not) or ([$e[].Hour] | unique | length) >= 23)' >/dev/null 2>&1
 }
 
 # -- X01: native git maintenance.
@@ -283,8 +469,12 @@ check_git_maintenance() {
       and index("run") and index("--schedule=hourly")' >/dev/null 2>&1 <<<"$argv" \
     || { red "the scheduler does not run: git for-each-repo --config=maintenance.repo maintenance run --schedule=hourly"; return; }
   [ -x "$(jq -r '.[0]' <<<"$argv")" ] || { red "the scheduler's program is not executable: $(jq -r '.[0]' <<<"$argv")"; return; }
+  plist_fires_hourly "$plist" || { red "the scheduler plist has no hourly trigger (StartCalendarInterval or StartInterval), so launchd never starts it"; return; }
   launchd_loaded "$GIT_SCHED_LABEL"; rc=$?
   case "$rc" in 0) ;; 1) red "the git maintenance scheduler is not loaded"; return ;; *) incomplete "launchctl cannot read $GIT_SCHED_LABEL"; return ;; esac
+  # The job launchd holds is the one that runs. A plist edited after the load proves nothing.
+  [ "$(launchd_live_args "$GIT_SCHED_LABEL")" = "$(jq -c . <<<"$argv")" ] \
+    || { red "launchd runs other arguments than the scheduler plist says (stale load): $(launchd_live_args "$GIT_SCHED_LABEL")"; return; }
   [ ! -e "$la/com.dotfiles.git-maintain.plist" ] || { red "the old git-maintain LaunchAgent is still installed"; return; }
   launchd_loaded com.dotfiles.git-maintain; rc=$?
   case "$rc" in 1) ;; 0) red "the old git-maintain job is still loaded"; return ;; *) incomplete "launchctl cannot read com.dotfiles.git-maintain"; return ;; esac
@@ -308,21 +498,33 @@ check_git_maintenance() {
     || { red "the scheduler's command ran but did no maintenance (no prefetch refs)"; return; }
 }
 
-# Before M8: record registrations and the scheduler, so an undo removes only what M8 added.
+# Before M8: record registrations and the scheduler. M8 then registers each repo
+# with git_maintenance_add, which notes the registration as its own ("added" row).
+# The undo removes only those rows, so a repo that someone registered later stays.
 git_maintenance_record() {
   local r
   while IFS= read -r r; do [ -n "$r" ] && printf 'repo\t%s\n' "$r"; done < <(git config --global --get-all maintenance.repo 2>/dev/null)
   if [ -e "$HOME_DIR/Library/LaunchAgents/$GIT_SCHED_LABEL.plist" ]; then printf 'scheduler\tpresent\n'; else printf 'scheduler\tabsent\n'; fi
 }
 
+git_maintenance_add() { # record repo: register one repo for M8 and note it in the record
+  [ -w "$1" ] || { incomplete "no writable git maintenance record at $1"; return; }
+  # Already registered (before M8, or by someone else): not ours, so the undo keeps it.
+  ! git config --global --get-all maintenance.repo 2>/dev/null | grep -qxF "$2" || return 0
+  git config --global --add maintenance.repo "$2" || { red "cannot register $2 for git maintenance"; return; }
+  printf 'added\t%s\n' "$2" >>"$1"
+}
+
 git_maintenance_undo() { # record
   [ -r "$1" ] || { incomplete "no git maintenance record at $1"; return; }
   grep -q $'^scheduler\t' "$1" || { incomplete "the git maintenance record has no scheduler line"; return; }
-  local r
-  while IFS= read -r r; do
-    [ -n "$r" ] || continue
-    grep -qxF "$(printf 'repo\t%s' "$r")" "$1" || git config --global --fixed-value --unset-all maintenance.repo "$r"
-  done < <(git config --global --get-all maintenance.repo 2>/dev/null)
+  local kind r
+  while IFS=$'\t' read -r kind r; do
+    [ "$kind" = added ] && [ -n "$r" ] || continue
+    git config --global --get-all maintenance.repo 2>/dev/null | grep -qxF "$r" || continue
+    git config --global --fixed-value --unset-all maintenance.repo "$r" \
+      || { red "cannot remove the git maintenance registration M8 added: $r"; return; }
+  done <"$1"
   if grep -qx $'scheduler\tabsent' "$1"; then
     launchctl bootout "gui/$(id -u)/$GIT_SCHED_LABEL" >/dev/null 2>&1
     rm -f "$HOME_DIR/Library/LaunchAgents/$GIT_SCHED_LABEL.plist"
@@ -330,13 +532,54 @@ git_maintenance_undo() { # record
 }
 
 # -- X02 to X06: tasks.md.
+# A real skill: front matter with a name and a description, then at least three
+# lines of steps, none of them a TODO or placeholder marker.
+skill_is_real() { # SKILL.md
+  awk '
+    NR == 1 { if ($0 != "---") exit 1; next }
+    !body && $0 == "---" { body = 1; next }
+    !body && /^name:[[:space:]]*[^[:space:]]/ { name = 1 }
+    !body && /^description:[[:space:]]*[^[:space:]]/ { desc = 1 }
+    body && tolower($0) ~ /^[[:space:]#*-]*(todo|tbd|fixme|placeholder)/ { ph = 1 }
+    body && NF { lines++ }
+    END { exit !(name && desc && !ph && lines >= 3) }' "$1" 2>/dev/null
+}
+
+# Every agent the owner uses ran the task skills: its newest agent-matrix row
+# passes, and its evidence file has "revamp-tool-check: <agent> tasks <revision> pass".
+check_task_hosts() {
+  local n
+  [ -r "$AGENT_MATRIX" ] || { red "no agent matrix ($AGENT_MATRIX), so no host has run the task skills"; return; }
+  n="$(AGENT_TOOL_LIST=tasks agent_envs_passing)"
+  [ "$n" = "${#AGENT_ENVS[@]}" ] \
+    || { red "the task skills have a pass line (revamp-tool-check: <agent> tasks <revision> pass) in ${n:-0} of ${#AGENT_ENVS[@]} required hosts"; return; }
+}
+
 check_skill_folders() { # X02, X03
   compgen -G "$TASKSMD/skills/*/SKILL.md" >/dev/null || { red "tasks.md has no plain skill folders (skills/*/SKILL.md)"; return; }
+  local f
+  for f in "$TASKSMD"/skills/*/SKILL.md; do
+    skill_is_real "$f" || { red "tasks.md skill $(basename "$(dirname "$f")") is a placeholder (it needs a name, a description and at least 3 lines of steps)"; return; }
+  done
+  check_task_hosts
+}
+
+version_ge() { # have want -> 0 when have >= want (x.y.z)
+  [ "$(printf '%s\n%s\n' "$2" "$1" | sort -t. -k1,1n -k2,2n -k3,3n | head -1)" = "$2" ]
 }
 
 check_skills_call_gh() { # X04
   check_skill_folders || return
-  grep -rqs 'gh issue' "$TASKSMD/skills" || { red "tasks.md skills do not call gh issue"; return; }
+  # A command, not a mention: "gh issue <verb>" at the start of a line (a "$ " prompt is fine).
+  grep -rqsE '^[[:space:]]*(\$[[:space:]]+)?gh issue (create|list|view|edit|close|comment|develop)([[:space:]]|$)' "$TASKSMD/skills" \
+    || { red "tasks.md skills run no gh issue command (a mention in prose or in a comment does not count)"; return; }
+  local pin have
+  pin="$(grep -vE '^[[:space:]]*(#|$)' "$GH_PIN" 2>/dev/null | head -1)"
+  [[ "$pin" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { incomplete "no gh version pin (x.y.z) recorded in $GH_PIN"; return; }
+  command -v gh >/dev/null 2>&1 || { red "gh is not installed, so the task skills cannot run"; return; }
+  have="$(gh --version 2>/dev/null | sed -n '1s/^gh version \([0-9][0-9.]*\).*/\1/p')"
+  [ -n "$have" ] || { red "gh does not report its version"; return; }
+  version_ge "$have" "$pin" || { red "gh $have is older than the pinned $pin the task skills were checked on"; return; }
 }
 
 ISSUE_FIELDS=(Hypothesis Measurement Success Pivot Anchor)
@@ -421,14 +664,25 @@ need_snapshot() {
   grep -q . "$LAUNCHD_SNAPSHOT" || { incomplete "the LaunchAgent snapshot from before M7 is empty"; return; }
 }
 
-job_matches() { # label paths args -> the plist, its watched paths, live arguments and disabled state match
-  local label="$1" paths="$2" args="${3//\~/$HOME_DIR}" plist="$HOME_DIR/Library/LaunchAgents/$1.plist" got live
+# The job definition on disk: the plist exists, with these watched paths and exactly
+# these arguments. A disabled job is checked this way too, without being started.
+job_defined() { # label paths args
+  local label="$1" paths="$2" plist="$HOME_DIR/Library/LaunchAgents/$1.plist" got want
+  want="$(map_args "$3")"
+  [ -n "$want" ] || { incomplete "$label: the label map arguments cannot be read: $3"; return; }
   [ -r "$plist" ] || { red "$label: no plist"; return; }
   got="$(plutil -extract WatchPaths json -o - "$plist" 2>/dev/null | jq -r 'sort | join("|")' 2>/dev/null)"
   [ "$got" = "$(tr '|' '\n' <<<"$paths" | sort | paste -sd '|' -)" ] \
     || { red "$label: watched paths are '${got:-none}', expected '$paths'"; return; }
-  live="$(launchd_live_args "$label")"
-  [ "$live" = "$args" ] || { red "$label: launchd runs '${live:-nothing}', expected '$args'"; return; }
+  got="$(plist_args "$plist")"
+  [ "$got" = "$want" ] || { red "$label: the plist runs ${got:-nothing}, expected $want"; return; }
+}
+
+job_matches() { # label paths args -> the plist, its watched paths and the live arguments match
+  local live want
+  job_defined "$@" || return
+  want="$(map_args "$3")"; live="$(launchd_live_args "$1")"
+  [ "$live" = "$want" ] || { red "$1: launchd runs ${live:-nothing}, expected $want"; return; }
 }
 
 check_launchd_handover() {
@@ -446,6 +700,8 @@ check_launchd_handover() {
       nowdis="$(launchd_state "$new")" || { incomplete "launchctl cannot be read"; return; }
       nowdis="$(cut -f4 <<<"$nowdis")"
       [ "$nowdis" = disabled ] || { red "$old was disabled before M7, but $new is $nowdis"; return; }
+      # A disabled label with no plist is a lost job: enabling it later starts nothing.
+      job_defined "$new" "$paths" "$args" || return
       continue
     fi
     launchd_loaded "$new"; rc=$?
@@ -534,13 +790,44 @@ check_doctor_uses_verify() {
     || { red "the doctor ran chezmoi verify but did not report its failure"; return; }
 }
 
+# -- Mac rollback: re-applying the tagged dotfiles restores files and runs no scripts.
+# A drifted managed file must come back. A run_onchange script must not run with
+# the rollback arguments, and must run without them (the control), or the fixture
+# proves nothing.
+chezmoi_rollback_tree() { # dir -> a managed file that drifted and a sentinel script; sets CZ
+  chezmoi_tmp "$1"
+  echo restored >"$1/src/dot_revamp-rollback"; echo drifted >"$1/dst/home/.revamp-rollback"
+  printf '#!/bin/sh\ntouch "%s/sentinel"\n' "$1" >"$1/src/run_onchange_revamp-sentinel.sh"
+}
+
+check_chezmoi_rollback_no_scripts() {
+  command -v chezmoi >/dev/null 2>&1 || { red "chezmoi is not installed"; return; }
+  local t c
+  t="$(scratch)" || return; chezmoi_rollback_tree "$t"
+  # shellcheck disable=SC2086  # the arguments split on spaces
+  HOME="$t/dst/home" "${CZ[@]}" apply $CHEZMOI_ROLLBACK_ARGS >/dev/null 2>&1 \
+    || { red "chezmoi apply $CHEZMOI_ROLLBACK_ARGS failed in a scratch tree"; return; }
+  [ "$(cat "$t/dst/home/.revamp-rollback" 2>/dev/null)" = restored ] \
+    || { red "the rollback apply did not restore the managed file"; return; }
+  [ ! -e "$t/sentinel" ] || { red "the rollback apply ran a run_onchange script"; return; }
+  c="$(scratch)" || return; chezmoi_rollback_tree "$c"
+  HOME="$c/dst/home" "${CZ[@]}" apply >/dev/null 2>&1 || { incomplete "the control chezmoi apply failed"; return; }
+  [ -e "$c/sentinel" ] || { incomplete "the control apply ran no script, so the fixture proves nothing"; return; }
+}
+
 # -- X12: copier renders a one-file template, and our fallback renderer is gone.
 check_copier_render() {
   command -v copier >/dev/null 2>&1 || { red "copier is not installed"; return; }
   local s="$AGENTBREW/skill-plugins/workflow/new-project/scripts/scaffold.sh" t
   [ -r "$s" ] || { red "the new-project scaffold script is missing ($s)"; return; }
   ! grep -qE '^(render_path|render|scaffold_with_copy)[[:space:]]*\(\)' "$s" || { red "the fallback renderer is still in scaffold.sh"; return; }
-  t="$(scratch)" || return; mkdir -p "$t/tpl"
+  t="$(scratch)" || return; mkdir -p "$t/tpl" "$t/rec" "$t/home"
+  # The product entry point must hand the work to copier. A recording copier first
+  # on PATH notes each call and writes one file into the target folder.
+  printf '#!/bin/bash\necho "$*" >>"%s/copier-calls"\nfor a in "$@"; do d="$a"; done\nmkdir -p "$d" && echo fixture >"$d/README.md"\n' "$t" >"$t/rec/copier"
+  chmod +x "$t/rec/copier"
+  (cd "$t" && HOME="$t/home" PATH="$t/rec:$PATH" bash "$s" "$t/new" --profile tool --name fixture >/dev/null 2>&1)
+  grep -qs '^copy ' "$t/copier-calls" || { red "the scaffold script never calls copier copy"; return; }
   printf 'name:\n  type: str\n  default: fixture\n' >"$t/tpl/copier.yml"
   printf 'hello {{ name }}\n' >"$t/tpl/README.md.jinja"
   copier copy --defaults --quiet "$t/tpl" "$t/out" >/dev/null 2>&1 || { red "copier copy failed on a one-file template"; return; }
@@ -560,8 +847,16 @@ check_restic_roundtrip() {
   cmp -s "$t/src/sample" "$t/out$t/src/sample" || { red "restic restore did not give back the same bytes"; return; }
 }
 
+# The careerbrew backup command itself must run restic. A recording restic first
+# on PATH notes each call; the run happens in a scratch home, so no real data moves.
 check_careerbrew_uses_restic() {
-  grep -rqs --include='*.rs' 'restic' "$CAREERBREW/crates" || { red "careerbrew Rust code does not call restic"; return; }
+  command -v "${BACKUP_CMD%% *}" >/dev/null 2>&1 || { red "no careerbrew backup entry point ($BACKUP_CMD)"; return; }
+  local t
+  t="$(scratch)" || return; mkdir -p "$t/bin" "$t/home"; printf 'fixture-only\n' >"$t/pw"
+  printf '#!/bin/bash\necho "$*" >>"%s/restic-calls"\n' "$t" >"$t/bin/restic"; chmod +x "$t/bin/restic"
+  # shellcheck disable=SC2086  # the entry point carries its arguments
+  (cd "$t" && export HOME="$t/home" PATH="$t/bin:$PATH" RESTIC_REPOSITORY="$t/repo" RESTIC_PASSWORD_FILE="$t/pw"; $BACKUP_CMD >/dev/null 2>&1)
+  grep -qsE '(^| )backup( |$)' "$t/restic-calls" || { red "the careerbrew backup command ($BACKUP_CMD) never runs restic backup"; return; }
 }
 
 # -- X11: commit-msg hook.
@@ -607,56 +902,129 @@ check_defaults_applied() {
 }
 
 # Before M8: one line per managed key: domain key host type value, or "absent".
+# A key counts as absent only when defaults says it does not exist. Any other
+# read failure (a permission denial) stops the snapshot: a guess of "absent"
+# would make the undo delete a key that was there. An array or dictionary is
+# kept as base64 of its plist text, so the undo can write it back with its type.
 defaults_record() {
-  local d k ty v host dc gty got
+  local d k ty v host dc gty got rc
   while IFS=$'\t' read -r d k ty v host; do
     dc="$(defaults_cmd "$host")"
     # shellcheck disable=SC2086
-    if got="$($dc read "$d" "$k" 2>/dev/null)"; then
-      # shellcheck disable=SC2086
-      gty="$($dc read-type "$d" "$k" 2>/dev/null | sed -n 's/^Type is //p')"
-      printf '%s\t%s\t%s\t%s\t%s\n' "$d" "$k" "$host" "${gty:-string}" "$got"
-    else
-      printf '%s\t%s\t%s\tabsent\t-\n' "$d" "$k" "$host"
+    rc=0; got="$($dc read "$d" "$k" 2>&1)" || rc=$? # "|| rc" keeps a caller's set -e from ending the snapshot here
+    if [ "$rc" -ne 0 ]; then
+      grep -q 'does not exist' <<<"$got" \
+        || { incomplete "cannot read $d $k for the snapshot: $(last_line "$got")"; return; }
+      printf '%s\t%s\t%s\tabsent\t-\n' "$d" "$k" "$host"; continue
     fi
+    # shellcheck disable=SC2086
+    gty="$($dc read-type "$d" "$k" 2>/dev/null | sed -n 's/^Type is //p')"
+    [ -n "$gty" ] || { incomplete "cannot read the type of $d $k for the snapshot"; return; }
+    case "$gty" in array | dictionary) got="b64:$(printf '%s' "$got" | base64 | tr -d '\n')" ;; esac
+    printf '%s\t%s\t%s\t%s\t%s\n' "$d" "$k" "$host" "$gty" "$got"
   done < <(defaults_entries)
 }
 
 # Key-level undo from that record. Keys not in the record are never touched.
+# Every key is tried; one failed write, or a key that comes back with another
+# type, fails the restore even when later keys restore fine.
 defaults_restore() { # record
   [ -r "$1" ] || { incomplete "no defaults record at $1"; return; }
-  local d k host ty v dc
+  local d k host ty v dc now bad=0 first="" ok
   while IFS=$'\t' read -r d k host ty v; do
-    dc="$(defaults_cmd "$host")"
+    dc="$(defaults_cmd "$host")"; ok=1
     # shellcheck disable=SC2086
     case "$ty" in
-      absent) $dc delete "$d" "$k" >/dev/null 2>&1 ;;
-      boolean) $dc write "$d" "$k" -bool "$([ "$v" = 1 ] && echo true || echo false)" ;;
-      integer) $dc write "$d" "$k" -int "$v" ;;
-      float) $dc write "$d" "$k" -float "$v" ;;
-      *) $dc write "$d" "$k" -string "$v" ;;
+      absent) $dc delete "$d" "$k" >/dev/null 2>&1 || true # already gone is fine; the read below decides
+        ! $dc read "$d" "$k" >/dev/null 2>&1 || ok=0 ;;
+      boolean) $dc write "$d" "$k" -bool "$([ "$v" = 1 ] && echo true || echo false)" >/dev/null 2>&1 || ok=0 ;;
+      integer) $dc write "$d" "$k" -int "$v" >/dev/null 2>&1 || ok=0 ;;
+      float) $dc write "$d" "$k" -float "$v" >/dev/null 2>&1 || ok=0 ;;
+      string) $dc write "$d" "$k" -string "$v" >/dev/null 2>&1 || ok=0 ;;
+      array | dictionary) [[ "$v" == b64:* ]] && $dc write "$d" "$k" "$(printf '%s' "${v#b64:}" | base64 -D 2>/dev/null)" >/dev/null 2>&1 || ok=0 ;;
+      *) ok=0 ;; # a type this undo cannot write back (data, date): say so, never write a string
     esac
+    if [ "$ok" -eq 1 ] && [ "$ty" != absent ]; then
+      # shellcheck disable=SC2086
+      now="$($dc read-type "$d" "$k" 2>/dev/null | sed -n 's/^Type is //p')"
+      [ "$now" = "$ty" ] || ok=0
+    fi
+    [ "$ok" -eq 1 ] || { bad=$((bad + 1)); [ -n "$first" ] || first="$d $k ($ty)"; }
   done <"$1"
+  [ "$bad" -eq 0 ] || { red "$bad recorded defaults were not restored (first: $first)"; return; }
 }
 
 # After a macOS major upgrade, dotfiles applies the managed defaults again, once.
-# The entry point compares `sw_vers -productVersion` with its own record.
+# The entry point compares `sw_vers -productVersion` with its own record. A
+# recording defaults logs each call as: host, then the arguments, tab-separated.
+# The upgrade run must write every managed key with its type, value and host,
+# except a key the owner opted out of in the skip list (domain key per line,
+# $DOTFILES_MACOS_DEFAULTS_SKIP). A minor update and a second run on the same
+# version must write nothing.
 check_defaults_upgrade_trigger() {
   [ -x "${DEFAULTS_REAPPLY%% *}" ] || { red "no defaults re-apply entry point ($DEFAULTS_REAPPLY)"; return; }
-  local t
+  [ -r "$DEFAULTS_JSON" ] || { incomplete "managed defaults list not readable: $DEFAULTS_JSON"; return; }
+  local t entries d k ty v host flag n=0 miss=0 first="" sd sk
   t="$(scratch)" || return; mkdir -p "$t/bin" "$t/home"
+  # The entry point runs in the scratch home, so "$HOME" in a value means that folder.
+  entries="$(HOME_DIR="$t/home" defaults_entries 2>/dev/null)"
+  [ -n "$entries" ] || { incomplete "managed defaults list has no entries"; return; }
   printf '#!/bin/bash\necho "${FIXTURE_OS:-26.1}"\n' >"$t/bin/sw_vers"
-  printf '#!/bin/bash\n[ "$1" = -currentHost ] && shift\necho "$*" >>"%s/writes"\n[ "$1" = read ] && exit 1\nexit 0\n' "$t" >"$t/bin/defaults"
+  cat >"$t/bin/defaults" <<EOF
+#!/bin/bash
+h=any; [ "\$1" = -currentHost ] && { h=current; shift; }
+{ printf '%s' "\$h"; printf '\t%s' "\$@"; echo; } >>"$t/calls"
+case "\$1" in read | read-type) echo "The domain/default pair of (\$2, \$3) does not exist" >&2; exit 1 ;; esac
+exit 0
+EOF
   chmod +x "$t/bin/sw_vers" "$t/bin/defaults"
-  # shellcheck disable=SC2086  # the entry point may carry arguments
-  (export HOME="$t/home" PATH="$t/bin:$PATH" FIXTURE_OS=15.6; $DEFAULTS_REAPPLY >/dev/null 2>&1) || { red "the re-apply entry point failed on its first run"; return; }
-  : >"$t/writes"
-  # shellcheck disable=SC2086
-  (export HOME="$t/home" PATH="$t/bin:$PATH" FIXTURE_OS=15.7; $DEFAULTS_REAPPLY >/dev/null 2>&1) || { red "the re-apply entry point failed on a minor update"; return; }
-  ! grep -qs '^write' "$t/writes" || { red "a minor macOS update re-applied defaults"; return; }
-  # shellcheck disable=SC2086
-  (export HOME="$t/home" PATH="$t/bin:$PATH" FIXTURE_OS=26.1; $DEFAULTS_REAPPLY >/dev/null 2>&1) || { red "the re-apply entry point failed on a major upgrade"; return; }
-  grep -qs '^write' "$t/writes" || { red "a major macOS upgrade did not re-apply the defaults"; return; }
+  # The owner opted out of the first managed key.
+  IFS=$'\t' read -r sd sk _ <<<"$entries"
+  printf '%s %s\n' "$sd" "$sk" >"$t/skip"
+  reapply() { # macOS version
+    : >"$t/calls"
+    # shellcheck disable=SC2086  # the entry point may carry arguments
+    (export HOME="$t/home" PATH="$t/bin:$PATH" FIXTURE_OS="$1" DOTFILES_MACOS_DEFAULTS_SKIP="$t/skip"; $DEFAULTS_REAPPLY >/dev/null 2>&1)
+  }
+  wrote() { awk -F'\t' '$2 == "write"' "$t/calls" | grep -c . || true; }
+  reapply 15.6 || { red "the re-apply entry point failed on its first run"; return; }
+  reapply 15.7 || { red "the re-apply entry point failed on a minor update"; return; }
+  [ "$(wrote)" -eq 0 ] || { red "a minor macOS update re-applied defaults"; return; }
+  reapply 26.1 || { red "the re-apply entry point failed on a major upgrade"; return; }
+  [ "$(wrote)" -gt 0 ] || { red "a major macOS upgrade did not re-apply the defaults"; return; }
+  ! awk -F'\t' -v d="$sd" -v k="$sk" '$2 == "write" && $3 == d && $4 == k { hit = 1 } END { exit !hit }' "$t/calls" \
+    || { red "the upgrade re-apply wrote $sd $sk, which the owner opted out of in the skip list"; return; }
+  while IFS=$'\t' read -r d k ty v host; do
+    [ "$d $k" != "$sd $sk" ] || continue
+    n=$((n + 1))
+    case "$ty" in bool) flag=-bool ;; int) flag=-int ;; float) flag=-float ;; *) flag=-string ;; esac
+    awk -F'\t' -v h="$host" -v d="$d" -v k="$k" -v f="$flag" -v v="$v" -v ty="$ty" '
+      $1 == h && $2 == "write" && $3 == d && $4 == k && $5 == f {
+        if (ty == "bool") { if ((v == "true" && $6 ~ /^(true|1|YES|yes)$/) || (v == "false" && $6 ~ /^(false|0|NO|no)$/)) hit = 1 }
+        else if (ty == "float") { diff = $6 - v; if ($6 ~ /^-?[0-9.eE+-]+$/ && diff < 1e-9 && diff > -1e-9) hit = 1 }
+        else if ($6 == v) hit = 1
+      }
+      END { exit !hit }' "$t/calls" \
+      || { miss=$((miss + 1)); [ -n "$first" ] || first="$d $k ($host host, $ty $v)"; }
+  done <<<"$entries"
+  [ "$miss" -eq 0 ] || { red "a major macOS upgrade re-applied only $((n - miss)) of $n managed defaults with their type, value and host (first missing: $first)"; return; }
+  reapply 26.1 || { red "the re-apply entry point failed on a second run"; return; }
+  [ "$(wrote)" -eq 0 ] || { red "a second run on the same macOS version wrote defaults again (a no-op run must write nothing)"; return; }
+}
+
+# X13 also retires bin/setup-dock, which puts three folder tiles in the Dock
+# (Applications, the repos folder, Downloads). They must still be there.
+check_dock_tiles() {
+  command -v defaults >/dev/null 2>&1 || { incomplete "defaults is not available"; return; }
+  local out f
+  out="$(defaults read com.apple.dock persistent-others 2>&1)" || {
+    grep -q 'does not exist' <<<"$out" || { incomplete "cannot read the Dock folder tiles: $(last_line "$out")"; return; }
+    red "the Dock has no folder tiles"; return; }
+  for f in "${DOCK_FOLDERS[@]}"; do
+    f="${f/#\~/$HOME_DIR}"; f="${f%/}"
+    grep -F '_CFURLString' <<<"$out" | grep -qF -e "\"file://$f/\"" -e "\"file://$f\"" -e "\"$f/\"" -e "\"$f\"" \
+      || { red "the Dock has no folder tile for $f"; return; }
+  done
 }
 
 # -- X14: App Store exclusions, on topgrade's step and on our kept script.
@@ -749,11 +1117,67 @@ check_ollama_owner() {
   done
 }
 
+# -- X16: the identity gate stays ours (gitleaks does not know the private names).
+# Its scanner must pass clean text and catch a made-up private name. The name is
+# built at run time and the real pattern file is never read (scratch home).
+check_identity_gate() {
+  local lib="$DOTFILES/lib/oss-readiness.sh" t word rc=0
+  [ -r "$lib" ] || { red "the identity gate scanner (lib/oss-readiness.sh) is gone"; return; }
+  t="$(scratch)" || return; mkdir -p "$t/home"
+  word="revampfixture$RANDOM$RANDOM"
+  printf 'plain notes, nothing private\n' >"$t/clean.txt"; printf 'a note about %s\n' "$word" >"$t/named.txt"
+  ( export HOME="$t/home"; unset OSS_READINESS_ENV_FILE
+    # shellcheck disable=SC1090
+    source "$lib" >/dev/null 2>&1
+    declare -F oss_readiness_scan_internal_refs >/dev/null || exit 3
+    export OSS_READINESS_INTERNAL_PATTERN="$word"
+    ! oss_readiness_scan_internal_refs "$t/clean.txt" >/dev/null 2>&1 || exit 4
+    oss_readiness_scan_internal_refs "$t/named.txt" >/dev/null 2>&1 || exit 5 ) || rc=$?
+  case "$rc" in
+    0) ;;
+    3) red "the identity gate has no scanner (oss_readiness_scan_internal_refs)" ;;
+    4) red "the identity gate flagged clean text" ;;
+    *) red "the identity gate missed a made-up private name" ;;
+  esac
+}
+
+# Who serves 11434: one "listener command<TAB>parent command" line per listener,
+# sorted. PIDs change on restart, so the record keeps commands only.
+# Take it before M7 with `ollama_owner_record > ~/.local/state/revamp/ollama-owner-before-M7.tsv`.
+# Returns 2 when lsof shows no listener (no rights to see it, or nothing serves).
+ollama_owner_record() {
+  local pids pid ppid c1 c2
+  pids="$(lsof -nP -a -iTCP:11434 -sTCP:LISTEN -t 2>/dev/null | sort -u)"
+  [ -n "$pids" ] || return 2
+  for pid in $pids; do
+    ppid="$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')"
+    c1="$(ps -ww -o comm= -p "$pid" 2>/dev/null)"
+    c2="$( [ -n "$ppid" ] && ps -ww -o comm= -p "$ppid" 2>/dev/null)"
+    printf '%s\t%s\n' "${c1:--}" "${c2:--}"
+  done | sort -u
+}
+
+# Ollama undo: LaunchAgent state equals its snapshot, the API answers, and the
+# process that serves the port is the one recorded before M7. An HTTP answer
+# alone passes whichever process serves, so the owner record decides.
+ollama_rollback_ok() { # launchd snapshot, owner record
+  [ -r "$2" ] && grep -q . "$2" || { incomplete "no Ollama owner record at $2"; return; }
+  launchd_rollback_ok "$1" || return
+  local out now
+  out="$(curl -fsS --max-time 3 http://127.0.0.1:11434/api/version 2>&1)" \
+    || { red "Ollama API does not answer on 11434"; return; }
+  jq -e '.version | type == "string" and length > 0' <<<"$out" >/dev/null 2>&1 \
+    || { red "port 11434 answers, but not as Ollama: $(last_line "$out")"; return; }
+  now="$(ollama_owner_record)" || { incomplete "lsof shows no listener on 11434 (no rights to see it?)"; return; }
+  diff -u "$2" - <<<"$now" >&2 || { red "the process serving 11434 is not the recorded owner"; return; }
+}
+
 # -- X16: gitleaks with our config passes clean text and catches a token.
 check_secret_scanner() {
   command -v gitleaks >/dev/null 2>&1 || { red "gitleaks is not installed"; return; }
   [ -r "$GITLEAKS_CONFIG" ] || { red "no gitleaks config at $GITLEAKS_CONFIG"; return; }
   [ -e "$DOTFILES/lib/gh-public-leak.sh" ] || { red "the identity gate (lib/gh-public-leak.sh) is gone"; return; }
+  check_identity_gate || return
   local t tok rc
   t="$(scratch)" || return; mkdir -p "$t/clean" "$t/token"
   printf 'plain notes, nothing secret\n' >"$t/clean/notes.txt"
@@ -864,6 +1288,46 @@ launchd_disabled_kept() {
   done <"$LAUNCHD_SNAPSHOT"
 }
 
+launchd_field() { # `launchctl print` output, field -> its top-level value (one tab deep)
+  awk -v k="$2" 'index($0, "\t" k " = ") == 1 && substr($0, 2, 1) != "\t" { print substr($0, length(k) + 5); exit }' <<<"$1"
+}
+
+# Gate before the dotfiles copy of memory maintenance is deleted: the job that
+# survives must be loaded with a schedule, finish a kickstarted run with exit 0,
+# and leave a new backup that `agentbrew memory verify-backup` passes.
+# Unlike every other check, this one runs the job once (it writes one backup),
+# so call it only at that deletion step.
+memory_maintain_survivor_ok() { # [label]
+  local label="${1:-$MAINTAIN_LABEL}" target out rc runs0 runs state code before path ok end
+  need_cmd launchctl || return
+  target="gui/$(id -u)/$label"
+  out="$(launchctl print "$target" 2>&1)"; rc=$?
+  case "$rc" in 0) ;; 113) red "$label is not loaded"; return ;; *) incomplete "launchctl print $label failed with $rc"; return ;; esac
+  grep -qE 'stream = com\.apple\.launchd\.calendarinterval|^[[:space:]]+run interval = [1-9]' <<<"$out" \
+    || { red "$label has no schedule trigger"; return; }
+  runs0="$(launchd_field "$out" runs)"; runs0="${runs0:-0}"
+  # shellcheck disable=SC2086  # the command carries its arguments
+  before="$($MEMORY_VERIFY_CMD 2>/dev/null | jq -r '.path // empty' 2>/dev/null)"
+  out="$(launchctl kickstart "$target" 2>&1)"; rc=$?
+  [ "$rc" -eq 0 ] || { red "launchctl kickstart $label exited $rc: $(last_line "$out")"; return; }
+  end=$(($(date +%s) + MAINTAIN_WAIT))
+  while :; do
+    out="$(launchctl print "$target" 2>&1)" || { incomplete "launchctl print $label failed after the kickstart"; return; }
+    runs="$(launchd_field "$out" runs)"; state="$(launchd_field "$out" state)"
+    [[ "${runs:-0}" =~ ^[0-9]+$ ]] && [ "${runs:-0}" -gt "$runs0" ] && [ "$state" = "not running" ] && break
+    [ "$(date +%s)" -lt "$end" ] || { red "$label did not finish a run within ${MAINTAIN_WAIT}s"; return; }
+    sleep "$MAINTAIN_POLL"
+  done
+  code="$(launchd_field "$out" "last exit code")"
+  [ "$code" = 0 ] || { red "$label run exited ${code:-with no code}"; return; }
+  # shellcheck disable=SC2086
+  out="$($MEMORY_VERIFY_CMD 2>&1)"; rc=$?
+  path="$(jq -r '.path // empty' <<<"$out" 2>/dev/null)"; ok="$(jq -r '.ok // empty' <<<"$out" 2>/dev/null)"
+  [ -n "$path" ] || { red "verify-backup named no backup: $(last_line "$out")"; return; }
+  [ "$path" != "$before" ] || { red "the run wrote no new backup (newest is still $path)"; return; }
+  [ "$rc" -eq 0 ] && [ "$ok" = true ] || { red "verify-backup fails on the new backup $path"; return; }
+}
+
 # ------------------------------------------------------------------- stories
 
 story_S01() {
@@ -875,24 +1339,6 @@ story_S01() {
     [ -n "$out" ] || bad="$bad $(basename "$r")"
   done
   [ -z "$bad" ] || { red "no pre-revamp-2026-12 tag on origin of:$bad"; return; }
-  dotfiles_bundle_ok || return
-}
-
-# Before the dotfiles history rewrite (D2), a bundle of every ref is made and
-# verified, so the old history can come back. Receipt header: date bundle sha256
-# head (the pre-rewrite main commit); the last row decides.
-dotfiles_bundle_ok() {
-  local row d b sum head
-  [ -r "$DOTFILES_BUNDLE_RECEIPT" ] || { red "no backup bundle of dotfiles history before the rewrite ($DOTFILES_BUNDLE_RECEIPT)"; return; }
-  [ "$(head -1 "$DOTFILES_BUNDLE_RECEIPT")" = $'date\tbundle\tsha256\thead' ] || { red "the dotfiles bundle receipt has the wrong header"; return; }
-  row="$(tail -n +2 "$DOTFILES_BUNDLE_RECEIPT" | grep . | tail -1)"
-  IFS=$'\t' read -r d b sum head <<<"$row"
-  b="${b/#\~/$HOME_DIR}"
-  [ -n "$b" ] && [ -f "$b" ] || { red "the dotfiles bundle named in the receipt is missing"; return; }
-  [ "$(shasum -a 256 "$b" | cut -d' ' -f1)" = "$sum" ] || { red "the dotfiles bundle does not match its checksum"; return; }
-  git -C "$DOTFILES" bundle verify "$b" >/dev/null 2>&1 || { red "git cannot verify the dotfiles bundle"; return; }
-  [[ "$head" =~ ^[0-9a-f]{7,40}$ ]] && git bundle list-heads "$b" 2>/dev/null | cut -d' ' -f1 | grep -q "^$head" \
-    || { red "the dotfiles bundle does not hold the recorded pre-rewrite head"; return; }
 }
 
 # Highest number of eval-only commits one skill got in one ISO week, last 4 weeks.
@@ -927,7 +1373,11 @@ clean_goals_28d() {
   local since
   [ -r "$GOAL_LOG" ] || return 1
   since="$(date -j -v-28d -f %F "$TODAY" +%F 2>/dev/null || date -d "$TODAY - 28 days" +%F 2>/dev/null)" || return 1
-  jq -rs --arg since "$since" --arg today "$TODAY" '[.[] | select(.outcome == "success" and (.finished | type) == "string"
+  # .finished must be a real calendar date: a string compare alone lets "2026-10-99" in.
+  jq -rs --arg since "$since" --arg today "$TODAY" '
+    def real_date: type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+      and (. as $d | try ((strptime("%Y-%m-%d") | mktime | strftime("%Y-%m-%d")) == $d) catch false);
+    [.[] | select(.outcome == "success" and (.finished | real_date)
     and .finished >= $since and .finished <= $today and (.skill_edits | type) == "number" and .skill_edits == 0)] | length' "$GOAL_LOG" 2>/dev/null
 }
 
@@ -1110,16 +1560,44 @@ REQUEST_JQ='def request_problems: ("Requested: https://github.com/" + $repo + "/
 # gh lists at most GH_LIMIT items; a full page means some were not read.
 gh_list_full() { [ "$(jq 'length' <<<"$1")" -ge "$GH_LIMIT" ]; }
 
+# gh pr list --json commits also asks for 100 authors of each of 100 commits per PR.
+# A page of 100 PRs is then 1,000,000 nodes, over GitHub's 500,000-node limit, and
+# the read fails (#1779). So merged-PR lists leave commits out, and this query reads
+# only the commit ids: 100 + 100 x 100 = 10,100 nodes a page. last: 100 keeps the
+# newest commits of a PR, the ones the judge rounds read.
+MERGED_PR_FIELDS=number,url,body,labels,createdAt,mergedAt,closingIssuesReferences,comments,headRefOid,statusCheckRollup
+PR_COMMITS_QUERY='query($q: String!, $endCursor: String) {
+  search(query: $q, type: ISSUE, first: 100, after: $endCursor) {
+    pageInfo { hasNextPage endCursor }
+    nodes { ... on PullRequest { number commits(last: 100) { nodes { commit { oid } } } } }
+  }
+}'
+# repo since gh-command...; a merged-PR list of that repo on stdin. Prints the list
+# with commits: [{oid}] on each PR. A listed PR the query did not return fails the
+# read, so no PR is judged with an empty commit list.
+add_pr_commits() {
+  local repo="$1" since="$2" pages
+  shift 2
+  pages="$("$@" api graphql --paginate -f q="repo:$repo is:pr is:merged merged:>=$since" -f query="$PR_COMMITS_QUERY")" || return 1
+  { cat; printf '\n%s\n' "$pages"; } | jq -c -s '.[0] as $prs | .[1:] as $pages
+    | if ($prs | type) != "array" or ($pages | length) == 0 or any($pages[]; (.data.search.nodes | type) != "array")
+      then error("no commit ids read")
+      else ([$pages[].data.search.nodes[] | select(.number != null) | {key: (.number | tostring), value: [.commits.nodes[] | {oid: .commit.oid}]}] | from_entries) as $c
+        | $prs | map(. + {commits: ($c[.number | tostring] // error("no commit ids for #\(.number)"))}) end'
+}
+
 story_S05() {
   need_cmd gh || return
   local repo json tasks since active rows num probs total=0 bad=0 old=0
   active="$(rollout_date judge_gate_active 2>&1)" || { incomplete "the judge gate is not on yet: $active"; return; }
   since="$(date -v-14d +%F)"
   for repo in "${GH_REPOS[@]}"; do
-    json="$(gh pr list -R "$repo" --state merged --limit "$GH_LIMIT" --search "merged:>=$since" --json number,url,body,labels,mergedAt,closingIssuesReferences,comments,commits,headRefOid,statusCheckRollup 2>&1)" \
+    json="$(gh pr list -R "$repo" --state merged --limit "$GH_LIMIT" --search "merged:>=$since" --json "$MERGED_PR_FIELDS" 2>&1)" \
       || { incomplete "gh could not list merged PRs in $repo: $(last_line "$json")"; return; }
     jq -e 'type == "array"' >/dev/null 2>&1 <<<"$json" || { incomplete "gh gave no PR list for $repo"; return; }
     ! gh_list_full "$json" || { incomplete "$repo has $GH_LIMIT or more merged PRs in 14 days; the rest were not read"; return; }
+    json="$(add_pr_commits "$repo" "$since" gh <<<"$json" 2>&1)" \
+      || { incomplete "gh could not read the commits of merged PRs in $repo: $(last_line "$json")"; return; }
     tasks="$(request_tasks "$repo" gh)" || { incomplete "could not read the complete tasks.md issue list for $repo"; return; }
     old=$((old + $(jq --arg since "$active" '[.[] | select((.mergedAt // "") < $since)] | length' <<<"$json")))
     rows="$(jq -r --arg bootstrap "$(bootstrap_url)" --arg bot "$JUDGE_BOT" --arg since "$active" --arg repo "$repo" --argjson tasks "$tasks" \
@@ -1443,11 +1921,35 @@ age_days() { jq -nr --arg d "$1" --argjson now "$STORY_NOW" '(($now - ($d | strp
 # a morning report up to 1 h late still passes, a missed one does not.
 REPORT_LIMIT_H=16
 REPORT_LIMIT_S=$((REPORT_LIMIT_H * 3600))
-# Gaps over the limit between publishes (and up to now) in the last 7 days.
-REPORT_GAPS_JQ='[(.history // []) | map(fromdateiso8601) | sort | . + [$now] | . as $t
-  | range(1; length) | select($t[.] > $now - 7 * 86400 and $t[.] - $t[. - 1] > $lim)] | length'
+report_slots() {
+  TZ="${REVAMP_DAILY_REPORT_TZ:-UTC}" python3 -c '
+import datetime as dt, json, os, sys, time
+time.tzset()
+start = dt.date.fromisoformat(os.environ["REVAMP_DAILY_REPORT_START"])
+now = int(sys.argv[1])
+def slot(day, hour):
+    return dt.datetime.combine(day, dt.time(hour)).timestamp()
+first = slot(start, 18)
+if now < first:
+    sys.exit(2)
+history = [dt.datetime.fromisoformat(t.replace("Z", "+00:00")).timestamp()
+           for t in json.load(sys.stdin)["history"]]
+today = dt.date.fromtimestamp(now)
+missed = 0
+for offset in range(8):
+    day = today - dt.timedelta(days=offset)
+    for hour in (9, 18):
+        due = slot(day, hour)
+        end = slot(day, 18) if hour == 9 else slot(day + dt.timedelta(days=1), 9)
+        # An open slot is not missed yet; the 16 h age check catches a late one first.
+        if due >= first and now - 604800 < due and end <= now:
+            missed += not any(due <= t < end and t <= now for t in history)
+print(missed)' "$STORY_NOW"
+}
 report_receipt() { # -> the receipt as one JSON line, or a RED or INCOMPLETE reason
-  local j
+  local j page
+  [ -n "${REVAMP_DAILY_REPORT_START:-}" ] || { incomplete "configure the reporting start date"; return; }
+  report_slots <<< '{"history":[]}' >/dev/null 2>&1 || { incomplete "waiting for the first evening or a valid schedule"; return; }
   [ -e "$DAILY_REPORT" ] || { red "no daily report has been published yet (no $DAILY_REPORT)"; return; }
   j="$(jq -c . "$DAILY_REPORT" 2>/dev/null)" && [ -n "$j" ] || { incomplete "the daily report receipt is empty or not valid JSON"; return; }
   jq -e --arg want "$DAILY_REPORT_URL" '.url | type == "string" and test("^https://claude\\.ai/(code/)?artifact/[A-Za-z0-9_-]{6,}$")
@@ -1458,6 +1960,9 @@ report_receipt() { # -> the receipt as one JSON line, or a RED or INCOMPLETE rea
   jq -e '.published as $pub | ($pub | fromdateiso8601) as $p | (.history | type == "array")
     and all(.history[]; type == "string" and fromdateiso8601 <= $p) and any(.history[]; . == $pub)' <<<"$j" >/dev/null 2>&1 \
     || { red "the daily report receipt has no valid published time and history"; return; }
+  [ -n "$DAILY_REPORT_URL" ] && [ -n "${REVAMP_DAILY_REPORT_READER:-}" ] || { incomplete "configure the private page and publication reader"; return; }
+  page="$("$REVAMP_DAILY_REPORT_READER" "$DAILY_REPORT_URL")" || { incomplete "could not read the published page"; return; }
+  jq -se --argjson receipt "$j" 'length == 1 and (.[0] | .url == $receipt.url and .published == $receipt.published)' <<<"$page" >/dev/null || { red "page publication differs from receipt"; return; }
   printf '%s\n' "$j"
 }
 story_S20() {
@@ -1466,8 +1971,8 @@ story_S20() {
   age=$((STORY_NOW - $(jq -r '.published | fromdateiso8601' <<<"$j")))
   [ "$age" -ge 0 ] || { red "the daily report time is in the future"; return; }
   [ "$age" -le "$REPORT_LIMIT_S" ] || { red "the daily report is $((age / 3600)) h $((age % 3600 / 60)) min old (limit $REPORT_LIMIT_H h)"; return; }
-  late="$(jq -r --argjson now "$STORY_NOW" --argjson lim "$REPORT_LIMIT_S" "$REPORT_GAPS_JQ" <<<"$j")"
-  [ "$late" -lt 2 ] || { red "the daily report was late (over $REPORT_LIMIT_H h) $late times in 7 days"; return; }
+  late="$(report_slots <<<"$j")"
+  [ "$late" -lt 2 ] || { red "the daily report missed $late slots in 7 days"; return; }
 }
 
 # The owner's own typed time on tooling falls (plan: "Your time"). The weeks must
@@ -1523,7 +2028,11 @@ newest_row() { # file key-column -> for each key, its newest row (date in column
 # Each agent's evidence file needs one line per tool in data/agent-tools.txt:
 #   revamp-tool-check: <agent> <tool> <revision> pass
 # An agent marker alone proves no tool works there.
-agent_tools() { grep -vE '^[[:space:]]*(#|$)' "$AGENT_TOOLS" 2>/dev/null; }
+# AGENT_TOOL_LIST (space separated) replaces the file for one call (check_task_hosts).
+agent_tools() {
+  if [ -n "${AGENT_TOOL_LIST:-}" ]; then tr ' ' '\n' <<<"$AGENT_TOOL_LIST"; return; fi
+  grep -vE '^[[:space:]]*(#|$)' "$AGENT_TOOLS" 2>/dev/null
+}
 tool_results_pass() { # env rev evidence
   local tool
   while read -r tool; do

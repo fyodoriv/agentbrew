@@ -27,7 +27,7 @@ Tests run on CI ([opt-out](docs/ci.md#tests-run-on-hosted-ci-only)).
 | Task queue lint | `node scripts/lint-tasks-stability.mjs TASKS.md` |
 | Hook fixtures | `bash scripts/run-hook-fixtures.sh` |
 | Inner-loop gate (what the diff can break); may say `merge-ready` | `npm run verify:changed` |
-| Full gate (hosted CI runs it per PR; `NO_CACHE=1` runs all) | `npm run verify` — in background |
+| Full gate, background (CI per PR; `NO_CACHE=1` runs all) | `heavy-run --no-pause npm run verify` |
 | Repo checkup (doctor, gate, metrics, speed, audit) | `npm run checkup` |
 | Install e2e (scratch HOME) | `npm run test:install-e2e` (gates run it on install paths) |
 | Build | `npm run build` ([native receipts](docs/plans/source-build-prebuilt-764.md)) |
@@ -68,6 +68,7 @@ maps each rule to its check. Other files cite these numbers.
 8. Org-specific content goes to the `agentbrew-<org>` overlay, never into shared code or `src/catalog.yaml`.
 8a. New skills go to a source repo or `skill-plugins/workflow/`, not `skill-plugins/dev/`.
 8b. Career-data features belong to careerbrew; agentbrew only deploys their commands from careerbrew's source. Never hand-copy a repo-owned command.
+8c. New workflows are plain `SKILL.md` folders. Add no command-to-skill generator.
 9. Keep the CLI small. Add a visible command only for a distinct user problem.
 10. Write tasks as outcomes ("users can do X"), with the why.
 11. Scout while you work: file bugs, stale docs, and gaps as new GitHub issues.
@@ -75,12 +76,10 @@ maps each rule to its check. Other files cite these numbers.
 13. Commits use conventional headers (`type: description`, <= 72 chars). Never bypass the hook.
 14. Publishing outside `fyodoriv/agentbrew` (npm, releases, other repos, Slack, Jira) needs explicit approval in the current session.
 15. Never mock `expandHome` as identity in a test that writes files.
-16. Performance is a gate: `npm run perf:gate` must pass; new hot-path commands join `scripts/perf-budget.tsv`. [Details](docs/observability.md#performance-gate).
+16. Performance is a gate: `npm run perf:gate` must pass; new hot-path commands join `scripts/perf-budget.tsv`.
 
 Also: no counts of agents, skills, tests, or files in docs or comments.
-Windsurf and Devin were removed; Augment is frozen (keep it, never fix it).
-
-Keep removed agents out. See the [retirement note](README.md#supported-agents).
+Windsurf and Devin were removed: keep them out ([note](README.md#supported-agents)). Augment is frozen (keep it, never fix it).
 
 ## Gotchas
 
@@ -126,7 +125,7 @@ Keep removed agents out. See the [retirement note](README.md#supported-agents).
 
 ## Docs upkeep
 
-- Every behavior change updates its docs in the same PR. The routing table names the doc.
+- Update routed docs with behavior changes. See the public [feature guide](docs/feature-guide.md).
 - A gotcha that cost you time goes into `## Gotchas` in the same PR, or becomes a test or lint.
 - Every PR body has a `## Docs` section: the docs you changed, or `Docs: none — <reason>`. The opt-in hook `gh-pr-body-requires-docs` enforces it.
 - A new top-level `docs/*.md` file needs a row in [`docs/README.md`](docs/README.md). `src/docs/agent-guide-contract.test.ts` checks it, this file, and the README opening.

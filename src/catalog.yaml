@@ -613,7 +613,7 @@ skills:
     recommended: false
 
   - name: quota-sprint
-    description: "Use unused weekly Codex quota on a capped backlog sprint in Orca worktrees. Checkpoint before reset and resume at lower effort."
+    description: "Pace Orca backlog workers against Codex, Claude and Kimi subscription limits. Checkpoint before reset and resume at lower effort."
     source: fyodoriv/agentbrew
     category: workflow
     recommended: false

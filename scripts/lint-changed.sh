@@ -8,6 +8,7 @@
 # install, `npx biome` fetches and runs an unrelated npm package named
 # "biome". The full gate (`npm run verify`) still checks the whole tree.
 # Check relative named imports in JavaScript tests when source changes.
+# Check that a changed skill evals.json only appends (lint-eval-history.mjs).
 #
 # Usage: npm run lint:changed [-- <biome check args>]
 #   e.g. npm run lint:changed -- --write
@@ -38,6 +39,10 @@ done < <(
 )
 if "$has_source_changes"; then
   node "$script_dir/check-orphan-tests.mjs"
+fi
+# Skill evals are append-only: an old entry must keep its bytes.
+if { git diff --name-only "$base"; git ls-files --others --exclude-standard; } | grep -qE '(^|/)evals/evals\.json$'; then
+  node "$script_dir/lint-eval-history.mjs" --base "$base"
 fi
 if [[ "${#files[@]}" == 0 ]]; then
   echo "lint:changed: no changed source files"

@@ -15,6 +15,25 @@ Instead, `bash revamp/metrics.sh due` prints when the numbers were last sent. It
 Agents run it at the start of revamp work. When it says `due`, they suggest a new run to the owner, then a look at the dashboard.
 The last send time is kept on this Mac in `~/.local/state/revamp/metrics-last-sync`.
 
+### Repeat dry runs are fast
+
+Most of a run is GitHub reads: merged PRs, open issues, CI runs and open PRs of every repo.
+Each run keeps the reads that worked in `~/.cache/revamp/gh/` (owner-only files; they hold PR and issue text and never leave this Mac).
+
+- A `--dry-run` reuses a kept read that is under 10 minutes old. It then prints `N GitHub reads reuse an answer under 600 s old`.
+- A send (no `--dry-run`) always reads GitHub again, so the numbers in PostHog are as new as their timestamp.
+- A kept read answers only the same `gh` command line: the same repo, dates, page limit and fields. A failed read is never kept.
+- `REVAMP_GH_CACHE_TTL=<seconds>` changes the 10 minutes; `0` reads GitHub every time and keeps nothing. `REVAMP_GH_CACHE_DIR` moves the folder.
+- Files older than a day are deleted by the next run.
+
+Reads that do not go through `gh` (git, npm, brew) and the career-ops pin check are not kept.
+
+### Merged-PR commits are a second, small read
+
+The merged-PR list leaves out `commits`. With it, `gh pr list` asks GitHub for 100 authors of each of 100 commits of each of 100 PRs a page. That is 1,000,000 nodes, over GitHub's 500,000-node limit, so every read failed (#1779).
+Story S05 and `prs_14d_two_judges_pct` need the commit ids. They read them with one GraphQL search per repo (`PR_COMMITS_QUERY` in `tests/helpers.bash`): 10,100 nodes a page, the newest 100 commits of each PR.
+A listed PR that this search does not return makes S05 incomplete and the gauge unreadable. It is never judged with no commits.
+
 ## What is sent
 
 Two events, both content-free:
@@ -67,7 +86,7 @@ Targets marked "trend" have no fixed end value. They should move in the stated d
 | S17 | fixes upstream cost less than keeping them ourselves | `upstream_contributions_merged` | 4 of 4 | a PR open 6 weeks with no review: fall back and keep ours |
 | S18 | the replace list is real only when the old code is gone | `core_rows_old_path_left` | 0 | — (data only; S13–S17 carry the pivots) |
 | S19 | plans in issues stay current; plan files go stale | `plan_files_in_repos`, `plan_issues` | 0 files; ≥ 1 issue per repo | — (data only) |
-| S20 | the owner steers by one page at 9 am and 6 pm (R3), so a missed report means a missed pivot | `daily_report_age_h` (one decimal), `daily_report_late_7d` | ≤ 16 h at every check (night gap: 15 h); 0 late in 7 days | `daily_report_late_7d` ≥ 2: the reporter is not reliable, so make it a step of every merge. No first report by day 1 evening: no revamp PR merges until it exists |
+| S20 | the owner steers by one page at 9 am and 6 pm (R3), so a missed report means a missed pivot | `daily_report_age_h` (one decimal), `daily_report_late_7d` | ≤ 16 h at every check (night gap: 15 h); 0 missed slots in the past 7 days | `daily_report_late_7d` ≥ 2: the reporter is not reliable, so schedule it, also with no merge. No first report by day 1 evening: no revamp PR merges until it exists |
 | S21 | less upkeep saves owner time (baseline: mean minutes in the last four complete weeks ending by the locked change) | `owner_minutes_week_4w` (mean of the latest 4 weeks, all on or after the locked first rule change, not rounded; an early signal) | both 4-week means below baseline and ≤ 230 across 8 post-change weeks | > 270 after 4 weeks of new rules: stop cutting tooling and ask where the time goes |
 | S22 | checking each tool in all seven agents catches "works in Claude only" before a deletion | `agent_envs_passing` (newest row decides; evidence names the agent, commit and each tool in `data/agent-tools.txt`) | 7 of 7 within 30 days | below 7 when an M8 batch is ready: hold the batch; an agent cannot run a check for 2 milestones: name it unsupported in the plan instead of counting it |
 | S23 | a rehearsed restore makes the deletions in M6, M7 and M8 safe | `restore_rehearsal_age_days` (newest row per target decides, and the LaunchAgent restore rehearsal counts too) | ≤ 30 before each deletion batch | unreadable or > 30 days when a deletion PR is ready: hold it; 1 or more newest rows not identical: no deletion until a full rerun passes |
@@ -90,6 +109,14 @@ These answer "are our repos going well?" outside any one story.
 | `owner_decisions_open` | execution never waits on the owner by surprise; every wait has a due date (`decisions.tsv`) | a count to read, not a target: each pending row closes by its due date |
 | `owner_decisions_overdue` | the same, past the due date | 0; pivot: 1 or more, so the daily report puts it first and the blocked stream stops |
 
+## Daily report checks
+
+These rule checks go in the daily report, not to PostHog.
+
+| Rule | Theory | Check | Success | Pivot |
+|---|---|---|---|---|
+| N10 (#1700) | a fix within 8 hours on the same files belongs in the original PR, so a daily list of split fixes cuts them | `bash revamp/split-fixes.sh` lists each split fix of the last 7 days: a `fix` or `revert` PR, opened after an earlier PR in the same repo merged, merged at most 8 hours after it, on one of its files. Exit 1 when it finds one; exit 2 when GitHub cannot be read (never 0) | 0 a week by week 2 (baseline 2026-12-12: 6 in 7 days) | more than 2 a week after week 2: make it a merge-gate check |
+
 ## Not measured yet
 
 Two guards have no data source yet. Each has a task with a milestone, so neither is forgotten:
@@ -109,4 +136,4 @@ At each milestone review:
 4. Never fix a number by changing its gauge. A gauge change needs its own PR, with the reason.
 
 The PostHog tiles are defined in [`posthog-tiles.json`](posthog-tiles.json). `bash revamp/posthog-dashboard.sh` creates or updates them. It needs the owner's personal key in the Keychain (service `agentbrew`, account `posthog_personal_key`).
-Tiles show each gauge by its plain label (the `LABELS` table in `posthog-dashboard.sh`); a test fails when a gauge has none. `apply` deletes tiles whose name is no longer defined, and exits 3 when the API refuses a delete. `check [--run rNNN]` marks a chart with one day of data as "no trend yet", and exits 4 when a tile query fails or returns no rows; when the saved dashboard's tiles or queries differ from these definitions; or when the run (default: the last send) is missing a gauge or story, came from a dirty or unknown suite revision, or holds values in PostHog that differ from `metrics.sh`'s local copy of that send (`~/.local/state/revamp/metrics-last-sent.jsonl`). A run sent before this copy existed cannot pass `check`; send again.
+Tiles show each gauge by its plain label (the `LABELS` table in `posthog-dashboard.sh`); a test fails when a gauge has none. `apply` deletes tiles whose name is no longer defined, and exits 3 when the API refuses a delete. `check [--run rNNN]` marks a chart with one day of data as "no trend yet", and exits 4 when a tile query fails or returns no rows; when the saved dashboard's tiles or queries differ from these definitions; or when the run (default: the last send) is missing a gauge or story, came from a dirty or unknown suite revision, has a row whose PostHog `suite_rev` differs from the sent one (dirty, missing, mixed or foreign), or holds values in PostHog that differ from `metrics.sh`'s local copy of that send (`~/.local/state/revamp/metrics-last-sent.jsonl`). A run sent before this copy existed cannot pass `check`; send again.

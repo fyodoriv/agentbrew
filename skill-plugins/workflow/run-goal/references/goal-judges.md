@@ -31,7 +31,7 @@ contract is back or the retro says not met.
 | `RUN_GOAL_JUDGE_MIN` | 8 | the owner sets another bar for this machine |
 | `RUN_GOAL_JUDGE_COUNT` | 3 | never lower it to pass a goal |
 | `RUN_GOAL_JUDGE_MODELS` | 2 | model families needed among the allowed ones; lower it only when fewer families can run (then say so in the report) |
-| `RUN_GOAL_JUDGE_ALLOWED_FAMILIES` | `sonnet haiku` | model families a judge or the overseer may run on (spaces or commas); only the owner adds an expensive one |
+| `RUN_GOAL_JUDGE_ALLOWED_FAMILIES` | `sonnet haiku codex` | model families a judge or the overseer may run on (spaces or commas); only the owner adds an expensive one. `codex` is an official Codex judge run (section 2) |
 | `RUN_GOAL_JUDGE_ROUNDS` | 2 | only the owner sets it (this machine or one session), to spend more tokens on judging |
 | `RUN_GOAL_JUDGE_SLACK` | 1 | points one judge may sit under the minimum while every other judge meets it (needs 3 or more judges); 0 means every judge meets the minimum |
 | `RUN_GOAL_JUDGE_FOCUSED` | 4 | focused re-judges allowed per goal (a state judged by only some judges) |
@@ -252,6 +252,24 @@ scored it 4, 5 and 4.
    it as a round. Re-judge with a fresh Agent, within the round cap. A file pointer ("read this prompt file and follow it") or one added line, even a safety note, is a changed prompt: paste the printed text itself. A judge prompt cannot tell the judge to keep off a browser you share with it, so stop using that browser (Playwright MCP and the like) until every judge has reported: a judge's navigation wipes your page state, and yours wipes its. Never run practice judges
    (judge markers without the header, or `claude -p` with a judge prompt):
    the hook counts both as a used round.
+   **Codex judges** (for example the owner's Astra judges) run as one
+   foreground Bash call each, the printed prompt as a quoted heredoc body:
+
+   ```bash
+   codex exec -m <model> -c model_reasoning_effort=high -s read-only - 2>/dev/null <<'EOF'
+   <the printed prompt, unchanged>
+   EOF
+   ```
+
+   Nothing may come before or after it (only a `timeout N` prefix), the tag
+   must be quoted, and the only options allowed are `-m`, `-s`, `-C`,
+   `--color`, `-c model=`, `-c model_reasoning_effort=`,
+   `--skip-git-repo-check`, and `--ephemeral`. The hook then checks it like
+   an Agent judge, as model family `codex`. Run it in the foreground: a
+   background run's output never reaches the transcript. Any other shape
+   with a verdict is an unofficial run. Three Codex judges are one family:
+   the owner sets `RUN_GOAL_JUDGE_MODELS=1` for that panel, or mixes in a
+   Sonnet or Haiku judge.
    Run every judge on a cheap model, never an expensive one: set `model`
    to `sonnet` or `haiku` on each call, and use both (for example `sonnet`,
    `haiku`, `sonnet`). Opus and Fable judges block, to save tokens. An Agent
@@ -270,10 +288,11 @@ Cache: <full path of the judge file>
 State: <state token>
 ```
 
-The hook counts only `Agent` or `Task` results and their background
-notifications (bold field names are fine). Your own text and other Bash
-output never count. An Agent call without the header, or a `claude -p`,
-`codex exec`, or `ollama run` Bash call, whose result holds a filled-in
+The hook counts only `Agent` or `Task` results, their background
+notifications, and official Codex judge runs (bold field names are fine).
+Your own text and other Bash output never count. An Agent call without the
+header, or a `claude -p`, `ollama run`, or other `codex exec` Bash call,
+whose result holds a filled-in
 verdict block, is an unofficial run: it uses up one round of
 `RUN_GOAL_JUDGE_ROUNDS`, so practice runs cannot farm scores. A code review
 that only quotes the template returns no verdict, so it is free. The block

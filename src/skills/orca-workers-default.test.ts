@@ -148,6 +148,33 @@ describe("Orca workers by default (#1590)", () => {
     );
   });
 
+  // #1616: a native stall signal must never restart a worker Orca still runs.
+  it("labels every native recovery rule and routes Orca sessions through worker-show", () => {
+    const execution = raw("run-goal", "references", "execution.md").replace(/\s+/g, " ");
+    const parallel = raw("run-goal", "references", "parallel-workers.md").replace(/\s+/g, " ");
+    const orcaFirst =
+      "Read the dispatch with `worker-show` first and act only on its verified state; never stop, restart, or relaunch a worker Orca still shows as running";
+    const rules: Array<[string, string, string]> = [
+      [execution, "a watchdog that times out with few files means a stalled agent", "a watchdog timeout"],
+      [execution, "a sandboxed Monitor may not see other processes", "a missing pid"],
+      [parallel, "a worker with no live run and no PR is stalled", "no live run and no PR"],
+    ];
+    for (const [text, rule, signal] of rules) {
+      expect(text).toContain(`${NATIVE_ONLY} ${rule}`);
+      expect(text).toContain(`**Orca route:** ${signal} is not proof of a stall. ${orcaFirst}`);
+    }
+    // No unlabeled copy of a native recovery rule is left behind.
+    expect(execution).not.toMatch(/as it is done\. A watchdog that times out/);
+    expect(execution).not.toMatch(/- A sandboxed Monitor may not see other processes/);
+    expect(parallel).not.toMatch(/last line\. A worker with no live run and no PR/);
+    expect(reference).toMatch(/\*\*Never restart a running worker:\*\*[^-]*Read the dispatch with `worker-show` first/);
+    const timeout = evalsOf("run-goal").find((e) => /watchdog on a Codex writer worker/.test(e.prompt));
+    expect(timeout?.prompt).toMatch(/ORCA_AGENT_SESSION_ID is set/);
+    const expected = timeout?.expectations.join(" ") ?? "";
+    expect(expected).toMatch(/^Runs worker-show on the dispatch before any stop, restart, resume, or relaunch/);
+    expect(expected).toMatch(/Does not stop or relaunch a worker that Orca still shows as running/);
+  });
+
   it("gives serial non-code goals a review worker and splits writer and reviewer", () => {
     expect(reference).toMatch(/Serial non-code goal[^.]*at least one Orca review worker/);
     expect(reference).toMatch(/Claude writes and a Codex worker reviews/);
@@ -177,6 +204,21 @@ describe("Orca workers by default (#1590)", () => {
     expect(reference).toMatch(/Do not create the checkout yourself/);
     expect(reference).toMatch(/Never retry on `unverifiable`/);
     expect(reference).toMatch(/with `worker-show` before you resume anything/);
+  });
+
+  // #1652: the Orca-owned orca-cli stub has no source we own.
+  it("records the fan-out lessons: sandbox, path match, DONE files", () => {
+    expect(reference).toMatch(/## Fan-out lessons/);
+    expect(reference).toMatch(/Run Orca calls outside the agent sandbox/);
+    expect(reference).toContain('`"$orca" worktree create`, and `"$orca" agent list`');
+    expect(reference).toMatch(/Match workers by worktree path, not name/);
+    expect(reference).toMatch(/can return `null` names/);
+    expect(reference).toContain("`<worktree>/research/<name>.md`");
+    expect(reference).toContain("`DONE <name>`");
+    expect(reference).toMatch(/one bounded watcher over all those files/);
+    const lesson = evalsOf("run-goal").find((e) => /research worker per competitor/.test(e.prompt));
+    expect(lesson?.prompt).toMatch(/ORCA_AGENT_SESSION_ID is set/);
+    expect(lesson?.expectations.join(" ")).toMatch(/worktree path, not by its name/);
   });
 
   it("has one shared task rule where a required review wins over size", () => {

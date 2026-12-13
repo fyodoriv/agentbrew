@@ -5,7 +5,8 @@ import { loadCatalog } from "../catalog/types.js";
 import { keepsClaudePermissions } from "../core/claude-permissions.js";
 import type { Context } from "../core/context.js";
 import { createContext } from "../core/context.js";
-import { errorMessage } from "../core/errors.js";
+import { ConfigError, errorMessage } from "../core/errors.js";
+import { throwUnparsableFiles } from "../core/json-strict-read.js";
 import type { Logger } from "../core/logger.js";
 import { logSkipped } from "../core/logger.js";
 import { buildMcpmClientList, MCP_INTERSECTION_AGENTS, STDIO_ONLY_MCP_AGENTS } from "../core/mcp-agent-map.js";
@@ -20,7 +21,7 @@ import {
   type EndpointRepairKind,
   sweepMcpEndpointRepairs,
 } from "../mcp/endpoint-repair.js";
-import { readMcpJson, writeMcpJson } from "../mcp/mcp.js";
+import { readMcpJsonStrict, writeMcpJson } from "../mcp/mcp.js";
 import { filterInvalidServers } from "../mcp/mcp-validation.js";
 import { computeMcpmBridgeFingerprint } from "../mcp/mcpm-bridge-fingerprint.js";
 import {
@@ -412,7 +413,7 @@ export function syncWithAdapter(
     managedNames?: Set<string>;
     canPrune?: McpFormatAdapter["isPrunable"];
   },
-): { added: number; updated: number; pruned: number; error?: string } {
+): { added: number; updated: number; pruned: number; error?: string; unparsable?: ConfigError } {
   const dryRun = options?.dryRun ?? false;
   const mcpKey = options?.mcpKey ?? "mcpServers";
   const expanded = expandHome(configPath);
@@ -446,7 +447,8 @@ export function syncWithAdapter(
         adapter.writeEntries(expanded, entries, mcpKey);
       }
     } catch (err) {
-      return { added: 0, updated: 0, pruned: 0, error: `write failed: ${errorMessage(err)}` };
+      const unparsable = err instanceof ConfigError ? { unparsable: err } : {};
+      return { added: 0, updated: 0, pruned: 0, error: `write failed: ${errorMessage(err)}`, ...unparsable };
     }
 
     // Post-write readback: verify the config file is parseable and contains expected servers.
@@ -489,6 +491,7 @@ function getConfiguredServerNames(config: Record<string, unknown>, mcpKey = "mcp
 interface SyncMcpPermissionsOptions {
   dryRun?: boolean;
   deployedServerNames?: Iterable<string>;
+  managedNames?: ReadonlySet<string>;
   mcpKey?: string;
 }
 
@@ -498,7 +501,7 @@ export function syncMcpPermissions(
   options: SyncMcpPermissionsOptions = {},
 ): number {
   const expanded = expandHome(configPath);
-  const config = readMcpJson(expanded);
+  const config = readMcpJsonStrict(expanded);
   const existing = getPermissionAllowList(config);
   const deployedServerNames = options.deployedServerNames ?? [];
   const desiredNames = new Set([
@@ -511,7 +514,7 @@ export function syncMcpPermissions(
   const toAdd = [...desiredPermissions].filter((permission) => !existingPermissions.has(permission));
   const pruned = existing.filter((entry) => {
     const match = MCP_PERMISSION_PATTERN.exec(entry);
-    return !match || desiredNames.has(match[1]);
+    return !match || !options.managedNames?.has(match[1]) || desiredNames.has(match[1]);
   });
   const updated = [...pruned, ...toAdd];
 
@@ -553,7 +556,7 @@ function syncSingleAgent(
   agent: AgentConfig,
   servers: McpServer[],
   options: { dryRun: boolean; prune: boolean; managedNames: Set<string> },
-): { name: string; added: number; updated: number; pruned: number; error?: string } {
+): { name: string; added: number; updated: number; pruned: number; error?: string; unparsable?: ConfigError } {
   if (!agent.mcpConfig) return { name: agent.name, added: 0, updated: 0, pruned: 0 };
 
   try {
@@ -593,21 +596,31 @@ function readDeployedServerNames(agent: AgentConfig): string[] {
   }
 }
 
+/** Returns the permission files left unchanged because they do not parse. */
 function syncDetectedMcpPermissions(
   agents: AgentConfig[],
   servers: McpServer[],
   dryRun: boolean,
   keepClaudePermissions: boolean,
-): void {
+  managedNames: ReadonlySet<string>,
+): ConfigError[] {
+  const unparsable: ConfigError[] = [];
   for (const agent of getMcpPermissionAgents(agents)) {
     if (!agent.mcpPermissionsConfig) continue;
     if (agent.name === "claude-code" && keepClaudePermissions) continue;
-    syncMcpPermissions(agent.mcpPermissionsConfig.file, servers, {
-      dryRun,
-      deployedServerNames: readDeployedServerNames(agent),
-      mcpKey: agent.mcpKey,
-    });
+    try {
+      syncMcpPermissions(agent.mcpPermissionsConfig.file, servers, {
+        dryRun,
+        managedNames,
+        deployedServerNames: readDeployedServerNames(agent),
+        mcpKey: agent.mcpKey,
+      });
+    } catch (error) {
+      if (!(error instanceof ConfigError)) throw error;
+      unparsable.push(error);
+    }
   }
+  return unparsable;
 }
 
 /** Carve-out: shared (per-agent output line; same shape across all carve-outs). */
@@ -1028,7 +1041,13 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
   );
   warnOpenCodeDroppedEnv(detectedAgents, servers, log, quiet);
   runStdioOnlyRemotePrune(state.agents, managedNames, log, { dryRun, quiet });
-  syncDetectedMcpPermissions(state.agents, servers, dryRun, keepsClaudePermissions(state));
+  const unparsable = syncDetectedMcpPermissions(
+    state.agents,
+    servers,
+    dryRun,
+    keepsClaudePermissions(state),
+    managedNames,
+  );
   const totals = aggregateAndLogResults(agentResults, log, { quiet, verbose, dryRun });
 
   // Post-sync sweep: rewrite bare `${VAR}` → `${VAR:-}` in every detected agent's MCP
@@ -1061,6 +1080,10 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
     const externalNames = state.externalMcpServers?.length ? new Set(state.externalMcpServers) : undefined;
     await logSyncSummary(totals, { dryRun, discover, externalNames }, detectedAgents.length, servers, log);
   }
+  throwUnparsableFiles([
+    ...agentResults.flatMap((result) => (result.unparsable ? [result.unparsable] : [])),
+    ...unparsable,
+  ]);
 }
 
 /** Taken after every sync write, so the next sync compares against the

@@ -273,6 +273,51 @@ expect "host-served claim blocks when a symlinked plugin folder ships the SKILL.
 rm -rf "$HOSTHOME/.claude/plugins"
 TX="$TX_SAVE"
 
+# Issue 1626: a met goal may close with zero skill edits, and a low-severity
+# learning waits in the weekly batch file instead of its own commit.
+CLOSE_OK='Accomplished: A\nWhy useful: B\nNext task: C\n'
+TX_SAVE="$TX"
+TX="$ROOT/met.jsonl"
+jq -cn '{type:"assistant",message:{content:[{type:"tool_use",name:"Skill",input:{skill:"run-goal"}}]}}' >"$TX"
+jq -cn '{type:"assistant",message:{content:[{type:"tool_use",name:"Skill",input:{skill:"write-changelog"}}]}}' >>"$TX"
+touch "$RUN_GOAL_STATE_DIR/met1.contract.md"
+printf -- '%b' "- write-changelog: goal met, no edit\n- run-goal: goal met, no edit\nGoal result: met (3/3 met)\n${CLOSE_OK}" >"$RUN_GOAL_STATE_DIR/met1.retro.md"
+expect "met goal with 'goal met, no edit' for every skill allows" 0 "$(run met1)"
+printf -- '%b' "- write-changelog: goal met, no edit\n- run-goal: goal met, no edit\n**Goal result:** Met (3/3)\n${CLOSE_OK}" >"$RUN_GOAL_STATE_DIR/met1.retro.md"
+expect "bold Met Goal result counts as met" 0 "$(run met1)"
+touch "$RUN_GOAL_STATE_DIR/met2.contract.md"
+printf -- '%b' "- write-changelog: goal met, no edit\n- run-goal: goal met, no edit\nGoal result: partly met (2/3, 1 task filed: #9)\n${CLOSE_OK}" >"$RUN_GOAL_STATE_DIR/met2.retro.md"
+expect "partly met goal still needs an update per skill" 2 "$(run met2)"
+touch "$RUN_GOAL_STATE_DIR/met3.contract.md"
+printf -- '%b' "- write-changelog: goal met, no edit\n- run-goal: goal met, no edit\nGoal result: in progress (waiting on CI)\n" >"$RUN_GOAL_STATE_DIR/met3.retro.md"
+expect "'goal met, no edit' before a met Goal result blocks" 2 "$(run met3)"
+touch "$RUN_GOAL_STATE_DIR/met4.contract.md"
+printf -- '%b' "- write-changelog: goal met, no edit\nGoal result: met\n${CLOSE_OK}" >"$RUN_GOAL_STATE_DIR/met4.retro.md"
+expect "met goal still lists every skill used (run-goal missing blocks)" 2 "$(run met4)"
+BATCH="$RUN_GOAL_STATE_DIR/retro-batch.md"
+rm -f "$BATCH"
+touch "$RUN_GOAL_STATE_DIR/batch1.contract.md"
+printf -- '%b' "- write-changelog: fixed, commit 4a0ac04\n- run-goal: weekly batch\n" >"$RUN_GOAL_STATE_DIR/batch1.retro.md"
+expect "weekly batch without a batch entry blocks" 2 "$(run batch1)"
+printf -- '- 2026-12-12 write-changelog: add an eval for X\n' >"$BATCH"
+expect "weekly batch with only another skill's entry blocks" 2 "$(run batch1)"
+printf -- '- 2026-12-12 run-goal: add an eval for the met-goal close (agentbrew skill-plugins/workflow/run-goal)\n' >>"$BATCH"
+expect "weekly batch with the skill's batch entry allows" 0 "$(run batch1)"
+touch "$RUN_GOAL_STATE_DIR/batch2.contract.md"
+printf -- '%b' "- write-changelog: fixed, commit 4a0ac04\n- run-goal: weekly batch\nGoal result: blocked (needs a token)\n${CLOSE_OK}" >"$RUN_GOAL_STATE_DIR/batch2.retro.md"
+expect "weekly batch also counts on a goal that is not met" 0 "$(run batch2)"
+rm -f "$BATCH"
+touch "$RUN_GOAL_STATE_DIR/met5.contract.md"
+printf -- '%b' "- write-changelog: goal met, no edit\n- run-goal: goal met, no edit\nGoal result: met\n" >"$RUN_GOAL_STATE_DIR/met5.retro.md"
+out="$(jq -cn --arg s met5 --arg p "$TX" '{hook_event_name:"Stop",session_id:$s,transcript_path:$p}' | bash "$SCRIPT" 2>&1)"
+case "$out" in *"closeout is missing"*) r=1 ;; *) r=0 ;; esac
+expect "met goal with no edits still needs the closeout" 1 "$r"
+touch "$RUN_GOAL_STATE_DIR/met6.contract.md"
+out="$(jq -cn --arg s met6 --arg p "$TX" '{hook_event_name:"Stop",session_id:$s,transcript_path:$p}' | bash "$SCRIPT" 2>&1)"
+case "$out" in *"goal met, no edit"*"weekly batch"*) r=1 ;; *) r=0 ;; esac
+expect "block message names both no-edit routes" 1 "$r"
+TX="$TX_SAVE"
+
 # Closeout: a finished goal (a final Goal result) also needs Accomplished:,
 # Why useful: and Next task: lines; a mid-goal "in progress" retro does not.
 SKILLS_OK='- write-changelog: fixed, commit 4a0ac04\n- run-goal: new eval, PR #130\n'

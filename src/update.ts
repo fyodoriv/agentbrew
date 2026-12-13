@@ -42,6 +42,7 @@ interface UpdateOptions {
   only?: string;
   skillName?: string;
   requestedSkills?: readonly string[];
+  pruneGlobalAgentfileSkills?: boolean;
 }
 
 type RefreshStatus = "refreshed" | "unchanged" | "skipped" | "failed";
@@ -394,8 +395,8 @@ function refreshCatalogRulesIfNeeded(isDryRun: boolean): void {
 }
 
 /** Apply the dropped-skill prune from the global Agentfile before skills are refreshed. */
-function pruneDroppedGlobalAgentfileSkills(state: AgentBrewState, dryRun: boolean): void {
-  if (dryRun) return;
+function pruneDroppedGlobalAgentfileSkills(state: AgentBrewState, options?: UpdateOptions): void {
+  if (options?.dryRun || options?.pruneGlobalAgentfileSkills === false) return;
   const agentfile = loadAgentfile(expandHome("~/.config/agentbrew"));
   if (!agentfile) return;
   const pruned = pruneDroppedAgentfileSkills(agentfile, state, {
@@ -440,7 +441,7 @@ export async function update(options?: UpdateOptions): Promise<void> {
   }
 
   // 2. Prune skills the global Agentfile dropped, so step 3 does not copy them back
-  if (selectedModules.has("skills")) pruneDroppedGlobalAgentfileSkills(state, isDryRun);
+  if (selectedModules.has("skills")) pruneDroppedGlobalAgentfileSkills(state, options);
 
   // 3. Re-index all sources (pulls latest via git)
   const sources = getStateSources(state);

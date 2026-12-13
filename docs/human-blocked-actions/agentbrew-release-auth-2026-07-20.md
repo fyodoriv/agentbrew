@@ -97,6 +97,7 @@ Resolved on 2026-12-13 by GitHub issue #1467. No human step remains for a
 GitHub Release: `release-on-need.yml` tags and releases `main` after every
 check on it passes, with no version-bump commit. npm publishing is retired
 (npm stays frozen until the Homebrew install works), so `npm login` and the
-OTP are no longer needed. The one open owner step is the
-`HOMEBREW_TAP_TOKEN` secret (revamp decision D3); until it exists, releases
-skip the Homebrew formula with a notice.
+OTP are no longer needed. The owner added the `HOMEBREW_TAP_TOKEN` secret
+(revamp decision D3) on 2026-12-13, so each release also writes
+`Formula/agentbrew.rb` in `fyodoriv/homebrew-tap`, creating it on the first
+release. A fork without the secret skips the formula with a notice.

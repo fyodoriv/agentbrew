@@ -160,7 +160,7 @@ while :; do
       print_failure "$name" "$job" "$link"
       n=$(grep -c . <<<"$failed")
       [ "$n" -gt 1 ] && echo "($((n - 1)) more failed already; --rest lists them.)"
-      echo "The run keeps going ($pending job(s) still running). Fix this failure, then run the same command with --rest to collect the other failures before you push."
+      echo "The run keeps going ($pending job(s) still running). Fix this failure, then run the same command with --rest in the background, with a background timeout of at least $TIMEOUT s (this watcher's --timeout), to collect the other failures before you push."
       exit 1
     fi
 

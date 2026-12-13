@@ -21,6 +21,8 @@ The full and changed-file lint commands include shipped skill scripts in
 | Build check on a `v*` tag push (`publish.yml`, read-only) | Every tag push | Not needed |
 | npm publish | Never | By hand, with 2FA |
 
+The macOS full gate installs Homebrew coreutils so quota-sprint exercises its real GNU timeout deadlines during worker launch and cleanup.
+
 Hosted runners can start jobs with SIGPIPE ignored. A pipe that relies on
 it to stop, such as `tr </dev/urandom | head -c 36`, then hangs until the
 job timeout. Bound the input first: `head -c 4096 /dev/urandom | tr ...`.
@@ -226,8 +228,8 @@ uses local Git refs.
 
 Merge only when every hosted check on the pull request is green. Never merge on a pending or red check. Wait on the `CI` run for your head commit by its ID:
 `gh run list --repo fyodoriv/agentbrew --workflow CI --commit "$(git rev-parse HEAD)"`, then
-`bash hooks/lib/ci-watch-fail-fast.sh <run-id> --repo fyodoriv/agentbrew` in the background
-(deployed as `~/.claude/codeassist/hooks-scripts/lib/ci-watch-fail-fast.sh`). `--commit` needs the full
+`bash hooks/lib/ci-watch-fail-fast.sh <run-id> --repo fyodoriv/agentbrew` in the background,
+with a Bash tool timeout of at least 2700000 ms (deployed as `~/.claude/codeassist/hooks-scripts/lib/ci-watch-fail-fast.sh`). `--commit` needs the full
 SHA. Without `--repo`, the watcher uses `GH_REPO`, then the git origin of the current folder;
 it needs no network call for this. A TLS or network error (for example the x509 error
 `gh` gets in the agent sandbox) makes it exit 3 at once with the cause; run it outside the sandbox. If the list is empty, the run does not exist yet: wait and list again. Do not start
@@ -248,8 +250,12 @@ names the watcher.
 1. The watcher exits 1 on the first failed job and prints its failed log lines. It never
    cancels the run, so the other jobs keep going.
 2. Reproduce that failure locally with the failing step's command, and fix the cause.
-3. Before you push, run the same watcher command with `--rest`. It waits for the other jobs
-   and lists every failure. Fold them into the same fix, then push once.
+3. Before you push, run the same watcher command with `--rest`, in the background. It waits
+   for the other jobs and lists every failure. Fold them into the same fix, then push once.
+   Give the background run a time limit at least as long as the watcher's own limit
+   (`--timeout`, default 2700 s). The hook blocks a background watcher whose limit
+   (a `timeout N` wrapper, `--timeout`, or else the 2700 s default) is longer than the
+   tool's background limit (default 1800 s).
 4. Never push an empty commit to start the run again.
 
 ## Turn it off or on

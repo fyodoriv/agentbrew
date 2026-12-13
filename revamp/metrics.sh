@@ -201,12 +201,21 @@ merged_prs_json() {
   if [ -n "$cache" ] && [ -s "$cache" ]; then cat "$cache"; return; fi
   for r in "${GH_REPOS[@]}"; do
     page="$(ghq pr list -R "$r" --state merged --search "merged:>=$(days_ago "$1")" --limit "$GH_LIMIT" \
-      --json number,url,labels,body,createdAt,mergedAt,closingIssuesReferences,comments,commits,headRefOid,statusCheckRollup)" || return 1
+      --json "$MERGED_PR_FIELDS")" || return 1
     not_full "$page" || return 1
     page="$(jq -c --arg repo "$r" 'map(. + {repo:$repo})' <<<"$page")" || return 1
     out="$(json_concat "$out" "$page")" || return 1
   done
   [ -z "$cache" ] || printf '%s' "$out" >"$cache"
+  printf '%s' "$out"
+}
+merged_prs_with_commits() { # days -> merged_prs_json with each PR's commit ids (the judge rule needs them)
+  local r prs page out='[]'
+  prs="$(merged_prs_json "$1")" || return 1
+  for r in "${GH_REPOS[@]}"; do
+    page="$(jq -c --arg r "$r" 'map(select(.repo == $r))' <<<"$prs" | add_pr_commits "$r" "$(days_ago "$1")" ghq)" || return 1
+    out="$(json_concat "$out" "$page")" || return 1
+  done
   printf '%s' "$out"
 }
 g_prs_merged_14d() { merged_prs_json 14 | jq -e 'length'; }
@@ -228,7 +237,7 @@ g_prs_14d_two_judges_pct() {
   # merged head, over PRs merged since the locked judge_gate_active date only.
   local v active
   active="$(rollout_date judge_gate_active 2>/dev/null)" || return 1
-  v="$(merged_prs_json 14 | jq -e --arg bootstrap "$(bootstrap_url)" --arg bot "$JUDGE_BOT" --arg since "$active" "$PR_GATE_JQ"' [.[] | select(in_cohort)]
+  v="$(merged_prs_with_commits 14 | jq -e --arg bootstrap "$(bootstrap_url)" --arg bot "$JUDGE_BOT" --arg since "$active" "$PR_GATE_JQ"' [.[] | select(in_cohort)]
     | if length == 0 then error("none") else ([.[] | select([judge_problems] | length == 0)] | length) * 100 / length end')" || return 1
   dec1 "$v"
 }
@@ -421,7 +430,7 @@ g_daily_report_late_7d() {
   j="$(report_receipt 2>/dev/null)" || return 1
   # A receipt from the future cannot say how late the report was: unreadable, never 0.
   [ "$(jq -r '.published | fromdateiso8601' <<<"$j")" -le "$STORY_NOW" ] || return 1
-  jq -r --argjson now "$STORY_NOW" --argjson lim "$REPORT_LIMIT_S" "$REPORT_GAPS_JQ" <<<"$j"
+  report_slots <<<"$j"
 }
 g_owner_minutes_week_4w() { owner_minutes_mean; }
 g_agent_envs_passing() {

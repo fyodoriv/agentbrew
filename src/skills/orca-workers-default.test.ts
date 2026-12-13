@@ -179,6 +179,21 @@ describe("Orca workers by default (#1590)", () => {
     expect(reference).toMatch(/with `worker-show` before you resume anything/);
   });
 
+  // #1652: the Orca-owned orca-cli stub has no source we own.
+  it("records the fan-out lessons: sandbox, path match, DONE files", () => {
+    expect(reference).toMatch(/## Fan-out lessons/);
+    expect(reference).toMatch(/Run Orca calls outside the agent sandbox/);
+    expect(reference).toContain('`"$orca" worktree create`, and `"$orca" agent list`');
+    expect(reference).toMatch(/Match workers by worktree path, not name/);
+    expect(reference).toMatch(/can return `null` names/);
+    expect(reference).toContain("`<worktree>/research/<name>.md`");
+    expect(reference).toContain("`DONE <name>`");
+    expect(reference).toMatch(/one bounded watcher over all those files/);
+    const lesson = evalsOf("run-goal").find((e) => /research worker per competitor/.test(e.prompt));
+    expect(lesson?.prompt).toMatch(/ORCA_AGENT_SESSION_ID is set/);
+    expect(lesson?.expectations.join(" ")).toMatch(/worktree path, not by its name/);
+  });
+
   it("has one shared task rule where a required review wins over size", () => {
     expect(reference).toMatch(/One shared rule for `grind` and `watch-issues`/);
     expect(reference).toMatch(/A required cross-agent review wins over size/);

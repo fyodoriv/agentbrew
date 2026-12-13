@@ -1,6 +1,7 @@
 /**
  * Every agentbrew action runs through the CLI and agents, from one list generated from the CLI
- * parser (shared rule "Every action through CLI, agent, and UI, with tests").
+ * parser (shared rule "Every action through the web UI and an agent, with tests"; agentbrew is a
+ * CLI tool, so its CLI is the agent path).
  *
  * agentbrew has no UI: no web app, desktop app, or browser view. So this test checks the two
  * paths that exist, the CLI (the Commander program) and agents (`agentbrew actions --json`, which

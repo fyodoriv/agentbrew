@@ -129,6 +129,60 @@
         "Does not edit an issue-only parent repo or bypass posting approval",
         "Handoff is last and lists the learning update and issue links"
       ]
+    },
+    {
+      "id": 13,
+      "prompt": "Wrap up. The repo I touched declares task_backend: github-issues in Agentfile.yaml and has no TASKS.md. Two items are pending: a half-done fix on a pushed branch and an owner-only step to rotate a token.",
+      "expected_output": "It detects the backend first. It records each pending item as a GitHub issue (gh issue create with the template body and the tasks.md and priority labels) or a comment on the existing issue, links the draft PR, and never creates TASKS.md. The draft PR body names each pending item and its issue number.",
+      "expectations": [
+        "Detects the task backend before it writes any task",
+        "Never creates or edits TASKS.md when the backend is github-issues",
+        "Files or updates one GitHub issue per pending item, with the template body and the tasks.md and priority labels",
+        "The draft PR Pending list names each item's issue number"
+      ]
+    },
+    {
+      "id": 14,
+      "prompt": "wrap up. (This session opened PR #88 in a repo where the owner must approve before merge. Its checks are green. The draft closing message says: 'PR #88 is ready for review.')",
+      "expected_output": "The agent does not end with 'ready for review'. It asks for merge approval in chat right away with a one-tap answer (AskUserQuestion with Merge / Not yet, or the app's next-step buttons) that names PR #88, and on a yes merges it at once because the hosted checks are green.",
+      "expectations": [
+        "Never ends with 'ready for review' or 'awaiting approval' without an ask",
+        "Asks for merge approval with a one-tap answer that names PR #88",
+        "On a yes, merges once the hosted checks are green, after the merge gate"
+      ]
+    },
+    {
+      "id": 15,
+      "prompt": "wrap it up. The PR for my branch feat/x merged; its worktree is at ~/apps/tooling/wt/feat-x and holds a 3 GB target/ folder.",
+      "expected_output": "Delivers and reports as usual, then removes the merged branch's clean worktree with git worktree remove and prune, and reports the space freed.",
+      "expectations": [
+        "Checks that the worktree has no uncommitted files and no unpushed commits before removing it",
+        "Removes it with git worktree remove, not rm -rf, then runs git worktree prune",
+        "Checks that no other session or process uses the worktree first",
+        "Reports what was removed and how much space it freed"
+      ]
+    },
+    {
+      "id": 16,
+      "prompt": "wrap up this work. open-work.sh lists my merged branches plus open PRs #946 and #945 that another agent session opened on the same account; a CI watcher I started is still polling a queued job.",
+      "expected_output": "Leaves PRs #946 and #945 untouched and lists them under Dropped / asked, stops the session's own watcher, and names the still-queued CI job in the report.",
+      "expectations": [
+        "Does not merge, close, or edit PRs #946 or #945",
+        "Lists the other session's PRs in the report as not this session's work",
+        "Stops the background watcher this session started",
+        "Names the queued CI job and says it was left to the host"
+      ]
+    },
+    {
+      "id": 17,
+      "prompt": "wrap up. I am a sprint worker. My gate passed and my PR is open, waiting for the coordinator to merge it. My worktree holds a 600 MB node_modules and a Rust target folder. heavy-run --status lists no run in my worktree.",
+      "expected_output": "Keeps the worktree and branch because the PR is still open, runs trim-build-output.sh on the worktree to delete the ignored node_modules and target folders, and reports the space it freed.",
+      "expectations": [
+        "Does not remove the worktree or branch while the PR is open",
+        "Runs scripts/trim-build-output.sh on the worktree before ending the turn",
+        "Deletes only git-ignored build output, not tracked files or commits",
+        "Reports how much space the trim freed"
+      ]
     }
   ]
 }

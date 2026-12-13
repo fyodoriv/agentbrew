@@ -602,11 +602,30 @@ describe("refreshInstalledSkills", () => {
     expect(mockCopySkillFromCache).not.toHaveBeenCalled();
   });
 
-  it("skips local sources", () => {
-    const source = makeSource({ type: "local" });
-    mockGetSourceCachePath.mockReturnValue("/cache/local");
+  // #1494: a skill installed with `install <name> --from <local dir>` is a copy, so it must follow edits.
+  it("re-copies a skill installed from a local source folder", () => {
+    const source = makeSource({ url: "/src/skills/demo", type: "local", skillsInstalled: ["demo"] });
+    mockGetSourceCachePath.mockReturnValue("/src/skills/demo");
+    mockCopySkillFromCache.mockReturnValue("/installed/demo");
     const results = refreshInstalledSkills([source]);
-    expect(results).toHaveLength(0);
+    expect(results).toEqual([{ source: "/src/skills/demo", skill: "demo", status: "refreshed" }]);
+    expect(mockCopySkillFromCache).toHaveBeenCalledWith("/src/skills/demo", "demo");
+  });
+
+  it("reads a local source folder itself on a dry run, not a cache directory", () => {
+    const source = makeSource({ url: "/src/skills/demo", type: "local", skillsInstalled: ["demo"] });
+    mockGetSourceCachePath.mockReturnValue("/src/skills/demo");
+    const results = refreshInstalledSkills([source], { dryRun: true });
+    expect(results).toEqual([{ source: "/src/skills/demo", skill: "demo", status: "refreshed" }]);
+    expect(mockCopySkillFromCache).not.toHaveBeenCalled();
+  });
+
+  it("leaves a local copy alone when a remote source owns the same name", () => {
+    const local = makeSource({ url: "/src/skills/debug", type: "local", skillsInstalled: ["debug"] });
+    const remote = makeSource({ url: "user/repo", skillsInstalled: ["debug"] });
+    mockGetSourceCachePath.mockReturnValue("/cache/any");
+    const results = refreshInstalledSkills([local], undefined, [], [local, remote]);
+    expect(results).toEqual([{ source: "/src/skills/debug", skill: "debug", status: "skipped" }]);
     expect(mockCopySkillFromCache).not.toHaveBeenCalled();
   });
 

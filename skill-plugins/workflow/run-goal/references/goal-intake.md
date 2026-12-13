@@ -74,7 +74,9 @@ what the judges check, with the `/ship-it` step that does the work.
 2. **Green and reviewed.** (Steps 6–6a.) Every related PR passes its
    hosted checks at its current head. A fresh-context reviewer read
    its diff before merge. A child session's brief asks for that review and its
-   verdict. A PR merged without one stays "partly met".
+   verdict. A PR merged without one stays "partly met". It reaches "met"
+   when a reviewer reads its merged diff. Each finding must ship in a fix
+   PR that is green and reviewed before merge.
 3. **Merged.** (Step 7.) Under a cited approval, with every
    required review approved. Never bypass a check. Without an approval,
    park the merge and ask once at the end; if nothing else is left,
@@ -98,6 +100,14 @@ what the judges check, with the `/ship-it` step that does the work.
 The metric is the before/after number from step 5. Pick it and take its
 baseline before the first merge.
 
+Re-read each PR's state live before any merge step: another session may
+have merged it. Then claim "Merged" from the host's merge record. If the
+"before" sample on the default branch already shows the change, that sample
+proves the merge, not a baseline. Take the baseline again on the merge
+commit's parent. The owner's own `/goal deliver` overrides an earlier "do not
+merge" from a coordinator or a worker brief, only for this session's own PRs
+and still under criterion 3's approval rule.
+
 `/goal ship follow ups` (also "ship the follow-ups", "close the follow-ups")
 is a full goal too. It means: close every item on the last message's
 **Follow-ups:** line. Expand it into the contract without asking what it
@@ -116,6 +126,22 @@ means:
    fresh read-only run of the check the item named.
 
 The metric is open follow-ups: baseline the count on that line, target 0.
+
+`/goal learn from this session and improve <app or feature>` is a full goal
+too. Do not ask what to learn. Mine this session's transcript first, read only:
+
+1. **List the lessons.** Each user correction, each hand fix of data a
+   command lost or broke, each tool or site that refused you, and each fact
+   you had to look up twice. Quote the moment for each one.
+2. **One criterion per lesson.** A tool bug ends as a red-then-green test
+   and a fix. A judgment lesson ends as a skill rule plus an eval case that
+   fails without it. A lesson with no machine check is dropped or filed as a
+   task, with one sentence why.
+3. **Data first.** Before code, check the live data the session touched
+   still holds what the user decided. Restore anything a buggy command
+   overwrote.
+
+The metric is session lessons with a test or eval: baseline 0, target all.
 
 ## Special cases
 

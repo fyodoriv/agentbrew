@@ -50,8 +50,9 @@
 # out, or set it to `general-purpose`: a fork shares the runner's context and
 # a custom agent type brings its own system prompt. A judge that got a
 # SendMessage after launch does not count. An unofficial judge run (an
-# Agent call without the header, or `claude -p`/`codex exec`/`ollama run` in
-# Bash, whose result holds a filled-in verdict block) uses up one round of
+# Agent call without the header, or `claude -p`, `ollama run`, or a `codex
+# exec` that is not an official Codex judge run (below) in Bash, whose result
+# holds a filled-in verdict block) uses up one round of
 # the cap: practice runs would let the runner tune the work to the judges.
 # A review that only quotes the template returns no verdict, so it is free.
 #
@@ -63,12 +64,23 @@
 #     Cache: <judge dir>/<judge id>.md
 #     State: <token>
 #
-# Only results of `Agent` or `Task` calls and their background notifications
-# after the last `/goal <condition>` command count. A result with two or more
+# Only results of `Agent` or `Task` calls, their background notifications,
+# and official Codex judge runs after the last `/goal <condition>` command
+# count. An official Codex judge run is one foreground Bash call
+# `codex exec [-m <model>] [-c model_reasoning_effort=<v>] [-s read-only]
+# - 2>/dev/null <<'EOF'`, the exact prompt as the heredoc body, then `EOF`
+# (the options allowed are listed in lib/goal-judge-verdicts.jq). It is
+# checked like an Agent judge (exact prompt, State, one verdict, calibration
+# line) and counts as model family `codex`; any other `codex exec` with a
+# verdict is unofficial. A result with two or more
 # blocks counts for none. Two verdicts from one judge for one state is a
-# re-roll and fails. Judges must use at least `RUN_GOAL_JUDGE_MODELS` (3)
-# model families (opus, sonnet, haiku, fable), and none may run the runner's
-# own family (a call with no `model` counts as the runner's): no self-judging.
+# re-roll and fails. Judges and the overseer run only on allowed model families
+# (`RUN_GOAL_JUDGE_ALLOWED_FAMILIES`, default `sonnet haiku codex`): an Opus or
+# Fable judge blocks, to save tokens; Codex runs on the owner's separate
+# Codex plan, so the owner's Codex judges count. Judges use at least `RUN_GOAL_JUDGE_MODELS` (2)
+# families. When the runner's family is not cheap, a call with no `model`
+# counts as the runner's and blocks; a cheap runner may share its family with
+# judges, which still start with a fresh context.
 # Each judge gets a review role (refuter, spec auditor, first-time user) that
 # goal-judge-prompt.sh picks from the state token, so the runner cannot choose
 # it. Every counted verdict is appended to `<state dir>/goal-judge-history.tsv`
@@ -77,7 +89,10 @@
 #
 # **Rounds**: the judge prompts in the transcript freeze the judge set, each
 # rubric hash, and the contract hash at the goal's first round; a goal gets
-# `RUN_GOAL_JUDGE_ROUNDS` distinct judged states. Only the latest round can
+# `RUN_GOAL_JUDGE_ROUNDS` (2) distinct judged states. When the cap is used up
+# below the bar, the block says to file each unmet finding as a task and write
+# `Goal result: partly met (N tasks filed: <ids>)`, which ends the gate; it
+# never asks the owner for another round. Only the latest round can
 # pass: reverting the work to an earlier passing state after a failing round
 # blocks. The state token ignores trailing spaces, line endings, and
 # end-of-file blank lines, so such an edit is the same state and judging it
@@ -102,9 +117,8 @@
 # lenient runner-written judge file (the rubric floor, the cap-below-bar and
 # steering checks, and the field-standard rule limit it), a paraphrased
 # practice run with no marker, steering phrased in words the steering
-# check does not list, up to three rounds bought by small real edits, rounds
-# counted per /goal command (a new /goal on the same work starts a new cap),
-# and a runner that edits the installed hook files. A block counter that
+# check does not list, up to two rounds bought by small real edits, and
+# a runner that edits the installed hook files. A block counter that
 # cannot be written falls back to $TMPDIR, then gives up (partly met) at once,
 # so the hook never blocks forever; a wait counter that cannot be written
 # never excuses a met claim.
@@ -116,9 +130,14 @@
 #   - RUN_GOAL_JUDGE_DIR: judge cache. Default `$HOME/.config/agentbrew/goal-judges`.
 #   - RUN_GOAL_JUDGE_MIN: lowest passing score. Default 8.
 #   - RUN_GOAL_JUDGE_COUNT: judges needed. Default 3.
-#   - RUN_GOAL_JUDGE_MODELS: different judge model families needed. Default 3.
-#   - RUN_GOAL_JUDGE_ROUNDS: judging rounds allowed per goal. Default 3.
-#     The owner can raise it for one goal from chat: a message of their own,
+#   - RUN_GOAL_JUDGE_MODELS: different judge model families needed. Default 2.
+#   - RUN_GOAL_JUDGE_ALLOWED_FAMILIES: model families a judge or the overseer
+#     may run on, split by spaces or commas. Default `sonnet haiku codex`
+#     (never the expensive Claude ones). An all-Codex panel is one family:
+#     set RUN_GOAL_JUDGE_MODELS=1 for it, or mix in a Sonnet or Haiku judge.
+#   - RUN_GOAL_JUDGE_ROUNDS: judging rounds allowed per contract. Default 2,
+#     to save judge tokens. Only the owner sets it. The owner can also raise
+#     it for one goal from chat: a message of their own,
 #     after the /goal line, that starts with "approve round N" (cap N) or
 #     "approve N more rounds" (cap +N). Tool results, hook feedback, meta and
 #     summary lines never count, so the runner cannot approve itself.
@@ -146,13 +165,22 @@ readonly CLAIM_AWK='function norm(l) { l = tolower(l); gsub(/[*_`]/, "", l); sub
 function result(l) { return norm(l) ~ /^goal result([^a-z]|$)/ }
 function claim(l,  r) { l = norm(l)
   if (l !~ /^goal result([^a-z]|$)/) return 0
-  r = substr(l, 12); sub(/^[^a-z]*/, "", r); gsub(/-/, " ", r)
+  r = substr(l, 12); sub(/^[^a-z]*/, "", r)
+  if (punctuated_incomplete(r)) return 0
+  gsub(/-/, " ", r)
   if (r ~ /^(partly met|partially met|not met|not yet met|unmet|failed|abandoned|cancelled|canceled|stopped)([^a-z]|$)/) {
     sub(/^(partly met|partially met|not met|not yet met|unmet|failed|abandoned|cancelled|canceled|stopped)/, "", r)
     return rest(r) }
   if (r !~ /^(in progress|blocked|impossible|pending)([^a-z]|$)/) return 1
   sub(/^(in progress|blocked|impossible|pending)/, "", r)
   return rest(r) }
+# Match the whole result before any reasons or counts are removed.
+function punctuated_incomplete(r) {
+  return r ~ /^blocked on (pr|issue) #[0-9]+[[:space:].]*$/ ||
+    r ~ /^blocked on (the )?[a-z0-9]+\047s (2fa code|approval)[[:space:].]*$/ ||
+    r ~ /^not met:[[:space:]]*(owner|user) approval (needed|required)[[:space:].]*$/ ||
+    r ~ /^partly met:[[:space:]]*criteria +[0-9]+ *- *[0-9]+ +(are +)?met[[:space:].]*$/ ||
+    r ~ /^partly met;[[:space:]]*judges? scored [0-7](\.[0-9]+)? *\/ *10[[:space:].]*$/ }
 # What may follow a not-met or waiting word: counts go first ("3/5 met",
 # "3 of 5 criteria met"), then any success word left claims met ("blocked
 # on 2FA and done"), then one "on|by|until|for <what>" tail may stay.
@@ -192,6 +220,7 @@ function rest(r,  n) {
   n = "(criteria|criterion|items?|steps?|parts?)"
   gsub("(" n ")? *[0-9]+( *(,|and|&|or) *[0-9]+)* *((of|/) *[0-9]+ *)?(" n " *)?(are |is )?(not met|met|done|blocked|open|left)", "", r)
   gsub(/(the )?rest (is |are )?(blocked|open|left|pending|not met)|lowest( score)? [0-9.]+ *\/ *10/, "", r)
+  gsub(/[0-9]+ (follow-up )?(tasks?|issues?) filed[: ]*((#[0-9]+|[a-z]+-[0-9]+)[ ,]*(and )?)*/, "", r)
   if (success(r)) return 1
   sub(/^[^a-z0-9]*(on|by|until|for) [a-z0-9 ._\/-]+$/, "", r)
   return extra(r) }
@@ -218,14 +247,15 @@ STATE_DIR="${RUN_GOAL_STATE_DIR:-$HOME/.cache/agentbrew/run-goal}"
 JUDGE_DIR="${RUN_GOAL_JUDGE_DIR:-$HOME/.config/agentbrew/goal-judges}"
 MIN="${RUN_GOAL_JUDGE_MIN:-8}"
 NEED="${RUN_GOAL_JUDGE_COUNT:-3}"
-MODELS="${RUN_GOAL_JUDGE_MODELS:-3}"
-ROUNDS="${RUN_GOAL_JUDGE_ROUNDS:-3}"
+MODELS="${RUN_GOAL_JUDGE_MODELS:-2}"
+ALLOWED=" $(printf '%s' "${RUN_GOAL_JUDGE_ALLOWED_FAMILIES:-sonnet haiku codex}" | tr -s ', \t\n' '    ' | sed 's/^ //; s/ $//') "
+ROUNDS="${RUN_GOAL_JUDGE_ROUNDS:-2}"
 FOCUSED="${RUN_GOAL_JUDGE_FOCUSED:-4}"
 SLACK="${RUN_GOAL_JUDGE_SLACK:-1}"
 case "$MIN" in "" | *[!0-9.]*) MIN=8 ;; esac
 case "$NEED" in "" | *[!0-9]*) NEED=3 ;; esac
-case "$MODELS" in "" | *[!0-9]*) MODELS=3 ;; esac
-case "$ROUNDS" in "" | *[!0-9]*) ROUNDS=3 ;; esac
+case "$MODELS" in "" | *[!0-9]*) MODELS=2 ;; esac
+case "$ROUNDS" in "" | *[!0-9]*) ROUNDS=2 ;; esac
 case "$FOCUSED" in "" | *[!0-9]*) FOCUSED=4 ;; esac
 case "$SLACK" in "" | *[!0-9]*) SLACK=1 ;; esac
 CONTRACT="$STATE_DIR/$SESSION_ID.contract.md"
@@ -246,7 +276,7 @@ VJQ="$__HOOK_LIB_DIR/goal-judge-verdicts.jq"
 # and the owner's words), so a session with no goal exits after that grep;
 # then one full jq pass.
 parse() { [ -z "$TRANSCRIPT" ] || ROWS="$(hook_jq -R -r -n --argjson canon "$1" --arg lib "$LIB_REAL" \
-  --arg contract "$CONTRACT" --arg mode all -f "$VJQ" <"$TRANSCRIPT" 2>/dev/null || true)"; }
+  --arg contract "$CONTRACT" --arg contract_sha "$NOW_CONTRACT" --arg mode all -f "$VJQ" <"$TRANSCRIPT" 2>/dev/null || true)"; }
 G_ACTIVE=0
 G_ROW=""
 SEL=""
@@ -362,12 +392,22 @@ fi
 PROWS="$(printf '%s\n' "$ROWS" | awk -F'\t' '$1=="P"')"
 # A full round judges every judge; a state that judged fewer is a focused
 # re-judge of the failing judge(s), counted against its own cap.
-read -r NR_ROUNDS NR_FOCUSED <<<"$(printf '%s\n' "$PROWS" | sed '/^$/d' | awk -F'\t' -v nj="${NJ:-0}" '!seen[$5 FS $3]++ { n[$5]++ } END { f = 0; p = 0; for (k in n) { if (n[k] >= nj) f++; else p++ } print f, p }')"
+# Earlier scopes supply only full rounds on the same contract.
+read -r NR_ROUNDS NR_FOCUSED <<<"$(printf '%s\n' "$ROWS" | awk -F'\t' -v nj="${NJ:-0}" '
+  $1 == "H" && $2 >= nj { full++ }
+  $1 == "P" && !seen[$5 FS $3]++ { judges[$5]++ }
+  END {
+    for (state in judges) {
+      if (judges[state] >= nj) full++
+      else focused++
+    }
+    print full+0, focused+0
+  }')"
 [ "${NR_FOCUSED:-0}" -gt "$FOCUSED" ] &&
   add "this goal used $NR_FOCUSED focused re-judges (a state judged by only some judges); the cap is $FOCUSED (RUN_GOAL_JUDGE_FOCUSED); run a full round instead"
 NR_ROUNDS=$((NR_ROUNDS + UROWS))
 [ "$NR_ROUNDS" -gt "$ROUNDS" ] &&
-  add "this goal used $NR_ROUNDS judging rounds ($UROWS of them unofficial: a judge call without the prompt header, or claude -p/codex exec/ollama run in Bash, whose result holds a verdict); the cap is $ROUNDS (more rounds farm for a lucky score; only the owner can raise it, by typing a message that starts with: approve round $((NR_ROUNDS)))"
+  add "this goal used $NR_ROUNDS judging rounds ($UROWS of them unofficial: a judge call without the prompt header, or claude -p/codex exec/ollama run in Bash, whose result holds a verdict); the cap is $ROUNDS (more rounds farm for a lucky score and burn tokens); do not judge again or ask for more rounds: file one task per unmet judge finding (each overseer blocker and open Path to 8 item) in the repo's task backend, after a duplicate search, each with Hypothesis, Measurement, Success, Pivot and Anchor, then write Goal result: partly met (N tasks filed: <ids>) in the retro and continue"
 if [ -n "$PROWS" ]; then
   FIRST_STATE="$(printf '%s\n' "$PROWS" | awk -F'\t' 'NR==1{print $5}')"
   LAST_STATE="$(printf '%s\n' "$PROWS" | awk -F'\t' '{s=$5} END{print s}')"
@@ -435,8 +475,9 @@ if [ -n "$TOKEN" ]; then
     if awk -v a="$score" 'BEGIN{exit !(a>10)}'; then add "$id score $score is out of range"; continue; fi
     SCORES="$SCORES$id $score
 "
+    case "$ALLOWED" in *" ${model:-?} "*) ;; *) add "$id ran on ${model:-an unknown model}, an expensive model; set its Agent model to a cheap one ($ALLOWED)" ;; esac
     case " $USED_FAMILIES " in *" $model "*) ;; *) USED_FAMILIES="$USED_FAMILIES $model" ;; esac
-    [ -n "$RUNNER" ] && [ "$model" = "$RUNNER" ] && RUNNER_JUDGES=$((RUNNER_JUDGES + 1))
+    case "$ALLOWED" in *" ${RUNNER:-?} "*) ;; *) [ -n "$RUNNER" ] && [ "$model" = "$RUNNER" ] && RUNNER_JUDGES=$((RUNNER_JUDGES + 1)) ;; esac
     awk -v s="$SESSION_ID" -v t="$TOKEN" -v sc="$score/10" \
       '/^## Calibration/{c=1} c && index($0, s) && index($0, t) && index($0, sc){f=1} END{exit !f}' "$cache" 2>/dev/null ||
       add "$id's ## Calibration section has no line with session $SESSION_ID, state $TOKEN, and $score/10"
@@ -451,7 +492,7 @@ if [ -n "$TOKEN" ]; then
   [ -n "$MISSING" ] && add "no verdict for the current state $TOKEN from:$MISSING"
   NF="$(printf '%s\n' $USED_FAMILIES | sed '/^$/d' | wc -l | tr -d ' ')"
   [ -n "$SCORES" ] && [ "$NF" -lt "$MODELS" ] &&
-    add "judges used $NF model family(ies) ($USED_FAMILIES ); use at least $MODELS: give each judge a different Agent model (sonnet, haiku, fable, opus), none of them yours"
+    add "judges used $NF model family(ies) ($USED_FAMILIES ); use at least $MODELS: give each judge a different cheap Agent model ($ALLOWED)"
   [ -n "$SCORES" ] && [ "$RUNNER_JUDGES" -gt 0 ] &&
     add "$RUNNER_JUDGES of $NJ judges ran on the runner's own model family ($RUNNER); set a different Agent model on each judge (no self-judging)"
   # The overseer: one fresh agent per state, after every judge. Its prompt is
@@ -463,7 +504,7 @@ if [ -n "$TOKEN" ]; then
     OROWS="$(printf '%s\n' "$ROWS" | awk -F'\t' -v t="$TOKEN" '$1=="O" && $3==t')"
     no="$(printf '%s\n' "$OROWS" | sed '/^$/d' | wc -l | tr -d ' ')"
     if [ "$no" -eq 0 ]; then
-      add "no overseer ran on state $TOKEN; print its prompt with \`$OVERSEER_CMD\` and pass it unchanged as the prompt of one fresh Agent call on a model family that is not yours"
+      add "no overseer ran on state $TOKEN; print its prompt with \`$OVERSEER_CMD\` and pass it unchanged as the prompt of one fresh Agent call on a cheap model ($ALLOWED)"
     elif [ "$no" -gt 1 ]; then
       add "the overseer was launched $no times on state $TOKEN (a re-roll); change the work, then judge all again"
     else
@@ -477,8 +518,9 @@ if [ -n "$TOKEN" ]; then
       [ "$omsg" = 1 ] && add "the overseer got a SendMessage after launch (a message can steer it); change the work, then judge all again"
       ostate="$(printf '%s\n' "$ROWS" | awk -F'\t' -v o="$OID" '$1=="W" && $2==o && !d {print $3; d=1}')"
       [ "$ostate" = "$TOKEN" ] || add "the overseer's verdict says State: ${ostate:-none}, not $TOKEN"
-      [ -n "$RUNNER" ] && [ "$omodel" = "$RUNNER" ] &&
-        add "the overseer ran on the runner's own model family ($RUNNER); set a different Agent model on it"
+      case "$ALLOWED" in *" ${omodel:-?} "*) ;; *) add "the overseer ran on ${omodel:-an unknown model}, an expensive model; set its Agent model to a cheap one ($ALLOWED)" ;; esac
+      case "$ALLOWED" in *" ${RUNNER:-?} "*) ;; *) [ -n "$RUNNER" ] && [ "$omodel" = "$RUNNER" ] &&
+        add "the overseer ran on the runner's own model family ($RUNNER); set a different Agent model on it" ;; esac
     fi
   fi
   LOWN=0
@@ -578,6 +620,10 @@ if [ -n "$LOWLINE" ] && [ "${NEXT#no verdict for the current state}" != "$NEXT" 
   LOWID="${LOWLINE%% scored *}"; LOWID="${LOWID# }"
   NEXT="focused re-judge: $LOWLINE; fix its blockers and its Path to 8 items in one batch, each with a test that fails first, change the work, and re-judge only $LOWID; run the other judges and the overseer only after it reaches the bar"
 fi
+# Rounds used up: never another round, never an ask; file tasks and move on.
+if [ "$NR_ROUNDS" -ge "$ROUNDS" ]; then
+  NEXT="no judging rounds left (cap $ROUNDS): file one task per unmet judge finding (each overseer blocker and open Path to 8 item) in the repo's task backend, after a duplicate search, each with Hypothesis, Measurement, Success, Pivot and Anchor, then write Goal result: partly met (N tasks filed: <ids>) in the retro and continue"
+fi
 LIST="$(printf '%s' "$PROBLEMS" | tr "$SEP" '\n' | sed -E 's/^ +//; /^$/d' | awk '{ printf "  %d. %s\n", NR, $0 }')"
 RATE=""
 [ -f "$HISTORY" ] && RATE="$(awk -F'\t' -v m="$MIN" '{ n[$4]++; if ($8 + 0 >= m + 0) p[$4]++ }
@@ -594,8 +640,8 @@ Next step: $NEXT
 Problems:
 $LIST
 Why: $WHY
-How to judge: for each contract judge, print its prompt with \`$PROMPT_CMD\` and pass it unchanged as the prompt of one fresh-context Agent call (no subagent_type, or general-purpose), each on a different model family that is not yours ($MODELS families at least). Then add a calibration line with session $SESSION_ID, the state, and the score to each judge's ## Calibration. When every judge has reported, print the overseer prompt with \`$OVERSEER_CMD\` and pass it unchanged to one more fresh Agent call, on a model family that is not yours; it checks each judge and gives a Ruling per judge (at most 2 points from the judge's score). Every effective score needs $MIN/10 or more, within $ROUNDS rounds.
-Honest exit: write Goal result: partly met (<lowest score and why>) in $RETRO.${RATE:+
+How to judge: for each contract judge, print its prompt with \`$PROMPT_CMD\` and pass it unchanged as the prompt of one fresh-context Agent call (no subagent_type, or general-purpose), each on a cheap model ($ALLOWED), $MODELS families at least, never your own expensive one. A Codex judge instead runs as one foreground Bash call: codex exec - 2>/dev/null <<'EOF', the prompt, then EOF. Then add a calibration line with session $SESSION_ID, the state, and the score to each judge's ## Calibration. When every judge has reported, print the overseer prompt with \`$OVERSEER_CMD\` and pass it unchanged to one more fresh Agent call, on a cheap model ($ALLOWED); it checks each judge and gives a Ruling per judge (at most 2 points from the judge's score). Every effective score needs $MIN/10 or more, within $ROUNDS rounds.
+Honest exit: file each unmet finding as a task, then write Goal result: partly met (N tasks filed: <ids>) in $RETRO.${RATE:+
 Pass rate so far (score >= $MIN): $RATE.}
 Guide: run-goal references/goal-judges.md"
 verdict_block "$HOOK_ID" "$MSG"

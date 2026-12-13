@@ -24,10 +24,26 @@ if ((${#missing[@]} > 0)); then
   exit 1
 fi
 
-fixtures_dir="$repo_root/hooks/checks"
+# Fixtures: every hooks/checks/*.test.sh, then every hooks/lib/*.test.sh (the
+# shared hook libraries), so a library regression fails the same gate.
 fixtures=""
-if [[ -d "$fixtures_dir" ]]; then
-  fixtures="$(/usr/bin/find "$fixtures_dir" -maxdepth 1 -type f -name '*.test.sh' | sort)"
+for fixtures_dir in "$repo_root/hooks/checks" "$repo_root/hooks/lib"; do
+  [[ -d "$fixtures_dir" ]] || continue
+  found="$(/usr/bin/find "$fixtures_dir" -maxdepth 1 -type f -name '*.test.sh' | sort)"
+  [[ -n "$found" ]] || continue
+  fixtures="${fixtures:+$fixtures$'\n'}$found"
+done
+
+# HOOK_FIXTURE_FILTER=<text> runs only the fixture files whose name contains
+# <text>, for a fast inner loop. The coverage gate above still checks all.
+if [[ -n "${HOOK_FIXTURE_FILTER:-}" && -n "$fixtures" ]]; then
+  fixtures="$(printf '%s\n' "$fixtures" | while IFS= read -r f; do
+    case "$(basename "$f")" in *"$HOOK_FIXTURE_FILTER"*) printf '%s\n' "$f" ;; esac
+  done)"
+  if [[ -z "$fixtures" ]]; then
+    echo "Hook fixture tests: no fixture name contains '$HOOK_FIXTURE_FILTER'" >&2
+    exit 1
+  fi
 fi
 
 if [[ -z "$fixtures" ]]; then

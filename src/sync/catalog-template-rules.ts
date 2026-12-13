@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { Manifest } from "../manifest.js";
 import { writeIfChanged } from "../manifest.js";
 import { RULES_DIR } from "../paths.js";
@@ -33,7 +34,7 @@ function isAgentbrewRoot(dir: string): boolean {
 
 /** Walk upward from the running module to locate the agentbrew checkout (or global install source). */
 export function findAgentbrewRepoRoot(): string | null {
-  let current = dirname(new URL(import.meta.url).pathname);
+  let current = dirname(fileURLToPath(import.meta.url));
   const home = expandHome("~");
   for (let i = 0; i < 12; i++) {
     if (isAgentbrewRoot(current)) return current;

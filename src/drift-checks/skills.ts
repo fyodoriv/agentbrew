@@ -1,5 +1,5 @@
-import { existsSync, lstatSync, readdirSync, readlinkSync } from "node:fs";
-import { isAbsolute, join, resolve } from "node:path";
+import { existsSync, lstatSync, readdirSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { getStateSources } from "../agentfile.js";
 import { filterReadsFromAgents } from "../core/agents.js";
 import { logSkipped } from "../core/logger.js";
@@ -75,15 +75,12 @@ function checkMissingSkills(): DriftItem[] {
   return drift;
 }
 
-/** True when the given symlink's target cannot be found.
- *  Relative link targets are resolved against the symlink's parent dir
- *  (NOT cwd) so valid relative symlinks like `../../.agents/skills/foo`
- *  do not produce false positives. See regression test in drift.test.ts. */
-function isBrokenSymlinkEntry(entryPath: string, parentDir: string): boolean {
-  if (!lstatSync(entryPath).isSymbolicLink()) return false;
-  const linkTarget = readlinkSync(entryPath);
-  const resolvedTarget = isAbsolute(linkTarget) ? resolve(linkTarget) : resolve(join(parentDir, linkTarget));
-  return !existsSync(resolvedTarget);
+/** True when following the given symlink fails. Following the link itself
+ *  (not the link text joined to a path) resolves a relative target the way the
+ *  OS does: against the real parent folder, not cwd, and not the symlinked
+ *  path of a skills folder that is itself a symlink (#1920). */
+function isBrokenSymlinkEntry(entryPath: string): boolean {
+  return lstatSync(entryPath).isSymbolicLink() && !existsSync(entryPath);
 }
 
 /** Scan a single agent's skills dir for broken symlinks. Non-readable
@@ -94,7 +91,7 @@ function scanDirForBrokenSymlinks(target: { agent: string; skillsDir: string }):
     for (const entry of readdirSync(target.skillsDir)) {
       const entryPath = join(target.skillsDir, entry);
       try {
-        if (isBrokenSymlinkEntry(entryPath, target.skillsDir)) {
+        if (isBrokenSymlinkEntry(entryPath)) {
           items.push({ agent: target.agent, type: "skills", detail: `broken symlink: ${entry}` });
         }
       } catch (e) {

@@ -74,8 +74,10 @@ overlays and their `catalog-overlay.yaml` merge.)
    # For company plugin content, run the core's plugin checks.
    agentbrew plugin test <plugin-checkout>
 
-   # For generic entries, the loadCatalog tests cover the schema:
-   npx vitest run src/catalog/catalog.test.ts
+   # Generic entries: tests run on hosted CI only (hook block-local-tests).
+   # Count `npx vitest run src/catalog/catalog.test.ts` as passed only when
+   # CI ran it green on your head commit. Locally:
+   npx tsc --noEmit && npm run lint:changed
    ```
 
 5. Verify local:
@@ -141,6 +143,10 @@ entries whenever a repo has more than ~2 skills. For company skills, put the
 skill folders in the company plugin's `skills/` dir instead; every skill in it
 deploys from the locked, signed plugin checkout.
 
+One skill of a large repo: per-skill entry, not `repo_sources` (#1619).
+
+Run `check-preregistration.mjs` on the PR body before `gh pr create`.
+
 ## After the PR merges
 
 1. Run `agentbrew sync --pull` locally — the new entry should appear in
@@ -156,13 +162,13 @@ deploys from the locked, signed plugin checkout.
 - **Never vendor content into `skill-plugins/dev/`** unless it documents
   agentbrew itself (see `skill-plugins/dev/README.md` bucket 1 vs 2).
 - Every entry must have a `description` that includes "Don't use for X".
-  Skills with vague descriptions get invoked at the wrong time.
-- `recommended: true` requires a `rationale` field explaining why this skill
-  is worth the user-visible promotion.
+  Vague descriptions make a skill fire at the wrong time.
+- `recommended: true` requires a `rationale` field: why it earns promotion.
 - Check for duplicates by name before adding: two
   entries in the SAME file with the same name is a validator failure.
-- Every PR needs a project ticket in the title. Format: `feat: catalog add
-  <name> PROJ-XXX` or similar.
+- A ticket key in the PR title is optional (AGENTS.md rule 12). Add one
+  only when the work has a real ticket; never invent a key or a `PROJ-XXX`
+  placeholder. Format: `feat(catalog): add <name>`.
 
 ## Constraints (Do NOT)
 

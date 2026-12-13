@@ -121,11 +121,25 @@ describe("isLegacyShellPermissionPattern", () => {
 });
 
 describe("migrateLegacyShellPermissionMarkdown", () => {
-  it("rewrites legacy Exec/Shell patterns inside agent markdown", () => {
-    const input = "permissions:\n  allow:\n    - Exec(git *)\n    - Shell(ls)\n";
+  it("rewrites legacy Exec/Shell patterns inside frontmatter permission keys", () => {
+    const input =
+      "---\nallowed-tools: Exec(git *)\npermissions:\n  allow:\n    - Exec(git *)\n    - Shell(ls)\n---\nbody\n";
     expect(migrateLegacyShellPermissionMarkdown(input)).toBe(
-      "permissions:\n  allow:\n    - Bash(git *)\n    - Bash(ls)\n",
+      "---\nallowed-tools: Bash(git *)\npermissions:\n  allow:\n    - Bash(git *)\n    - Bash(ls)\n---\nbody\n",
     );
+  });
+
+  it("leaves prose, code, and other frontmatter keys unchanged (#1924)", () => {
+    const input =
+      "---\ndescription: >\n  Calls Exec(x) in prose\ntools:\n  - Shell(ls)\n---\n# mine\n\ndb.Exec(x)\nShell(cat)\n";
+    expect(migrateLegacyShellPermissionMarkdown(input)).toBe(
+      "---\ndescription: >\n  Calls Exec(x) in prose\ntools:\n  - Bash(ls)\n---\n# mine\n\ndb.Exec(x)\nShell(cat)\n",
+    );
+  });
+
+  it("leaves a file without frontmatter unchanged", () => {
+    const input = "permissions:\n  allow:\n    - Exec(git *)\n";
+    expect(migrateLegacyShellPermissionMarkdown(input)).toBe(input);
   });
 });
 

@@ -31,5 +31,9 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           git rev-parse --verify HEAD^2 > /dev/null
+          if [ ! -f TASKS.md ]; then
+            echo "No TASKS.md: tasks live in the declared backend (Agentfile task_backend)."
+            exit 0
+          fi
           git show HEAD^1:TASKS.md > "$RUNNER_TEMP/task-baseline.md"
           node skill-plugins/workflow/pre-register/scripts/check-preregistration.mjs TASKS.md --baseline "$RUNNER_TEMP/task-baseline.md"

@@ -1,0 +1,138 @@
+#!/usr/bin/env node
+// Eval history lint: an eval that is already on the base branch must stay
+// byte-identical. Skill evals are append-only, because tests pin hashes of
+// old entries (for example src/skills/run-goal-live-task-intake.test.ts).
+//
+// For each changed `evals/evals.json`, every base entry must stay at the same
+// index with the same `JSON.stringify` output: same keys, key order, and
+// values. New entries go at the end, and every id must be unique. Append with
+// `node scripts/add-eval.mjs`, which picks the next free id.
+//
+// The diff is the working tree (committed, staged, unstaged, and untracked
+// files) against the merge base with the base ref. Base ref: `--base <ref>`,
+// else $EVAL_HISTORY_BASE, else origin/main. With no merge base (for example a
+// clone without that ref), the lint skips and exits 0. A deleted evals file
+// (a removed skill) passes.
+//
+// Usage: node scripts/lint-eval-history.mjs [--base <ref>]
+
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+const EVALS_FILE = /(^|\/)evals\/evals\.json$/;
+
+function git(args) {
+  return execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 1 << 28 });
+}
+
+function lines(text) {
+  return text ? text.split("\n").filter(Boolean) : [];
+}
+
+function baseRef(argv) {
+  const flag = argv.indexOf("--base");
+  if (flag >= 0 && argv[flag + 1]) return argv[flag + 1];
+  return process.env.EVAL_HISTORY_BASE || "origin/main";
+}
+
+export function evalEntries(text) {
+  const parsed = JSON.parse(text);
+  const entries = Array.isArray(parsed) ? parsed : parsed?.evals;
+  if (!Array.isArray(entries)) throw new Error("no evals array");
+  return entries;
+}
+
+function label(entry, index) {
+  const id = entry && typeof entry === "object" && "id" in entry ? JSON.stringify(entry.id) : "(none)";
+  return `eval id ${id} (entry ${index + 1})`;
+}
+
+// compareHistory returns one message per problem, empty when the change only appends.
+export function compareHistory(baseText, currentText) {
+  let current;
+  try {
+    current = evalEntries(currentText);
+  } catch (error) {
+    return [`cannot parse: ${error.message}`];
+  }
+  const problems = [];
+  if (baseText !== undefined) {
+    let base;
+    try {
+      base = evalEntries(baseText);
+    } catch {
+      base = [];
+    }
+    const currentBytes = current.map((entry) => JSON.stringify(entry));
+    base.forEach((entry, index) => {
+      const bytes = JSON.stringify(entry);
+      if (currentBytes[index] === bytes) return;
+      const where = currentBytes.indexOf(bytes);
+      if (where >= 0) {
+        problems.push(`${label(entry, index)} moved to entry ${where + 1}; keep old entries in place`);
+      } else if (index >= current.length) {
+        problems.push(`${label(entry, index)} was removed; keep old entries`);
+      } else {
+        problems.push(`${label(entry, index)} changed; old entries must stay byte-identical (keys, key order, values)`);
+      }
+    });
+  }
+  const seen = new Map();
+  current.forEach((entry, index) => {
+    const id = JSON.stringify(entry?.id);
+    if (seen.has(id)) {
+      problems.push(`eval id ${id} is used by entries ${seen.get(id) + 1} and ${index + 1}; ids must be unique`);
+    } else {
+      seen.set(id, index);
+    }
+  });
+  return problems;
+}
+
+function main() {
+  const ref = baseRef(process.argv.slice(2));
+  let mergeBase;
+  try {
+    mergeBase = git(["merge-base", ref, "HEAD"]).trim();
+  } catch {
+    console.log(`lint-eval-history: skipped (no merge base with ${ref})`);
+    return 0;
+  }
+  const changed = [
+    ...new Set([
+      ...lines(git(["diff", "--name-only", "--no-renames", mergeBase])),
+      ...lines(git(["ls-files", "--others", "--exclude-standard"])),
+    ]),
+  ]
+    .filter((path) => EVALS_FILE.test(path))
+    .sort();
+
+  let failed = 0;
+  let checked = 0;
+  for (const path of changed) {
+    if (!existsSync(path)) continue;
+    let baseText;
+    try {
+      baseText = git(["show", `${mergeBase}:${path}`]);
+    } catch {
+      baseText = undefined;
+    }
+    checked += 1;
+    const problems = compareHistory(baseText, readFileSync(path, "utf8"));
+    for (const problem of problems) console.error(`${path}: ${problem}`);
+    failed += problems.length;
+  }
+  if (failed > 0) {
+    console.error(
+      `lint-eval-history: ${failed} problem(s). Restore old evals from ${ref} and append new ones with: node scripts/add-eval.mjs <evals.json> <entry.json>`,
+    );
+    return 1;
+  }
+  console.log(`lint-eval-history: ok (${checked} changed evals file(s) only append)`);
+  return 0;
+}
+
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+  process.exit(main());
+}

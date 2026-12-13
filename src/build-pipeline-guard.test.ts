@@ -773,6 +773,29 @@ fi
     expect(result.stdout).not.toContain("dependencies match package-lock.json");
   });
 
+  it("reports a timed-out npm comparison apart from version drift", () => {
+    createObservationFixture("P1");
+    const bin = join(testDir, "fixture-bin");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "npm"), "#!/bin/bash\nexec sleep 5\n", { mode: 0o700 });
+    const timedOut = runGuard("--deps-only", {
+      PATH: `${bin}:${process.env.PATH}`,
+      AGENTBREW_DEPS_COMPARE_TIMEOUT_MS: "200",
+    });
+    expect(timedOut.status).toBe(75);
+    expect(timedOut.stderr).toContain("npm comparison timed out after 200 ms");
+    expect(timedOut.stderr).toContain("no reinstall needed");
+    expect(timedOut.stderr).not.toContain("run npm ci");
+    expect(timedOut.stdout).not.toContain("dependencies match package-lock.json");
+
+    createObservationFixture("N1");
+    const drift = runGuard("--deps-only");
+    expect(drift.status).toBe(1);
+    expect(drift.stderr).toContain("an installed package differs from the selected lockfile version");
+    expect(drift.stderr).toContain("deps out of sync — run npm ci");
+    expect(drift.stderr).not.toContain("timed out");
+  });
+
   it("refuses a required transitive package missing from disk", () => {
     createObservationFixture("P1");
     rmSync(join(testDir, "node_modules", "fixture-leaf"), { recursive: true });

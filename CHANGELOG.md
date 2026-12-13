@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.0.0] — Unreleased
 
+### Fixed
+
+- Sync no longer takes over a command or agent file you edited. The legacy
+  `Exec(`/`Shell(` → `Bash(` migration now changes only the permission keys of
+  the frontmatter (`allowed-tools`, `tools`, `permissions`), never prose or code
+  such as `db.Exec(x)`. It records no manifest hash for your file, so a later
+  sync keeps it and prune never deletes it. Sync counts the file as kept, not
+  updated (#1924).
+
+### Changed
+
+- run-goal retro: a met goal may close with zero skill edits
+  (`<skill>: goal met, no edit`). A low-severity learning goes into one
+  machine-local weekly batch file (`<skill>: weekly batch`), shipped as one
+  PR per repo a week, not one commit per goal. The `goal-retro-before-stop`
+  hook accepts both lines. `watch-issues` holds agent-filed issues until the
+  owner's weekly triage adds the `triaged` label.
+- Merge approval: a PR that needs the owner's review or approval gets a
+  one-tap merge ask in chat right away, never a "ready for review" ending.
+  On a yes, it merges once the hosted checks are green. The
+  `owner-review-pr-needs-ask` Stop hook now blocks a final "ready for review"
+  or "awaiting your approval" report with no merge ask. Shared rules,
+  run-goal and wrap-up say the same.
+- run-goal judging: a goal now gets at most 2 judging rounds by default
+  (was 3), to save judge tokens. When round 2 ends below the bar, the runner
+  files each unmet finding as a task in the repo's task backend, writes
+  `Goal result: partly met (N tasks filed: <ids>)`, and continues. The
+  `goal-judges-before-stop` hook allows that Stop and never asks the owner
+  for another round. Only the owner raises the cap (`RUN_GOAL_JUDGE_ROUNDS`).
+  The review-pr draft judge also stops after 2 rounds.
+
 ### Added
 
 - Org log sink: `~/.config/agentbrew/telemetry-sink.json` routes telemetry events
@@ -163,6 +194,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Hook sync: a hook manifest that fails to load, or cannot be found, no
+  longer reads as "no hooks". Sync keeps every deployed guard hook and
+  script and exits 1 with the manifest error. Repo-root lookup now works
+  when the install path holds a space (#1911).
+- A skill installed from a folder that holds one `SKILL.md`
+  (`agentbrew install <name> --from <dir>`) now follows edits to that folder.
+  `agentbrew sync` and `sync --pull` re-copy it into `installed-skills/` when
+  its files change. Before, the first copy stayed forever (#1494).
+- The `background-suite-fail-fast` hook now also finds a background CI
+  watcher on a later line, after `env` or `VAR=value` words, or inside `(...)`.
+  Before, it missed such a watcher, and the tool stopped it at 1800 s, before
+  its 2700 s default limit (#1803).
 - The `a-pr-is-not-ready` Stop hook checks the PR named by the last `gh pr`
   command in that command's own repo. It used the first `--repo` in the whole
   transcript, so an issue filed upstream made it check another repo's PR of

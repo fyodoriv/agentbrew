@@ -86,12 +86,17 @@ function softUpdateOverlaySourcesBeforeSync(dryRun: boolean): void {
   }
 }
 
-/** Re-copy installed skill files from refreshed caches for agentbrew-provided sources. */
+/**
+ * Re-copy installed skill files from refreshed caches for agentbrew-provided
+ * sources, and from local source folders, which need no network (#1494).
+ */
 function refreshManagedInstalledSkillsBeforeSync(dryRun: boolean): void {
   if (dryRun) return;
   try {
     const sources = loadState()?.sources ?? [];
-    const managedSources = sources.filter(isAgentbrewProvidedSkillSource);
+    const managedSources = sources.filter(
+      (source) => isAgentbrewProvidedSkillSource(source) || source.type === "local",
+    );
     if (managedSources.length === 0) return;
     refreshInstalledSkills(managedSources, undefined, [], sources);
   } catch (e) {

@@ -315,6 +315,36 @@ describe("watch-issues pass", () => {
     expect(lastLine(out)).toBe("watch: 9 new (showing 9), 0 handled");
   });
 
+  it("holds agent-filed issues until the owner's weekly triage adds the triaged label (issue 1626)", () => {
+    const root = mkdtempSync(join(tmpdir(), "watch-pass-"));
+    const footer = "Body.\n\n---\n_🤖 Written by an agent, not Fyodor. Ping me if this looks off._\n";
+    const issues = [
+      ...ISSUES,
+      { number: 20, title: "agent scout finding", author: { login: "me" }, body: footer },
+      {
+        number: 21,
+        title: "agent finding, triaged",
+        author: { login: "me" },
+        body: footer,
+        labels: [{ name: "Triaged" }],
+      },
+      {
+        number: 22,
+        title: "agent P1 finding",
+        author: { login: "me" },
+        body: footer,
+        labels: [{ name: "priority/P1" }],
+      },
+    ];
+    const out = pass(root, fakeGh(root, issues, []), ["--limit", "50", fixtureRepo(root)]);
+    expect(out).toContain(line("issue acme/demo#13", "by me (owner): my own bug"));
+    expect(out).toContain(line("issue acme/demo#21", "by me (owner): agent finding, triaged"));
+    expect(out).not.toContain("#20");
+    expect(out).not.toContain("#22");
+    expect(out).toContain("hold  demo: 2 agent-filed issue(s) wait for the weekly triaged label");
+    expect(out).not.toContain("skip");
+  });
+
   it("uses ranked work first and gives a remaining slot to a broken unranked PR", () => {
     const root = mkdtempSync(join(tmpdir(), "watch-pass-"));
     const out = pass(root, fakeGh(root, ISSUES, [PRS[0]]), ["--limit", "4", fixtureRepo(root)]);

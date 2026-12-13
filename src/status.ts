@@ -10,6 +10,7 @@ import { checkCliBuildDrift } from "./cli-build-health.js";
 import { type AgentRuntime, inspectAgentRuntime, unmanagedAgentSkills } from "./core/agent-runtime.js";
 import { checkEnvHygiene } from "./core/env-sanitize.js";
 import { loadSyncErrors } from "./core/errors.js";
+import { detectOrcaHost, orcaHostLines } from "./core/hosts.js";
 import { logSkipped } from "./core/logger.js";
 import { checkMcpEnvVarsDrift } from "./drift.js";
 import { readDesktopMcpFailures } from "./drift-checks/claude-desktop-mcp.js";
@@ -162,12 +163,10 @@ function collectCommandsInfo(): StatusData["commands"] {
 
 /**
  * Count unique skills across all known sources, deduplicated by skill name
- * (first source wins) — same model `agentbrew sync` uses when it prints
- * `Deployed N skills to M targets`. Returns the canonical numbers all
- * status / sync / install-plan call sites must agree on:
+ * (first source wins). The sync summary lists this inventory separately from
+ * the number of skill links written across target directories.
  *
- *   - `unique` — distinct skill names available across sources. This is the
- *     value sync prints as "N skills" in its summary line.
+ *   - `unique` — distinct skill names available across sources.
  *   - `sources` — number of sources that contributed at least one unique
  *     skill (matches the count of entries in sync's per-source breakdown).
  *   - `localCount` — project-local skills under `.agentbrew/skills/`,
@@ -302,6 +301,16 @@ function printAgentRuntime(state: AgentbrewState, details = false): void {
   }
 }
 
+/** Print the Orca host lines: version, user data dir, and both Codex homes. */
+function printHostLines(prefix: string): void {
+  const orca = detectOrcaHost();
+  if (!orca) return;
+  const [first, ...rest] = orcaHostLines(orca);
+  console.log(`${prefix}Host:         ${chalk.green(first)}`);
+  for (const line of rest) console.log(`${prefix}              ${chalk.dim(line)}`);
+  for (const warning of orca.warnings) console.log(`${prefix}${ICON_WARNING} ${chalk.yellow(warning)}`);
+}
+
 function printVerboseAgentsSection(state: AgentbrewState): void {
   const detectedAgents = state.agents.filter((a) => a.detected);
   const experimentalNames = new Set(AGENT_DEFINITIONS.filter((a) => a.experimental).map((a) => a.name));
@@ -360,9 +369,11 @@ function printMcpHealthSummary(prefix: string): void {
   printMcpFailingLine(prefix, unhealthyMcpEntries(snapshot));
   printMcpHealDeferredLine(prefix, healDeferredMcpEntries(snapshot));
   for (const entry of needsLoginMcpEntries(snapshot)) {
-    console.log(
-      `${prefix}MCP login:    ${chalk.yellow(`${entry.name}/${entry.agent}`)} ${chalk.dim(`needs login — run \`${mcpLoginCommand(entry.name)}\``)}`,
-    );
+    const hint =
+      entry.status === "needs_auth"
+        ? "probe runs separately. Check sign-in in this agent."
+        : `needs login — run \`${mcpLoginCommand(entry.name)}\``;
+    console.log(`${prefix}MCP login:    ${chalk.yellow(`${entry.name}/${entry.agent}`)} ${chalk.dim(hint)}`);
   }
   printClaudeDesktopMcpSummary(prefix);
 }
@@ -723,6 +734,7 @@ export async function status(options?: { json?: boolean; verbose?: boolean }): P
   console.log(`  Agents:       ${chalk.green(String(detectedAgents.length))} detected (${agentNames}${agentExtra})`);
 
   printAgentRuntime(state);
+  printHostLines("  ");
   const unconfigured = getUnconfiguredAgents(state);
   if (unconfigured.length > 0) {
     const names = unconfigured.map((a) => a.name).join(", ");
@@ -805,6 +817,7 @@ export async function status(options?: { json?: boolean; verbose?: boolean }): P
 async function statusVerbose(state: NonNullable<ReturnType<typeof requireState>>): Promise<void> {
   printVerboseAgentsSection(state);
   printAgentRuntime(state, true);
+  printHostLines("  ");
   printVerboseModelSection(state);
   printVerboseServersSection(state);
   for (const { name, behind } of knownGitCheckoutLag()) {

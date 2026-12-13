@@ -115,6 +115,34 @@ check "python heredoc then a detach still blocked" 2 "python3 - <<'EOF'
 x = 1
 EOF
 nohup y &" false
+# A quoted-tag heredoc fed to an interpreter's stdin stays text when another
+# command in the call is not data-only (#1763). A heredoc fed to a shell,
+# an unquoted tag, and an interpreter name used as an argument stay code.
+check "python stdin heredoc then a script run ok" 0 "python3 - <<'EOF'
+import re
+print(re.sub(r'a&b', 'x', 'a&b'))
+EOF
+git diff --stat; bash t.sh" false
+check "bash stdin heredoc that backgrounds a sleep, then a script, blocked" 2 "bash - <<'EOF'
+sleep 9 &
+EOF
+bash t.sh" false
+check "python heredoc, a script, then a detach still blocked" 2 "python3 - <<'EOF'
+x = 1 & 2
+EOF
+bash t.sh; nohup y &" false
+check "python heredoc with an unquoted tag next to a script blocked" 2 "python3 - <<EOF
+x = 1 & 2
+EOF
+bash t.sh" false
+check "interpreter name as a shell argument blocked" 2 "sh -s python3 - <<'EOF'
+sleep 9 &
+EOF
+bash t.sh" false
+check "detach on the python heredoc line blocked" 2 "python3 - <<'EOF' &
+x = 1
+EOF
+bash t.sh" false
 # Quoted ampersands in sed, jq, a piped curl, and after a bare assignment are text.
 check "sed with a quoted ampersand ok" 0 "sed -n 's/a&b/x/p' f" false
 check "jq with a quoted ampersand ok" 0 "jq -r \".a & .b\" f.json" false
@@ -124,5 +152,50 @@ check "sed e flag with an ampersand still blocked" 2 "sed 's/x/sleep 9 \&/e' f" 
 check "assignment prefix to a command still blocked" 2 "EDITOR='x &' git commit" false
 check "bash -c with a quoted detach still blocked" 2 "bash -c \"sleep 9 &\"" false
 check "bare sleep detach still blocked" 2 "sleep 100 &" false
+# A cat heredoc that writes a text file (a PR body) is text, even with code
+# spans in it or a script run next to it (#1831). A body that can run code,
+# a file a later command runs, and a heredoc piped on stay code.
+check "unquoted heredoc to a file with a prose ampersand ok" 0 "cat > body.md <<EOF
+Thanks to Ann & Bob.
+EOF" false
+check "quoted heredoc body with code spans and an ampersand ok" 0 "cat > body.md <<'EOF'
+Ann & Bob fixed \`npm test\` and \$(x).
+EOF
+gh pr create --body-file body.md" false
+check "PR body heredoc then a script run ok" 0 "cat > \"\$TMPDIR/body.md\" <<EOF
+Ann & Bob
+EOF
+heavy-run npm test" false
+check "PR body heredoc then a command substitution ok" 0 "cat <<'EOF' > b.md
+Ann & Bob, see \`x\`.
+EOF
+gh pr create --body-file b.md --head \"\$(git branch --show-current)\"" false
+check "unquoted heredoc with a backtick detach blocked" 2 "cat > body.md <<EOF
+\`sleep 9 &\`
+EOF" false
+check "heredoc to a script that runs blocked" 2 "cat > t.sh <<'EOF'
+sleep 9 &
+EOF
+bash t.sh" false
+check "heredoc to a text file that runs blocked" 2 "cat > n.md <<'EOF'
+sleep 9 &
+EOF
+heavy-run true; bash n.md" false
+check "cat heredoc piped to a shell blocked" 2 "cat <<'EOF' | bash
+sleep 9 &
+EOF
+heavy-run true" false
+check "cat heredoc into a process substitution blocked" 2 "cat > >(sh) <<'EOF'
+sleep 9 &
+EOF
+heavy-run true" false
+check "text file piped to a shell later blocked" 2 "cat > n.md <<'EOF'
+sleep 9 &
+EOF
+heavy-run true; cat n.md | sh" false
+check "PR body heredoc then a real detach blocked" 2 "cat > body.md <<'EOF'
+Ann & Bob
+EOF
+nohup y &" false
 [ "$FAIL" = 0 ] && echo "detached-start-needs-watch: all passed"
 exit $FAIL

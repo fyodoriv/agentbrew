@@ -1,10 +1,45 @@
 ---
 name: quota-sprint
-description: Coordinate a bounded backlog sprint when unused weekly Codex quota is about to reset. Use /quota-sprint with GitHub repositories and an issue query to plan, launch Orca chats, checkpoint and continue at lower effort.
+description: Pace Orca backlog workers across Codex, Claude and Kimi subscription windows. Use /quota-sprint with GitHub repositories and an issue query to plan, launch Orca chats, checkpoint and continue at lower effort.
 argument-hint: "[owner/repo ...] [issue query] [model, effort, cap or reset override]"
 ---
 
-# Weekly quota sprint
+# Subscription quota sprint
+
+## Switch on
+
+After merge, update the local agentbrew CLI and install the updated skill. Run these commands from the coordinator on the Mac. Keep the same private absolute `SPRINT_DIR` for manual and scheduled checks. To take over an existing sprint, export its directory before this block.
+
+```bash
+agentbrew install quota-sprint
+export SPRINT_DIR="${SPRINT_DIR:-$HOME/.local/state/agentbrew/quota-sprint}"
+sprint="$HOME/.config/agentbrew/installed-skills/quota-sprint/scripts/sprint.sh"
+bash "$sprint" pace --dry-run
+bash "$sprint" schedule on
+bash "$sprint" pace
+```
+
+Run `bash "$sprint" schedule off` to close admission, checkpoint owned workers and remove the user LaunchAgent. The job wakes every minute for deadlines and runs admission every 15 minutes. The coordinator can also run `pace` directly. A lock serializes admission. Durable issue reservations survive restart. If an issue returns to the queue while its automatic run directory still exists, pacing skips it and considers the next task. Keep the private directory until the coordinator has merged or handed off every PR.
+
+### Read the plan
+
+Each row shows percentage used, target, Unix reset time and points per worker-minute. The target rises from zero to 95% over the five-hour, weekly or calendar-month window. The tightest window controls admission. The check subtracts already working agents and reserves capacity across hosts. It assigns tasks to the host with the most percentage points remaining under its tightest target.
+
+Orca supplies Claude and Codex usage through `orca account list --json`. The reader uses the active account’s healthy, fresh windows and converts millisecond reset times to seconds. Codex falls back to bounded session tails if the primary reading is unavailable. Kimi reads `kimi-usage`. A non-null extraUsage record closes admission. The coordinator never redeems reset credits. Use subscription-only sign-ins with paid usage disabled. Automatic Claude workers use a listed Opus model while Claude’s weekly use is below its target, so the quota is spent before reset. They use a listed Sonnet model when weekly use is at or above the target, when the weekly reading is unknown, when Opus is not listed, or when Fable’s separate weekly balance is at or past its own target. The pace log prints the choice, for example `claude model=opus id=claude-opus-5-5 reason=behind`. Admission closes when no chosen model is listed. Automatic Codex workers use the newest listed `gpt-<version>-astra` model, which the pace log prints as `codex model=gpt-6.3-astra`; with none listed they keep the Codex CLI default. An older Codex CLI can hide a newer model, so update it when Orca lists one the CLI refuses. No Claude status-line setup is required.
+
+Burn measurements need two observations from the same window. Workers start and finish between checks, so the rate divides the spend by the mean of the two working-agent counts. A cold host waits for ordinary Orca activity. Until Claude has a fresh weekly rate, its weekly row uses the field rate of 0.00616 points per worker-minute. That stand-in is never saved as a measurement. Machine limits use measured provider-process-tree RSS, free memory, pressure and load. A quarter of RAM and a fifth of CPU capacity stay available for other apps. The account has five hosted macOS slots. Admission closes when the owner-wide queued macOS job count reaches the threshold. The table also shows macOS jobs on each repo’s latest observed PR push. Linux and self-hosted jobs consume zero hosted macOS slots. When a workflow changes, the check verifies its draft runner and job conditions. A conditional Ubuntu runner is eligible when the pull-request event selects it.
+
+Set `repos`, `hosts`, `host_cap`, `ci` and `review` in `$SPRINT_DIR/settings.json`. The defaults select agentbrew and dotfiles, all three hosts, six workers per host, a threshold of three queued hosted macOS jobs and ten green PRs. The reader checks the repo’s task backend using yq. GitHub issue queues use the tasks.md label. File queues use the tasks CLI on the default branch’s TASKS.md with unblocked and unclaimed filters. A Jira backend without a reader stays on hold. The `draft_workflows` setting maps each repo to its reviewed Git workflows directory tree SHA. For a changed tree, the check reads the new workflow definitions and verifies their runner labels and draft guards. An unclassified runner or condition closes admission. The reviewed dotfiles workflows select Ubuntu or skip macOS jobs on draft PR pushes.
+
+### AI distribution of work
+
+Work does not stop when one AI subscription nears its limit. A host at 95% or more on any window is near limit. In each pace tick, at most 20% of new launches (rounded down) go to near-limit hosts. The rest go to hosts below 95%, ranked as usual. With five launches, a near-limit Claude gets one and Codex and Kimi share four. With four or fewer launches it gets none.
+
+A near-limit host stops fully at the hard stop. The hard stop is 99% used, or projected use that crosses 100% before the window resets. Running workers keep running until the hard stop; they no longer pause at 95%. Below 95%, a run pauses only when the next 15 minutes would reach 99%. The pace log prints the split, for example `handoff claude>=95: claude=1 codex=2 kimi=2`.
+
+A deadline requests a checkpoint five minutes before reset. A checkpoint is asynchronous. The table limits projected usage over the next interval. The coordinator must keep subscription billing controls in place during an in-flight turn. Inspect uncertain receipts before retrying or resuming. Review all green PRs centrally and run `pace` after a merge to reap eligible trees.
+
+## Manual weekly sprint
 
 Run these steps as the coordinator. Use the scripts relative to this skill. Start about 90 minutes before the weekly reset. Keep a single coordinator for the run.
 
@@ -42,4 +77,4 @@ An uncertain answer in answers/ needs manual reconciliation before retry. A lost
 
 Register a five-minute cleanup timer before launch. Its command is `bash scripts/sprint.sh reap` with the same SPRINT_DIR. The coordinator also runs it immediately after each merge. The worker ends its turn first so Orca can stop its sessions during removal. Retry a busy sprint lock on the next wake. Keep the timer until each worker is reaped or handed off.
 
-Reap checks the recorded worktree, current branch, GitHub PR and all Orca agents there. It keeps open PRs, busy workers and dirty trees. A clean branch with no PR qualifies if HEAD is already in main. A closed or merged PR qualifies at its exact head. Only then may the script restore tracked changes confined to package-lock.json. The removal requests safe local branch deletion. Orca can preserve the branch and reports that outcome in the worker record.
+Reap checks the recorded worktree, current branch, GitHub PR and all Orca agents there. It keeps open PRs, busy workers and dirty trees. A kept worker whose agents have all ended loses its ignored `node_modules`, `target` and `.venv` through the wrap-up skill's `trim-build-output.sh`, unless a heavy-run check still runs there. A clean branch with no PR qualifies if HEAD is already in main. A closed or merged PR qualifies at its exact head. Only then may the script restore tracked changes confined to package-lock.json. The removal requests safe local branch deletion. Orca can preserve the branch and reports that outcome in the worker record.

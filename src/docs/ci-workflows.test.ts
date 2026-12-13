@@ -176,6 +176,25 @@ describe("hosted workflows", () => {
     expect(install).toBeGreaterThan(integrity);
   });
 
+  it("runs every hook fixture fresh on each pull request, outside the gate step cache", () => {
+    const text = workflows.find((workflow) => workflow.name === "ci.yml")?.text ?? "";
+    type Step = { uses?: string; run?: string; env?: Record<string, string> };
+    type Job = { if?: string; "runs-on"?: string; needs?: string[]; env?: unknown; steps?: Step[] };
+    const { jobs } = load(text) as { jobs: Record<string, Job> };
+    const hooks = jobs.hooks;
+    expect(hooks?.["runs-on"]).toBe("ubuntu-latest");
+    // Only the timeout probe may skip it: drafts and ready PRs both run it.
+    expect(hooks?.if).toBe("${{ !inputs.gate_timeout_probe }}");
+    const steps = hooks?.steps ?? [];
+    expect(steps.map((step) => step.run)).toContain("bash scripts/run-hook-fixtures.sh");
+    // A restored gate cache would let scripts/verify.sh print "cached" for a changed hook.
+    expect(steps.filter((step) => step.uses?.startsWith("actions/cache"))).toEqual([]);
+    expect(JSON.stringify({ env: hooks?.env, steps })).not.toContain("AGENTBREW_GATE_CACHE_DIR");
+    expect(jobs["linux-gate"]?.needs).toEqual(expect.arrayContaining(["verify", "hooks"]));
+    expect(text).toContain('test "${{ needs.hooks.result }}" = success');
+    expect(text).toMatch(/run: npm run verify -- --without-hook-fixtures$/m);
+  });
+
   it("scopes both gate cache operations to the runner image version", () => {
     const text = workflows.find((workflow) => workflow.name === "ci.yml")?.text ?? "";
     expect(text).toContain('"$ImageOS" "$ImageVersion" "$RUNNER_ARCH" >> "$GITHUB_OUTPUT"');

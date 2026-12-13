@@ -8,7 +8,7 @@ R4	implementation readiness gate: when a stream's entry tasks close, three Astra
 R2	PR judge gate bootstrap: the PR that installs the gate (#1670) is judged by the same rule run by hand (two judges, two rounds, verdict blocks in its body). Lock its exact PR URL under judge_gate_bootstrap and its UTC merge timestamp under judge_gate_active in data/rollout.tsv	plan 2026-12-07, from the owner's gate rule	-	-
 R3	the coordinating session publishes the report twice a day, at 9 am and 6 pm, also on a day with no merge (it then says no merge)	owner 2026-12-09, was once each evening (plan 2026-12-07)	-	-
 D2	no dotfiles history rewrite and no force-push: the 4 matches in the first public commit are code comments and a check label, none in the current tree (owner viewed them)	owner 2026-12-09	-	-
-D3	HOMEBREW_TAP_TOKEN secret for fyodoriv/homebrew-tap; until then M4 does not start	pending owner step	2026-12-14	-
+D3	done: HOMEBREW_TAP_TOKEN set on fyodoriv/agentbrew; fyodoriv/homebrew-tap unarchived with a README for planned formulae (homebrew-tap #3); M4 may start	owner 2026-12-13	-	-
 D4	upstream PRs (X07 in M12 week 6; X08, X14, X26 in M14): ask per PR; show the owner the exact text and diff and submit only after a yes for that PR	owner 2026-12-13	-	-
 D5	pivot or keep, when a pivot line fires; merges in that stream stop until the answer	on trigger; becomes pending owner answer with a due date	on trigger	a pivot line fires; due 2 days after the daily report that lists it
 D6	install a package that a rollback found missing (brew bundle install upgrades); the old tool keeps running meanwhile	on trigger; becomes pending owner answer with a due date	on trigger	a rollback check lists missing packages; due 1 day after
@@ -19,3 +19,4 @@ E2	job search prep starts in January 2027; it needs: find and score jobs, a tail
 H1	host split: Claude does careerbrew; Codex (gpt-6.2-astra, high) does deep prep (#1712, #1670); Kimi does small tasks (#1708, #1710) and launches through Orca directly (--agent kimi), skipped under 10% quota	owner 2026-12-09	-	-
 H2	one worker per host at a time, started by careerbrew /work plan; workers stop at a green PR; only the coordinating session merges	owner 2026-12-09	-	-
 H3	owner time on the tooling fleet: about 30 minutes a day (not job-search hours); every ask is batched into one list in the report	owner 2026-12-09	-	-
+D9	npm: freeze agentbrew at 0.3.4; no npm publish from the release job; deprecate each npm package with a brew notice once brew install works (S09)	owner 2026-12-13	-	-

@@ -4,8 +4,8 @@ Read this when a goal or a task runs inside Orca, a multi-agent IDE. Orca
 workers are agents in their own worktrees that report back to you.
 
 Contents: Pick the route first · Goals on the Orca route · Start recipes ·
-Disagreement · Quota limits · Liveness, restarts, and other repos · Tasks
-(grind, watch-issues)
+Fan-out lessons · Disagreement · Quota limits · Liveness, restarts, and
+other repos · Tasks (grind, watch-issues)
 
 ## Pick the route first
 
@@ -93,6 +93,26 @@ to diff (`git diff <base>..<head>`).
 Swap `codex` and `claude` when Claude writes. Use the `orchestration`
 skill's placement rules for folders and other repos.
 
+## Fan-out lessons
+
+From a launch of 12 Codex research workers (2026-12-06). The Orca app owns
+the `orca-cli` skill stub, so these lessons live here.
+
+- **Run Orca calls outside the agent sandbox.** Run `worker-start`,
+  `"$orca" worktree create`, and `"$orca" agent list` outside it. Inside it
+  they cannot reach Orca and fail (`runtime_access_denied`, EPERM). Do not
+  retry them in the sandbox.
+- **Match workers by worktree path, not name.** `"$orca" agent list --json`
+  can return `null` names. Keep the worktree path from each `worker-start`
+  result, and find each worker by that path.
+- **One report file and one watcher.** Tell each research worker to write
+  its report to `<worktree>/research/<name>.md` and to end the file with
+  the line `DONE <name>`. Then wait with one bounded watcher over all those
+  files (a deadline and a fail-fast exit), not one poll per worker. The
+  `DONE` line proves that the report is complete; a file without it is
+  still in progress. Orca's escalation still rules liveness (see Liveness,
+  restarts, and other repos).
+
 ## Disagreement
 
 Allow one fix round, then a fresh judge, then one owner ask. The fresh
@@ -137,6 +157,11 @@ When an agent reports a usage limit:
   workers that run past the screen lock, check `pmset -g batt`. On battery,
   ask the owner to plug in, or keep the Mac awake for the run with
   `caffeinate -i -w <watcher pid>`.
+- **Never restart a running worker:** a watchdog timeout, a missing pid, or
+  a worker with no live run and no PR is not proof of a stall on this route.
+  Read the dispatch with `worker-show` first. Stop, retry, or relaunch only
+  on a verified stop (`exited`); a worker Orca still shows as running keeps
+  running.
 - **Never retry on `unverifiable`:** that liveness does not authorize mail
   or a retry. Report the uncertainty instead.
 - **After a session restart:** re-measure from `origin` and list each

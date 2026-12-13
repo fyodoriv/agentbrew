@@ -2,6 +2,8 @@ local/
 .idea/
 node_modules/
 dist/
+# Paste-in instructions that `agentbrew sync` writes (src/sync/instructions-sync.ts getContextFiles).
+/context/
 /.agentbrew-build.*
 coverage/
 tsconfig.tsbuildinfo

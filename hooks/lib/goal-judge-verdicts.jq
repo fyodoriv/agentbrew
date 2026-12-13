@@ -39,7 +39,18 @@
 #               A review that only quotes the template produces no verdict, so
 #               it never counts.
 #
-# Only Agent/Task results and their background notifications carry verdicts.
+# Only Agent/Task results, their background notifications, and the results
+# of official Codex judge runs carry verdicts. An official Codex judge run is
+# a foreground Bash call whose whole command is
+#   [timeout N] codex exec [-m|-s|-C|--color <v>] [-c model=<v>]
+#     [-c model_reasoning_effort=<v>] [--skip-git-repo-check] [--ephemeral]
+#     [-] [2>/dev/null] <<'TAG'
+#   <the judge prompt, starting GOAL-JUDGE-PROMPT>
+#   TAG
+# (a quoted tag, so the shell passes the body unchanged). It is read like an
+# Agent judge call on model family "codex"; identical verdict blocks in its
+# output (Codex logs the final message to stderr and prints it to stdout)
+# count once. Any other `codex exec` with a verdict stays unofficial.
 # Notifications are read from user rows, `attachment` rows (queued_command
 # prompt), and `queue-operation` rows. prompt_ok is 1 when the call's prompt
 # equals $canon[judge] (outer whitespace aside). model is the Agent `model`,
@@ -60,6 +71,17 @@ def nocheck: gsub("(?<s>^|[;&|\n])[ \t]*(ba|z)?sh[ \t]+-n[ \t][^;&|\n]*"; "\(.s)
 def header($k): (capture("(?m)^" + $k + ":[ \t]*(?<v>[^\r\n]*)").v // "") | trim;
 def judge_prompt: test("^\\s*GOAL-JUDGE-PROMPT v[0-9]");
 def judge_id: if judge_prompt then (header("Judge-Id") | ascii_downcase) else "" end;
+# The heredoc body of an official Codex judge run (see the header), else
+# nothing. The body may not hold the tag as a line: the shell would end the
+# heredoc there and run the rest as commands.
+def codex_body:
+  if .name == "Bash" and (.input.run_in_background? != true) then
+    ((.input.command // "") | tostring
+     | capture("^\\s*(?:timeout[ \t]+[0-9]+[smhd]?[ \t]+)?codex[ \t]+exec(?:[ \t]+(?:(?:-m|--model|-s|--sandbox|-C|--cd|--color)[ \t]+[A-Za-z0-9._/~:+-]+|-c[ \t]+'?(?:model_reasoning_effort|model)=\"?[A-Za-z0-9._-]+\"?'?|--skip-git-repo-check|--ephemeral))*(?:[ \t]+-)?(?:[ \t]+2>[ \t]*/dev/null)?[ \t]+<<[ \t]*(?:'(?<a>[A-Za-z_][A-Za-z0-9_]*)'|\"(?<b>[A-Za-z_][A-Za-z0-9_]*)\")[ \t]*\n(?<body>[\\s\\S]*?)\n(?<end>[A-Za-z_][A-Za-z0-9_]*)[ \t]*\\s*$")
+     | (.a // .b) as $tag
+     | select(.end == $tag and (.body | split("\n") | any(. == $tag) | not))
+     | .body | select(judge_prompt))
+  else empty end;
 # A field line in a verdict block; tolerates list, quote, and bold marks.
 def f($k): "[ \t>*_-]*" + $k + "[*_]*:[*_ \t]*([^\r\n<*_][^\r\n<]*?)[*_ \t]*(?:\r?\n|(?=<)|$)";
 
@@ -82,18 +104,22 @@ def f($k): "[ \t>*_-]*" + $k + "[*_]*:[*_ \t]*([^\r\n<*_][^\r\n<]*?)[*_ \t]*(?:\
      | select(.type? == "tool_result") | {id: .tool_use_id, text: (.content | texts)} ]) as $results
 | ($results | map({key: .id, value: .text}) | from_entries) as $rtext
 | ([ $rows[] | select(.type == "assistant") | (.message.model // "inherit") as $turn
-     | .message.content[]? | select(.type == "tool_use") | select(.name == "Agent" or .name == "Task")
-     | ((.input.prompt // "") | tostring) as $p
+     | .message.content[]? | select(.type == "tool_use")
+     | ([codex_body] | first) as $cx
+     | select(.name == "Agent" or .name == "Task" or $cx != null)
+     | (if $cx != null then $cx else ((.input.prompt // "") | tostring) end) as $p
      | ((.input.model // "") | tostring) as $m
      | {key: .id, value: {
          prompt: $p,
          judge: ($p | judge_id),
-         overseer: ($p | test("^\\s*GOAL-OVERSEER-PROMPT v[0-9]")),
+         overseer: ($cx == null and ($p | test("^\\s*GOAL-OVERSEER-PROMPT v[0-9]"))),
          rubric: ($p | header("Rubric-SHA")), state: ($p | header("State")),
          contract: ($p | header("Contract-SHA")),
-         model: ((if $m == "" or ($m | ascii_downcase) == "inherit" then $turn else $m end) | tostring | family),
-         typeok: (if ((.input.subagent_type // "") | IN("", "general-purpose")) then "1" else "0" end),
-         name: ((.input.name // "") | tostring),
+         model: (if $cx != null then "codex"
+           else ((if $m == "" or ($m | ascii_downcase) == "inherit" then $turn else $m end) | tostring | family) end),
+         typeok: (if $cx != null or ((.input.subagent_type // "") | IN("", "general-purpose")) then "1" else "0" end),
+         name: (if $cx != null then "" else ((.input.name // "") | tostring) end),
+         codex: ($cx != null),
          bg: (.input.run_in_background? == true) }} ]
    | from_entries) as $agents
 | ([ $rows[] | select(.type == "assistant") | .message.content[]? | select(.type == "tool_use")
@@ -120,7 +146,7 @@ def f($k): "[ \t>*_-]*" + $k + "[*_]*:[*_ \t]*([^\r\n<*_][^\r\n<]*?)[*_ \t]*(?:\
            and ($agents[.id].overseer | not)
            and ((((.input.prompt // "") | tostring) | test("^\\s*GOAL-JUDGE-PROMPT v[0-9]") | not)
                 or $agents[.id].judge == ""))
-         or (.name == "Bash"
+         or (.name == "Bash" and $agents[.id] == null
            and (((.input.command // "") | tostring) | nocheck
                 | test("(^|[;&|(`{\n]|\\$\\()[ \t]*(([A-Za-z_][A-Za-z0-9_]*=[^ \t]*|env|nohup|exec|time|command|sudo|timeout[ \t]+[^ \t]+)[ \t]+)*(claude[ \t]+([^;&|]*[ \t])?(-p|--print)|codex[ \t]+exec|ollama[ \t]+(run|generate)|llm)([^A-Za-z0-9_-]|$)|(curl|xh|http|wget)[^;&|]*(11434|/api/(generate|chat))"))))
      | .id ]) as $unofficial
@@ -146,7 +172,7 @@ def f($k): "[ \t>*_-]*" + $k + "[*_]*:[*_ \t]*([^\r\n<*_][^\r\n<]*?)[*_ \t]*(?:\
     | range(0; ($bounds | length) - 1) as $i
     | [ $all[$bounds[$i]:$bounds[$i+1]][]
         | select(.type == "assistant") | .message.content[]? | select(.type == "tool_use")
-        | select(.name == "Agent" or .name == "Task") | .input.prompt | strings
+        | if .name == "Agent" or .name == "Task" then (.input.prompt | strings) else codex_body end
         | select(judge_prompt and header("Contract-SHA") == $current_sha)
         | {judge: judge_id, state: header("State")}
         | select($canon[.judge] != null and .state != "") ]
@@ -175,7 +201,7 @@ def f($k): "[ \t>*_-]*" + $k + "[*_]*:[*_ \t]*([^\r\n<*_][^\r\n<]*?)[*_ \t]*(?:\
   ( ($results + $notes)[] | select($agents[.id] != null and ($agents[.id].overseer | not))
     | .id as $id | $agents[$id] as $call | .text as $text
     | [ .text | scan("[*_]*GOAL-JUDGE-VERDICT[*_]*[ \t]*\r?\n" + f("Judge") + f("Score") + f("Cache") + f("State")) ] as $raw
-    | [ $raw[] | map(trim | gsub("^`|`$"; "")) ] as $v
+    | [ $raw[] | map(trim | gsub("^`|`$"; "")) ] | (if $call.codex then unique else . end) as $v
     | if ($v | length) > 1 then "M\t\($id)"
       elif ($v | length) == 1 then
         $v[0] as $x

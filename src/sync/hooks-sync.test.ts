@@ -982,20 +982,60 @@ describe("syncHooks", () => {
     expect(logs).toContain("up to date");
   });
 
-  it("should handle malformed settings file on read gracefully", async () => {
+  it("never rewrites a settings file with a JSON syntax error, and fails once naming it", async () => {
     const hooks: ManagedHook[] = [{ event: "PreToolUse", type: "command", command: "echo x", source: "agentfile" }];
     mockLoadState.mockReturnValue({
       mcpServers: [],
-      agents: [{ name: "claude-code", detected: true }],
+      agents: [
+        { name: "claude-code", detected: true },
+        { name: "codex", detected: true },
+      ],
       hooks,
+    } as never);
+    const manifest = { hashes: {}, managedHookKeys: [] };
+    mockLoadManifest.mockReturnValue(manifest as never);
+    mockExistsSync.mockImplementation((path) => String(path).endsWith(".claude/settings.json"));
+    // A trailing comma: the user's `env` must survive sync.
+    mockReadFileSync.mockReturnValue('{"env":{"A":"1"},}');
+
+    const error = await syncHooks({ quiet: true }).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toContain("/home/test/.claude/settings.json");
+    expect((error as Error).message).toContain("not valid JSON");
+    expect((error as Error).message).not.toContain('"A"');
+    // The bad file is not written; the other target still syncs.
+    const writtenPaths = mockWriteFileSync.mock.calls.map(([path]) => String(path));
+    expect(writtenPaths).toEqual(["/home/test/.codex/hooks.json"]);
+    expect(manifest).not.toHaveProperty("managedHookIdsByTarget./home/test/.claude/settings.json");
+  });
+
+  it("reports the unparsable settings file on a dry run too", async () => {
+    mockLoadState.mockReturnValue({
+      mcpServers: [],
+      agents: [{ name: "claude-code", detected: true }],
+      hooks: [{ event: "PreToolUse", type: "command", command: "echo x", source: "agentfile" }],
     } as never);
     mockLoadManifest.mockReturnValue({ hashes: {}, managedHookKeys: [] } as never);
     mockExistsSync.mockReturnValue(true);
     mockReadFileSync.mockReturnValue("not-valid-json{{{");
 
+    await expect(syncHooks({ quiet: true, dryRun: true })).rejects.toThrow(/settings\.json: not valid JSON/u);
+    expect(mockWriteFileSync).not.toHaveBeenCalled();
+  });
+
+  it("treats an empty settings file as empty settings", async () => {
+    mockLoadState.mockReturnValue({
+      mcpServers: [],
+      agents: [{ name: "claude-code", detected: true }],
+      hooks: [{ event: "PreToolUse", type: "command", command: "echo x", source: "agentfile" }],
+    } as never);
+    mockLoadManifest.mockReturnValue({ hashes: {}, managedHookKeys: [] } as never);
+    mockExistsSync.mockReturnValue(true);
+    mockReadFileSync.mockReturnValue("\n");
+
     await syncHooks({ quiet: true });
 
-    // Should still write despite bad existing file (treats as empty)
     expect(mockWriteFileSync).toHaveBeenCalledOnce();
   });
 

@@ -494,6 +494,12 @@ A sync preview shows its own result and preserves the manifest and error
 history from the last real sync. If a selected module fails, the preview
 shows the error and exits with status 1.
 
+Sync never rewrites a JSON settings or MCP file it cannot parse, such as a
+`settings.json` with one trailing comma. It leaves that file unchanged,
+syncs the other agents, and then reports one error that names the file and
+the line of the syntax error. Sync and its preview exit with status 1. Fix
+the file, then run `agentbrew sync` again.
+
 When a source refresh finds a recorded skill-to-plugin conversion, it names
 the plugin and links to the upstream setup. Existing copies stay in place.
 For example, Trail of Bits moved `insecure-defaults` to its plugin marketplace.

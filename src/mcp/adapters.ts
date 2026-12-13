@@ -11,6 +11,7 @@ import {
   getServers,
   readGooseYaml,
   readMcpJson,
+  readMcpJsonStrict,
   readToml,
   readTomlStrict,
   setServers,
@@ -75,7 +76,7 @@ export class JsonAdapter implements McpFormatAdapter {
   }
 
   writeEntries(configPath: string, entries: Record<string, Record<string, unknown>>, mcpKey: string): void {
-    const config = readMcpJson(configPath);
+    const config = readMcpJsonStrict(configPath);
     setServers(config, entries as Record<string, McpServerEntry>, mcpKey);
     writeMcpJson(configPath, config);
   }
@@ -143,7 +144,7 @@ export class JsonAdapter implements McpFormatAdapter {
   }
 
   removeServer(configPath: string, serverName: string, mcpKey: string): boolean {
-    const config = readMcpJson(configPath);
+    const config = readMcpJsonStrict(configPath);
     const servers = getServers(config, mcpKey);
     if (!servers[serverName]) return false;
     delete servers[serverName];

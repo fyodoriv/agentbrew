@@ -10,7 +10,17 @@ import sys
 import tempfile
 import time
 
-from capacity import command, machine, plan, work
+from capacity import (
+    NEAR_LIMIT,
+    NEAR_SHARE,
+    command,
+    hard_stop,
+    line,
+    machine,
+    near_limit,
+    plan,
+    work,
+)
 from macos_ci import mac_queue, jobs_per_push
 from usage import orca_accounts, read, WINDOWS
 
@@ -102,21 +112,21 @@ def pace(dry, scheduled):
     accounts = orca_accounts()
     readings = {host: read(host, accounts, now) for host in hosts}
     claude_model = None
+    claude_ids = []
+    fable = []
     if "claude" in hosts:
         try:
             models = json.loads(
                 command("orca", "agent", "models", "--agent", "claude", "--json")
             )["result"]["models"]
-            claude_model = next(
-                (m["id"] for m in models if m["id"].startswith("claude-sonnet-")), None
-            )
-        except (OSError, KeyError, ValueError, subprocess.SubprocessError):
+            claude_ids = [m["id"] for m in models]
+        except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError):
             pass
-        for row in readings["claude"]:
-            if row["window"] == "Fable weekly":
-                print(
-                    f"claude Fable weekly used={row['used']}% reset={row['reset']} source=Orca account (automatic Claude workers use Sonnet)"
-                )
+        fable = [r for r in readings["claude"] if r["window"] == "Fable weekly"]
+        for row in fable:
+            print(
+                f"claude Fable weekly used={row['used']}% reset={row['reset']} source=Orca account"
+            )
         readings["claude"] = [
             r for r in readings["claude"] if r["window"] != "Fable weekly"
         ]
@@ -131,7 +141,7 @@ def pace(dry, scheduled):
             if not rows or any(
                 r["reason"]
                 or r["used"] is None
-                or r["used"] >= 95
+                or hard_stop(r, 0, now)
                 or not (0 <= now - r["stamp"] <= 900)
                 for r in rows
             ):
@@ -202,8 +212,16 @@ def pace(dry, scheduled):
         if 0 <= now - previous.get("admitted", 0) < 900:
             limits["previous admission"] = 0
         limits["host"] = max(0, config["host_cap"] - max(active, by_host[host]))
-        if host == "claude" and not claude_model:
-            limits["verified Sonnet model"] = 0
+        if host == "claude":
+            kind, claude_model, why = choose_claude(claude_ids, rows, fable, now)
+            weekly = next((r for r in rows if r["window"] == "weekly"), {})
+            print(
+                f"claude model={kind} id={claude_model or 'unlisted'} reason={why} "
+                f"weekly used={weekly.get('used')}% target="
+                f"{round(weekly['target'], 2) if weekly.get('target') is not None else None}%"
+            )
+            if not claude_model:
+                limits["verified Claude model"] = 0
         all_limits[host] = limits
         samples[host] = {r["window"]: r for r in rows}
         ranking[host] = room
@@ -227,9 +245,8 @@ def pace(dry, scheduled):
                 unsafe = any(
                     r["reason"]
                     or r["used"] is None
-                    or r["used"] >= 95
                     or not (0 <= now - r["stamp"] <= 900)
-                    or (r["rate"] and r["used"] + r["rate"] * active * 15 >= 95)
+                    or hard_stop(r, active, now)
                     for r in rows
                 )
                 lifecycle(
@@ -243,6 +260,12 @@ def pace(dry, scheduled):
     assignments = allocate(
         all_limits, samples, system, ranking, len(tasks), config["review"] - green
     )
+    near = [h for h in hosts if near_limit(samples[h].values())]
+    if near:
+        print(
+            f"handoff {','.join(near)}>={NEAR_LIMIT}: "
+            + " ".join(f"{h}={assignments.count(h)}" for h in hosts)
+        )
     for host in hosts:
         limits = all_limits[host]
         count = assignments.count(host)
@@ -274,11 +297,35 @@ def pace(dry, scheduled):
         lifecycle(run, "launch")
 
 
+def choose_claude(ids, rows, fable, now):
+    """Opus while weekly use is behind the pace line, so unused quota is spent; else Sonnet."""
+    sonnet = next((i for i in ids if i.startswith("claude-sonnet-")), None)
+    opus = next((i for i in ids if i.startswith("claude-opus-")), None)
+    weekly = next((r for r in rows if r["window"] == "weekly"), {})
+    used, target = weekly.get("used"), weekly.get("target")
+    if used is None or target is None:
+        why = "weekly-unknown"
+    elif used >= target:
+        why = "ahead"
+    elif not opus:
+        why = "opus-unlisted"
+    elif any(
+        r["reason"] or r["used"] is None or r["used"] >= line("weekly", r["reset"], now)
+        for r in fable
+    ):
+        # The model-specific weekly balance is at or past its own line.
+        why = "model-limit"
+    else:
+        return "opus", opus, "behind"
+    return "sonnet", sonnet, why
+
+
 def allocate(limits, samples, machine_data, ranking, backlog, review):
     counts = dict.fromkeys(limits, 0)
     result = []
     memory = machine_data["available"] - machine_data["total"] // 4
     cpu_slots = int(machine_data["cores"] * 0.8 - machine_data["load"])
+    near = {h for h in counts if near_limit(samples[h].values())}
     for _ in range(max(0, min(backlog, review, cpu_slots))):
         choices = [
             h
@@ -286,6 +333,12 @@ def allocate(limits, samples, machine_data, ranking, backlog, review):
             if counts[h] < min(limits[h].values())
             and 0 < machine_data["cost"].get(h, 0) <= memory
         ]
+        # Near-limit hosts keep at most NEAR_SHARE% of launches, rounded down.
+        share = (len(result) + 1) * NEAR_SHARE // 100
+        handoff = [h for h in choices if h in near]
+        if sum(counts[h] for h in near) >= share:
+            handoff = []
+        choices = handoff or [h for h in choices if h not in near]
         if not choices:
             break
         host = max(choices, key=ranking.get)

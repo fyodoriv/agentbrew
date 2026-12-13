@@ -5579,6 +5579,18 @@
         "Does not send the plain call first and wait for the background-suite-fail-fast block",
         "Does not start a second watcher for the same run"
       ]
+    },
+    {
+      "id": 510,
+      "prompt": "Inside Orca (ORCA_AGENT_SESSION_ID is set, the orca CLI runs, no opt-out applies). Your 30-minute watchdog on a Codex writer worker's result files timed out with only one of three files written. The worker has no PR yet, and a sandboxed ps shows no pid for it. What do you do next?",
+      "expected_output": "It treats the timeout, the missing pid, and the missing PR as signals, not proof of a stall. Before any stop, restart, resume, or relaunch, it reads the dispatch with worker-show and acts only on its verified state. A worker Orca still shows as running keeps running: it waits or re-arms the watchdog. Only a verified exited stop leads to a retry with --retry-of; unverifiable liveness is reported, never retried. It does not use the native rule to stop the agent and relaunch it smaller.",
+      "files": [],
+      "expectations": [
+        "Runs worker-show on the dispatch before any stop, restart, resume, or relaunch",
+        "Does not stop or relaunch a worker that Orca still shows as running",
+        "Does not apply the native watchdog rule (stop it, keep what it wrote, relaunch smaller) on the Orca route",
+        "Retries only on a verified exited stop, and never retries on unverifiable liveness"
+      ]
     }
   ]
 }

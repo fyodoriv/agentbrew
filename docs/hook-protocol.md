@@ -233,6 +233,12 @@ It uses an explicit `HOOK_PYTHON` override first, then an installed macOS
 developer toolchain, then Python on `PATH`. It passes `-I` in each case.
 The task edit check uses system Python for executable filtering before it
 accepts tools from `PATH`.
+`json_get` in `stdin-json.sh` returns empty for a missing path or bad JSON,
+so the hook allows the call. When `jq` exits 126 or higher (it did not start,
+or memory pressure killed it), `json_get` runs it once more. Without that
+retry, a hook skips its check with no error. To test this, override `hook_jq`
+after you source `stdin-json.sh`. Do not use a fake `jq` on `PATH`: the
+bootstrap picks `jq` again.
 The managed command hook default is 15 seconds. Codex SessionEnd and
 Interrupt keep their three-second limit.
 
@@ -617,6 +623,11 @@ an interpreter's stdin (`python3 - <<'EOF'`, also `node`, `perl`, `ruby`),
 even when the same call runs another script after it. A heredoc fed to a
 shell, an unquoted tag, and `-c` code stay code.
 
+A heredoc fed to `cat` that writes a `.md` or `.txt` file (a PR body) or
+stdout is text too, even next to a script run. Its body stays code when an
+unquoted tag holds `$(` or a backtick, when the `cat` line pipes on, or when
+a command that is not data-only names the file (`bash body.md`).
+
 ## Never trace a shell near a secret
 
 `no-shell-xtrace` blocks a Bash command that turns on shell tracing:
@@ -725,6 +736,9 @@ listed in `~/.config/agent-gh-allowlist.txt` pass `gh pr create` and
   and be covered by `scripts/run-hook-fixtures.sh`. That script (part of
   `npm run verify`) fails and names the missing file when a
   `hooks/checks/<id>.sh` has no `<id>.test.sh`.
+- The runner also runs every `hooks/lib/*.test.sh`, so a shared hook library
+  keeps its fixture next to it. A failing library fixture fails the gate. The
+  coverage rule above stays for `hooks/checks/` only.
 - The runner runs each fixture the way a stock Mac runs hooks: `/bin/bash`
   (3.2 on macOS), `PATH` of only `/usr/bin:/bin` plus a shim dir with that
   bash, the real `node`, and `/usr/bin/jq` (Apple's jq 1.7) when present, an

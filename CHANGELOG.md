@@ -18,6 +18,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- run-goal retro: a met goal may close with zero skill edits
+  (`<skill>: goal met, no edit`). A low-severity learning goes into one
+  machine-local weekly batch file (`<skill>: weekly batch`), shipped as one
+  PR per repo a week, not one commit per goal. The `goal-retro-before-stop`
+  hook accepts both lines. `watch-issues` holds agent-filed issues until the
+  owner's weekly triage adds the `triaged` label.
 - Merge approval: a PR that needs the owner's review or approval gets a
   one-tap merge ask in chat right away, never a "ready for review" ending.
   On a yes, it merges once the hosted checks are green. The

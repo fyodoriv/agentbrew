@@ -233,6 +233,12 @@ It uses an explicit `HOOK_PYTHON` override first, then an installed macOS
 developer toolchain, then Python on `PATH`. It passes `-I` in each case.
 The task edit check uses system Python for executable filtering before it
 accepts tools from `PATH`.
+`json_get` in `stdin-json.sh` returns empty for a missing path or bad JSON,
+so the hook allows the call. When `jq` exits 126 or higher (it did not start,
+or memory pressure killed it), `json_get` runs it once more. Without that
+retry, a hook skips its check with no error. To test this, override `hook_jq`
+after you source `stdin-json.sh`. Do not use a fake `jq` on `PATH`: the
+bootstrap picks `jq` again.
 The managed command hook default is 15 seconds. Codex SessionEnd and
 Interrupt keep their three-second limit.
 

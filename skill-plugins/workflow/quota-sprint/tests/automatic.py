@@ -94,6 +94,36 @@ class Admission(unittest.TestCase):
         plan("claude", [row], {"weekly": prior}, 9, NOW, self.system, 6, 10, 10, 6)
         self.assertAlmostEqual(row["rate"], 1 / (13 * 9))
 
+    def test_rate_while_worker_count_changes(self):
+        # 86% weekly target, as in the 2026-12-12 field run (#1808).
+        row = usage.window("claude", "weekly", "fixture", 50, NOW + 57297, NOW)
+        prior = dict(row, stamp=NOW - 900, used=49.9, active=15)
+        limits, _ = plan(
+            "claude", [row], {"weekly": prior}, 14, NOW, self.system, 6, 10, 10, 90
+        )
+        self.assertAlmostEqual(row["rate"], 0.1 / (15 * 14.5))
+        self.assertEqual(row["measured"], NOW)
+        self.assertGreater(limits["usage:weekly"], 0)
+
+    def test_no_rate_without_workers_or_old_sample(self):
+        row = usage.window("codex", "weekly", "fixture", 50, NOW + 57297, NOW)
+        for past_active, active in ((0, 0), (None, 3)):
+            with self.subTest(past_active=past_active, active=active):
+                prior = dict(row, stamp=NOW - 900, used=49.9, active=past_active)
+                plan("codex", [row], {"weekly": prior}, active, NOW, self.system, 6, 10, 10, 90)
+                self.assertIsNone(row["rate"])
+
+    def test_claude_weekly_field_rate_before_first_measurement(self):
+        rows = [
+            usage.window("claude", n, "fixture", 50, NOW + s, NOW)
+            for n, s in (("weekly", 57297), ("5-hour", 9000))
+        ]
+        limits, _ = plan("claude", rows, {}, 0, NOW, self.system, 6, 10, 10, 90)
+        self.assertEqual(rows[0]["rate"], 0.00616)
+        self.assertEqual(rows[0]["measured"], 0)
+        self.assertGreater(limits["usage:weekly"], 0)
+        self.assertIsNone(rows[1]["rate"])
+
     def test_off(self):
         self.assertIn("Launched 0", self.check(False))
 

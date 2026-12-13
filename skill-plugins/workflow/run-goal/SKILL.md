@@ -345,22 +345,17 @@ with actuals and update the estimation method as described in
    tooling. Each item is concrete and small.
 3. **Skills used**: list every skill you loaded or followed in this session,
    including this one.
-4. **Route each of those skills by severity** (table in the retro
-   reference): if the skill caused or missed a problem that cost time or
-   changed the result, make the edit that would have prevented it and ship
-   it now. A low-severity learning (a small wording fix, an optional eval
-   case from a run that went as written) goes into the weekly batch file,
-   not its own commit. A met goal whose skill worked as written needs no
-   edit: `<skill>: goal met, no edit`. For an eval case, first list the
-   existing eval prompts. If one already covers the scenario, add a case for
-   a new angle instead of a copy. Route
-   the update by owner (see the retro reference). For skills the user owns,
-   edit the source and ship the change through that repo's normal delivery
-   flow. Never edit an installed mirror. A third-party skill gets a task with
-   the proposed change. `run-goal` itself is never exempt: it gets the same
-   routing. Its source is `skill-plugins/workflow/run-goal/` in the
-   agentbrew repo (`github.com/fyodoriv/agentbrew`); the retro reference
-   says how to find the local checkout and other skills' sources.
+4. **Route each of those skills by severity** (retro reference table): a
+   problem that cost time or changed the result gets the preventing edit,
+   shipped now. A low-severity learning (small wording fix, optional eval
+   case) goes into the weekly batch file, not its own commit. A met goal
+   whose skill worked needs no edit: `<skill>: goal met, no edit`. For an
+   eval case, list the existing prompts first; add a new angle, not a copy.
+   Route the update by owner (retro reference): edit an owned source and
+   ship it by that repo's delivery flow; never edit an installed mirror; a
+   third-party skill gets a task. `run-goal` is never exempt. Its source is
+   `skill-plugins/workflow/run-goal/` in agentbrew
+   (`github.com/fyodoriv/agentbrew`); the retro reference finds others.
    These updates are in scope for every goal: the user asked for them when
    they installed this skill. "Touch only what the request requires" does
    not exclude them. In Claude Code with agentbrew, the `/goal` hook names

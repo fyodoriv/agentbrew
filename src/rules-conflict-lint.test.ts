@@ -66,6 +66,18 @@ describe("lintRuleConflicts", () => {
     expect(ids([source])).toEqual([]);
   });
 
+  it("ignores optional bootstrap home paths and locates a missing owner path", () => {
+    const content = [
+      "<!-- agentbrew:instructions:start -->",
+      "Agents include `~/.codex/`.",
+      "Put rules in `~/.config/agentbrew/shared-rules.md`.",
+      "<!-- agentbrew:instructions:end -->",
+      "Read `~/.rules-lint-missing/notes.md`.",
+    ].join("\n");
+    const findings = lintRuleConflicts([{ path: "AGENTS.md", content, homePaths: true }]);
+    expect(findings.map((f) => [f.ruleId, f.line])).toEqual([[RULE_CONFLICT.MISSING_PATH, 5]]);
+  });
+
   it("checks home paths only in the user's own deployed file", () => {
     const shared: RuleSource = { path: "AGENTS.md", content: "Read `~/.rules-lint-missing/notes.md` first.\n" };
     expect(ids([shared])).toEqual([]);

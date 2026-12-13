@@ -293,8 +293,13 @@ function missingRepoLinks(ref: LineRef, repoRoot: string, prefix: string): RuleC
 
 function findMissingTargets(source: RuleSource, repoLinkPrefix: string): RuleConflictFinding[] {
   const { repoRoot } = source;
-  return blankCodeFences(source.content.split("\n")).flatMap((line, index) => {
-    const ref: LineRef = { source, line, lineNo: index + 1 };
+  const lines = blankCodeFences(source.content.split("\n"));
+  const start = lines.indexOf("<!-- agentbrew:instructions:start -->");
+  const end = lines.indexOf("<!-- agentbrew:instructions:end -->", start + 1);
+  const bootstrap = { ...source, homePaths: false };
+  return lines.flatMap((line, index) => {
+    const shared = start >= 0 && index > start && index < end;
+    const ref: LineRef = { source: shared ? bootstrap : source, line, lineNo: index + 1 };
     if (!repoRoot) return missingBacktickPaths(ref);
     return [
       ...missingBacktickPaths(ref),

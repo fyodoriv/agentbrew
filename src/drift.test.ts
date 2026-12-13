@@ -1514,7 +1514,8 @@ describe("checkBrokenSymlinks — vendor-neutral and IO errors", () => {
     mockExistsSync.mockImplementation((p) => {
       const s = String(p);
       if (s === vendorSkills) return true;
-      if (s === "/nonexistent/target") return false;
+      // existsSync follows the link: false on the link path means dangling.
+      if (s.endsWith("/bad-link")) return false;
       return true;
     });
 
@@ -1610,7 +1611,8 @@ describe("checkBrokenSymlinks — skips unreadable entries", () => {
     mockExistsSync.mockImplementation((p) => {
       const s = String(p);
       if (s === vendorSkills) return true;
-      if (s === "/nowhere") return false;
+      // existsSync follows the link: false on the link path means dangling.
+      if (s.endsWith("/bad-link")) return false;
       return true;
     });
 

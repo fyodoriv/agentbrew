@@ -345,18 +345,20 @@ with actuals and update the estimation method as described in
    tooling. Each item is concrete and small.
 3. **Skills used**: list every skill you loaded or followed in this session,
    including this one.
-4. **Update every one of those skills**: each skill used gets an update, not
-   a "no change". If the skill caused or missed a problem, make the edit that
-   would have prevented it. If it worked as written, add an eval case built
-   from this run's scenario, so the behavior that worked stays tested. First
-   list the existing eval prompts. If one already covers the scenario, add a
-   case for a new angle instead of a copy. Route
+4. **Route each of those skills by severity** (table in the retro
+   reference): if the skill caused or missed a problem that cost time or
+   changed the result, make the edit that would have prevented it and ship
+   it now. A low-severity learning (a small wording fix, an optional eval
+   case from a run that went as written) goes into the weekly batch file,
+   not its own commit. A met goal whose skill worked as written needs no
+   edit: `<skill>: goal met, no edit`. For an eval case, first list the
+   existing eval prompts. If one already covers the scenario, add a case for
+   a new angle instead of a copy. Route
    the update by owner (see the retro reference). For skills the user owns,
    edit the source and ship the change through that repo's normal delivery
    flow. Never edit an installed mirror. A third-party skill gets a task with
-   the proposed change. `run-goal` itself is never exempt: add an eval case
-   from this run to its `evals/evals.json` in its source, or fix the step
-   that went wrong. Its source is `skill-plugins/workflow/run-goal/` in the
+   the proposed change. `run-goal` itself is never exempt: it gets the same
+   routing. Its source is `skill-plugins/workflow/run-goal/` in the
    agentbrew repo (`github.com/fyodoriv/agentbrew`); the retro reference
    says how to find the local checkout and other skills' sources.
    These updates are in scope for every goal: the user asked for them when
@@ -372,7 +374,8 @@ with actuals and update the estimation method as described in
    cite `task <id>, write failed: <error>`; a bare task id does not pass. A host-served skill (no local `SKILL.md`): `<skill>: host-served, no source`.
 5. **Save the retro**: in Claude Code with agentbrew, write the Skills
    updated list to the retro file the `/goal` hook names (pre-approved).
-   One line per skill used, each with its commit SHA, PR, or task id. The
+   One line per skill used, each with its commit SHA, PR, task id,
+   `weekly batch`, or (met goal) `goal met, no edit`. The
    `goal-retro-before-stop` hook keeps the session from ending until every
    skill used has such a line (it gives up after three tries). Ship each
    writable change in this session (gate, PR, merge, cite the PR); when a

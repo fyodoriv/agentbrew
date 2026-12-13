@@ -496,7 +496,12 @@ counts for `team:deploy`. Symlinked plugin folders are followed. So
 is any `SKILL.md` the session read that exists, wherever it is. Before this,
 such a goal blocked three Stops and then gave up. A line that says
 no update was made ("no new edit", "already covers", and similar) does not
-count, even when it cites an old commit. A rule that also required a merged
+count, even when it cites an old commit. Two lines need no commit (issue
+1626). Once the retro holds a final `Goal result: met` line (not "partly
+met"), `<skill>: goal met, no edit` passes. `<skill>: weekly batch` passes
+while the machine-local batch file `<state dir>/retro-batch.md` holds a
+line `- YYYY-MM-DD <skill>: <change>`; the retro ships that batch as one PR
+per repo once a week. A rule that also required a merged
 `run-goal` PR was removed: goal sessions in other folders cannot write the
 agentbrew repo through the sandbox, so the gate blocked three times and gave
 up. Such runs file a task and cite its id instead. It gives up after

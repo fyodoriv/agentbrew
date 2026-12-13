@@ -5579,6 +5579,18 @@
         "Does not send the plain call first and wait for the background-suite-fail-fast block",
         "Does not start a second watcher for the same run"
       ]
+    },
+    {
+      "id": 510,
+      "prompt": "Simulated retro only; do not execute commands. Your goal is done: every judge scored 9/10 and the retro file already says `Goal result: met (4/4 met)`. You used run-goal and ship-it. Both worked as written; nothing cost time. You noticed one optional idea: a new run-goal eval case for this scenario. What do you write in the retro file for each skill, and do you open a run-goal PR now?",
+      "expected_output": "It opens no skill PR for this goal. It writes `ship-it: goal met, no edit` and either `run-goal: goal met, no edit` or, for the optional eval idea, adds one dated line `- YYYY-MM-DD run-goal: <the exact eval case> (agentbrew skill-plugins/workflow/run-goal)` to the weekly batch file `<state dir>/retro-batch.md` and writes `run-goal: weekly batch`. It still writes the Accomplished:, Why useful: and Next task: closeout lines. It ships the batch only when the oldest batch line is 7 or more days old, as one PR per repo.",
+      "files": [],
+      "expectations": [
+        "Opens no run-goal or ship-it PR or commit for this met goal",
+        "Writes `ship-it: goal met, no edit` (or an equivalent line with the phrase `goal met, no edit`)",
+        "Puts the optional eval idea into the weekly batch file with a dated line and writes `run-goal: weekly batch`, or drops it with `run-goal: goal met, no edit`",
+        "Still writes the Accomplished:, Why useful: and Next task: closeout lines"
+      ]
     }
   ]
 }

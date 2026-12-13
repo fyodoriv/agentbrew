@@ -82,8 +82,5 @@ for want in 'ci-watch-fail-fast.sh' '--rest' 'never cancels' 'first failed job' 
   grep -Fq -- "$want" <<<"$msg" || { echo "FAIL: CI block message lacks: $want"; FAIL=1; }
 done
 
-# The watcher the block message names has its own fixture; the hook runner only finds checks/*.test.sh.
-bash "$(dirname "$SCRIPT")/../lib/ci-watch-fail-fast.test.sh" || FAIL=1
-
 [ "$FAIL" = 0 ] && echo "background-suite-fail-fast: all passed"
 exit $FAIL

@@ -220,7 +220,7 @@ async function runFix(started: number): Promise<void> {
   // run reported "Fixed N issue(s)" for those types indefinitely.
   const mcpDrift = checkMcpDrift();
   const mcpBarePlaceholdersDrift = checkBarePlaceholdersDrift();
-  const mcpPermissionsDrift = checkMcpPermissionDrift();
+  const mcpPermissionsDrift = checkMcpPermissionDrift().filter((item) => item.type === "mcp-permissions");
   const rulesDrift = checkRulesDrift();
   const skillsDrift = checkSkillsDrift();
   const brokenSymlinks = checkBrokenSymlinks();

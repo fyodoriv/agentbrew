@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from capacity import linux_only_drafts, plan
+import capacity
 import macos_ci
 import pace
 import usage
@@ -39,11 +40,16 @@ class Admission(unittest.TestCase):
         self.conf = dict(hosts=["codex"], ci=90, review=90, host_cap=90)
         self.tasks = [("sample/repo", "repo", i + 1) for i in range(90)]
         self.waiting = self.green = 0
+        self.prior = {}
+        self.models = ["claude-opus-5-5", "claude-sonnet-5-5"]
 
     def check(self, dry=True):
         (self.root / "settings.json").write_text(json.dumps(self.conf))
         samples = {
-            r["window"]: dict(r, stamp=NOW - 600, used=10, active=1) for r in self.rows
+            r["window"]: dict(
+                r, stamp=NOW - 600, used=self.prior.get(r["window"], 10), active=1
+            )
+            for r in self.rows
         }
         (self.root / "samples.json").write_text(json.dumps({"codex": samples}))
         output = io.StringIO()
@@ -53,13 +59,17 @@ class Admission(unittest.TestCase):
                 "truncated": False,
             }
         }
+        models = {"result": {"models": [{"id": i} for i in self.models]}}
+
+        def fake(*args, **_):
+            return json.dumps(models if "models" in args else agents)
         with (
             patch.object(pace, "STATE", self.root),
             patch.object(pace.time, "time", return_value=NOW),
             patch.object(pace, "mac_queue", return_value=(self.waiting, 5)),
             patch.object(pace, "jobs_per_push", return_value=0),
             patch.object(pace, "machine", return_value=self.system),
-            patch.object(pace, "command", return_value=json.dumps(agents)),
+            patch.object(pace, "command", side_effect=fake),
             patch.object(
                 pace, "work", return_value=(self.tasks, self.waiting, self.green)
             ),
@@ -71,7 +81,26 @@ class Admission(unittest.TestCase):
             pace.pace(dry, False)
             if dry or not (self.root / "enabled").exists():
                 launch.assert_not_called()
+        self.actions = [c.args[1] for c in launch.call_args_list]
         return output.getvalue()
+
+    def test_reaped_task_leaves_slot_for_next_task(self):
+        (self.root / "enabled").touch()
+        self.tasks = self.tasks[:2]
+        self.conf["review"] = 1
+        runs = self.root / "runs"
+        old = runs / "sample@repo-1"
+        worker = old / "workers" / old.name
+        worker.mkdir(parents=True)
+        (worker / "reaped").write_text("finished")
+        (old / "reset").write_text(str(NOW))
+        (old / "queue").write_text("sample/repo\trepo\t1\n")
+
+        self.check(False)
+
+        self.assertEqual(self.actions, ["launch"])
+        self.assertEqual((runs / "sample@repo-2" / "queue").read_text(), "sample/repo\trepo\t2\n")
+        self.assertEqual((worker / "reaped").read_text(), "finished")
 
     def test_behind(self):
         self.assertIn("workers=10", self.check())
@@ -87,6 +116,81 @@ class Admission(unittest.TestCase):
             ),
             ["codex", "kimi", "codex"],
         )
+
+    def handoff_fixture(self, claude_used):
+        # #1825: claude near its limit, codex and kimi below 95%, 5 slots.
+        hosts = ("claude", "codex", "kimi")
+        limits = {h: {"usage": 5} for h in hosts}
+        samples = {
+            h: {"weekly": {"target": 50, "used": 10, "rate": 0.01}} for h in hosts
+        }
+        samples["claude"]["weekly"].update(target=95, used=claude_used)
+        self.system["cost"].update(claude=10, kimi=10)
+        ranking = {"claude": 95 - claude_used, "codex": 40, "kimi": 39}
+        return pace.allocate(limits, samples, self.system, ranking, 5, 5)
+
+    def test_handoff_keeps_at_most_a_fifth_on_a_near_limit_host(self):
+        result = self.handoff_fixture(96)
+        self.assertEqual(result.count("claude"), 1)
+        self.assertGreaterEqual(result.count("codex") + result.count("kimi"), 4)
+
+    def test_handoff_share_rounds_down_with_few_slots(self):
+        hosts = ("claude", "codex")
+        limits = {h: {"usage": 5} for h in hosts}
+        samples = {h: {"weekly": {"target": 50, "used": 10, "rate": 0.01}} for h in hosts}
+        samples["claude"]["weekly"]["used"] = 96
+        self.system["cost"]["claude"] = 10
+        result = pace.allocate(limits, samples, self.system, {"claude": -1, "codex": 40}, 4, 4)
+        self.assertEqual(result, ["codex"] * 4)
+
+    def test_near_limit_host_admits_until_hard_stop(self):
+        # Weekly at 96%, an hour to reset, a slow measured rate: handoff room.
+        row = usage.window("claude", "weekly", "fixture", 96, NOW + 3600, NOW)
+        prior = dict(row, stamp=NOW - 900, used=95.99, active=1)
+        limits, _ = plan("claude", [row], {"weekly": prior}, 1, NOW, self.system, 6, 10, 10, 90)
+        self.assertGreater(limits["usage:weekly"], 0)
+        for used in (99.5, 99):
+            with self.subTest(used=used):
+                row = usage.window("claude", "weekly", "fixture", used, NOW + 3600, NOW)
+                prior = dict(row, stamp=NOW - 900, used=used - 0.01, active=1)
+                limits, _ = plan("claude", [row], {"weekly": prior}, 1, NOW, self.system, 6, 10, 10, 90)
+                self.assertEqual(limits["usage:weekly"], 0)
+
+    def test_near_limit_host_stops_when_projection_crosses_100_before_reset(self):
+        # 96% with six days left: even one worker would cross 100% first.
+        row = usage.window("claude", "weekly", "fixture", 96, NOW + 518400, NOW)
+        prior = dict(row, stamp=NOW - 900, used=95.99, active=1)
+        limits, _ = plan("claude", [row], {"weekly": prior}, 1, NOW, self.system, 6, 10, 10, 90)
+        self.assertEqual(limits["usage:weekly"], 0)
+        self.assertTrue(capacity.hard_stop(row, 1, NOW))
+
+    def test_running_workers_keep_running_until_hard_stop(self):
+        (self.root / "enabled").touch()
+        run = self.root / "runs" / "sample@repo-999"
+        (run / "workers" / "sample@repo-999").mkdir(parents=True)
+        (run / "queue").write_text("sample/repo\trepo\t999\n")
+        (run / "host").write_text("codex")
+        (run / "reset").write_text(str(NOW + 3600))
+        self.tasks = []
+        self.rows[1].update(used=96, reset=NOW + 1800)
+        self.prior = {"5-hour": 95.99}
+        output = self.check(False)
+        self.assertIn("handoff codex>=95: codex=0", output)
+        self.assertNotIn("pause", self.actions)
+        self.assertIn("tick", self.actions)
+        self.rows[1]["used"] = 99.5
+        self.prior = {"5-hour": 99.49}
+        self.check(False)
+        self.assertIn("pause", self.actions)
+
+    def test_hard_stop(self):
+        row = dict(used=96, rate=0.001, reset=NOW + 1800)
+        self.assertFalse(capacity.hard_stop(row, 1, NOW))
+        self.assertTrue(capacity.hard_stop(dict(row, used=99), 1, NOW))
+        self.assertTrue(capacity.hard_stop(dict(row, rate=0.2), 1, NOW))
+        # Below 95% a long horizon does not pause; only the next tick counts.
+        self.assertFalse(capacity.hard_stop(dict(row, used=60, reset=NOW + 259200), 5, NOW))
+        self.assertTrue(capacity.hard_stop(dict(row, used=94, rate=0.2), 2, NOW))
 
     def test_orca_weekly_reset_jitter(self):
         row = usage.window("claude", "weekly", "Orca account", 34, NOW + 86400, NOW)
@@ -160,6 +264,63 @@ class Admission(unittest.TestCase):
         with patch.object(pace, "STATE", self.root):
             run = next((self.root / "runs").iterdir())
             self.assertEqual((run / "host").read_text(), "codex")
+
+    def claude(self, used):
+        # Weekly reset 57297 s away puts the pace line at 86%.
+        self.rows = [usage.window("claude", "weekly", "fixture", used, NOW + 57297, NOW)]
+        self.conf["hosts"] = ["claude"]
+        self.system["cost"] = {"claude": 10}
+
+    def test_claude_opus_when_behind_the_line(self):
+        self.claude(50)
+        self.assertIn("claude model=opus id=claude-opus-5-5 reason=behind", self.check())
+        self.tasks = self.tasks[:1]
+        (self.root / "enabled").touch()
+        self.check(False)
+        run = next((self.root / "runs").iterdir())
+        self.assertEqual((run / "model").read_text(), "claude-opus-5-5")
+
+    def test_claude_sonnet_at_or_ahead_of_the_line(self):
+        self.claude(90)
+        self.assertIn("claude model=sonnet id=claude-sonnet-5-5 reason=ahead", self.check())
+
+    def test_claude_model_choice(self):
+        weekly = dict(window="weekly", used=50, target=86)
+        fable = usage.window("claude", "Fable weekly", "fixture", 28, NOW + 57297, NOW)
+        ids = self.models
+        cases = (
+            ("behind", ids, [weekly], [fable], ("opus", "claude-opus-5-5", "behind")),
+            ("ahead", ids, [dict(weekly, used=90)], [], ("sonnet", "claude-sonnet-5-5", "ahead")),
+            ("equal", ids, [dict(weekly, used=86)], [], ("sonnet", "claude-sonnet-5-5", "ahead")),
+            ("unknown", ids, [dict(weekly, target=None)], [], ("sonnet", "claude-sonnet-5-5", "weekly-unknown")),
+            ("unlisted", ids[1:], [weekly], [], ("sonnet", "claude-sonnet-5-5", "opus-unlisted")),
+            ("fable bound", ids, [weekly], [dict(fable, used=90)], ("sonnet", "claude-sonnet-5-5", "model-limit")),
+            ("fable unknown", ids, [weekly], [dict(fable, reason="x")], ("sonnet", "claude-sonnet-5-5", "model-limit")),
+            ("none listed", [], [dict(weekly, used=90)], [], ("sonnet", None, "ahead")),
+        )
+        for name, listed, rows, special, expected in cases:
+            with self.subTest(name):
+                self.assertEqual(pace.choose_claude(listed, rows, special, NOW), expected)
+
+    def test_codex_model_choice(self):
+        # Owner 2026-12-13: Codex workers use the newest listed astra model, not the CLI default.
+        cases = (
+            ("newest astra", ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra"], "gpt-6.3-astra"),
+            ("order ignored", ["gpt-6.2-astra", "gpt-6.10-astra", "gpt-6.3-astra"], "gpt-6.10-astra"),
+            ("whole version", ["gpt-6-astra", "gpt-6.1-sol"], "gpt-6-astra"),
+            ("no astra", ["gpt-6.2-sol"], None),
+            ("none listed", [], None),
+        )
+        for name, listed, expected in cases:
+            with self.subTest(name):
+                self.assertEqual(pace.choose_codex(listed), expected)
+
+    def test_claude_without_a_listed_model_admits_nothing(self):
+        self.claude(50)
+        self.models = []
+        output = self.check()
+        self.assertIn("claude model=sonnet id=unlisted reason=opus-unlisted", output)
+        self.assertIn("binding=verified Claude model workers=0", output)
 
     def test_extra_billing(self):
         self.rows[0]["reason"] = "credits or overage"

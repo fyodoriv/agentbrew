@@ -157,6 +157,11 @@ When an agent reports a usage limit:
   workers that run past the screen lock, check `pmset -g batt`. On battery,
   ask the owner to plug in, or keep the Mac awake for the run with
   `caffeinate -i -w <watcher pid>`.
+- **Never restart a running worker:** a watchdog timeout, a missing pid, or
+  a worker with no live run and no PR is not proof of a stall on this route.
+  Read the dispatch with `worker-show` first. Stop, retry, or relaunch only
+  on a verified stop (`exited`); a worker Orca still shows as running keeps
+  running.
 - **Never retry on `unverifiable`:** that liveness does not authorize mail
   or a retry. Report the uncertainty instead.
 - **After a session restart:** re-measure from `origin` and list each

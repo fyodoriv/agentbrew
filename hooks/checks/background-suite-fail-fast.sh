@@ -56,8 +56,9 @@ fi
 
 # A background watcher that may run longer than the tool lets a background command run is stopped
 # before CI ends. Its limit is the `timeout N` wrapper or --timeout, else the watcher's own default
-# (agentbrew#1791: the plain form ran past the tool's 1800 s default).
-RE_RUN='(^|&&|\|\||;)[[:space:]]*(timeout[[:space:]]+[0-9]+[smh]?[[:space:]]+)?(bash[[:space:]]+)?[^[:space:]]*ci-watch-fail-fast\.sh([[:space:]]|$)'
+# (agentbrew#1791: the plain form ran past the tool's 1800 s default). A newline starts a command
+# too, and `env`, VAR=value words, and `(` may come before it (agentbrew#1803).
+RE_RUN='(^|&&|\|\||;|\()[[:space:]]*(env[[:space:]]+)?([[:alpha:]_][[:alnum:]_]*=[^[:space:]]*[[:space:]]+)*(timeout[[:space:]]+[0-9]+[smh]?[[:space:]]+)?(bash[[:space:]]+)?[^[:space:]]*ci-watch-fail-fast\.sh([[:space:];&|)]|$)'
 RE_WRAP='(^|[^[:alnum:]_-])timeout[[:space:]]+([0-9]+)([smh]?)[[:space:]][^;&|]*ci-watch-fail-fast'
 RE_FLAG='ci-watch-fail-fast[^;&|]*[[:space:]]--timeout[=[:space:]]+([0-9]+)'
 wrap=""; flag=""
@@ -66,7 +67,7 @@ if [[ "$CODE" =~ $RE_WRAP ]]; then
   case "${BASH_REMATCH[3]}" in m) wrap=$((wrap * 60)) ;; h) wrap=$((wrap * 3600)) ;; esac
 fi
 if [[ "$CODE" =~ $RE_FLAG ]]; then flag="${BASH_REMATCH[1]}"; fi
-if [ -n "$wrap$flag" ] || [[ "$CODE" =~ $RE_RUN ]]; then
+if [ -n "$wrap$flag" ] || [[ "${CODE//$'\n'/;}" =~ $RE_RUN ]]; then
   inner="$flag"
   [ -n "$inner" ] || inner="$(sed -n 's/^TIMEOUT=\([0-9][0-9]*\)$/\1/p' "$WATCHER" 2>/dev/null | head -n 1)"
   [ -n "$inner" ] || inner=2700

@@ -179,6 +179,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The `background-suite-fail-fast` hook now also finds a background CI
+  watcher on a later line, after `env` or `VAR=value` words, or inside `(...)`.
+  Before, it missed such a watcher, and the tool stopped it at 1800 s, before
+  its 2700 s default limit (#1803).
 - The `a-pr-is-not-ready` Stop hook checks the PR named by the last `gh pr`
   command in that command's own repo. It used the first `--repo` in the whole
   transcript, so an issue filed upstream made it check another repo's PR of

@@ -234,8 +234,13 @@ export function mergeInstructionsWithManagedSection(
     return `${wrappedInstructions}\n`;
   }
 
+  // Text after the managed-rules end marker belongs to the user: set it aside
+  // and put it back byte-identical below the fresh managed block.
+  const { body: existingBody, tail } = splitTextAfterManagedEnd(existingFileContent);
+  const ending = tail.trim() ? tail : "\n";
+
   // Preserve any managed rules section
-  const managed = extractManagedSection(existingFileContent);
+  const managed = extractManagedSection(existingBody);
   const managedBlock = managed ? `\n\n${wrapManaged(managed)}` : "";
 
   // Deduplicate: remove template sections whose headings also appear in managed rules
@@ -243,19 +248,19 @@ export function mergeInstructionsWithManagedSection(
   const wrappedInstructions = `${INSTRUCTIONS_START}\n${dedupedContent.trimEnd()}\n${INSTRUCTIONS_END}`;
 
   // If instruction markers already exist, replace only that section
-  const startIdx = indexOfMarkerAtLineStart(existingFileContent, INSTRUCTIONS_START);
-  const endIdx = indexOfMarkerAtLineStart(existingFileContent, INSTRUCTIONS_END);
+  const startIdx = indexOfMarkerAtLineStart(existingBody, INSTRUCTIONS_START);
+  const endIdx = indexOfMarkerAtLineStart(existingBody, INSTRUCTIONS_END);
   if (startIdx !== -1 && endIdx !== -1) {
-    const before = existingFileContent.slice(0, startIdx);
+    const before = existingBody.slice(0, startIdx);
     const afterEnd = endIdx + INSTRUCTIONS_END.length;
     // Everything after instruction markers but before managed rules markers (if any)
-    let after = existingFileContent.slice(afterEnd);
+    let after = existingBody.slice(afterEnd);
     // Strip the old managed section from "after" — we'll re-append the fresh one
     const managedStartInAfter = indexOfMarkerAtLineStart(after, MANAGED_START_MARKER);
     if (managedStartInAfter !== -1) {
       after = after.slice(0, managedStartInAfter);
     }
-    return `${before}${wrappedInstructions}${after.trimEnd()}${managedBlock}\n`;
+    return `${before}${wrappedInstructions}${after.trimEnd()}${managedBlock}${ending}`;
   }
 
   // No instruction markers yet — first deployment.
@@ -263,20 +268,36 @@ export function mergeInstructionsWithManagedSection(
   // fresh `managedBlock`. Without this, when rules-sync ran first (the post-
   // `sync-idempotent-and-complete` ordering) the existing file already contains
   // a managed block and we'd duplicate it on the way out.
-  const bodyWithoutManaged = stripManagedSection(existingFileContent);
+  const bodyWithoutManaged = stripManagedSection(existingBody);
 
   // If the file already has content from a pre-marker era (template was deployed
   // without markers), check if it starts with the template. If so, replace it.
   // Otherwise, prepend the template and keep existing content.
   if (isInstructionsUpToDate(bodyWithoutManaged, instructionsContent)) {
     // File starts with the old template — replace with marked version
-    return `${wrappedInstructions}${managedBlock}\n`;
+    return `${wrappedInstructions}${managedBlock}${ending}`;
   }
 
   // File has user-only content (no template deployed before).
   // Prepend the template and keep everything (minus the managed block, which
   // we re-append from `managedBlock` so its position stays canonical).
-  return `${wrappedInstructions}\n\n${bodyWithoutManaged.trimEnd()}${managedBlock}\n`;
+  return `${wrappedInstructions}\n\n${bodyWithoutManaged.trimEnd()}${managedBlock}${ending}`;
+}
+
+/**
+ * Split a file at the managed-rules end marker. `tail` is the user text after
+ * it; `body` is everything up to and including the marker. Returns an empty
+ * tail when there is no complete managed block, or when the tail holds the
+ * instruction markers (an unusual layout the merge handles as before).
+ */
+function splitTextAfterManagedEnd(fileContent: string): { body: string; tail: string } {
+  const startIdx = indexOfMarkerAtLineStart(fileContent, MANAGED_START_MARKER);
+  const endIdx = indexOfMarkerAtLineStart(fileContent, MANAGED_END_MARKER);
+  if (startIdx === -1 || endIdx < startIdx) return { body: fileContent, tail: "" };
+  const cut = endIdx + MANAGED_END_MARKER.length;
+  const tail = fileContent.slice(cut);
+  if (indexOfMarkerAtLineStart(tail, INSTRUCTIONS_START) !== -1) return { body: fileContent, tail: "" };
+  return { body: fileContent.slice(0, cut), tail };
 }
 
 /**

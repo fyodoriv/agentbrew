@@ -157,9 +157,30 @@ export function findLegacyShellPermissionPatterns(settings: SettingsJson): strin
   return stale;
 }
 
-/** Rewrite legacy Exec/Shell patterns inside agent definition markdown (permissions blocks). */
+/** Frontmatter keys whose values hold tool permission patterns. */
+const PERMISSION_FRONTMATTER_KEY =
+  /^(allowed-tools|allowedTools|disallowed-tools|disallowedTools|tools|permissions)\s*:/;
+
+/**
+ * Rewrite legacy Exec/Shell patterns in a command or agent markdown file.
+ * Only the permission keys of the YAML frontmatter change (`allowed-tools`,
+ * `tools`, `permissions` and their nested lines). Prose and code, such as
+ * Go's `db.Exec(x)`, stay as written (#1924).
+ */
 export function migrateLegacyShellPermissionMarkdown(content: string): string {
-  return content.replace(/\bExec\(/g, "Bash(").replace(/\bShell\(/g, "Bash(");
+  const frontmatter = content.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
+  if (!frontmatter) return content;
+  const start = content.indexOf("\n") + 1;
+  const body = frontmatter[1];
+  let inPermissionKey = false;
+  const migrated = body
+    .split("\n")
+    .map((line) => {
+      if (/^\S/.test(line)) inPermissionKey = PERMISSION_FRONTMATTER_KEY.test(line);
+      return inPermissionKey ? line.replace(/\b(?:Exec|Shell)\(/g, "Bash(") : line;
+    })
+    .join("\n");
+  return content.slice(0, start) + migrated + content.slice(start + body.length);
 }
 
 /** Collect malformed patterns that survive repair, for drift reporting. */

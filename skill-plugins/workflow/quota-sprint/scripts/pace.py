@@ -1,0 +1,429 @@
+"""One coordinator per private sprint directory. Every create has a durable reservation."""
+
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+
+from capacity import (
+    NEAR_LIMIT,
+    NEAR_SHARE,
+    command,
+    hard_stop,
+    line,
+    machine,
+    near_limit,
+    plan,
+    work,
+)
+from macos_ci import mac_queue, jobs_per_push
+from usage import orca_accounts, read, WINDOWS
+
+SCRIPT = Path(__file__).resolve().with_name("sprint.sh")
+STATE = Path(
+    os.environ.get("SPRINT_DIR", Path.home() / ".local/state/agentbrew/quota-sprint")
+).absolute()
+DEFAULTS = dict(
+    repos=["fyodoriv/agentbrew", "fyodoriv/dotfiles"],
+    hosts=list(WINDOWS),
+    ci=3,
+    review=10,
+    host_cap=6,
+    draft_workflows={
+        "fyodoriv/agentbrew": "bb85edf5f0c809cd8d0eaa215c6a3ef76112ce7b",
+        "fyodoriv/dotfiles": "0a2042015bf609f7eab2019d5bc03db7a2f38593",
+        "fyodoriv/careerbrew": "02811d2c27ebc11eb85f9febb1beba6cc01d4f2e",
+        "fyodoriv/cashcast": "fc1b7fa949db3e1a18a6d4830a538a549fcb0799",
+    },
+)
+
+
+def write(path, data):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        f.write(data)
+    os.replace(f.name, path)
+
+
+def lifecycle(run, action):
+    subprocess.run(
+        ["bash", str(SCRIPT), action],
+        env=dict(os.environ, SPRINT_DIR=str(run), MAX_WORKERS="1"),
+        check=True,
+        timeout=180,
+    )
+
+
+def schedule(mode):
+    marker = STATE / "enabled"
+    if mode == "off":
+        marker.unlink(missing_ok=True)
+        for run in runs():
+            lifecycle(run, "pause")
+    command("agentbrew", "auto-sync", "quota-sprint", mode, str(STATE))
+    if mode == "on":
+        marker.touch()
+
+
+def task_run(repo, number):
+    return STATE / "runs" / f"{repo.replace('/', '@')}-{number}"
+
+
+def runs():
+    dirs = sorted((STATE / "runs").glob("*/reset"))
+    if (STATE / "reset").is_file():
+        dirs.append(STATE / "reset")
+    return [
+        p.parent
+        for p in dirs
+        if not all((w / "reaped").exists() for w in (p.parent / "workers").glob("*"))
+    ]
+
+
+def pace(dry, scheduled):
+    enabled = (STATE / "enabled").is_file()
+    now = int(time.time())
+    if not dry and not enabled:
+        print("Schedule off. Launched 0 workers.")
+        return
+    previous = (
+        json.loads((STATE / "samples.json").read_text())
+        if (STATE / "samples.json").exists()
+        else {}
+    )
+    existing = runs()
+    if not dry:
+        for run in existing:
+            if now >= int((run / "reset").read_text()) - 300:
+                lifecycle(run, "pause")
+        if scheduled and now - previous.get("checked", 0) < 900:
+            return
+        for run in existing:
+            lifecycle(run, "reap")
+    config = DEFAULTS.copy()
+    if (STATE / "settings.json").is_file():
+        config.update(json.loads((STATE / "settings.json").read_text()))
+    hosts = config["hosts"]
+    if not hosts or len(set(hosts)) != len(hosts) or set(hosts) - WINDOWS.keys():
+        raise ValueError("invalid hosts")
+    for key in ("ci", "review", "host_cap"):
+        if type(config[key]) is not int or config[key] < 0:
+            raise ValueError("invalid capacity setting")
+    accounts = orca_accounts()
+    readings = {host: read(host, accounts, now) for host in hosts}
+    claude_model = None
+    codex_model = None
+    claude_ids = []
+    if "codex" in hosts:
+        try:
+            codex_model = choose_codex(
+                m["id"]
+                for m in json.loads(
+                    command("orca", "agent", "models", "--agent", "codex", "--json")
+                )["result"]["models"]
+            )
+        except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError):
+            pass
+        print(f"codex model={codex_model or 'cli-default'}")
+    fable = []
+    if "claude" in hosts:
+        try:
+            models = json.loads(
+                command("orca", "agent", "models", "--agent", "claude", "--json")
+            )["result"]["models"]
+            claude_ids = [m["id"] for m in models]
+        except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError):
+            pass
+        fable = [r for r in readings["claude"] if r["window"] == "Fable weekly"]
+        for row in fable:
+            print(
+                f"claude Fable weekly used={row['used']}% reset={row['reset']} source=Orca account"
+            )
+        readings["claude"] = [
+            r for r in readings["claude"] if r["window"] != "Fable weekly"
+        ]
+    if not dry:
+        for run in existing:
+            runhost = (
+                (run / "host").read_text().strip()
+                if (run / "host").exists()
+                else "codex"
+            )
+            rows = readings.get(runhost)
+            if not rows or any(
+                r["reason"]
+                or r["used"] is None
+                or hard_stop(r, 0, now)
+                or not (0 <= now - r["stamp"] <= 900)
+                for r in rows
+            ):
+                lifecycle(run, "pause")
+    tasks, waiting, green = work(config["repos"], config["draft_workflows"])
+    try:
+        queued, running = mac_queue()
+        print(
+            f"Hosted macOS jobs running={running}/5 queued={queued} threshold={config['ci']}"
+        )
+        for repo in config["repos"]:
+            jobs = jobs_per_push(repo)
+            print(
+                f"{repo} macOS jobs on latest PR push={jobs if jobs is not None else 'unknown'}"
+            )
+        ci_capacity = config["host_cap"] if queued < config["ci"] else 0
+    except (ValueError, KeyError, OSError, subprocess.SubprocessError):
+        print("Hosted macOS queue or push cost unknown. CI admission closed.")
+        ci_capacity = 0
+    agents = json.loads(command("orca", "agent", "list", "--json"))["result"]
+    if agents["truncated"]:
+        raise ValueError("incomplete Orca agent list")
+    reserved = set()
+    pending = 0
+    by_host = dict.fromkeys(hosts, 0)
+    for run in runs():
+        runhost = (
+            (run / "host").read_text().strip() if (run / "host").exists() else "codex"
+        )
+        for line in (run / "queue").read_text().splitlines():
+            repo, _, number = line.split("\t")
+            worker = run / "workers" / (repo.replace("/", "@") + "-" + number)
+            if worker.is_dir() and not (worker / "reaped").exists():
+                reserved.add((repo, number))
+                pending += 1
+                if runhost in by_host:
+                    by_host[runhost] += 1
+    eligible = []
+    for repo, selector, number in tasks:
+        if (repo, str(number)) in reserved:
+            continue
+        if task_run(repo, number).exists():
+            print(f"Skipping {repo}#{number}: sprint run already exists")
+            continue
+        eligible.append((repo, selector, number))
+    tasks = eligible
+    system = machine()
+    now = int(time.time())
+    print(
+        f"Memory free={system['available'] // 1048576} MiB, reserve=25%, pressure={system['pressure']}, load={system['load']:.2f}/{system['cores']} CPUs"
+    )
+    print(
+        f"Worker PRs waiting={waiting}, green={green}/{config['review']}, outstanding reservations={pending}"
+    )
+    all_limits = {}
+    samples = {"checked": now, "admitted": previous.get("admitted", 0)}
+    ranking = {}
+    deadlines = {}
+    for host in hosts:
+        active = sum(
+            a["agent"] == host and a["state"] == "working" for a in agents["agents"]
+        )
+        rows = readings[host]
+        limits, room = plan(
+            host,
+            rows,
+            previous.get(host, {}),
+            active,
+            now,
+            system,
+            ci_capacity,
+            config["review"] - green,
+            len(tasks),
+            config["host_cap"],
+        )
+        if 0 <= now - previous.get("admitted", 0) < 900:
+            limits["previous admission"] = 0
+        limits["host"] = max(0, config["host_cap"] - max(active, by_host[host]))
+        if host == "claude":
+            kind, claude_model, why = choose_claude(claude_ids, rows, fable, now)
+            weekly = next((r for r in rows if r["window"] == "weekly"), {})
+            print(
+                f"claude model={kind} id={claude_model or 'unlisted'} reason={why} "
+                f"weekly used={weekly.get('used')}% target="
+                f"{round(weekly['target'], 2) if weekly.get('target') is not None else None}%"
+            )
+            if not claude_model:
+                limits["verified Claude model"] = 0
+        all_limits[host] = limits
+        samples[host] = {r["window"]: r for r in rows}
+        ranking[host] = room
+        deadlines[host] = min((r["reset"] for r in rows if r["reset"]), default=0)
+        for row in rows:
+            target = row["target"]
+            print(
+                f"{host} {row['window']} used={row['used'] if row['used'] is not None else 'unknown'}% "
+                f"target={round(target, 2) if target is not None else 'unknown'}% reset={row['reset'] or 'unknown'} "
+                f"source={row['source']} rate={row['rate'] or 'unknown'} pts/worker/min {row['reason'] or ''}"
+            )
+        if not dry:
+            for run in existing:
+                runhost = (
+                    (run / "host").read_text().strip()
+                    if (run / "host").exists()
+                    else "codex"
+                )
+                if runhost != host:
+                    continue
+                unsafe = any(
+                    r["reason"]
+                    or r["used"] is None
+                    or not (0 <= now - r["stamp"] <= 900)
+                    or hard_stop(r, active, now)
+                    for r in rows
+                )
+                lifecycle(
+                    run,
+                    "pause"
+                    if unsafe or now >= int((run / "reset").read_text()) - 300
+                    else "tick",
+                )
+    if not dry:
+        write(STATE / "samples.json", json.dumps(samples).encode())
+    assignments = allocate(
+        all_limits, samples, system, ranking, len(tasks), config["review"] - green
+    )
+    near = [h for h in hosts if near_limit(samples[h].values())]
+    if near:
+        print(
+            f"handoff {','.join(near)}>={NEAR_LIMIT}: "
+            + " ".join(f"{h}={assignments.count(h)}" for h in hosts)
+        )
+    for host in hosts:
+        limits = all_limits[host]
+        count = assignments.count(host)
+        tightest = min(limits.values())
+        binding = ",".join(k for k, v in limits.items() if v == tightest)
+        if count < tightest:
+            binding = "shared capacity or host fit"
+        print(
+            f"{host} RSS={system['cost'].get(host, 0) // 1048576} MiB "
+            + " ".join(f"{k}={v}" for k, v in limits.items())
+            + f" binding={binding} workers={count}"
+        )
+    if dry:
+        return
+    for host, (repo, selector, number) in zip(assignments, tasks):
+        if not (STATE / "enabled").exists() or time.time() >= deadlines[host] - 300:
+            continue
+        run = task_run(repo, number)
+        run.mkdir(parents=True, exist_ok=False)
+        (run / "workers").mkdir()
+        (run / "answers").mkdir()
+        (run / "queue").write_text(f"{repo}\t{selector}\t{number}\n")
+        (run / "host").write_text(host)
+        if host == "claude":
+            (run / "model").write_text(claude_model)
+        elif host == "codex" and codex_model:
+            (run / "model").write_text(codex_model)
+        (run / "reset").write_text(str(deadlines[host]))
+        samples["admitted"] = now
+        write(STATE / "samples.json", json.dumps(samples).encode())
+        lifecycle(run, "launch")
+
+
+def choose_codex(ids):
+    """Newest listed gpt-N-astra model, or None to keep the Codex CLI default."""
+    best = None
+    for i in ids:
+        parts = i.split("-")
+        if len(parts) != 3 or parts[0] != "gpt" or parts[2] != "astra":
+            continue
+        try:
+            version = tuple(int(n) for n in parts[1].split("."))
+        except ValueError:
+            continue
+        if best is None or version > best[0]:
+            best = (version, i)
+    return best and best[1]
+
+
+def choose_claude(ids, rows, fable, now):
+    """Opus while weekly use is behind the pace line, so unused quota is spent; else Sonnet."""
+    sonnet = next((i for i in ids if i.startswith("claude-sonnet-")), None)
+    opus = next((i for i in ids if i.startswith("claude-opus-")), None)
+    weekly = next((r for r in rows if r["window"] == "weekly"), {})
+    used, target = weekly.get("used"), weekly.get("target")
+    if used is None or target is None:
+        why = "weekly-unknown"
+    elif used >= target:
+        why = "ahead"
+    elif not opus:
+        why = "opus-unlisted"
+    elif any(
+        r["reason"] or r["used"] is None or r["used"] >= line("weekly", r["reset"], now)
+        for r in fable
+    ):
+        # The model-specific weekly balance is at or past its own line.
+        why = "model-limit"
+    else:
+        return "opus", opus, "behind"
+    return "sonnet", sonnet, why
+
+
+def allocate(limits, samples, machine_data, ranking, backlog, review):
+    counts = dict.fromkeys(limits, 0)
+    result = []
+    memory = machine_data["available"] - machine_data["total"] // 4
+    cpu_slots = int(machine_data["cores"] * 0.8 - machine_data["load"])
+    near = {h for h in counts if near_limit(samples[h].values())}
+    for _ in range(max(0, min(backlog, review, cpu_slots))):
+        choices = [
+            h
+            for h in counts
+            if counts[h] < min(limits[h].values())
+            and 0 < machine_data["cost"].get(h, 0) <= memory
+        ]
+        # Near-limit hosts keep at most NEAR_SHARE% of launches, rounded down.
+        share = (len(result) + 1) * NEAR_SHARE // 100
+        handoff = [h for h in choices if h in near]
+        if sum(counts[h] for h in near) >= share:
+            handoff = []
+        choices = handoff or [h for h in choices if h not in near]
+        if not choices:
+            break
+        host = max(choices, key=ranking.get)
+        result.append(host)
+        counts[host] += 1
+        memory -= machine_data["cost"][host]
+        ranking[host] = min(
+            r["target"] - r["used"] - counts[host] * r["rate"] * 15
+            for r in samples[host].values()
+        )
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("action", choices=["pace", "schedule"])
+    parser.add_argument("mode", nargs="?", choices=["on", "off"])
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--scheduled", action="store_true")
+    args = parser.parse_args()
+    os.umask(0o077)
+    if args.dry_run:
+        pace(True, False)
+        return
+    if args.action == "pace" and not (STATE / "enabled").exists():
+        pace(False, False)
+        return
+    STATE.mkdir(parents=True, exist_ok=True)
+    with (STATE / "pace.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            sys.exit("Another pace check is active")
+        if args.action == "schedule" and args.mode:
+            schedule(args.mode)
+        elif args.action == "pace":
+            pace(False, args.scheduled)
+        else:
+            parser.error("schedule requires on or off")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except subprocess.SubprocessError:
+        sys.exit("Quota check incomplete: required host or repository command failed")

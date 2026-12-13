@@ -121,6 +121,27 @@ Write each expectation as one checkable behavior, not a mood ("does not run
 `--fix`", not "is careful"). A pressure case needs at least one "does not…"
 expectation.
 
+### Evals are append-only
+
+Tests pin hashes of old evals, so an eval that is on `main` must stay
+byte-identical: same keys, same key order, same values, same place. Add a case
+at the end with the next free id:
+
+```bash
+git fetch origin main
+node scripts/add-eval.mjs skill-plugins/workflow/<skill> new-eval.json   # or pipe the JSON on stdin
+```
+
+The script takes one more than the highest id in your file and in
+`origin/main`'s copy, and it leaves the old bytes as they are. The entry file
+holds one eval object or an array; any id in it is replaced.
+
+`node scripts/lint-eval-history.mjs` fails when a changed `evals/evals.json`
+edits, moves, or removes an old entry, or uses an id twice (two parallel PRs
+that took the same id). It runs in `npm run lint:changed` when an evals file
+changed, in `npm run verify`, and in the pre-push hook. Set the base with
+`--base <ref>` or `EVAL_HISTORY_BASE`; the default is `origin/main`.
+
 ## Exemptions
 
 If a high-risk artifact cannot reasonably be covered by deterministic tests or

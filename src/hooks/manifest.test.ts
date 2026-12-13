@@ -393,6 +393,52 @@ describe("resolveManifest", () => {
   });
 });
 
+describe("loadManagedHooksFromManifest failures (#1911)", () => {
+  it("throws when requireCanonical is set and the canonical manifest is missing", () => {
+    const root = tempRoot();
+    const overlay = join(root, "no-overlay.yaml");
+    expect(() =>
+      loadManagedHooksFromManifest(root, "/deploy", { overlayPath: overlay, requireCanonical: true }),
+    ).toThrow(/hook manifest: .*manifest\.yaml not found/u);
+    // Without the option a missing canonical manifest still reads as empty.
+    expect(loadManagedHooksFromManifest(root, "/deploy", { overlayPath: overlay }).managed).toEqual([]);
+  });
+
+  it("throws on an overlay entry with an invalid event", () => {
+    const root = tempRoot();
+    const overlay = join(root, "overlay.yaml");
+    writeCanonical(
+      root,
+      `
+      version: 1
+      hooks:
+        - id: guard
+          description: Guard
+          event: PreToolUse
+          script: checks/guard.sh
+          tier: deterministic
+          verdict: block
+      `,
+    );
+    writeManifest(
+      overlay,
+      `
+      version: 1
+      hooks:
+        - id: typo
+          description: Typo in event
+          event: PretoolUse
+          script: checks/typo.sh
+          tier: deterministic
+          verdict: warn
+      `,
+    );
+    expect(() =>
+      loadManagedHooksFromManifest(root, "/deploy", { overlayPath: overlay, requireCanonical: true }),
+    ).toThrow(/event 'PretoolUse'/u);
+  });
+});
+
 describe("manifestEntryToManagedHook", () => {
   it("maps script metadata to a command hook while preserving target agents", () => {
     const managed = manifestEntryToManagedHook(
@@ -473,8 +519,9 @@ describe("canonical hook manifest", () => {
       .filter((hook) => hook.event === "PreToolUse" && hook.matcher === "Bash")
       .map((hook) => hook.id);
 
-    expect(bashHookIds).toHaveLength(24);
+    expect(bashHookIds).toHaveLength(25);
     expect(bashHookIds).toContain("no-destructive-commands");
+    expect(bashHookIds).toContain("no-shell-xtrace");
     expect([...resolvedManifest.offByDefault].sort()).toEqual(
       [...bashHookIds, "context-budget-measure", "session-entry-context", ...OWNER_WORKFLOW_HOOK_IDS].sort(),
     );
@@ -491,6 +538,18 @@ describe("canonical hook manifest", () => {
       agents: ["claude-code"],
     });
     expect(managed.find((hook) => hook.command?.includes("tasks-md-lint-on-edit.sh"))).toBeUndefined();
+  });
+
+  it("wires the TASKS.md backend guard by default, before Claude Code edits", () => {
+    const repoRoot = resolve(import.meta.dirname, "../..");
+    const { managed } = loadManagedHooksFromManifest(repoRoot, "/tmp/deployed-hooks", {
+      overlayPath: join(tempRoot(), "missing-overlay.yaml"),
+    });
+    const usesGuard = (hook: { command?: string }) => hook.command?.endsWith("/tasks-md-backend-guard.sh");
+    expect(filterHooksForTarget(managed, "claude-code").find(usesGuard)).toMatchObject({
+      event: "PreToolUse",
+      matcher: "Write|Edit",
+    });
   });
 
   it("wires the enabled task edit check into Claude Code only", () => {

@@ -242,6 +242,30 @@ describe("syncMcpServers with claudePermissions: keep", () => {
   });
 });
 
+describe("syncMcpServers with an unparsable Claude Code settings file", () => {
+  it("leaves the file unchanged and fails once, naming it", async () => {
+    mockLoadState.mockReturnValue({
+      agents: [makeMcpAgentDef("claude-code")],
+      sources: [],
+      mcpServers: [makeServer({ name: "context7" })],
+      catalogVersion: "0.1.0",
+    });
+    mockExistsSync.mockReturnValue(true);
+    mockReadFileSync.mockImplementation((path) =>
+      String(path).endsWith("/.claude/settings.json") ? '{"env":{"A":"1"},"model":"opus",}' : "{}",
+    );
+
+    await expect(syncMcpServers({ quiet: true }, { manifest: { hashes: {} } })).rejects.toThrow(
+      /\/\.claude\/settings\.json: not valid JSON/u,
+    );
+
+    const settingsWrites = mockWriteFileSync.mock.calls.filter(([path]) =>
+      String(path).endsWith("/.claude/settings.json"),
+    );
+    expect(settingsWrites).toEqual([]);
+  });
+});
+
 describe("addMcpServer", () => {
   it("returns early when not initialized", async () => {
     mockLoadState.mockReturnValue(undefined);
@@ -843,6 +867,15 @@ describe("syncMcpPermissions", () => {
     const added = syncMcpPermissions("~/.example-agent/cli-config.json", servers, { dryRun: true });
 
     expect(added).toBe(1);
+    expect(mockWriteFileSync).not.toHaveBeenCalled();
+  });
+
+  it("never rewrites a permissions file with a JSON syntax error", () => {
+    mockReadFileSync.mockReturnValue('{"env":{"A":"1"},"permissions":{"deny":["Bash(rm:*)"]},}');
+
+    expect(() => syncMcpPermissions("~/.example-agent/cli-config.json", [makeServer({ name: "minsky" })])).toThrow(
+      /cli-config\.json: not valid JSON \(.* at line 1, column \d+\)/u,
+    );
     expect(mockWriteFileSync).not.toHaveBeenCalled();
   });
 

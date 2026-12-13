@@ -92,6 +92,43 @@ describe("JsonAdapter", () => {
       expect(written.otherKey).toBe("keep-me");
       expect(written.mcpServers).toEqual({ srv: { command: "node" } });
     });
+
+    it("keeps comments allowed, like the lenient reader", () => {
+      const configPath = join(tmp, "mcp.json");
+      writeFileSync(configPath, '// user note\n{ "otherKey": "keep-me" }');
+
+      adapter.writeEntries(configPath, { srv: { command: "node" } }, "mcpServers");
+
+      expect(JSON.parse(readFileSync(configPath, "utf-8")).otherKey).toBe("keep-me");
+    });
+
+    it("never rewrites a file with a JSON syntax error", () => {
+      const configPath = join(tmp, "settings.json");
+      const before = '{"env":{"A":"1"},}';
+      writeFileSync(configPath, before);
+
+      expect(() => adapter.writeEntries(configPath, { srv: { command: "node" } }, "mcpServers")).toThrow(
+        `${configPath}: not valid JSON`,
+      );
+      expect(() => adapter.removeServer(configPath, "srv", "mcpServers")).toThrow("not valid JSON");
+      expect(readFileSync(configPath, "utf-8")).toBe(before);
+    });
+  });
+
+  describe("syncWithAdapter on an unparsable file", () => {
+    it("leaves the bytes unchanged and returns one error naming the file", () => {
+      const configPath = join(tmp, "settings.json");
+      const before = '{"env":{"A":"1"},}';
+      writeFileSync(configPath, before);
+
+      const result = syncWithAdapter(adapter, configPath, [makeServer()], "copilot");
+
+      expect(readFileSync(configPath, "utf-8")).toBe(before);
+      expect(result.error).toContain(configPath);
+      expect(result.error).not.toContain('"A"');
+      expect(result.unparsable?.filePath).toBe(configPath);
+      expect(result.added).toBe(0);
+    });
   });
 
   describe("toEntry", () => {

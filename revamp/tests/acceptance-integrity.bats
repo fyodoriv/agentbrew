@@ -1342,6 +1342,27 @@ EOF
   [ "$status" -eq 2 ]
 }
 
+@test "plugin bundle trial: the bundle follows Agent Plugins 1.0 and both marketplaces point at it" {
+  run bash "$REAL_DIR/plugin-bundle-trial.sh" bundle "$T/b"
+  [ "$status" -eq 0 ]
+  p="$T/b/plugins/ab-trial"
+  [ "$(jq -r '."$schema"' "$p/plugin.json")" = https://agent-plugins.org/schemas/1.0.0/plugin.schema.json ]
+  [ "$(jq -r '.name + " " + .version' "$p/plugin.json")" = "ab-trial 1.0.0" ]
+  [ "$(jq -r '."$schema"' "$p/mcp.json")" = https://agent-plugins.org/schemas/1.0.0/mcp.schema.json ]
+  [ "$(jq -r '.mcpServers["ab-trial-mcp"].type' "$p/mcp.json")" = stdio ]
+  grep -qx 'name: ab-trial-skill' "$p/skills/ab-trial-skill/SKILL.md"
+  [ "$(jq -r '.plugins[0].source.path' "$T/b/.agents/plugins/marketplace.json")" = ./plugins/ab-trial ]
+  [ "$(jq -r '.plugins[0].source' "$T/b/.claude-plugin/marketplace.json")" = ./plugins/ab-trial ]
+}
+
+@test "plugin bundle trial: a missing agent CLI exits 2 before any install" {
+  stub node <<'EOF'
+exit 0
+EOF
+  run bash "$REAL_DIR/plugin-bundle-trial.sh"
+  [ "$status" -eq 2 ]; [[ "$output" =~ "codex is not installed" ]]
+}
+
 # --------------------------------------------------------------------- S14
 
 @test "S14 positive: no launcher of ours and the app owns the port" {

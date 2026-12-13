@@ -74,6 +74,19 @@ At the same time, record which process serves Ollama's port: `ollama_owner_recor
 
 `bash revamp/gitleaks-repro.sh` repeats the plan's gitleaks test (row X16). It runs a made-up private-name rule alone and then with `[extend] useDefault = true`, over clean text, the made-up name and a synthetic GitHub token. On gitleaks 8.30.1 it prints `0/42/0` and `0/42/42` and exits 0. The token is the same on every machine (`bash revamp/gitleaks-repro.sh token`) and is built at run time.
 
+## Agent Plugins bundle trial
+
+`bash revamp/plugin-bundle-trial.sh` repeats the N7 trial (#1649) that feeds decision D8. It writes one synthetic [Agent Plugins 1.0](https://agent-plugins.org/specification) bundle: `plugin.json`, one skill under `skills/`, and one stdio MCP server in `mcp.json`. Codex and Claude Code each install it from a local marketplace into their own scratch HOME, then update it to 1.1.0 and remove it. agentbrew never runs, so its MCP writer plays no part. The script prints one row per agent and step, then a verdict. It exits 0 on success, 1 on pivot and 2 when `node`, `jq`, `codex` or `claude` is missing. `bash revamp/plugin-bundle-trial.sh bundle DIR` writes the bundle only.
+
+Result on 2026-12-12 (codex-cli 0.174.0, Claude Code 2.1.336): **pivot**. Keep the MCP writer and port it as M13 planned.
+
+| Agent | Install | Update | Remove |
+|---|---|---|---|
+| Codex | pass: lists the skill and starts the server | pass: only 1.1.0 is cached | pass: no file names the bundle |
+| Claude Code | fail: loads the skill, ignores `mcp.json` | fail: records version `unknown`, keeps the 1.0.0 copy | fail: 11 files stay, both cached copies marked `.orphaned_at` |
+
+A hand check: with a Claude-format `.mcp.json` added next to `mcp.json` (server path from `${CLAUDE_PLUGIN_ROOT}`), Claude Code starts the server. That is a per-agent translation, which is the job the MCP writer already does.
+
 ## Data the checks read
 
 Small checked-in files in `data/`. A check that needs an empty file reports incomplete, never green.

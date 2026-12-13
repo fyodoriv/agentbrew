@@ -156,8 +156,8 @@ describe("sync --pull skill pruning", () => {
     const policy = join(root, "repo-fixture/Agentfile.yaml");
     const sources = "sources: [example/managed-skills]\n";
     requested([managed]);
-    write(join(config, "Agentfile.yaml"), sources + "skills: []\n");
-    write(policy, sources + `skills: [${managed}]\n`);
+    write(join(config, "Agentfile.yaml"), `${sources}skills: []\n`);
+    write(policy, `${sources}skills: [${managed}]\n`);
     const args = flag === "--no-prune" ? [] : [flag === "--agentfile" ? policy : root];
 
     await buildProgram().parseAsync(["node", "test", "sync", "--pull", "--only", "skills", flag, ...args]);

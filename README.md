@@ -1022,6 +1022,8 @@ Offline or auth failures on plain `sync` print a one-line warning and fall back 
 
 Explicit `sync --pull` checks remote source caches again, even after an earlier read in the same process. It reports each refresh, skip or failure and records the accepted checkout's revision, never a newer remote revision over old files. Dirty or detached caches are retained with a reason. A failed refresh exits nonzero. `sync --pull --dry-run` fetches and writes nothing.
 
+A pull prunes dropped skills against the Agentfile it applied, including an explicit file or merged workspace declarations. Use `--no-prune` to keep previously installed skills when their declarations are removed.
+
 ### Selected pull modules
 
 Use `sync --pull --only skills,hooks` to refresh sources and deploy only the selected sync modules. Without `--only`, the pull deploys every configured module. Module selection does not restrict source refresh.

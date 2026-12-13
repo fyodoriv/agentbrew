@@ -3,8 +3,8 @@
 set -uo pipefail
 SCRIPT="$(dirname "$(readlink -f "$0" 2>/dev/null || realpath "$0")")/background-suite-fail-fast.sh"
 FAIL=0
-check() { # label expected-exit command background
-  local input; input=$(jq -nc --arg c "$3" --argjson b "$4" '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$c,run_in_background:$b}}')
+check() { # label expected-exit command background [tool-timeout-ms]
+  local input; input=$(jq -nc --arg c "$3" --argjson b "$4" --argjson t "${5:-null}" '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:({command:$c,run_in_background:$b} + if $t == null then {} else {timeout:$t} end)}')
   local got; echo "$input" | bash "$SCRIPT" >/dev/null 2>&1; got=$?
   if [ "$got" != "$2" ]; then echo "FAIL $1: expected $2, got $got"; FAIL=1; fi
 }
@@ -17,5 +17,70 @@ check "storm env ok" 0 "REPO_STORM_LIMIT=25 pytest -q" true
 check "foreground ok" 0 "pytest -q" false
 check "bg non-test ok" 0 "cargo build --release" true
 check "pytest-xdist word not matched" 0 "echo pytest-xdist" true
+
+# bats stops on its first failure with --abort (agentbrew#1697: a background heavy-run bats --abort was blocked).
+check "bg bats abort ok" 0 "heavy-run bats --abort revamp/tests/acceptance-integrity.bats" true
+check "bg bats abort after path ok" 0 "bats revamp/tests/acceptance-integrity.bats --abort" true
+check "bg bats blocked" 2 "heavy-run bats revamp/tests/acceptance-integrity.bats" true
+check "abort outside bats blocked" 2 "git rebase --abort; pytest -q" true
+check "abort for other tool blocked" 2 "npx vitest run --abort" true
+
+# Full-run CI waits, foreground or background (PR 1373: a job had failed while the agent still waited).
+check "pr 1373 run watch blocked" 2 "timeout 1800 gh run watch 46110246456 --repo fyodoriv/agentbrew --interval 60 --exit-status" false
+check "bg run watch blocked" 2 "gh run watch 46110246456 --exit-status" true
+check "run watch no exit-status blocked" 2 "gh run watch 46110246456" false
+check "pr checks watch blocked" 2 "gh pr checks 1373 --repo fyodoriv/agentbrew --watch" true
+check "pr checks watch fail-fast blocked" 2 "gh pr checks 1373 --watch --fail-fast" false
+check "chained run watch blocked" 2 "cd repo && gh run watch 46110246456 --exit-status" false
+check "one-shot pr checks ok" 0 "gh pr checks 1373 --repo fyodoriv/agentbrew --json bucket" false
+check "run view ok" 0 "gh run view 46110246456 --log-failed" false
+check "watcher ok" 0 "bash ~/.claude/codeassist/hooks-scripts/lib/ci-watch-fail-fast.sh 46110246456 --repo fyodoriv/agentbrew" true 2700000
+check "watcher rest ok" 0 "bash hooks/lib/ci-watch-fail-fast.sh --rest 1373" false
+check "quoted mention ok" 0 "git commit -m 'stop using gh run watch'" false
+
+# A background watcher must not outlive the tool's background limit (agentbrew#1656: a watcher with
+# a 2700 s limit was stopped at the tool's default 1800 s, before the macOS job ended).
+W="bash hooks/lib/ci-watch-fail-fast.sh"
+check "bg watcher wrapper over default blocked" 2 "timeout 2700 $W 1373 --repo fyodoriv/agentbrew" true
+check "bg watcher wrapper with tool limit ok" 0 "timeout 2700 $W 1373 --repo fyodoriv/agentbrew" true 2700000
+check "bg watcher wrapper over tool limit blocked" 2 "timeout 2700 $W --rest 1373" true 600000
+check "bg watcher flag over default blocked" 2 "$W 1373 --timeout 3600" true
+check "bg watcher flag= over default blocked" 2 "$W --timeout=3600 1373" true
+check "bg watcher flag with tool limit ok" 0 "$W 1373 --timeout 3600" true 3600000
+check "bg watcher short flag ok" 0 "$W 1373 --timeout=600" true
+check "bg watcher short wrapper ok" 0 "timeout 1800 $W 1373" true
+check "bg watcher minutes wrapper blocked" 2 "timeout 45m $W 1373" true
+check "bg watcher wrapper capped by flag ok" 0 "timeout 3600 $W 1373 --timeout 900" true
+check "fg watcher wrapper ok" 0 "timeout 2700 $W 1373" false
+check "other command timeout not matched" 0 "timeout 2700 sleep 1; $W 1373 --timeout 600" true
+# agentbrew#1791: a plain watcher has the same 2700 s default limit as the wrapped one, so it gets the same verdict.
+check "bg plain watcher over default blocked" 2 "$W 1373 --repo fyodoriv/agentbrew" true
+check "bg plain watcher with tool limit ok" 0 "$W 1373 --repo fyodoriv/agentbrew" true 2700000
+check "bg plain rest watcher over default blocked" 2 "cd repo && $W --rest 1373" true
+# agentbrew#1803: a watcher on a later line, after an env prefix, or in a subshell is still a watcher.
+check "bg watcher on second line blocked" 2 "cd repo
+$W 1373 --repo x/y" true
+check "bg watcher after env blocked" 2 "env GH_X=1 $W 1373" true
+check "bg watcher after var prefix blocked" 2 "GH_X=1 GH_Y=2 $W 1373" true
+check "bg watcher in subshell blocked" 2 "($W 1373)" true
+check "bg watcher in command substitution blocked" 2 "out=\$($W 1373)" true
+check "bg watcher on second line with tool limit ok" 0 "cd repo
+$W 1373" true 2700000
+check "bg read of watcher on second line not a watcher" 0 "cd repo
+cat hooks/lib/ci-watch-fail-fast.sh" true
+check "bg watcher test file not a watcher" 0 "bash hooks/lib/ci-watch-fail-fast.test.sh" true
+check "bg read of watcher not a watcher" 0 "cat hooks/lib/ci-watch-fail-fast.sh" true
+check "fg plain watcher ok" 0 "$W 1373 --repo fyodoriv/agentbrew" false
+msg=$(jq -nc --arg c "timeout 2700 $W 1373" '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$c,run_in_background:true}}' | bash "$SCRIPT" 2>&1 >/dev/null)
+for want in '2700 s' '1800 s' '2700000' '--timeout'; do
+  grep -Fq -- "$want" <<<"$msg" || { echo "FAIL: background limit message lacks: $want"; FAIL=1; }
+done
+
+# The block message names the watcher, its --rest pass, and that the run is not cancelled.
+msg=$(jq -nc '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:"gh run watch 1 --exit-status"}}' | bash "$SCRIPT" 2>&1 >/dev/null)
+for want in 'ci-watch-fail-fast.sh' '--rest' 'never cancels' 'first failed job' '--rest in the background' 'background timeout at least'; do
+  grep -Fq -- "$want" <<<"$msg" || { echo "FAIL: CI block message lacks: $want"; FAIL=1; }
+done
+
 [ "$FAIL" = 0 ] && echo "background-suite-fail-fast: all passed"
 exit $FAIL

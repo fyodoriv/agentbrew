@@ -34,7 +34,7 @@ would naturally live.
 | **agentfile-init** | Generate an `Agentfile.yaml` for the current project. |
 | **load-project-context** | Run the canonical-doc discovery script + read every VISION / ARCHITECTURE / MILESTONES / user-stories / competitors file the agentbrew `load-project-context` catalog rule expects. The invokable companion to the rule + Claude Code SessionStart hook shipped from `~/.config/agentbrew/`. |
 | **sync-agent-config** | Syncs all agent rules, memories, skills, and config across tools (Claude Code, Codex, and more). |
-| **prefer-reuse-over-reinvent** | GET-don't-IMPLEMENT decision discipline — VISION cites this skill as the operational wrapper for the delegate/contribute/absorb strategy. |
+| **prefer-reuse-over-reinvent** | Reuse existing tools, choose a primary upstream, and plan how to retire the local repo and contribute there. Includes compatibility probes and scheduled updates. |
 | **verify-vision-trace** | Validates PR bodies against the `pr-vision-trace` CI gate (Vision goal, User story, Competitor prior art). |
 | **competitor-spot-check** | Queries the loaded competitor corpus to produce the Competitor prior art line for vision-trace PR bodies. |
 | **detect-task-backend** | Implements the agentbrew task-backend contract (file vs git-native vs github-issues) so task-aware skills write to the right place. |

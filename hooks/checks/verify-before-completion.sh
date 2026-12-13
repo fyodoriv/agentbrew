@@ -20,9 +20,19 @@
 #
 # **What does NOT get blocked**:
 #   - Read-only sessions (no Write/Edit calls)
+#   - Edits outside any git working tree (scratch scripts in /tmp, $TMPDIR,
+#     ~/.cache, the agent scratchpad): no repo gate applies to them
 #   - Pure docs / markdown sessions (no code-shaped files touched)
-#   - A successful foreground check after the latest code edit
-#   - An explicit hosted run watch that reports success for the same run ID
+#   - A successful foreground check after the latest code edit, also as
+#     `cd <path> && <check>` (one leading cd only) or `uv run pytest`,
+#     `uv run ruff check`, `uv run pyright`
+#   - An explicit hosted run watch that reports success for the same run ID,
+#     also cut by one trailing `| tail -N` or `| head -N` when the visible
+#     output keeps the success line (a local check with a pipe never counts:
+#     the pipe hides its exit status)
+#   - A background `ci-watch-fail-fast.sh` watch that is still running (no
+#     task notice yet, shared `lib/background-launches.jq`): allowed but not
+#     counted as verified; the block returns once the watch ends unread
 #
 # **Bypass**: `HOOK_BYPASS_VERIFY_BEFORE_COMPLETION=1` for the genuinely
 # read-only sessions that the heuristic miscategorizes (rare). Or
@@ -67,8 +77,31 @@ if [ -z "$TRANSCRIPT_PATH" ] || [ ! -f "$TRANSCRIPT_PATH" ]; then
   verdict_bypass "$HOOK_ID" "no transcript path (best-effort)"
 fi
 
+# An edit counts only inside a git working tree. A throwaway script in a
+# scratch folder (/tmp, $TMPDIR, ~/.cache, the agent scratchpad) has no gate.
+# A path that does not exist yet is judged by its nearest existing folder.
+# Only git's own "not a git repository" answer skips an edit. Without git,
+# for a relative path, or on any other git error, the edit still counts.
+in_no_work_tree() {
+  local dir answer
+  case "$1" in /*) ;; *) return 1 ;; esac
+  dir="$(dirname "$1")"
+  while [ ! -d "$dir" ]; do dir="$(dirname "$dir")"; done
+  if answer="$(env -u GIT_DIR -u GIT_WORK_TREE LC_ALL=C git -C "$dir" rev-parse --is-inside-work-tree 2>&1)"; then
+    return 1
+  fi
+  case "$answer" in *"not a git repository"*) return 0 ;; *) return 1 ;; esac
+}
+OUTSIDE='[]'
+if command -v git >/dev/null 2>&1; then
+  OUTSIDE="$(hook_jq -nr --arg mode edited-paths -f "$__HOOK_LIB_DIR/verification-results.jq" "$TRANSCRIPT_PATH" 2>/dev/null |
+    sort -u | while IFS= read -r path; do
+      if [ -n "$path" ] && in_no_work_tree "$path"; then printf '%s\n' "$path"; fi
+    done | hook_jq -Rnc '[inputs]')" || OUTSIDE='[]'
+fi
+
 # The parser counts this turn's edits and matches checks to successful results.
-COUNTS="$(hook_jq -nr -f "$__HOOK_LIB_DIR/verification-results.jq" "$TRANSCRIPT_PATH" 2>/dev/null)" ||
+COUNTS="$(hook_jq -nr --argjson outside "$OUTSIDE" -f "$__HOOK_LIB_DIR/verification-results.jq" "$TRANSCRIPT_PATH" 2>/dev/null)" ||
   verdict_bypass "$HOOK_ID" "could not read the transcript"
 IFS=$'\t' read -r CODE_EDITS VERIFY_CMDS <<< "$COUNTS"
 
@@ -77,7 +110,22 @@ if [ "$CODE_EDITS" = "0" ]; then
 fi
 
 if [ "$VERIFY_CMDS" = "0" ]; then
-  verdict_block "$HOOK_ID" "Verify Before Completion: found $CODE_EDITS code edit(s) and no successful check result. Use the gate in the project guide. For a hosted gate, wait for the exact run with gh run watch <run-id> --exit-status."
+  # Issue 1564: while a background ci-watch-fail-fast.sh watch of the hosted
+  # gate still runs, the check result is on its way. Allow without counting
+  # it as verified; the block comes back once the watch ends with no success.
+  MAX_AGE="${RUN_GOAL_WAIT_MAX_AGE:-7200}"
+  case "$MAX_AGE" in "" | *[!0-9]*) MAX_AGE=7200 ;; esac
+  MAX_AGE=$((10#$MAX_AGE))
+  # shellcheck disable=SC2016 # $maxage is a jq variable
+  WATCHING="$(hook_jq -r -s -L "$__HOOK_LIB_DIR" --argjson maxage "$MAX_AGE" '
+    include "background-launches";
+    [ background_launches($maxage).running[] | select(.name == "Bash" and (.command | test("(^|&&|;)\\s*(timeout [0-9]+\\s+)?(bash\\s+)?\\S*ci-watch-fail-fast\\.sh(\\s|$)"))) ] | length' \
+    "$TRANSCRIPT_PATH" 2>/dev/null || echo 0)"
+  case "$WATCHING" in "" | *[!0-9]*) WATCHING=0 ;; esac
+  if [ "$WATCHING" -gt 0 ]; then
+    verdict_allow "$HOOK_ID" "not verified yet: a background ci-watch-fail-fast.sh watch is still running"
+  fi
+  verdict_block "$HOOK_ID" "Verify Before Completion: found $CODE_EDITS code edit(s) and no successful check result. Use the gate in the project guide. For a hosted gate, read the exact run once it ends with bash $__HOOK_LIB_DIR/ci-watch-fail-fast.sh <run-id>."
 fi
 
 verdict_allow "$HOOK_ID" "verified ($VERIFY_CMDS verify cmd(s) for $CODE_EDITS code edit(s))"

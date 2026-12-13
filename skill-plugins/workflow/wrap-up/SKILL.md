@@ -4,7 +4,7 @@ description: >
   Wrap up the current session: find every unfinished piece of work in this
   session and every repo it touched, deliver what can ship now, and put the
   rest in a safe draft pull request whose body lists what is pending, with a
-  TASKS.md task for each pending item. Use when the user says "wrap up",
+  task for each pending item (TASKS.md or the repo's declared backend). Use when the user says "wrap up",
   "wrap it up", "save state", or ends a session (cloud sessions especially).
 argument-hint: "[extra repo paths]"
 ---
@@ -14,6 +14,14 @@ argument-hint: "[extra repo paths]"
 Leave nothing only in this session. Every piece of work ends in one of two
 places: merged, or on a pushed branch with a draft PR and a task that say
 exactly what is left.
+
+## Step 0: Detect the task backend
+
+Before you add, claim, or close a task, detect each repo's backend
+([references/task-backend.md](references/task-backend.md)): Agentfile
+`task_backend:`, then `.agents/tasks.config.yaml`, then `.tasksmd.json`, else
+`TASKS.md`. For `github-issues`, never create or edit `TASKS.md`; use
+`gh issue list/create/edit --add-assignee @me` and `Closes #N`. Do not fall back to `TASKS.md`.
 
 ## 1. Find the open work
 
@@ -38,6 +46,11 @@ exactly what is left.
    later", a step the user asked for that you skipped), failing checks you
    left, review comments you did not answer, and steps that need the owner
    (a real export, a consent grant, a password, a physical machine).
+
+Sessions share one GitHub account, so `pr` and `branch` lines include other
+sessions' work. Act only on items this session made (check the transcript);
+list the rest under Dropped / asked, untouched. Stop the background watchers
+this session started, and name any check still queued on the host.
 
 Each item gets one verdict:
 
@@ -69,8 +82,8 @@ For each repo with `draft` items:
    owner's private-reference check. Never stage a path that `open-work.sh`
    lists as `do-not-stage`. Stage files by name, never `git add -A`. A draft
    PR is still published: treat it as public.
-2. **Task.** Update the task in `TASKS.md` that the work belongs to, or
-   create one. Use the repo's task shape (for tasks.md: an outcome title, the
+2. **Task.** Update the task the work belongs to in the repo's backend
+   (`TASKS.md`, or a `gh issue` for `github-issues`), or create one. Use the repo's task shape (for tasks.md: an outcome title, the
    why, and the pre-registered Hypothesis, Success, Pivot, Measurement, and
    Anchor). Write the exact next step and what blocks it, and add
    `**PR**: <url>` so `next-task` matches the task to this PR. Steps that need
@@ -96,13 +109,38 @@ For each repo with `draft` items:
 
    Never paste personal data, secrets, or raw command output that holds them.
 
-Owner-only steps with no code change go straight into `TASKS.md` on the
-default branch (through a PR when the repo forbids direct pushes).
+Owner-only steps with no code change go straight into the backend: `TASKS.md`
+on the default branch (through a PR when the repo forbids direct pushes), or a
+new issue for `github-issues`.
 
 When the user's rules forbid a push (an employer's GitHub Enterprise from a
 personal machine, a pipeline branch without its token, a third-party repo with
 no fork), commit on the branch, keep it local, and say where it is in the task
 and the report. Never post anywhere else (Slack, Jira, email) to wrap up.
+
+## Clean up what this session made
+
+After a branch is merged, or pushed to its remote, remove what this session
+created for it. Leave nothing that rebuilds itself or holds no unique work:
+
+1. Its worktrees: `git worktree remove <path>` (never `rm -rf`), then
+   `git worktree prune`. Only when `git status --porcelain` is empty and
+   `git rev-list --count HEAD --not --remotes` prints `0`.
+2. Build output it made in those worktrees or its scratchpad: Rust
+   `target/` folders, `node_modules`, `.venv`. In a worktree you keep (a
+   worker whose PR waits for review or merge), run
+   `bash scripts/trim-build-output.sh <worktree>` before the turn ends. It
+   checks that Git ignores the folder itself before deleting it. A folder
+   containing only ignored files can still be kept. It keeps all folders while
+   `heavy-run --status` lists a check in that worktree. Rerun the repo's
+   setup if you resume there.
+3. Its own scratch files (the session scratchpad, mktemp folders).
+
+Never remove a worktree another session or process still uses (check
+`lsof +D <path>`), the owner's main checkout, or anything in a `private/`
+folder. Report what you removed and the space it freed. Leftover agent
+worktrees and build output once filled the owner's whole disk; dotfiles
+`agent-scratch-prune` is the backstop, not the plan.
 
 ## Learn and file before handoff
 
@@ -130,6 +168,9 @@ self-contained HTML file or give its full path. It holds:
 - **Draft:** each draft PR link and its pending task ids.
 - **Needs you:** each owner step with its task id, explained in plain words:
   what it is, why only the owner can do it, and what it changes.
+- **Waiting on the owner's approval:** each PR, with a one-tap merge ask in
+  chat right away (Merge / Not yet). Never leave a PR as "ready for review";
+  on a yes, merge as soon as the hosted checks are green.
 - **Dropped / asked:** anything you deleted, and the questions.
 
 In chat, give the page link and one line (delivered N, drafted M), then ask
@@ -152,4 +193,5 @@ an open PR:
 2. **Red checks:** reproduce the failure locally, fix it, push.
 3. **Review comments:** fix or answer each one, then resolve it.
 4. **Green, nothing pending:** mark it ready (`gh pr ready <number>`) and merge per the repo's
-   delivery rules. A PR that only waits on a person stays as it is; say so.
+   delivery rules. A PR that only waits on the owner's approval gets a
+   one-tap merge ask in chat now; merge on a yes once the checks are green.

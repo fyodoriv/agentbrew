@@ -12,7 +12,9 @@
 # unreadable file or a missing repo is incomplete, not a pass and not a skip.
 #
 # Every check is read-only toward the repos and this Mac. Behavior checks
-# (render, backup round trip, chezmoi add/forget) run only inside mktemp dirs.
+# (render, backup round trip, chezmoi add/forget and rollback) run only inside
+# mktemp dirs. The one exception is memory_maintain_survivor_ok: it runs the
+# memory maintenance job once.
 # Every path and command can be pointed at a fixture with REVAMP_* variables,
 # which is how tests/acceptance-integrity.bats runs these same functions.
 
@@ -50,6 +52,13 @@ read -r -a DOCK_FOLDERS <<<"${REVAMP_DOCK_FOLDERS:-/Applications ~/apps ~/Downlo
 GITLEAKS_CONFIG="${REVAMP_GITLEAKS_CONFIG:-$DOTFILES/.gitleaks.toml}"
 BACKUP_CMD="${REVAMP_BACKUP_CMD:-careerbrew backup create}"
 MEMORY_SERVICE_SRC="${REVAMP_MEMORY_SERVICE_SRC:-}"
+# Mac rollback re-applies the tagged dotfiles with these chezmoi arguments.
+CHEZMOI_ROLLBACK_ARGS="${REVAMP_CHEZMOI_ROLLBACK_ARGS-"--exclude=scripts"}"
+# The memory maintenance job that must keep working before its dotfiles copy is deleted.
+MAINTAIN_LABEL="${REVAMP_MAINTAIN_LABEL:-com.agentbrew.mcp-memory-maintain}"
+MEMORY_VERIFY_CMD="${REVAMP_MEMORY_VERIFY_CMD:-agentbrew memory verify-backup --json}"
+MAINTAIN_WAIT="${REVAMP_MAINTAIN_WAIT:-900}" # seconds a kickstarted run may take
+MAINTAIN_POLL="${REVAMP_MAINTAIN_POLL:-5}"
 GIT_SCHED_LABEL=org.git-scm.git.hourly
 TODAY="${REVAMP_TODAY:-$(date +%F)}"
 GH_LIMIT="${REVAMP_GH_LIMIT:-1000}"
@@ -639,6 +648,31 @@ check_doctor_uses_verify() {
     || { red "the doctor ran chezmoi verify but did not report its failure"; return; }
 }
 
+# -- Mac rollback: re-applying the tagged dotfiles restores files and runs no scripts.
+# A drifted managed file must come back. A run_onchange script must not run with
+# the rollback arguments, and must run without them (the control), or the fixture
+# proves nothing.
+chezmoi_rollback_tree() { # dir -> a managed file that drifted and a sentinel script; sets CZ
+  chezmoi_tmp "$1"
+  echo restored >"$1/src/dot_revamp-rollback"; echo drifted >"$1/dst/home/.revamp-rollback"
+  printf '#!/bin/sh\ntouch "%s/sentinel"\n' "$1" >"$1/src/run_onchange_revamp-sentinel.sh"
+}
+
+check_chezmoi_rollback_no_scripts() {
+  command -v chezmoi >/dev/null 2>&1 || { red "chezmoi is not installed"; return; }
+  local t c
+  t="$(scratch)" || return; chezmoi_rollback_tree "$t"
+  # shellcheck disable=SC2086  # the arguments split on spaces
+  HOME="$t/dst/home" "${CZ[@]}" apply $CHEZMOI_ROLLBACK_ARGS >/dev/null 2>&1 \
+    || { red "chezmoi apply $CHEZMOI_ROLLBACK_ARGS failed in a scratch tree"; return; }
+  [ "$(cat "$t/dst/home/.revamp-rollback" 2>/dev/null)" = restored ] \
+    || { red "the rollback apply did not restore the managed file"; return; }
+  [ ! -e "$t/sentinel" ] || { red "the rollback apply ran a run_onchange script"; return; }
+  c="$(scratch)" || return; chezmoi_rollback_tree "$c"
+  HOME="$c/dst/home" "${CZ[@]}" apply >/dev/null 2>&1 || { incomplete "the control chezmoi apply failed"; return; }
+  [ -e "$c/sentinel" ] || { incomplete "the control apply ran no script, so the fixture proves nothing"; return; }
+}
+
 # -- X12: copier renders a one-file template, and our fallback renderer is gone.
 check_copier_render() {
   command -v copier >/dev/null 2>&1 || { red "copier is not installed"; return; }
@@ -1110,6 +1144,46 @@ launchd_disabled_kept() {
     now="$(cut -f4 <<<"$now")"
     [ "$now" = disabled ] || { red "$label was disabled before M7 and is $now now"; return; }
   done <"$LAUNCHD_SNAPSHOT"
+}
+
+launchd_field() { # `launchctl print` output, field -> its top-level value (one tab deep)
+  awk -v k="$2" 'index($0, "\t" k " = ") == 1 && substr($0, 2, 1) != "\t" { print substr($0, length(k) + 5); exit }' <<<"$1"
+}
+
+# Gate before the dotfiles copy of memory maintenance is deleted: the job that
+# survives must be loaded with a schedule, finish a kickstarted run with exit 0,
+# and leave a new backup that `agentbrew memory verify-backup` passes.
+# Unlike every other check, this one runs the job once (it writes one backup),
+# so call it only at that deletion step.
+memory_maintain_survivor_ok() { # [label]
+  local label="${1:-$MAINTAIN_LABEL}" target out rc runs0 runs state code before path ok end
+  need_cmd launchctl || return
+  target="gui/$(id -u)/$label"
+  out="$(launchctl print "$target" 2>&1)"; rc=$?
+  case "$rc" in 0) ;; 113) red "$label is not loaded"; return ;; *) incomplete "launchctl print $label failed with $rc"; return ;; esac
+  grep -qE 'stream = com\.apple\.launchd\.calendarinterval|^[[:space:]]+run interval = [1-9]' <<<"$out" \
+    || { red "$label has no schedule trigger"; return; }
+  runs0="$(launchd_field "$out" runs)"; runs0="${runs0:-0}"
+  # shellcheck disable=SC2086  # the command carries its arguments
+  before="$($MEMORY_VERIFY_CMD 2>/dev/null | jq -r '.path // empty' 2>/dev/null)"
+  out="$(launchctl kickstart "$target" 2>&1)"; rc=$?
+  [ "$rc" -eq 0 ] || { red "launchctl kickstart $label exited $rc: $(last_line "$out")"; return; }
+  end=$(($(date +%s) + MAINTAIN_WAIT))
+  while :; do
+    out="$(launchctl print "$target" 2>&1)" || { incomplete "launchctl print $label failed after the kickstart"; return; }
+    runs="$(launchd_field "$out" runs)"; state="$(launchd_field "$out" state)"
+    [[ "${runs:-0}" =~ ^[0-9]+$ ]] && [ "${runs:-0}" -gt "$runs0" ] && [ "$state" = "not running" ] && break
+    [ "$(date +%s)" -lt "$end" ] || { red "$label did not finish a run within ${MAINTAIN_WAIT}s"; return; }
+    sleep "$MAINTAIN_POLL"
+  done
+  code="$(launchd_field "$out" "last exit code")"
+  [ "$code" = 0 ] || { red "$label run exited ${code:-with no code}"; return; }
+  # shellcheck disable=SC2086
+  out="$($MEMORY_VERIFY_CMD 2>&1)"; rc=$?
+  path="$(jq -r '.path // empty' <<<"$out" 2>/dev/null)"; ok="$(jq -r '.ok // empty' <<<"$out" 2>/dev/null)"
+  [ -n "$path" ] || { red "verify-backup named no backup: $(last_line "$out")"; return; }
+  [ "$path" != "$before" ] || { red "the run wrote no new backup (newest is still $path)"; return; }
+  [ "$rc" -eq 0 ] && [ "$ok" = true ] || { red "verify-backup fails on the new backup $path"; return; }
 }
 
 # ------------------------------------------------------------------- stories

@@ -31,7 +31,7 @@ setup() {
   export REVAMP_LABEL_MAP="$T/label-map.tsv" REVAMP_BREW_PROFILES="$T/brew-profiles.tsv"
   export REVAMP_JOB_FEATURES="$T/job-features.txt" REVAMP_TODAY=2026-11-04
   export REVAMP_GOAL_LOG="$T/goal-retros.jsonl" REVAMP_PLAN_REPOS="fixture/one"
-  export REVAMP_MEMORY_SERVICE_SRC="$T/mms"
+  export REVAMP_MEMORY_SERVICE_SRC="$T/mms" REVAMP_GH_PIN="$T/gh-pin.txt"
   export REVAMP_DAILY_REPORT_START=2026-12-06 REVAMP_DAILY_REPORT_TZ=UTC
   export REVAMP_DAILY_REPORT_URL=https://claude.ai/artifact/AbCdEf123
   export REVAMP_DAILY_REPORT_READER="$T/bin/read-report"
@@ -125,8 +125,11 @@ case "$1 $2" in
       *) cat "$FIX/gh-issues.json" ;;
     esac ;;
   "pr view") line="$(awk -v u="$3" '$1 == u' "$FIX/pr-states")"
+    # pr-files lines: <url> <changed path>; with no line the PR changes one source file
+    files="$(awk -v u="$3" '$1 == u { print $2 }' "$FIX/pr-files" 2>/dev/null)"
     set -- $line
-    jq -n --arg s "${2:-OPEN}" --arg t "${*:3}" '{state: $s, title: $t, body: ""}' ;;
+    jq -n --arg s "${2:-OPEN}" --arg t "${*:3}" --arg f "${files:-src/fixture.rs}" \
+      '{state: $s, title: $t, body: "", files: ($f | split("\n") | map({path: .}))}' ;;
   *) exit 1 ;;
 esac
 EOF
@@ -158,7 +161,13 @@ plist_job() { # path label watchpath arg...
     printf '<string>%s</string>' "$@"
     printf '</array>\n'
     [ -z "$wp" ] || printf '<key>WatchPaths</key><array><string>%s</string></array>\n' "$wp"
+    printf '%s\n' "${PLIST_EXTRA:-}"
     printf '</dict></plist>\n'; } >"$p"
+}
+
+HOURLY='<key>StartInterval</key><integer>3600</integer>'
+sched_plist() { # arg...: git's scheduler plist with these arguments; PLIST_EXTRA sets the trigger (default hourly)
+  PLIST_EXTRA="${PLIST_EXTRA-$HOURLY}" plist_job "$T/home/Library/LaunchAgents/org.git-scm.git.hourly.plist" org.git-scm.git.hourly "" "$@"
 }
 
 plist_with_watchpaths() { # path
@@ -198,16 +207,29 @@ stub_defaults() {
 db="$FIX/defaults.db"; h=any
 [ "$1" = -currentHost ] && { h=current; shift; }
 row() { awk -v h="$h" -v d="$1" -v k="$2" '$1 == h && $2 == d && $3 == k' "$db"; }
+# defaults-read-denied and defaults-write-denied hold "domain key" lines the stub refuses.
+denied() { grep -qxF "$2 $3" "$FIX/defaults-$1-denied" 2>/dev/null; }
+gone() { echo "The domain/default pair of ($1, $2) does not exist" >&2; exit 1; }
 case "$1" in
-  read) r="$(row "$2" "$3")"; [ -n "$r" ] || exit 1; cut -d' ' -f5- <<<"$r" ;;
-  read-type) r="$(row "$2" "$3")"; [ -n "$r" ] || exit 1; echo "Type is $(cut -d' ' -f4 <<<"$r")" ;;
-  write) case "$4" in -bool) t=boolean; [ "$5" = true ] && v=1 || v=0 ;; -int) t=integer v="$5" ;;
-           -float) t=float v="$5" ;; *) t=string v="${5:-$4}" ;; esac
+  read | read-type) ! denied read "$2" "$3" || { echo "Could not read domain $2: Operation not permitted" >&2; exit 1; }
+    r="$(row "$2" "$3")"; [ -n "$r" ] || gone "$2" "$3"
+    if [ "$1" = read ]; then cut -d' ' -f5- <<<"$r"; else echo "Type is $(cut -d' ' -f4 <<<"$r")"; fi ;;
+  write) ! denied write "$2" "$3" || { echo "Could not write domain $2" >&2; exit 1; }
+         case "$4" in -bool) t=boolean; [ "$5" = true ] && v=1 || v=0 ;; -int) t=integer v="$5" ;;
+           -float) t=float v="$5" ;; "("*) t=array v="$4" ;; "{"*) t=dictionary v="$4" ;; *) t=string v="${5:-$4}" ;; esac
          awk -v h="$h" -v d="$2" -v k="$3" '!($1 == h && $2 == d && $3 == k)' "$db" >"$db.t"
          echo "$h $2 $3 $t $v" >>"$db.t"; mv "$db.t" "$db" ;;
   delete) awk -v h="$h" -v d="$2" -v k="$3" '!($1 == h && $2 == d && $3 == k)' "$db" >"$db.t"; mv "$db.t" "$db" ;;
   *) exit 1 ;;
 esac
+EOF
+}
+
+stub_defaults_keep_deletes() { # a defaults whose delete reports success and removes nothing
+  mv "$T/bin/defaults" "$T/bin/defaults.real"
+  stub defaults <<'EOF'
+for a in "$@"; do [ "$a" != delete ] || exit 0; done
+exec "$FIX/bin/defaults.real" "$@"
 EOF
 }
 
@@ -220,15 +242,30 @@ defaults_good() {
   printf '%s\n' 'any com.apple.dock autohide boolean 1' 'any com.apple.dock tilesize integer 36' \
     'any com.apple.dock magnification-scale float 0.5' "any com.apple.finder NewWindowTargetPath string file://$T/home/" \
     'current com.apple.screensaver idleTime integer 0' >"$T/defaults.db"
+  # The three folder tiles bin/setup-dock adds today.
+  printf 'any com.apple.dock persistent-others array ( { "_CFURLString" = "file:///Applications/"; }, { "_CFURLString" = "file://%s/apps/"; }, { "_CFURLString" = "file://%s/Downloads/"; } )\n' "$T/home" "$T/home" >>"$T/defaults.db"
   stub_defaults
-  # The re-apply entry point: applies again only when the macOS major version changed.
+  # The re-apply entry point: applies every managed key again only when the macOS
+  # major version changed, and leaves out the keys in the owner's skip list.
+  # $FIX/reapply-mode breaks it on purpose: one-key, ignores-skip, all-strings,
+  # no-host, stale-record.
   mkdir -p "$T/apps/tooling/dotfiles/bin"
   cat >"$T/apps/tooling/dotfiles/bin/dotfiles-defaults-reapply" <<'EOF'
 #!/bin/bash
+mode="$(cat "$FIX/reapply-mode" 2>/dev/null)"
 m="$(sw_vers -productVersion)"; m="${m%%.*}"; f="$HOME/.defaults-major"
 [ "$(cat "$f" 2>/dev/null)" = "$m" ] && exit 0
-defaults write com.apple.dock autohide -bool true
-echo "$m" >"$f"
+jq -r --arg home "$HOME" '.[] | [.domain, .key, .type,
+    (if .expand_vars then (.value | tostring | gsub("\\$HOME"; $home)) else (.value | tostring) end),
+    (if .currenthost then "current" else "any" end)] | @tsv' "$REVAMP_DEFAULTS_JSON" |
+while IFS=$'\t' read -r d k ty v h; do
+  [ "$mode" = ignores-skip ] || ! grep -qxF "$d $k" "${DOTFILES_MACOS_DEFAULTS_SKIP:-/dev/null}" 2>/dev/null || continue
+  [ "$mode" != one-key ] || [ "$k" = tilesize ] || continue
+  [ "$mode" != all-strings ] || ty=string
+  if [ "$h" = current ] && [ "$mode" != no-host ]; then defaults -currentHost write "$d" "$k" "-$ty" "$v"
+  else defaults write "$d" "$k" "-$ty" "$v"; fi
+done
+[ "$mode" = stale-record ] && [ -e "$f" ] || echo "$m" >"$f"
 EOF
   chmod +x "$T/apps/tooling/dotfiles/bin/dotfiles-defaults-reapply"
 }
@@ -291,18 +328,19 @@ mac_good() { # every Mac row of S13 done, with upstream PRs merged
     git config --global --add maintenance.repo "$T/apps/$r"
   done
   git_bin="$(command -v git)"
-  plist_job "$la/org.git-scm.git.hourly.plist" org.git-scm.git.hourly "" \
-    "$git_bin" for-each-repo --config=maintenance.repo maintenance run --schedule=hourly
+  sched_plist "$git_bin" for-each-repo --config=maintenance.repo maintenance run --schedule=hourly
   load_job org.git-scm.git.hourly "$git_bin" for-each-repo --config=maintenance.repo maintenance run --schedule=hourly
   # X08: label map old -> new; the new jobs keep paths, arguments and disabled state.
   printf 'old_label\tnew_label\twatch_paths\tprogram_arguments\n' >"$REVAMP_LABEL_MAP"
   printf 'com.dotfiles.pmset-drift-watch\tdev.mise.pmset-drift-watch\t/Library/Preferences/com.apple.PowerManagement.plist\t/bin/bash ~/bin/drift-watch\n' >>"$REVAMP_LABEL_MAP"
   printf 'com.dotfiles.mcp-memory\tdev.mise.mcp-memory\t/tmp/x\t/bin/true\n' >>"$REVAMP_LABEL_MAP"
-  printf 'com.dotfiles.pmset-drift-watch\tpresent\tloaded\tdefault\t/bin/bash %s/bin/drift-watch\t/bin/bash %s/bin/drift-watch\n' "$T/home" "$T/home" >"$REVAMP_LAUNCHD_SNAPSHOT"
+  printf 'com.dotfiles.pmset-drift-watch\tpresent\tloaded\tdefault\t["/bin/bash","%s/bin/drift-watch"]\t["/bin/bash","%s/bin/drift-watch"]\n' "$T/home" "$T/home" >"$REVAMP_LAUNCHD_SNAPSHOT"
   printf 'com.dotfiles.mcp-memory\tabsent\tunloaded\tdisabled\t-\t-\n' >>"$REVAMP_LAUNCHD_SNAPSHOT"
   plist_job "$la/dev.mise.pmset-drift-watch.plist" dev.mise.pmset-drift-watch \
     /Library/Preferences/com.apple.PowerManagement.plist /bin/bash "$T/home/bin/drift-watch"
   load_job dev.mise.pmset-drift-watch /bin/bash "$T/home/bin/drift-watch"
+  # The disabled job keeps its definition on disk and is never started.
+  plist_job "$la/dev.mise.mcp-memory.plist" dev.mise.mcp-memory /tmp/x /bin/true
   printf '\t"dev.mise.mcp-memory" => disabled\n' >"$T/launchd/disabled"
   stub mise <<<'echo "mise 2026.12.4"'
   stub_topgrade good
@@ -389,6 +427,7 @@ stub_gitleaks() {
   mkdir -p "$T/apps/tooling/dotfiles/lib"
   printf 'title = "fixture"\n' >"$T/apps/tooling/dotfiles/.gitleaks.toml"
   echo '#!/bin/bash' >"$T/apps/tooling/dotfiles/lib/gh-public-leak.sh"
+  identity_lib working
   stub gitleaks <<'EOF'
 code=1; prev=""
 for a in "$@"; do [ "$prev" = --exit-code ] && code="$a"; prev="$a"; done
@@ -397,6 +436,33 @@ case "$(cat "$FIX/gitleaks-mode")" in
   never-fail) exit 0 ;;
 esac
 grep -rqE 'ghp_[A-Za-z0-9]{36}' "$2" && exit "$code"; exit 0
+EOF
+}
+
+identity_lib() { # mode: working | flags-nothing | flags-everything | empty -> dotfiles lib/oss-readiness.sh
+  local f="$T/apps/tooling/dotfiles/lib/oss-readiness.sh"
+  mkdir -p "$(dirname "$f")"
+  case "$1" in
+    working) echo 'oss_readiness_scan_internal_refs() { grep -lIiE -- "$OSS_READINESS_INTERNAL_PATTERN" "$@"; }' ;;
+    flags-nothing) echo 'oss_readiness_scan_internal_refs() { return 1; }' ;;
+    flags-everything) echo 'oss_readiness_scan_internal_refs() { return 0; }' ;;
+    empty) echo '#!/bin/bash' ;;
+  esac >"$f"
+}
+
+scaffold_fixture() { # mode: copier | own-renderer -> the new-project scaffold script
+  local f="$T/apps/tooling/agentbrew/skill-plugins/workflow/new-project/scripts/scaffold.sh"
+  [ -e "$f" ] || commit_files "$T/apps/tooling/agentbrew" skill-plugins/workflow/new-project/scripts/scaffold.sh
+  if [ "$1" = copier ]; then printf '#!/bin/bash\ncopier copy --defaults --quiet "$(dirname "$0")" "$1"\n' >"$f"
+  else printf '#!/bin/bash\nmkdir -p "$1" && echo "hello fixture" >"$1/README.md"\n' >"$f"; fi
+}
+
+careerbrew_stub() { # mode: restic | no-restic -> careerbrew backup create
+  echo "$1" >"$T/careerbrew-mode"
+  stub careerbrew <<'EOF'
+[ "$1 $2" = "backup create" ] || exit 1
+[ "$(cat "$FIX/careerbrew-mode")" = restic ] || { echo "backup written"; exit 0; }
+restic backup "$HOME"
 EOF
 }
 
@@ -928,6 +994,69 @@ migration_edit() { # awk program applied to the migration record
   run story_S01; [ "$status" -eq 0 ]
 }
 
+# --------------------------------------------------------- task retirement
+
+tasks_ready() { # the task skills are real, every host ran them, and gh meets the pin
+  local d="$T/apps/tooling/tasks.md/skills/next-task" e
+  mkdir -p "$d"
+  printf -- '---\nname: next-task\ndescription: Pick the next open task and claim it.\n---\n\n1. List the open tasks:\n\n   gh issue list --label tasks.md --state open\n\n2. Claim one and work on it.\n3. Close it from the pull request.\n' >"$d/SKILL.md"
+  agent_matrix 2026-11-30
+  for e in claude-code codex opencode orca kimi openhands aider; do
+    printf 'revamp-tool-check: %s tasks %s pass\n' "$e" "$AGENT_REV" >>"$T/home/agent-logs/$e.txt"
+  done
+  echo 2.60.0 >"$REVAMP_GH_PIN"
+  stub gh <<<'[ "$1" = --version ] && echo "gh version ${GH_VER:-2.104.0} (2026-11-12)"'
+}
+
+@test "task retirement: real skills, every host and a current gh pass" {
+  tasks_ready
+  run row_eval X02; [ "$status" -eq 0 ]
+  run row_eval X03; [ "$status" -eq 0 ]
+  run row_eval X04; [ "$status" -eq 0 ]
+}
+
+@test "task retirement: a placeholder skill is red" {
+  tasks_ready; d="$T/apps/tooling/tasks.md/skills/next-task"
+  echo x >"$d/SKILL.md"
+  run row_eval X02; [ "$status" -eq 1 ]; [[ "$output" == *"next-task is a placeholder"* ]]
+  printf -- '---\nname: next-task\ndescription: Pick a task.\n---\n\nTODO: write the steps\nstep\nstep\n' >"$d/SKILL.md"
+  run row_eval X03; [ "$status" -eq 1 ]; [[ "$output" == *"placeholder"* ]]
+  printf -- '---\nname: next-task\n---\n\none\ntwo\nthree\n' >"$d/SKILL.md"
+  run row_eval X04; [ "$status" -eq 1 ]; [[ "$output" == *"placeholder"* ]]
+}
+
+@test "task retirement: skills that only mention gh issue are red" {
+  tasks_ready; d="$T/apps/tooling/tasks.md/skills/next-task"
+  printf -- '---\nname: next-task\ndescription: Pick a task.\n---\n\n# Do not call gh issue\nOpen the board and pick a task.\nThen use gh issue commands by hand.\n' >"$d/SKILL.md"
+  run row_eval X02; [ "$status" -eq 0 ]
+  run row_eval X04; [ "$status" -eq 1 ]; [[ "$output" == *"run no gh issue command"* ]]
+}
+
+@test "task retirement: a wrong gh version is red, and no pin or no gh is never green" {
+  tasks_ready
+  GH_VER=2.59.9 run row_eval X04; [ "$status" -eq 1 ]; [[ "$output" == *"gh 2.59.9 is older than the pinned 2.60.0"* ]]
+  GH_VER=2.60.0 run row_eval X04; [ "$status" -eq 0 ]
+  GH_VER=10.0.0 run row_eval X04; [ "$status" -eq 0 ]
+  cp "$REAL_DIR/data/gh-pin.txt" "$REVAMP_GH_PIN"
+  run row_eval X04; [ "$status" -eq 2 ]; [[ "$output" == *"no gh version pin"* ]]
+  echo 2.60.0 >"$REVAMP_GH_PIN"; rm "$T/bin/gh"
+  run row_eval X04; [ "$status" -eq 1 ]; [[ "$output" == *"gh is not installed"* ]]
+}
+
+@test "task retirement: a missing required host is red" {
+  tasks_ready; sed -i.b '/ tasks /d' "$T/home/agent-logs/kimi.txt"
+  run row_eval X02; [ "$status" -eq 1 ]; [[ "$output" == *"6 of 7 required hosts"* ]]
+  tasks_ready; rm "$T/agents.tsv"
+  run row_eval X04; [ "$status" -eq 1 ]; [[ "$output" == *"no agent matrix"* ]]
+}
+
+@test "task retirement: a deleted queue with no migration is red" {
+  app_on_issues app1; migration_edit 'NR == 1'
+  run story_S07; [ "$status" -eq 1 ]; [[ "$output" == *"no rows in the task migration record"* ]]
+  app_on_issues app1; rm "$REVAMP_TASK_MIGRATION"
+  run story_S07; [ "$status" -eq 1 ]; [[ "$output" == *"no task migration record"* ]]
+}
+
 # --------------------------------------------------------------------- S08
 
 brew_hook() { # file to install as agentbrew-hook
@@ -1063,7 +1192,7 @@ EOF
 
 x07_merged() {
   set_upstream X07=https://github.com/dyoshikawa/rulesync/pull/9
-  echo "https://github.com/dyoshikawa/rulesync/pull/9 MERGED feat: strict staging output" >"$T/pr-states"; stub_gh
+  echo "https://github.com/dyoshikawa/rulesync/pull/9 MERGED feat: --strict flag fails on a skipped target" >"$T/pr-states"; stub_gh
 }
 
 @test "S12 replacement behavior: Rulesync renders into staging and keeps the hand edit" {
@@ -1378,15 +1507,26 @@ EOF
 # ------------------------------------------------ S15 replacement behavior (X09)
 
 @test "S15 replacement behavior: no Python and a restic round trip pass" {
-  restic_stub good; commit_files "$T/apps/careerbrew" crates/vault/src/backup.rs
-  echo 'Command::new("restic")' >"$T/apps/careerbrew/crates/vault/src/backup.rs"
+  restic_stub good; careerbrew_stub restic
   run story_S15
   [ "$status" -eq 0 ]
 }
 
-@test "S15 replacement behavior: restic that cannot restore is red" {
-  restic_stub norestore; commit_files "$T/apps/careerbrew" crates/vault/src/backup.rs
+@test "backup retirement: an adapter that never calls restic is red, even when its code names restic" {
+  restic_stub good; careerbrew_stub no-restic; commit_files "$T/apps/careerbrew" crates/vault/src/backup.rs
   echo 'Command::new("restic")' >"$T/apps/careerbrew/crates/vault/src/backup.rs"
+  run story_S15
+  [ "$status" -eq 1 ]; [[ "$output" == *"never runs restic backup"* ]]
+}
+
+@test "backup retirement: no careerbrew backup command is red" {
+  restic_stub good
+  run story_S15
+  [ "$status" -eq 1 ]; [[ "$output" == *"no careerbrew backup entry point"* ]]
+}
+
+@test "S15 replacement behavior: restic that cannot restore is red" {
+  restic_stub norestore; careerbrew_stub restic
   run story_S15
   [ "$status" -eq 1 ]; [[ "$output" == *"same bytes"* ]]
 }
@@ -1433,7 +1573,7 @@ R14=https://github.com/topgrade-rs/topgrade/pull/14 R26=https://github.com/doobi
 
 four_prs() { # state for X07 X08 X14 X26, each in its expected upstream repo and naming its feature
   set_upstream X07=$R7 X08=$R8 X14=$R14 X26=$R26
-  printf '%s\n' "$R7 $1 feat: strict staging output" "$R8 $2 feat: launchd watch_paths" \
+  printf '%s\n' "$R7 $1 feat: --strict flag fails on a skipped target" "$R8 $2 feat: launchd watch_paths" \
     "$R14 $3 feat(mas): exclude apps by id" "$R26 $4 fix: install_macos_service import" >"$T/pr-states"
   stub_gh
 }
@@ -1493,7 +1633,7 @@ contrib_good() { # the behavior each of the four contributions was for works
 
 @test "S18 positive: a core row whose behavior check passes is done" {
   { head -1 "$REAL_DIR/replacements.tsv"; grep $'^X12\t' "$REAL_DIR/replacements.tsv"; } >"$REVAMP_MANIFEST"
-  commit_files "$T/apps/tooling/agentbrew" skill-plugins/workflow/new-project/scripts/scaffold.sh
+  scaffold_fixture copier
   copier_stub
   run story_S18
   [ "$status" -eq 0 ]
@@ -1700,6 +1840,40 @@ run_receipt() { # tsv: the receipt run.sh writes for it
   [ "$status" -eq 1 ]; [[ "$output" == *"does not mention the feature"* ]]
 }
 
+@test "strict contribution: an unrelated merged PR that only says skip or strict is red" {
+  contrib_good; four_prs MERGED MERGED MERGED MERGED
+  printf '%s\n' "$R7 MERGED Use strict typing in documentation examples" "$R8 MERGED feat: launchd watch_paths" \
+    "$R14 MERGED Skip an unrelated CI job" "$R26 MERGED fix: install_macos_service import" >"$T/pr-states"
+  run row_eval X14
+  [ "$status" -eq 1 ]; [[ "$output" == *"does not mention the feature"* ]]
+  run row_eval X07
+  [ "$status" -eq 1 ]; [[ "$output" == *"does not mention the feature"* ]]
+  run story_S17
+  [ "$status" -eq 1 ]; [[ "$output" == *"landed: X08 X26"* ]]
+}
+
+@test "strict contribution: a merged PR that names the feature but changes only docs is red" {
+  contrib_good; four_prs MERGED MERGED MERGED MERGED
+  printf '%s\n' "$R14 README.md" "$R14 docs/mas.md" >"$T/pr-files"
+  run row_eval X14
+  [ "$status" -eq 1 ]; [[ "$output" == *"changes no file that implements the feature"* ]]
+  printf '%s\n' "$R14 README.md" "$R14 src/steps/os/macos.rs" >"$T/pr-files"
+  run row_eval X14
+  [ "$status" -eq 0 ]
+}
+
+@test "strict contribution: the real identity data has a feature and a changed-path regex per M14 row" {
+  [ "$(head -1 "$REAL_DIR/data/contributions.tsv")" = $'id\tupstream_repo\tfeature_regex\tpath_regex' ]
+  for id in X07 X08 X14 X26; do
+    awk -F'\t' -v id="$id" '$1 == id && NF == 4 && $3 != "" && $4 != "" { ok = 1 } END { exit !ok }' "$REAL_DIR/data/contributions.tsv"
+  done
+  cut -f1-3 "$REAL_DIR/data/contributions.tsv" >"$T/contributions.tsv"
+  REVAMP_CONTRIBUTIONS="$T/contributions.tsv"; source "$REAL_DIR/tests/helpers.bash"
+  mac_good
+  run row_eval X14
+  [ "$status" -eq 2 ]; [[ "$output" == *"no feature or changed-path regex"* ]]
+}
+
 @test "contribution identity: the expected upstream repo naming the feature is accepted" {
   mac_good
   run row_eval X08
@@ -1773,6 +1947,21 @@ run_receipt() { # tsv: the receipt run.sh writes for it
   stub_gitleaks never-fail
   run row_eval X16
   [ "$status" -eq 1 ]; [[ "$output" == *"missed"* ]]
+}
+
+@test "scanner retirement: an identity check that does nothing is red" {
+  stub_gitleaks working; identity_lib empty
+  run row_eval X16
+  [ "$status" -eq 1 ]; [[ "$output" == *"has no scanner"* ]]
+  identity_lib flags-nothing
+  run row_eval X16
+  [ "$status" -eq 1 ]; [[ "$output" == *"missed a made-up private name"* ]]
+  identity_lib flags-everything
+  run row_eval X16
+  [ "$status" -eq 1 ]; [[ "$output" == *"flagged clean text"* ]]
+  rm "$T/apps/tooling/dotfiles/lib/oss-readiness.sh"
+  run row_eval X16
+  [ "$status" -eq 1 ]; [[ "$output" == *"is gone"* ]]
 }
 
 @test "retirement behavior: a scanner that passes clean text and catches a token is done (provenance: story behavior)" {
@@ -1992,6 +2181,53 @@ run_receipt() { # tsv: the receipt run.sh writes for it
   [ "$status" -eq 2 ]; [[ "$output" == *"no new label"* ]]
 }
 
+@test "Mac launchd handover: launchd handover exact state: a disabled replacement with a missing plist is red" {
+  mac_good; rm "$T/home/Library/LaunchAgents/dev.mise.mcp-memory.plist"
+  run check_launchd_handover
+  [ "$status" -eq 1 ]; [[ "$output" == *"dev.mise.mcp-memory: no plist"* ]]
+}
+
+@test "Mac launchd handover: launchd handover exact state: a disabled replacement with other arguments is red" {
+  mac_good; plist_job "$T/home/Library/LaunchAgents/dev.mise.mcp-memory.plist" dev.mise.mcp-memory /tmp/x /bin/false
+  run check_launchd_handover
+  [ "$status" -eq 1 ]; [[ "$output" == *"dev.mise.mcp-memory: the plist runs"* ]]
+}
+
+@test "Mac launchd handover: launchd handover exact state: an installed, disabled replacement passes without being started" {
+  mac_good
+  run check_launchd_handover
+  [ "$status" -eq 0 ]
+  [ ! -e "$T/launchd/loaded/dev.mise.mcp-memory" ]
+}
+
+@test "Mac launchd handover: launchd handover exact state: one spaced argument is told apart from two arguments" {
+  mac_good; local la="$T/home/Library/LaunchAgents" wp=/Library/Preferences/com.apple.PowerManagement.plist one two
+  # The map asks for one argument that holds a space.
+  { printf 'old_label\tnew_label\twatch_paths\tprogram_arguments\n'
+    printf 'com.dotfiles.pmset-drift-watch\tdev.mise.pmset-drift-watch\t%s\t["/bin/job","two words"]\n' "$wp"
+    printf 'com.dotfiles.mcp-memory\tdev.mise.mcp-memory\t/tmp/x\t/bin/true\n'; } >"$REVAMP_LABEL_MAP"
+  plist_job "$la/dev.mise.pmset-drift-watch.plist" dev.mise.pmset-drift-watch "$wp" /bin/job "two words"
+  load_job dev.mise.pmset-drift-watch /bin/job "two words"
+  run check_launchd_handover
+  [ "$status" -eq 0 ]
+  one="$(launchd_state dev.mise.pmset-drift-watch)"
+  # Two arguments in the plist, the right vector still loaded.
+  plist_job "$la/dev.mise.pmset-drift-watch.plist" dev.mise.pmset-drift-watch "$wp" /bin/job two words
+  run check_launchd_handover
+  [ "$status" -eq 1 ]; [[ "$output" == *"the plist runs"* ]]
+  # Two arguments loaded, the right plist on disk.
+  plist_job "$la/dev.mise.pmset-drift-watch.plist" dev.mise.pmset-drift-watch "$wp" /bin/job "two words"
+  load_job dev.mise.pmset-drift-watch /bin/job two words
+  run check_launchd_handover
+  [ "$status" -eq 1 ]; [[ "$output" == *"launchd runs"* ]]
+  # The rollback snapshot keeps the difference too.
+  two="$(launchd_state dev.mise.pmset-drift-watch)"
+  [ "$one" != "$two" ]
+  printf '%s\n' "$one" >"$T/snap"
+  run launchd_rollback_ok "$T/snap"
+  [ "$status" -eq 1 ]
+}
+
 # ------------------------------------------------------ Mac Git scheduler
 
 @test "Mac Git scheduler: the loaded scheduler runs maintenance on a fixture repo" {
@@ -2002,8 +2238,8 @@ run_receipt() { # tsv: the receipt run.sh writes for it
 
 @test "Mac Git scheduler: an inert scheduler command is red" {
   mac_good
-  plist_job "$T/home/Library/LaunchAgents/org.git-scm.git.hourly.plist" org.git-scm.git.hourly "" \
-    /bin/echo for-each-repo --config=maintenance.repo maintenance run --schedule=hourly
+  sched_plist /bin/echo for-each-repo --config=maintenance.repo maintenance run --schedule=hourly
+  load_job org.git-scm.git.hourly /bin/echo for-each-repo --config=maintenance.repo maintenance run --schedule=hourly
   run row_eval X01
   [ "$status" -eq 1 ]; [[ "$output" == *"did no maintenance"* ]]
 }
@@ -2016,10 +2252,54 @@ run_receipt() { # tsv: the receipt run.sh writes for it
 
 @test "Mac Git scheduler: a scheduler missing --schedule=hourly is red" {
   mac_good
-  plist_job "$T/home/Library/LaunchAgents/org.git-scm.git.hourly.plist" org.git-scm.git.hourly "" \
-    "$(command -v git)" for-each-repo --config=maintenance.repo maintenance run
+  sched_plist "$(command -v git)" for-each-repo --config=maintenance.repo maintenance run
   run row_eval X01
-  [ "$status" -eq 1 ]
+  [ "$status" -eq 1 ]; [[ "$output" == *"--schedule=hourly"* ]]
+}
+
+@test "Mac Git scheduler: Git scheduler live schedule: a loaded job with no hourly trigger is red" {
+  mac_good; git_bin="$(command -v git)"
+  PLIST_EXTRA="" sched_plist "$git_bin" for-each-repo --config=maintenance.repo maintenance run --schedule=hourly
+  run row_eval X01
+  [ "$status" -eq 1 ]; [[ "$output" == *"no hourly trigger"* ]]
+  # once a day is not hourly
+  PLIST_EXTRA='<key>StartCalendarInterval</key><dict><key>Hour</key><integer>3</integer><key>Minute</key><integer>0</integer></dict>' \
+    sched_plist "$git_bin" for-each-repo --config=maintenance.repo maintenance run --schedule=hourly
+  run row_eval X01
+  [ "$status" -eq 1 ]; [[ "$output" == *"no hourly trigger"* ]]
+  PLIST_EXTRA='<key>StartInterval</key><integer>86400</integer>' \
+    sched_plist "$git_bin" for-each-repo --config=maintenance.repo maintenance run --schedule=hourly
+  run row_eval X01
+  [ "$status" -eq 1 ]; [[ "$output" == *"no hourly trigger"* ]]
+}
+
+@test "Mac Git scheduler: Git scheduler live schedule: git's own calendar of hours 1 to 23 passes" {
+  mac_good; local h cal=""
+  for h in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23; do
+    cal="$cal<dict><key>Hour</key><integer>$h</integer><key>Minute</key><integer>17</integer></dict>"
+  done
+  PLIST_EXTRA="<key>StartCalendarInterval</key><array>$cal</array>" \
+    sched_plist "$(command -v git)" for-each-repo --config=maintenance.repo maintenance run --schedule=hourly
+  run row_eval X01
+  [ "$status" -eq 0 ]
+}
+
+@test "Mac Git scheduler: Git scheduler live schedule: a correct disk plist with stale live arguments is red" {
+  mac_good
+  load_job org.git-scm.git.hourly "$(command -v git)" for-each-repo --config=maintenance.repo maintenance run --schedule=daily
+  run row_eval X01
+  [ "$status" -eq 1 ]; [[ "$output" == *"stale load"* ]]
+}
+
+@test "Mac Git scheduler: Git undo preserves independently added registration" {
+  git config --global --add maintenance.repo /kept/repo
+  git_maintenance_record >"$T/rec"
+  git_maintenance_add "$T/rec" /migration
+  git_maintenance_add "$T/rec" /kept/repo # there before M8: not noted as M8's
+  git config --global --add maintenance.repo /unrelated-added-later
+  run git_maintenance_undo "$T/rec"
+  [ "$status" -eq 0 ]
+  [ "$(git config --global --get-all maintenance.repo | paste -sd ' ' -)" = "/kept/repo /unrelated-added-later" ]
 }
 
 @test "Mac Git scheduler: the undo keeps a registration and a scheduler that existed before" {
@@ -2027,7 +2307,7 @@ run_receipt() { # tsv: the receipt run.sh writes for it
   plist_job "$T/home/Library/LaunchAgents/org.git-scm.git.hourly.plist" org.git-scm.git.hourly "" /bin/echo x
   load_job org.git-scm.git.hourly /bin/echo x
   git_maintenance_record >"$T/rec"
-  git config --global --add maintenance.repo /added/by/m8
+  git_maintenance_add "$T/rec" /added/by/m8
   run git_maintenance_undo "$T/rec"
   [ "$status" -eq 0 ]
   [ "$(git config --global --get-all maintenance.repo)" = /kept/repo ]
@@ -2039,7 +2319,7 @@ run_receipt() { # tsv: the receipt run.sh writes for it
   git_maintenance_record >"$T/rec"
   plist_job "$T/home/Library/LaunchAgents/org.git-scm.git.hourly.plist" org.git-scm.git.hourly "" /bin/echo x
   load_job org.git-scm.git.hourly /bin/echo x
-  git config --global --add maintenance.repo /added/by/m8
+  git_maintenance_add "$T/rec" /added/by/m8
   run git_maintenance_undo "$T/rec"
   [ "$status" -eq 0 ]
   [ -z "$(git config --global --get-all maintenance.repo)" ]
@@ -2109,6 +2389,99 @@ run_receipt() { # tsv: the receipt run.sh writes for it
 }
 
 # ---------------------------------------------------- Mac package behavior
+
+@test "Mac typed defaults: defaults rollback safety: a permission denial stops the snapshot" {
+  defaults_good; echo 'com.apple.dock tilesize' >"$T/defaults-read-denied"
+  run defaults_record
+  [ "$status" -eq 2 ]; [[ "$output" == *"cannot read com.apple.dock tilesize"* ]]
+  # never a guess of "absent", which the undo would turn into a delete
+  [[ "$output" != *$'tilesize\tany\tabsent'* ]]
+}
+
+@test "Mac typed defaults: defaults rollback safety: a denied write fails the restore even when later writes succeed" {
+  defaults_good; defaults_record >"$T/rec"
+  defaults write com.apple.dock autohide -bool false
+  defaults write com.apple.dock tilesize -int 64
+  echo 'com.apple.dock autohide' >"$T/defaults-write-denied"
+  run defaults_restore "$T/rec"
+  [ "$status" -eq 1 ]; [[ "$output" == *"1 recorded defaults were not restored"*"autohide"* ]]
+  [ "$(defaults read com.apple.dock tilesize)" = 36 ]
+}
+
+@test "Mac typed defaults: defaults rollback safety: a key that cannot be deleted fails the restore" {
+  defaults_good; sed -i.b '/magnification-scale/d' "$T/defaults.db"
+  defaults_record >"$T/rec"
+  defaults write com.apple.dock magnification-scale -float 0.9
+  stub_defaults_keep_deletes
+  run defaults_restore "$T/rec"
+  [ "$status" -eq 1 ]; [[ "$output" == *"magnification-scale (absent)"* ]]
+}
+
+@test "Mac typed defaults: defaults rollback safety: a compound value keeps its type" {
+  defaults_good; sed -i.b 's/^any com.apple.dock tilesize integer 36$/any com.apple.dock tilesize array (a, b)/' "$T/defaults.db"
+  defaults_record >"$T/rec"
+  grep -q $'tilesize\tany\tarray\tb64:' "$T/rec"
+  defaults write com.apple.dock tilesize -int 64
+  run defaults_restore "$T/rec"
+  [ "$status" -eq 0 ]
+  [ "$(defaults read-type com.apple.dock tilesize)" = "Type is array" ]
+  [ "$(defaults read com.apple.dock tilesize)" = "(a, b)" ]
+}
+
+@test "Mac typed defaults: defaults rollback safety: a type the undo cannot write back fails, never a string" {
+  defaults_good; sed -i.b 's/^any com.apple.dock tilesize integer 36$/any com.apple.dock tilesize data {length = 2, bytes = 0x0001}/' "$T/defaults.db"
+  defaults_record >"$T/rec"
+  defaults write com.apple.dock tilesize -int 64
+  run defaults_restore "$T/rec"
+  [ "$status" -eq 1 ]; [[ "$output" == *"tilesize (data)"* ]]
+  [ "$(defaults read-type com.apple.dock tilesize)" = "Type is integer" ]
+}
+
+reapply_mode() { defaults_good; echo "$1" >"$T/reapply-mode"; }
+
+@test "Mac typed defaults: Mac upgrade and Dock parity: a re-apply of one managed key out of five is red" {
+  reapply_mode one-key
+  run check_defaults_upgrade_trigger
+  [ "$status" -eq 1 ]; [[ "$output" == *"re-applied only 1 of 4 managed defaults"* ]]
+}
+
+@test "Mac typed defaults: Mac upgrade and Dock parity: a wrong type or a lost host scope after the upgrade is red" {
+  reapply_mode all-strings
+  run check_defaults_upgrade_trigger
+  [ "$status" -eq 1 ]; [[ "$output" == *"re-applied only 1 of 4"* ]]
+  reapply_mode no-host
+  run check_defaults_upgrade_trigger
+  [ "$status" -eq 1 ]; [[ "$output" == *"re-applied only 3 of 4"*"idleTime (current host"* ]]
+}
+
+@test "Mac typed defaults: Mac upgrade and Dock parity: a key the owner opted out of is not written" {
+  reapply_mode ignores-skip
+  run check_defaults_upgrade_trigger
+  [ "$status" -eq 1 ]; [[ "$output" == *"opted out"* ]]
+}
+
+@test "Mac typed defaults: Mac upgrade and Dock parity: a second run on the same version writes nothing" {
+  reapply_mode stale-record
+  run check_defaults_upgrade_trigger
+  [ "$status" -eq 1 ]; [[ "$output" == *"no-op run must write nothing"* ]]
+}
+
+@test "Mac typed defaults: Mac upgrade and Dock parity: the three folder tiles stay in the Dock" {
+  defaults_good
+  run check_dock_tiles
+  [ "$status" -eq 0 ]
+  sed -i.b "s|{ \"_CFURLString\" = \"file://$T/home/Downloads/\"; }||" "$T/defaults.db"
+  run check_dock_tiles
+  [ "$status" -eq 1 ]; [[ "$output" == *"no folder tile for $T/home/Downloads"* ]]
+  sed -i.b '/persistent-others/d' "$T/defaults.db"
+  run check_dock_tiles
+  [ "$status" -eq 1 ]; [[ "$output" == *"no folder tiles"* ]]
+  defaults_good; echo 'com.apple.dock persistent-others' >"$T/defaults-read-denied"
+  run check_dock_tiles
+  [ "$status" -eq 2 ]
+}
+
+# ----------------------------------------------------- Mac package behavior
 
 @test "Mac package behavior: topgrade's mas step dispatches the eligible app and omits both excluded ids" {
   mac_good
@@ -2258,6 +2631,25 @@ EOF
   [ "$status" -eq 1 ]
 }
 
+@test "provenance regression: S02 date window: a future, malformed or impossible finished date is red" {
+  for d in 2027-12-06 nonsense 2026-10-32 2026-02-30 2026-1-01 ""; do
+    goal_log "$d" 0
+    run story_S02
+    [ "$status" -eq 1 ] || { echo "accepted finished=$d"; false; }
+  done
+  printf '{"goal":"fixture","finished":20261101,"outcome":"success","skill_edits":0}\n' >"$REVAMP_GOAL_LOG"
+  run story_S02
+  [ "$status" -eq 1 ]
+}
+
+@test "provenance regression: S02 date window: both ends of the 4 weeks count, one day outside does not" {
+  # REVAMP_TODAY is 2026-11-04, so the window is 2026-10-07 to 2026-11-04.
+  goal_log 2026-11-04 0; run story_S02; [ "$status" -eq 0 ]
+  goal_log 2026-10-07 0; run story_S02; [ "$status" -eq 0 ]
+  goal_log 2026-10-06 0; run story_S02; [ "$status" -eq 1 ]
+  goal_log 2026-11-05 0; run story_S02; [ "$status" -eq 1 ]
+}
+
 @test "provenance: story behavior: S19 with no plan issue is red" {
   stub_gh; echo '[]' >"$T/gh-plan.json"
   run story_S19
@@ -2283,17 +2675,24 @@ EOF
 }
 
 @test "provenance: story behavior: X12 with a copier that renders nothing is red" {
-  commit_files "$T/apps/tooling/agentbrew" skill-plugins/workflow/new-project/scripts/scaffold.sh
+  scaffold_fixture copier
   stub copier <<<'exit 0'
   run row_eval X12
   [ "$status" -eq 1 ]; [[ "$output" == *"did not render"* ]]
 }
 
 @test "provenance: story behavior: X12 with the scaffold and a rendering copier passes" {
-  commit_files "$T/apps/tooling/agentbrew" skill-plugins/workflow/new-project/scripts/scaffold.sh
+  scaffold_fixture copier
   copier_stub
   run row_eval X12
   [ "$status" -eq 0 ]
+}
+
+@test "scaffold retirement: a scaffold that never calls copier is red, even with copier installed" {
+  scaffold_fixture own-renderer
+  copier_stub
+  run row_eval X12
+  [ "$status" -eq 1 ]; [[ "$output" == *"never calls copier copy"* ]]
 }
 
 @test "provenance: story behavior: aider reading FAKE-AGENTS.md.bak is red" {
@@ -2353,6 +2752,36 @@ daily_report() { # published time [earlier history times...]; writes a good rece
   run story_S20; [ "$status" -eq 1 ]; [[ "$output" == *"no daily report"* ]]
   daily_report 2026-12-07T18:00:00Z
   run story_S20; [ "$status" -eq 0 ]
+}
+
+@test "daily coverage counts a slot as missed only after its window ends" {
+  metrics_fixture
+  export REVAMP_DAILY_REPORT_START=2026-12-01
+  local d h hist=(2026-12-01T18:00:00Z)
+  for d in 02 03 04 05 06 07 08 09; do for h in 09 18; do hist+=("2026-12-${d}T$h:00:00Z"); done; done
+  # every slot from 12-01 6 pm to 12-09 6 pm published; the last one is the receipt
+  daily_report 2026-12-09T18:00:00Z "${hist[@]:0:${#hist[@]}-1}"
+  local t
+  for t in 2026-12-10T08:59:00Z 2026-12-10T09:00:30Z 2026-12-10T09:30:00Z; do
+    STORY_NOW=$(jq -nr --arg t "$t" '$t | fromdateiso8601'); export REVAMP_NOW_EPOCH=$STORY_NOW
+    REVAMP_GAUGES='daily_report_late_7d|S20|times|down|0' run_metrics --dry-run
+    gauge daily_report_late_7d | jq -e '.value == 0'
+    run story_S20; [ "$status" -eq 0 ]
+  done
+  # one real miss earlier in the week stays one while today's morning slot is open
+  local kept=()
+  for t in "${hist[@]:0:${#hist[@]}-1}"; do [ "$t" = 2026-12-05T09:00:00Z ] || kept+=("$t"); done
+  daily_report 2026-12-09T18:00:00Z "${kept[@]}"
+  STORY_NOW=$(jq -nr '"2026-12-10T09:00:30Z" | fromdateiso8601'); export REVAMP_NOW_EPOCH=$STORY_NOW
+  run story_S20; [ "$status" -eq 0 ]
+  # an unpublished morning counts once its window closes at 6 pm; the 16 h age check is red well before
+  STORY_NOW=$(jq -nr '"2026-12-10T17:59:00Z" | fromdateiso8601'); export REVAMP_NOW_EPOCH=$STORY_NOW
+  REVAMP_GAUGES='daily_report_late_7d|S20|times|down|0' run_metrics --dry-run
+  gauge daily_report_late_7d | jq -e '.value == 1'
+  run story_S20; [ "$status" -eq 1 ]; [[ "$output" == *"23 h 59 min old"* ]]
+  STORY_NOW=$(jq -nr '"2026-12-10T18:00:00Z" | fromdateiso8601'); export REVAMP_NOW_EPOCH=$STORY_NOW
+  REVAMP_GAUGES='daily_report_late_7d|S20|times|down|0' run_metrics --dry-run
+  gauge daily_report_late_7d | jq -e '.value == 2'
 }
 
 evening_report() { # [jq edit]: every slot from 11-30 to 12-07 6 pm published, the last with no merge

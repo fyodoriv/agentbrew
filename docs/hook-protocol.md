@@ -686,7 +686,7 @@ A wrap-up stamp, an explicit stop in the latest user text,
 to end. The hook allows the stop when the transcript or stamp identity
 cannot be verified. It publishes no transcript or stamp contents.
 
-See [registered watch-stop cases](plans/always-on-watch-stop.md).
+See `hooks/checks/always-on-watch-stop.test.sh` for the covered cases.
 
 ## Retry failed calls before stop
 

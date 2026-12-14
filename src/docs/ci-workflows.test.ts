@@ -60,11 +60,11 @@ describe("hosted workflows", () => {
       "auto-publish.yml": ["workflow_dispatch"],
       "ci-flake-report.yml": ["workflow_dispatch"],
       "ci.yml": ["pull_request", "push", "schedule", "workflow_dispatch"],
+      "macos-nightly.yml": ["schedule", "workflow_dispatch"],
       "oss-readiness.yml": ["pull_request", "push", "workflow_dispatch"],
       "pr-vision-trace.yml": ["workflow_dispatch"],
       "preregistration.yml": ["pull_request"],
       "publish.yml": ["push"],
-      "revamp-acceptance.yml": ["push", "schedule", "workflow_dispatch"],
       "rust-agentbrew-hook.yml": ["pull_request"],
       "rust-inventory-core.yml": ["pull_request"],
     };
@@ -123,49 +123,52 @@ describe("hosted workflows", () => {
     );
   });
 
-  it.each(workflows)("$name defers macOS jobs until a PR is ready", ({ text }) => {
-    const workflow = load(text) as {
-      on: { pull_request?: { types?: string[] } };
-      jobs: Record<string, Record<string, unknown>>;
-    };
-    for (const job of Object.values(workflow.jobs)) {
-      if (job["runs-on"] !== "macos-latest" || !workflow.on.pull_request) continue;
-      if (job.name === "verify timeout probe (macos-latest)") {
-        expect(job.if).toBe("github.event_name == 'workflow_dispatch' && inputs.gate_timeout_probe");
-        continue;
-      }
-      expect(job.if).toContain("github.event_name != 'pull_request' || !github.event.pull_request.draft");
-      expect(workflow.on.pull_request.types).toEqual(
-        expect.arrayContaining(["opened", "synchronize", "reopened", "ready_for_review"]),
-      );
+  // The account shares a few macOS runner slots across every repo, and a
+  // macOS job on the PR path queued about 300 runs for hours (#2038). CI is
+  // Linux only; macOS runs nightly in macos-nightly.yml and in the local gate.
+  it.each(workflows)("$name keeps macOS runners off the pull-request and push path", ({ name, text }) => {
+    const workflow = load(text) as { on: Record<string, unknown>; jobs: Record<string, Record<string, unknown>> };
+    const prPath = ["pull_request", "push", "merge_group"].filter((event) => event in workflow.on);
+    if (prPath.length === 0) return;
+    for (const [id, job] of Object.entries(workflow.jobs)) {
+      // A reusable workflow or a runner expression hides the real label.
+      expect(job.uses, `${name}/${id}`).toBeUndefined();
+      expect(job["runs-on"], `${name}/${id}`).toMatch(/^ubuntu-(latest|\d+\.\d+)(-arm)?$/);
+      expect(JSON.stringify(job.strategy ?? {}), `${name}/${id}`).not.toMatch(/macos/i);
     }
   });
 
-  it("admits only one macOS runner across all ready-PR workflows", () => {
-    const admitted = [];
-    for (const { name, text } of workflows) {
-      const workflow = load(text) as {
-        on: Record<string, unknown>;
-        jobs: Record<string, Record<string, unknown>>;
-      };
-      if (!("pull_request" in workflow.on)) continue;
-      for (const [id, job] of Object.entries(workflow.jobs)) {
-        if (job.if === "github.event_name == 'workflow_dispatch' && inputs.gate_timeout_probe") continue;
-        // A dynamic runner or reusable workflow needs an explicit budget review.
-        if (job["runs-on"] === "ubuntu-latest") continue;
-        expect(job["runs-on"], name).toBe("macos-latest");
-        expect(job.strategy, name).toBeUndefined();
-        admitted.push(`${name}/${id}`);
-      }
+  it("runs every macOS job from the nightly workflow only", () => {
+    const macos = workflows.filter(({ text }) => /runs-on:\s*macos/m.test(text)).map(({ name }) => name);
+    expect(macos).toEqual(["macos-nightly.yml"]);
+  });
+
+  it.each(workflows)("$name cancels a superseded pull request run", ({ name, text }) => {
+    type Concurrency = { group: string; "cancel-in-progress": boolean | string };
+    const workflow = load(text) as {
+      on: Record<string, unknown>;
+      concurrency?: Concurrency;
+      jobs: Record<string, { concurrency?: Concurrency }>;
+    };
+    if (!("pull_request" in workflow.on)) return;
+    const groups = workflow.concurrency
+      ? [workflow.concurrency]
+      : Object.values(workflow.jobs).map((job) => job.concurrency);
+    for (const concurrency of groups) {
+      expect(concurrency?.group, name).toMatch(/github\.head_ref|github\.event\.pull_request\.number/);
+      // `!= 'push'` keeps each main push but cancels an older PR run.
+      expect([true, "${{ github.event_name != 'push' }}"], name).toContain(concurrency?.["cancel-in-progress"]);
     }
-    expect(admitted).toEqual(["ci.yml/verify-macos"]);
   });
 
   it("ci.yml runs the same gate as a local checkout", () => {
     const text = workflows.find((w) => w.name === "ci.yml")?.text ?? "";
-    expect(text).toMatch(/run: npm run verify$/m);
+    expect(text).toMatch(/run: npm run verify -- --without-hook-fixtures$/m);
     expect(text).toMatch(/persist-credentials: false/);
     expect(text).toMatch(/cancel-in-progress:/);
+    const nightly = workflows.find((w) => w.name === "macos-nightly.yml")?.text ?? "";
+    expect(nightly).toMatch(/run: npm run verify$/m);
+    expect(nightly).toContain("revamp/tests/acceptance-integrity.bats");
   });
 
   it("ci.yml checks lockfile integrity before installing dependencies", () => {
@@ -184,8 +187,8 @@ describe("hosted workflows", () => {
     const { jobs } = load(text) as { jobs: Record<string, Job> };
     const hooks = jobs.hooks;
     expect(hooks?.["runs-on"]).toBe("ubuntu-latest");
-    // Only the timeout probe may skip it: drafts and ready PRs both run it.
-    expect(hooks?.if).toBe("${{ !inputs.gate_timeout_probe }}");
+    // Drafts and ready PRs both run it.
+    expect(hooks?.if).toBeUndefined();
     const steps = hooks?.steps ?? [];
     expect(steps.map((step) => step.run)).toContain("bash scripts/run-hook-fixtures.sh");
     // A restored gate cache would let scripts/verify.sh print "cached" for a changed hook.

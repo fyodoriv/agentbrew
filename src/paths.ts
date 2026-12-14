@@ -3,6 +3,9 @@
  * All paths use `~` as prefix — call `expandHome()` before file I/O.
  */
 
+/** Conventional local source checkouts used by CLI diagnostics and scheduled jobs. */
+export const AGENTBREW_SOURCE_CHECKOUTS = ["~/apps/tooling/agentbrew", "~/apps/agentbrew"] as const;
+
 /** Canonical deployed instructions file (agents.md cross-tool standard). */
 export const CANONICAL_INSTRUCTIONS_PATH = "~/.config/agentbrew/AGENTS.md";
 
@@ -44,6 +47,9 @@ export const CLAUDE_DESKTOP_MAIN_LOG_PATH = "~/Library/Logs/Claude/main.log";
 
 /** MCP probe health snapshot written by the auto-repair cron path. */
 export const MCP_HEALTH_PATH = "~/.cache/agentbrew/mcp-health.json";
+
+/** Legacy Git checkouts used by Git-backed MCP sources. */
+export const MCP_GIT_REPOS_PATH = "~/.config/agentbrew/mcp-repos";
 
 /** Last-seen timestamps for freshness checks. */
 export const LAST_SEEN_PATH = "~/.config/agentbrew/last-seen.json";

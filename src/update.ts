@@ -11,6 +11,7 @@ import {
 } from "./catalog/index-source.js";
 import { refreshRecommendedCatalogRules } from "./catalog/install-other.js";
 import { copySkillFromCache, isInstalledSkillCurrent } from "./catalog/install-skill.js";
+import { recordedSkillConversion } from "./catalog/skill-conversions.js";
 import { installedSkillOwners } from "./catalog/skill-owners.js";
 import { withSourceCheckoutLeases } from "./catalog/source-checkout-lease.js";
 import { loadCatalog } from "./catalog/types.js";
@@ -41,12 +42,35 @@ interface UpdateOptions {
   only?: string;
   skillName?: string;
   requestedSkills?: readonly string[];
+  pruneGlobalAgentfileSkills?: boolean;
 }
 
 type RefreshStatus = "refreshed" | "unchanged" | "skipped" | "failed";
-type RefreshResult = { source: string; skill: string; status: RefreshStatus };
+type RefreshResult = { source: string; skill: string } & (
+  | { status: RefreshStatus }
+  | { status: "migrated"; plugin: string; instructions: string }
+);
 
-function refreshSkillResult(source: Source, skillName: string, cachePath: string, dryRun: boolean): RefreshResult {
+function refreshSkillResult(
+  source: Source,
+  skillName: string,
+  cachePath: string,
+  dryRun: boolean,
+  checkout?: SourcePullOutcome,
+): RefreshResult {
+  const conversion = recordedSkillConversion(source, skillName);
+  if (conversion && !findSkillDirInCache(cachePath, skillName)) {
+    if (!checkout?.sha || checkout.path !== cachePath || !["refreshed", "unchanged"].includes(checkout.status)) {
+      return { source: source.url, skill: skillName, status: "skipped" };
+    }
+    return {
+      source: source.url,
+      skill: skillName,
+      status: "migrated",
+      plugin: conversion.plugin,
+      instructions: conversion.instructions,
+    };
+  }
   // Re-copying an unchanged skill rewrites every file for nothing.
   if (isInstalledSkillCurrent(cachePath, skillName))
     return { source: source.url, skill: skillName, status: "unchanged" };
@@ -58,26 +82,56 @@ function refreshSkillResult(source: Source, skillName: string, cachePath: string
 }
 
 /**
- * Cache path of each remote source with installed skills, plus the one owner
- * of every installed name (see installedSkillOwners). A source whose cache no
- * longer has the skill cannot own it, so the next source that ships it does.
+ * Where to read a source's installed skills from. A local source's folder is
+ * its cache, read in place on a dry run too (#1494); undefined once it is gone.
+ * A dry run never fetches a remote source: it reads an existing cache or none.
+ */
+function refreshCachePath(source: Source, dryRun: boolean): string | undefined {
+  if (source.type === "local" || !dryRun) return getSourceCachePath(source);
+  const cacheDir = getSourceCacheDir(source);
+  return existsSync(cacheDir) ? cacheDir : undefined;
+}
+
+/**
+ * Cache path of each source with installed skills, plus the one owner of every
+ * installed name (see installedSkillOwners). A source whose cache no longer
+ * ships the skill can yield ownership, except for a recorded conversion.
  */
 function refreshPlan(
   sources: Source[],
   dryRun: boolean,
+  ownershipSources: Source[],
 ): { cachePaths: Map<Source, string>; owners: Map<string, string> } {
   const cachePaths = new Map<Source, string>();
   for (const source of sources) {
-    if (source.type === "local" || source.skillsInstalled.length === 0) continue;
-    const cachePath = dryRun ? getSourceCacheDir(source) : getSourceCachePath(source);
-    if (dryRun && (!cachePath || !existsSync(cachePath))) continue;
+    if (source.skillsInstalled.length === 0) continue;
+    const cachePath = refreshCachePath(source, dryRun);
     if (cachePath) cachePaths.set(source, cachePath);
   }
-  const owners = installedSkillOwners(sources, (source, name) => {
+  const owners = installedSkillOwners(ownershipSources, (source, name) => {
     const cachePath = cachePaths.get(source);
-    return cachePath !== undefined && findSkillDirInCache(cachePath, name) !== undefined;
+    return (
+      recordedSkillConversion(source, name) !== undefined ||
+      (cachePath !== undefined && findSkillDirInCache(cachePath, name) !== undefined)
+    );
   });
   return { cachePaths, owners };
+}
+
+/**
+ * True when another source's copy of this name must not be overwritten: the
+ * owner is another source, or (for a local source) any remote source lists the
+ * name as installed, even one this run did not read (#1494).
+ */
+function yieldsInstalledName(
+  source: Source,
+  skillName: string,
+  owners: Map<string, string>,
+  remoteInstalled: Set<string>,
+): boolean {
+  const owner = owners.get(skillName);
+  if (owner !== undefined && owner !== source.url) return true;
+  return source.type === "local" && remoteInstalled.has(skillName);
 }
 
 /**
@@ -85,9 +139,18 @@ function refreshPlan(
  * has changed since the last install. This is the missing step between "pull latest
  * source" and "sync to agents" — without it, installed-skills/ contains stale copies.
  */
-export function refreshInstalledSkills(sources: Source[], options?: UpdateOptions): RefreshResult[] {
+export function refreshInstalledSkills(
+  sources: Source[],
+  options?: UpdateOptions,
+  outcomes: readonly SourcePullOutcome[] = [],
+  ownershipSources: Source[] = sources,
+): RefreshResult[] {
   const results: RefreshResult[] = [];
-  const { cachePaths, owners } = refreshPlan(sources, options?.dryRun ?? false);
+  const { cachePaths, owners } = refreshPlan(sources, options?.dryRun ?? false, ownershipSources);
+  const checkouts = new Map(outcomes.map((outcome) => [outcome.source, outcome]));
+  const remoteInstalled = new Set(
+    ownershipSources.filter((source) => source.type !== "local").flatMap((source) => source.skillsInstalled),
+  );
 
   for (const [source, cachePath] of cachePaths) {
     const skillsToRefresh = options?.skillName
@@ -95,13 +158,14 @@ export function refreshInstalledSkills(sources: Source[], options?: UpdateOption
       : source.skillsInstalled;
 
     for (const skillName of skillsToRefresh) {
-      const owner = owners.get(skillName);
       // Another source owns this name; copying here would overwrite its copy.
-      if (owner !== undefined && owner !== source.url) {
+      if (yieldsInstalledName(source, skillName, owners, remoteInstalled)) {
         results.push({ source: source.url, skill: skillName, status: "skipped" });
         continue;
       }
-      results.push(refreshSkillResult(source, skillName, cachePath, options?.dryRun ?? false));
+      results.push(
+        refreshSkillResult(source, skillName, cachePath, options?.dryRun ?? false, checkouts.get(source.url)),
+      );
     }
   }
 
@@ -182,15 +246,21 @@ export function clearMcpmBridgeAttemptedMissing(): void {
 
 function printRefreshResults(refreshResults: RefreshResult[]): void {
   let refreshedCount = 0;
+  let migratedCount = 0;
   for (const result of refreshResults) {
     if (result.status === "refreshed") {
       refreshedCount++;
       console.log(`  ${chalk.yellow("↑")} ${result.skill} ${chalk.dim(`from ${result.source}`)}`);
+    } else if (result.status === "migrated") {
+      migratedCount++;
+      console.log(
+        `  ${result.skill} moved to the ${result.plugin} plugin. Existing copies stay in place. Setup: ${result.instructions}`,
+      );
     } else if (result.status === "failed") {
       console.error(`  ${ICON_ERROR} ${result.skill} ${chalk.dim(`not found in ${result.source}`)}`);
     }
   }
-  if (refreshedCount === 0 && refreshResults.length > 0) {
+  if (refreshedCount === 0 && migratedCount === 0 && refreshResults.length > 0) {
     console.log(`  ${ICON_SUCCESS} All installed skills up to date`);
   } else if (refreshResults.length === 0) {
     console.log(chalk.dim("  No installed skills from remote sources"));
@@ -306,11 +376,12 @@ function printInstalledSkillUpdates(
   options: UpdateOptions | undefined,
   prefix: string,
   isDryRun: boolean,
+  outcomes: readonly SourcePullOutcome[],
 ): void {
   if (sources.length === 0) return;
   console.log(chalk.bold(`\n${prefix}Installed skills`));
   if (isDryRun) console.log(chalk.dim("  Skipped (dry-run)"));
-  printRefreshResults(refreshInstalledSkills(sources, options));
+  printRefreshResults(refreshInstalledSkills(sources, options, outcomes));
 }
 
 function refreshCatalogRulesIfNeeded(isDryRun: boolean): void {
@@ -324,8 +395,8 @@ function refreshCatalogRulesIfNeeded(isDryRun: boolean): void {
 }
 
 /** Apply the dropped-skill prune from the global Agentfile before skills are refreshed. */
-function pruneDroppedGlobalAgentfileSkills(state: AgentBrewState, dryRun: boolean): void {
-  if (dryRun) return;
+function pruneDroppedGlobalAgentfileSkills(state: AgentBrewState, options?: UpdateOptions): void {
+  if (options?.dryRun || options?.pruneGlobalAgentfileSkills === false) return;
   const agentfile = loadAgentfile(expandHome("~/.config/agentbrew"));
   if (!agentfile) return;
   const pruned = pruneDroppedAgentfileSkills(agentfile, state, {
@@ -338,7 +409,7 @@ function pruneDroppedGlobalAgentfileSkills(state: AgentBrewState, dryRun: boolea
 }
 
 function selectedSyncEngines(options: UpdateOptions | undefined): typeof SYNC_ENGINES | undefined {
-  return options?.only ? filterSyncModules(SYNC_ENGINES, options.only) : SYNC_ENGINES;
+  return options?.only === undefined ? SYNC_ENGINES : filterSyncModules(SYNC_ENGINES, options.only);
 }
 
 export async function update(options?: UpdateOptions): Promise<void> {
@@ -370,7 +441,7 @@ export async function update(options?: UpdateOptions): Promise<void> {
   }
 
   // 2. Prune skills the global Agentfile dropped, so step 3 does not copy them back
-  if (selectedModules.has("skills")) pruneDroppedGlobalAgentfileSkills(state, isDryRun);
+  if (selectedModules.has("skills")) pruneDroppedGlobalAgentfileSkills(state, options);
 
   // 3. Re-index all sources (pulls latest via git)
   const sources = getStateSources(state);
@@ -413,7 +484,7 @@ async function refreshSourceBytesAndReceipts(
   if (checkouts.failed) process.exitCode = 1;
 
   // 4. Refresh installed skill files from updated caches (skip writes in dry-run)
-  if (selectedModules.has("skills")) printInstalledSkillUpdates(sources, options, prefix, isDryRun);
+  if (selectedModules.has("skills")) printInstalledSkillUpdates(sources, options, prefix, isDryRun, outcomes);
 
   // 5. Update lock file with latest SHAs (skip in dry-run)
   if (!isDryRun) {

@@ -9,6 +9,8 @@ import {
   readlinkSync,
   renameSync,
   rmSync,
+  symlinkSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -368,6 +370,57 @@ describe("new-project skill", () => {
     expect(run("metrics.sh")).toMatch(/unit\s+1\s+3\.0/);
   });
 
+  it("checks the pinned Node version and the native launcher before later pre-commit checks", () => {
+    const dir = fresh("tool-none", "pre-commit-toolchain");
+    const bin = join(dir, "fixture-bin");
+    const marker = join(dir, "hook-calls");
+    mkdirSync(bin);
+    symlinkSync(process.execPath, join(bin, "node"));
+    for (const [file, label] of [
+      [join(bin, "gitleaks"), "secret"],
+      [join(dir, "scripts", "check-docs.sh"), "docs"],
+    ]) {
+      writeFileSync(file, `#!/bin/sh\nprintf '%s\\n' ${label} >> "$HOOK_CALLS"\n`, { mode: 0o755 });
+    }
+    const hookEnv = {
+      HOME: dir,
+      PATH: `${bin}:/usr/bin:/bin`,
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      HOOK_CALLS: marker,
+    };
+    execFileSync("git", ["init", "--quiet", "--template="], { cwd: dir, env: hookEnv });
+    const config = yaml.load(readFileSync(join(dir, "lefthook.yml"), "utf8"));
+    expect(config).toMatchObject({
+      "pre-commit": { piped: true, commands: { toolchain: { priority: 1, run: "scripts/check-toolchain.sh" } } },
+    });
+    const run = () => spawnSync("/bin/bash", ["hooks/pre-commit"], { cwd: dir, env: hookEnv, encoding: "utf8" });
+    writeFileSync(join(dir, "package.json"), '{"devDependencies":{"@biomejs/biome":"0.0.0"}}');
+    writeFileSync(join(dir, ".node-version"), "0.0.0\n");
+    const wrong = run();
+    expect(wrong.status).toBe(1);
+    expect(wrong.stderr).toMatch(/^toolchain: .+\.node-version[^\n]*\n$/);
+    expect(existsSync(marker)).toBe(false);
+    writeFileSync(join(dir, ".node-version"), `${process.versions.node}\n`);
+    const missing = run();
+    expect(missing.status).toBe(1);
+    expect(missing.stderr).toMatch(/^toolchain: biome cannot start[^\n]*\n$/);
+    expect(existsSync(marker)).toBe(false);
+    const nativeBin = join(dir, "node_modules", ".bin");
+    mkdirSync(nativeBin, { recursive: true });
+    writeFileSync(join(nativeBin, "biome"), '#!/bin/sh\nprintf "native\\n" >> "$HOOK_CALLS"\n', { mode: 0o755 });
+    expect(run().status).toBe(0);
+    expect(readFileSync(marker, "utf8")).toBe("native\nsecret\ndocs\n");
+    unlinkSync(marker);
+    writeFileSync(join(bin, "lefthook"), '#!/bin/sh\nprintf "opaque native failure\\n" >&2\nexit 17\n', {
+      mode: 0o755,
+    });
+    const brokenDispatcher = run();
+    expect(brokenDispatcher.status).toBe(1);
+    expect(brokenDispatcher.stderr).toMatch(/^toolchain: lefthook cannot start[^\n]*\n$/);
+    expect(existsSync(marker)).toBe(false);
+  });
+
   it("keeps check-docs and e2e right with prose, helpers, and required env keys", () => {
     const dir = fresh("tool-none", "edge");
     const stories = join(dir, "docs", "user-stories.md");
@@ -407,6 +460,207 @@ describe("new-project skill", () => {
     expect(result.stdout).toMatch(/check-docs: AGENTS\.md is \d+ bytes; keep it under 10000/);
   });
 
+  it("checks actual scaffold docs filenames when opted in", () => {
+    const dir = fresh("tool-none", "filename-case");
+    const check = (enabled: string, extra: Record<string, string> = {}) =>
+      spawnSync("/bin/bash", [join(dir, "scripts", "check.sh"), "fast"], {
+        cwd: dir,
+        encoding: "utf-8",
+        env: { ...env, CHECK_OFFLINE: "1", CHECK_FILENAME_CASE: enabled, ...extra },
+      });
+
+    const clean = check("1");
+    expect(clean.status, clean.stderr).toBe(0);
+    expect(clean.stdout).toContain("filename-case: docs filenames passed.");
+    const repeated = check("1");
+    expect(repeated.status, repeated.stderr).toBe(0);
+    expect(repeated.stdout).toContain("filename-case: docs filenames passed.");
+    expect(repeated.stdout).not.toContain("filename-case cached");
+
+    const index = join(dir, "docs", "README.md");
+    writeFileSync(join(dir, "docs", "Getting-Started.md"), "# Getting started\n");
+    writeFileSync(index, "\n[Getting started](Getting-Started.md)\n", { flag: "a" });
+    const disabled = check("0");
+    expect(disabled.status, disabled.stderr).toBe(0);
+    expect(disabled.stdout).not.toContain("filename-case");
+
+    const enabled = check("1");
+    expect(enabled.status).toBe(1);
+    expect(enabled.stderr).toContain("docs/Getting-Started.md needs a lowercase kebab-case Markdown filename");
+    const ordinary = join(dir, "docs", "getting-started.md");
+    renameSync(join(dir, "docs", "Getting-Started.md"), ordinary);
+    writeFileSync(index, readFileSync(index, "utf-8").replace("Getting-Started.md", "getting-started.md"));
+    git(dir, "add", "-A");
+    const corrected = check("1");
+    expect(corrected.status, corrected.stderr).toBe(0);
+
+    const renamedPath = join(dir, "docs", "getting-started.MD");
+    const tempPath = join(dir, "docs", "getting-started.rename");
+    renameSync(ordinary, tempPath);
+    renameSync(tempPath, renamedPath);
+    const renamed = check("1");
+    expect(renamed.status).toBe(1);
+    expect(renamed.stderr).toContain("docs/getting-started.MD needs a lowercase kebab-case Markdown filename");
+
+    const bashEnv = join(scratch, "case-insensitive-bash");
+    writeFileSync(bashEnv, "shopt -s nocasematch\n");
+    const insensitive = check("1", { BASH_ENV: bashEnv });
+    expect(insensitive.status).toBe(1);
+    expect(insensitive.stderr).toContain("docs/getting-started.MD needs a lowercase kebab-case Markdown filename");
+  });
+
+  it("checks source imports and placement in a real TypeScript scaffold when opted in", () => {
+    const dir = fresh("tool", "unit-test-layout");
+    const deps = join(dir, "node_modules");
+    mkdirSync(deps, { recursive: true });
+    symlinkSync(join(process.cwd(), "node_modules", "typescript"), join(deps, "typescript"), "junction");
+    const check = (orphan: string, placement: string, filename = "") =>
+      spawnSync("/bin/bash", [join(dir, "scripts", "check.sh"), "fast"], {
+        cwd: dir,
+        encoding: "utf-8",
+        env: {
+          ...env,
+          CHECK_OFFLINE: "1",
+          CHECK_ORPHAN_TESTS: orphan,
+          CHECK_TEST_PLACEMENT: placement,
+          CHECK_FILENAME_CASE: filename,
+        },
+      });
+    const empty = check("1", "1", "1");
+    expect(empty.status, empty.stdout + empty.stderr).toBe(0);
+    expect(empty.stdout).toContain("filename-case: docs filenames passed.");
+    expect(empty.stdout).toContain("orphan-test: unit test imports passed.");
+    expect(empty.stdout).toContain("test-placement: unit tests are next to their source.");
+
+    const testsTree = join(dir, "tests");
+    const linkedTree = join(scratch, "linked-test-tree");
+    renameSync(testsTree, linkedTree);
+    mkdirSync(join(linkedTree, "unit"), { recursive: true });
+    const linkedTest = join(linkedTree, "unit", "ignored.test.ts");
+    writeFileSync(linkedTest, 'import "./intentionally-missing.js";\n');
+    symlinkSync(linkedTree, testsTree, "junction");
+    git(dir, "add", "--", "tests");
+    const linked = check("1", "1");
+    expect(linked.status, linked.stdout + linked.stderr).toBe(0);
+    unlinkSync(testsTree);
+    unlinkSync(linkedTest);
+    renameSync(linkedTree, testsTree);
+    git(dir, "add", "--", "tests");
+
+    const nonUnit = [join(dir, "src", "integration"), join(dir, "test", "e2e"), join(dir, "tests", "unit", "fixtures")];
+    for (const folder of nonUnit) {
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(join(folder, "expected-noise.test.ts"), 'import "./intentionally-missing.js";\n');
+    }
+    const src = join(dir, "src");
+    mkdirSync(src, { recursive: true });
+    writeFileSync(join(src, "format.ts"), "export const format = () => 'ok';\n");
+    const unit = join(src, "format.test.ts");
+    writeFileSync(unit, 'import { format } from "./format.js";\nvoid format;\n');
+    const clean = check("1", "1", "1");
+    expect(clean.status, clean.stdout + clean.stderr).toBe(0);
+
+    writeFileSync(unit, 'import { format } from "./missing.js";\nvoid format;\n');
+    const orphan = check("1", "0");
+    expect(orphan.status).toBe(1);
+    expect(orphan.stderr).toContain("orphan-test: src/format.test.ts imports missing file ./missing.js.");
+    writeFileSync(unit, 'import "node:assert";\n');
+    const noSource = check("1", "0");
+    expect(noSource.status).toBe(1);
+    expect(noSource.stderr).toContain("needs a relative import from src/.");
+
+    const centralized = join(dir, "tests", "unit");
+    mkdirSync(centralized, { recursive: true });
+    renameSync(unit, join(centralized, "format.test.ts"));
+    writeFileSync(join(centralized, "format.test.ts"), 'import { format } from "../../src/format.js";\nvoid format;\n');
+    const misplaced = check("1", "1");
+    expect(misplaced.status).toBe(1);
+    expect(misplaced.stdout).toContain("orphan-test: unit test imports passed.");
+    expect(misplaced.stderr).toContain("test-placement: tests/unit/format.test.ts needs to sit next to");
+
+    const defaults = check("", "");
+    expect(defaults.status, defaults.stderr).toBe(0);
+    expect(defaults.stdout).not.toMatch(/orphan-test|test-placement/);
+  });
+
+  it("requires a tracking comment for explicit source stubs when opted in", () => {
+    const dir = fresh("tool", "fake-markers");
+    const deps = join(dir, "node_modules");
+    mkdirSync(deps, { recursive: true });
+    symlinkSync(join(process.cwd(), "node_modules", "typescript"), join(deps, "typescript"), "junction");
+    const check = (enabled: string) =>
+      spawnSync("/bin/bash", [join(dir, "scripts", "check.sh"), "fast"], {
+        cwd: dir,
+        encoding: "utf-8",
+        env: { ...env, CHECK_OFFLINE: "1", CHECK_FAKE_MARKERS: enabled },
+      });
+    const empty = check("1");
+    expect(empty.status, empty.stderr).toBe(0);
+    expect(empty.stdout).toContain("fake-marker: source markers passed.");
+
+    const src = join(dir, "src");
+    mkdirSync(join(src, "__tests__"), { recursive: true });
+    writeFileSync(join(src, "__tests__", "support.ts"), "export const mockCatalog = () => [];\n");
+    writeFileSync(join(src, "catalog.fixture.ts"), "export const mockCatalog = () => [];\n");
+    writeFileSync(join(src, "catalog.test.ts"), "export const mockCatalog = () => [];\n");
+    const nameStub = "export const fakeCatalog = () => [];\n";
+    const throwStub = 'export function catalog() { throw new Error("Not implemented yet"); }\n';
+    const file = join(src, "catalog.ts");
+    writeFileSync(file, nameStub + throwStub);
+    const missing = check("1");
+    expect(missing.status).toBe(1);
+    expect(missing.stderr).toContain("fake-marker: src/catalog.ts:1 needs an adjacent");
+    expect(missing.stderr).toContain("fake-marker: src/catalog.ts:2 needs an adjacent");
+    expect(missing.stderr).not.toMatch(/catalog\.test|catalog\.fixture|support\.ts/);
+
+    const disabled = check("0");
+    expect(disabled.status, disabled.stderr).toBe(0);
+    expect(disabled.stdout).not.toContain("fake-marker");
+
+    writeFileSync(file, `// FAKE: missing the tracking task\n${nameStub}`);
+    const incomplete = check("1");
+    expect(incomplete.status).toBe(1);
+    expect(incomplete.stderr).toContain("fake-marker: src/catalog.ts:2 needs an adjacent");
+
+    writeFileSync(
+      file,
+      [
+        "// FAKE: stands in for the inventory - tracked at connect-catalog\n",
+        nameStub,
+        "// FAKE: tracks the missing adapter - tracked at connect-catalog\n",
+        throwStub,
+        "export const catalogRevision = () => 1;\n",
+      ].join(""),
+    );
+    const fixed = check("1");
+    expect(fixed.status, fixed.stderr).toBe(0);
+    expect(fixed.stdout).toContain("fake-marker: source markers passed.");
+
+    writeFileSync(
+      file,
+      [
+        "export const fakeNamed = function realName() { return []; };",
+        "export const fakeWrapped = (() => []);",
+        "export const adapter = { fakeProperty: function realName() { return []; } };",
+        "export class Catalog { fakeField = () => []; }",
+        "export const",
+        "// FAKE: replaces the first test adapter - tracked at connect-catalog",
+        "fakeFirst = () => [],",
+        "fakeSecond = () => [];",
+      ].join("\n"),
+    );
+    const wrapped = check("1");
+    expect(wrapped.status).toBe(1);
+    const locations = wrapped.stderr.match(/src\/catalog\.ts:\d+/gu);
+    expect(locations).toEqual([
+      "src/catalog.ts:1",
+      "src/catalog.ts:2",
+      "src/catalog.ts:3",
+      "src/catalog.ts:4",
+      "src/catalog.ts:8",
+    ]);
+  });
+
   it("lets an existing repo map an area to its own files or waive it with a reason", () => {
     const dir = fresh("tool-none", "mapped");
     renameSync(join(dir, "docs", "VISION.md"), join(dir, "VISION.md"));
@@ -423,6 +677,62 @@ describe("new-project skill", () => {
     expect(mapped.out).toContain("waived: 1");
     writeFileSync(join(dir, ".agents", "requirements.yaml"), "map.vision: MISSING.md\n");
     expect(score(dir, "tool").out).toContain("FAIL [vision] mapped to MISSING.md");
+  });
+
+  it("runs the fast gate without caching unknown links and nested checkouts", () => {
+    const dir = fresh("tool-none", "cache-special-files");
+    const check = () =>
+      spawnSync("/bin/bash", [join(dir, "scripts", "check.sh"), "fast"], {
+        cwd: dir,
+        encoding: "utf-8",
+        env: { ...env, CHECK_OFFLINE: "1" },
+      });
+    expect(check().status).toBe(0);
+    expect(check().stdout).toContain("docs cached (inputs unchanged)");
+
+    const external = join(scratch, "cache-external-tree");
+    mkdirSync(external);
+    const link = join(dir, "linked");
+    symlinkSync(external, link, "junction");
+    const expectFullCheck = () => {
+      const result = check();
+      expect(result.status, result.stdout + result.stderr).toBe(0);
+      expect(result.stdout).toContain("cache unavailable. Running every check.");
+      expect(result.stdout).toContain("check-docs: docs match the code");
+      expect(result.stdout).not.toContain("docs cached");
+    };
+    expectFullCheck();
+    unlinkSync(link);
+    symlinkSync(join(scratch, "not-present"), link, "junction");
+    expectFullCheck();
+    unlinkSync(link);
+
+    const alias = join(dir, "CLAUDE.md");
+    unlinkSync(alias);
+    symlinkSync("AGENTS.md\n", alias);
+    expectFullCheck();
+    unlinkSync(alias);
+    symlinkSync("AGENTS.md", alias);
+    git(dir, "add", "--", "AGENTS.md");
+    git(dir, "update-index", "--assume-unchanged", "AGENTS.md");
+    expect(check().status).toBe(0);
+    expect(check().stdout).toContain("docs cached (inputs unchanged)");
+    appendFileSync(join(dir, "AGENTS.md"), "\nA changed guide.\n");
+    expect(git(dir, "diff", "--name-only", "--", "AGENTS.md")).toBe("");
+    expect(check().stdout).toContain("check-docs: docs match the code");
+
+    const ordinary = join(dir, "-");
+    writeFileSync(ordinary, "first\n");
+    expect(check().stdout).toContain("check-docs: docs match the code");
+    expect(check().stdout).toContain("docs cached (inputs unchanged)");
+    writeFileSync(ordinary, "changed\n");
+    expect(check().stdout).toContain("check-docs: docs match the code");
+
+    const nested = join(dir, "nested-checkout");
+    mkdirSync(nested);
+    git(nested, "init", "-q");
+    writeFileSync(join(nested, "input.txt"), "untracked nested input\n");
+    expectFullCheck();
   });
 
   it("caches gate steps by input hash and re-runs them after any change", () => {

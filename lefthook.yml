@@ -2,13 +2,22 @@
 # git-hooks dir (core.hooksPath). lefthook must be on PATH or resolvable in
 # node_modules for these to fire — see AGENTS.md "Global git hooks".
 #
-# pre-push: block a push that would leak internal identifiers to GitHub.com.
-# Fast (~250ms) — runs only the OSS-readiness gate under src/oss/, so a leak
-# is caught before it can reach main. Nothing rewrites history later.
+# pre-push: run public-release privacy checks on the working checkout.
+# The same OSS checks run on the change's hosted checkout before merge.
+# Measure the hook on a scratch diff with scripts/check-pre-push-budget.mjs.
+# See docs/ci.md.
+#
+# eval-history: block a push that edits, moves, or removes an old skill eval,
+# or reuses an eval id (scripts/lint-eval-history.mjs, well under 1 s).
 #
 # lockfile-sync: block a push whose package.json and package-lock.json
 # disagree for npm 10 (`npm ci` would fail for npm 10 users). It runs only
 # when a pushed commit touches a package file; about 1 s with npm 10 cached.
+pre-commit:
+  commands:
+    readme-budget:
+      run: hooks/pre-commit
+
 pre-push:
   commands:
     oss-readiness:
@@ -16,3 +25,6 @@ pre-push:
     lockfile-sync:
       glob: "{package.json,package-lock.json}"
       run: bash scripts/check-lockfile-sync.sh
+    eval-history:
+      glob: "**/evals/evals.json"
+      run: node scripts/lint-eval-history.mjs

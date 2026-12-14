@@ -12,7 +12,8 @@ PASS=0
 FAIL=0
 FAIL_DETAILS=()
 
-FIXTURE_ROOT="$(mktemp -d)"
+FIXTURE_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/goal-set.XXXXXX")"
+export HOOK_DECISIONS_LOG="$FIXTURE_ROOT/decisions.jsonl"
 trap 'rm -rf "$FIXTURE_ROOT"' EXIT
 INSTALLED="$FIXTURE_ROOT/installed/run-goal"
 MISSING="$FIXTURE_ROOT/missing/run-goal"
@@ -78,6 +79,42 @@ check "goal clear (marker run)" "/goal clear" 0
 marker_check "goal clear removes the marker" 0
 check "missing skill (marker run)" "/goal ship it" 0 "$MISSING"
 marker_check "no marker without the skill" 0
+
+# Judge counters from an earlier goal never carry into the next one.
+counters_gone() { # label
+  if [ ! -e "$RUN_GOAL_STATE_DIR/s.judgeblocks" ] && [ ! -e "$RUN_GOAL_STATE_DIR/s.judgewaits" ]; then
+    PASS=$((PASS + 1)); else FAIL=$((FAIL + 1)); FAIL_DETAILS+=("$1"); fi
+}
+mkdir -p "$RUN_GOAL_STATE_DIR"; echo 5 >"$RUN_GOAL_STATE_DIR/s.judgeblocks"; echo 9 >"$RUN_GOAL_STATE_DIR/s.judgewaits"
+check "second goal (counter run)" "/goal second goal" 1
+counters_gone "a new goal clears the judge block and wait counters"
+if [ "$(cat "$RUN_GOAL_STATE_DIR/s.owner.md" 2>/dev/null)" = "second goal" ]; then PASS=$((PASS + 1)); else
+  FAIL=$((FAIL + 1)); FAIL_DETAILS+=("a new goal writes the owner's words to the owner file"); fi
+echo 5 >"$RUN_GOAL_STATE_DIR/s.judgeblocks"; echo 9 >"$RUN_GOAL_STATE_DIR/s.judgewaits"
+check "goal clear (counter run)" "/goal clear" 0
+counters_gone "/goal clear clears the judge block and wait counters"
+if [ ! -e "$RUN_GOAL_STATE_DIR/s.owner.md" ]; then PASS=$((PASS + 1)); else
+  FAIL=$((FAIL + 1)); FAIL_DETAILS+=("/goal clear removes the owner file"); fi
+
+# Frozen paths belong to the previous goal, even when the session is reused.
+paths_check() {
+  local label="$1" path="$2" expected="$3" actual=0
+  [ -e "$RUN_GOAL_STATE_DIR/$path" ] && actual=1
+  if [ "$actual" = "$expected" ]; then PASS=$((PASS + 1)); else
+    FAIL=$((FAIL + 1)); FAIL_DETAILS+=("$label: expected file present=$expected, got $actual")
+  fi
+}
+printf '%s\n' old >"$RUN_GOAL_STATE_DIR/s.paths"
+printf '%s\n' active >"$RUN_GOAL_STATE_DIR/peer.contract.md"
+printf '%s\n' active >"$RUN_GOAL_STATE_DIR/peer.paths"
+touch -t 200001010000 "$RUN_GOAL_STATE_DIR/peer.paths"
+check "new goal with stale paths" "/goal new path scope" 1
+paths_check "new goal clears the previous frozen paths" s.paths 0
+paths_check "new goal preserves another active session's older frozen paths" peer.paths 1
+printf '%s\n' old >"$RUN_GOAL_STATE_DIR/s.paths"
+check "clear with stale paths" "/goal clear" 0
+paths_check "goal clear clears the previous frozen paths" s.paths 0
+paths_check "goal clear preserves another active session's older frozen paths" peer.paths 1
 
 # Malformed stdin must not block the prompt.
 MALFORMED_CODE=$(printf 'not json' | RUN_GOAL_SKILL_DIR="$INSTALLED" bash "$SCRIPT" >/dev/null 2>&1; echo $?)

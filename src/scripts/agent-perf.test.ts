@@ -2,17 +2,20 @@
 // and for the step keys that hooks/checks/perf-record.sh writes.
 
 import { spawnSync } from "node:child_process";
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  blockedPct,
+  blockedPctCommand,
   buildBrief,
   buildReport,
   buildTurn,
   formatMs,
   formatReport,
   formatStatusline,
+  guardsHash,
   projectForDir,
   sessionStats,
   summarize,
@@ -37,6 +40,7 @@ interface Row {
   agent?: string | null;
   ev?: "turn" | "attempt" | "denied";
   id?: string;
+  bg?: boolean;
 }
 
 let base: string;
@@ -485,6 +489,60 @@ describe("statusline", () => {
     expect(sessionStats("s1", { dir, nowMs: NOW }).toolMs).toBe(15_000);
   });
 
+  it("decodes only the selected session row from a mixed log segment", () => {
+    const selected = JSON.stringify(tool("résumé", 5000));
+    const other = JSON.stringify(tool("rg <arg>", 6000, { sid: "other" }));
+    const log = `${other}\n${selected}\n${other}\n`;
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "2026-10.jsonl"), log);
+
+    const decoder = vi.spyOn(Buffer.prototype, "toString");
+    try {
+      expect(sessionStats("s1", { dir, nowMs: NOW }).toolMs).toBe(5000);
+      const decodedSpans = decoder.mock.calls.flatMap(([, start, end], index) => {
+        const buffer = decoder.mock.contexts[index];
+        if (!Buffer.isBuffer(buffer) || buffer.byteLength !== Buffer.byteLength(log)) return [];
+        const first = typeof start === "number" ? start : 0;
+        const last = typeof end === "number" ? end : buffer.byteLength;
+        return [last - first];
+      });
+      expect(decodedSpans).toEqual([Buffer.byteLength(selected)]);
+    } finally {
+      decoder.mockRestore();
+    }
+  });
+
+  it("keeps the byte offset after a malformed row and reads the next append once", () => {
+    writeRows([tool("résumé", 5000)]);
+    appendFileSync(join(dir, "2026-10.jsonl"), Buffer.from([0x80, 0x0a]));
+    expect(sessionStats("s1", { dir, nowMs: NOW }).toolMs).toBe(5000);
+
+    writeRows([tool("rg <arg>", 1000)]);
+    expect(sessionStats("s1", { dir, nowMs: NOW }).toolMs).toBe(6000);
+    expect(sessionStats("s1", { dir, nowMs: NOW }).toolMs).toBe(6000);
+  });
+
+  it.each([false, true])("rebuilds a legacy decoded offset once with append before upgrade: %s", (appended) => {
+    const log = join(dir, "2026-10.jsonl");
+    writeRows([tool("résumé", 5000)]);
+    appendFileSync(log, Buffer.from([0x80, 0x0a]));
+    const cacheDir = join(dir, ".cache");
+    mkdirSync(cacheDir);
+    const legacyCache = {
+      files: { "2026-10.jsonl": statSync(log).size + 2 },
+      toolMs: 5000,
+      slowKey: "résumé",
+      slowMs: 5000,
+    };
+    writeFileSync(join(cacheDir, "statusline-s1.json"), JSON.stringify(legacyCache));
+    if (appended) writeRows([tool("rg <arg>", 1000)]);
+    expect(sessionStats("s1", { dir, nowMs: NOW }).toolMs).toBe(appended ? 6000 : 5000);
+
+    if (!appended) writeRows([tool("rg <arg>", 1000)]);
+    expect(sessionStats("s1", { dir, nowMs: NOW }).toolMs).toBe(6000);
+    expect(sessionStats("s1", { dir, nowMs: NOW }).toolMs).toBe(6000);
+  });
+
   it("stays fast with 200k rows on disk", () => {
     mkdirSync(dir, { recursive: true });
     const lines: string[] = [];
@@ -651,5 +709,184 @@ describe.skipIf(!hasJq)("perf-record step keys (privacy)", () => {
     expect(log).not.toContain(token);
     expect(log).not.toContain("/srv/team-x");
     expect(log).not.toContain("plan.md");
+  });
+});
+
+describe("blocked-pct bet measure", () => {
+  function guardEnv(hooks: unknown, scriptBody = "exit 2\n") {
+    const home = join(base, "home");
+    mkdirSync(join(home, ".claude"), { recursive: true });
+    writeFileSync(join(home, "guard.sh"), scriptBody);
+    writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({ hooks }));
+    return { HOME: home } as NodeJS.ProcessEnv;
+  }
+  const hooks = { PreToolUse: [{ matcher: "Bash", hooks: [{ command: "bash ~/guard.sh" }] }] };
+
+  function run(opts: Record<string, unknown>, env: NodeJS.ProcessEnv) {
+    const out: string[] = [];
+    const err: string[] = [];
+    const code = blockedPctCommand(
+      opts,
+      (l: string) => out.push(l),
+      (l: string) => err.push(l),
+      ctx(),
+      env,
+    );
+    return { code, out, err };
+  }
+
+  it("computes blocked ÷ (ran + blocked) main-thread calls in one project, one decimal on the last line", () => {
+    const rows: Row[] = [];
+    for (let i = 0; i < 7; i++) rows.push(tool("npm test", 10, { id: `ok${i}` }));
+    rows.push(attempt("npx vitest", "b1"), attempt("git push", "b2"));
+    // Another project must not count.
+    rows.push(tool("npm test", 10, { project: "beta" }), attempt("x", "b3", { project: "beta" }));
+    writeRows(rows);
+    const env = guardEnv(hooks);
+    const res = run({ project: "alpha", days: "7", blockedPct: true, guardsHash: guardsHash(env) }, env);
+    expect(res.code).toBe(0);
+    expect(res.out.at(-1)).toBe("22.2");
+    expect(res.out[0]).toBe("blocked 2 of 9 calls");
+    expect(res.out.join("\n")).not.toMatch(/npx|git push|\//);
+  });
+
+  it("refuses with no number when a guard script or entry changes", () => {
+    writeRows([tool("npm test", 10, { id: "a" })]);
+    const env = guardEnv(hooks);
+    const frozen = guardsHash(env);
+    guardEnv(hooks, "exit 0\n");
+    const res = run({ project: "alpha", blockedPct: true, guardsHash: frozen }, env);
+    expect(res.code).toBe(3);
+    expect(res.out).toEqual([]);
+    expect(res.err[0]).toMatch(/Refused/);
+    guardEnv({ PreToolUse: [] });
+    expect(guardsHash(env)).not.toBe(frozen);
+  });
+
+  it("hashes in a stable order and needs a fixed scope", () => {
+    const two = [
+      { matcher: "Bash", hooks: [{ command: "a.sh" }] },
+      { matcher: "Edit", hooks: [{ command: "b.sh" }] },
+    ];
+    const env = guardEnv({ PreToolUse: two });
+    const h = guardsHash(env);
+    guardEnv({ PreToolUse: [...two].reverse() });
+    expect(guardsHash(env)).toBe(h);
+    expect(run({ all: true, blockedPct: true, guardsHash: h }, env).code).toBe(2);
+    expect(run({ project: "alpha", blockedPct: true }, env).code).toBe(2);
+    expect(blockedPct({ calls: 0, blocked: 0 })).toBeNull();
+  });
+
+  it("counts main-thread attempts only, stays in 0..100, and skips calls still running", () => {
+    writeRows([
+      tool("npm test", 10, { id: "m1" }),
+      tool("npm test", 10, { id: "m2" }),
+      attempt("x", "s1", { agent: "helper" }),
+      attempt("x", "s2", { agent: "helper" }),
+    ]);
+    const env = guardEnv(hooks);
+    const h = guardsHash(env);
+    expect(run({ project: "alpha", blockedPct: true, guardsHash: h }, env).out.at(-1)).toBe("0.0");
+    writeRows([attempt("x", "b1"), attempt("x", "b2"), attempt("x", "b3")]);
+    expect(run({ project: "alpha", blockedPct: true, guardsHash: h }, env).out.at(-1)).toBe("60.0");
+    writeRows([attempt("x", "fresh", { ts: new Date(NOW - 1000).toISOString() })]);
+    expect(run({ project: "alpha", blockedPct: true, guardsHash: h }, env).out.at(-1)).toBe("60.0");
+    for (let ran = 0; ran < 5; ran++)
+      for (let b = 0; b < 5; b++) {
+        const pct = blockedPct({ calls: ran, blocked: b });
+        if (ran + b > 0) expect(pct).toBeGreaterThanOrEqual(0);
+        if (ran + b > 0) expect(pct).toBeLessThanOrEqual(100);
+      }
+    expect(blockedPct({ calls: 0, blocked: 3 })).toBe(100);
+  });
+
+  it("counts a completion row with a null ms as ran", () => {
+    writeRows([
+      tool("npm test", 10, { id: "r1" }),
+      attempt("x", "n1"),
+      { ...tool("x", 0, { id: "n1" }), ms: null } as unknown as Row,
+    ]);
+    const env = guardEnv(hooks);
+    expect(run({ project: "alpha", blockedPct: true, guardsHash: guardsHash(env) }, env).out.at(-1)).toBe("0.0");
+  });
+
+  it("changes the hash when a switch, allow rule, timeout, or quoted script changes", () => {
+    const home = join(base, "home");
+    const set = (s: unknown) => writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify(s));
+    const env = guardEnv(hooks);
+    const seen = new Set([guardsHash(env)]);
+    const variants: unknown[] = [
+      { hooks, disableAllHooks: true },
+      { hooks, permissions: { defaultMode: "bypassPermissions" } },
+      { hooks, permissions: { allow: ["Bash(*)"] } },
+      { hooks, permissions: { deny: ["Bash(rm:*)"] } },
+      { PreToolUse: [{ matcher: "Bash", hooks: [{ command: "bash ~/guard.sh", timeout: 1 }] }] },
+    ];
+    for (const v of variants) {
+      set((v as { hooks?: unknown }).hooks ? v : { hooks: v });
+      const h = guardsHash(env);
+      expect(seen.has(h)).toBe(false);
+      seen.add(h);
+    }
+    const quoted = { PreToolUse: [{ matcher: "Bash", hooks: [{ command: 'bash "$HOME/guard"' }] }] };
+    writeFileSync(join(home, "guard"), "exit 2\n");
+    set({ hooks: quoted });
+    const before = guardsHash(env);
+    writeFileSync(join(home, "guard"), "exit 0\n");
+    expect(guardsHash(env)).not.toBe(before);
+    writeFileSync(join(home, ".claude", "settings.json"), "{ torn");
+    expect(guardsHash(env)).not.toBe(guardsHash({ HOME: join(base, "nohome") } as NodeJS.ProcessEnv));
+  });
+
+  it("counts a background launch as ran, a duplicate completion once, and pins the in-flight boundary", () => {
+    writeRows([attempt("x", "bg1", { bg: true }), attempt("x", "b1")]);
+    const env = guardEnv(hooks);
+    const h = guardsHash(env);
+    let res = run({ project: "alpha", blockedPct: true, guardsHash: h }, env);
+    expect(res.out).toEqual(["blocked 1 of 2 calls", "50.0"]);
+    writeRows([tool("x", 10, { id: "d1" }), tool("x", 10, { id: "d1" })]);
+    res = run({ project: "alpha", blockedPct: true, guardsHash: h }, env);
+    expect(res.out[0]).toBe("blocked 1 of 3 calls");
+    writeRows([
+      attempt("x", "edge", { ts: new Date(NOW - 600_000).toISOString() }),
+      attempt("x", "inside", { ts: new Date(NOW - 599_999).toISOString() }),
+    ]);
+    res = run({ project: "alpha", blockedPct: true, guardsHash: h }, env);
+    expect(res.out[0]).toBe("blocked 2 of 4 calls");
+  });
+
+  it("changes the hash on any hook field: async, if, type, prompt, url", () => {
+    const home = join(base, "home");
+    const env = guardEnv(hooks);
+    const seen = new Set([guardsHash(env)]);
+    const base0 = { command: "bash ~/guard.sh" };
+    for (const extra of [
+      { async: true },
+      { if: "Bash(git *)" },
+      { if: "Bash(rm *)" },
+      { type: "agent" },
+      { prompt: "p" },
+      { url: "https://hook.example.com" },
+    ]) {
+      writeFileSync(
+        join(home, ".claude", "settings.json"),
+        JSON.stringify({ hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ ...base0, ...extra }] }] } }),
+      );
+      const h = guardsHash(env);
+      expect(seen.has(h)).toBe(false);
+      seen.add(h);
+    }
+  });
+
+  it("refuses a bad --days, --session, and an empty scope", () => {
+    const env = guardEnv(hooks);
+    const h = guardsHash(env);
+    for (const days of ["abc", "-3", "0", "1e3", "7.0", "100000000"]) {
+      const res = run({ project: "alpha", days, blockedPct: true, guardsHash: h }, env);
+      expect(res.code).toBe(2);
+      expect(res.out).toEqual([]);
+    }
+    expect(run({ project: "alpha", session: "x", blockedPct: true, guardsHash: h }, env).code).toBe(2);
+    expect(run({ project: "alpha", blockedPct: true, guardsHash: h }, env).code).toBe(4);
   });
 });

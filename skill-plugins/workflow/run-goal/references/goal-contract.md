@@ -21,18 +21,24 @@ every turn.
 - Guards (must not get worse): <tests, lint, build, latency, ...>
 - Success: <keep threshold> · Pivot: <change-approach threshold>
 
+Judges: <id>, <id>, <id>  (three expert judges from ~/.config/agentbrew/goal-judges; see goal-judges.md)
+Judged paths: <worktrees and output files the judges grade>
+
 **Scope**: in — <...>, plus the retro's updates to every skill used · out — <...>
 **Approvals already granted**: <each with its source: rule file line or user answer>
 **Human-only steps**: <secrets, 2FA, payments, uncited approvals; when they happen>
 **Budget**: <rough time or turns>; past 2× → report and re-plan
 **Assumptions / risks**: <bullets>
-**Suggestions**: <one to three ways to make the goal better, and which you adopt>
+**Suggestions**: <one to three ways to make the goal better; put each one you adopt in Done when as a criterion>
 **Ambition**: <Altitude | Depth | Range: the one change it brings, or "none: <why>">
 **Review deliverable**: <what the user will review at the end: PR, report, demo>
 ```
 
 ## Rules for good criteria
 
+- **One definition for a milestone.** When the sources define a percentage
+  differently, list the definitions and ask which applies before counting.
+  Then count the full eligible population in the live system of record.
 - **Checkable by a command or an artifact.** "Tests pass" is weak. "`npm test`
   exits 0 and `src/foo.test.ts` has a case for the empty input" is strong.
 - **Outcome, not activity.** "Wrote a fix" is an activity. "The 500 on
@@ -46,6 +52,17 @@ every turn.
 - **Subjective goals get a proxy plus a review.** For "make the page nicer",
   use concrete proxies (zero console errors, Lighthouse score, a screenshot)
   and list "user review of the screenshot" as the last criterion.
+- **A "file it as a task" criterion names both ways to meet it.** Write "has a
+  task on the default branch, new or existing". Before you promise it, search
+  the task queue. For an existing task, quote its line with `git grep` on
+  `origin/<default>`. For a finding that no longer reproduces, quote the live
+  check that shows it is gone. "I filed no duplicates" alone reads as unmet.
+- **End-of-goal background work is accounted for.** List every background job
+  and monitor that still runs (a published page arms a live-update monitor on
+  its own). Stop each one or say why it stays, by its id.
+- **A draft criterion accepts "sent by the operator".** Write "saved, or sent
+  by the operator (reply ts as evidence)". Never stop a watcher a criterion
+  needs ([§ Drafts the operator may send](external-waits.md#drafts-the-operator-may-send)).
 
 ## Reachable criteria
 
@@ -79,12 +96,15 @@ Raw goal: "fix the flaky checkout tests"
 - Guards: full `npm test` green; suite runtime within +10%
 - Success: 0/20 · Pivot: still ≥2/20 after two root-cause fixes → re-investigate
 
+Judges: test-reliability, checkout-domain, ci-gate-skeptic
+Judged paths: ~/apps/shop/wt/fix-checkout-flake
+
 **Scope**: in — `src/checkout/**` and its fixtures · out — product code changes beyond the race fix
 **Approvals already granted**: merge own PRs when green — AGENTS.md "Delivery" step 6
 **Human-only steps**: none
 **Budget**: about 1 hour
 **Assumptions / risks**: flakiness comes from timing, not from a shared fixture
-**Suggestions**: add a `--repeat 20` script so the next flake is cheap to prove (adopted)
+**Suggestions**: add a `--repeat 20` script so the next flake is cheap to prove (criterion 2)
 **Ambition**: Altitude: add the 20-run loop to the pre-merge gate, so "the suite stays stable" holds after this goal (suggested, needs a yes)
 **Review deliverable**: merged PR with root causes and the 20-run transcript
 ```

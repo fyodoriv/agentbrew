@@ -1,4 +1,13 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -18,6 +27,10 @@ vi.mock("../utils.js", () => ({
     const home = process.env.INSTRUCTIONS_TEST_HOME ?? "/tmp/instructions-test-home";
     return path.startsWith("~/") ? join(home, path.slice(2)) : path;
   },
+}));
+
+vi.mock("../core/opencode-version.js", () => ({
+  readOpencodeMajor: vi.fn(),
 }));
 
 vi.mock("../manifest.js", async () => {
@@ -59,6 +72,8 @@ vi.mock("../state.js", async () => {
   };
 });
 
+import { readOpencodeMajor } from "../core/opencode-version.js";
+import { contentHash, loadManifest, saveManifest } from "../manifest.js";
 import { AGENT_DEFINITIONS } from "../types.js";
 import {
   compressSkillsListing,
@@ -72,6 +87,7 @@ import {
   loadInstructions,
   measureSections,
   mergeInstructionsWithManagedSection,
+  projectRootFor,
   syncInstructions,
   usesAgentsMdStandardPath,
 } from "./instructions-sync.js";
@@ -108,6 +124,8 @@ Some skills here.
 
 beforeEach(() => {
   vi.restoreAllMocks();
+  vi.mocked(loadManifest).mockImplementation(() => ({ hashes: {} }));
+  vi.mocked(readOpencodeMajor).mockReset();
   vi.spyOn(console, "log").mockImplementation(() => {});
   vi.spyOn(console, "error").mockImplementation(() => {});
 
@@ -170,6 +188,34 @@ describe("loadInstructions", () => {
   });
 });
 
+describe("projectRootFor", () => {
+  function layout(root: string, opts: { git: boolean }): string {
+    for (const dir of [join(root, "templates"), join(root, "dist", "templates")]) {
+      mkdirSync(join(dir, "scripts"), { recursive: true });
+      writeFileSync(join(dir, "AGENTS.md"), SAMPLE_AGENTS_MD);
+    }
+    if (opts.git) writeFileSync(join(root, ".git"), "gitdir: elsewhere\n");
+    return join(root, "dist");
+  }
+
+  it("prefers the live checkout over the build-time dist/templates copy (#1495)", () => {
+    const root = join(testDir, "checkout");
+    expect(projectRootFor(layout(root, { git: true }))).toBe(root);
+  });
+
+  it("uses dist/templates when dist/ is not inside a git checkout", () => {
+    const root = join(testDir, "runtime-copy");
+    expect(projectRootFor(layout(root, { git: false }))).toBe(join(root, "dist"));
+  });
+
+  it("uses the repo root in the dev layout (src/sync)", () => {
+    const root = join(testDir, "dev");
+    layout(root, { git: true });
+    mkdirSync(join(root, "src", "sync"), { recursive: true });
+    expect(projectRootFor(join(root, "src", "sync"))).toBe(root);
+  });
+});
+
 describe("usesAgentsMdStandardPath", () => {
   it("returns true for AGENTS.md paths", () => {
     expect(usesAgentsMdStandardPath("~/.codex/AGENTS.md")).toBe(true);
@@ -182,6 +228,53 @@ describe("usesAgentsMdStandardPath", () => {
 });
 
 describe("syncInstructions", () => {
+  it("selects the installed OpenCode major without changing preview or owner files", async () => {
+    writeAgentsMd();
+    const source = join(agentBrewDir, "templates", "opencode");
+    const plugin = join(testDir, ".config", "opencode", "plugin");
+    const target = join(plugin, "claude-hooks.js");
+    const ownerFile = join(plugin, "user.js");
+    mkdirSync(source, { recursive: true });
+    mkdirSync(plugin, { recursive: true });
+    writeFileSync(join(source, "claude-hooks.js"), "export const legacy = 1;\n");
+    writeFileSync(join(source, "claude-hooks-v2.js"), "export default { id: 'fixture' };\n");
+    writeFileSync(ownerFile, "owner plugin\n");
+    const manifest = { hashes: {} };
+    vi.mocked(loadManifest).mockReturnValue(manifest);
+    vi.mocked(saveManifest).mockClear();
+
+    vi.mocked(readOpencodeMajor).mockReturnValue(1);
+    await syncInstructions({ quiet: true });
+    expect(readFileSync(target, "utf8")).toBe("export const legacy = 1;\n");
+
+    vi.mocked(readOpencodeMajor).mockReturnValue(2);
+    const previousManifest = structuredClone(manifest);
+    vi.mocked(saveManifest).mockClear();
+    await syncInstructions({ dryRun: true, quiet: true });
+    expect(saveManifest).not.toHaveBeenCalled();
+    expect(manifest).toEqual(previousManifest);
+    expect(readFileSync(target, "utf8")).toBe("export const legacy = 1;\n");
+    await syncInstructions({ quiet: true });
+    expect(readFileSync(target, "utf8")).toBe("export const legacy = 1;\n\nexport default { id: 'fixture' };\n");
+    expect(readFileSync(ownerFile, "utf8")).toBe("owner plugin\n");
+
+    vi.mocked(readOpencodeMajor).mockImplementation(() => {
+      throw new Error("unknown CLI");
+    });
+    await syncInstructions({ quiet: true });
+    expect(readFileSync(target, "utf8")).toContain("export default");
+
+    vi.mocked(readOpencodeMajor).mockReturnValue(1);
+    await syncInstructions({ quiet: true });
+    expect(readFileSync(target, "utf8")).toBe("export const legacy = 1;\n");
+
+    writeFileSync(target, "owner replacement\n");
+    vi.mocked(readOpencodeMajor).mockReturnValue(2);
+    await syncInstructions({ quiet: true });
+    expect(readFileSync(target, "utf8")).toBe("owner replacement\n");
+    expect(readFileSync(ownerFile, "utf8")).toBe("owner plugin\n");
+  });
+
   it("deploys canonical AGENTS.md and proprietary copies plus standard symlinks", async () => {
     writeAgentsMd();
 
@@ -198,6 +291,74 @@ describe("syncInstructions", () => {
     expect(claudeContent).toContain("# Global Claude Code Context");
     expect(readFileSync(canonicalInstructionsFile, "utf-8")).toContain("# Global Claude Code Context");
     expect(getCanonicalInstructionsPath()).toBe(canonicalInstructionsFile);
+  });
+
+  it("keeps distinct local instructions during preview, first sync, and retry", async () => {
+    writeAgentsMd();
+    mkdirSync(join(testDir, "claude"), { recursive: true });
+    mkdirSync(join(testDir, "codex"), { recursive: true });
+    writeFileSync(claudeRulesFile, "Claude-owned text\n");
+    const codexOwnerText = "Codex-owned text\n";
+    writeFileSync(codexRulesFile, codexOwnerText);
+
+    await syncInstructions({ dryRun: true });
+    expect(existsSync(canonicalInstructionsFile)).toBe(false);
+    expect(readFileSync(claudeRulesFile, "utf8")).toBe("Claude-owned text\n");
+    expect(readFileSync(codexRulesFile, "utf8")).toBe(codexOwnerText);
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining("Existing instructions kept"));
+
+    for (let run = 0; run < 2; run++) {
+      await syncInstructions({ quiet: true });
+      expect(readFileSync(claudeRulesFile, "utf8")).toContain("Claude-owned text");
+      expect(lstatSync(codexRulesFile).isFile()).toBe(true);
+      expect(readFileSync(codexRulesFile, "utf8")).toBe(codexOwnerText);
+    }
+  });
+
+  it.each([
+    "missing",
+    "matching",
+    "stale",
+  ])("keeps separate text out of a fresh link (receipt: %s)", async (receipt) => {
+    writeAgentsMd();
+    mkdirSync(join(testDir, "codex"), { recursive: true });
+    const localText = [
+      "Codex-only instruction",
+      "<!-- agentbrew:start -->",
+      "Shared rule from the verified writer",
+      "<!-- agentbrew:end -->",
+      "",
+    ].join("\n");
+    writeFileSync(codexRulesFile, localText);
+    if (receipt !== "missing") {
+      const recorded = receipt === "matching" ? localText : "Earlier rules";
+      vi.mocked(loadManifest).mockReturnValue({ hashes: { [codexRulesFile]: contentHash(recorded) } });
+    }
+    const fresh = AGENT_DEFINITIONS[4] as { rulesFile?: string };
+    const freshPath = join(testDir, "fresh", "AGENTS.md");
+    fresh.rulesFile = freshPath;
+    try {
+      await syncInstructions({ quiet: true });
+      expect(readlinkSync(freshPath)).toBe(canonicalInstructionsFile);
+      const shared = readFileSync(freshPath, "utf8");
+      expect(shared).toContain("Global Claude Code Context");
+      expect(shared).not.toContain("Codex-only instruction");
+      expect(shared.includes("Shared rule from the verified writer")).toBe(receipt === "matching");
+      expect(readFileSync(codexRulesFile, "utf8")).toBe(localText);
+    } finally {
+      delete fresh.rulesFile;
+    }
+  });
+
+  it("leaves a different dangling instruction link untouched", async () => {
+    writeAgentsMd();
+    mkdirSync(join(testDir, "codex"), { recursive: true });
+    const ownerTarget = join(testDir, "local-rules.md");
+    symlinkSync(ownerTarget, codexRulesFile);
+
+    await syncInstructions({ quiet: true });
+    expect(readlinkSync(codexRulesFile)).toBe(ownerTarget);
+    expect(existsSync(ownerTarget)).toBe(false);
   });
 
   it("skips agents without rulesFile", async () => {

@@ -32,6 +32,7 @@ vi.mock("./core/errors.js", () => ({
 vi.mock("./agentfile.js", () => ({ applyAgentfile: vi.fn() }));
 vi.mock("./drift.js", () => ({ collectDrift: vi.fn(() => []), formatDriftSummary: vi.fn(() => "") }));
 vi.mock("./manifest.js", () => ({ loadManifest: vi.fn(() => ({})), saveManifest: vi.fn() }));
+vi.mock("./measure/context-budget.js", () => ({ maybeMeasureContextBudgetAfterSync: vi.fn() }));
 vi.mock("./ops.js", () => ({ snapshotAgentConfigs: vi.fn() }));
 vi.mock("./catalog/install.js", () => ({
   install: vi.fn(),
@@ -45,6 +46,7 @@ const stateMock = vi.hoisted(() => ({
         agents: Array<{ name: string; detected: boolean }>;
         catalogVersion: string;
         mcpServers?: Array<{ name: string; command: string; args: string[]; env: Record<string, string> }>;
+        sources?: Array<{ url: string; origin: string; type?: string }>;
       }
     | undefined,
   defaultState: {
@@ -83,11 +85,18 @@ vi.mock("./sync/linked-worktree.js", () => ({
   linkedWorktreeWarning: vi.fn((main: string) => `skipped worktree of ${main}`),
 }));
 vi.mock("./sync/model-sync.js", () => ({ syncModels: vi.fn() }));
+vi.mock("./sync/soft-update.js", () => ({
+  formatSoftUpdateSummary: vi.fn(() => undefined),
+  isAgentbrewProvidedSkillSource: vi.fn((source: { origin?: string }) => source.origin === "catalog"),
+  softUpdateStaleOverlaySources: vi.fn(() => ({ refreshed: [], fresh: [], failed: [] })),
+}));
+vi.mock("./update.js", () => ({ refreshInstalledSkills: vi.fn(() => []) }));
 
 import { applyAgentfile } from "./agentfile.js";
 import { flushInstallSummary, install, installSkills } from "./catalog/install.js";
 import { clearSyncErrors, saveSyncErrors } from "./core/errors.js";
 import { collectDrift, formatDriftSummary } from "./drift.js";
+import { maybeMeasureContextBudgetAfterSync } from "./measure/context-budget.js";
 import { snapshotAgentConfigs } from "./ops.js";
 import { loadState, withStateOverride } from "./state.js";
 import { syncAgentDefs } from "./sync/agents-sync.js";
@@ -99,8 +108,10 @@ import { syncMcpServers } from "./sync/mcp-sync.js";
 import { syncModels } from "./sync/model-sync.js";
 import { syncRules } from "./sync/rules-sync.js";
 import { syncSkills } from "./sync/skills-sync.js";
+import { softUpdateStaleOverlaySources } from "./sync/soft-update.js";
 import type { SyncModule } from "./sync-runner.js";
 import { autoSync, buildSyncModules, runSyncParallel, runSyncWithErrorCollection } from "./sync-runner.js";
+import { refreshInstalledSkills } from "./update.js";
 
 const mockSaveSyncErrors = vi.mocked(saveSyncErrors);
 const mockClearSyncErrors = vi.mocked(clearSyncErrors);
@@ -120,6 +131,8 @@ const mockInstallSkills = vi.mocked(installSkills);
 const mockFlushInstallSummary = vi.mocked(flushInstallSummary);
 const mockSnapshotAgentConfigs = vi.mocked(snapshotAgentConfigs);
 const mockWithStateOverride = vi.mocked(withStateOverride);
+const mockSoftUpdate = vi.mocked(softUpdateStaleOverlaySources);
+const mockRefreshInstalledSkills = vi.mocked(refreshInstalledSkills);
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -455,6 +468,20 @@ describe("reportPostSyncDrift", () => {
   });
 });
 
+describe.each([
+  { mode: "sequential", run: runSyncWithErrorCollection },
+  { mode: "parallel", run: runSyncParallel },
+])("$mode post-deploy reports", ({ run }) => {
+  it.each([true, false])("only reports post-deploy drift and metrics after real sync (dryRun=%s)", async (dryRun) => {
+    const module = { name: "instructions", fn: vi.fn().mockResolvedValue(undefined) };
+    await run([module], { dryRun, skipGlobalAgentfile: true, syncModules: ["instructions"] });
+
+    expect(module.fn).toHaveBeenCalledOnce();
+    expect(collectDrift).toHaveBeenCalledTimes(dryRun ? 0 : 1);
+    expect(maybeMeasureContextBudgetAfterSync).toHaveBeenCalledTimes(dryRun ? 0 : 1);
+  });
+});
+
 describe("compact mode — no-op output (UX line budget)", () => {
   // Compact-mode acceptance: on a fully-converged no-op sync, total output
   // must be ≤5 lines. Modules run with compact=true (silent for
@@ -610,6 +637,81 @@ describe("runSyncParallel sequential module handling", () => {
 });
 
 describe("prepareSync and Agentfile handling", () => {
+  it.each([false, true])("selected Agentfile gate reaches both prepared inputs, dry run: %s", async (dryRun) => {
+    mockApplyAgentfile.mockReturnValue({ skillsToInstall: [], recommendedRequested: false } as never);
+    const modules: SyncModule[] = [{ name: "hooks", fn: async () => undefined }];
+
+    await runSyncWithErrorCollection(modules, {
+      dryRun,
+      syncModules: ["hooks"],
+      ...(dryRun ? { agentfilePath: "./fixture-Agentfile.yaml", skipGlobalAgentfile: true } : {}),
+    });
+
+    expect(mockApplyAgentfile).toHaveBeenCalledTimes(2);
+    expect(mockApplyAgentfile).toHaveBeenNthCalledWith(
+      1,
+      expect.stringContaining(dryRun ? "fixture-Agentfile.yaml" : ".config/agentbrew"),
+      expect.objectContaining({ dryRun, syncModules: ["hooks"], scopeAgentfileContent: true }),
+    );
+    expect(mockApplyAgentfile).toHaveBeenNthCalledWith(
+      2,
+      process.cwd(),
+      expect.objectContaining({ dryRun, syncModules: ["hooks"], scopeAgentfileContent: true }),
+    );
+  });
+
+  // docs/plans/selected-skill-preparation.md: the registered rows, in both runners.
+  const everyModuleExceptSkills = ["mcp", "rules", "commands", "agents", "hooks", "models", "instructions"];
+  describe.each([
+    ["sequential", runSyncWithErrorCollection],
+    ["parallel", runSyncParallel],
+  ] as const)("skill preparation follows the selection, %s runner", (_runner, run) => {
+    it.each([
+      { name: "selected hooks", syncModules: ["hooks"], dryRun: false, prepared: 0, snapshots: 1 },
+      { name: "selected rest", syncModules: everyModuleExceptSkills, dryRun: false, prepared: 0, snapshots: 1 },
+      { name: "selected skills", syncModules: ["skills"], dryRun: false, prepared: 1, snapshots: 1 },
+      { name: "selected pair", syncModules: ["hooks", "skills"], dryRun: false, prepared: 1, snapshots: 1 },
+      { name: "no selection", syncModules: undefined, dryRun: false, prepared: 1, snapshots: 1 },
+      { name: "selected preview", syncModules: ["skills"], dryRun: true, prepared: 0, snapshots: 0 },
+    ])("$name: $prepared source refetch and skill copy call(s)", async ({
+      syncModules,
+      dryRun,
+      prepared,
+      snapshots,
+    }) => {
+      mockApplyAgentfile.mockReturnValue({ skillsToInstall: [], recommendedRequested: false } as never);
+      stateMock.activeState = {
+        ...stateMock.defaultState,
+        sources: [{ url: "https://example.com/fixture-managed.git", origin: "catalog" }],
+      };
+      const ran: string[] = [];
+      const modules: SyncModule[] = (syncModules ?? ["hooks", "skills"]).map((name) => ({
+        name,
+        fn: async () => void ran.push(name),
+      }));
+
+      await run(modules, { dryRun, ...(syncModules && { syncModules }) });
+
+      expect(mockSoftUpdate).toHaveBeenCalledTimes(prepared);
+      expect(mockRefreshInstalledSkills).toHaveBeenCalledTimes(prepared);
+      expect(mockSnapshotAgentConfigs).toHaveBeenCalledTimes(snapshots);
+      expect(ran.sort()).toEqual([...(syncModules ?? ["hooks", "skills"])].sort());
+    });
+
+    // #1494: a skill copied from a local folder follows source edits on plain sync (no network needed).
+    it("refreshes copies from local sources on plain sync, but not other user sources", async () => {
+      mockApplyAgentfile.mockReturnValue({ skillsToInstall: [], recommendedRequested: false } as never);
+      const local = { url: "/src/skills/demo", type: "local", origin: "user" };
+      const remote = { url: "https://example.com/user-remote.git", type: "github", origin: "user" };
+      stateMock.activeState = { ...stateMock.defaultState, sources: [local, remote] };
+
+      await run([{ name: "skills", fn: async () => undefined }]);
+
+      expect(mockRefreshInstalledSkills).toHaveBeenCalledTimes(1);
+      expect(mockRefreshInstalledSkills.mock.calls[0]?.[0]).toEqual([local]);
+    });
+  });
+
   it("applies global and project Agentfiles during sync", async () => {
     mockApplyAgentfile.mockReturnValue({ skillsToInstall: [], recommendedRequested: false } as never);
     const modules: SyncModule[] = [{ name: "ok", fn: async () => undefined }];

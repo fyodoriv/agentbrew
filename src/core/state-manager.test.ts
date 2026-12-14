@@ -32,9 +32,10 @@ function mockIO(state?: AgentBrewState): StateIO & { written: AgentBrewState[] }
     read() {
       return current;
     },
-    write(s: AgentBrewState) {
+    write(s: AgentBrewState): false | undefined {
       current = s;
       io.written.push(s);
+      return undefined;
     },
   };
   return io;
@@ -43,6 +44,53 @@ function mockIO(state?: AgentBrewState): StateIO & { written: AgentBrewState[] }
 beforeEach(() => {
   vi.clearAllMocks();
   resetStateManager();
+});
+
+describe("state manager rejected writes", () => {
+  function refusingFirstWrite() {
+    let stored = makeState();
+    const read = vi.fn(() => structuredClone(stored));
+    const write = vi.fn((next: AgentBrewState): false | undefined => {
+      stored = structuredClone(next);
+      return undefined;
+    });
+    write.mockReturnValueOnce(false);
+    return { manager: createStateManager({ read, write }), read, persisted: () => structuredClone(stored) };
+  }
+
+  it("reloads persisted state after a rejected save of a cached object", () => {
+    const { manager, read, persisted } = refusingFirstWrite();
+    const original = manager.load();
+    if (!original) throw new Error("Fixture state is missing.");
+    original.agents[0].detected = false;
+
+    expect(manager.save(original)).toBe(false);
+    expect(persisted().agents[0].detected).toBe(true);
+
+    const reloaded = manager.load();
+    expect(reloaded?.agents[0].detected).toBe(true);
+    expect(reloaded).not.toBe(original);
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not save a rejected update during a later successful update", () => {
+    const { manager, read, persisted } = refusingFirstWrite();
+    expect(
+      manager.update((state) => {
+        state.agents[0].detected = false;
+      }),
+    ).toBeUndefined();
+    expect(persisted().agents[0].detected).toBe(true);
+
+    manager.update((state) => {
+      state.catalogVersion = "accepted-fixture";
+    });
+
+    expect(persisted().catalogVersion).toBe("accepted-fixture");
+    expect(persisted().agents[0].detected).toBe(true);
+    expect(manager.load()?.agents[0].detected).toBe(true);
+    expect(read).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe("createStateManager", () => {
@@ -137,6 +185,20 @@ describe("createStateManager", () => {
       s.catalogVersion = "2.0.0";
     });
     expect(io.written).toHaveLength(0);
+  });
+
+  it("keeps the loaded state when persistence fails", () => {
+    const original = makeState();
+    const io = mockIO(original);
+    const manager = createStateManager(io);
+    expect(manager.load()).toBe(original);
+    vi.spyOn(io, "write").mockReturnValueOnce(false);
+    const changed = { ...original, catalogVersion: "2.0.0" };
+
+    expect(manager.save(changed)).toBe(false);
+    expect(manager.load()).toBe(original);
+    manager.save(changed);
+    expect(manager.load()).toBe(changed);
   });
 
   it("invalidate forces re-read from io", () => {
@@ -693,6 +755,53 @@ describe("validateState", () => {
       manager.load();
       expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("bad"));
       warnSpy.mockRestore();
+    });
+
+    function stateWithUnownedSkillCache(label: string) {
+      return makeState({
+        skillSourceDirs: [{ label, path: join(homedir(), ".cache", "agentbrew", "sources", label) }],
+      });
+    }
+
+    it("reports one source ownership warning across six identical reloads", () => {
+      const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        const io = mockIO(stateWithUnownedSkillCache("synthetic-stale"));
+        const read = vi.spyOn(io, "read");
+        const manager = createStateManager(io);
+        for (let index = 0; index < 6; index++) {
+          manager.invalidate();
+          expect(manager.load()?.skillSourceDirs?.[0]?.label).toBe("synthetic-stale");
+        }
+        expect(read).toHaveBeenCalledTimes(6);
+        expect(io.written).toEqual([]);
+        expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("no tracked source owns it"));
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+    it("reports a different ownership warning and one that returns after clearing", () => {
+      const warn = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        const stale = stateWithUnownedSkillCache("synthetic-stale");
+        const io = mockIO(stale);
+        const manager = createStateManager(io);
+        manager.load();
+        for (const state of [stateWithUnownedSkillCache("synthetic-other"), makeState(), stale]) {
+          io.write(state);
+          manager.invalidate();
+          expect(manager.load()).toBe(state);
+        }
+        expect(warn.mock.calls.map(([line]) => line)).toEqual([
+          expect.stringContaining("synthetic-stale"),
+          expect.stringContaining("synthetic-other"),
+          expect.stringContaining("synthetic-stale"),
+        ]);
+        expect(io.written).toHaveLength(3);
+      } finally {
+        warn.mockRestore();
+      }
     });
 
     it("still returns the state even with validation warnings", () => {

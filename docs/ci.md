@@ -4,26 +4,97 @@ GitHub Actions runs the gate for `fyodoriv/agentbrew`, so a pull request no long
 
 ## What runs where
 
+Draft PRs run Linux only. Mark a PR ready for review to run the Mac launchd handover smoke. It reads fixture LaunchAgent plists with Apple's plutil and checks changes to watched paths and program arguments. Use one manual repro run per branch. A new manual or PR run supersedes earlier runs of the same workflow on that branch. Main push checks keep a separate group per commit so each merged revision can finish verification.
+
+The full and changed-file lint commands include shipped skill scripts in
+`skill-plugins/*/*/scripts/`. Skill pages and eval data use their own checks.
+
 | Check | Hosted runner | Your machine |
 |---|---|---|
-| Full gate, `npm run verify` | Every pull request to `main`, every push to `main`, and by hand (`gh workflow run ci.yml`) | Only when Actions is off, or to reproduce a hosted failure. Iterate with `npm run verify:changed` |
+| Full gate, `npm run verify` | Linux on pull requests, main pushes, nightly and manual runs. Hook fixtures run alongside the remaining steps, in their own job without the gate step cache, so every PR runs every hook `.test.sh` (`src/docs/ci-workflows.test.ts` pins this). Both must pass for `verify (ubuntu-latest)`. macOS runs the full gate on main pushes, nightly and by hand (`gh workflow run ci.yml`) | Only when Actions is off, or to reproduce a hosted failure. Iterate with `npm run verify:changed` |
 | Rust inventory core | Pull requests changing the shared core or its workflow | Runs focused offline Rust controls |
+| Revamp negative controls (`revamp-acceptance.yml`, `revamp/tests/acceptance-integrity.bats` on fixtures) | Full suite on main pushes, nightly and by hand on macOS. Ready PRs run the launchd handover cases in CI | `bats --jobs 4 --no-parallelize-across-files revamp/tests/acceptance-integrity.bats` (parallel tests, no GNU `parallel` needed); the live story run (`bash revamp/run.sh`) stays local |
+| PR pre-registration | Pull request source or description changes | The changed-task check also runs in `npm run verify:changed` |
 | `oss-readiness` (no-internal-refs test, private-email check) | Every pull request and push to `main` | Part of `npm run verify` |
 | Private-pattern leak gates (pre-commit, pre-push, `gh` guard) | Never | Always |
 | Version bump (`auto-publish.yml`) | Only by hand, only on `main` | `npm run release` |
 | Build check on a `v*` tag push (`publish.yml`, read-only) | Every tag push | Not needed |
 | npm publish | Never | By hand, with 2FA |
 
+The macOS full gate installs Homebrew coreutils so quota-sprint exercises its real GNU timeout deadlines during worker launch and cleanup.
+
+Hosted runners can start jobs with SIGPIPE ignored. A pipe that relies on
+it to stop, such as `tr </dev/urandom | head -c 36`, then hangs until the
+job timeout. Bound the input first: `head -c 4096 /dev/urandom | tr ...`.
+
+The full gate runs `agentbrew status` from the compiled checkout and from
+a disposable copy with no build commit. Both runs use a test home.
+
+## Pre-registration
+
+The pull request description includes Hypothesis, Measurement, Success, Pivot,
+and Anchor. For a change covered by an existing check, write `Exempt:` and name
+that check. Editing an open pull request description reruns this check on
+its own. An edit to a closed pull request skips the job. A queued check
+from when the pull request was open still runs against its original event.
+
+New and edited task blocks use the same fields. The check compares task text
+with the target revision and accepts an unchanged block after a section move.
+Run `npm run verify:changed` to check task changes before pushing.
+
 ## What the hosted gate does not cover
 
 - **Leaks.** The private-pattern file is not on the runner. Run the local leak check before every push.
 - **Tools the runner lacks.** The runner has no `ai-rules` CLI and no agent CLIs. Tests that need them accept the documented skip there. A change to delegated rule sync (`src/sync/rules-delegate.ts`) still needs `npm run verify:changed` on a machine with `ai-rules`.
-- **Perf gate timing tests on macOS.** The gate-spawning groups of `src/scripts/perf-gate.test.ts` skip on the hosted macOS runner: its wall clock is too noisy for them. They run on the hosted Linux runner and on a local Mac (task `perf-gate-tests-hosted-noise`).
-- **Linux image.** The Linux job runs on `ubuntu-24.04` until Playwright supports the newer image (task `ci-ubuntu-latest-playwright`).
+- **Linux image.** The Linux job uses `ubuntu-latest`. Keep the pinned Playwright version compatible with the runner image.
+
+The pre-push hook runs `npm run check:oss`. Its tracked-file scan reports
+literal user home paths in Markdown, shell scripts, and JavaScript or
+TypeScript source. Use `~/` or `$HOME` for portable paths.
+
+The build preflight compares installed package versions with the tracked
+lockfile before running the build. It refuses missing or incomplete npm
+comparison data. A declared optional package can be absent, and checked-in
+local package links must still point to their recorded targets.
+When an npm call times out, nothing was compared: the preflight exits 75 and
+says to retry, not to run `npm ci`.
+
+Before `npm ci`, hosted CI compares the npm lockfile with the first parent
+of GitHub's verified PR merge checkout or the validated previous push
+commit. A nightly or manual workflow run compares with `origin/main`.
+It refuses a new integrity hash for
+an existing package and version, even when npm moves that package. At the
+same location it also refuses replacing or removing a previously locked hash.
+Run `node scripts/check-lockfile-integrity.mjs --base origin/main` from the
+checkout to review a lockfile change. Exit 1 names the affected packages.
+Exit 2 means the comparison could not run.
 
 ## Step cache (like nx)
 
-`scripts/verify.sh` records each step that passed, keyed on the step's inputs. A later run skips a step whose inputs did not change (today the hook-fixture step on a pull request; the lint steps also key on `origin/main`, and the test step always runs), and prints `cached (inputs unchanged since it passed)`. The hosted job keeps that record between runs with `actions/cache`. A cache entry cannot be changed, so each run saves a new entry and restores the newest one. A pull request can read `main`'s entries and its own; it cannot write to `main`'s. The last gate line shows the effect: `verify: passed; N of M steps from cache`. To run every step, delete the entries: `gh cache delete --all` (this also removes the browser cache).
+`scripts/verify.sh` records steps that pass, keyed on their inputs. Reuse in
+GitHub Actions is limited to the same runner image name, image version and
+architecture. If the runner does not report all three, the hosted cache
+restore and save are skipped.
+
+The source-only artifact and task-stability lints can reuse a pass across an
+unrelated docs change. The artifact lint checks for a root artifact before
+using a cached pass. The task lint checks the queue and allowlist and declines
+cache reuse for untracked ignored inputs or unresolved file types. Tools that
+read the installed dependency graph keep their current cache policy.
+
+Hosted CI allows 40 minutes for the verification step and 45 minutes for the
+job. Open the run's `gate-log-<runner>-attempt-<number>` artifact to see UTC
+timestamps and outcomes for each gate step. If a step was interrupted, its
+end row gives the time the runner recorded the interruption. A runner that
+stops or uses the full job budget may be unable to upload the trace.
+
+To check timeout reporting, dispatch CI on a branch with `gate_timeout_probe`
+enabled. The macOS probe should fail at its one-minute step limit and upload
+the trace under a separate check name.
+
+The last gate line reports `verify: passed; N of M steps from cache`. To run
+every step, delete the entries with `gh cache delete --all`. This also removes
+the browser cache.
 
 ## Tests run on hosted CI only
 
@@ -34,6 +105,26 @@ Run lint, typecheck and build on your machine. Push the branch and let hosted CI
 - Turn it on: add `block-local-tests` under `enabled:` in your hooks overlay, then `agentbrew sync`.
 - Opt out: `export AGENTBREW_ALLOW_LOCAL_TESTS=1` before the agent starts. Setting it inside an agent command does nothing: the hook reads its own environment.
 - It is a guardrail, not a security boundary. A command name built at run time (`$(which vitest)`) passes. `npm run verify:build-pipeline` (a build check) is allowed. The session folder always counts, so `cd ~ && npx vitest` started in a checkout is blocked too.
+
+The clean health-check fixture in `src/integration.test.ts` deploys its own
+commands and hooks. You can filter it by its test name to check it in isolation.
+
+## Check a squash merge
+
+Run this after each Agentbrew squash merge, from a checkout that contains the
+merged commit and its parent. Fetch the default branch first if needed.
+
+```sh
+node scripts/verify-squash-merge-completeness.mjs --pr <number>
+```
+
+The check reads the merged pull request's file list from GitHub and compares
+it with the exact commit's paths in Git. It checks both sides of a rename.
+Exit 0 confirms file coverage.
+Exit 1 lists the missing paths. Check whether each change was already in the
+parent before preparing a repair. Exit 2 means the check lacks complete
+evidence. Resolve that gap before reporting verification or cleanup. The
+check is read-only.
 
 ## Cache measurements
 
@@ -64,15 +155,148 @@ Re-measure after a lockfile or workflow change; drop a cache whose warm median i
 - No step prints the environment. The gate job sets `DO_NOT_TRACK=1`, so it sends no usage data.
 - The private-pattern file is never uploaded. The local gates stay the authority for leaks ([`SECURITY.md`](../SECURITY.md)).
 
+## Flake detection thresholds
+
+A flaky gate trains people to ignore it. Detect flakes from run history, not
+by feel.
+
+- Read up to 100 completed CI runs. Compare repeated attempts of the same run,
+  using the same named job and source SHA. In each job's history, compare
+  consecutive observations where both results are failures or successes.
+  Cancelled or ambiguous observations break the pair.
+- Report a job when its flake rate is at least 10% over at least 5 same-SHA
+  pairs. 10% is the empirical mark where a team learns to ignore a gate
+  (Memon et al., 2017; Forsgren, Humble, Kim, *Accelerate*, 2018). Under 5
+  pairs, a high rate is noise.
+- Keep both numbers as named constants so a test can pin them.
+- Run **CI flake report** from GitHub Actions or use
+  `node scripts/gh-actions-flake-tracker.mjs --repo OWNER/REPO`. The report
+  shows the sample size and each job's denominator. `eligible: false` means
+  the sample is too small. Missing attempt history gives an unavailable
+  result. The manual workflow reads Actions metadata outside the merge gate.
+- For each hit, write a task block with the fix hypothesis. If the root cause
+  takes more than a day, downgrade the job to non-blocking and file a
+  follow-up.
+
+Tests that drive a child process on a busy runner:
+
+- Use a watchdog only to catch a hung child. Set it well above the child's
+  startup time (15 s, as in `scripts/eval-chat-message-rule-821.test.mjs`).
+- Prove a bounded wait with the child's own exit reason, not wall-clock time.
+- Wait until a signal file holds its expected text, not only until it exists.
+  The writer creates the file before it writes the text.
+
+## Run the local gate without pauses
+
+Run the full local gate as `heavy-run --no-pause npm run verify`.
+
+- A plain `heavy-run` run can be paused under memory pressure. heavy-run
+  stops the whole process tree (SIGSTOP) and lets it go on later (SIGCONT).
+- Test time-outs use wall-clock time. They keep counting while the run is
+  stopped. So a test fails after the pause with no code fault: `Test timed
+  out in 30000ms`, or `spawnSync git ETIMEDOUT`.
+- `--no-pause` keeps the run in a normal shared slot that memory pressure
+  never pauses. A real-time app (a game) still pauses it.
+- A failed case from a paused run is not evidence. `heavy-run --status` and
+  the `heavy-run: paused` line in the log show a pause. Run the gate again
+  with `--no-pause`.
+- The `verify-before-completion` hook counts `heavy-run --no-pause <gate>`
+  as a local gate, the same as `heavy-run <gate>`.
+
+Seen on 2026-12-12 (#1797): a paused full gate failed three cases in
+`src/plugins/claude-native.test.ts` and one in
+`src/sync/pull-source-caches.test.ts`. The same files passed 43 of 43 with
+`--no-pause`.
+
+## Test timeout check
+
+The gate runs `node scripts/check-vitest-timeouts.mjs` against the
+`origin/main` merge base. Pass a different base ref for another branch.
+Use a named constant for a new numeric timeout in a Vitest `it` or `test`
+call. The check compares deadline values within changed Git hunks and their
+enclosing suites. It also catches a test that becomes a Vitest case after
+an import change. It keeps established deadlines, Git-detected file renames,
+and global defaults.
+Its scope is ordinary source test cases. Shell, subprocess, polling, fixture
+and separately scheduled tests retain their own timeout controls.
+
+**Hypothesis.** A syntax-based check can flag new inline deadlines in Vitest
+test calls while preserving existing deadlines and unrelated fixture values.
+
+**Measurement.** Run the timeout lint fixtures and compare change-base results
+for positional, options-object, and parameterized test cases. Use the
+repository gate after checking a named constant and an unchanged legacy deadline.
+
+**Success.** Flag all three inline-deadline forms and zero normal controls.
+Preserve both global 30-second defaults. A title-only edit must keep an
+existing deadline. A same-titled test in a different suite cannot inherit
+that deadline. A .prep.test.ts filename alone does not exempt a test. Fail
+when the change base or source cannot be read.
+
+**Pivot.** Any false block on an unrelated edit or an eligible existing
+deadline rejects the gate design.
+
+**Anchor.** [Vitest test API](https://vitest.dev/api/test) and the existing
+flake tracker task's one seeded literal control.
+
+## Measure pre-push time
+
+Run this from committed Agentbrew source with Lefthook installed:
+
+```bash
+heavy-run --exclusive node scripts/check-pre-push-budget.mjs
+```
+
+The check sets up disposable repositories for Agentbrew and a new project.
+Both fixtures come from the same commit. Agentbrew's leak test uses a
+synthetic pattern in the fixture. The timing check feeds each hook a real
+five-file Git diff with no manifest changes. It measures each hook five times after setup and fails if a sample exceeds
+10 seconds, the hook fails, or the expected check does not run. The fixture
+uses local Git refs.
+
 ## Merge rule
 
-Merge only when every hosted check on the pull request is green. Never merge on a pending or red check. Wait with `gh pr checks <n> --watch`.
+Merge only when every hosted check on the pull request is green. Never merge on a pending or red check. Wait on the `CI` run for your head commit by its ID:
+`gh run list --repo fyodoriv/agentbrew --workflow CI --commit "$(git rev-parse HEAD)"`, then
+`bash hooks/lib/ci-watch-fail-fast.sh <run-id> --repo fyodoriv/agentbrew` in the background,
+with a Bash tool timeout of at least 2700000 ms (deployed as `~/.claude/codeassist/hooks-scripts/lib/ci-watch-fail-fast.sh`). `--commit` needs the full
+SHA. Without `--repo`, the watcher uses `GH_REPO`, then the git origin of the current folder;
+it needs no network call for this. A TLS or network error (for example the x509 error
+`gh` gets in the agent sandbox) makes it exit 3 at once with the cause; run it outside the sandbox. If the list is empty, the run does not exist yet: wait and list again. Do not start
+`gh pr checks <n> --watch` right after a push: it can exit green while only the fast
+`OSS Readiness` check is listed and `CI` has not started. Before you merge, confirm with
+one `gh pr checks <n>` that no check is pending.
 
 ## When a hosted check fails
 
-1. Read the log first: `gh run view <run-id> --log-failed`.
-2. Reproduce it locally with the failing step's command.
-3. Fix the cause. Never push an empty commit to start the run again.
+The volatile inventory checker accepts numeric durations. It still flags
+separate counts on the same line.
+
+Act on the first failure, not the end of the run. `gh run watch` returns only when the last
+job ends: on 17 failed runs that hid the first failure for a median 84 s and a p90 582 s
+(`bash scripts/ci-first-failure-lag.sh`). The hook `background-suite-fail-fast` blocks it and
+names the watcher.
+
+1. The watcher exits 1 on the first failed job and prints its failed log lines. It never
+   cancels the run, so the other jobs keep going.
+2. Reproduce that failure locally with the failing step's command, and fix the cause.
+3. Before you push, run the same watcher command with `--rest`, in the background. It waits
+   for the other jobs and lists every failure. Fold them into the same fix, then push once.
+   Give the background run a time limit at least as long as the watcher's own limit
+   (`--timeout`, default 2700 s). The hook blocks a background watcher whose limit
+   (a `timeout N` wrapper, `--timeout`, or else the 2700 s default) is longer than the
+   tool's background limit (default 1800 s). It finds the watcher on any line of the
+   command, after `env` or `VAR=value` words, and inside `(...)`.
+4. Never push an empty commit to start the run again.
+
+A job that GitHub cancelled before any step ran is often not a code failure. On busy
+macOS days no hosted runner takes the job, and only the check-run annotation says so.
+When a failed job is `cancelled` with 0 steps, the watcher reads its annotations. If one
+says the job was not acquired by a runner, it prints
+`RUNNER CAPACITY: not a code failure; rerun with gh run rerun <run-id> --failed` in place
+of `FAILED`. Rerun the job; do not change code. A cancel with no annotation (a newer push
+or a manual cancel) stays `FAILED`. If the annotations cannot be read, it prints
+`RUNNER CAPACITY (likely)`. The exit code stays 1 until the rerun passes.
 
 ## Turn it off or on
 

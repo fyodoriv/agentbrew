@@ -10,9 +10,21 @@ vi.mock("./mcp/catalog-pin-sweep.js", async (importOriginal) => ({
   outdatedPinsInUnmanagedAgents: vi.fn(() => []),
 }));
 
+vi.mock("./core/hosts.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./core/hosts.js")>()),
+  detectOrcaHost: vi.fn(() => null),
+}));
+
+vi.mock("./mcp/git-checkout-lag.js", () => ({ knownGitCheckoutLag: vi.fn(() => []) }));
+
 vi.mock("node:fs", async () => {
   const actual = await vi.importActual<typeof import("node:fs")>("node:fs");
   return { ...actual, existsSync: vi.fn(() => false), readFileSync: vi.fn(() => ""), readdirSync: vi.fn(() => []) };
+});
+
+vi.mock("node:os", async () => {
+  const actual = await vi.importActual<typeof import("node:os")>("node:os");
+  return { ...actual, homedir: vi.fn(actual.homedir) };
 });
 
 vi.mock("./sync/name-clashes.js", async (importOriginal) => {
@@ -32,6 +44,9 @@ vi.mock("./sync/skills-sync.js", async () => {
 });
 
 vi.mock("./sync/instructions-sync.js", () => ({
+  getCanonicalInstructionsPath: () => "/tmp/agentbrew/AGENTS.md",
+  inspectInstructionsPath: vi.fn(() => "missing"),
+  usesAgentsMdStandardPath: (path: string) => path.endsWith("/AGENTS.md"),
   helperScriptStatus: vi.fn(() => []),
   loadInstructions: vi.fn(() => undefined),
   isInstructionsUpToDate: (deployed: string, content: string) =>
@@ -78,11 +93,25 @@ vi.mock("./mcp/health-snapshot.js", () => ({
   mcpLoginCommand: vi.fn((name: string) => `agentbrew mcp setup ${name}`),
 }));
 
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import { catalogRuleDrift } from "./catalog/install-other.js";
 import { loadSyncErrors } from "./core/errors.js";
 import { readDesktopMcpFailures } from "./drift-checks/claude-desktop-mcp.js";
 import { outdatedPinsInUnmanagedAgents } from "./mcp/catalog-pin-sweep.js";
+import { knownGitCheckoutLag } from "./mcp/git-checkout-lag.js";
 import {
   healDeferredMcpEntries,
   loadMcpHealthSnapshot,
@@ -92,7 +121,7 @@ import {
 import { loadState } from "./state.js";
 import { collectStatusData, getSourcesFreshness, status } from "./status.js";
 import { probeAutoRepairHealth } from "./sync/auto-repair-health.js";
-import { helperScriptStatus, loadInstructions } from "./sync/instructions-sync.js";
+import { helperScriptStatus, inspectInstructionsPath, loadInstructions } from "./sync/instructions-sync.js";
 import { getSkillSources } from "./sync/skills-sync.js";
 import type { Source } from "./types.js";
 
@@ -113,6 +142,31 @@ beforeEach(() => {
 });
 
 describe("status", () => {
+  it("lists both registered skill folders in verbose status", async () => {
+    mockLoadState.mockReturnValue({ agents: [], sources: [], mcpServers: [], catalogVersion: "0.1.0" });
+    mockGetSkillSources.mockReturnValue([
+      { label: "mixed-skills", path: "/tmp/mixed/skills", scanner: (path) => [join(path, "first")] },
+      { label: "mixed-.agents-skills", path: "/tmp/mixed/.agents/skills", scanner: (path) => [join(path, "second")] },
+    ]);
+
+    try {
+      await status({ verbose: true });
+
+      const output = stripVTControlCharacters(vi.mocked(console.log).mock.calls.flat().join("\n"));
+      expect(output).toContain("mixed-skills: first");
+      expect(output).toContain("mixed-.agents-skills: second");
+    } finally {
+      mockGetSkillSources.mockReturnValue([]);
+    }
+  });
+
+  it("shows known MCP checkout lag in verbose status", async () => {
+    mockLoadState.mockReturnValue({ agents: [], sources: [], mcpServers: [], catalogVersion: "0.1.0" });
+    vi.mocked(knownGitCheckoutLag).mockReturnValueOnce([{ name: "fixture", behind: 2 }]);
+    await status({ verbose: true });
+    expect(console.log).toHaveBeenCalledWith('  Cached MCP checkout "fixture" — 2 behind its saved upstream');
+  });
+
   it("returns early when not initialized", async () => {
     mockLoadState.mockReturnValue(undefined);
     await status({ verbose: true });
@@ -197,7 +251,7 @@ describe("status", () => {
     expect(calls).toContain("unhealthy for");
   });
 
-  it("shows logged-out MCP servers with their login command instead of as failing", async () => {
+  it("shows the login method for each MCP sign-in result", async () => {
     mockLoadState.mockReturnValue({
       agents: [{ name: "claude-code", detected: true, skillsDir: "x" }],
       sources: [],
@@ -212,9 +266,10 @@ describe("status", () => {
       lastError: "Not logged in",
       healHistory: [],
     };
-    mockLoadMcpHealthSnapshot.mockReturnValue({ generatedAt: new Date().toISOString(), servers: [loggedOut] });
+    const oauth = { ...loggedOut, name: "remote-demo", status: "needs_auth" as const, lastError: undefined };
+    mockLoadMcpHealthSnapshot.mockReturnValue({ generatedAt: new Date().toISOString(), servers: [loggedOut, oauth] });
     vi.mocked(unhealthyMcpEntries).mockReturnValueOnce([]);
-    vi.mocked(needsLoginMcpEntries).mockReturnValueOnce([loggedOut]);
+    vi.mocked(needsLoginMcpEntries).mockReturnValueOnce([loggedOut, oauth]);
 
     await status();
 
@@ -222,6 +277,9 @@ describe("status", () => {
     expect(calls).toContain("MCP login");
     expect(calls).toContain("railway/claude-code");
     expect(calls).toContain("agentbrew mcp setup railway");
+    expect(calls).toContain("remote-demo/claude-code");
+    expect(calls).toContain("Check sign-in in this agent");
+    expect(calls).not.toContain("agentbrew mcp setup remote-demo");
     expect(calls).not.toContain("failing");
   });
 
@@ -338,6 +396,63 @@ describe("status", () => {
     expect(calls).toContain("1 deferred");
     expect(calls).toContain("remote/claude-code");
     expect(calls).toContain("load per core 2.00 is above 1");
+  });
+});
+
+describe("native publication owner status", () => {
+  it.skipIf(process.platform === "win32").each([
+    ["missing", undefined, undefined],
+    ["owned", "owner-record-present", "Native publication: owner record present. Review before recovery."],
+    ["wrong mode", "unavailable", "Native publication: owner record could not be verified."],
+    ["special mode", "unavailable", "Native publication: owner record could not be verified."],
+    ["symlink", "unavailable", "Native publication: owner record could not be verified."],
+  ])("reports the %s record without opening it", async (shape, expected, line) => {
+    const home = mkdtempSync(join(tmpdir(), "ab-native-status-"));
+    const record = join(home, ".agentbrew-native-publication.lock");
+    const target = join(home, "private-fixture-target");
+    const marker = "private-fixture-record-value";
+    const { readFileSync: readActual } = await vi.importActual<typeof import("node:fs")>("node:fs");
+    mockLoadState.mockReturnValue({ agents: [], sources: [], catalogVersion: "0.1.0" });
+    try {
+      writeFileSync(target, marker, { mode: 0o600 });
+      if (shape === "symlink") {
+        symlinkSync(target, record);
+      } else if (shape !== "missing") {
+        writeFileSync(record, marker, { mode: 0o600 });
+        chmodSync(record, shape === "wrong mode" ? 0o644 : 0o600);
+        if (shape === "special mode") chmodSync(record, 0o4600);
+      }
+      const before = lstatSync(record, { throwIfNoEntry: false });
+      if (shape === "special mode") expect((before?.mode ?? 0) & 0o7777).toBe(0o4600);
+      await vi.mocked(homedir).withImplementation(
+        () => home,
+        async () => {
+          await status({ verbose: true });
+          const verbose = vi.mocked(console.log).mock.calls.flat().join("\n");
+          if (line) expect(verbose).toContain(line);
+          else expect(verbose).not.toContain("Native publication:");
+          vi.mocked(console.log).mockClear();
+          await status({ json: true });
+          const json = vi.mocked(console.log).mock.calls.at(-1)?.[0] as string;
+          expect(JSON.parse(json).nativePublication).toBe(expected);
+          expect(verbose + json).not.toContain(marker);
+          expect(verbose + json).not.toContain(record);
+          expect(verbose + json).not.toContain(target);
+          vi.mocked(console.log).mockClear();
+          await status();
+          expect(vi.mocked(console.log).mock.calls.flat().join("\n")).not.toContain("Native publication:");
+        },
+      );
+      expect(mockReadFileSync.mock.calls.map(([path]) => path)).not.toContain(record);
+      expect(mockReadFileSync.mock.calls.map(([path]) => path)).not.toContain(target);
+      const after = lstatSync(record, { throwIfNoEntry: false });
+      expect(after?.ino).toBe(before?.ino);
+      expect(after?.mode).toBe(before?.mode);
+      expect(readActual(target, "utf8")).toBe(marker);
+      if (before?.isFile()) expect(readActual(record, "utf8")).toBe(marker);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 });
 
@@ -572,6 +687,19 @@ describe("status instructions section", () => {
       .flat()
       .join(" ");
     expect(calls).toContain("out of date");
+  });
+
+  it("reports separate instructions without asking to run sync", async () => {
+    mockLoadState.mockReturnValue(makeBasicState());
+    mockLoadInstructions.mockReturnValue("# Shared instructions");
+    mockExistsSync.mockReturnValue(false);
+    vi.mocked(inspectInstructionsPath).mockReturnValueOnce("separate");
+
+    await status({ verbose: true });
+    const lines = vi.mocked(console.log).mock.calls.flat().join("\n");
+    const instructions = lines.split("\n").find((line) => line.startsWith("Instructions"));
+    expect(instructions).toContain("1 kept separate");
+    expect(instructions).not.toContain("run `agentbrew sync`");
   });
 
   it("shows not deployed when target missing", async () => {
@@ -1234,6 +1362,41 @@ describe("status agent runtime warnings", () => {
     }
     expect(collectStatusData()?.agentRuntime).toEqual([{ agent: "codex", binary: "codex", available: false }]);
     vi.mocked(inspectAgentRuntime).mockReturnValue(undefined);
+  });
+});
+
+describe("status Orca host", () => {
+  const state = { agents: [], sources: [], mcpServers: [], catalogVersion: "0.1.0" };
+
+  it("shows the Orca version and both Codex homes in compact and verbose status", async () => {
+    const { detectOrcaHost } = await import("./core/hosts.js");
+    vi.mocked(detectOrcaHost).mockReturnValue({
+      version: "1.4.287",
+      inSession: true,
+      appPath: "/Applications/Orca.app",
+      userDataPath: "/home/user/Library/Application Support/orca",
+      codexHomes: {
+        system: { path: "/home/user/.codex", exists: true },
+        orca: { path: "/home/user/Library/Application Support/orca/codex-runtime-home/home", exists: true },
+      },
+      warnings: [],
+    });
+    mockLoadState.mockReturnValue(state);
+    for (const options of [{}, { verbose: true }]) {
+      vi.mocked(console.log).mockClear();
+      await status(options);
+      const output = stripVTControlCharacters(vi.mocked(console.log).mock.calls.flat().join("\n"));
+      expect(output).toContain("Host:         Orca 1.4.287 (in an Orca session)");
+      expect(output).toContain("Codex home (system) /home/user/.codex");
+      expect(output).toContain("Codex home (Orca) /home/user/Library/Application Support/orca/codex-runtime-home/home");
+    }
+    vi.mocked(detectOrcaHost).mockReturnValue(null);
+  });
+
+  it("prints no host line when Orca is absent", async () => {
+    mockLoadState.mockReturnValue(state);
+    await status();
+    expect(vi.mocked(console.log).mock.calls.flat().join("\n")).not.toContain("Host:");
   });
 });
 

@@ -35,8 +35,10 @@ interface SyncRunnerOptions {
   installAgentfileItems?: boolean;
   dryRun?: boolean;
   agentfilePath?: string;
+  agentfileBaseDir?: string;
   /** False when `--no-prune` is set: the explicit Agentfile preview must not prune state. */
   authoritative?: boolean;
+  syncModules?: readonly string[];
 }
 
 interface PreparedSync {
@@ -84,18 +86,36 @@ function softUpdateOverlaySourcesBeforeSync(dryRun: boolean): void {
   }
 }
 
-/** Re-copy installed skill files from refreshed caches for agentbrew-provided sources. */
+/**
+ * Re-copy installed skill files from refreshed caches for agentbrew-provided
+ * sources, and from local source folders, which need no network (#1494).
+ */
 function refreshManagedInstalledSkillsBeforeSync(dryRun: boolean): void {
   if (dryRun) return;
   try {
-    const state = loadState();
-    const managedSources = state?.sources?.filter(isAgentbrewProvidedSkillSource) ?? [];
+    const sources = loadState()?.sources ?? [];
+    const managedSources = sources.filter(
+      (source) => isAgentbrewProvidedSkillSource(source) || source.type === "local",
+    );
     if (managedSources.length === 0) return;
-    refreshInstalledSkills(managedSources);
+    refreshInstalledSkills(managedSources, undefined, [], sources);
   } catch (e) {
     logSkipped("sync-runner/refreshManagedInstalledSkills", e);
     /* non-fatal — stale installed copies must never abort sync */
   }
+}
+
+/**
+ * Soft-update stale agentbrew-provided skill sources (catalog, team overlay,
+ * global Agentfile) so managed skills stay current without `sync --pull`.
+ * Within the cache TTL (30 min) this is a cheap state scan + no network.
+ * See `src/sync/soft-update.ts` for the TTL and origin filter.
+ * Only the skills module reads these caches: a selection without it leaves them alone.
+ */
+function prepareSkillContentBeforeSync(syncModules: readonly string[] | undefined, dryRun: boolean): void {
+  if (syncModules && !syncModules.includes("skills")) return;
+  softUpdateOverlaySourcesBeforeSync(dryRun);
+  refreshManagedInstalledSkillsBeforeSync(dryRun);
 }
 
 function cloneStateForDryRun(state: AgentBrewState | undefined): AgentBrewState | undefined {
@@ -125,6 +145,7 @@ function applyProjectAgentfile(
       includeSkillInstallReport: installAgentfileItems,
       dryRun,
       stateOverride: virtualState,
+      ...(options?.syncModules && { syncModules: options.syncModules, scopeAgentfileContent: true }),
     });
   } catch (e) {
     logSkipped("sync-runner/applyAgentfile", e);
@@ -138,6 +159,7 @@ async function prepareSync(options?: SyncRunnerOptions): Promise<PreparedSync> {
   const installAgentfileItems = options?.installAgentfileItems ?? true;
   const dryRun = options?.dryRun ?? false;
   const virtualState = dryRun ? cloneStateForDryRun(loadState()) : undefined;
+  const selection = options?.syncModules && { syncModules: options.syncModules, scopeAgentfileContent: true };
   // Apply global Agentfile (~/.config/agentbrew/Agentfile) — authoritative
   // Skipped when --agentfile was used (the explicit path already applied as the source of truth)
   const globalDir = expandHome("~/.config/agentbrew");
@@ -150,6 +172,8 @@ async function prepareSync(options?: SyncRunnerOptions): Promise<PreparedSync> {
         includeSkillInstallReport: installAgentfileItems,
         dryRun,
         stateOverride: virtualState,
+        agentfileBaseDir: options.agentfileBaseDir,
+        ...selection,
       });
     } catch (e) {
       logSkipped("sync-runner/applyAgentfile", e);
@@ -163,6 +187,7 @@ async function prepareSync(options?: SyncRunnerOptions): Promise<PreparedSync> {
         includeSkillInstallReport: installAgentfileItems,
         dryRun,
         stateOverride: virtualState,
+        ...selection,
       });
     } catch (e) {
       logSkipped("sync-runner/applyAgentfile", e);
@@ -185,12 +210,7 @@ async function prepareSync(options?: SyncRunnerOptions): Promise<PreparedSync> {
   // Snapshot agent config files before sync so rollback is possible
   snapshotBeforeSync(dryRun);
 
-  // Soft-update stale agentbrew-provided skill sources (catalog, team overlay,
-  // global Agentfile) so managed skills stay current without `sync --pull`.
-  // Within the cache TTL (30 min) this is a cheap state scan + no network.
-  // See `src/sync/soft-update.ts` for the TTL and origin filter.
-  softUpdateOverlaySourcesBeforeSync(dryRun);
-  refreshManagedInstalledSkillsBeforeSync(dryRun);
+  prepareSkillContentBeforeSync(options?.syncModules, dryRun);
 
   return { virtualState };
 }
@@ -295,9 +315,19 @@ function reportPostSyncCompactSummary(elapsedMs: number): void {
   }
 }
 
+function reportSyncPreview(collector: SyncErrorCollector): void {
+  if (collector.hasErrors) {
+    console.error(chalk.yellow(`  ⚠ Sync preview found ${collector.count} error(s):`));
+    console.error(collector.summary());
+    process.exitCode = 1;
+    return;
+  }
+  console.log(chalk.green("  ✓ Sync preview complete"));
+}
+
 /**
  * Runs a list of sync modules sequentially, collecting errors so one failure
- * does not abort the rest. Persists errors so `agentbrew status` can report them.
+ * does not abort the rest. Real sync saves errors for `agentbrew status`.
  */
 export async function runSyncWithErrorCollection(modules: SyncModule[], options?: SyncRunnerOptions): Promise<void> {
   const startedAt = Date.now();
@@ -309,6 +339,10 @@ export async function runSyncWithErrorCollection(modules: SyncModule[], options?
       } catch (error) {
         collector.add(new SyncError(name, errorMessage(error), { cause: error }));
       }
+    }
+    if (options?.dryRun) {
+      reportSyncPreview(collector);
+      return;
     }
     saveSyncErrors(collector);
     if (collector.hasErrors) {
@@ -356,6 +390,11 @@ export async function runSyncParallel(modules: SyncModule[], options?: SyncRunne
     // Run rules before instructions so instructions-sync's `deduplicateByHeading`
     // can fire against the managed section rules-sync just wrote.
     await runSequentialFileShareModules(modules, sharedManifest, collector);
+
+    if (options?.dryRun) {
+      reportSyncPreview(collector);
+      return;
+    }
 
     // Save manifest once after all modules complete
     saveManifest(sharedManifest);

@@ -806,6 +806,7 @@ describe("health check & fix", () => {
   it("reports clean when everything is in sync", async () => {
     const state = makeState();
     saveState(state);
+    await syncCommands({ quiet: true });
     await syncHooks({ quiet: true });
 
     const log = captureLog();
@@ -1157,18 +1158,15 @@ describe("clean-slate new user", () => {
     } catch {
       aiRulesInstalled = false;
     }
-    // Only a delegated write may be missing. A natively synced agent must
-    // have one section, unless its file is also a delegated agent's file:
-    // the sync gives that write to the delegated agent.
     const { AGENTBREW_ONLY_RULES_AGENTS } = await import("./core/rules-agent-map.js");
     const real = (file: string): string => (existsSync(file) ? realpathSync(file) : file);
-    const delegatedFiles = new Set(
+    const nativeFiles = new Set(
       AGENT_DEFINITIONS.filter(
-        (a) => a.rulesFile && detectedNames.has(a.name) && !AGENTBREW_ONLY_RULES_AGENTS.has(a.name),
+        (a) => a.rulesFile && detectedNames.has(a.name) && AGENTBREW_ONLY_RULES_AGENTS.has(a.name),
       ).map((a) => real(expandHome(a.rulesFile ?? ""))),
     );
-    const minManagedSections = (agentName: string, filePath: string): number =>
-      aiRulesInstalled || (AGENTBREW_ONLY_RULES_AGENTS.has(agentName) && !delegatedFiles.has(real(filePath))) ? 1 : 0;
+    const minManagedSections = (filePath: string): number =>
+      aiRulesInstalled || nativeFiles.has(real(filePath)) ? 1 : 0;
     for (const agent of detectedRulesFiles) {
       const filePath = expandHome(agent.rulesFile ?? "");
       if (!existsSync(filePath)) continue;
@@ -1176,7 +1174,7 @@ describe("clean-slate new user", () => {
       const managedStartCount = (content.match(/<!-- agentbrew:start -->/g) ?? []).length;
       const label = `${agent.name} (${agent.rulesFile}) should have exactly one managed section after sync 1`;
       expect(managedStartCount, label).toBeLessThanOrEqual(1);
-      expect(managedStartCount, label).toBeGreaterThanOrEqual(minManagedSections(agent.name, filePath));
+      expect(managedStartCount, label).toBeGreaterThanOrEqual(minManagedSections(filePath));
     }
 
     // Second sync — must be a no-op for the file-sharing modules.
@@ -1203,7 +1201,7 @@ describe("clean-slate new user", () => {
       const managedStartCount = (content.match(/<!-- agentbrew:start -->/g) ?? []).length;
       const label = `${agent.name} (${agent.rulesFile}) should have exactly one managed section after sync 2`;
       expect(managedStartCount, label).toBeLessThanOrEqual(1);
-      expect(managedStartCount, label).toBeGreaterThanOrEqual(minManagedSections(agent.name, filePath));
+      expect(managedStartCount, label).toBeGreaterThanOrEqual(minManagedSections(filePath));
     }
 
     // Cleanup
@@ -1632,6 +1630,40 @@ describe("update lifecycle (US08)", () => {
     const content = readFileSync(join(INSTALLED_DIR, "my-skill", "SKILL.md"), "utf-8");
     expect(content).toContain("My Skill v2");
     expect(content).toContain("Updated content");
+  });
+
+  it("keeps an unmanaged same-name skill during real sync after a recorded conversion", async () => {
+    const name = "insecure-defaults";
+    const staging = join(INSTALLED_DIR, name);
+    const manual = join(TEST_HOME, ".codex", "skills", name);
+    mkdirSync(staging, { recursive: true });
+    mkdirSync(manual, { recursive: true });
+    writeFileSync(join(staging, "SKILL.md"), "# Retained staging copy\n");
+    writeFileSync(join(manual, "SKILL.md"), "# Owner-managed copy\n");
+    const state = loadState()!;
+    expect(state.agents.some((agent) => agent.name === "codex" && agent.detected)).toBe(true);
+    state.sources = [
+      {
+        url: "ssh://git@github.com:22/trailofbits/skills.git",
+        type: "url",
+        skillsInstalled: [name],
+        availableItems: [],
+        addedAt: "2026-11-17",
+      },
+    ];
+    state.skillSourceDirs = [{ label: "catalog-installed", path: INSTALLED_DIR }];
+    saveState(state);
+    try {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const result = await syncSkills({ quiet: true });
+        expect(result.replacedCopies).toHaveLength(0);
+        expect(lstatSync(manual).isDirectory()).toBe(true);
+        expect(readFileSync(join(manual, "SKILL.md"), "utf8")).toBe("# Owner-managed copy\n");
+        expect(readFileSync(join(staging, "SKILL.md"), "utf8")).toBe("# Retained staging copy\n");
+      }
+    } finally {
+      rmSync(manual, { recursive: true, force: true });
+    }
   });
 
   it("refreshInstalledSkills skips local sources (served via symlinks)", () => {

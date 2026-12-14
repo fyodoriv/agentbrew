@@ -10,11 +10,13 @@ import { checkCliBuildDrift } from "./cli-build-health.js";
 import { type AgentRuntime, inspectAgentRuntime, unmanagedAgentSkills } from "./core/agent-runtime.js";
 import { checkEnvHygiene } from "./core/env-sanitize.js";
 import { loadSyncErrors } from "./core/errors.js";
+import { detectOrcaHost, orcaHostLines } from "./core/hosts.js";
 import { logSkipped } from "./core/logger.js";
 import { checkMcpEnvVarsDrift } from "./drift.js";
 import { readDesktopMcpFailures } from "./drift-checks/claude-desktop-mcp.js";
 import { silentLintCounts } from "./lint.js";
 import { formatUnmanagedPinLines, outdatedPinsInUnmanagedAgents } from "./mcp/catalog-pin-sweep.js";
+import { knownGitCheckoutLag } from "./mcp/git-checkout-lag.js";
 import {
   healDeferredMcpEntries,
   loadMcpHealthSnapshot,
@@ -23,9 +25,17 @@ import {
   unhealthyMcpEntries,
 } from "./mcp/health-snapshot.js";
 import { COMMANDS_DIR } from "./paths.js";
+import { inspectNativePublicationStatus, type NativePublicationStatus } from "./plugins/native-publication-lock.js";
 import { getStatePath, requireState } from "./state.js";
 import { type AutoRepairDescription, describeAutoRepair, probeAutoRepairHealth } from "./sync/auto-repair-health.js";
-import { helperScriptStatus, isInstructionsUpToDate, loadInstructions } from "./sync/instructions-sync.js";
+import {
+  getCanonicalInstructionsPath,
+  helperScriptStatus,
+  inspectInstructionsPath,
+  isInstructionsUpToDate,
+  loadInstructions,
+  usesAgentsMdStandardPath,
+} from "./sync/instructions-sync.js";
 import { formatModelLabel, resolveTargetModel } from "./sync/model-sync.js";
 import { agentNameClashes, commandNameClashes, formatNameClash, type NameClash } from "./sync/name-clashes.js";
 import { collectSkills, getSkillSources } from "./sync/skills-sync.js";
@@ -62,13 +72,14 @@ interface StatusData {
   sources: Array<{ url: string; type: string; installed: number; available: number; origin?: string }>;
   skills: Array<{ source: string; names: string[] }>;
   commands: { count: number; deployedTo: number; totalTargets: number };
-  instructions: { targets: number; upToDate: number; outOfDate: number; notDeployed: number } | undefined;
+  instructions: { targets: number; upToDate: number; outOfDate: number; notDeployed: number; kept: number } | undefined;
   syncErrors: Array<{ module?: string; message: string }> | undefined;
   mcpHealth: { failing: number; generatedAt?: string } | undefined;
   skillNameClashes: InstalledSkillClash[];
   commandNameClashes: NameClash[];
   agentNameClashes: NameClash[];
   statePath: string;
+  nativePublication?: NativePublicationStatus;
 }
 
 // ── Shared helpers (private) ─────────────────────────────────────────────────
@@ -89,11 +100,17 @@ function computeInstructionsStatus(): StatusData["instructions"] {
   const content = loadInstructions();
   if (!content) return undefined;
   const targets = AGENT_DEFINITIONS.filter((a) => a.rulesFile !== undefined);
+  const canonicalPath = getCanonicalInstructionsPath();
+  let kept = 0;
   let upToDate = 0;
   let outOfDate = 0;
   let notDeployed = 0;
   for (const agent of targets) {
     const targetPath = expandHome(agent.rulesFile ?? "");
+    if (usesAgentsMdStandardPath(targetPath) && inspectInstructionsPath(targetPath, canonicalPath) === "separate") {
+      kept++;
+      continue;
+    }
     if (!existsSync(targetPath)) {
       notDeployed++;
       continue;
@@ -110,7 +127,7 @@ function computeInstructionsStatus(): StatusData["instructions"] {
       notDeployed++;
     }
   }
-  return { targets: targets.length, upToDate, outOfDate, notDeployed };
+  return { targets: targets.length, upToDate, outOfDate, notDeployed, kept };
 }
 
 function collectSkillsData(): StatusData["skills"] {
@@ -146,12 +163,10 @@ function collectCommandsInfo(): StatusData["commands"] {
 
 /**
  * Count unique skills across all known sources, deduplicated by skill name
- * (first source wins) — same model `agentbrew sync` uses when it prints
- * `Deployed N skills to M targets`. Returns the canonical numbers all
- * status / sync / install-plan call sites must agree on:
+ * (first source wins). The sync summary lists this inventory separately from
+ * the number of skill links written across target directories.
  *
- *   - `unique` — distinct skill names available across sources. This is the
- *     value sync prints as "N skills" in its summary line.
+ *   - `unique` — distinct skill names available across sources.
  *   - `sources` — number of sources that contributed at least one unique
  *     skill (matches the count of entries in sync's per-source breakdown).
  *   - `localCount` — project-local skills under `.agentbrew/skills/`,
@@ -286,6 +301,16 @@ function printAgentRuntime(state: AgentbrewState, details = false): void {
   }
 }
 
+/** Print the Orca host lines: version, user data dir, and both Codex homes. */
+function printHostLines(prefix: string): void {
+  const orca = detectOrcaHost();
+  if (!orca) return;
+  const [first, ...rest] = orcaHostLines(orca);
+  console.log(`${prefix}Host:         ${chalk.green(first)}`);
+  for (const line of rest) console.log(`${prefix}              ${chalk.dim(line)}`);
+  for (const warning of orca.warnings) console.log(`${prefix}${ICON_WARNING} ${chalk.yellow(warning)}`);
+}
+
 function printVerboseAgentsSection(state: AgentbrewState): void {
   const detectedAgents = state.agents.filter((a) => a.detected);
   const experimentalNames = new Set(AGENT_DEFINITIONS.filter((a) => a.experimental).map((a) => a.name));
@@ -344,9 +369,11 @@ function printMcpHealthSummary(prefix: string): void {
   printMcpFailingLine(prefix, unhealthyMcpEntries(snapshot));
   printMcpHealDeferredLine(prefix, healDeferredMcpEntries(snapshot));
   for (const entry of needsLoginMcpEntries(snapshot)) {
-    console.log(
-      `${prefix}MCP login:    ${chalk.yellow(`${entry.name}/${entry.agent}`)} ${chalk.dim(`needs login — run \`${mcpLoginCommand(entry.name)}\``)}`,
-    );
+    const hint =
+      entry.status === "needs_auth"
+        ? "probe runs separately. Check sign-in in this agent."
+        : `needs login — run \`${mcpLoginCommand(entry.name)}\``;
+    console.log(`${prefix}MCP login:    ${chalk.yellow(`${entry.name}/${entry.agent}`)} ${chalk.dim(hint)}`);
   }
   printClaudeDesktopMcpSummary(prefix);
 }
@@ -511,6 +538,7 @@ function printVerboseInstructionsSection(): void {
     if (instructionsStatus.upToDate > 0) parts.push(chalk.green(`${instructionsStatus.upToDate} up to date`));
     if (instructionsStatus.outOfDate > 0)
       parts.push(chalk.yellow(`${instructionsStatus.outOfDate} out of date — run \`agentbrew sync\``));
+    if (instructionsStatus.kept > 0) parts.push(chalk.dim(`${instructionsStatus.kept} kept separate`));
     if (instructionsStatus.notDeployed > 0) parts.push(chalk.dim(`${instructionsStatus.notDeployed} not deployed`));
     console.log(
       `${chalk.bold("\nInstructions")} (${instructionsStatus.targets} targets)${parts.length > 0 ? ` — ${parts.join(", ")}` : ""}\n`,
@@ -635,6 +663,7 @@ export function collectStatusData(): StatusData | undefined {
     commandNameClashes: commandNameClashes(state),
     agentNameClashes: agentNameClashes(state),
     statePath: getStatePath(),
+    nativePublication: inspectNativePublicationStatus(),
   };
 }
 
@@ -705,6 +734,7 @@ export async function status(options?: { json?: boolean; verbose?: boolean }): P
   console.log(`  Agents:       ${chalk.green(String(detectedAgents.length))} detected (${agentNames}${agentExtra})`);
 
   printAgentRuntime(state);
+  printHostLines("  ");
   const unconfigured = getUnconfiguredAgents(state);
   if (unconfigured.length > 0) {
     const names = unconfigured.map((a) => a.name).join(", ");
@@ -787,8 +817,12 @@ export async function status(options?: { json?: boolean; verbose?: boolean }): P
 async function statusVerbose(state: NonNullable<ReturnType<typeof requireState>>): Promise<void> {
   printVerboseAgentsSection(state);
   printAgentRuntime(state, true);
+  printHostLines("  ");
   printVerboseModelSection(state);
   printVerboseServersSection(state);
+  for (const { name, behind } of knownGitCheckoutLag()) {
+    console.log(`  Cached MCP checkout ${JSON.stringify(name)} — ${behind} behind its saved upstream`);
+  }
   printMcpHealthSummary("  ");
   printMcpHealChurnLines("  ");
   printCliBuildSummary("  ");
@@ -804,6 +838,13 @@ async function statusVerbose(state: NonNullable<ReturnType<typeof requireState>>
   printVerboseCatalogRulesSection();
   printVerboseHelperScriptsSection();
   printVerboseSyncSection();
+
+  const nativePublication = inspectNativePublicationStatus();
+  if (nativePublication === "owner-record-present") {
+    console.log("  Native publication: owner record present. Review before recovery.");
+  } else if (nativePublication === "unavailable") {
+    console.log("  Native publication: owner record could not be verified.");
+  }
 
   const autoRepair = describeAutoRepair(probeAutoRepairHealth());
   const mark = autoRepair.tone === "ok" ? "✓" : "✗";

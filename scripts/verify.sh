@@ -29,36 +29,67 @@ metrics_dir="${AGENTBREW_METRICS_DIR:-.metrics}"
 common_dir="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || echo "$metrics_dir")"
 cache_dir="${AGENTBREW_GATE_CACHE_DIR:-$common_dir/agentbrew-gate-cache}"
 timings="$metrics_dir/gate-timings.jsonl"
+gate_trace="${AGENTBREW_GATE_TRACE:-}"
+# Child gates must not append to this gate's trace.
+unset AGENTBREW_GATE_TRACE
 mkdir -p "$cache_dir" "$metrics_dir"
 find "$cache_dir" -type f -mtime +14 -delete 2>/dev/null || true
 
 now_ms() { node -e 'console.log(Date.now())'; }
 ts() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
+trace_step() {
+  [ -n "$gate_trace" ] || return 0
+  local phase="$1" name="$2" outcome="${3:-}"
+  case "$name" in
+    ''|*[!a-zA-Z0-9_-]*) return 0 ;;
+  esac
+  if [ "$phase" = start ]; then
+    printf '%s\tstart\t%s\n' "$(ts)" "$name" >>"$gate_trace"
+  else
+    printf '%s\tend\t%s\t%s\n' "$(ts)" "$name" "$outcome" >>"$gate_trace"
+  fi
+}
+
 # input_hash [paths...]: one hash over the path and content of every file the
 # repo holds, or of the files under the given paths only (then origin/main is
 # not in the key).
-input_hash() {
+input_hash() (
+  local files hashes
+  files="$(mktemp "$metrics_dir/.gate-files.XXXXXX")" || return 1
+  trap 'rm -- "$files"' EXIT
+  git ls-files -co --exclude-standard -- "$@" | sort -u | while IFS= read -r f; do
+    if [ -f "$f" ]; then printf '%s\n' "$f"; fi
+  done >"$files" || return 1
+  # Cache the bytes the check reads. Git's clean filters can normalize them.
+  hashes="$(git hash-object --no-filters --stdin-paths <"$files")" || return 1
   {
-    node --version
+    node --version || return 1
     if [ "$#" = 0 ]; then
       git rev-parse -q --verify origin/main 2>/dev/null || echo no-origin-main
     fi
-    git ls-files -co --exclude-standard -- "$@" | sort -u | while IFS= read -r f; do
-      [ -f "$f" ] && printf '%s\n' "$f"
-    done >"$metrics_dir/.gate-files"
-    paste "$metrics_dir/.gate-files" <(git hash-object --stdin-paths <"$metrics_dir/.gate-files")
+    if [ -s "$files" ]; then printf '%s\n' "$hashes" | paste "$files" -; fi
   } | git hash-object --stdin
-}
+)
 
 # step_inputs <name>: the paths a step depends on, when it is not the whole repo.
 step_inputs() {
   case "$1" in
   lockfile-sync) echo "package.json package-lock.json scripts/check-lockfile-sync.sh scripts/stubs" ;;
+  lint-artifacts) echo "scripts/lint-repo-artifacts.sh scripts/verify.sh" ;;
+  lint-tasks) echo "TASKS.md .tasks-stability-allowlist Agentfile.yaml .agents/tasks.config.yaml scripts/lint-tasks-stability.mjs scripts/verify.sh" ;;
   # The fixtures run hook scripts, the perf helper, and the wrap-up skill's
-  # open-work script (src/scripts/verify-cache.test.ts checks this list).
-  hook-fixtures) echo "hooks templates/scripts skill-plugins/workflow/wrap-up scripts/run-hook-fixtures.sh" ;;
+  # open-work script, and the goal-judge claims test greps the run-goal judge
+  # guide (src/scripts/verify-cache.test.ts checks this list).
+  hook-fixtures) echo "hooks templates/scripts skill-plugins/workflow/wrap-up skill-plugins/workflow/run-goal/references/goal-judges.md scripts/run-hook-fixtures.sh" ;;
   esac
+}
+
+cacheable_file() {
+  [ -f "$1" ] && [ -r "$1" ] && [ ! -L "$1" ] || return 1
+  local ignore_rc=0
+  git check-ignore --quiet -- "$1" || ignore_rc=$?
+  [ "$ignore_rc" = 1 ]
 }
 
 # Only these exact commands use source without the checkout's installed packages.
@@ -71,12 +102,19 @@ source_only_step() {
       ;;
     "lint-security bash scripts/lint-security.sh") tools="grep sed" ;;
     "lint-artifacts bash scripts/lint-repo-artifacts.sh")
+      cacheable_file "$3" || return 1
       local artifact
       artifact="$(/usr/bin/find . -maxdepth 1 -type f -name '=*' -print -quit)" || return 1
       [ -z "$artifact" ] || return 1
       tools="basename sed"
       ;;
-    "lint-tasks node scripts/lint-tasks-stability.mjs TASKS.md") tools="" ;;
+    "lint-tasks node scripts/lint-tasks-stability.mjs TASKS.md")
+      cacheable_file "$3" && cacheable_file TASKS.md || return 1
+      if [ -e .tasks-stability-allowlist ] || [ -L .tasks-stability-allowlist ]; then
+        cacheable_file .tasks-stability-allowlist || return 1
+      fi
+      tools=""
+      ;;
     *) return 2 ;;
   esac
 
@@ -116,7 +154,7 @@ cache_scope() {
   fi
 }
 
-inputs="$(input_hash)"
+inputs="$(input_hash)" || inputs=""
 gate_start="$(now_ms)"
 steps=0
 cached_steps=0
@@ -135,17 +173,21 @@ step() {
   local name="$1"
   shift
   steps=$((steps + 1))
+  trace_step start "$name"
   local scope key="" base="$inputs" paths
   scope="$(cache_scope "$name" "$@")"
   if [ -n "$scope" ]; then
     paths="$(step_inputs "$name")"
     # shellcheck disable=SC2086 # the path list splits on spaces by design
-    [ -z "$paths" ] || base="$(input_hash $paths)"
-    key="$(printf 'cache-v2\n%s\n%s\n%s\n' "$scope" "$base" "$*" | git hash-object --stdin)"
+    if [ -n "$paths" ]; then base="$(input_hash $paths)" || base=""; fi
+    if [ -n "$base" ]; then
+      key="$(printf 'cache-v3\n%s\n%s\n%s\n' "$scope" "$base" "$*" | git hash-object --stdin)" || key=""
+    fi
   fi
   if [ -n "$key" ] && [ "${NO_CACHE:-0}" != 1 ] && [ -f "$cache_dir/$name/$key" ]; then
     cached_steps=$((cached_steps + 1))
     touch "$cache_dir/$name/$key"
+    trace_step end "$name" cached
     echo "--- $name: cached (inputs unchanged since it passed)"
     printf '{"ts":"%s","event":"step","step":"%s","ms":0,"ok":true,"cached":true}\n' "$(ts)" "$name" >>"$timings"
     return 0
@@ -161,6 +203,7 @@ step() {
   [ "$rc" = 0 ] || ok=false
   printf '{"ts":"%s","event":"step","step":"%s","ms":%s,"ok":%s,"cached":false}\n' "$(ts)" "$name" "$ms" "$ok" >>"$timings"
   if [ "$rc" != 0 ]; then
+    trace_step end "$name" failed
     [ -z "$key" ] || rm -f "$cache_dir/$name/$key"
     echo "--- $name: FAILED in ${ms} ms (rc=$rc)"
     finish false
@@ -169,35 +212,39 @@ step() {
   if [ -n "$key" ] && [ "$(cache_scope "$name" "$@")" = "$scope" ]; then
     mkdir -p "$cache_dir/$name" && : >"$cache_dir/$name/$key"
   fi
+  trace_step end "$name" ok
   echo "--- $name: ok in ${ms} ms"
 }
 
 # The steps, one per line: <name> <command...> (no quoting; tests swap the
 # plan through VERIFY_PLAN=<file>).
+# tasks-md-cache only caches the pinned @tasks-md/lint: this repo keeps tasks in
+# GitHub issues, and src/verify-changed.test.ts runs that cached copy.
 default_plan() {
   cat <<'PLAN'
 lockfile-sync bash scripts/check-lockfile-sync.sh
 build-pipeline bash scripts/build-pipeline-guard.sh --full
 perf-gate node scripts/perf-gate.mjs
 typecheck npx tsc --noEmit
-biome npx biome check src scripts real-e2e --error-on-warnings
+biome bash scripts/lint-biome.sh --error-on-warnings
 lint-security bash scripts/lint-security.sh
+lint-vitest-timeouts node scripts/check-vitest-timeouts.mjs
 leak-audit npx tsx src/cli.ts plugin leak-audit
 lint-artifacts bash scripts/lint-repo-artifacts.sh
 hook-fixtures bash scripts/run-hook-fixtures.sh
 lint-tasks node scripts/lint-tasks-stability.mjs TASKS.md
-tasks-md-lint npx --yes @tasks-md/lint@0.10.2 --require-prereg TASKS.md
+lint-eval-history node scripts/lint-eval-history.mjs
+tasks-md-cache npm exec --yes --package=@tasks-md/lint@0.10.2 -- node -e 0
 rule-3 node scripts/check-rule-3-test-first.mjs
 rule-8 node scripts/check-rule-8-pattern-conformance.mjs
 rule-16 node scripts/check-rule-16-defaults.mjs
-lint-rules npm run --silent lint:rules
 knip npx knip --no-progress
 eval-agent-artifacts npm run --silent eval:agent-artifacts
 skills-coverage npm run --silent skills:coverage
 playwright-install npm run --silent playwright:install
 chat-rule-controls bash scripts/run-chat-rule-controls.sh
 chat-rule-schema-controls bash scripts/run-chat-rule-schema-controls.sh
-test-all npx vitest run
+test-all env VERIFY_BUILT_CLI_STATUS=1 npx vitest run
 install-e2e bash scripts/install-e2e-if-needed.sh
 PLAN
 }
@@ -206,6 +253,8 @@ plan_file="$metrics_dir/.gate-plan"
 if [ -n "${VERIFY_PLAN:-}" ]; then cp "$VERIFY_PLAN" "$plan_file"; else default_plan >"$plan_file"; fi
 while read -r -a line; do
   [ "${#line[@]}" -gt 1 ] || continue
+  # Hosted Linux runs the hook suite in the sibling job required by linux-gate.
+  if [ "${1:-}" = --without-hook-fixtures ] && [ "${line[0]}" = hook-fixtures ]; then continue; fi
   step "${line[@]}" </dev/null
 done <"$plan_file"
 

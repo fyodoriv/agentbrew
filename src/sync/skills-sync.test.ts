@@ -45,6 +45,7 @@ vi.mock("../state.js", () => ({
   saveState: vi.fn(),
 }));
 
+import * as sourceIndex from "../catalog/index-source.js";
 import { loadState } from "../state.js";
 import { AGENT_DEFINITIONS } from "../types.js";
 import {
@@ -189,6 +190,41 @@ describe("syncSkills", () => {
     expect(existsSync(join(claudeSkillsDir, "installed-skill"))).toBe(true);
     expect(existsSync(join(claudeSkillsDir, "available-only"))).toBe(false);
     expect(existsSync(join(claudeSkillsDir, "legacy-skill"))).toBe(true);
+  });
+
+  it("deploys selected skills from both folders of a tracked remote source", async () => {
+    const cache = join(testDir, "remote");
+    const standard = join(cache, "skills");
+    const alternate = join(cache, ".agents", "skills");
+    createSkill(standard, "first");
+    createSkill(alternate, "second");
+    createSkill(alternate, "unselected");
+    vi.spyOn(sourceIndex, "getSourceCacheDir").mockReturnValue(cache);
+    mockLoadState.mockReturnValue({
+      agents: [],
+      sources: [
+        {
+          url: "example/mixed",
+          type: "github",
+          skillsInstalled: ["first", "second"],
+          availableItems: [],
+          addedAt: new Date().toISOString(),
+        },
+      ],
+      mcpServers: [],
+      catalogVersion: "0.1.0",
+      skillSourceDirs: [
+        { label: "mixed-skills", path: standard },
+        { label: "mixed-.agents-skills", path: alternate },
+      ],
+    });
+
+    const result = await syncSkills({ quiet: true });
+
+    expect(result.bySource).toMatchObject({ "mixed-skills": 1, "mixed-.agents-skills": 1 });
+    expect(readlinkSync(join(claudeSkillsDir, "first"))).toBe(join(standard, "first"));
+    expect(readlinkSync(join(claudeSkillsDir, "second"))).toBe(join(alternate, "second"));
+    expect(existsSync(join(claudeSkillsDir, "unselected"))).toBe(false);
   });
 
   it("respects source priority (tasks.md > agentbrew > minsky)", async () => {
@@ -553,6 +589,26 @@ describe("syncSkills", () => {
     expect(entries).not.toContain("deleted-skill");
     // Real skill should be deployed
     expect(entries).toContain("debug");
+  });
+
+  // Issue #1920: when the agent's skills folder is itself a symlink (a common
+  // dotfiles setup), a relative link inside it resolves against the real folder.
+  it("keeps a working relative skill link when the skills folder is a symlink", async () => {
+    createSkill(minskySkillsDir, "debug");
+    const realSkillsDir = join(testDir, "dotfiles", "claude", "skills");
+    mkdirSync(realSkillsDir, { recursive: true });
+    createSkill(join(testDir, "dotfiles", "my-skills"), "mine");
+    symlinkSync(realSkillsDir, claudeSkillsDir);
+    symlinkSync("../../my-skills/mine", join(realSkillsDir, "mine"));
+    symlinkSync("../../my-skills/gone", join(realSkillsDir, "gone"));
+    expect(existsSync(join(claudeSkillsDir, "mine", "SKILL.md"))).toBe(true);
+
+    await syncSkills({ quiet: true });
+
+    expect(readlinkSync(join(claudeSkillsDir, "mine"))).toBe("../../my-skills/mine");
+    expect(existsSync(join(claudeSkillsDir, "mine", "SKILL.md"))).toBe(true);
+    expect(() => lstatSync(join(claudeSkillsDir, "gone"))).toThrow();
+    expect(readdirSync(claudeSkillsDir)).toContain("debug");
   });
 
   it("skips skills whose source disappeared between scan and deploy", async () => {
@@ -1054,6 +1110,21 @@ describe("cleanBrokenSymlinksGlobally — issue 3/4 of sync-idempotent-and-compl
     expect(existsSync(join(claudeSkillsDir, "live"))).toBe(true);
     expect(existsSync(join(claudeSkillsDir, "user-note.md"))).toBe(true);
     expect(() => lstatSync(join(claudeSkillsDir, "dead"))).toThrow();
+  });
+
+  it("keeps a working relative link when the skills folder is a symlink (#1920)", async () => {
+    const realSkillsDir = join(testDir, "dotfiles", "claude", "skills");
+    mkdirSync(realSkillsDir, { recursive: true });
+    createSkill(join(testDir, "dotfiles", "my-skills"), "mine");
+    symlinkSync(realSkillsDir, claudeSkillsDir);
+    symlinkSync("../../my-skills/mine", join(realSkillsDir, "mine"));
+    symlinkSync("../../my-skills/gone", join(realSkillsDir, "gone"));
+
+    const { cleanBrokenSymlinksGlobally } = await import("./skills-sync.js");
+    expect(cleanBrokenSymlinksGlobally()).toBe(1);
+
+    expect(existsSync(join(claudeSkillsDir, "mine", "SKILL.md"))).toBe(true);
+    expect(() => lstatSync(join(claudeSkillsDir, "gone"))).toThrow();
   });
 
   it("silently no-ops when no agent skill dirs exist on disk", async () => {

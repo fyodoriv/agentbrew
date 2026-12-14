@@ -1,5 +1,6 @@
-import { readFileSync, realpathSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // Node version guard — checked before any other setup so the message is always
@@ -23,6 +24,7 @@ import {
   formatHiddenCommands,
   formatUnlistedCommands,
   getHelpExamples,
+  matchSyncModules,
   shouldInstallAgentfileItems,
 } from "./cli-helpers.js";
 import { registerActionsCommand } from "./commands/cli-actions.js";
@@ -134,15 +136,15 @@ function configureProgramRoot(program: Command): void {
     })
     .hook("preSubcommand", (_thisCommand, subcommand) => {
       const isJson = process.argv.includes("--json");
+      const subcommandName = subcommand.name();
       const childToken = _thisCommand.args[1];
-      const nestedCommand =
-        subcommand.name() === "env"
-          ? subcommand.commands.find(
-              (command) => command.name() === childToken || command.aliases().includes(childToken),
-            )
-          : undefined;
-      if (!isJson && subcommand.name() !== "sync") {
-        printMotd(subcommand.name(), nestedCommand?.name() === "sanitize" ? console.error : console.log);
+      const nestedCommand = subcommand.commands.find(
+        (command) => command.name() === childToken || command.aliases().includes(childToken),
+      );
+      const route = `${subcommandName} ${nestedCommand?.name() ?? ""}`;
+      const dataOnStdout = route === "env sanitize" || route === "plugin migrate";
+      if (!isJson && subcommandName !== "sync") {
+        printMotd(subcommandName, dataOnStdout ? console.error : console.log);
       }
     })
     .configureHelp({
@@ -261,11 +263,24 @@ async function runSyncCommand(options: SyncCommandOptions): Promise<boolean> {
     const { readUpdateSkillRequests } = await import("./update-skill-policy.js");
     if (!readUpdateSkillRequests(options)) return false;
   }
-  if (!options.rollback) await handleSyncWorkspaces(options);
+  let selectedWorkspaceDir: string | undefined;
+  const selectedWorkspacePath = () => {
+    selectedWorkspaceDir = mkdtempSync(join(tmpdir(), "agentbrew-selected-workspace-"));
+    return join(selectedWorkspaceDir, "workspace-Agentfile.yaml");
+  };
+  try {
+    const outputPath = options.only !== undefined && !options.pull ? selectedWorkspacePath : undefined;
+    const agentfileBaseDir = options.rollback ? undefined : await handleSyncWorkspaces(options, outputPath);
+    return await runPreparedSync(options, agentfileBaseDir);
+  } finally {
+    if (selectedWorkspaceDir) rmSync(selectedWorkspaceDir, { recursive: true, force: true });
+  }
+}
+
+async function runPreparedSync(options: SyncCommandOptions, agentfileBaseDir?: string): Promise<boolean> {
   const early = await handleSyncEarlyExits(options);
   if (early) return early === "deployed";
   if (await refuseSyncOnLockDrift()) return false;
-  if (!options.dryRun) await emitNativePluginOutput();
 
   const syncOpts = {
     dryRun: options.dryRun,
@@ -275,8 +290,6 @@ async function runSyncCommand(options: SyncCommandOptions): Promise<boolean> {
     compact: !options.verbose,
   };
 
-  await handleSyncFirstRun(options);
-
   let modules = buildSyncModules(syncOpts);
   if (options.only) {
     const filtered = filterSyncModules(modules, options.only);
@@ -284,8 +297,12 @@ async function runSyncCommand(options: SyncCommandOptions): Promise<boolean> {
     modules = filtered;
   }
 
+  const syncModules = options.only === undefined ? undefined : modules.map(({ name }) => name);
+  if (!options.dryRun) await emitNativePluginOutput(syncModules);
+  await handleSyncFirstRun(options);
+
   const installAgentfileItems = shouldInstallAgentfileItems(options.only);
-  await handleSyncAgentfile(options, installAgentfileItems);
+  await handleSyncAgentfile(options, installAgentfileItems, syncModules, agentfileBaseDir);
   await handleSyncRecommended(options);
 
   const runnerOpts = {
@@ -294,7 +311,9 @@ async function runSyncCommand(options: SyncCommandOptions): Promise<boolean> {
     installAgentfileItems,
     dryRun: options.dryRun,
     agentfilePath: options.agentfile,
+    ...(agentfileBaseDir && { agentfileBaseDir }),
     authoritative: options.prune !== false,
+    ...(syncModules && { syncModules }),
   };
 
   if (options.sequential) {
@@ -306,10 +325,15 @@ async function runSyncCommand(options: SyncCommandOptions): Promise<boolean> {
 }
 
 /** In workspace mode, swap the base Agentfile for one merged with every per-repo Agentfile. */
-async function handleSyncWorkspaces(options: SyncCommandOptions): Promise<void> {
-  const { prepareWorkspaceAgentfile } = await import("./core/workspaces.js");
-  const merged = prepareWorkspaceAgentfile(options);
-  if (merged) options.agentfile = merged;
+async function handleSyncWorkspaces(
+  options: SyncCommandOptions,
+  outputPath?: () => string,
+): Promise<string | undefined> {
+  const workspace = await import("./core/workspaces.js");
+  const merged = workspace.prepareWorkspaceAgentfile(options, outputPath);
+  if (!merged) return undefined;
+  options.agentfile = merged;
+  return outputPath ? dirname(workspace.workspaceAgentfilePath()) : undefined;
 }
 
 /** "deployed": a pull ran its deploy step. "stopped": the run ended with no deploy (a rollback, an unknown `--only` name). */
@@ -328,6 +352,8 @@ async function handleSyncEarlyExits(options: SyncCommandOptions): Promise<"deplo
     // Agentfile newly requests.
     await installAgentfileItemsBeforePull(applied, options);
     await update({
+      // The apply step owns pruning for this pull, including workspace and explicit policies.
+      pruneGlobalAgentfileSkills: false,
       dryRun: options.dryRun ?? false,
       ...(options.only ? { only: options.only } : {}),
       ...(applied?.skillsToInstall.length ? { requestedSkills: applied.skillsToInstall } : {}),
@@ -383,11 +409,14 @@ async function refuseSyncOnLockDrift(): Promise<boolean> {
   return refuseLockDrift(getStateSources(state));
 }
 
-/** Native Claude Code plugin output for v2 plugins, side by side with file rendering (#208 step 8). */
-async function emitNativePluginOutput(): Promise<void> {
+/** Publish the native marketplace when needed. Keep redaction current for every live sync. */
+async function emitNativePluginOutput(syncModules?: readonly string[]): Promise<void> {
   try {
-    const { emitClaudeNative } = await import("./plugins/claude-native.js");
-    emitClaudeNative();
+    if (!syncModules || syncModules.some((name) => name === "hooks" || name === "mcp" || name === "rules")) {
+      const { emitClaudeNative } = await import("./plugins/claude-native.js");
+      if (syncModules) emitClaudeNative({ skipEmptyPublication: true });
+      else emitClaudeNative();
+    }
     const { writeRedactPatterns } = await import("./plugins/leak-audit.js");
     writeRedactPatterns();
   } catch (e) {
@@ -406,13 +435,21 @@ async function handleSyncFirstRun(options: SyncCommandOptions): Promise<void> {
   }
 }
 
-async function handleSyncAgentfile(options: SyncCommandOptions, installAgentfileItems: boolean): Promise<void> {
+async function handleSyncAgentfile(
+  options: SyncCommandOptions,
+  installAgentfileItems: boolean,
+  syncModules?: readonly string[],
+  agentfileBaseDir?: string,
+): Promise<void> {
   if (!options.agentfile) return;
+  if (agentfileBaseDir && !options.dryRun) mkdirSync(agentfileBaseDir, { recursive: true, mode: 0o700 });
   await applyAgentfileAndInstall(options.agentfile, {
     installRequestedItems: installAgentfileItems,
     dryRun: options.dryRun,
     // `--no-prune` must also stop the Agentfile apply from pruning state-backed lists.
     authoritative: options.prune !== false,
+    ...(syncModules && { syncModules }),
+    ...(agentfileBaseDir && { agentfileBaseDir }),
   });
 }
 
@@ -429,7 +466,7 @@ function registerSyncCommand(program: Command): void {
     .description(
       "Detect agents (first run) + install recommended catalog items + deploy MCP, rules, commands, skills to every agent (repairs drift)",
     )
-    .option("--dry-run", "Preview changes without applying")
+    .addOption(new Option("--dry-run", "Preview changes without applying").conflicts("rollback"))
     .option("--no-prune", "Keep stale items in agent configs (default: prune)")
     .option(
       "--no-recommended",
@@ -578,6 +615,19 @@ export function recordCommandEventAtExit(code: number): void {
   closeCommandEvent(code === 0);
 }
 
+/** Refuse invalid sync input before startup or command event handling. */
+function refuseInvalidSyncSelection(program: Command, action: Command): void {
+  const only = action.opts<SyncCommandOptions>().only;
+  if (only === undefined) return;
+  const result = matchSyncModules(buildSyncModules({}), only);
+  if ("error" in result) {
+    program.error(`${result.error}\n${result.hint}`, {
+      code: "commander.invalidArgument",
+      exitCode: 1,
+    });
+  }
+}
+
 /**
  * One content-free `command` event per command run: the top-level command
  * name (never an argument), ok, and wall time. Every command passes through here.
@@ -587,6 +637,7 @@ function recordCommandEvents(program: Command): void {
     let top = action;
     while (top.parent && top.parent !== program) top = top.parent;
     if (top.name() === "sync") {
+      refuseInvalidSyncSelection(program, action);
       for (const item of checkCliBuildDrift()) console.warn(`⚠ ${item.detail}`);
       if (!process.argv.includes("--json")) printMotd("sync");
     }

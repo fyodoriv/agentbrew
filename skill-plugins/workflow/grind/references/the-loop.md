@@ -3,7 +3,7 @@
 
 ```
 ┌──────────────────────────────────────────────────┐
-│  0a. ANALYZE — read past taskgrind logs          │
+│  0a. ANALYZE — read past run outcomes            │
 │  0b. DETECT — identify project type & commands   │
 │  1. TIDY — merge dangling PRs, clean stale state │
 │  2. CHECK QUEUE — are there actionable tasks?    │
@@ -38,32 +38,32 @@ inventing test-writing tasks that produce commits without advancing the roadmap.
 
 ### Phase 0a: ANALYZE PAST GRINDS
 
-Before doing anything else, read the taskgrind logs for this repo to learn from
-prior sessions. This takes 30 seconds and prevents repeating mistakes.
+Before doing anything else, look at what earlier runs did in this repo. This
+takes 30 seconds and prevents repeating mistakes.
 
 ```bash
-# Find all grind logs for the current repo (filter by repo= header)
-repo_path=$(pwd)
-grep -l "repo=$repo_path" /tmp/taskgrind-*.log 2>/dev/null | sort | tail -5
+git log --since=2.days --oneline | head -30       # what shipped
+rg -n 'Blocked by\*\*: attempted' TASKS.md        # tasks that hit the stuck cap
+gh pr list --author @me --state open               # PRs left open
 ```
 
-For each matching log, extract the structured data:
+Also read the last session report if the run left one (the final message of
+the previous `/loop` or `/goal` pass, or a `claude -p` log you redirected).
 
-```bash
-# Parse session outcomes from a log file
-grep -E 'session=.*ended|grind_done|stall_warning|stall_bail|git_sync failed' "$log_file"
-```
+Classify each earlier pass by its main arc (Roth, "543 Hours",
+https://michael.roth.rocks/research/543-hours/): Release, Feature, Build,
+Quick, Debug, Idle, Sweep, Review. Many Debug or Idle arcs in a row mean the
+queue needs splitting or unblocking before more passes.
 
 **What to look for and what to do:**
 
 | Pattern | Signal | Action |
 |---------|--------|--------|
-| `shipped=0` on 3+ consecutive sessions | Agent stalled on hard tasks | Check which tasks were in the queue then — are they still there? If so, decompose them NOW in Phase 4 |
-| `stall_bail` | Marathon gave up | The tasks that stalled the marathon are likely still in TASKS.md. Prioritize decomposing them |
-| `git_sync failed` | Agent left repo on wrong branch | Already fixed in taskgrind, but if you see it, verify you're on main |
-| `tasks_after > tasks_before` | Session added tasks without completing any | Sweep-generated busywork — don't repeat this. Skip sweep, go to Phase 4 |
-| `duration=` < 60s on real sessions | Sessions crashing fast | Check for broken verify gate, missing dependencies, or env issues |
-| Many sessions, low total shipped | Poor efficiency | Focus on small, shippable tasks — decompose aggressively |
+| No task commits over several passes | Agent stalled on hard tasks | Decompose the tasks still in the queue NOW in Phase 4 |
+| Tasks marked `attempted 3 times` | Stuck-task cap hit | Decompose them or record the real blocker |
+| Open PRs or a feature branch checked out | Last pass did not hand off | Merge or close them, return to the default branch |
+| Queue grew, nothing shipped | Sweep-generated busywork | Skip sweep, go to Phase 4 |
+| Many passes, few tasks shipped | Poor efficiency | Focus on small, shippable tasks — decompose aggressively |
 
 **Turn findings into tasks:** If the log reveals a repo-specific pattern that caused
 stalling (e.g., "sessions 3-10 all stalled at 19 tasks"), add a P1 task to TASKS.md:
@@ -72,12 +72,12 @@ stalling (e.g., "sessions 3-10 all stalled at 19 tasks"), add a P1 task to TASKS
 - [ ] Decompose remaining P0 tasks into shippable sub-tasks
   **ID**: decompose-stalled-epics
   **Tags**: grind, productivity
-  **Details**: taskgrind log shows sessions stalled after shipping easy tasks.
+  **Details**: past grind passes stalled after shipping easy tasks.
     Remaining tasks are large epics that need decomposition before the next grind.
   **Acceptance**: Every P0/P1 task is either one-commit-sized or has sub-tasks
 ```
 
-Then commit: `chore: add tasks from grind log analysis`
+Then commit: `chore: add tasks from grind run analysis`
 
 **Skip this phase** if no logs exist for this repo (first-ever grind).
 
@@ -157,6 +157,25 @@ For **each** PR, escalate through every strategy until it merges:
    - In org/work/product repos outside explicitly approved families, do **not** try `--admin`, REST merge bypasses, branch-protection bypasses, or any force-merge path. Leave the PR open and log the exact review/check blocker.
 6. **If all allowed strategies fail**: log the PR number and reason, move to the next PR.
    Do NOT close the PR — it has code worth saving.
+
+**Poll, then squash.** After a push, poll until the PR is mergeable and clean:
+`gh pr view <n> --json state,mergeStateStatus`. Run polling in the background.
+Stop on `DIRTY` (rebase needed). On `CLEAN`, run
+`gh pr merge <n> --squash --delete-branch`.
+
+**Never close a PR to empty the queue.** A close is valid only when the work is
+already on `main` (an empty diff after rebasing onto `origin/main`) or the owner
+says so for that PR. "Preserved in PR history" and "tracked by a task" are not
+reasons.
+
+**Checks before any admin merge.** All of them must hold:
+1. `gh pr view <n> --json mergeable,mergeStateStatus` shows `MERGEABLE` and `BLOCKED` (not `UNSTABLE`).
+2. Every pending or failed check is review-shaped (approval, code owner), not CI, lint, or tests.
+3. `gh pr checks <n>` shows no failing check.
+
+**Check what landed.** After a squash merge, compare
+`gh pr view <n> --json files --jq '.files[].path'` with your local
+`git show <sha> --stat`. A missing file needs its own PR.
 
 **Do not skip PRs because they look hard.** Every open PR is unshipped work.
 Fight for each one before moving on.
@@ -323,7 +342,7 @@ tasks → make zero roadmap progress. Decompose and implement instead.
 
 #### 4e. Claim and implement
 
-Add your identity to the task line: `- [ ] Task description (@devin)`
+Add your identity to the task line: `- [ ] Task description (@claude)`
 
 Create a branch (if repo convention requires it — check AGENTS.md):
 ```bash
@@ -334,6 +353,21 @@ Some repos commit directly on `main` — check AGENTS.md first.
 
 Follow the task's **Details**, **Files**, and **Acceptance** criteria.
 Make minimal, focused edits — fix the root cause, not the symptom.
+
+Before any worker or subagent starts, pick the route with the shared task
+rule in `run-goal` `references/orca-workers.md` (Tasks):
+
+1. `ORCA_AGENT_SESSION_ID` not set: native route, no Orca call.
+2. The owner said "no workers", or the line `orca_workers: off` is in the
+   owner's rules or the repo's `AGENTS.md`: native route.
+3. The Orca CLI does not run: native route. Else the Orca route.
+
+Orca route: use Orca workers (the `orchestration` skill) when the task has
+2 or more independent parts or needs a cross-agent review. A required
+cross-agent review wins over size: a single-file task that needs one gets
+one Orca review worker. Any other small single-file task stays inline.
+Native route: unchanged. Read-only exploration subagents stay allowed on
+both routes. Then verify (4f) and ship (4g) as usual.
 
 **Browser tasks** — tasks tagged with `portal`, `browser`, `visual`, `ux`, `plugin`, or
 tasks whose Details mention URLs, portals, web UIs, or "verify in browser" are browser tasks.

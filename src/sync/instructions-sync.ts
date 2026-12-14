@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, symlinkSync, unlinkSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, symlinkSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type { Context } from "../core/context.js";
 import { createContext } from "../core/context.js";
@@ -6,14 +6,14 @@ import { errorMessage } from "../core/errors.js";
 import type { Logger } from "../core/logger.js";
 import { logSkipped } from "../core/logger.js";
 import type { Manifest } from "../manifest.js";
-import { loadManifest, saveManifest, writeIfChanged } from "../manifest.js";
+import { contentHash, loadManifest, saveManifest, writeIfChanged } from "../manifest.js";
 import { CANONICAL_INSTRUCTIONS_PATH } from "../paths.js";
 import { loadState } from "../state.js";
 import type { AgentConfig, SyncOptions } from "../types.js";
 import { AGENT_DEFINITIONS } from "../types.js";
 import { expandHome } from "../utils.js";
 import type { HelperScriptResult } from "./helper-scripts.js";
-import { OPENCODE_PLUGIN_DIR, OPENCODE_PLUGIN_SOURCES, syncHelperScripts } from "./helper-scripts.js";
+import { syncHelperScripts, syncOpenCodePlugin } from "./helper-scripts.js";
 import {
   DEFAULT_TOKEN_WARNING_THRESHOLD,
   estimateTokens,
@@ -22,6 +22,7 @@ import {
   mergeInstructionsWithManagedSection,
   usesAgentsMdStandardPath,
 } from "./instructions-content.js";
+import { extractManagedSection, wrapManaged } from "./rules-sync.js";
 
 // Re-export all content helpers so existing imports keep working
 export {
@@ -37,15 +38,24 @@ export {
 } from "./instructions-content.js";
 
 /**
- * Resolve the agentbrew project root directory. Handles three cases:
- * - AGENTBREW_DIR env var (tests and explicit config)
- * - dist/ layout: templates/ copied alongside cli.js by tsup
+ * Pick the agentbrew root that holds `templates/` for code running in
+ * `moduleDir`, in this order:
+ * - the git checkout around a built `dist/`: `git pull` updates its
+ *   templates, but `dist/templates` stays a copy from the last build (#1495)
+ * - dist/ layout with no checkout around it: templates/ copied beside cli.js by tsup
  * - dev layout: two dirs up from src/sync/
  */
+export function projectRootFor(moduleDir: string): string {
+  const parent = resolve(moduleDir, "..");
+  const hasTemplates = (root: string) => existsSync(join(root, "templates", "AGENTS.md"));
+  if (existsSync(join(parent, ".git")) && hasTemplates(parent)) return parent;
+  const candidates = [resolve(moduleDir), resolve(moduleDir, "..", "..")];
+  return candidates.find(hasTemplates) ?? candidates[1];
+}
+
+/** The agentbrew root: AGENTBREW_DIR (tests and explicit config) first, then {@link projectRootFor}. */
 function resolveProjectRoot(): string {
-  if (process.env.AGENTBREW_DIR) return process.env.AGENTBREW_DIR;
-  const candidates = [resolve(import.meta.dirname), resolve(join(import.meta.dirname, "..", ".."))];
-  return candidates.find((candidate) => existsSync(join(candidate, "templates", "AGENTS.md"))) ?? candidates[1];
+  return process.env.AGENTBREW_DIR || projectRootFor(import.meta.dirname);
 }
 
 /** Get the path to the canonical AGENTS.md instructions file. */
@@ -110,40 +120,40 @@ export function getCanonicalInstructionsPath(): string {
   return expandHome(CANONICAL_INSTRUCTIONS_PATH);
 }
 
-/** True when a symlink at `linkPath` resolves to `canonicalPath`. */
-function isSymlinkTo(linkPath: string, canonicalPath: string): boolean {
-  if (!existsSync(linkPath)) return false;
+/** Identify the standard instruction paths Agentbrew may manage. */
+export function inspectInstructionsPath(
+  targetPath: string,
+  canonicalPath: string,
+): "missing" | "canonical-link" | "separate" {
   try {
-    if (!lstatSync(linkPath).isSymbolicLink()) return false;
-    const rawTarget = readlinkSync(linkPath);
-    const resolved = rawTarget.startsWith("/") ? rawTarget : resolve(dirname(linkPath), rawTarget);
-    return resolved === canonicalPath;
+    const entry = lstatSync(targetPath, { throwIfNoEntry: false });
+    if (!entry) return "missing";
+    if (!entry.isSymbolicLink()) return "separate";
+    const rawTarget = readlinkSync(targetPath);
+    const resolved = rawTarget.startsWith("/") ? rawTarget : resolve(dirname(targetPath), rawTarget);
+    return resolved === canonicalPath ? "canonical-link" : "separate";
   } catch (e) {
-    logSkipped("instructions-sync/isSymlinkTo", e);
-    return false;
+    logSkipped("instructions-sync/inspectInstructionsPath", e);
+    return "separate";
   }
 }
 
-/** Pick existing file content to seed the canonical merge (canonical first, then any target). */
-function readExistingForCanonicalMerge(
-  canonicalPath: string,
+function firstManagedRules(
   targets: ReadonlyArray<Omit<AgentConfig, "detected">>,
+  manifest: Manifest,
 ): string | undefined {
-  if (existsSync(canonicalPath)) {
-    try {
-      return readFileSync(canonicalPath, "utf-8");
-    } catch (e) {
-      logSkipped("instructions-sync/readCanonical", e);
-    }
-  }
   for (const agent of targets) {
     const targetPath = expandHome(agent.rulesFile ?? "");
-    if (!existsSync(targetPath) || isSymlinkTo(targetPath, canonicalPath)) continue;
+    const recorded = manifest.hashes[targetPath];
+    if (!recorded) continue;
     try {
-      if (!lstatSync(targetPath).isFile()) continue;
-      return readFileSync(targetPath, "utf-8");
+      if (!lstatSync(targetPath, { throwIfNoEntry: false })?.isFile()) continue;
+      const deployed = readFileSync(targetPath, "utf-8");
+      if (contentHash(deployed) !== recorded) continue;
+      const managed = extractManagedSection(deployed);
+      if (managed) return wrapManaged(managed);
     } catch (e) {
-      logSkipped(`instructions-sync/readExisting/${agent.name}`, e);
+      logSkipped("instructions-sync/firstManagedRules", e);
     }
   }
   return undefined;
@@ -157,7 +167,9 @@ function syncCanonicalInstructions(
 ): SyncResultItem {
   const canonicalPath = getCanonicalInstructionsPath();
   try {
-    const existing = readExistingForCanonicalMerge(canonicalPath, targets);
+    const existing = existsSync(canonicalPath)
+      ? readFileSync(canonicalPath, "utf-8")
+      : firstManagedRules(targets, manifest);
     const merged = mergeInstructionsWithManagedSection(content, existing);
 
     if (dryRun) {
@@ -204,18 +216,19 @@ function ensureInstructionsSymlink(
 ): SyncResultItem {
   const targetPath = expandHome(agent.rulesFile ?? "");
   try {
-    if (isSymlinkTo(targetPath, canonicalPath)) {
-      return { name: agent.name, changed: false };
+    const kind = inspectInstructionsPath(targetPath, canonicalPath);
+    if (kind === "canonical-link") return { name: agent.name, changed: false };
+    if (kind === "separate") {
+      return {
+        name: agent.name,
+        changed: false,
+        error: "Existing instructions kept. Link adoption requires an unused file path.",
+      };
     }
 
-    if (dryRun) {
-      return { name: agent.name, changed: true };
-    }
+    if (dryRun) return { name: agent.name, changed: true };
 
     mkdirSync(dirname(targetPath), { recursive: true });
-    if (existsSync(targetPath)) {
-      unlinkSync(targetPath);
-    }
     symlinkSync(canonicalPath, targetPath);
     return { name: agent.name, changed: true };
   } catch (err) {
@@ -338,19 +351,9 @@ function syncAndReportHelperScripts(
   log: Logger,
   options: HelperScriptReportOptions,
 ): { summaryParts: string[]; errors: number } {
-  const results = syncHelperScripts({ projectRoot: resolveProjectRoot(), manifest, dryRun: options.dryRun });
-  // OpenCode installed: deploy its plugins (claude-hooks runs Claude Code hooks there).
-  if (existsSync(dirname(expandHome(OPENCODE_PLUGIN_DIR)))) {
-    results.push(
-      ...syncHelperScripts({
-        projectRoot: resolveProjectRoot(),
-        manifest,
-        dryRun: options.dryRun,
-        targetDir: expandHome(OPENCODE_PLUGIN_DIR),
-        sources: OPENCODE_PLUGIN_SOURCES,
-      }),
-    );
-  }
+  const projectRoot = resolveProjectRoot();
+  const results = syncHelperScripts({ projectRoot, manifest, dryRun: options.dryRun });
+  results.push(...syncOpenCodePlugin(projectRoot, manifest, options.dryRun));
   for (const result of results) {
     const line = describeHelperScript(result, log, options);
     if (line && !options.quiet) log.log(line);
@@ -423,9 +426,7 @@ function getInstructionsTargets(): Array<Omit<AgentConfig, "detected">> {
 
 /** Deploy AGENTS.md to all agent instruction files, generate context files, and install the helper scripts AGENTS.md calls. */
 export async function syncInstructions(options?: SyncOptions, ctx?: Partial<Context>): Promise<InstructionsSyncResult> {
-  const quiet = options?.quiet ?? false;
-  const verbose = options?.verbose ?? false;
-  const dryRun = options?.dryRun ?? false;
+  const { quiet = false, verbose = false, dryRun = false } = options ?? {};
   const log = ctx?.logger ?? createContext({ quiet, compact: options?.compact }).logger;
 
   const content = loadInstructions();
@@ -476,7 +477,7 @@ export async function syncInstructions(options?: SyncOptions, ctx?: Partial<Cont
   });
   const scriptReport = syncAndReportHelperScripts(manifest, log, { quiet, verbose, dryRun });
 
-  if (!sharedManifest) saveManifest(manifest);
+  if (!sharedManifest && !dryRun) saveManifest(manifest);
 
   if (!quiet) {
     const totalErrors = agentReport.errors + contextReport.errors + scriptReport.errors;

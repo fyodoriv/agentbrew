@@ -29,6 +29,7 @@ for c in "npx vitest run src/x.test.ts" "vitest" "npm test" "npm t" "npm run tes
          "npm run test:real-e2e" "npm run verify" "npm run verify:changed" "npm run check:oss" \
          "pnpm test" "yarn test:all" "node --test scripts/x.test.mjs" "npx playwright test" \
          "bash scripts/verify.sh" "bash scripts/run-hook-fixtures.sh" "heavy-run npm run verify" \
+         "heavy-run --no-pause npm run verify" \
          "NO_CACHE=1 npm run verify" "npm run lint && npm test" "cd sub && npx vitest run" \
          "npm --prefix . run test:all" "npm test | tail -5"; do
   check 2 "$c"
@@ -66,6 +67,14 @@ check 0 "npm test" "$CHECKOUT" "AGENTBREW_ALLOW_LOCAL_TESTS=1"
 check 0 "npm test" "$CHECKOUT" "HOOK_BYPASS_BLOCK_LOCAL_TESTS=1"
 # Setting it in the command text does not opt out.
 check 2 "AGENTBREW_ALLOW_LOCAL_TESTS=1 npm test"
+
+# The block message points at a CI watch by run ID, not a racy PR-checks watch.
+msg=$(jq -nc --arg d "$CHECKOUT" '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:"npm test"},cwd:$d}' | bash "$SCRIPT" 2>&1 >/dev/null)
+for want in 'gh run list --repo fyodoriv/agentbrew --workflow CI --commit "$(git rev-parse HEAD)"' \
+            'ci-watch-fail-fast.sh <run-id> --repo fyodoriv/agentbrew'; do
+  grep -Fq -- "$want" <<<"$msg" || { echo "FAIL: block message lacks: $want"; FAIL=1; }
+done
+if grep -Fq -- '--watch' <<<"$(grep -F 'gh pr checks' <<<"$msg")"; then echo "FAIL: block message still suggests gh pr checks --watch"; FAIL=1; fi
 
 [ "$FAIL" = 0 ] && echo "block-local-tests: all passed"
 exit $FAIL

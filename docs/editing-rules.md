@@ -16,12 +16,13 @@ Other files cite these numbers, so never renumber them.
 8. **company content lives in the company plugin repo** — Org-specific content ships in a separate `agentbrew-<org>` repo as a signed company plugin (`agentbrew-plugin.yaml`, see `src/plugins/`). agentbrew 1.0 removed team overlays and the `catalog-overlay.yaml` merge. NEVER mix org-specific logic into shared code paths, never copy skill content into agentbrew (curator, not host — see `docs/VISION.md`), never add org-specific entries to `src/catalog.yaml`. This includes catalog entries whose `command:` / `url:` / `args:` refer to org-internal infrastructure — SSO-gated `*.api.example.com` URLs, a local auth proxy, internal-only entrypoints, or any MCP requiring a proprietary desktop app or marketplace entitlement. Those entries belong in the `agentbrew-<org>` company plugin. Generic transport features (e.g. HTTP `url:` field on `CatalogMcpServer`) ARE shared because any HTTP MCP — org or not — benefits; that's a transport-shape change, not org-specific content. **The cross-agent rule that gets synced to every agent's instruction file lives in [`templates/AGENTS.md`](templates/AGENTS.md) under "Org-overlay routing (agentbrew + dotfiles family) — IRON LAW"; that's where the routing table, detection regex, and per-class disposition for every agent on every machine are defined. This file's rule #8 is the agentbrew-repo-specific elaboration of that cross-agent rule.**
 8a. **New skills go to a source repo or `skill-plugins/workflow/`, not `skill-plugins/dev/`.** Per VISION.md "Curator, not host", agentbrew references upstream skill content; it does not duplicate it. Owner decision 2026-10-07: the owner's opt-in workflow skills (formerly the `fyodoriv/dev-skills` repo) live in `skill-plugins/workflow/`. They install only when selected by name (catalog `source: fyodoriv/agentbrew` or an Agentfile `skills:` list), never by default, and each records provenance in `skill-plugins/workflow/SOURCES.md`. The built-ins under `skill-plugins/dev/` are a narrow exception: skills that document agentbrew itself (`agentbrew-*`, `agentfile-init`, `sync-agent-config`, `load-project-context`) stay built-in permanently because they have nowhere else to live. Everything else is a migration candidate — see `skill-plugins/dev/README.md` for the bucket list. A PR that adds a new SKILL.md under `skill-plugins/dev/` is rejected unless it documents an agentbrew-specific concern; everything else commits to a source repo and lands in agentbrew via a `catalog.yaml` pointer (or a company plugin for org-specific content). The catalog header comment in `src/catalog.yaml` covers the decision tree; the `skill-plugins/dev/README.md` table flags each existing built-in as permanent or migration-candidate.
 8b. **Career-data features belong to careerbrew.** agentbrew deploys agent config for work in any repo. A feature that reads or writes a user's career data, such as a standup report or a daily status update, belongs to careerbrew, not to agentbrew's catalog, built-in skills, or `~/.config/agentbrew/`. agentbrew only deploys careerbrew's commands from careerbrew's own source. The same holds for any repo that owns a command: never hand-copy it into `~/.config/agentbrew/commands/`. Declare the repo's command folder in its `Agentfile.yaml` (`commands: [./commands]`) and let `agentbrew sync` deploy it. A hand copy is a second source with no owner, and it drifts from the repo's version. README "Commands that a repo owns" has the user steps.
+8c. **New workflows are plain `SKILL.md` folders; add no command-to-skill generator.** The [Agent Skills folder format](https://agentskills.io/specification) is shared across agents, so a workflow written as a skill folder (`SKILL.md` plus optional `references/` and `scripts/`) needs no per-agent transform. Write a new workflow as a skill folder in a source repo or `skill-plugins/workflow/` (rule 8a). Do not write it as a command file that a generator turns into a skill, and do not add a generator for another agent. The existing Codex bridge (`src/sync/codex-command-skills.ts`, which wraps each command as a native Codex skill) is frozen: keep it working for the commands that exist, and add no features to it. Nothing is deleted by this rule. Exception: when a needed agent cannot read a plain skill folder, record the gap in [`docs/support-matrix.md`](support-matrix.md) and keep a bridge for that agent only. Track the rule with `git log --since=4.weeks --oneline -- src/commands/ src/sync/commands-*` (issue #1648).
 9. **Keep the external API small** — merge overlapping commands, hide advanced ones. A user should never wonder which overlapping command to run. Add a new visible command only when it solves a distinct user problem that no existing command covers.
 10. **Tickets are prompts** — task descriptions are agent prompts. Write outcome-shaped tasks ("users can do X") not implementation-shaped issues ("add flag Y to command Z"). Include the why. Never fragment into atomic technical issues upfront — assign the biggest piece justifiable and let the agent decompose. ([dheer.co/tickets-are-prompts](https://dheer.co/tickets-are-prompts/))
-11. **Always scout and record** — every PR must include scouted tasks in TASKS.md. While implementing, look for bugs, missing tests, stale docs, dead code, and security issues in files you touch. Record them as new TASKS.md entries (P1–P3) in the same commit. An empty scout log means you weren't paying attention.
+11. **Always scout and record** — every PR must come with scouted tasks, filed as GitHub issues. While implementing, look for bugs, missing tests, stale docs, dead code, and security issues in files you touch. File them as new issues (`gh issue create --label tasks.md --label priority/P1`..`P3`). An empty scout log means you weren't paying attention.
 12. **A ticket is optional** — github.com has no Jira check. PR titles use `type: description`. Add a ticket key (`type: description PROJ-XXX`) only when a real ticket exists. Never invent a ticket number.
 13. **Global git hooks are active** — `~/apps/dotfiles/git-hooks/` contains `pre-commit` (secret scanning) and `commit-msg` (conventional commits enforcement). Commit messages MUST match `type(scope): description` or `type: description` (≤72 chars first line). Multi-line messages work if the first line matches. If a hook blocks silently, check with `bash -x ~/apps/dotfiles/git-hooks/commit-msg .git/COMMIT_EDITMSG`. Never use `core.hooksPath=/dev/null` — fix the message instead.
-14. **Publishing requires explicit per-action approval** — any task step that would publish, send, or broadcast to a destination outside `fyodoriv/agentbrew` is blocked until the user explicitly approves that specific action in the current session. Covered: `npm publish`, `gh release create`, creating/commenting/reviewing PRs or issues at ANY external repo (public or private, including any other org's repos), Slack / Teams / email, Jira, pushing to any `github.com/*` repo other than `fyodoriv/agentbrew`, or registering on `skills.sh`. Research, reading, drafting PR bodies, and local testing are NOT publishing. Approval to CLAIM a task is NOT approval to PUBLISH — ask fresh approval at the publish moment. The full policy lives in the file-level `<!-- policy: PUBLISHING REQUIRES EXPLICIT PER-ACTION APPROVAL -->` comment at the top of [`TASKS.md`](TASKS.md); the global External Communication Ban in the global agent instructions covers the same ground.
+14. **Publishing requires explicit per-action approval** — any task step that would publish, send, or broadcast to a destination outside `fyodoriv/agentbrew` is blocked until the user explicitly approves that specific action in the current session. Covered: `npm publish`, `gh release create`, creating/commenting/reviewing PRs or issues at ANY external repo (public or private, including any other org's repos), Slack / Teams / email, Jira, pushing to any `github.com/*` repo other than `fyodoriv/agentbrew`, or registering on `skills.sh`. Research, reading, drafting PR bodies, and local testing are NOT publishing. Approval to CLAIM a task is NOT approval to PUBLISH — ask fresh approval at the publish moment. This rule is the full policy; the global External Communication Ban in the global agent instructions covers the same ground.
 15. **Never mock `expandHome` as pure identity when the code under test writes files.** An identity mock (`expandHome: (p) => p`) leaks literal `~` paths into `writeFileSync` / `symlinkSync` / `mkdirSync`, which the OS then resolves against cwd, producing a `./~/` directory in the repo. This pollutes `biome check`, `git status`, and future test runs. Safe alternatives: (a) a tmpdir pattern — mock `expandHome` as `(p) => p.replace(/^~/, mockHome)` where `mockHome` is a `vi.hoisted()` tmpdir created in `beforeAll` and deleted in `afterAll` (see [`src/lint.test.ts:58`](src/lint.test.ts), [`src/sync/skills-sync.test.ts`](src/sync/skills-sync.test.ts)); (b) mock the filesystem-writing callee directly (`vi.mock('./shell-hook.js', ...)` — see [`src/init.test.ts`](src/init.test.ts)). When in doubt, prefer (b) — it's cheaper than managing tmpdirs. The pollution guard (`./~/` exclusion) was removed from `biome.json` once the identity-mock leaks were fixed; adding a new identity mock will re-break verify.
 16. **Performance is a gate** — `npm run perf:gate` must pass. It times each command in `scripts/perf-budget.tsv` in your tree and at the merge-base in the same run. A tracked command may get at most 10% slower in a PR (and never above its ceiling). A new hot-path command joins the budget file in the PR that adds it. An intended larger step needs a `PERF_GATE_ALLOW=<name>:<reason>` line, which the next PR removes. Details: [`docs/observability.md`](observability.md#performance-gate).
 
@@ -43,6 +44,7 @@ fails when a rule has no row or a named file is missing.
 | 8 | Test `src/oss/no-internal-refs.test.ts` and the global pre-push leak gate. |
 | 8a | Advisory: a new skill's home is a review decision. |
 | 8b | Advisory: whether a feature handles career data, and where a command's source lives, are review decisions. |
+| 8c | Test `src/docs/command-skill-generator-freeze.test.ts` (fails when a source file outside the frozen Codex bridge mentions command skills). |
 | 9 | Advisory: whether a command solves a distinct problem is a review decision. |
 | 10 | Advisory: `scripts/lint-tasks-stability.mjs` and the rule-9 lint check task fields, not outcome wording. |
 | 11 | Advisory: whether a PR scouted enough cannot be checked. |
@@ -95,7 +97,7 @@ no hardcoded secret may reach the repo.** Full design lives in
    pull request ([`docs/ci.md`](ci.md)). Run `npm run verify:changed` before
    a push; run the full gate locally only when Actions is off.
    The CI workflow (`.github/workflows/oss-readiness.yml`) runs the
-   no-internal-refs test and a private-email check on every pull request.
+   public-release privacy checks and a private-email check on every pull request.
    A hosted runner has no private-pattern file, so the local gates stay
    the authority for leaks ([`docs/ci.md`](ci.md)).
 
@@ -103,12 +105,20 @@ no hardcoded secret may reach the repo.** Full design lives in
 [`src/oss/no-internal-refs.test.ts`](src/oss/no-internal-refs.test.ts).
 Update the overlay file to extend coverage.
 
+Run `npm run check:oss` to check the tracked checkout before a public
+release. The release preflight runs the same check. It reports literal
+home-directory names in shell or JS/TS source and Markdown, and direct JS/TS
+`fetch` calls with a body and a literal non-loopback HTTP destination.
+Findings show the file and line. Use a relative path or the platform home
+API for real paths, and use `example` for a user name in a sample path.
+The upload check blocks these direct calls without running them. Dynamic
+URLs need separate review. The local check reads tracked files in the
+working checkout. Hosted CI checks its own checkout of the change.
+
 ## Command and gotcha details
 
 `AGENTS.md` has a size limit, so it keeps these lines short. The full facts:
 
-- **Rule lints**: `npm run lint:rules` skips when it finds no Minsky checkout.
-  It looks in `AGENTBREW_MINSKY_DIR`, then in `~/apps/tooling/minsky`.
 - **Tests for the diff**: `npm test` runs `vitest related` on the changed
   files. It does not take a folder.
 - **Full gate**: the cache of `npm run verify` is shared between worktrees and
@@ -118,8 +128,8 @@ Update the overlay file to extend coverage.
 - **Repo checkup**: its speed step is the speed review of
   [`docs/agent-perf.md`](agent-perf.md).
 - **Fast gate order**: `git diff --check "$base"` runs first, then
-  `npx --yes @tasks-md/lint@0.10.2 --require-prereg TASKS.md`, before the later
-  checks.
+  the task lints (`@tasks-md/lint` runs only while a `TASKS.md` exists), before
+  the later checks.
 - **`src/cli.test.ts` timeout under load**: re-run that file first, before you
   look for another cause.
 - **`jks-js` stub**: it stays until upstream fixes the `node-forge` dependency.
@@ -151,7 +161,7 @@ Do not write counts of tests, files, lines, agents, skills, commands, servers, o
 | Test | What it scans |
 | --- | --- |
 | `src/docs/agent-count-claims.test.ts` | User-facing prose in README, VISION, MILESTONES, COMPETITION, AGENTS, CONTRIBUTING, `src/catalog.yaml`, `package.json` — agent-count phrases in Agentbrew-facing narrative and selected table cells. Historical external measurements may use a nearby `<!-- agent-count-allowlist: reason -->` comment. |
-| `src/docs/volatile-count-claims.test.ts` | Root user-facing docs (including `TASKS.md`, `CHANGELOG.md`, `RECURRING.md`), user stories, and every shipped `skill-plugins/**/SKILL.md` for volatile inventory counts (agents, skills, carve-outs, delegation boundaries, etc.). Skips HTML comments, fenced code, and `<!-- *:start/end -->` generated blocks. Every comment and JSDoc line under `src/**/*.ts` via `src/docs/volatile-count-scan.ts`. For an archived measurement, put `volatile-count-allowlist: reason` on its own line immediately before it. Meaningful thresholds stay (for example `≤500 lines`, `under 500 lines`, version/date/ID literals). |
+| `src/docs/volatile-count-claims.test.ts` | Root user-facing docs (including `CHANGELOG.md` and `RECURRING.md`), user stories, and every shipped `skill-plugins/**/SKILL.md` for volatile inventory counts (agents, skills, carve-outs, delegation boundaries, etc.). Skips HTML comments, fenced code, and `<!-- *:start/end -->` generated blocks. Every comment and JSDoc line under `src/**/*.ts` via `src/docs/volatile-count-scan.ts`. For an archived measurement, put `volatile-count-allowlist: reason` on its own line immediately before it. Meaningful thresholds stay (for example `≤500 lines`, `under 500 lines`, version/date/ID literals). |
 
 `docs/VISION.md` is a symlink to root `VISION.md` — edit the root file only.
 
@@ -163,3 +173,27 @@ Do not write counts of tests, files, lines, agents, skills, commands, servers, o
 4. **User-facing CLI output goes through the `chalk`-wrapped `console.log` / `console.error` conventions already in the codebase.** `noConsole` is intentionally `off` in biome — agentbrew is a CLI that prints to stdout/stderr by design. Non-user-facing diagnostics (swallowed errors, silent skips) must use `logSkipped()` / `logger.warn()` so they can be filtered and instrumented.
 5. **Pass the full verify gate before claiming done.** `npm run verify` = typecheck + biome + security lint + all tests. The hosted check on the pull request runs it; a green hosted check is the proof. No exceptions.
 6. **When something goes wrong, ask: "Can this be a lint rule?"** Every bug that reaches CI should become a rule that prevents the next one. The system feeds on its own failures.
+
+## Evidence base
+
+Each practice below backs a rule or gate in this repo. Cite it in a PR when you
+lean on it.
+
+- **Test-driven development.** Beck, *Test-Driven Development: By Example*
+  (Addison-Wesley, 2003). Red, green, refactor. Backs the Prove-It rule: a
+  failing test first, then the fix.
+- **MAPE-K loop.** Kephart and Chess, "The Vision of Autonomic Computing",
+  *IEEE Computer* 36(1), 2003. Monitor, analyze, plan, execute over shared
+  knowledge. Backs the checkup and drift-repair loops.
+- **Pre-registered hypotheses.** Nosek et al., "The Preregistration
+  Revolution", *PNAS* 115(11), 2018; Basili, Caldiera, Rombach, "The Goal
+  Question Metric Approach", 1994. Backs the Hypothesis, Measurement, Success,
+  Pivot, and Anchor fields on every task.
+- **Let it crash.** Armstrong, *Programming Erlang* (Pragmatic Bookshelf,
+  2007). Let a supervisor restart a failed process. Do not wrap every failure
+  in defensive code. Backs the retry and heal loops.
+- **Error budgets.** Beyer et al., *Site Reliability Engineering* (O'Reilly,
+  2016), ch. 3. Treat acceptable failure as a budget. Over budget means slow
+  down, not panic. Backs the flake and perf thresholds.
+- **Plan, do, check, act.** Deming, *Out of the Crisis* (MIT Press, 1986).
+  Backs the predicted-versus-observed entries in `docs/learnings.md`.

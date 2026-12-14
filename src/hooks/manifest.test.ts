@@ -67,6 +67,7 @@ afterEach(() => {
 // Hooks that encode one maintainer's workflow. They ship off; a machine opts
 // in through the overlay `enabled:` list (the owner's dotfiles do this).
 const OWNER_WORKFLOW_HOOK_IDS = [
+  "start-refused-caught",
   "code-no-timestamps",
   "selectors-pure",
   "tests-adapt-to-production",
@@ -76,7 +77,11 @@ const OWNER_WORKFLOW_HOOK_IDS = [
   "gdoc-comment-preservation",
   "gdoc-surgical-edit-only",
   "perf-task-review",
+  "always-on-watch-stop",
+  "retry-failed-before-stop",
   "no-home-crawl",
+  "git-script-guard",
+  "tasks-md-lint-on-edit",
 ];
 
 describe("usage-tip retirement", () => {
@@ -388,6 +393,52 @@ describe("resolveManifest", () => {
   });
 });
 
+describe("loadManagedHooksFromManifest failures (#1911)", () => {
+  it("throws when requireCanonical is set and the canonical manifest is missing", () => {
+    const root = tempRoot();
+    const overlay = join(root, "no-overlay.yaml");
+    expect(() =>
+      loadManagedHooksFromManifest(root, "/deploy", { overlayPath: overlay, requireCanonical: true }),
+    ).toThrow(/hook manifest: .*manifest\.yaml not found/u);
+    // Without the option a missing canonical manifest still reads as empty.
+    expect(loadManagedHooksFromManifest(root, "/deploy", { overlayPath: overlay }).managed).toEqual([]);
+  });
+
+  it("throws on an overlay entry with an invalid event", () => {
+    const root = tempRoot();
+    const overlay = join(root, "overlay.yaml");
+    writeCanonical(
+      root,
+      `
+      version: 1
+      hooks:
+        - id: guard
+          description: Guard
+          event: PreToolUse
+          script: checks/guard.sh
+          tier: deterministic
+          verdict: block
+      `,
+    );
+    writeManifest(
+      overlay,
+      `
+      version: 1
+      hooks:
+        - id: typo
+          description: Typo in event
+          event: PretoolUse
+          script: checks/typo.sh
+          tier: deterministic
+          verdict: warn
+      `,
+    );
+    expect(() =>
+      loadManagedHooksFromManifest(root, "/deploy", { overlayPath: overlay, requireCanonical: true }),
+    ).toThrow(/event 'PretoolUse'/u);
+  });
+});
+
 describe("manifestEntryToManagedHook", () => {
   it("maps script metadata to a command hook while preserving target agents", () => {
     const managed = manifestEntryToManagedHook(
@@ -408,7 +459,7 @@ describe("manifestEntryToManagedHook", () => {
       matcher: undefined,
       type: "command",
       command: "bash /tmp/deployed-hooks/verify-before-completion.sh",
-      timeout: 5,
+      timeout: 15,
       agents: ["claude-code"],
       source: "agentbrew-hooks-manifest",
     });
@@ -468,11 +519,78 @@ describe("canonical hook manifest", () => {
       .filter((hook) => hook.event === "PreToolUse" && hook.matcher === "Bash")
       .map((hook) => hook.id);
 
-    expect(bashHookIds).toHaveLength(21);
+    expect(bashHookIds).toHaveLength(25);
+    expect(bashHookIds).toContain("no-destructive-commands");
+    expect(bashHookIds).toContain("no-shell-xtrace");
     expect([...resolvedManifest.offByDefault].sort()).toEqual(
-      [...bashHookIds, "context-budget-measure", ...OWNER_WORKFLOW_HOOK_IDS].sort(),
+      [...bashHookIds, "context-budget-measure", "session-entry-context", ...OWNER_WORKFLOW_HOOK_IDS].sort(),
     );
     expect(managed.filter((hook) => hook.matcher === "Bash")).toEqual([]);
+    expect(resolvedManifest.hooks.find((hook) => hook.id === "session-entry-context")).toMatchObject({
+      event: "SessionStart",
+      agents: ["claude-code"],
+    });
+    expect(managed.find((hook) => hook.command?.includes("session-entry-context.sh"))).toBeUndefined();
+    expect(resolvedManifest.hooks.find((hook) => hook.id === "tasks-md-lint-on-edit")).toMatchObject({
+      event: "PostToolUse",
+      matcher: "Write|Edit",
+      verdict: "block",
+      agents: ["claude-code"],
+    });
+    expect(managed.find((hook) => hook.command?.includes("tasks-md-lint-on-edit.sh"))).toBeUndefined();
+  });
+
+  it("wires the TASKS.md backend guard by default, before Claude Code edits", () => {
+    const repoRoot = resolve(import.meta.dirname, "../..");
+    const { managed } = loadManagedHooksFromManifest(repoRoot, "/tmp/deployed-hooks", {
+      overlayPath: join(tempRoot(), "missing-overlay.yaml"),
+    });
+    const usesGuard = (hook: { command?: string }) => hook.command?.endsWith("/tasks-md-backend-guard.sh");
+    expect(filterHooksForTarget(managed, "claude-code").find(usesGuard)).toMatchObject({
+      event: "PreToolUse",
+      matcher: "Write|Edit",
+    });
+  });
+
+  it("wires the enabled task edit check into Claude Code only", () => {
+    const repoRoot = resolve(import.meta.dirname, "../..");
+    const overlayPath = join(tempRoot(), "overlay.yaml");
+    writeManifest(overlayPath, "version: 1\nenabled: [tasks-md-lint-on-edit]\nhooks: []\n");
+    const { managed } = loadManagedHooksFromManifest(repoRoot, "/tmp/deployed-hooks", { overlayPath });
+    const claude = toClaudeHooksConfig(filterHooksForTarget(managed, "claude-code"));
+    const groups = claude.PostToolUse?.filter((group) =>
+      group.hooks.some((hook) => hook.command?.endsWith("/tasks-md-lint-on-edit.sh")),
+    );
+    expect(groups).toHaveLength(1);
+    expect(groups?.[0]?.matcher).toBe("Write|Edit");
+    expect(
+      filterHooksForTarget(managed, "codex").some((hook) => hook.command?.endsWith("/tasks-md-lint-on-edit.sh")),
+    ).toBe(false);
+  });
+
+  it("wires the enabled Git script guard into Claude Code session startup only", () => {
+    const repoRoot = resolve(import.meta.dirname, "../..");
+    const overlayPath = join(tempRoot(), "overlay.yaml");
+    writeManifest(overlayPath, "version: 1\nenabled: [git-script-guard]\nhooks: []\n");
+    const { managed } = loadManagedHooksFromManifest(repoRoot, "/tmp/deployed-hooks", { overlayPath });
+    const usesGuard = (hook: { command?: string }) => hook.command?.endsWith("/git-script-guard.sh");
+    expect(filterHooksForTarget(managed, "claude-code").find(usesGuard)).toMatchObject({ event: "SessionStart" });
+    expect(filterHooksForTarget(managed, "codex").find(usesGuard)).toBeUndefined();
+  });
+
+  it("wires the opt-in PR readiness check before Claude runs a Bash merge", () => {
+    const repoRoot = resolve(import.meta.dirname, "../..");
+    const overlayPath = join(tempRoot(), "overlay.yaml");
+    const usesGuard = (hook: { command?: string }) => hook.command?.endsWith("/pr-merge-preflight.sh");
+    const byDefault = loadManagedHooksFromManifest(repoRoot, "/tmp/deployed-hooks", { overlayPath });
+    expect(byDefault.managed.find(usesGuard)).toBeUndefined();
+
+    writeManifest(overlayPath, "version: 1\nenabled: [pr-merge-preflight]\nhooks: []\n");
+    const { managed } = loadManagedHooksFromManifest(repoRoot, "/tmp/deployed-hooks", { overlayPath });
+    expect(filterHooksForTarget(managed, "claude-code").filter(usesGuard)).toMatchObject([
+      { event: "PreToolUse", matcher: "Bash" },
+    ]);
+    expect(filterHooksForTarget(managed, "codex").find(usesGuard)).toBeUndefined();
   });
 
   it("ships the perf-record hooks on by default, async, for Claude Code only", () => {

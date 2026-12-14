@@ -3,6 +3,12 @@ import { resolve } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+// This repo keeps its tasks in GitHub issues, so its TASKS.md is usually absent.
+function readRepoTasks(repoRoot: string): string {
+  const path = resolve(repoRoot, "TASKS.md");
+  return existsSync(path) ? readFileSync(path, "utf-8") : "";
+}
+
 /**
  * Allowed values for the `**Output**:` metadata field in TASKS.md /
  * RECURRING.md task blocks. The next-task workflow filters by output
@@ -20,9 +26,8 @@ const ALLOWED_CADENCES = new Set<string>(["quarterly", "monthly", "weekly", "bi-
 
 /**
  * Splits a tasks-md document into one block per task. Same boundary
- * detection as `tasks-md-publishing-hold-tag.test.ts` — a task block
- * starts at `- [ ]` and ends when a non-indented, non-empty, non-task-
- * start line appears.
+ * detection follows the tasks.md checkbox grammar. A non-indented,
+ * non-empty line closes the current block.
  */
 function splitIntoTaskBlocks(markdown: string): string[] {
   const lines = markdown.split("\n");
@@ -30,7 +35,7 @@ function splitIntoTaskBlocks(markdown: string): string[] {
   let current: string[] | null = null;
 
   for (const line of lines) {
-    const isTaskStart = /^- \[[ x]\]/u.test(line);
+    const isTaskStart = /^-\s+\[[\sx]?\]\s+(.+)$/u.test(line);
     if (isTaskStart) {
       if (current) blocks.push(current.join("\n"));
       current = [line];
@@ -51,7 +56,7 @@ function splitIntoTaskBlocks(markdown: string): string[] {
 
 /** Pull the `**ID**: <id>` from a task block for human-readable error messages. */
 function extractTaskId(block: string): string | null {
-  const match = block.match(/^\s*(?:-\s+)?\*\*ID\*\*:\s*([a-z][a-z0-9-]*[a-z0-9])\s*$/mu);
+  const match = block.match(/^[ \t]{2,3}-[ \t]+\*\*ID\*\*:[ \t]*([a-z0-9]+(?:-[a-z0-9]+)*)[ \t\r]*$/mu);
   return match ? match[1] : null;
 }
 
@@ -66,6 +71,50 @@ function extractCadence(block: string): string | null {
   const match = block.match(/^\s*(?:-\s+)?\*\*Cadence\*\*:\s*(.+?)\s*$/mu);
   return match ? match[1].trim() : null;
 }
+
+function missingRequiredFields(block: string): string[] {
+  const missing = [];
+  if (!extractTaskId(block)) missing.push("ID");
+  if (!/^[ \t]{2,3}-[ \t]+\*\*Success\*\*:[ \t]*\S/mu.test(block)) missing.push("Success");
+  return missing;
+}
+
+describe("TASKS.md required fields", () => {
+  it("requires Success even when Acceptance is present", () => {
+    const task = "- [ ] Task\n  - **ID**: sample-task\n  - **Acceptance**: The check passes.";
+    expect(missingRequiredFields(task)).toEqual(["Success"]);
+  });
+
+  it("requires ID even when Success is present", () => {
+    const task = "- [ ] Task\n  - **Success**: All checks pass.";
+    expect(missingRequiredFields(task)).toEqual(["ID"]);
+  });
+
+  it("requires Success at the task metadata level", () => {
+    const task = "- [ ] Task\n  - **ID**: sample-task\n  - **Details**: Notes\n    - **Success**: An example.";
+    expect(missingRequiredFields(task)).toEqual(["Success"]);
+  });
+
+  it("requires ID at the task metadata level", () => {
+    const task = "- [ ] Task\n  - **Success**: All checks pass.\n  - **Details**: Notes\n    - **ID**: nested-example";
+    expect(missingRequiredFields(task)).toEqual(["ID"]);
+  });
+
+  it("handles supported checkbox spacing and metadata indentation", () => {
+    const queue = "# Tasks\n\n## P1\n-  [ ] Missing fields\n- [] Complete\n   - **ID**: 1\n   - **Success**: One pass.";
+    expect(splitIntoTaskBlocks(queue).map(missingRequiredFields)).toEqual([["ID", "Success"], []]);
+  });
+
+  it("requires both fields on every queued task", () => {
+    const repoRoot = resolve(import.meta.dirname, "..", "..");
+    const tasks = readRepoTasks(repoRoot);
+    const violations = splitIntoTaskBlocks(tasks).flatMap((block) => {
+      const missing = missingRequiredFields(block);
+      return missing.length ? [`${block.split("\n")[0]} is missing ${missing.join(", ")}`] : [];
+    });
+    expect(violations, violations.join("\n")).toEqual([]);
+  });
+});
 
 describe("ALLOWED_OUTPUTS", () => {
   it("contains the canonical 5 output shapes", () => {
@@ -111,7 +160,7 @@ describe("TASKS.md output / cadence schema enforcement — integration", () => {
     // driven and lives in RECURRING.md so the next-task workflow doesn't
     // burn claim slots on tasks that aren't due.
     const repoRoot = resolve(import.meta.dirname, "..", "..");
-    const tasksMd = readFileSync(resolve(repoRoot, "TASKS.md"), "utf-8");
+    const tasksMd = readRepoTasks(repoRoot);
     const blocks = splitIntoTaskBlocks(tasksMd);
 
     const violations: string[] = [];
@@ -139,7 +188,7 @@ describe("TASKS.md output / cadence schema enforcement — integration", () => {
 
   it("every task in TASKS.md whose `**Output**:` is set uses an allowed value", () => {
     const repoRoot = resolve(import.meta.dirname, "..", "..");
-    const tasksMd = readFileSync(resolve(repoRoot, "TASKS.md"), "utf-8");
+    const tasksMd = readRepoTasks(repoRoot);
     const blocks = splitIntoTaskBlocks(tasksMd);
 
     const violations: string[] = [];

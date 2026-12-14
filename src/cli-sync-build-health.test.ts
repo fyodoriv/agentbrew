@@ -1,3 +1,4 @@
+import { CommanderError } from "commander";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("./cli-build-health.js", () => ({ checkCliBuildDrift: vi.fn() }));
@@ -47,9 +48,12 @@ import { checkCliBuildDrift } from "./cli-build-health.js";
 import { recordEvent } from "./core/events.js";
 import { prepareWorkspaceAgentfile } from "./core/workspaces.js";
 import { rollbackAgentConfigs } from "./ops.js";
+import { emitClaudeNative } from "./plugins/claude-native.js";
+import { writeRedactPatterns } from "./plugins/leak-audit.js";
 import { clearRepairLog, touchLastSeen } from "./repair-log.js";
 import { loadState } from "./state.js";
-import { runSyncParallel } from "./sync-runner.js";
+import { buildSyncModules, runSyncParallel } from "./sync-runner.js";
+import { AGENT_DEFINITIONS } from "./types.js";
 import { update } from "./update.js";
 
 const health = vi.mocked(checkCliBuildDrift);
@@ -65,12 +69,106 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe("native selection publication gate", () => {
+  const moduleNames = ["mcp", "rules", "commands", "agents", "skills", "hooks", "models", "instructions"];
+  const cases = [
+    { only: "commands", modules: ["commands"], publish: false },
+    { only: "agents", modules: ["agents"], publish: false },
+    { only: "skills", modules: ["skills"], publish: false },
+    { only: "models", modules: ["models"], publish: false },
+    { only: "instructions", modules: ["instructions"], publish: false },
+    { only: "hooks", modules: ["hooks"], publish: true },
+    { only: "mcp", modules: ["mcp"], publish: true },
+    { only: "rules", modules: ["rules"], publish: true },
+    { only: " Commands , MCP ", modules: ["mcp", "commands"], publish: true },
+    { only: undefined, modules: moduleNames, publish: true },
+    { only: "mcp", modules: ["mcp"], publish: false, dryRun: true },
+  ];
+
+  it.each(cases)("publishes only for a relevant live mode: $only, $dryRun", async ({
+    only,
+    modules,
+    publish,
+    dryRun,
+  }) => {
+    health.mockReturnValue([]);
+    vi.mocked(loadState).mockReturnValue({
+      agents: [{ ...AGENT_DEFINITIONS[0], detected: false }],
+      catalogVersion: "synthetic",
+    });
+    const args = ["node", "test", "sync", "--no-recommended"];
+    if (only !== undefined) args.push("--only", only);
+    if (dryRun) args.push("--dry-run");
+    await vi.mocked(buildSyncModules).withImplementation(
+      () => moduleNames.map((name) => ({ name, fn: vi.fn() })),
+      async () => {
+        await buildProgram().parseAsync(args);
+      },
+    );
+
+    expect(vi.mocked(runSyncParallel).mock.calls[0]?.[0].map(({ name }) => name)).toEqual(modules);
+    expect(writeRedactPatterns).toHaveBeenCalledTimes(dryRun ? 0 : 1);
+    expect(emitClaudeNative).toHaveBeenCalledTimes(publish ? 1 : 0);
+    if (publish) {
+      expect(emitClaudeNative).toHaveBeenCalledWith(...(only ? [{ skipEmptyPublication: true }] : []));
+    }
+  });
+});
+
+describe("sync preview and rollback options", () => {
+  const conflicts = [
+    { label: "preview first", flags: ["--dry-run", "--rollback"] },
+    { label: "rollback first", flags: ["--rollback", "--dry-run"] },
+  ];
+
+  it.each(conflicts)("refuses $label before any work", async ({ flags }) => {
+    vi.mocked(loadState).mockReturnValue({ agents: [], mcpServers: [], sources: [], catalogVersion: "synthetic" });
+    health.mockReturnValue([]);
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const messages: string[] = [];
+    const program = buildProgram();
+    const sync = program.commands.find((command) => command.name() === "sync");
+    if (!sync) throw new Error("Sync command is not registered");
+    sync.exitOverride().configureOutput({ writeErr: (line) => messages.push(line) });
+    let exitStatus: number | undefined;
+    try {
+      await program.parseAsync(["node", "test", "sync", ...flags]);
+    } catch (error) {
+      if (!(error instanceof CommanderError)) throw error;
+      exitStatus = error.exitCode;
+    }
+
+    const message = messages.join("");
+    expect({
+      exitStatus,
+      namesBothFlags: message.includes("--dry-run") && message.includes("--rollback"),
+      restore: vi.mocked(rollbackAgentConfigs).mock.calls.length,
+      prepare: vi.mocked(prepareWorkspaceAgentfile).mock.calls.length,
+      sync: vi.mocked(runSyncParallel).mock.calls.length,
+      events: vi.mocked(recordEvent).mock.calls.length,
+      build: health.mock.calls.length,
+      clearRepairLog: vi.mocked(clearRepairLog).mock.calls.length,
+      touchLastSeen: vi.mocked(touchLastSeen).mock.calls.length,
+    }).toEqual({
+      exitStatus: 1,
+      namesBothFlags: true,
+      restore: 0,
+      prepare: 0,
+      sync: 0,
+      events: 0,
+      build: 0,
+      clearRepairLog: 0,
+      touchLastSeen: 0,
+    });
+  });
+});
+
 describe("sync build health", () => {
   it.each([
     ["normal", ["--only", "mcp", "--no-recommended"], runSyncParallel],
     ["dry-run", ["--dry-run", "--only", "mcp", "--no-recommended"], runSyncParallel],
     ["pull", ["--pull", "--dry-run"], update],
-    ["rollback", ["--rollback", "--dry-run"], rollbackAgentConfigs],
+    ["rollback", ["--rollback"], rollbackAgentConfigs],
   ])("warns before %s sync work and still runs it", async (_name, args, operation) => {
     health.mockReturnValue([{ agent: "agentbrew", type: "cli-build", detail: "stale fixture — run `npm run build`" }]);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -107,7 +205,7 @@ describe("initialized sync root-hook ordering", () => {
     ["normal", ["--only", "mcp", "--no-recommended"], runSyncParallel],
     ["dry-run", ["--dry-run", "--only", "mcp", "--no-recommended"], runSyncParallel],
     ["pull", ["--pull", "--dry-run"], update],
-    ["rollback", ["--rollback", "--dry-run"], rollbackAgentConfigs],
+    ["rollback", ["--rollback"], rollbackAgentConfigs],
   ])("initialized %s warns before root-hook output and writes", async (_name, args, operation) => {
     health.mockReturnValue([{ agent: "agentbrew", type: "cli-build", detail: "stale synthetic build" }]);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -249,11 +347,15 @@ describe("initialized sync root-hook ordering", () => {
       expect(syncEvent()).toMatchObject({ ok: true, agents: 2, secondsSaved: 6 });
     });
 
-    it("a pull with an unknown --only name deploys nothing and records no agents", async () => {
-      await buildProgram().parseAsync(["node", "test", "sync", "--pull", "--only", "not-a-module"]);
+    it("an unknown pull selection stops before startup and event recording", async () => {
+      await expect(
+        buildProgram().exitOverride().parseAsync(["node", "test", "sync", "--pull", "--only", "not-a-module"]),
+      ).rejects.toMatchObject({ exitCode: 1 });
+      expect(health).not.toHaveBeenCalled();
+      expect(touchLastSeen).not.toHaveBeenCalled();
+      expect(prepareWorkspaceAgentfile).not.toHaveBeenCalled();
       expect(update).not.toHaveBeenCalled();
-      expect(syncEvent()).toMatchObject({ agents: 0, secondsSaved: 0 });
-      process.exitCode = undefined;
+      expect(recordEvent).not.toHaveBeenCalled();
     });
   });
 

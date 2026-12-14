@@ -1,13 +1,13 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import yaml from "js-yaml";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("./cli-helpers.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./cli-helpers.js")>();
   return {
     ...actual,
-    filterSyncModules: vi.fn((modules: unknown) => modules),
     shouldInstallAgentfileItems: vi.fn(actual.shouldInstallAgentfileItems),
   };
 });
@@ -29,12 +29,15 @@ vi.mock("./commands/cli-mcp.js", () => ({ registerMcpCommands: vi.fn() }));
 vi.mock("./commands/cli-ops.js", () => ({ registerOpsCommands: vi.fn() }));
 vi.mock("./commands/cli-sync-subcommands.js", () => ({ registerSyncSubcommands: vi.fn() }));
 vi.mock("./motd.js", () => ({ printMotd: vi.fn() }));
-vi.mock("./sync-runner.js", () => ({
-  autoSync: vi.fn(),
-  buildSyncModules: vi.fn(() => [{ name: "mcp", fn: vi.fn() }]),
-  runSyncParallel: vi.fn(),
-  runSyncWithErrorCollection: vi.fn(),
-}));
+vi.mock("./sync-runner.js", async (original) => {
+  const actual = await original<typeof import("./sync-runner.js")>();
+  return {
+    autoSync: vi.fn(),
+    buildSyncModules: vi.fn(() => actual.buildSyncModules({}).map(({ name }) => ({ name, fn: vi.fn() }))),
+    runSyncParallel: vi.fn(),
+    runSyncWithErrorCollection: vi.fn(),
+  };
+});
 vi.mock("./update.js", () => ({ update: vi.fn() }));
 vi.mock("./agentfile.js", async (original) => ({
   ...(await original<typeof import("./agentfile.js")>()),
@@ -45,8 +48,9 @@ vi.mock("./catalog/install.js", () => ({ install: vi.fn() }));
 import { applyAgentfile } from "./agentfile.js";
 import { install } from "./catalog/install.js";
 import { buildProgram } from "./cli.js";
-import { filterSyncModules, shouldInstallAgentfileItems } from "./cli-helpers.js";
+import { shouldInstallAgentfileItems } from "./cli-helpers.js";
 import { applyAgentfileAndInstall } from "./commands/cli-install.js";
+import { workspaceAgentfilePath } from "./core/workspaces.js";
 import { runSyncParallel } from "./sync-runner.js";
 import { update } from "./update.js";
 
@@ -70,6 +74,64 @@ beforeEach(() => {
 afterEach(() => {
   process.exitCode = undefined;
   vi.restoreAllMocks();
+});
+
+describe("selected workspace isolation", () => {
+  it.each(["live", "preview", "failure"] as const)("isolates its rendered workspace file during %s", async (mode) => {
+    const scratch = mkdtempSync(join(tmpdir(), "selected-workspace-control-"));
+    vi.stubEnv("HOME", scratch);
+    vi.stubEnv("TMPDIR", scratch);
+    try {
+      const base = join(scratch, "Agentfile.yaml");
+      const workspace = join(scratch, "workspace");
+      const first = join(workspace, "first");
+      const second = join(workspace, "second");
+      const shared = workspaceAgentfilePath();
+      for (const directory of [first, second, dirname(shared)]) mkdirSync(directory, { recursive: true });
+      writeFileSync(shared, "Synthetic pinned shared output.\n");
+      writeFileSync(base, "defaultModel: fixture-base\n");
+      writeFileSync(join(first, "Agentfile.yaml"), "commands: [./first-commands]\n");
+      writeFileSync(join(second, "Agentfile.yaml"), "commands: [./second-commands]\n");
+
+      const failure = new Error("Synthetic selected runner failure");
+      let observedPath: string | undefined;
+      let observedMode: number | undefined;
+      let observedContent: unknown;
+      mockRunSyncParallel.mockImplementationOnce(async (_modules, options) => {
+        observedPath = options?.agentfilePath;
+        if (observedPath) {
+          observedContent = yaml.load(readFileSync(observedPath, "utf8"));
+          observedMode = statSync(dirname(observedPath)).mode & 0o777;
+        }
+        if (mode === "failure") throw failure;
+      });
+      const args = ["node", "test", "sync", "--only", "commands", "--no-recommended", "--agentfile", base];
+      args.push("--workspaces", workspace);
+      if (mode === "preview") args.push("--dry-run");
+      const result = buildSilentProgram().parseAsync(args);
+      if (mode === "failure") await expect(result).rejects.toThrow(failure);
+      else await result;
+
+      expect(observedPath).toBeDefined();
+      const output = observedPath as string;
+      expect(output).not.toBe(shared);
+      expect(observedMode).toBe(0o700);
+      expect(observedContent).toMatchObject({
+        defaultModel: "fixture-base",
+        commands: [join(first, "first-commands"), join(second, "second-commands")],
+      });
+      expect(mockApplyAgentfileAndInstall).toHaveBeenCalledWith(
+        output,
+        expect.objectContaining({ syncModules: ["commands"] }),
+      );
+      expect(readFileSync(shared, "utf8")).toBe("Synthetic pinned shared output.\n");
+      expect(existsSync(output)).toBe(false);
+      expect(existsSync(dirname(output))).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("sync --dry-run --agentfile", () => {
@@ -104,6 +166,7 @@ describe("sync --dry-run --agentfile", () => {
       installRequestedItems: false,
       dryRun: true,
       authoritative: true,
+      syncModules: ["mcp"],
     });
     expect(mockRunSyncParallel).toHaveBeenCalledWith(
       expect.any(Array),
@@ -114,6 +177,21 @@ describe("sync --dry-run --agentfile", () => {
       }),
     );
   });
+});
+
+it.each([false, true])("selected Agentfile gate uses the explicit module list, dry run: %s", async (dryRun) => {
+  const argv = ["node", "test", "sync", "--only", " Hooks ", "--agentfile", "./Agentfile.yaml"];
+  if (dryRun) argv.push("--dry-run");
+  await buildSilentProgram().parseAsync(argv);
+
+  expect(mockApplyAgentfileAndInstall).toHaveBeenCalledWith(
+    "./Agentfile.yaml",
+    expect.objectContaining({ syncModules: ["hooks"], ...(dryRun && { dryRun: true }) }),
+  );
+  expect(mockRunSyncParallel).toHaveBeenCalledWith(
+    [expect.objectContaining({ name: "hooks" })],
+    expect.objectContaining({ syncModules: ["hooks"], skipGlobalAgentfile: true }),
+  );
 });
 
 describe("sync --no-prune --agentfile", () => {
@@ -165,17 +243,11 @@ describe("sync --pull requested owner policy", () => {
   });
 
   it("rejects an invalid pull selection before applying or installing the Agentfile", async () => {
-    vi.mocked(filterSyncModules).mockReturnValueOnce(undefined);
-    await buildSilentProgram().parseAsync([
-      "node",
-      "test",
-      "sync",
-      "--pull",
-      "--only",
-      "unknown",
-      "--agentfile",
-      "./Agentfile.yaml",
-    ]);
+    await expect(
+      buildSilentProgram()
+        .exitOverride()
+        .parseAsync(["node", "test", "sync", "--pull", "--only", "unknown", "--agentfile", "./Agentfile.yaml"]),
+    ).rejects.toMatchObject({ exitCode: 1 });
     expect(applyAgentfile).not.toHaveBeenCalled();
     expect(install).not.toHaveBeenCalled();
     expect(update).not.toHaveBeenCalled();
@@ -184,7 +256,7 @@ describe("sync --pull requested owner policy", () => {
   it("forwards the selected sync modules on the pull route", async () => {
     vi.mocked(applyAgentfile).mockReturnValue(undefined);
     await buildSilentProgram().parseAsync(["node", "test", "sync", "--pull", "--only", "skills,hooks"]);
-    expect(update).toHaveBeenCalledWith({ dryRun: false, only: "skills,hooks" });
+    expect(update).toHaveBeenCalledWith({ pruneGlobalAgentfileSkills: false, dryRun: false, only: "skills,hooks" });
   });
 
   it("forwards requested skills even when additive application and installation have not recorded a selection", async () => {
@@ -202,7 +274,11 @@ describe("sync --pull requested owner policy", () => {
       "./Agentfile.yaml",
     ]);
     expect(install).toHaveBeenCalledWith("skill-creator", { skillOnly: true });
-    expect(update).toHaveBeenCalledWith({ dryRun: false, requestedSkills: ["skill-creator"] });
+    expect(update).toHaveBeenCalledWith({
+      pruneGlobalAgentfileSkills: false,
+      dryRun: false,
+      requestedSkills: ["skill-creator"],
+    });
   });
   it.each(["throw", "empty"])("aborts when present Agentfile application fails with %s", async (failure) => {
     const path = join(mkdtempSync(join(homedir(), "present-policy-")), "Agentfile.yaml");

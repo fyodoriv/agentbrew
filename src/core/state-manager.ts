@@ -17,7 +17,7 @@ export const CURRENT_SCHEMA_VERSION = 1;
 export interface StateManager {
   load(): AgentBrewState | undefined;
   require(options?: { quiet?: boolean }): AgentBrewState | undefined;
-  save(state: AgentBrewState): void;
+  save(state: AgentBrewState): false | undefined;
   update(fn: (state: AgentBrewState) => void): void;
   invalidate(): void;
   agents(): AgentConfig[];
@@ -27,7 +27,7 @@ export interface StateManager {
 
 export interface StateIO {
   read(): AgentBrewState | undefined;
-  write(state: AgentBrewState): void;
+  write(state: AgentBrewState): false | undefined;
 }
 
 /** Validate loaded state for common misconfigurations.
@@ -176,20 +176,37 @@ function normalizeMcpServers(state: AgentBrewState): void {
 export function createStateManager(io: StateIO): StateManager {
   let cached: AgentBrewState | undefined;
   let loaded = false;
+  let reportedValidationWarnings = new Set<string>();
 
   function ensureLoaded(): AgentBrewState | undefined {
     if (!loaded) {
       const raw = io.read();
       cached = raw ? migrateState(raw) : undefined;
-      if (cached) {
-        const warnings = validateState(cached);
-        for (const w of warnings) {
-          console.error(chalk.yellow(`  ⚠ state.yaml: ${w}`));
+      const warnings = new Set(cached ? validateState(cached) : []);
+      for (const warning of warnings) {
+        if (!reportedValidationWarnings.has(warning)) {
+          console.error(chalk.yellow(`  ⚠ state.yaml: ${warning}`));
         }
       }
+      reportedValidationWarnings = warnings;
       loaded = true;
     }
     return cached;
+  }
+
+  function invalidate(): void {
+    cached = undefined;
+    loaded = false;
+  }
+
+  function save(state: AgentBrewState): false | undefined {
+    state.schemaVersion = CURRENT_SCHEMA_VERSION;
+    if (io.write(state) === false) {
+      invalidate();
+      return false;
+    }
+    cached = state;
+    loaded = true;
   }
 
   return {
@@ -205,26 +222,16 @@ export function createStateManager(io: StateIO): StateManager {
       return state;
     },
 
-    save(state: AgentBrewState) {
-      state.schemaVersion = CURRENT_SCHEMA_VERSION;
-      io.write(state);
-      cached = state;
-      loaded = true;
-    },
+    save,
 
     update(fn: (state: AgentBrewState) => void) {
       const state = ensureLoaded();
       if (!state) return;
       fn(state);
-      state.schemaVersion = CURRENT_SCHEMA_VERSION;
-      io.write(state);
-      cached = state;
+      save(state);
     },
 
-    invalidate() {
-      cached = undefined;
-      loaded = false;
-    },
+    invalidate,
 
     agents() {
       return ensureLoaded()?.agents ?? [];
@@ -266,8 +273,7 @@ export function createInMemoryStateManager(
       return inner.require({ quiet: true, ...options });
     },
     save(state: AgentBrewState) {
-      inner.save(state);
-      manager.current = state;
+      return inner.save(state);
     },
     update(fn: (state: AgentBrewState) => void) {
       inner.invalidate();

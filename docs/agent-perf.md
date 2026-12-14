@@ -162,6 +162,8 @@ Run every command with `node ~/.config/agentbrew/scripts/agent-perf.mjs`.
 |---|---|
 | `report [--project NAME \| --all] [--days N] [--json]` | Total tool time and calls, then per-step count, total, p50, p95, and max; the 10 slowest calls; the top 5 steps by total time; the human-wait calls, apart from tool time; failures by step; and the change against the previous window of the same length. Default: the current project, 7 days. |
 | `report --session ID\|latest [--project NAME \| --all] [--json]` | The same for one session. `latest` is the session of the newest row in scope. |
+| `report --project NAME [--days N] --blocked-pct --guards-hash HASH` | A bet measure. Prints counts on one line, then one number on the last line: main-thread blocked calls ÷ (main-thread calls that ran + main-thread blocked calls) × 100, one decimal, so it stays in 0 to 100. Calls that ran include background launches and long calls, each counted once. Attempts under 10 minutes old may still be running and are not counted. `--days` takes 1 to 3650. The scope is one named project; `--all`, `--session`, and a bad `--days` exit 2. No calls in scope exits 4. Exit 3 and no number when the guard list hash differs from `HASH`. Prints no command text, paths, or arguments. |
+| `report --print-guards-hash` | Prints today's guard list hash. The guard list is every `PreToolUse` and `PermissionRequest` hook entry in `~/.claude/settings.json` (event, matcher, command, and a sha256 of each script it names), plus every field of each hook entry (`if`, `type`, `async`, `prompt`, `url`, `timeout`), the permission `deny`, `ask`, and `allow` rules, `disableAllHooks`, and `permissions.defaultMode`, sorted. Script paths may be quoted or start with `~` or `$HOME`. Not covered: files a script sources, script paths built from other variables (such as `$CLAUDE_PROJECT_DIR`), and project, local, or managed settings files. A settings file that does not parse hashes by its raw bytes. |
 | `brief [--project NAME]` | At most 5 lines: 7-day tool time, the top 3 steps with p50, the slowest single step, the blocked calls (when there are any), and one speedup candidate (a step that ran 3 or more times and cost at least a minute). Empty when there is no data. |
 | `statusline` | Reads Claude Code status-line JSON on stdin and prints one performance line, for example `Opus 5.5 · 42m (api 18m · tools 15m) · slowest: npm run verify 6m12s · ctx 38%`. It does not read or replay retired usage tips. |
 | `turn --session ID [--json]` | Tool time, call count, the 3 slowest calls, the top 3 steps, and `attempts`, `blocked`, and `blockedKeys` (top 5) since the last turn row of that session. |
@@ -315,7 +317,9 @@ adds a hint as `additionalContext`. It never blocks.
   `bash -c '...'` is quoted text, so the hook misses it.
 - The hint names three cheaper waits: run the command with
   `run_in_background: true` and wait for the completion notice; use a
-  blocking wait such as `gh pr checks --watch` or `wait <pid>`; or raise the
+  wait that ends on the first failure, such as
+  `hooks/lib/ci-watch-fail-fast.sh <run-id>` on the CI run for your head
+  commit, or `wait <pid>`; or raise the
   poll interval and cap the total time.
 - Turn it on with `- poll-loop-hint` under `enabled:` in
   `~/.config/agentbrew/hooks-overlay/manifest.yaml`, then run
@@ -337,6 +341,11 @@ absent or still equals the value that agentbrew wrote last time (kept in
 `~/.config/agentbrew/manifest.json` as `managedStatusLine`). A status line
 that you set yourself is never changed, and `agentbrew status` lists it under
 "User additions". To opt out, set your own `statusLine`.
+
+The managed status line decodes log rows for the selected session. It saves
+its position in complete file bytes so the next refresh can read appended
+rows, including after an invalid line. The first run after upgrading
+rebuilds an older status line cache from the log.
 
 ## Tokens, cost, and hours
 
@@ -368,6 +377,12 @@ showed why: most of its time went to code diffs, where it ran the whole
 | Skills, hooks, docs, rule templates, task queue | The lints, the tests that read those files, and the skill or hook checks. |
 | Code (`src/`, `scripts/`, `real-e2e/`, `templates/`) | The same, plus `npx tsc --noEmit` and `npm run lint:changed` when source files changed, and `vitest related` on the changed source files instead of the whole suite. |
 | Package files, `tsconfig`, vitest, Biome, or knip config | The full `npm run verify`. |
+
+Changed-file lint checks named imports from relative modules in JavaScript
+tests under `src/`, `scripts/` and `real-e2e/`. It also checks an unchanged
+test when its source changes. The diagnostic gives the file, line and
+missing name. Run `node scripts/check-orphan-tests.mjs` from the repo root
+to check those imports on their own.
 
 A code diff ends with "the hosted check must pass npm run verify before
 merge": the hosted check runs the full gate on the pull request, not you in

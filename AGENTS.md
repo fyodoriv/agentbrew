@@ -35,7 +35,6 @@ manual repro/branch ([perf](docs/agent-perf.md)).
 | Build | `npm run build` ([native receipts](docs/plans/source-build-prebuilt-764.md)) |
 | Metrics with goal and pivot | `bash scripts/metrics.sh` |
 | Speed gate | `npm run perf:gate` |
-| Release (automatic after green `main`; [rules](README.md#releases)) | `gh workflow run release-on-need.yml --ref main` |
 
 ## Where to change what
 

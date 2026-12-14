@@ -348,10 +348,15 @@ g_careerbrew_py_files() {
   grep -c '\.py$' <<<"$files" || true
 }
 g_job_search_parity_pass() {
-  local rec="${REVAMP_PARITY_RECORD:-$CAREERBREW/docs/job-search-parity.tsv}"
-  [ -r "$rec" ] || return 1
-  # One per distinct feature: repeated rows for one feature count once.
-  awk -F'\t' '$1 != "" && $2 == "pass" { print $1 }' "$rec" | sort -u | count_lines
+  local rec passes
+  rec="$(job_search_parity_record)" || return 1
+  passes="$(job_search_passes "$rec")" || return 1
+  # Without an inventory the target stays unknown, but the record is still readable.
+  if [ -r "$JOB_FEATURES" ]; then
+    grep -Fix -f "$JOB_FEATURES" <<<"$passes" | count_lines
+  else
+    count_lines <<<"$passes"
+  fi
 }
 # S16 passes when every listed feature is at parity, so the target is the inventory size.
 t_features_listed() {

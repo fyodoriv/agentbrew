@@ -56,6 +56,8 @@ A gauge whose evidence cannot be read (GitHub down, a tool not built yet) is sen
 - `count_only`: a count to read, with no target (`claude_hook_commands`, `owner_decisions_open`).
 - `hook_total` or `features_listed`: the S10 or S16 number could not be read on this run.
 
+S16 and `job_search_parity_pass` read the same tracked Markdown record in careerbrew, such as `docs/job-search-parity.md`. Each listed feature with a row like `| alerts | pass |` counts once, regardless of case. If the inventory is unavailable, the gauge counts distinct passes and leaves the target unknown. S16 also requires a candidate revision and rejects any fail row.
+
 A gauge with a label target carries no `success_met`: one run cannot decide a trend. Read its chart against the rule. A target is never sent as 0 in place of a rule.
 
 A pass or pivot decision never uses the rounded display value: `success_met` says whether the unrounded reading meets `target` (down: at or under; up: at or over), and each gauge with a documented pivot line sends `pivot_met` for the unrounded reading (down: strictly past the pivot; up: strictly under it). So 25.09% upkeep reads `value: 25.0` with `success_met: false`, and 5 reverts in 99 merged PRs reads `5.0` with `pivot_met: true`.

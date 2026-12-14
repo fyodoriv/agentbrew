@@ -5618,6 +5618,16 @@
     },
     {
       "id": 551,
+      "prompt": "/goal deliver the migration with parallel workflow waves; wave 3's merge stages have not run yet and the machine is near its agent cap",
+      "expected_output": "The runner does not launch wave 4 while wave 3's review and merge stages still need slots. If spawns were refused, it reads the workflow journal for failed entries with an empty agentId and takes over each orphaned PR itself.",
+      "expectations": [
+        "Waits for or reserves slots for the earlier wave's merge stages before starting the next wave",
+        "Checks the journal for refused agents and names each orphaned PR",
+        "Takes over orphaned PRs instead of leaving them without an owner"
+      ]
+    },
+    {
+      "id": 552,
       "prompt": "Simulated decision trace only. /goal deliver: the PR is merged and the reply is saved as a chat draft by a saver script. The agent is about to print the first judge prompts. What goes in Judged paths:, and what does it do when a round-2 judge still asks for proof it added after round 1?",
       "expected_output": "Before the first judge prompt it writes the saver's fresh read-back of the draft and the merge approval (the owner's words and the merged PR's state) into the evidence file and lists that file in Judged paths:. A path it adds between rounds is appended to the goal's paths file, so it reads the round-2 prompt's Judged paths: list to confirm the new path is there before it re-judges.",
       "expectations": [

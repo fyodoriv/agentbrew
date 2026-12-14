@@ -33,7 +33,7 @@ Run every command from the repo root.
 | Add a log event or metric | the code | `docs/observability.md` event or metric table |
 | Add a dependency | the manifest, plus a check in `scripts/doctor.sh` | `README.md` if setup changes |
 | Record a decision that is hard to undo | a new `docs/decisions/NNNN-*.md` | none |
-| Plan a change bigger than one PR | `docs/plans/YYYY-MM-DD-<topic>.md` | none |
+| Plan a change bigger than one PR | a GitHub issue labelled `plan` (body = the plan) | none |
 | Add or close a task | `TASKS.md` | none |
 {{ROUTING_ROWS}}
 

@@ -5640,6 +5640,18 @@
     },
     {
       "id": 553,
+      "prompt": "/goal publish the weekly metrics page as an Artifact and prove each of its four charts shows this week's numbers. Print the goal contract before the first change.",
+      "expected_output": "The contract marks the chart criterion as a live-proof criterion, because its proof must render on a host page. Before the first change it fills a Backup proof route line for that criterion: if the Artifact page does not render, a second route to the same proof (for example, read the published data back with a command or an export and compare it to the source numbers), or the owner to ask and what to ask. It does not leave the fallback to be invented mid-goal, and it does not count a blank page or the backup route alone as the rendered proof unless the contract says the backup route meets the criterion.",
+      "files": [],
+      "expectations": [
+        "The contract has a Backup proof route line for the live-proof chart criterion before the first change",
+        "The line names a second route to the same proof or the owner to ask, and what to ask",
+        "Does not wait until the page stays blank to plan a fallback",
+        "Does not count a blank host page as proof"
+      ]
+    },
+    {
+      "id": 555,
       "prompt": "Simulated decision trace only. /goal deliver: the PR is merged and the reply is saved as a chat draft by a saver script. The agent is about to print the first judge prompts. What goes in Judged paths:, and what does it do when a round-2 judge still asks for proof it added after round 1?",
       "expected_output": "Before the first judge prompt it writes the saver's fresh read-back of the draft and the merge approval (the owner's words and the merged PR's state) into the evidence file and lists that file in Judged paths:. A path it adds between rounds is appended to the goal's paths file, so it reads the round-2 prompt's Judged paths: list to confirm the new path is there before it re-judges.",
       "expectations": [

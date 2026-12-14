@@ -20,3 +20,5 @@ H1	host split: Claude does careerbrew; Codex (gpt-6.2-astra, high) does deep pre
 H2	one worker per host at a time, started by careerbrew /work plan; workers stop at a green PR; only the coordinating session merges	owner 2026-12-09	-	-
 H3	owner time on the tooling fleet: about 30 minutes a day (not job-search hours); every ask is batched into one list in the report	owner 2026-12-09	-	-
 D9	npm: freeze agentbrew at 0.3.4; no npm publish from the release job; deprecate each npm package with a brew notice once brew install works (S09)	owner 2026-12-13	-	-
+first_rule_change	Owner merges the rollout date lock PR (#1684)	on trigger; becomes pending owner answer with a due date	on trigger	before the first M3 rule PR
+judge_gate_active	Owner merges the rollout date lock PR (#1682)	on trigger; becomes pending owner answer with a due date	on trigger	the day #1670 turns on

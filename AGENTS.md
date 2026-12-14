@@ -14,7 +14,9 @@ is the user manual. `CLAUDE.md` links here. Docs map: [`docs/README.md`](docs/RE
 
 Run every command from the repo root.
 
-Tests run on CI ([opt-out](docs/ci.md#tests-run-on-hosted-ci-only)).
+CI is Linux only; macOS coverage is the local gate and the nightly job.
+Tests run there ([opt-out](docs/ci.md#tests-run-on-hosted-ci-only)); one
+manual repro/branch ([perf](docs/agent-perf.md)).
 
 | Task | Command |
 |---|---|
@@ -84,14 +86,10 @@ Windsurf and Devin were removed: keep them out ([note](README.md#supported-agent
 ## Gotchas
 
 - Quota sprint: confirm stop before relaunch.
-
 - Test rule [rewrite/removal order](docs/plans/trusted-rule-rewrite-provenance.md).
 - [Hosts](docs/support-matrix.md), [owners](docs/skill-directories.md), [headless](docs/shared-memory-research.md#headless-session-save).
-
-- [CI](docs/ci.md): Linux drafts, macOS on ready. One manual repro/branch. [Perf](docs/agent-perf.md).
 - Develop in a worktree under `~/apps/tooling/wt/` (not `.wt/`: vitest skips it).
-  A symlinked `node_modules` breaks `src/cli.test.ts`.
-- `src/cli.test.ts` can time out under load; re-run it.
+  A symlinked `node_modules` breaks `src/cli.test.ts`; under load it can time out (re-run it).
 - A test that creates this repo's `TASKS.md` fails (`vitest.tasks-guard.ts`); stub writers such as `writeFollowups`.
 - Each test file gets a scratch `HOME` and scrubbed `AGENTBREW_*`/`NO_CACHE` env (`vitest.isolated-home.ts`). It fails on writes to the real `~/.config/agentbrew` or `~/.claude`, and on new repo files. Instructions sync writes `context/*.md` under `AGENTBREW_DIR`, so never point it at the repo root in a test; use a scratch copy (`scratchRepoRoot()` in `src/integration.test.ts`).
 - The owner's global gitignore lists `TASKS.md`. Fixture git repos need `GIT_CONFIG_GLOBAL=/dev/null`; store templates as `*.template.md`.
@@ -102,8 +100,7 @@ Windsurf and Devin were removed: keep them out ([note](README.md#supported-agent
 - [Catalog builds](docs/plans/retire-usage-tips.md#cached-reader-recurrence); [pull](README.md#selected-pull-modules).
 - Per-user schedulers: `src/core/`, fakes; [queue handoff](docs/plans/scheduled-repair-queue-admission.md).
 - PR hooks match `gh pr` even inside heredocs; write hook test input with the Write tool.
-- Hook scripts run under macOS `/bin/bash` 3.2 (no `${var,,}`). Put long jq programs in `hooks/lib/*.jq`. Write a JSON default as `"${INPUT:-{\}}"`; `scripts/lint-security.sh` rejects `"${INPUT:-{}}"`.
-- Use `hook_python` for Python.
+- Hook scripts run under macOS `/bin/bash` 3.2 (no `${var,,}`). Put long jq programs in `hooks/lib/*.jq`. Write a JSON default as `"${INPUT:-{\}}"`; `scripts/lint-security.sh` rejects `"${INPUT:-{}}"`. Use `hook_python` for Python.
 - Install e2e is scratch-only (`sandbox-exec`). Register new install paths in `scripts/install-e2e-if-needed.sh`.
 - `.agents/requirements.yaml` maps each new-project area to the files that meet it. Change a mapped file, keep the map true.
 - `gh auth token` returns an env `GITHUB_TOKEN`/`GH_TOKEN` before its keyring; `resolveEnvVar` strips both so the keyring wins. Tests stub `gh` on `PATH`.

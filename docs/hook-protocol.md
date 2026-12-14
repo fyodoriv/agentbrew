@@ -817,18 +817,35 @@ heavy-run cargo test --locked --offline --manifest-path rust/agentbrew-hook/Carg
 The `Rust agentbrew-hook` workflow runs them on pull requests that change the
 crate, and builds the Linux archive.
 
-**Install.** No release carries the binary yet, so
-`brew install fyodoriv/tap/agentbrew-hook` does not work yet. The two release
-tools exist and are tested:
+**Install.** Each release that the `Release on need` workflow makes carries
+the binary, for macOS on Apple silicon and for Linux on x86-64. The first one
+is the first release after `v0.3.4`.
 
-- `scripts/build-agentbrew-hook.sh <version> <rust-target> <out-dir>` builds
-  one platform's archive (`aarch64-apple-darwin` or
-  `x86_64-unknown-linux-musl`) and checks the binary reports `<version>`.
-- `scripts/agentbrew-hook-formula.mjs <version> <sha256sums-file>` writes the
-  Homebrew formula from the archives' SHA-256 sums. It refuses a formula
-  with a platform missing.
+```bash
+brew install fyodoriv/tap/agentbrew-hook
+agentbrew-hook --version   # prints the release version
+```
 
-The release job will call both once it exists on `main`.
+Homebrew may refuse a formula from a tap that you have not trusted yet
+([Tap-Trust](https://docs.brew.sh/Tap-Trust)). Then run
+`brew trust --formula fyodoriv/tap/agentbrew-hook` and install again.
+
+Two jobs of the release workflow ship it, after the GitHub Release exists:
+
+- `agentbrew-hook binary` runs once per platform.
+  `scripts/build-agentbrew-hook.sh <version> <rust-target> <out-dir>` builds
+  the archive (`aarch64-apple-darwin` or `x86_64-unknown-linux-musl`) and
+  checks the binary reports `<version>`. The job attaches the archive to the
+  release. It never replaces an attached archive, because the formula pins
+  that file's SHA-256.
+- `agentbrew-hook Homebrew formula` downloads the published archives.
+  `scripts/release-on-need.mjs hook-tap <version> <archives-dir>` hashes them
+  and writes `Formula/agentbrew-hook.rb` to `fyodoriv/homebrew-tap`. The
+  formula text comes from `scripts/agentbrew-hook-formula.mjs`. A missing
+  platform archive or a tap error fails the job.
+
+A rerun of the workflow retries a failed upload or tap write. See the README
+"Releases" section.
 
 ## Adding a hook
 

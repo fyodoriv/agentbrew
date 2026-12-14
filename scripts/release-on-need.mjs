@@ -16,16 +16,25 @@
 //     last_tag, reason. Writes the release notes to <file>.
 //   node scripts/release-on-need.mjs gate <check-runs.json> <statuses.json> <own-check-name>
 //     Exits 0 when every check on the commit passed, else prints why and exits 1.
+//     It skips the release workflow's own jobs: <own-check-name> and every
+//     check named "<own-check-name>: ...".
 //   node scripts/release-on-need.mjs formula <version> <url> <sha256>
 //     Prints the Homebrew formula for the release tarball.
 //   TAP_TOKEN=... node scripts/release-on-need.mjs tap <version> <url> <tarball>
 //     Writes the formula for the published tarball to the Homebrew tap.
 //     Prints created, updated or unchanged; exits 1 on any API error.
+//   TAP_TOKEN=... node scripts/release-on-need.mjs hook-tap <version> <archives-dir>
+//     Writes the agentbrew-hook formula to the Homebrew tap. <archives-dir>
+//     holds the published agentbrew-hook archives, one per platform. Prints
+//     and exits like `tap`.
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+
+import { archiveName, hookFormula, PLATFORMS } from "./agentbrew-hook-formula.mjs";
 
 /** Checks that must exist and pass on the commit before it is released. */
 export const REQUIRED_CHECKS = ["verify (ubuntu-latest)", "No private identity / content leaks"];
@@ -97,7 +106,9 @@ export function planRelease({ lastTag, packageVersion, commits }) {
  * @param {{ checkRuns: { name: string, status: string, conclusion: string | null }[], statuses?: { context: string, state: string }[], ownCheck: string, required?: string[] }} input
  */
 export function gateProblem({ checkRuns, statuses = [], ownCheck, required = REQUIRED_CHECKS }) {
-  const runs = checkRuns.filter((run) => run.name !== ownCheck);
+  // The release workflow's later jobs are named "<ownCheck>: ...". A failed
+  // one must not stop the run that repairs it.
+  const runs = checkRuns.filter((run) => run.name !== ownCheck && !run.name.startsWith(`${ownCheck}: `));
   const pending = runs.filter((run) => run.status !== "completed").map((run) => run.name);
   if (pending.length > 0) return `checks still running: ${pending.join(", ")}`;
   const failed = runs
@@ -161,7 +172,7 @@ end
  * Safe to repeat: an identical file is left alone, so a rerun of a release
  * whose tap push failed repairs it. Any API error throws, so the job fails
  * loudly instead of leaving a stale formula.
- * @param {{ formulaText: string, version: string, token: string, fetchImpl?: typeof fetch, repo?: string, path?: string }} input
+ * @param {{ formulaText: string, version: string, token: string, fetchImpl?: typeof fetch, repo?: string, path?: string, message?: string }} input
  * @returns {Promise<"created" | "updated" | "unchanged">}
  */
 export async function updateTap({
@@ -171,6 +182,7 @@ export async function updateTap({
   fetchImpl = fetch,
   repo = "fyodoriv/homebrew-tap",
   path = "Formula/agentbrew.rb",
+  message = `agentbrew ${version}`,
 }) {
   if (!token) throw new Error("no tap token");
   const url = `https://api.github.com/repos/${repo}/contents/${path}`;
@@ -193,10 +205,32 @@ export async function updateTap({
   const put = await fetchImpl(url, {
     method: "PUT",
     headers: { ...headers, "content-type": "application/json" },
-    body: JSON.stringify({ message: `agentbrew ${version}`, content, ...(sha ? { sha } : {}) }),
+    body: JSON.stringify({ message, content, ...(sha ? { sha } : {}) }),
   });
   if (!put.ok) throw new Error(`writing ${repo}/${path} failed: HTTP ${put.status}`);
   return sha ? "updated" : "created";
+}
+
+/**
+ * The agentbrew-hook formula for the published archives in `dir`. It hashes
+ * the files as users download them. A missing archive throws, so the tap
+ * never gets a formula that fails on one platform.
+ * @param {{ version: string, dir: string, repo?: string }} input
+ */
+export function hookFormulaFromArchives({ version, dir, repo }) {
+  /** @type {Record<string, string>} */
+  const sums = {};
+  for (const { target } of PLATFORMS) {
+    const name = archiveName(version, target);
+    let bytes;
+    try {
+      bytes = readFileSync(join(dir, name));
+    } catch {
+      throw new Error(`no published archive ${name}`);
+    }
+    sums[name] = createHash("sha256").update(bytes).digest("hex");
+  }
+  return hookFormula({ version, sums, repo });
 }
 
 function git(...args) {
@@ -224,6 +258,18 @@ function commitsSince(tag) {
       const [subject, body = ""] = entry.split("\x1f");
       return { subject: subject.trim(), body };
     });
+}
+
+/** The `hook-tap` command: write the agentbrew-hook formula for the published archives. */
+function hookTap([version, dir]) {
+  const formulaText = hookFormulaFromArchives({ version, dir, repo: process.env.GITHUB_REPOSITORY || undefined });
+  return updateTap({
+    formulaText,
+    version,
+    token: process.env.TAP_TOKEN ?? "",
+    path: "Formula/agentbrew-hook.rb",
+    message: `agentbrew-hook ${version}`,
+  });
 }
 
 async function main(argv) {
@@ -267,8 +313,12 @@ async function main(argv) {
     console.log(await updateTap({ formulaText, version, token: process.env.TAP_TOKEN ?? "" }));
     return 0;
   }
+  if (command === "hook-tap") {
+    console.log(await hookTap(rest));
+    return 0;
+  }
   console.error(
-    "usage: release-on-need.mjs plan [--notes <file>] | gate <runs.json> <statuses.json> <own-check> | formula <version> <url> <sha256> | tap <version> <url> <tarball>",
+    "usage: release-on-need.mjs plan [--notes <file>] | gate <runs.json> <statuses.json> <own-check> | formula <version> <url> <sha256> | tap <version> <url> <tarball> | hook-tap <version> <archives-dir>",
   );
   return 2;
 }

@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -9,6 +10,7 @@ import {
   commitLevel,
   formula,
   gateProblem,
+  hookFormulaFromArchives,
   planRelease,
   releaseNotes,
   updateTap,
@@ -99,6 +101,24 @@ describe("gateProblem", () => {
 
   it("passes when every other check passed", () => {
     expect(gateProblem({ checkRuns: green, ownCheck: "Release on need" })).toBeNull();
+  });
+
+  it("skips the release workflow's own later jobs, so a failed one never blocks its repair", () => {
+    const runs = [
+      ...green,
+      {
+        name: "Release on need: agentbrew-hook binary (aarch64-apple-darwin)",
+        status: "completed",
+        conclusion: "failure",
+      },
+      { name: "Release on need: agentbrew-hook Homebrew formula", status: "queued", conclusion: null },
+    ];
+    expect(gateProblem({ checkRuns: runs, ownCheck: "Release on need" })).toBeNull();
+    // Only the exact prefix is skipped: another check with a similar name still counts.
+    const other = [...green, { name: "Release on need checks", status: "completed", conclusion: "failure" }];
+    expect(gateProblem({ checkRuns: other, ownCheck: "Release on need" })).toContain(
+      "Release on need checks (failure)",
+    );
   });
 
   it("blocks a failed check", () => {
@@ -213,11 +233,78 @@ describe("updateTap", () => {
     expect(await updateTap({ formulaText, version: "1.0.0", token: "t", fetchImpl: rerun.fetchImpl })).toBe("created");
   });
 
+  it("writes another formula file with its own commit message", async () => {
+    const urls: string[] = [];
+    const api = fakeApi(404);
+    const fetchImpl = async (url: string, init?: { method?: string; body?: string }) => {
+      urls.push(url);
+      return api.fetchImpl(url, init);
+    };
+    const result = await updateTap({
+      formulaText,
+      version: "1.0.0",
+      token: "t",
+      fetchImpl,
+      path: "Formula/agentbrew-hook.rb",
+      message: "agentbrew-hook 1.0.0",
+    });
+    expect(result).toBe("created");
+    expect(new Set(urls)).toEqual(
+      new Set(["https://api.github.com/repos/fyodoriv/homebrew-tap/contents/Formula/agentbrew-hook.rb"]),
+    );
+    expect((api.calls[1]?.body as { message?: string } | undefined)?.message).toBe("agentbrew-hook 1.0.0");
+  });
+
   it("fails loudly when the tap cannot be read or no token is given", async () => {
     await expect(
       updateTap({ formulaText, version: "1.0.0", token: "t", fetchImpl: fakeApi(401).fetchImpl }),
     ).rejects.toThrow("HTTP 401");
     await expect(updateTap({ formulaText, version: "1.0.0", token: "" })).rejects.toThrow("no tap token");
+  });
+});
+
+describe("agentbrew-hook formula from the published archives", () => {
+  const dirs: string[] = [];
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+  const archives = {
+    "agentbrew-hook-1.2.3-aarch64-apple-darwin.tar.gz": "mac bytes",
+    "agentbrew-hook-1.2.3-x86_64-unknown-linux-musl.tar.gz": "linux bytes",
+  };
+
+  function published(files: Record<string, string>): string {
+    const dir = mkdtempSync(join(tmpdir(), "release-on-need-hook-"));
+    dirs.push(dir);
+    for (const [name, bytes] of Object.entries(files)) writeFileSync(join(dir, name), bytes);
+    return dir;
+  }
+
+  it("pins the SHA-256 of each published archive", () => {
+    const text = hookFormulaFromArchives({ version: "1.2.3", dir: published(archives) });
+    expect(text).toContain("class AgentbrewHook < Formula");
+    for (const [name, bytes] of Object.entries(archives)) {
+      expect(text).toContain(`url "https://github.com/fyodoriv/agentbrew/releases/download/v1.2.3/${name}"`);
+      expect(text).toContain(`sha256 "${createHash("sha256").update(bytes).digest("hex")}"`);
+    }
+  });
+
+  it("refuses a release that lacks one platform's archive", () => {
+    const [mac] = Object.entries(archives);
+    const dir = published(Object.fromEntries([mac as [string, string]]));
+    expect(() => hookFormulaFromArchives({ version: "1.2.3", dir })).toThrow(
+      "no published archive agentbrew-hook-1.2.3-x86_64-unknown-linux-musl.tar.gz",
+    );
+  });
+
+  it("the hook-tap command stops before any tap request when an archive or the token is missing", () => {
+    const env = { ...process.env, TAP_TOKEN: "" };
+    const missing = spawnSync("node", [script, "hook-tap", "1.2.3", published({})], { env, encoding: "utf8" });
+    expect(missing.status).toBe(1);
+    expect(missing.stderr).toContain("no published archive");
+    const noToken = spawnSync("node", [script, "hook-tap", "1.2.3", published(archives)], { env, encoding: "utf8" });
+    expect(noToken.status).toBe(1);
+    expect(noToken.stderr).toContain("no tap token");
   });
 });
 

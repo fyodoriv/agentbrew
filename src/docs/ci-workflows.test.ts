@@ -48,8 +48,9 @@ describe("hosted workflows", () => {
     for (const line of eventLines) {
       expect(line.trim()).toMatch(/^(if|group|cancel-in-progress):/);
     }
-    // The release workflow alone reads one secret, for the Homebrew tap.
-    const secrets = code.match(/\$\{\{\s*secrets\.\w+/g) ?? [];
+    // The release workflow alone reads one secret, for the Homebrew tap. Its
+    // two tap steps (agentbrew and agentbrew-hook) both name it.
+    const secrets = [...new Set(code.match(/\$\{\{\s*secrets\.\w+/g) ?? [])];
     expect(secrets).toEqual(release ? ["${{ secrets.HOMEBREW_TAP_TOKEN"] : []);
     // A step that prints the environment could expose values in a public log.
     expect(code).not.toMatch(/^\s*(-\s*)?run:\s*(env|printenv|set)\s*$/m);
@@ -137,6 +138,65 @@ describe("hosted workflows", () => {
     expect(tap?.run).not.toMatch(/\|\| true/);
   });
 
+  it("the release workflow ships agentbrew-hook: one archive per formula platform, then the tap formula", async () => {
+    // @ts-expect-error -- plain ESM script without type declarations
+    const { PLATFORMS } = await import("../../scripts/agentbrew-hook-formula.mjs");
+    const text = workflows.find((w) => w.name === RELEASE)?.text ?? "";
+    type Step = { name?: string; run?: string; env?: Record<string, string>; with?: Record<string, unknown> };
+    type Job = {
+      name: string;
+      needs: string | string[];
+      if?: string;
+      outputs?: Record<string, string>;
+      permissions?: Record<string, string>;
+      strategy?: { "fail-fast": boolean; matrix: { include: { runner: string; target: string }[] } };
+      steps: Step[];
+    };
+    const { jobs } = load(text) as { jobs: Record<string, Job> };
+    expect(jobs.release?.outputs).toEqual({
+      needed: "${{ steps.plan.outputs.needed }}",
+      version: "${{ steps.plan.outputs.version }}",
+      tag: "${{ steps.plan.outputs.tag }}",
+    });
+    const hookJobs = [jobs["hook-binaries"], jobs["hook-formula"]] as Job[];
+    for (const job of hookJobs) {
+      // The safe gate skips checks named "Release on need: ...", so a failed
+      // hook job never blocks the run that repairs it.
+      expect(job.name).toMatch(/^Release on need: /);
+      // `needed`, not `release`: a rerun after the release exists still runs them.
+      expect(job.if).toBe("needs.release.outputs.needed == 'true'");
+      // They build the released commit, not a later main.
+      expect(job.steps[0]?.with?.ref).toBe("${{ needs.release.outputs.tag }}");
+      expect(JSON.stringify(job.steps)).not.toMatch(/\|\| true/);
+    }
+
+    const binaries = jobs["hook-binaries"] as Job;
+    expect(binaries.needs).toBe("release");
+    expect(binaries.strategy?.["fail-fast"]).toBe(false);
+    const targets = binaries.strategy?.matrix.include.map((entry) => entry.target);
+    expect(targets).toEqual(PLATFORMS.map((platform: { target: string }) => platform.target));
+    const build =
+      binaries.steps.find((step) => step.name === "Build the archive and attach it to the release")?.run ?? "";
+    // The formula pins the published bytes, so a rerun never replaces them.
+    expect(build.indexOf("already attached")).toBeGreaterThan(-1);
+    expect(build.indexOf("already attached")).toBeLessThan(build.indexOf("build-agentbrew-hook.sh"));
+    expect(build).toContain('gh release upload "$TAG" "$archive"');
+    expect(build).not.toContain("--clobber");
+
+    const formula = jobs["hook-formula"] as Job;
+    expect(formula.needs).toEqual(["release", "hook-binaries"]);
+    expect(formula.permissions).toEqual({ contents: "read" });
+    const download = formula.steps.find((step) => step.name === "Download the published agentbrew-hook archives");
+    expect(download?.run).toContain('gh release download "$TAG"');
+    const tap = formula.steps.find((step) => step.name === "Update the agentbrew-hook Homebrew formula");
+    expect(tap?.run).toContain("release-on-need.mjs hook-tap");
+    // The tap token reaches the tap step only, and that step has no other token.
+    expect(Object.keys(tap?.env ?? {})).toEqual(["TAP_TOKEN"]);
+    const withSecret = formula.steps.filter((step) => JSON.stringify(step).includes("secrets."));
+    expect(withSecret).toEqual([tap]);
+    expect(JSON.stringify(binaries)).not.toContain("secrets.");
+  });
+
   it.each(workflows)("$name gives every job a time limit", ({ text }) => {
     const { jobs } = load(text) as { jobs: Record<string, Record<string, unknown>> };
     for (const [name, job] of Object.entries(jobs)) {
@@ -175,9 +235,24 @@ describe("hosted workflows", () => {
     }
   });
 
-  it("runs every macOS job from the nightly workflow only", () => {
-    const macos = workflows.filter(({ text }) => /runs-on:\s*macos/m.test(text)).map(({ name }) => name);
-    expect(macos).toEqual(["macos-nightly.yml"]);
+  it("runs every macOS job from the nightly workflow, plus one release build", () => {
+    const macos = workflows.filter(({ text }) => /macos-/.test(codeLines(text).join("\n"))).map(({ name }) => name);
+    // A new macOS job is a decision: add it here with its reason.
+    expect(macos).toEqual(["macos-nightly.yml", RELEASE]);
+    // The release builds the arm64 agentbrew-hook archive on macOS, because
+    // the build script runs the binary. It is one short job per release, and
+    // the release workflow never starts on the pull-request or push path.
+    const release = load(workflows.find((w) => w.name === RELEASE)?.text ?? "") as {
+      on: Record<string, unknown>;
+      jobs: Record<string, Record<string, unknown>>;
+    };
+    expect(Object.keys(release.on)).toEqual(["workflow_run", "workflow_dispatch"]);
+    const withMacos = Object.entries(release.jobs)
+      .filter(([, job]) => /macos/i.test(JSON.stringify(job)))
+      .map(([id]) => id);
+    expect(withMacos).toEqual(["hook-binaries"]);
+    const runners = JSON.stringify(release.jobs["hook-binaries"]).match(/macos-[\w.-]+/g);
+    expect(runners).toEqual(["macos-latest"]);
   });
 
   it.each(workflows)("$name cancels a superseded pull request run", ({ name, text }) => {

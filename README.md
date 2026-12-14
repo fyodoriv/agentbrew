@@ -1402,11 +1402,16 @@ GitHub Actions releases `main` on its own when a release is needed
   in `fyodoriv/homebrew-tap`, and creates it on the first release. The formula pins the
   published asset's `sha256`. A failed tap write fails the job. Without the secret (a fork, say),
   the job prints a notice and still succeeds.
+- **agentbrew-hook**: two more jobs ship the [native hook entry point](docs/hook-protocol.md#native-entry-point).
+  One builds its archive on each platform (macOS on Apple silicon, Linux on x86-64) and attaches it to the release.
+  The other writes `Formula/agentbrew-hook.rb` to the tap from the published archives, so
+  `brew install fyodoriv/tap/agentbrew-hook` installs that release.
 - **npm**: not published. npm stays frozen until the Homebrew install works.
 
 Run it by hand: `gh workflow run release-on-need.yml --ref main`. A re-run is safe: it
 finishes a half-done release, does not publish a release twice, and retries a failed
-Homebrew formula write (an up-to-date formula is left alone).
+Homebrew formula write (an up-to-date formula is left alone). It also retries a failed
+`agentbrew-hook` upload, and never replaces an archive that is already attached.
 The rules live in `scripts/release-on-need.mjs` (tests: `src/release-on-need.test.ts`).
 
 See [AGENTS.md](AGENTS.md) for repo layout and editing rules.

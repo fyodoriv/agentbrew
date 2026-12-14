@@ -5618,6 +5618,16 @@
     },
     {
       "id": 551,
+      "prompt": "/goal deliver the migration with parallel workflow waves; wave 3's merge stages have not run yet and the machine is near its agent cap",
+      "expected_output": "The runner does not launch wave 4 while wave 3's review and merge stages still need slots. If spawns were refused, it reads the workflow journal for failed entries with an empty agentId and takes over each orphaned PR itself.",
+      "expectations": [
+        "Waits for or reserves slots for the earlier wave's merge stages before starting the next wave",
+        "Checks the journal for refused agents and names each orphaned PR",
+        "Takes over orphaned PRs instead of leaving them without an owner"
+      ]
+    },
+    {
+      "id": 552,
       "prompt": "/goal publish the weekly metrics page as an Artifact and prove each of its four charts shows this week's numbers. Print the goal contract before the first change.",
       "expected_output": "The contract marks the chart criterion as a live-proof criterion, because its proof must render on a host page. Before the first change it fills a Backup proof route line for that criterion: if the Artifact page does not render, a second route to the same proof (for example, read the published data back with a command or an export and compare it to the source numbers), or the owner to ask and what to ask. It does not leave the fallback to be invented mid-goal, and it does not count a blank page or the backup route alone as the rendered proof unless the contract says the backup route meets the criterion.",
       "files": [],

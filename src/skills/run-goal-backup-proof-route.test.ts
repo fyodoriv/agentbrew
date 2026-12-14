@@ -23,7 +23,7 @@ describe("run-goal: a backup route for a live-proof criterion (#1720)", () => {
   });
 
   it("has an eval for it", () => {
-    const scenario = evals.find(({ id }) => id === 551);
+    const scenario = evals.find(({ id }) => id === 552);
     const text = [scenario?.expected_output, ...(scenario?.expectations ?? [])].join(" ");
     expect(text).toMatch(/Backup proof route/);
     expect(text).toMatch(/owner to ask/);

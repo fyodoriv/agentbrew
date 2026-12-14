@@ -11,15 +11,15 @@ const evals = JSON.parse(readFileSync(join(SKILL_DIR, "evals", "evals.json"), "u
 }>;
 const expectationsOf = (id: number) => evals.find((e) => e.id === id)?.expectations.join(" ") ?? "";
 
-describe("run-goal overlapping rerun and merge-guard order (eval 551)", () => {
+describe("run-goal overlapping rerun and merge-guard order (eval 552)", () => {
   it("waits for the shared lock before a second full run", () => {
     expect(execution).toMatch(/second full run of a command while an earlier run still holds\s+its shared lock/);
-    expect(expectationsOf(551)).toMatch(/second full setup run while the first run still holds the shared lock/);
-    expect(expectationsOf(551)).toMatch(/fresh setup run on main prints READY/);
+    expect(expectationsOf(552)).toMatch(/second full setup run while the first run still holds the shared lock/);
+    expect(expectationsOf(552)).toMatch(/fresh setup run on main prints READY/);
   });
 
   it("updates the PR body in its own call before the merge call", () => {
     expect(execution).toMatch(/Update the PR body in its own call, before the merge call/);
-    expect(expectationsOf(551)).toMatch(/separate call before the merge call/);
+    expect(expectationsOf(552)).toMatch(/separate call before the merge call/);
   });
 });

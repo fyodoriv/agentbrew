@@ -4464,6 +4464,20 @@ restore_rehearsal_age_days|S23|days|down|30' run_metrics --dry-run
   [ ! -e "$FIX/curl.body" ]; [ ! -e "$M/last-sync" ]
 }
 
+@test "metrics: privacy check drops a story id that is a path or holds spaces and sends nothing" {
+  local bad
+  for bad in '~/apps/x' 'S01 owner name'; do
+    metrics_fixture
+    printf '%s\tred\tx\n' "$bad" >>"$M/last-run.tsv"
+    run_metrics
+    [ "$status" -eq 5 ] || { echo "story '$bad' exit $status: $output"; return 1; }
+    [[ "$output" == *"privacy check dropped 1 event"* ]] || { echo "story '$bad': $output"; return 1; }
+    [ ! -e "$FIX/curl.body" ]; [ ! -e "$M/last-sync" ]
+    # The bad row is the one dropped: no kept event carries it.
+    if grep -qF -- "$bad" "$M/events.jsonl"; then echo "story '$bad' was kept"; return 1; fi
+  done
+}
+
 @test "metrics: privacy check drops a gauge name with spaces" {
   metrics_fixture
   REVAMP_GAUGES='tasks_md_files_in_tooling|S06 owner name|files|down|0' run_metrics

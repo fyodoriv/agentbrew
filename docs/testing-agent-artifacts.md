@@ -144,6 +144,8 @@ changed, in `npm run verify`, and in the pre-push hook. Set the base with
 
 ### Weekly batches
 
+[Issue #2042](https://github.com/fyodoriv/agentbrew/issues/2042) tracks the weekly limit and how to measure it.
+
 Keep optional cases in the [retro batch](../skill-plugins/workflow/run-goal/references/retro.md#weekly-batch).
 The lint checks each changed skill under `skill-plugins/` separately. If
 only its `evals/evals.json` changed, the target branch must have no such

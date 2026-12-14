@@ -3307,6 +3307,18 @@ owner_minutes_fixture() { # eight owner_minutes values for the 8 weeks after a 2
   [ "$status" -eq 0 ]; [ "$output" = 0 ]
 }
 
+@test "locked baseline rejects an impossible rollout date such as February 30" {
+  upkeep_fixture 25 6 0 1 6 0 1 6 0 1 6 0 1
+  run rollout_date first_rule_change
+  [ "$status" -eq 0 ]; [ "$output" = 2026-10-05 ]
+  # A rolled-over cutoff can match the report's own string; it is still not a real day.
+  move_cutoff 2026-02-30
+  run rollout_date first_rule_change
+  [ "$status" -eq 1 ]; [[ "$output" == *"no locked first_rule_change"* ]]
+  run story_S03
+  [ "$status" -eq 1 ]; [[ "$output" == *"no locked first_rule_change"* ]]
+}
+
 agent_matrix() { # date for every env; each row names a real agentbrew commit and its own evidence file
   local rev e tool
   rev="$(git -C "$T/apps/tooling/agentbrew" rev-parse --short HEAD)"; AGENT_REV="$rev"
@@ -3440,6 +3452,25 @@ restore_receipt() { # date for every target; the targets exist in the fixture ho
   run story_S23; [ "$status" -eq 1 ]; [[ "$output" == *"not identical"* ]]
   rm "$T/restore.tsv"
   run story_S23; [ "$status" -eq 1 ]; [[ "$output" == *"not been rehearsed"* ]]
+}
+
+@test "S23 false success: an impossible restore receipt date such as February 30 is red" {
+  restore_receipt 2024-02-29
+  run age_days 2024-02-29; [ "$status" -eq 0 ]
+  for d in 2026-02-30 2026-11-31; do
+    # A LaunchAgent restore receipt with an impossible day is rejected.
+    restore_receipt 2026-11-27
+    printf 'date\tsnapshot_sha256\tresult\n%s\t%s\tpass\n' "$d" \
+      "$(shasum -a 256 "$REVAMP_LAUNCHD_SNAPSHOT" | cut -d' ' -f1)" >"$REVAMP_LAUNCHD_RESTORE_RECEIPT"
+    run age_days "$d"; [ "$status" -ne 0 ]
+    run launchd_restore_age; [ "$status" -ne 0 ]
+    run story_S23
+    [ "$status" -eq 1 ]; [[ "$output" == *"LaunchAgent restore receipt has no valid date"* ]]
+    # So is an impossible day on a per-target restore row.
+    restore_receipt "$d"
+    run story_S23
+    [ "$status" -eq 1 ]; [[ "$output" == *"restore receipt for .claude has no valid date"* ]]
+  done
 }
 
 # ------------------------------------------------------ S24-S25 (careerbrew)
@@ -4073,6 +4104,15 @@ owner_decisions_open|health|decisions|down|0' run_metrics --dry-run
 owner_decisions_open|health|decisions|down|0' run_metrics --dry-run
   gauge owner_decisions_overdue | jq -e '.readable == true and .value == 0'
   gauge owner_decisions_open | jq -e '.readable == true and .value == 1'
+}
+
+@test "counts preserve evidence and identity: a February 30 due date is unreadable, never overdue" {
+  metrics_fixture
+  # BSD date -j turns 2026-02-30 into 2026-03-02 with exit 0; it is malformed, never overdue.
+  printf 'id\tanswer\tsource\tdue\ttrigger\nD9\ty\tpending owner\t2026-02-30\t-\n' >"$REVAMP_DECISIONS"
+  REVAMP_GAUGES='owner_decisions_overdue|health|decisions|down|0' run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  gauge owner_decisions_overdue | jq -e '.readable == false and (has("value") | not)'
 }
 
 @test "counts preserve evidence and identity: five copies of one parity feature count once" {

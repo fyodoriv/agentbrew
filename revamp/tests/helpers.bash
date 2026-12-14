@@ -18,6 +18,39 @@
 # Every path and command can be pointed at a fixture with REVAMP_* variables,
 # which is how tests/acceptance-integrity.bats runs these same functions.
 
+# Local settings for this Mac, so `bash revamp/run.sh` works in a fresh shell.
+# The file holds REVAMP_*=value lines, blank lines and # comments. It is parsed,
+# never sourced: no expansion, no command runs. One pair of outer quotes is
+# removed, and a leading ~/ becomes the home folder. An exported variable wins
+# over the file. Lifecycle scope: the sourcing shell (bats file, metrics.sh run).
+# The first bad line is kept in REVAMP_SETTINGS_ERROR; the stories that need
+# settings report it as incomplete.
+REVAMP_SETTINGS="${REVAMP_SETTINGS:-${REVAMP_HOME:-$HOME}/.config/revamp/settings.env}"
+REVAMP_SETTINGS_ERROR=""
+load_revamp_settings() { # [file]
+  local file="${1:-$REVAMP_SETTINGS}" line key value n=0
+  [ -f "$file" ] || return 0
+  [ -r "$file" ] || { REVAMP_SETTINGS_ERROR="$file is not readable"; return 0; }
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    line="${line%$'\r'}"
+    case "$line" in '' | '#'*) continue ;; esac
+    key="${line%%=*}"
+    if [ "$key" = "$line" ] || ! [[ "$key" =~ ^REVAMP_[A-Z0-9_]+$ ]]; then
+      [ -n "$REVAMP_SETTINGS_ERROR" ] || REVAMP_SETTINGS_ERROR="$file line $n is not a REVAMP_NAME=value line"
+      continue
+    fi
+    value="${line#*=}"
+    if [[ "$value" =~ ^\"(.*)\"$ ]] || [[ "$value" =~ ^\'(.*)\'$ ]]; then value="${BASH_REMATCH[1]}"; fi
+    # shellcheck disable=SC2088 # a literal ~/ prefix, matched on purpose
+    case "$value" in '~/'*) value="${REVAMP_HOME:-$HOME}/${value#'~/'}" ;; esac
+    [ -n "${!key+x}" ] && continue
+    printf -v "$key" '%s' "$value"
+    export "${key?}"
+  done <"$file"
+}
+load_revamp_settings
+
 APPS="${REVAMP_APPS:-$HOME/apps}"
 HOME_DIR="${REVAMP_HOME:-$HOME}"
 AGENTBREW="${REVAMP_AGENTBREW:-$APPS/tooling/agentbrew}"
@@ -1948,7 +1981,8 @@ print(missed)' "$STORY_NOW"
 }
 report_receipt() { # -> the receipt as one JSON line, or a RED or INCOMPLETE reason
   local j page
-  [ -n "${REVAMP_DAILY_REPORT_START:-}" ] || { incomplete "configure the reporting start date"; return; }
+  [ -z "$REVAMP_SETTINGS_ERROR" ] || { incomplete "fix the settings file: $REVAMP_SETTINGS_ERROR"; return; }
+  [ -n "${REVAMP_DAILY_REPORT_START:-}" ] || { incomplete "configure the reporting start date: create $REVAMP_SETTINGS with REVAMP_DAILY_REPORT_START=YYYY-MM-DD"; return; }
   report_slots <<< '{"history":[]}' >/dev/null 2>&1 || { incomplete "waiting for the first evening or a valid schedule"; return; }
   [ -e "$DAILY_REPORT" ] || { red "no daily report has been published yet (no $DAILY_REPORT)"; return; }
   j="$(jq -c . "$DAILY_REPORT" 2>/dev/null)" && [ -n "$j" ] || { incomplete "the daily report receipt is empty or not valid JSON"; return; }
@@ -1960,7 +1994,7 @@ report_receipt() { # -> the receipt as one JSON line, or a RED or INCOMPLETE rea
   jq -e '.published as $pub | ($pub | fromdateiso8601) as $p | (.history | type == "array")
     and all(.history[]; type == "string" and fromdateiso8601 <= $p) and any(.history[]; . == $pub)' <<<"$j" >/dev/null 2>&1 \
     || { red "the daily report receipt has no valid published time and history"; return; }
-  [ -n "$DAILY_REPORT_URL" ] && [ -n "${REVAMP_DAILY_REPORT_READER:-}" ] || { incomplete "configure the private page and publication reader"; return; }
+  [ -n "$DAILY_REPORT_URL" ] && [ -n "${REVAMP_DAILY_REPORT_READER:-}" ] || { incomplete "configure the private page and publication reader: set REVAMP_DAILY_REPORT_URL and REVAMP_DAILY_REPORT_READER in $REVAMP_SETTINGS"; return; }
   page="$("$REVAMP_DAILY_REPORT_READER" "$DAILY_REPORT_URL")" || { incomplete "could not read the published page"; return; }
   jq -se --argjson receipt "$j" 'length == 1 and (.[0] | .url == $receipt.url and .published == $receipt.published)' <<<"$page" >/dev/null || { red "page publication differs from receipt"; return; }
   printf '%s\n' "$j"

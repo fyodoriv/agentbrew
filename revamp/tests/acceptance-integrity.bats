@@ -4057,6 +4057,60 @@ posthog_run() { # suite revision: a local send record for r123 and the same rows
   [[ "$output" != *testkeyabcdef* ]]
 }
 
+@test "dashboard targets match decision rules: S16, S10 and CI carry the written target or a labelled rule" {
+  metrics_fixture
+  # S16: the target is every feature in the inventory. S10: the target is the hook total.
+  printf '# inventory\nfeeds\nalerts\nowner criteria\n' >"$T/features.txt"
+  printf 'feature\tresult\nfeeds\tpass\nalerts\tpass\n' >"$T/parity.tsv"
+  mkdir -p "$T/home/.claude"
+  printf '{"hooks":{"PreToolUse":[{"hooks":[{"command":"agentbrew-hook a"},{"command":"bash b.sh"},{"command":"bash c.sh"}]}]}}\n' >"$T/home/.claude/settings.json"
+  REVAMP_JOB_FEATURES="$T/features.txt" REVAMP_PARITY_RECORD="$T/parity.tsv" run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  gauge job_search_parity_pass | jq -e '.value == 2 and .target == 3 and .success_met == false'
+  gauge claude_hook_commands_native | jq -e '.value == 1 and .target == 3 and .success_met == false'
+  # A relative rule has no single number: it is sent as a labelled token, with no pass flag.
+  gauge claude_hook_commands | jq -e '.value == 3 and .target == "count_only" and (has("success_met") | not)'
+  gauge ci_minutes_per_merge_7d | jq -e '.target == "under_25pct_rise_2w" and (has("success_met") | not)'
+  local g
+  for g in open_task_issues launchagents_installed commits_7d_human; do
+    gauge "$g" | jq -e '.target == "trend_down" and (has("success_met") | not)' || { echo "$g: $(gauge "$g")"; false; }
+  done
+  gauge prs_merged_7d | jq -e '.target == "trend_flat_or_up" and (has("success_met") | not)'
+  gauge owner_decisions_open | jq -e '.target == "count_only" and (has("success_met") | not)'
+  # all native, all at parity: both targets are met
+  printf '{"hooks":{"PreToolUse":[{"hooks":[{"command":"agentbrew-hook a"},{"command":"agentbrew-hook b"}]}]}}\n' >"$T/home/.claude/settings.json"
+  printf 'feature\tresult\nfeeds\tpass\nalerts\tpass\nowner criteria\tpass\n' >"$T/parity.tsv"
+  REVAMP_JOB_FEATURES="$T/features.txt" REVAMP_PARITY_RECORD="$T/parity.tsv" run_metrics --dry-run
+  gauge job_search_parity_pass | jq -e '.value == 3 and .target == 3 and .success_met == true'
+  gauge claude_hook_commands_native | jq -e '.value == 2 and .target == 2 and .success_met == true'
+  # A target that cannot be read keeps its label; it is never sent as 0.
+  REVAMP_JOB_FEATURES="$T/none.txt" REVAMP_PARITY_RECORD="$T/parity.tsv" run_metrics --dry-run
+  gauge job_search_parity_pass | jq -e '.value == 3 and .target == "features_listed" and (has("success_met") | not)'
+  # No gauge with a trend or count rule in METRICS.md keeps a numeric target in the table.
+  local numeric
+  numeric="$(sed -n "/^GAUGES='/,/'\$/p" "$REAL_DIR/metrics.sh" \
+    | grep -E '^(claude_hook_commands|job_search_parity_pass|ci_minutes_per_merge_7d|open_task_issues|launchagents_installed|commits_7d_human|prs_merged_7d|owner_decisions_open)(_native)?\|' \
+    | awk -F'|' '$5 ~ /^-?[0-9.]+$/')"
+  [ -z "$numeric" ] || { echo "numeric target left: $numeric"; false; }
+}
+
+@test "dashboard targets match decision rules: each health tile shows its written rule, not a bare number" {
+  run bash "$REAL_DIR/posthog-dashboard.sh" tiles
+  [ "$status" -eq 0 ]
+  jq -e '[.tiles[] | select(.name | startswith("Revamp health:")) | .description | select(test("Healthy: .+") | not)] | length == 0' <<<"$output"
+  jq -e '[.tiles[] | select(.name == "Revamp health: CI minutes per merged PR") | .description
+    | test("up 25% from the first run for 2 weeks") and (test("target 0") | not)] == [true]' <<<"$output"
+  jq -e '[.tiles[] | select(.description | test("target 0"))] | length == 0' <<<"$output"
+  # the table tile names the column for what it holds: a number or a labelled rule
+  jq -e '[.tiles[] | select(.name == "Revamp: latest value per gauge") | .description | test("labelled rule")] == [true]' <<<"$output"
+  # a health gauge with no row in METRICS.md shows as a missing rule, not a silent pass
+  mkdir -p "$T/d"; cp "$REAL_DIR"/{metrics.sh,posthog-dashboard.sh,STORIES.md} "$T/d/"
+  grep -v '^| `ci_minutes_per_merge_7d` |' "$REAL_DIR/METRICS.md" >"$T/d/METRICS.md"
+  run bash "$T/d/posthog-dashboard.sh" tiles
+  [ "$status" -eq 0 ]
+  jq -e '[.tiles[] | select(.name == "Revamp health: CI minutes per merged PR") | .description | test("Healthy: \\?\\.")] == [true]' <<<"$output"
+}
+
 @test "PostHog check: remote revision matches every sent row" {
   metrics_fixture; stub_posthog
   export POSTHOG_PERSONAL_KEY=phx_testkeyabcdefghijklmnopqrstu

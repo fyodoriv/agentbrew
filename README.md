@@ -1065,6 +1065,17 @@ when it would hide an Orca URL tool with the same name. Sync preserves
 Orca project trust settings and leaves authentication files alone.
 Run `agentbrew sync --dry-run` to preview changes.
 
+Aider has no global rules file. When `aider` is on `PATH` or
+`~/.aider.conf.yml` exists, `agentbrew sync` adds
+`~/.config/agentbrew/AGENTS.md` to the `read:` list in `~/.aider.conf.yml`.
+Sync only adds that entry. It keeps your other lines and comments. If adding
+the entry would make the YAML invalid or replace an existing list, sync prints
+the line to add and changes nothing.
+
+Codex and OpenCode also read `~/.agents/skills` by themselves, and OpenCode
+reads `~/.claude/skills`. A skill in one of those folders reaches them
+without a copy in `~/.codex/skills` or `~/.config/opencode/skills`.
+
 On macOS, when Orca is installed, `agentbrew sync` also adds
 `~/Library/Application Support/orca` to `sandbox.network.allowUnixSockets` in
 `~/.claude/settings.json`. Then the `orca` CLI reaches the Orca runtime socket

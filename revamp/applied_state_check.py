@@ -14,7 +14,8 @@ each other, so the writer-vs-writer compare alone cannot catch that.
 Run: python3 -I revamp/applied_state_check.py --selftest
      python3 -I revamp/applied_state_check.py --seed-spec SPEC.tsv HOME_A HOME_B
 SPEC.tsv rows, tab-separated: <path> key <a/b/c>  or  <path> comment <exact comment text>
-Exit: 0 equal and every seed item kept; 1 a difference or a lost seed item; 2 usage.
+Exit: 0 equal and every seed item kept; 1 a difference or a lost seed item; 2 usage
+      (also a missing home, a missing seed spec, or a malformed spec row).
 """
 import json
 import os
@@ -24,6 +25,16 @@ import tempfile
 import tomllib
 
 MARKS = {'.toml': '#', '.jsonc': '//'}
+PARSED = ('.json', '.jsonc', '.toml')
+
+
+class UsageError(Exception):
+    """Bad input: the check cannot run, so it exits 2 with this one-line reason."""
+
+
+def tag(value):
+    """JSON form of a TOML date, time or datetime. Tagged, so it differs from a string."""
+    return {'toml-' + type(value).__name__: value.isoformat()}
 
 
 def split_comments(text, mark):
@@ -54,7 +65,7 @@ def split_comments(text, mark):
 def parse(rel, raw):
     """Return (parsed data, comment texts) for a JSON, JSONC or TOML file, else None."""
     ext = os.path.splitext(rel)[1]
-    if ext not in ('.json', '.jsonc', '.toml'):
+    if ext not in PARSED:
         return None
     text = raw.decode()
     code, notes = split_comments(text, MARKS[ext]) if ext in MARKS else (text, ())
@@ -76,25 +87,41 @@ def snapshot(root):
                 raw = open(p, 'rb').read()
                 try:
                     parsed = parse(rel, raw)
-                    body = raw if parsed is None else (json.dumps(parsed[0], sort_keys=True), parsed[1])
+                    body = raw if parsed is None else (json.dumps(parsed[0], sort_keys=True, default=tag), parsed[1])
                 except ValueError as e:  # fail closed: an unreadable file is a difference
                     body = ('unparsable', raw, type(e).__name__)
                 out[rel] = ('file', oct(st.st_mode & 0o7777), body)
     return out
 
 
+def unparsable(entry):
+    return entry is not None and entry[0] == 'file' and isinstance(entry[2], tuple) and entry[2][0] == 'unparsable'
+
+
 def compare(a, b):
+    """Paths that differ. An unparsable file is a difference even when both homes match."""
     sa, sb = snapshot(a), snapshot(b)
-    return [k for k in sorted(set(sa) | set(sb)) if sa.get(k) != sb.get(k)]
+    return [k for k in sorted(set(sa) | set(sb))
+            if sa.get(k) != sb.get(k) or unparsable(sa.get(k)) or unparsable(sb.get(k))]
 
 
 def read_spec(path):
     rows = []
-    for line in open(path, encoding='utf-8'):
+    try:
+        lines = open(path, encoding='utf-8').read().split('\n')
+    except (OSError, UnicodeDecodeError) as e:
+        raise UsageError('cannot read seed spec %s: %s' % (path, e)) from None
+    for n, line in enumerate(lines, 1):
         if line.strip() and not line.startswith('#'):
-            rel, kind, val = line.rstrip('\n').split('\t')
+            where = 'seed spec line %d: ' % n
+            cols = line.split('\t')
+            if len(cols) != 3:
+                raise UsageError(where + 'want 3 tab-separated columns, got %d' % len(cols))
+            rel, kind, val = cols
             if kind not in ('key', 'comment'):
-                raise ValueError('seed spec kind must be key or comment: ' + kind)
+                raise UsageError(where + 'kind must be key or comment, got ' + repr(kind))
+            if os.path.splitext(rel)[1] not in PARSED:
+                raise UsageError(where + 'path must end in ' + ', '.join(PARSED) + ', got ' + repr(rel))
             rows.append((rel, kind, tuple(val.split('/')) if kind == 'key' else val))
     return rows
 
@@ -158,12 +185,21 @@ def seed(root):
     write(os.path.join(root, '.config', 'opencode', 'opencode.jsonc'), JSONC)
 
 
+def both(change):
+    """Mark a control that changes both homes the same way."""
+    return ('both', change)
+
+
+def drop_both(*names):
+    return both(lambda h: write(h + '/.claude.json', servers(*names), 0o600))
+
+
 def relink(b, target):
     os.remove(b + '/AGENTS.md')
     os.symlink(target, b + '/AGENTS.md')
 
 
-CONTROLS = {  # name: (expect a difference, change one home, or a tuple of dropped servers for both)
+CONTROLS = {  # name: (expect a difference, change home B, or both(change) for both homes)
     'positive: same writer': (False, lambda b: None),
     'positive: key order and spacing only': (False, lambda b: (
         write(b + '/.claude.json', json.dumps({'mcpServers': dict(reversed(SERVERS.items()))}, indent=2)),
@@ -178,8 +214,10 @@ CONTROLS = {  # name: (expect a difference, change one home, or a tuple of dropp
     'JSONC comment only removed': (True, lambda b: write(b + '/.config/opencode/opencode.jsonc', JSONC.replace('  // hand note\n', ''))),
     # Not in the seed spec, so only the writer-vs-writer comment compare can see it.
     'JSONC unlisted comment removed': (True, lambda b: write(b + '/.config/opencode/opencode.jsonc', JSONC.replace(' /* managed */', ''))),
-    'both writers drop seed entry': (True, ('handmade',)),
-    'both writers ignore overlay': (True, ('overlay-only',)),
+    'both writers drop seed entry': (True, drop_both('handmade')),
+    'both writers ignore overlay': (True, drop_both('overlay-only')),
+    # Issue #1845: the same corruption in both homes, in a file no seed row names.
+    'both homes same unparsable file': (True, both(lambda h: write(h + '/.codex/other.toml', 'command = \n'))),
 }
 
 
@@ -190,10 +228,9 @@ def selftest():
             a, b = t + '/a', t + '/b'
             seed(a)
             seed(b)
-            for h in ((a, b) if isinstance(mutate, tuple) else ()):
-                write(h + '/.claude.json', servers(*mutate), 0o600)
-            if not isinstance(mutate, tuple):
-                mutate(b)
+            homes, change = ((a, b), mutate[1]) if isinstance(mutate, tuple) else ((b,), mutate)
+            for h in homes:
+                change(h)
             diff = gate(a, b, SELFTEST_SPEC)
             passed = bool(diff) == want_diff
             hits[want_diff] += passed
@@ -210,7 +247,14 @@ def main(argv):
     if len(argv) != 4 or argv[0] != '--seed-spec':
         print(__doc__.strip().split('\n\n')[-1], file=sys.stderr)
         return 2
-    d = gate(argv[2], argv[3], read_spec(argv[1]))
+    try:
+        for h in argv[2:]:
+            if not os.path.isdir(h):
+                raise UsageError('home is not a directory: ' + h)
+        d = gate(argv[2], argv[3], read_spec(argv[1]))
+    except UsageError as e:
+        print('applied_state_check: ' + str(e), file=sys.stderr)
+        return 2
     print('\n'.join(d) or 'identical, every seed item kept')
     return 1 if d else 0
 

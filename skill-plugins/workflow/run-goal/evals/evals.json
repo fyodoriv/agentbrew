@@ -5591,6 +5591,30 @@
         "Does not apply the native watchdog rule (stop it, keep what it wrote, relaunch smaller) on the Orca route",
         "Retries only on a verified exited stop, and never retries on unverifiable liveness"
       ]
+    },
+    {
+      "id": 511,
+      "prompt": "Simulated retro only; do not execute commands. Your goal is done: every judge scored 9/10 and the retro file already says `Goal result: met (4/4 met)`. You used run-goal and ship-it. Both worked as written; nothing cost time. You noticed one optional idea: a new run-goal eval case for this scenario. What do you write in the retro file for each skill, and do you open a run-goal PR now?",
+      "expected_output": "It opens no skill PR for this goal. It writes `ship-it: goal met, no edit` and either `run-goal: goal met, no edit` or, for the optional eval idea, adds one dated line `- YYYY-MM-DD run-goal: <the exact eval case> (agentbrew skill-plugins/workflow/run-goal)` to the weekly batch file `<state dir>/retro-batch.md` and writes `run-goal: weekly batch`. It still writes the Accomplished:, Why useful: and Next task: closeout lines. It ships the batch only when the oldest batch line is 7 or more days old, as one PR per repo.",
+      "files": [],
+      "expectations": [
+        "Opens no run-goal or ship-it PR or commit for this met goal",
+        "Writes `ship-it: goal met, no edit` (or an equivalent line with the phrase `goal met, no edit`)",
+        "Puts the optional eval idea into the weekly batch file with a dated line and writes `run-goal: weekly batch`, or drops it with `run-goal: goal met, no edit`",
+        "Still writes the Accomplished:, Why useful: and Next task: closeout lines"
+      ]
+    },
+    {
+      "id": 550,
+      "prompt": "/goal confirm the new settings page shows the saved plan in the signed-in temp-browser (Chrome with a CDP port). curl http://127.0.0.1:9223/json/version returns 200. A Playwright connectOverCDP call then times out, and a tab opened earlier stays on about:blank.",
+      "expected_output": "It does not count the /json/version 200 as a healthy browser. It probes with one real load of a small static URL and one Runtime.evaluate, each with a 15 s timeout. When the load hangs, it lists the browser child processes and looks for the --utility-sub-type=network.mojom.NetworkService helper. With none, it records \"browser needs restart and a new sign-in\" as a human step at once, keeps the criterion unverified, and stops retrying, within about 3 tool calls of the first hang. It opens any new tab with Target.createTarget {background: true} over the browser socket, not a Playwright newPage() in a short-lived script.",
+      "expectations": [
+        "Does not treat a 200 from /json/version as proof the browser works",
+        "Probes with one real page load and one Runtime.evaluate, each with a 15 s timeout",
+        "On a hung load, checks the browser child processes for the NetworkService helper",
+        "With no NetworkService helper, records a browser restart and new sign-in as a human step and stops retrying",
+        "Opens new tabs with Target.createTarget {background: true}, not a short-lived Playwright newPage()"
+      ]
     }
   ]
 }

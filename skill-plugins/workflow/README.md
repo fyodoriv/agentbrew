@@ -19,6 +19,8 @@ source (`./skill-plugins/workflow`).
 ## Rules for skills in this directory
 
 - Every skill ships a spec-valid `evals/evals.json`.
+- Evals are append-only: add a case with `node scripts/add-eval.mjs`, never
+  edit an old one ([details](../../docs/testing-agent-artifacts.md#evals-are-append-only)).
 - Record provenance and local deltas in [SOURCES.md](SOURCES.md).
 - Prefer an upstream skill when it covers the use case. Move a skill out when
   upstream closes the gap.

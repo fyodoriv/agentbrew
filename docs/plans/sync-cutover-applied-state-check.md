@@ -27,7 +27,8 @@ Run both writers from the same seed home into two scratch homes. Then:
 4. It checks each home on its own against a seed spec: the hand-written
    entries and comments that every writer must keep. This catches an entry
    that both writers drop.
-5. A file it cannot parse counts as a difference. It never passes silently.
+5. A file it cannot parse counts as a difference. It never passes silently,
+   even when both homes hold the same broken file (#1845).
 
 ## How to run it
 
@@ -44,25 +45,42 @@ python3 -I revamp/applied_state_check.py --seed-spec SPEC.tsv HOME_A HOME_B
 .codex/config.toml	comment	# hand comment
 ```
 
+Each spec path must end in `.json`, `.jsonc` or `.toml`. A `key` value is a
+`/`-separated key path.
+
 Exit codes: `0` the homes match and keep every seed item; `1` a difference or
-a lost seed item (the output names each one); `2` a usage error.
+a lost seed item (the output names each one); `2` a usage error. A usage error
+prints one line to stderr. These are usage errors:
+
+- A home path that is not a directory. Both homes are writer outputs, so a
+  missing one is a typo, never an empty home that passes.
+- A seed spec that cannot be read.
+- A spec row without exactly three tab-separated columns, with a kind other
+  than `key` or `comment`, or with a path that is not JSON, JSONC or TOML.
+
+TOML dates, times and datetimes compare by value. A date and the same text as
+a string are different values.
 
 ## Self-test controls
 
 The self-test has 2 positive controls (the same writer; key order and spacing
-only) and 11 negative controls. The 7 from the issue: link replaced by an
+only) and 12 negative controls. The 7 from the issue: link replaced by an
 identical copy, link target changed, mode changed, hand-written entry dropped,
 TOML comment removed, JSONC comment removed, and the same entry dropped by
 both writers. Added on the way: one writer ignores an overlay, both writers
 ignore an overlay, a TOML end-of-line comment removed, and a JSONC comment
 that is not in the seed spec removed (only the comment compare can see that).
+Added for #1845: both homes hold the same unparsable file that no seed row
+names (only the unparsable rule can see that).
 
 Each part of the check has a mutant that the self-test kills: no comment
 compare, no seed check, a comment scan that ignores strings, no link target,
-no file mode, and end-of-line comments dropped.
+no file mode, end-of-line comments dropped, and identical unparsable files
+treated as equal.
 
 ## Limits
 
-- JSONC with trailing commas does not parse, so it shows as a difference.
+- JSONC with trailing commas does not parse, so it shows as a difference,
+  even when both homes have the same file.
 - A comment that moves to another line still matches; the check compares the
   comment texts in order, not their line numbers.

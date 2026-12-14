@@ -6,7 +6,7 @@
 # **Verdict**: block (gives up after three blocks per goal)
 # **Closeout**: a final Goal result also needs Accomplished:, Why useful:
 # and Next task: lines (see "Closeout" below).
-# **Source rule**: skill-plugins/workflow/run-goal/SKILL.md Phase 6 "Update every one of those skills"
+# **Source rule**: skill-plugins/workflow/run-goal/SKILL.md Phase 6 "Route each of those skills by severity"
 #
 # run-goal ends every goal with a retro that updates every skill used. Live
 # unattended runs fixed the task skill but skipped run-goal itself in one of
@@ -201,6 +201,20 @@ has_local_skill() {
   return 1
 }
 
+# **Met goal, no edit** (issue 1626): once the retro holds a final
+# `Goal result: met` line (not "partly met"), a skill line may say
+# "goal met, no edit". A goal that went as planned needs no skill commit.
+GOAL_MET=0
+if [ -f "$RETRO" ] && awk '{ l = tolower($0); gsub(/\*/, "", l) } l ~ /^[-[:space:]]*goal result:[[:space:]]*met([^a-z]|$)/ { f = 1 } END { exit !f }' "$RETRO"; then
+  GOAL_MET=1
+fi
+# **Weekly batch** (issue 1626): a low-severity learning waits in one
+# machine-local batch file, `<state dir>/retro-batch.md`, with lines
+# `- YYYY-MM-DD <skill>: <change> (<source>)`. A skill line that says
+# "weekly batch" counts only while that file holds an entry for the skill.
+# The retro ships the whole batch as one PR per repo once a week.
+BATCH="$STATE_DIR/retro-batch.md"
+
 MISSING=""
 for skill in $SKILLS; do
   [ -n "$skill" ] || continue
@@ -213,6 +227,15 @@ for skill in $SKILLS; do
       # Drop the skill name ("- task-command-center: ..."), so only the
       # update text is judged.
       case "$head" in *:*) head="${head#*:}" ;; esac
+      if [ "$GOAL_MET" = 1 ] && grep -qiE 'goal met, no edit' <<<"$head"; then
+        ok=1
+        continue
+      fi
+      if grep -qiE 'weekly batch' <<<"$head" && [ -f "$BATCH" ] &&
+        grep -qE "^- [0-9]{4}-[0-9]{2}-[0-9]{2} $skill:" "$BATCH"; then
+        ok=1
+        continue
+      fi
       grep -qiE 'not updated|no change|no new|no edit|did not|already cover|skipped|duplicate' <<<"$head" && continue
       # A task citation ("task <id>") is not evidence by itself: its id may
       # hold a date or a number. Judge the rest of the line without it.
@@ -271,4 +294,4 @@ if [ -z "$MISSING" ]; then
 fi
 CLOSEOUT_NOTE=""
 [ -n "$CLOSEOUT_MISSING" ] && CLOSEOUT_NOTE=" The closeout lines are missing too (run-goal Final report):$CLOSEOUT_MISSING"
-verdict_block "$HOOK_ID" "The goal's retro is not done. Update every skill used (run-goal Phase 6), then save the Skills updated list with the Write tool to $RETRO (pre-approved): one line per skill with its commit SHA or PR (#123 or URL); a skill with no local SKILL.md may say <skill>: host-served, no source. A task counts only with the quoted error of a write you tried (task <id>, write failed: <error>): with a standing approval, ship the update instead. Still missing:$MISSING.$CLOSEOUT_NOTE"
+verdict_block "$HOOK_ID" "The goal's retro is not done. Route every skill used (run-goal Phase 6), then save the Skills updated list with the Write tool to $RETRO (pre-approved): one line per skill with its commit SHA or PR (#123 or URL). A met goal (Goal result: met) may say <skill>: goal met, no edit. A low-severity learning may say <skill>: weekly batch after you add its line to $BATCH (- YYYY-MM-DD <skill>: <change>). A skill with no local SKILL.md may say <skill>: host-served, no source. A task counts only with the quoted error of a write you tried (task <id>, write failed: <error>): with a standing approval, ship the update instead. Still missing:$MISSING.$CLOSEOUT_NOTE"

@@ -24,6 +24,16 @@ next() { # kind
 }
 case "$*" in
   "api "*"/logs"*) printf '2026-11-28T05:14:00.1Z \033[36;1mnpm run verify\033[0m\n2026-11-28T05:14:01.1Z  FAIL  src/a.test.ts > keeps it short\n2026-11-28T05:14:02.1Z AssertionError: expected 406 to be less than 400\n' ;;
+  # One job's details and its check-run annotations, from per-job fixtures:
+  # a failed job with steps and no annotations unless the case writes one.
+  "api "*"/actions/jobs/"*)
+    id="${2##*/}"
+    if [ -f "$FIX/job-$id.json" ]; then cat "$FIX/job-$id.json"
+    else echo '{"conclusion":"failure","steps":[{"name":"x"}],"run_id":1234567}'; fi | jq -r "$q" ;;
+  "api "*"/check-runs/"*"/annotations"*)
+    id="${2%/annotations}"; id="${id##*/}"
+    [ -f "$FIX/annotations-$id.fail" ] && { echo "HTTP 403" >&2; exit 1; }
+    if [ -f "$FIX/annotations-$id.json" ]; then cat "$FIX/annotations-$id.json"; else echo '[]'; fi | jq -r "$q" ;;
   "run view"*"--json jobs"*) next jobs | jq -r "$q" ;;
   "run view"*) echo '{"workflowName":"CI","headSha":"abc123","attempt":1}' | jq -r "$q" ;;
   "pr checks"*) next checks | jq -r "$q" ;;
@@ -52,8 +62,13 @@ run_case() { # label expected-exit want-text... -- args...
   out="$(cd "$CWD" && env -u BASH_ENV -u ENV -u GH_REPO GIT_CONFIG_GLOBAL=/dev/null FIX="$FIX" PATH="$ROOT/bin:$PATH" \
     bash "$SCRIPT" $REPO_ARGS --interval 0 "$@" 2>&1)"; got=$?
   [ "$got" = "$want_exit" ] || { echo "FAIL $label: expected exit $want_exit, got $got"; echo "$out"; FAIL=1; }
+  # A want that starts with "!" is text the output must not contain.
   for w in "${wants[@]}"; do
-    grep -Fq -- "$w" <<<"$out" || { echo "FAIL $label: output lacks: $w"; echo "$out"; FAIL=1; }
+    if [ "${w#!}" != "$w" ]; then
+      ! grep -Fq -- "${w#!}" <<<"$out" || { echo "FAIL $label: output has: ${w#!}"; echo "$out"; FAIL=1; }
+    else
+      grep -Fq -- "$w" <<<"$out" || { echo "FAIL $label: output lacks: $w"; echo "$out"; FAIL=1; }
+    fi
   done
   if grep -q 'cancel' "$FIX/calls" 2>/dev/null; then echo "FAIL $label: the watcher cancelled the run"; FAIL=1; fi
 }
@@ -118,6 +133,44 @@ t0=$SECONDS
 FAKE_GH_FAIL='Post "https://api.github.com/graphql": tls: failed to verify certificate: x509: OSStatus -26276' \
   run_case "tls" 3 "cannot reach GitHub" "x509" "outside the agent sandbox" -- --interval 20 1234567
 [ $((SECONDS - t0)) -lt 10 ] || { echo "FAIL tls: took $((SECONDS - t0))s, want under 10s"; FAIL=1; }
+
+# 10. Runner capacity: cancelled, 0 steps, and the "not acquired by Runner"
+#     annotation (runs 47372063215 and 47372139525) print RUNNER CAPACITY.
+NOT_ACQUIRED='[{"message":"The job was not acquired by Runner of type hosted even after multiple attempts"}]'
+fresh capacity
+echo "{\"jobs\":[$(job A completed cancelled 11),$(job B in_progress '' 12)]}" >"$FIX/jobs-1.json"
+echo '{"conclusion":"cancelled","steps":[],"run_id":1234567}' >"$FIX/job-11.json"
+echo "$NOT_ACQUIRED" >"$FIX/annotations-11.json"
+run_case "runner capacity" 1 "RUNNER CAPACITY: not a code failure; rerun with gh run rerun 1234567 --failed" \
+  "job: A" "No code fix is needed" "!FAILED: A" "!log not ready" "!Fix this failure" -- 1234567
+
+# 11. PR mode reads the job ID from the check link and names capacity too.
+fresh prcapacity
+echo "[$(chk lint pass 21),$(chk macos fail 22)]" >"$FIX/checks-1.json"
+echo '{"conclusion":"cancelled","steps":[],"run_id":7654321}' >"$FIX/job-22.json"
+echo "$NOT_ACQUIRED" >"$FIX/annotations-22.json"
+run_case "pr runner capacity" 1 "RUNNER CAPACITY: not a code failure; rerun with gh run rerun 7654321 --failed" "!FAILED: macos" -- 1373
+
+# 12. A cancel with 0 steps and no annotation (concurrency, manual) stays FAILED.
+fresh concurrency
+echo "{\"jobs\":[$(job A completed cancelled 11)]}" >"$FIX/jobs-1.json"
+echo '{"conclusion":"cancelled","steps":[],"run_id":1234567}' >"$FIX/job-11.json"
+run_case "plain cancel" 1 "FAILED: A" "!RUNNER CAPACITY" -- 1234567
+
+# 13. Unreadable annotations fall back to "cancelled with 0 steps" as the signal.
+fresh noannotations
+echo "{\"jobs\":[$(job A completed cancelled 11)]}" >"$FIX/jobs-1.json"
+echo '{"conclusion":"cancelled","steps":[],"run_id":1234567}' >"$FIX/job-11.json"
+touch "$FIX/annotations-11.fail"
+run_case "annotations unreadable" 1 "RUNNER CAPACITY (likely): cancelled with 0 steps" "needs a rerun" "!FAILED: A" -- --rest 1234567
+
+# 14. A cancel after steps ran is a real failure: no annotation read.
+fresh cancelsteps
+echo "{\"jobs\":[$(job A completed cancelled 11)]}" >"$FIX/jobs-1.json"
+echo '{"conclusion":"cancelled","steps":[{"name":"x"}],"run_id":1234567}' >"$FIX/job-11.json"
+echo "$NOT_ACQUIRED" >"$FIX/annotations-11.json"
+run_case "cancel after steps" 1 "FAILED: A" "!RUNNER CAPACITY" -- 1234567
+grep -q annotations "$FIX/calls" && { echo "FAIL cancel after steps: read annotations for a job with steps"; FAIL=1; }
 
 [ "$FAIL" = 0 ] && echo "ci-watch-fail-fast: all passed"
 exit $FAIL

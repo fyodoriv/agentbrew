@@ -16,6 +16,8 @@
 # item, then prints that pass; after SEC with nothing new it prints only the last line. Keep
 # SEC under a tool's time limit (540 for a 10-minute limit); a Monitor can run it in a loop.
 # Issues assigned to someone else, or with a label that starts with "blocked", are left out.
+# Agent-filed issues (body holds "Written by an agent") wait for a "triaged" label from the
+# owner's weekly triage; a "hold" line counts them.
 set -uo pipefail
 
 include_p3=0
@@ -188,17 +190,23 @@ for repo in "${repos[@]}"; do
     continue
   fi
   # Left out: issues assigned to someone else, and issues with a "blocked..." label.
-  if issues="$(gh issue list -R "$slug" --state open --limit "$scan_limit" --json number,title,author,assignees,labels \
+  # An agent-filed issue without a "triaged" label prints as priority "hold" (issue 1626).
+  if issues="$(gh issue list -R "$slug" --state open --limit "$scan_limit" --json number,title,author,assignees,labels,body \
       --jq "$priority_query"'length, (.[]
         | select(((.assignees // []) | length) == 0 or ((.assignees // []) | any(.login == "'"$me_jq"'")))
         | select(((.labels // []) | any(.name | ascii_downcase | startswith("blocked"))) | not)
-        | [priority, .number, (.author.login // "unknown"), .title] | @tsv)' 2>/dev/null)" &&
+        | [(if ((.body // "") | test("Written by an agent"))
+               and (((.labels // []) | any(.name | ascii_downcase == "triaged")) | not)
+            then "hold" else priority end), .number, (.author.login // "unknown"), .title] | @tsv)' 2>/dev/null)" &&
       scan_is_complete "$issues"; then
+    held=0
     while IFS="$(printf '\t')" read -r priority num who title; do
       [ -n "$num" ] || continue
+      if [ "$priority" = hold ]; then held=$((held + 1)); continue; fi
       whose=outside; [ -n "$me" ] && [ "$who" = "$me" ] && whose=owner
       emit "$whose" issue "$slug#$num" "by $who ($whose): $title" "$priority"
     done <<<"${issues#*$'\n'}"
+    [ "$held" -eq 0 ] || echo "hold  $name: $held agent-filed issue(s) wait for the weekly triaged label"
   else
     echo "skip  $name: GitHub issues unavailable or reached the $scan_limit-item scan limit"
     incomplete=1

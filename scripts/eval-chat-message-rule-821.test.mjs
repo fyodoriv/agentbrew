@@ -147,7 +147,7 @@ fs.promises.open = async (...args) => {
     handle.sync = async () => {
       writeFileSync(process.env.FAKE_CHAT_SYNC_SIGNAL, "sync reached");
       if (process.env.FAKE_CHAT_FAIL_SYNC) throw new Error("synthetic sync failure");
-      const deadline = Date.now() + 3000;
+      const deadline = Date.now() + Number(process.env.FAKE_CHAT_SYNC_TIMEOUT_MS || 3000);
       while (!existsSync(process.env.FAKE_CHAT_SYNC_RELEASE)) {
         if (Date.now() >= deadline) throw new Error("synthetic barrier timeout");
         await new Promise((resolve) => setTimeout(resolve, 20));
@@ -247,7 +247,9 @@ function readEvents(fixture) {
     .map((line) => JSON.parse(line));
 }
 
-function runBaselineAsync(fixture, env = {}, watchdogMs = 3800) {
+// The watchdog only catches a hung child. Keep it far above a busy runner's
+// startup time, so a slow start never looks like a receipt failure (#1820).
+function runBaselineAsync(fixture, env = {}, watchdogMs = 15000) {
   return new Promise((resolve, reject) => {
     const child = spawn(
       process.execPath,
@@ -462,10 +464,14 @@ function runCandidate(fixture, hash, env = {}) {
 
 test("inflight receipt stays unfinalized", async () => {
   const fixture = fakeModelFixture();
-  const pending = runBaselineAsync(fixture, { FAKE_CHAT_PAUSE_SYNC: "1" });
+  // The barrier outlasts the candidate run below, so only the release ends the pause.
+  const pending = runBaselineAsync(fixture, { FAKE_CHAT_PAUSE_SYNC: "1", FAKE_CHAT_SYNC_TIMEOUT_MS: "12000" });
   try {
-    const deadline = Date.now() + 5000;
-    while (!existsSync(fixture.syncSignal) && Date.now() < deadline)
+    const deadline = Date.now() + 10000;
+    while (
+      (!existsSync(fixture.syncSignal) || readFileSync(fixture.syncSignal, "utf8") !== "sync reached") &&
+      Date.now() < deadline
+    )
       await new Promise((resolve) => setTimeout(resolve, 20));
     assert.equal(readFileSync(fixture.syncSignal, "utf8"), "sync reached");
     const text = readFileSync(fixture.receipt, "utf8");
@@ -490,10 +496,10 @@ test("inflight receipt stays unfinalized", async () => {
   }
   const timed = fakeModelFixture();
   try {
-    const started = Date.now();
-    const { status } = await runBaselineAsync(timed, { FAKE_CHAT_PAUSE_SYNC: "1" });
+    // An unreleased barrier ends the child by itself: exit 1, not the watchdog.
+    const { status, stderr } = await runBaselineAsync(timed, { FAKE_CHAT_PAUSE_SYNC: "1" });
     assert.equal(status, 1);
-    assert.ok(Date.now() - started < 5000);
+    assert.match(stderr, /synthetic barrier timeout/);
     assert.equal(readFileSync(timed.syncSignal, "utf8"), "sync reached");
     assert.ok(!existsSync(`${timed.receipt}.finalized`));
   } finally {

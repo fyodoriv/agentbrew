@@ -37,6 +37,13 @@ describe("ensureAiderReadsRules", () => {
     expect(readFileSync(configPath, "utf-8")).toBe(`# mine\nmodel: local/x\nread:\n  - ${rulesPath}\n`);
   });
 
+  it.each(["{model: local/x}\n", "model: local/x\n...\n"])("preserves YAML that cannot be extended: %s", (before) => {
+    writeFileSync(configPath, before);
+    expect(run({ dryRun: true }).status).toBe("manual");
+    expect(run().status).toBe("manual");
+    expect(readFileSync(configPath, "utf-8")).toBe(before);
+  });
+
   it("is a no-op when read: already lists the rules file, as a list or a ~ scalar", () => {
     writeFileSync(configPath, `read:\n  - ${rulesPath}\n`);
     expect(run().status).toBe("listed");

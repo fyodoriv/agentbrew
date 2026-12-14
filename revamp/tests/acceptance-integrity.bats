@@ -645,13 +645,13 @@ EOF
 
 # --------------------------------------------------------------------- S05
 
-PR_HEAD=abc1234def5678
+PR_HEAD=abc1234ff0123456789abcdef0123456789abcde
 GREEN_CHECKS='[{"conclusion":"SUCCESS"},{"conclusion":"SKIPPED"}]'
 verdict() { # judge score round [head]: one PR-JUDGE-VERDICT block
-  printf 'PR-JUDGE-VERDICT\nJudge: %s\nScore: %s\nHead: %s\nRound: %s\n\n' "$1" "$2" "${4:-abc1234}" "$3"
+  printf 'PR-JUDGE-VERDICT\nJudge: %s\nScore: %s\nHead: %s\nRound: %s\n\n' "$1" "$2" "${4:-$PR_HEAD}" "$3"
 }
-two_rounds() { # two judges at 9 and 8 in rounds 1 and 2, the last on the merged head
-  verdict alpha 9/10 1 0000000; verdict beta 8/10 1 0000000; verdict alpha 9/10 2; verdict beta 8/10 2
+two_rounds() { # two judges at 9 and 8 in rounds 1 and 2, both on the merged head
+  verdict alpha 9/10 1; verdict beta 8/10 1; verdict alpha 9/10 2; verdict beta 8/10 2
 }
 pr_body() { # body [resolved closing refs, default 1] [head] [checks JSON] [comment body]
   # The body text is also posted by the gate bot as a comment, the only place verdicts count.
@@ -694,6 +694,12 @@ pr_edit() { jq "$1" "$T/gh-prs.json" >"$T/p2" && mv "$T/p2" "$T/gh-prs.json"; }
   pr_body "Closes #12"$'\n\n'"$(two_rounds)"; stub_gh
   run story_S05
   [ "$status" -eq 0 ]
+}
+
+@test "S05 resets both passing rounds after a push" {
+  pr_body "Closes #12" 1 "$PR_HEAD" "$GREEN_CHECKS" "$(verdict alpha 9/10 1 0000000; verdict beta 8/10 1 0000000; verdict alpha 9/10 2; verdict beta 8/10 2)"
+  stub_gh
+  run story_S05; [ "$status" -eq 1 ]; [[ "$output" == *"merged head"* ]]
 }
 
 @test "S05 false success: the same judge counted twice is red" {
@@ -1963,13 +1969,28 @@ run_receipt() { # tsv: the receipt run.sh writes for it
   run python3 -I "$REAL_DIR/dashboard_prestart.py" "$pre" "$str" "$T/st2.json"
   [ "$status" -eq 0 ]
   jq -r .questions <<<"$output" | grep -q '<td>U5</td>.*<td>closed</td>'
-  # an unset rollout date and an unmeasured guard each need a row
-  grep -v -e '^first_rule_change' -e '^#1675' "$pre" >"$T/pre.tsv"
-  awk -F'\t' -v OFS='\t' '{ sub(/,first_rule_change/, "", $4); sub(/,#1675/, "", $4) } { print }' "$str" >"$T/str.tsv"
-  run python3 -I "$REAL_DIR/dashboard_prestart.py" "$T/pre.tsv" "$T/str.tsv"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"rollout date first_rule_change is unset and has no prestart row"* ]]
-  [[ "$output" == *"METRICS.md 'Not measured yet' names #1675, which has no prestart row"* ]]
+  # Each missing wait must fail even when its stream entry is also removed.
+  for id in first_rule_change judge_gate_active '#1675' '#1676' O1; do
+    awk -F'\t' -v id="$id" '$1 != id' "$pre" >"$T/pre.tsv"
+    awk -F'\t' -v OFS='\t' -v id="$id" '{ gsub("," id, "", $4); print }' "$str" >"$T/str.tsv"
+    run python3 -I "$REAL_DIR/dashboard_prestart.py" "$T/pre.tsv" "$T/str.tsv"
+    [ "$status" -eq 1 ]
+    case "$id" in
+      O1) [[ "$output" == *"stablyai/orca#60746 has no prestart question"* ]] ;;
+      '#'* ) [[ "$output" == *"METRICS.md 'Not measured yet' names $id, which has no prestart row"* ]] ;;
+      *) [[ "$output" == *"rollout date $id is unset and has no prestart row"* ]] ;;
+    esac
+  done
+  # Remove each owner lock from an isolated copy of the decision register.
+  mkdir -p "$T/plan/data"
+  cp "$REAL_DIR"/dashboard_{prestart,stories}.py "$REAL_DIR"/{METRICS,STORIES}.md "$T/plan/"
+  cp "$REAL_DIR/data/rollout.tsv" "$T/plan/data/"
+  for id in first_rule_change judge_gate_active; do
+    awk -F'\t' -v id="$id" '$1 != id' "$REAL_DIR/decisions.tsv" >"$T/plan/decisions.tsv"
+    run python3 -I "$T/plan/dashboard_prestart.py" "$pre" "$str"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"rollout date $id is unset and has no decision row"* ]]
+  done
   # an active task, gate or decision without an owner or a task
   awk -F'\t' -v OFS='\t' '$1 == "#1670" { $4 = "-" } $1 == "D3" { $5 = "-" } { print }' "$pre" >"$T/pre.tsv"
   run python3 -I "$REAL_DIR/dashboard_prestart.py" "$T/pre.tsv" "$str"
@@ -3581,7 +3602,7 @@ open_prs_older_7d|health|prs|down|0' run_metrics --dry-run
 @test "collector evidence parity: the judge gauge agrees with story S05 on valid and invalid verdicts" {
   metrics_fixture; stub_gh_files
   local good bad
-  good="$(jq -n --arg b "$(two_rounds)" '{number: 1, body: "", createdAt: "2026-11-01T00:00:00Z", mergedAt: "2026-11-01T01:00:00Z", closingIssuesReferences: [{number: 3}], comments: [{author: {login: "github-actions"}, body: $b}], commits: [{oid: "0000000aa"}, {oid: "abc1234ff"}], headRefOid: "abc1234ff", statusCheckRollup: [{conclusion: "SUCCESS"}]}')"
+  good="$(jq -n --arg h "$PR_HEAD" --arg b "$(two_rounds)" '{number: 1, body: "", createdAt: "2026-11-01T00:00:00Z", mergedAt: "2026-11-01T01:00:00Z", closingIssuesReferences: [{number: 3}], comments: [{author: {login: "github-actions"}, body: $b}], commits: [{oid: "0000000aa"}, {oid: $h}], headRefOid: $h, statusCheckRollup: [{conclusion: "SUCCESS"}]}')"
   bad="$(jq -n --arg b "$(verdict alpha 99/10 1; verdict beta 99/10 1)" '{number: 2, body: "", createdAt: "2026-11-01T00:00:00Z", mergedAt: "2026-11-01T01:00:00Z", closingIssuesReferences: [{number: 3}], comments: [{author: {login: "github-actions"}, body: $b}], commits: [{oid: "abc1234ff"}], headRefOid: "abc1234ff", statusCheckRollup: [{conclusion: "SUCCESS"}]}')"
   jq -n --argjson g "$good" --argjson b "$bad" '[$g, $b]' >"$T/gh-prs.json"
   REVAMP_GAUGES='prs_14d_two_judges_pct|S05|pct|up|100' run_metrics --dry-run

@@ -1315,7 +1315,7 @@ GitHub fixed-status confirmation before final completion.
 
 ### How `main` health is checked
 
-GitHub Actions runs the full gate on every pull request and on every push to `main` ([`docs/ci.md`](docs/ci.md)). The same gates run locally:
+GitHub Actions runs the full gate on every pull request and on every push to `main` ([`docs/ci.md`](docs/ci.md)). CI is Linux only; macOS coverage is the local gate and the nightly job (`macos-nightly.yml`, never a required check). The same gates run locally:
 
 1. `npm run verify` is the full gate. The hosted check runs it on every PR; merge only when it is green. Locally, iterate with `npm run verify:changed`.
 2. `npm run checkup` lists your open PRs and unmerged branches first (finish them before new work), then runs the doctor (`agentbrew status --ci`), the cached gate, metrics, and a speed review. It ends with a local HTML page, `.metrics/checkup.html` (the verdict, the blockers, and what to do next). Run it on a fresh `main` checkout after a burst of merges, or monthly. On supported installs, the checkup shows the previous completion time and checked commits, then records the current result. Use `agentbrew checkup-run show agentbrew` to read the last record.

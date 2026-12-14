@@ -1623,25 +1623,51 @@ FIELDS_JQ='def has($f):
   .[] as $i | (($i.body | strings) // "") as $b | ["Hypothesis", "Measurement", "Success", "Pivot", "Anchor"][] as $f
   | select(($b | has($f)) | not) | "\($i.repo // "")#\($i.number) \($f)"'
 
-story_S06() {
-  local r repo json bad="" tracked_in="" rc
-  for r in "${TOOL_REPOS[@]}"; do
-    need_repo "$r" || return
-    tracked "$r" TASKS.md; rc=$?
-    case "$rc" in 0) tracked_in="$tracked_in $(basename "$r")" ;; 1) ;; *) incomplete "cannot read the file list of $(basename "$r")"; return ;; esac
-  done
-  [ -z "$tracked_in" ] || { red "still tracks TASKS.md:$tracked_in"; return; }
+list_task_gaps() {
+  local repo json
+  need_cmd jq || return
   need_cmd gh || return
   for repo in "${GH_REPOS[@]}"; do
     json="$(gh issue list -R "$repo" --label tasks.md --state open --limit "$GH_LIMIT" --json number,body 2>&1)" \
       || { incomplete "gh could not list tasks.md issues in $repo: $(last_line "$json")"; return; }
     jq -e 'type == "array"' >/dev/null 2>&1 <<<"$json" || { incomplete "gh gave no issue list for $repo"; return; }
     ! gh_list_full "$json" || { incomplete "$repo has $GH_LIMIT or more open tasks.md issues; the rest were not read"; return; }
-    bad="$bad$(jq -r "$FIELDS_JQ" <<<"$json" | awk -v r="$repo" '{ print " " r $1 "(" $2 ")" }' | sort -u | tr -d '\n')"
+    jq -r --arg repo "$repo" 'map(.repo = $repo) | '"$FIELDS_JQ" <<<"$json" \
+      || { incomplete "cannot parse task fields in $repo"; return; }
   done
-  [ -z "$bad" ] || { red "$(wc -w <<<"$bad" | tr -d ' ') blank or missing fields in open tasks.md issues, first:$(cut -d' ' -f1-4 <<<"$bad")"; return; }
-  # The filing path itself must reject each missing or blank field.
-  check_issue_body_lint || return
+}
+
+# Exercise the real GitHub filing path without writing an issue.
+check_task_flags() {
+  local script="$REVAMP_DIR/../scripts/add-task.sh" i rc
+  local -a args=(--hypothesis improve --measurement count --success zero --pivot retry --anchor source)
+  bash "$script" --title fixture --dry-run "${args[@]}" >/dev/null 2>&1 \
+    || { red "add-task rejected a complete task"; return; }
+  for ((i=0; i<${#args[@]}; i+=2)); do
+    rc=0
+    bash "$script" --title fixture --dry-run "${args[@]:0:i}" "${args[@]:i+2}" >/dev/null 2>&1 || rc=$?
+    [ "$rc" -eq 2 ] || { red "add-task did not reject missing ${args[i]} (exit $rc)"; return; }
+    rc=0
+    bash "$script" --title fixture --dry-run "${args[@]:0:i+1}" "_No response_" "${args[@]:i+2}" >/dev/null 2>&1 || rc=$?
+    [ "$rc" -eq 2 ] || { red "add-task did not reject blank ${args[i]} (exit $rc)"; return; }
+  done
+}
+
+story_S06() {
+  local r bad tracked_in="" rc
+  for r in "${TOOL_REPOS[@]}"; do
+    need_repo "$r" || return
+    tracked "$r" TASKS.md; rc=$?
+    case "$rc" in 0) tracked_in="$tracked_in $(basename "$r")" ;; 1) ;; *) incomplete "cannot read the file list of $(basename "$r")"; return ;; esac
+  done
+  [ -z "$tracked_in" ] || { red "still tracks TASKS.md:$tracked_in"; return; }
+  bad="$(list_task_gaps)" || return
+  if [ -n "$bad" ]; then
+    red "$(wc -l <<<"$bad" | tr -d ' ') blank or missing fields in open tasks.md issues, first: $(sed -n '1,4p' <<<"$bad" | paste -sd ',' -)"
+    return
+  fi
+  check_task_flags || return
+  if command -v tasks-md >/dev/null 2>&1; then check_issue_body_lint || return; fi
 }
 
 # Owner answer Q3 (2026-12-07): issues everywhere. Each app tracks no TASKS.md,

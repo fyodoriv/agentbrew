@@ -973,6 +973,25 @@ pr_edit() { jq "$1" "$T/gh-prs.json" >"$T/p2" && mv "$T/p2" "$T/gh-prs.json"; }
 issue_body() { jq -n --arg b "$1" '[{number: 3, body: $b}]' >"$T/gh-issues.json"; }
 FULL_ISSUE=$'**Hypothesis**: faster\n**Measurement**: bench\n**Success**: 10ms\n**Pivot**: 30ms\n**Anchor**: PR 1'
 
+@test "S06 list reports each missing field with its repo and issue, without a sample limit" {
+  stub_gh
+  jq -n --arg good "$FULL_ISSUE" '[{number:1,body:$good},{number:2,body:null},{number:3,body:"### Pivot\n\nuse another method"}]' >"$T/gh-issues.json"
+  export REVAMP_GH_REPOS="fixture/one fixture/two"
+  run bash "$REAL_DIR/list-task-gaps.sh"
+  [ "$status" -eq 0 ]
+  [ "${#lines[@]}" -eq 18 ]
+  [[ "$output" == *"fixture/one#2 Pivot"* && "$output" == *"fixture/two#3 Anchor"* ]]
+  [[ "$output" != *"#1 "* && "$output" != *"#3 Pivot"* ]]
+}
+
+@test "S06 list fails on a truncated or unavailable queue" {
+  stub_gh; issue_body "$FULL_ISSUE"
+  REVAMP_GH_LIMIT=1 run bash "$REAL_DIR/list-task-gaps.sh"
+  [ "$status" -eq 2 ]
+  GH_FAIL=1 run bash "$REAL_DIR/list-task-gaps.sh"
+  [ "$status" -eq 2 ]
+}
+
 @test "S06 positive: five filled fields, no TASKS.md and a native check pass" {
   issue_body "$FULL_ISSUE"; stub_gh; stub_tasks_md smart
   run story_S06

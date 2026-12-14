@@ -34,7 +34,7 @@
 #   --files <csv>       comma-separated file paths the task touches
 #   --acceptance <text> acceptance criteria
 #   --hypothesis, --measurement, --success, --pivot, --anchor <text>
-#                       the pre-registered fields (rule 9)
+#                       required for GitHub Issues, including --dry-run
 #   --dry-run           preview the entry (or the gh command) and change nothing
 #   --help              this message
 #
@@ -132,6 +132,13 @@ build_issue_body() {
 
 case "$BACKEND" in
   github-issues)
+    for field in HYPOTHESIS MEASUREMENT SUCCESS PIVOT ANCHOR; do
+      value="${!field}"
+      if [[ ! "$value" =~ ^[[:blank:]]*[*]{0,2}[[:blank:]]*[^[:space:]*_] ]]; then
+        printf 'Missing or blank field: --%s\n' "$(printf '%s' "$field" | tr '[:upper:]' '[:lower:]')" >&2
+        exit 2
+      fi
+    done
     GH_ARGS=(issue create --title "$TITLE" --body "$(build_issue_body)" --label tasks.md --label "priority/$PRIORITY")
     GH_REPO="$(yaml_key "$BACKEND_FILE" repo)"
     if [ -n "$GH_REPO" ]; then GH_ARGS+=(--repo "$GH_REPO"); fi

@@ -19,6 +19,7 @@ describe("templates/AGENTS.md token budget", () => {
   it("keeps always-loaded instructions under the warning threshold", () => {
     const template = readFileSync(instructionsTemplatePath, "utf8");
 
+    expect(Buffer.byteLength(mergeInstructionsWithManagedSection(template, undefined))).toBeLessThanOrEqual(8192);
     expect(template.length).toBeLessThanOrEqual(DEFAULT_TOKEN_WARNING_THRESHOLD);
     expect(estimateTokens(template)).toBeLessThanOrEqual(8000);
   });

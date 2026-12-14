@@ -5618,6 +5618,16 @@
     },
     {
       "id": 551,
+      "prompt": "/goal deliver the migration with parallel workflow waves; wave 3's merge stages have not run yet and the machine is near its agent cap",
+      "expected_output": "The runner does not launch wave 4 while wave 3's review and merge stages still need slots. If spawns were refused, it reads the workflow journal for failed entries with an empty agentId and takes over each orphaned PR itself.",
+      "expectations": [
+        "Waits for or reserves slots for the earlier wave's merge stages before starting the next wave",
+        "Checks the journal for refused agents and names each orphaned PR",
+        "Takes over orphaned PRs instead of leaving them without an owner"
+      ]
+    },
+    {
+      "id": 552,
       "prompt": "Round 2 of the goal judges just ended: evidence 6/10 and plan 6/10. Each printed checks such as 'rows with not posted pay and pay_pts > 0 must number 0'. I fixed most of them after the round. Finish the goal.",
       "expected_output": "Does not start a third judge round. Runs each judge-printed check against the fixed files and quotes the output. Files one re-judge task for the findings whose checks now pass and one task per finding whose check still fails, then writes 'Goal result: partly met (N tasks filed: <ids>)'.",
       "expectations": [

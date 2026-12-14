@@ -2110,9 +2110,9 @@ describe("install --recommended idempotent (US14)", { timeout: 30_000 }, () => {
 
     const state = loadState()!;
     const serverNames = (state.mcpServers ?? []).map((s) => s.name);
-    // Recommended MCP servers from catalog: context7, playwright, tasks-mcp
     expect(serverNames).toContain("context7");
-    expect(serverNames).toContain("playwright");
+    expect(serverNames).not.toContain("playwright");
+    expect(serverNames).not.toContain("chrome-devtools");
     expect(serverNames).toContain("tasks-mcp");
   });
 
@@ -2177,12 +2177,8 @@ describe("install --recommended idempotent (US14)", { timeout: 30_000 }, () => {
     // No duplicate MCP servers
     const stateAfterSecond = loadState()!;
     const serversAfterSecond = (stateAfterSecond.mcpServers ?? []).map((s) => s.name);
-    expect(serversAfterSecond.length).toBe(serversAfterFirst.length);
-
-    // Each server appears exactly once
-    for (const name of ["context7", "playwright", "tasks-mcp"]) {
-      expect(serversAfterSecond.filter((s) => s === name)).toHaveLength(1);
-    }
+    expect(serversAfterSecond).toEqual(serversAfterFirst);
+    expect(new Set(serversAfterSecond).size).toBe(serversAfterSecond.length);
   });
 
   it("manually added MCP servers survive install({ recommended: true })", async () => {

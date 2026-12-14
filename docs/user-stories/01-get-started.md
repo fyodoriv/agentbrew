@@ -28,7 +28,7 @@ Every later run of `agentbrew` (or `/agentbrew` in an agent) prints the state, w
 
 Any existing agent config you have — custom MCP servers, personal rules, edited commands — is preserved. AgentBrew only adds and manages its own entries.
 
-After `install --recommended`, you get curated skills (debug, plan, commit, review, pr, refactor, iterate, semgrep, codeql, etc.), MCP servers (context7, playwright, tasks-mcp), and rule sets — all deployed to every detected agent.
+After `install --recommended`, you get curated skills (debug, plan, commit, review, pr, refactor, iterate, semgrep, codeql, etc.), MCP servers (such as context7), and rule sets — all deployed to every detected agent.
 
 ## What it looks like
 

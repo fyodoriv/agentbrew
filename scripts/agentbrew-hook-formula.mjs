@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Print the Homebrew formula for one agentbrew-hook release.
-// Run by the release job after it attached the binaries to the GitHub
+// For the release job: run it after the binaries are attached to the GitHub
 // Release. The pure functions are pinned by src/agentbrew-hook-formula.test.ts.
 //
 // Usage:
@@ -58,7 +58,7 @@ export function hookFormula({ version, sums, repo = "fyodoriv/agentbrew" }) {
   end
 `;
   });
-  return `# Written by agentbrew's release-on-need workflow. Do not edit by hand.
+  return `# Written by agentbrew's release job. Do not edit by hand.
 class AgentbrewHook < Formula
   desc "Native entry point that runs agentbrew's agent hooks"
   homepage "https://github.com/${repo}"

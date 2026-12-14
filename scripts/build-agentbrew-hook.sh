@@ -5,8 +5,8 @@
 #
 # Writes <out-dir>/agentbrew-hook-<version>-<rust-target>.tar.gz with the
 # binary at its top level, and prints that path. The binary reports <version>.
-# The release job runs this once per platform, on a runner of that platform,
-# so the script also runs the binary to check its version.
+# Run it once per platform, on a machine of that platform: the script runs
+# the binary to check its version.
 set -euo pipefail
 
 if [ "$#" -ne 3 ]; then

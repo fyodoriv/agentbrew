@@ -789,13 +789,8 @@ again. Registration drift remains a separate entry.
 
 ## Native entry point
 
-`agentbrew-hook` is one native binary that starts a hook script. Install it
-with Homebrew, on macOS with Apple silicon or on x86_64 Linux:
-
-```bash
-brew install fyodoriv/tap/agentbrew-hook
-agentbrew-hook --version
-```
+`agentbrew-hook` is one native binary that starts a hook script. Its source
+is `rust/agentbrew-hook/`; it has no dependencies.
 
 `agentbrew-hook run <id>` replaces itself with `bash <scripts folder>/<id>.sh`.
 The script gets the same stdin, stdout, stderr and environment as a direct
@@ -807,23 +802,33 @@ The script gets the same stdin, stdout, stderr and environment as a direct
 - **Exit codes:** the hook's own. The binary's own errors are 64 (wrong
   arguments) and 127 (no such script, or no `bash`). They are never 2, so
   they never block a tool call.
-- **Version:** `--version` prints the agentbrew release that built the binary.
+- **Version:** `--version` prints the version that the build stamped in.
 
 `agentbrew sync` still writes `bash <script>` hook commands. Moving the
 commands to this binary, and porting hooks into it, is a later step.
 
-The source is `rust/agentbrew-hook/`; it has no dependencies. Its tests run
-real hook scripts both ways and compare exit code, stdout and stderr:
+Its tests run real hook scripts both ways and compare exit code, stdout and
+stderr:
 
 ```bash
 heavy-run cargo test --locked --offline --manifest-path rust/agentbrew-hook/Cargo.toml
 ```
 
 The `Rust agentbrew-hook` workflow runs them on pull requests that change the
-crate, and builds the Linux archive. For each release,
-`scripts/build-agentbrew-hook.sh <version> <rust-target> <out-dir>` builds
-one platform's archive, and `scripts/agentbrew-hook-formula.mjs` writes the
-formula from the archives' SHA-256 sums ([release steps](ci.md)).
+crate, and builds the Linux archive.
+
+**Install.** No release carries the binary yet, so
+`brew install fyodoriv/tap/agentbrew-hook` does not work yet. The two release
+tools exist and are tested:
+
+- `scripts/build-agentbrew-hook.sh <version> <rust-target> <out-dir>` builds
+  one platform's archive (`aarch64-apple-darwin` or
+  `x86_64-unknown-linux-musl`) and checks the binary reports `<version>`.
+- `scripts/agentbrew-hook-formula.mjs <version> <sha256sums-file>` writes the
+  Homebrew formula from the archives' SHA-256 sums. It refuses a formula
+  with a platform missing.
+
+The release job will call both once it exists on `main`.
 
 ## Adding a hook
 

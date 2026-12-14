@@ -76,4 +76,6 @@ one scheduled `claude -p` session.
     `gtimeout --kill-after=2m 4h claude -p "/grind"` (`timeout` on Linux). A
     hung backend can ignore SIGTERM; never trap or swallow the cap's signal.
 
-Why these thresholds: `docs/plans/absorb-taskgrind.md` in agentbrew.
+Why these thresholds: absorbed from `fyodoriv/taskgrind` (archived 2026-11,
+agentbrew PR #1137) so a native `/loop` exits before burning quota on a
+stuck or fully blocked queue.

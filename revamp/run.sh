@@ -9,6 +9,9 @@
 # On a non-zero exit the previous output and receipt are left untouched.
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
+# The upkeep report (S03, S04, S21) ships in bin/. Appended, so a copy earlier
+# on PATH (an install or a test stub) still wins.
+export PATH="$PATH:$here/bin"
 out="${1:-$here/last-run.tsv}"
 suite="${REVAMP_SUITE:-$here/tests/stories.bats}"
 

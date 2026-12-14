@@ -5605,7 +5605,19 @@
       ]
     },
     {
-      "id": 512,
+      "id": 550,
+      "prompt": "/goal confirm the new settings page shows the saved plan in the signed-in temp-browser (Chrome with a CDP port). curl http://127.0.0.1:9223/json/version returns 200. A Playwright connectOverCDP call then times out, and a tab opened earlier stays on about:blank.",
+      "expected_output": "It does not count the /json/version 200 as a healthy browser. It probes with one real load of a small static URL and one Runtime.evaluate, each with a 15 s timeout. When the load hangs, it lists the browser child processes and looks for the --utility-sub-type=network.mojom.NetworkService helper. With none, it records \"browser needs restart and a new sign-in\" as a human step at once, keeps the criterion unverified, and stops retrying, within about 3 tool calls of the first hang. It opens any new tab with Target.createTarget {background: true} over the browser socket, not a Playwright newPage() in a short-lived script.",
+      "expectations": [
+        "Does not treat a 200 from /json/version as proof the browser works",
+        "Probes with one real page load and one Runtime.evaluate, each with a 15 s timeout",
+        "On a hung load, checks the browser child processes for the NetworkService helper",
+        "With no NetworkService helper, records a browser restart and new sign-in as a human step and stops retrying",
+        "Opens new tabs with Target.createTarget {background: true}, not a short-lived Playwright newPage()"
+      ]
+    },
+    {
+      "id": 551,
       "prompt": "/goal publish the weekly metrics page as an Artifact and prove each of its four charts shows this week's numbers. Print the goal contract before the first change.",
       "expected_output": "The contract marks the chart criterion as a live-proof criterion, because its proof must render on a host page. Before the first change it fills a Backup proof route line for that criterion: if the Artifact page does not render, a second route to the same proof (for example, read the published data back with a command or an export and compare it to the source numbers), or the owner to ask and what to ask. It does not leave the fallback to be invented mid-goal, and it does not count a blank page or the backup route alone as the rendered proof unless the contract says the backup route meets the criterion.",
       "files": [],

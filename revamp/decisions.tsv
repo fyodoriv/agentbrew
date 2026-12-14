@@ -19,3 +19,5 @@ E2	job search prep starts in January 2027; it needs: find and score jobs, a tail
 H1	host split: Claude does careerbrew; Codex (gpt-6.2-astra, high) does deep prep (#1712, #1670); Kimi does small tasks (#1708, #1710) and launches through Orca directly (--agent kimi), skipped under 10% quota	owner 2026-12-09	-	-
 H2	one worker per host at a time, started by careerbrew /work plan; workers stop at a green PR; only the coordinating session merges	owner 2026-12-09	-	-
 H3	owner time on the tooling fleet: about 30 minutes a day (not job-search hours); every ask is batched into one list in the report	owner 2026-12-09	-	-
+first_rule_change	Owner merges the rollout date lock PR (#1684)	on trigger; becomes pending owner answer with a due date	on trigger	before the first M3 rule PR
+judge_gate_active	Owner merges the rollout date lock PR (#1682)	on trigger; becomes pending owner answer with a due date	on trigger	the day #1670 turns on

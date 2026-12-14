@@ -84,7 +84,7 @@ def problems(pre, streams):
     decision_ids = {r['id'] for r in decisions}
     if not any(r['kind'] == 'question' and r['task'] == 'stablyai/orca#60746' for r in pre):
         out.append('stablyai/orca#60746 has no prestart question')
-    rollout = os.path.join(HERE, 'data', 'rollout.tsv')
+    rollout = os.environ.get('REVAMP_ROLLOUT') or os.path.join(HERE, 'data', 'rollout.tsv')
     for line in open(rollout).read().splitlines()[1:]:
         change, _, date = line.partition('\t')
         if date.strip() in ('', '-') and change not in ids:

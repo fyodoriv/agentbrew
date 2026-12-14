@@ -497,7 +497,7 @@ skills:
     category: workflow
     recommended: false
 
-  # Tool hunt: measured recipe and benchmark in docs/plans/tool-hunt-benchmark.md.
+  # Tool hunt: measured 2026-12-04; qualified GitHub repository search hit 14/14 accepted tools.
   - name: search-first
     description: "Find an existing open-source tool, package, MCP server, or skill before writing custom code, then adopt, extend, or build. Use when the user asks to find a tool that does X or you are about to write a utility. Don't use for one-line local fixes."
     source: affaan-m/ECC
@@ -1260,7 +1260,7 @@ skills:
     recommended: false
 
   - name: ce-work
-    description: "Execute a plan or concrete work prompt end-to-end from docs/plans, a spec path, or a clear build request."
+    description: "Execute a plan or concrete work prompt end-to-end from a plan issue, a spec path, or a clear build request."
     source: EveryInc/compound-engineering-plugin
     category: workflow
     recommended: false

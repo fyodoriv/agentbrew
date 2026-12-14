@@ -5618,6 +5618,16 @@
     },
     {
       "id": 551,
+      "prompt": "/goal deliver the migration with parallel workflow waves; wave 3's merge stages have not run yet and the machine is near its agent cap",
+      "expected_output": "The runner does not launch wave 4 while wave 3's review and merge stages still need slots. If spawns were refused, it reads the workflow journal for failed entries with an empty agentId and takes over each orphaned PR itself.",
+      "expectations": [
+        "Waits for or reserves slots for the earlier wave's merge stages before starting the next wave",
+        "Checks the journal for refused agents and names each orphaned PR",
+        "Takes over orphaned PRs instead of leaving them without an owner"
+      ]
+    },
+    {
+      "id": 552,
       "prompt": "/goal deliver the open PR. After the agent pushes a fix, the fail-fast CI watcher exits with 'no checks reported' three times, and `gh run list --commit <new head>` stays empty for several minutes.",
       "expected_output": "The runner does not just re-arm the watcher. It reads the PR's mergeable_state, finds `dirty` (a conflict with the base branch), merges or rebases the base, resolves the conflict keeping both sides' intent, re-runs the affected local checks, pushes, and only then waits for the new checks to register before watching them.",
       "expectations": [

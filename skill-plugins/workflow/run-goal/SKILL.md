@@ -4,7 +4,7 @@ description: >
   Turn a goal the user sets into a measurable goal contract, ask at most one
   short round of questions, then work without interruptions until the goal is
   met (or hopelessly blocked), and finish with a review-ready report, a retro,
-  and updates to every skill used on the way. Use this skill every time a goal
+  and fixes for skills that caused or missed problems. Use this skill every time a goal
   is set: the user runs `/goal <condition>` (you see `<command-name>/goal` or
   "Goal set:" or a Stop hook goal condition), or says "work until done",
   "don't stop until", "keep going until", or "here is your goal". Use it even
@@ -38,7 +38,7 @@ What you will see:
 2. It prints a goal contract: done-criteria, a metric, and a pivot.
 3. It asks at most one round of questions. You can skip it.
 4. It works alone and prints a `Goal check` line per criterion.
-5. It ends with a published Artifact report, a retro, and updates to the skills it used.
+5. It ends with a published Artifact report, a retro, and any needed skill fixes.
 
 Tips: name an end state, not an activity. Add "and ship it" if a PR is approved. A filled-in example: [references/goal-contract.md](references/goal-contract.md). `/goal deliver` alone takes this session's work to merged, live, and proved, wherever you are: [shorthand goals](references/goal-intake.md#shorthand-goals).
 
@@ -346,9 +346,9 @@ with actuals and update the estimation method as described in
 3. **Skills used**: list every skill you loaded or followed in this session,
    including this one.
 4. **Route each of those skills by severity** (retro reference table): a
-   problem that cost time or changed the result gets the preventing edit,
-   shipped now. A low-severity learning (small wording fix, optional eval
-   case) goes into the weekly batch file, not its own commit. A met goal
+   skill gets an immediate fix only if it caused or missed a problem that
+   cost time or changed the result. Queue optional evals and small wording
+   fixes in the weekly batch file for one PR per skill. A met goal
    whose skill worked needs no edit: `<skill>: goal met, no edit`. For an
    eval case, list the existing prompts first; add a new angle, not a copy.
    Route the update by owner (retro reference): edit an owned source and

@@ -2120,6 +2120,7 @@ run_receipt() { # tsv: the receipt run.sh writes for it
   run python3 -I "$REAL_DIR/dashboard_prestart.py" "$pre" "$str" "$T/st2.json"
   [ "$status" -eq 0 ]
   jq -r .questions <<<"$output" | grep -q '<td>U5</td>.*<td>closed</td>'
+  printf 'change\tdate\nfirst_rule_change\t-\njudge_gate_active\t-\n' >"$REVAMP_ROLLOUT"
   # Each missing wait must fail even when its stream entry is also removed.
   for id in first_rule_change judge_gate_active '#1675' '#1676' O1; do
     awk -F'\t' -v id="$id" '$1 != id' "$pre" >"$T/pre.tsv"

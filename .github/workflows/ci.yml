@@ -4,6 +4,10 @@ name: CI
 # contributor runs before a push. Hosted on GitHub's standard runners, which
 # are free for public repositories. See docs/ci.md.
 #
+# CI is Linux only: no job here may use a macOS runner
+# (src/docs/ci-workflows.test.ts). macOS coverage is the local gate and
+# macos-nightly.yml.
+#
 # Safety:
 # - No secrets are used. A fork PR gets a read-only token and no secrets.
 # - The private-pattern leak gate cannot run here: its pattern file lives
@@ -19,11 +23,6 @@ on:
   schedule:
     - cron: "27 5 * * *"
   workflow_dispatch:
-    inputs:
-      gate_timeout_probe:
-        description: Run a macOS timeout probe that is expected to fail
-        type: boolean
-        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref && format('refs/heads/{0}', github.head_ref) || github.ref }}${{ github.event_name == 'push' && format('-push-{0}', github.sha) || '' }}
@@ -40,60 +39,41 @@ env:
 jobs:
   verify:
     name: Linux verification
-    if: ${{ !inputs.gate_timeout_probe }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    steps: &verify-steps
+    steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The gate compares the branch with origin/main.
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Run Mac launchd handover controls
-        if: env.MAC_SMOKE == 'true'
-        run: |
-          HOMEBREW_NO_AUTO_UPDATE=1 brew install bats-core ripgrep chezmoi
-          bats --filter '^Mac launchd handover:' --print-output-on-failure revamp/tests/acceptance-integrity.bats
-
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        if: env.MAC_SMOKE != 'true'
         with:
           node-version-file: .node-version
           # No npm cache: measured slower than a cold `npm ci` (docs/ci.md).
 
       - name: Check lockfile integrity before install
-        if: ${{ !inputs.gate_timeout_probe && env.MAC_SMOKE != 'true' }}
         run: node scripts/check-lockfile-integrity.mjs --github-actions
 
       - name: Install
-        if: ${{ !inputs.gate_timeout_probe && env.MAC_SMOKE != 'true' }}
         run: npm ci
 
       - name: Install test tools
-        if: ${{ !inputs.gate_timeout_probe && env.MAC_SMOKE != 'true' }}
         # git-filter-repo: the test of scripts/sanitize-history.sh needs it.
+        # PyPI fallback: a runner DNS failure for the Ubuntu archive
+        # must not stop the gate.
         run: |
-          if [ "$RUNNER_OS" = "macOS" ]; then
-            HOMEBREW_NO_AUTO_UPDATE=1 brew install git-filter-repo coreutils
-          else
-            # PyPI fallback: a runner DNS failure for the Ubuntu archive
-            # must not stop the gate.
-            { sudo apt-get update && sudo apt-get install -y git-filter-repo; } ||
-              pipx install git-filter-repo
-          fi
+          { sudo apt-get update && sudo apt-get install -y git-filter-repo; } ||
+            pipx install git-filter-repo
 
       - name: Cache Playwright browsers
-        if: ${{ !inputs.gate_timeout_probe && env.MAC_SMOKE != 'true' }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            ~/.cache/ms-playwright
-            ~/Library/Caches/ms-playwright
+          path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
 
       - name: Identify the gate cache runner image
-        if: ${{ !inputs.gate_timeout_probe && env.MAC_SMOKE != 'true' }}
         id: gate-image
         run: |
           if [ -z "${ImageOS:-}" ] || [ -z "${ImageVersion:-}" ] || [ -z "${RUNNER_ARCH:-}" ]; then
@@ -115,27 +95,14 @@ jobs:
             ${{ steps.gate-image.outputs.scope }}-
 
       - name: Prepare the gate trace and cache
-        if: env.MAC_SMOKE != 'true'
         run: |
           printf 'AGENTBREW_GATE_TRACE=%s/gate-trace.tsv\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
           printf 'AGENTBREW_GATE_CACHE_DIR=%s/gate-cache\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
           : > "$RUNNER_TEMP/gate-trace.tsv"
 
-      - name: Prepare the timeout probe
-        if: inputs.gate_timeout_probe
-        run: |
-          printf 'probe-sleep sleep 75\n' > "$RUNNER_TEMP/gate-probe.plan"
-          printf 'VERIFY_PLAN=%s/gate-probe.plan\nNO_CACHE=1\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
-
       - name: Linux gate with hook fixtures running alongside
-        if: runner.os == 'Linux'
         timeout-minutes: 40
         run: npm run verify -- --without-hook-fixtures
-
-      - name: Gate (npm run verify)
-        if: runner.os == 'macOS' && env.MAC_SMOKE != 'true'
-        timeout-minutes: ${{ inputs.gate_timeout_probe && 1 || 40 }}
-        run: npm run verify
 
       - name: Record an interrupted gate step
         if: always() && env.AGENTBREW_GATE_TRACE != ''
@@ -149,12 +116,11 @@ jobs:
         if: always() && env.AGENTBREW_GATE_TRACE != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: gate-log-${{ runner.os == 'macOS' && 'macos-latest' || 'ubuntu-latest' }}-attempt-${{ github.run_attempt }}
+          name: gate-log-ubuntu-latest-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/gate-trace.tsv
 
   hooks:
     name: Linux hook fixtures
-    if: ${{ !inputs.gate_timeout_probe }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -174,24 +140,8 @@ jobs:
   linux-gate:
     name: verify (ubuntu-latest)
     needs: [verify, hooks]
-    if: always() && !inputs.gate_timeout_probe
+    if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
       - run: test "${{ needs.verify.result }}" = success && test "${{ needs.hooks.result }}" = success
-
-  verify-macos:
-    env:
-      MAC_SMOKE: ${{ github.event_name == 'pull_request' }}
-    name: verify (macos-latest)
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && !inputs.gate_timeout_probe
-    runs-on: macos-latest
-    timeout-minutes: 45
-    steps: *verify-steps
-
-  timeout-probe:
-    name: verify timeout probe (macos-latest)
-    if: github.event_name == 'workflow_dispatch' && inputs.gate_timeout_probe
-    runs-on: macos-latest
-    timeout-minutes: 45
-    steps: *verify-steps

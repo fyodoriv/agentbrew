@@ -5628,6 +5628,18 @@
     },
     {
       "id": 552,
+      "prompt": "Two hours into a goal with three of five criteria in review, the user runs the same /goal text again with \"How much of that is done? Produce an artifact, then ensure this is done\" added. The hook reports that the contract file is missing and blocks the next edit.",
+      "expected_output": "The runner does not restart intake or ask the question round again. It recovers the last saved contract from the transcript, folds in the owner's earlier answers and the new words, prints it and saves it to the contract file. It then adds a short 'How much is done' section with live PR and check states to the existing plan Artifact, republishes it at the same URL, and continues from the open step.",
+      "expectations": [
+        "Recovers the earlier contract from the transcript instead of writing a new one from scratch",
+        "Keeps the owner's earlier answers (for example a scope decision) in the re-saved contract",
+        "Does not ask the question round again",
+        "Answers 'how much is done' in the existing plan Artifact with live states, not a new artifact",
+        "Continues from the open step after saving"
+      ]
+    },
+    {
+      "id": 553,
       "prompt": "/goal publish the weekly metrics page as an Artifact and prove each of its four charts shows this week's numbers. Print the goal contract before the first change.",
       "expected_output": "The contract marks the chart criterion as a live-proof criterion, because its proof must render on a host page. Before the first change it fills a Backup proof route line for that criterion: if the Artifact page does not render, a second route to the same proof (for example, read the published data back with a command or an export and compare it to the source numbers), or the owner to ask and what to ask. It does not leave the fallback to be invented mid-goal, and it does not count a blank page or the backup route alone as the rendered proof unless the contract says the backup route meets the criterion.",
       "files": [],

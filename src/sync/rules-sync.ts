@@ -29,7 +29,7 @@ const END_MARKER = "<!-- agentbrew:end -->";
 
 /**
  * The agents whose rules go through `ai-rules generate` (rulesFile +
- * {@link getAllSyncTargets}). The native
+ * {@link getRulesFileTargets}). The native
  * carve-out (augment) plus claude-desktop transitively
  * stay on the native path — see `AGENTBREW_ONLY_RULES_RATIONALE` in
  * `src/core/rules-agent-map.ts`. If `ai-rules` is missing the delegated
@@ -388,16 +388,16 @@ export function collectCanaryDelegation(
 }
 
 /** Keep every eligible agent until writer selection checks the shared path. */
-function getAllSyncTargets(
-  skip: ReadonlySet<string>,
-  codexDetected: boolean,
+export function getRulesFileTargets(
+  state: AgentBrewState | undefined,
 ): Array<{ agentName: string; expandedPath: string; label?: string }> {
+  const skip = undetectedAgentNames(state);
   const standard = AGENT_DEFINITIONS.flatMap((agent) =>
     agent.rulesFile === undefined || skip.has(agent.name)
       ? []
       : [{ agentName: agent.name, expandedPath: expandHome(agent.rulesFile) }],
   );
-  if (!codexDetected) return standard;
+  if (!state?.agents?.some((agent) => agent.name === "codex" && agent.detected)) return standard;
   return [
     ...standard,
     ...getOrcaCodexHomes().map(({ path, label }) => ({
@@ -467,11 +467,7 @@ export async function syncRules(options?: SyncOptions, ctx?: Partial<Context>): 
   if (deployRules === undefined) return;
 
   // Never write rules for an agent the state marks not detected.
-  const skip = undetectedAgentNames(state);
-  const targets = getAllSyncTargets(
-    skip,
-    state.agents.some((agent) => agent.name === "codex" && agent.detected),
-  );
+  const targets = getRulesFileTargets(state);
   const delegated = collectCanaryDelegation(targets, deployRules);
   const targetInputs = chooseRulesFileWriters(targets, delegated).map(buildTargetInput);
   // Plugin rules never go into global rules files: they are repo-scoped and

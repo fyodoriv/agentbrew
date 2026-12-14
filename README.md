@@ -1267,7 +1267,7 @@ AgentBrew has two config files:
 
 ## Development
 
-Tests run on hosted CI. The opt-in `block-local-tests` hook blocks them in an agentbrew checkout; `export AGENTBREW_ALLOW_LOCAL_TESTS=1` before the agent starts to run them here ([docs/ci.md](docs/ci.md#tests-run-on-hosted-ci-only)).
+A pull request merges on the `local-gate` status: `bash scripts/local-gate.sh <pr>` runs the full gate on the owner's Mac and posts it. Hosted CI runs lint on each pull request and the full gate on `main` and nightly. The opt-in `block-local-tests` hook blocks other test runs in an agentbrew checkout; `export AGENTBREW_ALLOW_LOCAL_TESTS=1` before the agent starts to run them here ([docs/ci.md](docs/ci.md#the-local-gate-is-the-merge-check)).
 
 ```bash
 bash scripts/worktree-deps.sh          # install deps; no-op when package-lock.json is unchanged

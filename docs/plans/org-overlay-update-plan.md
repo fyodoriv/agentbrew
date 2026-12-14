@@ -86,7 +86,7 @@ private key and any CI secret.
    agentbrew checkout. It is opt-in: add it under `enabled:` in the hooks
    overlay. Do not disable it fleet-wide. A person who must reproduce a CI
    failure exports `AGENTBREW_ALLOW_LOCAL_TESTS=1` before the agent starts;
-   setting it inside an agent command has no effect ([CI](../ci.md#tests-run-on-hosted-ci-only)).
+   setting it inside an agent command has no effect ([CI](../ci.md#ad-hoc-test-runs-hook-block-local-tests)).
 4. Check: `agentbrew sync --dry-run` lists the overlay hooks and shows no
    conflict with a core hook ID.
 

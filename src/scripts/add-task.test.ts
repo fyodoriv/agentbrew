@@ -272,6 +272,31 @@ describe("add-task.sh with task_backend: github-issues", () => {
     }
   }
 
+  const fields = [
+    "--hypothesis",
+    "One source stops conflicts",
+    "--measurement",
+    "Count conflicts",
+    "--success",
+    "0 conflicts",
+    "--pivot",
+    "Review if any conflict remains",
+    "--anchor",
+    "Issue #7",
+  ];
+
+  it("rejects omitted, blank and unanswered fields before calling gh", () => {
+    for (let i = 0; i < fields.length; i += 2) {
+      for (const value of [undefined, "  ", "_No response_"]) {
+        const args = fields.slice();
+        if (value === undefined) args.splice(i, 2);
+        else args[i + 1] = value;
+        expect(runWithFakeGh(["--title", "Incomplete", ...args]).exitCode).toBe(2);
+        expect(existsSync(ghLog)).toBe(false);
+      }
+    }
+  });
+
   it("files a gh issue with the template body and labels, and leaves TASKS.md alone", () => {
     const before = readFileSync(tasksPath, "utf-8");
     const { stdout, exitCode } = runWithFakeGh([
@@ -279,8 +304,7 @@ describe("add-task.sh with task_backend: github-issues", () => {
       "Users can file tasks as issues",
       "--priority",
       "P1",
-      "--hypothesis",
-      "One source stops conflicts",
+      ...fields,
     ]);
     expect(exitCode).toBe(0);
     expect(stdout).toContain("filed a GitHub issue");
@@ -294,7 +318,7 @@ describe("add-task.sh with task_backend: github-issues", () => {
   });
 
   it("--dry-run prints the gh command and calls nothing", () => {
-    const { stdout, exitCode } = runWithFakeGh(["--title", "Dry issue", "--dry-run"]);
+    const { stdout, exitCode } = runWithFakeGh(["--title", "Dry issue", "--dry-run", ...fields]);
     expect(exitCode).toBe(0);
     expect(stdout).toContain("Would run: gh issue create");
     expect(stdout).toContain("--label priority/P2");

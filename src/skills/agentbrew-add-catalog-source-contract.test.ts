@@ -42,10 +42,20 @@ describe("agentbrew-add-catalog-source skill contract", () => {
     ]);
     expect(validateEvals(skillRoot).filter((issue) => issue.severity === "error")).toEqual([]);
   });
-  it("validates catalog entries on hosted CI, not with a local vitest run", () => {
+  it("validates catalog entries in the local gate, not with an ad hoc vitest run", () => {
     const scenario = evalMatching(/validate the entry before opening the PR/i);
-    requireTerms(skillText, ["hosted CI only (hook block-local-tests)", "npx tsc --noEmit && npm run lint:changed"]);
+    requireTerms(skillText, [
+      "local gate, not ad hoc (hook block-local-tests)",
+      "`local-gate` status (scripts/local-gate.sh)",
+      "npx tsc --noEmit && npm run lint:changed",
+    ]);
     requireTerms(expectationText(scenario), ["hosted CI on the head commit", "block-local-tests"]);
+    const localGate = evalMatching(/full gate for pull requests runs in the local gate/i);
+    requireTerms(expectationText(localGate), [
+      "scripts/local-gate.sh",
+      "local-gate status on the head commit",
+      "block-local-tests",
+    ]);
   });
   it("pins shared catalog versus company plugin routing", () => {
     requireTerms(skillText, [

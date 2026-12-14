@@ -106,6 +106,7 @@ source_only_step() {
       local artifact
       artifact="$(/usr/bin/find . -maxdepth 1 -type f -name '=*' -print -quit)" || return 1
       [ -z "$artifact" ] || return 1
+      [ ! -e docs/plans ] && [ ! -L docs/plans ] || return 1
       tools="basename sed"
       ;;
     "lint-tasks node scripts/lint-tasks-stability.mjs TASKS.md")

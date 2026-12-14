@@ -31,8 +31,8 @@ only confirmed what you already knew.
 
 Use existing search tools, not a custom crawler. For the general workflow,
 install the `search-first` skill (`agentbrew install search-first`). A
-14-need benchmark ([results](../../../../docs/plans/tool-hunt-benchmark.md))
-ranked these channels:
+14-need benchmark (2026-12-04: qualified GitHub search 14/14 hits, model
+recall 13/14, web search 11/14) ranked these channels:
 
 1. GitHub repository search with qualifiers found every answer in its top 10:
    `gh search repos "<3-5 words> in:name,description,readme stars:>50"`, or the

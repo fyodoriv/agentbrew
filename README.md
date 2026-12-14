@@ -1062,8 +1062,8 @@ Run `agentbrew sync --dry-run` to preview changes.
 Aider has no global rules file. When `aider` is on `PATH` or
 `~/.aider.conf.yml` exists, `agentbrew sync` adds
 `~/.config/agentbrew/AGENTS.md` to the `read:` list in `~/.aider.conf.yml`.
-Sync only adds that entry. It keeps your other lines and comments. When the
-file already has a `read:` entry in a form it cannot edit safely, sync prints
+Sync only adds that entry. It keeps your other lines and comments. If adding
+the entry would make the YAML invalid or replace an existing list, sync prints
 the line to add and changes nothing.
 
 Codex and OpenCode also read `~/.agents/skills` by themselves, and OpenCode

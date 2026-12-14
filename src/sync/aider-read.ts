@@ -37,6 +37,10 @@ function readEntries(text: string): string[] | "no-key" | "unknown" {
   return "unknown";
 }
 
+function readBlock(rulesPath: string): string {
+  return yaml.dump({ read: [rulesPath] }, { lineWidth: -1 });
+}
+
 /** Add the rules file to an existing config, or say why that is not safe. */
 function updateExistingConfig(configPath: string, rulesPath: string, dryRun: boolean): AiderReadResult {
   const hint = `add "  - ${rulesPath}" under read: in ${configPath}`;
@@ -52,7 +56,14 @@ function updateExistingConfig(configPath: string, rulesPath: string, dryRun: boo
   if (entries === "no-key") {
     // Append, not rewrite: keeps comments and follows a symlinked config.
     const separator = text === "" || text.endsWith("\n") ? "" : "\n";
-    if (!dryRun) appendFileSync(configPath, `${separator}read:\n  - ${rulesPath}\n`);
+    const addition = separator + readBlock(rulesPath);
+    try {
+      const proposed = readEntries(text + addition);
+      if (!Array.isArray(proposed) || proposed[0] !== rulesPath) return { status: "manual", hint };
+    } catch {
+      return { status: "manual", hint };
+    }
+    if (!dryRun) appendFileSync(configPath, addition);
     return { status: "added" };
   }
   if (entries.some((entry) => expandHome(entry.trim()) === rulesPath)) return { status: "listed" };
@@ -65,7 +76,7 @@ export function ensureAiderReadsRules(options: AiderReadOptions): AiderReadResul
   if (!existsSync(rulesPath)) return { status: "no-rules" };
   if (existsSync(configPath)) return updateExistingConfig(configPath, rulesPath, dryRun);
   if (!options.aiderOnPath) return { status: "absent" };
-  if (!dryRun) writeFileSync(configPath, `read:\n  - ${rulesPath}\n`, { flag: "wx" });
+  if (!dryRun) writeFileSync(configPath, readBlock(rulesPath), { flag: "wx" });
   return { status: "created" };
 }
 

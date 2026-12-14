@@ -747,7 +747,7 @@ describe("new-project skill", () => {
       });
     expect(check()).not.toContain("cached");
     expect(check()).toContain("docs cached (inputs unchanged)");
-    writeFileSync(join(dir, "docs", "plans", "note.md"), "a change\n");
+    writeFileSync(join(dir, "docs", "decisions", "0002-note.md"), "a change\n");
     expect(check()).not.toContain("cached");
     expect(check({ NO_CACHE: "1" })).not.toContain("cached");
     expect(readFileSync(join(dir, ".metrics", "events.jsonl"), "utf-8")).toContain('"cached":true');

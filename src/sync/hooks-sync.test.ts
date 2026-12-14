@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("node:fs", () => ({
   existsSync: vi.fn(),
+  lstatSync: vi.fn(() => undefined),
   mkdirSync: vi.fn(),
   readFileSync: vi.fn(),
 }));

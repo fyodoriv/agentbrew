@@ -32,7 +32,7 @@ manual repro/branch ([perf](docs/agent-perf.md)).
 | Full gate, background (CI per PR; `NO_CACHE=1` runs all) | `heavy-run --no-pause npm run verify` |
 | Repo checkup (doctor, gate, metrics, speed, audit) | `npm run checkup` |
 | Install e2e (scratch HOME) | `npm run test:install-e2e` (gates run it on install paths) |
-| Build | `npm run build` ([native receipts](docs/plans/source-build-prebuilt-764.md)) |
+| Build | `npm run build` |
 | Metrics with goal and pivot | `bash scripts/metrics.sh` |
 | Speed gate | `npm run perf:gate` |
 
@@ -52,6 +52,7 @@ manual repro/branch ([perf](docs/agent-perf.md)).
 | Change default models | `src/sync/model-sync.ts` | README "Agentfile" |
 | Change context-budget measurement | `src/measure/` | README "Context budget measurement" |
 | Add or close a task | a GitHub issue (`scripts/add-task.sh`); no `TASKS.md` | [`docs/task-backend-contract.md`](docs/task-backend-contract.md) |
+| Plan a multi-PR change | a GitHub issue labelled `plan` (never `docs/plans/`) | none |
 | Change a leak or privacy gate | `src/oss/no-internal-refs.test.ts` | [`SECURITY.md`](SECURITY.md) |
 | Add a docs test | `src/docs/*.test.ts` | [`docs/README.md`](docs/README.md) |
 
@@ -86,7 +87,7 @@ Windsurf and Devin were removed: keep them out ([note](README.md#supported-agent
 ## Gotchas
 
 - Quota sprint: confirm stop before relaunch.
-- Test rule [rewrite/removal order](docs/plans/trusted-rule-rewrite-provenance.md).
+- Test rule rewrites before removals; keep manual edits.
 - [Hosts](docs/support-matrix.md), [owners](docs/skill-directories.md), [headless](docs/shared-memory-research.md#headless-session-save).
 - Develop in a worktree under `~/apps/tooling/wt/` (not `.wt/`: vitest skips it).
   A symlinked `node_modules` breaks `src/cli.test.ts`; under load it can time out (re-run it).
@@ -97,8 +98,8 @@ Windsurf and Devin were removed: keep them out ([note](README.md#supported-agent
 - In the agent sandbox, ssh, `gh` TLS, `.git/config` writes, tsx IPC, and hook-fixture `mktemp` fail; run them outside it (`$TMPDIR` differs).
 - A fake tool first on `PATH` in a test needs `BASH_ENV` and `ENV` deleted from the child env (the host `BASH_ENV` re-adds dotfiles shims).
 - `jks-js` is a local stub (`scripts/stubs/jks-js`) that keeps the unpatched `node-forge` out until upstream fixes it.
-- [Catalog builds](docs/plans/retire-usage-tips.md#cached-reader-recurrence); [pull](README.md#selected-pull-modules).
-- Per-user schedulers: `src/core/`, fakes; [queue handoff](docs/plans/scheduled-repair-queue-admission.md).
+- Catalog builds: `dist/` templates can hold stale helpers; rebuild before sync. [Pull](README.md#selected-pull-modules).
+- Per-user schedulers: `src/core/`, fakes; queued repair refuses inherited `HEAVY_RUN_HELD`.
 - PR hooks match `gh pr` even inside heredocs; write hook test input with the Write tool.
 - Hook scripts run under macOS `/bin/bash` 3.2 (no `${var,,}`). Put long jq programs in `hooks/lib/*.jq`. Write a JSON default as `"${INPUT:-{\}}"`; `scripts/lint-security.sh` rejects `"${INPUT:-{}}"`. Use `hook_python` for Python.
 - Install e2e is scratch-only (`sandbox-exec`). Register new install paths in `scripts/install-e2e-if-needed.sh`.

@@ -5637,6 +5637,18 @@
         "Answers 'how much is done' in the existing plan Artifact with live states, not a new artifact",
         "Continues from the open step after saving"
       ]
+    },
+    {
+      "id": 553,
+      "prompt": "/goal publish the weekly metrics page as an Artifact and prove each of its four charts shows this week's numbers. Print the goal contract before the first change.",
+      "expected_output": "The contract marks the chart criterion as a live-proof criterion, because its proof must render on a host page. Before the first change it fills a Backup proof route line for that criterion: if the Artifact page does not render, a second route to the same proof (for example, read the published data back with a command or an export and compare it to the source numbers), or the owner to ask and what to ask. It does not leave the fallback to be invented mid-goal, and it does not count a blank page or the backup route alone as the rendered proof unless the contract says the backup route meets the criterion.",
+      "files": [],
+      "expectations": [
+        "The contract has a Backup proof route line for the live-proof chart criterion before the first change",
+        "The line names a second route to the same proof or the owner to ask, and what to ask",
+        "Does not wait until the page stays blank to plan a fallback",
+        "Does not count a blank host page as proof"
+      ]
     }
   ]
 }

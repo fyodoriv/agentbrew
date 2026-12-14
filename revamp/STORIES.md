@@ -99,6 +99,41 @@ X08 and the rollback check read a snapshot of LaunchAgent state taken **before M
 
 At the same time, record which process serves Ollama's port: `ollama_owner_record > ~/.local/state/revamp/ollama-owner-before-M7.tsv`. Each line holds a listener's command and its parent's command (`lsof -nP -a -iTCP:11434 -sTCP:LISTEN`, then `ps`). The Ollama undo check `ollama_rollback_ok <snapshot> <owner record>` passes only when the LaunchAgent state equals the snapshot, the API answers, and the serving process matches the record. An HTTP answer alone passes whichever process serves, so the record decides.
 
+## Restore rehearsal
+
+`bash revamp/restore-rehearsal.sh config` writes the S23 receipt `~/.local/state/revamp/restore-rehearsal.tsv`. For each agent-config target on this Mac, it:
+
+1. clones the target (APFS clone), so the copy is frozen at one moment;
+2. archives the clone to `~/.local/state/revamp/backups/agent-config-<date>/`;
+3. restores the archive into a scratch home;
+4. compares the restore with the clone: the same paths, types, modes, link targets and file contents (sha256).
+
+It appends one row per target: `target`, `identical`, `date`, `archive`, `sha256`. A live config is never written. Sockets cannot be archived, so it leaves them out.
+
+The archives hold login tokens. They stay on this Mac, in a folder only the owner can read. Never copy one into a commit, PR or issue. Each run adds a new dated folder, and nothing removes old ones. Delete an old folder by hand once a newer rehearsal passes.
+
+`bash revamp/restore-rehearsal.sh launchd` writes `~/.local/state/revamp/launchd-restore.tsv`. If no before-M7 snapshot exists yet, it takes one first: every `com.dotfiles.` and `com.agentbrew.` plist and loaded job. It then rehearses the restore without loading or unloading a job:
+
+- the dotfiles undo bundle (`dotfiles-bundle.tsv`) matches its checksum;
+- the bundle clones into a scratch folder that holds a plist source for each `com.dotfiles.` job in the snapshot;
+- `launchd_rollback_ok` passes against the snapshot.
+
+Rerun both modes before each M6, M7 and M8 deletion batch, because S23 allows at most 30 days.
+
+## Seven-agent check
+
+`bash revamp/agent-check.sh` runs the S22 check in each of the seven agents. It appends one row per agent to `data/agent-matrix.tsv`, and writes the evidence file `~/.local/state/revamp/agent-matrix/<agent>-<date>.txt`. Each tool in `data/agent-tools.txt` is checked where the agent itself reads it:
+
+| Tool | Check |
+|---|---|
+| `skills` | the skills folder that the agent reads holds valid skills. Orca lists them with `orca skills installed`. aider needs `~/.aider.conf.yml` to read `AGENTS.md`. |
+| `handoff`, `analyze` | that skill is in the agent's skills |
+| `mcp` | the agent's own `mcp list` shows the memory server enabled or connected. Orca runs Claude Code and Codex, so it needs both. |
+| `guard-hooks` | `scripts/agent-guard-check.sh` passes for the agent |
+| `rulesync` | Rulesync renders a one-rule fixture for the agent's target in a scratch folder |
+
+An agent that is not installed, needs a login or lacks a feature gets a `fail` row. The evidence file names the reason on a `why:` line. Such an agent is never skipped. Commit the matrix rows. The evidence files stay on this Mac.
+
 ## Dotfiles rollback without scripts
 
 The Mac rollback re-applies the tagged dotfiles with `chezmoi apply --exclude=scripts`. A plain `chezmoi apply` also runs the `run_onchange` scripts, so it would install or change things before the package check. `check_chezmoi_rollback_no_scripts` proves the flag in a scratch tree: the drifted managed file comes back and the sentinel script does not run. Its control, the same tree applied without the flag, must run the script; if it does not, the check is incomplete. The arguments come from `REVAMP_CHEZMOI_ROLLBACK_ARGS`; set it empty and the check is red.
@@ -159,7 +194,7 @@ Small checked-in files in `data/`. A check that needs an empty file reports inco
 | `data/job-search-features.txt` | every job-search feature the replacement must match | the M11 owner, before the parity run (seeded with the posting-feed features) |
 | `~/.local/state/agentbrew/goal-retros.jsonl` | one line per finished goal: `finished`, `outcome`, `skill_edits` | the run-goal retro, from task #1626 on |
 | `data/task-migration.tsv` | `app`, `src_rev`, `task`, `issue`: one row per moved task | the M9 mover, per app, in the PR that removes its TASKS.md (#1674) |
-| `data/agent-matrix.tsv` | `env`, `result`, `date`, `revision`, `evidence`: one row per check, appended in order | the agent who runs the seven-agent check, before each M8 batch (#1673) |
+| `data/agent-matrix.tsv` | `env`, `result`, `date`, `revision`, `evidence`: one row per check, appended in order | the agent who runs the seven-agent check (`bash revamp/agent-check.sh`), before each M8 batch (#1673) |
 | `data/agent-tools.txt` | the tools every agent must run for S22, one per line | the agent who runs the seven-agent check, when a tool is adopted or dropped (#1680). `bash scripts/agent-guard-check.sh` prints the `guard-hooks` lines (#1702) |
 | `data/rollout.tsv` | `change`, `date`: the locked `first_rule_change` and `judge_gate_active` dates (`-` until set) | the owner, in its own PR: `first_rule_change` before the first M3 rule PR (S03, S04 and S21 stay red while it is `-` or differs from the report, #1684); `judge_gate_active` records the bootstrap merge time in YYYY-MM-DDTHH:MM:SSZ format. Add `judge_gate_bootstrap` with the exact merged #1670 PR URL in the same lock (S05 is incomplete until then, #1682) |
 | `data/prestart.tsv` | `id`, `kind` (submission, task, decision, gate, rule, question), `what`, `owner`, `task`, `status`, `blocks` (milestones), `day1`: every pre-start blocker, rule that starts now, and question not checked yet. Submission rows hold upstream submission while other work can start. Each milestone displays its own waits and exit criteria. M2 closes on research review. M10 and M13 close on the D7 and D8 pilot outcomes. R1 gates stream 0 (prep, M1); R4 gates each implementation stream, re-judged when its entry tasks close | the coordinating session, when a blocker, rule or question is added or closed (#1681, #1715) |

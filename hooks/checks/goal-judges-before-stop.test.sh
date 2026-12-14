@@ -1064,6 +1064,6 @@ for g in $groups; do
     FAIL=$((FAIL + 1)); echo "  FAIL: [$g] the group stopped before its last check" >"$BASE/$g.fails"
   fi
 done
-echo "goal-judges-before-stop: $PASS passed, $FAIL failed ($(echo $groups | wc -w | tr -d ' ') groups)"
 for g in $groups; do cat "$BASE/$g.fails" 2>/dev/null; done
+echo "goal-judges-before-stop: $PASS passed, $FAIL failed ($(echo $groups | wc -w | tr -d ' ') groups)"
 [ "$FAIL" -eq 0 ]

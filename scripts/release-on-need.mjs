@@ -18,8 +18,12 @@
 //     Exits 0 when every check on the commit passed, else prints why and exits 1.
 //   node scripts/release-on-need.mjs formula <version> <url> <sha256>
 //     Prints the Homebrew formula for the release tarball.
+//   TAP_TOKEN=... node scripts/release-on-need.mjs tap <version> <url> <tarball>
+//     Writes the formula for the published tarball to the Homebrew tap.
+//     Prints created, updated or unchanged; exits 1 on any API error.
 
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
@@ -152,6 +156,49 @@ end
 `;
 }
 
+/**
+ * Write the formula to the Homebrew tap through the GitHub contents API.
+ * Safe to repeat: an identical file is left alone, so a rerun of a release
+ * whose tap push failed repairs it. Any API error throws, so the job fails
+ * loudly instead of leaving a stale formula.
+ * @param {{ formulaText: string, version: string, token: string, fetchImpl?: typeof fetch, repo?: string, path?: string }} input
+ * @returns {Promise<"created" | "updated" | "unchanged">}
+ */
+export async function updateTap({
+  formulaText,
+  version,
+  token,
+  fetchImpl = fetch,
+  repo = "fyodoriv/homebrew-tap",
+  path = "Formula/agentbrew.rb",
+}) {
+  if (!token) throw new Error("no tap token");
+  const url = `https://api.github.com/repos/${repo}/contents/${path}`;
+  const headers = {
+    accept: "application/vnd.github+json",
+    authorization: `Bearer ${token}`,
+    "user-agent": "agentbrew-release-on-need",
+    "x-github-api-version": "2022-11-28",
+  };
+  const current = await fetchImpl(url, { headers });
+  let sha;
+  if (current.status === 200) {
+    const body = await current.json();
+    if (Buffer.from(body.content, "base64").toString("utf8") === formulaText) return "unchanged";
+    sha = body.sha;
+  } else if (current.status !== 404) {
+    throw new Error(`reading ${repo}/${path} failed: HTTP ${current.status}`);
+  }
+  const content = Buffer.from(formulaText, "utf8").toString("base64");
+  const put = await fetchImpl(url, {
+    method: "PUT",
+    headers: { ...headers, "content-type": "application/json" },
+    body: JSON.stringify({ message: `agentbrew ${version}`, content, ...(sha ? { sha } : {}) }),
+  });
+  if (!put.ok) throw new Error(`writing ${repo}/${path} failed: HTTP ${put.status}`);
+  return sha ? "updated" : "created";
+}
+
 function git(...args) {
   // Squash-merge bodies are long; a release after a long gap reads many.
   return execFileSync("git", args, { encoding: "utf8", maxBuffer: 512 * 1024 * 1024 }).trim();
@@ -179,7 +226,7 @@ function commitsSince(tag) {
     });
 }
 
-function main(argv) {
+async function main(argv) {
   const [command, ...rest] = argv;
   if (command === "plan") {
     const notesIndex = rest.indexOf("--notes");
@@ -212,12 +259,28 @@ function main(argv) {
     process.stdout.write(formula({ version, url, sha256 }));
     return 0;
   }
+  if (command === "tap") {
+    const [version, url, tarball] = rest;
+    // Hash the published bytes: they are what brew downloads.
+    const sha256 = createHash("sha256").update(readFileSync(tarball)).digest("hex");
+    const formulaText = formula({ version, url, sha256 });
+    console.log(await updateTap({ formulaText, version, token: process.env.TAP_TOKEN ?? "" }));
+    return 0;
+  }
   console.error(
-    "usage: release-on-need.mjs plan [--notes <file>] | gate <runs.json> <statuses.json> <own-check> | formula <version> <url> <sha256>",
+    "usage: release-on-need.mjs plan [--notes <file>] | gate <runs.json> <statuses.json> <own-check> | formula <version> <url> <sha256> | tap <version> <url> <tarball>",
   );
   return 2;
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
-  process.exitCode = main(process.argv.slice(2));
+  main(process.argv.slice(2)).then(
+    (code) => {
+      process.exitCode = code;
+    },
+    (error) => {
+      console.error(error instanceof Error ? error.message : error);
+      process.exitCode = 1;
+    },
+  );
 }

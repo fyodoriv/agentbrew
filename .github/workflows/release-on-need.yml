@@ -73,14 +73,18 @@ jobs:
           plan="$RUNNER_TEMP/plan.txt"
           node scripts/release-on-need.mjs plan --notes "$RUNNER_TEMP/notes.md" | tee "$plan"
           field() { sed -n "s/^$1=//p" "$plan"; }
-          release="$(field release)"
-          if [ "$release" != true ]; then
+          # needed: this commit's version must be out, tap formula included.
+          # release: the GitHub Release still has to be built and published.
+          needed="$(field release)"
+          release="$needed"
+          if [ "$needed" != true ]; then
             echo "::notice::No release needed: $(field reason)"
           elif gh release view "$(field tag)" > /dev/null 2>&1; then
-            echo "::notice::$(field tag) is already released."
+            echo "::notice::$(field tag) is already released; checking the Homebrew formula only."
             release=false
           fi
           grep -v '^release=' "$plan" >> "$GITHUB_OUTPUT"
+          echo "needed=$needed" >> "$GITHUB_OUTPUT"
           echo "release=$release" >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -129,7 +133,9 @@ jobs:
           echo "Released $TAG: https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Update the Homebrew formula
-        if: steps.plan.outputs.release == 'true'
+        # Runs on a rerun too, after the release exists, so a failed tap push
+        # is retried. Any tap API error fails the job.
+        if: steps.plan.outputs.needed == 'true'
         env:
           TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           TAG: ${{ steps.plan.outputs.tag }}
@@ -139,13 +145,9 @@ jobs:
             echo "::notice::HOMEBREW_TAP_TOKEN is not set, so fyodoriv/homebrew-tap was not updated."
             exit 0
           fi
-          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/agentbrew-$VERSION.tgz"
-          sha256="$(sha256sum "agentbrew-$VERSION.tgz" | cut -d' ' -f1)"
-          node scripts/release-on-need.mjs formula "$VERSION" "$url" "$sha256" > "$RUNNER_TEMP/agentbrew.rb"
-          path="repos/fyodoriv/homebrew-tap/contents/Formula/agentbrew.rb"
-          args=(-X PUT "$path" -f message="agentbrew $VERSION" -f content="$(base64 -w0 "$RUNNER_TEMP/agentbrew.rb")")
-          # An update must name the file's current blob; a 404 means a new file.
-          old_sha="$(GH_TOKEN="$TAP_TOKEN" gh api "$path" --jq .sha 2> /dev/null || true)"
-          if [[ "$old_sha" =~ ^[0-9a-f]{40}$ ]]; then args+=(-f sha="$old_sha"); fi
-          GH_TOKEN="$TAP_TOKEN" gh api "${args[@]}" > /dev/null
-          echo "Updated fyodoriv/homebrew-tap Formula/agentbrew.rb to $VERSION." >> "$GITHUB_STEP_SUMMARY"
+          # The formula pins the published asset's bytes, not a local rebuild.
+          asset="agentbrew-$VERSION.tgz"
+          gh release download "$TAG" --pattern "$asset" --dir "$RUNNER_TEMP/published" --clobber
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$asset"
+          result="$(node scripts/release-on-need.mjs tap "$VERSION" "$url" "$RUNNER_TEMP/published/$asset")"
+          echo "Homebrew formula for $VERSION: $result." >> "$GITHUB_STEP_SUMMARY"

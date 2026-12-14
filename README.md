@@ -1392,12 +1392,14 @@ GitHub Actions releases `main` on its own when a release is needed
 - **Output**: an annotated tag, a GitHub Release with notes from commit subjects, and the
   `npm pack` build attached. The build takes its version from the tag; nothing is committed to `main`.
 - **Homebrew**: with the `HOMEBREW_TAP_TOKEN` secret set, the job writes `Formula/agentbrew.rb`
-  in `fyodoriv/homebrew-tap`, and creates it on the first release. Without the secret (a fork, say),
+  in `fyodoriv/homebrew-tap`, and creates it on the first release. The formula pins the
+  published asset's `sha256`. A failed tap write fails the job. Without the secret (a fork, say),
   the job prints a notice and still succeeds.
 - **npm**: not published. npm stays frozen until the Homebrew install works.
 
 Run it by hand: `gh workflow run release-on-need.yml --ref main`. A re-run is safe: it
-finishes a half-done release and skips one that is already out.
+finishes a half-done release, does not publish a release twice, and retries a failed
+Homebrew formula write (an up-to-date formula is left alone).
 The rules live in `scripts/release-on-need.mjs` (tests: `src/release-on-need.test.ts`).
 
 See [AGENTS.md](AGENTS.md) for repo layout and editing rules.

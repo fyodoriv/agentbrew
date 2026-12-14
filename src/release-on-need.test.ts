@@ -4,8 +4,16 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-// @ts-expect-error -- plain ESM script without type declarations
-import { bump, commitLevel, formula, gateProblem, planRelease, releaseNotes } from "../scripts/release-on-need.mjs";
+import {
+  bump,
+  commitLevel,
+  formula,
+  gateProblem,
+  planRelease,
+  releaseNotes,
+  updateTap,
+  // @ts-expect-error -- plain ESM script without type declarations
+} from "../scripts/release-on-need.mjs";
 
 const script = resolve(import.meta.dirname, "..", "scripts", "release-on-need.mjs");
 
@@ -156,6 +164,60 @@ describe("formula", () => {
   it("refuses a bad checksum or a non-GitHub url", () => {
     expect(() => formula({ version: "1.0.0", url, sha256: "nope" })).toThrow();
     expect(() => formula({ version: "1.0.0", url: "https://example.com/x.tgz", sha256: sha })).toThrow();
+  });
+});
+
+describe("updateTap", () => {
+  const formulaText = "class Agentbrew < Formula\nend\n";
+  type Call = { method: string; body?: { sha?: string; content: string } };
+
+  /** A fake contents API: `existing` is the tap file, or a status code for the read. */
+  function fakeApi(existing: string | number, putStatus = 201) {
+    const calls: Call[] = [];
+    const fetchImpl = async (_url: string, init: { method?: string; body?: string } = {}) => {
+      const method = init.method ?? "GET";
+      calls.push({ method, body: init.body ? JSON.parse(init.body) : undefined });
+      if (method === "PUT") return { ok: putStatus < 300, status: putStatus, json: async () => ({}) };
+      if (typeof existing === "number") return { ok: false, status: existing, json: async () => ({}) };
+      const content = Buffer.from(existing).toString("base64").replace(/.{60}/g, "$&\n");
+      return { ok: true, status: 200, json: async () => ({ sha: "b".repeat(40), content }) };
+    };
+    return { calls, fetchImpl };
+  }
+
+  it("creates the formula when the tap has none", async () => {
+    const api = fakeApi(404);
+    expect(await updateTap({ formulaText, version: "1.0.0", token: "t", fetchImpl: api.fetchImpl })).toBe("created");
+    expect(api.calls[1]?.body?.sha).toBeUndefined();
+    expect(Buffer.from(api.calls[1]?.body?.content ?? "", "base64").toString()).toBe(formulaText);
+  });
+
+  it("updates a stale formula with its current blob sha", async () => {
+    const api = fakeApi("class Agentbrew < Formula\n  # old\nend\n");
+    expect(await updateTap({ formulaText, version: "1.0.1", token: "t", fetchImpl: api.fetchImpl })).toBe("updated");
+    expect(api.calls[1]?.body?.sha).toBe("b".repeat(40));
+  });
+
+  it("leaves an identical formula alone, so a rerun after a full release writes nothing", async () => {
+    const api = fakeApi(formulaText);
+    expect(await updateTap({ formulaText, version: "1.0.0", token: "t", fetchImpl: api.fetchImpl })).toBe("unchanged");
+    expect(api.calls.map((call) => call.method)).toEqual(["GET"]);
+  });
+
+  it("retries a formula push that failed: the first run throws, the rerun writes it", async () => {
+    const failed = fakeApi(404, 503);
+    await expect(updateTap({ formulaText, version: "1.0.0", token: "t", fetchImpl: failed.fetchImpl })).rejects.toThrow(
+      "HTTP 503",
+    );
+    const rerun = fakeApi(404);
+    expect(await updateTap({ formulaText, version: "1.0.0", token: "t", fetchImpl: rerun.fetchImpl })).toBe("created");
+  });
+
+  it("fails loudly when the tap cannot be read or no token is given", async () => {
+    await expect(
+      updateTap({ formulaText, version: "1.0.0", token: "t", fetchImpl: fakeApi(401).fetchImpl }),
+    ).rejects.toThrow("HTTP 401");
+    await expect(updateTap({ formulaText, version: "1.0.0", token: "" })).rejects.toThrow("no tap token");
   });
 });
 

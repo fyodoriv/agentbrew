@@ -117,6 +117,24 @@ describe("hosted workflows", () => {
     expect(code.indexOf("release-on-need.mjs gate")).toBeLessThan(code.indexOf("git/tags"));
   });
 
+  it("the release workflow retries the Homebrew tap on a rerun after the release exists", () => {
+    const text = workflows.find((w) => w.name === RELEASE)?.text ?? "";
+    type Step = { name?: string; if?: string; run?: string };
+    const { jobs } = load(text) as { jobs: Record<string, { steps: Step[] }> };
+    const steps = jobs.release?.steps ?? [];
+    const plan = steps.find((step) => step.name?.startsWith("Need gate"))?.run ?? "";
+    // An existing release only skips publishing; the tap still runs.
+    expect(plan).toContain('echo "needed=$needed" >> "$GITHUB_OUTPUT"');
+    const publish = steps.find((step) => step.name === "Publish the GitHub Release");
+    expect(publish?.if).toBe("steps.plan.outputs.release == 'true'");
+    const tap = steps.find((step) => step.name === "Update the Homebrew formula");
+    expect(tap?.if).toBe("steps.plan.outputs.needed == 'true'");
+    // It pins the published asset and writes through the tested script, which throws on API errors.
+    expect(tap?.run).toContain('gh release download "$TAG"');
+    expect(tap?.run).toContain("release-on-need.mjs tap");
+    expect(tap?.run).not.toMatch(/\|\| true/);
+  });
+
   it.each(workflows)("$name gives every job a time limit", ({ text }) => {
     const { jobs } = load(text) as { jobs: Record<string, Record<string, unknown>> };
     for (const [name, job] of Object.entries(jobs)) {

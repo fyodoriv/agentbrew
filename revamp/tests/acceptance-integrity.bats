@@ -645,13 +645,13 @@ EOF
 
 # --------------------------------------------------------------------- S05
 
-PR_HEAD=abc1234def5678
+PR_HEAD=abc1234ff0123456789abcdef0123456789abcde
 GREEN_CHECKS='[{"conclusion":"SUCCESS"},{"conclusion":"SKIPPED"}]'
 verdict() { # judge score round [head]: one PR-JUDGE-VERDICT block
-  printf 'PR-JUDGE-VERDICT\nJudge: %s\nScore: %s\nHead: %s\nRound: %s\n\n' "$1" "$2" "${4:-abc1234}" "$3"
+  printf 'PR-JUDGE-VERDICT\nJudge: %s\nScore: %s\nHead: %s\nRound: %s\n\n' "$1" "$2" "${4:-$PR_HEAD}" "$3"
 }
-two_rounds() { # two judges at 9 and 8 in rounds 1 and 2, the last on the merged head
-  verdict alpha 9/10 1 0000000; verdict beta 8/10 1 0000000; verdict alpha 9/10 2; verdict beta 8/10 2
+two_rounds() { # two judges at 9 and 8 in rounds 1 and 2, both on the merged head
+  verdict alpha 9/10 1; verdict beta 8/10 1; verdict alpha 9/10 2; verdict beta 8/10 2
 }
 pr_body() { # body [resolved closing refs, default 1] [head] [checks JSON] [comment body]
   # The body text is also posted by the gate bot as a comment, the only place verdicts count.
@@ -694,6 +694,12 @@ pr_edit() { jq "$1" "$T/gh-prs.json" >"$T/p2" && mv "$T/p2" "$T/gh-prs.json"; }
   pr_body "Closes #12"$'\n\n'"$(two_rounds)"; stub_gh
   run story_S05
   [ "$status" -eq 0 ]
+}
+
+@test "S05 resets both passing rounds after a push" {
+  pr_body "Closes #12" 1 "$PR_HEAD" "$GREEN_CHECKS" "$(verdict alpha 9/10 1 0000000; verdict beta 8/10 1 0000000; verdict alpha 9/10 2; verdict beta 8/10 2)"
+  stub_gh
+  run story_S05; [ "$status" -eq 1 ]; [[ "$output" == *"merged head"* ]]
 }
 
 @test "S05 false success: the same judge counted twice is red" {
@@ -1959,13 +1965,28 @@ run_receipt() { # tsv: the receipt run.sh writes for it
   run python3 -I "$REAL_DIR/dashboard_prestart.py" "$pre" "$str" "$T/st2.json"
   [ "$status" -eq 0 ]
   jq -r .questions <<<"$output" | grep -q '<td>U5</td>.*<td>closed</td>'
-  # an unset rollout date and an unmeasured guard each need a row
-  grep -v -e '^first_rule_change' -e '^#1675' "$pre" >"$T/pre.tsv"
-  awk -F'\t' -v OFS='\t' '{ sub(/,first_rule_change/, "", $4); sub(/,#1675/, "", $4) } { print }' "$str" >"$T/str.tsv"
-  run python3 -I "$REAL_DIR/dashboard_prestart.py" "$T/pre.tsv" "$T/str.tsv"
-  [ "$status" -eq 1 ]
-  [[ "$output" == *"rollout date first_rule_change is unset and has no prestart row"* ]]
-  [[ "$output" == *"METRICS.md 'Not measured yet' names #1675, which has no prestart row"* ]]
+  # Each missing wait must fail even when its stream entry is also removed.
+  for id in first_rule_change judge_gate_active '#1675' '#1676' O1; do
+    awk -F'\t' -v id="$id" '$1 != id' "$pre" >"$T/pre.tsv"
+    awk -F'\t' -v OFS='\t' -v id="$id" '{ gsub("," id, "", $4); print }' "$str" >"$T/str.tsv"
+    run python3 -I "$REAL_DIR/dashboard_prestart.py" "$T/pre.tsv" "$T/str.tsv"
+    [ "$status" -eq 1 ]
+    case "$id" in
+      O1) [[ "$output" == *"stablyai/orca#60746 has no prestart question"* ]] ;;
+      '#'* ) [[ "$output" == *"METRICS.md 'Not measured yet' names $id, which has no prestart row"* ]] ;;
+      *) [[ "$output" == *"rollout date $id is unset and has no prestart row"* ]] ;;
+    esac
+  done
+  # Remove each owner lock from an isolated copy of the decision register.
+  mkdir -p "$T/plan/data"
+  cp "$REAL_DIR"/dashboard_{prestart,stories}.py "$REAL_DIR"/{METRICS,STORIES}.md "$T/plan/"
+  cp "$REAL_DIR/data/rollout.tsv" "$T/plan/data/"
+  for id in first_rule_change judge_gate_active; do
+    awk -F'\t' -v id="$id" '$1 != id' "$REAL_DIR/decisions.tsv" >"$T/plan/decisions.tsv"
+    run python3 -I "$T/plan/dashboard_prestart.py" "$pre" "$str"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"rollout date $id is unset and has no decision row"* ]]
+  done
   # an active task, gate or decision without an owner or a task
   awk -F'\t' -v OFS='\t' '$1 == "#1670" { $4 = "-" } $1 == "D3" { $5 = "-" } { print }' "$pre" >"$T/pre.tsv"
   run python3 -I "$REAL_DIR/dashboard_prestart.py" "$T/pre.tsv" "$str"
@@ -3577,7 +3598,7 @@ open_prs_older_7d|health|prs|down|0' run_metrics --dry-run
 @test "collector evidence parity: the judge gauge agrees with story S05 on valid and invalid verdicts" {
   metrics_fixture; stub_gh_files
   local good bad
-  good="$(jq -n --arg b "$(two_rounds)" '{number: 1, body: "", createdAt: "2026-11-01T00:00:00Z", mergedAt: "2026-11-01T01:00:00Z", closingIssuesReferences: [{number: 3}], comments: [{author: {login: "github-actions"}, body: $b}], commits: [{oid: "0000000aa"}, {oid: "abc1234ff"}], headRefOid: "abc1234ff", statusCheckRollup: [{conclusion: "SUCCESS"}]}')"
+  good="$(jq -n --arg h "$PR_HEAD" --arg b "$(two_rounds)" '{number: 1, body: "", createdAt: "2026-11-01T00:00:00Z", mergedAt: "2026-11-01T01:00:00Z", closingIssuesReferences: [{number: 3}], comments: [{author: {login: "github-actions"}, body: $b}], commits: [{oid: "0000000aa"}, {oid: $h}], headRefOid: $h, statusCheckRollup: [{conclusion: "SUCCESS"}]}')"
   bad="$(jq -n --arg b "$(verdict alpha 99/10 1; verdict beta 99/10 1)" '{number: 2, body: "", createdAt: "2026-11-01T00:00:00Z", mergedAt: "2026-11-01T01:00:00Z", closingIssuesReferences: [{number: 3}], comments: [{author: {login: "github-actions"}, body: $b}], commits: [{oid: "abc1234ff"}], headRefOid: "abc1234ff", statusCheckRollup: [{conclusion: "SUCCESS"}]}')"
   jq -n --argjson g "$good" --argjson b "$bad" '[$g, $b]' >"$T/gh-prs.json"
   REVAMP_GAUGES='prs_14d_two_judges_pct|S05|pct|up|100' run_metrics --dry-run
@@ -4074,6 +4095,60 @@ posthog_run() { # suite revision: a local send record for r123 and the same rows
   run bash "$REAL_DIR/posthog-dashboard.sh" apply
   [ "$status" -eq 3 ]; [[ "$output" == *"stale tiles are still on the dashboard"* ]]
   [[ "$output" != *testkeyabcdef* ]]
+}
+
+@test "dashboard targets match decision rules: S16, S10 and CI carry the written target or a labelled rule" {
+  metrics_fixture
+  # S16: the target is every feature in the inventory. S10: the target is the hook total.
+  printf '# inventory\nfeeds\nalerts\nowner criteria\n' >"$T/features.txt"
+  printf 'feature\tresult\nfeeds\tpass\nalerts\tpass\n' >"$T/parity.tsv"
+  mkdir -p "$T/home/.claude"
+  printf '{"hooks":{"PreToolUse":[{"hooks":[{"command":"agentbrew-hook a"},{"command":"bash b.sh"},{"command":"bash c.sh"}]}]}}\n' >"$T/home/.claude/settings.json"
+  REVAMP_JOB_FEATURES="$T/features.txt" REVAMP_PARITY_RECORD="$T/parity.tsv" run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  gauge job_search_parity_pass | jq -e '.value == 2 and .target == 3 and .success_met == false'
+  gauge claude_hook_commands_native | jq -e '.value == 1 and .target == 3 and .success_met == false'
+  # A relative rule has no single number: it is sent as a labelled token, with no pass flag.
+  gauge claude_hook_commands | jq -e '.value == 3 and .target == "count_only" and (has("success_met") | not)'
+  gauge ci_minutes_per_merge_7d | jq -e '.target == "under_25pct_rise_2w" and (has("success_met") | not)'
+  local g
+  for g in open_task_issues launchagents_installed commits_7d_human; do
+    gauge "$g" | jq -e '.target == "trend_down" and (has("success_met") | not)' || { echo "$g: $(gauge "$g")"; false; }
+  done
+  gauge prs_merged_7d | jq -e '.target == "trend_flat_or_up" and (has("success_met") | not)'
+  gauge owner_decisions_open | jq -e '.target == "count_only" and (has("success_met") | not)'
+  # all native, all at parity: both targets are met
+  printf '{"hooks":{"PreToolUse":[{"hooks":[{"command":"agentbrew-hook a"},{"command":"agentbrew-hook b"}]}]}}\n' >"$T/home/.claude/settings.json"
+  printf 'feature\tresult\nfeeds\tpass\nalerts\tpass\nowner criteria\tpass\n' >"$T/parity.tsv"
+  REVAMP_JOB_FEATURES="$T/features.txt" REVAMP_PARITY_RECORD="$T/parity.tsv" run_metrics --dry-run
+  gauge job_search_parity_pass | jq -e '.value == 3 and .target == 3 and .success_met == true'
+  gauge claude_hook_commands_native | jq -e '.value == 2 and .target == 2 and .success_met == true'
+  # A target that cannot be read keeps its label; it is never sent as 0.
+  REVAMP_JOB_FEATURES="$T/none.txt" REVAMP_PARITY_RECORD="$T/parity.tsv" run_metrics --dry-run
+  gauge job_search_parity_pass | jq -e '.value == 3 and .target == "features_listed" and (has("success_met") | not)'
+  # No gauge with a trend or count rule in METRICS.md keeps a numeric target in the table.
+  local numeric
+  numeric="$(sed -n "/^GAUGES='/,/'\$/p" "$REAL_DIR/metrics.sh" \
+    | grep -E '^(claude_hook_commands|job_search_parity_pass|ci_minutes_per_merge_7d|open_task_issues|launchagents_installed|commits_7d_human|prs_merged_7d|owner_decisions_open)(_native)?\|' \
+    | awk -F'|' '$5 ~ /^-?[0-9.]+$/')"
+  [ -z "$numeric" ] || { echo "numeric target left: $numeric"; false; }
+}
+
+@test "dashboard targets match decision rules: each health tile shows its written rule, not a bare number" {
+  run bash "$REAL_DIR/posthog-dashboard.sh" tiles
+  [ "$status" -eq 0 ]
+  jq -e '[.tiles[] | select(.name | startswith("Revamp health:")) | .description | select(test("Healthy: .+") | not)] | length == 0' <<<"$output"
+  jq -e '[.tiles[] | select(.name == "Revamp health: CI minutes per merged PR") | .description
+    | test("up 25% from the first run for 2 weeks") and (test("target 0") | not)] == [true]' <<<"$output"
+  jq -e '[.tiles[] | select(.description | test("target 0"))] | length == 0' <<<"$output"
+  # the table tile names the column for what it holds: a number or a labelled rule
+  jq -e '[.tiles[] | select(.name == "Revamp: latest value per gauge") | .description | test("labelled rule")] == [true]' <<<"$output"
+  # a health gauge with no row in METRICS.md shows as a missing rule, not a silent pass
+  mkdir -p "$T/d"; cp "$REAL_DIR"/{metrics.sh,posthog-dashboard.sh,STORIES.md} "$T/d/"
+  grep -v '^| `ci_minutes_per_merge_7d` |' "$REAL_DIR/METRICS.md" >"$T/d/METRICS.md"
+  run bash "$T/d/posthog-dashboard.sh" tiles
+  [ "$status" -eq 0 ]
+  jq -e '[.tiles[] | select(.name == "Revamp health: CI minutes per merged PR") | .description | test("Healthy: \\?\\.")] == [true]' <<<"$output"
 }
 
 @test "PostHog check: remote revision matches every sent row" {

@@ -143,8 +143,8 @@ toolchain. Missing, modified or stale helpers refuse before publication.
 A normal Cargo compile or link exit uses the verified prebuilt route and
 warns about the `SDKROOT` workaround. Signals, spawn failures, timeouts, and
 receipt errors still fail closed. Cargo installed through Rustup or Homebrew can be found even
-when its directory is absent from PATH. See the
-[registered source-build boundary](docs/plans/source-build-prebuilt-764.md).
+when its directory is absent from PATH. `scripts/build-source.sh` and
+`scripts/build-native-prebuilt.mjs` enforce this boundary.
 
 ## 5. Finish
 

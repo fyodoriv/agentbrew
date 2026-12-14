@@ -660,7 +660,7 @@ describe("prepareSync and Agentfile handling", () => {
     );
   });
 
-  // docs/plans/selected-skill-preparation.md: the registered rows, in both runners.
+  // Plan #2046 (selected skill preparation): the registered rows, in both runners.
   const everyModuleExceptSkills = ["mcp", "rules", "commands", "agents", "hooks", "models", "instructions"];
   describe.each([
     ["sequential", runSyncWithErrorCollection],

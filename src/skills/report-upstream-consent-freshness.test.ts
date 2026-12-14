@@ -8,7 +8,7 @@ const root = process.cwd();
 const skillRoot = join(root, "skill-plugins/workflow/report-upstream");
 const skill = readFileSync(join(skillRoot, "SKILL.md"), "utf8");
 const contributing = readFileSync(join(root, "CONTRIBUTING.md"), "utf8");
-const plan = readFileSync(join(root, "docs/plans/report-upstream-scoped-consent-792.md"), "utf8");
+const plan = readFileSync(join(root, "src/skills/fixtures/report-upstream-scoped-consent-792.md"), "utf8");
 const evals = JSON.parse(readFileSync(join(skillRoot, "evals/evals.json"), "utf8")).evals as Array<{
   id: number;
   prompt: string;

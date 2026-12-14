@@ -14,7 +14,7 @@ name: Release on need
 on:
   workflow_run:
     # Each push to main starts these; whichever finishes last releases.
-    workflows: ["CI", "OSS Readiness", "Revamp acceptance controls"]
+    workflows: ["CI", "OSS Readiness"]
     types: [completed]
     branches: [main]
   workflow_dispatch:

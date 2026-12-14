@@ -4,24 +4,31 @@ GitHub Actions runs the gate for `fyodoriv/agentbrew`, so a pull request no long
 
 ## What runs where
 
-Draft PRs run Linux only. Mark a PR ready for review to run the Mac launchd handover smoke. It reads fixture LaunchAgent plists with Apple's plutil and checks changes to watched paths and program arguments. Use one manual repro run per branch. A new manual or PR run supersedes earlier runs of the same workflow on that branch. Main push checks keep a separate group per commit so each merged revision can finish verification.
+CI is Linux only; macOS coverage is the local gate and the nightly job.
+
+- No job on a `pull_request`, `push` or `merge_group` trigger uses a macOS runner. `src/docs/ci-workflows.test.ts` fails if one comes back.
+- Why: the account shares a few macOS slots across every repo. On 2026-12-13, PR jobs waiting for them queued about 300 runs for hours.
+- `macos-nightly.yml` runs the macOS full gate and the revamp negative controls, the Mac launchd handover cases included. It runs every night and by hand (`gh workflow run macos-nightly.yml`). It is never a required check.
+- On a PR, the local gate on the Mac is the macOS coverage.
+
+Use one manual repro run per branch. A new manual or PR run supersedes earlier runs of the same workflow on that branch. Main push checks keep a separate group per commit so each merged revision can finish verification.
 
 The full and changed-file lint commands include shipped skill scripts in
 `skill-plugins/*/*/scripts/`. Skill pages and eval data use their own checks.
 
 | Check | Hosted runner | Your machine |
 |---|---|---|
-| Full gate, `npm run verify` | Linux on pull requests, main pushes, nightly and manual runs. Hook fixtures run alongside the remaining steps, in their own job without the gate step cache, so every PR runs every hook `.test.sh` (`src/docs/ci-workflows.test.ts` pins this). Both must pass for `verify (ubuntu-latest)`. macOS runs the full gate on main pushes, nightly and by hand (`gh workflow run ci.yml`) | Only when Actions is off, or to reproduce a hosted failure. Iterate with `npm run verify:changed` |
+| Full gate, `npm run verify` | Linux on pull requests, main pushes, nightly and manual runs. Hook fixtures run alongside the remaining steps, in their own job without the gate step cache, so every PR runs every hook `.test.sh` (`src/docs/ci-workflows.test.ts` pins this). Both must pass for `verify (ubuntu-latest)`. macOS runs the full gate only in `macos-nightly.yml`, nightly and by hand | Only when Actions is off, or to reproduce a hosted failure. Iterate with `npm run verify:changed`. On the Mac this is the macOS coverage for a PR |
 | Rust inventory core | Pull requests changing the shared core or its workflow | Runs focused offline Rust controls |
-| Revamp negative controls (`revamp-acceptance.yml`, `revamp/tests/acceptance-integrity.bats` on fixtures) | Full suite on main pushes, nightly and by hand on macOS. Ready PRs run the launchd handover cases in CI | `bats --jobs 4 --no-parallelize-across-files revamp/tests/acceptance-integrity.bats` (parallel tests, no GNU `parallel` needed); the live story run (`bash revamp/run.sh`) stays local |
+| Revamp negative controls (`macos-nightly.yml`, `revamp/tests/acceptance-integrity.bats` on fixtures) | Full suite nightly and by hand on macOS. Never on a PR or push | `bats --jobs 4 --no-parallelize-across-files revamp/tests/acceptance-integrity.bats` (parallel tests, no GNU `parallel` needed); the live story run (`bash revamp/run.sh`) stays local |
 | PR pre-registration | Pull request source or description changes | The changed-task check also runs in `npm run verify:changed` |
 | `oss-readiness` (no-internal-refs test, private-email check) | Every pull request and push to `main` | Part of `npm run verify` |
 | Private-pattern leak gates (pre-commit, pre-push, `gh` guard) | Never | Always |
-| Release on need (`release-on-need.yml`): tag, GitHub Release, Homebrew formula | After `CI`, `OSS Readiness` or `Revamp acceptance controls` finishes on `main`, and by hand. Releases `main`'s head only when every check on it passed and a `feat`, `fix`, `perf` or breaking commit landed since the last tag. Never commits to `main` | Not needed |
+| Release on need (`release-on-need.yml`): tag, GitHub Release, Homebrew formula | After `CI` or `OSS Readiness` finishes on `main`, and by hand. Releases `main`'s head only when every check on it passed and a `feat`, `fix`, `perf` or breaking commit landed since the last tag. Never commits to `main` | Not needed |
 | Build check on a `v*` tag push (`publish.yml`, read-only) | Tags a person pushes. Tags from the release job use the workflow token, which starts no workflow | Not needed |
 | npm publish | Never (frozen until the Homebrew install works) | Never |
 
-The macOS full gate installs Homebrew coreutils so quota-sprint exercises its real GNU timeout deadlines during worker launch and cleanup.
+The nightly macOS full gate installs Homebrew coreutils so quota-sprint exercises its real GNU timeout deadlines during worker launch and cleanup.
 
 Hosted runners can start jobs with SIGPIPE ignored. A pipe that relies on
 it to stop, such as `tr </dev/urandom | head -c 36`, then hangs until the
@@ -88,8 +95,8 @@ timestamps and outcomes for each gate step. If a step was interrupted, its
 end row gives the time the runner recorded the interruption. A runner that
 stops or uses the full job budget may be unable to upload the trace.
 
-To check timeout reporting, dispatch CI on a branch with `gate_timeout_probe`
-enabled. The macOS probe should fail at its one-minute step limit and upload
+To check timeout reporting, dispatch `macos-nightly.yml` on a branch with
+`gate_timeout_probe` enabled (`gh workflow run macos-nightly.yml --ref <branch> -f gate_timeout_probe=true`). The macOS probe should fail at its one-minute step limit and upload
 the trace under a separate check name.
 
 The last gate line reports `verify: passed; N of M steps from cache`. To run
@@ -142,7 +149,7 @@ Re-measure after a lockfile or workflow change; drop a cache whose warm median i
 
 - **Cost: zero.** Standard GitHub-hosted runners are free and unlimited for public repositories ([GitHub docs](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)). Never switch a job to a larger runner: those are billed.
 - **Limits on the free plan** ([GitHub docs](https://docs.github.com/en/actions/reference/limits)): 20 jobs at a time, of which 5 on macOS; 6 hours per job; 10 GB of cache per repository, and an entry unused for 7 days is removed.
-- A new push to a pull request cancels the older `ci.yml` run for that pull request.
+- A new push to a pull request cancels the older run of each workflow for that pull request. `src/docs/ci-workflows.test.ts` checks that every pull request workflow has a `concurrency` group keyed on the PR with `cancel-in-progress`.
 
 ## Safety rules
 
@@ -152,6 +159,7 @@ Re-measure after a lockfile or workflow change; drop a cache whose warm median i
 - Every workflow sets `permissions`. Only the release job may write.
 - Every action is GitHub-owned and pinned to a full commit SHA.
 - No `pull_request_target`, `workflow_run`, or `issue_comment` trigger.
+- No job on a `pull_request`, `push` or `merge_group` trigger uses a macOS runner, a runner expression, or a reusable workflow.
 - No step prints the environment. The gate job sets `DO_NOT_TRACK=1`, so it sends no usage data.
 - The private-pattern file is never uploaded. The local gates stay the authority for leaks ([`SECURITY.md`](../SECURITY.md)).
 

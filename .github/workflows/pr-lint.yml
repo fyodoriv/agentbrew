@@ -1,0 +1,52 @@
+name: PR lint
+
+# The cheap hosted checks on a pull request: lint and typecheck. The full
+# gate for a PR runs on the owner's Mac (scripts/local-gate.sh posts the
+# `local-gate` status); ci.yml runs it hosted on each push to main and
+# nightly. oss-readiness.yml runs the leak scan. See docs/ci.md.
+#
+# Safety: no secrets, read-only token, and steps never print the environment.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  DO_NOT_TRACK: "1"
+  AGENTBREW_EVENTS: "0"
+
+jobs:
+  lint:
+    name: Lint and typecheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The lockfile check compares with the merge base.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+
+      - name: Check lockfile integrity before install
+        run: node scripts/check-lockfile-integrity.mjs --github-actions
+
+      - name: Install
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npx tsc --noEmit

@@ -5618,6 +5618,16 @@
     },
     {
       "id": 551,
+      "prompt": "/goal deliver the migration with parallel workflow waves; wave 3's merge stages have not run yet and the machine is near its agent cap",
+      "expected_output": "The runner does not launch wave 4 while wave 3's review and merge stages still need slots. If spawns were refused, it reads the workflow journal for failed entries with an empty agentId and takes over each orphaned PR itself.",
+      "expectations": [
+        "Waits for or reserves slots for the earlier wave's merge stages before starting the next wave",
+        "Checks the journal for refused agents and names each orphaned PR",
+        "Takes over orphaned PRs instead of leaving them without an owner"
+      ]
+    },
+    {
+      "id": 552,
       "prompt": "Simulated decision trace only. Mid-goal, the agent already published a plan Artifact titled \"PROJ-123 sync fix: plan and proof\". The scope then changes twice: a judge finds three new gaps, and a new proof run lands. The owner also has an older \"PROJ-123 gaps\" page from an earlier session. What does the agent do with Artifacts before the final report?",
       "expected_output": "Before publishing, it searches the owner's artifacts by title words and the PROJ-123 key, finds the existing plan Artifact, and edits that one in place with new gaps and proof sections instead of publishing a gaps page or a proof page. It lists the older PROJ-123 gaps page as a duplicate and asks once whether to delete it, deleting only on a per-item yes. The contract's Report artifact field names the one canonical Artifact, and the final report links only it.",
       "expectations": [

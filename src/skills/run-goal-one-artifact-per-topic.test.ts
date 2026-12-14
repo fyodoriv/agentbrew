@@ -33,8 +33,8 @@ describe("run-goal keeps one canonical artifact per topic (#1722)", () => {
     expect(contract).toMatch(/\*\*Report artifact\*\*: <id or link of the one canonical Artifact per topic/);
   });
 
-  it("has eval 551 for a goal whose scope changes mid-run", () => {
-    const fixture = evals.find(({ id }) => id === 551);
+  it("has eval 552 for a goal whose scope changes mid-run", () => {
+    const fixture = evals.find(({ id }) => id === 552);
     expect(fixture?.prompt).toMatch(/scope then changes twice[\s\S]*new gaps[\s\S]*new proof/);
     const expected = fixture?.expectations.join(" ") ?? "";
     expect(expected).toMatch(/edits the existing Artifact in place/);

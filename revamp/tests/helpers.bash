@@ -1768,18 +1768,39 @@ aider_reads_agents_md() {
     END { exit !found }' "$1"
 }
 
-story_S11() {
-  local src="$HOME_DIR/.claude/skills" s n=0 gaps=0 name d
-  [ -d "$src" ] && [ -r "$src" ] || { incomplete "cannot read $src"; return; }
-  for s in "$src"/*/; do
+# Each agent with the skill folders it reads by itself. A skill reaches an
+# agent when any of them holds it. Codex reads ~/.agents/skills as its user
+# scope and lists a same-name skill twice, so a second copy in ~/.codex/skills
+# is not required. OpenCode reads ~/.claude/skills and ~/.agents/skills too.
+# Sources: learn.chatgpt.com/docs/build-skills, opencode.ai/docs/skills.
+S11_AGENT_SKILL_DIRS=(
+  "codex:.codex/skills .agents/skills"
+  "opencode:.config/opencode/skills .claude/skills .agents/skills"
+  "agents:.agents/skills"
+)
+
+# Prints "<agent>:<skill>" for each Claude skill that an agent cannot read.
+skills_missing_by_agent() {
+  local s name row agent d hit
+  for s in "$HOME_DIR"/.claude/skills/*/; do
     [ -e "$s/SKILL.md" ] || continue
-    n=$((n + 1)); name="$(basename "$s")"
-    for d in "$HOME_DIR/.codex/skills" "$HOME_DIR/.config/opencode/skills" "$HOME_DIR/.agents/skills"; do
-      [ -e "$d/$name/SKILL.md" ] || gaps=$((gaps + 1))
+    name="$(basename "$s")"
+    for row in "${S11_AGENT_SKILL_DIRS[@]}"; do
+      agent="${row%%:*}"; hit=0
+      for d in ${row#*:}; do [ -e "$HOME_DIR/$d/$name/SKILL.md" ] && { hit=1; break; }; done
+      [ "$hit" -eq 1 ] || echo "$agent:$name"
     done
   done
+}
+
+story_S11() {
+  local src="$HOME_DIR/.claude/skills" s n=0 missing gaps
+  [ -d "$src" ] && [ -r "$src" ] || { incomplete "cannot read $src"; return; }
+  for s in "$src"/*/; do [ -e "$s/SKILL.md" ] && n=$((n + 1)); done
   [ "$n" -gt 0 ] || { red "no skills in $src"; return; }
-  [ "$gaps" -eq 0 ] || { red "$gaps skill copies missing across agents"; return; }
+  missing="$(skills_missing_by_agent)"
+  gaps="$(grep -c . <<<"$missing")"
+  [ "$gaps" -eq 0 ] || { red "$gaps skill copies missing across agents: $(head -5 <<<"$missing" | tr '\n' ' ')"; return; }
   aider_reads_agents_md "$HOME_DIR/.aider.conf.yml" || { red "$HOME_DIR/.aider.conf.yml has no read: entry for AGENTS.md"; return; }
 }
 

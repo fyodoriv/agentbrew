@@ -310,15 +310,8 @@ claude_hook_cmds() { jq -r '[.hooks // {} | .. | objects | select(has("command")
 g_claude_hook_commands() { [ -r "$HOME_DIR/.claude/settings.json" ] || return 1; claude_hook_cmds | count_lines; }
 g_claude_hook_commands_native() { [ -r "$HOME_DIR/.claude/settings.json" ] || return 1; claude_hook_cmds | grep -c 'agentbrew-hook' || true; }
 g_skills_missing_outside_claude() {
-  local d s n=0
   [ -d "$HOME_DIR/.claude/skills" ] || return 1
-  for s in "$HOME_DIR"/.claude/skills/*/; do
-    s="$(basename "$s")"
-    for d in .codex/skills .config/opencode/skills .agents/skills; do
-      [ -e "$HOME_DIR/$d/$s" ] || { n=$((n + 1)); break; }
-    done
-  done
-  echo "$n"
+  skills_missing_by_agent | cut -d: -f2- | sort -u | grep -c . || true
 }
 g_sync_delegates_left() {
   local files

@@ -1335,6 +1335,29 @@ skills_fixture() {
   [ "$status" -eq 1 ]
 }
 
+@test "S11 positive: a skill only in ~/.agents/skills reaches Codex and OpenCode" {
+  mkdir -p "$T/home/.claude/skills/demo" "$T/home/.agents/skills/demo"
+  echo x >"$T/home/.claude/skills/demo/SKILL.md"; echo x >"$T/home/.agents/skills/demo/SKILL.md"
+  printf 'read:\n  - AGENTS.md\n' >"$T/home/.aider.conf.yml"
+  run story_S11
+  [ "$status" -eq 0 ]
+}
+
+@test "S11 false success: a Codex-only copy still misses ~/.agents/skills" {
+  mkdir -p "$T/home/.claude/skills/demo" "$T/home/.codex/skills/demo"
+  echo x >"$T/home/.claude/skills/demo/SKILL.md"; echo x >"$T/home/.codex/skills/demo/SKILL.md"
+  printf 'read:\n  - AGENTS.md\n' >"$T/home/.aider.conf.yml"
+  run story_S11
+  [ "$status" -eq 1 ]; [[ "$output" == *"1 skill copies missing"*"agents:demo"* ]]
+}
+
+@test "S11 false success: a skill only in ~/.claude/skills is red for Codex" {
+  mkdir -p "$T/home/.claude/skills/demo"; echo x >"$T/home/.claude/skills/demo/SKILL.md"
+  printf 'read:\n  - AGENTS.md\n' >"$T/home/.aider.conf.yml"
+  run story_S11
+  [ "$status" -eq 1 ]; [[ "$output" == *"codex:demo"* ]]; [[ "$output" != *"opencode:demo"* ]]
+}
+
 @test "S11 unavailable evidence: no skills folder is incomplete" {
   run story_S11
   [ "$status" -eq 2 ]

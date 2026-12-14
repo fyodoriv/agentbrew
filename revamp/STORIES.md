@@ -29,7 +29,7 @@ Main finding: no outside project replaces a whole tool. Most upkeep comes from o
 | S08 | install the first native tool with one brew command | `fyodoriv/tap/agentbrew-hook` is installed by Homebrew and the `agentbrew-hook` on PATH is that native executable |
 | S09 | see old npm packages point to Homebrew, only after brew works | each old npm package is deprecated with a notice that names its brew formula, and that formula is installed through brew |
 | S10 | get fast guard hooks from one native binary | every Claude hook command runs `agentbrew-hook`, with a median under 10 ms on its fixtures |
-| S11 | get every skill in every agent I use | every Claude skill is also in Codex, OpenCode and `~/.agents/skills` (Kimi, Orca), and `~/.aider.conf.yml` lists `AGENTS.md` under `read:` |
+| S11 | get every skill in every agent I use | every Claude skill is in `~/.agents/skills` (Kimi, Orca) and in a folder that Codex (`~/.codex/skills`, `~/.agents/skills`) and OpenCode (`~/.config/opencode/skills`, `~/.claude/skills`, `~/.agents/skills`) read by themselves, and `~/.aider.conf.yml` lists `AGENTS.md` under `read:` |
 | S12 | get rules and commands rendered by Rulesync without losing hand edits | row X07 is done: Rulesync renders a fixture rule and a fixture command without touching a hand-edited file, and our delegates are gone; or upstream declined and our kept renderer still renders both |
 | S13 | let stock tools look after my Mac | rows X01, X08, X10, X13, X14, X17, X18 and X19 pass their behavior checks |
 | S14 | have exactly one Ollama owner | no LaunchAgent of ours for Ollama is installed or loaded, port 11434 answers as Ollama, and the Ollama app owns the listener |

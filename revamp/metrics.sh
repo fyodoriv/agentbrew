@@ -489,23 +489,38 @@ RUNNER_STORE="${REVAMP_RUNNER_STORE:-$HOME_DIR/.cache/revamp/runner-minutes.tsv}
 # API calls left for other work: with fewer, the gauge is unreadable instead.
 RUNNER_RESERVE="${REVAMP_RUNNER_RESERVE:-1000}"
 RUNNER_PARALLEL="${REVAMP_RUNNER_PARALLEL:-4}"
-# A busy repo starts over 1,000 runs a week (agentbrew and careerbrew did in December
-# 2026), so the run list has its own page limit; a full page still reads as cut off.
-RUN_LIMIT="${REVAMP_RUN_LIMIT:-5000}"
 # repo run-id -> "repo<TAB>id<TAB>minutes" (two decimals); prints nothing when the read fails.
 runner_read() {
-  local secs
-  secs="$(gh api --paginate "repos/$1/actions/runs/$2/jobs?filter=all&per_page=100" \
+  local secs err ms is5xx=1
+  err="$(mktemp "${TMPDIR:-/tmp}/revamp-jobs.XXXXXX")" || return 0
+  if secs="$(gh api --paginate "repos/$1/actions/runs/$2/jobs?filter=all&per_page=100" \
     --jq '.jobs[] | select(.started_at != null and .completed_at != null)
-      | (.completed_at | fromdate) - (.started_at | fromdate)' 2>/dev/null)" || return 0
-  awk -v r="$1" -v id="$2" '{ if ($1 > 0) s += $1 } END { printf "%s\t%s\t%.2f\n", r, id, s / 60 }' <<<"$secs"
+      | (.completed_at | fromdate) - (.started_at | fromdate)' 2>"$err")"; then
+    rm -f "$err"
+    awk -v r="$1" -v id="$2" '{ if ($1 > 0) s += $1 } END { printf "%s\t%s\t%.2f\n", r, id, s / 60 }' <<<"$secs"
+    return 0
+  fi
+  # GitHub answers the job list of some finished runs with a server error every time
+  # (a one-job careerbrew run, 2026-12-13). Such a run counts its own duration from the
+  # timing endpoint. Any other failure (a rate limit, say) leaves the run unread.
+  grep -q 'HTTP 5[0-9][0-9]' "$err" && is5xx=0
+  rm -f "$err"
+  [ "$is5xx" = 0 ] || return 0
+  ms="$(gh api "repos/$1/actions/runs/$2/timing" --jq '.run_duration_ms' 2>/dev/null)" || return 0
+  [[ "$ms" =~ ^[0-9]+$ ]] || return 0
+  awk -v r="$1" -v id="$2" -v ms="$ms" 'BEGIN { printf "%s\t%s\t%.2f\n", r, id, ms / 60000 }'
 }
 g_ci_runner_min_per_merge_7d() {
-  local r page runs='' m todo need left new
+  local r d page runs='' m todo need left new
   for r in "${GH_REPOS[@]}"; do
-    page="$(ghq run list -R "$r" --created ">=$(days_ago 7)" --limit "$RUN_LIMIT" --json databaseId,status)" || return 1
-    GH_LIMIT="$RUN_LIMIT" not_full "$page" || return 1
-    runs+="$(jq -r --arg r "$r" '.[] | select(.status == "completed") | "\($r)\t\(.databaseId)"' <<<"$page")"$'\n' || return 1
+    # GitHub lists at most 1,000 runs per query, whatever the limit, and a busy repo
+    # starts more in a week (agentbrew and careerbrew in December 2026). So list one
+    # UTC day at a time: the same 8 days as ">= 7 days ago", each page checked whole.
+    for d in 7 6 5 4 3 2 1 0; do
+      page="$(ghq run list -R "$r" --created "$(days_ago "$d")" --limit "$GH_LIMIT" --json databaseId,status)" || return 1
+      not_full "$page" || return 1
+      runs+="$(jq -r --arg r "$r" '.[] | select(.status == "completed") | "\($r)\t\(.databaseId)"' <<<"$page")"$'\n' || return 1
+    done
   done
   runs="$(awk 'NF' <<<"$runs")"
   [ -n "$runs" ] || return 1

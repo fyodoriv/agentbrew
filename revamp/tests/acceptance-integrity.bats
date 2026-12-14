@@ -3543,19 +3543,24 @@ SH
   gauge main_ci_success_pct | jq -e '.readable == true and .value == 5.2'
 }
 
-# gh for the CI runner-minute gauge: merged PRs, runs, the API budget (GH_LEFT) and each
-# run's jobs from $T/jobs-<id>.json through the gauge's own --jq program. Logs job reads.
+# gh for the CI runner-minute gauge: merged PRs; the runs of the --created day (each run's
+# "day", default the fixture's today); the API budget (GH_LEFT); each run's jobs from
+# $T/jobs-<id>.json through the gauge's own --jq program (a $T/jobs-<id>.5xx file answers
+# HTTP 502, GH_JOBS_FAIL a rate limit); timing from $T/timing-<id>. Logs job reads.
 stub_gh_runner() {
   stub_gh_prs <<'SH'
+day=""; prev=""; for a in "$@"; do [ "$prev" = --created ] && day="$a"; prev="$a"; done
 case "$1 $2" in
   "pr list") cat "$FIX/gh-prs.json" ;;
-  "run list") cat "$FIX/gh-runs.json" ;;
+  "run list") jq --arg d "$day" '[.[] | select((.day // "2026-12-07") == $d) | del(.day)]' "$FIX/gh-runs.json" ;;
   "api rate_limit") echo "${GH_LEFT:-5000}" ;;
   "api --paginate")
-    [ -z "$GH_JOBS_FAIL" ] || exit 1
+    [ -z "$GH_JOBS_FAIL" ] || { echo "gh: API rate limit exceeded (HTTP 403)" >&2; exit 1; }
     id="${3#*/runs/}"; id="${id%%/*}"; echo "$id" >>"$FIX/job-reads"
+    [ ! -e "$FIX/jobs-$id.5xx" ] || { echo "gh: Server Error (HTTP 502)" >&2; exit 1; }
     jq -r "$5" "$FIX/jobs-$id.json" ;;
-  *) exit 1 ;;
+  *)
+    case "$2" in */timing) id="${2#*/runs/}"; id="${id%%/*}"; cat "$FIX/timing-$id" 2>/dev/null || exit 1 ;; *) exit 1 ;; esac ;;
 esac
 SH
 }
@@ -3601,12 +3606,35 @@ runner_fixture() { # 3 merged PRs; run 11: two parallel jobs (10 + 5 min) and a 
   [ ! -e "$T/job-reads" ]
   GH_LEFT=1002 run_metrics --dry-run
   gauge ci_runner_min_per_merge_7d | jq -e '.readable == true and .value == 6'
-  # a full run-list page may be cut off: unreadable; the run list has its own limit, not the 1000 of PR pages
-  REVAMP_RUN_LIMIT=3 run_metrics --dry-run
+}
+
+@test "CI runner minutes: runs are listed one day at a time, and a full day page is unreadable" {
+  runner_fixture
+  # GitHub lists at most 1,000 runs per query: runs on two days of the window both count
+  jq '(.[] | select(.databaseId == 11)) += {day: "2026-11-30"}' "$T/gh-runs.json" >"$T/r2" && mv "$T/r2" "$T/gh-runs.json"
+  run_metrics --dry-run
+  gauge ci_runner_min_per_merge_7d | jq -e '.readable == true and .value == 6'
+  # a day before the window (8 days ago) is not listed
+  jq '(.[] | select(.databaseId == 11)) += {day: "2026-11-29"}' "$T/gh-runs.json" >"$T/r2" && mv "$T/r2" "$T/gh-runs.json"
+  run_metrics --dry-run
+  gauge ci_runner_min_per_merge_7d | jq -e '.readable == true and .value == 0'
+  # a day page as long as the limit may be cut off: unreadable (1 PR fits a limit of 2; today's 2 runs fill it)
+  set_prs 1
+  REVAMP_GH_LIMIT=2 run_metrics --dry-run
   gauge ci_runner_min_per_merge_7d | jq -e '.readable == false'
-  set_prs 2
-  REVAMP_GH_LIMIT=3 run_metrics --dry-run
-  gauge ci_runner_min_per_merge_7d | jq -e '.readable == true and .value == 9'
+}
+
+@test "CI runner minutes: a run whose job list fails with a server error counts its timing, any other failure does not" {
+  runner_fixture
+  jq '. + [{databaseId: 14, status: "completed"}]' "$T/gh-runs.json" >"$T/r2" && mv "$T/r2" "$T/gh-runs.json"
+  touch "$T/jobs-14.5xx"
+  # no timing answer either: unreadable, never a partial sum
+  run_metrics --dry-run
+  gauge ci_runner_min_per_merge_7d | jq -e '.readable == false'
+  # its own 2-minute duration from the timing endpoint: (18 + 2) / 3 = 6.67, read as 6.6
+  echo 120000 >"$T/timing-14"
+  run_metrics --dry-run
+  gauge ci_runner_min_per_merge_7d | jq -e '.readable == true and .value == 6.6 and .pivot_met == true'
 }
 
 @test "metrics: every gauge has one METRICS.md row whose Success and Pivot numbers are the sent target and pivot" {

@@ -157,7 +157,7 @@ PostHog windows start at a UTC midnight (`merged:>=date`), so their counts diffe
 | 2026-11-23 | 402 | 0.6 | 94.6 | 406 | 5 | 0.0 | not read |
 | 2026-11-30 | 177 | 1.3 | 97.8 | 177 | 8 | 0.0 | not read |
 | 2026-12-07 (baseline) | 135 | 2.0 | 96.0 | 133 | 16 | 0.0 | 738.6 |
-| 2026-12-13 (21:46 UTC) | 204 | 2.6 | 100.0 | 202 | 35 | 0.0 | not read yet: about 2,650 job reads, more than the API budget left that hour |
+| 2026-12-13 (21:46 UTC) | 204 | 2.6 | 100.0 | 202 | 35 | 0.0 | 1,378.8 (from `metrics.sh --dry-run` at 23:54 UTC: 293,689 runner minutes in 2,938 runs, 213 PRs, 8 UTC days) |
 
 `owner_decisions_open` in `decisions.tsv` history: 3 (2026-12-07 17:46), 4 (19:17), then 3 from 2026-12-09 to 2026-12-13. `owner_decisions_overdue` was 0 at every read.
 
@@ -165,12 +165,12 @@ PostHog windows start at a UTC midnight (`merged:>=date`), so their counts diffe
 
 `ci_runner_min_per_merge_7d` is the run time of every job (its `completed_at` minus `started_at`, every attempt) of every completed workflow run created in 7 days, divided by the PRs merged in 7 days. Parallel jobs each count. It replaced `ci_minutes_per_merge_7d` on 2026-12-13 (#1690): that gauge summed each run's wall time, which hides parallel jobs and counts queue waits. Its old PostHog values (415 and 424) are kept under the old name.
 
-GitHub lists jobs only per run, so the gauge makes one API call per run: 1,700 to 2,700 a week across the four repos in December 2026. The run list has its own page limit of 5,000 (`REVAMP_RUN_LIMIT`), because agentbrew and careerbrew each start over 1,000 runs some weeks.
+GitHub lists jobs only per run, so the gauge makes one API call per run: 1,700 to 2,700 a week across the four repos in December 2026. GitHub lists at most 1,000 runs per query, and agentbrew and careerbrew each start more than that some weeks, so the gauge lists runs one UTC day at a time; a day page that may be cut off makes it unreadable.
 
 - A completed run never changes, so `metrics.sh` keeps its minutes in `~/.cache/revamp/runner-minutes.tsv` (repo, run id and minutes only; owner-only) and reads it from GitHub once. Each run prunes the file to the current 7 days. `REVAMP_RUNNER_STORE` moves it.
 - Before reading, it checks GitHub's API budget. When fewer than the reads plus 1,000 calls are left (`REVAMP_RUNNER_RESERVE`), the gauge is unreadable, so other agents keep their budget. Run again after the hourly reset.
 - It reads 4 runs at a time (`REVAMP_RUNNER_PARALLEL`), so it stays under GitHub's per-minute limit, which every agent on the account shares.
-- A failed read makes the gauge unreadable, never a partial sum. The reads that worked are kept, so the next run reads only the rest.
+- A failed read makes the gauge unreadable, never a partial sum. One exception: GitHub answers the job list of a few finished runs with a server error (HTTP 5xx) every time. Such a run counts its own duration from the run timing endpoint instead. The reads that worked are kept, so the next run reads only the rest.
 - Sampling was tried and rejected: 10 runs per workflow missed the exact dotfiles total by up to 60%, because a few runs carry most minutes (one dotfiles CI run had 581 of the week's 2,306).
 - The three weeks before the baseline were not read: one jobs read per run would cost about 5,000 API calls a week of history.
 

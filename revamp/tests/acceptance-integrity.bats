@@ -1941,6 +1941,7 @@ run_receipt() { # tsv: the receipt run.sh writes for it
   [ "$status" -eq 0 ]
   jq -r .questions <<<"$output" | grep -q '<td>U5</td>.*<td>closed</td>'
   # an unset rollout date and an unmeasured guard each need a row
+  printf 'change\tdate\nfirst_rule_change\t-\njudge_gate_active\t-\n' >"$REVAMP_ROLLOUT"
   grep -v -e '^first_rule_change' -e '^#1675' "$pre" >"$T/pre.tsv"
   awk -F'\t' -v OFS='\t' '{ sub(/,first_rule_change/, "", $4); sub(/,#1675/, "", $4) } { print }' "$str" >"$T/str.tsv"
   run python3 -I "$REAL_DIR/dashboard_prestart.py" "$T/pre.tsv" "$T/str.tsv"

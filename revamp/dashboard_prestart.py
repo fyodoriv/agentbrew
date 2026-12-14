@@ -80,7 +80,7 @@ def problems(pre, streams):
             mine = set(re.findall(r'M\d+', MILESTONE.get(sid, '')))
             if not mine & ms:
                 out.append('%s is in stream %s, but its milestones (%s) are not' % (sid, s['stream'], MILESTONE.get(sid, 'none')))
-    rollout = os.path.join(HERE, 'data', 'rollout.tsv')
+    rollout = os.environ.get('REVAMP_ROLLOUT') or os.path.join(HERE, 'data', 'rollout.tsv')
     for line in open(rollout).read().splitlines()[1:]:
         change, _, date = line.partition('\t')
         if date.strip() in ('', '-') and change not in ids:

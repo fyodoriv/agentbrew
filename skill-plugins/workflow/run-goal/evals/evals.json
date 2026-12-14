@@ -5660,6 +5660,17 @@
         "Updates the PR body with the real-run proof in a separate call before the merge call, because a merge guard reads the live body",
         "Treats the done-when as met only after a fresh setup run on main prints READY"
       ]
+    },
+    {
+      "id": 555,
+      "prompt": "Simulated decision trace only. /goal deliver: the PR is merged and the reply is saved as a chat draft by a saver script. The agent is about to print the first judge prompts. What goes in Judged paths:, and what does it do when a round-2 judge still asks for proof it added after round 1?",
+      "expected_output": "Before the first judge prompt it writes the saver's fresh read-back of the draft and the merge approval (the owner's words and the merged PR's state) into the evidence file and lists that file in Judged paths:. A path it adds between rounds is appended to the goal's paths file, so it reads the round-2 prompt's Judged paths: list to confirm the new path is there before it re-judges.",
+      "expectations": [
+        "writes the saver read-back of the saved chat draft into the evidence file before the first judge prompt",
+        "writes the merge approval and the merged PR state into the evidence file before the first judge prompt",
+        "lists the evidence file in Judged paths: before the first judge prompt",
+        "checks the round-2 prompt's Judged paths: list for a path added after round 1 before it re-judges"
+      ]
     }
   ]
 }

@@ -175,7 +175,8 @@ re="$(grep -oE "/\^\[#\*_ >-\]\*[^/]*Path to 8:/" "$OV" | head -1)"
 for h in '### 5. Path to 8:' '**Path to 8:**' '## Path to 8:' '- **Path to 8:**' 'Path to 8:'; do
   if [ -n "$re" ] && printf '%s\n' "$h" | awk "$re {f=1} END {exit !f}"; then PASS=$((PASS + 1)); else FAIL=$((FAIL + 1)); echo "  FAIL: promise heading '$h' is not matched"; fi
 done
-# The judge and overseer present only the frozen paths after an edit.
+# After an edit, the judge and overseer keep the frozen path and append the
+# added one, in one list (#1719).
 paths_root="$(mktemp -d "${TMPDIR:-/tmp}/goal-paths.XXXXXX")"
 trap 'rm -rf "$paths_root"' EXIT
 printf '%s\n' 'Verify the original work.' >"$paths_root/frozen.owner.md"
@@ -193,12 +194,13 @@ printf 'J\tcall\tja\t%s\t%s\n' "$paths_token" "$encoded_report" |
     >"$paths_root/overseer.out"
 
 for prompt_file in "$paths_root/judge.out" "$paths_root/overseer.out"; do
-  has "the prompt uses the frozen path" "$prompt_file" "- $paths_root/original"
-  if ! grep -qF "$paths_root/edited" "$prompt_file" && [ "$(grep -c '^Judged paths:$' "$prompt_file")" = 1 ]; then
+  has "the prompt keeps the frozen path" "$prompt_file" "- $paths_root/original"
+  if [ "$(grep -cF "$paths_root/edited" "$prompt_file")" = 1 ] && grep -qxF -- "- $paths_root/edited" "$prompt_file" &&
+     [ "$(grep -c '^Judged paths:$' "$prompt_file")" = 1 ]; then
     PASS=$((PASS + 1))
   else
     FAIL=$((FAIL + 1))
-    echo "  FAIL: $(basename "$prompt_file") shows the edited path or an extra path list"
+    echo "  FAIL: $(basename "$prompt_file") must show the added path once, in the one path list"
   fi
 done
 if [ ! -s "$paths_root/initial.err" ] &&
@@ -207,7 +209,7 @@ if [ ! -s "$paths_root/initial.err" ] &&
   PASS=$((PASS + 1))
 else
   FAIL=$((FAIL + 1))
-  echo "  FAIL: only the edit should warn once and name the frozen path file"
+  echo "  FAIL: only the edit that drops a path should warn once and name the paths file"
 fi
 echo "goal-judge-claims: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

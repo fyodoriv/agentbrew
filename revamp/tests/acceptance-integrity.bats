@@ -41,7 +41,7 @@ SH
   export REVAMP_DAILY_REPORT="$T/daily.json" REVAMP_AGENT_MATRIX="$T/agents.tsv"
   export REVAMP_RESTORE_RECEIPT="$T/restore.tsv" REVAMP_TASK_MIGRATION="$T/task-migration.tsv"
   export REVAMP_ROLLOUT="$T/rollout.tsv" REVAMP_LAUNCHD_RESTORE_RECEIPT="$T/launchd-restore.tsv"
-  export REVAMP_WORKERS="$T/workers.tsv"
+  export REVAMP_WORKERS="$T/workers.tsv" REVAMP_PERF_DIR="$T/perf" REVAMP_UPKEEP_HISTORY="$T/upkeep-history.tsv"
   printf 'change\tdate\nfirst_rule_change\t2026-10-05\njudge_gate_active\t2026-10-01T12:00:00Z\n' >"$REVAMP_ROLLOUT"
   export FIX="$T"
   mkdir -p "$T/launchd/args" "$T/launchd/denied"
@@ -728,10 +728,12 @@ upkeep_repos() {
 @test "upkeep-report: agent hours are main-thread tool time; a week before the log starts is null" {
   upkeep_repos
   mkdir -p "$T/perf"
-  { printf '{"project":"agentbrew","ts":"2026-10-14T10:00:00Z","sid":"s","tool":"Bash","ms":3600000,"ok":true,"agent":null}\n'
-    printf '{"project":"agentbrew","ts":"2026-10-14T11:00:00Z","sid":"s","tool":"Bash","ms":1800000,"ok":true,"agent":null}\n'
-    printf '{"project":"agentbrew","ts":"2026-10-14T12:00:00Z","sid":"s","tool":"Bash","ms":3600000,"ok":true,"agent":"Explore"}\n'
-    printf '{"project":"other","ts":"2026-10-14T12:00:00Z","sid":"s","tool":"Bash","ms":3600000,"ok":true,"agent":null}\n'
+  # Three 20-minute main-thread calls count (1 h). A 30-minute call is human wait;
+  # a subagent call and another project do not count.
+  { for h in 10 11 12; do printf '{"project":"agentbrew","ts":"2026-10-14T%s:00:00Z","sid":"s","tool":"Bash","ms":1200000,"ok":true,"agent":null}\n' "$h"; done
+    printf '{"project":"agentbrew","ts":"2026-10-14T13:00:00Z","sid":"s","tool":"Bash","ms":1800000,"ok":true,"agent":null}\n'
+    printf '{"project":"agentbrew","ts":"2026-10-14T14:00:00Z","sid":"s","tool":"Bash","ms":1200000,"ok":true,"agent":"Explore"}\n'
+    printf '{"project":"other","ts":"2026-10-14T15:00:00Z","sid":"s","tool":"Bash","ms":1200000,"ok":true,"agent":null}\n'
     printf '{"project":"dotfiles","ts":"2026-10-20T12:00:00Z","sid":"s","tool":"Read","ms":5400000,"ok":true,"agent":null}\n'
     printf '{"project":"dotfiles","ts":"2026-10-20T12:30:00Z","sid":"s","ev":"turn"}\n'
   } >"$T/perf/2026-10.jsonl"

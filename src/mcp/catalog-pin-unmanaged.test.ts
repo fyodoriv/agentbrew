@@ -19,7 +19,7 @@ function writeVscodeSettings(): string {
     "editor.tabSize": 2,
     "http.proxyStrictSSL": false,
     mcpServers: {
-      context7: { command: "npx", args: ["-y", "@upstash/context7-mcp@latest"] },
+      unrelated: { command: "npx", args: ["-y", "unrelated-example@latest"] },
       "tasks-mcp": { command: "npx", args: ["-y", "tasks-mcp@0.5.0"] },
     },
   };
@@ -59,7 +59,7 @@ describe.runIf(process.platform === "darwin")("outdated pins in agents agentbrew
     const after = JSON.parse(readFileSync(copy, "utf-8"));
     expect(after.mcpServers["tasks-mcp"].args[1]).toMatch(/^tasks-mcp@\d/);
     expect(after.mcpServers["tasks-mcp"].args[1]).not.toBe("tasks-mcp@0.5.0");
-    expect(after.mcpServers.context7.args[1]).toBe("@upstash/context7-mcp@latest");
+    expect(after.mcpServers.unrelated.args[1]).toBe("unrelated-example@latest");
     expect(after["editor.tabSize"]).toBe(2);
   });
 

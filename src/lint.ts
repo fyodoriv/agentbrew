@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import chalk from "chalk";
 import yaml from "js-yaml";
@@ -19,7 +19,6 @@ import { sweepPlaywrightIsolated } from "./mcp/playwright-isolated-sweep.js";
 import { sweepMcpConfigs } from "./mcp/resilient-sweep.js";
 import { COMMANDS_DIR, SHARED_RULES_PATH } from "./paths.js";
 import {
-  GLOBAL_INSTRUCTIONS_BYTE_BUDGET,
   lintRuleConflicts,
   REPO_GUIDE_BYTE_BUDGET,
   type RuleSource,
@@ -29,6 +28,7 @@ import {
 import {
   DEPLOYED_RULES_FILE_CHAR_BUDGET,
   findSharedRulesBloat,
+  GLOBAL_INSTRUCTIONS_BYTE_BUDGET,
   projectedDeployedRulesSize,
   SHARED_RULES_GROWTH_CHAR_THRESHOLD,
   type SharedRulesBloatFinding,
@@ -47,6 +47,7 @@ import {
   getInstructionsSourcePath,
   inspectInstructionsPath,
 } from "./sync/instructions-sync.js";
+import { getRulesFileTargets } from "./sync/rules-sync.js";
 import { getSkillSources } from "./sync/skills-sync.js";
 import { AGENT_DEFINITIONS } from "./types.js";
 import { ICON_ERROR, ICON_INFO, ICON_SUCCESS, ICON_WARNING } from "./ui/output.js";
@@ -114,6 +115,28 @@ function lintAgentsMd(): { errors: number } {
   }
   console.error(`  ${ICON_ERROR} AGENTS.md — not found at ${agentsMdPath}`);
   return { errors: 1 };
+}
+
+function lintGlobalInstructionBytes(): number {
+  let errors = 0;
+  const seen = new Set<string>();
+  const state = loadState();
+  if (state && !Array.isArray(state.agents)) return 0; // lintStateYaml reports malformed state.
+  for (const { agentName, expandedPath } of getRulesFileTargets(state)) {
+    if (seen.has(expandedPath)) continue;
+    seen.add(expandedPath);
+    try {
+      const file = statSync(expandedPath, { throwIfNoEntry: false });
+      if (!file || file.size <= GLOBAL_INSTRUCTIONS_BYTE_BUDGET) continue;
+      console.error(
+        `  ${ICON_ERROR} ${agentName} global instructions: ${file.size} bytes > ${GLOBAL_INSTRUCTIONS_BYTE_BUDGET}. Move detailed rules into on-demand skills.`,
+      );
+    } catch {
+      console.error(`  ${ICON_ERROR} Cannot measure ${agentName} global instructions`);
+    }
+    errors++;
+  }
+  return errors;
 }
 
 /** Validate catalog.yaml is valid YAML. */
@@ -697,6 +720,7 @@ export function lintCounts(): { errors: number; warnings: number } {
   console.log(chalk.bold("\nValidating agentbrew config...\n"));
 
   errors += lintAgentsMd().errors;
+  errors += lintGlobalInstructionBytes();
   errors += lintCatalogYaml().errors;
   errors += lintCatalogSmokeCalls().errors;
 

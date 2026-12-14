@@ -3,9 +3,7 @@ import { join } from "node:path";
 import yaml from "js-yaml";
 import { describe, expect, it } from "vitest";
 import { lintRuleConflicts, REPO_GUIDE_BYTE_BUDGET, type RuleSource } from "./rules-conflict-lint.js";
-
-/** Bytes the bootstrap template may use; the deployed file adds owner rules. */
-const TEMPLATE_BYTE_BUDGET = 12_000;
+import { GLOBAL_INSTRUCTIONS_BYTE_BUDGET } from "./rules-hygiene.js";
 
 const root = process.cwd();
 const read = (rel: string) => readFileSync(join(root, rel), "utf-8");
@@ -27,7 +25,7 @@ describe("public rule sources keep one owner per rule", () => {
       {
         path: "templates/AGENTS.md",
         content: read("templates/AGENTS.md"),
-        budgetBytes: TEMPLATE_BYTE_BUDGET,
+        budgetBytes: GLOBAL_INSTRUCTIONS_BYTE_BUDGET,
         repoRoot: root,
       },
       { path: "AGENTS.md", content: read("AGENTS.md"), budgetBytes: REPO_GUIDE_BYTE_BUDGET, repoRoot: root },

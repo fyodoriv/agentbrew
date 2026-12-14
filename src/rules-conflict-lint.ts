@@ -378,8 +378,6 @@ export function lintRuleConflicts(sources: RuleSource[], options: RuleConflictOp
   return findings;
 }
 
-/** Byte budget for the deployed global instructions file. */
-export const GLOBAL_INSTRUCTIONS_BYTE_BUDGET = 28_000;
 /** Byte budget for a repo's always-loaded AGENTS.md. */
 export const REPO_GUIDE_BYTE_BUDGET = 16_000;
 

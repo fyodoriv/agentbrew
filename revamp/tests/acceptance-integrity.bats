@@ -108,6 +108,7 @@ stub_gh_prs() { stub gh < <(printf '%s\n' "$GH_PRS_STUB"; cat); } # body on stdi
 
 stub_gh() { # pr list, issue list and pr view read fixture files; GH_FAIL=1 fails
   # pr-states lines: <url> <STATE> <title words...>
+  # pr-created lines: <url> <createdAt> (default 2026-12-01T00:00:00Z; none = no createdAt)
   stub_gh_prs <<'EOF'
 [ -z "$GH_FAIL" ] || { echo "error connecting to api.github.com" >&2; exit 1; }
 case "$1 $2" in
@@ -118,11 +119,12 @@ case "$1 $2" in
       *) cat "$FIX/gh-issues.json" ;;
     esac ;;
   "pr view") line="$(awk -v u="$3" '$1 == u' "$FIX/pr-states")"
+    c="$(awk -v u="$3" '$1 == u { print $2 }' "$FIX/pr-created" 2>/dev/null)"
     # pr-files lines: <url> <changed path>; with no line the PR changes one source file
     files="$(awk -v u="$3" '$1 == u { print $2 }' "$FIX/pr-files" 2>/dev/null)"
     set -- $line
-    jq -n --arg s "${2:-OPEN}" --arg t "${*:3}" --arg f "${files:-src/fixture.rs}" \
-      '{state: $s, title: $t, body: "", files: ($f | split("\n") | map({path: .}))}' ;;
+    jq -n --arg s "${2:-OPEN}" --arg t "${*:3}" --arg c "${c:-2026-12-01T00:00:00Z}" --arg f "${files:-src/fixture.rs}" \
+      '{state: $s, title: $t, body: "", files: ($f | split("\n") | map({path: .}))} + (if $c == "none" then {} else {createdAt: $c} end)' ;;
   *) exit 1 ;;
 esac
 EOF
@@ -1945,6 +1947,71 @@ contrib_good() { # the behavior each of the four contributions was for works
   contrib_good; four_prs MERGED MERGED MERGED MERGED; set_upstream X07=-
   run story_S17
   [ "$status" -eq 1 ]; [[ "$output" == *"X07 is not tracked"* ]]
+}
+
+# --------------------------- upstream fallback deadline (M12, six weeks open)
+# STORY_NOW is 2026-12-07T13:26:40Z, so six weeks earlier is 2026-10-26T13:26:40Z.
+
+x07_open() { # createdAt of an open X07 PR in the expected upstream repo
+  set_upstream X07=$R7
+  echo "$R7 OPEN feat: strict staging output" >"$T/pr-states"
+  echo "$R7 $1" >"$T/pr-created"; stub_gh
+}
+
+x07_fallback() { # mode for the kept renderer: good | fail; the delegates stay tracked
+  commit_files "$T/apps/tooling/agentbrew" src/sync/rules-delegate.ts src/sync/commands-delegate.ts
+  stub_agentbrew "$1"
+}
+
+@test "upstream fallback deadline: an open PR younger than six weeks waits, even with a working fallback" {
+  x07_fallback good; x07_open 2026-10-27T00:00:00Z
+  run row_eval X07
+  [ "$status" -eq 1 ]; [[ "$output" == *"still open"* ]]; [[ "$output" == *"fallback deadline 2026-12-08"* ]]
+}
+
+@test "upstream fallback deadline: at six weeks open, a working fallback passes and is labelled fallback" {
+  x07_fallback good; x07_open 2026-10-26T13:26:40Z
+  run row_eval X07
+  [ "$status" -eq 0 ]; [[ "$output" == *"done by fallback (upstream open past the six-week deadline)"* ]]
+}
+
+@test "upstream fallback deadline: past six weeks open, a broken fallback stays red" {
+  x07_fallback fail; x07_open 2026-10-01T00:00:00Z
+  run row_eval X07
+  [ "$status" -eq 1 ]; [[ "$output" == *"fallback"* ]]; [[ "$output" != *"done by fallback"* ]]
+}
+
+@test "upstream fallback deadline: an open PR with no creation time is incomplete" {
+  x07_fallback good; x07_open none
+  run row_eval X07
+  [ "$status" -eq 2 ]; [[ "$output" == *"creation time"* ]]
+}
+
+@test "upstream fallback deadline: a working fallback past the deadline does not count as merged" {
+  contrib_good; four_prs OPEN MERGED MERGED MERGED; x07_fallback good
+  echo "$R7 2026-10-01T00:00:00Z" >"$T/pr-created"
+  run story_S17
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"landed: X08 X14 X26;"* ]]
+  [[ "$output" == *"open past the six-week deadline with a working fallback: X07"* ]]
+}
+
+@test "upstream deadline admits only a proven fallback (S12 and S17)" {
+  contrib_good; four_prs OPEN MERGED MERGED MERGED; x07_fallback good
+  run story_S12
+  [ "$status" -eq 1 ]
+  run story_S17
+  [ "$status" -eq 1 ]; [[ "$output" == *"X07: upstream PR still open"* ]]
+  echo "$R7 2026-10-01T00:00:00Z" >"$T/pr-created"
+  run story_S12
+  [ "$status" -eq 0 ]; [[ "$output" == *"kept our own path"* ]]
+  run story_S17
+  [ "$status" -eq 0 ]
+  stub_agentbrew fail
+  run story_S12
+  [ "$status" -eq 1 ]
+  run story_S17
+  [ "$status" -eq 1 ]; [[ "$output" == *"X07: open past the six-week deadline and fallback fails"* ]]
 }
 
 @test "S17 unavailable evidence: unreadable GitHub is incomplete" {

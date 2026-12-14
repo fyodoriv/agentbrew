@@ -4721,6 +4721,15 @@ SH
   grep -qxF "why: skills kimi is not installed on this Mac" "$T/home/.local/state/revamp/agent-matrix/kimi-2026-12-05.txt"
   AGENT_ENVS=(claude-code); [ "$(agent_envs_passing)" = 1 ]
   AGENT_ENVS=(kimi); [ "$(agent_envs_passing)" = 0 ]
+  # an installed agent whose CLI is broken names the error, not "not installed"
+  stub aider <<'SH'
+echo "ModuleNotFoundError: fixture" >&2; exit 1
+SH
+  REVAMP_GUARD_CHECK="$T/bin/guard" REVAMP_TODAY=2026-12-05 \
+    run bash "$REAL_DIR/agent-check.sh" --revision "$rev" aider
+  [ "$status" -eq 1 ]
+  grep -qxF 'why: mcp aider is installed but `aider --version` fails: ModuleNotFoundError: fixture' \
+    "$T/home/.local/state/revamp/agent-matrix/aider-2026-12-05.txt"
   # the agent loses its MCP server: the newest row fails
   stub claude <<'SH'
 case "$1" in --version) echo 1.0 ;; *) exit 1 ;; esac

@@ -197,11 +197,15 @@ for agent in "${agents[@]}"; do
   result=pass
   body=""
   cli="$(agent_cli "$agent")"
-  installed=yes
-  command -v "$cli" >/dev/null 2>&1 && run_cmd "$cli" --version >/dev/null || installed=no
+  broken=""
+  if ! command -v "$cli" >/dev/null 2>&1; then
+    broken="$cli is not installed on this Mac"
+  elif ! out="$(run_cmd "$cli" --version)"; then
+    broken="$cli is installed but \`$cli --version\` fails: $(last_line "$out")"
+  fi
   while read -r tool; do
-    if [ "$installed" = no ]; then
-      why="$cli is not installed on this Mac"
+    if [ -n "$broken" ]; then
+      why="$broken"
     else
       why="$(check_tool "$agent" "$tool")" && why=""
     fi

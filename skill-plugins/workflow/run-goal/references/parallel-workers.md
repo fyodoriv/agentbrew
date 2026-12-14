@@ -168,8 +168,10 @@ Contents: Starting workers · Steering running agents · Files the main session 
   every merge. Merge main into a PR right before its gate, merge it as soon
   as the gate passes (`gh pr merge --match-head-commit <gated sha>`), and
   merge the next PR only after re-checking it is still MERGEABLE. Take a new
-  eval id from `origin/main`'s max at that moment: outside sessions take ids
-  too, and four PRs in one run collided on ids 128 to 131.
+  eval id from `origin/main`'s max at that moment (`node scripts/add-eval.mjs`
+  after `git fetch`): outside sessions take ids too, and four PRs in one run
+  collided on ids 128 to 131. `node scripts/lint-eval-history.mjs` fails on a
+  reused id or an edited old eval.
 - A gate whose base moved during the run cannot count. Stop it at once to
   free the lock, merge main, and queue it again. When the default branch
   moves under several open PRs, each one needs a new gate run: merge them in

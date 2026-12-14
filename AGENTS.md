@@ -125,7 +125,7 @@ Windsurf and Devin were removed: keep them out ([note](README.md#supported-agent
 
 ## Docs upkeep
 
-- Every behavior change updates its docs in the same PR. The routing table names the doc.
+- Behavior changes update their routed docs ([feature guide](docs/feature-guide.md)).
 - A gotcha that cost you time goes into `## Gotchas` in the same PR, or becomes a test or lint.
 - Every PR body has a `## Docs` section: the docs you changed, or `Docs: none — <reason>`. The opt-in hook `gh-pr-body-requires-docs` enforces it.
 - A new top-level `docs/*.md` file needs a row in [`docs/README.md`](docs/README.md). `src/docs/agent-guide-contract.test.ts` checks it, this file, and the README opening.

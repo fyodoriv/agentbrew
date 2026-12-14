@@ -41,7 +41,7 @@ It prints the state, what needs you, and a `Next:` line with the exact command f
 `agentbrew config` shows each setting with its value and source; `agentbrew config set <key> <value>` checks a value and saves it. Agents find every other command with `agentbrew actions --json`: one list generated from the CLI, with each command's arguments and whether it needs the user's own terminal or a yes first. agentbrew has no UI of its own, so every action runs through the CLI and agents; `src/action-parity.test.ts` fails when a command misses the agent path.
 
 **Who it is for:** developers who use more than one AI coding agent and want one place to manage skills, MCP servers, rules, and commands.
-**Documentation:** start at the [documentation map](docs/README.md). Contributors and coding agents: read [`AGENTS.md`](AGENTS.md) first.
+**Documentation:** use the [ranked feature guide](docs/feature-guide.md) to choose what to enable. Find detailed instructions in the [documentation map](docs/README.md). Contributors and coding agents: start with [`AGENTS.md`](AGENTS.md).
 
 ## Use cases
 
@@ -56,6 +56,8 @@ It prints the state, what needs you, and a `Next:` line with the exact command f
 If agentbrew saves you time, you can [sponsor its author on GitHub](https://github.com/sponsors/fyodoriv). It keeps the work going.
 
 ## Features
+
+The [feature guide](docs/feature-guide.md) ranks what ships by usefulness and attention cost. It includes activation steps, host limits, and links to the source and measured results.
 
 Most developers use multiple AI coding tools. Each stores config in its own format (JSON, TOML, YAML, markdown). Add an MCP server: edit several config files. Add a skill: copy into each agent's skill directory.
 

@@ -287,12 +287,19 @@ g_task_issues_missing_fields() {
   j="$(open_task_issues_json)" || return 1
   jq -r "$FIELDS_JQ" <<<"$j" | cut -d' ' -f1 | sort -u | count_lines
 }
+# A pending app is still searchable. A broken migration invalidates both gauges.
+app_migration_status() {
+  git -C "$2" ls-files --error-unmatch TASKS.md >/dev/null 2>&1 && return 1
+  [ "$(app_backend "$2")" = github-issues ] || return 1
+  verified_task_rows "$1" >/dev/null 2>&1 || return 2
+}
 g_apps_with_npm_tasks_md() {
   local a r rc n=0 seen=0
   for a in "${TASKS_APPS[@]}"; do
     r="$(task_app_path "$a")"
     need_repo "$r" 2>/dev/null || return 1
     seen=1
+    app_migration_status "$a" "$r" || [ "$?" = 1 ] || return 1
     rc=0
     app_uses_npm_tasks "$r" || rc=$?
     case "$rc" in
@@ -433,10 +440,11 @@ g_apps_on_issues() {
     r="$(task_app_path "$a")"
     need_repo "$r" 2>/dev/null || return 1
     seen=1
-    git -C "$r" ls-files --error-unmatch TASKS.md >/dev/null 2>&1 && continue
-    [ "$(app_backend "$r")" = github-issues ] || continue
-    verified_task_rows "$a" >/dev/null 2>&1 || return 1
-    n=$((n + 1))
+    if app_migration_status "$a" "$r"; then
+      n=$((n + 1))
+    else
+      [ "$?" = 1 ] || return 1
+    fi
   done
   [ "$seen" = 1 ] && echo "$n"
 }

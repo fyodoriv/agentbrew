@@ -194,8 +194,8 @@ Use tab-separated columns `app`, `src_rev`, `task`, `issue`. For each app, exclu
 sort its complete rows with `LC_ALL=C sort` and hash the bytes including each final LF
 with `shasum -a 256`. Publish only the app name, row count and digest.
 S07 checks the original queue and the private issues after verifying the digest.
-The issues gauge marks unverifiable receipts unreadable. The npm gauge scans tracked
-files, including nested packages and scripts, even without a root package manifest.
+Both gauges report unreadable if a migrated app fails the count or digest check.
+The npm gauge scans tracked files, including nested packages and scripts, even without a root package manifest.
 Use `REVAMP_LOCAL_TASK_MIGRATION` to select a local record and `REVAMP_CASHCAST_PRIVATE`
 to point at a checkout of `fyodoriv/cashcast-private` when the usual app directory
 tracks the public repository. The other apps use their own private repositories.

@@ -906,14 +906,16 @@ SH
   [ "$status" -eq 0 ]
 }
 
-@test "S07 story and gauge reject tampering without printing private titles" {
+@test "S07 story and both gauges reject tampering without printing private titles" {
   metrics_fixture
   app_on_issues app1
   sed -i.bak 's/add export/private canary/' "$REVAMP_LOCAL_TASK_MIGRATION"
   run story_S07
   [ "$status" -eq 1 ]; [[ "$output" == *"digest"* && "$output" != *canary* ]]
-  REVAMP_GAUGES='apps_on_issues|S07|apps|up|3' run_metrics --dry-run
+  REVAMP_GAUGES='apps_on_issues|S07|apps|up|3
+apps_with_npm_tasks_md|S07|apps|down|0' run_metrics --dry-run
   gauge apps_on_issues | jq -e '.readable == false'
+  gauge apps_with_npm_tasks_md | jq -e '.readable == false'
   ! grep -q canary "$M/events.jsonl"
   rm "$REVAMP_LOCAL_TASK_MIGRATION"
   run story_S07

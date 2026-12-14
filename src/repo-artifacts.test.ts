@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -44,5 +44,41 @@ describe("repo artifact lint", () => {
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("=5.5.0");
     expect(result.stderr).toContain("pip install 'package>=1.2.3'");
+  });
+
+  it("fails when a tracked file appears under docs/plans", () => {
+    const repoRoot = makeRepoRoot();
+    const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null" };
+    expect(spawnSync("git", ["init", "-q"], { cwd: repoRoot, env: gitEnv }).status).toBe(0);
+    mkdirSync(join(repoRoot, "docs", "plans"), { recursive: true });
+    writeFileSync(join(repoRoot, "docs", "plans", "live.md"), "# Plan\n");
+    expect(spawnSync("git", ["add", "docs/plans/live.md"], { cwd: repoRoot, env: gitEnv }).status).toBe(0);
+
+    const result = runArtifactLint(repoRoot);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("docs/plans/live.md");
+    expect(result.stderr).toContain("--label plan");
+  });
+
+  it("fails when an untracked file appears under docs/plans", () => {
+    const repoRoot = makeRepoRoot();
+    mkdirSync(join(repoRoot, "docs", "plans"), { recursive: true });
+    writeFileSync(join(repoRoot, "docs", "plans", "untracked.md"), "# Plan\n");
+
+    const result = runArtifactLint(repoRoot);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("docs/plans/untracked.md");
+  });
+
+  it("passes when plan fixtures live outside docs/plans", () => {
+    const repoRoot = makeRepoRoot();
+    mkdirSync(join(repoRoot, "src", "skills", "fixtures"), { recursive: true });
+    writeFileSync(join(repoRoot, "src", "skills", "fixtures", "frozen-plan.md"), "# Frozen fixture\n");
+
+    const result = runArtifactLint(repoRoot);
+
+    expect(result.status).toBe(0);
   });
 });

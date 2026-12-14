@@ -36,4 +36,28 @@ if [[ -n "$artifact_names" ]]; then
   exit 1
 fi
 
-echo "Repo artifact lint: no root =... files"
+plans_dir="$repo_root/docs/plans"
+if [[ -e "$plans_dir" && ! -d "$plans_dir" ]] || [[ -L "$plans_dir" ]]; then
+  echo "ERROR: docs/plans is retired; plans live in GitHub issues labelled 'plan'." >&2
+  exit 1
+fi
+
+tracked_plans=""
+if git -C "$repo_root" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+  tracked_plans="$(git -C "$repo_root" ls-files -- 'docs/plans/*')"
+fi
+disk_plans=""
+if [[ -d "$plans_dir" ]]; then
+  disk_plans="$(cd "$repo_root" && /usr/bin/find docs/plans ! -type d -print | sort)"
+fi
+plan_files="$(printf '%s\n%s\n' "$tracked_plans" "$disk_plans" | sed '/^$/d' | sort -u)"
+
+if [[ -n "$plan_files" ]]; then
+  echo "ERROR: docs/plans/ is retired; plans live in GitHub issues labelled 'plan':" >&2
+  printf "%s\n" "$plan_files" | sed 's/^/  /' >&2
+  echo "" >&2
+  echo "Move the plan to an issue (gh issue create --label plan) or a test fixture outside docs/plans/." >&2
+  exit 1
+fi
+
+echo "Repo artifact lint: no root =... files; no docs/plans files"

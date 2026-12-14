@@ -99,7 +99,7 @@ const structured = (id: number, label: string, field: "prompt" | "expected_outpu
   return JSON.parse(match?.[1] ?? "{}");
 };
 
-const plan = readFileSync(join(root, "../../../docs/plans/run-goal-skill-discovery-and-routing.md"), "utf8");
+const plan = readFileSync(join(import.meta.dirname, "fixtures", "run-goal-skill-discovery-and-routing.md"), "utf8");
 const appendix = /```json\n([\s\S]+)\n```/.exec(plan.split("## Frozen eval appendix")[1] ?? "");
 const registeredEvals = JSON.parse(appendix?.[1] ?? "[]") as SkillEval[];
 const descriptors = JSON.parse(

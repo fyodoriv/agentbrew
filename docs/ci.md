@@ -11,7 +11,7 @@ The full and changed-file lint commands include shipped skill scripts in
 
 | Check | Hosted runner | Your machine |
 |---|---|---|
-| Full gate, `npm run verify` | Linux on pull requests, main pushes, nightly and manual runs. Hook fixtures run alongside the remaining steps. Both must pass for `verify (ubuntu-latest)`. macOS runs the full gate on main pushes, nightly and by hand (`gh workflow run ci.yml`) | Only when Actions is off, or to reproduce a hosted failure. Iterate with `npm run verify:changed` |
+| Full gate, `npm run verify` | Linux on pull requests, main pushes, nightly and manual runs. Hook fixtures run alongside the remaining steps, in their own job without the gate step cache, so every PR runs every hook `.test.sh` (`src/docs/ci-workflows.test.ts` pins this). Both must pass for `verify (ubuntu-latest)`. macOS runs the full gate on main pushes, nightly and by hand (`gh workflow run ci.yml`) | Only when Actions is off, or to reproduce a hosted failure. Iterate with `npm run verify:changed` |
 | Rust inventory core | Pull requests changing the shared core or its workflow | Runs focused offline Rust controls |
 | Revamp negative controls (`revamp-acceptance.yml`, `revamp/tests/acceptance-integrity.bats` on fixtures) | Full suite on main pushes, nightly and by hand on macOS. Ready PRs run the launchd handover cases in CI | `bats --jobs 4 --no-parallelize-across-files revamp/tests/acceptance-integrity.bats` (parallel tests, no GNU `parallel` needed); the live story run (`bash revamp/run.sh`) stays local |
 | PR pre-registration | Pull request source or description changes | The changed-task check also runs in `npm run verify:changed` |
@@ -178,6 +178,14 @@ by feel.
   takes more than a day, downgrade the job to non-blocking and file a
   follow-up.
 
+Tests that drive a child process on a busy runner:
+
+- Use a watchdog only to catch a hung child. Set it well above the child's
+  startup time (15 s, as in `scripts/eval-chat-message-rule-821.test.mjs`).
+- Prove a bounded wait with the child's own exit reason, not wall-clock time.
+- Wait until a signal file holds its expected text, not only until it exists.
+  The writer creates the file before it writes the text.
+
 ## Run the local gate without pauses
 
 Run the full local gate as `heavy-run --no-pause npm run verify`.
@@ -288,6 +296,15 @@ names the watcher.
    tool's background limit (default 1800 s). It finds the watcher on any line of the
    command, after `env` or `VAR=value` words, and inside `(...)`.
 4. Never push an empty commit to start the run again.
+
+A job that GitHub cancelled before any step ran is often not a code failure. On busy
+macOS days no hosted runner takes the job, and only the check-run annotation says so.
+When a failed job is `cancelled` with 0 steps, the watcher reads its annotations. If one
+says the job was not acquired by a runner, it prints
+`RUNNER CAPACITY: not a code failure; rerun with gh run rerun <run-id> --failed` in place
+of `FAILED`. Rerun the job; do not change code. A cancel with no annotation (a newer push
+or a manual cancel) stays `FAILED`. If the annotations cannot be read, it prints
+`RUNNER CAPACITY (likely)`. The exit code stays 1 until the rerun passes.
 
 ## Turn it off or on
 

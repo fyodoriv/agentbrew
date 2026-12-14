@@ -368,6 +368,8 @@ agent saves its contract there with Write. `goal-contract-before-edit`
 when it has "Done when", "Metric", and "Pivot", and blocks other file edits
 until it exists. A valid contract file, `/goal clear`, or a marker older
 than one day ends the block.
+The frozen paths file belongs to one goal within the session. A new goal
+or a clear command removes it. Other sessions keep their frozen paths.
 
 `goal-judges-before-stop` (Stop) is success-gated. While a goal contract
 exists, Stop passes only with a judge consensus or a retro whose every
@@ -381,7 +383,10 @@ claims. A count where every item is met (`5 of 5 met`) is also a
 claim. An overseer ruling that raises a score needs a reason of 20 or
 more characters. An overseer whose usage note shows no tool calls cannot
 change a score; the judge's score stands. Judged paths freeze at goal start
-in `<session id>.paths`, and each judge keeps one role for the whole goal. A calibration line for the current state that states any
+in `<session id>.paths`. Judge and overseer prompts show the selected paths
+once, above the contract. If a contract edit changes the path list, the judge
+prompt keeps the frozen list and names its file on stderr. Each judge keeps
+one role for the whole goal. A calibration line for the current state that states any
 score other than the judge's verdict blocks. When only low scores are left,
 the block's `Next step:` is the one-batch blocker fix. The hook blocks Stop until each judge on the
 contract's `Judges:` line has exactly one `GOAL-JUDGE-VERDICT` block (Judge,
@@ -436,9 +441,11 @@ verdict. A plain criterion such as "At least 3 judges read the README" stays
 in the prompt. After the judges, one overseer Agent call per state must run, on a
 family other than the runner's, with the exact output of
 `goal-overseer-prompt.sh` (it quotes each judge's report from the
-transcript). To print the prompt, pass the contract path and either a
-transcript path or `-` for report rows on stdin. Its `Ruling <judge>: N/10`
-lines set each effective score,
+transcript). When one judge call repeats the same verdict, the prompt keeps
+the copy with the most report text. The first verdict still sets the score.
+To print the prompt, pass the contract path and either a transcript path or
+`-` for report rows on stdin. Its `Ruling <judge>: N/10` lines set each
+effective score,
 clamped to 2 points from the judge's own; each ruling needs a one-line
 reason, and the verdict's `State:` must be the current token. A second
 overseer on one state is a re-roll. Judges and the overseer work to a

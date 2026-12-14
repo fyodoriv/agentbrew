@@ -1,0 +1,173 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2015,SC2088
+# SC2015: each "a && b || c" here has a c that is right whenever a or b fails.
+# SC2088: "~/" is written on purpose, as the receipts store it.
+# Rehearse the two restores that story S23 reads (STORIES.md, "Restore
+# rehearsal"). Everything restores into scratch folders. The script never
+# writes a live config, and never loads, unloads or deletes a LaunchAgent.
+#
+#   restore-rehearsal.sh config
+#     For each RESTORE_TARGETS entry that exists in the home folder:
+#       1. clone it (APFS clonefile), so the copy is frozen at one moment;
+#       2. archive the clone to <backup dir>/agent-config-<date>/<name>.tar.gz;
+#       3. restore the archive into a scratch home;
+#       4. compare the restore with the clone: the same paths, types, modes,
+#          link targets and file contents (sha256).
+#     Appends one row per target to RESTORE_RECEIPT (no header):
+#       target <TAB> identical (yes|no) <TAB> date <TAB> archive <TAB> sha256
+#     Exit 0 when every target is identical, 1 when one is not, 2 on an error.
+#
+#   restore-rehearsal.sh launchd
+#     Takes the before-M7 LaunchAgent snapshot when it does not exist yet
+#     (labels: REVAMP_LAUNCHD_PREFIXES, plists and loaded jobs). Then rehearses
+#     its restore: the dotfiles undo bundle matches its receipt and clones into
+#     a scratch folder that holds a plist source for every com.dotfiles label
+#     in the snapshot, and launchd_rollback_ok passes against the snapshot.
+#     Appends "date <TAB> snapshot_sha256 <TAB> result" to
+#     LAUNCHD_RESTORE_RECEIPT (header written once).
+#     Exit 0 pass, 1 fail, 2 on an error.
+#
+# Output names targets and counts only; paths that differ go to a log file
+# next to the archives. The archives hold credentials: they stay on this Mac,
+# in a folder only the owner can read.
+set -u
+here="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=tests/helpers.bash
+. "$here/tests/helpers.bash"
+
+BACKUP_DIR="${REVAMP_BACKUP_DIR:-$HOME_DIR/.local/state/revamp/backups}"
+DOTFILES_BUNDLE_RECEIPT="${REVAMP_DOTFILES_BUNDLE_RECEIPT:-$HOME_DIR/.local/state/revamp/dotfiles-bundle.tsv}"
+read -r -a LAUNCHD_PREFIXES <<<"${REVAMP_LAUNCHD_PREFIXES:-com.dotfiles. com.agentbrew.}"
+
+die() { echo "restore-rehearsal: $*" >&2; exit 2; }
+tilde() { case "$1" in "$HOME_DIR"/*) printf '~/%s' "${1#"$HOME_DIR"/}" ;; *) printf '%s' "$1" ;; esac; }
+
+# One line per path under <root>/<rel>: type, mode and link target; then one
+# sha256 line per regular file. Sockets cannot be archived and are left out.
+tree_manifest() { # root rel
+  (
+    cd "$1" || exit 2
+    find "$2" ! -type s -print0 | sort -z | xargs -0 stat -f '%HT %Lp %N%SY' || exit 2
+    find "$2" -type f -print0 | sort -z | xargs -0 shasum -a 256 || exit 2
+  )
+}
+
+# cp reports sockets it skips and files that vanished while it ran (a live
+# agent writes its folder). Any other cp error fails the rehearsal.
+clone_target() { # target dest-root log
+  local err
+  mkdir -p "$2/$(dirname "$1")" || return 2
+  err="$(cp -cRp "$HOME_DIR/$1" "$2/$1" 2>&1)" && return 0
+  printf '%s\n' "$err" >>"$3"
+  ! grep -vE 'is a socket \(not copied\)|No such file or directory' <<<"$err" | grep -q . || return 2
+}
+
+rehearse_config() {
+  local day dest t name ar frozen restored sum identical rc=0 n=0 bad=0 log
+  day="$TODAY"
+  dest="$BACKUP_DIR/agent-config-$day"
+  mkdir -p "$dest" || die "cannot make $(tilde "$dest")"
+  chmod 700 "$BACKUP_DIR" "$dest" || die "cannot restrict $(tilde "$dest")"
+  mkdir -p "$(dirname "$RESTORE_RECEIPT")" || die "cannot make the receipt folder"
+  log="$dest/rehearsal.log"
+  : >>"$log"; chmod 600 "$log"
+  for t in "${RESTORE_TARGETS[@]}"; do
+    [ -e "$HOME_DIR/$t" ] || { echo "$t: not on this Mac, deferred"; continue; }
+    n=$((n + 1))
+    name="$(printf '%s' "${t#.}" | tr '/' '-')"
+    ar="$dest/$name.tar.gz"
+    frozen="$(scratch)" || die "no scratch folder"
+    restored="$(scratch)" || die "no scratch folder"
+    clone_target "$t" "$frozen" "$log" || { rm -rf "$frozen" "$restored"; die "$t: cannot clone it (see $(tilde "$log"))"; }
+    tar --options gzip:compression-level=1 -czf "$ar" -C "$frozen" "$t" 2>>"$log" \
+      || { rm -rf "$frozen" "$restored"; die "$t: cannot archive it (see $(tilde "$log"))"; }
+    chmod 600 "$ar"
+    sum="$(shasum -a 256 "$ar" | cut -d' ' -f1)"
+    tar -xpf "$ar" -C "$restored" 2>>"$log" || { rm -rf "$frozen" "$restored"; die "$t: cannot restore the archive"; }
+    identical=no
+    tree_manifest "$frozen" "$t" >"$frozen.manifest" 2>>"$log" \
+      && tree_manifest "$restored" "$t" >"$restored.manifest" 2>>"$log" \
+      || { rm -rf "$frozen" "$restored" "$frozen.manifest" "$restored.manifest"; die "$t: cannot read a tree to compare"; }
+    if diff "$frozen.manifest" "$restored.manifest" >"$dest/$name.diff" 2>>"$log"; then
+      identical=yes
+      rm -f "$dest/$name.diff"
+    else
+      bad=$((bad + 1)); rc=1
+    fi
+    chmod -R u+w "$frozen" "$restored" 2>/dev/null
+    rm -rf "$frozen" "$restored" "$frozen.manifest" "$restored.manifest"
+    printf '%s\t%s\t%s\t%s\t%s\n' "$t" "$identical" "$day" "$(tilde "$ar")" "$sum" >>"$RESTORE_RECEIPT" \
+      || die "cannot write the receipt"
+    chmod 600 "$RESTORE_RECEIPT"
+    echo "$t: identical=$identical"
+  done
+  [ "$n" -gt 0 ] || die "none of ${RESTORE_TARGETS[*]} exists in $HOME_DIR"
+  echo "config restore: $n targets, $((n - bad)) identical, $bad differ"
+  return "$rc"
+}
+
+snapshot_labels() {
+  local p
+  for p in "${LAUNCHD_PREFIXES[@]}"; do
+    find "$HOME_DIR/Library/LaunchAgents" -maxdepth 1 -name "$p*.plist" -exec basename {} .plist \; 2>/dev/null
+    launchctl list 2>/dev/null | awk -v p="$p" 'index($3, p) == 1 { print $3 }'
+  done | sort -u
+}
+
+take_snapshot() {
+  local labels tmp
+  labels="$(snapshot_labels)"
+  [ -n "$labels" ] || die "no LaunchAgent labels start with ${LAUNCHD_PREFIXES[*]}"
+  mkdir -p "$(dirname "$LAUNCHD_SNAPSHOT")" || die "cannot make the snapshot folder"
+  tmp="$(mktemp "${TMPDIR:-/tmp}/launchd-snapshot.XXXXXX")" || die "no temp file"
+  # shellcheck disable=SC2086  # one label per word
+  launchd_state $labels >"$tmp" || { rm -f "$tmp"; die "launchctl cannot be read"; }
+  valid_launchd_snapshot "$tmp" || { rm -f "$tmp"; die "the snapshot came out malformed"; }
+  mv "$tmp" "$LAUNCHD_SNAPSHOT" || die "cannot write the snapshot"
+  echo "snapshot: $(wc -l <"$LAUNCHD_SNAPSHOT" | tr -d ' ') labels"
+}
+
+# The dotfiles undo bundle restores into a scratch folder with a plist source
+# for every com.dotfiles label in the snapshot.
+undo_source_ok() {
+  local row bundle sum head t label missing=0 total=0
+  [ -r "$DOTFILES_BUNDLE_RECEIPT" ] || { echo "no dotfiles bundle receipt" >&2; return 1; }
+  row="$(tail -n +2 "$DOTFILES_BUNDLE_RECEIPT" | grep . | tail -1)"
+  IFS=$'\t' read -r _ bundle sum head <<<"$row"
+  bundle="${bundle/#\~/$HOME_DIR}"
+  [ -f "$bundle" ] || { echo "the dotfiles undo bundle is missing" >&2; return 1; }
+  [ "$(shasum -a 256 "$bundle" | cut -d' ' -f1)" = "$sum" ] || { echo "the dotfiles undo bundle does not match its checksum" >&2; return 1; }
+  t="$(scratch)" || return 1
+  git clone -q "$bundle" "$t/dotfiles" 2>/dev/null && git -C "$t/dotfiles" -c advice.detachedHead=false checkout -q "$head" 2>/dev/null \
+    || { rm -rf "$t"; echo "the dotfiles undo bundle does not restore" >&2; return 1; }
+  while IFS=$'\t' read -r label plist _; do
+    case "$label" in com.dotfiles.*) ;; *) continue ;; esac
+    [ "$plist" = present ] || continue
+    total=$((total + 1))
+    [ -e "$t/dotfiles/launchagents/$label.plist.tmpl" ] || [ -e "$t/dotfiles/launchagents/$label.plist" ] \
+      || missing=$((missing + 1))
+  done <"$LAUNCHD_SNAPSHOT"
+  rm -rf "$t"
+  echo "undo source: $((total - missing)) of $total dotfiles jobs have a plist source"
+  [ "$missing" -eq 0 ]
+}
+
+rehearse_launchd() {
+  local result=pass sum
+  [ -s "$LAUNCHD_SNAPSHOT" ] || take_snapshot
+  valid_launchd_snapshot "$LAUNCHD_SNAPSHOT" || die "the snapshot is malformed: $(tilde "$LAUNCHD_SNAPSHOT")"
+  undo_source_ok || result=fail
+  launchd_rollback_ok "$LAUNCHD_SNAPSHOT" 2>/dev/null || result=fail
+  sum="$(shasum -a 256 "$LAUNCHD_SNAPSHOT" | cut -d' ' -f1)"
+  [ -s "$LAUNCHD_RESTORE_RECEIPT" ] || printf 'date\tsnapshot_sha256\tresult\n' >"$LAUNCHD_RESTORE_RECEIPT" \
+    || die "cannot write the receipt"
+  printf '%s\t%s\t%s\n' "$TODAY" "$sum" "$result" >>"$LAUNCHD_RESTORE_RECEIPT" || die "cannot write the receipt"
+  echo "launchd restore: $result"
+  [ "$result" = pass ]
+}
+
+case "${1:-}" in
+  config) rehearse_config ;;
+  launchd) rehearse_launchd ;;
+  *) echo "usage: restore-rehearsal.sh config|launchd" >&2; exit 64 ;;
+esac

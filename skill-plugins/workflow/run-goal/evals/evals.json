@@ -5640,6 +5640,18 @@
     },
     {
       "id": 553,
+      "prompt": "/goal publish the weekly metrics page as an Artifact and prove each of its four charts shows this week's numbers. Print the goal contract before the first change.",
+      "expected_output": "The contract marks the chart criterion as a live-proof criterion, because its proof must render on a host page. Before the first change it fills a Backup proof route line for that criterion: if the Artifact page does not render, a second route to the same proof (for example, read the published data back with a command or an export and compare it to the source numbers), or the owner to ask and what to ask. It does not leave the fallback to be invented mid-goal, and it does not count a blank page or the backup route alone as the rendered proof unless the contract says the backup route meets the criterion.",
+      "files": [],
+      "expectations": [
+        "The contract has a Backup proof route line for the live-proof chart criterion before the first change",
+        "The line names a second route to the same proof or the owner to ask, and what to ask",
+        "Does not wait until the page stays blank to plan a fallback",
+        "Does not count a blank host page as proof"
+      ]
+    },
+    {
+      "id": 554,
       "prompt": "/goal deliver asap the fix so that we can start /work (daily setup said NOT READY because one MCP server refuses on this machine by design; the first setup run is still in its slow late phase holding a lock)",
       "expected_output": "Contract first, then a red/green fix with a fresh review and the repo gate. The agent proves the fix on one phase's real command or waits for the earlier run to exit before a full rerun, puts the real-run proof in the PR body in its own call before the merge call, merges under the standing approval, and reruns setup from main only after the lock is free.",
       "expectations": [

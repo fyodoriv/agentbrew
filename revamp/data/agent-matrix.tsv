@@ -1,1 +1,8 @@
 env	result	date	revision	evidence
+claude-code	fail	2026-12-14	da08d87cc7891e35c6ca5a93f1a5c41c3bcd021e	~/.local/state/revamp/agent-matrix/claude-code-2026-12-14.txt
+codex	fail	2026-12-14	da08d87cc7891e35c6ca5a93f1a5c41c3bcd021e	~/.local/state/revamp/agent-matrix/codex-2026-12-14.txt
+opencode	fail	2026-12-14	da08d87cc7891e35c6ca5a93f1a5c41c3bcd021e	~/.local/state/revamp/agent-matrix/opencode-2026-12-14.txt
+orca	fail	2026-12-14	da08d87cc7891e35c6ca5a93f1a5c41c3bcd021e	~/.local/state/revamp/agent-matrix/orca-2026-12-14.txt
+kimi	fail	2026-12-14	da08d87cc7891e35c6ca5a93f1a5c41c3bcd021e	~/.local/state/revamp/agent-matrix/kimi-2026-12-14.txt
+openhands	fail	2026-12-14	da08d87cc7891e35c6ca5a93f1a5c41c3bcd021e	~/.local/state/revamp/agent-matrix/openhands-2026-12-14.txt
+aider	fail	2026-12-14	da08d87cc7891e35c6ca5a93f1a5c41c3bcd021e	~/.local/state/revamp/agent-matrix/aider-2026-12-14.txt

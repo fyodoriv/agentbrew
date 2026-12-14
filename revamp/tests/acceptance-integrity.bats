@@ -2083,6 +2083,30 @@ run_receipt() { # tsv: the receipt run.sh writes for it
   [ "$status" -eq 1 ]; [[ "$output" == *"S05 is in 2 streams"* ]]; [[ "$output" == *"S05 is in stream E"* ]]
 }
 
+@test "prestart duplicate id exits non-zero instead of last row winning" {
+  local pre="$REAL_DIR/data/prestart.tsv" str="$REAL_DIR/data/streams.tsv"
+  run python3 -I "$REAL_DIR/dashboard_prestart.py" "$pre" "$str"
+  [ "$status" -eq 0 ]
+  # A stale closed copy of an open blocker must not drop #1672 from M3 or stream A.
+  cp "$pre" "$T/pre.tsv"
+  printf '#1672\ttask\tdup\tagent\t#1672\tclosed\tM3\tnone\n' >>"$T/pre.tsv"
+  run python3 -I "$REAL_DIR/dashboard_prestart.py" "$T/pre.tsv" "$str"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"#1672"*duplicate* ]]
+  # Same-state repeats are refused too, so a duplicate can never be load-bearing.
+  cp "$pre" "$T/pre.tsv"
+  awk -F'\t' '$1 == "#1672" { print }' "$pre" >>"$T/pre.tsv"
+  run python3 -I "$REAL_DIR/dashboard_prestart.py" "$T/pre.tsv" "$str"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"#1672"*duplicate* ]]
+  # Non-task rows such as rules cannot be repeated either.
+  cp "$pre" "$T/pre.tsv"
+  awk -F'\t' '$1 == "N7" { print }' "$pre" >>"$T/pre.tsv"
+  run python3 -I "$REAL_DIR/dashboard_prestart.py" "$T/pre.tsv" "$str"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"N7"*duplicate* ]]
+}
+
 @test "prestart register covers live work and owner waits" {
   local pre="$REAL_DIR/data/prestart.tsv" str="$REAL_DIR/data/streams.tsv"
   run python3 -I "$REAL_DIR/dashboard_prestart.py" "$pre" "$str"

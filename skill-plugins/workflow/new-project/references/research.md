@@ -37,7 +37,7 @@ Anthropic, OpenAI, Google, and the agents.md spec give the same five rules:
 | Hooks are deterministic; instruction files are advisory | handled by agentbrew hooks, not per repo | [Claude Code hooks guide](https://code.claude.com/docs/en/hooks-guide) |
 | Skills: SKILL.md under 500 lines, third-person "what + when" description, references one level deep, evals before content | this skill's own shape; `skills/` in the assistant profile | [Agent Skills best practices](https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices) |
 | Fresh-context review before "done" | `verification-before-completion` in the Agentfile | Claude Code best practices |
-| Keep notes or plan files for long tasks | `docs/plans/` | [Effective context engineering](https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents) |
+| Keep notes or plans for long tasks | an issue labelled `plan` (never `docs/plans/`) | [Effective context engineering](https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents) |
 
 ## 3. Assistant and LLM-app repos
 
@@ -61,7 +61,7 @@ Star counts are rough, taken from the GitHub API on 2026-10-16. Rank by fit, not
 
 | Repo | Approx. stars | Borrowed |
 |---|---|---|
-| [obra/superpowers](https://github.com/obra/superpowers) | very high | TDD, verification-before-completion, and dated plans → Agentfile skills, `docs/plans/` |
+| [obra/superpowers](https://github.com/obra/superpowers) | very high | TDD, verification-before-completion, and dated plans → Agentfile skills, `plan` issues |
 | [anthropics/skills](https://github.com/anthropics/skills) | 180k | `skills/<name>/SKILL.md` + `scripts/` + `references/` |
 | [github/spec-kit](https://github.com/github/spec-kit) | 140k | a constitution of fixed rules → VISION non-goals plus AGENTS rules; use `spec-driven-development` for big features |
 | [agentsmd/agents.md](https://github.com/agentsmd/agents.md) | 25k | one root file; nested files in subpackages |

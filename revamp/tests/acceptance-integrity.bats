@@ -973,6 +973,25 @@ pr_edit() { jq "$1" "$T/gh-prs.json" >"$T/p2" && mv "$T/p2" "$T/gh-prs.json"; }
 issue_body() { jq -n --arg b "$1" '[{number: 3, body: $b}]' >"$T/gh-issues.json"; }
 FULL_ISSUE=$'**Hypothesis**: faster\n**Measurement**: bench\n**Success**: 10ms\n**Pivot**: 30ms\n**Anchor**: PR 1'
 
+@test "S06 list reports each missing field with its repo and issue, without a sample limit" {
+  stub_gh
+  jq -n --arg good "$FULL_ISSUE" '[{number:1,body:$good},{number:2,body:null},{number:3,body:"### Pivot\n\nuse another method"}]' >"$T/gh-issues.json"
+  export REVAMP_GH_REPOS="fixture/one fixture/two"
+  run bash "$REAL_DIR/list-task-gaps.sh"
+  [ "$status" -eq 0 ]
+  [ "${#lines[@]}" -eq 18 ]
+  [[ "$output" == *"fixture/one#2 Pivot"* && "$output" == *"fixture/two#3 Anchor"* ]]
+  [[ "$output" != *"#1 "* && "$output" != *"#3 Pivot"* ]]
+}
+
+@test "S06 list fails on a truncated or unavailable queue" {
+  stub_gh; issue_body "$FULL_ISSUE"
+  REVAMP_GH_LIMIT=1 run bash "$REAL_DIR/list-task-gaps.sh"
+  [ "$status" -eq 2 ]
+  GH_FAIL=1 run bash "$REAL_DIR/list-task-gaps.sh"
+  [ "$status" -eq 2 ]
+}
+
 @test "S06 positive: five filled fields, no TASKS.md and a native check pass" {
   issue_body "$FULL_ISSUE"; stub_gh; stub_tasks_md smart
   run story_S06
@@ -1314,6 +1333,29 @@ skills_fixture() {
   skills_fixture; printf '# read: AGENTS.md\nmodel: x\n' >"$T/home/.aider.conf.yml"
   run story_S11
   [ "$status" -eq 1 ]
+}
+
+@test "S11 positive: a skill only in ~/.agents/skills reaches Codex and OpenCode" {
+  mkdir -p "$T/home/.claude/skills/demo" "$T/home/.agents/skills/demo"
+  echo x >"$T/home/.claude/skills/demo/SKILL.md"; echo x >"$T/home/.agents/skills/demo/SKILL.md"
+  printf 'read:\n  - AGENTS.md\n' >"$T/home/.aider.conf.yml"
+  run story_S11
+  [ "$status" -eq 0 ]
+}
+
+@test "S11 false success: a Codex-only copy still misses ~/.agents/skills" {
+  mkdir -p "$T/home/.claude/skills/demo" "$T/home/.codex/skills/demo"
+  echo x >"$T/home/.claude/skills/demo/SKILL.md"; echo x >"$T/home/.codex/skills/demo/SKILL.md"
+  printf 'read:\n  - AGENTS.md\n' >"$T/home/.aider.conf.yml"
+  run story_S11
+  [ "$status" -eq 1 ]; [[ "$output" == *"1 skill copies missing"*"agents:demo"* ]]
+}
+
+@test "S11 false success: a skill only in ~/.claude/skills is red for Codex" {
+  mkdir -p "$T/home/.claude/skills/demo"; echo x >"$T/home/.claude/skills/demo/SKILL.md"
+  printf 'read:\n  - AGENTS.md\n' >"$T/home/.aider.conf.yml"
+  run story_S11
+  [ "$status" -eq 1 ]; [[ "$output" == *"codex:demo"* ]]; [[ "$output" != *"opencode:demo"* ]]
 }
 
 @test "S11 unavailable evidence: no skills folder is incomplete" {
@@ -2125,6 +2167,7 @@ run_receipt() { # tsv: the receipt run.sh writes for it
   run python3 -I "$REAL_DIR/dashboard_prestart.py" "$pre" "$str" "$T/st2.json"
   [ "$status" -eq 0 ]
   jq -r .questions <<<"$output" | grep -q '<td>U5</td>.*<td>closed</td>'
+  printf 'change\tdate\nfirst_rule_change\t-\njudge_gate_active\t-\n' >"$REVAMP_ROLLOUT"
   # Each missing wait must fail even when its stream entry is also removed.
   for id in first_rule_change judge_gate_active '#1675' '#1676' O1; do
     awk -F'\t' -v id="$id" '$1 != id' "$pre" >"$T/pre.tsv"
@@ -3202,6 +3245,29 @@ evening_report() { # [jq edit]: every slot from 11-30 to 12-07 6 pm published, t
   grep '^| S20 ' "$REAL_DIR/METRICS.md" | awk -F'|' '{ print $6 }' >"$T/pivot"
   grep -q 'also with no merge' "$T/pivot"
   ! grep -q 'step of every merge' "$T/pivot"
+}
+
+@test "S20 reads its settings file and checks the receipt with the real reader (#2067)" {
+  unset REVAMP_DAILY_REPORT_START REVAMP_DAILY_REPORT_TZ REVAMP_DAILY_REPORT_URL REVAMP_DAILY_REPORT_READER
+  DAILY_REPORT_URL=""
+  REVAMP_SETTINGS="$T/home/.config/revamp/settings.env"
+  # a missing file stays incomplete and names the file to create
+  run story_S20; [ "$status" -eq 2 ]; [[ "$output" == *"create $REVAMP_SETTINGS"* ]]
+  mkdir -p "$T/home/.config/revamp"
+  printf '%s\n' '# S20 schedule' REVAMP_DAILY_REPORT_START=2026-11-30 'REVAMP_DAILY_REPORT_TZ="UTC"' \
+    REVAMP_DAILY_REPORT_URL=https://claude.ai/artifact/AbCdEf123 "REVAMP_DAILY_REPORT_READER=$REAL_DIR/read-report.py" >"$REVAMP_SETTINGS"
+  load_revamp_settings; DAILY_REPORT_URL="$REVAMP_DAILY_REPORT_URL"
+  export REVAMP_REPORT_VERSIONS="$T/versions.jsonl"
+  STORY_NOW=$(jq -nr '"2026-12-07T18:30:00Z" | fromdateiso8601')
+  evening_report; rm "$T/page.json"
+  # no saved page version yet: the real reader has no publication to confirm
+  run story_S20; [ "$status" -eq 2 ]; [[ "$output" == *"could not read the published page"* ]]
+  echo '{"url": "https://claude.ai/artifact/AbCdEf123", "version": "v1", "saved": "2026-12-07T17:58:00Z"}' >"$REVAMP_REPORT_VERSIONS"
+  run story_S20; [ "$status" -eq 0 ]
+  # a bad line keeps S20 incomplete and names the line
+  echo 'source ~/evil.sh' >>"$REVAMP_SETTINGS"
+  REVAMP_SETTINGS_ERROR=""; load_revamp_settings
+  run story_S20; [ "$status" -eq 2 ]; [[ "$output" == *"settings.env line 6 is not a REVAMP_NAME=value line"* ]]
 }
 
 @test "S20 positive: a report published 12 hours ago with pivots first passes" {
@@ -4906,4 +4972,90 @@ set_decision() { # id answer source due
   [ "$status" -eq 1 ]
   [[ "$output" == *"X25 (M10): D7 has no keep or drop answer yet"* ]]
   [[ "$output" == *"X23 (M13): D8 has no keep or drop answer yet"* ]]
+}
+
+@test "restore rehearsal: a byte-identical restore turns S23 green; a restore that loses a file is red" {
+  mkdir -p "$T/home/.claude/sub" "$T/home/.config/opencode"
+  echo a >"$T/home/.claude/sub/f"; chmod 640 "$T/home/.claude/sub/f"; ln -s sub/f "$T/home/.claude/link"
+  echo '{}' >"$T/home/.claude.json"; echo o >"$T/home/.config/opencode/x"
+  REVAMP_TODAY=2026-12-05 run bash "$REAL_DIR/restore-rehearsal.sh" config
+  [ "$status" -eq 0 ]; [[ "$output" == *"3 targets, 3 identical, 0 differ"* ]]
+  [ "$(stat -f %Lp "$T/home/.local/state/revamp/backups")" = 700 ]
+  printf 'com.example.job\tpresent\tloaded\tenabled\t-\t-\n' >"$REVAMP_LAUNCHD_SNAPSHOT"
+  printf 'date\tsnapshot_sha256\tresult\n2026-12-05\t%s\tpass\n' \
+    "$(shasum -a 256 "$REVAMP_LAUNCHD_SNAPSHOT" | cut -d' ' -f1)" >"$REVAMP_LAUNCHD_RESTORE_RECEIPT"
+  run story_S23; [ "$status" -eq 0 ]
+  stub tar <<'SH'
+/usr/bin/tar "$@"; rc=$?
+[ "$1" != -xpf ] || rm -f "$4/.claude/sub/f"
+exit "$rc"
+SH
+  REVAMP_TODAY=2026-12-06 run bash "$REAL_DIR/restore-rehearsal.sh" config
+  [ "$status" -eq 1 ]; [[ "$output" == *"3 targets, 2 identical, 1 differ"* ]]
+  run story_S23; [ "$status" -eq 1 ]
+}
+
+@test "restore rehearsal: launchd takes the snapshot and binds a pass to it; a missing plist source fails" {
+  local d="$T/apps/tooling/dotfiles" b="$T/home/.local/state/revamp"
+  mkdir -p "$d/launchagents" "$b"
+  echo tmpl >"$d/launchagents/com.dotfiles.job.plist.tmpl"
+  git -C "$d" add -A; git -C "$d" commit -qm job
+  git -C "$d" bundle create -q "$b/undo.bundle" --all
+  printf 'date\tbundle\tsha256\thead\n2026-12-01\t~/.local/state/revamp/undo.bundle\t%s\t%s\n' \
+    "$(shasum -a 256 "$b/undo.bundle" | cut -d' ' -f1)" "$(git -C "$d" rev-parse HEAD)" >"$b/dotfiles-bundle.tsv"
+  plist_job "$T/home/Library/LaunchAgents/com.dotfiles.job.plist" com.dotfiles.job "" /bin/echo hi
+  touch "$T/launchd/loaded/com.dotfiles.job"; echo /bin/echo >"$T/launchd/args/com.dotfiles.job"; echo hi >>"$T/launchd/args/com.dotfiles.job"
+  REVAMP_TODAY=2026-12-05 run bash "$REAL_DIR/restore-rehearsal.sh" launchd
+  [ "$status" -eq 0 ]; [[ "$output" == *"1 of 1 dotfiles jobs have a plist source"* ]]
+  [ "$(cut -f1 "$REVAMP_LAUNCHD_SNAPSHOT")" = com.dotfiles.job ]
+  [ "$(tail -1 "$REVAMP_LAUNCHD_RESTORE_RECEIPT" | cut -f3)" = pass ]
+  run launchd_restore_age; [ "$status" -eq 0 ]
+  plist_job "$T/home/Library/LaunchAgents/com.dotfiles.new.plist" com.dotfiles.new "" /bin/echo new
+  rm "$REVAMP_LAUNCHD_SNAPSHOT"
+  REVAMP_TODAY=2026-12-06 run bash "$REAL_DIR/restore-rehearsal.sh" launchd
+  [ "$status" -eq 1 ]; [[ "$output" == *"1 of 2 dotfiles jobs"* ]]
+  [ "$(tail -1 "$REVAMP_LAUNCHD_RESTORE_RECEIPT" | cut -f3)" = fail ]
+  run launchd_restore_age; [ "$status" -ne 0 ]
+}
+
+@test "agent check: a working agent gets a pass row S22 accepts; a missing one gets a fail row with the reason" {
+  local rev; rev="$(git -C "$T/apps/tooling/agentbrew" rev-parse HEAD)"
+  printf 'env\tresult\tdate\trevision\tevidence\n' >"$REVAMP_AGENT_MATRIX"
+  for s in handoff analyze; do
+    mkdir -p "$T/home/.claude/skills/$s"
+    printf -- '---\nname: %s\ndescription: fixture\n---\nsteps\n' "$s" >"$T/home/.claude/skills/$s/SKILL.md"
+  done
+  stub claude <<'SH'
+case "$1" in --version) echo 1.0 ;; mcp) echo 'memory: http://127.0.0.1/mcp (HTTP) - Connected' ;; *) exit 1 ;; esac
+SH
+  stub rulesync <<'SH'
+cat .rulesync/rules/overview.md >CLAUDE.md
+SH
+  stub guard <<'SH'
+printf 'revamp-tool-check: %s guard-hooks %s pass\n' "$3" "$2"
+SH
+  REVAMP_GUARD_CHECK="$T/bin/guard" REVAMP_TODAY=2026-12-05 \
+    run bash "$REAL_DIR/agent-check.sh" --revision "$rev" claude-code kimi
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"claude-code: pass (6 of 6 tools pass)"* ]]; [[ "$output" == *"kimi: fail (0 of 6 tools pass)"* ]]
+  grep -qxF "why: skills kimi is not installed on this Mac" "$T/home/.local/state/revamp/agent-matrix/kimi-2026-12-05.txt"
+  AGENT_ENVS=(claude-code); [ "$(agent_envs_passing)" = 1 ]
+  AGENT_ENVS=(kimi); [ "$(agent_envs_passing)" = 0 ]
+  # an installed agent whose CLI is broken names the error, not "not installed"
+  stub aider <<'SH'
+echo "ModuleNotFoundError: fixture" >&2; exit 1
+SH
+  REVAMP_GUARD_CHECK="$T/bin/guard" REVAMP_TODAY=2026-12-05 \
+    run bash "$REAL_DIR/agent-check.sh" --revision "$rev" aider
+  [ "$status" -eq 1 ]
+  grep -qxF 'why: mcp aider is installed but `aider --version` fails: ModuleNotFoundError: fixture' \
+    "$T/home/.local/state/revamp/agent-matrix/aider-2026-12-05.txt"
+  # the agent loses its MCP server: the newest row fails
+  stub claude <<'SH'
+case "$1" in --version) echo 1.0 ;; *) exit 1 ;; esac
+SH
+  REVAMP_GUARD_CHECK="$T/bin/guard" REVAMP_TODAY=2026-12-06 \
+    run bash "$REAL_DIR/agent-check.sh" --revision "$rev" claude-code
+  [ "$status" -eq 1 ]; [[ "$output" == *"claude-code: fail (5 of 6 tools pass)"* ]]
+  AGENT_ENVS=(claude-code); [ "$(agent_envs_passing)" = 0 ]
 }

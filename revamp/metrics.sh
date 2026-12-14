@@ -100,6 +100,11 @@ ghq() {
 # page of results that may be cut off. Then it is sent as unreadable, never as 0.
 # A gauge that tests the same thing as a story calls the story's own helper.
 # name|story|unit|direction|target|pivot  (direction: up = higher is better; story "all" = the whole suite)
+# target: the number written in METRICS.md, or a short label when the rule has no
+# fixed number. A label with a t_<label> function below is a target read at run
+# time (hook_total, features_listed) and is sent as that number. Any other label is
+# a relative rule (trend_down, trend_flat_or_up, under_25pct_rise_2w, count_only):
+# it is sent as the label, with no success_met, because one run cannot decide it.
 # pivot: the stop line documented in METRICS.md, absent when the gauge has none.
 # Pass/pivot decisions are computed from the unrounded reading, never the display
 # value, and sent as success_met / pivot_met.
@@ -114,20 +119,20 @@ prs_merged_14d|S05|prs|up|1
 prs_14d_closing_issue_pct|S05|pct|up|100
 prs_14d_two_judges_pct|S05|pct|up|100|50
 tasks_md_files_in_tooling|S06|files|down|0
-open_task_issues|S06|issues|down|0
+open_task_issues|S06|issues|down|trend_down
 task_issues_missing_fields|S06|issues|down|0
 apps_with_npm_tasks_md|S07|apps|down|0
 apps_on_issues|S07|apps|up|3
 agentbrew_hook_brew_installed|S08|bool|up|1
 npm_packages_deprecated|S09|packages|up|5
-claude_hook_commands|S10|commands|down|0
-claude_hook_commands_native|S10|commands|up|0
+claude_hook_commands|S10|commands|down|count_only
+claude_hook_commands_native|S10|commands|up|hook_total
 skills_missing_outside_claude|S11|skills|down|0|10
 sync_delegates_left|S12|files|down|0
-launchagents_installed|S13|plists|down|0
+launchagents_installed|S13|plists|down|trend_down
 ollama_launchagents_ours|S14|plists|down|0
 careerbrew_py_files|S15|files|down|0
-job_search_parity_pass|S16|features|up|0
+job_search_parity_pass|S16|features|up|features_listed
 upstream_contributions_merged|S17|prs|up|4
 core_rows_old_path_left|S18|rows|down|0
 plan_files_in_repos|S19|files|down|0
@@ -139,14 +144,14 @@ agent_envs_passing|S22|agents|up|7
 restore_rehearsal_age_days|S23|days|down|30
 career_ops_pin_ok|S24|bool|up|1
 worker_hosts_active|S25|hosts|up|3|2
-prs_merged_7d|health|prs|up|0
+prs_merged_7d|health|prs|up|trend_flat_or_up
 pr_lead_time_median_h|health|hours|down|24
 main_ci_success_pct|health|pct|up|95
-commits_7d_human|health|commits|down|0
+commits_7d_human|health|commits|down|trend_down
 open_prs_older_7d|health|prs|down|0
 reverted_merges_14d_pct|health|pct|down|2|5
-ci_minutes_per_merge_7d|health|minutes|down|0
-owner_decisions_open|health|decisions|down|0
+ci_minutes_per_merge_7d|health|minutes|down|under_25pct_rise_2w
+owner_decisions_open|health|decisions|down|count_only
 owner_decisions_overdue|health|decisions|down|0
 hook_false_blocks_7d|health|blocks|down|0'
 
@@ -310,6 +315,8 @@ g_npm_packages_deprecated() {
 claude_hook_cmds() { jq -r '[.hooks // {} | .. | objects | select(has("command")) | .command] | .[]' "$HOME_DIR/.claude/settings.json" 2>/dev/null; }
 g_claude_hook_commands() { [ -r "$HOME_DIR/.claude/settings.json" ] || return 1; claude_hook_cmds | count_lines; }
 g_claude_hook_commands_native() { [ -r "$HOME_DIR/.claude/settings.json" ] || return 1; claude_hook_cmds | grep -c 'agentbrew-hook' || true; }
+# S10 passes when every hook command is native, so the target is the hook total.
+t_hook_total() { g_claude_hook_commands; }
 g_skills_missing_outside_claude() {
   local d s n=0
   [ -d "$HOME_DIR/.claude/skills" ] || return 1
@@ -343,6 +350,13 @@ g_job_search_parity_pass() {
   [ -r "$rec" ] || return 1
   # One per distinct feature: repeated rows for one feature count once.
   awk -F'\t' '$1 != "" && $2 == "pass" { print $1 }' "$rec" | sort -u | count_lines
+}
+# S16 passes when every listed feature is at parity, so the target is the inventory size.
+t_features_listed() {
+  local n
+  [ -r "$JOB_FEATURES" ] || return 1
+  n="$(grep -v '^[[:space:]]*#' "$JOB_FEATURES" | count_lines)"
+  [ "$n" -gt 0 ] && echo "$n"
 }
 g_upstream_contributions_merged() {
   local id repo rx m n=0
@@ -585,9 +599,16 @@ main() {
     jq -c --arg s "$story" --arg st "$status" '. + {event: "revamp.story"} | .properties += {story: $s, status: $st, green: ($st == "green")}' <<<"$base" >>"$raw"
   done <"$results"
 
-  local name sid unit dir target pivot gout v precise
+  local name sid unit dir target pivot gout v precise tj
   while IFS='|' read -r name sid unit dir target pivot; do
     pivot="${pivot:--}"
+    # A label target becomes the number its t_<label> function reads. With no such
+    # function, or when the read fails, the label itself is sent: never a 0.
+    tj="$target"
+    if ! [[ "$target" =~ ^-?[0-9]+(\.[0-9]+)?$ ]]; then
+      tj="\"$target\""
+      if declare -F "t_$target" >/dev/null && gout="$("t_$target" 2>/dev/null)" && [[ "$gout" =~ ^[0-9]+$ ]]; then tj="$gout"; fi
+    fi
     if gout="$("g_$name" 2>/dev/null)"; then
       v="${gout%%[[:space:]]*}"
       precise="${gout#*[[:space:]]}"
@@ -596,14 +617,14 @@ main() {
         # success_met / pivot_met use the unrounded reading: 25.09 reads 25.0
         # and still fails a 25 line. Down: pass at or under target, pivot fires
         # past it; up: pass at or over target, pivot fires under it.
-        jq -c --arg n "$name" --arg s "$sid" --arg u "$unit" --arg dr "$dir" --argjson t "$target" --argjson v "$v" --argjson precise "$precise" --arg p "$pivot" \
-          '. + {event: "revamp.gauge"} | .properties += {story: $s, name: $n, value: $v, unit: $u, direction: $dr, target: $t, readable: true,
-            success_met: (if $dr == "up" then $precise >= $t else $precise <= $t end)}
+        jq -c --arg n "$name" --arg s "$sid" --arg u "$unit" --arg dr "$dir" --argjson t "$tj" --argjson v "$v" --argjson precise "$precise" --arg p "$pivot" \
+          '. + {event: "revamp.gauge"} | .properties += {story: $s, name: $n, value: $v, unit: $u, direction: $dr, target: $t, readable: true}
+          | (if ($t | type) == "number" then .properties.success_met = (if $dr == "up" then $precise >= $t else $precise <= $t end) else . end)
           | (if $p == "-" then . else .properties.pivot_met = (if $dr == "up" then $precise < ($p | tonumber) else $precise > ($p | tonumber) end) end)' <<<"$base" >>"$raw"
         continue
       fi
     fi
-    jq -c --arg n "$name" --arg s "$sid" --arg u "$unit" --arg dr "$dir" --argjson t "$target" \
+    jq -c --arg n "$name" --arg s "$sid" --arg u "$unit" --arg dr "$dir" --argjson t "$tj" \
       '. + {event: "revamp.gauge"} | .properties += {story: $s, name: $n, unit: $u, direction: $dr, target: $t, readable: false}' <<<"$base" >>"$raw"
   done <<<"${REVAMP_GAUGES:-$GAUGES}"
 

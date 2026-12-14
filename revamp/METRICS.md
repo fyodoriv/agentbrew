@@ -41,11 +41,22 @@ Two events, both content-free:
 | Event | Properties | One per |
 |---|---|---|
 | `revamp.story` | `story` (S01…S25), `status` (green, red, incomplete), `green` (true/false) | story, per run |
-| `revamp.gauge` | `story` (S01…S25 or `health`), `name`, `value`, `unit`, `direction` (up = higher is better), `target`, `readable`, `success_met` (true/false), `pivot_met` (true/false, gauges with a documented pivot only) | gauge, per run |
+| `revamp.gauge` | `story` (S01…S25 or `health`), `name`, `value`, `unit`, `direction` (up = higher is better), `target` (a number or a rule label), `readable`, `success_met` (true/false, numeric targets only), `pivot_met` (true/false, gauges with a documented pivot only) | gauge, per run |
 
 Both carry `run_id` (one per run), `suite_rev` (the suite's commit) and agentbrew's random install id.
 They never carry names, paths, titles or the reasons from `run.sh`. Every property must be a number, a boolean or a short token (`[A-Za-z0-9_.:$-]`, at most 64 characters). An event with any other value is dropped, nothing is sent and the run exits 5.
 A gauge whose evidence cannot be read (GitHub down, a tool not built yet) is sent as `readable: false` with no value. It is never sent as 0. The dashboard shows it as "not readable yet".
+
+`target` is the number written in the tables below, or a short label when the rule has no fixed number:
+
+- A number: the written Success value. S10 sends the hook total of the same run for `claude_hook_commands_native`. S16 sends the number of features in `data/job-search-features.txt`.
+- `trend_down`: should fall from the first run (`open_task_issues`, `launchagents_installed`, `commits_7d_human`).
+- `trend_flat_or_up`: should hold or rise (`prs_merged_7d`).
+- `under_25pct_rise_2w`: flat or down; the pivot is a 25% rise over the first run that lasts 2 weeks (`ci_minutes_per_merge_7d`).
+- `count_only`: a count to read, with no target (`claude_hook_commands`, `owner_decisions_open`).
+- `hook_total` or `features_listed`: the S10 or S16 number could not be read on this run.
+
+A gauge with a label target carries no `success_met`: one run cannot decide a trend. Read its chart against the rule. A target is never sent as 0 in place of a rule.
 
 A pass or pivot decision never uses the rounded display value: `success_met` says whether the unrounded reading meets `target` (down: at or under; up: at or over), and each gauge with a documented pivot line sends `pivot_met` for the unrounded reading (down: strictly past the pivot; up: strictly under it). So 25.09% upkeep reads `value: 25.0` with `success_met: false`, and 5 reverts in 99 merged PRs reads `5.0` with `pivot_met: true`.
 
@@ -151,4 +162,4 @@ At each milestone review:
 4. Never fix a number by changing its gauge. A gauge change needs its own PR, with the reason.
 
 The PostHog tiles are defined in [`posthog-tiles.json`](posthog-tiles.json). `bash revamp/posthog-dashboard.sh` creates or updates them. It needs the owner's personal key in the Keychain (service `agentbrew`, account `posthog_personal_key`).
-Tiles show each gauge by its plain label (the `LABELS` table in `posthog-dashboard.sh`); a test fails when a gauge has none. `apply` deletes tiles whose name is no longer defined, and exits 3 when the API refuses a delete. `check [--run rNNN]` marks a chart with one day of data as "no trend yet", and exits 4 when a tile query fails or returns no rows; when the saved dashboard's tiles or queries differ from these definitions; or when the run (default: the last send) is missing a gauge or story, came from a dirty or unknown suite revision, has a row whose PostHog `suite_rev` differs from the sent one (dirty, missing, mixed or foreign), or holds values in PostHog that differ from `metrics.sh`'s local copy of that send (`~/.local/state/revamp/metrics-last-sent.jsonl`). A run sent before this copy existed cannot pass `check`; send again.
+Tiles show each gauge by its plain label (the `LABELS` table in `posthog-dashboard.sh`); a test fails when a gauge has none. Each repo health tile quotes its Healthy rule from the table above, so a tile never shows a target the rule does not use. `apply` deletes tiles whose name is no longer defined, and exits 3 when the API refuses a delete. `check [--run rNNN]` marks a chart with one day of data as "no trend yet", and exits 4 when a tile query fails or returns no rows; when the saved dashboard's tiles or queries differ from these definitions; or when the run (default: the last send) is missing a gauge or story, came from a dirty or unknown suite revision, has a row whose PostHog `suite_rev` differs from the sent one (dirty, missing, mixed or foreign), or holds values in PostHog that differ from `metrics.sh`'s local copy of that send (`~/.local/state/revamp/metrics-last-sent.jsonl`). A run sent before this copy existed cannot pass `check`; send again.

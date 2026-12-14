@@ -25,7 +25,7 @@ Main finding: no outside project replaces a whole tool. Most upkeep comes from o
 | S04 | see net upkeep down 75% for real | S03 holds, and over the 4 current weeks gross minus bot (revamp and adoption work count as upkeep) is at most 25% of the 8 baseline weeks per 4 weeks |
 | S05 | know every merged PR answers a real request and passed two judges | every PR merged in the last 14 days, and on or after the `judge_gate_active` UTC timestamp locked in `data/rollout.tsv` (older PRs are reported, not counted), closes an issue in its own repo that GitHub itself resolved (`closingIssuesReferences`) with the `tasks.md` label and an issue comment from the configured owner whose entire text is `Requested: <full PR URL>`, or is a critical repair (label `critical-repair` and a `Critical: security` or `Critical: data-loss` line); PR comments by the gate bot hold `PR-JUDGE-VERDICT` blocks (`Judge`, `Score: n/10`, `Head`, `Round`; only the exact PR URL locked under `judge_gate_bootstrap` reads verdicts from its body, and an incomplete gate block is red) where each of the last two rounds has two different judges at 8+/10 on commits of this PR and the last round read the merged head; and every check in its rollup passed, at least one with success. No eligible PR, or no locked date, is incomplete. A full page of results is incomplete |
 | S06 | find every tooling task in GitHub Issues with its five fields filled | the four tooling repos track no `TASKS.md`, every open `tasks.md` issue has a non-blank Hypothesis, Measurement, Success, Pivot and Anchor (a full page is incomplete), and the filing path (`tasks-md check-issue`) accepts a complete body and rejects each field left out or blank |
-| S07 | find my app tasks in GitHub Issues too, with none lost | comic-studio, sidequest and cashcast track no `TASKS.md`, declare `task_backend: github-issues`, call no npm tasks.md package, and `data/task-migration.tsv` maps every open task (`- [ ] ` line) of the app's last `TASKS.md` (`src_rev` resolves to the first parent of the latest removal on first-parent history) to its own issue in `fyodoriv/<app>`, whose title equals the task text and whose body has the five fields (owner answer Q3, 2026-12-07) |
+| S07 | find my app tasks in GitHub Issues too, with none lost | comic-studio, sidequest and cashcast track no `TASKS.md`, declare `task_backend: github-issues`, call no npm tasks.md package, and the verified local record maps every open task (`- [ ] ` line) of the app's last `TASKS.md` (`src_rev` resolves to the first parent of the latest removal on first-parent history) to its own issue in the private app repository, whose title equals the task text and whose body has the five fields (owner answer Q3, 2026-12-07) |
 | S08 | install the first native tool with one brew command | `fyodoriv/tap/agentbrew-hook` is installed by Homebrew and the `agentbrew-hook` on PATH is that native executable |
 | S09 | see old npm packages point to Homebrew, only after brew works | each old npm package is deprecated with a notice that names its brew formula, and that formula is installed through brew |
 | S10 | get fast guard hooks from one native binary | every Claude hook command runs `agentbrew-hook`, with a median under 10 ms on its fixtures |
@@ -123,7 +123,7 @@ Small checked-in files in `data/`. A check that needs an empty file reports inco
 | `data/brew-profiles.tsv` | profile → package each `Brewfile.<profile>` must install | the M8 implementer, before the Brewfile split |
 | `data/job-search-features.txt` | every job-search feature the replacement must match | the M11 owner, before the parity run (seeded with the posting-feed features) |
 | `~/.local/state/agentbrew/goal-retros.jsonl` | one line per finished goal: `finished`, `outcome`, `skill_edits` | the run-goal retro, from task #1626 on |
-| `data/task-migration.tsv` | `app`, `src_rev`, `task`, `issue`: one row per moved task | the M9 mover, per app, in the PR that removes its TASKS.md (#1674) |
+| `data/task-migration.tsv` | `app`, `count`, `sha256` only. Keep titles and issue numbers on the owner’s machine. | M9 migration (#1674) |
 | `data/agent-matrix.tsv` | `env`, `result`, `date`, `revision`, `evidence`: one row per check, appended in order | the agent who runs the seven-agent check, before each M8 batch (#1673) |
 | `data/agent-tools.txt` | the tools every agent must run for S22, one per line | the agent who runs the seven-agent check, when a tool is adopted or dropped (#1680). `bash scripts/agent-guard-check.sh` prints the `guard-hooks` lines (#1702) |
 | `data/rollout.tsv` | `change`, `date`: the locked `first_rule_change` and `judge_gate_active` dates (`-` until set) | the owner, in its own PR: `first_rule_change` before the first M3 rule PR (S03, S04 and S21 stay red while it is `-` or differs from the report, #1684); `judge_gate_active` records the bootstrap merge time in YYYY-MM-DDTHH:MM:SSZ format. Add `judge_gate_bootstrap` with the exact merged #1670 PR URL in the same lock (S05 is incomplete until then, #1682) |
@@ -165,3 +165,16 @@ JSON array of the displayed PRs with fields `repo` and `number`. Use an empty
 array for a page with no PRs. If publication fails, keep the prior receipt.
 
 For S20, set `REVAMP_DAILY_REPORT_START` to the fixed rollout date (YYYY-MM-DD) and `REVAMP_DAILY_REPORT_TZ` to the schedule timezone (default UTC). The first slot starts at 18:00. Subsequent slots start at 09:00 and 18:00. Each publication covers its current slot. A slot counts as missed only after it ends (the next slot starts) with no publication; the 16 h age check catches a late report before then. Set `REVAMP_DAILY_REPORT_URL` to the stable page and `REVAMP_DAILY_REPORT_READER` to an executable that reads that page using its URL argument and prints JSON with its independently observed `url` and `published` timestamp.
+
+### S07 private migration record
+
+Keep `~/.local/state/revamp/task-migration.tsv` outside git with mode 600.
+Use tab-separated columns `app`, `src_rev`, `task`, `issue`. For each app, exclude the header,
+sort its complete rows with `LC_ALL=C sort` and hash the bytes including each final LF
+with `shasum -a 256`. Publish only the app name, row count and digest.
+S07 checks the original queue and the private issues after verifying the digest.
+The issues gauge marks unverifiable receipts unreadable. The npm gauge scans tracked
+files, including nested packages and scripts, even without a root package manifest.
+Use `REVAMP_LOCAL_TASK_MIGRATION` to select a local record and `REVAMP_CASHCAST_PRIVATE`
+to point at a checkout of `fyodoriv/cashcast-private` when the usual app directory
+tracks the public repository. The other apps use their own private repositories.

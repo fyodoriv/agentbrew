@@ -71,6 +71,7 @@ STORY_NOW="${REVAMP_NOW_EPOCH:-$(date +%s)}"
 DAILY_REPORT="${REVAMP_DAILY_REPORT:-$HOME_DIR/.local/state/revamp/daily-report.json}"
 RESTORE_RECEIPT="${REVAMP_RESTORE_RECEIPT:-$HOME_DIR/.local/state/revamp/restore-rehearsal.tsv}"
 AGENT_MATRIX="${REVAMP_AGENT_MATRIX:-$DATA_DIR/agent-matrix.tsv}"
+LOCAL_TASK_MIGRATION="${REVAMP_LOCAL_TASK_MIGRATION:-$HOME_DIR/.local/state/revamp/task-migration.tsv}"
 TASK_MIGRATION="${REVAMP_TASK_MIGRATION:-$DATA_DIR/task-migration.tsv}"
 ROLLOUT="${REVAMP_ROLLOUT:-$DATA_DIR/rollout.tsv}"
 AGENT_TOOLS="${REVAMP_AGENT_TOOLS:-$DATA_DIR/agent-tools.txt}"
@@ -1647,8 +1648,36 @@ story_S06() {
 # Owner answer Q3 (2026-12-07): issues everywhere. Each app tracks no TASKS.md,
 # declares the github-issues backend, calls no npm tasks.md package, and the
 # migration record maps every open task of its last TASKS.md to its own issue.
-# data/task-migration.tsv columns: app src_rev task issue. src_rev is the app commit
-# whose TASKS.md was moved; task is the text after "- [ ] " on that task's line.
+task_app_path() {
+  if [ "$1" = cashcast ]; then
+    printf '%s' "${REVAMP_CASHCAST_PRIVATE:-$APPS/cashcast}"
+  else
+    printf '%s' "$APPS/$1"
+  fi
+}
+
+app_uses_npm_tasks() {
+  git -C "$1" grep -IqE '@tasks-md/|tasks-mcp|npx[[:space:]]+tasks-md|"tasks-md"[[:space:]]*:' -- . ':!package-lock.json' ':!pnpm-lock.yaml' ':!*.lock'
+}
+
+# Print only to a capturing caller. The private rows must never reach the dashboard.
+verified_task_rows() {
+  local app="$1" rows summary count digest
+  [ -r "$TASK_MIGRATION" ] || { red "no task migration record"; return; }
+  [ -r "$LOCAL_TASK_MIGRATION" ] || { incomplete "missing local task migration record"; return; }
+  [ "$(head -1 "$TASK_MIGRATION")" = $'app\tcount\tsha256' ] &&
+    [ "$(head -1 "$LOCAL_TASK_MIGRATION")" = $'app\tsrc_rev\ttask\tissue' ] ||
+    { incomplete "wrong task migration header"; return; }
+  rows="$(awk -F'\t' -v a="$app" 'NR > 1 && $1 == a {print}' "$LOCAL_TASK_MIGRATION" | LC_ALL=C sort)" || return 2
+  [ -n "$rows" ] || { red "$app has no rows in the task migration record"; return; }
+  summary="$(awk -F'\t' -v a="$app" 'NR > 1 && $1 == a {print}' "$TASK_MIGRATION")" || return 2
+  count="$(awk 'END {print NR}' <<<"$rows")"
+  digest="$(shasum -a 256 <<<"$rows")" || { incomplete "cannot hash task rows"; return; }
+  [ "$summary" = "$app"$'\t'"$count"$'\t'"${digest%% *}" ] ||
+    { red "$app migration count or digest mismatch"; return; }
+  printf '%s\n' "$rows"
+}
+
 app_backend() { # repo: prints the declared task backend, empty when none
   local r="$1" b
   b="$(sed -n 's/^task_backend: *\([A-Za-z0-9_-]*\).*/\1/p' "$r/Agentfile.yaml" 2>/dev/null | head -1)"
@@ -1656,18 +1685,18 @@ app_backend() { # repo: prints the declared task backend, empty when none
   printf '%s' "$b"
 }
 story_S07() {
-  need_cmd rg || return
-  local app r rc row before made
+  local app r rc
   for app in "${TASKS_APPS[@]}"; do
-    r="$APPS/$app"
+    r="$(task_app_path "$app")"
     need_repo "$r" || return
     git -C "$r" ls-files --error-unmatch TASKS.md >/dev/null 2>&1 && { red "$app still tracks TASKS.md"; return; }
     [ "$(app_backend "$r")" = github-issues ] || { red "$app does not declare task_backend: github-issues"; return; }
-    rg -q --hidden -g '!node_modules' -g '!.git' -g '!*lock*' '@tasks-md/|tasks-mcp|npx +tasks-md' "$r"; rc=$?
+    rc=0
+    app_uses_npm_tasks "$r" || rc=$?
     case "$rc" in
       0) red "$app still calls the npm tasks.md packages"; return ;;
       1) ;;
-      *) incomplete "rg could not search $app"; return ;;
+      *) incomplete "git could not search $app"; return ;;
     esac
     task_migration_ok "$app" "$r" || return
   done
@@ -1675,13 +1704,13 @@ story_S07() {
 
 task_migration_ok() { # app repo -> 0 when every open task of the moved TASKS.md has its own issue with the five fields
   local app="$1" r="$2" rows revs rev src mapped lost extra dup json bad
-  [ -r "$TASK_MIGRATION" ] || { red "no task migration record ($TASK_MIGRATION)"; return; }
-  [ "$(head -1 "$TASK_MIGRATION")" = $'app\tsrc_rev\ttask\tissue' ] || { incomplete "the task migration record header is wrong"; return; }
-  rows="$(awk -F'\t' -v a="$app" 'NR > 1 && $1 == a' "$TASK_MIGRATION")"
-  [ -n "$rows" ] || { red "$app has no rows in the task migration record"; return; }
+  local repo="$app"
+  [ "$app" != cashcast ] || repo=cashcast-private
+  rows="$(verified_task_rows "$app")" || return
   revs="$(cut -f2 <<<"$rows" | sort -u)"
   [ "$(wc -l <<<"$revs" | tr -d ' ')" = 1 ] || { red "$app migration rows name more than one source commit"; return; }
   rev="$revs"
+  [[ "$rev" =~ ^[a-f0-9]{4,40}$ ]] || { red "$app invalid source revision"; return; }
   src="$(git -C "$r" show "$rev:TASKS.md" 2>/dev/null)" || { red "$app source commit $rev has no TASKS.md"; return; }
   local removal parent
   removal="$(git -C "$r" log --first-parent --diff-filter=D --no-renames -1 --format=%H HEAD -- TASKS.md)"
@@ -1698,18 +1727,18 @@ task_migration_ok() { # app repo -> 0 when every open task of the moved TASKS.md
   dup="$(cut -f4 <<<"$rows" | sort | uniq -d | head -1)"
   [ -z "$dup" ] || { red "$app maps two tasks to the same issue #$dup"; return; }
   need_cmd gh || return
-  json="$(gh issue list -R "$APP_GH_OWNER/$app" --state all --limit "$GH_LIMIT" --json number,title,body 2>&1)" \
-    || { incomplete "gh could not list issues in $APP_GH_OWNER/$app: $(last_line "$json")"; return; }
-  jq -e 'type == "array"' >/dev/null 2>&1 <<<"$json" || { incomplete "gh gave no issue list for $APP_GH_OWNER/$app"; return; }
-  ! gh_list_full "$json" || { incomplete "$APP_GH_OWNER/$app has $GH_LIMIT or more issues; the rest were not read"; return; }
+  json="$(gh issue list -R "$APP_GH_OWNER/$repo" --state all --limit "$GH_LIMIT" --json number,title,body 2>&1)" \
+    || { incomplete "gh could not list issues in $APP_GH_OWNER/$repo"; return; }
+  jq -e 'type == "array"' >/dev/null 2>&1 <<<"$json" || { incomplete "gh gave no issue list for $APP_GH_OWNER/$repo"; return; }
+  ! gh_list_full "$json" || { incomplete "$APP_GH_OWNER/$repo has $GH_LIMIT or more issues; the rest were not read"; return; }
   bad="$(jq -r --argjson want "$(cut -f4 <<<"$rows" | jq -R -s 'split("\n") | map(select(length > 0) | tonumber)')" \
     '($want - map(.number)) as $miss | ($miss[] | "#\(.) does not exist"), ([.[] | select(.number as $n | $want | index($n))] | '"$FIELDS_JQ"')' <<<"$json" | head -3 | paste -sd ';' -)"
   [ -z "$bad" ] || { red "$app migrated issues are missing or incomplete: $bad"; return; }
-  bad="$(jq -r --arg rows "$rows" '
+  bad="$(jq -r --rawfile rows /dev/fd/3 '
     INDEX(.[]; .number | tostring) as $issues
-    | $rows | split("\n")[] | split("\t")
+    | $rows | split("\n")[] | select(length > 0) | split("\t")
     | select($issues[.[3]].title != .[2]) | "#\(.[3])"
-  ' <<<"$json")" || { incomplete "$app could not compare migration titles"; return; }
+  ' 3<<<"$rows" <<<"$json")" || { incomplete "$app could not compare migration titles"; return; }
   [ -z "$bad" ] || { red "$app mapped task title differs from issue $bad"; return; }
 }
 

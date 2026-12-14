@@ -288,12 +288,18 @@ g_task_issues_missing_fields() {
   jq -r "$FIELDS_JQ" <<<"$j" | cut -d' ' -f1 | sort -u | count_lines
 }
 g_apps_with_npm_tasks_md() {
-  local a n=0 seen=0
+  local a r rc n=0 seen=0
   for a in "${TASKS_APPS[@]}"; do
-    [ -d "$APPS/$a" ] || continue
+    r="$(task_app_path "$a")"
+    need_repo "$r" 2>/dev/null || return 1
     seen=1
-    [ -r "$APPS/$a/package.json" ] || return 1
-    grep -qE '"@tasks-md/|"tasks-md"' "$APPS/$a/package.json" && n=$((n + 1))
+    rc=0
+    app_uses_npm_tasks "$r" || rc=$?
+    case "$rc" in
+      0) n=$((n + 1)) ;;
+      1) ;;
+      *) return 1 ;;
+    esac
   done
   [ "$seen" = 1 ] && echo "$n"
 }
@@ -422,12 +428,15 @@ g_commits_7d_human() {
 }
 
 g_apps_on_issues() {
-  local a n=0 seen=0
+  local a r n=0 seen=0
   for a in "${TASKS_APPS[@]}"; do
-    need_repo "$APPS/$a" 2>/dev/null || return 1
+    r="$(task_app_path "$a")"
+    need_repo "$r" 2>/dev/null || return 1
     seen=1
-    git -C "$APPS/$a" ls-files --error-unmatch TASKS.md >/dev/null 2>&1 && continue
-    [ "$(app_backend "$APPS/$a")" = github-issues ] && n=$((n + 1))
+    git -C "$r" ls-files --error-unmatch TASKS.md >/dev/null 2>&1 && continue
+    [ "$(app_backend "$r")" = github-issues ] || continue
+    verified_task_rows "$a" >/dev/null 2>&1 || return 1
+    n=$((n + 1))
   done
   [ "$seen" = 1 ] && echo "$n"
 }

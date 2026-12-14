@@ -130,6 +130,20 @@ Result on 2026-12-12 (codex-cli 0.174.0, Claude Code 2.1.336): **pivot**. Keep t
 
 A hand check: with a Claude-format `.mcp.json` added next to `mcp.json` (server path from `${CLAUDE_PLUGIN_ROOT}`), Claude Code starts the server. That is a per-agent translation, which is the job the MCP writer already does.
 
+## Upkeep report
+
+`revamp/bin/upkeep-report` is the weekly upkeep table that S03, S04 and S21 read (#1627). `run.sh` and `metrics.sh` add `revamp/bin` to the end of `PATH`, so an `upkeep-report` earlier on `PATH` still wins.
+
+- `upkeep-report` prints a table. `--json` prints the report the checks read. `--weeks N` sets how many recent complete weeks to show (default 12). The report always reaches back to the 8 baseline weeks before the `first_rule_change` locked in `data/rollout.tsv`.
+- Each row is one complete ISO week (Monday to Sunday, UTC), for all four repos together and for each repo under `repos`.
+- `gross` counts upkeep commits on each repo's default branch (`origin/HEAD`). An upkeep commit has a conventional `fix` or `chore` subject.
+- `bot` is the part of `gross` that a `[bot]` author made. `revamp` is the part scoped `(revamp)`. `self_made` is `gross - bot - revamp`.
+- `agent_hours` is main-thread tool time from the agent perf log, without calls over 30 min. A week that starts before the log is `null`, not 0.
+- `--ci` adds `ci_wall_minutes`: the wall minutes of completed workflow runs, queue time included. This is the formula of `ci_minutes_per_merge_7d`, not billed runner minutes. It reads every run from GitHub, so it is slow (about a minute a week for agentbrew).
+- `baseline` sums the 8 weeks before the locked cutoff and gives `self_made_per_4w` and `net_per_4w` (net is `gross - bot`, the S04 number). `last_4w` sums the latest 4 complete weeks. `baseline` is `null` until the cutoff is locked.
+- `gaps` names each column that has no data source yet: owner minutes, owner-requested jobs, and billed runner minutes. The report never shows these as 0.
+- A repo that was re-rooted for its public release has no git history before its root commit. The report starts at the first week that every repo fully covers, and names the short repo under `gaps`. To back-fill, list the old history in `~/.local/state/revamp/upkeep-history.tsv` (`REVAMP_UPKEEP_HISTORY`). The columns are `repo`, `git_dir` and `ref`, tab-separated, with a header. Commits there count only before the repo's own root commit, so no commit counts twice. A listed repo counts as complete back to its first commit. The file holds private paths, so keep it out of the repo.
+
 ## Data the checks read
 
 Small checked-in files in `data/`. A check that needs an empty file reports incomplete, never green.

@@ -23,6 +23,9 @@
 //   TAP_TOKEN=... node scripts/release-on-need.mjs tap <version> <url> <tarball>
 //     Writes the formula for the published tarball to the Homebrew tap.
 //     Prints created, updated or unchanged; exits 1 on any API error.
+//   node scripts/release-on-need.mjs hook-missing <version> <asset-names-file>
+//     Prints each agentbrew-hook archive that the release still lacks, one
+//     per line. <asset-names-file> lists the release's uploaded assets.
 //   TAP_TOKEN=... node scripts/release-on-need.mjs hook-tap <version> <archives-dir>
 //     Writes the agentbrew-hook formula to the Homebrew tap. <archives-dir>
 //     holds the published agentbrew-hook archives, one per platform. Prints
@@ -212,6 +215,16 @@ export async function updateTap({
 }
 
 /**
+ * The agentbrew-hook archives that a release still lacks.
+ * @param {{ version: string, published: string[] }} input
+ */
+export function missingHookArchives({ version, published }) {
+  parseVersion(version);
+  const have = new Set(published);
+  return PLATFORMS.map(({ target }) => archiveName(version, target)).filter((name) => !have.has(name));
+}
+
+/**
  * The agentbrew-hook formula for the published archives in `dir`. It hashes
  * the files as users download them. A missing archive throws, so the tap
  * never gets a formula that fails on one platform.
@@ -260,17 +273,30 @@ function commitsSince(tag) {
     });
 }
 
+/** The `hook-missing` command: print the archives the release still lacks. */
+function hookMissing([version, namesFile]) {
+  const published = readFileSync(namesFile, "utf8").split("\n").filter(Boolean);
+  const missing = missingHookArchives({ version, published });
+  if (missing.length > 0) console.log(missing.join("\n"));
+}
+
 /** The `hook-tap` command: write the agentbrew-hook formula for the published archives. */
-function hookTap([version, dir]) {
+async function hookTap([version, dir]) {
   const formulaText = hookFormulaFromArchives({ version, dir, repo: process.env.GITHUB_REPOSITORY || undefined });
-  return updateTap({
+  const result = await updateTap({
     formulaText,
     version,
     token: process.env.TAP_TOKEN ?? "",
     path: "Formula/agentbrew-hook.rb",
     message: `agentbrew-hook ${version}`,
   });
+  console.log(result);
 }
+
+const HOOK_COMMANDS = new Map([
+  ["hook-missing", hookMissing],
+  ["hook-tap", hookTap],
+]);
 
 async function main(argv) {
   const [command, ...rest] = argv;
@@ -313,12 +339,13 @@ async function main(argv) {
     console.log(await updateTap({ formulaText, version, token: process.env.TAP_TOKEN ?? "" }));
     return 0;
   }
-  if (command === "hook-tap") {
-    console.log(await hookTap(rest));
+  const hookCommand = HOOK_COMMANDS.get(command);
+  if (hookCommand) {
+    await hookCommand(rest);
     return 0;
   }
   console.error(
-    "usage: release-on-need.mjs plan [--notes <file>] | gate <runs.json> <statuses.json> <own-check> | formula <version> <url> <sha256> | tap <version> <url> <tarball> | hook-tap <version> <archives-dir>",
+    "usage: release-on-need.mjs plan [--notes <file>] | gate <runs.json> <statuses.json> <own-check> | formula <version> <url> <sha256> | tap <version> <url> <tarball> | hook-missing <version> <asset-names-file> | hook-tap <version> <archives-dir>",
   );
   return 2;
 }

@@ -11,6 +11,7 @@ import {
   formula,
   gateProblem,
   hookFormulaFromArchives,
+  missingHookArchives,
   planRelease,
   releaseNotes,
   updateTap,
@@ -279,6 +280,26 @@ describe("agentbrew-hook formula from the published archives", () => {
     for (const [name, bytes] of Object.entries(files)) writeFileSync(join(dir, name), bytes);
     return dir;
   }
+
+  it("lists the archives a release still lacks", () => {
+    const [mac, linux] = Object.keys(archives) as [string, string];
+    expect(missingHookArchives({ version: "1.2.3", published: ["agentbrew-1.2.3.tgz"] })).toEqual([mac, linux]);
+    expect(missingHookArchives({ version: "1.2.3", published: [mac] })).toEqual([linux]);
+    expect(missingHookArchives({ version: "1.2.3", published: [linux, mac] })).toEqual([]);
+    // Another version's archive does not count.
+    expect(missingHookArchives({ version: "1.2.4", published: [mac, linux] })).toHaveLength(2);
+  });
+
+  it("the hook-missing command prints the missing archives, or nothing", () => {
+    const [mac, linux] = Object.keys(archives) as [string, string];
+    const dir = published({ "some.txt": `agentbrew-1.2.3.tgz\n${mac}\n`, "all.txt": `${mac}\n${linux}\n` });
+    const some = spawnSync("node", [script, "hook-missing", "1.2.3", join(dir, "some.txt")], { encoding: "utf8" });
+    expect(some.status).toBe(0);
+    expect(some.stdout).toBe(`${linux}\n`);
+    const all = spawnSync("node", [script, "hook-missing", "1.2.3", join(dir, "all.txt")], { encoding: "utf8" });
+    expect(all.status).toBe(0);
+    expect(all.stdout).toBe("");
+  });
 
   it("pins the SHA-256 of each published archive", () => {
     const text = hookFormulaFromArchives({ version: "1.2.3", dir: published(archives) });

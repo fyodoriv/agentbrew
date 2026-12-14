@@ -1412,6 +1412,8 @@ Run it by hand: `gh workflow run release-on-need.yml --ref main`. A re-run is sa
 finishes a half-done release, does not publish a release twice, and retries a failed
 Homebrew formula write (an up-to-date formula is left alone). It also retries a failed
 `agentbrew-hook` upload, and never replaces an archive that is already attached.
+A new run repairs a release only while `main`'s head is still the released commit.
+After that, re-run the failed jobs of the release's own workflow run.
 The rules live in `scripts/release-on-need.mjs` (tests: `src/release-on-need.test.ts`).
 
 See [AGENTS.md](AGENTS.md) for repo layout and editing rules.

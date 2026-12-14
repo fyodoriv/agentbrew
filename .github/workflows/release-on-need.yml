@@ -51,6 +51,8 @@ jobs:
       needed: ${{ steps.plan.outputs.needed }}
       version: ${{ steps.plan.outputs.version }}
       tag: ${{ steps.plan.outputs.tag }}
+      # true or false once the release exists; empty before that.
+      hook_build: ${{ steps.hook.outputs.build }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -141,6 +143,24 @@ jobs:
             --notes-file "$RUNNER_TEMP/notes.md"
           echo "Released $TAG: https://github.com/$GITHUB_REPOSITORY/releases/tag/$TAG" >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Find the agentbrew-hook archives still to build
+        id: hook
+        # Before the tap step, so a tap error cannot hold back the archives.
+        if: steps.plan.outputs.needed == 'true'
+        env:
+          TAG: ${{ steps.plan.outputs.tag }}
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          # A half-uploaded file is not `uploaded`, so it counts as missing.
+          gh release view "$TAG" --json assets --jq '.assets[] | select(.state == "uploaded") | .name' > "$RUNNER_TEMP/assets.txt"
+          missing="$(node scripts/release-on-need.mjs hook-missing "$VERSION" "$RUNNER_TEMP/assets.txt")"
+          if [ -n "$missing" ]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Every agentbrew-hook archive is already on $TAG; nothing to build."
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Update the Homebrew formula
         # Runs on a rerun too, after the release exists, so a failed tap push
         # is retried. Any tap API error fails the job.
@@ -164,11 +184,14 @@ jobs:
   # The native hook entry point (docs/hook-protocol.md "Native entry point").
   # Each release carries one archive per platform in
   # scripts/agentbrew-hook-formula.mjs. The jobs run on a rerun too, like the
-  # tap step above, so a failed upload or tap write is retried.
+  # tap step above, so a failed upload or tap write is retried. `!cancelled()`
+  # lets them run when the release exists but the tap step above failed.
   hook-binaries:
     name: "Release on need: agentbrew-hook binary (${{ matrix.target }})"
     needs: release
-    if: needs.release.outputs.needed == 'true'
+    # Only when an archive is missing, so a run with nothing to build starts
+    # no macOS runner.
+    if: ${{ !cancelled() && needs.release.outputs.hook_build == 'true' }}
     strategy:
       # One platform's failure must not stop the other's upload.
       fail-fast: false
@@ -177,6 +200,7 @@ jobs:
           # The build script runs the binary, so each target needs its own
           # platform. This is the one macOS job outside macos-nightly.yml:
           # one short build per release, never on the pull-request path.
+          # The macOS build has no hosted test before the first release.
           - runner: macos-latest
             target: aarch64-apple-darwin
           - runner: ubuntu-latest
@@ -201,7 +225,7 @@ jobs:
       - name: Build the archive and attach it to the release
         run: |
           asset="agentbrew-hook-$VERSION-$TARGET.tar.gz"
-          published="$(gh release view "$TAG" --json assets --jq '.assets[].name')"
+          published="$(gh release view "$TAG" --json assets --jq '.assets[] | select(.state == "uploaded") | .name')"
           if grep -qxF "$asset" <<< "$published"; then
             # The formula pins these bytes, so a rerun never replaces them.
             echo "$asset is already attached to $TAG." >> "$GITHUB_STEP_SUMMARY"
@@ -209,13 +233,17 @@ jobs:
           fi
           rustup target add "$TARGET"
           archive="$(bash scripts/build-agentbrew-hook.sh "$VERSION" "$TARGET" "$RUNNER_TEMP/out")"
-          gh release upload "$TAG" "$archive"
+          # --clobber removes only a half-uploaded file: a complete one ended
+          # this step above.
+          gh release upload "$TAG" "$archive" --clobber
           echo "Attached $asset to $TAG." >> "$GITHUB_STEP_SUMMARY"
 
   hook-formula:
     name: "Release on need: agentbrew-hook Homebrew formula"
     needs: [release, hook-binaries]
-    if: needs.release.outputs.needed == 'true'
+    # Runs once the release exists, also when every archive was there already
+    # (the build job is then skipped). A failed build stops it.
+    if: ${{ !cancelled() && needs.release.outputs.hook_build != '' && needs.hook-binaries.result != 'failure' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

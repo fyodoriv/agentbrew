@@ -142,7 +142,14 @@ describe("hosted workflows", () => {
     // @ts-expect-error -- plain ESM script without type declarations
     const { PLATFORMS } = await import("../../scripts/agentbrew-hook-formula.mjs");
     const text = workflows.find((w) => w.name === RELEASE)?.text ?? "";
-    type Step = { name?: string; run?: string; env?: Record<string, string>; with?: Record<string, unknown> };
+    type Step = {
+      id?: string;
+      name?: string;
+      if?: string;
+      run?: string;
+      env?: Record<string, string>;
+      with?: Record<string, unknown>;
+    };
     type Job = {
       name: string;
       needs: string | string[];
@@ -157,14 +164,26 @@ describe("hosted workflows", () => {
       needed: "${{ steps.plan.outputs.needed }}",
       version: "${{ steps.plan.outputs.version }}",
       tag: "${{ steps.plan.outputs.tag }}",
+      hook_build: "${{ steps.hook.outputs.build }}",
     });
+    // The release job says whether an archive is missing. It runs on `needed`
+    // (a rerun included), after the release exists and before the tap step,
+    // so a tap error cannot hold back the archives.
+    const releaseSteps = (jobs.release as Job).steps;
+    const names = releaseSteps.map((step) => step.name);
+    const missing = releaseSteps.find((step) => step.id === "hook");
+    expect(missing?.if).toBe("steps.plan.outputs.needed == 'true'");
+    // A half-uploaded file is not `uploaded`, so it counts as missing.
+    expect(missing?.run).toContain('select(.state == "uploaded")');
+    expect(missing?.run).toContain("release-on-need.mjs hook-missing");
+    expect(names.indexOf(missing?.name)).toBeGreaterThan(names.indexOf("Publish the GitHub Release"));
+    expect(names.indexOf(missing?.name)).toBeLessThan(names.indexOf("Update the Homebrew formula"));
+
     const hookJobs = [jobs["hook-binaries"], jobs["hook-formula"]] as Job[];
     for (const job of hookJobs) {
       // The safe gate skips checks named "Release on need: ...", so a failed
       // hook job never blocks the run that repairs it.
       expect(job.name).toMatch(/^Release on need: /);
-      // `needed`, not `release`: a rerun after the release exists still runs them.
-      expect(job.if).toBe("needs.release.outputs.needed == 'true'");
       // They build the released commit, not a later main.
       expect(job.steps[0]?.with?.ref).toBe("${{ needs.release.outputs.tag }}");
       expect(JSON.stringify(job.steps)).not.toMatch(/\|\| true/);
@@ -172,19 +191,29 @@ describe("hosted workflows", () => {
 
     const binaries = jobs["hook-binaries"] as Job;
     expect(binaries.needs).toBe("release");
+    // Only when an archive is missing: a run with nothing to build starts no
+    // macOS runner. `!cancelled()` lets it run after a failed tap step.
+    expect(binaries.if).toBe("${{ !cancelled() && needs.release.outputs.hook_build == 'true' }}");
     expect(binaries.strategy?.["fail-fast"]).toBe(false);
     const targets = binaries.strategy?.matrix.include.map((entry) => entry.target);
     expect(targets).toEqual(PLATFORMS.map((platform: { target: string }) => platform.target));
     const build =
       binaries.steps.find((step) => step.name === "Build the archive and attach it to the release")?.run ?? "";
-    // The formula pins the published bytes, so a rerun never replaces them.
+    // The formula pins the published bytes, so a rerun never replaces a
+    // complete upload: the step ends before the build and the upload.
+    expect(build).toContain('select(.state == "uploaded")');
     expect(build.indexOf("already attached")).toBeGreaterThan(-1);
-    expect(build.indexOf("already attached")).toBeLessThan(build.indexOf("build-agentbrew-hook.sh"));
-    expect(build).toContain('gh release upload "$TAG" "$archive"');
-    expect(build).not.toContain("--clobber");
+    expect(build.indexOf("exit 0")).toBeLessThan(build.indexOf("build-agentbrew-hook.sh"));
+    expect(build.indexOf("build-agentbrew-hook.sh")).toBeLessThan(build.indexOf("gh release upload"));
+    expect(build).toContain('gh release upload "$TAG" "$archive" --clobber');
 
     const formula = jobs["hook-formula"] as Job;
     expect(formula.needs).toEqual(["release", "hook-binaries"]);
+    // It runs when the release exists, also when the build job was skipped
+    // because every archive was there. A failed build stops it.
+    expect(formula.if).toBe(
+      "${{ !cancelled() && needs.release.outputs.hook_build != '' && needs.hook-binaries.result != 'failure' }}",
+    );
     expect(formula.permissions).toEqual({ contents: "read" });
     const download = formula.steps.find((step) => step.name === "Download the published agentbrew-hook archives");
     expect(download?.run).toContain('gh release download "$TAG"');

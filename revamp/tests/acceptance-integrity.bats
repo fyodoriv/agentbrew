@@ -643,6 +643,159 @@ EOF
   [ "$status" -eq 1 ]; [[ "$output" == *"no number for revamp"* ]]
 }
 
+# ------------------------------------------------- upkeep-report (bin/, #1627)
+
+dated_repo() { # path root-date: a fresh repo whose only commit is dated root-date
+  rm -rf "$1" "$1.origin.git"; mkdir -p "$1"; git -C "$1" init -q -b main
+  GIT_AUTHOR_DATE="$2T12:00:00Z" GIT_COMMITTER_DATE="$2T12:00:00Z" git -C "$1" commit -q --allow-empty -m "feat: start"
+}
+dated_commit() { # repo date subject [author]: an empty commit on that UTC day
+  local who="${4:-fixture}"
+  GIT_AUTHOR_NAME="$who" GIT_COMMITTER_NAME="$who" GIT_AUTHOR_DATE="$2T12:00:00Z" GIT_COMMITTER_DATE="$2T12:00:00Z" \
+    git -C "$1" commit -q --allow-empty -m "$3"
+}
+# The four repos start 2026-08-01. The 8 baseline weeks (2026-08-10 to 2026-09-28)
+# each get 4 fix commits in agentbrew; the 4 current weeks (2026-10-05 to 2026-10-26)
+# each get a fix(revamp), a bot chore, a feat and a docs commit. Cutoff 2026-10-05,
+# today 2026-11-04 (from setup).
+upkeep_repos() {
+  local r i d
+  for r in tooling/agentbrew tooling/dotfiles tooling/tasks.md careerbrew; do dated_repo "$T/apps/$r" 2026-08-01; done
+  for i in 0 1 2 3 4 5 6 7; do
+    d="$(date -j -v+"$((i * 7 + 2))"d -f %F 2026-08-10 +%F)"
+    dated_commit "$T/apps/tooling/agentbrew" "$d" "fix: baseline one"
+    dated_commit "$T/apps/tooling/agentbrew" "$d" "fix(cli)!: baseline two"
+    dated_commit "$T/apps/tooling/dotfiles" "$d" "chore: baseline three"
+    dated_commit "$T/apps/careerbrew" "$d" "chore(deps): baseline four"
+  done
+  for i in 0 1 2 3; do
+    d="$(date -j -v+"$((i * 7 + 1))"d -f %F 2026-10-05 +%F)"
+    dated_commit "$T/apps/tooling/agentbrew" "$d" "fix(revamp): current"
+    dated_commit "$T/apps/tooling/dotfiles" "$d" "chore: bump pins" "github-actions[bot]"
+    dated_commit "$T/apps/tooling/tasks.md" "$d" "feat: not upkeep"
+    dated_commit "$T/apps/careerbrew" "$d" "docs: not upkeep"
+  done
+}
+
+@test "upkeep-report: dated git history gives the report S03 and S04 read, and both pass" {
+  upkeep_repos
+  export PATH="$PATH:$REAL_DIR/bin"
+  run upkeep-report --json
+  [ "$status" -eq 0 ]
+  jq -e '.first_rule_change == "2026-10-05" and (.weeks | length) == 12
+    and .weeks[0].week == "2026-W33" and .weeks[0].start == "2026-08-10" and .weeks[-1].start == "2026-10-26"
+    and all(.weeks[]; .complete == true and .self_made == .gross - .bot - .revamp)
+    and .weeks[0].gross == 4 and .weeks[0].repos.agentbrew.gross == 2 and .weeks[0].repos.careerbrew.gross == 1
+    and .weeks[-1] == (.weeks[-1] | .gross = 2 | .bot = 1 | .revamp = 1 | .self_made = 0)
+    and .baseline.weeks == 8 and .baseline.net_per_4w == 16 and .baseline.self_made_per_4w == 16
+    and .last_4w == {weeks: 4, gross: 8, bot: 4, revamp: 4, self_made: 0, net: 4}
+    and ([.gaps[].column] | index("owner_minutes") != null)' <<<"$output"
+  run story_S03; [ "$status" -eq 0 ]
+  run story_S04; [ "$status" -eq 0 ]
+}
+
+@test "upkeep-report: a re-rooted repo starts the report at its first full week, named as a gap" {
+  upkeep_repos
+  dated_repo "$T/apps/careerbrew" 2026-09-15
+  export PATH="$PATH:$REAL_DIR/bin"
+  run upkeep-report --json
+  [ "$status" -eq 0 ]
+  jq -e '.weeks[0].start == "2026-09-21" and (.weeks | length) == 6
+    and ([.gaps[] | select(.column == "weeks") | .reason] | first | test("careerbrew starts 2026-09-15"))' <<<"$output"
+  run story_S03
+  [ "$status" -eq 1 ]; [[ "$output" == *"baseline needs 8"* ]]
+}
+
+@test "upkeep-report: the history file back-fills a re-rooted repo and never counts a commit twice" {
+  upkeep_repos
+  # The old history: the same baseline commits plus one dated after the public root.
+  mv "$T/apps/careerbrew" "$T/careerbrew-old.git"
+  dated_commit "$T/careerbrew-old.git" 2026-10-06 "fix: already in the public history"
+  dated_repo "$T/apps/careerbrew" 2026-10-02
+  dated_commit "$T/apps/careerbrew" 2026-10-06 "fix: public"
+  printf 'repo\tgit_dir\tref\ncareerbrew\t%s\tmain\n' "$T/careerbrew-old.git" >"$T/history.tsv"
+  export PATH="$PATH:$REAL_DIR/bin" REVAMP_UPKEEP_HISTORY="$T/history.tsv"
+  run upkeep-report --json
+  [ "$status" -eq 0 ]
+  jq -e '(.weeks | length) == 12 and .weeks[0].repos.careerbrew.gross == 1
+    and ([.weeks[] | select(.start == "2026-10-05") | .repos.careerbrew.gross] == [1])
+    and ([.gaps[].column] | index("weeks") == null)' <<<"$output"
+  printf 'repo\tpath\n' >"$T/history.tsv"
+  run upkeep-report --json
+  [ "$status" -eq 2 ]; [[ "$output" == *"needs the header"* ]]
+}
+
+@test "upkeep-report: agent hours are main-thread tool time; a week before the log starts is null" {
+  upkeep_repos
+  mkdir -p "$T/perf"
+  { printf '{"project":"agentbrew","ts":"2026-10-14T10:00:00Z","sid":"s","tool":"Bash","ms":3600000,"ok":true,"agent":null}\n'
+    printf '{"project":"agentbrew","ts":"2026-10-14T11:00:00Z","sid":"s","tool":"Bash","ms":1800000,"ok":true,"agent":null}\n'
+    printf '{"project":"agentbrew","ts":"2026-10-14T12:00:00Z","sid":"s","tool":"Bash","ms":3600000,"ok":true,"agent":"Explore"}\n'
+    printf '{"project":"other","ts":"2026-10-14T12:00:00Z","sid":"s","tool":"Bash","ms":3600000,"ok":true,"agent":null}\n'
+    printf '{"project":"dotfiles","ts":"2026-10-20T12:00:00Z","sid":"s","tool":"Read","ms":5400000,"ok":true,"agent":null}\n'
+    printf '{"project":"dotfiles","ts":"2026-10-20T12:30:00Z","sid":"s","ev":"turn"}\n'
+  } >"$T/perf/2026-10.jsonl"
+  export PATH="$PATH:$REAL_DIR/bin" REVAMP_PERF_DIR="$T/perf"
+  run upkeep-report --json
+  [ "$status" -eq 0 ]
+  jq -e '[.weeks[] | select(.start == "2026-10-12") | .agent_hours, .repos.agentbrew.agent_hours] == [null, null]
+    and [.weeks[] | select(.start == "2026-10-19") | .agent_hours, .repos.agentbrew.agent_hours, .repos.dotfiles.agent_hours] == [0, 0, 0]
+    and .weeks[0].agent_hours == null' <<<"$output"
+  printf '{"project":"agentbrew","ts":"2026-10-05T00:00:00Z","sid":"s","ev":"turn"}\n' >>"$T/perf/2026-10.jsonl"
+  run upkeep-report --json
+  jq -e '[.weeks[] | select(.start == "2026-10-12") | .agent_hours, .repos.agentbrew.agent_hours] == [1, 1]' <<<"$output"
+}
+
+@test "upkeep-report --ci: wall minutes per week from the run list; a list at its limit fails" {
+  upkeep_repos
+  stub gh <<'SH'
+[ "$1 $2" = "run list" ] || exit 1
+echo '[{"startedAt":"2026-10-27T10:00:00Z","updatedAt":"2026-10-27T10:30:00Z","status":"completed"},
+       {"startedAt":"2026-10-27T11:00:00Z","updatedAt":"2026-10-27T11:15:00Z","status":"completed"},
+       {"startedAt":"2026-10-27T12:00:00Z","updatedAt":"2026-10-27T13:00:00Z","status":"in_progress"}]'
+SH
+  export PATH="$PATH:$REAL_DIR/bin"
+  run upkeep-report --json
+  jq -e 'all(.weeks[]; .ci_wall_minutes == null) and ([.gaps[].column] | index("ci_wall_minutes") != null)' <<<"$output"
+  run upkeep-report --json --ci
+  [ "$status" -eq 0 ]
+  # The fixture GitHub repo "one" has no local repo, so only the week total holds it.
+  jq -e '.weeks[-1].ci_wall_minutes == 45 and .weeks[0].ci_wall_minutes == 0' <<<"$output"
+  REVAMP_UPKEEP_CI_LIMIT=3 run upkeep-report --json --ci
+  [ "$status" -eq 2 ]; [[ "$output" == *"may be cut off"* ]]
+}
+
+@test "upkeep-report: a missing repo or a bad argument prints no report" {
+  rm -rf "$T/apps/tooling/tasks.md"
+  export PATH="$PATH:$REAL_DIR/bin"
+  run bash -c 'upkeep-report --json 2>/dev/null'
+  [ "$status" -eq 2 ]; [ -z "$output" ]
+  run upkeep-report --json
+  [[ "$output" == *"repo not found"* ]]
+  run upkeep-report --weeks 0
+  [ "$status" -eq 64 ]
+}
+
+@test "upkeep-report: the table names the baseline, the last 4 weeks and the gaps" {
+  upkeep_repos
+  export PATH="$PATH:$REAL_DIR/bin"
+  run upkeep-report
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"2026-W44"*"2026-10-26"* ]]
+  [[ "$output" == *"Baseline (8 weeks before the first rule change): self-made 16 and net 16 per 4 weeks."* ]]
+  [[ "$output" == *"Last 4 weeks: self-made 0, revamp 4, bot 4, net 4"* ]]
+  [[ "$output" == *"Gaps: owner_minutes"* ]]
+}
+
+@test "metrics: run.sh and metrics.sh find the shipped upkeep report when none is on PATH" {
+  upkeep_repos
+  metrics_fixture
+  REVAMP_GAUGES='upkeep_baseline_weeks|S03|weeks|up|8' run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  jq -e -s '[.[] | select(.properties.name == "upkeep_baseline_weeks")][0].properties | .readable == true and .value == 8' "$M/events.jsonl"
+  grep -q 'PATH="$PATH:$here/bin"' "$REAL_DIR/run.sh"
+}
+
 # --------------------------------------------------------------------- S05
 
 PR_HEAD=abc1234def5678

@@ -67,12 +67,6 @@ New top-level `docs/*.md` file? Add a row here in the same PR.
 
 | Doc | Answers | Audience |
 |---|---|---|
-| [`plans/`](plans/) | Plans for non-trivial tasks, one file per task ID. | agent |
-| [`plans/org-overlay-update-plan.md`](plans/org-overlay-update-plan.md) | How must a company overlay adopt the November 2026 core? | agent |
-| [`plans/sync-cutover-applied-state-check.md`](plans/sync-cutover-applied-state-check.md) | What must pass before the Rust sync writer replaces the TypeScript one? | agent |
-| [`plans/targeted-managed-skill-refresh.md`](plans/targeted-managed-skill-refresh.md) | How will a scoped skill refresh preserve ownership and recovery? | agent |
-| [`plans/rust-literal-adapter-registration-proposal-20261105.md`](plans/rust-literal-adapter-registration-proposal-20261105.md) | Which supplemental Rust writer experiment is registered before implementation? | agent |
-| [`plans/rust-literal-adapter-corpus-proposal-20261105.md`](plans/rust-literal-adapter-corpus-proposal-20261105.md) | What exact source, manifest and receipt controls define that experiment? | agent |
 | [`audits/`](audits/) | Drafts and audits for upstream contributions. | agent |
 | [`specs/`](specs/) | Proposed cross-tool conventions, such as managed-section markers. | both |
 | [`human-blocked-actions/`](human-blocked-actions/) | Steps that need a human (logins, approvals). | human |

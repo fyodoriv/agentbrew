@@ -284,8 +284,9 @@ to see whether a publication owner record needs review. With `--json`,
 matches, or `unavailable` when Agentbrew cannot verify the metadata.
 This signal requires readable Agentbrew state. The probe uses file
 metadata only and leaves the record in place.
-The [publication plan](docs/plans/native-publication-facet-ownership.md#report-a-native-publication-record-that-needs-review)
-explains what the signal can establish.
+It checks file metadata only: a regular file with one link, mode `0600`,
+and the verified home-directory owner. Runtime coordination and recovery
+are separate from this signal.
 
 **Pin a git install.** `agentbrew install --git <url> --ref <ref>` (also `mcp add --git`) checks out one exact commit:
 
@@ -1026,7 +1027,7 @@ What does not carry over on its own:
 
  An old `team:` block in `state.yaml` is ignored.
 
-A company overlay that already moved to a plugin follows the [org overlay update plan](docs/plans/org-overlay-update-plan.md) to adopt the 2026-11 core (task `org-overlay-adopt-core-2026-11`).
+A company overlay that already moved to a plugin follows the [org overlay update plan](https://github.com/fyodoriv/agentbrew/issues/2045) to adopt the 2026-11 core (task `org-overlay-adopt-core-2026-11`).
 
 `agentbrew sync` soft-updates **agentbrew-managed skill sources** (catalog and global Agentfile `origin: global`) when their cache is older than 30 minutes, then re-copies any installed skills from the refreshed cache before deploying symlinks. User-, project-, and agentfile-added sources refresh only on explicit `agentbrew sync --pull`. Within the TTL window, plain `sync` stays quiet (no network). A `--only` selection without `skills` skips both steps: it fetches no managed skill source and copies no skill file.
 
@@ -1060,6 +1061,17 @@ thread settings take precedence. Sync skips an Agentbrew stdio server
 when it would hide an Orca URL tool with the same name. Sync preserves
 Orca project trust settings and leaves authentication files alone.
 Run `agentbrew sync --dry-run` to preview changes.
+
+Aider has no global rules file. When `aider` is on `PATH` or
+`~/.aider.conf.yml` exists, `agentbrew sync` adds
+`~/.config/agentbrew/AGENTS.md` to the `read:` list in `~/.aider.conf.yml`.
+Sync only adds that entry. It keeps your other lines and comments. If adding
+the entry would make the YAML invalid or replace an existing list, sync prints
+the line to add and changes nothing.
+
+Codex and OpenCode also read `~/.agents/skills` by themselves, and OpenCode
+reads `~/.claude/skills`. A skill in one of those folders reaches them
+without a copy in `~/.codex/skills` or `~/.config/opencode/skills`.
 
 On macOS, when Orca is installed, `agentbrew sync` also adds
 `~/Library/Application Support/orca` to `sandbox.network.allowUnixSockets` in
@@ -1297,21 +1309,17 @@ That works only when lefthook installs the repo's hooks. A global `core.hooksPat
 
 ### Dependency security
 
-The [original dependency cohort](docs/plans/dependency-alert-controls.md) records
-the completed runtime patch stage. [Stage S](docs/plans/development-patch-alerts.md#recorded-partial-result)
-records the later development patches and the remaining alerts. The full
-development graph retains the Nunjucks/Chokidar peer conflict. These partial
-stages do not make that graph valid or complete the original remediation.
-
-A fresh npm 10.9.9 install of the unchanged lockfile reproduced the same
-optional extra-package reports and Chokidar peer conflict. The specific installer cause
-is unproved. The [installation diagnosis](docs/plans/dependency-install-counterfactual.md#recorded-diagnostic-result)
-preserves the first failed installed-graph comparison; it does not make the
-full graph valid.
+The runtime patch stage and later development patches are merged, but the full
+development graph retains the Nunjucks/Chokidar peer conflict (published
+Nunjucks 3.2.4 requires optional Chokidar `^3.3.0`, while Promptfoo declares
+`5.0.0` / `6.0.0`). A fresh npm 10.9.9 install of the unchanged lockfile
+reproduces the same optional extra-package reports and Chokidar peer conflict;
+the specific installer cause is unproved.
 
 The local jks stub, dependency overrides and Node floor remain unchanged.
-The plan tracks the remaining peer work and requires full validation plus
-GitHub fixed-status confirmation before final completion.
+The [dependency alert plan](https://github.com/fyodoriv/agentbrew/issues/2048)
+tracks the remaining peer work and requires full validation plus GitHub
+fixed-status confirmation before final completion.
 
 ### How `main` health is checked
 
@@ -1339,10 +1347,9 @@ compile or link the helper, they use the source-bound checked-in native pair
 through the same staged atomic publisher. A linker failure warns that an
 unreadable SDK may be the cause and names `SDKROOT` as the override. They never
 reuse an unverified Cargo target or silently omit native checkup records.
-[Installation behavior](INSTALL.md) explains refusal and recovery;
-[the prebuilt plan](docs/plans/source-build-prebuilt-764.md) records the build,
-privacy and reproducibility controls. Native source or bootstrap changes
-require regenerating that pair with the registered offline builder.
+[Installation behavior](INSTALL.md) explains refusal and recovery, including
+the build, privacy and reproducibility controls. Native source or bootstrap
+changes require regenerating that pair with the registered offline builder.
 
 
 Real e2e scenarios (opt-in; fixture-backed):

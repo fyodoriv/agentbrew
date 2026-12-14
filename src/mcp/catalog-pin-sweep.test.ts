@@ -50,7 +50,7 @@ describe("pinsFromCatalog", () => {
 /** A version newer than the catalog's tasks-mcp pin, whatever that pin is. */
 const NEWER = (() => {
   const pin = pinsFromCatalog(loadCatalog().mcp_servers).find((p) => p.serverName === "tasks-mcp");
-  const version = pin?.args.at(-1)?.split("@").pop() ?? "0.0.0";
+  const version = pin?.version ?? "0.0.0";
   const [major = "0"] = version.split(".");
   return `${Number(major) + 1}.0.0`;
 })();
@@ -158,9 +158,9 @@ describe("sweepOneJsonConfigForCatalogPins", () => {
   it("does not touch unrelated npx servers that use @latest", () => {
     const original = {
       mcpServers: {
-        context7: {
+        unrelated: {
           command: "npx",
-          args: ["-y", "@upstash/context7-mcp@latest"],
+          args: ["-y", "unrelated-example@latest"],
         },
       },
     };
@@ -168,6 +168,16 @@ describe("sweepOneJsonConfigForCatalogPins", () => {
     const result = sweepOneJsonConfigForCatalogPins(path, "mcpServers", false);
     expect(result).toEqual({ fixedCount: 0, findings: [] });
     expect(read(path)).toEqual(original);
+  });
+
+  it("preserves a custom remote endpoint and flags during a package upgrade", () => {
+    const args = ["-y", "mcp-remote@latest", "https://example.com/mcp", "--transport", "http-only"];
+    const path = write("remote.json", { mcpServers: { custom: { command: "npx", args } } });
+    const result = sweepOneJsonConfigForCatalogPins(path, "mcpServers", false);
+    expect(result.findings[0].to).toMatch(/^mcp-remote@\d/u);
+    expect(read(path)).toEqual({
+      mcpServers: { custom: { command: "npx", args: ["-y", result.findings[0].to, ...args.slice(2)] } },
+    });
   });
 
   it("pins goose yaml tasks-mcp entries", () => {
@@ -211,9 +221,9 @@ describe("sweepOneJsonConfigForCatalogPins", () => {
         '    "tasks-mcp@latest",',
         "]",
         "",
-        "[mcpServers.context7]",
+        "[mcpServers.unrelated]",
         'command = "npx"',
-        'args = ["-y", "@upstash/context7-mcp@latest"]',
+        'args = ["-y", "unrelated-example@latest"]',
         "",
       ].join("\n"),
     );
@@ -221,6 +231,6 @@ describe("sweepOneJsonConfigForCatalogPins", () => {
     const after = readFileSync(path, "utf-8");
     expect(result.fixedCount).toBe(1);
     expect(after).toContain('"tasks-mcp@0.10.2"');
-    expect(after).toContain('"@upstash/context7-mcp@latest"');
+    expect(after).toContain('"unrelated-example@latest"');
   });
 });

@@ -31,6 +31,9 @@
 # 2 no results file, 3 send failed, 5 a privacy check dropped an event.
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
+# The upkeep report (S03, S04, S21) ships in bin/. Appended, so a copy earlier
+# on PATH (an install or a test stub) still wins.
+export PATH="$PATH:$here/bin"
 # shellcheck source=tests/helpers.bash
 . "$here/tests/helpers.bash"
 

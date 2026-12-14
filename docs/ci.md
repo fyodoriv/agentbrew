@@ -178,6 +178,14 @@ by feel.
   takes more than a day, downgrade the job to non-blocking and file a
   follow-up.
 
+Tests that drive a child process on a busy runner:
+
+- Use a watchdog only to catch a hung child. Set it well above the child's
+  startup time (15 s, as in `scripts/eval-chat-message-rule-821.test.mjs`).
+- Prove a bounded wait with the child's own exit reason, not wall-clock time.
+- Wait until a signal file holds its expected text, not only until it exists.
+  The writer creates the file before it writes the text.
+
 ## Run the local gate without pauses
 
 Run the full local gate as `heavy-run --no-pause npm run verify`.

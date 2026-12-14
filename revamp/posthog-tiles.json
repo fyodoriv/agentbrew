@@ -55,7 +55,7 @@
     {
       "name": "Revamp: latest value per gauge",
       "order": 2,
-      "description": "Latest value of every gauge, its target, and whether higher or lower is better. \"not readable yet\" means the evidence could not be read on the last run; it is never shown as 0.",
+      "description": "Latest value of every gauge, its target (a number, or a labelled rule such as trend_down when the rule is relative: see revamp/METRICS.md), and whether higher or lower is better. \"not readable yet\" means the evidence could not be read on the last run; it is never shown as 0.",
       "query": {
         "kind": "DataTableNode",
         "source": {
@@ -1014,7 +1014,7 @@
           ]
         }
       },
-      "description": "Repo health gauge prs_merged_7d, unit prs, higher is better, target 0. See revamp/METRICS.md, Repo health."
+      "description": "Repo health gauge prs_merged_7d, unit prs, higher is better. Healthy: trend: flat or up. See revamp/METRICS.md, Repo health."
     },
     {
       "name": "Revamp health: PR lead time, median hours",
@@ -1046,7 +1046,7 @@
           ]
         }
       },
-      "description": "Repo health gauge pr_lead_time_median_h, unit hours, lower is better, target 24. See revamp/METRICS.md, Repo health."
+      "description": "Repo health gauge pr_lead_time_median_h, unit hours, lower is better. Healthy: ≤ 24 h. See revamp/METRICS.md, Repo health."
     },
     {
       "name": "Revamp health: Main-branch CI pass rate, %",
@@ -1078,7 +1078,7 @@
           ]
         }
       },
-      "description": "Repo health gauge main_ci_success_pct, unit pct, higher is better, target 95. See revamp/METRICS.md, Repo health."
+      "description": "Repo health gauge main_ci_success_pct, unit pct, higher is better. Healthy: ≥ 95% over the last 20 runs per repo. See revamp/METRICS.md, Repo health."
     },
     {
       "name": "Revamp health: Commits per week",
@@ -1110,7 +1110,7 @@
           ]
         }
       },
-      "description": "Repo health gauge commits_7d_human, unit commits, lower is better, target 0. See revamp/METRICS.md, Repo health."
+      "description": "Repo health gauge commits_7d_human, unit commits, lower is better. Healthy: trend: down while prs_merged_7d holds. See revamp/METRICS.md, Repo health."
     },
     {
       "name": "Revamp health: Open PRs older than a week",
@@ -1142,7 +1142,7 @@
           ]
         }
       },
-      "description": "Repo health gauge open_prs_older_7d, unit prs, lower is better, target 0. See revamp/METRICS.md, Repo health."
+      "description": "Repo health gauge open_prs_older_7d, unit prs, lower is better. Healthy: 0; pivot: rises 2 weeks in a row, so stop starting and finish open PRs. See revamp/METRICS.md, Repo health."
     },
     {
       "name": "Revamp health: Reverted merges, % (14 days)",
@@ -1174,7 +1174,7 @@
           ]
         }
       },
-      "description": "Repo health gauge reverted_merges_14d_pct, unit pct, lower is better, target 2. See revamp/METRICS.md, Repo health."
+      "description": "Repo health gauge reverted_merges_14d_pct, unit pct, lower is better. Healthy: ≤ 2%; pivot: > 5%, so add a third judge and a second passing round for that area (the owner does not review code). See revamp/METRICS.md, Repo health."
     },
     {
       "name": "Revamp health: CI minutes per merged PR",
@@ -1206,7 +1206,7 @@
           ]
         }
       },
-      "description": "Repo health gauge ci_minutes_per_merge_7d, unit minutes, lower is better, target 0. See revamp/METRICS.md, Repo health."
+      "description": "Repo health gauge ci_minutes_per_merge_7d, unit minutes, lower is better. Healthy: trend: flat or down; pivot: up 25% from the first run for 2 weeks, so find the slow job first. See revamp/METRICS.md, Repo health."
     },
     {
       "name": "Revamp health: Decisions waiting on you",
@@ -1238,7 +1238,7 @@
           ]
         }
       },
-      "description": "Repo health gauge owner_decisions_open, unit decisions, lower is better, target 0. See revamp/METRICS.md, Repo health."
+      "description": "Repo health gauge owner_decisions_open, unit decisions, lower is better. Healthy: a count to read, not a target: each pending row closes by its due date. See revamp/METRICS.md, Repo health."
     },
     {
       "name": "Revamp health: Decisions past their due date",
@@ -1270,7 +1270,7 @@
           ]
         }
       },
-      "description": "Repo health gauge owner_decisions_overdue, unit decisions, lower is better, target 0. See revamp/METRICS.md, Repo health."
+      "description": "Repo health gauge owner_decisions_overdue, unit decisions, lower is better. Healthy: 0; pivot: 1 or more, so the daily report puts it first and the blocked stream stops. See revamp/METRICS.md, Repo health."
     }
   ]
 }

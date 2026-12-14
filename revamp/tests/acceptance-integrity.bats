@@ -4653,3 +4653,80 @@ set_decision() { # id answer source due
   [[ "$output" == *"X25 (M10): D7 has no keep or drop answer yet"* ]]
   [[ "$output" == *"X23 (M13): D8 has no keep or drop answer yet"* ]]
 }
+
+@test "restore rehearsal: a byte-identical restore turns S23 green; a restore that loses a file is red" {
+  mkdir -p "$T/home/.claude/sub" "$T/home/.config/opencode"
+  echo a >"$T/home/.claude/sub/f"; chmod 640 "$T/home/.claude/sub/f"; ln -s sub/f "$T/home/.claude/link"
+  echo '{}' >"$T/home/.claude.json"; echo o >"$T/home/.config/opencode/x"
+  REVAMP_TODAY=2026-12-05 run bash "$REAL_DIR/restore-rehearsal.sh" config
+  [ "$status" -eq 0 ]; [[ "$output" == *"3 targets, 3 identical, 0 differ"* ]]
+  [ "$(stat -f %Lp "$T/home/.local/state/revamp/backups")" = 700 ]
+  printf 'com.example.job\tpresent\tloaded\tenabled\t-\t-\n' >"$REVAMP_LAUNCHD_SNAPSHOT"
+  printf 'date\tsnapshot_sha256\tresult\n2026-12-05\t%s\tpass\n' \
+    "$(shasum -a 256 "$REVAMP_LAUNCHD_SNAPSHOT" | cut -d' ' -f1)" >"$REVAMP_LAUNCHD_RESTORE_RECEIPT"
+  run story_S23; [ "$status" -eq 0 ]
+  stub tar <<'SH'
+/usr/bin/tar "$@"; rc=$?
+[ "$1" != -xpf ] || rm -f "$4/.claude/sub/f"
+exit "$rc"
+SH
+  REVAMP_TODAY=2026-12-06 run bash "$REAL_DIR/restore-rehearsal.sh" config
+  [ "$status" -eq 1 ]; [[ "$output" == *"3 targets, 2 identical, 1 differ"* ]]
+  run story_S23; [ "$status" -eq 1 ]
+}
+
+@test "restore rehearsal: launchd takes the snapshot and binds a pass to it; a missing plist source fails" {
+  local d="$T/apps/tooling/dotfiles" b="$T/home/.local/state/revamp"
+  mkdir -p "$d/launchagents" "$b"
+  echo tmpl >"$d/launchagents/com.dotfiles.job.plist.tmpl"
+  git -C "$d" add -A; git -C "$d" commit -qm job
+  git -C "$d" bundle create -q "$b/undo.bundle" --all
+  printf 'date\tbundle\tsha256\thead\n2026-12-01\t~/.local/state/revamp/undo.bundle\t%s\t%s\n' \
+    "$(shasum -a 256 "$b/undo.bundle" | cut -d' ' -f1)" "$(git -C "$d" rev-parse HEAD)" >"$b/dotfiles-bundle.tsv"
+  plist_job "$T/home/Library/LaunchAgents/com.dotfiles.job.plist" com.dotfiles.job "" /bin/echo hi
+  touch "$T/launchd/loaded/com.dotfiles.job"; echo /bin/echo >"$T/launchd/args/com.dotfiles.job"; echo hi >>"$T/launchd/args/com.dotfiles.job"
+  REVAMP_TODAY=2026-12-05 run bash "$REAL_DIR/restore-rehearsal.sh" launchd
+  [ "$status" -eq 0 ]; [[ "$output" == *"1 of 1 dotfiles jobs have a plist source"* ]]
+  [ "$(cut -f1 "$REVAMP_LAUNCHD_SNAPSHOT")" = com.dotfiles.job ]
+  [ "$(tail -1 "$REVAMP_LAUNCHD_RESTORE_RECEIPT" | cut -f3)" = pass ]
+  run launchd_restore_age; [ "$status" -eq 0 ]
+  plist_job "$T/home/Library/LaunchAgents/com.dotfiles.new.plist" com.dotfiles.new "" /bin/echo new
+  rm "$REVAMP_LAUNCHD_SNAPSHOT"
+  REVAMP_TODAY=2026-12-06 run bash "$REAL_DIR/restore-rehearsal.sh" launchd
+  [ "$status" -eq 1 ]; [[ "$output" == *"1 of 2 dotfiles jobs"* ]]
+  [ "$(tail -1 "$REVAMP_LAUNCHD_RESTORE_RECEIPT" | cut -f3)" = fail ]
+  run launchd_restore_age; [ "$status" -ne 0 ]
+}
+
+@test "agent check: a working agent gets a pass row S22 accepts; a missing one gets a fail row with the reason" {
+  local rev; rev="$(git -C "$T/apps/tooling/agentbrew" rev-parse HEAD)"
+  printf 'env\tresult\tdate\trevision\tevidence\n' >"$REVAMP_AGENT_MATRIX"
+  for s in handoff analyze; do
+    mkdir -p "$T/home/.claude/skills/$s"
+    printf -- '---\nname: %s\ndescription: fixture\n---\nsteps\n' "$s" >"$T/home/.claude/skills/$s/SKILL.md"
+  done
+  stub claude <<'SH'
+case "$1" in --version) echo 1.0 ;; mcp) echo 'memory: http://127.0.0.1/mcp (HTTP) - Connected' ;; *) exit 1 ;; esac
+SH
+  stub rulesync <<'SH'
+cat .rulesync/rules/overview.md >CLAUDE.md
+SH
+  stub guard <<'SH'
+printf 'revamp-tool-check: %s guard-hooks %s pass\n' "$3" "$2"
+SH
+  REVAMP_GUARD_CHECK="$T/bin/guard" REVAMP_TODAY=2026-12-05 \
+    run bash "$REAL_DIR/agent-check.sh" --revision "$rev" claude-code kimi
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"claude-code: pass (6 of 6 tools pass)"* ]]; [[ "$output" == *"kimi: fail (0 of 6 tools pass)"* ]]
+  grep -qxF "why: skills kimi is not installed on this Mac" "$T/home/.local/state/revamp/agent-matrix/kimi-2026-12-05.txt"
+  AGENT_ENVS=(claude-code); [ "$(agent_envs_passing)" = 1 ]
+  AGENT_ENVS=(kimi); [ "$(agent_envs_passing)" = 0 ]
+  # the agent loses its MCP server: the newest row fails
+  stub claude <<'SH'
+case "$1" in --version) echo 1.0 ;; *) exit 1 ;; esac
+SH
+  REVAMP_GUARD_CHECK="$T/bin/guard" REVAMP_TODAY=2026-12-06 \
+    run bash "$REAL_DIR/agent-check.sh" --revision "$rev" claude-code
+  [ "$status" -eq 1 ]; [[ "$output" == *"claude-code: fail (5 of 6 tools pass)"* ]]
+  AGENT_ENVS=(claude-code); [ "$(agent_envs_passing)" = 0 ]
+}

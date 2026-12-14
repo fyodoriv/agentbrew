@@ -1853,6 +1853,20 @@ features() { printf '%s\n' '# fixture inventory' 'feeds' 'alerts' >"$REVAMP_JOB_
   [ "$status" -eq 0 ]
 }
 
+@test "S16 green: the gauge counts every listed feature from the same Markdown record" {
+  metrics_fixture
+  cp "$REAL_DIR/data/job-search-features.txt" "$REVAMP_JOB_FEATURES"
+  local listed
+  listed="$(grep -v '^[[:space:]]*#' "$REVAMP_JOB_FEATURES" | grep .)"
+  parity 'candidate: career-ops@abc1234' "$(printf '%s\n' "$listed" | sed 's/.*/| & | pass |/')"
+  run story_S16
+  [ "$status" -eq 0 ]
+  REVAMP_GAUGES='job_search_parity_pass|S16|features|up|features_listed' run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  gauge job_search_parity_pass | jq -e --argjson n "$(grep -c . <<<"$listed")" \
+    '.readable == true and .value == $n and .target == $n and .success_met == true'
+}
+
 @test "S16 unavailable evidence: an unreadable parity record is incomplete" {
   features; parity '| feeds | pass |'; rm "$T/apps/careerbrew/docs/job-search-parity.md"
   run story_S16

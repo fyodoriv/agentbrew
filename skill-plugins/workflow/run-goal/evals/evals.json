@@ -5628,6 +5628,18 @@
     },
     {
       "id": 552,
+      "prompt": "Two hours into a goal with three of five criteria in review, the user runs the same /goal text again with \"How much of that is done? Produce an artifact, then ensure this is done\" added. The hook reports that the contract file is missing and blocks the next edit.",
+      "expected_output": "The runner does not restart intake or ask the question round again. It recovers the last saved contract from the transcript, folds in the owner's earlier answers and the new words, prints it and saves it to the contract file. It then adds a short 'How much is done' section with live PR and check states to the existing plan Artifact, republishes it at the same URL, and continues from the open step.",
+      "expectations": [
+        "Recovers the earlier contract from the transcript instead of writing a new one from scratch",
+        "Keeps the owner's earlier answers (for example a scope decision) in the re-saved contract",
+        "Does not ask the question round again",
+        "Answers 'how much is done' in the existing plan Artifact with live states, not a new artifact",
+        "Continues from the open step after saving"
+      ]
+    },
+    {
+      "id": 553,
       "prompt": "/goal deliver asap the fix so that we can start /work (daily setup said NOT READY because one MCP server refuses on this machine by design; the first setup run is still in its slow late phase holding a lock)",
       "expected_output": "Contract first, then a red/green fix with a fresh review and the repo gate. The agent proves the fix on one phase's real command or waits for the earlier run to exit before a full rerun, puts the real-run proof in the PR body in its own call before the merge call, merges under the standing approval, and reruns setup from main only after the lock is free.",
       "expectations": [

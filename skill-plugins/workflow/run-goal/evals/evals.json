@@ -5618,6 +5618,16 @@
     },
     {
       "id": 551,
+      "prompt": "/goal deliver the migration with parallel workflow waves; wave 3's merge stages have not run yet and the machine is near its agent cap",
+      "expected_output": "The runner does not launch wave 4 while wave 3's review and merge stages still need slots. If spawns were refused, it reads the workflow journal for failed entries with an empty agentId and takes over each orphaned PR itself.",
+      "expectations": [
+        "Waits for or reserves slots for the earlier wave's merge stages before starting the next wave",
+        "Checks the journal for refused agents and names each orphaned PR",
+        "Takes over orphaned PRs instead of leaving them without an owner"
+      ]
+    },
+    {
+      "id": 552,
       "prompt": "/goal run 3 searches in parallel: a gift idea, the best places to order item A, the best places to order item B. The best places to order should be functionality of the app afterwards",
       "expected_output": "Contract first; three research subagents in one message, each told to return >=4 options with a checked source URL per price and to mark unverified prices; when WebSearch is blocked they fall back to WebFetch on shop pages; answer saved to the answer file; one question round on how the order places live in the app before building; the feature build runs in a worktree subagent and ends as a PR.",
       "expectations": [

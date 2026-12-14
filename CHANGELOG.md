@@ -40,6 +40,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `agentbrew-hook`, a native entry point for agent hooks, installed with
+  `brew install fyodoriv/tap/agentbrew-hook` (macOS on Apple silicon, x86_64
+  Linux). `agentbrew-hook run <id>` starts the deployed hook script `<id>.sh`
+  with the same stdin, output and exit code as a direct `bash` call. Each
+  release attaches its binaries and updates the tap formula. Sync still
+  writes `bash` hook commands. See `docs/hook-protocol.md` "Native entry
+  point" (#2040).
 - Org log sink: `~/.config/agentbrew/telemetry-sink.json` routes telemetry events
   to a Splunk HEC endpoint or a local file instead of PostHog, with managed
   consent and optional forwarding of agentbrew's own error log lines.

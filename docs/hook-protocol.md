@@ -782,6 +782,44 @@ untouched.
 Run `agentbrew sync --only hooks` to refresh a tracked copy, then run verify
 again. Registration drift remains a separate entry.
 
+## Native entry point
+
+`agentbrew-hook` is one native binary that starts a hook script. Install it
+with Homebrew, on macOS with Apple silicon or on x86_64 Linux:
+
+```bash
+brew install fyodoriv/tap/agentbrew-hook
+agentbrew-hook --version
+```
+
+`agentbrew-hook run <id>` replaces itself with `bash <scripts folder>/<id>.sh`.
+The script gets the same stdin, stdout, stderr and environment as a direct
+`bash` call. So it reads the same hook event and gives the same verdict.
+
+- **Scripts folder:** `AGENTBREW_HOOK_SCRIPTS_DIR` when set, else
+  `~/.claude/codeassist/hooks-scripts`, where `agentbrew sync` deploys.
+- **Hook ID:** letters, digits, `-` and `_`. A path is refused.
+- **Exit codes:** the hook's own. The binary's own errors are 64 (wrong
+  arguments) and 127 (no such script, or no `bash`). They are never 2, so
+  they never block a tool call.
+- **Version:** `--version` prints the agentbrew release that built the binary.
+
+`agentbrew sync` still writes `bash <script>` hook commands. Moving the
+commands to this binary, and porting hooks into it, is a later step.
+
+The source is `rust/agentbrew-hook/`; it has no dependencies. Its tests run
+real hook scripts both ways and compare exit code, stdout and stderr:
+
+```bash
+heavy-run cargo test --locked --offline --manifest-path rust/agentbrew-hook/Cargo.toml
+```
+
+The `Rust agentbrew-hook` workflow runs them on pull requests that change the
+crate, and builds the Linux archive. For each release,
+`scripts/build-agentbrew-hook.sh <version> <rust-target> <out-dir>` builds
+one platform's archive, and `scripts/agentbrew-hook-formula.mjs` writes the
+formula from the archives' SHA-256 sums ([release steps](ci.md)).
+
 ## Adding a hook
 
 1. Add or update the script under `hooks/checks/`.

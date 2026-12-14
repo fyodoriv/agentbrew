@@ -1,0 +1,43 @@
+name: Rust agentbrew-hook
+
+# Tests the native hook entry point and builds its Linux release archive the
+# way the release job does. Docs: docs/hook-protocol.md "Native entry point".
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - rust/agentbrew-hook/**
+      - scripts/build-agentbrew-hook.sh
+      # The parity test runs these hook scripts both ways.
+      - hooks/lib/**
+      - hooks/checks/code-no-timestamps.sh
+      - hooks/checks/no-git-add-all.sh
+      - hooks/checks/git-strip-agent-attribution.sh
+      - .github/workflows/rust-agentbrew-hook.yml
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  controls:
+    name: agentbrew-hook tests and Linux release build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Unit and parity tests, with no network
+        run: cargo test --locked --offline --manifest-path rust/agentbrew-hook/Cargo.toml
+      - name: Build the Linux release archive as the release job does
+        run: |
+          rustup target add x86_64-unknown-linux-musl
+          archive="$(bash scripts/build-agentbrew-hook.sh 0.0.0 x86_64-unknown-linux-musl "$RUNNER_TEMP/out")"
+          tar -xzf "$archive" -C "$RUNNER_TEMP"
+          test "$("$RUNNER_TEMP/agentbrew-hook" --version)" = 0.0.0
+          # A static binary runs on any Linux distribution.
+          file "$RUNNER_TEMP/agentbrew-hook" | grep -E 'static(ally|-pie) linked'

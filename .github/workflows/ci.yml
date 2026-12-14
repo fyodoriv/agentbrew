@@ -4,20 +4,22 @@ name: CI
 # contributor runs before a push. Hosted on GitHub's standard runners, which
 # are free for public repositories. See docs/ci.md.
 #
+# Not on pull requests: there the merge check is the `local-gate` status that
+# scripts/local-gate.sh posts from the owner's Mac, and pr-lint.yml runs the
+# cheap checks. This full gate runs on each push to main and nightly, so a
+# local and hosted difference shows within a day.
+#
 # CI is Linux only: no job here may use a macOS runner
 # (src/docs/ci-workflows.test.ts). macOS coverage is the local gate and
 # macos-nightly.yml.
 #
 # Safety:
-# - No secrets are used. A fork PR gets a read-only token and no secrets.
+# - No secrets are used.
 # - The private-pattern leak gate cannot run here: its pattern file lives
 #   only on the owner's machine. The local pre-push gate stays the authority.
 # - Steps never print the environment.
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    branches: [main]
   push:
     branches: [main]
   schedule:
@@ -25,7 +27,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref && format('refs/heads/{0}', github.head_ref) || github.ref }}${{ github.event_name == 'push' && format('-push-{0}', github.sha) || '' }}
+  group: ${{ github.workflow }}-${{ github.ref }}${{ github.event_name == 'push' && format('-push-{0}', github.sha) || '' }}
   cancel-in-progress: ${{ github.event_name != 'push' }}
 
 permissions:

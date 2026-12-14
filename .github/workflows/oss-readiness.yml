@@ -1,8 +1,8 @@
 name: OSS Readiness
 
 # Dedicated job for the no-leak contract on github.com/fyodoriv/agentbrew,
-# the canonical repo. The main CI workflow
-# already runs the full vitest suite; this workflow is the cited gate in
+# the canonical repo. The full vitest suite runs in the local gate on a pull
+# request and in ci.yml on main; this workflow is the cited gate in
 # SECURITY.md (layer L4) and is the one humans reference when triaging
 # "why is my PR blocked?".
 

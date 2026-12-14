@@ -1,7 +1,7 @@
 # Sync cutover: applied-state check
 
-Issue: #1636. Script: [`revamp/applied_state_check.py`](../../revamp/applied_state_check.py).
-Test: [`src/revamp/applied-state-check.test.ts`](../../src/revamp/applied-state-check.test.ts).
+Issue: #1636. Script: [`applied_state_check.py`](applied_state_check.py).
+Test: [`src/revamp/applied-state-check.test.ts`](../src/revamp/applied-state-check.test.ts).
 
 ## Why
 

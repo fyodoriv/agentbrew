@@ -51,7 +51,7 @@ commands re-audit each repo once a month (`scripts/audit-due.sh`). Details:
 Common setup for every profile, beyond the table above: `AGENTS.md` (the
 agent-guide baseline sections) with a `CLAUDE.md` symlink, the
 `docs/README.md` map checked by `scripts/check-docs.sh`, `docs/decisions/`
-ADRs, `docs/plans/`, `Agentfile.yaml`, `.gitignore`, `.env.example`,
+ADRs, `Agentfile.yaml`, `.gitignore`, `.env.example`,
 `lefthook.yml` (secret scan, docs check, fast gate), and `scripts/check.sh`
 (`fast` per commit, full with e2e per PR).
 

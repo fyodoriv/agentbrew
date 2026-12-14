@@ -461,6 +461,19 @@ write a new draft for the user to review.
   not solve it. Write by API, then read the value back.
 - A connector reconnect runs at turn end. Re-check its status next turn before
   you call it fixed.
+- Live browser probe: a 200 from the CDP `/json/version` endpoint is not a
+  probe. It only proves the debug port answers. Load one small static URL in
+  a tab and run one `Runtime.evaluate` on it, each with a 15 s timeout.
+  - If the load hangs, list the browser's child processes
+    (`pgrep -lf -P <browser pid>`). With no
+    `--utility-sub-type=network.mojom.NetworkService` helper, the browser has
+    no network. Record "browser needs restart and a new sign-in" as a human
+    step at once, keep the criterion unverified, and stop retrying.
+  - Open new tabs with `Target.createTarget {background: true}` over the
+    browser socket, not a Playwright `newPage()` in a short-lived script. When
+    that script dies, its tab stays paused for good.
+  - One goal trusted `/json/version` and spent many tool calls on a browser
+    whose every page load hung, even for a static JSON file.
 - A research row that says a tool is "in use" or "verified" quotes a
   command from this session and its output, such as `<tool> --version`.
   Memory or a config file that mentions the tool is not proof: one plan

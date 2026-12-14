@@ -20,6 +20,9 @@
 # On success in run mode it prints "Run <workflow> (<id>) completed with 'success'",
 # the same line `gh run watch --exit-status` prints, so verify-before-completion
 # accepts it as hosted proof.
+# A job cancelled with 0 steps whose annotation says no hosted runner acquired
+# it prints "RUNNER CAPACITY: not a code failure; rerun with ..." in place of
+# "FAILED" (still exit 1: the check is red until the rerun passes).
 #
 # Runs under macOS /bin/bash 3.2. Test: bash ci-watch-fail-fast.test.sh
 
@@ -105,9 +108,34 @@ snapshot() {
   fi
 }
 
+# A job that GitHub cancelled before any step ran, because no hosted runner
+# took it, is not a code failure. Print the rerun line and return 0 when the
+# job is cancelled with 0 steps and an annotation says no runner acquired it.
+CAPACITY=0
+runner_capacity() { # name job link
+  local info conclusion steps run notes
+  info="$(gh api "repos/$REPO/actions/jobs/$2" -q '[.conclusion, (.steps // [] | length), .run_id] | @tsv' 2>/dev/null)" || return 1
+  IFS=$'\t' read -r conclusion steps run <<<"$info"
+  [ "$conclusion" = cancelled ] && [ "$steps" = 0 ] || return 1
+  # An empty list (a concurrency or manual cancel) stays FAILED; only an
+  # unreadable list falls back to "cancelled with 0 steps" as the signal.
+  if ! notes="$(gh api "repos/$REPO/check-runs/$2/annotations" -q '.[].message' 2>/dev/null)"; then
+    echo "RUNNER CAPACITY (likely): cancelled with 0 steps, annotations unreadable; rerun with gh run rerun ${run:-<run-id>} --failed --repo $REPO"
+  elif grep -qi 'not acquired by runner' <<<"$notes"; then
+    echo "RUNNER CAPACITY: not a code failure; rerun with gh run rerun ${run:-<run-id>} --failed --repo $REPO"
+  else
+    return 1
+  fi
+  echo "  job: $1"
+  [ -n "$3" ] && echo "  $3"
+  CAPACITY=1
+  return 0
+}
+
 # Print the failed log lines of one job, trimmed to the errors.
 print_failure() {
   local name="$1" job="$2" link="$3" log hits
+  [ -n "$job" ] && runner_capacity "$name" "$job" "$link" && return
   echo "FAILED: $name"
   [ -n "$link" ] && echo "  $link"
   if [ -z "$job" ]; then echo "  (no job log: open the link)"; return; fi
@@ -160,6 +188,10 @@ while :; do
       print_failure "$name" "$job" "$link"
       n=$(grep -c . <<<"$failed")
       [ "$n" -gt 1 ] && echo "($((n - 1)) more failed already; --rest lists them.)"
+      if [ "$CAPACITY" = 1 ]; then
+        echo "The run keeps going ($pending job(s) still running). No code fix is needed: rerun the job above once the run ends, then start a new watch."
+        exit 1
+      fi
       echo "The run keeps going ($pending job(s) still running). Fix this failure, then run the same command with --rest in the background, with a background timeout of at least $TIMEOUT s (this watcher's --timeout), to collect the other failures before you push."
       exit 1
     fi
@@ -170,6 +202,7 @@ while :; do
         while IFS=$'\t' read -r name job link; do
           [ -n "$name" ] && print_failure "$name" "$job" "$link"
         done <<<"$failed"
+        [ "$CAPACITY" = 1 ] && echo "Each RUNNER CAPACITY job above needs a rerun, not a code fix."
         echo "Fold every failure above into one fix, then push once."
         exit 1
       fi

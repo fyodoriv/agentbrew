@@ -581,6 +581,14 @@ Use `git add -- src/a.ts` or `git add -p`, check `git diff --cached`, then
 run `git commit -m "fix: handle empty input"`. The hook reads literal shell
 arguments. It does not expand variables or resolve Git aliases.
 
+## Keep commit hooks enabled
+
+Enable `no-commit-no-verify` to block `git commit -n` and
+`git commit --no-verify`. The Bash hook checks each literal Git command
+separately. It allows `git commit -m "fix: pass -n to head" && git log -n 3`
+because the first `-n` is message text and the second belongs to `git log`.
+It does not expand variables or resolve aliases.
+
 ## Guard Git calls from scripts
 
 Add `git-script-guard` to the machine overlay's `enabled:` list for

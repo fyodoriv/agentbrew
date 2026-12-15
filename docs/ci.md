@@ -330,6 +330,11 @@ it needs no network call for this. A TLS or network error (for example the x509 
 `OSS Readiness` check is listed and `CI` has not started. Before you merge, confirm with
 one `gh pr checks <n>` that no check is pending.
 
+When you watch a run ID, the watcher waits for GitHub to mark the run
+`completed` and list jobs before it reports success. It ignores CLI hints.
+It still reports the first failed job immediately. If the run stays pending
+until the timeout, the watcher exits with code 124.
+
 When the base keeps moving, run
 `python3 scripts/pr_readiness.py <number> --repo fyodoriv/agentbrew`.
 It merges the latest base into a behind PR and polls its checks again.

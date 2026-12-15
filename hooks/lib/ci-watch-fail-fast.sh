@@ -89,16 +89,18 @@ die_if_unreachable() { # gh-output
 }
 
 # One snapshot as TSV lines: name <TAB> state <TAB> job-id <TAB> link.
-# state is pass | fail | pending | skip.
+# Job states are pass | fail | pending | skip. Run mode adds a status row.
 snapshot() {
   if [ "$MODE" = run ]; then
-    gh run view "$TARGET" --repo "$REPO" --json jobs -q '.jobs[] |
+    gh run view "$TARGET" --repo "$REPO" --json jobs,status -q '
+      (["run", "status", .status] | @tsv),
+      (.jobs[] |
       [.name,
        (if .status != "completed" then "pending"
         elif (.conclusion == "success") then "pass"
         elif (.conclusion == "skipped" or .conclusion == "neutral") then "skip"
         else "fail" end),
-       (.databaseId|tostring), .url] | @tsv'
+       (.databaseId|tostring), .url] | @tsv)'
   else
     gh pr checks "$TARGET" --repo "$REPO" --json name,bucket,link -q '.[] |
       [.name,
@@ -173,14 +175,17 @@ while :; do
     if [ "$ERRORS" -ge 3 ]; then echo "ci-watch-fail-fast: gh failed 3 times in a row: $SNAP" >&2; exit 3; fi
   else
     ERRORS=0
-    total=0; pending=0; failed=""
+    total=0; pending=0; failed=""; run_status=""
     while IFS=$'\t' read -r name state job link; do
       [ -n "$name" ] || continue
-      total=$((total + 1))
       case "$state" in
+        status) run_status="$job"; continue ;;
+        pass|skip) ;;
         pending) pending=$((pending + 1)) ;;
         fail) failed="$failed$name"$'\t'"$job"$'\t'"$link"$'\n' ;;
+        *) continue ;; # Ignore gh hints on stderr.
       esac
+      total=$((total + 1))
     done <<<"$SNAP"
 
     if [ -n "$failed" ] && [ "$REST" = 0 ]; then
@@ -196,7 +201,8 @@ while :; do
       exit 1
     fi
 
-    if [ "$total" -gt 0 ] && [ "$pending" = 0 ]; then
+    if [ "$total" -gt 0 ] && [ "$pending" = 0 ] &&
+       { [ "$MODE" = pr ] || [ "$run_status" = completed ]; }; then
       if [ -n "$failed" ]; then
         echo "All jobs finished. $(grep -c . <<<"$failed") failed:"
         while IFS=$'\t' read -r name job link; do

@@ -34,7 +34,9 @@ case "$*" in
     id="${2%/annotations}"; id="${id##*/}"
     [ -f "$FIX/annotations-$id.fail" ] && { echo "HTTP 403" >&2; exit 1; }
     if [ -f "$FIX/annotations-$id.json" ]; then cat "$FIX/annotations-$id.json"; else echo '[]'; fi | jq -r "$q" ;;
-  "run view"*"--json jobs"*) next jobs | jq -r "$q" ;;
+  "run view"*"--json jobs"*)
+    if [ -f "$FIX/hint" ]; then cat "$FIX/hint" >&2; fi
+    next jobs | jq -r "$q" ;;
   "run view"*) echo '{"workflowName":"CI","headSha":"abc123","attempt":1}' | jq -r "$q" ;;
   "pr checks"*) next checks | jq -r "$q" ;;
   "pr view"*) echo '{"headRefOid":"abc123"}' | jq -r "$q" ;;
@@ -76,8 +78,8 @@ fresh() { FIX="$ROOT/$1"; mkdir -p "$FIX"; }
 
 # 1. First failure: exits on the first failed job while another still runs.
 fresh first
-echo "{\"jobs\":[$(job A in_progress '' 11),$(job B in_progress '' 12)]}" >"$FIX/jobs-1.json"
-echo "{\"jobs\":[$(job A completed failure 11),$(job B in_progress '' 12)]}" >"$FIX/jobs-2.json"
+echo "{\"status\":\"in_progress\",\"jobs\":[$(job A in_progress '' 11),$(job B in_progress '' 12)]}" >"$FIX/jobs-1.json"
+echo "{\"status\":\"in_progress\",\"jobs\":[$(job A completed failure 11),$(job B in_progress '' 12)]}" >"$FIX/jobs-2.json"
 run_case "first failure" 1 "run=1234567 workflow=CI head=abc123 attempt=1" "FAILED: A" \
   "AssertionError: expected 406 to be less than 400" "FAIL  src/a.test.ts" "1 job(s) still running" "--rest in the background" \
   "background timeout of at least 2700 s" -- 1234567
@@ -85,13 +87,13 @@ run_case "first failure" 1 "run=1234567 workflow=CI head=abc123 attempt=1" "FAIL
 
 # 2. --rest waits for every job, then lists all failures in one list.
 fresh rest
-echo "{\"jobs\":[$(job A completed failure 11),$(job B in_progress '' 12)]}" >"$FIX/jobs-1.json"
-echo "{\"jobs\":[$(job A completed failure 11),$(job B completed timed_out 12),$(job C completed success 13)]}" >"$FIX/jobs-2.json"
+echo "{\"status\":\"in_progress\",\"jobs\":[$(job A completed failure 11),$(job B in_progress '' 12)]}" >"$FIX/jobs-1.json"
+echo "{\"status\":\"completed\",\"jobs\":[$(job A completed failure 11),$(job B completed timed_out 12),$(job C completed success 13)]}" >"$FIX/jobs-2.json"
 run_case "rest lists all" 1 "All jobs finished. 2 failed:" "FAILED: A" "FAILED: B" "one fix" -- --rest 1234567
 
 # 3. All green: exit 0 with the line verify-before-completion accepts.
 fresh green
-echo "{\"jobs\":[$(job A completed success 11),$(job B completed skipped 12)]}" >"$FIX/jobs-1.json"
+echo "{\"status\":\"completed\",\"jobs\":[$(job A completed success 11),$(job B completed skipped 12)]}" >"$FIX/jobs-1.json"
 run_case "all pass" 0 "Run CI (1234567) completed with 'success'" -- 1234567
 
 # 4. PR mode: one early green read is not enough when a slower check registers later.
@@ -109,15 +111,30 @@ run_case "pr green" 0 "All 2 checks on PR 1373 passed." -- 1373
 
 # 6. Hard timeout.
 fresh slow
-echo "{\"jobs\":[$(job A in_progress '' 11)]}" >"$FIX/jobs-1.json"
+echo "{\"status\":\"in_progress\",\"jobs\":[$(job A in_progress '' 11)]}" >"$FIX/jobs-1.json"
 run_case "timeout" 124 "timed out" -- --timeout 0 1234567
+
+# A pending run can have no jobs while gh prints a multi-line hint.
+fresh backlog
+echo '{"status":"pending","jobs":[]}' >"$FIX/jobs-1.json"
+printf 'hint: waiting for jobs\nhint: try gh event listen\n' >"$FIX/hint"
+run_case "pending with hints" 124 "timed out" "!completed with 'success'" -- --timeout 0 1234567
+
+# Even a completed run needs a real job. Hints cannot supply one.
+echo '{"status":"completed","jobs":[]}' >"$FIX/jobs-1.json"
+run_case "empty with hints" 124 "timed out" "!completed with 'success'" -- --timeout 0 1234567
+
+# GitHub may still add jobs after the visible ones pass.
+fresh registering
+echo "{\"status\":\"in_progress\",\"jobs\":[$(job A completed success 11)]}" >"$FIX/jobs-1.json"
+run_case "run still active" 124 "timed out" "!completed with 'success'" -- --timeout 0 1234567
 
 # 7. No --repo: the watcher reads the repo from the git origin, with no
 #    network call (the fake gh fails `gh repo view`, as the sandbox does).
 for origin in https://github.com/o/r.git git@github.com:o/r.git; do
   fresh "origin-${origin%%:*}"
   git init -q "$FIX/repo" && git -C "$FIX/repo" remote add origin "$origin"
-  echo "{\"jobs\":[$(job A completed success 11)]}" >"$FIX/jobs-1.json"
+  echo "{\"status\":\"completed\",\"jobs\":[$(job A completed success 11)]}" >"$FIX/jobs-1.json"
   REPO_ARGS="" CWD="$FIX/repo" run_case "origin $origin" 0 "repo=o/r run=1234567" "completed with 'success'" -- 1234567
 done
 
@@ -128,7 +145,7 @@ REPO_ARGS="" CWD="$FIX/plain" run_case "no origin" 3 "--repo OWNER/REPO 1234567"
 
 # 9. A TLS error exits 3 at once with the cause named, even with a long interval.
 fresh tls
-echo "{\"jobs\":[$(job A in_progress '' 11)]}" >"$FIX/jobs-1.json"
+echo "{\"status\":\"in_progress\",\"jobs\":[$(job A in_progress '' 11)]}" >"$FIX/jobs-1.json"
 t0=$SECONDS
 FAKE_GH_FAIL='Post "https://api.github.com/graphql": tls: failed to verify certificate: x509: OSStatus -26276' \
   run_case "tls" 3 "cannot reach GitHub" "x509" "outside the agent sandbox" -- --interval 20 1234567
@@ -138,7 +155,7 @@ FAKE_GH_FAIL='Post "https://api.github.com/graphql": tls: failed to verify certi
 #     annotation (runs 47372063215 and 47372139525) print RUNNER CAPACITY.
 NOT_ACQUIRED='[{"message":"The job was not acquired by Runner of type hosted even after multiple attempts"}]'
 fresh capacity
-echo "{\"jobs\":[$(job A completed cancelled 11),$(job B in_progress '' 12)]}" >"$FIX/jobs-1.json"
+echo "{\"status\":\"in_progress\",\"jobs\":[$(job A completed cancelled 11),$(job B in_progress '' 12)]}" >"$FIX/jobs-1.json"
 echo '{"conclusion":"cancelled","steps":[],"run_id":1234567}' >"$FIX/job-11.json"
 echo "$NOT_ACQUIRED" >"$FIX/annotations-11.json"
 run_case "runner capacity" 1 "RUNNER CAPACITY: not a code failure; rerun with gh run rerun 1234567 --failed" \
@@ -153,20 +170,20 @@ run_case "pr runner capacity" 1 "RUNNER CAPACITY: not a code failure; rerun with
 
 # 12. A cancel with 0 steps and no annotation (concurrency, manual) stays FAILED.
 fresh concurrency
-echo "{\"jobs\":[$(job A completed cancelled 11)]}" >"$FIX/jobs-1.json"
+echo "{\"status\":\"completed\",\"jobs\":[$(job A completed cancelled 11)]}" >"$FIX/jobs-1.json"
 echo '{"conclusion":"cancelled","steps":[],"run_id":1234567}' >"$FIX/job-11.json"
 run_case "plain cancel" 1 "FAILED: A" "!RUNNER CAPACITY" -- 1234567
 
 # 13. Unreadable annotations fall back to "cancelled with 0 steps" as the signal.
 fresh noannotations
-echo "{\"jobs\":[$(job A completed cancelled 11)]}" >"$FIX/jobs-1.json"
+echo "{\"status\":\"completed\",\"jobs\":[$(job A completed cancelled 11)]}" >"$FIX/jobs-1.json"
 echo '{"conclusion":"cancelled","steps":[],"run_id":1234567}' >"$FIX/job-11.json"
 touch "$FIX/annotations-11.fail"
 run_case "annotations unreadable" 1 "RUNNER CAPACITY (likely): cancelled with 0 steps" "needs a rerun" "!FAILED: A" -- --rest 1234567
 
 # 14. A cancel after steps ran is a real failure: no annotation read.
 fresh cancelsteps
-echo "{\"jobs\":[$(job A completed cancelled 11)]}" >"$FIX/jobs-1.json"
+echo "{\"status\":\"completed\",\"jobs\":[$(job A completed cancelled 11)]}" >"$FIX/jobs-1.json"
 echo '{"conclusion":"cancelled","steps":[{"name":"x"}],"run_id":1234567}' >"$FIX/job-11.json"
 echo "$NOT_ACQUIRED" >"$FIX/annotations-11.json"
 run_case "cancel after steps" 1 "FAILED: A" "!RUNNER CAPACITY" -- 1234567

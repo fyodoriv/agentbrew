@@ -563,6 +563,17 @@ transcript in batches, so a contract printed 6 to 8 seconds earlier was
 often not on disk yet, and real contracts were blocked. A hook cannot wait
 that long (the hook timeout is 5 s).
 
+## Stage files by name
+
+Enable `no-git-add-all` to avoid staging another agent's edits in a shared
+checkout. The Bash hook blocks `git add` with `-A`, `--all`, `-u`, `--update`,
+or a path of `.`, `./`, or `:/`. It also blocks `git commit -a`, `-am`, and
+`--all`. Git options such as `-C` can precede the subcommand.
+
+Use `git add -- src/a.ts` or `git add -p`, check `git diff --cached`, then
+run `git commit -m "fix: handle empty input"`. The hook reads literal shell
+arguments. It does not expand variables or resolve Git aliases.
+
 ## Guard Git calls from scripts
 
 Add `git-script-guard` to the machine overlay's `enabled:` list for

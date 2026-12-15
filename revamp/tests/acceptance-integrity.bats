@@ -1911,6 +1911,20 @@ features() { printf '%s\n' '# fixture inventory' 'feeds' 'alerts' >"$REVAMP_JOB_
   [ "$status" -eq 0 ]
 }
 
+@test "S16 green: the gauge counts every listed feature from the same Markdown record" {
+  metrics_fixture
+  cp "$REAL_DIR/data/job-search-features.txt" "$REVAMP_JOB_FEATURES"
+  local listed
+  listed="$(grep -v '^[[:space:]]*#' "$REVAMP_JOB_FEATURES" | grep .)"
+  parity 'candidate: career-ops@abc1234' "$(printf '%s\n' "$listed" | sed 's/.*/| & | pass |/')"
+  run story_S16
+  [ "$status" -eq 0 ]
+  REVAMP_GAUGES='job_search_parity_pass|S16|features|up|features_listed' run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  gauge job_search_parity_pass | jq -e --argjson n "$(grep -c . <<<"$listed")" \
+    '.readable == true and .value == $n and .target == $n and .success_met == true'
+}
+
 @test "S16 unavailable evidence: an unreadable parity record is incomplete" {
   features; parity '| feeds | pass |'; rm "$T/apps/careerbrew/docs/job-search-parity.md"
   run story_S16
@@ -3857,7 +3871,7 @@ gauge() { # name -> its properties from the last dry run
   printf 'env\tresult\n' >"$T/agents.tsv"
   printf 'id\tanswer\tsource\tdue\ttrigger\nD8\tx\tpending owner\ton trigger\ta pivot fired\nD9\ty\tpending owner\t-\t-\n' >"$REVAMP_DECISIONS"
   stub gh <<<'printf "[{\"number\":7,\"body\":\"Hypothesisx Measurementx Successx Pivotx Anchorx\"}]\n"'
-  REVAMP_PARITY_RECORD="$T/none.tsv" REVAMP_APPS="$T/apps" REVAMP_TASKS_APPS=comic-studio \
+  REVAMP_APPS="$T/apps" REVAMP_TASKS_APPS=comic-studio \
     REVAMP_MANIFEST="$T/manifest.tsv" REVAMP_AGENT_MATRIX="$T/agents.tsv" REVAMP_GAUGES='job_search_parity_pass|S16|features|up|0
 apps_with_npm_tasks_md|S07|apps|down|0
 core_rows_old_path_left|S18|rows|down|0
@@ -4256,14 +4270,17 @@ owner_decisions_open|health|decisions|down|0' run_metrics --dry-run
 
 @test "counts preserve evidence and identity: five copies of one parity feature count once" {
   metrics_fixture
-  printf 'feature\tresult\nfeeds\tpass\nfeeds\tpass\nfeeds\tpass\nfeeds\tpass\nfeeds\tpass\nalerts\tpass\n' >"$T/parity.tsv"
-  REVAMP_PARITY_RECORD="$T/parity.tsv" REVAMP_GAUGES='job_search_parity_pass|S16|features|up|0' run_metrics --dry-run
+  features
+  commit_files "$T/apps/careerbrew" docs/job-search-parity.tsv
+  printf 'feeds\tpass\n' >"$T/apps/careerbrew/docs/job-search-parity.tsv"
+  parity 'candidate: x' '| feeds | pass |' '| FEEDS | PASS |' '|feeds|pass|' '| feeds | pass |' '| feeds | pass |' '| alerts | pass |'
+  REVAMP_GAUGES='job_search_parity_pass|S16|features|up|features_listed' run_metrics --dry-run
   [ "$status" -eq 0 ]
   gauge job_search_parity_pass | jq -e '.readable == true and .value == 2'
-  # a valid record with one pass row per feature is unchanged
-  printf 'feature\tresult\nfeeds\tpass\nalerts\tpass\n' >"$T/parity.tsv"
-  REVAMP_PARITY_RECORD="$T/parity.tsv" REVAMP_GAUGES='job_search_parity_pass|S16|features|up|0' run_metrics --dry-run
-  gauge job_search_parity_pass | jq -e '.readable == true and .value == 2'
+  # An unrelated feature cannot stand in for a missing one.
+  parity 'candidate: x' '| feeds | pass |' '| other | pass |' '| # fixture inventory | pass |'
+  REVAMP_GAUGES='job_search_parity_pass|S16|features|up|features_listed' run_metrics --dry-run
+  gauge job_search_parity_pass | jq -e '.value == 1 and .success_met == false'
 }
 
 # --------------------------------------- tripwires at unrounded boundaries
@@ -4416,10 +4433,10 @@ posthog_run() { # suite revision: a local send record for r123 and the same rows
   metrics_fixture
   # S16: the target is every feature in the inventory. S10: the target is the hook total.
   printf '# inventory\nfeeds\nalerts\nowner criteria\n' >"$T/features.txt"
-  printf 'feature\tresult\nfeeds\tpass\nalerts\tpass\n' >"$T/parity.tsv"
+  parity 'candidate: x' '| feeds | pass |' '| alerts | pass |'
   mkdir -p "$T/home/.claude"
   printf '{"hooks":{"PreToolUse":[{"hooks":[{"command":"agentbrew-hook a"},{"command":"bash b.sh"},{"command":"bash c.sh"}]}]}}\n' >"$T/home/.claude/settings.json"
-  REVAMP_JOB_FEATURES="$T/features.txt" REVAMP_PARITY_RECORD="$T/parity.tsv" run_metrics --dry-run
+  REVAMP_JOB_FEATURES="$T/features.txt" run_metrics --dry-run
   [ "$status" -eq 0 ]
   gauge job_search_parity_pass | jq -e '.value == 2 and .target == 3 and .success_met == false'
   gauge claude_hook_commands_native | jq -e '.value == 1 and .target == 3 and .success_met == false'
@@ -4434,12 +4451,12 @@ posthog_run() { # suite revision: a local send record for r123 and the same rows
   gauge owner_decisions_open | jq -e '.target == "count_only" and (has("success_met") | not)'
   # all native, all at parity: both targets are met
   printf '{"hooks":{"PreToolUse":[{"hooks":[{"command":"agentbrew-hook a"},{"command":"agentbrew-hook b"}]}]}}\n' >"$T/home/.claude/settings.json"
-  printf 'feature\tresult\nfeeds\tpass\nalerts\tpass\nowner criteria\tpass\n' >"$T/parity.tsv"
-  REVAMP_JOB_FEATURES="$T/features.txt" REVAMP_PARITY_RECORD="$T/parity.tsv" run_metrics --dry-run
+  parity 'candidate: x' '| feeds | pass |' '| alerts | pass |' '| owner criteria | pass |'
+  REVAMP_JOB_FEATURES="$T/features.txt" run_metrics --dry-run
   gauge job_search_parity_pass | jq -e '.value == 3 and .target == 3 and .success_met == true'
   gauge claude_hook_commands_native | jq -e '.value == 2 and .target == 2 and .success_met == true'
   # A target that cannot be read keeps its label; it is never sent as 0.
-  REVAMP_JOB_FEATURES="$T/none.txt" REVAMP_PARITY_RECORD="$T/parity.tsv" run_metrics --dry-run
+  REVAMP_JOB_FEATURES="$T/none.txt" run_metrics --dry-run
   gauge job_search_parity_pass | jq -e '.value == 3 and .target == "features_listed" and (has("success_met") | not)'
   # No gauge with a trend or count rule in METRICS.md keeps a numeric target in the table.
   local numeric

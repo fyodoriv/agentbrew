@@ -1932,23 +1932,41 @@ story_S15() {
   if [ "$rc" -eq 2 ]; then incomplete "backups: $why"; else red "backups do not run through restic yet: $why"; fi
 }
 
+job_search_parity_record() {
+  local files f
+  need_repo "$CAREERBREW" || return
+  files="$(git -C "$CAREERBREW" ls-files 2>&1)" || { incomplete "git ls-files failed in careerbrew"; return; }
+  f="$(grep -iE '(job-?search.*parity|parity.*job-?search).*\.md$' <<<"$files" | head -1)"
+  [ -n "$f" ] || { red "careerbrew has no job-search parity record"; return; }
+  [ -r "$CAREERBREW/$f" ] || { incomplete "parity record $f is tracked but not readable"; return; }
+  printf '%s\n' "$f"
+}
+
+# Print each passing Markdown feature once, using S16's case-insensitive match.
+job_search_passes() {
+  awk -F'|' '
+    /^\|/ && NF >= 4 && tolower($3) ~ /^[[:space:]]*pass[[:space:]]*$/ {
+      feature = tolower($2)
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", feature)
+      if (feature != "" && !seen[feature]++) print feature
+    }
+  ' "$CAREERBREW/$1" || incomplete "cannot read parity record $1"
+}
+
 # The parity record names the candidate revision and has a pass row for every
 # feature in data/job-search-features.txt, and no fail row.
 story_S16() {
-  need_repo "$CAREERBREW" || return
-  local files f feats feat fail
+  local f feats feat fail passes
   [ -r "$JOB_FEATURES" ] || { incomplete "no job-search feature inventory at $JOB_FEATURES"; return; }
   feats="$(grep -v '^[[:space:]]*#' "$JOB_FEATURES" | grep .)"
   [ -n "$feats" ] || { incomplete "the job-search feature inventory is empty"; return; }
-  files="$(git -C "$CAREERBREW" ls-files 2>&1)" || { incomplete "git ls-files failed in careerbrew"; return; }
-  f="$(grep -iE 'job-?search.*parity|parity.*job-?search' <<<"$files" | head -1)"
-  [ -n "$f" ] || { red "careerbrew has no job-search parity record"; return; }
-  [ -r "$CAREERBREW/$f" ] || { incomplete "parity record $f is tracked but not readable"; return; }
+  f="$(job_search_parity_record)" || return
   grep -qiE '^candidate( revision)?:[[:space:]]*[^[:space:]]+' "$CAREERBREW/$f" || { red "parity record $f names no candidate revision"; return; }
   fail="$(grep -ciE '\|[[:space:]]*fail[[:space:]]*\|' "$CAREERBREW/$f")"
   [ "$fail" -eq 0 ] || { red "parity record $f has $fail fail rows"; return; }
+  passes="$(job_search_passes "$f")" || return
   while IFS= read -r feat; do
-    grep -qiE "^\|[[:space:]]*${feat}[[:space:]]*\|[[:space:]]*pass[[:space:]]*\|" "$CAREERBREW/$f" \
+    grep -Fqix -- "$feat" <<<"$passes" \
       || { red "parity record $f has no pass row for: $feat"; return; }
   done <<<"$feats"
 }

@@ -694,14 +694,20 @@ export function getSourceCachePath(source: Source, options?: { sha?: string }): 
   }
 }
 
+/**
+ * Index every item in a source. Throws when the source cannot be read (a
+ * missing local folder, or a git probe that fails or times out), so a caller
+ * never saves an empty index over the last good one.
+ */
 export function indexSource(source: Source, options?: { sha?: string }): SourceItem[] {
   if (source.type === "local") {
     const localPath = resolveLocalPath(source.url);
+    if (!existsSync(localPath)) throw new Error(`local source folder not found: ${localPath}`);
     applySourceManifest(source, localPath);
     return scanDirectoryForAllTypes(localPath);
   }
 
-  if (!checkGitAvailable()) return [];
+  if (!checkGitAvailable()) throw new Error("git is not available (`git --version` failed or timed out)");
   const cachePath = cloneOrPull(source, options);
   if (cachePath) {
     applySourceManifest(source, cachePath);

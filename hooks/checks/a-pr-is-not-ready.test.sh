@@ -105,6 +105,16 @@ env -u BASH_ENV -u ENV DOTFILES_DIR="$TMP" PATH="$TMP/bin:$PATH" MOCK_GH_ARGS="$
 if grep -q -- "7 --repo octo/repo" "$TMP/gh.args"; then PASS=$((PASS + 1)); else
   FAIL=$((FAIL + 1)); FAIL_DETAILS+=("Test 10 (own --repo): gh args were: $(cat "$TMP/gh.args")"); fi
 
+# Test 10b: a PR command without --repo still blocks a red PR under macOS
+# /bin/bash 3.2, where an empty array expansion under `set -u` is unbound.
+T_NOREPO="$(mk_transcript norepo.jsonl 'gh pr ready 123')"
+hook_bash=/bin/bash
+[ -x "$hook_bash" ] || hook_bash=bash
+assert_exit_code "Test 10b (no --repo, failing CI, $hook_bash → block)" 2 \
+  "$(env -u BASH_ENV -u ENV DOTFILES_DIR="$TMP" PATH="$TMP/bin:$PATH" \
+    MOCK_GH_OUTPUT='{"statusCheckRollup":[{"conclusion":"FAILURE"}],"mergeStateStatus":"CLEAN"}' \
+    bash -c "printf '%s' '$(stop_input "$T_NOREPO")' | $hook_bash '$SCRIPT' >/dev/null 2>&1; echo \$?" | tail -1)"
+
 # Test 11: a merged PR is done, whatever GitHub reports as its merge state.
 assert_exit_code "Test 11 (merged PR → allow)" 0 \
   "$(run_mocked "$(stop_input "$T_READY")" '{"state":"MERGED","statusCheckRollup":[],"mergeStateStatus":"DIRTY","mergeable":"CONFLICTING"}')"

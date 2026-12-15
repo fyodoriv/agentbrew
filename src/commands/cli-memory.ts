@@ -527,7 +527,11 @@ export function registerMemoryCommands(program: Command): void {
       if (options.json) printJson(result);
       else {
         for (const action of result.actions) {
-          console.log(`${action.action} ${action.key}`);
+          console.log(
+            action.action === "skip"
+              ? `not stored ${action.key} (similar to ${action.similarTo})`
+              : `${action.action} ${action.key}`,
+          );
         }
       }
     });

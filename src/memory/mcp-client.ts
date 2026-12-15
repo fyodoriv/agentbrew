@@ -293,6 +293,18 @@ export class McpToolError extends Error {
   }
 }
 
+/**
+ * Upstream refused a store as a semantic duplicate of another memory. Nothing
+ * was stored, and the similar memory belongs to someone else (often the user),
+ * so callers must never adopt or overwrite it.
+ */
+export class MemoryStoreSimilarError extends Error {
+  constructor(readonly similarTo: string) {
+    super(`not stored (similar to ${similarTo})`);
+    this.name = "MemoryStoreSimilarError";
+  }
+}
+
 function parseMcpResult(response: Response, body: string, toolName?: string): unknown {
   if (!response.ok) throw new Error(`MCP HTTP ${response.status}`);
   if (!body.trim()) return undefined;
@@ -674,8 +686,6 @@ function memoryIdFromContentBlock(block: unknown): string | undefined {
   if (typeof text !== "string") return undefined;
   const stored = text.match(/Memory stored successfully \(hash: ([a-f0-9]+)\)/i);
   if (stored?.[1]) return stored[1];
-  const duplicate = text.match(/similar to ([a-f0-9]+)/i);
-  if (duplicate?.[1]) return duplicate[1];
   const genericHash = text.match(/\bhash(?:\s+is|:)?\s*([a-f0-9]{16,})\b/i);
   if (genericHash?.[1]) return genericHash[1];
   try {
@@ -772,6 +782,7 @@ function isBootstrapProfileText(text: string): boolean {
 }
 
 const DUPLICATE_STORE = /duplicate content detected/i;
+const SIMILAR_STORE = /similar to ([a-f0-9]+)/i;
 const PLAIN_TEXT_ERROR = /^\s*Error\b/i;
 const PLAIN_TEXT_UPDATE_FAILURE = /^\s*(?:Error|Failed)\b/i;
 
@@ -787,7 +798,8 @@ function throwOnPlainTextFailure(tool: string, result: unknown, pattern: RegExp)
 
 /**
  * Upstream 12.9.0 reports a duplicate store as isError. It is the one soft
- * outcome: the content is already stored, so memoryStore recovers its ID.
+ * outcome: memoryStore recovers the ID of an exact match, and reports a
+ * semantic duplicate as not stored.
  */
 async function allowDuplicateStore(call: Promise<unknown>): Promise<unknown> {
   try {
@@ -911,15 +923,19 @@ export function createFetchMemoryMcpClient(options: FetchMemoryMcpClientOptions 
       const result = await allowDuplicateStore(
         post("tools/call", { name: "memory_store", arguments: argumentsPayload }),
       );
+      const text = toolResultText(result);
+      const similar = DUPLICATE_STORE.test(text) ? text.match(SIMILAR_STORE) : null;
+      if (similar?.[1]) throw new MemoryStoreSimilarError(similar[1]);
       const memoryId = extractMemoryId(result);
       if (memoryId) return memoryId;
-      const text = toolResultText(result);
       if (DUPLICATE_STORE.test(text)) {
         const rows = await this.memorySearch(content.slice(0, 180), "exact");
-        const exact = rows.find((row) => row.content.trim() === content.trim()) ?? rows[0];
+        // Adopt only a row with the same content. A row without a pack tag may
+        // be the user's own memory, so keep its earlier version.
+        const exact = rows.find((row) => row.content.trim() === content.trim());
         if (exact?.id) {
-          await this.memoryUpdate(exact.id, content, tags, { versioned: false });
-          return exact.id;
+          const packRow = exact.tags.some((tag) => tag.startsWith("pack:id:"));
+          return (await this.memoryUpdate(exact.id, content, tags, { versioned: !packRow })) ?? exact.id;
         }
       }
       return undefined;

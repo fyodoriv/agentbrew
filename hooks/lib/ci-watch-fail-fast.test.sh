@@ -15,6 +15,9 @@ cat >"$ROOT/bin/gh" <<'FAKE'
 echo "$*" >>"$FIX/calls"
 # FAKE_GH_FAIL makes every call fail with that stderr line (a TLS error, say).
 [ -n "${FAKE_GH_FAIL:-}" ] && { echo "$FAKE_GH_FAIL" >&2; exit 1; }
+# $FIX/snap-fail makes only the jobs or checks reads fail, with its text on stderr.
+case "$*" in "run view"*"--json jobs"*|"pr checks"*)
+  [ -f "$FIX/snap-fail" ] && { cat "$FIX/snap-fail" >&2; exit 1; } ;; esac
 q=""; args=("$@")
 for ((i = 0; i < ${#args[@]}; i++)); do [ "${args[$i]}" = "-q" ] && q="${args[$((i + 1))]}"; done
 next() { # kind
@@ -38,7 +41,9 @@ case "$*" in
     if [ -f "$FIX/hint" ]; then cat "$FIX/hint" >&2; fi
     next jobs | jq -r "$q" ;;
   "run view"*) echo '{"workflowName":"CI","headSha":"abc123","attempt":1}' | jq -r "$q" ;;
-  "pr checks"*) next checks | jq -r "$q" ;;
+  "pr checks"*)
+    if [ -f "$FIX/hint" ]; then cat "$FIX/hint" >&2; fi
+    next checks | jq -r "$q" ;;
   "pr view"*) echo '{"headRefOid":"abc123"}' | jq -r "$q" ;;
   *) echo "fake gh: unexpected $*" >&2; exit 1 ;;
 esac
@@ -123,6 +128,22 @@ run_case "pending with hints" 124 "timed out" "!completed with 'success'" -- --t
 # Even a completed run needs a real job. Hints cannot supply one.
 echo '{"status":"completed","jobs":[]}' >"$FIX/jobs-1.json"
 run_case "empty with hints" 124 "timed out" "!completed with 'success'" -- --timeout 0 1234567
+
+# gh stderr is never read as a job row, even when a line has the row's shape
+# (#2030): a PR with no checks yet waits instead of passing.
+fresh prhint
+echo '[]' >"$FIX/checks-1.json"
+printf 'hint: waiting for checks\nhint\tpass\t\t\n' >"$FIX/hint"
+run_case "pr hints" 124 "timed out" "!checks on PR" -- --timeout 1 1373
+printf 'hint\tpass\t\t\n' >"$FIX/hint"
+echo '{"status":"completed","jobs":[]}' >"$FIX/jobs-1.json"
+run_case "run row-shaped hint" 124 "timed out" "!completed with 'success'" -- --timeout 0 1234567
+
+# A TLS error in the loop (stderr only) still stops at once with its cause.
+fresh looptls
+echo '[]' >"$FIX/checks-1.json"
+echo 'Get "https://api.github.com/graphql": dial tcp: i/o timeout' >"$FIX/snap-fail"
+run_case "loop tls" 3 "cannot reach GitHub" "dial tcp" -- 1373
 
 # GitHub may still add jobs after the visible ones pass.
 fresh registering

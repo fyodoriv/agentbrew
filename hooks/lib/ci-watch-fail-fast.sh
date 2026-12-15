@@ -17,6 +17,7 @@
 #
 # Exit codes: 0 every check passed; 1 a check failed; 124 timeout; 3 gh error.
 # A TLS or network error (as in an agent sandbox) exits 3 at once, with the cause.
+# gh stderr (hints, warnings) is kept apart from the job rows: it never counts as a job.
 # On success in run mode it prints "Run <workflow> (<id>) completed with 'success'",
 # the same line `gh run watch --exit-status` prints, so verify-before-completion
 # accepts it as hosted proof.
@@ -165,11 +166,18 @@ else
 fi
 echo "ci-watch-fail-fast: repo=$REPO $RECEIPT mode=$([ "$REST" = 1 ] && echo rest || echo first-failure)"
 
+# gh stderr (hints, warnings) goes to its own file, never into the job rows,
+# so no stderr line can count as a job (#2030). It is read only on error.
+# Lifecycle: one file per watcher process, removed on exit.
+SNAP_ERR="$(mktemp "${TMPDIR:-/tmp}/ci-watch-stderr.XXXXXX")" || { echo "ci-watch-fail-fast: mktemp failed" >&2; exit 3; }
+trap 'rm -f "$SNAP_ERR"' EXIT
+
 START=$SECONDS
 ERRORS=0
 LAST_ALL_PASS=""
 while :; do
-  if ! SNAP="$(snapshot 2>&1)"; then
+  if ! SNAP="$(snapshot 2>"$SNAP_ERR")"; then
+    SNAP="$(cat "$SNAP_ERR")${SNAP:+$'\n'$SNAP}"
     die_if_unreachable "$SNAP"
     ERRORS=$((ERRORS + 1))
     if [ "$ERRORS" -ge 3 ]; then echo "ci-watch-fail-fast: gh failed 3 times in a row: $SNAP" >&2; exit 3; fi
@@ -183,7 +191,7 @@ while :; do
         pass|skip) ;;
         pending) pending=$((pending + 1)) ;;
         fail) failed="$failed$name"$'\t'"$job"$'\t'"$link"$'\n' ;;
-        *) continue ;; # Ignore gh hints on stderr.
+        *) continue ;; # Count only the known states.
       esac
       total=$((total + 1))
     done <<<"$SNAP"

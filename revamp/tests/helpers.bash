@@ -164,7 +164,11 @@ need_repo() {
     || incomplete "repo not found or not readable: $1"
 }
 
-scratch() { mktemp -d "${TMPDIR:-/tmp}/revamp.XXXXXX" 2>/dev/null || incomplete "cannot make a scratch folder"; }
+scratch() {
+  # Avoid a doubled slash in HOME that Path.home() would collapse.
+  local base="${TMPDIR:-/tmp}"
+  mktemp -d "${base%/}/revamp.XXXXXX" 2>/dev/null || incomplete "cannot make a scratch folder"
+}
 
 need_cmd() { command -v "$1" >/dev/null 2>&1 || incomplete "$1 is not installed, so this cannot be checked"; }
 

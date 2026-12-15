@@ -132,6 +132,27 @@ the loop. In a goal run:
   still exits 0, and writes a benchmark with 0% pass rates and "Delta +0.00".
   Treat that line or a run count of 0 as a failed benchmark, not a result.
 
+## Goal record
+
+Every finished goal leaves one line in the goal record,
+`~/.local/state/agentbrew/goal-retros.jsonl`. Revamp story S02 and the
+`goals_zero_skill_edits_28d` gauge read it: a good goal ends with no skill or
+eval edit. After the `Goal result:` line is in the retro file, run:
+
+`python3 <run-goal source>/scripts/record-goal.py --retro <retro file> --skill-edits N`
+
+- `N` counts the skills used whose retro line is a commit, a PR, a
+  `weekly batch` entry or a task. `goal met, no edit` and
+  `host-served, no source` lines count 0.
+- The script takes the goal id (first 8 characters of the session id) from
+  the file name and the outcome from `Goal result:`: `met` is `success`,
+  `partly met` is `partial`, `blocked` is `blocked`. It never writes the goal
+  text.
+- It writes nothing and exits 1 while the result is `in progress` or
+  missing. Run it again on a resumed goal: it replaces that goal's line.
+- Without a retro file (another agent host), pass
+  `--goal <short id> --outcome success|partial|blocked` instead of `--retro`.
+
 ## 6. Remember
 
 If the agent has a memory tool, store the reusable lessons: decisions with

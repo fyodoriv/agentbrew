@@ -2097,19 +2097,23 @@ age_days() {
 REPORT_LIMIT_H=16
 REPORT_LIMIT_S=$((REPORT_LIMIT_H * 3600))
 report_slots() {
-  TZ="${REVAMP_DAILY_REPORT_TZ:-UTC}" python3 -c '
-import datetime as dt, json, os, sys, time
-time.tzset()
+  python3 -c '
+import datetime as dt, json, os, sys
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+try:
+    zone = ZoneInfo(sys.argv[2])
+except (ZoneInfoNotFoundError, ValueError):
+    sys.exit(1)
 start = dt.date.fromisoformat(os.environ["REVAMP_DAILY_REPORT_START"])
 now = int(sys.argv[1])
 def slot(day, hour):
-    return dt.datetime.combine(day, dt.time(hour)).timestamp()
+    return dt.datetime.combine(day, dt.time(hour), tzinfo=zone).timestamp()
 first = slot(start, 18)
 if now < first:
     sys.exit(2)
 history = [dt.datetime.fromisoformat(t.replace("Z", "+00:00")).timestamp()
            for t in json.load(sys.stdin)["history"]]
-today = dt.date.fromtimestamp(now)
+today = dt.datetime.fromtimestamp(now, zone).date()
 missed = 0
 for offset in range(8):
     day = today - dt.timedelta(days=offset)
@@ -2119,7 +2123,7 @@ for offset in range(8):
         # An open slot is not missed yet; the 16 h age check catches a late one first.
         if due >= first and now - 604800 < due and end <= now:
             missed += not any(due <= t < end and t <= now for t in history)
-print(missed)' "$STORY_NOW"
+print(missed)' "$STORY_NOW" "${REVAMP_DAILY_REPORT_TZ:-UTC}"
 }
 report_receipt() { # -> the receipt as one JSON line, or a RED or INCOMPLETE reason
   local j page

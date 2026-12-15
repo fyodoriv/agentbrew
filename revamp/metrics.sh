@@ -346,7 +346,7 @@ g_job_search_parity_pass() {
   passes="$(job_search_passes "$rec")" || return 1
   # Without an inventory the target stays unknown, but the record is still readable.
   if [ -r "$JOB_FEATURES" ]; then
-    grep -Fix -f "$JOB_FEATURES" <<<"$passes" | count_lines
+    grep -Fix -f "$JOB_FEATURES" <<<"$passes" | grep -v '^[[:space:]]*#' | count_lines
   else
     count_lines <<<"$passes"
   fi

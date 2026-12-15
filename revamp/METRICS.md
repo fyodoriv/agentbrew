@@ -56,7 +56,7 @@ A gauge whose evidence cannot be read (GitHub down, a tool not built yet) is sen
 - `count_only`: a count to read, with no target (`claude_hook_commands`, `owner_decisions_open`).
 - `hook_total` or `features_listed`: the S10 or S16 number could not be read on this run.
 
-S16 and `job_search_parity_pass` read the same tracked Markdown record in careerbrew, such as `docs/job-search-parity.md`. Each listed feature with a row like `| alerts | pass |` counts once, regardless of case. If the inventory is unavailable, the gauge counts distinct passes and leaves the target unknown. S16 also requires a candidate revision and rejects any fail row.
+S16 and `job_search_parity_pass` read the same tracked Markdown record in careerbrew, such as `docs/job-search-parity.md`. Each listed feature with a row like `| alerts | pass |` counts once, regardless of case. Inventory lines that start with `#` after optional whitespace are comments and never count. If the inventory is unavailable, the gauge counts distinct passes and leaves the target unknown. S16 also requires a candidate revision and rejects any fail row.
 
 A gauge with a label target carries no `success_met`: one run cannot decide a trend. Read its chart against the rule. A target is never sent as 0 in place of a rule.
 

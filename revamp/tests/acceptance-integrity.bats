@@ -4165,7 +4165,7 @@ owner_decisions_open|health|decisions|down|0' run_metrics --dry-run
   [ "$status" -eq 0 ]
   gauge job_search_parity_pass | jq -e '.readable == true and .value == 2'
   # An unrelated feature cannot stand in for a missing one.
-  parity 'candidate: x' '| feeds | pass |' '| other | pass |'
+  parity 'candidate: x' '| feeds | pass |' '| other | pass |' '| # fixture inventory | pass |'
   REVAMP_GAUGES='job_search_parity_pass|S16|features|up|features_listed' run_metrics --dry-run
   gauge job_search_parity_pass | jq -e '.value == 1 and .success_met == false'
 }

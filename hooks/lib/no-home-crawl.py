@@ -68,18 +68,33 @@ def depth_ok(v):
 
 
 def split_segments(text):
-    """Return [(words, after_pipe)] for each simple command in text."""
+    """Return [(words, reads_stdin)] for each simple command in text.
+
+    reads_stdin is true after a pipe or with an input redirect. Redirects
+    and their targets are left out of words: they are not search paths.
+    """
     # A quoted '~' or "~" is a literal tilde, not the home folder.
     text = re.sub(r"""(?<![^\s=])(['"])~\1(?=\s|$)""", LITERAL_TILDE, text)
-    lex = shlex.shlex(text, posix=True, punctuation_chars=";&|()\n")
+    # Drop the fd number of a redirect such as 2>/dev/null or 2>&1.
+    text = re.sub(r"(?<![^\s;&|()])\d+(?=[<>])", "", text)
+    lex = shlex.shlex(text, posix=True, punctuation_chars=";&|()<>\n")
     lex.whitespace_split = True
     try:
         words = list(lex)
     except ValueError:
         return []
     out, cur, after_pipe = [], [], False
+    skip_target = False
     for w in words:
-        if w and set(w) <= set(";&|()\n"):
+        if skip_target:
+            skip_target = False
+            continue
+        if w and set(w) <= set("<>&|") and set(w) & set("<>"):
+            # A redirect such as >, >>, 2>&1, &>, <, or <<<; skip its target.
+            skip_target = True
+            if w.startswith("<"):
+                after_pipe = True
+        elif w and set(w) <= set(";&|()<>\n"):
             if cur:
                 out.append((cur, after_pipe))
             cur = []

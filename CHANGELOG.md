@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `agentbrew init` no longer wipes a source's index when it cannot read the
+  source. A missing local folder, or a `git --version` probe that fails or
+  times out, now shows as a failed source. Its last items and index time stay
+  as they were, so `install --from` still finds its skills (#2008).
+
 - `agentbrew rules remove` and catalog rule refresh no longer delete your
   text after the last catalog rule. A rule block now ends at the next heading
   or `<!--` marker, and one shared function sets the bounds for read, remove,

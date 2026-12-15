@@ -239,14 +239,41 @@ describe("memory MCP client tool errors (isError)", () => {
     await expect(client.bootstrapProfileEnabled()).resolves.toBe(false);
   });
 
-  it("keeps a duplicate store as the one soft isError outcome", async () => {
-    const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
+  it("reports a semantic duplicate as not stored and never adopts the similar memory", async () => {
+    const { createFetchMemoryMcpClient, MemoryStoreSimilarError } = await import("./mcp-client.js");
+    const tools: string[] = [];
     const client = createFetchMemoryMcpClient({
-      fetchImpl: async () =>
-        toolErrorResponse("Error storing memory: Duplicate content detected (semantically similar to abcdef012345)"),
+      fetchImpl: async (_input, init) => {
+        tools.push((JSON.parse(String(init?.body)) as { params: { name: string } }).params.name);
+        return toolErrorResponse(
+          "Error storing memory: Duplicate content detected (semantically similar to abcdef012345)",
+        );
+      },
     });
 
-    await expect(client.memoryStore("hello", ["pack:test"])).resolves.toBe("abcdef012345");
+    const error = await client.memoryStore("hello", ["pack:test"]).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(MemoryStoreSimilarError);
+    expect((error as InstanceType<typeof MemoryStoreSimilarError>).similarTo).toBe("abcdef012345");
+    expect((error as Error).message).toBe("not stored (similar to abcdef012345)");
+    expect(tools).toEqual(["memory_store"]);
+  });
+
+  it("adopts no row when an exact duplicate search finds only a different memory", async () => {
+    const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
+    const tools: string[] = [];
+    const client = createFetchMemoryMcpClient({
+      fetchImpl: async (_input, init) => {
+        const params = (JSON.parse(String(init?.body)) as { params: { name: string } }).params;
+        tools.push(params.name);
+        if (params.name === "memory_store") {
+          return toolErrorResponse("Error storing memory: Duplicate content detected (exact match)");
+        }
+        return successResponse("=== Memory 1 ===\nContent: hello there, user note\nHash: deadbeef00112233\n");
+      },
+    });
+
+    await expect(client.memoryStore("hello", ["pack:test"])).resolves.toBeUndefined();
+    expect(tools).toEqual(["memory_store", "memory_search"]);
   });
 
   it("recovers an exact duplicate store by updating the existing row", async () => {
@@ -268,6 +295,31 @@ describe("memory MCP client tool errors (isError)", () => {
 
     await expect(client.memoryStore("hello", ["pack:test"])).resolves.toBe("0123456789abcdef0123");
     expect(tools).toEqual(["memory_store", "memory_search", "memory_update"]);
+  });
+
+  it("keeps an earlier version when it adopts an exact duplicate that has no pack tag", async () => {
+    const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
+    const versioned: unknown[] = [];
+    const client = (tags: string) =>
+      createFetchMemoryMcpClient({
+        fetchImpl: async (_input, init) => {
+          const params = (
+            JSON.parse(String(init?.body)) as { params: { name: string; arguments: Record<string, unknown> } }
+          ).params;
+          if (params.name === "memory_store") {
+            return toolErrorResponse("Error storing memory: Duplicate content detected (exact match)");
+          }
+          if (params.name === "memory_search") {
+            return successResponse(`=== Memory 1 ===\nContent: hello\nHash: 0123456789abcdef0123\nTags: ${tags}\n`);
+          }
+          versioned.push(params.arguments.versioned);
+          return successResponse("Successfully updated memory metadata.");
+        },
+      });
+
+    await client("user-note").memoryStore("hello", ["pack:id:example"]);
+    await client("pack:id:example, pack:record:one").memoryStore("hello", ["pack:id:example"]);
+    expect(versioned).toEqual([true, false]);
   });
 
   it("throws on upstream 12.9.0 plain-text write failures that carry no isError flag", async () => {

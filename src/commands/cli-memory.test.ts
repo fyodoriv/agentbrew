@@ -305,6 +305,34 @@ describe("registerMemoryCommands", () => {
     expect(process.exitCode).toBeUndefined();
   });
 
+  it("exits nonzero with the tool text when memory_ingest reports a tool error", async () => {
+    vi.mocked(syncClaudeProjectMemories).mockResolvedValueOnce({
+      stores: 1,
+      synced: 0,
+      skipped: 1,
+      unchanged: 0,
+      status: "degraded",
+      results: [
+        {
+          slug: "broken",
+          files: 1,
+          status: "skipped",
+          detail: "tool-error",
+          error: "memory_ingest failed: embedding model failed to load",
+        },
+      ],
+    });
+
+    const program = buildProgram();
+    await program.parseAsync(["node", "test", "memory", "sync-projects"]);
+
+    expect(console.log).toHaveBeenCalledWith(
+      "memory-sync: broken — failed: memory_ingest failed: embedding model failed to load",
+    );
+    expect(console.log).toHaveBeenCalledWith("memory-sync: 0/1 stores synced (1 failed)");
+    expect(process.exitCode).toBe(1);
+  });
+
   it("checks project-memory freshness without ingesting", async () => {
     const program = buildProgram();
     await program.parseAsync(["node", "test", "memory", "sync-projects", "--check"]);

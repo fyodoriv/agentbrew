@@ -13,9 +13,15 @@ vi.mock("./pack-ledger.js", () => ({
   listInstalledPackLedgers: vi.fn(() => [...ledgers.values()]),
 }));
 
-import type { MemoryMcpClient } from "./mcp-client.js";
+import { createFetchMemoryMcpClient, type MemoryMcpClient } from "./mcp-client.js";
 import { loadMemoryPackFromDir } from "./pack-contract.js";
-import { contentFingerprint, planPackReconcile, reconcileInstalledPack, recordTags } from "./pack-reconcile.js";
+import {
+  contentFingerprint,
+  planPackReconcile,
+  reconcileInstalledPack,
+  recordTags,
+  uninstallPack,
+} from "./pack-reconcile.js";
 
 const fixtureDir = join(fileURLToPath(new URL(".", import.meta.url)), "fixtures/example-pack");
 
@@ -140,5 +146,81 @@ describe("reconcileInstalledPack", () => {
       expect.arrayContaining([`pack:id:${pack.manifest.id}`]),
       { versioned: false },
     );
+  });
+});
+
+describe("pack writes that the memory tool rejects", () => {
+  type ToolAnswer = { text: string; isError?: boolean };
+
+  function fetchClient(answers: Record<string, ToolAnswer>): MemoryMcpClient {
+    return createFetchMemoryMcpClient({
+      fetchImpl: async (_input, init) => {
+        const name = (JSON.parse(String(init?.body)) as { params?: { name?: string } }).params?.name ?? "";
+        const answer = answers[name] ?? { text: "ok" };
+        return new Response(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            result: { content: [{ type: "text", text: answer.text }], ...(answer.isError ? { isError: true } : {}) },
+          }),
+          { status: 200 },
+        );
+      },
+    });
+  }
+
+  function deadLedger() {
+    const pack = loadMemoryPackFromDir(fixtureDir);
+    return {
+      packId: pack.manifest.id,
+      version: pack.manifest.version,
+      fingerprint: pack.manifest.fingerprint,
+      packPath: fixtureDir,
+      installedAt: "2026-01-01T00:00:00.000Z",
+      records: Object.fromEntries(
+        pack.records.map((record) => [
+          record.key,
+          {
+            memoryId: `dead-${record.key}`,
+            revision: record.revision,
+            sourceFingerprint: record.sourceFingerprint,
+            contentFingerprint: "sha256:stale",
+          },
+        ]),
+      ),
+    };
+  }
+
+  it("fails pack update on a deleted memory and leaves the ledger unchanged", async () => {
+    const ledger = deadLedger();
+    ledgers.set(ledger.packId, ledger);
+    const before = JSON.stringify(ledgers.get(ledger.packId));
+    const client = fetchClient({
+      memory_list: { text: "[]" },
+      memory_update: { text: "memory not found in the requested store", isError: true },
+    });
+
+    await expect(reconcileInstalledPack(client, fixtureDir)).rejects.toThrow(
+      "memory_update failed: memory not found in the requested store",
+    );
+    expect(JSON.stringify(ledgers.get(ledger.packId))).toBe(before);
+  });
+
+  it("fails pack uninstall on a refused delete and keeps the ledger", async () => {
+    const ledger = deadLedger();
+    ledgers.set(ledger.packId, ledger);
+    const client = fetchClient({
+      memory_list: {
+        text: JSON.stringify({
+          memories: [{ content_hash: "live-1", content: "x", tags: [`pack:id:${ledger.packId}`, "pack:record:one"] }],
+        }),
+      },
+      memory_delete: { text: "database is locked", isError: true },
+    });
+
+    await expect(uninstallPack(client, ledger.packId, { confirm: true })).rejects.toThrow(
+      "memory_delete failed: database is locked",
+    );
+    expect(ledgers.has(ledger.packId)).toBe(true);
   });
 });

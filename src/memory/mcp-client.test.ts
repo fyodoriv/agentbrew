@@ -137,6 +137,112 @@ describe("memory MCP client response parsing", () => {
   });
 });
 
+function toolErrorResponse(text: string): Response {
+  return new Response(
+    JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text }], isError: true } }),
+    { status: 200 },
+  );
+}
+
+describe("memory MCP client tool errors (isError)", () => {
+  const ingestOptions = {
+    directoryPath: "/tmp/claude-project/memory",
+    fileExtensions: ["md"],
+    recursive: false,
+    memoryType: "reference",
+    chunkSize: 2_000,
+    tags: ["claude-project-memory"],
+  };
+
+  it("throws the tool text from every write call when the result has isError: true", async () => {
+    const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
+    const client = createFetchMemoryMcpClient({
+      fetchImpl: async () => toolErrorResponse("embedding model failed to load"),
+    });
+
+    await expect(client.memoryIngest(ingestOptions)).rejects.toThrow(
+      "memory_ingest failed: embedding model failed to load",
+    );
+    await expect(client.memoryStore("hello", ["pack:test"])).rejects.toThrow(
+      "memory_store failed: embedding model failed to load",
+    );
+    await expect(client.memoryUpdate("dead-id", "hello", ["pack:test"])).rejects.toThrow(
+      "memory_update failed: embedding model failed to load",
+    );
+    await expect(client.memoryDelete("dead-id")).rejects.toThrow(
+      "memory_delete failed: embedding model failed to load",
+    );
+  });
+
+  it("throws on read calls too, so an error never looks like an empty result", async () => {
+    const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
+    const client = createFetchMemoryMcpClient({ fetchImpl: async () => toolErrorResponse("database is locked") });
+
+    await expect(client.tagMatch(["pack:id:x"])).rejects.toThrow("memory_list failed: database is locked");
+    await expect(client.bootstrapProfileEnabled()).resolves.toBe(false);
+  });
+
+  it("keeps a duplicate store as the one soft isError outcome", async () => {
+    const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
+    const client = createFetchMemoryMcpClient({
+      fetchImpl: async () =>
+        toolErrorResponse("Error storing memory: Duplicate content detected (semantically similar to abcdef012345)"),
+    });
+
+    await expect(client.memoryStore("hello", ["pack:test"])).resolves.toBe("abcdef012345");
+  });
+
+  it("recovers an exact duplicate store by updating the existing row", async () => {
+    const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
+    const tools: string[] = [];
+    const client = createFetchMemoryMcpClient({
+      fetchImpl: async (_input, init) => {
+        const params = (JSON.parse(String(init?.body)) as { params: { name: string } }).params;
+        tools.push(params.name);
+        if (params.name === "memory_store") {
+          return toolErrorResponse("Error storing memory: Duplicate content detected (exact match)");
+        }
+        if (params.name === "memory_search") {
+          return successResponse("=== Memory 1 ===\nContent: hello\nHash: 0123456789abcdef0123\n");
+        }
+        return successResponse("Successfully updated memory metadata.");
+      },
+    });
+
+    await expect(client.memoryStore("hello", ["pack:test"])).resolves.toBe("0123456789abcdef0123");
+    expect(tools).toEqual(["memory_store", "memory_search", "memory_update"]);
+  });
+
+  it("throws on upstream 12.9.0 plain-text write failures that carry no isError flag", async () => {
+    const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
+    const answer = (text: string) => createFetchMemoryMcpClient({ fetchImpl: async () => successResponse(text) });
+
+    await expect(
+      answer("Failed versioned update: Memory dead-id not found").memoryUpdate("dead-id", "x", []),
+    ).rejects.toThrow("memory_update failed: Failed versioned update: Memory dead-id not found");
+    await expect(
+      answer("Failed to update memory metadata: Memory not found").memoryUpdate("dead-id", "x", [], {
+        versioned: false,
+      }),
+    ).rejects.toThrow("memory_update failed");
+    await expect(answer("Error: database is locked").memoryDelete("live-id")).rejects.toThrow(
+      "memory_delete failed: Error: database is locked",
+    );
+    await expect(answer("Error: Directory not found: /tmp/x").memoryIngest(ingestOptions)).rejects.toThrow(
+      "memory_ingest failed",
+    );
+  });
+
+  it("reports a delete of a row that is already gone as not deleted, without throwing", async () => {
+    const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
+    const client = createFetchMemoryMcpClient({
+      fetchImpl: async () => successResponse("Error: Memory not found: dead-id"),
+    });
+
+    await expect(client.memoryDelete("dead-id")).resolves.toBe(false);
+  });
+});
+
 describe("Streamable HTTP MCP handshake", () => {
   it("parses JSON and SSE JSON-RPC responses", async () => {
     const { parseMcpResponseBody } = await import("./mcp-client.js");

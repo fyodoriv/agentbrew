@@ -278,8 +278,17 @@ stub_topgrade() { # mode: good | version-only
   echo "$1" >"$T/topgrade-mode"
   stub topgrade <<'EOF'
 [ "$1" = --version ] && { echo "topgrade 18.0.0"; exit 0; }
+args="$*"
+# Like topgrade 18, refuse a flag it does not know (#2136: --skip-notify).
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --dry-run|-n|--yes|-y) shift ;;
+    --only|--notify-end) shift 2 ;;
+    *) echo "error: unexpected argument '$1' found" >&2; exit 2 ;;
+  esac
+done
 [ "$(cat "$FIX/topgrade-mode")" = good ] || exit 0
-case "$*" in
+case "$args" in
   *"--only mas"*) ex=" $(grep -oE '[0-9]{6,}' "$HOME/.config/topgrade.toml" | tr '\n' ' ') " out=""
     for id in $(mas outdated | awk '{ print $1 }'); do case "$ex" in *" $id "*) ;; *) out="$out $id" ;; esac; done
     echo "Dry running: $(command -v mas) upgrade$out" ;;
@@ -3091,6 +3100,12 @@ reapply_mode() { defaults_good; echo "$1" >"$T/reapply-mode"; }
   [ "$status" -eq 1 ]; [[ "$output" == *"did not dispatch the eligible app"* ]]
   run check_topgrade_dispatch
   [ "$status" -eq 1 ]; [[ "$output" == *"no brew upgrade"* ]]
+}
+
+@test "Mac package behavior: topgrade's dry run with only flags topgrade 18 accepts dispatches brew upgrade" {
+  mac_good
+  run check_topgrade_dispatch
+  [ "$status" -eq 0 ]
 }
 
 @test "Mac package behavior: every profile Brewfile with its packages passes" {

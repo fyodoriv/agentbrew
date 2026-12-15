@@ -120,6 +120,10 @@ echo '{"status":"pending","jobs":[]}' >"$FIX/jobs-1.json"
 printf 'hint: waiting for jobs\nhint: try gh event listen\n' >"$FIX/hint"
 run_case "pending with hints" 124 "timed out" "!completed with 'success'" -- --timeout 0 1234567
 
+# Even a completed run needs a real job. Hints cannot supply one.
+echo '{"status":"completed","jobs":[]}' >"$FIX/jobs-1.json"
+run_case "empty with hints" 124 "timed out" "!completed with 'success'" -- --timeout 0 1234567
+
 # GitHub may still add jobs after the visible ones pass.
 fresh registering
 echo "{\"status\":\"in_progress\",\"jobs\":[$(job A completed success 11)]}" >"$FIX/jobs-1.json"

@@ -21,8 +21,17 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, type RunnerTask }
 const skillRoot = join(process.cwd(), "skill-plugins", "workflow", "new-project");
 const scaffold = join(skillRoot, "scripts", "scaffold.sh");
 const checkSetup = join(skillRoot, "scripts", "check-setup.sh");
-// The copy fallback is the default here; the Copier tests below opt in.
-const env: NodeJS.ProcessEnv = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", NEW_PROJECT_NO_COPIER: "1" };
+// uv keeps its cache and Pythons under HOME, which is a new scratch dir for each test file
+// (vitest.isolated-home.ts), so each run downloaded Python and Copier again. Keep them in
+// node_modules/.cache, next to the vitest cache, where the next run finds them.
+const uvDir = join(process.cwd(), "node_modules", ".cache", "uv");
+// Every scaffold renders through Copier, from PATH or through uvx.
+const env: NodeJS.ProcessEnv = {
+  ...process.env,
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  UV_CACHE_DIR: process.env.UV_CACHE_DIR ?? join(uvDir, "cache"),
+  UV_PYTHON_INSTALL_DIR: process.env.UV_PYTHON_INSTALL_DIR ?? join(uvDir, "python"),
+};
 // The gate's own NO_CACHE=1 run must not leak into the cache test below.
 delete env.NO_CACHE;
 const gitEnv = {
@@ -32,19 +41,9 @@ const gitEnv = {
   GIT_COMMITTER_NAME: "t",
   GIT_COMMITTER_EMAIL: "t@example.com",
 };
-// uv keeps its cache and Pythons under HOME, which is a new scratch dir for each test file
-// (vitest.isolated-home.ts), so each run downloaded Python and Copier again. Keep them in
-// node_modules/.cache, next to the vitest cache, where the next run finds them.
-const uvDir = join(process.cwd(), "node_modules", ".cache", "uv");
-const copierEnv: NodeJS.ProcessEnv = {
-  ...gitEnv,
-  NEW_PROJECT_NO_COPIER: "",
-  UV_CACHE_DIR: env.UV_CACHE_DIR ?? join(uvDir, "cache"),
-  UV_PYTHON_INSTALL_DIR: env.UV_PYTHON_INSTALL_DIR ?? join(uvDir, "python"),
-};
 // Copier runs from PATH or through uvx (which may need the network once).
 const copierCmd = ["copier", "uvx copier@9.19.1"].find(
-  (cmd) => spawnSync("bash", ["-c", `${cmd} --version`], { env: copierEnv, encoding: "utf-8" }).status === 0,
+  (cmd) => spawnSync("bash", ["-c", `${cmd} --version`], { env: gitEnv, encoding: "utf-8" }).status === 0,
 );
 const profiles = [
   { profile: "tool", stack: "ts" },
@@ -88,7 +87,7 @@ type Run = { status: number | null; signal: NodeJS.Signals | null; stdout: strin
 type TemplateUpdate = { repo: string; out: string; answers: string; update: Run };
 // Each part keeps its own error, so one failed scaffold fails only the tests that use it.
 type Outcome<T> = { value: T } | { error: unknown };
-type CopierResults = { pairs: Map<string, Outcome<void>>; upgrade: Outcome<TemplateUpdate> };
+type CopierResults = { upgrade: Outcome<TemplateUpdate> };
 
 let scratch = "";
 const sharedErrors = new Map<string, unknown>();
@@ -206,19 +205,6 @@ function scaffoldInto(dir: string, profile: string, stack: string) {
   return execFileSync("/bin/bash", scaffoldArgs(dir, profile, stack), { encoding: "utf-8", env });
 }
 
-/** Writes one profile with the same answers through the copy fallback and through Copier. */
-async function copierPair(profile: string, stack: string) {
-  const viaCopy = join(scratch, `copy-${profile}`);
-  const viaCopier = join(scratch, `copier-${profile}`);
-  const args = ["--profile", profile, "--name", "same", "--stack", stack, "--owner", "Ann", "--description", "D."];
-  const runs = await Promise.allSettled([
-    execAsync("/bin/bash", [scaffold, viaCopy, ...args], { env }),
-    execAsync("/bin/bash", [scaffold, viaCopier, ...args], { env: copierEnv }),
-  ]);
-  for (const run of runs) if (run.status === "rejected") throw run.reason;
-  await execAsync("chmod", ["-R", "a-w", viaCopy, viaCopier], { env });
-}
-
 /** An older repo, scaffolded from a versioned template, with its own edit; then `copier update` to the template's fix. */
 async function templateUpdate(): Promise<TemplateUpdate> {
   // A versioned template: the skill files in their own git repo.
@@ -234,7 +220,7 @@ async function templateUpdate(): Promise<TemplateUpdate> {
   const out = await execAsync(
     "/bin/bash",
     [join(tpl, "scripts", "scaffold.sh"), repo, "--profile", "tool", "--name", "u", "--stack", "ts"],
-    { env: copierEnv },
+    { env: gitEnv },
   );
   const answersFile = join(repo, ".copier-answers.yml");
   const answers = existsSync(answersFile) ? readFileSync(answersFile, "utf-8") : "";
@@ -247,20 +233,14 @@ async function templateUpdate(): Promise<TemplateUpdate> {
 
   const update = await spawnAsync("bash", ["-c", `${copierCmd} update --defaults --quiet --vcs-ref HEAD`], {
     cwd: repo,
-    env: copierEnv,
+    env: gitEnv,
   });
   return { repo, out, answers, update };
 }
 
-/** The template update is the longest chain, so it starts at once; the pairs start after `pairsAfter`. */
-async function copierResults(pairsAfter: Promise<unknown> = Promise.resolve()): Promise<CopierResults> {
-  const upgrade = settle(templateUpdate());
-  await settle(pairsAfter);
-  const pairs = new Map<string, Outcome<void>>();
-  await Promise.all(
-    profiles.map(async ({ profile, stack }) => pairs.set(profile, await settle(copierPair(profile, stack)))),
-  );
-  return { pairs, upgrade: await upgrade };
+/** The template update is the longest chain, so it starts at once. */
+async function copierResults(): Promise<CopierResults> {
+  return { upgrade: await settle(templateUpdate()) };
 }
 
 /** Builds and scores the shared scaffolds. Never rejects: errors stay with the scaffold or score they belong to. */
@@ -294,7 +274,7 @@ function runsSuite(task: RunnerTask, name: string, inside = false): boolean {
 beforeAll(async ({}, file) => {
   scratch = mkdtempSync(join(tmpdir(), "new-project-"));
   sharedWork = buildShared();
-  if (copierCmd && runsSuite(file, COPIER_SUITE)) copierWork = copierResults(sharedWork);
+  if (copierCmd && runsSuite(file, COPIER_SUITE)) copierWork = copierResults();
   await sharedWork;
   await copierWork;
   // Read-only: a test that writes to a shared scaffold fails, instead of breaking the tests after it.
@@ -817,6 +797,18 @@ describe("new-project skill", () => {
     expect(readFileSync(join(dir, "README.md"), "utf-8")).toBe("mine\n");
   });
 
+  it("stops with an install hint when Copier is missing", () => {
+    // /usr/bin and /bin hold bash, git and perl but neither copier nor uvx.
+    const bare: NodeJS.ProcessEnv = { ...env, PATH: "/usr/bin:/bin" };
+    delete bare.BASH_ENV;
+    delete bare.ENV;
+    const dir = join(scratch, "no-copier");
+    const run = spawnSync("/bin/bash", scaffoldArgs(dir, "tool", "none"), { encoding: "utf-8", env: bare });
+    expect(run.status).toBe(1);
+    expect(run.stderr).toContain("uv tool install copier==9.19.1");
+    expect(existsSync(dir)).toBe(false);
+  });
+
   it("ships valid YAML templates and a valid evals file", () => {
     const assistant = (dir: string) => `{% if PROFILE == 'assistant' %}${dir}{% endif %}`;
     yaml.load(readFileSync(join(skillRoot, "templates", assistant("config"), "models.yaml"), "utf-8"));
@@ -834,27 +826,10 @@ describe("new-project skill", () => {
       copierWork ??= copierResults();
       copier = await copierWork;
     }, SETUP_TIMEOUT);
-    const files = (dir: string) =>
-      execFileSync("bash", ["-c", "find . \\( -type f -o -type l \\) ! -path './.git/*' | sort"], {
-        cwd: dir,
-        encoding: "utf-8",
-      });
 
-    it.each(profiles)("writes the same $profile files as the copy fallback, plus the answers file", ({ profile }) => {
-      const pair = copier.pairs.get(profile);
-      if (pair && "error" in pair) throw pair.error;
-      const viaCopy = join(scratch, `copy-${profile}`);
-      const viaCopier = join(scratch, `copier-${profile}`);
-      expect(existsSync(join(viaCopier, ".copier-answers.yml"))).toBe(true);
-      const copierFiles = files(viaCopier)
-        .split("\n")
-        .filter((file) => file !== "./.copier-answers.yml")
-        .join("\n");
-      expect(copierFiles).toBe(files(viaCopy));
-      const diff = spawnSync("diff", ["-r", "--no-dereference", "-x", ".git", viaCopy, viaCopier], {
-        encoding: "utf-8",
-      });
-      expect(diff.stdout + diff.stderr).toBe(`Only in ${viaCopier}: .copier-answers.yml\n`);
+    it.each(profiles)("records the Copier answers in the $profile scaffold", ({ profile }) => {
+      const answers = yaml.load(readFileSync(join(sharedDir(profile), ".copier-answers.yml"), "utf-8"));
+      expect(answers).toMatchObject({ PROFILE: profile, NAME: `demo-${profile}` });
     });
 
     it("omits the absolute source path from a local Copier copy", async () => {
@@ -867,7 +842,7 @@ describe("new-project skill", () => {
       await execAsync(
         "/bin/bash",
         [join(tpl, "scripts", "scaffold.sh"), repo, "--profile", "tool", "--name", "local", "--stack", "ts"],
-        { env: copierEnv },
+        { env: gitEnv },
       );
       const answers = readFileSync(join(repo, ".copier-answers.yml"), "utf-8");
       expect(yaml.load(answers)).toMatchObject({ _src_path: "new-project skill (local copy; not updatable)" });

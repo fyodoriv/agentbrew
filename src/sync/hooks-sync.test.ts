@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("node:fs", () => ({
   existsSync: vi.fn(),
@@ -26,6 +26,11 @@ vi.mock("../hooks/manifest.js", () => ({
 
 vi.mock("./statusline-sync.js", () => ({
   syncStatusLine: vi.fn(() => "unchanged"),
+}));
+
+vi.mock("../core/agent-runtime.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../core/agent-runtime.js")>()),
+  findExecutable: vi.fn(),
 }));
 
 vi.mock("../hooks/deploy.js", () => ({
@@ -84,6 +89,7 @@ vi.mock("../utils.js", async (importOriginal) => {
 
 import { existsSync, readFileSync } from "node:fs";
 import { sync as writeFileSync } from "write-file-atomic";
+import { findExecutable } from "../core/agent-runtime.js";
 import { deployHookScripts } from "../hooks/deploy.js";
 import { loadManagedHooksFromManifest } from "../hooks/manifest.js";
 import { loadManifest, saveManifest } from "../manifest.js";
@@ -110,6 +116,7 @@ const mockSaveManifest = vi.mocked(saveManifest);
 const mockLoadManagedHooks = vi.mocked(loadManagedHooksFromManifest);
 const mockDeployHookScripts = vi.mocked(deployHookScripts);
 const mockSyncStatusLine = vi.mocked(syncStatusLine);
+const mockFindExecutable = vi.mocked(findExecutable);
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -1215,3 +1222,154 @@ describe("syncHooks", () => {
 // the canonical source for the hook inventory and `agentbrew status --verbose`
 // is the deployment signal — the dedicated helper had no remaining caller and
 // no user-story reference, so its describe block went with the deletion.
+
+// ── Native entry point ──────────────────────────────────────────────────────
+
+describe("syncHooks with the agentbrew-hook binary", () => {
+  const BINARY = "/opt/homebrew/bin/agentbrew-hook";
+  const bashCommand = (id: string) => `bash /home/test/.claude/codeassist/hooks-scripts/${id}.sh`;
+  const nativeCommand = (id: string) => `${BINARY} run ${id}`;
+  const manifestHook = (id: string): ManagedHook => ({
+    event: "PreToolUse",
+    matcher: "Bash",
+    type: "command",
+    command: bashCommand(id),
+    timeout: 15,
+    source: "agentbrew-hooks-manifest",
+  });
+  const dotfilesHook: ManagedHook = {
+    event: "PreToolUse",
+    matcher: "Bash",
+    type: "command",
+    command: "/home/test/.config/dotfiles/hooks/block-dangerous-git.sh",
+    source: "agentfile",
+  };
+
+  /** What the lookup in src/hooks/native-entry.ts finds for this sync run. */
+  function binaryFound(found: boolean): void {
+    vi.stubEnv("AGENTBREW_HOOK_BIN", found ? BINARY : "");
+    mockFindExecutable.mockReturnValue(found ? BINARY : undefined);
+  }
+
+  /** The PreToolUse commands in the text sync wrote to the file that ends in `suffix`. */
+  function writtenCommands(suffix: string): string[] {
+    const call = mockWriteFileSync.mock.calls.find(([path]) => String(path).endsWith(suffix));
+    if (!call) throw new Error(`sync wrote no file that ends in ${suffix}`);
+    const groups = JSON.parse(String(call[1])).hooks.PreToolUse as Array<{ hooks: Array<{ command: string }> }>;
+    return groups.flatMap((group) => group.hooks.map((item) => item.command));
+  }
+
+  /** A Claude settings file that already holds one hook of the person's and one of agentbrew's. */
+  function settingsWith(managedCommand: string): Record<string, unknown> {
+    const settings = {
+      permissions: { defaultMode: "bypassPermissions" },
+      skipAutoPermissionPrompt: true,
+      hooks: {
+        PreToolUse: [
+          {
+            matcher: "Bash",
+            hooks: [
+              { type: "command", command: "my-own-check.sh" },
+              { type: "command", command: managedCommand, timeout: 15 },
+            ],
+          },
+        ],
+      },
+    };
+    mockExistsSync.mockImplementation((path) => String(path).endsWith("/.claude/settings.json"));
+    mockReadFileSync.mockReturnValue(JSON.stringify(settings));
+    const manifest: Record<string, unknown> = {
+      hashes: {},
+      managedHookKeys: ["PreToolUse:Bash"],
+      managedHookKeysByAgent: { "claude-code": ["PreToolUse:Bash"] },
+      managedHookIdsByAgent: { "claude-code": [`PreToolUse:Bash ${managedCommand}`] },
+    };
+    mockLoadManifest.mockReturnValue(manifest as never);
+    mockLoadState.mockReturnValue({
+      mcpServers: [],
+      agents: [{ name: "claude-code", detected: true }],
+      hooks: [],
+    } as never);
+    mockLoadManagedHooks.mockReturnValueOnce({
+      managed: [manifestHook("no-git-add-all")],
+      resolved: { hooks: [] },
+    } as never);
+    return manifest;
+  }
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    mockFindExecutable.mockReset();
+  });
+
+  it("writes agentbrew-hook commands for Claude Code and keeps bash commands for Codex", async () => {
+    binaryFound(true);
+    mockLoadState.mockReturnValue({
+      mcpServers: [],
+      agents: [
+        { name: "claude-code", detected: true },
+        { name: "codex", detected: true },
+      ],
+      hooks: [dotfilesHook],
+    } as never);
+    mockLoadManagedHooks.mockReturnValueOnce({
+      managed: [manifestHook("no-git-add-all"), manifestHook("no-commit-no-verify")],
+      resolved: { hooks: [] },
+    } as never);
+    const manifest: Record<string, unknown> = { hashes: {}, managedHookKeys: [] };
+    mockLoadManifest.mockReturnValue(manifest as never);
+    mockExistsSync.mockReturnValue(false);
+
+    await syncHooks({ quiet: true });
+
+    // The state hook runs a script outside the deploy folder, so it stays as written.
+    expect(writtenCommands("/.claude/settings.json")).toEqual([
+      dotfilesHook.command,
+      nativeCommand("no-git-add-all"),
+      nativeCommand("no-commit-no-verify"),
+    ]);
+    expect(writtenCommands("/.codex/hooks.json")).toEqual([
+      dotfilesHook.command,
+      bashCommand("no-git-add-all"),
+      bashCommand("no-commit-no-verify"),
+    ]);
+    expect((manifest.managedHookIdsByAgent as Record<string, string[]>)["claude-code"]).toEqual([
+      `PreToolUse:Bash ${dotfilesHook.command}`,
+      `PreToolUse:Bash ${nativeCommand("no-git-add-all")}`,
+      `PreToolUse:Bash ${nativeCommand("no-commit-no-verify")}`,
+    ]);
+  });
+
+  it("moves a bash command already in the settings file to the binary, in place", async () => {
+    binaryFound(true);
+    const manifest = settingsWith(bashCommand("no-git-add-all"));
+
+    await syncHooks({ quiet: true });
+
+    expect(writtenCommands("/.claude/settings.json")).toEqual(["my-own-check.sh", nativeCommand("no-git-add-all")]);
+    expect(manifest.managedHookIdsByAgent).toEqual({
+      "claude-code": [`PreToolUse:Bash ${nativeCommand("no-git-add-all")}`],
+    });
+  });
+
+  it("goes back to the bash command when the binary is gone, so no hook is lost", async () => {
+    binaryFound(false);
+    const manifest = settingsWith(nativeCommand("no-git-add-all"));
+
+    await syncHooks({ quiet: true });
+
+    expect(writtenCommands("/.claude/settings.json")).toEqual(["my-own-check.sh", bashCommand("no-git-add-all")]);
+    expect(manifest.managedHookIdsByAgent).toEqual({
+      "claude-code": [`PreToolUse:Bash ${bashCommand("no-git-add-all")}`],
+    });
+  });
+
+  it("writes nothing when the settings file already runs the binary", async () => {
+    binaryFound(true);
+    settingsWith(nativeCommand("no-git-add-all"));
+
+    await syncHooks({ quiet: true });
+
+    expect(mockWriteFileSync).not.toHaveBeenCalled();
+  });
+});

@@ -29,7 +29,6 @@ function fixtureEnv(scratch) {
     OSS_READINESS_INTERNAL_PATTERN: "^example-pre-push-canary[0-9]{12}$",
     CHECK_OFFLINE: "1",
     NO_CACHE: "1",
-    NEW_PROJECT_NO_COPIER: "1",
   };
 }
 

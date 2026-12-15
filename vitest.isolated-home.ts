@@ -31,6 +31,9 @@ const SCRUBBED_ENV = [
 for (const key of Object.keys(process.env)) {
   if (SCRUBBED_ENV.some((pattern) => pattern.test(key))) delete process.env[key];
 }
+// Hook sync writes `bash` commands in tests, also when the developer has the
+// agentbrew-hook binary installed (src/hooks/native-entry.ts).
+process.env.AGENTBREW_HOOK_BIN = "";
 // Keep the real npm cache so `npx` in tests stays offline-fast.
 process.env.npm_config_cache ??= join(realHome, ".npm");
 process.env.HOME = scratchHome;

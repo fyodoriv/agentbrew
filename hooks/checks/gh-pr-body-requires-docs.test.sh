@@ -53,6 +53,24 @@ assert_exit_code "Test 10 (--body-file with ## Docs)" 0 "$(run_hook "$(body_file
 printf '## Summary\nWhy.\n' > "$BODY_FILE"
 assert_exit_code "Test 11 (--body-file without docs blocks)" 2 "$(run_hook "$(body_file_input "$BODY_FILE")")"
 rm -f "$BODY_FILE"
+body_dir="$(mktemp -d)"
+trap 'rm -rf "$body_dir"' EXIT
+printf '## Summary\nWhy.\n## Docs\nUpdated.\n' >"$body_dir/body.md"
+printf '## Summary\nWhy.\n' >"$body_dir/nodocs.md"
+check_body() {
+  local input
+  input="$(jq -nc --arg cwd "$body_dir" --arg cmd "gh pr create --body $3" \
+    '{hook_event_name:"PreToolUse",tool_name:"Bash",cwd:$cwd,tool_input:{command:$cmd}}')"
+  assert_exit_code "$1" "$2" "$(run_hook "$input")"
+}
+check_body "cat relative to hook cwd" 0 '"$(cat body.md)"'
+check_body "cat missing Docs" 2 '"$(cat nodocs.md)"'
+check_body "cat absolute path missing Docs" 2 "\"\$(cat $body_dir/nodocs.md)\""
+check_body "variable body is unknown" 0 '"$BODY"'
+check_body "missing file is unknown" 0 '"$(cat missing.md)"'
+check_body "single quotes keep a literal variable" 2 "'\$BODY'"
+check_body "compound command is unknown" 0 "\"\$(cat nodocs.md; touch $body_dir/ran)\""
+assert_exit_code "never run body commands" 0 "$(test ! -e "$body_dir/ran"; echo $?)"
 
 # Heredoc bodies span many lines; the hook must still read them.
 heredoc_input() {

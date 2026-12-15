@@ -641,10 +641,10 @@ or malformed registration before it fans the server out to agent configs.
 needs to be restarted or rediscovered. Repairs keep the SQLite store, existing
 memory rows, pack ledgers, and stable server metadata.
 
-`memoryPacks` declarations from base and overlay Agentfiles are merged and
-resolved relative to the file that declares each path. Discovery does not
-install a pack; only an explicit `memory pack install` (or reconciliation of
-an existing install ledger) writes pack records.
+`memoryPacks` merges base and overlay paths relative to each Agentfile.
+Only `memory pack install` and installed pack updates write records.
+Lookups read all pages. Uninstall keeps the ledger until it confirms
+no pack-tagged rows remain.
 
 ### Claude project-memory bridge
 

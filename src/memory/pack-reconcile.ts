@@ -256,6 +256,10 @@ export async function uninstallPack(
     const ok = await client.memoryDelete(row.id);
     if (ok) deleted++;
   }
+  const remaining = await fetchPackExistingRows(client, packId);
+  if (remaining.some((row) => row.tags.includes(`pack:id:${packId}`))) {
+    throw new Error(`Pack-tagged rows remain for ${packId}. Kept the install ledger for retry.`);
+  }
   deletePackLedger(packId);
   return { deleted, dryRun: false };
 }

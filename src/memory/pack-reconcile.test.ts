@@ -149,6 +149,89 @@ describe("reconcileInstalledPack", () => {
   });
 });
 
+describe("paged memory packs", () => {
+  const pack = loadMemoryPackFromDir(fixtureDir);
+  const packId = pack.manifest.id;
+  const packTag = `pack:id:${packId}`;
+
+  function pagedServer(size: number) {
+    // Put the current manifest records last, after rows from older versions.
+    const rows = Array.from({ length: size }, (_, i) => {
+      const record = pack.records[i - size + pack.records.length];
+      return {
+        content_hash: `mem-${i}`,
+        content: record?.content ?? "old",
+        tags: record ? recordTags(pack, record) : [packTag, `pack:record:old-${i}`],
+      };
+    });
+    const pages: number[] = [];
+    const client = createFetchMemoryMcpClient({
+      fetchImpl: async (_input, init) => {
+        const { name, arguments: args } = JSON.parse(String(init?.body)).params;
+        if (name === "memory_delete") {
+          const index = rows.findIndex((row) => row.content_hash === args.content_hash);
+          expect(index).toBeGreaterThanOrEqual(0);
+          rows.splice(index, 1);
+          return Response.json({ jsonrpc: "2.0", id: 1, result: { content: [] } });
+        }
+        expect(name).toBe("memory_list");
+        expect(args).toMatchObject({ tags: [packTag], tag_match: "all", page_size: 100 });
+        const { page = 1, page_size: limit } = args;
+        pages.push(page);
+        const memories = rows.slice((page - 1) * limit, page * limit);
+        const text = JSON.stringify({ memories });
+        return Response.json({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text }] } });
+      },
+    });
+    return { client, rows, pages };
+  }
+
+  it("finds records on the last page without a ledger and plans no duplicate stores", async () => {
+    const { client, pages } = pagedServer(250);
+    const { actions } = await reconcileInstalledPack(client, fixtureDir, { dryRun: true });
+    expect(actions.filter((action) => action.action === "store")).toHaveLength(0);
+    expect(actions.map((action) => action.memoryId)).toEqual(["mem-248", "mem-249"]);
+    expect(pages).toEqual([1, 2, 3]);
+  });
+
+  it("reads through an empty page for an exact multiple without deleting in dry run", async () => {
+    const { client, rows, pages } = pagedServer(200);
+    ledgers.set(packId, { packId });
+    expect(await uninstallPack(client, packId)).toEqual({ deleted: 200, dryRun: true });
+    expect(pages).toEqual([1, 2, 3]);
+    expect(rows).toHaveLength(200);
+    expect(ledgers.has(packId)).toBe(true);
+  });
+
+  it("deletes all pages and verifies the pack is empty before removing its ledger", async () => {
+    const { client, rows, pages } = pagedServer(250);
+    ledgers.set(packId, { packId });
+    const result = await uninstallPack(client, packId, { confirm: true });
+    expect(rows).toHaveLength(0);
+    expect(result).toEqual({ deleted: 250, dryRun: false });
+    expect(pages).toEqual([1, 2, 3, 1]);
+    expect(ledgers.has(packId)).toBe(false);
+  });
+
+  it("keeps the ledger without deleting a pack-tagged row missing its record tag", async () => {
+    const client = mockClient([{ id: "one", content: "test", tags: [packTag] }]);
+    ledgers.set(packId, { packId });
+    await expect(uninstallPack(client, packId, { confirm: true })).rejects.toThrow(/remain/);
+    expect(client.memoryDelete).not.toHaveBeenCalled();
+    expect(ledgers.has(packId)).toBe(true);
+  });
+
+  it("keeps the ledger for retry when a reported deletion leaves a row", async () => {
+    const client = mockClient([{ id: "one", content: "test", tags: [packTag, "pack:record:one"] }]);
+    ledgers.set(packId, { packId });
+    vi.mocked(client.memoryDelete).mockResolvedValueOnce(true);
+    await expect(uninstallPack(client, packId, { confirm: true })).rejects.toThrow(/remain/);
+    expect(ledgers.has(packId)).toBe(true);
+    expect(await uninstallPack(client, packId, { confirm: true })).toEqual({ deleted: 1, dryRun: false });
+    expect(ledgers.has(packId)).toBe(false);
+  });
+});
+
 describe("pack writes that the memory tool rejects", () => {
   type ToolAnswer = { text: string; isError?: boolean };
 
@@ -204,6 +287,16 @@ describe("pack writes that the memory tool rejects", () => {
       "memory_update failed: memory not found in the requested store",
     );
     expect(JSON.stringify(ledgers.get(ledger.packId))).toBe(before);
+  });
+
+  it("keeps the ledger when memory_list returns a plain-text error", async () => {
+    const ledger = deadLedger();
+    ledgers.set(ledger.packId, ledger);
+    const client = fetchClient({ memory_list: { text: "Error listing memories: database is locked" } });
+    await expect(uninstallPack(client, ledger.packId, { confirm: true })).rejects.toThrow(
+      /memory_list failed: Error listing memories/,
+    );
+    expect(ledgers.has(ledger.packId)).toBe(true);
   });
 
   it("fails pack uninstall on a refused delete and keeps the ledger", async () => {

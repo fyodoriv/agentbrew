@@ -110,7 +110,11 @@ At the same time, record which process serves Ollama's port: `ollama_owner_recor
 
 It appends one row per target: `target`, `identical`, `date`, `archive`, `sha256`. A live config is never written. Sockets cannot be archived, so it leaves them out.
 
-The archives hold login tokens. They stay on this Mac, in a folder only the owner can read. Never copy one into a commit, PR or issue. Each run adds a new dated folder, and nothing removes old ones. Delete an old folder by hand once a newer rehearsal passes.
+The archives hold login tokens. They stay on this Mac, in a folder only the owner can read. Never copy one into a commit, PR or issue.
+
+Run `bash revamp/restore-rehearsal.sh config --prune` to reclaim space after a successful restore. Allow space for the new set first. Plain `config` keeps all sets. If any target fails, no pruning runs.
+
+Pruning keeps the entire dated folder used by each target’s newest receipt row, even for a target absent today. The latest date wins. On the same date, the later line wins. Pruning leaves the receipt history and unrelated files in place.
 
 `bash revamp/restore-rehearsal.sh launchd` writes `~/.local/state/revamp/launchd-restore.tsv`. If no before-M7 snapshot exists yet, it takes one first: every `com.dotfiles.` and `com.agentbrew.` plist and loaded job. It then rehearses the restore without loading or unloading a job:
 

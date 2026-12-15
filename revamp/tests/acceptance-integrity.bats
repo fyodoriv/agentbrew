@@ -563,6 +563,13 @@ EOF
 
 # --------------------------------------------------------------------- S01
 
+@test "S01 pivot follows D2 and keeps M1 open until every origin has the tag" {
+  jq -e '.tiles[] | select(.name | startswith("Revamp S01:")) | .description |
+    contains("M1 stays open") and contains("origin") and contains("D2") and
+    (test("repair .*root commit") | not)' "$REAL_DIR/posthog-tiles.json" >/dev/null
+  grep -q $'^D1\t.*superseded by D2' "$REAL_DIR/decisions.tsv"
+}
+
 @test "S01 positive: tags on every origin pass, with no history bundle (D2)" {
   tag_all
   [ ! -e "$T/home/.local/state/revamp/dotfiles-bundle.tsv" ]

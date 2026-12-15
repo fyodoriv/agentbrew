@@ -68,6 +68,30 @@ TEST6_EXIT=$(HOOK_BYPASS_NO_COMMIT_NO_VERIFY=1 bash -c "echo '$TEST6_INPUT' | ba
 TEST6_EXIT=$(echo "$TEST6_EXIT" | tail -1)
 assert_exit_code "Test 6 (no bypass exists; env ignored, still blocks)" 2 "$TEST6_EXIT"
 
+check_command() {
+  local expected="$1" command="$2" input
+  input=$(jq -n --arg command "$command" '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$command}}') || exit 1
+  /bin/bash "$SCRIPT" <<<"$input" >/dev/null 2>&1
+  assert_exit_code "$command" "$expected" "$?"
+}
+
+# Regressions from #1940.
+check_command 2 'git commit -nm "feat: x"'
+check_command 2 'git commit -anm "feat: x"'
+check_command 2 'git -C ../wt commit --no-verify -m "feat: x"'
+check_command 2 'git -c core.hooksPath=/dev/null commit -m "feat: x"'
+check_command 2 'git -C "$wt" -c user.name=test commit -m ok -vn'
+check_command 2 'git --git-dir=.git --work-tree=. commit -n'
+check_command 2 'git status && git -cCore.HooksPath=other commit -m ok'
+check_command 2 'git commit -m "ok" --no-verify'
+check_command 0 'git -C "my tree" -c user.name=test commit -m normal'
+check_command 0 'git commit -mnormal'
+check_command 0 'git commit -m -n'
+check_command 0 'git commit --message="git commit --no-verify"'
+check_command 0 'git commit --amend -- -n --no-verify'
+check_command 0 'git -c core.hooksPath=other status && git commit -m ok && echo -n'
+check_command 0 'git push --no-verify'
+
 # Report
 echo ""
 echo "no-commit-no-verify.sh: $PASS passed, $FAIL failed"

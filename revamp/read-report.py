@@ -6,7 +6,8 @@ serves only a JavaScript shell; the page content loads in a signed-in browser.
 So this reader checks the coordinator's publish receipt against a second record:
 the page version id that the artifact save returned.
 
-  read-report.py --saved URL VERSION
+  read-report.py --saved [URL] VERSION
+      Omit URL to use REVAMP_DAILY_REPORT_URL from the environment or settings file.
       Run right after the save, before record-report.py. Appends
       {"url", "version", "saved"} to the version log. A version id that is
       already in the log for this page is refused: an unchanged page is not a
@@ -27,6 +28,7 @@ import fcntl
 import json
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -92,13 +94,18 @@ def read(url):
 
 def main(argv):
     try:
-        if len(argv) == 4 and argv[1] == "--saved":
-            saved(argv[2], argv[3])
+        if len(argv) in (3, 4) and argv[1] == "--saved":
+            url = argv[2] if len(argv) == 4 else subprocess.check_output(
+                ["bash", "-p", Path(__file__).with_name("report-url.bash")], text=True
+            )
+            saved(url, argv[-1])
         elif len(argv) == 2 and not argv[1].startswith("-"):
             read(argv[1])
         else:
-            print("usage: read-report.py URL | read-report.py --saved URL VERSION", file=sys.stderr)
+            print("usage: read-report.py URL | read-report.py --saved [URL] VERSION", file=sys.stderr)
             return 2
+    except subprocess.CalledProcessError:
+        return 1
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as err:
         print(f"read-report: {err}", file=sys.stderr)
         return 1

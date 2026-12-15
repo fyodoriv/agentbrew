@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -76,6 +76,41 @@ describe("S20 settings file", () => {
     const home = scratch();
     const r = load(home, { REVAMP_DAILY_REPORT_START: "2026-11-30" }, "REVAMP_DAILY_REPORT_START=2026-12-14\n");
     expect(r.stdout.trim().split("|")[0]).toBe("2026-11-30");
+  });
+});
+
+describe("S20 publication settings", () => {
+  const recorder = join(REVAMP, "record-report.py");
+
+  it.each(["fresh shell", "exported override"])("saves and records the same page in a %s", (mode) => {
+    const home = scratch();
+    const env = cleanEnv(home);
+    const config = join(home, ".config", "revamp");
+    mkdirSync(config, { recursive: true });
+    const file = join(config, "settings.env");
+    const marker = join(home, "ran");
+    writeFileSync(file, `# report\nREVAMP_OTHER=$(touch ${marker})\nREVAMP_DAILY_REPORT_URL='${URL}'`);
+    if (mode === "exported override") env.REVAMP_DAILY_REPORT_URL = "https://claude.ai/artifact/Other999";
+    const url = env.REVAMP_DAILY_REPORT_URL ?? URL;
+    const run = (...args: string[]) => spawnSync("python3", ["-I", ...args], { env, input: "[]", encoding: "utf8" });
+    const save = run(READER, "--saved", "v1");
+    const record = run(recorder);
+    expect([save.status, record.status], save.stderr + record.stderr).toEqual([0, 0]);
+    expect(JSON.parse(run(READER, url).stdout)).toMatchObject({ url, version: "v1" });
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it("reports the first malformed line in a custom file without writing either record", () => {
+    const home = scratch();
+    const file = join(home, "custom.env");
+    const env = cleanEnv(home, { REVAMP_SETTINGS: file });
+    writeFileSync(file, `REVAMP_DAILY_REPORT_URL=${URL}\ninvalid\n`);
+    for (const args of [[recorder], [READER, "--saved", "v1"]]) {
+      const result = spawnSync("python3", ["-I", ...args], { env, input: "[]", encoding: "utf8" });
+      expect(result.stderr).toContain(`${file} line 2`);
+      expect(result.status).toBe(1);
+    }
+    expect(existsSync(join(home, ".local", "state", "revamp"))).toBe(false);
   });
 });
 

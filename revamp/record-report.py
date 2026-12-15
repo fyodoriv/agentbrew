@@ -4,13 +4,17 @@ import fcntl
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 
 def main():
-    url = os.environ["REVAMP_DAILY_REPORT_URL"]
+    try:
+        url = subprocess.check_output(["bash", "-p", Path(__file__).with_name("report-url.bash")], text=True)
+    except subprocess.CalledProcessError:
+        sys.exit(1)
     if not re.fullmatch(r"https://claude\.ai/(code/)?artifact/[A-Za-z0-9_-]{6,}", url):
         raise ValueError("expected a private artifact link")
     prs = json.load(sys.stdin)

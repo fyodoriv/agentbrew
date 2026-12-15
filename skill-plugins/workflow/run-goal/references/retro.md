@@ -95,12 +95,18 @@ file). It is machine-local. Add one line per learning:
 The `goal-retro-before-stop` hook accepts `<skill>: weekly batch` only while
 this file holds a line for that skill.
 
-Ship the batch once a week. At the end of a retro, when the oldest line is
-7 or more days old, ship every line as one branch and one PR per source
-repo (all skills in that repo together), through that repo's normal
-delivery flow. After the merge, delete the shipped lines. One batch PR a
-week replaces one commit per goal, so no skill gets more than one eval-only
-commit in a week.
+At the end of each retro, group lines by source repo and skill. Check
+each skill separately, even when skills share a repo.
+
+1. When that skill's oldest line is at least 7 days old, check for an open
+   batch PR. Add new cases to it if you own it. Never open a second one.
+2. Before opening a batch, fetch the default branch. If an eval-only change
+   for this skill landed in the past 7 days, keep its lines for a later
+   retro. A new calendar week does not reset the wait.
+3. Otherwise, deduplicate the prompts and ship one branch and one PR per
+   skill through its repo's delivery flow. In agentbrew, append with
+   `node scripts/add-eval.mjs` and run `node scripts/lint-eval-history.mjs`.
+   After merge, remove only the lines that landed. Keep pending lines.
 
 Follow the target repo's rules (`AGENTS.md`): tests, docs, commit style, and
 leak checks.

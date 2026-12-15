@@ -28,7 +28,7 @@ const baseText = `{
 }
 `;
 
-function fixture(t: TestContext) {
+function fixture(t: TestContext, daysAgo = 0) {
   const cwd = mkdtempSync(join(tmpdir(), "eval-history-"));
   t.onTestFinished(() => rmSync(cwd, { recursive: true, force: true }));
   const env = {
@@ -36,6 +36,7 @@ function fixture(t: TestContext) {
     HOME: cwd,
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_COMMITTER_DATE: new Date(Date.now() - daysAgo * 86_400_000).toISOString(),
     GIT_AUTHOR_NAME: "Fixture",
     GIT_COMMITTER_NAME: "Fixture",
     GIT_AUTHOR_EMAIL: "fixture@example.com",
@@ -46,6 +47,7 @@ function fixture(t: TestContext) {
   mkdirSync(join(cwd, "skill-plugins/workflow/demo/evals"), { recursive: true });
   const file = join(cwd, evalsPath);
   writeFileSync(file, baseText);
+  writeFileSync(join(cwd, "skill-plugins/workflow/demo/SKILL.md"), "demo");
   git("add", ".");
   git("commit", "--quiet", "-m", "base");
   git("checkout", "--quiet", "-b", "feature");
@@ -127,4 +129,33 @@ it("passes a deleted evals file and skips without a merge base", (t) => {
   const skipped = run(lint, "--base", "no-such-ref");
   expect(skipped.status).toBe(0);
   expect(skipped.stdout).toContain("skipped (no merge base with no-such-ref)");
+});
+
+it("rejects a second batch on the target branch even with unrelated changes", (t) => {
+  const { git, run, write, evals, cwd } = fixture(t, 6);
+  git("checkout", "--quiet", "main");
+  write([...evals(), { id: 3 }]);
+  git("commit", "--quiet", "-am", "weekly batch");
+  git("checkout", "--quiet", "feature");
+  write([...evals(), { id: 4 }]);
+  writeFileSync(join(cwd, "README.md"), "plan");
+  mkdirSync(join(cwd, "skill-plugins/workflow/other/evals"), { recursive: true });
+  writeFileSync(join(cwd, evalsPath.replace("demo", "other")), baseText);
+  const result = run(lint, "--base", "main");
+  expect(result.status, result.stdout).toBe(1);
+  expect(result.stderr).toContain(`${evalsPath}: eval-only`);
+  expect(result.stderr).toContain(git("rev-parse", "--short", "main").trim());
+  expect(result.stderr).not.toContain("other/evals");
+
+  writeFileSync(join(cwd, "skill-plugins/workflow/demo/SKILL.md"), "fix");
+  expect(run(lint, "--base", "main").status).toBe(0);
+});
+
+it("allows another batch once seven days have passed", (t) => {
+  const { git, run, write, evals } = fixture(t, 8);
+  git("checkout", "--quiet", "main");
+  write([...evals(), { id: 3 }]);
+  git("commit", "--quiet", "-am", "previous batch");
+  write([...evals(), { id: 4 }]);
+  expect(run(lint, "--base", "main").status).toBe(0);
 });

@@ -1477,7 +1477,7 @@ rollout_date() { # key -> its locked date in rollout.tsv, or the reason on stder
   if [ "$1" = judge_gate_active ]; then
     jq -en --arg t "$d" '$t == ($t | fromdate | todate)' >/dev/null 2>&1 || { echo "missing or invalid UTC activation timestamp" >&2; return 1; }
   else
-    [[ "$d" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || { echo "rollout.tsv has no locked $1 date yet" >&2; return 1; }
+    is_day "$d" || { echo "rollout.tsv has no locked $1 date yet (need a real YYYY-MM-DD day)" >&2; return 1; }
   fi
   printf '%s\n' "$d"
 }
@@ -1961,23 +1961,41 @@ story_S15() {
   if [ "$rc" -eq 2 ]; then incomplete "backups: $why"; else red "backups do not run through restic yet: $why"; fi
 }
 
+job_search_parity_record() {
+  local files f
+  need_repo "$CAREERBREW" || return
+  files="$(git -C "$CAREERBREW" ls-files 2>&1)" || { incomplete "git ls-files failed in careerbrew"; return; }
+  f="$(grep -iE '(job-?search.*parity|parity.*job-?search).*\.md$' <<<"$files" | head -1)"
+  [ -n "$f" ] || { red "careerbrew has no job-search parity record"; return; }
+  [ -r "$CAREERBREW/$f" ] || { incomplete "parity record $f is tracked but not readable"; return; }
+  printf '%s\n' "$f"
+}
+
+# Print each passing Markdown feature once, using S16's case-insensitive match.
+job_search_passes() {
+  awk -F'|' '
+    /^\|/ && NF >= 4 && tolower($3) ~ /^[[:space:]]*pass[[:space:]]*$/ {
+      feature = tolower($2)
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", feature)
+      if (feature != "" && !seen[feature]++) print feature
+    }
+  ' "$CAREERBREW/$1" || incomplete "cannot read parity record $1"
+}
+
 # The parity record names the candidate revision and has a pass row for every
 # feature in data/job-search-features.txt, and no fail row.
 story_S16() {
-  need_repo "$CAREERBREW" || return
-  local files f feats feat fail
+  local f feats feat fail passes
   [ -r "$JOB_FEATURES" ] || { incomplete "no job-search feature inventory at $JOB_FEATURES"; return; }
   feats="$(grep -v '^[[:space:]]*#' "$JOB_FEATURES" | grep .)"
   [ -n "$feats" ] || { incomplete "the job-search feature inventory is empty"; return; }
-  files="$(git -C "$CAREERBREW" ls-files 2>&1)" || { incomplete "git ls-files failed in careerbrew"; return; }
-  f="$(grep -iE 'job-?search.*parity|parity.*job-?search' <<<"$files" | head -1)"
-  [ -n "$f" ] || { red "careerbrew has no job-search parity record"; return; }
-  [ -r "$CAREERBREW/$f" ] || { incomplete "parity record $f is tracked but not readable"; return; }
+  f="$(job_search_parity_record)" || return
   grep -qiE '^candidate( revision)?:[[:space:]]*[^[:space:]]+' "$CAREERBREW/$f" || { red "parity record $f names no candidate revision"; return; }
   fail="$(grep -ciE '\|[[:space:]]*fail[[:space:]]*\|' "$CAREERBREW/$f")"
   [ "$fail" -eq 0 ] || { red "parity record $f has $fail fail rows"; return; }
+  passes="$(job_search_passes "$f")" || return
   while IFS= read -r feat; do
-    grep -qiE "^\|[[:space:]]*${feat}[[:space:]]*\|[[:space:]]*pass[[:space:]]*\|" "$CAREERBREW/$f" \
+    grep -Fqix -- "$feat" <<<"$passes" \
       || { red "parity record $f has no pass row for: $feat"; return; }
   done <<<"$feats"
 }
@@ -2063,8 +2081,11 @@ story_S19() {
 
 # Age in hours of an ISO-8601 UTC time (YYYY-MM-DDTHH:MM:SSZ), or fails.
 age_hours() { jq -nr --arg t "$1" --argjson now "$STORY_NOW" '($t | fromdateiso8601) as $s | (($now - $s) / 3600 | floor)' 2>/dev/null; }
-# Age in days of a YYYY-MM-DD date, or fails.
-age_days() { jq -nr --arg d "$1" --argjson now "$STORY_NOW" '(($now - ($d | strptime("%Y-%m-%d") | mktime)) / 86400 | floor)' 2>/dev/null; }
+# Age in days of a real YYYY-MM-DD calendar day, or fails.
+age_days() {
+  is_day "$1" || return 1
+  jq -nr --arg d "$1" --argjson now "$STORY_NOW" '(($now - ($d | strptime("%Y-%m-%d") | mktime)) / 86400 | floor)' 2>/dev/null
+}
 
 # The owner reads one private progress page twice a day (9 am and 6 pm, decision
 # R3), pivots first, also on a day with no merge. The reporter writes the receipt
@@ -2248,8 +2269,7 @@ restore_rehearsal_age() {
     [ "$(cut -f2 <<<"$row")" = yes ] || return 1
     restore_archive_holds "$t" "$(cut -f4 <<<"$row")" "$(cut -f5 <<<"$row")" || return 1
     d="$(cut -f3 <<<"$row")"
-    a="$(age_days "$d")" || return 1
-    [[ "$a" =~ ^[0-9]+$ ]] || return 1
+    a="$(age_days "$d")" && [[ "$a" =~ ^[0-9]+$ ]] || { RESTORE_WHY="the restore receipt for $t has no valid date"; return 1; }
     [ "$a" -gt "$oldest" ] && oldest="$a"
   done <<<"$targets"
   launchd_restore_age >/dev/null || return 1

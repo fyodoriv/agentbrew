@@ -42,7 +42,7 @@ if "$has_source_changes"; then
 fi
 # Skill evals are append-only: an old entry must keep its bytes.
 if { git diff --name-only "$base"; git ls-files --others --exclude-standard; } | grep -qE '(^|/)evals/evals\.json$'; then
-  node "$script_dir/lint-eval-history.mjs" --base "$base"
+  node "$script_dir/lint-eval-history.mjs" --base "${LINT_CHANGED_BASE:-origin/main}"
 fi
 if [[ "${#files[@]}" == 0 ]]; then
   echo "lint:changed: no changed source files"

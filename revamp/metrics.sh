@@ -57,7 +57,7 @@ GH_TTL="${REVAMP_GH_CACHE_TTL:-600}"
 # date from epoch: BSD date takes -r, GNU date takes -d @.
 fmt_epoch() { date -u -r "$1" "$2" 2>/dev/null || date -u -d "@$1" "$2"; }
 # A calendar day like 2026-02-30 or 2026-99-99 is malformed, not "not overdue".
-valid_day() { date -j -f %F "$1" +%F >/dev/null 2>&1 || date -d "$1" +%F >/dev/null 2>&1; }
+valid_day() { is_day "$1"; }
 days_ago() { fmt_epoch "$((NOW_EPOCH - $1 * 86400))" +%Y-%m-%d; }
 count_lines() { awk 'NF' | wc -l | tr -d ' '; }
 # GNU timeout is not on a stock Mac; without it the command runs unbounded.
@@ -355,10 +355,15 @@ g_careerbrew_py_files() {
   grep -c '\.py$' <<<"$files" || true
 }
 g_job_search_parity_pass() {
-  local rec="${REVAMP_PARITY_RECORD:-$CAREERBREW/docs/job-search-parity.tsv}"
-  [ -r "$rec" ] || return 1
-  # One per distinct feature: repeated rows for one feature count once.
-  awk -F'\t' '$1 != "" && $2 == "pass" { print $1 }' "$rec" | sort -u | count_lines
+  local rec passes
+  rec="$(job_search_parity_record)" || return 1
+  passes="$(job_search_passes "$rec")" || return 1
+  # Without an inventory the target stays unknown, but the record is still readable.
+  if [ -r "$JOB_FEATURES" ]; then
+    grep -Fix -f "$JOB_FEATURES" <<<"$passes" | grep -v '^[[:space:]]*#' | count_lines
+  else
+    count_lines <<<"$passes"
+  fi
 }
 # S16 passes when every listed feature is at parity, so the target is the inventory size.
 t_features_listed() {

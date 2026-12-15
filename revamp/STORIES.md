@@ -230,23 +230,29 @@ upkeep numbers from the current metrics dry run. Include the split fixes of
 the last 7 days from `bash revamp/split-fixes.sh` (rule N10; see
 [`METRICS.md`](METRICS.md#daily-report-checks)).
 
-Save the page and note the version id the save returns. Run
-`revamp/read-report.py --saved <page link> <version id>` at once; it refuses a
-version id it has already logged. Reopen the private link. Check the pivot
-section, merged PRs and upkeep against the saved page. After that check, set
-`REVAMP_DAILY_REPORT_URL` locally to the verified page link and run
-`python3 revamp/record-report.py < report-prs.json` within 30 minutes of the save. Supply a private local
+Set `REVAMP_DAILY_REPORT_URL` once in the settings file below. Save the page
+and run `revamp/read-report.py --saved <version id>` with the version id the
+save returns. To specify the page explicitly, use
+`revamp/read-report.py --saved <page link> <version id>`. The reader refuses
+a version id it has already logged for that page.
+
+Reopen the configured link. Check the pivot section, merged PRs and upkeep
+against the saved page. Then run `python3 revamp/record-report.py < report-prs.json`
+within 30 minutes of the save. Supply a private local
 JSON array of the displayed PRs with fields `repo` and `number`. Use an empty
 array for a page with no PRs. If publication fails, keep the prior receipt.
 
 For S20, set `REVAMP_DAILY_REPORT_START` to the fixed rollout date (YYYY-MM-DD) and `REVAMP_DAILY_REPORT_TZ` to the schedule timezone (default UTC). The first slot starts at 18:00. Subsequent slots start at 09:00 and 18:00. Each publication covers its current slot. A slot counts as missed only after it ends (the next slot starts) with no publication; the 16 h age check catches a late report before then. Set `REVAMP_DAILY_REPORT_URL` to the stable page and `REVAMP_DAILY_REPORT_READER` to an executable that takes the page link as its argument and prints JSON with the `url` and `published` time it confirmed.
 
 Put these settings in `~/.config/revamp/settings.env` (`REVAMP_SETTINGS` names
-another file), so `bash revamp/run.sh` works in a fresh shell. The file is never
-committed. `tests/helpers.bash` parses it and never sources it: only
-`REVAMP_NAME=value` lines, blank lines and `#` comments; one pair of outer
-quotes is removed and a leading `~/` becomes the home folder. A variable you
-export wins over the file. A missing file leaves S20 incomplete with the path to
+another file). S20, `--saved` and the recorder can then use the same link in a
+fresh shell. Never commit the file. The publication commands use `report-url.bash`
+to read the link through S20's parser in `tests/helpers.bash`. The parser never
+sources the settings file. It accepts `REVAMP_NAME=value` lines, blank lines
+and `#` comments. It removes one pair of outer quotes and replaces a leading
+`~/` with the home folder. An exported variable wins over the file.
+A malformed line stops both publication commands before they write.
+A missing file leaves S20 incomplete with the path to
 create; a bad line leaves it incomplete with the line number. Example, with
 placeholder values:
 

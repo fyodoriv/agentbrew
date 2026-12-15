@@ -4,6 +4,9 @@ Agentbrew hooks are deterministic guardrails generated from `hooks/manifest.yaml
 and deployed by `agentbrew sync` to every detected agent with a native hook
 surface.
 
+Git checks commit headers through the dotfiles `commit-msg` hook and commitlint.
+This covers editor and command-line commits without parsing shell commands.
+
 ## Source of truth
 
 | Source | Purpose |

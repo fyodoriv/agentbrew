@@ -252,6 +252,7 @@ defaults_good() {
   cat >"$T/apps/tooling/dotfiles/bin/dotfiles-defaults-reapply" <<'EOF'
 #!/bin/bash
 mode="$(cat "$FIX/reapply-mode" 2>/dev/null)"
+if [ "$mode" = normalized-home ]; then HOME="$(python3 -c 'from pathlib import Path; print(Path.home())')"; fi
 m="$(sw_vers -productVersion)"; m="${m%%.*}"; f="$HOME/.defaults-major"
 [ "$(cat "$f" 2>/dev/null)" = "$m" ] && exit 0
 jq -r --arg home "$HOME" '.[] | [.domain, .key, .type,
@@ -2932,6 +2933,29 @@ run_receipt() { # tsv: the receipt run.sh writes for it
   [ "$status" -eq 1 ]; [[ "$output" == *"current host"* ]]
 }
 
+@test "X13: a trailing slash on TMPDIR survives a Path.home upgrade" {
+  reapply_mode normalized-home
+  TMPDIR="$T/" run check_defaults_upgrade_trigger
+  [ "$status" -eq 0 ]
+}
+
+@test "X11: require commitlint to reject bad and accept good headers" {
+  mkdir -p "$DOTFILES/git-hooks"
+  local hook="$DOTFILES/git-hooks/commit-msg"
+  printf '#!/bin/bash\ncommitlint <"$1"\n' >"$hook"
+  chmod +x "$hook"
+  stub commitlint <<'SH'
+grep -qxF 'feat: add revamp fixture'
+SH
+  run row_eval X11
+  [ "$status" -eq 0 ]
+  for rc in 0 1; do
+    echo "exit $rc" >"$T/bin/commitlint"
+    run row_eval X11
+    [ "$status" -eq 1 ]
+  done
+}
+
 @test "Mac typed defaults: a major macOS upgrade re-applies, a minor one does not" {
   defaults_good
   run check_defaults_upgrade_trigger
@@ -3351,6 +3375,36 @@ daily_report() { # published time [earlier history times...]; writes a good rece
   jq -n --arg p "$pub" --args '{url: "https://claude.ai/artifact/AbCdEf123", published: $p, pivots_first: true,
     prs: [{repo: "fyodoriv/agentbrew", number: 1669}], history: ($ARGS.positional + [$p])}' "$@" >"$REVAMP_DAILY_REPORT"
   jq '{url, published, pivots_first, prs}' "$REVAMP_DAILY_REPORT" >"$T/page.json"
+}
+
+sydney_reports() {
+  metrics_fixture
+  export REVAMP_DAILY_REPORT_START=2026-12-02
+  STORY_NOW=$(jq -nr '"2026-12-10T08:00:00Z" | fromdateiso8601') # 19:00 in Sydney
+  export REVAMP_NOW_EPOCH=$STORY_NOW
+  # Sydney in December is UTC+11. Each evening and the next morning share a UTC date.
+  local d hist=()
+  for d in 02 03 04 05 06 07 08 09; do
+    hist+=("2026-12-${d}T07:00:00Z" "2026-12-${d}T22:00:00Z")
+  done
+  daily_report 2026-12-10T07:00:00Z "${hist[@]}"
+}
+
+@test "S20 counts on-time Sydney reports in local slots (#1864)" {
+  sydney_reports
+  export REVAMP_DAILY_REPORT_TZ=Australia/Sydney
+  run story_S20; [ "$status" -eq 0 ]
+  REVAMP_GAUGES='daily_report_late_7d|S20|times|down|0' run_metrics --dry-run
+  gauge daily_report_late_7d | jq -e '.readable == true and .value == 0'
+}
+
+@test "S20 treats a misspelled time zone as an incomplete schedule (#1864)" {
+  sydney_reports
+  export REVAMP_DAILY_REPORT_TZ=Australia/Sidney
+  run story_S20
+  [ "$status" -eq 2 ]; [[ "$output" == *"valid schedule"* ]]
+  REVAMP_GAUGES='daily_report_late_7d|S20|times|down|0' run_metrics --dry-run
+  gauge daily_report_late_7d | jq -e '.readable == false and (has("value") | not)'
 }
 
 @test "daily coverage detects missed reports in sparse and truncated history and verifies publication" {
@@ -5665,4 +5719,39 @@ SH
     run bash "$REAL_DIR/agent-check.sh" --revision "$rev" claude-code
   [ "$status" -eq 1 ]; [[ "$output" == *"claude-code: fail (5 of 6 tools pass)"* ]]
   AGENT_ENVS=(claude-code); [ "$(agent_envs_passing)" = 0 ]
+}
+
+@test "agent check: OpenHands loads shared skills and AGENTS.md and needs enabled memory" {
+  local rev ev s
+  rev="$(git -C "$AGENTBREW" rev-parse HEAD)"
+  ev="$T/home/.local/state/revamp/agent-matrix/openhands-$REVAMP_TODAY.txt"
+  printf 'env\tresult\tdate\trevision\tevidence\n' >"$REVAMP_AGENT_MATRIX"
+  for s in handoff analyze; do
+    mkdir -p "$T/home/.agents/skills/$s"
+    printf -- '---\nname: %s\ndescription: fixture\n---\nsteps\n' "$s" >"$T/home/.agents/skills/$s/SKILL.md"
+  done
+  stub openhands <<'SH'
+case "$*" in
+  --version) echo 1.0 ;;
+  "mcp list") echo '  • memory-other [✓ enabled]'; echo "  • memory [$MEMORY_STATUS]" ;;
+  *) exit 1 ;;
+esac
+SH
+  stub rulesync <<'SH'
+[ "$3" = agentsmd ] || exit 1
+cp .rulesync/rules/overview.md "${DEST:-AGENTS.md}"
+SH
+  stub guard <<'SH'
+printf 'revamp-tool-check: %s guard-hooks %s pass\n' "$3" "$2"
+SH
+  export REVAMP_GUARD_CHECK="$T/bin/guard" MEMORY_STATUS="✓ enabled"
+  run bash "$REAL_DIR/agent-check.sh" --revision "$rev" openhands
+  [ "$status" -eq 0 ]
+  grep -qxF "revamp-agent-check: openhands $rev pass" "$ev"
+  rm "$T/home/.agents/skills/analyze/SKILL.md"
+  DEST=other.md MEMORY_STATUS="✗ disabled" run bash "$REAL_DIR/agent-check.sh" --revision "$rev" openhands
+  [ "$status" -eq 1 ]
+  for s in mcp analyze rulesync; do
+    grep -qxF "revamp-tool-check: openhands $s $rev fail" "$ev"
+  done
 }

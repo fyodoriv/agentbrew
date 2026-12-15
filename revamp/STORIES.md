@@ -130,11 +130,11 @@ Rerun both modes before each M6, M7 and M8 deletion batch, because S23 allows at
 
 | Tool | Check |
 |---|---|
-| `skills` | the skills folder that the agent reads holds valid skills. Orca lists them with `orca skills installed`. aider needs `~/.aider.conf.yml` to read `AGENTS.md`. |
+| `skills` | the skills folder that the agent reads holds valid skills. OpenHands reads both `~/.agents/skills` and `~/.openhands/skills`. Orca lists them with `orca skills installed`. aider needs `~/.aider.conf.yml` to read `AGENTS.md`. |
 | `handoff`, `analyze` | that skill is in the agent's skills |
-| `mcp` | the agent's own `mcp list` shows the memory server enabled or connected. Orca runs Claude Code and Codex, so it needs both. |
+| `mcp` | the agent's own `mcp list` shows the memory server enabled or connected. OpenHands must mark the exact `memory` server enabled. Orca runs Claude Code and Codex, so it needs both. |
 | `guard-hooks` | `scripts/agent-guard-check.sh` passes for the agent |
-| `rulesync` | Rulesync renders a one-rule fixture for the agent's target in a scratch folder |
+| `rulesync` | Rulesync renders a one-rule fixture for the agent's target in a scratch folder. OpenHands, Kimi and aider need the rule in `AGENTS.md`. |
 
 An agent that is not installed, needs a login or lacks a feature gets a `fail` row. The evidence file names the reason on a `why:` line. Such an agent is never skipped. Commit the matrix rows. The evidence files stay on this Mac.
 
@@ -269,7 +269,9 @@ revamp/read-report.py --saved "$version" < page.txt &&
   python3 revamp/record-report.py < report.json
 ```
 
-For S20, set `REVAMP_DAILY_REPORT_START` to the fixed rollout date (YYYY-MM-DD) and `REVAMP_DAILY_REPORT_TZ` to the schedule timezone (default UTC). The first slot starts at 18:00. Subsequent slots start at 09:00 and 18:00. Each publication covers its current slot. A slot counts as missed only after it ends (the next slot starts) with no publication; the 16 h age check catches a late report before then. Set `REVAMP_DAILY_REPORT_URL` to the stable page and `REVAMP_DAILY_REPORT_READER` to an executable that takes the page link as its argument and prints one JSON object with `url`, `published`, `pivots_first` and `prs`. S20 rejects missing or different fields, including PRs in a different order.
+For S20, set `REVAMP_DAILY_REPORT_START` to the fixed rollout date (YYYY-MM-DD) and `REVAMP_DAILY_REPORT_TZ` to an IANA time zone such as `Australia/Sydney` (default `UTC`). If the zone is unknown, S20 reports an incomplete schedule and `daily_report_late_7d` has no value.
+
+The first slot starts at 18:00. Subsequent slots start at 09:00 and 18:00. Each publication covers its current slot. A slot counts as missed only after it ends (the next slot starts) with no publication; the 16 h age check catches a late report before then. Set `REVAMP_DAILY_REPORT_URL` to the stable page and `REVAMP_DAILY_REPORT_READER` to an executable that takes the page link as its argument and prints one JSON object with `url`, `published`, `pivots_first` and `prs`. S20 rejects missing or different fields, including PRs in a different order.
 
 Put these settings in `~/.config/revamp/settings.env` (`REVAMP_SETTINGS` names
 another file). S20, `--saved` and the recorder can then use the same link in a

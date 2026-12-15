@@ -51,9 +51,6 @@
     "perf:gate": "node scripts/perf-gate.mjs",
     "measure:context": "tsx src/cli.ts measure context",
     "audit:context-tree": "bash scripts/audit-context-tree.sh",
-    "release": "bash scripts/release.sh",
-    "publish-latest": "bash scripts/publish-latest.sh",
-    "publish:latest": "bash scripts/publish-latest.sh",
     "prepublishOnly": "npm run build"
   },
   "keywords": [

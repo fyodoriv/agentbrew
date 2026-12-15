@@ -30,9 +30,9 @@ The full and changed-file lint commands include shipped skill scripts in
 | PR pre-registration | Pull request source or description changes | The changed-task check also runs in `npm run verify:changed` |
 | `oss-readiness` (no-internal-refs test, private-email check) | Every pull request and push to `main` | Part of `npm run verify` |
 | Private-pattern leak gates (pre-commit, pre-push, `gh` guard) | Never | Always |
-| Version bump (`auto-publish.yml`) | Only by hand, only on `main` | `npm run release` |
-| Build check on a `v*` tag push (`publish.yml`, read-only) | Every tag push | Not needed |
-| npm publish | Never | By hand, with 2FA |
+| Release on need (`release-on-need.yml`): tag, GitHub Release, Homebrew formula | After `CI` or `OSS Readiness` finishes on `main`, and by hand. Releases `main`'s head only when every check on it passed and a `feat`, `fix`, `perf` or breaking commit landed since the last tag. Never commits to `main` | Not needed |
+| Build check on a `v*` tag push (`publish.yml`, read-only) | Tags a person pushes. Tags from the release job use the workflow token, which starts no workflow | Not needed |
+| npm publish | Never (frozen until the Homebrew install works) | Never |
 
 The nightly macOS full gate installs Homebrew coreutils so quota-sprint exercises its real GNU timeout deadlines during worker launch and cleanup.
 

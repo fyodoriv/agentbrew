@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `agentbrew rules remove` and catalog rule refresh no longer delete your
+  text after the last catalog rule. A rule block now ends at the next heading
+  or `<!--` marker, and one shared function sets the bounds for read, remove,
+  and refresh. Refresh replaces the block in place, and an unedited rule
+  followed by your own sections now refreshes instead of being kept (#2007).
+
 - Sync no longer takes over a command or agent file you edited. The legacy
   `Exec(`/`Shell(` → `Bash(` migration now changes only the permission keys of
   the frontmatter (`allowed-tools`, `tools`, `permissions`), never prose or code

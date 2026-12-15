@@ -155,7 +155,8 @@ open_prs_older_7d|health|prs|down|0
 reverted_merges_14d_pct|health|pct|down|2|5
 ci_minutes_per_merge_7d|health|minutes|down|under_25pct_rise_2w
 owner_decisions_open|health|decisions|down|count_only
-owner_decisions_overdue|health|decisions|down|0'
+owner_decisions_overdue|health|decisions|down|0
+hook_false_blocks_7d|health|blocks|down|0'
 
 g_stories_green() { [ -r "$RESULTS" ] && awk -F'\t' 'NR > 1 && $2 == "green"' "$RESULTS" | count_lines; }
 g_undo_tags_on_origin() {
@@ -516,6 +517,9 @@ g_ci_minutes_per_merge_7d() {
   jq -e --argjson m "$m" '[.[] | select(.status == "completed") | ((.updatedAt | fromdate) - (.startedAt | fromdate)) / 60]
     | if length == 0 then error("no completed runs") else add / $m | floor end' <<<"$out"
 }
+# Would-blocks marked wrong in 7 days, from each hook's report-only week (#1675).
+# Unreadable (never 0) before the first week starts, or while a row has no mark.
+g_hook_false_blocks_7d() { REVAMP_HOME="$HOME_DIR" REVAMP_NOW_EPOCH="$NOW_EPOCH" bash "$here/hook-false-blocks.sh" count; }
 # decisions.tsv: id answer source due trigger. A pending row (source starts with
 # "pending") waits on the owner; due is the date it must be answered by, or "on trigger"
 # for a wait that only starts when its trigger happens (a pivot fires, a rollback needs a package).

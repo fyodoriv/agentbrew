@@ -101,22 +101,23 @@ OFF="$(basename "$CONTRACT" .contract.md | cksum | cut -d' ' -f1)"
 ROLE="${ROLES[$(((POS + OFF) % 3))]}"
 PATHS="$(sed -nE 's/^[-*_ ]*Judged paths:[*_ ]*(.*)$/\1/p' "$CONTRACT" | head -1 | tr ',' '\n' |
   sed -E 's/^[[:space:]`]+//; s/[[:space:]`]+$//' | sed '/^$/d' | sed "s|^~|$HOME|; s/^/- /")"
-# The judged paths are fixed when the goal starts: the first prompt after the
-# /goal hook writes the owner file saves them next to it (goal-scoped state
-# file), and later prompts read that file, so a contract edited mid-goal
-# cannot narrow what is judged. With no owner file, the contract line is used.
+# The judged paths can grow but never shrink during a goal: the first prompt
+# after the /goal hook writes the owner file saves them next to it
+# (goal-scoped state file). Each later prompt re-reads the contract line and
+# appends its new paths to that file, so evidence added between rounds
+# reaches the judges, while a path removed from the contract stays judged.
+# goal-state.sh and goal-overseer-prompt.sh build the same list. With no
+# owner file, the contract line is used.
 PATHS_FILE="${CONTRACT%.contract.md}.paths"
 if [ "$OWNER_FILE" != "$CONTRACT" ] && [ -f "$OWNER_FILE" ]; then
-  if [ -n "$PATHS" ] && { [ ! -f "$PATHS_FILE" ] || [ "$OWNER_FILE" -nt "$PATHS_FILE" ]; }; then
-    printf '%s\n' "$PATHS" >"$PATHS_FILE" 2>/dev/null || true
-  fi
+  contract_paths="$PATHS"
   if [ -s "$PATHS_FILE" ] && [ ! "$OWNER_FILE" -nt "$PATHS_FILE" ]; then
-    frozen_paths="$(cat "$PATHS_FILE")"
-    if [ "$PATHS" != "$frozen_paths" ]; then
+    PATHS="$(printf '%s\n%s\n' "$(cat "$PATHS_FILE")" "$PATHS" | awk 'NF && !seen[$0]++')"
+    if [ "$PATHS" != "$contract_paths" ]; then
       printf 'goal-judge-prompt: using frozen judged paths from %s\n' "$PATHS_FILE" >&2
     fi
-    PATHS="$frozen_paths"
   fi
+  [ -z "$PATHS" ] || [ "$PATHS" = "$(cat "$PATHS_FILE" 2>/dev/null)" ] || printf '%s\n' "$PATHS" >"$PATHS_FILE" 2>/dev/null || true
 fi
 
 cat <<EOF

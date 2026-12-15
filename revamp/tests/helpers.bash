@@ -130,6 +130,9 @@ WORKERS="${REVAMP_WORKERS:-$HOME_DIR/.local/state/revamp/workers.tsv}"
 read -r -a WORKER_HOSTS <<<"${REVAMP_WORKER_HOSTS:-claude codex kimi}"
 # The four upstream contributions named in milestone M14.
 M14_CONTRIBUTIONS=(X07 X08 X14 X26)
+# M12 keeps our own path once an upstream PR has been open for six weeks:
+# from then on the row's fallback decides it, as for a declined PR (#1683).
+UPSTREAM_DEADLINE_DAYS=42
 # Old npm package = Homebrew formula that must work before its notice ships.
 NPM_TO_BREW=(
   agentbrew=fyodoriv/tap/agentbrew
@@ -188,12 +191,15 @@ contribution_meta() { # id -> "repo<TAB>feature regex<TAB>path regex", or nothin
   awk -F'\t' -v id="$1" 'NR > 1 && $1 == id { print $2 "\t" $3 "\t" $4; exit }' "$CONTRIBUTIONS"
 }
 
-# contribution_state id url. Prints MERGED, CLOSED, OPEN or PENDING and returns 0.
+# contribution_state id url. Prints MERGED, CLOSED, PENDING, or for an open PR
+# "OPEN <deadline>" before the six-week fallback deadline and "OVERDUE <deadline>"
+# from it on (deadline = the PR's createdAt + UPSTREAM_DEADLINE_DAYS), and returns 0.
 # Returns 1 with a reason when the PR is not this row's contribution (wrong
-# upstream repo, no mention of the feature, or the same PR on two rows).
+# upstream repo, no mention of the feature, no changed file under the row's
+# path regex, or the same PR on two rows).
 # Returns 2 when GitHub or the identity data cannot be read.
 contribution_state() {
-  local id="$1" url="$2" meta want feature paths repo out state n
+  local id="$1" url="$2" meta want feature paths repo out state n due
   [ "$url" = pending ] && { echo PENDING; return 0; }
   [[ "$url" =~ ^https://github\.com/([^/]+/[^/]+)/pull/[0-9]+$ ]] \
     || { echo "upstream_pr is neither pending nor a PR link: $url"; return 2; }
@@ -207,7 +213,7 @@ contribution_state() {
   n="$(awk -F'\t' -v u="$url" 'NR > 1 && $6 == u' "$MANIFEST" | grep -c .)"
   [ "$n" -le 1 ] || { echo "$id: $url is used by $n rows; one PR cannot satisfy two contributions"; return 1; }
   command -v gh >/dev/null 2>&1 || { echo "gh is not installed"; return 2; }
-  out="$(gh pr view "$url" --json state,title,body,files 2>&1)" || { echo "gh could not read $url: $(last_line "$out")"; return 2; }
+  out="$(gh pr view "$url" --json state,title,body,files,createdAt 2>&1)" || { echo "gh could not read $url: $(last_line "$out")"; return 2; }
   state="$(jq -r '.state // empty' <<<"$out" 2>/dev/null)"
   case "$state" in MERGED | CLOSED | OPEN) ;; *) echo "gh gave no PR state for $url"; return 2 ;; esac
   jq -r '(.title // "") + " " + (.body // "")' <<<"$out" | grep -qiE -- "$feature" \
@@ -215,7 +221,12 @@ contribution_state() {
   jq -e '.files | type == "array"' <<<"$out" >/dev/null 2>&1 || { echo "gh gave no changed files for $url"; return 2; }
   jq -r '.files[].path // empty' <<<"$out" | grep -qE -- "$paths" \
     || { echo "$id: $url changes no file that implements the feature (no path matches $paths)"; return 1; }
-  echo "$state"
+  [ "$state" = OPEN ] || { echo "$state"; return 0; }
+  due="$(jq -r --argjson now "$STORY_NOW" --argjson d "$UPSTREAM_DEADLINE_DAYS" \
+    '(.createdAt | fromdateiso8601) + $d * 86400 | "\(if $now >= . then "OVERDUE" else "OPEN" end) \(strftime("%Y-%m-%d"))"' \
+    <<<"$out" 2>/dev/null)" || due=""
+  [ -n "$due" ] || { echo "gh gave no readable creation time for open PR $url"; return 2; }
+  echo "$due"
 }
 
 # Run one check command. Prints a one-line reason on failure.
@@ -230,19 +241,23 @@ run_check() { # label command
 
 # Decide one replace-list row. 0 done, 1 not done, 2 cannot tell.
 # A row that needs an upstream change is done only when that PR is MERGED and
-# the check passes, or when the PR is CLOSED and the row's fallback passes.
+# the check passes, or when the PR is CLOSED, or OPEN past the six-week
+# deadline, and the row's fallback passes.
 row_eval() {
   manifest_ok 2>/dev/null || { echo "replace list missing or malformed"; return 2; }
-  local id="$1" line verdict repo path check upstream kind fallback state rc r
+  local id="$1" line verdict repo path check upstream kind fallback state due rc r
   line="$(manifest_row "$id")"
   [ -n "$line" ] || { echo "$id: not in the replace list"; return 1; }
   IFS=$'\t' read -r _ verdict repo path check upstream kind fallback <<<"$line"
   if [ -n "$upstream" ] && [ "$upstream" != "-" ]; then
     state="$(contribution_state "$id" "$upstream")"; rc=$?
     case "$rc" in 0) ;; 1) echo "$state"; return 1 ;; *) echo "$id: $state"; return 2 ;; esac
+    read -r state due <<<"$state"
     case "$state" in
       PENDING) echo "$id: upstream PR not filed yet"; return 1 ;;
-      OPEN) echo "$id: upstream PR still open ($upstream)"; return 1 ;;
+      OPEN) echo "$id: upstream PR still open ($upstream); fallback deadline $due"; return 1 ;;
+      OVERDUE) run_check "$id (upstream open past the six-week deadline; fallback)" "$fallback" || return
+               echo "$id: done by fallback (upstream open past the six-week deadline)"; return 0 ;;
       # A working fallback is reported apart from a finished migration.
       CLOSED) run_check "$id (upstream declined; fallback)" "$fallback" || return
               echo "$id: done by fallback (upstream declined)"; return 0 ;;
@@ -288,7 +303,7 @@ rows_story() { # label ids...
       *) reds="$reds $id"; echo "  $why" >&2 ;;
     esac
   done
-  [ -z "$byfb" ] || echo "$label: kept our own path because upstream declined:$byfb (a working fallback, not a finished migration)"
+  [ -z "$byfb" ] || echo "$label: kept our own path because upstream declined or missed the six-week deadline:$byfb (a working fallback, not a finished migration)"
   # One red row means the story is not done, whatever the unreadable rows say.
   [ -z "$reds" ] || { red "$label: rows not done:$reds${incs:+ (cannot check:$incs)}"; return; }
   [ -z "$incs" ] || { incomplete "$label: cannot check$incs"; return; }
@@ -1940,10 +1955,11 @@ story_S16() {
 
 # Every row that needs an upstream change: landed (MERGED in the expected repo
 # and naming the feature, then the row's own check passes), or declined
-# (CLOSED) with a working fallback. Pending and open PRs are red.
+# (CLOSED) or open past the six-week deadline, with a working fallback.
+# Pending PRs and open PRs before the deadline are red.
 story_S17() {
   manifest_ok || return
-  local id line upstream check fallback state rc why landed="" declined="" reds="" incs=""
+  local id line upstream check fallback state due rc why landed="" declined="" overdue="" reds="" incs=""
   for id in "${M14_CONTRIBUTIONS[@]}"; do
     line="$(manifest_row "$id")"
     upstream="$(cut -f6 <<<"$line")"
@@ -1957,6 +1973,7 @@ story_S17() {
       1) reds="$reds $id"; echo "  $state" >&2; continue ;;
       *) incs="$incs $id"; echo "  $id: $state" >&2; continue ;;
     esac
+    read -r state due <<<"$state"
     case "$state" in
       MERGED) why="$(run_check "$id" "$check")"; rc=$?
         case "$rc" in
@@ -1971,11 +1988,18 @@ story_S17() {
           2) incs="$incs $id"; echo "  $why" >&2 ;;
           *) reds="$reds $id"; echo "  $id: upstream declined and fallback fails: $why" >&2 ;;
         esac ;;
+      OVERDUE)
+        why="$(run_check "$id fallback" "$fallback")"; rc=$?
+        case "$rc" in
+          0) overdue="$overdue $id" ;;
+          2) incs="$incs $id"; echo "  $why" >&2 ;;
+          *) reds="$reds $id"; echo "  $id: open past the six-week deadline and fallback fails: $why" >&2 ;;
+        esac ;;
       PENDING) reds="$reds $id"; echo "  $id: upstream PR not filed yet" >&2 ;;
-      *) reds="$reds $id"; echo "  $id: upstream PR still open" >&2 ;;
+      *) reds="$reds $id"; echo "  $id: upstream PR still open; fallback deadline $due" >&2 ;;
     esac
   done < <(tail -n +2 "$MANIFEST")
-  echo "landed:${landed:- none}; declined with a working fallback:${declined:- none}"
+  echo "landed:${landed:- none}; declined with a working fallback:${declined:- none}; open past the six-week deadline with a working fallback:${overdue:- none}"
   [ -z "$incs" ] || { incomplete "cannot check upstream contributions:$incs"; return; }
   [ -z "$reds" ] || { red "upstream contributions not landed:$reds"; return; }
 }

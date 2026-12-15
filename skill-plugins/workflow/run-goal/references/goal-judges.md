@@ -66,6 +66,11 @@ or finish:
 
 1. List each distinct unmet finding: every blocker the overseer listed and
    every open "Path to 8" item. Merge duplicates across judges.
+   For each fix you made after the last round, run that finding's own check
+   (the command or count the judge printed) and quote its output. A finding
+   whose check now passes is fixed but unverified: file one shared
+   "re-judge" task for all of them, not one task each. A finding whose
+   check still fails gets its own task.
 2. Find the judged repo's task backend with the
    [task backend contract](../../../../docs/task-backend-contract.md)
    (`Agentfile.yaml` `task_backend:`, then `.agents/tasks.config.yaml`, then
@@ -121,11 +126,14 @@ faster.
    `<state dir>/<session id>.answer.md` (next to the contract; the write is
    pre-approved) and judges that file.
    The first judge prompt after `/goal` saves the judged paths to
-   `<state dir>/<session id>.paths`; later prompts and the state token read
-   that file, so editing `Judged paths:` mid-goal does not change what is
-   judged. A new `/goal` starts a new list. Any run of
-   `goal-judge-prompt.sh` counts, even one to preview a rubric: finish the
-   `Judged paths:` line (code files included) before the first run.
+   `<state dir>/<session id>.paths`. Each later prompt appends the paths
+   newly added to the `Judged paths:` line, and the state token and the
+   overseer read the same list. So the list can grow mid-goal but never
+   shrink: a path removed from the line stays judged. A new `/goal` starts
+   a new list. Any run of `goal-judge-prompt.sh` counts, even one to
+   preview a rubric: finish the `Judged paths:` line (code files included)
+   before the first run, because round-1 judges see only the paths listed
+   then.
    For a research or data goal, the raw files count too: every source dump,
    the script that builds the answer from them, and the field check. One
    gift goal added its dumps after the first run; the prompts kept only the
@@ -139,7 +147,9 @@ faster.
    When proof lives where a judge cannot reach (a signed-in site, Apple
    Reminders, a phone), write the fresh read-backs to
    `<state dir>/<session id>.evidence.md` and list it in `Judged paths:`
-   before the first judge prompt: added later, it never reaches the list.
+   before the first judge prompt: added later, it misses round 1 and costs a
+   round. Before a re-judge, check the new prompt's `Judged paths:` list for
+   every path you added.
    This includes proof that only a CLI or a PR comment shows: live worker
    lists (`orca agent list --json`), install transcripts posted on a PR, and
    CI results. A three-host goal left them in chat and PR comments; all

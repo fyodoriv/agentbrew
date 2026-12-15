@@ -566,7 +566,7 @@ EOF
 @test "S01 pivot follows D2 and keeps M1 open until every origin has the tag" {
   jq -e '.tiles[] | select(.name | startswith("Revamp S01:")) | .description |
     contains("M1 stays open") and contains("origin") and contains("D2") and
-    (contains("repair the dotfiles root commit") | not)' "$REAL_DIR/posthog-tiles.json" >/dev/null
+    (test("repair .*root commit") | not)' "$REAL_DIR/posthog-tiles.json" >/dev/null
   grep -q $'^D1\t.*superseded by D2' "$REAL_DIR/decisions.tsv"
 }
 

@@ -3353,6 +3353,36 @@ daily_report() { # published time [earlier history times...]; writes a good rece
   jq '{url,published}' "$REVAMP_DAILY_REPORT" >"$T/page.json"
 }
 
+sydney_reports() {
+  metrics_fixture
+  export REVAMP_DAILY_REPORT_START=2026-12-02
+  STORY_NOW=$(jq -nr '"2026-12-10T08:00:00Z" | fromdateiso8601') # 19:00 in Sydney
+  export REVAMP_NOW_EPOCH=$STORY_NOW
+  # Sydney in December is UTC+11. Each evening and the next morning share a UTC date.
+  local d hist=()
+  for d in 02 03 04 05 06 07 08 09; do
+    hist+=("2026-12-${d}T07:00:00Z" "2026-12-${d}T22:00:00Z")
+  done
+  daily_report 2026-12-10T07:00:00Z "${hist[@]}"
+}
+
+@test "S20 counts on-time Sydney reports in local slots (#1864)" {
+  sydney_reports
+  export REVAMP_DAILY_REPORT_TZ=Australia/Sydney
+  run story_S20; [ "$status" -eq 0 ]
+  REVAMP_GAUGES='daily_report_late_7d|S20|times|down|0' run_metrics --dry-run
+  gauge daily_report_late_7d | jq -e '.readable == true and .value == 0'
+}
+
+@test "S20 treats a misspelled time zone as an incomplete schedule (#1864)" {
+  sydney_reports
+  export REVAMP_DAILY_REPORT_TZ=Australia/Sidney
+  run story_S20
+  [ "$status" -eq 2 ]; [[ "$output" == *"valid schedule"* ]]
+  REVAMP_GAUGES='daily_report_late_7d|S20|times|down|0' run_metrics --dry-run
+  gauge daily_report_late_7d | jq -e '.readable == false and (has("value") | not)'
+}
+
 @test "daily coverage detects missed reports in sparse and truncated history and verifies publication" {
   metrics_fixture
   export REVAMP_DAILY_REPORT_START=2026-11-30

@@ -6,3 +6,17 @@ orca	fail	2026-12-14	da08d87cc7891e35c6ca5a93f1a5c41c3bcd021e	~/.local/state/rev
 kimi	fail	2026-12-14	da08d87cc7891e35c6ca5a93f1a5c41c3bcd021e	~/.local/state/revamp/agent-matrix/kimi-2026-12-14.txt
 openhands	fail	2026-12-14	da08d87cc7891e35c6ca5a93f1a5c41c3bcd021e	~/.local/state/revamp/agent-matrix/openhands-2026-12-14.txt
 aider	fail	2026-12-14	da08d87cc7891e35c6ca5a93f1a5c41c3bcd021e	~/.local/state/revamp/agent-matrix/aider-2026-12-14.txt
+claude-code	pass	2026-12-15	14db4cc5083e9dc84c0505a3c2c97c2043f37a1d	~/.local/state/revamp/agent-matrix/claude-code-2026-12-15.txt
+codex	pass	2026-12-15	14db4cc5083e9dc84c0505a3c2c97c2043f37a1d	~/.local/state/revamp/agent-matrix/codex-2026-12-15.txt
+opencode	fail	2026-12-15	14db4cc5083e9dc84c0505a3c2c97c2043f37a1d	~/.local/state/revamp/agent-matrix/opencode-2026-12-15.txt
+orca	pass	2026-12-15	14db4cc5083e9dc84c0505a3c2c97c2043f37a1d	~/.local/state/revamp/agent-matrix/orca-2026-12-15.txt
+kimi	fail	2026-12-15	14db4cc5083e9dc84c0505a3c2c97c2043f37a1d	~/.local/state/revamp/agent-matrix/kimi-2026-12-15.txt
+openhands	fail	2026-12-15	14db4cc5083e9dc84c0505a3c2c97c2043f37a1d	~/.local/state/revamp/agent-matrix/openhands-2026-12-15.txt
+aider	fail	2026-12-15	14db4cc5083e9dc84c0505a3c2c97c2043f37a1d	~/.local/state/revamp/agent-matrix/aider-2026-12-15.txt
+claude-code	pass	2026-12-15	fb1d1c7addd2769121f80e180c56fdacc08deed3	~/.local/state/revamp/agent-matrix/1212-recovery/claude-code-2026-12-15.txt
+codex	pass	2026-12-15	fb1d1c7addd2769121f80e180c56fdacc08deed3	~/.local/state/revamp/agent-matrix/1212-recovery/codex-2026-12-15.txt
+opencode	pass	2026-12-15	fb1d1c7addd2769121f80e180c56fdacc08deed3	~/.local/state/revamp/agent-matrix/1212-recovery/opencode-2026-12-15.txt
+orca	pass	2026-12-15	fb1d1c7addd2769121f80e180c56fdacc08deed3	~/.local/state/revamp/agent-matrix/1212-recovery/orca-2026-12-15.txt
+kimi	fail	2026-12-15	fb1d1c7addd2769121f80e180c56fdacc08deed3	~/.local/state/revamp/agent-matrix/1212-recovery/kimi-2026-12-15.txt
+openhands	fail	2026-12-15	fb1d1c7addd2769121f80e180c56fdacc08deed3	~/.local/state/revamp/agent-matrix/1212-recovery/openhands-2026-12-15.txt
+aider	fail	2026-12-15	fb1d1c7addd2769121f80e180c56fdacc08deed3	~/.local/state/revamp/agent-matrix/1212-recovery/aider-2026-12-15.txt

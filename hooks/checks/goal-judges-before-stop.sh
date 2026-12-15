@@ -129,7 +129,14 @@
 # a runner that edits the installed hook files. A block counter that
 # cannot be written falls back to $TMPDIR, then gives up (partly met) at once,
 # so the hook never blocks forever; a wait counter that cannot be written
-# never excuses a met claim.
+# never excuses a met claim. The session caches in the state folder are
+# runner-writable too: forging one is as deliberate as editing the hook.
+#
+# **Caches** (issue #1409): a Stop on a large transcript stays fast. Beside
+# the contract, goal-state.sh keeps per-file hashes (`.statecache-*`) and
+# passed rubric floors (`.floorcache`); this hook keeps the canonical judge
+# prompts (`.canoncache`) and the jq rows (`.rowscache`, see parse() below).
+# Each key covers every input, so each cache gives the same result as none.
 #
 # **Bypass**: `HOOK_BYPASS_GOAL_JUDGES_BEFORE_STOP=1`
 #
@@ -283,9 +290,58 @@ ROWS=""
 VJQ="$__HOOK_LIB_DIR/goal-judge-verdicts.jq"
 # Two reads per Stop: one grep selects the /goal lines (is a goal active,
 # and the owner's words), so a session with no goal exits after that grep;
-# then one full jq pass.
-parse() { [ -z "$TRANSCRIPT" ] || ROWS="$(hook_jq -R -r -n --argjson canon "$1" --arg lib "$LIB_REAL" \
-  --arg contract "$CONTRACT" --arg contract_sha "$NOW_CONTRACT" --arg mode all -f "$VJQ" <"$TRANSCRIPT" 2>/dev/null || true)"; }
+# then one full jq pass, or the rows cache below.
+# Rows cache (issue #1409), session scope: <session>.rowscache keeps the rows
+# of the last full jq pass, a hash of its inputs (the canonical prompts, the
+# contract path and hash, and the parser), and the transcript size it read.
+# The transcript only grows. The next Stop reuses the rows when the inputs
+# match, the 4 KB before that size are unchanged, and the bytes added since
+# hold no text the parse reads (judge or overseer prompts and verdicts, a
+# /goal command, task notifications, SendMessage, agent ids, tool-use
+# counts). It then reads only the T row (the runner's model) from the added
+# bytes. Anything else parses the whole transcript again.
+ROWS_CACHE="$STATE_DIR/$SESSION_ID.rowscache"
+# Usage: <inputs> | perl -e "$ROWS_PL" check <cache> <transcript>: prints
+#   the transcript size now and the inputs' hash, then on a hit (exit 0) the
+#   cached size and the cached rows.
+#   <rows> | perl -e "$ROWS_PL" save <cache> <transcript> <size> <hash>:
+#   saves the rows, only when the transcript has a whole line at that size.
+# shellcheck disable=SC2016 # a Perl program, not shell
+readonly ROWS_PL='use strict; use Digest::SHA qw(sha256_hex);
+my ($op, $cache, $tr, $at, $key) = @ARGV;
+open(my $t, "<:raw", $tr) or exit 1; my $size = -s $t;
+sub piece { my ($at, $n) = @_; my $b = ""; seek($t, $at, 0) && read($t, $b, $n); $b }
+sub before { my $s = shift; my $n = $s < 4096 ? $s : 4096; sha256_hex(piece($s - $n, $n)) }
+if ($op eq "save") {
+  exit 1 unless defined $key && $key =~ /^[0-9a-f]{64}$/ && defined $at && $at =~ /^[0-9]+$/ &&
+    $at <= $size && ($at == 0 || piece($at - 1, 1) eq "\n");
+  my $rows = do { local $/; <STDIN> } // ""; my $tmp = "$cache.tmp.$$";
+  open(my $w, ">", $tmp) or exit 1; print $w "$key\n$at\n", before($at), "\n", $rows;
+  close($w) && rename($tmp, $cache) or do { unlink $tmp; exit 1 }; exit 0; }
+$key = sha256_hex(do { local $/; <STDIN> } // ""); print "$size\n$key\n";
+open(my $c, "<", $cache) or exit 1; chomp(my $k = <$c> // ""); chomp(my $s = <$c> // ""); chomp(my $b = <$c> // "");
+exit 1 unless $k eq $key && $s =~ /^[0-9]+$/ && $s <= $size && before($s) eq $b;
+exit 1 if piece($s, $size - $s) =~ m{GOAL-JUDGE|GOAL-OVERSEER|<command-name>/goal</command-name>|task-notification|SendMessage|agentId|Async agent launched|tool_uses};
+print "$s\n"; print while <$c>; exit 0;'
+parse() {
+  [ -n "$TRANSCRIPT" ] || return 0
+  local out size key was t hit=1
+  out="$({ printf '%s\n' "$1" "$LIB_REAL" "$CONTRACT" "$NOW_CONTRACT"; cat "$VJQ" 2>/dev/null; } |
+    perl -e "$ROWS_PL" check "$ROWS_CACHE" "$TRANSCRIPT" 2>/dev/null)" || hit=0
+  size="${out%%$'\n'*}"; out="${out#*$'\n'}"; key="${out%%$'\n'*}"
+  case "$size" in "" | *[!0-9]*) return 0 ;; esac
+  if [ "$hit" = 1 ]; then
+    out="${out#*$'\n'}"; was="${out%%$'\n'*}"; ROWS="${out#*$'\n'}"
+    [ "$size" -gt "$was" ] || return 0
+    t="$(tail -c +"$((was + 1))" "$TRANSCRIPT" 2>/dev/null | head -c "$((size - was))" |
+      hook_jq -R -r -n --argjson canon '{}' --arg lib "$LIB_REAL" --arg contract "$CONTRACT" --arg mode t -f "$VJQ" 2>/dev/null | cut -f2 || true)"
+    [ -z "$t" ] || ROWS="$(printf '%s\n' "$ROWS" | awk -F'\t' -v t="$t" '$1 == "T" { $0 = "T\t" t } { print }')"
+  else
+    ROWS="$(head -c "$size" "$TRANSCRIPT" | hook_jq -R -r -n --argjson canon "$1" --arg lib "$LIB_REAL" \
+      --arg contract "$CONTRACT" --arg contract_sha "$NOW_CONTRACT" --arg mode all -f "$VJQ" 2>/dev/null || true)"
+  fi
+  [ -z "$ROWS" ] || printf '%s\n' "$ROWS" | perl -e "$ROWS_PL" save "$ROWS_CACHE" "$TRANSCRIPT" "$size" "$key" 2>/dev/null || true
+}
 G_ACTIVE=0
 G_ENDED=0
 G_FINAL=""
@@ -349,6 +405,43 @@ ENDED_NOTE=""
 CANON="{}"
 NOW_CONTRACT=""
 RUBRIC_SHAS=""
+# Prompt cache (issue #1409), session scope: <session>.canoncache keeps the
+# contract hash, the rubric hashes, and the canonical judge prompts with a
+# hash of every input goal-judge-prompt.sh reads: the scripts, the contract,
+# the owner and paths files (with their mtimes, for its -nt test), each
+# judge file, the judge folder, the state token, and HOME. The hash is taken
+# after the prompts are built, so a hit also means the build would write no
+# paths file.
+CANON_CACHE="$STATE_DIR/$SESSION_ID.canoncache"
+canon_key() {
+  # shellcheck disable=SC2016 # a Perl program, not shell
+  perl -MTime::HiRes=stat -e 'use strict; use Digest::SHA;
+    my ($lib, $contract, $dir, $token) = @ARGV; my $d = Digest::SHA->new(256);
+    my $base = $contract; $base =~ s/\.contract\.md$//;
+    for my $f ("$lib/goal-judge-prompt.sh", "$lib/goal-state.sh", $contract, "$base.owner.md", "$base.paths",
+        map { chomp; "$dir/$_.md" } <STDIN>) {
+      my @s = stat($f); my $c = "";
+      if (@s && open(my $h, "<:raw", $f)) { local $/; $c = <$h> // ""; close $h }
+      $d->add($f, "\0", (@s ? sprintf("%.6f", $s[9]) : "-"), "\0", length($c), "\0", $c, "\0") }
+    $d->add($dir, "\0", $token, "\0", $ENV{HOME} // ""); print $d->hexdigest, "\n"' \
+    "$LIB_REAL" "$CONTRACT" "$JUDGE_DIR" "$TOKEN" <<<"$JUDGES" 2>/dev/null || true
+}
+canon_cached() {
+  local k="" nc="" cj="" l rs="" want
+  [ -f "$CANON_CACHE" ] || return 1
+  { IFS= read -r k; IFS= read -r nc; IFS= read -r cj
+    while IFS= read -r l; do rs="$rs$l
+"; done; } <"$CANON_CACHE" 2>/dev/null || return 1
+  want="$(canon_key)"
+  [ -n "$want" ] && [ "$k" = "$want" ] && [ -n "$cj" ] || return 1
+  NOW_CONTRACT="$nc"; CANON="$cj"; RUBRIC_SHAS="$rs"
+}
+canon_save() {
+  local k tmp="$CANON_CACHE.tmp.$$"
+  k="$(canon_key)"; [ -n "$k" ] || return 0
+  { printf '%s\n%s\n%s\n%s' "$k" "$NOW_CONTRACT" "$CANON" "$RUBRIC_SHAS" >"$tmp" && mv -f "$tmp" "$CANON_CACHE"; } 2>/dev/null ||
+    rm -f "$tmp" 2>/dev/null || true
+}
 if [ ! -f "$CONTRACT" ]; then
   add "the goal contract file is missing ($CONTRACT); save the contract there again, or write Goal result: partly met (<why>) in the retro"
 elif [ "$NJ" -lt "$NEED" ]; then
@@ -364,15 +457,18 @@ else
     TOKEN="$G_FINAL"
     ENDED_NOTE="goal ended (host goal_status); "
   fi
-  NOW_CONTRACT="$(bash "$__HOOK_LIB_DIR/goal-state.sh" --file-sha "$CONTRACT" 2>/dev/null || true)"
-  while IFS= read -r id; do
-    rs="$(bash "$__HOOK_LIB_DIR/goal-state.sh" --rubric-sha "$JUDGE_DIR/$id.md" 2>/dev/null)" || continue
-    RUBRIC_SHAS="$RUBRIC_SHAS$id $rs
+  if ! canon_cached; then
+    NOW_CONTRACT="$(bash "$__HOOK_LIB_DIR/goal-state.sh" --file-sha "$CONTRACT" 2>/dev/null || true)"
+    while IFS= read -r id; do
+      rs="$(bash "$__HOOK_LIB_DIR/goal-state.sh" --rubric-sha "$JUDGE_DIR/$id.md" 2>/dev/null)" || continue
+      RUBRIC_SHAS="$RUBRIC_SHAS$id $rs
 "
-    p="$(GOAL_STATE_TOKEN="$TOKEN" GOAL_CONTRACT_SHA="$NOW_CONTRACT" GOAL_RUBRIC_SHA="$rs" \
-      bash "$__HOOK_LIB_DIR/goal-judge-prompt.sh" "$CONTRACT" "$id" "$JUDGE_DIR" 2>/dev/null)" || continue
-    CANON="$(hook_jq -c --arg k "$id" --arg v "$p" '. + {($k): $v}' <<<"$CANON")"
-  done <<<"$JUDGES"
+      p="$(GOAL_STATE_TOKEN="$TOKEN" GOAL_CONTRACT_SHA="$NOW_CONTRACT" GOAL_RUBRIC_SHA="$rs" \
+        bash "$__HOOK_LIB_DIR/goal-judge-prompt.sh" "$CONTRACT" "$id" "$JUDGE_DIR" 2>/dev/null)" || continue
+      CANON="$(hook_jq -c --arg k "$id" --arg v "$p" '. + {($k): $v}' <<<"$CANON")"
+    done <<<"$JUDGES"
+    canon_save
+  fi
 fi
 
 parse "$CANON"

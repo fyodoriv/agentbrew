@@ -320,15 +320,8 @@ g_claude_hook_commands_native() { [ -r "$HOME_DIR/.claude/settings.json" ] || re
 # S10 passes when every hook command is native, so the target is the hook total.
 t_hook_total() { g_claude_hook_commands; }
 g_skills_missing_outside_claude() {
-  local d s n=0
   [ -d "$HOME_DIR/.claude/skills" ] || return 1
-  for s in "$HOME_DIR"/.claude/skills/*/; do
-    s="$(basename "$s")"
-    for d in .codex/skills .config/opencode/skills .agents/skills; do
-      [ -e "$HOME_DIR/$d/$s" ] || { n=$((n + 1)); break; }
-    done
-  done
-  echo "$n"
+  skills_missing_by_agent | cut -d: -f2- | sort -u | grep -c . || true
 }
 g_sync_delegates_left() {
   local files

@@ -1335,6 +1335,29 @@ skills_fixture() {
   [ "$status" -eq 1 ]
 }
 
+@test "S11 positive: a skill only in ~/.agents/skills reaches Codex and OpenCode" {
+  mkdir -p "$T/home/.claude/skills/demo" "$T/home/.agents/skills/demo"
+  echo x >"$T/home/.claude/skills/demo/SKILL.md"; echo x >"$T/home/.agents/skills/demo/SKILL.md"
+  printf 'read:\n  - AGENTS.md\n' >"$T/home/.aider.conf.yml"
+  run story_S11
+  [ "$status" -eq 0 ]
+}
+
+@test "S11 false success: a Codex-only copy still misses ~/.agents/skills" {
+  mkdir -p "$T/home/.claude/skills/demo" "$T/home/.codex/skills/demo"
+  echo x >"$T/home/.claude/skills/demo/SKILL.md"; echo x >"$T/home/.codex/skills/demo/SKILL.md"
+  printf 'read:\n  - AGENTS.md\n' >"$T/home/.aider.conf.yml"
+  run story_S11
+  [ "$status" -eq 1 ]; [[ "$output" == *"1 skill copies missing"*"agents:demo"* ]]
+}
+
+@test "S11 false success: a skill only in ~/.claude/skills is red for Codex" {
+  mkdir -p "$T/home/.claude/skills/demo"; echo x >"$T/home/.claude/skills/demo/SKILL.md"
+  printf 'read:\n  - AGENTS.md\n' >"$T/home/.aider.conf.yml"
+  run story_S11
+  [ "$status" -eq 1 ]; [[ "$output" == *"codex:demo"* ]]; [[ "$output" != *"opencode:demo"* ]]
+}
+
 @test "S11 unavailable evidence: no skills folder is incomplete" {
   run story_S11
   [ "$status" -eq 2 ]
@@ -2134,6 +2157,7 @@ run_receipt() { # tsv: the receipt run.sh writes for it
   run python3 -I "$REAL_DIR/dashboard_prestart.py" "$pre" "$str" "$T/st2.json"
   [ "$status" -eq 0 ]
   jq -r .questions <<<"$output" | grep -q '<td>U5</td>.*<td>closed</td>'
+  printf 'change\tdate\nfirst_rule_change\t-\njudge_gate_active\t-\n' >"$REVAMP_ROLLOUT"
   # Each missing wait must fail even when its stream entry is also removed.
   for id in first_rule_change judge_gate_active '#1675' '#1676' O1; do
     awk -F'\t' -v id="$id" '$1 != id' "$pre" >"$T/pre.tsv"
@@ -3211,6 +3235,29 @@ evening_report() { # [jq edit]: every slot from 11-30 to 12-07 6 pm published, t
   grep '^| S20 ' "$REAL_DIR/METRICS.md" | awk -F'|' '{ print $6 }' >"$T/pivot"
   grep -q 'also with no merge' "$T/pivot"
   ! grep -q 'step of every merge' "$T/pivot"
+}
+
+@test "S20 reads its settings file and checks the receipt with the real reader (#2067)" {
+  unset REVAMP_DAILY_REPORT_START REVAMP_DAILY_REPORT_TZ REVAMP_DAILY_REPORT_URL REVAMP_DAILY_REPORT_READER
+  DAILY_REPORT_URL=""
+  REVAMP_SETTINGS="$T/home/.config/revamp/settings.env"
+  # a missing file stays incomplete and names the file to create
+  run story_S20; [ "$status" -eq 2 ]; [[ "$output" == *"create $REVAMP_SETTINGS"* ]]
+  mkdir -p "$T/home/.config/revamp"
+  printf '%s\n' '# S20 schedule' REVAMP_DAILY_REPORT_START=2026-11-30 'REVAMP_DAILY_REPORT_TZ="UTC"' \
+    REVAMP_DAILY_REPORT_URL=https://claude.ai/artifact/AbCdEf123 "REVAMP_DAILY_REPORT_READER=$REAL_DIR/read-report.py" >"$REVAMP_SETTINGS"
+  load_revamp_settings; DAILY_REPORT_URL="$REVAMP_DAILY_REPORT_URL"
+  export REVAMP_REPORT_VERSIONS="$T/versions.jsonl"
+  STORY_NOW=$(jq -nr '"2026-12-07T18:30:00Z" | fromdateiso8601')
+  evening_report; rm "$T/page.json"
+  # no saved page version yet: the real reader has no publication to confirm
+  run story_S20; [ "$status" -eq 2 ]; [[ "$output" == *"could not read the published page"* ]]
+  echo '{"url": "https://claude.ai/artifact/AbCdEf123", "version": "v1", "saved": "2026-12-07T17:58:00Z"}' >"$REVAMP_REPORT_VERSIONS"
+  run story_S20; [ "$status" -eq 0 ]
+  # a bad line keeps S20 incomplete and names the line
+  echo 'source ~/evil.sh' >>"$REVAMP_SETTINGS"
+  REVAMP_SETTINGS_ERROR=""; load_revamp_settings
+  run story_S20; [ "$status" -eq 2 ]; [[ "$output" == *"settings.env line 6 is not a REVAMP_NAME=value line"* ]]
 }
 
 @test "S20 positive: a report published 12 hours ago with pivots first passes" {

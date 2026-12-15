@@ -645,6 +645,10 @@ memory rows, pack ledgers, and stable server metadata.
 Only `memory pack install` and installed pack updates write records.
 Lookups read all pages. Uninstall keeps the ledger until it confirms
 no pack-tagged rows remain.
+A record that the memory service refuses as similar to another memory is
+reported as `not stored <key> (similar to <hash>)`. It never goes into the
+ledger, and a pack update changes only rows that carry the pack's tags, so
+your own memories stay as you wrote them.
 
 ### Claude project-memory bridge
 

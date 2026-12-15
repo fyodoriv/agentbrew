@@ -119,6 +119,8 @@ Windsurf and Devin were removed: keep them out ([note](README.md#supported-agent
    `bash -c 'source ~/.config/oss-readiness/oss-readiness.env; git diff origin/main | grep -icE -- "$OSS_READINESS_INTERNAL_PATTERN"'` must print `0`.
 4. Commit with a conventional header and the pre-registered hypothesis in the body.
 5. Open a PR with `## Summary`, `## Details`, `## Docs`, a [prediction](docs/ci.md#pre-registration), and `## Visual proof` (a terminal transcript).
+   The prediction check runs on the PR description and each added or edited task.
+   For a new task file, it checks every block against an empty baseline.
 6. When all hosted checks are green, squash-merge. Run the [file coverage check](docs/ci.md#check-a-squash-merge) from `/ship-it` after each merge. Verify its result before removing the worktree and branch.
 
 ## Docs upkeep

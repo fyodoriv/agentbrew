@@ -15,6 +15,7 @@ import { dirname, join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 const SCRIPT = resolve(import.meta.dirname, "..", "scripts", "verify-changed.sh");
+const TASK_GATE = resolve(import.meta.dirname, "..", "scripts", "check-task-predictions.sh");
 const PREDICTION_CHECKER = "skill-plugins/workflow/pre-register/scripts/check-preregistration.mjs";
 const roots: string[] = [];
 
@@ -33,6 +34,7 @@ const completeTask = `- [ ] Preserve a valid task
   - **Pivot**: Any invalid approval or valid refusal.
   - **Anchor**: Basili, Caldiera, and Rombach (1994), Goal Question Metric.
 `;
+const manualTask = completeTask.replace(/^ {2}- \*\*Measurement\*\*:.*$/m, "  - **Measurement**: Check manually.");
 const queueCases = [
   { name: "orphan task fields", valid: false, text: `${emptyQueue}\n${completeTask.split("\n").slice(1).join("\n")}` },
   {
@@ -54,8 +56,10 @@ const queueCases = [
   {
     name: "manual task measurement",
     valid: false,
-    text: `${emptyQueue}\n${completeTask.replace(/^ {2}- \*\*Measurement\*\*:.*$/m, "  - **Measurement**: Check manually.")}`,
+    text: `${emptyQueue}\n${manualTask}`,
   },
+  { name: "first runnable task", valid: true, added: true, text: `${emptyQueue}\n${completeTask}` },
+  { name: "first manual task", valid: false, added: true, text: `${emptyQueue}\n${manualTask}` },
   { name: "empty queue with EOF whitespace", valid: false, text: `${emptyQueue}\n` },
   { name: "format-clean edited empty queue", valid: true, text: `${emptyQueue}\n## P2\n` },
 ];
@@ -83,15 +87,17 @@ function pinnedTaskTools(): string {
   throw new Error("SETUP: cache @tasks-md/lint@0.10.2 with the normal full gate first");
 }
 
-function executionRepo(): string {
+function executionRepo(added = false): string {
   const root = repoWithChange("TASKS.md");
   cpSync(pinnedTaskTools(), join(root, "node_modules"), { recursive: true });
   const checker = join(root, PREDICTION_CHECKER);
   mkdirSync(dirname(checker), { recursive: true });
   cpSync(resolve(import.meta.dirname, "..", PREDICTION_CHECKER), checker);
   mkdirSync(join(root, "scripts"));
+  cpSync(TASK_GATE, join(root, "scripts", "check-task-predictions.sh"));
   mkdirSync(join(root, ".fixture-bin"));
-  writeFileSync(join(root, "TASKS.md"), emptyQueue);
+  if (added) rmSync(join(root, "TASKS.md"));
+  else writeFileSync(join(root, "TASKS.md"), emptyQueue);
   for (const name of ["lint-tasks-stability", "check-rule-8-pattern-conformance", "check-rule-16-defaults"]) {
     writeFileSync(
       join(root, "scripts", `${name}.mjs`),
@@ -126,9 +132,35 @@ exit 64
 }
 
 describe("fast gate task decisions with the real pinned parser", () => {
+  it("ignores a moved legacy task and checks an edit against the same base", () => {
+    const root = executionRepo();
+    const file = join(root, "TASKS.md");
+    writeFileSync(file, `${emptyQueue}\n${manualTask}`);
+    git(root, "add", "TASKS.md");
+    git(root, "-c", "user.email=a@example.com", "-c", "user.name=a", "commit", "-qm", "legacy task");
+    const check = () => spawnSync("bash", [TASK_GATE, "HEAD"], { cwd: root, encoding: "utf8" });
+    writeFileSync(file, `## P2\n\n${manualTask}`);
+    const moved = check();
+    expect(moved.status, moved.stderr).toBe(0);
+    expect(moved.stdout).toContain("OK: 0 block(s) checked");
+    writeFileSync(file, `## P2\n\n${manualTask.replace("Check manually", "Count manually")}`);
+    const edited = check();
+    expect(edited.status).toBe(1);
+    expect(edited.stderr).toContain("fixture-valid: Measurement: manual");
+  });
+
+  it("stops on an unreadable base even when the current task passes", () => {
+    const root = executionRepo();
+    writeFileSync(join(root, "TASKS.md"), `${emptyQueue}\n${completeTask}`);
+    const result = spawnSync("bash", [TASK_GATE, "missing-base"], { cwd: root, encoding: "utf8" });
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("missing-base");
+    expect(result.stdout).not.toContain("OK:");
+  });
+
   for (const fixture of queueCases) {
     it(fixture.name, () => {
-      const root = executionRepo();
+      const root = executionRepo(fixture.added);
       writeFileSync(join(root, "TASKS.md"), fixture.text);
       const env: NodeJS.ProcessEnv = {
         ...process.env,
@@ -171,7 +203,7 @@ describe("fast gate task decisions with the real pinned parser", () => {
       } else {
         expect(existsSync(argv)).toBe(true);
       }
-      if (fixture.name === "manual task measurement") {
+      if (fixture.text.includes(manualTask)) {
         expect(result.stdout + result.stderr).toContain("fixture-valid: Measurement: manual");
       }
       if (existsSync(argv)) {

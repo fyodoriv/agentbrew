@@ -55,6 +55,11 @@ from when the pull request was open still runs against its original event.
 
 New and edited task blocks use the same fields. The check compares task text
 with the target revision and accepts an unchanged block after a section move.
+Both gates run `scripts/check-task-predictions.sh`. A first `TASKS.md` has
+an empty baseline, so every task must pass. An unreadable base revision
+stops the check. With no task file in the checkout, only the description
+needs a prediction in this job. The separate task backend lint still
+rejects file queues in repositories that use GitHub issues.
 Run `npm run verify:changed` to check task changes before pushing.
 
 ### Second field sample for #1425

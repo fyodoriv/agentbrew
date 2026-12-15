@@ -96,6 +96,8 @@ describe("hosted workflows", () => {
     );
     expect(text).toContain("types: [opened, reopened, synchronize, edited]");
     expect(text).toContain("git rev-parse --verify HEAD^2");
+    expect(text).toContain('check-preregistration.mjs "$GITHUB_EVENT_PATH" --pull-request-event');
+    expect(text).toContain("bash scripts/check-task-predictions.sh HEAD^1");
   });
 
   it("groups only admitted prediction jobs and keeps unknown PR events separate", () => {

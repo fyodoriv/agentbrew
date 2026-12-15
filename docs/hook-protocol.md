@@ -574,6 +574,23 @@ Use `git add -- src/a.ts` or `git add -p`, check `git diff --cached`, then
 run `git commit -m "fix: handle empty input"`. The hook reads literal shell
 arguments. It does not expand variables or resolve Git aliases.
 
+## Keep screenshots out of Git
+
+Enable `no-binary-screenshots` to block PNG, JPEG, JPG, GIF, WebP and BMP
+paths in each Bash `git add`, including chained commands and Git options
+such as `-C` and `-c`. The hook allows favicons, fixtures, storyshots,
+snapshots and Playwright `__screenshots__` baselines.
+
+For directories and whole-tree adds, the hook uses `git ls-files` to check
+modified and untracked paths without changing the index. It skips deletions,
+respects ignore rules unless forced, and checks only tracked changes for
+`--update`. If the query fails or times out, stage files by name.
+
+Use literal paths. The hook reads the working tree before the command runs.
+It cannot see files created earlier in the same command or resolve shell
+variables, aliases or changes from `cd`. It does not apply supplied `-c`
+settings or read path lists from files.
+
 ## Guard Git calls from scripts
 
 Add `git-script-guard` to the machine overlay's `enabled:` list for

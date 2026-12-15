@@ -89,6 +89,7 @@ check_add "a screenshots folder is still blocked" 2 "git add screenshots/x.png"
 
 check_add "worktree add" 2 'git -C /repo add shot.png'
 check_add "first add in chain" 2 'git add shot.png && git add README.md'
+# shellcheck disable=SC2016 # Pass a literal shell variable to the hook.
 check_add "later add with Git options" 2 'git add README.md; git -c color.ui=false -C "$wt" add "my shot.PNG"'
 check_add "quoted command is data" 0 'echo "git add shot.png"'
 check_add "unrelated command has an image" 0 'git add src/a.ts && echo shot.png'
@@ -111,8 +112,7 @@ check_add "only untracked images with update" 0 'git add -u'
 printf '%s\n' '#!/bin/sh' 'touch replayed' >run-me
 chmod +x run-me
 check_add "configuration is never replayed" 2 'git -c core.fsmonitor="./run-me" add .'
-test ! -e replayed
-assert_exit_code "Git configuration ignored" 0 "$?"
+assert_exit_code "Git configuration ignored" "" "$(if [ -e replayed ]; then echo replayed; fi)"
 assert_exit_code "index untouched" "" "$(git ls-files)"
 printf '%s\n' 'my shots/' > .gitignore
 check_add "ignored screenshot" 0 "git add ."
@@ -121,6 +121,10 @@ git add -f -- "my shots/window view.webp" || exit 1
 check_add "unchanged indexed screenshot" 0 "git add ."
 echo change >> "my shots/window view.webp"
 check_add "modified tracked screenshot" 2 "git add --update"
+
+rm "my shots/window view.webp"
+check_add "deleted screenshot" 0 "git add -A"
+check_add "exempt directory from within" 0 "git -C fixtures add ."
 
 # Report
 echo ""

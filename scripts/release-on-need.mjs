@@ -40,7 +40,7 @@ import { pathToFileURL } from "node:url";
 import { archiveName, hookFormula, PLATFORMS } from "./agentbrew-hook-formula.mjs";
 
 /** Checks that must exist and pass on the commit before it is released. */
-export const REQUIRED_CHECKS = ["verify (ubuntu-latest)", "No private identity / content leaks"];
+export const REQUIRED_CHECKS = ["Linux verification", "Linux hook fixtures", "No private identity / content leaks"];
 
 const PASSING = new Set(["success", "skipped", "neutral"]);
 const HEADER = /^(?<type>[a-z]+)(?:\([^)]*\))?(?<bang>!)?:\s/i;

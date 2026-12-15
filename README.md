@@ -1391,7 +1391,7 @@ GitHub Actions releases `main` on its own when a release is needed
 
 - **When**: after `CI` or `OSS Readiness` finishes on `main`.
   The job releases `main`'s head only when every check on it passed, including
-  `verify (ubuntu-latest)` and the leak check. Otherwise it prints why and exits green.
+  `Linux verification`, `Linux hook fixtures` and the leak check. Otherwise it prints why and exits green.
 - **Need**: at least one `feat`, `fix` or `perf` commit, or a breaking change, since the last `v*` tag.
   `docs`, `chore` and `test` commits never cause a release.
 - **Version**: a breaking change bumps minor while 0.x, else major; `feat` bumps minor; `fix` and `perf` bump patch.

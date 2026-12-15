@@ -213,6 +213,14 @@ describe("paged memory packs", () => {
     expect(ledgers.has(packId)).toBe(false);
   });
 
+  it("keeps the ledger without deleting a pack-tagged row missing its record tag", async () => {
+    const client = mockClient([{ id: "one", content: "test", tags: [packTag] }]);
+    ledgers.set(packId, { packId });
+    await expect(uninstallPack(client, packId, { confirm: true })).rejects.toThrow(/remain/);
+    expect(client.memoryDelete).not.toHaveBeenCalled();
+    expect(ledgers.has(packId)).toBe(true);
+  });
+
   it("keeps the ledger for retry when a reported deletion leaves a row", async () => {
     const client = mockClient([{ id: "one", content: "test", tags: [packTag, "pack:record:one"] }]);
     ledgers.set(packId, { packId });
@@ -285,7 +293,9 @@ describe("pack writes that the memory tool rejects", () => {
     const ledger = deadLedger();
     ledgers.set(ledger.packId, ledger);
     const client = fetchClient({ memory_list: { text: "Error listing memories: database is locked" } });
-    await expect(uninstallPack(client, ledger.packId, { confirm: true })).rejects.toThrow(/memory_list/);
+    await expect(uninstallPack(client, ledger.packId, { confirm: true })).rejects.toThrow(
+      /memory_list failed: Error listing memories/,
+    );
     expect(ledgers.has(ledger.packId)).toBe(true);
   });
 

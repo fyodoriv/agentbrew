@@ -638,17 +638,34 @@ function rowFromMemoryEntry(entry: unknown): MemoryMcpMemoryRow | undefined {
   return parsed;
 }
 
-function extractMemories(result: unknown): MemoryMcpMemoryRow[] {
-  if (!result || typeof result !== "object") return [];
-  const obj = result as Record<string, unknown>;
-  const raw = obj.memories ?? obj.results ?? obj.items ?? obj.content;
-  if (!Array.isArray(raw)) return [];
-  const rows: MemoryMcpMemoryRow[] = [];
-  for (const entry of raw) {
-    const parsed = rowFromMemoryEntry(entry);
-    if (parsed) rows.push(parsed);
+function memoryListPayload(result: unknown): unknown {
+  const tool = result as { content?: Array<{ text?: string }>; structuredContent?: unknown };
+  if (tool?.structuredContent) return tool.structuredContent;
+  if (Array.isArray(tool?.content)) {
+    for (const block of tool.content) {
+      if (!block?.text) continue;
+      try {
+        return JSON.parse(block.text);
+      } catch {
+        // A later block may contain the JSON page.
+      }
+    }
   }
-  return rows;
+  return result;
+}
+
+function parseMemoryPage(result: unknown): MemoryMcpMemoryRow[] {
+  const payload = memoryListPayload(result) as Record<string, unknown>;
+  const raw = Array.isArray(payload)
+    ? payload
+    : (payload?.memories ?? payload?.results ?? payload?.items ?? payload?.content);
+  // A malformed page must never count as an empty or short page during uninstall.
+  if (!Array.isArray(raw)) throw new Error("memory_list returned an invalid page");
+  return raw.map((entry) => {
+    const row = rowFromMemoryEntry(entry);
+    if (!row) throw new Error("memory_list returned a row without an ID");
+    return row;
+  });
 }
 
 function memoryIdFromContentBlock(block: unknown): string | undefined {
@@ -828,23 +845,21 @@ export function createFetchMemoryMcpClient(options: FetchMemoryMcpClientOptions 
       }
     },
     async tagMatch(tags, matchAll = true) {
-      const result = await post("tools/call", {
-        name: "memory_list",
-        arguments: { tags, tag_match: matchAll ? "all" : "any", page_size: 100 },
-      });
-      const toolResult = result as { content?: Array<{ text?: string }>; structuredContent?: unknown };
-      if (toolResult.structuredContent) {
-        return extractMemories(toolResult.structuredContent);
-      }
-      for (const block of toolResult.content ?? []) {
-        if (!block?.text) continue;
-        try {
-          return extractMemories(JSON.parse(block.text));
-        } catch {
-          // try next block
+      const pageSize = 100;
+      const rows = new Map<string, MemoryMcpMemoryRow>();
+      for (let page = 1; ; page++) {
+        const result = await post("tools/call", {
+          name: "memory_list",
+          arguments: { tags, tag_match: matchAll ? "all" : "any", page, page_size: pageSize },
+        });
+        throwOnPlainTextFailure("memory_list", result, /^\s*Error listing memories:/i);
+        const batch = parseMemoryPage(result);
+        for (const row of batch) {
+          if (rows.has(row.id)) throw new Error("memory_list repeated a row across pages");
+          rows.set(row.id, row);
         }
+        if (batch.length < pageSize) return [...rows.values()];
       }
-      return extractMemories(result);
     },
     async memorySearch(query, mode = "exact") {
       const result = await post("tools/call", {

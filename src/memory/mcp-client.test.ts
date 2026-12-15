@@ -21,12 +21,27 @@ describe("memory MCP client response parsing", () => {
     expect(id).toBe("abcdef0123456789");
   });
 
+  it("stops when a server ignores the page number", async () => {
+    const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
+    const memories = Array.from({ length: 100 }, (_, i) => ({ id: String(i), tags: ["test"] }));
+    let calls = 0;
+    const client = createFetchMemoryMcpClient({
+      fetchImpl: async () => {
+        if (++calls > 2) throw new Error("unexpected request");
+        return Response.json({ jsonrpc: "2.0", id: 1, result: { structuredContent: { memories } } });
+      },
+    });
+    await expect(client.tagMatch(["test"])).rejects.toThrow(/repeated/);
+    expect(calls).toBe(2);
+  });
+
   it("uses the mcp-memory-service 11.7 request schemas", async () => {
     const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
     const payloads: Array<Record<string, unknown>> = [];
     const client = createFetchMemoryMcpClient({
       fetchImpl: async (_input, init) => {
         payloads.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+        if (payloads.length === 1) return successResponse("[]");
         return successResponse("Memory stored successfully (hash: abcdef0123456789)");
       },
     });
@@ -50,6 +65,7 @@ describe("memory MCP client response parsing", () => {
         arguments: {
           tags: ["repo-docs", "repo:example"],
           tag_match: "all",
+          page: 1,
           page_size: 100,
         },
       },

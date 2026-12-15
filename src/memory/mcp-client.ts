@@ -734,6 +734,26 @@ function extractMemoryId(result: unknown): string | undefined {
   return undefined;
 }
 
+/**
+ * Upstream 12.9.0 profile headers: the default Claude formatter, then the
+ * Kiro formatter (MCP_BOOTSTRAP_FORMATTER=kiro).
+ */
+const BOOTSTRAP_PROFILE_HEADER = /^\s*(?:=== BEHAVIORAL PROFILE\b|# Bootstrap Profile\b)/;
+/**
+ * Upstream 12.9.0 wraps two failures in the profile header: bootstrap turned
+ * off, and "No data available yet." when profile generation raised.
+ */
+const BOOTSTRAP_PROFILE_FAILURE = /bootstrap disabled|^\s*No data available yet\.\s*$/im;
+
+/**
+ * True only for a text that parses as a bootstrap profile. An unknown-tool
+ * answer (`{"error": "Unknown tool: …"}`), an error text, or any other text
+ * fails, so doctor never reports a profile that memory cannot serve.
+ */
+function isBootstrapProfileText(text: string): boolean {
+  return BOOTSTRAP_PROFILE_HEADER.test(text) && !BOOTSTRAP_PROFILE_FAILURE.test(text);
+}
+
 const DUPLICATE_STORE = /duplicate content detected/i;
 const PLAIN_TEXT_ERROR = /^\s*Error\b/i;
 const PLAIN_TEXT_UPDATE_FAILURE = /^\s*(?:Error|Failed)\b/i;
@@ -821,8 +841,7 @@ export function createFetchMemoryMcpClient(options: FetchMemoryMcpClientOptions 
             max_tokens: 256,
           },
         });
-        const text = toolResultText(result);
-        return text.length > 0 && !/bootstrap disabled/i.test(text);
+        return isBootstrapProfileText(toolResultText(result));
       } catch {
         return false;
       }

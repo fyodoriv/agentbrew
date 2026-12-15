@@ -3350,7 +3350,7 @@ daily_report() { # published time [earlier history times...]; writes a good rece
   local pub="$1"; shift
   jq -n --arg p "$pub" --args '{url: "https://claude.ai/artifact/AbCdEf123", published: $p, pivots_first: true,
     prs: [{repo: "fyodoriv/agentbrew", number: 1669}], history: ($ARGS.positional + [$p])}' "$@" >"$REVAMP_DAILY_REPORT"
-  jq '{url,published}' "$REVAMP_DAILY_REPORT" >"$T/page.json"
+  jq '{url, published, pivots_first, prs}' "$REVAMP_DAILY_REPORT" >"$T/page.json"
 }
 
 @test "daily coverage detects missed reports in sparse and truncated history and verifies publication" {
@@ -3416,7 +3416,7 @@ daily_report() { # published time [earlier history times...]; writes a good rece
 evening_report() { # [jq edit]: every slot from 11-30 to 12-07 6 pm published, the last with no merge
   twice_daily
   jq '(.published = "2026-12-07T18:00:00Z" | .history += [.published] | .prs = []) | '"${1:-.}" "$T/daily.json" >"$T/d2" && mv "$T/d2" "$T/daily.json"
-  jq '{url, published}' "$T/daily.json" >"$T/page.json"
+  jq '{url, published, pivots_first, prs}' "$T/daily.json" >"$T/page.json"
 }
 
 @test "trace B4 evening publication" {
@@ -3467,6 +3467,20 @@ evening_report() { # [jq edit]: every slot from 11-30 to 12-07 6 pm published, t
   echo 'source ~/evil.sh' >>"$REVAMP_SETTINGS"
   REVAMP_SETTINGS_ERROR=""; load_revamp_settings
   run story_S20; [ "$status" -eq 2 ]; [[ "$output" == *"settings.env line 6 is not a REVAMP_NAME=value line"* ]]
+}
+
+@test "S20 rejects a page with pivots last despite a positive receipt (#1890)" {
+  daily_report 2026-12-07T01:26:40Z
+  jq '.pivots_first = false' "$REVAMP_DAILY_REPORT" >"$T/page.json"
+  run story_S20
+  [ "$status" -eq 1 ]; [[ "$output" == *"pivots_first"* ]]
+}
+
+@test "S20 rejects an empty receipt when the page lists a PR (#1890)" {
+  daily_report 2026-12-07T01:26:40Z
+  jq '.prs = []' "$T/page.json" >"$REVAMP_DAILY_REPORT"
+  run story_S20
+  [ "$status" -eq 1 ]; [[ "$output" == *"prs"* ]]
 }
 
 @test "S20 positive: a report published 12 hours ago with pivots first passes" {

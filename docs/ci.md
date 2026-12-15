@@ -84,6 +84,38 @@ Run `node scripts/check-lockfile-integrity.mjs --base origin/main` from the
 checkout to review a lockfile change. Exit 1 names the affected packages.
 Exit 2 means the comparison could not run.
 
+### Rechecking the missing hashes in #2028
+
+At `2d486de9`, 79 of 910 non-root, non-link records lack both
+`resolved` and `integrity`. Classify them by lock path and constraints.
+
+| Source to verify | Platform | Optional | Records |
+| --- | --- | --- | ---: |
+| All affected `node_modules/` paths except the three below, including nested paths | Unrestricted | No | 75 |
+| `@rollup/rollup-darwin-arm64` | macOS arm64 | Yes | 1 |
+| `@rollup/rollup-darwin-x64` | macOS x64 | Yes | 1 |
+| `fsevents` | macOS, any CPU | Yes | 1 |
+| `scripts/stubs/jks-js` (local link target) | Unrestricted | No | 1 |
+
+To reproduce the experiment, start with a scratch copy of that revision.
+Check the stub's manifest against the root file dependency and lock link.
+For each missing registry entry, derive the name after the last
+`node_modules/` and use the exact locked version. Fetch its version manifest
+and tarball only from `https://registry.npmjs.org` without credentials or
+redirects. Require matching name and version and compare the downloaded
+archive's SHA-512 with `dist.integrity`, including off-platform archives.
+Add only the verified `dist.tarball` and `dist.integrity` as `resolved` and
+`integrity`. Remove those additions in memory and require deep equality
+with the original lock. Run `npm ci --ignore-scripts --no-audit --no-fund`
+in scratch before replacing the lock. Reject any mismatch or failed install.
+Run the lockfile checks above and require the hosted Linux gate before merge.
+
+To test the old fallback, serve a fixture package on loopback. Use a v3
+lock with only the package version and a fresh cache for each install.
+Run npm 10 ci with scripts, audit and funding disabled. Keep the archive
+fixed and change only its registry manifest digest. Expect success with
+the matching digest and `EINTEGRITY` with a wrong SHA-512.
+
 ## Step cache (like nx)
 
 `scripts/verify.sh` records steps that pass, keyed on their inputs. Reuse in

@@ -888,8 +888,31 @@ The script gets the same stdin, stdout, stderr and environment as a direct
   they never block a tool call.
 - **Version:** `--version` prints the version that the build stamped in.
 
-`agentbrew sync` still writes `bash <script>` hook commands. Moving the
-commands to this binary, and porting hooks into it, is a later step.
+**Sync writes the command.** When `agentbrew sync` finds `agentbrew-hook` on
+`PATH`, it writes each Claude Code hook command for a deployed script as
+`<full path of the binary> run <id>`, for example
+`/opt/homebrew/bin/agentbrew-hook run no-git-add-all`. The full path lets the
+hook run when Claude Code has a shorter `PATH` than your shell.
+
+- **No binary:** sync writes `bash <scripts folder>/<id>.sh`, as before. No
+  hook is lost.
+- **Binary installed or removed later:** `agentbrew hooks verify` reports each
+  command in the other form as a missing hook. The next sync, or the scheduled
+  repair, rewrites it in place. Your own hooks keep their position.
+- **Codex:** keeps `bash` commands. A changed hook definition needs a new
+  trust review there.
+- **Not moved:** a command that is not exactly `bash <scripts folder>/<id>.sh`.
+  That covers a hook from an Agentfile that runs a script in another folder,
+  and the hooks Orca writes. Orca owns its entries and writes them again when
+  it starts ([#2137](https://github.com/fyodoriv/agentbrew/issues/2137)).
+- **`AGENTBREW_HOOK_BIN`:** names the binary to use instead of the `PATH`
+  lookup. An empty value keeps `bash` commands. The test suite sets it empty,
+  so a test never uses an installed binary. The scheduled repair does not see
+  a value from your shell, so do not set it there.
+
+The code is `src/hooks/native-entry.ts`. Sync and the drift check both call
+it, so they always expect the same command form. Porting hooks into the
+binary is a later step.
 
 Its tests run real hook scripts both ways and compare exit code, stdout and
 stderr:

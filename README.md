@@ -1418,6 +1418,8 @@ GitHub Actions releases `main` on its own when a release is needed
   One builds its archive on each platform (macOS on Apple silicon, Linux on x86-64) and attaches it to the release.
   The other writes `Formula/agentbrew-hook.rb` to the tap from the published archives, so
   `brew install fyodoriv/tap/agentbrew-hook` installs that release.
+  With the binary on `PATH`, `agentbrew sync` writes Claude Code hook commands that run it;
+  without it, sync keeps the `bash` commands.
 - **npm**: not published. npm stays frozen until the Homebrew install works.
 
 Run it by hand: `gh workflow run release-on-need.yml --ref main`. A re-run is safe: it

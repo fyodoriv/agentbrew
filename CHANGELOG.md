@@ -68,8 +68,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   hook script `<id>.sh` with the same stdin, output and exit code as a direct
   `bash` call. Each automatic release carries it, so
   `brew install fyodoriv/tap/agentbrew-hook` installs it (macOS on Apple
-  silicon, Linux on x86-64). Sync still writes `bash` hook commands.
+  silicon, Linux on x86-64).
   See `docs/hook-protocol.md` "Native entry point" (#2040, #2085).
+- With `agentbrew-hook` on `PATH`, `agentbrew sync` writes each Claude Code
+  hook command for a deployed script as `<binary> run <id>`. Without the
+  binary it keeps the `bash` command, so no hook is lost. Codex keeps `bash`
+  commands. `agentbrew hooks verify` expects the same form, so the scheduled
+  repair moves the commands after you install or remove the binary (#2133).
 - Org log sink: `~/.config/agentbrew/telemetry-sink.json` routes telemetry events
   to a Splunk HEC endpoint or a local file instead of PostHog, with managed
   consent and optional forwarding of agentbrew's own error log lines.

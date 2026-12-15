@@ -53,6 +53,8 @@ Each built-in gauge uses the numeric Success and Pivot from its table row. A cus
 
 S16 and `job_search_parity_pass` read the same tracked Markdown record in careerbrew, such as `docs/job-search-parity.md`. Each listed feature with a row like `| alerts | pass |` counts once, regardless of case. Inventory lines that start with `#` after optional whitespace are comments and never count. If the inventory is unavailable, the gauge counts distinct passes against the documented baseline target. S16 also requires a candidate revision and rejects any fail row.
 
+`upstream_contributions_merged` counts the rows of `data/contributions.tsv` with at least one merged PR by the owner in the row's upstream repo whose title or body matches the row's feature regex. It matches the regex locally, ignoring case, as story S17 does. GitHub search has no regex, so the gauge never sends the regex as a search query. A page as long as the list limit, or a regex that `grep -E` rejects, makes the gauge unreadable.
+
 A pass or pivot decision never uses the rounded display value: `success_met` says whether the unrounded reading meets `target` (down: at or under; up: at or over), and each gauge with a documented pivot line sends `pivot_met` for the unrounded reading (down: strictly past the pivot; up: strictly under it). So 25.09% upkeep reads `value: 25.0` with `success_met: false`, and 5 reverts in 99 merged PRs reads `5.0` with `pivot_met: true`.
 
 ### When it sends

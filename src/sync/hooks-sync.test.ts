@@ -98,6 +98,7 @@ import {
   syncHooks,
   toClaudeHooksConfig,
 } from "./hooks-sync.js";
+import { orcaSocketDir } from "./sandbox-sync.js";
 import { syncStatusLine } from "./statusline-sync.js";
 
 const mockExistsSync = vi.mocked(existsSync);
@@ -114,6 +115,10 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.spyOn(console, "log").mockImplementation(() => {});
   vi.spyOn(console, "error").mockImplementation(() => {});
+});
+
+it("treats the macOS socket directory as absent in the hooks fixture", () => {
+  expect(orcaSocketDir("darwin")).toBeNull();
 });
 
 // ── Pure functions ──────────────────────────────────────────────────────────

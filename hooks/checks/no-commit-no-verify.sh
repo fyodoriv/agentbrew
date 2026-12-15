@@ -7,7 +7,7 @@
 # **Source rule**: agentbrew/TASKS.md policy "do NOT bypass commit hooks
 #                  (--no-verify)" + dotfiles/TASKS.md
 #
-# Blocks `git commit --no-verify` and `git commit -n`. The pre-commit
+# Blocks commits that skip verification or override core.hooksPath. The pre-commit
 # hooks (conventional commits, shellcheck, biome, scan-secrets) exist
 # specifically to catch the class of mistakes agents make routinely
 # — bypassing them defeats the purpose. If the pre-commit hook is
@@ -50,14 +50,12 @@ if [ -z "$COMMAND" ]; then
   verdict_bypass "$HOOK_ID" "no command to check"
 fi
 
-# Match git commit with --no-verify or -n (short form). -n is also a
-# flag for `git commit -m -n "actual-flag-name"` — we accept the small
-# false-positive risk because the alternative (deep arg parsing) is
-# brittle.
-NO_VERIFY_REGEX='\bgit[[:space:]]+commit\b.*?(--no-verify|[[:space:]]-n[[:space:]]|[[:space:]]-n$)'
-
-if grep -qE "$NO_VERIFY_REGEX" <<<"$COMMAND"; then
-  verdict_block "$HOOK_ID" "git commit --no-verify is forbidden by policy (pre-commit hooks catch class-of-mistake regressions; bypassing them defeats the purpose). If the pre-commit hook is wrong, FIX the hook, don't skip it. No bypass available."
+if [[ "$COMMAND" == *git* ]]; then
+  decision="$(hook_python "$__HOOK_LIB_DIR/git-arguments.py" "$HOOK_ID" <<<"$COMMAND")" ||
+    verdict_block "$HOOK_ID" "Could not check Git arguments. Check the hook Python installation."
+  if [ "$decision" = block ]; then
+    verdict_block "$HOOK_ID" "Keep commit hooks enabled. Remove --no-verify, -n (including grouped flags), or the core.hooksPath override. Fix any failing hook before committing."
+  fi
 fi
 
-verdict_allow "$HOOK_ID" "no --no-verify pattern detected"
+verdict_allow "$HOOK_ID" "no commit hook skip detected"

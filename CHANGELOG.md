@@ -43,16 +43,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Automatic releases: after every check on `main` passes, the `Release on need`
   workflow tags and releases `main` when a `feat`, `fix`, `perf` or breaking
-  commit landed since the last tag. It attaches the package build and updates
-  the `fyodoriv/homebrew-tap` formula when its token is set. See README
+  commit landed since the last tag. It attaches the package build and the
+  `agentbrew-hook` archives, and updates the `fyodoriv/homebrew-tap` formulae
+  (`agentbrew` and `agentbrew-hook`) when its token is set. See README
   "Releases".
 - `agentbrew-hook`, a native entry point for agent hooks
   (`rust/agentbrew-hook/`). `agentbrew-hook run <id>` starts the deployed
   hook script `<id>.sh` with the same stdin, output and exit code as a direct
-  `bash` call. `scripts/build-agentbrew-hook.sh` builds its release archives
-  and `scripts/agentbrew-hook-formula.mjs` writes its Homebrew formula; no
-  release carries the binary yet. Sync still writes `bash` hook commands.
-  See `docs/hook-protocol.md` "Native entry point" (#2040).
+  `bash` call. Each automatic release carries it, so
+  `brew install fyodoriv/tap/agentbrew-hook` installs it (macOS on Apple
+  silicon, Linux on x86-64). Sync still writes `bash` hook commands.
+  See `docs/hook-protocol.md` "Native entry point" (#2040, #2085).
 - Org log sink: `~/.config/agentbrew/telemetry-sink.json` routes telemetry events
   to a Splunk HEC endpoint or a local file instead of PostHog, with managed
   consent and optional forwarding of agentbrew's own error log lines.

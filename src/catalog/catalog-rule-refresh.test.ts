@@ -40,10 +40,18 @@ vi.mock("../sync/mcp-sync.js", () => ({
   addMcpServer: vi.fn(),
 }));
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import yaml from "js-yaml";
 import { loadSharedRules, saveSharedRules } from "../sync/rules-sync.js";
-import { refreshOwnedCatalogRuleBlock, refreshRecommendedCatalogRules } from "./install-other.js";
+import {
+  isRuleBlockBoundary,
+  refreshOwnedCatalogRuleBlock,
+  refreshOwnedCatalogRuleBlockDetailed,
+  refreshRecommendedCatalogRules,
+} from "./install-other.js";
 import { recordRuleHash } from "./rule-hashes.js";
-import type { CatalogRule } from "./types.js";
+import type { Catalog, CatalogRule } from "./types.js";
 
 const mockLoadSharedRules = vi.mocked(loadSharedRules);
 const mockSaveSharedRules = vi.mocked(saveSharedRules);
@@ -86,6 +94,60 @@ describe("refreshOwnedCatalogRuleBlock", () => {
     const saved = mockSaveSharedRules.mock.calls[0]?.[0] ?? "";
     expect(saved).toContain("Use fd over find when both installed.");
     expect(saved).not.toContain("Old bulky table");
+  });
+});
+
+// Issue #2007: user sections and an agentfile-rules block after the last
+// catalog rule are not part of that rule's block.
+const TAIL_AFTER_LAST_RULE = [
+  "## My team notes",
+  "Keep PRs small.",
+  "",
+  "<!-- agentfile-rules: ~/apps/demo -->",
+  "Run the demo gate.",
+  "<!-- /agentfile-rules: ~/apps/demo -->",
+  "",
+].join("\n");
+
+function sharedRulesWithTail(body: string): string {
+  return `## Catalog rule markers\n\n<!-- rule: modern-cli-cohort -->\n${body}\n\n${TAIL_AFTER_LAST_RULE}`;
+}
+
+describe("refreshOwnedCatalogRuleBlock — text after the last rule (#2007)", () => {
+  it("refreshes an unedited last rule and keeps the text after it byte-identical", () => {
+    recordRuleHash("modern-cli-cohort", "Old body.");
+    mockLoadSharedRules.mockReturnValue(sharedRulesWithTail("Old body."));
+
+    expect(refreshOwnedCatalogRuleBlock(sampleRule)).toBe("refreshed");
+    const saved = mockSaveSharedRules.mock.calls[0]?.[0] ?? "";
+    expect(saved).toBe(sharedRulesWithTail("Use fd over find when both installed."));
+  });
+
+  it("reports unchanged when only text after the last rule differs from the catalog", () => {
+    mockLoadSharedRules.mockReturnValue(sharedRulesWithTail("Use fd over find when both installed."));
+    expect(refreshOwnedCatalogRuleBlock(sampleRule)).toBe("unchanged");
+    expect(mockSaveSharedRules).not.toHaveBeenCalled();
+  });
+
+  it("keeps the text after the last rule on a forced refresh of an edited rule", () => {
+    mockLoadSharedRules.mockReturnValue(sharedRulesWithTail("Hand-edited body."));
+    const result = refreshOwnedCatalogRuleBlockDetailed(sampleRule, { force: true });
+    expect(result.status).toBe("refreshed");
+    expect(result.before).toBe("Hand-edited body.");
+    const saved = mockSaveSharedRules.mock.calls[0]?.[0] ?? "";
+    expect(saved).toBe(sharedRulesWithTail("Use fd over find when both installed."));
+  });
+});
+
+describe("catalog rule bodies", () => {
+  it("never contain a line that ends a rule block (heading or <!-- marker)", () => {
+    // Block bounds stop at a heading or `<!--` line (#2007). A catalog body
+    // with such a line would be cut short on the next refresh.
+    const catalog = yaml.load(readFileSync(join(import.meta.dirname, "..", "catalog.yaml"), "utf-8")) as Catalog;
+    const offenders = catalog.rules.filter((rule) =>
+      rule.content.split("\n").some((line) => isRuleBlockBoundary(line)),
+    );
+    expect(offenders.map((rule) => rule.name)).toEqual([]);
   });
 });
 

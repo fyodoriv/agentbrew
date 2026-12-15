@@ -716,8 +716,10 @@ See `hooks/checks/always-on-watch-stop.test.sh` for the covered cases.
 ## Retry failed calls before stop
 
 `retry-failed-before-stop` (Stop, opt-in) checks the current user turn
-for unresolved tool failures. A later success or explicit user denial
-resolves an attempt when both calls have the same valid tool name and
+for unresolved tool failures. A task notice or a compaction summary does
+not start a new turn; `verify-before-completion` uses the same rule, so
+edits before such a row still need a check. A later success or explicit
+user denial resolves an attempt when both calls have the same valid tool name and
 structured input. Each failure needs a unique call and result ID. A
 service or file permission error stays unresolved. Without a
 known user turn, the hook allows the stop. It shows validated tool names

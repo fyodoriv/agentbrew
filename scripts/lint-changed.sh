@@ -41,7 +41,7 @@ if "$has_source_changes"; then
   node "$script_dir/check-orphan-tests.mjs"
 fi
 # Skill evals are append-only: an old entry must keep its bytes.
-if { git diff --name-only "$base"; git ls-files --others --exclude-standard; } | grep -qE '(^|/)evals/evals\.json$'; then
+if { git diff --name-only "$base"; git ls-files --others --exclude-standard; } | grep -qE '(^|/)evals/(evals|cases/[^/]+)\.json$'; then
   node "$script_dir/lint-eval-history.mjs" --base "${LINT_CHANGED_BASE:-origin/main}"
 fi
 if [[ "${#files[@]}" == 0 ]]; then

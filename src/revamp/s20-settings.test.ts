@@ -100,6 +100,44 @@ describe("S20 publication settings", () => {
     expect(existsSync(marker)).toBe(false);
   });
 
+  it("appends publication history and keeps the receipt intact on invalid input (#1889)", () => {
+    const home = scratch();
+    const file = join(home, "daily.json");
+    const record = (url: string, prs: unknown) =>
+      spawnSync("python3", ["-I", recorder], {
+        env: cleanEnv(home, { REVAMP_DAILY_REPORT: file, REVAMP_DAILY_REPORT_URL: url }),
+        input: JSON.stringify(prs),
+        encoding: "utf8",
+      });
+    const prs = [{ repo: "fixture/one", number: 7 }];
+    expect(record("https://example.com/page", prs).status).toBe(1);
+    expect(existsSync(file)).toBe(false);
+    expect(record(URL, []).status).toBe(0);
+    const first = JSON.parse(readFileSync(file, "utf8"));
+    expect(first.history).toEqual([first.published]);
+    expect(record(URL, prs).status).toBe(0);
+    const before = readFileSync(file, "utf8");
+    const latest = JSON.parse(before);
+    expect(latest).toEqual({
+      url: URL,
+      published: latest.published,
+      pivots_first: true,
+      prs,
+      history: [first.published, latest.published],
+    });
+
+    expect(record("https://claude.ai/artifact/Other999", prs).stderr).toContain("URL changed");
+    for (const bad of [
+      {},
+      [{ repo: "bad", number: 1 }],
+      [{ repo: "a/b", number: 0 }],
+      [{ repo: "a/b", number: true }],
+    ]) {
+      expect(record(URL, bad).status).toBe(1);
+      expect(readFileSync(file, "utf8")).toBe(before);
+    }
+  });
+
   it("reports the first malformed line in a custom file without writing either record", () => {
     const home = scratch();
     const file = join(home, "custom.env");
@@ -133,7 +171,7 @@ function versions(home: string, rows: object[]) {
 }
 
 describe("S20 publication reader", () => {
-  it("prints the receipt's url and published time when a new page version was saved just before", () => {
+  it("reports the latest page save time independently of the receipt (#1889)", () => {
     const home = scratch();
     versions(home, [
       { url: URL, version: "v1", saved: "2026-12-14T13:58:00Z" },
@@ -144,7 +182,7 @@ describe("S20 publication reader", () => {
     expect(r.stderr).toBe("");
     expect(JSON.parse(r.stdout)).toEqual({
       url: URL,
-      published: "2026-12-14T23:05:00Z",
+      published: "2026-12-14T23:01:00Z",
       version: "v2",
       saved: "2026-12-14T23:01:00Z",
     });

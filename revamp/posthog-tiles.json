@@ -670,7 +670,7 @@
           ]
         }
       },
-      "description": "Theory: we believe a parity record keeps job search from losing features. Success: ≥ 8: every feature in data/job-search-features.txt (8 today). Pivot: < 8 when the switch is due, or any fail row: do not replace. See revamp/METRICS.md."
+      "description": "Theory: we believe a parity record keeps job search from losing features. Success: ≥ 25: every feature in data/job-search-features.txt. Pivot: < 25 when the switch is due, or any fail row: do not replace. See revamp/METRICS.md."
     },
     {
       "name": "Revamp S17: see upstream fixes land, not only get filed",

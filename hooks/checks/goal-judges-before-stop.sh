@@ -32,6 +32,14 @@
 # set one. A missing contract file during an active goal blocks (deleting it
 # is not a way out).
 #
+# **Goal end** (issue #1982): the host ends a native goal with a
+# `goal_status` attachment whose `met` or `failed` is true. After such a row
+# (after the latest `/goal`), the hook judges the goal's final judged state
+# (the State of the last judge prompt before the row), not the live one. So
+# follow-up edits after a met goal do not block, and the retro stays met.
+# When the host ends the goal while this hook's block counter is above zero
+# (no consensus yet), the live state still counts.
+#
 # **Owner text**: the hook writes the `/goal` argument from the transcript,
 # which the runner cannot edit, to `<session>.owner.md` before it builds the
 # judge prompts, so an edited owner file only yields prompts that do not match.
@@ -261,6 +269,7 @@ case "$SLACK" in "" | *[!0-9]*) SLACK=1 ;; esac
 CONTRACT="$STATE_DIR/$SESSION_ID.contract.md"
 RETRO="$STATE_DIR/$SESSION_ID.retro.md"
 COUNTER="$STATE_DIR/$SESSION_ID.judgeblocks"
+FALLBACK="${TMPDIR:-/tmp}/goal-judges-$(id -u).$SESSION_ID.judgeblocks"
 WAITS="$STATE_DIR/$SESSION_ID.judgewaits"
 OWNER="$STATE_DIR/$SESSION_ID.owner.md"
 PROMPT_CMD="bash $LIB_REAL/goal-judge-prompt.sh $CONTRACT <judge id>"
@@ -278,14 +287,24 @@ VJQ="$__HOOK_LIB_DIR/goal-judge-verdicts.jq"
 parse() { [ -z "$TRANSCRIPT" ] || ROWS="$(hook_jq -R -r -n --argjson canon "$1" --arg lib "$LIB_REAL" \
   --arg contract "$CONTRACT" --arg contract_sha "$NOW_CONTRACT" --arg mode all -f "$VJQ" <"$TRANSCRIPT" 2>/dev/null || true)"; }
 G_ACTIVE=0
+G_ENDED=0
+G_FINAL=""
 G_ROW=""
 SEL=""
 [ -z "$TRANSCRIPT" ] ||
-  SEL="$(grep -F '<command-name>/goal</command-name>' "$TRANSCRIPT" 2>/dev/null || true)"
+  SEL="$(grep -F -e '<command-name>/goal</command-name>' -e '"goal_status"' "$TRANSCRIPT" 2>/dev/null || true)"
+# A host goal_status row that ends the goal: select the judge prompts too, so
+# mode g can name the goal's final judged state.
+case "$SEL" in *'"met":true'* | *'"failed":true'*)
+  SEL="$(grep -F -e '<command-name>/goal</command-name>' -e '"goal_status"' -e 'GOAL-JUDGE-PROMPT' "$TRANSCRIPT" 2>/dev/null || true)" ;;
+esac
 if [ -n "$SEL" ]; then
   G_ROW="$(hook_jq -R -r -n --argjson canon '{}' --arg lib "$LIB_REAL" --arg contract "$CONTRACT" --arg mode g -f "$VJQ" <<<"$SEL" 2>/dev/null || true)"
   G_ACTIVE="$(printf '%s\n' "$G_ROW" | awk -F'\t' '$1=="G" && !d {print $2; d=1}')"
+  G_ENDED="$(printf '%s\n' "$G_ROW" | awk -F'\t' '$1=="G" && !d {print $4; d=1}')"
+  G_FINAL="$(printf '%s\n' "$G_ROW" | awk -F'\t' '$1=="G" && !d {print $5; d=1}')"
 fi
+case "$G_FINAL" in *[!A-Za-z0-9_.-]*) G_FINAL="" ;; esac
 SEL=""
 # The owner text comes from the transcript. Rewrite the owner file when it
 # differs (whitespace aside), so the runner's prompts and the hook's agree.
@@ -326,6 +345,7 @@ else
 fi
 NJ="$(printf '%s\n' "$JUDGES" | sed '/^$/d' | wc -l | tr -d ' ')"
 TOKEN=""
+ENDED_NOTE=""
 CANON="{}"
 NOW_CONTRACT=""
 RUBRIC_SHAS=""
@@ -337,6 +357,13 @@ elif ! TOKEN="$(RUN_GOAL_JUDGE_DIR="$JUDGE_DIR" bash "$__HOOK_LIB_DIR/goal-state
   add "${TOKEN#goal-state: }"
   TOKEN=""
 else
+  # The host ended the goal while no judges block was pending: judge the
+  # goal's final judged state, so follow-up edits after the goal do not
+  # block. A host end after a judges block keeps the live state (#1982).
+  if [ "$G_ENDED" = 1 ] && [ -n "$G_FINAL" ] && [ "$(count "$COUNTER")" = 0 ] && [ "$(count "$FALLBACK")" = 0 ]; then
+    TOKEN="$G_FINAL"
+    ENDED_NOTE="goal ended (host goal_status); "
+  fi
   NOW_CONTRACT="$(bash "$__HOOK_LIB_DIR/goal-state.sh" --file-sha "$CONTRACT" 2>/dev/null || true)"
   while IFS= read -r id; do
     rs="$(bash "$__HOOK_LIB_DIR/goal-state.sh" --rubric-sha "$JUDGE_DIR/$id.md" 2>/dev/null)" || continue
@@ -573,10 +600,9 @@ done
 
 if [ -z "$PROBLEMS" ]; then
   rm -f "$COUNTER" "$WAITS" "${TMPDIR:-/tmp}/goal-judges-$(id -u).$SESSION_ID.judgeblocks" 2>/dev/null || true
-  verdict_allow "$HOOK_ID" "judge consensus: $NJ judges, lowest $LOWEST/10, state $TOKEN"
+  verdict_allow "$HOOK_ID" "${ENDED_NOTE}judge consensus: $NJ judges, lowest $LOWEST/10, state $TOKEN"
 fi
 
-FALLBACK="${TMPDIR:-/tmp}/goal-judges-$(id -u).$SESSION_ID.judgeblocks"
 blocks="$(count "$COUNTER")"; b2="$(count "$FALLBACK")"; [ "$b2" -gt "$blocks" ] && blocks="$b2"
 WROTE=0
 { echo $((blocks + 1)) >"$COUNTER"; } 2>/dev/null && WROTE=1

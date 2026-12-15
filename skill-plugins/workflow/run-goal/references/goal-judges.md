@@ -478,6 +478,12 @@ The hook allows without a consensus when: the bypass
 is active (no `/goal`, or after `/goal clear`), the agent has no Stop hook
 (Codex), or the session id is unusable.
 
+After the host ends the goal (a `goal_status` row with `met` or `failed`
+true), the hook checks the goal's last judged state, not the live files. So
+follow-up work after a met goal does not block, and the retro stays met. If
+the hook was still blocking when the host ended the goal, the live state
+counts.
+
 Known limits (the agent being judged writes the files it is judged by, so a
 hook can make these harder, not impossible):
 

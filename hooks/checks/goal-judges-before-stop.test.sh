@@ -1031,7 +1031,48 @@ goal cx10 "Goal result: met (3/3 met)"; codex_judge cx10 ja 9 "" "" "" ""; codex
 expect "two Codex runs of one judge on one state are a re-roll" 2 "$(run cx10)"
 }
 
-ALL_GROUPS="retro scores promise freeze rounds verdicts models background round4 round6 round9 giveup round10 round13 codex"
+# Issue #1982: the host writes a goal_status row (met or failed) when a native
+# goal ends. Follow-up edits after that row are outside the goal.
+goal_status_row() { # session, met|failed|open
+  jq -cn --arg k "$2" '{type:"attachment",attachment:({type:"goal_status",condition:"ship v2"}
+    + (if $k == "met" then {met:true,reason:"done"} elif $k == "failed" then {met:false,failed:true,reason:"gave up"}
+       else {met:false,sentinel:true} end))}' >>"$ROOT/$1.jsonl"
+}
+group_goalend() {
+goal gend "Goal result: met (3/3 met)"; new_goal_row gend "ship v2"; printf 'ship v2\n' >"$RUN_GOAL_STATE_DIR/gend.owner.md"
+panel gend 8 9 10
+expect "a goal with judge consensus ends as met" 0 "$(run gend)"
+goal_status_row gend met
+echo "v3" >"$ROOT/work-gend/app.txt"
+for i in 1 2 3 4 5 6; do expect "follow-up stop $i after a met goal allows" 0 "$(run gend)"; done
+check "the retro still says met after follow-up stops" grep -qx 'Goal result: met (3/3 met)' "$RUN_GOAL_STATE_DIR/gend.retro.md"
+check "follow-up stops leave no block counter" test ! -e "$RUN_GOAL_STATE_DIR/gend.judgeblocks"
+check "the allow names the ended goal" bash -c "tail -1 '$HOOK_DECISIONS_LOG' | jq -e '.reason | test(\"goal ended\")' >/dev/null"
+
+goal gopen "Goal result: met (3/3 met)"; panel gopen 9 9 9
+expect "consensus before the edit allows" 0 "$(run gopen)"
+goal_status_row gopen open; echo "v3" >"$ROOT/work-gopen/app.txt"
+expect "an edit after consensus with no met or failed row still blocks" 2 "$(run gopen)"
+
+goal gfail "Goal result: met (3/3 met)"; panel gfail 9 9 9
+expect "consensus before a failed row allows" 0 "$(run gfail)"
+goal_status_row gfail failed; echo "v3" >"$ROOT/work-gfail/app.txt"
+expect "an edit after a failed goal_status row allows" 0 "$(run gfail)"
+
+goal gblk "Goal result: met (3/3 met)"; panel gblk 9 9 9; echo "v2" >"$ROOT/work-gblk/app.txt"
+expect "an unjudged edit before the goal ends blocks" 2 "$(run gblk)"
+goal_status_row gblk met
+expect "a host met row after a judges block keeps judging the live state" 2 "$(run gblk)"
+
+goal gnone "Goal result: met (3/3 met)"; goal_status_row gnone met
+expect "a met row with no judging round still needs judges" 2 "$(run gnone)"
+
+goal gnew "Goal result: met (3/3 met)"; new_goal_row gnew "first goal"; panel gnew 9 9 9; goal_status_row gnew met
+new_goal_row gnew "second goal"; printf 'second goal\n' >"$RUN_GOAL_STATE_DIR/gnew.owner.md"
+expect "a met row before the latest /goal does not end the new goal" 2 "$(run gnew)"
+}
+
+ALL_GROUPS="retro scores promise freeze rounds verdicts models background round4 round6 round9 giveup round10 round13 codex goalend"
 
 run_group() { # name; call in a subshell: it sets ROOT and the exported folders
   GROUP="$1"; ROOT="$BASE/$1"; PASS=0; FAIL=0; FAIL_DETAILS=()

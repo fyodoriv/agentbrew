@@ -7,10 +7,13 @@
 # When a contract hash is supplied, earlier panels on that contract also
 # count toward the round cap.
 # Output, tab-separated:
-#   G <active> <owner text, base64>
+#   G <active> <owner text, base64> <ended> <final state>   (mode g adds the last two)
 #               active is 1 when the last `/goal` command with an argument
 #               set a goal (not clear/stop/...); the owner text is that
-#               argument, read from the transcript the runner cannot edit
+#               argument, read from the transcript the runner cannot edit;
+#               ended is 1 when a host `goal_status` attachment with met or
+#               failed true follows the latest goal start; the final state is
+#               the State of the last judge prompt before that row
 #   R <n>       judge launches (background) with no completion yet; only
 #               a launch whose prompt is the exact official prompt counts
 #   P <tool_use_id> <judge> <rubric sha> <state> <contract sha>
@@ -105,7 +108,20 @@ def judge_report_length:
      | (capture("<command-args>(?<a>[\\s\\S]*?)</command-args>").a // "" | trim)
      | select(. != "") ] | last // "") as $lastargs
 | ($lastargs != "" and ($lastargs | ascii_downcase | IN("clear", "stop", "off", "reset", "none", "cancel") | not)) as $active
-| if $mode == "g" then "G\t\(if $active then 1 else 0 end)\t\($lastargs | @base64)" else
+| if $mode == "g" then
+  # The host ends a native goal with a goal_status row whose met or failed is
+  # true. The last such row after the latest goal start ends the goal; the
+  # state of the last judge prompt before it is the goal's final judged state.
+  ([ range(0; $all | length) as $i | $all[$i]
+     | select(.type == "attachment" and (.attachment | type) == "object" and .attachment.type == "goal_status"
+              and (.attachment.met == true or .attachment.failed == true))
+     | select($i > ($goal_starts | last // -1)) | $i ] | last) as $end
+  | (if $end == null then "" else
+      [ $all[$start:$end][] | select(.type == "assistant") | .message.content[]? | select(.type? == "tool_use")
+        | if .name == "Agent" or .name == "Task" then (.input.prompt | strings) else codex_body end
+        | select(judge_prompt and judge_id != "") | header("State") | select(test("^[A-Za-z0-9_.-]+$")) ]
+      | last // "" end) as $frozen
+  | "G\t\(if $active then 1 else 0 end)\t\($lastargs | @base64)\t\(if $end == null then 0 else 1 end)\t\($frozen)" else
   $all[$start:] as $rows
 | ([ $rows[] | select(.type == "user") | .message.content | arrays | .[]
      | select(.type? == "tool_result") | {id: .tool_use_id, text: (.content | texts)} ]) as $results

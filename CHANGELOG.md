@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Follow-up edits after a met `/goal` no longer block Stop five times or
+  rewrite the retro to "partly met". `goal-judges-before-stop` now reads the
+  host's `goal_status` row: after a `met` or `failed` row, it checks the
+  goal's last judged state, not the live files (#1982).
+
 - `agentbrew init` no longer wipes a source's index when it cannot read the
   source. A missing local folder, or a `git --version` probe that fails or
   times out, now shows as a failed source. Its last items and index time stay

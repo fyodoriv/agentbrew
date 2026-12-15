@@ -423,7 +423,11 @@ above the contract. If a contract edit drops a path, the judge prompt keeps
 it and names the paths file on stderr. Each judge keeps one role for the
 whole goal. A calibration line for the current state that states any
 score other than the judge's verdict blocks. When only low scores are left,
-the block's `Next step:` is the one-batch blocker fix. The hook blocks Stop until each judge on the
+the block's `Next step:` is the one-batch blocker fix. When the host ends
+the goal with a `goal_status` row whose `met` or `failed` is true, the hook
+judges the goal's last judged state, not the live one, so follow-up edits
+after a met goal do not block and the retro stays met. If the hook was
+still blocking when the host ended the goal, the live state counts. The hook blocks Stop until each judge on the
 contract's `Judges:` line has exactly one `GOAL-JUDGE-VERDICT` block (Judge,
 Score N/10, Cache, State) whose `State:` equals the token
 `hooks/lib/goal-state.sh <contract>` prints now. The token hashes the

@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("./sync/instructions-sync.js", () => ({
   getInstructionsSourcePath: vi.fn(),
+  getCanonicalInstructionsPath: vi.fn(() => "/nonexistent/agentbrew/AGENTS.md"),
+  inspectInstructionsPath: vi.fn(() => "missing"),
 }));
 
 vi.mock("./sync/skills-sync.js", () => ({

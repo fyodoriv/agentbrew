@@ -16,7 +16,8 @@
 # Log shape (one JSON object per line):
 #   { "timestamp": ISO-8601 with millisecond precision,
 #     "hookId": "code-no-timestamps",
-#     "decision": "allow|block|warn|mutate|bypass",
+#     "decision": "allow|block|warn|mutate|bypass|would-block",
+#       (would-block: a block in the hook's report-only week; the call ran)
 #     "reason": "...",
 #     "toolName": "Edit" | "Bash" | ... (when available),
 #     "event": "PreToolUse" | ... (when available),

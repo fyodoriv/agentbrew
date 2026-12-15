@@ -2,7 +2,12 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { MemoryIngestOptions, MemoryIngestResult, MemoryMcpClient } from "./mcp-client.js";
+import {
+  createFetchMemoryMcpClient,
+  type MemoryIngestOptions,
+  type MemoryIngestResult,
+  type MemoryMcpClient,
+} from "./mcp-client.js";
 import {
   checkProjectMemorySync,
   claudeProjectDirToSlug,
@@ -241,6 +246,42 @@ describe("syncClaudeProjectMemories", () => {
     expect(result).toMatchObject({ stores: 1, synced: 0, skipped: 1, status: "degraded" });
     expect(result.results[0]).toMatchObject({ status: "skipped", detail: "daemon-unavailable" });
     expect(ledger).toMatchObject({ status: "degraded" });
+  });
+
+  it("reports a memory_ingest tool error as a failure and does not advance the ledger", async () => {
+    const root = fixtureRoot();
+    const projects = join(root, "projects");
+    writeStore(projects, "-proj-alpha", { "fact.md": "alpha" });
+    let ledger: ProjectMemorySyncLedger | undefined;
+    const memoryClient = createFetchMemoryMcpClient({
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            result: { content: [{ type: "text", text: "embedding model failed to load" }], isError: true },
+          }),
+          { status: 200 },
+        ),
+    });
+
+    const result = await syncClaudeProjectMemories({
+      projectsDir: projects,
+      client: memoryClient,
+      now: () => new Date("2026-09-24T12:00:00.000Z"),
+      writeLedger: (next) => {
+        ledger = next;
+      },
+    });
+
+    expect(result).toMatchObject({ stores: 1, synced: 0, skipped: 1, status: "degraded" });
+    expect(result.results[0]).toMatchObject({
+      status: "skipped",
+      detail: "tool-error",
+      error: "memory_ingest failed: embedding model failed to load",
+    });
+    expect(ledger).toMatchObject({ status: "degraded", stores: {} });
+    expect(ledger?.lastSuccessfulAt).toBeUndefined();
   });
 
   it("does not make a successful ingestion fail when sync evidence cannot be written", async () => {

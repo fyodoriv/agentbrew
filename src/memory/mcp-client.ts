@@ -278,12 +278,32 @@ function parseStreamableResponse(
   return parsed;
 }
 
-function parseMcpResult(response: Response, body: string): unknown {
+/**
+ * A `tools/call` result that the server marked `isError: true`, or a write
+ * tool's plain-text failure. Write paths must throw it so no ledger advances
+ * over a failed write.
+ */
+export class McpToolError extends Error {
+  constructor(
+    readonly tool: string,
+    readonly toolText: string,
+  ) {
+    super(`${tool} failed: ${toolText.trim().slice(0, 500) || "tool reported an error"}`);
+    this.name = "McpToolError";
+  }
+}
+
+function parseMcpResult(response: Response, body: string, toolName?: string): unknown {
   if (!response.ok) throw new Error(`MCP HTTP ${response.status}`);
   if (!body.trim()) return undefined;
   const frame = parseMcpResponseBody(body);
   if (!frame) throw new Error("empty MCP response");
   if (frame.error) throw new Error(frame.error.message ?? "MCP error");
+  // MCP reports a failed tool as a result with isError: true, not as a
+  // JSON-RPC error. Upstream 12.9.0 raises on failed writes to set it.
+  if (toolName && (frame.result as { isError?: unknown } | undefined)?.isError === true) {
+    throw new McpToolError(toolName, toolResultText(frame.result));
+  }
   return frame.result;
 }
 
@@ -714,6 +734,33 @@ function extractMemoryId(result: unknown): string | undefined {
   return undefined;
 }
 
+const DUPLICATE_STORE = /duplicate content detected/i;
+const PLAIN_TEXT_ERROR = /^\s*Error\b/i;
+const PLAIN_TEXT_UPDATE_FAILURE = /^\s*(?:Error|Failed)\b/i;
+
+/**
+ * Upstream 12.9.0 still answers some write failures as plain text without
+ * isError: memory_update ("Failed versioned update: …", "Error: …"), and
+ * memory_delete and memory_ingest ("Error: …"). Treat that text as a failure.
+ */
+function throwOnPlainTextFailure(tool: string, result: unknown, pattern: RegExp): void {
+  const text = toolResultText(result);
+  if (pattern.test(text)) throw new McpToolError(tool, text);
+}
+
+/**
+ * Upstream 12.9.0 reports a duplicate store as isError. It is the one soft
+ * outcome: the content is already stored, so memoryStore recovers its ID.
+ */
+async function allowDuplicateStore(call: Promise<unknown>): Promise<unknown> {
+  try {
+    return await call;
+  } catch (error) {
+    if (!(error instanceof McpToolError) || !DUPLICATE_STORE.test(error.toolText)) throw error;
+    return { content: [{ type: "text", text: error.toolText }] };
+  }
+}
+
 export function createFetchMemoryMcpClient(options: FetchMemoryMcpClientOptions = {}): MemoryMcpClient {
   const url = options.url ?? MEMORY_MCP_URL;
   const fetchImpl = options.fetchImpl ?? fetch;
@@ -741,7 +788,8 @@ export function createFetchMemoryMcpClient(options: FetchMemoryMcpClientOptions 
       });
       const responseSession = responseSessionId(response);
       if (responseSession) sessionId = responseSession;
-      return parseMcpResult(response, body);
+      const toolName = method === "tools/call" && typeof params?.name === "string" ? params.name : undefined;
+      return parseMcpResult(response, body, toolName);
     } catch (error) {
       if (error instanceof McpRequestTimeoutError) throw new Error(`MCP request timed out after ${timeoutMs}ms`);
       throw error;
@@ -817,6 +865,7 @@ export function createFetchMemoryMcpClient(options: FetchMemoryMcpClientOptions 
           tags: options.tags,
         },
       });
+      throwOnPlainTextFailure("memory_ingest", result, PLAIN_TEXT_ERROR);
       return parseMemoryIngestResult(result);
     },
     async memoryStore(content, tags, conversationId) {
@@ -825,14 +874,13 @@ export function createFetchMemoryMcpClient(options: FetchMemoryMcpClientOptions 
         metadata: { tags, type: "reference" },
       };
       if (conversationId) argumentsPayload.conversation_id = conversationId;
-      const result = await post("tools/call", {
-        name: "memory_store",
-        arguments: argumentsPayload,
-      });
+      const result = await allowDuplicateStore(
+        post("tools/call", { name: "memory_store", arguments: argumentsPayload }),
+      );
       const memoryId = extractMemoryId(result);
       if (memoryId) return memoryId;
       const text = toolResultText(result);
-      if (/duplicate content detected/i.test(text)) {
+      if (DUPLICATE_STORE.test(text)) {
         const rows = await this.memorySearch(content.slice(0, 180), "exact");
         const exact = rows.find((row) => row.content.trim() === content.trim()) ?? rows[0];
         if (exact?.id) {
@@ -851,13 +899,17 @@ export function createFetchMemoryMcpClient(options: FetchMemoryMcpClientOptions 
           versioned: options.versioned ?? true,
         },
       });
+      throwOnPlainTextFailure("memory_update", result, PLAIN_TEXT_UPDATE_FAILURE);
       return extractMemoryId(result) ?? id;
     },
     async memoryDelete(id) {
-      await post("tools/call", {
+      const result = await post("tools/call", {
         name: "memory_delete",
         arguments: { content_hash: id },
       });
+      // A row that is already gone is not a failed delete: report it as not deleted.
+      if (/^\s*Error:\s*Memory not found\b/i.test(toolResultText(result))) return false;
+      throwOnPlainTextFailure("memory_delete", result, PLAIN_TEXT_ERROR);
       return true;
     },
   };

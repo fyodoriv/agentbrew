@@ -809,6 +809,49 @@ untouched.
 Run `agentbrew sync --only hooks` to refresh a tracked copy, then run verify
 again. Registration drift remains a separate entry.
 
+## Native entry point
+
+`agentbrew-hook` is one native binary that starts a hook script. Its source
+is `rust/agentbrew-hook/`; it has no dependencies.
+
+`agentbrew-hook run <id>` replaces itself with `bash <scripts folder>/<id>.sh`.
+The script gets the same stdin, stdout, stderr and environment as a direct
+`bash` call. So it reads the same hook event and gives the same verdict.
+
+- **Scripts folder:** `AGENTBREW_HOOK_SCRIPTS_DIR` when set, else
+  `~/.claude/codeassist/hooks-scripts`, where `agentbrew sync` deploys.
+- **Hook ID:** letters, digits, `-` and `_`. A path is refused.
+- **Exit codes:** the hook's own. The binary's own errors are 64 (wrong
+  arguments) and 127 (no such script, or no `bash`). They are never 2, so
+  they never block a tool call.
+- **Version:** `--version` prints the version that the build stamped in.
+
+`agentbrew sync` still writes `bash <script>` hook commands. Moving the
+commands to this binary, and porting hooks into it, is a later step.
+
+Its tests run real hook scripts both ways and compare exit code, stdout and
+stderr:
+
+```bash
+heavy-run cargo test --locked --offline --manifest-path rust/agentbrew-hook/Cargo.toml
+```
+
+The `Rust agentbrew-hook` workflow runs them on pull requests that change the
+crate, and builds the Linux archive.
+
+**Install.** No release carries the binary yet, so
+`brew install fyodoriv/tap/agentbrew-hook` does not work yet. The two release
+tools exist and are tested:
+
+- `scripts/build-agentbrew-hook.sh <version> <rust-target> <out-dir>` builds
+  one platform's archive (`aarch64-apple-darwin` or
+  `x86_64-unknown-linux-musl`) and checks the binary reports `<version>`.
+- `scripts/agentbrew-hook-formula.mjs <version> <sha256sums-file>` writes the
+  Homebrew formula from the archives' SHA-256 sums. It refuses a formula
+  with a platform missing.
+
+The release job will call both once it exists on `main`.
+
 ## Adding a hook
 
 1. Add or update the script under `hooks/checks/`.

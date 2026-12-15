@@ -1,6 +1,14 @@
 def blocks: .message.content? | arrays | .[] | objects;
+# A host row is a user row the host writes, not the person: a task notice
+# (`origin.kind`, or text that starts with `<task-notification>`) or a
+# compaction summary. It does not start a new turn (issue 1984).
+def host_row:
+  (.isCompactSummary // false) == true or
+  ((.origin | type) == "object" and .origin.kind == "task-notification") or
+  ([.message.content | strings, (arrays | .[] | objects | select(.type == "text") | .text | strings)]
+   | first // "" | test("^\\s*<task-notification>"));
 def starts_turn:
-  .type == "user" and (.isMeta // false | not) and
+  .type == "user" and (.isMeta // false | not) and (host_row | not) and
   ((.message.content | type) == "string" or
     (([blocks | select(.type == "text")] | length) > 0 and
      ([blocks | select(.type == "tool_result")] | length) == 0));

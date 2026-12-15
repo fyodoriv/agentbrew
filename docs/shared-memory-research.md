@@ -97,6 +97,17 @@ installed Codex version. If the key is unsupported or policy still blocks the
 save, stop and report that boundary. Use an authorized interactive approval
 path when available; do not weaken policy or silently switch to another writer.
 
+## Doctor bootstrap check
+
+`agentbrew memory doctor` passes `bootstrap_profile` only when
+`get_bootstrap_profile` returns a real profile header (the upstream Claude or
+Kiro formatter). These answers fail the check, and doctor exits 1:
+
+- a tool result with `isError: true`;
+- an unknown-tool answer, such as `{"error": "Unknown tool: get_bootstrap_profile"}`;
+- error text or any other text without a profile header;
+- the "Bootstrap disabled" and "No data available yet." fallbacks.
+
 ## Verification
 
 `src/sync/shared-memory-catalog-rule.test.ts` uses the real catalog install and

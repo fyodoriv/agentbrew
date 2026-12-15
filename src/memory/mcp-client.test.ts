@@ -100,6 +100,47 @@ describe("memory MCP client response parsing", () => {
     await expect(enabled.bootstrapProfileEnabled()).resolves.toBe(true);
   });
 
+  it("passes the bootstrap check only for a text that parses as a profile", async () => {
+    const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
+    const answer = (text: string) =>
+      createFetchMemoryMcpClient({ fetchImpl: async () => successResponse(text) }).bootstrapProfileEnabled();
+
+    // Upstream 12.9.0 answers an unknown tool with JSON text and no isError.
+    await expect(answer(JSON.stringify({ error: "Unknown tool: get_bootstrap_profile" }))).resolves.toBe(false);
+    await expect(answer("Unknown tool: get_bootstrap_profile")).resolves.toBe(false);
+    await expect(
+      answer("Error: insufficient_scope: tool 'get_bootstrap_profile' requires 'read' access"),
+    ).resolves.toBe(false);
+    await expect(answer("some text that is not a profile")).resolves.toBe(false);
+    // Upstream 12.9.0 returns this header-only text when profile generation raised.
+    await expect(
+      answer("=== BEHAVIORAL PROFILE (v1) ===\n\nNo data available yet.\n=== END PROFILE ==="),
+    ).resolves.toBe(false);
+    // Bootstrap disabled is also wrapped in the profile header upstream.
+    await expect(
+      answer(
+        "=== BEHAVIORAL PROFILE (v1) ===\n\nBootstrap disabled. Set MCP_BOOTSTRAP_ENABLED=true to enable.\n=== END PROFILE ===",
+      ),
+    ).resolves.toBe(false);
+  });
+
+  it("passes the bootstrap check for each upstream 12.9.0 formatter", async () => {
+    const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
+    const answer = (text: string) =>
+      createFetchMemoryMcpClient({ fetchImpl: async () => successResponse(text) }).bootstrapProfileEnabled();
+
+    // Claude formatter (default), with no learned rules yet.
+    await expect(
+      answer(
+        "=== BEHAVIORAL PROFILE (v1, generated 2026-12-15T10:00:00Z) ===\n\n## Meta-instruction\nRules with confidence < 0.7 are advisory.\n=== END PROFILE ===",
+      ),
+    ).resolves.toBe(true);
+    // Kiro formatter (MCP_BOOTSTRAP_FORMATTER=kiro).
+    await expect(
+      answer("# Bootstrap Profile (auto-generated)\n\n## Avoidances (past errors)\n❌ NEVER: x"),
+    ).resolves.toBe(true);
+  });
+
   it("supports in-place updates for pack reconciliation", async () => {
     const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
     const payloads: Array<Record<string, unknown>> = [];

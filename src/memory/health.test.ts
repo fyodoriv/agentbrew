@@ -21,6 +21,31 @@ describe("memory doctor", () => {
     expect(report.ok).toBe(false);
   });
 
+  it("fails bootstrap_profile when the real client gets an unknown-tool answer", async () => {
+    const { mcpBootstrapProfileHealthy } = await import("./mcp-client.js");
+    // Upstream 12.9.0 answers a dropped tool with JSON text and no isError flag.
+    const unknownTool = JSON.stringify({ error: "Unknown tool: get_bootstrap_profile" });
+    const fetchImpl = async () =>
+      new Response(
+        JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: unknownTool }] } }),
+        {
+          status: 200,
+        },
+      );
+    const report = await runMemoryDoctor({
+      mcpHealthy: async () => true,
+      toolsListHealthy: async () => true,
+      bootstrapHealthy: () => mcpBootstrapProfileHealthy({ fetchImpl }),
+      checkDb: () => true,
+      newestBackup: () => "/tmp/memory-backup.db",
+      backupFresh: () => true,
+      verifyBackup: () => true,
+    });
+
+    expect(report.checks).toContainEqual({ name: "bootstrap_profile", ok: false, detail: "disabled or unavailable" });
+    expect(report.ok).toBe(false);
+  });
+
   it("reports bootstrap profile health when the tool is enabled", async () => {
     const report = await runMemoryDoctor({
       mcpHealthy: async () => true,

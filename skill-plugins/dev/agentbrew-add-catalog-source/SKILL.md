@@ -76,7 +76,7 @@ overlays and their `catalog-overlay.yaml` merge.)
 
    # Generic entries: no ad hoc tests (hook block-local-tests).
    # Count `npx vitest run src/catalog/catalog.test.ts` as passed only when
-   # `local-gate` or CI is green on your head commit. Locally:
+   # hosted `Linux verification` is green on your head commit. Locally:
    npx tsc --noEmit && npm run lint:changed
    ```
 

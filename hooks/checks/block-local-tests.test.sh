@@ -75,6 +75,10 @@ for want in 'bash scripts/local-gate.sh <pr-number>' 'gh run list --repo fyodori
             'ci-watch-fail-fast.sh <run-id> --repo fyodoriv/agentbrew'; do
   grep -Fq -- "$want" <<<"$msg" || { echo "FAIL: block message lacks: $want"; FAIL=1; }
 done
+# Hosted CI is the merge check; the local gate is only an optional second opinion (#2098).
+grep -Fq 'BLOCKED: agentbrew tests run on hosted CI (the merge check), not ad hoc.' <<<"$msg" \
+  || { echo "FAIL: block message does not name hosted CI as the merge check"; FAIL=1; }
+if grep -Fq 'or in the local gate' <<<"$msg"; then echo "FAIL: block message offers the local gate as a merge route"; FAIL=1; fi
 if grep -Fq -- '--watch' <<<"$(grep -F 'gh pr checks' <<<"$msg")"; then echo "FAIL: block message still suggests gh pr checks --watch"; FAIL=1; fi
 
 [ "$FAIL" = 0 ] && echo "block-local-tests: all passed"

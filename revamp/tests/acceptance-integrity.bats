@@ -643,6 +643,19 @@ EOF
   [ "$status" -eq 1 ]; [[ "$output" == *"no number for revamp"* ]]
 }
 
+@test "S03 and S04 before 4 post-change weeks: red, naming the first day they can be measured" {
+  upkeep_fixture 25 6 0 1 6 0 1 6 0 1 6 0 1
+  # a Monday change counts its own week; a Sunday or Tuesday change waits for the next Monday
+  for pair in 2026-10-12:2026-11-09 2026-10-11:2026-11-09 2026-10-13:2026-11-16; do
+    move_cutoff "${pair%%:*}"
+    run story_S03
+    [ "$status" -eq 1 ]; [[ "$output" == *"start before the first rule change"* ]]
+    [[ "$output" == *"4 full weeks on or after ${pair%%:*}, so it can be measured from ${pair##*:}"* ]]
+    run story_S04
+    [ "$status" -eq 1 ]; [[ "$output" == *"measured from ${pair##*:}"* ]]
+  done
+}
+
 # ------------------------------------------------- upkeep-report (bin/, #1627)
 
 dated_repo() { # path root-date: a fresh repo whose only commit is dated root-date
@@ -704,6 +717,7 @@ upkeep_repos() {
     and ([.gaps[] | select(.column == "weeks") | .reason] | first | test("careerbrew starts 2026-09-15"))' <<<"$output"
   run story_S03
   [ "$status" -eq 1 ]; [[ "$output" == *"baseline needs 8"* ]]
+  [[ "$output" == *"weeks gap: no full history before 2026-09-21: careerbrew starts 2026-09-15"* ]]
 }
 
 @test "upkeep-report: the history file back-fills a re-rooted repo and never counts a commit twice" {
@@ -3355,6 +3369,14 @@ owner_minutes_fixture() { # eight owner_minutes values for the 8 weeks after a 2
   run story_S21; [ "$status" -eq 1 ]; [[ "$output" == *"no valid owner_minutes"* ]]
   rm "$T/bin/upkeep-report"
   run story_S21; [ "$status" -eq 1 ]; [[ "$output" == *"no upkeep-report"* ]]
+}
+
+@test "S21 without 8 post-change weeks: red, naming the first day and the missing source" {
+  owner_minutes_fixture 200 200 200 200 200 200 200 null
+  upkeep_edit '.gaps = [{column: "owner_minutes", reason: "no source yet"}]'
+  run story_S21
+  [ "$status" -eq 1 ]; [[ "$output" == *"no valid owner_minutes"* ]]
+  [[ "$output" == *"8 full weeks on or after 2026-09-07, so it can be measured from 2026-11-02; owner_minutes gap: no source yet"* ]]
 }
 
 @test "owner time requires eligible weeks" {

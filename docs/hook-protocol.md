@@ -914,6 +914,38 @@ The code is `src/hooks/native-entry.ts`. Sync and the drift check both call
 it, so they always expect the same command form. Porting hooks into the
 binary is a later step.
 
+### Benchmark
+
+`agentbrew-hook bench --fixtures --json` times every hook and prints the
+median. Story S10 reads its `median_ms` and needs it under 10 ms.
+
+```bash
+agentbrew-hook bench --fixtures --json | jq '.median_ms'
+agentbrew-hook bench                      # a table, slowest hook first
+```
+
+- **Hooks:** the entries of `hooks/manifest.yaml`, built into the binary.
+  A hook whose script is not in the scripts folder is skipped.
+- **Fixtures:** one harmless event per hook that fits its event and the
+  first tool in its matcher (Bash runs `git status`, Write writes a small
+  file). Hooks on `SessionStart`, `SessionEnd`, `PreCompact` and
+  `Notification` are skipped: they run once per session and may start
+  background work.
+- **Timing:** each run starts `agentbrew-hook run <script>` and stops the
+  clock when it exits. So a hook that still starts `bash` is timed with that
+  start. One untimed run per hook warms the file cache.
+- **Median:** each hook's median over `--runs <n>` runs (default 5), then
+  the median of those, so each hook weighs the same.
+- **Isolation:** hooks run in a scratch `HOME` and working folder, with a
+  scratch `HOOK_DECISIONS_LOG`, so the bench never writes your logs.
+- **Output:** JSON with `median_ms`, `hooks_timed`, `runs_per_fixture`,
+  `hooks` (slowest first: `id`, `event`, `tool`, `median_ms`, `min_ms`,
+  `max_ms`, `exit`, `timed_out`) and `skipped` (`id`, `reason`). A run over
+  10 s is stopped and timed at 10 s. With no script to time, it exits 127.
+
+If two runs in a row differ by more than 20%, raise `--runs` before you use
+the order to pick which hook to port first.
+
 Its tests run real hook scripts both ways and compare exit code, stdout and
 stderr:
 

@@ -379,6 +379,7 @@ with actuals and update the estimation method as described in
 7. **Judge consensus** (every goal, last): met only when each contract judge, run fresh on the final state with the exact `goal-judge-prompt.sh` prompt on a cheap model only (`sonnet` or `haiku`, or an official `codex exec` judge run; never Opus or Fable), scores 8/10 or more within two rounds (only the owner raises the cap; never ask for another round). When round 2 ends below the bar, file each unmet finding as a task in the repo's backend, write `Goal result: partly met (N tasks filed: <ids>)`, and continue; the `goal-judges-before-stop` hook holds every Stop until then, and mid-goal Stops (a question, a wait) need `Goal result: in progress (<why>)` in the retro file first. Steps: [references/goal-judges.md](references/goal-judges.md).
 8. **Goals dashboard**: put `Goal result: <met|partly met|blocked> (N/M met)` in the retro file,
    run `scripts/export-goals.py`, and refresh the one Goals dashboard: [references/dashboard.md](references/dashboard.md).
+   Then record the goal: `scripts/record-goal.py --retro <retro file> --skill-edits N` ([references/retro.md](references/retro.md) "Goal record").
 
 ## Final report
 

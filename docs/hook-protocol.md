@@ -423,7 +423,11 @@ above the contract. If a contract edit drops a path, the judge prompt keeps
 it and names the paths file on stderr. Each judge keeps one role for the
 whole goal. A calibration line for the current state that states any
 score other than the judge's verdict blocks. When only low scores are left,
-the block's `Next step:` is the one-batch blocker fix. The hook blocks Stop until each judge on the
+the block's `Next step:` is the one-batch blocker fix. When the host ends
+the goal with a `goal_status` row whose `met` or `failed` is true, the hook
+judges the goal's last judged state, not the live one, so follow-up edits
+after a met goal do not block and the retro stays met. If the hook was
+still blocking when the host ended the goal, the live state counts. The hook blocks Stop until each judge on the
 contract's `Judges:` line has exactly one `GOAL-JUDGE-VERDICT` block (Judge,
 Score N/10, Cache, State) whose `State:` equals the token
 `hooks/lib/goal-state.sh <contract>` prints now. The token hashes the
@@ -593,6 +597,23 @@ commits that override `core.hooksPath` with `-c` or `--config-env`.
 
 The hook checks literal arguments. It ignores flag text in commit messages
 and paths after `--`. It does not expand variables or resolve Git aliases.
+
+## Keep screenshots out of Git
+
+Enable `no-binary-screenshots` to block PNG, JPEG, JPG, GIF, WebP and BMP
+paths in each Bash `git add`, including chained commands and Git options
+such as `-C` and `-c`. The hook allows favicons, fixtures, storyshots,
+snapshots and Playwright `__screenshots__` baselines.
+
+For directories and whole-tree adds, the hook uses `git ls-files` to check
+modified and untracked paths without changing the index. It skips deletions,
+respects ignore rules unless forced, and checks only tracked changes for
+`--update`. If the query fails or times out, stage files by name.
+
+Use literal paths. The hook reads the working tree before the command runs.
+It cannot see files created earlier in the same command or resolve shell
+variables, aliases or changes from `cd`. It does not apply supplied `-c`
+settings or read path lists from files.
 
 ## Guard Git calls from scripts
 
@@ -832,7 +853,10 @@ listed in `~/.config/agent-gh-allowlist.txt` pass `gh pr create` and
 - PRs that change high-impact agent artifacts must include same-PR deterministic
   tests, behavioral evals, or `Agent artifact test exemption: <reason>` in the
   PR body. `gh-pr-agent-artifacts-require-tests` enforces this for `gh pr
-  create` / `gh pr edit`.
+  create` and for edits that replace the body. This hook and
+  `gh-pr-skill-requires-evals` skip body checks for label, title and
+  reviewer edits. They still check edits with `--body`, `-b`,
+  `--body-file` or `-F`, even when the file cannot be read.
 
 ## Check deployed hook scripts
 

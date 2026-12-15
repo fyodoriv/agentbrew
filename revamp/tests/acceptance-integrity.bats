@@ -3413,7 +3413,7 @@ evening_report() { # [jq edit]: every slot from 11-30 to 12-07 6 pm published, t
   evening_report '.history = ["2026-12-01T18:00:00Z", .published]'
   run story_S20; [ "$status" -eq 1 ]; [[ "$output" == *"missed 12 slots"* ]]
   # the pivot keeps both daily reports, also with no merge (decision R3)
-  grep '^| S20 ' "$REAL_DIR/METRICS.md" | awk -F'|' '{ print $6 }' >"$T/pivot"
+  grep '^| S20 ' "$REAL_DIR/METRICS.md" | awk -F'|' '{ print $7 }' >"$T/pivot"
   grep -q 'also with no merge' "$T/pivot"
   ! grep -q 'step of every merge' "$T/pivot"
 }
@@ -4019,6 +4019,122 @@ SH
   gauge main_ci_success_pct | jq -e '.readable == true and .value == 5.2'
 }
 
+# gh for the CI runner-minute gauge: merged PRs; the runs of the --created day (each run's
+# "day", default the fixture's today); the API budget (GH_LEFT); each run's jobs from
+# $T/jobs-<id>.json through the gauge's own --jq program (a $T/jobs-<id>.5xx file answers
+# HTTP 502, GH_JOBS_FAIL a rate limit); timing from $T/timing-<id>. Logs job reads.
+stub_gh_runner() {
+  stub_gh_prs <<'SH'
+day=""; prev=""; for a in "$@"; do [ "$prev" = --created ] && day="$a"; prev="$a"; done
+case "$1 $2" in
+  "pr list") cat "$FIX/gh-prs.json" ;;
+  "run list") jq --arg d "$day" '[.[] | select((.day // "2026-12-07") == $d) | del(.day)]' "$FIX/gh-runs.json" ;;
+  "api rate_limit") echo "${GH_LEFT:-5000}" ;;
+  "api --paginate")
+    [ -z "$GH_JOBS_FAIL" ] || { echo "gh: API rate limit exceeded (HTTP 403)" >&2; exit 1; }
+    id="${3#*/runs/}"; id="${id%%/*}"; echo "$id" >>"$FIX/job-reads"
+    [ ! -e "$FIX/jobs-$id.5xx" ] || { echo "gh: Server Error (HTTP 502)" >&2; exit 1; }
+    jq -r "$5" "$FIX/jobs-$id.json" ;;
+  *)
+    case "$2" in */timing) id="${2#*/runs/}"; id="${id%%/*}"; cat "$FIX/timing-$id" 2>/dev/null || exit 1 ;; *) exit 1 ;; esac ;;
+esac
+SH
+}
+runner_fixture() { # 3 merged PRs; run 11: two parallel jobs (10 + 5 min) and a retried attempt (3 min); run 12: a skipped job only
+  metrics_fixture; stub_gh_runner
+  export REVAMP_GH_REPOS="fixture/one"
+  set_prs 3
+  jq -n '[{databaseId: 11, status: "completed"}, {databaseId: 12, status: "completed"}, {databaseId: 13, status: "in_progress"}]' >"$T/gh-runs.json"
+  jq -n '{total_count: 3, jobs: [
+    {started_at: "2026-12-01T00:00:00Z", completed_at: "2026-12-01T00:10:00Z"},
+    {started_at: "2026-12-01T00:00:00Z", completed_at: "2026-12-01T00:05:00Z"},
+    {started_at: "2026-12-01T01:00:00Z", completed_at: "2026-12-01T01:03:00Z"}]}' >"$T/jobs-11.json"
+  jq -n '{total_count: 1, jobs: [{started_at: null, completed_at: "2026-12-01T00:00:00Z"}]}' >"$T/jobs-12.json"
+  export REVAMP_GAUGES='ci_runner_min_per_merge_7d|health|minutes|down|5|6'
+}
+
+@test "CI runner minutes: parallel jobs and retries each count, per merged PR, and a finished run is read once" {
+  runner_fixture
+  run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  # (10 + 5 + 3) / 3 PRs = 6.0: over the 5 target, not past the 6 pivot; the run still in progress is not read
+  gauge ci_runner_min_per_merge_7d | jq -e '.readable == true and .value == 6 and .success_met == false and .pivot_met == false'
+  [ "$(sort "$T/job-reads" | tr '\n' ' ')" = "11 12 " ]
+  # the store holds numbers only, and a second run reads no job again
+  ! grep -qvE '^fixture/one	[0-9]+	[0-9]+\.[0-9]{2}$' "$T/home/.cache/revamp/runner-minutes.tsv"
+  GH_JOBS_FAIL=1 run_metrics --dry-run
+  gauge ci_runner_min_per_merge_7d | jq -e '.readable == true and .value == 6'
+  [ "$(wc -l <"$T/job-reads" | tr -d ' ')" -eq 2 ]
+  # a run that left the 7-day window leaves the store
+  jq '[.[] | select(.databaseId == 11)]' "$T/gh-runs.json" >"$T/r2" && mv "$T/r2" "$T/gh-runs.json"
+  run_metrics --dry-run
+  [ "$(cut -f2 "$T/home/.cache/revamp/runner-minutes.tsv" | awk 'NF' | tr '\n' ' ')" = "11 " ]
+}
+
+@test "CI runner minutes: a failed job read or a low API budget is unreadable, never a partial sum" {
+  runner_fixture
+  GH_JOBS_FAIL=1 run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  gauge ci_runner_min_per_merge_7d | jq -e '.readable == false and (has("value") | not)'
+  # 2 reads + the 1000-call reserve need 1002 calls left
+  GH_LEFT=1001 run_metrics --dry-run
+  gauge ci_runner_min_per_merge_7d | jq -e '.readable == false'
+  [ ! -e "$T/job-reads" ]
+  GH_LEFT=1002 run_metrics --dry-run
+  gauge ci_runner_min_per_merge_7d | jq -e '.readable == true and .value == 6'
+}
+
+@test "CI runner minutes: runs are listed one day at a time, and a full day page is unreadable" {
+  runner_fixture
+  # GitHub lists at most 1,000 runs per query: runs on two days of the window both count
+  jq '(.[] | select(.databaseId == 11)) += {day: "2026-11-30"}' "$T/gh-runs.json" >"$T/r2" && mv "$T/r2" "$T/gh-runs.json"
+  run_metrics --dry-run
+  gauge ci_runner_min_per_merge_7d | jq -e '.readable == true and .value == 6'
+  # a day before the window (8 days ago) is not listed
+  jq '(.[] | select(.databaseId == 11)) += {day: "2026-11-29"}' "$T/gh-runs.json" >"$T/r2" && mv "$T/r2" "$T/gh-runs.json"
+  run_metrics --dry-run
+  gauge ci_runner_min_per_merge_7d | jq -e '.readable == true and .value == 0'
+  # a day page as long as the limit may be cut off: unreadable (1 PR fits a limit of 2; today's 2 runs fill it)
+  set_prs 1
+  REVAMP_GH_LIMIT=2 run_metrics --dry-run
+  gauge ci_runner_min_per_merge_7d | jq -e '.readable == false'
+}
+
+@test "CI runner minutes: a run whose job list fails with a server error counts its timing, any other failure does not" {
+  runner_fixture
+  jq '. + [{databaseId: 14, status: "completed"}]' "$T/gh-runs.json" >"$T/r2" && mv "$T/r2" "$T/gh-runs.json"
+  touch "$T/jobs-14.5xx"
+  # no timing answer either: unreadable, never a partial sum
+  run_metrics --dry-run
+  gauge ci_runner_min_per_merge_7d | jq -e '.readable == false'
+  # its own 2-minute duration from the timing endpoint: (18 + 2) / 3 = 6.67, read as 6.6
+  echo 120000 >"$T/timing-14"
+  run_metrics --dry-run
+  gauge ci_runner_min_per_merge_7d | jq -e '.readable == true and .value == 6.6 and .pivot_met == true'
+}
+
+@test "metrics: every gauge has one METRICS.md row whose Success and Pivot numbers are the sent target and pivot" {
+  local rows
+  rows="$(sed -n "/^GAUGES='/,/'\$/p" "$REAL_DIR/metrics.sh" | sed "s/^GAUGES='//; s/'\$//")"
+  # Story rows: Story | Theory | Gauge | Baseline | Success | Pivot. Health rows: Gauge | Theory | Baseline | Success | Pivot.
+  # macOS awk refuses a newline in a -v value: pass the rows through the environment.
+  ROWS="$rows" awk -F'|' '
+    function trim(x) { gsub(/^ +| +$/, "", x); return x }
+    function num(x, op) { if (index(x, op " ") != 1) return "none"; x = substr(x, length(op) + 2); sub(/[^0-9.].*$/, "", x); return x == "" ? "none" : x + 0 }
+    BEGIN { n = split(ENVIRON["ROWS"], rl, "\n"); for (i = 1; i <= n; i++) { split(rl[i], f, "|"); dir[f[1]] = f[4]; tgt[f[1]] = f[5]; piv[f[1]] = f[6] } }
+    /^\| S[0-9]+ \|/ { g = trim($4); s = trim($6); p = trim($7) }
+    /^\| `[a-z0-9_]+` \|/ { g = trim($2); s = trim($5); p = trim($6) }
+    /^\| (S[0-9]+|`[a-z0-9_]+`) \|/ {
+      sub(/ .*/, "", g); gsub(/`/, "", g)
+      if (!(g in dir)) { print "row for unknown gauge " g; bad = 1; next }
+      seen[g]++
+      so = dir[g] == "up" ? "≥" : "≤"; po = dir[g] == "up" ? "<" : ">"
+      if (num(s, so) == "none" || num(s, so) != tgt[g] + 0) { print g ": Success \"" s "\" must start with " so " " tgt[g]; bad = 1 }
+      if (piv[g] == "" || num(p, po) == "none" || num(p, po) != piv[g] + 0) { print g ": Pivot \"" p "\" must start with " po " " piv[g]; bad = 1 }
+    }
+    END { for (g in dir) if (seen[g] != 1) { print g ": " (seen[g] + 0) " METRICS.md rows, want 1"; bad = 1 }; exit bad }' "$REAL_DIR/METRICS.md"
+}
+
 @test "health pivot boundaries: an even count of PRs has the mean of the two middle lead times, and a full page is unreadable" {
   metrics_fixture; stub_gh_files
   jq -n '[{number: 1, createdAt: "2026-11-01T00:00:00Z", mergedAt: "2026-11-01T02:00:00Z"}, {number: 2, createdAt: "2026-11-01T00:00:00Z", mergedAt: "2026-11-01T04:00:00Z"}]
@@ -4545,8 +4661,16 @@ posthog_run() { # suite revision: a local send record for r123 and the same rows
   [[ "$output" != *testkeyabcdef* ]]
 }
 
-@test "dashboard targets match decision rules: S16, S10 and CI carry the written target or a labelled rule" {
+@test "dashboard targets match decision rules: explicit target labels still resolve for S16 and S10" {
   metrics_fixture
+  export REVAMP_GAUGES='job_search_parity_pass|S16|features|up|features_listed
+claude_hook_commands_native|S10|commands|up|hook_total
+claude_hook_commands|S10|commands|down|count_only
+open_task_issues|S06|issues|down|trend_down
+launchagents_installed|S13|plists|down|trend_down
+commits_7d_human|health|commits|down|trend_down
+prs_merged_7d|health|prs|up|trend_flat_or_up
+owner_decisions_open|health|decisions|down|count_only'
   # S16: the target is every feature in the inventory. S10: the target is the hook total.
   printf '# inventory\nfeeds\nalerts\nowner criteria\n' >"$T/features.txt"
   parity 'candidate: x' '| feeds | pass |' '| alerts | pass |'
@@ -4558,7 +4682,6 @@ posthog_run() { # suite revision: a local send record for r123 and the same rows
   gauge claude_hook_commands_native | jq -e '.value == 1 and .target == 3 and .success_met == false'
   # A relative rule has no single number: it is sent as a labelled token, with no pass flag.
   gauge claude_hook_commands | jq -e '.value == 3 and .target == "count_only" and (has("success_met") | not)'
-  gauge ci_minutes_per_merge_7d | jq -e '.target == "under_25pct_rise_2w" and (has("success_met") | not)'
   local g
   for g in open_task_issues launchagents_installed commits_7d_human; do
     gauge "$g" | jq -e '.target == "trend_down" and (has("success_met") | not)' || { echo "$g: $(gauge "$g")"; false; }
@@ -4574,29 +4697,23 @@ posthog_run() { # suite revision: a local send record for r123 and the same rows
   # A target that cannot be read keeps its label; it is never sent as 0.
   REVAMP_JOB_FEATURES="$T/none.txt" run_metrics --dry-run
   gauge job_search_parity_pass | jq -e '.value == 3 and .target == "features_listed" and (has("success_met") | not)'
-  # No gauge with a trend or count rule in METRICS.md keeps a numeric target in the table.
-  local numeric
-  numeric="$(sed -n "/^GAUGES='/,/'\$/p" "$REAL_DIR/metrics.sh" \
-    | grep -E '^(claude_hook_commands|job_search_parity_pass|ci_minutes_per_merge_7d|open_task_issues|launchagents_installed|commits_7d_human|prs_merged_7d|owner_decisions_open)(_native)?\|' \
-    | awk -F'|' '$5 ~ /^-?[0-9.]+$/')"
-  [ -z "$numeric" ] || { echo "numeric target left: $numeric"; false; }
 }
 
 @test "dashboard targets match decision rules: each health tile shows its written rule, not a bare number" {
   run bash "$REAL_DIR/posthog-dashboard.sh" tiles
   [ "$status" -eq 0 ]
   jq -e '[.tiles[] | select(.name | startswith("Revamp health:")) | .description | select(test("Healthy: .+") | not)] | length == 0' <<<"$output"
-  jq -e '[.tiles[] | select(.name == "Revamp health: CI minutes per merged PR") | .description
-    | test("up 25% from the first run for 2 weeks") and (test("target 0") | not)] == [true]' <<<"$output"
+  jq -e '[.tiles[] | select(.name == "Revamp health: CI runner minutes per merged PR") | .description
+    | test("Healthy: ≤ 739.*Pivot: > 923") and (test("target 0") | not)] == [true]' <<<"$output"
   jq -e '[.tiles[] | select(.description | test("target 0"))] | length == 0' <<<"$output"
-  # the table tile names the column for what it holds: a number or a labelled rule
-  jq -e '[.tiles[] | select(.name == "Revamp: latest value per gauge") | .description | test("labelled rule")] == [true]' <<<"$output"
+  # the table tile names the column for what it holds: a numeric target
+  jq -e '[.tiles[] | select(.name == "Revamp: latest value per gauge") | .description | test("numeric target")] == [true]' <<<"$output"
   # a health gauge with no row in METRICS.md shows as a missing rule, not a silent pass
   mkdir -p "$T/d"; cp "$REAL_DIR"/{metrics.sh,posthog-dashboard.sh,STORIES.md} "$T/d/"
-  grep -v '^| `ci_minutes_per_merge_7d` |' "$REAL_DIR/METRICS.md" >"$T/d/METRICS.md"
+  grep -v '^| `ci_runner_min_per_merge_7d` |' "$REAL_DIR/METRICS.md" >"$T/d/METRICS.md"
   run bash "$T/d/posthog-dashboard.sh" tiles
   [ "$status" -eq 0 ]
-  jq -e '[.tiles[] | select(.name == "Revamp health: CI minutes per merged PR") | .description | test("Healthy: \\?\\.")] == [true]' <<<"$output"
+  jq -e '[.tiles[] | select(.name == "Revamp health: CI runner minutes per merged PR") | .description | test("Healthy: \\?\\.")] == [true]' <<<"$output"
 }
 
 @test "PostHog check: remote revision matches every sent row" {

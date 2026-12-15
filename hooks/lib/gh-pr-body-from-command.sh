@@ -15,6 +15,31 @@ gh_in_command_position() {
   grep -qE "(^|[;&|(]|\\\$\\()[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*gh[[:space:]]+${subcommand}\\b" <<<"$command"
 }
 
+# A create anywhere in a chain still needs a body. Check flags before
+# reading files so an empty body or unreadable file still gets checked.
+gh_pr_edit_without_body() {
+  local command="$1"
+  if ! gh_in_command_position "$command" 'pr[[:space:]]+edit' ||
+    gh_in_command_position "$command" 'pr[[:space:]]+create'; then
+    return 1
+  fi
+  hook_python -c '
+import shlex
+import sys
+
+command = sys.stdin.read().replace("\\\n", "")
+lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+lexer.whitespace_split = True
+lexer.commenters = ""
+try:
+    for word in lexer:
+        if word.startswith(("-b", "-F")) or word.partition("=")[0] in ("--body", "--body-file", "--attach"):
+            sys.exit(1)
+except ValueError:
+    sys.exit(1)
+' <<<"$command"
+}
+
 # gh_pr_inline_body COMMAND REPO_DIR MODE
 # Return 1 for no body and 2 for an expansion we cannot inspect. Never
 # evaluate shell input. Single-quoted arguments are literal.

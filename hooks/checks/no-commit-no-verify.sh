@@ -51,7 +51,7 @@ if [ -z "$COMMAND" ]; then
 fi
 
 if [[ "$COMMAND" == *git* ]]; then
-  decision="$(hook_python "$__HOOK_LIB_DIR/git-arguments.py" "$HOOK_ID" <<<"$COMMAND")" ||
+  decision="$(hook_python "$__HOOK_LIB_DIR/git-staging.py" --no-verify <<<"$COMMAND")" ||
     verdict_block "$HOOK_ID" "Could not check Git arguments. Check the hook Python installation."
   if [ "$decision" = block ]; then
     verdict_block "$HOOK_ID" "Keep commit hooks enabled. Remove --no-verify, -n (including grouped flags), or the core.hooksPath override. Fix any failing hook before committing."

@@ -1,6 +1,6 @@
 # Global Agent Context
 
-Edit Agentbrew sources, including skill symlink targets. Find them with `agentbrew status --verbose`. Preview with `agentbrew sync --dry-run`. Use shared-rules.md for global rules, skills for workflows, overlays for team rules and repo guides for project rules. Extend existing skills first.
+Edit Agentbrew sources, including skill symlink targets. Find them with `agentbrew status --verbose`. Preview with `agentbrew sync --dry-run`. Use shared-rules.md for global rules, skills for workflows, overlays for team rules and repo guides for project rules. Extend existing skills first. Each rule has one owner; others link to it.
 
 ## Shared memory
 

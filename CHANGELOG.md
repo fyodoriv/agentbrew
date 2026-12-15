@@ -40,6 +40,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Automatic releases: after every check on `main` passes, the `Release on need`
+  workflow tags and releases `main` when a `feat`, `fix`, `perf` or breaking
+  commit landed since the last tag. It attaches the package build and updates
+  the `fyodoriv/homebrew-tap` formula when its token is set. See README
+  "Releases".
 - `agentbrew-hook`, a native entry point for agent hooks
   (`rust/agentbrew-hook/`). `agentbrew-hook run <id>` starts the deployed
   hook script `<id>.sh` with the same stdin, output and exit code as a direct
@@ -54,6 +59,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- The manual release path: the `Auto-release` workflow, `npm run release`
+  and `npm run publish:latest`. Releases no longer commit a version bump to
+  `main`; the tag is the version. npm stays frozen.
 - The `learn-project` skill, its `stage-learn-sources` script, and its guide
   moved to careerbrew, which keeps study state across days (spaced reviews,
   retests, mastery). A guard test keeps them out of agentbrew.

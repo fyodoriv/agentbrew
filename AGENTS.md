@@ -52,7 +52,7 @@ PRs merge on the [hosted full gate](docs/ci.md#the-hosted-full-gate-is-the-merge
 | Change default models | `src/sync/model-sync.ts` | README "Agentfile" |
 | Change context-budget measurement | `src/measure/` | README "Context budget measurement" |
 | Add or close a task | a GitHub issue (`scripts/add-task.sh`); no `TASKS.md` | [`docs/task-backend-contract.md`](docs/task-backend-contract.md) |
-| Plan a multi-PR change | a GitHub issue labelled `plan` (never `docs/plans/`) | none |
+| Plan a multi-PR change | a GitHub issue labelled `plan` (no plan files) | none |
 | Change a leak or privacy gate | `src/oss/no-internal-refs.test.ts` | [`SECURITY.md`](SECURITY.md) |
 | Add a docs test | `src/docs/*.test.ts` | [`docs/README.md`](docs/README.md) |
 

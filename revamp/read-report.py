@@ -17,6 +17,7 @@ the save's version id and fields extracted from the reopened page text.
       Prints those fields and "published" as one JSON line when the
       receipt names URL and the newest logged version of URL was saved at most
       MAX_GAP_S seconds before the receipt's published time (never after it).
+      Both published and saved name the logged page save time.
       Exits 1 with the reason on stderr otherwise.
 
 Files: the receipt is REVAMP_DAILY_REPORT (default
@@ -113,7 +114,7 @@ def read(url):
         raise ValueError("the receipt was not recorded within 30 minutes after the newest page save")
     if not isinstance(latest.get("pivots_first"), bool) or not isinstance(latest.get("prs"), list):
         raise ValueError("missing page evidence for pivots_first or prs; log a new save with the report text")
-    print(json.dumps(dict(url=url, published=receipt["published"], version=version, saved=latest["saved"],
+    print(json.dumps(dict(url=url, published=latest["saved"], version=version, saved=latest["saved"],
                           pivots_first=latest["pivots_first"], prs=latest["prs"])))
 
 

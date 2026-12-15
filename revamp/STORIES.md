@@ -271,7 +271,16 @@ revamp/read-report.py --saved "$version" < page.txt &&
 
 For S20, set `REVAMP_DAILY_REPORT_START` to the fixed rollout date (YYYY-MM-DD) and `REVAMP_DAILY_REPORT_TZ` to an IANA time zone such as `Australia/Sydney` (default `UTC`). If the zone is unknown, S20 reports an incomplete schedule and `daily_report_late_7d` has no value.
 
-The first slot starts at 18:00. Subsequent slots start at 09:00 and 18:00. Each publication covers its current slot. A slot counts as missed only after it ends (the next slot starts) with no publication; the 16 h age check catches a late report before then. Set `REVAMP_DAILY_REPORT_URL` to the stable page and `REVAMP_DAILY_REPORT_READER` to an executable that takes the page link as its argument and prints one JSON object with `url`, `published`, `pivots_first` and `prs`. S20 rejects missing or different fields, including PRs in a different order.
+The first slot starts at 18:00. Subsequent slots start at 09:00 and 18:00. Each publication covers its current slot. A slot counts as missed only after it ends (the next slot starts) with no publication; the 16 h age check catches a late report before then. Set `REVAMP_DAILY_REPORT_URL` to the stable page and `REVAMP_DAILY_REPORT_READER` to an executable that takes the page link as its argument and prints one JSON object with the page `url` and its observed save time in `published` (UTC, `YYYY-MM-DDTHH:MM:SSZ`).
+
+The reader must also return `pivots_first` and `prs`. S20 rejects missing
+fields, different pivot order or any difference in the ordered PR list.
+
+The recorder sets `published` and appends to `history` when you finish checking
+the page. S20 uses those receipt times for age and slot coverage. It checks
+that the reader names the same page and that the save occurred at or before
+the receipt, up to 30 minutes earlier. For example, a save at 09:00:00 UTC
+and a receipt at 09:00:01 UTC pass.
 
 Put these settings in `~/.config/revamp/settings.env` (`REVAMP_SETTINGS` names
 another file). S20, `--saved` and the recorder can then use the same link in a
@@ -298,9 +307,9 @@ page itself. The artifact link serves only a JavaScript shell to a client with
 no signed-in claude.ai session, and the content loads in a signed-in browser.
 So the reader checks the publish receipt (`daily-report.json`) against the page
 version log (`~/.local/state/revamp/report-versions.jsonl`, or
-`REVAMP_REPORT_VERSIONS`). It prints the receipt's `url` and `published` time
-only when the newest logged version of that page is a version id not logged
-before, saved at most 30 minutes before the receipt. The log stores pivot order
+`REVAMP_REPORT_VERSIONS`). It returns the latest logged save time in both
+`published` and `saved`. It rejects repeated version IDs and saves outside the
+same 30-minute window. The log stores pivot order
 and PR identifiers extracted from the supplied text. It discards the prose.
 Older entries without these fields leave S20 incomplete until the next save.
 S20 relies on the coordinator to copy the reopened page accurately and to

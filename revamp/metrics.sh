@@ -369,12 +369,16 @@ t_features_listed() {
   [ "$n" -gt 0 ] && echo "$n"
 }
 g_upstream_contributions_merged() {
-  local id repo rx m n=0
+  local id repo rx page text n=0
   [ -r "$CONTRIBUTIONS" ] || return 1
   while IFS=$'\t' read -r id repo rx _; do # the 4th column (changed-path regex) is for story S17
     [ "$id" = id ] && continue
-    m="$(ghq pr list -R "$repo" --author fyodoriv --state merged --search "$rx in:title,body" --json number --jq length)" || return 1
-    [ "${m:-0}" -gt 0 ] && n=$((n + 1))
+    # GitHub search has no regex, so match the row's regex here, as contribution_state does.
+    page="$(ghq pr list -R "$repo" --author fyodoriv --state merged --limit "$GH_LIMIT" --json number,title,body </dev/null)" || return 1
+    not_full "$page" || return 1
+    text="$(jq -r '.[] | (.title // "") + " " + (.body // "")' <<<"$page")" || return 1
+    grep -qiE -- "$rx" <<<"$text"
+    case "$?" in 0) n=$((n + 1)) ;; 1) ;; *) return 1 ;; esac # 2: a bad regex reads as unknown, not 0
   done <"$CONTRIBUTIONS"
   echo "$n"
 }

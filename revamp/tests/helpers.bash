@@ -2146,7 +2146,13 @@ report_receipt() { # -> the receipt as one JSON line, or a RED or INCOMPLETE rea
     || { red "the daily report receipt has no valid published time and history"; return; }
   [ -n "$DAILY_REPORT_URL" ] && [ -n "${REVAMP_DAILY_REPORT_READER:-}" ] || { incomplete "configure the private page and publication reader: set REVAMP_DAILY_REPORT_URL and REVAMP_DAILY_REPORT_READER in $REVAMP_SETTINGS"; return; }
   page="$("$REVAMP_DAILY_REPORT_READER" "$DAILY_REPORT_URL")" || { incomplete "could not read the published page"; return; }
-  jq -se --argjson receipt "$j" 'length == 1 and (.[0] | .url == $receipt.url and .published == $receipt.published)' <<<"$page" >/dev/null || { red "page publication differs from receipt"; return; }
+  # Allow the same save-to-receipt interval as read-report.py for any reader.
+  jq -se --argjson receipt "$j" '
+    length == 1 and (.[0] | .url == $receipt.url and
+      ((.published | fromdateiso8601) as $saved |
+       (($receipt.published | fromdateiso8601) - $saved) as $gap |
+       ($saved | todateiso8601) == .published and $gap >= 0 and $gap <= 1800))
+  ' <<<"$page" >/dev/null 2>&1 || { red "page publication differs from receipt"; return; }
   jq -e --argjson receipt "$j" '.pivots_first == $receipt.pivots_first' <<<"$page" >/dev/null || { red "page pivots_first differs from receipt"; return; }
   jq -e --argjson receipt "$j" '.prs == $receipt.prs' <<<"$page" >/dev/null || { red "page prs differs from receipt"; return; }
   printf '%s\n' "$j"

@@ -4033,6 +4033,39 @@ owner_decisions_overdue|health|decisions|down|0' run_metrics --dry-run
   gauge owner_decisions_overdue | jq -e '.readable == false'
 }
 
+shipped_gauge() { # name -> its row in the GAUGES list metrics.sh ships
+  sed -n "/^GAUGES='/,/'\$/p" "$REAL_DIR/metrics.sh" | sed "s/^GAUGES='//; s/'\$//" | grep "^$1|"
+}
+
+@test "metrics: the shipped S20 and overdue-decision rows send pivot_met past their written pivot (#1891)" {
+  metrics_fixture
+  local late overdue
+  late="$(shipped_gauge daily_report_late_7d)"; overdue="$(shipped_gauge owner_decisions_overdue)"
+  # METRICS.md: overdue pivot "> 0"; 1 pending row past its due date fires it, 0 does not
+  printf 'id\tanswer\tsource\tdue\ttrigger\nD2\tx\tpending owner yes\t2026-01-01\t-\n' >"$REVAMP_DECISIONS"
+  REVAMP_GAUGES="$overdue" run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  gauge owner_decisions_overdue | jq -e '.value == 1 and .success_met == false and .pivot_met == true'
+  printf 'id\tanswer\tsource\tdue\ttrigger\nD3\ty\tpending owner step\t2027-06-01\t-\n' >"$REVAMP_DECISIONS"
+  REVAMP_GAUGES="$overdue" run_metrics --dry-run
+  gauge owner_decisions_overdue | jq -e '.value == 0 and .success_met == true and .pivot_met == false'
+  # METRICS.md: S20 pivot "> 1"; every slot from 12-01 6 pm published except 12-05 9 am
+  export REVAMP_DAILY_REPORT_START=2026-12-01
+  local d h hist=(2026-12-01T18:00:00Z)
+  for d in 02 03 04 05 06 07 08 09; do for h in 09 18; do
+    [ "2026-12-${d}T$h" = 2026-12-05T09 ] || hist+=("2026-12-${d}T$h:00:00Z")
+  done; done
+  daily_report 2026-12-09T18:00:00Z "${hist[@]:0:${#hist[@]}-1}"
+  # 1 missed slot is short of the pivot
+  export REVAMP_NOW_EPOCH=$(jq -nr '"2026-12-10T17:59:00Z" | fromdateiso8601')
+  REVAMP_GAUGES="$late" run_metrics --dry-run
+  gauge daily_report_late_7d | jq -e '.value == 1 and .success_met == false and .pivot_met == false'
+  # the unpublished 12-10 morning closes at 6 pm: 2 missed slots fire the pivot
+  export REVAMP_NOW_EPOCH=$(jq -nr '"2026-12-10T18:00:00Z" | fromdateiso8601')
+  REVAMP_GAUGES="$late" run_metrics --dry-run
+  gauge daily_report_late_7d | jq -e '.value == 2 and .pivot_met == true'
+}
+
 stub_gh_files() { # gh pr list / run list read $T/gh-prs.json and $T/gh-runs.json
   stub_gh_prs <<'SH'
 case "$1 $2" in "pr list") cat "$FIX/gh-prs.json" ;; "run list") cat "$FIX/gh-runs.json" ;; *) exit 1 ;; esac

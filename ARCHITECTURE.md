@@ -112,7 +112,7 @@ row names a file that does not exist.
 | mcpm.sh | `src/sync/mcp-delegate.ts` | direct: the `*-delegate.ts` module is the boundary for this tool |
 | ai-rules | `src/sync/rules-delegate.ts`, `src/sync/commands-delegate.ts` | direct: same delegate-module boundary |
 | GitHub CLI (`gh`) | `src/integrations/gh-issues.ts` | direct: one integration module owns every call |
-| Ollama | `src/mcp/opencode-bootstrap.ts` | direct: optional local-model bootstrap, one module |
+| Ollama | `src/mcp/opencode-bootstrap.ts`, `src/mcp/ollama-app-owner.ts` | direct: optional local-model bootstrap; it defers to the Ollama app's login item when present |
 | git | `src/core/git-retry.ts`, `src/mcp/mcp-git.ts` | direct: a system tool, wrapped for retries only |
 
 ## Ownership boundary

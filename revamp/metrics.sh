@@ -131,7 +131,7 @@ sync_delegates_left|S12|files|down|0|3
 launchagents_installed|S13|plists|down|41|46
 ollama_launchagents_ours|S14|plists|down|0|1
 careerbrew_py_files|S15|files|down|0|540
-job_search_parity_pass|S16|features|up|8|8
+job_search_parity_pass|S16|features|up|25|25
 upstream_contributions_merged|S17|prs|up|4|4
 core_rows_old_path_left|S18|rows|down|0|13
 plan_files_in_repos|S19|files|down|0|518

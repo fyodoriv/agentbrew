@@ -122,7 +122,7 @@ Rerun both modes before each M6, M7 and M8 deletion batch, because S23 allows at
 
 ## Seven-agent check
 
-`bash revamp/agent-check.sh` runs the S22 check in each of the seven agents. It appends one row per agent to `data/agent-matrix.tsv`, and writes the evidence file `~/.local/state/revamp/agent-matrix/<agent>-<date>.txt`. Each tool in `data/agent-tools.txt` is checked where the agent itself reads it:
+`bash revamp/agent-check.sh` runs the S22 check in each of the seven agents. It appends one row per agent to `data/agent-matrix.tsv`, and writes the evidence file `~/.local/state/revamp/agent-matrix/<agent>-<date>.txt`. For a second run on the same day, set `REVAMP_AGENT_EVIDENCE` to a new directory under `~/.local/state/revamp/agent-matrix/` so earlier rows keep their evidence. A working `--version` only clears the startup check. Each tool in `data/agent-tools.txt` is checked where the agent itself reads it:
 
 | Tool | Check |
 |---|---|
@@ -194,7 +194,7 @@ Small checked-in files in `data/`. A check that needs an empty file reports inco
 | `data/launchd-label-map.tsv` | old LaunchAgent label → new mise label, watched paths, program arguments (split on spaces; write a JSON array when an argument holds a space). A job that was disabled before M7 still needs its new plist with these paths and arguments; it is not started | the M7/M8 implementer, when mise renders the jobs (new labels are `TBD` until then) |
 | `data/gh-pin.txt` | the lowest `gh` version (x.y.z) the task skills were checked on; X04 is incomplete while it is empty | the M9 implementer, when the task skills are adopted |
 | `data/brew-profiles.tsv` | required packages for `core` and `full`, including shared packages in both sets. Exclude optional and enterprise additions | maintain with the dotfiles profile Brewfiles |
-| `data/job-search-features.txt` | every job-search feature the replacement must match | the M11 owner, before the parity run (seeded with the posting-feed features) |
+| `data/job-search-features.txt` | every job-search feature the replacement must match | the M11 owner, before each parity run. Compare `careerbrew jobs --help` and `careerbrew ops --help` with the list. Keep the search workflows in E2 and update the S16 target and pivot with the inventory. |
 | `~/.local/state/agentbrew/goal-retros.jsonl` | one line per finished goal: `finished`, `outcome`, `skill_edits` | the run-goal retro: `skill-plugins/workflow/run-goal/scripts/record-goal.py` (issue #2131) |
 | `data/task-migration.tsv` | `app`, `count`, `sha256` only. Keep titles and issue numbers on the owner’s machine. | M9 migration (#1674) |
 | `data/agent-matrix.tsv` | `env`, `result`, `date`, `revision`, `evidence`: one row per check, appended in order | the agent who runs the seven-agent check (`bash revamp/agent-check.sh`), before each M8 batch (#1673) |

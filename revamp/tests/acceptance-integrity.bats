@@ -278,8 +278,17 @@ stub_topgrade() { # mode: good | version-only
   echo "$1" >"$T/topgrade-mode"
   stub topgrade <<'EOF'
 [ "$1" = --version ] && { echo "topgrade 18.0.0"; exit 0; }
+args="$*"
+# Like topgrade 18, refuse a flag it does not know (#2136: --skip-notify).
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --dry-run|-n|--yes|-y) shift ;;
+    --only|--notify-end) shift 2 ;;
+    *) echo "error: unexpected argument '$1' found" >&2; exit 2 ;;
+  esac
+done
 [ "$(cat "$FIX/topgrade-mode")" = good ] || exit 0
-case "$*" in
+case "$args" in
   *"--only mas"*) ex=" $(grep -oE '[0-9]{6,}' "$HOME/.config/topgrade.toml" | tr '\n' ' ') " out=""
     for id in $(mas outdated | awk '{ print $1 }'); do case "$ex" in *" $id "*) ;; *) out="$out $id" ;; esac; done
     echo "Dry running: $(command -v mas) upgrade$out" ;;
@@ -1992,6 +2001,9 @@ features() { printf '%s\n' '# fixture inventory' 'feeds' 'alerts' >"$REVAMP_JOB_
   cp "$REAL_DIR/data/job-search-features.txt" "$REVAMP_JOB_FEATURES"
   local listed
   listed="$(grep -v '^[[:space:]]*#' "$REVAMP_JOB_FEATURES" | grep .)"
+  local count
+  count="$(sort -fu <<<"$listed" | grep -c .)"
+  grep -Fxq "job_search_parity_pass|S16|features|up|$count|$count" "$REAL_DIR/metrics.sh"
   parity 'candidate: career-ops@abc1234' "$(printf '%s\n' "$listed" | sed 's/.*/| & | pass |/')"
   run story_S16
   [ "$status" -eq 0 ]
@@ -3093,6 +3105,12 @@ reapply_mode() { defaults_good; echo "$1" >"$T/reapply-mode"; }
   [ "$status" -eq 1 ]; [[ "$output" == *"no brew upgrade"* ]]
 }
 
+@test "Mac package behavior: topgrade's dry run with only flags topgrade 18 accepts dispatches brew upgrade" {
+  mac_good
+  run check_topgrade_dispatch
+  [ "$status" -eq 0 ]
+}
+
 @test "Mac package behavior: every profile Brewfile with its packages passes" {
   mac_good
   run check_brewfiles
@@ -3286,6 +3304,15 @@ EOF
   scaffold_fixture copier
   copier_stub
   run row_eval X12
+  [ "$status" -eq 0 ]
+}
+
+@test "provenance: story behavior: X12 passes when the host BASH_ENV puts another copier first on PATH" {
+  scaffold_fixture copier
+  copier_stub
+  mkdir -p "$T/shadow"; printf '#!/bin/bash\nexit 0\n' >"$T/shadow/copier"; chmod +x "$T/shadow/copier"
+  printf 'PATH="%s/shadow:$PATH"\n' "$T" >"$T/bash-env.sh"
+  BASH_ENV="$T/bash-env.sh" run row_eval X12
   [ "$status" -eq 0 ]
 }
 

@@ -469,6 +469,8 @@ Sync keeps dirs owned by other Agentfiles or added by hand. It also keeps dirs r
 
 OpenCode's local Ollama bootstrap is separate from `defaultModel`. On V2 it writes `providers.ollama` with `reasoning_effort: "none"` for the selected model and removes the legacy provider and implicit small-model selection, so Qwen3 does not spend the readiness budget on reasoning or an implicit secondary model. On machines with at least 32 GB of memory it sets Qwen3's 40,960-token context and a 4,096-token output default; smaller-memory profiles keep their lower context bound. Automatic compaction is off for Qwen3 because the fixed instructions and tools can trigger a character-based compaction estimate in a fresh session; manual compaction remains available. Existing output limits, non-Qwen models, and other compaction choices are preserved. V1 keeps its existing provider shape.
 
+On a Mac where the Ollama app's login item (`com.ollama.ollama`) starts Ollama, the bootstrap lets the app own startup. It installs no launchd agent and stops no Ollama process. If an older `com.agentbrew.ollama` launcher exists, the bootstrap copies it to `~/.config/agentbrew/backups/launchagents/` and checks that a restore matches byte for byte. Then it unloads and removes the launcher. If the restore check fails, the launcher stays. If the app API does not answer within 15 seconds, the bootstrap puts the launcher back from the backup. The app's own settings apply, not the bootstrap's tuning variables. Macs without the app keep the tuned `com.agentbrew.ollama` launcher.
+
 Drift-repair re-applies the default every 30 minutes, so a manually flipped model reverts on the next tick. Before that tick, `agentbrew status` lists the agent as `models` drift with the expected model, and `agentbrew status --fix` repairs it; agents are set-when-present, meaning removing `defaultModel` from the Agentfile stops managing models without rewriting anything.
 
 **Work day.** `/work` lives in [careerbrew](https://github.com/fyodoriv/careerbrew), not in agentbrew (#610). Install careerbrew and run `agentbrew sync`: its Agentfile (`commands: [./commands]`) deploys careerbrew's `/work`. Add day steps with `careerbrew config set work_steps "/a, /b"`. An Agentfile `workSteps:` key is still accepted, but agentbrew ignores it, and the next sync removes old `workSteps` from `state.yaml`.
@@ -1418,6 +1420,8 @@ GitHub Actions releases `main` on its own when a release is needed
   One builds its archive on each platform (macOS on Apple silicon, Linux on x86-64) and attaches it to the release.
   The other writes `Formula/agentbrew-hook.rb` to the tap from the published archives, so
   `brew install fyodoriv/tap/agentbrew-hook` installs that release.
+  With the binary on `PATH`, `agentbrew sync` writes Claude Code hook commands that run it;
+  without it, sync keeps the `bash` commands.
 - **npm**: not published. npm stays frozen until the Homebrew install works.
 
 Run it by hand: `gh workflow run release-on-need.yml --ref main`. A re-run is safe: it

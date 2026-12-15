@@ -10,6 +10,7 @@ import {
   resolveHookScriptSource,
 } from "../hooks/deploy.js";
 import { loadManagedHooksFromManifest, manifestEntryToManagedHook, type ResolvedManifest } from "../hooks/manifest.js";
+import { findNativeHookBinary, withNativeEntryPoint } from "../hooks/native-entry.js";
 import { loadManifest } from "../manifest.js";
 import { loadState } from "../state.js";
 import { filterHooksForTarget } from "../sync/hooks-sync.js";
@@ -368,10 +369,16 @@ function hooksDriftForAgent(
   agent: HooksAgent,
   managedHooks: ManagedHook[],
   ownership: ManagedHookOwnership,
-  scripts: TrackedHookScript[],
+  allScripts: TrackedHookScript[],
+  binary: string | null,
 ): DriftItem[] {
   if (!agent.hooksFile) return [];
-  const targetHooks = filterHooksForTarget(managedHooks, agent.name);
+  // The same filter and the same command form as sync writes for this agent.
+  const targetHooks = withNativeEntryPoint(agent.name, filterHooksForTarget(managedHooks, agent.name), { binary });
+  const scripts = allScripts.map((script) => ({
+    ...script,
+    hook: withNativeEntryPoint(agent.name, [script.hook], { binary })[0],
+  }));
   const filePath = resolveHooksFilePath(agent);
   if (!existsSync(filePath)) return missingHooksFileDrift(agent, targetHooks);
 
@@ -401,10 +408,11 @@ export function checkHooksDrift(): DriftItem[] {
   const managedHooks = mergeManagedHooks(state.hooks ?? [], manifestHooks?.managed ?? []);
   const scripts = trackedHookScripts(repoRoot, deployDir, manifestHooks?.resolved);
 
+  const binary = findNativeHookBinary() ?? null;
   const drift: DriftItem[] = [];
 
   for (const agent of hookAgents) {
-    drift.push(...hooksDriftForAgent(agent, managedHooks, managedOwnershipForAgent(manifest, agent), scripts));
+    drift.push(...hooksDriftForAgent(agent, managedHooks, managedOwnershipForAgent(manifest, agent), scripts, binary));
   }
 
   return drift;

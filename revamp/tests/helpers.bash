@@ -872,10 +872,11 @@ check_copier_render() {
   ! grep -qE '^(render_path|render|scaffold_with_copy)[[:space:]]*\(\)' "$s" || { red "the fallback renderer is still in scaffold.sh"; return; }
   t="$(scratch)" || return; mkdir -p "$t/tpl" "$t/rec" "$t/home"
   # The product entry point must hand the work to copier. A recording copier first
-  # on PATH notes each call and writes one file into the target folder.
+  # on PATH notes each call and writes one file into the target folder. A host
+  # BASH_ENV (or ENV) can put the real copier back in front, so drop both.
   printf '#!/bin/bash\necho "$*" >>"%s/copier-calls"\nfor a in "$@"; do d="$a"; done\nmkdir -p "$d" && echo fixture >"$d/README.md"\n' "$t" >"$t/rec/copier"
   chmod +x "$t/rec/copier"
-  (cd "$t" && HOME="$t/home" PATH="$t/rec:$PATH" bash "$s" "$t/new" --profile tool --name fixture >/dev/null 2>&1)
+  (cd "$t" && env -u BASH_ENV -u ENV HOME="$t/home" PATH="$t/rec:$PATH" bash "$s" "$t/new" --profile tool --name fixture >/dev/null 2>&1)
   grep -qs '^copy ' "$t/copier-calls" || { red "the scaffold script never calls copier copy"; return; }
   printf 'name:\n  type: str\n  default: fixture\n' >"$t/tpl/copier.yml"
   printf 'hello {{ name }}\n' >"$t/tpl/README.md.jinja"
@@ -1133,7 +1134,7 @@ for k, v in d.items():
 print("\n".join(out))' "$cfg" >"$t/home/.config/topgrade.toml" 2>/dev/null || { red "cannot copy the [mas] settings"; return; }
   # A recording mas first on PATH lists one eligible app and every excluded one.
   mkdir -p "$t/bin"; recording_mas "$t/bin"
-  out="$(cd "$t" && HOME="$t/home" PATH="$t/bin:$PATH" topgrade --dry-run --only mas --skip-notify --yes 2>&1)" || { red "topgrade dry run of the mas step failed"; return; }
+  out="$(cd "$t" && HOME="$t/home" PATH="$t/bin:$PATH" topgrade --dry-run --only mas --notify-end never --yes 2>&1)" || { red "topgrade dry run of the mas step failed"; return; }
   ! grep -qE 'mas upgrade[[:space:]]*$' <<<"$out" || { red "topgrade's mas step still upgrades every app"; return; }
   grep -E 'mas upgrade' <<<"$out" | grep -q 111111111 || { red "topgrade's mas step did not dispatch the eligible app"; return; }
   for id in "${MAS_EXCLUDED_IDS[@]}"; do
@@ -1266,7 +1267,7 @@ check_topgrade_dispatch() {
   test -e "$DOTFILES/dot_config/topgrade.toml.tmpl" || { red "dotfiles has no topgrade config template"; return; }
   local t out
   t="$(scratch)" || return; mkdir -p "$t/home"
-  out="$(cd "$t" && HOME="$t/home" topgrade --dry-run --only brew_formula --skip-notify --yes 2>&1)" \
+  out="$(cd "$t" && HOME="$t/home" topgrade --dry-run --only brew_formula --notify-end never --yes 2>&1)" \
     || { red "topgrade dry run failed"; return; }
   grep -qE 'brew.* upgrade' <<<"$out" || { red "topgrade dry run dispatched no brew upgrade"; return; }
 }

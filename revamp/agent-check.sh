@@ -74,13 +74,13 @@ agent_cli() {
 }
 
 # The folder the agent reads skills from (STORIES.md S11), or nothing.
-skills_dir() {
+skills_dirs() {
   case "$1" in
     claude-code) echo "$HOME_DIR/.claude/skills" ;;
     codex) echo "$HOME_DIR/.codex/skills" ;;
     opencode) echo "$HOME_DIR/.config/opencode/skills" ;;
     kimi) echo "$HOME_DIR/.agents/skills" ;;
-    openhands) echo "$HOME_DIR/.openhands/skills" ;;
+    openhands) printf '%s\n' "$HOME_DIR/.agents/skills" "$HOME_DIR/.openhands/skills" ;;
   esac
 }
 
@@ -105,14 +105,16 @@ check_skill_named() { # agent skill
       ;;
     aider) echo "aider has no skill loader"; return 1 ;;
     *)
-      dir="$(skills_dir "$1")"
-      valid_skill "$dir/$2/SKILL.md" "$2" || { echo "no valid $2 skill in the agent's skills folder"; return 1; }
+      while IFS= read -r dir; do
+        valid_skill "$dir/$2/SKILL.md" "$2" && return 0
+      done < <(skills_dirs "$1")
+      echo "no valid $2 skill in the agent's skills folder"; return 1
       ;;
   esac
 }
 
 check_skills() { # agent
-  local dir out n
+  local dir out f found
   case "$1" in
     orca)
       out="$(run_cmd orca skills installed)" || { echo "orca skills installed failed"; return 1; }
@@ -123,11 +125,14 @@ check_skills() { # agent
       grep -qE 'AGENTS\.md' "$HOME_DIR/.aider.conf.yml" || { echo "~/.aider.conf.yml does not read AGENTS.md"; return 1; }
       ;;
     *)
-      dir="$(skills_dir "$1")"
-      [ -d "$dir" ] || { echo "no skills folder"; return 1; }
-      n=0
-      for f in "$dir"/*/SKILL.md; do valid_skill "$f" && n=$((n + 1)); done
-      [ "$n" -gt 0 ] || { echo "no valid skill in the skills folder"; return 1; }
+      found=no
+      while IFS= read -r dir; do
+        [ -d "$dir" ] || continue
+        found=yes
+        for f in "$dir"/*/SKILL.md; do valid_skill "$f" && return 0; done
+      done < <(skills_dirs "$1")
+      if [ "$found" = no ]; then echo "no skills folder"; else echo "no valid skill in the skills folder"; fi
+      return 1
       ;;
   esac
 }
@@ -135,12 +140,16 @@ check_skills() { # agent
 mcp_memory_on() { # cli -> 0 when its own `mcp list` shows memory enabled or connected
   local out
   out="$(run_cmd "$1" mcp list)" || return 1
+  if [ "$1" = openhands ]; then
+    grep -qE '^[[:space:]]*• memory \[✓ enabled\][[:space:]]*$' <<<"$out"
+    return
+  fi
   grep -iE '^[^[:alnum:]]*memory[: ]' <<<"$out" | grep -qiE 'connected|enabled'
 }
 
 check_mcp() { # agent
   case "$1" in
-    claude-code | codex | opencode)
+    claude-code | codex | opencode | openhands)
       mcp_memory_on "$(agent_cli "$1")" || { echo "its mcp list does not show the memory server enabled"; return 1; } ;;
     orca)
       mcp_memory_on claude && mcp_memory_on codex \
@@ -162,8 +171,7 @@ rulesync_targets() {
     codex) echo codexcli ;;
     opencode) echo opencode ;;
     orca) echo claudecode,codexcli ;;
-    openhands) echo openhands ;;
-    kimi | aider) echo agentsmd ;;
+    kimi | openhands | aider) echo agentsmd ;;
   esac
 }
 
@@ -173,8 +181,11 @@ check_rulesync() { # agent
   t="$(scratch)" || { echo "no scratch folder"; return 1; }
   mkdir -p "$t/proj/.rulesync/rules" "$t/home"
   printf -- '---\nroot: true\ntargets: ["*"]\n---\nrule-agent-check\n' >"$t/proj/.rulesync/rules/overview.md"
-  (cd "$t/proj" && HOME="$t/home" with_timeout rulesync generate --targets "$(rulesync_targets "$1")" --features rules >/dev/null 2>&1) \
-    && grep -rqs --exclude-dir=.rulesync rule-agent-check "$t/proj" \
+  local target output="$t/proj"
+  target="$(rulesync_targets "$1")"
+  if [ "$target" = agentsmd ]; then output="$t/proj/AGENTS.md"; fi
+  (cd "$t/proj" && HOME="$t/home" with_timeout rulesync generate --targets "$target" --features rules >/dev/null 2>&1) \
+    && grep -rqs --exclude-dir=.rulesync rule-agent-check "$output" \
     || { rm -rf "$t"; echo "rulesync did not render a rule for $(rulesync_targets "$1")"; return 1; }
   rm -rf "$t"
 }

@@ -38,7 +38,7 @@ Main finding: no outside project replaces a whole tool. Most upkeep comes from o
 | S17 | see upstream fixes land, not only get filed | each of the four M14 contributions (X07, X08, X14, X26) has its own PR in the expected upstream repo that names the feature (`data/contributions.tsv`), merged with the row's behavior check passing, or closed or open for six weeks with a working fallback; one PR never counts for two rows |
 | S18 | see every core item of the replace list done | every `core` row in `replacements.tsv` passes (old path gone and check passes, or upstream declined and fallback passes) |
 | S19 | keep plans in issues, not repo files | agentbrew and dotfiles track no files under `docs/plans/`, and each has at least one issue labelled `plan` |
-| S20 | read one private progress page twice a day, pivot items first | the receipt `~/.local/state/revamp/daily-report.json` names the private report page (a claude.ai artifact link, `REVAMP_DAILY_REPORT_URL` once set), `pivots_first: true`, a `prs` list of `{repo, number}`, a `published` time at most 16 hours old, and a `history` of publish times with fewer than 2 missed slots in 7 days. The coordinating session publishes it at 9 am and 6 pm, also with no merge (decision R3). The night gap (6 pm to 9 am) is 15 hours, so 16 hours lets a morning report run up to 1 hour late; a missed report fails |
+| S20 | read one private progress page twice a day, pivot items first | the receipt `~/.local/state/revamp/daily-report.json` names the private report page (a claude.ai artifact link, `REVAMP_DAILY_REPORT_URL` once set), `pivots_first: true`, a `prs` list of `{repo, number}` (pivot order and PRs must match the reader), a `published` time at most 16 hours old, and a `history` of publish times with fewer than 2 missed slots in 7 days. The coordinating session publishes it at 9 am and 6 pm, also with no merge (decision R3). The night gap (6 pm to 9 am) is 15 hours, so 16 hours lets a morning report run up to 1 hour late; a missed report fails |
 | S21 | spend less of my own time on tooling | `upkeep-report --json` passes the S03 week checks and the locked cutoff, its latest 8 complete weeks all start on or after the first rule change, are distinct and consecutive, and the last ended less than 7 days ago; each has `owner_minutes`, and the mean (not rounded) of each 4-week half is at most 230 minutes a week and strictly below the mean of the last four complete weeks ending by the locked change. Missing baseline minutes make S21 incomplete |
 | S22 | use every tool in every agent I work with | for each of claude-code, codex, opencode, orca, kimi, openhands and aider, the newest row in `data/agent-matrix.tsv` (latest date; on the same date the later line) is a `pass` dated within 30 days, its revision is an agentbrew commit, and its evidence file holds the line `revamp-agent-check: <agent> <revision> pass` plus a final matching `revamp-tool-check: <agent> <tool> <revision> pass` line for each tool in `data/agent-tools.txt` |
 | S23 | restore all agent config from a backup rehearsed in the last 30 days | the receipt `~/.local/state/revamp/restore-rehearsal.tsv` has, as the newest row per target (latest date; on the same date the later line), `identical` = `yes` within 30 days and an archive that exists, matches the row's sha256 and holds the target, for each of `.claude`, `.claude.json`, `.codex`, `.config/opencode` and `.kiro` that exists on this Mac (a missing one, today `.kiro`, is checked on the first Mac that has it); and the last row of `~/.local/state/revamp/launchd-restore.tsv` (`date`, `snapshot_sha256`, `result`) is a `pass` within 30 days, rehearsed against the current before-M7 LaunchAgent snapshot (same sha256). Every receipt date must be a real calendar day: an impossible day such as `2026-02-30` is red ("has no valid date"), never rolled into the next month. Every M6, M7 and M8 deletion waits for it |
@@ -234,19 +234,42 @@ upkeep numbers from the current metrics dry run. Include the split fixes of
 the last 7 days from `bash revamp/split-fixes.sh` (rule N10; see
 [`METRICS.md`](METRICS.md#daily-report-checks)).
 
-Set `REVAMP_DAILY_REPORT_URL` once in the settings file below. Save the page
-and run `revamp/read-report.py --saved <version id>` with the version id the
-save returns. To specify the page explicitly, use
-`revamp/read-report.py --saved <page link> <version id>`. The reader refuses
-a version id it has already logged for that page.
+Set `REVAMP_DAILY_REPORT_URL` once in the settings file below. Before saving,
+prepare a private `report.json` from the planned report. Include every merged
+revamp PR in display order. Use `"prs": []` when there are no merges. The
+recorder requires an explicit pivot flag and rejects a bare array.
 
-Reopen the configured link. Check the pivot section, merged PRs and upkeep
-against the saved page. Then run `python3 revamp/record-report.py < report-prs.json`
-within 30 minutes of the save. Supply a private local
-JSON array of the displayed PRs with fields `repo` and `number`. Use an empty
-array for a page with no PRs. If publication fails, keep the prior receipt.
+```json
+{"pivots_first": true, "prs": [{"repo": "example/project", "number": 42}]}
+```
 
-For S20, set `REVAMP_DAILY_REPORT_START` to the fixed rollout date (YYYY-MM-DD) and `REVAMP_DAILY_REPORT_TZ` to the schedule timezone (default UTC). The first slot starts at 18:00. Subsequent slots start at 09:00 and 18:00. Each publication covers its current slot. A slot counts as missed only after it ends (the next slot starts) with no publication; the 16 h age check catches a late report before then. Set `REVAMP_DAILY_REPORT_URL` to the stable page and `REVAMP_DAILY_REPORT_READER` to an executable that takes the page link as its argument and prints JSON with the `url` and `published` time it confirmed.
+Save the page and reopen the configured link. Check the decisions and upkeep.
+Copy the entire rendered report body to a private local `page.txt`. Keep
+both inputs outside git. Use these exact headings on separate lines, with
+`Pivots` as the first nonblank line. Under `Merged PRs`, start each line with
+`owner/repo#number` followed by a space and the details. For no merges, put
+`None` alone in that section.
+
+```text
+Pivots
+None
+Merged PRs
+example/project#42 issue #41, scores unavailable
+Upkeep
+Current metrics and split fixes
+```
+
+Log the reopened text with the version id the save returned. To override
+the configured link, put the page link before the version id. Record the
+planned report within 30 minutes of the save. If publication fails, keep
+the prior receipt.
+
+```sh
+revamp/read-report.py --saved "$version" < page.txt &&
+  python3 revamp/record-report.py < report.json
+```
+
+For S20, set `REVAMP_DAILY_REPORT_START` to the fixed rollout date (YYYY-MM-DD) and `REVAMP_DAILY_REPORT_TZ` to the schedule timezone (default UTC). The first slot starts at 18:00. Subsequent slots start at 09:00 and 18:00. Each publication covers its current slot. A slot counts as missed only after it ends (the next slot starts) with no publication; the 16 h age check catches a late report before then. Set `REVAMP_DAILY_REPORT_URL` to the stable page and `REVAMP_DAILY_REPORT_READER` to an executable that takes the page link as its argument and prints one JSON object with `url`, `published`, `pivots_first` and `prs`. S20 rejects missing or different fields, including PRs in a different order.
 
 Put these settings in `~/.config/revamp/settings.env` (`REVAMP_SETTINGS` names
 another file). S20, `--saved` and the recorder can then use the same link in a
@@ -275,8 +298,12 @@ So the reader checks the publish receipt (`daily-report.json`) against the page
 version log (`~/.local/state/revamp/report-versions.jsonl`, or
 `REVAMP_REPORT_VERSIONS`). It prints the receipt's `url` and `published` time
 only when the newest logged version of that page is a version id not logged
-before, saved at most 30 minutes before the receipt. This proves that a new
-page version was saved for each publication, not what the page shows.
+before, saved at most 30 minutes before the receipt. The log stores pivot order
+and PR identifiers extracted from the supplied text. It discards the prose.
+Older entries without these fields leave S20 incomplete until the next save.
+S20 relies on the coordinator to copy the reopened page accurately and to
+include all merges in the planned report. It cannot detect a PR omitted
+from both inputs.
 
 ### S07 private migration record
 

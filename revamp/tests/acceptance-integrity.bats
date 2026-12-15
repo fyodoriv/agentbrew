@@ -3461,7 +3461,7 @@ evening_report() { # [jq edit]: every slot from 11-30 to 12-07 6 pm published, t
   evening_report; rm "$T/page.json"
   # no saved page version yet: the real reader has no publication to confirm
   run story_S20; [ "$status" -eq 2 ]; [[ "$output" == *"could not read the published page"* ]]
-  echo '{"url": "https://claude.ai/artifact/AbCdEf123", "version": "v1", "saved": "2026-12-07T17:58:00Z"}' >"$REVAMP_REPORT_VERSIONS"
+  echo '{"url": "https://claude.ai/artifact/AbCdEf123", "version": "v1", "saved": "2026-12-07T17:58:00Z", "pivots_first": true, "prs": []}' >"$REVAMP_REPORT_VERSIONS"
   run story_S20; [ "$status" -eq 0 ]
   # a bad line keeps S20 incomplete and names the line
   echo 'source ~/evil.sh' >>"$REVAMP_SETTINGS"
@@ -3478,7 +3478,20 @@ evening_report() { # [jq edit]: every slot from 11-30 to 12-07 6 pm published, t
 
 @test "S20 rejects an empty receipt when the page lists a PR (#1890)" {
   daily_report 2026-12-07T01:26:40Z
-  jq '.prs = []' "$T/page.json" >"$REVAMP_DAILY_REPORT"
+  jq '.prs = []' "$REVAMP_DAILY_REPORT" >"$T/d2" && mv "$T/d2" "$REVAMP_DAILY_REPORT"
+  run story_S20
+  [ "$status" -eq 1 ]; [[ "$output" == *"prs"* ]]
+}
+
+@test "S20 rejects missing reader fields and a PR missing from the page (#1890)" {
+  daily_report 2026-12-07T01:26:40Z
+  jq 'del(.pivots_first)' "$REVAMP_DAILY_REPORT" >"$T/page.json"
+  run story_S20
+  [ "$status" -eq 1 ]; [[ "$output" == *"pivots_first"* ]]
+  jq 'del(.prs)' "$REVAMP_DAILY_REPORT" >"$T/page.json"
+  run story_S20
+  [ "$status" -eq 1 ]; [[ "$output" == *"prs"* ]]
+  jq '.prs = []' "$REVAMP_DAILY_REPORT" >"$T/page.json"
   run story_S20
   [ "$status" -eq 1 ]; [[ "$output" == *"prs"* ]]
 }

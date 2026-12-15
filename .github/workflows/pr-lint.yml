@@ -1,9 +1,8 @@
 name: PR lint
 
-# The cheap hosted checks on a pull request: lint and typecheck. The full
-# gate for a PR runs on the owner's Mac (scripts/local-gate.sh posts the
-# `local-gate` status); ci.yml runs it hosted on each push to main and
-# nightly. oss-readiness.yml runs the leak scan. See docs/ci.md.
+# The cheap hosted checks on a pull request: lint and typecheck. ci.yml runs
+# the full gate on each pull request; oss-readiness.yml runs the leak scan.
+# See docs/ci.md.
 #
 # Safety: no secrets, read-only token, and steps never print the environment.
 

@@ -4,10 +4,11 @@
 # **Hook**: block-local-tests
 # **Event**: PreToolUse on Bash
 # **Verdict**: block
-# **Source rule**: docs/ci.md "The local gate is the merge check" (owner decisions 2026-11-16, 2026-12-14).
+# **Source rule**: docs/ci.md "The hosted full gate is the merge check" (owner decisions 2026-11-16, 2026-12-14).
 #
 # Blocks an ad hoc local test run inside an agentbrew checkout. A pull
-# request's tests run in the local gate; hosted CI runs them on main.
+# request's tests run on hosted CI (the merge check) or in the optional
+# local gate.
 # Blocked there: vitest, playwright test, node --test, npm/pnpm/yarn test,
 # `run test*`, `run verify*`, `run check:oss`, scripts/verify*.sh and
 # scripts/run-hook-fixtures.sh. Also when started by xargs, find -exec, npx,
@@ -216,15 +217,16 @@ for d in "${dirs[@]}"; do
   if _is_agentbrew_checkout "$d"; then
     # shellcheck source=../lib/verdict.sh
     source "$__HOOK_LIB_DIR/verdict.sh"
-    verdict_block "block-local-tests" "BLOCKED: agentbrew tests run in the local gate or hosted CI, not ad hoc.
-Run \`npm run lint\`, \`npm run typecheck\` or \`shellcheck <file>\` locally. For a pull request, push it and run the local gate;
-it queues the full gate through heavy-run and posts the \`local-gate\` status (do not wrap it in heavy-run):
-  bash scripts/local-gate.sh <pr-number>
-Hosted CI runs the full gate on each main push and nightly:
+    verdict_block "block-local-tests" "BLOCKED: agentbrew tests run on hosted CI or in the local gate, not ad hoc.
+Run \`npm run lint\`, \`npm run typecheck\` or \`shellcheck <file>\` locally. Push the branch: hosted CI runs the full gate
+on each pull request, and that run is the merge check:
   gh run list --repo fyodoriv/agentbrew --workflow CI --commit \"\$(git rev-parse HEAD)\"
   bash $__HOOK_LIB_DIR/ci-watch-fail-fast.sh <run-id> --repo fyodoriv/agentbrew   (ends on the first failed job; --rest lists the rest)
   gh run view <run-id> --log-failed
   gh pr checks <number> --repo fyodoriv/agentbrew   (one look, before merge)
+Optional second route: the local gate queues the full gate through heavy-run and posts the \`local-gate\` status
+(do not wrap it in heavy-run):
+  bash scripts/local-gate.sh <pr-number>
 Opt-out: export AGENTBREW_ALLOW_LOCAL_TESTS=1 before the agent starts. See docs/ci.md."
   fi
 done

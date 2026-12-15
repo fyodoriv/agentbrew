@@ -67,7 +67,7 @@ describe("hosted workflows", () => {
     // A new trigger is a decision: add it here in the same change.
     const allowed: Record<string, string[]> = {
       "ci-flake-report.yml": ["workflow_dispatch"],
-      "ci.yml": ["push", "schedule", "workflow_dispatch"],
+      "ci.yml": ["pull_request", "push", "schedule", "workflow_dispatch"],
       "macos-nightly.yml": ["schedule", "workflow_dispatch"],
       "oss-readiness.yml": ["pull_request", "push", "workflow_dispatch"],
       "pr-lint.yml": ["pull_request"],
@@ -243,10 +243,9 @@ describe("hosted workflows", () => {
     expect(group).toContain("github.ref");
     expect(group).not.toContain("github.run_id");
     if ("pull_request" in workflow.on) expect(group).toContain("github.head_ref");
-    // A release cut in half (tag without release) must finish, so it never cancels.
-    expect(workflow.concurrency?.["cancel-in-progress"]).toBe(
-      "workflow_run" in workflow.on ? false : "push" in workflow.on ? "${{ github.event_name != 'push' }}" : true,
-    );
+    // A release must finish even when a newer push supersedes CI.
+    expect(workflow.concurrency?.["cancel-in-progress"]).toBe(!("workflow_run" in workflow.on));
+    expect(group).not.toContain("github.sha");
   });
 
   // The account shares a few macOS runner slots across every repo, and a
@@ -297,8 +296,7 @@ describe("hosted workflows", () => {
       : Object.values(workflow.jobs).map((job) => job.concurrency);
     for (const concurrency of groups) {
       expect(concurrency?.group, name).toMatch(/github\.head_ref|github\.event\.pull_request\.number/);
-      // `!= 'push'` keeps each main push but cancels an older PR run.
-      expect([true, "${{ github.event_name != 'push' }}"], name).toContain(concurrency?.["cancel-in-progress"]);
+      expect(concurrency?.["cancel-in-progress"], name).toBe(true);
     }
   });
 
@@ -321,52 +319,45 @@ describe("hosted workflows", () => {
     expect(install).toBeGreaterThan(integrity);
   });
 
-  it("runs every hook fixture fresh on each hosted gate run, outside the gate step cache", () => {
+  it("runs every hook fixture fresh on each pull request, outside the gate step cache", () => {
     const text = workflows.find((workflow) => workflow.name === "ci.yml")?.text ?? "";
     type Step = { uses?: string; run?: string; env?: Record<string, string> };
     type Job = { if?: string; "runs-on"?: string; needs?: string[]; env?: unknown; steps?: Step[] };
     const { jobs } = load(text) as { jobs: Record<string, Job> };
     const hooks = jobs.hooks;
     expect(hooks?.["runs-on"]).toBe("ubuntu-latest");
-    // Every main push, nightly and manual run includes it.
+    // Drafts and ready PRs both run it.
     expect(hooks?.if).toBeUndefined();
     const steps = hooks?.steps ?? [];
     expect(steps.map((step) => step.run)).toContain("bash scripts/run-hook-fixtures.sh");
     // A restored gate cache would let scripts/verify.sh print "cached" for a changed hook.
     expect(steps.filter((step) => step.uses?.startsWith("actions/cache"))).toEqual([]);
     expect(JSON.stringify({ env: hooks?.env, steps })).not.toContain("AGENTBREW_GATE_CACHE_DIR");
-    expect(jobs["linux-gate"]?.needs).toEqual(expect.arrayContaining(["verify", "hooks"]));
-    expect(text).toContain('test "${{ needs.hooks.result }}" = success');
     expect(text).toMatch(/run: npm run verify -- --without-hook-fixtures$/m);
   });
 
-  // Hosted runners are throttled to about one job at a time for the account
-  // (#2076). A PR gets the cheap checks hosted; its full gate runs on the
-  // owner's Mac and posts the `local-gate` status. The full hosted gate runs
-  // on each main push and nightly, so a local and hosted difference shows
-  // within a day.
-  it("keeps the full gate off pull requests and runs it on main pushes and nightly", () => {
-    const ci = load(workflows.find((w) => w.name === "ci.yml")?.text ?? "") as {
-      on: Record<string, { branches?: string[] } | null>;
+  // The hosted full gate is the merge check (#2097): in six hours of the
+  // local-gate route (#2080) no PR got a passing result, while hosted runs
+  // finished in under an hour. Both jobs run on every pull request, and no
+  // job waits for a runner only to combine their results.
+  it("runs the full gate on pull requests in two jobs with no summary job", () => {
+    const text = workflows.find((w) => w.name === "ci.yml")?.text ?? "";
+    const ci = load(text) as {
+      on: Record<string, { branches?: string[]; types?: string[] } | null>;
+      concurrency: { group: string };
+      jobs: Record<string, { name?: string; needs?: unknown }>;
     };
-    expect(Object.keys(ci.on)).not.toContain("pull_request");
+    expect(ci.on.pull_request?.branches).toEqual(["main"]);
+    expect(ci.on.pull_request?.types).toContain("synchronize");
     expect(ci.on.push?.branches).toEqual(["main"]);
     expect(ci.on).toHaveProperty("schedule");
-    const lint = workflows.find((w) => w.name === "pr-lint.yml")?.text ?? "";
-    const runs = codeLines(lint).filter((line) => /^\s*run:/.test(line));
-    expect(runs.map((line) => line.trim())).toEqual([
-      "run: node scripts/check-lockfile-integrity.mjs --github-actions",
-      "run: npm ci",
-      "run: npm run lint",
-      "run: npx tsc --noEmit",
-    ]);
-    const prPath = workflows.filter(({ text }) => "pull_request" in (load(text) as { on: object }).on);
-    for (const { name, text } of prPath) {
-      expect(codeLines(text).join("\n"), name).not.toMatch(/npm run verify|vitest|npm test|run-hook-fixtures/);
-    }
+    expect(Object.values(ci.jobs).map((job) => job.name)).toEqual(["Linux verification", "Linux hook fixtures"]);
+    expect(Object.values(ci.jobs).filter((job) => job.needs)).toEqual([]);
+    // A main push must not cancel the nightly run, which shares main's ref.
+    expect(ci.concurrency.group).toContain("github.event_name == 'schedule' && '-nightly'");
   });
 
-  it("scripts/local-gate.sh runs the full gate through heavy-run and posts the local-gate status", () => {
+  it("keeps scripts/local-gate.sh as the optional route that posts the local-gate status", () => {
     const text = readFileSync(join(workflowsDir, "..", "..", "scripts", "local-gate.sh"), "utf8");
     expect(text).toContain('context="local-gate"');
     expect(text).toContain("heavy-run --no-pause npm run verify");

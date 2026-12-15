@@ -17,7 +17,7 @@ check() { # expected-exit command [cwd] [env assignment]
   local input got
   input=$(jq -nc --arg c "$2" --arg d "${3:-$CHECKOUT}" '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$c},cwd:$d}')
   if [ -n "${4:-}" ]; then
-    echo "$input" | env "$4" bash "$SCRIPT" >/dev/null 2>&1; got=$?
+    env "$4" bash "$SCRIPT" <<<"$input" >/dev/null 2>&1; got=$?
   else
     echo "$input" | bash "$SCRIPT" >/dev/null 2>&1; got=$?
   fi

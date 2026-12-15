@@ -21,7 +21,8 @@
         "strict_required_status_checks_policy": false,
         "required_status_checks": [
           { "context": "Sonnet PR judges" },
-          { "context": "verify (ubuntu-latest)", "integration_id": 15368 },
+          { "context": "Linux verification", "integration_id": 15368 },
+          { "context": "Linux hook fixtures", "integration_id": 15368 },
           { "context": "verify (macos-latest)", "integration_id": 15368 },
           { "context": "PR and changed tasks have a prediction", "integration_id": 15368 },
           { "context": "No private identity / content leaks", "integration_id": 15368 }

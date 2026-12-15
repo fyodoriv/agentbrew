@@ -3304,6 +3304,15 @@ EOF
   [ "$status" -eq 0 ]
 }
 
+@test "provenance: story behavior: X12 passes when the host BASH_ENV puts another copier first on PATH" {
+  scaffold_fixture copier
+  copier_stub
+  mkdir -p "$T/shadow"; printf '#!/bin/bash\nexit 0\n' >"$T/shadow/copier"; chmod +x "$T/shadow/copier"
+  printf 'PATH="%s/shadow:$PATH"\n' "$T" >"$T/bash-env.sh"
+  BASH_ENV="$T/bash-env.sh" run row_eval X12
+  [ "$status" -eq 0 ]
+}
+
 @test "scaffold retirement: a scaffold that never calls copier is red, even with copier installed" {
   scaffold_fixture own-renderer
   copier_stub

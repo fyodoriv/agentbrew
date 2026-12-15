@@ -142,6 +142,18 @@ that took the same id). It runs in `npm run lint:changed` when an evals file
 changed, in `npm run verify`, and in the pre-push hook. Set the base with
 `--base <ref>` or `EVAL_HISTORY_BASE`; the default is `origin/main`.
 
+### Weekly batches
+
+[Issue #2042](https://github.com/fyodoriv/agentbrew/issues/2042) tracks the weekly limit and how to measure it.
+
+Keep optional cases in the [retro batch](../skill-plugins/workflow/run-goal/references/retro.md#weekly-batch).
+The lint checks each changed skill under `skill-plugins/` separately. If
+only its `evals/evals.json` changed, the target branch must have no such
+change in the past seven days. The check uses first-parent commit times,
+including changes since the branch forked. A plan or edits to another
+skill do not reset the limit. A fix to the same skill can ship with its
+regression case immediately.
+
 ## Exemptions
 
 If a high-risk artifact cannot reasonably be covered by deterministic tests or

@@ -304,6 +304,27 @@ appends one JSON line to `~/.cache/agentbrew/hook-decisions.jsonl`.
 - A hook test that runs a check script directly should export
   `HOOK_DECISIONS_LOG` to a temp file too.
 
+## Report-only week
+
+A hook can run for a set time without blocking, so its false blocks can be
+counted before it is ported (agentbrew#1675).
+
+- `verdict_block` reads `~/.config/agentbrew/hook-report-only.tsv`
+  (`HOOK_REPORT_ONLY_FILE` overrides the path). Its columns are `hook`,
+  `since` and `until`, tab-separated, with UTC days as `YYYY-MM-DD`.
+- When the hook has a row and today is inside `since`..`until`, the helper
+  logs the decision `would-block` and exits `0`. The call runs.
+- A missing, unreadable or malformed file changes nothing: the hook blocks.
+  The hook blocks again by itself the day after `until`.
+- Only a block made through `verdict_block` can be report-only.
+- `scripts/run-hook-fixtures.sh` and `scripts/verify-changed.sh` set
+  `HOOK_REPORT_ONLY_FILE=/dev/null`, so a week on your machine cannot turn a
+  fixture block into a pass. A hook test you run directly should do the same.
+- Start a week, mark its rows and read the counts with
+  `revamp/hook-false-blocks.sh`; see `revamp/METRICS.md` "Hook false blocks".
+  A hook in its week lets every call run, so start one for a hook that guards
+  data or secrets only when the owner says yes.
+
 ## Home-folder searches
 
 `no-home-crawl` (PreToolUse on Bash, Grep, and Glob; opt-in) blocks a
@@ -383,10 +404,11 @@ claims. A count where every item is met (`5 of 5 met`) is also a
 claim. An overseer ruling that raises a score needs a reason of 20 or
 more characters. An overseer whose usage note shows no tool calls cannot
 change a score; the judge's score stands. Judged paths freeze at goal start
-in `<session id>.paths`. Judge and overseer prompts show the selected paths
-once, above the contract. If a contract edit changes the path list, the judge
-prompt keeps the frozen list and names its file on stderr. Each judge keeps
-one role for the whole goal. A calibration line for the current state that states any
+in `<session id>.paths`; later prompts append paths the contract adds but
+never drop one. Judge and overseer prompts show the selected paths once,
+above the contract. If a contract edit drops a path, the judge prompt keeps
+it and names the paths file on stderr. Each judge keeps one role for the
+whole goal. A calibration line for the current state that states any
 score other than the judge's verdict blocks. When only low scores are left,
 the block's `Next step:` is the one-batch blocker fix. The hook blocks Stop until each judge on the
 contract's `Judges:` line has exactly one `GOAL-JUDGE-VERDICT` block (Judge,
@@ -786,6 +808,49 @@ untouched.
 
 Run `agentbrew sync --only hooks` to refresh a tracked copy, then run verify
 again. Registration drift remains a separate entry.
+
+## Native entry point
+
+`agentbrew-hook` is one native binary that starts a hook script. Its source
+is `rust/agentbrew-hook/`; it has no dependencies.
+
+`agentbrew-hook run <id>` replaces itself with `bash <scripts folder>/<id>.sh`.
+The script gets the same stdin, stdout, stderr and environment as a direct
+`bash` call. So it reads the same hook event and gives the same verdict.
+
+- **Scripts folder:** `AGENTBREW_HOOK_SCRIPTS_DIR` when set, else
+  `~/.claude/codeassist/hooks-scripts`, where `agentbrew sync` deploys.
+- **Hook ID:** letters, digits, `-` and `_`. A path is refused.
+- **Exit codes:** the hook's own. The binary's own errors are 64 (wrong
+  arguments) and 127 (no such script, or no `bash`). They are never 2, so
+  they never block a tool call.
+- **Version:** `--version` prints the version that the build stamped in.
+
+`agentbrew sync` still writes `bash <script>` hook commands. Moving the
+commands to this binary, and porting hooks into it, is a later step.
+
+Its tests run real hook scripts both ways and compare exit code, stdout and
+stderr:
+
+```bash
+heavy-run cargo test --locked --offline --manifest-path rust/agentbrew-hook/Cargo.toml
+```
+
+The `Rust agentbrew-hook` workflow runs them on pull requests that change the
+crate, and builds the Linux archive.
+
+**Install.** No release carries the binary yet, so
+`brew install fyodoriv/tap/agentbrew-hook` does not work yet. The two release
+tools exist and are tested:
+
+- `scripts/build-agentbrew-hook.sh <version> <rust-target> <out-dir>` builds
+  one platform's archive (`aarch64-apple-darwin` or
+  `x86_64-unknown-linux-musl`) and checks the binary reports `<version>`.
+- `scripts/agentbrew-hook-formula.mjs <version> <sha256sums-file>` writes the
+  Homebrew formula from the archives' SHA-256 sums. It refuses a formula
+  with a platform missing.
+
+The release job will call both once it exists on `main`.
 
 ## Adding a hook
 

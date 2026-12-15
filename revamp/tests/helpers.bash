@@ -18,6 +18,39 @@
 # Every path and command can be pointed at a fixture with REVAMP_* variables,
 # which is how tests/acceptance-integrity.bats runs these same functions.
 
+# Local settings for this Mac, so `bash revamp/run.sh` works in a fresh shell.
+# The file holds REVAMP_*=value lines, blank lines and # comments. It is parsed,
+# never sourced: no expansion, no command runs. One pair of outer quotes is
+# removed, and a leading ~/ becomes the home folder. An exported variable wins
+# over the file. Lifecycle scope: the sourcing shell (bats file, metrics.sh run).
+# The first bad line is kept in REVAMP_SETTINGS_ERROR; the stories that need
+# settings report it as incomplete.
+REVAMP_SETTINGS="${REVAMP_SETTINGS:-${REVAMP_HOME:-$HOME}/.config/revamp/settings.env}"
+REVAMP_SETTINGS_ERROR=""
+load_revamp_settings() { # [file]
+  local file="${1:-$REVAMP_SETTINGS}" line key value n=0
+  [ -f "$file" ] || return 0
+  [ -r "$file" ] || { REVAMP_SETTINGS_ERROR="$file is not readable"; return 0; }
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    line="${line%$'\r'}"
+    case "$line" in '' | '#'*) continue ;; esac
+    key="${line%%=*}"
+    if [ "$key" = "$line" ] || ! [[ "$key" =~ ^REVAMP_[A-Z0-9_]+$ ]]; then
+      [ -n "$REVAMP_SETTINGS_ERROR" ] || REVAMP_SETTINGS_ERROR="$file line $n is not a REVAMP_NAME=value line"
+      continue
+    fi
+    value="${line#*=}"
+    if [[ "$value" =~ ^\"(.*)\"$ ]] || [[ "$value" =~ ^\'(.*)\'$ ]]; then value="${BASH_REMATCH[1]}"; fi
+    # shellcheck disable=SC2088 # a literal ~/ prefix, matched on purpose
+    case "$value" in '~/'*) value="${REVAMP_HOME:-$HOME}/${value#'~/'}" ;; esac
+    [ -n "${!key+x}" ] && continue
+    printf -v "$key" '%s' "$value"
+    export "${key?}"
+  done <"$file"
+}
+load_revamp_settings
+
 APPS="${REVAMP_APPS:-$HOME/apps}"
 HOME_DIR="${REVAMP_HOME:-$HOME}"
 AGENTBREW="${REVAMP_AGENTBREW:-$APPS/tooling/agentbrew}"
@@ -97,6 +130,9 @@ WORKERS="${REVAMP_WORKERS:-$HOME_DIR/.local/state/revamp/workers.tsv}"
 read -r -a WORKER_HOSTS <<<"${REVAMP_WORKER_HOSTS:-claude codex kimi}"
 # The four upstream contributions named in milestone M14.
 M14_CONTRIBUTIONS=(X07 X08 X14 X26)
+# M12 keeps our own path once an upstream PR has been open for six weeks:
+# from then on the row's fallback decides it, as for a declined PR (#1683).
+UPSTREAM_DEADLINE_DAYS=42
 # Old npm package = Homebrew formula that must work before its notice ships.
 NPM_TO_BREW=(
   agentbrew=fyodoriv/tap/agentbrew
@@ -155,12 +191,15 @@ contribution_meta() { # id -> "repo<TAB>feature regex<TAB>path regex", or nothin
   awk -F'\t' -v id="$1" 'NR > 1 && $1 == id { print $2 "\t" $3 "\t" $4; exit }' "$CONTRIBUTIONS"
 }
 
-# contribution_state id url. Prints MERGED, CLOSED, OPEN or PENDING and returns 0.
+# contribution_state id url. Prints MERGED, CLOSED, PENDING, or for an open PR
+# "OPEN <deadline>" before the six-week fallback deadline and "OVERDUE <deadline>"
+# from it on (deadline = the PR's createdAt + UPSTREAM_DEADLINE_DAYS), and returns 0.
 # Returns 1 with a reason when the PR is not this row's contribution (wrong
-# upstream repo, no mention of the feature, or the same PR on two rows).
+# upstream repo, no mention of the feature, no changed file under the row's
+# path regex, or the same PR on two rows).
 # Returns 2 when GitHub or the identity data cannot be read.
 contribution_state() {
-  local id="$1" url="$2" meta want feature paths repo out state n
+  local id="$1" url="$2" meta want feature paths repo out state n due
   [ "$url" = pending ] && { echo PENDING; return 0; }
   [[ "$url" =~ ^https://github\.com/([^/]+/[^/]+)/pull/[0-9]+$ ]] \
     || { echo "upstream_pr is neither pending nor a PR link: $url"; return 2; }
@@ -174,7 +213,7 @@ contribution_state() {
   n="$(awk -F'\t' -v u="$url" 'NR > 1 && $6 == u' "$MANIFEST" | grep -c .)"
   [ "$n" -le 1 ] || { echo "$id: $url is used by $n rows; one PR cannot satisfy two contributions"; return 1; }
   command -v gh >/dev/null 2>&1 || { echo "gh is not installed"; return 2; }
-  out="$(gh pr view "$url" --json state,title,body,files 2>&1)" || { echo "gh could not read $url: $(last_line "$out")"; return 2; }
+  out="$(gh pr view "$url" --json state,title,body,files,createdAt 2>&1)" || { echo "gh could not read $url: $(last_line "$out")"; return 2; }
   state="$(jq -r '.state // empty' <<<"$out" 2>/dev/null)"
   case "$state" in MERGED | CLOSED | OPEN) ;; *) echo "gh gave no PR state for $url"; return 2 ;; esac
   jq -r '(.title // "") + " " + (.body // "")' <<<"$out" | grep -qiE -- "$feature" \
@@ -182,7 +221,12 @@ contribution_state() {
   jq -e '.files | type == "array"' <<<"$out" >/dev/null 2>&1 || { echo "gh gave no changed files for $url"; return 2; }
   jq -r '.files[].path // empty' <<<"$out" | grep -qE -- "$paths" \
     || { echo "$id: $url changes no file that implements the feature (no path matches $paths)"; return 1; }
-  echo "$state"
+  [ "$state" = OPEN ] || { echo "$state"; return 0; }
+  due="$(jq -r --argjson now "$STORY_NOW" --argjson d "$UPSTREAM_DEADLINE_DAYS" \
+    '(.createdAt | fromdateiso8601) + $d * 86400 | "\(if $now >= . then "OVERDUE" else "OPEN" end) \(strftime("%Y-%m-%d"))"' \
+    <<<"$out" 2>/dev/null)" || due=""
+  [ -n "$due" ] || { echo "gh gave no readable creation time for open PR $url"; return 2; }
+  echo "$due"
 }
 
 # Run one check command. Prints a one-line reason on failure.
@@ -197,19 +241,23 @@ run_check() { # label command
 
 # Decide one replace-list row. 0 done, 1 not done, 2 cannot tell.
 # A row that needs an upstream change is done only when that PR is MERGED and
-# the check passes, or when the PR is CLOSED and the row's fallback passes.
+# the check passes, or when the PR is CLOSED, or OPEN past the six-week
+# deadline, and the row's fallback passes.
 row_eval() {
   manifest_ok 2>/dev/null || { echo "replace list missing or malformed"; return 2; }
-  local id="$1" line verdict repo path check upstream kind fallback state rc r
+  local id="$1" line verdict repo path check upstream kind fallback state due rc r
   line="$(manifest_row "$id")"
   [ -n "$line" ] || { echo "$id: not in the replace list"; return 1; }
   IFS=$'\t' read -r _ verdict repo path check upstream kind fallback <<<"$line"
   if [ -n "$upstream" ] && [ "$upstream" != "-" ]; then
     state="$(contribution_state "$id" "$upstream")"; rc=$?
     case "$rc" in 0) ;; 1) echo "$state"; return 1 ;; *) echo "$id: $state"; return 2 ;; esac
+    read -r state due <<<"$state"
     case "$state" in
       PENDING) echo "$id: upstream PR not filed yet"; return 1 ;;
-      OPEN) echo "$id: upstream PR still open ($upstream)"; return 1 ;;
+      OPEN) echo "$id: upstream PR still open ($upstream); fallback deadline $due"; return 1 ;;
+      OVERDUE) run_check "$id (upstream open past the six-week deadline; fallback)" "$fallback" || return
+               echo "$id: done by fallback (upstream open past the six-week deadline)"; return 0 ;;
       # A working fallback is reported apart from a finished migration.
       CLOSED) run_check "$id (upstream declined; fallback)" "$fallback" || return
               echo "$id: done by fallback (upstream declined)"; return 0 ;;
@@ -255,7 +303,7 @@ rows_story() { # label ids...
       *) reds="$reds $id"; echo "  $why" >&2 ;;
     esac
   done
-  [ -z "$byfb" ] || echo "$label: kept our own path because upstream declined:$byfb (a working fallback, not a finished migration)"
+  [ -z "$byfb" ] || echo "$label: kept our own path because upstream declined or missed the six-week deadline:$byfb (a working fallback, not a finished migration)"
   # One red row means the story is not done, whatever the unreadable rows say.
   [ -z "$reds" ] || { red "$label: rows not done:$reds${incs:+ (cannot check:$incs)}"; return; }
   [ -z "$incs" ] || { incomplete "$label: cannot check$incs"; return; }
@@ -1480,11 +1528,31 @@ upkeep_windows() {
   [ -z "$bad" ] || { red "$bad"; return; }
   nums="$(jq -r --arg today "$TODAY" "$WEEK_WINDOWS_JQ" <<<"$out" 2>&1)" || { red "report weeks cannot be read: $(last_line "$nums")"; return; }
   IFS=$'\t' read -r nb nc age before _ <<<"$nums"
-  [ "$nb" = 8 ] || { red "report has $nb full weeks before the first rule change; the baseline needs 8"; return; }
+  [ "$nb" = 8 ] || { red "report has $nb full weeks before the first rule change; the baseline needs 8$(report_gap weeks <<<"$out")"; return; }
   [ "$nc" = 4 ] || { red "report has $nc finished weeks; it needs the latest 4"; return; }
   [ "$age" -lt 7 ] || { red "report is stale: its latest week ended $age days before $TODAY"; return; }
-  [ "$before" = 0 ] || { red "the latest 4 weeks start before the first rule change, so they cannot measure it"; return; }
+  [ "$before" = 0 ] || { red "the latest 4 weeks start before the first rule change, so they cannot measure it; $(first_pass_day "$(jq -r .first_rule_change <<<"$out")" 4)"; return; }
   printf '%s\n' "$nums"
+}
+
+# Report JSON on stdin. Prints "; <column> gap: <reason>" when the report names a
+# gap for the column, else nothing, so a red reason says which data is missing.
+report_gap() {
+  local why
+  why="$(jq -r --arg c "$1" '[.gaps[]? | select(.column == $c) | .reason] | first // empty' 2>/dev/null)"
+  [ -z "$why" ] || printf '; %s gap: %s' "$1" "$why"
+}
+
+# The first day a story that needs N full weeks on or after the first rule change
+# can be measured: the first Monday on or after the change, plus N weeks. Its last
+# week then ended the day before. Waiting is the only fix, so the reason names it.
+first_pass_day() { # cutoff weeks
+  local d
+  d="$(jq -rn --arg cut "$1" --argjson n "$2" 'def day: strptime("%Y-%m-%d") | mktime;
+    ($cut | day) as $c | ($c | strftime("%u") | tonumber) as $u
+    | (if $u == 1 then $c else $c + (8 - $u) * 86400 end) + $n * 604800 | strftime("%Y-%m-%d")' 2>/dev/null)" \
+    || { printf 'the first rule change %s is not a date' "$1"; return; }
+  printf 'it needs %s full weeks on or after %s, so it can be measured from %s' "$2" "$1" "$d"
 }
 
 story_S03() { upkeep_windows >/dev/null; }
@@ -1794,18 +1862,39 @@ aider_reads_agents_md() {
     END { exit !found }' "$1"
 }
 
-story_S11() {
-  local src="$HOME_DIR/.claude/skills" s n=0 gaps=0 name d
-  [ -d "$src" ] && [ -r "$src" ] || { incomplete "cannot read $src"; return; }
-  for s in "$src"/*/; do
+# Each agent with the skill folders it reads by itself. A skill reaches an
+# agent when any of them holds it. Codex reads ~/.agents/skills as its user
+# scope and lists a same-name skill twice, so a second copy in ~/.codex/skills
+# is not required. OpenCode reads ~/.claude/skills and ~/.agents/skills too.
+# Sources: learn.chatgpt.com/docs/build-skills, opencode.ai/docs/skills.
+S11_AGENT_SKILL_DIRS=(
+  "codex:.codex/skills .agents/skills"
+  "opencode:.config/opencode/skills .claude/skills .agents/skills"
+  "agents:.agents/skills"
+)
+
+# Prints "<agent>:<skill>" for each Claude skill that an agent cannot read.
+skills_missing_by_agent() {
+  local s name row agent d hit
+  for s in "$HOME_DIR"/.claude/skills/*/; do
     [ -e "$s/SKILL.md" ] || continue
-    n=$((n + 1)); name="$(basename "$s")"
-    for d in "$HOME_DIR/.codex/skills" "$HOME_DIR/.config/opencode/skills" "$HOME_DIR/.agents/skills"; do
-      [ -e "$d/$name/SKILL.md" ] || gaps=$((gaps + 1))
+    name="$(basename "$s")"
+    for row in "${S11_AGENT_SKILL_DIRS[@]}"; do
+      agent="${row%%:*}"; hit=0
+      for d in ${row#*:}; do [ -e "$HOME_DIR/$d/$name/SKILL.md" ] && { hit=1; break; }; done
+      [ "$hit" -eq 1 ] || echo "$agent:$name"
     done
   done
+}
+
+story_S11() {
+  local src="$HOME_DIR/.claude/skills" s n=0 missing gaps
+  [ -d "$src" ] && [ -r "$src" ] || { incomplete "cannot read $src"; return; }
+  for s in "$src"/*/; do [ -e "$s/SKILL.md" ] && n=$((n + 1)); done
   [ "$n" -gt 0 ] || { red "no skills in $src"; return; }
-  [ "$gaps" -eq 0 ] || { red "$gaps skill copies missing across agents"; return; }
+  missing="$(skills_missing_by_agent)"
+  gaps="$(grep -c . <<<"$missing")"
+  [ "$gaps" -eq 0 ] || { red "$gaps skill copies missing across agents: $(head -5 <<<"$missing" | tr '\n' ' ')"; return; }
   aider_reads_agents_md "$HOME_DIR/.aider.conf.yml" || { red "$HOME_DIR/.aider.conf.yml has no read: entry for AGENTS.md"; return; }
 }
 
@@ -1866,10 +1955,11 @@ story_S16() {
 
 # Every row that needs an upstream change: landed (MERGED in the expected repo
 # and naming the feature, then the row's own check passes), or declined
-# (CLOSED) with a working fallback. Pending and open PRs are red.
+# (CLOSED) or open past the six-week deadline, with a working fallback.
+# Pending PRs and open PRs before the deadline are red.
 story_S17() {
   manifest_ok || return
-  local id line upstream check fallback state rc why landed="" declined="" reds="" incs=""
+  local id line upstream check fallback state due rc why landed="" declined="" overdue="" reds="" incs=""
   for id in "${M14_CONTRIBUTIONS[@]}"; do
     line="$(manifest_row "$id")"
     upstream="$(cut -f6 <<<"$line")"
@@ -1883,6 +1973,7 @@ story_S17() {
       1) reds="$reds $id"; echo "  $state" >&2; continue ;;
       *) incs="$incs $id"; echo "  $id: $state" >&2; continue ;;
     esac
+    read -r state due <<<"$state"
     case "$state" in
       MERGED) why="$(run_check "$id" "$check")"; rc=$?
         case "$rc" in
@@ -1897,11 +1988,18 @@ story_S17() {
           2) incs="$incs $id"; echo "  $why" >&2 ;;
           *) reds="$reds $id"; echo "  $id: upstream declined and fallback fails: $why" >&2 ;;
         esac ;;
+      OVERDUE)
+        why="$(run_check "$id fallback" "$fallback")"; rc=$?
+        case "$rc" in
+          0) overdue="$overdue $id" ;;
+          2) incs="$incs $id"; echo "  $why" >&2 ;;
+          *) reds="$reds $id"; echo "  $id: open past the six-week deadline and fallback fails: $why" >&2 ;;
+        esac ;;
       PENDING) reds="$reds $id"; echo "  $id: upstream PR not filed yet" >&2 ;;
-      *) reds="$reds $id"; echo "  $id: upstream PR still open" >&2 ;;
+      *) reds="$reds $id"; echo "  $id: upstream PR still open; fallback deadline $due" >&2 ;;
     esac
   done < <(tail -n +2 "$MANIFEST")
-  echo "landed:${landed:- none}; declined with a working fallback:${declined:- none}"
+  echo "landed:${landed:- none}; declined with a working fallback:${declined:- none}; open past the six-week deadline with a working fallback:${overdue:- none}"
   [ -z "$incs" ] || { incomplete "cannot check upstream contributions:$incs"; return; }
   [ -z "$reds" ] || { red "upstream contributions not landed:$reds"; return; }
 }
@@ -1974,7 +2072,8 @@ print(missed)' "$STORY_NOW"
 }
 report_receipt() { # -> the receipt as one JSON line, or a RED or INCOMPLETE reason
   local j page
-  [ -n "${REVAMP_DAILY_REPORT_START:-}" ] || { incomplete "configure the reporting start date"; return; }
+  [ -z "$REVAMP_SETTINGS_ERROR" ] || { incomplete "fix the settings file: $REVAMP_SETTINGS_ERROR"; return; }
+  [ -n "${REVAMP_DAILY_REPORT_START:-}" ] || { incomplete "configure the reporting start date: create $REVAMP_SETTINGS with REVAMP_DAILY_REPORT_START=YYYY-MM-DD"; return; }
   report_slots <<< '{"history":[]}' >/dev/null 2>&1 || { incomplete "waiting for the first evening or a valid schedule"; return; }
   [ -e "$DAILY_REPORT" ] || { red "no daily report has been published yet (no $DAILY_REPORT)"; return; }
   j="$(jq -c . "$DAILY_REPORT" 2>/dev/null)" && [ -n "$j" ] || { incomplete "the daily report receipt is empty or not valid JSON"; return; }
@@ -1986,7 +2085,7 @@ report_receipt() { # -> the receipt as one JSON line, or a RED or INCOMPLETE rea
   jq -e '.published as $pub | ($pub | fromdateiso8601) as $p | (.history | type == "array")
     and all(.history[]; type == "string" and fromdateiso8601 <= $p) and any(.history[]; . == $pub)' <<<"$j" >/dev/null 2>&1 \
     || { red "the daily report receipt has no valid published time and history"; return; }
-  [ -n "$DAILY_REPORT_URL" ] && [ -n "${REVAMP_DAILY_REPORT_READER:-}" ] || { incomplete "configure the private page and publication reader"; return; }
+  [ -n "$DAILY_REPORT_URL" ] && [ -n "${REVAMP_DAILY_REPORT_READER:-}" ] || { incomplete "configure the private page and publication reader: set REVAMP_DAILY_REPORT_URL and REVAMP_DAILY_REPORT_READER in $REVAMP_SETTINGS"; return; }
   page="$("$REVAMP_DAILY_REPORT_READER" "$DAILY_REPORT_URL")" || { incomplete "could not read the published page"; return; }
   jq -se --argjson receipt "$j" 'length == 1 and (.[0] | .url == $receipt.url and .published == $receipt.published)' <<<"$page" >/dev/null || { red "page publication differs from receipt"; return; }
   printf '%s\n' "$j"
@@ -2004,11 +2103,12 @@ story_S20() {
 # The owner's own typed time on tooling falls (plan: "Your time"). The weeks must
 # pass the S03 checks and the locked cutoff, every counted week must start on or
 # after the first rule change, and the latest must have ended less than 7 days
-# before TODAY. owner_minutes_windows N prints the unrounded mean of each 4-week
-# block of the latest N weeks, tab-separated, or fails.
+# before TODAY. owner_minutes_windows N [report] prints the unrounded mean of each
+# 4-week block of the latest N weeks, tab-separated, or fails. Without a report
+# JSON it reads upkeep-report.
 owner_minutes_windows() {
-  local out
-  out="$(upkeep_json 2>/dev/null)" || return 1
+  local out="${2-}"
+  [ -n "$out" ] || out="$(upkeep_json 2>/dev/null)" || return 1
   [ -z "$(week_problems <<<"$out")" ] || return 1
   [ -z "$(cutoff_problem <<<"$out")" ] || return 1
   jq -er --arg today "$TODAY" --argjson n "$1" 'def day: strptime("%Y-%m-%d") | mktime;
@@ -2030,9 +2130,14 @@ owner_minutes_mean() { owner_minutes_windows 4; }
 # The story: 4-week noise is about 80 minutes, so S21 needs 8 post-change weeks
 # with both 4-week means at most OWNER_MINUTES_MAX.
 story_S21() {
-  local m a b baseline
+  local m a b baseline out="" cut why=""
   command -v upkeep-report >/dev/null 2>&1 || { red "no upkeep-report command yet (M3), so owner minutes are not measured"; return; }
-  m="$(owner_minutes_windows 8)" || { red "the upkeep report has no valid owner_minutes for the 8 weeks after the locked first rule change, the latest ended within 7 days"; return; }
+  if ! { out="$(upkeep_json 2>/dev/null)" && m="$(owner_minutes_windows 8 "$out")"; }; then
+    # Name the first day the 8 weeks can exist and the missing source, if any.
+    cut="$(jq -r '.first_rule_change // empty' 2>/dev/null <<<"$out")"
+    [ -z "$cut" ] || why="; $(first_pass_day "$cut" 8)$(report_gap owner_minutes <<<"$out")"
+    red "the upkeep report has no valid owner_minutes for the 8 weeks after the locked first rule change, the latest ended within 7 days$why"; return
+  fi
   IFS=$'\t' read -r a b baseline <<<"$m"
   [ "$baseline" != missing ] || { incomplete "owner minutes need four complete pre-change baseline weeks (target $OWNER_MINUTES_MAX)"; return; }
   echo "owner minutes average $a then $b (baseline $baseline, target $OWNER_MINUTES_MAX)"

@@ -3215,7 +3215,7 @@ describe("catalog — bundled authorship rules", () => {
 
   it("agent-attribution-footer rule forbids tool-specific attribution and covers commits", async () => {
     // Regression guard — the rule's whole point is tool-neutral attribution. If anyone
-    // ever re-adds a "Generated with [Devin]"-style carve-out or removes the commit-message
+    // ever re-adds a "Generated with [<tool>]"-style carve-out or removes the commit-message
     // coverage, this test fails before the change ships.
     const { loadCatalog: realLoadCatalog } = await vi.importActual<typeof import("./types.js")>("./types.js");
     const catalog = realLoadCatalog();
@@ -3224,10 +3224,11 @@ describe("catalog — bundled authorship rules", () => {
     // Required-on list must explicitly include commit messages.
     expect(rule?.content).toMatch(/commit message/i);
     // Rule must explicitly forbid tool-specific attribution.
-    expect(rule?.content).toMatch(/NO TOOL-SPECIFIC ATTRIBUTION/);
-    // Specific examples of forbidden forms the rule calls out.
-    expect(rule?.content).toContain("Generated with [Devin]");
-    expect(rule?.content).toContain("Co-Authored-By: Devin");
+    expect(rule?.content).toMatch(/No tool-specific attribution/);
+    // Specific forms the rule replaces, named without a retired tool.
+    expect(rule?.content).toContain("Generated with [<tool>]");
+    expect(rule?.content).toContain("Co-Authored-By: <model or tool>");
+    expect(rule?.content).toMatch(/harness suggests/);
     // Not-required-on list must NOT carve out commit messages.
     const notRequiredSection = rule?.content.split("Not required on:")[1]?.split("\n\n")[0] ?? "";
     expect(notRequiredSection).not.toMatch(/commit message bod/i);

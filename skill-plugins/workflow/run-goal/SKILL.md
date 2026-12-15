@@ -58,14 +58,14 @@ Follow this order, even for a small goal:
    For a research or Q&A goal, print it as soon as the questions are known, before you gather evidence for any one answer.
 3. Ask the one question round, or record your defaults (Phase 3).
 4. Create a plan Artifact in the task outputs before execution. Update the same Artifact
-   at every milestone; on resume, find and reuse it. Verify visibility and follow the private fallback in the [goal report](references/goal-report.md).
+   at every milestone; on resume, find and reuse it. A goal owns one Artifact per topic: search before you publish, and edit in place ([one artifact per topic](references/goal-report.md#one-artifact-per-topic)). Verify visibility and follow the private fallback in the [goal report](references/goal-report.md).
    At creation and each milestone, request an independent review using the
    [plan artifact judge](references/plan-artifact-judge.md); on resume, review the existing artifact and its identity before continuing.
 5. Work, printing a `Goal check` line after each done-criterion (Phase 4).
 6. Verify with fresh evidence (Phase 5), then the retro, the final report, and the judges (Phase 6).
 
 A small goal gets a short contract, not none. Without it, the goal checker cannot verify done and the user cannot review your plan.
-**Research or choice goal** (pick between options, answer a question, no repo change): print a 3-line contract (`Done when:` the pick and why, `Metric:` sources checked per option, `Pivot:` what means "no clear winner") plus `Judges:` and `Judged paths: <state dir>/<session id>.answer.md`; save it if the hook names a file. Check each option's own source, then answer in chat with the pick and one source link per claim. Save the same answer to the answer file, then judge it ([references/goal-judges.md](references/goal-judges.md)). Skip the plan Artifact, HTML report, and skill PR; keep a one-line retro.
+**Research or choice goal** (pick between options, answer a question, no repo change): print a 3-line contract (`Done when:` the pick and why, `Metric:` sources checked per option, `Pivot:` a number that means "no clear winner", such as fewer than 4 of 5 picks with a page) plus `Judges:` and `Judged paths: <state dir>/<session id>.answer.md`; save it if the hook names a file. Check each option's own source page. Do this for backups too (the second choice for a day or slot). A source page shows one event or item, not a listing or search page. If a source shows a different date or fact than your input, flag it and file a task. Count one unit in the tally (one pick per day or option; count add-ons apart), and list every unchecked item as unread. Then answer in chat with the pick and one source link per claim. Save the same answer to the answer file, then judge it ([references/goal-judges.md](references/goal-judges.md)). Skip the plan Artifact, HTML report, and skill PR; keep a one-line retro.
 
 ## Why the transcript matters
 

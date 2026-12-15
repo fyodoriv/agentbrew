@@ -108,6 +108,7 @@ stub_gh_prs() { stub gh < <(printf '%s\n' "$GH_PRS_STUB"; cat); } # body on stdi
 
 stub_gh() { # pr list, issue list and pr view read fixture files; GH_FAIL=1 fails
   # pr-states lines: <url> <STATE> <title words...>
+  # pr-created lines: <url> <createdAt> (default 2026-12-01T00:00:00Z; none = no createdAt)
   stub_gh_prs <<'EOF'
 [ -z "$GH_FAIL" ] || { echo "error connecting to api.github.com" >&2; exit 1; }
 case "$1 $2" in
@@ -118,11 +119,12 @@ case "$1 $2" in
       *) cat "$FIX/gh-issues.json" ;;
     esac ;;
   "pr view") line="$(awk -v u="$3" '$1 == u' "$FIX/pr-states")"
+    c="$(awk -v u="$3" '$1 == u { print $2 }' "$FIX/pr-created" 2>/dev/null)"
     # pr-files lines: <url> <changed path>; with no line the PR changes one source file
     files="$(awk -v u="$3" '$1 == u { print $2 }' "$FIX/pr-files" 2>/dev/null)"
     set -- $line
-    jq -n --arg s "${2:-OPEN}" --arg t "${*:3}" --arg f "${files:-src/fixture.rs}" \
-      '{state: $s, title: $t, body: "", files: ($f | split("\n") | map({path: .}))}' ;;
+    jq -n --arg s "${2:-OPEN}" --arg t "${*:3}" --arg c "${c:-2026-12-01T00:00:00Z}" --arg f "${files:-src/fixture.rs}" \
+      '{state: $s, title: $t, body: "", files: ($f | split("\n") | map({path: .}))} + (if $c == "none" then {} else {createdAt: $c} end)' ;;
   *) exit 1 ;;
 esac
 EOF
@@ -643,6 +645,19 @@ EOF
   [ "$status" -eq 1 ]; [[ "$output" == *"no number for revamp"* ]]
 }
 
+@test "S03 and S04 before 4 post-change weeks: red, naming the first day they can be measured" {
+  upkeep_fixture 25 6 0 1 6 0 1 6 0 1 6 0 1
+  # a Monday change counts its own week; a Sunday or Tuesday change waits for the next Monday
+  for pair in 2026-10-12:2026-11-09 2026-10-11:2026-11-09 2026-10-13:2026-11-16; do
+    move_cutoff "${pair%%:*}"
+    run story_S03
+    [ "$status" -eq 1 ]; [[ "$output" == *"start before the first rule change"* ]]
+    [[ "$output" == *"4 full weeks on or after ${pair%%:*}, so it can be measured from ${pair##*:}"* ]]
+    run story_S04
+    [ "$status" -eq 1 ]; [[ "$output" == *"measured from ${pair##*:}"* ]]
+  done
+}
+
 # ------------------------------------------------- upkeep-report (bin/, #1627)
 
 dated_repo() { # path root-date: a fresh repo whose only commit is dated root-date
@@ -704,6 +719,7 @@ upkeep_repos() {
     and ([.gaps[] | select(.column == "weeks") | .reason] | first | test("careerbrew starts 2026-09-15"))' <<<"$output"
   run story_S03
   [ "$status" -eq 1 ]; [[ "$output" == *"baseline needs 8"* ]]
+  [[ "$output" == *"weeks gap: no full history before 2026-09-21: careerbrew starts 2026-09-15"* ]]
 }
 
 @test "upkeep-report: the history file back-fills a re-rooted repo and never counts a commit twice" {
@@ -1335,6 +1351,29 @@ skills_fixture() {
   [ "$status" -eq 1 ]
 }
 
+@test "S11 positive: a skill only in ~/.agents/skills reaches Codex and OpenCode" {
+  mkdir -p "$T/home/.claude/skills/demo" "$T/home/.agents/skills/demo"
+  echo x >"$T/home/.claude/skills/demo/SKILL.md"; echo x >"$T/home/.agents/skills/demo/SKILL.md"
+  printf 'read:\n  - AGENTS.md\n' >"$T/home/.aider.conf.yml"
+  run story_S11
+  [ "$status" -eq 0 ]
+}
+
+@test "S11 false success: a Codex-only copy still misses ~/.agents/skills" {
+  mkdir -p "$T/home/.claude/skills/demo" "$T/home/.codex/skills/demo"
+  echo x >"$T/home/.claude/skills/demo/SKILL.md"; echo x >"$T/home/.codex/skills/demo/SKILL.md"
+  printf 'read:\n  - AGENTS.md\n' >"$T/home/.aider.conf.yml"
+  run story_S11
+  [ "$status" -eq 1 ]; [[ "$output" == *"1 skill copies missing"*"agents:demo"* ]]
+}
+
+@test "S11 false success: a skill only in ~/.claude/skills is red for Codex" {
+  mkdir -p "$T/home/.claude/skills/demo"; echo x >"$T/home/.claude/skills/demo/SKILL.md"
+  printf 'read:\n  - AGENTS.md\n' >"$T/home/.aider.conf.yml"
+  run story_S11
+  [ "$status" -eq 1 ]; [[ "$output" == *"codex:demo"* ]]; [[ "$output" != *"opencode:demo"* ]]
+}
+
 @test "S11 unavailable evidence: no skills folder is incomplete" {
   run story_S11
   [ "$status" -eq 2 ]
@@ -1947,6 +1986,71 @@ contrib_good() { # the behavior each of the four contributions was for works
   [ "$status" -eq 1 ]; [[ "$output" == *"X07 is not tracked"* ]]
 }
 
+# --------------------------- upstream fallback deadline (M12, six weeks open)
+# STORY_NOW is 2026-12-07T13:26:40Z, so six weeks earlier is 2026-10-26T13:26:40Z.
+
+x07_open() { # createdAt of an open X07 PR in the expected upstream repo
+  set_upstream X07=$R7
+  echo "$R7 OPEN feat: strict staging output" >"$T/pr-states"
+  echo "$R7 $1" >"$T/pr-created"; stub_gh
+}
+
+x07_fallback() { # mode for the kept renderer: good | fail; the delegates stay tracked
+  commit_files "$T/apps/tooling/agentbrew" src/sync/rules-delegate.ts src/sync/commands-delegate.ts
+  stub_agentbrew "$1"
+}
+
+@test "upstream fallback deadline: an open PR younger than six weeks waits, even with a working fallback" {
+  x07_fallback good; x07_open 2026-10-27T00:00:00Z
+  run row_eval X07
+  [ "$status" -eq 1 ]; [[ "$output" == *"still open"* ]]; [[ "$output" == *"fallback deadline 2026-12-08"* ]]
+}
+
+@test "upstream fallback deadline: at six weeks open, a working fallback passes and is labelled fallback" {
+  x07_fallback good; x07_open 2026-10-26T13:26:40Z
+  run row_eval X07
+  [ "$status" -eq 0 ]; [[ "$output" == *"done by fallback (upstream open past the six-week deadline)"* ]]
+}
+
+@test "upstream fallback deadline: past six weeks open, a broken fallback stays red" {
+  x07_fallback fail; x07_open 2026-10-01T00:00:00Z
+  run row_eval X07
+  [ "$status" -eq 1 ]; [[ "$output" == *"fallback"* ]]; [[ "$output" != *"done by fallback"* ]]
+}
+
+@test "upstream fallback deadline: an open PR with no creation time is incomplete" {
+  x07_fallback good; x07_open none
+  run row_eval X07
+  [ "$status" -eq 2 ]; [[ "$output" == *"creation time"* ]]
+}
+
+@test "upstream fallback deadline: a working fallback past the deadline does not count as merged" {
+  contrib_good; four_prs OPEN MERGED MERGED MERGED; x07_fallback good
+  echo "$R7 2026-10-01T00:00:00Z" >"$T/pr-created"
+  run story_S17
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"landed: X08 X14 X26;"* ]]
+  [[ "$output" == *"open past the six-week deadline with a working fallback: X07"* ]]
+}
+
+@test "upstream deadline admits only a proven fallback (S12 and S17)" {
+  contrib_good; four_prs OPEN MERGED MERGED MERGED; x07_fallback good
+  run story_S12
+  [ "$status" -eq 1 ]
+  run story_S17
+  [ "$status" -eq 1 ]; [[ "$output" == *"X07: upstream PR still open"* ]]
+  echo "$R7 2026-10-01T00:00:00Z" >"$T/pr-created"
+  run story_S12
+  [ "$status" -eq 0 ]; [[ "$output" == *"kept our own path"* ]]
+  run story_S17
+  [ "$status" -eq 0 ]
+  stub_agentbrew fail
+  run story_S12
+  [ "$status" -eq 1 ]
+  run story_S17
+  [ "$status" -eq 1 ]; [[ "$output" == *"X07: open past the six-week deadline and fallback fails"* ]]
+}
+
 @test "S17 unavailable evidence: unreadable GitHub is incomplete" {
   four_prs MERGED MERGED MERGED MERGED; export GH_FAIL=1
   run story_S17
@@ -2120,8 +2224,9 @@ run_receipt() { # tsv: the receipt run.sh writes for it
   run python3 -I "$REAL_DIR/dashboard_prestart.py" "$pre" "$str" "$T/st2.json"
   [ "$status" -eq 0 ]
   jq -r .questions <<<"$output" | grep -q '<td>U5</td>.*<td>closed</td>'
+  printf 'change\tdate\nfirst_rule_change\t-\njudge_gate_active\t-\n' >"$REVAMP_ROLLOUT"
   # Each missing wait must fail even when its stream entry is also removed.
-  for id in first_rule_change judge_gate_active '#1675' '#1676' O1; do
+  for id in first_rule_change judge_gate_active '#1676' O1; do
     awk -F'\t' -v id="$id" '$1 != id' "$pre" >"$T/pre.tsv"
     awk -F'\t' -v OFS='\t' -v id="$id" '{ gsub("," id, "", $4); print }' "$str" >"$T/str.tsv"
     run python3 -I "$REAL_DIR/dashboard_prestart.py" "$T/pre.tsv" "$T/str.tsv"
@@ -3199,6 +3304,29 @@ evening_report() { # [jq edit]: every slot from 11-30 to 12-07 6 pm published, t
   ! grep -q 'step of every merge' "$T/pivot"
 }
 
+@test "S20 reads its settings file and checks the receipt with the real reader (#2067)" {
+  unset REVAMP_DAILY_REPORT_START REVAMP_DAILY_REPORT_TZ REVAMP_DAILY_REPORT_URL REVAMP_DAILY_REPORT_READER
+  DAILY_REPORT_URL=""
+  REVAMP_SETTINGS="$T/home/.config/revamp/settings.env"
+  # a missing file stays incomplete and names the file to create
+  run story_S20; [ "$status" -eq 2 ]; [[ "$output" == *"create $REVAMP_SETTINGS"* ]]
+  mkdir -p "$T/home/.config/revamp"
+  printf '%s\n' '# S20 schedule' REVAMP_DAILY_REPORT_START=2026-11-30 'REVAMP_DAILY_REPORT_TZ="UTC"' \
+    REVAMP_DAILY_REPORT_URL=https://claude.ai/artifact/AbCdEf123 "REVAMP_DAILY_REPORT_READER=$REAL_DIR/read-report.py" >"$REVAMP_SETTINGS"
+  load_revamp_settings; DAILY_REPORT_URL="$REVAMP_DAILY_REPORT_URL"
+  export REVAMP_REPORT_VERSIONS="$T/versions.jsonl"
+  STORY_NOW=$(jq -nr '"2026-12-07T18:30:00Z" | fromdateiso8601')
+  evening_report; rm "$T/page.json"
+  # no saved page version yet: the real reader has no publication to confirm
+  run story_S20; [ "$status" -eq 2 ]; [[ "$output" == *"could not read the published page"* ]]
+  echo '{"url": "https://claude.ai/artifact/AbCdEf123", "version": "v1", "saved": "2026-12-07T17:58:00Z"}' >"$REVAMP_REPORT_VERSIONS"
+  run story_S20; [ "$status" -eq 0 ]
+  # a bad line keeps S20 incomplete and names the line
+  echo 'source ~/evil.sh' >>"$REVAMP_SETTINGS"
+  REVAMP_SETTINGS_ERROR=""; load_revamp_settings
+  run story_S20; [ "$status" -eq 2 ]; [[ "$output" == *"settings.env line 6 is not a REVAMP_NAME=value line"* ]]
+}
+
 @test "S20 positive: a report published 12 hours ago with pivots first passes" {
   daily_report 2026-12-07T01:26:40Z
   run story_S20
@@ -3294,6 +3422,14 @@ owner_minutes_fixture() { # eight owner_minutes values for the 8 weeks after a 2
   run story_S21; [ "$status" -eq 1 ]; [[ "$output" == *"no valid owner_minutes"* ]]
   rm "$T/bin/upkeep-report"
   run story_S21; [ "$status" -eq 1 ]; [[ "$output" == *"no upkeep-report"* ]]
+}
+
+@test "S21 without 8 post-change weeks: red, naming the first day and the missing source" {
+  owner_minutes_fixture 200 200 200 200 200 200 200 null
+  upkeep_edit '.gaps = [{column: "owner_minutes", reason: "no source yet"}]'
+  run story_S21
+  [ "$status" -eq 1 ]; [[ "$output" == *"no valid owner_minutes"* ]]
+  [[ "$output" == *"8 full weeks on or after 2026-09-07, so it can be measured from 2026-11-02; owner_minutes gap: no source yet"* ]]
 }
 
 @test "owner time requires eligible weeks" {
@@ -4396,6 +4532,20 @@ restore_rehearsal_age_days|S23|days|down|30' run_metrics --dry-run
   [ ! -e "$FIX/curl.body" ]; [ ! -e "$M/last-sync" ]
 }
 
+@test "metrics: privacy check drops a story id that is a path or holds spaces and sends nothing" {
+  local bad
+  for bad in '~/apps/x' 'S01 owner name'; do
+    metrics_fixture
+    printf '%s\tred\tx\n' "$bad" >>"$M/last-run.tsv"
+    run_metrics
+    [ "$status" -eq 5 ] || { echo "story '$bad' exit $status: $output"; return 1; }
+    [[ "$output" == *"privacy check dropped 1 event"* ]] || { echo "story '$bad': $output"; return 1; }
+    [ ! -e "$FIX/curl.body" ]; [ ! -e "$M/last-sync" ]
+    # The bad row is the one dropped: no kept event carries it.
+    if grep -qF -- "$bad" "$M/events.jsonl"; then echo "story '$bad' was kept"; return 1; fi
+  done
+}
+
 @test "metrics: privacy check drops a gauge name with spaces" {
   metrics_fixture
   REVAMP_GAUGES='tasks_md_files_in_tooling|S06 owner name|files|down|0' run_metrics
@@ -4726,6 +4876,121 @@ JSON
   [ "$status" -eq 64 ]
   run bash "$REAL_DIR/split-fixes.sh" --weeks 1
   [ "$status" -eq 64 ]
+}
+
+# -- hook false blocks before each M6 port (#1675) ----------------------------
+hfb() { run bash "$REAL_DIR/hook-false-blocks.sh" "$@"; }
+hfb_row() { # timestamp hook [session] [decision]: one decision-log row
+  mkdir -p "$T/home/.cache/agentbrew"
+  jq -nc --arg t "$1" --arg h "$2" --arg s "${3-s1}" --arg d "${4:-would-block}" \
+    '{timestamp: $t, hookId: $h, decision: $d, reason: "blocked: rm -rf ~/private/x"} + (if $s == "" then {} else {sessionId: $s} end)' \
+    >>"$T/home/.cache/agentbrew/hook-decisions.jsonl"
+}
+hfb_weeks() { # "hook since until"...
+  mkdir -p "$T/home/.config/agentbrew"
+  { printf 'hook\tsince\tuntil\n'; [ $# -eq 0 ] || printf '%s\n' "$@" | tr ' ' '\t'; } >"$T/home/.config/agentbrew/hook-report-only.tsv"
+}
+hfb_id() { bash "$REAL_DIR/hook-false-blocks.sh" list | awk -F'\t' -v n="$1" 'NR == n { print $1 }'; }
+
+@test "hook false blocks: a report-only week turns a block into a logged would-block, then ends" {
+  local lib="$REAL_DIR/../hooks/lib/verdict.sh" log="$T/home/.cache/agentbrew/hook-decisions.jsonl" id
+  id="$(awk '/^  - id:/ { print $3; exit }' "$REAL_DIR/../hooks/manifest.yaml")"
+  export HOME="$T/home" HOOK_DECISIONS_LOG="$log" HOOK_REPORT_ONLY_FILE="$T/home/.config/agentbrew/hook-report-only.tsv"
+  block() { run bash -c 'source "$1"; INPUT="{\"session_id\":\"s1\"}"; verdict_block "$2" "blocked: x"' _ "$lib" "$1"; }
+  # no file: the hook blocks
+  block "$id"; [ "$status" -eq 2 ]
+  hfb start not-a-hook; [ "$status" -eq 64 ]
+  hfb start "$id" --days 0; [ "$status" -eq 64 ]
+  hfb start "$id"; [ "$status" -eq 0 ]; [[ "$output" == *"report-only from"* ]]
+  hfb start "$id"; [ "$status" -eq 1 ]; [[ "$output" == *"already has a report-only week"* ]]
+  # in its week the hook lets the call run and logs a would-block; another hook still blocks
+  block "$id"; [ "$status" -eq 0 ]; [ -z "$output" ]
+  block other-hook; [ "$status" -eq 2 ]
+  [ "$(jq -r 'select(.hookId != "other-hook") | .decision' "$log" | tail -1)" = would-block ]
+  [ "$(jq -r 'select(.hookId == "other-hook") | .decision' "$log")" = block ]
+  # a week that has ended, a week that has not started, and a malformed file all block
+  hfb_weeks "$id 2020-01-01 2020-01-07"; block "$id"; [ "$status" -eq 2 ]
+  hfb_weeks "$id 2999-01-01 2999-01-07"; block "$id"; [ "$status" -eq 2 ]
+  printf 'hook\tsince\n%s\t2020-01-01\n' "$id" >"$HOOK_REPORT_ONLY_FILE"; block "$id"; [ "$status" -eq 2 ]
+  printf '%s\t2020-01-01\t2999-01-01\n' "$id" >"$HOOK_REPORT_ONLY_FILE"; block "$id"; [ "$status" -eq 2 ]
+  HOOK_REPORT_ONLY_FILE=/dev/null block "$id"; [ "$status" -eq 2 ]
+}
+
+@test "hook false blocks: marks decide the count per hook, and ready gates the port" {
+  export REVAMP_NOW_EPOCH=1796650000 # 2026-12-07
+  hfb report; [ "$status" -eq 1 ]; [[ "$output" == *"no report-only week yet"* ]]
+  hfb ready hook-a; [ "$status" -eq 1 ]
+  hfb_weeks "hook-a 2026-11-28 2026-12-04" "hook-b 2026-12-05 2026-12-11"
+  hfb_row 2026-12-01T10:00:00.000Z hook-a
+  hfb_row 2026-12-02T10:00:00.000Z hook-a
+  hfb_row 2026-12-06T10:00:00.000Z hook-b
+  hfb_row 2026-12-06T11:00:00.000Z hook-b "" # a fixture run without a session: not counted
+  hfb_row 2026-12-06T12:00:00.000Z hook-b s1 block # a real block is not a would-block
+  hfb_row 2026-12-05T10:00:00.000Z hook-a # after hook-a's week: outside its count
+  hfb list; [ "$status" -eq 0 ]; [ "$(wc -l <<<"$output" | tr -d ' ')" -eq 4 ]
+  [[ "$output" == *$'\ts1\tblocked: rm -rf ~/private/x'* ]]
+  hfb list --hook hook-b; [ "$(wc -l <<<"$output" | tr -d ' ')" -eq 1 ]
+  hfb ready hook-a; [ "$status" -eq 1 ]; [[ "$output" == *"2 of 2 would-blocks have no mark"* ]]
+  local a1 a2 b1
+  a1="$(hfb_id 1)"; a2="$(hfb_id 2)"; b1="$(hfb_id 3)"
+  hfb mark "$a1" wrong --by judge:kimi; [ "$status" -eq 0 ]; [[ "$output" == *"(hook-a): wrong, by judge:kimi"* ]]
+  hfb mark "$a2" maybe; [ "$status" -eq 64 ]
+  hfb mark 000000000000 right; [ "$status" -eq 1 ]
+  hfb mark "$a2" right --by someone; [ "$status" -eq 64 ]
+  hfb mark "$a2" right; [ "$status" -eq 0 ]
+  hfb ready hook-a; [ "$status" -eq 0 ]; [[ "$output" == "hook-a: 1 false blocks in 2 would-blocks (2026-11-28 to 2026-12-04)" ]]
+  hfb ready hook-b; [ "$status" -eq 1 ]; [[ "$output" == *"has not ended"* ]]
+  hfb report; [ "$status" -eq 0 ]
+  [[ "$output" == *$'hook-a\t2026-11-28\t2026-12-04\tended\t2\t1\t1\t0\t1'* ]]
+  [[ "$output" == *$'hook-b\t2026-12-05\t2026-12-11\trunning\t1\t0\t0\t1\tnot readable yet'* ]]
+  # the last mark of a row decides
+  hfb mark "$a1" right; hfb ready hook-a; [[ "$output" == "hook-a: 0 false blocks in 2 would-blocks"* ]]
+  # hook-b's week ends with every row marked: ready
+  hfb mark "$b1" wrong
+  REVAMP_NOW_EPOCH=$((1796650000 + 5 * 86400)) hfb ready hook-b
+  [ "$status" -eq 0 ]; [[ "$output" == "hook-b: 1 false blocks in 1 would-blocks"* ]]
+  # malformed evidence is never a count
+  printf 'bad\n' >"$T/home/.local/state/revamp/hook-block-marks.tsv"
+  hfb report; [ "$status" -eq 2 ]
+  hfb ready hook-a; [ "$status" -eq 2 ]
+}
+
+@test "metrics: hook_false_blocks_7d keeps unreadable apart from 0" {
+  metrics_fixture
+  local g='hook_false_blocks_7d|health|blocks|down|0'
+  unreadable() { REVAMP_GAUGES="$g" run_metrics --dry-run; [ "$status" -eq 0 ]; gauge hook_false_blocks_7d | jq -e '.readable == false and (has("value") | not)'; }
+  reads() { REVAMP_GAUGES="$g" run_metrics --dry-run; [ "$status" -eq 0 ]; gauge hook_false_blocks_7d | jq -e --argjson v "$1" '.readable == true and .value == $v'; }
+  # no report-only week yet, a week that has not started, or no hook log: no evidence
+  unreadable
+  hfb_weeks; unreadable
+  hfb_weeks "hook-a 2026-12-08 2026-12-14"; hfb_row 2026-12-01T10:00:00.000Z hook-a s1 allow; unreadable
+  hfb_weeks "hook-a 2026-12-01 2026-12-07"
+  rm "$T/home/.cache/agentbrew/hook-decisions.jsonl"; unreadable
+  # a week with no would-block reads 0 (the pivot case)
+  hfb_row 2026-12-01T10:00:00.000Z hook-a s1 allow
+  reads 0
+  # a row with no mark is never a low count
+  hfb_row 2026-12-02T10:00:00.000Z hook-a
+  hfb_row 2026-12-03T10:00:00.000Z hook-a
+  hfb_row 2026-11-20T10:00:00.000Z hook-a # older than 7 days: outside the gauge
+  unreadable
+  export REVAMP_NOW_EPOCH=1796650000
+  bash "$REAL_DIR/hook-false-blocks.sh" mark "$(hfb_id 2)" wrong
+  unreadable
+  bash "$REAL_DIR/hook-false-blocks.sh" mark "$(hfb_id 2)" right
+  unreadable
+  bash "$REAL_DIR/hook-false-blocks.sh" mark "$(hfb_id 1)" right
+  reads 1
+  gauge hook_false_blocks_7d | jq -e '.success_met == false and (has("pivot_met") | not) and .story == "health"'
+  # the event holds no hook id, reason or session
+  run grep -e hook-a -e private "$M/events.jsonl"; [ "$status" -eq 1 ]
+  # a would-block row that cannot be parsed, or a malformed marks or weeks file: unreadable
+  echo '{"decision":"would-block", broken' >>"$T/home/.cache/agentbrew/hook-decisions.jsonl"; unreadable
+  sed -i.bak '$d' "$T/home/.cache/agentbrew/hook-decisions.jsonl"; rm "$T/home/.cache/agentbrew/hook-decisions.jsonl.bak"; reads 1
+  cp "$T/home/.local/state/revamp/hook-block-marks.tsv" "$T/marks.ok"
+  printf 'x\thook-a\tmaybe\towner\t2026-12-07\n' >>"$T/home/.local/state/revamp/hook-block-marks.tsv"; unreadable
+  cp "$T/marks.ok" "$T/home/.local/state/revamp/hook-block-marks.tsv"; reads 1
+  hfb_weeks "hook-a 2026-12-07 2026-12-01"; unreadable
 }
 
 # ------------------------------------------------------------- pilot exits (#1689)

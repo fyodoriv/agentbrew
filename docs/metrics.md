@@ -35,7 +35,7 @@ Checked values, not goals. Re-measure before you quote them.
 | npm cache keep/drop check | Baseline with the npm cache, macOS `setup-node` + `Install` steps: median 38 s (n=5, the runs above). The cache was removed in #1029. The [ci.md cache table](ci.md#cache-measurements) shows 41 s: it is the warm median over 13 earlier runs, not these 5. **Success**: median ≤ 30 s over the next 5 green `main` runs. **Pivot**: median > 45 s, restore `cache: npm` | `for id in $(gh run list --branch main --workflow "macOS nightly" --status success --limit 5 --json databaseId -q '.[].databaseId'); do gh api repos/fyodoriv/agentbrew/actions/runs/$id/jobs -q '.jobs[]\|select(.name\|test("macos"))\|[.steps[]\|select(.name\|test("^Run actions/setup-node\|^Install$"))\|((.completed_at\|fromdate)-(.started_at\|fromdate))]\|add'; done` |
 | Telemetry last send | `agentbrew telemetry send` exited 0 and sent its batch on 2026-11-16; `agentbrew telemetry status` shows last send 2026-11-16 | `agentbrew telemetry status` |
 | Rust migration | Closed out 2026-11-16 (#1031): no port task is open; each remaining step is an exception with a reopen trigger; only `checkup-run` ships. A test checks that every native crate input is in `BUILD_INPUTS` | `scripts/build-native-prebuilt.mjs` (`BUILD_INPUTS`) |
-| Tests | Run on hosted CI only; the opt-in `block-local-tests` hook blocks them in a checkout | [`ci.md`](ci.md#tests-run-on-hosted-ci-only) |
+| Tests | A PR's full gate runs in `scripts/local-gate.sh` (the `local-gate` status); hosted CI runs it on `main` and nightly; the opt-in `block-local-tests` hook blocks other runs in a checkout | [`ci.md`](ci.md#the-local-gate-is-the-merge-check) |
 
 ## Notes
 

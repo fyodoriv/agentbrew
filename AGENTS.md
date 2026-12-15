@@ -14,9 +14,8 @@ is the user manual. `CLAUDE.md` links here. Docs map: [`docs/README.md`](docs/RE
 
 Run every command from the repo root.
 
-CI is Linux only; macOS coverage is the local gate and the nightly job.
-Tests run there ([opt-out](docs/ci.md#tests-run-on-hosted-ci-only)); one
-manual repro/branch ([perf](docs/agent-perf.md)).
+PRs merge on [`local-gate`](docs/ci.md#the-local-gate-is-the-merge-check).
+Hosted CI: Linux, on main and nightly ([perf](docs/agent-perf.md)).
 
 | Task | Command |
 |---|---|
@@ -29,7 +28,8 @@ manual repro/branch ([perf](docs/agent-perf.md)).
 | Task queue lint | `node scripts/lint-tasks-stability.mjs TASKS.md` |
 | Hook fixtures | `bash scripts/run-hook-fixtures.sh` |
 | Inner-loop gate (what the diff can break); may say `merge-ready` | `npm run verify:changed` |
-| Full gate, background (CI per PR; `NO_CACHE=1` runs all) | `heavy-run --no-pause npm run verify` |
+| Full gate, background (`NO_CACHE=1` runs all) | `heavy-run --no-pause npm run verify` |
+| PR merge check | `bash scripts/local-gate.sh <pr>` |
 | Repo checkup (doctor, gate, metrics, speed, audit) | `npm run checkup` |
 | Install e2e (scratch HOME) | `npm run test:install-e2e` (gates run it on install paths) |
 | Build | `npm run build` |
@@ -52,7 +52,7 @@ manual repro/branch ([perf](docs/agent-perf.md)).
 | Change default models | `src/sync/model-sync.ts` | README "Agentfile" |
 | Change context-budget measurement | `src/measure/` | README "Context budget measurement" |
 | Add or close a task | a GitHub issue (`scripts/add-task.sh`); no `TASKS.md` | [`docs/task-backend-contract.md`](docs/task-backend-contract.md) |
-| Plan a multi-PR change | a GitHub issue labelled `plan` (never `docs/plans/`) | none |
+| Plan a multi-PR change | a GitHub issue labelled `plan` (no plan files) | none |
 | Change a leak or privacy gate | `src/oss/no-internal-refs.test.ts` | [`SECURITY.md`](SECURITY.md) |
 | Add a docs test | `src/docs/*.test.ts` | [`docs/README.md`](docs/README.md) |
 
@@ -119,7 +119,7 @@ Windsurf and Devin were removed: keep them out ([note](README.md#supported-agent
    `bash -c 'source ~/.config/oss-readiness/oss-readiness.env; git diff origin/main | grep -icE -- "$OSS_READINESS_INTERNAL_PATTERN"'` must print `0`.
 4. Commit with a conventional header and the pre-registered hypothesis in the body.
 5. Open a PR with `## Summary`, `## Details`, `## Docs`, a [prediction](docs/ci.md#pre-registration), and `## Visual proof` (a terminal transcript).
-6. When every hosted check is green, squash-merge. Run the [file coverage check](docs/ci.md#check-a-squash-merge) from `/ship-it` after each merge. Verify its result before removing the worktree and branch.
+6. When `local-gate` and all checks are green, squash-merge. Run the [file coverage check](docs/ci.md#check-a-squash-merge) from `/ship-it` after each merge. Verify its result before removing the worktree and branch.
 
 ## Docs upkeep
 

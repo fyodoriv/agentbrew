@@ -263,14 +263,17 @@ The first `agentbrew rules init` can seed shared rules from an existing agent’
 `remove` records the name only when the server is in agentbrew's registry; a server that is only in an agent config is not recorded. So remove it from that config, or `agentbrew install` it and then `agentbrew remove` it.
 
 **Optional delivery safeguards:** install `judged-drafts`, `functional-judge`,
-`pr-evidence-labels`, `explain-before-showing`, `human-review-blockers`, or
-`judge-operator-audience` with `agentbrew install <name>`, then sync. These rules
-cover draft checks, feature proof, clear evidence labels, manual UI review,
-and approval before sharing results. They are off until selected; read their
-text with `agentbrew catalog show <name>`.
+`pr-evidence-labels`, `explain-before-showing`, `human-review-blockers`,
+`judge-operator-audience`, or `status-footer` with `agentbrew install <name>`,
+then sync. These rules cover draft checks, feature proof, clear evidence labels,
+manual UI review, approval before sharing results, and live status. They are
+off until selected. Read their text with `agentbrew catalog show <name>`.
 
 To send your own chat messages, run `agentbrew install chat-drafts-only`, then
 sync. Agents save judged drafts for you and suggest edits to sent messages.
+
+The optional `chat-merge-recent-message` rule keeps already acted-on messages
+in place. It uses a new draft for later-day nudges, even within 24 hours.
 
 **Built-in skills stay built-in.** A name that ships in agentbrew's own `skill-plugins/dev/` and has no catalog entry (in `agentbrew install` or an Agentfile `skills:` list) always resolves to agentbrew's copy. agentbrew never searches the registry or your sources for it, and `sync --pull` never installs a team source's `recommended` skill with that name. To replace a built-in on purpose, name the source: `agentbrew install <name> --from <source>`. An Agentfile `skills:` entry always resolves as a skill, never as a catalog rule, MCP server, or CLI tool with the same name. `agentbrew install load-project-context` installs the catalog rule and says that a built-in skill shares the name (agentbrew always deploys that skill).
 
@@ -1062,6 +1065,17 @@ when it would hide an Orca URL tool with the same name. Sync preserves
 Orca project trust settings and leaves authentication files alone.
 Run `agentbrew sync --dry-run` to preview changes.
 
+Aider has no global rules file. When `aider` is on `PATH` or
+`~/.aider.conf.yml` exists, `agentbrew sync` adds
+`~/.config/agentbrew/AGENTS.md` to the `read:` list in `~/.aider.conf.yml`.
+Sync only adds that entry. It keeps your other lines and comments. If adding
+the entry would make the YAML invalid or replace an existing list, sync prints
+the line to add and changes nothing.
+
+Codex and OpenCode also read `~/.agents/skills` by themselves, and OpenCode
+reads `~/.claude/skills`. A skill in one of those folders reaches them
+without a copy in `~/.codex/skills` or `~/.config/opencode/skills`.
+
 On macOS, when Orca is installed, `agentbrew sync` also adds
 `~/Library/Application Support/orca` to `sandbox.network.allowUnixSockets` in
 `~/.claude/settings.json`. Then the `orca` CLI reaches the Orca runtime socket
@@ -1180,6 +1194,7 @@ agentbrew remove [name]                Remove any item (auto-detects type)
 
 agentbrew catalog [--search <term>]    Browse available items
 agentbrew lint                         Validate all config files (exit 1 on errors)
+agentbrew lint --rules-only            Only check rule ownership (duplicates, conflicts, budgets)
 agentbrew skills validate [--builtins] [--verbose]
                                        Check SKILL.md frontmatter and body (exit 1 on errors)
 agentbrew skills coverage [--builtins] [--ci]
@@ -1244,6 +1259,7 @@ A hidden command needs a reason in `NOT_ACTIONS`. Some commands are scheduled fo
 - deployed rules files projected above the 40k-character budget
 - built-in skill token/line budgets (with regression vs `docs/skill-baselines.json`)
 - command size caps, and `.mdc` rule template scope/size checks
+- one owner per rule: repeated or conflicting rules, links to missing files or headings, retired tool names, byte budgets, and drift between deployed copies (`agentbrew lint --rules-only` runs only this; see [`docs/rule-ownership.md`](docs/rule-ownership.md))
 
 ## Status and roadmap
 
@@ -1268,7 +1284,7 @@ AgentBrew has two config files:
 
 ## Development
 
-Tests run on hosted CI. The opt-in `block-local-tests` hook blocks them in an agentbrew checkout; `export AGENTBREW_ALLOW_LOCAL_TESTS=1` before the agent starts to run them here ([docs/ci.md](docs/ci.md#tests-run-on-hosted-ci-only)).
+A pull request merges on the `local-gate` status: `bash scripts/local-gate.sh <pr>` runs the full gate on the owner's Mac and posts it. Hosted CI runs lint on each pull request and the full gate on `main` and nightly. The opt-in `block-local-tests` hook blocks other test runs in an agentbrew checkout; `export AGENTBREW_ALLOW_LOCAL_TESTS=1` before the agent starts to run them here ([docs/ci.md](docs/ci.md#the-local-gate-is-the-merge-check)).
 
 ```bash
 bash scripts/worktree-deps.sh          # install deps; no-op when package-lock.json is unchanged
@@ -1373,21 +1389,30 @@ warning names the user-scope `claude plugin uninstall` command. The check is
 read-only and does not change other marketplaces or project installations.
 Unavailable marketplace metadata is not proof that a mod was retired.
 
-### Publishing to npm
+### Releases
 
-The `Auto-release` workflow bumps the patch version on `main`, commits `release: vX.Y.Z [skip ci]`, and pushes a tag. It starts only by hand (`workflow_dispatch`), never on a push, and only when GitHub Actions is on for the repo. **npm publish is manual** (2FA OTP + maintainer credentials).
+GitHub Actions releases `main` on its own when a release is needed
+(`.github/workflows/release-on-need.yml`). Nobody runs a command.
 
-```bash
-npm login                              # once per machine — npm whoami to verify
-npm run publish:latest                 # fetch origin/main, build, publish
-npm run publish:latest -- --quick      # skip build when dist/ already matches CI
-npm run publish:latest -- --dry-run    # preflight + npm publish --dry-run
-npm run publish:latest -- --otp=123456 # required when npm prompts for 2FA
-```
+- **When**: after `CI` or `OSS Readiness` finishes on `main`.
+  The job releases `main`'s head only when every check on it passed, including
+  `verify (ubuntu-latest)` and the leak check. Otherwise it prints why and exits green.
+- **Need**: at least one `feat`, `fix` or `perf` commit, or a breaking change, since the last `v*` tag.
+  `docs`, `chore` and `test` commits never cause a release.
+- **Version**: a breaking change bumps minor while 0.x, else major; `feat` bumps minor; `fix` and `perf` bump patch.
+  A `package.json` version above every tag was never released, so it is released as is.
+- **Output**: an annotated tag, a GitHub Release with notes from commit subjects, and the
+  `npm pack` build attached. The build takes its version from the tag; nothing is committed to `main`.
+- **Homebrew**: with the `HOMEBREW_TAP_TOKEN` secret set, the job writes `Formula/agentbrew.rb`
+  in `fyodoriv/homebrew-tap`, and creates it on the first release. The formula pins the
+  published asset's `sha256`. A failed tap write fails the job. Without the secret (a fork, say),
+  the job prints a notice and still succeeds.
+- **npm**: not published. npm stays frozen until the Homebrew install works.
 
-The script is worktree-safe: it `git fetch origin main --tags` and syncs `package.json` / lockfile / `src/cli.ts` from `origin/main` without checking out `main`. While publishing, `"private": true` is stripped temporarily and restored on exit (even on failure).
-
-Human-only steps: `npm login`, OTP at publish time, and explicit approval before running the command (see [rule 14](docs/editing-rules.md)).
+Run it by hand: `gh workflow run release-on-need.yml --ref main`. A re-run is safe: it
+finishes a half-done release, does not publish a release twice, and retries a failed
+Homebrew formula write (an up-to-date formula is left alone).
+The rules live in `scripts/release-on-need.mjs` (tests: `src/release-on-need.test.ts`).
 
 See [AGENTS.md](AGENTS.md) for repo layout and editing rules.
 

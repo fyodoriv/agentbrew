@@ -12,6 +12,9 @@ const workflows = readdirSync(workflowsDir)
   .filter((name) => /\.ya?ml$/.test(name))
   .map((name) => ({ name, text: readFileSync(join(workflowsDir, name), "utf8") }));
 
+/** The one workflow that may write to the repository. */
+const RELEASE = "release-on-need.yml";
+
 /** Lines that are not YAML comments. */
 function codeLines(text: string): string[] {
   return text.split("\n").filter((line) => !line.trim().startsWith("#"));
@@ -34,22 +37,27 @@ describe("hosted workflows", () => {
     expect(codeLines(text).some((line) => /^permissions:/.test(line))).toBe(true);
   });
 
-  it.each(workflows)("$name never runs fork code with repo rights or secrets", ({ text }) => {
+  it.each(workflows)("$name never runs fork code with repo rights or secrets", ({ name, text }) => {
+    const release = name === RELEASE;
     const code = codeLines(text).join("\n");
-    expect(code).not.toMatch(/pull_request_target|workflow_run|issue_comment/);
+    expect(code).not.toMatch(
+      release ? /pull_request_target|issue_comment/ : /pull_request_target|workflow_run|issue_comment/,
+    );
     // Event text (a PR title, a branch name) may steer a job, never a script.
     const eventLines = codeLines(text).filter((line) => line.includes("github.event."));
     for (const line of eventLines) {
       expect(line.trim()).toMatch(/^(if|group|cancel-in-progress):/);
     }
-    expect(code).not.toMatch(/\$\{\{\s*secrets\./);
+    // The release workflow alone reads one secret, for the Homebrew tap.
+    const secrets = code.match(/\$\{\{\s*secrets\.\w+/g) ?? [];
+    expect(secrets).toEqual(release ? ["${{ secrets.HOMEBREW_TAP_TOKEN"] : []);
     // A step that prints the environment could expose values in a public log.
     expect(code).not.toMatch(/^\s*(-\s*)?run:\s*(env|printenv|set)\s*$/m);
   });
 
   it("only the release workflow may write to the repository", () => {
     for (const { name, text } of workflows) {
-      if (name === "auto-publish.yml") continue;
+      if (name === RELEASE) continue;
       expect(codeLines(text).join("\n"), name).not.toMatch(/:\s*write\b/);
     }
   });
@@ -57,14 +65,16 @@ describe("hosted workflows", () => {
   it("every workflow starts only from its allowed triggers", () => {
     // A new trigger is a decision: add it here in the same change.
     const allowed: Record<string, string[]> = {
-      "auto-publish.yml": ["workflow_dispatch"],
       "ci-flake-report.yml": ["workflow_dispatch"],
-      "ci.yml": ["pull_request", "push", "schedule", "workflow_dispatch"],
+      "ci.yml": ["push", "schedule", "workflow_dispatch"],
       "macos-nightly.yml": ["schedule", "workflow_dispatch"],
       "oss-readiness.yml": ["pull_request", "push", "workflow_dispatch"],
+      "pr-lint.yml": ["pull_request"],
       "pr-vision-trace.yml": ["workflow_dispatch"],
       "preregistration.yml": ["pull_request"],
       "publish.yml": ["push"],
+      [RELEASE]: ["workflow_run", "workflow_dispatch"],
+      "rust-agentbrew-hook.yml": ["pull_request"],
       "rust-inventory-core.yml": ["pull_request"],
     };
     for (const { name, text } of workflows) {
@@ -95,9 +105,36 @@ describe("hosted workflows", () => {
     expect(text).toContain("      cancel-in-progress: true");
   });
 
-  it("the release workflow bumps the version on main only", () => {
-    const text = workflows.find((w) => w.name === "auto-publish.yml")?.text ?? "";
-    expect(text).toMatch(/if: github\.ref == 'refs\/heads\/main'/);
+  it("the release workflow releases main's head only, never a pull request run, and never commits", () => {
+    const text = workflows.find((w) => w.name === RELEASE)?.text ?? "";
+    const code = codeLines(text).join("\n");
+    expect(code).toContain("if: github.ref == 'refs/heads/main' && (");
+    expect(code).toContain("github.event.workflow_run.conclusion == 'success'");
+    expect(code).toContain("github.event.workflow_run.event != 'pull_request'");
+    // It checks out main itself and never builds the triggering run's commit.
+    expect(code).toMatch(/ref: main\n/);
+    expect(code).not.toContain("workflow_run.head_sha");
+    expect(code).not.toMatch(/git (commit|push)/);
+    // Required checks are verified before anything is tagged.
+    expect(code.indexOf("release-on-need.mjs gate")).toBeLessThan(code.indexOf("git/tags"));
+  });
+
+  it("the release workflow retries the Homebrew tap on a rerun after the release exists", () => {
+    const text = workflows.find((w) => w.name === RELEASE)?.text ?? "";
+    type Step = { name?: string; if?: string; run?: string };
+    const { jobs } = load(text) as { jobs: Record<string, { steps: Step[] }> };
+    const steps = jobs.release?.steps ?? [];
+    const plan = steps.find((step) => step.name?.startsWith("Need gate"))?.run ?? "";
+    // An existing release only skips publishing; the tap still runs.
+    expect(plan).toContain('echo "needed=$needed" >> "$GITHUB_OUTPUT"');
+    const publish = steps.find((step) => step.name === "Publish the GitHub Release");
+    expect(publish?.if).toBe("steps.plan.outputs.release == 'true'");
+    const tap = steps.find((step) => step.name === "Update the Homebrew formula");
+    expect(tap?.if).toBe("steps.plan.outputs.needed == 'true'");
+    // It pins the published asset and writes through the tested script, which throws on API errors.
+    expect(tap?.run).toContain('gh release download "$TAG"');
+    expect(tap?.run).toContain("release-on-need.mjs tap");
+    expect(tap?.run).not.toMatch(/\|\| true/);
   });
 
   it.each(workflows)("$name gives every job a time limit", ({ text }) => {
@@ -117,8 +154,9 @@ describe("hosted workflows", () => {
     expect(group).toContain("github.ref");
     expect(group).not.toContain("github.run_id");
     if ("pull_request" in workflow.on) expect(group).toContain("github.head_ref");
+    // A release cut in half (tag without release) must finish, so it never cancels.
     expect(workflow.concurrency?.["cancel-in-progress"]).toBe(
-      "push" in workflow.on ? "${{ github.event_name != 'push' }}" : true,
+      "workflow_run" in workflow.on ? false : "push" in workflow.on ? "${{ github.event_name != 'push' }}" : true,
     );
   });
 
@@ -179,14 +217,14 @@ describe("hosted workflows", () => {
     expect(install).toBeGreaterThan(integrity);
   });
 
-  it("runs every hook fixture fresh on each pull request, outside the gate step cache", () => {
+  it("runs every hook fixture fresh on each hosted gate run, outside the gate step cache", () => {
     const text = workflows.find((workflow) => workflow.name === "ci.yml")?.text ?? "";
     type Step = { uses?: string; run?: string; env?: Record<string, string> };
     type Job = { if?: string; "runs-on"?: string; needs?: string[]; env?: unknown; steps?: Step[] };
     const { jobs } = load(text) as { jobs: Record<string, Job> };
     const hooks = jobs.hooks;
     expect(hooks?.["runs-on"]).toBe("ubuntu-latest");
-    // Drafts and ready PRs both run it.
+    // Every main push, nightly and manual run includes it.
     expect(hooks?.if).toBeUndefined();
     const steps = hooks?.steps ?? [];
     expect(steps.map((step) => step.run)).toContain("bash scripts/run-hook-fixtures.sh");
@@ -196,6 +234,39 @@ describe("hosted workflows", () => {
     expect(jobs["linux-gate"]?.needs).toEqual(expect.arrayContaining(["verify", "hooks"]));
     expect(text).toContain('test "${{ needs.hooks.result }}" = success');
     expect(text).toMatch(/run: npm run verify -- --without-hook-fixtures$/m);
+  });
+
+  // Hosted runners are throttled to about one job at a time for the account
+  // (#2076). A PR gets the cheap checks hosted; its full gate runs on the
+  // owner's Mac and posts the `local-gate` status. The full hosted gate runs
+  // on each main push and nightly, so a local and hosted difference shows
+  // within a day.
+  it("keeps the full gate off pull requests and runs it on main pushes and nightly", () => {
+    const ci = load(workflows.find((w) => w.name === "ci.yml")?.text ?? "") as {
+      on: Record<string, { branches?: string[] } | null>;
+    };
+    expect(Object.keys(ci.on)).not.toContain("pull_request");
+    expect(ci.on.push?.branches).toEqual(["main"]);
+    expect(ci.on).toHaveProperty("schedule");
+    const lint = workflows.find((w) => w.name === "pr-lint.yml")?.text ?? "";
+    const runs = codeLines(lint).filter((line) => /^\s*run:/.test(line));
+    expect(runs.map((line) => line.trim())).toEqual([
+      "run: node scripts/check-lockfile-integrity.mjs --github-actions",
+      "run: npm ci",
+      "run: npm run lint",
+      "run: npx tsc --noEmit",
+    ]);
+    const prPath = workflows.filter(({ text }) => "pull_request" in (load(text) as { on: object }).on);
+    for (const { name, text } of prPath) {
+      expect(codeLines(text).join("\n"), name).not.toMatch(/npm run verify|vitest|npm test|run-hook-fixtures/);
+    }
+  });
+
+  it("scripts/local-gate.sh runs the full gate through heavy-run and posts the local-gate status", () => {
+    const text = readFileSync(join(workflowsDir, "..", "..", "scripts", "local-gate.sh"), "utf8");
+    expect(text).toContain('context="local-gate"');
+    expect(text).toContain("heavy-run --no-pause npm run verify");
+    expect(text).toContain("fork code never runs here");
   });
 
   it("scopes both gate cache operations to the runner image version", () => {

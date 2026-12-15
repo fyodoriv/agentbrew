@@ -809,7 +809,9 @@ listed in `~/.config/agent-gh-allowlist.txt` pass `gh pr create` and
 - Bash 3.2 traps that fixtures hit: a `case` pattern inside `"$(...)"` needs
   the leading `(` (`case "$x" in (*a*) ...`); a `{"a","b"}` JSON literal inside
   `"$(...)"` brace-expands, so build JSON with `jq -n --arg`; jq 1.7 cannot
-  parse `capture(...)?.n`, write `(capture(...).n)?`. A test that sets `HOME`
+  parse `capture(...)?.n`, write `(capture(...).n)?`. Under `set -u`, an
+  empty array expansion `"${args[@]}"` is unbound and exits 1; write
+  `${args[@]+"${args[@]}"}`, and add a fixture for the empty case. A test that sets `HOME`
   must first link the real `node` (`node -p process.execPath`) onto `PATH`,
   because Volta and asdf shims look for node under `HOME`.
 - Every bypass must be discoverable from the script header and the manifest's

@@ -33,6 +33,7 @@ vi.mock("../utils.js", () => ({
 import { execFile, execFileSync, execSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import type { Source } from "../types.js";
+import { checkGitAvailable } from "../utils.js";
 import {
   classifyGitError,
   findSkillDirInCache,
@@ -464,6 +465,35 @@ describe("indexSource", () => {
     });
 
     expect(() => indexSource(source)).toThrow("git clone failed for bad/repo: clone failed");
+  });
+
+  it("throws instead of returning no items when a local folder is missing", () => {
+    const source: Source = {
+      url: "/nonexistent/x",
+      type: "local",
+      skillsInstalled: [],
+      availableItems: [],
+      addedAt: "2026-01-01",
+      bootstrapScript: "setup.sh",
+    };
+    mockExistsSync.mockReturnValue(false);
+
+    expect(() => indexSource(source)).toThrow("local source folder not found: /nonexistent/x");
+    expect(source.bootstrapScript).toBe("setup.sh");
+  });
+
+  it("throws instead of returning no items when the git probe fails", () => {
+    const source: Source = {
+      url: "user/repo",
+      type: "github",
+      skillsInstalled: [],
+      availableItems: [],
+      addedAt: "2026-01-01",
+    };
+    vi.mocked(checkGitAvailable).mockReturnValueOnce(false);
+
+    expect(() => indexSource(source)).toThrow("git is not available");
+    expect(mockExecFileSync).not.toHaveBeenCalled();
   });
 
   it("pulls when .git directory already exists", () => {

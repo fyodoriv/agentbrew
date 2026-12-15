@@ -4,15 +4,19 @@
 # **Hook**: block-local-tests
 # **Event**: PreToolUse on Bash
 # **Verdict**: block
-# **Source rule**: AGENTS.md "Tests run on hosted CI only" (owner decision 2026-11-16).
+# **Source rule**: docs/ci.md "The hosted full gate is the merge check" (owner decisions 2026-11-16, 2026-12-14).
 #
-# Blocks a local test run inside an agentbrew checkout. Hosted CI runs the tests.
+# Blocks an ad hoc local test run inside an agentbrew checkout. A pull
+# request's tests run on hosted CI (the merge check) or in the optional
+# local gate.
 # Blocked there: vitest, playwright test, node --test, npm/pnpm/yarn test,
 # `run test*`, `run verify*`, `run check:oss`, scripts/verify*.sh and
 # scripts/run-hook-fixtures.sh. Also when started by xargs, find -exec, npx,
 # bunx, npm exec, pnpm dlx, `bash -c` or eval.
-# Allowed: lint, typecheck, build, shellcheck, one hook's own .test.sh, and any
-# command outside an agentbrew checkout. A checkout is a folder (or a parent of
+# Allowed: lint, typecheck, build, shellcheck, one hook's own .test.sh,
+# `bash scripts/local-gate.sh <pr>` (it queues the full gate through heavy-run
+# and posts the PR's `local-gate` status), and any command outside an
+# agentbrew checkout. A checkout is a folder (or a parent of
 # it) that holds both hooks/manifest.yaml and src/hooks/manifest.ts.
 # Opt-out: AGENTBREW_ALLOW_LOCAL_TESTS=1 (or HOOK_BYPASS_BLOCK_LOCAL_TESTS=1),
 # exported before the agent starts. Setting it inside an agent command has no
@@ -213,12 +217,16 @@ for d in "${dirs[@]}"; do
   if _is_agentbrew_checkout "$d"; then
     # shellcheck source=../lib/verdict.sh
     source "$__HOOK_LIB_DIR/verdict.sh"
-    verdict_block "block-local-tests" "BLOCKED: agentbrew tests run on hosted CI only, not on this machine.
-Run \`npm run lint\`, \`npm run typecheck\` or \`shellcheck <file>\` locally. Then push the branch and read CI:
+    verdict_block "block-local-tests" "BLOCKED: agentbrew tests run on hosted CI or in the local gate, not ad hoc.
+Run \`npm run lint\`, \`npm run typecheck\` or \`shellcheck <file>\` locally. Push the branch: hosted CI runs the full gate
+on each pull request, and that run is the merge check:
   gh run list --repo fyodoriv/agentbrew --workflow CI --commit \"\$(git rev-parse HEAD)\"
   bash $__HOOK_LIB_DIR/ci-watch-fail-fast.sh <run-id> --repo fyodoriv/agentbrew   (ends on the first failed job; --rest lists the rest)
   gh run view <run-id> --log-failed
   gh pr checks <number> --repo fyodoriv/agentbrew   (one look, before merge)
+Optional second route: the local gate queues the full gate through heavy-run and posts the \`local-gate\` status
+(do not wrap it in heavy-run):
+  bash scripts/local-gate.sh <pr-number>
 Opt-out: export AGENTBREW_ALLOW_LOCAL_TESTS=1 before the agent starts. See docs/ci.md."
   fi
 done

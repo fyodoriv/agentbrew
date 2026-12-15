@@ -106,6 +106,24 @@ check "quoted double tilde is literal" 0 "$REPO" "rg needle \"~\""
 check "ugrep without -r" 0 "$H" "ugrep needle file.txt"
 check "timeout repo rg" 0 "$H" "timeout 60 rg needle apps/agentbrew"
 
+# Redirects are not search paths (#1943)
+check "rg 2>/dev/null from HOME" 2 "$H" "rg -l secret 2>/dev/null"
+check "rg 2>/dev/null piped from HOME" 2 "$H" "rg -l secret 2>/dev/null | head"
+check "grep -rn 2>/dev/null from HOME" 2 "$H" "grep -rn foo 2>/dev/null"
+check "rg > out.txt from HOME" 2 "$H" "rg foo > out.txt"
+check "rg >out.txt from HOME" 2 "$H" "rg foo >out.txt"
+check "rg >> log from HOME" 2 "$H" "rg foo >> log.txt"
+check "rg 2>&1 from HOME" 2 "$H" "rg foo 2>&1 | head"
+check "rg &>/dev/null from HOME" 2 "$H" "rg foo &>/dev/null"
+check "find 2>/dev/null from HOME" 2 "$H" "find . -name '*.jsonl' 2>/dev/null"
+check "rg ~ 2>/dev/null" 2 "$REPO" "rg needle ~ 2>/dev/null"
+check "rg src 2>/dev/null from HOME" 0 "$H" "rg foo src 2>/dev/null"
+check "rg src > ~/out.txt from HOME" 0 "$H" "rg foo src > ~/out.txt"
+check "rg 2>/dev/null in repo" 0 "$REPO" "rg foo 2>/dev/null"
+check "rg reads < file from HOME" 0 "$H" "rg foo < input.txt"
+check "rg reads <<< string from HOME" 0 "$H" "rg foo <<< 'some text'"
+check "rg pattern with > in quotes" 0 "$H" "rg 'a>b' src"
+
 # Grep and Glob tools
 tool_check() {
   local label="$1" expected="$2" tool="$3" path="$4" pattern="$5" actual

@@ -43,11 +43,15 @@ Two events, both content-free:
 | Event | Properties | One per |
 |---|---|---|
 | `revamp.story` | `story` (S01…S25), `status` (green, red, incomplete), `green` (true/false) | story, per run |
-| `revamp.gauge` | `story` (S01…S25 or `health`), `name`, `value`, `unit`, `direction` (up = higher is better), `target`, `readable`, `success_met` (true/false), `pivot_met` (true/false, gauges with a documented pivot only) | gauge, per run |
+| `revamp.gauge` | `story` (S01…S25 or `health`), `name`, `value`, `unit`, `direction` (up = higher is better), `target` (a number or a rule label), `readable`, `success_met` (true/false, numeric targets only), `pivot_met` (true/false, gauges with a documented pivot only) | gauge, per run |
 
 Both carry `run_id` (one per run), `suite_rev` (the suite's commit) and agentbrew's random install id.
 They never carry names, paths, titles or the reasons from `run.sh`. Every property must be a number, a boolean or a short token (`[A-Za-z0-9_.:$-]`, at most 64 characters). An event with any other value is dropped, nothing is sent and the run exits 5.
 A gauge whose evidence cannot be read (GitHub down, a tool not built yet) is sent as `readable: false` with no value. It is never sent as 0. The dashboard shows it as "not readable yet".
+
+Each built-in gauge uses the numeric Success and Pivot from its table row. A custom `REVAMP_GAUGES` entry can still supply a rule label. If the label does not resolve to a number, the gauge omits `success_met`.
+
+S16 and `job_search_parity_pass` read the same tracked Markdown record in careerbrew, such as `docs/job-search-parity.md`. Each listed feature with a row like `| alerts | pass |` counts once, regardless of case. Inventory lines that start with `#` after optional whitespace are comments and never count. If the inventory is unavailable, the gauge counts distinct passes against the documented baseline target. S16 also requires a candidate revision and rejects any fail row.
 
 A pass or pivot decision never uses the rounded display value: `success_met` says whether the unrounded reading meets `target` (down: at or under; up: at or over), and each gauge with a documented pivot line sends `pivot_met` for the unrounded reading (down: strictly past the pivot; up: strictly under it). So 25.09% upkeep reads `value: 25.0` with `success_met: false`, and 5 reverts in 99 merged PRs reads `5.0` with `pivot_met: true`.
 
@@ -145,6 +149,7 @@ These answer "are our repos going well?" outside any one story.
 | `ci_runner_min_per_merge_7d` | the revamp does not buy speed with CI time ([runner minutes](#ci-runner-minutes) per merged PR) | 738.6 (GH: 99,709 runner minutes, 135 PRs) | ≤ 739 (flat or down) | > 923 (25% over the baseline) at 2 weekly reads in a row: find the slow job first |
 | `owner_decisions_open` | execution never waits on the owner by surprise; every wait has a due date (`decisions.tsv`) | 3 (P4) | ≤ 3, and each pending row closes by its due date | > 6 (double the baseline): put the waits in one owner session, first in the daily report |
 | `owner_decisions_overdue` | the same, past the due date | 0 (P5) | ≤ 0 | > 0: the daily report puts it first and the blocked stream stops |
+| `hook_false_blocks_7d` | false blocks guide the M6 port order ([below](#hook-false-blocks)) | none | ≤ 0 marked wrong in 7 days | > 0: review the hooks with false blocks before porting them |
 
 ### Repo health history
 
@@ -174,6 +179,21 @@ GitHub lists jobs only per run, so the gauge makes one API call per run: 1,700 t
 - Sampling was tried and rejected: 10 runs per workflow missed the exact dotfiles total by up to 60%, because a few runs carry most minutes (one dotfiles CI run had 581 of the week's 2,306).
 - The three weeks before the baseline were not read: one jobs read per run would cost about 5,000 API calls a week of history.
 
+### Hook false blocks
+
+A false block is a call that a hook stopped and should not have. Each hook gets a report-only week before its M6 port:
+
+1. Start the week: `bash revamp/hook-false-blocks.sh start <hook>`. For 7 days (UTC) the hook does not block. It logs each call it would have blocked as a `would-block` row in the hook decision log. The day after, it blocks again by itself.
+2. Mark each row. `bash revamp/hook-false-blocks.sh list` prints the rows with no mark: id, time, hook, session and the hook's message. The owner or a judge runs `bash revamp/hook-false-blocks.sh mark <id> right` (the block was correct) or `mark <id> wrong` (a false block). A judge adds `--by judge:<name>`.
+3. Read the result. `bash revamp/hook-false-blocks.sh report` prints one line per hook: its week, would-blocks, right, wrong, no mark, and its false-block count.
+4. Before a hook's M6 port starts, `bash revamp/hook-false-blocks.sh ready <hook>` must exit 0. It does when the week has ended and every row of it has a mark.
+
+- The gauge `hook_false_blocks_7d` is the number of rows marked `wrong` in the last 7 days, over all hooks. Only this number is sent.
+- It is not readable before the first week starts, while a row of the last 7 days has no mark, or when a file is malformed. It is never sent as 0 then.
+- Only rows from a real agent session count. The rows hold hook messages, which can quote commands and paths, so they stay on this Mac.
+- A hook in its week lets every call run. Start a week for a hook that guards data or secrets only when the owner says yes.
+- Files: the weeks are in `~/.config/agentbrew/hook-report-only.tsv` (`hook`, `since`, `until`), the marks in `~/.local/state/revamp/hook-block-marks.tsv` (`id`, `hook`, `mark`, `by`, `date`; the last line per id decides).
+
 ## Daily report checks
 
 These rule checks go in the daily report, not to PostHog.
@@ -184,9 +204,8 @@ These rule checks go in the daily report, not to PostHog.
 
 ## Not measured yet
 
-Two guards have no data source yet. Each has a task with a milestone, so neither is forgotten:
+One guard has no data source yet. It has a task with a milestone, so it is not forgotten:
 
-- Hook false blocks: logged in each hook's report-only week, before its M6 port ([#1675](https://github.com/fyodoriv/agentbrew/issues/1675)).
 - Agent hours per merged PR: a field in the upkeep report from M3, read at M15 ([#1676](https://github.com/fyodoriv/agentbrew/issues/1676)). This is the unit of the agent-cost guard; money spent on models is not measured. CI runner minutes per merged PR is a different cost.
 
 A gauge with no reading yet (baseline "none" above) shows "not readable yet" and its story stays red; the work it gates waits for its first reading, as the pivot lines say.
@@ -201,4 +220,4 @@ At each milestone review:
 4. Never fix a number by changing its gauge. A gauge change needs its own PR, with the reason.
 
 The PostHog tiles are defined in [`posthog-tiles.json`](posthog-tiles.json). `bash revamp/posthog-dashboard.sh` creates or updates them. It needs the owner's personal key in the Keychain (service `agentbrew`, account `posthog_personal_key`).
-Tiles show each gauge by its plain label (the `LABELS` table in `posthog-dashboard.sh`); a test fails when a gauge has none. `apply` deletes tiles whose name is no longer defined, and exits 3 when the API refuses a delete. `check [--run rNNN]` marks a chart with one day of data as "no trend yet", and exits 4 when a tile query fails or returns no rows; when the saved dashboard's tiles or queries differ from these definitions; or when the run (default: the last send) is missing a gauge or story, came from a dirty or unknown suite revision, has a row whose PostHog `suite_rev` differs from the sent one (dirty, missing, mixed or foreign), or holds values in PostHog that differ from `metrics.sh`'s local copy of that send (`~/.local/state/revamp/metrics-last-sent.jsonl`). A run sent before this copy existed cannot pass `check`; send again.
+Tiles show each gauge by its plain label (the `LABELS` table in `posthog-dashboard.sh`); a test fails when a gauge has none. Each repo health tile quotes its Success and Pivot rules from the table above, so a tile never shows a target the rule does not use. `apply` deletes tiles whose name is no longer defined, and exits 3 when the API refuses a delete. `check [--run rNNN]` marks a chart with one day of data as "no trend yet", and exits 4 when a tile query fails or returns no rows; when the saved dashboard's tiles or queries differ from these definitions; or when the run (default: the last send) is missing a gauge or story, came from a dirty or unknown suite revision, has a row whose PostHog `suite_rev` differs from the sent one (dirty, missing, mixed or foreign), or holds values in PostHog that differ from `metrics.sh`'s local copy of that send (`~/.local/state/revamp/metrics-last-sent.jsonl`). A run sent before this copy existed cannot pass `check`; send again.

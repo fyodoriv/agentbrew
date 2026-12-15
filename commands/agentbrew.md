@@ -32,6 +32,10 @@ When the user wants Claude Bash scripts to protect shared Git work, use the [Git
 
 When the user asks to send chat messages themselves, enable the optional rule with `agentbrew install chat-drafts-only`. Preview with `agentbrew sync --dry-run`, then run the approved sync.
 
+When the user asks to turn on a footer for running work, watched answers, and
+their next action, use `agentbrew install status-footer`, then
+`agentbrew sync --only rules`.
+
 Every other action: run `agentbrew actions --json`. It lists every command (generated from the CLI), its arguments, and three notes:
 
 - `terminal_only`: only the user can run it. Give them the exact command for their own terminal.
@@ -57,5 +61,4 @@ If agentbrew fails, surprises you, or could clearly work better, offer once to r
 In Claude Code and ChatGPT Work/Codex, use the shared memory lifecycle in the
 loaded global instructions before context-dependent advice and at session end.
 When configured memory is unavailable, name the failed tool, report "shared
-memory unavailable", and block context-dependent work until `agentbrew memory
-doctor` and recall succeed. Deterministic local status remains usable.
+memory unavailable", and continue with current source documents. Retry a timed-out read once. Deterministic local status remains usable.

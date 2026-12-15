@@ -95,6 +95,7 @@ shared-rules.md                  →  rules-sync.ts                →  Native w
 installed skills + opt-in dirs  →  skills-sync.ts               →  ~/.*/skills/* (symlinks — agents with readsFrom are skipped)
 ~/.config/agentbrew/agents/      →  agents-sync.ts               →  ~/.claude/agents/*.md, ~/.codex/agents/*.md, etc.
 templates/AGENTS.md              →  instructions-sync.ts         →  ~/.claude/CLAUDE.md, ~/.augment/guidelines.md, etc.
+  (aider: aider-read.ts)                                             ~/.aider.conf.yml read: (adds AGENTS.md only)
 templates/scripts/* +            →  helper-scripts.ts            →  ~/.config/agentbrew/scripts/* (only missing or
   scripts/check-pr-vision-trace.mjs                                   agentbrew-written files)
 Agentfile hooks                  →  hooks-sync.ts                →  ~/.claude/settings.json (hooks key)
@@ -175,7 +176,7 @@ defines a URL tool with the same name.
 The MCP writer edits only the changed server definitions in each
 `config.toml`, so Orca's project trust and other settings keep their
 original bytes. The catalog pin sweep runs on managed TOML server entries
-in these homes, as it does for terminal Codex. The other post-sync sweeps
+in these homes, as it does for terminal Codex. It updates the package argument and preserves the configured endpoint and launch flags. The other post-sync sweeps
 use formats other than Codex TOML. Rules update the managed section in
 `AGENTS.md`. The deployment manifest records the skill links agentbrew adds.
 

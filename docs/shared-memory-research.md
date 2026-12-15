@@ -81,8 +81,9 @@ and its content. It is an invocation-only exception, not a persistent setting:
    never claim learning was saved from assistant prose or a process exit alone.
    Check the actual tool result. Independent recall is needed before claiming
    durable retrieval. If configured bootstrap or recall also fails, report
-   **shared memory unavailable** and block context-dependent work until
-   `agentbrew memory doctor` and recall succeed.
+   **shared memory unavailable** and continue with the current source documents.
+   Managed Codex memory calls have a three-second timeout. Retry bootstrap or recall once
+   on timeout. Diagnose persistent failures with `agentbrew memory doctor`.
 
 `approve` explicitly approves this tool for the invocation. `auto` uses the
 runtime's normal approval behavior; it does not mean pre-approved. This grant
@@ -95,6 +96,17 @@ defines `mcp_servers.<id>.tools.<tool>.approval_mode`. Check support in the
 installed Codex version. If the key is unsupported or policy still blocks the
 save, stop and report that boundary. Use an authorized interactive approval
 path when available; do not weaken policy or silently switch to another writer.
+
+## Doctor bootstrap check
+
+`agentbrew memory doctor` passes `bootstrap_profile` only when
+`get_bootstrap_profile` returns a real profile header (the upstream Claude or
+Kiro formatter). These answers fail the check, and doctor exits 1:
+
+- a tool result with `isError: true`;
+- an unknown-tool answer, such as `{"error": "Unknown tool: get_bootstrap_profile"}`;
+- error text or any other text without a profile header;
+- the "Bootstrap disabled" and "No data available yet." fallbacks.
 
 ## Verification
 

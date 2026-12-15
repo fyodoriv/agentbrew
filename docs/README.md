@@ -46,6 +46,7 @@ New top-level `docs/*.md` file? Add a row here in the same PR.
 | [`hook-protocol.md`](hook-protocol.md) | How do deterministic hooks receive input and return a verdict? | agent |
 | [`task-backend-contract.md`](task-backend-contract.md) | Where does a repo keep its tasks (TASKS.md or GitHub Issues)? | both |
 | [`agent-bloat-lint.md`](agent-bloat-lint.md) | Which size and bloat checks does `agentbrew lint` run? | agent |
+| [`rule-ownership.md`](rule-ownership.md) | Where does each kind of rule live, and how does `agentbrew lint` keep one owner per rule? | agent |
 | [`cli-flags-audit.md`](cli-flags-audit.md) | Why is each CLI flag opt-in instead of the default (rule 16)? | agent |
 | [`shared-rules.md`](shared-rules.md) | What is the baseline shared rules file that sync deploys? | agent |
 | [`code-style-comment-examples.md`](code-style-comment-examples.md) | What do good and bad code comments look like? | agent |
@@ -67,12 +68,6 @@ New top-level `docs/*.md` file? Add a row here in the same PR.
 
 | Doc | Answers | Audience |
 |---|---|---|
-| [`plans/`](plans/) | Plans for non-trivial tasks, one file per task ID. | agent |
-| [`plans/org-overlay-update-plan.md`](plans/org-overlay-update-plan.md) | How must a company overlay adopt the November 2026 core? | agent |
-| [`plans/sync-cutover-applied-state-check.md`](plans/sync-cutover-applied-state-check.md) | What must pass before the Rust sync writer replaces the TypeScript one? | agent |
-| [`plans/targeted-managed-skill-refresh.md`](plans/targeted-managed-skill-refresh.md) | How will a scoped skill refresh preserve ownership and recovery? | agent |
-| [`plans/rust-literal-adapter-registration-proposal-20261105.md`](plans/rust-literal-adapter-registration-proposal-20261105.md) | Which supplemental Rust writer experiment is registered before implementation? | agent |
-| [`plans/rust-literal-adapter-corpus-proposal-20261105.md`](plans/rust-literal-adapter-corpus-proposal-20261105.md) | What exact source, manifest and receipt controls define that experiment? | agent |
 | [`audits/`](audits/) | Drafts and audits for upstream contributions. | agent |
 | [`specs/`](specs/) | Proposed cross-tool conventions, such as managed-section markers. | both |
 | [`human-blocked-actions/`](human-blocked-actions/) | Steps that need a human (logins, approvals). | human |

@@ -206,6 +206,23 @@ CD_RES='{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id"
 printf '%s\n' "$EDIT_TS" "$CD_USE" "$CD_RES" > "$CHECK_TRANSCRIPT"
 assert_exit_code "a watch after cd and timeout allows" 0 "$(run_hook "$CHECK_INPUT")"
 
+# Issue 1984: a task notice or a compaction summary is a user row with string
+# content, but it does not start a new turn. Edits before it still need a check.
+USER_PROMPT='{"type":"user","message":{"role":"user","content":"Fix foo.ts"}}'
+EDIT_RES='{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu_edit","content":"The file was updated."}]}}'
+DONE='{"type":"assistant","message":{"content":[{"type":"text","text":"Done."}]}}'
+NOTICE_ORIGIN='{"type":"user","origin":{"kind":"task-notification"},"message":{"role":"user","content":"<task-notification>\n<task-id>bwatch1</task-id>\n<tool-use-id>tu_watch</tool-use-id>\n<status>failed</status>\n</task-notification>"}}'
+NOTICE_PLAIN='{"type":"user","message":{"role":"user","content":"\n<task-notification>\n<task-id>bwatch1</task-id>\n<tool-use-id>tu_watch</tool-use-id>\n<status>failed</status>\n</task-notification>"}}'
+NOTICE_KIND_ONLY='{"type":"user","origin":{"kind":"task-notification"},"message":{"role":"user","content":[{"type":"text","text":"Background task bwatch1 failed."}]}}'
+COMPACT='{"type":"user","isCompactSummary":true,"message":{"role":"user","content":"This session is being continued from a previous conversation that ran out of context."}}'
+run_transcript "a user-row task notice keeps earlier edits" 2 "$USER_PROMPT" "$EDIT_TS" "$EDIT_RES" "$NOTICE_ORIGIN" "$DONE"
+run_transcript "a notice with no origin keeps earlier edits" 2 "$USER_PROMPT" "$EDIT_TS" "$EDIT_RES" "$NOTICE_PLAIN" "$DONE"
+run_transcript "a notice marked only by origin keeps earlier edits" 2 "$USER_PROMPT" "$EDIT_TS" "$EDIT_RES" "$NOTICE_KIND_ONLY" "$DONE"
+run_transcript "a compaction summary keeps earlier edits" 2 "$USER_PROMPT" "$EDIT_TS" "$EDIT_RES" "$COMPACT" "$DONE"
+run_transcript "a check before a notice still verifies" 0 "$USER_PROMPT" "$EDIT_TS" "$BASH_TEST" "$BASH_OK" "$NOTICE_ORIGIN" "$DONE"
+run_transcript "a real prompt after a notice starts a new turn" 0 "$EDIT_TS" "$NOTICE_ORIGIN" "$USER_PROMPT" "$DONE"
+run_transcript "a finished watch with a user-row notice blocks again" 2 "$USER_PROMPT" "$EDIT_TS" "$WATCH_USE" "$WATCH_RES" "$NOTICE_ORIGIN" "$DONE"
+
 echo ""
 echo "verify-before-completion.sh: $PASS passed, $FAIL failed"
 if [ "$FAIL" -gt 0 ]; then

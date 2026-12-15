@@ -90,7 +90,8 @@ if ! command -v timeout >/dev/null 2>&1; then
   timeout() { gtimeout "$@" 2>/dev/null || "$@"; }
 fi
 
-PR_INFO=$(timeout 5 gh pr view "$PR_NUM" "${REPO_ARGS[@]}" --json state,mergeable,mergeStateStatus,statusCheckRollup 2>/dev/null || echo "")
+# bash 3.2 treats an empty "${REPO_ARGS[@]}" as unbound under `set -u`.
+PR_INFO=$(timeout 5 gh pr view "$PR_NUM" ${REPO_ARGS[@]+"${REPO_ARGS[@]}"} --json state,mergeable,mergeStateStatus,statusCheckRollup 2>/dev/null || echo "")
 
 if [ -z "$PR_INFO" ]; then
   verdict_warn "$HOOK_ID" "Couldn't fetch PR #$PR_NUM status (gh timed out or unauthenticated). Run \`gh pr checks $PR_NUM\` manually before claiming done."

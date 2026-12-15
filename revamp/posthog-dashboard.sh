@@ -68,7 +68,8 @@ ci_runner_min_per_merge_7d|CI runner minutes per merged PR
 owner_decisions_open|Decisions waiting on you
 owner_decisions_overdue|Decisions past their due date
 upkeep_baseline_weeks|Baseline weeks before the first rule (of 8)
-daily_report_late_7d|Missed daily report slots, 7 days'
+daily_report_late_7d|Missed daily report slots, 7 days
+hook_false_blocks_7d|Hook false blocks, 7 days'
 labels_json() { jq -R -s 'split("\n") | map(select(length > 0) | split("|") | {key: .[0], value: .[1]}) | from_entries' <<<"$LABELS"; }
 LBL="$(labels_json)"
 
@@ -94,6 +95,11 @@ story_description() {
   jq -r --arg s "$1" '.[$s] as $t | def d(su; pv): "Theory: we believe " + ($t.theory // "?") + ". Success: " + (su // "?") + ". Pivot: " + (pv // "?") + ". See revamp/METRICS.md.";
     [d($t.success; $t.pivot), d($t.success; $t.pivot_short), d($t.success_short; $t.pivot_short)] | (map(select(length <= 400))[0] // last)' <<<"$2"
 }
+# METRICS.md "Repo health" rows as JSON: {gauge: the written Success and Pivot rules}
+health_rules() {
+  awk -F' \\| ' '/^\| `[a-z0-9_]+` \|/ { n = $1; gsub(/[|` ]/, "", n); h = $4 ". Pivot: " $5; gsub(/`/, "", h); sub(/ *\|$/, "", h); print n "\t" h }' "$here/METRICS.md" \
+    | jq -R -s 'split("\n") | map(select(length > 0) | split("\t") | {key: .[0], value: .[1]}) | from_entries'
+}
 titles() {
   awk -F' \\| ' '/^\| S[0-9]+ \|/ { s = $1; sub(/^\| /, "", s); gsub(/`/, "", $2); print s "\t" $2 }' "$here/STORIES.md" \
     | jq -R -s 'split("\n") | map(select(length > 0) | split("\t") | {key: .[0], value: .[1]}) | from_entries'
@@ -113,8 +119,8 @@ table() { # HogQL -> DataTableNode JSON
 }
 
 cmd_tiles() {
-  local th ti rows ns
-  th="$(theories)"; ti="$(titles)"; rows="$(gauge_rows)"
+  local th ti rows ns hr
+  th="$(theories)"; ti="$(titles)"; rows="$(gauge_rows)"; hr="$(health_rules)"
   # The story count comes from STORIES.md, so the goal line, title and label always agree.
   ns="$(jq 'length' <<<"$ti")"
   {
@@ -126,7 +132,7 @@ cmd_tiles() {
     names_arr="$(jq -r '[keys_unsorted[] | "'"'"'" + . + "'"'"'"] | join(", ")' <<<"$LBL")"
     labels_arr="$(jq -r '[.[] | "'"'"'" + . + "'"'"'"] | join(", ")' <<<"$LBL")"
     jq -n --argjson q "$(table "SELECT properties.story AS story, transform(properties.name, [$names_arr], [$labels_arr], properties.name) AS gauge, if(argMax(properties.readable, timestamp) = 'true' OR argMax(properties.readable, timestamp) = '1', toString(argMax(properties.value, timestamp)), 'not readable yet') AS latest, argMax(properties.target, timestamp) AS target, if(argMax(properties.direction, timestamp) = 'up', 'higher', 'lower') AS better FROM events WHERE event = 'revamp.gauge' AND timestamp > now() - INTERVAL $DAYS DAY GROUP BY story, properties.name ORDER BY story, gauge")" \
-      '{name: "Revamp: latest value per gauge", order: 2, description: "Latest value of every gauge, its target, and whether higher or lower is better. \"not readable yet\" means the evidence could not be read on the last run; it is never shown as 0.", query: $q}'
+      '{name: "Revamp: latest value per gauge", order: 2, description: "Latest value of every gauge, its numeric target, and whether higher or lower is better. \"not readable yet\" means the evidence could not be read on the last run; it is never shown as 0.", query: $q}'
     local s i=3 names
     while read -r s; do
       # shellcheck disable=SC2207
@@ -135,13 +141,12 @@ cmd_tiles() {
         '{name: ("Revamp " + $s + ": " + ($ti[$s] // $s)), order: $o, query: $q, description: $desc}'
       i=$((i + 1))
     done < <(cut -d'|' -f2 <<<"$rows" | grep -E '^S[0-9]+$' | sort -u -V)
-    local name unit dir target pivot
-    while IFS='|' read -r name s unit dir target pivot; do
+    local name unit dir
+    while IFS='|' read -r name s unit dir _; do
       [ "$s" = health ] || continue
-      jq -n --arg n "$name" --argjson lbl "$LBL" --arg u "$unit" --arg d "$dir" --arg t "$target" --arg p "${pivot:--}" --argjson q "$(trend "$name")" --argjson o "$i" \
+      jq -n --arg n "$name" --argjson lbl "$LBL" --arg u "$unit" --arg d "$dir" --argjson hr "$hr" --argjson q "$(trend "$name")" --argjson o "$i" \
         '{name: ("Revamp health: " + ($lbl[$n] // $n)), order: $o, query: $q,
-          description: ("Repo health gauge " + $n + ", unit " + $u + ", " + (if $d == "up" then "higher" else "lower" end) + " is better, target " + $t
-            + ", pivot " + (if $d == "up" then "under " else "over " end) + $p + ". See revamp/METRICS.md, Repo health.")}'
+          description: ("Repo health gauge " + $n + ", unit " + $u + ", " + (if $d == "up" then "higher" else "lower" end) + " is better. Healthy: " + ($hr[$n] // "?") + ". See revamp/METRICS.md, Repo health.")}'
       i=$((i + 1))
     done <<<"$rows"
   } | jq -s '{dashboard: "Tooling revamp", tag: "revamp", tiles: .}'

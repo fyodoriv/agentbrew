@@ -240,7 +240,10 @@ accepts tools from `PATH`.
 so the hook allows the call. When `jq` exits 126 or higher (it did not start,
 or memory pressure killed it), `json_get` runs it once more. Only a successful attempt returns output, so a
 killed process cannot add a partial value to the retry. Without that
-retry, a hook skips its check with no error. To test this, override `hook_jq`
+retry, a hook skips its check with no error. When both attempts fail this
+way, `json_get` prints a `json_get ERROR` line to stderr and returns the
+`jq` exit status, never a false empty value. `json_get_default` and
+`json_has` pass that status on. To test this, override `hook_jq`
 after you source `stdin-json.sh`. Do not use a fake `jq` on `PATH`: the
 bootstrap picks `jq` again.
 The managed command hook default is 15 seconds. Codex SessionEnd and
@@ -256,6 +259,13 @@ match. Every `gh-pr-*` hook reads the body through this file; do not copy a
 file, else the inline `--body` with `\n` expanded. `gh_pr_body_text` returns
 the file, else the raw inline body. For a multi-line `--body` such as a heredoc,
 both return the whole command.
+
+For `--body "$(cat body.md)"`, read the file relative to the hook's working
+directory. An absolute path also works. Read only a simple, literal path.
+Never execute the command. If the file is unavailable or the double-quoted
+body starts with another expansion such as `$BODY`, skip checks that need
+the body. Keep checking the diff for required skill evals. Single quotes
+preserve literal text, so `--body '$BODY'` still gets checked.
 
 ## Verdict contract
 
@@ -304,6 +314,27 @@ appends one JSON line to `~/.cache/agentbrew/hook-decisions.jsonl`.
 - A hook test that runs a check script directly should export
   `HOOK_DECISIONS_LOG` to a temp file too.
 
+## Report-only week
+
+A hook can run for a set time without blocking, so its false blocks can be
+counted before it is ported (agentbrew#1675).
+
+- `verdict_block` reads `~/.config/agentbrew/hook-report-only.tsv`
+  (`HOOK_REPORT_ONLY_FILE` overrides the path). Its columns are `hook`,
+  `since` and `until`, tab-separated, with UTC days as `YYYY-MM-DD`.
+- When the hook has a row and today is inside `since`..`until`, the helper
+  logs the decision `would-block` and exits `0`. The call runs.
+- A missing, unreadable or malformed file changes nothing: the hook blocks.
+  The hook blocks again by itself the day after `until`.
+- Only a block made through `verdict_block` can be report-only.
+- `scripts/run-hook-fixtures.sh` and `scripts/verify-changed.sh` set
+  `HOOK_REPORT_ONLY_FILE=/dev/null`, so a week on your machine cannot turn a
+  fixture block into a pass. A hook test you run directly should do the same.
+- Start a week, mark its rows and read the counts with
+  `revamp/hook-false-blocks.sh`; see `revamp/METRICS.md` "Hook false blocks".
+  A hook in its week lets every call run, so start one for a hook that guards
+  data or secrets only when the owner says yes.
+
 ## Home-folder searches
 
 `no-home-crawl` (PreToolUse on Bash, Grep, and Glob; opt-in) blocks a
@@ -314,13 +345,16 @@ recursive search whose root is too broad. It checks `rg`, `grep -r`/`-R`,
 
 - Root: the path argument (or `--search-path`/`--base-directory`), else the
   session `cwd`. An earlier `cd <dir> &&` or `pushd <dir> &&` moves it.
+- Redirects such as `2>/dev/null`, `> out.txt`, and `2>&1` are not paths,
+  so `rg foo 2>/dev/null` from `$HOME` still blocks.
 - It sees through wrappers (`sudo -u`, `timeout`, `nice -n`, `stdbuf`,
   `caffeinate`, `env`) and checks `bash -c`/`zsh -lc` and `eval` strings.
 - Why: a home-wide search runs for many minutes, and macOS Spotlight and
   the file-provider importers re-read every file it touches.
 - Allowed: a narrower path (`~/.claude/projects/<project>`, `~/apps/<repo>`),
   a depth limit of 2 or less (`--max-depth 2`, `-d 2`, `-maxdepth 2`),
-  `rg`/`grep` with no path after a pipe (they read stdin), a quoted `'~'`,
+  `rg`/`grep` with no path after a pipe or an input redirect (`< file`,
+  `<<< text`; they read stdin), a quoted `'~'`,
   and a Glob pattern without `**`.
 - Not caught: roots built at run time, such as `"$(pwd)"` or `"$DIR"`. Only
   `$HOME`, `~`, `~user`, and `$USER` expand.
@@ -383,7 +417,11 @@ claims. A count where every item is met (`5 of 5 met`) is also a
 claim. An overseer ruling that raises a score needs a reason of 20 or
 more characters. An overseer whose usage note shows no tool calls cannot
 change a score; the judge's score stands. Judged paths freeze at goal start
-in `<session id>.paths`, and each judge keeps one role for the whole goal. A calibration line for the current state that states any
+in `<session id>.paths`; later prompts append paths the contract adds but
+never drop one. Judge and overseer prompts show the selected paths once,
+above the contract. If a contract edit drops a path, the judge prompt keeps
+it and names the paths file on stderr. Each judge keeps one role for the
+whole goal. A calibration line for the current state that states any
 score other than the judge's verdict blocks. When only low scores are left,
 the block's `Next step:` is the one-batch blocker fix. The hook blocks Stop until each judge on the
 contract's `Judges:` line has exactly one `GOAL-JUDGE-VERDICT` block (Judge,
@@ -438,9 +476,11 @@ verdict. A plain criterion such as "At least 3 judges read the README" stays
 in the prompt. After the judges, one overseer Agent call per state must run, on a
 family other than the runner's, with the exact output of
 `goal-overseer-prompt.sh` (it quotes each judge's report from the
-transcript). To print the prompt, pass the contract path and either a
-transcript path or `-` for report rows on stdin. Its `Ruling <judge>: N/10`
-lines set each effective score,
+transcript). When one judge call repeats the same verdict, the prompt keeps
+the copy with the most report text. The first verdict still sets the score.
+To print the prompt, pass the contract path and either a transcript path or
+`-` for report rows on stdin. Its `Ruling <judge>: N/10` lines set each
+effective score,
 clamped to 2 points from the judge's own; each ruling needs a one-line
 reason, and the verdict's `State:` must be the current token. A second
 overseer on one state is a re-roll. Judges and the overseer work to a
@@ -532,6 +572,17 @@ An earlier version read the transcript instead. Claude Code writes the
 transcript in batches, so a contract printed 6 to 8 seconds earlier was
 often not on disk yet, and real contracts were blocked. A hook cannot wait
 that long (the hook timeout is 5 s).
+
+## Stage files by name
+
+Enable `no-git-add-all` to avoid staging another agent's edits in a shared
+checkout. The Bash hook blocks `git add` with `-A`, `--all`, `-u`, `--update`,
+or a path of `.`, `./`, or `:/`. It also blocks `git commit -a`, `-am`, and
+`--all`. Git options such as `-C` can precede the subcommand.
+
+Use `git add -- src/a.ts` or `git add -p`, check `git diff --cached`, then
+run `git commit -m "fix: handle empty input"`. The hook reads literal shell
+arguments. It does not expand variables or resolve Git aliases.
 
 ## Guard Git calls from scripts
 
@@ -681,13 +732,15 @@ A wrap-up stamp, an explicit stop in the latest user text,
 to end. The hook allows the stop when the transcript or stamp identity
 cannot be verified. It publishes no transcript or stamp contents.
 
-See [registered watch-stop cases](plans/always-on-watch-stop.md).
+See `hooks/checks/always-on-watch-stop.test.sh` for the covered cases.
 
 ## Retry failed calls before stop
 
 `retry-failed-before-stop` (Stop, opt-in) checks the current user turn
-for unresolved tool failures. A later success or explicit user denial
-resolves an attempt when both calls have the same valid tool name and
+for unresolved tool failures. A task notice or a compaction summary does
+not start a new turn; `verify-before-completion` uses the same rule, so
+edits before such a row still need a check. A later success or explicit
+user denial resolves an attempt when both calls have the same valid tool name and
 structured input. Each failure needs a unique call and result ID. A
 service or file permission error stays unresolved. Without a
 known user turn, the hook allows the stop. It shows validated tool names
@@ -759,7 +812,9 @@ listed in `~/.config/agent-gh-allowlist.txt` pass `gh pr create` and
 - Bash 3.2 traps that fixtures hit: a `case` pattern inside `"$(...)"` needs
   the leading `(` (`case "$x" in (*a*) ...`); a `{"a","b"}` JSON literal inside
   `"$(...)"` brace-expands, so build JSON with `jq -n --arg`; jq 1.7 cannot
-  parse `capture(...)?.n`, write `(capture(...).n)?`. A test that sets `HOME`
+  parse `capture(...)?.n`, write `(capture(...).n)?`. Under `set -u`, an
+  empty array expansion `"${args[@]}"` is unbound and exits 1; write
+  `${args[@]+"${args[@]}"}`, and add a fixture for the empty case. A test that sets `HOME`
   must first link the real `node` (`node -p process.execPath`) onto `PATH`,
   because Volta and asdf shims look for node under `HOME`.
 - Every bypass must be discoverable from the script header and the manifest's
@@ -781,6 +836,68 @@ untouched.
 
 Run `agentbrew sync --only hooks` to refresh a tracked copy, then run verify
 again. Registration drift remains a separate entry.
+
+## Native entry point
+
+`agentbrew-hook` is one native binary that starts a hook script. Its source
+is `rust/agentbrew-hook/`; it has no dependencies.
+
+`agentbrew-hook run <id>` replaces itself with `bash <scripts folder>/<id>.sh`.
+The script gets the same stdin, stdout, stderr and environment as a direct
+`bash` call. So it reads the same hook event and gives the same verdict.
+
+- **Scripts folder:** `AGENTBREW_HOOK_SCRIPTS_DIR` when set, else
+  `~/.claude/codeassist/hooks-scripts`, where `agentbrew sync` deploys.
+- **Hook ID:** letters, digits, `-` and `_`. A path is refused.
+- **Exit codes:** the hook's own. The binary's own errors are 64 (wrong
+  arguments) and 127 (no such script, or no `bash`). They are never 2, so
+  they never block a tool call.
+- **Version:** `--version` prints the version that the build stamped in.
+
+`agentbrew sync` still writes `bash <script>` hook commands. Moving the
+commands to this binary, and porting hooks into it, is a later step.
+
+Its tests run real hook scripts both ways and compare exit code, stdout and
+stderr:
+
+```bash
+heavy-run cargo test --locked --offline --manifest-path rust/agentbrew-hook/Cargo.toml
+```
+
+The `Rust agentbrew-hook` workflow runs them on pull requests that change the
+crate, and builds the Linux archive.
+
+**Install.** Each release that the `Release on need` workflow makes carries
+the binary, for macOS on Apple silicon and for Linux on x86-64. The first one
+is the first release after `v0.3.4`.
+
+```bash
+brew install fyodoriv/tap/agentbrew-hook
+agentbrew-hook --version   # prints the release version
+```
+
+Homebrew may refuse a formula from a tap that you have not trusted yet
+([Tap-Trust](https://docs.brew.sh/Tap-Trust)). Then run
+`brew trust --formula fyodoriv/tap/agentbrew-hook` and install again.
+
+Two jobs of the release workflow ship it, after the GitHub Release exists:
+
+- `agentbrew-hook binary` runs once per platform, and only when the release
+  lacks an archive.
+  `scripts/build-agentbrew-hook.sh <version> <rust-target> <out-dir>` builds
+  the archive (`aarch64-apple-darwin` or `x86_64-unknown-linux-musl`) and
+  checks the binary reports `<version>`. The job attaches the archive to the
+  release. It never replaces a complete archive, because the formula pins
+  that file's SHA-256. It does replace a half-uploaded one.
+- `agentbrew-hook Homebrew formula` downloads the published archives.
+  `scripts/release-on-need.mjs hook-tap <version> <archives-dir>` hashes them
+  and writes `Formula/agentbrew-hook.rb` to `fyodoriv/homebrew-tap`. The
+  formula text comes from `scripts/agentbrew-hook-formula.mjs`. A missing
+  platform archive or a tap error fails the job.
+
+To retry a failed upload or tap write, re-run the failed jobs of that
+workflow run. A new run also repairs it, but only while `main`'s head is
+still the released commit. See the README "Releases" section.
 
 ## Adding a hook
 

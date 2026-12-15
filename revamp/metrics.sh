@@ -31,6 +31,9 @@
 # 2 no results file, 3 send failed, 5 a privacy check dropped an event.
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
+# The upkeep report (S03, S04, S21) ships in bin/. Appended, so a copy earlier
+# on PATH (an install or a test stub) still wins.
+export PATH="$PATH:$here/bin"
 # shellcheck source=tests/helpers.bash
 . "$here/tests/helpers.bash"
 
@@ -54,7 +57,7 @@ GH_TTL="${REVAMP_GH_CACHE_TTL:-600}"
 # date from epoch: BSD date takes -r, GNU date takes -d @.
 fmt_epoch() { date -u -r "$1" "$2" 2>/dev/null || date -u -d "@$1" "$2"; }
 # A calendar day like 2026-02-30 or 2026-99-99 is malformed, not "not overdue".
-valid_day() { date -j -f %F "$1" +%F >/dev/null 2>&1 || date -d "$1" +%F >/dev/null 2>&1; }
+valid_day() { is_day "$1"; }
 days_ago() { fmt_epoch "$((NOW_EPOCH - $1 * 86400))" +%Y-%m-%d; }
 count_lines() { awk 'NF' | wc -l | tr -d ' '; }
 # GNU timeout is not on a stock Mac; without it the command runs unbounded.
@@ -148,7 +151,8 @@ open_prs_older_7d|health|prs|down|0|16
 reverted_merges_14d_pct|health|pct|down|2|5
 ci_runner_min_per_merge_7d|health|minutes|down|739|923
 owner_decisions_open|health|decisions|down|3|6
-owner_decisions_overdue|health|decisions|down|0|0'
+owner_decisions_overdue|health|decisions|down|0|0
+hook_false_blocks_7d|health|blocks|down|0|0'
 
 g_stories_green() { [ -r "$RESULTS" ] && awk -F'\t' 'NR > 1 && $2 == "green"' "$RESULTS" | count_lines; }
 g_undo_tags_on_origin() {
@@ -283,13 +287,26 @@ g_task_issues_missing_fields() {
   j="$(open_task_issues_json)" || return 1
   jq -r "$FIELDS_JQ" <<<"$j" | cut -d' ' -f1 | sort -u | count_lines
 }
+# A pending app is still searchable. A broken migration invalidates both gauges.
+app_migration_status() {
+  git -C "$2" ls-files --error-unmatch TASKS.md >/dev/null 2>&1 && return 1
+  [ "$(app_backend "$2")" = github-issues ] || return 1
+  verified_task_rows "$1" >/dev/null 2>&1 || return 2
+}
 g_apps_with_npm_tasks_md() {
-  local a n=0 seen=0
+  local a r rc n=0 seen=0
   for a in "${TASKS_APPS[@]}"; do
-    [ -d "$APPS/$a" ] || continue
+    r="$(task_app_path "$a")"
+    need_repo "$r" 2>/dev/null || return 1
     seen=1
-    [ -r "$APPS/$a/package.json" ] || return 1
-    grep -qE '"@tasks-md/|"tasks-md"' "$APPS/$a/package.json" && n=$((n + 1))
+    app_migration_status "$a" "$r" || [ "$?" = 1 ] || return 1
+    rc=0
+    app_uses_npm_tasks "$r" || rc=$?
+    case "$rc" in
+      0) n=$((n + 1)) ;;
+      1) ;;
+      *) return 1 ;;
+    esac
   done
   [ "$seen" = 1 ] && echo "$n"
 }
@@ -310,16 +327,11 @@ g_npm_packages_deprecated() {
 claude_hook_cmds() { jq -r '[.hooks // {} | .. | objects | select(has("command")) | .command] | .[]' "$HOME_DIR/.claude/settings.json" 2>/dev/null; }
 g_claude_hook_commands() { [ -r "$HOME_DIR/.claude/settings.json" ] || return 1; claude_hook_cmds | count_lines; }
 g_claude_hook_commands_native() { [ -r "$HOME_DIR/.claude/settings.json" ] || return 1; claude_hook_cmds | grep -c 'agentbrew-hook' || true; }
+# S10 passes when every hook command is native, so the target is the hook total.
+t_hook_total() { g_claude_hook_commands; }
 g_skills_missing_outside_claude() {
-  local d s n=0
   [ -d "$HOME_DIR/.claude/skills" ] || return 1
-  for s in "$HOME_DIR"/.claude/skills/*/; do
-    s="$(basename "$s")"
-    for d in .codex/skills .config/opencode/skills .agents/skills; do
-      [ -e "$HOME_DIR/$d/$s" ] || { n=$((n + 1)); break; }
-    done
-  done
-  echo "$n"
+  skills_missing_by_agent | cut -d: -f2- | sort -u | grep -c . || true
 }
 g_sync_delegates_left() {
   local files
@@ -339,10 +351,22 @@ g_careerbrew_py_files() {
   grep -c '\.py$' <<<"$files" || true
 }
 g_job_search_parity_pass() {
-  local rec="${REVAMP_PARITY_RECORD:-$CAREERBREW/docs/job-search-parity.tsv}"
-  [ -r "$rec" ] || return 1
-  # One per distinct feature: repeated rows for one feature count once.
-  awk -F'\t' '$1 != "" && $2 == "pass" { print $1 }' "$rec" | sort -u | count_lines
+  local rec passes
+  rec="$(job_search_parity_record)" || return 1
+  passes="$(job_search_passes "$rec")" || return 1
+  # Without an inventory the target stays unknown, but the record is still readable.
+  if [ -r "$JOB_FEATURES" ]; then
+    grep -Fix -f "$JOB_FEATURES" <<<"$passes" | grep -v '^[[:space:]]*#' | count_lines
+  else
+    count_lines <<<"$passes"
+  fi
+}
+# S16 passes when every listed feature is at parity, so the target is the inventory size.
+t_features_listed() {
+  local n
+  [ -r "$JOB_FEATURES" ] || return 1
+  n="$(grep -v '^[[:space:]]*#' "$JOB_FEATURES" | count_lines)"
+  [ "$n" -gt 0 ] && echo "$n"
 }
 g_upstream_contributions_merged() {
   local id repo rx m n=0
@@ -409,12 +433,16 @@ g_commits_7d_human() {
 }
 
 g_apps_on_issues() {
-  local a n=0 seen=0
+  local a r n=0 seen=0
   for a in "${TASKS_APPS[@]}"; do
-    need_repo "$APPS/$a" 2>/dev/null || return 1
+    r="$(task_app_path "$a")"
+    need_repo "$r" 2>/dev/null || return 1
     seen=1
-    git -C "$APPS/$a" ls-files --error-unmatch TASKS.md >/dev/null 2>&1 && continue
-    [ "$(app_backend "$APPS/$a")" = github-issues ] && n=$((n + 1))
+    if app_migration_status "$a" "$r"; then
+      n=$((n + 1))
+    else
+      [ "$?" = 1 ] || return 1
+    fi
   done
   [ "$seen" = 1 ] && echo "$n"
 }
@@ -547,6 +575,9 @@ g_ci_runner_min_per_merge_7d() {
   [ "$(count_lines <<<"$kept")" -eq "$(count_lines <<<"$runs")" ] || return 1
   dec1 "$(awk -F'\t' -v m="$m" '{ s += $3 } END { print s / m }' <<<"$kept")"
 }
+# Would-blocks marked wrong in 7 days, from each hook's report-only week (#1675).
+# Unreadable (never 0) before the first week starts, or while a row has no mark.
+g_hook_false_blocks_7d() { REVAMP_HOME="$HOME_DIR" REVAMP_NOW_EPOCH="$NOW_EPOCH" bash "$here/hook-false-blocks.sh" count; }
 # decisions.tsv: id answer source due trigger. A pending row (source starts with
 # "pending") waits on the owner; due is the date it must be answered by, or "on trigger"
 # for a wait that only starts when its trigger happens (a pivot fires, a rollback needs a package).
@@ -639,9 +670,16 @@ main() {
     jq -c --arg s "$story" --arg st "$status" '. + {event: "revamp.story"} | .properties += {story: $s, status: $st, green: ($st == "green")}' <<<"$base" >>"$raw"
   done <"$results"
 
-  local name sid unit dir target pivot gout v precise
+  local name sid unit dir target pivot gout v precise tj
   while IFS='|' read -r name sid unit dir target pivot; do
     pivot="${pivot:--}"
+    # A label target becomes the number its t_<label> function reads. With no such
+    # function, or when the read fails, the label itself is sent: never a 0.
+    tj="$target"
+    if ! [[ "$target" =~ ^-?[0-9]+(\.[0-9]+)?$ ]]; then
+      tj="\"$target\""
+      if declare -F "t_$target" >/dev/null && gout="$("t_$target" 2>/dev/null)" && [[ "$gout" =~ ^[0-9]+$ ]]; then tj="$gout"; fi
+    fi
     if gout="$("g_$name" 2>/dev/null)"; then
       v="${gout%%[[:space:]]*}"
       precise="${gout#*[[:space:]]}"
@@ -650,14 +688,14 @@ main() {
         # success_met / pivot_met use the unrounded reading: 25.09 reads 25.0
         # and still fails a 25 line. Down: pass at or under target, pivot fires
         # past it; up: pass at or over target, pivot fires under it.
-        jq -c --arg n "$name" --arg s "$sid" --arg u "$unit" --arg dr "$dir" --argjson t "$target" --argjson v "$v" --argjson precise "$precise" --arg p "$pivot" \
-          '. + {event: "revamp.gauge"} | .properties += {story: $s, name: $n, value: $v, unit: $u, direction: $dr, target: $t, readable: true,
-            success_met: (if $dr == "up" then $precise >= $t else $precise <= $t end)}
+        jq -c --arg n "$name" --arg s "$sid" --arg u "$unit" --arg dr "$dir" --argjson t "$tj" --argjson v "$v" --argjson precise "$precise" --arg p "$pivot" \
+          '. + {event: "revamp.gauge"} | .properties += {story: $s, name: $n, value: $v, unit: $u, direction: $dr, target: $t, readable: true}
+          | (if ($t | type) == "number" then .properties.success_met = (if $dr == "up" then $precise >= $t else $precise <= $t end) else . end)
           | (if $p == "-" then . else .properties.pivot_met = (if $dr == "up" then $precise < ($p | tonumber) else $precise > ($p | tonumber) end) end)' <<<"$base" >>"$raw"
         continue
       fi
     fi
-    jq -c --arg n "$name" --arg s "$sid" --arg u "$unit" --arg dr "$dir" --argjson t "$target" \
+    jq -c --arg n "$name" --arg s "$sid" --arg u "$unit" --arg dr "$dir" --argjson t "$tj" \
       '. + {event: "revamp.gauge"} | .properties += {story: $s, name: $n, unit: $u, direction: $dr, target: $t, readable: false}' <<<"$base" >>"$raw"
   done <<<"${REVAMP_GAUGES:-$GAUGES}"
 

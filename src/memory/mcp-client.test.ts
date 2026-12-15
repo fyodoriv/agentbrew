@@ -21,12 +21,27 @@ describe("memory MCP client response parsing", () => {
     expect(id).toBe("abcdef0123456789");
   });
 
+  it("stops when a server ignores the page number", async () => {
+    const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
+    const memories = Array.from({ length: 100 }, (_, i) => ({ id: String(i), tags: ["test"] }));
+    let calls = 0;
+    const client = createFetchMemoryMcpClient({
+      fetchImpl: async () => {
+        if (++calls > 2) throw new Error("unexpected request");
+        return Response.json({ jsonrpc: "2.0", id: 1, result: { structuredContent: { memories } } });
+      },
+    });
+    await expect(client.tagMatch(["test"])).rejects.toThrow(/repeated/);
+    expect(calls).toBe(2);
+  });
+
   it("uses the mcp-memory-service 11.7 request schemas", async () => {
     const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
     const payloads: Array<Record<string, unknown>> = [];
     const client = createFetchMemoryMcpClient({
       fetchImpl: async (_input, init) => {
         payloads.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+        if (payloads.length === 1) return successResponse("[]");
         return successResponse("Memory stored successfully (hash: abcdef0123456789)");
       },
     });
@@ -50,6 +65,7 @@ describe("memory MCP client response parsing", () => {
         arguments: {
           tags: ["repo-docs", "repo:example"],
           tag_match: "all",
+          page: 1,
           page_size: 100,
         },
       },
@@ -100,6 +116,47 @@ describe("memory MCP client response parsing", () => {
     await expect(enabled.bootstrapProfileEnabled()).resolves.toBe(true);
   });
 
+  it("passes the bootstrap check only for a text that parses as a profile", async () => {
+    const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
+    const answer = (text: string) =>
+      createFetchMemoryMcpClient({ fetchImpl: async () => successResponse(text) }).bootstrapProfileEnabled();
+
+    // Upstream 12.9.0 answers an unknown tool with JSON text and no isError.
+    await expect(answer(JSON.stringify({ error: "Unknown tool: get_bootstrap_profile" }))).resolves.toBe(false);
+    await expect(answer("Unknown tool: get_bootstrap_profile")).resolves.toBe(false);
+    await expect(
+      answer("Error: insufficient_scope: tool 'get_bootstrap_profile' requires 'read' access"),
+    ).resolves.toBe(false);
+    await expect(answer("some text that is not a profile")).resolves.toBe(false);
+    // Upstream 12.9.0 returns this header-only text when profile generation raised.
+    await expect(
+      answer("=== BEHAVIORAL PROFILE (v1) ===\n\nNo data available yet.\n=== END PROFILE ==="),
+    ).resolves.toBe(false);
+    // Bootstrap disabled is also wrapped in the profile header upstream.
+    await expect(
+      answer(
+        "=== BEHAVIORAL PROFILE (v1) ===\n\nBootstrap disabled. Set MCP_BOOTSTRAP_ENABLED=true to enable.\n=== END PROFILE ===",
+      ),
+    ).resolves.toBe(false);
+  });
+
+  it("passes the bootstrap check for each upstream 12.9.0 formatter", async () => {
+    const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
+    const answer = (text: string) =>
+      createFetchMemoryMcpClient({ fetchImpl: async () => successResponse(text) }).bootstrapProfileEnabled();
+
+    // Claude formatter (default), with no learned rules yet.
+    await expect(
+      answer(
+        "=== BEHAVIORAL PROFILE (v1, generated 2026-12-15T10:00:00Z) ===\n\n## Meta-instruction\nRules with confidence < 0.7 are advisory.\n=== END PROFILE ===",
+      ),
+    ).resolves.toBe(true);
+    // Kiro formatter (MCP_BOOTSTRAP_FORMATTER=kiro).
+    await expect(
+      answer("# Bootstrap Profile (auto-generated)\n\n## Avoidances (past errors)\n❌ NEVER: x"),
+    ).resolves.toBe(true);
+  });
+
   it("supports in-place updates for pack reconciliation", async () => {
     const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
     const payloads: Array<Record<string, unknown>> = [];
@@ -134,6 +191,164 @@ describe("memory MCP client response parsing", () => {
     expect(parseMemoryIngestResult({ content: [{ type: "text", text: "Files processed: 1/1" }] })).toEqual({
       chunksStored: 0,
     });
+  });
+});
+
+function toolErrorResponse(text: string): Response {
+  return new Response(
+    JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text }], isError: true } }),
+    { status: 200 },
+  );
+}
+
+describe("memory MCP client tool errors (isError)", () => {
+  const ingestOptions = {
+    directoryPath: "/tmp/claude-project/memory",
+    fileExtensions: ["md"],
+    recursive: false,
+    memoryType: "reference",
+    chunkSize: 2_000,
+    tags: ["claude-project-memory"],
+  };
+
+  it("throws the tool text from every write call when the result has isError: true", async () => {
+    const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
+    const client = createFetchMemoryMcpClient({
+      fetchImpl: async () => toolErrorResponse("embedding model failed to load"),
+    });
+
+    await expect(client.memoryIngest(ingestOptions)).rejects.toThrow(
+      "memory_ingest failed: embedding model failed to load",
+    );
+    await expect(client.memoryStore("hello", ["pack:test"])).rejects.toThrow(
+      "memory_store failed: embedding model failed to load",
+    );
+    await expect(client.memoryUpdate("dead-id", "hello", ["pack:test"])).rejects.toThrow(
+      "memory_update failed: embedding model failed to load",
+    );
+    await expect(client.memoryDelete("dead-id")).rejects.toThrow(
+      "memory_delete failed: embedding model failed to load",
+    );
+  });
+
+  it("throws on read calls too, so an error never looks like an empty result", async () => {
+    const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
+    const client = createFetchMemoryMcpClient({ fetchImpl: async () => toolErrorResponse("database is locked") });
+
+    await expect(client.tagMatch(["pack:id:x"])).rejects.toThrow("memory_list failed: database is locked");
+    await expect(client.bootstrapProfileEnabled()).resolves.toBe(false);
+  });
+
+  it("reports a semantic duplicate as not stored and never adopts the similar memory", async () => {
+    const { createFetchMemoryMcpClient, MemoryStoreSimilarError } = await import("./mcp-client.js");
+    const tools: string[] = [];
+    const client = createFetchMemoryMcpClient({
+      fetchImpl: async (_input, init) => {
+        tools.push((JSON.parse(String(init?.body)) as { params: { name: string } }).params.name);
+        return toolErrorResponse(
+          "Error storing memory: Duplicate content detected (semantically similar to abcdef012345)",
+        );
+      },
+    });
+
+    const error = await client.memoryStore("hello", ["pack:test"]).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(MemoryStoreSimilarError);
+    expect((error as InstanceType<typeof MemoryStoreSimilarError>).similarTo).toBe("abcdef012345");
+    expect((error as Error).message).toBe("not stored (similar to abcdef012345)");
+    expect(tools).toEqual(["memory_store"]);
+  });
+
+  it("adopts no row when an exact duplicate search finds only a different memory", async () => {
+    const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
+    const tools: string[] = [];
+    const client = createFetchMemoryMcpClient({
+      fetchImpl: async (_input, init) => {
+        const params = (JSON.parse(String(init?.body)) as { params: { name: string } }).params;
+        tools.push(params.name);
+        if (params.name === "memory_store") {
+          return toolErrorResponse("Error storing memory: Duplicate content detected (exact match)");
+        }
+        return successResponse("=== Memory 1 ===\nContent: hello there, user note\nHash: deadbeef00112233\n");
+      },
+    });
+
+    await expect(client.memoryStore("hello", ["pack:test"])).resolves.toBeUndefined();
+    expect(tools).toEqual(["memory_store", "memory_search"]);
+  });
+
+  it("recovers an exact duplicate store by updating the existing row", async () => {
+    const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
+    const tools: string[] = [];
+    const client = createFetchMemoryMcpClient({
+      fetchImpl: async (_input, init) => {
+        const params = (JSON.parse(String(init?.body)) as { params: { name: string } }).params;
+        tools.push(params.name);
+        if (params.name === "memory_store") {
+          return toolErrorResponse("Error storing memory: Duplicate content detected (exact match)");
+        }
+        if (params.name === "memory_search") {
+          return successResponse("=== Memory 1 ===\nContent: hello\nHash: 0123456789abcdef0123\n");
+        }
+        return successResponse("Successfully updated memory metadata.");
+      },
+    });
+
+    await expect(client.memoryStore("hello", ["pack:test"])).resolves.toBe("0123456789abcdef0123");
+    expect(tools).toEqual(["memory_store", "memory_search", "memory_update"]);
+  });
+
+  it("keeps an earlier version when it adopts an exact duplicate that has no pack tag", async () => {
+    const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
+    const versioned: unknown[] = [];
+    const client = (tags: string) =>
+      createFetchMemoryMcpClient({
+        fetchImpl: async (_input, init) => {
+          const params = (
+            JSON.parse(String(init?.body)) as { params: { name: string; arguments: Record<string, unknown> } }
+          ).params;
+          if (params.name === "memory_store") {
+            return toolErrorResponse("Error storing memory: Duplicate content detected (exact match)");
+          }
+          if (params.name === "memory_search") {
+            return successResponse(`=== Memory 1 ===\nContent: hello\nHash: 0123456789abcdef0123\nTags: ${tags}\n`);
+          }
+          versioned.push(params.arguments.versioned);
+          return successResponse("Successfully updated memory metadata.");
+        },
+      });
+
+    await client("user-note").memoryStore("hello", ["pack:id:example"]);
+    await client("pack:id:example, pack:record:one").memoryStore("hello", ["pack:id:example"]);
+    expect(versioned).toEqual([true, false]);
+  });
+
+  it("throws on upstream 12.9.0 plain-text write failures that carry no isError flag", async () => {
+    const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
+    const answer = (text: string) => createFetchMemoryMcpClient({ fetchImpl: async () => successResponse(text) });
+
+    await expect(
+      answer("Failed versioned update: Memory dead-id not found").memoryUpdate("dead-id", "x", []),
+    ).rejects.toThrow("memory_update failed: Failed versioned update: Memory dead-id not found");
+    await expect(
+      answer("Failed to update memory metadata: Memory not found").memoryUpdate("dead-id", "x", [], {
+        versioned: false,
+      }),
+    ).rejects.toThrow("memory_update failed");
+    await expect(answer("Error: database is locked").memoryDelete("live-id")).rejects.toThrow(
+      "memory_delete failed: Error: database is locked",
+    );
+    await expect(answer("Error: Directory not found: /tmp/x").memoryIngest(ingestOptions)).rejects.toThrow(
+      "memory_ingest failed",
+    );
+  });
+
+  it("reports a delete of a row that is already gone as not deleted, without throwing", async () => {
+    const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
+    const client = createFetchMemoryMcpClient({
+      fetchImpl: async () => successResponse("Error: Memory not found: dead-id"),
+    });
+
+    await expect(client.memoryDelete("dead-id")).resolves.toBe(false);
   });
 });
 

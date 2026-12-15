@@ -74,9 +74,9 @@ overlays and their `catalog-overlay.yaml` merge.)
    # For company plugin content, run the core's plugin checks.
    agentbrew plugin test <plugin-checkout>
 
-   # Generic entries: tests run on hosted CI only (hook block-local-tests).
+   # Generic entries: no ad hoc tests (hook block-local-tests).
    # Count `npx vitest run src/catalog/catalog.test.ts` as passed only when
-   # CI ran it green on your head commit. Locally:
+   # `local-gate` or CI is green on your head commit. Locally:
    npx tsc --noEmit && npm run lint:changed
    ```
 

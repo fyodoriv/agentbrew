@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `agentbrew init` no longer wipes a source's index when it cannot read the
+  source. A missing local folder, or a `git --version` probe that fails or
+  times out, now shows as a failed source. Its last items and index time stay
+  as they were, so `install --from` still finds its skills (#2008).
+
+- `agentbrew rules remove` and catalog rule refresh no longer delete your
+  text after the last catalog rule. A rule block now ends at the next heading
+  or `<!--` marker, and one shared function sets the bounds for read, remove,
+  and refresh. Refresh replaces the block in place, and an unedited rule
+  followed by your own sections now refreshes instead of being kept (#2007).
+
 - Sync no longer takes over a command or agent file you edited. The legacy
   `Exec(`/`Shell(` → `Bash(` migration now changes only the permission keys of
   the frontmatter (`allowed-tools`, `tools`, `permissions`), never prose or code
@@ -21,7 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - run-goal retro: a met goal may close with zero skill edits
   (`<skill>: goal met, no edit`). A low-severity learning goes into one
   machine-local weekly batch file (`<skill>: weekly batch`), shipped as one
-  PR per repo a week, not one commit per goal. The `goal-retro-before-stop`
+  PR per skill. The eval lint blocks another eval-only change for that
+  skill for seven days (#2042). The `goal-retro-before-stop`
   hook accepts both lines. `watch-issues` holds agent-filed issues until the
   owner's weekly triage adds the `triaged` label.
 - Merge approval: a PR that needs the owner's review or approval gets a
@@ -40,6 +52,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Automatic releases: after every check on `main` passes, the `Release on need`
+  workflow tags and releases `main` when a `feat`, `fix`, `perf` or breaking
+  commit landed since the last tag. It attaches the package build and the
+  `agentbrew-hook` archives, and updates the `fyodoriv/homebrew-tap` formulae
+  (`agentbrew` and `agentbrew-hook`) when its token is set. See README
+  "Releases".
+- `agentbrew-hook`, a native entry point for agent hooks
+  (`rust/agentbrew-hook/`). `agentbrew-hook run <id>` starts the deployed
+  hook script `<id>.sh` with the same stdin, output and exit code as a direct
+  `bash` call. Each automatic release carries it, so
+  `brew install fyodoriv/tap/agentbrew-hook` installs it (macOS on Apple
+  silicon, Linux on x86-64). Sync still writes `bash` hook commands.
+  See `docs/hook-protocol.md` "Native entry point" (#2040, #2085).
 - Org log sink: `~/.config/agentbrew/telemetry-sink.json` routes telemetry events
   to a Splunk HEC endpoint or a local file instead of PostHog, with managed
   consent and optional forwarding of agentbrew's own error log lines.
@@ -47,6 +72,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Removed
 
+- The manual release path: the `Auto-release` workflow, `npm run release`
+  and `npm run publish:latest`. Releases no longer commit a version bump to
+  `main`; the tag is the version. npm stays frozen.
 - The `learn-project` skill, its `stage-learn-sources` script, and its guide
   moved to careerbrew, which keeps study state across days (spaced reviews,
   retests, mastery). A guard test keeps them out of agentbrew.

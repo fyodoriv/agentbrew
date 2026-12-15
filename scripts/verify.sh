@@ -106,6 +106,7 @@ source_only_step() {
       local artifact
       artifact="$(/usr/bin/find . -maxdepth 1 -type f -name '=*' -print -quit)" || return 1
       [ -z "$artifact" ] || return 1
+      [ ! -e docs/plans ] && [ ! -L docs/plans ] || return 1
       tools="basename sed"
       ;;
     "lint-tasks node scripts/lint-tasks-stability.mjs TASKS.md")
@@ -253,7 +254,7 @@ plan_file="$metrics_dir/.gate-plan"
 if [ -n "${VERIFY_PLAN:-}" ]; then cp "$VERIFY_PLAN" "$plan_file"; else default_plan >"$plan_file"; fi
 while read -r -a line; do
   [ "${#line[@]}" -gt 1 ] || continue
-  # Hosted Linux runs the hook suite in the sibling job required by linux-gate.
+  # Hosted Linux runs the hook suite in its own job, "Linux hook fixtures".
   if [ "${1:-}" = --without-hook-fixtures ] && [ "${line[0]}" = hook-fixtures ]; then continue; fi
   step "${line[@]}" </dev/null
 done <"$plan_file"

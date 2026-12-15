@@ -497,7 +497,7 @@ skills:
     category: workflow
     recommended: false
 
-  # Tool hunt: measured recipe and benchmark in docs/plans/tool-hunt-benchmark.md.
+  # Tool hunt: measured 2026-12-04; qualified GitHub repository search hit 14/14 accepted tools.
   - name: search-first
     description: "Find an existing open-source tool, package, MCP server, or skill before writing custom code, then adopt, extend, or build. Use when the user asks to find a tool that does X or you are about to write a utility. Don't use for one-line local fixes."
     source: affaan-m/ECC
@@ -1260,7 +1260,7 @@ skills:
     recommended: false
 
   - name: ce-work
-    description: "Execute a plan or concrete work prompt end-to-end from docs/plans, a spec path, or a clear build request."
+    description: "Execute a plan or concrete work prompt end-to-end from a plan issue, a spec path, or a clear build request."
     source: EveryInc/compound-engineering-plugin
     category: workflow
     recommended: false
@@ -1546,7 +1546,7 @@ mcp_servers:
   - name: context7
     description: "Live library/framework docs via @upstash/context7-mcp — works without an API key up to the free monthly quota; a free key from context7.com/dashboard raises it. Deploys to every MCP-capable agent through agentbrew sync."
     command: npx
-    args: ["-y", "@upstash/context7-mcp@latest"]
+    args: ["-y", "@upstash/context7-mcp@4.9.9"]
     category: docs
     recommended: true
     smokeCall:
@@ -1667,9 +1667,9 @@ mcp_servers:
     # start; the stable channel is faster and already present on dev machines.
     # Orthogonal to `--isolated` (which controls the profile, not the binary),
     # so the multi-agent collision fix above still holds.
-    args: ["-y", "@playwright/mcp@latest", "--isolated", "--browser", "chrome"]
+    args: ["-y", "@playwright/mcp@0.0.87", "--isolated", "--browser", "chrome"]
     category: browser
-    recommended: true
+    recommended: false
     smokeCall:
       tool: browser_console_messages
       arguments:
@@ -1681,9 +1681,9 @@ mcp_servers:
   - name: chrome-devtools
     description: "Google ChromeDevTools team's official MCP — Lighthouse audits, performance traces, accessibility tree, live DOM, console errors, network logs. Bundles MCP + Skills."
     command: npx
-    args: ["-y", "chrome-devtools-mcp@latest", "--isolated"]
+    args: ["-y", "chrome-devtools-mcp@1.16.0", "--isolated"]
     category: browser
-    recommended: true
+    recommended: false
     smokeCall:
       tool: list_pages
     probe: fast
@@ -1692,7 +1692,7 @@ mcp_servers:
   - name: shadcn-mcp
     description: "shadcn/ui MCP server (CLI 3.0, zero-config) — browse, search, view, and install components from any shadcn-compatible registry via natural language. May 2026 added registry include + validate."
     command: npx
-    args: ["-y", "shadcn@latest", "mcp"]
+    args: ["-y", "shadcn@4.24.1", "mcp"]
     category: design
     recommended: true
     smokeCall:
@@ -1737,14 +1737,14 @@ mcp_servers:
   - name: filesystem
     description: Sandboxed file read/write with security controls
     command: npx
-    args: ["-y", "@modelcontextprotocol/server-filesystem@latest", "${HOME}"]
+    args: ["-y", "@modelcontextprotocol/server-filesystem@2.4.3", "${HOME}"]
     category: development
     recommended: false
 
   - name: sentry
     description: "Error tracking and performance monitoring — issues, events, releases. 173★."
     command: npx
-    args: ["-y", "@sentry/mcp-server@latest"]
+    args: ["-y", "@sentry/mcp-server@4.8.0"]
     env:
       SENTRY_AUTH_TOKEN: "${SENTRY_AUTH_TOKEN}"
     category: observability
@@ -1762,7 +1762,7 @@ mcp_servers:
   - name: splunk
     description: "Official Splunk MCP — execute SPL queries, natural-language search, index metadata, knowledge objects. RBAC enforced."
     command: npx
-    args: ["-y", "mcp-remote@latest", "${SPLUNK_MCP_URL}", "--header", "Authorization: Bearer ${SPLUNK_TOKEN}"]
+    args: ["-y", "mcp-remote@0.18.1", "${SPLUNK_MCP_URL}", "--header", "Authorization: Bearer ${SPLUNK_TOKEN}"]
     env:
       NODE_TLS_REJECT_UNAUTHORIZED: "0"
     category: observability
@@ -1795,7 +1795,7 @@ mcp_servers:
   - name: jenkins
     description: "Jenkins CI/CD — trigger builds, check status, stream logs, manage pipelines. Enterprise-grade with caching and retry logic."
     command: npx
-    args: ["-y", "@ashwinighuge/jenkins-mcp-server@latest"]
+    args: ["-y", "@ashwinighuge/jenkins-mcp-server@1.0.7"]
     env:
       JENKINS_URL: "${JENKINS_URL}"
       JENKINS_USER: "${JENKINS_USER}"
@@ -1831,7 +1831,7 @@ mcp_servers:
   - name: postgres
     description: Direct Postgres database access — natural-language SQL queries, schema exploration
     command: npx
-    args: ["-y", "@modelcontextprotocol/server-postgres@latest"]
+    args: ["-y", "@modelcontextprotocol/server-postgres@0.6.2"]
     category: database
     recommended: false
 
@@ -1840,7 +1840,7 @@ mcp_servers:
   - name: brave-search
     description: "Privacy-first web search — current results without tracking"
     command: npx
-    args: ["-y", "@modelcontextprotocol/server-brave-search@latest"]
+    args: ["-y", "@modelcontextprotocol/server-brave-search@0.6.2"]
     env:
       BRAVE_API_KEY: "${BRAVE_API_KEY}"
     category: search
@@ -1860,7 +1860,7 @@ mcp_servers:
   - name: tinyfish
     description: "Live-web layer — Search/Fetch/Browser/Agent in one MCP. Stealth Chromium, anti-bot, structured outputs. Hosted SaaS; complementary to local playwright."
     command: npx
-    args: ["-y", "mcp-remote", "https://agent.tinyfish.ai/mcp"]
+    args: ["-y", "mcp-remote@0.18.1", "https://agent.tinyfish.ai/mcp"]
     env:
       TINYFISH_API_KEY: "${TINYFISH_API_KEY}"
     category: web
@@ -1901,14 +1901,14 @@ mcp_servers:
   - name: sequential-thinking
     description: Step-by-step reasoning for complex problem solving
     command: npx
-    args: ["-y", "@modelcontextprotocol/server-sequential-thinking@latest"]
+    args: ["-y", "@modelcontextprotocol/server-sequential-thinking@2.2.1"]
     category: reasoning
     recommended: false
 
   - name: memory
     description: "Local-first semantic memory for agents — SQLite-vec, ONNX embeddings, BM25/vector hybrid retrieval, RRF fusion, and autonomous consolidation."
     command: uvx
-    args: ["--system-certs", "--from", "mcp-memory-service[sqlite]", "memory", "server"]
+    args: ["--system-certs", "--from", "mcp-memory-service[sqlite]==12.9.0", "memory", "server"]
     env:
       MCP_MEMORY_STORAGE_BACKEND: sqlite_vec
       MCP_HYBRID_FUSION_METHOD: rrf
@@ -1940,7 +1940,7 @@ mcp_servers:
   - name: mempalace
     description: "Local-first AI memory MCP — verbatim conversation storage, ChromaDB semantic search, 29 tools. 49k★. Run `mempalace init <path>` before first use. Overlaps openviking; pick one."
     command: uvx
-    args: ["mempalace"]
+    args: ["mempalace@3.12.0"]
     category: memory
     recommended: false
     note: "Run `mempalace init ~/.mempalace` once before first use to seed the local store."
@@ -2046,6 +2046,8 @@ rules:
       subagent checks the exact text, live facts, conversation members and who must act.
       Save or show only after APPROVED; judge edits again. A review ask needs a
       functional judge PASS for every feature, with no FAIL.
+      If the draft describes or proposes a new test suite, manifest, script, or CI step,
+      reject it when an existing one can do the job.
       Use review-pr/references/draft-judge.md for the judge procedure.
 
   - name: recommended-option-first
@@ -2064,10 +2066,21 @@ rules:
     category: workflow
     recommended: false
     content: |
-      In a chat thread or channel, never post a second message in a row when
-      your own last message there is under 24 hours old. Edit that message to
-      merge the new content, or delete it and post one merged message. This is
-      the chat twin of one comment per place on a PR.
+      In a chat thread or channel, merge a same-day update into your own last
+      message under 24 hours old if readers have yet to act. This avoids a
+      second message in a row. When the rules allow direct editing and the
+      user authorized the exact change, make the approved edit yourself.
+      If an edit is unavailable and the user authorizes both actions, perform
+      the approved deletion and post one merged message yourself. Apply any
+      stricter draft rule.
+
+      Prepare a new draft for review if a reader already acted on the last
+      message, such as approving it, answering it, or completing the ask.
+      For a nudge or follow-up on a later calendar day in the user's timezone,
+      prepare a new draft even if the original is under 24 hours old. The draft judge
+      rejects an edit in either case. Verify the message date and reader
+      activity before choosing an edit. Use the existing send approval rules
+      for the new message.
 
   - name: chat-drafts-only
     description: "Keep chat sends with the user and save approved drafts for them."
@@ -2098,6 +2111,7 @@ rules:
       nothing visible is a FAIL unless its stated behavior explains that result.
       Give PASS or FAIL per feature with a screenshot or transcript. Fix every FAIL
       and judge again. Green build checks alone do not prove functionality.
+      Reject a new test suite, manifest, script, or CI step when an existing one can do the job.
       Follow review-pr/references/feature-readiness.md.
 
   - name: pr-evidence-labels
@@ -2151,15 +2165,35 @@ rules:
     content: |
       For every feature, fix, POC, spike, or research result, follow this order:
       Gate 1: an independent functional judge checks live evidence for every feature.
+      The judge rejects a new test suite, manifest, script, or CI step when an existing one can do the job.
       Gate 2: show the user a proof page with actual screenshots, raw responses,
       console or log lines, PR and check links, a plain explanation, what is real or
       mocked, and what remains unproven. Verify subagent claims against raw proof;
       drop or mark unproven claims that the proof does not support.
+      Show the judge's check of any new test suite, manifest, script, or CI step on that page.
       Scrub secrets, credentials, and private payloads before sharing proof.
       Gate 3: only after the user approves in chat, involve other people. Save no draft
       message, review ask, demo, status report, ticket comment or post about results
       for other people before Gate 2 passes. Then follow the agreed audience order;
       each audience step needs the user's OK. A judged draft does not waive Gate 2.
+
+  - name: status-footer
+    description: "End messages with live work, watched answers, and the next user action."
+    category: workflow
+    recommended: false
+    content: |
+      End every message to the user with a status footer. Use the user's
+      configured footer when they have one. Otherwise use these lines:
+      Still running: name each active job and what it waits for.
+      Watching: name each thread, pull request, document, or person you watch.
+      Say how you check and when the next check runs. Examples include a
+      monitor, a scheduled check, and a per-turn check.
+      Needed from you: name the exact action, or say nothing is needed.
+      Use "nothing" for an empty line. Check each listed job and watch live.
+      For a pending answer, check replies and reactions on your request.
+      A clear reply or reaction from the person asked counts as an answer.
+      A status judge fails a missing footer, an invented watch, or a
+      blocker the person has already answered.
 
   - name: memory-first-research
     description: "Use shared recall and save dated research. Don't use for context-free deterministic CLI actions."
@@ -2171,8 +2205,8 @@ rules:
       with a non-empty semantic query. Prefer current, dated findings and source
       links over stale recall. If memory is unconfigured, state that scope.
 
-      If configured recall fails, report "shared memory unavailable", name the
-      failed tool, and block context-dependent work until memory is repaired.
+      On recall timeout, retry once. If recall fails, name the failed tool,
+      report "shared memory unavailable" and continue from current sources.
       A deterministic CLI action can still run locally without a model.
 
       After research, store dated, reusable findings with their source links.
@@ -2196,7 +2230,7 @@ rules:
     recommended: true
     rationale: "The single most effective quality gate. Prevents shipping broken code."
     content: |
-      Run tests before each commit; use red/green TDD for bugs. See shared-rules **## Verification**.
+      Run tests before each commit, or on hosted CI where the repo says so. Use red/green TDD for bugs. See shared-rules **## Verification**.
 
   - name: minimal-changes
     description: Prefer minimal, focused edits
@@ -2268,7 +2302,7 @@ rules:
     description: "Require a tool-neutral attribution footer on every agent-authored prose posted under the user's account"
     category: collaboration
     recommended: true
-    rationale: "Readers shouldn't have to guess whether a human or an agent wrote a Slack message, PR comment, commit, or Jira ticket posted under the user's name. A small tool-neutral footer disambiguates up-front without binding the user's identity to whichever specific agent happened to run the command (Devin, Windsurf, Claude, etc.)."
+    rationale: "Readers shouldn't have to guess whether a human or an agent wrote a Slack message, PR comment, commit, or Jira ticket posted under the user's name. A small tool-neutral footer disambiguates up-front without binding the user's identity to whichever specific agent happened to run the command."
     content: |
       Agent-authored public prose under the user's account ends with:
           ---
@@ -2276,5 +2310,5 @@ rules:
 
       Required on GitHub PR descriptions/comments/reviews, Jira/Slack/email, and commit message bodies; omit code, titles, subjects, local notes.
 
-      NO TOOL-SPECIFIC ATTRIBUTION: never `Generated with [Devin]`, `Co-Authored-By: Devin`, or any tool-specific footer.
+      No tool-specific attribution: this footer replaces `Generated with [<tool>]`, `Co-Authored-By: <model or tool>`, and any other tool footer, including ones a harness suggests.
 

@@ -17,7 +17,7 @@ check() { # expected-exit command [cwd] [env assignment]
   local input got
   input=$(jq -nc --arg c "$2" --arg d "${3:-$CHECKOUT}" '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$c},cwd:$d}')
   if [ -n "${4:-}" ]; then
-    echo "$input" | env "$4" bash "$SCRIPT" >/dev/null 2>&1; got=$?
+    env "$4" bash "$SCRIPT" <<<"$input" >/dev/null 2>&1; got=$?
   else
     echo "$input" | bash "$SCRIPT" >/dev/null 2>&1; got=$?
   fi
@@ -54,7 +54,8 @@ for c in "npm run lint" "npm run lint:changed" "npx tsc --noEmit" "npm run typec
          "ls | xargs rg vitest" "find . -exec rg vitest {} +" "npm exec biome check src" \
          "pnpm dlx prettier ." "npx -c 'tsc --noEmit'" "git commit -m 'npm test'" \
          "echo 'npm test' | xargs echo" "vitest --version" "npx vitest list" \
-         "bash hooks/checks/block-local-tests.test.sh" "gh pr checks 1 --watch" "npm run verify:build-pipeline" "yarn biome check src"; do
+         "bash hooks/checks/block-local-tests.test.sh" "gh pr checks 1 --watch" "npm run verify:build-pipeline" "yarn biome check src" \
+         "bash scripts/local-gate.sh 2076" "scripts/local-gate.sh 2076 --repo fyodoriv/agentbrew"; do
   check 0 "$c"
 done
 
@@ -70,7 +71,7 @@ check 2 "AGENTBREW_ALLOW_LOCAL_TESTS=1 npm test"
 
 # The block message points at a CI watch by run ID, not a racy PR-checks watch.
 msg=$(jq -nc --arg d "$CHECKOUT" '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:"npm test"},cwd:$d}' | bash "$SCRIPT" 2>&1 >/dev/null)
-for want in 'gh run list --repo fyodoriv/agentbrew --workflow CI --commit "$(git rev-parse HEAD)"' \
+for want in 'bash scripts/local-gate.sh <pr-number>' 'gh run list --repo fyodoriv/agentbrew --workflow CI --commit "$(git rev-parse HEAD)"' \
             'ci-watch-fail-fast.sh <run-id> --repo fyodoriv/agentbrew'; do
   grep -Fq -- "$want" <<<"$msg" || { echo "FAIL: block message lacks: $want"; FAIL=1; }
 done

@@ -14,7 +14,8 @@ is the user manual. `CLAUDE.md` links here. Docs map: [`docs/README.md`](docs/RE
 
 Run every command from the repo root.
 
-Tests run on CI ([opt-out](docs/ci.md#tests-run-on-hosted-ci-only)).
+PRs merge on the [hosted full gate](docs/ci.md#the-hosted-full-gate-is-the-merge-check)
+(Linux; [perf](docs/agent-perf.md)); `local-gate` is optional.
 
 | Task | Command |
 |---|---|
@@ -27,10 +28,11 @@ Tests run on CI ([opt-out](docs/ci.md#tests-run-on-hosted-ci-only)).
 | Task queue lint | `node scripts/lint-tasks-stability.mjs TASKS.md` |
 | Hook fixtures | `bash scripts/run-hook-fixtures.sh` |
 | Inner-loop gate (what the diff can break); may say `merge-ready` | `npm run verify:changed` |
-| Full gate, background (CI per PR; `NO_CACHE=1` runs all) | `heavy-run --no-pause npm run verify` |
+| Full gate, background (`NO_CACHE=1` runs all) | `heavy-run --no-pause npm run verify` |
+| Optional local PR gate | `bash scripts/local-gate.sh <pr>` |
 | Repo checkup (doctor, gate, metrics, speed, audit) | `npm run checkup` |
 | Install e2e (scratch HOME) | `npm run test:install-e2e` (gates run it on install paths) |
-| Build | `npm run build` ([native receipts](docs/plans/source-build-prebuilt-764.md)) |
+| Build | `npm run build` |
 | Metrics with goal and pivot | `bash scripts/metrics.sh` |
 | Speed gate | `npm run perf:gate` |
 
@@ -50,6 +52,7 @@ Tests run on CI ([opt-out](docs/ci.md#tests-run-on-hosted-ci-only)).
 | Change default models | `src/sync/model-sync.ts` | README "Agentfile" |
 | Change context-budget measurement | `src/measure/` | README "Context budget measurement" |
 | Add or close a task | a GitHub issue (`scripts/add-task.sh`); no `TASKS.md` | [`docs/task-backend-contract.md`](docs/task-backend-contract.md) |
+| Plan a multi-PR change | a GitHub issue labelled `plan` (no plan files) | none |
 | Change a leak or privacy gate | `src/oss/no-internal-refs.test.ts` | [`SECURITY.md`](SECURITY.md) |
 | Add a docs test | `src/docs/*.test.ts` | [`docs/README.md`](docs/README.md) |
 
@@ -84,14 +87,10 @@ Windsurf and Devin were removed: keep them out ([note](README.md#supported-agent
 ## Gotchas
 
 - Quota sprint: confirm stop before relaunch.
-
-- Test rule [rewrite/removal order](docs/plans/trusted-rule-rewrite-provenance.md).
+- Test rule rewrites before removals; keep manual edits.
 - [Hosts](docs/support-matrix.md), [owners](docs/skill-directories.md), [headless](docs/shared-memory-research.md#headless-session-save).
-
-- [CI](docs/ci.md): Linux drafts, macOS on ready. One manual repro/branch. [Perf](docs/agent-perf.md).
 - Develop in a worktree under `~/apps/tooling/wt/` (not `.wt/`: vitest skips it).
-  A symlinked `node_modules` breaks `src/cli.test.ts`.
-- `src/cli.test.ts` can time out under load; re-run it.
+  A symlinked `node_modules` breaks `src/cli.test.ts`; under load it can time out (re-run it).
 - A test that creates this repo's `TASKS.md` fails (`vitest.tasks-guard.ts`); stub writers such as `writeFollowups`.
 - Each test file gets a scratch `HOME` and scrubbed `AGENTBREW_*`/`NO_CACHE` env (`vitest.isolated-home.ts`). It fails on writes to the real `~/.config/agentbrew` or `~/.claude`, and on new repo files. Instructions sync writes `context/*.md` under `AGENTBREW_DIR`, so never point it at the repo root in a test; use a scratch copy (`scratchRepoRoot()` in `src/integration.test.ts`).
 - The owner's global gitignore lists `TASKS.md`. Fixture git repos need `GIT_CONFIG_GLOBAL=/dev/null`; store templates as `*.template.md`.
@@ -99,11 +98,10 @@ Windsurf and Devin were removed: keep them out ([note](README.md#supported-agent
 - In the agent sandbox, ssh, `gh` TLS, `.git/config` writes, tsx IPC, and hook-fixture `mktemp` fail; run them outside it (`$TMPDIR` differs).
 - A fake tool first on `PATH` in a test needs `BASH_ENV` and `ENV` deleted from the child env (the host `BASH_ENV` re-adds dotfiles shims).
 - `jks-js` is a local stub (`scripts/stubs/jks-js`) that keeps the unpatched `node-forge` out until upstream fixes it.
-- [Catalog builds](docs/plans/retire-usage-tips.md#cached-reader-recurrence); [pull](README.md#selected-pull-modules).
-- Per-user schedulers: `src/core/`, fakes; [queue handoff](docs/plans/scheduled-repair-queue-admission.md).
+- Catalog builds: `dist/` templates can hold stale helpers; rebuild before sync. [Pull](README.md#selected-pull-modules).
+- Per-user schedulers: `src/core/`, fakes; queued repair refuses inherited `HEAVY_RUN_HELD`.
 - PR hooks match `gh pr` even inside heredocs; write hook test input with the Write tool.
-- Hook scripts run under macOS `/bin/bash` 3.2 (no `${var,,}`). Put long jq programs in `hooks/lib/*.jq`. Write a JSON default as `"${INPUT:-{\}}"`; `scripts/lint-security.sh` rejects `"${INPUT:-{}}"`.
-- Use `hook_python` for Python.
+- Hook scripts run under macOS `/bin/bash` 3.2 (no `${var,,}`). Put long jq programs in `hooks/lib/*.jq`. Write a JSON default as `"${INPUT:-{\}}"`; `scripts/lint-security.sh` rejects `"${INPUT:-{}}"`. Use `hook_python` for Python.
 - Install e2e is scratch-only (`sandbox-exec`). Register new install paths in `scripts/install-e2e-if-needed.sh`.
 - `.agents/requirements.yaml` maps each new-project area to the files that meet it. Change a mapped file, keep the map true.
 - `gh auth token` returns an env `GITHUB_TOKEN`/`GH_TOKEN` before its keyring; `resolveEnvVar` strips both so the keyring wins. Tests stub `gh` on `PATH`.
@@ -121,7 +119,7 @@ Windsurf and Devin were removed: keep them out ([note](README.md#supported-agent
    `bash -c 'source ~/.config/oss-readiness/oss-readiness.env; git diff origin/main | grep -icE -- "$OSS_READINESS_INTERNAL_PATTERN"'` must print `0`.
 4. Commit with a conventional header and the pre-registered hypothesis in the body.
 5. Open a PR with `## Summary`, `## Details`, `## Docs`, a [prediction](docs/ci.md#pre-registration), and `## Visual proof` (a terminal transcript).
-6. When every hosted check is green, squash-merge. Run the [file coverage check](docs/ci.md#check-a-squash-merge) from `/ship-it` after each merge. Verify its result before removing the worktree and branch.
+6. When all hosted checks are green, squash-merge. Run the [file coverage check](docs/ci.md#check-a-squash-merge) from `/ship-it` after each merge. Verify its result before removing the worktree and branch.
 
 ## Docs upkeep
 

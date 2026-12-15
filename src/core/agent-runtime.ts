@@ -20,7 +20,7 @@ export interface AgentRuntime {
   desktopInstalled?: boolean;
 }
 
-function findExecutable(binary: string, path: string): string | undefined {
+export function findExecutable(binary: string, path: string): string | undefined {
   for (const directory of path.split(delimiter)) {
     if (!directory) continue;
     const candidate = join(directory, binary);

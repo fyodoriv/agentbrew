@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import chalk from "chalk";
 import yaml from "js-yaml";
@@ -19,8 +19,16 @@ import { sweepPlaywrightIsolated } from "./mcp/playwright-isolated-sweep.js";
 import { sweepMcpConfigs } from "./mcp/resilient-sweep.js";
 import { COMMANDS_DIR, SHARED_RULES_PATH } from "./paths.js";
 import {
+  lintRuleConflicts,
+  REPO_GUIDE_BYTE_BUDGET,
+  type RuleSource,
+  readRuleSource,
+  unmanagedText,
+} from "./rules-conflict-lint.js";
+import {
   DEPLOYED_RULES_FILE_CHAR_BUDGET,
   findSharedRulesBloat,
+  GLOBAL_INSTRUCTIONS_BYTE_BUDGET,
   projectedDeployedRulesSize,
   SHARED_RULES_GROWTH_CHAR_THRESHOLD,
   type SharedRulesBloatFinding,
@@ -34,7 +42,12 @@ import {
   estimateTokens,
   measureSections,
 } from "./sync/instructions-content.js";
-import { getInstructionsSourcePath } from "./sync/instructions-sync.js";
+import {
+  getCanonicalInstructionsPath,
+  getInstructionsSourcePath,
+  inspectInstructionsPath,
+} from "./sync/instructions-sync.js";
+import { getRulesFileTargets } from "./sync/rules-sync.js";
 import { getSkillSources } from "./sync/skills-sync.js";
 import { AGENT_DEFINITIONS } from "./types.js";
 import { ICON_ERROR, ICON_INFO, ICON_SUCCESS, ICON_WARNING } from "./ui/output.js";
@@ -102,6 +115,28 @@ function lintAgentsMd(): { errors: number } {
   }
   console.error(`  ${ICON_ERROR} AGENTS.md — not found at ${agentsMdPath}`);
   return { errors: 1 };
+}
+
+function lintGlobalInstructionBytes(): number {
+  let errors = 0;
+  const seen = new Set<string>();
+  const state = loadState();
+  if (state && !Array.isArray(state.agents)) return 0; // lintStateYaml reports malformed state.
+  for (const { agentName, expandedPath } of getRulesFileTargets(state)) {
+    if (seen.has(expandedPath)) continue;
+    seen.add(expandedPath);
+    try {
+      const file = statSync(expandedPath, { throwIfNoEntry: false });
+      if (!file || file.size <= GLOBAL_INSTRUCTIONS_BYTE_BUDGET) continue;
+      console.error(
+        `  ${ICON_ERROR} ${agentName} global instructions: ${file.size} bytes > ${GLOBAL_INSTRUCTIONS_BYTE_BUDGET}. Move detailed rules into on-demand skills.`,
+      );
+    } catch {
+      console.error(`  ${ICON_ERROR} Cannot measure ${agentName} global instructions`);
+    }
+    errors++;
+  }
+  return errors;
 }
 
 /** Validate catalog.yaml is valid YAML. */
@@ -442,6 +477,48 @@ function lintSharedRules(): { errors: number; warnings: number } {
   }
 }
 
+/** Agent rules files that are separate files, not links to the canonical one. */
+function separateInstructionCopies(
+  canonical: RuleSource,
+  canonicalPath: string,
+): { canonical: RuleSource; copy: RuleSource }[] {
+  const files = [...new Set(AGENT_DEFINITIONS.map((agent) => agent.rulesFile).filter((f): f is string => !!f))];
+  return files
+    .filter((file) => inspectInstructionsPath(expandHome(file), canonicalPath) === "separate")
+    .map((file) => readRuleSource(file))
+    .filter((copy): copy is RuleSource => !!copy && unmanagedText(copy.content) !== "")
+    .map((copy) => ({ canonical, copy }));
+}
+
+/**
+ * One owner per rule: duplicates, one-owner topics, missing paths, retired
+ * names, byte budgets, and drift between deployed copies. See
+ * docs/rule-ownership.md.
+ */
+export function lintRuleOwnership(cwd = process.cwd()): { errors: number; warnings: number } {
+  console.log("");
+  console.log(chalk.bold("Rule conflicts\n"));
+  const canonicalPath = getCanonicalInstructionsPath();
+  const canonical = readRuleSource(canonicalPath, { budgetBytes: GLOBAL_INSTRUCTIONS_BYTE_BUDGET, homePaths: true });
+  const sources: RuleSource[] = canonical ? [canonical] : [];
+  const repoGuide = readRuleSource(join(cwd, "AGENTS.md"), { budgetBytes: REPO_GUIDE_BYTE_BUDGET, repoRoot: cwd });
+  if (repoGuide && resolve(repoGuide.path) !== canonicalPath) sources.push(repoGuide);
+  const copies = canonical ? separateInstructionCopies(canonical, canonicalPath) : [];
+  if (sources.length === 0) {
+    console.log(`  ${chalk.dim("○")} no deployed instructions found`);
+    return { errors: 0, warnings: 0 };
+  }
+  const findings = lintRuleConflicts(sources, { copies });
+  if (findings.length === 0) {
+    console.log(`  ${ICON_SUCCESS} ${sources.length + copies.length} file(s): each rule has one owner`);
+    return { errors: 0, warnings: 0 };
+  }
+  for (const f of findings) {
+    console.error(`  ${ICON_ERROR} ${f.path}${f.line ? `:${f.line}` : ""} [${f.ruleId}] ${f.message}`);
+  }
+  return { errors: findings.length, warnings: 0 };
+}
+
 /** Validate skill sources are accessible. */
 function lintSkillSources(): void {
   console.log("");
@@ -643,6 +720,7 @@ export function lintCounts(): { errors: number; warnings: number } {
   console.log(chalk.bold("\nValidating agentbrew config...\n"));
 
   errors += lintAgentsMd().errors;
+  errors += lintGlobalInstructionBytes();
   errors += lintCatalogYaml().errors;
   errors += lintCatalogSmokeCalls().errors;
 
@@ -656,6 +734,8 @@ export function lintCounts(): { errors: number; warnings: number } {
   const rulesResult = lintSharedRules();
   errors += rulesResult.errors;
   warnings += rulesResult.warnings;
+
+  errors += lintRuleOwnership().errors;
 
   const commandsResult = lintCommands();
   errors += commandsResult.errors;

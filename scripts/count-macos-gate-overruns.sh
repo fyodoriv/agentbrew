@@ -3,7 +3,7 @@ set -euo pipefail
 
 repo=fyodoriv/agentbrew
 created="${CREATED:->=${SINCE:-2026-11-25}}"
-runs="$(gh run list --repo "github.com/$repo" --workflow CI --limit 50 \
+runs="$(gh run list --repo "github.com/$repo" --workflow "macOS nightly" --limit 50 \
   --created "$created" --json databaseId --jq '.[].databaseId')"
 missing=0
 

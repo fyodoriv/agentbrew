@@ -1,0 +1,17 @@
+[package]
+name = "agentbrew-hook"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.97"
+publish = false
+description = "One native entry point for agentbrew's agent hooks"
+license = "MIT"
+
+# No dependencies: the binary starts on every agent tool call.
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

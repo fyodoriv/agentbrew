@@ -168,3 +168,14 @@ close it with `Closes #N`, and never create `TASKS.md`. A contract test pins thi
 ## References
 
 - Cockburn, *Hexagonal Architecture (Ports & Adapters)*, 2005
+
+## Check GitHub task fields
+
+For the GitHub Issues backend, pass `--hypothesis`, `--measurement`,
+`--success`, `--pivot` and `--anchor` to `scripts/add-task.sh`.
+Use `--dry-run` to validate the fields without posting. Give each field
+its own line when editing an issue. GitHub's `_No response_` is blank.
+
+Run `bash revamp/list-task-gaps.sh` to list missing fields across the S06
+queues. It prints the repository, issue number and field for each gap.
+An empty result means the queues are complete only if the command exits 0.

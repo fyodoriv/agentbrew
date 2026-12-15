@@ -1,8 +1,8 @@
 name: OSS Readiness
 
 # Dedicated job for the no-leak contract on github.com/fyodoriv/agentbrew,
-# the canonical repo. The main CI workflow
-# already runs the full vitest suite; this workflow is the cited gate in
+# the canonical repo. The full vitest suite runs in ci.yml on each pull
+# request and main push; this workflow is the cited gate in
 # SECURITY.md (layer L4) and is the one humans reference when triaging
 # "why is my PR blocked?".
 
@@ -14,8 +14,9 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref && format('refs/heads/{0}', github.head_ref) || github.ref }}${{ github.event_name == 'push' && format('-push-{0}', github.sha) || '' }}
-  cancel-in-progress: ${{ github.event_name != 'push' }}
+  # A newer push to the same branch, main included, cancels the older run.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref && format('refs/heads/{0}', github.head_ref) || github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read

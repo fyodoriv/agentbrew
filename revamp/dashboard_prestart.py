@@ -8,12 +8,13 @@ column decides. Each milestone waits on its own entry checks. Submission checks 
 
 States: a row's own id wins, then its task id, then its status column.
 
-Checks: each blocker of a milestone is an entry check of the stream that owns
-the milestone, and each entry check blocks one of its stream's milestones;
-every row has an owner, a task, a status and a day-1 effect (a "dropped" one
-needs no owner or task); every unset date in data/rollout.tsv and every issue
-under METRICS.md "Not measured yet" has a row; every story in STORIES.md is in exactly one
-stream, which owns one of the story's milestones on the stories table.
+Checks: every row has a unique id; each blocker of a milestone is an entry
+check of the stream that owns the milestone, and each entry check blocks one
+of its stream's milestones; every row has an owner, a task, a status and a
+day-1 effect (a "dropped" one needs no owner or task); every unset date in
+data/rollout.tsv and every issue under METRICS.md "Not measured yet" has a
+row; every story in STORIES.md is in exactly one stream, which owns one of
+the story's milestones on the stories table.
 """
 import html
 import json
@@ -50,7 +51,11 @@ def split(v):
 
 def problems(pre, streams):
     out = []
-    ids = {r['id'] for r in pre}
+    ids = set()
+    for r in pre:
+        if r['id'] in ids:
+            out.append('%s has duplicate rows in the record' % r['id'])
+        ids.add(r['id'])
     owner = {}
     for s in streams:
         for m in split(s['milestones']):
@@ -80,11 +85,17 @@ def problems(pre, streams):
             mine = set(re.findall(r'M\d+', MILESTONE.get(sid, '')))
             if not mine & ms:
                 out.append('%s is in stream %s, but its milestones (%s) are not' % (sid, s['stream'], MILESTONE.get(sid, 'none')))
-    rollout = os.path.join(HERE, 'data', 'rollout.tsv')
+    decisions = read(os.path.join(HERE, 'decisions.tsv'), ['id', 'answer', 'source', 'due', 'trigger'])
+    decision_ids = {r['id'] for r in decisions}
+    if not any(r['kind'] == 'question' and r['task'] == 'stablyai/orca#60746' for r in pre):
+        out.append('stablyai/orca#60746 has no prestart question')
+    rollout = os.environ.get('REVAMP_ROLLOUT') or os.path.join(HERE, 'data', 'rollout.tsv')
     for line in open(rollout).read().splitlines()[1:]:
         change, _, date = line.partition('\t')
         if date.strip() in ('', '-') and change not in ids:
             out.append('rollout date %s is unset and has no prestart row' % change)
+        if date.strip() in ('', '-') and change not in decision_ids:
+            out.append('rollout date %s is unset and has no decision row' % change)
     metrics = open(os.path.join(HERE, 'METRICS.md')).read()
     gap = re.search(r'^## Not measured yet\n(.*?)(?=^## |\Z)', metrics, re.M | re.S)
     for num in sorted(set(re.findall(r'\[#(\d+)\]', gap.group(1) if gap else ''))):

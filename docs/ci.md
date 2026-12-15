@@ -1,27 +1,42 @@
 # Hosted CI
 
-GitHub Actions runs the gate for `fyodoriv/agentbrew`, so a pull request no longer depends on one machine.
+GitHub Actions runs the full gate on each pull request, each push to `main`,
+and nightly. A pull request merges when [the hosted full gate](#the-hosted-full-gate-is-the-merge-check)
+passes on its head. The [local gate](#optional-the-local-gate) on the owner's
+Mac is an optional second route.
 
 ## What runs where
 
-Draft PRs run Linux only. Mark a PR ready for review to run the Mac launchd handover smoke. It reads fixture LaunchAgent plists with Apple's plutil and checks changes to watched paths and program arguments. Use one manual repro run per branch. A new manual or PR run supersedes earlier runs of the same workflow on that branch. Main push checks keep a separate group per commit so each merged revision can finish verification.
+CI is Linux only; macOS coverage is the local gate and the nightly job.
+
+- No job on a `pull_request`, `push` or `merge_group` trigger uses a macOS runner. `src/docs/ci-workflows.test.ts` fails if one comes back.
+- Why: the account shares a few macOS slots across every repo. On 2026-12-13, PR jobs waiting for them queued about 300 runs for hours.
+- `macos-nightly.yml` runs the macOS full gate and the revamp negative controls, the Mac launchd handover cases included. It runs every night and by hand (`gh workflow run macos-nightly.yml`). It is never a required check.
+- One more macOS job exists: the release builds the Apple silicon `agentbrew-hook` archive on `macos-latest`, because the build script runs the binary. It is one short job per release (`release-on-need.yml`), never on a pull request or push. It starts only when the release lacks an archive.
+- On a PR, the optional local gate on the Mac is the macOS coverage.
+- Linux also checks the macOS socket lookup in `src/sync/hooks-sync.test.ts`. The test passes `"darwin"` to `orcaSocketDir` so a missing `lstatSync` mock fails on either platform.
+- Why the full gate is back on PRs: on 2026-12-14 the local-gate route (#2080) gave no passing result in six hours, while hosted runs finished in under an hour (#2097).
+
+Use one manual repro run per branch. A new push, PR run or manual run cancels the older run of the same workflow on that branch, `main` included: the newest `main` commit holds every earlier merge, and each merge already passed the gate on its PR. The nightly run has its own group, so a `main` push never cancels it.
 
 The full and changed-file lint commands include shipped skill scripts in
 `skill-plugins/*/*/scripts/`. Skill pages and eval data use their own checks.
 
 | Check | Hosted runner | Your machine |
 |---|---|---|
-| Full gate, `npm run verify` | Linux on pull requests, main pushes, nightly and manual runs. Hook fixtures run alongside the remaining steps, in their own job without the gate step cache, so every PR runs every hook `.test.sh` (`src/docs/ci-workflows.test.ts` pins this). Both must pass for `verify (ubuntu-latest)`. macOS runs the full gate on main pushes, nightly and by hand (`gh workflow run ci.yml`) | Only when Actions is off, or to reproduce a hosted failure. Iterate with `npm run verify:changed` |
+| Full gate, `npm run verify` | Linux on pull requests, main pushes, nightly and manual runs. Hook fixtures run alongside the remaining steps, in their own job without the gate step cache, so every PR runs every hook `.test.sh` (`src/docs/ci-workflows.test.ts` pins this). Both jobs, `Linux verification` and `Linux hook fixtures`, must pass. macOS runs the full gate only in `macos-nightly.yml`, nightly and by hand | Optional: `bash scripts/local-gate.sh <pr>` posts the `local-gate` status. Iterate with `npm run verify:changed` |
+| PR lint (`pr-lint.yml`: `npm run lint`, `npx tsc --noEmit`) | Every pull request | `npm run lint:changed`, `npx tsc --noEmit` |
 | Rust inventory core | Pull requests changing the shared core or its workflow | Runs focused offline Rust controls |
-| Revamp negative controls (`revamp-acceptance.yml`, `revamp/tests/acceptance-integrity.bats` on fixtures) | Full suite on main pushes, nightly and by hand on macOS. Ready PRs run the launchd handover cases in CI | `bats --jobs 4 --no-parallelize-across-files revamp/tests/acceptance-integrity.bats` (parallel tests, no GNU `parallel` needed); the live story run (`bash revamp/run.sh`) stays local |
+| Rust agentbrew-hook (`rust-agentbrew-hook.yml`) | Pull requests changing `rust/agentbrew-hook/`, its build script, `hooks/lib/` or the hook scripts its parity test runs. Runs the unit and parity tests, then builds the static Linux release archive | `heavy-run cargo test --locked --offline --manifest-path rust/agentbrew-hook/Cargo.toml` ([details](hook-protocol.md#native-entry-point)) |
+| Revamp negative controls (`macos-nightly.yml`, `revamp/tests/acceptance-integrity.bats` on fixtures) | Full suite nightly and by hand on macOS. Never on a PR or push | `bats --jobs 4 --no-parallelize-across-files revamp/tests/acceptance-integrity.bats` (parallel tests, no GNU `parallel` needed); the live story run (`bash revamp/run.sh`) stays local |
 | PR pre-registration | Pull request source or description changes | The changed-task check also runs in `npm run verify:changed` |
 | `oss-readiness` (no-internal-refs test, private-email check) | Every pull request and push to `main` | Part of `npm run verify` |
 | Private-pattern leak gates (pre-commit, pre-push, `gh` guard) | Never | Always |
-| Version bump (`auto-publish.yml`) | Only by hand, only on `main` | `npm run release` |
-| Build check on a `v*` tag push (`publish.yml`, read-only) | Every tag push | Not needed |
-| npm publish | Never | By hand, with 2FA |
+| Release on need (`release-on-need.yml`): tag, GitHub Release, `agentbrew-hook` archives, Homebrew formulae | After `CI` or `OSS Readiness` finishes on `main`, and by hand. Releases `main`'s head only when every check on it passed and a `feat`, `fix`, `perf` or breaking commit landed since the last tag. Never commits to `main`. Its `agentbrew-hook` jobs then attach one archive per platform and write the tap formula ([details](hook-protocol.md#native-entry-point)); the safe gate skips checks named `Release on need: ...`, so a failed one never blocks its own rerun | Not needed |
+| Build check on a `v*` tag push (`publish.yml`, read-only) | Tags a person pushes. Tags from the release job use the workflow token, which starts no workflow | Not needed |
+| npm publish | Never (frozen until the Homebrew install works) | Never |
 
-The macOS full gate installs Homebrew coreutils so quota-sprint exercises its real GNU timeout deadlines during worker launch and cleanup.
+The nightly macOS full gate installs Homebrew coreutils so quota-sprint exercises its real GNU timeout deadlines during worker launch and cleanup.
 
 Hosted runners can start jobs with SIGPIPE ignored. A pipe that relies on
 it to stop, such as `tr </dev/urandom | head -c 36`, then hangs until the
@@ -88,20 +103,68 @@ timestamps and outcomes for each gate step. If a step was interrupted, its
 end row gives the time the runner recorded the interruption. A runner that
 stops or uses the full job budget may be unable to upload the trace.
 
-To check timeout reporting, dispatch CI on a branch with `gate_timeout_probe`
-enabled. The macOS probe should fail at its one-minute step limit and upload
+To check timeout reporting, dispatch `macos-nightly.yml` on a branch with
+`gate_timeout_probe` enabled (`gh workflow run macos-nightly.yml --ref <branch> -f gate_timeout_probe=true`). The macOS probe should fail at its one-minute step limit and upload
 the trace under a separate check name.
 
 The last gate line reports `verify: passed; N of M steps from cache`. To run
 every step, delete the entries with `gh cache delete --all`. This also removes
 the browser cache.
 
-## Tests run on hosted CI only
+## The hosted full gate is the merge check
 
-Run lint, typecheck and build on your machine. Push the branch and let hosted CI run the tests.
+A pull request merges when both full-gate jobs in `ci.yml` pass on its head:
+`Linux verification` and `Linux hook fixtures`. The other hosted PR checks
+must pass too: `Lint and typecheck`, `No private identity / content leaks`,
+and `PR and changed tasks have a prediction`.
+
+- Watch a PR's run: `gh run list --repo fyodoriv/agentbrew --workflow CI --branch <branch>`,
+  then the fail-fast watcher on its run ID.
+- There is no summary job: a job that only combines two results still waits
+  for a runner, and it waited 15 to 39 minutes per run (#2097).
+- Branch protection for `main` (applied by the owner): require
+  `Linux verification` and `Linux hook fixtures` with the checks above.
+
+### Optional: the local gate
+
+The local gate runs the same full gate on the owner's Mac and posts a
+`local-gate` commit status. It is a second opinion, not the merge check.
+Run it from any checkout of this repo, after the PR head is pushed:
+
+```sh
+bash scripts/local-gate.sh <pr-number>
+```
+
+- It reads the PR over the REST API and refuses a closed PR or a PR from a
+  fork. Fork code never runs on the owner's Mac.
+- It fetches the PR head, checks it is the head the API reported, and merges
+  `main` into it in a scratch worktree. Nothing is pushed.
+- It posts `pending`, installs dependencies, and runs `npm run verify`
+  through `heavy-run --no-pause`, the Mac-wide queue. Do not wrap the script
+  in `heavy-run`: it queues the gate itself.
+- It posts `success` or `failure` on the tested head SHA. The description
+  holds the gate summary or the failed step. A stopped run posts `error`.
+- When the head moved during the run, the result stays on the tested SHA and
+  the script exits 3. Run it again for the new head.
+- It always removes the scratch worktree and prints the path of the kept log.
+  It never prints the environment or a token.
+- Exit codes: 0 passed, 1 failed, 2 refused or usage error, 3 head moved.
+  `NO_CACHE=1` runs every gate step.
+
+Who may run it: the owner, and agent sessions on the owner's Mac that use the
+owner's `gh` login (a coordinator's verifier, or a worker gating its PR).
+Posting a commit status needs write access to the repository, so nobody else
+can set it. Never run it on a hosted runner.
+
+If the hosted gate fails where the local gate passed, find the environment
+difference before you trust the local status again.
+
+### Ad hoc test runs (hook `block-local-tests`)
+
+Outside the hosted and local gates, run lint, typecheck and build on your machine.
 
 - The opt-in PreToolUse:Bash hook `block-local-tests` (`hooks/checks/block-local-tests.sh`) blocks a test run inside an agentbrew checkout: `vitest`, `npm test`, `npm run test*`, `npm run verify*`, `npm run check:oss`, `node --test`, `tsx --test`, `bun test`, `yarn vitest`, `playwright test`, `scripts/verify*.sh`, `scripts/run-hook-fixtures.sh`. It also catches them behind `xargs`, `find -exec`, `npx`, `npm exec`, `pnpm dlx`, `bash -c` and `eval`.
-- It allows lint, typecheck, build, `shellcheck`, one hook's own `.test.sh`, and every command outside an agentbrew checkout.
+- It allows lint, typecheck, build, `shellcheck`, one hook's own `.test.sh`, `bash scripts/local-gate.sh <pr>`, and every command outside an agentbrew checkout.
 - Turn it on: add `block-local-tests` under `enabled:` in your hooks overlay, then `agentbrew sync`.
 - Opt out: `export AGENTBREW_ALLOW_LOCAL_TESTS=1` before the agent starts. Setting it inside an agent command does nothing: the hook reads its own environment.
 - It is a guardrail, not a security boundary. A command name built at run time (`$(which vitest)`) passes. `npm run verify:build-pipeline` (a build check) is allowed. The session folder always counts, so `cd ~ && npx vitest` started in a checkout is blocked too.
@@ -142,16 +205,17 @@ Re-measure after a lockfile or workflow change; drop a cache whose warm median i
 
 - **Cost: zero.** Standard GitHub-hosted runners are free and unlimited for public repositories ([GitHub docs](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)). Never switch a job to a larger runner: those are billed.
 - **Limits on the free plan** ([GitHub docs](https://docs.github.com/en/actions/reference/limits)): 20 jobs at a time, of which 5 on macOS; 6 hours per job; 10 GB of cache per repository, and an entry unused for 7 days is removed.
-- A new push to a pull request cancels the older `ci.yml` run for that pull request.
+- A new push to a pull request cancels the older run of each workflow for that pull request. `src/docs/ci-workflows.test.ts` checks that every pull request workflow has a `concurrency` group keyed on the PR with `cancel-in-progress`.
 
 ## Safety rules
 
 `src/docs/ci-workflows.test.ts` enforces these. Change the test in the same PR as a workflow.
 
-- No workflow reads a secret. A pull request from a fork gets a read-only token.
-- Every workflow sets `permissions`. Only the release job may write.
+- No workflow reads a secret, with one exception: the release workflow gives `HOMEBREW_TAP_TOKEN` to its Homebrew tap steps only. A pull request from a fork gets a read-only token.
+- Every workflow sets `permissions`. Only the release workflow may write.
 - Every action is GitHub-owned and pinned to a full commit SHA.
-- No `pull_request_target`, `workflow_run`, or `issue_comment` trigger.
+- No `pull_request_target` or `issue_comment` trigger. Only the release workflow starts on `workflow_run`; it releases `main`'s head and never a pull request's run.
+- No job on a `pull_request`, `push` or `merge_group` trigger uses a macOS runner, a runner expression, or a reusable workflow.
 - No step prints the environment. The gate job sets `DO_NOT_TRACK=1`, so it sends no usage data.
 - The private-pattern file is never uploaded. The local gates stay the authority for leaks ([`SECURITY.md`](../SECURITY.md)).
 
@@ -266,6 +330,19 @@ it needs no network call for this. A TLS or network error (for example the x509 
 `gh pr checks <n> --watch` right after a push: it can exit green while only the fast
 `OSS Readiness` check is listed and `CI` has not started. Before you merge, confirm with
 one `gh pr checks <n>` that no check is pending.
+
+When you watch a run ID, the watcher waits for GitHub to mark the run
+`completed` and list jobs before it reports success. It ignores CLI hints.
+It still reports the first failed job immediately. If the run stays pending
+until the timeout, the watcher exits with code 124.
+
+When the base keeps moving, run
+`python3 scripts/pr_readiness.py <number> --repo fyodoriv/agentbrew`.
+It merges the latest base into a behind PR and polls its checks again.
+`FAIL` stops the wait. `READY <sha>` identifies the head whose reported
+checks passed or were skipped. Confirm the expected CI run and apply the
+merge guard with `--match-head-commit <sha>`. The helper exits after
+30 minutes by default. Use `--timeout <seconds>` for a shorter wait.
 
 ## When a hosted check fails
 

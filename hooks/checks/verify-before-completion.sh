@@ -39,6 +39,9 @@
 # explicitly skip with `MINSKY_PIPELINE=1` for orchestrator-driven runs
 # that have their own verify gate downstream.
 #
+# **Turn start**: the last real user message. A task notice or a compaction
+# summary is a user row the host writes; it does not start a turn.
+#
 # **Heuristic**: parses the transcript JSONL file for tool_use entries.
 # Counts Write/Edit on code files and successful verify results. Best-
 # effort — false negatives (allowed when shouldn't be) are preferable to

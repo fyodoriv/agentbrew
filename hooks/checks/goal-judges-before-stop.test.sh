@@ -290,13 +290,21 @@ check "a judge keeps one role across states of one goal" test -n "$r1" -a "$r1" 
 goal pfrz "Goal result: met (3/3 met)"
 echo "freeze the paths" >"$RUN_GOAL_STATE_DIR/pfrz.owner.md"
 prompt pfrz ja gs2-aaaa >/dev/null
+mkdir -p "$ROOT/elsewhere"; echo "round-2 evidence" >"$ROOT/elsewhere/evidence.md"
 sed -i.bak "s|^Judged paths: .*|Judged paths: $ROOT/elsewhere|" "$RUN_GOAL_STATE_DIR/pfrz.contract.md"
 check "an edited Judged paths line does not change the judged paths" grep -qF -- "- $ROOT/work-pfrz" <(prompt pfrz ja gs2-aaaa)
-check "the edited path is not shown to judges" bash -c '! grep -qF -- "$1" <<<"$2"' _ "- $ROOT/elsewhere" "$(prompt pfrz ja gs2-aaaa)"
+# Issue 1719: a path added between rounds reaches the round-2 judges.
+check "a path added mid-goal is shown to judges after the frozen ones" bash -c 'grep -A2 "^Judged paths:" <<<"$3" | tr "\n" "|" | grep -qF -- "|$1|$2|"' _ "- $ROOT/work-pfrz" "- $ROOT/elsewhere" "$(prompt pfrz ja gs2-aaaa)"
+check "the added path is saved to the goal's paths file" grep -qxF -- "- $ROOT/elsewhere" "$RUN_GOAL_STATE_DIR/pfrz.paths"
+sed -i.bak "s|^Judged paths: .*|Judged paths: $ROOT/work-pfrz|" "$RUN_GOAL_STATE_DIR/pfrz.contract.md"
+check "a path dropped from the contract again stays judged" grep -qF -- "- $ROOT/elsewhere" <(prompt pfrz ja gs2-aaaa)
+PFRZ_T1="$(bash "$STATE_SH" "$RUN_GOAL_STATE_DIR/pfrz.contract.md")"
+echo "round-2 evidence, read back" >"$ROOT/elsewhere/evidence.md"
+check "the state token hashes a path added mid-goal" test "$PFRZ_T1" != "$(bash "$STATE_SH" "$RUN_GOAL_STATE_DIR/pfrz.contract.md")"
 NOCAL=1 judge pfrz ja 8; NOCAL=1 judge pfrz jb 8; NOCAL=1 judge pfrz jc 8
 OPFRZ="$(GOAL_STATE_TOKEN="$(token pfrz)" bash "$OVERSEER_SH" "$RUN_GOAL_STATE_DIR/pfrz.contract.md" "$ROOT/pfrz.jsonl")"
 check "the overseer prompt uses the frozen judged paths" grep -qF -- "- $ROOT/work-pfrz" <<<"$OPFRZ"
-check "the overseer prompt hides the edited path" bash -c '! grep -qF -- "$1" <<<"$2"' _ "- $ROOT/elsewhere" "$OPFRZ"
+check "the overseer prompt shows the path added mid-goal" grep -qF -- "- $ROOT/elsewhere" <<<"$OPFRZ"
 NOCAL=1 judge pfrz jc 7
 OPFRZ="$(GOAL_STATE_TOKEN="$(token pfrz)" bash "$OVERSEER_SH" "$RUN_GOAL_STATE_DIR/pfrz.contract.md" "$ROOT/pfrz.jsonl")"
 check "the overseer prompt quotes a judge's latest report on the state" grep -qF -- "Score: 7/10" <<<"$OPFRZ"
@@ -555,6 +563,32 @@ jq -cn --arg t "$note" '{type:"attachment",attachment:{type:"queued_command",pro
 jq -cn --arg t "$note" '{type:"user",message:{content:$t}}' >>"$ROOT/notify.jsonl"
 calibrate notify jc 8.5
 expect "a background judge's attachment notification counts once" 0 "$(run notify RUN_GOAL_JUDGE_MODELS=1)"
+
+goal fullreport "Goal result: met (3/3 met)"; st="$(token fullreport)"
+judge fullreport ja 9; judge fullreport jb 9
+call fullreport Agent fulljudge "fable" "$(prompt fullreport jc)" '{"run_in_background":true}'
+result fullreport fulljudge "Async agent launched successfully."
+cp "$ROOT/fullreport.jsonl" "$ROOT/report-late.jsonl"
+full="$(REPORT='Rubric: reproduced the output and checked the small cases.' block_text jc 9 "$st")"
+note="<task-notification><tool-use-id>fulljudge</tool-use-id><result>$full</result></task-notification>"
+full_row="$(jq -cn --arg t "$note" '{type:"attachment",attachment:{type:"queued_command",prompt:$t}}')"
+printf '%s\n' "$full_row" >>"$ROOT/fullreport.jsonl"
+GOAL_STATE_TOKEN="$st" bash "$OVERSEER_SH" "$RUN_GOAL_STATE_DIR/fullreport.contract.md" "$ROOT/fullreport.jsonl" >"$ROOT/fullreport.before"
+check "the full judge report has its rubric" grep -Fq 'Rubric: reproduced the output' "$ROOT/fullreport.before"
+short="$(REPORT='Done.' block_text jc 9 "$st")"
+note="<task-notification><tool-use-id>fulljudge</tool-use-id><result>$short</result></task-notification>"
+short_row="$(jq -cn --arg t "$note" '{type:"user",message:{content:$t}}')"
+printf '%s\n' "$short_row" >>"$ROOT/fullreport.jsonl"
+GOAL_STATE_TOKEN="$st" bash "$OVERSEER_SH" "$RUN_GOAL_STATE_DIR/fullreport.contract.md" "$ROOT/fullreport.jsonl" >"$ROOT/fullreport.same"
+check "a short duplicate verdict keeps the full judge report" cmp -s "$ROOT/fullreport.before" "$ROOT/fullreport.same"
+changed="$(REPORT='This longer note gives a different score and cannot replace the report for the first verdict.' block_text jc 10 "$st")"
+note="<task-notification><tool-use-id>fulljudge</tool-use-id><result>$changed</result></task-notification>"
+jq -cn --arg t "$note" '{type:"user",message:{content:$t}}' >>"$ROOT/fullreport.jsonl"
+GOAL_STATE_TOKEN="$st" bash "$OVERSEER_SH" "$RUN_GOAL_STATE_DIR/fullreport.contract.md" "$ROOT/fullreport.jsonl" >"$ROOT/fullreport.changed"
+check "a notification with a different score keeps the report for the first verdict" cmp -s "$ROOT/fullreport.before" "$ROOT/fullreport.changed"
+printf '%s\n' "$short_row" "$full_row" >>"$ROOT/report-late.jsonl"
+GOAL_STATE_TOKEN="$st" bash "$OVERSEER_SH" "$RUN_GOAL_STATE_DIR/fullreport.contract.md" "$ROOT/report-late.jsonl" >"$ROOT/fullreport.late"
+check "a more detailed copy of the same verdict supplies the report" cmp -s "$ROOT/fullreport.before" "$ROOT/fullreport.late"
 
 goal tkjudge "Goal result: met (3/3 met)"; st="$(token tkjudge)"; judge tkjudge ja 9 sonnet; judge tkjudge jb 9
 call tkjudge Agent bgres "haiku" "$(prompt tkjudge jc)" '{"run_in_background":true}'
@@ -1038,6 +1072,6 @@ for g in $groups; do
     FAIL=$((FAIL + 1)); echo "  FAIL: [$g] the group stopped before its last check" >"$BASE/$g.fails"
   fi
 done
-echo "goal-judges-before-stop: $PASS passed, $FAIL failed ($(echo $groups | wc -w | tr -d ' ') groups)"
 for g in $groups; do cat "$BASE/$g.fails" 2>/dev/null; done
+echo "goal-judges-before-stop: $PASS passed, $FAIL failed ($(echo $groups | wc -w | tr -d ' ') groups)"
 [ "$FAIL" -eq 0 ]

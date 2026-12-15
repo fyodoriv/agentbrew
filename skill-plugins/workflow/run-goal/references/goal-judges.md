@@ -54,6 +54,10 @@ So before you launch judges, record each long suite's result in the judged
 paths (a `judge-evidence.md` with the command, `git rev-parse HEAD`, exit
 code, and last lines).
 
+**Tests.** One macOS CI job ran the focused claims suite in 0.47 seconds
+and the full Stop suite in 6 minutes 45 seconds. Use the focused suite for
+fast feedback. [Hosted job](https://github.com/fyodoriv/agentbrew/actions/runs/45869716692/job/140081832409)
+
 ## When the rounds run out
 
 After the last round (round 2 by default), a judge under the bar does not
@@ -62,6 +66,11 @@ or finish:
 
 1. List each distinct unmet finding: every blocker the overseer listed and
    every open "Path to 8" item. Merge duplicates across judges.
+   For each fix you made after the last round, run that finding's own check
+   (the command or count the judge printed) and quote its output. A finding
+   whose check now passes is fixed but unverified: file one shared
+   "re-judge" task for all of them, not one task each. A finding whose
+   check still fails gets its own task.
 2. Find the judged repo's task backend with the
    [task backend contract](../../../../docs/task-backend-contract.md)
    (`Agentfile.yaml` `task_backend:`, then `.agents/tasks.config.yaml`, then
@@ -117,11 +126,14 @@ faster.
    `<state dir>/<session id>.answer.md` (next to the contract; the write is
    pre-approved) and judges that file.
    The first judge prompt after `/goal` saves the judged paths to
-   `<state dir>/<session id>.paths`; later prompts and the state token read
-   that file, so editing `Judged paths:` mid-goal does not change what is
-   judged. A new `/goal` starts a new list. Any run of
-   `goal-judge-prompt.sh` counts, even one to preview a rubric: finish the
-   `Judged paths:` line (code files included) before the first run.
+   `<state dir>/<session id>.paths`. Each later prompt appends the paths
+   newly added to the `Judged paths:` line, and the state token and the
+   overseer read the same list. So the list can grow mid-goal but never
+   shrink: a path removed from the line stays judged. A new `/goal` starts
+   a new list. Any run of `goal-judge-prompt.sh` counts, even one to
+   preview a rubric: finish the `Judged paths:` line (code files included)
+   before the first run, because round-1 judges see only the paths listed
+   then.
    For a research or data goal, the raw files count too: every source dump,
    the script that builds the answer from them, and the field check. One
    gift goal added its dumps after the first run; the prompts kept only the
@@ -135,7 +147,9 @@ faster.
    When proof lives where a judge cannot reach (a signed-in site, Apple
    Reminders, a phone), write the fresh read-backs to
    `<state dir>/<session id>.evidence.md` and list it in `Judged paths:`
-   before the first judge prompt: added later, it never reaches the list.
+   before the first judge prompt: added later, it misses round 1 and costs a
+   round. Before a re-judge, check the new prompt's `Judged paths:` list for
+   every path you added.
    This includes proof that only a CLI or a PR comment shows: live worker
    lists (`orca agent list --json`), install transcripts posted on a PR, and
    CI results. A three-host goal left them in chat and PR comments; all
@@ -333,10 +347,11 @@ Ruling <judge id>: <0-10>/10 - <one-line reason>
    One Ruling line per judge. The hook uses each ruling as that judge's
    effective score, moved at most 2 points from the judge's own score. A
    round with no overseer, an edited overseer prompt, a second overseer on
-   one state, or an overseer on an expensive model cannot pass. Fix the
-   overseer's blockers first: that is how a round stays short.
-5. **Focused re-judge.** When only one judge is under the bar, fix its
-   blockers and re-judge only that judge, as often as needed (each run
+   one state, or an overseer on an expensive model cannot pass. Follow
+   [the iteration steps](#3-iterate-the-work) before fixing a blocker.
+5. **Focused re-judge.** When only one judge is under the bar, check its
+   path to a passing score first. Fix the confirmed blockers and re-judge
+   only that judge, as often as needed (each run
    needs a changed state; `RUN_GOAL_JUDGE_FOCUSED` caps them). A focused
    re-judge does not use a full round. When it reaches the bar, finish the
    round on that same state: run only the other judges, then the overseer.
@@ -353,6 +368,9 @@ Ruling <judge id>: <0-10>/10 - <one-line reason>
    runnable check.
 
 ## 3. Iterate the work
+
+When a Stop message suggests fixing blockers, use the steps below to check
+that the fix can reach a passing score.
 
 For replies that require a fact judge, run that judge again on any text
 you change before posting. Match the posted text to the judged version
@@ -375,15 +393,24 @@ and the exact scope the operator approved.
   follow-up deduction it lifts; `ok` blocks. A keep or a lower needs any
   one-line reason.
 
-- Any judge under the bar: fix **every** blocker the overseer listed, in one
-  batch, each with a test that fails before the fix. File each follow-up as
+- After a round with a judge under the bar, ask that judge (a follow-up message to the
+  same agent, not a new judge run) what is missing to reach 8. Have it mark each
+  item: the runner can do it now, only the owner can do it, or it needs an outside
+  record. Ask whether the runner items alone reach 8. When a judge says no, do not
+  spend the next round: give the owner that judge's owner items as the one ask, and
+  judge again after the answers.
+- When the judge confirms the runner's work can reach the bar, fix every
+  blocker the overseer listed in one batch. First add a test that fails
+  for each blocker. File each follow-up as
   a task before the next round, and do not fix follow-ups in this goal
   unless the owner asks for them.
 - Where and when to file follow-ups: in the task backend of the repo the
   follow-up is about (`TASKS.md` or the repo's declared backend), or in the
   retro for a goal with no repo. File them **before** the judges run: a task
-  added to a judged repo changes the state token, so filing after a passing
-  round makes its verdicts stale and spends a round.
+  added to a judged repo changes the state token. Record a follow-up that
+  a passing round first finds in the retro. File it in the repo's declared
+  task backend after the Stop hook accepts the result. Use the next session
+  if the task write changes the judged paths.
   Judges help the runner: they find the worst bugs first and list every fix
   in round 1, give each blocker a severity, and only a high-severity blocker
   (a false pass, a lost verdict, no exit, an unmet done-when) caps a score.
@@ -392,12 +419,6 @@ and the exact scope the operator approved.
   that only misses a field standard is a follow-up. The overseer raises a
   score lowered by a low blocker or a follow-up. This keeps each round's
   new findings from moving the bar.
-- After a round with a judge under the bar, ask that judge (a follow-up message to the
-  same agent, not a new judge run) what is missing to reach 8. Have it mark each
-  item: the runner can do it now, only the owner can do it, or it needs an outside
-  record. Ask whether the runner items alone reach 8. When a judge says no, do not
-  spend the next round: give the owner that judge's owner items as the one ask, and
-  judge again after the answers.
 - Then judge the new state: with one judge under the bar, re-judge only that judge (focused re-judge, step 5); with two or more, run **all three** judges again. Judging one judge twice on one state is a re-roll and fails.
   A launch counts, not a verdict: a judge stopped before its verdict and
   launched again on the same state is a re-roll too.

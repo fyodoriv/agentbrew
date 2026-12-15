@@ -14,8 +14,8 @@
 #   bash goal-overseer-prompt.sh <contract path> <transcript path>
 #   bash goal-overseer-prompt.sh <contract path> -   (J rows on stdin; the hook)
 # A J row is: J <tab> <tool_use_id> <tab> <judge id> <tab> <state> <tab> <report, base64>
-# (from goal-judge-verdicts.jq). The latest report per judge on the current
-# state is used: a later report on the same state replaces the earlier one.
+# goal-judge-verdicts.jq keeps one report per judge call. The latest call
+# with a report for the current state supplies each judge's text.
 # Judges are listed in the order of the contract's Judges: line. Each awk here
 # reads all of its input: an awk that exits on the first match made the whole
 # script exit 141 (SIGPIPE) with no output on a large transcript.
@@ -47,11 +47,12 @@ OWNER_TEXT="(no owner file; judge against the contract only)"
 [ "$OWNER_FILE" != "$CONTRACT" ] && [ -f "$OWNER_FILE" ] && OWNER_TEXT="$(cat "$OWNER_FILE")"
 PATHS="$(sed -nE 's/^[-*_ ]*Judged paths:[*_ ]*(.*)$/\1/p' "$CONTRACT" | head -1 | tr ',' '\n' |
   sed -E 's/^[[:space:]`]+//; s/[[:space:]`]+$//' | sed '/^$/d' | sed "s|^~|$HOME|; s/^/- /")"
-# Use the judged paths the judge prompt froze (goal-judge-prompt.sh), so a
-# contract edited mid-goal cannot narrow what the overseer checks.
+# Use the judged paths the judge prompt froze (goal-judge-prompt.sh) plus any
+# the contract added since, so a contract edited mid-goal cannot narrow what
+# the overseer checks, and new evidence still reaches it.
 PATHS_FILE="${CONTRACT%.contract.md}.paths"
 if [ "$OWNER_FILE" != "$CONTRACT" ] && [ -f "$OWNER_FILE" ] && [ -s "$PATHS_FILE" ] && [ ! "$OWNER_FILE" -nt "$PATHS_FILE" ]; then
-  PATHS="$(cat "$PATHS_FILE")"
+  PATHS="$(printf '%s\n%s\n' "$(cat "$PATHS_FILE")" "$PATHS" | awk 'NF && !seen[$0]++')"
 fi
 
 if [ "$SRC" = "-" ]; then

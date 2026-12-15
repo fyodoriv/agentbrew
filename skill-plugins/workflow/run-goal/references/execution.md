@@ -45,6 +45,10 @@ Contents: During execution · Skill discovery and command identity · Gate exit 
 - When a task's measurement names one object (a fixture, a generated file) and
   your run makes a new one, say so and measure the new one too. A rerun made a
   new output that the re-applied fix did not cover.
+- Never start a second full run of a command while an earlier run still holds
+  its shared lock. Prove the fix on one phase's real command, or wait for the
+  earlier run to exit. One overlapping setup rerun timed out in its apply
+  phase and replaced a good result.
 - Right before each commit, re-check the current branch and stage exact file
   paths, never a folder. Another session can switch a shared checkout
   mid-run, and a folder add sweeps in its untracked files.
@@ -402,6 +406,14 @@ write a new draft for the user to review.
 
 ## Mid-goal changes
 
+- The user can set the same goal again mid-run, often with a question
+  added ("how much of that is done?"). The hook then starts fresh: the
+  contract file and the retro file are gone, and edits are blocked again.
+  Do not restart intake or the question round. Find the last saved
+  contract in the transcript, add the owner's answers and the new words to
+  it, print it, and save it. Then answer the question in the plan
+  Artifact (a short "How much is done" section with live PR and check
+  states), and continue from the open step.
 - A new request from the user mid-goal joins the goal: add it to the
   contract file as a done-criterion, say so in one line, and deliver it in
   this run. A request to drop something works the same way: mark the
@@ -453,6 +465,19 @@ write a new draft for the user to review.
   not solve it. Write by API, then read the value back.
 - A connector reconnect runs at turn end. Re-check its status next turn before
   you call it fixed.
+- Live browser probe: a 200 from the CDP `/json/version` endpoint is not a
+  probe. It only proves the debug port answers. Load one small static URL in
+  a tab and run one `Runtime.evaluate` on it, each with a 15 s timeout.
+  - If the load hangs, list the browser's child processes
+    (`pgrep -lf -P <browser pid>`). With no
+    `--utility-sub-type=network.mojom.NetworkService` helper, the browser has
+    no network. Record "browser needs restart and a new sign-in" as a human
+    step at once, keep the criterion unverified, and stop retrying.
+  - Open new tabs with `Target.createTarget {background: true}` over the
+    browser socket, not a Playwright `newPage()` in a short-lived script. When
+    that script dies, its tab stays paused for good.
+  - One goal trusted `/json/version` and spent many tool calls on a browser
+    whose every page load hung, even for a static JSON file.
 - A research row that says a tool is "in use" or "verified" quotes a
   command from this session and its output, such as `<tool> --version`.
   Memory or a config file that mentions the tool is not proof: one plan
@@ -497,6 +522,9 @@ write a new draft for the user to review.
   run's head SHA to the PR's head: rerunning an older head's run can make the
   workflow's concurrency group cancel the newer run. Its jobs then read
   `cancelled`, not failed; rerun them after that run completes.
+- Update the PR body in its own call, before the merge call. A merge guard
+  reads the live body before a chained `gh pr edit && gh pr merge` runs: one
+  chained merge was blocked once.
 - Reproduce it locally with `env -i` and a minimal `PATH` before a fix.
 - The runner also adds things. Read each `env:` block of the workflow (file,
   job and step level) and set every variable in the local run, plus the

@@ -87,6 +87,41 @@ check_add "an ad-hoc screenshot beside a baseline is still blocked" 2 \
   "git add web/visual/__screenshots__/a-linux.png docs/error.png"
 check_add "a screenshots folder is still blocked" 2 "git add screenshots/x.png"
 
+check_add "worktree add" 2 'git -C /repo add shot.png'
+check_add "first add in chain" 2 'git add shot.png && git add README.md'
+check_add "later add with Git options" 2 'git add README.md; git -c color.ui=false -C "$wt" add "my shot.PNG"'
+check_add "quoted command is data" 0 'echo "git add shot.png"'
+check_add "unrelated command has an image" 0 'git add src/a.ts && echo shot.png'
+
+scratch="$(mktemp -d)" || exit 1
+trap 'rm -rf "$scratch"' EXIT
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+export GIT_CONFIG_GLOBAL=/dev/null
+cd "$scratch" || exit 1
+git init -q || exit 1
+mkdir -p src fixtures "my shots" || exit 1
+touch src/a.ts fixtures/ok.png "my shots/window view.webp" || exit 1
+check_add "whole tree" 2 "git add -A"
+check_add "whole tree from subdirectory" 2 "git -C src add --all"
+check_add "directory with spaces" 2 'git add -- "my shots"'
+check_add "quoted worktree directory" 2 'git -C "my shots" add .'
+check_add "source only" 0 'git add src/a.ts'
+check_add "exempt and clean directories" 0 'git add fixtures src'
+check_add "only untracked images with update" 0 'git add -u'
+printf '%s\n' '#!/bin/sh' 'touch replayed' >run-me
+chmod +x run-me
+check_add "configuration is never replayed" 2 'git -c core.fsmonitor="./run-me" add .'
+test ! -e replayed
+assert_exit_code "Git configuration ignored" 0 "$?"
+assert_exit_code "index untouched" "" "$(git ls-files)"
+printf '%s\n' 'my shots/' > .gitignore
+check_add "ignored screenshot" 0 "git add ."
+check_add "forced ignored screenshot" 2 "git add -f ."
+git add -f -- "my shots/window view.webp" || exit 1
+check_add "unchanged indexed screenshot" 0 "git add ."
+echo change >> "my shots/window view.webp"
+check_add "modified tracked screenshot" 2 "git add --update"
+
 # Report
 echo ""
 echo "no-binary-screenshots.sh: $PASS passed, $FAIL failed"

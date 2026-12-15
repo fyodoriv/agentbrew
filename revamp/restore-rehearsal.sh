@@ -6,7 +6,8 @@
 # rehearsal"). Everything restores into scratch folders. The script never
 # writes a live config, and never loads, unloads or deletes a LaunchAgent.
 #
-#   restore-rehearsal.sh config
+#   restore-rehearsal.sh config [--prune]
+#     With --prune, remove superseded sets only after all targets pass.
 #     For each RESTORE_TARGETS entry that exists in the home folder:
 #       1. clone it (APFS clonefile), so the copy is frozen at one moment;
 #       2. archive the clone to <backup dir>/agent-config-<date>/<name>.tar.gz;
@@ -62,10 +63,57 @@ clone_target() { # target dest-root log
   ! grep -vE 'is a socket \(not copied\)|No such file or directory' <<<"$err" | grep -q . || return 2
 }
 
+# Use the same winner per target as S23, including targets deferred today.
+# Only unlink known rehearsal files in direct, dated children of BACKUP_DIR.
+prune_config() {
+  local rows latest dir day target ar name used before removed=0
+  rows="$(cat "$RESTORE_RECEIPT")" || die "cannot read the receipt"
+  awk -F'\t' 'NF != 5 || !$1 || !$4 || !$5 || ($2 != "yes" && $2 != "no") { exit 1 }' \
+    <<<"$rows" || die "malformed receipt"
+  latest="$(newest_row /dev/stdin 1 <<<"header"$'\n'"$rows")" || die "cannot select newest receipts"
+  [ -n "$latest" ] || die "no newest receipts"
+
+  while IFS=$'\t' read -r _ _ day ar _; do
+    is_day "$day" || die "invalid receipt date"
+    [ ! -L "${ar/#\~/$HOME_DIR}" ] || die "receipt archive is a symlink"
+  done <<<"$latest"
+
+  for dir in "$BACKUP_DIR"/agent-config-*; do
+    [ -d "$dir" ] && [ ! -L "$dir" ] || continue
+    day="${dir##*/agent-config-}"
+    is_day "$day" && [[ "$day" < "$TODAY" ]] || continue
+    used=no
+    while IFS=$'\t' read -r _ _ _ ar _; do
+      ar="${ar/#\~/$HOME_DIR}"
+      if [ "${ar%/*}" -ef "$dir" ]; then used=yes; break; fi
+    done <<<"$latest"
+    [ "$used" = no ] || continue
+
+    before=$removed
+    while IFS=$'\t' read -r target _ _ ar _; do
+      ar="${ar/#\~/$HOME_DIR}"
+      [ "${ar%/*}" -ef "$dir" ] && [ -f "$ar" ] || continue
+      name="${target#.}"
+      name="${name//\//-}"
+      [ "${ar##*/}" = "$name.tar.gz" ] || continue
+      rm -f "$dir/$name.tar.gz" "$dir/$name.diff" || die "cannot prune archive"
+      removed=$((removed + 1))
+    done <<<"$rows"
+    # Leave any unrelated files alone, even inside a rehearsal folder.
+    if [ "$removed" -gt "$before" ]; then
+      rm -f "$dir/rehearsal.log" || die "cannot prune log"
+      rmdir "$dir" 2>/dev/null || true
+    fi
+  done
+  echo "config restore: pruned $removed archives"
+}
+
 rehearse_config() {
   local day dest t name ar frozen restored sum identical rc=0 n=0 bad=0 log
   day="$TODAY"
+  is_day "$day" || die "invalid rehearsal date"
   dest="$BACKUP_DIR/agent-config-$day"
+  [ ! -L "$dest" ] || die "archive folder is a symlink"
   mkdir -p "$dest" || die "cannot make $(tilde "$dest")"
   chmod 700 "$BACKUP_DIR" "$dest" || die "cannot restrict $(tilde "$dest")"
   mkdir -p "$(dirname "$RESTORE_RECEIPT")" || die "cannot make the receipt folder"
@@ -96,6 +144,7 @@ rehearse_config() {
     fi
     chmod -R u+w "$frozen" "$restored" 2>/dev/null
     rm -rf "$frozen" "$restored" "$frozen.manifest" "$restored.manifest"
+    [[ "$sum" =~ ^[[:xdigit:]]{64}$ ]] || die "cannot checksum archive"
     printf '%s\t%s\t%s\t%s\t%s\n' "$t" "$identical" "$day" "$(tilde "$ar")" "$sum" >>"$RESTORE_RECEIPT" \
       || die "cannot write the receipt"
     chmod 600 "$RESTORE_RECEIPT"
@@ -103,6 +152,7 @@ rehearse_config() {
   done
   [ "$n" -gt 0 ] || die "none of ${RESTORE_TARGETS[*]} exists in $HOME_DIR"
   echo "config restore: $n targets, $((n - bad)) identical, $bad differ"
+  if [ "$rc" -eq 0 ] && [ "${1:-}" = --prune ]; then prune_config; fi
   return "$rc"
 }
 
@@ -166,8 +216,11 @@ rehearse_launchd() {
   [ "$result" = pass ]
 }
 
+usage() { echo "usage: restore-rehearsal.sh config [--prune] | launchd" >&2; exit 64; }
 case "${1:-}" in
-  config) rehearse_config ;;
-  launchd) rehearse_launchd ;;
-  *) echo "usage: restore-rehearsal.sh config|launchd" >&2; exit 64 ;;
+  config)
+    [ "$#" -eq 1 ] || { [ "$#" -eq 2 ] && [ "$2" = --prune ]; } || usage
+    rehearse_config "${2:-}" ;;
+  launchd) [ "$#" -eq 1 ] || usage; rehearse_launchd ;;
+  *) usage ;;
 esac

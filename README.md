@@ -263,14 +263,17 @@ The first `agentbrew rules init` can seed shared rules from an existing agent’
 `remove` records the name only when the server is in agentbrew's registry; a server that is only in an agent config is not recorded. So remove it from that config, or `agentbrew install` it and then `agentbrew remove` it.
 
 **Optional delivery safeguards:** install `judged-drafts`, `functional-judge`,
-`pr-evidence-labels`, `explain-before-showing`, `human-review-blockers`, or
-`judge-operator-audience` with `agentbrew install <name>`, then sync. These rules
-cover draft checks, feature proof, clear evidence labels, manual UI review,
-and approval before sharing results. They are off until selected; read their
-text with `agentbrew catalog show <name>`.
+`pr-evidence-labels`, `explain-before-showing`, `human-review-blockers`,
+`judge-operator-audience`, or `status-footer` with `agentbrew install <name>`,
+then sync. These rules cover draft checks, feature proof, clear evidence labels,
+manual UI review, approval before sharing results, and live status. They are
+off until selected. Read their text with `agentbrew catalog show <name>`.
 
 To send your own chat messages, run `agentbrew install chat-drafts-only`, then
 sync. Agents save judged drafts for you and suggest edits to sent messages.
+
+The optional `chat-merge-recent-message` rule keeps already acted-on messages
+in place. It uses a new draft for later-day nudges, even within 24 hours.
 
 **Built-in skills stay built-in.** A name that ships in agentbrew's own `skill-plugins/dev/` and has no catalog entry (in `agentbrew install` or an Agentfile `skills:` list) always resolves to agentbrew's copy. agentbrew never searches the registry or your sources for it, and `sync --pull` never installs a team source's `recommended` skill with that name. To replace a built-in on purpose, name the source: `agentbrew install <name> --from <source>`. An Agentfile `skills:` entry always resolves as a skill, never as a catalog rule, MCP server, or CLI tool with the same name. `agentbrew install load-project-context` installs the catalog rule and says that a built-in skill shares the name (agentbrew always deploys that skill).
 
@@ -1191,6 +1194,7 @@ agentbrew remove [name]                Remove any item (auto-detects type)
 
 agentbrew catalog [--search <term>]    Browse available items
 agentbrew lint                         Validate all config files (exit 1 on errors)
+agentbrew lint --rules-only            Only check rule ownership (duplicates, conflicts, budgets)
 agentbrew skills validate [--builtins] [--verbose]
                                        Check SKILL.md frontmatter and body (exit 1 on errors)
 agentbrew skills coverage [--builtins] [--ci]
@@ -1255,6 +1259,7 @@ A hidden command needs a reason in `NOT_ACTIONS`. Some commands are scheduled fo
 - deployed rules files projected above the 40k-character budget
 - built-in skill token/line budgets (with regression vs `docs/skill-baselines.json`)
 - command size caps, and `.mdc` rule template scope/size checks
+- one owner per rule: repeated or conflicting rules, links to missing files or headings, retired tool names, byte budgets, and drift between deployed copies (`agentbrew lint --rules-only` runs only this; see [`docs/rule-ownership.md`](docs/rule-ownership.md))
 
 ## Status and roadmap
 

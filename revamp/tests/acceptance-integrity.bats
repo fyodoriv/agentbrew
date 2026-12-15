@@ -1400,6 +1400,58 @@ GOOD_HOOKS='{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command"
   [ "$status" -eq 0 ]
 }
 
+@test "S10 counts a native hook once alongside Orca, personal and direct dotfiles hooks" {
+  hooks_cfg '{"hooks":{"PreToolUse":[{"hooks":[
+    {"command":"/opt/bin/agentbrew-hook run x"},
+    {"command":"if true; then\n/bin/sh ~/.orca/agent-hooks/claude-hook.sh\nfi"},
+    {"command":"echo agentbrew-hook run y"},
+    {"command":"~/.config/dotfiles/hooks/block-local-tests.sh"}
+  ]}]}}'
+  stub agentbrew-hook <<<'echo "{\"median_ms\": 3.1}"'
+  run story_S10
+  [ "$status" -eq 0 ]
+}
+
+@test "S10 exempts only the documented direct dotfiles scripts" {
+  hooks_cfg '{"hooks":{"PreToolUse":[{"hooks":[
+    {"command":"/home/test/.config/dotfiles/hooks/block-dangerous-git.sh"},
+    {"command":"~/.config/dotfiles/hooks/block-local-tests.sh"},
+    {"command":"~/.config/dotfiles/hooks/require-heavy-run.sh"},
+    {"command":"~/.config/dotfiles/hooks/block-tasks-md-edit.sh"},
+    {"command":"~/.config/dotfiles/hooks/prepend-endpoint-path.sh"},
+    {"command":"~/.config/dotfiles/hooks/new-check.sh"},
+    {"command":"bash ~/.claude/codeassist/hooks-scripts/block-local-tests.sh"}
+  ]}],"SessionStart":[{"hooks":[
+    {"command":"~/.config/dotfiles/hooks/session-endpoint-path.sh"},
+    {"command":"\u0027/opt/tool bin/agentbrew-hook\u0027 run x"}
+  ]}]}}'
+  run story_S10
+  [ "$status" -eq 1 ]; [[ "$output" == *"2 of 3"* ]]
+}
+
+@test "S10 rejects a deployed shell hook even when its name mentions the binary" {
+  hooks_cfg '{"hooks":{"PreToolUse":[{"hooks":[
+    {"command":"agentbrew-hook run x"},
+    {"command":"bash /home/test/.claude/codeassist/hooks-scripts/agentbrew-hook-check.sh"}
+  ]}]}}'
+  stub agentbrew-hook <<<'echo "{\"median_ms\": 3.1}"'
+  run story_S10
+  [ "$status" -eq 1 ]; [[ "$output" == *"1 of 2"* ]]
+}
+
+@test "S10 rejects settings with only third-party commands" {
+  hooks_cfg '{"hooks":{"Stop":[{"hooks":[{"command":"echo agentbrew-hook run x"}]}]}}'
+  stub agentbrew-hook <<<'echo "{\"median_ms\": 3.1}"'
+  run story_S10
+  [ "$status" -eq 1 ]; [[ "$output" == *"no eligible"* ]]
+}
+
+@test "S10 rejects a median at the budget" {
+  hooks_cfg "$GOOD_HOOKS"; stub agentbrew-hook <<<'echo "{\"median_ms\": 10}"'
+  run story_S10
+  [ "$status" -eq 1 ]; [[ "$output" == *"median is 10 ms"* ]]
+}
+
 @test "S10 false success: invalid hook config is not green" {
   hooks_cfg '{"hooks": ['; stub agentbrew-hook <<<'echo "{\"median_ms\": 3.1}"'
   run story_S10
@@ -4279,7 +4331,9 @@ runner_fixture() { # 3 merged PRs; run 11: two parallel jobs (10 + 5 min) and a 
       if (!(g in dir)) { print "row for unknown gauge " g; bad = 1; next }
       seen[g]++
       so = dir[g] == "up" ? "≥" : "≤"; po = dir[g] == "up" ? "<" : ">"
-      if (num(s, so) == "none" || num(s, so) != tgt[g] + 0) { print g ": Success \"" s "\" must start with " so " " tgt[g]; bad = 1 }
+      if (tgt[g] == "hook_total") {
+        if (g != "claude_hook_commands_native" || s != "≥ hook_total (all eligible commands)") { print g ": wrong hook target"; bad = 1 }
+      } else if (num(s, so) == "none" || num(s, so) != tgt[g] + 0) { print g ": Success \"" s "\" must start with " so " " tgt[g]; bad = 1 }
       if (piv[g] == "" || num(p, po) == "none" || num(p, po) != piv[g] + 0) { print g ": Pivot \"" p "\" must start with " po " " piv[g]; bad = 1 }
     }
     END { for (g in dir) if (seen[g] != 1) { print g ": " (seen[g] + 0) " METRICS.md rows, want 1"; bad = 1 }; exit bad }' "$REAL_DIR/METRICS.md"
@@ -4825,7 +4879,13 @@ owner_decisions_open|health|decisions|down|count_only'
   printf '# inventory\nfeeds\nalerts\nowner criteria\n' >"$T/features.txt"
   parity 'candidate: x' '| feeds | pass |' '| alerts | pass |'
   mkdir -p "$T/home/.claude"
-  printf '{"hooks":{"PreToolUse":[{"hooks":[{"command":"agentbrew-hook a"},{"command":"bash b.sh"},{"command":"bash c.sh"}]}]}}\n' >"$T/home/.claude/settings.json"
+  hooks_cfg '{"hooks":{"PreToolUse":[{"hooks":[
+    {"command":"agentbrew-hook run a"},
+    {"command":"bash ~/.claude/codeassist/hooks-scripts/b.sh"},
+    {"command":"bash ~/.claude/codeassist/hooks-scripts/c.sh"},
+    {"command":"echo agentbrew-hook"},
+    {"command":"~/.config/dotfiles/hooks/require-heavy-run.sh"}
+  ]}]}}'
   REVAMP_JOB_FEATURES="$T/features.txt" run_metrics --dry-run
   [ "$status" -eq 0 ]
   gauge job_search_parity_pass | jq -e '.value == 2 and .target == 3 and .success_met == false'
@@ -4839,7 +4899,7 @@ owner_decisions_open|health|decisions|down|count_only'
   gauge prs_merged_7d | jq -e '.target == "trend_flat_or_up" and (has("success_met") | not)'
   gauge owner_decisions_open | jq -e '.target == "count_only" and (has("success_met") | not)'
   # all native, all at parity: both targets are met
-  printf '{"hooks":{"PreToolUse":[{"hooks":[{"command":"agentbrew-hook a"},{"command":"agentbrew-hook b"}]}]}}\n' >"$T/home/.claude/settings.json"
+  printf '{"hooks":{"PreToolUse":[{"hooks":[{"command":"agentbrew-hook run a"},{"command":"agentbrew-hook run b"}]}]}}\n' >"$T/home/.claude/settings.json"
   parity 'candidate: x' '| feeds | pass |' '| alerts | pass |' '| owner criteria | pass |'
   REVAMP_JOB_FEATURES="$T/features.txt" run_metrics --dry-run
   gauge job_search_parity_pass | jq -e '.value == 3 and .target == 3 and .success_met == true'

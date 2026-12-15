@@ -822,7 +822,10 @@ listed in `~/.config/agent-gh-allowlist.txt` pass `gh pr create` and
 - PRs that change high-impact agent artifacts must include same-PR deterministic
   tests, behavioral evals, or `Agent artifact test exemption: <reason>` in the
   PR body. `gh-pr-agent-artifacts-require-tests` enforces this for `gh pr
-  create` / `gh pr edit`.
+  create` and for edits that replace the body. This hook and
+  `gh-pr-skill-requires-evals` skip body checks for label, title and
+  reviewer edits. They still check edits with `--body`, `-b`,
+  `--body-file` or `-F`, even when the file cannot be read.
 
 ## Check deployed hook scripts
 

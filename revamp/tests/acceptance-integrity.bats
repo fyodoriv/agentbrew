@@ -4088,6 +4088,29 @@ owner_decisions_overdue|health|decisions|down|0' run_metrics --dry-run
   gauge owner_decisions_overdue | jq -e '.readable == false'
 }
 
+@test "metrics: the S17 gauge matches the X07 regex locally, not through GitHub search (#1855)" {
+  metrics_fixture
+  # GitHub search has no regex: a regex query finds nothing. The merged rulesync PR
+  # matches the real X07 regex only as a regex, not as literal search words.
+  stub gh <<'SH'
+printf '%s\n' "$*" >>"$FIX/gh.args"
+case " $* " in *" --search "*) echo 0; exit 0 ;; esac
+case " $* " in
+  *" dyoshikawa/rulesync "*) echo '[{"number":9,"title":"feat: Fail on an unsupported target","body":"Adds a flag."}]' ;;
+  *) echo '[]' ;;
+esac
+SH
+  local row='upstream_contributions_merged|S17|prs|up|4|4'
+  REVAMP_GAUGES="$row" run_metrics --dry-run
+  [ "$status" -eq 0 ]
+  gauge upstream_contributions_merged | jq -e '.readable == true and .value == 1' \
+    || { echo "gauge: $(gauge upstream_contributions_merged)"; false; }
+  ! grep -q -- '--search' "$FIX/gh.args"
+  # A page as long as the limit may be cut off: unreadable, never a count.
+  REVAMP_GH_LIMIT=1 REVAMP_GAUGES="$row" run_metrics --dry-run
+  gauge upstream_contributions_merged | jq -e '.readable == false and (has("value") | not)'
+}
+
 shipped_gauge() { # name -> its row in the GAUGES list metrics.sh ships
   sed -n "/^GAUGES='/,/'\$/p" "$REAL_DIR/metrics.sh" | sed "s/^GAUGES='//; s/'\$//" | grep "^$1|"
 }

@@ -84,6 +84,61 @@ Run `node scripts/check-lockfile-integrity.mjs --base origin/main` from the
 checkout to review a lockfile change. Exit 1 names the affected packages.
 Exit 2 means the comparison could not run.
 
+### Rechecking the missing hashes in #2028
+
+At `2d486de9`, 79 of 910 non-root, non-link records lack both
+`resolved` and `integrity`. The registry gaps already existed at the same versions in
+the initial public revision (`6e149f65`).
+
+| Source to verify | Platform | Optional | Records |
+| --- | --- | --- | ---: |
+| npm registry, all other affected `node_modules/` paths (including nested) | Unrestricted | No | 75 |
+| `@rollup/rollup-darwin-arm64` | macOS arm64 | Yes | 1 |
+| `@rollup/rollup-darwin-x64` | macOS x64 | Yes | 1 |
+| `fsevents` | macOS, any CPU | Yes | 1 |
+| `scripts/stubs/jks-js` (local link target) | Unrestricted | No | 1 |
+
+To reproduce the experiment, start with a scratch copy of `2d486de9`.
+Check the stub's manifest against the root file dependency and lock link.
+For each missing registry entry, derive the name after the last
+`node_modules/` and use the exact locked version. Fetch its version manifest
+and tarball only from `https://registry.npmjs.org` without credentials or
+redirects. Require matching name and version and compare the downloaded
+archive's SHA-512 with `dist.integrity`, including off-platform archives.
+Add only the verified `dist.tarball` and `dist.integrity` as `resolved` and
+`integrity`. Remove those additions in memory and require deep equality
+with the original lock. Run `npm ci --ignore-scripts --no-audit --no-fund`
+in scratch before replacing the lock. Reject any mismatch or failed install.
+Run the lockfile checks above and require the hosted Linux gate before merge.
+
+To test the old fallback, serve a fixture package on loopback. Use a v3
+lock with only the package version and a fresh cache for each install.
+Run `npm ci` on npm 10 with scripts, audit and funding disabled. Keep the archive
+fixed and change only its registry manifest digest. Expect success with
+the matching digest and `EINTEGRITY` with a wrong SHA-512.
+
+All 78 registry archives matched. The scratch install passed with no
+graph changes. The sole remaining gap is the tracked `jks-js` directory.
+npm linked it to `node_modules/jks-js`. There is no archive to hash.
+Review changes to the stub in Git.
+
+Both fixture cases behaved as expected with npm 10.9.11.
+[Arborist falls back to the exact name and version](https://github.com/npm/cli/blob/v10.9.11/workspaces/arborist/lib/arborist/reify.js#L717-L764)
+when the URL is absent. [Pacote reads the registry digest](https://github.com/npm/pacote/blob/v19.0.3/lib/registry.js)
+and verifies the fetched archive. That check depends on the manifest
+served at install time. The new lock pins the expected bytes in Git.
+Neither check covers later changes to extracted files.
+
+List the gaps at the baseline or substitute `HEAD` to check the result.
+
+```sh
+git show 2d486de9:package-lock.json | jq -r '
+  .packages | to_entries[] |
+  select(.key != "" and (.value.link | not) and (.value.integrity | not)) |
+  [.key, .value.version, (.value.os // [] | join(",")),
+   (.value.cpu // [] | join(",")), (.value.optional // false)] | @tsv'
+```
+
 ## Step cache (like nx)
 
 `scripts/verify.sh` records steps that pass, keyed on their inputs. Reuse in

@@ -210,7 +210,8 @@ if has '^hooks/'; then
     # Keep single-hook test decisions out of the real decision log.
     if [[ "$dry_run" == 0 ]]; then
       HOOK_DECISIONS_LOG="$(mktemp "${TMPDIR:-/tmp}/hook-decisions.XXXXXX")"
-      export HOOK_DECISIONS_LOG
+      # /dev/null: a local report-only week must not turn a test block into a pass.
+      export HOOK_DECISIONS_LOG HOOK_REPORT_ONLY_FILE=/dev/null
     fi
     while IFS= read -r id; do
       [[ -f "hooks/checks/$id.test.sh" ]] && step bash "hooks/checks/$id.test.sh"

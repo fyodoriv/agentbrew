@@ -35,16 +35,40 @@ verdict_allow() {
   exit 0
 }
 
+# Report-only week (docs/hook-protocol.md "Report-only week"). True when the
+# hook has a row in HOOK_REPORT_ONLY_FILE (hook, since, until; UTC days) and
+# today is inside since..until. Then verdict_block logs `would-block` and lets
+# the call run. A missing, unreadable or malformed file enforces the block.
+#
+# Usage: __verdict_report_only "hookId"
+__verdict_report_only() {
+  local file="${HOOK_REPORT_ONLY_FILE:-${HOME}/.config/agentbrew/hook-report-only.tsv}"
+  [ -f "$file" ] && [ -r "$file" ] || return 1
+  local today
+  today="$(date -u +%Y-%m-%d 2>/dev/null)" || return 1
+  awk -F'\t' -v id="$1" -v today="$today" '
+    function day(s) { return s ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/ }
+    NR == 1 { if ($0 != "hook\tsince\tuntil") { bad = 1; exit }; next }
+    $1 == id && NF == 3 && day($2) && day($3) && $2 <= today && today <= $3 { found = 1 }
+    END { exit !(found && !bad) }' "$file" 2>/dev/null
+}
+
 # Block the tool call. Logs the decision, prints a human-readable message
 # to stderr (which Claude Code surfaces to the agent), exits 2.
 #
 # Convention: stderr message format is "<hook id>: <rule violation> — <fix>".
 # Multi-line OK; agent sees the whole message.
 #
+# In the hook's report-only week it logs `would-block` and exits 0 instead.
+#
 # Usage: verdict_block "hookId" "violation message + how to fix"
 verdict_block() {
   local hook_id="$1"
   local message="$2"
+  if __verdict_report_only "$hook_id"; then
+    log_decision "$hook_id" "would-block" "$message"
+    exit 0
+  fi
   log_decision "$hook_id" "block" "$message"
   echo "[hook $hook_id] $message" >&2
   exit 2

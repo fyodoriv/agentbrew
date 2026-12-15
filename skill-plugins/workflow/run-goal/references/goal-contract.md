@@ -36,6 +36,7 @@ Judged paths: <worktrees and output files the judges grade>
 **Suggestions**: <one to three ways to make the goal better; put each one you adopt in Done when as a criterion>
 **Ambition**: <Altitude | Depth | Range: the one change it brings, or "none: <why>">
 **Review deliverable**: <what the user will review at the end: PR, report, demo>
+**Report artifact**: <id or link of the one canonical Artifact per topic; see goal-report.md "One artifact per topic">
 ```
 
 ## Rules for good criteria

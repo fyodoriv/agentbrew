@@ -90,6 +90,29 @@ export function compareHistory(baseText, currentText) {
   return problems;
 }
 
+// Count landed changes on the target branch, including those after the fork.
+// Limit both diffs to this skill so unrelated files cannot hide a repeat.
+function recentBatch(ref, path, files) {
+  const skill = path.slice(0, -"evals/evals.json".length);
+  if (!skill.startsWith("skill-plugins/") || files.some((file) => file !== path && file.startsWith(skill))) return;
+  const since = Math.floor(Date.now() / 1000) - 7 * 24 * 3600 + 1;
+  const log = git([
+    "log",
+    "--first-parent",
+    `--since=@${since}`,
+    "--format=@%H",
+    "--name-only",
+    "--no-renames",
+    ref,
+    "--",
+    skill,
+  ]);
+  for (const commit of log.split(/^@/m)) {
+    const [sha, ...paths] = lines(commit);
+    if (paths.length === 1 && paths[0] === path) return sha;
+  }
+}
+
 function main() {
   const ref = baseRef(process.argv.slice(2));
   let mergeBase;
@@ -99,19 +122,26 @@ function main() {
     console.log(`lint-eval-history: skipped (no merge base with ${ref})`);
     return 0;
   }
-  const changed = [
+  const files = [
     ...new Set([
       ...lines(git(["diff", "--name-only", "--no-renames", mergeBase])),
       ...lines(git(["ls-files", "--others", "--exclude-standard"])),
     ]),
-  ]
-    .filter((path) => EVALS_FILE.test(path))
-    .sort();
+  ];
+  const changed = files.filter((path) => EVALS_FILE.test(path)).sort();
 
   let failed = 0;
   let checked = 0;
+  let blocked = false;
   for (const path of changed) {
     if (!existsSync(path)) continue;
+    const batch = recentBatch(ref, path, files);
+    if (batch) {
+      console.error(
+        `${path}: eval-only change ${batch} landed in the last 7 days. Hold these cases for the next weekly batch.`,
+      );
+      blocked = true;
+    }
     let baseText;
     try {
       baseText = git(["show", `${mergeBase}:${path}`]);
@@ -129,6 +159,7 @@ function main() {
     );
     return 1;
   }
+  if (blocked) return 1;
   console.log(`lint-eval-history: ok (${checked} changed evals file(s) only append)`);
   return 0;
 }

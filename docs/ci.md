@@ -14,6 +14,7 @@ CI is Linux only; macOS coverage is the local gate and the nightly job.
 - `macos-nightly.yml` runs the macOS full gate and the revamp negative controls, the Mac launchd handover cases included. It runs every night and by hand (`gh workflow run macos-nightly.yml`). It is never a required check.
 - One more macOS job exists: the release builds the Apple silicon `agentbrew-hook` archive on `macos-latest`, because the build script runs the binary. It is one short job per release (`release-on-need.yml`), never on a pull request or push. It starts only when the release lacks an archive.
 - On a PR, the optional local gate on the Mac is the macOS coverage.
+- Linux also checks the macOS socket lookup in `src/sync/hooks-sync.test.ts`. The test passes `"darwin"` to `orcaSocketDir` so a missing `lstatSync` mock fails on either platform.
 - Why the full gate is back on PRs: on 2026-12-14 the local-gate route (#2080) gave no passing result in six hours, while hosted runs finished in under an hour (#2097).
 
 Use one manual repro run per branch. A new push, PR run or manual run cancels the older run of the same workflow on that branch, `main` included: the newest `main` commit holds every earlier merge, and each merge already passed the gate on its PR. The nightly run has its own group, so a `main` push never cancels it.

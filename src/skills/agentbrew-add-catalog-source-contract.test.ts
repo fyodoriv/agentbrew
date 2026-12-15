@@ -45,8 +45,8 @@ describe("agentbrew-add-catalog-source skill contract", () => {
   it("validates catalog entries in the local gate, not with an ad hoc vitest run", () => {
     const scenario = evalMatching(/validate the entry before opening the PR/i);
     requireTerms(skillText, [
-      "local gate, not ad hoc (hook block-local-tests)",
-      "`local-gate` status (scripts/local-gate.sh)",
+      "no ad hoc tests (hook block-local-tests)",
+      "`local-gate` or CI is green on your head commit",
       "npx tsc --noEmit && npm run lint:changed",
     ]);
     requireTerms(expectationText(scenario), ["hosted CI on the head commit", "block-local-tests"]);
@@ -154,7 +154,7 @@ describe("agentbrew-add-catalog-source skill contract", () => {
 
   it("keeps eval metadata spec-valid and scenario-rich", () => {
     expect(evals.skill_name).toBe("agentbrew-add-catalog-source");
-    expect(evals.evals).toHaveLength(9);
+    expect(evals.evals).toHaveLength(10);
     expect(new Set(evals.evals.map((skillEval) => skillEval.id)).size).toBe(evals.evals.length);
 
     for (const skillEval of evals.evals) {

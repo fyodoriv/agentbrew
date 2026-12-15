@@ -36,6 +36,9 @@ fi
 if ! gh_in_command_position "$COMMAND" 'pr[[:space:]]+(create|edit)'; then
   verdict_bypass "$HOOK_ID" "not gh pr create/edit"
 fi
+if gh_pr_edit_without_body "$COMMAND"; then
+  verdict_bypass "$HOOK_ID" "PR edit leaves the body unchanged"
+fi
 
 REPO_DIR="$(json_get "$INPUT" '.cwd')"
 if [ -z "$REPO_DIR" ]; then

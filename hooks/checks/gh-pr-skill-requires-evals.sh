@@ -120,9 +120,7 @@ if [ -z "$ADDED_SKILL_DIRS" ] && [ -z "$MODIFIED_SKILL_DIRS" ]; then
   verdict_bypass "$HOOK_ID" "no skill SKILL.md changes"
 fi
 
-BODY_TEXT="$(pr_body_text)"
-
-if [ -n "$ADDED_SKILL_DIRS" ] && ! has_skill_eval_sections "$BODY_TEXT"; then
+if [ -n "$ADDED_SKILL_DIRS" ] && ! gh_pr_edit_without_body "$COMMAND" && ! has_skill_eval_sections "$(pr_body_text)"; then
   verdict_block "$HOOK_ID" "Skill PRs Must Ship Evals (IRON LAW): add both PR sections '## Skill eval results' and '## How to run these tests yourself'. Use the skill-author skill to generate and run evals."
 fi
 

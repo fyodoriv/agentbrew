@@ -15,6 +15,31 @@ gh_in_command_position() {
   grep -qE "(^|[;&|(]|\\\$\\()[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*gh[[:space:]]+${subcommand}\\b" <<<"$command"
 }
 
+# A create anywhere in a chain
+# still needs a body. Check flags before reading files so an empty body or
+# an unreadable file never counts as a metadata edit.
+gh_pr_edit_without_body() {
+  local command="$1"
+  if ! gh_in_command_position "$command" 'pr[[:space:]]+edit' ||
+    gh_in_command_position "$command" 'pr[[:space:]]+create'; then
+    return 1
+  fi
+  hook_python -c '
+import shlex
+import sys
+
+lexer = shlex.shlex(sys.stdin.read().replace("\\\n", ""), posix=True, punctuation_chars=True)
+lexer.whitespace_split = True
+lexer.commenters = ""
+try:
+    for word in lexer:
+        if word.startswith(("-b", "-F")) or word.partition("=")[0] in ("--body", "--body-file", "--attach"):
+            sys.exit(1)
+except ValueError:
+    sys.exit(1)
+' <<<"$command"
+}
+
 # gh_pr_body_from_command COMMAND
 # Prints the inline --body text, with literal \n turned into newlines. A
 # multi-line --body (for example a heredoc) defeats the one-line parse, so it

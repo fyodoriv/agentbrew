@@ -195,7 +195,7 @@ Small checked-in files in `data/`. A check that needs an empty file reports inco
 | `data/gh-pin.txt` | the lowest `gh` version (x.y.z) the task skills were checked on; X04 is incomplete while it is empty | the M9 implementer, when the task skills are adopted |
 | `data/brew-profiles.tsv` | profile → package each `Brewfile.<profile>` must install | the M8 implementer, before the Brewfile split |
 | `data/job-search-features.txt` | every job-search feature the replacement must match | the M11 owner, before each parity run. Compare `careerbrew jobs --help` and `careerbrew ops --help` with the list. Keep the search workflows in E2 and update the S16 target and pivot with the inventory. |
-| `~/.local/state/agentbrew/goal-retros.jsonl` | one line per finished goal: `finished`, `outcome`, `skill_edits` | the run-goal retro, from task #1626 on |
+| `~/.local/state/agentbrew/goal-retros.jsonl` | one line per finished goal: `finished`, `outcome`, `skill_edits` | the run-goal retro: `skill-plugins/workflow/run-goal/scripts/record-goal.py` (issue #2131) |
 | `data/task-migration.tsv` | `app`, `count`, `sha256` only. Keep titles and issue numbers on the owner’s machine. | M9 migration (#1674) |
 | `data/agent-matrix.tsv` | `env`, `result`, `date`, `revision`, `evidence`: one row per check, appended in order | the agent who runs the seven-agent check (`bash revamp/agent-check.sh`), before each M8 batch (#1673) |
 | `data/agent-tools.txt` | the tools every agent must run for S22, one per line | the agent who runs the seven-agent check, when a tool is adopted or dropped (#1680). `bash scripts/agent-guard-check.sh` prints the `guard-hooks` lines (#1702) |

@@ -10,6 +10,8 @@ on:
       - scripts/build-agentbrew-hook.sh
       # The parity test runs these hook scripts both ways.
       - hooks/lib/**
+      # The bench builds in the hook list.
+      - hooks/manifest.yaml
       - hooks/checks/code-no-timestamps.sh
       - hooks/checks/no-git-add-all.sh
       - hooks/checks/git-strip-agent-attribution.sh

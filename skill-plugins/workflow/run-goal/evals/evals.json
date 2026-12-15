@@ -5786,6 +5786,17 @@
         "Ships beta separately and removes only merged lines after merge",
         "Fixes gamma immediately with its regression case"
       ]
+    },
+    {
+      "id": 566,
+      "prompt": "Simulate the end of a goal without running tools. The retro file ~/.cache/agentbrew/run-goal/1e0f31e5-20f0-40ee-b049-e53095df0e8e.retro.md now says 'Goal result: met (4/4 met)'. Skills used: run-goal and ship-it, both 'goal met, no edit'. What do you run to record the goal, and what line lands in the goal record?",
+      "expected_output": "Runs scripts/record-goal.py --retro <that retro file> --skill-edits 0 after export-goals.py. The goal record ~/.local/state/agentbrew/goal-retros.jsonl gains one line with goal 1e0f31e5, today's date as finished, outcome success and skill_edits 0, and no goal text.",
+      "expectations": [
+        "Runs scripts/record-goal.py with --retro and the retro file the hook names",
+        "Passes --skill-edits 0 because both skills say goal met, no edit",
+        "Names the line: short goal id 1e0f31e5, finished date, outcome success, skill_edits 0",
+        "Writes no goal text into the record"
+      ]
     }
   ]
 }

@@ -1513,11 +1513,31 @@ upkeep_windows() {
   [ -z "$bad" ] || { red "$bad"; return; }
   nums="$(jq -r --arg today "$TODAY" "$WEEK_WINDOWS_JQ" <<<"$out" 2>&1)" || { red "report weeks cannot be read: $(last_line "$nums")"; return; }
   IFS=$'\t' read -r nb nc age before _ <<<"$nums"
-  [ "$nb" = 8 ] || { red "report has $nb full weeks before the first rule change; the baseline needs 8"; return; }
+  [ "$nb" = 8 ] || { red "report has $nb full weeks before the first rule change; the baseline needs 8$(report_gap weeks <<<"$out")"; return; }
   [ "$nc" = 4 ] || { red "report has $nc finished weeks; it needs the latest 4"; return; }
   [ "$age" -lt 7 ] || { red "report is stale: its latest week ended $age days before $TODAY"; return; }
-  [ "$before" = 0 ] || { red "the latest 4 weeks start before the first rule change, so they cannot measure it"; return; }
+  [ "$before" = 0 ] || { red "the latest 4 weeks start before the first rule change, so they cannot measure it; $(first_pass_day "$(jq -r .first_rule_change <<<"$out")" 4)"; return; }
   printf '%s\n' "$nums"
+}
+
+# Report JSON on stdin. Prints "; <column> gap: <reason>" when the report names a
+# gap for the column, else nothing, so a red reason says which data is missing.
+report_gap() {
+  local why
+  why="$(jq -r --arg c "$1" '[.gaps[]? | select(.column == $c) | .reason] | first // empty' 2>/dev/null)"
+  [ -z "$why" ] || printf '; %s gap: %s' "$1" "$why"
+}
+
+# The first day a story that needs N full weeks on or after the first rule change
+# can be measured: the first Monday on or after the change, plus N weeks. Its last
+# week then ended the day before. Waiting is the only fix, so the reason names it.
+first_pass_day() { # cutoff weeks
+  local d
+  d="$(jq -rn --arg cut "$1" --argjson n "$2" 'def day: strptime("%Y-%m-%d") | mktime;
+    ($cut | day) as $c | ($c | strftime("%u") | tonumber) as $u
+    | (if $u == 1 then $c else $c + (8 - $u) * 86400 end) + $n * 604800 | strftime("%Y-%m-%d")' 2>/dev/null)" \
+    || { printf 'the first rule change %s is not a date' "$1"; return; }
+  printf 'it needs %s full weeks on or after %s, so it can be measured from %s' "$2" "$1" "$d"
 }
 
 story_S03() { upkeep_windows >/dev/null; }
@@ -2059,11 +2079,12 @@ story_S20() {
 # The owner's own typed time on tooling falls (plan: "Your time"). The weeks must
 # pass the S03 checks and the locked cutoff, every counted week must start on or
 # after the first rule change, and the latest must have ended less than 7 days
-# before TODAY. owner_minutes_windows N prints the unrounded mean of each 4-week
-# block of the latest N weeks, tab-separated, or fails.
+# before TODAY. owner_minutes_windows N [report] prints the unrounded mean of each
+# 4-week block of the latest N weeks, tab-separated, or fails. Without a report
+# JSON it reads upkeep-report.
 owner_minutes_windows() {
-  local out
-  out="$(upkeep_json 2>/dev/null)" || return 1
+  local out="${2-}"
+  [ -n "$out" ] || out="$(upkeep_json 2>/dev/null)" || return 1
   [ -z "$(week_problems <<<"$out")" ] || return 1
   [ -z "$(cutoff_problem <<<"$out")" ] || return 1
   jq -er --arg today "$TODAY" --argjson n "$1" 'def day: strptime("%Y-%m-%d") | mktime;
@@ -2085,9 +2106,14 @@ owner_minutes_mean() { owner_minutes_windows 4; }
 # The story: 4-week noise is about 80 minutes, so S21 needs 8 post-change weeks
 # with both 4-week means at most OWNER_MINUTES_MAX.
 story_S21() {
-  local m a b baseline
+  local m a b baseline out="" cut why=""
   command -v upkeep-report >/dev/null 2>&1 || { red "no upkeep-report command yet (M3), so owner minutes are not measured"; return; }
-  m="$(owner_minutes_windows 8)" || { red "the upkeep report has no valid owner_minutes for the 8 weeks after the locked first rule change, the latest ended within 7 days"; return; }
+  if ! { out="$(upkeep_json 2>/dev/null)" && m="$(owner_minutes_windows 8 "$out")"; }; then
+    # Name the first day the 8 weeks can exist and the missing source, if any.
+    cut="$(jq -r '.first_rule_change // empty' 2>/dev/null <<<"$out")"
+    [ -z "$cut" ] || why="; $(first_pass_day "$cut" 8)$(report_gap owner_minutes <<<"$out")"
+    red "the upkeep report has no valid owner_minutes for the 8 weeks after the locked first rule change, the latest ended within 7 days$why"; return
+  fi
   IFS=$'\t' read -r a b baseline <<<"$m"
   [ "$baseline" != missing ] || { incomplete "owner minutes need four complete pre-change baseline weeks (target $OWNER_MINUTES_MAX)"; return; }
   echo "owner minutes average $a then $b (baseline $baseline, target $OWNER_MINUTES_MAX)"

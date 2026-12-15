@@ -3130,7 +3130,7 @@ reapply_mode() { defaults_good; echo "$1" >"$T/reapply-mode"; }
 }
 
 @test "Mac package behavior: an empty profile inventory is incomplete" {
-  mac_good; cp "$REAL_DIR/data/brew-profiles.tsv" "$REVAMP_BREW_PROFILES"
+  mac_good; head -n 1 "$REAL_DIR/data/brew-profiles.tsv" >"$REVAMP_BREW_PROFILES"
   run check_brewfiles
   [ "$status" -eq 2 ]
 }
@@ -3337,7 +3337,7 @@ EOF
 
 @test "unavailable evidence: a red row outranks an unreadable row in a story" {
   { head -1 "$REAL_DIR/replacements.tsv"; grep -E $'^X(12|18)\t' "$REAL_DIR/replacements.tsv"; } >"$REVAMP_MANIFEST"
-  stub_brew_bundle; cp "$REAL_DIR/data/brew-profiles.tsv" "$REVAMP_BREW_PROFILES"
+  stub_brew_bundle; head -n 1 "$REAL_DIR/data/brew-profiles.tsv" >"$REVAMP_BREW_PROFILES"
   run story_S18
   [ "$status" -eq 1 ]; [[ "$output" == *"rows not done: X12 (cannot check: X18)"* ]]
 }

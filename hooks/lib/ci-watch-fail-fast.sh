@@ -17,7 +17,7 @@
 #
 # Exit codes: 0 every check passed; 1 a check failed; 124 timeout; 3 gh error.
 # A TLS or network error (as in an agent sandbox) exits 3 at once, with the cause.
-# gh stderr (hints, warnings) is kept apart from the job rows: it never counts as a job.
+# gh stderr (hints, warnings) is kept apart from the receipt and the job rows.
 # On success in run mode it prints "Run <workflow> (<id>) completed with 'success'",
 # the same line `gh run watch --exit-status` prints, so verify-before-completion
 # accepts it as hosted proof.
@@ -153,31 +153,31 @@ print_failure() {
   while IFS= read -r l; do echo "  $l"; done <<<"$hits"
 }
 
+# gh stderr (hints, warnings) goes to its own file, never into the receipt
+# or the job rows, so no stderr line can count as a job (#2030). It is read
+# only when gh fails. Lifecycle: one file per watcher process, removed on exit.
+GH_ERR="$(mktemp "${TMPDIR:-/tmp}/ci-watch-stderr.XXXXXX")" || { echo "ci-watch-fail-fast: mktemp failed" >&2; exit 3; }
+trap 'rm -f "$GH_ERR"' EXIT
+
 # Receipt: the target this watcher actually resolved. It is also the
 # preflight: a TLS or network error stops here, before the start line.
 if [ "$MODE" = run ]; then
-  INFO="$(gh run view "$TARGET" --repo "$REPO" --json workflowName,headSha,attempt -q '"workflow=\(.workflowName) head=\(.headSha) attempt=\(.attempt)"' 2>&1)" ||
-    { die_if_unreachable "$INFO"; INFO=""; }
+  INFO="$(gh run view "$TARGET" --repo "$REPO" --json workflowName,headSha,attempt -q '"workflow=\(.workflowName) head=\(.headSha) attempt=\(.attempt)"' 2>"$GH_ERR")" ||
+    { die_if_unreachable "$(cat "$GH_ERR")"; INFO=""; }
   RECEIPT="run=$TARGET $INFO"
 else
-  INFO="$(gh pr view "$TARGET" --repo "$REPO" --json headRefOid -q .headRefOid 2>&1)" ||
-    { die_if_unreachable "$INFO"; INFO=""; }
+  INFO="$(gh pr view "$TARGET" --repo "$REPO" --json headRefOid -q .headRefOid 2>"$GH_ERR")" ||
+    { die_if_unreachable "$(cat "$GH_ERR")"; INFO=""; }
   RECEIPT="pr=$TARGET head=$INFO"
 fi
 echo "ci-watch-fail-fast: repo=$REPO $RECEIPT mode=$([ "$REST" = 1 ] && echo rest || echo first-failure)"
-
-# gh stderr (hints, warnings) goes to its own file, never into the job rows,
-# so no stderr line can count as a job (#2030). It is read only on error.
-# Lifecycle: one file per watcher process, removed on exit.
-SNAP_ERR="$(mktemp "${TMPDIR:-/tmp}/ci-watch-stderr.XXXXXX")" || { echo "ci-watch-fail-fast: mktemp failed" >&2; exit 3; }
-trap 'rm -f "$SNAP_ERR"' EXIT
 
 START=$SECONDS
 ERRORS=0
 LAST_ALL_PASS=""
 while :; do
-  if ! SNAP="$(snapshot 2>"$SNAP_ERR")"; then
-    SNAP="$(cat "$SNAP_ERR")${SNAP:+$'\n'$SNAP}"
+  if ! SNAP="$(snapshot 2>"$GH_ERR")"; then
+    SNAP="$(cat "$GH_ERR")${SNAP:+$'\n'$SNAP}"
     die_if_unreachable "$SNAP"
     ERRORS=$((ERRORS + 1))
     if [ "$ERRORS" -ge 3 ]; then echo "ci-watch-fail-fast: gh failed 3 times in a row: $SNAP" >&2; exit 3; fi

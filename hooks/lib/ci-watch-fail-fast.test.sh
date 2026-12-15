@@ -40,11 +40,15 @@ case "$*" in
   "run view"*"--json jobs"*)
     if [ -f "$FIX/hint" ]; then cat "$FIX/hint" >&2; fi
     next jobs | jq -r "$q" ;;
-  "run view"*) echo '{"workflowName":"CI","headSha":"abc123","attempt":1}' | jq -r "$q" ;;
+  "run view"*)
+    if [ -f "$FIX/hint" ]; then cat "$FIX/hint" >&2; fi
+    echo '{"workflowName":"CI","headSha":"abc123","attempt":1}' | jq -r "$q" ;;
   "pr checks"*)
     if [ -f "$FIX/hint" ]; then cat "$FIX/hint" >&2; fi
     next checks | jq -r "$q" ;;
-  "pr view"*) echo '{"headRefOid":"abc123"}' | jq -r "$q" ;;
+  "pr view"*)
+    if [ -f "$FIX/hint" ]; then cat "$FIX/hint" >&2; fi
+    echo '{"headRefOid":"abc123"}' | jq -r "$q" ;;
   *) echo "fake gh: unexpected $*" >&2; exit 1 ;;
 esac
 FAKE
@@ -134,10 +138,10 @@ run_case "empty with hints" 124 "timed out" "!completed with 'success'" -- --tim
 fresh prhint
 echo '[]' >"$FIX/checks-1.json"
 printf 'hint: waiting for checks\nhint\tpass\t\t\n' >"$FIX/hint"
-run_case "pr hints" 124 "timed out" "!checks on PR" -- --timeout 1 1373
+run_case "pr hints" 124 "pr=1373 head=abc123 mode=" "timed out" "!checks on PR" -- --timeout 1 1373
 printf 'hint\tpass\t\t\n' >"$FIX/hint"
 echo '{"status":"completed","jobs":[]}' >"$FIX/jobs-1.json"
-run_case "run row-shaped hint" 124 "timed out" "!completed with 'success'" -- --timeout 0 1234567
+run_case "run row-shaped hint" 124 "run=1234567 workflow=CI head=abc123 attempt=1 mode=" "timed out" "!completed with 'success'" -- --timeout 0 1234567
 
 # A TLS error in the loop (stderr only) still stops at once with its cause.
 fresh looptls

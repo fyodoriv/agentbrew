@@ -240,7 +240,10 @@ accepts tools from `PATH`.
 so the hook allows the call. When `jq` exits 126 or higher (it did not start,
 or memory pressure killed it), `json_get` runs it once more. Only a successful attempt returns output, so a
 killed process cannot add a partial value to the retry. Without that
-retry, a hook skips its check with no error. To test this, override `hook_jq`
+retry, a hook skips its check with no error. When both attempts fail this
+way, `json_get` prints a `json_get ERROR` line to stderr and returns the
+`jq` exit status, never a false empty value. `json_get_default` and
+`json_has` pass that status on. To test this, override `hook_jq`
 after you source `stdin-json.sh`. Do not use a fake `jq` on `PATH`: the
 bootstrap picks `jq` again.
 The managed command hook default is 15 seconds. Codex SessionEnd and

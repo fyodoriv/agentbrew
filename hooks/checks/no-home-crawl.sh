@@ -14,13 +14,15 @@
 # or /. The root is the path argument, or the session cwd when no path is
 # given (so `rg foo` from $HOME and `rg foo .` from $HOME both block). A
 # `cd <dir> &&` or `pushd <dir> &&` earlier in the same command moves the
-# cwd. `bash -c`, `zsh -lc`, and `eval` strings are checked too.
+# cwd. `bash -c`, `zsh -lc`, and `eval` strings are checked too. Redirects
+# (`2>/dev/null`, `> out.txt`, `2>&1`) are not search paths.
 #
 # **Allowed**:
 #   - any narrower path, such as ~/.claude/projects/<project> or ~/apps/<repo>
 #   - a depth limit of 2 or less (`--max-depth`/`-d` for rg and fd,
 #     `--depth` for ag, `-maxdepth` for find)
-#   - `rg`/`grep` with no path after a pipe (they read stdin, not the cwd)
+#   - `rg`/`grep` with no path after a pipe or an input redirect (`< file`,
+#     `<<< text`; they read stdin, not the cwd)
 #   - a Glob pattern without `**`
 #
 # **Not caught**: roots built at run time, such as `rg x "$(pwd)"` or

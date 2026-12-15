@@ -345,13 +345,16 @@ recursive search whose root is too broad. It checks `rg`, `grep -r`/`-R`,
 
 - Root: the path argument (or `--search-path`/`--base-directory`), else the
   session `cwd`. An earlier `cd <dir> &&` or `pushd <dir> &&` moves it.
+- Redirects such as `2>/dev/null`, `> out.txt`, and `2>&1` are not paths,
+  so `rg foo 2>/dev/null` from `$HOME` still blocks.
 - It sees through wrappers (`sudo -u`, `timeout`, `nice -n`, `stdbuf`,
   `caffeinate`, `env`) and checks `bash -c`/`zsh -lc` and `eval` strings.
 - Why: a home-wide search runs for many minutes, and macOS Spotlight and
   the file-provider importers re-read every file it touches.
 - Allowed: a narrower path (`~/.claude/projects/<project>`, `~/apps/<repo>`),
   a depth limit of 2 or less (`--max-depth 2`, `-d 2`, `-maxdepth 2`),
-  `rg`/`grep` with no path after a pipe (they read stdin), a quoted `'~'`,
+  `rg`/`grep` with no path after a pipe or an input redirect (`< file`,
+  `<<< text`; they read stdin), a quoted `'~'`,
   and a Glob pattern without `**`.
 - Not caught: roots built at run time, such as `"$(pwd)"` or `"$DIR"`. Only
   `$HOME`, `~`, `~user`, and `$USER` expand.

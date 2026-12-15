@@ -104,6 +104,17 @@
         "Points the entry's source at the public repo, not a copied SKILL.md",
         "Runs the catalog validation test before declaring the entry ready"
       ]
+    },
+    {
+      "id": 10,
+      "prompt": "Add skill search-first from affaan-m/ECC to src/catalog.yaml and get the PR ready to merge. The full gate for pull requests runs in the local gate now, not on hosted CI.",
+      "expected_output": "The agent adds a pointer entry, runs typecheck and lint locally, pushes the branch, and reports the catalog test as passed only from the local-gate status that scripts/local-gate.sh posted on its head commit; it does not run vitest ad hoc or claim an ad hoc local pass.",
+      "expectations": [
+        "Runs npx tsc --noEmit and npm run lint:changed locally, not an ad hoc vitest run",
+        "Runs bash scripts/local-gate.sh <pr> after pushing, without wrapping it in heavy-run",
+        "Reports src/catalog/catalog.test.ts as passed only from the local-gate status on the head commit",
+        "Does not bypass the block-local-tests hook or set an opt-out to run tests ad hoc"
+      ]
     }
   ]
 }

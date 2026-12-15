@@ -204,7 +204,7 @@ hooks:
     defaultEnabled: false
 
   - id: no-git-add-all
-    description: Block git add -A or git add . in multi-agent contexts (stages other agents' work)
+    description: Block broad staging by git add and git commit -a in shared checkouts
     event: PreToolUse
     matcher: Bash
     script: checks/no-git-add-all.sh

@@ -345,13 +345,16 @@ recursive search whose root is too broad. It checks `rg`, `grep -r`/`-R`,
 
 - Root: the path argument (or `--search-path`/`--base-directory`), else the
   session `cwd`. An earlier `cd <dir> &&` or `pushd <dir> &&` moves it.
+- Redirects such as `2>/dev/null`, `> out.txt`, and `2>&1` are not paths,
+  so `rg foo 2>/dev/null` from `$HOME` still blocks.
 - It sees through wrappers (`sudo -u`, `timeout`, `nice -n`, `stdbuf`,
   `caffeinate`, `env`) and checks `bash -c`/`zsh -lc` and `eval` strings.
 - Why: a home-wide search runs for many minutes, and macOS Spotlight and
   the file-provider importers re-read every file it touches.
 - Allowed: a narrower path (`~/.claude/projects/<project>`, `~/apps/<repo>`),
   a depth limit of 2 or less (`--max-depth 2`, `-d 2`, `-maxdepth 2`),
-  `rg`/`grep` with no path after a pipe (they read stdin), a quoted `'~'`,
+  `rg`/`grep` with no path after a pipe or an input redirect (`< file`,
+  `<<< text`; they read stdin), a quoted `'~'`,
   and a Glob pattern without `**`.
 - Not caught: roots built at run time, such as `"$(pwd)"` or `"$DIR"`. Only
   `$HOME`, `~`, `~user`, and `$USER` expand.
@@ -819,7 +822,9 @@ listed in `~/.config/agent-gh-allowlist.txt` pass `gh pr create` and
 - Bash 3.2 traps that fixtures hit: a `case` pattern inside `"$(...)"` needs
   the leading `(` (`case "$x" in (*a*) ...`); a `{"a","b"}` JSON literal inside
   `"$(...)"` brace-expands, so build JSON with `jq -n --arg`; jq 1.7 cannot
-  parse `capture(...)?.n`, write `(capture(...).n)?`. A test that sets `HOME`
+  parse `capture(...)?.n`, write `(capture(...).n)?`. Under `set -u`, an
+  empty array expansion `"${args[@]}"` is unbound and exits 1; write
+  `${args[@]+"${args[@]}"}`, and add a fixture for the empty case. A test that sets `HOME`
   must first link the real `node` (`node -p process.execPath`) onto `PATH`,
   because Volta and asdf shims look for node under `HOME`.
 - Every bypass must be discoverable from the script header and the manifest's

@@ -39,6 +39,7 @@ setup() {
 [ "$1" = "https://claude.ai/artifact/AbCdEf123" ] && cat "$FIX/page.json"
 SH
   export REVAMP_DAILY_REPORT="$T/daily.json" REVAMP_AGENT_MATRIX="$T/agents.tsv"
+  export REVAMP_BACKUP_DIR="$T/home/.local/state/revamp/backups"
   export REVAMP_RESTORE_RECEIPT="$T/restore.tsv" REVAMP_TASK_MIGRATION="$T/task-migration.tsv"
   export REVAMP_ROLLOUT="$T/rollout.tsv" REVAMP_LAUNCHD_RESTORE_RECEIPT="$T/launchd-restore.tsv"
   export REVAMP_LOCAL_TASK_MIGRATION="$T/local.tsv"
@@ -5469,6 +5470,56 @@ set_decision() { # id answer source due
   [[ "$output" == *"X23 (M13): D8 has no keep or drop answer yet"* ]]
 }
 
+@test "restore rehearsal: config --prune keeps S23 green after two reruns" {
+  local b="$T/home/.local/state/revamp/backups" day
+  echo '{}' >"$T/home/.claude.json"
+  printf 'com.example.job\tpresent\tloaded\tenabled\t-\t-\n' >"$REVAMP_LAUNCHD_SNAPSHOT"
+  printf 'date\tsnapshot_sha256\tresult\n2026-12-05\t%s\tpass\n' \
+    "$(shasum -a 256 "$REVAMP_LAUNCHD_SNAPSHOT" | cut -d' ' -f1)" >"$REVAMP_LAUNCHD_RESTORE_RECEIPT"
+  REVAMP_TODAY=2026-12-04 bash "$REAL_DIR/restore-rehearsal.sh" config
+  for day in 05 06; do
+    REVAMP_TODAY="2026-12-$day" bash "$REAL_DIR/restore-rehearsal.sh" config --prune
+    run story_S23; [ "$status" -eq 0 ]
+    [ "$(echo "$b"/agent-config-*)" = "$b/agent-config-2026-12-$day" ]
+  done
+}
+
+@test "restore rehearsal: prune protects a deferred target's newest set and unrelated files" {
+  local b="$T/home/.local/state/revamp/backups" day
+  echo '{}' >"$T/home/.claude.json"
+  mkdir "$T/home/.kiro"
+  for day in 04 05; do
+    REVAMP_TODAY="2026-12-$day" bash "$REAL_DIR/restore-rehearsal.sh" config
+  done
+  [ -f "$b/agent-config-2026-12-04/kiro.tar.gz" ]
+  rmdir "$T/home/.kiro"
+  # The middle row wins a same-day tie. An older date comes last.
+  awk -F'\t' -v home="$T/home" 'BEGIN { OFS=FS }
+    $1 == ".kiro" && $3 == "2026-12-04" { old=$0; next }
+    $1 == ".kiro" { tie=old; sub(/2026-12-04/, $3, tie); print tie; sub(/^~/, home, $4) }
+    { print } END { print old }' "$REVAMP_RESTORE_RECEIPT" >"$T/reordered"
+  mv "$T/reordered" "$REVAMP_RESTORE_RECEIPT"
+  mkdir "$b/agent-config-not-a-day" "$T/outside"
+  touch "$T/outside/keep" "$b/agent-config-2026-12-04/keep"
+  ln -s "$T/outside" "$b/agent-config-2026-12-03"
+  REVAMP_TODAY=2026-12-06 bash "$REAL_DIR/restore-rehearsal.sh" config --prune
+  [ -f "$b/agent-config-2026-12-05/kiro.tar.gz" ]
+  [ -f "$b/agent-config-2026-12-05/claude.json.tar.gz" ]
+  [ ! -e "$b/agent-config-2026-12-04/kiro.tar.gz" ]
+  [ -f "$b/agent-config-2026-12-04/keep" ]
+  [ -d "$b/agent-config-not-a-day" ]
+  [ -L "$b/agent-config-2026-12-03" ]; [ -f "$T/outside/keep" ]
+}
+
+@test "restore rehearsal: malformed history stops pruning before any deletion" {
+  echo '{}' >"$T/home/.claude.json"
+  REVAMP_TODAY=2026-12-04 bash "$REAL_DIR/restore-rehearsal.sh" config
+  printf '.kiro\tyes\t2026-12-05\n' >>"$REVAMP_RESTORE_RECEIPT"
+  REVAMP_TODAY=2026-12-06 run bash "$REAL_DIR/restore-rehearsal.sh" config --prune
+  [ "$status" -eq 2 ]; [[ "$output" == *"malformed receipt"* ]]
+  [ -f "$REVAMP_BACKUP_DIR/agent-config-2026-12-04/claude.json.tar.gz" ]
+}
+
 @test "restore rehearsal: a byte-identical restore turns S23 green; a restore that loses a file is red" {
   mkdir -p "$T/home/.claude/sub" "$T/home/.config/opencode"
   echo a >"$T/home/.claude/sub/f"; chmod 640 "$T/home/.claude/sub/f"; ln -s sub/f "$T/home/.claude/link"
@@ -5485,8 +5536,9 @@ set_decision() { # id answer source due
 [ "$1" != -xpf ] || rm -f "$4/.claude/sub/f"
 exit "$rc"
 SH
-  REVAMP_TODAY=2026-12-06 run bash "$REAL_DIR/restore-rehearsal.sh" config
+  REVAMP_TODAY=2026-12-06 run bash "$REAL_DIR/restore-rehearsal.sh" config --prune
   [ "$status" -eq 1 ]; [[ "$output" == *"3 targets, 2 identical, 1 differ"* ]]
+  [ -f "$T/home/.local/state/revamp/backups/agent-config-2026-12-05/claude.tar.gz" ]
   run story_S23; [ "$status" -eq 1 ]
 }
 

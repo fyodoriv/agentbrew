@@ -112,6 +112,8 @@ assert_exit_code "heredoc body without rationale blocks" 2 "$(cp_exit "$CP_HERED
 # A readable --body-file is read through the shared parser, quoted or not.
 BODY_FILE="$(mktemp)"
 printf 'ship it\n' >"$BODY_FILE"
+assert_exit_code "cat without rationale blocks" 2 "$(cp_exit "gh pr create --body \"\$(cat $BODY_FILE)\"")"
+assert_exit_code "unknown variable passes" 0 "$(cp_exit 'gh pr edit 1 --body "$BODY"')"
 assert_exit_code "quoted --body-file without rationale blocks" 2 "$(cp_exit "gh pr create --title x --body-file \"$BODY_FILE\"")"
 assert_exit_code "unquoted --body-file without rationale blocks" 2 "$(cp_exit "gh pr create --title x --body-file $BODY_FILE")"
 printf '## Summary\nThis fixes the retry loop.\n' >"$BODY_FILE"

@@ -157,6 +157,12 @@ run_hook "$repo" "gh pr create --body \"$(body)
 Agent artifact test exemption: migration is covered by manual runbook\""
 assert_exit_code "explicit exemption allows" 0 "$LAST_EXIT"
 assert_stderr_contains "explicit exemption warns" "Agent artifact test exemption accepted" "$LAST_STDERR"
+printf 'Agent artifact test exemption: covered by manual runbook\n' >"$repo/body.md"
+run_hook "$repo" 'gh pr create --body "$(cat body.md)"'
+assert_exit_code "cat supplies exemption" 0 "$LAST_EXIT"
+assert_stderr_contains "cat exemption warns" "Agent artifact test exemption accepted" "$LAST_STDERR"
+run_hook "$repo" 'gh pr create --body "$BODY"'
+assert_exit_code "unknown exemption body" 0 "$LAST_EXIT"
 
 make_tmp
 repo="$LAST_TMP/repo"

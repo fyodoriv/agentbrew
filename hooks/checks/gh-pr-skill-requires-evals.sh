@@ -70,12 +70,6 @@ is_valid_evals_file() {
   ' "$REPO_DIR/$path" >/dev/null
 }
 
-# The PR body (a readable --body-file, else the inline --body), or the whole
-# command when the body cannot be parsed out of it.
-pr_body_text() {
-  gh_pr_body_text "$COMMAND" "$REPO_DIR" || printf '%s' "$COMMAND"
-}
-
 has_skill_eval_sections() {
   local body="$1"
   grep -qiE '^##[[:space:]]+Skill eval results[[:space:]]*$' <<<"$body" &&
@@ -120,8 +114,13 @@ if [ -z "$ADDED_SKILL_DIRS" ] && [ -z "$MODIFIED_SKILL_DIRS" ]; then
   verdict_bypass "$HOOK_ID" "no skill SKILL.md changes"
 fi
 
-if [ -n "$ADDED_SKILL_DIRS" ] && ! gh_pr_edit_without_body "$COMMAND" && ! has_skill_eval_sections "$(pr_body_text)"; then
-  verdict_block "$HOOK_ID" "Skill PRs Must Ship Evals (IRON LAW): add both PR sections '## Skill eval results' and '## How to run these tests yourself'. Use the skill-author skill to generate and run evals."
+if [ -n "$ADDED_SKILL_DIRS" ] && ! gh_pr_edit_without_body "$COMMAND"; then
+  BODY_STATUS=0
+  BODY_TEXT="$(gh_pr_body_text "$COMMAND" "$REPO_DIR")" || BODY_STATUS=$?
+  # An unknown expansion skips only the headings. Still verify the eval files.
+  if [ "$BODY_STATUS" != 2 ] && ! has_skill_eval_sections "$BODY_TEXT"; then
+    verdict_block "$HOOK_ID" "Skill PRs Must Ship Evals (IRON LAW): add both PR sections '## Skill eval results' and '## How to run these tests yourself'. Use the skill-author skill to generate and run evals."
+  fi
 fi
 
 while IFS= read -r skill_dir; do

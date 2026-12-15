@@ -15,9 +15,8 @@ gh_in_command_position() {
   grep -qE "(^|[;&|(]|\\\$\\()[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*gh[[:space:]]+${subcommand}\\b" <<<"$command"
 }
 
-# A create anywhere in a chain
-# still needs a body. Check flags before reading files so an empty body or
-# an unreadable file never counts as a metadata edit.
+# A create anywhere in a chain still needs a body. Check flags before
+# reading files so an empty body or unreadable file still gets checked.
 gh_pr_edit_without_body() {
   local command="$1"
   if ! gh_in_command_position "$command" 'pr[[:space:]]+edit' ||
@@ -28,7 +27,8 @@ gh_pr_edit_without_body() {
 import shlex
 import sys
 
-lexer = shlex.shlex(sys.stdin.read().replace("\\\n", ""), posix=True, punctuation_chars=True)
+command = sys.stdin.read().replace("\\\n", "")
+lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
 lexer.whitespace_split = True
 lexer.commenters = ""
 try:
@@ -40,24 +40,40 @@ except ValueError:
 ' <<<"$command"
 }
 
-# gh_pr_body_from_command COMMAND
-# Prints the inline --body text, with literal \n turned into newlines. A
-# multi-line --body (for example a heredoc) defeats the one-line parse, so it
-# then prints the whole command, which holds the body verbatim.
-gh_pr_body_from_command() {
-  local command="$1"
-  local body
+# gh_pr_inline_body COMMAND REPO_DIR MODE
+# Return 1 for no body and 2 for an expansion we cannot inspect. Never
+# evaluate shell input. Single-quoted arguments are literal.
+gh_pr_inline_body() {
+  local command="$1" repo_dir="$2" mode="$3"
+  local body file
+  local cat_pattern='^\$\(cat[[:blank:]]+([[:alnum:]_./][[:alnum:]_./+-]*)[[:blank:]]*\)$'
   body="$(printf '%s' "$command" | sed -nE 's/.*--body[[:space:]]+"([^"]*)".*/\1/p' | head -1)"
+  if [[ "$body" == '$'* ]]; then
+    [[ "$body" =~ $cat_pattern ]] || return 2
+    file="${BASH_REMATCH[1]}"
+    [[ "$file" == /* ]] || file="$repo_dir/$file"
+    [ -f "$file" ] && [ -r "$file" ] || return 2
+    cat "$file" || return 2
+    return 0
+  fi
   if [ -z "$body" ]; then
     body="$(printf '%s' "$command" | sed -nE "s/.*--body[[:space:]]+'([^']*)'.*/\1/p" | head -1)"
   fi
-  if [ -z "$body" ] && [[ "$command" == *$'\n'* ]] && grep -qE -- '--body([[:space:]]|=)' <<<"$command"; then
+  # A multi-line body (such as a heredoc) is present in the command itself.
+  if [ -z "$body" ] && [[ "$mode" == raw || "$command" == *$'\n'* ]] && grep -qE -- '--body([[:space:]]|=)' <<<"$command"; then
     body="$command"
   fi
-  if [ -z "$body" ]; then
-    return 1
+  [ -n "$body" ] || return 1
+  if [ "$mode" = raw ]; then
+    printf '%s' "$body"
+  else
+    printf '%s' "$body" | sed 's/\\n/\n/g'
   fi
-  printf '%s' "$body" | sed 's/\\n/\n/g'
+}
+
+# gh_pr_body_from_command COMMAND [REPO_DIR]
+gh_pr_body_from_command() {
+  gh_pr_inline_body "$1" "${2:-$PWD}" expanded
 }
 
 # gh_pr_body_file COMMAND REPO_DIR
@@ -95,7 +111,7 @@ gh_pr_body_or_file() {
     cat "$file"
     return 0
   fi
-  gh_pr_body_from_command "$1"
+  gh_pr_body_from_command "$1" "$2"
 }
 
 # gh_pr_body_text COMMAND REPO_DIR
@@ -103,23 +119,10 @@ gh_pr_body_or_file() {
 # REPO_DIR), else the inline --body, else (for a multi-line --body such as a
 # heredoc) the whole command. It prints the text raw; the caller expands \n.
 gh_pr_body_text() {
-  local command="$1"
-  local repo_dir="$2"
-  local file body=""
-  if file="$(gh_pr_body_file "$command" "$repo_dir")"; then
+  local file
+  if file="$(gh_pr_body_file "$1" "$2")"; then
     cat "$file"
     return 0
   fi
-
-  body=$(printf '%s' "$command" | sed -nE "s/.*--body[[:space:]]+\"([^\"]*)\".*/\1/p" | head -1)
-  if [ -z "$body" ]; then
-    body=$(printf '%s' "$command" | sed -nE "s/.*--body[[:space:]]+'([^']*)'.*/\1/p" | head -1)
-  fi
-  if [ -z "$body" ] && grep -qE -- '--body([[:space:]]|=)' <<<"$command"; then
-    body="$command"
-  fi
-  if [ -z "$body" ]; then
-    return 1
-  fi
-  printf '%s' "$body"
+  gh_pr_inline_body "$1" "$2" raw
 }

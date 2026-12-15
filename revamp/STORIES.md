@@ -246,7 +246,13 @@ within 30 minutes of the save. Supply a private local
 JSON array of the displayed PRs with fields `repo` and `number`. Use an empty
 array for a page with no PRs. If publication fails, keep the prior receipt.
 
-For S20, set `REVAMP_DAILY_REPORT_START` to the fixed rollout date (YYYY-MM-DD) and `REVAMP_DAILY_REPORT_TZ` to the schedule timezone (default UTC). The first slot starts at 18:00. Subsequent slots start at 09:00 and 18:00. Each publication covers its current slot. A slot counts as missed only after it ends (the next slot starts) with no publication; the 16 h age check catches a late report before then. Set `REVAMP_DAILY_REPORT_URL` to the stable page and `REVAMP_DAILY_REPORT_READER` to an executable that takes the page link as its argument and prints JSON with the `url` and `published` time it confirmed.
+For S20, set `REVAMP_DAILY_REPORT_START` to the fixed rollout date (YYYY-MM-DD) and `REVAMP_DAILY_REPORT_TZ` to the schedule timezone (default UTC). The first slot starts at 18:00. Subsequent slots start at 09:00 and 18:00. Each publication covers its current slot. A slot counts as missed only after it ends (the next slot starts) with no publication; the 16 h age check catches a late report before then. Set `REVAMP_DAILY_REPORT_URL` to the stable page and `REVAMP_DAILY_REPORT_READER` to an executable that takes the page link as its argument and prints one JSON object with the page `url` and its observed save time in `published` (UTC, `YYYY-MM-DDTHH:MM:SSZ`).
+
+The recorder sets `published` and appends to `history` when you finish checking
+the page. S20 uses those receipt times for age and slot coverage. It checks
+that the reader names the same page and that the save occurred at or before
+the receipt, up to 30 minutes earlier. For example, a save at 09:00:00 UTC
+and a receipt at 09:00:01 UTC pass.
 
 Put these settings in `~/.config/revamp/settings.env` (`REVAMP_SETTINGS` names
 another file). S20, `--saved` and the recorder can then use the same link in a
@@ -273,10 +279,9 @@ page itself. The artifact link serves only a JavaScript shell to a client with
 no signed-in claude.ai session, and the content loads in a signed-in browser.
 So the reader checks the publish receipt (`daily-report.json`) against the page
 version log (`~/.local/state/revamp/report-versions.jsonl`, or
-`REVAMP_REPORT_VERSIONS`). It prints the receipt's `url` and `published` time
-only when the newest logged version of that page is a version id not logged
-before, saved at most 30 minutes before the receipt. This proves that a new
-page version was saved for each publication, not what the page shows.
+`REVAMP_REPORT_VERSIONS`). It returns the latest logged save time in both
+`published` and `saved`. It rejects repeated version IDs and saves outside the
+same 30-minute window. The version log cannot verify what the page shows.
 
 ### S07 private migration record
 

@@ -17,6 +17,7 @@ the page version id that the artifact save returned.
       Prints {"url", "published", "version", "saved"} as one JSON line when the
       receipt names URL and the newest logged version of URL was saved at most
       MAX_GAP_S seconds before the receipt's published time (never after it).
+      Both published and saved name the logged page save time.
       Exits 1 with the reason on stderr otherwise.
 
 Files: the receipt is REVAMP_DAILY_REPORT (default
@@ -89,7 +90,7 @@ def read(url):
     gap = utc(receipt["published"]) - utc(latest["saved"])
     if not 0 <= gap <= MAX_GAP_S:
         raise ValueError("the receipt was not recorded within 30 minutes after the newest page save")
-    print(json.dumps(dict(url=url, published=receipt["published"], version=version, saved=latest["saved"])))
+    print(json.dumps(dict(url=url, published=latest["saved"], version=version, saved=latest["saved"])))
 
 
 def main(argv):

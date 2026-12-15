@@ -129,6 +129,8 @@ and `PR and changed tasks have a prediction`.
 
 The local gate runs the same full gate on the owner's Mac and posts a
 `local-gate` commit status. It is a second opinion, not the merge check.
+It stays as an optional owner tool (#2098): a PR never needs it to merge, so
+do not queue it on the shared Mac to gate a PR.
 Run it from any checkout of this repo, after the PR head is pushed:
 
 ```sh
@@ -152,7 +154,7 @@ bash scripts/local-gate.sh <pr-number>
   `NO_CACHE=1` runs every gate step.
 
 Who may run it: the owner, and agent sessions on the owner's Mac that use the
-owner's `gh` login (a coordinator's verifier, or a worker gating its PR).
+owner's `gh` login when the owner asks for a second opinion.
 Posting a commit status needs write access to the repository, so nobody else
 can set it. Never run it on a hosted runner.
 

@@ -30,9 +30,9 @@ The full and changed-file lint commands include shipped skill scripts in
 | PR pre-registration | Pull request source or description changes | The changed-task check also runs in `npm run verify:changed` |
 | `oss-readiness` (no-internal-refs test, private-email check) | Every pull request and push to `main` | Part of `npm run verify` |
 | Private-pattern leak gates (pre-commit, pre-push, `gh` guard) | Never | Always |
-| Version bump (`auto-publish.yml`) | Only by hand, only on `main` | `npm run release` |
-| Build check on a `v*` tag push (`publish.yml`, read-only) | Every tag push | Not needed |
-| npm publish | Never | By hand, with 2FA |
+| Release on need (`release-on-need.yml`): tag, GitHub Release, Homebrew formula | After `CI` or `OSS Readiness` finishes on `main`, and by hand. Releases `main`'s head only when every check on it passed and a `feat`, `fix`, `perf` or breaking commit landed since the last tag. Never commits to `main` | Not needed |
+| Build check on a `v*` tag push (`publish.yml`, read-only) | Tags a person pushes. Tags from the release job use the workflow token, which starts no workflow | Not needed |
+| npm publish | Never (frozen until the Homebrew install works) | Never |
 
 The nightly macOS full gate installs Homebrew coreutils so quota-sprint exercises its real GNU timeout deadlines during worker launch and cleanup.
 
@@ -320,6 +320,14 @@ it needs no network call for this. A TLS or network error (for example the x509 
 `gh pr checks <n> --watch` right after a push: it can exit green while only the fast
 `OSS Readiness` check is listed and `CI` has not started. Before you merge, confirm with
 one `gh pr checks <n>` that no check is pending.
+
+When the base keeps moving, run
+`python3 scripts/pr_readiness.py <number> --repo fyodoriv/agentbrew`.
+It merges the latest base into a behind PR and polls its checks again.
+`FAIL` stops the wait. `READY <sha>` identifies the head whose reported
+checks passed or were skipped. Confirm the expected CI run and apply the
+merge guard with `--match-head-commit <sha>`. The helper exits after
+30 minutes by default. Use `--timeout <seconds>` for a shorter wait.
 
 ## When a hosted check fails
 

@@ -51,7 +51,11 @@ Do not invent a goal-update tool, edit host storage, or spoof user origin.
    `run_in_background: true`. A GitHub CLI example: find the main workflow's
    run for the full head SHA with
    `gh run list --repo <OWNER/REPO> --workflow <name> --commit <full-sha>`
-   (empty means it does not exist yet: wait and list again), then
+   to find the run ID. If the list stays empty after a push, check
+   `gh api repos/<OWNER/REPO>/pulls/<N> -q .mergeable_state` before waiting again.
+   A `dirty` PR has a merge conflict that prevents pull request workflows from
+   starting. Merge the base branch, resolve conflicts, rerun affected checks,
+   and push. Wait for the new head's checks to register. Then run
    `bash ~/.claude/codeassist/hooks-scripts/lib/ci-watch-fail-fast.sh <run-id> --repo <OWNER/REPO>`.
    On that same call, set the Bash tool `timeout` to at least 2700000 ms.
    The watcher's own limit is 2700 s (`--timeout`). The tool's 1800 s

@@ -7,6 +7,26 @@ Artifact tool, keep one private local HTML report, give its path, and state the
 output limitation without claiming publication or blocking work. Update that
 same private report at every milestone and reuse it on resume.
 
+## One artifact per topic
+
+A goal owns one canonical Artifact per topic. A new proof, a new gap list, or
+a new design is a new section of that Artifact, not a new page. Several pages
+on one topic leave the reader with stale copies.
+
+1. Before you publish any new Artifact, search the owner's artifacts for the
+   same topic: the title words and the ticket or issue key (`list_artifacts`
+   with `query`, or the host's equivalent).
+2. If one exists, edit it in place (`edit_version` or a republish with its
+   slug). Do not create another Artifact for the same topic.
+3. If duplicates already exist, list each one (title and link) and ask once
+   which to delete. Delete only with a yes for each item.
+4. Record the canonical Artifact id in the goal contract
+   (`**Report artifact**`). The final report and the closing chat message
+   link only that one.
+
+A different topic (for example, a separate design note for another
+repo) may get its own Artifact. Name its topic in the contract too.
+
 Never type a figure into the report by hand. Generate each table and number
 from the data file with a script, then run a check that compares every
 figure on the page with the data and prints the mismatch count (0 to pass).

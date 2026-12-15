@@ -64,8 +64,7 @@ if grep -nE "$scrub_pattern" \
   "$repo_root/README.md" \
   "$repo_root/SECURITY.md" \
   "$repo_root/CODE_OF_CONDUCT.md" \
-  "$repo_root/scripts/release.sh" \
-  "$repo_root/scripts/publish-latest.sh" \
+  "$repo_root/scripts/release-on-need.mjs" \
   "$repo_root/package.json"; then
   echo "ERROR: public publish surface still contains internal URLs or ticket keys"
   exit 1

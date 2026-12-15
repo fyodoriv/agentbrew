@@ -2046,6 +2046,8 @@ rules:
       subagent checks the exact text, live facts, conversation members and who must act.
       Save or show only after APPROVED; judge edits again. A review ask needs a
       functional judge PASS for every feature, with no FAIL.
+      If the draft describes or proposes a new test suite, manifest, script, or CI step,
+      reject it when an existing one can do the job.
       Use review-pr/references/draft-judge.md for the judge procedure.
 
   - name: recommended-option-first
@@ -2064,10 +2066,21 @@ rules:
     category: workflow
     recommended: false
     content: |
-      In a chat thread or channel, never post a second message in a row when
-      your own last message there is under 24 hours old. Edit that message to
-      merge the new content, or delete it and post one merged message. This is
-      the chat twin of one comment per place on a PR.
+      In a chat thread or channel, merge a same-day update into your own last
+      message under 24 hours old if readers have yet to act. This avoids a
+      second message in a row. When the rules allow direct editing and the
+      user authorized the exact change, make the approved edit yourself.
+      If an edit is unavailable and the user authorizes both actions, perform
+      the approved deletion and post one merged message yourself. Apply any
+      stricter draft rule.
+
+      Prepare a new draft for review if a reader already acted on the last
+      message, such as approving it, answering it, or completing the ask.
+      For a nudge or follow-up on a later calendar day in the user's timezone,
+      prepare a new draft even if the original is under 24 hours old. The draft judge
+      rejects an edit in either case. Verify the message date and reader
+      activity before choosing an edit. Use the existing send approval rules
+      for the new message.
 
   - name: chat-drafts-only
     description: "Keep chat sends with the user and save approved drafts for them."
@@ -2098,6 +2111,7 @@ rules:
       nothing visible is a FAIL unless its stated behavior explains that result.
       Give PASS or FAIL per feature with a screenshot or transcript. Fix every FAIL
       and judge again. Green build checks alone do not prove functionality.
+      Reject a new test suite, manifest, script, or CI step when an existing one can do the job.
       Follow review-pr/references/feature-readiness.md.
 
   - name: pr-evidence-labels
@@ -2151,15 +2165,35 @@ rules:
     content: |
       For every feature, fix, POC, spike, or research result, follow this order:
       Gate 1: an independent functional judge checks live evidence for every feature.
+      The judge rejects a new test suite, manifest, script, or CI step when an existing one can do the job.
       Gate 2: show the user a proof page with actual screenshots, raw responses,
       console or log lines, PR and check links, a plain explanation, what is real or
       mocked, and what remains unproven. Verify subagent claims against raw proof;
       drop or mark unproven claims that the proof does not support.
+      Show the judge's check of any new test suite, manifest, script, or CI step on that page.
       Scrub secrets, credentials, and private payloads before sharing proof.
       Gate 3: only after the user approves in chat, involve other people. Save no draft
       message, review ask, demo, status report, ticket comment or post about results
       for other people before Gate 2 passes. Then follow the agreed audience order;
       each audience step needs the user's OK. A judged draft does not waive Gate 2.
+
+  - name: status-footer
+    description: "End messages with live work, watched answers, and the next user action."
+    category: workflow
+    recommended: false
+    content: |
+      End every message to the user with a status footer. Use the user's
+      configured footer when they have one. Otherwise use these lines:
+      Still running: name each active job and what it waits for.
+      Watching: name each thread, pull request, document, or person you watch.
+      Say how you check and when the next check runs. Examples include a
+      monitor, a scheduled check, and a per-turn check.
+      Needed from you: name the exact action, or say nothing is needed.
+      Use "nothing" for an empty line. Check each listed job and watch live.
+      For a pending answer, check replies and reactions on your request.
+      A clear reply or reaction from the person asked counts as an answer.
+      A status judge fails a missing footer, an invented watch, or a
+      blocker the person has already answered.
 
   - name: memory-first-research
     description: "Use shared recall and save dated research. Don't use for context-free deterministic CLI actions."
@@ -2196,7 +2230,7 @@ rules:
     recommended: true
     rationale: "The single most effective quality gate. Prevents shipping broken code."
     content: |
-      Run tests before each commit; use red/green TDD for bugs. See shared-rules **## Verification**.
+      Run tests before each commit, or on hosted CI where the repo says so. Use red/green TDD for bugs. See shared-rules **## Verification**.
 
   - name: minimal-changes
     description: Prefer minimal, focused edits
@@ -2268,7 +2302,7 @@ rules:
     description: "Require a tool-neutral attribution footer on every agent-authored prose posted under the user's account"
     category: collaboration
     recommended: true
-    rationale: "Readers shouldn't have to guess whether a human or an agent wrote a Slack message, PR comment, commit, or Jira ticket posted under the user's name. A small tool-neutral footer disambiguates up-front without binding the user's identity to whichever specific agent happened to run the command (Devin, Windsurf, Claude, etc.)."
+    rationale: "Readers shouldn't have to guess whether a human or an agent wrote a Slack message, PR comment, commit, or Jira ticket posted under the user's name. A small tool-neutral footer disambiguates up-front without binding the user's identity to whichever specific agent happened to run the command."
     content: |
       Agent-authored public prose under the user's account ends with:
           ---
@@ -2276,5 +2310,5 @@ rules:
 
       Required on GitHub PR descriptions/comments/reviews, Jira/Slack/email, and commit message bodies; omit code, titles, subjects, local notes.
 
-      NO TOOL-SPECIFIC ATTRIBUTION: never `Generated with [Devin]`, `Co-Authored-By: Devin`, or any tool-specific footer.
+      No tool-specific attribution: this footer replaces `Generated with [<tool>]`, `Co-Authored-By: <model or tool>`, and any other tool footer, including ones a harness suggests.
 

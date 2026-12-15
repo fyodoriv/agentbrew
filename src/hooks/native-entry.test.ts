@@ -159,30 +159,26 @@ describe("a hook run through the native command", () => {
   it.each([
     ["allows", "export const sample = 1;", 0],
     ["blocks", `${datedComment}\nexport const sample = 1;`, 2],
-  ])(
-    "%s exactly as the bash command does",
-    (_name, content, status) => {
-      const deployDir = defaultDeployDir();
-      // The hook is off by default, so take it from the full list, as sync does for its script.
-      const { resolved } = loadManagedHooksFromManifest(repoRoot, deployDir);
-      deployHookScripts({ repoRoot, deployDir, entries: resolved.hooks, skipSyntaxCheck: true });
-      const entry = resolved.hooks.find((candidate) => candidate.id === "code-no-timestamps");
-      if (!entry) throw new Error("the manifest has no code-no-timestamps hook");
-      const bashHook = manifestEntryToManagedHook(entry, deployDir);
-      const bashCommand = bashHook.command ?? "";
-      const binary = executable(join(scratch, "bin"), "agentbrew-hook", STAND_IN);
-      const nativeCommand = withNativeEntryPoint("claude-code", [bashHook], { binary })[0].command ?? "";
-      expect(nativeCommand).toBe(nativeHookCommand(binary, "code-no-timestamps"));
+  ])("%s exactly as the bash command does", (_name, content, status) => {
+    const deployDir = defaultDeployDir();
+    // The hook is off by default, so take it from the full list, as sync does for its script.
+    const { resolved } = loadManagedHooksFromManifest(repoRoot, deployDir);
+    deployHookScripts({ repoRoot, deployDir, entries: resolved.hooks, skipSyntaxCheck: true });
+    const entry = resolved.hooks.find((candidate) => candidate.id === "code-no-timestamps");
+    if (!entry) throw new Error("the manifest has no code-no-timestamps hook");
+    const bashHook = manifestEntryToManagedHook(entry, deployDir);
+    const bashCommand = bashHook.command ?? "";
+    const binary = executable(join(scratch, "bin"), "agentbrew-hook", STAND_IN);
+    const nativeCommand = withNativeEntryPoint("claude-code", [bashHook], { binary })[0].command ?? "";
+    expect(nativeCommand).toBe(nativeHookCommand(binary, "code-no-timestamps"));
 
-      const input = {
-        hook_event_name: "PreToolUse",
-        tool_name: "Write",
-        tool_input: { file_path: join(scratch, "sample.ts"), content },
-      };
-      const viaBash = run(bashCommand, input);
-      expect(viaBash.status).toBe(status);
-      expect(run(nativeCommand, input)).toEqual(viaBash);
-    },
-    60_000,
-  );
+    const input = {
+      hook_event_name: "PreToolUse",
+      tool_name: "Write",
+      tool_input: { file_path: join(scratch, "sample.ts"), content },
+    };
+    const viaBash = run(bashCommand, input);
+    expect(viaBash.status).toBe(status);
+    expect(run(nativeCommand, input)).toEqual(viaBash);
+  });
 });

@@ -152,9 +152,40 @@ TEST7B_OUT=$(
   json_get 'not json' '.tool_name'
 )
 TEST7B_CALLS=$(wc -l <"$JQ_CALLS_FILE" | tr -d ' ')
-rm -f "$JQ_CALLS_FILE"
 assert_equals "Test 7b (bad JSON stays empty)" "" "$TEST7B_OUT"
 assert_equals "Test 7b (bad JSON is not retried: jq calls)" 1 "$TEST7B_CALLS"
+
+# Test 7c: jq killed on both attempts must fail loudly, not return a false
+# empty value that sends the hook down its bypass path (issue #2095).
+: >"$JQ_CALLS_FILE"
+TEST7C_ERR="$(mktemp "${TMPDIR:-/tmp}/cp-jq-err.XXXXXX")"
+TEST7C_OUT=$(
+  source "$LIB_DIR/stdin-json.sh"
+  hook_jq() { echo call >>"$JQ_CALLS_FILE"; return 137; }
+  json_get '{"tool_name":"Write"}' '.tool_name' 2>"$TEST7C_ERR"
+)
+TEST7C_EXIT=$?
+TEST7C_CALLS=$(wc -l <"$JQ_CALLS_FILE" | tr -d ' ')
+assert_equals "Test 7c (killed twice: exit)" 137 "$TEST7C_EXIT"
+assert_equals "Test 7c (killed twice: jq calls)" 2 "$TEST7C_CALLS"
+assert_equals "Test 7c (killed twice: no output)" "" "$TEST7C_OUT"
+if grep -q 'json_get ERROR.*exit 137.*\.tool_name' "$TEST7C_ERR"; then
+  PASS=$((PASS + 1))
+else
+  FAIL=$((FAIL + 1))
+  FAIL_DETAILS+=("Test 7c (killed twice: stderr names the failure): got '$(cat "$TEST7C_ERR")'")
+fi
+
+# Test 7d: json_get_default and json_has pass the failure on instead of
+# turning it into the default or "absent".
+TEST7D_OUT=$(
+  source "$LIB_DIR/stdin-json.sh"
+  hook_jq() { return 137; }
+  json_get_default '{}' '.tool_name' fallback 2>/dev/null && echo default-ok
+  json_has '{}' '.tool_name' 2>/dev/null || echo "has=$?"
+)
+assert_equals "Test 7d (helpers pass the failure on)" "has=137" "$TEST7D_OUT"
+rm -f "$JQ_CALLS_FILE" "$TEST7C_ERR"
 
 # Report
 echo ""

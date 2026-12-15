@@ -1348,6 +1348,8 @@ bash hooks/checks/gh-pr-agent-artifacts-require-tests.test.sh
 
 High-risk artifacts need deterministic tests, behavioral evals, or an exemption reason. The PR-time hook accepts same-PR `*.test.*`, `hooks/checks/*.test.sh`, `agent-artifact-evals/**`, `evals/evals.json`, or `Agent artifact test exemption: <reason>` in the PR body.
 
+You can change a PR title, label or reviewer without resubmitting the body. The artifact and skill hooks check the body when you create the PR or replace its description.
+
 `npm run build` fails before `tsup` when `node_modules` has drifted from `package-lock.json`, with the remediation `deps out of sync — run npm ci`. After `tsup`, the postbuild guard runs `node dist/cli.js --version` so CI catches missing or unrunnable CLI output instead of leaving `bin/agentbrew` to fall back to source execution later.
 
 Apple Silicon source builds use installed Cargo, including ordinary Rustup

@@ -189,6 +189,19 @@ assert_exit_code "echoed gh pr mention passes" 0 "$LAST_EXIT"
 run_hook "$CP_REPO" "cd \"$CP_REPO\" && GH_HOST=github.com gh pr create --body \"$(body)\""
 assert_exit_code "cd && GH_HOST=... gh pr create still blocks" 2 "$LAST_EXIT"
 
+for edit in '12 --add-label ready' '12 --title "feat: y"' '--add-label ready' '12 --add-reviewer alice'; do
+  run_hook "$CP_REPO" "gh pr edit $edit"
+  assert_exit_code "metadata edit $edit passes" 0 "$LAST_EXIT"
+done
+for edit in '--body "x"' '12 --body=' '--body-file=missing.md' '12 -b x' '-F missing.md' '-bx' '-Fmissing.md'; do
+  run_hook "$CP_REPO" "gh pr edit $edit"
+  assert_exit_code "invalid body edit $edit blocks" 2 "$LAST_EXIT"
+done
+run_hook "$CP_REPO" 'gh pr edit --add-label ready && gh pr create --title test'
+assert_exit_code "metadata edit cannot hide creation" 2 "$LAST_EXIT"
+run_hook "$CP_REPO" 'gh pr edit --attach screenshot.png'
+assert_exit_code "attachment appends to the body" 2 "$LAST_EXIT"
+
 echo ""
 echo "gh-pr-agent-artifacts-require-tests.sh: $PASS passed, $FAIL failed"
 if [ "$FAIL" -gt 0 ]; then

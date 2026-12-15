@@ -3500,6 +3500,18 @@ evening_report() { # [jq edit]: every slot from 11-30 to 12-07 6 pm published, t
   ! grep -q 'step of every merge' "$T/pivot"
 }
 
+@test "S20 accepts independent page times up to 30 minutes before the receipt (#1889)" {
+  daily_report 2026-12-07T12:00:00Z
+  for saved in 2026-12-07T11:59:59Z 2026-12-07T11:30:00Z; do
+    jq -n --arg url "$DAILY_REPORT_URL" --arg published "$saved" '{url:$url, published:$published}' >"$T/page.json"
+    run story_S20; [ "$status" -eq 0 ]
+  done
+  for saved in 2026-12-07T12:00:01Z 2026-12-07T11:29:59Z 2026-12-06T12:00:00Z invalid; do
+    jq -n --arg url "$DAILY_REPORT_URL" --arg published "$saved" '{url:$url, published:$published}' >"$T/page.json"
+    run story_S20; [ "$status" -eq 1 ]; [[ "$output" == *"page publication differs"* ]]
+  done
+}
+
 @test "S20 reads its settings file and checks the receipt with the real reader (#2067)" {
   unset REVAMP_DAILY_REPORT_START REVAMP_DAILY_REPORT_TZ REVAMP_DAILY_REPORT_URL REVAMP_DAILY_REPORT_READER
   DAILY_REPORT_URL=""

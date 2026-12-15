@@ -2001,6 +2001,9 @@ features() { printf '%s\n' '# fixture inventory' 'feeds' 'alerts' >"$REVAMP_JOB_
   cp "$REAL_DIR/data/job-search-features.txt" "$REVAMP_JOB_FEATURES"
   local listed
   listed="$(grep -v '^[[:space:]]*#' "$REVAMP_JOB_FEATURES" | grep .)"
+  local count
+  count="$(sort -fu <<<"$listed" | grep -c .)"
+  grep -Fxq "job_search_parity_pass|S16|features|up|$count|$count" "$REAL_DIR/metrics.sh"
   parity 'candidate: career-ops@abc1234' "$(printf '%s\n' "$listed" | sed 's/.*/| & | pass |/')"
   run story_S16
   [ "$status" -eq 0 ]

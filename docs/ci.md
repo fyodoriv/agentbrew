@@ -12,6 +12,7 @@ CI is Linux only; macOS coverage is the local gate and the nightly job.
 - No job on a `pull_request`, `push` or `merge_group` trigger uses a macOS runner. `src/docs/ci-workflows.test.ts` fails if one comes back.
 - Why: the account shares a few macOS slots across every repo. On 2026-12-13, PR jobs waiting for them queued about 300 runs for hours.
 - `macos-nightly.yml` runs the macOS full gate and the revamp negative controls, the Mac launchd handover cases included. It runs every night and by hand (`gh workflow run macos-nightly.yml`). It is never a required check.
+- One more macOS job exists: the release builds the Apple silicon `agentbrew-hook` archive on `macos-latest`, because the build script runs the binary. It is one short job per release (`release-on-need.yml`), never on a pull request or push. It starts only when the release lacks an archive.
 - On a PR, the optional local gate on the Mac is the macOS coverage.
 - Why the full gate is back on PRs: on 2026-12-14 the local-gate route (#2080) gave no passing result in six hours, while hosted runs finished in under an hour (#2097).
 
@@ -30,7 +31,7 @@ The full and changed-file lint commands include shipped skill scripts in
 | PR pre-registration | Pull request source or description changes | The changed-task check also runs in `npm run verify:changed` |
 | `oss-readiness` (no-internal-refs test, private-email check) | Every pull request and push to `main` | Part of `npm run verify` |
 | Private-pattern leak gates (pre-commit, pre-push, `gh` guard) | Never | Always |
-| Release on need (`release-on-need.yml`): tag, GitHub Release, Homebrew formula | After `CI` or `OSS Readiness` finishes on `main`, and by hand. Releases `main`'s head only when every check on it passed and a `feat`, `fix`, `perf` or breaking commit landed since the last tag. Never commits to `main` | Not needed |
+| Release on need (`release-on-need.yml`): tag, GitHub Release, `agentbrew-hook` archives, Homebrew formulae | After `CI` or `OSS Readiness` finishes on `main`, and by hand. Releases `main`'s head only when every check on it passed and a `feat`, `fix`, `perf` or breaking commit landed since the last tag. Never commits to `main`. Its `agentbrew-hook` jobs then attach one archive per platform and write the tap formula ([details](hook-protocol.md#native-entry-point)); the safe gate skips checks named `Release on need: ...`, so a failed one never blocks its own rerun | Not needed |
 | Build check on a `v*` tag push (`publish.yml`, read-only) | Tags a person pushes. Tags from the release job use the workflow token, which starts no workflow | Not needed |
 | npm publish | Never (frozen until the Homebrew install works) | Never |
 
@@ -209,10 +210,10 @@ Re-measure after a lockfile or workflow change; drop a cache whose warm median i
 
 `src/docs/ci-workflows.test.ts` enforces these. Change the test in the same PR as a workflow.
 
-- No workflow reads a secret. A pull request from a fork gets a read-only token.
-- Every workflow sets `permissions`. Only the release job may write.
+- No workflow reads a secret, with one exception: the release workflow gives `HOMEBREW_TAP_TOKEN` to its Homebrew tap steps only. A pull request from a fork gets a read-only token.
+- Every workflow sets `permissions`. Only the release workflow may write.
 - Every action is GitHub-owned and pinned to a full commit SHA.
-- No `pull_request_target`, `workflow_run`, or `issue_comment` trigger.
+- No `pull_request_target` or `issue_comment` trigger. Only the release workflow starts on `workflow_run`; it releases `main`'s head and never a pull request's run.
 - No job on a `pull_request`, `push` or `merge_group` trigger uses a macOS runner, a runner expression, or a reusable workflow.
 - No step prints the environment. The gate job sets `DO_NOT_TRACK=1`, so it sends no usage data.
 - The private-pattern file is never uploaded. The local gates stay the authority for leaks ([`SECURITY.md`](../SECURITY.md)).

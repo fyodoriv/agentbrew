@@ -588,6 +588,16 @@ Use `git add -- src/a.ts` or `git add -p`, check `git diff --cached`, then
 run `git commit -m "fix: handle empty input"`. The hook reads literal shell
 arguments. It does not expand variables or resolve Git aliases.
 
+## Keep commit hooks enabled
+
+Enable `no-commit-no-verify` to block `git commit --no-verify` and `-n`,
+including groups such as `-nm` and `-anm`. The Bash hook recognizes Git
+options before `commit`, such as `git -C "$wt" commit`. It also blocks
+commits that override `core.hooksPath` with `-c` or `--config-env`.
+
+The hook checks literal arguments. It ignores flag text in commit messages
+and paths after `--`. It does not expand variables or resolve Git aliases.
+
 ## Keep screenshots out of Git
 
 Enable `no-binary-screenshots` to block PNG, JPEG, JPG, GIF, WebP and BMP

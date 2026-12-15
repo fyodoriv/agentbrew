@@ -20,7 +20,11 @@ COMMIT_VALUES = {
 }
 
 
-def inspect_command(words, cwd, screenshots):
+def overrides_hooks(config):
+    return config.partition("=")[0].strip().lower() == "core.hookspath"
+
+
+def inspect_command(words, cwd, mode):
     args = iter(words)
     for word in args:
         if re.match(r"[a-zA-Z_][a-zA-Z_0-9]*=", word):
@@ -33,11 +37,18 @@ def inspect_command(words, cwd, screenshots):
     else:
         return False
 
+    hooks_override = False
     for action in args:
         if action in GIT_VALUES:
             value = next(args, "")
             if action == "-C":
                 cwd = os.path.join(cwd, value)
+            elif action in ("-c", "--config-env"):
+                hooks_override |= overrides_hooks(value)
+        elif action.startswith("-c"):
+            hooks_override |= overrides_hooks(action[2:])
+        elif action.startswith("--config-env="):
+            hooks_override |= overrides_hooks(action.partition("=")[2])
         elif action.startswith("-C"):
             cwd = os.path.join(cwd, action[2:])
         elif not action.startswith("-"):
@@ -47,10 +58,20 @@ def inspect_command(words, cwd, screenshots):
     if action not in ("add", "commit"):
         return False
 
-    if screenshots:
+    if mode == "--screenshots":
         return action == "add" and blocked_image(cwd, args)
 
     adding = action == "add"
+    if mode == "--no-verify":
+        if adding:
+            return False
+        if hooks_override:
+            return True
+        long_flags = {"--no-verify"}
+        short_flags = "n"
+    else:
+        long_flags = {"--all", "--update"} if adding else {"--all"}
+        short_flags = "Au" if adding else "a"
     values = ADD_VALUES if adding else COMMIT_VALUES
     options = True
     for word in args:
@@ -60,13 +81,13 @@ def inspect_command(words, cwd, screenshots):
         elif word == "--":
             options = False
         elif word.startswith("--"):
-            if word == "--all" or (adding and word == "--update"):
+            if word in long_flags:
                 return True
             if word in values:
                 next(args, None)
         else:
             for i, flag in enumerate(word[1:], 2):
-                if flag in ("Au" if adding else "a"):
+                if flag in short_flags:
                     return True
                 # The rest of -mdata is a message. -S and -u take optional
                 # attached values, so they never consume the following word.
@@ -142,7 +163,7 @@ def blocked_image(cwd, args):
     return next((path for path in files if screenshot(path)), None)
 
 
-def blocked(source, cwd, screenshots):
+def blocked(source, cwd, mode):
     start = 0
     for match in SHELL.finditer(source + "\n"):
         if match["end"] is None:
@@ -155,7 +176,7 @@ def blocked(source, cwd, screenshots):
         lexer.whitespace_split = True
         lexer.commenters = ""
         try:
-            result = inspect_command(lexer, cwd, screenshots)
+            result = inspect_command(lexer, cwd, mode)
             if result:
                 return result
         except ValueError:
@@ -165,10 +186,10 @@ def blocked(source, cwd, screenshots):
 
 
 if __name__ == "__main__":
-    screenshots = sys.argv[1:2] == ["--screenshots"]
-    cwd = sys.argv[2] if screenshots else ""
-    result = blocked(sys.stdin.read(), cwd or os.getcwd(), screenshots)
-    if screenshots:
+    mode = sys.argv[1] if len(sys.argv) > 1 else "--broad-staging"
+    cwd = sys.argv[2] if mode == "--screenshots" else ""
+    result = blocked(sys.stdin.read(), cwd or os.getcwd(), mode)
+    if mode == "--screenshots":
         print(result or "")
     else:
         print("block" if result else "allow")

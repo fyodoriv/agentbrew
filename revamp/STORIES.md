@@ -122,7 +122,7 @@ Rerun both modes before each M6, M7 and M8 deletion batch, because S23 allows at
 
 ## Seven-agent check
 
-`bash revamp/agent-check.sh` runs the S22 check in each of the seven agents. It appends one row per agent to `data/agent-matrix.tsv`, and writes the evidence file `~/.local/state/revamp/agent-matrix/<agent>-<date>.txt`. Each tool in `data/agent-tools.txt` is checked where the agent itself reads it:
+`bash revamp/agent-check.sh` runs the S22 check in each of the seven agents. It appends one row per agent to `data/agent-matrix.tsv`, and writes the evidence file `~/.local/state/revamp/agent-matrix/<agent>-<date>.txt`. For a second run on the same day, set `REVAMP_AGENT_EVIDENCE` to a new directory under `~/.local/state/revamp/agent-matrix/` so earlier rows keep their evidence. A working `--version` only clears the startup check. Each tool in `data/agent-tools.txt` is checked where the agent itself reads it:
 
 | Tool | Check |
 |---|---|

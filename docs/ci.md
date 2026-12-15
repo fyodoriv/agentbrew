@@ -1,9 +1,9 @@
 # Hosted CI
 
-A pull request merges on the `local-gate` commit status: the full gate, run on
-the owner's Mac by [`scripts/local-gate.sh`](#the-local-gate-is-the-merge-check).
-GitHub Actions runs the cheap checks on each pull request and the full gate on
-each push to `main` and nightly.
+GitHub Actions runs the full gate on each pull request, each push to `main`,
+and nightly. A pull request merges when [the hosted full gate](#the-hosted-full-gate-is-the-merge-check)
+passes on its head. The [local gate](#optional-the-local-gate) on the owner's
+Mac is an optional second route.
 
 ## What runs where
 
@@ -12,17 +12,17 @@ CI is Linux only; macOS coverage is the local gate and the nightly job.
 - No job on a `pull_request`, `push` or `merge_group` trigger uses a macOS runner. `src/docs/ci-workflows.test.ts` fails if one comes back.
 - Why: the account shares a few macOS slots across every repo. On 2026-12-13, PR jobs waiting for them queued about 300 runs for hours.
 - `macos-nightly.yml` runs the macOS full gate and the revamp negative controls, the Mac launchd handover cases included. It runs every night and by hand (`gh workflow run macos-nightly.yml`). It is never a required check.
-- On a PR, the local gate on the Mac is the full gate and the macOS coverage.
-- Why the full gate left PR runs: on 2026-12-14 GitHub throttled the account to about one hosted job at a time, so PRs waited hours for it (#2076).
+- On a PR, the optional local gate on the Mac is the macOS coverage.
+- Why the full gate is back on PRs: on 2026-12-14 the local-gate route (#2080) gave no passing result in six hours, while hosted runs finished in under an hour (#2097).
 
-Use one manual repro run per branch. A new manual or PR run supersedes earlier runs of the same workflow on that branch. Main push checks keep a separate group per commit so each merged revision can finish verification.
+Use one manual repro run per branch. A new push, PR run or manual run cancels the older run of the same workflow on that branch, `main` included: the newest `main` commit holds every earlier merge, and each merge already passed the gate on its PR. The nightly run has its own group, so a `main` push never cancels it.
 
 The full and changed-file lint commands include shipped skill scripts in
 `skill-plugins/*/*/scripts/`. Skill pages and eval data use their own checks.
 
 | Check | Hosted runner | Your machine |
 |---|---|---|
-| Full gate, `npm run verify` | Linux on main pushes, nightly and manual runs, never on a pull request. Hook fixtures run alongside the remaining steps, in their own job without the gate step cache, so every run includes every hook `.test.sh` (`src/docs/ci-workflows.test.ts` pins this). Both must pass for `verify (ubuntu-latest)`. macOS runs the full gate only in `macos-nightly.yml`, nightly and by hand | For each pull request: `bash scripts/local-gate.sh <pr>` posts the `local-gate` status. Iterate with `npm run verify:changed` |
+| Full gate, `npm run verify` | Linux on pull requests, main pushes, nightly and manual runs. Hook fixtures run alongside the remaining steps, in their own job without the gate step cache, so every PR runs every hook `.test.sh` (`src/docs/ci-workflows.test.ts` pins this). Both jobs, `Linux verification` and `Linux hook fixtures`, must pass. macOS runs the full gate only in `macos-nightly.yml`, nightly and by hand | Optional: `bash scripts/local-gate.sh <pr>` posts the `local-gate` status. Iterate with `npm run verify:changed` |
 | PR lint (`pr-lint.yml`: `npm run lint`, `npx tsc --noEmit`) | Every pull request | `npm run lint:changed`, `npx tsc --noEmit` |
 | Rust inventory core | Pull requests changing the shared core or its workflow | Runs focused offline Rust controls |
 | Rust agentbrew-hook (`rust-agentbrew-hook.yml`) | Pull requests changing `rust/agentbrew-hook/`, its build script, `hooks/lib/` or the hook scripts its parity test runs. Runs the unit and parity tests, then builds the static Linux release archive | `heavy-run cargo test --locked --offline --manifest-path rust/agentbrew-hook/Cargo.toml` ([details](hook-protocol.md#native-entry-point)) |
@@ -109,10 +109,24 @@ The last gate line reports `verify: passed; N of M steps from cache`. To run
 every step, delete the entries with `gh cache delete --all`. This also removes
 the browser cache.
 
-## The local gate is the merge check
+## The hosted full gate is the merge check
 
-A pull request merges when its `local-gate` commit status is green, along
-with the hosted PR checks (`PR lint`, `OSS Readiness`, the prediction check).
+A pull request merges when both full-gate jobs in `ci.yml` pass on its head:
+`Linux verification` and `Linux hook fixtures`. The other hosted PR checks
+must pass too: `Lint and typecheck`, `No private identity / content leaks`,
+and `PR and changed tasks have a prediction`.
+
+- Watch a PR's run: `gh run list --repo fyodoriv/agentbrew --workflow CI --branch <branch>`,
+  then the fail-fast watcher on its run ID.
+- There is no summary job: a job that only combines two results still waits
+  for a runner, and it waited 15 to 39 minutes per run (#2097).
+- Branch protection for `main` (applied by the owner): require
+  `Linux verification` and `Linux hook fixtures` with the checks above.
+
+### Optional: the local gate
+
+The local gate runs the same full gate on the owner's Mac and posts a
+`local-gate` commit status. It is a second opinion, not the merge check.
 Run it from any checkout of this repo, after the PR head is pushed:
 
 ```sh
@@ -140,18 +154,12 @@ owner's `gh` login (a coordinator's verifier, or a worker gating its PR).
 Posting a commit status needs write access to the repository, so nobody else
 can set it. Never run it on a hosted runner.
 
-Branch protection for `main` (applied by the owner): require the `local-gate`
-status, `Lint and typecheck`, `No private identity / content leaks`, and
-`PR and changed tasks have a prediction`. Do not require `verify
-(ubuntu-latest)`: it no longer runs on pull requests.
-
-If the hosted gate on `main` fails where the local gate passed, find the
-environment difference before trusting the local status again. More than one
-such disagreement in 20 PRs means the local gate is not yet a safe merge check.
+If the hosted gate fails where the local gate passed, find the environment
+difference before you trust the local status again.
 
 ### Ad hoc test runs (hook `block-local-tests`)
 
-Outside the local gate, run lint, typecheck and build on your machine.
+Outside the hosted and local gates, run lint, typecheck and build on your machine.
 
 - The opt-in PreToolUse:Bash hook `block-local-tests` (`hooks/checks/block-local-tests.sh`) blocks a test run inside an agentbrew checkout: `vitest`, `npm test`, `npm run test*`, `npm run verify*`, `npm run check:oss`, `node --test`, `tsx --test`, `bun test`, `yarn vitest`, `playwright test`, `scripts/verify*.sh`, `scripts/run-hook-fixtures.sh`. It also catches them behind `xargs`, `find -exec`, `npx`, `npm exec`, `pnpm dlx`, `bash -c` and `eval`.
 - It allows lint, typecheck, build, `shellcheck`, one hook's own `.test.sh`, `bash scripts/local-gate.sh <pr>`, and every command outside an agentbrew checkout.

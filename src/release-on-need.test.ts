@@ -91,7 +91,8 @@ describe("planRelease", () => {
 
 describe("gateProblem", () => {
   const green = [
-    { name: "verify (ubuntu-latest)", status: "completed", conclusion: "success" },
+    { name: "Linux verification", status: "completed", conclusion: "success" },
+    { name: "Linux hook fixtures", status: "completed", conclusion: "success" },
     { name: "No private identity / content leaks", status: "completed", conclusion: "success" },
     { name: "verify timeout probe (macos-latest)", status: "completed", conclusion: "skipped" },
     { name: "Release on need", status: "in_progress", conclusion: null },
@@ -116,6 +117,14 @@ describe("gateProblem", () => {
   it("waits for a running check", () => {
     const runs = [...green, { name: "verify (macos-latest)", status: "queued", conclusion: null }];
     expect(gateProblem({ checkRuns: runs, ownCheck: "Release on need" })).toContain("still running");
+  });
+
+  it.each(["Linux verification", "Linux hook fixtures"])("requires a successful %s job", (name) => {
+    const runs = green.filter((run) => run.name !== name);
+    runs.push({ name: "verify (ubuntu-latest)", status: "completed", conclusion: "success" });
+    expect(gateProblem({ checkRuns: runs, ownCheck: "Release on need" })).toContain(name);
+    runs.push({ name, status: "completed", conclusion: "skipped" });
+    expect(gateProblem({ checkRuns: runs, ownCheck: "Release on need" })).toContain(name);
   });
 
   it("blocks when the leak check never ran", () => {

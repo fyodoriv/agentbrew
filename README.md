@@ -1284,7 +1284,7 @@ AgentBrew has two config files:
 
 ## Development
 
-A pull request merges on the `local-gate` status: `bash scripts/local-gate.sh <pr>` runs the full gate on the owner's Mac and posts it. Hosted CI runs lint on each pull request and the full gate on `main` and nightly. The opt-in `block-local-tests` hook blocks other test runs in an agentbrew checkout; `export AGENTBREW_ALLOW_LOCAL_TESTS=1` before the agent starts to run them here ([docs/ci.md](docs/ci.md#the-local-gate-is-the-merge-check)).
+A pull request merges when the hosted full gate passes on its head: the `Linux verification` and `Linux hook fixtures` jobs. Hosted CI runs it on each pull request, each push to `main`, and nightly. `bash scripts/local-gate.sh <pr>` is an optional second route: it runs the full gate on the owner's Mac and posts a `local-gate` status. The opt-in `block-local-tests` hook blocks other test runs in an agentbrew checkout; `export AGENTBREW_ALLOW_LOCAL_TESTS=1` before the agent starts to run them here ([docs/ci.md](docs/ci.md#the-hosted-full-gate-is-the-merge-check)).
 
 ```bash
 bash scripts/worktree-deps.sh          # install deps; no-op when package-lock.json is unchanged
@@ -1396,7 +1396,7 @@ GitHub Actions releases `main` on its own when a release is needed
 
 - **When**: after `CI` or `OSS Readiness` finishes on `main`.
   The job releases `main`'s head only when every check on it passed, including
-  `verify (ubuntu-latest)` and the leak check. Otherwise it prints why and exits green.
+  `Linux verification`, `Linux hook fixtures` and the leak check. Otherwise it prints why and exits green.
 - **Need**: at least one `feat`, `fix` or `perf` commit, or a breaking change, since the last `v*` tag.
   `docs`, `chore` and `test` commits never cause a release.
 - **Version**: a breaking change bumps minor while 0.x, else major; `feat` bumps minor; `fix` and `perf` bump patch.

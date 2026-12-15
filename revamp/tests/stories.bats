@@ -18,7 +18,7 @@ load helpers
 
 @test "S06 tooling tasks live only in GitHub Issues, with all five fields filled in" { check_story S06; }
 
-@test "S07 app tasks moved to GitHub Issues, none lost, no npm tasks.md" { check_story S07; }
+@test "S07 app tasks moved to GitHub Issues, private rows match public digests, none lost, no npm tasks.md" { check_story S07; }
 
 @test "S08 brew installs the first native tool, agentbrew-hook" { check_story S08; }
 

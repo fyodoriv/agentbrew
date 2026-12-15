@@ -41,6 +41,7 @@ SH
   export REVAMP_DAILY_REPORT="$T/daily.json" REVAMP_AGENT_MATRIX="$T/agents.tsv"
   export REVAMP_RESTORE_RECEIPT="$T/restore.tsv" REVAMP_TASK_MIGRATION="$T/task-migration.tsv"
   export REVAMP_ROLLOUT="$T/rollout.tsv" REVAMP_LAUNCHD_RESTORE_RECEIPT="$T/launchd-restore.tsv"
+  export REVAMP_LOCAL_TASK_MIGRATION="$T/local.tsv"
   export REVAMP_WORKERS="$T/workers.tsv" REVAMP_PERF_DIR="$T/perf" REVAMP_UPKEEP_HISTORY="$T/upkeep-history.tsv"
   printf 'change\tdate\nfirst_rule_change\t2026-10-05\njudge_gate_active\t2026-10-01T12:00:00Z\n' >"$REVAMP_ROLLOUT"
   export FIX="$T"
@@ -1052,12 +1053,87 @@ app_on_issues() { # app: its TASKS.md (two open tasks, one done) moved to issues
   git -C "$r" rm -q TASKS.md
   printf 'task_backend: github-issues\n' >"$r/Agentfile.yaml"
   git -C "$r" add -A; git -C "$r" commit -qm backend
-  printf 'app\tsrc_rev\ttask\tissue\n%s\t%s\tadd export\t21\n%s\t%s\tfix login\t22\n' "$1" "$rev" "$1" "$rev" >"$REVAMP_TASK_MIGRATION"
+  printf 'app\tsrc_rev\ttask\tissue\n%s\t%s\tadd export\t21\n%s\t%s\tfix login\t22\n' "$1" "$rev" "$1" "$rev" >"$REVAMP_LOCAL_TASK_MIGRATION"
   jq -n --arg b "$FULL_ISSUE" '[{number: 21, title: "add export", body: $b}, {number: 22, title: "fix login", body: $b}, {number: 5, body: ""}]' >"$T/gh-issues.json"
   stub_gh
+  seal_rows
 }
 migration_edit() { # awk program applied to the migration record
-  awk -F'\t' -v OFS='\t' "$1" "$REVAMP_TASK_MIGRATION" >"$T/m2" && mv "$T/m2" "$REVAMP_TASK_MIGRATION"
+  awk -F'\t' -v OFS='\t' "$1" "$REVAMP_LOCAL_TASK_MIGRATION" >"$T/m2" && mv "$T/m2" "$REVAMP_LOCAL_TASK_MIGRATION"
+  seal_rows
+}
+
+seal_rows() {
+  local count hash
+  count="$(tail -n +2 "$REVAMP_LOCAL_TASK_MIGRATION" | awk 'END {print NR}')"
+  hash="$(tail -n +2 "$REVAMP_LOCAL_TASK_MIGRATION" | LC_ALL=C sort | shasum -a 256 | cut -d' ' -f1)"
+  printf 'app\tcount\tsha256\napp1\t%s\t%s\n' "$count" "$hash" >"$REVAMP_TASK_MIGRATION"
+}
+
+@test "S07 tracked record contains only app names, counts and digests" {
+  awk -F'\t' '
+    NR == 1 { if ($0 != "app\tcount\tsha256") exit 1; next }
+    NF != 3 || $1 !~ /^(comic-studio|sidequest|cashcast)$/ || seen[$1]++ ||
+      $2 !~ /^[1-9][0-9]*$/ || length($3) != 64 || $3 !~ /^[0-9a-f]+$/ { exit 1 }
+    END { if (NR != 4) exit 1 }
+  ' "$REAL_DIR/data/task-migration.tsv"
+}
+
+@test "S07 looks up cashcast tasks only in the private repo" {
+  app_on_issues app1
+  export REVAMP_CASHCAST_PRIVATE="$T/apps/app1"
+  TASKS_APPS=(cashcast)
+  sed -i.bak 's/^app1/cashcast/' "$REVAMP_LOCAL_TASK_MIGRATION"
+  seal_rows
+  sed -i.bak 's/^app1/cashcast/' "$REVAMP_TASK_MIGRATION"
+  stub gh <<'SH'
+case "$*" in
+  *" -R fixture/cashcast-private "*) cat "$FIX/gh-issues.json" ;;
+  *) exit 1 ;;
+esac
+SH
+  run story_S07
+  [ "$status" -eq 0 ]
+}
+
+@test "S07 story and both gauges reject tampering without printing private titles" {
+  metrics_fixture
+  app_on_issues app1
+  sed -i.bak 's/add export/private canary/' "$REVAMP_LOCAL_TASK_MIGRATION"
+  run story_S07
+  [ "$status" -eq 1 ]; [[ "$output" == *"digest"* && "$output" != *canary* ]]
+  REVAMP_GAUGES='apps_on_issues|S07|apps|up|3
+apps_with_npm_tasks_md|S07|apps|down|0' run_metrics --dry-run
+  gauge apps_on_issues | jq -e '.readable == false'
+  gauge apps_with_npm_tasks_md | jq -e '.readable == false'
+  ! grep -q canary "$M/events.jsonl"
+  rm "$REVAMP_LOCAL_TASK_MIGRATION"
+  run story_S07
+  [ "$status" -eq 2 ]
+}
+
+@test "S07 binds the count and digest to sorted rows for this app only" {
+  app_on_issues app1
+  awk 'NR==1; NR==2 {r=$0} NR==3 {print; print r}' "$REVAMP_LOCAL_TASK_MIGRATION" >"$T/reversed"
+  printf 'other\tdeadbee\tother task\t1\n' >>"$T/reversed"
+  mv "$T/reversed" "$REVAMP_LOCAL_TASK_MIGRATION"
+  run story_S07
+  [ "$status" -eq 0 ]
+  sed -i.bak 's/app1.2./app1	3	/' "$REVAMP_TASK_MIGRATION"
+  run story_S07
+  [ "$status" -eq 1 ]; [[ "$output" == *count* ]]
+}
+
+@test "S07 npm gauge finds nested packages and accepts repos without package.json" {
+  metrics_fixture
+  app_on_issues app1
+  mkrepo "$T/apps/other"
+  commit_files "$T/apps/app1" web/package.json
+  echo '{"dependencies":{"@tasks-md/cli":"*"}}' >"$T/apps/app1/web/package.json"
+  REVAMP_TASKS_APPS="app1 other" REVAMP_GAUGES='apps_with_npm_tasks_md|S07|apps|down|0' run_metrics --dry-run
+  gauge apps_with_npm_tasks_md | jq -e '.readable and .value == 1'
+  run story_S07
+  [ "$status" -eq 1 ]; [[ "$output" == *"npm tasks.md"* ]]
 }
 
 @test "task migration keeps every task: a stale source that omits the final task is red" {
@@ -3896,7 +3972,7 @@ gauge() { # name -> its properties from the last dry run
 
 @test "invalid sources cannot produce healthy counts" {
   metrics_fixture
-  # a missing parity record, an app with no package.json, a wrong manifest or matrix header
+  # a missing parity record, a non-repository app directory, a wrong manifest or matrix header
   mkdir -p "$T/apps/comic-studio"
   printf 'id\twrong\n' >"$T/manifest.tsv"
   printf 'env\tresult\n' >"$T/agents.tsv"

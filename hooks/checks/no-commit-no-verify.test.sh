@@ -68,6 +68,27 @@ TEST6_EXIT=$(HOOK_BYPASS_NO_COMMIT_NO_VERIFY=1 bash -c "echo '$TEST6_INPUT' | ba
 TEST6_EXIT=$(echo "$TEST6_EXIT" | tail -1)
 assert_exit_code "Test 6 (no bypass exists; env ignored, still blocks)" 2 "$TEST6_EXIT"
 
+check_command() {
+  local expected="$1" command="$2" rc=0
+  jq -n --arg command "$command" \
+    '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$command}}' |
+    bash "$SCRIPT" >/dev/null 2>&1 || rc=$?
+  assert_exit_code "$command" "$expected" "$rc"
+}
+
+check_command 0 'git commit -m "feat: x" && git log -n 3 --oneline'
+check_command 0 'git commit -m "feat: x" && head -n 5 out.txt'
+check_command 0 'git commit -m "fix: pass -n to head"'
+check_command 0 'rg -n "git commit --no-verify" hooks/'
+check_command 0 'git commit -m "--no-verify" || jq -n'
+check_command 0 'git commit -am "fix: text" -- -n'
+check_command 0 'git commit | head -n 5; git push --no-verify'
+check_command 0 $'git commit\njq -n'
+check_command 2 'git commit -m "fix: a && b" --no-verify'
+check_command 2 'git status && git -C repo commit -nm msg'
+check_command 2 $'git commit -m msg\ngit commit -n'
+check_command 2 'git commit "-n" -m msg'
+
 # Report
 echo ""
 echo "no-commit-no-verify.sh: $PASS passed, $FAIL failed"

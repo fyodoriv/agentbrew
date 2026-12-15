@@ -12,6 +12,13 @@ SHELL = re.compile(
     re.DOTALL,
 )
 GIT_VALUES = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"}
+BLOCKED_FLAGS = {
+    "no-git-add-all": {
+        "add": ({"--all", "--update"}, "Au"),
+        "commit": ({"--all"}, "a"),
+    },
+    "no-commit-no-verify": {"commit": ({"--no-verify"}, "n")},
+}
 ADD_VALUES = {"--pathspec-from-file", "--chmod"}
 COMMIT_VALUES = {
     "--message", "--file", "--reuse-message", "--reedit-message", "--author",
@@ -20,7 +27,7 @@ COMMIT_VALUES = {
 }
 
 
-def stages_all(words):
+def violates_policy(words, policy):
     args = iter(words)
     for word in args:
         if re.match(r"[a-zA-Z_][a-zA-Z_0-9]*=", word):
@@ -40,9 +47,10 @@ def stages_all(words):
             break
     else:
         return False
-    if action not in ("add", "commit"):
+    if action not in BLOCKED_FLAGS[policy]:
         return False
 
+    long_flags, short_flags = BLOCKED_FLAGS[policy][action]
     adding = action == "add"
     values = ADD_VALUES if adding else COMMIT_VALUES
     options = True
@@ -53,13 +61,13 @@ def stages_all(words):
         elif word == "--":
             options = False
         elif word.startswith("--"):
-            if word == "--all" or (adding and word == "--update"):
+            if word in long_flags:
                 return True
             if word in values:
                 next(args, None)
         else:
             for i, flag in enumerate(word[1:], 2):
-                if flag in ("Au" if adding else "a"):
+                if flag in short_flags:
                     return True
                 # The rest of -mdata is a message. -S and -u take optional
                 # attached values, so they never consume the following word.
@@ -70,7 +78,7 @@ def stages_all(words):
     return False
 
 
-def blocked(source):
+def blocked(source, policy):
     start = 0
     for match in SHELL.finditer(source + "\n"):
         if match["end"] is None:
@@ -83,7 +91,7 @@ def blocked(source):
         lexer.whitespace_split = True
         lexer.commenters = ""
         try:
-            if stages_all(lexer):
+            if violates_policy(lexer, policy):
                 return True
         except ValueError:
             # Skip incomplete quotes without dropping subsequent commands.
@@ -92,4 +100,4 @@ def blocked(source):
 
 
 if __name__ == "__main__":
-    print("block" if blocked(sys.stdin.read()) else "allow")
+    print("block" if blocked(sys.stdin.read(), sys.argv[1]) else "allow")

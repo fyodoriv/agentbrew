@@ -46,7 +46,7 @@ if [ -z "$COMMAND" ]; then
 fi
 
 if [[ "$COMMAND" == *git* ]]; then
-  decision="$(hook_python "$__HOOK_LIB_DIR/no-git-add-all.py" <<<"$COMMAND")" ||
+  decision="$(hook_python "$__HOOK_LIB_DIR/git-options.py" "$HOOK_ID" <<<"$COMMAND")" ||
     verdict_block "$HOOK_ID" "Could not check Git arguments. Check the hook Python installation."
   if [ "$decision" = block ]; then
     verdict_block "$HOOK_ID" "Broad staging can include other agents' edits. Stage named files with git add -- <files>, then run git commit without -a or --all."

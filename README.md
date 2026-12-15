@@ -79,6 +79,7 @@ Something breaks silently: nobody notices until a tool stops working.
   ends the goal as met only after three fresh judge agents on three other
   model families score the work 8/10 or more, and an overseer agent checks
   each judge. Write `Goal result: not met (<why>)` to stop honestly instead.
+  Follow-up edits after the goal ends as met do not reopen the judging.
   How to run a round: [goal-judges.md](skill-plugins/workflow/run-goal/references/goal-judges.md).
 - **Orca workers by default.** Inside the Orca multi-agent IDE, every
   `/goal` runs its work in Orca workers: Claude writes and Codex

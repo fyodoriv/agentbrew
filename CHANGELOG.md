@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Follow-up edits after a met `/goal` no longer block Stop five times or
+  rewrite the retro to "partly met". `goal-judges-before-stop` now reads the
+  host's `goal_status` row: after a `met` or `failed` row, it checks the
+  goal's last judged state, not the live files (#1982).
+
 - `agentbrew rules remove` and catalog rule refresh no longer delete your
   text after the last catalog rule. A rule block now ends at the next heading
   or `<!--` marker, and one shared function sets the bounds for read, remove,

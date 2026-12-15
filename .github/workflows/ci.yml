@@ -71,9 +71,11 @@ jobs:
         # git-filter-repo: the test of scripts/sanitize-history.sh needs it.
         # PyPI fallback: a runner DNS failure for the Ubuntu archive
         # must not stop the gate.
+        # copier: the new-project scaffold renders only through it.
         run: |
           { sudo apt-get update && sudo apt-get install -y git-filter-repo; } ||
             pipx install git-filter-repo
+          pipx install copier==9.19.1
 
       - name: Cache Playwright browsers
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

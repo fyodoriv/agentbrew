@@ -260,6 +260,13 @@ file, else the inline `--body` with `\n` expanded. `gh_pr_body_text` returns
 the file, else the raw inline body. For a multi-line `--body` such as a heredoc,
 both return the whole command.
 
+For `--body "$(cat body.md)"`, read the file relative to the hook's working
+directory. An absolute path also works. Read only a simple, literal path.
+Never execute the command. If the file is unavailable or the double-quoted
+body starts with another expansion such as `$BODY`, skip checks that need
+the body. Keep checking the diff for required skill evals. Single quotes
+preserve literal text, so `--body '$BODY'` still gets checked.
+
 ## Verdict contract
 
 | Verdict | Exit / stdout / stderr |

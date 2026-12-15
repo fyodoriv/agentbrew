@@ -54,12 +54,6 @@ resolve_base_ref() {
   fi
 }
 
-# The PR body (a readable --body-file, else the inline --body), or the whole
-# command when the body cannot be parsed out of it.
-pr_body_text() {
-  gh_pr_body_text "$COMMAND" "$REPO_DIR" || printf '%s' "$COMMAND"
-}
-
 inventory_high_risk_paths() {
   local tsx_bin="$REPO_DIR/node_modules/.bin/tsx"
   if [ ! -x "$tsx_bin" ] || [ ! -f "$REPO_DIR/src/agent-artifacts/inventory.ts" ]; then
@@ -174,7 +168,12 @@ if [ "$HAS_EVIDENCE" = "1" ]; then
   verdict_allow "$HOOK_ID" "agent artifact changes include test or eval evidence"
 fi
 
-BODY_TEXT="$(pr_body_text)"
+BODY_TEXT="$(gh_pr_body_text "$COMMAND" "$REPO_DIR")" || {
+  if [ "$?" = 2 ]; then
+    verdict_bypass "$HOOK_ID" "cannot inspect PR body for an exemption"
+  fi
+  BODY_TEXT="$COMMAND"
+}
 EXEMPTION_REASON="$(exemption_reason "$BODY_TEXT")"
 if [ -n "$EXEMPTION_REASON" ]; then
   verdict_warn "$HOOK_ID" "Agent artifact test exemption accepted: $EXEMPTION_REASON"

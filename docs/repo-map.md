@@ -82,7 +82,8 @@ state.yaml (mcpServers)          →  mcp-sync.ts                  →  Native M
                                                                       `mcpmBridgeFingerprint` (mcpm-bridge-fingerprint.ts).
                                                                       agents.yaml
                                                                       `mcpPermissionsConfig` also writes permissions.allow
-                                                                      (no core agent uses it today).
+                                                                      for Claude Code. Pruning uses managedMcpServers
+                                                                      from the manifest to preserve untracked grants.
 shared-rules.md                  →  rules-sync.ts                →  Native writes for `AGENTBREW_ONLY_RULES_AGENTS` (paths in
                                                                       src/sync/rules-sync-carveout-matrix.test.ts); agents in
                                                                       `CANARY_DELEGATED_AGENTS` go through `ai-rules generate`
@@ -94,6 +95,7 @@ shared-rules.md                  →  rules-sync.ts                →  Native w
 installed skills + opt-in dirs  →  skills-sync.ts               →  ~/.*/skills/* (symlinks — agents with readsFrom are skipped)
 ~/.config/agentbrew/agents/      →  agents-sync.ts               →  ~/.claude/agents/*.md, ~/.codex/agents/*.md, etc.
 templates/AGENTS.md              →  instructions-sync.ts         →  ~/.claude/CLAUDE.md, ~/.augment/guidelines.md, etc.
+  (aider: aider-read.ts)                                             ~/.aider.conf.yml read: (adds AGENTS.md only)
 templates/scripts/* +            →  helper-scripts.ts            →  ~/.config/agentbrew/scripts/* (only missing or
   scripts/check-pr-vision-trace.mjs                                   agentbrew-written files)
 Agentfile hooks                  →  hooks-sync.ts                →  ~/.claude/settings.json (hooks key)
@@ -101,9 +103,11 @@ agent-perf.mjs statusline        →  statusline-sync.ts           →  ~/.claud
   (called from hooks-sync.ts)                                         agentbrew-written values)
 Agentfile defaultModel/Effort    →  model-sync.ts                →  ~/.claude/settings.json (model, effortLevel),
                                                                       ~/.codex/config.toml (model, model_reasoning_effort).
+Orca app-support folder          →  sandbox-sync.ts              →  ~/.claude/settings.json (sandbox.network.allowUnixSockets;
+  (called from hooks-sync.ts)                                         add-only, macOS, when Orca is installed)
 ```
 
-These three modules write `~/.claude/settings.json` through `src/core/json-text-edit.ts`.
+These modules write `~/.claude/settings.json` through `src/core/json-text-edit.ts`.
 It edits only the values that changed, so the person's own text keeps its exact bytes
 (escapes such as `\u000a`, one-line arrays, CRLF line ends).
 
@@ -132,6 +136,8 @@ skillSourceDirs:
   - label: my-project
     path: /path/to/my-project/skill-plugins/dev
 ```
+
+Sync records the destination and source of each skill link it creates. If the source moves, sync replaces a link that still points to its recorded source. For older installs without a record, sync recognizes built-in links ending in `skill-plugins/dev/<skill-name>`.
 
 Then run `agentbrew sync`. The source repo owns the skill files — agentbrew just creates symlinks. **Always edit skills in the source repo, not in `~/.*/skills/`.** The source repo may have change propagation rules (e.g., the tasks.md repo requires updating all agent variants in the same commit). `.devin/skills/` paths may appear in legacy setups but are not a recommended location — shared skills belong in a tracked repo directory.
 
@@ -170,7 +176,7 @@ defines a URL tool with the same name.
 The MCP writer edits only the changed server definitions in each
 `config.toml`, so Orca's project trust and other settings keep their
 original bytes. The catalog pin sweep runs on managed TOML server entries
-in these homes, as it does for terminal Codex. The other post-sync sweeps
+in these homes, as it does for terminal Codex. It updates the package argument and preserves the configured endpoint and launch flags. The other post-sync sweeps
 use formats other than Codex TOML. Rules update the managed section in
 `AGENTS.md`. The deployment manifest records the skill links agentbrew adds.
 

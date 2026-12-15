@@ -106,6 +106,7 @@ source_only_step() {
       local artifact
       artifact="$(/usr/bin/find . -maxdepth 1 -type f -name '=*' -print -quit)" || return 1
       [ -z "$artifact" ] || return 1
+      [ ! -e docs/plans ] && [ ! -L docs/plans ] || return 1
       tools="basename sed"
       ;;
     "lint-tasks node scripts/lint-tasks-stability.mjs TASKS.md")
@@ -233,6 +234,7 @@ leak-audit npx tsx src/cli.ts plugin leak-audit
 lint-artifacts bash scripts/lint-repo-artifacts.sh
 hook-fixtures bash scripts/run-hook-fixtures.sh
 lint-tasks node scripts/lint-tasks-stability.mjs TASKS.md
+lint-eval-history node scripts/lint-eval-history.mjs
 tasks-md-cache npm exec --yes --package=@tasks-md/lint@0.10.2 -- node -e 0
 rule-3 node scripts/check-rule-3-test-first.mjs
 rule-8 node scripts/check-rule-8-pattern-conformance.mjs

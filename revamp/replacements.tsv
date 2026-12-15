@@ -11,7 +11,7 @@ X09	WRAP	careerbrew	src/careerbrew/backup.py	check_restic_roundtrip && check_car
 X10	REPLACE	tooling/dotfiles	-	check_enrollment_choice	-	core	-
 X11	WRAP	tooling/agentbrew	hooks/checks/git-commit-conventional.sh	check_commit_msg_hook	-	core	-
 X12	WRAP	tooling/agentbrew	-	check_copier_render	-	core	-
-X13	WRAP	tooling/dotfiles	bin/setup-dock	gone "$DOTFILES" lib/apply-defaults.sh && check_defaults_applied && check_defaults_upgrade_trigger	-	core	-
+X13	WRAP	tooling/dotfiles	bin/setup-dock	gone "$DOTFILES" lib/apply-defaults.sh && check_defaults_applied && check_defaults_upgrade_trigger && check_dock_tiles	-	core	-
 X14	CONTRIBUTE	tooling/dotfiles	bin/dotfiles-mas-upgrade	check_mas_exclusions	pending	core	check_mas_script_keeps_ids
 X15	WRAP	tooling/dotfiles	launchagents/com.dotfiles.ollama.plist.tmpl	check_ollama_owner	-	core	-
 X16	WRAP	tooling/dotfiles	lib/secret-scan.sh	check_secret_scanner	-	core	-
@@ -21,9 +21,9 @@ X19	WRAP	tooling/dotfiles	-	check_topgrade_dispatch	-	core	-
 X20	WRAP	tooling/agentbrew	src/memory/mcp-client.ts	-	-	bet	-
 X21	WRAP	tooling/agentbrew	-	grep -rqsi duckdb "$AGENTBREW/src/metrics"	-	bet	-
 X22	WRAP	careerbrew	src/careerbrew/msauth.py	-	-	bet	-
-X23	WRAP	tooling/agentbrew	-	-	-	bet	-
+X23	WRAP	tooling/agentbrew	-	check_pilot_release X23	-	bet	-
 X24	WRAP	careerbrew	evals/run.py	compgen -G "$CAREERBREW/evals/promptfooconfig.*" >/dev/null	-	bet	-
-X25	WRAP	tooling/agentbrew	skill-plugins/workflow/handoff	! git -C "$AGENTBREW" ls-files --error-unmatch skill-plugins/workflow/analyze >/dev/null 2>&1	-	bet	-
+X25	WRAP	tooling/agentbrew	skill-plugins/workflow/handoff	check_pilot_release X25 && gone "$AGENTBREW" skill-plugins/workflow/analyze	-	bet	-
 X26	CONTRIBUTE	-	-	check_memory_installer	pending	core	check_memory_installer
 X27	WRAP	tooling/agentbrew	-	command -v npx >/dev/null	-	done-already	-
 X28	WRAP	tooling/agentbrew	-	command -v mcpm >/dev/null	-	done-already	-

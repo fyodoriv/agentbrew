@@ -1,0 +1,225 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2015,SC2088
+# SC2015: each "a && b || c" here has a c that is right whenever a or b fails.
+# SC2088: "~/" is written on purpose, as the matrix stores it.
+# The seven-agent check for story S22 (STORIES.md, "Seven-agent check").
+#
+#   agent-check.sh [--revision <commit>] [agent...]
+#
+# For each agent (default: all of AGENT_ENVS) it runs one check per tool in
+# data/agent-tools.txt, writes an evidence file and appends one row to
+# data/agent-matrix.tsv (env, result, date, revision, evidence). The evidence
+# file holds:
+#   revamp-agent-check: <agent> <revision> pass|fail
+#   revamp-tool-check: <agent> <tool> <revision> pass|fail
+#   why: <tool> <reason>            (one line per failed tool)
+# An agent passes only when its CLI answers and every tool passes. An agent
+# that is not installed or needs a login gets a fail row with the reason; it
+# is never skipped.
+#
+# Each tool is checked where the agent itself reads it:
+#   skills       the agent lists its skills (Orca: `orca skills installed`),
+#                or its skills folder holds skills with a name and a description
+#   handoff,     that skill is in the agent's skills (the same source)
+#   analyze
+#   mcp          the agent's own `mcp list` shows the memory server enabled or
+#                connected (Orca runs Claude Code and Codex, so it needs both)
+#   guard-hooks  scripts/agent-guard-check.sh passes for the agent
+#   rulesync     Rulesync renders a one-rule fixture for the agent's target
+#                in a scratch folder
+# The checks read the agents' config and write only the evidence files, the
+# matrix and scratch folders. Exit 0 when every agent passes, 1 when one
+# fails, 64 on a usage error.
+set -u
+here="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=tests/helpers.bash
+. "$here/tests/helpers.bash"
+
+EVIDENCE_DIR="${REVAMP_AGENT_EVIDENCE:-$HOME_DIR/.local/state/revamp/agent-matrix}"
+GUARD_CHECK="${REVAMP_GUARD_CHECK:-$here/../scripts/agent-guard-check.sh}"
+CHECK_TIMEOUT="${REVAMP_AGENT_CHECK_TIMEOUT:-90}"
+
+revision=""
+agents=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --revision) [ $# -gt 1 ] || { echo "--revision needs a commit" >&2; exit 64; }; revision="$2"; shift 2 ;;
+    -*) echo "Unknown option: $1" >&2; exit 64 ;;
+    *) agents+=("$1"); shift ;;
+  esac
+done
+[ ${#agents[@]} -gt 0 ] || agents=("${AGENT_ENVS[@]}")
+for a in "${agents[@]}"; do
+  case " ${AGENT_ENVS[*]} " in *" $a "*) ;; *) echo "Unknown agent: $a (known: ${AGENT_ENVS[*]})" >&2; exit 64 ;; esac
+done
+[ -n "$revision" ] || revision="$(git -C "$here/.." rev-parse HEAD)"
+[[ "$revision" =~ ^[0-9a-f]{7,40}$ ]] || { echo "Not a commit id: $revision" >&2; exit 64; }
+[ "$(head -1 "$AGENT_MATRIX" 2>/dev/null)" = $'env\tresult\tdate\trevision\tevidence' ] \
+  || { echo "agent-check: the matrix header is wrong: $AGENT_MATRIX" >&2; exit 64; }
+[ -n "$(agent_tools)" ] || { echo "agent-check: no tool list ($AGENT_TOOLS)" >&2; exit 64; }
+
+# Stock macOS has no timeout(1); perl stops the command after CHECK_TIMEOUT seconds.
+with_timeout() { perl -e 'alarm shift; exec @ARGV or exit 127' "$CHECK_TIMEOUT" "$@"; }
+
+# Run with a time limit; print the output without color codes.
+run_cmd() {
+  local out rc
+  out="$(with_timeout "$@" 2>&1 </dev/null)"; rc=$?
+  printf '%s\n' "$out" | sed $'s/\x1b\\[[0-9;]*m//g'
+  return "$rc"
+}
+
+agent_cli() {
+  case "$1" in claude-code) echo claude ;; *) echo "$1" ;; esac
+}
+
+# The folder the agent reads skills from (STORIES.md S11), or nothing.
+skills_dir() {
+  case "$1" in
+    claude-code) echo "$HOME_DIR/.claude/skills" ;;
+    codex) echo "$HOME_DIR/.codex/skills" ;;
+    opencode) echo "$HOME_DIR/.config/opencode/skills" ;;
+    kimi) echo "$HOME_DIR/.agents/skills" ;;
+    openhands) echo "$HOME_DIR/.openhands/skills" ;;
+  esac
+}
+
+# A SKILL.md with a name and a description in its front matter.
+valid_skill() { # file [name]
+  [ -r "$1" ] || return 1
+  awk -v want="${2:-}" '
+    NR == 1 && $0 != "---" { exit 1 }
+    NR > 1 && $0 == "---" { done = 1; exit }
+    /^name:/ { n = $2; gsub(/["\047]/, "", n) }
+    /^description:/ { d = 1 }
+    END { exit !(done && n != "" && d && (want == "" || n == want)) }' "$1"
+}
+
+# Prints a reason and returns 1 when the tool fails.
+check_skill_named() { # agent skill
+  local dir out
+  case "$1" in
+    orca)
+      out="$(run_cmd orca skills installed)" || { echo "orca skills installed failed"; return 1; }
+      grep -qE "^$2 \(" <<<"$out" || { echo "orca does not list $2"; return 1; }
+      ;;
+    aider) echo "aider has no skill loader"; return 1 ;;
+    *)
+      dir="$(skills_dir "$1")"
+      valid_skill "$dir/$2/SKILL.md" "$2" || { echo "no valid $2 skill in the agent's skills folder"; return 1; }
+      ;;
+  esac
+}
+
+check_skills() { # agent
+  local dir out n
+  case "$1" in
+    orca)
+      out="$(run_cmd orca skills installed)" || { echo "orca skills installed failed"; return 1; }
+      grep -qE '^[A-Za-z0-9_.:-]+ \(' <<<"$out" || { echo "orca lists no skills"; return 1; }
+      ;;
+    aider)
+      [ -r "$HOME_DIR/.aider.conf.yml" ] || { echo "no ~/.aider.conf.yml, so aider does not read AGENTS.md"; return 1; }
+      grep -qE 'AGENTS\.md' "$HOME_DIR/.aider.conf.yml" || { echo "~/.aider.conf.yml does not read AGENTS.md"; return 1; }
+      ;;
+    *)
+      dir="$(skills_dir "$1")"
+      [ -d "$dir" ] || { echo "no skills folder"; return 1; }
+      n=0
+      for f in "$dir"/*/SKILL.md; do valid_skill "$f" && n=$((n + 1)); done
+      [ "$n" -gt 0 ] || { echo "no valid skill in the skills folder"; return 1; }
+      ;;
+  esac
+}
+
+mcp_memory_on() { # cli -> 0 when its own `mcp list` shows memory enabled or connected
+  local out
+  out="$(run_cmd "$1" mcp list)" || return 1
+  grep -iE '^[^[:alnum:]]*memory[: ]' <<<"$out" | grep -qiE 'connected|enabled'
+}
+
+check_mcp() { # agent
+  case "$1" in
+    claude-code | codex | opencode)
+      mcp_memory_on "$(agent_cli "$1")" || { echo "its mcp list does not show the memory server enabled"; return 1; } ;;
+    orca)
+      mcp_memory_on claude && mcp_memory_on codex \
+        || { echo "Claude Code or Codex, which Orca runs, does not show the memory server"; return 1; } ;;
+    aider) echo "aider has no MCP client"; return 1 ;;
+    *) echo "no MCP check for this agent yet"; return 1 ;;
+  esac
+}
+
+check_guard() { # agent
+  local out
+  out="$(bash "$GUARD_CHECK" --revision "$revision" "$1" 2>&1 </dev/null)"
+  grep -qxF "revamp-tool-check: $1 guard-hooks $revision pass" <<<"$out" || { echo "the guard fixture failed"; return 1; }
+}
+
+rulesync_targets() {
+  case "$1" in
+    claude-code) echo claudecode ;;
+    codex) echo codexcli ;;
+    opencode) echo opencode ;;
+    orca) echo claudecode,codexcli ;;
+    openhands) echo openhands ;;
+    kimi | aider) echo agentsmd ;;
+  esac
+}
+
+check_rulesync() { # agent
+  local t
+  command -v rulesync >/dev/null 2>&1 || { echo "rulesync is not installed"; return 1; }
+  t="$(scratch)" || { echo "no scratch folder"; return 1; }
+  mkdir -p "$t/proj/.rulesync/rules" "$t/home"
+  printf -- '---\nroot: true\ntargets: ["*"]\n---\nrule-agent-check\n' >"$t/proj/.rulesync/rules/overview.md"
+  (cd "$t/proj" && HOME="$t/home" with_timeout rulesync generate --targets "$(rulesync_targets "$1")" --features rules >/dev/null 2>&1) \
+    && grep -rqs --exclude-dir=.rulesync rule-agent-check "$t/proj" \
+    || { rm -rf "$t"; echo "rulesync did not render a rule for $(rulesync_targets "$1")"; return 1; }
+  rm -rf "$t"
+}
+
+check_tool() { # agent tool
+  case "$2" in
+    skills) check_skills "$1" ;;
+    mcp) check_mcp "$1" ;;
+    guard-hooks) check_guard "$1" ;;
+    rulesync) check_rulesync "$1" ;;
+    *) check_skill_named "$1" "$2" ;;
+  esac
+}
+
+mkdir -p "$EVIDENCE_DIR" || { echo "agent-check: cannot make $EVIDENCE_DIR" >&2; exit 64; }
+day="$TODAY"
+failed=0
+for agent in "${agents[@]}"; do
+  ev="$EVIDENCE_DIR/$agent-$day.txt"
+  result=pass
+  body=""
+  cli="$(agent_cli "$agent")"
+  broken=""
+  if ! command -v "$cli" >/dev/null 2>&1; then
+    broken="$cli is not installed on this Mac"
+  elif ! out="$(run_cmd "$cli" --version)"; then
+    broken="$cli is installed but \`$cli --version\` fails: $(last_line "$out")"
+  fi
+  while read -r tool; do
+    if [ -n "$broken" ]; then
+      why="$broken"
+    else
+      why="$(check_tool "$agent" "$tool")" && why=""
+    fi
+    if [ -z "$why" ]; then
+      body="${body}revamp-tool-check: $agent $tool $revision pass"$'\n'
+    else
+      result=fail
+      body="${body}revamp-tool-check: $agent $tool $revision fail"$'\n'"why: $tool ${why##*$'\n'}"$'\n'
+    fi
+  done < <(agent_tools)
+  { printf 'revamp-agent-check: %s %s %s\n' "$agent" "$revision" "$result"; printf '%s' "$body"; } >"$ev"
+  case "$ev" in "$HOME_DIR"/*) shown="~/${ev#"$HOME_DIR"/}" ;; *) shown="$ev" ;; esac
+  printf '%s\t%s\t%s\t%s\t%s\n' "$agent" "$result" "$day" "$revision" "$shown" >>"$AGENT_MATRIX"
+  echo "$agent: $result ($(grep -c ' pass$' <<<"$body") of $(agent_tools | wc -l | tr -d ' ') tools pass)"
+  [ "$result" = pass ] || failed=1
+done
+exit "$failed"

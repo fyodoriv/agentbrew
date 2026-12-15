@@ -57,5 +57,4 @@ If agentbrew fails, surprises you, or could clearly work better, offer once to r
 In Claude Code and ChatGPT Work/Codex, use the shared memory lifecycle in the
 loaded global instructions before context-dependent advice and at session end.
 When configured memory is unavailable, name the failed tool, report "shared
-memory unavailable", and block context-dependent work until `agentbrew memory
-doctor` and recall succeed. Deterministic local status remains usable.
+memory unavailable", and continue with current source documents. Retry a timed-out read once. Deterministic local status remains usable.

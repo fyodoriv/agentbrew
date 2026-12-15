@@ -41,7 +41,7 @@ It prints the state, what needs you, and a `Next:` line with the exact command f
 `agentbrew config` shows each setting with its value and source; `agentbrew config set <key> <value>` checks a value and saves it. Agents find every other command with `agentbrew actions --json`: one list generated from the CLI, with each command's arguments and whether it needs the user's own terminal or a yes first. agentbrew has no UI of its own, so every action runs through the CLI and agents; `src/action-parity.test.ts` fails when a command misses the agent path.
 
 **Who it is for:** developers who use more than one AI coding agent and want one place to manage skills, MCP servers, rules, and commands.
-**Documentation:** start at the [documentation map](docs/README.md). Contributors and coding agents: read [`AGENTS.md`](AGENTS.md) first.
+**Documentation:** use the [ranked feature guide](docs/feature-guide.md) to choose what to enable. Find detailed instructions in the [documentation map](docs/README.md). Contributors and coding agents: start with [`AGENTS.md`](AGENTS.md).
 
 ## Use cases
 
@@ -56,6 +56,8 @@ It prints the state, what needs you, and a `Next:` line with the exact command f
 If agentbrew saves you time, you can [sponsor its author on GitHub](https://github.com/sponsors/fyodoriv). It keeps the work going.
 
 ## Features
+
+The [feature guide](docs/feature-guide.md) ranks what ships by usefulness and attention cost. It includes activation steps, host limits, and links to the source and measured results.
 
 Most developers use multiple AI coding tools. Each stores config in its own format (JSON, TOML, YAML, markdown). Add an MCP server: edit several config files. Add a skill: copy into each agent's skill directory.
 
@@ -224,7 +226,7 @@ agentbrew works the same way on both. What changes is what a company plugin adds
 
 ## Install a skill or MCP server
 
-Use `agentbrew install quota-sprint` to enable `/quota-sprint owner/repo` for a weekly Codex quota reset. The coordinator reclaims finished worktrees after merges and on a timer. See the [coordinator workflow](skill-plugins/workflow/quota-sprint/SKILL.md).
+Use `agentbrew install quota-sprint` to enable `/quota-sprint owner/repo` for a weekly Codex quota reset. For continuous pacing across Codex, Claude and Kimi, follow the [switch-on steps](skill-plugins/workflow/quota-sprint/SKILL.md#switch-on). The coordinator reclaims finished worktrees after merges and on a timer. See the [coordinator workflow](skill-plugins/workflow/quota-sprint/SKILL.md).
 
 ```bash
 agentbrew install debug                   # skill from the catalog (every agent)
@@ -282,8 +284,9 @@ to see whether a publication owner record needs review. With `--json`,
 matches, or `unavailable` when Agentbrew cannot verify the metadata.
 This signal requires readable Agentbrew state. The probe uses file
 metadata only and leaves the record in place.
-The [publication plan](docs/plans/native-publication-facet-ownership.md#report-a-native-publication-record-that-needs-review)
-explains what the signal can establish.
+It checks file metadata only: a regular file with one link, mode `0600`,
+and the verified home-directory owner. Runtime coordination and recovery
+are separate from this signal.
 
 **Pin a git install.** `agentbrew install --git <url> --ref <ref>` (also `mcp add --git`) checks out one exact commit:
 
@@ -390,7 +393,7 @@ The above list is anchored to the 4 failure-mode scenarios pinned in `src/add-so
 
 ## Agentfile
 
-A declarative manifest — like `Brewfile` for Homebrew. Catalog items use shorthand names; custom servers use the full spec. Both sync identically.
+A declarative manifest — like `Brewfile` for Homebrew. Catalog items use shorthand names; custom servers use the full spec. Both sync identically. The built-in catalog pins npm server packages to exact versions.
 
 ```yaml
 # Agentfile.yaml
@@ -398,7 +401,7 @@ recommended: true               # install all curated defaults
 
 mcp:
   - context7                    # catalog shorthand
-  - playwright
+  - playwright                  # opt in to local browser automation
   - name: my-server             # custom spec
     command: npx
     args: [tsx, ./mcp-server.ts]
@@ -446,7 +449,7 @@ A sync run from a linked worktree (a `git worktree add` copy) of a checkout that
 
 For integrations, [`agentbrew commands list --json`](docs/command-readiness.md) reports winning source paths and exact per-host readiness without command bodies.
 
-Agentfile `commands:` directories are extra source dirs for the same command sync pipeline as `~/.config/agentbrew/commands` and agentbrew's built-in commands (`/agentbrew`). Built-in commands rank lowest: the global folder and any Agentfile dir override them, and your own version beats everything. Sync never copies them into your folder.
+Agentfile `commands:` directories are extra source dirs for the same command sync pipeline as `~/.config/agentbrew/commands` and agentbrew's built-in commands (`/agentbrew`). Built-in commands rank lowest: the global folder and any Agentfile dir override them, and your own version beats everything. Sync never copies them into your folder. A CLI built inside a git checkout reads them from that checkout's `commands/`, so `git pull` alone deploys a merged change to them. A build with no checkout around it reads the copy in `dist/commands/`.
 
 Sync never overwrites a command you created or edited in `~/.config/agentbrew/commands`; `agentbrew commands list` shows commands from all configured source dirs. Each `commands:` and `agents:` dir records the Agentfile that declared it. A declared command source stays registered while absent, so sync resumes when it returns. Remove its declaration and sync from the owning repo to unregister it.
 
@@ -494,6 +497,12 @@ A sync preview shows its own result and preserves the manifest and error
 history from the last real sync. If a selected module fails, the preview
 shows the error and exits with status 1.
 
+Sync never rewrites a JSON settings or MCP file it cannot parse, such as a
+`settings.json` with one trailing comma. It leaves that file unchanged,
+syncs the other agents, and then reports one error that names the file and
+the line of the syntax error. Sync and its preview exit with status 1. Fix
+the file, then run `agentbrew sync` again.
+
 When a source refresh finds a recorded skill-to-plugin conversion, it names
 the plugin and links to the upstream setup. Existing copies stay in place.
 For example, Trail of Bits moved `insecure-defaults` to its plugin marketplace.
@@ -501,8 +510,10 @@ Agentbrew withholds the external skills updater when it finds an existing
 copy of a skill with a known conversion. Managed source refreshes still run.
 
 - **MCP servers** → JSON (Claude, Kiro), TOML (Codex), YAML (Goose); exact definitions are reconciled into mcpm so backend changes cannot leave stale same-name servers
-- **MCP permissions** → `permissions.allow` entries for agents that declare `mcpPermissionsConfig` (none in the core list today)
-- **Skills** → symlinks for explicitly installed skills and opt-in source dirs outside tracked sources. When two remote sources ship an installed skill with the same name, the source listed later in `state.yaml` wins (if its cache no longer has the skill, the earlier one does). `sync --pull` refreshes only that copy, and `agentbrew status` shows a `Name clash` line naming the skill, the source it is installed from, and the skipped source. `status --json` lists the same under `skillNameClashes`. A real folder with a `SKILL.md` where a managed symlink belongs is a stale copy: agents load it instead of the source. `agentbrew status` reports it as skills drift, and sync moves it to `~/.config/agentbrew/backups/skill-copies/<time>/<agent>/<name>` and links the source. A folder without `SKILL.md` stays as it is
+- **MCP permissions** → `permissions.allow` entries for agents that declare `mcpPermissionsConfig`, including Claude Code. Sync removes a wildcard grant only when the manifest lists the server and it is absent from state and the deployed configuration. Sync preserves untracked connector, plugin, and project grants. On installations without ownership records, status lists unknown grants for review.
+- **Skills** → symlinks for explicitly installed skills and opt-in source dirs outside tracked sources. When two remote sources ship an installed skill with the same name, the source listed later in `state.yaml` wins (if its cache no longer has the skill, the earlier one does). `sync --pull` refreshes only that copy, and `agentbrew status` shows a `Name clash` line naming the skill, the source it is installed from, and the skipped source. `status --json` lists the same under `skillNameClashes`. A skill installed from a local folder (`agentbrew install <name> --from <dir>`) is a copy in `installed-skills/`; `agentbrew sync` and `sync --pull` re-copy it whenever the folder's files change. A real folder with a `SKILL.md` where a managed symlink belongs is a stale copy: agents load it instead of the source. `agentbrew status` reports it as skills drift, and sync moves it to `~/.config/agentbrew/backups/skill-copies/<time>/<agent>/<name>` and links the source. A folder without `SKILL.md` stays as it is.
+  Sync removes a skill link only when following it fails, so a working relative link stays even when the agent's skills folder is itself a symlink (for example into your dotfiles).
+  After an upgrade, `agentbrew sync` redirects built-in skill links to the current install. It also follows a moved source when the link still matches its deployment record. The deployment total counts the links written across target folders.
   To include every current and future local skill, declare [`skillDirectories: [./skills]`](docs/skill-directories.md).
 - **Rules** → marker-injected sections in each agent's rules file. Catalog-owned per-file rules in `templates/rules/` refresh into `~/.config/agentbrew/rules/` on every `agentbrew sync --only rules` (no current agent reads a per-file rules dir, so they are not deployed further). Catalog rule blocks in `shared-rules.md` (`<!-- rule: <name> -->`) refresh on `sync --pull` only while the body still matches the hash agentbrew recorded at install. Edited or unrecorded blocks are kept with a warning, and `install --refresh-rules` replaces them and installs nothing else (add `--dry-run` for a diff); `agentbrew status --verbose` lists each kept or refreshable block
   Sync also removes unchanged managed rules whose recorded Agentfile checkout is gone,
@@ -516,11 +527,11 @@ copy of a skill with a known conversion. Managed source refreshes still run.
   checkout, and an old path with no provenance, stay registered. No pack data,
   memory privacy opt-in or memory service setting is deleted.
 
-- **Commands** → Markdown auto-transformed per agent. `Agentfile.commands` accepts source folders or selected `.md` files; selecting a file never deploys its siblings. Codex receives explicit native command skills (for example `$agentbrew-command-ship-it`) plus legacy custom-prompt files; [Codex support](docs/support-matrix.md) explains metadata, hooks, and custom agent formats. When an agent's config folder exists but its commands folder does not, sync creates the commands folder. When the config folder is missing too, sync prints the exact `mkdir -p` command to run. Two command source dirs (Agentfile `commands:` dirs and plugins) or two Agentfile `agents:` dirs may ship a file with the same name. Then the dir listed later in `state.yaml` wins, the same rule as skills. Sync warns, and `agentbrew status` shows a `Name clash` line naming the command or agent, the winning dir, and the skipped one (`status --json`: `commandNameClashes`, `agentNameClashes`). The built-in agents folder `~/.config/agentbrew/agents` always wins, and built-in commands rank lowest (see Agentfile `commands:` above). A command you made or edited yourself in `~/.config/agentbrew/commands` loses to an Agentfile or plugin dir with the same name (your file stays on disk). So sync and `status` name that clash too, with the global folder as the skipped one; agentbrew's own merged copies there never count. Sync also keeps a deployed command file it did not write last (you edited it, or it is not in agentbrew's manifest). When that file differs from its source, every sync and `sync --dry-run` warns and prints the `rm <file> && agentbrew sync` command that takes the source version.
+- **Commands** → Markdown auto-transformed per agent. `Agentfile.commands` accepts source folders or selected `.md` files; selecting a file never deploys its siblings. Codex receives explicit native command skills (for example `$agentbrew-command-ship-it`) plus legacy custom-prompt files; [Codex support](docs/support-matrix.md) explains metadata, hooks, and custom agent formats. When an agent's config folder exists but its commands folder does not, sync creates the commands folder. When the config folder is missing too, sync prints the exact `mkdir -p` command to run. Two command source dirs (Agentfile `commands:` dirs and plugins) or two Agentfile `agents:` dirs may ship a file with the same name. Then the dir listed later in `state.yaml` wins, the same rule as skills. Sync warns, and `agentbrew status` shows a `Name clash` line naming the command or agent, the winning dir, and the skipped one (`status --json`: `commandNameClashes`, `agentNameClashes`). The built-in agents folder `~/.config/agentbrew/agents` always wins, and built-in commands rank lowest (see Agentfile `commands:` above). A command you made or edited yourself in `~/.config/agentbrew/commands` loses to an Agentfile or plugin dir with the same name (your file stays on disk). So sync and `status` name that clash too, with the global folder as the skipped one; agentbrew's own merged copies there never count. Sync also keeps a deployed command file it did not write last (you edited it, or it is not in agentbrew's manifest). When that file differs from its source, every sync and `sync --dry-run` warns and prints the `rm <file> && agentbrew sync` command that takes the source version. In such a kept command or agent file, sync changes only legacy `Exec(`/`Shell(` patterns in the `allowed-tools`, `tools` and `permissions` frontmatter keys to `Bash(`. Your prose and code stay as written, and the file stays yours: sync never records it as its own.
 - **Hooks** → native hook files (Claude Code settings)
 - **Models** → the Agentfile's `defaultModel` written to each agent's model setting (Claude Code settings.json, Codex config.toml)
 - **Instructions** → one canonical `~/.config/agentbrew/AGENTS.md` (agents.md standard). Agentbrew links unused `AGENTS.md` paths and keeps existing links to its canonical file. It keeps separate files or links outside the canonical instructions. Run `agentbrew status --verbose` to see how many it kept. Proprietary filenames such as `CLAUDE.md` receive a merged copy.
-- **Helper scripts** → the scripts the instructions tell agents to run (`load-project-context.sh`, `verify-vision-trace.sh`, and `competitor-spot-check.sh` from `templates/scripts/`, plus the `scripts/check-pr-vision-trace.mjs` CI gate) install into `~/.config/agentbrew/scripts/`. Sync writes a script only when it is missing or agentbrew wrote it and nobody changed it since. It keeps any other file at that path; `agentbrew sync --verbose` lists the kept copies, and `agentbrew status --verbose` names each kept, missing, or outdated script with its path
+- **Helper scripts** → the scripts the instructions tell agents to run (`load-project-context.sh`, `verify-vision-trace.sh`, and `competitor-spot-check.sh` from `templates/scripts/`, plus the `scripts/check-pr-vision-trace.mjs` CI gate) install into `~/.config/agentbrew/scripts/`. Sync writes a script only when it is missing or agentbrew wrote it and nobody changed it since. It keeps any other file at that path; `agentbrew sync --verbose` lists the kept copies, and `agentbrew status --verbose` names each kept, missing, or outdated script with its path. A CLI built inside a git checkout reads the instructions and scripts from that checkout's `templates/`, so `git pull` alone is enough to deploy a merged template change. A build with no checkout around it reads the copy in `dist/templates/`
 
 Usage tips are retired. Managed hook sync no longer registers their Stop hook,
 and the performance status line no longer replays tip caches. Old tip history
@@ -867,6 +878,8 @@ agentbrew lint                     # actionable static failures (duplicate headi
 bunx ccusage claude daily --json   # optional Claude runtime (skipped gracefully if missing)
 ```
 
+`agentbrew lint` fails when a deployed global instruction file exceeds 8 KiB (8,192 bytes). It measures the whole file, including user text and managed rules. Move detailed procedures into on-demand skills in the source repo, then sync.
+
 **What gets captured:**
 
 - projected deployed rules tokens and soft-token headroom
@@ -1014,13 +1027,15 @@ What does not carry over on its own:
 
  An old `team:` block in `state.yaml` is ignored.
 
-A company overlay that already moved to a plugin follows the [org overlay update plan](docs/plans/org-overlay-update-plan.md) to adopt the 2026-11 core (task `org-overlay-adopt-core-2026-11`).
+A company overlay that already moved to a plugin follows the [org overlay update plan](https://github.com/fyodoriv/agentbrew/issues/2045) to adopt the 2026-11 core (task `org-overlay-adopt-core-2026-11`).
 
 `agentbrew sync` soft-updates **agentbrew-managed skill sources** (catalog and global Agentfile `origin: global`) when their cache is older than 30 minutes, then re-copies any installed skills from the refreshed cache before deploying symlinks. User-, project-, and agentfile-added sources refresh only on explicit `agentbrew sync --pull`. Within the TTL window, plain `sync` stays quiet (no network). A `--only` selection without `skills` skips both steps: it fetches no managed skill source and copies no skill file.
 
 Offline or auth failures on plain `sync` print a one-line warning and fall back to the cached copy. `agentbrew status --verbose` labels managed sources as **always-fresh on sync**.
 
 Explicit `sync --pull` checks remote source caches again, even after an earlier read in the same process. It reports each refresh, skip or failure and records the accepted checkout's revision, never a newer remote revision over old files. Dirty or detached caches are retained with a reason. A failed refresh exits nonzero. `sync --pull --dry-run` fetches and writes nothing.
+
+A pull prunes dropped skills against the Agentfile it applied, including an explicit file or merged workspace declarations. Use `--no-prune` to keep previously installed skills when their declarations are removed.
 
 ### Selected pull modules
 
@@ -1046,6 +1061,23 @@ thread settings take precedence. Sync skips an Agentbrew stdio server
 when it would hide an Orca URL tool with the same name. Sync preserves
 Orca project trust settings and leaves authentication files alone.
 Run `agentbrew sync --dry-run` to preview changes.
+
+Aider has no global rules file. When `aider` is on `PATH` or
+`~/.aider.conf.yml` exists, `agentbrew sync` adds
+`~/.config/agentbrew/AGENTS.md` to the `read:` list in `~/.aider.conf.yml`.
+Sync only adds that entry. It keeps your other lines and comments. If adding
+the entry would make the YAML invalid or replace an existing list, sync prints
+the line to add and changes nothing.
+
+Codex and OpenCode also read `~/.agents/skills` by themselves, and OpenCode
+reads `~/.claude/skills`. A skill in one of those folders reaches them
+without a copy in `~/.codex/skills` or `~/.config/opencode/skills`.
+
+On macOS, when Orca is installed, `agentbrew sync` also adds
+`~/Library/Application Support/orca` to `sandbox.network.allowUnixSockets` in
+`~/.claude/settings.json`. Then the `orca` CLI reaches the Orca runtime socket
+from a sandboxed Bash call, with no escalation prompt. Sync only adds this
+entry and keeps your other entries. If you remove it, sync does not add it back.
 
 > Cursor and Grok support was removed on purpose on 2026-10-19, because the author is certain that the companies behind these tools support war crimes in Ukraine. This is the author’s position. Please do not add support for these tools back. Slava Ukraini!
 
@@ -1247,7 +1279,7 @@ AgentBrew has two config files:
 
 ## Development
 
-Tests run on hosted CI. The opt-in `block-local-tests` hook blocks them in an agentbrew checkout; `export AGENTBREW_ALLOW_LOCAL_TESTS=1` before the agent starts to run them here ([docs/ci.md](docs/ci.md#tests-run-on-hosted-ci-only)).
+A pull request merges on the `local-gate` status: `bash scripts/local-gate.sh <pr>` runs the full gate on the owner's Mac and posts it. Hosted CI runs lint on each pull request and the full gate on `main` and nightly. The opt-in `block-local-tests` hook blocks other test runs in an agentbrew checkout; `export AGENTBREW_ALLOW_LOCAL_TESTS=1` before the agent starts to run them here ([docs/ci.md](docs/ci.md#the-local-gate-is-the-merge-check)).
 
 ```bash
 bash scripts/worktree-deps.sh          # install deps; no-op when package-lock.json is unchanged
@@ -1277,25 +1309,21 @@ That works only when lefthook installs the repo's hooks. A global `core.hooksPat
 
 ### Dependency security
 
-The [original dependency cohort](docs/plans/dependency-alert-controls.md) records
-the completed runtime patch stage. [Stage S](docs/plans/development-patch-alerts.md#recorded-partial-result)
-records the later development patches and the remaining alerts. The full
-development graph retains the Nunjucks/Chokidar peer conflict. These partial
-stages do not make that graph valid or complete the original remediation.
-
-A fresh npm 10.9.9 install of the unchanged lockfile reproduced the same
-optional extra-package reports and Chokidar peer conflict. The specific installer cause
-is unproved. The [installation diagnosis](docs/plans/dependency-install-counterfactual.md#recorded-diagnostic-result)
-preserves the first failed installed-graph comparison; it does not make the
-full graph valid.
+The runtime patch stage and later development patches are merged, but the full
+development graph retains the Nunjucks/Chokidar peer conflict (published
+Nunjucks 3.2.4 requires optional Chokidar `^3.3.0`, while Promptfoo declares
+`5.0.0` / `6.0.0`). A fresh npm 10.9.9 install of the unchanged lockfile
+reproduces the same optional extra-package reports and Chokidar peer conflict;
+the specific installer cause is unproved.
 
 The local jks stub, dependency overrides and Node floor remain unchanged.
-The plan tracks the remaining peer work and requires full validation plus
-GitHub fixed-status confirmation before final completion.
+The [dependency alert plan](https://github.com/fyodoriv/agentbrew/issues/2048)
+tracks the remaining peer work and requires full validation plus GitHub
+fixed-status confirmation before final completion.
 
 ### How `main` health is checked
 
-GitHub Actions runs the full gate on every pull request and on every push to `main` ([`docs/ci.md`](docs/ci.md)). The same gates run locally:
+GitHub Actions runs the full gate on every pull request and on every push to `main` ([`docs/ci.md`](docs/ci.md)). CI is Linux only; macOS coverage is the local gate and the nightly job (`macos-nightly.yml`, never a required check). The same gates run locally:
 
 1. `npm run verify` is the full gate. The hosted check runs it on every PR; merge only when it is green. Locally, iterate with `npm run verify:changed`.
 2. `npm run checkup` lists your open PRs and unmerged branches first (finish them before new work), then runs the doctor (`agentbrew status --ci`), the cached gate, metrics, and a speed review. It ends with a local HTML page, `.metrics/checkup.html` (the verdict, the blockers, and what to do next). Run it on a fresh `main` checkout after a burst of merges, or monthly. On supported installs, the checkup shows the previous completion time and checked commits, then records the current result. Use `agentbrew checkup-run show agentbrew` to read the last record.
@@ -1319,10 +1347,9 @@ compile or link the helper, they use the source-bound checked-in native pair
 through the same staged atomic publisher. A linker failure warns that an
 unreadable SDK may be the cause and names `SDKROOT` as the override. They never
 reuse an unverified Cargo target or silently omit native checkup records.
-[Installation behavior](INSTALL.md) explains refusal and recovery;
-[the prebuilt plan](docs/plans/source-build-prebuilt-764.md) records the build,
-privacy and reproducibility controls. Native source or bootstrap changes
-require regenerating that pair with the registered offline builder.
+[Installation behavior](INSTALL.md) explains refusal and recovery, including
+the build, privacy and reproducibility controls. Native source or bootstrap
+changes require regenerating that pair with the registered offline builder.
 
 
 Real e2e scenarios (opt-in; fixture-backed):

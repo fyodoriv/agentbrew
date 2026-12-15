@@ -90,14 +90,14 @@ hooks:
     defaultEnabled: false  # Bash hooks are opt-in; enable via the overlay `enabled:`
 
   - id: block-local-tests
-    description: Block local test runs (vitest, npm test, npm run verify*) in an agentbrew checkout; tests run on hosted CI only
+    description: Block ad hoc local test runs (vitest, npm test, npm run verify*) in an agentbrew checkout; a PR's tests run in scripts/local-gate.sh, main's on hosted CI
     event: PreToolUse
     matcher: Bash
     script: checks/block-local-tests.sh
     tier: deterministic
     verdict: block
     bypassEnvVar: AGENTBREW_ALLOW_LOCAL_TESTS
-    sourceRule: AGENTS.md "Tests run on hosted CI only" (docs/ci.md)
+    sourceRule: docs/ci.md "The local gate is the merge check"
     agents: ["claude-code"]
     defaultEnabled: false  # PreToolUse:Bash hooks are opt-in; enable via the overlay `enabled:`
 
@@ -550,7 +550,7 @@ hooks:
     agents: ["claude-code"]
 
   - id: goal-retro-before-stop
-    description: After a /goal contract is saved, hold Stop until the retro file lists every skill used with its commit, PR, or task
+    description: After a /goal contract is saved, hold Stop until the retro file lists every skill used with its commit, PR, task, weekly batch entry, or (met goal) no edit
     event: Stop
     script: checks/goal-retro-before-stop.sh
     tier: deterministic

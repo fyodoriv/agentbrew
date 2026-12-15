@@ -70,6 +70,8 @@ while IFS= read -r -d '' entry; do
   case ${entry##*/} in node_modules | target | .venv) ;; *) continue ;; esac
   dir="$physical/$entry"
   [ -d "$dir" ] && [ ! -L "$dir" ] || continue
+  # ls-files can list a folder when only its contents are ignored.
+  git -C "$physical" check-ignore -q -- "$entry" || continue
   size=$(du -sk "$dir" 2>/dev/null | awk '{print $1}')
   kib=$((kib + ${size:-0}))
   count=$((count + 1))

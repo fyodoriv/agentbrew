@@ -591,6 +591,26 @@ describe("syncSkills", () => {
     expect(entries).toContain("debug");
   });
 
+  // Issue #1920: when the agent's skills folder is itself a symlink (a common
+  // dotfiles setup), a relative link inside it resolves against the real folder.
+  it("keeps a working relative skill link when the skills folder is a symlink", async () => {
+    createSkill(minskySkillsDir, "debug");
+    const realSkillsDir = join(testDir, "dotfiles", "claude", "skills");
+    mkdirSync(realSkillsDir, { recursive: true });
+    createSkill(join(testDir, "dotfiles", "my-skills"), "mine");
+    symlinkSync(realSkillsDir, claudeSkillsDir);
+    symlinkSync("../../my-skills/mine", join(realSkillsDir, "mine"));
+    symlinkSync("../../my-skills/gone", join(realSkillsDir, "gone"));
+    expect(existsSync(join(claudeSkillsDir, "mine", "SKILL.md"))).toBe(true);
+
+    await syncSkills({ quiet: true });
+
+    expect(readlinkSync(join(claudeSkillsDir, "mine"))).toBe("../../my-skills/mine");
+    expect(existsSync(join(claudeSkillsDir, "mine", "SKILL.md"))).toBe(true);
+    expect(() => lstatSync(join(claudeSkillsDir, "gone"))).toThrow();
+    expect(readdirSync(claudeSkillsDir)).toContain("debug");
+  });
+
   it("skips skills whose source disappeared between scan and deploy", async () => {
     createSkill(minskySkillsDir, "good-skill");
     createSkill(minskySkillsDir, "vanishing-skill");
@@ -636,6 +656,25 @@ describe("syncSkills", () => {
     // Skill is still counted in source but a warning should have been emitted
     expect(result?.skillCount).toBe(1);
     expect(logCalls.some((msg) => msg.includes("debug"))).toBe(true);
+  });
+
+  it("reserves Codex startup slots for requested and core skills", () => {
+    const names = [...Array.from({ length: 30 }, (_, i) => `extra-${i}`), "wrap-up", "requested"];
+    const skills = new Map(names.map((name) => [name, { name, sourcePath: name, sourceLabel: "dev", features: [] }]));
+    const [codex, other] = computeSkillsDiff(
+      skills,
+      [
+        { label: "codex", skillsDir: "/codex/skills", startupSkillLimit: 24 },
+        { label: "other", skillsDir: "/other/skills" },
+      ],
+      ["requested"],
+    );
+    const linked = codex.symlinks.map((link) => link.name);
+    expect(linked).toHaveLength(24);
+    expect(linked).toContain("requested");
+    expect(linked).toContain("wrap-up");
+    expect(codex.skipped.map((entry) => entry.name)).toHaveLength(names.length - 24);
+    expect(other.symlinks).toHaveLength(names.length);
   });
 
   it("skips hooks-using skills on agents that don't support hooks (integration)", async () => {
@@ -1090,6 +1129,21 @@ describe("cleanBrokenSymlinksGlobally — issue 3/4 of sync-idempotent-and-compl
     expect(existsSync(join(claudeSkillsDir, "live"))).toBe(true);
     expect(existsSync(join(claudeSkillsDir, "user-note.md"))).toBe(true);
     expect(() => lstatSync(join(claudeSkillsDir, "dead"))).toThrow();
+  });
+
+  it("keeps a working relative link when the skills folder is a symlink (#1920)", async () => {
+    const realSkillsDir = join(testDir, "dotfiles", "claude", "skills");
+    mkdirSync(realSkillsDir, { recursive: true });
+    createSkill(join(testDir, "dotfiles", "my-skills"), "mine");
+    symlinkSync(realSkillsDir, claudeSkillsDir);
+    symlinkSync("../../my-skills/mine", join(realSkillsDir, "mine"));
+    symlinkSync("../../my-skills/gone", join(realSkillsDir, "gone"));
+
+    const { cleanBrokenSymlinksGlobally } = await import("./skills-sync.js");
+    expect(cleanBrokenSymlinksGlobally()).toBe(1);
+
+    expect(existsSync(join(claudeSkillsDir, "mine", "SKILL.md"))).toBe(true);
+    expect(() => lstatSync(join(claudeSkillsDir, "gone"))).toThrow();
   });
 
   it("silently no-ops when no agent skill dirs exist on disk", async () => {

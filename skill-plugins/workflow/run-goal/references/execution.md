@@ -14,8 +14,13 @@ Contents: During execution · Skill discovery and command identity · Gate exit 
   window, an agent, a build). Arm a background watchdog first: an until-loop
   on the expected output files with a hard cap (30 min). Give every
   background agent a time box and tell it to write each result file as soon
-  as it is done. A watchdog that times out with few files means a stalled
-  agent: stop it, keep what it wrote, and relaunch smaller.
+  as it is done.
+- **Outside Orca or opted out:** a watchdog that times out with few files
+  means a stalled agent: stop it, keep what it wrote, and relaunch smaller.
+- **Orca route:** a watchdog timeout is not proof of a stall.
+  Read the dispatch with `worker-show` first and act only on its verified
+  state; never stop, restart, or relaunch a worker Orca still shows as running
+  ([orca-workers.md](orca-workers.md), Liveness, restarts, and other repos).
 - **Outside Orca or opted out:** a subagent that stops on a usage limit keeps its work. After the reset,
   resume it with `SendMessage`; do not redo its work or start a new agent.
 - Research subagents use web fetch and search only, never browser tools: a
@@ -98,9 +103,14 @@ Contents: During execution · Skill discovery and command identity · Gate exit 
   trace which process started it, log the process and its parent chain.
   Never kill processes that you or your workers did not start. Killing them
   broke another session's test run and this run's own gate.
-- A sandboxed Monitor may not see other processes: check a worker's pid
-  with the sandbox off before you restart it. A risky mode that breaks the
-  user's own limit is removed, not patched, with a test that it stays gone.
+- **Outside Orca or opted out:** a sandboxed Monitor may not see other
+  processes: check a worker's pid with the sandbox off before you restart it.
+- **Orca route:** a missing pid is not proof of a stall.
+  Read the dispatch with `worker-show` first and act only on its verified
+  state; never stop, restart, or relaunch a worker Orca still shows as running
+  ([orca-workers.md](orca-workers.md), Liveness, restarts, and other repos).
+- A risky mode that breaks the user's own limit is removed, not patched,
+  with a test that it stays gone.
 - After a session restart (`/goal continue …`, or workers reported as
   stopped): re-measure from `origin` first, then list every worktree with
   its commits ahead, uncommitted files, and push state. Never assume a
@@ -392,6 +402,14 @@ write a new draft for the user to review.
 
 ## Mid-goal changes
 
+- The user can set the same goal again mid-run, often with a question
+  added ("how much of that is done?"). The hook then starts fresh: the
+  contract file and the retro file are gone, and edits are blocked again.
+  Do not restart intake or the question round. Find the last saved
+  contract in the transcript, add the owner's answers and the new words to
+  it, print it, and save it. Then answer the question in the plan
+  Artifact (a short "How much is done" section with live PR and check
+  states), and continue from the open step.
 - A new request from the user mid-goal joins the goal: add it to the
   contract file as a done-criterion, say so in one line, and deliver it in
   this run. A request to drop something works the same way: mark the
@@ -443,6 +461,19 @@ write a new draft for the user to review.
   not solve it. Write by API, then read the value back.
 - A connector reconnect runs at turn end. Re-check its status next turn before
   you call it fixed.
+- Live browser probe: a 200 from the CDP `/json/version` endpoint is not a
+  probe. It only proves the debug port answers. Load one small static URL in
+  a tab and run one `Runtime.evaluate` on it, each with a 15 s timeout.
+  - If the load hangs, list the browser's child processes
+    (`pgrep -lf -P <browser pid>`). With no
+    `--utility-sub-type=network.mojom.NetworkService` helper, the browser has
+    no network. Record "browser needs restart and a new sign-in" as a human
+    step at once, keep the criterion unverified, and stop retrying.
+  - Open new tabs with `Target.createTarget {background: true}` over the
+    browser socket, not a Playwright `newPage()` in a short-lived script. When
+    that script dies, its tab stays paused for good.
+  - One goal trusted `/json/version` and spent many tool calls on a browser
+    whose every page load hung, even for a static JSON file.
 - A research row that says a tool is "in use" or "verified" quotes a
   command from this session and its output, such as `<tool> --version`.
   Memory or a config file that mentions the tool is not proof: one plan

@@ -13,6 +13,7 @@ import {
   readlinkSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -173,5 +174,44 @@ describe("stale skill copies (#366)", () => {
 
     expect(checkSkillsDrift()).toEqual([expect.objectContaining({ agent: "claude-code", type: "skills" })]);
     expect(checkUserCreatedSkills().map((item) => item.detail)).toEqual(["user-created skill: mine"]);
+  });
+});
+
+describe("skill link upgrades (#1919)", () => {
+  it("relinks a legacy built-in and excludes an unrelated link from the deployment total", async () => {
+    const current = join(process.env.AGENTBREW_DIR!, "skill-plugins", "dev");
+    const old = join(sourceDir, "previous-install", "skill-plugins", "dev", "alpha");
+    const personal = join(sourceDir, "personal", "beta");
+    useState([]);
+    for (const path of [join(current, "alpha"), join(current, "beta"), join(current, "gamma"), old, personal])
+      writeSkill(path, "skill");
+    for (const dir of [claudeSkillsDir(), vendorNeutralDir()]) {
+      mkdirSync(dir, { recursive: true });
+      symlinkSync(old, join(dir, "alpha"));
+      symlinkSync(personal, join(dir, "beta"));
+      symlinkSync(personal, join(dir, "gamma"));
+    }
+
+    await syncSkills({ dryRun: true });
+    expect(readlinkSync(join(claudeSkillsDir(), "alpha"))).toBe(old);
+    expect(vi.mocked(console.log).mock.calls.flat().join(" ")).toContain("Would deploy 2 skill links");
+    await syncSkills();
+
+    expect(readlinkSync(join(claudeSkillsDir(), "alpha"))).toBe(join(current, "alpha"));
+    expect(readlinkSync(join(claudeSkillsDir(), "beta"))).toBe(personal);
+    expect(vi.mocked(console.log).mock.calls.flat().join(" ")).toContain("Deployed 2 skill links");
+  });
+
+  it("follows a moved source after a successful sync recorded the original link", async () => {
+    const old = join(sourceDir, "alpha");
+    writeSkill(old, "old");
+    await syncSkills({ quiet: true });
+    const moved = join(sourceDir, "moved");
+    writeSkill(join(moved, "alpha"), "new");
+    useState([{ label: "overlay", path: moved }]);
+
+    await syncSkills({ quiet: true });
+
+    expect(readlinkSync(join(claudeSkillsDir(), "alpha"))).toBe(join(moved, "alpha"));
   });
 });

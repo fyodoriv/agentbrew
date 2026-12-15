@@ -197,6 +197,16 @@ function validateEntry(entry: Record<string, unknown>, path: string, index: numb
   }
 }
 
+/** Load the canonical manifest; with `required`, a missing file throws. */
+function loadCanonicalManifest(repoRoot: string, required: boolean): ManifestFile | null {
+  const path = canonicalManifestPath(repoRoot);
+  const canonical = loadManifestFile(path);
+  if (!canonical && required) {
+    throw new Error(`hook manifest: ${path} not found (agentbrew repo root resolved to ${repoRoot})`);
+  }
+  return canonical;
+}
+
 /**
  * Resolve the canonical manifest layered with optional overlay.
  *
@@ -210,8 +220,11 @@ function validateEntry(entry: Record<string, unknown>, path: string, index: numb
  * Returns a `ResolvedManifest` with the final hook list + diagnostics
  * about what overlay actions fired (operator-visible drift surface).
  */
-export function resolveManifest(repoRoot: string, opts?: { overlayPath?: string }): ResolvedManifest {
-  const canonical = loadManifestFile(canonicalManifestPath(repoRoot));
+export function resolveManifest(
+  repoRoot: string,
+  opts?: { overlayPath?: string; requireCanonical?: boolean },
+): ResolvedManifest {
+  const canonical = loadCanonicalManifest(repoRoot, opts?.requireCanonical === true);
   const overlayPathResolved = opts?.overlayPath ?? overlayManifestPath();
   const overlay = loadManifestFile(overlayPathResolved);
 
@@ -290,11 +303,13 @@ export function manifestEntryToManagedHook(entry: ManifestHookEntry, deployScrip
  * scripts deploy.
  *
  * Throws on schema-invalid manifest (operator wants immediate feedback).
+ * With `requireCanonical`, also throws when the canonical manifest is
+ * missing, so a caller that prunes never reads "no manifest" as "no hooks".
  */
 export function loadManagedHooksFromManifest(
   repoRoot: string,
   deployScriptDir: string,
-  opts?: { overlayPath?: string },
+  opts?: { overlayPath?: string; requireCanonical?: boolean },
 ): { managed: ManagedHook[]; resolved: ResolvedManifest } {
   const resolved = resolveManifest(repoRoot, opts);
   const offByDefault = new Set(resolved.offByDefault);

@@ -19,6 +19,7 @@ describe("templates/AGENTS.md token budget", () => {
   it("keeps always-loaded instructions under the warning threshold", () => {
     const template = readFileSync(instructionsTemplatePath, "utf8");
 
+    expect(Buffer.byteLength(mergeInstructionsWithManagedSection(template, undefined))).toBeLessThanOrEqual(8192);
     expect(template.length).toBeLessThanOrEqual(DEFAULT_TOKEN_WARNING_THRESHOLD);
     expect(estimateTokens(template)).toBeLessThanOrEqual(8000);
   });
@@ -237,6 +238,41 @@ describe("mergeInstructionsWithManagedSection", () => {
     expect(result).toContain("<!-- agentbrew:start -->");
     expect(result).toContain("managed rules content");
     expect(result).toContain("<!-- agentbrew:end -->");
+  });
+
+  describe("text after the managed-rules end marker", () => {
+    const notes = "\n\n## My notes\n\nKeep this line.\n";
+    const managed = ["<!-- agentbrew:start -->", "managed rules content", "<!-- agentbrew:end -->"].join("\n");
+
+    it("keeps the notes byte-identical when instruction markers exist", () => {
+      const existing = [
+        "<!-- agentbrew:instructions:start -->",
+        "old template",
+        "<!-- agentbrew:instructions:end -->",
+        "",
+        managed,
+      ].join("\n");
+      const result = mergeInstructionsWithManagedSection("new template", existing + notes);
+      expect(result).toContain("new template");
+      expect(result.endsWith(`<!-- agentbrew:end -->${notes}`)).toBe(true);
+      expect(mergeInstructionsWithManagedSection("new template", result)).toBe(result);
+    });
+
+    it("keeps the notes on first deployment of a user-only file", () => {
+      const existing = `My custom rules\n\n${managed}`;
+      const result = mergeInstructionsWithManagedSection("Template content", existing + notes);
+      expect(result).toContain("My custom rules");
+      expect(result.endsWith(`<!-- agentbrew:end -->${notes}`)).toBe(true);
+      expect(mergeInstructionsWithManagedSection("Template content", result)).toBe(result);
+    });
+
+    it("keeps the notes when a legacy unmarked template is replaced", () => {
+      const existing = `Template content\n\n${managed}`;
+      const result = mergeInstructionsWithManagedSection("Template content", existing + notes);
+      expect(result).toContain("<!-- agentbrew:instructions:start -->");
+      expect(result.endsWith(`<!-- agentbrew:end -->${notes}`)).toBe(true);
+      expect(mergeInstructionsWithManagedSection("Template content", result)).toBe(result);
+    });
   });
 });
 

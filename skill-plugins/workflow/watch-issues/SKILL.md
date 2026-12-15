@@ -54,6 +54,11 @@ Before you add, claim, or close a task, detect each repo's backend
    P3 tasks (they need the user's yes; `--include-p3`
    adds them), tasks claimed by another agent, blocked tasks, draft PRs, and
    PRs whose branch a worktree has checked out (another session is on it).
+   It also holds agent-filed issues (the body holds the "Written by an
+   agent" footer) until the owner's weekly triage adds the `triaged` label:
+   agent scouting and retro follow-ups otherwise turn into a commit stream
+   nobody asked for (issue 1626). A `hold  <repo>: N agent-filed issue(s)`
+   line counts them; it is not a failed read. Never add `triaged` yourself.
 2. **Read dashboard comments** (needs the ArtifactComments tool; load it
    with ToolSearch, and skip this step when it is missing):
    `bash <skill-dir>/scripts/list-dashboards.sh` prints `<skill><TAB><url>`

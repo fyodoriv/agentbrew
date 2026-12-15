@@ -9,7 +9,7 @@ vi.mock("./commands-delegate.js", () => ({ delegateCommandsGenerate: vi.fn(() =>
 import { contentHash } from "../manifest.js";
 import { setSetting } from "../settings.js";
 import { defaultState, invalidateState, saveState } from "../state.js";
-import { builtinCommandsDir, SHIPPED_BUILTIN_COPY_HASHES } from "./builtin-commands.js";
+import { builtinCommandsDir, builtinCommandsDirFor, SHIPPED_BUILTIN_COPY_HASHES } from "./builtin-commands.js";
 import { syncCommands } from "./command-sync.js";
 
 const repoRoot = join(import.meta.dirname, "..", "..");
@@ -28,6 +28,37 @@ describe("built-in commands", () => {
 
   it("finds /agentbrew inside the agentbrew package", () => {
     expect(builtinCommandsDir()).toBe(join(repoRoot, "commands"));
+  });
+
+  describe("builtinCommandsDirFor", () => {
+    // Writes commands/agentbrew.md and the build-time dist/commands copy under root.
+    function layout(root: string, opts: { git: boolean }): void {
+      for (const dir of [join(root, "commands"), join(root, "dist", "commands")]) {
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, "agentbrew.md"), "# agentbrew\n");
+      }
+      if (opts.git) writeFileSync(join(root, ".git"), "gitdir: elsewhere\n");
+    }
+    const scratch = (name: string): string => join(homedir(), "builtin-commands-layouts", name);
+
+    it("prefers the live checkout's commands/ over the build-time dist/commands copy (#1835)", () => {
+      const root = scratch("checkout");
+      layout(root, { git: true });
+      expect(builtinCommandsDirFor(join(root, "dist"))).toBe(join(root, "commands"));
+    });
+
+    it("uses dist/commands when dist/ is not inside a git checkout", () => {
+      const root = scratch("runtime-copy");
+      layout(root, { git: false });
+      expect(builtinCommandsDirFor(join(root, "dist"))).toBe(join(root, "dist", "commands"));
+    });
+
+    it("uses the repo's commands/ in the dev layout (src/sync)", () => {
+      const root = scratch("dev");
+      layout(root, { git: true });
+      mkdirSync(join(root, "src", "sync"), { recursive: true });
+      expect(builtinCommandsDirFor(join(root, "src", "sync"))).toBe(join(root, "commands"));
+    });
   });
 
   it("a plain sync deploys /agentbrew with no Agentfile commands line", async () => {

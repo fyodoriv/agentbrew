@@ -29,6 +29,7 @@ for c in "npx vitest run src/x.test.ts" "vitest" "npm test" "npm t" "npm run tes
          "npm run test:real-e2e" "npm run verify" "npm run verify:changed" "npm run check:oss" \
          "pnpm test" "yarn test:all" "node --test scripts/x.test.mjs" "npx playwright test" \
          "bash scripts/verify.sh" "bash scripts/run-hook-fixtures.sh" "heavy-run npm run verify" \
+         "heavy-run --no-pause npm run verify" \
          "NO_CACHE=1 npm run verify" "npm run lint && npm test" "cd sub && npx vitest run" \
          "npm --prefix . run test:all" "npm test | tail -5"; do
   check 2 "$c"
@@ -53,7 +54,8 @@ for c in "npm run lint" "npm run lint:changed" "npx tsc --noEmit" "npm run typec
          "ls | xargs rg vitest" "find . -exec rg vitest {} +" "npm exec biome check src" \
          "pnpm dlx prettier ." "npx -c 'tsc --noEmit'" "git commit -m 'npm test'" \
          "echo 'npm test' | xargs echo" "vitest --version" "npx vitest list" \
-         "bash hooks/checks/block-local-tests.test.sh" "gh pr checks 1 --watch" "npm run verify:build-pipeline" "yarn biome check src"; do
+         "bash hooks/checks/block-local-tests.test.sh" "gh pr checks 1 --watch" "npm run verify:build-pipeline" "yarn biome check src" \
+         "bash scripts/local-gate.sh 2076" "scripts/local-gate.sh 2076 --repo fyodoriv/agentbrew"; do
   check 0 "$c"
 done
 
@@ -69,7 +71,7 @@ check 2 "AGENTBREW_ALLOW_LOCAL_TESTS=1 npm test"
 
 # The block message points at a CI watch by run ID, not a racy PR-checks watch.
 msg=$(jq -nc --arg d "$CHECKOUT" '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:"npm test"},cwd:$d}' | bash "$SCRIPT" 2>&1 >/dev/null)
-for want in 'gh run list --repo fyodoriv/agentbrew --workflow CI --commit "$(git rev-parse HEAD)"' \
+for want in 'bash scripts/local-gate.sh <pr-number>' 'gh run list --repo fyodoriv/agentbrew --workflow CI --commit "$(git rev-parse HEAD)"' \
             'ci-watch-fail-fast.sh <run-id> --repo fyodoriv/agentbrew'; do
   grep -Fq -- "$want" <<<"$msg" || { echo "FAIL: block message lacks: $want"; FAIL=1; }
 done

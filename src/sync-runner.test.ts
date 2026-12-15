@@ -46,7 +46,7 @@ const stateMock = vi.hoisted(() => ({
         agents: Array<{ name: string; detected: boolean }>;
         catalogVersion: string;
         mcpServers?: Array<{ name: string; command: string; args: string[]; env: Record<string, string> }>;
-        sources?: Array<{ url: string; origin: string }>;
+        sources?: Array<{ url: string; origin: string; type?: string }>;
       }
     | undefined,
   defaultState: {
@@ -660,7 +660,7 @@ describe("prepareSync and Agentfile handling", () => {
     );
   });
 
-  // docs/plans/selected-skill-preparation.md: the registered rows, in both runners.
+  // Plan #2046 (selected skill preparation): the registered rows, in both runners.
   const everyModuleExceptSkills = ["mcp", "rules", "commands", "agents", "hooks", "models", "instructions"];
   describe.each([
     ["sequential", runSyncWithErrorCollection],
@@ -696,6 +696,19 @@ describe("prepareSync and Agentfile handling", () => {
       expect(mockRefreshInstalledSkills).toHaveBeenCalledTimes(prepared);
       expect(mockSnapshotAgentConfigs).toHaveBeenCalledTimes(snapshots);
       expect(ran.sort()).toEqual([...(syncModules ?? ["hooks", "skills"])].sort());
+    });
+
+    // #1494: a skill copied from a local folder follows source edits on plain sync (no network needed).
+    it("refreshes copies from local sources on plain sync, but not other user sources", async () => {
+      mockApplyAgentfile.mockReturnValue({ skillsToInstall: [], recommendedRequested: false } as never);
+      const local = { url: "/src/skills/demo", type: "local", origin: "user" };
+      const remote = { url: "https://example.com/user-remote.git", type: "github", origin: "user" };
+      stateMock.activeState = { ...stateMock.defaultState, sources: [local, remote] };
+
+      await run([{ name: "skills", fn: async () => undefined }]);
+
+      expect(mockRefreshInstalledSkills).toHaveBeenCalledTimes(1);
+      expect(mockRefreshInstalledSkills.mock.calls[0]?.[0]).toEqual([local]);
     });
   });
 

@@ -23,6 +23,8 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+# Keep __pycache__ out of the repo: python3 -I ignores PYTHONDONTWRITEBYTECODE.
+sys.dont_write_bytecode = True
 from dashboard_stories import MILESTONE  # noqa: E402
 
 PRE_HEAD = ['id', 'kind', 'what', 'owner', 'task', 'status', 'blocks', 'day1']
@@ -78,11 +80,17 @@ def problems(pre, streams):
             mine = set(re.findall(r'M\d+', MILESTONE.get(sid, '')))
             if not mine & ms:
                 out.append('%s is in stream %s, but its milestones (%s) are not' % (sid, s['stream'], MILESTONE.get(sid, 'none')))
-    rollout = os.path.join(HERE, 'data', 'rollout.tsv')
+    decisions = read(os.path.join(HERE, 'decisions.tsv'), ['id', 'answer', 'source', 'due', 'trigger'])
+    decision_ids = {r['id'] for r in decisions}
+    if not any(r['kind'] == 'question' and r['task'] == 'stablyai/orca#60746' for r in pre):
+        out.append('stablyai/orca#60746 has no prestart question')
+    rollout = os.environ.get('REVAMP_ROLLOUT') or os.path.join(HERE, 'data', 'rollout.tsv')
     for line in open(rollout).read().splitlines()[1:]:
         change, _, date = line.partition('\t')
         if date.strip() in ('', '-') and change not in ids:
             out.append('rollout date %s is unset and has no prestart row' % change)
+        if date.strip() in ('', '-') and change not in decision_ids:
+            out.append('rollout date %s is unset and has no decision row' % change)
     metrics = open(os.path.join(HERE, 'METRICS.md')).read()
     gap = re.search(r'^## Not measured yet\n(.*?)(?=^## |\Z)', metrics, re.M | re.S)
     for num in sorted(set(re.findall(r'\[#(\d+)\]', gap.group(1) if gap else ''))):
@@ -121,8 +129,8 @@ def render(pre, streams, states):
     srows = []
     decision_exits = {
         'M2': 'Readiness judges pass the replacement research and ranked list.',
-        'M10': 'D7: Record the workflow pilot keep/drop result. Drop at the deadline without an answer.',
-        'M13': 'D8: Record the Agent Plugins trial keep/drop result. Drop at the deadline without an answer.',
+        'M10': 'D7: Record the workflow pilot keep/drop result. Drop at the deadline without an answer. Checked by bash revamp/pilots.sh.',
+        'M13': 'D8: Record the Agent Plugins trial keep/drop result. Drop at the deadline without an answer. Checked by bash revamp/pilots.sh.',
     }
     milestone_waiting = {}
     submission_waiting = {}

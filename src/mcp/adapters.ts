@@ -1,6 +1,7 @@
 // Pattern: Adapter (Gamma et al. 1994, Design Patterns). See VISION.md "Pattern conformance index".
 import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { sync as writeFileSync } from "write-file-atomic";
+import { isManagedMemoryServer } from "../memory/enable.js";
 import type { AgentConfig, McpFormatAdapter, McpServer, McpServerEntry } from "../types.js";
 import { expandHome } from "../utils.js";
 import { applyEntryUpdate, convertEnvVars, toCanonical } from "./env-vars.js";
@@ -11,6 +12,7 @@ import {
   getServers,
   readGooseYaml,
   readMcpJson,
+  readMcpJsonStrict,
   readToml,
   readTomlStrict,
   setServers,
@@ -35,6 +37,10 @@ type JsonEntry = Record<string, unknown>;
 
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" ? (value as Record<string, unknown>) : {};
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
 function desiredKeysMatch(existingValue: unknown, desiredValue: unknown): boolean {
@@ -75,7 +81,7 @@ export class JsonAdapter implements McpFormatAdapter {
   }
 
   writeEntries(configPath: string, entries: Record<string, Record<string, unknown>>, mcpKey: string): void {
-    const config = readMcpJson(configPath);
+    const config = readMcpJsonStrict(configPath);
     setServers(config, entries as Record<string, McpServerEntry>, mcpKey);
     writeMcpJson(configPath, config);
   }
@@ -143,7 +149,7 @@ export class JsonAdapter implements McpFormatAdapter {
   }
 
   removeServer(configPath: string, serverName: string, mcpKey: string): boolean {
-    const config = readMcpJson(configPath);
+    const config = readMcpJsonStrict(configPath);
     const servers = getServers(config, mcpKey);
     if (!servers[serverName]) return false;
     delete servers[serverName];
@@ -171,7 +177,9 @@ export class JsonAdapter implements McpFormatAdapter {
 export class OpenCodeAdapter extends JsonAdapter {
   /** Keys agentbrew owns end-to-end — when applyUpdate runs, anything else on
    *  an existing entry that is NOT user-set metadata (`enabled`, `timeout`) is
-   *  stripped, because opencode's schema is `additionalProperties: false`. */
+   *  stripped, because opencode's schema is `additionalProperties: false`.
+   *  applyUpdate then merges back the user's `environment`, `headers`, and
+   *  (remote only) `oauth`. */
   private static readonly PRESERVED_USER_KEYS = new Set(["enabled", "timeout"]);
 
   /** One warning per URL server with env: {@link toEntry} drops that env,
@@ -227,12 +235,25 @@ export class OpenCodeAdapter extends JsonAdapter {
       return;
     }
 
+    // Save the user's values before the strip below deletes them.
+    const { environment, headers, oauth } = existing;
+
     // Strip legacy/extra keys from the existing entry — opencode's schema is
     // additionalProperties:false, so a leftover `args` or scalar `command` from
     // the old format would block opencode-serve. Preserve only the user-set
     // metadata keys (`enabled`, `timeout`).
     for (const key of Object.keys(existing)) {
       if (!OpenCodeAdapter.PRESERVED_USER_KEYS.has(key)) delete existing[key];
+    }
+
+    // Put the saved values back so the merge below can keep them. Only the
+    // remote schema has `oauth`; applyEntryUpdate clears `environment` and
+    // `headers` when the desired entry has none.
+    if (isPlainRecord(environment)) existing.environment = environment;
+    if (oauth !== undefined && entry.type === "remote") existing.oauth = oauth;
+    if (isPlainRecord(headers) && isPlainRecord(entry.headers)) {
+      // Same as JsonAdapter: user header keys stay, agentbrew keys win.
+      entry = { ...entry, headers: { ...headers, ...entry.headers } };
     }
 
     // Merge environment with user-resolved-wins semantics (same as JsonAdapter
@@ -320,6 +341,10 @@ function assertCodexHelperUpdateAllowed(existing: JsonEntry, desired: JsonEntry)
  *  Codex field that can carry it. */
 function toCodexRemoteEntry(server: McpServer, url: string): Record<string, unknown> {
   const entry: Record<string, unknown> = { url };
+  if (isManagedMemoryServer(server)) {
+    entry.startup_timeout_sec = 3;
+    entry.tool_timeout_sec = 3;
+  }
   const httpHeaders: Record<string, string> = {};
   const envHttpHeaders: Record<string, string> = {};
   for (const [header, raw] of Object.entries(server.headers ?? {})) {
@@ -366,6 +391,8 @@ class TomlAdapter extends JsonAdapter {
     const matches =
       "url" in desired
         ? existing.url === desired.url &&
+          (desired.startup_timeout_sec === undefined || existing.startup_timeout_sec === desired.startup_timeout_sec) &&
+          (desired.tool_timeout_sec === undefined || existing.tool_timeout_sec === desired.tool_timeout_sec) &&
           existing.command === undefined &&
           existing.bearer_token_env_var === desired.bearer_token_env_var &&
           desiredKeysMatch(existing.http_headers, desired.http_headers) &&

@@ -27,3 +27,9 @@ it(
   },
   sprintTestTimeoutMs,
 );
+
+it("limits continuous worker admission by subscription, machine and backlog capacity", () => {
+  execFileSync("python3", ["-B", "skill-plugins/workflow/quota-sprint/tests/automatic.py"], {
+    timeout: sprintFixtureTimeoutMs,
+  });
+});

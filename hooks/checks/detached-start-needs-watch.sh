@@ -160,8 +160,11 @@ text_is_data() {
 INTERP_RE="$(sed -E 's/^ +| +$//g; s/ +/|/g' <<<"$STDIN_INTERP")"
 CODE_CMD="$(INTERP_RE="$INTERP_RE" perl -0777 -pe 's/((?:^|[\n;&|({])[ \t]*(?:$ENV{INTERP_RE})[ \t]+-[ \t]*<<-?[ \t]*([\x27"])(\w+)\2[^\n]*\n)(?:.*?\n)??[ \t]*\3[ \t]*(?=\n|\z)/$1/sg' <<<"$DOCLESS")"
 if text_is_data; then CODE="$TEXTLESS"; DATA_ONLY=1; else CODE="$CODE_CMD"; DATA_ONLY=0; fi
-# Keep the command boundary at `&&` and drop redirections that contain `&`.
-normalize_ampersands() { sed -E 's/&&/;/g; s/[0-9]?>&[0-9]?//g; s/&>//g'; }
+# Keep command boundaries at && and |&. A pipe after an odd number of
+# backslashes is literal, so the following ampersand still starts a job.
+normalize_ampersands() {
+  sed -E 's/&&/;/g; s/((^|[^\\])(\\\\)*)[|]&/\1|/g; s/[0-9]?>&[0-9]?//g; s/&>//g'
+}
 STRIPPED="$(normalize_ampersands <<<"$CODE")"
 [ "$DATA_ONLY" = 0 ] && STRIPPED="$(tr -d "'\"\\\\" <<<"$STRIPPED")"
 # Locate the watch from the same match that proves a detach. An argument

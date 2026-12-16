@@ -856,6 +856,10 @@ and loop bodies. For example, `worker & pid=$!; sleep 3 && kill -0 "$pid"`
 checks that the child is still running. A condition can skip the watch.
 Confirm a PID, lock, or log line before reporting that the child started.
 
+In Bash and zsh, `|&` pipes both standard output and standard error to the
+next command. The hook allows `npm run build |& tail -20`. Adding a trailing
+`&` puts the pipeline in the background and requires a watch.
+
 The hook checks `nohup`, `setsid`, `disown` and `coproc` in command
 position, including after `sudo` or `env`. Searches such as `rg -n nohup`
 and lookups such as `command -v setsid` can run without a watch. In

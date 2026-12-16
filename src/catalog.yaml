@@ -237,10 +237,17 @@ skills:
 
   - name: next-task
     description: "Pick and work on the next task from TASKS.md — autonomous coding loop with claim/complete lifecycle."
-    source: built-in
+    source: tasksmd/tasks.md
     category: task-management
     recommended: true
     rationale: "Autonomous task loop — the core workflow for agent-driven development."
+
+  - name: task-ops
+    description: "Run one task operation (list, pick, claim, release, complete, add, enrich) on the repo's declared task backend (tasks.md /task-ops)."
+    source: tasksmd/tasks.md
+    category: task-management
+    recommended: true
+    rationale: "next-task hands its list, claim, and complete steps to task-ops on the GitHub issues backend, so the loop needs both."
 
   - name: review-tasks
     description: "Review every open task for truth, usefulness, and priority against the code and history, then clean the queue (tasks.md /review-tasks)."
@@ -248,6 +255,24 @@ skills:
     category: task-management
     recommended: false
     rationale: "Queues rot: shipped work lingers and priorities drift. Format lint cannot see that; an evidence-based review can."
+
+  - name: lint-tasks
+    description: "Validate the task queue against the tasks.md spec, on TASKS.md files or on GitHub issue bodies (tasks.md /lint-tasks)."
+    source: tasksmd/tasks.md
+    category: task-management
+    recommended: false
+
+  - name: setup
+    description: "Set up a tasks.md task queue in a repo (tasks.md /setup)."
+    source: tasksmd/tasks.md
+    category: task-management
+    recommended: false
+
+  - name: migrate
+    description: "Move a repo's TASKS.md queue to the collision-free git-native backend (tasks.md /migrate)."
+    source: tasksmd/tasks.md
+    category: task-management
+    recommended: false
 
   - name: context-budget
     description: "Metrics-driven context trim — read latest.json, run agentbrew lint, file TASKS.md trim work."

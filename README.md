@@ -240,6 +240,7 @@ agentbrew install agent-usage-guard       # a Claude Code plugin from the catalo
 agentbrew install verify-everything       # a bundle: a named group of catalog items, installed together
 agentbrew catalog --bundles               # list bundles and their members
 agentbrew install review-tasks            # tasks.md /review-tasks: audit a task queue for stale or misprioritized work
+agentbrew install lint-tasks              # tasks.md /lint-tasks; next-task, task-ops, setup and migrate come from tasks.md too
 agentbrew install wrap-up                 # /wrap-up: deliver finished work, draft the rest as a leak-checked PR + task
 agentbrew install review-pr               # /review-pr: review a PR with a per-run folder and a verify pass; posts only on your yes
 agentbrew install sourced-calculations    # every computed number shows its inputs, sources, steps, and assumptions

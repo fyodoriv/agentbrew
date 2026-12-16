@@ -35,8 +35,8 @@
 # NotebookEdit call changed after the last `/goal` line must sit under a
 # judged path (`goal-state.sh --unjudged`); a changed file left out blocks,
 # named in the message. Files outside a git work tree, ignored by git, gone,
-# or in the state or judge folder are not part of the change. Known limit:
-# a file changed only through Bash is not seen.
+# or in the state or judge folder are not part of the change. Bash changes
+# have their own Git check (`goal-state.sh --bash-scope`, issue #2192).
 #
 # **Goal end** (issue #1982): the host ends a native goal with a
 # `goal_status` attachment whose `met` or `failed` is true. After such a row

@@ -428,8 +428,8 @@ never drop one. Every file an Edit, Write, MultiEdit, or NotebookEdit
 call changed after the last `/goal` line must sit under a judged path
 (`goal-state.sh --unjudged`); a changed file left out blocks, and the block
 names it. Files outside a git work tree, ignored by git, gone, or in the
-state or judge folder do not count; a file changed only through Bash is not
-seen. Judge and overseer prompts show the selected paths once,
+state or judge folder do not count. Bash changes have their own Git
+check (below). Judge and overseer prompts show the selected paths once,
 above the contract. If a contract edit drops a path, the judge prompt keeps
 it and names the paths file on stderr. Each judge keeps one role for the
 whole goal. A calibration line for the current state that states any

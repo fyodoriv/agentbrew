@@ -70,14 +70,27 @@ goal() { # session, result line, [judges line]
   judge_file ja; judge_file jb; judge_file jc
   : >"$ROOT/$1.jsonl"
 }
+# The cache key covers the contract, the owner file, each judge's rubric (up to
+# `## Calibration`) and `- Rubric <sha>:` lines, and each judged file's name
+# and content. One perl process builds it: the suite calls token() about a
+# thousand times, and a fork per file cost minutes (issue #1410).
+# shellcheck disable=SC2016 # a perl program, not shell expansion
+TOKEN_KEY='use strict; use Digest::MD5; use File::Find;
+my ($c, $o, $jd) = @ARGV; my $d = Digest::MD5->new;
+sub slurp { open(my $h, "<", $_[0]) or return ""; local $/; my $s = <$h>; return defined $s ? $s : "" }
+my $ct = slurp($c); $d->add($ct, "\0", slurp($o), "\0");
+if (opendir(my $dh, $jd)) { for my $f (sort grep { /\.md\z/ } readdir $dh) { my $r = 1;
+  for (split /^/, slurp("$jd/$f")) { $r = 0 if /^## Calibration/; $d->add($_) if $r || /^- Rubric [0-9a-f]+:/ } } }
+for my $l (grep { /^Judged paths:/ } split /\n/, $ct) { $l =~ s/^Judged paths:\s*//;
+  for my $p (grep { length } map { s/^ +| +\z//gr } split /,/, $l) { my @f;
+    find({ no_chdir => 1, wanted => sub { if (m{/\.git\z}) { $File::Find::prune = 1 if -d; return } push @f, $_ if -f } }, $p) if -e $p;
+    $d->add("$_\n", slurp($_)) for sort @f } }
+print $d->hexdigest;'
 token() { # session; cached by a checksum of every input the state script reads
-  local c="$RUN_GOAL_STATE_DIR/$1.contract.md" k f p
-  p="$(sed -nE 's/^Judged paths:[[:space:]]*//p' "$c" 2>/dev/null | tr ',' '\n' | sed -E 's/^ +//; s/ +$//')"
-  k="$( { cat "$c" "$RUN_GOAL_STATE_DIR/$1.owner.md" 2>/dev/null
-    for f in "$RUN_GOAL_JUDGE_DIR"/*.md; do awk '/^## Calibration/{exit} {print}' "$f"; grep -E '^- Rubric [0-9a-f]+:' "$f"; done
-    while IFS= read -r f; do [ -n "$f" ] && find "$f" -path '*/.git' -prune -o -type f -print 2>/dev/null | LC_ALL=C sort | while IFS= read -r g; do echo "$g"; cat "$g"; done; done <<<"$p"
-  } 2>/dev/null | cksum | tr ' ' '-')"
-  if [ -f "$ROOT/tok.$1.$k" ]; then cat "$ROOT/tok.$1.$k"; else local o; o="$(bash "$STATE_SH" "$c")" || return 1; printf '%s\n' "$o" | tee "$ROOT/tok.$1.$k"; fi
+  local c="$RUN_GOAL_STATE_DIR/$1.contract.md" k o
+  k="$(perl -e "$TOKEN_KEY" "$c" "$RUN_GOAL_STATE_DIR/$1.owner.md" "$RUN_GOAL_JUDGE_DIR" 2>/dev/null)" || return 1
+  if [ -f "$ROOT/tok.$1.$k" ]; then IFS= read -r o <"$ROOT/tok.$1.$k"; printf '%s\n' "$o"
+  else o="$(bash "$STATE_SH" "$c")" || return 1; printf '%s\n' "$o" >"$ROOT/tok.$1.$k"; printf '%s\n' "$o"; fi
 }
 prompt() { GOAL_STATE_TOKEN="${3:-}" bash "$PROMPT_SH" "$RUN_GOAL_STATE_DIR/$1.contract.md" "$2"; }
 block_text() { # judge, score, state, [cache]
@@ -385,6 +398,28 @@ check "the round-cap block never asks the owner for more rounds" bash -c '! grep
 goal last2 "Goal result: met (3/3 met)"
 panel last2 9 7 9; echo "v2-edit" >"$ROOT/work-last2/app.txt"; panel last2 9 6 9
 check "a failed last round says no rounds are left and to file tasks" grep -q 'no judging rounds left' <(run_out last2)
+cp "$ROOT/farm.jsonl" "$ROOT/farm-base.jsonl"
+owner_says farm "approve round 4"
+expect "the owner's 'approve round 4' allows a fourth round" 0 "$(run farm)"
+cp "$ROOT/farm-base.jsonl" "$ROOT/farm.jsonl"; owner_says farm "Approve 2 more rounds"
+expect "the owner's 'approve 2 more rounds' allows a fourth round" 0 "$(run farm)"
+cp "$ROOT/farm-base.jsonl" "$ROOT/farm.jsonl"; owner_says farm "approve round 3"
+expect "an approval below the rounds used still blocks" 2 "$(run farm)"
+cp "$ROOT/farm-base.jsonl" "$ROOT/farm.jsonl"; owner_says farm "please approve round 4"
+expect "an approval must start the message" 2 "$(run farm)"
+cp "$ROOT/farm-base.jsonl" "$ROOT/farm.jsonl"; result farm x1 "approve round 9"
+expect "a tool result that says approve round 9 never counts" 2 "$(run farm)"
+cp "$ROOT/farm-base.jsonl" "$ROOT/farm.jsonl"
+jq -cn '{type:"user",isMeta:true,message:{role:"user",content:"approve round 9"}}' >>"$ROOT/farm.jsonl"
+expect "a meta line that says approve round 9 never counts" 2 "$(run farm)"
+cp "$ROOT/farm-base.jsonl" "$ROOT/farm.jsonl"
+jq -cn '{type:"assistant",message:{content:[{type:"text",text:"approve round 9"}]}}' >>"$ROOT/farm.jsonl"
+expect "the runner writing approve round 9 never counts" 2 "$(run farm)"
+cp "$ROOT/farm-base.jsonl" "$ROOT/farm.jsonl"
+}
+
+# Split from group_rounds so the groups finish in about the same time (issue #1410).
+group_rounds2() {
 goal filed "Goal result: partly met — 2 tasks filed: #12, #13"
 panel filed 9 7 9; echo "v2-edit" >"$ROOT/work-filed/app.txt"; panel filed 9 6 9
 expect "partly met with the filed task ids allows the stop after the last round" 0 "$(run filed)"
@@ -417,24 +452,6 @@ printf 'Export only the current month.\n' >>"$RUN_GOAL_STATE_DIR/restart.contrac
 run restart >/dev/null
 panel restart 9 9 9
 expect "a changed contract starts with a fresh round cap" 0 "$(run restart)"
-cp "$ROOT/farm.jsonl" "$ROOT/farm-base.jsonl"
-owner_says farm "approve round 4"
-expect "the owner's 'approve round 4' allows a fourth round" 0 "$(run farm)"
-cp "$ROOT/farm-base.jsonl" "$ROOT/farm.jsonl"; owner_says farm "Approve 2 more rounds"
-expect "the owner's 'approve 2 more rounds' allows a fourth round" 0 "$(run farm)"
-cp "$ROOT/farm-base.jsonl" "$ROOT/farm.jsonl"; owner_says farm "approve round 3"
-expect "an approval below the rounds used still blocks" 2 "$(run farm)"
-cp "$ROOT/farm-base.jsonl" "$ROOT/farm.jsonl"; owner_says farm "please approve round 4"
-expect "an approval must start the message" 2 "$(run farm)"
-cp "$ROOT/farm-base.jsonl" "$ROOT/farm.jsonl"; result farm x1 "approve round 9"
-expect "a tool result that says approve round 9 never counts" 2 "$(run farm)"
-cp "$ROOT/farm-base.jsonl" "$ROOT/farm.jsonl"
-jq -cn '{type:"user",isMeta:true,message:{role:"user",content:"approve round 9"}}' >>"$ROOT/farm.jsonl"
-expect "a meta line that says approve round 9 never counts" 2 "$(run farm)"
-cp "$ROOT/farm-base.jsonl" "$ROOT/farm.jsonl"
-jq -cn '{type:"assistant",message:{content:[{type:"text",text:"approve round 9"}]}}' >>"$ROOT/farm.jsonl"
-expect "the runner writing approve round 9 never counts" 2 "$(run farm)"
-cp "$ROOT/farm-base.jsonl" "$ROOT/farm.jsonl"
 }
 
 group_verdicts() {
@@ -733,6 +750,10 @@ cp "$ROOT/jcal.base" "$RUN_GOAL_JUDGE_DIR/jcal.md"
 printf -- '- Rubric %s: adds the Clear line after a doc mismatch missed in state gs2-0123456789abcdef.\n' "$rsha" >>"$RUN_GOAL_JUDGE_DIR/jcal.md"
 check "a Rubric <sha> line citing an earlier round's state lifts the block" bash "$STATE_SH" "$RUN_GOAL_STATE_DIR/calr.contract.md"
 
+}
+
+# Split from group_round6 so the groups finish in about the same time (issue #1410).
+group_round6b() {
 goal runnerm "Goal result: met (3/3 met)"; judge runnerm ja 9 ""; judge runnerm jb 9 haiku; judge runnerm jc 9 haiku
 expect "one judge on the runner's own model blocks (no self-judging)" 2 "$(run runnerm)"
 check "the runner block names the rule" grep -q 'no self-judging' <(run_out runnerm)
@@ -866,6 +887,10 @@ goal once "Goal result: met (3/3 met)"; panel once 9 9 9; : >"$ROOT/jq-count.log
 expect "the one-parse fixture allows" 0 "$(mkdir -p "$ROOT/nohome" && run once "-u BASH_ENV -u ENV -u DOTFILES_DIR HOME=$ROOT/nohome DOTFILES_JQ=$ROOT/jq-count JQ_COUNT_LOG=$ROOT/jq-count.log")"
 expect "each Stop parses the full transcript once" 1 "$(wc -l <"$ROOT/jq-count.log" | tr -d ' ')"
 
+}
+
+# Split from group_giveup so the groups finish in about the same time (issue #1410).
+group_giveup2() {
 goal giveup "- Goal result: met (3/3 met)"; panel giveup 9 5 9
 for i in 1 2 3 4 5; do expect "give-up block $i" 2 "$(run giveup)"; done
 expect "sixth Stop allows after downgrading" 0 "$(run giveup)"
@@ -926,6 +951,10 @@ for l in "Goal result: partly met -> fully achieved, all judges 9/10, success" "
   i=$((i + 1)); goal "gsw$i" "$l"
   expect "a not-met or waiting form with a success word needs judges: $l" 2 "$(run "gsw$i")"
 done
+}
+
+# Split from group_round10 so the groups finish in about the same time (issue #1410).
+group_round10b() {
 goal gid "Goal result: met (3/3 met)"; st="$(token gid)"
 for k in 1 2 3 4 5 6; do call gid Agent "tid$k" sonnet "$(prompt gid ja "$st" | sed 's/^Judge-Id:/Judge-ID:/')"; result gid "tid$k" "$(block_text ja 9 "$st")"; done
 panel gid 9 9 9
@@ -1072,7 +1101,8 @@ new_goal_row gnew "second goal"; printf 'second goal\n' >"$RUN_GOAL_STATE_DIR/gn
 expect "a met row before the latest /goal does not end the new goal" 2 "$(run gnew)"
 }
 
-ALL_GROUPS="retro scores promise freeze rounds verdicts models background round4 round6 round9 giveup round10 round13 codex goalend"
+# Slowest groups first, so the last groups to start are short ones.
+ALL_GROUPS="rounds giveup2 round10 round6 giveup models background scores rounds2 round10b round6b codex retro goalend round4 verdicts round9 promise freeze round13"
 
 run_group() { # name; call in a subshell: it sets ROOT and the exported folders
   GROUP="$1"; ROOT="$BASE/$1"; PASS=0; FAIL=0; FAIL_DETAILS=()

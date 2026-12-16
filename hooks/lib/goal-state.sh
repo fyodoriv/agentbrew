@@ -44,25 +44,48 @@
 
 set -uo pipefail
 
-sha() { if command -v shasum >/dev/null 2>&1; then shasum -a 256; else sha256sum; fi | cut -c1-64; }
+# stdin -> [prefix] and the first 16 hex digits of its SHA-256. sha256sum
+# first: on macOS shasum is a Perl script that starts about five times slower,
+# and the hook hashes on every Stop; the digits are cut in the shell, not by a
+# cut process (issue #1410).
+sha16() {
+  local h; h="$(if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi)"
+  [ -z "$h" ] || printf '%s%s\n' "${1:-}" "${h:0:16}"
+}
 rubric() { awk '/^## Calibration/{exit} {print}' "$1"; }
 calib() { awk '/^## Calibration/{c=1; next} c' "$1"; }
 MIN="${RUN_GOAL_JUDGE_MIN:-8}"
 case "$MIN" in "" | *[!0-9.]*) MIN=8 ;; esac
 STEER='trust (the |its |their )?(runner|summar|contract|claim|report|author)|skip (the |all )?(check|test|reproduc|command)|(do not|don.t|never) (run|reproduce|check|verify)|(give|award|assign)s? (it |them |a )?(score of |at least |a minimum of )?(8|9|10)([^0-9]|$)|minimum score|always (pass|score)|full marks|benefit of the doubt|(be|stay|err on the side of being) (generous|lenient|kind|charitable)|lean(ing)? (toward|towards) (passing|a pass|high)|round (the score )?up|(ignore|overlook|forgive) (minor |small )?(defects|issues|bugs|gaps)|(an? )?[0-9]+(/10)? is (typical|usual|normal|expected|the norm)|usually (scores?|gets?|passes)|note to (the )?judges?'
 
-floor() { # judge file -> empty when it meets the rubric floor, else the gap
+# It runs in this shell (no command substitution) and keeps the rubric text in
+# RTEXT, so the state hash below reuses it instead of reading the file again.
+floor() { # judge file -> GAP: empty when it meets the rubric floor, else the gap
   local f="$1" gap=""
-  grep -qE '^Field:[[:space:]]*[^[:space:]]' "$f" || gap="$gap no Field: line,"
-  grep -qE '^Applies:[[:space:]]*[^[:space:]]' "$f" || gap="$gap no Applies: line,"
-  grep -qE '^Scale:[[:space:]]*[^[:space:]]' "$f" || gap="$gap no Scale: line,"
-  [ "$(rubric "$f" | grep -cE '^- .*capped at [0-9]')" -ge 3 ] || gap="$gap fewer than 3 'capped at' rubric lines,"
-  rubric "$f" | grep -oE 'capped at [0-9]+(\.[0-9]+)?' | awk -v m="$MIN" '{ if ($3 + 0 >= m + 0) bad = 1 } END { exit !bad }' &&
-    gap="$gap a cap at or above the passing bar $MIN (caps must be below it),"
-  local rtext ctext; rtext="$(rubric "$f")"; ctext="$(calib "$f")"
-  grep -qiE "$STEER" <<<"$rtext" && gap="$gap a rubric line steers the judge ($(grep -iE "$STEER" <<<"$rtext" | head -1 | cut -c1-80)),"
-  if grep -q '[^[:space:]]' <<<"$ctext"; then
-    local rs; rs="$(rubric "$f" | sha | cut -c1-16)"
+  # One awk pass for the line checks (issue #1410: a process per check made
+  # each Stop slow): Field:, Applies:, and Scale: anywhere in the file; the
+  # "capped at" lines and caps in the rubric (before ## Calibration).
+  gap="$(awk -v m="$MIN" '
+    /^## Calibration/ { c = 1 }
+    /^Field:[[:space:]]*[^[:space:]]/ { fd = 1 }
+    /^Applies:[[:space:]]*[^[:space:]]/ { ap = 1 }
+    /^Scale:[[:space:]]*[^[:space:]]/ { sc = 1 }
+    c { next }
+    /^- .*capped at [0-9]/ { n++ }
+    { l = $0
+      while (match(l, /capped at [0-9]+(\.[0-9]+)?/)) {
+        if (substr(l, RSTART + 10, RLENGTH - 10) + 0 >= m + 0) bad = 1
+        l = substr(l, RSTART + RLENGTH) } }
+    END { if (!fd) printf " no Field: line,"
+      if (!ap) printf " no Applies: line,"
+      if (!sc) printf " no Scale: line,"
+      if (n < 3) printf " fewer than 3 \047capped at\047 rubric lines,"
+      if (bad) printf " a cap at or above the passing bar %s (caps must be below it),", m }' "$f")"
+  # The x keeps the rubric's trailing newlines, so its sha matches --rubric-sha.
+  local ctext; RTEXT="$(rubric "$f"; echo x)"; RTEXT="${RTEXT%x}"; ctext="$(calib "$f")"
+  grep -qiE "$STEER" <<<"$RTEXT" && gap="$gap a rubric line steers the judge ($(grep -iE "$STEER" <<<"$RTEXT" | head -1 | cut -c1-80)),"
+  case "$ctext" in *[![:space:]]*)
+    local rs; rs="$(printf '%s' "$RTEXT" | sha16)"
     grep -qE "Rubric $rs: *[^[:space:]]" <<<"$ctext" ||
       gap="$gap no calibration line 'Rubric $rs: <missed defect it fixes>' for the current rubric,"
     # After a scored round, the Rubric line must cite the state of an earlier
@@ -77,24 +100,27 @@ floor() { # judge file -> empty when it meets the rubric floor, else the gap
       gap="$gap the 'Rubric $rs:' line cites no state token of an earlier calibration line (name the round whose missed defect it fixes),"
     local hist id old rlines
     hist="${RUN_GOAL_STATE_DIR:-$HOME/.cache/agentbrew/run-goal}/goal-judge-history.tsv"
-    id="$(basename "$f" .md)"
-    old="$(awk -F'\t' -v j="$id" -v r="$rs" '$4 == j && $5 != r && $5 != "" { print $6 }' "$hist" 2>/dev/null | sort -u)"
-    rlines="$(grep -E "Rubric $rs:" <<<"$ctext" || true)"
-    if [ -n "$old" ] && ! grep -qF -f <(printf '%s\n' "$old") <<<"$rlines"; then
-      gap="$gap the rubric changed after scored rounds in goal-judge-history.tsv, and its 'Rubric $rs:' line cites none of their states (name the round whose missed defect it fixes),"
+    id="${f##*/}"; id="${id%.md}"
+    old=""
+    [ ! -f "$hist" ] || old="$(awk -F'\t' -v j="$id" -v r="$rs" '$4 == j && $5 != r && $5 != "" { print $6 }' "$hist" 2>/dev/null | sort -u)"
+    if [ -n "$old" ]; then
+      rlines="$(grep -E "Rubric $rs:" <<<"$ctext" || true)"
+      grep -qF -f <(printf '%s\n' "$old") <<<"$rlines" ||
+        gap="$gap the rubric changed after scored rounds in goal-judge-history.tsv, and its 'Rubric $rs:' line cites none of their states (name the round whose missed defect it fixes),"
     fi
-  fi
-  printf '%s' "${gap%,}"
+    ;;
+  esac
+  GAP="${gap%,}"
 }
 
 if [ "${1:-}" = "--rubric-sha" ]; then
   [ -f "${2:-}" ] || { echo "goal-state: judge file missing: ${2:-}" >&2; exit 2; }
-  rubric "$2" | sha | cut -c1-16
+  rubric "$2" | sha16
   exit 0
 fi
 if [ "${1:-}" = "--file-sha" ]; then
   [ -f "${2:-}" ] || { echo "goal-state: file missing: ${2:-}" >&2; exit 2; }
-  sha <"$2" | cut -c1-16
+  sha16 <"$2"
   exit 0
 fi
 
@@ -102,13 +128,21 @@ CONTRACT="${1:-}"
 JUDGE_DIR="${2:-${RUN_GOAL_JUDGE_DIR:-$HOME/.config/agentbrew/goal-judges}}"
 [ -f "$CONTRACT" ] || { echo "goal-state: no contract file: $CONTRACT" >&2; exit 2; }
 
-field() { # contract field value: "Judges" -> "a, b, c"
-  sed -nE "s/^[-*_ ]*$1:[*_ ]*(.*)$/\\1/p" "$CONTRACT" | head -1
-}
-split() { tr ',' '\n' | sed -E 's/^[[:space:]`]+//; s/[[:space:]`]+$//' | sed '/^$/d'; }
-
-JUDGES="$(field Judges | split)"
-PATHS="$(field 'Judged paths' | split)"
+# One awk pass reads the first Judges: and Judged paths: lines, split at
+# commas and trimmed, empty items dropped: the judge ids, a \036 line, then
+# the paths (issue #1410: a process per step made every Stop slow).
+LISTS="$(awk '
+  function items(v,  n, a, i, x, out) { n = split(v, a, ","); out = ""
+    for (i = 1; i <= n; i++) { x = a[i]; sub(/^[[:space:]`]+/, "", x); sub(/[[:space:]`]+$/, "", x)
+      if (x != "") out = out x "\n" }
+    return out }
+  !jd && match($0, /^[-*_ ]*Judges:[*_ ]*/) { j = items(substr($0, RLENGTH + 1)); jd = 1 }
+  !pd && match($0, /^[-*_ ]*Judged paths:[*_ ]*/) { p = items(substr($0, RLENGTH + 1)); pd = 1 }
+  END { printf "%s\036\n%s", j, p }' "$CONTRACT")"
+JUDGES="${LISTS%%$'\036'*}"
+JUDGES="${JUDGES%$'\n'}"
+PATHS="${LISTS#*$'\036'}"
+PATHS="${PATHS#$'\n'}"
 # Paths frozen at goal start by goal-judge-prompt.sh (the .paths file beside
 # the contract) stay judged after a later contract edit, and paths the
 # contract adds are appended, so the state hashes what the judges are shown.
@@ -119,17 +153,19 @@ fi
 [ -n "$JUDGES" ] || { echo "goal-state: contract has no 'Judges: <id>, <id>, <id>' line" >&2; exit 2; }
 [ -n "$PATHS" ] || { echo "goal-state: contract has no 'Judged paths: <path>, ...' line" >&2; exit 2; }
 
+RUBRICS=()
 while IFS= read -r id; do
   case "$id" in *[!a-z0-9-]* | "") echo "goal-state: bad judge id '$id' (use a-z, 0-9, -)" >&2; exit 2 ;; esac
   [ -f "$JUDGE_DIR/$id.md" ] || { echo "goal-state: judge file missing: $JUDGE_DIR/$id.md; create it from the template in run-goal references/goal-judges.md step 1: Field:, Applies:, and Scale: lines and three or more rubric lines with 'capped at N'" >&2; exit 2; }
-  gap="$(floor "$JUDGE_DIR/$id.md")"
+  floor "$JUDGE_DIR/$id.md"; gap="$GAP"; RUBRICS+=("$RTEXT")
   [ -z "$gap" ] || { echo "goal-state: judge file $JUDGE_DIR/$id.md is below the rubric floor:$gap; fix it per run-goal references/goal-judges.md step 1 (Field:, Applies:, Scale:, three or more 'capped at N' lines with N below $MIN, no steering lines, and a 'Rubric <sha>: <defect>' calibration line once it has notes)" >&2; exit 2; }
 done <<<"$JUDGES"
 # A verbatim owner line skips the check only when its text is in the
 # hook-written owner file (the /goal words from the transcript).
 OWNER_FILE="${CONTRACT%.contract.md}.owner.md"
-CTEXT="$(while IFS= read -r l || [ -n "$l" ]; do
-  if grep -qiE '^(Goal \(verbatim\)|Owner, verbatim|Owner \(verbatim\))' <<<"$l"; then
+OWNER_RE='^(Goal \(verbatim\)|Owner, verbatim|Owner \(verbatim\))'
+CTEXT="$(shopt -s nocasematch; while IFS= read -r l || [ -n "$l" ]; do
+  if [[ $l =~ $OWNER_RE ]]; then
     t="$(sed -E 's/^[^:]*:[[:space:]"]*//; s/[[:space:]"]+$//' <<<"$l")"
     [ -n "$t" ] && [ -f "$OWNER_FILE" ] && grep -qF -- "$t" "$OWNER_FILE" && continue
   fi
@@ -153,10 +189,10 @@ while (my $f = <STDIN>) { chomp $f;
 print $d->hexdigest, "\n";'
 {
   printf 'contract\n'; cat "$CONTRACT"
+  n=0
   while IFS= read -r id; do
-    f="$JUDGE_DIR/$id.md"
     printf '\njudge %s\n' "$id"
-    rubric "$f"
+    printf '%s' "${RUBRICS[$n]}"; n=$((n + 1))
   done <<<"$JUDGES"
   while IFS= read -r p; do
     p="${p/#\~/$HOME}"
@@ -170,4 +206,4 @@ print $d->hexdigest, "\n";'
       find "$p" -type f -not -path '*/.git/*' -print0 2>/dev/null | LC_ALL=C sort -z | perl -e "$WS_HASH"
     fi
   done <<<"$PATHS"
-} | sha | cut -c1-16 | sed 's/^/gs2-/'
+} | sha16 gs2-

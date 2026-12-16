@@ -1755,8 +1755,26 @@ task_app_path() {
   fi
 }
 
+# Borrow local objects, but read HEAD from the server. The gauges share one
+# snapshot per app within a metrics run. Never print a private origin URL.
+task_app_snapshot() {
+  local app="$1" dir="$2" r url dest
+  r="$(task_app_path "$app")"
+  dest="$dir/s07-$app.git"
+  if [ ! -d "$dest" ]; then
+    need_repo "$r" || return
+    url="$(git -C "$r" remote get-url origin 2>/dev/null)" &&
+      (cd "$r" && GIT_TERMINAL_PROMPT=0 git clone -q --bare --no-local --single-branch --no-tags \
+        --reference-if-able . -- "$url" "$dest") 2>/dev/null ||
+      { incomplete "cannot fetch the default branch of $app"; return; }
+  fi
+  git -C "$dest" rev-parse --verify 'HEAD^{commit}' >/dev/null 2>&1 ||
+    { incomplete "no default commit for $app"; return; }
+  printf '%s' "$dest"
+}
+
 app_uses_npm_tasks() {
-  git -C "$1" grep -IqE '@tasks-md/|tasks-mcp|npx[[:space:]]+tasks-md|"tasks-md"[[:space:]]*:' -- . ':!package-lock.json' ':!pnpm-lock.yaml' ':!*.lock'
+  git -C "$1" grep -IqE '@tasks-md/|tasks-mcp|npx[[:space:]]+tasks-md|"tasks-md"[[:space:]]*:' HEAD -- . ':!package-lock.json' ':!pnpm-lock.yaml' ':!*.lock'
 }
 
 # Print only to a capturing caller. The private rows must never reach the dashboard.
@@ -1779,16 +1797,17 @@ verified_task_rows() {
 
 app_backend() { # repo: prints the declared task backend, empty when none
   local r="$1" b
-  b="$(sed -n 's/^task_backend: *\([A-Za-z0-9_-]*\).*/\1/p' "$r/Agentfile.yaml" 2>/dev/null | head -1)"
-  [ -n "$b" ] || b="$(sed -n 's/^ *backend: *\([A-Za-z0-9_-]*\).*/\1/p' "$r/.agents/tasks.config.yaml" 2>/dev/null | head -1)"
+  b="$(git -C "$r" show HEAD:Agentfile.yaml 2>/dev/null | sed -n 's/^task_backend: *\([A-Za-z0-9_-]*\).*/\1/p' | head -1)"
+  [ -n "$b" ] || b="$(git -C "$r" show HEAD:.agents/tasks.config.yaml 2>/dev/null | sed -n 's/^ *backend: *\([A-Za-z0-9_-]*\).*/\1/p' | head -1)"
   printf '%s' "$b"
 }
-story_S07() {
-  local app r rc
+story_S07() (
+  local app r rc dir
+  dir="$(scratch)" || return
+  trap 'rm -rf "$dir"' EXIT
   for app in "${TASKS_APPS[@]}"; do
-    r="$(task_app_path "$app")"
-    need_repo "$r" || return
-    git -C "$r" ls-files --error-unmatch TASKS.md >/dev/null 2>&1 && { red "$app still tracks TASKS.md"; return; }
+    r="$(task_app_snapshot "$app" "$dir")" || return
+    git -C "$r" cat-file -e HEAD:TASKS.md 2>/dev/null && { red "$app still tracks TASKS.md"; return; }
     [ "$(app_backend "$r")" = github-issues ] || { red "$app does not declare task_backend: github-issues"; return; }
     rc=0
     app_uses_npm_tasks "$r" || rc=$?
@@ -1799,7 +1818,7 @@ story_S07() {
     esac
     task_migration_ok "$app" "$r" || return
   done
-}
+)
 
 task_migration_ok() { # app repo -> 0 when every open task of the moved TASKS.md has its own issue with the five fields
   local app="$1" r="$2" rows revs rev src mapped lost extra dup json bad

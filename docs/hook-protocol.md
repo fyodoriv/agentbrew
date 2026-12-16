@@ -441,6 +441,21 @@ other edit by any tool, a space inside a line included, makes the verdicts
 stale, while a trailing-space edit or a commit keeps the state (judging it
 again is a re-roll).
 
+When a live goal uses Bash, Stop also checks Git for changes outside the
+judged paths. It names up to ten omitted paths and blocks a success claim.
+If the Git scan takes over 300 ms and a scanned index has at least 10,000
+entries, Stop lists the paths in a warning or an existing block. A slow
+scan of a large tree alone does not block Stop. The
+`/goal` hook saves the starting checkout's HEAD and the file metadata of
+existing changes in `<session id>.gitbase`. The first judge prompt records
+HEAD for other judged worktrees. Stop compares the current files to those
+commits and includes non-ignored untracked files. It skips unchanged
+pre-existing edits in the starting checkout and the state and judge folders.
+A worktree known only from a Bash or Stop working directory uses its current
+HEAD. Changes already committed there, changes outside Git, and writes to
+trees absent from these paths and working directories can escape the check.
+Use a separate worktree to avoid attributing concurrent edits to the goal.
+
 Changing a comment can make a verdict stale without fixing the work.
 The Stop hook also compares the code in the current round with earlier
 rounds of the same goal. If the code matches a failed round, the hook
@@ -537,12 +552,12 @@ prompts, keyed by every file the prompt script reads; and
 `<session>.rowscache` keeps the jq rows with the transcript size read. The
 transcript only grows, so the next Stop reuses those rows when the 4 KB
 before that size are unchanged and the new bytes hold no judge, overseer,
-`/goal`, notification, SendMessage, agent-id, or tool-use text; it then
+`/goal`, Bash, notification, SendMessage, agent-id, or tool-use text; it then
 reads only the runner's model from them.
 
 After consensus, `<session>.panelcache` stores the lowest score and a
-digest. On the next Stop the hook still checks the live state, waits and
-round approvals. One Perl process checks the digest against the prompt
+digest. On the next Stop the hook still checks the live state, Bash
+scope, waits and round approvals. One Perl process checks the digest against the prompt
 key (including calibration), parsed rows, scoring settings, hook and
 overseer sources, score history and saved score. A mismatch runs the
 full panel checks again. Blocks are never cached. Delete the session

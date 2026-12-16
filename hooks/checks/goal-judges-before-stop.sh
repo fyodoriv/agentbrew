@@ -309,7 +309,7 @@ VJQ="$__HOOK_LIB_DIR/goal-judge-verdicts.jq"
 # The transcript only grows. The next Stop reuses the rows when the inputs
 # match, the 4 KB before that size are unchanged, and the bytes added since
 # hold no text the parse reads (judge or overseer prompts and verdicts, a
-# /goal command, task notifications, SendMessage, agent ids, tool-use
+# /goal command, Bash, task notifications, SendMessage, agent ids, tool-use
 # counts). It then reads only the T row (the runner's model) from the added
 # bytes. Anything else parses the whole transcript again.
 ROWS_CACHE="$STATE_DIR/$SESSION_ID.rowscache"
@@ -333,7 +333,7 @@ if ($op eq "save") {
 $key = sha256_hex(do { local $/; <STDIN> } // ""); print "$size\n$key\n";
 open(my $c, "<", $cache) or exit 1; chomp(my $k = <$c> // ""); chomp(my $s = <$c> // ""); chomp(my $b = <$c> // "");
 exit 1 unless $k eq $key && $s =~ /^[0-9]+$/ && $s <= $size && before($s) eq $b;
-exit 1 if piece($s, $size - $s) =~ m{GOAL-JUDGE|GOAL-OVERSEER|<command-name>/goal</command-name>|task-notification|SendMessage|agentId|Async agent launched|tool_uses};
+exit 1 if piece($s, $size - $s) =~ m{GOAL-JUDGE|GOAL-OVERSEER|<command-name>/goal</command-name>|"Bash"|task-notification|SendMessage|agentId|Async agent launched|tool_uses};
 print "$s\n"; print while <$c>; exit 0;'
 parse() {
   [ -n "$TRANSCRIPT" ] || return 0
@@ -491,6 +491,19 @@ else
 fi
 
 parse "$CANON"
+# Git sees the effects of scripts and redirections without parsing commands.
+# A host-ended goal uses its final judged state, never the live checkout.
+SCOPE_NOTE=""
+if [ -n "$TOKEN" ] && [ -z "$ENDED_NOTE" ] && [[ $'\n'"$ROWS" == *$'\nB\t'* ]]; then
+  if ! omitted="$({ json_get "$INPUT" '.cwd'; printf '\n'; awk -F'\t' '$1=="B" {print $2}' <<<"$ROWS"; } |
+    bash "$__HOOK_LIB_DIR/goal-state.sh" --bash-scope "$CONTRACT" "$JUDGE_DIR" 2>/dev/null)"; then
+    add "cannot check Bash changes against Judged paths. Check the goal's Git worktrees and baseline"
+  elif [[ "$omitted" == slow$'\n'* ]]; then
+    SCOPE_NOTE="Git scan exceeded 300 ms. Check omitted Bash paths: ${omitted#*$'\n'}"
+  elif [ -n "$omitted" ]; then
+    add "the Judged paths line omits changes in Bash worktrees: ${omitted//$'\n'/ }. Include the files or their parent directories before judging, or report the goal as partly met"
+  fi
+fi
 # An unofficial judge run (practice) uses up one round of the cap, so a
 # false match costs a round, not the goal.
 # One awk pass for the row counts and first values used below (issue #1410):
@@ -566,6 +579,7 @@ panel_digest() {
 }
 allow_consensus() {
   rm -f "$COUNTER" "$WAITS" "$FALLBACK" 2>/dev/null || true
+  [ -z "$SCOPE_NOTE" ] || verdict_warn "$HOOK_ID" "$SCOPE_NOTE"
   verdict_allow "$HOOK_ID" "${ENDED_NOTE}judge consensus: $NJ judges, lowest $1/10, state $TOKEN"
 }
 if [ -z "$PROBLEMS" ] && [ "$RUNNING" = 0 ] && [ -f "$PANEL_CACHE" ] &&
@@ -860,7 +874,8 @@ fi
 MSG="Goal cannot end as met yet (block $((blocks + 1)) of $MAX_BLOCKS).
 Next step: $NEXT
 Problems:
-$LIST
+$LIST${SCOPE_NOTE:+
+$SCOPE_NOTE}
 Why: $WHY
 How to judge: for each contract judge, print its prompt with \`$PROMPT_CMD\` and pass it unchanged as the prompt of one fresh-context Agent call (no subagent_type, or general-purpose), each on a cheap model ($ALLOWED), $MODELS families at least, never your own expensive one. A Codex judge instead runs as one foreground Bash call: codex exec - 2>/dev/null <<'EOF', the prompt, then EOF. Then add a calibration line with session $SESSION_ID, the state, and the score to each judge's ## Calibration. When every judge has reported, print the overseer prompt with \`$OVERSEER_CMD\` and pass it unchanged to one more fresh Agent call, on a cheap model ($ALLOWED); it checks each judge and gives a Ruling per judge (at most 2 points from the judge's score). Every effective score needs $MIN/10 or more, within $ROUNDS rounds.
 Honest exit: file each unmet finding as a task, then write Goal result: partly met (N tasks filed: <ids>) in $RETRO.${RATE:+

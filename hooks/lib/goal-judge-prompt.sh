@@ -139,6 +139,9 @@ if [ "$OWNER_FILE" != "$CONTRACT" ] && [ -f "$OWNER_FILE" ]; then
       printf 'goal-judge-prompt: using frozen judged paths from %s\n' "$PATHS_FILE" >&2
     fi
   fi
+  if [ ! -s "$PATHS_FILE" ]; then
+    sed 's/^- //' <<<"$PATHS" | perl "$LIB/goal-bash-scope.pl" prompt "${CONTRACT%.contract.md}.gitbase" 2>/dev/null || true
+  fi
   saved=""
   [ ! -f "$PATHS_FILE" ] || { saved="$(<"$PATHS_FILE")"; } 2>/dev/null
   [ -z "$PATHS" ] || [ "$PATHS" = "$saved" ] || printf '%s\n' "$PATHS" >"$PATHS_FILE" 2>/dev/null || true

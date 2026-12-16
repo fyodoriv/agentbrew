@@ -1067,6 +1067,14 @@ chat-channel setting are not covered yet (#822).
 Use `HOOK_BYPASS_REVIEW_ASK_REMINDER=1` to bypass it.
 Enable it in the hooks overlay `enabled:` list.
 
+## PR body checks and heredocs
+
+The PR body hooks ignore commands and flags in heredoc text. For example,
+writing a script with `cat > release.sh <<'EOF'` can include a line that
+starts with `gh pr create`. When `gh pr create` or `gh pr edit` reads a
+heredoc with `--body-file -`, the hooks check the supplied text as the PR
+body. An example `--body "hi"` inside that text cannot replace it.
+
 ## PR body files in a shared temp folder
 
 Every agent session on a machine shares one temp folder. In the agent

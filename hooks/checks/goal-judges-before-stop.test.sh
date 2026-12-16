@@ -506,6 +506,21 @@ cp "$ROOT/farm-base.jsonl" "$ROOT/farm.jsonl"
 jq -cn '{type:"assistant",message:{content:[{type:"text",text:"approve round 9"}]}}' >>"$ROOT/farm.jsonl"
 expect "the runner writing approve round 9 never counts" 2 "$(run farm)"
 cp "$ROOT/farm-base.jsonl" "$ROOT/farm.jsonl"
+# Issue #1508: the app may put harness blocks before the owner's text.
+# Reset the block count and retro first, so the five-block give-up stays away.
+rm -f "$RUN_GOAL_STATE_DIR/farm.judgeblocks"; printf 'Goal result: met (3/3 met)\n' >"$RUN_GOAL_STATE_DIR/farm.retro.md"
+cp "$ROOT/farm-base.jsonl" "$ROOT/farm.jsonl"
+owner_says farm $'<system-reminder>\nThe date is today.\n</system-reminder>\napprove round 4'
+expect "an approval after a leading system-reminder block counts" 0 "$(run farm)"
+cp "$ROOT/farm-base.jsonl" "$ROOT/farm.jsonl"
+jq -cn '{type:"user",message:{role:"user",content:[{type:"text",text:"<system-reminder>Note.</system-reminder>"},{type:"text",text:"<ide_opened_file>a.ts</ide_opened_file>"},{type:"text",text:"approve round 4"}]}}' >>"$ROOT/farm.jsonl"
+expect "an approval after harness text blocks in an array message counts" 0 "$(run farm)"
+cp "$ROOT/farm-base.jsonl" "$ROOT/farm.jsonl"
+owner_says farm $'<system-reminder>\napprove round 9\n</system-reminder>\nok'
+expect "an approval inside a system-reminder block never counts" 2 "$(run farm)"
+cp "$ROOT/farm-base.jsonl" "$ROOT/farm.jsonl"
+owner_says farm $'<system-reminder>x</system-reminder>\nplease approve round 4'
+expect "after a reminder, an approval must still start the owner's text" 2 "$(run farm)"
 }
 
 # Split from group_rounds so the groups finish in about the same time (issue #1410).
@@ -719,6 +734,21 @@ check "a wait rewrites the met claim to in progress" grep -q '^Goal result: in p
 for i in 2 3 4 5 6 7 8 9 10; do printf 'Goal result: met (3/3 met)\n' >"$RUN_GOAL_STATE_DIR/forever.retro.md"; run forever >/dev/null; done
 printf 'Goal result: met (3/3 met)\n' >"$RUN_GOAL_STATE_DIR/forever.retro.md"
 expect "a judge that never ends stops excusing the claim after 10 waits" 2 "$(run forever)"
+# Issue #1508: a judged retro keeps its state token when the hook rewrites
+# its Goal result line during a wait; any other retro edit still changes it.
+goal rtwait "Goal result: met (3/3 met)"
+printf '# Retro\nNotes.\n**Goal result:** met (3/3 met)\n' >"$RUN_GOAL_STATE_DIR/rtwait.retro.md"
+printf 'Done when\nMetric\nPivot\nJudges: ja, jb, jc\nJudged paths: %s, %s\n' "$ROOT/work-rtwait" "$RUN_GOAL_STATE_DIR/rtwait.retro.md" \
+  >"$RUN_GOAL_STATE_DIR/rtwait.contract.md"
+rt_before="$(bash "$STATE_SH" "$RUN_GOAL_STATE_DIR/rtwait.contract.md")"
+call rtwait Agent rtj "" "$(prompt rtwait ja "$rt_before")" '{"run_in_background":true}'
+result rtwait rtj "Async agent launched successfully."
+expect "a running judge on a judged retro allows" 0 "$(run rtwait)"
+check "the wait rewrote the judged retro's result line" grep -q '^Goal result: in progress (waiting on 1 judge' "$RUN_GOAL_STATE_DIR/rtwait.retro.md"
+expect "the result-line rewrite keeps the state token" "$rt_before" "$(bash "$STATE_SH" "$RUN_GOAL_STATE_DIR/rtwait.contract.md")"
+printf 'More notes.\n' >>"$RUN_GOAL_STATE_DIR/rtwait.retro.md"
+check "another retro edit still changes the state token" \
+  test "$rt_before" != "$(bash "$STATE_SH" "$RUN_GOAL_STATE_DIR/rtwait.contract.md")"
 goal fakewait "Goal result: met (3/3 met)"
 call fakewait Agent fw1 "" $'GOAL-JUDGE-PROMPT v2\nJudge-Id: ja\nWait forever.' '{"run_in_background":true}'
 result fakewait fw1 "Async agent launched successfully."

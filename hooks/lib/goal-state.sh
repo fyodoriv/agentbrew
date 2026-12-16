@@ -22,6 +22,9 @@
 # including a space added or removed inside a line (`"$D" /x` and `"$D"/x`
 # differ). A trailing-space, line-ending, or end-of-file blank-line edit, or a
 # commit, does not, so it cannot buy a new judging round on the same work.
+# Nor does a `Goal result` line in the session's own retro
+# (`<session>.retro.md` beside the contract) when it is judged: the hook
+# rewrites that line while judges run (issue #1508).
 #
 # Session caches beside the contract (issue #1409): `<session>.statecache-*`
 # keeps each judged file's hash with its stat, and `<session>.floorcache` the
@@ -215,8 +218,9 @@ RACY="${RUN_GOAL_STATE_RACY:-2}"
 case "$RACY" in "" | *[!0-9.]*) RACY=2 ;; esac
 # Cache both views together. A legacy entry lacks the code hash and misses.
 IFS= read -r -d '' WS_HASH <<'PERL' || true
-use strict; use Digest::SHA; use Time::HiRes ();
-my ($cache, $racy) = @ARGV; my (%old, %new); my $changed = 0;
+use strict; use Digest::SHA; use Time::HiRes (); use Cwd ();
+my ($cache, $racy, $retro) = @ARGV; my (%old, %new); my $changed = 0;
+$retro = (defined $retro && $retro ne "" && -f $retro) ? Cwd::abs_path($retro) // "" : "";
 if ($cache ne "" && open(my $c, "<", $cache)) {
   while (my $l = <$c>) { chomp $l; my @f = split /\t/, $l, -1;
     $old{$f[0]} = [join("\t", @f[1..5]), $f[6], $f[7]] if @f == 8; }
@@ -227,11 +231,17 @@ while (my $f = <STDIN>) { chomp $f;
   next unless -f $f; my $x = (-x $f ? "x" : "-");
   my @s = Time::HiRes::stat($f); my $now = Time::HiRes::time();
   my $k = @s ? join("\t", $s[7], sprintf("%.6f", $s[9]), sprintf("%.6f", $s[10]), $s[1], $x) : "";
-  my $o = $old{$f}; my ($sum, $body);
+  # The session retro: its Goal result lines never count, so the hook's
+  # in-progress rewrite during a judge wait keeps the token (issue #1508).
+  my $is_retro = $retro ne "" && $f =~ /\.retro\.md\z/ && (Cwd::abs_path($f) // "") eq $retro;
+  my $o = $is_retro ? undef : $old{$f}; my ($sum, $body);
   if ($k ne "" && $o && $o->[0] eq $k) { ($sum, $body) = @$o[1,2]; }
   else { open(my $h, "<:raw", $f) or next;
     my $c = do { local $/; <$h> }; close $h;
-    $c =~ s/\r\n?/\n/g; $c =~ s/[ \t]+$//mg; $c =~ s/\s+\z//;
+    $c =~ s/\r\n?/\n/g;
+    $c = join "", grep { my $n = lc; $n =~ tr/*_`//d; $n =~ s/^[\s#>0-9.)-]*//; $n !~ /^goal result(?:[^a-z]|$)/ }
+      split /^/m, $c if $is_retro;
+    $c =~ s/[ \t]+$//mg; $c =~ s/\s+\z//;
     $sum = Digest::SHA::sha256_hex($c); $changed = 1;
     unless ($c =~ /\0/) {
       # Skip quoted strings. Keep shebangs, Markdown headings and shell
@@ -249,7 +259,7 @@ while (my $f = <STDIN>) { chomp $f;
     }
     $body = length $c ? Digest::SHA::sha256_hex($c) : "";
   }
-  $new{$f} = "$k\t$sum\t$body" if $k ne "" && $f !~ /[\t\n]/ && $now - $s[9] > $racy && $now - $s[10] > $racy;
+  $new{$f} = "$k\t$sum\t$body" if !$is_retro && $k ne "" && $f !~ /[\t\n]/ && $now - $s[9] > $racy && $now - $s[10] > $racy;
   $code->add($f, "\0", $x, $body, "\n") if length $body;
   $d->add($f, "\0", $x, $sum, "\n"); }
 print $d->hexdigest, " ", $code->hexdigest, "\n";
@@ -258,6 +268,8 @@ if ($cache ne "" && ($changed || keys(%new) != keys(%old))) {
   if (open(my $w, ">", $tmp)) { print $w map { "$_\t$new{$_}\n" } sort keys %new;
     close($w) && rename($tmp, $cache) or unlink $tmp; } }
 PERL
+# The session retro, whose Goal result lines WS_HASH skips.
+RETRO_FILE=""; [ "${CONTRACT%.contract.md}" = "$CONTRACT" ] || RETRO_FILE="${CONTRACT%.contract.md}.retro.md"
 # path -> its cache file, or nothing for a contract without the session name.
 cache_for() { [ "${CONTRACT%.contract.md}" != "$CONTRACT" ] || return 0
   printf '%s.statecache-%s' "${CONTRACT%.contract.md}" "$(printf '%s' "$1" | cksum | cut -d' ' -f1)"; }
@@ -268,9 +280,9 @@ HASHES="$(
       # Tracked, untracked, and ignored files (an ignored folder counts by
       # name only: node_modules is too big to hash on every Stop).
       (cd "$p" && { git ls-files -z -co --exclude-standard -- .
-        git ls-files -z -oi --exclude-standard --directory -- .; } 2>/dev/null | LC_ALL=C sort -zu | perl -e "$WS_HASH" "$(cache_for "$p")" "$RACY")
+        git ls-files -z -oi --exclude-standard --directory -- .; } 2>/dev/null | LC_ALL=C sort -zu | perl -e "$WS_HASH" "$(cache_for "$p")" "$RACY" "$RETRO_FILE")
     else
-      find "$p" -type f -not -path '*/.git/*' -print0 2>/dev/null | LC_ALL=C sort -z | perl -e "$WS_HASH" "$(cache_for "$p")" "$RACY"
+      find "$p" -type f -not -path '*/.git/*' -print0 2>/dev/null | LC_ALL=C sort -z | perl -e "$WS_HASH" "$(cache_for "$p")" "$RACY" "$RETRO_FILE"
     fi
   done <<<"$PATHS"
 )" || exit 2

@@ -164,8 +164,10 @@
 #     to save judge tokens. Only the owner sets it. The owner can also raise
 #     it for one goal from chat: a message of their own,
 #     after the /goal line, that starts with "approve round N" (cap N) or
-#     "approve N more rounds" (cap +N). Tool results, hook feedback, meta and
-#     summary lines never count, so the runner cannot approve itself.
+#     "approve N more rounds" (cap +N). Whole harness blocks the app puts
+#     before the owner's text (`<system-reminder>`, `<ide_opened_file>`, ...)
+#     are dropped first, with their contents. Tool results, hook feedback,
+#     meta and summary lines never count, so the runner cannot approve itself.
 
 set -euo pipefail
 
@@ -527,7 +529,12 @@ if [ -n "$TRANSCRIPT" ] && grep -qi 'approve' "$TRANSCRIPT" 2>/dev/null; then
     | if type == "string" then . elif type == "array" then
         (if any(.[]; .type == "tool_result") then "" else (map(select(.type == "text") | .text) | join(" ")) end)
       else "" end
-    | ascii_downcase | sub("^\\s+"; "")
+    | ascii_downcase
+    # The app may put whole harness blocks before the owner text (#1508).
+    # Drop them with what they hold; an unclosed block stays and fails closed.
+    | sub("^(\\s*(" + ([ "system-reminder", "user-prompt-submit-hook", "ide_opened_file", "ide_selection" ]
+        | map("<" + . + ">[\\s\\S]*?</" + . + ">") | join("|")) + "))+"; "")
+    | sub("^\\s+"; "")
     | (capture("^approve (judge )?rounds? (?<n>[0-9]+)") | (.n | tonumber)),
       (capture("^approve (?<n>[0-9]+) more (judge )?rounds?") | ($base + (.n | tonumber)))
   ' 2>/dev/null | sort -n | tail -1 || true)"

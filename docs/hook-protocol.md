@@ -1107,13 +1107,31 @@ agentbrew-hook bench                      # a table, slowest hook first
 - **Isolation:** hooks run in a scratch `HOME` and working folder, with a
   scratch `HOOK_DECISIONS_LOG`, so the bench never writes your logs.
 - **Output:** JSON with `median_ms`, `hooks_timed`, `hooks_native`,
-  `runs_per_fixture`, `hooks` (slowest first: `id`, `event`, `tool`,
+  `runs_per_fixture`, `load_1m_before`, `load_1m_after`, `hooks`
+  (slowest first: `id`, `event`, `tool`,
   `median_ms`, `min_ms`, `max_ms`, `exit`, `timed_out`, `native`) and
   `skipped` (`id`, `reason`). A run over 10 s is stopped and timed at 10 s.
   With no script to time, it exits 127.
+- **Load average:** the bench reads the 1-minute load average when it
+  starts and when it ends (`/proc/loadavg` on Linux, `sysctl vm.loadavg` on
+  macOS). It prints both, or `null` when the system does not report it.
+  `--max-load <n>` refuses to run, with exit 75 and a reason, when the load
+  at the start is above `<n>` or cannot be read.
 
-If two runs in a row differ by more than 20%, raise `--runs` before you use
-the order to pick which hook to port first.
+**Read a median as a fact only from a quiet machine.** On a busy machine two
+runs in a row differed by 28% at 5 runs per fixture and by 52% at 15 runs
+(load average 34 to 57). So time with a load guard, two runs in a row:
+
+```bash
+for i in 1 2; do
+  heavy-run --exclusive agentbrew-hook bench --fixtures --json --runs 15 --max-load 4 \
+    | jq '{median_ms, load_1m_before, load_1m_after}'
+done
+```
+
+If the two medians differ by more than 20%, or `load_1m_after` is above 4,
+do not use the order to pick which hook to port first. Run again on a quieter
+machine, or raise `--runs`.
 
 Its tests run real hook scripts both ways and compare exit code, stdout,
 stderr and, for a native front, the decision-log rows:

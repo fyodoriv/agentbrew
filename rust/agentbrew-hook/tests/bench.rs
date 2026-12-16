@@ -181,3 +181,29 @@ fn the_fronts_can_be_turned_off_for_a_comparison() {
     assert_eq!(number_after(&json, "{", "hooks_native"), 0.0, "{json}");
     assert_eq!(number_after(&json, "\"id\":\"no-git-add-all\"", "exit"), 0.0, "{json}");
 }
+
+#[test]
+fn the_report_records_the_load_average_and_a_high_limit_runs() {
+    let scratch = Scratch::new("load");
+    fs::write(scratch.0.join("no-git-add-all.sh"), "exit 0\n").unwrap();
+    let out = bench(&scratch.0, &["--runs", "1", "--max-load", "100000"]);
+    let json = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    // Linux and macOS both report it, so a reader can tell a busy run.
+    assert!(number_after(&json, "{", "load_1m_before") >= 0.0, "{json}");
+    assert!(number_after(&json, "{", "load_1m_after") >= 0.0, "{json}");
+    let text = Command::new(BIN)
+        .args(["bench", "--runs", "1"])
+        .env("AGENTBREW_HOOK_SCRIPTS_DIR", &scratch.0)
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&text.stdout).contains("1-minute load average: "), "{text:?}");
+}
+
+#[test]
+fn a_bad_max_load_is_a_usage_error() {
+    let scratch = Scratch::new("badload");
+    let out = bench(&scratch.0, &["--max-load", "0"]);
+    assert_eq!(out.status.code(), Some(64));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("--max-load takes a number above 0"));
+}

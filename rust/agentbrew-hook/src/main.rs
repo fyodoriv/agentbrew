@@ -38,6 +38,8 @@ const DEFAULT_SCRIPTS_DIR: [&str; 3] = [".claude", "codeassist", "hooks-scripts"
 // Exit 2 means "block" to an agent, so this binary never uses it for its own errors.
 const EXIT_USAGE: u8 = 64;
 const EXIT_NOT_FOUND: u8 = 127;
+/// `bench --max-load` on a busy machine: try again later (EX_TEMPFAIL).
+const EXIT_BUSY: u8 = 75;
 
 const USAGE: &str = "\
 agentbrew-hook: one native entry point for agentbrew's agent hooks
@@ -50,9 +52,11 @@ Usage:
   agentbrew-hook run-dotfiles <id>
                              Execute ~/.config/dotfiles/hooks/<id>.sh directly
                              with its own interpreter.
-  agentbrew-hook bench [--fixtures] [--json] [--runs <n>]
+  agentbrew-hook bench [--fixtures] [--json] [--runs <n>] [--max-load <n>]
                              Time every hook on a fixture event and print the
-                             median (default 5 runs each).
+                             median (default 5 runs each) and the load average.
+                             --max-load refuses to run, with exit 75, when the
+                             1-minute load average is above <n>.
   agentbrew-hook --version   Print the version.
   agentbrew-hook --help      Print this help.
 
@@ -91,7 +95,7 @@ fn parse_args(args: &[OsString]) -> Result<Action, String> {
 
 /// `--fixtures` names the only input today, the built-in fixture events.
 fn parse_bench(flags: &[&str]) -> Result<bench::Options, String> {
-    let mut options = bench::Options { json: false, runs: bench::DEFAULT_RUNS };
+    let mut options = bench::Options { json: false, runs: bench::DEFAULT_RUNS, max_load: None };
     let mut rest = flags.iter();
     while let Some(flag) = rest.next() {
         match *flag {
@@ -104,6 +108,15 @@ fn parse_bench(flags: &[&str]) -> Result<bench::Options, String> {
                     .ok()
                     .filter(|n| (1..=bench::MAX_RUNS).contains(n))
                     .ok_or_else(|| format!("--runs takes 1 to {}, not {n:?}", bench::MAX_RUNS))?;
+            }
+            "--max-load" => {
+                let n = rest.next().ok_or("--max-load takes a number")?;
+                let max = n
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|n| n.is_finite() && *n > 0.0)
+                    .ok_or_else(|| format!("--max-load takes a number above 0, not {n:?}"))?;
+                options.max_load = Some(max);
             }
             other => return Err(format!("unknown bench flag: {other:?}")),
         }
@@ -268,7 +281,11 @@ fn run_bench(options: &bench::Options) -> ExitCode {
         Ok(exe) => exe,
         Err(error) => return fail(EXIT_NOT_FOUND, &format!("cannot find this binary: {error}")),
     };
-    let report = match bench::run_bench(&exe, &dir, bench::manifest_hooks(), options.runs) {
+    let load = bench::load_average();
+    if let Err(problem) = bench::load_guard(load, options.max_load) {
+        return fail(EXIT_BUSY, &problem);
+    }
+    let report = match bench::run_bench(&exe, &dir, bench::manifest_hooks(), options.runs, load) {
         Ok(report) => report,
         Err(error) => return fail(EXIT_NOT_FOUND, &format!("bench failed: {error}")),
     };
@@ -326,12 +343,16 @@ mod tests {
 
     #[test]
     fn parses_bench_flags() {
-        let default = bench::Options { json: false, runs: bench::DEFAULT_RUNS };
+        let default = bench::Options { json: false, runs: bench::DEFAULT_RUNS, max_load: None };
         assert_eq!(parse_args(&args(&["bench"])), Ok(Action::Bench(default.clone())));
         assert_eq!(parse_args(&args(&["bench", "--fixtures"])), Ok(Action::Bench(default)));
         assert_eq!(
             parse_args(&args(&["bench", "--fixtures", "--json", "--runs", "9"])),
-            Ok(Action::Bench(bench::Options { json: true, runs: 9 }))
+            Ok(Action::Bench(bench::Options { json: true, runs: 9, max_load: None }))
+        );
+        assert_eq!(
+            parse_args(&args(&["bench", "--max-load", "4"])),
+            Ok(Action::Bench(bench::Options { json: false, runs: bench::DEFAULT_RUNS, max_load: Some(4.0) }))
         );
     }
 
@@ -344,6 +365,11 @@ mod tests {
         assert!(parse_args(&args(&["bench", "--runs", "0"])).is_err());
         assert!(parse_args(&args(&["bench", "--runs", "x"])).is_err());
         assert!(parse_args(&args(&["bench", "--slow"])).is_err());
+        assert!(parse_args(&args(&["bench", "--max-load"])).is_err());
+        assert!(parse_args(&args(&["bench", "--max-load", "0"])).is_err());
+        assert!(parse_args(&args(&["bench", "--max-load", "-1"])).is_err());
+        assert!(parse_args(&args(&["bench", "--max-load", "inf"])).is_err());
+        assert!(parse_args(&args(&["bench", "--max-load", "x"])).is_err());
         assert!(parse_args(&args(&["--version", "extra"])).is_err());
     }
 

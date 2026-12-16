@@ -45,6 +45,47 @@ const SESSION_EVENTS: [&str; 4] = ["SessionStart", "SessionEnd", "PreCompact", "
 pub struct Options {
     pub json: bool,
     pub runs: u32,
+    /// Refuse to run when the 1-minute load average is above this.
+    pub max_load: Option<f64>,
+}
+
+/// The 1-minute load average, or None when the system does not report it.
+/// Linux has `/proc/loadavg`; macOS answers `sysctl -n vm.loadavg`.
+pub fn load_average() -> Option<f64> {
+    if let Ok(text) = fs::read_to_string("/proc/loadavg") {
+        return parse_load(&text);
+    }
+    let out = Command::new("/usr/sbin/sysctl")
+        .args(["-n", "vm.loadavg"])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    parse_load(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// The first number in `/proc/loadavg` (`0.52 0.58 ...`) or `vm.loadavg`
+/// (`{ 0.52 0.58 ... }`).
+pub fn parse_load(text: &str) -> Option<f64> {
+    let first = text.split_whitespace().map(|w| w.trim_matches(['{', '}'])).find(|w| !w.is_empty())?;
+    first.parse().ok().filter(|v: &f64| v.is_finite() && *v >= 0.0)
+}
+
+/// Why the bench must not run at this load, or Ok when it may. A busy
+/// machine gives a noisy median, so a set limit with an unknown load refuses.
+pub fn load_guard(load: Option<f64>, max_load: Option<f64>) -> Result<(), String> {
+    let Some(max) = max_load else { return Ok(()) };
+    match load {
+        None => Err(format!("cannot read the load average, so --max-load {max} cannot be checked")),
+        Some(load) if load > max => Err(format!(
+            "the 1-minute load average is {load:.2}, over --max-load {max}; \
+             a busy machine gives a noisy median, so run the bench when the machine is quieter"
+        )),
+        Some(_) => Ok(()),
+    }
 }
 
 /// One hook entry from the manifest.
@@ -276,6 +317,9 @@ pub struct Report {
     pub runs: u32,
     pub timed: Vec<HookResult>,
     pub skipped: Vec<(Hook, String)>,
+    /// The 1-minute load average when the bench started and when it ended.
+    pub load_before: Option<f64>,
+    pub load_after: Option<f64>,
 }
 
 impl Report {
@@ -290,7 +334,13 @@ impl Report {
     }
 }
 
-pub fn run_bench(exe: &Path, scripts_dir: &Path, hooks: Vec<Hook>, runs: u32) -> std::io::Result<Report> {
+pub fn run_bench(
+    exe: &Path,
+    scripts_dir: &Path,
+    hooks: Vec<Hook>,
+    runs: u32,
+    load_before: Option<f64>,
+) -> std::io::Result<Report> {
     let root = std::env::temp_dir().join(format!("agentbrew-hook-bench-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     let scratch = Scratch(root);
@@ -342,11 +392,20 @@ pub fn run_bench(exe: &Path, scripts_dir: &Path, hooks: Vec<Hook>, runs: u32) ->
         });
     }
     timed.sort_by(|a, b| b.median_ms.total_cmp(&a.median_ms));
-    Ok(Report { scripts_dir: scripts_dir.to_path_buf(), runs, timed, skipped })
+    let load_after = load_average();
+    Ok(Report { scripts_dir: scripts_dir.to_path_buf(), runs, timed, skipped, load_before, load_after })
 }
 
 fn ms(value: f64) -> String {
     format!("{value:.2}")
+}
+
+fn load_json(load: Option<f64>) -> String {
+    load.map_or("null".to_string(), ms)
+}
+
+fn load_text(load: Option<f64>) -> String {
+    load.map_or("unknown".to_string(), ms)
 }
 
 pub fn to_json(report: &Report) -> String {
@@ -375,11 +434,13 @@ pub fn to_json(report: &Report) -> String {
         .map(|(h, reason)| format!(r#"{{"id":{},"reason":{}}}"#, json_str(&h.id), json_str(reason)))
         .collect();
     format!(
-        "{{\"median_ms\":{},\"hooks_timed\":{},\"hooks_native\":{},\"runs_per_fixture\":{},\"scripts_dir\":{},\"hooks\":[{}],\"skipped\":[{}]}}\n",
+        "{{\"median_ms\":{},\"hooks_timed\":{},\"hooks_native\":{},\"runs_per_fixture\":{},\"load_1m_before\":{},\"load_1m_after\":{},\"scripts_dir\":{},\"hooks\":[{}],\"skipped\":[{}]}}\n",
         ms(report.median_ms()),
         report.timed.len(),
         report.native_count(),
         report.runs,
+        load_json(report.load_before),
+        load_json(report.load_after),
         json_str(&report.scripts_dir.display().to_string()),
         hooks.join(","),
         skipped.join(","),
@@ -389,11 +450,14 @@ pub fn to_json(report: &Report) -> String {
 pub fn to_text(report: &Report) -> String {
     let mut out = format!(
         "median {} ms over {} hooks ({} runs each; each time is one whole `agentbrew-hook run`)\n\
-         the binary answered {} of them itself; the others started bash\n",
+         the binary answered {} of them itself; the others started bash\n\
+         1-minute load average: {} before, {} after\n",
         ms(report.median_ms()),
         report.timed.len(),
         report.runs,
-        report.native_count()
+        report.native_count(),
+        load_text(report.load_before),
+        load_text(report.load_after),
     );
     if !report.timed.is_empty() {
         out.push_str("slowest first:\n");
@@ -518,6 +582,28 @@ hooks:
         assert_eq!(median(&[3.0, 1.0, 2.0]), 2.0);
         assert_eq!(median(&[4.0, 1.0, 3.0, 2.0]), 2.5);
         assert!(median(&[]).is_nan());
+    }
+
+    #[test]
+    fn the_load_average_parses_on_linux_and_macos() {
+        assert_eq!(parse_load("0.52 0.58 0.59 1/389 12345\n"), Some(0.52));
+        assert_eq!(parse_load("{ 81.62 40.14 25.09 }\n"), Some(81.62));
+        assert_eq!(parse_load(""), None);
+        assert_eq!(parse_load("{ }"), None);
+        assert_eq!(parse_load("high"), None);
+        assert_eq!(parse_load("-1 0 0"), None);
+    }
+
+    #[test]
+    fn the_load_guard_refuses_a_busy_or_unknown_machine() {
+        assert_eq!(load_guard(Some(90.0), None), Ok(()), "no limit, no guard");
+        assert_eq!(load_guard(None, None), Ok(()));
+        assert_eq!(load_guard(Some(3.9), Some(4.0)), Ok(()));
+        assert_eq!(load_guard(Some(4.0), Some(4.0)), Ok(()), "the limit itself may run");
+        let busy = load_guard(Some(34.5), Some(4.0)).unwrap_err();
+        assert!(busy.contains("34.50") && busy.contains("--max-load 4"), "{busy}");
+        let unknown = load_guard(None, Some(4.0)).unwrap_err();
+        assert!(unknown.contains("cannot read the load average"), "{unknown}");
     }
 
     #[test]

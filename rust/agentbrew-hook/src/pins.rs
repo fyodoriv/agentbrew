@@ -54,7 +54,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("checks/pr-merge-preflight.sh", 0x0230aff5a0bee0f1),
     ("checks/retry-failed-before-stop.sh", 0xf80d9533ad891592),
     ("checks/selectors-pure.sh", 0x4baae8a5f31d8f94),
-    ("checks/skill-names-user-facing-verbs.sh", 0x539f5a6db290b9d7),
+    ("checks/skill-names-user-facing-verbs.sh", 0x6e3c1a629637da68),
     ("checks/start-refused-caught.sh", 0xef9c5aec5db683c6),
     ("checks/tasks-md-backend-guard.sh", 0x3fbdb2854ca7e78a),
     ("checks/tasks-md-lint-on-edit.sh", 0xa4a6885862181f90),

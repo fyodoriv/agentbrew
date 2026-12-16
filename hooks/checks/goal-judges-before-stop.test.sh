@@ -1207,6 +1207,80 @@ goal_status_row() { # session, met|failed|open
     + (if $k == "met" then {met:true,reason:"done"} elif $k == "failed" then {met:false,failed:true,reason:"gave up"}
        else {met:false,sentinel:true} end))}' >>"$ROOT/$1.jsonl"
 }
+# Issue #2192: use a real worktree, with no Edit or Write in the transcript.
+group_scope() {
+  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+  local repo="$ROOT/work-shell" outside="app extra.txt" out
+  mkdir -p "$repo"
+  echo v1 >"$repo/app.txt"
+  git -C "$repo" init -q
+  printf 'original\n' >"$repo/$outside"
+  printf 'out/\n' >"$repo/.gitignore"
+  git -C "$repo" add app.txt "$outside" .gitignore
+  git -C "$repo" -c user.name=Tester -c user.email=test@example.com commit -qm initial
+  printf 'pre-existing\n' >"$repo/unrelated"
+  mkdir -p "$ROOT/skill" "$repo/out"
+  touch "$ROOT/skill/SKILL.md"
+  jq -cn --arg dir "$repo" '{session_id:"shell",cwd:$dir,prompt:"/goal ship"}' |
+    RUN_GOAL_SKILL_DIR="$ROOT/skill" bash "$HERE/goal-set-loads-run-goal.sh" >/dev/null
+  goal shell "Goal result: met (3/3 met)"
+  printf 'Judges: ja, jb, jc\nJudged paths: %s/app.txt\n' "$repo" >"$RUN_GOAL_STATE_DIR/shell.contract.md"
+  new_goal_row shell ship
+  bash_call shell b1 "bash build.sh"
+  echo edited >"$repo/app.txt"
+  echo output >"$repo/out/ignored"
+  panel shell 9 9 9
+  expect "judged changes, ignored output and unchanged prior work allow" 0 "$(run shell)"
+  bash_call shell b2 "bash patch.sh"
+  echo edited >"$repo/$outside"
+  expect "a Bash-only edit outside judged paths blocks" 2 "$(run shell)"
+  out="$(run_out shell)"
+  check "the block names the omitted file" grep -Fq "/$outside" <<<"$out"
+  git -C "$repo" add "$outside"
+  git -C "$repo" -c user.name=Tester -c user.email=test@example.com commit -qm patch
+  check "committing after judging cannot hide the edit" grep -Fq "/$outside" <(run_out shell)
+  echo new >"$repo/new.sh"
+  check "untracked files count too" grep -Fq "/new.sh" <(run_out shell)
+  echo revised >"$repo/unrelated"
+  check "a further edit to an initially dirty path counts" grep -Fq "/unrelated" <(run_out shell)
+
+  # A cached pass must see a later Bash call in another worktree.
+  goal other "Goal result: met (3/3 met)"
+  bash_call other prior "bash before.sh" "$(jq -cn --arg cwd "$repo" '{cwd:$cwd}')"
+  new_goal_row other ship
+  echo ship >"$RUN_GOAL_STATE_DIR/other.owner.md"
+  panel other 9 9 9
+  expect "Bash calls before the latest goal do not count" 0 "$(run other)"
+  bash_call other later "bash after.sh" "$(jq -cn --arg cwd "$repo" '{cwd:$cwd}')"
+  check "the new Bash cwd enters scope after a cached pass" grep -Fq "/new.sh" <(run_out other)
+
+  # Simulate a slow, large index. Keep the actual Git diff and path checks.
+  mkdir "$ROOT/slow"
+  export REAL_GIT
+  REAL_GIT="$(command -v git)"
+  cat >"$ROOT/slow/git" <<'SH'
+#!/bin/bash
+if [ "$3" = diff ]; then sleep 0.4; fi
+if [ "$3" = ls-files ] && [ "$5" = --cached ]; then
+  perl -e 'print "file$_\0" for 1..10000'
+  exit 0
+fi
+exec "$REAL_GIT" "$@"
+SH
+  chmod +x "$ROOT/slow/git"
+  out="$(env -u BASH_ENV -u ENV PATH="$ROOT/slow:$PATH" bash "$STATE_SH" --bash-scope "$RUN_GOAL_STATE_DIR/shell.contract.md" <<<"$repo")"
+  check "a slow large tree reports omissions as advisory" grep -qx slow <<<"$out"
+  check "the advisory names the omitted path" grep -Fq '/new.sh' <<<"$out"
+
+  goal finished "Goal result: met (3/3 met)"
+  new_goal_row finished ship
+  echo ship >"$RUN_GOAL_STATE_DIR/finished.owner.md"
+  panel finished 9 9 9
+  goal_status_row finished met
+  bash_call finished followup "bash later.sh" "$(jq -cn --arg cwd "$repo" '{cwd:$cwd}')"
+  expect "Bash after a host-ended goal leaves its final state alone" 0 "$(run finished)"
+}
+
 group_goalend() {
 goal gend "Goal result: met (3/3 met)"; new_goal_row gend "ship v2"; printf 'ship v2\n' >"$RUN_GOAL_STATE_DIR/gend.owner.md"
 panel gend 8 9 10
@@ -1298,7 +1372,7 @@ unset RUN_GOAL_STATE_RACY
 }
 
 # Slowest groups first, so the last groups to start are short ones.
-ALL_GROUPS="rounds giveup2 round10 round6 giveup models background scores cache rerolls rounds2 round10b round6b codex retro goalend round4 verdicts round9 promise pathbar freeze round13 lastround"
+ALL_GROUPS="scope rounds giveup2 round10 round6 giveup models background scores cache rerolls rounds2 round10b round6b codex retro goalend round4 verdicts round9 promise pathbar freeze round13 lastround"
 
 run_group() { # name; call in a subshell: it sets ROOT and the exported folders
   GROUP="$1"; ROOT="$BASE/$1"; PASS=0; FAIL=0; FAIL_DETAILS=()

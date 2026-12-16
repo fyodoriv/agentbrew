@@ -134,6 +134,9 @@ faster.
    preview a rubric: finish the `Judged paths:` line (code files included)
    before the first run, because round-1 judges see only the paths listed
    then.
+   Include files changed by Bash scripts and redirections. For live goals
+   that used Bash, Stop checks Git for omitted changes and names them in
+   the block. Work in an isolated checkout so other edits stay separate.
    For a research or data goal, the raw files count too: every source dump,
    the script that builds the answer from them, and the field check. One
    gift goal added its dumps after the first run; the prompts kept only the

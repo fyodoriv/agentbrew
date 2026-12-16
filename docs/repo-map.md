@@ -74,7 +74,8 @@ agentbrew state                     sync engine                     target
 ───────────────                     ───────────                     ──────
 state.yaml (mcpServers)          →  mcp-sync.ts                  →  Native MCP writes for `AGENTBREW_ONLY_MCP_AGENTS`
                                                                       (paths pinned in src/sync/mcp-sync-carveout-matrix.test.ts,
-                                                                      e.g. ~/.kiro/settings/mcp.json,
+                                                                      e.g. ~/.openhands/mcp.json, ~/.kimi-code/mcp.json,
+                                                                      ~/.kiro/settings/mcp.json,
                                                                       ~/.config/opencode/opencode.json); intersection clients
                                                                       in `MCP_INTERSECTION_AGENTS` delegate to `mcpm install` +
                                                                       `mcpm client edit` via mcp-delegate.ts. The bridge is

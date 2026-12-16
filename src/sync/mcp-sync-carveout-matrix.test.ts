@@ -77,6 +77,18 @@ interface CarveoutRow {
 
 const CARVEOUT_MATRIX: CarveoutRow[] = [
   {
+    name: "openhands",
+    expectedMcpConfig: "~/.openhands/mcp.json",
+    expectedMcpKey: undefined,
+    expectedMcpFormat: undefined,
+  },
+  {
+    name: "kimi-cli",
+    expectedMcpConfig: "~/.kimi-code/mcp.json",
+    expectedMcpKey: undefined,
+    expectedMcpFormat: undefined,
+  },
+  {
     name: "copilot",
     // Copilot routes through VS Code's settings.json via the
     // `mcpConfigVscodeSettings: true` flag in agents.yaml. The loader

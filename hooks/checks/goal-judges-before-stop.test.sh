@@ -1259,11 +1259,15 @@ filler crw; expect "a Stop after a turn with no judge rows reuses the rows and a
 # clear the block counter and log the same score.
 filler crw
 echo 1 >"$RUN_GOAL_STATE_DIR/crw.judgeblocks"
+# The native parity shim starts a fresh shell, so its trace ends at exec.
+# Check the actual decision and that the hook kept the same cache file.
+check "the passing panel was saved" ln "$RUN_GOAL_STATE_DIR/crw.panelcache" "$ROOT/saved-panel"
 jq -cn --arg p "$ROOT/crw.jsonl" '{session_id:"crw",transcript_path:$p}' |
-  bash -x "$SCRIPT" 2>"$ROOT/warm.trace"
+  HOOK_DECISIONS_LOG="$ROOT/warm.jsonl" bash -x "$SCRIPT" 2>"$ROOT/warm.trace"
 expect "the warm panel allows" 0 "$?"
 check "the warm panel clears the counter" test ! -e "$RUN_GOAL_STATE_DIR/crw.judgeblocks"
-check "the warm panel reports the original score" grep -q 'judge consensus: 3 judges, lowest 9/10' "$ROOT/warm.trace"
+check "the warm panel reports the original score" grep -q 'judge consensus: 3 judges, lowest 9/10' "$ROOT/warm.jsonl"
+check "the warm panel reused the saved result" test "$RUN_GOAL_STATE_DIR/crw.panelcache" -ef "$ROOT/saved-panel"
 expect "the warm panel skips shell scoring and the overseer build" 0 "$(grep -Ec '^[+]+ (score_round |bash .*goal-overseer-prompt.sh )' "$ROOT/warm.trace")"
 expect "a stricter model requirement invalidates consensus" 2 "$(run crw RUN_GOAL_JUDGE_MODELS=3)"
 expect "restoring the requirement allows again" 0 "$(run crw)"

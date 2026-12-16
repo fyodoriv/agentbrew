@@ -162,7 +162,7 @@ has "only a high-severity blocker caps a rubric line" "$PROMPT_SH" "Only a high-
 has "every listed fix has a severity and a check" "$PROMPT_SH" "Every fix you list, at any score, names its severity"
 has "a later round adds deductions only for regressions" "$PROMPT_SH" "add a new deduction only for a regression or for code that changed since"
 has "an unfinished check is unverified, not a deduction" "$PROMPT_SH" "is unverified, not a deduction"
-has "a judge keeps one role for the whole goal" "$PROMPT_SH" 'basename "$CONTRACT" .contract.md | cksum'
+has "a judge keeps one role for the whole goal" "$PROMPT_SH" 'read -r OFF _ <<<"$(printf '"'"'%s\n'"'"' "$NAME" | cksum)"'
 has "judged paths are frozen at goal start" "$PROMPT_SH" 'PATHS_FILE="${CONTRACT%.contract.md}.paths"'
 has "the overseer holds judges to their promise" "$OV" "Hold each judge to its earlier Path to \$MIN"
 has "the overseer lets only a high-severity blocker cap a score" "$OV" "Only a high-severity blocker caps a score"

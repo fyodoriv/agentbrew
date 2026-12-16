@@ -76,9 +76,27 @@ fi
 # A wrong token only yields a prompt the hook will not match.
 TOKEN="${GOAL_STATE_TOKEN:-}"
 [ -n "$TOKEN" ] || TOKEN="$(bash "$LIB/goal-state.sh" "$CONTRACT" "$JUDGE_DIR")" || exit 2
-JUDGES="$(sed -nE 's/^[-*_ ]*Judges:[*_ ]*(.*)$/\1/p' "$CONTRACT" | head -1 | tr ',' '\n' |
-  sed -E 's/^[[:space:]`]+//; s/[[:space:]`]+$//' | tr '[:upper:]' '[:lower:]')"
-grep -qxF -- "$ID" <<<"$JUDGES" ||
+# One awk pass reads the Judges: and Judged paths: lines (issue #1410: a
+# process per step made every Stop slow). It prints the judge ids in lower
+# case (empty items kept, so each judge keeps its place on the line), a \036
+# line, then each judged path with ~ expanded as "- <path>".
+LISTS="$(awk -v home="$HOME" '
+  function items(v, paths,  n, a, i, x, out) { n = split(v, a, ","); out = ""
+    for (i = 1; i <= n; i++) { x = a[i]; sub(/^[[:space:]`]+/, "", x); sub(/[[:space:]`]+$/, "", x)
+      if (!paths) x = tolower(x)
+      else if (x == "") continue
+      else { if (substr(x, 1, 1) == "~") x = home substr(x, 2); x = "- " x }
+      out = out x "\n" }
+    return out }
+  !jd && match($0, /^[-*_ ]*Judges:[*_ ]*/) { j = items(substr($0, RLENGTH + 1), 0); jd = 1 }
+  !pd && match($0, /^[-*_ ]*Judged paths:[*_ ]*/) { p = items(substr($0, RLENGTH + 1), 1); pd = 1 }
+  END { printf "%s\036\n%s", j, p }' "$CONTRACT")"
+JUDGES="${LISTS%%$'\036'*}"
+while [ "${JUDGES%$'\n'}" != "$JUDGES" ]; do JUDGES="${JUDGES%$'\n'}"; done
+POS=""
+n=0
+while IFS= read -r l; do n=$((n + 1)); [ "$l" = "$ID" ] && { POS="$n"; break; }; done <<<"$JUDGES"
+[ -n "$POS" ] ||
   { echo "goal-judge-prompt: '$ID' is not on the contract's Judges: line" >&2; exit 2; }
 
 FILE="$JUDGE_DIR/$ID.md"
@@ -91,7 +109,7 @@ CONTRACT_SHA="${GOAL_CONTRACT_SHA:-}"
 [ -n "$CONTRACT_SHA" ] || CONTRACT_SHA="$(bash "$LIB/goal-state.sh" --file-sha "$CONTRACT")" || exit 2
 OWNER_FILE="${CONTRACT%.contract.md}.owner.md"
 OWNER_TEXT="(no owner file; judge against the contract only)"
-[ "$OWNER_FILE" != "$CONTRACT" ] && [ -f "$OWNER_FILE" ] && OWNER_TEXT="$(cat "$OWNER_FILE")"
+[ "$OWNER_FILE" != "$CONTRACT" ] && [ -f "$OWNER_FILE" ] && OWNER_TEXT="$(<"$OWNER_FILE")"
 # A review role per judge, from the session id and the judge's place on the
 # Judges: line, so the three angles differ, the runner cannot pick them, and a
 # judge keeps one role for every round of the goal (re-judges compare like
@@ -99,11 +117,12 @@ OWNER_TEXT="(no owner file; judge against the contract only)"
 ROLES=("Refuter: assume the work is wrong; try to break each claim by running it, and score only what survives."
   "Spec auditor: check each owner word and each done-when criterion against the work, one by one, and score the gaps."
   "First-time user: follow the docs as a newcomer would, run each step, and score every step that fails or confuses.")
-POS="$(grep -nxF -- "$ID" <<<"$JUDGES" | head -1 | cut -d: -f1)"
-OFF="$(basename "$CONTRACT" .contract.md | cksum | cut -d' ' -f1)"
+NAME="${CONTRACT##*/}"
+[ "$NAME" = .contract.md ] || NAME="${NAME%.contract.md}"
+read -r OFF _ <<<"$(printf '%s\n' "$NAME" | cksum)"
 ROLE="${ROLES[$(((POS + OFF) % 3))]}"
-PATHS="$(sed -nE 's/^[-*_ ]*Judged paths:[*_ ]*(.*)$/\1/p' "$CONTRACT" | head -1 | tr ',' '\n' |
-  sed -E 's/^[[:space:]`]+//; s/[[:space:]`]+$//' | sed '/^$/d' | sed "s|^~|$HOME|; s/^/- /")"
+PATHS="${LISTS#*$'\036'}"
+PATHS="${PATHS#$'\n'}"
 # The judged paths can grow but never shrink during a goal: the first prompt
 # after the /goal hook writes the owner file saves them next to it
 # (goal-scoped state file). Each later prompt re-reads the contract line and
@@ -115,12 +134,14 @@ PATHS_FILE="${CONTRACT%.contract.md}.paths"
 if [ "$OWNER_FILE" != "$CONTRACT" ] && [ -f "$OWNER_FILE" ]; then
   contract_paths="$PATHS"
   if [ -s "$PATHS_FILE" ] && [ ! "$OWNER_FILE" -nt "$PATHS_FILE" ]; then
-    PATHS="$(printf '%s\n%s\n' "$(cat "$PATHS_FILE")" "$PATHS" | awk 'NF && !seen[$0]++')"
+    PATHS="$(printf '%s\n%s\n' "$(<"$PATHS_FILE")" "$PATHS" | awk 'NF && !seen[$0]++')"
     if [ "$PATHS" != "$contract_paths" ]; then
       printf 'goal-judge-prompt: using frozen judged paths from %s\n' "$PATHS_FILE" >&2
     fi
   fi
-  [ -z "$PATHS" ] || [ "$PATHS" = "$(cat "$PATHS_FILE" 2>/dev/null)" ] || printf '%s\n' "$PATHS" >"$PATHS_FILE" 2>/dev/null || true
+  saved=""
+  [ ! -f "$PATHS_FILE" ] || { saved="$(<"$PATHS_FILE")"; } 2>/dev/null
+  [ -z "$PATHS" ] || [ "$PATHS" = "$saved" ] || printf '%s\n' "$PATHS" >"$PATHS_FILE" 2>/dev/null || true
 fi
 
 cat <<EOF

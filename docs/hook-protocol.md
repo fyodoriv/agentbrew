@@ -1048,6 +1048,16 @@ still the released commit. See the README "Releases" section.
    does this: `--list` names its groups, `bash
    hooks/checks/goal-judges-before-stop.test.sh round9 codex` runs only those,
    and `GOAL_JUDGES_TEST_JOBS=<n>` caps how many groups run at once.
+   The slowest group sets the run time, so keep the groups about equal: split
+   a group that grows at a `goal <session>` line, and list the slowest groups
+   first. Each process start costs about 10 ms on a Mac with the dotfiles
+   shims, so a fixture or hook that runs often should start few processes:
+   one awk pass instead of a `sed | wc | tr` chain, and shell expansion for
+   short strings.
+   To read several awk values at once under `set -e`, end the awk output
+   with a `.` line: `$(...)` cuts trailing newlines, so in
+   `{ read -r a; read -r b; } <<<"$(awk ...)"` an empty last value makes
+   the last `read` fail and exit the hook.
 
 5. If the hook replaces an advisory rule, file or update the follow-up task that
    removes the now-deterministic prose rule after the hook has been stable.

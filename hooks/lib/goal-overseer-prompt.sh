@@ -43,19 +43,33 @@ TOKEN="${GOAL_STATE_TOKEN:-}"
 [ -n "$TOKEN" ] || TOKEN="$(bash "$LIB/goal-state.sh" "$CONTRACT" "$JUDGE_DIR")" || exit 2
 CONTRACT_SHA="${GOAL_CONTRACT_SHA:-}"
 [ -n "$CONTRACT_SHA" ] || CONTRACT_SHA="$(bash "$LIB/goal-state.sh" --file-sha "$CONTRACT")" || exit 2
-JUDGES="$(sed -nE 's/^[-*_ ]*Judges:[*_ ]*(.*)$/\1/p' "$CONTRACT" | head -1 | tr ',' '\n' |
-  sed -E 's/^[[:space:]`]+//; s/[[:space:]`]+$//' | sed '/^$/d' | tr '[:upper:]' '[:lower:]')"
+# One awk pass reads the Judges: and Judged paths: lines (issue #1410: a
+# process per step made every Stop slow): the judge ids in lower case, a
+# \036 line, then each judged path with ~ expanded as "- <path>".
+LISTS="$(awk -v home="$HOME" '
+  function items(v, paths,  n, a, i, x, out) { n = split(v, a, ","); out = ""
+    for (i = 1; i <= n; i++) { x = a[i]; sub(/^[[:space:]`]+/, "", x); sub(/[[:space:]`]+$/, "", x)
+      if (x == "") continue
+      if (!paths) x = tolower(x)
+      else { if (substr(x, 1, 1) == "~") x = home substr(x, 2); x = "- " x }
+      out = out x "\n" }
+    return out }
+  !jd && match($0, /^[-*_ ]*Judges:[*_ ]*/) { j = items(substr($0, RLENGTH + 1), 0); jd = 1 }
+  !pd && match($0, /^[-*_ ]*Judged paths:[*_ ]*/) { p = items(substr($0, RLENGTH + 1), 1); pd = 1 }
+  END { printf "%s\036\n%s", j, p }' "$CONTRACT")"
+JUDGES="${LISTS%%$'\036'*}"
+JUDGES="${JUDGES%$'\n'}"
 OWNER_FILE="${CONTRACT%.contract.md}.owner.md"
 OWNER_TEXT="(no owner file; judge against the contract only)"
-[ "$OWNER_FILE" != "$CONTRACT" ] && [ -f "$OWNER_FILE" ] && OWNER_TEXT="$(cat "$OWNER_FILE")"
-PATHS="$(sed -nE 's/^[-*_ ]*Judged paths:[*_ ]*(.*)$/\1/p' "$CONTRACT" | head -1 | tr ',' '\n' |
-  sed -E 's/^[[:space:]`]+//; s/[[:space:]`]+$//' | sed '/^$/d' | sed "s|^~|$HOME|; s/^/- /")"
+[ "$OWNER_FILE" != "$CONTRACT" ] && [ -f "$OWNER_FILE" ] && OWNER_TEXT="$(<"$OWNER_FILE")"
+PATHS="${LISTS#*$'\036'}"
+PATHS="${PATHS#$'\n'}"
 # Use the judged paths the judge prompt froze (goal-judge-prompt.sh) plus any
 # the contract added since, so a contract edited mid-goal cannot narrow what
 # the overseer checks, and new evidence still reaches it.
 PATHS_FILE="${CONTRACT%.contract.md}.paths"
 if [ "$OWNER_FILE" != "$CONTRACT" ] && [ -f "$OWNER_FILE" ] && [ -s "$PATHS_FILE" ] && [ ! "$OWNER_FILE" -nt "$PATHS_FILE" ]; then
-  PATHS="$(printf '%s\n%s\n' "$(cat "$PATHS_FILE")" "$PATHS" | awk 'NF && !seen[$0]++')"
+  PATHS="$(printf '%s\n%s\n' "$(<"$PATHS_FILE")" "$PATHS" | awk 'NF && !seen[$0]++')"
 fi
 
 if [ "$SRC" = "-" ]; then

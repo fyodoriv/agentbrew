@@ -376,7 +376,9 @@ SEL=""
 # differs (whitespace aside), so the runner's prompts and the hook's agree.
 # This runs before any early allow: the runner builds judge prompts while
 # the retro still says in progress.
-G_OWNER="$(printf '%s\n' "$G_ROW" | awk -F'\t' '$1=="G" && !d {print $3; d=1}' | hook_jq -Rr '@base64d' 2>/dev/null || true)"
+G_OWNER=""
+[ -z "$G_ROW" ] ||
+  G_OWNER="$(printf '%s\n' "$G_ROW" | awk -F'\t' '$1=="G" && !d {print $3; d=1}' | hook_jq -Rr '@base64d' 2>/dev/null || true)"
 if [ "$G_ACTIVE" = 1 ] && [ -n "$G_OWNER" ]; then
   norm_ws() { tr -s '[:space:]' ' ' | sed -E 's/^ //; s/ $//'; }
   [ -f "$OWNER" ] && [ "$(norm_ws <"$OWNER")" = "$(printf '%s' "$G_OWNER" | norm_ws)" ] ||
@@ -402,6 +404,9 @@ count() { local n=0; [ -f "$1" ] && n="$(cat "$1" 2>/dev/null || echo 0)"; case 
 PROBLEMS=""
 SEP=$'\036'
 add() { PROBLEMS="$PROBLEMS$SEP$1"; }
+# NL = the number of non-empty lines in $1, counted in this shell: a
+# sed|wc|tr pipeline per count made every Stop slow (issue #1410).
+nlines() { local l; NL=0; while IFS= read -r l; do [ -z "$l" ] || NL=$((NL + 1)); done <<<"$1"; }
 
 if [ -f "$CONTRACT" ]; then
   JUDGES="$(sed -nE 's/^[-*_ ]*Judges:[*_ ]*(.*)$/\1/p' "$CONTRACT" | head -1 | tr ',' '\n' |
@@ -409,7 +414,7 @@ if [ -f "$CONTRACT" ]; then
 else
   JUDGES=""
 fi
-NJ="$(printf '%s\n' "$JUDGES" | sed '/^$/d' | wc -l | tr -d ' ')"
+nlines "$JUDGES"; NJ="$NL"
 TOKEN=""
 ENDED_NOTE=""
 CANON="{}"
@@ -484,8 +489,16 @@ fi
 parse "$CANON"
 # An unofficial judge run (practice) uses up one round of the cap, so a
 # false match costs a round, not the goal.
-UROWS="$(printf '%s\n' "$ROWS" | awk -F'\t' '$1=="U"' | wc -l | tr -d ' ')"
-RUNNING="$(printf '%s\n' "$ROWS" | awk -F'\t' '$1=="R" && !d {print $2; d=1}')"
+# One awk pass for the row counts and first values used below (issue #1410):
+# unofficial runs (U), the running judges (first R), results with more than
+# one verdict (M), and the runner's model family (first T). The last "."
+# line keeps an empty value's line: $(...) cuts trailing newlines.
+{ IFS= read -r UROWS; IFS= read -r RUNNING; IFS= read -r MROWS; IFS= read -r RUNNER; } <<<"$(printf '%s\n' "$ROWS" | awk -F'\t' '
+  $1=="U" { u++ }
+  $1=="M" { m++ }
+  $1=="R" && !r { rv = $2; r = 1 }
+  $1=="T" && !t { tv = $2; t = 1 }
+  END { print u + 0; print rv; print m + 0; print tv; print "." }')"
 case "$RUNNING" in "" | *[!0-9]*) RUNNING=0 ;; esac
 if [ "$RUNNING" -gt 0 ]; then
   waits="$(count "$WAITS")"
@@ -542,8 +555,8 @@ NR_ROUNDS=$((NR_ROUNDS + UROWS))
 [ "$NR_ROUNDS" -gt "$ROUNDS" ] &&
   add "this goal used $NR_ROUNDS judging rounds ($UROWS of them unofficial: a judge call without the prompt header, or claude -p/codex exec/ollama run in Bash, whose result holds a verdict); the cap is $ROUNDS (more rounds farm for a lucky score and burn tokens); do not judge again or ask for more rounds: file one task per unmet judge finding (each overseer blocker and open Path to $MIN item) in the repo's task backend, after a duplicate search, each with Hypothesis, Measurement, Success, Pivot and Anchor, then write Goal result: partly met (N tasks filed: <ids>) in the retro and continue"
 if [ -n "$PROWS" ]; then
-  FIRST_STATE="$(printf '%s\n' "$PROWS" | awk -F'\t' 'NR==1{print $5}')"
-  LAST_STATE="$(printf '%s\n' "$PROWS" | awk -F'\t' '{s=$5} END{print s}')"
+  { IFS= read -r FIRST_STATE; IFS= read -r LAST_STATE; IFS= read -r FIRST_CONTRACT; } <<<"$(printf '%s\n' "$PROWS" |
+    awk -F'\t' 'NR==1 { f = $5; c = $6 } { s = $5 } END { print f; print s; print c; print "." }')"
   [ -z "$TOKEN" ] || [ "$LAST_STATE" = "$TOKEN" ] ||
     add "the latest judging round was on state $LAST_STATE, not the current state $TOKEN; only the latest round counts, so judge all again"
   # The contract (with its Judges: line) freezes at the first round; a
@@ -552,13 +565,13 @@ if [ -n "$PROWS" ]; then
   EXTRA="$(printf '%s\n' "$FIRST_SET" | { grep -vxF -f <(printf '%s\n' "$JUDGES") || true; } | tr '\n' ' ')"
   [ -z "${EXTRA// /}" ] ||
     add "the first round judged ${EXTRA}which the contract's Judges: line no longer names; keep the first panel"
-  FIRST_CONTRACT="$(printf '%s\n' "$PROWS" | awk -F'\t' 'NR==1{print $6}')"
   [ -z "$FIRST_CONTRACT" ] || [ "$FIRST_CONTRACT" = "$NOW_CONTRACT" ] ||
     add "the goal contract changed after the first round; judge against the contract you started with"
   while IFS= read -r id; do
     [ -n "$id" ] && [ -f "$JUDGE_DIR/$id.md" ] || continue
     first="$(printf '%s\n' "$PROWS" | awk -F'\t' -v j="$id" '$3==j && !d {print $4; d=1}')"
-    now="$(printf '%s' "$RUBRIC_SHAS" | awk -v j="$id" '$1==j && !d {print $2; d=1}')"
+    now=""
+    while read -r j v _; do if [ "$j" = "$id" ]; then now="$v"; break; fi; done <<<"$RUBRIC_SHAS"
     [ -z "$first" ] || [ "$first" = "$now" ] ||
       add "$id's rubric changed after its first round; put rubric changes in ## Calibration and merge them at the next goal"
   done <<<"$JUDGES"
@@ -566,7 +579,6 @@ fi
 
 # One row per tool_use id (a notification can appear in two row types).
 VROWS="$(printf '%s\n' "$ROWS" | awk -F'\t' '$1=="V" && !seen[$2]++')"
-MROWS="$(printf '%s\n' "$ROWS" | awk -F'\t' '$1=="M"' | wc -l | tr -d ' ')"
 [ "$MROWS" -gt 0 ] && add "$MROWS result(s) held more than one verdict block and count for none"
 
 USED_FAMILIES=""
@@ -583,7 +595,6 @@ done <<<"$(printf '%s\n' "$PROWS" | awk -F'\t' '$3 != "" { k = $3 " " $5; n[k]++
 # practice under another name.
 ODD="$(printf '%s\n' "$PROWS" | awk -F'\t' '$3 != "" {print $3}' | LC_ALL=C sort -u | { grep -vxF -f <(printf '%s\n' "$JUDGES") || true; } | tr '\n' ' ')"
 [ -z "${ODD// /}" ] || add "judge calls named ${ODD}which the contract's Judges: line does not list; judge only the contract's judges"
-RUNNER="$(printf '%s\n' "$ROWS" | awk -F'\t' '$1=="T" && !d {print $2; d=1}')"
 RUNNER_JUDGES=0
 LOWEST=""
 MISSING=""
@@ -592,7 +603,7 @@ if [ -n "$TOKEN" ]; then
     [ -n "$id" ] || continue
     cache="$JUDGE_DIR/$id.md"
     mine="$(printf '%s\n' "$VROWS" | awk -F'\t' -v j="$id" -v t="$TOKEN" '$3==j && $6==t')"
-    n="$(printf '%s\n' "$mine" | sed '/^$/d' | wc -l | tr -d ' ')"
+    nlines "$mine"; n="$NL"
     case " $RELAUNCHED " in *" $id "*) continue ;; esac
     if [ "$n" -eq 0 ]; then
       MISSING="$MISSING $id"; continue
@@ -623,7 +634,8 @@ if [ -n "$TOKEN" ]; then
       add "$id's calibration line for state $TOKEN states a score other than $score/10; keep only the verdict's score there"
   done <<<"$JUDGES"
   [ -n "$MISSING" ] && add "no verdict for the current state $TOKEN from:$MISSING"
-  NF="$(printf '%s\n' $USED_FAMILIES | sed '/^$/d' | wc -l | tr -d ' ')"
+  NF=0
+  for f in $USED_FAMILIES; do NF=$((NF + 1)); done
   [ -n "$SCORES" ] && [ "$NF" -lt "$MODELS" ] &&
     add "judges used $NF model family(ies) ($USED_FAMILIES ); use at least $MODELS: give each judge a different cheap Agent model ($ALLOWED)"
   [ -n "$SCORES" ] && [ "$RUNNER_JUDGES" -gt 0 ] &&
@@ -635,7 +647,7 @@ if [ -n "$TOKEN" ]; then
   OID=""
   if [ -z "$MISSING" ] && [ -n "$SCORES" ]; then
     OROWS="$(printf '%s\n' "$ROWS" | awk -F'\t' -v t="$TOKEN" '$1=="O" && $3==t')"
-    no="$(printf '%s\n' "$OROWS" | sed '/^$/d' | wc -l | tr -d ' ')"
+    nlines "$OROWS"; no="$NL"
     if [ "$no" -eq 0 ]; then
       add "no overseer ran on state $TOKEN; print its prompt with \`$OVERSEER_CMD\` and pass it unchanged as the prompt of one fresh Agent call on a cheap model ($ALLOWED)"
     elif [ "$no" -gt 1 ]; then

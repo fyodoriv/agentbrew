@@ -69,6 +69,7 @@ vi.mock("./index-source.js", async (importOriginal) => {
   return {
     ...original,
     getSourceCachePath: vi.fn(),
+    isSourceFailed: vi.fn(original.isSourceFailed),
     scanDirectoryForSkills: vi.fn(original.scanDirectoryForSkills),
   };
 });
@@ -134,7 +135,7 @@ import { formatSuggestion } from "../suggest.js";
 import { delegateMcpClientEdit, delegateMcpInstall, delegateMcpNew, readMcpmServer } from "../sync/mcp-delegate.js";
 import { addMcpServer } from "../sync/mcp-sync.js";
 import { isBuiltInSkill } from "./builtin-skill.js";
-import { getSourceCachePath, scanDirectoryForSkills } from "./index-source.js";
+import { getSourceCachePath, isSourceFailed, scanDirectoryForSkills } from "./index-source.js";
 import { flushInstallSummary, install, RULES_REFRESH_HINT_COMMAND } from "./install.js";
 import { resetSourceFallbackAnnounced } from "./install-skill.js";
 import { mockSkillCacheExists } from "./mock-skill-cache-exists.js";
@@ -1541,18 +1542,97 @@ describe("installRecommended", () => {
     existsSpy.mockRestore();
   });
 
-  it("installs recommended cli tools alongside skills and mcp servers", async () => {
-    mockLoadState.mockReturnValue(makeState());
-    const existsSpy = vi.spyOn(await import("node:fs"), "existsSync").mockReturnValue(false);
-    await install(undefined, { recommended: true });
-    const logs = [
-      ...(console.log as ReturnType<typeof vi.fn>).mock.calls,
-      ...(console.error as ReturnType<typeof vi.fn>).mock.calls,
-    ]
-      .flat()
-      .join(" ");
-    expect(logs).toContain("Recommended setup complete");
-    existsSpy.mockRestore();
+  describe("banner after a failed item (agentbrew#2025)", () => {
+    const recommendedSkill = (source: string) => ({
+      name: "fail-skill",
+      description: "Skill whose source fails",
+      category: "testing",
+      source,
+      recommended: true,
+    });
+    const recommendedTool = {
+      name: "fail-tool",
+      description: "CLI tool",
+      category: "testing",
+      commands: ["fail-cmd"],
+      recommended: true,
+    };
+
+    async function runRecommended(existsSync: (path: string) => boolean) {
+      mockLoadState.mockReturnValue(makeState());
+      const existsSpy = vi.spyOn(await import("node:fs"), "existsSync");
+      existsSpy.mockImplementation((path) => existsSync(String(path)));
+      const previousExitCode = process.exitCode;
+      process.exitCode = 0;
+      try {
+        await install(undefined, { recommended: true });
+        const logs = [
+          ...(console.log as ReturnType<typeof vi.fn>).mock.calls,
+          ...(console.error as ReturnType<typeof vi.fn>).mock.calls,
+        ]
+          .flat()
+          .join(" ");
+        return { logs, exitCode: process.exitCode };
+      } finally {
+        process.exitCode = previousExitCode;
+        existsSpy.mockRestore();
+      }
+    }
+
+    it("names the skill and exits 1 when its source fetch fails", async () => {
+      mockLoadCatalog.mockReturnValue({
+        skills: [recommendedSkill("owner/unreachable")],
+        mcp_servers: [],
+        rules: [],
+        cli_tools: [],
+      });
+      mockGetSourceCachePath.mockReturnValue(undefined);
+      const { logs, exitCode } = await runRecommended(() => false);
+      expect(logs).not.toContain("Recommended setup complete");
+      expect(logs).toContain("Recommended setup incomplete");
+      expect(logs).toContain("fail-skill");
+      expect(exitCode).toBe(1);
+    });
+
+    it("names the skill and exits 1 when its source already failed", async () => {
+      mockLoadCatalog.mockReturnValue({
+        skills: [recommendedSkill("owner/dead")],
+        mcp_servers: [],
+        rules: [],
+        cli_tools: [],
+      });
+      const realIsSourceFailed = vi.mocked(isSourceFailed).getMockImplementation();
+      vi.mocked(isSourceFailed).mockImplementation((url) => url === "owner/dead");
+      try {
+        const { logs, exitCode } = await runRecommended(() => false);
+        expect(logs).toContain("skipped (source unreachable)");
+        expect(logs).not.toContain("Recommended setup complete");
+        expect(logs).toContain("Recommended setup incomplete");
+        expect(logs).toContain("fail-skill");
+        expect(exitCode).toBe(1);
+      } finally {
+        if (realIsSourceFailed) vi.mocked(isSourceFailed).mockImplementation(realIsSourceFailed);
+      }
+    });
+
+    it("names the CLI tool and exits 1 when its command folder is missing", async () => {
+      mockLoadCatalog.mockReturnValue({ skills: [], mcp_servers: [], rules: [], cli_tools: [recommendedTool] });
+      const { logs, exitCode } = await runRecommended(() => false);
+      expect(logs).toContain("Command files not found for 'fail-tool'");
+      expect(logs).not.toContain("Recommended setup complete");
+      expect(logs).toContain("Recommended setup incomplete");
+      expect(logs).toContain("fail-tool");
+      expect(exitCode).toBe(1);
+    });
+
+    it("prints the banner and keeps exit 0 when every item installs", async () => {
+      mockLoadCatalog.mockReturnValue({ skills: [], mcp_servers: [], rules: [], cli_tools: [recommendedTool] });
+      const { logs, exitCode } = await runRecommended((path) => path.includes("cli-commands/fail-tool"));
+      expect(mockWriteFileAtomicSync).toHaveBeenCalled();
+      expect(logs).toContain("Recommended setup complete");
+      expect(logs).not.toContain("Recommended setup incomplete");
+      expect(exitCode).toBe(0);
+    });
   });
 
   it("installs recommended rules and reports status when shared-rules.md exists", async () => {

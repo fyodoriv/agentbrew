@@ -255,7 +255,7 @@ agentbrew skills coverage --builtins      # require in-repo skill eval coverage
 agentbrew skills validate                 # check SKILL.md frontmatter and body (exit 1 on errors)
 ```
 
-If a catalog install reports that setup is missing, it exits with status 1. Run `agentbrew init` before you retry. If a rule install reports that shared rules are missing, run `agentbrew rules init` first.
+If a catalog install reports that setup is missing, it exits with status 1. Run `agentbrew init` before you retry. If any item of `install --recommended` fails, the run names the failed items instead of printing `✓ Recommended setup complete.`, and it exits with status 1. A catalog CLI tool whose command folder is missing also exits with status 1. If a rule install reports that shared rules are missing, run `agentbrew rules init` first.
 
 The first `agentbrew rules init` can seed shared rules from an existing agent’s rules file. Review `~/.config/agentbrew/shared-rules.md` before you deploy it to other agents.
 

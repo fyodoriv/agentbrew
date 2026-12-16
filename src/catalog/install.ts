@@ -593,15 +593,50 @@ function logPendingRecommended(pending: PendingRecommended): void {
   console.log();
 }
 
-async function installPendingRecommended(items: RecommendedItems, pending: PendingRecommended): Promise<void> {
-  for (const skill of items.skills) await installSkill(skill, installSummary);
-  for (const server of pending.mcp) await installMcpServer(server);
-  for (const tool of pending.cliTools) await installCliTool(tool);
+/** Total skills skipped in this run because their source already failed. */
+function failedSourceSkipCount(): number {
+  let total = 0;
+  for (const count of installSummary.failedSourceSkips.values()) total += count;
+  return total;
+}
+
+/**
+ * Run one recommended installer and return true when it failed.
+ *
+ * Installers report a failure in two ways: `cliError` sets
+ * `process.exitCode`, and a skill from an already-failed source only adds to
+ * `failedSourceSkips`. The exit code is cleared before the run so an earlier
+ * failure is not blamed on this item. It is restored (or set to 1) after.
+ */
+async function recommendedItemFailed(run: () => Promise<void>): Promise<boolean> {
+  const priorExitCode = process.exitCode;
+  const priorSkips = failedSourceSkipCount();
+  let failed = false;
+  process.exitCode = undefined;
+  try {
+    await run();
+    failed = Number(process.exitCode ?? 0) !== 0 || failedSourceSkipCount() > priorSkips;
+  } finally {
+    process.exitCode = failed ? 1 : priorExitCode;
+  }
+  return failed;
+}
+
+/** Install every pending recommended item. Returns the names of the items that failed. */
+async function installPendingRecommended(items: RecommendedItems, pending: PendingRecommended): Promise<string[]> {
+  const failed: string[] = [];
+  const track = async (name: string, run: () => Promise<void>): Promise<void> => {
+    if (await recommendedItemFailed(run)) failed.push(name);
+  };
+  for (const skill of items.skills) await track(skill.name, () => installSkill(skill, installSummary));
+  for (const server of pending.mcp) await track(server.name, () => installMcpServer(server));
+  for (const tool of pending.cliTools) await track(tool.name, () => installCliTool(tool));
 
   if (pending.rules.length > 0) {
     console.log(chalk.bold("\nRules\n"));
     for (const rule of pending.rules) logRuleStatus(rule, addRuleToSharedRules(rule));
   }
+  return failed;
 }
 
 function printRuleDiff(before: string, after: string): void {
@@ -661,8 +696,15 @@ async function installRecommended(catalog: Catalog, dryRun = false, refreshRules
   // the summary-line message ("N skills already installed") still fires.
   // MCP / CLI tools / rules only get invoked for pending entries because
   // the underlying installers are unconditionally chatty when called.
-  await installPendingRecommended(items, pending);
+  const failed = await installPendingRecommended(items, pending);
 
   flushInstallSummary();
+  if (failed.length > 0) {
+    // Never print the success banner after a failed item (agentbrew#2025).
+    process.exitCode = 1;
+    console.error(chalk.red(`\n✗ Recommended setup incomplete. ${failed.length} item(s) failed: ${failed.join(", ")}`));
+    console.log(chalk.dim("  Fix the errors above, then run `agentbrew install --recommended` again.\n"));
+    return;
+  }
   console.log(chalk.bold("\n✓ Recommended setup complete.\n"));
 }

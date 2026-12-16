@@ -65,6 +65,7 @@ import {
 } from "./agentfile.js";
 import { loadCatalog } from "./catalog/types.js";
 import { loadState, requireState, saveState } from "./state.js";
+import type { AgentBrewState } from "./types.js";
 
 const mockLoadCatalog = vi.mocked(loadCatalog);
 const mockRequireState = vi.mocked(requireState);
@@ -762,6 +763,43 @@ describe("applyAgentfile — defaultModel", () => {
     const result = applyAgentfile(tmpDir, { quiet: true });
     expect(result?.defaultModelUpdated).toBe(true);
     expect(state.defaultEffort).toBe("medium");
+  });
+});
+
+describe("Agentfile aiderReadSkills", () => {
+  beforeEach(() => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  it("keeps skill folder names and drops paths and non-strings", () => {
+    const result = parseAgentfile("aiderReadSkills: [handoff, analyze, ../etc, a/b, 42]\n");
+    expect(result.aiderReadSkills).toEqual(["handoff", "analyze"]);
+  });
+
+  it("merges overlays in file order without duplicates", () => {
+    const basePath = join(tmpDir, "base.Agentfile.yaml");
+    const overlayPath = join(tmpDir, "overlay.Agentfile.yaml");
+    writeFileSync(basePath, "aiderReadSkills: [handoff]\n");
+    writeFileSync(overlayPath, "aiderReadSkills: [handoff, analyze]\n");
+    expect(parseAgentfile(mergeAgentfiles([basePath, overlayPath])).aiderReadSkills).toEqual(["handoff", "analyze"]);
+  });
+
+  it("sets state when present, keeps it when the key is absent, and clears it on []", () => {
+    const state: AgentBrewState = { agents: [], sources: [], mcpServers: [], catalogVersion: "0.1.0" };
+    mockLoadState.mockReturnValue(state);
+    writeFileSync(join(tmpDir, "Agentfile"), "aiderReadSkills: [handoff, analyze]\n");
+    applyAgentfile(tmpDir, { quiet: true });
+    expect(state.aiderReadSkills).toEqual(["handoff", "analyze"]);
+    expect(mockSaveState).toHaveBeenCalledTimes(1);
+
+    writeFileSync(join(tmpDir, "Agentfile"), "mcp:\n  - context7\n");
+    applyAgentfile(tmpDir, { quiet: true });
+    expect(state.aiderReadSkills).toEqual(["handoff", "analyze"]);
+
+    writeFileSync(join(tmpDir, "Agentfile"), "aiderReadSkills: []\n");
+    applyAgentfile(tmpDir, { quiet: true });
+    expect(state.aiderReadSkills).toEqual([]);
   });
 });
 

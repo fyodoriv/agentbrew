@@ -448,6 +448,14 @@ reports its lowest score and blocks a claim of success. Fix the work
 before spending another round. The same score limits and overseer
 adjustments apply to both rounds.
 
+The `gs3-` token starts with a code hash and ends with the full state hash.
+The code hash skips `//` and `/* … */` comments and unquoted whitespace in
+C-like sources such as TypeScript and Rust. In shell and plain text it
+skips `#` comments and blank lines, trims indentation and keeps spaces
+between arguments. Markdown headings and shebangs still count. This is a
+text comparison. It can misread multiline strings and significant indentation.
+Older tokens have no code hash to compare.
+
 Each judge call's prompt must equal the
 output of `hooks/lib/goal-judge-prompt.sh <contract> <id>` (no added text)
 and must leave `subagent_type` out or set it to `general-purpose` (no

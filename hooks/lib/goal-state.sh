@@ -2,14 +2,14 @@
 # agentbrew/hooks/lib/goal-state.sh
 #
 # Prints the state token a goal judge verdict must carry, for example
-# `gs2-3f9a0c41d2e8b7a6`. goal-judges-before-stop recomputes it at Stop, so a
+# `gs3-3f9a0c41d2e8b7a6aa11bb22cc33dd44`. goal-judges-before-stop recomputes it at Stop, so a
 # verdict counts only for the exact state it judged.
 #
 # Usage: bash goal-state.sh <contract path> [judge dir]
 #        bash goal-state.sh --rubric-sha <judge file>   (16 hex of the rubric)
 #        bash goal-state.sh --file-sha <file>           (16 hex of the file)
 #
-# The token is a SHA-256 over:
+# The first half identifies the code across rounds. The full token covers:
 #   - the contract file (so its `Judges:` and `Judged paths:` lines are frozen),
 #   - each contract judge's rubric: its file up to the `## Calibration`
 #     heading (calibration notes may be added at any time),
@@ -143,24 +143,42 @@ while IFS= read -r p; do
   [ -e "${p/#\~/$HOME}" ] || { echo "goal-state: judged path missing: ${p/#\~/$HOME}" >&2; exit 2; }
 done <<<"$PATHS"
 
-WS_HASH='use strict; use Digest::SHA; local $/ = "\0"; my $d = Digest::SHA->new(256);
+# Hash both views in one file walk. Keep comments in the exact state so
+# judges still have to read edits. The code view only compares rounds.
+IFS= read -r -d '' WS_HASH <<'PERL' || true
+use strict;
+use Digest::SHA;
+local $/ = "\0";
+my $d = Digest::SHA->new(256);
+my $code = Digest::SHA->new(256);
 while (my $f = <STDIN>) { chomp $f;
   if (-d $f) { $d->add($f, "\0dir\n"); next; }
   next unless -f $f; open(my $h, "<:raw", $f) or next;
   my $c = do { local $/; <$h> }; close $h;
   $c =~ s/\r\n?/\n/g; $c =~ s/[ \t]+$//mg; $c =~ s/\s+\z//;
-  $d->add($f, "\0", (-x $f ? "x" : "-"), Digest::SHA::sha256_hex($c), "\n"); }
-print $d->hexdigest, "\n";'
-{
-  printf 'contract\n'; cat "$CONTRACT"
-  while IFS= read -r id; do
-    f="$JUDGE_DIR/$id.md"
-    printf '\njudge %s\n' "$id"
-    rubric "$f"
-  done <<<"$JUDGES"
+  my $mode = -x $f ? "x" : "-";
+  $d->add($f, "\0", $mode, Digest::SHA::sha256_hex($c), "\n");
+  unless ($c =~ /\0/) {
+    # Skip quoted strings. Keep shebangs, Markdown headings and shell
+    # argument boundaries. Only treat slash comments as such in C-like files.
+    my $quoted = qr/"(?:[^"\\\n]++|\\.)*+"|'(?:[^'\\\n]++|\\.)*+'|`(?:[^`\\\n]++|\\.)*+`/;
+    if ($f =~ /\.(?:[cm]?[jt]sx?|rs|go|c|cpp|h|java)$/i) {
+      $c =~ s{$quoted(*SKIP)(*F)|//[^\n]*|/\*.*?\*/|\s+}{}gs;
+    } elsif ($f !~ /\.(?:md|mdx|markdown)$/i) {
+      $c =~ s{$quoted(*SKIP)(*F)|(?<!\S)\#(?!\!)[^\n]*}{}g;
+    }
+    $c =~ s/^[ \t]+|[ \t]+$//mg;
+    $c =~ s/^\n//mg;
+    $c =~ s/\n+\z//;
+    $c =~ s/$quoted(*SKIP)(*F)|[ \t]+/ /g;
+  }
+  $code->add($f, "\0", $mode, Digest::SHA::sha256_hex($c), "\n") if length $c;
+}
+print $d->hexdigest, " ", $code->hexdigest, "\n";
+PERL
+HASHES="$(
   while IFS= read -r p; do
     p="${p/#\~/$HOME}"
-    printf '\npath %s\n' "$p"
     if [ -d "$p" ] && git -C "$p" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
       # Tracked, untracked, and ignored files (an ignored folder counts by
       # name only: node_modules is too big to hash on every Stop).
@@ -170,4 +188,14 @@ print $d->hexdigest, "\n";'
       find "$p" -type f -not -path '*/.git/*' -print0 2>/dev/null | LC_ALL=C sort -z | perl -e "$WS_HASH"
     fi
   done <<<"$PATHS"
-} | sha | cut -c1-16 | sed 's/^/gs2-/'
+)" || exit 2
+CODE="$(printf '%s\n' "$HASHES" | cut -d' ' -f2 | sha | cut -c1-16)" || exit 2
+{
+  printf 'contract\n'; cat "$CONTRACT"
+  while IFS= read -r id; do
+    f="$JUDGE_DIR/$id.md"
+    printf '\njudge %s\n' "$id"
+    rubric "$f"
+  done <<<"$JUDGES"
+  printf '\npaths\n%s\n%s\n' "$PATHS" "$HASHES"
+} | sha | cut -c1-16 | sed "s/^/gs3-$CODE/"

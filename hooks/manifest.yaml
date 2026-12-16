@@ -271,7 +271,7 @@ hooks:
     defaultEnabled: false
 
   - id: selectors-pure
-    description: Block Write/Edit to selector files that add Date.now/fetch/Math.random/network calls
+    description: Block Write/Edit to selector files that add Date.now/new Date()/performance.now/fetch()/Math.random/network calls
     event: PreToolUse
     matcher: Write|Edit
     script: checks/selectors-pure.sh

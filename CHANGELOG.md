@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `selectors-pure` now checks `userSelectors.ts` and `*.selectors.js`
+  files, and blocks `new Date()` and `performance.now()`. It no longer
+  blocks test files under `__tests__/` or a state key named `fetch`
+  (`state.requests.fetch.status`); only a `fetch(` call counts (#1976).
+
 - `code-no-timestamps` no longer blocks test files, fixtures, `.mdx` or
   `.rst` files, or an Edit that only keeps a dated comment from
   `old_string`. A new dated comment in source code still blocks (#1971).

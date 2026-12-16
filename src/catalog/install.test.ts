@@ -1004,13 +1004,14 @@ describe("installSkill — built-in source", () => {
     expect(logs).toContain("already installed (skipped)");
   });
 
-  it("catalog next-task entry uses built-in source (not remote GitHub)", async () => {
-    // Restore real catalog to verify the actual catalog.yaml entry
+  it("catalog lists every tasks.md skill from tasksmd/tasks.md, not as built-in (#2295)", async () => {
+    // A built-in entry with no skill-plugins copy installs nothing on a new Mac,
+    // and a skill with no entry is never offered: both left agents without it.
     const { loadCatalog: realLoadCatalog } = await vi.importActual<typeof import("./types.js")>("./types.js");
     const catalog = realLoadCatalog();
-    const nextTask = catalog.skills.find((s) => s.name === "next-task");
-    expect(nextTask).toBeDefined();
-    expect(nextTask?.source).toBe("built-in");
+    for (const name of ["lint-tasks", "migrate", "next-task", "review-tasks", "setup", "task-ops"]) {
+      expect(catalog.skills.find((s) => s.name === name)?.source, name).toBe("tasksmd/tasks.md");
+    }
   });
 });
 

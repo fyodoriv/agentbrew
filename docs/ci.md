@@ -544,6 +544,11 @@ publish surface passes the strict no-internal-refs scrub:
 scripts/validate-public-release.sh
 ```
 
+The scrub fails on any `github.<name>.<tld>` host and any ticket-shaped key
+(`ABC-123`). It allows three look-alikes: the `github.example.com` placeholder,
+`UTF-8` (and `UTF-16`/`UTF-32`), and `SHA-256` (and the other SHA sizes). A
+real host or key on the same line still fails.
+
 ## Turn it off or on
 
 This is a repo setting; the owner decides.

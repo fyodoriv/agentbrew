@@ -93,6 +93,66 @@ describe("public release preflight repo check", () => {
     expect(packageJson.bugs).toBe("https://github.com/fyodoriv/agentbrew/issues");
   });
 
+  describe("validate-public-release scrub", () => {
+    const surfaceFiles = [
+      "README.md",
+      "SECURITY.md",
+      "CODE_OF_CONDUCT.md",
+      "scripts/release-on-need.mjs",
+      "package.json",
+    ];
+
+    function createValidatorFixture(): string {
+      const temporaryDirectory = createFixtureDirectory();
+      for (const file of surfaceFiles) {
+        cpSync(join(repoRoot, file), join(temporaryDirectory, file));
+      }
+      writeFakeCommand(temporaryDirectory, "npm", "#!/usr/bin/env bash\nexit 0\n");
+      return temporaryDirectory;
+    }
+
+    function runValidator(temporaryDirectory: string) {
+      return spawnSync("bash", [join(temporaryDirectory, "scripts", "validate-public-release.sh")], {
+        cwd: temporaryDirectory,
+        encoding: "utf-8",
+        env: isolatedScriptEnv(join(temporaryDirectory, "bin")),
+      });
+    }
+
+    function appendToReadme(temporaryDirectory: string, line: string) {
+      const readme = join(temporaryDirectory, "README.md");
+      writeFileSync(readme, `${readFileSync(readme, "utf-8")}\n${line}\n`);
+    }
+
+    it("passes on the current publish surface, which names C.UTF-8, SHA-256 and github.example.com", {
+      timeout: 15_000,
+    }, () => {
+      const temporaryDirectory = createValidatorFixture();
+      appendToReadme(temporaryDirectory, "Set LANG=C.UTF-8, hash with SHA-256 or SHA-1, see github.example.com.");
+
+      const result = runValidator(temporaryDirectory);
+
+      expect(result.stdout + result.stderr).toContain("publish surface scrub checks passed");
+      expect(result.status).toBe(0);
+    });
+
+    it.each([
+      ["a ticket key", "Fixed in PROJ-123."],
+      ["a GitHub Enterprise host", "Clone from https://github.acme.test/acme/repo."],
+      ["a ticket key next to an allowed name", "Uses C.UTF-8 since PROJ-42."],
+      ["a ticket key shaped like a hash name", "See SHA-42."],
+    ])("still fails on %s", { timeout: 15_000 }, (_label, line) => {
+      const temporaryDirectory = createValidatorFixture();
+      appendToReadme(temporaryDirectory, line);
+
+      const result = runValidator(temporaryDirectory);
+
+      expect(result.status).toBe(1);
+      expect(result.stdout).toContain("public publish surface still contains internal URLs or ticket keys");
+      expect(result.stdout).toContain(line);
+    });
+  });
+
   it("defaults the release validator to the configured public repo", () => {
     const content = readFileSync(join(repoRoot, "scripts", "validate-public-release.sh"), "utf-8");
 

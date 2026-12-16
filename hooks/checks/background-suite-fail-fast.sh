@@ -79,13 +79,21 @@ if [ -n "$wrap$flag" ] || [[ "${CODE//$'\n'/;}" =~ $RE_RUN ]]; then
   fi
 fi
 
-if ! grep -qE '(^|[^[:alnum:]_-])(pytest|vitest|jest|bats)([^[:alnum:]_-]|$)|(npm|pnpm|yarn) (run )?test|cargo (nextest|test)' <<<"$CMD"; then
-  verdict_allow "$HOOK_ID" "no test suite"
+# shellcheck source=../lib/test-suite.sh
+source "$__HOOK_LIB_DIR/test-suite.sh"
+# A limit on a different command does not stop this suite.
+_needs_limit() {
+  if grep -qE -- '(^|[[:space:]])-failfast(=true)?([[:space:]]|$)|--maxfail|(^|[[:space:]])-x([[:space:]]|$)|--exitfirst|--bail|--fail-fast|--max-failures|[A-Z_]*(FAIL_FAST|STORM)[A-Z_]*=' <<<"$1"; then
+    return 1
+  fi
+  if grep -qE -- '(^|[^[:alnum:]_-])bats([[:space:]]+[^;&|]*)?[[:space:]]--abort([[:space:]]|$)' <<<"$1"; then
+    return 1
+  fi
+  return 0
+}
+
+stripped="$(printf '%s\n' "$CMD" | _strip_text)"
+if ! _has_test_run "$stripped" _needs_limit; then
+  verdict_allow "$HOOK_ID" "no suite without a fail-fast limit"
 fi
-if grep -qE -- '--maxfail|(^|[[:space:]])-x([[:space:]]|$)|--exitfirst|--bail|--fail-fast|--max-failures|[A-Z_]*(FAIL_FAST|STORM)[A-Z_]*=' <<<"$CMD"; then
-  verdict_allow "$HOOK_ID" "has a fail-fast limit"
-fi
-if grep -qE -- '(^|[^[:alnum:]_-])bats([[:space:]]+[^;&|]*)?[[:space:]]--abort([[:space:]]|$)' <<<"$CMD"; then
-  verdict_allow "$HOOK_ID" "bats --abort stops on the first failure"
-fi
-verdict_block "$HOOK_ID" "a background test suite needs a fail-fast limit, or a broken setup fails every test for hours unseen — add --maxfail=50 (pytest), --bail=50 (vitest/jest), --abort (bats) or the repo's early-stop env var, then run it again. On the first failure: fix it, then rerun the suite once with a higher limit to list the rest, and fold them into the same fix."
+verdict_block "$HOOK_ID" "a background test suite needs a fail-fast limit, or a broken setup fails every test for hours unseen — add --maxfail=50 (pytest), --bail=50 (vitest/jest), --abort (bats), -failfast (Go), --max-failures=1 (Playwright) or the repo's early-stop env var. If the suite has no limit, use hosted CI or run it in the foreground where permitted. On the first failure: fix it, then rerun the suite once with a higher limit to list the rest, and fold them into the same fix."

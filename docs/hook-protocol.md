@@ -829,6 +829,22 @@ such as "lock held" or "already running". It skips standalone `gh run view`,
 or Bun. Logs and test names can quote those messages. A command such as
 `gh run list && npm run dev` still gets checked.
 
+### Background test suites
+
+The opt-in `background-suite-fail-fast` hook requires a limit when a Bash
+tool call sets `run_in_background: true` and runs a suite. It shares
+[`test-suite.sh`](../hooks/lib/test-suite.sh) with
+[`block-local-tests`](ci.md#ad-hoc-test-runs-hook-block-local-tests).
+Both check the command a launcher starts, including `heavy-run --no-pause npm run verify`.
+If you chain commands, set a limit on each suite. A flag on the first
+command does not stop failures in the next one.
+
+Use a limit the runner supports, such as `go test -failfast ./...`,
+`npx playwright test --max-failures=1` or `bun test --bail`.
+For a suite with no limit, use hosted CI or run in the foreground where
+local tests are allowed. Agentbrew's `npm run verify` does not forward
+a bail flag to Vitest. Use the [hosted gate](ci.md#the-hosted-full-gate-is-the-merge-check).
+
 ## Never trace a shell near a secret
 
 `no-shell-xtrace` blocks a Bash command that turns on shell tracing:

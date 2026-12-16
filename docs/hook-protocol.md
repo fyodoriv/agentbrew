@@ -761,6 +761,16 @@ the existing Git command on PATH.
 The wrapper refuses a command-line replacement of the commit hook path.
 The commit hooks and remote protections also apply.
 
+The wrapper and the `no-force-push-protected` Bash hook check push
+destinations against `main`, `master` and `develop`. They recognize
+`--force`, `--force-with-lease` and grouped flags such as `-uf`.
+A leading `+` forces only that refspec. For example, `+HEAD:main` is
+blocked, while `+main:topic` targets the feature branch. For a forced
+push with no refspec or with a bare `HEAD`, the guard checks the current
+branch in the checkout selected by `git -C`. If it cannot read the
+branch, name the destination explicitly. This check assumes a same-name
+push. It does not resolve custom remote mappings.
+
 ## Guard agents with no hook system
 
 Kimi, OpenHands, aider and other agents may have no hook system, so no

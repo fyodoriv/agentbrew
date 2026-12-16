@@ -408,9 +408,12 @@ than one day ends the block.
 The frozen paths file belongs to one goal within the session. A new goal
 or a clear command removes it. Other sessions keep their frozen paths.
 
-`goal-judges-before-stop` (Stop) is success-gated. While a goal contract
-exists, Stop passes only with a judge consensus or a retro whose every
-`Goal result` line (after list, heading, quote, or bold marks) says partly
+`goal-judges-before-stop` ignores a native `/goal` unless `run-goal` is
+installed or the session has a `.pending` marker or a contract. Without
+that opt-in, Stop writes no owner text, block counter, or retro.
+
+With a contract, Stop requires judge consensus unless every
+`Goal result` line in the retro (after list, heading, quote, or bold marks) says partly
 met, not met, in progress, blocked, impossible, or pending. No retro, no
 result line, or any other form is a claim. After that word, only a
 bracketed reason, a count (`3/5 met`, `3 of 5 criteria met`), or one

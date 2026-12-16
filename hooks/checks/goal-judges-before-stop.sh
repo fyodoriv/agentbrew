@@ -104,7 +104,8 @@
 # pass: reverting the work to an earlier passing state after a failing round
 # blocks. The state token ignores trailing spaces, line endings, and
 # end-of-file blank lines, so such an edit is the same state and judging it
-# again is a re-roll.
+# again is a re-roll. Earlier failing scores still block when the code
+# portion of the state matches, even if comments changed the full token.
 #
 # **Judge cache**: `RUN_GOAL_JUDGE_DIR` (default
 # `~/.config/agentbrew/goal-judges`), one `<id>.md` per judge. Its
@@ -655,50 +656,72 @@ if [ -n "$TOKEN" ]; then
         add "the overseer ran on the runner's own model family ($RUNNER); set a different Agent model on it" ;; esac
     fi
   fi
-  LOWN=0
-  LOWS=""
-  while read -r id score tid; do
-    [ -n "$id" ] || continue
-    eff="$score"; ign=""
-    if [ -n "$OID" ]; then
-      read -r r why <<<"$(printf '%s\n' "$ROWS" | awk -F'\t' -v o="$OID" -v j="$id" '$1=="Q" && $2==o && $3==j && !d {print $4, $5; d=1}')"
-      if [ -z "$r" ]; then
-        add "the overseer gave no Ruling line for $id"
-      elif [ "${why:-0}" = 0 ]; then
-        add "the overseer's Ruling for $id has no reason; each ruling needs a one-line reason"
-      elif [ "${why:-0}" -lt 20 ] && awk -v s="$score" -v r="$r" 'BEGIN{exit !(r>s)}'; then
-        # A raise needs a real reason ("ok" lifted a 6 to 8): name the follow-up deduction.
-        add "the overseer raised $id with a reason under 20 characters; name the follow-up deduction it lifts"
-      elif [ "${otools:-}" = 0 ] && [ "$r" != "$score" ]; then
-        # A ruling must rest on reproduced evidence: an overseer that ran no
-        # tool calls cannot change a score, so the judge's score stands. No
-        # block here: a second overseer on the same state is a re-roll.
-        eff="$score"; ign=" (the overseer's change was not counted: it made no tool calls)"
+  # Apply the same overseer limits and slack to earlier rounds. A later
+  # passing panel cannot cancel a failure on the same code.
+  score_round() {
+    local state="$1" OID="$2" otools="$3" scores="$4"
+    local LOWN=0 LOWS="" lowest="" id score tid eff ign r why msg promise
+    while read -r id score tid; do
+      [ -n "$id" ] || continue
+      eff="$score"; ign=""
+      if [ -n "$OID" ]; then
+        read -r r why <<<"$(printf '%s\n' "$ROWS" | awk -F'\t' -v o="$OID" -v j="$id" '$1=="Q" && $2==o && $3==j && !d {print $4, $5; d=1}')"
+        if [ -z "$r" ]; then
+          add "the overseer gave no Ruling line for $id"
+        elif [ "${why:-0}" = 0 ]; then
+          add "the overseer's Ruling for $id has no reason; each ruling needs a one-line reason"
+        elif [ "${why:-0}" -lt 20 ] && awk -v s="$score" -v r="$r" 'BEGIN{exit !(r>s)}'; then
+          # A raise needs a real reason ("ok" lifted a 6 to 8): name the follow-up deduction.
+          add "the overseer raised $id with a reason under 20 characters; name the follow-up deduction it lifts"
+        elif [ "${otools:-}" = 0 ] && [ "$r" != "$score" ]; then
+          # A ruling must rest on reproduced evidence: an overseer that ran no
+          # tool calls cannot change a score, so the judge's score stands. No
+          # block here: a second overseer on the same state is a re-roll.
+          eff="$score"; ign=" (the overseer's change was not counted: it made no tool calls)"
+        else
+          eff="$(awk -v s="$score" -v r="$r" 'BEGIN { if (r > s + 2) r = s + 2; if (r < s - 2) r = s - 2; if (r < 0) r = 0; if (r > 10) r = 10; print r }')"
+        fi
+      fi
+      if awk -v a="$eff" -v m="$MIN" 'BEGIN{exit !(a<m)}'; then
+        if [ "$eff" = "$score" ]; then msg="$id scored $score/10$ign"; else msg="$id scored $eff/10 after the overseer (judge: $score/10)"; fi
+        # The judge's own score was under the bar, so its report owes a Path
+        # to MIN with at least one list item before the verdict block.
+        if [ "$state" = "$TOKEN" ] && awk -v a="$score" -v m="$MIN" 'BEGIN{exit !(a<m)}'; then
+          promise="$(printf '%s\n' "$ROWS" | awk -F'\t' -v t="$tid" '$1=="J" && $2==t {v = $5} END {print v}' |
+            hook_jq -Rr '@base64d' 2>/dev/null | awk -v min="$MIN" -f "$__HOOK_LIB_DIR/goal-judge-path.awk" || true)"
+          grep -qE '^[[:space:]>*_]*([0-9]+[.)]|[-+*][[:space:]])[^[:alnum:]]*[[:alnum:]]' <<<"${promise#*"Path to $MIN:"}" ||
+            msg="$msg, and its report has no \"Path to $MIN:\" section with a fix list before the verdict block: re-run that judge on the changed work, or ask it in a follow-up what is missing to reach $MIN, so the fix list is not a guess"
+        fi
+        LOWN=$((LOWN + 1))
+        awk -v a="$eff" -v m="$MIN" -v k="$SLACK" 'BEGIN{exit !(a<m-k)}' && LOWN=$((LOWN + 9))
+        LOWS="$LOWS$SEP$msg"
+      fi
+      if [ -z "$lowest" ] || awk -v a="$eff" -v b="$lowest" 'BEGIN{exit !(a<b)}'; then lowest="$eff"; fi
+    done <<<"$scores"
+    # The 8, 8, 7 bar: with 3 or more judges, one judge may sit up to SLACK
+    # points below the minimum when every other judge meets it.
+    if [ "${LOWN:-0}" -gt 0 ] && ! { [ "$LOWN" = 1 ] && [ "${NJ:-0}" -ge 3 ] && [ "$SLACK" -gt 0 ]; }; then
+      if [ "$state" = "$TOKEN" ]; then
+        PROBLEMS="$PROBLEMS$LOWS"
       else
-        eff="$(awk -v s="$score" -v r="$r" 'BEGIN { if (r > s + 2) r = s + 2; if (r < s - 2) r = s - 2; if (r < 0) r = 0; if (r > 10) r = 10; print r }')"
+        add "earlier round $state failed with a low score of $lowest/10 on the same code; fix the work before judging again"
       fi
     fi
-    if awk -v a="$eff" -v m="$MIN" 'BEGIN{exit !(a<m)}'; then
-      if [ "$eff" = "$score" ]; then msg="$id scored $score/10$ign"; else msg="$id scored $eff/10 after the overseer (judge: $score/10)"; fi
-      # The judge's own score was under the bar, so its report owes a Path to
-      # MIN with at least one list item before the verdict block.
-      if awk -v a="$score" -v m="$MIN" 'BEGIN{exit !(a<m)}'; then
-        promise="$(printf '%s\n' "$ROWS" | awk -F'\t' -v t="$tid" '$1=="J" && $2==t {v = $5} END {print v}' |
-          hook_jq -Rr '@base64d' 2>/dev/null | awk -v min="$MIN" -f "$__HOOK_LIB_DIR/goal-judge-path.awk" || true)"
-        grep -qE '^[[:space:]>*_]*([0-9]+[.)]|[-+*][[:space:]])[^[:alnum:]]*[[:alnum:]]' <<<"${promise#*"Path to $MIN:"}" ||
-          msg="$msg, and its report has no \"Path to $MIN:\" section with a fix list before the verdict block: re-run that judge on the changed work, or ask it in a follow-up what is missing to reach $MIN, so the fix list is not a guess"
-      fi
-      LOWN=$((LOWN + 1))
-      awk -v a="$eff" -v m="$MIN" -v k="$SLACK" 'BEGIN{exit !(a<m-k)}' && LOWN=$((LOWN + 9))
-      LOWS="$LOWS$SEP$msg"
-    fi
-    if [ -z "$LOWEST" ] || awk -v a="$eff" -v b="$LOWEST" 'BEGIN{exit !(a<b)}'; then LOWEST="$eff"; fi
-  done <<<"$SCORES"
-  # The 8, 8, 7 bar: with 3 or more judges, one judge may sit up to SLACK
-  # points below the minimum when every other judge meets it.
-  if [ "${LOWN:-0}" -gt 0 ] && ! { [ "$LOWN" = 1 ] && [ "${NJ:-0}" -ge 3 ] && [ "$SLACK" -gt 0 ]; }; then
-    PROBLEMS="$PROBLEMS$LOWS"
-  fi
+    if [ "$state" = "$TOKEN" ]; then LOWEST="$lowest"; fi
+  }
+  score_round "$TOKEN" "$OID" "${otools:-}" "$SCORES"
+  # The gs3 prefix plus the first 16 hex digits identifies the code.
+  # Only official verdicts in this goal qualify, as in the score history.
+  while IFS= read -r prior; do
+    [ -n "$prior" ] || continue
+    past_scores="$(awk -F'\t' -v t="$prior" '$11==1 && $6==t && $4!="bad" {print $3, $4, $2}' <<<"$VROWS")"
+    read -r past_oid past_tools <<<"$(awk -F'\t' -v t="$prior" '
+      $1=="O" && $3==t {id=$2; tools=$7; n++}
+      $1=="W" && $2==id && $3==t {valid=1}
+      END {if (n==1 && valid) print id, tools}' <<<"$ROWS")"
+    score_round "$prior" "$past_oid" "$past_tools" "$past_scores"
+  done <<<"$(awk -F'\t' -v t="$TOKEN" '
+    $11==1 && t ~ /^gs3-/ && $6!=t && substr($6,1,20)==substr(t,1,20) && !seen[$6]++ {print $6}' <<<"$VROWS")"
 fi
 PROBLEMS="${PROBLEMS#"$SEP"}"
 PLAIN="${PROBLEMS//$SEP/; }"

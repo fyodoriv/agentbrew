@@ -19,10 +19,14 @@
 #   - `# 2026-05-27: refactor` in shell / python
 #   - `/* 2024-11-15 */` in JS / CSS / Java
 #   - `* 2025-01-01` in JSDoc
+#   - A date later in a comment: `// Last updated 2026-05-27`,
+#     `//2026-05-27 quick fix`, `x = 1; // As of 2026-05-27 ...`
 #
 # **What does NOT get blocked**:
 #   - Year-only references: `// 2026 refactor`
 #   - Range references: `// 2024-Q1 through 2026-Q2`
+#   - A date inside a word, path or URL: `// see https://x.example.com/2026-05-27/`,
+#     `# release v2026-05-27`, `fetch("https://x.example.com/?day=2026-05-27")`
 #   - Edits to non-source files (.md, .mdx, .rst, .txt, .yaml, .yml,
 #     .json — these legitimately track dated context like CHANGELOG entries)
 #   - Test and fixture files (`*.test.*`, `*.spec.*`, `*_test.*`, `*.bats`,
@@ -98,11 +102,18 @@ if [ -z "$CONTENT" ]; then
   verdict_bypass "$HOOK_ID" "no content to check"
 fi
 
-# The check: look for `// YYYY-MM-DD`, `# YYYY-MM-DD`, `/* YYYY-MM-DD`, or
-# `* YYYY-MM-DD` patterns in the content. Year range 2020-2099 to avoid
-# matching version strings like "2.0.1-rc1" or path segments like "v1-20".
+# The check has two parts. Year range 2020-2099 avoids matching version
+# strings like "2.0.1-rc1" or path segments like "v1-20".
+#   1. A comment mark (`//`, `#`, `/*`, `*`), blanks, then a date.
+#   2. A comment that starts a line or follows a blank (`*` only at the start
+#      of a line, so `a * b` is not a comment), then a date anywhere later in
+#      that line. The date must not continue a word, path or URL, so
+#      `https://x/2026-05-27/` and `v2026-05-27` stay allowed.
 DATE_REGEX='20[2-9][0-9]-[01][0-9]-[0-3][0-9]'
-TIMESTAMP_REGEX="(//|#|/\\*|\\*)[[:space:]]+$DATE_REGEX"
+MARK_THEN_DATE="(//|#|/\\*|\\*)[[:space:]]+$DATE_REGEX"
+COMMENT_START="(^[[:space:]]*\\*|(^|[[:space:]])(//|#|/\\*))"
+DATE_IN_COMMENT="$COMMENT_START(.*[^[:alnum:]/._-])?$DATE_REGEX"
+TIMESTAMP_REGEX="$MARK_THEN_DATE|$DATE_IN_COMMENT"
 
 # The dates that follow a comment marker in the text on stdin, one per line.
 dated_comment_dates() {
@@ -127,7 +138,7 @@ if [ -n "$NEW_DATES" ]; then
   # Extract the first matching line for the error message — agents
   # appreciate the specific offending text more than a generic rule cite.
   FIRST_DATE="$(head -n1 <<<"$NEW_DATES")"
-  OFFENDING="$({ grep -nE "(//|#|/\\*|\\*)[[:space:]]+$FIRST_DATE" <<<"$CONTENT" || true; } | head -n1)"
+  OFFENDING="$({ grep -nE "$TIMESTAMP_REGEX" <<<"$CONTENT" || true; } | { grep -F "$FIRST_DATE" || true; } | head -n1)"
   verdict_block "$HOOK_ID" "Code Has No Time Stamps (IRON LAW): found '$OFFENDING' in $FILE_PATH.
 Timestamps in code drift the moment the code is reviewed/merged/rebased.
 Use a relative reference ('during the 2026-Q2 refactor'), a ticket ID

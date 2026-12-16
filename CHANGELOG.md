@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   blocks test files under `__tests__/` or a state key named `fetch`
   (`state.requests.fetch.status`); only a `fetch(` call counts (#1976).
 
+- `code-no-timestamps` now blocks a date anywhere in a comment, such as
+  `// Last updated <date>`, `//<date> quick fix` and a trailing
+  `// As of <date>`. A date in a URL, path or version string stays
+  allowed (#1972).
+
 - `code-no-timestamps` no longer blocks test files, fixtures, `.mdx` or
   `.rst` files, or an Edit that only keeps a dated comment from
   `old_string`. A new dated comment in source code still blocks (#1971).

@@ -13,12 +13,12 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("checks/async-human-comms-blocks.sh", 0x59bea36052f5e35d),
     ("checks/background-suite-fail-fast.sh", 0xcc85f8db53b5bca7),
     ("checks/block-local-tests.sh", 0x9748ec8d2b5009a6),
-    ("checks/code-no-timestamps.sh", 0x1bea91ea8f19d662),
+    ("checks/code-no-timestamps.sh", 0x641aca7abe28937a),
     ("checks/comment-adjacency.sh", 0x1cef37ad4d074ac8),
     ("checks/comment-brevity-in-tests.sh", 0x7b50a624199ec202),
     ("checks/comment-proportionality.sh", 0xc584c856ce30307f),
     ("checks/cross-team-code-batch.sh", 0xda52c07ba3914172),
-    ("checks/detached-start-needs-watch.sh", 0x47b83d32d188fb82),
+    ("checks/detached-start-needs-watch.sh", 0x750960d31f168a52),
     ("checks/env-correct-urls.sh", 0x01d76693fa0fe9c1),
     ("checks/gdoc-comment-preservation.sh", 0xef4c6c2de3e2f389),
     ("checks/gdoc-surgical-edit-only.sh", 0xf1290152d3afc495),
@@ -59,7 +59,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("checks/tasks-md-backend-guard.sh", 0x3fbdb2854ca7e78a),
     ("checks/tasks-md-lint-on-edit.sh", 0xa4a6885862181f90),
     ("checks/tests-adapt-to-production.sh", 0x8f960948b9e82f46),
-    ("checks/verify-before-completion.sh", 0x1fc305f5cd50d2bd),
+    ("checks/verify-before-completion.sh", 0x2e44467df3a8c7b7),
     ("lib/always-on-watch-stop.py", 0x9f77d44c2bb91425),
     ("lib/background-launches.jq", 0xc8744ac9f2d5b0bd),
     ("lib/bootstrap-endpoint-path.sh", 0xbaafc89447194314),
@@ -81,7 +81,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("lib/stdin-json.sh", 0x0c3a3a2aae2742a7),
     ("lib/strip-agent-attribution.sh", 0xf3216d1e75a769e1),
     ("lib/verdict.sh", 0xb649107fe32e7953),
-    ("lib/verification-results.jq", 0xb9e8a4463a552a0f),
+    ("lib/verification-results.jq", 0xb358d83c420957e4),
 ];
 
 const fn same(a: &[u8], b: &[u8]) -> bool {

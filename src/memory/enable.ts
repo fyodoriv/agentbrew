@@ -4,7 +4,14 @@ import { installMemoryLaunchAgents, memoryLaunchAgentSupported, uninstallMemoryL
 
 export interface MemoryEnableResult {
   enabled: boolean;
-  launchAgent: { installed: boolean; upgradeBlocked?: boolean; reason?: string };
+  launchAgent: {
+    installed: boolean;
+    upgradeBlocked?: boolean;
+    reason?: string;
+    daemonLoaded?: boolean;
+    daemonLoadError?: string;
+    daemonEnableCommand?: string;
+  };
 }
 
 export function isMemoryEnabled(state: AgentBrewState): boolean {

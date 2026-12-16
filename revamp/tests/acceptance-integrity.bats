@@ -5857,3 +5857,50 @@ SH
     grep -qxF "revamp-tool-check: openhands $s $rev fail" "$ev"
   done
 }
+
+@test "agent check: Kimi needs an enabled global memory entry from its own API" {
+  local rev ev mode
+  rev="$(git -C "$AGENTBREW" rev-parse HEAD)"
+  ev="$T/home/.local/state/revamp/agent-matrix/kimi-$REVAMP_TODAY.txt"
+  printf 'env\tresult\tdate\trevision\tevidence\n' >"$REVAMP_AGENT_MATRIX"
+  export REVAMP_AGENT_TOOLS="$T/tools"
+  echo mcp >"$REVAMP_AGENT_TOOLS"
+  stub kimi <<'SH'
+[ "$1" != --version ] || { echo 2.10.1; exit 0; }
+[ "$*" = "web --json --port 0" ] && [ "$MODE" != unsupported ] || exit 1
+exec python3 - <<'PY'
+import json, os
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if (self.path != "/api/v1/mcp/entries?scope=global" or
+                self.headers.get("Authorization") != "Bearer fixture"):
+            self.send_error(403)
+            return
+        servers = [{"name": "memory-other", "scope": "global", "enabled": True},
+                   {"name": "memory", "scope": "project", "enabled": True},
+                   {"name": "memory", "scope": "global", "enabled": os.environ["MODE"] == "enabled"}]
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(json.dumps({"data": {"servers": servers}}).encode())
+
+server = HTTPServer(("127.0.0.1", 0), Handler)
+print(json.dumps({"origin": "http://127.0.0.1:%d" % server.server_port, "token": "fixture"}), flush=True)
+server.serve_forever()
+PY
+SH
+  for mode in unsupported disabled; do
+    MODE="$mode" run bash "$REAL_DIR/agent-check.sh" --revision "$rev" kimi
+    [ "$status" -eq 1 ]
+    grep -qxF "revamp-tool-check: kimi mcp $rev fail" "$ev"
+    if [ "$mode" = unsupported ]; then
+      grep -qxF 'why: mcp Kimi MCP API unavailable' "$ev"
+    else
+      grep -qxF 'why: mcp Kimi does not show global memory enabled' "$ev"
+    fi
+  done
+  MODE=enabled run bash "$REAL_DIR/agent-check.sh" --revision "$rev" kimi
+  [ "$status" -eq 0 ]
+  grep -qxF "revamp-tool-check: kimi mcp $rev pass" "$ev"
+}

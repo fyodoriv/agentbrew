@@ -82,7 +82,13 @@ Required fields per hook:
 Optional fields:
 
 - `matcher`: agent-native matcher for the event.
-- `bypassEnvVar`: emergency escape hatch. Hook scripts must honor it.
+- `bypassEnvVar` names the environment variable the script must check.
+  If omitted, prefix the uppercase hook ID with `HOOK_BYPASS_` and replace
+  hyphens with underscores. Set the default variable to `1` in the agent's
+  environment to skip the hook. For example, `HOOK_BYPASS_PR_MERGE_PREFLIGHT=1`
+  skips the GitHub lookup. For SessionStart hooks, set it before starting
+  the session. Use `bypassEnvVar: none` for a hook that must always run
+  when enabled, such as `no-commit-no-verify`.
 - `sourceRule`: advisory rule that the hook enforces.
 - `agents`: target agent names. Omit or use an empty list to deploy to every
   detected hook-capable target.

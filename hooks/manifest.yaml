@@ -29,7 +29,8 @@
 #   script          path relative to agentbrew/hooks/ (e.g. checks/code-no-timestamps.sh)
 #   tier            "deterministic" (the LLM "verifier" tier was retired; see docs/hook-protocol.md)
 #   verdict         "block" (exit 2) | "warn" (stderr only) | "mutate" (rewrite tool_input)
-#   bypassEnvVar    optional env var that disables this hook (default: HOOK_BYPASS_<ID_UPPERCASE>)
+#   bypassEnvVar    env var that disables this hook, or "none" to forbid bypass.
+#                   Default: HOOK_BYPASS_<ID_UPPERCASE> with hyphens replaced by underscores.
 #   sourceRule      reference to the original IRON LAW (file:line) the hook implements
 #   agents          which agents to deploy to.
 #   async           optional; true lets Claude Code run the hook in the background (the tool call does not wait).
@@ -244,6 +245,7 @@ hooks:
     script: checks/no-commit-no-verify.sh
     tier: deterministic
     verdict: block
+    bypassEnvVar: none
     sourceRule: agentbrew/TASKS.md policy "do NOT bypass commit hooks (--no-verify)" + dotfiles/TASKS.md
     agents: ["claude-code", "codex"]
     defaultEnabled: false

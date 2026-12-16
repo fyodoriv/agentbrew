@@ -351,6 +351,7 @@ fn lowercase_input_vars(cx: &Cx) -> Step<Vars> {
 }
 
 fn pr_merge_preflight(cx: &Cx) -> Step<Decision> {
+    cx.no_bypass("HOOK_BYPASS_PR_MERGE_PREFLIGHT")?;
     let vars = lowercase_input_vars(cx)?;
     if vars.event != "PreToolUse" || vars.tool != "Bash" {
         return Ok(vars.bypass("not a Bash pre-tool event"));
@@ -440,6 +441,7 @@ fn names_a_guarded_command(screen: &str) -> bool {
 }
 
 fn no_destructive_commands(cx: &Cx) -> Step<Decision> {
+    cx.no_bypass("HOOK_BYPASS_NO_DESTRUCTIVE_COMMANDS")?;
     let vars = lowercase_input_vars(cx)?;
     if vars.tool != "Bash" {
         return Ok(vars.bypass("tool is not Bash"));
@@ -791,6 +793,7 @@ fn tasks_md_backend_guard(cx: &Cx) -> Step<Decision> {
 }
 
 fn tasks_md_lint_on_edit(cx: &Cx) -> Step<Decision> {
+    cx.no_bypass("HOOK_BYPASS_TASKS_MD_LINT_ON_EDIT")?;
     tasks_md(cx, "PostToolUse")
 }
 
@@ -1251,8 +1254,10 @@ mod tests {
     #[test]
     fn a_bypass_switch_reaches_the_script() {
         let event = bash("git status");
-        let env = [("HOOK_BYPASS_NO_GIT_ADD_ALL", "1")];
-        assert_eq!(decide("no-git-add-all", &env, &event), Err(Stop::Fallback));
+        for id in ["no-git-add-all", "no-destructive-commands", "pr-merge-preflight", "tasks-md-lint-on-edit"] {
+            let switch = format!("HOOK_BYPASS_{}", id.replace('-', "_").to_uppercase());
+            assert_eq!(decide(id, &[(&switch, "1")], &event), Err(Stop::Fallback), "{id}");
+        }
         let env = [("MINSKY_PIPELINE", "1")];
         assert_eq!(decide("git-strip-agent-attribution", &env, &event), Err(Stop::Fallback));
     }

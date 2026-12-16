@@ -1,5 +1,8 @@
 #!/bin/bash
+# Bypass: HOOK_BYPASS_SESSION_ENTRY_CONTEXT=1
 set -euo pipefail
+
+[ "${HOOK_BYPASS_SESSION_ENTRY_CONTEXT:-0}" = "1" ] && exit 0
 
 hook_dir="${BASH_SOURCE[0]%/*}"
 [[ "${BASH_SOURCE[0]}" == */* ]] || hook_dir=.

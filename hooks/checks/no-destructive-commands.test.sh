@@ -46,6 +46,9 @@ check() {
   printf '%s: exit %s\n' "$label" "$result"
 }
 
+HOOK_BYPASS_NO_DESTRUCTIVE_COMMANDS=1 check 'explicit bypass' 0 Bash 'git stash drop'
+HOOK_BYPASS_NO_DESTRUCTIVE_COMMANDS=0 check 'inactive bypass' 2 Bash 'git stash drop'
+
 check_github() {
   local failed=0
   check 'delete repository' 2 Bash 'gh repo delete example/project --yes' || failed=1

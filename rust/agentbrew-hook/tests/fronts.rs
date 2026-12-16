@@ -339,11 +339,17 @@ const EDIT_HOOKS: [&str; 12] = [
     "tests-adapt-to-production",
 ];
 
-fn edit_cases(_: &str, scratch: &Scratch) -> Vec<Case> {
+fn edit_cases(id: &str, scratch: &Scratch) -> Vec<Case> {
     let file = scratch.path("work/src/example.ts");
     let file = file.to_str().unwrap();
     let small = "export const example = 1;\n";
     let mut cases = vec![case(Front::Answers, edit_call("Write", file, small))];
+    if id == "tests-adapt-to-production" {
+        for path in ["/w/src/__mocks__/api.ts", "mocks/handlers.ts", "src/fixtures/data.ts", "src/api.stories.tsx"] {
+            cases.push(case(Front::Answers, edit_call("Write", path, small)));
+        }
+        cases.push(case(Front::Answers, edit_call("Edit", file, "export const useMockApi = true;")));
+    }
     let long = "const a = 1;\n".repeat(25);
     let spaced = "a\n\n  \n\t\nb\n";
     for (tool, path, text) in [
@@ -389,12 +395,13 @@ fn an_edit_a_hook_may_stop_reaches_its_script() {
     let dated = format!("// {day} added\nconst a = 1;");
     let wrapper = ["export function reset", "ForTest() {}"].concat();
     let mark = ["// TO", "DO later"].concat();
-    let cases: [(&str, &str, &str); 9] = [
+    let cases: [(&str, &str, &str); 10] = [
         ("code-no-timestamps", "/w/a.ts", dated.as_str()),
         ("comment-adjacency", "/w/a.ts", "// about a\n\nconst a = 1;"),
         ("comment-adjacency", "/w/a.ts", "\nexport const a = 1;"),
         ("comment-brevity-in-tests", "/w/a.spec.ts", "it('x', () => {});"),
         ("tests-adapt-to-production", "/w/a.ts", wrapper.as_str()),
+        ("tests-adapt-to-production", "/w/a.ts", "if (process.env.NODE_ENV === 'test') reset();"),
         ("pending-internal-work-needs-ticket", "/w/a.ts", mark.as_str()),
         ("selectors-pure", "/w/a.selector.ts", "Date.now()"),
         ("skill-names-user-facing-verbs", "/w/skills/x/SKILL.md", "name: x"),

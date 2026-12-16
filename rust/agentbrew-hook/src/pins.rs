@@ -58,7 +58,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("checks/start-refused-caught.sh", 0xf25b6faf1a5f2064),
     ("checks/tasks-md-backend-guard.sh", 0x3fbdb2854ca7e78a),
     ("checks/tasks-md-lint-on-edit.sh", 0xceaa42b4fdc92a11),
-    ("checks/tests-adapt-to-production.sh", 0xf542c2ee39f443c0),
+    ("checks/tests-adapt-to-production.sh", 0x8f960948b9e82f46),
     ("checks/verify-before-completion.sh", 0x1fc305f5cd50d2bd),
     ("lib/always-on-watch-stop.py", 0x9f77d44c2bb91425),
     ("lib/background-launches.jq", 0xc8744ac9f2d5b0bd),

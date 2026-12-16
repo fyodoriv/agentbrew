@@ -734,16 +734,30 @@ const PENDING_MARKS: [&str; 4] = ["TODO", "FIXME", "HACK", "XXX"];
 fn selectors_pure(cx: &Cx) -> Step<Decision> {
     let mut vars = Vars::default();
     let (_, path) = edit_target(cx, &mut vars, "HOOK_BYPASS_SELECTORS_PURE", &WRITE_EDIT, "Write|Edit")?;
-    if ends_in(&path, &[".test.ts", ".test.tsx", ".spec.ts", ".spec.tsx"]) {
+    if any_in(&path, &[".test.", ".spec.", "/__tests__/"]) {
         return Ok(vars.bypass("test file \u{2014} mocking allowed"));
     }
-    if ends_in(&path, &[".selector.ts", ".selector.tsx", ".selectors.ts", ".selectors.tsx"])
-        || path.contains("selectors/")
-    {
+    if ends_in(&path, &SELECTOR_ENDS) || path.contains("selectors/") {
         return fallback();
     }
     Ok(vars.bypass("not a selector file"))
 }
+
+/// The file endings `selectors-pure.sh` treats as selector files.
+const SELECTOR_ENDS: [&str; 12] = [
+    ".selector.ts",
+    ".selector.tsx",
+    ".selector.js",
+    ".selector.jsx",
+    "selectors.ts",
+    "selectors.tsx",
+    "selectors.js",
+    "selectors.jsx",
+    "Selectors.ts",
+    "Selectors.tsx",
+    "Selectors.js",
+    "Selectors.jsx",
+];
 
 fn skill_names_user_facing_verbs(cx: &Cx) -> Step<Decision> {
     let mut vars = Vars::default();
@@ -1317,6 +1331,8 @@ mod tests {
 
         let test = write("/w/src/a.test.ts", "it('x', () => {});\n");
         assert_eq!(reason("selectors-pure", &test).as_deref(), Some("test file \u{2014} mocking allowed"));
+        let selector_test = write("/w/src/selectors/__tests__/a.ts", "fetch('/x');\n");
+        assert_eq!(reason("selectors-pure", &selector_test).as_deref(), Some("test file \u{2014} mocking allowed"));
         assert_eq!(reason("tests-adapt-to-production", &test).as_deref(), Some("/w/src/a.test.ts is a test file (out of scope)"));
         assert_eq!(decide("comment-brevity-in-tests", &[], &test), Err(Stop::Fallback));
 
@@ -1335,6 +1351,7 @@ mod tests {
             ("tests-adapt-to-production", "/w/a.ts", wrapper),
             ("pending-internal-work-needs-ticket", "/w/a.ts", mark.as_str()),
             ("selectors-pure", "/w/a.selector.ts", "Date.now()"),
+            ("selectors-pure", "/w/src/userSelectors.js", "new Date()"),
             ("skill-names-user-facing-verbs", "/w/skills/x/SKILL.md", "name: x"),
             ("tasks-md-backend-guard", "/w/TASKS.md", "- [ ] x"),
         ] {

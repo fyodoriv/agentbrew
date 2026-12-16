@@ -369,6 +369,8 @@ fn edit_cases(id: &str, scratch: &Scratch) -> Vec<Case> {
         ("Write", "/w/src/a.lock", "x\n"),
         ("Write", "/w/src/notes.txt", "x\n"),
         ("Write", "/w/src/state/thing.ts", "export const pick = (s) => s.a;\n"),
+        ("Write", "/w/src/selectors/__tests__/a.ts", "fetch('/x');\n"),
+        ("Write", "/w/src/userSelectors.js", "export const at = (s) => new Date();\n"),
         ("Write", "/w/skills/SKILL.md.bak", "name: x\n"),
         ("Edit", "/w/src/a.py", "x = 1\n"),
         ("Write", "", "x"),

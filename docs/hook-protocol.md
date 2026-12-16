@@ -908,6 +908,28 @@ After three blocks in one session it allows, so nothing is trapped. Use
 `HOOK_BYPASS_OWNER_REVIEW_PR_NEEDS_ASK=1` to bypass it.
 Enable it in the hooks overlay `enabled:` list.
 
+## Remind to draft the review ask
+
+A review ask has two parts: the reviewers on the PR, and a chat message that
+asks them. `review-ask-reminder` (PostToolUse on Bash, Claude Code) adds a
+reminder after a plain `gh pr edit <n> --add-reviewer <login>` or
+`--add-reviewer=<login>` call. The reminder says to check the request with
+`gh pr view <n> --json reviewRequests`, then show the user a draft of the
+chat ask. It never sends a message and never blocks.
+
+The decision comes from `hooks/lib/review_ask_event.py`, which uses the
+bounded classifier in `hooks/lib/pr-command-target.py`. It reminds only for
+a `PostToolUse` event whose `tool_response.interrupted` is `false`. Claude
+Code sends a failed call to `PostToolUseFailure`, which this hook does not
+use ([hooks reference](https://code.claude.com/docs/en/hooks)). The reminder
+still asks the agent to check the request, so an unknown result is never
+reported as a success. Compound commands, shell expansions, quoted text,
+other flags and other `gh` commands stay silent. A missing Python stays
+silent. The reminder does not name the reviewer. MCP reviewer tools and a
+chat-channel setting are not covered yet (#822).
+Use `HOOK_BYPASS_REVIEW_ASK_REMINDER=1` to bypass it.
+Enable it in the hooks overlay `enabled:` list.
+
 ## Cross-workspace publishing
 
 The opt-in hook `no-cross-workspace-publish` blocks three commands before the

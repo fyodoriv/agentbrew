@@ -11,6 +11,15 @@ export function isMemoryEnabled(state: AgentBrewState): boolean {
   return state.memory?.enabled === true;
 }
 
+/** Epoch ms when the managed memory server was first registered, while memory is enabled. */
+export function memoryEnabledSince(state: AgentBrewState | undefined): number | undefined {
+  if (!state || !isMemoryEnabled(state)) return undefined;
+  const addedAt = state.mcpServers?.find((server) => server.name === MEMORY_MANAGED_SERVER_NAME)?.addedAt;
+  if (!addedAt) return undefined;
+  const enabledAt = Date.parse(addedAt);
+  return Number.isFinite(enabledAt) ? enabledAt : undefined;
+}
+
 function buildManagedMemoryServer(addedAt = new Date().toISOString()): McpServer {
   return {
     name: MEMORY_MANAGED_SERVER_NAME,

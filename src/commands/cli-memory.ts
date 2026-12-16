@@ -1,5 +1,5 @@
-import { writeFileSync, writeSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, writeFileSync, writeSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Command } from "commander";
 import { newestBackupInDir, rotateMemoryBackup, verifySqliteBackup, writeMemoryBackup } from "../memory/backup.js";
@@ -189,7 +189,9 @@ function performMemoryMaintenance() {
 }
 
 function recordMemoryMaintenanceSuccess(): void {
-  writeFileSync(memoryMaintainMarkerPath(), `${new Date().toISOString()}\n`, "utf-8");
+  const marker = memoryMaintainMarkerPath();
+  mkdirSync(dirname(marker), { recursive: true });
+  writeFileSync(marker, `${new Date().toISOString()}\n`, "utf-8");
 }
 
 function daemonLaunchAgentFailure(launchAgent: { daemonLoaded?: boolean }): string {

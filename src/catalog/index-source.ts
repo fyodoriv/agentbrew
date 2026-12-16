@@ -5,6 +5,7 @@ import { basename, join } from "node:path";
 import chalk from "chalk";
 import { getGitTimeout, gitExec } from "../core/git-retry.js";
 import { checkoutRewrittenCache, realignDivergedCache } from "./cache-realign.js";
+import { cacheOriginMatches } from "./source-cache-origin.js";
 import {
   assertSourceCheckoutLease,
   isUnknownSourceGitTermination,
@@ -53,7 +54,7 @@ import { errorMessage } from "../core/errors.js";
 import { logSkipped } from "../core/logger.js";
 import { redactUrlCredentials } from "../core/redact-url.js";
 import { resolveGitCloneUrl } from "../git-source-url.js";
-import { assertCacheOrigin, assertOwnRepo, CacheRefusal, cacheGitEnv } from "../mcp/git-ref.js";
+import { assertCacheOrigin, assertOwnRepo, cacheGitEnv } from "../mcp/git-ref.js";
 import type { Source, SourceItem } from "../types.js";
 import { ICON_SUCCESS } from "../ui/output.js";
 import { checkGitAvailable } from "../utils.js";
@@ -638,21 +639,11 @@ function cloneNew(source: Source, cachePath: string, targetSha: string | undefin
  * the other repo's skills. The failure is kept for this process.
  */
 function assertSourceCacheOrigin(source: Source, cachePath: string): void {
-  if (cacheOriginMatches(source, cachePath)) return;
+  if (cacheOriginMatches(cachePath, toGitUrl(source))) return;
   const url = redactUrlCredentials(source.url);
   const hint = `${cachePath} is not a checkout of ${url}. Another source may share this cache folder: remove one of the two sources, or delete ${cachePath} to clone ${url} again.`;
   sessionFailed.set(source.url, hint);
   throw new Error(`refusing cached checkout for ${url}: ${hint}`);
-}
-
-function cacheOriginMatches(source: Source, cachePath: string): boolean {
-  try {
-    assertCacheOrigin(cachePath, toGitUrl(source), cacheGitEnv());
-    return true;
-  } catch (error) {
-    if (!(error instanceof CacheRefusal)) throw error;
-    return false;
-  }
 }
 
 function cloneOrPull(source: Source, options?: { sha?: string }): string | undefined {
@@ -816,7 +807,7 @@ async function prefetchCachedSources(sources: Source[]): Promise<void> {
     const dir = getSourceCacheDir(source);
     if (seenDirs.has(dir) || !existsSync(join(dir, ".git"))) return false;
     // A cache another source cloned is left for the one-at-a-time path, which refuses it.
-    if (!cacheOriginMatches(source, dir)) return false;
+    if (!cacheOriginMatches(dir, toGitUrl(source))) return false;
     seenDirs.add(dir);
     return true;
   });

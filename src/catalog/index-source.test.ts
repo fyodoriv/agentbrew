@@ -31,14 +31,12 @@ vi.mock("../utils.js", () => ({
 }));
 
 // Git is faked here, so the origin check is too; pull-source-caches.test.ts runs it on real repos.
-vi.mock("../mcp/git-ref.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../mcp/git-ref.js")>()),
-  assertCacheOrigin: vi.fn(),
+vi.mock("./source-cache-origin.js", () => ({
+  cacheOriginMatches: vi.fn(() => true),
 }));
 
 import { execFile, execFileSync, execSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { assertCacheOrigin, CacheRefusal } from "../mcp/git-ref.js";
 import type { Source } from "../types.js";
 import { checkGitAvailable } from "../utils.js";
 import {
@@ -54,6 +52,7 @@ import {
   resetSessionCache,
   scanDirectoryForSkills,
 } from "./index-source.js";
+import { cacheOriginMatches } from "./source-cache-origin.js";
 
 const mockExistsSync = vi.mocked(existsSync);
 const mockReaddirSync = vi.mocked(readdirSync);
@@ -740,19 +739,16 @@ describe("cache origin on the normal fetch (#2023)", () => {
     mockExistsSync.mockReturnValue(true);
     mockExecFileSync.mockReturnValue("" as never);
     expect(getSourceCachePath(source)).toBeDefined();
-    expect(vi.mocked(assertCacheOrigin)).toHaveBeenCalledWith(
+    expect(vi.mocked(cacheOriginMatches)).toHaveBeenCalledWith(
       expect.stringContaining("acme_skills_v2"),
       "https://github.com/acme/skills_v2.git",
-      expect.anything(),
     );
   });
 
   it("refuses a checkout another source cloned, without a pull, and remembers it", () => {
     mockExistsSync.mockReturnValue(true);
     mockExecFileSync.mockReturnValue("" as never);
-    vi.mocked(assertCacheOrigin).mockImplementationOnce(() => {
-      throw new CacheRefusal("holds acme/skills.v2");
-    });
+    vi.mocked(cacheOriginMatches).mockReturnValueOnce(false);
     expect(() => indexSource(source)).toThrow(/is not a checkout of acme\/skills_v2/);
     expect(mockExecFileSync.mock.calls.some((call) => call[1]?.includes("pull"))).toBe(false);
     expect(isSourceFailed(source.url)).toBe(true);

@@ -107,6 +107,17 @@ check_result "a completed queued make check gives verification" 0 "heavy-run mak
 check_result "a timeout inside the queue still gives verification" 0 "heavy-run timeout 180 npm test" test
 check_result "a no-pause queued gate gives verification" 0 "heavy-run --no-pause npm run verify" test
 check_result "a completed repository check script gives verification" 0 "scripts/check.sh" test
+for command in "bash scripts/run-hook-fixtures.sh" "bash hooks/checks/foo.test.sh" \
+  "make test" "python -m pytest" "node --test" "python -m unittest discover" \
+  "python3 -m pytest -q" "bash ./scripts/run-hook-fixtures.sh" "node --test foo.js"; do
+  check_result "$command passed" 0 "$command" test false "42 passed, 0 failed"
+  check_result "$command failed" 2 "$command" test true "Exit code 1"
+done
+for command in "bash hooks/checks/foo.sh" "bash foo.test.sh.bak" "make test-data" \
+  "python -m unittest.mock" "node --test-reporter=spec" "make test --dry-run"; do
+  check_result "$command does not run a gate" 2 "$command" test
+done
+check_result "the existing changed gate still counts" 0 "npm run verify:changed" test
 check_result "a blocking hosted check gives verification" 0 "gh run watch 123 --exit-status" test false "Run CI (123) has already completed with 'success'"
 check_result "a hosted check must propagate failure" 2 "gh run watch 123" test false "Run CI (123) completed with 'success'"
 check_result "the fail-fast watcher gives hosted verification" 0 "bash ~/.claude/codeassist/hooks-scripts/lib/ci-watch-fail-fast.sh --repo o/r 46110246456" test false "Run CI (46110246456) completed with 'success'"

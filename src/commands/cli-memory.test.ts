@@ -20,10 +20,15 @@ vi.mock("../state.js", () => ({
   saveState: vi.fn(),
 }));
 
-vi.mock("../memory/backup.js", async (original) => ({
-  ...(await original<typeof import("../memory/backup.js")>()),
-  rotateMemoryBackup: vi.fn(() => ({ ok: true, path: "/fixture/backup.db" })),
-}));
+vi.mock("../memory/backup.js", async (original) => {
+  const actual = await original<typeof import("../memory/backup.js")>();
+  return {
+    ...actual,
+    rotateMemoryBackup: vi.fn(() => ({ ok: true, path: "/fixture/backup.db" })),
+    verifySqliteBackup: vi.fn(actual.verifySqliteBackup),
+    writeMemoryBackup: vi.fn(actual.writeMemoryBackup),
+  };
+});
 
 vi.mock("../memory/enable.js", () => ({
   enableMemory: vi.fn(() => ({ enabled: true, launchAgent: { installed: false } })),
@@ -100,7 +105,7 @@ vi.mock("../memory/invoke.js", () => ({
 }));
 
 import { writeFileSync, writeSync } from "node:fs";
-import { rotateMemoryBackup } from "../memory/backup.js";
+import { rotateMemoryBackup, verifySqliteBackup, writeMemoryBackup } from "../memory/backup.js";
 import { enableMemory } from "../memory/enable.js";
 import { invokeMemoryMaintenance } from "../memory/invoke.js";
 import { installMemoryLaunchAgents, kickstartMemoryDaemon, memoryLaunchAgentSupported } from "../memory/launchagent.js";
@@ -189,6 +194,53 @@ describe("memory maintenance stage logging", () => {
   });
 });
 
+describe("memory command exit codes", () => {
+  it("exits 1 from maintain --json when maintenance fails, and still prints the JSON", async () => {
+    vi.mocked(invokeMemoryMaintenance).mockReturnValueOnce({
+      ok: false,
+      status: 1,
+      stdout: "",
+      stderr: "synthetic memory failure",
+      command: "memory maintain",
+    });
+    await buildProgram().parseAsync(["node", "test", "memory", "maintain", "--json"]);
+    const json = vi.mocked(console.log).mock.calls.at(-1)?.[0];
+    expect(JSON.parse(String(json))).toMatchObject({ ok: false, stderr: "synthetic memory failure" });
+    expect(process.exitCode).toBe(1);
+  });
+
+  it("exits 0 from maintain --json when maintenance succeeds", async () => {
+    await buildProgram().parseAsync(["node", "test", "memory", "maintain", "--json"]);
+    const json = vi.mocked(console.log).mock.calls.at(-1)?.[0];
+    expect(JSON.parse(String(json)).ok).toBe(true);
+    expect(process.exitCode).toBeUndefined();
+  });
+
+  it.each([
+    [[]],
+    [["--json"]],
+  ] as const)("exits 1 from backup %j and names the file when verification fails", async (flags) => {
+    vi.mocked(writeMemoryBackup).mockReturnValueOnce("/fixture/backups/bad.db");
+    vi.mocked(verifySqliteBackup).mockReturnValueOnce({ ok: false });
+    await buildProgram().parseAsync(["node", "test", "memory", "backup", ...flags]);
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("/fixture/backups/bad.db"));
+    expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining("Backup written"));
+    if (flags.length > 0) {
+      const json = vi.mocked(console.log).mock.calls.at(-1)?.[0];
+      expect(JSON.parse(String(json))).toMatchObject({ ok: false, dest: "/fixture/backups/bad.db" });
+    }
+    expect(process.exitCode).toBe(1);
+  });
+
+  it("exits 0 from backup when verification passes", async () => {
+    vi.mocked(writeMemoryBackup).mockReturnValueOnce("/fixture/backups/good.db");
+    vi.mocked(verifySqliteBackup).mockReturnValueOnce({ ok: true, activeCount: 3 });
+    await buildProgram().parseAsync(["node", "test", "memory", "backup"]);
+    expect(console.log).toHaveBeenCalledWith("Backup written: /fixture/backups/good.db (3 active rows)");
+    expect(process.exitCode).toBeUndefined();
+  });
+});
+
 describe("registerMemoryCommands", () => {
   it("does not save or claim enablement when an upgrade is refused", async () => {
     vi.mocked(enableMemory).mockReturnValueOnce({
@@ -201,6 +253,47 @@ describe("registerMemoryCommands", () => {
     expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining("Memory enabled"));
     expect(console.error).toHaveBeenCalledWith("protected backup required");
     expect(process.exitCode).toBe(1);
+  });
+
+  it("exits 1 and prints the launchctl error when the daemon did not load (#2015)", async () => {
+    vi.mocked(enableMemory).mockReturnValueOnce({
+      enabled: true,
+      launchAgent: {
+        installed: true,
+        daemonLoaded: false,
+        daemonLoadError: "Load failed: 5: Input/output error",
+        daemonEnableCommand: "launchctl enable gui/501/com.agentbrew.mcp-memory",
+      },
+    });
+    await buildProgram().parseAsync(["node", "test", "memory", "enable"]);
+    expect(saveState).toHaveBeenCalledOnce();
+    expect(console.log).not.toHaveBeenCalledWith("LaunchAgent installed (macOS).");
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("Load failed: 5: Input/output error"));
+    expect(console.error).toHaveBeenCalledWith(
+      expect.stringContaining("launchctl enable gui/501/com.agentbrew.mcp-memory"),
+    );
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("State is saved as enabled"));
+    expect(process.exitCode).toBe(1);
+  });
+
+  it("exits 1 with the load error in JSON when the daemon did not load", async () => {
+    vi.mocked(enableMemory).mockReturnValueOnce({
+      enabled: true,
+      launchAgent: { installed: true, daemonLoaded: false, daemonLoadError: "Load failed: 5: Input/output error" },
+    });
+    await buildProgram().parseAsync(["node", "test", "memory", "enable", "--json"]);
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining('"daemonLoadError"'));
+    expect(process.exitCode).toBe(1);
+  });
+
+  it("reports an installed LaunchAgent and exits 0 when the daemon loaded", async () => {
+    vi.mocked(enableMemory).mockReturnValueOnce({
+      enabled: true,
+      launchAgent: { installed: true, daemonLoaded: true },
+    });
+    await buildProgram().parseAsync(["node", "test", "memory", "enable"]);
+    expect(console.log).toHaveBeenCalledWith("LaunchAgent installed (macOS).");
+    expect(process.exitCode).toBeUndefined();
   });
 
   it("registers memory top-level command with pack subcommands", async () => {

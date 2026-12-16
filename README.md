@@ -75,7 +75,7 @@ Something breaks silently: nobody notices until a tool stops working.
   in draft handoffs and stops only proved setup-owned resources. Use
   `/offline --dry-run` to inventory first. Missing controls or incomplete
   evidence produce `NOT SAFE`, never a shutdown guarantee.
-- **Judged goals.** During a `/goal`, the Stop hook `goal-judges-before-stop`
+- **Judged goals.** With `run-goal` installed, the Stop hook `goal-judges-before-stop`
   ends the goal as met only after three fresh judge agents on three other
   model families score the work 8/10 or more, and an overseer agent checks
   each judge. Write `Goal result: not met (<why>)` to stop honestly instead.
@@ -370,7 +370,7 @@ On a new install, `bash scripts/install.sh run --yes --keep-claude-permissions` 
 
 `keep` does not undo what an earlier `sync` wrote. If `sync` already ran, also remove `defaultMode`, `skipAutoPermissionPrompt`, and any `mcp__*` allow rules you do not want from `~/.claude/settings.json`.
 
-**Scopes.** `install` is global by default (applies to every agent). Use `--local` / `--project` to install into the current repo's `.agentbrew/skills/` — ideal for project-specific conventions or team-shared skills.
+**Scopes.** `install` is global by default (applies to every agent). Use `--local` / `--project` to install into the current repo's `.agentbrew/skills/` — ideal for project-specific conventions or team-shared skills. Skills go to `.agentbrew/skills/`; MCP servers (including `install <name> -- <cmd>` and `@scope/pkg`) go to the project `Agentfile.yaml`. Rules, CLI tools, Claude Code plugins, skills found only in a registered source, source repos, `--from`, and `--recommended` have no project scope yet: with `--local` they exit 1 and install nothing.
 
 **Delegated skill install networking.** Remote skill sources are installed through Vercel's `skills` CLI for agents it supports. Agentbrew passes detected targets explicitly. An empty saved agent list defaults to Claude Code and Codex. A populated list with every target disabled skips delegation. That subprocess may need egress to `registry.npmjs.org` (to resolve the `skills` package), GitHub or the source Git host (to fetch the skill repo), and `skills.sh` (for risk-assessment metadata). If a proxy blocks any of those hosts, configure npm/git proxy settings first; agentbrew will still fall back to its native scanner when the subprocess fails.
 
@@ -619,6 +619,11 @@ agentbrew sync                # keeps the daemon definition and every agent's MC
 
 The managed endpoint is `http://127.0.0.1:18765/mcp`.
 
+`memory enable` exits 1 when launchd does not load the daemon job. It prints
+launchctl's error text and the command that clears a disabled label
+(`launchctl enable gui/<uid>/com.agentbrew.mcp-memory`). State stays enabled,
+so run `agentbrew memory fix` after you clear the block.
+
 New installations use upstream MCP Memory Service 12.9.0, which includes the
 [local-origin security fix](https://github.com/doobidoo/mcp-memory-service/security/advisories/GHSA-8p26-g7wp-65jw).
 If an existing managed job has a different or unreadable service version or
@@ -666,11 +671,18 @@ memory rows, pack ledgers, and stable server metadata.
 Only `memory pack install` and installed pack updates write records.
 Lookups read all pages. Uninstall keeps the ledger until it confirms
 no pack-tagged rows remain.
+Pack ledgers are written atomically, so an interrupted write keeps the old one.
+A ledger that does not parse stops pack commands with an error that names
+the file. Move it aside, then run `agentbrew memory pack install <id>` to
+rebuild it.
 A record that the memory service refuses as similar to another memory is
 reported as `not stored <key> (similar to <hash>)`. It never goes into the
 ledger, and a pack update changes only rows that carry the pack's tags, so
 your own memories stay as you wrote them.
 If you delete a pack memory, the next pack update stores it again.
+When a new pack version drops a record, the update deletes its pack-tagged
+row and its ledger entry (`delete <key>`). A ledger entry with no pack-tagged
+row loses only the entry, so a memory it points at stays.
 
 ### Claude project-memory bridge
 

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { select } from "@inquirer/prompts";
 import chalk from "chalk";
 import { mcpRegistryEnabled, resolveRegistryServer } from "../adapters/mcp-registry.js";
-import { getStateSources } from "../agentfile.js";
+import { getStateSources, installToProject } from "../agentfile.js";
 import { cliNotFound } from "../core/cli-error.js";
 import { redactUrlCredentials } from "../core/redact-url.js";
 import { COMMANDS_DIR } from "../paths.js";
@@ -269,7 +269,12 @@ function showCatalogDryRun(catalog: ReturnType<typeof loadCatalog>, name: string
  * server name wins. Returns false when the registry has nothing to install,
  * so the caller continues with the source search.
  */
-async function tryInstallFromRegistry(catalog: Catalog, name: string, dryRun: boolean): Promise<boolean> {
+async function tryInstallFromRegistry(
+  catalog: Catalog,
+  name: string,
+  dryRun: boolean,
+  local?: string,
+): Promise<boolean> {
   if (!mcpRegistryEnabled()) return false;
   const resolved = await resolveRegistryServer(name);
   if (!resolved.ok) {
@@ -288,8 +293,62 @@ async function tryInstallFromRegistry(catalog: Catalog, name: string, dryRun: bo
     );
     return true;
   }
-  await installMcpServer(server);
+  await installMcpServerScoped(server, local);
   return true;
+}
+
+/**
+ * `--local` refusal for a kind that has no project scope yet. It installs
+ * nothing, so a project install never lands in the global state (#2019).
+ */
+export function refuseLocalInstall(what: string): void {
+  console.error(
+    chalk.red(
+      `Cannot install ${what} with --local yet: only skills and MCP servers install to a project. ` +
+        "Run the command without --local to install it globally.",
+    ),
+  );
+  process.exitCode = 1;
+}
+
+/** Install an MCP server globally, or with `local` to the project Agentfile only. */
+async function installMcpServerScoped(server: CatalogMcpServer, local?: string): Promise<void> {
+  if (!local) {
+    await installMcpServer(server);
+    return;
+  }
+  installToProject(local, {
+    name: server.name,
+    command: server.command ?? "",
+    args: server.args ?? [],
+    env: server.env ?? {},
+    source: "catalog",
+    ...(server.url ? { url: server.url } : {}),
+    ...(server.headers ? { headers: server.headers } : {}),
+  });
+}
+
+/** The kind label of a catalog item that `--local` cannot install, if `name` is one. */
+function globalOnlyCatalogKind(catalog: Catalog, name: string): string | undefined {
+  if (catalog.skills.some((s) => s.name === name)) return undefined;
+  if (catalog.mcp_servers.some((s) => s.name === name)) return undefined;
+  if (catalog.rules.some((r) => r.name === name)) return "rule";
+  if ((catalog.cli_tools ?? []).some((t) => t.name === name)) return "CLI tool";
+  if ((catalog.claude_plugins ?? []).some((p) => p.name === name)) return "Claude Code plugin";
+  return undefined;
+}
+
+/**
+ * Refuse a global-only catalog item under `--local`, or print the dry run.
+ * True when either one handled `name`, so nothing else must install it.
+ */
+function refusedOrPreviewed(catalog: Catalog, name: string, dryRun: boolean, local?: string): boolean {
+  const kind = local ? globalOnlyCatalogKind(catalog, name) : undefined;
+  if (kind) {
+    refuseLocalInstall(`${kind} '${name}'`);
+    return true;
+  }
+  return dryRun && showCatalogDryRun(catalog, name, local);
 }
 
 async function installFromCatalog(
@@ -308,10 +367,10 @@ async function installFromCatalog(
   }
   const bundle = findBundle(catalog, name);
   if (bundle) {
-    await installBundle(state, catalog, bundle, dryRun);
+    await installBundle(state, catalog, bundle, dryRun, local);
     return;
   }
-  if (dryRun && showCatalogDryRun(catalog, name, local)) return;
+  if (refusedOrPreviewed(catalog, name, dryRun, local)) return;
 
   const skill = catalog.skills.find((s) => s.name === name);
   if (skill) {
@@ -322,7 +381,7 @@ async function installFromCatalog(
   const mcpServer = catalog.mcp_servers.find((s) => s.name === name);
   if (mcpServer) {
     warnIfDeprecated(name, "MCP server", mcpServer);
-    await installMcpServer(mcpServer);
+    await installMcpServerScoped(mcpServer, local);
     return;
   }
   const rule = catalog.rules.find((r) => r.name === name);
@@ -381,7 +440,11 @@ async function installSkillByName(
     installSummary.alreadyInstalled.push(name);
     return;
   }
-  if (await tryInstallFromRegistry(catalog, name, dryRun)) return;
+  if (await tryInstallFromRegistry(catalog, name, dryRun, local)) return;
+  if (local && findInAllSources(state, name).length > 0) {
+    refuseLocalInstall(`'${name}' from a registered source`);
+    return;
+  }
   await searchAndInstallFromSources(state, catalog, name);
 }
 
@@ -391,6 +454,7 @@ async function installBundle(
   catalog: ReturnType<typeof loadCatalog>,
   bundle: CatalogBundle,
   dryRun: boolean,
+  local?: string,
 ): Promise<void> {
   const missing = missingBundleMembers(catalog, bundle);
   if (missing.length > 0) {
@@ -402,9 +466,15 @@ async function installBundle(
     process.exitCode = 1;
     return;
   }
+  // Refuse before any member installs, so `--local` never leaves half a bundle.
+  const globalOnly = local ? bundle.members.filter((m) => globalOnlyCatalogKind(catalog, m)) : [];
+  if (globalOnly.length > 0) {
+    refuseLocalInstall(`bundle '${bundle.name}' (global-only members: ${globalOnly.join(", ")})`);
+    return;
+  }
   console.log(chalk.bold(`\nInstalling bundle: ${bundle.name}`) + chalk.dim(` (${bundle.members.join(", ")})`));
   for (const member of bundle.members) {
-    await installFromCatalog(state, catalog, member, dryRun);
+    await installFromCatalog(state, catalog, member, dryRun, { local });
   }
 }
 

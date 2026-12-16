@@ -791,7 +791,37 @@ check "a bypass with no active goal logs no goal, not a bypass" \
   bash -c "tail -1 '$HOOK_DECISIONS_LOG' | jq -e '.reason | test(\"no active goal\")' >/dev/null"
 }
 
+group_optin() {
+  local i
+  export HOME="$ROOT/home"
+  unset CLAUDE_CONFIG_DIR RUN_GOAL_SKILL_DIR
+  mkdir -p "$HOME"
+  new_goal_row native "make the flaky test pass"
+  for i in 1 2 3 4 5 6; do
+    expect "native goal without run-goal allows Stop $i" 0 "$(run native)"
+  done
+  check "no retro for a native goal" test ! -e "$RUN_GOAL_STATE_DIR/native.retro.md"
+  check "no owner text for a native goal" test ! -e "$RUN_GOAL_STATE_DIR/native.owner.md"
+  check "no block counter for a native goal" test ! -e "$RUN_GOAL_STATE_DIR/native.judgeblocks"
+
+  new_goal_row pending "finish the export"
+  touch "$RUN_GOAL_STATE_DIR/pending.pending"
+  expect "a pending goal still needs its contract" 2 "$(run pending)"
+
+  goal contracted "Goal result: met"
+  expect "an existing contract still needs judges without the skill" 2 "$(run contracted)"
+
+  export CLAUDE_CONFIG_DIR="$HOME/custom"
+  mkdir -p "$CLAUDE_CONFIG_DIR/skills/run-goal"
+  touch "$CLAUDE_CONFIG_DIR/skills/run-goal/SKILL.md"
+  new_goal_row installed "finish the export"
+  expect "run-goal in the configured folder requires a contract" 2 "$(run installed)"
+}
+
 group_round4() {
+export RUN_GOAL_SKILL_DIR="$ROOT/skill"
+mkdir -p "$RUN_GOAL_SKILL_DIR"
+touch "$RUN_GOAL_SKILL_DIR/SKILL.md"
 # Round 4 attacks.
 : >"$ROOT/cdel.jsonl"; new_goal_row cdel "ship the export"; printf 'Goal result: met\n' >"$RUN_GOAL_STATE_DIR/cdel.retro.md"
 expect "a deleted contract during an active goal blocks" 2 "$(run cdel)"
@@ -1399,7 +1429,7 @@ unset RUN_GOAL_STATE_RACY
 }
 
 # Slowest groups first, so the last groups to start are short ones.
-ALL_GROUPS="scope rounds giveup2 round10 round6 giveup models background scores cache rerolls rounds2 round10b round6b codex retro goalend round4 verdicts round9 promise pathbar freeze round13 lastround"
+ALL_GROUPS="scope rounds giveup2 round10 round6 giveup models background scores cache rerolls rounds2 round10b round6b codex retro goalend round4 verdicts round9 promise pathbar freeze round13 lastround optin"
 
 run_group() { # name; call in a subshell: it sets ROOT and the exported folders
   GROUP="$1"; ROOT="$BASE/$1"; PASS=0; FAIL=0; FAIL_DETAILS=()

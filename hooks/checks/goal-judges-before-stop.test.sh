@@ -1072,7 +1072,33 @@ new_goal_row gnew "second goal"; printf 'second goal\n' >"$RUN_GOAL_STATE_DIR/gn
 expect "a met row before the latest /goal does not end the new goal" 2 "$(run gnew)"
 }
 
-ALL_GROUPS="retro scores promise freeze rounds verdicts models background round4 round6 round9 giveup round10 round13 codex goalend"
+# Issue #1405: each block names the right next step and the real pass bar.
+group_nextstep() {
+nxt() { run_out "$1" "${2:-RUN_GOAL_JUDGE_SLACK=1}" | grep '^Next step:'; }
+goal nv "Goal result: met (3/3 met)"
+nx="$(nxt nv)"
+check "no verdicts yet: the next step is a full round of every judge" grep -q 'run the full round on state .*: launch each contract judge (ja jb jc) once' <<<"$nx"
+check "no verdicts yet: the next step does not repeat problem 1" bash -c "! grep -q '^Next step: no verdict' <<<\"\$1\"" _ "$nx"
+goal pf "Goal result: met (3/3 met)"; panel pf 9 6 9
+echo "v2" >"$ROOT/work-pf/app.txt"; judge pf jb 8 haiku
+out="$(run_out pf RUN_GOAL_JUDGE_SLACK=1)"
+check "a passing focused re-judge: the next step finishes the round with the other judges" grep -q '^Next step: finish the round on state .*: launch only ja jc (jb already judged it' <<<"$out"
+check "a passing focused re-judge: no model-family noise line" bash -c "! grep -q 'model family' <<<\"\$1\"" _ "$out"
+goal zb "Goal result: met (3/3 met)"; panel zb 9 9 6
+check "a low score with no blocker listed: the next step names its Path to 8 items" grep -q "jc's open Path to 8 items (with no blocker listed, those items are the whole fix)" <<<"$(nxt zb)"
+goal zb2 "Goal result: met (3/3 met)"; panel zb2 9 6 6
+check "two low scores with no blocker listed: the next step names their Path to 8 items" grep -q "each low judge's open Path to 8 items (with no blocker listed" <<<"$(nxt zb2)"
+goal fcap "Goal result: met (3/3 met)"; panel fcap 9 9 6
+check "one low judge with the focused re-judge cap used: judge every judge again" grep -q 'judge every judge again' <<<"$(nxt fcap "RUN_GOAL_JUDGE_SLACK=1 RUN_GOAL_JUDGE_FOCUSED=0")"
+out="$(run_out zb RUN_GOAL_JUDGE_SLACK=1)"
+check "the pass bar names the slack for one judge" grep -q 'Every effective score needs 8/10 or more, except that one judge may sit up to 1 point(s) under it while every other judge meets it' <<<"$out"
+check "with no slack the pass bar has no exception" grep -q 'Every effective score needs 8/10 or more, within 2 rounds' <<<"$(run_out zb RUN_GOAL_JUDGE_SLACK=0)"
+cfg="$(sed -n '/^# \*\*Configuration\*\*/,/^$/p' "$SCRIPT")"
+check "the header lists RUN_GOAL_JUDGE_SLACK" grep -q 'RUN_GOAL_JUDGE_SLACK:' <<<"$cfg"
+check "the header lists RUN_GOAL_JUDGE_FOCUSED" grep -q 'RUN_GOAL_JUDGE_FOCUSED:' <<<"$cfg"
+}
+
+ALL_GROUPS="retro scores nextstep promise freeze rounds verdicts models background round4 round6 round9 giveup round10 round13 codex goalend"
 
 run_group() { # name; call in a subshell: it sets ROOT and the exported folders
   GROUP="$1"; ROOT="$BASE/$1"; PASS=0; FAIL=0; FAIL_DETAILS=()

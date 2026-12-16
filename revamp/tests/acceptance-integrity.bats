@@ -1465,19 +1465,20 @@ GOOD_HOOKS='{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command"
   [ "$status" -eq 0 ]
 }
 
-@test "S10 counts a native hook once alongside Orca, personal and direct dotfiles hooks" {
+@test "S10 counts both native runners and skips Orca and personal hooks" {
   hooks_cfg '{"hooks":{"PreToolUse":[{"hooks":[
     {"command":"/opt/bin/agentbrew-hook run x"},
     {"command":"if true; then\n/bin/sh ~/.orca/agent-hooks/claude-hook.sh\nfi"},
     {"command":"echo agentbrew-hook run y"},
-    {"command":"~/.config/dotfiles/hooks/block-local-tests.sh"}
+    {"command":"agentbrew-hook run-dotfiles block-local-tests"}
   ]}]}}'
+  [ "$(claude_hook_counts)" = $'2\t2' ]
   stub agentbrew-hook <<<'echo "{\"median_ms\": 3.1}"'
   run story_S10
   [ "$status" -eq 0 ]
 }
 
-@test "S10 exempts only the documented direct dotfiles scripts" {
+@test "S10 counts direct dotfiles scripts as non-native" {
   hooks_cfg '{"hooks":{"PreToolUse":[{"hooks":[
     {"command":"/home/test/.config/dotfiles/hooks/block-dangerous-git.sh"},
     {"command":"~/.config/dotfiles/hooks/block-local-tests.sh"},
@@ -1491,7 +1492,7 @@ GOOD_HOOKS='{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command"
     {"command":"\u0027/opt/tool bin/agentbrew-hook\u0027 run x"}
   ]}]}}'
   run story_S10
-  [ "$status" -eq 1 ]; [[ "$output" == *"2 of 3"* ]]
+  [ "$status" -eq 1 ]; [[ "$output" == *"8 of 9"* ]]
 }
 
 @test "S10 rejects a deployed shell hook even when its name mentions the binary" {
@@ -4978,7 +4979,7 @@ owner_decisions_open|health|decisions|down|count_only'
   parity 'candidate: x' '| feeds | pass |' '| alerts | pass |'
   mkdir -p "$T/home/.claude"
   hooks_cfg '{"hooks":{"PreToolUse":[{"hooks":[
-    {"command":"agentbrew-hook run a"},
+    {"command":"agentbrew-hook run-dotfiles a"},
     {"command":"bash ~/.claude/codeassist/hooks-scripts/b.sh"},
     {"command":"bash ~/.claude/codeassist/hooks-scripts/c.sh"},
     {"command":"echo agentbrew-hook"},
@@ -4987,9 +4988,9 @@ owner_decisions_open|health|decisions|down|count_only'
   REVAMP_JOB_FEATURES="$T/features.txt" run_metrics --dry-run
   [ "$status" -eq 0 ]
   gauge job_search_parity_pass | jq -e '.value == 2 and .target == 3 and .success_met == false'
-  gauge claude_hook_commands_native | jq -e '.value == 1 and .target == 3 and .success_met == false'
+  gauge claude_hook_commands_native | jq -e '.value == 1 and .target == 4 and .success_met == false'
   # A relative rule has no single number: it is sent as a labelled token, with no pass flag.
-  gauge claude_hook_commands | jq -e '.value == 3 and .target == "count_only" and (has("success_met") | not)'
+  gauge claude_hook_commands | jq -e '.value == 4 and .target == "count_only" and (has("success_met") | not)'
   local g
   for g in open_task_issues launchagents_installed commits_7d_human; do
     gauge "$g" | jq -e '.target == "trend_down" and (has("success_met") | not)' || { echo "$g: $(gauge "$g")"; false; }

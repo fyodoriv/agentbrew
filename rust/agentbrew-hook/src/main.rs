@@ -47,6 +47,9 @@ Usage:
                              binary gives a cheap allow or bypass verdict itself;
                              for every other event it runs the script <id>.sh.
                              The output and exit code are the hook's own.
+  agentbrew-hook run-dotfiles <id>
+                             Execute ~/.config/dotfiles/hooks/<id>.sh directly
+                             with its own interpreter.
   agentbrew-hook bench [--fixtures] [--json] [--runs <n>]
                              Time every hook on a fixture event and print the
                              median (default 5 runs each).
@@ -65,6 +68,7 @@ enum Action {
     Help,
     Version,
     Run(String),
+    RunDotfiles(String),
     Bench(bench::Options),
 }
 
@@ -75,6 +79,8 @@ fn parse_args(args: &[OsString]) -> Result<Action, String> {
         ["--help" | "-h"] => Ok(Action::Help),
         ["--version" | "-V"] => Ok(Action::Version),
         ["run", id] if is_hook_id(id) => Ok(Action::Run((*id).to_string())),
+        ["run-dotfiles", id] if is_hook_id(id) => Ok(Action::RunDotfiles((*id).to_string())),
+        ["run-dotfiles", ..] => Err("run-dotfiles takes one hook id".to_string()),
         ["run", id] => Err(format!("not a hook id: {id:?}")),
         ["run", ..] => Err("run takes one hook id".to_string()),
         ["bench", flags @ ..] => parse_bench(flags).map(Action::Bench),
@@ -136,6 +142,20 @@ fn env_scripts_dir() -> Result<PathBuf, ExitCode> {
     let home = env::var_os("HOME");
     scripts_dir(override_dir.as_deref(), home.as_deref())
         .ok_or_else(|| fail(EXIT_NOT_FOUND, &format!("HOME is not set; set {SCRIPTS_DIR_ENV}")))
+}
+
+/// Dotfiles hooks choose their interpreter by shebang. Never use a deployed
+/// script or a native front with the same ID.
+fn run_dotfiles(id: &str) -> ExitCode {
+    if env::var_os(native::MODE_ENV).as_deref() == Some(OsStr::new("only")) {
+        return ExitCode::from(native::EXIT_UNDECIDED);
+    }
+    let Some(home) = env::var_os("HOME").map(PathBuf::from).filter(|path| path.is_absolute()) else {
+        return fail(EXIT_NOT_FOUND, "run-dotfiles needs an absolute HOME");
+    };
+    let script = script_path(&home.join(".config/dotfiles/hooks"), id);
+    let error = Command::new(&script).exec();
+    fail(EXIT_NOT_FOUND, &format!("cannot start {}: {error}", script.display()))
 }
 
 fn run(id: &str) -> ExitCode {
@@ -275,6 +295,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Ok(Action::Run(id)) => run(&id),
+        Ok(Action::RunDotfiles(id)) => run_dotfiles(&id),
         Ok(Action::Bench(options)) => run_bench(&options),
         Err(problem) => {
             let _ = writeln!(io::stderr(), "agentbrew-hook: {problem}\n\n{USAGE}");

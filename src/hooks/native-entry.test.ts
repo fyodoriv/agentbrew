@@ -116,6 +116,41 @@ describe("withNativeEntryPoint", () => {
     ]);
   });
 
+  it("routes direct dotfiles registrations by ID only when the binary supports them", () => {
+    const binary = executable(
+      scratch,
+      "agentbrew-hook",
+      'test "$1" = --help && echo "  agentbrew-hook run-dotfiles <id>"\n',
+    );
+    const registrations = [
+      ["block-dangerous-git", "Bash"],
+      ["require-heavy-run", "Bash"],
+      ["block-local-tests", "Bash"],
+      ["prepend-endpoint-path", "Bash"],
+      ["prepend-endpoint-path", "Shell"],
+      ["prepend-endpoint-path", "Task"],
+      ["block-tasks-md-edit", "Edit|Write|MultiEdit"],
+      ["session-endpoint-path", "*"],
+    ];
+    const hooks = registrations.map(([id, matcher], i) =>
+      hook(`${i ? "~" : process.env.HOME}/.config/dotfiles/hooks/${id}.sh`, {
+        source: "agentfile",
+        matcher,
+        event: matcher === "*" ? "SessionStart" : "PreToolUse",
+      }),
+    );
+    expect(withNativeEntryPoint("claude-code", hooks, { binary })).toEqual(
+      hooks.map((item, i) => ({ ...item, command: `${binary} run-dotfiles ${registrations[i][0]}` })),
+    );
+    expect(withNativeEntryPoint("codex", hooks, { binary })).toBe(hooks);
+    const others = ["../escape.sh", "x.sh --arg", "x.sh;echo hi", "nested/x.sh"].map((name) =>
+      hook(`~/.config/dotfiles/hooks/${name}`),
+    );
+    expect(withNativeEntryPoint("claude-code", others, { binary })).toEqual(others);
+    executable(scratch, "agentbrew-hook", "echo old-version\n");
+    expect(withNativeEntryPoint("claude-code", hooks, { binary })).toEqual(hooks);
+  });
+
   it("keeps bash commands when there is no binary, so no hook is lost", () => {
     const hooks = [deployed];
     expect(withNativeEntryPoint("claude-code", hooks, { binary: null, deployDir: DEPLOY })).toBe(hooks);

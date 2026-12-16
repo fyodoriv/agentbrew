@@ -599,7 +599,7 @@ When an Agentfile is in effect (`--agentfile`, the global Agentfile, or a projec
 
 Skills you installed by hand stay. An authoritative sync keeps a source that backs a skill the Agentfile lists, even when `sources:` does not name it.
 
-It also keeps a source that `agentbrew install` added for a skill no Agentfile listed, so a hand install from a new source stays linked. A source cache that cannot fast-forward (for example, after upstream rewrote history) is reset to upstream; local-only commits stay on a `salvage/<date>-<sha>` branch.
+It also keeps a source that `agentbrew install` added for a skill no Agentfile listed, so a hand install from a new source stays linked. A source cache that cannot fast-forward (for example, after upstream rewrote history) is reset to upstream; local-only commits stay on a `salvage/<date>-<sha>` branch. A cache with uncommitted changes is never reset: agentbrew keeps its cached data and names the changed files.
 
 ## Shared semantic memory
 

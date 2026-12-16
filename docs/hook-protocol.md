@@ -758,6 +758,15 @@ Every other agent is checked through `guard-run`. The check proves the guard
 path, not a live model session. It exits 1 when any agent fails. Tests:
 `src/hooks/agent-guard-check.test.ts`.
 
+## Test-only code in production
+
+The optional `tests-adapt-to-production` hook checks Write and Edit content.
+It skips test files, `__mocks__/`, `mocks/`, `fixtures/` and `*.stories.*`.
+In production, `useMockApi` and `waitForTestRun` are ordinary names.
+The hook blocks declarations such as `__testReset`, `lookupForTest` and
+`resetForTesting`. It also blocks a direct, single-line
+`if (process.env.NODE_ENV === 'test')` branch.
+
 ## Check task files after an edit
 
 To check a project's root `TASKS.md` after Claude Code writes or edits it,

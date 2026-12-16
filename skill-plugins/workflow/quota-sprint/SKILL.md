@@ -31,6 +31,14 @@ Burn measurements need two observations from the same window. Workers start and 
 
 Set `repos`, `hosts`, `host_cap`, `ci` and `review` in `$SPRINT_DIR/settings.json`. The defaults select agentbrew and dotfiles, all three hosts, six workers per host, a threshold of three queued hosted macOS jobs and ten green PRs. The reader checks the repo’s task backend using yq. GitHub issue queues use the tasks.md label. File queues use the tasks CLI on the default branch’s TASKS.md with unblocked and unclaimed filters. A Jira backend without a reader stays on hold. The `draft_workflows` setting maps each repo to its reviewed Git workflows directory tree SHA. For a changed tree, the check reads the new workflow definitions and verifies their runner labels and draft guards. An unclassified runner or condition closes admission. The reviewed dotfiles workflows select Ubuntu or skip macOS jobs on draft PR pushes.
 
+### Usage history
+
+Each pace check that reads the meters appends one line per known window to `$SPRINT_DIR/usage-history.tsv`. A dry run writes nothing. The tab-separated columns are the reading's Unix time, the host, the window (for example `weekly` or `Fable weekly`), percentage used and the Unix reset time. Unknown readings are not written. Lines older than 35 days are dropped. The scheduled job adds a reading about every 15 minutes while the schedule is on. Use the file for weekly and monthly model reports. This command prints how many hours of the last week have a reading for each host and window:
+
+```bash
+awk -F'\t' -v since="$(($(date +%s) - 604800))" '$1 >= since && !seen[$2" "$3" "int($1/3600)]++ {n[$2" "$3]++} END {for (k in n) print k": "n[k]"/168 hours"}' "$SPRINT_DIR/usage-history.tsv"
+```
+
 ### AI distribution of work
 
 Work does not stop when one AI subscription nears its limit. A host at 95% or more on any window is near limit. In each pace tick, at most 20% of new launches (rounded down) go to near-limit hosts. The rest go to hosts below 95%, ranked as usual. With five launches, a near-limit Claude gets one and Codex and Kimi share four. With four or fewer launches it gets none.

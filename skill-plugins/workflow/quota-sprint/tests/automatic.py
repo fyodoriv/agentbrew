@@ -102,6 +102,26 @@ class Admission(unittest.TestCase):
         self.assertEqual((runs / "sample@repo-2" / "queue").read_text(), "sample/repo\trepo\t2\n")
         self.assertEqual((worker / "reaped").read_text(), "finished")
 
+    def test_usage_history_keeps_35_days_of_known_readings(self):
+        # #2027: weekly model reports need a meter reading for every hour.
+        history = self.root / "usage-history.tsv"
+        old = f"{NOW - 35 * 86400 - 1}\tcodex\tweekly\t1\t{NOW}\n"
+        kept = f"{NOW - 35 * 86400}\tcodex\tweekly\t2\t{NOW}\n"
+        history.write_text(old + kept + "garbage\n")
+        self.rows.append(usage.window("codex", "monthly", "fixture", stamp=NOW))
+        self.check()
+        self.assertEqual(history.read_text(), old + kept + "garbage\n")
+        (self.root / "enabled").touch()
+        self.tasks = []
+        self.check(False)
+        self.check(False)
+        self.assertEqual(
+            history.read_text(),
+            kept
+            + f"{NOW}\tcodex\tweekly\t12\t{NOW + 302400}\n"
+            + f"{NOW}\tcodex\t5-hour\t12\t{NOW + 9000}\n",
+        )
+
     def test_behind(self):
         self.assertIn("workers=10", self.check())
         self.assertFalse((self.root / "runs").exists())

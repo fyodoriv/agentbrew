@@ -79,14 +79,10 @@ function logMcpDelegatedAgents(stateAgents: AgentConfig[], log: Logger, mcpmAvai
   );
 }
 
-/**
- * Carve-out: shared (warns for any carve-out whose mcpConfig file is absent).
- *
- * Warn about agents that are detected (installed) but have no MCP config file.
- * These agents won't receive MCP server configuration until their config file is created
- * (usually by running the agent once).
- */
-function warnUnconfiguredAgents(stateAgents: AgentConfig[], log: Logger): void {
+/** Carve-out: shared. Native writers can create the file on first sync,
+ *  so check for missing configs only after writes finish. */
+function warnUnconfiguredAgents(stateAgents: AgentConfig[], log: Logger, { quiet, dryRun }: SyncOptions): void {
+  if (quiet || dryRun) return;
   const detected = new Set(stateAgents.filter((a) => a.detected).map((a) => a.name));
   for (const def of AGENT_DEFINITIONS) {
     if (!def.mcpConfig || !detected.has(def.name)) continue;
@@ -862,7 +858,6 @@ function logPreSyncHeader(
 ): void {
   const label = options.dryRun ? "Dry run — MCP servers" : `Syncing ${servers.length} MCP servers...`;
   log.log(log.bold(`\n${label}\n`));
-  warnUnconfiguredAgents(state.agents, log);
   logMcpDelegatedAgents(state.agents, log, options.mcpmAvailable);
   // Pre-sync gate: surface hardcoded secrets before the per-agent writes propagate them.
   warnHardcodedSecrets(servers, log);
@@ -1039,6 +1034,7 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
   const agentResults = await Promise.all(
     fanOutMcpWrites(state.agents, detectedAgents, servers, orca, { dryRun, prune, managedNames, mcpmAvailable }),
   );
+  warnUnconfiguredAgents(state.agents, log, { quiet, dryRun });
   warnOpenCodeDroppedEnv(detectedAgents, servers, log, quiet);
   runStdioOnlyRemotePrune(state.agents, managedNames, log, { dryRun, quiet });
   const unparsable = syncDetectedMcpPermissions(

@@ -931,6 +931,12 @@ every other event the binary replaces itself with
 stderr and environment as a direct `bash` call. So it reads the same hook
 event and gives the same verdict.
 
+`agentbrew-hook run-dotfiles <id>` replaces itself with the executable
+`~/.config/dotfiles/hooks/<id>.sh`. Its shebang selects the interpreter.
+There is no shell wrapper. The script keeps its own path for helper lookups.
+This command ignores the deploy folder and any native front with the same ID.
+It requires an absolute `HOME` and the same ID format as `run`.
+
 - **Scripts folder:** `AGENTBREW_HOOK_SCRIPTS_DIR` when set, else
   `~/.claude/codeassist/hooks-scripts`, where `agentbrew sync` deploys.
 - **Hook ID:** letters, digits, `-` and `_`. A path is refused.
@@ -945,6 +951,9 @@ event and gives the same verdict.
 `/opt/homebrew/bin/agentbrew-hook run no-git-add-all`. The full path lets the
 hook run when Claude Code has a shorter `PATH` than your shell.
 
+- **Dotfiles:** sync routes a direct `~/.config/dotfiles/hooks/<id>.sh`
+  command (or its absolute path) through `run-dotfiles` only if the binary
+  lists it in `--help`. With an older binary the script still runs directly.
 - **No binary:** sync writes `bash <scripts folder>/<id>.sh`, as before. No
   hook is lost.
 - **Binary installed or removed later:** `agentbrew hooks verify` reports each
@@ -952,10 +961,10 @@ hook run when Claude Code has a shorter `PATH` than your shell.
   repair, rewrites it in place. Your own hooks keep their position.
 - **Codex:** keeps `bash` commands. A changed hook definition needs a new
   trust review there.
-- **Not moved:** a command that is not exactly `bash <scripts folder>/<id>.sh`.
-  That covers a hook from an Agentfile that runs a script in another folder,
-  and the hooks Orca writes. Orca owns its entries and writes them again when
-  it starts ([#2137](https://github.com/fyodoriv/agentbrew/issues/2137)).
+- **Other commands:** sync leaves wrappers, arguments and other script paths
+  unchanged. Orca owns its entries and restores them at startup. Sync preserves
+  them to prevent duplicates. [S10 and its gauges](../revamp/STORIES.md#s10-hook-ownership)
+  exclude them.
 - **`AGENTBREW_HOOK_BIN`:** names the binary to use instead of the `PATH`
   lookup. An empty value keeps `bash` commands. The test suite sets it empty,
   so a test never uses an installed binary. The scheduled repair does not see

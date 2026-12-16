@@ -74,7 +74,8 @@ agentbrew state                     sync engine                     target
 ───────────────                     ───────────                     ──────
 state.yaml (mcpServers)          →  mcp-sync.ts                  →  Native MCP writes for `AGENTBREW_ONLY_MCP_AGENTS`
                                                                       (paths pinned in src/sync/mcp-sync-carveout-matrix.test.ts,
-                                                                      e.g. ~/.kiro/settings/mcp.json,
+                                                                      e.g. ~/.openhands/mcp.json, ~/.kimi-code/mcp.json,
+                                                                      ~/.kiro/settings/mcp.json,
                                                                       ~/.config/opencode/opencode.json); intersection clients
                                                                       in `MCP_INTERSECTION_AGENTS` delegate to `mcpm install` +
                                                                       `mcpm client edit` via mcp-delegate.ts. The bridge is
@@ -99,7 +100,7 @@ templates/AGENTS.md              →  instructions-sync.ts         →  ~/.claud
 templates/scripts/* +            →  helper-scripts.ts            →  ~/.config/agentbrew/scripts/* (only missing or
   scripts/check-pr-vision-trace.mjs                                   agentbrew-written files)
 Agentfile hooks                  →  hooks-sync.ts                →  ~/.claude/settings.json (hooks key)
-  (hooks/native-entry.ts)                                             deployed scripts run through agentbrew-hook
+  (hooks/native-entry.ts)                                             deployed scripts and direct dotfiles hooks use agentbrew-hook when supported
                                                                       when the binary is on PATH (Claude Code only)
 agent-perf.mjs statusline        →  statusline-sync.ts           →  ~/.claude/settings.json (statusLine; only absent or
   (called from hooks-sync.ts)                                         agentbrew-written values)

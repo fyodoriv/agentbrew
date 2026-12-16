@@ -710,7 +710,10 @@ configuration.
 
 ## Drift detection
 
-[S22](revamp/STORIES.md#seven-agent-check) checks whether Kimi Code enables global `memory`.
+When memory is enabled, `agentbrew sync` adds it to the global MCP configuration
+for detected OpenHands and Kimi Code (`kimi-cli`) installations.
+[S22](revamp/STORIES.md#seven-agent-check) checks `openhands mcp list` and
+Kimi Code’s local API for an enabled `memory` entry.
 
 A background scheduler (LaunchAgent / systemd / cron) runs `agentbrew fix` every 30 minutes. If an agent update or manual edit breaks your config, it auto-repairs. The same tick does these MCP checks:
 
@@ -1086,8 +1089,10 @@ Each column is a sync module. ✓ means `agentbrew sync` writes to that surface 
 | gemini-cli | ✓ | ✓ | ✓ | ✓ | — | — | — |
 | goose | ✓ | ✓ | ✓ | — | — | — | — |
 | kilo | ✓ | — | ✓ | — | — | — | — |
+| kimi-cli | ✓ | ✓ | — | — | — | — | — |
 | kiro | ✓ | ✓ | — | — | — | — | — |
 | opencode | ✓ | ✓ | ✓ | ✓ | — | — | — |
+| openhands | ✓ | ✓ | — | — | — | — | — |
 | roo-code | ✓ | ✓ | ✓ | — | — | — | — |
 
 ### SKILL.md feature support
@@ -1107,11 +1112,13 @@ Sourced from [vercel-labs/skills README](https://github.com/vercel-labs/skills#c
 | gemini-cli | ✓ | — | — |
 | goose | ✓ | — | — |
 | kilo | ✓ | — | — |
+| kimi-cli | ✓ | — | — |
 | kiro | — | — | ✓ |
 | opencode | ✓ | — | — |
+| openhands | ✓ | — | — |
 | roo-code | ✓ | — | — |
 
-Skills-only agents are experimental. Sync only writes to their `skillsDir`, and they are not tested on real user machines beyond the author's. They are: `adal`, `aider-desk`, `antigravity`, `bob`, `codearts-agent`, `codebuddy`, `codemaker`, `codestudio`, `command-code`, `continue`, `cortex`, `crush`, `deepagents`, `dexto`, `droid`, `forgecode`, `iflow-cli`, `junie`, `kimi-cli`, `kode`, `mcpjam`, `mistral-vibe`, `mux`, `neovate`, `openclaw`, `openhands`, `pi`, `pochi`, `qoder`, `qodo`, `qwen-code`, `replit`, `rovodev`, `tabnine-cli`, `trae`, `trae-cn`, `universal`, `warp`, `zencoder`.
+Skills-only agents are experimental. Sync only writes to their `skillsDir`, and they are not tested on real user machines beyond the author's. They are: `adal`, `aider-desk`, `antigravity`, `bob`, `codearts-agent`, `codebuddy`, `codemaker`, `codestudio`, `command-code`, `continue`, `cortex`, `crush`, `deepagents`, `dexto`, `droid`, `forgecode`, `iflow-cli`, `junie`, `kode`, `mcpjam`, `mistral-vibe`, `mux`, `neovate`, `openclaw`, `pi`, `pochi`, `qoder`, `qodo`, `qwen-code`, `replit`, `rovodev`, `tabnine-cli`, `trae`, `trae-cn`, `universal`, `warp`, `zencoder`.
 <!-- agent-matrix:end -->
 
 ### Hosts

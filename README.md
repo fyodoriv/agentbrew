@@ -1026,26 +1026,7 @@ the number of winning copies that differ or could not be compared. Use
 
 ## Migrating from team overlays (1.0)
 
-agentbrew 1.0 removed `agentbrew team set|unset|status` and the overlay `catalog-overlay.yaml` merge. Running `agentbrew team ...` now prints the steps below and exits 1. To move an overlay to a plugin:
-
-<!-- runnable: false reason="needs a legacy overlay checkout and a signed plugin repo" -->
-```bash
-agentbrew plugin migrate ~/path/to/agentbrew-your-org   # draft YAML on stdout, unmapped items on stderr
-agentbrew plugin test ~/path/to/agentbrew-your-org      # fix every problem it lists
-git -C ~/path/to/agentbrew-your-org tag -s v1.0.0 -m v1.0.0 && git -C ~/path/to/agentbrew-your-org push --tags
-agentbrew plugin add git@github.example.com:your-org/agentbrew-your-org.git@v1.0.0 --signer "ssh-ed25519 AAAA..."
-```
-
-What does not carry over on its own:
-
-- remote `sources:` (add them to the catalog)
-- overlay MCP entries (write `mcp/servers.yaml` with secret references and pinned versions)
-- executable MCP-format adapters and overlay agent definitions (not supported; agentbrew no longer loads plugin code)
-- detect scripts, and the overlay catalog merge
-
- An old `team:` block in `state.yaml` is ignored.
-
-A company overlay that already moved to a plugin follows the [org overlay update plan](https://github.com/fyodoriv/agentbrew/issues/2045) to adopt the 2026-11 core (task `org-overlay-adopt-core-2026-11`).
+agentbrew 1.0 removed `agentbrew team`. [Move an overlay to a plugin](docs/user-stories/27-team-overlay.md#migrating-from-team-overlays-10).
 
 `agentbrew sync` soft-updates **agentbrew-managed skill sources** (catalog and global Agentfile `origin: global`) when their cache is older than 30 minutes, then re-copies any installed skills from the refreshed cache before deploying symlinks. User-, project-, and agentfile-added sources refresh only on explicit `agentbrew sync --pull`. Within the TTL window, plain `sync` stays quiet (no network). A `--only` selection without `skills` skips both steps: it fetches no managed skill source and copies no skill file.
 
@@ -1352,48 +1333,7 @@ GitHub Actions runs the full gate on every pull request and on every push to `ma
 1. `npm run verify` is the full gate. The hosted check runs it on every PR; merge only when it is green. Locally, iterate with `npm run verify:changed`.
 2. `npm run checkup` lists your open PRs and unmerged branches first (finish them before new work), then runs the doctor (`agentbrew status --ci`), the cached gate, metrics, and a speed review. It ends with a local HTML page, `.metrics/checkup.html` (the verdict, the blockers, and what to do next). Run it on a fresh `main` checkout after a burst of merges, or monthly. On supported installs, the checkup shows the previous completion time and checked commits, then records the current result. Use `agentbrew checkup-run show agentbrew` to read the last record.
 
-`npm run lint` and `npm run verify` also fail on repo-root `=...` files, which usually come from unquoted shell package constraints. Quote Python specs in docs or setup commands, for example `pip install 'package>=1.2.3'`.
-
-Agent-facing artifacts are also testable build inputs. The inventory in `src/agent-artifacts/inventory.ts` discovers repo-owned prompts/configuration (`Agentfile.yaml`, `src/catalog.yaml`, `templates/AGENTS.md`, `src/core/agents.yaml`, `hooks/manifest.yaml`, `hooks/checks/*`, built-in skills, and catalog CLI command markdown) and classifies each record as `{ kind, name, sourcePath, targetAgents, risk, coverage }`. Run the static gate when touching those surfaces:
-
-```bash
-npm test src/agent-artifacts
-bash hooks/checks/gh-pr-agent-artifacts-require-tests.test.sh
-```
-
-High-risk artifacts need deterministic tests, behavioral evals, or an exemption reason. The PR-time hook accepts same-PR `*.test.*`, `hooks/checks/*.test.sh`, `agent-artifact-evals/**`, `evals/evals.json`, or `Agent artifact test exemption: <reason>` in the PR body.
-
-You can change a PR title, label or reviewer without resubmitting the body. The artifact and skill hooks check the body when you create the PR or replace its description.
-
-`npm run build` fails before `tsup` when `node_modules` has drifted from `package-lock.json`, with the remediation `deps out of sync — run npm ci`. After `tsup`, the postbuild guard runs `node dist/cli.js --version` so CI catches missing or unrunnable CLI output instead of leaving `bin/agentbrew` to fall back to source execution later.
-
-Apple Silicon source builds use installed Cargo, including ordinary Rustup
-and Homebrew locations outside PATH. Without Cargo, or when Cargo cannot
-compile or link the helper, they use the source-bound checked-in native pair
-through the same staged atomic publisher. A linker failure warns that an
-unreadable SDK may be the cause and names `SDKROOT` as the override. They never
-reuse an unverified Cargo target or silently omit native checkup records.
-[Installation behavior](INSTALL.md) explains refusal and recovery, including
-the build, privacy and reproducibility controls. Native source or bootstrap
-changes require regenerating that pair with the registered offline builder.
-
-
-Real e2e scenarios (opt-in; fixture-backed):
-
-```bash
-npm run test:real-e2e                  # all scenarios
-npm run test:real-e2e:selected -- real-e2e/scenarios/us04-share-rules.test.ts
-npm run test:real-e2e:selected -- instructions rules agents hooks mcp
-```
-
-Before an npm/public release, run
-[`scripts/validate-public-release.sh`](scripts/validate-public-release.sh). It checks
-that package metadata points at `github.com/fyodoriv/agentbrew` and that the
-publish surface passes the strict no-internal-refs scrub:
-
-```bash
-scripts/validate-public-release.sh
-```
+More checks: [build, e2e and release checks](docs/ci.md#build-e2e-and-release-checks) and the [agent-artifact inventory gate](docs/testing-agent-artifacts.md#static-inventory-gate).
 
 ### Learning a project
 

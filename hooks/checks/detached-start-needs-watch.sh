@@ -50,7 +50,7 @@ TEXTLESS="$(perl -0777 -pe '
 # Heredocs need a known data-only command. Quoted arguments also allow ordinary programs.
 # git and gh pass only with these subcommands: others (rebase -x, config alias, extension) run text.
 SAFE_CMDS=" echo printf cat ls cd pwd tee mkdir touch cp mv rm head tail wc cut tr diff test [ true false basename dirname date sleep kill wait pgrep curl grep rg sort uniq jq sed "
-# An interpreter reading its script from stdin (`python3 - <<'EOF'`) gets the heredoc as its own
+# An interpreter reading its script from stdin (with or without `-`) gets the heredoc as its own
 # language, not shell, so an `&` there detaches nothing. `-c` and script paths stay code.
 STDIN_INTERP=" python python3 node perl ruby "
 SAFE_GIT=" commit add status log show diff push fetch pull switch checkout branch "
@@ -98,7 +98,7 @@ seg_is_data() {
     *) case "$SAFE_CMDS" in
          *" $word "*) ;;
          *) case "$STDIN_INTERP" in
-              *" $word "*) [ "$sub" = - ] || return 1 ;;
+              *" $word "*) [ -z "$sub" ] || [ "$sub" = - ] || return 1 ;;
               *) [ "${2:-}" = arguments ] || return 1
                  ordinary_program "$word" "$seg" || return 1 ;;
             esac ;;
@@ -155,10 +155,18 @@ text_is_data() {
 }
 # When another command is not data-only (`python3 - <<'EOF' … EOF; bash t.sh`), the stdin
 # interpreter's heredoc body is still its own language, so drop that body alone. It must be a
-# quoted tag (an unquoted one expands `$(…)` as shell) on `<interpreter> - <<'TAG'` at a command
-# start (`sh -s python3 - <<'EOF'` feeds a shell). The rest of the line and all other text stay code.
+# quoted tag at a command start (`sh -s python3` still feeds a shell). Without an explicit
+# dash, a word after the tag can name a script, so require a command boundary there.
 INTERP_RE="$(sed -E 's/^ +| +$//g; s/ +/|/g' <<<"$STDIN_INTERP")"
-CODE_CMD="$(INTERP_RE="$INTERP_RE" perl -0777 -pe 's/((?:^|[\n;&|({])[ \t]*(?:$ENV{INTERP_RE})[ \t]+-[ \t]*<<-?[ \t]*([\x27"])(\w+)\2[^\n]*\n)(?:.*?\n)??[ \t]*\3[ \t]*(?=\n|\z)/$1/sg' <<<"$DOCLESS")"
+CODE_CMD="$(INTERP_RE="$INTERP_RE" perl -0777 -pe '
+  s~(
+      (?:^|[\n;&|({])[ \t]*(?:$ENV{INTERP_RE})([ \t]+-)?[ \t]*
+      <<-?[ \t]*([\x27"])(\w+)\3
+      (?(2)[^\n]*|[ \t]*(?:[;&|)][^\n]*)?)\n
+    )
+    (?:.*?\n)??[ \t]*\4[ \t]*(?=\n|\z)
+  ~$1~sgx;
+' <<<"$DOCLESS")"
 if text_is_data; then CODE="$TEXTLESS"; DATA_ONLY=1; else CODE="$CODE_CMD"; DATA_ONLY=0; fi
 # Keep the command boundary at `&&` and drop redirections that contain `&`.
 normalize_ampersands() { sed -E 's/&&/;/g; s/[0-9]?>&[0-9]?//g; s/&>//g'; }

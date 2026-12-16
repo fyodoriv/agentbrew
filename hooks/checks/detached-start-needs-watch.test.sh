@@ -120,6 +120,31 @@ check "rg with a quoted ampersand ok" 0 "rg -n 'a & b' src" false
 check "python stdin heredoc with an ampersand ok" 0 "python3 - <<'EOF'
 x = 1 & 2
 EOF" false
+check "python implicit stdin" 0 "python3 <<'EOF'
+print(5 & 3)
+EOF" false
+check "node implicit stdin before another script" 0 "node <<'EOF'
+console.log(5 & 3)
+EOF
+bash t.sh" false
+check "implicit stdin with an unquoted literal body" 0 "python3 <<EOF
+print(5 & 3)
+EOF" false
+check "unquoted stdin still expands shell commands" 2 "python3 <<EOF
+\$(sleep 9 &)
+EOF" false
+check "implicit stdin with a trailing detach" 2 "node <<'EOF' &
+console.log(5 & 3)
+EOF" false
+check "script path keeps the heredoc visible" 2 "python3 run.py <<'EOF'
+sleep 9 &
+EOF" false
+check "script path after the redirection still counts" 2 "python3 <<'EOF' run.py
+sleep 9 &
+EOF" false
+check "shell argument is not an interpreter command" 2 "sh -s python3 <<'EOF'
+sleep 9 &
+EOF" false
 check "python -c with an ampersand still blocked" 2 "python3 -c 'import os' &" false
 check "grep then a bare detach still blocked" 2 "grep -c 'x' f; nohup y &" false
 check "python heredoc then a detach still blocked" 2 "python3 - <<'EOF'

@@ -13,7 +13,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("checks/async-human-comms-blocks.sh", 0x59bea36052f5e35d),
     ("checks/background-suite-fail-fast.sh", 0x0af6ff81989f89f8),
     ("checks/block-local-tests.sh", 0xcc0f7d8fbe944a07),
-    ("checks/code-no-timestamps.sh", 0x8ab5bf04dcd7db38),
+    ("checks/code-no-timestamps.sh", 0x1bea91ea8f19d662),
     ("checks/comment-adjacency.sh", 0x03a7701729f02d9d),
     ("checks/comment-brevity-in-tests.sh", 0xec4ebe450e76133f),
     ("checks/comment-proportionality.sh", 0x08611a2351cd22a3),

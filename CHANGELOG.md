@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `code-no-timestamps` no longer blocks test files, fixtures, `.mdx` or
+  `.rst` files, or an Edit that only keeps a dated comment from
+  `old_string`. A new dated comment in source code still blocks (#1971).
+
 - `agentbrew memory maintain --json` now exits 1 when it prints
   `"ok": false`, as the plain form already did. `agentbrew memory backup` now
   checks its backup: when verification fails, it names the file and exits 1.

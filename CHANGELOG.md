@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A skill first used after a native goal ends no longer blocks Stop up to
+  three times. `goal-retro-before-stop` now reads the host's `goal_status`
+  row: skills first used after a `met` or `failed` row need no retro line,
+  and skills used before it still do (#2120).
+
 - Follow-up edits after a met `/goal` no longer block Stop five times or
   rewrite the retro to "partly met". `goal-judges-before-stop` now reads the
   host's `goal_status` row: after a `met` or `failed` row, it checks the

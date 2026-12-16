@@ -381,6 +381,51 @@ printf -- '%b' "${SKILLS_OK}Goal result: met\n" >"$RUN_GOAL_STATE_DIR/close6.ret
 expect "closeout gives up after three blocks like the skills check" 0 "$(run close6)"
 TX="$TX_SAVE"
 
+# Issue #2120: the host ends a native goal with a goal_status row (met or
+# failed). Skills first used after that row belong to follow-up turns.
+TX_SAVE="$TX"
+skill_row() { jq -cn --arg s "$2" '{type:"assistant",message:{content:[{type:"tool_use",name:"Skill",input:{skill:$s}}]}}' >>"$1"; }
+goal_row() { jq -cn --arg a "$2" '{type:"user",message:{content:("<command-name>/goal</command-name>\n<command-args>" + $a + "</command-args>")}}' >>"$1"; }
+status_row() { # transcript, met|failed|open
+  jq -cn --arg k "$2" '{type:"attachment",attachment:({type:"goal_status",condition:"ship v2"}
+    + (if $k == "met" then {met:true,reason:"done"} elif $k == "failed" then {met:false,failed:true,reason:"gave up"}
+       else {met:false,sentinel:true} end))}' >>"$1"
+}
+ended_tx() { # name, end row kind; prints the transcript path
+  local t="$ROOT/$1.jsonl"
+  : >"$t"
+  goal_row "$t" "ship v2"
+  skill_row "$t" run-goal
+  skill_row "$t" write-changelog
+  status_row "$t" "$2"
+  skill_row "$t" later-skill
+  echo "$t"
+}
+END_OK='- write-changelog: fixed, commit 4a0ac04\n- run-goal: new eval, PR #130\nGoal result: met\nAccomplished: A\nWhy useful: B\nNext task: C\n'
+touch "$RUN_GOAL_STATE_DIR/gend.contract.md"
+printf -- '%b' "$END_OK" >"$RUN_GOAL_STATE_DIR/gend.retro.md"
+TX="$(ended_tx gend met)"
+expect "a skill first used after a met goal_status row needs no retro line" 0 "$(run gend)"
+touch "$RUN_GOAL_STATE_DIR/gfail.contract.md"
+printf -- '%b' "$END_OK" >"$RUN_GOAL_STATE_DIR/gfail.retro.md"
+TX="$(ended_tx gfail failed)"
+expect "a skill first used after a failed goal_status row needs no retro line" 0 "$(run gfail)"
+touch "$RUN_GOAL_STATE_DIR/gbefore.contract.md"
+printf -- '%b' '- run-goal: new eval, PR #130\nGoal result: met\nAccomplished: A\nWhy useful: B\nNext task: C\n' >"$RUN_GOAL_STATE_DIR/gbefore.retro.md"
+TX="$(ended_tx gbefore met)"
+expect "a skill used before the end row still needs its retro line" 2 "$(run gbefore)"
+touch "$RUN_GOAL_STATE_DIR/gopen.contract.md"
+printf -- '%b' "$END_OK" >"$RUN_GOAL_STATE_DIR/gopen.retro.md"
+TX="$(ended_tx gopen open)"
+expect "a goal_status row that is neither met nor failed does not end the goal" 2 "$(run gopen)"
+touch "$RUN_GOAL_STATE_DIR/gnew.contract.md"
+printf -- '%b' "$END_OK" >"$RUN_GOAL_STATE_DIR/gnew.retro.md"
+TX="$(ended_tx gnew met)"
+goal_row "$TX" "ship v3"
+skill_row "$TX" newer-skill
+expect "a new /goal after the end row gates skills again" 2 "$(run gnew)"
+TX="$TX_SAVE"
+
 echo "goal-retro-before-stop.test.sh: $PASS passed, $FAIL failed"
 if [ "$FAIL" -gt 0 ]; then
   for detail in "${FAIL_DETAILS[@]}"; do echo "  FAIL: $detail"; done

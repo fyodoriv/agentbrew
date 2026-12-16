@@ -638,6 +638,10 @@ retro often passes mid-goal (an earlier version deleted it on the first
 passing Stop, so a goal lost its contract four times in one run and a skill
 used later was no longer checked). The next `/goal` replaces the contract,
 and files older than seven days are removed.
+When the host ends a native goal with a `goal_status` row whose `met` or
+`failed` is true (after the latest `/goal`), skills first used after that
+row belong to follow-up turns and need no retro line (issue 2120). Skills
+used before the row still do.
 It also allows, without counting a block, while the goal waits on a worker.
 The hook matches each successful launch result to its Agent, Task, or
 explicitly backgrounded Bash call. The wait ends when a notification names

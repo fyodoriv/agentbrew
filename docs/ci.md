@@ -459,7 +459,12 @@ it needs no network call for this. A TLS or network error (for example the x509 
 one `gh pr checks <n>` that no check is pending.
 
 When you watch a run ID, the watcher waits for GitHub to mark the run
-`completed` and list jobs before it reports success. It reads `gh` stderr
+`completed` before it reports success. If the run ends without jobs, the
+watcher prints the run conclusion and exits 1 for a failure such as
+`startup_failure`. An explicit `success` exits 0 without a job verification
+receipt. Without a conclusion or jobs, the watcher keeps waiting.
+
+It reads `gh` stderr
 (hints and warnings) apart from the job list and the start line, in run and PR mode, so a hint
 never counts as a passed job. It still reads that stderr for TLS and network errors.
 It still reports the first failed job immediately. If the run stays pending

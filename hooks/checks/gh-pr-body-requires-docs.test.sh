@@ -87,6 +87,10 @@ assert_exit_code "Test 15 (gh pr create inside a python string passes)" 0 "$(run
 assert_exit_code "Test 16 (after && with an env prefix still blocks)" 2 "$(run_hook "$(heredoc_input 'cd repo && GH_HOST=github.com gh pr create --body "## Summary"')")"
 assert_exit_code "Test 17 (inside \$( ) still blocks)" 2 "$(run_hook "$(heredoc_input 'url=$(gh pr create --body "## Summary")')")"
 
+source "$(dirname "$SCRIPT")/../lib/gh-pr-body-from-command.test.sh"
+body_forms check_body_hook '## Summary
+Why.'
+
 echo ""
 echo "gh-pr-body-requires-docs.sh: $PASS passed, $FAIL failed"
 if [ "$FAIL" -gt 0 ]; then

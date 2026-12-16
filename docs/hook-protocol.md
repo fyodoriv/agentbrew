@@ -863,10 +863,11 @@ the substitution. It keeps quoted code for runners such as `bash -c`, `eval`
 and `ssh`. If a pipeline feeds a shell, the hook checks the whole pipeline.
 A custom wrapper that runs argument text as shell code can escape detection.
 
-The hook also ignores an `&` in a quoted-tag heredoc fed to
-an interpreter's stdin (`python3 - <<'EOF'`, also `node`, `perl`, `ruby`),
-even when the same call runs another script after it. A heredoc fed to a
-shell, an unquoted tag, and `-c` code stay code.
+The hook ignores `&` inside a quoted heredoc when `python`, `python3`,
+`node`, `perl` or `ruby` reads its script from stdin. Both `python3 <<'EOF'`
+and `python3 - <<'EOF'` work, even if another script follows. The hook still
+checks the command line for a trailing `&`. It checks shell heredocs,
+shell substitutions in unquoted heredocs and commands that use `-c`.
 
 A heredoc fed to `cat` that writes a `.md` or `.txt` file (a PR body) or
 stdout is text too, even next to a script run. Its body stays code when an

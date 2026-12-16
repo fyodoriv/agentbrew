@@ -26,6 +26,8 @@ assert_exit_code() {
   fi
 }
 
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE
+export GIT_CONFIG_GLOBAL=/dev/null
 TMP_ROOT="$(mktemp -d)"
 trap 'rm -rf "$TMP_ROOT"' EXIT
 
@@ -33,14 +35,18 @@ trap 'rm -rf "$TMP_ROOT"' EXIT
 # at someone else's repo.
 WORKSPACE="$TMP_ROOT/workspace"
 mkdir -p "$WORKSPACE"
-GIT_CONFIG_GLOBAL=/dev/null git -C "$WORKSPACE" init -q -b main
+git -C "$WORKSPACE" init -q -b main
 git -C "$WORKSPACE" remote add origin https://github.com/me/app.git
 git -C "$WORKSPACE" remote add upstream git@github.com:other/app.git
-# A repo outside the workspace.
+# A linked checkout outside the workspace path.
+git -C "$WORKSPACE" -c user.name=Test -c user.email=test@example.com \
+  commit -q --allow-empty -m initial || exit 1
+git -C "$WORKSPACE" worktree add -q -b feat ../linked || exit 1
+# An independent repo with the same origin must still be outside.
 OUTSIDE="$TMP_ROOT/outside"
 mkdir -p "$OUTSIDE"
-GIT_CONFIG_GLOBAL=/dev/null git -C "$OUTSIDE" init -q -b main
-git -C "$OUTSIDE" remote add origin https://github.com/other/lib.git
+git -C "$OUTSIDE" init -q -b main
+git -C "$OUTSIDE" remote add origin https://github.com/me/app.git
 EMPTY_HOME="$TMP_ROOT/home"
 mkdir -p "$EMPTY_HOME"
 
@@ -73,6 +79,7 @@ assert_exit_code "approval for another repo still blocks" 2 \
 printf 'other/app # trusted\n' >"$TMP_ROOT/allowlist.txt"
 assert_exit_code "gh pr create --repo other on the allowlist passes" 0 \
   "$(run_hook 'gh pr create --repo other/app --title x' AGENT_GH_ALLOWLIST_FILE="$TMP_ROOT/allowlist.txt")"
+assert_exit_code "linked worktree PR passes" 0 "$(run_hook 'cd ../linked && gh pr create --repo me/app')"
 assert_exit_code "gh pr create from a repo outside the workspace blocks" 2 \
   "$(run_hook "cd $OUTSIDE && gh pr create --title x")"
 
@@ -90,7 +97,10 @@ assert_exit_code "git push to another repo's URL blocks" 2 \
   "$(run_hook 'git push https://github.com/other/app.git HEAD:main')"
 assert_exit_code "git push to the workspace URL passes" 0 \
   "$(run_hook 'git push git@github.com:me/app.git HEAD')"
-assert_exit_code "git -C outside push blocks" 2 "$(run_hook "git -C $OUTSIDE push origin main")"
+assert_exit_code "linked worktree origin passes" 0 \
+  "$(run_hook 'git -C ../linked push origin feat' CLAUDE_PROJECT_DIR="$WORKSPACE")"
+assert_exit_code "linked worktree upstream blocks" 2 "$(run_hook 'git -C ../linked push upstream feat')"
+assert_exit_code "independent repo with matching origin blocks" 2 "$(run_hook "git -C $OUTSIDE push origin main")"
 assert_exit_code "cd outside && git push blocks" 2 "$(run_hook "cd $OUTSIDE && git push")"
 assert_exit_code "git push to another repo with approval passes" 0 \
   "$(run_hook 'git push upstream feat/x' AGENT_PUBLIC_WRITE_APPROVAL='repo=other/app')"

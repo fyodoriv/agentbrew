@@ -362,6 +362,9 @@ Seen on 2026-12-12 (#1797): a paused full gate failed three cases in
 
 The gate runs `node scripts/check-vitest-timeouts.mjs` against the
 `origin/main` merge base. Pass a different base ref for another branch.
+`npm run verify:changed` runs it against its own base ref when the diff
+touches `src/**/*.test.ts`, so the inner loop catches a new inline timeout
+before the hosted gate does.
 Use a named constant for a new numeric timeout in a Vitest `it` or `test`
 call. The check compares deadline values within changed Git hunks and their
 enclosing suites. It also catches a test that becomes a Vitest case after

@@ -375,7 +375,7 @@ showed why: most of its time went to code diffs, where it ran the whole
 | Diff | What runs |
 |---|---|
 | Skills, hooks, docs, rule templates, task queue | The lints, the tests that read those files, and the skill or hook checks. |
-| Code (`src/`, `scripts/`, `real-e2e/`, `templates/`) | The same, plus `npx tsc --noEmit` and `npm run lint:changed` when source files changed, and `vitest related` on the changed source files instead of the whole suite. |
+| Code (`src/`, `scripts/`, `real-e2e/`, `templates/`) | The same, plus `npx tsc --noEmit` and `npm run lint:changed` when source files changed, and `vitest related` on the changed source files instead of the whole suite. A `src/**/*.test.ts` change also runs the [inline timeout check](ci.md#test-timeout-check). |
 | Package files, `tsconfig`, vitest, Biome, or knip config | The full `npm run verify`. |
 
 Changed-file lint checks named imports from relative modules in JavaScript

@@ -63,7 +63,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("lib/always-on-watch-stop.py", 0x9f77d44c2bb91425),
     ("lib/background-launches.jq", 0xc8744ac9f2d5b0bd),
     ("lib/bootstrap-endpoint-path.sh", 0xbaafc89447194314),
-    ("lib/ci-watch-fail-fast.sh", 0x0023d87ddd73559e),
+    ("lib/ci-watch-fail-fast.sh", 0x3375cdaba92a5e53),
     ("lib/destructive-command.py", 0x9b589e95e2cd4f28),
     ("lib/gh-pr-body-from-command.sh", 0x9e49a5a3beaa021f),
     ("lib/git-staging.py", 0x67b41f8b1f2a4e82),

@@ -124,17 +124,25 @@ expectation.
 ### Evals are append-only
 
 Tests pin hashes of old evals, so an eval that is on `main` must stay
-byte-identical: same keys, same key order, same values, same place. Add a case
-at the end with the next free id:
+byte-identical: same keys, same key order, same values, same place. Use the helper
+to add a case.
 
 ```bash
 git fetch origin main
 node scripts/add-eval.mjs skill-plugins/workflow/<skill> new-eval.json   # or pipe the JSON on stdin
 ```
 
-The script takes one more than the highest id in your file and in
-`origin/main`'s copy, and it leaves the old bytes as they are. The entry file
-holds one eval object or an array; any id in it is replaced.
+The input holds an eval object or an array. The helper replaces any input id.
+
+For `run-goal`, stage each new `evals/cases/<id>.json` the helper prints.
+Each holds a single object. Its id comes from the case content, so parallel
+branches can add distinct cases without coordinating ids. Leave the historical
+`evals/evals.json` intact. In new tests, use `loadEvals(skillDir)` from
+`src/skills/validate.ts`. It reads the historical array first, then the cases
+in filename order. Match by id because new filenames can sort before old ones.
+
+For other skills the helper appends to the array using the next numeric id
+above the ids in your copy and on `origin/main`.
 
 `node scripts/lint-eval-history.mjs` fails when a changed `evals/evals.json`
 edits, moves, or removes an old entry, or uses an id twice (two parallel PRs
@@ -148,7 +156,7 @@ changed, in `npm run verify`, and in the pre-push hook. Set the base with
 
 Keep optional cases in the [retro batch](../skill-plugins/workflow/run-goal/references/retro.md#weekly-batch).
 The lint checks each changed skill under `skill-plugins/` separately. If
-only its `evals/evals.json` changed, the target branch must have no such
+only its `evals/evals.json` or `evals/cases/*.json` changed, the target branch must have no such
 change in the past seven days. The check uses first-parent commit times,
 including changes since the branch forked. A plan or edits to another
 skill do not reset the limit. A fix to the same skill can ship with its

@@ -855,7 +855,8 @@ listed in `~/.config/agent-gh-allowlist.txt` pass `gh pr create` and
   `bypassEnvVar`.
 - PRs that change high-impact agent artifacts must include same-PR deterministic
   tests, behavioral evals, or `Agent artifact test exemption: <reason>` in the
-  PR body. `gh-pr-agent-artifacts-require-tests` enforces this for `gh pr
+  PR body. A new `run-goal/evals/cases/*.json` counts as a behavioral eval.
+  `gh-pr-agent-artifacts-require-tests` enforces this for `gh pr
   create` and for edits that replace the body. This hook and
   `gh-pr-skill-requires-evals` skip body checks for label, title and
   reviewer edits. They still check edits with `--body`, `-b`,

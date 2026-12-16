@@ -1454,11 +1454,13 @@ upkeep_json() {
 # a missing or wrong date or label, a duplicate, overlapping or missing week,
 # a missing or negative count, a wrong self_made, or a week not marked complete.
 WEEK_PROBLEMS_JQ='def day: strptime("%Y-%m-%d") | mktime;
-  def isdate: type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$");
+  def isdate: type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+    and (. as $d | try ((day | strftime("%Y-%m-%d")) == $d) catch false);
   (if (.first_rule_change | isdate) then empty else "no first_rule_change date" end),
   ([.weeks[] | select(type != "object")] | if length > 0 then "\(length) weeks are not objects" else empty end),
   ([.weeks[] | objects] | to_entries[] | .key as $i | .value as $w | ($w.week // "week #\($i + 1)") as $id
-    | ( (if ($w.start | isdate) | not then "\($id) has no start date"
+    | ( (if $w.start == null then "\($id) has no start date"
+         elif ($w.start | isdate) | not then "\($id) has invalid start date \($w.start)"
          elif ($w.start | day | strftime("%u")) != "1" then "\($id) does not start on a Monday"
          elif ($w.week != ($w.start | day | strftime("%G-W%V"))) then "\($id) does not match its start date \($w.start)"
          else empty end),

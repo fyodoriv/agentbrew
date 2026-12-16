@@ -187,7 +187,7 @@ upkeep_fixture() {
   local b="$1"; shift
   local weeks="" i start label g bo rv
   for i in 0 1 2 3 4 5 6 7 8 9 10 11; do
-    start="$(date -j -v+"$((i * 7))"d -f %F 2026-08-10 +%F)"
+    start="$(date -j -v+"$((i * 7))"d -f %F "${FIXTURE_START:-2026-08-10}" +%F)"
     label="$(date -j -f %F "$start" +%G-W%V)"
     if [ "$i" -lt 8 ]; then g="$b" bo=0 rv=0; else g="$1" bo="$2" rv="$3"; shift 3; fi
     weeks="$weeks{\"week\":\"$label\",\"start\":\"$start\",\"gross\":$g,\"bot\":$bo,\"revamp\":$rv,\"self_made\":$((g - bo - rv)),\"complete\":true},"
@@ -631,6 +631,27 @@ EOF
   [ "$status" -eq 0 ]
 }
 
+@test "upkeep calendar: S03 rejects February 30 even when it rolls to the right Monday" {
+  FIXTURE_START=2026-03-02 upkeep_fixture 25 6 0 1 6 0 1 6 0 1 6 0 1
+  move_cutoff 2026-04-27
+  TODAY=2026-05-27
+  run story_S03
+  [ "$status" -eq 0 ]
+
+  upkeep_edit '.weeks[0].start = "2026-02-30"'
+  run story_S03
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"2026-W10 has invalid start date 2026-02-30"* ]]
+}
+
+@test "upkeep calendar: a real leap day still needs to be a Monday" {
+  upkeep_fixture 25 6 0 1 6 0 1 6 0 1 6 0 1
+  upkeep_edit '.weeks[0].start = "2024-02-29"'
+  run story_S03
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"does not start on a Monday"* ]]
+}
+
 @test "S03 false success: twelve weeks with eleven null weeks are red" {
   upkeep_fixture 25 6 0 1 6 0 1 6 0 1 6 0 1
   upkeep_edit '.weeks |= [.[0]] + [range(11) | null]'
@@ -715,6 +736,18 @@ upkeep_repos() {
     dated_commit "$T/apps/tooling/tasks.md" "$d" "feat: not upkeep"
     dated_commit "$T/apps/careerbrew" "$d" "docs: not upkeep"
   done
+}
+
+@test "upkeep calendar: upkeep-report rejects an impossible REVAMP_TODAY" {
+  REVAMP_TODAY=2026-02-30 run "$REAL_DIR/bin/upkeep-report" --json
+  [ "$status" -eq 64 ]
+  [[ "$output" == *"today is not a date: 2026-02-30"* ]]
+}
+
+@test "upkeep calendar: upkeep-report accepts leap day" {
+  REVAMP_TODAY=2024-02-29 run "$REAL_DIR/bin/upkeep-report" --json
+  [ "$status" -eq 0 ]
+  jq -e '.today == "2024-02-29"' <<<"$output"
 }
 
 @test "upkeep-report: dated git history gives the report S03 and S04 read, and both pass" {

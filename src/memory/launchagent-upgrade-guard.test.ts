@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -21,8 +21,14 @@ import {
   installMemoryLaunchAgents,
   MEMORY_AGENT_LABEL,
   memoryDaemonPath,
+  uninstallMemoryLaunchAgents,
 } from "./launchagent.js";
-import { defaultMemoryDbPath, memoryLaunchAgentLogDir } from "./paths.js";
+import {
+  defaultMemoryBackupsDir,
+  defaultMemoryDbPath,
+  memoryDisableReceiptPath,
+  memoryLaunchAgentLogDir,
+} from "./paths.js";
 import { prepareMemoryForMcpSync } from "./sync-hooks.js";
 
 const plist = join(homedir(), "Library/LaunchAgents", `${MEMORY_AGENT_LABEL}.plist`);
@@ -30,6 +36,8 @@ const plist = join(homedir(), "Library/LaunchAgents", `${MEMORY_AGENT_LABEL}.pli
 afterEach(() => {
   rmSync(plist, { force: true });
   rmSync(defaultMemoryDbPath(), { force: true });
+  rmSync(defaultMemoryBackupsDir(), { recursive: true, force: true });
+  rmSync(memoryDisableReceiptPath(), { force: true });
   rmSync(join(homedir(), ".env"), { force: true });
   vi.restoreAllMocks();
   vi.mocked(probeLaunchctl).mockImplementation((args) => ({ status: args[0] === "getenv" ? 0 : 113, stdout: "" }));
@@ -309,6 +317,80 @@ describe.runIf(process.platform === "darwin")("memory daemon upgrade guard", () 
     expect(
       vi.mocked(runLaunchctl).mock.calls.filter(([args]) => ["load", "unload", "kickstart"].includes(args[0])),
     ).toEqual([]);
+  });
+
+  it("names the command that clears the block for an existing database", () => {
+    vi.stubEnv("AGENTBREW_UVX_BIN", "/fixture/uvx");
+    mkdirSync(join(homedir(), "Library/Application Support/mcp-memory"), { recursive: true });
+    writeFileSync(defaultMemoryDbPath(), "synthetic existing database");
+
+    expect(installMemoryLaunchAgents().reason).toContain("agentbrew memory enable --adopt-existing");
+  });
+
+  it("re-enables after disable and keeps the existing database", () => {
+    vi.stubEnv("AGENTBREW_UVX_BIN", "/fixture/uvx");
+    mkdirSync(join(homedir(), "Library/LaunchAgents"), { recursive: true });
+    writeFileSync(plist, buildMemoryDaemonPlist(homedir(), memoryLaunchAgentLogDir(), "/fixture/uvx"));
+    mkdirSync(join(homedir(), "Library/Application Support/mcp-memory"), { recursive: true });
+    writeFileSync(defaultMemoryDbPath(), "synthetic existing database");
+
+    uninstallMemoryLaunchAgents();
+    expect(existsSync(plist)).toBe(false);
+
+    expect(installMemoryLaunchAgents()).toMatchObject({ installed: true });
+    expect(readFileSync(defaultMemoryDbPath(), "utf-8")).toBe("synthetic existing database");
+    expect(existsSync(plist)).toBe(true);
+    expect(existsSync(memoryDisableReceiptPath())).toBe(false);
+  });
+
+  it("does not trust a disable of a job agentbrew did not verify", () => {
+    vi.stubEnv("AGENTBREW_UVX_BIN", "/fixture/uvx");
+    mkdirSync(join(homedir(), "Library/LaunchAgents"), { recursive: true });
+    writeFileSync(plist, buildMemoryDaemonPlist(homedir(), memoryLaunchAgentLogDir(), "/fixture/wrapper"));
+    mkdirSync(join(homedir(), "Library/Application Support/mcp-memory"), { recursive: true });
+    writeFileSync(defaultMemoryDbPath(), "synthetic existing database");
+
+    uninstallMemoryLaunchAgents();
+
+    expect(existsSync(memoryDisableReceiptPath())).toBe(false);
+    expect(installMemoryLaunchAgents()).toMatchObject({ installed: false, upgradeBlocked: true });
+  });
+
+  it("adopts an existing database after a verified backup", () => {
+    vi.stubEnv("AGENTBREW_UVX_BIN", "/fixture/uvx");
+    const db = defaultMemoryDbPath();
+    mkdirSync(join(homedir(), "Library/Application Support/mcp-memory"), { recursive: true });
+    execFileSync("sqlite3", [db, "CREATE TABLE memories (deleted_at TEXT); INSERT INTO memories VALUES (NULL);"]);
+    const before = readFileSync(db);
+
+    expect(installMemoryLaunchAgents({ adoptExisting: true })).toMatchObject({ installed: true });
+    expect(readFileSync(db)).toEqual(before);
+    expect(readdirSync(defaultMemoryBackupsDir()).filter((name) => name.endsWith(".db"))).toHaveLength(1);
+  });
+
+  it("does not adopt a database whose backup cannot be verified", () => {
+    vi.stubEnv("AGENTBREW_UVX_BIN", "/fixture/uvx");
+    mkdirSync(join(homedir(), "Library/Application Support/mcp-memory"), { recursive: true });
+    writeFileSync(defaultMemoryDbPath(), "synthetic existing database");
+
+    expect(installMemoryLaunchAgents({ adoptExisting: true })).toMatchObject({
+      installed: false,
+      upgradeBlocked: true,
+    });
+    expect(readFileSync(defaultMemoryDbPath(), "utf-8")).toBe("synthetic existing database");
+    expect(existsSync(plist)).toBe(false);
+  });
+
+  it("does not adopt a database when launchd has a custom path", () => {
+    vi.stubEnv("AGENTBREW_UVX_BIN", "/fixture/uvx");
+    mkdirSync(join(homedir(), "Library/Application Support/mcp-memory"), { recursive: true });
+    writeFileSync(defaultMemoryDbPath(), "synthetic existing database");
+    vi.mocked(probeLaunchctl).mockImplementation((args) =>
+      args[0] === "getenv" ? { status: 0, stdout: "/fixture/custom-memory.db\n" } : { status: 113, stdout: "" },
+    );
+
+    expect(installMemoryLaunchAgents({ adoptExisting: true })).toMatchObject({ upgradeBlocked: true });
+    expect(existsSync(defaultMemoryBackupsDir())).toBe(false);
   });
 
   it("does not guess the database when an upstream working-directory dotenv exists", () => {

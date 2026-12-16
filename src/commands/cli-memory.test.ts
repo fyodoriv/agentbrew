@@ -203,6 +203,11 @@ describe("registerMemoryCommands", () => {
     expect(process.exitCode).toBe(1);
   });
 
+  it("passes --adopt-existing to enable", async () => {
+    await buildProgram().parseAsync(["node", "test", "memory", "enable", "--adopt-existing"]);
+    expect(enableMemory).toHaveBeenCalledWith(expect.anything(), { adoptExisting: true });
+  });
+
   it("registers memory top-level command with pack subcommands", async () => {
     const program = buildProgram();
     await program.parseAsync(["node", "test", "memory", "status", "--json"]);

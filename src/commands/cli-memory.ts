@@ -305,11 +305,12 @@ export function registerMemoryCommands(program: Command): void {
   memory
     .command("enable")
     .description("Install shared HTTP memory MCP wiring and optional macOS LaunchAgent")
+    .option("--adopt-existing", "Back up and verify a database agentbrew did not start, then use it")
     .option("--json", "Output result as JSON")
-    .action((options: { json?: boolean }) => {
+    .action((options: { adoptExisting?: boolean; json?: boolean }) => {
       const state = requireState();
       if (!state) return;
-      const result = enableMemory(state);
+      const result = enableMemory(state, { adoptExisting: options.adoptExisting === true });
       if (result.launchAgent.upgradeBlocked) {
         process.exitCode = 1;
         if (options.json) printJson({ ...result });

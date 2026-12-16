@@ -860,7 +860,7 @@ describe("fix", () => {
     expect(runMcpHealCycle).toHaveBeenCalledOnce();
   });
 
-  it("calls syncInstructions before syncRules to preserve the managed section", async () => {
+  it("calls syncRules before syncInstructions, as sync does (#1426)", async () => {
     const { syncInstructions } = await import("./sync/instructions-sync.js");
     const { syncRules } = await import("./sync/rules-sync.js");
     const mockSyncInstructions = vi.mocked(syncInstructions);
@@ -883,7 +883,7 @@ describe("fix", () => {
     const rulesIdx = callOrder.indexOf("syncRules");
     expect(instructionsIdx).toBeGreaterThanOrEqual(0);
     expect(rulesIdx).toBeGreaterThanOrEqual(0);
-    expect(instructionsIdx).toBeLessThan(rulesIdx);
+    expect(rulesIdx).toBeLessThan(instructionsIdx);
   });
 });
 

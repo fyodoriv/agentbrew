@@ -2138,7 +2138,7 @@ report_receipt() { # -> the receipt as one JSON line, or a RED or INCOMPLETE rea
   j="$(jq -c . "$DAILY_REPORT" 2>/dev/null)" && [ -n "$j" ] || { incomplete "the daily report receipt is empty or not valid JSON"; return; }
   jq -e --arg want "$DAILY_REPORT_URL" '.url | type == "string" and test("^https://claude\\.ai/(code/)?artifact/[A-Za-z0-9_-]{6,}$")
     and ($want == "" or . == $want)' <<<"$j" >/dev/null || { red "the daily report receipt does not name the private report page"; return; }
-  jq -e '.pivots_first == true' <<<"$j" >/dev/null || { red "the daily report does not put pivot items first"; return; }
+  jq -e '.pivots_first == true' <<<"$j" >/dev/null || { red "the daily report receipt must set pivots_first to true"; return; }
   jq -e '.prs | type == "array" and all(type == "object" and (.repo | type == "string" and test("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"))
     and (.number | type == "number" and . > 0 and floor == .))' <<<"$j" >/dev/null || { red "the daily report receipt has no valid prs list"; return; }
   jq -e '.published as $pub | ($pub | fromdateiso8601) as $p | (.history | type == "array")
@@ -2153,6 +2153,8 @@ report_receipt() { # -> the receipt as one JSON line, or a RED or INCOMPLETE rea
        (($receipt.published | fromdateiso8601) - $saved) as $gap |
        ($saved | todateiso8601) == .published and $gap >= 0 and $gap <= 1800))
   ' <<<"$page" >/dev/null 2>&1 || { red "page publication differs from receipt"; return; }
+  jq -e --argjson receipt "$j" '.pivots_first == $receipt.pivots_first' <<<"$page" >/dev/null || { red "page pivots_first differs from receipt"; return; }
+  jq -e --argjson receipt "$j" '.prs == $receipt.prs' <<<"$page" >/dev/null || { red "page prs differs from receipt"; return; }
   printf '%s\n' "$j"
 }
 story_S20() {

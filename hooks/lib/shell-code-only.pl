@@ -14,7 +14,23 @@ local $/;
 my $s = <STDIN>;
 $s = '' unless defined $s;
 
+# A quoted nextest option is still an argument, even when it disables fail-fast.
+# Keep single option words and limit values, never whole quoted descriptions.
+my $suite = @ARGV && $ARGV[0] eq '--suite';
 my $out = '';
+sub quoted {
+  my ($word, $empty) = @_;
+  return $empty unless $suite;
+  return $empty unless $word =~ /\A(?:
+    --(?:no-)?fail-fast | --nff | --profile(?:=\S*)? | -P\S* |
+    (?:--max-fail=)?(?:all|[0-9]+(?::wait|:immediate)?) | --max-fail
+  )\z/x;
+  return $empty unless $out =~ m{(?:^|[\s/(])cargo[ \t]+nextest[ \t][^;&|\n]*\z};
+  return '--profile=' if $word =~ /^--profile=/;
+  return '-P' if $word =~ /^-P/;
+  return $word;
+}
+
 my @pending;    # heredocs opened on the current line: [delimiter, strip_tabs]
 my $n = length $s;
 my $i = 0;
@@ -27,7 +43,7 @@ while ($i < $n) {
   if ($c eq "'") {
     my $end = index($s, "'", $i + 1);
     $end = $n - 1 if $end < 0;
-    $out .= "''";
+    $out .= quoted(substr($s, $i + 1, $end - $i - 1), "''");
     $i = $end + 1;
     next;
   }
@@ -40,7 +56,7 @@ while ($i < $n) {
       last if $d eq '"';
       $j++;
     }
-    $out .= '""';
+    $out .= quoted(substr($s, $i + 1, $j - $i - 1), '""');
     $i = $j + 1;
     next;
   }

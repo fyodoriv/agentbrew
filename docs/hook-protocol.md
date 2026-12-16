@@ -841,12 +841,18 @@ the task rules at delivery.
 
 ## Watch background commands
 
+`background-suite-fail-fast` ignores suite names and limits in quoted
+descriptions, comments and heredoc bodies. A commit message that mentions
+`pytest` does not start a suite. A test name such as `"renders -x flag"`
+does not set a limit. Write the limit outside the test name.
+
 `background-suite-fail-fast` allows a background `cargo nextest run` because
 [nextest stops on the first failure by default](https://nexte.st/docs/configuration/reference/).
 The hook reads the command only. If you select a profile with `--profile`,
 `-P` or `NEXTEST_PROFILE`, add `--fail-fast` or a numeric `--max-fail`.
 Profiles can disable the default. Run in the foreground to use
-`--no-fail-fast`, its alias `--nff`, or `--max-fail=all`.
+`--no-fail-fast`, its alias `--nff`, or `--max-fail=all`. Quoting a nextest option such as
+`'--no-fail-fast'` still passes that option to nextest.
 
 `detached-start-needs-watch` blocks a Bash command that detaches a process
 without a watch. Run the command through the tool's `run_in_background: true`
@@ -855,6 +861,10 @@ recognizes `wait`, `pgrep`, and `kill -0` after `&&` and in shell conditions
 and loop bodies. For example, `worker & pid=$!; sleep 3 && kill -0 "$pid"`
 checks that the child is still running. A condition can skip the watch.
 Confirm a PID, lock, or log line before reporting that the child started.
+
+In Bash and zsh, `|&` pipes both standard output and standard error to the
+next command. The hook allows `npm run build |& tail -20`. Adding a trailing
+`&` puts the pipeline in the background and requires a watch.
 
 The hook checks `nohup`, `setsid`, `disown` and `coproc` in command
 position, including after `sudo` or `env`. Searches such as `rg -n nohup`
@@ -932,7 +942,11 @@ See `hooks/checks/always-on-watch-stop.test.sh` for the covered cases.
 ## Local checks before Stop
 
 After a code edit, `verify-before-completion` accepts a successful
-foreground check that started after the last edit. For hook changes,
+foreground check that started after the last edit. The hook skips malformed
+JSON lines. If the host is still writing the last line, earlier edits and
+check results still count.
+
+For hook changes,
 run `bash scripts/run-hook-fixtures.sh` or a single fixture such as
 `bash hooks/checks/verify-before-completion.test.sh`.
 

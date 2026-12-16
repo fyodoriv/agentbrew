@@ -52,6 +52,8 @@ and Anchor. For a change covered by an existing check, write `Exempt:` and name
 that check. Editing an open pull request description reruns this check on
 its own. An edit to a closed pull request skips the job. A queued check
 from when the pull request was open still runs against its original event.
+The check reads the description as GitHub shows it. It skips HTML comments
+and fenced code blocks. A comment opener inside a code span is plain text.
 
 New and edited task blocks use the same fields. The check compares task text
 with the target revision and accepts an unchanged block after a section move.

@@ -365,6 +365,43 @@ judge shop ja 9 sonnet; judge shop jd 9; judge shop jc 9
 expect "a new panel after a swap still blocks (the judge set freezes at round 1)" 2 "$(run shop)"
 }
 
+group_rerolls() {
+export RUN_GOAL_STATE_RACY=0
+goal note "Goal result: met (3/3 met)"
+panel note 3 3 3
+echo "# note" >>"$ROOT/work-note/app.txt"
+panel note 9 9 9
+expect "a comment cannot erase a failing round" 2 "$(run note)"
+check "the block names the earlier low score" grep -q 'earlier.*3/10' <(run_out note)
+echo "v2" >>"$ROOT/work-note/app.txt"
+panel note 9 9 9
+expect "a code fix after a comment allows" 0 "$(run note RUN_GOAL_JUDGE_ROUNDS=3)"
+
+goal inline "Goal result: met (3/3 met)"
+printf 'const tag = "// old";\n' >"$ROOT/work-inline/app.ts"
+panel inline 9 7 7
+printf '/* note\n * here */\n\n  const tag="// old"; // comment\n' >"$ROOT/work-inline/app.ts"
+panel inline 9 9 9
+expect "block and inline comments preserve a failure under slack" 2 "$(run inline RUN_GOAL_JUDGE_SLACK=1)"
+printf 'const tag = "// new";\n' >"$ROOT/work-inline/app.ts"
+panel inline 9 9 9
+expect "a change inside a quoted string allows" 0 "$(run inline RUN_GOAL_JUDGE_ROUNDS=3)"
+
+goal space "Goal result: met (3/3 met)"
+panel space 8 8 7
+printf '\n  v1\n' >"$ROOT/work-space/app.txt"
+panel space 9 9 9
+expect "indentation and blank lines do not erase a failure" 2 "$(run space)"
+expect "an earlier passing round under slack does not block" 0 "$(run space RUN_GOAL_JUDGE_SLACK=1)"
+goal ruled "Goal result: met (3/3 met)"
+judge ruled ja 9; judge ruled jb 9; judge ruled jc 9
+oversee ruled sonnet 9 7 9
+echo "# note" >>"$ROOT/work-ruled/app.txt"
+panel ruled 9 9 9
+expect "an earlier overseer deduction still counts" 2 "$(run ruled)"
+
+}
+
 group_rounds() {
 goal reroll "Goal result: met (3/3 met)"; panel reroll 9 7 9; judge reroll jb 9
 expect "re-rolling one judge on the same state blocks" 2 "$(run reroll)"
@@ -1132,7 +1169,7 @@ check "the block says the judge prompts are not exact" grep -q "ja's prompt is n
 unset RUN_GOAL_STATE_RACY
 }
 
-ALL_GROUPS="retro scores promise freeze rounds verdicts models background round4 round6 round9 giveup round10 round13 codex goalend cache"
+ALL_GROUPS="retro scores promise freeze rerolls rounds verdicts models background round4 round6 round9 giveup round10 round13 codex goalend cache"
 
 run_group() { # name; call in a subshell: it sets ROOT and the exported folders
   GROUP="$1"; ROOT="$BASE/$1"; PASS=0; FAIL=0; FAIL_DETAILS=()

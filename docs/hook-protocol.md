@@ -784,8 +784,11 @@ the task rules at delivery.
 
 `detached-start-needs-watch` blocks a Bash command that detaches a process
 without a watch. Run the command through the tool's `run_in_background: true`
-option, or check the child in the same call after starting it. Confirm a PID,
-lock, or log line before reporting that it started.
+option, or check the child in the same call after starting it. The hook
+recognizes `wait`, `pgrep`, and `kill -0` after `&&` and in shell conditions
+and loop bodies. For example, `worker & pid=$!; sleep 3 && kill -0 "$pid"`
+checks that the child is still running. A condition can skip the watch.
+Confirm a PID, lock, or log line before reporting that the child started.
 
 Text is not a detach. The hook ignores an `&` in a quoted-tag heredoc fed to
 an interpreter's stdin (`python3 - <<'EOF'`, also `node`, `perl`, `ruby`),

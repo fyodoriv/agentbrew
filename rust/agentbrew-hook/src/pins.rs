@@ -69,7 +69,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("lib/git-staging.py", 0x67b41f8b1f2a4e82),
     ("lib/goal-bash-scope.pl", 0x3cb88560e3aac303),
     ("lib/goal-judge-path.awk", 0x902e6514f2aa4e2e),
-    ("lib/goal-judge-prompt.sh", 0x1faa1a3d995a9b42),
+    ("lib/goal-judge-prompt.sh", 0x646ce1f79f9a9f47),
     ("lib/goal-judge-verdicts.jq", 0xee63a9f3c0f9d480),
     ("lib/goal-overseer-prompt.sh", 0x397ac195e01b1837),
     ("lib/goal-state.sh", 0xacd7151e8e3d6ba1),

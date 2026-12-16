@@ -88,6 +88,12 @@ coverage. The dotfiles runner executes the original file so its shebang
 selects the interpreter and it can find its helpers. A deployed hook with
 the same ID stays separate.
 
+A red S10 counts the direct scripts by folder and names the cause: no
+`agentbrew-hook` on `PATH`, a binary from before `run-dotfiles` (upgrade it,
+then sync), or a sync that has not run since the binary changed.
+`src/revamp/s10-native-routing.test.ts` runs this check on what sync writes
+for every manifest hook, so a hook that sync cannot route fails the PR gate.
+
 ## Replace list
 
 `replacements.tsv` has one row per replace-list item and 8 columns:
@@ -97,6 +103,8 @@ the same ID stays separate.
 - `upstream_pr`: `-` (no upstream change needed), `pending` (needed, not filed yet) or the PR link.
 - `kind`: `core` rows count toward S18; `bet` rows are trials that may be dropped; `done-already` rows need no work.
 - `fallback`: for a row that needs an upstream change, the command that must pass when the PR is closed without merging (we keep our own path and it still works).
+
+The `path` and `check` columns read the local checkout under `~/apps`, never the remote. When the last fetched upstream branch no longer has the path and the checkout is behind it, the reason says to pull the checkout.
 
 A row with an upstream PR is done only when the PR is merged and its check passes, or the PR is closed and its fallback passes. A pending PR is red. An open PR is red until its fallback deadline: six weeks after GitHub's `createdAt` for the PR (milestone M12, #1683). From the deadline on, the row's fallback decides it, as for a closed PR: a working fallback passes, a broken one stays red. An open PR with no readable `createdAt` is incomplete. The PR must be in the upstream repo `data/contributions.tsv` names for that row, mention the row's feature and change a file under the row's path regex (a docs-only PR implements nothing); a PR used by two rows is red. A row done by its fallback is reported apart ("kept our own path because upstream declined or missed the six-week deadline"; S17 lists rows past the deadline on their own), not as a finished migration.
 

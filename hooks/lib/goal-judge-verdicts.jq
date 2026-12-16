@@ -1,7 +1,7 @@
 # Used by hooks/checks/goal-judges-before-stop.sh with
 # `jq -R -r -n --argjson canon <{judge id: canonical prompt}> --arg lib <hook lib dir> --arg contract <contract path>
-# --arg mode <all|g> [--arg contract_sha <current contract hash>]`. Mode g prints only the G row (the hook runs it on the
-# grep-selected /goal command lines, so the full transcript is parsed once).
+# --arg mode <all|g|t> [--arg contract_sha <current contract hash>]`. Mode g prints only the G row (the hook runs it on the
+# grep-selected /goal command lines, so the full transcript is parsed once). Mode t prints only the T row.
 # Input: a Claude Code transcript, read as raw lines (a torn last line is
 # skipped, not fatal). Verdicts come from the latest `/goal <condition>`.
 # When a contract hash is supplied, earlier panels on that contract also
@@ -71,6 +71,9 @@ def texts: if type == "string" then . elif type == "array" then map(texts) | joi
 def trim: gsub("^\\s+|\\s+$"; "");
 def family: ascii_downcase as $m
   | first(("opus", "sonnet", "haiku", "fable") as $f | select($m | contains($f)) | $f) // $m;
+# The model family of the last main-thread assistant turn in an array of rows.
+def runner_family: [ .[] | select(.type == "assistant" and (.isSidechain // false | not)) | .message.model // empty | strings
+  | select(. != "<synthetic>") ] | last // "" | family;
 # Drop `sh -n <file>` / `bash -n <file>` segments: a syntax check runs nothing.
 def nocheck: gsub("(?<s>^|[;&|\n])[ \t]*(ba|z)?sh[ \t]+-n[ \t][^;&|\n]*"; "\(.s)");
 def header($k): (capture("(?m)^" + $k + ":[ \t]*(?<v>[^\r\n]*)").v // "") | trim;
@@ -109,7 +112,11 @@ def judge_report_length:
      | (capture("<command-args>(?<a>[\\s\\S]*?)</command-args>").a // "" | trim)
      | select(. != "") ] | last // "") as $lastargs
 | ($lastargs != "" and ($lastargs | ascii_downcase | IN("clear", "stop", "off", "reset", "none", "cancel") | not)) as $active
-| if $mode == "g" then
+| if $mode == "t" then
+  # Mode t prints only the T row, from the rows on stdin (the hook runs it on
+  # the rows appended since its cached parse; an empty family keeps the cache's).
+  "T\t\($all | runner_family)"
+elif $mode == "g" then
   # The host ends a native goal with a goal_status row whose met or failed is
   # true. The last such row after the latest goal start ends the goal; the
   # state of the last judge prompt before it is the goal's final judged state.
@@ -184,8 +191,7 @@ def judge_report_length:
 | ([ $notes[] | .id ] | unique) as $done
 | ([ $results[] | select(($agents[.id].judge // "") != "" or ($agents[.id].overseer // false))
      | {key: .id, value: ((.text | capture("agentId:[ \t]*(?<a>[A-Za-z0-9_-]+)").a) // "")} ] | from_entries) as $agentid
-| ([ $rows[] | select(.type == "assistant" and (.isSidechain // false | not)) | .message.model // empty | strings
-     | select(. != "<synthetic>") ] | last // "" | family) as $runner
+| ($rows | runner_family) as $runner
 | ([ ($results + $notes)[] | select($agents[.id] != null and ($agents[.id].overseer | not))
      | .id as $oid
      | . + {verdicts: (.text | judge_verdicts | if $agents[$oid].codex then unique else . end)} ] | to_entries) as $judge_outputs

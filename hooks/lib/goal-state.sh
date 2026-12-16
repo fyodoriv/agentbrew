@@ -23,6 +23,12 @@
 # differ). A trailing-space, line-ending, or end-of-file blank-line edit, or a
 # commit, does not, so it cannot buy a new judging round on the same work.
 #
+# Session caches beside the contract (issue #1409): `<session>.statecache-*`
+# keeps each judged file's hash with its stat, and `<session>.floorcache` the
+# judge files that met the floor. Each gives the same result as no cache.
+# RUN_GOAL_STATE_RACY (seconds, default 2): a file written more recently than
+# that is not cached.
+#
 # Contract lines it reads:
 #   Judges: <id>, <id>, <id>
 #   Judged paths: <path>, <path>     (`~` expands to $HOME)
@@ -44,7 +50,8 @@
 
 set -uo pipefail
 
-sha() { if command -v shasum >/dev/null 2>&1; then shasum -a 256; else sha256sum; fi | cut -c1-64; }
+# sha256sum starts faster than the Perl shasum; both print the same digest.
+sha() { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi | cut -c1-64; }
 rubric() { awk '/^## Calibration/{exit} {print}' "$1"; }
 calib() { awk '/^## Calibration/{c=1; next} c' "$1"; }
 MIN="${RUN_GOAL_JUDGE_MIN:-8}"
@@ -119,12 +126,28 @@ fi
 [ -n "$JUDGES" ] || { echo "goal-state: contract has no 'Judges: <id>, <id>, <id>' line" >&2; exit 2; }
 [ -n "$PATHS" ] || { echo "goal-state: contract has no 'Judged paths: <path>, ...' line" >&2; exit 2; }
 
-while IFS= read -r id; do
+# Floor cache (issue #1409), session scope: <session>.floorcache beside the
+# contract lists one key per judge file that met the rubric floor. A key
+# hashes this script, the passing bar, the score history, the judge id, and
+# the whole judge file, so any change to them runs floor() again.
+FCACHE=""; [ "${CONTRACT%.contract.md}" = "$CONTRACT" ] || FCACHE="${CONTRACT%.contract.md}.floorcache"
+FLOOR_KEYS="$(perl -e 'use strict; use Digest::SHA qw(sha256_hex);
+  my ($self, $min, $hist, $cache, $dir) = @ARGV;
+  sub slurp { open(my $h, "<:raw", $_[0]) or return undef; local $/; my $c = <$h>; $c // "" }
+  my $base = sha256_hex(slurp($self) // "") . "\0$min\0" . sha256_hex(slurp($hist) // "");
+  my %have; if ($cache ne "" && open(my $c, "<", $cache)) { while (my $l = <$c>) { chomp $l; $have{$l} = 1 } }
+  while (my $id = <STDIN>) { chomp $id; my $f = slurp("$dir/$id.md");
+    my $k = defined $f ? sha256_hex("$base\0$id\0$f") : "-"; print "$k ", ($have{$k} ? 1 : 0), "\n" }' \
+  "${BASH_SOURCE[0]}" "$MIN" "${RUN_GOAL_STATE_DIR:-$HOME/.cache/agentbrew/run-goal}/goal-judge-history.tsv" \
+  "$FCACHE" "$JUDGE_DIR" <<<"$JUDGES" 2>/dev/null || true)"
+while IFS= read -r id && { IFS=' ' read -r fkey fhit <&3 || fkey=-; }; do
   case "$id" in *[!a-z0-9-]* | "") echo "goal-state: bad judge id '$id' (use a-z, 0-9, -)" >&2; exit 2 ;; esac
   [ -f "$JUDGE_DIR/$id.md" ] || { echo "goal-state: judge file missing: $JUDGE_DIR/$id.md; create it from the template in run-goal references/goal-judges.md step 1: Field:, Applies:, and Scale: lines and three or more rubric lines with 'capped at N'" >&2; exit 2; }
+  [ "${fhit:-0}" = 1 ] && [ "$fkey" != - ] && continue
   gap="$(floor "$JUDGE_DIR/$id.md")"
   [ -z "$gap" ] || { echo "goal-state: judge file $JUDGE_DIR/$id.md is below the rubric floor:$gap; fix it per run-goal references/goal-judges.md step 1 (Field:, Applies:, Scale:, three or more 'capped at N' lines with N below $MIN, no steering lines, and a 'Rubric <sha>: <defect>' calibration line once it has notes)" >&2; exit 2; }
-done <<<"$JUDGES"
+  case "$fkey" in [0-9a-f]*) [ -z "$FCACHE" ] || { printf '%s\n' "$fkey" >>"$FCACHE"; } 2>/dev/null || true ;; esac
+done 3<<<"$FLOOR_KEYS" <<<"$JUDGES"
 # A verbatim owner line skips the check only when its text is in the
 # hook-written owner file (the /goal words from the transcript).
 OWNER_FILE="${CONTRACT%.contract.md}.owner.md"
@@ -143,14 +166,44 @@ while IFS= read -r p; do
   [ -e "${p/#\~/$HOME}" ] || { echo "goal-state: judged path missing: ${p/#\~/$HOME}" >&2; exit 2; }
 done <<<"$PATHS"
 
-WS_HASH='use strict; use Digest::SHA; local $/ = "\0"; my $d = Digest::SHA->new(256);
+# Hash cache (issue #1409): one file per judged path beside the contract
+# (session scope; it lives as long as the contract). Each line keeps one
+# file's normalized content hash with its size, mtime, ctime, inode, and
+# mode bit. A file whose stat matches reuses the hash; any write changes
+# its mtime and ctime, so it is read again. Like git's racy-clean rule, a
+# file written less than RUN_GOAL_STATE_RACY seconds (default 2) before it
+# was read is not cached, so a second write in the same clock tick cannot
+# hide. The token is the same with or without the cache.
+RACY="${RUN_GOAL_STATE_RACY:-2}"
+case "$RACY" in "" | *[!0-9.]*) RACY=2 ;; esac
+WS_HASH='use strict; use Digest::SHA; use Time::HiRes ();
+my ($cache, $racy) = @ARGV; my (%old, %new); my $changed = 0;
+if ($cache ne "" && open(my $c, "<", $cache)) {
+  while (my $l = <$c>) { chomp $l; my @f = split /\t/, $l, -1;
+    $old{$f[0]} = [join("\t", @f[1..5]), $f[6]] if @f == 7; }
+  close $c; }
+local $/ = "\0"; my $d = Digest::SHA->new(256);
 while (my $f = <STDIN>) { chomp $f;
   if (-d $f) { $d->add($f, "\0dir\n"); next; }
-  next unless -f $f; open(my $h, "<:raw", $f) or next;
-  my $c = do { local $/; <$h> }; close $h;
-  $c =~ s/\r\n?/\n/g; $c =~ s/[ \t]+$//mg; $c =~ s/\s+\z//;
-  $d->add($f, "\0", (-x $f ? "x" : "-"), Digest::SHA::sha256_hex($c), "\n"); }
-print $d->hexdigest, "\n";'
+  next unless -f $f; my $x = (-x $f ? "x" : "-");
+  my @s = Time::HiRes::stat($f); my $now = Time::HiRes::time();
+  my $k = @s ? join("\t", $s[7], sprintf("%.6f", $s[9]), sprintf("%.6f", $s[10]), $s[1], $x) : "";
+  my $o = $old{$f}; my $sum;
+  if ($k ne "" && $o && $o->[0] eq $k) { $sum = $o->[1]; }
+  else { open(my $h, "<:raw", $f) or next;
+    my $c = do { local $/; <$h> }; close $h;
+    $c =~ s/\r\n?/\n/g; $c =~ s/[ \t]+$//mg; $c =~ s/\s+\z//;
+    $sum = Digest::SHA::sha256_hex($c); $changed = 1; }
+  $new{$f} = "$k\t$sum" if $k ne "" && $f !~ /[\t\n]/ && $now - $s[9] > $racy && $now - $s[10] > $racy;
+  $d->add($f, "\0", $x, $sum, "\n"); }
+print $d->hexdigest, "\n";
+if ($cache ne "" && ($changed || keys(%new) != keys(%old))) {
+  my $tmp = "$cache.tmp.$$";
+  if (open(my $w, ">", $tmp)) { print $w map { "$_\t$new{$_}\n" } sort keys %new;
+    close($w) && rename($tmp, $cache) or unlink $tmp; } }'
+# path -> its cache file, or nothing for a contract without the session name.
+cache_for() { [ "${CONTRACT%.contract.md}" != "$CONTRACT" ] || return 0
+  printf '%s.statecache-%s' "${CONTRACT%.contract.md}" "$(printf '%s' "$1" | cksum | cut -d' ' -f1)"; }
 {
   printf 'contract\n'; cat "$CONTRACT"
   while IFS= read -r id; do
@@ -165,9 +218,9 @@ print $d->hexdigest, "\n";'
       # Tracked, untracked, and ignored files (an ignored folder counts by
       # name only: node_modules is too big to hash on every Stop).
       (cd "$p" && { git ls-files -z -co --exclude-standard -- .
-        git ls-files -z -oi --exclude-standard --directory -- .; } 2>/dev/null | LC_ALL=C sort -zu | perl -e "$WS_HASH")
+        git ls-files -z -oi --exclude-standard --directory -- .; } 2>/dev/null | LC_ALL=C sort -zu | perl -e "$WS_HASH" "$(cache_for "$p")" "$RACY")
     else
-      find "$p" -type f -not -path '*/.git/*' -print0 2>/dev/null | LC_ALL=C sort -z | perl -e "$WS_HASH"
+      find "$p" -type f -not -path '*/.git/*' -print0 2>/dev/null | LC_ALL=C sort -z | perl -e "$WS_HASH" "$(cache_for "$p")" "$RACY"
     fi
   done <<<"$PATHS"
 } | sha | cut -c1-16 | sed 's/^/gs2-/'

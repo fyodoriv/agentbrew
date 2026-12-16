@@ -878,6 +878,12 @@ the substitution. It keeps quoted code for runners such as `bash -c`, `eval`
 and `ssh`. If a pipeline feeds a shell, the hook checks the whole pipeline.
 A custom wrapper that runs argument text as shell code can escape detection.
 
+For example, `gh api "search/issues?q=bug&per_page=1"` runs in the foreground.
+A single-quoted `gh issue create --body` argument can describe a background
+job in Markdown backticks. Inside double quotes, backticks run a command,
+so the hook still checks for a detached start. A trailing `&` outside the
+quotes still needs a watch.
+
 The hook also ignores an `&` in a quoted-tag heredoc fed to
 an interpreter's stdin (`python3 - <<'EOF'`, also `node`, `perl`, `ruby`),
 even when the same call runs another script after it. A heredoc fed to a

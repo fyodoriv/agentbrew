@@ -926,7 +926,11 @@ See `hooks/checks/always-on-watch-stop.test.sh` for the covered cases.
 ## Local checks before Stop
 
 After a code edit, `verify-before-completion` accepts a successful
-foreground check that started after the last edit. For hook changes,
+foreground check that started after the last edit. The hook skips malformed
+JSON lines. If the host is still writing the last line, earlier edits and
+check results still count.
+
+For hook changes,
 run `bash scripts/run-hook-fixtures.sh` or a single fixture such as
 `bash hooks/checks/verify-before-completion.test.sh`.
 

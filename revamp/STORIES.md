@@ -154,7 +154,7 @@ Rerun both modes before each M6, M7 and M8 deletion batch, because S23 allows at
 |---|---|
 | `skills` | the skills folder that the agent reads holds valid skills. OpenHands reads both `~/.agents/skills` and `~/.openhands/skills`. Orca lists them with `orca skills installed`. aider needs `~/.aider.conf.yml` to read `AGENTS.md`. |
 | `handoff`, `analyze` | that skill is in the agent's skills. aider has no skill loader: it passes when its own `aider --show-prompts` holds every line of `~/.agents/skills/<skill>/SKILL.md`, so list that file under `read:` in `~/.aider.conf.yml`. |
-| `mcp` | the agent's own `mcp list` shows the memory server enabled or connected. OpenHands must mark the exact `memory` server enabled. Orca runs Claude Code and Codex, so it needs both. aider 0.86 has no MCP client, so its `mcp` row fails with the reason (agentbrew#2155); the reason changes when `aider --help` lists an MCP option. |
+| `mcp` | Kimi Code must report an enabled global `memory` entry through its local API (`kimi web --json --port 0`). A missing API fails the check. Other clients use `mcp list` to show the memory server enabled or connected. OpenHands must mark the exact `memory` server enabled. Orca runs Claude Code and Codex, so it needs both. aider 0.86 has no MCP client, so its `mcp` row fails with the reason (agentbrew#2155); the reason changes when `aider --help` lists an MCP option. |
 | `guard-hooks` | `scripts/agent-guard-check.sh` passes for the agent |
 | `rulesync` | Rulesync renders a one-rule fixture for the agent's target in a scratch folder. OpenHands, Kimi and aider need the rule in `AGENTS.md`. |
 

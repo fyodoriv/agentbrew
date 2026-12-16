@@ -33,7 +33,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("checks/git-strip-agent-attribution.sh", 0x1ec91933d7715732),
     ("checks/goal-contract-before-edit.sh", 0x5bf71c9dd3ca3b78),
     ("checks/goal-judges-before-stop.sh", 0x3080d2c4b5741e54),
-    ("checks/goal-retro-before-stop.sh", 0xac3da40f121b79e9),
+    ("checks/goal-retro-before-stop.sh", 0x3d7d2162ab4e688e),
     ("checks/goal-set-loads-run-goal.sh", 0xb9567507d3cc2c3d),
     ("checks/goal-wait-needs-background.sh", 0x1ac58a0b9276b331),
     ("checks/jira-no-grandchildren.sh", 0xb18e089723cca350),

@@ -27,7 +27,9 @@ def local_gate:
   test("^(?:" +
     "(?:npm|yarn|pnpm)\\s+(?:test|run\\s+(?:test|verify|build|check|lint|typecheck))|" +
     "npx\\s+(?:vitest|jest|tsc|biome)|tsc\\s+--noEmit|pytest|shellcheck|bats|" +
-    "go\\s+test|cargo\\s+(?:test|check)|make\\s+check|(?:bash\\s+)?(?:\\./)?scripts/check\\.sh|" +
+    "go\\s+test|cargo\\s+(?:test|check)|(?:bash\\s+)?(?:\\./)?scripts/check\\.sh|" +
+    "(?:make\\s+(?:test|check)|node\\s+--test|python3?\\s+-m\\s+(?:pytest|unittest)|" +
+    "bash\\s+(?:(?:\\./)?scripts/run-hook-fixtures\\.sh|[A-Za-z0-9_./~+@%-]+\\.test\\.sh))(?=\\s|$)|" +
     "uv\\s+run\\s+(?:pytest|ruff\\s+check|pyright)" +
     ")\\b");
 

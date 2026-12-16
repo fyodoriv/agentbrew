@@ -12,6 +12,7 @@
 # Run all groups:        bash goal-judges-before-stop.test.sh
 # Run named groups:      bash goal-judges-before-stop.test.sh round9 codex
 # List the groups:       bash goal-judges-before-stop.test.sh --list
+# Time a warm panel:     heavy-run --exclusive bash hooks/checks/goal-judges-before-stop.test.sh --bench
 # GOAL_JUDGES_TEST_JOBS=<n> caps how many groups run at once (default: the
 # CPU count). GOAL_JUDGES_TEST_JOBS=1 runs the groups one after another.
 
@@ -1221,6 +1222,8 @@ new_goal_row gnew "second goal"; printf 'second goal\n' >"$RUN_GOAL_STATE_DIR/gn
 expect "a met row before the latest /goal does not end the new goal" 2 "$(run gnew)"
 }
 
+filler() { jq -cn --arg m "${2:-claude-opus-5-5}" '{type:"assistant",message:{model:$m,content:[{type:"text",text:"a turn with no judge rows"}]}}' >>"$ROOT/$1.jsonl"; }
+
 # Issue #1409: the Stop caches (judged-file hashes, rubric floor results,
 # judge prompts, transcript rows) give the same answer as no cache, and an
 # edit, an append, or a rewrite invalidates each one.
@@ -1228,7 +1231,6 @@ group_cache() {
 fresh() { # session -> the state token with no hash or floor cache
   rm -f "$RUN_GOAL_STATE_DIR/$1".statecache-* "$RUN_GOAL_STATE_DIR/$1.floorcache"; bash "$STATE_SH" "$RUN_GOAL_STATE_DIR/$1.contract.md"
 }
-filler() { jq -cn --arg m "${2:-claude-opus-5-5}" '{type:"assistant",message:{model:$m,content:[{type:"text",text:"a turn with no judge rows"}]}}' >>"$ROOT/$1.jsonl"; }
 goal cst "Goal result: met (3/3 met)"; echo "v1" >"$ROOT/work-cst/b.txt"
 t0="$(RUN_GOAL_STATE_RACY=0 bash "$STATE_SH" "$RUN_GOAL_STATE_DIR/cst.contract.md")"
 check "the state script writes a hash cache beside the contract" bash -c "ls '$RUN_GOAL_STATE_DIR'/cst.statecache-* >/dev/null"
@@ -1291,7 +1293,32 @@ run_group() { # name; call in a subshell: it sets ROOT and the exported folders
   echo "$PASS $FAIL" >"$BASE/$1.counts"
 }
 
+# Reproduce #2177 outside the fixture suite. Time only the Stop, and
+# require real consensus so an early allow cannot win the benchmark.
+group_bench() {
+  set -e
+  goal bench "Goal result: met"
+  git init -q "$ROOT/work-bench"
+  perl -e 'for (1..1781) { open my $f, ">", "$ARGV[0]/$_.txt" or die $!; print $f "data $_\n" }' "$ROOT/work-bench"
+  git -C "$ROOT/work-bench" add .
+  new_goal_row bench "Check the work"
+  echo "Check the work" >"$RUN_GOAL_STATE_DIR/bench.owner.md"
+  perl -e 'print qq({"type":"user","message":{"content":") . ("x" x 9960) . qq("}}\n) for 1..1800' >>"$ROOT/bench.jsonl"
+  panel bench 9 9 9
+  jq -cn --arg p "$ROOT/bench.jsonl" '{hook_event_name:"Stop",session_id:"bench",transcript_path:$p}' >"$ROOT/input"
+  wc -c <"$ROOT/bench.jsonl"
+  bash "$SCRIPT" <"$ROOT/input"
+  for i in 1 2 3; do
+    filler bench
+    : >"$HOOK_DECISIONS_LOG"
+    echo "warm $i"
+    /usr/bin/time -p bash "$SCRIPT" <"$ROOT/input"
+    jq -er 'select(.reason | startswith("judge consensus:")) | .reason' "$HOOK_DECISIONS_LOG"
+  done
+}
+
 case "${1:-}" in
+  --bench) run_group bench; exit ;;
   --list) for g in $ALL_GROUPS; do echo "$g"; done; exit 0 ;;
   -h | --help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
 esac

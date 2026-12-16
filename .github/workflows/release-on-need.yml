@@ -46,13 +46,16 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     outputs:
-      # Empty unless this commit's version must be out. The agentbrew-hook
-      # jobs read them.
+      # Empty unless a version must be out: this commit's, or the newest
+      # release's when nothing new is due. The agentbrew-hook jobs read them.
       needed: ${{ steps.plan.outputs.needed }}
       version: ${{ steps.plan.outputs.version }}
       tag: ${{ steps.plan.outputs.tag }}
       # true or false once the release exists; empty before that.
       hook_build: ${{ steps.hook.outputs.build }}
+      # false when the tap already has this agentbrew-hook version (or no
+      # token is set); empty when the tap step did not get that far.
+      hook_tap: ${{ steps.tap.outputs.hook_tap }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -84,17 +87,27 @@ jobs:
           plan="$RUNNER_TEMP/plan.txt"
           node scripts/release-on-need.mjs plan --notes "$RUNNER_TEMP/notes.md" | tee "$plan"
           field() { sed -n "s/^$1=//p" "$plan"; }
-          # needed: this commit's version must be out, tap formula included.
+          # needed: the planned version must be out, tap formulae included.
           # release: the GitHub Release still has to be built and published.
           needed="$(field release)"
           release="$needed"
-          if [ "$needed" != true ]; then
+          if [ "$(field repair)" = true ]; then
+            # Nothing new, so finish the newest release if it failed halfway
+            # (a missing archive or tap formula) after main moved on.
+            echo "::notice::No release needed: $(field reason). Checking that $(field tag) is complete."
+            if ! gh release view "$(field tag)" > /dev/null; then
+              echo "::error::$(field tag) has a tag but no GitHub Release. Publish it by hand, or delete the tag so the next release replaces it."
+              exit 1
+            fi
+            needed=true
+            release=false
+          elif [ "$needed" != true ]; then
             echo "::notice::No release needed: $(field reason)"
           elif gh release view "$(field tag)" > /dev/null 2>&1; then
             echo "::notice::$(field tag) is already released; checking the Homebrew formula only."
             release=false
           fi
-          grep -v '^release=' "$plan" >> "$GITHUB_OUTPUT"
+          grep -v -e '^release=' -e '^repair=' "$plan" >> "$GITHUB_OUTPUT"
           echo "needed=$needed" >> "$GITHUB_OUTPUT"
           echo "release=$release" >> "$GITHUB_OUTPUT"
 
@@ -162,8 +175,10 @@ jobs:
           fi
 
       - name: Update the Homebrew formula
+        id: tap
         # Runs on a rerun too, after the release exists, so a failed tap push
-        # is retried. Any tap API error fails the job.
+        # is retried. Any tap API error fails the job. It never lowers the
+        # tap's version.
         if: steps.plan.outputs.needed == 'true'
         env:
           TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
@@ -172,8 +187,13 @@ jobs:
         run: |
           if [ -z "$TAP_TOKEN" ]; then
             echo "::notice::HOMEBREW_TAP_TOKEN is not set, so fyodoriv/homebrew-tap was not updated."
+            echo "hook_tap=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          # First, so an agentbrew formula error cannot hide it: the
+          # agentbrew-hook formula job runs only when the tap lacks this version.
+          hook_tap="$(node scripts/release-on-need.mjs tap-behind "$VERSION" Formula/agentbrew-hook.rb)"
+          echo "hook_tap=$hook_tap" >> "$GITHUB_OUTPUT"
           # The formula pins the published asset's bytes, not a local rebuild.
           asset="agentbrew-$VERSION.tgz"
           gh release download "$TAG" --pattern "$asset" --dir "$RUNNER_TEMP/published" --clobber
@@ -184,7 +204,9 @@ jobs:
   # The native hook entry point (docs/hook-protocol.md "Native entry point").
   # Each release carries one archive per platform in
   # scripts/agentbrew-hook-formula.mjs. The jobs run on a rerun too, like the
-  # tap step above, so a failed upload or tap write is retried. `!cancelled()`
+  # tap step above, so a failed upload or tap write is retried. They also run
+  # for the newest release when a later push needs no release, so that
+  # release is finished after main moved on. `!cancelled()`
   # lets them run when the release exists but the tap step above failed.
   hook-binaries:
     name: "Release on need: agentbrew-hook binary (${{ matrix.target }})"
@@ -195,6 +217,8 @@ jobs:
     strategy:
       # One platform's failure must not stop the other's upload.
       fail-fast: false
+      # At most 2 of the account's 5 macOS slots per run (#2233).
+      max-parallel: 2
       matrix:
         include:
           # The build script runs the binary, so each target needs its own
@@ -241,9 +265,11 @@ jobs:
   hook-formula:
     name: "Release on need: agentbrew-hook Homebrew formula"
     needs: [release, hook-binaries]
-    # Runs once the release exists, also when every archive was there already
-    # (the build job is then skipped). A failed build stops it.
-    if: ${{ !cancelled() && needs.release.outputs.hook_build != '' && needs.hook-binaries.result != 'failure' }}
+    # Runs once the release exists, when an archive was built or the tap
+    # check did not say the tap is current (it failed or never ran). So a
+    # push after a complete release starts no extra job. A failed build
+    # stops it.
+    if: ${{ !cancelled() && needs.release.outputs.hook_build != '' && needs.hook-binaries.result != 'failure' && (needs.release.outputs.hook_build == 'true' || needs.release.outputs.hook_tap != 'false') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

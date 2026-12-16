@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 // scripts/verify.sh: a step that passed on the same inputs is skipped; an
 // edit to any tracked or untracked file re-runs it; NO_CACHE=1 runs all; a
@@ -368,32 +368,54 @@ describe("installed dependency cache admission", () => {
     return `${bin}:${gitEnv.PATH}`;
   }
 
-  it("retains four actual independent warm hits and executes the changed installed input", () => {
-    const { repo, run, runs } = scratchRepo();
-    const payload = installFixture(repo);
-    independentScripts(repo);
-    writeFileSync(join(repo, "count.sh"), INSTALLED_COUNT_SCRIPT);
-    writeFileSync(join(repo, "plan.txt"), `${independent.join("\n")}\ncount bash count.sh\n`);
+  // One gate run per unit: the cold run is a shared fixture, so a loaded Mac
+  // no longer has to fit three runs in one test's time limit (agentbrew#2123).
+  describe("four independent steps and one installed-input step", () => {
+    const owned: string[] = [];
+    let fixture: ReturnType<typeof scratchRepo>;
+    let payload: string;
+    let cold: ReturnType<ReturnType<typeof scratchRepo>["run"]>;
 
-    const cold = run();
-    expect(cold.status, cold.stderr).toBe(0);
-    expect(cold.stdout).toContain("Hook fixture tests: all passed");
-    expect(cold.stdout).toContain("tasks-stability: OK");
-    const warm = run();
-    writeFileSync(payload, "changed\n");
-    const drift = run();
+    beforeAll(() => {
+      fixture = scratchRepo();
+      // The file-level afterEach empties `roots`; this repo must outlive each test.
+      owned.push(...roots.splice(0));
+      payload = installFixture(fixture.repo);
+      independentScripts(fixture.repo);
+      writeFileSync(join(fixture.repo, "count.sh"), INSTALLED_COUNT_SCRIPT);
+      writeFileSync(join(fixture.repo, "plan.txt"), `${independent.join("\n")}\ncount bash count.sh\n`);
+      cold = fixture.run();
+    });
 
-    expect(warm.status).toBe(0);
-    for (const step of independent) {
-      const name = step.split(" ")[0];
-      expect(warm.stdout).toContain(`${name}: cached`);
-      expect(drift.stdout).toContain(`${name}: cached`);
-    }
-    expect(warm.stdout).toContain("4 of 5 steps from cache");
-    expect(drift.stdout).not.toContain("count: cached");
-    expect(drift.status).toBe(1);
-    expect(runs()).toBe(3);
-    console.info("LOCKED_INSTALL_N4_WARM independent=4/4 dependency_sensitive=0/1 drift=refused");
+    afterAll(() => {
+      for (const root of owned.splice(0)) rmSync(root, { recursive: true, force: true });
+    });
+
+    it("runs the real independent checks on a cold gate", () => {
+      expect(cold.status, cold.stderr).toBe(0);
+      expect(cold.stdout).toContain("Hook fixture tests: all passed");
+      expect(cold.stdout).toContain("tasks-stability: OK");
+    });
+
+    it("retains four actual independent warm hits", () => {
+      const before = fixture.runs();
+      const warm = fixture.run();
+      expect(warm.status, warm.stderr).toBe(0);
+      for (const step of independent) expect(warm.stdout).toContain(`${step.split(" ")[0]}: cached`);
+      expect(warm.stdout).toContain("4 of 5 steps from cache");
+      expect(fixture.runs()).toBe(before + 1);
+    });
+
+    it("executes the changed installed input", () => {
+      const before = fixture.runs();
+      writeFileSync(payload, "changed\n");
+      const drift = fixture.run();
+      for (const step of independent) expect(drift.stdout).toContain(`${step.split(" ")[0]}: cached`);
+      expect(drift.stdout).not.toContain("count: cached");
+      expect(drift.status).toBe(1);
+      expect(fixture.runs()).toBe(before + 1);
+      console.info("LOCKED_INSTALL_N4_WARM independent=4/4 dependency_sensitive=0/1 drift=refused");
+    });
   });
 
   it("does not trust the name of an independent step with a different command", () => {

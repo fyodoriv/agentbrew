@@ -88,6 +88,25 @@ describe("pre-register checker", () => {
     expect(run.out).toContain("Hypothesis: missing");
   });
 
+  it.each([
+    ["a code span", "Rule markers open with `<!--`.\n\n", "\nThey close with `-->`.\n"],
+    ["a double-backtick span", "Write ``<!-- `rule` `` to open one.\n\n", "\nClose it with `-->`.\n"],
+    ["a fenced block", "```md\n<!-- rule: x\n```\n\n", "\n```\n-->\n```\n"],
+  ])("reads fields after a comment opener in %s", (_where, before, after) => {
+    const text = `${before}${body(GOOD_FIELDS)}${after}`;
+    const fileMode = check(text);
+    const eventMode = check(JSON.stringify({ pull_request: { body: text } }), "--pull-request-event");
+    expect(fileMode.status, fileMode.out).toBe(0);
+    expect(eventMode.status, eventMode.out).toBe(0);
+  });
+
+  it("still hides a real comment that follows a code span", () => {
+    const text = "Markers look like `<!-- x -->`. <!-- Exempt: Markdown lint.\n-->`-->`";
+    const run = check(JSON.stringify({ pull_request: { body: text } }), "--pull-request-event");
+    expect(run.status, run.out).toBe(1);
+    expect(run.out).toContain("Hypothesis: missing");
+  });
+
   it("checks a new task without reading an unchanged legacy task", () => {
     const manual = { ...GOOD_FIELDS, Measurement: "Obtain the count manually." };
     const legacy = task("legacy", manual);

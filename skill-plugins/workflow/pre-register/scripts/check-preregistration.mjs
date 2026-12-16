@@ -149,21 +149,65 @@ function pullRequestBody(text) {
   return pr.body ?? "";
 }
 
+// The end of the code span that opens with `length` backticks before `from`, or -1.
+// A span closes on a backtick run of the same length (CommonMark 0.31.2, 6.1).
+function codeSpanEnd(line, from, length) {
+  const run = /`+/g;
+  run.lastIndex = from;
+  for (let match = run.exec(line); match; match = run.exec(line)) {
+    if (match[0].length === length) return match.index + length;
+  }
+  return -1;
+}
+
+// Drops HTML comments from one line, but keeps a comment opener inside a code span.
+// state.comment carries an open comment to the next line.
+function withoutComments(line, state) {
+  let visible = "";
+  let index = 0;
+  while (index < line.length) {
+    if (state.comment) {
+      const end = line.indexOf("-->", index);
+      if (end === -1) return visible;
+      state.comment = false;
+      index = end + 3;
+      continue;
+    }
+    const next = line.slice(index).search(/`|<!--/);
+    if (next === -1) return visible + line.slice(index);
+    const at = index + next;
+    visible += line.slice(index, at);
+    if (line.startsWith("<!--", at)) {
+      state.comment = true;
+      index = at + 4;
+      continue;
+    }
+    const ticks = line.slice(at).match(/^`+/)[0].length;
+    const end = codeSpanEnd(line, at + ticks, ticks);
+    index = end === -1 ? at + ticks : end;
+    visible += line.slice(at, index);
+  }
+  return visible;
+}
+
+// The rendered text of a PR body: no HTML comments and no fenced code blocks.
 function descriptionLines(text) {
-  const visible = text.replace(/<!--[\s\S]*?(?:-->|$)/g, "");
+  const state = { comment: false };
+  const lines = [];
   let fence = "";
-  return visible.split(/\r?\n/).filter((line) => {
-    const marker = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
+  for (const line of text.split(/\r?\n/)) {
+    const marker = !state.comment && line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
     if (fence) {
       if (marker && marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) {
         fence = "";
       }
-      return false;
+    } else if (marker) {
+      fence = marker[1];
+    } else {
+      lines.push(withoutComments(line, state));
     }
-    if (!marker) return true;
-    fence = marker[1];
-    return false;
-  });
+  }
+  return lines;
 }
 
 function canonical(name) {

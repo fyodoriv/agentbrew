@@ -75,7 +75,7 @@ Something breaks silently: nobody notices until a tool stops working.
   in draft handoffs and stops only proved setup-owned resources. Use
   `/offline --dry-run` to inventory first. Missing controls or incomplete
   evidence produce `NOT SAFE`, never a shutdown guarantee.
-- **Judged goals.** During a `/goal`, the Stop hook `goal-judges-before-stop`
+- **Judged goals.** With `run-goal` installed, the Stop hook `goal-judges-before-stop`
   ends the goal as met only after three fresh judge agents on three other
   model families score the work 8/10 or more, and an overseer agent checks
   each judge. Write `Goal result: not met (<why>)` to stop honestly instead.
@@ -599,7 +599,7 @@ When an Agentfile is in effect (`--agentfile`, the global Agentfile, or a projec
 
 Skills you installed by hand stay. An authoritative sync keeps a source that backs a skill the Agentfile lists, even when `sources:` does not name it.
 
-It also keeps a source that `agentbrew install` added for a skill no Agentfile listed, so a hand install from a new source stays linked. A source cache that cannot fast-forward (for example, after upstream rewrote history) is reset to upstream; local-only commits stay on a `salvage/<date>-<sha>` branch.
+It also keeps a source that `agentbrew install` added for a skill no Agentfile listed, so a hand install from a new source stays linked. A source cache that cannot fast-forward (for example, after upstream rewrote history) is reset to upstream; local-only commits stay on a `salvage/<date>-<sha>` branch. A cache with uncommitted changes is never reset: agentbrew keeps its cached data and names the changed files.
 
 ## Shared semantic memory
 
@@ -630,6 +630,10 @@ Readiness performs the
 Streamable HTTP discovery contract in order — `initialize`,
 `notifications/initialized`, then `tools/list` — and requires a non-empty tool
 set. The probe preserves `MCP-Session-Id` and accepts JSON or SSE responses.
+A busy daemon can miss one 5 s probe, so readiness tries `tools/list` up to
+3 times, with 1 s and 2 s waits between tries. Sync and `memory fix` restart
+the daemon only after every try fails. `memory doctor` says whether the last
+try timed out, got an empty tool set, or could not connect.
 Behavioral bootstrap is enabled with a 1,536-token cap so a fresh agent session
 can load relevant durable context. LaunchAgent reconciliation is idempotent: a
 normal sync does not restart a healthy unchanged daemon, but configuration
@@ -666,6 +670,7 @@ A record that the memory service refuses as similar to another memory is
 reported as `not stored <key> (similar to <hash>)`. It never goes into the
 ledger, and a pack update changes only rows that carry the pack's tags, so
 your own memories stay as you wrote them.
+If you delete a pack memory, the next pack update stores it again.
 
 ### Claude project-memory bridge
 
@@ -710,7 +715,10 @@ configuration.
 
 ## Drift detection
 
-[S22](revamp/STORIES.md#seven-agent-check) checks whether Kimi Code enables global `memory`.
+When memory is enabled, `agentbrew sync` adds it to the global MCP configuration
+for detected OpenHands and Kimi Code (`kimi-cli`) installations.
+[S22](revamp/STORIES.md#seven-agent-check) checks `openhands mcp list` and
+Kimi Code’s local API for an enabled `memory` entry.
 
 A background scheduler (LaunchAgent / systemd / cron) runs `agentbrew fix` every 30 minutes. If an agent update or manual edit breaks your config, it auto-repairs. The same tick does these MCP checks:
 
@@ -809,7 +817,10 @@ When scheduled memory maintenance stops, check
 which step began. `complete` means the command finished the maintenance
 steps. A final stage without a result helps locate an interruption. It
 cannot identify which system condition caused it. Manual runs emit these
-lines only with `AGENTBREW_MEMORY_MAINTENANCE_TRACE=1`.
+lines only with `AGENTBREW_MEMORY_MAINTENANCE_TRACE=1`. A maintenance plist
+written before the trace existed has no `stage=` lines. `agentbrew status`
+reports it as `memory-launchagent` drift; run `agentbrew memory fix` to
+rewrite it.
 
 ### MCP endpoint repair
 
@@ -1086,8 +1097,10 @@ Each column is a sync module. ✓ means `agentbrew sync` writes to that surface 
 | gemini-cli | ✓ | ✓ | ✓ | ✓ | — | — | — |
 | goose | ✓ | ✓ | ✓ | — | — | — | — |
 | kilo | ✓ | — | ✓ | — | — | — | — |
+| kimi-cli | ✓ | ✓ | — | — | — | — | — |
 | kiro | ✓ | ✓ | — | — | — | — | — |
 | opencode | ✓ | ✓ | ✓ | ✓ | — | — | — |
+| openhands | ✓ | ✓ | — | — | — | — | — |
 | roo-code | ✓ | ✓ | ✓ | — | — | — | — |
 
 ### SKILL.md feature support
@@ -1107,11 +1120,13 @@ Sourced from [vercel-labs/skills README](https://github.com/vercel-labs/skills#c
 | gemini-cli | ✓ | — | — |
 | goose | ✓ | — | — |
 | kilo | ✓ | — | — |
+| kimi-cli | ✓ | — | — |
 | kiro | — | — | ✓ |
 | opencode | ✓ | — | — |
+| openhands | ✓ | — | — |
 | roo-code | ✓ | — | — |
 
-Skills-only agents are experimental. Sync only writes to their `skillsDir`, and they are not tested on real user machines beyond the author's. They are: `adal`, `aider-desk`, `antigravity`, `bob`, `codearts-agent`, `codebuddy`, `codemaker`, `codestudio`, `command-code`, `continue`, `cortex`, `crush`, `deepagents`, `dexto`, `droid`, `forgecode`, `iflow-cli`, `junie`, `kimi-cli`, `kode`, `mcpjam`, `mistral-vibe`, `mux`, `neovate`, `openclaw`, `openhands`, `pi`, `pochi`, `qoder`, `qodo`, `qwen-code`, `replit`, `rovodev`, `tabnine-cli`, `trae`, `trae-cn`, `universal`, `warp`, `zencoder`.
+Skills-only agents are experimental. Sync only writes to their `skillsDir`, and they are not tested on real user machines beyond the author's. They are: `adal`, `aider-desk`, `antigravity`, `bob`, `codearts-agent`, `codebuddy`, `codemaker`, `codestudio`, `command-code`, `continue`, `cortex`, `crush`, `deepagents`, `dexto`, `droid`, `forgecode`, `iflow-cli`, `junie`, `kode`, `mcpjam`, `mistral-vibe`, `mux`, `neovate`, `openclaw`, `pi`, `pochi`, `qoder`, `qodo`, `qwen-code`, `replit`, `rovodev`, `tabnine-cli`, `trae`, `trae-cn`, `universal`, `warp`, `zencoder`.
 <!-- agent-matrix:end -->
 
 ### Hosts
@@ -1390,9 +1405,8 @@ GitHub Actions releases `main` on its own when a release is needed
 - **Output**: an annotated tag, a GitHub Release with notes from commit subjects, and the
   `npm pack` build attached. The build takes its version from the tag; nothing is committed to `main`.
 - **Homebrew**: with the `HOMEBREW_TAP_TOKEN` secret set, the job writes `Formula/agentbrew.rb`
-  in `fyodoriv/homebrew-tap`, and creates it on the first release. The formula pins the
-  published asset's `sha256`. A failed tap write fails the job. Without the secret (a fork, say),
-  the job prints a notice and still succeeds.
+  in `fyodoriv/homebrew-tap`, pinned to the published asset's `sha256`. A failed tap write
+  fails the job. Without the secret (a fork, say), it prints a notice and succeeds.
 - **agentbrew-hook**: two more jobs ship the [native hook entry point](docs/hook-protocol.md#native-entry-point).
   One builds its archive on each platform (macOS on Apple silicon, Linux on x86-64) and attaches it to the release.
   The other writes `Formula/agentbrew-hook.rb` to the tap from the published archives, so
@@ -1401,12 +1415,9 @@ GitHub Actions releases `main` on its own when a release is needed
   without it, sync keeps the `bash` commands.
 - **npm**: not published. npm stays frozen until the Homebrew install works.
 
-Run it by hand: `gh workflow run release-on-need.yml --ref main`. A re-run is safe: it
-finishes a half-done release, does not publish a release twice, and retries a failed
-Homebrew formula write (an up-to-date formula is left alone). It also retries a failed
-`agentbrew-hook` upload, and never replaces an archive that is already attached.
-A new run repairs a release only while `main`'s head is still the released commit.
-After that, re-run the failed jobs of the release's own workflow run.
+Run it by hand: `gh workflow run release-on-need.yml --ref main`. A run never publishes
+twice, replaces an attached archive, or lowers a tap formula's version. A run with no new
+release finishes the newest one, so a half-done release repairs itself on the next push.
 The rules live in `scripts/release-on-need.mjs` (tests: `src/release-on-need.test.ts`).
 
 See [AGENTS.md](AGENTS.md) for repo layout and editing rules.

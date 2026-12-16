@@ -43,7 +43,7 @@ import { AGENT_DEFINITIONS, VENDOR_NEUTRAL_SKILLS_DIR } from "../types.js";
  */
 const SHARED_PATH_ALLOWLIST: ReadonlySet<string> = new Set([
   VENDOR_NEUTRAL_SKILLS_DIR, // ~/.agents/skills — Warp + dexto + future vendor-neutral agents
-  "~/.config/agents/skills", // shared by kimi-cli, replit, universal (skills-only experimental agents)
+  "~/.config/agents/skills", // shared by replit, universal (skills-only experimental agents)
 ]);
 
 // ── Surfaces this matrix audits ──────────────────────────────────────────────

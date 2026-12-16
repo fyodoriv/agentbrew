@@ -408,9 +408,12 @@ than one day ends the block.
 The frozen paths file belongs to one goal within the session. A new goal
 or a clear command removes it. Other sessions keep their frozen paths.
 
-`goal-judges-before-stop` (Stop) is success-gated. While a goal contract
-exists, Stop passes only with a judge consensus or a retro whose every
-`Goal result` line (after list, heading, quote, or bold marks) says partly
+`goal-judges-before-stop` ignores a native `/goal` unless `run-goal` is
+installed or the session has a `.pending` marker or a contract. Without
+that opt-in, Stop writes no owner text, block counter, or retro.
+
+With a contract, Stop requires judge consensus unless every
+`Goal result` line in the retro (after list, heading, quote, or bold marks) says partly
 met, not met, in progress, blocked, impossible, or pending. No retro, no
 result line, or any other form is a claim. After that word, only a
 bracketed reason, a count (`3/5 met`, `3 of 5 criteria met`), or one
@@ -446,6 +449,21 @@ other edit by any tool, a space inside a line included, makes the verdicts
 stale, while a trailing-space edit or a commit keeps the state (judging it
 again is a re-roll).
 
+When a live goal uses Bash, Stop also checks Git for changes outside the
+judged paths. It names up to ten omitted paths and blocks a success claim.
+If the Git scan takes over 300 ms and a scanned index has at least 10,000
+entries, Stop lists the paths in a warning or an existing block. A slow
+scan of a large tree alone does not block Stop. The
+`/goal` hook saves the starting checkout's HEAD and the file metadata of
+existing changes in `<session id>.gitbase`. The first judge prompt records
+HEAD for other judged worktrees. Stop compares the current files to those
+commits and includes non-ignored untracked files. It skips unchanged
+pre-existing edits in the starting checkout and the state and judge folders.
+A worktree known only from a Bash or Stop working directory uses its current
+HEAD. Changes already committed there, changes outside Git, and writes to
+trees absent from these paths and working directories can escape the check.
+Use a separate worktree to avoid attributing concurrent edits to the goal.
+
 Changing a comment can make a verdict stale without fixing the work.
 The Stop hook also compares the code in the current round with earlier
 rounds of the same goal. If the code matches a failed round, the hook
@@ -465,8 +483,8 @@ Each judge call's prompt must equal the
 output of `hooks/lib/goal-judge-prompt.sh <contract> <id>` (no added text)
 and must leave `subagent_type` out or set it to `general-purpose` (no
 fork, no custom agent type); the prompt embeds the rubric, so judges never read the
-runner-written calibration notes. A missing contract during an active goal
-(read from the transcript's last `/goal` command) blocks. The hook rewrites
+runner-written calibration notes. If the last `/goal` command set an
+opted-in goal, a missing contract blocks a success claim. The hook rewrites
 `<session>.owner.md` from that command, so the prompt carries the owner's
 own words. A judge that got a SendMessage does not count. A Codex judge
 counts as model family `codex` when it runs as one foreground Bash call whose
@@ -494,7 +512,7 @@ met claim. A give-up that cannot rewrite a met retro blocks instead of
 allowing. The judge
 set, rubric hashes, and the contract hash freeze at the goal's first round
 (read from earlier judge prompts after the last `/goal` command), only
-the latest round can pass, and a goal gets `RUN_GOAL_JUDGE_ROUNDS` (2) full rounds (a state judged by only some judges is a focused re-judge, capped by `RUN_GOAL_JUDGE_FOCUSED` (4), and uses no full round); with 3 or more judges, one judge may score `RUN_GOAL_JUDGE_SLACK` (1) under the minimum when every other judge meets it; when the cap is used up below the bar, the block says to file each unmet finding as a task and write `Goal result: partly met (N tasks filed: <ids>)`, which the hook allows, and it never asks for another round; only the owner raises the cap, with the env var or for one goal by typing a message that starts with "approve round N" or "approve N more rounds" (tool results, hook feedback and the runner's own text never count). Only `Agent`
+the latest round can pass, and a goal gets `RUN_GOAL_JUDGE_ROUNDS` (2) full rounds (a state judged by only some judges is a focused re-judge, capped by `RUN_GOAL_JUDGE_FOCUSED` (4), and uses no full round); with 3 or more judges, one judge may score `RUN_GOAL_JUDGE_SLACK` (1) under the minimum when every other judge meets it; when the cap is used up below the bar, the block says to file each unmet finding as a task and write `Goal result: partly met (N tasks filed: <ids>)`, which the hook allows, and it never asks for another round; only the owner raises the cap, with the env var or for one goal by typing a message that starts with "approve round N" or "approve N more rounds" (whole harness blocks such as `<system-reminder>` before the typed text are dropped first; tool results, hook feedback and the runner's own text never count). Only `Agent`
 or `Task` results and their background notifications (user, `attachment`,
 or `queue-operation` rows) count. A result with two verdict blocks counts
 for none; two launches of one judge on one state are a re-roll, even when
@@ -502,10 +520,19 @@ the first run was stopped before its verdict. The prompt drops contract lines
 about judge scores and the contract's `## After judging` section, so a target
 cannot anchor a judge and no judge scores a step that can only follow its
 verdict. A plain criterion such as "At least 3 judges read the README" stays
-in the prompt. After the judges, one overseer Agent call per state must run, on a
+in the prompt.
+
+On the last allowed round, check `Next step` for missing verdicts.
+Once all judges report, run the overseer. The round can still pass.
+If the final scores fall short after the rulings, file the unmet findings as tasks.
+
+After the judges, one overseer Agent call per state must run, on a
 family other than the runner's, with the exact output of
 `goal-overseer-prompt.sh` (it quotes each judge's report from the
-transcript). When one judge call repeats the same verdict, the prompt keeps
+transcript, and each judge's earlier "Path to <min>:" promise, where
+`<min>` is `RUN_GOAL_JUDGE_MIN`). A judge whose own score fails the round
+and whose report has no "Path to <min>:" section with a list item gets a
+"re-run that judge" note on its score line. When one judge call repeats the same verdict, the prompt keeps
 the copy with the most report text. The first verdict still sets the score.
 To print the prompt, pass the contract path and either a transcript path or
 `-` for report rows on stdin. Its `Ruling <judge>: N/10` lines set each
@@ -539,12 +566,26 @@ prompts, keyed by every file the prompt script reads; and
 `<session>.rowscache` keeps the jq rows with the transcript size read. The
 transcript only grows, so the next Stop reuses those rows when the 4 KB
 before that size are unchanged and the new bytes hold no judge, overseer,
-`/goal`, notification, SendMessage, agent-id, or tool-use text; it then
-reads only the runner's model from them. Each cache gives the same result
-as none. Delete them to force a full check. While a judge with its exact official prompt
+`/goal`, Bash, notification, SendMessage, agent-id, or tool-use text; it then
+reads only the runner's model from them.
+
+After consensus, `<session>.panelcache` stores the lowest score and a
+digest. On the next Stop the hook still checks the live state, Bash
+scope, waits and round approvals. One Perl process checks the digest against the prompt
+key (including calibration), parsed rows, scoring settings, hook and
+overseer sources, score history and saved score. A mismatch runs the
+full panel checks again. Blocks are never cached. Delete the session
+caches to force a fresh check.
+
+To time a passing panel after filler turns, run
+`heavy-run --exclusive bash hooks/checks/goal-judges-before-stop.test.sh --bench`.
+The benchmark checks the consensus log for each timed Stop.
+
+While a judge with its exact official prompt
 runs in the background it allows up to 10 times and rewrites a met result
 line to `in progress (waiting on N judge(s) ...)`; if it cannot rewrite it,
-it blocks. A failed counter write never turns a block into an allow. After five blocks it rewrites the result to
+it blocks. The state token ignores `Goal result` lines in the session's own
+retro, so this rewrite never changes the judged state. A failed counter write never turns a block into an allow. After five blocks it rewrites the result to
 `partly met (judge consensus not reached: ...)`, resets its counters, and
 allows. `goal-contract-before-edit` pre-approves Write and Edit of judge
 files and of `<session>.answer.md` while a contract exists.
@@ -605,6 +646,10 @@ retro often passes mid-goal (an earlier version deleted it on the first
 passing Stop, so a goal lost its contract four times in one run and a skill
 used later was no longer checked). The next `/goal` replaces the contract,
 and files older than seven days are removed.
+When the host ends a native goal with a `goal_status` row whose `met` or
+`failed` is true (after the latest `/goal`), skills first used after that
+row belong to follow-up turns and need no retro line (issue 2120). Skills
+used before the row still do.
 It also allows, without counting a block, while the goal waits on a worker.
 The hook matches each successful launch result to its Agent, Task, or
 explicitly backgrounded Bash call. The wait ends when a notification names
@@ -747,8 +792,11 @@ the task rules at delivery.
 
 `detached-start-needs-watch` blocks a Bash command that detaches a process
 without a watch. Run the command through the tool's `run_in_background: true`
-option, or check the child in the same call after starting it. Confirm a PID,
-lock, or log line before reporting that it started.
+option, or check the child in the same call after starting it. The hook
+recognizes `wait`, `pgrep`, and `kill -0` after `&&` and in shell conditions
+and loop bodies. For example, `worker & pid=$!; sleep 3 && kill -0 "$pid"`
+checks that the child is still running. A condition can skip the watch.
+Confirm a PID, lock, or log line before reporting that the child started.
 
 Text is not a detach. The hook ignores an `&` in a quoted-tag heredoc fed to
 an interpreter's stdin (`python3 - <<'EOF'`, also `node`, `perl`, `ruby`),
@@ -804,6 +852,25 @@ cannot be verified. It publishes no transcript or stamp contents.
 
 See `hooks/checks/always-on-watch-stop.test.sh` for the covered cases.
 
+## Stop while hosted CI is pending
+
+After pushing, start [the fail-fast watcher](ci.md#merge-rule) in the
+edited worktree with the CI run ID. When GitHub reports a pending run
+for the origin, even with no jobs yet, the watcher creates a temporary
+marker in the worktree's Git directory. Its name includes the run's
+head SHA and the watcher PID. No GitHub call runs in the Stop hook.
+
+`verify-before-completion` allows the turn to end while the watcher
+is live and the edited paths match that commit. Repeated Stops during
+the same wait stay quiet. This records no successful check. A launch
+message alone, a PR number or a `--rest` watch cannot establish that
+the run for this head is pending.
+
+The watcher removes its marker on failure, completion or exit. Stop
+checks the process too, in case the watcher died without cleanup.
+After the watch ends, read the run result. Without successful verification
+the hook blocks again.
+
 ## Retry failed calls before stop
 
 `retry-failed-before-stop` (Stop, opt-in) checks the current user turn
@@ -824,7 +891,10 @@ Use `HOOK_BYPASS_RETRY_FAILED_BEFORE_STOP=1` to bypass this reminder.
 `owner-review-pr-needs-ask` (Stop) finds each PR that the session created
 or edited with `gh pr create` or `gh pr edit` and marked for the owner's
 review ("needs owner review", "owner should review", "do not merge without
-the owner", "owner's review"). Each one must be put to the owner before the
+the owner", "owner's review"). Only a command that runs `gh` counts; text
+inside quotes or a heredoc body (test fixtures, `printf` strings) does not.
+A PR that `gh pr view` reports as merged is skipped. Each other one must be
+put to the owner before the
 session stops: an `AskUserQuestion` call that names it (`#12` or
 `/pull/12`), or, in an unattended run, the last message's "Needed from you"
 line. Otherwise the hook blocks and names the PRs. The ask says what the PR
@@ -837,6 +907,28 @@ approval now with a one-tap answer and to merge on a yes once the hosted
 checks are green (owner rule, 2026-11-30).
 After three blocks in one session it allows, so nothing is trapped. Use
 `HOOK_BYPASS_OWNER_REVIEW_PR_NEEDS_ASK=1` to bypass it.
+Enable it in the hooks overlay `enabled:` list.
+
+## Remind to draft the review ask
+
+A review ask has two parts: the reviewers on the PR, and a chat message that
+asks them. `review-ask-reminder` (PostToolUse on Bash, Claude Code) adds a
+reminder after a plain `gh pr edit <n> --add-reviewer <login>` or
+`--add-reviewer=<login>` call. The reminder says to check the request with
+`gh pr view <n> --json reviewRequests`, then show the user a draft of the
+chat ask. It never sends a message and never blocks.
+
+The decision comes from `hooks/lib/review_ask_event.py`, which uses the
+bounded classifier in `hooks/lib/pr-command-target.py`. It reminds only for
+a `PostToolUse` event whose `tool_response.interrupted` is `false`. Claude
+Code sends a failed call to `PostToolUseFailure`, which this hook does not
+use ([hooks reference](https://code.claude.com/docs/en/hooks)). The reminder
+still asks the agent to check the request, so an unknown result is never
+reported as a success. Compound commands, shell expansions, quoted text,
+other flags and other `gh` commands stay silent. A missing Python stays
+silent. The reminder does not name the reviewer. MCP reviewer tools and a
+chat-channel setting are not covered yet (#822).
+Use `HOOK_BYPASS_REVIEW_ASK_REMINDER=1` to bypass it.
 Enable it in the hooks overlay `enabled:` list.
 
 ## Cross-workspace publishing
@@ -887,6 +979,28 @@ listed in `~/.config/agent-gh-allowlist.txt` pass `gh pr create` and
   `${args[@]+"${args[@]}"}`, and add a fixture for the empty case. A test that sets `HOME`
   must first link the real `node` (`node -p process.execPath`) onto `PATH`,
   because Volta and asdf shims look for node under `HOME`.
+- Match text in a fixture with a here-string, `grep -q -- "$needle" <<<"$text"`,
+  not `printf '%s' "$text" | grep -q`. Under `set -o pipefail`, stock macOS
+  `grep -q` exits at the first match, `printf` gets SIGPIPE, and the assert
+  reads as "no match". Linux CI does not show it. `scripts/lint-security.sh`
+  rejects the pipe form in `*.test.sh` files, with `-q` anywhere in the flags
+  or as `--quiet`.
+  - The race needs text over `PIPE_BUF` (512 bytes on macOS). The kernel then
+    takes the text in more than one write, and `grep` can exit between them.
+    Text of 512 bytes or less goes in one write and never fails.
+  - This caused the missing stderr line in #2096 and #2143. The
+    `tests-adapt-to-production` block message is 698 bytes, so the old assert
+    failed in 10 of 10 runs. The `comment-proportionality` warning is
+    383 bytes, so it failed only when the hook stderr got one more line. One
+    150-byte line (such as bash 3.2's `fork: retry` warning when the Mac is
+    out of processes) made the old assert fail in 279 of 300 runs. The
+    here-string form failed 0 of 100 runs under load 50 to 230.
+  - A POSIX `sh` library has no here-string. Count matches with `grep -c`
+    instead: it reads all input, so the writer never gets SIGPIPE.
+    `hooks/lib/strip-agent-attribution.sh` does this in
+    `_agent_attr_text_matches` (#2220). A `# pipefail-ok` note does not make
+    a `printf | grep -q` pipe safe: `printf` is the writer that gets SIGPIPE.
+    Keep that file the same as the dotfiles copy.
 - Every bypass must be discoverable from the script header and the manifest's
   `bypassEnvVar`.
 - PRs that change high-impact agent artifacts must include same-PR deterministic
@@ -913,12 +1027,21 @@ again. Registration drift remains a separate entry.
 
 ## Native entry point
 
-`agentbrew-hook` is one native binary that starts a hook script. Its source
-is `rust/agentbrew-hook/`; it has no dependencies.
+`agentbrew-hook` is one native binary that runs a hook. Its source is
+`rust/agentbrew-hook/`; it has no dependencies.
 
-`agentbrew-hook run <id>` replaces itself with `bash <scripts folder>/<id>.sh`.
-The script gets the same stdin, stdout, stderr and environment as a direct
-`bash` call. So it reads the same hook event and gives the same verdict.
+`agentbrew-hook run <id>` first asks the hook's [native front](#native-fronts)
+for a verdict. A front gives only the cheap allow and bypass verdicts. For
+every other event the binary replaces itself with
+`bash <scripts folder>/<id>.sh`. The script gets the same stdin, stdout,
+stderr and environment as a direct `bash` call. So it reads the same hook
+event and gives the same verdict.
+
+`agentbrew-hook run-dotfiles <id>` replaces itself with the executable
+`~/.config/dotfiles/hooks/<id>.sh`. Its shebang selects the interpreter.
+There is no shell wrapper. The script keeps its own path for helper lookups.
+This command ignores the deploy folder and any native front with the same ID.
+It requires an absolute `HOME` and the same ID format as `run`.
 
 - **Scripts folder:** `AGENTBREW_HOOK_SCRIPTS_DIR` when set, else
   `~/.claude/codeassist/hooks-scripts`, where `agentbrew sync` deploys.
@@ -934,6 +1057,9 @@ The script gets the same stdin, stdout, stderr and environment as a direct
 `/opt/homebrew/bin/agentbrew-hook run no-git-add-all`. The full path lets the
 hook run when Claude Code has a shorter `PATH` than your shell.
 
+- **Dotfiles:** sync routes a direct `~/.config/dotfiles/hooks/<id>.sh`
+  command (or its absolute path) through `run-dotfiles` only if the binary
+  lists it in `--help`. With an older binary the script still runs directly.
 - **No binary:** sync writes `bash <scripts folder>/<id>.sh`, as before. No
   hook is lost.
 - **Binary installed or removed later:** `agentbrew hooks verify` reports each
@@ -941,18 +1067,91 @@ hook run when Claude Code has a shorter `PATH` than your shell.
   repair, rewrites it in place. Your own hooks keep their position.
 - **Codex:** keeps `bash` commands. A changed hook definition needs a new
   trust review there.
-- **Not moved:** a command that is not exactly `bash <scripts folder>/<id>.sh`.
-  That covers a hook from an Agentfile that runs a script in another folder,
-  and the hooks Orca writes. Orca owns its entries and writes them again when
-  it starts ([#2137](https://github.com/fyodoriv/agentbrew/issues/2137)).
+- **Other commands:** sync leaves wrappers, arguments and other script paths
+  unchanged. Orca owns its entries and restores them at startup. Sync preserves
+  them to prevent duplicates. [S10 and its gauges](../revamp/STORIES.md#s10-hook-ownership)
+  exclude them.
 - **`AGENTBREW_HOOK_BIN`:** names the binary to use instead of the `PATH`
   lookup. An empty value keeps `bash` commands. The test suite sets it empty,
   so a test never uses an installed binary. The scheduled repair does not see
   a value from your shell, so do not set it there.
 
 The code is `src/hooks/native-entry.ts`. Sync and the drift check both call
-it, so they always expect the same command form. Porting hooks into the
-binary is a later step.
+it, so they always expect the same command form.
+
+### Native fronts
+
+Most tool calls are harmless, and a hook script ends them on an early
+`verdict_allow` or `verdict_bypass`: the tool is not Bash, the command has no
+`git add`, the file is not a test file. A native front is that early part of
+one hook, written in Rust (`rust/agentbrew-hook/src/fronts.rs`). The binary
+answers such a call itself and starts no `bash`, `jq`, `perl` or `python`.
+
+- **A front never blocks, warns or changes a command.** It exits 0 and
+  appends the same [decision-log](#decision-log) row as the script: same
+  keys, same order, same reason text. Every block, warning and mutation stays
+  in the shell script. So a front cannot add a false block, and it needs no
+  [report-only week](#report-only-week).
+- **Any doubt goes to the script.** The front steps aside, and the script
+  runs on the same event, when: the event can end in a block or a warning;
+  the hook's `HOOK_BYPASS_*` switch is set; the event is not one JSON object;
+  a value the hook reads is not a string, or holds text outside printable
+  ASCII, tab and newline; or `HOOK_TOOL_NAME`, `HOOK_EVENT_NAME`,
+  `HOOK_LATENCY_MS` or `HOOK_SESSION_ID` is set. Where a script tests a
+  regular expression, the front tests a simpler condition that is true only
+  when the expression cannot match.
+- **A front is bound to the files it was checked against.**
+  `rust/agentbrew-hook/src/pins.rs` holds a hash of each fronted hook script
+  and of each `hooks/lib` file the script names. The front answers only when
+  the deployed files have those hashes. After an overlay, an edit or a sync
+  from another release, the script runs, as before this feature.
+- **The script gets the event again.** A front reads stdin. When it steps
+  aside, the binary puts the event in a nameless temp file (mode 600, removed
+  before use) and starts the script with that file as stdin. It still
+  replaces itself with `bash`, so no process stays between the agent and the
+  script.
+- **No `jq` needed.** A script fails with an error when `jq` is missing. A
+  front answers without it. Such a machine sees the `jq` error on the first
+  event that needs the script.
+- **`AGENTBREW_HOOK_NATIVE=0`** turns every front off. `=only` never starts a
+  script: an event that needs the script exits 75. The parity checks and the
+  bench use `only`.
+- **No front:** the `perf-record` hooks (each call writes a timing row) and
+  the hooks that run once per session.
+
+**When you change a hook script that has a front,** or a `hooks/lib` file
+that such a script names, the Rust test
+`each_reviewed_hash_is_the_hash_of_the_file_in_this_tree` fails and prints
+the new hash. Read the hook's function in `fronts.rs`. Check that it still
+gives the verdicts and reason texts of the script's early exits, and change
+it when it does not. Then put the new hash into `pins.rs`. Until then the
+front stays off for that hook; nothing breaks, the hook is only slower. To
+add a front, write its function, add it to `FRONTS` and add its hashes.
+
+These checks compare each front with its script:
+
+- `rust/agentbrew-hook/tests/fronts.rs` runs each front and its script on the
+  same events. Exit code, stdout, stderr and decision-log rows (the timestamp
+  apart) must be the same. It also holds, per hook, commands and edits that
+  can end in a block; the front must step aside for each.
+- `HOOK_FIXTURES_NATIVE=<binary> bash scripts/run-hook-fixtures.sh` runs every
+  `hooks/checks/*.test.sh` from a scratch tree in which
+  `scripts/hook-native-parity.sh` stands in for each hook script. It gives
+  each fixture event to the front and to the script, and fails on any
+  difference. It prints how many calls the binary decided. A copy of a hook
+  script that a fixture puts in another folder runs as the plain script, with
+  no comparison.
+- The unit tests in `fronts.rs` hold the reason texts and the cases that
+  must reach the script.
+
+The `Rust agentbrew-hook` workflow runs them on a pull request that changes
+the crate, a hook script or a `hooks/lib` file.
+
+**What this does not do yet.** The slow paths (a real `git add`, a `gh pr`
+body, a Stop with a transcript) still start `bash`. Porting block logic into
+the binary needs each hook's false-block count first
+([#1802](https://github.com/fyodoriv/agentbrew/issues/1802)), so it is a
+later step, one hook at a time.
 
 ### Benchmark
 
@@ -972,29 +1171,57 @@ agentbrew-hook bench                      # a table, slowest hook first
   `Notification` are skipped: they run once per session and may start
   background work.
 - **Timing:** each run starts `agentbrew-hook run <script>` and stops the
-  clock when it exits. So a hook that still starts `bash` is timed with that
-  start. One untimed run per hook warms the file cache.
+  clock when it exits. So a hook that starts `bash` is timed with that
+  start, and a hook whose [native front](#native-fronts) answers is timed
+  without it. One untimed run per hook warms the file cache.
+- **Native or bash:** one more untimed run per hook, with
+  `AGENTBREW_HOOK_NATIVE=only`, tells if the front answered the fixture. The
+  table marks each hook `native` or `bash`. A front that is off (the
+  deployed script differs from the one it was checked against) shows as
+  `bash`. Run the bench with `AGENTBREW_HOOK_NATIVE=0` to time the scripts
+  alone.
 - **Median:** each hook's median over `--runs <n>` runs (default 5), then
   the median of those, so each hook weighs the same.
 - **Isolation:** hooks run in a scratch `HOME` and working folder, with a
   scratch `HOOK_DECISIONS_LOG`, so the bench never writes your logs.
-- **Output:** JSON with `median_ms`, `hooks_timed`, `runs_per_fixture`,
-  `hooks` (slowest first: `id`, `event`, `tool`, `median_ms`, `min_ms`,
-  `max_ms`, `exit`, `timed_out`) and `skipped` (`id`, `reason`). A run over
-  10 s is stopped and timed at 10 s. With no script to time, it exits 127.
+- **Output:** JSON with `median_ms`, `hooks_timed`, `hooks_native`,
+  `runs_per_fixture`, `load_1m_before`, `load_1m_after`, `hooks`
+  (slowest first: `id`, `event`, `tool`,
+  `median_ms`, `min_ms`, `max_ms`, `exit`, `timed_out`, `native`) and
+  `skipped` (`id`, `reason`). A run over 10 s is stopped and timed at 10 s.
+  With no script to time, it exits 127.
+- **Load average:** the bench reads the 1-minute load average when it
+  starts and when it ends (`/proc/loadavg` on Linux, `sysctl vm.loadavg` on
+  macOS). It prints both, or `null` when the system does not report it.
+  `--max-load <n>` refuses to run, with exit 75 and a reason, when the load
+  at the start is above `<n>` or cannot be read.
 
-If two runs in a row differ by more than 20%, raise `--runs` before you use
-the order to pick which hook to port first.
+**Read a median as a fact only from a quiet machine.** On a busy machine two
+runs in a row differed by 28% at 5 runs per fixture and by 52% at 15 runs
+(load average 34 to 57). So time with a load guard, two runs in a row:
 
-Its tests run real hook scripts both ways and compare exit code, stdout and
-stderr:
+```bash
+for i in 1 2; do
+  heavy-run --exclusive agentbrew-hook bench --fixtures --json --runs 15 --max-load 4 \
+    | jq '{median_ms, load_1m_before, load_1m_after}'
+done
+```
+
+If the two medians differ by more than 20%, or `load_1m_after` is above 4,
+do not use the order to pick which hook to port first. Run again on a quieter
+machine, or raise `--runs`.
+
+Its tests run real hook scripts both ways and compare exit code, stdout,
+stderr and, for a native front, the decision-log rows:
 
 ```bash
 heavy-run cargo test --locked --offline --manifest-path rust/agentbrew-hook/Cargo.toml
 ```
 
 The `Rust agentbrew-hook` workflow runs them on pull requests that change the
-crate, and builds the Linux archive.
+crate, a hook script or a `hooks/lib` file. It also runs the hook fixtures
+against the binary ([Native fronts](#native-fronts)) and builds the Linux
+archive.
 
 **Install.** Each release that the `Release on need` workflow makes carries
 the binary, for macOS on Apple silicon and for Linux on x86-64. The first one
@@ -1024,9 +1251,12 @@ Two jobs of the release workflow ship it, after the GitHub Release exists:
   formula text comes from `scripts/agentbrew-hook-formula.mjs`. A missing
   platform archive or a tap error fails the job.
 
-To retry a failed upload or tap write, re-run the failed jobs of that
-workflow run. A new run also repairs it, but only while `main`'s head is
-still the released commit. See the README "Releases" section.
+A failed upload or tap write is retried by a re-run of the failed jobs, or
+by the next run on `main`: a run with no new release to make finishes the
+newest release. `scripts/release-on-need.mjs tap-behind` tells whether the
+tap still needs this agentbrew-hook version, so a push after a complete
+release starts no formula job. A tap write never lowers the tap's version.
+See the README "Releases" section.
 
 ## Adding a hook
 
@@ -1050,9 +1280,23 @@ still the released commit. See the README "Releases" section.
    does this: `--list` names its groups, `bash
    hooks/checks/goal-judges-before-stop.test.sh round9 codex` runs only those,
    and `GOAL_JUDGES_TEST_JOBS=<n>` caps how many groups run at once.
+   The slowest group sets the run time, so keep the groups about equal: split
+   a group that grows at a `goal <session>` line, and list the slowest groups
+   first. Each process start costs about 10 ms on a Mac with the dotfiles
+   shims, so a fixture or hook that runs often should start few processes:
+   one awk pass instead of a `sed | wc | tr` chain, and shell expansion for
+   short strings.
+   To read several awk values at once under `set -e`, end the awk output
+   with a `.` line: `$(...)` cuts trailing newlines, so in
+   `{ read -r a; read -r b; } <<<"$(awk ...)"` an empty last value makes
+   the last `read` fail and exit the hook.
 
 5. If the hook replaces an advisory rule, file or update the follow-up task that
    removes the now-deterministic prose rule after the hook has been stable.
+6. If you changed a script that has a [native front](#native-fronts), or a
+   `hooks/lib` file that such a script names, check the front and update its
+   hash in `rust/agentbrew-hook/src/pins.rs`. The Rust test names each file
+   and prints its new hash.
 
 ## PR readiness lookup
 
@@ -1068,6 +1312,8 @@ A standalone literal echo, fixed-format print, commit message, or quoted
 text heredoc leaves the prior target in place. The whole command must match.
 An executable suffix, uncertain syntax, or expandable heredoc still follows
 the conservative path.
+The status query has a 5-second limit. It uses `timeout`, then `gtimeout`.
+On a Mac without coreutils, it uses a `perl` alarm, so a red PR still blocks.
 The selected target exists only for that hook invocation. Merged or closed
 PRs pass the readiness check. This is a best-effort status guard, not proof
 that a goal's delivery criteria are met.

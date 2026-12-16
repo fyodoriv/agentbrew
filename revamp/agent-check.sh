@@ -13,6 +13,7 @@
 #   revamp-agent-check: <agent> <revision> pass|fail
 #   revamp-tool-check: <agent> <tool> <revision> pass|fail
 #   why: <tool> <reason>            (one line per failed tool)
+#   why: tool-list <reason>         (no tool to check: the agent fails)
 # An agent passes only when its CLI answers and every tool passes. An agent
 # that is not installed or needs a login gets a fail row with the reason; it
 # is never skipped.
@@ -20,11 +21,14 @@
 # Each tool is checked where the agent itself reads it:
 #   skills       the agent lists its skills (Orca: `orca skills installed`),
 #                or its skills folder holds skills with a name and a description
-#   handoff,     that skill is in the agent's skills (the same source)
-#   analyze
+#   handoff,     that skill is in the agent's skills (the same source); for
+#   analyze      aider, its own `--show-prompts` holds every line of the skill
 #   mcp          Kimi Code reports enabled global memory through its local API.
 #                Other clients show memory enabled or connected in `mcp list`.
+#                A fail names one fixed reason (command failed, timed out, no
+#                memory row, not connected) and never quotes server output.
 #                Orca runs Claude Code and Codex, so it needs both.
+#                aider has no MCP client, so it fails with the reason.
 #   guard-hooks  scripts/agent-guard-check.sh passes for the agent
 #   rulesync     Rulesync renders a one-rule fixture for the agent's target
 #                in a scratch folder
@@ -57,7 +61,10 @@ done
 [[ "$revision" =~ ^[0-9a-f]{7,40}$ ]] || { echo "Not a commit id: $revision" >&2; exit 64; }
 [ "$(head -1 "$AGENT_MATRIX" 2>/dev/null)" = $'env\tresult\tdate\trevision\tevidence' ] \
   || { echo "agent-check: the matrix header is wrong: $AGENT_MATRIX" >&2; exit 64; }
-[ -n "$(agent_tools)" ] || { echo "agent-check: no tool list ($AGENT_TOOLS)" >&2; exit 64; }
+# Read the tool list once: a stream (a process substitution) is empty on a
+# second read, and the loop would then pass an agent with 0 of 0 tools.
+tools=()
+while read -r tool; do tools+=("$tool"); done < <(agent_tools)
 
 # Stock macOS has no timeout(1); perl stops the command after CHECK_TIMEOUT seconds.
 with_timeout() { perl -e 'alarm shift; exec @ARGV or exit 127' "$CHECK_TIMEOUT" "$@"; }
@@ -96,6 +103,51 @@ valid_skill() { # file [name]
     END { exit !(done && n != "" && d && (want == "" || n == want)) }' "$1"
 }
 
+# aider has no skill loader. It loads each file in the read: list of
+# ~/.aider.conf.yml into every chat, and `aider --show-prompts` prints that
+# prompt, read-only files included, without calling a model. Prints the prompt
+# with the role prefixes removed; runs in a scratch folder so aider writes nothing.
+aider_prompt() {
+  local t out rc
+  t="$(scratch)" || { echo "no scratch folder"; return 1; }
+  out="$(cd "$t" && HOME="$HOME_DIR" run_cmd aider --show-prompts --no-git --no-gitignore \
+    --no-analytics --no-check-update --no-show-release-notes --no-show-model-warnings \
+    --no-pretty --no-fancy-input --no-detect-urls --no-notifications \
+    --chat-history-file /dev/null --input-history-file /dev/null --model gpt-4o)"; rc=$?
+  rm -rf "$t"
+  [ "$rc" -eq 0 ] || { echo "aider --show-prompts failed: $(last_line "$out")"; return 1; }
+  printf '%s\n' "$out" | sed -E 's/^(SYSTEM|USER|ASSISTANT) ?//'
+}
+
+# 0 when every non-empty line of the skill file is a line of the prompt.
+skill_in_prompt() { # prompt-file skill-file
+  awk 'function trim(s) { gsub(/^[ \t]+|[ \t\r]+$/, "", s); return s }
+    NR == FNR { seen[trim($0)] = 1; next }
+    trim($0) != "" && !(trim($0) in seen) { miss = 1; exit }
+    END { exit miss }' "$1" "$2"
+}
+
+check_aider_skill() { # skill
+  local ref="$HOME_DIR/.agents/skills/$1/SKILL.md" prompt
+  valid_skill "$ref" "$1" || { echo "no valid $1 skill in ~/.agents/skills to compare with aider's prompt"; return 1; }
+  prompt="$(aider_prompt)" || { echo "$prompt"; return 1; }
+  skill_in_prompt <(printf '%s\n' "$prompt") "$ref" \
+    || { echo "aider's prompt does not hold the $1 skill (list its SKILL.md under read: in ~/.aider.conf.yml)"; return 1; }
+}
+
+# aider 0.86 has no MCP client (agentbrew#2155). Ask aider itself, so a release
+# that adds one shows up here instead of staying hidden behind a fixed reason.
+check_aider_mcp() {
+  local help
+  help="$(run_cmd aider --help)" || { echo "aider --help failed: $(last_line "$help")"; return 1; }
+  if grep -qiE -- '--[a-z-]*mcp' <<<"$help"; then
+    echo "aider --help lists an MCP option, but this check cannot verify a memory connection in aider yet"
+  else
+    echo "aider has no MCP client (aider --help lists no MCP option)"
+  fi
+  return 1
+}
+
 # Prints a reason and returns 1 when the tool fails.
 check_skill_named() { # agent skill
   local dir out
@@ -104,7 +156,7 @@ check_skill_named() { # agent skill
       out="$(run_cmd orca skills installed)" || { echo "orca skills installed failed"; return 1; }
       grep -qE "^$2 \(" <<<"$out" || { echo "orca does not list $2"; return 1; }
       ;;
-    aider) echo "aider has no skill loader"; return 1 ;;
+    aider) check_aider_skill "$2" ;;
     *)
       while IFS= read -r dir; do
         valid_skill "$dir/$2/SKILL.md" "$2" && return 0
@@ -138,14 +190,30 @@ check_skills() { # agent
   esac
 }
 
-mcp_memory_on() { # cli -> 0 when its own `mcp list` shows memory enabled or connected
-  local out
-  out="$(run_cmd "$1" mcp list)" || return 1
+# 0 when the CLI's own `mcp list` shows memory enabled or connected. Otherwise
+# it prints one of four fixed reasons: the command failed, timed out, lists no
+# memory row, or shows the row not connected. A reason never quotes the output,
+# which can hold server endpoints.
+mcp_memory_on() { # cli
+  local out rc row
+  out="$(run_cmd "$1" mcp list)"; rc=$?
+  # perl's alarm ends the command with SIGALRM: exit 128 + 14.
+  [ "$rc" -ne 142 ] || { echo "\`$1 mcp list\` timed out after ${CHECK_TIMEOUT}s"; return 1; }
+  [ "$rc" -eq 0 ] || { echo "\`$1 mcp list\` failed with exit $rc"; return 1; }
   if [ "$1" = openhands ]; then
-    grep -qE '^[[:space:]]*• memory \[✓ enabled\][[:space:]]*$' <<<"$out"
-    return
+    row="$(grep -E '^[[:space:]]*• memory \[' <<<"$out")"
+  else
+    row="$(grep -iE '^[^[:alnum:]]*memory[: ]' <<<"$out")"
   fi
-  grep -iE '^[^[:alnum:]]*memory[: ]' <<<"$out" | grep -qiE 'connected|enabled'
+  [ -n "$row" ] || { echo "\`$1 mcp list\` lists no memory server"; return 1; }
+  if [ "$1" = openhands ]; then
+    grep -qE '^[[:space:]]*• memory \[✓ enabled\][[:space:]]*$' <<<"$row" && return 0
+  else
+    # Whole words only: "disconnected" and "not connected" stay red.
+    grep -iE '(^|[^[:alpha:]])(connected|enabled)([^[:alpha:]]|$)' <<<"$row" \
+      | grep -qviE 'not (connected|enabled)' && return 0
+  fi
+  echo "\`$1 mcp list\` shows the memory server not connected or enabled"; return 1
 }
 
 check_mcp() { # agent
@@ -156,12 +224,13 @@ check_mcp() { # agent
         else echo "Kimi MCP API unavailable"; fi
         return 1
       } ;;
-    claude-code | codex | opencode | openhands)
-      mcp_memory_on "$(agent_cli "$1")" || { echo "its mcp list does not show the memory server enabled"; return 1; } ;;
+    claude-code | codex | opencode | openhands) mcp_memory_on "$(agent_cli "$1")" ;;
     orca)
-      mcp_memory_on claude && mcp_memory_on codex \
-        || { echo "Claude Code or Codex, which Orca runs, does not show the memory server"; return 1; } ;;
-    aider) echo "aider has no MCP client"; return 1 ;;
+      local cli why
+      for cli in claude codex; do
+        why="$(mcp_memory_on "$cli")" || { echo "Orca runs $cli, and $why"; return 1; }
+      done ;;
+    aider) check_aider_mcp ;;
     *) echo "no MCP check for this agent yet"; return 1 ;;
   esac
 }
@@ -221,7 +290,7 @@ for agent in "${agents[@]}"; do
   elif ! out="$(run_cmd "$cli" --version)"; then
     broken="$cli is installed but \`$cli --version\` fails: $(last_line "$out")"
   fi
-  while read -r tool; do
+  for tool in ${tools[@]+"${tools[@]}"}; do
     if [ -n "$broken" ]; then
       why="$broken"
     else
@@ -233,11 +302,15 @@ for agent in "${agents[@]}"; do
       result=fail
       body="${body}revamp-tool-check: $agent $tool $revision fail"$'\n'"why: $tool ${why##*$'\n'}"$'\n'
     fi
-  done < <(agent_tools)
+  done
+  if [ ${#tools[@]} -eq 0 ]; then
+    result=fail
+    body="why: tool-list no tool to check in $AGENT_TOOLS"$'\n'
+  fi
   { printf 'revamp-agent-check: %s %s %s\n' "$agent" "$revision" "$result"; printf '%s' "$body"; } >"$ev"
   case "$ev" in "$HOME_DIR"/*) shown="~/${ev#"$HOME_DIR"/}" ;; *) shown="$ev" ;; esac
   printf '%s\t%s\t%s\t%s\t%s\n' "$agent" "$result" "$day" "$revision" "$shown" >>"$AGENT_MATRIX"
-  echo "$agent: $result ($(grep -c ' pass$' <<<"$body") of $(agent_tools | wc -l | tr -d ' ') tools pass)"
+  echo "$agent: $result ($(grep -c ' pass$' <<<"$body") of ${#tools[@]} tools pass)"
   [ "$result" = pass ] || failed=1
 done
 exit "$failed"

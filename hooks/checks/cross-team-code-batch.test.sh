@@ -55,7 +55,7 @@ assert_stderr_contains() {
   local label="$1"
   local needle="$2"
   local haystack="$3"
-  if printf '%s' "$haystack" | grep -q "$needle"; then
+  if grep -q "$needle" <<<"$haystack"; then
     PASS=$((PASS + 1))
   else
     FAIL=$((FAIL + 1))
@@ -66,7 +66,7 @@ assert_stderr_contains() {
 assert_no_warn() {
   local label="$1"
   local haystack="$2"
-  if printf '%s' "$haystack" | grep -q "WARN"; then
+  if grep -q "WARN" <<<"$haystack"; then
     FAIL=$((FAIL + 1))
     FAIL_DETAILS+=("$label: unexpectedly warned")
   else

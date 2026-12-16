@@ -832,12 +832,13 @@ check_chezmoi_verify_drift() {
 
 # The doctor's managed-file check runs `chezmoi verify` and reports its failure.
 # A recording chezmoi first on PATH fails `verify`; the doctor is report-only here.
+# A host BASH_ENV (or ENV) can put the real chezmoi back in front, so drop both.
 check_doctor_uses_verify() {
   local t out rc
   t="$(scratch)" || return; mkdir -p "$t/bin"
   printf '#!/bin/bash\necho "$*" >>"%s/calls"\n[ "$1" = verify ] && exit 1\nexit 0\n' "$t" >"$t/bin/chezmoi"; chmod +x "$t/bin/chezmoi"
   # shellcheck disable=SC2086  # the entry point carries its arguments
-  out="$(PATH="$t/bin:$PATH" $DOCTOR_CMD 2>&1)"; rc=$?
+  out="$(env -u BASH_ENV -u ENV PATH="$t/bin:$PATH" $DOCTOR_CMD 2>&1)"; rc=$?
   grep -qs '^verify' "$t/calls" || { red "the doctor never ran chezmoi verify"; return; }
   [ "$rc" -ne 0 ] || grep -qiE '"(status|result)"[[:space:]]*:[[:space:]]*"(fail|error)' <<<"$out" \
     || { red "the doctor ran chezmoi verify but did not report its failure"; return; }
@@ -903,13 +904,14 @@ check_restic_roundtrip() {
 
 # The careerbrew backup command itself must run restic. A recording restic first
 # on PATH notes each call; the run happens in a scratch home, so no real data moves.
+# A host BASH_ENV (or ENV) can put the real restic back in front, so drop both.
 check_careerbrew_uses_restic() {
   command -v "${BACKUP_CMD%% *}" >/dev/null 2>&1 || { red "no careerbrew backup entry point ($BACKUP_CMD)"; return; }
   local t
   t="$(scratch)" || return; mkdir -p "$t/bin" "$t/home"; printf 'fixture-only\n' >"$t/pw"
   printf '#!/bin/bash\necho "$*" >>"%s/restic-calls"\n' "$t" >"$t/bin/restic"; chmod +x "$t/bin/restic"
   # shellcheck disable=SC2086  # the entry point carries its arguments
-  (cd "$t" && export HOME="$t/home" PATH="$t/bin:$PATH" RESTIC_REPOSITORY="$t/repo" RESTIC_PASSWORD_FILE="$t/pw"; $BACKUP_CMD >/dev/null 2>&1)
+  (cd "$t" && export HOME="$t/home" PATH="$t/bin:$PATH" RESTIC_REPOSITORY="$t/repo" RESTIC_PASSWORD_FILE="$t/pw"; env -u BASH_ENV -u ENV $BACKUP_CMD >/dev/null 2>&1)
   grep -qsE '(^| )backup( |$)' "$t/restic-calls" || { red "the careerbrew backup command ($BACKUP_CMD) never runs restic backup"; return; }
 }
 
@@ -1014,7 +1016,8 @@ defaults_restore() { # record
 # The upgrade run must write every managed key with its type, value and host,
 # except a key the owner opted out of in the skip list (domain key per line,
 # $DOTFILES_MACOS_DEFAULTS_SKIP). A minor update and a second run on the same
-# version must write nothing.
+# version must write nothing. A host BASH_ENV (or ENV) can put the real
+# defaults and sw_vers back in front, so the entry point runs without both.
 check_defaults_upgrade_trigger() {
   [ -x "${DEFAULTS_REAPPLY%% *}" ] || { red "no defaults re-apply entry point ($DEFAULTS_REAPPLY)"; return; }
   [ -r "$DEFAULTS_JSON" ] || { incomplete "managed defaults list not readable: $DEFAULTS_JSON"; return; }
@@ -1038,7 +1041,7 @@ EOF
   reapply() { # macOS version
     : >"$t/calls"
     # shellcheck disable=SC2086  # the entry point may carry arguments
-    (export HOME="$t/home" PATH="$t/bin:$PATH" FIXTURE_OS="$1" DOTFILES_MACOS_DEFAULTS_SKIP="$t/skip"; $DEFAULTS_REAPPLY >/dev/null 2>&1)
+    (export HOME="$t/home" PATH="$t/bin:$PATH" FIXTURE_OS="$1" DOTFILES_MACOS_DEFAULTS_SKIP="$t/skip"; env -u BASH_ENV -u ENV $DEFAULTS_REAPPLY >/dev/null 2>&1)
   }
   wrote() { awk -F'\t' '$2 == "write"' "$t/calls" | grep -c . || true; }
   reapply 15.6 || { red "the re-apply entry point failed on its first run"; return; }
@@ -1137,8 +1140,9 @@ for k, v in d.items():
         out += ["%s = %s" % (kk, json.dumps(vv)) for kk, vv in v.items()]
 print("\n".join(out))' "$cfg" >"$t/home/.config/topgrade.toml" 2>/dev/null || { red "cannot copy the [mas] settings"; return; }
   # A recording mas first on PATH lists one eligible app and every excluded one.
+  # A host BASH_ENV (or ENV) can put the real mas back in front, so drop both.
   mkdir -p "$t/bin"; recording_mas "$t/bin"
-  out="$(cd "$t" && HOME="$t/home" PATH="$t/bin:$PATH" topgrade --dry-run --only mas --notify-end never --yes 2>&1)" || { red "topgrade dry run of the mas step failed"; return; }
+  out="$(cd "$t" && env -u BASH_ENV -u ENV HOME="$t/home" PATH="$t/bin:$PATH" topgrade --dry-run --only mas --notify-end never --yes 2>&1)" || { red "topgrade dry run of the mas step failed"; return; }
   ! grep -qE 'mas upgrade[[:space:]]*$' <<<"$out" || { red "topgrade's mas step still upgrades every app"; return; }
   grep -E 'mas upgrade' <<<"$out" | grep -q 111111111 || { red "topgrade's mas step did not dispatch the eligible app"; return; }
   for id in "${MAS_EXCLUDED_IDS[@]}"; do
@@ -1450,11 +1454,13 @@ upkeep_json() {
 # a missing or wrong date or label, a duplicate, overlapping or missing week,
 # a missing or negative count, a wrong self_made, or a week not marked complete.
 WEEK_PROBLEMS_JQ='def day: strptime("%Y-%m-%d") | mktime;
-  def isdate: type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$");
+  def isdate: type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+    and (. as $d | try ((day | strftime("%Y-%m-%d")) == $d) catch false);
   (if (.first_rule_change | isdate) then empty else "no first_rule_change date" end),
   ([.weeks[] | select(type != "object")] | if length > 0 then "\(length) weeks are not objects" else empty end),
   ([.weeks[] | objects] | to_entries[] | .key as $i | .value as $w | ($w.week // "week #\($i + 1)") as $id
-    | ( (if ($w.start | isdate) | not then "\($id) has no start date"
+    | ( (if $w.start == null then "\($id) has no start date"
+         elif ($w.start | isdate) | not then "\($id) has invalid start date \($w.start)"
          elif ($w.start | day | strftime("%u")) != "1" then "\($id) does not start on a Monday"
          elif ($w.week != ($w.start | day | strftime("%G-W%V"))) then "\($id) does not match its start date \($w.start)"
          else empty end),
@@ -1755,8 +1761,26 @@ task_app_path() {
   fi
 }
 
+# Borrow local objects, but read HEAD from the server. The gauges share one
+# snapshot per app within a metrics run. Never print a private origin URL.
+task_app_snapshot() {
+  local app="$1" dir="$2" r url dest
+  r="$(task_app_path "$app")"
+  dest="$dir/s07-$app.git"
+  if [ ! -d "$dest" ]; then
+    need_repo "$r" || return
+    url="$(git -C "$r" remote get-url origin 2>/dev/null)" &&
+      (cd "$r" && GIT_TERMINAL_PROMPT=0 git clone -q --bare --no-local --single-branch --no-tags \
+        --reference-if-able . -- "$url" "$dest") 2>/dev/null ||
+      { incomplete "cannot fetch the default branch of $app"; return; }
+  fi
+  git -C "$dest" rev-parse --verify 'HEAD^{commit}' >/dev/null 2>&1 ||
+    { incomplete "no default commit for $app"; return; }
+  printf '%s' "$dest"
+}
+
 app_uses_npm_tasks() {
-  git -C "$1" grep -IqE '@tasks-md/|tasks-mcp|npx[[:space:]]+tasks-md|"tasks-md"[[:space:]]*:' -- . ':!package-lock.json' ':!pnpm-lock.yaml' ':!*.lock'
+  git -C "$1" grep -IqE '@tasks-md/|tasks-mcp|npx[[:space:]]+tasks-md|"tasks-md"[[:space:]]*:' HEAD -- . ':!package-lock.json' ':!pnpm-lock.yaml' ':!*.lock'
 }
 
 # Print only to a capturing caller. The private rows must never reach the dashboard.
@@ -1779,16 +1803,17 @@ verified_task_rows() {
 
 app_backend() { # repo: prints the declared task backend, empty when none
   local r="$1" b
-  b="$(sed -n 's/^task_backend: *\([A-Za-z0-9_-]*\).*/\1/p' "$r/Agentfile.yaml" 2>/dev/null | head -1)"
-  [ -n "$b" ] || b="$(sed -n 's/^ *backend: *\([A-Za-z0-9_-]*\).*/\1/p' "$r/.agents/tasks.config.yaml" 2>/dev/null | head -1)"
+  b="$(git -C "$r" show HEAD:Agentfile.yaml 2>/dev/null | sed -n 's/^task_backend: *\([A-Za-z0-9_-]*\).*/\1/p' | head -1)"
+  [ -n "$b" ] || b="$(git -C "$r" show HEAD:.agents/tasks.config.yaml 2>/dev/null | sed -n 's/^ *backend: *\([A-Za-z0-9_-]*\).*/\1/p' | head -1)"
   printf '%s' "$b"
 }
-story_S07() {
-  local app r rc
+story_S07() (
+  local app r rc dir
+  dir="$(scratch)" || return
+  trap 'rm -rf "$dir"' EXIT
   for app in "${TASKS_APPS[@]}"; do
-    r="$(task_app_path "$app")"
-    need_repo "$r" || return
-    git -C "$r" ls-files --error-unmatch TASKS.md >/dev/null 2>&1 && { red "$app still tracks TASKS.md"; return; }
+    r="$(task_app_snapshot "$app" "$dir")" || return
+    git -C "$r" cat-file -e HEAD:TASKS.md 2>/dev/null && { red "$app still tracks TASKS.md"; return; }
     [ "$(app_backend "$r")" = github-issues ] || { red "$app does not declare task_backend: github-issues"; return; }
     rc=0
     app_uses_npm_tasks "$r" || rc=$?
@@ -1799,7 +1824,7 @@ story_S07() {
     esac
     task_migration_ok "$app" "$r" || return
   done
-}
+)
 
 task_migration_ok() { # app repo -> 0 when every open task of the moved TASKS.md has its own issue with the five fields
   local app="$1" r="$2" rows revs rev src mapped lost extra dup json bad
@@ -1875,16 +1900,12 @@ claude_hook_counts() {
   jq -er '
     def binary: "^(?:(?:[A-Za-z0-9_/.+@:-]*/)?agentbrew-hook|\u0027/[^\\n]*/agentbrew-hook\u0027)";
     def script: "^(?:bash )?(?:~|/[^\\n]*|[$]HOME)/";
-    # Only the direct scripts documented in STORIES.md have an exemption.
-    def direct_dotfiles:
-      split("/") | last | IN("block-dangerous-git.sh", "require-heavy-run.sh", "block-local-tests.sh",
-        "prepend-endpoint-path.sh", "session-endpoint-path.sh", "block-tasks-md-edit.sh");
     [.hooks // {} | .[][] | .hooks[]? | select((.type // "command") == "command")
       | .command // empty
-      | if test(binary + " run [A-Za-z0-9][A-Za-z0-9_-]*\\z") then true
+      | if test(binary + " run(?:-dotfiles)? [A-Za-z0-9][A-Za-z0-9_-]*\\z") then true
         elif test(binary + "(?:\\s|\\z)") then false
         elif test(script + "\\.claude/codeassist/hooks-scripts/[^/]+\\.sh\\z") then false
-        elif test(script + "\\.config/dotfiles/hooks/[^/]+\\.sh\\z") and (direct_dotfiles | not) then false
+        elif test(script + "\\.config/dotfiles/hooks/[^/]+\\.sh\\z") then false
         else empty end]
     | [length, (map(select(.)) | length)] | @tsv' "$HOME_DIR/.claude/settings.json"
 }

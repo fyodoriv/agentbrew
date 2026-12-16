@@ -14,6 +14,12 @@ CI is Linux only; macOS coverage is the local gate and the nightly job.
 - `macos-nightly.yml` runs the macOS full gate and the revamp negative controls, the Mac launchd handover cases included. It runs every night and by hand (`gh workflow run macos-nightly.yml`). It is never a required check.
 - One more macOS job exists: the release builds the Apple silicon `agentbrew-hook` archive on `macos-latest`, because the build script runs the binary. It is one short job per release (`release-on-need.yml`), never on a pull request or push. It starts only when the release lacks an archive.
 - On a PR, the optional local gate on the Mac is the macOS coverage.
+- GitHub Free runs at most 5 macOS jobs at once for the whole account ([limits](https://docs.github.com/en/actions/reference/limits#job-concurrency-limits-for-github-hosted-runners)). agentbrew, careerbrew and dotfiles share them, and the owner chose no paid runners. So this repo holds at most 2 macOS slots (#2233):
+  - The nightly runs its macOS jobs one after another: the revamp controls wait for the full gate, pass or fail.
+  - The release build adds one job, and its matrix sets `max-parallel: 2`.
+  - A newer nightly run of the same ref cancels the older one. The release queues instead, so a release is never cut in half.
+  - Scheduled macOS runs start at 05:xx UTC on an odd minute. careerbrew uses 07:xx and dotfiles 09:xx.
+  - `src/docs/ci-workflows.test.ts` pins each of these rules.
 - Linux also checks the macOS socket lookup in `src/sync/hooks-sync.test.ts`. The test passes `"darwin"` to `orcaSocketDir` so a missing `lstatSync` mock fails on either platform.
 - Why the full gate is back on PRs: on 2026-12-14 the local-gate route (#2080) gave no passing result in six hours, while hosted runs finished in under an hour (#2097).
 
@@ -27,12 +33,12 @@ The full and changed-file lint commands include shipped skill scripts in
 | Full gate, `npm run verify` | Linux on pull requests, main pushes, nightly and manual runs. Hook fixtures run alongside the remaining steps, in their own job without the gate step cache, so every PR runs every hook `.test.sh` (`src/docs/ci-workflows.test.ts` pins this). Both jobs, `Linux verification` and `Linux hook fixtures`, must pass. macOS runs the full gate only in `macos-nightly.yml`, nightly and by hand | Optional: `bash scripts/local-gate.sh <pr>` posts the `local-gate` status. Iterate with `npm run verify:changed` |
 | PR lint (`pr-lint.yml`: `npm run lint`, `npx tsc --noEmit`) | Every pull request | `npm run lint:changed`, `npx tsc --noEmit` |
 | Rust inventory core | Pull requests changing the shared core or its workflow | Runs focused offline Rust controls |
-| Rust agentbrew-hook (`rust-agentbrew-hook.yml`) | Pull requests changing `rust/agentbrew-hook/`, its build script, `hooks/lib/`, `hooks/manifest.yaml` (the bench builds it in) or the hook scripts its parity test runs. Runs the unit and parity tests, then builds the static Linux release archive | `heavy-run cargo test --locked --offline --manifest-path rust/agentbrew-hook/Cargo.toml` ([details](hook-protocol.md#native-entry-point)) |
+| Rust agentbrew-hook (`rust-agentbrew-hook.yml`) | Pull requests changing `rust/agentbrew-hook/`, its build script, `hooks/checks/`, `hooks/lib/`, `hooks/manifest.yaml` (the bench builds it in) or the fixture runner. Runs the unit and parity tests, runs the hook fixtures against the binary's [native fronts](hook-protocol.md#native-fronts), then builds the static Linux release archive | `heavy-run cargo test --locked --offline --manifest-path rust/agentbrew-hook/Cargo.toml` ([details](hook-protocol.md#native-entry-point)) |
 | Revamp negative controls (`macos-nightly.yml`, `revamp/tests/acceptance-integrity.bats` on fixtures) | Full suite nightly and by hand on macOS. Never on a PR or push | `bats --jobs 4 --no-parallelize-across-files revamp/tests/acceptance-integrity.bats` (parallel tests, no GNU `parallel` needed); the live story run (`bash revamp/run.sh`) stays local |
 | PR pre-registration | Pull request source or description changes | The changed-task check also runs in `npm run verify:changed` |
 | `oss-readiness` (no-internal-refs test, private-email check) | Every pull request and push to `main` | Part of `npm run verify` |
 | Private-pattern leak gates (pre-commit, pre-push, `gh` guard) | Never | Always |
-| Release on need (`release-on-need.yml`): tag, GitHub Release, `agentbrew-hook` archives, Homebrew formulae | After `CI` or `OSS Readiness` finishes on `main`, and by hand. Releases `main`'s head only when every check on it passed and a `feat`, `fix`, `perf` or breaking commit landed since the last tag. Never commits to `main`. Its `agentbrew-hook` jobs then attach one archive per platform and write the tap formula ([details](hook-protocol.md#native-entry-point)); the safe gate skips checks named `Release on need: ...`, so a failed one never blocks its own rerun | Not needed |
+| Release on need (`release-on-need.yml`): tag, GitHub Release, `agentbrew-hook` archives, Homebrew formulae | After `CI` or `OSS Readiness` finishes on `main`, and by hand. Releases `main`'s head only when every check on it passed and a `feat`, `fix`, `perf` or breaking commit landed since the last tag. Never commits to `main`. Its `agentbrew-hook` jobs then attach one archive per platform and write the tap formula ([details](hook-protocol.md#native-entry-point)); the safe gate skips checks named `Release on need: ...`, so a failed one never blocks its own rerun. A run with no release need finishes the newest release (missing archives, a tap formula that is behind) and never lowers a tap version | Not needed |
 | Build check on a `v*` tag push (`publish.yml`, read-only) | Tags a person pushes. Tags from the release job use the workflow token, which starts no workflow | Not needed |
 | npm publish | Never (frozen until the Homebrew install works) | Never |
 
@@ -52,6 +58,8 @@ and Anchor. For a change covered by an existing check, write `Exempt:` and name
 that check. Editing an open pull request description reruns this check on
 its own. An edit to a closed pull request skips the job. A queued check
 from when the pull request was open still runs against its original event.
+The check reads the description as GitHub shows it. It skips HTML comments
+and fenced code blocks. A comment opener inside a code span is plain text.
 
 New and edited task blocks use the same fields. The check compares task text
 with the target revision and accepts an unchanged block after a section move.
@@ -85,6 +93,23 @@ Record the cutoff, observation date, head SHAs and run links. A later edit
 can change the replay result. Report missing evidence, post-merge edits
 and bypasses separately. Leave uncertain outcomes unresolved until the
 original event or run proves the decision.
+
+#### Result: pass (observed 2026-12-16)
+
+- **Cutoff**: [PR #2172](https://github.com/fyodoriv/agentbrew/pull/2172) merged at 2026-12-16T00:59:53Z.
+- **Requirement**: `main` still requires `PR and changed tasks have a prediction`. Admins are not held to it (`enforce_admins` is off).
+- **Merges**: #2174, #2181, #2187, #2193, #2198, #2189, #2185, #2202, #2200 and #2205.
+  All 10 descriptions pass the replay. Each merged head has a successful
+  prediction run that ended before the merge. No description changed after
+  the merge. No merge needed a bypass. Result: 0 of 10 invalid.
+- **Openings**: #2187, #2189, #2191, #2193, #2195, #2198, #2200, #2202, #2205,
+  #2206 and #2209 to #2218. One prediction run failed:
+  [run 49777071623](https://github.com/fyodoriv/agentbrew/actions/runs/49777071623)
+  on #2217 reported `Pivot: no numeric threshold`. The first description of
+  #2217 had a pivot with no number, so the refusal was correct. The author
+  added the number, and the next run passed. Result: 0 false blocks in 20.
+
+Both thresholds hold. This closes the field observation for #1425.
 
 ## What the hosted gate does not cover
 
@@ -234,6 +259,16 @@ bash scripts/local-gate.sh <pr-number>
   the script exits 3. Run it again for the new head.
 - It always removes the scratch worktree and prints the path of the kept log.
   It never prints the environment or a token.
+- Run folders live under `~/.cache/agentbrew/local-gate.noindex/` (or
+  `$XDG_CACHE_HOME`), not under `$TMPDIR`. macOS deletes files older than
+  3 days under `$TMPDIR` every day at 03:35, and the cloned `node_modules`
+  keep their old dates, so a gate running at that time lost its dependency
+  files (#2105). Each run removes run folders older than 14 days that hold
+  no pid file.
+- A stopped run removes its worktree before it posts `error`, and ignores a
+  second stop signal while it cleans up. A run killed with SIGKILL cannot
+  clean up: the next run removes worktrees whose run is gone (each run folder
+  holds the pid of its run) (#2094).
 - Exit codes: 0 passed, 1 failed, 2 refused or usage error, 3 head moved.
   `NO_CACHE=1` runs every gate step.
 
@@ -362,6 +397,9 @@ Seen on 2026-12-12 (#1797): a paused full gate failed three cases in
 
 The gate runs `node scripts/check-vitest-timeouts.mjs` against the
 `origin/main` merge base. Pass a different base ref for another branch.
+`npm run verify:changed` runs it against its own base ref when the diff
+touches `src/**/*.test.ts`, so the inner loop catches a new inline timeout
+before the hosted gate does.
 Use a named constant for a new numeric timeout in a Vitest `it` or `test`
 call. The check compares deadline values within changed Git hunks and their
 enclosing suites. It also catches a test that becomes a Vitest case after
@@ -423,6 +461,13 @@ When you watch a run ID, the watcher waits for GitHub to mark the run
 never counts as a passed job. It still reads that stderr for TLS and network errors.
 It still reports the first failed job immediately. If the run stays pending
 until the timeout, the watcher exits with code 124.
+
+If GitHub rate limits a run or PR read (HTTP 403 with a rate-limit message
+or HTTP 429), the watcher retries after 60 seconds, then doubles the wait
+up to 5 minutes. A numeric `Retry-After` in the `gh` error sets the minimum
+wait, even above that cap. A successful read resets the delay. These waits
+count toward `--timeout`. Other read errors still stop the watch after
+three consecutive failures.
 
 When the base keeps moving, run
 `python3 scripts/pr_readiness.py <number> --repo fyodoriv/agentbrew`.

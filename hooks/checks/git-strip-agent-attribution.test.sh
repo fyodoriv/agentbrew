@@ -38,7 +38,7 @@ assert_stderr_contains() {
   local label="$1"
   local needle="$2"
   local haystack="$3"
-  if printf '%s' "$haystack" | grep -q "$needle"; then
+  if grep -q "$needle" <<<"$haystack"; then
     PASS=$((PASS + 1))
   else
     FAIL=$((FAIL + 1))
@@ -76,7 +76,7 @@ TEST4_EXIT=$(echo "$TEST4_INPUT" | bash "$SCRIPT" 2>/dev/null; echo $?)
 TEST4_EXIT=$(echo "$TEST4_EXIT" | tail -1)
 assert_exit_code "Test 4 (clean message) exit" 0 "$TEST4_EXIT"
 TEST4_STDERR=$(echo "$TEST4_INPUT" | bash "$SCRIPT" 2>&1 1>/dev/null)
-if printf '%s' "$TEST4_STDERR" | grep -q "WARN"; then
+if grep -q "WARN" <<<"$TEST4_STDERR"; then
   FAIL=$((FAIL + 1))
   FAIL_DETAILS+=("Test 4 (clean message): unexpectedly warned")
 else
@@ -154,6 +154,27 @@ printf 'fix: x\n\nFixes the bug: it was slow.\n' > "$MSG11"
 cp "$MSG11" "$MSG11.before"
 run_lib_strip "$MSG11"
 assert_true "Test 11 (plain prose unchanged)" cmp -s "$MSG11" "$MSG11.before"
+
+# Test 12: stream mode under pipefail, a 1 MB body with the vendor line on
+# line 1 (#2220). `printf | grep -q` stopped at the first match, printf got
+# SIGPIPE, and pipefail turned the match into "no match": no footer.
+BODY12="$LIB_TMP/body12"
+{
+  printf 'Generated with [Claude Code](https://claude.com/claude-code)\n'
+  head -c 1000000 /dev/zero | tr '\0' a | fold -w 100
+} > "$BODY12"
+OUT12="$LIB_TMP/out12"
+AGENT_FOOTER_NAME=Fyodor GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 \
+  bash -c 'set -o pipefail; . "$1"; _strip_agent_attribution_in_stream' _ "$LIB" < "$BODY12" > "$OUT12"
+assert_true "Test 12 (vendor line stripped from 1 MB body)" test "$(grep -c 'Generated with \[Claude Code\]' "$OUT12")" = 0
+assert_true "Test 12 (footer added once to 1 MB body)" test "$(grep -cxF "$FOOTER_LINE" "$OUT12")" = 1
+
+# Test 13: a merge commit stays as git wrote it, vendor line included.
+MSG13="$LIB_TMP/msg13"
+printf "Merge branch 'main' into feature\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n" > "$MSG13"
+cp "$MSG13" "$MSG13.before"
+run_lib_strip "$MSG13"
+assert_true "Test 13 (merge commit unchanged)" cmp -s "$MSG13" "$MSG13.before"
 rm -rf "$LIB_TMP"
 
 # Report

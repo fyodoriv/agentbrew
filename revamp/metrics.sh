@@ -289,15 +289,15 @@ g_task_issues_missing_fields() {
 }
 # A pending app is still searchable. A broken migration invalidates both gauges.
 app_migration_status() {
-  git -C "$2" ls-files --error-unmatch TASKS.md >/dev/null 2>&1 && return 1
+  git -C "$2" cat-file -e HEAD:TASKS.md 2>/dev/null && return 1
   [ "$(app_backend "$2")" = github-issues ] || return 1
   verified_task_rows "$1" >/dev/null 2>&1 || return 2
 }
 g_apps_with_npm_tasks_md() {
   local a r rc n=0 seen=0
   for a in "${TASKS_APPS[@]}"; do
-    r="$(task_app_path "$a")"
-    need_repo "$r" 2>/dev/null || return 1
+    [ -n "$RUN_TMP" ] || return 1
+    r="$(task_app_snapshot "$a" "$RUN_TMP")" || return 1
     seen=1
     app_migration_status "$a" "$r" || [ "$?" = 1 ] || return 1
     rc=0
@@ -441,8 +441,8 @@ g_commits_7d_human() {
 g_apps_on_issues() {
   local a r n=0 seen=0
   for a in "${TASKS_APPS[@]}"; do
-    r="$(task_app_path "$a")"
-    need_repo "$r" 2>/dev/null || return 1
+    [ -n "$RUN_TMP" ] || return 1
+    r="$(task_app_snapshot "$a" "$RUN_TMP")" || return 1
     seen=1
     if app_migration_status "$a" "$r"; then
       n=$((n + 1))

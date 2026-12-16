@@ -8,6 +8,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -213,6 +214,79 @@ describe("fast gate task decisions with the real pinned parser", () => {
   }
 });
 
+const TIMEOUT_CHECK = resolve(import.meta.dirname, "..", "scripts", "check-vitest-timeouts.mjs");
+const TYPESCRIPT = resolve(import.meta.dirname, "..", "node_modules", "typescript");
+const baseTest = 'import { it } from "vitest";\n\nit("keeps a case", () => {});\n';
+
+/** A scratch repo whose steps are stubs, except the real Vitest timeout check. */
+function timeoutRepo(): string {
+  const root = mkdtempSync(join(tmpdir(), "verify-changed-"));
+  roots.push(root);
+  mkdirSync(join(root, "scripts"));
+  mkdirSync(join(root, "src"));
+  mkdirSync(join(root, "node_modules"));
+  mkdirSync(join(root, ".fixture-bin"));
+  symlinkSync(TYPESCRIPT, join(root, "node_modules", "typescript"));
+  cpSync(TIMEOUT_CHECK, join(root, "scripts", "check-vitest-timeouts.mjs"));
+  for (const name of [
+    "lint-tasks-stability",
+    "check-rule-8-pattern-conformance",
+    "check-rule-16-defaults",
+    "perf-gate",
+  ]) {
+    writeFileSync(join(root, "scripts", `${name}.mjs`), "");
+  }
+  for (const name of ["lint-repo-artifacts", "lint-changed", "lint-security", "install-e2e-if-needed"]) {
+    writeFileSync(join(root, "scripts", `${name}.sh`), "#!/bin/sh\nexit 0\n");
+  }
+  // tsc and vitest have their own gates; this fixture checks the timeout step.
+  writeFileSync(join(root, ".fixture-bin", "npx"), "#!/bin/sh\nexit 0\n");
+  chmodSync(join(root, ".fixture-bin", "npx"), 0o755);
+  writeFileSync(join(root, ".gitignore"), "node_modules\n.fixture-bin\n.home\n");
+  writeFileSync(join(root, "src", "demo.test.ts"), baseTest);
+  git(root, "init", "-q", "-b", "main");
+  git(root, "add", ".");
+  git(root, "-c", "user.email=a@example.com", "-c", "user.name=a", "commit", "-q", "-m", "init");
+  return root;
+}
+
+function runGate(root: string) {
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    PATH: `${join(root, ".fixture-bin")}:${process.env.PATH}`,
+    HOME: join(root, ".home"),
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_NOSYSTEM: "1",
+  };
+  delete env.BASH_ENV;
+  delete env.ENV;
+  return spawnSync("bash", [SCRIPT, "main"], { cwd: root, env, encoding: "utf8" });
+}
+
+describe("verify-changed.sh Vitest timeout check", () => {
+  it("fails a diff that adds an inline Vitest timeout", () => {
+    const root = timeoutRepo();
+    writeFileSync(join(root, "src", "demo.test.ts"), `${baseTest}\nit("waits", () => {}, 5_000);\n`);
+    const result = runGate(root);
+    expect(result.status, result.stdout + result.stderr).not.toBe(0);
+    expect(result.stdout).toContain("▶ node scripts/check-vitest-timeouts.mjs main");
+    expect(result.stderr).toContain("src/demo.test.ts:5: new inline Vitest timeout. Use a named limit.");
+    expect(result.stdout).not.toContain("verify:changed passed");
+  });
+
+  it("passes a diff that names its Vitest timeout", () => {
+    const root = timeoutRepo();
+    writeFileSync(
+      join(root, "src", "demo.test.ts"),
+      `${baseTest}\nconst WAIT_MS = 5_000;\nit("waits", () => {}, WAIT_MS);\n`,
+    );
+    const result = runGate(root);
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    expect(result.stdout).toContain("Vitest timeout check passed.");
+    expect(result.stdout).toContain("verify:changed passed");
+  });
+});
+
 function git(cwd: string, ...args: string[]): void {
   const result = spawnSync("git", args, {
     cwd,
@@ -243,7 +317,15 @@ describe("verify-changed.sh", () => {
     expect(result.stdout).toContain("  npx tsc --noEmit\n");
     expect(result.stdout).toContain("  env LINT_CHANGED_BASE=main bash scripts/lint-changed.sh\n");
     expect(result.stdout).toMatch(/^ {2}npx vitest related --run --passWithNoTests src\/feature\.ts /m);
+    expect(result.stdout).not.toContain("check-vitest-timeouts");
     expect(result.stdout).toContain("the hosted check must pass npm run verify before merge");
+  });
+
+  it("schedules the Vitest timeout check for a test-file change", () => {
+    const root = repoWithChange("src/feature.test.ts");
+    const result = spawnSync("bash", [SCRIPT, "main", "--dry-run"], { cwd: root, encoding: "utf8" });
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain("  node scripts/check-vitest-timeouts.mjs main\n");
   });
 
   it("runs neither the typecheck nor Biome for a shell script change", () => {

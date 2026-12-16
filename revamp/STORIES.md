@@ -340,6 +340,11 @@ from both inputs.
 
 ### S07 private migration record
 
+S07 and its gauges read each app’s default branch from `origin` in a scratch repository.
+They check the queue, backend, npm references and removal history at that commit.
+Local branches and uncommitted edits stay untouched. If the default branch cannot
+be read, S07 reports `incomplete` and the gauges report unreadable.
+
 Keep `~/.local/state/revamp/task-migration.tsv` outside git with mode 600.
 Use tab-separated columns `app`, `src_rev`, `task`, `issue`. For each app, exclude the header,
 sort its complete rows with `LC_ALL=C sort` and hash the bytes including each final LF

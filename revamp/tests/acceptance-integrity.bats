@@ -1060,6 +1060,15 @@ FULL_ISSUE=$'**Hypothesis**: faster\n**Measurement**: bench\n**Success**: 10ms\n
 
 # --------------------------------------------------------------------- S07
 
+publish_app() { # repo [changed path]
+  if [ -n "${2:-}" ]; then
+    git -C "$1" add -- "$2"
+    git -C "$1" commit -qm configure
+  fi
+  git -C "$1" push -q origin main
+  git -C "$1.origin.git" symbolic-ref HEAD refs/heads/main
+}
+
 app_on_issues() { # app: its TASKS.md (two open tasks, one done) moved to issues #21 and #22
   local r="$T/apps/$1" rev
   rm -rf "$r" "$r.origin.git"
@@ -1071,6 +1080,7 @@ app_on_issues() { # app: its TASKS.md (two open tasks, one done) moved to issues
   git -C "$r" rm -q TASKS.md
   printf 'task_backend: github-issues\n' >"$r/Agentfile.yaml"
   git -C "$r" add -A; git -C "$r" commit -qm backend
+  publish_app "$r"
   printf 'app\tsrc_rev\ttask\tissue\n%s\t%s\tadd export\t21\n%s\t%s\tfix login\t22\n' "$1" "$rev" "$1" "$rev" >"$REVAMP_LOCAL_TASK_MIGRATION"
   jq -n --arg b "$FULL_ISSUE" '[{number: 21, title: "add export", body: $b}, {number: 22, title: "fix login", body: $b}, {number: 5, body: ""}]' >"$T/gh-issues.json"
   stub_gh
@@ -1146,8 +1156,10 @@ apps_with_npm_tasks_md|S07|apps|down|0' run_metrics --dry-run
   metrics_fixture
   app_on_issues app1
   mkrepo "$T/apps/other"
-  commit_files "$T/apps/app1" web/package.json
+  publish_app "$T/apps/other"
+  mkdir -p "$T/apps/app1/web"
   echo '{"dependencies":{"@tasks-md/cli":"*"}}' >"$T/apps/app1/web/package.json"
+  publish_app "$T/apps/app1" web/package.json
   REVAMP_TASKS_APPS="app1 other" REVAMP_GAUGES='apps_with_npm_tasks_md|S07|apps|down|0' run_metrics --dry-run
   gauge apps_with_npm_tasks_md | jq -e '.readable and .value == 1'
   run story_S07
@@ -1185,6 +1197,47 @@ apps_with_npm_tasks_md|S07|apps|down|0' run_metrics --dry-run
   [ "$status" -eq 0 ]
 }
 
+@test "S07 default branch has migrated while a feature branch still tracks TASKS.md" {
+  metrics_fixture
+  app_on_issues app1
+  local r="$T/apps/app1" before
+  git -C "$r" checkout -qb feature HEAD^
+  echo 'npx tasks-md' >>"$r/README.md"
+  git -C "$r" add README.md
+  echo 'dirty' >>"$r/TASKS.md"
+  before="$(git -C "$r" status --porcelain=v1 -b)"
+  run story_S07
+  [ "$status" -eq 0 ]
+  REVAMP_GAUGES='apps_on_issues|S07|apps|up|3
+apps_with_npm_tasks_md|S07|apps|down|0' run_metrics --dry-run
+  gauge apps_on_issues | jq -e '.readable and .value == 1'
+  gauge apps_with_npm_tasks_md | jq -e '.readable and .value == 0'
+  [ "$(git -C "$r" status --porcelain=v1 -b)" = "$before" ]
+  [ "$(tail -1 "$r/TASKS.md")" = dirty ]
+}
+
+@test "S07 default branch still tracks TASKS.md despite a migrated checkout and stale origin/HEAD" {
+  app_on_issues app1
+  local r="$T/apps/app1"
+  git -C "$r" remote set-head origin main
+  git -C "$r" push -q origin HEAD^:refs/heads/stable
+  git -C "$r.origin.git" symbolic-ref HEAD refs/heads/stable
+  run story_S07
+  [ "$status" -eq 1 ]; [[ "$output" == *"still tracks TASKS.md"* ]]
+}
+
+@test "S07 default branch unavailable leaves the story incomplete and gauges unreadable" {
+  metrics_fixture
+  app_on_issues app1
+  git -C "$T/apps/app1" remote set-url origin "$T/private-canary"
+  run story_S07
+  [ "$status" -eq 2 ]; [[ "$output" != *private-canary* ]]
+  REVAMP_GAUGES='apps_on_issues|S07|apps|up|3
+apps_with_npm_tasks_md|S07|apps|down|0' run_metrics --dry-run
+  gauge apps_on_issues | jq -e '.readable == false'
+  gauge apps_with_npm_tasks_md | jq -e '.readable == false'
+}
+
 @test "S07 positive: an app on GitHub Issues with every task moved passes" {
   app_on_issues app1
   run story_S07
@@ -1198,19 +1251,22 @@ apps_with_npm_tasks_md|S07|apps|down|0' run_metrics --dry-run
 
 @test "S07 false success: an app that still tracks TASKS.md is red" {
   app_on_issues app1; commit_files "$T/apps/app1" TASKS.md
+  publish_app "$T/apps/app1"
   run story_S07
   [ "$status" -eq 1 ]; [[ "$output" == *"still tracks TASKS.md"* ]]
 }
 
 @test "S07 false success: no github-issues backend is red" {
   app_on_issues app1; printf 'task_backend: tasks-md\n' >"$T/apps/app1/Agentfile.yaml"
+  publish_app "$T/apps/app1" Agentfile.yaml
   run story_S07
   [ "$status" -eq 1 ]; [[ "$output" == *"github-issues"* ]]
 }
 
 @test "S07 false success: an app still calling the npm package is red" {
-  app_on_issues app1; commit_files "$T/apps/app1" scripts/check.sh
+  app_on_issues app1; mkdir -p "$T/apps/app1/scripts"
   echo 'npx @tasks-md/lint TASKS.md' >"$T/apps/app1/scripts/check.sh"
+  publish_app "$T/apps/app1" scripts/check.sh
   run story_S07
   [ "$status" -eq 1 ]; [[ "$output" == *"npm tasks.md"* ]]
 }
@@ -1244,6 +1300,7 @@ apps_with_npm_tasks_md|S07|apps|down|0' run_metrics --dry-run
 @test "S07 backend from .agents/tasks.config.yaml also counts" {
   app_on_issues app1; git -C "$T/apps/app1" rm -q Agentfile.yaml; git -C "$T/apps/app1" commit -qm rm
   mkdir -p "$T/apps/app1/.agents"; printf 'backend: github-issues\n' >"$T/apps/app1/.agents/tasks.config.yaml"
+  publish_app "$T/apps/app1" .agents/tasks.config.yaml
   run story_S07
   [ "$status" -eq 0 ]
 }
@@ -5006,6 +5063,7 @@ owner_decisions_open|health|decisions|down|count_only'
   REVAMP_GAUGES='apps_on_issues|S07|apps|up|3' run_metrics --dry-run
   jq -e -s '[.[] | select(.properties.name == "apps_on_issues")][0].properties | .value == 1' "$M/events.jsonl"
   commit_files "$T/apps/app1" TASKS.md
+  publish_app "$T/apps/app1"
   REVAMP_GAUGES='apps_on_issues|S07|apps|up|3' run_metrics --dry-run
   jq -e -s '[.[] | select(.properties.name == "apps_on_issues")][0].properties | .value == 0' "$M/events.jsonl"
 }

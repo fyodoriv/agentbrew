@@ -63,6 +63,9 @@ LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CONTRACT="${1:-}"
 ID="${2:-}"
 JUDGE_DIR="${3:-${RUN_GOAL_JUDGE_DIR:-$HOME/.config/agentbrew/goal-judges}}"
+# The bar, as goal-judges-before-stop reads it: the "Path to" heading follows it.
+MIN="${RUN_GOAL_JUDGE_MIN:-8}"
+case "$MIN" in "" | *[!0-9.]*) MIN=8 ;; esac
 
 if [ ! -f "$CONTRACT" ]; then
   printf '%s\n' 'goal-judge-prompt: create the contract with /goal. Pass the session contract path shown in its context or the Stop message. See the judge guide in the run-goal skill.' >&2
@@ -171,7 +174,7 @@ Rules:
 - Label each reproduced defect Blocker or Follow-up. A blocker breaks a done-when criterion or the owner request; a defect that only misses your field's standard is a follow-up. A rule the owner set is never a blocker: that includes the pass rule, where one of three or more judges may sit one point under the bar. Give each blocker a severity: high when it lets a false result pass, loses a verdict, traps the agent with no exit, or leaves a done-when criterion unmet; low otherwise. Only a high-severity blocker caps a rubric line; list low blockers and follow-ups apart, as tasks to file. Every fix you list, at any score, names its severity (high or low, or follow-up) and a runnable check: a command and the output it must show.
 - A check you could not finish within your budget is unverified, not a deduction: name it and what would settle it.
 - Report the score per rubric line, the blockers worst first, the follow-ups, then the top three fixes, most valuable first.
-- When your score is under 8, end the report (before the verdict block) with a section headed "Path to 8:". List every fix that would raise your score to at least 8, numbered, each with the check that proves it: a command and the output it must show. This is a promise to the runner, so it must not be a guess: if every item is fixed, its check shows it, and nothing you already passed regresses, you score at least 8 next round. Next round, add a new deduction only for a regression or for code that changed since, and say which.
+- When your score is under $MIN, end the report (before the verdict block) with a section headed "Path to $MIN:". List every fix that would raise your score to at least $MIN, numbered, each with the check that proves it: a command and the output it must show. This is a promise to the runner, so it must not be a guess: if every item is fixed, its check shows it, and nothing you already passed regresses, you score at least $MIN next round. Next round, add a new deduction only for a regression or for code that changed since, and say which.
 - Budget: finish within 10 minutes and about 20 tool calls; send your report by minute 8. Time limits are hard: run every command as \`timeout 120 <command>\`, never start background jobs, monitors, or sleeps, and never wait for one. A check that needs longer is unverified: name it and the command that would settle it.
 - Do not re-run a long test suite. Use the runner's recorded result in the judged paths (command, exit code, last lines); spot-check it with the narrowest test that shows the defect.
 - An overseer agent reviews your report after you: report only defects you reproduced, in scope of the owner request and the contract.

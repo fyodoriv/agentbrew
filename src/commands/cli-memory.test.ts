@@ -255,6 +255,11 @@ describe("registerMemoryCommands", () => {
     expect(process.exitCode).toBe(1);
   });
 
+  it("passes --adopt-existing to enable", async () => {
+    await buildProgram().parseAsync(["node", "test", "memory", "enable", "--adopt-existing"]);
+    expect(enableMemory).toHaveBeenCalledWith(expect.anything(), { adoptExisting: true });
+  });
+
   it("exits 1 and prints the launchctl error when the daemon did not load (#2015)", async () => {
     vi.mocked(enableMemory).mockReturnValueOnce({
       enabled: true,

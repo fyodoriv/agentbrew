@@ -607,6 +607,8 @@ Enable one loopback-only `mcp-memory-service` daemon for every agent instead of 
 
 ```bash
 agentbrew memory enable       # wire the HTTP MCP and install/reconcile the macOS LaunchAgent
+agentbrew memory enable --adopt-existing # back up and verify a database agentbrew did not start, then use it
+agentbrew memory disable      # remove the wiring and the LaunchAgent; keep the database
 agentbrew memory doctor --ready # startup gate: initialize + initialized notification + non-empty tools/list + bootstrap
 agentbrew memory doctor       # verify full MCP discovery, behavioral bootstrap, schema, and backups
 agentbrew memory transport-report --json # read-only compatibility evidence before a security migration
@@ -630,6 +632,12 @@ If an existing managed job has a different or unreadable service version or
 launch settings, sync and repair leave it in place. A controlled upgrade with
 a verified recovery backup is required before changing the version. The
 configured `uvx` executable is trusted; this check does not verify its contents.
+
+`memory disable` keeps the database. When it removes a verified agentbrew job,
+it records that job's database path, so a later `memory enable` reuses the
+database. If `memory enable` finds a database that agentbrew did not start, it
+stops and names `agentbrew memory enable --adopt-existing`. That command takes
+a backup, verifies it, and only then starts the daemon on the database.
 
 Readiness performs the
 Streamable HTTP discovery contract in order — `initialize`,

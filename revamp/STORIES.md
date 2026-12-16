@@ -73,20 +73,18 @@ Other tools such as Orca install their own commands in the same settings file.
 They control those commands and can restore them on restart. S10 fails when it
 finds no eligible commands, even if other tools have installed hooks.
 
-Count `agentbrew-hook run <id>` and the shell fallback under
-`~/.claude/codeassist/hooks-scripts/`. Count scripts under
-`~/.config/dotfiles/hooks/` except for these direct commands, including
-repeated registrations across events and matchers.
+Count each registration, including repeated matchers. Both S10 gauges use
+the same commands as the story check.
 
-- `prepend-endpoint-path.sh` and `session-endpoint-path.sh`
-- `require-heavy-run.sh`, `block-tasks-md-edit.sh`, `block-local-tests.sh` and `block-dangerous-git.sh`
+| Script folder | Native command |
+|---|---|
+| `~/.claude/codeassist/hooks-scripts/` | `agentbrew-hook run <id>` |
+| `~/.config/dotfiles/hooks/` | `agentbrew-hook run-dotfiles <id>` |
 
-These scripts select `/bin/bash` and load helpers relative to their own location.
-The binary resolves IDs in the deploy folder, where `block-local-tests` already
-names a different script. Even with `AGENTBREW_HOOK_SCRIPTS_DIR` set to the
-dotfiles folder, the binary picks `bash` from `PATH`, which can change the
-interpreter. Keep the direct commands until the runner can preserve both
-the script path and its interpreter. The S10 gauges use the same exclusions.
+A direct script or shell fallback in either folder counts against native
+coverage. The dotfiles runner executes the original file so its shebang
+selects the interpreter and it can find its helpers. A deployed hook with
+the same ID stays separate.
 
 ## Replace list
 

@@ -709,6 +709,18 @@ hooks:
     sourceRule: 'docs/hook-protocol.md "Ask the owner about owner-review PRs" (15 owner-review drafts waited unasked)'
     agents: ["claude-code"]
 
+  - id: review-ask-reminder
+    description: Remind, never block, after a plain `gh pr edit <n> --add-reviewer <login>` call to check the request and draft the chat review ask (no message is sent)
+    event: PostToolUse
+    matcher: Bash
+    script: checks/review-ask-reminder.sh
+    tier: deterministic
+    verdict: warn
+    bypassEnvVar: HOOK_BYPASS_REVIEW_ASK_REMINDER
+    sourceRule: 'docs/shared-rules.md "PR review recipients" (#822: reviewer requests alone are easy to miss)'
+    agents: ["claude-code"]
+    defaultEnabled: false  # opt in via the overlay `enabled:`
+
   - id: poll-loop-hint
     description: Hint, never block, when a Bash call polls with an until/while loop that sleeps; name background runs and blocking waits instead
     event: PreToolUse

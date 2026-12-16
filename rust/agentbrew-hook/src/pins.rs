@@ -78,7 +78,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("lib/pr-command-target.py", 0xe7f782f37bdf0855),
     ("lib/shell-code-only.pl", 0x49d0d7bcf125d00c),
     ("lib/stdin-json.sh", 0x0c3a3a2aae2742a7),
-    ("lib/strip-agent-attribution.sh", 0x6a21ba9bd25d28d3),
+    ("lib/strip-agent-attribution.sh", 0xf3216d1e75a769e1),
     ("lib/verdict.sh", 0x535fd2e1effabc33),
     ("lib/verification-results.jq", 0x3cf871d94ab26e9b),
 ];

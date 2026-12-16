@@ -34,7 +34,7 @@ assert_stderr_contains() {
   local label="$1"
   local needle="$2"
   local haystack="$3"
-  if printf '%s' "$haystack" | grep -q -- "$needle"; then
+  if grep -q -- "$needle" <<<"$haystack"; then
     PASS=$((PASS + 1))
   else
     FAIL=$((FAIL + 1))

@@ -187,7 +187,7 @@ upkeep_fixture() {
   local b="$1"; shift
   local weeks="" i start label g bo rv
   for i in 0 1 2 3 4 5 6 7 8 9 10 11; do
-    start="$(date -j -v+"$((i * 7))"d -f %F 2026-08-10 +%F)"
+    start="$(date -j -v+"$((i * 7))"d -f %F "${FIXTURE_START:-2026-08-10}" +%F)"
     label="$(date -j -f %F "$start" +%G-W%V)"
     if [ "$i" -lt 8 ]; then g="$b" bo=0 rv=0; else g="$1" bo="$2" rv="$3"; shift 3; fi
     weeks="$weeks{\"week\":\"$label\",\"start\":\"$start\",\"gross\":$g,\"bot\":$bo,\"revamp\":$rv,\"self_made\":$((g - bo - rv)),\"complete\":true},"
@@ -481,6 +481,12 @@ restic backup "$HOME"
 EOF
 }
 
+bash_env_shadow() { # tool... -> $T/bash-env.sh puts a silent no-op of each tool first on PATH
+  local n; mkdir -p "$T/shadow"
+  for n in "$@"; do printf '#!/bin/bash\nexit 0\n' >"$T/shadow/$n"; chmod +x "$T/shadow/$n"; done
+  printf 'PATH="%s/shadow:$PATH"\n' "$T" >"$T/bash-env.sh"
+}
+
 copier_stub() { # renders the one-file fixture template
   stub copier <<'EOF'
 [ "$1" = copy ] || exit 1
@@ -625,6 +631,27 @@ EOF
   [ "$status" -eq 0 ]
 }
 
+@test "upkeep calendar: S03 rejects February 30 even when it rolls to the right Monday" {
+  FIXTURE_START=2026-03-02 upkeep_fixture 25 6 0 1 6 0 1 6 0 1 6 0 1
+  move_cutoff 2026-04-27
+  TODAY=2026-05-27
+  run story_S03
+  [ "$status" -eq 0 ]
+
+  upkeep_edit '.weeks[0].start = "2026-02-30"'
+  run story_S03
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"2026-W10 has invalid start date 2026-02-30"* ]]
+}
+
+@test "upkeep calendar: a real leap day still needs to be a Monday" {
+  upkeep_fixture 25 6 0 1 6 0 1 6 0 1 6 0 1
+  upkeep_edit '.weeks[0].start = "2024-02-29"'
+  run story_S03
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"does not start on a Monday"* ]]
+}
+
 @test "S03 false success: twelve weeks with eleven null weeks are red" {
   upkeep_fixture 25 6 0 1 6 0 1 6 0 1 6 0 1
   upkeep_edit '.weeks |= [.[0]] + [range(11) | null]'
@@ -709,6 +736,18 @@ upkeep_repos() {
     dated_commit "$T/apps/tooling/tasks.md" "$d" "feat: not upkeep"
     dated_commit "$T/apps/careerbrew" "$d" "docs: not upkeep"
   done
+}
+
+@test "upkeep calendar: upkeep-report rejects an impossible REVAMP_TODAY" {
+  REVAMP_TODAY=2026-02-30 run "$REAL_DIR/bin/upkeep-report" --json
+  [ "$status" -eq 64 ]
+  [[ "$output" == *"today is not a date: 2026-02-30"* ]]
+}
+
+@test "upkeep calendar: upkeep-report accepts leap day" {
+  REVAMP_TODAY=2024-02-29 run "$REAL_DIR/bin/upkeep-report" --json
+  [ "$status" -eq 0 ]
+  jq -e '.today == "2024-02-29"' <<<"$output"
 }
 
 @test "upkeep-report: dated git history gives the report S03 and S04 read, and both pass" {
@@ -1060,6 +1099,15 @@ FULL_ISSUE=$'**Hypothesis**: faster\n**Measurement**: bench\n**Success**: 10ms\n
 
 # --------------------------------------------------------------------- S07
 
+publish_app() { # repo [changed path]
+  if [ -n "${2:-}" ]; then
+    git -C "$1" add -- "$2"
+    git -C "$1" commit -qm configure
+  fi
+  git -C "$1" push -q origin main
+  git -C "$1.origin.git" symbolic-ref HEAD refs/heads/main
+}
+
 app_on_issues() { # app: its TASKS.md (two open tasks, one done) moved to issues #21 and #22
   local r="$T/apps/$1" rev
   rm -rf "$r" "$r.origin.git"
@@ -1071,6 +1119,7 @@ app_on_issues() { # app: its TASKS.md (two open tasks, one done) moved to issues
   git -C "$r" rm -q TASKS.md
   printf 'task_backend: github-issues\n' >"$r/Agentfile.yaml"
   git -C "$r" add -A; git -C "$r" commit -qm backend
+  publish_app "$r"
   printf 'app\tsrc_rev\ttask\tissue\n%s\t%s\tadd export\t21\n%s\t%s\tfix login\t22\n' "$1" "$rev" "$1" "$rev" >"$REVAMP_LOCAL_TASK_MIGRATION"
   jq -n --arg b "$FULL_ISSUE" '[{number: 21, title: "add export", body: $b}, {number: 22, title: "fix login", body: $b}, {number: 5, body: ""}]' >"$T/gh-issues.json"
   stub_gh
@@ -1124,7 +1173,8 @@ SH
 apps_with_npm_tasks_md|S07|apps|down|0' run_metrics --dry-run
   gauge apps_on_issues | jq -e '.readable == false'
   gauge apps_with_npm_tasks_md | jq -e '.readable == false'
-  ! grep -q canary "$M/events.jsonl"
+  run grep -q canary "$M/events.jsonl"
+  [ "$status" -eq 1 ]
   rm "$REVAMP_LOCAL_TASK_MIGRATION"
   run story_S07
   [ "$status" -eq 2 ]
@@ -1146,8 +1196,10 @@ apps_with_npm_tasks_md|S07|apps|down|0' run_metrics --dry-run
   metrics_fixture
   app_on_issues app1
   mkrepo "$T/apps/other"
-  commit_files "$T/apps/app1" web/package.json
+  publish_app "$T/apps/other"
+  mkdir -p "$T/apps/app1/web"
   echo '{"dependencies":{"@tasks-md/cli":"*"}}' >"$T/apps/app1/web/package.json"
+  publish_app "$T/apps/app1" web/package.json
   REVAMP_TASKS_APPS="app1 other" REVAMP_GAUGES='apps_with_npm_tasks_md|S07|apps|down|0' run_metrics --dry-run
   gauge apps_with_npm_tasks_md | jq -e '.readable and .value == 1'
   run story_S07
@@ -1185,6 +1237,47 @@ apps_with_npm_tasks_md|S07|apps|down|0' run_metrics --dry-run
   [ "$status" -eq 0 ]
 }
 
+@test "S07 default branch has migrated while a feature branch still tracks TASKS.md" {
+  metrics_fixture
+  app_on_issues app1
+  local r="$T/apps/app1" before
+  git -C "$r" checkout -qb feature HEAD^
+  echo 'npx tasks-md' >>"$r/README.md"
+  git -C "$r" add README.md
+  echo 'dirty' >>"$r/TASKS.md"
+  before="$(git -C "$r" status --porcelain=v1 -b)"
+  run story_S07
+  [ "$status" -eq 0 ]
+  REVAMP_GAUGES='apps_on_issues|S07|apps|up|3
+apps_with_npm_tasks_md|S07|apps|down|0' run_metrics --dry-run
+  gauge apps_on_issues | jq -e '.readable and .value == 1'
+  gauge apps_with_npm_tasks_md | jq -e '.readable and .value == 0'
+  [ "$(git -C "$r" status --porcelain=v1 -b)" = "$before" ]
+  [ "$(tail -1 "$r/TASKS.md")" = dirty ]
+}
+
+@test "S07 default branch still tracks TASKS.md despite a migrated checkout and stale origin/HEAD" {
+  app_on_issues app1
+  local r="$T/apps/app1"
+  git -C "$r" remote set-head origin main
+  git -C "$r" push -q origin HEAD^:refs/heads/stable
+  git -C "$r.origin.git" symbolic-ref HEAD refs/heads/stable
+  run story_S07
+  [ "$status" -eq 1 ]; [[ "$output" == *"still tracks TASKS.md"* ]]
+}
+
+@test "S07 default branch unavailable leaves the story incomplete and gauges unreadable" {
+  metrics_fixture
+  app_on_issues app1
+  git -C "$T/apps/app1" remote set-url origin "$T/private-canary"
+  run story_S07
+  [ "$status" -eq 2 ]; [[ "$output" != *private-canary* ]]
+  REVAMP_GAUGES='apps_on_issues|S07|apps|up|3
+apps_with_npm_tasks_md|S07|apps|down|0' run_metrics --dry-run
+  gauge apps_on_issues | jq -e '.readable == false'
+  gauge apps_with_npm_tasks_md | jq -e '.readable == false'
+}
+
 @test "S07 positive: an app on GitHub Issues with every task moved passes" {
   app_on_issues app1
   run story_S07
@@ -1198,19 +1291,22 @@ apps_with_npm_tasks_md|S07|apps|down|0' run_metrics --dry-run
 
 @test "S07 false success: an app that still tracks TASKS.md is red" {
   app_on_issues app1; commit_files "$T/apps/app1" TASKS.md
+  publish_app "$T/apps/app1"
   run story_S07
   [ "$status" -eq 1 ]; [[ "$output" == *"still tracks TASKS.md"* ]]
 }
 
 @test "S07 false success: no github-issues backend is red" {
   app_on_issues app1; printf 'task_backend: tasks-md\n' >"$T/apps/app1/Agentfile.yaml"
+  publish_app "$T/apps/app1" Agentfile.yaml
   run story_S07
   [ "$status" -eq 1 ]; [[ "$output" == *"github-issues"* ]]
 }
 
 @test "S07 false success: an app still calling the npm package is red" {
-  app_on_issues app1; commit_files "$T/apps/app1" scripts/check.sh
+  app_on_issues app1; mkdir -p "$T/apps/app1/scripts"
   echo 'npx @tasks-md/lint TASKS.md' >"$T/apps/app1/scripts/check.sh"
+  publish_app "$T/apps/app1" scripts/check.sh
   run story_S07
   [ "$status" -eq 1 ]; [[ "$output" == *"npm tasks.md"* ]]
 }
@@ -1244,6 +1340,7 @@ apps_with_npm_tasks_md|S07|apps|down|0' run_metrics --dry-run
 @test "S07 backend from .agents/tasks.config.yaml also counts" {
   app_on_issues app1; git -C "$T/apps/app1" rm -q Agentfile.yaml; git -C "$T/apps/app1" commit -qm rm
   mkdir -p "$T/apps/app1/.agents"; printf 'backend: github-issues\n' >"$T/apps/app1/.agents/tasks.config.yaml"
+  publish_app "$T/apps/app1" .agents/tasks.config.yaml
   run story_S07
   [ "$status" -eq 0 ]
 }
@@ -1407,19 +1504,20 @@ GOOD_HOOKS='{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command"
   [ "$status" -eq 0 ]
 }
 
-@test "S10 counts a native hook once alongside Orca, personal and direct dotfiles hooks" {
+@test "S10 counts both native runners and skips Orca and personal hooks" {
   hooks_cfg '{"hooks":{"PreToolUse":[{"hooks":[
     {"command":"/opt/bin/agentbrew-hook run x"},
     {"command":"if true; then\n/bin/sh ~/.orca/agent-hooks/claude-hook.sh\nfi"},
     {"command":"echo agentbrew-hook run y"},
-    {"command":"~/.config/dotfiles/hooks/block-local-tests.sh"}
+    {"command":"agentbrew-hook run-dotfiles block-local-tests"}
   ]}]}}'
+  [ "$(claude_hook_counts)" = $'2\t2' ]
   stub agentbrew-hook <<<'echo "{\"median_ms\": 3.1}"'
   run story_S10
   [ "$status" -eq 0 ]
 }
 
-@test "S10 exempts only the documented direct dotfiles scripts" {
+@test "S10 counts direct dotfiles scripts as non-native" {
   hooks_cfg '{"hooks":{"PreToolUse":[{"hooks":[
     {"command":"/home/test/.config/dotfiles/hooks/block-dangerous-git.sh"},
     {"command":"~/.config/dotfiles/hooks/block-local-tests.sh"},
@@ -1433,7 +1531,7 @@ GOOD_HOOKS='{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command"
     {"command":"\u0027/opt/tool bin/agentbrew-hook\u0027 run x"}
   ]}]}}'
   run story_S10
-  [ "$status" -eq 1 ]; [[ "$output" == *"2 of 3"* ]]
+  [ "$status" -eq 1 ]; [[ "$output" == *"8 of 9"* ]]
 }
 
 @test "S10 rejects a deployed shell hook even when its name mentions the binary" {
@@ -2021,6 +2119,12 @@ EOF
   [ "$status" -eq 0 ]
 }
 
+@test "backup retirement: the restic recorder still wins when the host BASH_ENV puts another restic first on PATH" {
+  restic_stub good; careerbrew_stub restic; bash_env_shadow restic
+  BASH_ENV="$T/bash-env.sh" run check_careerbrew_uses_restic
+  [ "$status" -eq 0 ]
+}
+
 @test "backup retirement: an adapter that never calls restic is red, even when its code names restic" {
   restic_stub good; careerbrew_stub no-restic; commit_files "$T/apps/careerbrew" crates/vault/src/backup.rs
   echo 'Command::new("restic")' >"$T/apps/careerbrew/crates/vault/src/backup.rs"
@@ -2330,7 +2434,8 @@ run_receipt() { # tsv: the receipt run.sh writes for it
 
 @test "prestart render writes no bytecode next to the scripts" {
   # A __pycache__ in the repo fails a vitest run that shares the worktree (#1800).
-  mkdir "$T/rv"; cp -R "$REAL_DIR/data" "$REAL_DIR"/*.py "$REAL_DIR"/*.md "$T/rv/"
+  mkdir "$T/rv"
+  cp -R "$REAL_DIR/data" "$REAL_DIR/decisions.tsv" "$REAL_DIR"/*.py "$REAL_DIR"/*.md "$T/rv/"
   run python3 -I "$T/rv/dashboard_prestart.py" "$T/rv/data/prestart.tsv" "$T/rv/data/streams.tsv"
   [ "$status" -eq 0 ]
   [ -z "$(find "$T/rv" -name __pycache__)" ]
@@ -3021,6 +3126,12 @@ SH
   [ "$status" -eq 0 ]
 }
 
+@test "Mac typed defaults: the upgrade re-apply passes when the host BASH_ENV puts another defaults first on PATH" {
+  defaults_good; bash_env_shadow defaults sw_vers
+  BASH_ENV="$T/bash-env.sh" run check_defaults_upgrade_trigger
+  [ "$status" -eq 0 ]
+}
+
 @test "Mac typed defaults: re-applying on every minor update is red" {
   defaults_good
   printf '#!/bin/bash\ndefaults write com.apple.dock autohide -bool true\n' >"$T/apps/tooling/dotfiles/bin/dotfiles-defaults-reapply"
@@ -3175,6 +3286,12 @@ reapply_mode() { defaults_good; echo "$1" >"$T/reapply-mode"; }
   [ "$status" -eq 0 ]
 }
 
+@test "Mac package behavior: topgrade's mas step passes when the host BASH_ENV puts another mas first on PATH" {
+  mac_good; bash_env_shadow mas
+  BASH_ENV="$T/bash-env.sh" run check_mas_exclusions
+  [ "$status" -eq 0 ]
+}
+
 @test "Mac package behavior: exclusions only in a comment are red" {
   mac_good; printf '[mas]\n# exclude = [497799835, 310633997]\n' >"$T/home/.config/topgrade.toml"
   run check_mas_exclusions
@@ -3251,6 +3368,12 @@ reapply_mode() { defaults_good; echo "$1" >"$T/reapply-mode"; }
   [ "$status" -eq 0 ]
 }
 
+@test "Mac integration boundaries: the doctor check passes when the host BASH_ENV puts another chezmoi first on PATH" {
+  doctor_fixture verify; bash_env_shadow chezmoi
+  BASH_ENV="$T/bash-env.sh" run check_doctor_uses_verify
+  [ "$status" -eq 0 ]
+}
+
 @test "Mac integration boundaries: an unreadable git index makes the enrollment check incomplete" {
   printf 'id\tanswer\tsource\nQ2\ta (copies)\towner\n' >"$REVAMP_DECISIONS"
   echo garbage >"$T/apps/tooling/dotfiles/.git/index"
@@ -3280,9 +3403,12 @@ EOF
   delivery
   run python3 -I "$REAL_DIR/dashboard_delivery.py" "$T/delivery.json"
   [ "$status" -eq 0 ]
-  jq -r .ready <<<"$output" | grep -q 'pull/1650'
-  jq -r .ready <<<"$output" | grep -q 'careerbrew/issues/550'
-  ! jq -r .ready <<<"$output" | grep -qi 'not pushed'
+  local ready
+  ready="$(jq -r .ready <<<"$output")"
+  grep -q 'pull/1650' <<<"$ready"
+  grep -q 'careerbrew/issues/550' <<<"$ready"
+  run grep -qi 'not pushed' <<<"$ready"
+  [ "$status" -eq 1 ]
 }
 
 @test "Dashboard delivery consistency: a log that says not pushed while a PR exists is rejected" {
@@ -3556,7 +3682,8 @@ evening_report() { # [jq edit]: every slot from 11-30 to 12-07 6 pm published, t
   # the pivot keeps both daily reports, also with no merge (decision R3)
   grep '^| S20 ' "$REAL_DIR/METRICS.md" | awk -F'|' '{ print $7 }' >"$T/pivot"
   grep -q 'also with no merge' "$T/pivot"
-  ! grep -q 'step of every merge' "$T/pivot"
+  run grep -q 'step of every merge' "$T/pivot"
+  [ "$status" -eq 1 ]
 }
 
 @test "S20 accepts independent page times up to 30 minutes before the receipt (#1889)" {
@@ -4203,7 +4330,8 @@ SH
   [ "$status" -eq 0 ]
   gauge upstream_contributions_merged | jq -e '.readable == true and .value == 1' \
     || { echo "gauge: $(gauge upstream_contributions_merged)"; false; }
-  ! grep -q -- '--search' "$FIX/gh.args"
+  run grep -q -- '--search' "$FIX/gh.args"
+  [ "$status" -eq 1 ]
   # A page as long as the limit may be cut off: unreadable, never a count.
   REVAMP_GH_LIMIT=1 REVAMP_GAUGES="$row" run_metrics --dry-run
   gauge upstream_contributions_merged | jq -e '.readable == false and (has("value") | not)'
@@ -4297,7 +4425,8 @@ runner_fixture() { # 3 merged PRs; run 11: two parallel jobs (10 + 5 min) and a 
   gauge ci_runner_min_per_merge_7d | jq -e '.readable == true and .value == 6 and .success_met == false and .pivot_met == false'
   [ "$(sort "$T/job-reads" | tr '\n' ' ')" = "11 12 " ]
   # the store holds numbers only, and a second run reads no job again
-  ! grep -qvE '^fixture/one	[0-9]+	[0-9]+\.[0-9]{2}$' "$T/home/.cache/revamp/runner-minutes.tsv"
+  run grep -qvE '^fixture/one	[0-9]+	[0-9]+\.[0-9]{2}$' "$T/home/.cache/revamp/runner-minutes.tsv"
+  [ "$status" -eq 1 ]
   GH_JOBS_FAIL=1 run_metrics --dry-run
   gauge ci_runner_min_per_merge_7d | jq -e '.readable == true and .value == 6'
   [ "$(wc -l <"$T/job-reads" | tr -d ' ')" -eq 2 ]
@@ -4914,7 +5043,7 @@ owner_decisions_open|health|decisions|down|count_only'
   parity 'candidate: x' '| feeds | pass |' '| alerts | pass |'
   mkdir -p "$T/home/.claude"
   hooks_cfg '{"hooks":{"PreToolUse":[{"hooks":[
-    {"command":"agentbrew-hook run a"},
+    {"command":"agentbrew-hook run-dotfiles a"},
     {"command":"bash ~/.claude/codeassist/hooks-scripts/b.sh"},
     {"command":"bash ~/.claude/codeassist/hooks-scripts/c.sh"},
     {"command":"echo agentbrew-hook"},
@@ -4923,9 +5052,9 @@ owner_decisions_open|health|decisions|down|count_only'
   REVAMP_JOB_FEATURES="$T/features.txt" run_metrics --dry-run
   [ "$status" -eq 0 ]
   gauge job_search_parity_pass | jq -e '.value == 2 and .target == 3 and .success_met == false'
-  gauge claude_hook_commands_native | jq -e '.value == 1 and .target == 3 and .success_met == false'
+  gauge claude_hook_commands_native | jq -e '.value == 1 and .target == 4 and .success_met == false'
   # A relative rule has no single number: it is sent as a labelled token, with no pass flag.
-  gauge claude_hook_commands | jq -e '.value == 3 and .target == "count_only" and (has("success_met") | not)'
+  gauge claude_hook_commands | jq -e '.value == 4 and .target == "count_only" and (has("success_met") | not)'
   local g
   for g in open_task_issues launchagents_installed commits_7d_human; do
     gauge "$g" | jq -e '.target == "trend_down" and (has("success_met") | not)' || { echo "$g: $(gauge "$g")"; false; }
@@ -5006,6 +5135,7 @@ owner_decisions_open|health|decisions|down|count_only'
   REVAMP_GAUGES='apps_on_issues|S07|apps|up|3' run_metrics --dry-run
   jq -e -s '[.[] | select(.properties.name == "apps_on_issues")][0].properties | .value == 1' "$M/events.jsonl"
   commit_files "$T/apps/app1" TASKS.md
+  publish_app "$T/apps/app1"
   REVAMP_GAUGES='apps_on_issues|S07|apps|up|3' run_metrics --dry-run
   jq -e -s '[.[] | select(.properties.name == "apps_on_issues")][0].properties | .value == 0' "$M/events.jsonl"
 }
@@ -5037,9 +5167,12 @@ restore_rehearsal_age_days|S23|days|down|30' run_metrics --dry-run
   metrics_fixture
   run_metrics
   [ "$status" -eq 0 ]
-  ! grep -q 'secret reason' "$FIX/curl.body"
-  ! grep -q 'apps/private' "$FIX/curl.body"
-  ! grep -q 'secret reason' "$M/events.jsonl"
+  run grep -q 'secret reason' "$FIX/curl.body"
+  [ "$status" -eq 1 ]
+  run grep -q 'apps/private' "$FIX/curl.body"
+  [ "$status" -eq 1 ]
+  run grep -q 'secret reason' "$M/events.jsonl"
+  [ "$status" -eq 1 ]
 }
 
 @test "metrics: privacy check drops an event with a path in a property and sends nothing" {
@@ -5823,6 +5956,96 @@ SH
   AGENT_ENVS=(claude-code); [ "$(agent_envs_passing)" = 0 ]
 }
 
+@test "agent check: a streamed tool list is read once; an agent with zero checked tools gets a fail row" {
+  local rev ev; rev="$(git -C "$AGENTBREW" rev-parse HEAD)"
+  ev="$T/home/.local/state/revamp/agent-matrix/claude-code-2026-12-05.txt"
+  printf 'env\tresult\tdate\trevision\tevidence\n' >"$REVAMP_AGENT_MATRIX"
+  mkdir -p "$T/home/.claude/skills/handoff"
+  printf -- '---\nname: handoff\ndescription: fixture\n---\nsteps\n' >"$T/home/.claude/skills/handoff/SKILL.md"
+  stub claude <<'SH'
+case "$1" in --version) echo 1.0 ;; *) exit 1 ;; esac
+SH
+  # A stream can be read only once: the tools in it are still checked.
+  REVAMP_AGENT_TOOLS=<(printf 'skills\n') REVAMP_TODAY=2026-12-05 \
+    run bash "$REAL_DIR/agent-check.sh" --revision "$rev" claude-code
+  [ "$status" -eq 0 ]; [[ "$output" == *"claude-code: pass (1 of 1 tools pass)"* ]]
+  grep -qxF "revamp-tool-check: claude-code skills $rev pass" "$ev"
+  # No tool to check is a fail row with the reason, never "pass (0 of 0)".
+  printf '# no tools\n\n' >"$T/tools"
+  REVAMP_AGENT_TOOLS="$T/tools" REVAMP_TODAY=2026-12-05 \
+    run bash "$REAL_DIR/agent-check.sh" --revision "$rev" claude-code
+  [ "$status" -eq 1 ]; [[ "$output" == *"claude-code: fail (0 of 0 tools pass)"* ]]
+  grep -qxF "revamp-agent-check: claude-code $rev fail" "$ev"
+  grep -qxF "why: tool-list no tool to check in $T/tools" "$ev"
+  [ "$(tail -1 "$REVAMP_AGENT_MATRIX" | cut -f2)" = fail ]
+}
+
+@test "agent check: aider gets a skill only when its own prompt holds it; mcp stays a visible fail" {
+  local rev ev s
+  rev="$(git -C "$AGENTBREW" rev-parse HEAD)"
+  ev="$T/home/.local/state/revamp/agent-matrix/aider-$REVAMP_TODAY.txt"
+  printf 'env\tresult\tdate\trevision\tevidence\n' >"$REVAMP_AGENT_MATRIX"
+  for s in handoff analyze; do
+    mkdir -p "$T/home/.agents/skills/$s"
+    printf -- '---\nname: %s\ndescription: fixture\n---\n# %s\n\nstep one of %s\n' "$s" "$s" "$s" \
+      >"$T/home/.agents/skills/$s/SKILL.md"
+  done
+  echo 'rules' >"$T/home/AGENTS.md"
+  # A fake aider that prints each read: file the way aider --show-prompts does.
+  stub aider <<'SH'
+case "$1" in
+  --version) echo 'aider 0.86.2' ;;
+  --help) echo "usage: aider [--read FILE] [--show-prompts] ${AIDER_EXTRA_HELP:-}" ;;
+  --show-prompts)
+    [ -z "${AIDER_PROMPT_FAIL:-}" ] || { echo 'boom' >&2; exit 1; }
+    echo 'SYSTEM Act as an expert software developer.'
+    sed -n 's/^  - //p' "$HOME/.aider.conf.yml" | while read -r f; do
+      echo "USER $f"; sed 's/^/USER /' "$f"
+    done ;;
+  mcp) echo 'memory: http://127.0.0.1/mcp (HTTP) - Connected' ;;
+  *) exit 1 ;;
+esac
+SH
+  stub rulesync <<'SH'
+cp .rulesync/rules/overview.md AGENTS.md
+SH
+  stub guard <<'SH'
+printf 'revamp-tool-check: %s guard-hooks %s pass\n' "$3" "$2"
+SH
+  export REVAMP_GUARD_CHECK="$T/bin/guard"
+  # positive: both skill files are in aider's read: list, so its prompt holds them
+  printf 'read:\n  - %s\n  - %s\n  - %s\n' "$T/home/AGENTS.md" \
+    "$T/home/.agents/skills/handoff/SKILL.md" "$T/home/.agents/skills/analyze/SKILL.md" >"$T/home/.aider.conf.yml"
+  run bash "$REAL_DIR/agent-check.sh" --revision "$rev" aider
+  [ "$status" -eq 1 ]; [[ "$output" == *"aider: fail (5 of 6 tools pass)"* ]]
+  for s in skills handoff analyze guard-hooks rulesync; do grep -qxF "revamp-tool-check: aider $s $rev pass" "$ev"; done
+  # an `aider mcp list` that claims a connection does not count: aider has no MCP client
+  grep -qxF "revamp-tool-check: aider mcp $rev fail" "$ev"
+  grep -qxF "why: mcp aider has no MCP client (aider --help lists no MCP option)" "$ev"
+  AIDER_EXTRA_HELP='[--mcp-servers JSON]' run bash "$REAL_DIR/agent-check.sh" --revision "$rev" aider
+  grep -qxF "revamp-tool-check: aider mcp $rev fail" "$ev"
+  grep -q "^why: mcp aider --help lists an MCP option, but this check cannot verify" "$ev"
+  # unsupported: only AGENTS.md is read, so neither skill is in the prompt
+  printf 'read:\n  - %s\n' "$T/home/AGENTS.md" >"$T/home/.aider.conf.yml"
+  run bash "$REAL_DIR/agent-check.sh" --revision "$rev" aider
+  [[ "$output" == *"aider: fail (3 of 6 tools pass)"* ]]
+  grep -qxF "why: handoff aider's prompt does not hold the handoff skill (list its SKILL.md under read: in ~/.aider.conf.yml)" "$ev"
+  # unsupported: a file with only the skill's name line is not the skill
+  printf -- '---\nname: handoff\ndescription: fixture\n---\n' >"$T/home/fake-handoff.md"
+  printf 'read:\n  - %s\n  - %s\n' "$T/home/AGENTS.md" "$T/home/fake-handoff.md" >"$T/home/.aider.conf.yml"
+  run bash "$REAL_DIR/agent-check.sh" --revision "$rev" aider
+  grep -qxF "revamp-tool-check: aider handoff $rev fail" "$ev"
+  # unsupported: aider cannot print its prompt
+  printf 'read:\n  - %s\n  - %s\n' "$T/home/AGENTS.md" "$T/home/.agents/skills/handoff/SKILL.md" >"$T/home/.aider.conf.yml"
+  AIDER_PROMPT_FAIL=1 run bash "$REAL_DIR/agent-check.sh" --revision "$rev" aider
+  grep -qxF "why: handoff aider --show-prompts failed: boom" "$ev"
+  # unsupported: no shared skill to compare with
+  rm "$T/home/.agents/skills/analyze/SKILL.md"
+  run bash "$REAL_DIR/agent-check.sh" --revision "$rev" aider
+  grep -qxF "why: analyze no valid analyze skill in ~/.agents/skills to compare with aider's prompt" "$ev"
+  AGENT_ENVS=(aider); [ "$(agent_envs_passing)" = 0 ]
+}
+
 @test "agent check: OpenHands loads shared skills and AGENTS.md and needs enabled memory" {
   local rev ev s
   rev="$(git -C "$AGENTBREW" rev-parse HEAD)"
@@ -5856,4 +6079,88 @@ SH
   for s in mcp analyze rulesync; do
     grep -qxF "revamp-tool-check: openhands $s $rev fail" "$ev"
   done
+}
+
+@test "agent check: OpenCode memory failures name distinct reasons and keep endpoints out of evidence" {
+  local rev ev mode reasons=()
+  rev="$(git -C "$AGENTBREW" rev-parse HEAD)"
+  ev="$T/home/.local/state/revamp/agent-matrix/opencode-$REVAMP_TODAY.txt"
+  printf 'env\tresult\tdate\trevision\tevidence\n' >"$REVAMP_AGENT_MATRIX"
+  export REVAMP_AGENT_TOOLS="$T/tools" REVAMP_AGENT_CHECK_TIMEOUT=2
+  echo mcp >"$REVAMP_AGENT_TOOLS"
+  # The rows look like `opencode mcp list`: icon, name, status, then the endpoint.
+  stub opencode <<'SH'
+[ "$1" != --version ] || { echo 1.0; exit 0; }
+[ "$*" = "mcp list" ] || exit 1
+url=http://127.0.0.1:4321/fixture-endpoint
+case "$MODE" in
+  command-failure) echo "Error: $url refused the connection" >&2; exit 3 ;;
+  timeout) exec sleep 10 ;;
+  missing-row) echo "●  ✓ memory-other connected"; echo "    $url" ;;
+  disconnected) echo "●  ✗ memory disconnected"; echo "    $url" ;;
+  connected) echo "●  ✓ memory connected"; echo "    $url" ;;
+esac
+SH
+  for mode in command-failure timeout missing-row disconnected; do
+    MODE="$mode" run bash "$REAL_DIR/agent-check.sh" --revision "$rev" opencode
+    [ "$status" -eq 1 ]
+    grep -qxF "revamp-tool-check: opencode mcp $rev fail" "$ev"
+    [ "$(grep -cE '127\.0\.0\.1|fixture-endpoint|refused' "$ev")" = 0 ]
+    reasons+=("$(grep '^why: mcp ' "$ev")")
+  done
+  [[ "${reasons[0]}" == *"exit 3"* ]]
+  [[ "${reasons[1]}" == *"timed out after 2s"* ]]
+  [[ "${reasons[2]}" == *"lists no memory server"* ]]
+  [[ "${reasons[3]}" == *"not connected or enabled"* ]]
+  [ "$(printf '%s\n' "${reasons[@]}" | sort -u | wc -l | tr -d ' ')" = 4 ]
+  MODE=connected run bash "$REAL_DIR/agent-check.sh" --revision "$rev" opencode
+  [ "$status" -eq 0 ]
+  grep -qxF "revamp-tool-check: opencode mcp $rev pass" "$ev"
+}
+
+@test "agent check: Kimi needs an enabled global memory entry from its own API" {
+  local rev ev mode
+  rev="$(git -C "$AGENTBREW" rev-parse HEAD)"
+  ev="$T/home/.local/state/revamp/agent-matrix/kimi-$REVAMP_TODAY.txt"
+  printf 'env\tresult\tdate\trevision\tevidence\n' >"$REVAMP_AGENT_MATRIX"
+  export REVAMP_AGENT_TOOLS="$T/tools"
+  echo mcp >"$REVAMP_AGENT_TOOLS"
+  stub kimi <<'SH'
+[ "$1" != --version ] || { echo 2.10.1; exit 0; }
+[ "$*" = "web --json --port 0" ] && [ "$MODE" != unsupported ] || exit 1
+exec python3 - <<'PY'
+import json, os
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if (self.path != "/api/v1/mcp/entries?scope=global" or
+                self.headers.get("Authorization") != "Bearer fixture"):
+            self.send_error(403)
+            return
+        servers = [{"name": "memory-other", "scope": "global", "enabled": True},
+                   {"name": "memory", "scope": "project", "enabled": True},
+                   {"name": "memory", "scope": "global", "enabled": os.environ["MODE"] == "enabled"}]
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(json.dumps({"data": {"servers": servers}}).encode())
+
+server = HTTPServer(("127.0.0.1", 0), Handler)
+print(json.dumps({"origin": "http://127.0.0.1:%d" % server.server_port, "token": "fixture"}), flush=True)
+server.serve_forever()
+PY
+SH
+  for mode in unsupported disabled; do
+    MODE="$mode" run bash "$REAL_DIR/agent-check.sh" --revision "$rev" kimi
+    [ "$status" -eq 1 ]
+    grep -qxF "revamp-tool-check: kimi mcp $rev fail" "$ev"
+    if [ "$mode" = unsupported ]; then
+      grep -qxF 'why: mcp Kimi MCP API unavailable' "$ev"
+    else
+      grep -qxF 'why: mcp Kimi does not show global memory enabled' "$ev"
+    fi
+  done
+  MODE=enabled run bash "$REAL_DIR/agent-check.sh" --revision "$rev" kimi
+  [ "$status" -eq 0 ]
+  grep -qxF "revamp-tool-check: kimi mcp $rev pass" "$ev"
 }

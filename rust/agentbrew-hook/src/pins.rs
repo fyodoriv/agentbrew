@@ -1,0 +1,189 @@
+//! The hook files that the native fronts were checked against.
+//!
+//! A front answers only when the deployed script and its libraries have these
+//! hashes. So when a hook script changes, its front stops and the script runs
+//! again, until someone checks the front against the new script and puts the
+//! new hash here. The first test below fails with the new hash when a file in
+//! this tree differs. Contract: docs/hook-protocol.md "Native fronts".
+
+/// A file below `hooks/`, then its FNV-1a hash (`native::fnv1a`).
+pub const REVIEWED: &[(&str, u64)] = &[
+    ("checks/a-pr-is-not-ready.sh", 0xb7151c2803e78925),
+    ("checks/always-on-watch-stop.sh", 0x1b40a0f51ea1c338),
+    ("checks/async-human-comms-blocks.sh", 0x59bea36052f5e35d),
+    ("checks/background-suite-fail-fast.sh", 0x0af6ff81989f89f8),
+    ("checks/block-local-tests.sh", 0xcc0f7d8fbe944a07),
+    ("checks/code-no-timestamps.sh", 0x8ab5bf04dcd7db38),
+    ("checks/comment-adjacency.sh", 0x03a7701729f02d9d),
+    ("checks/comment-brevity-in-tests.sh", 0xec4ebe450e76133f),
+    ("checks/comment-proportionality.sh", 0x08611a2351cd22a3),
+    ("checks/cross-team-code-batch.sh", 0xda52c07ba3914172),
+    ("checks/detached-start-needs-watch.sh", 0xa63b7ea12620d6d7),
+    ("checks/env-correct-urls.sh", 0x01d76693fa0fe9c1),
+    ("checks/gdoc-comment-preservation.sh", 0xef4c6c2de3e2f389),
+    ("checks/gdoc-surgical-edit-only.sh", 0xf1290152d3afc495),
+    ("checks/gh-pr-agent-artifacts-require-tests.sh", 0x0dcf340920a49aec),
+    ("checks/gh-pr-body-attribution.sh", 0x3e4c4014547cb2ea),
+    ("checks/gh-pr-body-no-review-response.sh", 0x8441ea8e31622ebd),
+    ("checks/gh-pr-body-related-prs-not-first.sh", 0x48258a8555c55ae3),
+    ("checks/gh-pr-body-requires-docs.sh", 0xdeda21034f8abb12),
+    ("checks/gh-pr-body-requires-rationale.sh", 0xf93f905b63e234f2),
+    ("checks/gh-pr-body-requires-validation.sh", 0x446bdf6c5a85fb91),
+    ("checks/gh-pr-skill-requires-evals.sh", 0x10f5dcbaeddbcac2),
+    ("checks/git-strip-agent-attribution.sh", 0x1ec91933d7715732),
+    ("checks/goal-contract-before-edit.sh", 0x5bf71c9dd3ca3b78),
+    ("checks/goal-judges-before-stop.sh", 0xefd6b706f7dd71d5),
+    ("checks/goal-retro-before-stop.sh", 0x3d7d2162ab4e688e),
+    ("checks/goal-set-loads-run-goal.sh", 0xb9567507d3cc2c3d),
+    ("checks/goal-wait-needs-background.sh", 0x1ac58a0b9276b331),
+    ("checks/jira-no-grandchildren.sh", 0xb18e089723cca350),
+    ("checks/manual-test-steps-start-at-app-url.sh", 0xc763637227f2a4ab),
+    ("checks/next-task-open-work-first.sh", 0x6ae1ba971893601e),
+    ("checks/no-binary-screenshots.sh", 0xb75c6f23c69baefa),
+    ("checks/no-commit-no-verify.sh", 0x988370351aad215b),
+    ("checks/no-cross-workspace-publish.sh", 0x1258fe9bfe59635d),
+    ("checks/no-destructive-commands.sh", 0x0d34dfe3fe4f63c8),
+    ("checks/no-force-push-protected.sh", 0x729bab4d55fc2018),
+    ("checks/no-git-add-all.sh", 0x7c19eecef6eaf98c),
+    ("checks/no-home-crawl.sh", 0x601d63a895c2a4fb),
+    ("checks/no-shell-xtrace.sh", 0x0459676c8c0b48a3),
+    ("checks/owner-review-pr-needs-ask.sh", 0x26b9e3764f46932d),
+    ("checks/pending-internal-work-needs-ticket.sh", 0x89fc2aeeccacb619),
+    ("checks/perf-task-review.sh", 0x076e0c5e01b87281),
+    ("checks/poll-loop-hint.sh", 0x73e899fd51dcbe89),
+    ("checks/pr-merge-preflight.sh", 0x186d80f40424add8),
+    ("checks/retry-failed-before-stop.sh", 0xdc413f01247bf61e),
+    ("checks/selectors-pure.sh", 0x5a17e1c3a786bdef),
+    ("checks/skill-names-user-facing-verbs.sh", 0x539f5a6db290b9d7),
+    ("checks/start-refused-caught.sh", 0xf25b6faf1a5f2064),
+    ("checks/tasks-md-backend-guard.sh", 0x3fbdb2854ca7e78a),
+    ("checks/tasks-md-lint-on-edit.sh", 0xceaa42b4fdc92a11),
+    ("checks/tests-adapt-to-production.sh", 0xf542c2ee39f443c0),
+    ("checks/verify-before-completion.sh", 0x1fc305f5cd50d2bd),
+    ("lib/always-on-watch-stop.py", 0x9f77d44c2bb91425),
+    ("lib/background-launches.jq", 0xc8744ac9f2d5b0bd),
+    ("lib/bootstrap-endpoint-path.sh", 0xbaafc89447194314),
+    ("lib/ci-watch-fail-fast.sh", 0x4cb9ebbec3e154f9),
+    ("lib/destructive-command.py", 0x9b589e95e2cd4f28),
+    ("lib/gh-pr-body-from-command.sh", 0x9e49a5a3beaa021f),
+    ("lib/git-staging.py", 0x357801daf7658371),
+    ("lib/goal-bash-scope.pl", 0x3cb88560e3aac303),
+    ("lib/goal-judge-path.awk", 0x902e6514f2aa4e2e),
+    ("lib/goal-judge-prompt.sh", 0x1faa1a3d995a9b42),
+    ("lib/goal-judge-verdicts.jq", 0xee63a9f3c0f9d480),
+    ("lib/goal-overseer-prompt.sh", 0x397ac195e01b1837),
+    ("lib/goal-state.sh", 0xacd7151e8e3d6ba1),
+    ("lib/log-decision.sh", 0xcc19edab6c4983cc),
+    ("lib/no-home-crawl.py", 0x70a7bb7d8840eab6),
+    ("lib/pr-command-target.py", 0xe7f782f37bdf0855),
+    ("lib/shell-code-only.pl", 0x49d0d7bcf125d00c),
+    ("lib/stdin-json.sh", 0x0c3a3a2aae2742a7),
+    ("lib/strip-agent-attribution.sh", 0xf3216d1e75a769e1),
+    ("lib/verdict.sh", 0x535fd2e1effabc33),
+    ("lib/verification-results.jq", 0x3cf871d94ab26e9b),
+];
+
+const fn same(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// The reviewed hash of one file. A name that is not in the table stops the build.
+pub const fn reviewed(name: &str) -> u64 {
+    let mut i = 0;
+    while i < REVIEWED.len() {
+        if same(REVIEWED[i].0.as_bytes(), name.as_bytes()) {
+            return REVIEWED[i].1;
+        }
+        i += 1;
+    }
+    panic!("a front names a hook file that has no reviewed hash in pins.rs")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fronts::FRONTS;
+    use crate::native::{fnv1a, LOG_LIBS};
+    use std::collections::BTreeSet;
+    use std::path::Path;
+
+    #[test]
+    fn each_reviewed_hash_is_the_hash_of_the_file_in_this_tree() {
+        let hooks = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../hooks");
+        let mut changed = Vec::new();
+        for (name, hash) in REVIEWED {
+            let now = fnv1a(&std::fs::read(hooks.join(name)).unwrap_or_else(|error| panic!("{name}: {error}")));
+            if now != *hash {
+                changed.push(format!("    (\"{name}\", 0x{now:016x}),"));
+            }
+        }
+        assert!(
+            changed.is_empty(),
+            "These hook files changed. For each one, check that the native fronts that load it \
+             (rust/agentbrew-hook/src/fronts.rs) still give the verdicts of the script, \
+             then put its new line into rust/agentbrew-hook/src/pins.rs:\n{}",
+            changed.join("\n")
+        );
+    }
+
+    #[test]
+    fn the_table_holds_the_files_of_the_fronts_and_no_other_file() {
+        let used: BTreeSet<&str> = FRONTS
+            .iter()
+            .flat_map(|front| std::iter::once(&front.script).chain(front.libs))
+            .chain(LOG_LIBS.iter())
+            .map(|pin| pin.name)
+            .collect();
+        let table: BTreeSet<&str> = REVIEWED.iter().map(|(name, _)| *name).collect();
+        assert_eq!(table, used);
+        assert_eq!(table.len(), REVIEWED.len(), "a file is in the table twice");
+    }
+
+    /// The library files (`name.ext`) whose names are in `text`.
+    fn named_in(text: &str, libs: &[(String, String)]) -> Vec<usize> {
+        (0..libs.len()).filter(|&i| text.contains(libs[i].0.as_str())).collect()
+    }
+
+    #[test]
+    fn each_front_lists_every_library_file_its_script_names() {
+        let hooks = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../hooks");
+        let mut libs: Vec<(String, String)> = Vec::new();
+        for entry in std::fs::read_dir(hooks.join("lib")).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if path.is_file() && name.contains('.') && !name.contains(".test.") {
+                libs.push((name, String::from_utf8_lossy(&std::fs::read(&path).unwrap()).into_owned()));
+            }
+        }
+        for front in FRONTS {
+            let script = std::fs::read_to_string(hooks.join(front.script.name)).unwrap();
+            // A library can load another library.
+            let mut needed = BTreeSet::new();
+            let mut todo = named_in(&script, &libs);
+            while let Some(i) = todo.pop() {
+                if needed.insert(i) {
+                    todo.extend(named_in(&libs[i].1, &libs));
+                }
+            }
+            let listed: BTreeSet<&str> = LOG_LIBS.iter().chain(front.libs).map(|pin| pin.name).collect();
+            for i in needed {
+                let name = format!("lib/{}", libs[i].0);
+                assert!(
+                    listed.contains(name.as_str()),
+                    "hooks/checks/{}.sh names {name}: add it to this front's list in fronts.rs and to pins.rs",
+                    front.id
+                );
+            }
+        }
+    }
+}

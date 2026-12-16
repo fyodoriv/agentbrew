@@ -297,7 +297,7 @@
 
 - name: openhands
   skillsDir: ~/.openhands/skills
-  experimental: true
+  mcpConfig: ~/.openhands/mcp.json
 
 - name: kilo
   skillsDir: ~/.kilocode/skills
@@ -357,8 +357,8 @@
   experimental: true
 
 - name: kimi-cli
-  skillsDir: ~/.config/agents/skills
-  experimental: true
+  skillsDir: ~/.kimi-code/skills
+  mcpConfig: ~/.kimi-code/mcp.json
 
 - name: replit
   skillsDir: ~/.config/agents/skills

@@ -13,6 +13,12 @@
 # 5. Reads the PR again. When the head moved during the run, the result stays
 #    on the tested SHA only and the script exits 3: run it again for the new head.
 # The scratch worktree is always removed. The gate log stays in the run folder.
+# A stop signal removes it before the `error` post. A run killed with SIGKILL
+# leaves it behind; the next run removes it (each run folder holds its pid).
+# Run folders live under ${XDG_CACHE_HOME:-~/.cache}/agentbrew/local-gate.noindex,
+# not under $TMPDIR: macOS deletes files older than 3 days there every day at
+# 03:35, and the cloned node_modules keep their old dates (#2105). Each run
+# removes run folders older than 14 days that hold no pid file.
 #
 # Usage: bash scripts/local-gate.sh <pr-number> [--repo owner/name]
 # Exit: 0 passed, 1 gate failed, 2 refused or usage error, 3 head moved.
@@ -65,18 +71,57 @@ post_status() { # state description
     -f "state=$1" -f "context=$context" -f "description=${2:0:140}" >/dev/null
 }
 
-run_dir="$(mktemp -d "${TMPDIR:-/tmp}/agentbrew-local-gate.XXXXXX")"
+remove_worktree() { # path
+  git -C "$root" worktree remove --force "$1" >/dev/null 2>&1 || rm -rf "$1"
+  git -C "$root" worktree prune >/dev/null 2>&1 || true
+}
+
+# A run killed with SIGKILL runs no trap, so its worktree stays. Remove the
+# worktrees of runs that are gone: a run folder whose pid is not alive.
+# A worktree without a pid file is skipped: an older script may still use it.
+sweep_stale_worktrees() {
+  local path pid
+  while IFS= read -r path; do
+    case "$path" in */agentbrew-local-gate.*/worktree) ;; *) continue ;; esac
+    pid="$(cat "${path%/worktree}/pid" 2>/dev/null || true)"
+    [[ "$pid" =~ ^[0-9]+$ ]] || continue
+    if kill -0 "$pid" 2>/dev/null || ps -p "$pid" >/dev/null 2>&1; then continue; fi
+    remove_worktree "$path"
+    rm -f "${path%/worktree}/pid"
+    echo "local-gate: removed a stale worktree from a stopped run: $path"
+  done < <(git -C "$root" worktree list --porcelain | sed -n 's/^worktree //p')
+}
+sweep_stale_worktrees
+
+runs_root="${XDG_CACHE_HOME:-$HOME/.cache}/agentbrew/local-gate.noindex"
+mkdir -p "$runs_root"
+
+# Old run folders hold only a gate log. A folder with a pid file belongs to a
+# live run or to a run killed with SIGKILL; the worktree sweep handles those.
+prune_old_run_folders() {
+  local dir
+  while IFS= read -r dir; do
+    [ ! -e "$dir/pid" ] || continue
+    rm -rf "$dir"
+  done < <(find "$runs_root" -mindepth 1 -maxdepth 1 -type d -name 'agentbrew-local-gate.*' -mtime +14)
+}
+prune_old_run_folders
+
+run_dir="$(mktemp -d "$runs_root/agentbrew-local-gate.XXXXXX")"
+echo "$$" >"$run_dir/pid"
 wt="$run_dir/worktree"
 log="$run_dir/gate.log"
 posted=""
 cleanup() {
   local rc=$?
+  # Stopping a background task signals its whole process group, and a hard
+  # kill can follow. Ignore further stop signals (the commands below inherit
+  # that), and remove the worktree before the slow network call.
+  trap '' INT TERM
+  [ ! -d "$wt" ] || remove_worktree "$wt"
+  rm -f "$run_dir/pid"
   if [ "$posted" = pending ]; then
     post_status error "Local gate stopped before it finished" || true
-  fi
-  if [ -d "$wt" ]; then
-    git -C "$root" worktree remove --force "$wt" >/dev/null 2>&1 || rm -rf "$wt"
-    git -C "$root" worktree prune >/dev/null 2>&1 || true
   fi
   echo "local-gate: log: $log"
   exit "$rc"

@@ -93,8 +93,8 @@ die_if_unreachable() { # gh-output
 # Job states are pass | fail | pending | skip. Run mode adds a status row.
 snapshot() {
   if [ "$MODE" = run ]; then
-    gh run view "$TARGET" --repo "$REPO" --json jobs,status -q '
-      (["run", "status", .status] | @tsv),
+    gh run view "$TARGET" --repo "$REPO" --json jobs,status,headSha -q '
+      (["run", "status", .status, .headSha] | @tsv),
       (.jobs[] |
       [.name,
        (if .status != "completed" then "pending"
@@ -157,44 +157,99 @@ print_failure() {
 # or the job rows, so no stderr line can count as a job (#2030). It is read
 # only when gh fails. Lifecycle: one file per watcher process, removed on exit.
 GH_ERR="$(mktemp "${TMPDIR:-/tmp}/ci-watch-stderr.XXXXXX")" || { echo "ci-watch-fail-fast: mktemp failed" >&2; exit 3; }
-trap 'rm -f "$GH_ERR"' EXIT
+# A queued run can outlive the host's record of its background launch.
+# Only advertise a run of this origin. Keep concurrent watches independent.
+watch_dir=""
+watch_file=""
+clear_watch() {
+  if [ -n "$watch_file" ]; then
+    rm -f "$watch_file"
+    watch_file=""
+  fi
+}
+trap 'clear_watch; rm -f "$GH_ERR"' EXIT
+
+START=$SECONDS
+# Keep throttled reads out of the ordinary error count. Each successful
+# read starts the next one at GitHub's one-minute fallback again.
+read_with_backoff() {
+  local delay=60 wait_for remaining error retry_after
+  until GH_OUTPUT="$("$@" 2>"$GH_ERR")"; do
+    error="$(cat "$GH_ERR")${GH_OUTPUT:+$'\n'$GH_OUTPUT}"
+    die_if_unreachable "$error"
+    if ! grep -qiE 'HTTP(/[0-9.]+)?[[:space:]]+429([^0-9]|$)' <<<"$error" &&
+       ! { grep -qiE 'HTTP(/[0-9.]+)?[[:space:]]+403([^0-9]|$)' <<<"$error" &&
+           grep -qiE 'rate[ -]?limit|retry-after:' <<<"$error"; }; then
+      GH_OUTPUT="$error"
+      return 1
+    fi
+
+    wait_for=$delay
+    retry_after="$(awk 'match(tolower($0), /retry-after:[[:space:]]*[0-9]+/) {
+      value = substr($0, RSTART, RLENGTH); sub(/.*:/, "", value); print value + 0; exit
+    }' <<<"$error")"
+    if [ -n "$retry_after" ] && [ "$retry_after" -gt "$wait_for" ]; then wait_for=$retry_after; fi
+    remaining=$((TIMEOUT - (SECONDS - START)))
+    if [ "$remaining" -gt 0 ]; then
+      [ "$wait_for" -le "$remaining" ] || wait_for=$remaining
+      echo "ci-watch-fail-fast: GitHub rate limit, waiting ${wait_for}s" >&2
+      sleep "$wait_for"
+    fi
+    if [ "$wait_for" -ge "$remaining" ] || [ $((SECONDS - START)) -ge "$TIMEOUT" ]; then
+      echo "ci-watch-fail-fast: timed out after ${TIMEOUT}s waiting for GitHub rate limit" >&2
+      exit 124
+    fi
+    delay=$((delay * 2))
+    [ "$delay" -le 300 ] || delay=300
+  done
+}
 
 # Receipt: the target this watcher actually resolved. It is also the
 # preflight: a TLS or network error stops here, before the start line.
 if [ "$MODE" = run ]; then
-  INFO="$(gh run view "$TARGET" --repo "$REPO" --json workflowName,headSha,attempt -q '"workflow=\(.workflowName) head=\(.headSha) attempt=\(.attempt)"' 2>"$GH_ERR")" ||
-    { die_if_unreachable "$(cat "$GH_ERR")"; INFO=""; }
-  RECEIPT="run=$TARGET $INFO"
+  read_with_backoff gh run view "$TARGET" --repo "$REPO" --json workflowName,headSha,attempt \
+    -q '"workflow=\(.workflowName) head=\(.headSha) attempt=\(.attempt)"' || GH_OUTPUT=""
+  RECEIPT="run=$TARGET $GH_OUTPUT"
+  if [ "$REST" = 0 ] && [ "$REPO" = "$(origin_repo)" ]; then
+    watch_dir="$(git rev-parse --absolute-git-dir 2>/dev/null)" || watch_dir=""
+  fi
 else
-  INFO="$(gh pr view "$TARGET" --repo "$REPO" --json headRefOid -q .headRefOid 2>"$GH_ERR")" ||
-    { die_if_unreachable "$(cat "$GH_ERR")"; INFO=""; }
-  RECEIPT="pr=$TARGET head=$INFO"
+  read_with_backoff gh pr view "$TARGET" --repo "$REPO" --json headRefOid -q .headRefOid || GH_OUTPUT=""
+  RECEIPT="pr=$TARGET head=$GH_OUTPUT"
 fi
 echo "ci-watch-fail-fast: repo=$REPO $RECEIPT mode=$([ "$REST" = 1 ] && echo rest || echo first-failure)"
 
-START=$SECONDS
 ERRORS=0
 LAST_ALL_PASS=""
 while :; do
-  if ! SNAP="$(snapshot 2>"$GH_ERR")"; then
-    SNAP="$(cat "$GH_ERR")${SNAP:+$'\n'$SNAP}"
-    die_if_unreachable "$SNAP"
+  if ! read_with_backoff snapshot; then
     ERRORS=$((ERRORS + 1))
-    if [ "$ERRORS" -ge 3 ]; then echo "ci-watch-fail-fast: gh failed 3 times in a row: $SNAP" >&2; exit 3; fi
+    if [ "$ERRORS" -ge 3 ]; then echo "ci-watch-fail-fast: gh failed 3 times in a row: $GH_OUTPUT" >&2; exit 3; fi
   else
     ERRORS=0
-    total=0; pending=0; failed=""; run_status=""
+    total=0; pending=0; failed=""; run_status=""; run_head=""
     while IFS=$'\t' read -r name state job link; do
       [ -n "$name" ] || continue
       case "$state" in
-        status) run_status="$job"; continue ;;
+        status) run_status="$job"; run_head="$link"; continue ;;
         pass|skip) ;;
         pending) pending=$((pending + 1)) ;;
         fail) failed="$failed$name"$'\t'"$job"$'\t'"$link"$'\n' ;;
         *) continue ;; # Count only the known states.
       esac
       total=$((total + 1))
-    done <<<"$SNAP"
+    done <<<"$GH_OUTPUT"
+
+    # No jobs yet is normal in the queue. Never signal a failure or
+    # completion as pending, even while fetching the failed job's log.
+    if [ -n "$watch_dir" ] && [ -z "$failed" ] && [[ "$run_head" =~ ^[0-9a-f]{40}$ ]] &&
+       [[ "$run_status" =~ ^(requested|waiting|pending|queued|in_progress)$ ]]; then
+      if [ -z "$watch_file" ]; then
+        watch_file="$(mktemp "$watch_dir/agentbrew-ci-$run_head-$$.XXXXXX" 2>/dev/null)" || watch_file=""
+      fi
+    else
+      clear_watch
+    fi
 
     if [ -n "$failed" ] && [ "$REST" = 0 ]; then
       IFS=$'\t' read -r name job link <<<"$(head -n 1 <<<"$failed")"

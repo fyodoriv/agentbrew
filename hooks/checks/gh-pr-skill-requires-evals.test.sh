@@ -38,7 +38,7 @@ assert_stderr_contains() {
   local label="$1"
   local expected="$2"
   local actual="$3"
-  if printf '%s' "$actual" | grep -q "$expected"; then
+  if grep -q "$expected" <<<"$actual"; then
     PASS=$((PASS + 1))
   else
     FAIL=$((FAIL + 1))

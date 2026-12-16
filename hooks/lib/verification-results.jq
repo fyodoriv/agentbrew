@@ -77,7 +77,7 @@ reduce inputs as $row
   ({edits: 0, checks: {}};
     if $row | starts_turn then {edits: 0, checks: {}}
     else reduce ($row | blocks) as $entry (.;
-      if any($entry | edits_code; .) then .edits += 1
+      if any($entry | edits_code; .) then .edits += 1 | .paths[$entry.input.file_path] = true
       elif $entry.type == "tool_use" and $entry.name == "Bash" and
            ($entry.id | type) == "string" and $entry.id != "" then
         if .checks[$entry.id] != null then .checks[$entry.id] = {duplicate: true}
@@ -98,6 +98,7 @@ reduce inputs as $row
       else . end)
     end)
 | .edits as $edits
-| [$edits, ([.checks[] | select(.passed and .after_edit == $edits)] | length)]
-| @tsv
+# Keep the current turn's paths for the pending watch check.
+| ([$edits, ([.checks[] | select(.passed and .after_edit == $edits)] | length)] | @tsv),
+  ((.paths // {}) | keys[])
 end

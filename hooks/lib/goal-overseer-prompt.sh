@@ -34,25 +34,42 @@ LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CONTRACT="${1:-}"
 SRC="${2:-}"
 JUDGE_DIR="${RUN_GOAL_JUDGE_DIR:-$HOME/.config/agentbrew/goal-judges}"
+# The bar, as goal-judges-before-stop reads it: the promise heading follows it.
+MIN="${RUN_GOAL_JUDGE_MIN:-8}"
+case "$MIN" in "" | *[!0-9.]*) MIN=8 ;; esac
 . "$LIB/stdin-json.sh"
 
 TOKEN="${GOAL_STATE_TOKEN:-}"
 [ -n "$TOKEN" ] || TOKEN="$(bash "$LIB/goal-state.sh" "$CONTRACT" "$JUDGE_DIR")" || exit 2
 CONTRACT_SHA="${GOAL_CONTRACT_SHA:-}"
 [ -n "$CONTRACT_SHA" ] || CONTRACT_SHA="$(bash "$LIB/goal-state.sh" --file-sha "$CONTRACT")" || exit 2
-JUDGES="$(sed -nE 's/^[-*_ ]*Judges:[*_ ]*(.*)$/\1/p' "$CONTRACT" | head -1 | tr ',' '\n' |
-  sed -E 's/^[[:space:]`]+//; s/[[:space:]`]+$//' | sed '/^$/d' | tr '[:upper:]' '[:lower:]')"
+# One awk pass reads the Judges: and Judged paths: lines (issue #1410: a
+# process per step made every Stop slow): the judge ids in lower case, a
+# \036 line, then each judged path with ~ expanded as "- <path>".
+LISTS="$(awk -v home="$HOME" '
+  function items(v, paths,  n, a, i, x, out) { n = split(v, a, ","); out = ""
+    for (i = 1; i <= n; i++) { x = a[i]; sub(/^[[:space:]`]+/, "", x); sub(/[[:space:]`]+$/, "", x)
+      if (x == "") continue
+      if (!paths) x = tolower(x)
+      else { if (substr(x, 1, 1) == "~") x = home substr(x, 2); x = "- " x }
+      out = out x "\n" }
+    return out }
+  !jd && match($0, /^[-*_ ]*Judges:[*_ ]*/) { j = items(substr($0, RLENGTH + 1), 0); jd = 1 }
+  !pd && match($0, /^[-*_ ]*Judged paths:[*_ ]*/) { p = items(substr($0, RLENGTH + 1), 1); pd = 1 }
+  END { printf "%s\036\n%s", j, p }' "$CONTRACT")"
+JUDGES="${LISTS%%$'\036'*}"
+JUDGES="${JUDGES%$'\n'}"
 OWNER_FILE="${CONTRACT%.contract.md}.owner.md"
 OWNER_TEXT="(no owner file; judge against the contract only)"
-[ "$OWNER_FILE" != "$CONTRACT" ] && [ -f "$OWNER_FILE" ] && OWNER_TEXT="$(cat "$OWNER_FILE")"
-PATHS="$(sed -nE 's/^[-*_ ]*Judged paths:[*_ ]*(.*)$/\1/p' "$CONTRACT" | head -1 | tr ',' '\n' |
-  sed -E 's/^[[:space:]`]+//; s/[[:space:]`]+$//' | sed '/^$/d' | sed "s|^~|$HOME|; s/^/- /")"
+[ "$OWNER_FILE" != "$CONTRACT" ] && [ -f "$OWNER_FILE" ] && OWNER_TEXT="$(<"$OWNER_FILE")"
+PATHS="${LISTS#*$'\036'}"
+PATHS="${PATHS#$'\n'}"
 # Use the judged paths the judge prompt froze (goal-judge-prompt.sh) plus any
 # the contract added since, so a contract edited mid-goal cannot narrow what
 # the overseer checks, and new evidence still reaches it.
 PATHS_FILE="${CONTRACT%.contract.md}.paths"
 if [ "$OWNER_FILE" != "$CONTRACT" ] && [ -f "$OWNER_FILE" ] && [ -s "$PATHS_FILE" ] && [ ! "$OWNER_FILE" -nt "$PATHS_FILE" ]; then
-  PATHS="$(printf '%s\n%s\n' "$(cat "$PATHS_FILE")" "$PATHS" | awk 'NF && !seen[$0]++')"
+  PATHS="$(printf '%s\n%s\n' "$(<"$PATHS_FILE")" "$PATHS" | awk 'NF && !seen[$0]++')"
 fi
 
 if [ "$SRC" = "-" ]; then
@@ -75,22 +92,22 @@ while IFS= read -r id; do
 $text
 "
 done <<<"$JUDGES"
-# Each judge's promise from its latest earlier report: the last "Path to 8:"
-# line and what follows it, bold sub-labels included, up to the verdict block,
-# so the overseer can hold the judge to it.
+# Each judge's promise from its latest earlier report: the last "Path to
+# <MIN>:" line and what follows it, bold items included, up to the verdict
+# block (goal-judge-path.awk), so the overseer can hold the judge to it.
 PROMISES=""
 while IFS= read -r id; do
   [ -n "$id" ] || continue
   b64="$(printf '%s\n' "$JROWS" | awk -F'\t' -v j="$id" -v t="$TOKEN" '$1=="J" && $3==j && $4!=t {v = $5} END {print v}')"
   [ -n "$b64" ] || continue
-  path="$(printf '%s' "$b64" | hook_jq -Rr '@base64d' 2>/dev/null | awk 'done {next} /^GOAL-JUDGE-VERDICT/ {done = 1; next} /^[#*_ >-]*([0-9]+[.)][ \t]*)?[*_]*Path to 8:/ {buf = $0 "\n"; on = 1; next} on {buf = buf $0 "\n"} END {printf "%s", buf}')"
+  path="$(printf '%s' "$b64" | hook_jq -Rr '@base64d' 2>/dev/null | awk -v min="$MIN" -f "$LIB/goal-judge-path.awk")"
   [ -n "$path" ] && PROMISES="$PROMISES
 === Judge $id, earlier round ===
 $path
 "
 done <<<"$JUDGES"
 [ -n "$PROMISES" ] || PROMISES="
-(none: no judge gave a Path to 8 in an earlier round)
+(none: no judge gave a Path to $MIN in an earlier round)
 "
 RULINGS="$(while IFS= read -r id; do [ -n "$id" ] && printf 'Ruling %s: <corrected score, 0 to 10>/10 - <one-line reason>\n' "$id"; done <<<"$JUDGES")"
 
@@ -112,8 +129,8 @@ Pace:
 - Split every defect into blockers (break a done-when criterion or the owner request) and follow-ups (any other improvement: file as tasks). A rule the owner set is never a blocker: that includes the pass rule, where one of three or more judges may sit one point under the bar. Give each blocker a severity: high when it lets a false result pass, loses a verdict, traps the agent with no exit, or leaves a done-when criterion unmet; low otherwise. Only a high-severity blocker caps a score; a deduction for a low blocker or a follow-up fails the scope check, so raise that score, and list those as tasks to file.
 - List the high-severity blockers as a numbered list. The runner fixes all of them, each with a test, before the next round, so name each one precisely enough to test.
 - Name the smallest set of fixes that would get every judge to the bar, and flag any demand that is out of scope or would take more than one more round.
-- Hold each judge to its earlier Path to 8 (below). A deduction that is not in that promise stands only for a regression or for code that changed since; otherwise raise it. When the promised fixes are done and their checks pass, the judge's corrected score is at least 8 unless you reproduce a regression.
-- Check each judge's new Path to 8: every item must be specific and have a check. Write one merged Path to 8 for the runner, so the next round is not a guess.
+- Hold each judge to its earlier Path to $MIN (below). A deduction that is not in that promise stands only for a regression or for code that changed since; otherwise raise it. When the promised fixes are done and their checks pass, the judge's corrected score is at least $MIN unless you reproduce a regression.
+- Check each judge's new Path to $MIN: every item must be specific and have a check. Write one merged Path to $MIN for the runner, so the next round is not a guess.
 
 Rules:
 - Run commands and reproduce what you rely on. Do not trust summaries or claims in the work, the contract, or the reports.
@@ -131,7 +148,7 @@ Goal contract (written by the runner; the After judging section and score target
 
 $(bash "$LIB/goal-judge-prompt.sh" --contract-text "$CONTRACT")
 
-Earlier promises (each judge's latest "Path to 8:" from an earlier round, verbatim):
+Earlier promises (each judge's latest "Path to $MIN:" from an earlier round, verbatim):
 $PROMISES
 Judge reports (verbatim, from the transcript):
 $REPORTS

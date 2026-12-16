@@ -59,6 +59,22 @@ if [ -n "$VIOLATIONS" ]; then
   ERRORS=$((ERRORS + 1))
 fi
 
+# 4b. Ban `printf|echo ... | grep -q` in hook fixtures (*.test.sh) too, with
+# -q anywhere in the flags or as --quiet. Under pipefail, stock macOS grep
+# exits at the first match; text over PIPE_BUF (512 bytes) reaches the pipe in
+# more than one write, so printf can get SIGPIPE and the assert reads "no
+# match" (#2096, #2143). docs/hook-protocol.md "Timing and safety".
+VIOLATIONS=$(grep -rnE '(printf|echo)[[:space:]][^|]*\|[[:space:]]*grep([[:space:]]+-[A-Za-z]+)*[[:space:]]+(-[A-Za-z]*q|--quiet)' hooks --include='*.test.sh' \
+  | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' \
+  || true)
+
+if [ -n "$VIOLATIONS" ]; then
+  echo "❌ 'printf | grep -q' pipeline in hook fixtures (SIGPIPE under pipefail):"
+  echo "$VIOLATIONS"
+  echo "   Use grep -q ... <<<\"\$var\" instead."
+  ERRORS=$((ERRORS + 1))
+fi
+
 # 5. Ban a grep or rg pattern that starts with `-` and no `-e`/`--` before it.
 # The tool parses it as an option, exits 2, and the guarded branch never runs
 # (for example `grep -qE '--body-file'`). Use `grep -qE -e '--body-file'`.

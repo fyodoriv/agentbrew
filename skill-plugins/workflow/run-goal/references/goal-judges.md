@@ -28,7 +28,7 @@ contract is back or the retro says not met.
 
 | Setting | Default | Change it when |
 |---|---|---|
-| `RUN_GOAL_JUDGE_MIN` | 8 | the owner sets another bar for this machine |
+| `RUN_GOAL_JUDGE_MIN` | 8 | the owner sets another bar for this machine. Set it for the whole session: the judge and overseer prompts carry it ("Path to <min>:"), so a bar changed mid-goal makes the prompts stale |
 | `RUN_GOAL_JUDGE_COUNT` | 3 | never lower it to pass a goal |
 | `RUN_GOAL_JUDGE_MODELS` | 2 | model families needed among the allowed ones; lower it only when fewer families can run (then say so in the report) |
 | `RUN_GOAL_JUDGE_ALLOWED_FAMILIES` | `sonnet haiku codex` | model families a judge or the overseer may run on (spaces or commas); only the owner adds an expensive one. `codex` is an official Codex judge run (section 2) |
@@ -157,6 +157,9 @@ faster.
    preview a rubric: finish the `Judged paths:` line (code files included)
    before the first run, because round-1 judges see only the paths listed
    then.
+   Include files changed by Bash scripts and redirections. For live goals
+   that used Bash, Stop checks Git for omitted changes and names them in
+   the block. Work in an isolated checkout so other edits stay separate.
    For a research or data goal, the raw files count too: every source dump,
    the script that builds the answer from them, and the field check. One
    gift goal added its dumps after the first run; the prompts kept only the
@@ -383,9 +386,14 @@ Ruling <judge id>: <0-10>/10 - <one-line reason>
    since a fix can break what another judge passed. The block's next step
    names the focused re-judge when exactly one judge is under the bar.
    The overseer quotes each judge's promise: the last line that starts with
-   "Path to 8:" (after any heading or bold marks) and all that follows,
-   inner headings, bold labels, fenced checks and long lists included,
-   up to the verdict block. The overseer, like the judges, lets only a
+   "Path to 8:" (the bar, `RUN_GOAL_JUDGE_MIN`; after any heading, number,
+   or bold marks) and all that follows, inner headings, bold items, fenced
+   checks and long lists included, up to the verdict block
+   (`hooks/lib/goal-judge-path.awk`). When a low score fails the round and
+   that judge's report has no such section with a list item, the Stop
+   message says so on the judge's score line: re-run that judge on the
+   changed work, or ask it in a follow-up what is missing, before you guess
+   a fix list. A round that passes under the 8, 8, 7 rule needs no promise. The overseer, like the judges, lets only a
    high-severity blocker cap a score.
    Every fix a judge lists, at any score, names its severity and a
    runnable check.

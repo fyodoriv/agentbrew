@@ -75,7 +75,7 @@ Something breaks silently: nobody notices until a tool stops working.
   in draft handoffs and stops only proved setup-owned resources. Use
   `/offline --dry-run` to inventory first. Missing controls or incomplete
   evidence produce `NOT SAFE`, never a shutdown guarantee.
-- **Judged goals.** During a `/goal`, the Stop hook `goal-judges-before-stop`
+- **Judged goals.** With `run-goal` installed, the Stop hook `goal-judges-before-stop`
   ends the goal as met only after three fresh judge agents on three other
   model families score the work 8/10 or more, and an overseer agent checks
   each judge. Write `Goal result: not met (<why>)` to stop honestly instead.
@@ -599,7 +599,7 @@ When an Agentfile is in effect (`--agentfile`, the global Agentfile, or a projec
 
 Skills you installed by hand stay. An authoritative sync keeps a source that backs a skill the Agentfile lists, even when `sources:` does not name it.
 
-It also keeps a source that `agentbrew install` added for a skill no Agentfile listed, so a hand install from a new source stays linked. A source cache that cannot fast-forward (for example, after upstream rewrote history) is reset to upstream; local-only commits stay on a `salvage/<date>-<sha>` branch.
+It also keeps a source that `agentbrew install` added for a skill no Agentfile listed, so a hand install from a new source stays linked. A source cache that cannot fast-forward (for example, after upstream rewrote history) is reset to upstream; local-only commits stay on a `salvage/<date>-<sha>` branch. A cache with uncommitted changes is never reset: agentbrew keeps its cached data and names the changed files.
 
 ## Shared semantic memory
 
@@ -630,6 +630,10 @@ Readiness performs the
 Streamable HTTP discovery contract in order — `initialize`,
 `notifications/initialized`, then `tools/list` — and requires a non-empty tool
 set. The probe preserves `MCP-Session-Id` and accepts JSON or SSE responses.
+A busy daemon can miss one 5 s probe, so readiness tries `tools/list` up to
+3 times, with 1 s and 2 s waits between tries. Sync and `memory fix` restart
+the daemon only after every try fails. `memory doctor` says whether the last
+try timed out, got an empty tool set, or could not connect.
 Behavioral bootstrap is enabled with a 1,536-token cap so a fresh agent session
 can load relevant durable context. LaunchAgent reconciliation is idempotent: a
 normal sync does not restart a healthy unchanged daemon, but configuration
@@ -666,6 +670,7 @@ A record that the memory service refuses as similar to another memory is
 reported as `not stored <key> (similar to <hash>)`. It never goes into the
 ledger, and a pack update changes only rows that carry the pack's tags, so
 your own memories stay as you wrote them.
+If you delete a pack memory, the next pack update stores it again.
 
 ### Claude project-memory bridge
 
@@ -709,6 +714,11 @@ protocol behavior. It does not change the running daemon or agent
 configuration.
 
 ## Drift detection
+
+When memory is enabled, `agentbrew sync` adds it to the global MCP configuration
+for detected OpenHands and Kimi Code (`kimi-cli`) installations.
+[S22](revamp/STORIES.md#seven-agent-check) checks `openhands mcp list` and
+Kimi Code’s local API for an enabled `memory` entry.
 
 A background scheduler (LaunchAgent / systemd / cron) runs `agentbrew fix` every 30 minutes. If an agent update or manual edit breaks your config, it auto-repairs. The same tick does these MCP checks:
 
@@ -807,56 +817,18 @@ When scheduled memory maintenance stops, check
 which step began. `complete` means the command finished the maintenance
 steps. A final stage without a result helps locate an interruption. It
 cannot identify which system condition caused it. Manual runs emit these
-lines only with `AGENTBREW_MEMORY_MAINTENANCE_TRACE=1`.
+lines only with `AGENTBREW_MEMORY_MAINTENANCE_TRACE=1`. A maintenance plist
+written before the trace existed has no `stage=` lines. `agentbrew status`
+reports it as `memory-launchagent` drift; run `agentbrew memory fix` to
+rewrite it.
 
 ### MCP endpoint repair
 
-**Catalog version pins.** The catalog can pin an npm MCP package to an exact version (for example `tasks-mcp@0.10.2`). Then every sync rewrites to that version a floating copy in an agent's config (`tasks-mcp`, `tasks-mcp@latest`) and any exact pin older than the catalog's. An exact pin newer than the catalog's, a range, or a tag stays as you set it. To keep an older version, remove the server from agentbrew and manage it in that agent's own config.
-
-Sync changes only agents agentbrew manages (detected). For an agent it does not manage, such as VS Code Copilot without `~/.copilot`, `agentbrew status` prints an `Outdated pin` line with the exact one-line edit, and `status --json` lists it under `unmanagedOutdatedPins`; neither counts as drift.
-
-Every `agentbrew sync` sweeps each agent's JSON MCP config — the global block
-and every per-project block, including Claude Code's `projects.<path>.mcpServers`
-overrides — and applies three idempotent repairs:
-
-| Repair | What it fixes |
-|--------|---------------|
-| Prune unresolvable command | An entry whose absolute command or script path no longer exists, typically a deleted checkout. Servers agentbrew state owns are never pruned this way. |
-| Inject corporate CA | A server launched through `uv`, `uvx`, `pipx`, or `pip`, or proxied by `mcpm`, behind a TLS-inspecting proxy. Adds `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, and `UV_NATIVE_TLS=1`. Node runners are unaffected. |
-| Withdraw quarantined | An endpoint marked unusable in state — see below. |
-
-Set `AGENTBREW_CA_BUNDLE` to override CA discovery. The probe additionally
-installs the same bundle into its own process at runtime, so a remote HTTPS MCP
-is not reported as an outage just because Node ignores the system keychain.
+[How sync repairs endpoints](docs/user-stories/06-drift-detection.md#mcp-endpoint-repair).
 
 ### Remote HTTPS MCPs bypass mcpm
 
-A server whose `url` is HTTPS on a non-loopback host is written natively into
-every client's config, including the mcpm-managed intersection clients, and any
-leftover `mcpm_<name>` wrapper is removed. Two reasons, either sufficient:
-
-- **OAuth belongs to the client.** Remote MCPs such as Figma authenticate per
-  client and keep the token in that client's own credential store. mcpm cannot
-  run the consent flow on the client's behalf, so a proxied entry never becomes
-  authorized.
-- **mcpm's TLS stack is Python.** Behind a TLS-inspecting proxy, Python 3.13
-  verifies strictly and rejects the corporate root with `CERTIFICATE_VERIFY_FAILED:
-  Basic Constraints of CA cert not marked critical`, which no CA-bundle env var
-  works around.
-
-Loopback URLs are unaffected — local bridges keep flowing through mcpm.
-
-Codex gets the remote entry under `[mcp_servers.<name>]` in
-`~/.codex/config.toml`, with only the fields Codex accepts next to `url`:
-literal headers go to `http_headers`, a `${VAR}` header to `env_http_headers`,
-and `Authorization: Bearer ${VAR}` to `bearer_token_env_var`. Run
-`codex mcp login <name>` once for an OAuth server. Goose (YAML) is still
-read-only, so `agentbrew sync` reports a write error for goose on this path.
-
-If a Codex entry already has a native `http_headers_helper`, the native MCP
-update refuses changes to that entry's URL or Authorization settings and
-leaves the entry untouched. Preview applies the same check. Manage the helper
-and its endpoint in the Codex configuration that owns them.
+[OAuth and TLS settings](docs/user-stories/06-drift-detection.md#remote-https-mcps-bypass-mcpm).
 
 ### Servers the probe cannot authenticate
 
@@ -1125,8 +1097,10 @@ Each column is a sync module. ✓ means `agentbrew sync` writes to that surface 
 | gemini-cli | ✓ | ✓ | ✓ | ✓ | — | — | — |
 | goose | ✓ | ✓ | ✓ | — | — | — | — |
 | kilo | ✓ | — | ✓ | — | — | — | — |
+| kimi-cli | ✓ | ✓ | — | — | — | — | — |
 | kiro | ✓ | ✓ | — | — | — | — | — |
 | opencode | ✓ | ✓ | ✓ | ✓ | — | — | — |
+| openhands | ✓ | ✓ | — | — | — | — | — |
 | roo-code | ✓ | ✓ | ✓ | — | — | — | — |
 
 ### SKILL.md feature support
@@ -1146,11 +1120,13 @@ Sourced from [vercel-labs/skills README](https://github.com/vercel-labs/skills#c
 | gemini-cli | ✓ | — | — |
 | goose | ✓ | — | — |
 | kilo | ✓ | — | — |
+| kimi-cli | ✓ | — | — |
 | kiro | — | — | ✓ |
 | opencode | ✓ | — | — |
+| openhands | ✓ | — | — |
 | roo-code | ✓ | — | — |
 
-Skills-only agents are experimental. Sync only writes to their `skillsDir`, and they are not tested on real user machines beyond the author's. They are: `adal`, `aider-desk`, `antigravity`, `bob`, `codearts-agent`, `codebuddy`, `codemaker`, `codestudio`, `command-code`, `continue`, `cortex`, `crush`, `deepagents`, `dexto`, `droid`, `forgecode`, `iflow-cli`, `junie`, `kimi-cli`, `kode`, `mcpjam`, `mistral-vibe`, `mux`, `neovate`, `openclaw`, `openhands`, `pi`, `pochi`, `qoder`, `qodo`, `qwen-code`, `replit`, `rovodev`, `tabnine-cli`, `trae`, `trae-cn`, `universal`, `warp`, `zencoder`.
+Skills-only agents are experimental. Sync only writes to their `skillsDir`, and they are not tested on real user machines beyond the author's. They are: `adal`, `aider-desk`, `antigravity`, `bob`, `codearts-agent`, `codebuddy`, `codemaker`, `codestudio`, `command-code`, `continue`, `cortex`, `crush`, `deepagents`, `dexto`, `droid`, `forgecode`, `iflow-cli`, `junie`, `kode`, `mcpjam`, `mistral-vibe`, `mux`, `neovate`, `openclaw`, `pi`, `pochi`, `qoder`, `qodo`, `qwen-code`, `replit`, `rovodev`, `tabnine-cli`, `trae`, `trae-cn`, `universal`, `warp`, `zencoder`.
 <!-- agent-matrix:end -->
 
 ### Hosts
@@ -1429,9 +1405,8 @@ GitHub Actions releases `main` on its own when a release is needed
 - **Output**: an annotated tag, a GitHub Release with notes from commit subjects, and the
   `npm pack` build attached. The build takes its version from the tag; nothing is committed to `main`.
 - **Homebrew**: with the `HOMEBREW_TAP_TOKEN` secret set, the job writes `Formula/agentbrew.rb`
-  in `fyodoriv/homebrew-tap`, and creates it on the first release. The formula pins the
-  published asset's `sha256`. A failed tap write fails the job. Without the secret (a fork, say),
-  the job prints a notice and still succeeds.
+  in `fyodoriv/homebrew-tap`, pinned to the published asset's `sha256`. A failed tap write
+  fails the job. Without the secret (a fork, say), it prints a notice and succeeds.
 - **agentbrew-hook**: two more jobs ship the [native hook entry point](docs/hook-protocol.md#native-entry-point).
   One builds its archive on each platform (macOS on Apple silicon, Linux on x86-64) and attaches it to the release.
   The other writes `Formula/agentbrew-hook.rb` to the tap from the published archives, so
@@ -1440,12 +1415,9 @@ GitHub Actions releases `main` on its own when a release is needed
   without it, sync keeps the `bash` commands.
 - **npm**: not published. npm stays frozen until the Homebrew install works.
 
-Run it by hand: `gh workflow run release-on-need.yml --ref main`. A re-run is safe: it
-finishes a half-done release, does not publish a release twice, and retries a failed
-Homebrew formula write (an up-to-date formula is left alone). It also retries a failed
-`agentbrew-hook` upload, and never replaces an archive that is already attached.
-A new run repairs a release only while `main`'s head is still the released commit.
-After that, re-run the failed jobs of the release's own workflow run.
+Run it by hand: `gh workflow run release-on-need.yml --ref main`. A run never publishes
+twice, replaces an attached archive, or lowers a tap formula's version. A run with no new
+release finishes the newest one, so a half-done release repairs itself on the next push.
 The rules live in `scripts/release-on-need.mjs` (tests: `src/release-on-need.test.ts`).
 
 See [AGENTS.md](AGENTS.md) for repo layout and editing rules.

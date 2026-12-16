@@ -70,7 +70,7 @@ vi.mock("../memory/mcp-client.js", () => ({
   })),
   createFetchMemoryMcpClient: vi.fn(),
   mcpBootstrapProfileHealthy: vi.fn(async () => true),
-  mcpToolsListHealthy: vi.fn(async () => true),
+  probeMemoryToolsList: vi.fn(async () => ({ ok: true, attempts: 1, detail: "discovered 1 tools" })),
   waitForMemoryMcpHealthy: vi.fn(async () => true),
 }));
 
@@ -104,7 +104,7 @@ import { rotateMemoryBackup } from "../memory/backup.js";
 import { enableMemory } from "../memory/enable.js";
 import { invokeMemoryMaintenance } from "../memory/invoke.js";
 import { installMemoryLaunchAgents, kickstartMemoryDaemon, memoryLaunchAgentSupported } from "../memory/launchagent.js";
-import { mcpToolsListHealthy } from "../memory/mcp-client.js";
+import { probeMemoryToolsList } from "../memory/mcp-client.js";
 import { checkProjectMemorySync, syncClaudeProjectMemories } from "../memory/project-sync.js";
 import { saveState } from "../state.js";
 import { registerMemoryCommands } from "./cli-memory.js";
@@ -252,7 +252,12 @@ describe("registerMemoryCommands", () => {
       upgradeBlocked: true,
       reason: "memory upgrade requires a protected backup",
     });
-    vi.mocked(mcpToolsListHealthy).mockResolvedValueOnce(false);
+    vi.mocked(probeMemoryToolsList).mockResolvedValueOnce({
+      ok: false,
+      attempts: 3,
+      failure: "timeout",
+      detail: "MCP tools/list timed out after 5000ms",
+    });
     const program = buildProgram();
 
     await program.parseAsync(["node", "test", "memory", "fix", "--json"]);

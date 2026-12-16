@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -85,6 +85,29 @@ describe("realignDivergedCache", () => {
     if (result.status !== "realigned") return;
     expect(result.salvageBranch).toMatch(/^salvage\/2026-10-10-/);
     expect(git(cache, "rev-parse", result.salvageBranch ?? "")).toBe(localSha);
+  });
+
+  it("refuses to reset a checkout with uncommitted edits and names the dirty files", () => {
+    const root = mkdtempSync(join(tmpdir(), "cache-realign-dirty-"));
+    const origin = join(root, "origin.git");
+    git(root, "init", "-q", "--bare", "-b", "main", origin);
+    const work = join(root, "work");
+    git(root, "clone", "-q", origin, work);
+    commit(work, "SKILL.md", "v1\n");
+    git(work, "push", "-q", "origin", "HEAD:main");
+    const cache = join(root, "cache");
+    git(root, "clone", "-q", origin, cache);
+    const cachedHead = git(cache, "rev-parse", "HEAD");
+    writeFileSync(join(cache, "SKILL.md"), "v1\nUSER LOCAL EDIT\n");
+    commit(work, "SKILL.md", "v2\n");
+    git(work, "push", "-q", "origin", "HEAD:main");
+    expect(() => git(cache, "pull", "--ff-only", "-q")).toThrow();
+
+    const result = realignDivergedCache(cache);
+
+    expect(result).toEqual({ status: "dirty", files: ["SKILL.md"] });
+    expect(readFileSync(join(cache, "SKILL.md"), "utf-8")).toBe("v1\nUSER LOCAL EDIT\n");
+    expect(git(cache, "rev-parse", "HEAD")).toBe(cachedHead);
   });
 
   it("reports failure when the remote cannot be reached, so callers keep warning", () => {

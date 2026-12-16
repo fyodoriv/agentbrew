@@ -51,6 +51,12 @@
 # still be listed. goal-set-loads-run-goal replaces both files on the next
 # /goal and deletes files older than seven days.
 #
+# **Goal end** (issue #2120, as #1982 in goal-judges-before-stop): the host
+# ends a native goal with a `goal_status` attachment whose `met` or `failed`
+# is true. Skills first used after the last such row (after the latest
+# `/goal`) belong to follow-up turns, not the goal, so they need no retro
+# line. Skills used before the row still do.
+#
 # **Waiting on workers** (issue #305): a goal that runs background workers
 # ends turns mid-goal while it waits for their notifications. The retro
 # belongs at the end, so the hook allows (and does not count a block) while
@@ -120,9 +126,20 @@ esac
 
 TRANSCRIPT="$(json_get "$INPUT" '.transcript_path')"
 SKILLS=""
+# Goal end (see the header): count only skills used before the host's end row.
 if [ -n "$TRANSCRIPT" ] && [ -f "$TRANSCRIPT" ]; then
   SKILLS="$(hook_jq -r -s '
-    [ .[] | select(.type == "assistant") | .message.content[]? | select(.type == "tool_use")
+    length as $n
+    | ([ range(0; $n) as $i | .[$i] | select(.type == "user") | .message.content | strings
+       | select(test("^\\s*<command-name>/goal</command-name>"))
+       | select((capture("<command-args>(?<a>[\\s\\S]*?)</command-args>").a // "" | trim | ascii_downcase)
+                | IN("", "clear", "stop", "off", "reset", "none", "cancel") | not)
+       | $i ] | last // -1) as $start
+    | ([ range(0; $n) as $i | .[$i]
+         | select(.type == "attachment" and (.attachment | type) == "object" and .attachment.type == "goal_status"
+                  and (.attachment.met == true or .attachment.failed == true))
+         | select($i > $start) | $i ] | last // $n) as $end
+    | [ .[0:$end][] | select(.type == "assistant") | .message.content[]? | select(.type == "tool_use")
       | if .name == "Skill" then (.input.skill // empty)
         elif .name == "Read" then ((.input.file_path // "") | (capture("/skills/(?<n>[A-Za-z0-9_:-]+)/SKILL\\.md$").n)? // empty)
         else empty end ]

@@ -93,6 +93,27 @@ describe("memory doctor", () => {
     expect(bootstrapHealthy).not.toHaveBeenCalled();
   });
 
+  it.each([
+    [
+      { ok: false, attempts: 3, failure: "timeout", detail: "MCP tools/list timed out after 5000ms" },
+      "timed out after 3 tries",
+    ],
+    [
+      { ok: false, attempts: 3, failure: "empty", detail: "MCP tools/list returned an empty tool set" },
+      "empty tool set",
+    ],
+  ] as const)("names why tools/list failed: %j", async (probe, detail) => {
+    const report = await runMemoryReadinessDoctor({
+      mcpHealthy: async () => true,
+      toolsListHealthy: async () => probe,
+      bootstrapHealthy: async () => true,
+    });
+
+    const check = report.checks.find((candidate) => candidate.name === "mcp_tools_list");
+    expect(check?.ok).toBe(false);
+    expect(check?.detail).toContain(detail);
+  });
+
   it("surfaces stale project-memory ingestion as advisory without failing daemon health", async () => {
     const report = await runMemoryDoctor({
       mcpHealthy: async () => true,

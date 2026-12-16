@@ -220,6 +220,15 @@ export function deduplicateByHeading(instructions: string, managedRules: string)
 }
 
 /**
+ * The text sync writes between the instruction markers: the template minus
+ * sections whose headings the managed rules block repeats. The drift check
+ * compares against this same render, so a sync always clears its drift (#1426).
+ */
+function renderInstructionsBlock(instructionsContent: string, managed: string | undefined): string {
+  return (managed ? deduplicateByHeading(instructionsContent, managed) : instructionsContent).trimEnd();
+}
+
+/**
  * Build the target file content by merging the instructions template with any
  * existing content. Uses instruction markers to wrap the template section so
  * user content outside the markers is preserved. Also preserves any managed
@@ -243,9 +252,7 @@ export function mergeInstructionsWithManagedSection(
   const managed = extractManagedSection(existingBody);
   const managedBlock = managed ? `\n\n${wrapManaged(managed)}` : "";
 
-  // Deduplicate: remove template sections whose headings also appear in managed rules
-  const dedupedContent = managed ? deduplicateByHeading(instructionsContent, managed) : instructionsContent;
-  const wrappedInstructions = `${INSTRUCTIONS_START}\n${dedupedContent.trimEnd()}\n${INSTRUCTIONS_END}`;
+  const wrappedInstructions = `${INSTRUCTIONS_START}\n${renderInstructionsBlock(instructionsContent, managed)}\n${INSTRUCTIONS_END}`;
 
   // If instruction markers already exist, replace only that section
   const startIdx = indexOfMarkerAtLineStart(existingBody, INSTRUCTIONS_START);
@@ -331,10 +338,7 @@ export function isInstructionsUpToDate(deployed: string, instructionsContent: st
   const endIdx = indexOfMarkerAtLineStart(deployed, INSTRUCTIONS_END);
   if (startIdx !== -1 && endIdx !== -1) {
     const deployedInstructions = deployed.slice(startIdx + INSTRUCTIONS_START.length + 1, endIdx).trimEnd();
-    // Apply the same deduplication the sync applies when the file has a managed rules section.
-    const managed = extractManagedSection(deployed);
-    const expectedInstructions = managed ? deduplicateByHeading(instructionsContent, managed) : instructionsContent;
-    return deployedInstructions === expectedInstructions.trimEnd();
+    return deployedInstructions === renderInstructionsBlock(instructionsContent, extractManagedSection(deployed));
   }
   // Legacy format: template at start of file
   return deployed === instructionsContent || deployed.startsWith(instructionsContent.trimEnd());

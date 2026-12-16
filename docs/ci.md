@@ -55,7 +55,36 @@ from when the pull request was open still runs against its original event.
 
 New and edited task blocks use the same fields. The check compares task text
 with the target revision and accepts an unchanged block after a section move.
+Both gates run `scripts/check-task-predictions.sh`. A first `TASKS.md` has
+an empty baseline, so every task must pass. An unreadable base revision
+stops the check. With no task file in the checkout, only the description
+needs a prediction in this job. The separate task backend lint still
+rejects file queues in repositories that use GitHub issues.
 Run `npm run verify:changed` to check task changes before pushing.
+
+### Second field sample for #1425
+
+The [first sample](https://github.com/fyodoriv/agentbrew/issues/2051#first-field-sample)
+found one missing prediction in ten merges. Keep that result separate.
+On 2026-12-15, `main` required the prediction check for non-admins.
+Verify the requirement again when this change lands.
+
+Start immediately after the PR that adds this section merges into `main`.
+Take the first ten subsequent merges into `main`, including PRs already
+open. Separately take the first twenty PRs opened against `main` after
+that cutoff. Order by event time, then PR number. Keep closed PRs in the
+opening sample. Record the selected numbers in [#2051](https://github.com/fyodoriv/agentbrew/issues/2051).
+
+- **Hypothesis**: Requiring predictions reduces missing or invalid descriptions to zero.
+- **Measurement**: For each merge, run `gh pr view "$n" --json body | jq '{pull_request: .}' | node skill-plugins/workflow/pre-register/scripts/check-preregistration.mjs - --pull-request-event`. Check the prediction job on the merged PR's exact head before merge. For each opening, inspect failed prediction runs through closure or the observation date with `gh run view "$run" --log-failed`. Count each PR blocked despite valid input once.
+- **Success**: 0 invalid descriptions in the next 10 merges.
+- **Pivot**: More than 2 false blocks in the next 20 openings.
+- **Anchor**: [Original observations and failed runs](https://github.com/fyodoriv/agentbrew/issues/2051#first-field-sample).
+
+Record the cutoff, observation date, head SHAs and run links. A later edit
+can change the replay result. Report missing evidence, post-merge edits
+and bypasses separately. Leave uncertain outcomes unresolved until the
+original event or run proves the decision.
 
 ## What the hosted gate does not cover
 

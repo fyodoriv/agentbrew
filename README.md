@@ -575,11 +575,25 @@ and source directories for the modules you select. Select `skills` to update
 tracked skill sources. Select `mcp` to register managed memory.
 
 For example, `agentbrew sync --only commands` leaves the native Claude
-marketplace unchanged. A selection that includes hooks, MCP, or rules
-refreshes the complete native marketplace when plugins are installed.
-When a valid lock records zero installed plugins, the selection leaves
-native marketplace cleanup to a full sync. Every live sync refreshes
-the privacy redaction patterns.
+marketplace unchanged. On macOS and Linux, ordinary sync refreshes
+privacy redaction patterns before publishing selected plugin output.
+
+- `--only hooks` deploys declared plugin hooks and scripts.
+- `--only rules` adds the SessionStart handler for plugin rules.
+- `--only mcp` deploys plugin server entries and launchers.
+
+You can combine these names. A selection leaves plugin activation and
+unrelated output alone. Run `agentbrew sync` without a selection to
+register and enable new plugins, clean up stale output, or establish
+verified output receipts for an older marketplace. Full sync respects
+explicitly disabled plugins. Other platforms require a full sync for
+native plugin output.
+
+On macOS and Linux, sync and plugin changes share a publication lock.
+If a writer is active, wait for it to finish. If a run was interrupted,
+check `agentbrew status --json` for `nativePublication` and verify the
+prior output before recovery. Agentbrew preserves the record and
+refuses further publication while it exists.
 
 When an Agentfile is in effect (`--agentfile`, the global Agentfile, or a project Agentfile), the Agentfile decides the skill set. A plain `sync` installs the catalog recommended set only on a machine with no Agentfile; an Agentfile asks for it with `recommended: true`. A skill you remove from the Agentfile is pruned from its source on the next sync that includes skills.
 
@@ -696,6 +710,8 @@ configuration.
 
 ## Drift detection
 
+[S22](revamp/STORIES.md#seven-agent-check) checks whether Kimi Code enables global `memory`.
+
 A background scheduler (LaunchAgent / systemd / cron) runs `agentbrew fix` every 30 minutes. If an agent update or manual edit breaks your config, it auto-repairs. The same tick does these MCP checks:
 
 - It probes stdio and URL MCP servers through initialization plus `tools/list`. Each distinct server spec starts once, however many agents list it.
@@ -754,6 +770,8 @@ agentbrew status --ci --ignore-session-env  # for health checks run by an agent
 
 Every drift item ends with its fix (`— fix: <command>`). Each command run, sync, scheduled repair, and error also adds one content-free line to `~/.local/share/agentbrew/logs/events.jsonl` (`AGENTBREW_EVENTS=0` turns it off; the file is cut to its newest 1 MiB when it passes 2 MiB). These lines feed the anonymous [telemetry](#telemetry). See [`docs/observability.md`](docs/observability.md).
 
+**Instructions drift.** `instructions out of date` means the block between the `agentbrew:instructions` markers differs from what the next sync writes. The sync drops template sections whose headings your managed rules already have, including Agentfile rule layers. Status compares against that same text. `agentbrew sync` and `agentbrew status --fix` both deploy rules before instructions, so one pass clears this drift. An edit inside the block stays drift until the next sync.
+
 When the global CLI runs from a git checkout (for example after `npm link`), `agentbrew status` also checks that its `dist/` is current. Each build writes `dist/build-info.json` with the commit it came from. If the checkout later moved to a commit that changes `src/`, `templates/`, `package.json`, `package-lock.json`, or `tsup.config.ts`, status reports `CLI build: stale` with the rebuild command. `agentbrew sync` prints the same warning before its status line or any sync work. Sync help and invalid options do not run that status check. The warning needs a build that includes this check; rebuild an older CLI once to enable it. `agentbrew status --fix` rebuilds inside a Git checkout.
 
 For a standalone CLI copy, `status` warns when the build commit is missing. It can also compare a recorded commit with the saved `origin/main` in a known local Agentbrew checkout. The comparison uses local Git data and includes the hooks shipped with the CLI. Reinstall the copy through its original installation source. For a standard installation, see [Install Agentbrew](INSTALL.md).
@@ -795,52 +813,11 @@ lines only with `AGENTBREW_MEMORY_MAINTENANCE_TRACE=1`.
 
 ### MCP endpoint repair
 
-**Catalog version pins.** The catalog can pin an npm MCP package to an exact version (for example `tasks-mcp@0.10.2`). Then every sync rewrites to that version a floating copy in an agent's config (`tasks-mcp`, `tasks-mcp@latest`) and any exact pin older than the catalog's. An exact pin newer than the catalog's, a range, or a tag stays as you set it. To keep an older version, remove the server from agentbrew and manage it in that agent's own config.
-
-Sync changes only agents agentbrew manages (detected). For an agent it does not manage, such as VS Code Copilot without `~/.copilot`, `agentbrew status` prints an `Outdated pin` line with the exact one-line edit, and `status --json` lists it under `unmanagedOutdatedPins`; neither counts as drift.
-
-Every `agentbrew sync` sweeps each agent's JSON MCP config — the global block
-and every per-project block, including Claude Code's `projects.<path>.mcpServers`
-overrides — and applies three idempotent repairs:
-
-| Repair | What it fixes |
-|--------|---------------|
-| Prune unresolvable command | An entry whose absolute command or script path no longer exists, typically a deleted checkout. Servers agentbrew state owns are never pruned this way. |
-| Inject corporate CA | A server launched through `uv`, `uvx`, `pipx`, or `pip`, or proxied by `mcpm`, behind a TLS-inspecting proxy. Adds `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, and `UV_NATIVE_TLS=1`. Node runners are unaffected. |
-| Withdraw quarantined | An endpoint marked unusable in state — see below. |
-
-Set `AGENTBREW_CA_BUNDLE` to override CA discovery. The probe additionally
-installs the same bundle into its own process at runtime, so a remote HTTPS MCP
-is not reported as an outage just because Node ignores the system keychain.
+[How sync repairs endpoints](docs/user-stories/06-drift-detection.md#mcp-endpoint-repair).
 
 ### Remote HTTPS MCPs bypass mcpm
 
-A server whose `url` is HTTPS on a non-loopback host is written natively into
-every client's config, including the mcpm-managed intersection clients, and any
-leftover `mcpm_<name>` wrapper is removed. Two reasons, either sufficient:
-
-- **OAuth belongs to the client.** Remote MCPs such as Figma authenticate per
-  client and keep the token in that client's own credential store. mcpm cannot
-  run the consent flow on the client's behalf, so a proxied entry never becomes
-  authorized.
-- **mcpm's TLS stack is Python.** Behind a TLS-inspecting proxy, Python 3.13
-  verifies strictly and rejects the corporate root with `CERTIFICATE_VERIFY_FAILED:
-  Basic Constraints of CA cert not marked critical`, which no CA-bundle env var
-  works around.
-
-Loopback URLs are unaffected — local bridges keep flowing through mcpm.
-
-Codex gets the remote entry under `[mcp_servers.<name>]` in
-`~/.codex/config.toml`, with only the fields Codex accepts next to `url`:
-literal headers go to `http_headers`, a `${VAR}` header to `env_http_headers`,
-and `Authorization: Bearer ${VAR}` to `bearer_token_env_var`. Run
-`codex mcp login <name>` once for an OAuth server. Goose (YAML) is still
-read-only, so `agentbrew sync` reports a write error for goose on this path.
-
-If a Codex entry already has a native `http_headers_helper`, the native MCP
-update refuses changes to that entry's URL or Authorization settings and
-leaves the entry untouched. Preview applies the same check. Manage the helper
-and its endpoint in the Codex configuration that owns them.
+[OAuth and TLS settings](docs/user-stories/06-drift-detection.md#remote-https-mcps-bypass-mcpm).
 
 ### Servers the probe cannot authenticate
 

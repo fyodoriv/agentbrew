@@ -27,7 +27,13 @@ vi.mock("./state.js", async (original) => ({
   ...(await original<typeof import("./state.js")>()),
   loadState: vi.fn(() => null),
 }));
-vi.mock("./plugins/claude-native.js", () => ({ emitClaudeNative: vi.fn() }));
+const publishPayload = vi.hoisted(() => vi.fn());
+vi.mock("./plugins/claude-native.js", () => ({
+  emitClaudeNative: vi.fn((options?: { prepare?: () => void }) => {
+    options?.prepare?.();
+    publishPayload();
+  }),
+}));
 vi.mock("./plugins/leak-audit.js", () => ({ writeRedactPatterns: vi.fn() }));
 vi.mock("./sync-runner.js", () => ({
   autoSync: vi.fn(),
@@ -81,6 +87,7 @@ describe("native selection publication gate", () => {
     { only: "mcp", modules: ["mcp"], publish: true },
     { only: "rules", modules: ["rules"], publish: true },
     { only: " Commands , MCP ", modules: ["mcp", "commands"], publish: true },
+    { only: "hooks,commands,rules,hooks", modules: ["rules", "commands", "hooks"], publish: true },
     { only: undefined, modules: moduleNames, publish: true },
     { only: "mcp", modules: ["mcp"], publish: false, dryRun: true },
   ];
@@ -110,9 +117,29 @@ describe("native selection publication gate", () => {
     expect(writeRedactPatterns).toHaveBeenCalledTimes(dryRun ? 0 : 1);
     expect(emitClaudeNative).toHaveBeenCalledTimes(publish ? 1 : 0);
     if (publish) {
-      expect(emitClaudeNative).toHaveBeenCalledWith(...(only ? [{ skipEmptyPublication: true }] : []));
+      if (only) {
+        expect(emitClaudeNative).toHaveBeenCalledWith({
+          modules: modules.filter((name) => name !== "commands"),
+          prepare: writeRedactPatterns,
+        });
+        expect(writeRedactPatterns).toHaveBeenCalledBefore(publishPayload);
+      } else {
+        expect(emitClaudeNative).toHaveBeenCalledWith({ certifyFullOutput: true, prepare: writeRedactPatterns });
+      }
     }
   });
+});
+
+it("stops selected deployment if privacy preparation fails", async () => {
+  health.mockReturnValue([]);
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  vi.mocked(writeRedactPatterns).mockImplementationOnce(() => {
+    throw new Error("synthetic failure");
+  });
+  await buildProgram().parseAsync(["node", "test", "sync", "--only", "mcp"]);
+  expect(process.exitCode).toBe(1);
+  expect(publishPayload).not.toHaveBeenCalled();
+  expect(runSyncParallel).not.toHaveBeenCalled();
 });
 
 describe("sync preview and rollback options", () => {

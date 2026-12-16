@@ -18,6 +18,22 @@ check "foreground ok" 0 "pytest -q" false
 check "bg non-test ok" 0 "cargo build --release" true
 check "pytest-xdist word not matched" 0 "echo pytest-xdist" true
 
+# Quoted descriptions do not start suites or set limits (agentbrew#2001).
+check "quoted suite in commit" 0 'npm run build && git commit -m "fix pytest flake"' true
+check "quoted flag in test name" 2 'npm test -- -t "renders -x flag"' true
+check "quoted bats abort" 2 "bats -f 'accepts --abort here' tests" true
+check "quoted nextest example" 0 "echo 'cargo nextest run --nff'" true
+check "quoted flag after nextest" 2 "cargo nextest run && pytest -k 'uses --bail'" true
+
+check "quoted limit in comment" 2 "pytest # --bail" true
+check "heredoc suite" 0 "cat <<EOF
+pytest
+EOF" true
+check "quoted nextest limit value" 2 'cargo nextest run --max-fail "all"' true
+check "quoted nextest profile" 2 'cargo nextest run "--profile=ci"' true
+check "quoted nextest override" 0 'cargo nextest run -P ci "--fail-fast"' true
+check "quoted bail in nextest chain" 2 "cargo nextest run '--bail' && pytest" true
+
 # nextest stops on failure by default, but a profile can change that (agentbrew#2003).
 check "bg nextest default" 0 "cargo nextest run" true
 check "bg wrapped nextest" 0 "heavy-run cargo nextest run --workspace" true

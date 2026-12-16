@@ -12,13 +12,13 @@ afterEach(() => {
 });
 
 /** Run the lint in a scratch repo whose only hook script has `body`. */
-function lintHook(body: string): { status: number | null; stdout: string } {
+function lintHook(body: string, name = "fixture.sh"): { status: number | null; stdout: string } {
   const root = mkdtempSync(join(tmpdir(), "lint-security-"));
   roots.push(root);
   mkdirSync(join(root, "src"));
   mkdirSync(join(root, "hooks", "checks"), { recursive: true });
   mkdirSync(join(root, "hooks", "lib"));
-  writeFileSync(join(root, "hooks", "checks", "fixture.sh"), `#!/bin/bash\n${body}\n`);
+  writeFileSync(join(root, "hooks", "checks", name), `#!/bin/bash\n${body}\n`);
   const result = spawnSync("bash", [SCRIPT], { cwd: root, encoding: "utf8" });
   return { status: result.status, stdout: result.stdout };
 }
@@ -43,5 +43,24 @@ describe("lint-security.sh dash-pattern rule", () => {
     ["a variable without a leading dash", `RE='body'\ngrep -q "$RE" <<<"$CMD"`],
   ])("passes with %s", (_label, body) => {
     expect(lintHook(body).status).toBe(0);
+  });
+});
+
+describe("lint-security.sh fixture pipefail rule", () => {
+  it.each([
+    ["printf into grep -q", `if printf '%s' "$haystack" | grep -q -- "$needle"; then :; fi`],
+    ["echo into grep -q", `if echo "$ERR" | grep -q "WARN"; then :; fi`],
+    ["a negated printf pipe", `! printf '%s' "$out" | grep -qE 'x'`],
+  ])("fails on %s in a fixture", (_label, body) => {
+    const result = lintHook(body, "fixture.test.sh");
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain("'printf | grep -q' pipeline in hook fixtures");
+  });
+
+  it.each([
+    ["a here-string", `if grep -q -- "$needle" <<<"$haystack"; then :; fi`],
+    ["a comment naming the pattern", "# `printf | grep -q` SIGPIPEs the writer"],
+  ])("passes with %s in a fixture", (_label, body) => {
+    expect(lintHook(body, "fixture.test.sh").status).toBe(0);
   });
 });

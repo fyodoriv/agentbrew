@@ -36,7 +36,7 @@ assert_stderr_contains() {
   local label="$1"
   local needle="$2"
   local haystack="$3"
-  if printf '%s' "$haystack" | grep -q "$needle"; then
+  if grep -q "$needle" <<<"$haystack"; then
     PASS=$((PASS + 1))
   else
     FAIL=$((FAIL + 1))
@@ -66,7 +66,7 @@ TEST3_EXIT=$(echo "$TEST3_INPUT" | bash "$SCRIPT" 2>/dev/null; echo $?)
 TEST3_EXIT=$(echo "$TEST3_EXIT" | tail -1)
 assert_exit_code "Test 3 (staging title + staging url) exit" 0 "$TEST3_EXIT"
 TEST3_STDERR=$(echo "$TEST3_INPUT" | bash "$SCRIPT" 2>&1 1>/dev/null)
-if printf '%s' "$TEST3_STDERR" | grep -q "WARN"; then
+if grep -q "WARN" <<<"$TEST3_STDERR"; then
   FAIL=$((FAIL + 1))
   FAIL_DETAILS+=("Test 3 (staging title + staging url): unexpectedly warned")
 else

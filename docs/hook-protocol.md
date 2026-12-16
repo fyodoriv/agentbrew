@@ -923,6 +923,11 @@ listed in `~/.config/agent-gh-allowlist.txt` pass `gh pr create` and
   `${args[@]+"${args[@]}"}`, and add a fixture for the empty case. A test that sets `HOME`
   must first link the real `node` (`node -p process.execPath`) onto `PATH`,
   because Volta and asdf shims look for node under `HOME`.
+- Match text in a fixture with a here-string, `grep -q -- "$needle" <<<"$text"`,
+  not `printf '%s' "$text" | grep -q`. Under `set -o pipefail`, stock macOS
+  `grep -q` exits at the first match, `printf` gets SIGPIPE, and the assert
+  reads as "no match". Linux CI does not show it. `scripts/lint-security.sh`
+  rejects the pipe form in `*.test.sh` files.
 - Every bypass must be discoverable from the script header and the manifest's
   `bypassEnvVar`.
 - PRs that change high-impact agent artifacts must include same-PR deterministic

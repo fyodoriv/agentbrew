@@ -670,15 +670,16 @@ fn tests_adapt_to_production(cx: &Cx) -> Step<Decision> {
     let mut vars = Vars::default();
     let (tool, path) =
         edit_target(cx, &mut vars, "HOOK_BYPASS_TESTS_ADAPT_TO_PRODUCTION", &WRITE_EDIT, "Write|Edit")?;
-    if is_test_path(&path) {
+    let rooted = format!("/{path}");
+    if is_test_path(&rooted) || any_in(&rooted, &["/__mocks__/", "/mocks/", "/fixtures/", ".stories."]) {
         return Ok(vars.bypass(format!("{path} is a test file (out of scope)")));
     }
     if ends_in(&path, &DOC_ENDS) || path.ends_with(".lock") {
         return Ok(vars.bypass(format!("{path} not a code file")));
     }
     let text = new_text(cx, &vars, &tool, "no content")?;
-    // Each wrapper name in the script's pattern holds one of these.
-    if any_in(&text, &["ForTest", "__test", "Spy", "Until", "Mock"]) {
+    // Every wrapper or test branch the script can block contains one of these.
+    if any_in(&text, &["ForTest", "__test", "Spy", "Until", "NODE_ENV"]) {
         return fallback();
     }
     Ok(vars.allow("no test-accommodation wrappers in diff"))

@@ -343,6 +343,15 @@ counted before it is ported (agentbrew#1675).
   A hook in its week lets every call run, so start one for a hook that guards
   data or secrets only when the owner says yes.
 
+## Skill names
+
+When enabled, `skill-names-user-facing-verbs` blocks a Write or Edit that
+sets the `name:` field in `SKILL.md` to a name containing the whole term
+`workspace-bridge` or `domain-jargon`. For example, `workspace-bridge-mod`
+is blocked and `configure-workspace` is allowed. Set
+`SKILL_NAMES_JARGON_TERMS` to add terms separated by `|`. The defaults
+still apply.
+
 ## Home-folder searches
 
 `no-home-crawl` (PreToolUse on Bash, Grep, and Glob; opt-in) blocks a

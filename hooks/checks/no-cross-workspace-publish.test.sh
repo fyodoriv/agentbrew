@@ -101,6 +101,9 @@ assert_exit_code "linked worktree origin passes" 0 \
   "$(run_hook 'git -C ../linked push origin feat' CLAUDE_PROJECT_DIR="$WORKSPACE")"
 assert_exit_code "linked worktree upstream blocks" 2 "$(run_hook 'git -C ../linked push upstream feat')"
 assert_exit_code "independent repo with matching origin blocks" 2 "$(run_hook "git -C $OUTSIDE push origin main")"
+assert_exit_code "inherited Git directory cannot turn another repo into a linked checkout" 2 \
+  "$(run_hook "git -C $OUTSIDE push origin main" GIT_DIR="$WORKSPACE/.git")"
+assert_exit_code "outside a Git repository blocks" 2 "$(run_hook 'git -C .. push origin feat')"
 assert_exit_code "cd outside && git push blocks" 2 "$(run_hook "cd $OUTSIDE && git push")"
 assert_exit_code "git push to another repo with approval passes" 0 \
   "$(run_hook 'git push upstream feat/x' AGENT_PUBLIC_WRITE_APPROVAL='repo=other/app')"

@@ -84,11 +84,22 @@ origin_slug() {
   return 0
 }
 
-# inside_workspace DIR: DIR is the workspace root or below it.
+# inside_workspace DIR: workspace path or another checkout of the same repo.
 inside_workspace() {
-  local dir
+  local dir workspace_common dir_common
   dir="$(cd "$1" 2>/dev/null && pwd -P)" || return 1
-  [ "$dir" = "$WORKSPACE_ROOT" ] || [ "${dir#"$WORKSPACE_ROOT"/}" != "$dir" ]
+  if [ "$dir" = "$WORKSPACE_ROOT" ] || [ "${dir#"$WORKSPACE_ROOT"/}" != "$dir" ]; then
+    return 0
+  fi
+
+  # An inherited override can make unrelated directories look identical.
+  [ -z "${GIT_DIR:-}${GIT_COMMON_DIR:-}${GIT_WORK_TREE:-}" ] || return 1
+
+  # Linked worktrees share a common directory. Resolve relative Git paths
+  # in their own checkout before comparing directory identities.
+  workspace_common="$(git -C "$WORKSPACE_ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 1
+  dir_common="$(git -C "$dir" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 1
+  [ "$workspace_common" -ef "$dir_common" ]
 }
 
 # approved SLUG APPROVAL: the approval token names SLUG.

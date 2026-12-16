@@ -1083,7 +1083,10 @@ The opt-in hook `no-cross-workspace-publish` blocks three commands before the
 shell runs them: `gh pr create` to another repo, `gh repo fork`, and
 `git push` to a remote that is not the pushed repo's `origin`. It also blocks
 `gh pr create` and `git push` from a directory outside the workspace root
-(`$CLAUDE_PROJECT_DIR`, else the payload `cwd`).
+(`$CLAUDE_PROJECT_DIR`, else the payload `cwd`). Linked worktrees outside
+that path count as part of the workspace if Git reports the same common
+directory for both checkouts. An independent clone with the same `origin`
+still needs approval. The hook checks the target in linked worktrees too.
 
 To publish after the user approves the target in the current session, set
 `AGENT_PUBLIC_WRITE_APPROVAL` to a value that includes `repo=<owner/repo>`.

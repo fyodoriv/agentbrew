@@ -545,6 +545,15 @@ function mergeAgentfileDefaultModel(
   return changed;
 }
 
+/** Copy `aiderReadSkills` into state. Set-when-present, like `defaultModel`: an
+ *  Agentfile without the key keeps the machine's choice; `[]` clears it. */
+function mergeAgentfileAiderReadSkills(agentfile: { aiderReadSkills?: string[] }, state: AgentBrewState): boolean {
+  if (agentfile.aiderReadSkills === undefined) return false;
+  if (JSON.stringify(state.aiderReadSkills ?? []) === JSON.stringify(agentfile.aiderReadSkills)) return false;
+  state.aiderReadSkills = agentfile.aiderReadSkills;
+  return true;
+}
+
 /** Merge optional memory runtime toggle and discovered pack paths into state. */
 function mergeAgentfileMemory(
   agentfile: { memory?: { enabled?: boolean }; memoryPacks?: string[] },
@@ -816,6 +825,8 @@ export function applyAgentfile(
     previousRuleOwners !== JSON.stringify([state.agentfileRuleOwners, state.agentfileRuleHashes]);
   const excludedAgents = mergeAgentfileExcludeAgents(agentfile, state);
   const workStepsChanged = !options?.scopeAgentfileContent && dropLegacyWorkSteps(state);
+  const aiderReadSkillsUpdated =
+    preparesAgentfileContent(options, "instructions") && mergeAgentfileAiderReadSkills(agentfile, state);
   const memoryUpdated = mergeAgentfileMemory(agentfile, state, baseDir, preparesAgentfileContent(options, "mcp"));
   const agentfileSkillsChanged = pruneAgentfileSkills(agentfile, state, dryRun, quiet, options);
 
@@ -849,6 +860,7 @@ export function applyAgentfile(
     hooksUpdated ||
     excludedAgents.length > 0 ||
     defaultModelUpdated ||
+    aiderReadSkillsUpdated ||
     memoryUpdated ||
     agentfileSkillsChanged;
 

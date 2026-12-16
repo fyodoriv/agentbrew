@@ -194,6 +194,21 @@ interface ReconcilePlistResult {
   loaded: boolean;
   disabled: boolean;
   reloaded: boolean;
+  /** Why the job did not load: launchctl's error text, or a note that the job never appeared. */
+  error?: string;
+}
+
+/** launchctl's own error text: its stderr when it printed one, else the error message. */
+function launchctlErrorText(error: unknown): string {
+  const stderr = (error as { stderr?: unknown })?.stderr;
+  const text = typeof stderr === "string" || Buffer.isBuffer(stderr) ? String(stderr).trim() : "";
+  if (text) return text;
+  return error instanceof Error ? error.message.trim() : String(error);
+}
+
+/** The command that clears a disabled memory daemon label (for example after an endpoint safe mode). */
+export function memoryDaemonEnableCommand(): string {
+  return `launchctl enable gui/${userInfo().uid}/${MEMORY_AGENT_LABEL}`;
 }
 
 function reconcilePlist(
@@ -222,15 +237,26 @@ function reconcilePlist(
       loaded,
       disabled: false,
       reloaded: !wasLoaded && loaded,
+      ...(loaded ? {} : { error: `launchctl load exited 0, but ${label} did not appear in launchd` }),
     };
-  } catch {
+  } catch (error) {
     return {
       changed: contentChanged || !wasLoaded,
       loaded: false,
       disabled: false,
       reloaded: false,
+      error: launchctlErrorText(error),
     };
   }
+}
+
+/** The load error and clearing command for a daemon job that did not load; empty when it loaded. */
+function daemonLoadFailure(daemon: ReconcilePlistResult): { daemonLoadError?: string; daemonEnableCommand?: string } {
+  if (daemon.loaded) return {};
+  return {
+    daemonLoadError: daemon.error ?? "the memory daemon job did not load",
+    daemonEnableCommand: memoryDaemonEnableCommand(),
+  };
 }
 
 export function memoryLaunchAgentSupported(): boolean {
@@ -494,6 +520,10 @@ export function installMemoryLaunchAgents(): {
   changed?: boolean;
   daemonRestarted?: boolean;
   daemonLoaded?: boolean;
+  /** launchctl's error text when the daemon job did not load. */
+  daemonLoadError?: string;
+  /** The command that clears a disabled daemon label; set only when the daemon did not load. */
+  daemonEnableCommand?: string;
   maintainLoaded?: boolean;
   maintainDisabled?: boolean;
   maintainReloaded?: boolean;
@@ -570,6 +600,7 @@ export function installMemoryLaunchAgents(): {
     changed: daemon.changed || maintenance.changed,
     daemonRestarted: daemon.changed,
     daemonLoaded: daemon.loaded,
+    ...daemonLoadFailure(daemon),
     maintainLoaded: maintenance.loaded,
     maintainDisabled: maintenance.disabled,
     maintainReloaded: maintenance.reloaded,

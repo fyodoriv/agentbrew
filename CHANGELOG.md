@@ -62,6 +62,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `review-ask-reminder`, an opt-in PostToolUse hook for Claude Code. After a
+  plain `gh pr edit <n> --add-reviewer <login>` call, it reminds the agent to
+  check the request and draft the chat review ask. It never sends a message
+  (#822, #2052).
 - Automatic releases: after every check on `main` passes, the `Release on need`
   workflow tags and releases `main` when a `feat`, `fix`, `perf` or breaking
   commit landed since the last tag. It attaches the package build and the

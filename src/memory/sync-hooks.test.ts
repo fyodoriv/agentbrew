@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { AgentBrewState } from "../types.js";
+import { probeMemoryToolsList } from "./mcp-client.js";
 import { prepareMemoryForMcpSync } from "./sync-hooks.js";
 
 function state(enabled: boolean): AgentBrewState {
@@ -96,4 +97,62 @@ describe("prepareMemoryForMcpSync", () => {
       }),
     ).rejects.toThrow("shared memory MCP unavailable");
   });
+
+  it("does not kickstart a daemon whose tools/list is slow twice and then answers", async () => {
+    const daemon = slowToolsListFetch(2);
+    const kickstart = vi.fn();
+
+    await prepareMemoryForMcpSync(state(true), {
+      launchAgentSupported: () => true,
+      installLaunchAgents: () => ({ installed: true, changed: false }),
+      initializeHealthy: vi.fn(async () => true),
+      toolsListHealthy: async () =>
+        (await probeMemoryToolsList({ fetchImpl: daemon.fetchImpl, timeoutMs: 20, sleep: async () => {} })).ok,
+      waitUntilHealthy: vi.fn(async () => true),
+      kickstart,
+    });
+
+    expect(daemon.toolsListCalls()).toBe(3);
+    expect(kickstart).toHaveBeenCalledTimes(0);
+  });
+
+  it("still kickstarts once when tools/list never answers", async () => {
+    const daemon = slowToolsListFetch(Number.POSITIVE_INFINITY);
+    const kickstart = vi.fn();
+
+    await prepareMemoryForMcpSync(state(true), {
+      launchAgentSupported: () => true,
+      installLaunchAgents: () => ({ installed: true, changed: false }),
+      initializeHealthy: vi.fn(async () => true),
+      toolsListHealthy: async () =>
+        (await probeMemoryToolsList({ fetchImpl: daemon.fetchImpl, timeoutMs: 20, sleep: async () => {} })).ok,
+      waitUntilHealthy: vi.fn(async () => true),
+      kickstart,
+    });
+
+    expect(daemon.toolsListCalls()).toBe(3);
+    expect(kickstart).toHaveBeenCalledTimes(1);
+  });
 });
+
+/** A daemon whose first `slowToolsLists` tools/list calls hang until the client aborts. */
+function slowToolsListFetch(slowToolsLists: number) {
+  let toolsListCalls = 0;
+  const fetchImpl: typeof fetch = async (_input, init) => {
+    const payload = JSON.parse(String(init?.body)) as { method: string };
+    if (payload.method === "initialize") {
+      return new Response('{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{}}}', {
+        status: 200,
+      });
+    }
+    if (payload.method === "notifications/initialized") return new Response("", { status: 202 });
+    toolsListCalls += 1;
+    if (toolsListCalls <= slowToolsLists) {
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+      });
+    }
+    return new Response('{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"memory_search"}]}}', { status: 200 });
+  };
+  return { fetchImpl, toolsListCalls: () => toolsListCalls };
+}

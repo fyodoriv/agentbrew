@@ -82,6 +82,7 @@ const OWNER_WORKFLOW_HOOK_IDS = [
   "no-home-crawl",
   "git-script-guard",
   "tasks-md-lint-on-edit",
+  "review-ask-reminder",
 ];
 
 describe("usage-tip retirement", () => {

@@ -784,8 +784,11 @@ the task rules at delivery.
 
 `detached-start-needs-watch` blocks a Bash command that detaches a process
 without a watch. Run the command through the tool's `run_in_background: true`
-option, or check the child in the same call after starting it. Confirm a PID,
-lock, or log line before reporting that it started.
+option, or check the child in the same call after starting it. The hook
+recognizes `wait`, `pgrep`, and `kill -0` after `&&` and in shell conditions
+and loop bodies. For example, `worker & pid=$!; sleep 3 && kill -0 "$pid"`
+checks that the child is still running. A condition can skip the watch.
+Confirm a PID, lock, or log line before reporting that the child started.
 
 Text is not a detach. The hook ignores an `&` in a quoted-tag heredoc fed to
 an interpreter's stdin (`python3 - <<'EOF'`, also `node`, `perl`, `ruby`),
@@ -898,6 +901,28 @@ After three blocks in one session it allows, so nothing is trapped. Use
 `HOOK_BYPASS_OWNER_REVIEW_PR_NEEDS_ASK=1` to bypass it.
 Enable it in the hooks overlay `enabled:` list.
 
+## Remind to draft the review ask
+
+A review ask has two parts: the reviewers on the PR, and a chat message that
+asks them. `review-ask-reminder` (PostToolUse on Bash, Claude Code) adds a
+reminder after a plain `gh pr edit <n> --add-reviewer <login>` or
+`--add-reviewer=<login>` call. The reminder says to check the request with
+`gh pr view <n> --json reviewRequests`, then show the user a draft of the
+chat ask. It never sends a message and never blocks.
+
+The decision comes from `hooks/lib/review_ask_event.py`, which uses the
+bounded classifier in `hooks/lib/pr-command-target.py`. It reminds only for
+a `PostToolUse` event whose `tool_response.interrupted` is `false`. Claude
+Code sends a failed call to `PostToolUseFailure`, which this hook does not
+use ([hooks reference](https://code.claude.com/docs/en/hooks)). The reminder
+still asks the agent to check the request, so an unknown result is never
+reported as a success. Compound commands, shell expansions, quoted text,
+other flags and other `gh` commands stay silent. A missing Python stays
+silent. The reminder does not name the reviewer. MCP reviewer tools and a
+chat-channel setting are not covered yet (#822).
+Use `HOOK_BYPASS_REVIEW_ASK_REMINDER=1` to bypass it.
+Enable it in the hooks overlay `enabled:` list.
+
 ## Cross-workspace publishing
 
 The opt-in hook `no-cross-workspace-publish` blocks three commands before the
@@ -962,6 +987,12 @@ listed in `~/.config/agent-gh-allowlist.txt` pass `gh pr create` and
     150-byte line (such as bash 3.2's `fork: retry` warning when the Mac is
     out of processes) made the old assert fail in 279 of 300 runs. The
     here-string form failed 0 of 100 runs under load 50 to 230.
+  - A POSIX `sh` library has no here-string. Count matches with `grep -c`
+    instead: it reads all input, so the writer never gets SIGPIPE.
+    `hooks/lib/strip-agent-attribution.sh` does this in
+    `_agent_attr_text_matches` (#2220). A `# pipefail-ok` note does not make
+    a `printf | grep -q` pipe safe: `printf` is the writer that gets SIGPIPE.
+    Keep that file the same as the dotfiles copy.
 - Every bypass must be discoverable from the script header and the manifest's
   `bypassEnvVar`.
 - PRs that change high-impact agent artifacts must include same-PR deterministic

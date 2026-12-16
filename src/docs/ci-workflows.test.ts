@@ -140,6 +140,28 @@ describe("hosted workflows", () => {
     expect(tap?.run).not.toMatch(/\|\| true/);
   });
 
+  it("the release workflow finishes the newest release when a later push needs no release", () => {
+    const text = workflows.find((w) => w.name === RELEASE)?.text ?? "";
+    type Step = { id?: string; name?: string; if?: string; run?: string };
+    const { jobs } = load(text) as { jobs: Record<string, { steps: Step[] }> };
+    const steps = jobs.release?.steps ?? [];
+    const plan = steps.find((step) => step.id === "plan")?.run ?? "";
+    // A plan that names the newest release for repair turns on the archive
+    // and tap steps for it, never the build, tag or publish steps.
+    const repair = plan.slice(plan.indexOf('if [ "$(field repair)" = true ]'), plan.indexOf("elif"));
+    expect(repair).toContain("needed=true");
+    expect(repair).toContain("release=false");
+    // A tag without a GitHub Release fails loudly instead of skipping green.
+    expect(repair).toContain("exit 1");
+    expect(plan).toContain("-e '^repair='");
+    // The tap step says whether the agentbrew-hook formula is behind, before
+    // the agentbrew formula write can fail.
+    const tap = steps.find((step) => step.id === "tap")?.run ?? "";
+    expect(tap.indexOf("release-on-need.mjs tap-behind")).toBeGreaterThan(-1);
+    expect(tap.indexOf("tap-behind")).toBeLessThan(tap.indexOf("release-on-need.mjs tap "));
+    expect(tap.indexOf('echo "hook_tap=false"')).toBeLessThan(tap.indexOf("exit 0"));
+  });
+
   it("the release workflow ships agentbrew-hook: one archive per formula platform, then the tap formula", async () => {
     // @ts-expect-error -- plain ESM script without type declarations
     const { PLATFORMS } = await import("../../scripts/agentbrew-hook-formula.mjs");
@@ -167,6 +189,7 @@ describe("hosted workflows", () => {
       version: "${{ steps.plan.outputs.version }}",
       tag: "${{ steps.plan.outputs.tag }}",
       hook_build: "${{ steps.hook.outputs.build }}",
+      hook_tap: "${{ steps.tap.outputs.hook_tap }}",
     });
     // The release job says whether an archive is missing. It runs on `needed`
     // (a rerun included), after the release exists and before the tap step,
@@ -211,10 +234,11 @@ describe("hosted workflows", () => {
 
     const formula = jobs["hook-formula"] as Job;
     expect(formula.needs).toEqual(["release", "hook-binaries"]);
-    // It runs when the release exists, also when the build job was skipped
-    // because every archive was there. A failed build stops it.
+    // It runs when the release exists and an archive was built, or the tap
+    // check did not say the tap is current. A push after a complete release
+    // starts no extra job. A failed build stops it.
     expect(formula.if).toBe(
-      "${{ !cancelled() && needs.release.outputs.hook_build != '' && needs.hook-binaries.result != 'failure' }}",
+      "${{ !cancelled() && needs.release.outputs.hook_build != '' && needs.hook-binaries.result != 'failure' && (needs.release.outputs.hook_build == 'true' || needs.release.outputs.hook_tap != 'false') }}",
     );
     expect(formula.permissions).toEqual({ contents: "read" });
     const download = formula.steps.find((step) => step.name === "Download the published agentbrew-hook archives");

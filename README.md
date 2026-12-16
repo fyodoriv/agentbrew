@@ -1397,9 +1397,8 @@ GitHub Actions releases `main` on its own when a release is needed
 - **Output**: an annotated tag, a GitHub Release with notes from commit subjects, and the
   `npm pack` build attached. The build takes its version from the tag; nothing is committed to `main`.
 - **Homebrew**: with the `HOMEBREW_TAP_TOKEN` secret set, the job writes `Formula/agentbrew.rb`
-  in `fyodoriv/homebrew-tap`, and creates it on the first release. The formula pins the
-  published asset's `sha256`. A failed tap write fails the job. Without the secret (a fork, say),
-  the job prints a notice and still succeeds.
+  in `fyodoriv/homebrew-tap`, pinned to the published asset's `sha256`. A failed tap write
+  fails the job. Without the secret (a fork, say), it prints a notice and succeeds.
 - **agentbrew-hook**: two more jobs ship the [native hook entry point](docs/hook-protocol.md#native-entry-point).
   One builds its archive on each platform (macOS on Apple silicon, Linux on x86-64) and attaches it to the release.
   The other writes `Formula/agentbrew-hook.rb` to the tap from the published archives, so
@@ -1408,12 +1407,9 @@ GitHub Actions releases `main` on its own when a release is needed
   without it, sync keeps the `bash` commands.
 - **npm**: not published. npm stays frozen until the Homebrew install works.
 
-Run it by hand: `gh workflow run release-on-need.yml --ref main`. A re-run is safe: it
-finishes a half-done release, does not publish a release twice, and retries a failed
-Homebrew formula write (an up-to-date formula is left alone). It also retries a failed
-`agentbrew-hook` upload, and never replaces an archive that is already attached.
-A new run repairs a release only while `main`'s head is still the released commit.
-After that, re-run the failed jobs of the release's own workflow run.
+Run it by hand: `gh workflow run release-on-need.yml --ref main`. A run never publishes
+twice, replaces an attached archive, or lowers a tap formula's version. A run with no new
+release finishes the newest one, so a half-done release repairs itself on the next push.
 The rules live in `scripts/release-on-need.mjs` (tests: `src/release-on-need.test.ts`).
 
 See [AGENTS.md](AGENTS.md) for repo layout and editing rules.

@@ -1178,9 +1178,12 @@ Two jobs of the release workflow ship it, after the GitHub Release exists:
   formula text comes from `scripts/agentbrew-hook-formula.mjs`. A missing
   platform archive or a tap error fails the job.
 
-To retry a failed upload or tap write, re-run the failed jobs of that
-workflow run. A new run also repairs it, but only while `main`'s head is
-still the released commit. See the README "Releases" section.
+A failed upload or tap write is retried by a re-run of the failed jobs, or
+by the next run on `main`: a run with no new release to make finishes the
+newest release. `scripts/release-on-need.mjs tap-behind` tells whether the
+tap still needs this agentbrew-hook version, so a push after a complete
+release starts no formula job. A tap write never lowers the tap's version.
+See the README "Releases" section.
 
 ## Adding a hook
 

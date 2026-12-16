@@ -538,8 +538,21 @@ prompts, keyed by every file the prompt script reads; and
 transcript only grows, so the next Stop reuses those rows when the 4 KB
 before that size are unchanged and the new bytes hold no judge, overseer,
 `/goal`, notification, SendMessage, agent-id, or tool-use text; it then
-reads only the runner's model from them. Each cache gives the same result
-as none. Delete them to force a full check. While a judge with its exact official prompt
+reads only the runner's model from them.
+
+After consensus, `<session>.panelcache` stores the lowest score and a
+digest. On the next Stop the hook still checks the live state, waits and
+round approvals. One Perl process checks the digest against the prompt
+key (including calibration), parsed rows, scoring settings, hook and
+overseer sources, score history and saved score. A mismatch runs the
+full panel checks again. Blocks are never cached. Delete the session
+caches to force a fresh check.
+
+To time a passing panel after filler turns, run
+`heavy-run --exclusive bash hooks/checks/goal-judges-before-stop.test.sh --bench`.
+The benchmark checks the consensus log for each timed Stop.
+
+While a judge with its exact official prompt
 runs in the background it allows up to 10 times and rewrites a met result
 line to `in progress (waiting on N judge(s) ...)`; if it cannot rewrite it,
 it blocks. The state token ignores `Goal result` lines in the session's own

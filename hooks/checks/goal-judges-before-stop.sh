@@ -137,7 +137,7 @@
 # the contract, goal-state.sh keeps per-file hashes (`.statecache-*`) and
 # passed rubric floors (`.floorcache`); this hook keeps the canonical judge
 # prompts (`.canoncache`) and the jq rows (`.rowscache`, see parse() below).
-# Each key covers every input, so each cache gives the same result as none.
+# A passing panel (.panelcache) is reused only after its inputs match again.
 #
 # **Path to the bar** (issue #1404): a judge under the bar ends its report
 # with a "Path to <min>:" section, a numbered fix list that the overseer
@@ -429,6 +429,7 @@ RUBRIC_SHAS=""
 # judge file, the judge folder, the state token, HOME, and the bar. The hash is taken
 # after the prompts are built, so a hit also means the build would write no
 # paths file.
+CANON_KEY=""
 CANON_CACHE="$STATE_DIR/$SESSION_ID.canoncache"
 canon_key() {
   # shellcheck disable=SC2016 # a Perl program, not shell
@@ -451,11 +452,12 @@ canon_cached() {
 "; done; } <"$CANON_CACHE" 2>/dev/null || return 1
   want="$(canon_key)"
   [ -n "$want" ] && [ "$k" = "$want" ] && [ -n "$cj" ] || return 1
-  NOW_CONTRACT="$nc"; CANON="$cj"; RUBRIC_SHAS="$rs"
+  CANON_KEY="$want"; NOW_CONTRACT="$nc"; CANON="$cj"; RUBRIC_SHAS="$rs"
 }
 canon_save() {
   local k tmp="$CANON_CACHE.tmp.$$"
   k="$(canon_key)"; [ -n "$k" ] || return 0
+  CANON_KEY="$k"
   { printf '%s\n%s\n%s\n%s' "$k" "$NOW_CONTRACT" "$CANON" "$RUBRIC_SHAS" >"$tmp" && mv -f "$tmp" "$CANON_CACHE"; } 2>/dev/null ||
     rm -f "$tmp" 2>/dev/null || true
 }
@@ -539,6 +541,37 @@ if [ -n "$TRANSCRIPT" ] && grep -qi 'approve' "$TRANSCRIPT" 2>/dev/null; then
       (capture("^approve (?<n>[0-9]+) more (judge )?rounds?") | ($base + (.n | tonumber)))
   ' 2>/dev/null | sort -n | tail -1 || true)"
   case "$APPROVED" in "" | *[!0-9]*) ;; *) [ "$APPROVED" -gt "$ROUNDS" ] && ROUNDS="$APPROVED" ;; esac
+fi
+
+# A passing panel is deterministic once parse, the wait check and owner
+# approvals have run. Validate it in one Perl process (#2177). CANON_KEY
+# already covers the state, contract, owner, frozen paths, bar and whole
+# judge files (including calibration). ROWS includes the runner, reports,
+# rulings and earlier rounds. Bind the score too, so corruption misses.
+PANEL_CACHE="$STATE_DIR/$SESSION_ID.panelcache"
+panel_digest() {
+  [ -n "$CANON_KEY" ] && [ -n "$ROWS" ] && [ -n "$1" ] || return 1
+  # shellcheck disable=SC2016 # a Perl program, not shell
+  perl -MDigest::SHA -e 'use strict;
+    my $d = Digest::SHA->new(256);
+    for my $file (splice @ARGV, 0, 4) {
+      open my $fh, "<:raw", $file or exit 1;
+      $d->addfile($fh); $d->add("\0");
+    }
+    $d->add(join("\0", @ARGV), "\0");
+    $d->addfile(\*STDIN);
+    print $d->hexdigest;' "${BASH_SOURCE[0]}" "$LIB_REAL/goal-overseer-prompt.sh" \
+    "$LIB_REAL/goal-judge-path.awk" "$HISTORY" "$CANON_KEY" "$NOW_CONTRACT" "$JUDGES" \
+    "$RUBRIC_SHAS" "$MODELS" "$ALLOWED" "$ROUNDS" "$FOCUSED" "$SLACK" "$1" <<<"$ROWS" 2>/dev/null
+}
+allow_consensus() {
+  rm -f "$COUNTER" "$WAITS" "$FALLBACK" 2>/dev/null || true
+  verdict_allow "$HOOK_ID" "${ENDED_NOTE}judge consensus: $NJ judges, lowest $1/10, state $TOKEN"
+}
+if [ -z "$PROBLEMS" ] && [ "$RUNNING" = 0 ] && [ -f "$PANEL_CACHE" ] &&
+  read -r key low <"$PANEL_CACHE" && [ -n "$key" ] &&
+  want="$(panel_digest "$low")" && [ "$key" = "$want" ]; then
+  allow_consensus "$low"
 fi
 
 # Rounds, frozen judge set, and frozen rubrics, from this goal's judge prompts.
@@ -747,15 +780,23 @@ PLAIN="${PROBLEMS//$SEP/; }"
 
 # Score history: every official verdict of this goal, failing rounds and older
 # states included, one line per tool_use id, so the pass rate is a fair base rate.
-printf '%s\n' "$ROWS" | awk -F'\t' '$1 == "V" && $11 == "1" && !seen[$2]++' | while IFS=$'\t' read -r _ tid hj hs _ hst hm _; do
+history_ok=1
+while IFS=$'\t' read -r _ tid hj hs _ hst hm _; do
+  [ -n "$tid" ] || continue
   grep -qF -- "	$tid	" "$HISTORY" 2>/dev/null && continue
   rs="$(printf '%s' "$RUBRIC_SHAS" | awk -v j="$hj" '$1==j && !d {print $2; d=1}')"
-  { printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%F)" "$tid" "$SESSION_ID" "$hj" "$rs" "$hst" "$hm" "$hs" >>"$HISTORY"; } 2>/dev/null || true
-done
+  { printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%F)" "$tid" "$SESSION_ID" "$hj" "$rs" "$hst" "$hm" "$hs" >>"$HISTORY"; } 2>/dev/null || history_ok=0
+done <<<"$(awk -F'\t' '$1 == "V" && $11 == "1" && !seen[$2]++' <<<"$ROWS")"
 
 if [ -z "$PROBLEMS" ]; then
-  rm -f "$COUNTER" "$WAITS" "${TMPDIR:-/tmp}/goal-judges-$(id -u).$SESSION_ID.judgeblocks" 2>/dev/null || true
-  verdict_allow "$HOOK_ID" "${ENDED_NOTE}judge consensus: $NJ judges, lowest $LOWEST/10, state $TOKEN"
+  # Hash after the history append. A missing or edited history needs the
+  # normal recording pass again. Cache failures never decide a verdict.
+  if [ "$history_ok" = 1 ] && [ "$RUNNING" = 0 ] && key="$(panel_digest "$LOWEST")"; then
+    tmp="$PANEL_CACHE.tmp.$$"
+    { printf '%s %s\n' "$key" "$LOWEST" >"$tmp" && mv -f "$tmp" "$PANEL_CACHE"; } 2>/dev/null ||
+      rm -f "$tmp" 2>/dev/null || true
+  fi
+  allow_consensus "$LOWEST"
 fi
 
 blocks="$(count "$COUNTER")"; b2="$(count "$FALLBACK")"; [ "$b2" -gt "$blocks" ] && blocks="$b2"

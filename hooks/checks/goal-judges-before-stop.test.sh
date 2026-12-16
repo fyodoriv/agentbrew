@@ -1255,10 +1255,31 @@ goal crw "Goal result: met (3/3 met)"; panel crw 9 9 9
 expect "a passing panel allows (cold caches)" 0 "$(run crw)"
 check "the hook writes a rows cache and a prompt cache" test -s "$RUN_GOAL_STATE_DIR/crw.rowscache" -a -s "$RUN_GOAL_STATE_DIR/crw.canoncache"
 filler crw; expect "a Stop after a turn with no judge rows reuses the rows and allows" 0 "$(run crw)"
+# A hit must skip the per-judge loop and overseer rebuild, but still
+# clear the block counter and log the same score.
+filler crw
+echo 1 >"$RUN_GOAL_STATE_DIR/crw.judgeblocks"
+jq -cn --arg p "$ROOT/crw.jsonl" '{session_id:"crw",transcript_path:$p}' |
+  bash -x "$SCRIPT" 2>"$ROOT/warm.trace"
+expect "the warm panel allows" 0 "$?"
+check "the warm panel clears the counter" test ! -e "$RUN_GOAL_STATE_DIR/crw.judgeblocks"
+check "the warm panel reports the original score" grep -q 'judge consensus: 3 judges, lowest 9/10' "$ROOT/warm.trace"
+expect "the warm panel skips shell scoring and the overseer build" 0 "$(grep -Ec '^[+]+ (score_round |bash .*goal-overseer-prompt.sh )' "$ROOT/warm.trace")"
+expect "a stricter model requirement invalidates consensus" 2 "$(run crw RUN_GOAL_JUDGE_MODELS=3)"
+expect "restoring the requirement allows again" 0 "$(run crw)"
+history="$RUN_GOAL_STATE_DIR/goal-judge-history.tsv"
+: >"$history"
+expect "a missing history is rebuilt on a warm Stop" 0 "$(run crw)"
+expect "the history has every official score again" 3 "$(wc -l <"$history" | tr -d ' ')"
 filler crw claude-sonnet-5-5; run crw >/dev/null
 check "a reused parse still reads the runner's model from the new rows" grep -qx $'T\tsonnet' "$RUN_GOAL_STATE_DIR/crw.rowscache"
 judge crw ja 9 sonnet
 expect "a judge call appended after the cached parse is read (a re-roll blocks)" 2 "$(run crw)"
+
+goal caledit "Goal result: met"; panel caledit 9 9 9
+expect "a panel passes before a calibration edit" 0 "$(run caledit)"
+calibrate caledit ja 6
+expect "a conflicting calibration invalidates the pass even on the same state" 2 "$(run caledit)"
 
 goal crr "Goal result: met (3/3 met)"; panel crr 9 9 9
 expect "a passing panel allows before a rewrite" 0 "$(run crr)"

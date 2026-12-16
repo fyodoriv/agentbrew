@@ -1148,6 +1148,9 @@ hook run when Claude Code has a shorter `PATH` than your shell.
 - **Dotfiles:** sync routes a direct `~/.config/dotfiles/hooks/<id>.sh`
   command (or its absolute path) through `run-dotfiles` only if the binary
   lists it in `--help`. With an older binary the script still runs directly.
+  `agentbrew hooks verify` names the binary and suggests
+  `brew upgrade agentbrew-hook` once. This note leaves the exit code and
+  JSON output unchanged. It does not trigger scheduled repair.
 - **No binary:** sync writes `bash <scripts folder>/<id>.sh`, as before. No
   hook is lost.
 - **Binary installed or removed later:** `agentbrew hooks verify` reports each

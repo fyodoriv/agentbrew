@@ -51,6 +51,8 @@ describe("lint-security.sh fixture pipefail rule", () => {
     ["printf into grep -q", `if printf '%s' "$haystack" | grep -q -- "$needle"; then :; fi`],
     ["echo into grep -q", `if echo "$ERR" | grep -q "WARN"; then :; fi`],
     ["a negated printf pipe", `! printf '%s' "$out" | grep -qE 'x'`],
+    ["-q after another flag", `printf '%s' "$1" | grep -F -q 'in progress'`],
+    ["grep --quiet", `echo "$ERR" | grep -E --quiet 'WARN'`],
   ])("fails on %s in a fixture", (_label, body) => {
     const result = lintHook(body, "fixture.test.sh");
     expect(result.status).toBe(1);

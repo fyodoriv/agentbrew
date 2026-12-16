@@ -950,7 +950,18 @@ listed in `~/.config/agent-gh-allowlist.txt` pass `gh pr create` and
   not `printf '%s' "$text" | grep -q`. Under `set -o pipefail`, stock macOS
   `grep -q` exits at the first match, `printf` gets SIGPIPE, and the assert
   reads as "no match". Linux CI does not show it. `scripts/lint-security.sh`
-  rejects the pipe form in `*.test.sh` files.
+  rejects the pipe form in `*.test.sh` files, with `-q` anywhere in the flags
+  or as `--quiet`.
+  - The race needs text over `PIPE_BUF` (512 bytes on macOS). The kernel then
+    takes the text in more than one write, and `grep` can exit between them.
+    Text of 512 bytes or less goes in one write and never fails.
+  - This caused the missing stderr line in #2096 and #2143. The
+    `tests-adapt-to-production` block message is 698 bytes, so the old assert
+    failed in 10 of 10 runs. The `comment-proportionality` warning is
+    383 bytes, so it failed only when the hook stderr got one more line. One
+    150-byte line (such as bash 3.2's `fork: retry` warning when the Mac is
+    out of processes) made the old assert fail in 279 of 300 runs. The
+    here-string form failed 0 of 100 runs under load 50 to 230.
 - Every bypass must be discoverable from the script header and the manifest's
   `bypassEnvVar`.
 - PRs that change high-impact agent artifacts must include same-PR deterministic

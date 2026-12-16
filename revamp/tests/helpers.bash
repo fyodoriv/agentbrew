@@ -1868,15 +1868,36 @@ story_S09() {
   done
 }
 
+# Read one settings snapshot. Match sync's native and fallback commands
+# (src/hooks/native-entry.ts), never a mention in another tool's inline shell.
+# Print only counts, even for commands containing newlines.
+claude_hook_counts() {
+  jq -er '
+    def binary: "^(?:(?:[A-Za-z0-9_/.+@:-]*/)?agentbrew-hook|\u0027/[^\\n]*/agentbrew-hook\u0027)";
+    def script: "^(?:bash )?(?:~|/[^\\n]*|[$]HOME)/";
+    # Only the direct scripts documented in STORIES.md have an exemption.
+    def direct_dotfiles:
+      split("/") | last | IN("block-dangerous-git.sh", "require-heavy-run.sh", "block-local-tests.sh",
+        "prepend-endpoint-path.sh", "session-endpoint-path.sh", "block-tasks-md-edit.sh");
+    [.hooks // {} | .[][] | .hooks[]? | select((.type // "command") == "command")
+      | .command // empty
+      | if test(binary + " run [A-Za-z0-9][A-Za-z0-9_-]*\\z") then true
+        elif test(binary + "(?:\\s|\\z)") then false
+        elif test(script + "\\.claude/codeassist/hooks-scripts/[^/]+\\.sh\\z") then false
+        elif test(script + "\\.config/dotfiles/hooks/[^/]+\\.sh\\z") and (direct_dotfiles | not) then false
+        else empty end]
+    | [length, (map(select(.)) | length)] | @tsv' "$HOME_DIR/.claude/settings.json"
+}
+
 story_S10() {
-  local cfg="$HOME_DIR/.claude/settings.json" cmds total other out ms
+  local cfg="$HOME_DIR/.claude/settings.json" counts total native other out ms
   [ -r "$cfg" ] || { incomplete "cannot read $cfg"; return; }
-  cmds="$(jq -r '.hooks // {} | to_entries[] | .value[] | .hooks[]? | .command // empty' "$cfg" 2>&1)" \
-    || { red "Claude hook settings cannot be parsed: $(last_line "$cmds")"; return; }
-  total="$(grep -c . <<<"$cmds")"
-  [ "$total" -gt 0 ] || { red "no Claude hook commands found"; return; }
-  other="$(grep -vc 'agentbrew-hook' <<<"$cmds")"
-  [ "$other" -eq 0 ] || { red "$other of $total Claude hook commands do not run agentbrew-hook"; return; }
+  counts="$(claude_hook_counts 2>&1)" \
+    || { red "Claude hook settings cannot be parsed: $(last_line "$counts")"; return; }
+  read -r total native <<<"$counts"
+  [ "$total" -gt 0 ] || { red "no eligible Claude hook commands found"; return; }
+  other=$((total - native))
+  [ "$other" -eq 0 ] || { red "$other of $total eligible Claude hook commands do not run agentbrew-hook"; return; }
   command -v agentbrew-hook >/dev/null 2>&1 || { red "agentbrew-hook is not on PATH"; return; }
   out="$(agentbrew-hook bench --fixtures --json 2>&1)" || { red "agentbrew-hook bench failed: $(last_line "$out")"; return; }
   ms="$(jq -r '.median_ms | numbers' <<<"$out" 2>/dev/null)"
@@ -2138,7 +2159,7 @@ report_receipt() { # -> the receipt as one JSON line, or a RED or INCOMPLETE rea
   j="$(jq -c . "$DAILY_REPORT" 2>/dev/null)" && [ -n "$j" ] || { incomplete "the daily report receipt is empty or not valid JSON"; return; }
   jq -e --arg want "$DAILY_REPORT_URL" '.url | type == "string" and test("^https://claude\\.ai/(code/)?artifact/[A-Za-z0-9_-]{6,}$")
     and ($want == "" or . == $want)' <<<"$j" >/dev/null || { red "the daily report receipt does not name the private report page"; return; }
-  jq -e '.pivots_first == true' <<<"$j" >/dev/null || { red "the daily report does not put pivot items first"; return; }
+  jq -e '.pivots_first == true' <<<"$j" >/dev/null || { red "the daily report receipt must set pivots_first to true"; return; }
   jq -e '.prs | type == "array" and all(type == "object" and (.repo | type == "string" and test("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"))
     and (.number | type == "number" and . > 0 and floor == .))' <<<"$j" >/dev/null || { red "the daily report receipt has no valid prs list"; return; }
   jq -e '.published as $pub | ($pub | fromdateiso8601) as $p | (.history | type == "array")
@@ -2146,7 +2167,15 @@ report_receipt() { # -> the receipt as one JSON line, or a RED or INCOMPLETE rea
     || { red "the daily report receipt has no valid published time and history"; return; }
   [ -n "$DAILY_REPORT_URL" ] && [ -n "${REVAMP_DAILY_REPORT_READER:-}" ] || { incomplete "configure the private page and publication reader: set REVAMP_DAILY_REPORT_URL and REVAMP_DAILY_REPORT_READER in $REVAMP_SETTINGS"; return; }
   page="$("$REVAMP_DAILY_REPORT_READER" "$DAILY_REPORT_URL")" || { incomplete "could not read the published page"; return; }
-  jq -se --argjson receipt "$j" 'length == 1 and (.[0] | .url == $receipt.url and .published == $receipt.published)' <<<"$page" >/dev/null || { red "page publication differs from receipt"; return; }
+  # Allow the same save-to-receipt interval as read-report.py for any reader.
+  jq -se --argjson receipt "$j" '
+    length == 1 and (.[0] | .url == $receipt.url and
+      ((.published | fromdateiso8601) as $saved |
+       (($receipt.published | fromdateiso8601) - $saved) as $gap |
+       ($saved | todateiso8601) == .published and $gap >= 0 and $gap <= 1800))
+  ' <<<"$page" >/dev/null 2>&1 || { red "page publication differs from receipt"; return; }
+  jq -e --argjson receipt "$j" '.pivots_first == $receipt.pivots_first' <<<"$page" >/dev/null || { red "page pivots_first differs from receipt"; return; }
+  jq -e --argjson receipt "$j" '.prs == $receipt.prs' <<<"$page" >/dev/null || { red "page prs differs from receipt"; return; }
   printf '%s\n' "$j"
 }
 story_S20() {

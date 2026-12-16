@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Append one or more evals to a skill's evals.json with the next free id.
+// Write separate run-goal cases. Other skills use the next free numeric id.
 //
 // The next id is one more than the highest numeric id in the working file and
 // in the same file on the base ref, so a branch does not reuse an id that
@@ -15,8 +15,9 @@
 //   Any id in the input is replaced. Prints the assigned ids.
 
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { compareHistory, evalEntries } from "./lint-eval-history.mjs";
 
 function usage(message) {
@@ -72,10 +73,24 @@ function appendText(text, additions) {
   return `${text.slice(0, cut)},\n${body}${text.slice(cut)}`;
 }
 
-function main() {
-  const { target, input, base } = parseArgs(process.argv.slice(2));
-  const text = readFileSync(target, "utf8");
-  const current = evalEntries(text);
+function writeCases(target, current, incoming) {
+  const dir = join(dirname(target), "cases");
+  const ids = new Set(current.map((entry) => entry?.id));
+  const cases = incoming.map(({ id: _ignored, ...fields }) => {
+    const id = createHash("sha256").update(JSON.stringify(fields)).digest("hex").slice(0, 24);
+    const path = join(dir, `${id}.json`);
+    if (ids.has(id) || existsSync(path)) usage(`duplicate case ${id}`);
+    ids.add(id);
+    return { path, entry: { id, ...fields } };
+  });
+  mkdirSync(dir, { recursive: true });
+  for (const { path, entry } of cases) {
+    writeFileSync(path, `${JSON.stringify(entry, null, 2)}\n`, { flag: "wx" });
+    console.log(`add-eval: ${path}: added id ${entry.id}`);
+  }
+}
+
+function readEntries(input) {
   let raw;
   try {
     raw = JSON.parse(readFileSync(input === "-" ? 0 : input, "utf8"));
@@ -85,6 +100,19 @@ function main() {
   const incoming = Array.isArray(raw) ? raw : [raw];
   if (incoming.length === 0 || incoming.some((entry) => !entry || typeof entry !== "object" || Array.isArray(entry))) {
     usage("each new eval must be a JSON object");
+  }
+  return incoming;
+}
+
+function main() {
+  const { target, input, base } = parseArgs(process.argv.slice(2));
+  const text = readFileSync(target, "utf8");
+  const current = evalEntries(text);
+  const incoming = readEntries(input);
+  const skillDir = dirname(dirname(resolve(target)));
+  if (basename(skillDir) === "run-goal") {
+    writeCases(target, current, incoming);
+    return;
   }
 
   const numeric = [...current.map((entry) => entry?.id), ...baseIds(target, base)].filter(Number.isInteger);

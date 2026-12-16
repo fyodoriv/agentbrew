@@ -123,7 +123,7 @@ is_test_evidence_path() {
 is_eval_evidence_path() {
   local path="$1"
   case "$path" in
-    evals/evals.json|*/evals/evals.json|agent-artifact-evals/*)
+    evals/evals.json|*/evals/evals.json|skill-plugins/workflow/run-goal/evals/cases/*.json|agent-artifact-evals/*)
       return 0
       ;;
     *)

@@ -99,7 +99,7 @@ PostHog holds only those five sends (read on 2026-12-13). So the four weeks befo
 
 | Story | Theory (we believe…) | Gauge | Baseline | Success | Pivot |
 |---|---|---|---|---|---|
-| S01 | an undo tag in every repo makes the revamp safe to start | `undo_tags_on_origin` | 3 (P1) | ≥ 4 (of 4) | < 4 when M1 ends: M1 stays open (owner decision 2026-12-07: repair the dotfiles root commit first, never accept 3) |
+| S01 | an undo tag in every repo makes the revamp safe to start | `undo_tags_on_origin` | 3 (P1) | ≥ 4 (of 4) | < 4 when M1 ends: M1 stays open until all four repos have the undo tag on origin. D2 rules out rewriting dotfiles history or force-pushing |
 | S02 | goals that finish with no skill edits mean the skills are stable, and the churn was rule-driven | `eval_only_commits_28d` (worst skill-week) | 31 (P1) | ≤ 1 | > 3 after M3: churn is not rule-driven, so revisit the rule cut |
 | S02 | | `goals_zero_skill_edits_28d` | none | ≥ 1 clean goal in 28 days | < 1 after M3: no goal finishes clean, so revisit the rule cut |
 | S03 | one weekly report with history makes upkeep visible | `upkeep_baseline_weeks` | none | ≥ 8 weeks before the first rule (the M3 rule gate) | < 8 when a rule PR is ready: hold the rule |
@@ -115,8 +115,8 @@ PostHog holds only those five sends (read on 2026-12-13). So the four weeks befo
 | S07 | | `apps_with_npm_tasks_md` | 1 (P1) | ≤ 0 | > 1: another app took up the npm package, so move it in the same batch |
 | S08 | one brew command is the simplest install | `agentbrew_hook_brew_installed` (1 = yes) | 0 (P1) | ≥ 1 | < 1 because brew tap fails on a clean Mac: ship a release binary instead |
 | S09 | old npm users find the new home only when the notice names it | `npm_packages_deprecated` | 0 (P1) | ≥ 5 (of 5) | < 5 four weeks after S08 reads 1: the notices are stuck, so deprecate the rest by hand with the brew notice |
-| S10 | a native hook binary makes every agent turn faster | `claude_hook_commands` (every Claude hook command) | 69 (P1) | ≤ 69: no new hook command before the port | > 75 (the baseline + 10%): hooks grow faster than the port, so port or drop the new ones first |
-| S10 | | `claude_hook_commands_native` (S10 also needs native = total and a median under 10 ms) | 0 (P1) | ≥ 69 (the baseline total) | < 35 (half) when M6 ends: the port stalled, so profile one hook before porting more |
+| S10 | a native binary speeds up eligible Claude hooks | `claude_hook_commands` ([eligible commands](STORIES.md#s10-hook-ownership)) | 69 (P1, all commands) | ≤ 69: no new hook command before the port | > 75 (the baseline + 10%): hooks grow faster than the port, so port or drop the new ones first |
+| S10 | | `claude_hook_commands_native` (S10 also needs native = total and a median under 10 ms) | 0 (P1) | ≥ hook_total (all eligible commands) | < 35 (half the original baseline) when M6 ends: the port stalled, so profile one hook before porting more |
 | S11 | every skill in every agent removes "works in Claude only" surprises | `skills_missing_outside_claude` | 50 (P1) | ≤ 0 | > 10 after the sync change: the sync model is wrong, so fix it upstream |
 | S12 | Rulesync can render our rules, so our delegates can go | `sync_delegates_left` | 3 (P1) | ≤ 0 | > 3, or upstream declines: keep our renderer and file the gap |
 | S13 | stock macOS and Homebrew tools can replace our LaunchAgents | `launchagents_installed` | 46 (P1) | ≤ 41 (10% under the baseline) | > 46: a new job slipped in, so find its owner |

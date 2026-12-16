@@ -17,7 +17,10 @@ def main():
         sys.exit(1)
     if not re.fullmatch(r"https://claude\.ai/(code/)?artifact/[A-Za-z0-9_-]{6,}", url):
         raise ValueError("expected a private artifact link")
-    prs = json.load(sys.stdin)
+    report = json.load(sys.stdin)
+    if not isinstance(report, dict) or not isinstance(report.get("pivots_first"), bool):
+        sys.exit("expected a report with a boolean pivots_first and a prs list")
+    prs = report.get("prs")
     if not isinstance(prs, list) or not all(
         isinstance(pr, dict) and isinstance(pr.get("repo"), str)
         and re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", pr["repo"])
@@ -34,7 +37,7 @@ def main():
         now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         history = previous["history"] + [now]
         with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as out:
-            json.dump(dict(url=url, published=now, pivots_first=True, prs=prs, history=history), out)
+            json.dump(dict(url=url, published=now, pivots_first=report["pivots_first"], prs=prs, history=history), out)
         os.replace(out.name, path)
 
 

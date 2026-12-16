@@ -855,7 +855,8 @@ listed in `~/.config/agent-gh-allowlist.txt` pass `gh pr create` and
   `bypassEnvVar`.
 - PRs that change high-impact agent artifacts must include same-PR deterministic
   tests, behavioral evals, or `Agent artifact test exemption: <reason>` in the
-  PR body. `gh-pr-agent-artifacts-require-tests` enforces this for `gh pr
+  PR body. A new `run-goal/evals/cases/*.json` counts as a behavioral eval.
+  `gh-pr-agent-artifacts-require-tests` enforces this for `gh pr
   create` and for edits that replace the body. This hook and
   `gh-pr-skill-requires-evals` skip body checks for label, title and
   reviewer edits. They still check edits with `--body`, `-b`,
@@ -1101,11 +1102,18 @@ Refresh it from the [OpenCode schema](https://opencode.ai/config.json).
 
 `agentbrew sync` deploys hooks from the manifest next to the CLI it runs.
 A copy of agentbrew (for example under `~/.local/share/agentbrew-runtimes/`)
-can be older than your source checkout. Then sync reports success but skips
-the newer hooks. Sync now compares the two manifests and warns with the
-missing hook IDs and a repair command
-(`cd <source> && npm run build && node dist/cli.js sync`).
-It looks for the source in `AGENTBREW_SOURCE_REPO`, `$DOTFILES_REPOS_DIR/agentbrew`,
+can be older than your source checkout. Sync warns about missing hook IDs.
+For IDs in both manifests, it also checks the scripts in `hooks/checks/`.
+It lists missing or different scripts, ignoring local edits to tracked
+source scripts. A difference alone cannot tell which copy is newer.
+
+Check that the listed source is a trusted checkout on current `main`.
+Run the printed repair command (`cd <source> && npm run build && node dist/cli.js sync`).
+It deploys the checkout's scripts to `~/.claude/codeassist/hooks-scripts/`.
+It leaves the pinned runtime in place. Update your launcher before using
+it again, or it can overwrite the repaired scripts.
+
+Sync looks for the source in `AGENTBREW_SOURCE_REPO`, `$DOTFILES_REPOS_DIR/agentbrew`,
 `~/apps/agentbrew`, and `~/apps/tooling/agentbrew`. Setting
 `AGENTBREW_REPO_ROOT` turns the check off.
 A git clone or worktree never warns: its branch may remove hooks on purpose.

@@ -4,19 +4,20 @@
 A script cannot read the private report page itself. The claude.ai artifact link
 serves only a JavaScript shell; the page content loads in a signed-in browser.
 So this reader checks the coordinator's publish receipt against a second record:
-the page version id that the artifact save returned.
+the save's version id and fields extracted from the reopened page text.
 
   read-report.py --saved [URL] VERSION
       Omit URL to use REVAMP_DAILY_REPORT_URL from the environment or settings file.
-      Run right after the save, before record-report.py. Appends
-      {"url", "version", "saved"} to the version log. A version id that is
+      Pipe the reopened report body into stdin before record-report.py. Appends
+      {"url", "version", "saved", "pivots_first", "prs"} to the version log. A version id that is
       already in the log for this page is refused: an unchanged page is not a
       new publication.
 
   read-report.py URL
-      Prints {"url", "published", "version", "saved"} as one JSON line when the
+      Prints those fields and "published" as one JSON line when the
       receipt names URL and the newest logged version of URL was saved at most
       MAX_GAP_S seconds before the receipt's published time (never after it).
+      Both published and saved name the logged page save time.
       Exits 1 with the reason on stderr otherwise.
 
 Files: the receipt is REVAMP_DAILY_REPORT (default
@@ -58,11 +59,33 @@ def entries(url):
     return [row for row in rows if row.get("url") == url]
 
 
+def page_fields(text):
+    """Read the plain-text report body described in STORIES.md. Keep no prose."""
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    headings = ("Pivots", "Merged PRs", "Upkeep")
+    if any(lines.count(name) != 1 for name in headings):
+        raise ValueError("expected one Pivots, Merged PRs and Upkeep heading each")
+    start = lines.index("Merged PRs") + 1
+    end = next((i for i in range(start, len(lines)) if lines[i] in headings), len(lines))
+    rows = lines[start:end]
+    if not rows:
+        raise ValueError("expected PR rows or None under Merged PRs")
+    prs = []
+    if rows != ["None"]:
+        for row in rows:
+            match = re.match(r"([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#([1-9][0-9]*)(?:\s|$)", row)
+            if not match:
+                raise ValueError("expected owner/repo#number at the start of each merged PR row")
+            prs.append(dict(repo=match[1], number=int(match[2])))
+    return dict(pivots_first=lines[0] == "Pivots", prs=prs)
+
+
 def saved(url, version):
     if not re.fullmatch(URL_RE, url):
         raise ValueError("expected a private artifact link")
     if not re.fullmatch(VERSION_RE, version):
         raise ValueError("expected a page version id (letters, digits, _ . : -)")
+    fields = page_fields(sys.stdin.read())
     path = log_path()
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with path.with_suffix(".lock").open("a") as lock:
@@ -71,7 +94,7 @@ def saved(url, version):
             raise ValueError("this page version is already logged; save the page again first")
         now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         with path.open("a") as out:
-            out.write(json.dumps(dict(url=url, version=version, saved=now)) + "\n")
+            out.write(json.dumps(dict(url=url, version=version, saved=now, **fields)) + "\n")
 
 
 def read(url):
@@ -89,7 +112,10 @@ def read(url):
     gap = utc(receipt["published"]) - utc(latest["saved"])
     if not 0 <= gap <= MAX_GAP_S:
         raise ValueError("the receipt was not recorded within 30 minutes after the newest page save")
-    print(json.dumps(dict(url=url, published=receipt["published"], version=version, saved=latest["saved"])))
+    if not isinstance(latest.get("pivots_first"), bool) or not isinstance(latest.get("prs"), list):
+        raise ValueError("missing page evidence for pivots_first or prs; log a new save with the report text")
+    print(json.dumps(dict(url=url, published=latest["saved"], version=version, saved=latest["saved"],
+                          pivots_first=latest["pivots_first"], prs=latest["prs"])))
 
 
 def main(argv):

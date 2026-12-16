@@ -111,6 +111,12 @@ setup_changed_command_with_eval() {
   echo 'cases: []' >"$1/agent-artifact-evals/deploy.yaml"
 }
 
+setup_changed_command_with_case() {
+  setup_changed_command_without_test "$1"
+  mkdir -p "$1/skill-plugins/workflow/run-goal/evals/cases"
+  echo '{"id":"demo","prompt":"test","expectations":["a","b","c"]}' >"$1/skill-plugins/workflow/run-goal/evals/cases/demo.json"
+}
+
 setup_changed_agents_template_with_test() {
   mkdir -p "$1/templates" "$1/src/sync"
   echo 'Agent rules.' >"$1/templates/AGENTS.md"
@@ -141,6 +147,7 @@ run_case "changed command without test blocks" 2 setup_changed_command_without_t
 assert_stderr_contains "changed command lists path" "commands/deploy.md" "$LAST_STDERR"
 
 run_case "changed command with eval passes" 0 setup_changed_command_with_eval
+run_case "changed command with separate eval passes" 0 setup_changed_command_with_case
 run_case "changed AGENTS template with sync test passes" 0 setup_changed_agents_template_with_test
 run_case "changed hook without fixture blocks" 2 setup_changed_hook_without_fixture
 assert_stderr_contains "changed hook lists path" "hooks/checks/custom-guard.sh" "$LAST_STDERR"

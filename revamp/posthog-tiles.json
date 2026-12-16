@@ -94,7 +94,7 @@
           ]
         }
       },
-      "description": "Theory: we believe an undo tag in every repo makes the revamp safe to start. Success: ≥ 4 (of 4). Pivot: < 4 when M1 ends: M1 stays open (owner decision 2026-12-07: repair the dotfiles root commit first, never accept 3). See revamp/METRICS.md."
+      "description": "Theory: we believe an undo tag in every repo makes the revamp safe to start. Success: ≥ 4 (of 4). Pivot: < 4 when M1 ends: M1 stays open until all four repos have the undo tag on origin. D2 rules out rewriting dotfiles history or force-pushing. See revamp/METRICS.md."
     },
     {
       "name": "Revamp S02: see a good goal end with no skill or eval edit",
@@ -478,7 +478,7 @@
           ]
         }
       },
-      "description": "Theory: we believe a native hook binary makes every agent turn faster. Success: claude_hook_commands ≤ 69: no new hook command before the port; claude_hook_commands_native ≥ 69 (the baseline total). Pivot: claude_hook_commands > 75 (the baseline + 10%); claude_hook_commands_native < 35 (half) when M6 ends. See revamp/METRICS.md."
+      "description": "Theory: we believe a native binary speeds up eligible Claude hooks. Success: claude_hook_commands ≤ 69: no new hook command before the port; claude_hook_commands_native ≥ hook_total (all eligible commands). Pivot: claude_hook_commands > 75 (the baseline + 10%); claude_hook_commands_native < 35 (half the original baseline) when M6 ends. See revamp/METRICS.md."
     },
     {
       "name": "Revamp S11: get every skill in every agent I use",

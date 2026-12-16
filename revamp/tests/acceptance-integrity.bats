@@ -2401,7 +2401,8 @@ run_receipt() { # tsv: the receipt run.sh writes for it
 
 @test "prestart render writes no bytecode next to the scripts" {
   # A __pycache__ in the repo fails a vitest run that shares the worktree (#1800).
-  mkdir "$T/rv"; cp -R "$REAL_DIR/data" "$REAL_DIR"/*.py "$REAL_DIR"/*.md "$T/rv/"
+  mkdir "$T/rv"
+  cp -R "$REAL_DIR/data" "$REAL_DIR/decisions.tsv" "$REAL_DIR"/*.py "$REAL_DIR"/*.md "$T/rv/"
   run python3 -I "$T/rv/dashboard_prestart.py" "$T/rv/data/prestart.tsv" "$T/rv/data/streams.tsv"
   [ "$status" -eq 0 ]
   [ -z "$(find "$T/rv" -name __pycache__)" ]

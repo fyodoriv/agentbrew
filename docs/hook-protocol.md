@@ -522,7 +522,21 @@ score. Judge files must meet a rubric floor (`Field:`, `Applies:`,
 that steers the judge, and a `Rubric <sha>: <defect>` calibration line for
 the current rubric once the file has notes; after a scored round that line
 must cite the state token of an earlier score line). Each Stop parses the
-transcript once with jq (the `/goal` row comes from grep-selected lines). While a judge with its exact official prompt
+transcript once with jq (the `/goal` row comes from grep-selected lines).
+Session-scope caches beside the contract keep a Stop fast on a large
+transcript (issue #1409): `<session>.statecache-*` keeps each judged file's
+normalized hash with its size, mtime, ctime, inode, and mode, so only edited
+files are read again (a file written less than `RUN_GOAL_STATE_RACY` (2)
+seconds before it was read is not cached); `<session>.floorcache` keeps the
+judge files that met the rubric floor, keyed by their content, the score
+history, and the bar; `<session>.canoncache` keeps the canonical judge
+prompts, keyed by every file the prompt script reads; and
+`<session>.rowscache` keeps the jq rows with the transcript size read. The
+transcript only grows, so the next Stop reuses those rows when the 4 KB
+before that size are unchanged and the new bytes hold no judge, overseer,
+`/goal`, notification, SendMessage, agent-id, or tool-use text; it then
+reads only the runner's model from them. Each cache gives the same result
+as none. Delete them to force a full check. While a judge with its exact official prompt
 runs in the background it allows up to 10 times and rewrites a met result
 line to `in progress (waiting on N judge(s) ...)`; if it cannot rewrite it,
 it blocks. A failed counter write never turns a block into an allow. After five blocks it rewrites the result to

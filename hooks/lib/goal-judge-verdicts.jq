@@ -14,6 +14,7 @@
 #               ended is 1 when a host `goal_status` attachment with met or
 #               failed true follows the latest goal start; the final state is
 #               the State of the last judge prompt before that row
+#   B <cwd>     distinct Bash working directories since the latest goal start
 #   R <n>       judge launches (background) with no completion yet; only
 #               a launch whose prompt is the exact official prompt counts
 #   P <tool_use_id> <judge> <rubric sha> <state> <contract sha>
@@ -207,6 +208,10 @@ elif $mode == "g" then
       else . end)) as $judge_reports
 | "G\t\(if $active then 1 else 0 end)\t\($lastargs | @base64)",
   "T\t\($runner)",
+  ([ $rows[] | select(.type == "assistant") | .cwd as $cwd
+     | .message.content[]? | select(.type? == "tool_use" and .name == "Bash")
+     | (.input.cwd // .input.workdir // $cwd // "") | strings | select(test("[\\r\\n\\t]") | not) ]
+   | unique[] | "B\t\(.)"),
   "R\t\(($launched - $done) | length)",
   ( $unofficial[] | "U\t\(.)" ),
   ( ($ARGS.named.contract_sha // "") as $current_sha

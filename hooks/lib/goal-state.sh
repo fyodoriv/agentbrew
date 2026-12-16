@@ -133,6 +133,8 @@ if [ "${1:-}" = "--file-sha" ]; then
   exit 0
 fi
 
+BASH_SCOPE=0
+if [ "${1:-}" = --bash-scope ]; then BASH_SCOPE=1; shift; fi
 CONTRACT="${1:-}"
 JUDGE_DIR="${2:-${RUN_GOAL_JUDGE_DIR:-$HOME/.config/agentbrew/goal-judges}}"
 [ -f "$CONTRACT" ] || { echo "goal-state: no contract file: $CONTRACT" >&2; exit 2; }
@@ -158,6 +160,14 @@ PATHS="${PATHS#$'\n'}"
 PFILE="${CONTRACT%.contract.md}.paths"; OFILE="${CONTRACT%.contract.md}.owner.md"
 if [ "$PFILE" != "$CONTRACT" ] && [ -s "$PFILE" ] && [ -f "$OFILE" ] && ! [ "$OFILE" -nt "$PFILE" ]; then
   PATHS="$(printf '%s\n%s\n' "$(sed -E 's/^- //' "$PFILE")" "$(sed "s|^~|$HOME|" <<<"$PATHS")" | awk 'NF && !seen[$0]++')"
+fi
+# Use the same frozen and newly added paths as the state token.
+if [ "$BASH_SCOPE" = 1 ]; then
+  GOAL_BASH_DIRS="$(cat)"
+  export GOAL_BASH_DIRS
+  while IFS= read -r p; do printf '%s\n' "${p/#\~/$HOME}"; done <<<"$PATHS" |
+    perl "$(dirname "$0")/goal-bash-scope.pl" check "${CONTRACT%.contract.md}.gitbase" "" "$JUDGE_DIR"
+  exit $?
 fi
 [ -n "$JUDGES" ] || { echo "goal-state: contract has no 'Judges: <id>, <id>, <id>' line" >&2; exit 2; }
 [ -n "$PATHS" ] || { echo "goal-state: contract has no 'Judged paths: <path>, ...' line" >&2; exit 2; }

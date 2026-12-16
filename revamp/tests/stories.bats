@@ -24,7 +24,7 @@ load helpers
 
 @test "S09 old npm packages are deprecated with a message that names brew" { check_story S09; }
 
-@test "S10 every Claude hook runs agentbrew-hook, median under 10 ms" { check_story S10; }
+@test "S10 every eligible Claude hook runs agentbrew-hook, median under 10 ms" { check_story S10; }
 
 @test "S11 every Claude skill reaches Codex, OpenCode and ~/.agents; aider reads AGENTS.md" { check_story S11; }
 

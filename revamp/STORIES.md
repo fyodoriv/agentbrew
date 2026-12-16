@@ -28,7 +28,7 @@ Main finding: no outside project replaces a whole tool. Most upkeep comes from o
 | S07 | find my app tasks in GitHub Issues too, with none lost | comic-studio, sidequest and cashcast track no `TASKS.md`, declare `task_backend: github-issues`, call no npm tasks.md package, and the verified local record maps every open task (`- [ ] ` line) of the app's last `TASKS.md` (`src_rev` resolves to the first parent of the latest removal on first-parent history) to its own issue in the private app repository, whose title equals the task text and whose body has the five fields (owner answer Q3, 2026-12-07) |
 | S08 | install the first native tool with one brew command | `fyodoriv/tap/agentbrew-hook` is installed by Homebrew and the `agentbrew-hook` on PATH is that native executable |
 | S09 | see old npm packages point to Homebrew, only after brew works | each old npm package is deprecated with a notice that names its brew formula, and that formula is installed through brew |
-| S10 | get fast guard hooks from one native binary | every Claude hook command runs `agentbrew-hook`, with a median under 10 ms on its fixtures |
+| S10 | get fast guard hooks from one native binary | every [eligible Claude hook](#s10-hook-ownership) runs `agentbrew-hook`, with a median under 10 ms on its fixtures |
 | S11 | get every skill in every agent I use | every Claude skill is in `~/.agents/skills` (Kimi, Orca) and in a folder that Codex (`~/.codex/skills`, `~/.agents/skills`) and OpenCode (`~/.config/opencode/skills`, `~/.claude/skills`, `~/.agents/skills`) read by themselves, and `~/.aider.conf.yml` lists `AGENTS.md` under `read:` |
 | S12 | get rules and commands rendered by Rulesync without losing hand edits | row X07 is done: Rulesync renders a fixture rule and a fixture command without touching a hand-edited file, and our delegates are gone; or upstream declined, or left the PR open for six weeks, and our kept renderer still renders both |
 | S13 | let stock tools look after my Mac | rows X01, X08, X10, X13, X14, X17, X18 and X19 pass their behavior checks |
@@ -65,6 +65,28 @@ gh api repos/fyodoriv/agentbrew/rules/branches/main --jq '.[] | select(.type=="r
 The ruleset requires a pull request, **Sonnet PR judges**, and agentbrew's hosted checks. Record the activation date in `data/rollout.tsv`. While the watcher is offline a new head waits for its required status. Before merging, the coordinator runs `node revamp/pr-judge.mjs ready OWNER/REPO NUMBER`. This read-only check verifies the bot, request, head and CI results. Use the printed SHA as the merge precondition (`--match-head-commit`).
 
 To retry a PR after fixing a runner error or correcting its issue link, run `node revamp/pr-judge.mjs run OWNER/REPO NUMBER`. For the gate's own PR, R2 uses `node revamp/pr-judge.mjs bootstrap OWNER/REPO NUMBER`. It prints the verdict blocks for the PR body and leaves publishing to the coordinator or worker. Run it again if the head changes.
+
+## S10 hook ownership
+
+Count the commands that sync can route through the [native entry point](../docs/hook-protocol.md#native-entry-point).
+Other tools such as Orca install their own commands in the same settings file.
+They control those commands and can restore them on restart. S10 fails when it
+finds no eligible commands, even if other tools have installed hooks.
+
+Count `agentbrew-hook run <id>` and the shell fallback under
+`~/.claude/codeassist/hooks-scripts/`. Count scripts under
+`~/.config/dotfiles/hooks/` except for these direct commands, including
+repeated registrations across events and matchers.
+
+- `prepend-endpoint-path.sh` and `session-endpoint-path.sh`
+- `require-heavy-run.sh`, `block-tasks-md-edit.sh`, `block-local-tests.sh` and `block-dangerous-git.sh`
+
+These scripts select `/bin/bash` and load helpers relative to their own location.
+The binary resolves IDs in the deploy folder, where `block-local-tests` already
+names a different script. Even with `AGENTBREW_HOOK_SCRIPTS_DIR` set to the
+dotfiles folder, the binary picks `bash` from `PATH`, which can change the
+interpreter. Keep the direct commands until the runner can preserve both
+the script path and its interpreter. The S10 gauges use the same exclusions.
 
 ## Replace list
 

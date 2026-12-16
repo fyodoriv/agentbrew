@@ -125,7 +125,7 @@ apps_on_issues|S07|apps|up|3|3
 agentbrew_hook_brew_installed|S08|bool|up|1|1
 npm_packages_deprecated|S09|packages|up|5|5
 claude_hook_commands|S10|commands|down|69|75
-claude_hook_commands_native|S10|commands|up|69|35
+claude_hook_commands_native|S10|commands|up|hook_total|35
 skills_missing_outside_claude|S11|skills|down|0|10
 sync_delegates_left|S12|files|down|0|3
 launchagents_installed|S13|plists|down|41|46
@@ -324,11 +324,13 @@ g_npm_packages_deprecated() {
   done
   echo "$n"
 }
-claude_hook_cmds() { jq -r '[.hooks // {} | .. | objects | select(has("command")) | .command] | .[]' "$HOME_DIR/.claude/settings.json" 2>/dev/null; }
-g_claude_hook_commands() { [ -r "$HOME_DIR/.claude/settings.json" ] || return 1; claude_hook_cmds | count_lines; }
-g_claude_hook_commands_native() { [ -r "$HOME_DIR/.claude/settings.json" ] || return 1; claude_hook_cmds | grep -c 'agentbrew-hook' || true; }
-# S10 passes when every hook command is native, so the target is the hook total.
-t_hook_total() { g_claude_hook_commands; }
+g_claude_hook_commands() { local counts; counts="$(claude_hook_counts)" || return 1; cut -f1 <<<"$counts"; }
+g_claude_hook_commands_native() { local counts; counts="$(claude_hook_counts)" || return 1; cut -f2 <<<"$counts"; }
+# No eligible commands means no target, never a pass at zero.
+t_hook_total() {
+  local total
+  total="$(g_claude_hook_commands)" && [ "$total" -gt 0 ] && echo "$total"
+}
 g_skills_missing_outside_claude() {
   [ -d "$HOME_DIR/.claude/skills" ] || return 1
   skills_missing_by_agent | cut -d: -f2- | sort -u | grep -c . || true

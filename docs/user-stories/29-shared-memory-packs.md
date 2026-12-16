@@ -16,9 +16,9 @@ agentbrew memory doctor --ready      # startup gate: full MCP discovery + bootst
 agentbrew memory doctor              # exit non-zero when discovery/runtime unhealthy
 agentbrew memory transport-report --json # read-only evidence before a transport/auth migration
 agentbrew memory fix                 # kickstart daemon + run maintenance
-agentbrew memory backup              # safe SQLite backup via sqlite3 .backup
+agentbrew memory backup              # safe SQLite backup; exit 1 when verify fails
 agentbrew memory verify-backup       # integrity_check + active row count
-agentbrew memory maintain [--deep]   # schema check + optional deep maintenance
+agentbrew memory maintain [--deep]   # schema check + deep maintenance; exit 1 on failure
 agentbrew memory pack list           # discovered packs (global + team overlay paths)
 agentbrew memory pack install <id>   # explicit install into local semantic store
 agentbrew memory pack update <id>    # reconcile installed pack to manifest fingerprint

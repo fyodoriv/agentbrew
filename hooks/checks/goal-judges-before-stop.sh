@@ -11,8 +11,9 @@
 # A goal may end as "met" only with a judge consensus. The hook is
 # success-gated: while a goal contract exists, Stop is allowed only when each
 # judge the contract names has exactly one verdict for the current state, each
-# scored at least the minimum (default 8 of 10), or when the retro says plainly
-# that the goal is not met.
+# scored at least the minimum (default 8 of 10; with 3 or more judges one may
+# sit RUN_GOAL_JUDGE_SLACK under it: the 8, 8, 7 bar), or when the retro says
+# plainly that the goal is not met.
 #
 # **Not met**: the retro has a `Goal result` line and every such line
 # starts with a whole not-met phrase (hyphens read as spaces): partly met,
@@ -145,6 +146,11 @@
 #   - RUN_GOAL_STATE_DIR: state folder. Default `$HOME/.cache/agentbrew/run-goal`.
 #   - RUN_GOAL_JUDGE_DIR: judge cache. Default `$HOME/.config/agentbrew/goal-judges`.
 #   - RUN_GOAL_JUDGE_MIN: lowest passing score. Default 8.
+#   - RUN_GOAL_JUDGE_SLACK: points one judge may sit under the minimum while
+#     every other judge meets it (3 or more judges). Default 1; 0 means every
+#     judge meets the minimum.
+#   - RUN_GOAL_JUDGE_FOCUSED: focused re-judges per goal (a state judged by
+#     only some judges, after one judge fell under the bar). Default 4.
 #   - RUN_GOAL_JUDGE_COUNT: judges needed. Default 3.
 #   - RUN_GOAL_JUDGE_MODELS: different judge model families needed. Default 2.
 #   - RUN_GOAL_JUDGE_ALLOWED_FAMILIES: model families a judge or the overseer
@@ -615,7 +621,9 @@ if [ -n "$TOKEN" ]; then
   done <<<"$JUDGES"
   [ -n "$MISSING" ] && add "no verdict for the current state $TOKEN from:$MISSING"
   NF="$(printf '%s\n' $USED_FAMILIES | sed '/^$/d' | wc -l | tr -d ' ')"
-  [ -n "$SCORES" ] && [ "$NF" -lt "$MODELS" ] &&
+  # Count families only on a full panel: after a focused re-judge one judge
+  # alone has one family, and the missing-verdict line already blocks.
+  [ -n "$SCORES" ] && [ -z "$MISSING" ] && [ "$NF" -lt "$MODELS" ] &&
     add "judges used $NF model family(ies) ($USED_FAMILIES ); use at least $MODELS: give each judge a different cheap Agent model ($ALLOWED)"
   [ -n "$SCORES" ] && [ "$RUNNER_JUDGES" -gt 0 ] &&
     add "$RUNNER_JUDGES of $NJ judges ran on the runner's own model family ($RUNNER); set a different Agent model on each judge (no self-judging)"
@@ -750,12 +758,13 @@ NEXT="${PROBLEMS%%"$SEP"*}"
 # Only low scores left: the next step is the iteration rule, not the score.
 if ! grep -qvE ' scored [0-9.]+/10' <<<"$(printf '%s' "$PROBLEMS" | tr "$SEP" '\n' | sed '/^$/d')"; then
   NLOW="$(printf '%s' "$PROBLEMS" | tr "$SEP" '\n' | grep -cE ' scored [0-9.]+/10' || true)"
-  if [ "$NLOW" = 1 ]; then
+  # With no blocker listed, the low judges' Path to 8 items are the fix.
+  if [ "$NLOW" = 1 ] && [ "${NR_FOCUSED:-0}" -lt "$FOCUSED" ]; then
     # One judge under the bar: a focused re-judge, not a full round (step 5).
     LOWID="${NEXT%% scored *}"; LOWID="${LOWID# }"
-    NEXT="fix every blocker the overseer listed in one batch, each with a test that fails first; file the follow-ups as tasks outside the judged paths before judging; then re-judge only $LOWID (focused re-judge; $NEXT)"
+    NEXT="fix every blocker the overseer listed in one batch, plus $LOWID's open Path to 8 items (with no blocker listed, those items are the whole fix), each with a test that fails first; file the follow-ups as tasks outside the judged paths before judging; then re-judge only $LOWID (focused re-judge; $NEXT)"
   else
-    NEXT="fix every blocker the overseer listed in one batch, each with a test that fails first; file the follow-ups as tasks outside the judged paths before judging; then judge every judge again ($NEXT)"
+    NEXT="fix every blocker the overseer listed in one batch, plus each low judge's open Path to 8 items (with no blocker listed, those items are the whole fix), each with a test that fails first; file the follow-ups as tasks outside the judged paths before judging; then judge every judge again ($NEXT)"
   fi
 fi
 # A focused re-judge that failed: lead with that judge, not the judges that
@@ -764,6 +773,18 @@ LOWLINE="$(printf '%s' "$PROBLEMS" | tr "$SEP" '\n' | grep -E ' scored [0-9.]+/1
 if [ -n "$LOWLINE" ] && [ "${NEXT#no verdict for the current state}" != "$NEXT" ]; then
   LOWID="${LOWLINE%% scored *}"; LOWID="${LOWID# }"
   NEXT="focused re-judge: $LOWLINE; fix its blockers and its Path to 8 items in one batch, each with a test that fails first, change the work, and re-judge only $LOWID; run the other judges and the overseer only after it reaches the bar"
+fi
+# Verdicts missing and none under the bar: name who to launch, not problem 1.
+if [ -z "$LOWLINE" ] && [ -n "$MISSING" ] && [ "${NEXT#no verdict for the current state}" != "$NEXT" ]; then
+  JUDGED=""
+  while IFS= read -r id; do
+    case " $MISSING " in *" $id "*) ;; *) [ -z "$id" ] || JUDGED="$JUDGED $id" ;; esac
+  done <<<"$JUDGES"
+  if [ -z "$JUDGED" ]; then
+    NEXT="run the full round on state $TOKEN: launch each contract judge (${MISSING# }) once, as How to judge says, then the overseer"
+  else
+    NEXT="finish the round on state $TOKEN: launch only ${MISSING# } (${JUDGED# } already judged it; a second launch is a re-roll), then the overseer"
+  fi
 fi
 # Rounds used up: never another round, never an ask; file tasks and move on.
 if [ "$NR_ROUNDS" -ge "$ROUNDS" ]; then
@@ -780,12 +801,15 @@ if [ -f "$RETRO" ] && awk "$CLAIM_AWK"' claim($0) { c = 1 } END { exit !c }' "$R
 else
   WHY="No Goal result line says the goal is not met, so this Stop needs a judge consensus. Mid-goal (a question round, a wait), write Goal result: in progress (<why>) and stop again."
 fi
+BAR="Every effective score needs $MIN/10 or more"
+[ "$SLACK" -gt 0 ] && [ "${NJ:-0}" -ge 3 ] &&
+  BAR="$BAR, except that one judge may sit up to $SLACK point(s) under it while every other judge meets it"
 MSG="Goal cannot end as met yet (block $((blocks + 1)) of $MAX_BLOCKS).
 Next step: $NEXT
 Problems:
 $LIST
 Why: $WHY
-How to judge: for each contract judge, print its prompt with \`$PROMPT_CMD\` and pass it unchanged as the prompt of one fresh-context Agent call (no subagent_type, or general-purpose), each on a cheap model ($ALLOWED), $MODELS families at least, never your own expensive one. A Codex judge instead runs as one foreground Bash call: codex exec - 2>/dev/null <<'EOF', the prompt, then EOF. Then add a calibration line with session $SESSION_ID, the state, and the score to each judge's ## Calibration. When every judge has reported, print the overseer prompt with \`$OVERSEER_CMD\` and pass it unchanged to one more fresh Agent call, on a cheap model ($ALLOWED); it checks each judge and gives a Ruling per judge (at most 2 points from the judge's score). Every effective score needs $MIN/10 or more, within $ROUNDS rounds.
+How to judge: for each contract judge, print its prompt with \`$PROMPT_CMD\` and pass it unchanged as the prompt of one fresh-context Agent call (no subagent_type, or general-purpose), each on a cheap model ($ALLOWED), $MODELS families at least, never your own expensive one. A Codex judge instead runs as one foreground Bash call: codex exec - 2>/dev/null <<'EOF', the prompt, then EOF. Then add a calibration line with session $SESSION_ID, the state, and the score to each judge's ## Calibration. When every judge has reported, print the overseer prompt with \`$OVERSEER_CMD\` and pass it unchanged to one more fresh Agent call, on a cheap model ($ALLOWED); it checks each judge and gives a Ruling per judge (at most 2 points from the judge's score). $BAR, within $ROUNDS rounds.
 Honest exit: file each unmet finding as a task, then write Goal result: partly met (N tasks filed: <ids>) in $RETRO.${RATE:+
 Pass rate so far (score >= $MIN): $RATE.}
 Guide: run-goal references/goal-judges.md"

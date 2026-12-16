@@ -358,7 +358,12 @@ Ruling <judge id>: <0-10>/10 - <one-line reason>
    Do not run the re-judged judge again there: a second launch on one state
    is a re-roll. Only a state with every judge and the overseer can pass,
    since a fix can break what another judge passed. The block's next step
-   names the focused re-judge when exactly one judge is under the bar.
+   names the focused re-judge when exactly one judge is under the bar and
+   focused re-judges are left; otherwise it names a full round. With no
+   verdict yet it names the full round; after a passing focused re-judge it
+   names only the judges still to run, then the overseer. The model-family
+   check waits for the full panel. With no blocker listed, the low judge's
+   open "Path to 8" items are the whole fix.
    The overseer quotes each judge's promise: the last line that starts with
    "Path to 8:" (after any heading or bold marks) and all that follows,
    inner headings, bold labels, fenced checks and long lists included,

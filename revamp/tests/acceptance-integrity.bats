@@ -762,7 +762,10 @@ upkeep_repos() {
     and .weeks[-1] == (.weeks[-1] | .gross = 2 | .bot = 1 | .revamp = 1 | .self_made = 0)
     and .baseline.weeks == 8 and .baseline.net_per_4w == 16 and .baseline.self_made_per_4w == 16
     and .last_4w == {weeks: 4, gross: 8, bot: 4, revamp: 4, self_made: 0, net: 4}
-    and ([.gaps[].column] | index("owner_minutes") != null)' <<<"$output"
+    and ([.gaps[].column] | index("owner_minutes") != null)
+    and ([.gaps[] | select(.column == "owner_jobs") | .reason] | first | test("#1633"))
+    and ([.gaps[] | select(.column == "ci_runner_minutes") | .reason] | first | test("public repos bill no"))
+    and all(.weeks[]; .owner_jobs == null and .ci_runner_minutes == null)' <<<"$output"
   run story_S03; [ "$status" -eq 0 ]
   run story_S04; [ "$status" -eq 0 ]
 }
@@ -850,6 +853,9 @@ SH
   [[ "$output" == *"repo not found"* ]]
   run upkeep-report --weeks 0
   [ "$status" -eq 64 ]
+  run upkeep-report --help
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"standard runners bill nothing"*"64 bad argument." ]]
 }
 
 @test "upkeep-report: the table names the baseline, the last 4 weeks and the gaps" {

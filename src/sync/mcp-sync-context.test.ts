@@ -96,11 +96,21 @@ describe("global memory MCP sync", () => {
     mkdirSync(expandHome(dir), { recursive: true });
     const path = expandHome(`${dir}/mcp.json`);
     const manual = { command: "local-tool" };
-    writeFileSync(path, JSON.stringify({ mcpServers: { manual } }));
     const agents = detectAgents().filter((agent) => agent.name === name);
     const memory = makeServer({ name: "memory", command: "", args: [], url: MEMORY_MCP_URL });
     const ctx = createTestContext(makeState({ agents, mcpServers: [memory] }));
 
+    const warnings: string[] = [];
+    ctx.logger.warn = (message) => {
+      warnings.push(message);
+    };
+    await syncMcpServers({}, ctx);
+    const initial = JSON.parse(readFileSync(path, "utf8"));
+    expect(initial).toEqual({ mcpServers: { memory: { url: MEMORY_MCP_URL } } });
+    expect(warnings.join("\n")).not.toContain("installed but not configured");
+
+    initial.mcpServers.manual = manual;
+    writeFileSync(path, JSON.stringify(initial));
     for (let run = 0; run < 2; run++) {
       await syncMcpServers({ quiet: true }, ctx);
       expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({

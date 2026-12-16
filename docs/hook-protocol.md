@@ -602,7 +602,9 @@ Procedure: `skill-plugins/workflow/run-goal/references/goal-judges.md`.
 `goal-wait-needs-background` (Stop) stops the chat loop while a goal waits on
 CI. While the contract file exists, it blocks a Stop whose last reply says it
 waits on CI or checks ("waiting on CI", "checks are still queued") when no
-background Bash or subagent launch is still running. Claude Code's native
+background Bash or subagent launch is still running. It ignores negated phrases
+such as "no checks are still running". A separate wait in the same reply
+("no checks are pending, but CI is queued") still counts. Claude Code's native
 `/goal` check holds off only while background work runs, so the block tells the
 agent to start one bounded background `sleep` that never calls GitHub. It blocks
 two times per wait (`<session_id>.waitblocks`); a running background launch

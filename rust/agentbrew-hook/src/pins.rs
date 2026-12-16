@@ -35,7 +35,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("checks/goal-judges-before-stop.sh", 0x1d584d22ce0ee5c9),
     ("checks/goal-retro-before-stop.sh", 0x3d7d2162ab4e688e),
     ("checks/goal-set-loads-run-goal.sh", 0xb9567507d3cc2c3d),
-    ("checks/goal-wait-needs-background.sh", 0x1ac58a0b9276b331),
+    ("checks/goal-wait-needs-background.sh", 0xea66a65afc0df381),
     ("checks/jira-no-grandchildren.sh", 0xb18e089723cca350),
     ("checks/manual-test-steps-start-at-app-url.sh", 0xc763637227f2a4ab),
     ("checks/next-task-open-work-first.sh", 0x6ae1ba971893601e),

@@ -3333,6 +3333,9 @@ describe("applyAgentfileAndInstall — no-prune keeps pre-existing managed state
 // Agentfile rule layer whose headings overlap the AGENTS.md template, so the
 // instructions block depends on the managed rules block (deduplicateByHeading).
 
+// Two sync passes plus a full `status --fix` repair pass.
+const SYNC_AND_REPAIR_TIMEOUT_MS = 30_000;
+
 describe("instructions drift after sync and fix (#1426)", () => {
   const PROJECT_DIR = join(TEST_HOME, "projects", "rule-layers");
   // OpenCode is detected in this fixture and gets its rules natively (no
@@ -3347,69 +3350,73 @@ describe("instructions drift after sync and fix (#1426)", () => {
     rmSync(OPENCODE_RULES, { force: true });
   });
 
-  it("sync, then status --fix after a rule-layer change, leave 0 instructions drift; a real edit still drifts", async () => {
-    cleanState();
-    setupAgentDirs();
-    rmSync(OPENCODE_RULES, { force: true });
-    process.env.AGENTBREW_DIR = scratchRepoRoot();
-    const state = makeState();
-    saveState(state);
-    expect(state.agents.find((a) => a.name === "opencode")?.detected).toBe(true);
+  it(
+    "sync, then status --fix after a rule-layer change, leave 0 instructions drift; a real edit still drifts",
+    async () => {
+      cleanState();
+      setupAgentDirs();
+      rmSync(OPENCODE_RULES, { force: true });
+      process.env.AGENTBREW_DIR = scratchRepoRoot();
+      const state = makeState();
+      saveState(state);
+      expect(state.agents.find((a) => a.name === "opencode")?.detected).toBe(true);
 
-    saveSharedRules("## Project entry\n\n- Shared-rules version of project entry.\n");
-    mkdirSync(PROJECT_DIR, { recursive: true });
-    writeFileSync(
-      join(PROJECT_DIR, "Agentfile.yaml"),
-      agentfileWithRules(["## Team rules", "- Use conventional commits"]),
-    );
-    const log = captureLog();
-    try {
-      applyAgentfile(PROJECT_DIR);
-      // Two sync passes: the first links OpenCode to the canonical file, the
-      // second writes the managed rules block into it (rules sync skips a
-      // missing file).
-      for (let pass = 0; pass < 2; pass++) {
-        await syncRules({ quiet: true });
-        await syncInstructions({ quiet: true });
-      }
-      expect(readFileSync(OPENCODE_RULES, "utf-8")).toContain("- Use conventional commits");
-
-      const { checkInstructionsDrift } = await import("./drift-checks/instructions.js");
-      expect(checkInstructionsDrift()).toEqual([]);
-
-      // The Agentfile layer now adds a heading the template also has, so the
-      // instructions block must drop that section. `status --fix` runs one
-      // repair pass and must leave no instructions drift behind.
+      saveSharedRules("## Project entry\n\n- Shared-rules version of project entry.\n");
+      mkdirSync(PROJECT_DIR, { recursive: true });
       writeFileSync(
         join(PROJECT_DIR, "Agentfile.yaml"),
-        agentfileWithRules([
-          "## Team rules",
-          "- Use conventional commits",
-          "",
-          "## Shared memory",
-          "- Team memory rule",
-        ]),
+        agentfileWithRules(["## Team rules", "- Use conventional commits"]),
       );
-      applyAgentfile(PROJECT_DIR);
-      await healthCheck({ autoFix: true });
-      expect(readFileSync(OPENCODE_RULES, "utf-8")).toContain("- Team memory rule");
-      expect(checkInstructionsDrift()).toEqual([]);
+      const log = captureLog();
+      try {
+        applyAgentfile(PROJECT_DIR);
+        // Two sync passes: the first links OpenCode to the canonical file, the
+        // second writes the managed rules block into it (rules sync skips a
+        // missing file).
+        for (let pass = 0; pass < 2; pass++) {
+          await syncRules({ quiet: true });
+          await syncInstructions({ quiet: true });
+        }
+        expect(readFileSync(OPENCODE_RULES, "utf-8")).toContain("- Use conventional commits");
 
-      // A real edit inside the instructions block is still drift.
-      const deployed = readFileSync(OPENCODE_RULES, "utf-8");
-      writeFileSync(
-        OPENCODE_RULES,
-        deployed.replace("<!-- agentbrew:instructions:end -->", "Local edit\n<!-- agentbrew:instructions:end -->"),
-      );
-      expect(checkInstructionsDrift()).toEqual([
-        expect.objectContaining({
-          agent: "opencode",
-          type: "instructions",
-          detail: expect.stringContaining("out of date"),
-        }),
-      ]);
-    } finally {
-      log.reset();
-    }
-  }, 30_000);
+        const { checkInstructionsDrift } = await import("./drift-checks/instructions.js");
+        expect(checkInstructionsDrift()).toEqual([]);
+
+        // The Agentfile layer now adds a heading the template also has, so the
+        // instructions block must drop that section. `status --fix` runs one
+        // repair pass and must leave no instructions drift behind.
+        writeFileSync(
+          join(PROJECT_DIR, "Agentfile.yaml"),
+          agentfileWithRules([
+            "## Team rules",
+            "- Use conventional commits",
+            "",
+            "## Shared memory",
+            "- Team memory rule",
+          ]),
+        );
+        applyAgentfile(PROJECT_DIR);
+        await healthCheck({ autoFix: true });
+        expect(readFileSync(OPENCODE_RULES, "utf-8")).toContain("- Team memory rule");
+        expect(checkInstructionsDrift()).toEqual([]);
+
+        // A real edit inside the instructions block is still drift.
+        const deployed = readFileSync(OPENCODE_RULES, "utf-8");
+        writeFileSync(
+          OPENCODE_RULES,
+          deployed.replace("<!-- agentbrew:instructions:end -->", "Local edit\n<!-- agentbrew:instructions:end -->"),
+        );
+        expect(checkInstructionsDrift()).toEqual([
+          expect.objectContaining({
+            agent: "opencode",
+            type: "instructions",
+            detail: expect.stringContaining("out of date"),
+          }),
+        ]);
+      } finally {
+        log.reset();
+      }
+    },
+    SYNC_AND_REPAIR_TIMEOUT_MS,
+  );
 });

@@ -20,10 +20,11 @@
 # Each tool is checked where the agent itself reads it:
 #   skills       the agent lists its skills (Orca: `orca skills installed`),
 #                or its skills folder holds skills with a name and a description
-#   handoff,     that skill is in the agent's skills (the same source)
-#   analyze
+#   handoff,     that skill is in the agent's skills (the same source); for
+#   analyze      aider, its own `--show-prompts` holds every line of the skill
 #   mcp          the agent's own `mcp list` shows the memory server enabled or
-#                connected (Orca runs Claude Code and Codex, so it needs both)
+#                connected (Orca runs Claude Code and Codex, so it needs both);
+#                aider has no MCP client, so it fails with the reason
 #   guard-hooks  scripts/agent-guard-check.sh passes for the agent
 #   rulesync     Rulesync renders a one-rule fixture for the agent's target
 #                in a scratch folder
@@ -95,6 +96,51 @@ valid_skill() { # file [name]
     END { exit !(done && n != "" && d && (want == "" || n == want)) }' "$1"
 }
 
+# aider has no skill loader. It loads each file in the read: list of
+# ~/.aider.conf.yml into every chat, and `aider --show-prompts` prints that
+# prompt, read-only files included, without calling a model. Prints the prompt
+# with the role prefixes removed; runs in a scratch folder so aider writes nothing.
+aider_prompt() {
+  local t out rc
+  t="$(scratch)" || { echo "no scratch folder"; return 1; }
+  out="$(cd "$t" && HOME="$HOME_DIR" run_cmd aider --show-prompts --no-git --no-gitignore \
+    --no-analytics --no-check-update --no-show-release-notes --no-show-model-warnings \
+    --no-pretty --no-fancy-input --no-detect-urls --no-notifications \
+    --chat-history-file /dev/null --input-history-file /dev/null --model gpt-4o)"; rc=$?
+  rm -rf "$t"
+  [ "$rc" -eq 0 ] || { echo "aider --show-prompts failed: $(last_line "$out")"; return 1; }
+  printf '%s\n' "$out" | sed -E 's/^(SYSTEM|USER|ASSISTANT) ?//'
+}
+
+# 0 when every non-empty line of the skill file is a line of the prompt.
+skill_in_prompt() { # prompt-file skill-file
+  awk 'function trim(s) { gsub(/^[ \t]+|[ \t\r]+$/, "", s); return s }
+    NR == FNR { seen[trim($0)] = 1; next }
+    trim($0) != "" && !(trim($0) in seen) { miss = 1; exit }
+    END { exit miss }' "$1" "$2"
+}
+
+check_aider_skill() { # skill
+  local ref="$HOME_DIR/.agents/skills/$1/SKILL.md" prompt
+  valid_skill "$ref" "$1" || { echo "no valid $1 skill in ~/.agents/skills to compare with aider's prompt"; return 1; }
+  prompt="$(aider_prompt)" || { echo "$prompt"; return 1; }
+  skill_in_prompt <(printf '%s\n' "$prompt") "$ref" \
+    || { echo "aider's prompt does not hold the $1 skill (list its SKILL.md under read: in ~/.aider.conf.yml)"; return 1; }
+}
+
+# aider 0.86 has no MCP client (agentbrew#2155). Ask aider itself, so a release
+# that adds one shows up here instead of staying hidden behind a fixed reason.
+check_aider_mcp() {
+  local help
+  help="$(run_cmd aider --help)" || { echo "aider --help failed: $(last_line "$help")"; return 1; }
+  if grep -qiE -- '--[a-z-]*mcp' <<<"$help"; then
+    echo "aider --help lists an MCP option, but this check cannot verify a memory connection in aider yet"
+  else
+    echo "aider has no MCP client (aider --help lists no MCP option)"
+  fi
+  return 1
+}
+
 # Prints a reason and returns 1 when the tool fails.
 check_skill_named() { # agent skill
   local dir out
@@ -103,7 +149,7 @@ check_skill_named() { # agent skill
       out="$(run_cmd orca skills installed)" || { echo "orca skills installed failed"; return 1; }
       grep -qE "^$2 \(" <<<"$out" || { echo "orca does not list $2"; return 1; }
       ;;
-    aider) echo "aider has no skill loader"; return 1 ;;
+    aider) check_aider_skill "$2" ;;
     *)
       while IFS= read -r dir; do
         valid_skill "$dir/$2/SKILL.md" "$2" && return 0
@@ -154,7 +200,7 @@ check_mcp() { # agent
     orca)
       mcp_memory_on claude && mcp_memory_on codex \
         || { echo "Claude Code or Codex, which Orca runs, does not show the memory server"; return 1; } ;;
-    aider) echo "aider has no MCP client"; return 1 ;;
+    aider) check_aider_mcp ;;
     *) echo "no MCP check for this agent yet"; return 1 ;;
   esac
 }

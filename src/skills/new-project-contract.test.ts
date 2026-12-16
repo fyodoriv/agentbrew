@@ -414,6 +414,30 @@ describe("new-project skill", () => {
     expect(run("e2e.sh")).toContain("e2e: 1 file(s) passed");
   });
 
+  it("copies the repo for the e2e setup story when tar leaves padding unread (macOS bsdtar)", () => {
+    const dir = fresh("tool-none", "tar-padding");
+    const bin = mkdtempSync(join(tmpdir(), "tar-shim-"));
+    const realTar = execFileSync("sh", ["-c", "command -v tar"], { encoding: "utf-8" }).trim();
+    // The writer adds padding past the end-of-archive marker, which the reader never reads,
+    // as macOS bsdtar does. Without a drain, the writer fails and pipefail fails the copy.
+    writeFileSync(
+      join(bin, "tar"),
+      `#!/bin/sh\ncase " $* " in\n  *" -cf - "*) "${realTar}" "$@" && head -c 1048576 /dev/zero ;;\n  *) exec "${realTar}" "$@" ;;\nesac\n`,
+      { mode: 0o755 },
+    );
+    const shimEnv: NodeJS.ProcessEnv = { ...env, PATH: `${bin}:${env.PATH}` };
+    delete shimEnv.BASH_ENV;
+    delete shimEnv.ENV;
+    const result = spawnSync("/bin/bash", [join(dir, "tests", "e2e", "us-01-setup.sh")], {
+      cwd: dir,
+      encoding: "utf-8",
+      env: shimEnv,
+    });
+    rmSync(bin, { recursive: true, force: true });
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    expect(result.stdout).toContain("ok US-01 setup");
+  });
+
   it("fails check-docs when a story test does not name its story id", () => {
     const dir = fresh("tool-none", "story-id");
     const test = join(dir, "tests", "e2e", "us-01-setup.sh");

@@ -511,6 +511,39 @@ of `FAILED`. Rerun the job; do not change code. A cancel with no annotation (a n
 or a manual cancel) stays `FAILED`. If the annotations cannot be read, it prints
 `RUNNER CAPACITY (likely)`. The exit code stays 1 until the rerun passes.
 
+## Build, e2e and release checks
+
+`npm run lint` and `npm run verify` also fail on repo-root `=...` files, which usually come from unquoted shell package constraints. Quote Python specs in docs or setup commands, for example `pip install 'package>=1.2.3'`.
+
+`npm run build` fails before `tsup` when `node_modules` has drifted from `package-lock.json`, with the remediation `deps out of sync — run npm ci`. After `tsup`, the postbuild guard runs `node dist/cli.js --version` so CI catches missing or unrunnable CLI output instead of leaving `bin/agentbrew` to fall back to source execution later.
+
+Apple Silicon source builds use installed Cargo, including ordinary Rustup
+and Homebrew locations outside PATH. Without Cargo, or when Cargo cannot
+compile or link the helper, they use the source-bound checked-in native pair
+through the same staged atomic publisher. A linker failure warns that an
+unreadable SDK may be the cause and names `SDKROOT` as the override. They never
+reuse an unverified Cargo target or silently omit native checkup records.
+[Installation behavior](../INSTALL.md) explains refusal and recovery, including
+the build, privacy and reproducibility controls. Native source or bootstrap
+changes require regenerating that pair with the registered offline builder.
+
+Real e2e scenarios (opt-in; fixture-backed):
+
+```bash
+npm run test:real-e2e                  # all scenarios
+npm run test:real-e2e:selected -- real-e2e/scenarios/us04-share-rules.test.ts
+npm run test:real-e2e:selected -- instructions rules agents hooks mcp
+```
+
+Before an npm/public release, run
+[`scripts/validate-public-release.sh`](../scripts/validate-public-release.sh). It checks
+that package metadata points at `github.com/fyodoriv/agentbrew` and that the
+publish surface passes the strict no-internal-refs scrub:
+
+```bash
+scripts/validate-public-release.sh
+```
+
 ## Turn it off or on
 
 This is a repo setting; the owner decides.

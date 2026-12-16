@@ -16,7 +16,21 @@ DOTFILES_JQ="$(command -v jq)"
 export DOTFILES_JQ
 export HOME="$TMP/home" XDG_STATE_HOME="$TMP/state"
 mkdir -p "$HOME" "$XDG_STATE_HOME"
-unset HOOK_BYPASS_OWNER_REVIEW_PR_NEEDS_ASK
+unset HOOK_BYPASS_OWNER_REVIEW_PR_NEEDS_ASK BASH_ENV ENV
+# Fake gh: `gh pr view <ref> --json state -q .state` prints MERGED for a PR in
+# $MOCK_GH_MERGED, else OPEN; MOCK_GH_FAIL=1 fails like an offline gh.
+mkdir -p "$TMP/bin"
+cat >"$TMP/bin/gh" <<'EOF'
+#!/bin/bash
+[ "${MOCK_GH_FAIL:-0}" = 1 ] && exit 1
+ref="${3:-}"
+n="${ref##*/}"
+case " ${MOCK_GH_MERGED:-} " in *" $n "*) echo MERGED ;; *) echo OPEN ;; esac
+EOF
+chmod +x "$TMP/bin/gh"
+# DOTFILES_DIR keeps the hook's PATH bootstrap from putting dotfiles/bin (a
+# real gh shim) ahead of the fake.
+export PATH="$TMP/bin:$PATH" DOTFILES_DIR="$TMP"
 PASS=0
 FAIL=0
 FAIL_DETAILS=()
@@ -169,6 +183,46 @@ T22="$TMP/t22.jsonl"
 { user "x"; call s22 Bash '{"command":"gh pr create --title t --body-file - <<EOF\nNeeds owner review (privacy).\nEOF"}'; result s22 "https://github.com/o/r/pull/78"; say "Opened."; } >"$T22"
 OUT="$(run_hook "$T22" s22)"
 check "Test 21b marked stdin body → block naming #78 ($OUT)" "$(case "$OUT" in (2\|*"#78"*) echo 0 ;; (*) echo 1 ;; esac)"
+
+# 22. Issue #1535 replay: one session flagged #7 and #12 (fake numbers from
+# its own test fixtures) and #334 and #337 (merged earlier; their bodies only
+# quote the marker). Only a command that runs `gh` counts, and a merged PR is
+# never flagged.
+bashj() { # $1 id, $2 command; builds the JSON with jq so quotes nest safely
+  jq -nc --arg id "$1" --arg cmd "$2" '{type:"assistant",message:{role:"assistant",content:[{type:"tool_use",id:$id,name:"Bash",input:{command:$cmd}}]}}'
+}
+printf 'The hook matches "needs owner review" in a PR body.\n' >"$TMP/quote.md"
+T22R="$TMP/t22r.jsonl"
+{
+  user "fix the hook"
+  bashj f1 "printf '%s\n' '{\"command\":\"gh pr edit 12 --title \\\"Needs owner review\\\"\"}' >\"\$TMP/t.jsonl\""
+  result f1 "https://github.com/o/r/pull/12"
+  bashj f2 "cat >\"\$TMP/t2.jsonl\" <<'EOF'
+{\"command\":\"gh pr create --body \\\"needs owner review\\\"\"}
+EOF
+bash hooks/checks/owner-review-pr-needs-ask.test.sh"
+  result f2 "https://github.com/o/r/pull/7"
+  bashj f3 "gh pr edit 334 --body-file $TMP/quote.md"
+  result f3 "https://github.com/o/r/pull/334"
+  bashj f4 "gh pr edit 337 --body-file $TMP/quote.md"
+  result f4 "https://github.com/o/r/pull/337"
+  say "Done."
+} >"$T22R"
+OUT="$(MOCK_GH_MERGED="334 337" run_hook "$T22R" s22r)"
+check "Test 22a #1535 replay → no PR flagged ($OUT)" "$([ "${OUT%%|*}" = 0 ] && echo 0 || echo 1)"
+# A real command after a fixture still counts, also behind `&&` and env vars.
+T22S="$TMP/t22s.jsonl"
+{ user "x"; bashj g1 "cd repo && GH_PROMPT_DISABLED=1 gh pr edit 41 --title \"Needs owner review (privacy)\""; result g1 "https://github.com/o/r/pull/41"; } >"$T22S"
+OUT="$(run_hook "$T22S" s22s)"
+check "Test 22b real gh behind && and env → block naming #41 ($OUT)" "$(case "$OUT" in (2\|*"#41"*) echo 0 ;; (*) echo 1 ;; esac)"
+# The same PR still blocks while it is open.
+OUT="$(MOCK_GH_MERGED="" run_hook "$T22S" s22t)"
+check "Test 22c an open PR is still flagged ($OUT)" "$(case "$OUT" in (2\|*"#41"*) echo 0 ;; (*) echo 1 ;; esac)"
+# gh failing (offline) keeps the flag: unknown state is not merged.
+OUT="$(MOCK_GH_FAIL=1 run_hook "$T22S" s22u)"
+check "Test 22d gh failure keeps the flag ($OUT)" "$(case "$OUT" in (2\|*"#41"*) echo 0 ;; (*) echo 1 ;; esac)"
+OUT="$(MOCK_GH_MERGED="41" run_hook "$T22S" s22v)"
+check "Test 22e a merged PR is not flagged ($OUT)" "$([ "${OUT%%|*}" = 0 ] && echo 0 || echo 1)"
 
 echo ""
 echo "owner-review-pr-needs-ask.sh: $PASS passed, $FAIL failed"

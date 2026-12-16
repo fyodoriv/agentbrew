@@ -1,5 +1,14 @@
 import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -43,8 +52,11 @@ function fixture() {
   const repo = join(root, "repo");
   const origin = join(root, "origin.git");
   const bin = join(root, "bin");
-  const runs = join(root, "runs");
-  for (const dir of [repo, bin, runs]) mkdirSync(dir);
+  const tmp = join(root, "tmp");
+  const cache = join(root, "cache");
+  // #2105: run folders live outside $TMPDIR, which macOS sweeps at 03:35.
+  const runs = join(cache, "agentbrew", "local-gate.noindex");
+  for (const dir of [repo, bin, tmp, runs]) mkdirSync(dir, { recursive: true });
   const files = {
     pr: join(root, "pr.json"),
     movedPr: join(root, "moved-pr.json"),
@@ -86,7 +98,8 @@ function fixture() {
     GIT_COMMITTER_NAME: "Fixture",
     GIT_COMMITTER_EMAIL: "fixture@example.invalid",
     GH_TOKEN: token,
-    TMPDIR: runs,
+    TMPDIR: tmp,
+    XDG_CACHE_HOME: cache,
     FIXTURE_PR: files.pr,
     FIXTURE_STATUSES: files.statuses,
     FIXTURE_HEAVY: files.heavy,
@@ -160,7 +173,7 @@ function fixture() {
   const read = (path: string) => (existsSync(path) ? readFileSync(path, "utf-8") : "");
   const worktrees = () => git(repo, "worktree", "list", "--porcelain").match(/^worktree /gm)?.length ?? 0;
   const leftovers = () => readdirSync(runs).flatMap((dir) => readdirSync(join(runs, dir)));
-  return { root, repo, runs, files, head, run, start, git, read, writePr, worktrees, leftovers };
+  return { root, repo, tmp, runs, files, head, run, start, git, read, writePr, worktrees, leftovers };
 }
 
 describe("scripts/local-gate.sh", () => {
@@ -180,6 +193,36 @@ describe("scripts/local-gate.sh", () => {
     expect(f.worktrees()).toBe(1);
     expect(f.leftovers()).toEqual(["gate.log"]);
     expect(output).not.toContain(token);
+  });
+
+  // #2105: macOS deletes files older than 3 days under $TMPDIR every day at
+  // 03:35, and cloned node_modules keep their old dates.
+  it("keeps the run folder under the cache folder, not under $TMPDIR", () => {
+    const f = fixture();
+    const { code, output } = f.run("pass");
+    expect(code, output).toBe(0);
+    expect(f.read(f.files.heavy)).toContain(`|${f.runs}/agentbrew-local-gate.`);
+    expect(readdirSync(f.tmp).filter((name) => name.startsWith("agentbrew-local-gate."))).toEqual([]);
+    expect(output).toContain(`local-gate: log: ${f.runs}/agentbrew-local-gate.`);
+  });
+
+  it("removes run folders older than 14 days that hold no pid file", () => {
+    const f = fixture();
+    const old = new Date(Date.now() - 20 * 24 * 3600 * 1000);
+    const stale = join(f.runs, "agentbrew-local-gate.stale");
+    const busy = join(f.runs, "agentbrew-local-gate.busy");
+    const fresh = join(f.runs, "agentbrew-local-gate.fresh");
+    for (const dir of [stale, busy, fresh]) {
+      mkdirSync(dir);
+      writeFileSync(join(dir, "gate.log"), "old log\n");
+    }
+    writeFileSync(join(busy, "pid"), `${process.pid}\n`);
+    for (const dir of [stale, busy]) utimesSync(dir, old, old);
+    const { code, output } = f.run("pass");
+    expect(code, output).toBe(0);
+    expect(existsSync(stale)).toBe(false);
+    expect(existsSync(busy)).toBe(true);
+    expect(existsSync(fresh)).toBe(true);
   });
 
   it("posts failure with the failed step when the gate fails", () => {
@@ -260,6 +303,8 @@ describe("scripts/local-gate.sh", () => {
       expect(code, output).toBe(0);
       expect(output).toContain("removed a stale worktree from a stopped run");
       expect(f.worktrees()).toBe(1);
+      // The dead run's pid file goes too, so its folder can age out.
+      expect(readdirSync(f.runs).filter((dir) => existsSync(join(f.runs, dir, "pid")))).toEqual([]);
     });
 
     it.each([

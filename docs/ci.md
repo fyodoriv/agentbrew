@@ -242,6 +242,12 @@ bash scripts/local-gate.sh <pr-number>
   the script exits 3. Run it again for the new head.
 - It always removes the scratch worktree and prints the path of the kept log.
   It never prints the environment or a token.
+- Run folders live under `~/.cache/agentbrew/local-gate.noindex/` (or
+  `$XDG_CACHE_HOME`), not under `$TMPDIR`. macOS deletes files older than
+  3 days under `$TMPDIR` every day at 03:35, and the cloned `node_modules`
+  keep their old dates, so a gate running at that time lost its dependency
+  files (#2105). Each run removes run folders older than 14 days that hold
+  no pid file.
 - A stopped run removes its worktree before it posts `error`, and ignores a
   second stop signal while it cleans up. A run killed with SIGKILL cannot
   clean up: the next run removes worktrees whose run is gone (each run folder

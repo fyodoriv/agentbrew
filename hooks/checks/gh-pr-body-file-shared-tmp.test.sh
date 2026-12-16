@@ -104,5 +104,8 @@ else
   echo "FAIL non-Bash tool: expected 0"
 fi
 
+check "script heredoc is data" 0 $'cat > release.sh <<\'EOF\'\ngh pr create --body-file /tmp/pr-body.md\nEOF'
+check "stdin PR example is data" 0 $'gh pr create --body-file - <<\'EOF\'\n## Summary\nFix the retry loop because requests time out.\ngh pr create --body-file /tmp/pr-body.md\nEOF'
+
 echo "gh-pr-body-file-shared-tmp.sh: $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

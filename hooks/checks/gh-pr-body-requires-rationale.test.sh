@@ -126,6 +126,9 @@ CP_HEREDOC_OK=$'gh pr create --title "x" --body "$(cat <<\'EOF\'\n## Summary\nTh
 assert_exit_code "heredoc body with rationale passes" 0 "$(cp_exit "$CP_HEREDOC_OK")"
 assert_exit_code "missing body bypasses" 0 "$(cp_exit "gh pr create --title x --fill")"
 
+assert_exit_code "script heredoc is data" 0 "$(cp_exit $'cat > release.sh <<\'EOF\'\ngh pr create --body "hi"\nEOF')"
+assert_exit_code "stdin PR example is data" 0 "$(cp_exit $'gh pr create --body-file - <<\'EOF\'\n## Summary\nFix the retry loop because requests time out.\ngh pr create --body "hi"\nEOF')"
+
 echo ""
 echo "gh-pr-body-requires-rationale.sh: $PASS passed, $FAIL failed"
 if [ "$FAIL" -gt 0 ]; then

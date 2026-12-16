@@ -65,7 +65,9 @@ ID="${2:-}"
 JUDGE_DIR="${3:-${RUN_GOAL_JUDGE_DIR:-$HOME/.config/agentbrew/goal-judges}}"
 
 if [ ! -f "$CONTRACT" ]; then
-  printf '%s\n' 'goal-judge-prompt: create the contract with /goal. Pass the session contract path shown in its context or the Stop message. See the judge guide in the run-goal skill.' >&2
+  state_dir="${RUN_GOAL_STATE_DIR:-$HOME/.cache/agentbrew/run-goal}"
+  state_dir="${state_dir%/}"
+  printf '%s\n' "goal-judge-prompt: no contract file at '$CONTRACT'; create the contract with /goal in Claude Code: it writes $state_dir/<session id>.contract.md and names that path in its context and every Stop message (list recent ones with: ls -t $state_dir/*.contract.md). Outside Claude Code, write the contract from run-goal references/goal-contract.md. Pass that contract path as the first argument; guide: run-goal references/goal-judges.md." >&2
   exit 2
 fi
 

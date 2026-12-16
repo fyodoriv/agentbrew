@@ -159,6 +159,10 @@ group_retro() {
 expect "no contract allows" 0 "$(run s0)"
 printf 'Done when\n' >"$RUN_GOAL_STATE_DIR/s1.contract.md"; : >"$ROOT/s1.jsonl"
 expect "no retro yet blocks while a contract exists (success-gated)" 2 "$(run s1)"
+missing_prompt_out="$(bash "$PROMPT_SH" "$RUN_GOAL_STATE_DIR/no-such.contract.md" ja 2>&1)"; missing_prompt_rc=$?
+expect "a missing contract makes goal-judge-prompt exit 2" 2 "$missing_prompt_rc"
+check "the missing-contract error names how to create the contract and find the session file" \
+  bash -c 'grep -qF "create the contract" <<<"$1" && grep -qF "$2/<session id>.contract.md" <<<"$1"' _ "$missing_prompt_out" "$RUN_GOAL_STATE_DIR"
 
 # Retro forms: every claim form is gated; known not-met forms are not.
 for form in "Goal result: partly met (2/3 met)" "Goal result: not met" "Goal result: in progress (clock goal, wrap-up at 18:00)" \

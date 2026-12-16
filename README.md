@@ -1399,8 +1399,6 @@ GitHub Actions releases `main` on its own when a release is needed
   `brew install fyodoriv/tap/agentbrew-hook` installs that release.
   With the binary on `PATH`, `agentbrew sync` writes Claude Code hook commands that run it;
   without it, sync keeps the `bash` commands.
-  The binary answers a harmless tool call itself and starts the hook script only when a call
-  can end in a block or a warning ([native fronts](docs/hook-protocol.md#native-fronts)).
 - **npm**: not published. npm stays frozen until the Homebrew install works.
 
 Run it by hand: `gh workflow run release-on-need.yml --ref main`. A re-run is safe: it

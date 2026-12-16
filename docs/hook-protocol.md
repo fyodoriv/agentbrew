@@ -812,6 +812,12 @@ stdout is text too, even next to a script run. Its body stays code when an
 unquoted tag holds `$(` or a backtick, when the `cat` line pipes on, or when
 a command that is not data-only names the file (`bash body.md`).
 
+`start-refused-caught` checks the output for signs that a launch failed,
+such as "lock held" or "already running". It skips standalone `gh run view`,
+`gh run list`, `gh run watch` and `run test` scripts from npm, pnpm, Yarn
+or Bun. Logs and test names can quote those messages. A command such as
+`gh run list && npm run dev` still gets checked.
+
 ## Never trace a shell near a secret
 
 `no-shell-xtrace` blocks a Bash command that turns on shell tracing:

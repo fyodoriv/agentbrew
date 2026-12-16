@@ -224,6 +224,30 @@ check "Test 22d gh failure keeps the flag ($OUT)" "$(case "$OUT" in (2\|*"#41"*)
 OUT="$(MOCK_GH_MERGED="41" run_hook "$T22S" s22v)"
 check "Test 22e a merged PR is not flagged ($OUT)" "$([ "${OUT%%|*}" = 0 ] && echo 0 || echo 1)"
 
+# #1960: the transcript contains shell text, not expanded arguments.
+export TMPDIR="$TMP"
+cp "$TMP/body.md" "$HOME/body with spaces.md"
+cp "$TMP/body.md" "$HOME/body.md"
+printf "This does not need the owner's review.\n" >"$TMP/negated.md"
+body_case() { # label, flags, expected exit
+  bashj body "gh pr edit 1960 $2" >"$TMP/body.jsonl"
+  OUT="$(run_hook "$TMP/body.jsonl" "body-$1")"
+  check "$1 expected $3 ($OUT)" "$([ "${OUT%%|*}" = "$3" ] && echo 0 || echo 1)"
+}
+# shellcheck disable=SC2016
+{
+  body_case short "-F $TMP/body.md" 2
+  body_case temp '--body-file "$TMPDIR/body.md"' 2
+  body_case cat "--body \"\$(cat $TMP/body.md)\"" 2
+  body_case home '-F "${HOME}/body with spaces.md"' 2
+  body_case tilde '--body-file ~/body.md' 2
+  body_case literal "--body-file '\$TMPDIR/body.md'" 0
+  body_case quoted-cat "--body '\$(cat $TMP/body.md)'" 0
+  body_case missing '-F "$TMPDIR/missing.md"' 0
+  body_case negated '-F "$TMPDIR/negated.md"' 0
+  body_case stdin '-F -' 0
+}
+
 echo ""
 echo "owner-review-pr-needs-ask.sh: $PASS passed, $FAIL failed"
 if [ "$FAIL" -gt 0 ]; then

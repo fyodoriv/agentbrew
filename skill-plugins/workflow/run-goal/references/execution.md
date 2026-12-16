@@ -246,6 +246,9 @@ capability before release. After approval and install, read back the
 installed version, hook files, and registration and exercise the installed hook.
 Keep an operator-only capability prompt open until the operator acts.
 Put the action only the operator can take under `Needed from you`.
+Give the exact update command and the reason only the operator can run it.
+When the host can open a terminal for the operator, open it there with that
+command and leave the prompt to the operator.
 
 For a managed-source deployment, retain each strict readback failure and its
 actual exit. If the source advanced, do not reset it or call the original

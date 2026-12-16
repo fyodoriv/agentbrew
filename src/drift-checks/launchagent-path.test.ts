@@ -282,6 +282,7 @@ describe("checkLaunchAgentPathDrift", () => {
 </array>
 <key>PATH</key><string>${pathValue}</string>
 <key>LANG</key><string>en_US.UTF-8</string>
+<key>AGENTBREW_MEMORY_MAINTENANCE_TRACE</key><string>1</string>
 </dict></plist>`;
     const run = (pathValue: string, optNodeTarget: string) => {
       const original = process.platform;
@@ -346,6 +347,52 @@ describe("checkLaunchAgentPathDrift", () => {
     } finally {
       Object.defineProperty(process, "platform", { value: original });
     }
+  });
+
+  describe("the memory maintenance stage trace (#1089)", () => {
+    const plist = (env: string) => `<?xml version="1.0"?>
+<plist><dict>
+<key>PATH</key><string>/opt/homebrew/bin:/usr/bin:/bin</string>
+<key>LANG</key><string>C.UTF-8</string>${env}
+</dict></plist>`;
+    const run = (name: string, content: string) => {
+      const original = process.platform;
+      Object.defineProperty(process, "platform", { value: "darwin" });
+      mockExistsSync.mockImplementation((path) => String(path).includes("LaunchAgents"));
+      mockReaddirSync.mockReturnValue([name] as unknown as ReturnType<typeof readdirSync>);
+      mockReadFileSync.mockReturnValue(content);
+      try {
+        return checkLaunchAgentPathDrift().filter((item) => item.detail.includes("stage trace"));
+      } finally {
+        Object.defineProperty(process, "platform", { value: original });
+      }
+    };
+
+    it("flags a maintenance plist written before the trace", () => {
+      expect(run("com.agentbrew.mcp-memory-maintain.plist", plist(""))).toEqual([
+        {
+          agent: "launchagent",
+          type: "memory-launchagent",
+          detail:
+            "/home/user/Library/LaunchAgents/com.agentbrew.mcp-memory-maintain.plist: no stage trace, so a killed run cannot show its last step — run agentbrew memory fix",
+        },
+      ]);
+    });
+
+    it("accepts a maintenance plist with the trace on", () => {
+      const env = "\n<key>AGENTBREW_MEMORY_MAINTENANCE_TRACE</key>\n<string>1</string>";
+      expect(run("com.agentbrew.mcp-memory-maintain.plist", plist(env))).toEqual([]);
+    });
+
+    it("flags a maintenance plist with the trace off", () => {
+      const env = "\n<key>AGENTBREW_MEMORY_MAINTENANCE_TRACE</key>\n<string>0</string>";
+      expect(run("com.agentbrew.mcp-memory-maintain.plist", plist(env))).toHaveLength(1);
+    });
+
+    it("leaves other jobs alone", () => {
+      expect(run("com.agentbrew.mcp-memory.plist", plist(""))).toEqual([]);
+      expect(run("com.agentbrew.check.plist", plist(""))).toEqual([]);
+    });
   });
 
   it("flags a plist with a good PATH but no locale", () => {

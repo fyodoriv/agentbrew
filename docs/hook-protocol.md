@@ -847,6 +847,18 @@ cannot be verified. It publishes no transcript or stamp contents.
 
 See `hooks/checks/always-on-watch-stop.test.sh` for the covered cases.
 
+## Local checks before Stop
+
+After a code edit, `verify-before-completion` accepts a successful
+foreground check that started after the last edit. For hook changes,
+run `bash scripts/run-hook-fixtures.sh` or a single fixture such as
+`bash hooks/checks/verify-before-completion.test.sh`.
+
+Other examples include `make test`, `make check`, `node --test`,
+`python -m pytest` and `python -m unittest`. Both Python commands also
+work with `python3`. A failed check or a local check piped to `tail`
+does not count.
+
 ## Stop while hosted CI is pending
 
 After pushing, start [the fail-fast watcher](ci.md#merge-rule) in the

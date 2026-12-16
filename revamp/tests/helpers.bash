@@ -1935,8 +1935,11 @@ s10_sync_hint() { # direct-dotfiles-count
   fi
 }
 
+# S10 times hooks only below this 1-minute load average (docs/hook-protocol.md#benchmark).
+S10_MAX_LOAD=4
+
 story_S10() {
-  local cfg="$HOME_DIR/.claude/settings.json" counts total native dotfiles deploy form other out ms
+  local cfg="$HOME_DIR/.claude/settings.json" counts total native dotfiles deploy form other out ms rc=0 after
   [ -r "$cfg" ] || { incomplete "cannot read $cfg"; return; }
   counts="$(claude_hook_counts 2>&1)" \
     || { red "Claude hook settings cannot be parsed: $(last_line "$counts")"; return; }
@@ -1945,9 +1948,15 @@ story_S10() {
   other=$((total - native))
   [ "$other" -eq 0 ] || { red "$other of $total eligible Claude hook commands do not run agentbrew-hook (direct scripts: $dotfiles dotfiles, $deploy deploy folder; other agentbrew-hook forms: $form); $(s10_sync_hint "$dotfiles")"; return; }
   command -v agentbrew-hook >/dev/null 2>&1 || { red "agentbrew-hook is not on PATH"; return; }
-  out="$(agentbrew-hook bench --fixtures --json 2>&1)" || { red "agentbrew-hook bench failed: $(last_line "$out")"; return; }
+  out="$(agentbrew-hook bench --fixtures --json --max-load "$S10_MAX_LOAD" 2>&1)" || rc=$?
+  # Exit 75: the machine is too busy (or its load is unknown), so no median is a fact.
+  [ "$rc" -ne 75 ] || { incomplete "the machine is too busy to time hooks: $(last_line "$out")"; return; }
+  [ "$rc" -eq 0 ] || { red "agentbrew-hook bench failed: $(last_line "$out")"; return; }
   ms="$(jq -r '.median_ms | numbers' <<<"$out" 2>/dev/null)"
   [ -n "$ms" ] || { red "agentbrew-hook bench gave no median_ms"; return; }
+  after="$(jq -r '.load_1m_after | numbers' <<<"$out" 2>/dev/null)"
+  [ -z "$after" ] || awk -v l="$after" -v m="$S10_MAX_LOAD" 'BEGIN { exit !(l <= m) }' \
+    || { incomplete "the load average rose to $after during the bench, over $S10_MAX_LOAD; time the hooks again on a quieter machine"; return; }
   awk -v m="$ms" 'BEGIN { exit !(m < 10) }' || { red "hook median is $ms ms; budget is 10 ms"; return; }
 }
 

@@ -3,6 +3,7 @@ import { getStateSources } from "../agentfile.js";
 import { loadAgentDefinitions } from "../core/agents.js";
 import { showSources } from "../sources.js";
 import { loadState } from "../state.js";
+import type { AgentBrewState } from "../types.js";
 import type {
   Catalog,
   CatalogClaudePlugin,
@@ -29,6 +30,38 @@ function isVisibleByDeprecation(entry: { deprecated?: unknown }, includeDeprecat
   return includeDeprecated || !entry.deprecated;
 }
 
+function matchesBuiltinSkill(skill: CatalogSkill, search?: string): boolean {
+  return !search || matchesSearch(`${skill.name} ${skill.description} ${skill.category}`, search);
+}
+
+function matchesSourceSkill(skill: DisplaySkill, search?: string): boolean {
+  return !search || matchesSearch(`${skill.name} ${skill.description} ${skill.source}`, search);
+}
+
+function collectFilteredBuiltinSkills(
+  skills: CatalogSkill[],
+  installedBySource: Map<string, Set<string>>,
+  search: string | undefined,
+  includeDeprecated: boolean,
+): DisplaySkill[] {
+  return skills
+    .filter((s) => isVisibleByDeprecation(s, includeDeprecated) && matchesBuiltinSkill(s, search))
+    .map((s) => ({
+      ...s,
+      installed: installedBySource.get(s.source)?.has(s.name) ?? false,
+    }));
+}
+
+function collectFilteredSourceSkills(
+  uniqueSourceSkills: DisplaySkill[],
+  search: string | undefined,
+  includeDeprecated: boolean,
+): DisplaySkill[] {
+  return uniqueSourceSkills.filter(
+    (s) => isVisibleByDeprecation(s, includeDeprecated) && matchesSourceSkill(s, search),
+  );
+}
+
 /** Collects and filters skills from both builtin catalog and source skills. */
 function collectFilteredSkills(
   catalog: Catalog,
@@ -37,17 +70,10 @@ function collectFilteredSkills(
   search: string | undefined,
   includeDeprecated: boolean,
 ): DisplaySkill[] {
-  const isBuiltinInstalled = (skillName: string, sourceUrl: string): boolean =>
-    installedBySource.get(sourceUrl)?.has(skillName) ?? false;
-  const builtinDisplay: DisplaySkill[] = catalog.skills.map((s) => ({
-    ...s,
-    installed: isBuiltinInstalled(s.name, s.source),
-  }));
-  const skills = [...builtinDisplay, ...uniqueSourceSkills].filter((s) => isVisibleByDeprecation(s, includeDeprecated));
-  if (search) {
-    return skills.filter((s) => matchesSearch(`${s.name} ${s.description} ${s.category}`, search));
-  }
-  return skills;
+  return [
+    ...collectFilteredBuiltinSkills(catalog.skills, installedBySource, search, includeDeprecated),
+    ...collectFilteredSourceSkills(uniqueSourceSkills, search, includeDeprecated),
+  ];
 }
 
 /** Filters MCP servers by an optional search term. */
@@ -99,6 +125,22 @@ function collectFilteredClaudePlugins(
   return search ? all.filter((p) => matchesSearch(`${p.name} ${p.description} ${p.category}`, search)) : all;
 }
 
+function collectUniqueSourceSkills(catalog: Catalog, state: AgentBrewState | undefined): DisplaySkill[] {
+  const sourceSkills = state ? getSourceSkills(getStateSources(state)) : [];
+  const builtinNames = new Set(catalog.skills.map((s) => s.name));
+  return sourceSkills.filter((s) => !builtinNames.has(s.name));
+}
+
+// A builtin catalog skill is installed if its source URL appears in state.sources
+// with that skill name in skillsInstalled.
+function buildInstalledBySource(state: AgentBrewState | undefined): Map<string, Set<string>> {
+  const installedBySource = new Map<string, Set<string>>();
+  for (const source of state?.sources ?? []) {
+    installedBySource.set(source.url, new Set(source.skillsInstalled));
+  }
+  return installedBySource;
+}
+
 /** Aggregates the full catalog — builtins, state-sourced skills, and MCP/rule/CLI entries — into a single CatalogData object filtered and searched per the provided options. */
 export function getCatalogData(options: {
   skills?: boolean;
@@ -118,17 +160,8 @@ export function getCatalogData(options: {
   // install-time warning in `src/catalog/install.ts` (Phase 1).
   const includeDeprecated = options.includeDeprecated ?? false;
 
-  const sourceSkills = state ? getSourceSkills(getStateSources(state)) : [];
-  const builtinNames = new Set(catalog.skills.map((s) => s.name));
-  const uniqueSourceSkills = sourceSkills.filter((s) => !builtinNames.has(s.name));
-
-  // Build a lookup of which catalog skills are installed via state sources.
-  // A builtin catalog skill is installed if its source URL appears in state.sources
-  // with that skill name in skillsInstalled.
-  const installedBySource = new Map<string, Set<string>>();
-  for (const source of state?.sources ?? []) {
-    installedBySource.set(source.url, new Set(source.skillsInstalled));
-  }
+  const uniqueSourceSkills = collectUniqueSourceSkills(catalog, state);
+  const installedBySource = buildInstalledBySource(state);
 
   const skills =
     showAll || options.skills
@@ -282,16 +315,11 @@ function printSkillLine(skill: CatalogSkill): void {
 }
 
 /** Renders builtin catalog skills grouped by category. */
-function printBuiltinSkills(skills: CatalogSkill[], search?: string): void {
+function printBuiltinSkills(skills: CatalogSkill[]): void {
   const categories = [...new Set(skills.map((s) => s.category))];
   for (const category of categories) {
-    const filtered = skills.filter((s) => {
-      if (search && !matchesSearch(`${s.name} ${s.description} ${s.category}`, search)) return false;
-      return s.category === category;
-    });
-    if (filtered.length === 0) continue;
     console.log(chalk.dim(`  ${category}`));
-    for (const skill of filtered) {
+    for (const skill of skills.filter((s) => s.category === category)) {
       printSkillLine(skill);
     }
   }
@@ -318,13 +346,9 @@ function printSourceSkillLine(skill: DisplaySkill): void {
 }
 
 /** Renders community source skills grouped by source URL. */
-function printSourceSkills(uniqueSourceSkills: DisplaySkill[], search?: string): void {
+function printSourceSkills(uniqueSourceSkills: DisplaySkill[]): void {
   if (uniqueSourceSkills.length === 0) return;
-  const filtered = search
-    ? uniqueSourceSkills.filter((s) => matchesSearch(`${s.name} ${s.description} ${s.source}`, search))
-    : uniqueSourceSkills;
-  if (filtered.length === 0) return;
-  const bySource = groupBySource(filtered);
+  const bySource = groupBySource(uniqueSourceSkills);
   for (const [sourceUrl, skills] of bySource) {
     console.log(chalk.dim(`\n  ${sourceUrl}`));
     for (const skill of skills) {
@@ -344,10 +368,9 @@ function deprecatedBadge(entry: { deprecated?: unknown }): string {
 }
 
 /** Renders the MCP servers section to stdout. */
-function printMcpSection(servers: CatalogMcpServer[], search?: string): void {
+function printMcpSection(servers: CatalogMcpServer[]): void {
   console.log(chalk.bold("\nMCP Servers\n"));
   for (const server of servers) {
-    if (search && !matchesSearch(`${server.name} ${server.description}`, search)) continue;
     const rec = server.recommended ? chalk.green(" ★") : "";
     const dep = deprecatedBadge(server);
     console.log(`  ${chalk.cyan(server.name)}${rec}${dep}`);
@@ -356,10 +379,9 @@ function printMcpSection(servers: CatalogMcpServer[], search?: string): void {
 }
 
 /** Renders the rule sets section to stdout. */
-function printRulesSection(rules: CatalogRule[], search?: string): void {
+function printRulesSection(rules: CatalogRule[]): void {
   console.log(chalk.bold("\nRule Sets\n"));
   for (const rule of rules) {
-    if (search && !matchesSearch(`${rule.name} ${rule.description}`, search)) continue;
     const rec = rule.recommended ? chalk.green(" ★") : "";
     const dep = deprecatedBadge(rule);
     console.log(`  ${chalk.cyan(rule.name)}${rec}${dep}`);
@@ -368,15 +390,11 @@ function printRulesSection(rules: CatalogRule[], search?: string): void {
 }
 
 /** Renders the CLI tools section to stdout. */
-function printCliSection(catalog: Catalog, search?: string, includeDeprecated: boolean = false): void {
-  const cliTools = (catalog.cli_tools ?? []).filter((t) => isVisibleByDeprecation(t, includeDeprecated));
-  const filteredTools = search
-    ? cliTools.filter((t) => matchesSearch(`${t.name} ${t.description} ${t.category}`, search))
-    : cliTools;
-  if (filteredTools.length === 0) return;
+function printCliSection(cliTools: CatalogCliTool[]): void {
+  if (cliTools.length === 0) return;
   console.log(chalk.bold("\nCLI Tools\n"));
   console.log(chalk.dim(`  Commands that work with all ${loadAgentDefinitions().length} agents via shell access\n`));
-  for (const tool of filteredTools) {
+  for (const tool of cliTools) {
     const rec = tool.recommended ? chalk.green(" ★") : "";
     const dep = deprecatedBadge(tool);
     const cmdCount = chalk.dim(` (${tool.commands.length} command${tool.commands.length === 1 ? "" : "s"})`);
@@ -386,8 +404,7 @@ function printCliSection(catalog: Catalog, search?: string, includeDeprecated: b
 }
 
 /** Renders the Claude Code plugins section to stdout. */
-function printClaudePluginsSection(catalog: Catalog, search?: string, includeDeprecated: boolean = false): void {
-  const plugins = collectFilteredClaudePlugins(catalog.claude_plugins, search, includeDeprecated);
+function printClaudePluginsSection(plugins: CatalogClaudePlugin[]): void {
   if (plugins.length === 0) return;
   console.log(chalk.bold("\nClaude Code Plugins\n"));
   console.log(chalk.dim("  Pinned to one commit; agentbrew install enables them in Claude Code\n"));
@@ -397,10 +414,63 @@ function printClaudePluginsSection(catalog: Catalog, search?: string, includeDep
   }
 }
 
-/** Renders all catalog sections based on the provided display options. */
-function renderCatalogSections(
+interface FilteredCatalogSections {
+  builtinSkills: DisplaySkill[];
+  sourceSkills: DisplaySkill[];
+  mcpServers: CatalogMcpServer[];
+  rules: CatalogRule[];
+  cliTools: CatalogCliTool[];
+  claudePlugins: CatalogClaudePlugin[];
+}
+
+// Applies the deprecation and search filters once per enabled section so the
+// printers and the "No results" count read the exact same lists. The
+// install-time warning (`warnIfDeprecated` in install.ts) still fires when a
+// user explicitly installs a deprecated entry by name.
+function collectFilteredSections(
   catalog: Catalog,
   uniqueSourceSkills: DisplaySkill[],
+  installedBySource: Map<string, Set<string>>,
+  options: {
+    skills?: boolean;
+    mcp?: boolean;
+    rules?: boolean;
+    cli?: boolean;
+    search?: string;
+    includeDeprecated?: boolean;
+  },
+  showAll: boolean,
+): FilteredCatalogSections {
+  const search = options.search;
+  const includeDeprecated = options.includeDeprecated ?? false;
+  const showSkills = showAll || Boolean(options.skills);
+  return {
+    builtinSkills: showSkills
+      ? collectFilteredBuiltinSkills(catalog.skills, installedBySource, search, includeDeprecated)
+      : [],
+    sourceSkills: showSkills ? collectFilteredSourceSkills(uniqueSourceSkills, search, includeDeprecated) : [],
+    mcpServers: showAll || options.mcp ? collectFilteredMcpServers(catalog.mcp_servers, search, includeDeprecated) : [],
+    rules: showAll || options.rules ? collectFilteredRules(catalog.rules, search, includeDeprecated) : [],
+    cliTools: showAll || options.cli ? collectFilteredCliTools(catalog.cli_tools, search, includeDeprecated) : [],
+    claudePlugins: showAll ? collectFilteredClaudePlugins(catalog.claude_plugins, search, includeDeprecated) : [],
+  };
+}
+
+/** Counts the rows in the filtered catalog sections. */
+function countSearchResults(sections: FilteredCatalogSections): number {
+  return (
+    sections.builtinSkills.length +
+    sections.sourceSkills.length +
+    sections.mcpServers.length +
+    sections.rules.length +
+    sections.cliTools.length +
+    sections.claudePlugins.length
+  );
+}
+
+/** Renders all catalog sections from the filtered lists and returns the number of rows printed. */
+function renderCatalogSections(
+  sections: FilteredCatalogSections,
   options: {
     skills?: boolean;
     mcp?: boolean;
@@ -408,51 +478,28 @@ function renderCatalogSections(
     cli?: boolean;
     sources?: boolean;
     search?: string;
-    includeDeprecated?: boolean;
   },
   showAll: boolean,
-): void {
-  const search = options.search;
-  const includeDeprecated = options.includeDeprecated ?? false;
-  // Pre-filter catalog entries by deprecation before passing to per-section
-  // printers. Default: deprecated entries are hidden from listings. The
-  // install-time warning (`warnIfDeprecated` in install.ts) still fires
-  // when a user explicitly installs by name — the listing filter is a UX
-  // affordance, not a security gate.
-  const visibleSkills = catalog.skills.filter((s) => isVisibleByDeprecation(s, includeDeprecated));
-  const visibleMcp = catalog.mcp_servers.filter((s) => isVisibleByDeprecation(s, includeDeprecated));
-  const visibleRules = catalog.rules.filter((r) => isVisibleByDeprecation(r, includeDeprecated));
+): number {
   if (showAll || options.skills) {
     console.log(chalk.bold("\nSkills\n"));
-    printBuiltinSkills(visibleSkills, search);
-    printSourceSkills(uniqueSourceSkills, search);
+    printBuiltinSkills(sections.builtinSkills);
+    printSourceSkills(sections.sourceSkills);
   }
   if (showAll || options.mcp) {
-    printMcpSection(visibleMcp, search);
+    printMcpSection(sections.mcpServers);
   }
   if (showAll || options.rules) {
-    printRulesSection(visibleRules, search);
+    printRulesSection(sections.rules);
   }
   if (showAll || options.cli) {
-    printCliSection(catalog, search, includeDeprecated);
+    printCliSection(sections.cliTools);
   }
   if (showAll) {
-    printClaudePluginsSection(catalog, search, includeDeprecated);
+    printClaudePluginsSection(sections.claudePlugins);
   }
-  if (showAll || options.sources) {
-    showSources({ search, showFooter: false });
-  }
-}
-
-/** Counts total search results across all catalog categories. */
-function countSearchResults(catalog: Catalog, uniqueSourceSkills: DisplaySkill[], search: string): number {
-  let count = 0;
-  count += catalog.skills.filter((s) => matchesSearch(`${s.name} ${s.description} ${s.category}`, search)).length;
-  count += catalog.mcp_servers.filter((s) => matchesSearch(`${s.name} ${s.description}`, search)).length;
-  count += catalog.rules.filter((r) => matchesSearch(`${r.name} ${r.description}`, search)).length;
-  count += uniqueSourceSkills.filter((s) => matchesSearch(`${s.name} ${s.description ?? ""}`, search)).length;
-  count += collectFilteredClaudePlugins(catalog.claude_plugins, search, false).length;
-  return count;
+  const sourceCount = showAll || options.sources ? showSources({ search: options.search, showFooter: false }) : 0;
+  return countSearchResults(sections) + sourceCount;
 }
 
 /** Renders the catalog footer with legend and active source counts. */
@@ -491,16 +538,17 @@ export async function showCatalog(options: {
   const showAll = !options.skills && !options.mcp && !options.rules && !options.cli && !options.sources;
   const search = options.search;
 
-  // Aggregate source skills with built-in catalog skills
-  const sourceSkills = state ? getSourceSkills(getStateSources(state)) : [];
-  const builtinNames = new Set(catalog.skills.map((s) => s.name));
+  const uniqueSourceSkills = collectUniqueSourceSkills(catalog, state);
+  const sections = collectFilteredSections(
+    catalog,
+    uniqueSourceSkills,
+    buildInstalledBySource(state),
+    options,
+    showAll,
+  );
+  const printedCount = renderCatalogSections(sections, options, showAll);
 
-  // Deduplicate: built-in catalog takes priority
-  const uniqueSourceSkills = sourceSkills.filter((s) => !builtinNames.has(s.name));
-
-  renderCatalogSections(catalog, uniqueSourceSkills, options, showAll);
-
-  if (search && countSearchResults(catalog, uniqueSourceSkills, search) === 0) {
+  if (search && printedCount === 0) {
     console.log(chalk.yellow(`\n  No results for "${search}".`));
     console.log(chalk.dim("  Try a different keyword, or run `agentbrew catalog` to see everything.\n"));
     return;

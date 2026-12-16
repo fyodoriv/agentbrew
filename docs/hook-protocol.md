@@ -316,6 +316,11 @@ appends one JSON line to `~/.cache/agentbrew/hook-decisions.jsonl`.
   hooks or fixture runs without one are skipped.
 - A hook test that runs a check script directly should export
   `HOOK_DECISIONS_LOG` to a temp file too.
+- The log is best effort. A verdict helper prints its message before it
+  writes the row. A failed write (for example, `date` or a fork fails under
+  load) never hides the message or changes the exit code. `log_decision`
+  itself returns `0`, so a hook that calls it directly under `set -e` keeps
+  running.
 
 ## Report-only week
 

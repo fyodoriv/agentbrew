@@ -73,13 +73,13 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("lib/goal-judge-verdicts.jq", 0xee63a9f3c0f9d480),
     ("lib/goal-overseer-prompt.sh", 0x397ac195e01b1837),
     ("lib/goal-state.sh", 0xbfb19ec7db0420b4),
-    ("lib/log-decision.sh", 0xcc19edab6c4983cc),
+    ("lib/log-decision.sh", 0x6d109cf6c890589f),
     ("lib/no-home-crawl.py", 0x70a7bb7d8840eab6),
     ("lib/pr-command-target.py", 0xe7f782f37bdf0855),
     ("lib/shell-code-only.pl", 0x49d0d7bcf125d00c),
     ("lib/stdin-json.sh", 0x0c3a3a2aae2742a7),
     ("lib/strip-agent-attribution.sh", 0xf3216d1e75a769e1),
-    ("lib/verdict.sh", 0x535fd2e1effabc33),
+    ("lib/verdict.sh", 0xb649107fe32e7953),
     ("lib/verification-results.jq", 0xb9e8a4463a552a0f),
 ];
 

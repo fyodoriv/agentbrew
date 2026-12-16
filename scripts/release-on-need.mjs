@@ -13,7 +13,9 @@
 // Usage:
 //   node scripts/release-on-need.mjs plan [--notes <file>]
 //     Prints `key=value` lines for $GITHUB_OUTPUT: release, version, tag,
-//     last_tag, reason. Writes the release notes to <file>.
+//     last_tag, reason. Writes the release notes to <file>. When nothing new
+//     is due, it prints repair=true with the last tag's version and tag, so
+//     the workflow can finish that release if it failed halfway.
 //   node scripts/release-on-need.mjs gate <check-runs.json> <statuses.json> <own-check-name>
 //     Exits 0 when every check on the commit passed, else prints why and exits 1.
 //     It skips the release workflow's own jobs: <own-check-name> and every
@@ -22,7 +24,11 @@
 //     Prints the Homebrew formula for the release tarball.
 //   TAP_TOKEN=... node scripts/release-on-need.mjs tap <version> <url> <tarball>
 //     Writes the formula for the published tarball to the Homebrew tap.
-//     Prints created, updated or unchanged; exits 1 on any API error.
+//     Prints created, updated, unchanged, or refused when the tap already
+//     has a newer version; exits 1 on any API error.
+//   TAP_TOKEN=... node scripts/release-on-need.mjs tap-behind <version> <path>
+//     Prints true when the tap file at <path> is missing or names a lower
+//     version, else false.
 //   node scripts/release-on-need.mjs hook-missing <version> <asset-names-file>
 //     Prints each agentbrew-hook archive that the release still lacks, one
 //     per line. <asset-names-file> lists the release's uploaded assets.
@@ -170,13 +176,57 @@ end
 `;
 }
 
+const HOOK_FORMULA_PATH = "Formula/agentbrew-hook.rb";
+
+/**
+ * The release version a tap formula installs, read from its download URL, or
+ * null when it names none.
+ * @param {string} formulaText
+ */
+export function formulaVersion(formulaText) {
+  return /\/releases\/download\/v(\d+\.\d+\.\d+)\//.exec(formulaText)?.[1] ?? null;
+}
+
+/**
+ * Whether the tap still needs the formula for `version`: it has no formula,
+ * or its formula installs a lower version.
+ * @param {{ version: string, formulaText: string | null }} input
+ */
+export function tapBehind({ version, formulaText }) {
+  const current = formulaText === null ? null : formulaVersion(formulaText);
+  return current === null || compareVersions(current, version) < 0;
+}
+
+/**
+ * Read one tap file through the GitHub contents API.
+ * @param {{ token: string, fetchImpl?: typeof fetch, repo?: string, path: string }} input
+ * @returns {Promise<{ url: string, headers: Record<string, string>, text: string | null, sha?: string }>}
+ */
+async function readTap({ token, fetchImpl = fetch, repo = "fyodoriv/homebrew-tap", path }) {
+  if (!token) throw new Error("no tap token");
+  const url = `https://api.github.com/repos/${repo}/contents/${path}`;
+  const headers = {
+    accept: "application/vnd.github+json",
+    authorization: `Bearer ${token}`,
+    "user-agent": "agentbrew-release-on-need",
+    "x-github-api-version": "2022-11-28",
+  };
+  const current = await fetchImpl(url, { headers });
+  if (current.status === 404) return { url, headers, text: null };
+  if (current.status !== 200) throw new Error(`reading ${repo}/${path} failed: HTTP ${current.status}`);
+  const body = await current.json();
+  return { url, headers, text: Buffer.from(body.content, "base64").toString("utf8"), sha: body.sha };
+}
+
 /**
  * Write the formula to the Homebrew tap through the GitHub contents API.
  * Safe to repeat: an identical file is left alone, so a rerun of a release
- * whose tap push failed repairs it. Any API error throws, so the job fails
- * loudly instead of leaving a stale formula.
+ * whose tap push failed repairs it. A formula for a version below the tap's
+ * is refused, so a late rerun of an old release never undoes a newer one.
+ * Any API error throws, so the job fails loudly instead of leaving a stale
+ * formula.
  * @param {{ formulaText: string, version: string, token: string, fetchImpl?: typeof fetch, repo?: string, path?: string, message?: string }} input
- * @returns {Promise<"created" | "updated" | "unchanged">}
+ * @returns {Promise<"created" | "updated" | "unchanged" | "refused">}
  */
 export async function updateTap({
   formulaText,
@@ -187,23 +237,10 @@ export async function updateTap({
   path = "Formula/agentbrew.rb",
   message = `agentbrew ${version}`,
 }) {
-  if (!token) throw new Error("no tap token");
-  const url = `https://api.github.com/repos/${repo}/contents/${path}`;
-  const headers = {
-    accept: "application/vnd.github+json",
-    authorization: `Bearer ${token}`,
-    "user-agent": "agentbrew-release-on-need",
-    "x-github-api-version": "2022-11-28",
-  };
-  const current = await fetchImpl(url, { headers });
-  let sha;
-  if (current.status === 200) {
-    const body = await current.json();
-    if (Buffer.from(body.content, "base64").toString("utf8") === formulaText) return "unchanged";
-    sha = body.sha;
-  } else if (current.status !== 404) {
-    throw new Error(`reading ${repo}/${path} failed: HTTP ${current.status}`);
-  }
+  const { url, headers, text, sha } = await readTap({ token, fetchImpl, repo, path });
+  if (text === formulaText) return "unchanged";
+  const current = text === null ? null : formulaVersion(text);
+  if (current !== null && compareVersions(current, version) > 0) return "refused";
   const content = Buffer.from(formulaText, "utf8").toString("base64");
   const put = await fetchImpl(url, {
     method: "PUT",
@@ -287,16 +324,37 @@ async function hookTap([version, dir]) {
     formulaText,
     version,
     token: process.env.TAP_TOKEN ?? "",
-    path: "Formula/agentbrew-hook.rb",
+    path: HOOK_FORMULA_PATH,
     message: `agentbrew-hook ${version}`,
   });
   console.log(result);
 }
 
+/** The `tap-behind` command: print whether the tap still needs `version` at `path`. */
+async function tapBehindCommand([version, path]) {
+  parseVersion(version);
+  const { text } = await readTap({ token: process.env.TAP_TOKEN ?? "", path });
+  console.log(tapBehind({ version, formulaText: text }));
+}
+
 const HOOK_COMMANDS = new Map([
   ["hook-missing", hookMissing],
   ["hook-tap", hookTap],
+  ["tap-behind", tapBehindCommand],
 ]);
+
+/**
+ * The `plan` command's `key=value` lines.
+ * @param {{ plan: { release: boolean, version?: string, reason: string }, lastTag: string | null }} input
+ */
+function planLines({ plan, lastTag }) {
+  const out = [`release=${plan.release}`, `last_tag=${lastTag ?? ""}`, `reason=${plan.reason}`];
+  if (plan.release) out.push(`version=${plan.version}`, `tag=v${plan.version}`);
+  // Nothing new: name the newest release, so a run after main moved on can
+  // still finish it when it failed halfway.
+  else if (lastTag) out.push("repair=true", `version=${parseVersion(lastTag).join(".")}`, `tag=${lastTag}`);
+  return out;
+}
 
 async function main(argv) {
   const [command, ...rest] = argv;
@@ -309,9 +367,7 @@ async function main(argv) {
     if (plan.release && notesIndex >= 0) {
       writeFileSync(rest[notesIndex + 1], releaseNotes({ version: plan.version, lastTag, commits }));
     }
-    const out = [`release=${plan.release}`, `last_tag=${lastTag ?? ""}`, `reason=${plan.reason}`];
-    if (plan.release) out.push(`version=${plan.version}`, `tag=v${plan.version}`);
-    console.log(out.join("\n"));
+    console.log(planLines({ plan, lastTag }).join("\n"));
     return 0;
   }
   if (command === "gate") {
@@ -345,7 +401,7 @@ async function main(argv) {
     return 0;
   }
   console.error(
-    "usage: release-on-need.mjs plan [--notes <file>] | gate <runs.json> <statuses.json> <own-check> | formula <version> <url> <sha256> | tap <version> <url> <tarball> | hook-missing <version> <asset-names-file> | hook-tap <version> <archives-dir>",
+    "usage: release-on-need.mjs plan [--notes <file>] | gate <runs.json> <statuses.json> <own-check> | formula <version> <url> <sha256> | tap <version> <url> <tarball> | hook-missing <version> <asset-names-file> | hook-tap <version> <archives-dir> | tap-behind <version> <path>",
   );
   return 2;
 }

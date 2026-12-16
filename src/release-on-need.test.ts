@@ -9,11 +9,13 @@ import {
   bump,
   commitLevel,
   formula,
+  formulaVersion,
   gateProblem,
   hookFormulaFromArchives,
   missingHookArchives,
   planRelease,
   releaseNotes,
+  tapBehind,
   updateTap,
   // @ts-expect-error -- plain ESM script without type declarations
 } from "../scripts/release-on-need.mjs";
@@ -265,11 +267,55 @@ describe("updateTap", () => {
     expect((api.calls[1]?.body as { message?: string } | undefined)?.message).toBe("agentbrew-hook 1.0.0");
   });
 
+  it("refuses a formula for a version below the tap's, so a late rerun never undoes a newer release", async () => {
+    const url = (v: string) =>
+      `url "https://github.com/fyodoriv/agentbrew/releases/download/v${v}/agentbrew-${v}.tgz"\n`;
+    const newer = fakeApi(`class Agentbrew < Formula\n  ${url("1.2.4")}end\n`);
+    const old = `class Agentbrew < Formula\n  ${url("1.2.3")}end\n`;
+    expect(await updateTap({ formulaText: old, version: "1.2.3", token: "t", fetchImpl: newer.fetchImpl })).toBe(
+      "refused",
+    );
+    expect(newer.calls.map((call) => call.method)).toEqual(["GET"]);
+    // A higher version still replaces a lower one.
+    const lower = fakeApi(old);
+    const next = `class Agentbrew < Formula\n  ${url("1.2.5")}end\n`;
+    expect(await updateTap({ formulaText: next, version: "1.2.5", token: "t", fetchImpl: lower.fetchImpl })).toBe(
+      "updated",
+    );
+  });
+
   it("fails loudly when the tap cannot be read or no token is given", async () => {
     await expect(
       updateTap({ formulaText, version: "1.0.0", token: "t", fetchImpl: fakeApi(401).fetchImpl }),
     ).rejects.toThrow("HTTP 401");
     await expect(updateTap({ formulaText, version: "1.0.0", token: "" })).rejects.toThrow("no tap token");
+  });
+});
+
+describe("tapBehind", () => {
+  const hook = (v: string) =>
+    `class AgentbrewHook < Formula\n  url "https://github.com/fyodoriv/agentbrew/releases/download/v${v}/agentbrew-hook-${v}-x86_64-unknown-linux-musl.tar.gz"\nend\n`;
+
+  it("reads the version a formula installs from its download url", () => {
+    expect(formulaVersion(hook("1.5.8"))).toBe("1.5.8");
+    expect(formulaVersion("class X < Formula\nend\n")).toBeNull();
+  });
+
+  it("asks for a write only when the tap has no formula or a lower version", () => {
+    expect(tapBehind({ version: "1.5.8", formulaText: null })).toBe(true);
+    expect(tapBehind({ version: "1.5.8", formulaText: hook("1.5.7") })).toBe(true);
+    expect(tapBehind({ version: "1.5.8", formulaText: hook("1.5.8") })).toBe(false);
+    expect(tapBehind({ version: "1.5.8", formulaText: hook("1.6.0") })).toBe(false);
+  });
+
+  it("the tap-behind command needs the tap token", () => {
+    const env = { ...process.env, TAP_TOKEN: "" };
+    const out = spawnSync("node", [script, "tap-behind", "1.5.8", "Formula/agentbrew-hook.rb"], {
+      env,
+      encoding: "utf8",
+    });
+    expect(out.status).toBe(1);
+    expect(out.stderr).toContain("no tap token");
   });
 });
 
@@ -386,5 +432,22 @@ describe("plan command on a real git history", () => {
     // A tag already on HEAD (a re-run after a partial release) plans the same version.
     run(["git", "tag", "-a", "v0.2.0", "-m", "v0.2.0"]);
     expect(run(["node", script, "plan"])).toContain("tag=v0.2.0");
+  });
+
+  it("names the newest release for repair after main moved on with no release need", () => {
+    const run = repo();
+    run(["git", "commit", "-q", "--allow-empty", "-m", "feat: thing"]);
+    run(["git", "tag", "-a", "v0.2.0", "-m", "v0.2.0"]);
+    // A docs commit lands before the half-done v0.2.0 was repaired.
+    run(["git", "commit", "-q", "--allow-empty", "-m", "docs: words"]);
+    const plan = run(["node", script, "plan"]).split("\n");
+    expect(plan).toEqual(
+      expect.arrayContaining(["release=false", "repair=true", "version=0.2.0", "tag=v0.2.0", "last_tag=v0.2.0"]),
+    );
+    // A new release need wins over the repair.
+    run(["git", "commit", "-q", "--allow-empty", "-m", "fix: bug"]);
+    const next = run(["node", script, "plan"]);
+    expect(next).toContain("tag=v0.2.1");
+    expect(next).not.toContain("repair=");
   });
 });

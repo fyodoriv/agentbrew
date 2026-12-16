@@ -187,6 +187,13 @@ TEST7D_OUT=$(
 assert_equals "Test 7d (helpers pass the failure on)" "has=137" "$TEST7D_OUT"
 rm -f "$JQ_CALLS_FILE" "$TEST7C_ERR"
 
+# Test 8: a zero comment count must keep its column in the awk output.
+CODE_ONLY=$(printf 'export const v%d = 1;\\n' {1..25})
+run_hook "{\"hook_event_name\":\"PostToolUse\",\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"/repo/src/values.ts\",\"content\":\"$CODE_ONLY\"}}"
+assert_exit_code "Test 8 (comment-free Write)" 0 "$HOOK_RC"
+assert_equals "Test 8 (logged decision)" "allow: comment ratio 0% within threshold" "$HOOK_REASON"
+assert_stderr_excludes "Test 8 stderr (no warning)" "WARN" "$HOOK_ERR"
+
 # Report
 echo ""
 echo "comment-proportionality.sh: $PASS passed, $FAIL failed"

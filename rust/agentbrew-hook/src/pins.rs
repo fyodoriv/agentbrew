@@ -16,7 +16,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("checks/code-no-timestamps.sh", 0x1bea91ea8f19d662),
     ("checks/comment-adjacency.sh", 0x1cef37ad4d074ac8),
     ("checks/comment-brevity-in-tests.sh", 0x7b50a624199ec202),
-    ("checks/comment-proportionality.sh", 0x08611a2351cd22a3),
+    ("checks/comment-proportionality.sh", 0xc584c856ce30307f),
     ("checks/cross-team-code-batch.sh", 0xda52c07ba3914172),
     ("checks/detached-start-needs-watch.sh", 0x22b45ef789b5d4c0),
     ("checks/env-correct-urls.sh", 0x01d76693fa0fe9c1),

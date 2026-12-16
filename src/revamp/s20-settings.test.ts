@@ -11,6 +11,7 @@ const HELPERS = join(REVAMP, "tests", "helpers.bash");
 const READER = join(REVAMP, "read-report.py");
 const URL = "https://claude.ai/artifact/AbCdEf123";
 const roots: string[] = [];
+const PAGE = "Pivots\nNone\nMerged PRs\nNone\nUpkeep\nExample metrics";
 
 afterEach(() => {
   for (const dir of roots.splice(0)) rmSync(dir, { recursive: true, force: true });
@@ -92,12 +93,29 @@ describe("S20 publication settings", () => {
     writeFileSync(file, `# report\nREVAMP_OTHER=$(touch ${marker})\nREVAMP_DAILY_REPORT_URL='${URL}'`);
     if (mode === "exported override") env.REVAMP_DAILY_REPORT_URL = "https://claude.ai/artifact/Other999";
     const url = env.REVAMP_DAILY_REPORT_URL ?? URL;
-    const run = (...args: string[]) => spawnSync("python3", ["-I", ...args], { env, input: "[]", encoding: "utf8" });
-    const save = run(READER, "--saved", "v1");
-    const record = run(recorder);
+    const run = (input: string, ...args: string[]) =>
+      spawnSync("python3", ["-I", ...args], { env, input, encoding: "utf8" });
+    const save = run(PAGE, READER, "--saved", "v1");
+    const record = run(JSON.stringify({ pivots_first: true, prs: [] }), recorder);
     expect([save.status, record.status], save.stderr + record.stderr).toEqual([0, 0]);
-    expect(JSON.parse(run(READER, url).stdout)).toMatchObject({ url, version: "v1" });
+    expect(JSON.parse(run("", READER, url).stdout)).toMatchObject({
+      url,
+      version: "v1",
+      pivots_first: true,
+      prs: [],
+    });
     expect(existsSync(marker)).toBe(false);
+  });
+
+  it("refuses a bare PR array and preserves explicit pivot order in the receipt", () => {
+    const home = scratch();
+    const path = join(home, "receipt.json");
+    const env = cleanEnv(home, { REVAMP_DAILY_REPORT_URL: URL, REVAMP_DAILY_REPORT: path });
+    const record = (input: string) => spawnSync("python3", ["-I", recorder], { env, input, encoding: "utf8" });
+    expect(record("[]").stderr).toContain("pivots_first");
+    expect(existsSync(path)).toBe(false);
+    expect(record(JSON.stringify({ pivots_first: false, prs: [] })).status).toBe(0);
+    expect(JSON.parse(readFileSync(path, "utf8")).pivots_first).toBe(false);
   });
 
   it("appends publication history and keeps the receipt intact on invalid input (#1889)", () => {
@@ -106,7 +124,7 @@ describe("S20 publication settings", () => {
     const record = (url: string, prs: unknown) =>
       spawnSync("python3", ["-I", recorder], {
         env: cleanEnv(home, { REVAMP_DAILY_REPORT: file, REVAMP_DAILY_REPORT_URL: url }),
-        input: JSON.stringify(prs),
+        input: JSON.stringify({ pivots_first: true, prs }),
         encoding: "utf8",
       });
     const prs = [{ repo: "fixture/one", number: 7 }];
@@ -152,8 +170,9 @@ describe("S20 publication settings", () => {
   });
 });
 
-function reader(home: string, args: string[]) {
+function reader(home: string, args: string[], input = PAGE) {
   return spawnSync("python3", ["-I", READER, ...args], {
+    input,
     encoding: "utf8",
     env: cleanEnv(home, {
       REVAMP_DAILY_REPORT: join(home, "daily.json"),
@@ -175,7 +194,7 @@ describe("S20 publication reader", () => {
     const home = scratch();
     versions(home, [
       { url: URL, version: "v1", saved: "2026-12-14T13:58:00Z" },
-      { url: URL, version: "v2", saved: "2026-12-14T23:01:00Z" },
+      { url: URL, version: "v2", saved: "2026-12-14T23:01:00Z", pivots_first: true, prs: [] },
     ]);
     receipt(home, "2026-12-14T23:05:00Z");
     const r = reader(home, [URL]);
@@ -184,12 +203,47 @@ describe("S20 publication reader", () => {
       url: URL,
       published: "2026-12-14T23:01:00Z",
       version: "v2",
+      pivots_first: true,
+      prs: [],
       saved: "2026-12-14T23:01:00Z",
     });
     expect(r.status).toBe(0);
   });
 
+  it("reads pivot order and PRs from the saved page even when the receipt disagrees", () => {
+    const home = scratch();
+    const page = "Merged PRs\nexample/one#42 details\nexample/two#7\nUpkeep\nPrivate prose\nPivots\nNone";
+    expect(reader(home, ["--saved", URL, "v1"], page).status).toBe(0);
+    const log = readFileSync(join(home, "versions.jsonl"), "utf8");
+    expect(log).not.toContain("Private prose");
+    const published = JSON.parse(log).saved;
+    writeFileSync(join(home, "daily.json"), JSON.stringify({ url: URL, published, pivots_first: true, prs: [] }));
+    expect(JSON.parse(reader(home, [URL]).stdout)).toMatchObject({
+      pivots_first: false,
+      prs: [
+        { repo: "example/one", number: 42 },
+        { repo: "example/two", number: 7 },
+      ],
+    });
+  });
+
   it.each([
+    "",
+    "Pivots\nMerged PRs\nUpkeep",
+    "Pivots\nMerged PRs\nunknown\nUpkeep",
+  ])("rejects incomplete page text without logging a save (%j)", (input) => {
+    const home = scratch();
+    expect(reader(home, ["--saved", URL, "v1"], input).status).toBe(1);
+    expect(existsSync(join(home, "versions.jsonl"))).toBe(false);
+  });
+
+  it.each([
+    [
+      "a save with no page fields",
+      [{ url: URL, version: "v1", saved: "2026-12-14T23:01:00Z" }],
+      "2026-12-14T23:05:00Z",
+      "missing page evidence",
+    ],
     ["no version log", undefined, "2026-12-14T23:05:00Z", "no saved page version"],
     [
       "a receipt with no new save before it",

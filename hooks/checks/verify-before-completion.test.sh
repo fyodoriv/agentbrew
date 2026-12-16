@@ -172,6 +172,13 @@ run_transcript "a scratch edit beside a repo edit still needs a check" 2 "$EDIT_
 run_transcript "a repo edit after a scratch edit is verified by a check" 0 "$EDIT_SCRATCH" "$EDIT_TS" "$BASH_TEST" "$BASH_OK"
 run_transcript "a background uv run pytest gives no verification" 2 "$EDIT_TS" "$BG_PYTEST" "$BASH_OK"
 
+# A host can still be writing the last row when Stop reads the file.
+TORN='{"message":'
+run_transcript "a torn last row keeps an unverified edit" 2 "$EDIT_TS" "$TORN"
+run_transcript "an edit after a broken row still needs a check" 2 "$TORN" "$EDIT_TS"
+run_transcript "a check after a broken row still verifies" 0 "$EDIT_TS" "$TORN" "$BASH_TEST" "$BASH_OK"
+run_transcript "a torn last row keeps a scratch edit exempt" 0 "$EDIT_SCRATCH" "$TORN"
+
 # Any git error other than "not a git repository" keeps the edit counted.
 # A folder git cannot enter gives "Permission denied" (root can enter it).
 if [ "$(id -u)" != "0" ]; then

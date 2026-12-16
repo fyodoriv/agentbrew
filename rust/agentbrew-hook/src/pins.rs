@@ -59,7 +59,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("checks/tasks-md-backend-guard.sh", 0x3fbdb2854ca7e78a),
     ("checks/tasks-md-lint-on-edit.sh", 0xa4a6885862181f90),
     ("checks/tests-adapt-to-production.sh", 0x8f960948b9e82f46),
-    ("checks/verify-before-completion.sh", 0x1fc305f5cd50d2bd),
+    ("checks/verify-before-completion.sh", 0x2e44467df3a8c7b7),
     ("lib/always-on-watch-stop.py", 0x9f77d44c2bb91425),
     ("lib/background-launches.jq", 0xc8744ac9f2d5b0bd),
     ("lib/bootstrap-endpoint-path.sh", 0xbaafc89447194314),
@@ -81,7 +81,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("lib/stdin-json.sh", 0x0c3a3a2aae2742a7),
     ("lib/strip-agent-attribution.sh", 0xf3216d1e75a769e1),
     ("lib/verdict.sh", 0xb649107fe32e7953),
-    ("lib/verification-results.jq", 0xb9e8a4463a552a0f),
+    ("lib/verification-results.jq", 0xb358d83c420957e4),
 ];
 
 const fn same(a: &[u8], b: &[u8]) -> bool {

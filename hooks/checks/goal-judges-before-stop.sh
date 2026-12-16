@@ -839,7 +839,9 @@ fi
 
 NEXT="${PROBLEMS%%"$SEP"*}"
 # Only low scores left: the next step is the iteration rule, not the score.
+ONLY_LOW=0
 if ! grep -qvE ' scored [0-9.]+/10' <<<"$(printf '%s' "$PROBLEMS" | tr "$SEP" '\n' | sed '/^$/d')"; then
+  ONLY_LOW=1
   NLOW="$(printf '%s' "$PROBLEMS" | tr "$SEP" '\n' | grep -cE ' scored [0-9.]+/10' || true)"
   if [ "$NLOW" = 1 ]; then
     # One judge under the bar: a focused re-judge, not a full round (step 5).
@@ -856,8 +858,9 @@ if [ -n "$LOWLINE" ] && [ "${NEXT#no verdict for the current state}" != "$NEXT" 
   LOWID="${LOWLINE%% scored *}"; LOWID="${LOWID# }"
   NEXT="focused re-judge: $LOWLINE; fix its blockers and its Path to $MIN items in one batch, each with a test that fails first, change the work, and re-judge only $LOWID; run the other judges and the overseer only after it reaches the bar"
 fi
-# Rounds used up: never another round, never an ask; file tasks and move on.
-if [ "$NR_ROUNDS" -ge "$ROUNDS" ]; then
+# Launches count toward the cap before verdicts and rulings arrive. At the
+# cap, finish that round first. An extra round already exceeds the limit.
+if [ "$NR_ROUNDS" -gt "$ROUNDS" ] || { [ "$NR_ROUNDS" -eq "$ROUNDS" ] && [ "$ONLY_LOW" = 1 ]; }; then
   NEXT="no judging rounds left (cap $ROUNDS): file one task per unmet judge finding (each overseer blocker and open Path to $MIN item) in the repo's task backend, after a duplicate search, each with Hypothesis, Measurement, Success, Pivot and Anchor, then write Goal result: partly met (N tasks filed: <ids>) in the retro and continue"
 fi
 LIST="$(printf '%s' "$PROBLEMS" | tr "$SEP" '\n' | sed -E 's/^ +//; /^$/d' | awk '{ printf "  %d. %s\n", NR, $0 }')"

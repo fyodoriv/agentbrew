@@ -512,7 +512,13 @@ the first run was stopped before its verdict. The prompt drops contract lines
 about judge scores and the contract's `## After judging` section, so a target
 cannot anchor a judge and no judge scores a step that can only follow its
 verdict. A plain criterion such as "At least 3 judges read the README" stays
-in the prompt. After the judges, one overseer Agent call per state must run, on a
+in the prompt.
+
+On the last allowed round, check `Next step` for missing verdicts.
+Once all judges report, run the overseer. The round can still pass.
+If the final scores fall short after the rulings, file the unmet findings as tasks.
+
+After the judges, one overseer Agent call per state must run, on a
 family other than the runner's, with the exact output of
 `goal-overseer-prompt.sh` (it quotes each judge's report from the
 transcript, and each judge's earlier "Path to <min>:" promise, where

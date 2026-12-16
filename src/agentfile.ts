@@ -100,6 +100,8 @@ export interface Agentfile {
   memoryPacks?: string[];
   /** Workspace folders (paths or `tasks workspaces` names) whose per-repo Agentfiles `sync` folds in. See src/core/workspaces.ts. */
   workspaceRoots?: string[];
+  /** Skill names sync adds to aider's `read:` list (`~/.agents/skills/<name>/SKILL.md`). See src/sync/aider-read.ts. */
+  aiderReadSkills?: string[];
 }
 
 // ── Agentfile names (checked in priority order) ───────────────────────────────
@@ -221,6 +223,9 @@ function mergeWorkStepEntries(
 }
 
 /** Parse an Agentfile YAML string into a typed structure. */
+/** A skill folder name: no path separators, so it cannot point outside `~/.agents/skills`. */
+const SKILL_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
 export function parseAgentfile(content: string): Agentfile {
   const raw = yaml.load(content) as Record<string, unknown> | undefined;
   if (!raw || typeof raw !== "object") return {};
@@ -254,6 +259,7 @@ export function parseAgentfile(content: string): Agentfile {
     jira_project: parseJiraProject(raw.jira_project),
     ...parseAgentfileMemoryFields(raw),
     workspaceRoots: parseStringList(raw.workspaceRoots),
+    aiderReadSkills: parseStringList(raw.aiderReadSkills)?.filter((name) => SKILL_NAME.test(name)),
   };
 }
 
@@ -484,6 +490,7 @@ function serializableAgentfile(agentfile: Agentfile): Record<string, unknown> {
   if (agentfile.defaultModel) output.defaultModel = agentfile.defaultModel;
   if (agentfile.defaultEffort) output.defaultEffort = agentfile.defaultEffort;
   if (agentfile.modelOverrides) output.modelOverrides = agentfile.modelOverrides;
+  if (agentfile.aiderReadSkills?.length) output.aiderReadSkills = agentfile.aiderReadSkills;
   serializeTaskBackendFields(agentfile, output);
   serializeAgentfileMemoryFields(agentfile, output);
   serializeAgentfileWorkSteps(agentfile, output);
@@ -519,6 +526,7 @@ export function mergeAgentfiles(filePaths: string[]): string {
       normalizeSourceDirEntry(value, baseDir),
     );
     merged.excludeAgents = mergeStringEntries(merged.excludeAgents, agentfile.excludeAgents);
+    merged.aiderReadSkills = mergeStringEntries(merged.aiderReadSkills, agentfile.aiderReadSkills);
     merged.workSteps = mergeWorkStepEntries(merged.workSteps, agentfile.workSteps);
     merged.hooks = mergeHookEntries(merged.hooks, agentfile.hooks);
     merged.rules = mergeRules(merged.rules, agentfile.rules, baseDir);

@@ -68,6 +68,7 @@ const AGENTFILE_KNOWN_KEYS = new Set([
   "defaultModel",
   "defaultEffort",
   "modelOverrides",
+  "aiderReadSkills",
   "task_backend",
   "repo",
   "project",

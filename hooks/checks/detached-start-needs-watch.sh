@@ -167,8 +167,27 @@ normalize_ampersands() {
 }
 STRIPPED="$(normalize_ampersands <<<"$CODE")"
 [ "$DATA_ONLY" = 0 ] && STRIPPED="$(tr -d "'\"\\\\" <<<"$STRIPPED")"
-has_detach() { grep -qE '(^|[^[:alnum:]_-])(nohup|setsid|disown|coproc)([^[:alnum:]_-]|$)|&'; }
-if ! has_detach <<<"$STRIPPED"; then
+# Locate the watch from the same match that proves a detach. An argument
+# such as "rg nohup" must not make a wait before the real start count.
+after_detach() {
+  # shellcheck disable=SC2016 # Perl code, not shell
+  perl -0777 -ne '
+    my $path = qr~(?:[^\s;&|()]+/)?~;
+    my $arg = qr~[^\s;&|()]+~;
+    my $prefix = qr~
+      [A-Za-z_]\w*=$arg? | \d*[<>]{1,2}\h*$arg | if|then|else|elif|while|until|do|! |
+      $path(?:exec|time|builtin|eval|xargs|command(?:\h+(?:-p|--))?) |
+      $path(?:sudo|env)(?:\h+(?:-[ugC]\h+$arg|-$arg))* |
+      $path(?:ba|da|k|z)?sh(?:\h+(?:--\w+|-[oO]\h+$arg))*\h+-\w*c\w* |
+      $path(?:ssh|timeout)\h+$arg
+    ~x;
+    if (m~& | (?:^|[;\n|({\x60])\h*(?:$prefix\h+)*$path
+              (?:nohup|setsid|disown|coproc)(?=[\s;&|()<>]|\z)~x) {
+      print substr($_, $+[0]);
+    } else { exit 1 }
+  '
+}
+if ! AFTER="$(after_detach <<<"$STRIPPED")"; then
   verdict_allow "$HOOK_ID" "no detach"
 fi
 # The watch must be a command of its own: a quoted, commented or argument 'wait' is not a watch.
@@ -176,10 +195,8 @@ fi
 # Keep the inner command when the detach itself is quoted, as in `bash -c 'w & wait'`.
 if [ "$CODE" != "$TEXTLESS" ]; then
   VISIBLE="$(normalize_ampersands <<<"$TEXTLESS")"
-  if has_detach <<<"$VISIBLE"; then STRIPPED="$VISIBLE"; fi
+  if VISIBLE_AFTER="$(after_detach <<<"$VISIBLE")"; then AFTER="$VISIBLE_AFTER"; fi
 fi
-# It must also come after the detach: a wait that runs before the child exists watches nothing.
-AFTER="$(perl -0777 -ne 'print $1 if /(?:nohup|setsid|disown|coproc|&)(.*)\z/s' <<<"$STRIPPED")"
 WATCH_CODE="$(sed -E 's/(^|[[:space:]])#.*$//; s/\|\|/;/g' <<<"$AFTER")"
 if grep -qE '(^|[;&|])[[:space:]]*((if|while|until|then|do|!)[[:space:]]+)*(wait|pgrep|kill[[:space:]]+-0)([[:space:]]|$|;)' <<<"$WATCH_CODE"; then
   verdict_allow "$HOOK_ID" "checks the child in the same call"

@@ -8,6 +8,28 @@ check() { # label expected-exit command background
   local got; echo "$input" | bash "$SCRIPT" >/dev/null 2>&1; got=$?
   if [ "$got" != "$2" ]; then echo "FAIL $1: expected $2, got $got"; FAIL=1; fi
 }
+# A search or lookup can name a detach command without running it (#1995).
+check "search for nohup" 0 "rg -n nohup scripts/" false
+check "search for disown" 0 "grep -rn disown hooks/" false
+check "command lookup" 0 "command -v setsid" false
+check "path lookup" 0 "which setsid" false
+check "history search" 0 "git log -S nohup" false
+check "coproc argument" 0 "echo coproc" false
+check "wrapped lookup" 0 "sudo env X=1 command -V nohup" false
+check "path argument" 0 "ls /usr/bin/setsid" false
+check "watch before actual detach" 2 "rg nohup; wait; setsid job" false
+check "detach after search" 2 "rg nohup && nohup job" false
+check "sudo and env prefixes" 2 "sudo -u root env X=1 /usr/bin/setsid job" false
+check "command invocation" 2 "command nohup job" false
+check "leading redirection" 2 ">log nohup job" false
+check "shell options with a detach" 2 "sudo bash -o pipefail -c 'setsid job'" false
+check "wrapped search" 0 "env X=1 rg nohup" false
+check "plain disown" 2 "run; disown" false
+check "conditional coproc" 2 "if true; then coproc job; fi" false
+check "subshell" 2 "(nohup job)" false
+check "quoted shell start without ampersand" 2 "bash -lc 'nohup job'" false
+check "remote start without ampersand" 2 "ssh host 'setsid job'" false
+check "watch after wrapped start" 0 "X=1 nohup job; pgrep job" false
 check "nohup with no watch blocked" 2 "nohup sidequest gifts refill --for mom > log 2>&1 &" false
 check "trailing & blocked" 2 "scripts/ship.sh --title x &" false
 check "claude -p & blocked" 2 "claude -p 'refill' >out.txt 2>&1 & echo started" false

@@ -860,6 +860,11 @@ In Bash and zsh, `|&` pipes both standard output and standard error to the
 next command. The hook allows `npm run build |& tail -20`. Adding a trailing
 `&` puts the pipeline in the background and requires a watch.
 
+The hook checks `nohup`, `setsid`, `disown` and `coproc` in command
+position, including after `sudo` or `env`. Searches such as `rg -n nohup`
+and lookups such as `command -v setsid` can run without a watch. In
+`rg nohup; wait; setsid job`, the `wait` comes too early to count.
+
 The hook ignores quoted `&` in ordinary arguments, including query strings in
 `agent-browser open "https://example.com/?a=1&b=2"` and
 `x=$(curl -s "https://example.com/?a=1&b=2")`. It checks the commands inside

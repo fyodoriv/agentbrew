@@ -984,6 +984,12 @@ listed in `~/.config/agent-gh-allowlist.txt` pass `gh pr create` and
     150-byte line (such as bash 3.2's `fork: retry` warning when the Mac is
     out of processes) made the old assert fail in 279 of 300 runs. The
     here-string form failed 0 of 100 runs under load 50 to 230.
+  - A POSIX `sh` library has no here-string. Count matches with `grep -c`
+    instead: it reads all input, so the writer never gets SIGPIPE.
+    `hooks/lib/strip-agent-attribution.sh` does this in
+    `_agent_attr_text_matches` (#2220). A `# pipefail-ok` note does not make
+    a `printf | grep -q` pipe safe: `printf` is the writer that gets SIGPIPE.
+    Keep that file the same as the dotfiles copy.
 - Every bypass must be discoverable from the script header and the manifest's
   `bypassEnvVar`.
 - PRs that change high-impact agent artifacts must include same-PR deterministic

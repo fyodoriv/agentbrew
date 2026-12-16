@@ -99,7 +99,7 @@ templates/AGENTS.md              →  instructions-sync.ts         →  ~/.claud
 templates/scripts/* +            →  helper-scripts.ts            →  ~/.config/agentbrew/scripts/* (only missing or
   scripts/check-pr-vision-trace.mjs                                   agentbrew-written files)
 Agentfile hooks                  →  hooks-sync.ts                →  ~/.claude/settings.json (hooks key)
-  (hooks/native-entry.ts)                                             deployed scripts run through agentbrew-hook
+  (hooks/native-entry.ts)                                             deployed scripts and direct dotfiles hooks use agentbrew-hook when supported
                                                                       when the binary is on PATH (Claude Code only)
 agent-perf.mjs statusline        →  statusline-sync.ts           →  ~/.claude/settings.json (statusLine; only absent or
   (called from hooks-sync.ts)                                         agentbrew-written values)

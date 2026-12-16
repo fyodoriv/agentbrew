@@ -258,6 +258,33 @@ T19="$TMP/prompt-after-notice.jsonl"
 OUT="$(run_hook "$T19" false)"
 check "Test 19 a real prompt after a notice starts a new turn ($OUT)" "$([ -z "$OUT" ] && echo 0 || echo 1)"
 
+# A failure and its prompt can both precede the old tail window (issue 1989).
+T20="$TMP/long-turn.jsonl"
+{
+  user "deploy"
+  call q1 mcp__deploy__run '{}'
+  result q1 false "MCP server not connected"
+  awk 'BEGIN { for (i = 0; i < 2000; i++) print "{\"type\":\"attachment\",\"attachment\":{\"type\":\"hook_success\"}}" }'
+} >"$T20"
+OUT="$(run_hook "$T20" false)"
+printf '%s' "$OUT" | jq -es '.[0] | .decision=="block" and (.reason|contains("mcp__deploy__run"))' >/dev/null
+check "Test 20a failure before 2000 attachments → block ($OUT)" "$?"
+
+{
+  call q2 mcp__deploy__run '{}'
+  result q2 false "ok"
+} >>"$T20"
+OUT="$(run_hook "$T20" false)" && [ -z "$OUT" ]
+check "Test 20b matching retry after 2000 attachments → allow ($OUT)" "$?"
+
+T21="$TMP/no-prompt.jsonl"
+{
+  call r1 Query '{}'
+  result r1 true "connection refused"
+} >"$T21"
+OUT="$(run_hook "$T21" false)" && [ -z "$OUT" ]
+check "Test 21 failure without a known turn → allow ($OUT)" "$?"
+
 echo ""
 echo "retry-failed-before-stop.sh: $PASS passed, $FAIL failed"
 if [ "$FAIL" -gt 0 ]; then

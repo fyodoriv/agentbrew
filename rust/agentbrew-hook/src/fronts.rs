@@ -1102,7 +1102,7 @@ pub const FRONTS: &[Front] = &[
     front!("perf-task-review", perf_task_review),
     front!("poll-loop-hint", poll_loop_hint, ["ci-watch-fail-fast.sh", "shell-code-only.pl"]),
     front!("pr-merge-preflight", pr_merge_preflight, ["pr-command-target.py"]),
-    front!("retry-failed-before-stop", retry_failed_before_stop),
+    front!("retry-failed-before-stop", retry_failed_before_stop, ["retry-failed-before-stop.jq"]),
     front!("selectors-pure", selectors_pure),
     front!("skill-names-user-facing-verbs", skill_names_user_facing_verbs),
     front!("start-refused-caught", start_refused_caught),

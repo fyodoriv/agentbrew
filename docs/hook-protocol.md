@@ -656,9 +656,13 @@ plugin's `commands/` under `~/.claude/plugins` (for example `ship-it`).
 Command folders are searched at any depth, so `commands/team/deploy.md`
 counts for `team:deploy`. Symlinked plugin folders are followed. So
 is any `SKILL.md` the session read that exists, wherever it is. Before this,
-such a goal blocked three Stops and then gave up. A line that says
-no update was made ("no new edit", "already covers", and similar) does not
-count, even when it cites an old commit. Two lines need no commit (issue
+such a goal blocked three Stops and then gave up.
+
+Put the reference before the description. The hook checks for phrases
+like "did not" only before the first reference. For example,
+`run-goal: PR #1890 adds the case where a judge did not report` counts.
+`run-goal: did not update, PR #1890 already covers it` still blocks.
+Two lines need no commit (issue
 1626). Once the retro holds a final `Goal result: met` line (not "partly
 met"), `<skill>: goal met, no edit` passes. `<skill>: weekly batch` passes
 while the machine-local batch file `<state dir>/retro-batch.md` holds a

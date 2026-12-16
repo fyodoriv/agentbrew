@@ -500,7 +500,8 @@ fn block_local_tests(cx: &Cx) -> Step<Decision> {
         return Ok(silent());
     }
     // The script tests the raw event text before it loads any library.
-    const WORDS: [&[u8]; 6] = [b"vitest", b"test", b"verify", b"playwright", b"check:oss", b"hook-fixtures"];
+    const WORDS: [&[u8]; 7] =
+        [b"vitest", b"test", b"verify", b"playwright", b"check:oss", b"hook-fixtures", b"checkup"];
     let named = |word: &[u8]| cx.raw.windows(word.len()).any(|window| window == word);
     if cx.raw.contains(&0) || WORDS.iter().any(|word| named(word)) {
         return fallback();
@@ -1429,6 +1430,7 @@ mod tests {
         assert!(!quiet.log);
         assert_eq!(decide("block-local-tests", &[], &bash("npx vitest run")), Err(Stop::Fallback));
         assert_eq!(decide("block-local-tests", &[], &bash("npm run verify")), Err(Stop::Fallback));
+        assert_eq!(decide("block-local-tests", &[], &bash("npm run checkup")), Err(Stop::Fallback));
         let allowed = decide("block-local-tests", &[("AGENTBREW_ALLOW_LOCAL_TESTS", "1")], &bash("npx vitest run")).unwrap();
         assert!(!allowed.log);
     }

@@ -302,7 +302,7 @@ fn a_command_a_hook_may_stop_reaches_its_script() {
         ),
         ("no-home-crawl", &["rg needle ~", "cd x && find / -name y", "grep -r x ~"]),
         ("no-cross-workspace-publish", &["git push origin x", "gh pr create", "gh repo fork"]),
-        ("block-local-tests", &["npx vitest run", "npm run verify", "npm test"]),
+        ("block-local-tests", &["npx vitest run", "npm run verify", "npm test", "npm run checkup"]),
         ("poll-loop-hint", &["until gh run view 1; do sleep 5; done", "while true; do sleep 1; done"]),
     ];
     let hooks: Vec<&str> = cases.iter().map(|(id, _)| *id).collect();

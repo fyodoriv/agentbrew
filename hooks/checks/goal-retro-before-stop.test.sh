@@ -52,6 +52,17 @@ expect "counter removed on success" 0 "$(has s1.stopblocks)"
 expect "retro kept for review" 1 "$(has s1.retro.md)"
 expect "a later Stop with the same retro still allows" 0 "$(run s1)"
 expect "contract still kept after a second passing Stop" 1 "$(has s1.contract.md)"
+# Issue #1991: negative wording can describe the case the update covers.
+touch "$RUN_GOAL_STATE_DIR/description.contract.md"
+for update in 'PR #1890 adds the case where a judge did not report' \
+  'https://github.com/example/project/pull/1890 handles skipped checks' \
+  'commit 1fcff84 prevents duplicate reports'; do
+  printf -- '- write-changelog: fixed, commit 4a0ac04\n- run-goal: %s\n' "$update" >"$RUN_GOAL_STATE_DIR/description.retro.md"
+  expect "allow update: $update" 0 "$(run description)"
+done
+touch "$RUN_GOAL_STATE_DIR/skipped.contract.md"
+printf -- '- write-changelog: fixed, commit 4a0ac04\n- run-goal: did not update, PR #1890 already covers it\n' >"$RUN_GOAL_STATE_DIR/skipped.retro.md"
+expect "a skipped update citing an earlier PR blocks" 2 "$(run skipped)"
 touch "$RUN_GOAL_STATE_DIR/issueurl.contract.md"
 printf -- '- write-changelog: fixed, commit 4a0ac04\n- run-goal: new eval, https://github.com/example/project/issues/123\n' >"$RUN_GOAL_STATE_DIR/issueurl.retro.md"
 expect "numeric issue URL allows" 0 "$(run issueurl)"

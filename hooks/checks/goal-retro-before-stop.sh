@@ -23,8 +23,9 @@
 # `/pull/` URL or `/issues/` URL), or `task` with the quoted error of a write
 # that failed (`write failed: <error>`). A bare task id does not count: a live
 # goal (2026-11-06) parked an approved retro update as a task from a stale
-# memory note without trying the write. A line that says it made no update ("not
-# updated", "no change", "no new edit", "did not", "already covers",
+# memory note without trying the write. A line that reports no update before
+# its first reference ("not updated", "no change", "no new edit",
+# "did not", "already covers",
 # "skipped", "duplicate") does not count, even if it cites an old commit:
 # a live retro once passed with "no new edit ... commit 1fcff84".
 #
@@ -258,12 +259,17 @@ for skill in $SKILLS; do
         ok=1
         continue
       fi
-      grep -qiE 'not updated|no change|no new|no edit|did not|already cover|skipped|duplicate' <<<"$head" && continue
       # A task citation ("task <id>") is not evidence by itself: its id may
       # hold a date or a number. Judge the rest of the line without it.
       rest=$(sed -E 's/(^|[^A-Za-z])[Tt][Aa][Ss][Kk] +[^ ,;]+/\1/g' <<<"$head")
-      if grep -qE '\b[0-9a-f]{7,40}\b|#[0-9]+|/pull/[0-9]+|/issues/[0-9]+' <<<"$rest"; then
+      # After a reference, "did not" can describe the bug the update fixes.
+      no_update='not updated|no change|no new|no edit|did not|already cover|skipped|duplicate'
+      if refs=$(grep -oE '\b[0-9a-f]{7,40}\b|#[0-9]+|/pull/[0-9]+|/issues/[0-9]+' <<<"$rest"); then
+        first=${refs%%$'\n'*}
+        grep -qiE "$no_update" <<<"${rest%%"$first"*}" && continue
         ok=1
+      elif grep -qiE "$no_update" <<<"$head"; then
+        continue
       elif grep -qiE '(^|[^A-Za-z])host-served' <<<"$head" && ! has_local_skill "$skill"; then
         # No source on this Mac: nothing to update or write.
         ok=1

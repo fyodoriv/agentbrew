@@ -19,7 +19,7 @@ import {
   buildMemoryTransportReport,
   createFetchMemoryMcpClient,
   mcpBootstrapProfileHealthy,
-  mcpToolsListHealthy,
+  probeMemoryToolsList,
   waitForMemoryMcpHealthy,
 } from "../memory/mcp-client.js";
 import {
@@ -230,7 +230,8 @@ async function repairMemoryRuntime(): Promise<{
       failureMessage: launchAgent.reason,
     };
   }
-  let mcpHealthy = launchAgent.changed ? await waitForMemoryMcpHealthy() : await mcpToolsListHealthy();
+  // Retries before the kickstart below: `kickstart -k` kills a busy but healthy daemon.
+  let mcpHealthy = launchAgent.changed ? await waitForMemoryMcpHealthy() : (await probeMemoryToolsList()).ok;
   if (!mcpHealthy && supported) {
     kickstartMemoryDaemon();
     mcpHealthy = await waitForMemoryMcpHealthy();

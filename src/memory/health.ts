@@ -3,7 +3,12 @@ import { backupIsFresh, newestBackupInDir, verifySqliteBackup } from "./backup.j
 import { MEMORY_BACKUP_MAX_AGE_SEC, MEMORY_MCP_URL } from "./constants.js";
 import { invokeMemory } from "./invoke.js";
 import { memoryLaunchAgentSupported, memoryMaintenanceLaunchAgentStatus } from "./launchagent.js";
-import { mcpBootstrapProfileHealthy, mcpInitializeHealthy, mcpToolsListHealthy } from "./mcp-client.js";
+import {
+  type MemoryToolsListProbe,
+  mcpBootstrapProfileHealthy,
+  mcpInitializeHealthy,
+  probeMemoryToolsList,
+} from "./mcp-client.js";
 import { memoryMaintainMarkerPath, resolveMemoryBackupsDir, resolveMemoryDbPath } from "./paths.js";
 import { checkProjectMemorySync, type ProjectMemorySyncCheck } from "./project-sync.js";
 import { readProjectMemorySyncLedger } from "./project-sync-ledger.js";
@@ -23,7 +28,8 @@ export interface MemoryDoctorReport {
 
 export interface MemoryDoctorDeps {
   mcpHealthy?: () => Promise<boolean>;
-  toolsListHealthy?: () => Promise<boolean>;
+  /** A boolean, or the retrying probe's result so the doctor can say why tools/list failed. */
+  toolsListHealthy?: () => Promise<boolean | MemoryToolsListProbe>;
   bootstrapHealthy?: () => Promise<boolean>;
   checkDb?: () => boolean;
   newestBackup?: () => string | undefined;
@@ -114,6 +120,14 @@ function addProjectMemorySyncAdvisory(checks: MemoryDoctorCheck[], deps: MemoryD
   checks.push(projectMemorySyncDoctorCheck(projectSync, now));
 }
 
+function toolsListFailureDetail(probe: boolean | MemoryToolsListProbe): string {
+  if (typeof probe === "boolean") return "empty or unavailable";
+  const tries = `${probe.attempts} ${probe.attempts === 1 ? "try" : "tries"}`;
+  if (probe.failure === "timeout") return `timed out after ${tries}: ${probe.detail}`;
+  if (probe.failure === "empty") return `empty tool set after ${tries}`;
+  return `unavailable after ${tries}: ${probe.detail}`;
+}
+
 export async function runMemoryReadinessDoctor(deps: MemoryDoctorDeps = {}): Promise<MemoryDoctorReport> {
   const checks: MemoryDoctorCheck[] = [];
   const mcpOk = await (deps.mcpHealthy ?? (() => mcpInitializeHealthy()))();
@@ -123,11 +137,12 @@ export async function runMemoryReadinessDoctor(deps: MemoryDoctorDeps = {}): Pro
     detail: mcpOk ? MEMORY_MCP_URL : "unavailable",
   });
 
-  const toolsListOk = mcpOk && (await (deps.toolsListHealthy ?? (() => mcpToolsListHealthy()))());
+  const toolsList = mcpOk ? await (deps.toolsListHealthy ?? (() => probeMemoryToolsList()))() : false;
+  const toolsListOk = typeof toolsList === "boolean" ? toolsList : toolsList.ok;
   checks.push({
     name: "mcp_tools_list",
     ok: toolsListOk,
-    detail: toolsListOk ? "non-empty tools/list" : "empty or unavailable",
+    detail: toolsListOk ? "non-empty tools/list" : toolsListFailureDetail(toolsList),
   });
 
   const bootstrapOk = mcpOk && toolsListOk && (await (deps.bootstrapHealthy ?? (() => mcpBootstrapProfileHealthy()))());

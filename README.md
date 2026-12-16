@@ -630,6 +630,10 @@ Readiness performs the
 Streamable HTTP discovery contract in order — `initialize`,
 `notifications/initialized`, then `tools/list` — and requires a non-empty tool
 set. The probe preserves `MCP-Session-Id` and accepts JSON or SSE responses.
+A busy daemon can miss one 5 s probe, so readiness tries `tools/list` up to
+3 times, with 1 s and 2 s waits between tries. Sync and `memory fix` restart
+the daemon only after every try fails. `memory doctor` says whether the last
+try timed out, got an empty tool set, or could not connect.
 Behavioral bootstrap is enabled with a 1,536-token cap so a fresh agent session
 can load relevant durable context. LaunchAgent reconciliation is idempotent: a
 normal sync does not restart a healthy unchanged daemon, but configuration

@@ -230,6 +230,14 @@ check "npx command string" 2 "npx -c 'sleep 1 &'" false
 check "wrapped shell command" 2 "docker exec box sh -c 'sleep 1 &'" false
 check "literal substitution text" 0 "my-tool '\$(a & b)'" false
 check "shell in a pipeline" 2 "my-tool 'a&b' | sh -c 'sleep 1 &'" false
+# GitHub CLI query parameters and Markdown in issue bodies (#2031).
+check "quoted API query" 0 'gh api "search/issues?q=bug&per_page=1"' false
+check "quoted API query with raw field" 0 'gh api "search/issues?q=bug&per_page=1" --raw-field sort=created' false
+check "issue body with a code span" 0 "gh issue create --body 'Run \`sleep 9 &\` here'" false
+check "issue body with a repo option" 0 'gh issue create --repo owner/repo --body "Run sleep 9 & here"' false
+check "detach after a quoted API query" 2 'gh api "search/issues?q=bug&per_page=1" &' false
+check "backticks run inside double quotes" 2 'gh issue create --body "Run `sleep 9 &` here"' false
+check "unquoted backticks still run" 2 'echo `sleep 9 &`' false
 # A cat heredoc that writes a text file (a PR body) is text, even with code
 # spans in it or a script run next to it (#1831). A body that can run code,
 # a file a later command runs, and a heredoc piped on stay code.

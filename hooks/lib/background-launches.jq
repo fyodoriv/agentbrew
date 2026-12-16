@@ -1,8 +1,7 @@
 # agentbrew/hooks/lib/background-launches.jq
 #
 # Shared transcript filter: which background launches are still running.
-# Used by goal-wait-needs-background, goal-retro-before-stop and
-# verify-before-completion (agentbrew issues 1563, 1564, 1565).
+# Used by goal-wait-needs-background and goal-retro-before-stop.
 #
 # Use: hook_jq -s -L "$__HOOK_LIB_DIR" --argjson maxage 7200 \
 #        'include "background-launches"; background_launches($maxage)' <transcript>

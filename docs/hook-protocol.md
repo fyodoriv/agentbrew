@@ -837,6 +837,25 @@ cannot be verified. It publishes no transcript or stamp contents.
 
 See `hooks/checks/always-on-watch-stop.test.sh` for the covered cases.
 
+## Stop while hosted CI is pending
+
+After pushing, start [the fail-fast watcher](ci.md#merge-rule) in the
+edited worktree with the CI run ID. When GitHub reports a pending run
+for the origin, even with no jobs yet, the watcher creates a temporary
+marker in the worktree's Git directory. Its name includes the run's
+head SHA and the watcher PID. No GitHub call runs in the Stop hook.
+
+`verify-before-completion` allows the turn to end while the watcher
+is live and the edited paths match that commit. Repeated Stops during
+the same wait stay quiet. This records no successful check. A launch
+message alone, a PR number or a `--rest` watch cannot establish that
+the run for this head is pending.
+
+The watcher removes its marker on failure, completion or exit. Stop
+checks the process too, in case the watcher died without cleanup.
+After the watch ends, read the run result. Without successful verification
+the hook blocks again.
+
 ## Retry failed calls before stop
 
 `retry-failed-before-stop` (Stop, opt-in) checks the current user turn

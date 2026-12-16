@@ -59,11 +59,11 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("checks/tasks-md-backend-guard.sh", 0x3fbdb2854ca7e78a),
     ("checks/tasks-md-lint-on-edit.sh", 0xceaa42b4fdc92a11),
     ("checks/tests-adapt-to-production.sh", 0xf542c2ee39f443c0),
-    ("checks/verify-before-completion.sh", 0x3bf3556b409cba8c),
+    ("checks/verify-before-completion.sh", 0x1fc305f5cd50d2bd),
     ("lib/always-on-watch-stop.py", 0x9f77d44c2bb91425),
-    ("lib/background-launches.jq", 0x496e9d5f946ae164),
+    ("lib/background-launches.jq", 0xc8744ac9f2d5b0bd),
     ("lib/bootstrap-endpoint-path.sh", 0xbaafc89447194314),
-    ("lib/ci-watch-fail-fast.sh", 0x66a6bf7422dcf3f5),
+    ("lib/ci-watch-fail-fast.sh", 0x4cb9ebbec3e154f9),
     ("lib/destructive-command.py", 0x9b589e95e2cd4f28),
     ("lib/gh-pr-body-from-command.sh", 0x9e49a5a3beaa021f),
     ("lib/git-staging.py", 0x357801daf7658371),
@@ -80,7 +80,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("lib/stdin-json.sh", 0x0c3a3a2aae2742a7),
     ("lib/strip-agent-attribution.sh", 0x6a21ba9bd25d28d3),
     ("lib/verdict.sh", 0x535fd2e1effabc33),
-    ("lib/verification-results.jq", 0x54776387ef40cc6a),
+    ("lib/verification-results.jq", 0x3cf871d94ab26e9b),
 ];
 
 const fn same(a: &[u8], b: &[u8]) -> bool {

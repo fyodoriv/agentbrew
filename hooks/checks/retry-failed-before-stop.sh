@@ -8,8 +8,9 @@
 #
 # Reads the transcript and finds tool calls in this turn (since the last real
 # user message; a task notice or a compaction summary is not one) that failed:
-# `is_error: true`, or a known failure text such as "not connected" or
-# "timed out". A later success or denial resolves the same tool and input. The reminder names only the tools and asks the agent to check
+# `is_error: true` for any tool, or connection failure text for MCP calls.
+# A later success or denial resolves the same tool and input.
+# The reminder names only the tools and asks the agent to check
 # the outcome before retrying safe, authorized actions. `stop_hook_active`
 # allows the stop after the one reminder.
 
@@ -56,12 +57,14 @@ REASON="$(tail -n 2000 "$TRANSCRIPT" | hook_jq -rs '
   | select($start >= 0)
   | [ $rows[($start + 1):][] | .message.content? | arrays | .[] ] as $blocks
   | [ $blocks[] | select(.type == "tool_use") | select(.id | strings | length > 0) ] as $calls
+  | ($calls | unique_by_id) as $unique_calls
   | [ $blocks[] | select(.type == "tool_result") | select(.tool_use_id | strings | length > 0)
       | . as $r | ($r.content | text) as $t
       | { id: $r.tool_use_id,
           denied: ($t | test("\\buser (?:doesn.t want to proceed|denied)\\b|\\btool use was rejected by the user\\b"; "i")),
-          failed: (($r.is_error // false) or ($t | test("not connected|timed out|ECONNREFUSED|connection refused"; "i"))) } ] as $results
-  | ($calls | unique_by_id) as $unique_calls
+          failed: (($r.is_error // false) or
+            (($unique_calls[$r.tool_use_id].name | type == "string" and startswith("mcp__"))
+             and ($t | test("not connected|timed out|ECONNREFUSED|connection refused"; "i")))) } ] as $results
   | ($results | unique_by_id) as $unique_results
   | [ $calls | to_entries[] | .key as $i | .value as $c
       | select($unique_calls[$c.id] != null)

@@ -52,7 +52,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("checks/perf-task-review.sh", 0x076e0c5e01b87281),
     ("checks/poll-loop-hint.sh", 0x73e899fd51dcbe89),
     ("checks/pr-merge-preflight.sh", 0x186d80f40424add8),
-    ("checks/retry-failed-before-stop.sh", 0xdc413f01247bf61e),
+    ("checks/retry-failed-before-stop.sh", 0xf80d9533ad891592),
     ("checks/selectors-pure.sh", 0x5a17e1c3a786bdef),
     ("checks/skill-names-user-facing-verbs.sh", 0x539f5a6db290b9d7),
     ("checks/start-refused-caught.sh", 0xef9c5aec5db683c6),

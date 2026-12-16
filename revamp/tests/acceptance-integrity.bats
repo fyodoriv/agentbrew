@@ -762,7 +762,10 @@ upkeep_repos() {
     and .weeks[-1] == (.weeks[-1] | .gross = 2 | .bot = 1 | .revamp = 1 | .self_made = 0)
     and .baseline.weeks == 8 and .baseline.net_per_4w == 16 and .baseline.self_made_per_4w == 16
     and .last_4w == {weeks: 4, gross: 8, bot: 4, revamp: 4, self_made: 0, net: 4}
-    and ([.gaps[].column] | index("owner_minutes") != null)' <<<"$output"
+    and ([.gaps[].column] | index("owner_minutes") != null)
+    and ([.gaps[] | select(.column == "owner_jobs") | .reason] | first | test("#1633"))
+    and ([.gaps[] | select(.column == "ci_runner_minutes") | .reason] | first | test("public repos bill no"))
+    and all(.weeks[]; .owner_jobs == null and .ci_runner_minutes == null)' <<<"$output"
   run story_S03; [ "$status" -eq 0 ]
   run story_S04; [ "$status" -eq 0 ]
 }
@@ -850,6 +853,9 @@ SH
   [[ "$output" == *"repo not found"* ]]
   run upkeep-report --weeks 0
   [ "$status" -eq 64 ]
+  run upkeep-report --help
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"standard runners bill nothing"*"64 bad argument." ]]
 }
 
 @test "upkeep-report: the table names the baseline, the last 4 weeks and the gaps" {
@@ -6268,6 +6274,39 @@ SH
   grep -qxF "why: tasks 1 of 2 tasks.md skills are not in the agent's skills (task-ops): aider's prompt does not hold the task-ops skill (list its SKILL.md under read: in ~/.aider.conf.yml)" "$ev"
   AIDER_PROMPT_FAIL=1 run bash "$REAL_DIR/agent-check.sh" --revision "$rev" aider
   grep -qxF "why: tasks aider --show-prompts failed: boom" "$ev"
+}
+
+@test "agent check: Codex reads a skill from ~/.agents/skills or ~/.codex/skills (S11)" {
+  local rev ev
+  rev="$(git -C "$AGENTBREW" rev-parse HEAD)"
+  ev="$T/home/.local/state/revamp/agent-matrix/codex-2026-12-05.txt"
+  printf 'env\tresult\tdate\trevision\tevidence\n' >"$REVAMP_AGENT_MATRIX"
+  export REVAMP_AGENT_TOOLS="$T/tools" REVAMP_TODAY=2026-12-05
+  echo skills >"$T/tools"
+  task_skill "$T/apps/tooling/tasks.md/skills" next-task task-ops
+  stub codex <<'SH'
+case "$1" in --version) echo 1.0 ;; *) exit 1 ;; esac
+SH
+  # positive: one skill in each folder Codex reads by itself
+  task_skill "$T/home/.agents/skills" next-task
+  task_skill "$T/home/.codex/skills" task-ops
+  run bash "$REAL_DIR/agent-check.sh" --revision "$rev" codex
+  [ "$status" -eq 0 ]; [[ "$output" == *"codex: pass (1 of 1 tools pass), task skills pass"* ]]
+  grep -qxF "revamp-tool-check: codex tasks $rev pass" "$ev"
+  # positive: the shared folder alone is enough
+  rm -r "$T/home/.codex"
+  task_skill "$T/home/.agents/skills" task-ops
+  run bash "$REAL_DIR/agent-check.sh" --revision "$rev" codex
+  [ "$status" -eq 0 ]; grep -qxF "revamp-tool-check: codex tasks $rev pass" "$ev"
+  # negative: a skill in neither folder is a fail with the reason
+  rm -r "$T/home/.agents/skills/next-task"
+  run bash "$REAL_DIR/agent-check.sh" --revision "$rev" codex
+  grep -qxF "revamp-tool-check: codex tasks $rev fail" "$ev"
+  grep -qxF "why: tasks 1 of 2 tasks.md skills are not in the agent's skills (next-task): no valid next-task skill in the agent's skills folder" "$ev"
+  # negative: a folder that Codex does not read does not count
+  task_skill "$T/home/.claude/skills" next-task
+  run bash "$REAL_DIR/agent-check.sh" --revision "$rev" codex
+  grep -qxF "revamp-tool-check: codex tasks $rev fail" "$ev"
 }
 
 @test "agent check: OpenHands loads shared skills and AGENTS.md and needs enabled memory" {

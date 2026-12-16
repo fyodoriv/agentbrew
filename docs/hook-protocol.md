@@ -82,7 +82,13 @@ Required fields per hook:
 Optional fields:
 
 - `matcher`: agent-native matcher for the event.
-- `bypassEnvVar`: emergency escape hatch. Hook scripts must honor it.
+- `bypassEnvVar` names the environment variable the script must check.
+  If omitted, prefix the uppercase hook ID with `HOOK_BYPASS_` and replace
+  hyphens with underscores. Set the default variable to `1` in the agent's
+  environment to skip the hook. For example, `HOOK_BYPASS_PR_MERGE_PREFLIGHT=1`
+  skips the GitHub lookup. For SessionStart hooks, set it before starting
+  the session. Use `bypassEnvVar: none` for a hook that must always run
+  when enabled, such as `no-commit-no-verify`.
 - `sourceRule`: advisory rule that the hook enforces.
 - `agents`: target agent names. Omit or use an empty list to deploy to every
   detected hook-capable target.
@@ -342,6 +348,15 @@ counted before it is ported (agentbrew#1675).
   `revamp/hook-false-blocks.sh`; see `revamp/METRICS.md` "Hook false blocks".
   A hook in its week lets every call run, so start one for a hook that guards
   data or secrets only when the owner says yes.
+
+## Skill names
+
+When enabled, `skill-names-user-facing-verbs` blocks a Write or Edit that
+sets the `name:` field in `SKILL.md` to a name containing the whole term
+`workspace-bridge` or `domain-jargon`. For example, `workspace-bridge-mod`
+is blocked and `configure-workspace` is allowed. Set
+`SKILL_NAMES_JARGON_TERMS` to add terms separated by `|`. The defaults
+still apply.
 
 ## Home-folder searches
 
@@ -821,6 +836,13 @@ the task rules at delivery.
 
 
 ## Watch background commands
+
+`background-suite-fail-fast` allows a background `cargo nextest run` because
+[nextest stops on the first failure by default](https://nexte.st/docs/configuration/reference/).
+The hook reads the command only. If you select a profile with `--profile`,
+`-P` or `NEXTEST_PROFILE`, add `--fail-fast` or a numeric `--max-fail`.
+Profiles can disable the default. Run in the foreground to use
+`--no-fail-fast`, its alias `--nff`, or `--max-fail=all`.
 
 `detached-start-needs-watch` blocks a Bash command that detaches a process
 without a watch. Run the command through the tool's `run_in_background: true`

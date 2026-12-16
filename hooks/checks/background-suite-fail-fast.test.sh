@@ -18,6 +18,31 @@ check "foreground ok" 0 "pytest -q" false
 check "bg non-test ok" 0 "cargo build --release" true
 check "pytest-xdist word not matched" 0 "echo pytest-xdist" true
 
+# nextest stops on failure by default, but a profile can change that (agentbrew#2003).
+check "bg nextest default" 0 "cargo nextest run" true
+check "bg wrapped nextest" 0 "heavy-run cargo nextest run --workspace" true
+check "bg nextest opt-out" 2 "cargo nextest run --no-fail-fast" true
+check "bg nextest quoted opt-out" 2 "cargo nextest run '--no-fail-fast'" true
+check "bg nextest opt-out alias" 2 "cargo nextest run --nff" true
+check "bg nextest unlimited" 2 "cargo nextest run --max-fail=all" true
+check "bg nextest profile" 2 "cargo nextest run --profile ci" true
+check "bg nextest profile equals" 2 "cargo nextest run --profile=ci" true
+check "bg nextest short profile" 2 "cargo nextest run -P ci" true
+check "bg nextest env profile" 2 "NEXTEST_PROFILE=ci cargo nextest run" true
+check "bg nextest explicit override" 0 "cargo nextest run --profile ci --fail-fast" true
+check "bg nextest numeric limit" 0 "cargo nextest run -P ci --max-fail 3" true
+check "bg cargo test still blocked" 2 "cargo test" true
+check "bg nextest does not exempt pytest" 2 "cargo nextest run && pytest" true
+check "bg nextest mention does not exempt pytest" 2 "pytest -k 'cargo nextest run'" true
+check "bg nextest limit belongs to nextest" 2 "cargo nextest run --fail-fast && pytest" true
+check "bg nextest profile needs its own limit" 2 "pytest -x && cargo nextest run --profile ci" true
+check "bg nextest opt-out in chain" 2 "cargo nextest run && cargo nextest run --no-fail-fast" true
+check "fg nextest opt-out" 0 "cargo nextest run --no-fail-fast" false
+msg=$(jq -nc '{tool_name:"Bash",tool_input:{command:"cargo nextest run --no-fail-fast",run_in_background:true}}' | bash "$SCRIPT" 2>&1 >/dev/null)
+for want in 'cargo nextest' '--no-fail-fast' '--fail-fast'; do
+  grep -Fq -- "$want" <<<"$msg" || { echo "FAIL: nextest message lacks: $want"; FAIL=1; }
+done
+
 # bats stops on its first failure with --abort (agentbrew#1697: a background heavy-run bats --abort was blocked).
 check "bg bats abort ok" 0 "heavy-run bats --abort revamp/tests/acceptance-integrity.bats" true
 check "bg bats abort after path ok" 0 "bats revamp/tests/acceptance-integrity.bats --abort" true

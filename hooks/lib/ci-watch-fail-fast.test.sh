@@ -94,6 +94,20 @@ run_case() { # label expected-exit want-text... -- args...
 }
 fresh() { FIX="$ROOT/$1"; mkdir -p "$FIX"; }
 
+# Bound the process externally because a stuck parser never reaches --timeout.
+fresh missing
+env -u BASH_ENV -u ENV FIX="$FIX" PATH="$ROOT/bin:$PATH" node - "$SCRIPT" <<'JS' || FAIL=1
+const { spawnSync } = require("node:child_process");
+for (const flag of ["--repo", "--interval", "--timeout"]) {
+  const result = spawnSync("bash", [process.argv[2], "1234", flag], { encoding: "utf8", timeout: 1000 });
+  if (result.status !== 2 || !result.stderr.includes(flag + " needs a value")) {
+    console.error("FAIL", flag, "expected exit 2 and a missing value error, got", result.error?.code ?? result.status, result.stderr);
+    process.exitCode = 1;
+  }
+}
+JS
+[ ! -s "$FIX/calls" ] || { echo "FAIL missing value: called gh"; FAIL=1; }
+
 # 1. First failure: exits on the first failed job while another still runs.
 fresh first
 echo "{\"status\":\"in_progress\",\"jobs\":[$(job A in_progress '' 11),$(job B in_progress '' 12)]}" >"$FIX/jobs-1.json"

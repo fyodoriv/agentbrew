@@ -12,6 +12,7 @@
 # Run all groups:        bash goal-judges-before-stop.test.sh
 # Run named groups:      bash goal-judges-before-stop.test.sh round9 codex
 # List the groups:       bash goal-judges-before-stop.test.sh --list
+# Time a warm panel:     heavy-run --exclusive bash hooks/checks/goal-judges-before-stop.test.sh --bench
 # GOAL_JUDGES_TEST_JOBS=<n> caps how many groups run at once (default: the
 # CPU count). GOAL_JUDGES_TEST_JOBS=1 runs the groups one after another.
 
@@ -1315,6 +1316,8 @@ new_goal_row gnew "second goal"; printf 'second goal\n' >"$RUN_GOAL_STATE_DIR/gn
 expect "a met row before the latest /goal does not end the new goal" 2 "$(run gnew)"
 }
 
+filler() { jq -cn --arg m "${2:-claude-opus-5-5}" '{type:"assistant",message:{model:$m,content:[{type:"text",text:"a turn with no judge rows"}]}}' >>"$ROOT/$1.jsonl"; }
+
 # Issue #1409: the Stop caches (judged-file hashes, rubric floor results,
 # judge prompts, transcript rows) give the same answer as no cache, and an
 # edit, an append, or a rewrite invalidates each one.
@@ -1322,7 +1325,6 @@ group_cache() {
 fresh() { # session -> the state token with no hash or floor cache
   rm -f "$RUN_GOAL_STATE_DIR/$1".statecache-* "$RUN_GOAL_STATE_DIR/$1.floorcache"; bash "$STATE_SH" "$RUN_GOAL_STATE_DIR/$1.contract.md"
 }
-filler() { jq -cn --arg m "${2:-claude-opus-5-5}" '{type:"assistant",message:{model:$m,content:[{type:"text",text:"a turn with no judge rows"}]}}' >>"$ROOT/$1.jsonl"; }
 goal cst "Goal result: met (3/3 met)"; echo "v1" >"$ROOT/work-cst/b.txt"
 t0="$(RUN_GOAL_STATE_RACY=0 bash "$STATE_SH" "$RUN_GOAL_STATE_DIR/cst.contract.md")"
 check "the state script writes a hash cache beside the contract" bash -c "ls '$RUN_GOAL_STATE_DIR'/cst.statecache-* >/dev/null"
@@ -1347,10 +1349,35 @@ goal crw "Goal result: met (3/3 met)"; panel crw 9 9 9
 expect "a passing panel allows (cold caches)" 0 "$(run crw)"
 check "the hook writes a rows cache and a prompt cache" test -s "$RUN_GOAL_STATE_DIR/crw.rowscache" -a -s "$RUN_GOAL_STATE_DIR/crw.canoncache"
 filler crw; expect "a Stop after a turn with no judge rows reuses the rows and allows" 0 "$(run crw)"
+# A hit must skip the per-judge loop and overseer rebuild, but still
+# clear the block counter and log the same score.
+filler crw
+echo 1 >"$RUN_GOAL_STATE_DIR/crw.judgeblocks"
+# The native parity shim starts a fresh shell, so its trace ends at exec.
+# Check the actual decision and that the hook kept the same cache file.
+check "the passing panel was saved" ln "$RUN_GOAL_STATE_DIR/crw.panelcache" "$ROOT/saved-panel"
+jq -cn --arg p "$ROOT/crw.jsonl" '{session_id:"crw",transcript_path:$p}' |
+  HOOK_DECISIONS_LOG="$ROOT/warm.jsonl" bash -x "$SCRIPT" 2>"$ROOT/warm.trace"
+expect "the warm panel allows" 0 "$?"
+check "the warm panel clears the counter" test ! -e "$RUN_GOAL_STATE_DIR/crw.judgeblocks"
+check "the warm panel reports the original score" grep -q 'judge consensus: 3 judges, lowest 9/10' "$ROOT/warm.jsonl"
+check "the warm panel reused the saved result" test "$RUN_GOAL_STATE_DIR/crw.panelcache" -ef "$ROOT/saved-panel"
+expect "the warm panel skips shell scoring and the overseer build" 0 "$(grep -Ec '^[+]+ (score_round |bash .*goal-overseer-prompt.sh )' "$ROOT/warm.trace")"
+expect "a stricter model requirement invalidates consensus" 2 "$(run crw RUN_GOAL_JUDGE_MODELS=3)"
+expect "restoring the requirement allows again" 0 "$(run crw)"
+history="$RUN_GOAL_STATE_DIR/goal-judge-history.tsv"
+: >"$history"
+expect "a missing history is rebuilt on a warm Stop" 0 "$(run crw)"
+expect "the history has every official score again" 3 "$(wc -l <"$history" | tr -d ' ')"
 filler crw claude-sonnet-5-5; run crw >/dev/null
 check "a reused parse still reads the runner's model from the new rows" grep -qx $'T\tsonnet' "$RUN_GOAL_STATE_DIR/crw.rowscache"
 judge crw ja 9 sonnet
 expect "a judge call appended after the cached parse is read (a re-roll blocks)" 2 "$(run crw)"
+
+goal caledit "Goal result: met"; panel caledit 9 9 9
+expect "a panel passes before a calibration edit" 0 "$(run caledit)"
+calibrate caledit ja 6
+expect "a conflicting calibration invalidates the pass even on the same state" 2 "$(run caledit)"
 
 goal crr "Goal result: met (3/3 met)"; panel crr 9 9 9
 expect "a passing panel allows before a rewrite" 0 "$(run crr)"
@@ -1385,7 +1412,32 @@ run_group() { # name; call in a subshell: it sets ROOT and the exported folders
   echo "$PASS $FAIL" >"$BASE/$1.counts"
 }
 
+# Reproduce #2177 outside the fixture suite. Time only the Stop, and
+# require real consensus so an early allow cannot win the benchmark.
+group_bench() {
+  set -e
+  goal bench "Goal result: met"
+  git init -q "$ROOT/work-bench"
+  perl -e 'for (1..1781) { open my $f, ">", "$ARGV[0]/$_.txt" or die $!; print $f "data $_\n" }' "$ROOT/work-bench"
+  git -C "$ROOT/work-bench" add .
+  new_goal_row bench "Check the work"
+  echo "Check the work" >"$RUN_GOAL_STATE_DIR/bench.owner.md"
+  perl -e 'print qq({"type":"user","message":{"content":") . ("x" x 9960) . qq("}}\n) for 1..1800' >>"$ROOT/bench.jsonl"
+  panel bench 9 9 9
+  jq -cn --arg p "$ROOT/bench.jsonl" '{hook_event_name:"Stop",session_id:"bench",transcript_path:$p}' >"$ROOT/input"
+  wc -c <"$ROOT/bench.jsonl"
+  bash "$SCRIPT" <"$ROOT/input"
+  for i in 1 2 3; do
+    filler bench
+    : >"$HOOK_DECISIONS_LOG"
+    echo "warm $i"
+    /usr/bin/time -p bash "$SCRIPT" <"$ROOT/input"
+    jq -er 'select(.reason | startswith("judge consensus:")) | .reason' "$HOOK_DECISIONS_LOG"
+  done
+}
+
 case "${1:-}" in
+  --bench) run_group bench; exit ;;
   --list) for g in $ALL_GROUPS; do echo "$g"; done; exit 0 ;;
   -h | --help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
 esac

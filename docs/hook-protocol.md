@@ -262,12 +262,17 @@ Hooks that check `gh pr` commands use `hooks/lib/gh-pr-body-from-command.sh`.
 `gh_in_command_position` matches `gh pr create` only where a command starts
 (line start, after `;`, `&`, `|`, `(`, or `$(`, with optional `VAR=value`
 prefixes). An `echo` or a Python string that mentions `gh pr create` does not
-match. Every `gh-pr-*` hook reads the body through this file; do not copy a
-`--body-file` parser into a hook. `gh_pr_body_file` finds a readable
-`--body-file` (quoted, unquoted, or `=`). `gh_pr_body_or_file` returns that
-file, else the inline `--body` with `\n` expanded. `gh_pr_body_text` returns
-the file, else the raw inline body. For a multi-line `--body` such as a heredoc,
-both return the whole command.
+match. Use the shared parser for body checks.
+
+- `gh_pr_body_text` reads inline text from `-b` or `--body`. The
+  `gh_pr_body_or_file` helper also turns inline `\n` into line breaks.
+- Both helpers read files passed with `-F` or `--body-file`. Use a space
+  or `=` between a flag and its argument. Relative paths start at the hook
+  working directory. Paths can start with `$TMPDIR/`, `$HOME/` or unquoted
+  `~/`. Single quotes keep variables literal.
+- For `--body-file - <<'EOF'` and `--body "$(cat <<'EOF' ...)"`, check
+  only the heredoc text. A pipe or other unseen stdin supplies no text
+  for the hook to inspect.
 
 For `--body "$(cat body.md)"`, read the file relative to the hook's working
 directory. An absolute path also works. Read only a simple, literal path.

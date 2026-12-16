@@ -61,6 +61,9 @@ export const AGENTBREW_ONLY_MCP_RATIONALE: Readonly<Record<string, string>> = Ob
   // longer enumerates them. They're native simply by not being in
   // MCP_INTERSECTION_AGENTS below.
 
+  openhands: "mcpm has no OpenHands client for ~/.openhands/mcp.json.",
+  "kimi-cli": "mcpm has no Kimi Code client for ~/.kimi-code/mcp.json.",
+
   // copilot: agentbrew writes ~/Library/.../Code/User/settings.json with
   // an `mcp.servers` key (the VS Code main settings file). mcpm's `vscode`
   // client writes the modern dedicated `~/Library/.../Code/User/mcp.json`
@@ -108,7 +111,7 @@ export const AGENTBREW_ONLY_MCP_AGENTS: ReadonlySet<string> = new Set(Object.key
  * Mirrors the `CANARY_DELEGATED_AGENTS` Set in `src/sync/rules-sync.ts`
  * for the rules-to-ai-rules delegation. Same shape, different agent set.
  *
- * The carve-outs (copilot, opencode, kiro, amp) are NOT in this Set
+ * The native carve-outs are NOT in this Set
  * — they continue to receive native sync writes per
  * `AGENTBREW_ONLY_MCP_RATIONALE`. Product-specific overlay agents (e.g.
  * overlay-desktop) are likewise native by not appearing here. The carve-out Set

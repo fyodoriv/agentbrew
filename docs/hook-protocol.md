@@ -1017,7 +1017,9 @@ These checks compare each front with its script:
   `hooks/checks/*.test.sh` from a scratch tree in which
   `scripts/hook-native-parity.sh` stands in for each hook script. It gives
   each fixture event to the front and to the script, and fails on any
-  difference. It prints how many calls the binary decided.
+  difference. It prints how many calls the binary decided. A copy of a hook
+  script that a fixture puts in another folder runs as the plain script, with
+  no comparison.
 - The unit tests in `fronts.rs` hold the reason texts and the cases that
   must reach the script.
 

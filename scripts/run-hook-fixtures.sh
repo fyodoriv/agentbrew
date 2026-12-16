@@ -114,11 +114,14 @@ if [[ -n "${HOOK_FIXTURES_NATIVE:-}" ]]; then
     case "$name" in
       *.test.sh) cp "$entry" "$native_root/hooks/checks/$name" ;;
       *.sh)
-        # The shim ends at its `exec` line. The text of the hook script comes
-        # after it for a fixture that reads that text; bash never runs it there.
+        # The shim is one line; the text of the hook script comes after it.
+        # In its own place the shim never reaches that text. A fixture can
+        # read the text, and a copy that a fixture puts in another folder
+        # (a deployed layout) runs as the plain hook script from there.
         {
-          # shellcheck disable=SC2016 # the shim expands $BASH and $@, not this script
-          printf '#!/bin/bash\nexec "$BASH" %q %q %q %q "$@"\n' \
+          # shellcheck disable=SC2016 # the shim expands these, not this script
+          printf '#!/bin/bash\n[ ! "${BASH_SOURCE[0]}" -ef %q ] || exec "$BASH" %q %q %q %q "$@"\n' \
+            "$native_root/hooks/checks/$name" \
             "$repo_root/scripts/hook-native-parity.sh" "$native_bin" "$entry" "$native_state"
           cat "$entry"
         } >"$native_root/hooks/checks/$name"

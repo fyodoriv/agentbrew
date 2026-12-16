@@ -5881,6 +5881,72 @@ SH
   AGENT_ENVS=(claude-code); [ "$(agent_envs_passing)" = 0 ]
 }
 
+@test "agent check: aider gets a skill only when its own prompt holds it; mcp stays a visible fail" {
+  local rev ev s
+  rev="$(git -C "$AGENTBREW" rev-parse HEAD)"
+  ev="$T/home/.local/state/revamp/agent-matrix/aider-$REVAMP_TODAY.txt"
+  printf 'env\tresult\tdate\trevision\tevidence\n' >"$REVAMP_AGENT_MATRIX"
+  for s in handoff analyze; do
+    mkdir -p "$T/home/.agents/skills/$s"
+    printf -- '---\nname: %s\ndescription: fixture\n---\n# %s\n\nstep one of %s\n' "$s" "$s" "$s" \
+      >"$T/home/.agents/skills/$s/SKILL.md"
+  done
+  echo 'rules' >"$T/home/AGENTS.md"
+  # A fake aider that prints each read: file the way aider --show-prompts does.
+  stub aider <<'SH'
+case "$1" in
+  --version) echo 'aider 0.86.2' ;;
+  --help) echo "usage: aider [--read FILE] [--show-prompts] ${AIDER_EXTRA_HELP:-}" ;;
+  --show-prompts)
+    [ -z "${AIDER_PROMPT_FAIL:-}" ] || { echo 'boom' >&2; exit 1; }
+    echo 'SYSTEM Act as an expert software developer.'
+    sed -n 's/^  - //p' "$HOME/.aider.conf.yml" | while read -r f; do
+      echo "USER $f"; sed 's/^/USER /' "$f"
+    done ;;
+  mcp) echo 'memory: http://127.0.0.1/mcp (HTTP) - Connected' ;;
+  *) exit 1 ;;
+esac
+SH
+  stub rulesync <<'SH'
+cp .rulesync/rules/overview.md AGENTS.md
+SH
+  stub guard <<'SH'
+printf 'revamp-tool-check: %s guard-hooks %s pass\n' "$3" "$2"
+SH
+  export REVAMP_GUARD_CHECK="$T/bin/guard"
+  # positive: both skill files are in aider's read: list, so its prompt holds them
+  printf 'read:\n  - %s\n  - %s\n  - %s\n' "$T/home/AGENTS.md" \
+    "$T/home/.agents/skills/handoff/SKILL.md" "$T/home/.agents/skills/analyze/SKILL.md" >"$T/home/.aider.conf.yml"
+  run bash "$REAL_DIR/agent-check.sh" --revision "$rev" aider
+  [ "$status" -eq 1 ]; [[ "$output" == *"aider: fail (5 of 6 tools pass)"* ]]
+  for s in skills handoff analyze guard-hooks rulesync; do grep -qxF "revamp-tool-check: aider $s $rev pass" "$ev"; done
+  # an `aider mcp list` that claims a connection does not count: aider has no MCP client
+  grep -qxF "revamp-tool-check: aider mcp $rev fail" "$ev"
+  grep -qxF "why: mcp aider has no MCP client (aider --help lists no MCP option)" "$ev"
+  AIDER_EXTRA_HELP='[--mcp-servers JSON]' run bash "$REAL_DIR/agent-check.sh" --revision "$rev" aider
+  grep -qxF "revamp-tool-check: aider mcp $rev fail" "$ev"
+  grep -q "^why: mcp aider --help lists an MCP option, but this check cannot verify" "$ev"
+  # unsupported: only AGENTS.md is read, so neither skill is in the prompt
+  printf 'read:\n  - %s\n' "$T/home/AGENTS.md" >"$T/home/.aider.conf.yml"
+  run bash "$REAL_DIR/agent-check.sh" --revision "$rev" aider
+  [[ "$output" == *"aider: fail (3 of 6 tools pass)"* ]]
+  grep -qxF "why: handoff aider's prompt does not hold the handoff skill (list its SKILL.md under read: in ~/.aider.conf.yml)" "$ev"
+  # unsupported: a file with only the skill's name line is not the skill
+  printf -- '---\nname: handoff\ndescription: fixture\n---\n' >"$T/home/fake-handoff.md"
+  printf 'read:\n  - %s\n  - %s\n' "$T/home/AGENTS.md" "$T/home/fake-handoff.md" >"$T/home/.aider.conf.yml"
+  run bash "$REAL_DIR/agent-check.sh" --revision "$rev" aider
+  grep -qxF "revamp-tool-check: aider handoff $rev fail" "$ev"
+  # unsupported: aider cannot print its prompt
+  printf 'read:\n  - %s\n  - %s\n' "$T/home/AGENTS.md" "$T/home/.agents/skills/handoff/SKILL.md" >"$T/home/.aider.conf.yml"
+  AIDER_PROMPT_FAIL=1 run bash "$REAL_DIR/agent-check.sh" --revision "$rev" aider
+  grep -qxF "why: handoff aider --show-prompts failed: boom" "$ev"
+  # unsupported: no shared skill to compare with
+  rm "$T/home/.agents/skills/analyze/SKILL.md"
+  run bash "$REAL_DIR/agent-check.sh" --revision "$rev" aider
+  grep -qxF "why: analyze no valid analyze skill in ~/.agents/skills to compare with aider's prompt" "$ev"
+  AGENT_ENVS=(aider); [ "$(agent_envs_passing)" = 0 ]
+}
+
 @test "agent check: OpenHands loads shared skills and AGENTS.md and needs enabled memory" {
   local rev ev s
   rev="$(git -C "$AGENTBREW" rev-parse HEAD)"

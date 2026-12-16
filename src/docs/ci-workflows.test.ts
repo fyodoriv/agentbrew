@@ -309,6 +309,49 @@ describe("hosted workflows", () => {
     expect(runners).toEqual(["macos-latest"]);
   });
 
+  // GitHub Free runs at most 5 macOS jobs at once for the whole account, and
+  // agentbrew, careerbrew and dotfiles share them (#2233). This repo holds at
+  // most 2: the nightly runs its macOS jobs one after another, and the release
+  // adds one short build.
+  it("keeps this repo within 2 of the account's 5 macOS slots", () => {
+    type Job = { "runs-on"?: string; needs?: string | string[]; strategy?: Record<string, unknown> };
+    type Workflow = {
+      on: Record<string, unknown>;
+      concurrency?: { group: string; "cancel-in-progress": boolean };
+      jobs: Record<string, Job>;
+    };
+    const macos = workflows
+      .map(({ name, text }) => ({ name, workflow: load(text) as Workflow }))
+      .filter(({ workflow }) => /macos/i.test(JSON.stringify(workflow.jobs)));
+    expect(macos.map(({ name }) => name)).toEqual(["macos-nightly.yml", RELEASE]);
+    for (const { name, workflow } of macos) {
+      // A newer run of the same ref replaces the older one. A release cut in
+      // half must finish, so the release queues instead.
+      expect(workflow.concurrency?.group, name).toMatch(/github\.workflow.*github\.ref/);
+      expect(workflow.concurrency?.["cancel-in-progress"], name).toBe(name !== RELEASE);
+      // A macOS matrix takes at most 2 slots per run.
+      for (const [id, job] of Object.entries(workflow.jobs)) {
+        if (!/macos/i.test(JSON.stringify(job.strategy ?? {}))) continue;
+        expect(job.strategy?.["max-parallel"], `${name}/${id}`).toBeLessThanOrEqual(2);
+      }
+      // agentbrew starts scheduled macOS work at 05:xx UTC, on an odd minute;
+      // careerbrew uses 07:xx and dotfiles 09:xx.
+      const schedule = (workflow.on.schedule ?? []) as { cron: string }[];
+      for (const { cron } of schedule) {
+        const [minute, hour] = cron.split(" ");
+        expect(hour, `${name} ${cron}`).toBe("5");
+        expect(Number(minute) % 2, `${name} ${cron}`).toBe(1);
+      }
+    }
+    // The nightly holds one slot: verify and the timeout probe exclude each
+    // other, and every other macOS job waits for verify.
+    const nightly = macos.find(({ name }) => name === "macos-nightly.yml")?.workflow.jobs ?? {};
+    for (const [id, job] of Object.entries(nightly)) {
+      if (id === "verify" || id === "timeout-probe" || !/macos/.test(job["runs-on"] ?? "")) continue;
+      expect([job.needs].flat(), id).toContain("verify");
+    }
+  });
+
   it.each(workflows)("$name cancels a superseded pull request run", ({ name, text }) => {
     type Concurrency = { group: string; "cancel-in-progress": boolean | string };
     const workflow = load(text) as {

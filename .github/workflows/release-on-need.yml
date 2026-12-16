@@ -217,6 +217,8 @@ jobs:
     strategy:
       # One platform's failure must not stop the other's upload.
       fail-fast: false
+      # At most 2 of the account's 5 macOS slots per run (#2233).
+      max-parallel: 2
       matrix:
         include:
           # The build script runs the binary, so each target needs its own

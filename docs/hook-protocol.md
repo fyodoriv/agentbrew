@@ -822,6 +822,13 @@ the task rules at delivery.
 
 ## Watch background commands
 
+`background-suite-fail-fast` allows a background `cargo nextest run` because
+[nextest stops on the first failure by default](https://nexte.st/docs/configuration/reference/).
+The hook reads the command only. If you select a profile with `--profile`,
+`-P` or `NEXTEST_PROFILE`, add `--fail-fast` or a numeric `--max-fail`.
+Profiles can disable the default. Run in the foreground to use
+`--no-fail-fast`, its alias `--nff`, or `--max-fail=all`.
+
 `detached-start-needs-watch` blocks a Bash command that detaches a process
 without a watch. Run the command through the tool's `run_in_background: true`
 option, or check the child in the same call after starting it. The hook

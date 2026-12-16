@@ -29,6 +29,10 @@ check "quoted shell command with a watch" 0 "bash -c 'w & sleep 3 && wait'" fals
 check "commented watch after &&" 2 'w & sleep 3 # && wait' false
 check "detach with wait ok" 0 "a & b & wait" false
 check "&& is not a detach" 0 "pnpm install && pnpm build" false
+check "stderr pipe stays foreground" 0 "npm run build |& tail -20" false
+check "stderr pipe in quoted shell code" 0 "bash -c 'npm run build |& tail -20'" false
+check "background pipeline blocked" 2 "npm run build |& tail -20 &" false
+check "escaped pipe before a detach blocked" 2 'echo \|&' false
 check "2>&1 is not a detach" 0 "make test 2>&1 | tail" false
 check "&> is not a detach" 0 "make &> log.txt" false
 check "foreground ok" 0 "scripts/ship.sh --title x" false

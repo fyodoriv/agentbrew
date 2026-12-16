@@ -72,15 +72,39 @@ T2="$TMP/retried.jsonl"
 OUT="$(run_hook "$T2" false)"
 check "Test 2 retried with success → allow ($OUT)" "$([ -z "$OUT" ] && echo 0 || echo 1)"
 
-# Known failure text without is_error still counts.
-T3="$TMP/text-fail.jsonl"
+# A successful search can quote a failure without failing itself (issue 1988).
+T3="$TMP/search.jsonl"
 {
-  user "go"
-  call c1 WebFetch '{"url":"https://b.example.com"}'
-  result c1 false "Error: request timed out"
+  user "search the log"
+  call c1 Bash '{"command":"grep -n upstream deploy.log"}'
+  result c1 false "412: deploy step 3: upstream timed out after 30s"
+} >"$T3"
+OUT="$(run_hook "$T3" false)" && [ -z "$OUT" ]
+check "Test 3a successful Bash search → allow ($OUT)" "$?"
+
+{
+  user "fetch the page"
+  call c2 WebFetch '{"url":"https://b.example.com"}'
+  result c2 false "Error: request timed out"
 } >"$T3"
 OUT="$(run_hook "$T3" false)"
-check "Test 3 failure text → block ($OUT)" "$(printf '%s' "$OUT" | jq -e '.decision=="block" and (.reason|contains("WebFetch"))' >/dev/null 2>&1 && echo 0 || echo 1)"
+check "Test 3b successful WebFetch → allow ($OUT)" "$([ -z "$OUT" ] && echo 0 || echo 1)"
+
+{
+  user "check the server"
+  call c3 mcp__example__status '{}'
+  result c3 false "MCP server not connected"
+} >"$T3"
+OUT="$(run_hook "$T3" false)"
+check "Test 3c MCP text failure → block ($OUT)" "$(printf '%s' "$OUT" | jq -es '.[0] | .decision=="block" and (.reason|contains("mcp__example__status"))' >/dev/null 2>&1 && echo 0 || echo 1)"
+
+{
+  user "search the log"
+  call c4 Bash '{"command":"grep -n upstream deploy.log"}'
+  result c4 true "No such file or directory"
+} >"$T3"
+OUT="$(run_hook "$T3" false)"
+check "Test 3d explicit Bash failure → block ($OUT)" "$(printf '%s' "$OUT" | jq -es '.[0] | .decision=="block" and (.reason|contains("Bash"))' >/dev/null 2>&1 && echo 0 || echo 1)"
 
 OUT="$(run_hook "$T1" true)"
 check "Test 4 stop_hook_active → allow ($OUT)" "$([ -z "$OUT" ] && echo 0 || echo 1)"

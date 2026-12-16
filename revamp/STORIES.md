@@ -195,6 +195,7 @@ A hand check: with a Claude-format `.mcp.json` added next to `mcp.json` (server 
 `revamp/bin/upkeep-report` is the weekly upkeep table that S03, S04 and S21 read (#1627). `run.sh` and `metrics.sh` add `revamp/bin` to the end of `PATH`, so an `upkeep-report` earlier on `PATH` still wins.
 
 - `upkeep-report` prints a table. `--json` prints the report the checks read. `--weeks N` sets how many recent complete weeks to show (default 12). The report always reaches back to the 8 baseline weeks before the `first_rule_change` locked in `data/rollout.tsv`.
+- Week starts and `REVAMP_TODAY` must be real calendar dates in `YYYY-MM-DD` format. The story checks reject impossible week starts. An invalid `REVAMP_TODAY` makes `upkeep-report` exit 64 before it calculates the reporting window.
 - Each row is one complete ISO week (Monday to Sunday, UTC), for all four repos together and for each repo under `repos`.
 - `gross` counts upkeep commits on each repo's default branch (`origin/HEAD`). An upkeep commit has a conventional `fix` or `chore` subject.
 - `bot` is the part of `gross` that a `[bot]` author made. `revamp` is the part scoped `(revamp)`. `self_made` is `gross - bot - revamp`.

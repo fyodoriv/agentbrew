@@ -225,11 +225,24 @@ do_backup() {
   say "  ✓ Backed up ${#existing[@]} item(s) to $dir"
 }
 
+# The account's home folder from the user directory. On macOS this lookup goes
+# through Open Directory and can block for minutes. Tests set
+# AGENTBREW_INSTALL_ACCOUNT_HOME to skip it; set but empty means the lookup
+# failed.
+account_home() {
+  if [ -n "${AGENTBREW_INSTALL_ACCOUNT_HOME+set}" ]; then
+    [ -n "$AGENTBREW_INSTALL_ACCOUNT_HOME" ] || return 1
+    printf '%s\n' "$AGENTBREW_INSTALL_ACCOUNT_HOME"
+    return 0
+  fi
+  eval "echo ~$(id -un)" 2>/dev/null
+}
+
 # launchd is per user, not per HOME: change it only when HOME is the user's
 # own home folder, never from a scratch HOME (a test or a sandbox).
 home_is_users_home() {
   local real
-  real="$(eval "echo ~$(id -un)" 2>/dev/null)" || return 1
+  real="$(account_home)" || return 1
   [ -n "$real" ] && [ "$(cd "$HOME" 2>/dev/null && pwd -P)" = "$(cd "$real" 2>/dev/null && pwd -P)" ]
 }
 

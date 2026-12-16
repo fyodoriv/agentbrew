@@ -75,6 +75,23 @@ if [ -n "$VIOLATIONS" ]; then
   ERRORS=$((ERRORS + 1))
 fi
 
+# 4c. Ban a multi-line awk program piped into `head` in hook scripts. Under
+# `set -o pipefail`, once `head` has enough lines it exits, awk gets SIGPIPE
+# (141) on output past the pipe buffer, and the hook aborts (#1978). Cap the
+# matches awk prints instead (`if (!found) { print ...; found = 1 }`) so awk
+# reads all of stdin and exits 0.
+VIOLATIONS=$(grep -rnE "^[[:space:]]*' \| head" hooks/checks hooks/lib --include='*.sh' \
+  | grep -v '\.test\.sh' \
+  | grep -v 'pipefail-ok' \
+  || true)
+
+if [ -n "$VIOLATIONS" ]; then
+  echo "❌ awk program piped to 'head' in hook scripts (SIGPIPE under pipefail):"
+  echo "$VIOLATIONS"
+  echo "   Cap the lines awk prints instead of piping to head."
+  ERRORS=$((ERRORS + 1))
+fi
+
 # 5. Ban a grep or rg pattern that starts with `-` and no `-e`/`--` before it.
 # The tool parses it as an option, exits 2, and the guarded branch never runs
 # (for example `grep -qE '--body-file'`). Use `grep -qE -e '--body-file'`.

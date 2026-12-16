@@ -1089,6 +1089,15 @@ listed in `~/.config/agent-gh-allowlist.txt` pass `gh pr create` and
     `_agent_attr_text_matches` (#2220). A `# pipefail-ok` note does not make
     a `printf | grep -q` pipe safe: `printf` is the writer that gets SIGPIPE.
     Keep that file the same as the dotfiles copy.
+- Cap matches inside `awk` instead of piping `awk` into `head` in a hook
+  script. Under `set -o pipefail`, `head` exits once it has enough lines;
+  when the remaining `awk` output passes the pipe buffer (16 KB on macOS,
+  64 KB on Linux), `awk` gets SIGPIPE and the hook exits 141 (#1978). Print
+  only what the warning uses (`if (!found) { print ...; found = 1 }`, or
+  `shown < 3`) and let `awk` read all of stdin so the writer never gets
+  SIGPIPE. Do not make `awk` exit early on a pipe either: that SIGPIPEs the
+  writer (`goal-judge-claims.test.sh`). `scripts/lint-security.sh` rejects a
+  multi-line `awk` program closed by `' | head`.
 - Every bypass must be discoverable from the script header and the manifest's
   `bypassEnvVar`.
 - PRs that change high-impact agent artifacts must include same-PR deterministic

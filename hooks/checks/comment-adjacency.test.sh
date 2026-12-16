@@ -102,6 +102,23 @@ TEST7_EXIT=$(HOOK_BYPASS_COMMENT_ADJACENCY=1 bash -c "echo '$TEST7_INPUT' | bash
 TEST7_EXIT=$(echo "$TEST7_EXIT" | tail -1)
 assert_exit_code "Test 7 (HOOK_BYPASS env var allows)" 0 "$TEST7_EXIT"
 
+# Test 8: 800 orphaned blocks (2,400 lines, >64 KB of matches) → warn 3 of 3 runs, never exit 141 (#1978)
+LARGE_BLOCK=$'// comment\n\nexport const generatedHandler = async () => ({ value: 1, label: "generated" });\n'
+LARGE_CONTENT=""
+for _ in {1..800}; do
+  LARGE_CONTENT+="$LARGE_BLOCK"
+done
+LARGE_INPUT=$(jq -n --arg c "$LARGE_CONTENT" \
+  '{hook_event_name:"PostToolUse",tool_name:"Write",tool_input:{file_path:"/repo/src/big.ts",content:$c}}')
+for run in 1 2 3; do
+  LARGE_ERR="$(mktemp "${TMPDIR:-/tmp}/comment-adj-err.XXXXXX")"
+  printf '%s' "$LARGE_INPUT" | bash "$SCRIPT" >/dev/null 2>"$LARGE_ERR"
+  LARGE_RC=$?
+  assert_exit_code "Test 8 run $run (2,400-line Write warns without SIGPIPE)" 0 "$LARGE_RC"
+  assert_stderr_contains "Test 8 run $run stderr" "WARN" "$(cat "$LARGE_ERR")"
+  rm -f "$LARGE_ERR"
+done
+
 # Report
 echo ""
 echo "comment-adjacency.sh: $PASS passed, $FAIL failed"

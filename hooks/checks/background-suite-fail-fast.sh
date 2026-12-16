@@ -18,7 +18,7 @@
 #
 # Allowed: `pytest --maxfail=N`, `pytest -x`, `--bail`, `--fail-fast`, `--max-failures`, `bats --abort`
 # (only in the same bats command, as other tools use --abort for other things), or an env var whose
-# name has FAIL_FAST or STORM (a repo's own early stop), and every foreground run.
+# name has FAIL_FAST or STORM (a repo's own early stop), nextest's default, and every foreground run.
 # Allowed CI reads: one-shot `gh pr checks`, `gh run view`, and the watcher itself.
 # Blocked: a background watcher whose limit (`timeout N` wrapper, --timeout, or else the watcher's
 # default) is longer than the tool's background limit (tool_input.timeout, default 1800 s), as the
@@ -79,8 +79,32 @@ if [ -n "$wrap$flag" ] || [[ "${CODE//$'\n'/;}" =~ $RE_RUN ]]; then
   fi
 fi
 
-if ! grep -qE '(^|[^[:alnum:]_-])(pytest|vitest|jest|bats)([^[:alnum:]_-]|$)|(npm|pnpm|yarn) (run )?test|cargo (nextest|test)' <<<"$CMD"; then
-  verdict_allow "$HOOK_ID" "no test suite"
+# nextest stops on the first failure by default. A selected profile can disable it.
+# Check each invocation before the generic flags, so a limit in another command
+# cannot mask an opt-out and nextest's default cannot excuse another suite.
+reason="no test suite"
+if [[ "$CMD" == *nextest* ]]; then
+  RE_NEXTEST='(^|[[:space:]/(])cargo[[:blank:]]+nextest([[:space:])]|$)'
+  RE_OPT_OUT='[[:space:]](--no-fail-fast|--nff|--max-fail[=[:space:]]+all)([[:space:])]|$)'
+  RE_PROFILE='(^|[[:space:](])(--profile[=[:space:]]|-P|NEXTEST_PROFILE=)'
+  RE_LIMIT='[[:space:]](--fail-fast|--max-fail[=[:space:]]+[1-9][0-9]*(:wait|:immediate)?)([[:space:])]|$)'
+  remaining=""
+  while IFS= read -r part; do
+    args="${part//[\"\']/}"
+    if [[ "$args" =~ $RE_NEXTEST ]]; then
+      if [[ "$args" =~ $RE_OPT_OUT || ( "$args" =~ $RE_PROFILE && ! "$args" =~ $RE_LIMIT ) ]]; then
+        verdict_block "$HOOK_ID" "cargo nextest stops on failure by default. Remove --no-fail-fast, --nff or --max-fail=all. With a profile, add --fail-fast or --max-fail=5. To run all tests, use the foreground."
+      fi
+      reason="cargo nextest has a fail-fast limit"
+      part="${part//--fail-fast/}"
+    fi
+    remaining+="$part"$'\n'
+  done <<<"${CMD//[;&|]/$'\n'}"
+  CMD="$remaining"
+fi
+
+if ! grep -qE '(^|[^[:alnum:]_-])(pytest|vitest|jest|bats)([^[:alnum:]_-]|$)|(npm|pnpm|yarn) (run )?test|cargo test' <<<"$CMD"; then
+  verdict_allow "$HOOK_ID" "$reason"
 fi
 if grep -qE -- '--maxfail|(^|[[:space:]])-x([[:space:]]|$)|--exitfirst|--bail|--fail-fast|--max-failures|[A-Z_]*(FAIL_FAST|STORM)[A-Z_]*=' <<<"$CMD"; then
   verdict_allow "$HOOK_ID" "has a fail-fast limit"

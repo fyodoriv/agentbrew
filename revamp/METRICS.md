@@ -99,7 +99,7 @@ PostHog holds only those five sends (read on 2026-12-13). So the four weeks befo
 
 | Story | Theory (we believe…) | Gauge | Baseline | Success | Pivot |
 |---|---|---|---|---|---|
-| S01 | an undo tag in every repo makes the revamp safe to start | `undo_tags_on_origin` | 3 (P1) | ≥ 4 (of 4) | < 4 when M1 ends: M1 stays open (owner decision 2026-12-07: repair the dotfiles root commit first, never accept 3) |
+| S01 | an undo tag in every repo makes the revamp safe to start | `undo_tags_on_origin` | 3 (P1) | ≥ 4 (of 4) | < 4 when M1 ends: M1 stays open until all four repos have the undo tag on origin. D2 rules out rewriting dotfiles history or force-pushing |
 | S02 | goals that finish with no skill edits mean the skills are stable, and the churn was rule-driven | `eval_only_commits_28d` (worst skill-week) | 31 (P1) | ≤ 1 | > 3 after M3: churn is not rule-driven, so revisit the rule cut |
 | S02 | | `goals_zero_skill_edits_28d` | none | ≥ 1 clean goal in 28 days | < 1 after M3: no goal finishes clean, so revisit the rule cut |
 | S03 | one weekly report with history makes upkeep visible | `upkeep_baseline_weeks` | none | ≥ 8 weeks before the first rule (the M3 rule gate) | < 8 when a rule PR is ready: hold the rule |

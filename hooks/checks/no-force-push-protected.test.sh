@@ -104,8 +104,17 @@ check_push 0 -C ../topic push -f origin HEAD
 check_push 0 push -f origin feat/x
 check_push 0 push -f origin main:topic
 check_push 0 push origin +topic main
+check_push 2 push -ufo option origin main
 check_push 0 push -ofoo origin main
+check_push 0 push -uo force origin main
+check_push 0 push --force origin HEAD:topic
+check_push 0 -C ../topic push -f
 check_push 0 push origin HEAD
+
+# The event can name a different checkout from the hook process.
+input="$(jq -cn --arg cwd "$fixture/topic" '{cwd:$cwd,tool_name:"Bash",tool_input:{command:"git push -f"}}')"
+bash "$SCRIPT" <<<"$input" >/dev/null 2>&1
+assert_exit_code "use event cwd for an implied topic branch" 0 "$?"
 
 # Report
 echo ""

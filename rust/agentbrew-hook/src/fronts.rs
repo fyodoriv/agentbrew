@@ -267,7 +267,7 @@ fn no_force_push_protected(cx: &Cx) -> Step<Decision> {
     let mut vars = input_vars(cx)?;
     let command =
         bash_command(cx, &mut vars, EVENT | TOOL, "tool {} is not Bash", Some("no command to check"))?;
-    if command.contains("git") && command.contains("push") && any_in(&command, &["--force", "-f"]) {
+    if command.contains("git") && joined(&command).contains("push") {
         return fallback();
     }
     Ok(vars.allow("no force-push flag detected"))
@@ -1090,7 +1090,7 @@ pub const FRONTS: &[Front] = &[
     front!("no-commit-no-verify", no_commit_no_verify, ["git-staging.py"]),
     front!("no-cross-workspace-publish", no_cross_workspace_publish),
     front!("no-destructive-commands", no_destructive_commands, ["destructive-command.py"]),
-    front!("no-force-push-protected", no_force_push_protected),
+    front!("no-force-push-protected", no_force_push_protected, ["git-staging.py", "git"]),
     front!("no-git-add-all", no_git_add_all, ["git-staging.py"]),
     front!("no-home-crawl", no_home_crawl, ["no-home-crawl.py"]),
     front!("no-shell-xtrace", no_shell_xtrace),

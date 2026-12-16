@@ -293,6 +293,66 @@ describe("pack writes that the memory tool rejects", () => {
     expect(JSON.stringify(ledgers.get(ledger.packId))).toBe(before);
   });
 
+  it("stores a deleted record again and writes its new ID to the ledger", async () => {
+    const ledger = deadLedger();
+    ledgers.set(ledger.packId, ledger);
+    const client = fetchClient({
+      memory_list: { text: "[]" },
+      memory_update: { text: "Error: Memory not found", isError: true },
+      memory_store: { text: "Memory stored successfully (hash: feed00000001)" },
+    });
+
+    const result = await reconcileInstalledPack(client, fixtureDir);
+
+    expect(result.actions.every((action) => action.action === "store")).toBe(true);
+    const next = ledgers.get(ledger.packId) as { records: Record<string, { memoryId: string }> };
+    for (const key of Object.keys(ledger.records)) expect(next.records[key].memoryId).toBe("feed00000001");
+  });
+
+  it("stores again when memory_update answers not found for a listed row", async () => {
+    const pack = loadMemoryPackFromDir(fixtureDir);
+    const ledger = deadLedger();
+    ledgers.set(ledger.packId, ledger);
+    // The list still shows the deleted rows (a stale page), so the plan is update.
+    const memories = pack.records.map((record) => ({
+      content_hash: `dead-${record.key}`,
+      content: "old body",
+      tags: recordTags(pack, record),
+    }));
+    const client = fetchClient({
+      memory_list: { text: JSON.stringify({ memories }) },
+      memory_update: { text: "Error: Memory not found", isError: true },
+      memory_store: { text: "Memory stored successfully (hash: feed00000002)" },
+    });
+
+    const result = await reconcileInstalledPack(client, fixtureDir);
+
+    expect(result.actions.map((action) => action.action)).toEqual(pack.records.map(() => "store"));
+    const next = ledgers.get(ledger.packId) as { records: Record<string, { memoryId: string }> };
+    for (const record of pack.records) expect(next.records[record.key].memoryId).toBe("feed00000002");
+  });
+
+  it("keeps the loud failure when memory_update fails for another reason", async () => {
+    const pack = loadMemoryPackFromDir(fixtureDir);
+    const ledger = deadLedger();
+    ledgers.set(ledger.packId, ledger);
+    const before = JSON.stringify(ledgers.get(ledger.packId));
+    const memories = pack.records.map((record) => ({
+      content_hash: `dead-${record.key}`,
+      content: "old body",
+      tags: recordTags(pack, record),
+    }));
+    const client = fetchClient({
+      memory_list: { text: JSON.stringify({ memories }) },
+      memory_update: { text: "database is locked", isError: true },
+    });
+
+    await expect(reconcileInstalledPack(client, fixtureDir)).rejects.toThrow(
+      "memory_update failed: database is locked",
+    );
+    expect(JSON.stringify(ledgers.get(ledger.packId))).toBe(before);
+  });
+
   it("keeps the ledger when memory_list returns a plain-text error", async () => {
     const ledger = deadLedger();
     ledgers.set(ledger.packId, ledger);

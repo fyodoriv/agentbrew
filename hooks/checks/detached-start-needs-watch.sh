@@ -130,17 +130,25 @@ text_is_data() {
 INTERP_RE="$(sed -E 's/^ +| +$//g; s/ +/|/g' <<<"$STDIN_INTERP")"
 CODE_CMD="$(INTERP_RE="$INTERP_RE" perl -0777 -pe 's/((?:^|[\n;&|({])[ \t]*(?:$ENV{INTERP_RE})[ \t]+-[ \t]*<<-?[ \t]*([\x27"])(\w+)\2[^\n]*\n)(?:.*?\n)??[ \t]*\3[ \t]*(?=\n|\z)/$1/sg' <<<"$DOCLESS")"
 if text_is_data; then CODE="$TEXTLESS"; DATA_ONLY=1; else CODE="$CODE_CMD"; DATA_ONLY=0; fi
-# Drop `&&`, `2>&1`, `&>` and `>&` so only a real detaching `&` is left.
-STRIPPED="$(sed -E 's/&&//g; s/[0-9]?>&[0-9]?//g; s/&>//g' <<<"$CODE")"
+# Keep the command boundary at `&&` and drop redirections that contain `&`.
+normalize_ampersands() { sed -E 's/&&/;/g; s/[0-9]?>&[0-9]?//g; s/&>//g'; }
+STRIPPED="$(normalize_ampersands <<<"$CODE")"
 [ "$DATA_ONLY" = 0 ] && STRIPPED="$(tr -d "'\"\\\\" <<<"$STRIPPED")"
-if ! grep -qE '(^|[^[:alnum:]_-])(nohup|setsid|disown|coproc)([^[:alnum:]_-]|$)|&' <<<"$STRIPPED"; then
+has_detach() { grep -qE '(^|[^[:alnum:]_-])(nohup|setsid|disown|coproc)([^[:alnum:]_-]|$)|&'; }
+if ! has_detach <<<"$STRIPPED"; then
   verdict_allow "$HOOK_ID" "no detach"
 fi
 # The watch must be a command of its own: a quoted, commented or argument 'wait' is not a watch.
+# For a visible detach, ignore quoted arguments like `echo "sleep 3 && wait"`.
+# Keep the inner command when the detach itself is quoted, as in `bash -c 'w & wait'`.
+if [ "$CODE" != "$TEXTLESS" ]; then
+  VISIBLE="$(normalize_ampersands <<<"$TEXTLESS")"
+  if has_detach <<<"$VISIBLE"; then STRIPPED="$VISIBLE"; fi
+fi
 # It must also come after the detach: a wait that runs before the child exists watches nothing.
 AFTER="$(perl -0777 -ne 'print $1 if /(?:nohup|setsid|disown|coproc|&)(.*)\z/s' <<<"$STRIPPED")"
 WATCH_CODE="$(sed -E 's/(^|[[:space:]])#.*$//; s/\|\|/;/g' <<<"$AFTER")"
-if grep -qE '(^|[;&|])[[:space:]]*(wait|pgrep|kill[[:space:]]+-0)([[:space:]]|$|;)' <<<"$WATCH_CODE"; then
+if grep -qE '(^|[;&|])[[:space:]]*((if|while|until|then|do|!)[[:space:]]+)*(wait|pgrep|kill[[:space:]]+-0)([[:space:]]|$|;)' <<<"$WATCH_CODE"; then
   verdict_allow "$HOOK_ID" "checks the child in the same call"
 fi
 verdict_block "$HOOK_ID" "this starts a detached process with no watch, so a refused or dead start looks like success. Do one of: (1) drop nohup/& and run the command with run_in_background: true, so the harness tells you when it exits; or (2) keep the detach and check it in the same call, e.g. \`cmd >\"\$LOG\" 2>&1 & pid=\$!; sleep 3; kill -0 \$pid && tail -5 \"\$LOG\"\`. Then confirm a pid, lock or log line before you report it as started."

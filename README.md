@@ -671,6 +671,9 @@ reported as `not stored <key> (similar to <hash>)`. It never goes into the
 ledger, and a pack update changes only rows that carry the pack's tags, so
 your own memories stay as you wrote them.
 If you delete a pack memory, the next pack update stores it again.
+When a new pack version drops a record, the update deletes its pack-tagged
+row and its ledger entry (`delete <key>`). A ledger entry with no pack-tagged
+row loses only the entry, so a memory it points at stays.
 
 ### Claude project-memory bridge
 

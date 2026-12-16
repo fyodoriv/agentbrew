@@ -99,6 +99,101 @@ describe("pack reconciliation planning", () => {
     const first = actions.find((a) => a.key === record.key);
     expect(first?.action).toBe("noop");
   });
+
+  it("plans delete for pack rows and ledger keys that the new version dropped", () => {
+    const pack = loadMemoryPackFromDir(fixtureDir);
+    const existing = new Map([["dropped", { id: "mem-dropped", content: "old", tags: [] }]]);
+    const ledgerState = { memoryId: "x", revision: 1, sourceFingerprint: "s", contentFingerprint: "c" };
+    const actions = planPackReconcile(pack, existing, {
+      packId: pack.manifest.id,
+      version: "0.9.0",
+      fingerprint: "sha256:old",
+      packPath: fixtureDir,
+      installedAt: "2026-01-01T00:00:00.000Z",
+      records: { dropped: { ...ledgerState, memoryId: "mem-dropped" }, "ledger-only": ledgerState },
+    });
+    expect(actions.filter((a) => a.action === "delete")).toEqual([
+      { key: "dropped", action: "delete", memoryId: "mem-dropped" },
+      { key: "ledger-only", action: "delete" },
+    ]);
+  });
+});
+
+describe("pack update that drops a record", () => {
+  it("deletes the dropped row and ledger entry and leaves the kept records and user memories alone", async () => {
+    const pack = loadMemoryPackFromDir(fixtureDir);
+    const kept = pack.records.map((record) => ({
+      id: `mem-${record.key}`,
+      content: record.content,
+      tags: recordTags(pack, record),
+    }));
+    const dropped = {
+      id: "mem-dropped",
+      content: "a record that v2 removed",
+      tags: [`pack:id:${pack.manifest.id}`, "pack:version:0.9.0", "pack:record:dropped"],
+    };
+    const userMemory = { id: "user-note", content: "my own note", tags: ["mine"] };
+    const client = mockClient([...kept, dropped, userMemory]);
+    const state = (memoryId: string) => ({ memoryId, revision: 1, sourceFingerprint: "s", contentFingerprint: "c" });
+    ledgers.set(pack.manifest.id, {
+      packId: pack.manifest.id,
+      version: "0.9.0",
+      fingerprint: "sha256:old",
+      packPath: fixtureDir,
+      installedAt: "2026-01-01T00:00:00.000Z",
+      records: {
+        ...Object.fromEntries(pack.records.map((record) => [record.key, state(`mem-${record.key}`)])),
+        dropped: state("mem-dropped"),
+        // An older client mapped this removed key to a user memory: prune the entry, keep the memory.
+        "ledger-only": state("user-note"),
+      },
+    });
+
+    const result = await reconcileInstalledPack(client, fixtureDir);
+
+    expect(result.actions.filter((a) => a.action === "delete").map((a) => a.key)).toEqual(["dropped", "ledger-only"]);
+    expect(client.memoryDelete).toHaveBeenCalledTimes(1);
+    expect(client.memoryDelete).toHaveBeenCalledWith("mem-dropped");
+    const rows = await client.tagMatch([], true);
+    expect(rows.map((row) => row.id).sort()).toEqual([...kept.map((row) => row.id), "user-note"].sort());
+    const next = ledgers.get(pack.manifest.id) as { version: string; records: Record<string, unknown> };
+    expect(Object.keys(next.records).sort()).toEqual(pack.records.map((record) => record.key).sort());
+    expect(next.version).toBe(pack.manifest.version);
+  });
+
+  it("plans the delete without calling memory_delete in a dry run", async () => {
+    const pack = loadMemoryPackFromDir(fixtureDir);
+    const client = mockClient([
+      { id: "mem-dropped", content: "old", tags: [`pack:id:${pack.manifest.id}`, "pack:record:dropped"] },
+    ]);
+    const result = await reconcileInstalledPack(client, fixtureDir, { dryRun: true });
+    expect(result.actions.find((a) => a.key === "dropped")).toEqual({
+      key: "dropped",
+      action: "delete",
+      memoryId: "mem-dropped",
+    });
+    expect(client.memoryDelete).not.toHaveBeenCalled();
+  });
+
+  it("keeps the ledger when memory_delete fails, so the next update retries", async () => {
+    const pack = loadMemoryPackFromDir(fixtureDir);
+    const client = mockClient([
+      { id: "mem-dropped", content: "old", tags: [`pack:id:${pack.manifest.id}`, "pack:record:dropped"] },
+    ]);
+    vi.mocked(client.memoryDelete).mockRejectedValueOnce(new Error("memory_delete failed: database is locked"));
+    const ledger = {
+      packId: pack.manifest.id,
+      version: "0.9.0",
+      fingerprint: "sha256:old",
+      packPath: fixtureDir,
+      installedAt: "2026-01-01T00:00:00.000Z",
+      records: { dropped: { memoryId: "mem-dropped", revision: 1, sourceFingerprint: "s", contentFingerprint: "c" } },
+    };
+    ledgers.set(pack.manifest.id, ledger);
+    const before = JSON.stringify(ledger);
+    await expect(reconcileInstalledPack(client, fixtureDir)).rejects.toThrow(/database is locked/);
+    expect(JSON.stringify(ledgers.get(pack.manifest.id))).toBe(before);
+  });
 });
 
 describe("reconcileInstalledPack", () => {
@@ -196,7 +291,10 @@ describe("paged memory packs", () => {
     const { client, pages } = pagedServer(250);
     const { actions } = await reconcileInstalledPack(client, fixtureDir, { dryRun: true });
     expect(actions.filter((action) => action.action === "store")).toHaveLength(0);
-    expect(actions.map((action) => action.memoryId)).toEqual(["mem-248", "mem-249"]);
+    const kept = actions.filter((action) => action.action !== "delete");
+    expect(kept.map((action) => action.memoryId)).toEqual(["mem-248", "mem-249"]);
+    // Rows from older versions whose keys the current pack dropped.
+    expect(actions.filter((action) => action.action === "delete")).toHaveLength(248);
     expect(pages).toEqual([1, 2, 3]);
   });
 

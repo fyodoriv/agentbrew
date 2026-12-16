@@ -67,6 +67,50 @@ assert_exit_code "Test 3 (no gh pr activity → bypass)" 0 "$(run_plain "$(stop_
 # Test 4: Stop + `gh pr create` only (no PR number to verify) → warn (exit 0)
 assert_exit_code "Test 4 (pr create, no number → warn)" 0 "$(run_plain "$(stop_input "$T_CREATE")")"
 
+red='{"statusCheckRollup":[{"conclusion":"FAILURE"}]}'
+create='gh pr create --title x --body y'
+transcript="$(mk_transcript checks.jsonl "$create" 'gh pr checks 123')"
+assert_exit_code "create then checks blocks a red PR" 2 "$(run_mocked "$(stop_input "$transcript")" "$red")"
+transcript="$(mk_transcript readonly.jsonl 'gh pr checks 123')"
+assert_exit_code "checks alone stays read-only" 0 "$(run_mocked "$(stop_input "$transcript")" "$red")"
+
+check_create_result() {
+  local label="$1" result="$2" expected="$3" transcript="$TMP/result.jsonl"
+  jq -c --arg command "${4:-$create}" '.message.content[0] |= (.id = "create" | .input.command = $command)' "$T_CREATE" > "$transcript"
+  jq -nc --argjson result "$result" '{message:{content:[$result]}}' >> "$transcript"
+  : > "$TMP/gh.args"
+  assert_exit_code "$label" "$expected" \
+    "$(MOCK_GH_ARGS="$TMP/gh.args" run_mocked "$(stop_input "$transcript")" "$red")"
+  if [ "$expected" = 2 ]; then
+    if grep -q '^pr view 123 --repo octo/repo --json ' "$TMP/gh.args"; then return; fi
+  elif [ ! -s "$TMP/gh.args" ]; then
+    return
+  fi
+  FAIL=$((FAIL + 1)); FAIL_DETAILS+=("$label: unexpected status query: $(cat "$TMP/gh.args")")
+}
+
+result='{"type":"tool_result","tool_use_id":"create","content":"https://github.com/octo/repo/pull/123\n"}'
+check_create_result "create URL blocks a red PR" "$result" 2
+check_create_result "create text block" "$(jq '.content = [{type:"text",text:.content}]' <<<"$result")" 2
+check_create_result "unrelated result" "$(jq '.tool_use_id = "other"' <<<"$result")" 0
+check_create_result "failed create" "$(jq '.is_error = true' <<<"$result")" 0
+check_create_result "URL in prose" "$(jq '.content = "See " + .content' <<<"$result")" 0
+check_create_result "ambiguous output" "$(jq '.content += "https://github.com/other/repo/pull/7"' <<<"$result")" 0
+check_create_result "wrong repository" "$result" 0 "$create -R other/repo"
+check_create_result "compound create" "$result" 0 "$create && echo https://github.com/octo/repo/pull/123"
+
+# A late create result must not override a newer checks command.
+transcript="$TMP/late.jsonl"
+jq -c '.message.content[0].id = "create"' "$T_CREATE" > "$transcript"
+cat "$(mk_transcript newer.jsonl 'gh pr checks 42 -R newer/repo --watch --fail-fast')" >> "$transcript"
+jq -nc --argjson result "$result" '{message:{content:[$result]}}' >> "$transcript"
+: > "$TMP/gh.args"
+assert_exit_code "newer checks command wins" 2 \
+  "$(MOCK_GH_ARGS="$TMP/gh.args" run_mocked "$(stop_input "$transcript")" "$red")"
+if ! grep -q '^pr view 42 --repo newer/repo --json ' "$TMP/gh.args"; then
+  FAIL=$((FAIL + 1)); FAIL_DETAILS+=("late result changed the checks target")
+fi
+
 # Test 5: Stop + `gh pr ready 123` + PR has a FAILURE check → block (exit 2)
 assert_exit_code "Test 5 (failing CI → block)" 2 \
   "$(run_mocked "$(stop_input "$T_READY")" '{"statusCheckRollup":[{"conclusion":"FAILURE"}],"mergeStateStatus":"CLEAN","mergeable":"MERGEABLE"}')"

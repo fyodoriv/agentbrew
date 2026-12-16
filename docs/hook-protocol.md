@@ -1491,9 +1491,18 @@ See the README "Releases" section.
 
 ## PR readiness lookup
 
-The Claude `a-pr-is-not-ready` transcript hook resolves a simple numbered
-`gh pr view`, `ready`, `merge`, or `edit` command with Python's standard
-shell-word parser. Quoted body text is an opaque argument; repository flags
+The Claude `a-pr-is-not-ready` Stop hook checks PR status after
+`gh pr create`, `ready`, or `merge`. A numbered `gh pr checks`, `view`,
+`ready`, `merge`, or `edit` command supplies the target. Running
+`gh pr checks` alone does not trigger a status query.
+
+For `gh pr create`, the hook matches the Bash tool ID to its successful
+result. It accepts a single GitHub.com PR URL as plain text or a text block.
+The URL supplies the repository and number and must match any explicit
+repository flag. A later PR command supersedes a pending creation result.
+
+The hook uses Python's standard shell-word parser for simple commands.
+Quoted body text is an opaque argument. Repository flags
 must be real argument words. Supported flags are bounded to the known CLI
 forms. Unknown flags, shell expansions, compound commands, missing Python,
 or an unresolved target produce a warning without a guessed status query.

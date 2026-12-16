@@ -1,19 +1,27 @@
 //! agentbrew-hook: one native entry point for agentbrew's agent hooks.
 //!
-//! `agentbrew-hook run <id>` replaces itself with `bash <scripts-dir>/<id>.sh`.
-//! The hook script inherits stdin, stdout, stderr and the environment, so it
-//! reads the same hook event and gives the same verdict as a direct call.
+//! `agentbrew-hook run <id>` first asks the hook's native front (`fronts.rs`)
+//! for a verdict. A front gives only the allow and bypass verdicts that need
+//! no child process. For every other event the binary replaces itself with
+//! `bash <scripts-dir>/<id>.sh`. The script gets the same stdin, stdout,
+//! stderr and environment, so it gives the same verdict as a direct call.
 //! `agentbrew-hook bench --fixtures` times every hook on a fixture event.
-//! Contract: docs/hook-protocol.md "Native entry point".
+//! Contract: docs/hook-protocol.md "Native entry point" and "Native fronts".
 
 mod bench;
+mod fronts;
+mod json;
+mod native;
+mod pins;
 
 use std::env;
 use std::ffi::{OsStr, OsString};
-use std::io::{self, Write};
-use std::os::unix::process::CommandExt;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Seek, Write};
+use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
+use std::process::{Command, ExitCode, Stdio};
 
 /// The release job sets AGENTBREW_HOOK_VERSION to the release tag's version.
 const VERSION: &str = match option_env!("AGENTBREW_HOOK_VERSION") {
@@ -35,15 +43,19 @@ const USAGE: &str = "\
 agentbrew-hook: one native entry point for agentbrew's agent hooks
 
 Usage:
-  agentbrew-hook run <id>    Run the hook script <id>.sh on the hook event from stdin.
-                             Its output and exit code are the hook's own.
+  agentbrew-hook run <id>    Run the hook <id> on the hook event from stdin. The
+                             binary gives a cheap allow or bypass verdict itself;
+                             for every other event it runs the script <id>.sh.
+                             The output and exit code are the hook's own.
   agentbrew-hook bench [--fixtures] [--json] [--runs <n>]
-                             Time every hook on a fixture event, bash start
-                             included, and print the median (default 5 runs each).
+                             Time every hook on a fixture event and print the
+                             median (default 5 runs each).
   agentbrew-hook --version   Print the version.
   agentbrew-hook --help      Print this help.
 
 Scripts folder: $AGENTBREW_HOOK_SCRIPTS_DIR, else ~/.claude/codeassist/hooks-scripts.
+AGENTBREW_HOOK_NATIVE=0 always runs the script. AGENTBREW_HOOK_NATIVE=only never
+runs it: an event that needs the script exits 75.
 Exit codes: the hook's own; 64 for a usage error; 127 when the script or bash is missing
 (for bench: when no hook script is deployed).
 ";
@@ -138,9 +150,93 @@ fn run(id: &str) -> ExitCode {
             &format!("no hook script {}; run `agentbrew sync` to deploy it", script.display()),
         );
     }
+    let mode = env::var_os(native::MODE_ENV);
+    let mode = mode.as_deref().and_then(OsStr::to_str).unwrap_or("");
+    let mut read = None;
+    if mode != "0" {
+        if let Some(front) = fronts::find(id) {
+            match native::attempt(front, &script) {
+                native::Attempt::Exit(code) => return ExitCode::from(code),
+                native::Attempt::Fallback(stdin) => read = stdin,
+            }
+        }
+        if mode == "only" {
+            return ExitCode::from(native::EXIT_UNDECIDED);
+        }
+    }
+    start_script(&script, read)
+}
+
+/// Runs the hook script. `read` is the stdin that a front has taken; the
+/// script gets it again.
+fn start_script(script: &Path, read: Option<Vec<u8>>) -> ExitCode {
+    let mut bash = Command::new("bash");
+    bash.arg(script);
+    match read {
+        None => {}
+        Some(input) if input.is_empty() => {
+            bash.stdin(Stdio::null());
+        }
+        Some(input) => match replay_file(&input) {
+            Ok(file) => {
+                bash.stdin(Stdio::from(file));
+            }
+            Err(_) => return pipe_script(bash, script, &input),
+        },
+    }
     // exec returns only when it fails: on success bash takes over this process.
-    let error = Command::new("bash").arg(&script).exec();
+    let error = bash.exec();
     fail(EXIT_NOT_FOUND, &format!("cannot start bash for {}: {error}", script.display()))
+}
+
+/// The hook event in a file that has no name any more, open at its start. A
+/// file keeps `exec`: no process stays between the agent and the script.
+fn replay_file(input: &[u8]) -> io::Result<File> {
+    let dir = env::temp_dir();
+    let mut last = io::Error::other("no attempt");
+    for attempt in 0..4u32 {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.subsec_nanos());
+        let path = dir.join(format!("agentbrew-hook-{}-{nanos}-{attempt}", std::process::id()));
+        // `create_new` refuses a path that exists, a symlink included.
+        match OpenOptions::new().read(true).write(true).create_new(true).mode(0o600).open(&path) {
+            Ok(mut file) => {
+                let removed = fs::remove_file(&path);
+                file.write_all(input)?;
+                file.rewind()?;
+                removed?;
+                return Ok(file);
+            }
+            Err(error) => last = error,
+        }
+    }
+    Err(last)
+}
+
+/// The slow way, for a machine with no usable temp folder: stay as the
+/// parent, write the event to a pipe and pass the script's exit code on.
+fn pipe_script(mut bash: Command, script: &Path, input: &[u8]) -> ExitCode {
+    let mut child = match bash.stdin(Stdio::piped()).spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            return fail(EXIT_NOT_FOUND, &format!("cannot start bash for {}: {error}", script.display()))
+        }
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        // A script that stops reading early is not an error.
+        let _ = stdin.write_all(input);
+    }
+    match child.wait() {
+        Ok(status) => ExitCode::from(exit_byte(status.code(), status.signal())),
+        Err(error) => fail(EXIT_NOT_FOUND, &format!("cannot wait for {}: {error}", script.display())),
+    }
+}
+
+/// The exit code a shell reports: the code, or 128 plus the signal.
+fn exit_byte(code: Option<i32>, signal: Option<i32>) -> u8 {
+    let value = code.unwrap_or_else(|| 128 + signal.unwrap_or(0));
+    u8::try_from(value & 0xff).unwrap_or(1)
 }
 
 fn run_bench(options: &bench::Options) -> ExitCode {

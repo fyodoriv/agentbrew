@@ -915,12 +915,15 @@ again. Registration drift remains a separate entry.
 
 ## Native entry point
 
-`agentbrew-hook` is one native binary that starts a hook script. Its source
-is `rust/agentbrew-hook/`; it has no dependencies.
+`agentbrew-hook` is one native binary that runs a hook. Its source is
+`rust/agentbrew-hook/`; it has no dependencies.
 
-`agentbrew-hook run <id>` replaces itself with `bash <scripts folder>/<id>.sh`.
-The script gets the same stdin, stdout, stderr and environment as a direct
-`bash` call. So it reads the same hook event and gives the same verdict.
+`agentbrew-hook run <id>` first asks the hook's [native front](#native-fronts)
+for a verdict. A front gives only the cheap allow and bypass verdicts. For
+every other event the binary replaces itself with
+`bash <scripts folder>/<id>.sh`. The script gets the same stdin, stdout,
+stderr and environment as a direct `bash` call. So it reads the same hook
+event and gives the same verdict.
 
 - **Scripts folder:** `AGENTBREW_HOOK_SCRIPTS_DIR` when set, else
   `~/.claude/codeassist/hooks-scripts`, where `agentbrew sync` deploys.
@@ -953,8 +956,81 @@ hook run when Claude Code has a shorter `PATH` than your shell.
   a value from your shell, so do not set it there.
 
 The code is `src/hooks/native-entry.ts`. Sync and the drift check both call
-it, so they always expect the same command form. Porting hooks into the
-binary is a later step.
+it, so they always expect the same command form.
+
+### Native fronts
+
+Most tool calls are harmless, and a hook script ends them on an early
+`verdict_allow` or `verdict_bypass`: the tool is not Bash, the command has no
+`git add`, the file is not a test file. A native front is that early part of
+one hook, written in Rust (`rust/agentbrew-hook/src/fronts.rs`). The binary
+answers such a call itself and starts no `bash`, `jq`, `perl` or `python`.
+
+- **A front never blocks, warns or changes a command.** It exits 0 and
+  appends the same [decision-log](#decision-log) row as the script: same
+  keys, same order, same reason text. Every block, warning and mutation stays
+  in the shell script. So a front cannot add a false block, and it needs no
+  [report-only week](#report-only-week).
+- **Any doubt goes to the script.** The front steps aside, and the script
+  runs on the same event, when: the event can end in a block or a warning;
+  the hook's `HOOK_BYPASS_*` switch is set; the event is not one JSON object;
+  a value the hook reads is not a string, or holds text outside printable
+  ASCII, tab and newline; or `HOOK_TOOL_NAME`, `HOOK_EVENT_NAME`,
+  `HOOK_LATENCY_MS` or `HOOK_SESSION_ID` is set. Where a script tests a
+  regular expression, the front tests a simpler condition that is true only
+  when the expression cannot match.
+- **A front is bound to the files it was checked against.**
+  `rust/agentbrew-hook/src/pins.rs` holds a hash of each fronted hook script
+  and of each `hooks/lib` file the script names. The front answers only when
+  the deployed files have those hashes. After an overlay, an edit or a sync
+  from another release, the script runs, as before this feature.
+- **The script gets the event again.** A front reads stdin. When it steps
+  aside, the binary puts the event in a nameless temp file (mode 600, removed
+  before use) and starts the script with that file as stdin. It still
+  replaces itself with `bash`, so no process stays between the agent and the
+  script.
+- **No `jq` needed.** A script fails with an error when `jq` is missing. A
+  front answers without it. Such a machine sees the `jq` error on the first
+  event that needs the script.
+- **`AGENTBREW_HOOK_NATIVE=0`** turns every front off. `=only` never starts a
+  script: an event that needs the script exits 75. The parity checks and the
+  bench use `only`.
+- **No front:** the `perf-record` hooks (each call writes a timing row) and
+  the hooks that run once per session.
+
+**When you change a hook script that has a front,** or a `hooks/lib` file
+that such a script names, the Rust test
+`each_reviewed_hash_is_the_hash_of_the_file_in_this_tree` fails and prints
+the new hash. Read the hook's function in `fronts.rs`. Check that it still
+gives the verdicts and reason texts of the script's early exits, and change
+it when it does not. Then put the new hash into `pins.rs`. Until then the
+front stays off for that hook; nothing breaks, the hook is only slower. To
+add a front, write its function, add it to `FRONTS` and add its hashes.
+
+These checks compare each front with its script:
+
+- `rust/agentbrew-hook/tests/fronts.rs` runs each front and its script on the
+  same events. Exit code, stdout, stderr and decision-log rows (the timestamp
+  apart) must be the same. It also holds, per hook, commands and edits that
+  can end in a block; the front must step aside for each.
+- `HOOK_FIXTURES_NATIVE=<binary> bash scripts/run-hook-fixtures.sh` runs every
+  `hooks/checks/*.test.sh` from a scratch tree in which
+  `scripts/hook-native-parity.sh` stands in for each hook script. It gives
+  each fixture event to the front and to the script, and fails on any
+  difference. It prints how many calls the binary decided. A copy of a hook
+  script that a fixture puts in another folder runs as the plain script, with
+  no comparison.
+- The unit tests in `fronts.rs` hold the reason texts and the cases that
+  must reach the script.
+
+The `Rust agentbrew-hook` workflow runs them on a pull request that changes
+the crate, a hook script or a `hooks/lib` file.
+
+**What this does not do yet.** The slow paths (a real `git add`, a `gh pr`
+body, a Stop with a transcript) still start `bash`. Porting block logic into
+the binary needs each hook's false-block count first
+([#1802](https://github.com/fyodoriv/agentbrew/issues/1802)), so it is a
+later step, one hook at a time.
 
 ### Benchmark
 
@@ -974,29 +1050,39 @@ agentbrew-hook bench                      # a table, slowest hook first
   `Notification` are skipped: they run once per session and may start
   background work.
 - **Timing:** each run starts `agentbrew-hook run <script>` and stops the
-  clock when it exits. So a hook that still starts `bash` is timed with that
-  start. One untimed run per hook warms the file cache.
+  clock when it exits. So a hook that starts `bash` is timed with that
+  start, and a hook whose [native front](#native-fronts) answers is timed
+  without it. One untimed run per hook warms the file cache.
+- **Native or bash:** one more untimed run per hook, with
+  `AGENTBREW_HOOK_NATIVE=only`, tells if the front answered the fixture. The
+  table marks each hook `native` or `bash`. A front that is off (the
+  deployed script differs from the one it was checked against) shows as
+  `bash`. Run the bench with `AGENTBREW_HOOK_NATIVE=0` to time the scripts
+  alone.
 - **Median:** each hook's median over `--runs <n>` runs (default 5), then
   the median of those, so each hook weighs the same.
 - **Isolation:** hooks run in a scratch `HOME` and working folder, with a
   scratch `HOOK_DECISIONS_LOG`, so the bench never writes your logs.
-- **Output:** JSON with `median_ms`, `hooks_timed`, `runs_per_fixture`,
-  `hooks` (slowest first: `id`, `event`, `tool`, `median_ms`, `min_ms`,
-  `max_ms`, `exit`, `timed_out`) and `skipped` (`id`, `reason`). A run over
-  10 s is stopped and timed at 10 s. With no script to time, it exits 127.
+- **Output:** JSON with `median_ms`, `hooks_timed`, `hooks_native`,
+  `runs_per_fixture`, `hooks` (slowest first: `id`, `event`, `tool`,
+  `median_ms`, `min_ms`, `max_ms`, `exit`, `timed_out`, `native`) and
+  `skipped` (`id`, `reason`). A run over 10 s is stopped and timed at 10 s.
+  With no script to time, it exits 127.
 
 If two runs in a row differ by more than 20%, raise `--runs` before you use
 the order to pick which hook to port first.
 
-Its tests run real hook scripts both ways and compare exit code, stdout and
-stderr:
+Its tests run real hook scripts both ways and compare exit code, stdout,
+stderr and, for a native front, the decision-log rows:
 
 ```bash
 heavy-run cargo test --locked --offline --manifest-path rust/agentbrew-hook/Cargo.toml
 ```
 
 The `Rust agentbrew-hook` workflow runs them on pull requests that change the
-crate, and builds the Linux archive.
+crate, a hook script or a `hooks/lib` file. It also runs the hook fixtures
+against the binary ([Native fronts](#native-fronts)) and builds the Linux
+archive.
 
 **Install.** Each release that the `Release on need` workflow makes carries
 the binary, for macOS on Apple silicon and for Linux on x86-64. The first one
@@ -1065,6 +1151,10 @@ still the released commit. See the README "Releases" section.
 
 5. If the hook replaces an advisory rule, file or update the follow-up task that
    removes the now-deterministic prose rule after the hook has been stable.
+6. If you changed a script that has a [native front](#native-fronts), or a
+   `hooks/lib` file that such a script names, check the front and update its
+   hash in `rust/agentbrew-hook/src/pins.rs`. The Rust test names each file
+   and prints its new hash.
 
 ## PR readiness lookup
 

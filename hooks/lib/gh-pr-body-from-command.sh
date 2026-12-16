@@ -40,89 +40,113 @@ except ValueError:
 ' <<<"$command"
 }
 
-# gh_pr_inline_body COMMAND REPO_DIR MODE
-# Return 1 for no body and 2 for an expansion we cannot inspect. Never
-# evaluate shell input. Single-quoted arguments are literal.
-gh_pr_inline_body() {
-  local command="$1" repo_dir="$2" mode="$3"
-  local body file
-  local cat_pattern='^\$\(cat[[:blank:]]+([[:alnum:]_./][[:alnum:]_./+-]*)[[:blank:]]*\)$'
-  body="$(printf '%s' "$command" | sed -nE 's/.*--body[[:space:]]+"([^"]*)".*/\1/p' | head -1)"
-  if [[ "$body" == '$'* ]]; then
-    [[ "$body" =~ $cat_pattern ]] || return 2
-    file="${BASH_REMATCH[1]}"
-    [[ "$file" == /* ]] || file="$repo_dir/$file"
-    [ -f "$file" ] && [ -r "$file" ] || return 2
-    cat "$file" || return 2
-    return 0
-  fi
-  if [ -z "$body" ]; then
-    body="$(printf '%s' "$command" | sed -nE "s/.*--body[[:space:]]+'([^']*)'.*/\1/p" | head -1)"
-  fi
-  # A multi-line body (such as a heredoc) is present in the command itself.
-  if [ -z "$body" ] && [[ "$mode" == raw || "$command" == *$'\n'* ]] && grep -qE -- '--body([[:space:]]|=)' <<<"$command"; then
-    body="$command"
-  fi
-  [ -n "$body" ] || return 1
-  if [ "$mode" = raw ]; then
-    printf '%s' "$body"
-  else
-    printf '%s' "$body" | sed 's/\\n/\n/g'
-  fi
+# Parse shell words without executing them. Return 1 for an absent body or
+# unreadable body file, 2 for an unknown inline expansion (see skill checks).
+gh_pr_extract_body() {
+  hook_python - "${2:-$PWD}" "$3" 3<<<"$1" <<'PY'
+import os
+import re
+import shlex
+import sys
+from pathlib import Path
+
+repo, mode = sys.argv[1:]
+command = os.fdopen(3).read().replace("\\\n", "")
+
+
+def heredoc(text):
+    marker = re.match(r"""<<(-?)[ \t]*(['"]?)([\w.-]+)\2[ \t]*\n""", text)
+    if not marker:
+        sys.exit(1)
+    lines = []
+    for line in text[marker.end():].split("\n"):
+        if marker[1]:
+            line = line.lstrip("\t")
+        if line == marker[3]:
+            return "\n".join(lines)
+        lines.append(line)
+    sys.exit(1)
+
+
+def read_file(name, status=1):
+    path = Path(repo) / name
+    if not path.is_file():
+        sys.exit(status)
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        sys.exit(status)
+
+
+def extract(flag, value, raw, rest):
+    literal = raw.startswith("'")
+    if flag in ("-F", "--body-file"):
+        if value == "-":
+            return heredoc(rest.lstrip(" \t"))
+        if raw.startswith("~/"):
+            value = os.path.expanduser(value)
+        elif not literal:
+            prefix = re.match(r"\$(HOME|TMPDIR)/|\$\{(HOME|TMPDIR)\}/", value)
+            if prefix:
+                root = os.getenv(prefix[1] or prefix[2])
+                if not root:
+                    sys.exit(1)
+                value = root + "/" + value[prefix.end():]
+        return read_file(value)
+
+    if not literal and value.startswith("$"):
+        if value.startswith("$(cat <<"):
+            return heredoc(value[6:])
+        cat = re.fullmatch(r"\$\(cat[ \t]+([\w./][\w./+-]*)[ \t]*\)", value)
+        if not cat:
+            sys.exit(2)
+        return read_file(cat[1], 2)
+    return value.replace("\\n", "\n") if mode == "expanded" else value
+
+
+def body():
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    # Ignore flags on earlier commands such as grep -F.
+    for token in lexer:
+        if token == "gh" and lexer.get_token() == "pr" and lexer.get_token() in ("create", "edit"):
+            break
+    # Keep the original quote on the argument to distinguish literal $ names.
+    while True:
+        start = lexer.instream.tell()
+        word = lexer.get_token()
+        if word is None or word in (";", "&&", "||", "|", "&", ")"):
+            sys.exit(1)
+        match = re.fullmatch(r"(--body-file|--body|-F|-b)(?:=(.*))?", word, re.S)
+        if match:
+            flag, value = match.groups()
+        elif word.startswith(("-b", "-F")):
+            flag, value = word[:2], word[2:]
+        else:
+            continue
+        if value is None:
+            start = lexer.instream.tell()
+            value = lexer.get_token()
+            if value is None:
+                sys.exit(1)
+            raw = command[start:].lstrip()
+        else:
+            raw = command[start:].lstrip()[len(flag):].lstrip("=")
+        return extract(flag, value, raw, command[lexer.instream.tell():])
+
+
+try:
+    sys.stdout.write(body())
+except ValueError:
+    sys.exit(1)
+PY
 }
 
-# gh_pr_body_from_command COMMAND [REPO_DIR]
-gh_pr_body_from_command() {
-  gh_pr_inline_body "$1" "${2:-$PWD}" expanded
-}
-
-# gh_pr_body_file COMMAND REPO_DIR
-# Prints the path of a readable --body-file (quoted or unquoted, with `=` or a
-# space). A relative path resolves against REPO_DIR. Fails when there is no
-# --body-file, it is `-` (stdin), or the file cannot be read.
-gh_pr_body_file() {
-  local command="$1"
-  local repo_dir="$2"
-  local file
-  file="$(printf '%s' "$command" | sed -nE "s/.*--body-file(=|[[:space:]]+)\"([^\"]*)\".*/\2/p" | head -1)"
-  if [ -z "$file" ]; then
-    file="$(printf '%s' "$command" | sed -nE "s/.*--body-file(=|[[:space:]]+)'([^']*)'.*/\2/p" | head -1)"
-  fi
-  if [ -z "$file" ]; then
-    file="$(printf '%s' "$command" | sed -nE "s/.*--body-file(=|[[:space:]]+)([^[:space:]]+).*/\2/p" | head -1)"
-  fi
-  if [ -z "$file" ] || [ "$file" = "-" ]; then
-    return 1
-  fi
-  if [ "${file#/}" = "$file" ]; then
-    file="$repo_dir/$file"
-  fi
-  [ -f "$file" ] && [ -r "$file" ] || return 1
-  printf '%s' "$file"
-}
-
-# gh_pr_body_or_file COMMAND REPO_DIR
-# Prints the PR body for checks that read it line by line: a readable
-# --body-file, else gh_pr_body_from_command (inline --body with \n expanded,
-# or the whole command for a multi-line --body). Fails when neither exists.
 gh_pr_body_or_file() {
-  local file
-  if file="$(gh_pr_body_file "$1" "$2")"; then
-    cat "$file"
-    return 0
-  fi
-  gh_pr_body_from_command "$1" "$2"
+  gh_pr_extract_body "$1" "$2" expanded
 }
 
-# gh_pr_body_text COMMAND REPO_DIR
-# Prints the PR body: a readable --body-file (relative paths resolve against
-# REPO_DIR), else the inline --body, else (for a multi-line --body such as a
-# heredoc) the whole command. It prints the text raw; the caller expands \n.
 gh_pr_body_text() {
-  local file
-  if file="$(gh_pr_body_file "$1" "$2")"; then
-    cat "$file"
-    return 0
-  fi
-  gh_pr_inline_body "$1" "$2" raw
+  gh_pr_extract_body "$1" "$2" raw
 }

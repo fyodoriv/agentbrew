@@ -54,3 +54,18 @@ jobs:
           test "$("$RUNNER_TEMP/agentbrew-hook" --version)" = 0.0.0
           # A static binary runs on any Linux distribution.
           file "$RUNNER_TEMP/agentbrew-hook" | grep -E 'static(ally|-pie) linked'
+      - name: Bench run-count stability (temporary measurement for #2296)
+        env:
+          AGENTBREW_HOOK_SCRIPTS_DIR: ${{ github.workspace }}/hooks/checks
+        run: |
+          for _ in $(seq 60); do
+            awk '{exit !($1 < 2)}' /proc/loadavg && break
+            sleep 5
+          done
+          for runs in 5 10 15; do
+            for i in 1 2; do
+              "$RUNNER_TEMP/agentbrew-hook" bench --fixtures --json --runs "$runs" --max-load 4 \
+                | jq -c --argjson runs "$runs" --argjson i "$i" \
+                  '{runs: $runs, pass: $i, median_ms, hooks_timed, hooks_native, load_1m_before, load_1m_after}'
+            done
+          done

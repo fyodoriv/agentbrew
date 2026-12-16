@@ -46,7 +46,7 @@ CMD="$(json_get "$INPUT" '.tool_input.command')"
 # A full-run CI wait, foreground or background, hides the first failed job until the last job ends.
 WATCHER="$__HOOK_LIB_DIR/ci-watch-fail-fast.sh"
 # Match shell code only, so a commit message or heredoc that names gh run watch is not a wait.
-CODE="$(printf '%s' "$CMD" | perl "$__HOOK_LIB_DIR/shell-code-only.pl" 2>/dev/null)" || CODE="$CMD"
+CODE="$(printf '%s' "$CMD" | perl "$__HOOK_LIB_DIR/shell-code-only.pl" --suite 2>/dev/null)" || CODE="$CMD"
 if ! grep -qE 'ci-watch-fail-fast' <<<"$CODE" &&
   grep -qE '(^|[^[:alnum:]_-])gh[[:space:]]+(run[[:space:]]+watch|pr[[:space:]]+checks([[:space:]]+[^;&|]*)?[[:space:]]--watch)([^[:alnum:]_-]|$)' <<<"$CODE"; then
   verdict_block "$HOOK_ID" "this CI wait returns only when the whole run ends, so a failed job stays unseen for minutes. Use the fail-fast watcher (run_in_background: true, Bash tool timeout 2700000 ms for its default 2700 s limit): bash $WATCHER <run-id|pr-number> --repo OWNER/REPO. It exits on the first failed job with its log lines and never cancels the run. Fix that failure, then run the same command with --rest in the background, with a background timeout at least as long as the watcher's own limit (--timeout, default 2700 s): it waits for the other jobs and lists every failure, so one push fixes them all. It exits 0 only when every check passed."
@@ -83,33 +83,32 @@ fi
 # Check each invocation before the generic flags, so a limit in another command
 # cannot mask an opt-out and nextest's default cannot excuse another suite.
 reason="no test suite"
-if [[ "$CMD" == *nextest* ]]; then
+if [[ "$CODE" == *nextest* ]]; then
   RE_NEXTEST='(^|[[:space:]/(])cargo[[:blank:]]+nextest([[:space:])]|$)'
   RE_OPT_OUT='[[:space:]](--no-fail-fast|--nff|--max-fail[=[:space:]]+all)([[:space:])]|$)'
   RE_PROFILE='(^|[[:space:](])(--profile[=[:space:]]|-P|NEXTEST_PROFILE=)'
   RE_LIMIT='[[:space:]](--fail-fast|--max-fail[=[:space:]]+[1-9][0-9]*(:wait|:immediate)?)([[:space:])]|$)'
   remaining=""
   while IFS= read -r part; do
-    args="${part//[\"\']/}"
-    if [[ "$args" =~ $RE_NEXTEST ]]; then
-      if [[ "$args" =~ $RE_OPT_OUT || ( "$args" =~ $RE_PROFILE && ! "$args" =~ $RE_LIMIT ) ]]; then
+    if [[ "$part" =~ $RE_NEXTEST ]]; then
+      if [[ "$part" =~ $RE_OPT_OUT || ( "$part" =~ $RE_PROFILE && ! "$part" =~ $RE_LIMIT ) ]]; then
         verdict_block "$HOOK_ID" "cargo nextest stops on failure by default. Remove --no-fail-fast, --nff or --max-fail=all. With a profile, add --fail-fast or --max-fail=5. To run all tests, use the foreground."
       fi
       reason="cargo nextest has a fail-fast limit"
       part="${part//--fail-fast/}"
     fi
     remaining+="$part"$'\n'
-  done <<<"${CMD//[;&|]/$'\n'}"
-  CMD="$remaining"
+  done <<<"${CODE//[;&|]/$'\n'}"
+  CODE="$remaining"
 fi
 
-if ! grep -qE '(^|[^[:alnum:]_-])(pytest|vitest|jest|bats)([^[:alnum:]_-]|$)|(npm|pnpm|yarn) (run )?test|cargo test' <<<"$CMD"; then
+if ! grep -qE '(^|[^[:alnum:]_-])(pytest|vitest|jest|bats)([^[:alnum:]_-]|$)|(npm|pnpm|yarn) (run )?test|cargo test' <<<"$CODE"; then
   verdict_allow "$HOOK_ID" "$reason"
 fi
-if grep -qE -- '--maxfail|(^|[[:space:]])-x([[:space:]]|$)|--exitfirst|--bail|--fail-fast|--max-failures|[A-Z_]*(FAIL_FAST|STORM)[A-Z_]*=' <<<"$CMD"; then
+if grep -qE -- '--maxfail|(^|[[:space:]])-x([[:space:]]|$)|--exitfirst|--bail|--fail-fast|--max-failures|[A-Z_]*(FAIL_FAST|STORM)[A-Z_]*=' <<<"$CODE"; then
   verdict_allow "$HOOK_ID" "has a fail-fast limit"
 fi
-if grep -qE -- '(^|[^[:alnum:]_-])bats([[:space:]]+[^;&|]*)?[[:space:]]--abort([[:space:]]|$)' <<<"$CMD"; then
+if grep -qE -- '(^|[^[:alnum:]_-])bats([[:space:]]+[^;&|]*)?[[:space:]]--abort([[:space:]]|$)' <<<"$CODE"; then
   verdict_allow "$HOOK_ID" "bats --abort stops on the first failure"
 fi
 verdict_block "$HOOK_ID" "a background test suite needs a fail-fast limit, or a broken setup fails every test for hours unseen — add --maxfail=50 (pytest), --bail=50 (vitest/jest), --abort (bats) or the repo's early-stop env var, then run it again. On the first failure: fix it, then rerun the suite once with a higher limit to list the rest, and fold them into the same fix."

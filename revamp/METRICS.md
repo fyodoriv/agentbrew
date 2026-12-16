@@ -30,6 +30,15 @@ Each run keeps the reads that worked in `~/.cache/revamp/gh/` (owner-only files;
 
 Reads that do not go through `gh` (git, npm, brew) and the career-ops pin check are not kept.
 
+### A busy minute makes a send slower, not unreadable
+
+GitHub has a per-minute (secondary) limit as well as the hourly budget. Other agents on the same account can use it up while the hourly budget still has thousands of points (#2036).
+
+- When GitHub refuses a merged-PR read with a rate limit, the read waits 60 s and tries again, then 120 s, then 240 s.
+- It does not wait when the hourly GraphQL budget is empty (`gh api rate_limit` says 0): that refills only on the hour.
+- A list still refused after the last wait is unreadable for the rest of the run, so later gauges do not wait again.
+- Other failures do not wait.
+
 ### Merged-PR commits are a second, small read
 
 The merged-PR list leaves out `commits`. With it, `gh pr list` asks GitHub for 100 authors of each of 100 commits of each of 100 PRs a page. That is 1,000,000 nodes, over GitHub's 500,000-node limit, so every read failed (#1779).

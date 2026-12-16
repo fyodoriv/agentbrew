@@ -28,9 +28,8 @@
 # other form ("met", "fully met", "done").
 #
 # **Contract**: `Judges: <id>, <id>, <id>` and `Judged paths: <path>, ...`.
-# A goal is active when the transcript's last `/goal` command with an argument
-# set one. A missing contract file during an active goal blocks (deleting it
-# is not a way out).
+# A native `/goal` needs a contract only with run-goal installed or a pending
+# marker for this session. An existing contract always enters judging.
 #
 # **Goal end** (issue #1982): the host ends a native goal with a
 # `goal_status` attachment whose `met` or `failed` is true. After such a row
@@ -150,6 +149,7 @@
 #
 # **Configuration** (optional):
 #   - RUN_GOAL_STATE_DIR: state folder. Default `$HOME/.cache/agentbrew/run-goal`.
+#   - RUN_GOAL_SKILL_DIR: same installed skill folder as goal-set-loads-run-goal.
 #   - RUN_GOAL_JUDGE_DIR: judge cache. Default `$HOME/.config/agentbrew/goal-judges`.
 #   - RUN_GOAL_JUDGE_MIN: lowest passing score. Default 8. The judge and
 #     overseer prompts read it too ("Path to <min>:"), so set it for the
@@ -374,10 +374,18 @@ if [ -n "$SEL" ]; then
 fi
 case "$G_FINAL" in *[!A-Za-z0-9_.-]*) G_FINAL="" ;; esac
 SEL=""
+# Match goal-set-loads-run-goal before writing any state for a native goal.
+# An existing contract still gates even without a readable transcript.
+if [ ! -f "$CONTRACT" ]; then
+  [ "$G_ACTIVE" = 1 ] || verdict_allow "$HOOK_ID" "no active goal contract"
+  SKILL_DIR="${RUN_GOAL_SKILL_DIR:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/run-goal}"
+  [ -f "$STATE_DIR/$SESSION_ID.pending" ] || [ -f "$SKILL_DIR/SKILL.md" ] ||
+    verdict_allow "$HOOK_ID" "run-goal skill not installed"
+fi
+
 # The owner text comes from the transcript. Rewrite the owner file when it
 # differs (whitespace aside), so the runner's prompts and the hook's agree.
-# This runs before any early allow: the runner builds judge prompts while
-# the retro still says in progress.
+# The runner builds judge prompts while the retro still says in progress.
 G_OWNER=""
 [ -z "$G_ROW" ] ||
   G_OWNER="$(printf '%s\n' "$G_ROW" | awk -F'\t' '$1=="G" && !d {print $3; d=1}' | hook_jq -Rr '@base64d' 2>/dev/null || true)"
@@ -386,9 +394,6 @@ if [ "$G_ACTIVE" = 1 ] && [ -n "$G_OWNER" ]; then
   [ -f "$OWNER" ] && [ "$(norm_ws <"$OWNER")" = "$(printf '%s' "$G_OWNER" | norm_ws)" ] ||
     { mkdir -p "$STATE_DIR" && printf '%s\n' "$G_OWNER" >"$OWNER"; } 2>/dev/null || true
 fi
-# No contract and no active goal: nothing to judge. A contract with no
-# readable transcript still gates (fail closed).
-[ -f "$CONTRACT" ] || [ "$G_ACTIVE" = 1 ] || verdict_allow "$HOOK_ID" "no active goal contract"
 
 if [ "${HOOK_BYPASS_GOAL_JUDGES_BEFORE_STOP:-0}" = "1" ]; then
   verdict_bypass "$HOOK_ID" "HOOK_BYPASS_GOAL_JUDGES_BEFORE_STOP=1"

@@ -94,6 +94,23 @@ can change the replay result. Report missing evidence, post-merge edits
 and bypasses separately. Leave uncertain outcomes unresolved until the
 original event or run proves the decision.
 
+#### Result: pass (observed 2026-12-16)
+
+- **Cutoff**: [PR #2172](https://github.com/fyodoriv/agentbrew/pull/2172) merged at 2026-12-16T00:59:53Z.
+- **Requirement**: `main` still requires `PR and changed tasks have a prediction`. Admins are not held to it (`enforce_admins` is off).
+- **Merges**: #2174, #2181, #2187, #2193, #2198, #2189, #2185, #2202, #2200 and #2205.
+  All 10 descriptions pass the replay. Each merged head has a successful
+  prediction run that ended before the merge. No description changed after
+  the merge. No merge needed a bypass. Result: 0 of 10 invalid.
+- **Openings**: #2187, #2189, #2191, #2193, #2195, #2198, #2200, #2202, #2205,
+  #2206 and #2209 to #2218. One prediction run failed:
+  [run 49777071623](https://github.com/fyodoriv/agentbrew/actions/runs/49777071623)
+  on #2217 reported `Pivot: no numeric threshold`. The first description of
+  #2217 had a pivot with no number, so the refusal was correct. The author
+  added the number, and the next run passed. Result: 0 false blocks in 20.
+
+Both thresholds hold. This closes the field observation for #1425.
+
 ## What the hosted gate does not cover
 
 - **Leaks.** The private-pattern file is not on the runner. Run the local leak check before every push.

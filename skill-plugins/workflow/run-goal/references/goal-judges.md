@@ -121,6 +121,11 @@ faster.
    files. List each as an absolute path to a file or directory that already
    exists. A description such as "worktree diff" causes a `judged path missing`
    error and prevents the judges from starting.
+   Cover every file the goal changes: the Stop hook blocks, and names the
+   file, when an Edit, Write, MultiEdit, or NotebookEdit after `/goal`
+   changed a file in a git work tree that no judged path covers. List the
+   repo or a folder above each file before the first round; a contract
+   change after it blocks.
    The line holds bare paths only, comma-separated: put notes such as "(and the PR diffs it links)" elsewhere, because `goal-judge-prompt.sh` reads the whole line as paths.
    A research or Q&A goal with no repo writes its answer to
    `<state dir>/<session id>.answer.md` (next to the contract; the write is

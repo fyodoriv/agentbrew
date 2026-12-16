@@ -1072,6 +1072,55 @@ new_goal_row gnew "second goal"; printf 'second goal\n' >"$RUN_GOAL_STATE_DIR/gn
 expect "a met row before the latest /goal does not end the new goal" 2 "$(run gnew)"
 }
 
+# Issue #1403: every file the goal changed through an edit tool must sit
+# under a judged path; a changed file left out blocks with the file named.
+edit_row() { # session, tool, path
+  jq -cn --arg n "$2" --arg f "$3" --arg id "e$RANDOM$RANDOM" '{type:"assistant",message:{model:"claude-opus-5-5",content:[{type:"tool_use",id:$id,name:$n,
+    input:(if $n == "NotebookEdit" then {notebook_path:$f} else {file_path:$f} end)}]}}' >>"$ROOT/$1.jsonl"
+}
+git_repo() { mkdir -p "$1" && GIT_CONFIG_GLOBAL=/dev/null git -C "$1" init -q; }
+group_scope() {
+OTHER="$ROOT/other"; git_repo "$OTHER"; echo "x" >"$OTHER/lib.sh"; printf 'build/\n' >"$OTHER/.gitignore"
+mkdir -p "$OTHER/build"; echo "x" >"$OTHER/build/out.js"
+# The state and judge folders sit in a git work tree here, so only their
+# own exclusion keeps the retro and the calibration notes out.
+git_repo "$RUN_GOAL_STATE_DIR"; git_repo "$RUN_GOAL_JUDGE_DIR"
+
+goal sin "Goal result: met (3/3 met)"; git_repo "$ROOT/work-sin"; edit_row sin Edit "$ROOT/work-sin/app.txt"
+edit_row sin Write "$RUN_GOAL_STATE_DIR/sin.retro.md"; edit_row sin Edit "$RUN_GOAL_JUDGE_DIR/ja.md"
+panel sin 9 9 9
+expect "edits inside the judged paths, the state folder, and the judge folder allow" 0 "$(run sin)"
+
+for tool in Edit Write MultiEdit NotebookEdit; do
+  s="sout$tool"; goal "$s" "Goal result: met (3/3 met)"; edit_row "$s" "$tool" "$OTHER/lib.sh"; panel "$s" 9 9 9
+  expect "a $tool of a file outside the judged paths blocks" 2 "$(run "$s")"
+done
+check "the block names the unjudged file" grep -q "leaves out 1 file(s) this goal changed: $OTHER/lib.sh" <(run_out soutEdit)
+check "the unjudged file is the next step" grep -q "^Next step: the contract's Judged paths: line leaves out" <(run_out soutWrite)
+
+goal snoj "Goal result: met (3/3 met)"; edit_row snoj Edit "$OTHER/lib.sh"
+check "the block names the file before any judging round" grep -q "this goal changed: $OTHER/lib.sh" <(run_out snoj)
+
+goal sign "Goal result: met (3/3 met)"; edit_row sign Write "$OTHER/build/out.js"; edit_row sign Write "$ROOT/scratch-notes.md"
+echo "x" >"$ROOT/scratch-notes.md"; edit_row sign Edit "$OTHER/gone.sh"; edit_row sign Edit "relative/lib.sh"; panel sign 9 9 9
+expect "git-ignored, non-git, missing, and relative files are not part of the change" 0 "$(run sign)"
+
+goal sold "Goal result: met (3/3 met)"; edit_row sold Edit "$OTHER/lib.sh"; new_goal_row sold "ship v2"
+printf 'ship v2\n' >"$RUN_GOAL_STATE_DIR/sold.owner.md"; panel sold 9 9 9
+expect "an edit before the last /goal line is outside this goal" 0 "$(run sold)"
+
+goal send "Goal result: met (3/3 met)"; new_goal_row send "ship v2"; printf 'ship v2\n' >"$RUN_GOAL_STATE_DIR/send.owner.md"
+panel send 9 9 9
+expect "a judged goal allows before the host ends it" 0 "$(run send)"
+goal_status_row send met; edit_row send Edit "$OTHER/lib.sh"
+expect "a follow-up edit after a met goal_status row allows" 0 "$(run send)"
+
+goal sdir "Goal result: met (3/3 met)"
+sed -i.bak "s|^Judged paths: .*|Judged paths: $ROOT/work-sdir, $OTHER|" "$RUN_GOAL_STATE_DIR/sdir.contract.md"
+rm -f "$RUN_GOAL_STATE_DIR/sdir.contract.md.bak"; edit_row sdir Edit "$OTHER/lib.sh"; panel sdir 9 9 9
+expect "a judged folder above the changed file covers it" 0 "$(run sdir)"
+}
+
 # Issue #1409: the Stop caches (judged-file hashes, rubric floor results,
 # judge prompts, transcript rows) give the same answer as no cache, and an
 # edit, an append, or a rewrite invalidates each one.
@@ -1128,7 +1177,7 @@ check "the block says the judge prompts are not exact" grep -q "ja's prompt is n
 unset RUN_GOAL_STATE_RACY
 }
 
-ALL_GROUPS="retro scores promise freeze rounds verdicts models background round4 round6 round9 giveup round10 round13 codex goalend cache"
+ALL_GROUPS="retro scores promise freeze rounds verdicts models background round4 round6 round9 giveup round10 round13 codex goalend scope cache"
 
 run_group() { # name; call in a subshell: it sets ROOT and the exported folders
   GROUP="$1"; ROOT="$BASE/$1"; PASS=0; FAIL=0; FAIL_DETAILS=()

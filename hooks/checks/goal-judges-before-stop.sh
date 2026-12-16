@@ -32,6 +32,13 @@
 # set one. A missing contract file during an active goal blocks (deleting it
 # is not a way out).
 #
+# **Scope** (issue #1403): every file an Edit, Write, MultiEdit, or
+# NotebookEdit call changed after the last `/goal` line must sit under a
+# judged path (`goal-state.sh --unjudged`); a changed file left out blocks,
+# named in the message. Files outside a git work tree, ignored by git, gone,
+# or in the state or judge folder are not part of the change. Known limit:
+# a file changed only through Bash is not seen.
+#
 # **Goal end** (issue #1982): the host ends a native goal with a
 # `goal_status` attachment whose `met` or `failed` is true. After such a row
 # (after the latest `/goal`), the hook judges the goal's final judged state
@@ -392,6 +399,23 @@ count() { local n=0; [ -f "$1" ] && n="$(cat "$1" 2>/dev/null || echo 0)"; case 
 PROBLEMS=""
 SEP=$'\036'
 add() { PROBLEMS="$PROBLEMS$SEP$1"; }
+# Files this goal changed (issue #1403): each file_path or notebook_path of
+# an Edit, Write, MultiEdit, or NotebookEdit call after the last /goal line,
+# up to the host goal_status row that ended the goal when the hook judges
+# the final state. One grep first, so jq reads only the lines with a path.
+changed_files() {
+  [ -n "$TRANSCRIPT" ] || return 0
+  local gl
+  gl="$(grep -nF '<command-name>/goal</command-name>' "$TRANSCRIPT" 2>/dev/null | tail -1 | cut -d: -f1 || true)"
+  tail -n +"${gl:-1}" "$TRANSCRIPT" 2>/dev/null |
+    awk -v ended="${ENDED_NOTE:+1}" 'ended && index($0, "\"goal_status\"") &&
+      (index($0, "\"met\":true") || index($0, "\"failed\":true")) { exit } { print }' |
+    grep -F -e '"file_path"' -e '"notebook_path"' |
+    hook_jq -R -r '(try fromjson catch null) | select(type == "object" and .type == "assistant")
+      | .message.content | if type == "array" then .[] else empty end
+      | select(type == "object" and .type == "tool_use" and (.name | IN("Edit", "Write", "MultiEdit", "NotebookEdit")))
+      | (.input.file_path // .input.notebook_path // empty) | strings' 2>/dev/null || true
+}
 
 if [ -f "$CONTRACT" ]; then
   JUDGES="$(sed -nE 's/^[-*_ ]*Judges:[*_ ]*(.*)$/\1/p' "$CONTRACT" | head -1 | tr ',' '\n' |
@@ -456,6 +480,12 @@ else
   if [ "$G_ENDED" = 1 ] && [ -n "$G_FINAL" ] && [ "$(count "$COUNTER")" = 0 ] && [ "$(count "$FALLBACK")" = 0 ]; then
     TOKEN="$G_FINAL"
     ENDED_NOTE="goal ended (host goal_status); "
+  fi
+  # Scope (issue #1403): every file this goal changed must be judged.
+  UNJUDGED="$(changed_files | RUN_GOAL_JUDGE_DIR="$JUDGE_DIR" bash "$__HOOK_LIB_DIR/goal-state.sh" --unjudged "$CONTRACT" 2>/dev/null || true)"
+  if [ -n "$UNJUDGED" ]; then
+    n="$(printf '%s\n' "$UNJUDGED" | wc -l | tr -d ' ')"
+    add "the contract's Judged paths: line leaves out $n file(s) this goal changed: $(printf '%s\n' "$UNJUDGED" | head -10 | paste -sd ' ' -)$([ "$n" -le 10 ] || printf ' (and %s more)' "$((n - 10))"); list each, or a folder above it, on the Judged paths: line before the first judging round (a contract change after it blocks); after a round, file the gap as a task and write Goal result: partly met (<why>)"
   fi
   if ! canon_cached; then
     NOW_CONTRACT="$(bash "$__HOOK_LIB_DIR/goal-state.sh" --file-sha "$CONTRACT" 2>/dev/null || true)"

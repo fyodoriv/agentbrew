@@ -34,7 +34,8 @@
 #   Q <tool_use_id> <judge> <score>
 #               a ruling from the overseer's last GOAL-OVERSEER-VERDICT block
 #               (Q: overseer id, judge, score, reason given 1/0;
-#                W: overseer id, the block's State: value)
+#                W: overseer id, the block's State: value, its Blockers: count
+#                or "-" when the block has no Blockers: line)
 #   U <tool_use_id>   an unofficial judge run: an Agent/Task call without the
 #               header, or a Bash call that starts a model (`claude -p`,
 #               `codex exec`, `ollama run`, `llm`, or an Ollama HTTP call, in
@@ -239,8 +240,9 @@ elif $mode == "g" then
             | (.[2] | gsub("^\\s+|\\s+$"; "")) as $why
             | ["Q", $id, (.[0] | ascii_downcase), .[1],
                (if ($why | length) >= 2 and ($why | startswith("<") | not) then ($why | length | tostring) else "0" end)] | @tsv ),
-          ( [ scan("(?m)^[ \t>*_-]*State:[*_ \t]*([A-Za-z0-9_.-]+)") ][0][0] // ""
-            | ["W", $id, .] | @tsv ) ) ),
+          ( ([ scan("(?m)^[ \t>*_-]*Blockers[*_]*:[*_ \t]*([0-9]+)") ][0][0] // "-") as $blockers
+            | [ scan("(?m)^[ \t>*_-]*State:[*_ \t]*([A-Za-z0-9_.-]+)") ][0][0] // ""
+            | ["W", $id, ., $blockers] | @tsv ) ) ),
   ( $judge_outputs[] | .key as $index | .value
     | .id as $id | $agents[$id] as $call | .verdicts as $v
     | if ($v | length) > 1 then "M\t\($id)"

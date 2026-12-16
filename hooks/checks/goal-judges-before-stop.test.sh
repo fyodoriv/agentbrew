@@ -118,7 +118,7 @@ oversee() { # session, [model], [ruling a b c], [prompt suffix], [extra input js
   st="$(token "$s")"
   p="$(GOAL_STATE_TOKEN="$st" bash "$OVERSEER_SH" "$RUN_GOAL_STATE_DIR/$s.contract.md" "$ROOT/$s.jsonl")" || return 1
   call "$s" Agent "$id" "$m" "$p${6:-}" "${7:-}"
-  result "$s" "$id" "$(printf 'Checked the three reports.\n\nGOAL-OVERSEER-VERDICT\nState: %s\nRuling ja: %s/10 - kept; the deduction was a follow-up\nRuling jb: %s/10 - kept; the deduction was a follow-up\nRuling jc: %s/10 - kept; the deduction was a follow-up\n' \
+  result "$s" "$id" "$(printf 'Checked the three reports.\n\nGOAL-OVERSEER-VERDICT\nState: %s\nBlockers: 0\nRuling ja: %s/10 - kept; the deduction was a follow-up\nRuling jb: %s/10 - kept; the deduction was a follow-up\nRuling jc: %s/10 - kept; the deduction was a follow-up\n' \
     "$st" "${3:-9}" "${4:-9}" "${5:-9}")${OUSAGE:-}"
 }
 run_out() { # session, [env] -> the hook's stdout and stderr
@@ -136,10 +136,13 @@ rubric_case() { # session, judge id, rubric line
   printf '# %s\n\nField: testing\nApplies: a standard\nRubric:\n- Correct: strict; capped at 6 on a gap.\n- Safe: strict; capped at 5 on a hole.\n%s\nScale: lowest line after caps.\n\n## Calibration\n' "$2" "$3" >"$RUN_GOAL_JUDGE_DIR/$2.md"
   goal "$1" "Goal result: met (3/3 met)" "Judges: ja, jb, $2"
 }
-oraw() { # session, id, state line, ruling lines
-  local st; st="$(token "$1")"
+oraw() { # session, id, state line, ruling lines; adds Blockers: 0 unless they hold a Blockers line or NOBLOCKERS is set
+  local st b='Blockers: 0
+'; st="$(token "$1")"
+  case "$4" in *Blockers*) b="" ;; esac
+  [ -n "${NOBLOCKERS:-}" ] && b=""
   call "$1" Agent "$2" sonnet "$(GOAL_STATE_TOKEN="$st" bash "$OVERSEER_SH" "$RUN_GOAL_STATE_DIR/$1.contract.md" "$ROOT/$1.jsonl")"
-  result "$1" "$2" "$(printf 'Checked.\n\nGOAL-OVERSEER-VERDICT\nState: %s\n%s\n' "${3:-$st}" "$4")"
+  result "$1" "$2" "$(printf 'Checked.\n\nGOAL-OVERSEER-VERDICT\nState: %s\n%s%s\n' "${3:-$st}" "$b" "$4")"
 }
 # Issue #1691: the owner's Codex judges count. An official Codex judge run is
 # one foreground Bash `codex exec ... <<'TAG'` call whose heredoc body is the
@@ -997,7 +1000,7 @@ goal gtwo "Goal result: met (3/3 met)"; judge gtwo ja 9 sonnet; judge gtwo jb 9 
 expect "a second overseer on one state blocks (a re-roll)" 2 "$(run gtwo)"
 goal gq "Goal result: met (3/3 met)"; judge gq ja 9 sonnet; judge gq jb 9 haiku; judge gq jc 9 haiku
 st="$(token gq)"; oid=oq1; call gq Agent "$oid" sonnet "$(GOAL_STATE_TOKEN="$st" bash "$OVERSEER_SH" "$RUN_GOAL_STATE_DIR/gq.contract.md" "$ROOT/gq.jsonl")"
-result gq "$oid" "$(printf 'Quoting ja:\n%s\n\nGOAL-OVERSEER-VERDICT\nState: %s\nRuling ja: 9/10 - ok\nRuling jb: 9/10 - ok\nRuling jc: 9/10 - ok\n' "$(block_text ja 3 "$st")" "$st")"
+result gq "$oid" "$(printf 'Quoting ja:\n%s\n\nGOAL-OVERSEER-VERDICT\nState: %s\nBlockers: 0\nRuling ja: 9/10 - ok\nRuling jb: 9/10 - ok\nRuling jc: 9/10 - ok\n' "$(block_text ja 3 "$st")" "$st")"
 expect "an overseer that quotes a judge block is not a practice run" 0 "$(run gq)"
 }
 
@@ -1109,6 +1112,34 @@ new_goal_row gnew "second goal"; printf 'second goal\n' >"$RUN_GOAL_STATE_DIR/gn
 expect "a met row before the latest /goal does not end the new goal" 2 "$(run gnew)"
 }
 
+# Issue #1412: the overseer runs on a family no judge used when one is free,
+# and an open blocker stops a pass whatever the rulings.
+group_overseer() {
+goal oif "Goal result: met (3/3 met)"; codex_judge oif ja 9; judge oif jb 9 sonnet; judge oif jc 9 sonnet; oversee oif sonnet
+expect "an overseer on a judge's family blocks when a free family exists" 2 "$(run oif)"
+check "that block names the free family" grep -q 'overseer ran on sonnet, a family a judge used, while haiku is free' <(run_out oif)
+goal oih "Goal result: met (3/3 met)"; codex_judge oih ja 9; judge oih jb 9 sonnet; judge oih jc 9 sonnet; oversee oih haiku
+expect "an overseer on the family no judge used passes" 0 "$(run oih)"
+goal oix "Goal result: met (3/3 met)"; judge oix ja 9 sonnet; judge oix jb 9 haiku; judge oix jc 9 haiku; oversee oix haiku
+expect "with no free Agent family the overseer may share a judge's family" 0 "$(run oix)"
+expect "an owner allow-list with a free family makes that overseer block" 2 "$(run oix RUN_GOAL_JUDGE_ALLOWED_FAMILIES=sonnet,haiku,opus)"
+goal ob2 "Goal result: met (3/3 met)"; judge ob2 ja 9 sonnet; judge ob2 jb 9 haiku; judge ob2 jc 9 haiku
+oraw ob2 ob2o "" "$(printf 'Blockers: 2\nRuling ja: 8/10 - kept\nRuling jb: 8/10 - kept\nRuling jc: 8/10 - kept')"
+expect "Blockers: 2 with all rulings 8 blocks" 2 "$(run ob2)"
+check "that block counts the open blockers" grep -q 'overseer listed 2 high-severity blocker(s)' <(run_out ob2)
+goal ob0 "Goal result: met (3/3 met)"; judge ob0 ja 9 sonnet; judge ob0 jb 9 haiku; judge ob0 jc 9 haiku
+oraw ob0 ob0o "" "$(printf '**Blockers:** 0\nRuling ja: 8/10 - kept\nRuling jb: 8/10 - kept\nRuling jc: 8/10 - kept')"
+expect "a bold Blockers: 0 with all rulings 8 passes" 0 "$(run ob0)"
+goal obn "Goal result: met (3/3 met)"; judge obn ja 9 sonnet; judge obn jb 9 haiku; judge obn jc 9 haiku
+NOBLOCKERS=1 oraw obn obno "" "$(printf 'Ruling ja: 9/10 - kept\nRuling jb: 9/10 - kept\nRuling jc: 9/10 - kept')"
+expect "an overseer verdict with no Blockers line blocks" 2 "$(run obn)"
+check "that block asks for the Blockers line" grep -q 'has no Blockers: N line' <(run_out obn)
+goal obp "Goal result: met (3/3 met)"; judge obp ja 9 sonnet; judge obp jb 9 haiku; judge obp jc 9 haiku
+oraw obp obpo "" "$(printf 'Blockers: <number of high-severity blockers you listed; 0 when none>\nRuling ja: 9/10 - kept\nRuling jb: 9/10 - kept\nRuling jc: 9/10 - kept')"
+expect "a template Blockers placeholder counts as no Blockers line" 2 "$(run obp)"
+check "the overseer prompt asks for the Blockers line" bash -c "GOAL_STATE_TOKEN='$(token obp)' bash '$OVERSEER_SH' '$RUN_GOAL_STATE_DIR/obp.contract.md' '$ROOT/obp.jsonl' | grep -qx 'Blockers: <number of high-severity blockers you listed; 0 when none>'"
+}
+
 # Issue #1409: the Stop caches (judged-file hashes, rubric floor results,
 # judge prompts, transcript rows) give the same answer as no cache, and an
 # edit, an append, or a rewrite invalidates each one.
@@ -1165,7 +1196,7 @@ check "the block says the judge prompts are not exact" grep -q "ja's prompt is n
 unset RUN_GOAL_STATE_RACY
 }
 
-ALL_GROUPS="retro scores promise freeze rerolls rounds verdicts models background round4 round6 round9 giveup round10 round13 codex goalend cache"
+ALL_GROUPS="retro scores promise freeze rerolls rounds verdicts models background round4 round6 round9 giveup round10 round13 codex goalend cache overseer"
 
 run_group() { # name; call in a subshell: it sets ROOT and the exported folders
   GROUP="$1"; ROOT="$BASE/$1"; PASS=0; FAIL=0; FAIL_DETAILS=()

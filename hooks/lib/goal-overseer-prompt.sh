@@ -110,7 +110,7 @@ For each judge:
 
 Pace:
 - Split every defect into blockers (break a done-when criterion or the owner request) and follow-ups (any other improvement: file as tasks). A rule the owner set is never a blocker: that includes the pass rule, where one of three or more judges may sit one point under the bar. Give each blocker a severity: high when it lets a false result pass, loses a verdict, traps the agent with no exit, or leaves a done-when criterion unmet; low otherwise. Only a high-severity blocker caps a score; a deduction for a low blocker or a follow-up fails the scope check, so raise that score, and list those as tasks to file.
-- List the high-severity blockers as a numbered list. The runner fixes all of them, each with a test, before the next round, so name each one precisely enough to test.
+- List the high-severity blockers as a numbered list. The runner fixes all of them, each with a test, before the next round, so name each one precisely enough to test. Give their count on the Blockers: line of your verdict: any count above 0 stops the round from passing, whatever the scores.
 - Name the smallest set of fixes that would get every judge to the bar, and flag any demand that is out of scope or would take more than one more round.
 - Hold each judge to its earlier Path to 8 (below). A deduction that is not in that promise stands only for a regression or for code that changed since; otherwise raise it. When the promised fixes are done and their checks pass, the judge's corrected score is at least 8 unless you reproduce a regression.
 - Check each judge's new Path to 8: every item must be specific and have a check. Write one merged Path to 8 for the runner, so the next round is not a guess.
@@ -139,5 +139,6 @@ End your answer with this block, once, filled in, and nothing after it:
 
 GOAL-OVERSEER-VERDICT
 State: $TOKEN
+Blockers: <number of high-severity blockers you listed; 0 when none>
 $RULINGS
 EOF

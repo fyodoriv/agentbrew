@@ -8,12 +8,15 @@
 #
 # Reads the session transcript. It finds each PR that this session created or
 # edited with `gh pr create` or `gh pr edit` and that it marked for the owner's
-# review: the command text matches "needs owner review", "owner should review",
-# "do not merge without the owner" or "owner's review" (any case). The PR number
+# review. Only a command that runs `gh` counts: text inside quotes or a heredoc
+# body (test fixtures, printf strings) does not. The command text matches
+# "needs owner review", "owner should review", "do not merge without the
+# owner" or "owner's review" (any case). The PR number
 # comes from the command (`gh pr edit 12`) or from each `/pull/<n>` URL in its result.
 # A `--body-file` body is read from the file; `--body-file -` (a heredoc) is
 # part of the command text and is checked there. Negated text ("does not need the
-# owner's review") does not count.
+# owner's review") does not count. A PR that `gh pr view` reports as MERGED is
+# skipped; a gh failure keeps the flag.
 #
 # Each such PR must be put to the owner before the session stops, in one of two ways:
 #   - an AskUserQuestion call whose question text names it (`#12`, `/pull/12` or `PR 12`), or
@@ -63,33 +66,59 @@ NEG_RE="(does not|doesn.t|do not|don.t|no|not|never|without)( need| needs| requi
 # A final message that leaves work waiting on the owner's review or approval.
 READY_RE='ready for (your |the owner.s |owner )?(review|approval)|awaiting (your |the owner.s |owner )?(review|approval)|waiting (on|for) (your |the owner.s |owner )?(review|approval)'
 
-# One row per candidate PR: "<n><TAB><body file or -><TAB><asked 0|1>".
+# Only a command that runs `gh pr create|edit` counts, not text inside quotes
+# or a heredoc body (test fixtures, printf strings). lib/shell-code-only.pl
+# drops that text; `gh` must then start a command: at the start, after ; & |
+# ( { or do/then/else, behind optional VAR=value words or `command`.
+GH_WRITE_RE='(^|[;&|({]|(^|[;[:space:]])(do|then|else)[[:space:]])[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:];&|]*[[:space:]]+)*(command[[:space:]]+)?gh[[:space:]]+pr[[:space:]]+(create|edit)([^A-Za-z0-9_-]|$)'
+# "<tool_use id><TAB><shell code>" per accepted command; newlines become ";".
+TAB="$(printf '\t')"
+CODES=""
 # shellcheck disable=SC2016
-ROWS="$(hook_jq -rs --arg mark "$MARK_RE" --arg neg "$NEG_RE" --arg ready "$READY_RE" '
+while IFS= read -r -d '' id && IFS= read -r -d '' cmd; do
+  code="$(printf '%s' "$cmd" | perl "$__HOOK_LIB_DIR/shell-code-only.pl" 2>/dev/null | tr '\n' ';')"
+  grep -Eq -- "$GH_WRITE_RE" <<<"$code" || continue
+  CODES="$CODES$id$TAB$code
+"
+done < <(grep -E 'gh[[:space:]]+pr[[:space:]]+(create|edit)' "$TRANSCRIPT" 2>/dev/null \
+  | hook_jq -j 'select(type == "object") | .message.content? | arrays | .[]
+      | select(.type == "tool_use" and .name == "Bash")
+      | (.input.command // "") as $cmd
+      | select($cmd | test("\\bgh\\s+pr\\s+(create|edit)\\b"))
+      | (.id // "" | tostring) + "\u0000" + $cmd + "\u0000"' 2>/dev/null)
+
+# One row per candidate PR: "<n><TAB><body file or -><TAB><asked 0|1><TAB><PR URL or n>".
+# shellcheck disable=SC2016
+ROWS="$(hook_jq -rs --arg mark "$MARK_RE" --arg neg "$NEG_RE" --arg ready "$READY_RE" --arg codes "$CODES" '
   def text: if type == "string" then . elif type == "array" then map(.text? // "") | join(" ") else "" end;
   def marked: gsub($neg; ""; "i") | test($mark; "i");
   [ .[] | select(type == "object") ] as $rows
+  | ([ $codes | splits("\n") | select(length > 0) | split("\t")
+       | {key: .[0], value: (.[1:] | join("\t"))} ] | from_entries) as $code
   | [ $rows[] | .message.content? | arrays | .[] ] as $blocks
   | ([ $blocks[] | select(.type == "tool_result") | {key: (.tool_use_id // "" | tostring), value: (.content | text)} ]
      | from_entries) as $results
   | [ $blocks[] | select(.type == "tool_use" and .name == "Bash")
       | (.input.command // "") as $cmd
-      | select($cmd | test("\\bgh\\s+pr\\s+(create|edit)\\b"))
+      | ($code[.id // ""] // null) as $run
+      | select($run != null)
       | (if ($cmd | marked) then "-"
          # `--body-file -` (or /dev/stdin) reads the body from the command
          # itself, which was checked above; never let it pass as the "-" sentinel.
          else ([$cmd | capture("--body-file[= ]+(?<f>[^ ;|]+)") | .f
                 | select(. != "-" and . != "/dev/stdin")] | first // empty) end) as $src
-      | ([ $cmd | scan("\\bgh\\s+pr\\s+edit\\s+([0-9]+)") | .[0] ]
-         + [ ($results[.id // ""] // "") | scan("/pull/([0-9]+)") | .[0] ])[]
-      | {n: ., src: $src} ] as $prs
+      | [ ($results[.id // ""] // "") | scan("https?://[^\\s\"]+/pull/[0-9]+") ] as $urls
+      | ([ $run | scan("\\bgh\\s+pr\\s+edit\\s+([0-9]+)") | .[0] ]
+         + [ $urls[] | capture("/pull/(?<n>[0-9]+)$") | .n ])[]
+      | . as $n
+      | {n: $n, src: $src, ref: ([ $urls[] | select(endswith("/pull/" + $n)) ] | first // $n)} ] as $prs
   | [ $blocks[] | select(.type == "tool_use" and .name == "AskUserQuestion") | .input | tostring ] as $asks
   | ([ $rows[] | select(.type == "assistant") | .message.content? | text | select(length > 0) ] | last // "") as $final
   | ([ $final | splits("\n") | select(test("needed from you"; "i")) ] | join(" ")) as $needed
   | ( ( ($prs | unique_by(.n + "\t" + .src))[]
       | .n as $n
       | ("(#|/pull/|\\bPR\\s*#?|pull request\\s*#?)" + $n + "\\b") as $re
-      | [ .n, .src, (if (any($asks[]; test($re; "i")) or ($needed | test($re; "i"))) then "1" else "0" end) ]
+      | [ .n, .src, (if (any($asks[]; test($re; "i")) or ($needed | test($re; "i"))) then "1" else "0" end), .ref ]
       | @tsv ),
     # A final report that leaves a PR waiting on the owner needs a merge ask:
     # an AskUserQuestion or a wrap-up ask that names merge or approval, or a
@@ -97,7 +126,7 @@ ROWS="$(hook_jq -rs --arg mark "$MARK_RE" --arg neg "$NEG_RE" --arg ready "$READ
     ( ($final | gsub($neg; ""; "i") | gsub("(not|n.t|never) (yet )?(ready|awaiting|waiting)"; ""; "i")) as $f
       | select($f | test($ready; "i"))
       | [ $blocks[] | select(.type == "tool_use" and (.name | test("wrap_up$"))) | .input.ask? // "" | tostring ] as $wraps
-      | [ "READY", "-", (if (any(($asks + $wraps)[]; test("merg|approv"; "i")) or ($needed | length > 0)) then "1" else "0" end) ]
+      | [ "READY", "-", (if (any(($asks + $wraps)[]; test("merg|approv"; "i")) or ($needed | length > 0)) then "1" else "0" end), "-" ]
       | @tsv ) )
 ' <"$TRANSCRIPT" 2>"${TMPDIR:-/tmp}/owner-review-jq.$$")"
 jq_rc=$?
@@ -110,8 +139,22 @@ fi
 
 MISSING=""
 READY_UNASKED=0
-TAB="$(printf '\t')"
-while IFS="$TAB" read -r n src asked; do
+# A PR that is already merged needs no ask (#1535: edited bodies of merged
+# PRs that only quote the marker). Any gh failure or other state keeps the flag.
+pr_merged() { # $1 PR URL or number
+  local state
+  if command -v timeout >/dev/null 2>&1; then
+    state="$(GH_PROMPT_DISABLED=1 timeout 5 gh pr view "$1" --json state -q .state 2>/dev/null)"
+  elif command -v gtimeout >/dev/null 2>&1; then
+    state="$(GH_PROMPT_DISABLED=1 gtimeout 5 gh pr view "$1" --json state -q .state 2>/dev/null)"
+  else
+    state="$(GH_PROMPT_DISABLED=1 gh pr view "$1" --json state -q .state 2>/dev/null)"
+  fi
+  [ "$state" = "MERGED" ]
+}
+
+CHECKED=""
+while IFS="$TAB" read -r n src asked ref; do
   [ -n "$n" ] && [ "$asked" = "0" ] || continue
   if [ "$n" = "READY" ]; then READY_UNASKED=1; continue; fi
   if [ "$src" != "-" ]; then
@@ -121,7 +164,9 @@ while IFS="$TAB" read -r n src asked; do
     body="$(tr "[:upper:]" "[:lower:]" <"$src" 2>/dev/null | sed -E "s/$NEG_RE//g")"
     grep -Eiq "$MARK_RE" <<<"$body" || continue
   fi
-  case ", $MISSING, " in *", #$n, "*) continue ;; esac
+  case " $CHECKED " in *" $n "*) continue ;; esac
+  CHECKED="$CHECKED $n"
+  pr_merged "${ref:-$n}" && continue
   MISSING="${MISSING:+$MISSING, }#$n"
 done <<EOF
 $ROWS

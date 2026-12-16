@@ -586,6 +586,10 @@ function pullLatest(cachePath: string, sourceUrl: string, cacheKey: string): voi
         ? ` Kept ${realigned.kept} local commit(s) on ${realigned.salvageBranch}.`
         : "";
       console.warn(`  ⚠ Realigned diverged cache for ${sourceUrl} to ${realigned.upstream}.${kept}`);
+    } else if (realigned.status === "dirty") {
+      console.warn(
+        `  ⚠ Could not refresh ${sourceUrl} — using cached data. ${cachePath} has uncommitted changes (${realigned.files.join(", ")}); commit or remove them to refresh.`,
+      );
     } else {
       const message = err instanceof Error ? err.message.split("\n")[0] : String(err);
       console.warn(`  ⚠ Could not refresh ${sourceUrl} — using cached data. (${message})`);

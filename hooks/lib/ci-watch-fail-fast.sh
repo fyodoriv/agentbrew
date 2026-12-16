@@ -15,7 +15,7 @@
 #   A number with 6 or more digits is a run ID; a shorter number or a PR URL is a PR.
 #   Without --repo: GH_REPO, then the git origin of the current folder (no network).
 #
-# Exit codes: 0 checks or run passed; 1 check or run failed; 124 timeout; 3 gh error.
+# Exit codes: 0 passed; 1 failed; 2 missing flag value; 3 usage or gh error; 124 timeout.
 # A TLS or network error (as in an agent sandbox) exits 3 at once, with the cause.
 # gh stderr (hints, warnings) is kept apart from the receipt and the job rows.
 # With successful jobs, run mode prints "Run <workflow> (<id>) completed with 'success'",
@@ -40,11 +40,16 @@ usage() { sed -n '13,16p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 3; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --repo) REPO="${2:-}"; shift 2 ;;
+    --repo|--interval|--timeout)
+      [ "$#" -ge 2 ] || { echo "ci-watch-fail-fast: $1 needs a value" >&2; exit 2; }
+      case "$1" in
+        --repo) REPO="$2" ;;
+        --interval) INTERVAL="$2" ;;
+        --timeout) TIMEOUT="$2" ;;
+      esac
+      shift 2 ;;
     --repo=*) REPO="${1#--repo=}"; shift ;;
-    --interval) INTERVAL="${2:-}"; shift 2 ;;
     --interval=*) INTERVAL="${1#--interval=}"; shift ;;
-    --timeout) TIMEOUT="${2:-}"; shift 2 ;;
     --timeout=*) TIMEOUT="${1#--timeout=}"; shift ;;
     --rest) REST=1; shift ;;
     -h|--help) usage ;;

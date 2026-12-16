@@ -24,5 +24,9 @@ check "test with args" 0 "npm run test -- --run" "lock held" false
 check "real start ok" 0 "sidequest gifts refill --for dad" '{"state":"started","pid":5512}' false
 check "grep of a log ok" 0 "grep -n 'already running' app.log" "12: already running" false
 check "non-start ok" 0 "ls -la" "already running" false
+check "pnpm tests" 0 "pnpm run test" "already running" false
+check "yarn tests" 0 "yarn run test" "already running" false
+check "bun tests" 0 "bun run test" "already running" false
+check "nested start caught" 2 "gh run view \$(npm run dev)" "lock held" false
 [ "$FAIL" = 0 ] && echo "start-refused-caught: all passed"
 exit $FAIL

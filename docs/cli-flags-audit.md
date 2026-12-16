@@ -17,6 +17,7 @@ Decision record: [`decisions/adopt-rule-16-default-by-default.md`](decisions/ado
 
 | Flag | Category | Why it is not the default |
 |---|---|---|
+| `--adopt-existing` | disruptive | Starts the memory daemon on a database agentbrew did not start; the user must confirm that database is theirs. It backs it up first. |
 | `--agent` | knob | Picks one agent; the default already covers every agent. |
 | `--agentfile` | knob | Points at an Agentfile path; the default path is used without it. |
 | `--all` | knob | Widens `mcp` output to every server; the default is the managed set. On `setup`, runs the multi-repo chain, which clones and installs other repos; too wide for plain `setup`. |

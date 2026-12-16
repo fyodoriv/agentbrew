@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `code-no-timestamps` no longer blocks test files, fixtures, `.mdx` or
+  `.rst` files, or an Edit that only keeps a dated comment from
+  `old_string`. A new dated comment in source code still blocks (#1971).
+
 - A skill first used after a native goal ends no longer blocks Stop up to
   three times. `goal-retro-before-stop` now reads the host's `goal_status`
   row: skills first used after a `met` or `failed` row need no retro line,

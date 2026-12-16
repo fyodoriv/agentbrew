@@ -78,6 +78,49 @@ TEST9_EXIT=$(echo "$TEST9_INPUT" | bash "$SCRIPT" 2>/dev/null; echo $?)
 TEST9_EXIT=$(echo "$TEST9_EXIT" | tail -1)
 assert_exit_code "Test 9 (empty content bypasses)" 0 "$TEST9_EXIT"
 
+# Tests 10-15: the false blocks from issue #1971 now pass.
+run_hook() {
+  echo "$1" | bash "$SCRIPT" 2>/dev/null
+  echo $?
+}
+
+TEST10_INPUT='{"hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"file_path":"/w/src/changelog.test.ts","content":"const md = \"## 2026-05-27\\n- fixed the parser\";"}}'
+assert_exit_code "Test 10 (test file with a dated fixture string)" 0 "$(run_hook "$TEST10_INPUT" | tail -1)"
+
+TEST11_INPUT='{"hook_event_name":"PreToolUse","tool_name":"Edit","tool_input":{"file_path":"/w/revamp/tests/acceptance-integrity.bats","old_string":"STORY_NOW=0","new_string":"STORY_NOW=1796650000 # 2026-12-07 13:26:40 UTC"}}'
+assert_exit_code "Test 11 (bats file under tests/)" 0 "$(run_hook "$TEST11_INPUT" | tail -1)"
+
+TEST12_INPUT='{"hook_event_name":"PreToolUse","tool_name":"Edit","tool_input":{"file_path":"/w/src/legacy.ts","old_string":"// 2026-05-27 old note\nconst a = 1;","new_string":"// 2026-05-27 old note\nconst a = 2;"}}'
+assert_exit_code "Test 12 (Edit keeps an existing dated comment)" 0 "$(run_hook "$TEST12_INPUT" | tail -1)"
+
+TEST13_INPUT='{"hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"file_path":"/w/docs/blog/release.mdx","content":"{/* 2026-05-27 */}\n# Release"}}'
+assert_exit_code "Test 13 (.mdx exempt)" 0 "$(run_hook "$TEST13_INPUT" | tail -1)"
+
+TEST14_INPUT='{"hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"file_path":"/w/hooks/checks/code-no-timestamps.test.sh","content":"# 2026-05-27 fixture\necho ok"}}'
+assert_exit_code "Test 14 (the hook's own test file)" 0 "$(run_hook "$TEST14_INPUT" | tail -1)"
+
+TEST15_INPUT='{"hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"file_path":"/w/docs/notes.rst","content":"# 2026-05-27\nnotes"}}'
+assert_exit_code "Test 15 (.rst exempt)" 0 "$(run_hook "$TEST15_INPUT" | tail -1)"
+
+# Test 16: an Edit that adds a new date next to an existing one still blocks,
+# and the message names the new line, not the kept one.
+TEST16_INPUT='{"hook_event_name":"PreToolUse","tool_name":"Edit","tool_input":{"file_path":"/w/src/legacy.ts","old_string":"// 2026-05-27 old note","new_string":"// 2026-05-27 old note\n// 2026-06-01 new note"}}'
+TEST16_ERR="$(echo "$TEST16_INPUT" | bash "$SCRIPT" 2>&1 >/dev/null)"
+TEST16_EXIT=$(run_hook "$TEST16_INPUT" | tail -1)
+assert_exit_code "Test 16 (Edit adds a second dated comment)" 2 "$TEST16_EXIT"
+case "$TEST16_ERR" in
+  *"2:// 2026-06-01 new note"*) PASS=$((PASS + 1)) ;;
+  *) FAIL=$((FAIL + 1)); FAIL_DETAILS+=("Test 16 message: expected the new line, got: $TEST16_ERR") ;;
+esac
+
+# Test 17: a new dated comment in plain source still blocks.
+TEST17_INPUT='{"hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"file_path":"/w/src/x.ts","content":"// 2026-05-27 fix\nexport const x = 1;"}}'
+assert_exit_code "Test 17 (new dated comment in src/x.ts)" 2 "$(run_hook "$TEST17_INPUT" | tail -1)"
+
+# Test 18: a test-like word in a file name is not a test path.
+TEST18_INPUT='{"hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"file_path":"/w/src/latest.ts","content":"// 2026-05-27 fix"}}'
+assert_exit_code "Test 18 (src/latest.ts is not a test path)" 2 "$(run_hook "$TEST18_INPUT" | tail -1)"
+
 # Report
 echo ""
 echo "code-no-timestamps.sh: $PASS passed, $FAIL failed"

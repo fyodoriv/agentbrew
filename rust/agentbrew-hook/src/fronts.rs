@@ -570,12 +570,37 @@ fn has_a_dated_comment(line: &str) -> bool {
     })
 }
 
+/// The test and fixture paths that code-no-timestamps skips (its second `case`).
+fn is_a_test_or_fixture_path(path: &str) -> bool {
+    const PARTS: [&str; 10] = [
+        ".test.",
+        ".spec.",
+        "_test.",
+        "/test_",
+        "/test/",
+        "/tests/",
+        "/__tests__/",
+        "/fixtures/",
+        "/__fixtures__/",
+        "/testdata/",
+    ];
+    any_in(path, &PARTS) || path.ends_with(".bats")
+}
+
 fn code_no_timestamps(cx: &Cx) -> Step<Decision> {
     let mut vars = Vars::default();
     let (tool, path) = edit_target(cx, &mut vars, "HOOK_BYPASS_CODE_NO_TIMESTAMPS", &WRITE_EDIT, "Write|Edit")?;
-    if ends_in(&path, &DOC_ENDS) || any_in(&path, &["CHANGELOG", "HISTORY", "RELEASE"]) {
+    if ends_in(&path, &DOC_ENDS)
+        || ends_in(&path, &[".mdx", ".rst"])
+        || any_in(&path, &["CHANGELOG", "HISTORY", "RELEASE"])
+    {
         return Ok(vars.bypass(format!("file {path} legitimately tracks dates")));
     }
+    if is_a_test_or_fixture_path(&path) {
+        return Ok(vars.bypass(format!("file {path} is a test or fixture")));
+    }
+    // An Edit that keeps a dated comment from old_string is allowed by the
+    // script, so any dated comment here goes to the script.
     let text = new_text(cx, &vars, &tool, "no content to check")?;
     if text.split('\n').any(has_a_dated_comment) {
         return fallback();
@@ -1275,6 +1300,15 @@ mod tests {
 
         let doc = write("/w/README.md", &format!("# {DAY}\n"));
         assert_eq!(reason("code-no-timestamps", &doc).as_deref(), Some("file /w/README.md legitimately tracks dates"));
+        let mdx = write("/w/docs/release.mdx", &format!("{{/* {DAY} */}}\n"));
+        assert_eq!(reason("code-no-timestamps", &mdx).as_deref(), Some("file /w/docs/release.mdx legitimately tracks dates"));
+        for path in ["/w/src/a.test.ts", "/w/revamp/tests/a.bats", "/w/x.bats", "/w/pkg/a_test.go", "/w/fixtures/a.ts"] {
+            let dated = write(path, &format!("// {DAY} fixture\n"));
+            let expected = format!("file {path} is a test or fixture");
+            assert_eq!(reason("code-no-timestamps", &dated), Some(expected), "{path}");
+        }
+        let latest = write("/w/src/latest.ts", &format!("// {DAY} fix\n"));
+        assert_eq!(decide("code-no-timestamps", &[], &latest), Err(Stop::Fallback));
         assert_eq!(reason("comment-adjacency", &doc).as_deref(), Some("/w/README.md out of scope"));
         assert_eq!(reason("tests-adapt-to-production", &doc).as_deref(), Some("/w/README.md not a code file"));
         assert_eq!(reason("pending-internal-work-needs-ticket", &doc).as_deref(), Some("/w/README.md out of scope (test/docs/config)"));

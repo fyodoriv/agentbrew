@@ -138,12 +138,21 @@
 # prompts (`.canoncache`) and the jq rows (`.rowscache`, see parse() below).
 # Each key covers every input, so each cache gives the same result as none.
 #
+# **Path to the bar** (issue #1404): a judge under the bar ends its report
+# with a "Path to <min>:" section, a numbered fix list that the overseer
+# holds it to next round (goal-judge-path.awk finds it). When a low score
+# fails the round and its report has no section with a list item, the low
+# score line says so and asks to re-run that judge, so the next fix list is
+# not a guess.
+#
 # **Bypass**: `HOOK_BYPASS_GOAL_JUDGES_BEFORE_STOP=1`
 #
 # **Configuration** (optional):
 #   - RUN_GOAL_STATE_DIR: state folder. Default `$HOME/.cache/agentbrew/run-goal`.
 #   - RUN_GOAL_JUDGE_DIR: judge cache. Default `$HOME/.config/agentbrew/goal-judges`.
-#   - RUN_GOAL_JUDGE_MIN: lowest passing score. Default 8.
+#   - RUN_GOAL_JUDGE_MIN: lowest passing score. Default 8. The judge and
+#     overseer prompts read it too ("Path to <min>:"), so set it for the
+#     whole session, not for one command.
 #   - RUN_GOAL_JUDGE_COUNT: judges needed. Default 3.
 #   - RUN_GOAL_JUDGE_MODELS: different judge model families needed. Default 2.
 #   - RUN_GOAL_JUDGE_ALLOWED_FAMILIES: model families a judge or the overseer
@@ -409,22 +418,22 @@ RUBRIC_SHAS=""
 # contract hash, the rubric hashes, and the canonical judge prompts with a
 # hash of every input goal-judge-prompt.sh reads: the scripts, the contract,
 # the owner and paths files (with their mtimes, for its -nt test), each
-# judge file, the judge folder, the state token, and HOME. The hash is taken
+# judge file, the judge folder, the state token, HOME, and the bar. The hash is taken
 # after the prompts are built, so a hit also means the build would write no
 # paths file.
 CANON_CACHE="$STATE_DIR/$SESSION_ID.canoncache"
 canon_key() {
   # shellcheck disable=SC2016 # a Perl program, not shell
   perl -MTime::HiRes=stat -e 'use strict; use Digest::SHA;
-    my ($lib, $contract, $dir, $token) = @ARGV; my $d = Digest::SHA->new(256);
+    my ($lib, $contract, $dir, $token, $min) = @ARGV; my $d = Digest::SHA->new(256);
     my $base = $contract; $base =~ s/\.contract\.md$//;
     for my $f ("$lib/goal-judge-prompt.sh", "$lib/goal-state.sh", $contract, "$base.owner.md", "$base.paths",
         map { chomp; "$dir/$_.md" } <STDIN>) {
       my @s = stat($f); my $c = "";
       if (@s && open(my $h, "<:raw", $f)) { local $/; $c = <$h> // ""; close $h }
       $d->add($f, "\0", (@s ? sprintf("%.6f", $s[9]) : "-"), "\0", length($c), "\0", $c, "\0") }
-    $d->add($dir, "\0", $token, "\0", $ENV{HOME} // ""); print $d->hexdigest, "\n"' \
-    "$LIB_REAL" "$CONTRACT" "$JUDGE_DIR" "$TOKEN" <<<"$JUDGES" 2>/dev/null || true
+    $d->add($dir, "\0", $token, "\0", $ENV{HOME} // "", "\0", $min); print $d->hexdigest, "\n"' \
+    "$LIB_REAL" "$CONTRACT" "$JUDGE_DIR" "$TOKEN" "$MIN" <<<"$JUDGES" 2>/dev/null || true
 }
 canon_cached() {
   local k="" nc="" cj="" l rs="" want
@@ -463,7 +472,7 @@ else
       rs="$(bash "$__HOOK_LIB_DIR/goal-state.sh" --rubric-sha "$JUDGE_DIR/$id.md" 2>/dev/null)" || continue
       RUBRIC_SHAS="$RUBRIC_SHAS$id $rs
 "
-      p="$(GOAL_STATE_TOKEN="$TOKEN" GOAL_CONTRACT_SHA="$NOW_CONTRACT" GOAL_RUBRIC_SHA="$rs" \
+      p="$(GOAL_STATE_TOKEN="$TOKEN" GOAL_CONTRACT_SHA="$NOW_CONTRACT" GOAL_RUBRIC_SHA="$rs" RUN_GOAL_JUDGE_MIN="$MIN" \
         bash "$__HOOK_LIB_DIR/goal-judge-prompt.sh" "$CONTRACT" "$id" "$JUDGE_DIR" 2>/dev/null)" || continue
       CANON="$(hook_jq -c --arg k "$id" --arg v "$p" '. + {($k): $v}' <<<"$CANON")"
     done <<<"$JUDGES"
@@ -530,7 +539,7 @@ read -r NR_ROUNDS NR_FOCUSED <<<"$(printf '%s\n' "$ROWS" | awk -F'\t' -v nj="${N
   add "this goal used $NR_FOCUSED focused re-judges (a state judged by only some judges); the cap is $FOCUSED (RUN_GOAL_JUDGE_FOCUSED); run a full round instead"
 NR_ROUNDS=$((NR_ROUNDS + UROWS))
 [ "$NR_ROUNDS" -gt "$ROUNDS" ] &&
-  add "this goal used $NR_ROUNDS judging rounds ($UROWS of them unofficial: a judge call without the prompt header, or claude -p/codex exec/ollama run in Bash, whose result holds a verdict); the cap is $ROUNDS (more rounds farm for a lucky score and burn tokens); do not judge again or ask for more rounds: file one task per unmet judge finding (each overseer blocker and open Path to 8 item) in the repo's task backend, after a duplicate search, each with Hypothesis, Measurement, Success, Pivot and Anchor, then write Goal result: partly met (N tasks filed: <ids>) in the retro and continue"
+  add "this goal used $NR_ROUNDS judging rounds ($UROWS of them unofficial: a judge call without the prompt header, or claude -p/codex exec/ollama run in Bash, whose result holds a verdict); the cap is $ROUNDS (more rounds farm for a lucky score and burn tokens); do not judge again or ask for more rounds: file one task per unmet judge finding (each overseer blocker and open Path to $MIN item) in the repo's task backend, after a duplicate search, each with Hypothesis, Measurement, Success, Pivot and Anchor, then write Goal result: partly met (N tasks filed: <ids>) in the retro and continue"
 if [ -n "$PROWS" ]; then
   FIRST_STATE="$(printf '%s\n' "$PROWS" | awk -F'\t' 'NR==1{print $5}')"
   LAST_STATE="$(printf '%s\n' "$PROWS" | awk -F'\t' '{s=$5} END{print s}')"
@@ -596,7 +605,7 @@ if [ -n "$TOKEN" ]; then
     [ "$msg" = 1 ] && add "$id got a SendMessage after launch (a message can steer a judge); run it again with no messages"
     case "$score" in bad | "") add "$id's Score line is not N/10"; continue ;; esac
     if awk -v a="$score" 'BEGIN{exit !(a>10)}'; then add "$id score $score is out of range"; continue; fi
-    SCORES="$SCORES$id $score
+    SCORES="$SCORES$id $score $tid
 "
     case "$ALLOWED" in *" ${model:-?} "*) ;; *) add "$id ran on ${model:-an unknown model}, an expensive model; set its Agent model to a cheap one ($ALLOWED)" ;; esac
     case " $USED_FAMILIES " in *" $model "*) ;; *) USED_FAMILIES="$USED_FAMILIES $model" ;; esac
@@ -633,7 +642,7 @@ if [ -n "$TOKEN" ]; then
     else
       IFS=$'\t' read -r _ OID _ omodel otype omsg otools oprompt <<<"$OROWS"
       canon_o="$(printf '%s\n' "$ROWS" | awk -F'\t' '$1=="J"' | GOAL_STATE_TOKEN="$TOKEN" GOAL_CONTRACT_SHA="$NOW_CONTRACT" \
-        RUN_GOAL_JUDGE_DIR="$JUDGE_DIR" bash "$__HOOK_LIB_DIR/goal-overseer-prompt.sh" "$CONTRACT" - 2>/dev/null || true)"
+        RUN_GOAL_JUDGE_DIR="$JUDGE_DIR" RUN_GOAL_JUDGE_MIN="$MIN" bash "$__HOOK_LIB_DIR/goal-overseer-prompt.sh" "$CONTRACT" - 2>/dev/null || true)"
       got="$(printf '%s' "$oprompt" | hook_jq -Rr '@base64d' 2>/dev/null || true)"
       [ -n "$canon_o" ] && [ "$(printf '%s' "$got" | trimws)" = "$(printf '%s' "$canon_o" | trimws)" ] ||
         add "the overseer's prompt is not the exact output of goal-overseer-prompt.sh for this state"
@@ -648,7 +657,7 @@ if [ -n "$TOKEN" ]; then
   fi
   LOWN=0
   LOWS=""
-  while read -r id score; do
+  while read -r id score tid; do
     [ -n "$id" ] || continue
     eff="$score"; ign=""
     if [ -n "$OID" ]; then
@@ -671,6 +680,14 @@ if [ -n "$TOKEN" ]; then
     fi
     if awk -v a="$eff" -v m="$MIN" 'BEGIN{exit !(a<m)}'; then
       if [ "$eff" = "$score" ]; then msg="$id scored $score/10$ign"; else msg="$id scored $eff/10 after the overseer (judge: $score/10)"; fi
+      # The judge's own score was under the bar, so its report owes a Path to
+      # MIN with at least one list item before the verdict block.
+      if awk -v a="$score" -v m="$MIN" 'BEGIN{exit !(a<m)}'; then
+        promise="$(printf '%s\n' "$ROWS" | awk -F'\t' -v t="$tid" '$1=="J" && $2==t {v = $5} END {print v}' |
+          hook_jq -Rr '@base64d' 2>/dev/null | awk -v min="$MIN" -f "$__HOOK_LIB_DIR/goal-judge-path.awk" || true)"
+        grep -qE '^[[:space:]>*_]*([0-9]+[.)]|[-+*][[:space:]])[^[:alnum:]]*[[:alnum:]]' <<<"${promise#*"Path to $MIN:"}" ||
+          msg="$msg, and its report has no \"Path to $MIN:\" section with a fix list before the verdict block: re-run that judge on the changed work, or ask it in a follow-up what is missing to reach $MIN, so the fix list is not a guess"
+      fi
       LOWN=$((LOWN + 1))
       awk -v a="$eff" -v m="$MIN" -v k="$SLACK" 'BEGIN{exit !(a<m-k)}' && LOWN=$((LOWN + 9))
       LOWS="$LOWS$SEP$msg"
@@ -740,11 +757,11 @@ fi
 LOWLINE="$(printf '%s' "$PROBLEMS" | tr "$SEP" '\n' | grep -E ' scored [0-9.]+/10' | head -1 || true)"
 if [ -n "$LOWLINE" ] && [ "${NEXT#no verdict for the current state}" != "$NEXT" ]; then
   LOWID="${LOWLINE%% scored *}"; LOWID="${LOWID# }"
-  NEXT="focused re-judge: $LOWLINE; fix its blockers and its Path to 8 items in one batch, each with a test that fails first, change the work, and re-judge only $LOWID; run the other judges and the overseer only after it reaches the bar"
+  NEXT="focused re-judge: $LOWLINE; fix its blockers and its Path to $MIN items in one batch, each with a test that fails first, change the work, and re-judge only $LOWID; run the other judges and the overseer only after it reaches the bar"
 fi
 # Rounds used up: never another round, never an ask; file tasks and move on.
 if [ "$NR_ROUNDS" -ge "$ROUNDS" ]; then
-  NEXT="no judging rounds left (cap $ROUNDS): file one task per unmet judge finding (each overseer blocker and open Path to 8 item) in the repo's task backend, after a duplicate search, each with Hypothesis, Measurement, Success, Pivot and Anchor, then write Goal result: partly met (N tasks filed: <ids>) in the retro and continue"
+  NEXT="no judging rounds left (cap $ROUNDS): file one task per unmet judge finding (each overseer blocker and open Path to $MIN item) in the repo's task backend, after a duplicate search, each with Hypothesis, Measurement, Success, Pivot and Anchor, then write Goal result: partly met (N tasks filed: <ids>) in the retro and continue"
 fi
 LIST="$(printf '%s' "$PROBLEMS" | tr "$SEP" '\n' | sed -E 's/^ +//; /^$/d' | awk '{ printf "  %d. %s\n", NR, $0 }')"
 RATE=""

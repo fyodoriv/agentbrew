@@ -94,6 +94,27 @@ check_add "later add with Git options" 2 'git add README.md; git -c color.ui=fal
 check_add "quoted command is data" 0 'echo "git add shot.png"'
 check_add "unrelated command has an image" 0 'git add src/a.ts && echo shot.png'
 
+check_add "image in commit message" 0 'git add src/a.ts && git commit -m "docs: replace diagram.png with svg"'
+check_add "example in PR body" 0 'gh pr create --body "Run git add on the code; screenshot.png is attached in the PR"'
+check_add "quoted baseline with spaces" 0 'git add "e2e/__screenshots__/home page.png"'
+check_add "literal screenshot" 2 'git add shot.png'
+check_add "PR body from stdin" 0 "gh pr create --body-file - <<'BODY'
+git add shot.png
+BODY"
+check_add "add on heredoc opener line" 2 'cat <<EOF && git add shot.png
+text
+EOF'
+check_add "resume after heredoc with unmatched quote" 2 "cat <<EOF
+don't parse this
+EOF
+git add shot.png"
+check_add "queued and tab-indented heredocs" 0 $'cat <<FIRST <<-SECOND\ngit add first.png\nFIRST\n\tgit add second.png\n\tSECOND'
+check_add "here-string does not hide later add" 2 $'cat <<<END\ngit add shot.png\nEND'
+check_add "quoted marker does not hide later add" 2 $'echo "<<END"\ngit add shot.png\nEND'
+check_add "here-string input is data" 0 'git add src/a.ts <<< shot.png'
+check_add "command substitution in expanding body" 2 $'cat <<EOF\n$(git add shot.png)\nEOF'
+check_add "literal substitution in quoted body" 0 $'cat <<"EOF"\n$(git add shot.png)\nEOF'
+
 scratch="$(mktemp -d)" || exit 1
 trap 'rm -rf "$scratch"' EXIT
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE

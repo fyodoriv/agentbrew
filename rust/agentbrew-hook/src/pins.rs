@@ -66,7 +66,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("lib/ci-watch-fail-fast.sh", 0x4cb9ebbec3e154f9),
     ("lib/destructive-command.py", 0x9b589e95e2cd4f28),
     ("lib/gh-pr-body-from-command.sh", 0x9e49a5a3beaa021f),
-    ("lib/git-staging.py", 0x357801daf7658371),
+    ("lib/git-staging.py", 0x67b41f8b1f2a4e82),
     ("lib/goal-bash-scope.pl", 0x3cb88560e3aac303),
     ("lib/goal-judge-path.awk", 0x902e6514f2aa4e2e),
     ("lib/goal-judge-prompt.sh", 0x1faa1a3d995a9b42),

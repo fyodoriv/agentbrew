@@ -862,6 +862,11 @@ and loop bodies. For example, `worker & pid=$!; sleep 3 && kill -0 "$pid"`
 checks that the child is still running. A condition can skip the watch.
 Confirm a PID, lock, or log line before reporting that the child started.
 
+The hook checks `nohup`, `setsid`, `disown` and `coproc` in command
+position, including after `sudo` or `env`. Searches such as `rg -n nohup`
+and lookups such as `command -v setsid` can run without a watch. In
+`rg nohup; wait; setsid job`, the `wait` comes too early to count.
+
 The hook ignores quoted `&` in ordinary arguments, including query strings in
 `agent-browser open "https://example.com/?a=1&b=2"` and
 `x=$(curl -s "https://example.com/?a=1&b=2")`. It checks the commands inside

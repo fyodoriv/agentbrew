@@ -76,13 +76,14 @@ LONG_BLOCKS=$(printf '%s' "$CONTENT" | awk -v max="$MAX_COMMENT_LINES" '
   /^[[:space:]]*(\/\/|#|\/\*|\*\/?|\*)/ { count++; next }
   /^[[:space:]]*$/ { next }
   /^[[:space:]]*(it|describe|test|context)[[:space:]]*\(/ {
-    if (count > max) {
+    if (count > max && shown < 3) {
       print NR ": " count " lines before " $0
+      shown++
     }
     count = 0; next
   }
   { count = 0 }
-' | head -3)
+')
 
 if [ -n "$LONG_BLOCKS" ]; then
   verdict_warn "$HOOK_ID" "Comment Brevity in Tests (IRON LAW): found long comment block(s) in $FILE_PATH:

@@ -213,6 +213,31 @@ describe("plugin commands re-emit the Claude Code plugin copy (#447)", () => {
     hooks: { SessionStart: [{ hooks: [{ type: "command", command: "echo acme-v2-hook" }] }] },
   });
 
+  it.each([
+    "add",
+    "update",
+    "rollback",
+    "remove",
+  ])("refuses %s before a pin change while a publisher owns the output", async (operation) => {
+    f.release("v2.0.0", { "README.md": "changed\n" });
+    if (operation !== "add") await add("--yes");
+    if (operation === "rollback") await run("update", "acme", "v2.0.0", "--yes");
+    const prior = readLock();
+    const owner = join(home, ".agentbrew-native-publication.lock");
+    writeFileSync(owner, "held", { mode: 0o600 });
+    try {
+      if (operation === "add") await add("--yes");
+      else if (operation === "update") await run(operation, "acme", "v2.0.0", "--yes");
+      else await run(operation, "acme");
+      expect(process.exitCode).toBe(1);
+      expect(readLock()).toEqual(prior);
+      expect(readFileSync(owner, "utf8")).toBe("held");
+      expect(staging()).toEqual([]);
+    } finally {
+      rmSync(owner, { force: true });
+    }
+  });
+
   it("add, update, rollback, and remove keep the marketplace copy current", async () => {
     const observe = marketplaceObservation();
     await observe("add", () => run("add", `${f.dir}@v1.0.0`, "--signer", KEY.pub, "--yes"));

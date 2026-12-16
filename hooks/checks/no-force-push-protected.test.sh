@@ -72,6 +72,41 @@ TEST7_EXIT=$(echo "$TEST7_INPUT" | bash "$SCRIPT" 2>/dev/null; echo $?)
 TEST7_EXIT=$(echo "$TEST7_EXIT" | tail -1)
 assert_exit_code "Test 7 (non-force push to main allowed)" 0 "$TEST7_EXIT"
 
+# Exercise both entry points without sending a push to a remote.
+fixture="$(mktemp -d)" || exit 1
+trap 'rm -rf -- "$fixture"' EXIT
+unset GIT_DIR GIT_WORK_TREE
+git init -q --template= -b main "$fixture/protected repo" || exit 1
+git init -q --template= -b topic "$fixture/topic" || exit 1
+cd "$fixture/protected repo" || exit 1
+check_push() {
+  local expected="$1" command input
+  shift
+  printf -v command ' %q' "$@"
+  input="$(jq -cn --arg cmd "git$command" '{tool_name:"Bash",tool_input:{command:$cmd}}')"
+  bash "$SCRIPT" <<<"$input" >/dev/null 2>&1
+  assert_exit_code "hook$command" "$expected" "$?"
+  /bin/bash "${SCRIPT%/*}/../lib/git" --agentbrew-check-only /usr/bin/git "$@" >/dev/null 2>&1
+  assert_exit_code "wrapper$command" "$expected" "$?"
+}
+
+check_push 2 push origin +main
+check_push 2 push origin +HEAD:main
+check_push 2 -C "../protected repo" push -f origin main
+check_push 2 push -uf origin main
+check_push 2 push -fu origin main
+check_push 2 push -f
+check_push 2 push --force origin HEAD
+check_push 2 push origin +HEAD
+check_push 2 push origin topic:refs/heads/develop --force-with-lease
+check_push 2 -C ../topic -C "../protected repo" push -f origin
+check_push 0 -C ../topic push -f origin HEAD
+check_push 0 push -f origin feat/x
+check_push 0 push -f origin main:topic
+check_push 0 push origin +topic main
+check_push 0 push -ofoo origin main
+check_push 0 push origin HEAD
+
 # Report
 echo ""
 echo "no-force-push-protected.sh: $PASS passed, $FAIL failed"

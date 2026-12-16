@@ -1198,6 +1198,8 @@ mod tests {
             ("no-commit-no-verify", "git 'com'mit -n"),
             ("no-force-push-protected", "git push --force origin main"),
             ("no-force-push-protected", "git push -f origin main"),
+            ("no-force-push-protected", "git push origin +HEAD:main"),
+            ("no-force-push-protected", "git -C repo push -uf origin main"),
             ("git-strip-agent-attribution", "git commit -m x"),
             ("no-shell-xtrace", "bash -x run.sh"),
             ("no-shell-xtrace", "set -x"),

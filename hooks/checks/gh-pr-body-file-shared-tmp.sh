@@ -130,6 +130,8 @@ normalize_path() {
 }
 FILE="$(normalize_path "$FILE")"
 HOOK_TMP="$(normalize_path "$HOOK_TMP")"
+# A TMPDIR of `/` must not make every absolute path a temp path.
+[ -n "$HOOK_TMP" ] || HOOK_TMP=/tmp
 
 # BELOW is the part of the path that must hold a unique name.
 case "$FILE" in

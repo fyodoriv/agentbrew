@@ -86,6 +86,7 @@ check "gh pr comment is out of scope" 0 'gh pr comment 12 --body-file "$TMPDIR/p
 check "quoted mention in an echo" 0 "echo 'gh pr edit 12 --body-file \$TMPDIR/pr-body.md'"
 check "mention in a commit message" 0 'git commit -m "docs: gh pr edit --body-file $TMPDIR/pr-body.md is blocked"'
 check "grep -F in a later command" 0 'gh pr edit 12 --add-label bug && git log --oneline | grep -F /tmp/pr-body.md'
+check_in / "a TMPDIR of / does not make every path a temp path" 0 'gh pr create --title x --body-file /Users/me/repo/pr-body.md'
 check_in /tmp/session-8f3a2b1c9d "\$TMPDIR that is one session's own folder" 0 'gh pr edit 12 --body-file "$TMPDIR/pr-body.md"'
 
 input=$(jq -nc '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:"gh pr edit 12 --body-file /tmp/pr-body.md"}}')

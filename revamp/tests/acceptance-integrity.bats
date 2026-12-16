@@ -4691,6 +4691,55 @@ gauge_values() { jq -c -s '[.[] | select(.event == "revamp.gauge") | .properties
   jq -e '[.batch[] | select(.properties.name == "prs_merged_14d")][0].properties.readable == false' "$FIX/curl.body"
 }
 
+gh_limit_fixture() { # gh_store_fixture whose merged-PR list GitHub's per-minute limit refuses $1 times;
+  # the hourly GraphQL budget reads GH_LEFT (default 3900); sleep logs its seconds to $T/slept
+  gh_store_fixture 2
+  echo "$1" >"$T/refusals"; rm -f "$T/slept"
+  stub_gh_prs <<'SH'
+echo "$1 $2" >>"$FIX/gh-calls"
+case "$1 $2" in
+  "pr list") n="$(cat "$FIX/refusals")"
+    if [ "$n" -gt 0 ]; then
+      echo $((n - 1)) >"$FIX/refusals"
+      echo "${GH_REFUSAL:-GraphQL: API rate limit already exceeded for user ID 1.}" >&2; exit 1
+    fi
+    cat "$FIX/gh-prs.json" ;;
+  "run list") cat "$FIX/gh-runs.json" ;;
+  "api rate_limit") echo "${GH_LEFT:-3900}" ;;
+  *) exit 1 ;;
+esac
+SH
+  stub sleep <<<'echo "$1" >>"$FIX/slept"'
+}
+merged_gauges_sent() { # -> readable flags of the three merged-PR gauges in the last send
+  jq -c '[.batch[] | select(.properties.name | IN("prs_merged_14d", "prs_merged_7d", "pr_lead_time_median_h")) | .properties.readable]' "$FIX/curl.body"
+}
+
+@test "GitHub read store: a send waits out GitHub's secondary limit on a merged-PR read and still reads every gauge (#2036)" {
+  gh_limit_fixture 1
+  run_metrics
+  [ "$status" -eq 0 ]; [[ "$output" == *"sent "*" events (HTTP 200)"* ]]
+  [ "$(merged_gauges_sent)" = '[true,true,true]' ]
+  jq -e '[.batch[] | select(.properties.name == "prs_merged_14d")][0].properties.value == 2' "$FIX/curl.body"
+  [ "$(cat "$T/slept")" = 60 ]
+  # the limit refuses every try: 60, 120, 240 s for each list, then unreadable; later gauges do not wait again
+  gh_limit_fixture 99
+  run_metrics
+  [ "$status" -eq 0 ]
+  [ "$(merged_gauges_sent)" = '[false,false,false]' ]
+  [ "$(tr '\n' ' ' <"$T/slept")" = "60 120 240 60 120 240 " ]
+  # an empty hourly budget refills only on the hour: no wait
+  gh_limit_fixture 99
+  GH_LEFT=0 run_metrics
+  [ "$(merged_gauges_sent)" = '[false,false,false]' ]
+  [ ! -e "$T/slept" ]
+  # a failure that is not a rate limit never waits; the next gauge reads the list again
+  gh_limit_fixture 1
+  GH_REFUSAL="error connecting to api.github.com" run_metrics
+  [ "$(merged_gauges_sent)" = '[false,true,true]' ]
+  [ ! -e "$T/slept" ]
+}
+
 @test "GitHub read store: files older than a day are deleted, newer ones stay" {
   gh_store_fixture 2
   export REVAMP_GAUGES='prs_merged_14d|S05|prs|up|1'

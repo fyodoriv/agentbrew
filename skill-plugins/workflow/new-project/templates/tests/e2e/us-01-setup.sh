@@ -7,8 +7,10 @@ root="$(cd "$(dirname "$0")/../.." && pwd)"
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/e2e-setup.XXXXXX")"
 trap 'rm -rf "$scratch"' EXIT
 
+# macOS bsdtar stops reading at the end-of-archive marker. The `cat` reads the rest of the
+# stream, so the writing tar does not fail with "Write error" under pipefail.
 tar -C "$root" --exclude=.git --exclude=node_modules --exclude=.venv --exclude=target \
-  --exclude=private --exclude=.env --exclude=.metrics -cf - . | tar -C "$scratch" -xf -
+  --exclude=private --exclude=.env --exclude=.metrics -cf - . | { tar -C "$scratch" -xf -; cat >/dev/null; }
 # Dummy values for required env keys, so the doctor can pass in the copy.
 [ -f "$scratch/.env.example" ] && sed -E 's/^([A-Z][A-Z0-9_]*)=[^#]*# required/\1=e2e-dummy # required/' \
   "$scratch/.env.example" > "$scratch/.env"

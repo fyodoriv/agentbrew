@@ -187,5 +187,8 @@ Jinja names, such as `{% if PROFILE == 'tool' %}LICENSE{% endif %}`.
 - An existing repo with a Rust core in a subfolder (`engine/Cargo.toml`) needs
   its own `cargo test --manifest-path …` step in `check.sh`; the template only
   detects a root `Cargo.toml`.
+- macOS bsdtar stops reading a `tar -cf - | tar -xf -` stream at the end-of-archive
+  marker, so the writing tar fails with `Write error` under `pipefail`. The US-01
+  e2e copy drains the rest with `cat >/dev/null`; keep that in any such copy.
 - `check-setup.sh` checks structure, not quality. After it passes, read VISION
   and the first user story with the user.

@@ -907,7 +907,11 @@ the hook blocks again.
 ## Retry failed calls before stop
 
 `retry-failed-before-stop` (Stop, opt-in) checks the current user turn
-for unresolved tool failures. A task notice or a compaction summary does
+for unresolved tool failures. An explicit `is_error: true` counts for any tool.
+Only MCP calls (`mcp__` prefix) also count connection errors reported in
+text alone. A successful Bash search can return a log line that says
+“timed out” without triggering a retry.
+A task notice or a compaction summary does
 not start a new turn; `verify-before-completion` uses the same rule, so
 edits before such a row still need a check. A later success or explicit
 user denial resolves an attempt when both calls have the same valid tool name and

@@ -439,7 +439,24 @@ contract, each judge's rubric (its file up to `## Calibration`), and the
 LF line endings and trailing spaces and end-of-file blank lines cut), so any
 other edit by any tool, a space inside a line included, makes the verdicts
 stale, while a trailing-space edit or a commit keeps the state (judging it
-again is a re-roll). Each judge call's prompt must equal the
+again is a re-roll).
+
+Changing a comment can make a verdict stale without fixing the work.
+The Stop hook also compares the code in the current round with earlier
+rounds of the same goal. If the code matches a failed round, the hook
+reports its lowest score and blocks a claim of success. Fix the work
+before spending another round. The same score limits and overseer
+adjustments apply to both rounds.
+
+The `gs3-` token starts with a code hash and ends with the full state hash.
+The code hash skips `//` and `/* … */` comments and unquoted whitespace in
+C-like sources such as TypeScript and Rust. In shell and plain text it
+skips `#` comments and blank lines, trims indentation and keeps spaces
+between arguments. Markdown headings and shebangs still count. This is a
+text comparison. It can misread multiline strings and significant indentation.
+Older tokens have no code hash to compare.
+
+Each judge call's prompt must equal the
 output of `hooks/lib/goal-judge-prompt.sh <contract> <id>` (no added text)
 and must leave `subagent_type` out or set it to `general-purpose` (no
 fork, no custom agent type); the prompt embeds the rubric, so judges never read the

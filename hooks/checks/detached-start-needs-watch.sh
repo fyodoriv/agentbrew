@@ -39,10 +39,15 @@ CMD="$(json_get "$INPUT" '.tool_input.command')"
 # Heredoc bodies and quoted strings are text, so drop them before the detach match: this
 # keeps a PR body or commit message that mentions `nohup … &` from being blocked.
 # The rest of a `<<EOF` line stays code; `<<<` is a here-string, not a heredoc.
-# A quote opens only at a word start ("don't" is no quote).
-TEXTLESS="$(perl -0777 -pe 's/(?<!<)<<(?!<)-?[ \t]*([\x27"]?)(\w+)\1([^\n]*\n)(?:.*?\n)??[ \t]*\2[ \t]*(?=\n|\z)/$3/sg; s/(?<![\w\\])\x27[^\x27]*\x27/Q/g; s/(?<![\w\\])"(?:\\.|[^"\\])*"/Q/g' <<<"$CMD")"
-# Fail closed: drop text only when every command in the line is a known data-only command.
-# Any other first word (a shell, an interpreter, a path, a quoted or $VAR name) may run the text as code.
+# Keep apostrophes in words ("don't"), but recognize attached options like -F'&'.
+# Mark double quotes that hide a substitution so we still inspect the original code.
+# shellcheck disable=SC2016 # Perl code, not shell
+TEXTLESS="$(perl -0777 -pe '
+  s/(?<!<)<<(?!<)-?[ \t]*([\x27"]?)(\w+)\1([^\n]*\n)(?:.*?\n)??[ \t]*\2[ \t]*(?=\n|\z)/$3/sg;
+  s{(?:(?<![\w\\])|(?<=\s-[a-zA-Z]))(\x27[^\x27]*\x27|"(?:\\.|[^"\\])*")}
+   {substr($1, 0, 1) eq q{"} && index($1, q{$(}) >= 0 ? "Q_SUBST" : "Q"}ge;
+' <<<"$CMD")"
+# Heredocs need a known data-only command. Quoted arguments also allow ordinary programs.
 # git and gh pass only with these subcommands: others (rebase -x, config alias, extension) run text.
 SAFE_CMDS=" echo printf cat ls cd pwd tee mkdir touch cp mv rm head tail wc cut tr diff test [ true false basename dirname date sleep kill wait pgrep curl grep rg sort uniq jq sed "
 # An interpreter reading its script from stdin (`python3 - <<'EOF'`) gets the heredoc as its own
@@ -51,6 +56,20 @@ STDIN_INTERP=" python python3 node perl ruby "
 SAFE_GIT=" commit add status log show diff push fetch pull switch checkout branch "
 SAFE_GH=" pr issue run repo api "
 split_segs() { sed -E 's/&&|\|\|/\n/g; s/[;&|(){}!]/\n/g'; }
+# For quoted arguments only, ordinary program names can take data. Keep code
+# for shells, wrappers, dynamic command names and tools that run argument text.
+# Never use this exception to decide whether a heredoc target can be executed.
+ordinary_program() {
+  # Wrappers can forward shell options, e.g. docker exec box sh -c '...'.
+  [[ "$2" =~ [[:space:]](-[a-zA-Z]*c|--command|--eval)([[:space:]=]|$) ]] && return 1
+  case "$1" in
+    Q*|*[!a-zA-Z0-9_.-]*|.|*sh|eval|source|exec|command|builtin|env|sudo|su|doas|xargs) return 1 ;;
+    tmux|screen|parallel|watch|find|timeout|nice|time|nohup|setsid|disown|coproc) return 1 ;;
+    python*|node*|perl|ruby|php|lua|deno|bun|if|then|else|elif|while|until|do) return 1 ;;
+    awk|gawk|mawk) grep -qE 'system[[:space:]]*\(|\|' <<<"$CMD" && return 1 ;;
+  esac
+  return 0
+}
 # One command of the line, with its text already dropped: 0 when it is data-only.
 seg_is_data() {
   local seg="$1" word sub
@@ -78,7 +97,11 @@ seg_is_data() {
     gh) case "$SAFE_GH" in *" $sub "*) ;; *) return 1 ;; esac ;;
     *) case "$SAFE_CMDS" in
          *" $word "*) ;;
-         *) case "$STDIN_INTERP" in *" $word "*) [ "$sub" = - ] || return 1 ;; *) return 1 ;; esac ;;
+         *) case "$STDIN_INTERP" in
+              *" $word "*) [ "$sub" = - ] || return 1 ;;
+              *) [ "${2:-}" = arguments ] || return 1
+                 ordinary_program "$word" "$seg" || return 1 ;;
+            esac ;;
        esac ;;
   esac
   return 0
@@ -116,10 +139,17 @@ case "$CMD" in *"<<"*)
   ;;
 esac
 text_is_data() {
-  grep -qE '\$\(|`' <<<"$DOCLESS" && return 1
-  local seg
+  local seg mode=strict
+  [[ "$DOCLESS" == *'`'* || "$TEXTLESS" == *Q_SUBST* ]] && return 1
+  # Visible substitutions are separate segments. Keep the strict heredoc
+  # rules and inspect any expansions that the heredoc removal could hide.
+  if [[ "$CMD" == *'<<'* ]]; then
+    [[ "$DOCLESS" == *'$('* ]] && return 1
+  elif [[ "$CMD" == *'&'* ]]; then
+    mode=arguments
+  fi
   while IFS= read -r seg; do
-    seg_is_data "$seg" || return 1
+    seg_is_data "$seg" "$mode" || return 1
   done < <(split_segs <<<"$TEXTLESS")
   return 0
 }

@@ -45,7 +45,7 @@ CMD="$(json_get "$INPUT" '.tool_input.command')"
 TEXTLESS="$(perl -0777 -pe '
   s/(?<!<)<<(?!<)-?[ \t]*([\x27"]?)(\w+)\1([^\n]*\n)(?:.*?\n)??[ \t]*\2[ \t]*(?=\n|\z)/$3/sg;
   s{(?:(?<![\w\\])|(?<=\s-[a-zA-Z]))(\x27[^\x27]*\x27|"(?:\\.|[^"\\])*")}
-   {substr($1, 0, 1) eq q{"} && index($1, q{$(}) >= 0 ? "Q_SUBST" : "Q"}ge;
+   {substr($1, 0, 1) eq q{"} && $1 =~ /\$\(|`/ ? "Q_SUBST" : "Q"}ge;
 ' <<<"$CMD")"
 # Heredocs need a known data-only command. Quoted arguments also allow ordinary programs.
 # git and gh pass only with these subcommands: others (rebase -x, config alias, extension) run text.
@@ -84,14 +84,14 @@ seg_is_data() {
   word="${seg%%[[:space:]]*}"
   # sed's `e` command and `s///e` flag run the pattern space as shell code.
   [ "$word" = sed ] && grep -qE "/[gpIiMm0-9w]*e|(^|[0-9\$/;{[:space:]'\"])e([[:space:]'\";]|$)" <<<"$CMD" && return 1
-  # git and gh options that may name a program (--upload-pack, --receive-pack, --exec and their
-  # prefixes, -x, `--` to git).
-  if [ "$word" = git ] || [ "$word" = gh ]; then
+  sub="$(awk '{print $2}' <<<"$seg")"
+  # Git and gh repo clone can pass options that run a program. Other gh
+  # commands use the same prefixes for data options like --repo and --raw-field.
+  if [ "$word" = git ] || { [ "$word" = gh ] && [ "$sub" = repo ]; }; then
     grep -qE -- '[[:space:]]--(u|r|e)[[:alpha:]-]*|(^|[[:space:]])-[[:alpha:]]*x([=[:space:]]|$)|[[:space:]]--([[:space:]]|$)' <<<"$seg" && return 1
   fi
   # rg --pre runs a program on each file.
   [ "$word" = rg ] && grep -qE -- '(^|[[:space:]])--pre' <<<"$seg" && return 1
-  sub="$(awk '{print $2}' <<<"$seg")"
   case "$word" in
     git) case "$SAFE_GIT" in *" $sub "*) ;; *) return 1 ;; esac ;;
     gh) case "$SAFE_GH" in *" $sub "*) ;; *) return 1 ;; esac ;;
@@ -140,11 +140,12 @@ case "$CMD" in *"<<"*)
 esac
 text_is_data() {
   local seg mode=strict
-  [[ "$DOCLESS" == *'`'* || "$TEXTLESS" == *Q_SUBST* ]] && return 1
+  # Single quotes make backticks literal. Double-quoted substitutions leave Q_SUBST.
+  [[ "$TEXTLESS" == *'`'* || "$TEXTLESS" == *Q_SUBST* ]] && return 1
   # Visible substitutions are separate segments. Keep the strict heredoc
   # rules and inspect any expansions that the heredoc removal could hide.
   if [[ "$CMD" == *'<<'* ]]; then
-    [[ "$DOCLESS" == *'$('* ]] && return 1
+    [[ "$DOCLESS" == *'$('* || "$DOCLESS" == *'`'* ]] && return 1
   elif [[ "$CMD" == *'&'* ]]; then
     mode=arguments
   fi

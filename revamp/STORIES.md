@@ -168,6 +168,14 @@ Rerun both modes before each M6, M7 and M8 deletion batch, because S23 allows at
 
 An agent that is not installed, needs a login or lacks a feature gets a `fail` row. The evidence file names the reason on a `why:` line. Such an agent is never skipped. The check reads the tool list once, so a streamed list works; an empty list gives every agent a `fail` row with a `why: tool-list` line. Commit the matrix rows. The evidence files stay on this Mac.
 
+The same run also writes the task skills line that replace-list rows X02 to X04 read: `revamp-tool-check: <agent> tasks <revision> pass`.
+
+- The `tasks` check looks for every skill folder of the tasks.md checkout (`skills/*/SKILL.md`) in the agent's skills. It reads them as it does for `handoff` and `analyze`. It asks Orca for its list once and aider for its prompt once.
+- An agent that lacks a skill gets a `fail` line and a `why: tasks` line. That line names each missing skill and the reason for the first one.
+- A checkout with no skill folder fails. An agent that is not installed fails with that reason.
+- The `tasks` line does not change the agent's S22 row or the exit status, because `data/agent-tools.txt` does not list it. The summary line of the run ends with `task skills pass` or `task skills fail`.
+- X02 to X04 also need the agent's newest row to pass. So fix a red S22 tool first, then install the missing task skills and run the check again.
+
 ## Dotfiles rollback without scripts
 
 The Mac rollback re-applies the tagged dotfiles with `chezmoi apply --exclude=scripts`. A plain `chezmoi apply` also runs the `run_onchange` scripts, so it would install or change things before the package check. `check_chezmoi_rollback_no_scripts` proves the flag in a scratch tree: the drifted managed file comes back and the sentinel script does not run. Its control, the same tree applied without the flag, must run the script; if it does not, the check is incomplete. The arguments come from `REVAMP_CHEZMOI_ROLLBACK_ARGS`; set it empty and the check is red.
@@ -247,7 +255,7 @@ Each is built by its milestone; until then the row is red.
 - X13: `dotfiles/bin/dotfiles-defaults-reapply` applies the managed defaults again only after a macOS major upgrade (`REVAMP_DEFAULTS_REAPPLY`). That run must write every managed key with its type, value and host, and leave out the keys in the owner's skip list (`DOTFILES_MACOS_DEFAULTS_SKIP`). The parity tests change one write value at a time for boolean, integer, float and string defaults. Each failure must identify the affected key. A minor update and a second run on the same version must write nothing. The Dock keeps the folder tiles `bin/setup-dock` adds today (`REVAMP_DOCK_FOLDERS`).
 - X13 undo: `defaults_record` and `defaults_restore` give a key-level undo. The snapshot stops when a key cannot be read (it never records a guess of absent). The restore fails when one write fails or a key comes back with another type; arrays and dictionaries keep their type.
 - X01: M8 calls `git_maintenance_record` first, then registers each repo with `git_maintenance_add <record> <repo>`, which notes the registration as its own. `git_maintenance_undo` removes only those registrations and the scheduler M8 added; a repo registered later by someone else stays. The scheduler plist needs an hourly trigger (`StartCalendarInterval` or `StartInterval`), and launchd must run the same arguments the plist holds.
-- X02 to X04: every `tasks.md/skills/*/SKILL.md` has a name, a description and at least 3 lines of steps; each of the seven agents has a `revamp-tool-check: <agent> tasks <revision> pass` line in its agent-matrix evidence file; a skill runs a `gh issue` command at the start of a line; and `gh` is at least the version in `data/gh-pin.txt`.
+- X02 to X04: every `tasks.md/skills/*/SKILL.md` has a name, a description and at least 3 lines of steps; each of the seven agents has a `revamp-tool-check: <agent> tasks <revision> pass` line in its agent-matrix evidence file, written by `bash revamp/agent-check.sh` ([Seven-agent check](#seven-agent-check)); a skill runs a `gh issue` command at the start of a line; and `gh` is at least the version in `data/gh-pin.txt`.
 - X09: `careerbrew backup create` must run `restic backup` (`REVAMP_BACKUP_CMD`). The check runs it in a scratch home with a recording `restic`.
 - X12: `new-project/scripts/scaffold.sh` must call `copier copy`. The check runs it with a recording `copier`.
 - X17: `dotfiles-doctor --module chezmoi --json` must run `chezmoi verify` and report its failure (`REVAMP_DOCTOR_CMD`).

@@ -6172,7 +6172,7 @@ SH
   # the task skills are no S22 tool: the agent's own row still passes
   [ "$status" -eq 0 ]; [[ "$output" == *"claude-code: pass (1 of 1 tools pass), task skills fail"* ]]
   grep -qxF "revamp-agent-check: claude-code $rev pass" "$ev"
-  [ "$(agent_envs_passing)" = 1 ]
+  [ "$(AGENT_TOOLS="$T/tools" agent_envs_passing)" = 1 ]
   grep -qxF "revamp-tool-check: claude-code tasks $rev fail" "$ev"
   grep -qxF "why: tasks 1 of 2 tasks.md skills are not in the agent's skills (task-ops): no valid task-ops skill in the agent's skills folder" "$ev"
   [ "$(grep -c '^revamp-tool-check: claude-code tasks ' "$ev")" = 1 ]

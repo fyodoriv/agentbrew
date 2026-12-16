@@ -189,7 +189,12 @@ expect "a later Stop still allows" 0 "$(run ok)"
 
 goal low "Goal result: met (3/3 met)"; panel low 9 7 10
 expect "one judge under 8 blocks" 2 "$(run low)"
-expect "a lower minimum is honored" 0 "$(run low RUN_GOAL_JUDGE_MIN=7)"
+# The prompts carry the bar ("Path to <min>:"), so set it for the whole session.
+export RUN_GOAL_JUDGE_MIN=7
+goal low7 "Goal result: met (3/3 met)"; panel low7 9 7 10
+expect "a lower minimum is honored" 0 "$(run low7)"
+unset RUN_GOAL_JUDGE_MIN
+check "a bar changed after judging makes the judge prompts stale" grep -q "not the exact output" <(run_out low RUN_GOAL_JUDGE_MIN=7)
 # The owner's 8, 8, 7 bar: one judge may sit one point under the minimum.
 goal s887 "Goal result: met (3/3 met)"; panel s887 8 8 7
 expect "8, 8, 7 allows with the default slack" 0 "$(run s887 RUN_GOAL_JUDGE_SLACK=1)"
@@ -326,6 +331,54 @@ goal otl2 "Goal result: met (3/3 met)"
 judge otl2 ja 9 sonnet; judge otl2 jb 6 haiku; judge otl2 jc 9 haiku
 OUSAGE=$'\n<usage><tool_uses>4</tool_uses></usage>' oversee otl2 sonnet 9 8 9
 expect "an overseer that ran tools can raise a score" 0 "$(run otl2 RUN_GOAL_JUDGE_SLACK=1)"
+}
+
+# Issue #1404: a judge under the bar always leaves a Path to <min>; bold list
+# items stay in the quoted promise; the heading follows RUN_GOAL_JUDGE_MIN.
+group_pathbar() {
+goal np "Goal result: met (3/3 met)"; panel np 9 6 9
+out="$(run_out np RUN_GOAL_JUDGE_SLACK=1)"
+expect "pathbar: a low verdict with no Path to 8 blocks" 2 "$(run np RUN_GOAL_JUDGE_SLACK=1)"
+check "pathbar: a low verdict with no Path to 8 says re-run that judge" grep -q 'jb scored 6/10, and its report has no "Path to 8:" section.*re-run that judge' <<<"$out"
+check "pathbar: a judge at or over the bar owes no Path to 8" bash -c '! grep -qE "j[ac] scored" <<<"$1"' _ "$out"
+goal npe "Goal result: met (3/3 met)"
+REPORT=$'Findings.\n\n**Path to 8:**\n' panel npe 9 6 9
+check "pathbar: an empty Path to 8 heading says re-run that judge" grep -q 'jb scored 6/10, and its report has no "Path to 8:" section.*re-run that judge' <(run_out npe RUN_GOAL_JUDGE_SLACK=1)
+goal npo "Goal result: met (3/3 met)"
+REPORT=$'Findings.\n\nPath to 8:\n1. fix the parser; check: run x, shows 0 failed' panel npo 9 6 9
+out="$(run_out npo RUN_GOAL_JUDGE_SLACK=1)"
+check "pathbar: a low verdict with a Path to 8 list still blocks on its score" grep -q 'jb scored 6/10' <<<"$out"
+check "pathbar: a low verdict with a Path to 8 list is not sent back for it" bash -c '! grep -q "re-run that judge" <<<"$1"' _ "$out"
+# The 8, 8, 7 pass rule: a passing round needs no promise for a next round.
+goal np887 "Goal result: met (3/3 met)"; panel np887 8 8 7
+expect "pathbar: 8, 8, 7 with no Path to 8 still allows under the slack" 0 "$(run np887 RUN_GOAL_JUDGE_SLACK=1)"
+# Bold list items do not cut the quoted promise.
+goal npb "Goal result: met (3/3 met)"
+REPORT=$'Findings.\n\n**Path to 8:**\n**1. Fix the parser.** Check: run x\n- **High:** the lexer\n**2. Fix the doc.** Check: run d' panel npb 9 6 9
+check "pathbar: bold list items count as a Path to 8 list" bash -c '! grep -q "re-run that judge" <<<"$1"' _ "$(run_out npb RUN_GOAL_JUDGE_SLACK=1)"
+echo "v2" >"$ROOT/work-npb/app.txt"; judge npb ja 9; judge npb jb 8; judge npb jc 9
+op="$(GOAL_STATE_TOKEN="$(token npb)" bash "$OVERSEER_SH" "$RUN_GOAL_STATE_DIR/npb.contract.md" "$ROOT/npb.jsonl")"
+check "pathbar: a bold item stays in the quoted promise" grep -q '^- \*\*High:\*\* the lexer' <<<"$op"
+check "pathbar: the item after a bold item stays in the quoted promise" grep -q '^\*\*2\. Fix the doc\.\*\* Check: run d' <<<"$op"
+# A bar of 7: the prompts, the promise, and the hook all say Path to 7.
+export RUN_GOAL_JUDGE_MIN=7
+goal m7 "Goal result: met (3/3 met)"
+p7="$(prompt m7 ja)"
+check "pathbar: with a bar of 7 the judge prompt asks for Path to 7" grep -q 'When your score is under 7, end the report (before the verdict block) with a section headed "Path to 7:"' <<<"$p7"
+check "pathbar: with a bar of 7 the judge prompt does not ask for Path to 8" bash -c '! grep -q "Path to 8" <<<"$1"' _ "$p7"
+REPORT=$'Findings.\n\nPath to 7:\n1. fix the lexer; check: run y' panel m7 9 6 9
+out="$(run_out m7)"
+check "pathbar: with a bar of 7 a 6 still blocks" grep -q "jb scored 6/10" <<<"$out"
+check "pathbar: with a bar of 7 a Path to 7 list is enough" bash -c '! grep -q "re-run that judge" <<<"$1"' _ "$out"
+check "pathbar: with a bar of 7 the judge prompts still match" bash -c '! grep -q "not the exact output" <<<"$1"' _ "$out"
+echo "v2" >"$ROOT/work-m7/app.txt"; judge m7 ja 9; judge m7 jb 8; judge m7 jc 9
+op="$(GOAL_STATE_TOKEN="$(token m7)" bash "$OVERSEER_SH" "$RUN_GOAL_STATE_DIR/m7.contract.md" "$ROOT/m7.jsonl")"
+check "pathbar: with a bar of 7 the overseer quotes the Path to 7 promise" grep -q '^1\. fix the lexer; check: run y' <<<"$op"
+check "pathbar: with a bar of 7 the overseer holds judges to Path to 7" grep -q 'Hold each judge to its earlier Path to 7 (below)' <<<"$op"
+goal m7b "Goal result: met (3/3 met)"
+REPORT=$'Findings.\n\nPath to 8:\n1. fix the lexer; check: run y' panel m7b 9 5 9
+check "pathbar: with a bar of 7 a Path to 8 heading does not count" grep -q 'jb scored 5/10, and its report has no "Path to 7:" section' <(run_out m7b RUN_GOAL_JUDGE_SLACK=1)
+unset RUN_GOAL_JUDGE_MIN
 }
 
 group_freeze() {
@@ -1165,7 +1218,7 @@ check "the block says the judge prompts are not exact" grep -q "ja's prompt is n
 unset RUN_GOAL_STATE_RACY
 }
 
-ALL_GROUPS="retro scores promise freeze rerolls rounds verdicts models background round4 round6 round9 giveup round10 round13 codex goalend cache"
+ALL_GROUPS="retro scores promise pathbar freeze rerolls rounds verdicts models background round4 round6 round9 giveup round10 round13 codex goalend cache"
 
 run_group() { # name; call in a subshell: it sets ROOT and the exported folders
   GROUP="$1"; ROOT="$BASE/$1"; PASS=0; FAIL=0; FAIL_DETAILS=()

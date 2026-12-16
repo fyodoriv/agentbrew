@@ -500,7 +500,10 @@ verdict. A plain criterion such as "At least 3 judges read the README" stays
 in the prompt. After the judges, one overseer Agent call per state must run, on a
 family other than the runner's, with the exact output of
 `goal-overseer-prompt.sh` (it quotes each judge's report from the
-transcript). When one judge call repeats the same verdict, the prompt keeps
+transcript, and each judge's earlier "Path to <min>:" promise, where
+`<min>` is `RUN_GOAL_JUDGE_MIN`). A judge whose own score fails the round
+and whose report has no "Path to <min>:" section with a list item gets a
+"re-run that judge" note on its score line. When one judge call repeats the same verdict, the prompt keeps
 the copy with the most report text. The first verdict still sets the score.
 To print the prompt, pass the contract path and either a transcript path or
 `-` for report rows on stdin. Its `Ruling <judge>: N/10` lines set each

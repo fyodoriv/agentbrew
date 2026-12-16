@@ -1271,6 +1271,9 @@ later step, one hook at a time.
 
 `agentbrew-hook bench --fixtures --json` times every hook and prints the
 median. Story S10 reads its `median_ms` and needs it under 10 ms.
+S10 runs the bench with `--max-load 4`. It reports incomplete, not red or
+green, when the bench exits 75 or when `load_1m_after` is above 4. So a
+median taken on a busy machine never decides S10.
 
 ```bash
 agentbrew-hook bench --fixtures --json | jq '.median_ms'

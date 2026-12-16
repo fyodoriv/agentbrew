@@ -2,14 +2,14 @@
 # agentbrew/hooks/lib/goal-state.sh
 #
 # Prints the state token a goal judge verdict must carry, for example
-# `gs2-3f9a0c41d2e8b7a6`. goal-judges-before-stop recomputes it at Stop, so a
+# `gs3-3f9a0c41d2e8b7a6aa11bb22cc33dd44`. goal-judges-before-stop recomputes it at Stop, so a
 # verdict counts only for the exact state it judged.
 #
 # Usage: bash goal-state.sh <contract path> [judge dir]
 #        bash goal-state.sh --rubric-sha <judge file>   (16 hex of the rubric)
 #        bash goal-state.sh --file-sha <file>           (16 hex of the file)
 #
-# The token is a SHA-256 over:
+# The first half identifies the code across rounds. The full token covers:
 #   - the contract file (so its `Judges:` and `Judged paths:` lines are frozen),
 #   - each contract judge's rubric: its file up to the `## Calibration`
 #     heading (calibration notes may be added at any time),
@@ -205,7 +205,7 @@ done <<<"$PATHS"
 
 # Hash cache (issue #1409): one file per judged path beside the contract
 # (session scope; it lives as long as the contract). Each line keeps one
-# file's normalized content hash with its size, mtime, ctime, inode, and
+# file's full and code hashes with its size, mtime, ctime, inode, and
 # mode bit. A file whose stat matches reuses the hash; any write changes
 # its mtime and ctime, so it is read again. Like git's racy-clean rule, a
 # file written less than RUN_GOAL_STATE_RACY seconds (default 2) before it
@@ -213,44 +213,57 @@ done <<<"$PATHS"
 # hide. The token is the same with or without the cache.
 RACY="${RUN_GOAL_STATE_RACY:-2}"
 case "$RACY" in "" | *[!0-9.]*) RACY=2 ;; esac
-WS_HASH='use strict; use Digest::SHA; use Time::HiRes ();
+# Cache both views together. A legacy entry lacks the code hash and misses.
+IFS= read -r -d '' WS_HASH <<'PERL' || true
+use strict; use Digest::SHA; use Time::HiRes ();
 my ($cache, $racy) = @ARGV; my (%old, %new); my $changed = 0;
 if ($cache ne "" && open(my $c, "<", $cache)) {
   while (my $l = <$c>) { chomp $l; my @f = split /\t/, $l, -1;
-    $old{$f[0]} = [join("\t", @f[1..5]), $f[6]] if @f == 7; }
+    $old{$f[0]} = [join("\t", @f[1..5]), $f[6], $f[7]] if @f == 8; }
   close $c; }
-local $/ = "\0"; my $d = Digest::SHA->new(256);
+local $/ = "\0"; my $d = Digest::SHA->new(256); my $code = Digest::SHA->new(256);
 while (my $f = <STDIN>) { chomp $f;
   if (-d $f) { $d->add($f, "\0dir\n"); next; }
   next unless -f $f; my $x = (-x $f ? "x" : "-");
   my @s = Time::HiRes::stat($f); my $now = Time::HiRes::time();
   my $k = @s ? join("\t", $s[7], sprintf("%.6f", $s[9]), sprintf("%.6f", $s[10]), $s[1], $x) : "";
-  my $o = $old{$f}; my $sum;
-  if ($k ne "" && $o && $o->[0] eq $k) { $sum = $o->[1]; }
+  my $o = $old{$f}; my ($sum, $body);
+  if ($k ne "" && $o && $o->[0] eq $k) { ($sum, $body) = @$o[1,2]; }
   else { open(my $h, "<:raw", $f) or next;
     my $c = do { local $/; <$h> }; close $h;
     $c =~ s/\r\n?/\n/g; $c =~ s/[ \t]+$//mg; $c =~ s/\s+\z//;
-    $sum = Digest::SHA::sha256_hex($c); $changed = 1; }
-  $new{$f} = "$k\t$sum" if $k ne "" && $f !~ /[\t\n]/ && $now - $s[9] > $racy && $now - $s[10] > $racy;
+    $sum = Digest::SHA::sha256_hex($c); $changed = 1;
+    unless ($c =~ /\0/) {
+      # Skip quoted strings. Keep shebangs, Markdown headings and shell
+      # argument boundaries. Only treat slash comments as such in C-like files.
+      my $quoted = qr/"(?:[^"\\\n]++|\\.)*+"|'(?:[^'\\\n]++|\\.)*+'|`(?:[^`\\\n]++|\\.)*+`/;
+      if ($f =~ /\.(?:[cm]?[jt]sx?|rs|go|c|cpp|h|java)$/i) {
+        $c =~ s{$quoted(*SKIP)(*F)|//[^\n]*|/\*.*?\*/|\s+}{}gs;
+      } elsif ($f !~ /\.(?:md|mdx|markdown)$/i) {
+        $c =~ s{$quoted(*SKIP)(*F)|(?<!\S)\#(?!\!)[^\n]*}{}g;
+      }
+      $c =~ s/^[ \t]+|[ \t]+$//mg;
+      $c =~ s/^\n//mg;
+      $c =~ s/\n+\z//;
+      $c =~ s/$quoted(*SKIP)(*F)|[ \t]+/ /g;
+    }
+    $body = length $c ? Digest::SHA::sha256_hex($c) : "";
+  }
+  $new{$f} = "$k\t$sum\t$body" if $k ne "" && $f !~ /[\t\n]/ && $now - $s[9] > $racy && $now - $s[10] > $racy;
+  $code->add($f, "\0", $x, $body, "\n") if length $body;
   $d->add($f, "\0", $x, $sum, "\n"); }
-print $d->hexdigest, "\n";
+print $d->hexdigest, " ", $code->hexdigest, "\n";
 if ($cache ne "" && ($changed || keys(%new) != keys(%old))) {
   my $tmp = "$cache.tmp.$$";
   if (open(my $w, ">", $tmp)) { print $w map { "$_\t$new{$_}\n" } sort keys %new;
-    close($w) && rename($tmp, $cache) or unlink $tmp; } }'
+    close($w) && rename($tmp, $cache) or unlink $tmp; } }
+PERL
 # path -> its cache file, or nothing for a contract without the session name.
 cache_for() { [ "${CONTRACT%.contract.md}" != "$CONTRACT" ] || return 0
   printf '%s.statecache-%s' "${CONTRACT%.contract.md}" "$(printf '%s' "$1" | cksum | cut -d' ' -f1)"; }
-{
-  printf 'contract\n'; cat "$CONTRACT"
-  n=0
-  while IFS= read -r id; do
-    printf '\njudge %s\n' "$id"
-    printf '%s' "${RUBRICS[$n]}"; n=$((n + 1))
-  done <<<"$JUDGES"
+HASHES="$(
   while IFS= read -r p; do
     p="${p/#\~/$HOME}"
-    printf '\npath %s\n' "$p"
     if [ -d "$p" ] && git -C "$p" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
       # Tracked, untracked, and ignored files (an ignored folder counts by
       # name only: node_modules is too big to hash on every Stop).
@@ -260,4 +273,14 @@ cache_for() { [ "${CONTRACT%.contract.md}" != "$CONTRACT" ] || return 0
       find "$p" -type f -not -path '*/.git/*' -print0 2>/dev/null | LC_ALL=C sort -z | perl -e "$WS_HASH" "$(cache_for "$p")" "$RACY"
     fi
   done <<<"$PATHS"
-} | sha16 gs2-
+)" || exit 2
+CODE="$(printf '%s\n' "$HASHES" | cut -d' ' -f2 | sha16)" || exit 2
+{
+  printf 'contract\n'; cat "$CONTRACT"
+  n=0
+  while IFS= read -r id; do
+    printf '\njudge %s\n' "$id"
+    printf '%s' "${RUBRICS[$n]}"; n=$((n + 1))
+  done <<<"$JUDGES"
+  printf '\npaths\n%s\n%s\n' "$PATHS" "$HASHES"
+} | sha16 "gs3-$CODE"

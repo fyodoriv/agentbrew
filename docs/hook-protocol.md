@@ -184,16 +184,23 @@ copies of Orca's real layout.
 
 ## Runtime contract
 
-The `no-destructive-commands` check reads the first direct Bash command
-on the first line. It refuses `git stash drop`, `git stash clear`,
+The `no-destructive-commands` check reads each literal Bash command in
+a chain, including commands after `&&`, `||`, `;`, `|`, and newlines.
+It skips leading variable assignments and the wrappers `sudo`, `command`,
+`env`, and `exec`. For example, it blocks `cd repo && git stash drop`
+and allows `cd repo && git stash list`. Quoted separators, comments,
+and here-document bodies do not start new commands.
+
+It refuses `git stash drop`, `git stash clear`,
 `gh repo delete`, and `gh pr merge` with the administrator option enabled.
 Git shares stashes across linked worktrees. The check uses Python 3 to
 read literal command words and arguments without executing them. Ordinary
-merges and read-only GitHub operations stay available. Shell wrappers, expansions, and later commands are
-outside this check. The GitHub CLI check also leaves shell redirections alone.
+merges and read-only GitHub operations stay available. The check does
+not resolve shell expansions or interpret scripts passed as arguments.
+The GitHub CLI check leaves commands with redirections alone.
 
 Use `npm pack --dry-run` to inspect the package. The hook refuses a
-direct leading `npm publish`, including when it has a dry-run option.
+direct `npm publish`, including when it has a dry-run option.
 The owner publishes through the [documented release process](ci.md).
 The npm check applies when `publish` immediately follows the executable.
 

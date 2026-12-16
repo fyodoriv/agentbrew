@@ -298,7 +298,15 @@ fn a_command_a_hook_may_stop_reaches_its_script() {
         ("pr-merge-preflight", &["gh pr merge 5", "g\\h p'r' merge 5"]),
         (
             "no-destructive-commands",
-            &["rm -rf build", "rm -v -f build", "git stash drop", "gh repo delete x", "npm publish", "gh pr merge 5 --admin"],
+            &[
+                "rm -rf build",
+                "rm -v -f build",
+                "git stash drop",
+                "gh repo delete x",
+                "npm publish",
+                "gh pr merge 5 --admin",
+                "cd repo && env FOO=1 git stash drop",
+            ],
         ),
         ("no-home-crawl", &["rg needle ~", "cd x && find / -name y", "grep -r x ~"]),
         ("no-cross-workspace-publish", &["git push origin x", "gh pr create", "gh repo fork"]),

@@ -6139,6 +6139,114 @@ SH
   AGENT_ENVS=(aider); [ "$(agent_envs_passing)" = 0 ]
 }
 
+task_skill() { # folder name...: a real skill of that name in the folder
+  local d="$1" s; shift
+  for s in "$@"; do
+    mkdir -p "$d/$s"
+    printf -- '---\nname: %s\ndescription: fixture for %s\n---\n\n1. List the tasks of %s:\n\n   gh issue list --label tasks.md\n\n2. Claim one.\n3. Close it.\n' \
+      "$s" "$s" "$s" >"$d/$s/SKILL.md"
+  done
+}
+
+@test "agent check: the tasks line passes only when the agent reads every tasks.md skill (X02 to X04)" {
+  local rev ev
+  rev="$(git -C "$AGENTBREW" rev-parse HEAD)"
+  ev="$T/home/.local/state/revamp/agent-matrix/claude-code-2026-12-05.txt"
+  printf 'env\tresult\tdate\trevision\tevidence\n' >"$REVAMP_AGENT_MATRIX"
+  export REVAMP_AGENT_TOOLS="$T/tools" REVAMP_TODAY=2026-12-05
+  echo skills >"$T/tools"
+  task_skill "$T/apps/tooling/tasks.md/skills" next-task task-ops
+  task_skill "$T/home/.claude/skills" next-task task-ops
+  stub claude <<'SH'
+case "$1" in --version) echo 1.0 ;; *) exit 1 ;; esac
+SH
+  # positive: the agent reads every task skill, so its evidence has the line X02 needs
+  run bash "$REAL_DIR/agent-check.sh" --revision "$rev" claude-code
+  [ "$status" -eq 0 ]; [[ "$output" == *"claude-code: pass (1 of 1 tools pass), task skills pass"* ]]
+  grep -qxF "revamp-tool-check: claude-code tasks $rev pass" "$ev"
+  AGENT_ENVS=(claude-code)
+  run row_eval X02; [ "$status" -eq 0 ]
+  # one skill is missing: a fail line with the reason, and the row is red
+  rm -r "$T/home/.claude/skills/task-ops"
+  run bash "$REAL_DIR/agent-check.sh" --revision "$rev" claude-code
+  # the task skills are no S22 tool: the agent's own row still passes
+  [ "$status" -eq 0 ]; [[ "$output" == *"claude-code: pass (1 of 1 tools pass), task skills fail"* ]]
+  grep -qxF "revamp-agent-check: claude-code $rev pass" "$ev"
+  [ "$(AGENT_TOOLS="$T/tools" agent_envs_passing)" = 1 ]
+  grep -qxF "revamp-tool-check: claude-code tasks $rev fail" "$ev"
+  grep -qxF "why: tasks 1 of 2 tasks.md skills are not in the agent's skills (task-ops): no valid task-ops skill in the agent's skills folder" "$ev"
+  [ "$(grep -c '^revamp-tool-check: claude-code tasks ' "$ev")" = 1 ]
+  run row_eval X02; [ "$status" -eq 1 ]; [[ "$output" == *"0 of 1 required hosts"* ]]
+  # a skill folder with another skill's name does not count
+  task_skill "$T/home/.claude/skills" task-ops
+  sed -i.b 's/^name: task-ops/name: other/' "$T/home/.claude/skills/task-ops/SKILL.md"
+  run bash "$REAL_DIR/agent-check.sh" --revision "$rev" claude-code
+  grep -qxF "revamp-tool-check: claude-code tasks $rev fail" "$ev"
+  # tasks.md has no skill folder: never a pass for 0 of 0 skills
+  rm -r "$T/apps/tooling/tasks.md/skills"
+  run bash "$REAL_DIR/agent-check.sh" --revision "$rev" claude-code
+  grep -qxF "why: tasks tasks.md has no plain skill folders (skills/*/SKILL.md)" "$ev"
+  # an agent that is not installed gets the fail line too
+  run bash "$REAL_DIR/agent-check.sh" --revision "$rev" kimi
+  grep -qxF "why: tasks kimi is not installed on this Mac" "$T/home/.local/state/revamp/agent-matrix/kimi-2026-12-05.txt"
+  # listed as an S22 tool, tasks is checked once and decides the agent's row
+  printf 'skills\ntasks\n' >"$T/tools"
+  run bash "$REAL_DIR/agent-check.sh" --revision "$rev" claude-code
+  [ "$status" -eq 1 ]; [[ "$output" == *"claude-code: fail (1 of 2 tools pass)"* ]]
+  [ "$(grep -c '^revamp-tool-check: claude-code tasks ' "$ev")" = 1 ]
+}
+
+@test "agent check: Orca and aider read the task skills from their own source, asked once" {
+  local rev ev
+  rev="$(git -C "$AGENTBREW" rev-parse HEAD)"
+  printf 'env\tresult\tdate\trevision\tevidence\n' >"$REVAMP_AGENT_MATRIX"
+  export REVAMP_AGENT_TOOLS="$T/tools" REVAMP_TODAY=2026-12-05
+  echo skills >"$T/tools"
+  task_skill "$T/apps/tooling/tasks.md/skills" next-task task-ops
+  task_skill "$T/home/.agents/skills" next-task task-ops
+  # Orca lists its skills itself
+  stub orca <<'SH'
+case "$1 ${2:-}" in
+  "--version ") echo 1.0 ;;
+  "skills installed") echo x >>"$FIX/orca-calls"; printf '%s (global)\n' handoff next-task ${ORCA_EXTRA:-} ;;
+  *) exit 1 ;;
+esac
+SH
+  ev="$T/home/.local/state/revamp/agent-matrix/orca-2026-12-05.txt"
+  ORCA_EXTRA=task-ops run bash "$REAL_DIR/agent-check.sh" --revision "$rev" orca
+  grep -qxF "revamp-tool-check: orca tasks $rev pass" "$ev"
+  # once for the skills tool, once for all the task skills
+  [ "$(grep -c . "$T/orca-calls")" = 2 ]
+  run bash "$REAL_DIR/agent-check.sh" --revision "$rev" orca
+  grep -qxF "why: tasks 1 of 2 tasks.md skills are not in the agent's skills (task-ops): orca does not list task-ops" "$ev"
+  # aider holds a skill only when its own prompt holds every line of it
+  echo 'rules' >"$T/home/AGENTS.md"
+  stub aider <<'SH'
+case "$1" in
+  --version) echo 'aider 0.86.2' ;;
+  --show-prompts)
+    echo x >>"$FIX/aider-calls"
+    [ -z "${AIDER_PROMPT_FAIL:-}" ] || { echo 'boom' >&2; exit 1; }
+    echo 'SYSTEM Act as an expert software developer.'
+    sed -n 's/^  - //p' "$HOME/.aider.conf.yml" | while read -r f; do
+      echo "USER $f"; sed 's/^/USER /' "$f"
+    done ;;
+  *) exit 1 ;;
+esac
+SH
+  ev="$T/home/.local/state/revamp/agent-matrix/aider-2026-12-05.txt"
+  printf 'read:\n  - %s\n  - %s\n  - %s\n' "$T/home/AGENTS.md" \
+    "$T/home/.agents/skills/next-task/SKILL.md" "$T/home/.agents/skills/task-ops/SKILL.md" >"$T/home/.aider.conf.yml"
+  run bash "$REAL_DIR/agent-check.sh" --revision "$rev" aider
+  grep -qxF "revamp-tool-check: aider tasks $rev pass" "$ev"
+  [ "$(grep -c . "$T/aider-calls")" = 1 ]
+  printf 'read:\n  - %s\n  - %s\n' "$T/home/AGENTS.md" "$T/home/.agents/skills/next-task/SKILL.md" >"$T/home/.aider.conf.yml"
+  run bash "$REAL_DIR/agent-check.sh" --revision "$rev" aider
+  grep -qxF "why: tasks 1 of 2 tasks.md skills are not in the agent's skills (task-ops): aider's prompt does not hold the task-ops skill (list its SKILL.md under read: in ~/.aider.conf.yml)" "$ev"
+  AIDER_PROMPT_FAIL=1 run bash "$REAL_DIR/agent-check.sh" --revision "$rev" aider
+  grep -qxF "why: tasks aider --show-prompts failed: boom" "$ev"
+}
+
 @test "agent check: OpenHands loads shared skills and AGENTS.md and needs enabled memory" {
   local rev ev s
   rev="$(git -C "$AGENTBREW" rev-parse HEAD)"

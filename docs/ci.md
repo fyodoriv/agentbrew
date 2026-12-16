@@ -240,6 +240,9 @@ The local gate runs the same full gate on the owner's Mac and posts a
 `local-gate` commit status. It is a second opinion, not the merge check.
 It stays as an optional owner tool (#2098): a PR never needs it to merge, so
 do not queue it on the shared Mac to gate a PR.
+Quota-sprint workers follow the same rule: their launch brief gates a PR on
+the merge check the repo rules declare, so they wait for the hosted checks
+here (#2129).
 Run it from any checkout of this repo, after the PR head is pushed:
 
 ```sh

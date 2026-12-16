@@ -986,6 +986,53 @@ export async function mcpToolsListHealthy(options: FetchMemoryMcpClientOptions =
   }
 }
 
+export interface MemoryToolsListProbe {
+  ok: boolean;
+  /** Tries made, the passing one included. */
+  attempts: number;
+  /** Why the last try failed. */
+  failure?: "timeout" | "empty" | "unavailable";
+  detail: string;
+}
+
+export interface MemoryToolsListProbeOptions extends FetchMemoryMcpClientOptions {
+  /** Total tries. A busy but healthy daemon can miss one 5 s window. */
+  attempts?: number;
+  /** Wait before the second try; it doubles before each later try. */
+  backoffMs?: number;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+const DEFAULT_TOOLS_LIST_ATTEMPTS = 3;
+const DEFAULT_TOOLS_LIST_BACKOFF_MS = 1_000;
+
+/**
+ * Readiness probe that tolerates load: up to 3 handshakes of 5 s each, with
+ * 1 s and 2 s waits between them (18 s at most). Callers kickstart the daemon
+ * only after this fails, so one slow tools/list never kills a healthy daemon.
+ */
+export async function probeMemoryToolsList(options: MemoryToolsListProbeOptions = {}): Promise<MemoryToolsListProbe> {
+  const attempts = Math.max(1, options.attempts ?? DEFAULT_TOOLS_LIST_ATTEMPTS);
+  const backoffMs = options.backoffMs ?? DEFAULT_TOOLS_LIST_BACKOFF_MS;
+  const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  let last: MemoryTransportProbe = { ok: false, detail: "not probed", elapsedMs: 0 };
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    if (attempt > 1) await sleep(backoffMs * 2 ** (attempt - 2));
+    const { probe } = await handshakeProbe({
+      url: options.url,
+      fetchImpl: options.fetchImpl,
+      timeoutMs: options.timeoutMs,
+      protocolVersion: "2025-06-18",
+      clientName: "agentbrew-memory",
+      clientVersion: "1",
+    });
+    if (probe.ok) return { ok: true, attempts: attempt, detail: probe.detail };
+    last = probe;
+  }
+  const failure = last.kind === "timeout" ? "timeout" : last.kind === "empty" ? "empty" : "unavailable";
+  return { ok: false, attempts, failure, detail: last.detail };
+}
+
 export async function mcpBootstrapProfileHealthy(options: FetchMemoryMcpClientOptions = {}): Promise<boolean> {
   const client = createFetchMemoryMcpClient(options);
   if (!(await client.initialize())) return false;

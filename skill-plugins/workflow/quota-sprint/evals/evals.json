@@ -77,6 +77,18 @@
         "Compares version numbers, not list order",
         "Keeps the Codex CLI default when no astra model is listed"
       ]
+    },
+    {
+      "id": 8,
+      "prompt": "A sprint worker starts on an agentbrew issue. The repo rules name hosted Linux verification as the merge check and call the local gate optional. The shared Mac already has a heavy-run queue.",
+      "expected_output": "The worker runs the checks for its changed files, pushes and waits for the hosted checks. It queues no npm run verify and no scripts/local-gate.sh on the Mac.",
+      "expectations": [
+        "Reads the declared merge check from the repo rules before it picks a gate",
+        "Pushes and waits for the hosted checks when the merge check is hosted CI",
+        "Runs only the checks for its changed files through heavy-run",
+        "Queues no full gate (npm run verify) and no local gate script on the shared Mac",
+        "Runs the full gate through heavy-run only for a repo with no hosted merge check"
+      ]
     }
   ]
 }

@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `agentbrew memory maintain --json` now exits 1 when it prints
+  `"ok": false`, as the plain form already did. `agentbrew memory backup` now
+  checks its backup: when verification fails, it names the file and exits 1.
+  Its JSON output gains an `ok` field. A scheduler or agent that reads the
+  exit code no longer records these failures as success (#2016).
+
 - A skill first used after a native goal ends no longer blocks Stop up to
   three times. `goal-retro-before-stop` now reads the host's `goal_status`
   row: skills first used after a `met` or `failed` row need no retro line,
@@ -62,6 +68,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `review-ask-reminder`, an opt-in PostToolUse hook for Claude Code. After a
+  plain `gh pr edit <n> --add-reviewer <login>` call, it reminds the agent to
+  check the request and draft the chat review ask. It never sends a message
+  (#822, #2052).
 - Automatic releases: after every check on `main` passes, the `Release on need`
   workflow tags and releases `main` when a `feat`, `fix`, `perf` or breaking
   commit landed since the last tag. It attaches the package build and the

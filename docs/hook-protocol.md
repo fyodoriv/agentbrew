@@ -408,9 +408,12 @@ than one day ends the block.
 The frozen paths file belongs to one goal within the session. A new goal
 or a clear command removes it. Other sessions keep their frozen paths.
 
-`goal-judges-before-stop` (Stop) is success-gated. While a goal contract
-exists, Stop passes only with a judge consensus or a retro whose every
-`Goal result` line (after list, heading, quote, or bold marks) says partly
+`goal-judges-before-stop` ignores a native `/goal` unless `run-goal` is
+installed or the session has a `.pending` marker or a contract. Without
+that opt-in, Stop writes no owner text, block counter, or retro.
+
+With a contract, Stop requires judge consensus unless every
+`Goal result` line in the retro (after list, heading, quote, or bold marks) says partly
 met, not met, in progress, blocked, impossible, or pending. No retro, no
 result line, or any other form is a claim. After that word, only a
 bracketed reason, a count (`3/5 met`, `3 of 5 criteria met`), or one
@@ -475,8 +478,8 @@ Each judge call's prompt must equal the
 output of `hooks/lib/goal-judge-prompt.sh <contract> <id>` (no added text)
 and must leave `subagent_type` out or set it to `general-purpose` (no
 fork, no custom agent type); the prompt embeds the rubric, so judges never read the
-runner-written calibration notes. A missing contract during an active goal
-(read from the transcript's last `/goal` command) blocks. The hook rewrites
+runner-written calibration notes. If the last `/goal` command set an
+opted-in goal, a missing contract blocks a success claim. The hook rewrites
 `<session>.owner.md` from that command, so the prompt carries the owner's
 own words. A judge that got a SendMessage does not count. A Codex judge
 counts as model family `codex` when it runs as one foreground Bash call whose
@@ -758,6 +761,15 @@ Every other agent is checked through `guard-run`. The check proves the guard
 path, not a live model session. It exits 1 when any agent fails. Tests:
 `src/hooks/agent-guard-check.test.ts`.
 
+## Test-only code in production
+
+The optional `tests-adapt-to-production` hook checks Write and Edit content.
+It skips test files, `__mocks__/`, `mocks/`, `fixtures/` and `*.stories.*`.
+In production, `useMockApi` and `waitForTestRun` are ordinary names.
+The hook blocks declarations such as `__testReset`, `lookupForTest` and
+`resetForTesting`. It also blocks a direct, single-line
+`if (process.env.NODE_ENV === 'test')` branch.
+
 ## Check task files after an edit
 
 To check a project's root `TASKS.md` after Claude Code writes or edits it,
@@ -784,8 +796,11 @@ the task rules at delivery.
 
 `detached-start-needs-watch` blocks a Bash command that detaches a process
 without a watch. Run the command through the tool's `run_in_background: true`
-option, or check the child in the same call after starting it. Confirm a PID,
-lock, or log line before reporting that it started.
+option, or check the child in the same call after starting it. The hook
+recognizes `wait`, `pgrep`, and `kill -0` after `&&` and in shell conditions
+and loop bodies. For example, `worker & pid=$!; sleep 3 && kill -0 "$pid"`
+checks that the child is still running. A condition can skip the watch.
+Confirm a PID, lock, or log line before reporting that the child started.
 
 Text is not a detach. The hook ignores an `&` in a quoted-tag heredoc fed to
 an interpreter's stdin (`python3 - <<'EOF'`, also `node`, `perl`, `ruby`),
@@ -796,6 +811,12 @@ A heredoc fed to `cat` that writes a `.md` or `.txt` file (a PR body) or
 stdout is text too, even next to a script run. Its body stays code when an
 unquoted tag holds `$(` or a backtick, when the `cat` line pipes on, or when
 a command that is not data-only names the file (`bash body.md`).
+
+`start-refused-caught` checks the output for signs that a launch failed,
+such as "lock held" or "already running". It skips standalone `gh run view`,
+`gh run list`, `gh run watch` and `run test` scripts from npm, pnpm, Yarn
+or Bun. Logs and test names can quote those messages. A command such as
+`gh run list && npm run dev` still gets checked.
 
 ## Never trace a shell near a secret
 
@@ -840,6 +861,18 @@ to end. The hook allows the stop when the transcript or stamp identity
 cannot be verified. It publishes no transcript or stamp contents.
 
 See `hooks/checks/always-on-watch-stop.test.sh` for the covered cases.
+
+## Local checks before Stop
+
+After a code edit, `verify-before-completion` accepts a successful
+foreground check that started after the last edit. For hook changes,
+run `bash scripts/run-hook-fixtures.sh` or a single fixture such as
+`bash hooks/checks/verify-before-completion.test.sh`.
+
+Other examples include `make test`, `make check`, `node --test`,
+`python -m pytest` and `python -m unittest`. Both Python commands also
+work with `python3`. A failed check or a local check piped to `tail`
+does not count.
 
 ## Stop while hosted CI is pending
 
@@ -896,6 +929,28 @@ approval now with a one-tap answer and to merge on a yes once the hosted
 checks are green (owner rule, 2026-11-30).
 After three blocks in one session it allows, so nothing is trapped. Use
 `HOOK_BYPASS_OWNER_REVIEW_PR_NEEDS_ASK=1` to bypass it.
+Enable it in the hooks overlay `enabled:` list.
+
+## Remind to draft the review ask
+
+A review ask has two parts: the reviewers on the PR, and a chat message that
+asks them. `review-ask-reminder` (PostToolUse on Bash, Claude Code) adds a
+reminder after a plain `gh pr edit <n> --add-reviewer <login>` or
+`--add-reviewer=<login>` call. The reminder says to check the request with
+`gh pr view <n> --json reviewRequests`, then show the user a draft of the
+chat ask. It never sends a message and never blocks.
+
+The decision comes from `hooks/lib/review_ask_event.py`, which uses the
+bounded classifier in `hooks/lib/pr-command-target.py`. It reminds only for
+a `PostToolUse` event whose `tool_response.interrupted` is `false`. Claude
+Code sends a failed call to `PostToolUseFailure`, which this hook does not
+use ([hooks reference](https://code.claude.com/docs/en/hooks)). The reminder
+still asks the agent to check the request, so an unknown result is never
+reported as a success. Compound commands, shell expansions, quoted text,
+other flags and other `gh` commands stay silent. A missing Python stays
+silent. The reminder does not name the reviewer. MCP reviewer tools and a
+chat-channel setting are not covered yet (#822).
+Use `HOOK_BYPASS_REVIEW_ASK_REMINDER=1` to bypass it.
 Enable it in the hooks overlay `enabled:` list.
 
 ## Cross-workspace publishing
@@ -962,6 +1017,12 @@ listed in `~/.config/agent-gh-allowlist.txt` pass `gh pr create` and
     150-byte line (such as bash 3.2's `fork: retry` warning when the Mac is
     out of processes) made the old assert fail in 279 of 300 runs. The
     here-string form failed 0 of 100 runs under load 50 to 230.
+  - A POSIX `sh` library has no here-string. Count matches with `grep -c`
+    instead: it reads all input, so the writer never gets SIGPIPE.
+    `hooks/lib/strip-agent-attribution.sh` does this in
+    `_agent_attr_text_matches` (#2220). A `# pipefail-ok` note does not make
+    a `printf | grep -q` pipe safe: `printf` is the writer that gets SIGPIPE.
+    Keep that file the same as the dotfiles copy.
 - Every bypass must be discoverable from the script header and the manifest's
   `bypassEnvVar`.
 - PRs that change high-impact agent artifacts must include same-PR deterministic

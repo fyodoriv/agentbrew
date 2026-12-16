@@ -276,12 +276,23 @@ row_eval() {
   if [ -n "$path" ] && [ "$path" != "-" ] && [ "$repo" != "-" ]; then
     tracked "$r" "$path"; rc=$?
     case "$rc" in
-      0) echo "$id: $repo/$path is still tracked"; return 1 ;;
+      0) echo "$id: $repo/$path is still tracked$(stale_checkout_note "$r" "$path")"; return 1 ;;
       1) ;;
       *) echo "$id: cannot read the file list of $repo"; return 2 ;;
     esac
   fi
   run_check "$id" "$check"
+}
+
+# A path that upstream removed stays tracked in a checkout nobody pulled.
+# Reads the last fetched upstream branch; it never fetches.
+stale_checkout_note() { # repo path
+  local ahead files
+  ahead="$(git -C "$1" rev-list --count 'HEAD..@{upstream}' 2>/dev/null)" || return 0
+  [ "$ahead" -gt 0 ] || return 0
+  files="$(git -C "$1" ls-tree -r --name-only '@{upstream}' -- "$2" 2>/dev/null)" || return 0
+  [ -z "$files" ] || return 0
+  echo " in the local checkout; its upstream branch is $ahead ahead and has no such path: pull the checkout"
 }
 
 tracked() { # repo path -> 0 tracked, 1 not tracked, 2 the file list cannot be read
@@ -1895,30 +1906,44 @@ story_S09() {
 
 # Read one settings snapshot. Match sync's native and fallback commands
 # (src/hooks/native-entry.ts), never a mention in another tool's inline shell.
-# Print only counts, even for commands containing newlines.
+# Print only counts, even for commands containing newlines: eligible, native,
+# then the three kinds that are not native (direct dotfiles scripts, direct
+# deploy-folder scripts, other agentbrew-hook forms).
 claude_hook_counts() {
   jq -er '
     def binary: "^(?:(?:[A-Za-z0-9_/.+@:-]*/)?agentbrew-hook|\u0027/[^\\n]*/agentbrew-hook\u0027)";
     def script: "^(?:bash )?(?:~|/[^\\n]*|[$]HOME)/";
     [.hooks // {} | .[][] | .hooks[]? | select((.type // "command") == "command")
       | .command // empty
-      | if test(binary + " run(?:-dotfiles)? [A-Za-z0-9][A-Za-z0-9_-]*\\z") then true
-        elif test(binary + "(?:\\s|\\z)") then false
-        elif test(script + "\\.claude/codeassist/hooks-scripts/[^/]+\\.sh\\z") then false
-        elif test(script + "\\.config/dotfiles/hooks/[^/]+\\.sh\\z") then false
+      | if test(binary + " run(?:-dotfiles)? [A-Za-z0-9][A-Za-z0-9_-]*\\z") then "native"
+        elif test(binary + "(?:\\s|\\z)") then "form"
+        elif test(script + "\\.claude/codeassist/hooks-scripts/[^/]+\\.sh\\z") then "deploy"
+        elif test(script + "\\.config/dotfiles/hooks/[^/]+\\.sh\\z") then "dotfiles"
         else empty end]
-    | [length, (map(select(.)) | length)] | @tsv' "$HOME_DIR/.claude/settings.json"
+    | [length, (("native", "dotfiles", "deploy", "form") as $kind | map(select(. == $kind)) | length)]
+    | @tsv' "$HOME_DIR/.claude/settings.json"
+}
+
+# Why sync left a script direct (src/hooks/native-entry.ts): it found no binary,
+# or one from before run-dotfiles, or it has not run since the binary changed.
+s10_sync_hint() { # direct-dotfiles-count
+  command -v agentbrew-hook >/dev/null 2>&1 || { echo "agentbrew-hook is not on PATH"; return; }
+  if [ "$1" -gt 0 ] && ! agentbrew-hook --help 2>/dev/null | grep -qF 'agentbrew-hook run-dotfiles <id>'; then
+    echo "agentbrew-hook on PATH has no run-dotfiles: run brew upgrade fyodoriv/tap/agentbrew-hook, then agentbrew sync --only hooks"
+  else
+    echo "run agentbrew sync --only hooks"
+  fi
 }
 
 story_S10() {
-  local cfg="$HOME_DIR/.claude/settings.json" counts total native other out ms
+  local cfg="$HOME_DIR/.claude/settings.json" counts total native dotfiles deploy form other out ms
   [ -r "$cfg" ] || { incomplete "cannot read $cfg"; return; }
   counts="$(claude_hook_counts 2>&1)" \
     || { red "Claude hook settings cannot be parsed: $(last_line "$counts")"; return; }
-  read -r total native <<<"$counts"
+  read -r total native dotfiles deploy form <<<"$counts"
   [ "$total" -gt 0 ] || { red "no eligible Claude hook commands found"; return; }
   other=$((total - native))
-  [ "$other" -eq 0 ] || { red "$other of $total eligible Claude hook commands do not run agentbrew-hook"; return; }
+  [ "$other" -eq 0 ] || { red "$other of $total eligible Claude hook commands do not run agentbrew-hook (direct scripts: $dotfiles dotfiles, $deploy deploy folder; other agentbrew-hook forms: $form); $(s10_sync_hint "$dotfiles")"; return; }
   command -v agentbrew-hook >/dev/null 2>&1 || { red "agentbrew-hook is not on PATH"; return; }
   out="$(agentbrew-hook bench --fixtures --json 2>&1)" || { red "agentbrew-hook bench failed: $(last_line "$out")"; return; }
   ms="$(jq -r '.median_ms | numbers' <<<"$out" 2>/dev/null)"

@@ -1411,7 +1411,7 @@ tasks_ready() { # the task skills are real, every host ran them, and gh meets th
   GH_VER=2.59.9 run row_eval X04; [ "$status" -eq 1 ]; [[ "$output" == *"gh 2.59.9 is older than the pinned 2.60.0"* ]]
   GH_VER=2.60.0 run row_eval X04; [ "$status" -eq 0 ]
   GH_VER=10.0.0 run row_eval X04; [ "$status" -eq 0 ]
-  cp "$REAL_DIR/data/gh-pin.txt" "$REVAMP_GH_PIN"
+  printf '# no pin recorded yet\n' >"$REVAMP_GH_PIN"
   run row_eval X04; [ "$status" -eq 2 ]; [[ "$output" == *"no gh version pin"* ]]
   echo 2.60.0 >"$REVAMP_GH_PIN"; rm "$T/bin/gh"
   run row_eval X04; [ "$status" -eq 1 ]; [[ "$output" == *"gh is not installed"* ]]
@@ -1422,6 +1422,27 @@ tasks_ready() { # the task skills are real, every host ran them, and gh meets th
   run row_eval X02; [ "$status" -eq 1 ]; [[ "$output" == *"6 of 7 required hosts"* ]]
   tasks_ready; rm "$T/agents.tsv"
   run row_eval X04; [ "$status" -eq 1 ]; [[ "$output" == *"no agent matrix"* ]]
+}
+
+@test "task retirement: the recorded gh pin is one version (x.y.z)" {
+  [[ "$(grep -vE '^[[:space:]]*(#|$)' "$REAL_DIR/data/gh-pin.txt")" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+}
+
+@test "replace list: a path gone upstream but tracked in a stale checkout says to pull" {
+  r="$T/apps/tooling/tasks.md"
+  commit_files "$r" commands/next-task.md; git -C "$r" push -q -u origin main
+  run row_eval X02
+  [ "$status" -eq 1 ]; [ "$output" = "X02: tooling/tasks.md/commands is still tracked" ]
+  # Behind, but the path is still tracked upstream: no note.
+  commit_files "$r" other.md; git -C "$r" push -q origin main; git -C "$r" checkout -q -B main HEAD~1
+  run row_eval X02
+  [ "$status" -eq 1 ]; [ "$output" = "X02: tooling/tasks.md/commands is still tracked" ]
+  git -C "$r" merge -q --ff-only origin/main
+  git -C "$r" rm -rq commands; git -C "$r" commit -qm "remove commands"; git -C "$r" push -q origin main
+  git -C "$r" checkout -q -B main HEAD~1
+  run row_eval X02
+  [ "$status" -eq 1 ]
+  [ "$output" = "X02: tooling/tasks.md/commands is still tracked in the local checkout; its upstream branch is 1 ahead and has no such path: pull the checkout" ]
 }
 
 @test "task retirement: a deleted queue with no migration is red" {
@@ -1511,7 +1532,7 @@ GOOD_HOOKS='{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command"
     {"command":"echo agentbrew-hook run y"},
     {"command":"agentbrew-hook run-dotfiles block-local-tests"}
   ]}]}}'
-  [ "$(claude_hook_counts)" = $'2\t2' ]
+  [ "$(claude_hook_counts)" = $'2\t2\t0\t0\t0' ]
   stub agentbrew-hook <<<'echo "{\"median_ms\": 3.1}"'
   run story_S10
   [ "$status" -eq 0 ]
@@ -1532,6 +1553,29 @@ GOOD_HOOKS='{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command"
   ]}]}}'
   run story_S10
   [ "$status" -eq 1 ]; [[ "$output" == *"8 of 9"* ]]
+}
+
+@test "S10 names the script folders and why sync left a script direct" {
+  hooks_cfg '{"hooks":{"PreToolUse":[{"hooks":[
+    {"command":"agentbrew-hook run x"},
+    {"command":"~/.config/dotfiles/hooks/block-local-tests.sh"},
+    {"command":"~/.config/dotfiles/hooks/require-heavy-run.sh"},
+    {"command":"bash ~/.claude/codeassist/hooks-scripts/y.sh"},
+    {"command":"agentbrew-hook bench"}
+  ]}]}}'
+  [ "$(claude_hook_counts)" = $'5\t1\t2\t1\t1' ]
+  run story_S10
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"4 of 5 eligible Claude hook commands do not run agentbrew-hook (direct scripts: 2 dotfiles, 1 deploy folder; other agentbrew-hook forms: 1); agentbrew-hook is not on PATH" ]]
+  # The 2026-12-16 regression: a binary from before run-dotfiles keeps every dotfiles script direct.
+  stub agentbrew-hook <<<'[ "$1" = --help ] && echo "  agentbrew-hook run <id>"'
+  run story_S10
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"4 of 5"*"; agentbrew-hook on PATH has no run-dotfiles: run brew upgrade fyodoriv/tap/agentbrew-hook, then agentbrew sync --only hooks" ]]
+  stub agentbrew-hook <<<'[ "$1" = --help ] && echo "  agentbrew-hook run-dotfiles <id>"'
+  run story_S10
+  [ "$status" -eq 1 ]; [[ "$output" == *"4 of 5"*"; run agentbrew sync --only hooks" ]]
+  [[ "$output" != *"has no run-dotfiles"* ]]
 }
 
 @test "S10 rejects a deployed shell hook even when its name mentions the binary" {

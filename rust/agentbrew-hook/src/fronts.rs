@@ -557,20 +557,17 @@ fn starts_with_a_date(text: &[u8]) -> bool {
         && text[9].is_ascii_digit()
 }
 
-/// The dated-comment pattern of code-no-timestamps, for one line: a comment
-/// mark (`//`, `#`, `/*`, `*`), blanks, then a date.
+/// A line that the dated-comment patterns of code-no-timestamps may match: a
+/// comment mark (`//`, `#`, `/*`, `*`), then a date anywhere later in the
+/// line. This is wider than the script, which then decides.
 fn has_a_dated_comment(line: &str) -> bool {
     let bytes = line.as_bytes();
-    (0..bytes.len()).any(|at| {
-        let mark_end = match bytes[at] {
-            b'#' | b'*' => at + 1,
-            b'/' if bytes.get(at + 1) == Some(&b'/') => at + 2,
-            _ => return false,
-        };
-        let rest = &line[mark_end..];
-        let date = rest.trim_start_matches(BLANKS);
-        date.len() < rest.len() && starts_with_a_date(date.as_bytes())
-    })
+    let mark = (0..bytes.len()).find(|&at| match bytes[at] {
+        b'#' | b'*' => true,
+        b'/' => bytes.get(at + 1) == Some(&b'/'),
+        _ => false,
+    });
+    mark.is_some_and(|mark| (mark + 1..bytes.len()).any(|at| starts_with_a_date(&bytes[at..])))
 }
 
 /// The test and fixture paths that code-no-timestamps skips (its second `case`).
@@ -1374,7 +1371,9 @@ mod tests {
         assert!(has_a_dated_comment(&format!("// {DAY} x")));
         assert!(has_a_dated_comment(concat!("code(); #   20", "99-19-39")));
         assert!(has_a_dated_comment(&format!(" * {DAY}")));
-        assert!(!has_a_dated_comment(&format!("//{DAY}")));
+        assert!(has_a_dated_comment(&format!("//{DAY}")));
+        assert!(has_a_dated_comment(&format!("  // Last updated {DAY} by the agent")));
+        assert!(has_a_dated_comment(&format!("const z = 1; // As of {DAY} the API")));
         assert!(!has_a_dated_comment(concat!("// 20", "19-05-27")));
         assert!(!has_a_dated_comment(&format!("const d = '{DAY}';")));
         assert!(!has_a_dated_comment(concat!("// 20", "26-25-27")));

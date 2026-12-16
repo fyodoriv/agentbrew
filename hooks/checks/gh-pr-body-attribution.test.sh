@@ -38,7 +38,7 @@ assert_stderr_contains() {
   local label="$1"
   local needle="$2"
   local haystack="$3"
-  if printf '%s' "$haystack" | grep -q "$needle"; then
+  if grep -q "$needle" <<<"$haystack"; then
     PASS=$((PASS + 1))
   else
     FAIL=$((FAIL + 1))
@@ -76,7 +76,7 @@ TEST4_EXIT=$(echo "$TEST4_INPUT" | bash "$SCRIPT" 2>/dev/null; echo $?)
 TEST4_EXIT=$(echo "$TEST4_EXIT" | tail -1)
 assert_exit_code "Test 4 (clean body) exit" 0 "$TEST4_EXIT"
 TEST4_STDERR=$(echo "$TEST4_INPUT" | bash "$SCRIPT" 2>&1 1>/dev/null)
-if printf '%s' "$TEST4_STDERR" | grep -q "WARN"; then
+if grep -q "WARN" <<<"$TEST4_STDERR"; then
   FAIL=$((FAIL + 1))
   FAIL_DETAILS+=("Test 4 (clean body): unexpectedly warned")
 else

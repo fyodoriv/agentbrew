@@ -14,6 +14,12 @@ CI is Linux only; macOS coverage is the local gate and the nightly job.
 - `macos-nightly.yml` runs the macOS full gate and the revamp negative controls, the Mac launchd handover cases included. It runs every night and by hand (`gh workflow run macos-nightly.yml`). It is never a required check.
 - One more macOS job exists: the release builds the Apple silicon `agentbrew-hook` archive on `macos-latest`, because the build script runs the binary. It is one short job per release (`release-on-need.yml`), never on a pull request or push. It starts only when the release lacks an archive.
 - On a PR, the optional local gate on the Mac is the macOS coverage.
+- GitHub Free runs at most 5 macOS jobs at once for the whole account ([limits](https://docs.github.com/en/actions/reference/limits#job-concurrency-limits-for-github-hosted-runners)). agentbrew, careerbrew and dotfiles share them, and the owner chose no paid runners. So this repo holds at most 2 macOS slots (#2233):
+  - The nightly runs its macOS jobs one after another: the revamp controls wait for the full gate, pass or fail.
+  - The release build adds one job, and its matrix sets `max-parallel: 2`.
+  - A newer nightly run of the same ref cancels the older one. The release queues instead, so a release is never cut in half.
+  - Scheduled macOS runs start at 05:xx UTC on an odd minute. careerbrew uses 07:xx and dotfiles 09:xx.
+  - `src/docs/ci-workflows.test.ts` pins each of these rules.
 - Linux also checks the macOS socket lookup in `src/sync/hooks-sync.test.ts`. The test passes `"darwin"` to `orcaSocketDir` so a missing `lstatSync` mock fails on either platform.
 - Why the full gate is back on PRs: on 2026-12-14 the local-gate route (#2080) gave no passing result in six hours, while hosted runs finished in under an hour (#2097).
 

@@ -381,6 +381,13 @@ export interface AgentBrewState {
    * available on that agent's provider/gateway yet).
    */
   modelOverrides?: Record<string, string | null>;
+  /**
+   * Skill names whose `~/.agents/skills/<name>/SKILL.md` sync adds to the
+   * `read:` list in `~/.aider.conf.yml` (see `src/sync/aider-read.ts`). Set
+   * from the Agentfile's `aiderReadSkills:` key; each one costs prompt
+   * tokens in every aider chat, so the list is an explicit choice.
+   */
+  aiderReadSkills?: string[];
 }
 
 // AGENT_DEFINITIONS is now loaded from agents.yaml at runtime.

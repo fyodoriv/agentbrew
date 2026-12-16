@@ -81,6 +81,65 @@ describe("ensureAiderReadsRules", () => {
     expect(readFileSync(real, "utf-8")).toContain(`  - ${rulesPath}`);
   });
 
+  describe("chosen skills", () => {
+    let handoff: string;
+    let analyze: string;
+
+    beforeEach(() => {
+      handoff = join(dir, "skills", "handoff", "SKILL.md");
+      analyze = join(dir, "skills", "analyze", "SKILL.md");
+      for (const file of [handoff, analyze]) {
+        mkdirSync(join(file, ".."), { recursive: true });
+        writeFileSync(file, "---\nname: x\n---\n");
+      }
+    });
+
+    it("creates the config with the rules file first, then the skills", () => {
+      const result = run({ skillPaths: [handoff, analyze] });
+      expect(result).toMatchObject({ status: "created", added: [rulesPath, handoff, analyze] });
+      expect(readFileSync(configPath, "utf-8")).toBe(`read:\n  - ${rulesPath}\n  - ${handoff}\n  - ${analyze}\n`);
+    });
+
+    it("adds skills to an owner's block list and keeps every other line and comment", () => {
+      const before = `# mine\nread:\n  - ${rulesPath} # rules\n  # keep me\n  - CONVENTIONS.md\nmodel: local/x\n`;
+      writeFileSync(configPath, before);
+      expect(run({ skillPaths: [handoff, analyze], dryRun: true })).toMatchObject({
+        status: "added",
+        added: [handoff, analyze],
+      });
+      expect(readFileSync(configPath, "utf-8")).toBe(before);
+      expect(run({ skillPaths: [handoff, analyze] }).status).toBe("added");
+      expect(readFileSync(configPath, "utf-8")).toBe(
+        `# mine\nread:\n  - ${rulesPath} # rules\n  # keep me\n  - CONVENTIONS.md\n  - ${handoff}\n  - ${analyze}\nmodel: local/x\n`,
+      );
+      expect(run({ skillPaths: [handoff, analyze] }).status).toBe("listed");
+    });
+
+    it("adds only what is missing, to a list written at column 0", () => {
+      writeFileSync(configPath, `read:\n- ${rulesPath}\n- ${handoff}\n`);
+      expect(run({ skillPaths: [handoff, analyze] })).toMatchObject({ status: "added", added: [analyze] });
+      expect(readFileSync(configPath, "utf-8")).toBe(`read:\n- ${rulesPath}\n- ${handoff}\n- ${analyze}\n`);
+    });
+
+    it("never rewrites a flow list or a scalar; it names the lines to add", () => {
+      for (const before of [`read: [${rulesPath}]\n`, `read: ${rulesPath}\n`]) {
+        writeFileSync(configPath, before);
+        const result = run({ skillPaths: [handoff] });
+        expect(result.status).toBe("manual");
+        expect(result.hint).toContain(`- ${handoff}`);
+        expect(result.hint).not.toContain(`- ${rulesPath}"`);
+        expect(readFileSync(configPath, "utf-8")).toBe(before);
+      }
+    });
+
+    it("reports a chosen skill that is not deployed and adds the rest", () => {
+      const absent = join(dir, "skills", "nope", "SKILL.md");
+      const result = run({ skillPaths: [absent, handoff] });
+      expect(result).toMatchObject({ status: "created", missing: [absent] });
+      expect(readFileSync(configPath, "utf-8")).not.toContain("nope");
+    });
+  });
+
   it("skips when the rules file does not exist yet, and writes nothing in a dry run", () => {
     expect(run({ rulesPath: join(dir, "missing", "AGENTS.md") }).status).toBe("no-rules");
     expect(run({ dryRun: true }).status).toBe("created");

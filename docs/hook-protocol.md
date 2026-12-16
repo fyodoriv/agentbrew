@@ -1358,7 +1358,8 @@ agentbrew-hook bench                      # a table, slowest hook first
   `bash`. Run the bench with `AGENTBREW_HOOK_NATIVE=0` to time the scripts
   alone.
 - **Median:** each hook's median over `--runs <n>` runs (default 5), then
-  the median of those, so each hook weighs the same.
+  the median of those, so each hook weighs the same. The default 5 is the
+  smallest count that repeats on an idle machine (see below).
 - **Isolation:** hooks run in a scratch `HOME` and working folder, with a
   scratch `HOOK_DECISIONS_LOG`, so the bench never writes your logs.
 - **Output:** JSON with `median_ms`, `hooks_timed`, `hooks_native`,
@@ -1375,11 +1376,17 @@ agentbrew-hook bench                      # a table, slowest hook first
 
 **Read a median as a fact only from a quiet machine.** On a busy machine two
 runs in a row differed by 28% at 5 runs per fixture and by 52% at 15 runs
-(load average 34 to 57). So time with a load guard, two runs in a row:
+(load average 34 to 57). On an idle machine the default 5 runs is enough:
+on a GitHub-hosted Linux runner (load 1.7 to 2.0), two runs in a row gave
+0.51 and 0.51 ms at 5 runs, 0.51 and 0.50 ms at 10, and 0.50 and 0.50 ms
+at 15 ([#2296](https://github.com/fyodoriv/agentbrew/issues/2296)). There
+native fronts answered most timed hooks, so a machine where more hooks
+start `bash` can need more runs. So time with a load guard, two runs
+in a row:
 
 ```bash
 for i in 1 2; do
-  heavy-run --exclusive agentbrew-hook bench --fixtures --json --runs 15 --max-load 4 \
+  heavy-run --exclusive agentbrew-hook bench --fixtures --json --max-load 4 \
     | jq '{median_ms, load_1m_before, load_1m_after}'
 done
 ```

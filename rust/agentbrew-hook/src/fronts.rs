@@ -1065,7 +1065,7 @@ pub const FRONTS: &[Front] = &[
     front!("tasks-md-backend-guard", tasks_md_backend_guard),
     front!("tasks-md-lint-on-edit", tasks_md_lint_on_edit),
     front!("tests-adapt-to-production", tests_adapt_to_production),
-    front!("verify-before-completion", verify_before_completion, ["background-launches.jq", "ci-watch-fail-fast.sh", "verification-results.jq"]),
+    front!("verify-before-completion", verify_before_completion, ["ci-watch-fail-fast.sh", "verification-results.jq"]),
 ];
 
 pub fn find(id: &str) -> Option<&'static Front> {

@@ -93,8 +93,8 @@ die_if_unreachable() { # gh-output
 # Job states are pass | fail | pending | skip. Run mode adds a status row.
 snapshot() {
   if [ "$MODE" = run ]; then
-    gh run view "$TARGET" --repo "$REPO" --json jobs,status -q '
-      (["run", "status", .status] | @tsv),
+    gh run view "$TARGET" --repo "$REPO" --json jobs,status,headSha -q '
+      (["run", "status", .status, .headSha] | @tsv),
       (.jobs[] |
       [.name,
        (if .status != "completed" then "pending"
@@ -157,7 +157,17 @@ print_failure() {
 # or the job rows, so no stderr line can count as a job (#2030). It is read
 # only when gh fails. Lifecycle: one file per watcher process, removed on exit.
 GH_ERR="$(mktemp "${TMPDIR:-/tmp}/ci-watch-stderr.XXXXXX")" || { echo "ci-watch-fail-fast: mktemp failed" >&2; exit 3; }
-trap 'rm -f "$GH_ERR"' EXIT
+# A queued run can outlive the host's record of its background launch.
+# Only advertise a run of this origin. Keep concurrent watches independent.
+watch_dir=""
+watch_file=""
+clear_watch() {
+  if [ -n "$watch_file" ]; then
+    rm -f "$watch_file"
+    watch_file=""
+  fi
+}
+trap 'clear_watch; rm -f "$GH_ERR"' EXIT
 
 START=$SECONDS
 # Keep throttled reads out of the ordinary error count. Each successful
@@ -200,6 +210,9 @@ if [ "$MODE" = run ]; then
   read_with_backoff gh run view "$TARGET" --repo "$REPO" --json workflowName,headSha,attempt \
     -q '"workflow=\(.workflowName) head=\(.headSha) attempt=\(.attempt)"' || GH_OUTPUT=""
   RECEIPT="run=$TARGET $GH_OUTPUT"
+  if [ "$REST" = 0 ] && [ "$REPO" = "$(origin_repo)" ]; then
+    watch_dir="$(git rev-parse --absolute-git-dir 2>/dev/null)" || watch_dir=""
+  fi
 else
   read_with_backoff gh pr view "$TARGET" --repo "$REPO" --json headRefOid -q .headRefOid || GH_OUTPUT=""
   RECEIPT="pr=$TARGET head=$GH_OUTPUT"
@@ -214,11 +227,11 @@ while :; do
     if [ "$ERRORS" -ge 3 ]; then echo "ci-watch-fail-fast: gh failed 3 times in a row: $GH_OUTPUT" >&2; exit 3; fi
   else
     ERRORS=0
-    total=0; pending=0; failed=""; run_status=""
+    total=0; pending=0; failed=""; run_status=""; run_head=""
     while IFS=$'\t' read -r name state job link; do
       [ -n "$name" ] || continue
       case "$state" in
-        status) run_status="$job"; continue ;;
+        status) run_status="$job"; run_head="$link"; continue ;;
         pass|skip) ;;
         pending) pending=$((pending + 1)) ;;
         fail) failed="$failed$name"$'\t'"$job"$'\t'"$link"$'\n' ;;
@@ -226,6 +239,17 @@ while :; do
       esac
       total=$((total + 1))
     done <<<"$GH_OUTPUT"
+
+    # No jobs yet is normal in the queue. Never signal a failure or
+    # completion as pending, even while fetching the failed job's log.
+    if [ -n "$watch_dir" ] && [ -z "$failed" ] && [[ "$run_head" =~ ^[0-9a-f]{40}$ ]] &&
+       [[ "$run_status" =~ ^(requested|waiting|pending|queued|in_progress)$ ]]; then
+      if [ -z "$watch_file" ]; then
+        watch_file="$(mktemp "$watch_dir/agentbrew-ci-$run_head-$$.XXXXXX" 2>/dev/null)" || watch_file=""
+      fi
+    else
+      clear_watch
+    fi
 
     if [ -n "$failed" ] && [ "$REST" = 0 ]; then
       IFS=$'\t' read -r name job link <<<"$(head -n 1 <<<"$failed")"

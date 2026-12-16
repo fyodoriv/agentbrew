@@ -191,8 +191,6 @@ WATCH_RES='{"type":"user","message":{"content":[{"type":"tool_result","tool_use_
 WATCH_DONE='{"type":"attachment","attachment":{"type":"queued_command","prompt":"<task-notification>\n<task-id>bwatch1</task-id>\n<tool-use-id>tu_watch</tool-use-id>\n<status>completed</status>\n</task-notification>"}}'
 SLEEP_USE='{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu_sleep","name":"Bash","input":{"command":"sleep 1200","run_in_background":true}}]}}'
 SLEEP_RES='{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu_sleep","content":"Command running in background with ID: bsleep. Output is being written to: /x"}]}}'
-printf '%s\n' "$EDIT_TS" "$WATCH_USE" "$WATCH_RES" > "$CHECK_TRANSCRIPT"
-assert_exit_code "a running background CI watch allows" 0 "$(run_hook "$CHECK_INPUT")"
 printf '%s\n' "$EDIT_TS" "$WATCH_USE" "$WATCH_RES" "$WATCH_DONE" > "$CHECK_TRANSCRIPT"
 assert_exit_code "a finished watch with no success line blocks again" 2 "$(run_hook "$CHECK_INPUT")"
 printf '%s\n' "$EDIT_TS" "$SLEEP_USE" "$SLEEP_RES" > "$CHECK_TRANSCRIPT"
@@ -201,10 +199,78 @@ CAT_USE='{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu_c
 CAT_RES='{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu_cat","content":"Command running in background with ID: bcat. Output is being written to: /x"}]}}'
 printf '%s\n' "$EDIT_TS" "$CAT_USE" "$CAT_RES" > "$CHECK_TRANSCRIPT"
 assert_exit_code "a command that only names the watcher still blocks" 2 "$(run_hook "$CHECK_INPUT")"
-CD_USE='{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu_cd","name":"Bash","input":{"command":"cd /x && timeout 2700 bash lib/ci-watch-fail-fast.sh 12345","run_in_background":true}}]}}'
+CD_USE='{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu_cd","name":"Bash","input":{"command":"cd /x && timeout 2700 bash lib/ci-watch-fail-fast.sh 47118695931","run_in_background":true}}]}}'
 CD_RES='{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu_cd","content":"Command running in background with ID: bcd. Output is being written to: /x"}]}}'
+# Issue 2077: exercise the actual watcher against a queued run with no jobs.
+# Hold it between snapshots until the fixture lets the run finish.
+mkdir -p "$TMP/bin" "$REPO/src"
+git -C "$REPO" remote add origin https://github.com/o/r.git
+echo edit > "$REPO/src/foo.ts"
+git -C "$REPO" add src/foo.ts
+fixture_commit() {
+  GIT_CONFIG_GLOBAL=/dev/null git -C "$REPO" -c user.name=Fixture -c user.email=test@example.com commit -qm edit
+}
+fixture_commit || exit 1
+cat > "$TMP/bin/gh" <<'FAKE'
+#!/bin/bash
+case "$*" in
+  "run view"*"--json jobs"*)
+    if [ -f "$FIX/finish" ]; then
+      printf 'run\tstatus\tcompleted\nverify\tpass\t1\turl\n'
+    else
+      printf '{"status":"queued","headSha":"%s","jobs":[]}\n' "$HEAD_SHA" | jq -r "${!#}"
+    fi ;;
+  "run view"*"--json workflowName,headSha,attempt"*) echo "workflow=CI head=$HEAD_SHA attempt=1" ;;
+  "run view"*) echo CI ;;
+  *) exit 1 ;;
+esac
+FAKE
+cat > "$TMP/bin/sleep" <<'FAKE'
+#!/bin/bash
+touch "$FIX/ready"
+for ((i=0; i<200; i++)); do
+  [ ! -f "$FIX/finish" ] || exit 0
+  /bin/sleep 0.1
+done
+FAKE
+chmod +x "$TMP/bin/"*
+(
+  cd "$REPO" || exit 1
+  exec env -u BASH_ENV -u ENV FIX="$TMP" HEAD_SHA="$(git rev-parse HEAD)" PATH="$TMP/bin:$PATH" \
+    bash "$(dirname "$SCRIPT")/../lib/ci-watch-fail-fast.sh" 47118695931 --repo o/r --timeout 20
+) > "$TMP/watch.log" 2>&1 &
+watch_pid=$!
+for ((i=0; i<100; i++)); do
+  [ ! -f "$TMP/ready" ] || break
+  sleep 0.1
+done
+[ -f "$TMP/ready" ] || { cat "$TMP/watch.log"; exit 1; }
+CHECK_INPUT="$(jq -c --arg cwd "$REPO" '.cwd=$cwd' <<<"$CHECK_INPUT")"
+printf '%s\n' "$EDIT_TS" > "$CHECK_TRANSCRIPT"
+for i in 1 2 3; do
+  assert_exit_code "queued head, Stop $i without launch text" 0 "$(run_hook "$CHECK_INPUT")"
+done
+printf '%s\n' "$EDIT_TS" "$WATCH_USE" "$WATCH_RES" > "$CHECK_TRANSCRIPT"
+assert_exit_code "a running background CI watch allows" 0 "$(run_hook "$CHECK_INPUT")"
 printf '%s\n' "$EDIT_TS" "$CD_USE" "$CD_RES" > "$CHECK_TRANSCRIPT"
 assert_exit_code "a watch after cd and timeout allows" 0 "$(run_hook "$CHECK_INPUT")"
+printf '%s\n' "${EDIT_TS/foo.ts/new.ts}" > "$CHECK_TRANSCRIPT"
+assert_exit_code "a watch cannot cover an untracked edit" 2 "$(run_hook "$CHECK_INPUT")"
+printf '%s\n' "$EDIT_TS" "$WATCH_USE" "$WATCH_RES" > "$CHECK_TRANSCRIPT"
+git -C "$REPO" switch -qc next
+echo changed >> "$REPO/src/foo.ts"
+assert_exit_code "new changes after push block" 2 "$(run_hook "$CHECK_INPUT")"
+git -C "$REPO" add src/foo.ts
+fixture_commit || exit 1
+assert_exit_code "a watch on the previous head blocks" 2 "$(run_hook "$CHECK_INPUT")"
+git -C "$REPO" switch -q -
+touch "$TMP/finish"
+wait "$watch_pid" || { cat "$TMP/watch.log"; exit 1; }
+assert_exit_code "a finished watch blocks even with a lost notice" 2 "$(run_hook "$CHECK_INPUT")"
+
+# Even a leftover marker cannot stand in for a live process.
+touch "$REPO/.git/agentbrew-ci-$(git -C "$REPO" rev-parse HEAD)-$watch_pid.stale"
+assert_exit_code "a dead watcher still blocks" 2 "$(run_hook "$CHECK_INPUT")"
 
 # Issue 1984: a task notice or a compaction summary is a user row with string
 # content, but it does not start a new turn. Edits before it still need a check.

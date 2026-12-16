@@ -7,6 +7,9 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { isolatedScriptEnv } from "./test/isolated-script-env.js";
 
+// The validator spawns bash, node and grep per hit; under CI load that can pass 5s.
+const VALIDATOR_FIXTURE_TIMEOUT_MS = 15_000;
+
 describe("public release preflight repo check", () => {
   const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
   const temporaryDirectories: string[] = [];
@@ -125,7 +128,7 @@ describe("public release preflight repo check", () => {
     }
 
     it("passes on the current publish surface, which names C.UTF-8, SHA-256 and github.example.com", {
-      timeout: 15_000,
+      timeout: VALIDATOR_FIXTURE_TIMEOUT_MS,
     }, () => {
       const temporaryDirectory = createValidatorFixture();
       appendToReadme(temporaryDirectory, "Set LANG=C.UTF-8, hash with SHA-256 or SHA-1, see github.example.com.");
@@ -141,7 +144,7 @@ describe("public release preflight repo check", () => {
       ["a GitHub Enterprise host", "Clone from https://github.acme.test/acme/repo."],
       ["a ticket key next to an allowed name", "Uses C.UTF-8 since PROJ-42."],
       ["a ticket key shaped like a hash name", "See SHA-42."],
-    ])("still fails on %s", { timeout: 15_000 }, (_label, line) => {
+    ])("still fails on %s", { timeout: VALIDATOR_FIXTURE_TIMEOUT_MS }, (_label, line) => {
       const temporaryDirectory = createValidatorFixture();
       appendToReadme(temporaryDirectory, line);
 

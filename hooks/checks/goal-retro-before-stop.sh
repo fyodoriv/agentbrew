@@ -174,7 +174,9 @@ if [ -n "$TRANSCRIPT" ] && [ -f "$TRANSCRIPT" ]; then
   fi
 fi
 
-case "$SKILLS" in *run-goal*) ;; *) SKILLS="$(printf '%s\nrun-goal' "$SKILLS")" ;; esac
+if ! grep -Fxq run-goal <<<"$SKILLS"; then
+  SKILLS+=$'\nrun-goal'
+fi
 
 SESSION_CWD="$(json_get "$INPUT" '.cwd')"
 # Exit 0 when a local source exists for $1: a SKILL.md in any skills folder,
@@ -237,13 +239,16 @@ for skill in $SKILLS; do
   [ -n "$skill" ] || continue
   ok=0
   if [ -f "$RETRO" ]; then
-    while IFS= read -r line; do
+    while IFS= read -r line || [ -n "$line" ]; do
+      # Match the whole label before looking for evidence in the update.
+      line="${line#[-*] }"
+      case "$line" in
+        "$skill:"*|"\`$skill\`:"*) line="${line#*:}" ;;
+        *) continue ;;
+      esac
       # The quoted error after "write failed:" is the tool's text, not ours:
       # judge only the part before it for "no update" words and evidence.
       head=$(sed -E 's/[Ww][Rr][Ii][Tt][Ee] [Ff][Aa][Ii][Ll][Ee][Dd]:.*//' <<<"$line")
-      # Drop the skill name ("- task-command-center: ..."), so only the
-      # update text is judged.
-      case "$head" in *:*) head="${head#*:}" ;; esac
       if [ "$GOAL_MET" = 1 ] && grep -qiE 'goal met, no edit' <<<"$head"; then
         ok=1
         continue
@@ -266,9 +271,7 @@ for skill in $SKILLS; do
         # A task is an update only with the error of a write that was tried.
         ok=1
       fi
-    done <<EOF_RETRO
-$(grep -F -- "$skill" "$RETRO")
-EOF_RETRO
+    done <"$RETRO"
   fi
   [ "$ok" = 1 ] && continue
   MISSING="$MISSING $skill"
@@ -311,4 +314,4 @@ if [ -z "$MISSING" ]; then
 fi
 CLOSEOUT_NOTE=""
 [ -n "$CLOSEOUT_MISSING" ] && CLOSEOUT_NOTE=" The closeout lines are missing too (run-goal Final report):$CLOSEOUT_MISSING"
-verdict_block "$HOOK_ID" "The goal's retro is not done. Route every skill used (run-goal Phase 6), then save the Skills updated list with the Write tool to $RETRO (pre-approved): one line per skill with its commit SHA or PR (#123 or URL). A met goal (Goal result: met) may say <skill>: goal met, no edit. A low-severity learning may say <skill>: weekly batch after you add its line to $BATCH (- YYYY-MM-DD <skill>: <change>). A skill with no local SKILL.md may say <skill>: host-served, no source. A task counts only with the quoted error of a write you tried (task <id>, write failed: <error>): with a standing approval, ship the update instead. Still missing:$MISSING.$CLOSEOUT_NOTE"
+verdict_block "$HOOK_ID" "The goal's retro is not done. Route every skill used (run-goal Phase 6), then save the Skills updated list with the Write tool to $RETRO (pre-approved): one line per skill starting with - <skill>: followed by its commit SHA or PR (#123 or URL). A met goal (Goal result: met) may say <skill>: goal met, no edit. A low-severity learning may say <skill>: weekly batch after you add its line to $BATCH (- YYYY-MM-DD <skill>: <change>). A skill with no local SKILL.md may say <skill>: host-served, no source. A task counts only with the quoted error of a write you tried (task <id>, write failed: <error>): with a standing approval, ship the update instead. Still missing:$MISSING.$CLOSEOUT_NOTE"

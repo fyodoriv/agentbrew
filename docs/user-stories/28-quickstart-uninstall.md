@@ -19,7 +19,7 @@ agentbrew plugin remove <name> && agentbrew sync
 
 `plugin add` writes one lock entry; `plugin remove` deletes the checkout and every artifact that entry lists, and the next `sync` drops the plugin's skills, commands, native Claude plugin, and MCP launchers. User-added entries are never touched. A company can still wrap these two commands in its own bootstrap script, for example to install Node or set proxy variables first.
 
-Before 1.0, each overlay shipped `bin/quickstart` and `bin/uninstall` scripts around `agentbrew team set` and `team unset`. Those commands were removed in agentbrew 1.0; see README "Migrating from team overlays (1.0)".
+Before 1.0, each overlay shipped `bin/quickstart` and `bin/uninstall` scripts around `agentbrew team set` and `team unset`. Those commands were removed in agentbrew 1.0; see [Migrating from team overlays (1.0)](27-team-overlay.md#migrating-from-team-overlays-10).
 
 ## Related
 

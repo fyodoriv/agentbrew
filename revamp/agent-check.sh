@@ -13,6 +13,7 @@
 #   revamp-agent-check: <agent> <revision> pass|fail
 #   revamp-tool-check: <agent> <tool> <revision> pass|fail
 #   why: <tool> <reason>            (one line per failed tool)
+#   why: tool-list <reason>         (no tool to check: the agent fails)
 # An agent passes only when its CLI answers and every tool passes. An agent
 # that is not installed or needs a login gets a fail row with the reason; it
 # is never skipped.
@@ -58,7 +59,10 @@ done
 [[ "$revision" =~ ^[0-9a-f]{7,40}$ ]] || { echo "Not a commit id: $revision" >&2; exit 64; }
 [ "$(head -1 "$AGENT_MATRIX" 2>/dev/null)" = $'env\tresult\tdate\trevision\tevidence' ] \
   || { echo "agent-check: the matrix header is wrong: $AGENT_MATRIX" >&2; exit 64; }
-[ -n "$(agent_tools)" ] || { echo "agent-check: no tool list ($AGENT_TOOLS)" >&2; exit 64; }
+# Read the tool list once: a stream (a process substitution) is empty on a
+# second read, and the loop would then pass an agent with 0 of 0 tools.
+tools=()
+while read -r tool; do tools+=("$tool"); done < <(agent_tools)
 
 # Stock macOS has no timeout(1); perl stops the command after CHECK_TIMEOUT seconds.
 with_timeout() { perl -e 'alarm shift; exec @ARGV or exit 127' "$CHECK_TIMEOUT" "$@"; }
@@ -267,7 +271,7 @@ for agent in "${agents[@]}"; do
   elif ! out="$(run_cmd "$cli" --version)"; then
     broken="$cli is installed but \`$cli --version\` fails: $(last_line "$out")"
   fi
-  while read -r tool; do
+  for tool in ${tools[@]+"${tools[@]}"}; do
     if [ -n "$broken" ]; then
       why="$broken"
     else
@@ -279,11 +283,15 @@ for agent in "${agents[@]}"; do
       result=fail
       body="${body}revamp-tool-check: $agent $tool $revision fail"$'\n'"why: $tool ${why##*$'\n'}"$'\n'
     fi
-  done < <(agent_tools)
+  done
+  if [ ${#tools[@]} -eq 0 ]; then
+    result=fail
+    body="why: tool-list no tool to check in $AGENT_TOOLS"$'\n'
+  fi
   { printf 'revamp-agent-check: %s %s %s\n' "$agent" "$revision" "$result"; printf '%s' "$body"; } >"$ev"
   case "$ev" in "$HOME_DIR"/*) shown="~/${ev#"$HOME_DIR"/}" ;; *) shown="$ev" ;; esac
   printf '%s\t%s\t%s\t%s\t%s\n' "$agent" "$result" "$day" "$revision" "$shown" >>"$AGENT_MATRIX"
-  echo "$agent: $result ($(grep -c ' pass$' <<<"$body") of $(agent_tools | wc -l | tr -d ' ') tools pass)"
+  echo "$agent: $result ($(grep -c ' pass$' <<<"$body") of ${#tools[@]} tools pass)"
   [ "$result" = pass ] || failed=1
 done
 exit "$failed"

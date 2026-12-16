@@ -5922,6 +5922,30 @@ SH
   AGENT_ENVS=(claude-code); [ "$(agent_envs_passing)" = 0 ]
 }
 
+@test "agent check: a streamed tool list is read once; an agent with zero checked tools gets a fail row" {
+  local rev ev; rev="$(git -C "$AGENTBREW" rev-parse HEAD)"
+  ev="$T/home/.local/state/revamp/agent-matrix/claude-code-2026-12-05.txt"
+  printf 'env\tresult\tdate\trevision\tevidence\n' >"$REVAMP_AGENT_MATRIX"
+  mkdir -p "$T/home/.claude/skills/handoff"
+  printf -- '---\nname: handoff\ndescription: fixture\n---\nsteps\n' >"$T/home/.claude/skills/handoff/SKILL.md"
+  stub claude <<'SH'
+case "$1" in --version) echo 1.0 ;; *) exit 1 ;; esac
+SH
+  # A stream can be read only once: the tools in it are still checked.
+  REVAMP_AGENT_TOOLS=<(printf 'skills\n') REVAMP_TODAY=2026-12-05 \
+    run bash "$REAL_DIR/agent-check.sh" --revision "$rev" claude-code
+  [ "$status" -eq 0 ]; [[ "$output" == *"claude-code: pass (1 of 1 tools pass)"* ]]
+  grep -qxF "revamp-tool-check: claude-code skills $rev pass" "$ev"
+  # No tool to check is a fail row with the reason, never "pass (0 of 0)".
+  printf '# no tools\n\n' >"$T/tools"
+  REVAMP_AGENT_TOOLS="$T/tools" REVAMP_TODAY=2026-12-05 \
+    run bash "$REAL_DIR/agent-check.sh" --revision "$rev" claude-code
+  [ "$status" -eq 1 ]; [[ "$output" == *"claude-code: fail (0 of 0 tools pass)"* ]]
+  grep -qxF "revamp-agent-check: claude-code $rev fail" "$ev"
+  grep -qxF "why: tool-list no tool to check in $T/tools" "$ev"
+  [ "$(tail -1 "$REVAMP_AGENT_MATRIX" | cut -f2)" = fail ]
+}
+
 @test "agent check: aider gets a skill only when its own prompt holds it; mcp stays a visible fail" {
   local rev ev s
   rev="$(git -C "$AGENTBREW" rev-parse HEAD)"

@@ -157,7 +157,7 @@ Rerun both modes before each M6, M7 and M8 deletion batch, because S23 allows at
 | `guard-hooks` | `scripts/agent-guard-check.sh` passes for the agent |
 | `rulesync` | Rulesync renders a one-rule fixture for the agent's target in a scratch folder. OpenHands, Kimi and aider need the rule in `AGENTS.md`. |
 
-An agent that is not installed, needs a login or lacks a feature gets a `fail` row. The evidence file names the reason on a `why:` line. Such an agent is never skipped. Commit the matrix rows. The evidence files stay on this Mac.
+An agent that is not installed, needs a login or lacks a feature gets a `fail` row. The evidence file names the reason on a `why:` line. Such an agent is never skipped. The check reads the tool list once, so a streamed list works; an empty list gives every agent a `fail` row with a `why: tool-list` line. Commit the matrix rows. The evidence files stay on this Mac.
 
 ## Dotfiles rollback without scripts
 

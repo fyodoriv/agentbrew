@@ -252,6 +252,9 @@ describe("update", () => {
       expect(mockLoadState).not.toHaveBeenCalled();
       expect(mockExecFileSync).not.toHaveBeenCalled();
       expect(mockIndexAllSources).not.toHaveBeenCalled();
+      expect(mockRefreshRecommendedCatalogRules).not.toHaveBeenCalled();
+      expect(mockCopySkillFromCache).not.toHaveBeenCalled();
+      expect(mockUpdateLock).not.toHaveBeenCalled();
       expect(mockSaveState).not.toHaveBeenCalled();
       for (const engine of [
         syncMcpServers,

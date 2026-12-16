@@ -58,7 +58,7 @@ The hosted gate (`.github/workflows/ci.yml`) runs `npm run verify`. It has no se
 - **Shared rules:** `docs/shared-rules.md`
 - **Built-in skills:** `docs/skill-baselines.json` (token + line counts, keyed by skill folder name; the lint looks up skills in both `skill-plugins/dev/*` and `skill-plugins/workflow/*`, and a skill with no entry skips the growth check)
 
-Update `docs/skill-baselines.json` in the same PR when intentionally growing a built-in skill, or link an open trim/context-budget task in `TASKS.md`.
+Update `docs/skill-baselines.json` in the same PR when intentionally growing a built-in skill. Set `tokens` to the skill's current body size, so the next edit has the full ~200-token margin again. The lint reads open trim/context-budget tasks only from a root `TASKS.md`; this repo tracks tasks in GitHub issues, so here the baseline update is the only path.
 
 **Optional delegated validators (not CI gates):** `skill-validator` skill or upstream CLI for frontmatter/spec checks before publishing skills; `agentbrew lint` remains authoritative in CI.
 

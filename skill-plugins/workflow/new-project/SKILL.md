@@ -94,11 +94,12 @@ Use the optional [fake marker check](references/requirements-map.md#7-optional-f
      --stack ts|python|rust|none --description "<one sentence>"
    ```
 
-   With Copier installed (or `uvx` on PATH), it renders the Copier template
-   and writes `.copier-answers.yml`. A versioned template keeps its source for
-   `copier update`. A local copy removes its absolute source path.
-   Without Copier, or into a non-empty dir,
-   it copies the same files and the repo cannot pull updates.
+   It hands the rendering to `copier copy` and writes `.copier-answers.yml`.
+   A versioned template keeps its source for `copier update`. A local copy
+   removes its absolute source path. In a non-empty dir, each existing file
+   is kept. Copier is required: install it with
+   `uv tool install copier==9.19.1`, or keep `uv` on PATH so
+   `uvx copier@9.19.1` runs. Without either, the script stops and writes nothing.
 
 5. **Run the stack generator** inside `<dir>` (table in `stacks.md`), add the
    lint, typecheck, and test entries, and add one smoke test. Then run
@@ -141,8 +142,7 @@ bash <this-skill>/scripts/check-setup.sh . --profile <profile>
 ```
 
 Resolve any conflict markers or `*.rej` files, then commit. Template paths use
-Jinja names, such as `{% if PROFILE == 'tool' %}LICENSE{% endif %}`; the copy
-fallback in `scaffold.sh` reads the same names.
+Jinja names, such as `{% if PROFILE == 'tool' %}LICENSE{% endif %}`.
 
 ## Defaults
 

@@ -90,14 +90,14 @@ hooks:
     defaultEnabled: false  # Bash hooks are opt-in; enable via the overlay `enabled:`
 
   - id: block-local-tests
-    description: Block ad hoc local test runs (vitest, npm test, npm run verify*) in an agentbrew checkout; a PR's tests run in scripts/local-gate.sh, main's on hosted CI
+    description: Block ad hoc local test runs (vitest, npm test, npm run verify*) in an agentbrew checkout; tests run on hosted CI (the merge check) or scripts/local-gate.sh
     event: PreToolUse
     matcher: Bash
     script: checks/block-local-tests.sh
     tier: deterministic
     verdict: block
     bypassEnvVar: AGENTBREW_ALLOW_LOCAL_TESTS
-    sourceRule: docs/ci.md "The local gate is the merge check"
+    sourceRule: docs/ci.md "The hosted full gate is the merge check"
     agents: ["claude-code"]
     defaultEnabled: false  # PreToolUse:Bash hooks are opt-in; enable via the overlay `enabled:`
 
@@ -181,17 +181,6 @@ hooks:
     agents: ["claude-code", "codex"]
     defaultEnabled: false
 
-  - id: git-commit-conventional
-    description: Block git commit -m with non-conventional-commit format (header type colon space)
-    event: PreToolUse
-    matcher: Bash
-    script: checks/git-commit-conventional.sh
-    tier: deterministic
-    verdict: block
-    sourceRule: dotfiles/git-hooks/commit-msg (formalized as hook 2026-05-27)
-    agents: ["claude-code", "codex"]
-    defaultEnabled: false
-
   - id: git-strip-agent-attribution
     description: Warn when git commit -m has foreign agent Co-Authored-By or Generated-with trailers (the dotfiles commit-msg hook strips them)
     event: PreToolUse
@@ -204,7 +193,7 @@ hooks:
     defaultEnabled: false
 
   - id: no-git-add-all
-    description: Block git add -A or git add . in multi-agent contexts (stages other agents' work)
+    description: Block broad staging by git add and git commit -a in shared checkouts
     event: PreToolUse
     matcher: Bash
     script: checks/no-git-add-all.sh

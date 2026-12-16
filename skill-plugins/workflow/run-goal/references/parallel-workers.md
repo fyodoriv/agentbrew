@@ -164,7 +164,10 @@ Contents: Starting workers · Steering running agents · Files the main session 
   `git worktree remove --force` after a failed commit deletes the uncommitted
   work; keep the edits in a script so they can be applied again.
 
-- Several PRs that each append to one file (an `evals.json`) conflict after
+- For run-goal, use `node scripts/add-eval.mjs skill-plugins/workflow/run-goal <entry.json>`.
+  Stage the printed case paths. Each distinct case gets its own id and file.
+  Keep the historical array intact. Run `node scripts/lint-eval-history.mjs`.
+- For other skills, several PRs that each append to one file (an `evals.json`) conflict after
   every merge. Merge main into a PR right before its gate, merge it as soon
   as the gate passes (`gh pr merge --match-head-commit <gated sha>`), and
   merge the next PR only after re-checking it is still MERGEABLE. Take a new

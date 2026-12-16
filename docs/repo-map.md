@@ -99,6 +99,8 @@ templates/AGENTS.md              →  instructions-sync.ts         →  ~/.claud
 templates/scripts/* +            →  helper-scripts.ts            →  ~/.config/agentbrew/scripts/* (only missing or
   scripts/check-pr-vision-trace.mjs                                   agentbrew-written files)
 Agentfile hooks                  →  hooks-sync.ts                →  ~/.claude/settings.json (hooks key)
+  (hooks/native-entry.ts)                                             deployed scripts run through agentbrew-hook
+                                                                      when the binary is on PATH (Claude Code only)
 agent-perf.mjs statusline        →  statusline-sync.ts           →  ~/.claude/settings.json (statusLine; only absent or
   (called from hooks-sync.ts)                                         agentbrew-written values)
 Agentfile defaultModel/Effort    →  model-sync.ts                →  ~/.claude/settings.json (model, effortLevel),
@@ -112,6 +114,11 @@ It edits only the values that changed, so the person's own text keeps its exact 
 (escapes such as `\u000a`, one-line arrays, CRLF line ends).
 
 ### Deterministic hooks
+
+Before deployment, `hooks-sync.ts` calls `hooks/stale-runtime.ts` to compare
+a standalone runtime's hook IDs and script contents with a local checkout.
+The [stale runtime warning](hook-protocol.md#stale-runtime-warning) gives
+the command to deploy from source.
 
 Hook definitions live in `hooks/manifest.yaml`; executable checks live in `hooks/checks/`. The runtime contract is documented in [`docs/hook-protocol.md`](hook-protocol.md). When adding a hook, add a shell fixture next to it when the behavior is deterministic and register the script in the manifest.
 
@@ -164,6 +171,16 @@ Then run `agentbrew sync`. The source repo owns the skill files — agentbrew ju
 | `~/.config/agentbrew/` | **agentbrew** | state.yaml, shared rules, commands, backups, manifest |
 
 **Rule**: Never have both repos write to the same target path.
+
+## Claude marketplace ownership
+
+`src/plugins/claude-native.ts` builds the full marketplace.
+`src/plugins/claude-native-selected.ts` checks signed inputs and output
+receipts before a scoped repair. Hooks own declared hook groups and
+scripts. Rules own the generated SessionStart handler in the same JSON
+file. MCP owns server entries and launchers. The index and plugin
+metadata identify the shared source. A selected repair must leave
+activation settings and unrelated files alone.
 
 ## Codex native output
 

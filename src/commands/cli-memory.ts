@@ -82,6 +82,8 @@ function presentProjectMemoryStore(store: ProjectMemorySyncStoreResult): void {
     console.log(`memory-sync: would sync ${store.slug} (${store.files} files)`);
   } else if (store.status === "unchanged") {
     console.log(`memory-sync: ${store.slug} — up to date`);
+  } else if (store.detail === "tool-error") {
+    console.log(`memory-sync: ${store.slug} — failed: ${store.error ?? "tool error"}`);
   } else if (store.status === "skipped") {
     console.log(`memory-sync: ${store.slug} — daemon unavailable, skipped`);
   } else {
@@ -90,6 +92,10 @@ function presentProjectMemoryStore(store: ProjectMemorySyncStoreResult): void {
 }
 
 function presentProjectMemorySync(result: ProjectMemorySyncResult, options: ProjectMemorySyncCommandOptions): void {
+  // An unavailable daemon exits zero (best effort); a tool that answered with
+  // an error is a real failure and must not look like a sync.
+  const toolErrors = result.results.filter((store) => store.detail === "tool-error");
+  if (toolErrors.length > 0) process.exitCode = 1;
   if (options.json) {
     printJson(result);
     return;
@@ -103,8 +109,13 @@ function presentProjectMemorySync(result: ProjectMemorySyncResult, options: Proj
   }
   const action = options.dryRun ? "would sync" : "synced";
   const unchanged = result.unchanged > 0 ? ` (${result.unchanged} up to date)` : "";
-  const skipped = result.skipped > 0 ? ` (${result.skipped} skipped — daemon unavailable)` : "";
-  console.log(`memory-sync: ${result.synced}/${result.stores} stores ${action}${unchanged}${skipped}`);
+  const unavailable = result.skipped - toolErrors.length;
+  const skipped = unavailable > 0 ? ` (${unavailable} skipped — daemon unavailable)` : "";
+  const failed = toolErrors.length > 0 ? ` (${toolErrors.length} failed)` : "";
+  console.log(`memory-sync: ${result.synced}/${result.stores} stores ${action}${unchanged}${skipped}${failed}`);
+  for (const store of toolErrors) {
+    if (options.quiet) console.error(`memory-sync: ${store.slug} — failed: ${store.error ?? "tool error"}`);
+  }
 }
 
 async function runProjectMemorySyncCommand(options: ProjectMemorySyncCommandOptions): Promise<void> {
@@ -516,7 +527,11 @@ export function registerMemoryCommands(program: Command): void {
       if (options.json) printJson(result);
       else {
         for (const action of result.actions) {
-          console.log(`${action.action} ${action.key}`);
+          console.log(
+            action.action === "skip"
+              ? `not stored ${action.key} (similar to ${action.similarTo})`
+              : `${action.action} ${action.key}`,
+          );
         }
       }
     });

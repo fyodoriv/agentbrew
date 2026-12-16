@@ -32,6 +32,14 @@
 # set one. A missing contract file during an active goal blocks (deleting it
 # is not a way out).
 #
+# **Goal end** (issue #1982): the host ends a native goal with a
+# `goal_status` attachment whose `met` or `failed` is true. After such a row
+# (after the latest `/goal`), the hook judges the goal's final judged state
+# (the State of the last judge prompt before the row), not the live one. So
+# follow-up edits after a met goal do not block, and the retro stays met.
+# When the host ends the goal while this hook's block counter is above zero
+# (no consensus yet), the live state still counts.
+#
 # **Owner text**: the hook writes the `/goal` argument from the transcript,
 # which the runner cannot edit, to `<session>.owner.md` before it builds the
 # judge prompts, so an edited owner file only yields prompts that do not match.
@@ -96,7 +104,8 @@
 # pass: reverting the work to an earlier passing state after a failing round
 # blocks. The state token ignores trailing spaces, line endings, and
 # end-of-file blank lines, so such an edit is the same state and judging it
-# again is a re-roll.
+# again is a re-roll. Earlier failing scores still block when the code
+# portion of the state matches, even if comments changed the full token.
 #
 # **Judge cache**: `RUN_GOAL_JUDGE_DIR` (default
 # `~/.config/agentbrew/goal-judges`), one `<id>.md` per judge. Its
@@ -121,7 +130,14 @@
 # a runner that edits the installed hook files. A block counter that
 # cannot be written falls back to $TMPDIR, then gives up (partly met) at once,
 # so the hook never blocks forever; a wait counter that cannot be written
-# never excuses a met claim.
+# never excuses a met claim. The session caches in the state folder are
+# runner-writable too: forging one is as deliberate as editing the hook.
+#
+# **Caches** (issue #1409): a Stop on a large transcript stays fast. Beside
+# the contract, goal-state.sh keeps per-file hashes (`.statecache-*`) and
+# passed rubric floors (`.floorcache`); this hook keeps the canonical judge
+# prompts (`.canoncache`) and the jq rows (`.rowscache`, see parse() below).
+# Each key covers every input, so each cache gives the same result as none.
 #
 # **Bypass**: `HOOK_BYPASS_GOAL_JUDGES_BEFORE_STOP=1`
 #
@@ -261,6 +277,7 @@ case "$SLACK" in "" | *[!0-9]*) SLACK=1 ;; esac
 CONTRACT="$STATE_DIR/$SESSION_ID.contract.md"
 RETRO="$STATE_DIR/$SESSION_ID.retro.md"
 COUNTER="$STATE_DIR/$SESSION_ID.judgeblocks"
+FALLBACK="${TMPDIR:-/tmp}/goal-judges-$(id -u).$SESSION_ID.judgeblocks"
 WAITS="$STATE_DIR/$SESSION_ID.judgewaits"
 OWNER="$STATE_DIR/$SESSION_ID.owner.md"
 PROMPT_CMD="bash $LIB_REAL/goal-judge-prompt.sh $CONTRACT <judge id>"
@@ -274,18 +291,77 @@ ROWS=""
 VJQ="$__HOOK_LIB_DIR/goal-judge-verdicts.jq"
 # Two reads per Stop: one grep selects the /goal lines (is a goal active,
 # and the owner's words), so a session with no goal exits after that grep;
-# then one full jq pass.
-parse() { [ -z "$TRANSCRIPT" ] || ROWS="$(hook_jq -R -r -n --argjson canon "$1" --arg lib "$LIB_REAL" \
-  --arg contract "$CONTRACT" --arg contract_sha "$NOW_CONTRACT" --arg mode all -f "$VJQ" <"$TRANSCRIPT" 2>/dev/null || true)"; }
+# then one full jq pass, or the rows cache below.
+# Rows cache (issue #1409), session scope: <session>.rowscache keeps the rows
+# of the last full jq pass, a hash of its inputs (the canonical prompts, the
+# contract path and hash, and the parser), and the transcript size it read.
+# The transcript only grows. The next Stop reuses the rows when the inputs
+# match, the 4 KB before that size are unchanged, and the bytes added since
+# hold no text the parse reads (judge or overseer prompts and verdicts, a
+# /goal command, task notifications, SendMessage, agent ids, tool-use
+# counts). It then reads only the T row (the runner's model) from the added
+# bytes. Anything else parses the whole transcript again.
+ROWS_CACHE="$STATE_DIR/$SESSION_ID.rowscache"
+# Usage: <inputs> | perl -e "$ROWS_PL" check <cache> <transcript>: prints
+#   the transcript size now and the inputs' hash, then on a hit (exit 0) the
+#   cached size and the cached rows.
+#   <rows> | perl -e "$ROWS_PL" save <cache> <transcript> <size> <hash>:
+#   saves the rows, only when the transcript has a whole line at that size.
+# shellcheck disable=SC2016 # a Perl program, not shell
+readonly ROWS_PL='use strict; use Digest::SHA qw(sha256_hex);
+my ($op, $cache, $tr, $at, $key) = @ARGV;
+open(my $t, "<:raw", $tr) or exit 1; my $size = -s $t;
+sub piece { my ($at, $n) = @_; my $b = ""; seek($t, $at, 0) && read($t, $b, $n); $b }
+sub before { my $s = shift; my $n = $s < 4096 ? $s : 4096; sha256_hex(piece($s - $n, $n)) }
+if ($op eq "save") {
+  exit 1 unless defined $key && $key =~ /^[0-9a-f]{64}$/ && defined $at && $at =~ /^[0-9]+$/ &&
+    $at <= $size && ($at == 0 || piece($at - 1, 1) eq "\n");
+  my $rows = do { local $/; <STDIN> } // ""; my $tmp = "$cache.tmp.$$";
+  open(my $w, ">", $tmp) or exit 1; print $w "$key\n$at\n", before($at), "\n", $rows;
+  close($w) && rename($tmp, $cache) or do { unlink $tmp; exit 1 }; exit 0; }
+$key = sha256_hex(do { local $/; <STDIN> } // ""); print "$size\n$key\n";
+open(my $c, "<", $cache) or exit 1; chomp(my $k = <$c> // ""); chomp(my $s = <$c> // ""); chomp(my $b = <$c> // "");
+exit 1 unless $k eq $key && $s =~ /^[0-9]+$/ && $s <= $size && before($s) eq $b;
+exit 1 if piece($s, $size - $s) =~ m{GOAL-JUDGE|GOAL-OVERSEER|<command-name>/goal</command-name>|task-notification|SendMessage|agentId|Async agent launched|tool_uses};
+print "$s\n"; print while <$c>; exit 0;'
+parse() {
+  [ -n "$TRANSCRIPT" ] || return 0
+  local out size key was t hit=1
+  out="$({ printf '%s\n' "$1" "$LIB_REAL" "$CONTRACT" "$NOW_CONTRACT"; cat "$VJQ" 2>/dev/null; } |
+    perl -e "$ROWS_PL" check "$ROWS_CACHE" "$TRANSCRIPT" 2>/dev/null)" || hit=0
+  size="${out%%$'\n'*}"; out="${out#*$'\n'}"; key="${out%%$'\n'*}"
+  case "$size" in "" | *[!0-9]*) return 0 ;; esac
+  if [ "$hit" = 1 ]; then
+    out="${out#*$'\n'}"; was="${out%%$'\n'*}"; ROWS="${out#*$'\n'}"
+    [ "$size" -gt "$was" ] || return 0
+    t="$(tail -c +"$((was + 1))" "$TRANSCRIPT" 2>/dev/null | head -c "$((size - was))" |
+      hook_jq -R -r -n --argjson canon '{}' --arg lib "$LIB_REAL" --arg contract "$CONTRACT" --arg mode t -f "$VJQ" 2>/dev/null | cut -f2 || true)"
+    [ -z "$t" ] || ROWS="$(printf '%s\n' "$ROWS" | awk -F'\t' -v t="$t" '$1 == "T" { $0 = "T\t" t } { print }')"
+  else
+    ROWS="$(head -c "$size" "$TRANSCRIPT" | hook_jq -R -r -n --argjson canon "$1" --arg lib "$LIB_REAL" \
+      --arg contract "$CONTRACT" --arg contract_sha "$NOW_CONTRACT" --arg mode all -f "$VJQ" 2>/dev/null || true)"
+  fi
+  [ -z "$ROWS" ] || printf '%s\n' "$ROWS" | perl -e "$ROWS_PL" save "$ROWS_CACHE" "$TRANSCRIPT" "$size" "$key" 2>/dev/null || true
+}
 G_ACTIVE=0
+G_ENDED=0
+G_FINAL=""
 G_ROW=""
 SEL=""
 [ -z "$TRANSCRIPT" ] ||
-  SEL="$(grep -F '<command-name>/goal</command-name>' "$TRANSCRIPT" 2>/dev/null || true)"
+  SEL="$(grep -F -e '<command-name>/goal</command-name>' -e '"goal_status"' "$TRANSCRIPT" 2>/dev/null || true)"
+# A host goal_status row that ends the goal: select the judge prompts too, so
+# mode g can name the goal's final judged state.
+case "$SEL" in *'"met":true'* | *'"failed":true'*)
+  SEL="$(grep -F -e '<command-name>/goal</command-name>' -e '"goal_status"' -e 'GOAL-JUDGE-PROMPT' "$TRANSCRIPT" 2>/dev/null || true)" ;;
+esac
 if [ -n "$SEL" ]; then
   G_ROW="$(hook_jq -R -r -n --argjson canon '{}' --arg lib "$LIB_REAL" --arg contract "$CONTRACT" --arg mode g -f "$VJQ" <<<"$SEL" 2>/dev/null || true)"
   G_ACTIVE="$(printf '%s\n' "$G_ROW" | awk -F'\t' '$1=="G" && !d {print $2; d=1}')"
+  G_ENDED="$(printf '%s\n' "$G_ROW" | awk -F'\t' '$1=="G" && !d {print $4; d=1}')"
+  G_FINAL="$(printf '%s\n' "$G_ROW" | awk -F'\t' '$1=="G" && !d {print $5; d=1}')"
 fi
+case "$G_FINAL" in *[!A-Za-z0-9_.-]*) G_FINAL="" ;; esac
 SEL=""
 # The owner text comes from the transcript. Rewrite the owner file when it
 # differs (whitespace aside), so the runner's prompts and the hook's agree.
@@ -326,9 +402,47 @@ else
 fi
 NJ="$(printf '%s\n' "$JUDGES" | sed '/^$/d' | wc -l | tr -d ' ')"
 TOKEN=""
+ENDED_NOTE=""
 CANON="{}"
 NOW_CONTRACT=""
 RUBRIC_SHAS=""
+# Prompt cache (issue #1409), session scope: <session>.canoncache keeps the
+# contract hash, the rubric hashes, and the canonical judge prompts with a
+# hash of every input goal-judge-prompt.sh reads: the scripts, the contract,
+# the owner and paths files (with their mtimes, for its -nt test), each
+# judge file, the judge folder, the state token, and HOME. The hash is taken
+# after the prompts are built, so a hit also means the build would write no
+# paths file.
+CANON_CACHE="$STATE_DIR/$SESSION_ID.canoncache"
+canon_key() {
+  # shellcheck disable=SC2016 # a Perl program, not shell
+  perl -MTime::HiRes=stat -e 'use strict; use Digest::SHA;
+    my ($lib, $contract, $dir, $token) = @ARGV; my $d = Digest::SHA->new(256);
+    my $base = $contract; $base =~ s/\.contract\.md$//;
+    for my $f ("$lib/goal-judge-prompt.sh", "$lib/goal-state.sh", $contract, "$base.owner.md", "$base.paths",
+        map { chomp; "$dir/$_.md" } <STDIN>) {
+      my @s = stat($f); my $c = "";
+      if (@s && open(my $h, "<:raw", $f)) { local $/; $c = <$h> // ""; close $h }
+      $d->add($f, "\0", (@s ? sprintf("%.6f", $s[9]) : "-"), "\0", length($c), "\0", $c, "\0") }
+    $d->add($dir, "\0", $token, "\0", $ENV{HOME} // ""); print $d->hexdigest, "\n"' \
+    "$LIB_REAL" "$CONTRACT" "$JUDGE_DIR" "$TOKEN" <<<"$JUDGES" 2>/dev/null || true
+}
+canon_cached() {
+  local k="" nc="" cj="" l rs="" want
+  [ -f "$CANON_CACHE" ] || return 1
+  { IFS= read -r k; IFS= read -r nc; IFS= read -r cj
+    while IFS= read -r l; do rs="$rs$l
+"; done; } <"$CANON_CACHE" 2>/dev/null || return 1
+  want="$(canon_key)"
+  [ -n "$want" ] && [ "$k" = "$want" ] && [ -n "$cj" ] || return 1
+  NOW_CONTRACT="$nc"; CANON="$cj"; RUBRIC_SHAS="$rs"
+}
+canon_save() {
+  local k tmp="$CANON_CACHE.tmp.$$"
+  k="$(canon_key)"; [ -n "$k" ] || return 0
+  { printf '%s\n%s\n%s\n%s' "$k" "$NOW_CONTRACT" "$CANON" "$RUBRIC_SHAS" >"$tmp" && mv -f "$tmp" "$CANON_CACHE"; } 2>/dev/null ||
+    rm -f "$tmp" 2>/dev/null || true
+}
 if [ ! -f "$CONTRACT" ]; then
   add "the goal contract file is missing ($CONTRACT); save the contract there again, or write Goal result: partly met (<why>) in the retro"
 elif [ "$NJ" -lt "$NEED" ]; then
@@ -337,15 +451,25 @@ elif ! TOKEN="$(RUN_GOAL_JUDGE_DIR="$JUDGE_DIR" bash "$__HOOK_LIB_DIR/goal-state
   add "${TOKEN#goal-state: }"
   TOKEN=""
 else
-  NOW_CONTRACT="$(bash "$__HOOK_LIB_DIR/goal-state.sh" --file-sha "$CONTRACT" 2>/dev/null || true)"
-  while IFS= read -r id; do
-    rs="$(bash "$__HOOK_LIB_DIR/goal-state.sh" --rubric-sha "$JUDGE_DIR/$id.md" 2>/dev/null)" || continue
-    RUBRIC_SHAS="$RUBRIC_SHAS$id $rs
+  # The host ended the goal while no judges block was pending: judge the
+  # goal's final judged state, so follow-up edits after the goal do not
+  # block. A host end after a judges block keeps the live state (#1982).
+  if [ "$G_ENDED" = 1 ] && [ -n "$G_FINAL" ] && [ "$(count "$COUNTER")" = 0 ] && [ "$(count "$FALLBACK")" = 0 ]; then
+    TOKEN="$G_FINAL"
+    ENDED_NOTE="goal ended (host goal_status); "
+  fi
+  if ! canon_cached; then
+    NOW_CONTRACT="$(bash "$__HOOK_LIB_DIR/goal-state.sh" --file-sha "$CONTRACT" 2>/dev/null || true)"
+    while IFS= read -r id; do
+      rs="$(bash "$__HOOK_LIB_DIR/goal-state.sh" --rubric-sha "$JUDGE_DIR/$id.md" 2>/dev/null)" || continue
+      RUBRIC_SHAS="$RUBRIC_SHAS$id $rs
 "
-    p="$(GOAL_STATE_TOKEN="$TOKEN" GOAL_CONTRACT_SHA="$NOW_CONTRACT" GOAL_RUBRIC_SHA="$rs" \
-      bash "$__HOOK_LIB_DIR/goal-judge-prompt.sh" "$CONTRACT" "$id" "$JUDGE_DIR" 2>/dev/null)" || continue
-    CANON="$(hook_jq -c --arg k "$id" --arg v "$p" '. + {($k): $v}' <<<"$CANON")"
-  done <<<"$JUDGES"
+      p="$(GOAL_STATE_TOKEN="$TOKEN" GOAL_CONTRACT_SHA="$NOW_CONTRACT" GOAL_RUBRIC_SHA="$rs" \
+        bash "$__HOOK_LIB_DIR/goal-judge-prompt.sh" "$CONTRACT" "$id" "$JUDGE_DIR" 2>/dev/null)" || continue
+      CANON="$(hook_jq -c --arg k "$id" --arg v "$p" '. + {($k): $v}' <<<"$CANON")"
+    done <<<"$JUDGES"
+    canon_save
+  fi
 fi
 
 parse "$CANON"
@@ -523,42 +647,64 @@ if [ -n "$TOKEN" ]; then
         add "the overseer ran on the runner's own model family ($RUNNER); set a different Agent model on it" ;; esac
     fi
   fi
-  LOWN=0
-  LOWS=""
-  while read -r id score; do
-    [ -n "$id" ] || continue
-    eff="$score"; ign=""
-    if [ -n "$OID" ]; then
-      read -r r why <<<"$(printf '%s\n' "$ROWS" | awk -F'\t' -v o="$OID" -v j="$id" '$1=="Q" && $2==o && $3==j && !d {print $4, $5; d=1}')"
-      if [ -z "$r" ]; then
-        add "the overseer gave no Ruling line for $id"
-      elif [ "${why:-0}" = 0 ]; then
-        add "the overseer's Ruling for $id has no reason; each ruling needs a one-line reason"
-      elif [ "${why:-0}" -lt 20 ] && awk -v s="$score" -v r="$r" 'BEGIN{exit !(r>s)}'; then
-        # A raise needs a real reason ("ok" lifted a 6 to 8): name the follow-up deduction.
-        add "the overseer raised $id with a reason under 20 characters; name the follow-up deduction it lifts"
-      elif [ "${otools:-}" = 0 ] && [ "$r" != "$score" ]; then
-        # A ruling must rest on reproduced evidence: an overseer that ran no
-        # tool calls cannot change a score, so the judge's score stands. No
-        # block here: a second overseer on the same state is a re-roll.
-        eff="$score"; ign=" (the overseer's change was not counted: it made no tool calls)"
+  # Apply the same overseer limits and slack to earlier rounds. A later
+  # passing panel cannot cancel a failure on the same code.
+  score_round() {
+    local state="$1" OID="$2" otools="$3" scores="$4"
+    local LOWN=0 LOWS="" lowest="" id score eff ign r why msg
+    while read -r id score; do
+      [ -n "$id" ] || continue
+      eff="$score"; ign=""
+      if [ -n "$OID" ]; then
+        read -r r why <<<"$(printf '%s\n' "$ROWS" | awk -F'\t' -v o="$OID" -v j="$id" '$1=="Q" && $2==o && $3==j && !d {print $4, $5; d=1}')"
+        if [ -z "$r" ]; then
+          add "the overseer gave no Ruling line for $id"
+        elif [ "${why:-0}" = 0 ]; then
+          add "the overseer's Ruling for $id has no reason; each ruling needs a one-line reason"
+        elif [ "${why:-0}" -lt 20 ] && awk -v s="$score" -v r="$r" 'BEGIN{exit !(r>s)}'; then
+          # A raise needs a real reason ("ok" lifted a 6 to 8): name the follow-up deduction.
+          add "the overseer raised $id with a reason under 20 characters; name the follow-up deduction it lifts"
+        elif [ "${otools:-}" = 0 ] && [ "$r" != "$score" ]; then
+          # A ruling must rest on reproduced evidence: an overseer that ran no
+          # tool calls cannot change a score, so the judge's score stands. No
+          # block here: a second overseer on the same state is a re-roll.
+          eff="$score"; ign=" (the overseer's change was not counted: it made no tool calls)"
+        else
+          eff="$(awk -v s="$score" -v r="$r" 'BEGIN { if (r > s + 2) r = s + 2; if (r < s - 2) r = s - 2; if (r < 0) r = 0; if (r > 10) r = 10; print r }')"
+        fi
+      fi
+      if awk -v a="$eff" -v m="$MIN" 'BEGIN{exit !(a<m)}'; then
+        if [ "$eff" = "$score" ]; then msg="$id scored $score/10$ign"; else msg="$id scored $eff/10 after the overseer (judge: $score/10)"; fi
+        LOWN=$((LOWN + 1))
+        awk -v a="$eff" -v m="$MIN" -v k="$SLACK" 'BEGIN{exit !(a<m-k)}' && LOWN=$((LOWN + 9))
+        LOWS="$LOWS$SEP$msg"
+      fi
+      if [ -z "$lowest" ] || awk -v a="$eff" -v b="$lowest" 'BEGIN{exit !(a<b)}'; then lowest="$eff"; fi
+    done <<<"$scores"
+    # The 8, 8, 7 bar: with 3 or more judges, one judge may sit up to SLACK
+    # points below the minimum when every other judge meets it.
+    if [ "${LOWN:-0}" -gt 0 ] && ! { [ "$LOWN" = 1 ] && [ "${NJ:-0}" -ge 3 ] && [ "$SLACK" -gt 0 ]; }; then
+      if [ "$state" = "$TOKEN" ]; then
+        PROBLEMS="$PROBLEMS$LOWS"
       else
-        eff="$(awk -v s="$score" -v r="$r" 'BEGIN { if (r > s + 2) r = s + 2; if (r < s - 2) r = s - 2; if (r < 0) r = 0; if (r > 10) r = 10; print r }')"
+        add "earlier round $state failed with a low score of $lowest/10 on the same code; fix the work before judging again"
       fi
     fi
-    if awk -v a="$eff" -v m="$MIN" 'BEGIN{exit !(a<m)}'; then
-      if [ "$eff" = "$score" ]; then msg="$id scored $score/10$ign"; else msg="$id scored $eff/10 after the overseer (judge: $score/10)"; fi
-      LOWN=$((LOWN + 1))
-      awk -v a="$eff" -v m="$MIN" -v k="$SLACK" 'BEGIN{exit !(a<m-k)}' && LOWN=$((LOWN + 9))
-      LOWS="$LOWS$SEP$msg"
-    fi
-    if [ -z "$LOWEST" ] || awk -v a="$eff" -v b="$LOWEST" 'BEGIN{exit !(a<b)}'; then LOWEST="$eff"; fi
-  done <<<"$SCORES"
-  # The 8, 8, 7 bar: with 3 or more judges, one judge may sit up to SLACK
-  # points below the minimum when every other judge meets it.
-  if [ "${LOWN:-0}" -gt 0 ] && ! { [ "$LOWN" = 1 ] && [ "${NJ:-0}" -ge 3 ] && [ "$SLACK" -gt 0 ]; }; then
-    PROBLEMS="$PROBLEMS$LOWS"
-  fi
+    if [ "$state" = "$TOKEN" ]; then LOWEST="$lowest"; fi
+  }
+  score_round "$TOKEN" "$OID" "${otools:-}" "$SCORES"
+  # The gs3 prefix plus the first 16 hex digits identifies the code.
+  # Only official verdicts in this goal qualify, as in the score history.
+  while IFS= read -r prior; do
+    [ -n "$prior" ] || continue
+    past_scores="$(awk -F'\t' -v t="$prior" '$11==1 && $6==t && $4!="bad" {print $3, $4}' <<<"$VROWS")"
+    read -r past_oid past_tools <<<"$(awk -F'\t' -v t="$prior" '
+      $1=="O" && $3==t {id=$2; tools=$7; n++}
+      $1=="W" && $2==id && $3==t {valid=1}
+      END {if (n==1 && valid) print id, tools}' <<<"$ROWS")"
+    score_round "$prior" "$past_oid" "$past_tools" "$past_scores"
+  done <<<"$(awk -F'\t' -v t="$TOKEN" '
+    $11==1 && t ~ /^gs3-/ && $6!=t && substr($6,1,20)==substr(t,1,20) && !seen[$6]++ {print $6}' <<<"$VROWS")"
 fi
 PROBLEMS="${PROBLEMS#"$SEP"}"
 PLAIN="${PROBLEMS//$SEP/; }"
@@ -573,10 +719,9 @@ done
 
 if [ -z "$PROBLEMS" ]; then
   rm -f "$COUNTER" "$WAITS" "${TMPDIR:-/tmp}/goal-judges-$(id -u).$SESSION_ID.judgeblocks" 2>/dev/null || true
-  verdict_allow "$HOOK_ID" "judge consensus: $NJ judges, lowest $LOWEST/10, state $TOKEN"
+  verdict_allow "$HOOK_ID" "${ENDED_NOTE}judge consensus: $NJ judges, lowest $LOWEST/10, state $TOKEN"
 fi
 
-FALLBACK="${TMPDIR:-/tmp}/goal-judges-$(id -u).$SESSION_ID.judgeblocks"
 blocks="$(count "$COUNTER")"; b2="$(count "$FALLBACK")"; [ "$b2" -gt "$blocks" ] && blocks="$b2"
 WROTE=0
 { echo $((blocks + 1)) >"$COUNTER"; } 2>/dev/null && WROTE=1

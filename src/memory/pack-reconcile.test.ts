@@ -13,9 +13,15 @@ vi.mock("./pack-ledger.js", () => ({
   listInstalledPackLedgers: vi.fn(() => [...ledgers.values()]),
 }));
 
-import type { MemoryMcpClient } from "./mcp-client.js";
+import { createFetchMemoryMcpClient, type MemoryMcpClient } from "./mcp-client.js";
 import { loadMemoryPackFromDir } from "./pack-contract.js";
-import { contentFingerprint, planPackReconcile, reconcileInstalledPack, recordTags } from "./pack-reconcile.js";
+import {
+  contentFingerprint,
+  planPackReconcile,
+  reconcileInstalledPack,
+  recordTags,
+  uninstallPack,
+} from "./pack-reconcile.js";
 
 const fixtureDir = join(fileURLToPath(new URL(".", import.meta.url)), "fixtures/example-pack");
 
@@ -114,7 +120,13 @@ describe("reconcileInstalledPack", () => {
   it("updates existing pack records in place while repairing tags", async () => {
     const pack = loadMemoryPackFromDir(fixtureDir);
     const record = pack.records[0];
-    const client = mockClient([{ id: "mem-existing", content: record.content, tags: record.tags }]);
+    const client = mockClient([
+      {
+        id: "mem-existing",
+        content: record.content,
+        tags: [...record.tags, `pack:id:${pack.manifest.id}`, `pack:record:${record.key}`],
+      },
+    ]);
     const ledger = {
       packId: pack.manifest.id,
       version: pack.manifest.version,
@@ -140,5 +152,272 @@ describe("reconcileInstalledPack", () => {
       expect.arrayContaining([`pack:id:${pack.manifest.id}`]),
       { versioned: false },
     );
+  });
+});
+
+describe("paged memory packs", () => {
+  const pack = loadMemoryPackFromDir(fixtureDir);
+  const packId = pack.manifest.id;
+  const packTag = `pack:id:${packId}`;
+
+  function pagedServer(size: number) {
+    // Put the current manifest records last, after rows from older versions.
+    const rows = Array.from({ length: size }, (_, i) => {
+      const record = pack.records[i - size + pack.records.length];
+      return {
+        content_hash: `mem-${i}`,
+        content: record?.content ?? "old",
+        tags: record ? recordTags(pack, record) : [packTag, `pack:record:old-${i}`],
+      };
+    });
+    const pages: number[] = [];
+    const client = createFetchMemoryMcpClient({
+      fetchImpl: async (_input, init) => {
+        const { name, arguments: args } = JSON.parse(String(init?.body)).params;
+        if (name === "memory_delete") {
+          const index = rows.findIndex((row) => row.content_hash === args.content_hash);
+          expect(index).toBeGreaterThanOrEqual(0);
+          rows.splice(index, 1);
+          return Response.json({ jsonrpc: "2.0", id: 1, result: { content: [] } });
+        }
+        expect(name).toBe("memory_list");
+        expect(args).toMatchObject({ tags: [packTag], tag_match: "all", page_size: 100 });
+        const { page = 1, page_size: limit } = args;
+        pages.push(page);
+        const memories = rows.slice((page - 1) * limit, page * limit);
+        const text = JSON.stringify({ memories });
+        return Response.json({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text }] } });
+      },
+    });
+    return { client, rows, pages };
+  }
+
+  it("finds records on the last page without a ledger and plans no duplicate stores", async () => {
+    const { client, pages } = pagedServer(250);
+    const { actions } = await reconcileInstalledPack(client, fixtureDir, { dryRun: true });
+    expect(actions.filter((action) => action.action === "store")).toHaveLength(0);
+    expect(actions.map((action) => action.memoryId)).toEqual(["mem-248", "mem-249"]);
+    expect(pages).toEqual([1, 2, 3]);
+  });
+
+  it("reads through an empty page for an exact multiple without deleting in dry run", async () => {
+    const { client, rows, pages } = pagedServer(200);
+    ledgers.set(packId, { packId });
+    expect(await uninstallPack(client, packId)).toEqual({ deleted: 200, dryRun: true });
+    expect(pages).toEqual([1, 2, 3]);
+    expect(rows).toHaveLength(200);
+    expect(ledgers.has(packId)).toBe(true);
+  });
+
+  it("deletes all pages and verifies the pack is empty before removing its ledger", async () => {
+    const { client, rows, pages } = pagedServer(250);
+    ledgers.set(packId, { packId });
+    const result = await uninstallPack(client, packId, { confirm: true });
+    expect(rows).toHaveLength(0);
+    expect(result).toEqual({ deleted: 250, dryRun: false });
+    expect(pages).toEqual([1, 2, 3, 1]);
+    expect(ledgers.has(packId)).toBe(false);
+  });
+
+  it("keeps the ledger without deleting a pack-tagged row missing its record tag", async () => {
+    const client = mockClient([{ id: "one", content: "test", tags: [packTag] }]);
+    ledgers.set(packId, { packId });
+    await expect(uninstallPack(client, packId, { confirm: true })).rejects.toThrow(/remain/);
+    expect(client.memoryDelete).not.toHaveBeenCalled();
+    expect(ledgers.has(packId)).toBe(true);
+  });
+
+  it("keeps the ledger for retry when a reported deletion leaves a row", async () => {
+    const client = mockClient([{ id: "one", content: "test", tags: [packTag, "pack:record:one"] }]);
+    ledgers.set(packId, { packId });
+    vi.mocked(client.memoryDelete).mockResolvedValueOnce(true);
+    await expect(uninstallPack(client, packId, { confirm: true })).rejects.toThrow(/remain/);
+    expect(ledgers.has(packId)).toBe(true);
+    expect(await uninstallPack(client, packId, { confirm: true })).toEqual({ deleted: 1, dryRun: false });
+    expect(ledgers.has(packId)).toBe(false);
+  });
+});
+
+describe("pack writes that the memory tool rejects", () => {
+  type ToolAnswer = { text: string; isError?: boolean };
+
+  function fetchClient(answers: Record<string, ToolAnswer>): MemoryMcpClient {
+    return createFetchMemoryMcpClient({
+      fetchImpl: async (_input, init) => {
+        const name = (JSON.parse(String(init?.body)) as { params?: { name?: string } }).params?.name ?? "";
+        const answer = answers[name] ?? { text: "ok" };
+        return new Response(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            result: { content: [{ type: "text", text: answer.text }], ...(answer.isError ? { isError: true } : {}) },
+          }),
+          { status: 200 },
+        );
+      },
+    });
+  }
+
+  function deadLedger() {
+    const pack = loadMemoryPackFromDir(fixtureDir);
+    return {
+      packId: pack.manifest.id,
+      version: pack.manifest.version,
+      fingerprint: pack.manifest.fingerprint,
+      packPath: fixtureDir,
+      installedAt: "2026-01-01T00:00:00.000Z",
+      records: Object.fromEntries(
+        pack.records.map((record) => [
+          record.key,
+          {
+            memoryId: `dead-${record.key}`,
+            revision: record.revision,
+            sourceFingerprint: record.sourceFingerprint,
+            contentFingerprint: "sha256:stale",
+          },
+        ]),
+      ),
+    };
+  }
+
+  it("stores again, never updates, when a ledger row has no pack tag, and keeps the ledger on failure", async () => {
+    const ledger = deadLedger();
+    ledgers.set(ledger.packId, ledger);
+    const before = JSON.stringify(ledgers.get(ledger.packId));
+    const client = fetchClient({
+      memory_list: { text: "[]" },
+      memory_store: { text: "database is locked", isError: true },
+    });
+
+    await expect(reconcileInstalledPack(client, fixtureDir)).rejects.toThrow("memory_store failed: database is locked");
+    expect(JSON.stringify(ledgers.get(ledger.packId))).toBe(before);
+  });
+
+  it("keeps the ledger when memory_list returns a plain-text error", async () => {
+    const ledger = deadLedger();
+    ledgers.set(ledger.packId, ledger);
+    const client = fetchClient({ memory_list: { text: "Error listing memories: database is locked" } });
+    await expect(uninstallPack(client, ledger.packId, { confirm: true })).rejects.toThrow(
+      /memory_list failed: Error listing memories/,
+    );
+    expect(ledgers.has(ledger.packId)).toBe(true);
+  });
+
+  it("fails pack uninstall on a refused delete and keeps the ledger", async () => {
+    const ledger = deadLedger();
+    ledgers.set(ledger.packId, ledger);
+    const client = fetchClient({
+      memory_list: {
+        text: JSON.stringify({
+          memories: [{ content_hash: "live-1", content: "x", tags: [`pack:id:${ledger.packId}`, "pack:record:one"] }],
+        }),
+      },
+      memory_delete: { text: "database is locked", isError: true },
+    });
+
+    await expect(uninstallPack(client, ledger.packId, { confirm: true })).rejects.toThrow(
+      "memory_delete failed: database is locked",
+    );
+    expect(ledgers.has(ledger.packId)).toBe(true);
+  });
+});
+
+describe("pack records that upstream refuses as similar to a user memory", () => {
+  const pack = loadMemoryPackFromDir(fixtureDir);
+  const refused = pack.records[0];
+  const userMemory = { content_hash: "deadbeef00112233", content: "My own note about the same topic.", tags: ["mine"] };
+
+  // A fake memory service: semantic dedup refuses the first pack record as
+  // similar to the user's memory and stores every other record.
+  function similarServer() {
+    const rows = [{ ...userMemory, tags: [...userMemory.tags] }];
+    const writes: Array<{ name: string; args: Record<string, unknown> }> = [];
+    const client = createFetchMemoryMcpClient({
+      fetchImpl: async (_input, init) => {
+        const { name, arguments: args } = JSON.parse(String(init?.body)).params as {
+          name: string;
+          arguments: Record<string, unknown>;
+        };
+        const reply = (text: string, isError = false) =>
+          Response.json({
+            jsonrpc: "2.0",
+            id: 1,
+            result: { content: [{ type: "text", text }], ...(isError ? { isError: true } : {}) },
+          });
+        if (name === "memory_list") {
+          const wanted = args.tags as string[];
+          const memories = rows.filter((row) => wanted.every((tag) => row.tags.includes(tag)));
+          return reply(JSON.stringify({ memories }));
+        }
+        writes.push({ name, args });
+        if (name === "memory_store") {
+          if (args.content === refused.content) {
+            return reply(
+              `Error storing memory: Duplicate content detected (semantically similar to ${userMemory.content_hash})`,
+              true,
+            );
+          }
+          const hash = `feed${String(rows.length).padStart(12, "0")}`;
+          const tags = (args.metadata as { tags: string[] }).tags;
+          rows.push({ content_hash: hash, content: String(args.content), tags });
+          return reply(`Memory stored successfully (hash: ${hash})`);
+        }
+        if (name === "memory_update") {
+          const row = rows.find((candidate) => candidate.content_hash === args.content_hash);
+          if (!row) return reply("Error: Memory not found", true);
+          const updates = args.updates as { content: string; tags: string[] };
+          row.content = updates.content;
+          row.tags = updates.tags;
+          return reply("Successfully updated memory metadata.");
+        }
+        return reply("[]");
+      },
+    });
+    return { client, rows, writes };
+  }
+
+  it("reports the record as not stored and leaves the user memory byte-identical across install and update", async () => {
+    const { client, rows, writes } = similarServer();
+
+    const install = await reconcileInstalledPack(client, fixtureDir);
+    expect(install.actions.find((action) => action.key === refused.key)).toEqual({
+      key: refused.key,
+      action: "skip",
+      similarTo: userMemory.content_hash,
+    });
+    const ledger = ledgers.get(pack.manifest.id) as { records: Record<string, unknown> };
+    expect(ledger.records[refused.key]).toBeUndefined();
+
+    const update = await reconcileInstalledPack(client, fixtureDir);
+    expect(update.actions.find((action) => action.key === refused.key)?.action).toBe("skip");
+
+    expect(rows[0]).toEqual(userMemory);
+    expect(writes.filter((write) => write.args.content_hash === userMemory.content_hash)).toEqual([]);
+  });
+
+  it("drops a ledger entry that an older client mapped to the user memory, without updating it", async () => {
+    const { client, rows, writes } = similarServer();
+    ledgers.set(pack.manifest.id, {
+      packId: pack.manifest.id,
+      version: pack.manifest.version,
+      fingerprint: pack.manifest.fingerprint,
+      packPath: fixtureDir,
+      installedAt: "2026-01-01T00:00:00.000Z",
+      records: {
+        [refused.key]: {
+          memoryId: userMemory.content_hash,
+          revision: refused.revision,
+          sourceFingerprint: refused.sourceFingerprint,
+          contentFingerprint: "sha256:stale",
+        },
+      },
+    });
+
+    await reconcileInstalledPack(client, fixtureDir);
+
+    expect(rows[0]).toEqual(userMemory);
+    expect(writes.some((write) => write.name === "memory_update")).toBe(false);
+    const ledger = ledgers.get(pack.manifest.id) as { records: Record<string, unknown> };
+    expect(ledger.records[refused.key]).toBeUndefined();
   });
 });

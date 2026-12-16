@@ -361,6 +361,43 @@ judge shop ja 9 sonnet; judge shop jd 9; judge shop jc 9
 expect "a new panel after a swap still blocks (the judge set freezes at round 1)" 2 "$(run shop)"
 }
 
+group_rerolls() {
+export RUN_GOAL_STATE_RACY=0
+goal note "Goal result: met (3/3 met)"
+panel note 3 3 3
+echo "# note" >>"$ROOT/work-note/app.txt"
+panel note 9 9 9
+expect "a comment cannot erase a failing round" 2 "$(run note)"
+check "the block names the earlier low score" grep -q 'earlier.*3/10' <(run_out note)
+echo "v2" >>"$ROOT/work-note/app.txt"
+panel note 9 9 9
+expect "a code fix after a comment allows" 0 "$(run note RUN_GOAL_JUDGE_ROUNDS=3)"
+
+goal inline "Goal result: met (3/3 met)"
+printf 'const tag = "// old";\n' >"$ROOT/work-inline/app.ts"
+panel inline 9 7 7
+printf '/* note\n * here */\n\n  const tag="// old"; // comment\n' >"$ROOT/work-inline/app.ts"
+panel inline 9 9 9
+expect "block and inline comments preserve a failure under slack" 2 "$(run inline RUN_GOAL_JUDGE_SLACK=1)"
+printf 'const tag = "// new";\n' >"$ROOT/work-inline/app.ts"
+panel inline 9 9 9
+expect "a change inside a quoted string allows" 0 "$(run inline RUN_GOAL_JUDGE_ROUNDS=3)"
+
+goal space "Goal result: met (3/3 met)"
+panel space 8 8 7
+printf '\n  v1\n' >"$ROOT/work-space/app.txt"
+panel space 9 9 9
+expect "indentation and blank lines do not erase a failure" 2 "$(run space)"
+expect "an earlier passing round under slack does not block" 0 "$(run space RUN_GOAL_JUDGE_SLACK=1)"
+goal ruled "Goal result: met (3/3 met)"
+judge ruled ja 9; judge ruled jb 9; judge ruled jc 9
+oversee ruled sonnet 9 7 9
+echo "# note" >>"$ROOT/work-ruled/app.txt"
+panel ruled 9 9 9
+expect "an earlier overseer deduction still counts" 2 "$(run ruled)"
+
+}
+
 group_rounds() {
 goal reroll "Goal result: met (3/3 met)"; panel reroll 9 7 9; judge reroll jb 9
 expect "re-rolling one judge on the same state blocks" 2 "$(run reroll)"
@@ -1031,7 +1068,104 @@ goal cx10 "Goal result: met (3/3 met)"; codex_judge cx10 ja 9 "" "" "" ""; codex
 expect "two Codex runs of one judge on one state are a re-roll" 2 "$(run cx10)"
 }
 
-ALL_GROUPS="retro scores promise freeze rounds verdicts models background round4 round6 round9 giveup round10 round13 codex"
+# Issue #1982: the host writes a goal_status row (met or failed) when a native
+# goal ends. Follow-up edits after that row are outside the goal.
+goal_status_row() { # session, met|failed|open
+  jq -cn --arg k "$2" '{type:"attachment",attachment:({type:"goal_status",condition:"ship v2"}
+    + (if $k == "met" then {met:true,reason:"done"} elif $k == "failed" then {met:false,failed:true,reason:"gave up"}
+       else {met:false,sentinel:true} end))}' >>"$ROOT/$1.jsonl"
+}
+group_goalend() {
+goal gend "Goal result: met (3/3 met)"; new_goal_row gend "ship v2"; printf 'ship v2\n' >"$RUN_GOAL_STATE_DIR/gend.owner.md"
+panel gend 8 9 10
+expect "a goal with judge consensus ends as met" 0 "$(run gend)"
+goal_status_row gend met
+echo "v3" >"$ROOT/work-gend/app.txt"
+for i in 1 2 3 4 5 6; do expect "follow-up stop $i after a met goal allows" 0 "$(run gend)"; done
+check "the retro still says met after follow-up stops" grep -qx 'Goal result: met (3/3 met)' "$RUN_GOAL_STATE_DIR/gend.retro.md"
+check "follow-up stops leave no block counter" test ! -e "$RUN_GOAL_STATE_DIR/gend.judgeblocks"
+check "the allow names the ended goal" bash -c "tail -1 '$HOOK_DECISIONS_LOG' | jq -e '.reason | test(\"goal ended\")' >/dev/null"
+
+goal gopen "Goal result: met (3/3 met)"; panel gopen 9 9 9
+expect "consensus before the edit allows" 0 "$(run gopen)"
+goal_status_row gopen open; echo "v3" >"$ROOT/work-gopen/app.txt"
+expect "an edit after consensus with no met or failed row still blocks" 2 "$(run gopen)"
+
+goal gfail "Goal result: met (3/3 met)"; panel gfail 9 9 9
+expect "consensus before a failed row allows" 0 "$(run gfail)"
+goal_status_row gfail failed; echo "v3" >"$ROOT/work-gfail/app.txt"
+expect "an edit after a failed goal_status row allows" 0 "$(run gfail)"
+
+goal gblk "Goal result: met (3/3 met)"; panel gblk 9 9 9; echo "v2" >"$ROOT/work-gblk/app.txt"
+expect "an unjudged edit before the goal ends blocks" 2 "$(run gblk)"
+goal_status_row gblk met
+expect "a host met row after a judges block keeps judging the live state" 2 "$(run gblk)"
+
+goal gnone "Goal result: met (3/3 met)"; goal_status_row gnone met
+expect "a met row with no judging round still needs judges" 2 "$(run gnone)"
+
+goal gnew "Goal result: met (3/3 met)"; new_goal_row gnew "first goal"; panel gnew 9 9 9; goal_status_row gnew met
+new_goal_row gnew "second goal"; printf 'second goal\n' >"$RUN_GOAL_STATE_DIR/gnew.owner.md"
+expect "a met row before the latest /goal does not end the new goal" 2 "$(run gnew)"
+}
+
+# Issue #1409: the Stop caches (judged-file hashes, rubric floor results,
+# judge prompts, transcript rows) give the same answer as no cache, and an
+# edit, an append, or a rewrite invalidates each one.
+group_cache() {
+fresh() { # session -> the state token with no hash or floor cache
+  rm -f "$RUN_GOAL_STATE_DIR/$1".statecache-* "$RUN_GOAL_STATE_DIR/$1.floorcache"; bash "$STATE_SH" "$RUN_GOAL_STATE_DIR/$1.contract.md"
+}
+filler() { jq -cn --arg m "${2:-claude-opus-5-5}" '{type:"assistant",message:{model:$m,content:[{type:"text",text:"a turn with no judge rows"}]}}' >>"$ROOT/$1.jsonl"; }
+goal cst "Goal result: met (3/3 met)"; echo "v1" >"$ROOT/work-cst/b.txt"
+t0="$(RUN_GOAL_STATE_RACY=0 bash "$STATE_SH" "$RUN_GOAL_STATE_DIR/cst.contract.md")"
+check "the state script writes a hash cache beside the contract" bash -c "ls '$RUN_GOAL_STATE_DIR'/cst.statecache-* >/dev/null"
+expect "a cached state token equals one computed with no cache" "$t0" "$(RUN_GOAL_STATE_RACY=0 bash "$STATE_SH" "$RUN_GOAL_STATE_DIR/cst.contract.md")"
+expect "the cache and a fresh hash agree" "$t0" "$(fresh cst)"
+RUN_GOAL_STATE_RACY=0 bash "$STATE_SH" "$RUN_GOAL_STATE_DIR/cst.contract.md" >/dev/null
+echo "v2" >"$ROOT/work-cst/b.txt"
+t1="$(RUN_GOAL_STATE_RACY=0 bash "$STATE_SH" "$RUN_GOAL_STATE_DIR/cst.contract.md")"
+check "a same-size edit to a cached file changes the state token" test "$t0" != "$t1"
+expect "the token after an edit equals a fresh hash" "$(fresh cst)" "$t1"
+printf 'v2  \r\n\n' >"$ROOT/work-cst/b.txt"
+expect "a whitespace-only edit keeps the token with the cache" "$t1" "$(RUN_GOAL_STATE_RACY=0 bash "$STATE_SH" "$RUN_GOAL_STATE_DIR/cst.contract.md")"
+echo "v3" >"$ROOT/work-cst/b.txt"; bash "$STATE_SH" "$RUN_GOAL_STATE_DIR/cst.contract.md" >/dev/null
+check "a file written within the racy window is not cached" bash -c "! grep -q 'b.txt' '$RUN_GOAL_STATE_DIR'/cst.statecache-*"
+check "the floor cache lists each judge that met the floor" test "$(wc -l <"$RUN_GOAL_STATE_DIR/cst.floorcache" | tr -d ' ')" -ge 3
+perl -0pi -e 's/## Calibration/- Speed: strict; capped at 9 on a gap.\n\n## Calibration/' "$RUN_GOAL_JUDGE_DIR/jc.md"
+expect "a rubric edit below the floor blocks even with a floor cache" 2 "$(bash "$STATE_SH" "$RUN_GOAL_STATE_DIR/cst.contract.md" >/dev/null 2>&1; echo $?)"
+perl -0pi -e 's/- Speed: strict; capped at 9 on a gap.\n\n//' "$RUN_GOAL_JUDGE_DIR/jc.md"
+
+export RUN_GOAL_STATE_RACY=0
+goal crw "Goal result: met (3/3 met)"; panel crw 9 9 9
+expect "a passing panel allows (cold caches)" 0 "$(run crw)"
+check "the hook writes a rows cache and a prompt cache" test -s "$RUN_GOAL_STATE_DIR/crw.rowscache" -a -s "$RUN_GOAL_STATE_DIR/crw.canoncache"
+filler crw; expect "a Stop after a turn with no judge rows reuses the rows and allows" 0 "$(run crw)"
+filler crw claude-sonnet-5-5; run crw >/dev/null
+check "a reused parse still reads the runner's model from the new rows" grep -qx $'T\tsonnet' "$RUN_GOAL_STATE_DIR/crw.rowscache"
+judge crw ja 9 sonnet
+expect "a judge call appended after the cached parse is read (a re-roll blocks)" 2 "$(run crw)"
+
+goal crr "Goal result: met (3/3 met)"; panel crr 9 9 9
+expect "a passing panel allows before a rewrite" 0 "$(run crr)"
+perl -pi -e 's/Ruling jc: 9\/10/Ruling jc: 5\/10/' "$ROOT/crr.jsonl"
+expect "a same-size rewrite of the transcript tail parses again and blocks" 2 "$(run crr)"
+
+goal ced "Goal result: met (3/3 met)"; panel ced 9 9 9
+expect "a passing panel allows before an edit" 0 "$(run ced)"
+echo "v2" >"$ROOT/work-ced/app.txt"
+expect "an edit to a judged file after a cached pass blocks" 2 "$(run ced)"
+check "the block names the new state" grep -q 'no verdict for the current state' <(run_out ced)
+
+goal cow "Goal result: met (3/3 met)"; panel cow 9 9 9
+expect "a passing panel allows before an owner edit" 0 "$(run cow)"
+printf 'other words\n' >"$RUN_GOAL_STATE_DIR/cow.owner.md"
+expect "an owner file change rebuilds the cached prompts (they no longer match)" 2 "$(run cow)"
+check "the block says the judge prompts are not exact" grep -q "ja's prompt is not the exact output of goal-judge-prompt.sh" <(run_out cow)
+unset RUN_GOAL_STATE_RACY
+}
+
+ALL_GROUPS="retro scores promise freeze rerolls rounds verdicts models background round4 round6 round9 giveup round10 round13 codex goalend cache"
 
 run_group() { # name; call in a subshell: it sets ROOT and the exported folders
   GROUP="$1"; ROOT="$BASE/$1"; PASS=0; FAIL=0; FAIL_DETAILS=()

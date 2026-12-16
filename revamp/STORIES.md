@@ -28,7 +28,7 @@ Main finding: no outside project replaces a whole tool. Most upkeep comes from o
 | S07 | find my app tasks in GitHub Issues too, with none lost | comic-studio, sidequest and cashcast track no `TASKS.md`, declare `task_backend: github-issues`, call no npm tasks.md package, and the verified local record maps every open task (`- [ ] ` line) of the app's last `TASKS.md` (`src_rev` resolves to the first parent of the latest removal on first-parent history) to its own issue in the private app repository, whose title equals the task text and whose body has the five fields (owner answer Q3, 2026-12-07) |
 | S08 | install the first native tool with one brew command | `fyodoriv/tap/agentbrew-hook` is installed by Homebrew and the `agentbrew-hook` on PATH is that native executable |
 | S09 | see old npm packages point to Homebrew, only after brew works | each old npm package is deprecated with a notice that names its brew formula, and that formula is installed through brew |
-| S10 | get fast guard hooks from one native binary | every Claude hook command runs `agentbrew-hook`, with a median under 10 ms on its fixtures |
+| S10 | get fast guard hooks from one native binary | every [eligible Claude hook](#s10-hook-ownership) runs `agentbrew-hook`, with a median under 10 ms on its fixtures |
 | S11 | get every skill in every agent I use | every Claude skill is in `~/.agents/skills` (Kimi, Orca) and in a folder that Codex (`~/.codex/skills`, `~/.agents/skills`) and OpenCode (`~/.config/opencode/skills`, `~/.claude/skills`, `~/.agents/skills`) read by themselves, and `~/.aider.conf.yml` lists `AGENTS.md` under `read:` |
 | S12 | get rules and commands rendered by Rulesync without losing hand edits | row X07 is done: Rulesync renders a fixture rule and a fixture command without touching a hand-edited file, and our delegates are gone; or upstream declined, or left the PR open for six weeks, and our kept renderer still renders both |
 | S13 | let stock tools look after my Mac | rows X01, X08, X10, X13, X14, X17, X18 and X19 pass their behavior checks |
@@ -38,7 +38,7 @@ Main finding: no outside project replaces a whole tool. Most upkeep comes from o
 | S17 | see upstream fixes land, not only get filed | each of the four M14 contributions (X07, X08, X14, X26) has its own PR in the expected upstream repo that names the feature (`data/contributions.tsv`), merged with the row's behavior check passing, or closed or open for six weeks with a working fallback; one PR never counts for two rows |
 | S18 | see every core item of the replace list done | every `core` row in `replacements.tsv` passes (old path gone and check passes, or upstream declined and fallback passes) |
 | S19 | keep plans in issues, not repo files | agentbrew and dotfiles track no files under `docs/plans/`, and each has at least one issue labelled `plan` |
-| S20 | read one private progress page twice a day, pivot items first | the receipt `~/.local/state/revamp/daily-report.json` names the private report page (a claude.ai artifact link, `REVAMP_DAILY_REPORT_URL` once set), `pivots_first: true`, a `prs` list of `{repo, number}`, a `published` time at most 16 hours old, and a `history` of publish times with fewer than 2 missed slots in 7 days. The coordinating session publishes it at 9 am and 6 pm, also with no merge (decision R3). The night gap (6 pm to 9 am) is 15 hours, so 16 hours lets a morning report run up to 1 hour late; a missed report fails |
+| S20 | read one private progress page twice a day, pivot items first | the receipt `~/.local/state/revamp/daily-report.json` names the private report page (a claude.ai artifact link, `REVAMP_DAILY_REPORT_URL` once set), `pivots_first: true`, a `prs` list of `{repo, number}` (pivot order and PRs must match the reader), a `published` time at most 16 hours old, and a `history` of publish times with fewer than 2 missed slots in 7 days. The coordinating session publishes it at 9 am and 6 pm, also with no merge (decision R3). The night gap (6 pm to 9 am) is 15 hours, so 16 hours lets a morning report run up to 1 hour late; a missed report fails |
 | S21 | spend less of my own time on tooling | `upkeep-report --json` passes the S03 week checks and the locked cutoff, its latest 8 complete weeks all start on or after the first rule change, are distinct and consecutive, and the last ended less than 7 days ago; each has `owner_minutes`, and the mean (not rounded) of each 4-week half is at most 230 minutes a week and strictly below the mean of the last four complete weeks ending by the locked change. Missing baseline minutes make S21 incomplete |
 | S22 | use every tool in every agent I work with | for each of claude-code, codex, opencode, orca, kimi, openhands and aider, the newest row in `data/agent-matrix.tsv` (latest date; on the same date the later line) is a `pass` dated within 30 days, its revision is an agentbrew commit, and its evidence file holds the line `revamp-agent-check: <agent> <revision> pass` plus a final matching `revamp-tool-check: <agent> <tool> <revision> pass` line for each tool in `data/agent-tools.txt` |
 | S23 | restore all agent config from a backup rehearsed in the last 30 days | the receipt `~/.local/state/revamp/restore-rehearsal.tsv` has, as the newest row per target (latest date; on the same date the later line), `identical` = `yes` within 30 days and an archive that exists, matches the row's sha256 and holds the target, for each of `.claude`, `.claude.json`, `.codex`, `.config/opencode` and `.kiro` that exists on this Mac (a missing one, today `.kiro`, is checked on the first Mac that has it); and the last row of `~/.local/state/revamp/launchd-restore.tsv` (`date`, `snapshot_sha256`, `result`) is a `pass` within 30 days, rehearsed against the current before-M7 LaunchAgent snapshot (same sha256). Every receipt date must be a real calendar day: an impossible day such as `2026-02-30` is red ("has no valid date"), never rolled into the next month. Every M6, M7 and M8 deletion waits for it |
@@ -65,6 +65,28 @@ gh api repos/fyodoriv/agentbrew/rules/branches/main --jq '.[] | select(.type=="r
 The ruleset requires a pull request, **Sonnet PR judges**, and agentbrew's hosted checks. Record the activation date in `data/rollout.tsv`. While the watcher is offline a new head waits for its required status. Before merging, the coordinator runs `node revamp/pr-judge.mjs ready OWNER/REPO NUMBER`. This read-only check verifies the bot, request, head and CI results. Use the printed SHA as the merge precondition (`--match-head-commit`).
 
 To retry a PR after fixing a runner error or correcting its issue link, run `node revamp/pr-judge.mjs run OWNER/REPO NUMBER`. For the gate's own PR, R2 uses `node revamp/pr-judge.mjs bootstrap OWNER/REPO NUMBER`. It prints the verdict blocks for the PR body and leaves publishing to the coordinator or worker. Run it again if the head changes.
+
+## S10 hook ownership
+
+Count the commands that sync can route through the [native entry point](../docs/hook-protocol.md#native-entry-point).
+Other tools such as Orca install their own commands in the same settings file.
+They control those commands and can restore them on restart. S10 fails when it
+finds no eligible commands, even if other tools have installed hooks.
+
+Count `agentbrew-hook run <id>` and the shell fallback under
+`~/.claude/codeassist/hooks-scripts/`. Count scripts under
+`~/.config/dotfiles/hooks/` except for these direct commands, including
+repeated registrations across events and matchers.
+
+- `prepend-endpoint-path.sh` and `session-endpoint-path.sh`
+- `require-heavy-run.sh`, `block-tasks-md-edit.sh`, `block-local-tests.sh` and `block-dangerous-git.sh`
+
+These scripts select `/bin/bash` and load helpers relative to their own location.
+The binary resolves IDs in the deploy folder, where `block-local-tests` already
+names a different script. Even with `AGENTBREW_HOOK_SCRIPTS_DIR` set to the
+dotfiles folder, the binary picks `bash` from `PATH`, which can change the
+interpreter. Keep the direct commands until the runner can preserve both
+the script path and its interpreter. The S10 gauges use the same exclusions.
 
 ## Replace list
 
@@ -110,7 +132,11 @@ At the same time, record which process serves Ollama's port: `ollama_owner_recor
 
 It appends one row per target: `target`, `identical`, `date`, `archive`, `sha256`. A live config is never written. Sockets cannot be archived, so it leaves them out.
 
-The archives hold login tokens. They stay on this Mac, in a folder only the owner can read. Never copy one into a commit, PR or issue. Each run adds a new dated folder, and nothing removes old ones. Delete an old folder by hand once a newer rehearsal passes.
+The archives hold login tokens. They stay on this Mac, in a folder only the owner can read. Never copy one into a commit, PR or issue.
+
+Run `bash revamp/restore-rehearsal.sh config --prune` to reclaim space after a successful restore. Allow space for the new set first. Plain `config` keeps all sets. If any target fails, no pruning runs.
+
+Pruning keeps the entire dated folder used by each target’s newest receipt row, even for a target absent today. The latest date wins. On the same date, the later line wins. Pruning leaves the receipt history and unrelated files in place.
 
 `bash revamp/restore-rehearsal.sh launchd` writes `~/.local/state/revamp/launchd-restore.tsv`. If no before-M7 snapshot exists yet, it takes one first: every `com.dotfiles.` and `com.agentbrew.` plist and loaded job. It then rehearses the restore without loading or unloading a job:
 
@@ -122,15 +148,15 @@ Rerun both modes before each M6, M7 and M8 deletion batch, because S23 allows at
 
 ## Seven-agent check
 
-`bash revamp/agent-check.sh` runs the S22 check in each of the seven agents. It appends one row per agent to `data/agent-matrix.tsv`, and writes the evidence file `~/.local/state/revamp/agent-matrix/<agent>-<date>.txt`. Each tool in `data/agent-tools.txt` is checked where the agent itself reads it:
+`bash revamp/agent-check.sh` runs the S22 check in each of the seven agents. It appends one row per agent to `data/agent-matrix.tsv`, and writes the evidence file `~/.local/state/revamp/agent-matrix/<agent>-<date>.txt`. For a second run on the same day, set `REVAMP_AGENT_EVIDENCE` to a new directory under `~/.local/state/revamp/agent-matrix/` so earlier rows keep their evidence. A working `--version` only clears the startup check. Each tool in `data/agent-tools.txt` is checked where the agent itself reads it:
 
 | Tool | Check |
 |---|---|
-| `skills` | the skills folder that the agent reads holds valid skills. Orca lists them with `orca skills installed`. aider needs `~/.aider.conf.yml` to read `AGENTS.md`. |
+| `skills` | the skills folder that the agent reads holds valid skills. OpenHands reads both `~/.agents/skills` and `~/.openhands/skills`. Orca lists them with `orca skills installed`. aider needs `~/.aider.conf.yml` to read `AGENTS.md`. |
 | `handoff`, `analyze` | that skill is in the agent's skills |
-| `mcp` | the agent's own `mcp list` shows the memory server enabled or connected. Orca runs Claude Code and Codex, so it needs both. |
+| `mcp` | the agent's own `mcp list` shows the memory server enabled or connected. OpenHands must mark the exact `memory` server enabled. Orca runs Claude Code and Codex, so it needs both. |
 | `guard-hooks` | `scripts/agent-guard-check.sh` passes for the agent |
-| `rulesync` | Rulesync renders a one-rule fixture for the agent's target in a scratch folder |
+| `rulesync` | Rulesync renders a one-rule fixture for the agent's target in a scratch folder. OpenHands, Kimi and aider need the rule in `AGENTS.md`. |
 
 An agent that is not installed, needs a login or lacks a feature gets a `fail` row. The evidence file names the reason on a `why:` line. Such an agent is never skipped. Commit the matrix rows. The evidence files stay on this Mac.
 
@@ -193,9 +219,9 @@ Small checked-in files in `data/`. A check that needs an empty file reports inco
 | `data/contributions.tsv` | per M14 row: the upstream repo the PR must be in, a feature regex its title or body must match, and a path regex one changed file must match | the M14 filer, when a PR is filed (the repo and feature are already set) |
 | `data/launchd-label-map.tsv` | old LaunchAgent label → new mise label, watched paths, program arguments (split on spaces; write a JSON array when an argument holds a space). A job that was disabled before M7 still needs its new plist with these paths and arguments; it is not started | the M7/M8 implementer, when mise renders the jobs (new labels are `TBD` until then) |
 | `data/gh-pin.txt` | the lowest `gh` version (x.y.z) the task skills were checked on; X04 is incomplete while it is empty | the M9 implementer, when the task skills are adopted |
-| `data/brew-profiles.tsv` | profile → package each `Brewfile.<profile>` must install | the M8 implementer, before the Brewfile split |
-| `data/job-search-features.txt` | every job-search feature the replacement must match | the M11 owner, before the parity run (seeded with the posting-feed features) |
-| `~/.local/state/agentbrew/goal-retros.jsonl` | one line per finished goal: `finished`, `outcome`, `skill_edits` | the run-goal retro, from task #1626 on |
+| `data/brew-profiles.tsv` | required packages for `core` and `full`, including shared packages in both sets. Exclude optional and enterprise additions | maintain with the dotfiles profile Brewfiles |
+| `data/job-search-features.txt` | every job-search feature the replacement must match | the M11 owner, before each parity run. Compare `careerbrew jobs --help` and `careerbrew ops --help` with the list. Keep the search workflows in E2 and update the S16 target and pivot with the inventory. |
+| `~/.local/state/agentbrew/goal-retros.jsonl` | one line per finished goal: `finished`, `outcome`, `skill_edits` | the run-goal retro: `skill-plugins/workflow/run-goal/scripts/record-goal.py` (issue #2131) |
 | `data/task-migration.tsv` | `app`, `count`, `sha256` only. Keep titles and issue numbers on the owner’s machine. | M9 migration (#1674) |
 | `data/agent-matrix.tsv` | `env`, `result`, `date`, `revision`, `evidence`: one row per check, appended in order | the agent who runs the seven-agent check (`bash revamp/agent-check.sh`), before each M8 batch (#1673) |
 | `data/agent-tools.txt` | the tools every agent must run for S22, one per line | the agent who runs the seven-agent check, when a tool is adopted or dropped (#1680). `bash scripts/agent-guard-check.sh` prints the `guard-hooks` lines (#1702) |
@@ -230,23 +256,63 @@ upkeep numbers from the current metrics dry run. Include the split fixes of
 the last 7 days from `bash revamp/split-fixes.sh` (rule N10; see
 [`METRICS.md`](METRICS.md#daily-report-checks)).
 
-Save the page and note the version id the save returns. Run
-`revamp/read-report.py --saved <page link> <version id>` at once; it refuses a
-version id it has already logged. Reopen the private link. Check the pivot
-section, merged PRs and upkeep against the saved page. After that check, set
-`REVAMP_DAILY_REPORT_URL` locally to the verified page link and run
-`python3 revamp/record-report.py < report-prs.json` within 30 minutes of the save. Supply a private local
-JSON array of the displayed PRs with fields `repo` and `number`. Use an empty
-array for a page with no PRs. If publication fails, keep the prior receipt.
+Set `REVAMP_DAILY_REPORT_URL` once in the settings file below. Before saving,
+prepare a private `report.json` from the planned report. Include every merged
+revamp PR in display order. Use `"prs": []` when there are no merges. The
+recorder requires an explicit pivot flag and rejects a bare array.
 
-For S20, set `REVAMP_DAILY_REPORT_START` to the fixed rollout date (YYYY-MM-DD) and `REVAMP_DAILY_REPORT_TZ` to the schedule timezone (default UTC). The first slot starts at 18:00. Subsequent slots start at 09:00 and 18:00. Each publication covers its current slot. A slot counts as missed only after it ends (the next slot starts) with no publication; the 16 h age check catches a late report before then. Set `REVAMP_DAILY_REPORT_URL` to the stable page and `REVAMP_DAILY_REPORT_READER` to an executable that takes the page link as its argument and prints JSON with the `url` and `published` time it confirmed.
+```json
+{"pivots_first": true, "prs": [{"repo": "example/project", "number": 42}]}
+```
+
+Save the page and reopen the configured link. Check the decisions and upkeep.
+Copy the entire rendered report body to a private local `page.txt`. Keep
+both inputs outside git. Use these exact headings on separate lines, with
+`Pivots` as the first nonblank line. Under `Merged PRs`, start each line with
+`owner/repo#number` followed by a space and the details. For no merges, put
+`None` alone in that section.
+
+```text
+Pivots
+None
+Merged PRs
+example/project#42 issue #41, scores unavailable
+Upkeep
+Current metrics and split fixes
+```
+
+Log the reopened text with the version id the save returned. To override
+the configured link, put the page link before the version id. Record the
+planned report within 30 minutes of the save. If publication fails, keep
+the prior receipt.
+
+```sh
+revamp/read-report.py --saved "$version" < page.txt &&
+  python3 revamp/record-report.py < report.json
+```
+
+For S20, set `REVAMP_DAILY_REPORT_START` to the fixed rollout date (YYYY-MM-DD) and `REVAMP_DAILY_REPORT_TZ` to an IANA time zone such as `Australia/Sydney` (default `UTC`). If the zone is unknown, S20 reports an incomplete schedule and `daily_report_late_7d` has no value.
+
+The first slot starts at 18:00. Subsequent slots start at 09:00 and 18:00. Each publication covers its current slot. A slot counts as missed only after it ends (the next slot starts) with no publication; the 16 h age check catches a late report before then. Set `REVAMP_DAILY_REPORT_URL` to the stable page and `REVAMP_DAILY_REPORT_READER` to an executable that takes the page link as its argument and prints one JSON object with the page `url` and its observed save time in `published` (UTC, `YYYY-MM-DDTHH:MM:SSZ`).
+
+The reader must also return `pivots_first` and `prs`. S20 rejects missing
+fields, different pivot order or any difference in the ordered PR list.
+
+The recorder sets `published` and appends to `history` when you finish checking
+the page. S20 uses those receipt times for age and slot coverage. It checks
+that the reader names the same page and that the save occurred at or before
+the receipt, up to 30 minutes earlier. For example, a save at 09:00:00 UTC
+and a receipt at 09:00:01 UTC pass.
 
 Put these settings in `~/.config/revamp/settings.env` (`REVAMP_SETTINGS` names
-another file), so `bash revamp/run.sh` works in a fresh shell. The file is never
-committed. `tests/helpers.bash` parses it and never sources it: only
-`REVAMP_NAME=value` lines, blank lines and `#` comments; one pair of outer
-quotes is removed and a leading `~/` becomes the home folder. A variable you
-export wins over the file. A missing file leaves S20 incomplete with the path to
+another file). S20, `--saved` and the recorder can then use the same link in a
+fresh shell. Never commit the file. The publication commands use `report-url.bash`
+to read the link through S20's parser in `tests/helpers.bash`. The parser never
+sources the settings file. It accepts `REVAMP_NAME=value` lines, blank lines
+and `#` comments. It removes one pair of outer quotes and replaces a leading
+`~/` with the home folder. An exported variable wins over the file.
+A malformed line stops both publication commands before they write.
+A missing file leaves S20 incomplete with the path to
 create; a bad line leaves it incomplete with the line number. Example, with
 placeholder values:
 
@@ -263,10 +329,14 @@ page itself. The artifact link serves only a JavaScript shell to a client with
 no signed-in claude.ai session, and the content loads in a signed-in browser.
 So the reader checks the publish receipt (`daily-report.json`) against the page
 version log (`~/.local/state/revamp/report-versions.jsonl`, or
-`REVAMP_REPORT_VERSIONS`). It prints the receipt's `url` and `published` time
-only when the newest logged version of that page is a version id not logged
-before, saved at most 30 minutes before the receipt. This proves that a new
-page version was saved for each publication, not what the page shows.
+`REVAMP_REPORT_VERSIONS`). It returns the latest logged save time in both
+`published` and `saved`. It rejects repeated version IDs and saves outside the
+same 30-minute window. The log stores pivot order
+and PR identifiers extracted from the supplied text. It discards the prose.
+Older entries without these fields leave S20 incomplete until the next save.
+S20 relies on the coordinator to copy the reopened page accurately and to
+include all merges in the planned report. It cannot detect a PR omitted
+from both inputs.
 
 ### S07 private migration record
 

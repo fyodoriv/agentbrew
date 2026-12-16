@@ -164,7 +164,11 @@ need_repo() {
     || incomplete "repo not found or not readable: $1"
 }
 
-scratch() { mktemp -d "${TMPDIR:-/tmp}/revamp.XXXXXX" 2>/dev/null || incomplete "cannot make a scratch folder"; }
+scratch() {
+  # Avoid a doubled slash in HOME that Path.home() would collapse.
+  local base="${TMPDIR:-/tmp}"
+  mktemp -d "${base%/}/revamp.XXXXXX" 2>/dev/null || incomplete "cannot make a scratch folder"
+}
 
 need_cmd() { command -v "$1" >/dev/null 2>&1 || incomplete "$1 is not installed, so this cannot be checked"; }
 
@@ -872,10 +876,11 @@ check_copier_render() {
   ! grep -qE '^(render_path|render|scaffold_with_copy)[[:space:]]*\(\)' "$s" || { red "the fallback renderer is still in scaffold.sh"; return; }
   t="$(scratch)" || return; mkdir -p "$t/tpl" "$t/rec" "$t/home"
   # The product entry point must hand the work to copier. A recording copier first
-  # on PATH notes each call and writes one file into the target folder.
+  # on PATH notes each call and writes one file into the target folder. A host
+  # BASH_ENV (or ENV) can put the real copier back in front, so drop both.
   printf '#!/bin/bash\necho "$*" >>"%s/copier-calls"\nfor a in "$@"; do d="$a"; done\nmkdir -p "$d" && echo fixture >"$d/README.md"\n' "$t" >"$t/rec/copier"
   chmod +x "$t/rec/copier"
-  (cd "$t" && HOME="$t/home" PATH="$t/rec:$PATH" bash "$s" "$t/new" --profile tool --name fixture >/dev/null 2>&1)
+  (cd "$t" && env -u BASH_ENV -u ENV HOME="$t/home" PATH="$t/rec:$PATH" bash "$s" "$t/new" --profile tool --name fixture >/dev/null 2>&1)
   grep -qs '^copy ' "$t/copier-calls" || { red "the scaffold script never calls copier copy"; return; }
   printf 'name:\n  type: str\n  default: fixture\n' >"$t/tpl/copier.yml"
   printf 'hello {{ name }}\n' >"$t/tpl/README.md.jinja"
@@ -1133,7 +1138,7 @@ for k, v in d.items():
 print("\n".join(out))' "$cfg" >"$t/home/.config/topgrade.toml" 2>/dev/null || { red "cannot copy the [mas] settings"; return; }
   # A recording mas first on PATH lists one eligible app and every excluded one.
   mkdir -p "$t/bin"; recording_mas "$t/bin"
-  out="$(cd "$t" && HOME="$t/home" PATH="$t/bin:$PATH" topgrade --dry-run --only mas --skip-notify --yes 2>&1)" || { red "topgrade dry run of the mas step failed"; return; }
+  out="$(cd "$t" && HOME="$t/home" PATH="$t/bin:$PATH" topgrade --dry-run --only mas --notify-end never --yes 2>&1)" || { red "topgrade dry run of the mas step failed"; return; }
   ! grep -qE 'mas upgrade[[:space:]]*$' <<<"$out" || { red "topgrade's mas step still upgrades every app"; return; }
   grep -E 'mas upgrade' <<<"$out" | grep -q 111111111 || { red "topgrade's mas step did not dispatch the eligible app"; return; }
   for id in "${MAS_EXCLUDED_IDS[@]}"; do
@@ -1266,7 +1271,7 @@ check_topgrade_dispatch() {
   test -e "$DOTFILES/dot_config/topgrade.toml.tmpl" || { red "dotfiles has no topgrade config template"; return; }
   local t out
   t="$(scratch)" || return; mkdir -p "$t/home"
-  out="$(cd "$t" && HOME="$t/home" topgrade --dry-run --only brew_formula --skip-notify --yes 2>&1)" \
+  out="$(cd "$t" && HOME="$t/home" topgrade --dry-run --only brew_formula --notify-end never --yes 2>&1)" \
     || { red "topgrade dry run failed"; return; }
   grep -qE 'brew.* upgrade' <<<"$out" || { red "topgrade dry run dispatched no brew upgrade"; return; }
 }
@@ -1863,15 +1868,36 @@ story_S09() {
   done
 }
 
+# Read one settings snapshot. Match sync's native and fallback commands
+# (src/hooks/native-entry.ts), never a mention in another tool's inline shell.
+# Print only counts, even for commands containing newlines.
+claude_hook_counts() {
+  jq -er '
+    def binary: "^(?:(?:[A-Za-z0-9_/.+@:-]*/)?agentbrew-hook|\u0027/[^\\n]*/agentbrew-hook\u0027)";
+    def script: "^(?:bash )?(?:~|/[^\\n]*|[$]HOME)/";
+    # Only the direct scripts documented in STORIES.md have an exemption.
+    def direct_dotfiles:
+      split("/") | last | IN("block-dangerous-git.sh", "require-heavy-run.sh", "block-local-tests.sh",
+        "prepend-endpoint-path.sh", "session-endpoint-path.sh", "block-tasks-md-edit.sh");
+    [.hooks // {} | .[][] | .hooks[]? | select((.type // "command") == "command")
+      | .command // empty
+      | if test(binary + " run [A-Za-z0-9][A-Za-z0-9_-]*\\z") then true
+        elif test(binary + "(?:\\s|\\z)") then false
+        elif test(script + "\\.claude/codeassist/hooks-scripts/[^/]+\\.sh\\z") then false
+        elif test(script + "\\.config/dotfiles/hooks/[^/]+\\.sh\\z") and (direct_dotfiles | not) then false
+        else empty end]
+    | [length, (map(select(.)) | length)] | @tsv' "$HOME_DIR/.claude/settings.json"
+}
+
 story_S10() {
-  local cfg="$HOME_DIR/.claude/settings.json" cmds total other out ms
+  local cfg="$HOME_DIR/.claude/settings.json" counts total native other out ms
   [ -r "$cfg" ] || { incomplete "cannot read $cfg"; return; }
-  cmds="$(jq -r '.hooks // {} | to_entries[] | .value[] | .hooks[]? | .command // empty' "$cfg" 2>&1)" \
-    || { red "Claude hook settings cannot be parsed: $(last_line "$cmds")"; return; }
-  total="$(grep -c . <<<"$cmds")"
-  [ "$total" -gt 0 ] || { red "no Claude hook commands found"; return; }
-  other="$(grep -vc 'agentbrew-hook' <<<"$cmds")"
-  [ "$other" -eq 0 ] || { red "$other of $total Claude hook commands do not run agentbrew-hook"; return; }
+  counts="$(claude_hook_counts 2>&1)" \
+    || { red "Claude hook settings cannot be parsed: $(last_line "$counts")"; return; }
+  read -r total native <<<"$counts"
+  [ "$total" -gt 0 ] || { red "no eligible Claude hook commands found"; return; }
+  other=$((total - native))
+  [ "$other" -eq 0 ] || { red "$other of $total eligible Claude hook commands do not run agentbrew-hook"; return; }
   command -v agentbrew-hook >/dev/null 2>&1 || { red "agentbrew-hook is not on PATH"; return; }
   out="$(agentbrew-hook bench --fixtures --json 2>&1)" || { red "agentbrew-hook bench failed: $(last_line "$out")"; return; }
   ms="$(jq -r '.median_ms | numbers' <<<"$out" 2>/dev/null)"
@@ -2096,19 +2122,23 @@ age_days() {
 REPORT_LIMIT_H=16
 REPORT_LIMIT_S=$((REPORT_LIMIT_H * 3600))
 report_slots() {
-  TZ="${REVAMP_DAILY_REPORT_TZ:-UTC}" python3 -c '
-import datetime as dt, json, os, sys, time
-time.tzset()
+  python3 -c '
+import datetime as dt, json, os, sys
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+try:
+    zone = ZoneInfo(sys.argv[2])
+except (ZoneInfoNotFoundError, ValueError):
+    sys.exit(1)
 start = dt.date.fromisoformat(os.environ["REVAMP_DAILY_REPORT_START"])
 now = int(sys.argv[1])
 def slot(day, hour):
-    return dt.datetime.combine(day, dt.time(hour)).timestamp()
+    return dt.datetime.combine(day, dt.time(hour), tzinfo=zone).timestamp()
 first = slot(start, 18)
 if now < first:
     sys.exit(2)
 history = [dt.datetime.fromisoformat(t.replace("Z", "+00:00")).timestamp()
            for t in json.load(sys.stdin)["history"]]
-today = dt.date.fromtimestamp(now)
+today = dt.datetime.fromtimestamp(now, zone).date()
 missed = 0
 for offset in range(8):
     day = today - dt.timedelta(days=offset)
@@ -2118,7 +2148,7 @@ for offset in range(8):
         # An open slot is not missed yet; the 16 h age check catches a late one first.
         if due >= first and now - 604800 < due and end <= now:
             missed += not any(due <= t < end and t <= now for t in history)
-print(missed)' "$STORY_NOW"
+print(missed)' "$STORY_NOW" "${REVAMP_DAILY_REPORT_TZ:-UTC}"
 }
 report_receipt() { # -> the receipt as one JSON line, or a RED or INCOMPLETE reason
   local j page
@@ -2129,7 +2159,7 @@ report_receipt() { # -> the receipt as one JSON line, or a RED or INCOMPLETE rea
   j="$(jq -c . "$DAILY_REPORT" 2>/dev/null)" && [ -n "$j" ] || { incomplete "the daily report receipt is empty or not valid JSON"; return; }
   jq -e --arg want "$DAILY_REPORT_URL" '.url | type == "string" and test("^https://claude\\.ai/(code/)?artifact/[A-Za-z0-9_-]{6,}$")
     and ($want == "" or . == $want)' <<<"$j" >/dev/null || { red "the daily report receipt does not name the private report page"; return; }
-  jq -e '.pivots_first == true' <<<"$j" >/dev/null || { red "the daily report does not put pivot items first"; return; }
+  jq -e '.pivots_first == true' <<<"$j" >/dev/null || { red "the daily report receipt must set pivots_first to true"; return; }
   jq -e '.prs | type == "array" and all(type == "object" and (.repo | type == "string" and test("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"))
     and (.number | type == "number" and . > 0 and floor == .))' <<<"$j" >/dev/null || { red "the daily report receipt has no valid prs list"; return; }
   jq -e '.published as $pub | ($pub | fromdateiso8601) as $p | (.history | type == "array")
@@ -2137,7 +2167,15 @@ report_receipt() { # -> the receipt as one JSON line, or a RED or INCOMPLETE rea
     || { red "the daily report receipt has no valid published time and history"; return; }
   [ -n "$DAILY_REPORT_URL" ] && [ -n "${REVAMP_DAILY_REPORT_READER:-}" ] || { incomplete "configure the private page and publication reader: set REVAMP_DAILY_REPORT_URL and REVAMP_DAILY_REPORT_READER in $REVAMP_SETTINGS"; return; }
   page="$("$REVAMP_DAILY_REPORT_READER" "$DAILY_REPORT_URL")" || { incomplete "could not read the published page"; return; }
-  jq -se --argjson receipt "$j" 'length == 1 and (.[0] | .url == $receipt.url and .published == $receipt.published)' <<<"$page" >/dev/null || { red "page publication differs from receipt"; return; }
+  # Allow the same save-to-receipt interval as read-report.py for any reader.
+  jq -se --argjson receipt "$j" '
+    length == 1 and (.[0] | .url == $receipt.url and
+      ((.published | fromdateiso8601) as $saved |
+       (($receipt.published | fromdateiso8601) - $saved) as $gap |
+       ($saved | todateiso8601) == .published and $gap >= 0 and $gap <= 1800))
+  ' <<<"$page" >/dev/null 2>&1 || { red "page publication differs from receipt"; return; }
+  jq -e --argjson receipt "$j" '.pivots_first == $receipt.pivots_first' <<<"$page" >/dev/null || { red "page pivots_first differs from receipt"; return; }
+  jq -e --argjson receipt "$j" '.prs == $receipt.prs' <<<"$page" >/dev/null || { red "page prs differs from receipt"; return; }
   printf '%s\n' "$j"
 }
 story_S20() {

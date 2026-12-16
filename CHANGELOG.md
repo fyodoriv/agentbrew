@@ -9,6 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Follow-up edits after a met `/goal` no longer block Stop five times or
+  rewrite the retro to "partly met". `goal-judges-before-stop` now reads the
+  host's `goal_status` row: after a `met` or `failed` row, it checks the
+  goal's last judged state, not the live files (#1982).
+
+- `agentbrew init` no longer wipes a source's index when it cannot read the
+  source. A missing local folder, or a `git --version` probe that fails or
+  times out, now shows as a failed source. Its last items and index time stay
+  as they were, so `install --from` still finds its skills (#2008).
+
+- `agentbrew rules remove` and catalog rule refresh no longer delete your
+  text after the last catalog rule. A rule block now ends at the next heading
+  or `<!--` marker, and one shared function sets the bounds for read, remove,
+  and refresh. Refresh replaces the block in place, and an unedited rule
+  followed by your own sections now refreshes instead of being kept (#2007).
+
 - Sync no longer takes over a command or agent file you edited. The legacy
   `Exec(`/`Shell(` → `Bash(` migration now changes only the permission keys of
   the frontmatter (`allowed-tools`, `tools`, `permissions`), never prose or code
@@ -52,8 +68,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   hook script `<id>.sh` with the same stdin, output and exit code as a direct
   `bash` call. Each automatic release carries it, so
   `brew install fyodoriv/tap/agentbrew-hook` installs it (macOS on Apple
-  silicon, Linux on x86-64). Sync still writes `bash` hook commands.
+  silicon, Linux on x86-64).
   See `docs/hook-protocol.md` "Native entry point" (#2040, #2085).
+- With `agentbrew-hook` on `PATH`, `agentbrew sync` writes each Claude Code
+  hook command for a deployed script as `<binary> run <id>`. Without the
+  binary it keeps the `bash` command, so no hook is lost. Codex keeps `bash`
+  commands. `agentbrew hooks verify` expects the same form, so the scheduled
+  repair moves the commands after you install or remove the binary (#2133).
 - Org log sink: `~/.config/agentbrew/telemetry-sink.json` routes telemetry events
   to a Splunk HEC endpoint or a local file instead of PostHog, with managed
   consent and optional forwarding of agentbrew's own error log lines.

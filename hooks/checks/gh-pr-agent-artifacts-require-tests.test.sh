@@ -111,6 +111,12 @@ setup_changed_command_with_eval() {
   echo 'cases: []' >"$1/agent-artifact-evals/deploy.yaml"
 }
 
+setup_changed_command_with_case() {
+  setup_changed_command_without_test "$1"
+  mkdir -p "$1/skill-plugins/workflow/run-goal/evals/cases"
+  echo '{"id":"demo","prompt":"test","expectations":["a","b","c"]}' >"$1/skill-plugins/workflow/run-goal/evals/cases/demo.json"
+}
+
 setup_changed_agents_template_with_test() {
   mkdir -p "$1/templates" "$1/src/sync"
   echo 'Agent rules.' >"$1/templates/AGENTS.md"
@@ -141,6 +147,7 @@ run_case "changed command without test blocks" 2 setup_changed_command_without_t
 assert_stderr_contains "changed command lists path" "commands/deploy.md" "$LAST_STDERR"
 
 run_case "changed command with eval passes" 0 setup_changed_command_with_eval
+run_case "changed command with separate eval passes" 0 setup_changed_command_with_case
 run_case "changed AGENTS template with sync test passes" 0 setup_changed_agents_template_with_test
 run_case "changed hook without fixture blocks" 2 setup_changed_hook_without_fixture
 assert_stderr_contains "changed hook lists path" "hooks/checks/custom-guard.sh" "$LAST_STDERR"
@@ -157,6 +164,12 @@ run_hook "$repo" "gh pr create --body \"$(body)
 Agent artifact test exemption: migration is covered by manual runbook\""
 assert_exit_code "explicit exemption allows" 0 "$LAST_EXIT"
 assert_stderr_contains "explicit exemption warns" "Agent artifact test exemption accepted" "$LAST_STDERR"
+printf 'Agent artifact test exemption: covered by manual runbook\n' >"$repo/body.md"
+run_hook "$repo" 'gh pr create --body "$(cat body.md)"'
+assert_exit_code "cat supplies exemption" 0 "$LAST_EXIT"
+assert_stderr_contains "cat exemption warns" "Agent artifact test exemption accepted" "$LAST_STDERR"
+run_hook "$repo" 'gh pr create --body "$BODY"'
+assert_exit_code "unknown exemption body" 0 "$LAST_EXIT"
 
 make_tmp
 repo="$LAST_TMP/repo"
@@ -182,6 +195,19 @@ run_hook "$CP_REPO" "echo 'gh pr create --body \"$(body)\"'"
 assert_exit_code "echoed gh pr mention passes" 0 "$LAST_EXIT"
 run_hook "$CP_REPO" "cd \"$CP_REPO\" && GH_HOST=github.com gh pr create --body \"$(body)\""
 assert_exit_code "cd && GH_HOST=... gh pr create still blocks" 2 "$LAST_EXIT"
+
+for edit in '12 --add-label ready' '12 --title "feat: y"' '--add-label ready' '12 --add-reviewer alice'; do
+  run_hook "$CP_REPO" "gh pr edit $edit"
+  assert_exit_code "metadata edit $edit passes" 0 "$LAST_EXIT"
+done
+for edit in '--body "x"' '12 --body=' '--body-file=missing.md' '12 -b x' '-F missing.md' '-bx' '-Fmissing.md'; do
+  run_hook "$CP_REPO" "gh pr edit $edit"
+  assert_exit_code "invalid body edit $edit blocks" 2 "$LAST_EXIT"
+done
+run_hook "$CP_REPO" 'gh pr edit --add-label ready && gh pr create --title test'
+assert_exit_code "metadata edit cannot hide creation" 2 "$LAST_EXIT"
+run_hook "$CP_REPO" 'gh pr edit --attach screenshot.png'
+assert_exit_code "attachment appends to the body" 2 "$LAST_EXIT"
 
 echo ""
 echo "gh-pr-agent-artifacts-require-tests.sh: $PASS passed, $FAIL failed"

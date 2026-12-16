@@ -4,6 +4,9 @@ Agentbrew hooks are deterministic guardrails generated from `hooks/manifest.yaml
 and deployed by `agentbrew sync` to every detected agent with a native hook
 surface.
 
+Git checks commit headers through the dotfiles `commit-msg` hook and commitlint.
+This covers editor and command-line commits without parsing shell commands.
+
 ## Source of truth
 
 | Source | Purpose |
@@ -240,7 +243,10 @@ accepts tools from `PATH`.
 so the hook allows the call. When `jq` exits 126 or higher (it did not start,
 or memory pressure killed it), `json_get` runs it once more. Only a successful attempt returns output, so a
 killed process cannot add a partial value to the retry. Without that
-retry, a hook skips its check with no error. To test this, override `hook_jq`
+retry, a hook skips its check with no error. When both attempts fail this
+way, `json_get` prints a `json_get ERROR` line to stderr and returns the
+`jq` exit status, never a false empty value. `json_get_default` and
+`json_has` pass that status on. To test this, override `hook_jq`
 after you source `stdin-json.sh`. Do not use a fake `jq` on `PATH`: the
 bootstrap picks `jq` again.
 The managed command hook default is 15 seconds. Codex SessionEnd and
@@ -256,6 +262,13 @@ match. Every `gh-pr-*` hook reads the body through this file; do not copy a
 file, else the inline `--body` with `\n` expanded. `gh_pr_body_text` returns
 the file, else the raw inline body. For a multi-line `--body` such as a heredoc,
 both return the whole command.
+
+For `--body "$(cat body.md)"`, read the file relative to the hook's working
+directory. An absolute path also works. Read only a simple, literal path.
+Never execute the command. If the file is unavailable or the double-quoted
+body starts with another expansion such as `$BODY`, skip checks that need
+the body. Keep checking the diff for required skill evals. Single quotes
+preserve literal text, so `--body '$BODY'` still gets checked.
 
 ## Verdict contract
 
@@ -335,13 +348,16 @@ recursive search whose root is too broad. It checks `rg`, `grep -r`/`-R`,
 
 - Root: the path argument (or `--search-path`/`--base-directory`), else the
   session `cwd`. An earlier `cd <dir> &&` or `pushd <dir> &&` moves it.
+- Redirects such as `2>/dev/null`, `> out.txt`, and `2>&1` are not paths,
+  so `rg foo 2>/dev/null` from `$HOME` still blocks.
 - It sees through wrappers (`sudo -u`, `timeout`, `nice -n`, `stdbuf`,
   `caffeinate`, `env`) and checks `bash -c`/`zsh -lc` and `eval` strings.
 - Why: a home-wide search runs for many minutes, and macOS Spotlight and
   the file-provider importers re-read every file it touches.
 - Allowed: a narrower path (`~/.claude/projects/<project>`, `~/apps/<repo>`),
   a depth limit of 2 or less (`--max-depth 2`, `-d 2`, `-maxdepth 2`),
-  `rg`/`grep` with no path after a pipe (they read stdin), a quoted `'~'`,
+  `rg`/`grep` with no path after a pipe or an input redirect (`< file`,
+  `<<< text`; they read stdin), a quoted `'~'`,
   and a Glob pattern without `**`.
 - Not caught: roots built at run time, such as `"$(pwd)"` or `"$DIR"`. Only
   `$HOME`, `~`, `~user`, and `$USER` expand.
@@ -410,7 +426,11 @@ above the contract. If a contract edit drops a path, the judge prompt keeps
 it and names the paths file on stderr. Each judge keeps one role for the
 whole goal. A calibration line for the current state that states any
 score other than the judge's verdict blocks. When only low scores are left,
-the block's `Next step:` is the one-batch blocker fix. The hook blocks Stop until each judge on the
+the block's `Next step:` is the one-batch blocker fix. When the host ends
+the goal with a `goal_status` row whose `met` or `failed` is true, the hook
+judges the goal's last judged state, not the live one, so follow-up edits
+after a met goal do not block and the retro stays met. If the hook was
+still blocking when the host ended the goal, the live state counts. The hook blocks Stop until each judge on the
 contract's `Judges:` line has exactly one `GOAL-JUDGE-VERDICT` block (Judge,
 Score N/10, Cache, State) whose `State:` equals the token
 `hooks/lib/goal-state.sh <contract>` prints now. The token hashes the
@@ -419,7 +439,24 @@ contract, each judge's rubric (its file up to `## Calibration`), and the
 LF line endings and trailing spaces and end-of-file blank lines cut), so any
 other edit by any tool, a space inside a line included, makes the verdicts
 stale, while a trailing-space edit or a commit keeps the state (judging it
-again is a re-roll). Each judge call's prompt must equal the
+again is a re-roll).
+
+Changing a comment can make a verdict stale without fixing the work.
+The Stop hook also compares the code in the current round with earlier
+rounds of the same goal. If the code matches a failed round, the hook
+reports its lowest score and blocks a claim of success. Fix the work
+before spending another round. The same score limits and overseer
+adjustments apply to both rounds.
+
+The `gs3-` token starts with a code hash and ends with the full state hash.
+The code hash skips `//` and `/* … */` comments and unquoted whitespace in
+C-like sources such as TypeScript and Rust. In shell and plain text it
+skips `#` comments and blank lines, trims indentation and keeps spaces
+between arguments. Markdown headings and shebangs still count. This is a
+text comparison. It can misread multiline strings and significant indentation.
+Older tokens have no code hash to compare.
+
+Each judge call's prompt must equal the
 output of `hooks/lib/goal-judge-prompt.sh <contract> <id>` (no added text)
 and must leave `subagent_type` out or set it to `general-purpose` (no
 fork, no custom agent type); the prompt embeds the rubric, so judges never read the
@@ -485,7 +522,21 @@ score. Judge files must meet a rubric floor (`Field:`, `Applies:`,
 that steers the judge, and a `Rubric <sha>: <defect>` calibration line for
 the current rubric once the file has notes; after a scored round that line
 must cite the state token of an earlier score line). Each Stop parses the
-transcript once with jq (the `/goal` row comes from grep-selected lines). While a judge with its exact official prompt
+transcript once with jq (the `/goal` row comes from grep-selected lines).
+Session-scope caches beside the contract keep a Stop fast on a large
+transcript (issue #1409): `<session>.statecache-*` keeps each judged file's
+normalized hash with its size, mtime, ctime, inode, and mode, so only edited
+files are read again (a file written less than `RUN_GOAL_STATE_RACY` (2)
+seconds before it was read is not cached); `<session>.floorcache` keeps the
+judge files that met the rubric floor, keyed by their content, the score
+history, and the bar; `<session>.canoncache` keeps the canonical judge
+prompts, keyed by every file the prompt script reads; and
+`<session>.rowscache` keeps the jq rows with the transcript size read. The
+transcript only grows, so the next Stop reuses those rows when the 4 KB
+before that size are unchanged and the new bytes hold no judge, overseer,
+`/goal`, notification, SendMessage, agent-id, or tool-use text; it then
+reads only the runner's model from them. Each cache gives the same result
+as none. Delete them to force a full check. While a judge with its exact official prompt
 runs in the background it allows up to 10 times and rewrites a met result
 line to `in progress (waiting on N judge(s) ...)`; if it cannot rewrite it,
 it blocks. A failed counter write never turns a block into an allow. After five blocks it rewrites the result to
@@ -559,6 +610,44 @@ An earlier version read the transcript instead. Claude Code writes the
 transcript in batches, so a contract printed 6 to 8 seconds earlier was
 often not on disk yet, and real contracts were blocked. A hook cannot wait
 that long (the hook timeout is 5 s).
+
+## Stage files by name
+
+Enable `no-git-add-all` to avoid staging another agent's edits in a shared
+checkout. The Bash hook blocks `git add` with `-A`, `--all`, `-u`, `--update`,
+or a path of `.`, `./`, or `:/`. It also blocks `git commit -a`, `-am`, and
+`--all`. Git options such as `-C` can precede the subcommand.
+
+Use `git add -- src/a.ts` or `git add -p`, check `git diff --cached`, then
+run `git commit -m "fix: handle empty input"`. The hook reads literal shell
+arguments. It does not expand variables or resolve Git aliases.
+
+## Keep commit hooks enabled
+
+Enable `no-commit-no-verify` to block `git commit --no-verify` and `-n`,
+including groups such as `-nm` and `-anm`. The Bash hook recognizes Git
+options before `commit`, such as `git -C "$wt" commit`. It also blocks
+commits that override `core.hooksPath` with `-c` or `--config-env`.
+
+The hook checks literal arguments. It ignores flag text in commit messages
+and paths after `--`. It does not expand variables or resolve Git aliases.
+
+## Keep screenshots out of Git
+
+Enable `no-binary-screenshots` to block PNG, JPEG, JPG, GIF, WebP and BMP
+paths in each Bash `git add`, including chained commands and Git options
+such as `-C` and `-c`. The hook allows favicons, fixtures, storyshots,
+snapshots and Playwright `__screenshots__` baselines.
+
+For directories and whole-tree adds, the hook uses `git ls-files` to check
+modified and untracked paths without changing the index. It skips deletions,
+respects ignore rules unless forced, and checks only tracked changes for
+`--update`. If the query fails or times out, stage files by name.
+
+Use literal paths. The hook reads the working tree before the command runs.
+It cannot see files created earlier in the same command or resolve shell
+variables, aliases or changes from `cd`. It does not apply supplied `-c`
+settings or read path lists from files.
 
 ## Guard Git calls from scripts
 
@@ -713,8 +802,10 @@ See `hooks/checks/always-on-watch-stop.test.sh` for the covered cases.
 ## Retry failed calls before stop
 
 `retry-failed-before-stop` (Stop, opt-in) checks the current user turn
-for unresolved tool failures. A later success or explicit user denial
-resolves an attempt when both calls have the same valid tool name and
+for unresolved tool failures. A task notice or a compaction summary does
+not start a new turn; `verify-before-completion` uses the same rule, so
+edits before such a row still need a check. A later success or explicit
+user denial resolves an attempt when both calls have the same valid tool name and
 structured input. Each failure needs a unique call and result ID. A
 service or file permission error stays unresolved. Without a
 known user turn, the hook allows the stop. It shows validated tool names
@@ -786,15 +877,21 @@ listed in `~/.config/agent-gh-allowlist.txt` pass `gh pr create` and
 - Bash 3.2 traps that fixtures hit: a `case` pattern inside `"$(...)"` needs
   the leading `(` (`case "$x" in (*a*) ...`); a `{"a","b"}` JSON literal inside
   `"$(...)"` brace-expands, so build JSON with `jq -n --arg`; jq 1.7 cannot
-  parse `capture(...)?.n`, write `(capture(...).n)?`. A test that sets `HOME`
+  parse `capture(...)?.n`, write `(capture(...).n)?`. Under `set -u`, an
+  empty array expansion `"${args[@]}"` is unbound and exits 1; write
+  `${args[@]+"${args[@]}"}`, and add a fixture for the empty case. A test that sets `HOME`
   must first link the real `node` (`node -p process.execPath`) onto `PATH`,
   because Volta and asdf shims look for node under `HOME`.
 - Every bypass must be discoverable from the script header and the manifest's
   `bypassEnvVar`.
 - PRs that change high-impact agent artifacts must include same-PR deterministic
   tests, behavioral evals, or `Agent artifact test exemption: <reason>` in the
-  PR body. `gh-pr-agent-artifacts-require-tests` enforces this for `gh pr
-  create` / `gh pr edit`.
+  PR body. A new `run-goal/evals/cases/*.json` counts as a behavioral eval.
+  `gh-pr-agent-artifacts-require-tests` enforces this for `gh pr
+  create` and for edits that replace the body. This hook and
+  `gh-pr-skill-requires-evals` skip body checks for label, title and
+  reviewer edits. They still check edits with `--body`, `-b`,
+  `--body-file` or `-F`, even when the file cannot be read.
 
 ## Check deployed hook scripts
 
@@ -826,8 +923,63 @@ The script gets the same stdin, stdout, stderr and environment as a direct
   they never block a tool call.
 - **Version:** `--version` prints the version that the build stamped in.
 
-`agentbrew sync` still writes `bash <script>` hook commands. Moving the
-commands to this binary, and porting hooks into it, is a later step.
+**Sync writes the command.** When `agentbrew sync` finds `agentbrew-hook` on
+`PATH`, it writes each Claude Code hook command for a deployed script as
+`<full path of the binary> run <id>`, for example
+`/opt/homebrew/bin/agentbrew-hook run no-git-add-all`. The full path lets the
+hook run when Claude Code has a shorter `PATH` than your shell.
+
+- **No binary:** sync writes `bash <scripts folder>/<id>.sh`, as before. No
+  hook is lost.
+- **Binary installed or removed later:** `agentbrew hooks verify` reports each
+  command in the other form as a missing hook. The next sync, or the scheduled
+  repair, rewrites it in place. Your own hooks keep their position.
+- **Codex:** keeps `bash` commands. A changed hook definition needs a new
+  trust review there.
+- **Not moved:** a command that is not exactly `bash <scripts folder>/<id>.sh`.
+  That covers a hook from an Agentfile that runs a script in another folder,
+  and the hooks Orca writes. Orca owns its entries and writes them again when
+  it starts ([#2137](https://github.com/fyodoriv/agentbrew/issues/2137)).
+- **`AGENTBREW_HOOK_BIN`:** names the binary to use instead of the `PATH`
+  lookup. An empty value keeps `bash` commands. The test suite sets it empty,
+  so a test never uses an installed binary. The scheduled repair does not see
+  a value from your shell, so do not set it there.
+
+The code is `src/hooks/native-entry.ts`. Sync and the drift check both call
+it, so they always expect the same command form. Porting hooks into the
+binary is a later step.
+
+### Benchmark
+
+`agentbrew-hook bench --fixtures --json` times every hook and prints the
+median. Story S10 reads its `median_ms` and needs it under 10 ms.
+
+```bash
+agentbrew-hook bench --fixtures --json | jq '.median_ms'
+agentbrew-hook bench                      # a table, slowest hook first
+```
+
+- **Hooks:** the entries of `hooks/manifest.yaml`, built into the binary.
+  A hook whose script is not in the scripts folder is skipped.
+- **Fixtures:** one harmless event per hook that fits its event and the
+  first tool in its matcher (Bash runs `git status`, Write writes a small
+  file). Hooks on `SessionStart`, `SessionEnd`, `PreCompact` and
+  `Notification` are skipped: they run once per session and may start
+  background work.
+- **Timing:** each run starts `agentbrew-hook run <script>` and stops the
+  clock when it exits. So a hook that still starts `bash` is timed with that
+  start. One untimed run per hook warms the file cache.
+- **Median:** each hook's median over `--runs <n>` runs (default 5), then
+  the median of those, so each hook weighs the same.
+- **Isolation:** hooks run in a scratch `HOME` and working folder, with a
+  scratch `HOOK_DECISIONS_LOG`, so the bench never writes your logs.
+- **Output:** JSON with `median_ms`, `hooks_timed`, `runs_per_fixture`,
+  `hooks` (slowest first: `id`, `event`, `tool`, `median_ms`, `min_ms`,
+  `max_ms`, `exit`, `timed_out`) and `skipped` (`id`, `reason`). A run over
+  10 s is stopped and timed at 10 s. With no script to time, it exits 127.
+
+If two runs in a row differ by more than 20%, raise `--runs` before you use
+the order to pick which hook to port first.
 
 Its tests run real hook scripts both ways and compare exit code, stdout and
 stderr:
@@ -975,11 +1127,18 @@ Refresh it from the [OpenCode schema](https://opencode.ai/config.json).
 
 `agentbrew sync` deploys hooks from the manifest next to the CLI it runs.
 A copy of agentbrew (for example under `~/.local/share/agentbrew-runtimes/`)
-can be older than your source checkout. Then sync reports success but skips
-the newer hooks. Sync now compares the two manifests and warns with the
-missing hook IDs and a repair command
-(`cd <source> && npm run build && node dist/cli.js sync`).
-It looks for the source in `AGENTBREW_SOURCE_REPO`, `$DOTFILES_REPOS_DIR/agentbrew`,
+can be older than your source checkout. Sync warns about missing hook IDs.
+For IDs in both manifests, it also checks the scripts in `hooks/checks/`.
+It lists missing or different scripts, ignoring local edits to tracked
+source scripts. A difference alone cannot tell which copy is newer.
+
+Check that the listed source is a trusted checkout on current `main`.
+Run the printed repair command (`cd <source> && npm run build && node dist/cli.js sync`).
+It deploys the checkout's scripts to `~/.claude/codeassist/hooks-scripts/`.
+It leaves the pinned runtime in place. Update your launcher before using
+it again, or it can overwrite the repaired scripts.
+
+Sync looks for the source in `AGENTBREW_SOURCE_REPO`, `$DOTFILES_REPOS_DIR/agentbrew`,
 `~/apps/agentbrew`, and `~/apps/tooling/agentbrew`. Setting
 `AGENTBREW_REPO_ROOT` turns the check off.
 A git clone or worktree never warns: its branch may remove hooks on purpose.

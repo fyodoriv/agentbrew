@@ -49,7 +49,7 @@ fails when a rule has no row or a named file is missing.
 | 10 | Advisory: `scripts/lint-tasks-stability.mjs` and the rule-9 lint check task fields, not outcome wording. |
 | 11 | Advisory: whether a PR scouted enough cannot be checked. |
 | 12 | Advisory: the rule only allows something (an optional ticket key). |
-| 13 | Hook `hooks/checks/git-commit-conventional.sh` and the global `commit-msg` git hook. |
+| 13 | Hook `dotfiles/git-hooks/commit-msg` runs commitlint on the header. |
 | 14 | Hook `hooks/checks/no-cross-workspace-publish.sh` (blocks a PR, fork, or push outside the workspace without approval). |
 | 15 | Advisory: an identity mock is legal when the code under test writes no files. |
 | 16 | Test `src/scripts/perf-gate.test.ts` pins the gate (`scripts/perf-gate.mjs`), which `npm run verify` and `npm run verify:changed` both run. |

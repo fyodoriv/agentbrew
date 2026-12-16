@@ -322,6 +322,8 @@ valid_body >"$TMP_BODY_FILE/repo/pr body.md"
 commit_all "$TMP_BODY_FILE/repo" "body file"
 run_hook "$TMP_BODY_FILE/repo" "gh pr create --body-file \"$TMP_BODY_FILE/repo/pr body.md\""
 assert_exit_code "adds-skill-with-body-file" 0 "$LAST_EXIT"
+run_hook "$TMP_BODY_FILE/repo" 'gh pr create --body "$BODY"'
+assert_exit_code "unknown body with valid evals" 0 "$LAST_EXIT"
 
 make_tmp
 TMP_MIXED="$LAST_TMP"
@@ -331,6 +333,8 @@ setup_modifies_existing_skill_without_evals "$TMP_MIXED/repo"
 commit_all "$TMP_MIXED/repo" "mixed add modify"
 run_hook "$TMP_MIXED/repo" "gh pr create --body \"$BODY\""
 assert_exit_code "mixed-add-and-modify-blocks-new-skill-without-evals" 2 "$LAST_EXIT"
+run_hook "$TMP_MIXED/repo" 'gh pr create --body "$BODY"'
+assert_exit_code "unknown body still requires eval files" 2 "$LAST_EXIT"
 
 run_case "unrelated-PR" 0 setup_unrelated_pr "$(missing_sections_body)"
 
@@ -345,6 +349,21 @@ run_hook "$CP_REPO" "echo 'gh pr create --body \"$(missing_sections_body)\"'"
 assert_exit_code "echoed gh pr mention passes" 0 "$LAST_EXIT"
 run_hook "$CP_REPO" "cd \"$CP_REPO\" && GH_HOST=github.com gh pr create --body \"$(missing_sections_body)\""
 assert_exit_code "cd && GH_HOST=... gh pr create still blocks" 2 "$LAST_EXIT"
+
+for edit in '12 --add-label ready' '12 --title "feat: y"' '--add-label ready' '12 --add-reviewer alice'; do
+  run_hook "$CP_REPO" "gh pr edit $edit"
+  assert_exit_code "metadata edit $edit passes" 0 "$LAST_EXIT"
+done
+for edit in '--body "x"' '12 --body=' '--body-file=missing.md' '12 -b x' '-F missing.md' '-bx' '-Fmissing.md'; do
+  run_hook "$CP_REPO" "gh pr edit $edit"
+  assert_exit_code "invalid body edit $edit blocks" 2 "$LAST_EXIT"
+done
+run_hook "$CP_REPO" 'gh pr edit --add-label ready && gh pr create --title test'
+assert_exit_code "metadata edit cannot hide creation" 2 "$LAST_EXIT"
+run_hook "$CP_REPO" 'gh pr edit --title "Document --body usage"'
+assert_exit_code "quoted flag in a title passes" 0 "$LAST_EXIT"
+run_hook "$TMP_MIXED/repo" 'gh pr edit --add-label ready'
+assert_exit_code "metadata edit still requires eval files" 2 "$LAST_EXIT"
 
 echo ""
 echo "gh-pr-skill-requires-evals.sh: $PASS passed, $FAIL failed"

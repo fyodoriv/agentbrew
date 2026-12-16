@@ -183,3 +183,45 @@ describe("removeRuleFromSharedRules — edge cases from rules-remove-subcommand 
     expect(written).toContain("Run tests before every commit.");
   });
 });
+
+// Issue #2007: a real shared-rules.md has user `##` sections and an
+// `agentfile-rules` block after the last catalog rule. The block must stop at
+// the first heading or `<!--` marker, so that text survives byte for byte.
+const TAIL_AFTER_LAST_RULE = [
+  "## My team notes",
+  "Keep PRs small.",
+  "",
+  "## Pull/fetch latest workflow",
+  "Pull before you start.",
+  "",
+  "<!-- agentfile-rules: ~/apps/demo -->",
+  "Run the demo gate.",
+  "<!-- /agentfile-rules: ~/apps/demo -->",
+  "",
+].join("\n");
+
+describe("removeRuleFromSharedRules — text after the last rule (#2007)", () => {
+  it("keeps user sections and agentfile blocks after the last rule byte-identical", () => {
+    const head = [
+      "# Rules",
+      "",
+      "## Catalog rule markers",
+      "",
+      "<!-- rule: first -->",
+      "First content",
+      "",
+      "<!-- rule: agent-attribution-footer -->",
+      "Footer content line 1",
+      "Footer content line 2",
+      "",
+    ].join("\n");
+    mockLoadSharedRules.mockReturnValue(`${head}${TAIL_AFTER_LAST_RULE}`);
+
+    expect(removeRuleFromSharedRules("agent-attribution-footer")).toBe("removed");
+    const written = mockSaveSharedRules.mock.calls[0][0];
+    expect(written).not.toContain("agent-attribution-footer");
+    expect(written).not.toContain("Footer content");
+    expect(written).toContain("<!-- rule: first -->\nFirst content\n");
+    expect(written.endsWith(TAIL_AFTER_LAST_RULE)).toBe(true);
+  });
+});

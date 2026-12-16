@@ -205,6 +205,35 @@ T17="$TMP/duplicate-ids.jsonl"
 OUT="$(run_hook "$T17" false)"
 check "Test 17 duplicate calls or results do not establish an outcome" "$([ -z "$OUT" ] && echo 0 || echo 1)"
 
+# Issue 1984: a task notice or a compaction summary does not start a new turn,
+# so a failure before it stays open.
+for shape in origin plain compact; do
+  T18="$TMP/after-$shape.jsonl"
+  {
+    user "check an outcome"
+    call n1 Query '{}'
+    result n1 true "connection refused"
+    case "$shape" in
+      origin) printf '%s\n' '{"type":"user","origin":{"kind":"task-notification"},"message":{"role":"user","content":"<task-notification>\n<task-id>b1</task-id>\n<status>failed</status>\n</task-notification>"}}' ;;
+      plain) printf '%s\n' '{"type":"user","message":{"role":"user","content":"<task-notification>\n<task-id>b1</task-id>\n<status>failed</status>\n</task-notification>"}}' ;;
+      compact) printf '%s\n' '{"type":"user","isCompactSummary":true,"message":{"role":"user","content":"This session is being continued from a previous conversation."}}' ;;
+    esac
+  } >"$T18"
+  OUT="$(run_hook "$T18" false)"
+  check "Test 18 ($shape) a failure before the row stays open" "$(printf '%s' "$OUT" | jq -e '.decision=="block" and (.reason|contains("Query"))' >/dev/null 2>&1 && echo 0 || echo 1)"
+done
+
+T19="$TMP/prompt-after-notice.jsonl"
+{
+  user "check an outcome"
+  call p1 Query '{}'
+  result p1 true "connection refused"
+  printf '%s\n' '{"type":"user","origin":{"kind":"task-notification"},"message":{"role":"user","content":"<task-notification>\n<task-id>b1</task-id>\n</task-notification>"}}'
+  user "next request"
+} >"$T19"
+OUT="$(run_hook "$T19" false)"
+check "Test 19 a real prompt after a notice starts a new turn ($OUT)" "$([ -z "$OUT" ] && echo 0 || echo 1)"
+
 echo ""
 echo "retry-failed-before-stop.sh: $PASS passed, $FAIL failed"
 if [ "$FAIL" -gt 0 ]; then

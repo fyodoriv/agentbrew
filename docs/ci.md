@@ -1,9 +1,9 @@
 # Hosted CI
 
-A pull request merges on the `local-gate` commit status: the full gate, run on
-the owner's Mac by [`scripts/local-gate.sh`](#the-local-gate-is-the-merge-check).
-GitHub Actions runs the cheap checks on each pull request and the full gate on
-each push to `main` and nightly.
+GitHub Actions runs the full gate on each pull request, each push to `main`,
+and nightly. A pull request merges when [the hosted full gate](#the-hosted-full-gate-is-the-merge-check)
+passes on its head. The [local gate](#optional-the-local-gate) on the owner's
+Mac is an optional second route.
 
 ## What runs where
 
@@ -13,20 +13,21 @@ CI is Linux only; macOS coverage is the local gate and the nightly job.
 - Why: the account shares a few macOS slots across every repo. On 2026-12-13, PR jobs waiting for them queued about 300 runs for hours.
 - `macos-nightly.yml` runs the macOS full gate and the revamp negative controls, the Mac launchd handover cases included. It runs every night and by hand (`gh workflow run macos-nightly.yml`). It is never a required check.
 - One more macOS job exists: the release builds the Apple silicon `agentbrew-hook` archive on `macos-latest`, because the build script runs the binary. It is one short job per release (`release-on-need.yml`), never on a pull request or push. It starts only when the release lacks an archive.
-- On a PR, the local gate on the Mac is the full gate and the macOS coverage.
-- Why the full gate left PR runs: on 2026-12-14 GitHub throttled the account to about one hosted job at a time, so PRs waited hours for it (#2076).
+- On a PR, the optional local gate on the Mac is the macOS coverage.
+- Linux also checks the macOS socket lookup in `src/sync/hooks-sync.test.ts`. The test passes `"darwin"` to `orcaSocketDir` so a missing `lstatSync` mock fails on either platform.
+- Why the full gate is back on PRs: on 2026-12-14 the local-gate route (#2080) gave no passing result in six hours, while hosted runs finished in under an hour (#2097).
 
-Use one manual repro run per branch. A new manual or PR run supersedes earlier runs of the same workflow on that branch. Main push checks keep a separate group per commit so each merged revision can finish verification.
+Use one manual repro run per branch. A new push, PR run or manual run cancels the older run of the same workflow on that branch, `main` included: the newest `main` commit holds every earlier merge, and each merge already passed the gate on its PR. The nightly run has its own group, so a `main` push never cancels it.
 
 The full and changed-file lint commands include shipped skill scripts in
 `skill-plugins/*/*/scripts/`. Skill pages and eval data use their own checks.
 
 | Check | Hosted runner | Your machine |
 |---|---|---|
-| Full gate, `npm run verify` | Linux on main pushes, nightly and manual runs, never on a pull request. Hook fixtures run alongside the remaining steps, in their own job without the gate step cache, so every run includes every hook `.test.sh` (`src/docs/ci-workflows.test.ts` pins this). Both must pass for `verify (ubuntu-latest)`. macOS runs the full gate only in `macos-nightly.yml`, nightly and by hand | For each pull request: `bash scripts/local-gate.sh <pr>` posts the `local-gate` status. Iterate with `npm run verify:changed` |
+| Full gate, `npm run verify` | Linux on pull requests, main pushes, nightly and manual runs. Hook fixtures run alongside the remaining steps, in their own job without the gate step cache, so every PR runs every hook `.test.sh` (`src/docs/ci-workflows.test.ts` pins this). Both jobs, `Linux verification` and `Linux hook fixtures`, must pass. macOS runs the full gate only in `macos-nightly.yml`, nightly and by hand | Optional: `bash scripts/local-gate.sh <pr>` posts the `local-gate` status. Iterate with `npm run verify:changed` |
 | PR lint (`pr-lint.yml`: `npm run lint`, `npx tsc --noEmit`) | Every pull request | `npm run lint:changed`, `npx tsc --noEmit` |
 | Rust inventory core | Pull requests changing the shared core or its workflow | Runs focused offline Rust controls |
-| Rust agentbrew-hook (`rust-agentbrew-hook.yml`) | Pull requests changing `rust/agentbrew-hook/`, its build script, `hooks/lib/` or the hook scripts its parity test runs. Runs the unit and parity tests, then builds the static Linux release archive | `heavy-run cargo test --locked --offline --manifest-path rust/agentbrew-hook/Cargo.toml` ([details](hook-protocol.md#native-entry-point)) |
+| Rust agentbrew-hook (`rust-agentbrew-hook.yml`) | Pull requests changing `rust/agentbrew-hook/`, its build script, `hooks/lib/`, `hooks/manifest.yaml` (the bench builds it in) or the hook scripts its parity test runs. Runs the unit and parity tests, then builds the static Linux release archive | `heavy-run cargo test --locked --offline --manifest-path rust/agentbrew-hook/Cargo.toml` ([details](hook-protocol.md#native-entry-point)) |
 | Revamp negative controls (`macos-nightly.yml`, `revamp/tests/acceptance-integrity.bats` on fixtures) | Full suite nightly and by hand on macOS. Never on a PR or push | `bats --jobs 4 --no-parallelize-across-files revamp/tests/acceptance-integrity.bats` (parallel tests, no GNU `parallel` needed); the live story run (`bash revamp/run.sh`) stays local |
 | PR pre-registration | Pull request source or description changes | The changed-task check also runs in `npm run verify:changed` |
 | `oss-readiness` (no-internal-refs test, private-email check) | Every pull request and push to `main` | Part of `npm run verify` |
@@ -54,7 +55,36 @@ from when the pull request was open still runs against its original event.
 
 New and edited task blocks use the same fields. The check compares task text
 with the target revision and accepts an unchanged block after a section move.
+Both gates run `scripts/check-task-predictions.sh`. A first `TASKS.md` has
+an empty baseline, so every task must pass. An unreadable base revision
+stops the check. With no task file in the checkout, only the description
+needs a prediction in this job. The separate task backend lint still
+rejects file queues in repositories that use GitHub issues.
 Run `npm run verify:changed` to check task changes before pushing.
+
+### Second field sample for #1425
+
+The [first sample](https://github.com/fyodoriv/agentbrew/issues/2051#first-field-sample)
+found one missing prediction in ten merges. Keep that result separate.
+On 2026-12-15, `main` required the prediction check for non-admins.
+Verify the requirement again when this change lands.
+
+Start immediately after the PR that adds this section merges into `main`.
+Take the first ten subsequent merges into `main`, including PRs already
+open. Separately take the first twenty PRs opened against `main` after
+that cutoff. Order by event time, then PR number. Keep closed PRs in the
+opening sample. Record the selected numbers in [#2051](https://github.com/fyodoriv/agentbrew/issues/2051).
+
+- **Hypothesis**: Requiring predictions reduces missing or invalid descriptions to zero.
+- **Measurement**: For each merge, run `gh pr view "$n" --json body | jq '{pull_request: .}' | node skill-plugins/workflow/pre-register/scripts/check-preregistration.mjs - --pull-request-event`. Check the prediction job on the merged PR's exact head before merge. For each opening, inspect failed prediction runs through closure or the observation date with `gh run view "$run" --log-failed`. Count each PR blocked despite valid input once.
+- **Success**: 0 invalid descriptions in the next 10 merges.
+- **Pivot**: More than 2 false blocks in the next 20 openings.
+- **Anchor**: [Original observations and failed runs](https://github.com/fyodoriv/agentbrew/issues/2051#first-field-sample).
+
+Record the cutoff, observation date, head SHAs and run links. A later edit
+can change the replay result. Report missing evidence, post-merge edits
+and bypasses separately. Leave uncertain outcomes unresolved until the
+original event or run proves the decision.
 
 ## What the hosted gate does not cover
 
@@ -83,6 +113,61 @@ Run `node scripts/check-lockfile-integrity.mjs --base origin/main` from the
 checkout to review a lockfile change. Exit 1 names the affected packages.
 Exit 2 means the comparison could not run.
 
+### Rechecking the missing hashes in #2028
+
+At `2d486de9`, 79 of 910 non-root, non-link records lack both
+`resolved` and `integrity`. The registry gaps already existed at the same versions in
+the initial public revision (`6e149f65`).
+
+| Source to verify | Platform | Optional | Records |
+| --- | --- | --- | ---: |
+| npm registry, all other affected `node_modules/` paths (including nested) | Unrestricted | No | 75 |
+| `@rollup/rollup-darwin-arm64` | macOS arm64 | Yes | 1 |
+| `@rollup/rollup-darwin-x64` | macOS x64 | Yes | 1 |
+| `fsevents` | macOS, any CPU | Yes | 1 |
+| `scripts/stubs/jks-js` (local link target) | Unrestricted | No | 1 |
+
+To reproduce the experiment, start with a scratch copy of `2d486de9`.
+Check the stub's manifest against the root file dependency and lock link.
+For each missing registry entry, derive the name after the last
+`node_modules/` and use the exact locked version. Fetch its version manifest
+and tarball only from `https://registry.npmjs.org` without credentials or
+redirects. Require matching name and version and compare the downloaded
+archive's SHA-512 with `dist.integrity`, including off-platform archives.
+Add only the verified `dist.tarball` and `dist.integrity` as `resolved` and
+`integrity`. Remove those additions in memory and require deep equality
+with the original lock. Run `npm ci --ignore-scripts --no-audit --no-fund`
+in scratch before replacing the lock. Reject any mismatch or failed install.
+Run the lockfile checks above and require the hosted Linux gate before merge.
+
+To test the old fallback, serve a fixture package on loopback. Use a v3
+lock with only the package version and a fresh cache for each install.
+Run `npm ci` on npm 10 with scripts, audit and funding disabled. Keep the archive
+fixed and change only its registry manifest digest. Expect success with
+the matching digest and `EINTEGRITY` with a wrong SHA-512.
+
+All 78 registry archives matched. The scratch install passed with no
+graph changes. The sole remaining gap is the tracked `jks-js` directory.
+npm linked it to `node_modules/jks-js`. There is no archive to hash.
+Review changes to the stub in Git.
+
+Both fixture cases behaved as expected with npm 10.9.11.
+[Arborist falls back to the exact name and version](https://github.com/npm/cli/blob/v10.9.11/workspaces/arborist/lib/arborist/reify.js#L717-L764)
+when the URL is absent. [Pacote reads the registry digest](https://github.com/npm/pacote/blob/v19.0.3/lib/registry.js)
+and verifies the fetched archive. That check depends on the manifest
+served at install time. The new lock pins the expected bytes in Git.
+Neither check covers later changes to extracted files.
+
+List the gaps at the baseline or substitute `HEAD` to check the result.
+
+```sh
+git show 2d486de9:package-lock.json | jq -r '
+  .packages | to_entries[] |
+  select(.key != "" and (.value.link | not) and (.value.integrity | not)) |
+  [.key, .value.version, (.value.os // [] | join(",")),
+   (.value.cpu // [] | join(",")), (.value.optional // false)] | @tsv'
+```
+
 ## Step cache (like nx)
 
 `scripts/verify.sh` records steps that pass, keyed on their inputs. Reuse in
@@ -110,10 +195,26 @@ The last gate line reports `verify: passed; N of M steps from cache`. To run
 every step, delete the entries with `gh cache delete --all`. This also removes
 the browser cache.
 
-## The local gate is the merge check
+## The hosted full gate is the merge check
 
-A pull request merges when its `local-gate` commit status is green, along
-with the hosted PR checks (`PR lint`, `OSS Readiness`, the prediction check).
+A pull request merges when both full-gate jobs in `ci.yml` pass on its head:
+`Linux verification` and `Linux hook fixtures`. The other hosted PR checks
+must pass too: `Lint and typecheck`, `No private identity / content leaks`,
+and `PR and changed tasks have a prediction`.
+
+- Watch a PR's run: `gh run list --repo fyodoriv/agentbrew --workflow CI --branch <branch>`,
+  then the fail-fast watcher on its run ID.
+- There is no summary job: a job that only combines two results still waits
+  for a runner, and it waited 15 to 39 minutes per run (#2097).
+- Branch protection for `main` (applied by the owner): require
+  `Linux verification` and `Linux hook fixtures` with the checks above.
+
+### Optional: the local gate
+
+The local gate runs the same full gate on the owner's Mac and posts a
+`local-gate` commit status. It is a second opinion, not the merge check.
+It stays as an optional owner tool (#2098): a PR never needs it to merge, so
+do not queue it on the shared Mac to gate a PR.
 Run it from any checkout of this repo, after the PR head is pushed:
 
 ```sh
@@ -137,22 +238,16 @@ bash scripts/local-gate.sh <pr-number>
   `NO_CACHE=1` runs every gate step.
 
 Who may run it: the owner, and agent sessions on the owner's Mac that use the
-owner's `gh` login (a coordinator's verifier, or a worker gating its PR).
+owner's `gh` login when the owner asks for a second opinion.
 Posting a commit status needs write access to the repository, so nobody else
 can set it. Never run it on a hosted runner.
 
-Branch protection for `main` (applied by the owner): require the `local-gate`
-status, `Lint and typecheck`, `No private identity / content leaks`, and
-`PR and changed tasks have a prediction`. Do not require `verify
-(ubuntu-latest)`: it no longer runs on pull requests.
-
-If the hosted gate on `main` fails where the local gate passed, find the
-environment difference before trusting the local status again. More than one
-such disagreement in 20 PRs means the local gate is not yet a safe merge check.
+If the hosted gate fails where the local gate passed, find the environment
+difference before you trust the local status again.
 
 ### Ad hoc test runs (hook `block-local-tests`)
 
-Outside the local gate, run lint, typecheck and build on your machine.
+Outside the hosted and local gates, run lint, typecheck and build on your machine.
 
 - The opt-in PreToolUse:Bash hook `block-local-tests` (`hooks/checks/block-local-tests.sh`) blocks a test run inside an agentbrew checkout: `vitest`, `npm test`, `npm run test*`, `npm run verify*`, `npm run check:oss`, `node --test`, `tsx --test`, `bun test`, `yarn vitest`, `playwright test`, `scripts/verify*.sh`, `scripts/run-hook-fixtures.sh`. It also catches them behind `xargs`, `find -exec`, `npx`, `npm exec`, `pnpm dlx`, `bash -c` and `eval`.
 - It allows lint, typecheck, build, `shellcheck`, one hook's own `.test.sh`, `bash scripts/local-gate.sh <pr>`, and every command outside an agentbrew checkout.
@@ -321,6 +416,13 @@ it needs no network call for this. A TLS or network error (for example the x509 
 `gh pr checks <n> --watch` right after a push: it can exit green while only the fast
 `OSS Readiness` check is listed and `CI` has not started. Before you merge, confirm with
 one `gh pr checks <n>` that no check is pending.
+
+When you watch a run ID, the watcher waits for GitHub to mark the run
+`completed` and list jobs before it reports success. It reads `gh` stderr
+(hints and warnings) apart from the job list and the start line, in run and PR mode, so a hint
+never counts as a passed job. It still reads that stderr for TLS and network errors.
+It still reports the first failed job immediately. If the run stays pending
+until the timeout, the watcher exits with code 124.
 
 When the base keeps moving, run
 `python3 scripts/pr_readiness.py <number> --repo fyodoriv/agentbrew`.

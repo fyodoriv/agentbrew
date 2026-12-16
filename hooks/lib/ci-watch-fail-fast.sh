@@ -17,6 +17,7 @@
 #
 # Exit codes: 0 every check passed; 1 a check failed; 124 timeout; 3 gh error.
 # A TLS or network error (as in an agent sandbox) exits 3 at once, with the cause.
+# gh stderr (hints, warnings) is kept apart from the receipt and the job rows.
 # On success in run mode it prints "Run <workflow> (<id>) completed with 'success'",
 # the same line `gh run watch --exit-status` prints, so verify-before-completion
 # accepts it as hosted proof.
@@ -89,16 +90,18 @@ die_if_unreachable() { # gh-output
 }
 
 # One snapshot as TSV lines: name <TAB> state <TAB> job-id <TAB> link.
-# state is pass | fail | pending | skip.
+# Job states are pass | fail | pending | skip. Run mode adds a status row.
 snapshot() {
   if [ "$MODE" = run ]; then
-    gh run view "$TARGET" --repo "$REPO" --json jobs -q '.jobs[] |
+    gh run view "$TARGET" --repo "$REPO" --json jobs,status -q '
+      (["run", "status", .status] | @tsv),
+      (.jobs[] |
       [.name,
        (if .status != "completed" then "pending"
         elif (.conclusion == "success") then "pass"
         elif (.conclusion == "skipped" or .conclusion == "neutral") then "skip"
         else "fail" end),
-       (.databaseId|tostring), .url] | @tsv'
+       (.databaseId|tostring), .url] | @tsv)'
   else
     gh pr checks "$TARGET" --repo "$REPO" --json name,bucket,link -q '.[] |
       [.name,
@@ -150,15 +153,21 @@ print_failure() {
   while IFS= read -r l; do echo "  $l"; done <<<"$hits"
 }
 
+# gh stderr (hints, warnings) goes to its own file, never into the receipt
+# or the job rows, so no stderr line can count as a job (#2030). It is read
+# only when gh fails. Lifecycle: one file per watcher process, removed on exit.
+GH_ERR="$(mktemp "${TMPDIR:-/tmp}/ci-watch-stderr.XXXXXX")" || { echo "ci-watch-fail-fast: mktemp failed" >&2; exit 3; }
+trap 'rm -f "$GH_ERR"' EXIT
+
 # Receipt: the target this watcher actually resolved. It is also the
 # preflight: a TLS or network error stops here, before the start line.
 if [ "$MODE" = run ]; then
-  INFO="$(gh run view "$TARGET" --repo "$REPO" --json workflowName,headSha,attempt -q '"workflow=\(.workflowName) head=\(.headSha) attempt=\(.attempt)"' 2>&1)" ||
-    { die_if_unreachable "$INFO"; INFO=""; }
+  INFO="$(gh run view "$TARGET" --repo "$REPO" --json workflowName,headSha,attempt -q '"workflow=\(.workflowName) head=\(.headSha) attempt=\(.attempt)"' 2>"$GH_ERR")" ||
+    { die_if_unreachable "$(cat "$GH_ERR")"; INFO=""; }
   RECEIPT="run=$TARGET $INFO"
 else
-  INFO="$(gh pr view "$TARGET" --repo "$REPO" --json headRefOid -q .headRefOid 2>&1)" ||
-    { die_if_unreachable "$INFO"; INFO=""; }
+  INFO="$(gh pr view "$TARGET" --repo "$REPO" --json headRefOid -q .headRefOid 2>"$GH_ERR")" ||
+    { die_if_unreachable "$(cat "$GH_ERR")"; INFO=""; }
   RECEIPT="pr=$TARGET head=$INFO"
 fi
 echo "ci-watch-fail-fast: repo=$REPO $RECEIPT mode=$([ "$REST" = 1 ] && echo rest || echo first-failure)"
@@ -167,20 +176,24 @@ START=$SECONDS
 ERRORS=0
 LAST_ALL_PASS=""
 while :; do
-  if ! SNAP="$(snapshot 2>&1)"; then
+  if ! SNAP="$(snapshot 2>"$GH_ERR")"; then
+    SNAP="$(cat "$GH_ERR")${SNAP:+$'\n'$SNAP}"
     die_if_unreachable "$SNAP"
     ERRORS=$((ERRORS + 1))
     if [ "$ERRORS" -ge 3 ]; then echo "ci-watch-fail-fast: gh failed 3 times in a row: $SNAP" >&2; exit 3; fi
   else
     ERRORS=0
-    total=0; pending=0; failed=""
+    total=0; pending=0; failed=""; run_status=""
     while IFS=$'\t' read -r name state job link; do
       [ -n "$name" ] || continue
-      total=$((total + 1))
       case "$state" in
+        status) run_status="$job"; continue ;;
+        pass|skip) ;;
         pending) pending=$((pending + 1)) ;;
         fail) failed="$failed$name"$'\t'"$job"$'\t'"$link"$'\n' ;;
+        *) continue ;; # Count only the known states.
       esac
+      total=$((total + 1))
     done <<<"$SNAP"
 
     if [ -n "$failed" ] && [ "$REST" = 0 ]; then
@@ -196,7 +209,8 @@ while :; do
       exit 1
     fi
 
-    if [ "$total" -gt 0 ] && [ "$pending" = 0 ]; then
+    if [ "$total" -gt 0 ] && [ "$pending" = 0 ] &&
+       { [ "$MODE" = pr ] || [ "$run_status" = completed ]; }; then
       if [ -n "$failed" ]; then
         echo "All jobs finished. $(grep -c . <<<"$failed") failed:"
         while IFS=$'\t' read -r name job link; do

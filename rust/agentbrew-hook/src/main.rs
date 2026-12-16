@@ -3,7 +3,10 @@
 //! `agentbrew-hook run <id>` replaces itself with `bash <scripts-dir>/<id>.sh`.
 //! The hook script inherits stdin, stdout, stderr and the environment, so it
 //! reads the same hook event and gives the same verdict as a direct call.
+//! `agentbrew-hook bench --fixtures` times every hook on a fixture event.
 //! Contract: docs/hook-protocol.md "Native entry point".
+
+mod bench;
 
 use std::env;
 use std::ffi::{OsStr, OsString};
@@ -34,11 +37,15 @@ agentbrew-hook: one native entry point for agentbrew's agent hooks
 Usage:
   agentbrew-hook run <id>    Run the hook script <id>.sh on the hook event from stdin.
                              Its output and exit code are the hook's own.
+  agentbrew-hook bench [--fixtures] [--json] [--runs <n>]
+                             Time every hook on a fixture event, bash start
+                             included, and print the median (default 5 runs each).
   agentbrew-hook --version   Print the version.
   agentbrew-hook --help      Print this help.
 
 Scripts folder: $AGENTBREW_HOOK_SCRIPTS_DIR, else ~/.claude/codeassist/hooks-scripts.
-Exit codes: the hook's own; 64 for a usage error; 127 when the script or bash is missing.
+Exit codes: the hook's own; 64 for a usage error; 127 when the script or bash is missing
+(for bench: when no hook script is deployed).
 ";
 
 #[derive(Debug, PartialEq)]
@@ -46,6 +53,7 @@ enum Action {
     Help,
     Version,
     Run(String),
+    Bench(bench::Options),
 }
 
 /// What the arguments ask for, or why they are wrong.
@@ -57,9 +65,32 @@ fn parse_args(args: &[OsString]) -> Result<Action, String> {
         ["run", id] if is_hook_id(id) => Ok(Action::Run((*id).to_string())),
         ["run", id] => Err(format!("not a hook id: {id:?}")),
         ["run", ..] => Err("run takes one hook id".to_string()),
+        ["bench", flags @ ..] => parse_bench(flags).map(Action::Bench),
         [] => Err("no command given".to_string()),
         [other, ..] => Err(format!("unknown command: {other:?}")),
     }
+}
+
+/// `--fixtures` names the only input today, the built-in fixture events.
+fn parse_bench(flags: &[&str]) -> Result<bench::Options, String> {
+    let mut options = bench::Options { json: false, runs: bench::DEFAULT_RUNS };
+    let mut rest = flags.iter();
+    while let Some(flag) = rest.next() {
+        match *flag {
+            "--fixtures" => {}
+            "--json" => options.json = true,
+            "--runs" => {
+                let n = rest.next().ok_or("--runs takes a number")?;
+                options.runs = n
+                    .parse()
+                    .ok()
+                    .filter(|n| (1..=bench::MAX_RUNS).contains(n))
+                    .ok_or_else(|| format!("--runs takes 1 to {}, not {n:?}", bench::MAX_RUNS))?;
+            }
+            other => return Err(format!("unknown bench flag: {other:?}")),
+        }
+    }
+    Ok(options)
 }
 
 /// A hook id names one script in the scripts folder, so it must not be a path.
@@ -88,11 +119,17 @@ fn fail(code: u8, message: &str) -> ExitCode {
     ExitCode::from(code)
 }
 
-fn run(id: &str) -> ExitCode {
+fn env_scripts_dir() -> Result<PathBuf, ExitCode> {
     let override_dir = env::var_os(SCRIPTS_DIR_ENV);
     let home = env::var_os("HOME");
-    let Some(dir) = scripts_dir(override_dir.as_deref(), home.as_deref()) else {
-        return fail(EXIT_NOT_FOUND, &format!("HOME is not set; set {SCRIPTS_DIR_ENV}"));
+    scripts_dir(override_dir.as_deref(), home.as_deref())
+        .ok_or_else(|| fail(EXIT_NOT_FOUND, &format!("HOME is not set; set {SCRIPTS_DIR_ENV}")))
+}
+
+fn run(id: &str) -> ExitCode {
+    let dir = match env_scripts_dir() {
+        Ok(dir) => dir,
+        Err(code) => return code,
     };
     let script = script_path(&dir, id);
     if !script.is_file() {
@@ -104,6 +141,30 @@ fn run(id: &str) -> ExitCode {
     // exec returns only when it fails: on success bash takes over this process.
     let error = Command::new("bash").arg(&script).exec();
     fail(EXIT_NOT_FOUND, &format!("cannot start bash for {}: {error}", script.display()))
+}
+
+fn run_bench(options: &bench::Options) -> ExitCode {
+    let dir = match env_scripts_dir() {
+        Ok(dir) => dir,
+        Err(code) => return code,
+    };
+    let exe = match env::current_exe() {
+        Ok(exe) => exe,
+        Err(error) => return fail(EXIT_NOT_FOUND, &format!("cannot find this binary: {error}")),
+    };
+    let report = match bench::run_bench(&exe, &dir, bench::manifest_hooks(), options.runs) {
+        Ok(report) => report,
+        Err(error) => return fail(EXIT_NOT_FOUND, &format!("bench failed: {error}")),
+    };
+    if report.timed.is_empty() {
+        return fail(
+            EXIT_NOT_FOUND,
+            &format!("no hook scripts to time in {}; run `agentbrew sync` to deploy them", dir.display()),
+        );
+    }
+    let text = if options.json { bench::to_json(&report) } else { bench::to_text(&report) };
+    let _ = io::stdout().write_all(text.as_bytes());
+    ExitCode::SUCCESS
 }
 
 fn main() -> ExitCode {
@@ -118,6 +179,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Ok(Action::Run(id)) => run(&id),
+        Ok(Action::Bench(options)) => run_bench(&options),
         Err(problem) => {
             let _ = writeln!(io::stderr(), "agentbrew-hook: {problem}\n\n{USAGE}");
             ExitCode::from(EXIT_USAGE)
@@ -146,11 +208,25 @@ mod tests {
     }
 
     #[test]
+    fn parses_bench_flags() {
+        let default = bench::Options { json: false, runs: bench::DEFAULT_RUNS };
+        assert_eq!(parse_args(&args(&["bench"])), Ok(Action::Bench(default.clone())));
+        assert_eq!(parse_args(&args(&["bench", "--fixtures"])), Ok(Action::Bench(default)));
+        assert_eq!(
+            parse_args(&args(&["bench", "--fixtures", "--json", "--runs", "9"])),
+            Ok(Action::Bench(bench::Options { json: true, runs: 9 }))
+        );
+    }
+
+    #[test]
     fn rejects_wrong_arguments() {
         assert!(parse_args(&args(&[])).is_err());
         assert!(parse_args(&args(&["run"])).is_err());
         assert!(parse_args(&args(&["run", "a", "b"])).is_err());
-        assert!(parse_args(&args(&["bench"])).is_err());
+        assert!(parse_args(&args(&["bench", "--runs"])).is_err());
+        assert!(parse_args(&args(&["bench", "--runs", "0"])).is_err());
+        assert!(parse_args(&args(&["bench", "--runs", "x"])).is_err());
+        assert!(parse_args(&args(&["bench", "--slow"])).is_err());
         assert!(parse_args(&args(&["--version", "extra"])).is_err());
     }
 

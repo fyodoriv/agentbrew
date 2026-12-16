@@ -7,9 +7,9 @@
 # **Bypass**: HOOK_BYPASS_RETRY_FAILED_BEFORE_STOP=1
 #
 # Reads the transcript and finds tool calls in this turn (since the last real
-# user message) that failed: `is_error: true`, or a known failure text such as
-# "not connected" or "timed out". A later success or denial resolves the same
-# tool and input. The reminder names only the tools and asks the agent to check
+# user message; a task notice or a compaction summary is not one) that failed:
+# `is_error: true`, or a known failure text such as "not connected" or
+# "timed out". A later success or denial resolves the same tool and input. The reminder names only the tools and asks the agent to check
 # the outcome before retrying safe, authorized actions. `stop_hook_active`
 # allows the stop after the one reminder.
 
@@ -44,6 +44,11 @@ REASON="$(tail -n 2000 "$TRANSCRIPT" | hook_jq -rs '
   [ .[] | select(type == "object") ] as $rows
   | ([ $rows | to_entries[]
        | select(.value.type == "user" and (.value.isMeta // false | not))
+       # A task notice or a compaction summary is not a new turn (issue 1984).
+       | select((.value.isCompactSummary // false) != true)
+       | select(((.value.origin | type) == "object" and .value.origin.kind == "task-notification") | not)
+       | select([.value.message.content | strings, (arrays | .[] | objects | select(.type == "text") | .text | strings)]
+           | first // "" | test("^\\s*<task-notification>") | not)
        | select((.value.message.content | type) == "string"
            or ([.value.message.content[]? | select(.type == "text")] | length > 0
                and ([.value.message.content[]? | select(.type == "tool_result")] | length == 0)))

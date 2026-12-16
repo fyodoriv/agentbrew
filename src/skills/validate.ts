@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import yaml from "js-yaml";
 import { logSkipped } from "../core/logger.js";
@@ -341,6 +341,42 @@ function validateEvalEntry(entry: unknown, index: number): ValidationIssue[] {
   return issues;
 }
 
+function readEvalJson(directory: string, file: string): unknown {
+  let text: string;
+  try {
+    text = readFileSync(join(directory, file), "utf8");
+  } catch (error) {
+    logSkipped("skills/validate/validateEvals/readFileSync", error);
+    throw new Error(`Cannot read evals/${file}`);
+  }
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    throw new Error(`Invalid JSON in evals/${file}: ${error instanceof Error ? error.message : "parse error"}`);
+  }
+}
+
+/** Preserve the historical prefix. Look up new cases by id because their order can change. */
+export function loadEvals(skillDir: string): unknown[] {
+  const dir = join(skillDir, "evals");
+  if (!existsSync(join(dir, "evals.json"))) throw new Error("Missing evals/evals.json");
+  const parsed = readEvalJson(dir, "evals.json") as { evals?: unknown } | null;
+  const evals = parsed?.evals;
+  if (!Array.isArray(evals)) throw new Error("evals/evals.json must contain an 'evals' array");
+  const cases = join(dir, "cases");
+  if (basename(skillDir) === "run-goal" && existsSync(cases)) {
+    for (const name of readdirSync(cases).sort()) {
+      if (!name.endsWith(".json")) continue;
+      const entry = readEvalJson(dir, join("cases", name)) as { id?: unknown } | null;
+      if (!entry?.id || entry.id !== basename(name, ".json")) {
+        throw new Error(`evals/cases/${name} must contain an eval with a matching id`);
+      }
+      evals.push(entry);
+    }
+  }
+  return evals;
+}
+
 /**
  * Validate a skill's `evals/evals.json` against the agentskills.io / Anthropic
  * skill-creator schema. Kept SEPARATE from {@link validateSkill} so the shared
@@ -351,32 +387,11 @@ function validateEvalEntry(entry: unknown, index: number): ValidationIssue[] {
  * and `assertions` for the per-eval check list.
  */
 export function validateEvals(skillDir: string): ValidationIssue[] {
-  const evalsPath = join(skillDir, "evals", "evals.json");
-  if (!existsSync(evalsPath)) {
-    return [{ severity: "error", message: "Missing evals/evals.json", field: "evals" }];
-  }
-  let content: string;
+  let evals: unknown[];
   try {
-    content = readFileSync(evalsPath, "utf-8");
-  } catch (e) {
-    logSkipped("skills/validate/validateEvals/readFileSync", e);
-    return [{ severity: "error", message: "Cannot read evals/evals.json", field: "evals" }];
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(content);
+    evals = loadEvals(skillDir);
   } catch (error) {
-    return [
-      {
-        severity: "error",
-        message: `Invalid JSON in evals/evals.json: ${error instanceof Error ? error.message : "parse error"}`,
-        field: "evals",
-      },
-    ];
-  }
-  const evals = (parsed as { evals?: unknown } | null)?.evals;
-  if (!Array.isArray(evals)) {
-    return [{ severity: "error", message: "evals/evals.json must contain an 'evals' array", field: "evals" }];
+    return [{ severity: "error", message: error instanceof Error ? error.message : String(error), field: "evals" }];
   }
   const issues: ValidationIssue[] = [];
   if (evals.length < MIN_EVALS) {

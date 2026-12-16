@@ -5,11 +5,6 @@
 # exit code. Run: `bash no-git-add-all.test.sh`
 # (assumes you're in agentbrew/hooks/checks/).
 #
-# Hook contract (from no-git-add-all.sh header): PreToolUse on Bash,
-# verdict BLOCK (exit 2) on `git add -A|.|--all|-u|--update`. Bypass var:
-# HOOK_BYPASS_NO_GIT_ADD_ALL=1. `git add <specific-file>` and `git add -p`
-# are allowed.
-
 set -uo pipefail
 
 SCRIPT="$(dirname "$(readlink -f "$0" 2>/dev/null || realpath "$0")")/no-git-add-all.sh"
@@ -29,47 +24,66 @@ assert_exit_code() {
   fi
 }
 
-# Test 1: clean Bash `git add <specific-file>` → allow (exit 0)
-TEST1_INPUT='{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git add specific-file.ts"}}'
-TEST1_EXIT=$(echo "$TEST1_INPUT" | bash "$SCRIPT" 2>/dev/null; echo $?)
-TEST1_EXIT=$(echo "$TEST1_EXIT" | tail -1)
-assert_exit_code "Test 1 (clean git add specific-file)" 0 "$TEST1_EXIT"
+check_command() {
+  local expected="$1" command="$2" input
+  input=$(jq -n --arg command "$command" '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$command}}') || exit 1
+  /bin/bash "$SCRIPT" <<<"$input" >/dev/null 2>&1
+  assert_exit_code "$command" "$expected" "$?"
+}
 
-# Test 2: violating `git add -A` → block (exit 2)
-TEST2_INPUT='{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git add -A"}}'
-TEST2_EXIT=$(echo "$TEST2_INPUT" | bash "$SCRIPT" 2>/dev/null; echo $?)
-TEST2_EXIT=$(echo "$TEST2_EXIT" | tail -1)
-assert_exit_code "Test 2 (git add -A blocks)" 2 "$TEST2_EXIT"
+# Regressions from #1942.
+check_command 2 'git commit -am "fix: x"'
+check_command 2 'git commit -a -m "fix: x"'
+check_command 2 'git commit --all -m x'
+check_command 2 'git -C ../wt add -A'
+check_command 2 'git add -v -A'
+check_command 2 'git add -f .'
+check_command 2 'git add -- .'
+check_command 2 'git add ./'
+check_command 2 'git add :/'
+check_command 2 'git add .;git commit -m x'
 
-# Test 3: violating `git add .` → block (exit 2) — exercises the \.$ branch
-TEST3_INPUT='{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git add ."}}'
-TEST3_EXIT=$(echo "$TEST3_INPUT" | bash "$SCRIPT" 2>/dev/null; echo $?)
-TEST3_EXIT=$(echo "$TEST3_EXIT" | tail -1)
-assert_exit_code "Test 3 (git add . blocks)" 2 "$TEST3_EXIT"
+check_command 2 'git add -A'
+check_command 2 'git add .'
+check_command 2 'git add --all'
+check_command 2 'git add -u'
+check_command 2 'git add -v --update'
+check_command 2 'git add -fu'
+check_command 2 'git add src/a.ts "./"'
+check_command 2 'git -c user.name=Test -C "work tree" commit -va'
+check_command 2 'git status && git add .&&git status'
+check_command 2 $'git status\ngit commit -m x -a'
+check_command 2 'GIT_EDITOR=true /usr/bin/git commit -amdata'
+check_command 2 'git add .>/dev/null'
+check_command 2 'git add -A # unmatched "'
+check_command 2 $'git status # comment\ngit add -A'
+check_command 2 'git --work-tree . --no-pager add --update'
+check_command 2 'git commit -m "#1942" -a'
+check_command 2 'git commit -m ";" -a'
+check_command 2 'git add -- "#file" .'
+check_command 2 $'git add \\\n  -A'
 
-# Test 4: violating `git add --all` → block (exit 2)
-TEST4_INPUT='{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git add --all"}}'
-TEST4_EXIT=$(echo "$TEST4_INPUT" | bash "$SCRIPT" 2>/dev/null; echo $?)
-TEST4_EXIT=$(echo "$TEST4_EXIT" | tail -1)
-assert_exit_code "Test 4 (git add --all blocks)" 2 "$TEST4_EXIT"
+check_command 0 'git add src/a.ts'
+check_command 0 'git add -p'
+check_command 0 'git -C ../wt add -f ./src/a.ts .gitignore'
+check_command 0 'git add -- -A --update'
+check_command 0 'git add "a file" && echo .'
+check_command 0 'git commit -m x'
+check_command 0 'git commit -m "git add .; git commit -a"'
+check_command 0 'git commit -m -a'
+check_command 0 'git commit -mdata'
+check_command 0 'git commit --amend --author "A <a@example.com>"'
+check_command 0 'git commit -- -a'
+check_command 0 'echo git add -A'
+check_command 0 'git add src/a.ts # use git add .'
+check_command 0 'git add ./src/a.ts > .log'
+check_command 0 'git commit -Sdata -m ok'
+HOOK_BYPASS_NO_GIT_ADD_ALL=1 check_command 0 'git add -A'
+check_command 0 'git status; git commit -m x && echo --all'
+HOOK_BYPASS_NO_GIT_ADD_ALL=1 check_command 0 'git commit -am x'
 
-# Test 5: non-Bash tool (Write) → hook bypasses (exit 0)
-TEST5_INPUT='{"hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"file_path":"/tmp/foo.ts","content":"git add -A"}}'
-TEST5_EXIT=$(echo "$TEST5_INPUT" | bash "$SCRIPT" 2>/dev/null; echo $?)
-TEST5_EXIT=$(echo "$TEST5_EXIT" | tail -1)
-assert_exit_code "Test 5 (non-Bash tool bypasses)" 0 "$TEST5_EXIT"
-
-# Test 6: bypass env var set with otherwise-violating command → allow (exit 0)
-TEST6_INPUT='{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git add -A"}}'
-TEST6_EXIT=$(HOOK_BYPASS_NO_GIT_ADD_ALL=1 bash -c "echo '$TEST6_INPUT' | bash '$SCRIPT' 2>/dev/null; echo \$?")
-TEST6_EXIT=$(echo "$TEST6_EXIT" | tail -1)
-assert_exit_code "Test 6 (HOOK_BYPASS env var allows)" 0 "$TEST6_EXIT"
-
-# Test 7: documented exemption — `git add -p` (interactive patch) → allow (exit 0)
-TEST7_INPUT='{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git add -p"}}'
-TEST7_EXIT=$(echo "$TEST7_INPUT" | bash "$SCRIPT" 2>/dev/null; echo $?)
-TEST7_EXIT=$(echo "$TEST7_EXIT" | tail -1)
-assert_exit_code "Test 7 (git add -p allowed)" 0 "$TEST7_EXIT"
+/bin/bash "$SCRIPT" >/dev/null 2>&1 <<<'{"hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"command":"git add -A"}}'
+assert_exit_code "non-Bash tool" 0 "$?"
 
 # Report
 echo ""

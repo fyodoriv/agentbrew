@@ -55,12 +55,12 @@
     {
       "name": "Revamp: latest value per gauge",
       "order": 2,
-      "description": "Latest value of every gauge, its target (a number, or a labelled rule such as trend_down when the rule is relative: see revamp/METRICS.md), and whether higher or lower is better. \"not readable yet\" means the evidence could not be read on the last run; it is never shown as 0.",
+      "description": "Latest value of every gauge, its numeric target, and whether higher or lower is better. \"not readable yet\" means the evidence could not be read on the last run; it is never shown as 0.",
       "query": {
         "kind": "DataTableNode",
         "source": {
           "kind": "HogQLQuery",
-          "query": "SELECT properties.story AS story, transform(properties.name, ['stories_green', 'undo_tags_on_origin', 'eval_only_commits_28d', 'goals_zero_skill_edits_28d', 'upkeep_weeks_reported', 'net_upkeep_pct_of_baseline', 'prs_merged_14d', 'prs_14d_closing_issue_pct', 'prs_14d_two_judges_pct', 'tasks_md_files_in_tooling', 'open_task_issues', 'task_issues_missing_fields', 'apps_with_npm_tasks_md', 'apps_on_issues', 'agentbrew_hook_brew_installed', 'npm_packages_deprecated', 'claude_hook_commands', 'claude_hook_commands_native', 'skills_missing_outside_claude', 'sync_delegates_left', 'launchagents_installed', 'ollama_launchagents_ours', 'careerbrew_py_files', 'job_search_parity_pass', 'upstream_contributions_merged', 'core_rows_old_path_left', 'plan_files_in_repos', 'plan_issues', 'daily_report_age_h', 'owner_minutes_week_4w', 'agent_envs_passing', 'restore_rehearsal_age_days', 'career_ops_pin_ok', 'worker_hosts_active', 'prs_merged_7d', 'pr_lead_time_median_h', 'main_ci_success_pct', 'commits_7d_human', 'open_prs_older_7d', 'reverted_merges_14d_pct', 'ci_minutes_per_merge_7d', 'owner_decisions_open', 'owner_decisions_overdue', 'upkeep_baseline_weeks', 'daily_report_late_7d', 'hook_false_blocks_7d'], ['Stories green', 'Repos with an undo tag on GitHub', 'Eval-only commits, worst skill-week', 'Goals with no skill edit, 28 days', 'Weeks with an upkeep report', 'Upkeep, % of the start level', 'PRs merged, 14 days', 'PRs that close an issue, %', 'PRs with two judge passes, %', 'TASKS.md files left in tooling', 'Open task issues', 'Task issues missing a field', 'Apps still on the npm tasks.md', 'Apps with tasks in GitHub Issues', 'Hook tool installed by brew (1 = yes)', 'Old npm packages marked deprecated', 'Claude hooks run by our scripts', 'Claude hooks run natively', 'Skills missing in other agents', 'Sync delegate files left', 'Background jobs (LaunchAgents) installed', 'Our Ollama background jobs', 'careerbrew Python files left', 'Job-search features at parity', 'Fixes merged upstream', 'Core rows still on the old path', 'Plan files kept in repos', 'Plans kept as issues', 'Daily report age, hours', 'Your minutes a week, 4-week mean', 'Agents with a recent pass', 'Days since restore rehearsal', 'career-ops pin includes the location fix (1 = yes)', 'Hosts with a worker on plan tasks (of 3)', 'PRs merged per week', 'PR lead time, median hours', 'Main-branch CI pass rate, %', 'Commits per week', 'Open PRs older than a week', 'Reverted merges, % (14 days)', 'CI minutes per merged PR', 'Decisions waiting on you', 'Decisions past their due date', 'Baseline weeks before the first rule (of 8)', 'Missed daily report slots, 7 days', 'Hook false blocks, 7 days'], properties.name) AS gauge, if(argMax(properties.readable, timestamp) = 'true' OR argMax(properties.readable, timestamp) = '1', toString(argMax(properties.value, timestamp)), 'not readable yet') AS latest, argMax(properties.target, timestamp) AS target, if(argMax(properties.direction, timestamp) = 'up', 'higher', 'lower') AS better FROM events WHERE event = 'revamp.gauge' AND timestamp > now() - INTERVAL 180 DAY GROUP BY story, properties.name ORDER BY story, gauge"
+          "query": "SELECT properties.story AS story, transform(properties.name, ['stories_green', 'undo_tags_on_origin', 'eval_only_commits_28d', 'goals_zero_skill_edits_28d', 'upkeep_weeks_reported', 'net_upkeep_pct_of_baseline', 'prs_merged_14d', 'prs_14d_closing_issue_pct', 'prs_14d_two_judges_pct', 'tasks_md_files_in_tooling', 'open_task_issues', 'task_issues_missing_fields', 'apps_with_npm_tasks_md', 'apps_on_issues', 'agentbrew_hook_brew_installed', 'npm_packages_deprecated', 'claude_hook_commands', 'claude_hook_commands_native', 'skills_missing_outside_claude', 'sync_delegates_left', 'launchagents_installed', 'ollama_launchagents_ours', 'careerbrew_py_files', 'job_search_parity_pass', 'upstream_contributions_merged', 'core_rows_old_path_left', 'plan_files_in_repos', 'plan_issues', 'daily_report_age_h', 'owner_minutes_week_4w', 'agent_envs_passing', 'restore_rehearsal_age_days', 'career_ops_pin_ok', 'worker_hosts_active', 'prs_merged_7d', 'pr_lead_time_median_h', 'main_ci_success_pct', 'commits_7d_human', 'open_prs_older_7d', 'reverted_merges_14d_pct', 'ci_runner_min_per_merge_7d', 'owner_decisions_open', 'owner_decisions_overdue', 'upkeep_baseline_weeks', 'daily_report_late_7d', 'hook_false_blocks_7d'], ['Stories green', 'Repos with an undo tag on GitHub', 'Eval-only commits, worst skill-week', 'Goals with no skill edit, 28 days', 'Weeks with an upkeep report', 'Upkeep, % of the start level', 'PRs merged, 14 days', 'PRs that close an issue, %', 'PRs with two judge passes, %', 'TASKS.md files left in tooling', 'Open task issues', 'Task issues missing a field', 'Apps still on the npm tasks.md', 'Apps with tasks in GitHub Issues', 'Hook tool installed by brew (1 = yes)', 'Old npm packages marked deprecated', 'Claude hooks run by our scripts', 'Claude hooks run natively', 'Skills missing in other agents', 'Sync delegate files left', 'Background jobs (LaunchAgents) installed', 'Our Ollama background jobs', 'careerbrew Python files left', 'Job-search features at parity', 'Fixes merged upstream', 'Core rows still on the old path', 'Plan files kept in repos', 'Plans kept as issues', 'Daily report age, hours', 'Your minutes a week, 4-week mean', 'Agents with a recent pass', 'Days since restore rehearsal', 'career-ops pin includes the location fix (1 = yes)', 'Hosts with a worker on plan tasks (of 3)', 'PRs merged per week', 'PR lead time, median hours', 'Main-branch CI pass rate, %', 'Commits per week', 'Open PRs older than a week', 'Reverted merges, % (14 days)', 'CI runner minutes per merged PR', 'Decisions waiting on you', 'Decisions past their due date', 'Baseline weeks before the first rule (of 8)', 'Missed daily report slots, 7 days', 'Hook false blocks, 7 days'], properties.name) AS gauge, if(argMax(properties.readable, timestamp) = 'true' OR argMax(properties.readable, timestamp) = '1', toString(argMax(properties.value, timestamp)), 'not readable yet') AS latest, argMax(properties.target, timestamp) AS target, if(argMax(properties.direction, timestamp) = 'up', 'higher', 'lower') AS better FROM events WHERE event = 'revamp.gauge' AND timestamp > now() - INTERVAL 180 DAY GROUP BY story, properties.name ORDER BY story, gauge"
         }
       }
     },
@@ -94,7 +94,7 @@
           ]
         }
       },
-      "description": "Theory: we believe an undo tag in every repo makes the revamp safe to start. Success: 4 of 4. Pivot: dotfiles still has no tag when M1 ends: M1 stays open (owner decision 2026-12-07: repair the dotfiles root commit first, never accept 3). See revamp/METRICS.md."
+      "description": "Theory: we believe an undo tag in every repo makes the revamp safe to start. Success: ≥ 4 (of 4). Pivot: < 4 when M1 ends: M1 stays open until all four repos have the undo tag on origin. D2 rules out rewriting dotfiles history or force-pushing. See revamp/METRICS.md."
     },
     {
       "name": "Revamp S02: see a good goal end with no skill or eval edit",
@@ -138,7 +138,7 @@
           ]
         }
       },
-      "description": "Theory: we believe goals that finish with no skill edits mean the skills are stable, and the churn was rule-driven. Success: worst week ≤ 1; ≥ 1 clean goal in 28 days. Pivot: still > 3 after M3: churn is not rule-driven, so revisit the rule cut. See revamp/METRICS.md."
+      "description": "Theory: we believe goals that finish with no skill edits mean the skills are stable, and the churn was rule-driven. Success: eval_only_commits_28d ≤ 1; goals_zero_skill_edits_28d ≥ 1 clean goal in 28 days. Pivot: eval_only_commits_28d > 3 after M3; goals_zero_skill_edits_28d < 1 after M3. See revamp/METRICS.md."
     },
     {
       "name": "Revamp S03: read one weekly upkeep report with 8 weeks of history",
@@ -182,7 +182,7 @@
           ]
         }
       },
-      "description": "Theory: we believe one weekly report with history makes upkeep visible. Success: 8 baseline weeks before the first rule (the M3 rule gate); 12 complete weeks by M15. Pivot: baseline below 8 when a rule PR is ready: hold the rule; report not built by week 1: build it before any other M3 work. See revamp/METRICS.md."
+      "description": "Theory: we believe one weekly report with history makes upkeep visible. Success: upkeep_baseline_weeks ≥ 8 weeks before the first rule (the M3 rule gate); upkeep_weeks_reported ≥ 12 complete weeks by M15. Pivot: upkeep_baseline_weeks < 8 when a rule PR is ready: hold the rule; upkeep_weeks_reported < 1 at the end of week 1: build the report before any other M3 work. See revamp/METRICS.md."
     },
     {
       "name": "Revamp S04: see net upkeep down 75% for real",
@@ -270,7 +270,7 @@
           ]
         }
       },
-      "description": "Theory: we believe linking each PR to a real issue and two judges stops work nobody asked for. Success: 100% and 100%. Pivot: < 50% two weeks after the rule: the rule is too costly, so simplify it; below 100% once #1670 is on: stop merging and fix the gate. See revamp/METRICS.md."
+      "description": "Theory: we believe linking each PR to a real issue and two judges stops work nobody asked for. Success: prs_merged_14d ≥ 1; prs_14d_closing_issue_pct ≥ 100; prs_14d_two_judges_pct ≥ 100. Pivot: prs_merged_14d < 1; prs_14d_closing_issue_pct < 50 two weeks after the rule; prs_14d_two_judges_pct < 50 two weeks after the rule. See revamp/METRICS.md."
     },
     {
       "name": "Revamp S06: find every tooling task in GitHub Issues with its five fields filled",
@@ -326,7 +326,7 @@
           ]
         }
       },
-      "description": "Theory: we believe tasks in GitHub Issues with five fields are easier to act on and to measure. Success: 0 files, 0 missing fields, open issues trend down. Pivot: open issues keep rising for 4 weeks: filing outpaces doing, so add a WIP cap. See revamp/METRICS.md."
+      "description": "Theory: we believe tasks in GitHub Issues with five fields are easier to act on and to measure. Success: tasks_md_files_in_tooling ≤ 0; open_task_issues ≤ 363 (10% under the baseline); task_issues_missing_fields ≤ 0. Pivot: tasks_md_files_in_tooling > 0; open_task_issues > 404 at 4 weekly reads in a row; task_issues_missing_fields > 10. See revamp/METRICS.md."
     },
     {
       "name": "Revamp S07: find my app tasks in GitHub Issues too, with none lost",
@@ -370,7 +370,7 @@
           ]
         }
       },
-      "description": "Theory: we believe one task store for every repo is simpler than a second lint to keep (owner answer Q3). Success: 3 apps on issues, 0 on npm, 0 tasks lost (S07 maps each task to its own issue). Pivot: an app loses a task in the move (S07 names it): stop, restore its TASKS.md from git, fix the import. See revamp/METRICS.md."
+      "description": "Theory: we believe one task store for every repo is simpler than a second lint to keep (owner answer Q3). Success: apps_on_issues ≥ 3, with 0 tasks lost (S07 maps each task to its own issue); apps_with_npm_tasks_md ≤ 0. Pivot: apps_on_issues < 3 when the app move ends; apps_with_npm_tasks_md > 1. See revamp/METRICS.md."
     },
     {
       "name": "Revamp S08: install the first native tool with one brew command",
@@ -402,7 +402,7 @@
           ]
         }
       },
-      "description": "Theory: we believe one brew command is the simplest install. Success: 1. Pivot: brew tap fails on a clean Mac: ship a release binary instead. See revamp/METRICS.md."
+      "description": "Theory: we believe one brew command is the simplest install. Success: ≥ 1. Pivot: < 1 because brew tap fails on a clean Mac: ship a release binary instead. See revamp/METRICS.md."
     },
     {
       "name": "Revamp S09: see old npm packages point to Homebrew, only after brew works",
@@ -434,7 +434,7 @@
           ]
         }
       },
-      "description": "Theory: we believe old npm users find the new home only when the notice names it. Success: 5 of 5. Pivot: — (data only). See revamp/METRICS.md."
+      "description": "Theory: we believe old npm users find the new home only when the notice names it. Success: ≥ 5 (of 5). Pivot: < 5 four weeks after S08 reads 1: the notices are stuck, so deprecate the rest by hand with the brew notice. See revamp/METRICS.md."
     },
     {
       "name": "Revamp S10: get fast guard hooks from one native binary",
@@ -478,7 +478,7 @@
           ]
         }
       },
-      "description": "Theory: we believe a native hook binary makes every agent turn faster. Success: native = total, median < 10 ms. Pivot: median ≥ 10 ms after the port: profile before porting more. See revamp/METRICS.md."
+      "description": "Theory: we believe a native binary speeds up eligible Claude hooks. Success: claude_hook_commands ≤ 69: no new hook command before the port; claude_hook_commands_native ≥ hook_total (all eligible commands). Pivot: claude_hook_commands > 75 (the baseline + 10%); claude_hook_commands_native < 35 (half the original baseline) when M6 ends. See revamp/METRICS.md."
     },
     {
       "name": "Revamp S11: get every skill in every agent I use",
@@ -510,7 +510,7 @@
           ]
         }
       },
-      "description": "Theory: we believe every skill in every agent removes \"works in Claude only\" surprises. Success: 0. Pivot: > 10 after the sync change: the sync model is wrong, so fix it upstream. See revamp/METRICS.md."
+      "description": "Theory: we believe every skill in every agent removes \"works in Claude only\" surprises. Success: ≤ 0. Pivot: > 10 after the sync change: the sync model is wrong, so fix it upstream. See revamp/METRICS.md."
     },
     {
       "name": "Revamp S12: get rules and commands rendered by Rulesync without losing hand edits",
@@ -542,7 +542,7 @@
           ]
         }
       },
-      "description": "Theory: we believe Rulesync can render our rules, so our delegates can go. Success: 0. Pivot: upstream declines: keep our renderer and file the gap. See revamp/METRICS.md."
+      "description": "Theory: we believe Rulesync can render our rules, so our delegates can go. Success: ≤ 0. Pivot: > 3, or upstream declines: keep our renderer and file the gap. See revamp/METRICS.md."
     },
     {
       "name": "Revamp S13: let stock tools look after my Mac",
@@ -574,7 +574,7 @@
           ]
         }
       },
-      "description": "Theory: we believe stock macOS and Homebrew tools can replace our LaunchAgents. Success: trend down. Pivot: count rises: a new job slipped in, so find its owner. See revamp/METRICS.md."
+      "description": "Theory: we believe stock macOS and Homebrew tools can replace our LaunchAgents. Success: ≤ 41 (10% under the baseline). Pivot: > 46: a new job slipped in, so find its owner. See revamp/METRICS.md."
     },
     {
       "name": "Revamp S14: have exactly one Ollama owner",
@@ -606,7 +606,7 @@
           ]
         }
       },
-      "description": "Theory: we believe one Ollama owner ends port fights. Success: 0. Pivot: Ollama app fails to start models: keep one of ours, never two. See revamp/METRICS.md."
+      "description": "Theory: we believe one Ollama owner ends port fights. Success: ≤ 0. Pivot: > 1 after the Ollama app takes over, or the app fails to start models: keep one of ours, never two. See revamp/METRICS.md."
     },
     {
       "name": "Revamp S15: run careerbrew with no Python",
@@ -638,7 +638,7 @@
           ]
         }
       },
-      "description": "Theory: we believe careerbrew without Python is easier to keep. Success: 0. Pivot: port stalls for 4 weeks: keep Python for the stalled part. See revamp/METRICS.md."
+      "description": "Theory: we believe careerbrew without Python is easier to keep. Success: ≤ 0. Pivot: > 540 (no drop) 4 weeks after the port starts: the port stalled, so keep Python for the stalled part. See revamp/METRICS.md."
     },
     {
       "name": "Revamp S16: replace job search only after a parity check",
@@ -670,7 +670,7 @@
           ]
         }
       },
-      "description": "Theory: we believe a parity record keeps job search from losing features. Success: every feature in data/job-search-features.txt. Pivot: any fail row: do not replace. See revamp/METRICS.md."
+      "description": "Theory: we believe a parity record keeps job search from losing features. Success: ≥ 25: every feature in data/job-search-features.txt. Pivot: < 25 when the switch is due, or any fail row: do not replace. See revamp/METRICS.md."
     },
     {
       "name": "Revamp S17: see upstream fixes land, not only get filed",
@@ -702,7 +702,7 @@
           ]
         }
       },
-      "description": "Theory: we believe fixes upstream cost less than keeping them ourselves. Success: 4 of 4. Pivot: a PR open 6 weeks with no review: fall back and keep ours. See revamp/METRICS.md."
+      "description": "Theory: we believe fixes upstream cost less than keeping them ourselves. Success: ≥ 4 (of 4). Pivot: < 4 with a PR open 6 weeks and no review: fall back and keep ours. See revamp/METRICS.md."
     },
     {
       "name": "Revamp S18: see every core item of the replace list done",
@@ -734,7 +734,7 @@
           ]
         }
       },
-      "description": "Theory: we believe the replace list is real only when the old code is gone. Success: 0. Pivot: — (data only; S13–S17 carry the pivots). See revamp/METRICS.md."
+      "description": "Theory: we believe the replace list is real only when the old code is gone. Success: ≤ 0. Pivot: > 13: a done row went back to its old path, so reopen it in the story that owns it (S13–S17). See revamp/METRICS.md."
     },
     {
       "name": "Revamp S19: keep plans in issues, not repo files",
@@ -778,7 +778,7 @@
           ]
         }
       },
-      "description": "Theory: we believe plans in issues stay current; plan files go stale. Success: 0 files; ≥ 1 issue per repo. Pivot: — (data only). See revamp/METRICS.md."
+      "description": "Theory: we believe plans in issues stay current; plan files go stale. Success: plan_files_in_repos ≤ 0; plan_issues ≥ 2 (1 per repo). Pivot: plan_files_in_repos > 518: new plan files still land in repos, so add a check that refuses them; plan_issues < 2 when the plan move ends: file the missing plan issue before deleting that repo's plan files. See revamp/METRICS.md."
     },
     {
       "name": "Revamp S20: read one private progress page twice a day, pivot items first",
@@ -822,7 +822,7 @@
           ]
         }
       },
-      "description": "Theory: we believe the owner steers by one page at 9 am and 6 pm (R3), so a missed report means a missed pivot. Success: ≤ 16 h at every check (night gap: 15 h); 0 missed slots in the past 7 days. Pivot: daily_report_late_7d ≥ 2: the reporter is not reliable, so schedule it, also with no merge. No first report by day 1 evening: no revamp PR merges until it exists. See revamp/METRICS.md."
+      "description": "Theory: we believe the owner steers by one page at 9 am and 6 pm (R3), so a missed report means a missed pivot. Success: daily_report_age_h ≤ 16 h at every check (night gap: 15 h); daily_report_late_7d ≤ 0 missed slots in the past 7 days. Pivot: daily_report_age_h > 24; daily_report_late_7d > 1. See revamp/METRICS.md."
     },
     {
       "name": "Revamp S21: spend less of my own time on tooling",
@@ -854,7 +854,7 @@
           ]
         }
       },
-      "description": "Theory: we believe less upkeep saves owner time (baseline: mean minutes in the last four complete weeks ending by the locked change). Success: both 4-week means below baseline and ≤ 230 across 8 post-change weeks. Pivot: > 270 after 4 weeks of new rules: stop cutting tooling and ask where the time goes. See revamp/METRICS.md."
+      "description": "Theory: we believe less upkeep saves owner time (baseline: mean minutes in the last four complete weeks ending by the locked change). Success: ≤ 230 across 8 post-change weeks, and both 4-week means under the baseline. Pivot: > 270 after 4 weeks of new rules: stop cutting tooling and ask where the time goes. See revamp/METRICS.md."
     },
     {
       "name": "Revamp S22: use every tool in every agent I work with",
@@ -886,7 +886,7 @@
           ]
         }
       },
-      "description": "Theory: we believe checking each tool in all seven agents catches \"works in Claude only\" before a deletion. Success: 7 of 7 within 30 days. Pivot: below 7 when an M8 batch is ready: hold the batch; an agent cannot run a check for 2 milestones: name it unsupported in the plan instead of counting it. See revamp/METRICS.md."
+      "description": "Theory: we believe checking each tool in all seven agents catches \"works in Claude only\" before a deletion. Success: ≥ 7 (of 7) within 30 days. Pivot: < 7 when an M8 batch is ready: hold the batch; an agent cannot run a check for 2 milestones: name it unsupported in the plan instead of counting it. See revamp/METRICS.md."
     },
     {
       "name": "Revamp S23: restore all agent config from a backup rehearsed in the last 30 days",
@@ -918,7 +918,7 @@
           ]
         }
       },
-      "description": "Theory: we believe a rehearsed restore makes the deletions in M6, M7 and M8 safe. Success: ≤ 30 before each deletion batch. Pivot: unreadable or > 30 days when a deletion PR is ready: hold it; 1 or more newest rows not identical: no deletion until a full rerun passes. See revamp/METRICS.md."
+      "description": "Theory: we believe a rehearsed restore makes the deletions in M6, M7 and M8 safe. Success: ≤ 30 before each deletion batch. Pivot: > 30, or unreadable, when a deletion PR is ready: hold it; 1 or more newest rows not identical: no deletion until a full rerun passes. See revamp/METRICS.md."
     },
     {
       "name": "Revamp S24: start a job search from careerbrew backed by career-ops",
@@ -950,7 +950,7 @@
           ]
         }
       },
-      "description": "Theory: we believe a careerbrew job search on a pinned career-ops commit with the US-only location fix does not drift with upstream releases (E1, E2; baseline 2026-12-09: pin = cd3a80d7, green). Success: 1 at every check. Pivot: 0 when job search prep starts (January 2027): hold the search and re-pin to a full SHA with the fix. See revamp/METRICS.md."
+      "description": "Theory: we believe a careerbrew job search on a pinned career-ops commit with the US-only location fix does not drift with upstream releases (E1, E2). Success: ≥ 1 at every check. Pivot: < 1 when job search prep starts (January 2027): hold the search and re-pin to a full SHA with the fix. See revamp/METRICS.md."
     },
     {
       "name": "Revamp S25: have one worker per host on plan tasks",
@@ -982,7 +982,7 @@
           ]
         }
       },
-      "description": "Theory: we believe one worker per host (Claude, Codex, Kimi) keeps plan tasks moving without the owner starting each one (decisions H1, H2; baseline 2026-12-09: all three hosts have a working row). Success: 3 of 3. Pivot: < 2: the worker setup is not paying off, so drop to the hosts that work, record it in decisions.tsv, and fix the launch before adding hosts back. See revamp/METRICS.md."
+      "description": "Theory: we believe one worker per host (Claude, Codex, Kimi) keeps plan tasks moving without the owner starting each one (decisions H1, H2). Success: ≥ 3 (of 3). Pivot: < 2: the worker setup is not paying off, so drop to the hosts that work, record it in decisions.tsv, and fix the launch before adding hosts back. See revamp/METRICS.md."
     },
     {
       "name": "Revamp health: PRs merged per week",
@@ -1014,7 +1014,7 @@
           ]
         }
       },
-      "description": "Repo health gauge prs_merged_7d, unit prs, higher is better. Healthy: trend: flat or up. See revamp/METRICS.md, Repo health."
+      "description": "Repo health gauge prs_merged_7d, unit prs, higher is better. Healthy: ≥ 135 (the lowest of the 4 weeks before the baseline). Pivot: < 111 (half the 4-week median of 222) at 2 weekly reads in a row: output halved, so find what blocks merges. See revamp/METRICS.md, Repo health."
     },
     {
       "name": "Revamp health: PR lead time, median hours",
@@ -1046,7 +1046,7 @@
           ]
         }
       },
-      "description": "Repo health gauge pr_lead_time_median_h, unit hours, lower is better. Healthy: ≤ 24 h. See revamp/METRICS.md, Repo health."
+      "description": "Repo health gauge pr_lead_time_median_h, unit hours, lower is better. Healthy: ≤ 24 h. Pivot: > 48 at 2 weekly reads in a row: PRs wait two days, so find what holds them. See revamp/METRICS.md, Repo health."
     },
     {
       "name": "Revamp health: Main-branch CI pass rate, %",
@@ -1078,7 +1078,7 @@
           ]
         }
       },
-      "description": "Repo health gauge main_ci_success_pct, unit pct, higher is better. Healthy: ≥ 95% over the last 20 runs per repo. See revamp/METRICS.md, Repo health."
+      "description": "Repo health gauge main_ci_success_pct, unit pct, higher is better. Healthy: ≥ 95 over the last 20 runs per repo. Pivot: < 90 at 2 weekly reads in a row: stop merging features and fix main first. See revamp/METRICS.md, Repo health."
     },
     {
       "name": "Revamp health: Commits per week",
@@ -1110,7 +1110,7 @@
           ]
         }
       },
-      "description": "Repo health gauge commits_7d_human, unit commits, lower is better. Healthy: trend: down while prs_merged_7d holds. See revamp/METRICS.md, Repo health."
+      "description": "Repo health gauge commits_7d_human, unit commits, lower is better. Healthy: ≤ 133 while prs_merged_7d holds. Pivot: > 223 (the 4-week median) at 2 weekly reads in a row: churn is back, so look for upkeep commits. See revamp/METRICS.md, Repo health."
     },
     {
       "name": "Revamp health: Open PRs older than a week",
@@ -1142,7 +1142,7 @@
           ]
         }
       },
-      "description": "Repo health gauge open_prs_older_7d, unit prs, lower is better. Healthy: 0; pivot: rises 2 weeks in a row, so stop starting and finish open PRs. See revamp/METRICS.md, Repo health."
+      "description": "Repo health gauge open_prs_older_7d, unit prs, lower is better. Healthy: ≤ 0. Pivot: > 16 at 2 weekly reads in a row: stop starting and finish open PRs. See revamp/METRICS.md, Repo health."
     },
     {
       "name": "Revamp health: Reverted merges, % (14 days)",
@@ -1174,16 +1174,16 @@
           ]
         }
       },
-      "description": "Repo health gauge reverted_merges_14d_pct, unit pct, lower is better. Healthy: ≤ 2%; pivot: > 5%, so add a third judge and a second passing round for that area (the owner does not review code). See revamp/METRICS.md, Repo health."
+      "description": "Repo health gauge reverted_merges_14d_pct, unit pct, lower is better. Healthy: ≤ 2. Pivot: > 5: add a third judge and a second passing round for that area (the owner does not review code). See revamp/METRICS.md, Repo health."
     },
     {
-      "name": "Revamp health: CI minutes per merged PR",
+      "name": "Revamp health: CI runner minutes per merged PR",
       "order": 34,
       "query": {
         "kind": "DataVisualizationNode",
         "source": {
           "kind": "HogQLQuery",
-          "query": "SELECT toDate(timestamp) AS day, maxIf(toFloat(properties.value), properties.name = 'ci_minutes_per_merge_7d') AS ci_minutes_per_merge_7d FROM events WHERE event = 'revamp.gauge' AND timestamp > now() - INTERVAL 180 DAY GROUP BY day ORDER BY day"
+          "query": "SELECT toDate(timestamp) AS day, maxIf(toFloat(properties.value), properties.name = 'ci_runner_min_per_merge_7d') AS ci_runner_min_per_merge_7d FROM events WHERE event = 'revamp.gauge' AND timestamp > now() - INTERVAL 180 DAY GROUP BY day ORDER BY day"
         },
         "display": "ActionsLineGraph",
         "chartSettings": {
@@ -1192,21 +1192,21 @@
           },
           "yAxis": [
             {
-              "column": "ci_minutes_per_merge_7d",
+              "column": "ci_runner_min_per_merge_7d",
               "settings": {
                 "formatting": {
                   "prefix": "",
                   "suffix": ""
                 },
                 "display": {
-                  "label": "CI minutes per merged PR"
+                  "label": "CI runner minutes per merged PR"
                 }
               }
             }
           ]
         }
       },
-      "description": "Repo health gauge ci_minutes_per_merge_7d, unit minutes, lower is better. Healthy: trend: flat or down; pivot: up 25% from the first run for 2 weeks, so find the slow job first. See revamp/METRICS.md, Repo health."
+      "description": "Repo health gauge ci_runner_min_per_merge_7d, unit minutes, lower is better. Healthy: ≤ 739 (flat or down). Pivot: > 923 (25% over the baseline) at 2 weekly reads in a row: find the slow job first. See revamp/METRICS.md, Repo health."
     },
     {
       "name": "Revamp health: Decisions waiting on you",
@@ -1238,7 +1238,7 @@
           ]
         }
       },
-      "description": "Repo health gauge owner_decisions_open, unit decisions, lower is better. Healthy: a count to read, not a target: each pending row closes by its due date. See revamp/METRICS.md, Repo health."
+      "description": "Repo health gauge owner_decisions_open, unit decisions, lower is better. Healthy: ≤ 3, and each pending row closes by its due date. Pivot: > 6 (double the baseline): put the waits in one owner session, first in the daily report. See revamp/METRICS.md, Repo health."
     },
     {
       "name": "Revamp health: Decisions past their due date",
@@ -1270,7 +1270,7 @@
           ]
         }
       },
-      "description": "Repo health gauge owner_decisions_overdue, unit decisions, lower is better. Healthy: 0; pivot: 1 or more, so the daily report puts it first and the blocked stream stops. See revamp/METRICS.md, Repo health."
+      "description": "Repo health gauge owner_decisions_overdue, unit decisions, lower is better. Healthy: ≤ 0. Pivot: > 0: the daily report puts it first and the blocked stream stops. See revamp/METRICS.md, Repo health."
     },
     {
       "name": "Revamp health: Hook false blocks, 7 days",
@@ -1302,7 +1302,7 @@
           ]
         }
       },
-      "description": "Repo health gauge hook_false_blocks_7d, unit blocks, lower is better. Healthy: a count to read, not a target: readable for each hook before its M6 port starts; pivot: no hook logs a would-block in its week, so order the ports by churn only. See revamp/METRICS.md, Repo health."
+      "description": "Repo health gauge hook_false_blocks_7d, unit blocks, lower is better. Healthy: ≤ 0 marked wrong in 7 days. Pivot: > 0: review the hooks with false blocks before porting them. See revamp/METRICS.md, Repo health."
     }
   ]
 }

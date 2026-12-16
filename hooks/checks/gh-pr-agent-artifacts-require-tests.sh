@@ -36,6 +36,9 @@ fi
 if ! gh_in_command_position "$COMMAND" 'pr[[:space:]]+(create|edit)'; then
   verdict_bypass "$HOOK_ID" "not gh pr create/edit"
 fi
+if gh_pr_edit_without_body "$COMMAND"; then
+  verdict_bypass "$HOOK_ID" "PR edit leaves the body unchanged"
+fi
 
 REPO_DIR="$(json_get "$INPUT" '.cwd')"
 if [ -z "$REPO_DIR" ]; then
@@ -52,12 +55,6 @@ resolve_base_ref() {
   else
     return 1
   fi
-}
-
-# The PR body (a readable --body-file, else the inline --body), or the whole
-# command when the body cannot be parsed out of it.
-pr_body_text() {
-  gh_pr_body_text "$COMMAND" "$REPO_DIR" || printf '%s' "$COMMAND"
 }
 
 inventory_high_risk_paths() {
@@ -126,7 +123,7 @@ is_test_evidence_path() {
 is_eval_evidence_path() {
   local path="$1"
   case "$path" in
-    evals/evals.json|*/evals/evals.json|agent-artifact-evals/*)
+    evals/evals.json|*/evals/evals.json|skill-plugins/workflow/run-goal/evals/cases/*.json|agent-artifact-evals/*)
       return 0
       ;;
     *)
@@ -174,7 +171,12 @@ if [ "$HAS_EVIDENCE" = "1" ]; then
   verdict_allow "$HOOK_ID" "agent artifact changes include test or eval evidence"
 fi
 
-BODY_TEXT="$(pr_body_text)"
+BODY_TEXT="$(gh_pr_body_text "$COMMAND" "$REPO_DIR")" || {
+  if [ "$?" = 2 ]; then
+    verdict_bypass "$HOOK_ID" "cannot inspect PR body for an exemption"
+  fi
+  BODY_TEXT="$COMMAND"
+}
 EXEMPTION_REASON="$(exemption_reason "$BODY_TEXT")"
 if [ -n "$EXEMPTION_REASON" ]; then
   verdict_warn "$HOOK_ID" "Agent artifact test exemption accepted: $EXEMPTION_REASON"

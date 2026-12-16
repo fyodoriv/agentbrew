@@ -6,18 +6,8 @@
 # **Verdict**: block
 # **Source rule**: shared-rules.md "Git Safety (Multi-Agent)" + agentbrew/AGENTS.md
 #
-# Blocks `git add -A`, `git add .`, `git add --all`, `git add -u`. Multi-
-# agent sessions share the same working tree; staging ALL changes
-# captures other agents' work-in-progress + breaks isolation. The
-# canonical alternative is `git add <specific-files>` enumerated by
-# the agent itself.
-#
-# **What gets blocked**:
-#   - `git add -A`
-#   - `git add .`
-#   - `git add --all`
-#   - `git add -u` / `git add --update`
-#   - `git add -p` is allowed (interactive patch — agent typically can't drive it but it's not destructive)
+# Block broad staging by git add and git commit in shared checkouts.
+# Allow named files and interactive patch selection.
 #
 # **Bypass**: `HOOK_BYPASS_NO_GIT_ADD_ALL=1` for the rare case where
 # add-all IS the right move (initial commit of a fresh repo, e.g.).
@@ -55,12 +45,12 @@ if [ -z "$COMMAND" ]; then
   verdict_bypass "$HOOK_ID" "no command to check"
 fi
 
-# Match git add -A | git add . | git add --all | git add -u | git add --update
-# Anchor at word boundary so we don't match `git add -All-Other-File.txt`.
-ADD_ALL_REGEX='\bgit[[:space:]]+add[[:space:]]+(-A\b|\.[[:space:]]|\.$|--all\b|-u\b|--update\b)'
-
-if grep -qE "$ADD_ALL_REGEX" <<<"$COMMAND"; then
-  verdict_block "$HOOK_ID" "git add -A / git add . / git add -u stages ALL working-tree changes including other agents' WIP. Multi-agent rule: enumerate specific files (\`git add <file1> <file2> ...\`). Bypass: HOOK_BYPASS_NO_GIT_ADD_ALL=1 (only for initial-commit-of-fresh-repo scenarios)."
+if [[ "$COMMAND" == *git* ]]; then
+  decision="$(hook_python "$__HOOK_LIB_DIR/git-staging.py" <<<"$COMMAND")" ||
+    verdict_block "$HOOK_ID" "Could not check Git arguments. Check the hook Python installation."
+  if [ "$decision" = block ]; then
+    verdict_block "$HOOK_ID" "Broad staging can include other agents' edits. Stage named files with git add -- <files>, then run git commit without -a or --all."
+  fi
 fi
 
 verdict_allow "$HOOK_ID" "no add-all pattern detected"

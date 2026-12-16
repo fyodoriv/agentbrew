@@ -1,9 +1,14 @@
-import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { sync as writeFileAtomicSync } from "write-file-atomic";
-import { launchdTargetsThisHome, probeLaunchctl, runLaunchctl } from "../core/launchctl.js";
+import {
+  launchdTargetsThisHome,
+  ProbeTimeoutError,
+  probeLaunchctl,
+  runLaunchctl,
+  spawnProbe,
+} from "../core/launchctl.js";
 import {
   buildLaunchAgentPath,
   LAUNCHAGENT_LANG,
@@ -300,11 +305,8 @@ interface MemoryDaemonPlist {
 }
 
 function readMemoryDaemonPlist(plistPath: string): MemoryDaemonPlist | undefined {
-  const result = spawnSync("/usr/bin/plutil", ["-convert", "json", "-o", "-", "--", plistPath], {
-    encoding: "utf-8",
-    timeout: 5_000,
-  });
-  if (result.error || result.status !== 0) return undefined;
+  const result = spawnProbe("/usr/bin/plutil", ["-convert", "json", "-o", "-", "--", plistPath], 5_000);
+  if (!result || result.status !== 0) return undefined;
   try {
     return JSON.parse(result.stdout) as MemoryDaemonPlist;
   } catch {
@@ -378,9 +380,10 @@ function loadedMemoryJobState(): "loaded" | "absent" | "blocked" {
 
 function installedMemoryJobIdentityMatches(plistPath: string, home: string, uvxBin: string): boolean {
   if (!existsSync(plistPath)) return true;
+  // Outside the try: a ProbeTimeoutError must reach installMemoryLaunchAgents.
+  const plist = readMemoryDaemonPlist(plistPath);
+  if (!plist) return false;
   try {
-    const plist = readMemoryDaemonPlist(plistPath);
-    if (!plist) return false;
     const allowed = [
       "Label",
       "ProgramArguments",
@@ -488,7 +491,7 @@ function noCustomLaunchdMemoryEnvironment(): boolean {
   return true;
 }
 
-export function installMemoryLaunchAgents(): {
+interface MemoryLaunchAgentInstallResult {
   installed: boolean;
   upgradeBlocked?: boolean;
   changed?: boolean;
@@ -498,7 +501,26 @@ export function installMemoryLaunchAgents(): {
   maintainDisabled?: boolean;
   maintainReloaded?: boolean;
   reason?: string;
-} {
+}
+
+/**
+ * A probe that timed out twice blocks the install with a reason that names
+ * the timeout, not the protected-backup checks it could not finish.
+ */
+export function installMemoryLaunchAgents(): MemoryLaunchAgentInstallResult {
+  try {
+    return installMemoryLaunchAgentsAfterProbes();
+  } catch (error) {
+    if (!(error instanceof ProbeTimeoutError)) throw error;
+    return {
+      installed: false,
+      upgradeBlocked: true,
+      reason: `${error.message}; the memory job was not changed. Run agentbrew sync again when the Mac is less busy`,
+    };
+  }
+}
+
+function installMemoryLaunchAgentsAfterProbes(): MemoryLaunchAgentInstallResult {
   if (!memoryLaunchAgentSupported()) {
     return { installed: false, reason: "no boot persistence on non-macOS" };
   }

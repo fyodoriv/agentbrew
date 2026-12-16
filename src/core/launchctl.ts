@@ -1,4 +1,5 @@
-import { type ExecFileSyncOptions, execFileSync, spawnSync } from "node:child_process";
+import { type ExecFileSyncOptions, execFileSync, type SpawnSyncReturns, spawnSync } from "node:child_process";
+import { basename } from "node:path";
 import chalk from "chalk";
 import { homeIsUsersHome } from "./home-guard.js";
 import { logSkipped } from "./logger.js";
@@ -35,17 +36,49 @@ export function runLaunchctl(args: string[], options: ExecFileSyncOptions = {}):
   return String(output ?? "");
 }
 
+/** A read-only probe that timed out on its first try and on its longer retry. */
+export class ProbeTimeoutError extends Error {
+  constructor(command: string, timeoutMs: number) {
+    super(`${command} timed out after ${timeoutMs / 1000} s`);
+    this.name = "ProbeTimeoutError";
+  }
+}
+
+/** The retry limit is this many times the first limit, so one slow call under load does not block. */
+const PROBE_RETRY_FACTOR = 3;
+
+function timedOut(result: SpawnSyncReturns<string>): boolean {
+  return (result.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT";
+}
+
 /**
- * A read-only launchctl query that reports its exit status. Returns undefined
- * when launchctl could not run (missing binary or timeout). Refuses verbs that
- * change launchd, so a probe never needs the HOME guard.
+ * Run a read-only probe command and report its exit status. A timeout retries
+ * once with a longer limit; a second timeout throws ProbeTimeoutError, which
+ * names the command and the limit. Returns undefined when the command could
+ * not run for another reason (for example, a missing binary).
  */
-export function probeLaunchctl(args: string[], timeoutMs: number): { status: number; stdout: string } | undefined {
-  if (!READ_ONLY_VERBS.has(args[0] ?? "")) throw new Error(`probeLaunchctl is read-only; got "${args[0] ?? ""}"`);
-  const result = spawnSync("launchctl", args, { encoding: "utf-8", timeout: timeoutMs });
+export function spawnProbe(
+  command: string,
+  args: string[],
+  timeoutMs: number,
+): { status: number; stdout: string } | undefined {
+  const retryMs = timeoutMs * PROBE_RETRY_FACTOR;
+  let result = spawnSync(command, args, { encoding: "utf-8", timeout: timeoutMs });
+  if (timedOut(result)) result = spawnSync(command, args, { encoding: "utf-8", timeout: retryMs });
+  if (timedOut(result)) throw new ProbeTimeoutError(basename(command), retryMs);
   if (result.error || result.status === null) {
     logSkipped("core/launchctl/probe", result.error);
     return undefined;
   }
   return { status: result.status, stdout: result.stdout };
+}
+
+/**
+ * A read-only launchctl query that reports its exit status (see spawnProbe for
+ * the timeout retry). Returns undefined when launchctl could not run. Refuses
+ * verbs that change launchd, so a probe never needs the HOME guard.
+ */
+export function probeLaunchctl(args: string[], timeoutMs: number): { status: number; stdout: string } | undefined {
+  if (!READ_ONLY_VERBS.has(args[0] ?? "")) throw new Error(`probeLaunchctl is read-only; got "${args[0] ?? ""}"`);
+  return spawnProbe("launchctl", args, timeoutMs);
 }

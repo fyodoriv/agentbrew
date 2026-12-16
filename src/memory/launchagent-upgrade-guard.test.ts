@@ -4,7 +4,8 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("../core/launchctl.js", () => ({
+vi.mock("../core/launchctl.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../core/launchctl.js")>()),
   launchdTargetsThisHome: () => true,
   probeLaunchctl: vi.fn((args: string[]) => ({ status: args[0] === "getenv" ? 0 : 113, stdout: "" })),
   runLaunchctl: vi.fn((args: string[]) => {
@@ -13,7 +14,7 @@ vi.mock("../core/launchctl.js", () => ({
   }),
 }));
 
-import { probeLaunchctl, runLaunchctl } from "../core/launchctl.js";
+import { ProbeTimeoutError, probeLaunchctl, runLaunchctl } from "../core/launchctl.js";
 import { MEMORY_PINNED_SPEC, MEMORY_UVX_ARGS } from "./constants.js";
 import * as invoke from "./invoke.js";
 import {
@@ -334,6 +335,20 @@ describe.runIf(process.platform === "darwin")("memory daemon upgrade guard", () 
     } finally {
       vi.mocked(probeLaunchctl).mockImplementation((args) => ({ status: args[0] === "getenv" ? 0 : 113, stdout: "" }));
     }
+  });
+
+  it("names a launchctl timeout instead of the protected-backup checks", () => {
+    vi.stubEnv("AGENTBREW_UVX_BIN", "/fixture/uvx");
+    vi.mocked(probeLaunchctl).mockImplementationOnce(() => {
+      throw new ProbeTimeoutError("launchctl", 15_000);
+    });
+    const result = installMemoryLaunchAgents();
+    expect(result).toMatchObject({ installed: false, upgradeBlocked: true });
+    expect(result.reason).toMatch(/^launchctl timed out after 15 s; /);
+    expect(result.reason).not.toContain("protected backup");
+    expect(
+      vi.mocked(runLaunchctl).mock.calls.filter(([args]) => ["load", "unload", "kickstart"].includes(args[0])),
+    ).toEqual([]);
   });
 
   it("does not start a new job when launchd environment cannot be checked", () => {

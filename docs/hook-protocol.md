@@ -602,7 +602,9 @@ Procedure: `skill-plugins/workflow/run-goal/references/goal-judges.md`.
 `goal-wait-needs-background` (Stop) stops the chat loop while a goal waits on
 CI. While the contract file exists, it blocks a Stop whose last reply says it
 waits on CI or checks ("waiting on CI", "checks are still queued") when no
-background Bash or subagent launch is still running. Claude Code's native
+background Bash or subagent launch is still running. It ignores negated phrases
+such as "no checks are still running". A separate wait in the same reply
+("no checks are pending, but CI is queued") still counts. Claude Code's native
 `/goal` check holds off only while background work runs, so the block tells the
 agent to start one bounded background `sleep` that never calls GitHub. It blocks
 two times per wait (`<session_id>.waitblocks`); a running background launch
@@ -620,6 +622,10 @@ fails. It shares the three-block limit with the skills check.
 contract file exists, it blocks Stop until `<session_id>.retro.md` has one
 line per skill used (each `Skill` call, plus each `skills/<name>/SKILL.md`
 read, plus `run-goal`) with a commit SHA, a PR, an issue, or `task`.
+Start each line with the exact skill name and a colon, as in
+`- review: PR #123`. A `review-pr:` entry or a mention of `review` in
+another entry cannot satisfy `review`. The list marker (`-` or `*`) and
+backticks around the skill name are optional.
 PRs and issues can use `#123` or their numeric `/pull/123` and `/issues/123`
 URLs. This checks evidence syntax, not remote existence. A skill the host
 app serves (for example `artifact-design` from the Claude app) has no
@@ -1093,6 +1099,15 @@ listed in `~/.config/agent-gh-allowlist.txt` pass `gh pr create` and
     `_agent_attr_text_matches` (#2220). A `# pipefail-ok` note does not make
     a `printf | grep -q` pipe safe: `printf` is the writer that gets SIGPIPE.
     Keep that file the same as the dotfiles copy.
+- Cap matches inside `awk` instead of piping `awk` into `head` in a hook
+  script. Under `set -o pipefail`, `head` exits once it has enough lines;
+  when the remaining `awk` output passes the pipe buffer (16 KB on macOS,
+  64 KB on Linux), `awk` gets SIGPIPE and the hook exits 141 (#1978). Print
+  only what the warning uses (`if (!found) { print ...; found = 1 }`, or
+  `shown < 3`) and let `awk` read all of stdin so the writer never gets
+  SIGPIPE. Do not make `awk` exit early on a pipe either: that SIGPIPEs the
+  writer (`goal-judge-claims.test.sh`). `scripts/lint-security.sh` rejects a
+  multi-line `awk` program closed by `' | head`.
 - Every bypass must be discoverable from the script header and the manifest's
   `bypassEnvVar`.
 - PRs that change high-impact agent artifacts must include same-PR deterministic

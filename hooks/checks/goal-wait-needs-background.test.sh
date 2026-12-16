@@ -152,6 +152,13 @@ expect "a foreground call that prints a background line does not count" 2 "$(run
 
 touch "$RUN_GOAL_STATE_DIR/s5.contract.md"
 for text in \
+  "PR #12 merged. All checks passed; no CI runs are pending." \
+  "Done. Nothing left: no checks are still running." \
+  "No CI checks are pending." \
+  "None of the jobs are queued." \
+  "Nothing is waiting on CI." \
+  "I am not waiting for the gate." \
+  "Checks are not pending." \
   "All checks passed; merged PR 482." \
   "Goal check 3/5 ✅ the build is green." \
   "Waiting on your answer to the question above." \
@@ -167,12 +174,15 @@ for text in \
   "waiting for you to review the checks" \
   "awaiting your decision on the build"; do
   T="$ROOT/other.jsonl"; : >"$T"; say "$T" "$text"
+  rm -f "$RUN_GOAL_STATE_DIR/s5.waitblocks"
   expect "no CI wait allows: $text" 0 "$(run s5 "$T")"
 done
 
 touch "$RUN_GOAL_STATE_DIR/s6.contract.md"
 for text in \
   "Still waiting for CI." \
+  "No checks are pending, but CI is queued." \
+  "CI is queued. No checks are pending." \
   "CI is queued." \
   "The gate jobs are still running." \
   "waiting on the workflow run" \

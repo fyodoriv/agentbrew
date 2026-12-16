@@ -99,6 +99,20 @@ afterAll(() => {
 });
 
 describe("sync --pull applies the global Agentfile before pulling", () => {
+  it("rejects an empty pull selection before rewriting state or installing", async () => {
+    const path = join(home, ".config", "agentbrew", "state.yaml");
+    const before = readFileSync(path);
+    const program = buildProgram()
+      .exitOverride()
+      .configureOutput({ writeErr: () => {} });
+    await expect(program.parseAsync(["node", "test", "sync", "--pull", "--only", ""])).rejects.toMatchObject({
+      exitCode: 1,
+    });
+    expect(readFileSync(path)).toEqual(before);
+    expect(mockCatalogInstall).not.toHaveBeenCalled();
+    expect(mockUpdate).not.toHaveBeenCalled();
+  });
+
   it("pulls from the corrected source URL and prunes the stale entry in one run", async () => {
     let urlsSeenByPull: string[] = [];
     mockUpdate.mockImplementation(async () => {

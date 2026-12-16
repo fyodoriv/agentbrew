@@ -118,15 +118,51 @@ function updateSettings(names: string[], preserveDisabled = false): void {
   writeJson(claudeSettingsPath(), settings);
 }
 
+const supportsSignerFence = process.platform === "darwin" || process.platform === "linux";
+
+/** Keep the installed pin and its full publication under the same owner. */
+export function publishPluginChange<T>(apply: () => T, discard?: () => void): T {
+  if (!supportsSignerFence) {
+    const result = apply();
+    publishNative(activePlugins());
+    return result;
+  }
+  let admitted = false;
+  try {
+    return withNativePublicationLock((beginMutation) => {
+      admitted = true;
+      const result = apply();
+      publishCertified(beginMutation);
+      return result;
+    });
+  } finally {
+    if (!admitted) discard?.();
+  }
+}
+
+function publishCertified(beginMutation: () => void): void {
+  const plugins = activePlugins();
+  withNativeFullSignerFence(plugins, (assertLock) => publishNative(plugins, { beginMutation, assertLock }));
+}
+
 /** Regenerate the local marketplace and settings from the active plugins. */
 export function emitClaudeNative(options?: {
   modules?: readonly NativeFacet[];
+  /** Refresh privacy patterns while plugin commands cannot change the pin. */
+  prepare?: () => void;
   certifyFullOutput?: boolean;
   skipEmptyPublication?: boolean;
 }): void {
   const modules = options?.modules;
+  if (!supportsSignerFence && (modules || options?.certifyFullOutput)) {
+    options?.prepare?.();
+    if (!modules) publishNative(activePlugins());
+    else if (activePlugins().length) throw new Error("Selected native plugin publication needs macOS or Linux.");
+    return;
+  }
   if (modules) {
     withNativePublicationLock((beginMutation) => {
+      options?.prepare?.();
       publishSelectedNativePlugins(activePlugins(), modules, {
         marketplace: marketplaceDir(),
         name: MARKETPLACE_NAME,
@@ -138,8 +174,8 @@ export function emitClaudeNative(options?: {
   }
   if (options?.certifyFullOutput) {
     withNativePublicationLock((beginMutation) => {
-      const plugins = activePlugins();
-      withNativeFullSignerFence(plugins, (assertLock) => publishNative(plugins, { beginMutation, assertLock }));
+      options?.prepare?.();
+      publishCertified(beginMutation);
     });
     return;
   }

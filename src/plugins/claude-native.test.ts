@@ -38,6 +38,13 @@ const { home, previousHome } = vi.hoisted(() => {
   return { home: dir, previousHome: previous };
 });
 
+vi.mock("../motd.js", () => ({ printMotd: vi.fn() }));
+vi.mock("../init.js", () => ({ init: vi.fn() }));
+vi.mock("../sync-runner.js", async (original) => ({
+  ...(await original<typeof import("../sync-runner.js")>()),
+  runSyncParallel: vi.fn(),
+}));
+
 vi.mock("./store.js", async (original) => {
   const store = await original<typeof import("./store.js")>();
   return { ...store, readPinnedPluginFiles: vi.fn(store.readPinnedPluginFiles) };
@@ -1079,13 +1086,49 @@ describe("certified native settings ownership", () => {
 });
 
 describe("scoped native facet publication", () => {
+  async function sync(facet?: string, expectedExit = 0) {
+    const { buildProgram } = await import("../cli.js");
+    const prior = process.exitCode;
+    vi.stubEnv("XDG_STATE_HOME", join(home, ".local", "state"));
+    try {
+      process.exitCode = undefined;
+      await buildProgram()
+        .exitOverride()
+        .parseAsync(["node", "test", "sync", "--no-recommended", ...(facet ? ["--only", facet] : [])]);
+      expect(process.exitCode ?? 0).toBe(expectedExit);
+    } finally {
+      vi.unstubAllEnvs();
+      process.exitCode = prior;
+    }
+  }
+
   const facets = ["hooks", "mcp", "rules"] as const;
 
-  it.each(facets)("publishes only the requested cold %s facet", (facet) => {
+  it("keeps both sync routes out of an interrupted publication", async () => {
+    installFacetFixture();
+    const owner = join(home, ".agentbrew-native-publication.lock");
+    writeFileSync(owner, "held", { mode: 0o600 });
+    const before = observeNativeFiles([owner]);
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await sync("hooks", 1);
+      await sync(undefined, 1);
+      expect(errors).toHaveBeenCalledWith(expect.stringContaining("native publication is busy"));
+      expect(observeNativeFiles([owner])).toEqual(before);
+      expect(existsSync(marketplaceDir())).toBe(false);
+      expect(existsSync(SETTINGS())).toBe(false);
+    } finally {
+      errors.mockRestore();
+      rmSync(owner, { force: true });
+    }
+  });
+
+  it.each(facets)("publishes only the requested cold %s facet through sync", async (facet) => {
     installFacetFixture();
     const paths = nativeFacetPaths();
 
-    emitClaudeNative({ modules: [facet] });
+    await sync(facet);
+    expect.soft(existsSync(paths.settings)).toBe(false);
 
     const hooks = existsSync(paths.hooks) ? JSON.parse(readFileSync(paths.hooks, "utf8")).hooks : {};
     expect(Boolean(hooks.PreToolUse)).toBe(facet === "hooks");
@@ -1097,9 +1140,9 @@ describe("scoped native facet publication", () => {
     expect(existsSync(paths.index)).toBe(true);
   });
 
-  it.each(facets)("repairs the requested warm %s facet and preserves its neighbors", (facet) => {
+  it.each(facets)("repairs the requested warm %s facet after full sync and preserves its neighbors", async (facet) => {
     installFacetFixture();
-    emitClaudeNative({ certifyFullOutput: true });
+    await sync();
     const paths = nativeFacetPaths();
     const hooksBefore = JSON.parse(readFileSync(paths.hooks, "utf8")).hooks;
     const frozen = [paths.envelope, paths.index, paths.settings];
@@ -1116,7 +1159,7 @@ describe("scoped native facet publication", () => {
     for (const path of frozen) utimesSync(path, 1, 1);
     const before = observeNativeFiles(frozen);
 
-    emitClaudeNative({ modules: [facet] });
+    await sync(facet);
 
     expect(readFileSync(paths.script, "utf8")).toBe("#!/bin/sh\nexit 0\n");
     expect(JSON.parse(readFileSync(paths.hooks, "utf8")).hooks).toEqual(hooksBefore);

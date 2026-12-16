@@ -620,6 +620,10 @@ fails. It shares the three-block limit with the skills check.
 contract file exists, it blocks Stop until `<session_id>.retro.md` has one
 line per skill used (each `Skill` call, plus each `skills/<name>/SKILL.md`
 read, plus `run-goal`) with a commit SHA, a PR, an issue, or `task`.
+Start each line with the exact skill name and a colon, as in
+`- review: PR #123`. A `review-pr:` entry or a mention of `review` in
+another entry cannot satisfy `review`. The list marker (`-` or `*`) and
+backticks around the skill name are optional.
 PRs and issues can use `#123` or their numeric `/pull/123` and `/issues/123`
 URLs. This checks evidence syntax, not remote existence. A skill the host
 app serves (for example `artifact-design` from the Claude app) has no

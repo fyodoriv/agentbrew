@@ -138,9 +138,24 @@ echo '{"status":"pending","jobs":[]}' >"$FIX/jobs-1.json"
 printf 'hint: waiting for jobs\nhint: try gh event listen\n' >"$FIX/hint"
 run_case "pending with hints" 124 "timed out" "!completed with 'success'" -- --timeout 0 1234567
 
-# Even a completed run needs a real job. Hints cannot supply one.
+# Hints cannot supply a missing conclusion or a real job.
 echo '{"status":"completed","jobs":[]}' >"$FIX/jobs-1.json"
 run_case "empty with hints" 124 "timed out" "!completed with 'success'" -- --timeout 0 1234567
+
+# A zero timeout leaves only the first poll to report a terminal conclusion.
+fresh startup
+echo '{"status":"completed","headSha":"","conclusion":"startup_failure","jobs":[]}' >"$FIX/jobs-1.json"
+run_case "startup failure" 1 "startup_failure" "!timed out" "!still running" -- --timeout 0 1234567
+run_case "startup failure rest" 1 "startup_failure" "!timed out" -- --rest --timeout 0 1234567
+
+fresh emptygreen
+echo '{"status":"completed","headSha":"abc123","conclusion":"success","jobs":[]}' >"$FIX/jobs-1.json"
+run_case "empty success" 0 "success" "no jobs" "!completed with 'success'" -- --timeout 0 1234567
+
+fresh queued
+echo '{"status":"queued","conclusion":null,"jobs":[]}' >"$FIX/jobs-1.json"
+echo '{"status":"completed","conclusion":"cancelled","jobs":[]}' >"$FIX/jobs-2.json"
+run_case "cancelled in queue" 1 "cancelled" "!timed out" -- --timeout 3 1234567
 
 # gh stderr is never read as a job row, even when a line has the row's shape
 # (#2030): a PR with no checks yet waits instead of passing.

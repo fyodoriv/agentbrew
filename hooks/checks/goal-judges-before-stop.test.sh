@@ -464,6 +464,26 @@ expect "an earlier overseer deduction still counts" 2 "$(run ruled)"
 
 }
 
+group_lastround() {
+goal last "Goal result: met (3/3 met)"
+panel last 9 6 6
+echo "v2-edit" >"$ROOT/work-last/app.txt"
+judge last ja 9; judge last jb 9
+call last Agent pending haiku "$(prompt last jc)"
+check "last round waits for the missing verdict" grep -q '^Next step: no verdict for the current state .* from: jc$' <(run_out last)
+result last pending "$(block_text jc 9 "$(token last)")"
+calibrate last jc 9
+check "last round asks for the missing overseer" grep -q '^Next step: no overseer ran' <(run_out last)
+oversee last
+expect "the last round can still pass after the overseer reports" 0 "$(run last)"
+
+goal lift "Goal result: met (3/3 met)"
+judge lift ja 9; judge lift jb 6; judge lift jc 9
+check "a low raw score still needs the last round's overseer" grep -q '^Next step: no overseer ran' <(run_out lift RUN_GOAL_JUDGE_ROUNDS=1)
+oversee lift sonnet 9 8 9
+expect "the last ruling can lift a low score to the bar" 0 "$(run lift RUN_GOAL_JUDGE_ROUNDS=1)"
+}
+
 group_rounds() {
 goal reroll "Goal result: met (3/3 met)"; panel reroll 9 7 9; judge reroll jb 9
 expect "re-rolling one judge on the same state blocks" 2 "$(run reroll)"
@@ -487,7 +507,7 @@ check "the round-cap block says to file the unmet findings as tasks" grep -q 'fi
 check "the round-cap block never asks the owner for more rounds" bash -c '! grep -qi "approve round" <<<"$1"' _ "$(run_out cap2)"
 goal last2 "Goal result: met (3/3 met)"
 panel last2 9 7 9; echo "v2-edit" >"$ROOT/work-last2/app.txt"; panel last2 9 6 9
-check "a failed last round says no rounds are left and to file tasks" grep -q 'no judging rounds left' <(run_out last2)
+check "a failed last round says no rounds are left and to file tasks" grep -q '^Next step: no judging rounds left .*file one task per unmet judge finding' <(run_out last2)
 cp "$ROOT/farm.jsonl" "$ROOT/farm-base.jsonl"
 owner_says farm "approve round 4"
 expect "the owner's 'approve round 4' allows a fourth round" 0 "$(run farm)"
@@ -1352,7 +1372,7 @@ unset RUN_GOAL_STATE_RACY
 }
 
 # Slowest groups first, so the last groups to start are short ones.
-ALL_GROUPS="scope rounds giveup2 round10 round6 giveup models background scores cache rerolls rounds2 round10b round6b codex retro goalend round4 verdicts round9 promise pathbar freeze round13"
+ALL_GROUPS="scope rounds giveup2 round10 round6 giveup models background scores cache rerolls rounds2 round10b round6b codex retro goalend round4 verdicts round9 promise pathbar freeze round13 lastround"
 
 run_group() { # name; call in a subshell: it sets ROOT and the exported folders
   GROUP="$1"; ROOT="$BASE/$1"; PASS=0; FAIL=0; FAIL_DETAILS=()

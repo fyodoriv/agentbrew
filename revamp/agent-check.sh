@@ -22,8 +22,9 @@
 #                or its skills folder holds skills with a name and a description
 #   handoff,     that skill is in the agent's skills (the same source)
 #   analyze
-#   mcp          the agent's own `mcp list` shows the memory server enabled or
-#                connected (Orca runs Claude Code and Codex, so it needs both)
+#   mcp          Kimi Code reports enabled global memory through its local API.
+#                Other clients show memory enabled or connected in `mcp list`.
+#                Orca runs Claude Code and Codex, so it needs both.
 #   guard-hooks  scripts/agent-guard-check.sh passes for the agent
 #   rulesync     Rulesync renders a one-rule fixture for the agent's target
 #                in a scratch folder
@@ -149,6 +150,12 @@ mcp_memory_on() { # cli -> 0 when its own `mcp list` shows memory enabled or con
 
 check_mcp() { # agent
   case "$1" in
+    kimi)
+      python3 "$here/kimi-mcp.py" "$CHECK_TIMEOUT" || {
+        if [ "$?" -eq 1 ]; then echo "Kimi does not show global memory enabled"
+        else echo "Kimi MCP API unavailable"; fi
+        return 1
+      } ;;
     claude-code | codex | opencode | openhands)
       mcp_memory_on "$(agent_cli "$1")" || { echo "its mcp list does not show the memory server enabled"; return 1; } ;;
     orca)

@@ -57,6 +57,8 @@ def inspect_command(words, cwd, mode):
             break
     else:
         return False
+    if mode == "--force-push":
+        return action == "push" and blocked_push(cwd, args)
     if action not in ("add", "commit"):
         return False
 
@@ -98,6 +100,25 @@ def inspect_command(words, cwd, mode):
                         next(args, None)
                     break
     return False
+
+
+def blocked_push(cwd, args):
+    import subprocess
+
+    # Pass literal push arguments to the same guard used by guard-run.
+    # Never run the submitted command or replay its Git configuration.
+    guard = os.path.join(os.path.dirname(__file__), "git")
+    cmd = ["/bin/bash", "-p", guard, "--agentbrew-check-only", "git", "-C", cwd, "push"]
+    words = []
+    for word in args:
+        if word in ("<", ">", ">>", "<<", "<<<"):
+            next(args, None)
+        else:
+            words.append(word)
+    try:
+        return subprocess.run(cmd + words, stderr=subprocess.DEVNULL, timeout=2).returncode != 0
+    except (OSError, subprocess.TimeoutExpired):
+        return True
 
 
 IMAGE = re.compile(r"\.(png|jpe?g|gif|webp|bmp)$", re.I)
@@ -199,7 +220,7 @@ def segments(source, skip_heredocs):
 
 
 def blocked(source, cwd, mode):
-    for segment in segments(source + "\n", mode == "--screenshots"):
+    for segment in segments(source + "\n", mode in ("--screenshots", "--force-push")):
         if "git" not in segment:
             continue
         lexer = shlex.shlex(segment, posix=True, punctuation_chars="<>")
@@ -217,7 +238,7 @@ def blocked(source, cwd, mode):
 
 if __name__ == "__main__":
     mode = sys.argv[1] if len(sys.argv) > 1 else "--broad-staging"
-    cwd = sys.argv[2] if mode == "--screenshots" else ""
+    cwd = sys.argv[2] if mode in ("--screenshots", "--force-push") else ""
     result = blocked(sys.stdin.read(), cwd or os.getcwd(), mode)
     if mode == "--screenshots":
         print(result or "")

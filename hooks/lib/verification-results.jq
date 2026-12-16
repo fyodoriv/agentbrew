@@ -13,15 +13,12 @@ def starts_turn:
     (([blocks | select(.type == "text")] | length) > 0 and
      ([blocks | select(.type == "tool_result")] | length) == 0));
 
-def edits_code_path:
-  .type == "tool_use" and (.name == "Write" or .name == "Edit") and
-  (.input.file_path | strings | test("\\.(ts|tsx|js|jsx|py|sh|go|rs|java|rb|cpp|c|h)$"));
-
-# The hook passes `outside`: edited paths that are in no git working tree
-# (scratch scripts in /tmp, $TMPDIR, ~/.cache). No gate applies to them.
-def edits_code:
-  edits_code_path and
-  (.input.file_path as $path | ($ARGS.named.outside // []) | any(.[]; . == $path) | not);
+def code_edit_path:
+  select(.type == "tool_use") |
+  if .name == "NotebookEdit" then .input.notebook_path
+  elif .name == "Write" or .name == "Edit" or .name == "MultiEdit" then .input.file_path
+  else empty end |
+  strings | select(test("\\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|py|sh|go|rs|java|rb|cpp|c|h|swift|kt|kts|scala|php|cs|m|mm|ipynb)$"));
 
 def local_gate:
   test("^(?:" +
@@ -71,13 +68,16 @@ def passed($gate):
     ($text | test("(?m)^Run [^\\r\\n]* \\(" + $gate.run + "\\) (?:has already )?completed with \\x27success\\x27\\s*$")));
 
 if ($ARGS.named.mode // "") == "edited-paths" then
-  inputs | blocks | select(edits_code_path) | .input.file_path
+  inputs | blocks | code_edit_path
 else
 reduce inputs as $row
   ({edits: 0, checks: {}};
     if $row | starts_turn then {edits: 0, checks: {}}
     else reduce ($row | blocks) as $entry (.;
-      if any($entry | edits_code; .) then .edits += 1 | .paths[$entry.input.file_path] = true
+      ($entry | code_edit_path // null) as $path |
+      # The hook excludes scratch paths outside any Git working tree.
+      if $path != null and (($ARGS.named.outside // []) | index($path) == null) then
+        .edits += 1 | .paths[$path] = true
       elif $entry.type == "tool_use" and $entry.name == "Bash" and
            ($entry.id | type) == "string" and $entry.id != "" then
         if .checks[$entry.id] != null then .checks[$entry.id] = {duplicate: true}

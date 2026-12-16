@@ -1,12 +1,19 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as repoRoot from "../core/repo-root.js";
+import { syncHooks } from "../sync/hooks-sync.js";
+import * as deploy from "./deploy.js";
 import { defaultSourceRepoCandidates, staleRuntimeWarning } from "./stale-runtime.js";
+
+vi.mock("../state.js", () => ({ loadState: () => ({ agents: [] }) }));
 
 const dirs: string[] = [];
 afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -14,7 +21,8 @@ afterEach(() => {
 function repoWithHooks(ids: string[]): string {
   const root = mkdtempSync(join(tmpdir(), "stale-runtime-"));
   dirs.push(root);
-  mkdirSync(join(root, "hooks"), { recursive: true });
+  mkdirSync(join(root, "hooks", "checks"), { recursive: true });
+  for (const id of ids) writeFileSync(join(root, "hooks", "checks", `${id}.sh`), "#!/bin/bash\nexit 0\n");
   writeFileSync(join(root, "package.json"), JSON.stringify({ name: "agentbrew" }));
   const hooks = ids
     .map(
@@ -41,12 +49,47 @@ function sourceRepo(ids: string[], date = "2026-06-01T00:00:00Z"): string {
   const env = { ...gitEnv(), GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date };
   const git = (...args: string[]) => execFileSync("git", ["-C", root, ...args], { env, stdio: "ignore" });
   git("init", "-q");
-  git("add", "hooks/manifest.yaml");
+  git("add", "hooks");
   git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "m");
   return root;
 }
 
 describe("staleRuntimeWarning", () => {
+  it.each(["missing IDs", "matching IDs"])("warns in compact sync and repairs scripts with %s", async (scenario) => {
+    const ids = ["changed-hook", "missing-hook", "same-hook"];
+    const source = sourceRepo(ids);
+    const runtime = repoWithHooks(scenario === "missing IDs" ? ["same-hook"] : ids);
+    if (scenario === "matching IDs") {
+      writeFileSync(join(runtime, "hooks/checks/changed-hook.sh"), "exit 1\n");
+      rmSync(join(runtime, "hooks/checks/missing-hook.sh"));
+    }
+    const deployed = join(runtime, "deployed");
+    vi.spyOn(deploy, "defaultDeployDir").mockReturnValue(deployed);
+    vi.stubEnv("AGENTBREW_SOURCE_REPO", source);
+    const root = vi.spyOn(repoRoot, "findAgentbrewRepoRoot").mockReturnValue(runtime);
+    const stderr = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    await syncHooks({ compact: true });
+    expect(stderr).toHaveBeenCalledWith(expect.stringContaining("changed-hook, missing-hook"));
+    expect(stderr).toHaveBeenCalledWith(
+      expect.stringContaining(`cd ${source} && npm run build && node dist/cli.js sync`),
+    );
+
+    expect(stderr).not.toHaveBeenCalledWith(expect.stringContaining("same-hook"));
+    root.mockReturnValue(source);
+    await syncHooks();
+    for (const id of ids) {
+      expect(readFileSync(join(deployed, `${id}.sh`))).toEqual(readFileSync(join(source, "hooks/checks", `${id}.sh`)));
+    }
+  });
+
+  it("ignores uncommitted script edits in the source checkout", () => {
+    const runtime = repoWithHooks(["a-hook"]);
+    const source = sourceRepo(["a-hook"]);
+    writeFileSync(join(source, "hooks/checks/a-hook.sh"), "exit 1\n");
+    expect(staleRuntimeWarning(runtime, [source])).toBeNull();
+  });
+
   it("names the hooks a stale runtime copy lacks and how to repair", () => {
     const runtime = repoWithHooks(["a-hook"]);
     const source = sourceRepo(["a-hook", "goal-judges-before-stop"]);

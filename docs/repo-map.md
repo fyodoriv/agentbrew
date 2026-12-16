@@ -115,6 +115,11 @@ It edits only the values that changed, so the person's own text keeps its exact 
 
 ### Deterministic hooks
 
+Before deployment, `hooks-sync.ts` calls `hooks/stale-runtime.ts` to compare
+a standalone runtime's hook IDs and script contents with a local checkout.
+The [stale runtime warning](hook-protocol.md#stale-runtime-warning) gives
+the command to deploy from source.
+
 Hook definitions live in `hooks/manifest.yaml`; executable checks live in `hooks/checks/`. The runtime contract is documented in [`docs/hook-protocol.md`](hook-protocol.md). When adding a hook, add a shell fixture next to it when the behavior is deterministic and register the script in the manifest.
 
 `gh-pr-skill-requires-evals` enforces `templates/AGENTS.md` § "Skill PRs Must Ship Evals (IRON LAW)" on `gh pr create` / `gh pr edit`: new skill PRs must include same-PR `evals/evals.json` plus `## Skill eval results` and `## How to run these tests yourself` sections. Existing skill edits without eval changes warn only. Emergency bypass is `HOOK_BYPASS_GH_PR_SKILL_REQUIRES_EVALS=1`; file a follow-up task when using it.

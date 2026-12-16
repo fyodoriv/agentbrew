@@ -813,7 +813,10 @@ When scheduled memory maintenance stops, check
 which step began. `complete` means the command finished the maintenance
 steps. A final stage without a result helps locate an interruption. It
 cannot identify which system condition caused it. Manual runs emit these
-lines only with `AGENTBREW_MEMORY_MAINTENANCE_TRACE=1`.
+lines only with `AGENTBREW_MEMORY_MAINTENANCE_TRACE=1`. A maintenance plist
+written before the trace existed has no `stage=` lines. `agentbrew status`
+reports it as `memory-launchagent` drift; run `agentbrew memory fix` to
+rewrite it.
 
 ### MCP endpoint repair
 

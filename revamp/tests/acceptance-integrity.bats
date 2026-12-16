@@ -6247,6 +6247,39 @@ SH
   grep -qxF "why: tasks aider --show-prompts failed: boom" "$ev"
 }
 
+@test "agent check: Codex reads a skill from ~/.agents/skills or ~/.codex/skills (S11)" {
+  local rev ev
+  rev="$(git -C "$AGENTBREW" rev-parse HEAD)"
+  ev="$T/home/.local/state/revamp/agent-matrix/codex-2026-12-05.txt"
+  printf 'env\tresult\tdate\trevision\tevidence\n' >"$REVAMP_AGENT_MATRIX"
+  export REVAMP_AGENT_TOOLS="$T/tools" REVAMP_TODAY=2026-12-05
+  echo skills >"$T/tools"
+  task_skill "$T/apps/tooling/tasks.md/skills" next-task task-ops
+  stub codex <<'SH'
+case "$1" in --version) echo 1.0 ;; *) exit 1 ;; esac
+SH
+  # positive: one skill in each folder Codex reads by itself
+  task_skill "$T/home/.agents/skills" next-task
+  task_skill "$T/home/.codex/skills" task-ops
+  run bash "$REAL_DIR/agent-check.sh" --revision "$rev" codex
+  [ "$status" -eq 0 ]; [[ "$output" == *"codex: pass (1 of 1 tools pass), task skills pass"* ]]
+  grep -qxF "revamp-tool-check: codex tasks $rev pass" "$ev"
+  # positive: the shared folder alone is enough
+  rm -r "$T/home/.codex"
+  task_skill "$T/home/.agents/skills" task-ops
+  run bash "$REAL_DIR/agent-check.sh" --revision "$rev" codex
+  [ "$status" -eq 0 ]; grep -qxF "revamp-tool-check: codex tasks $rev pass" "$ev"
+  # negative: a skill in neither folder is a fail with the reason
+  rm -r "$T/home/.agents/skills/next-task"
+  run bash "$REAL_DIR/agent-check.sh" --revision "$rev" codex
+  grep -qxF "revamp-tool-check: codex tasks $rev fail" "$ev"
+  grep -qxF "why: tasks 1 of 2 tasks.md skills are not in the agent's skills (next-task): no valid next-task skill in the agent's skills folder" "$ev"
+  # negative: a folder that Codex does not read does not count
+  task_skill "$T/home/.claude/skills" next-task
+  run bash "$REAL_DIR/agent-check.sh" --revision "$rev" codex
+  grep -qxF "revamp-tool-check: codex tasks $rev fail" "$ev"
+}
+
 @test "agent check: OpenHands loads shared skills and AGENTS.md and needs enabled memory" {
   local rev ev s
   rev="$(git -C "$AGENTBREW" rev-parse HEAD)"

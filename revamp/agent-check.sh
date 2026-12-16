@@ -23,7 +23,8 @@
 #
 # Each tool is checked where the agent itself reads it:
 #   skills       the agent lists its skills (Orca: `orca skills installed`),
-#                or its skills folder holds skills with a name and a description
+#                or a skills folder it reads holds skills with a name and a
+#                description (Codex and OpenHands read ~/.agents/skills too)
 #   handoff,     that skill is in the agent's skills (the same source); for
 #   analyze      aider, its own `--show-prompts` holds every line of the skill
 #   mcp          Kimi Code reports enabled global memory through its local API.
@@ -86,11 +87,13 @@ agent_cli() {
   case "$1" in claude-code) echo claude ;; *) echo "$1" ;; esac
 }
 
-# The folder the agent reads skills from (STORIES.md S11), or nothing.
+# The folders the agent reads skills from (STORIES.md S11), or nothing.
+# Codex reads ~/.agents/skills as its user scope, next to ~/.codex/skills:
+# `codex debug prompt-input` lists both as skill roots.
 skills_dirs() {
   case "$1" in
     claude-code) echo "$HOME_DIR/.claude/skills" ;;
-    codex) echo "$HOME_DIR/.codex/skills" ;;
+    codex) printf '%s\n' "$HOME_DIR/.codex/skills" "$HOME_DIR/.agents/skills" ;;
     opencode) echo "$HOME_DIR/.config/opencode/skills" ;;
     kimi) echo "$HOME_DIR/.agents/skills" ;;
     openhands) printf '%s\n' "$HOME_DIR/.agents/skills" "$HOME_DIR/.openhands/skills" ;;

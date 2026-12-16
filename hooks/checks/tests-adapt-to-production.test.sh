@@ -51,9 +51,20 @@ assert_exit_code "Test 1 (clean production code)" 0 "$TEST1_EXIT"
 TEST2_INPUT='{"hook_event_name":"PostToolUse","tool_name":"Write","tool_input":{"file_path":"/repo/src/foo.ts","content":"export const lookupForTest = () => state.value;"}}'
 TEST2_EXIT=$(echo "$TEST2_INPUT" | bash "$SCRIPT" 2>/dev/null; echo $?)
 TEST2_EXIT=$(echo "$TEST2_EXIT" | tail -1)
-TEST2_ERR=$(echo "$TEST2_INPUT" | bash "$SCRIPT" 2>&1 >/dev/null)
+TEST2_ERR=$(echo "$TEST2_INPUT" | bash "$SCRIPT" 2>&1 >/dev/null; echo "exit=$?")
 assert_exit_code "Test 2 (lookupForTest in prod → block)" 2 "$TEST2_EXIT"
-assert_stderr_contains "Test 2 stderr (block path reached)" "tests-adapt-to-production" "$TEST2_ERR"
+# On failure, show the second run's own exit code and stderr (flaky under load, #2096).
+assert_stderr_contains "Test 2 stderr (block path reached; got: $TEST2_ERR)" "tests-adapt-to-production" "$TEST2_ERR"
+
+# Test 2b: the decision logger fails (here `date` fails, as a fork can under
+# load). The hook must still print its block line and exit 2.
+FAIL_BIN="$(mktemp -d "${TMPDIR:-/tmp}/tatp-fail-bin.XXXXXX")"
+printf '#!/bin/sh\nexit 1\n' >"$FAIL_BIN/date"
+chmod +x "$FAIL_BIN/date"
+TEST2B_ERR=$(echo "$TEST2_INPUT" | PATH="$FAIL_BIN:$PATH" bash "$SCRIPT" 2>&1 >/dev/null; echo "exit=$?")
+rm -rf "$FAIL_BIN"
+assert_exit_code "Test 2b (logger fails → still block; got: $TEST2B_ERR)" "exit=2" "$(tail -1 <<<"$TEST2B_ERR")"
+assert_stderr_contains "Test 2b stderr (logger fails → block line printed)" "\[hook tests-adapt-to-production\]" "$TEST2B_ERR"
 
 # Test 3: production Edit adds `export function __testReset` → block (exit 2)
 TEST3_INPUT='{"hook_event_name":"PostToolUse","tool_name":"Edit","tool_input":{"file_path":"/repo/src/state.ts","old_string":"","new_string":"export function __testReset() { count = 0; }"}}'

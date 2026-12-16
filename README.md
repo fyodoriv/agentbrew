@@ -619,6 +619,11 @@ agentbrew sync                # keeps the daemon definition and every agent's MC
 
 The managed endpoint is `http://127.0.0.1:18765/mcp`.
 
+`memory enable` exits 1 when launchd does not load the daemon job. It prints
+launchctl's error text and the command that clears a disabled label
+(`launchctl enable gui/<uid>/com.agentbrew.mcp-memory`). State stays enabled,
+so run `agentbrew memory fix` after you clear the block.
+
 New installations use upstream MCP Memory Service 12.9.0, which includes the
 [local-origin security fix](https://github.com/doobidoo/mcp-memory-service/security/advisories/GHSA-8p26-g7wp-65jw).
 If an existing managed job has a different or unreadable service version or

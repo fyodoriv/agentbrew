@@ -203,6 +203,47 @@ describe("registerMemoryCommands", () => {
     expect(process.exitCode).toBe(1);
   });
 
+  it("exits 1 and prints the launchctl error when the daemon did not load (#2015)", async () => {
+    vi.mocked(enableMemory).mockReturnValueOnce({
+      enabled: true,
+      launchAgent: {
+        installed: true,
+        daemonLoaded: false,
+        daemonLoadError: "Load failed: 5: Input/output error",
+        daemonEnableCommand: "launchctl enable gui/501/com.agentbrew.mcp-memory",
+      },
+    });
+    await buildProgram().parseAsync(["node", "test", "memory", "enable"]);
+    expect(saveState).toHaveBeenCalledOnce();
+    expect(console.log).not.toHaveBeenCalledWith("LaunchAgent installed (macOS).");
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("Load failed: 5: Input/output error"));
+    expect(console.error).toHaveBeenCalledWith(
+      expect.stringContaining("launchctl enable gui/501/com.agentbrew.mcp-memory"),
+    );
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("State is saved as enabled"));
+    expect(process.exitCode).toBe(1);
+  });
+
+  it("exits 1 with the load error in JSON when the daemon did not load", async () => {
+    vi.mocked(enableMemory).mockReturnValueOnce({
+      enabled: true,
+      launchAgent: { installed: true, daemonLoaded: false, daemonLoadError: "Load failed: 5: Input/output error" },
+    });
+    await buildProgram().parseAsync(["node", "test", "memory", "enable", "--json"]);
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining('"daemonLoadError"'));
+    expect(process.exitCode).toBe(1);
+  });
+
+  it("reports an installed LaunchAgent and exits 0 when the daemon loaded", async () => {
+    vi.mocked(enableMemory).mockReturnValueOnce({
+      enabled: true,
+      launchAgent: { installed: true, daemonLoaded: true },
+    });
+    await buildProgram().parseAsync(["node", "test", "memory", "enable"]);
+    expect(console.log).toHaveBeenCalledWith("LaunchAgent installed (macOS).");
+    expect(process.exitCode).toBeUndefined();
+  });
+
   it("registers memory top-level command with pack subcommands", async () => {
     const program = buildProgram();
     await program.parseAsync(["node", "test", "memory", "status", "--json"]);

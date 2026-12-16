@@ -299,6 +299,49 @@ describe.runIf(process.platform === "darwin")("memory daemon upgrade guard", () 
     expect(vi.mocked(runLaunchctl).mock.calls.some(([args]) => args[0] === "load")).toBe(true);
   });
 
+  it("keeps the launchctl error text and the clearing command when the daemon load fails (#2015)", () => {
+    vi.stubEnv("AGENTBREW_UVX_BIN", "/fixture/uvx");
+    vi.mocked(runLaunchctl).mockImplementation((args) => {
+      if (args[0] === "print") throw new Error("fixture job not loaded");
+      if (args[0] === "load" && args[1] === plist) {
+        throw Object.assign(new Error("Command failed: launchctl load"), {
+          stderr: "Load failed: 5: Input/output error\n",
+        });
+      }
+      return "";
+    });
+
+    expect(installMemoryLaunchAgents()).toMatchObject({
+      installed: true,
+      daemonLoaded: false,
+      daemonLoadError: "Load failed: 5: Input/output error",
+      daemonEnableCommand: expect.stringMatching(new RegExp(`^launchctl enable gui/\\d+/${MEMORY_AGENT_LABEL}$`)),
+    });
+  });
+
+  it("reports a daemon job that never appears after a clean load (#2015)", () => {
+    vi.stubEnv("AGENTBREW_UVX_BIN", "/fixture/uvx");
+
+    expect(installMemoryLaunchAgents()).toMatchObject({
+      installed: true,
+      daemonLoaded: false,
+      daemonLoadError: expect.stringContaining(`${MEMORY_AGENT_LABEL} did not appear`),
+    });
+  });
+
+  it("omits load failure fields when the daemon loads", () => {
+    vi.stubEnv("AGENTBREW_UVX_BIN", "/fixture/uvx");
+    vi.mocked(runLaunchctl).mockImplementation((args) => {
+      if (args[0] === "print" && !args[1]?.endsWith(MEMORY_AGENT_LABEL)) throw new Error("not loaded");
+      return "";
+    });
+
+    const result = installMemoryLaunchAgents();
+    expect(result).toMatchObject({ installed: true, daemonLoaded: true });
+    expect(result).not.toHaveProperty("daemonLoadError");
+    expect(result).not.toHaveProperty("daemonEnableCommand");
+  });
+
   it("does not start a new job against a pre-existing default database", () => {
     vi.stubEnv("AGENTBREW_UVX_BIN", "/fixture/uvx");
     const db = defaultMemoryDbPath();

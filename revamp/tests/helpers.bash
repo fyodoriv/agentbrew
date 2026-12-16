@@ -832,12 +832,13 @@ check_chezmoi_verify_drift() {
 
 # The doctor's managed-file check runs `chezmoi verify` and reports its failure.
 # A recording chezmoi first on PATH fails `verify`; the doctor is report-only here.
+# A host BASH_ENV (or ENV) can put the real chezmoi back in front, so drop both.
 check_doctor_uses_verify() {
   local t out rc
   t="$(scratch)" || return; mkdir -p "$t/bin"
   printf '#!/bin/bash\necho "$*" >>"%s/calls"\n[ "$1" = verify ] && exit 1\nexit 0\n' "$t" >"$t/bin/chezmoi"; chmod +x "$t/bin/chezmoi"
   # shellcheck disable=SC2086  # the entry point carries its arguments
-  out="$(PATH="$t/bin:$PATH" $DOCTOR_CMD 2>&1)"; rc=$?
+  out="$(env -u BASH_ENV -u ENV PATH="$t/bin:$PATH" $DOCTOR_CMD 2>&1)"; rc=$?
   grep -qs '^verify' "$t/calls" || { red "the doctor never ran chezmoi verify"; return; }
   [ "$rc" -ne 0 ] || grep -qiE '"(status|result)"[[:space:]]*:[[:space:]]*"(fail|error)' <<<"$out" \
     || { red "the doctor ran chezmoi verify but did not report its failure"; return; }
@@ -903,13 +904,14 @@ check_restic_roundtrip() {
 
 # The careerbrew backup command itself must run restic. A recording restic first
 # on PATH notes each call; the run happens in a scratch home, so no real data moves.
+# A host BASH_ENV (or ENV) can put the real restic back in front, so drop both.
 check_careerbrew_uses_restic() {
   command -v "${BACKUP_CMD%% *}" >/dev/null 2>&1 || { red "no careerbrew backup entry point ($BACKUP_CMD)"; return; }
   local t
   t="$(scratch)" || return; mkdir -p "$t/bin" "$t/home"; printf 'fixture-only\n' >"$t/pw"
   printf '#!/bin/bash\necho "$*" >>"%s/restic-calls"\n' "$t" >"$t/bin/restic"; chmod +x "$t/bin/restic"
   # shellcheck disable=SC2086  # the entry point carries its arguments
-  (cd "$t" && export HOME="$t/home" PATH="$t/bin:$PATH" RESTIC_REPOSITORY="$t/repo" RESTIC_PASSWORD_FILE="$t/pw"; $BACKUP_CMD >/dev/null 2>&1)
+  (cd "$t" && export HOME="$t/home" PATH="$t/bin:$PATH" RESTIC_REPOSITORY="$t/repo" RESTIC_PASSWORD_FILE="$t/pw"; env -u BASH_ENV -u ENV $BACKUP_CMD >/dev/null 2>&1)
   grep -qsE '(^| )backup( |$)' "$t/restic-calls" || { red "the careerbrew backup command ($BACKUP_CMD) never runs restic backup"; return; }
 }
 
@@ -1014,7 +1016,8 @@ defaults_restore() { # record
 # The upgrade run must write every managed key with its type, value and host,
 # except a key the owner opted out of in the skip list (domain key per line,
 # $DOTFILES_MACOS_DEFAULTS_SKIP). A minor update and a second run on the same
-# version must write nothing.
+# version must write nothing. A host BASH_ENV (or ENV) can put the real
+# defaults and sw_vers back in front, so the entry point runs without both.
 check_defaults_upgrade_trigger() {
   [ -x "${DEFAULTS_REAPPLY%% *}" ] || { red "no defaults re-apply entry point ($DEFAULTS_REAPPLY)"; return; }
   [ -r "$DEFAULTS_JSON" ] || { incomplete "managed defaults list not readable: $DEFAULTS_JSON"; return; }
@@ -1038,7 +1041,7 @@ EOF
   reapply() { # macOS version
     : >"$t/calls"
     # shellcheck disable=SC2086  # the entry point may carry arguments
-    (export HOME="$t/home" PATH="$t/bin:$PATH" FIXTURE_OS="$1" DOTFILES_MACOS_DEFAULTS_SKIP="$t/skip"; $DEFAULTS_REAPPLY >/dev/null 2>&1)
+    (export HOME="$t/home" PATH="$t/bin:$PATH" FIXTURE_OS="$1" DOTFILES_MACOS_DEFAULTS_SKIP="$t/skip"; env -u BASH_ENV -u ENV $DEFAULTS_REAPPLY >/dev/null 2>&1)
   }
   wrote() { awk -F'\t' '$2 == "write"' "$t/calls" | grep -c . || true; }
   reapply 15.6 || { red "the re-apply entry point failed on its first run"; return; }
@@ -1137,8 +1140,9 @@ for k, v in d.items():
         out += ["%s = %s" % (kk, json.dumps(vv)) for kk, vv in v.items()]
 print("\n".join(out))' "$cfg" >"$t/home/.config/topgrade.toml" 2>/dev/null || { red "cannot copy the [mas] settings"; return; }
   # A recording mas first on PATH lists one eligible app and every excluded one.
+  # A host BASH_ENV (or ENV) can put the real mas back in front, so drop both.
   mkdir -p "$t/bin"; recording_mas "$t/bin"
-  out="$(cd "$t" && HOME="$t/home" PATH="$t/bin:$PATH" topgrade --dry-run --only mas --notify-end never --yes 2>&1)" || { red "topgrade dry run of the mas step failed"; return; }
+  out="$(cd "$t" && env -u BASH_ENV -u ENV HOME="$t/home" PATH="$t/bin:$PATH" topgrade --dry-run --only mas --notify-end never --yes 2>&1)" || { red "topgrade dry run of the mas step failed"; return; }
   ! grep -qE 'mas upgrade[[:space:]]*$' <<<"$out" || { red "topgrade's mas step still upgrades every app"; return; }
   grep -E 'mas upgrade' <<<"$out" | grep -q 111111111 || { red "topgrade's mas step did not dispatch the eligible app"; return; }
   for id in "${MAS_EXCLUDED_IDS[@]}"; do

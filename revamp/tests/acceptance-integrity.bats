@@ -481,6 +481,12 @@ restic backup "$HOME"
 EOF
 }
 
+bash_env_shadow() { # tool... -> $T/bash-env.sh puts a silent no-op of each tool first on PATH
+  local n; mkdir -p "$T/shadow"
+  for n in "$@"; do printf '#!/bin/bash\nexit 0\n' >"$T/shadow/$n"; chmod +x "$T/shadow/$n"; done
+  printf 'PATH="%s/shadow:$PATH"\n' "$T" >"$T/bash-env.sh"
+}
+
 copier_stub() { # renders the one-file fixture template
   stub copier <<'EOF'
 [ "$1" = copy ] || exit 1
@@ -2080,6 +2086,12 @@ EOF
   [ "$status" -eq 0 ]
 }
 
+@test "backup retirement: the restic recorder still wins when the host BASH_ENV puts another restic first on PATH" {
+  restic_stub good; careerbrew_stub restic; bash_env_shadow restic
+  BASH_ENV="$T/bash-env.sh" run check_careerbrew_uses_restic
+  [ "$status" -eq 0 ]
+}
+
 @test "backup retirement: an adapter that never calls restic is red, even when its code names restic" {
   restic_stub good; careerbrew_stub no-restic; commit_files "$T/apps/careerbrew" crates/vault/src/backup.rs
   echo 'Command::new("restic")' >"$T/apps/careerbrew/crates/vault/src/backup.rs"
@@ -3080,6 +3092,12 @@ SH
   [ "$status" -eq 0 ]
 }
 
+@test "Mac typed defaults: the upgrade re-apply passes when the host BASH_ENV puts another defaults first on PATH" {
+  defaults_good; bash_env_shadow defaults sw_vers
+  BASH_ENV="$T/bash-env.sh" run check_defaults_upgrade_trigger
+  [ "$status" -eq 0 ]
+}
+
 @test "Mac typed defaults: re-applying on every minor update is red" {
   defaults_good
   printf '#!/bin/bash\ndefaults write com.apple.dock autohide -bool true\n' >"$T/apps/tooling/dotfiles/bin/dotfiles-defaults-reapply"
@@ -3234,6 +3252,12 @@ reapply_mode() { defaults_good; echo "$1" >"$T/reapply-mode"; }
   [ "$status" -eq 0 ]
 }
 
+@test "Mac package behavior: topgrade's mas step passes when the host BASH_ENV puts another mas first on PATH" {
+  mac_good; bash_env_shadow mas
+  BASH_ENV="$T/bash-env.sh" run check_mas_exclusions
+  [ "$status" -eq 0 ]
+}
+
 @test "Mac package behavior: exclusions only in a comment are red" {
   mac_good; printf '[mas]\n# exclude = [497799835, 310633997]\n' >"$T/home/.config/topgrade.toml"
   run check_mas_exclusions
@@ -3307,6 +3331,12 @@ reapply_mode() { defaults_good; echo "$1" >"$T/reapply-mode"; }
 @test "Mac integration boundaries: a doctor that runs chezmoi verify and reports it passes" {
   doctor_fixture verify
   run check_doctor_uses_verify
+  [ "$status" -eq 0 ]
+}
+
+@test "Mac integration boundaries: the doctor check passes when the host BASH_ENV puts another chezmoi first on PATH" {
+  doctor_fixture verify; bash_env_shadow chezmoi
+  BASH_ENV="$T/bash-env.sh" run check_doctor_uses_verify
   [ "$status" -eq 0 ]
 }
 

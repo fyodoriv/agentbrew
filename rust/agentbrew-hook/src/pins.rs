@@ -18,7 +18,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("checks/comment-brevity-in-tests.sh", 0xec4ebe450e76133f),
     ("checks/comment-proportionality.sh", 0x08611a2351cd22a3),
     ("checks/cross-team-code-batch.sh", 0xda52c07ba3914172),
-    ("checks/detached-start-needs-watch.sh", 0xdf7c1e7cef2ad1b3),
+    ("checks/detached-start-needs-watch.sh", 0xa63b7ea12620d6d7),
     ("checks/env-correct-urls.sh", 0x01d76693fa0fe9c1),
     ("checks/gdoc-comment-preservation.sh", 0xef4c6c2de3e2f389),
     ("checks/gdoc-surgical-edit-only.sh", 0xf1290152d3afc495),
@@ -78,7 +78,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("lib/pr-command-target.py", 0xe7f782f37bdf0855),
     ("lib/shell-code-only.pl", 0x49d0d7bcf125d00c),
     ("lib/stdin-json.sh", 0x0c3a3a2aae2742a7),
-    ("lib/strip-agent-attribution.sh", 0x6a21ba9bd25d28d3),
+    ("lib/strip-agent-attribution.sh", 0xf3216d1e75a769e1),
     ("lib/verdict.sh", 0x535fd2e1effabc33),
     ("lib/verification-results.jq", 0x3cf871d94ab26e9b),
 ];

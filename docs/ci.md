@@ -234,6 +234,10 @@ bash scripts/local-gate.sh <pr-number>
   the script exits 3. Run it again for the new head.
 - It always removes the scratch worktree and prints the path of the kept log.
   It never prints the environment or a token.
+- A stopped run removes its worktree before it posts `error`, and ignores a
+  second stop signal while it cleans up. A run killed with SIGKILL cannot
+  clean up: the next run removes worktrees whose run is gone (each run folder
+  holds the pid of its run) (#2094).
 - Exit codes: 0 passed, 1 failed, 2 refused or usage error, 3 head moved.
   `NO_CACHE=1` runs every gate step.
 

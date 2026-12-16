@@ -426,6 +426,28 @@ skill_row "$TX" newer-skill
 expect "a new /goal after the end row gates skills again" 2 "$(run gnew)"
 TX="$TX_SAVE"
 
+# Issue #1992: only the label can supply evidence for a used skill.
+TX="$ROOT/labels.jsonl"
+skill_row "$TX" run-goal
+skill_row "$TX" review
+touch "$RUN_GOAL_STATE_DIR/labels.contract.md"
+retro="$RUN_GOAL_STATE_DIR/labels.retro.md"
+printf -- '- run-goal: PR #130\n- review-pr: PR #1891\n' >"$retro"
+expect "review-pr cannot cover review" 2 "$(run labels)"
+printf -- '- run-goal: added review: PR #130\n' >"$retro"
+expect "a mention in another update cannot cover review" 2 "$(run labels)"
+printf -- '- review: PR #1891' >>"$retro"
+expect "an exact review entry allows" 0 "$(run labels)"
+printf -- 'run-goal: PR #130\n* `review`: PR #1891\n' >"$retro"
+expect "plain and Markdown skill labels allow" 0 "$(run labels)"
+
+TX="$ROOT/implicit.jsonl"
+skill_row "$TX" run-goal-helper
+touch "$RUN_GOAL_STATE_DIR/implicit.contract.md"
+printf -- '- run-goal-helper: PR #130\n' >"$RUN_GOAL_STATE_DIR/implicit.retro.md"
+expect "run-goal-helper cannot replace the required run-goal" 2 "$(run implicit)"
+TX="$TX_SAVE"
+
 echo "goal-retro-before-stop.test.sh: $PASS passed, $FAIL failed"
 if [ "$FAIL" -gt 0 ]; then
   for detail in "${FAIL_DETAILS[@]}"; do echo "  FAIL: $detail"; done

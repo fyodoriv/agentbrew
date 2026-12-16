@@ -30,8 +30,15 @@ vi.mock("../utils.js", () => ({
   checkGitAvailable: vi.fn(() => true),
 }));
 
+// Git is faked here, so the origin check is too; pull-source-caches.test.ts runs it on real repos.
+vi.mock("../mcp/git-ref.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../mcp/git-ref.js")>()),
+  assertCacheOrigin: vi.fn(),
+}));
+
 import { execFile, execFileSync, execSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { assertCacheOrigin, CacheRefusal } from "../mcp/git-ref.js";
 import type { Source } from "../types.js";
 import { checkGitAvailable } from "../utils.js";
 import {
@@ -717,6 +724,38 @@ describe("session cache", () => {
       (c) => c[1]?.includes("clone") || c[1]?.includes("pull") || c[1]?.includes("fetch"),
     ).length;
     expect(gitCalls).toBe(0);
+  });
+});
+
+describe("cache origin on the normal fetch (#2023)", () => {
+  const source: Source = {
+    url: "acme/skills_v2",
+    type: "github",
+    skillsInstalled: [],
+    availableItems: [],
+    addedAt: "2026-01-01",
+  };
+
+  it("checks the cached checkout's origin before it pulls", () => {
+    mockExistsSync.mockReturnValue(true);
+    mockExecFileSync.mockReturnValue("" as never);
+    expect(getSourceCachePath(source)).toBeDefined();
+    expect(vi.mocked(assertCacheOrigin)).toHaveBeenCalledWith(
+      expect.stringContaining("acme_skills_v2"),
+      "https://github.com/acme/skills_v2.git",
+      expect.anything(),
+    );
+  });
+
+  it("refuses a checkout another source cloned, without a pull, and remembers it", () => {
+    mockExistsSync.mockReturnValue(true);
+    mockExecFileSync.mockReturnValue("" as never);
+    vi.mocked(assertCacheOrigin).mockImplementationOnce(() => {
+      throw new CacheRefusal("holds acme/skills.v2");
+    });
+    expect(() => indexSource(source)).toThrow(/is not a checkout of acme\/skills_v2/);
+    expect(mockExecFileSync.mock.calls.some((call) => call[1]?.includes("pull"))).toBe(false);
+    expect(isSourceFailed(source.url)).toBe(true);
   });
 });
 

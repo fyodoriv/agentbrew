@@ -53,7 +53,7 @@ import { errorMessage } from "../core/errors.js";
 import { logSkipped } from "../core/logger.js";
 import { redactUrlCredentials } from "../core/redact-url.js";
 import { resolveGitCloneUrl } from "../git-source-url.js";
-import { assertCacheOrigin, assertOwnRepo, cacheGitEnv } from "../mcp/git-ref.js";
+import { assertCacheOrigin, assertOwnRepo, CacheRefusal, cacheGitEnv } from "../mcp/git-ref.js";
 import type { Source, SourceItem } from "../types.js";
 import { ICON_SUCCESS } from "../ui/output.js";
 import { checkGitAvailable } from "../utils.js";
@@ -632,6 +632,29 @@ function cloneNew(source: Source, cachePath: string, targetSha: string | undefin
   return cachePath;
 }
 
+/**
+ * Refuse a cache that another source cloned. Two URLs can share one folder
+ * name (`acme/skills.v2` and `acme/skills_v2`), and a pull there would serve
+ * the other repo's skills. The failure is kept for this process.
+ */
+function assertSourceCacheOrigin(source: Source, cachePath: string): void {
+  if (cacheOriginMatches(source, cachePath)) return;
+  const url = redactUrlCredentials(source.url);
+  const hint = `${cachePath} is not a checkout of ${url}. Another source may share this cache folder: remove one of the two sources, or delete ${cachePath} to clone ${url} again.`;
+  sessionFailed.set(source.url, hint);
+  throw new Error(`refusing cached checkout for ${url}: ${hint}`);
+}
+
+function cacheOriginMatches(source: Source, cachePath: string): boolean {
+  try {
+    assertCacheOrigin(cachePath, toGitUrl(source), cacheGitEnv());
+    return true;
+  } catch (error) {
+    if (!(error instanceof CacheRefusal)) throw error;
+    return false;
+  }
+}
+
 function cloneOrPull(source: Source, options?: { sha?: string }): string | undefined {
   return withSourceCheckoutLeaseSync({ path: getSourceCacheDir(source), source: source.url }, () =>
     cloneOrPullLeased(source, options),
@@ -652,6 +675,8 @@ function cloneOrPullLeased(source: Source, options?: { sha?: string }): string |
       }
       return cachePath;
     }
+
+    assertSourceCacheOrigin(source, cachePath);
 
     // Actual fetch — log once, before the network round-trip
     console.log(chalk.dim(`  Fetching ${redactUrlCredentials(source.url)}...`));
@@ -790,6 +815,8 @@ async function prefetchCachedSources(sources: Source[]): Promise<void> {
     if (sessionFetched.has(`${source.url}:HEAD`)) return false;
     const dir = getSourceCacheDir(source);
     if (seenDirs.has(dir) || !existsSync(join(dir, ".git"))) return false;
+    // A cache another source cloned is left for the one-at-a-time path, which refuses it.
+    if (!cacheOriginMatches(source, dir)) return false;
     seenDirs.add(dir);
     return true;
   });

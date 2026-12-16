@@ -39,7 +39,14 @@ vi.mock("./model-sync.js", () => ({ syncModels: vi.fn() }));
 vi.mock("./instructions-sync.js", () => ({ syncInstructions: vi.fn() }));
 vi.mock("../catalog/types.js", () => ({ loadCatalog: () => ({ skills: [], rules: [], mcp: [] }) }));
 
-import { getSourceCacheDir, getSourceCachePath, indexAllSources, resetSessionCache } from "../catalog/index-source.js";
+import {
+  getSourceCacheDir,
+  getSourceCachePath,
+  indexAllSources,
+  indexSource,
+  isSourceFailed,
+  resetSessionCache,
+} from "../catalog/index-source.js";
 import { SourceCheckoutLeaseRefusal, withSourceCheckoutLeases } from "../catalog/source-checkout-lease.js";
 import { readLock, writeLock } from "../lock.js";
 import { defaultState, loadState, saveState } from "../state.js";
@@ -78,7 +85,7 @@ function commit(repo: string, body: string): string {
   return git(repo, "rev-parse", "HEAD");
 }
 
-function fixture(name = "origin"): { repo: string; source: Source; cache: string } {
+function originRepo(name: string): { repo: string; source: Source } {
   const repo = join(root, name);
   mkdirSync(repo);
   git(repo, "init", "--quiet", "-b", "main");
@@ -90,6 +97,11 @@ function fixture(name = "origin"): { repo: string; source: Source; cache: string
     availableItems: [],
     addedAt: "2026-11-05",
   };
+  return { repo, source };
+}
+
+function fixture(name = "origin"): { repo: string; source: Source; cache: string } {
+  const { repo, source } = originRepo(name);
   const cache = getSourceCachePath(source);
   expect(cache).toBeDefined();
   return { repo, source, cache: cache! };
@@ -789,8 +801,9 @@ describe("explicit pull bounded progress (#780)", () => {
 
   it("does not reuse an accepted receipt for a conflicting source alias of the same cache path", async () => {
     const first = fixture("alias.a");
-    const second = fixture("alias:a");
-    expect(first.cache).toBe(second.cache);
+    // The normal fetch refuses the shared cache (#2023), so only the explicit pull sees this pair.
+    const second = originRepo("alias:a");
+    expect(getSourceCacheDir(second.source)).toBe(first.cache);
     const gate = gatedGit();
     const result = indexAllSources([first.source, second.source], { explicitPull: true });
     await gate.drain();
@@ -799,6 +812,32 @@ describe("explicit pull bounded progress (#780)", () => {
     expect(outcomes[1]?.status).toBe("failed");
     expect(outcomes[1]?.sha).toBeUndefined();
     expect(gate.maxSamePath()).toBeLessThanOrEqual(1);
+  });
+});
+
+describe("source cache name collision (#2023)", () => {
+  it("refuses another source's cache on a normal fetch and keeps that checkout", () => {
+    const first = fixture("skills.v2");
+    const second = originRepo("skills_v2");
+    expect(getSourceCacheDir(second.source)).toBe(first.cache);
+    const head = git(first.cache, "rev-parse", "HEAD");
+    expect(() => indexSource(second.source)).toThrow(/is not a checkout of .*remove one of the two sources/);
+    expect(isSourceFailed(second.source.url)).toBe(true);
+    expect(getSourceCachePath(second.source)).toBeUndefined();
+    expect(git(first.cache, "config", "--get", "remote.origin.url")).toBe(first.source.url);
+    expect(git(first.cache, "rev-parse", "HEAD")).toBe(head);
+  });
+
+  it("never prefetches another source's cache, and the owner still fetches", async () => {
+    const first = fixture("skills.v2");
+    const second = originRepo("skills_v2");
+    resetSessionCache();
+    vi.mocked(execFile).mockClear();
+    await expect(indexAllSources([second.source])).rejects.toThrow(/is not a checkout of/);
+    expect(vi.mocked(execFile).mock.calls.some((call) => (call[1] as string[]).includes("pull"))).toBe(false);
+    resetSessionCache();
+    await expect(indexAllSources([first.source])).resolves.toBeUndefined();
+    expect(first.source.availableItems.map((item) => item.name)).toContain("fixture");
   });
 });
 

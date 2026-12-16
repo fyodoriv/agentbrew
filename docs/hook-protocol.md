@@ -787,8 +787,11 @@ the task rules at delivery.
 
 `detached-start-needs-watch` blocks a Bash command that detaches a process
 without a watch. Run the command through the tool's `run_in_background: true`
-option, or check the child in the same call after starting it. Confirm a PID,
-lock, or log line before reporting that it started.
+option, or check the child in the same call after starting it. The hook
+recognizes `wait`, `pgrep`, and `kill -0` after `&&` and in shell conditions
+and loop bodies. For example, `worker & pid=$!; sleep 3 && kill -0 "$pid"`
+checks that the child is still running. A condition can skip the watch.
+Confirm a PID, lock, or log line before reporting that the child started.
 
 Text is not a detach. The hook ignores an `&` in a quoted-tag heredoc fed to
 an interpreter's stdin (`python3 - <<'EOF'`, also `node`, `perl`, `ruby`),
@@ -987,6 +990,12 @@ listed in `~/.config/agent-gh-allowlist.txt` pass `gh pr create` and
     150-byte line (such as bash 3.2's `fork: retry` warning when the Mac is
     out of processes) made the old assert fail in 279 of 300 runs. The
     here-string form failed 0 of 100 runs under load 50 to 230.
+  - A POSIX `sh` library has no here-string. Count matches with `grep -c`
+    instead: it reads all input, so the writer never gets SIGPIPE.
+    `hooks/lib/strip-agent-attribution.sh` does this in
+    `_agent_attr_text_matches` (#2220). A `# pipefail-ok` note does not make
+    a `printf | grep -q` pipe safe: `printf` is the writer that gets SIGPIPE.
+    Keep that file the same as the dotfiles copy.
 - Every bypass must be discoverable from the script header and the manifest's
   `bypassEnvVar`.
 - PRs that change high-impact agent artifacts must include same-PR deterministic

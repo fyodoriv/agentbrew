@@ -24,6 +24,8 @@ check "watch after then" 0 'w & if test -n "$!"; then wait; fi' false
 check "watch after do" 0 'w & for pid in $!; do wait "$pid"; done' false
 check "no watch after &&" 2 'w & sleep 3 && tail -5 l' false
 check "watch words as arguments" 2 'w & sleep 3 && echo if wait' false
+check "quoted && watch is text" 2 'w & echo "sleep 3 && wait"' false
+check "quoted shell command with a watch" 0 "bash -c 'w & sleep 3 && wait'" false
 check "commented watch after &&" 2 'w & sleep 3 # && wait' false
 check "detach with wait ok" 0 "a & b & wait" false
 check "&& is not a detach" 0 "pnpm install && pnpm build" false

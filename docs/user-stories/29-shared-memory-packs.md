@@ -38,7 +38,7 @@ agentbrew memory pack uninstall <id> # dry-run unless --confirm; pack-tagged row
 ## Invariants
 
 1. **Explicit pack install** — packs are never auto-loaded from overlay discovery alone. `memory pack install` (or `sync` refreshing **installed** ledgers only) writes records.
-2. **Sync refreshes installed only** — `agentbrew sync` reconciles packs listed in `~/.config/agentbrew/memory-packs/<id>.json` ledgers, not every discovered pack path. A write the memory tool rejects (`isError: true`) stops the update with the tool's error text and leaves the ledger unchanged; a duplicate store is the one tool error treated as success.
+2. **Sync refreshes installed only** — `agentbrew sync` reconciles packs listed in `~/.config/agentbrew/memory-packs/<id>.json` ledgers, not every discovered pack path. A write the memory tool rejects (`isError: true`) stops the update with the tool's error text and leaves the ledger unchanged; a duplicate store is treated as success. A pack record whose memory the user deleted is stored again, and the ledger takes the new ID; this includes an update that answers `Memory not found`.
 3. **Removing a pack path never deletes pack memories** — SQLite rows and ledgers remain on disk until `memory pack uninstall --confirm`.
 4. **Shared HTTP transport** — one loopback Streamable HTTP endpoint (`127.0.0.1:18765/mcp`) fans out to all agents via MCP sync; avoids duplicate Python/ONNX processes per agent.
 5. **Discovery is a health invariant** — readiness completes Streamable HTTP `initialize` → `notifications/initialized` → `tools/list`, preserves `MCP-Session-Id`, accepts JSON/SSE, and fails when `tools/list` is empty or unavailable.

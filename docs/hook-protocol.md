@@ -478,8 +478,8 @@ Each judge call's prompt must equal the
 output of `hooks/lib/goal-judge-prompt.sh <contract> <id>` (no added text)
 and must leave `subagent_type` out or set it to `general-purpose` (no
 fork, no custom agent type); the prompt embeds the rubric, so judges never read the
-runner-written calibration notes. A missing contract during an active goal
-(read from the transcript's last `/goal` command) blocks. The hook rewrites
+runner-written calibration notes. If the last `/goal` command set an
+opted-in goal, a missing contract blocks a success claim. The hook rewrites
 `<session>.owner.md` from that command, so the prompt carries the owner's
 own words. A judge that got a SendMessage does not count. A Codex judge
 counts as model family `codex` when it runs as one foreground Bash call whose

@@ -1498,15 +1498,17 @@ See the README "Releases" section.
 
 ## PR readiness lookup
 
-The Claude `a-pr-is-not-ready` Stop hook checks PR status after
-`gh pr create`, `ready`, or `merge`. A numbered `gh pr checks`, `view`,
-`ready`, `merge`, or `edit` command supplies the target. Running
-`gh pr checks` alone does not trigger a status query.
+The Claude `a-pr-is-not-ready` Stop hook tracks the latest PR the session
+created, marked ready, merged, or edited. It keeps that target across turns.
+Running `gh pr view` leaves both the target and a pending creation alone.
+A numbered `gh pr checks` can supply a missing target after creation.
+It cannot replace a known target or trigger a status query on its own.
 
 For `gh pr create`, the hook matches the Bash tool ID to its successful
 result. It accepts a single GitHub.com PR URL as plain text or a text block.
 The URL supplies the repository and number and must match any explicit
-repository flag. A later PR command supersedes a pending creation result.
+repository flag. A later action on a PR or a numbered
+`gh pr checks` supersedes a pending creation result.
 
 The hook uses Python's standard shell-word parser for simple commands.
 Quoted body text is an opaque argument. Repository flags

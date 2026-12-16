@@ -458,6 +458,9 @@ it needs no network call for this. A TLS or network error (for example the x509 
 `OSS Readiness` check is listed and `CI` has not started. Before you merge, confirm with
 one `gh pr checks <n>` that no check is pending.
 
+If the command ends with `--repo`, `--interval` or `--timeout` without a
+value, the watcher names the flag on stderr and exits 2 before calling GitHub.
+
 When you watch a run ID, the watcher waits for GitHub to mark the run
 `completed` before it reports success. If the run ends without jobs, the
 watcher prints the run conclusion and exits 1 for a failure such as

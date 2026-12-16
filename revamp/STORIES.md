@@ -10,6 +10,7 @@ A check turns green only when the story is true on this Mac and in the repos.
 - Status is `green`, `red` (not done yet) or `incomplete` (the evidence could not be read: a tool is missing, GitHub or the network failed, a file or repo is unreadable). A skipped test is `incomplete`. Only `green` counts. A story built from several rows is `red` when any row is red (unreadable rows are listed too), and `incomplete` only when no row is red.
 - `run.sh` exits non-zero and leaves the old results alone when bats is missing (2), the TAP output is truncated or empty (3), or the story ids differ from this file (4).
 - Negative controls: `bats --jobs 4 --no-parallelize-across-files revamp/tests/acceptance-integrity.bats`. It runs every story check against fixtures (stub commands first on `PATH`, small git repos) and shows that broken inputs turn red or incomplete, never green. The tests run in parallel, so each one keeps its state in its own `$BATS_TEST_TMPDIR`. `--no-parallelize-across-files` keeps GNU `parallel` optional.
+- When a control forbids output, use `run grep` and require exit status 1. A match or a read error must fail the control. Bats can continue after a bare `! grep` fails.
 - Metrics: `bash revamp/metrics.sh` sends each story's status and its gauges to PostHog; `bash revamp/metrics.sh due` says when they were last sent. Theories, targets and pivots per story: [`METRICS.md`](METRICS.md).
 - The first run is kept as history in `baseline-2026-12-06.tsv` (0 of 19 green; S20–S23 and the new S07 were added on 2026-12-07 before execution started; S24 and S25 were added on 2026-12-09 for the career-ops move and the `/work` workers, and S20 moved from once a day to twice a day).
 - The checks are read-only toward repos and this Mac. Behavior checks (Rulesync render, restic round trip, chezmoi add/forget, verify and rollback) run only in scratch folders. One gate is the exception: `memory_maintain_survivor_ok` runs the memory maintenance job once (see [Memory maintenance survivor](#memory-maintenance-survivor)). The checks need `bats`, `jq`, `rg`, `gh` (signed in) and `npm`.
@@ -73,20 +74,18 @@ Other tools such as Orca install their own commands in the same settings file.
 They control those commands and can restore them on restart. S10 fails when it
 finds no eligible commands, even if other tools have installed hooks.
 
-Count `agentbrew-hook run <id>` and the shell fallback under
-`~/.claude/codeassist/hooks-scripts/`. Count scripts under
-`~/.config/dotfiles/hooks/` except for these direct commands, including
-repeated registrations across events and matchers.
+Count each registration, including repeated matchers. Both S10 gauges use
+the same commands as the story check.
 
-- `prepend-endpoint-path.sh` and `session-endpoint-path.sh`
-- `require-heavy-run.sh`, `block-tasks-md-edit.sh`, `block-local-tests.sh` and `block-dangerous-git.sh`
+| Script folder | Native command |
+|---|---|
+| `~/.claude/codeassist/hooks-scripts/` | `agentbrew-hook run <id>` |
+| `~/.config/dotfiles/hooks/` | `agentbrew-hook run-dotfiles <id>` |
 
-These scripts select `/bin/bash` and load helpers relative to their own location.
-The binary resolves IDs in the deploy folder, where `block-local-tests` already
-names a different script. Even with `AGENTBREW_HOOK_SCRIPTS_DIR` set to the
-dotfiles folder, the binary picks `bash` from `PATH`, which can change the
-interpreter. Keep the direct commands until the runner can preserve both
-the script path and its interpreter. The S10 gauges use the same exclusions.
+A direct script or shell fallback in either folder counts against native
+coverage. The dotfiles runner executes the original file so its shebang
+selects the interpreter and it can find its helpers. A deployed hook with
+the same ID stays separate.
 
 ## Replace list
 

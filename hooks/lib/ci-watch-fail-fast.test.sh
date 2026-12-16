@@ -13,6 +13,11 @@ mkdir -p "$ROOT/bin"
 cat >"$ROOT/bin/gh" <<'FAKE'
 #!/bin/bash
 echo "$*" >>"$FIX/calls"
+if [ -f "$FIX/error-1" ]; then
+  n=$(($(cat "$FIX/attempt" 2>/dev/null || echo 0) + 1))
+  echo "$n" >"$FIX/attempt"
+  if [ -s "$FIX/error-$n" ]; then cat "$FIX/error-$n" >&2; exit 1; fi
+fi
 # FAKE_GH_FAIL makes every call fail with that stderr line (a TLS error, say).
 [ -n "${FAKE_GH_FAIL:-}" ] && { echo "$FAKE_GH_FAIL" >&2; exit 1; }
 # $FIX/snap-fail makes only the jobs or checks reads fail, with its text on stderr.
@@ -52,7 +57,11 @@ case "$*" in
   *) echo "fake gh: unexpected $*" >&2; exit 1 ;;
 esac
 FAKE
-chmod +x "$ROOT/bin/gh"
+cat >"$ROOT/bin/sleep" <<'FAKE'
+#!/bin/bash
+echo "$1" >>"$FIX/sleeps"
+FAKE
+chmod +x "$ROOT/bin/gh" "$ROOT/bin/sleep"
 
 job() { # name status conclusion id
   printf '{"name":"%s","status":"%s","conclusion":"%s","databaseId":%s,"url":"https://github.com/o/r/actions/runs/1234567/job/%s"}' "$1" "$2" "$3" "$4" "$4"
@@ -148,6 +157,35 @@ fresh looptls
 echo '[]' >"$FIX/checks-1.json"
 echo 'Get "https://api.github.com/graphql": dial tcp: i/o timeout' >"$FIX/snap-fail"
 run_case "loop tls" 3 "cannot reach GitHub" "dial tcp" -- 1373
+
+# The first read is the receipt. Throttle the next three job reads.
+fresh throttled
+touch "$FIX/error-1"
+for n in 2 3 4; do echo 'HTTP 403: API rate limit exceeded' >"$FIX/error-$n"; done
+cp "$ROOT/green/jobs-1.json" "$FIX/"
+run_case "three rate limits" 0 "Run CI (1234567) completed with 'success'" -- 1234567
+[ "$(paste -sd, "$FIX/sleeps")" = 60,120,240 ] || { echo "FAIL exponential waits"; FAIL=1; }
+
+fresh retryafter
+printf 'HTTP 429: Too Many Requests\r\nretry-after: 420\r\n' >"$FIX/error-1"
+echo 'HTTP 429' >"$FIX/error-3"
+echo "[$(chk lint fail 21)]" >"$FIX/checks-1.json"
+run_case "PR throttle" 1 "head=abc123" "FAILED: lint" -- 1373
+[ "$(paste -sd, "$FIX/sleeps")" = 420,60 ] || { echo "FAIL Retry-After or reset"; FAIL=1; }
+
+fresh forbidden
+echo 'HTTP 403: Resource not accessible' >"$FIX/snap-fail"
+run_case "permission denied" 3 "gh failed 3 times" -- 1234567
+
+fresh limitedtimeout
+echo 'HTTP 429' >"$FIX/snap-fail"
+run_case "rate limit timeout" 124 "timed out" "rate limit" -- --timeout 0 1234567
+
+fresh capped
+for n in 1 2 3 4 5; do echo 'HTTP 429' >"$FIX/error-$n"; done
+cp "$ROOT/green/jobs-1.json" "$FIX/"
+run_case "capped backoff" 0 "completed with 'success'" -- 1234567
+[ "$(paste -sd, "$FIX/sleeps")" = 60,120,240,300,300 ] || { echo "FAIL backoff cap"; FAIL=1; }
 
 # GitHub may still add jobs after the visible ones pass.
 fresh registering

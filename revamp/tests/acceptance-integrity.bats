@@ -1134,7 +1134,8 @@ SH
 apps_with_npm_tasks_md|S07|apps|down|0' run_metrics --dry-run
   gauge apps_on_issues | jq -e '.readable == false'
   gauge apps_with_npm_tasks_md | jq -e '.readable == false'
-  ! grep -q canary "$M/events.jsonl"
+  run grep -q canary "$M/events.jsonl"
+  [ "$status" -eq 1 ]
   rm "$REVAMP_LOCAL_TASK_MIGRATION"
   run story_S07
   [ "$status" -eq 2 ]
@@ -1464,19 +1465,20 @@ GOOD_HOOKS='{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command"
   [ "$status" -eq 0 ]
 }
 
-@test "S10 counts a native hook once alongside Orca, personal and direct dotfiles hooks" {
+@test "S10 counts both native runners and skips Orca and personal hooks" {
   hooks_cfg '{"hooks":{"PreToolUse":[{"hooks":[
     {"command":"/opt/bin/agentbrew-hook run x"},
     {"command":"if true; then\n/bin/sh ~/.orca/agent-hooks/claude-hook.sh\nfi"},
     {"command":"echo agentbrew-hook run y"},
-    {"command":"~/.config/dotfiles/hooks/block-local-tests.sh"}
+    {"command":"agentbrew-hook run-dotfiles block-local-tests"}
   ]}]}}'
+  [ "$(claude_hook_counts)" = $'2\t2' ]
   stub agentbrew-hook <<<'echo "{\"median_ms\": 3.1}"'
   run story_S10
   [ "$status" -eq 0 ]
 }
 
-@test "S10 exempts only the documented direct dotfiles scripts" {
+@test "S10 counts direct dotfiles scripts as non-native" {
   hooks_cfg '{"hooks":{"PreToolUse":[{"hooks":[
     {"command":"/home/test/.config/dotfiles/hooks/block-dangerous-git.sh"},
     {"command":"~/.config/dotfiles/hooks/block-local-tests.sh"},
@@ -1490,7 +1492,7 @@ GOOD_HOOKS='{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command"
     {"command":"\u0027/opt/tool bin/agentbrew-hook\u0027 run x"}
   ]}]}}'
   run story_S10
-  [ "$status" -eq 1 ]; [[ "$output" == *"2 of 3"* ]]
+  [ "$status" -eq 1 ]; [[ "$output" == *"8 of 9"* ]]
 }
 
 @test "S10 rejects a deployed shell hook even when its name mentions the binary" {
@@ -3337,9 +3339,12 @@ EOF
   delivery
   run python3 -I "$REAL_DIR/dashboard_delivery.py" "$T/delivery.json"
   [ "$status" -eq 0 ]
-  jq -r .ready <<<"$output" | grep -q 'pull/1650'
-  jq -r .ready <<<"$output" | grep -q 'careerbrew/issues/550'
-  ! jq -r .ready <<<"$output" | grep -qi 'not pushed'
+  local ready
+  ready="$(jq -r .ready <<<"$output")"
+  grep -q 'pull/1650' <<<"$ready"
+  grep -q 'careerbrew/issues/550' <<<"$ready"
+  run grep -qi 'not pushed' <<<"$ready"
+  [ "$status" -eq 1 ]
 }
 
 @test "Dashboard delivery consistency: a log that says not pushed while a PR exists is rejected" {
@@ -3613,7 +3618,8 @@ evening_report() { # [jq edit]: every slot from 11-30 to 12-07 6 pm published, t
   # the pivot keeps both daily reports, also with no merge (decision R3)
   grep '^| S20 ' "$REAL_DIR/METRICS.md" | awk -F'|' '{ print $7 }' >"$T/pivot"
   grep -q 'also with no merge' "$T/pivot"
-  ! grep -q 'step of every merge' "$T/pivot"
+  run grep -q 'step of every merge' "$T/pivot"
+  [ "$status" -eq 1 ]
 }
 
 @test "S20 accepts independent page times up to 30 minutes before the receipt (#1889)" {
@@ -4260,7 +4266,8 @@ SH
   [ "$status" -eq 0 ]
   gauge upstream_contributions_merged | jq -e '.readable == true and .value == 1' \
     || { echo "gauge: $(gauge upstream_contributions_merged)"; false; }
-  ! grep -q -- '--search' "$FIX/gh.args"
+  run grep -q -- '--search' "$FIX/gh.args"
+  [ "$status" -eq 1 ]
   # A page as long as the limit may be cut off: unreadable, never a count.
   REVAMP_GH_LIMIT=1 REVAMP_GAUGES="$row" run_metrics --dry-run
   gauge upstream_contributions_merged | jq -e '.readable == false and (has("value") | not)'
@@ -4354,7 +4361,8 @@ runner_fixture() { # 3 merged PRs; run 11: two parallel jobs (10 + 5 min) and a 
   gauge ci_runner_min_per_merge_7d | jq -e '.readable == true and .value == 6 and .success_met == false and .pivot_met == false'
   [ "$(sort "$T/job-reads" | tr '\n' ' ')" = "11 12 " ]
   # the store holds numbers only, and a second run reads no job again
-  ! grep -qvE '^fixture/one	[0-9]+	[0-9]+\.[0-9]{2}$' "$T/home/.cache/revamp/runner-minutes.tsv"
+  run grep -qvE '^fixture/one	[0-9]+	[0-9]+\.[0-9]{2}$' "$T/home/.cache/revamp/runner-minutes.tsv"
+  [ "$status" -eq 1 ]
   GH_JOBS_FAIL=1 run_metrics --dry-run
   gauge ci_runner_min_per_merge_7d | jq -e '.readable == true and .value == 6'
   [ "$(wc -l <"$T/job-reads" | tr -d ' ')" -eq 2 ]
@@ -4971,7 +4979,7 @@ owner_decisions_open|health|decisions|down|count_only'
   parity 'candidate: x' '| feeds | pass |' '| alerts | pass |'
   mkdir -p "$T/home/.claude"
   hooks_cfg '{"hooks":{"PreToolUse":[{"hooks":[
-    {"command":"agentbrew-hook run a"},
+    {"command":"agentbrew-hook run-dotfiles a"},
     {"command":"bash ~/.claude/codeassist/hooks-scripts/b.sh"},
     {"command":"bash ~/.claude/codeassist/hooks-scripts/c.sh"},
     {"command":"echo agentbrew-hook"},
@@ -4980,9 +4988,9 @@ owner_decisions_open|health|decisions|down|count_only'
   REVAMP_JOB_FEATURES="$T/features.txt" run_metrics --dry-run
   [ "$status" -eq 0 ]
   gauge job_search_parity_pass | jq -e '.value == 2 and .target == 3 and .success_met == false'
-  gauge claude_hook_commands_native | jq -e '.value == 1 and .target == 3 and .success_met == false'
+  gauge claude_hook_commands_native | jq -e '.value == 1 and .target == 4 and .success_met == false'
   # A relative rule has no single number: it is sent as a labelled token, with no pass flag.
-  gauge claude_hook_commands | jq -e '.value == 3 and .target == "count_only" and (has("success_met") | not)'
+  gauge claude_hook_commands | jq -e '.value == 4 and .target == "count_only" and (has("success_met") | not)'
   local g
   for g in open_task_issues launchagents_installed commits_7d_human; do
     gauge "$g" | jq -e '.target == "trend_down" and (has("success_met") | not)' || { echo "$g: $(gauge "$g")"; false; }
@@ -5095,9 +5103,12 @@ restore_rehearsal_age_days|S23|days|down|30' run_metrics --dry-run
   metrics_fixture
   run_metrics
   [ "$status" -eq 0 ]
-  ! grep -q 'secret reason' "$FIX/curl.body"
-  ! grep -q 'apps/private' "$FIX/curl.body"
-  ! grep -q 'secret reason' "$M/events.jsonl"
+  run grep -q 'secret reason' "$FIX/curl.body"
+  [ "$status" -eq 1 ]
+  run grep -q 'apps/private' "$FIX/curl.body"
+  [ "$status" -eq 1 ]
+  run grep -q 'secret reason' "$M/events.jsonl"
+  [ "$status" -eq 1 ]
 }
 
 @test "metrics: privacy check drops an event with a path in a property and sends nothing" {

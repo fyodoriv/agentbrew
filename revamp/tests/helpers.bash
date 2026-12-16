@@ -1894,16 +1894,12 @@ claude_hook_counts() {
   jq -er '
     def binary: "^(?:(?:[A-Za-z0-9_/.+@:-]*/)?agentbrew-hook|\u0027/[^\\n]*/agentbrew-hook\u0027)";
     def script: "^(?:bash )?(?:~|/[^\\n]*|[$]HOME)/";
-    # Only the direct scripts documented in STORIES.md have an exemption.
-    def direct_dotfiles:
-      split("/") | last | IN("block-dangerous-git.sh", "require-heavy-run.sh", "block-local-tests.sh",
-        "prepend-endpoint-path.sh", "session-endpoint-path.sh", "block-tasks-md-edit.sh");
     [.hooks // {} | .[][] | .hooks[]? | select((.type // "command") == "command")
       | .command // empty
-      | if test(binary + " run [A-Za-z0-9][A-Za-z0-9_-]*\\z") then true
+      | if test(binary + " run(?:-dotfiles)? [A-Za-z0-9][A-Za-z0-9_-]*\\z") then true
         elif test(binary + "(?:\\s|\\z)") then false
         elif test(script + "\\.claude/codeassist/hooks-scripts/[^/]+\\.sh\\z") then false
-        elif test(script + "\\.config/dotfiles/hooks/[^/]+\\.sh\\z") and (direct_dotfiles | not) then false
+        elif test(script + "\\.config/dotfiles/hooks/[^/]+\\.sh\\z") then false
         else empty end]
     | [length, (map(select(.)) | length)] | @tsv' "$HOME_DIR/.claude/settings.json"
 }

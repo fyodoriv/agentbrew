@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+vi.mock("node:child_process", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("node:child_process")>()),
+  spawnSync: vi.fn(() => ({ status: 0, stdout: "agentbrew-hook run-dotfiles <id>" })),
+}));
+
 vi.mock("node:fs", () => ({
   existsSync: vi.fn(),
   lstatSync: vi.fn(() => undefined),
@@ -1322,9 +1327,9 @@ describe("syncHooks with the agentbrew-hook binary", () => {
 
     await syncHooks({ quiet: true });
 
-    // The state hook runs a script outside the deploy folder, so it stays as written.
+    const dotfilesCommand = `${BINARY} run-dotfiles block-dangerous-git`;
     expect(writtenCommands("/.claude/settings.json")).toEqual([
-      dotfilesHook.command,
+      dotfilesCommand,
       nativeCommand("no-git-add-all"),
       nativeCommand("no-commit-no-verify"),
     ]);
@@ -1334,7 +1339,7 @@ describe("syncHooks with the agentbrew-hook binary", () => {
       bashCommand("no-commit-no-verify"),
     ]);
     expect((manifest.managedHookIdsByAgent as Record<string, string[]>)["claude-code"]).toEqual([
-      `PreToolUse:Bash ${dotfilesHook.command}`,
+      `PreToolUse:Bash ${dotfilesCommand}`,
       `PreToolUse:Bash ${nativeCommand("no-git-add-all")}`,
       `PreToolUse:Bash ${nativeCommand("no-commit-no-verify")}`,
     ]);

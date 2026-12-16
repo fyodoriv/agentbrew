@@ -1,5 +1,8 @@
 #!/bin/bash
+# Bypass: HOOK_BYPASS_GIT_SCRIPT_GUARD=1
 set -euo pipefail
+
+[ "${HOOK_BYPASS_GIT_SCRIPT_GUARD:-0}" = "1" ] && exit 0
 
 if [[ "${CLAUDE_ENV_FILE:-}" != /* || -L "$CLAUDE_ENV_FILE" ]]; then
   exit 0

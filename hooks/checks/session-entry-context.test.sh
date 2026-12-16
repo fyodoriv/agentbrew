@@ -16,6 +16,8 @@ invoke() {
 }
 
 payload="$(jq -nc --arg cwd "$fixture/repo/nested" '{hook_event_name:"SessionStart",cwd:$cwd}')"
+bypassed="$(HOOK_BYPASS_SESSION_ENTRY_CONTEXT=1 invoke "$payload")"
+[[ -z "$bypassed" ]]
 python3 - "$script" "$fixture/home" "$payload" <<'PY'
 import json
 import os

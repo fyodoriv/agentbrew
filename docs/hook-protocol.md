@@ -777,6 +777,12 @@ Every other agent is checked through `guard-run`. The check proves the guard
 path, not a live model session. It exits 1 when any agent fails. Tests:
 `src/hooks/agent-guard-check.test.ts`.
 
+## Comment ratio
+
+For a Write to an eligible source file with at least 20 nonblank lines,
+`comment-proportionality` warns when the whole-number percentage of comment
+lines exceeds 50%. With no comment lines, it logs `allow` at 0%.
+
 ## Test-only code in production
 
 The optional `tests-adapt-to-production` hook checks Write and Edit content.

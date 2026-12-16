@@ -2,7 +2,16 @@
 // and for the step keys that hooks/checks/perf-record.sh writes.
 
 import { spawnSync } from "node:child_process";
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -541,6 +550,21 @@ describe("statusline", () => {
     if (!appended) writeRows([tool("rg <arg>", 1000)]);
     expect(sessionStats("s1", { dir, nowMs: NOW }).toolMs).toBe(6000);
     expect(sessionStats("s1", { dir, nowMs: NOW }).toolMs).toBe(6000);
+  });
+
+  it("leaves the cache file alone when no new rows arrived", () => {
+    writeRows([tool("npm run verify", 5000)]);
+    expect(sessionStats("s1", { dir, nowMs: NOW }).toolMs).toBe(5000);
+    const cacheFile = join(dir, ".cache", "statusline-s1.json");
+    const past = new Date("2026-01-01T00:00:00Z");
+    utimesSync(cacheFile, past, past);
+
+    expect(sessionStats("s1", { dir, nowMs: NOW }).toolMs).toBe(5000);
+    expect(statSync(cacheFile).mtimeMs).toBe(past.getTime());
+
+    writeRows([tool("rg <arg>", 1000)]);
+    expect(sessionStats("s1", { dir, nowMs: NOW }).toolMs).toBe(6000);
+    expect(statSync(cacheFile).mtimeMs).toBeGreaterThan(past.getTime());
   });
 
   it("stays fast with 200k rows on disk", () => {

@@ -1,0 +1,469 @@
+//! Native fronts: the binary gives a hook's cheap allow and bypass verdicts
+//! itself, so the common tool call starts no `bash`.
+//!
+//! A front never blocks, warns or mutates. It answers only when the hook
+//! script would log the same allow or bypass row and exit 0. For every other
+//! event it steps aside and the script runs on the same stdin. A front is also
+//! bound to the exact script and library files it was checked against
+//! (`pins.rs`): when a deployed file differs, the script runs.
+//! Contract: docs/hook-protocol.md "Native fronts".
+
+use crate::json::{self, Value};
+use std::ffi::OsString;
+use std::fs::{self, OpenOptions};
+use std::io::{self, Read, Write};
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// `0` turns the fronts off. `only` never starts a script: an event that no
+/// front answers exits with [`EXIT_UNDECIDED`]. The parity run and the bench use it.
+pub const MODE_ENV: &str = "AGENTBREW_HOOK_NATIVE";
+
+/// The exit code of `AGENTBREW_HOOK_NATIVE=only` when the script must decide.
+pub const EXIT_UNDECIDED: u8 = 75;
+
+/// One hook file and the hash it had when its fronts were checked (`pins.rs`).
+pub struct Pin {
+    pub name: &'static str,
+    pub hash: u64,
+}
+
+/// FNV-1a. It detects a changed file; it is not a security check, because
+/// whoever can change a deployed hook script already controls the hook.
+pub const fn fnv1a(bytes: &[u8]) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    let mut i = 0;
+    while i < bytes.len() {
+        hash ^= bytes[i] as u64;
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        i += 1;
+    }
+    hash
+}
+
+/// A [`Pin`] for a file below `hooks/`. The path can be given in parts.
+macro_rules! pin {
+    ($($part:literal),+) => {
+        $crate::native::Pin {
+            name: concat!($($part),+),
+            hash: $crate::pins::reviewed(concat!($($part),+)),
+        }
+    };
+}
+pub(crate) use pin;
+
+/// What a front logs and returns. The exit code is always 0.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Decision {
+    pub decision: &'static str,
+    pub reason: String,
+    pub tool: String,
+    pub event: String,
+    pub session: String,
+    /// False for a hook that exits 0 without a decision row.
+    pub log: bool,
+}
+
+/// Why a front stops early: the script must decide, or the verdict is ready.
+#[derive(Debug, PartialEq)]
+pub enum Stop {
+    Fallback,
+    Done(Decision),
+}
+
+pub type Step<T> = Result<T, Stop>;
+
+/// The values a hook script holds in `HOOK_TOOL_NAME`, `HOOK_EVENT_NAME` and
+/// `INPUT` when it logs. An empty value is left out of the row.
+#[derive(Debug, Default, Clone)]
+pub struct Vars {
+    pub tool: String,
+    pub event: String,
+    pub session: String,
+}
+
+impl Vars {
+    fn decide(&self, decision: &'static str, reason: impl Into<String>) -> Decision {
+        Decision {
+            decision,
+            reason: reason.into(),
+            tool: self.tool.clone(),
+            event: self.event.clone(),
+            session: self.session.clone(),
+            log: true,
+        }
+    }
+
+    pub fn allow(&self, reason: impl Into<String>) -> Decision {
+        self.decide("allow", reason)
+    }
+
+    pub fn bypass(&self, reason: impl Into<String>) -> Decision {
+        self.decide("bypass", reason)
+    }
+}
+
+/// A silent `exit 0`, for a hook that leaves before it loads the log library.
+pub fn silent() -> Decision {
+    Decision {
+        decision: "allow",
+        reason: String::new(),
+        tool: String::new(),
+        event: String::new(),
+        session: String::new(),
+        log: false,
+    }
+}
+
+pub type EnvFn<'a> = &'a dyn Fn(&str) -> Option<OsString>;
+
+/// What a front may read: the environment and the hook event.
+pub struct Cx<'a> {
+    env: EnvFn<'a>,
+    pub raw: &'a [u8],
+    root: Option<Value>,
+}
+
+impl<'a> Cx<'a> {
+    pub fn new(env: EnvFn<'a>, raw: &'a [u8]) -> Self {
+        // `read -d ''` ends at a NUL byte; such an event goes to the script.
+        let root = if raw.contains(&0) { None } else { json::parse(raw) };
+        let root = root.filter(|value| matches!(value, Value::Object(_)));
+        Cx { env, raw, root }
+    }
+
+    /// An environment value as `${NAME:-}` gives it: unset is empty.
+    pub fn env(&self, name: &str) -> Step<String> {
+        match (self.env)(name) {
+            None => Ok(String::new()),
+            Some(value) => value.into_string().map_err(|_| Stop::Fallback),
+        }
+    }
+
+    /// The script handles its own bypass switch.
+    pub fn no_bypass(&self, name: &str) -> Step<()> {
+        if self.env(name)? == "1" {
+            return Err(Stop::Fallback);
+        }
+        Ok(())
+    }
+
+    pub fn root(&self) -> Step<&Value> {
+        self.root.as_ref().ok_or(Stop::Fallback)
+    }
+
+    /// The raw JSON value at a path: `Null` when a key is missing.
+    pub fn value(&self, path: &[&str]) -> Step<&Value> {
+        const NULL: &Value = &Value::Null;
+        let mut current = self.root()?;
+        for key in path {
+            current = match current {
+                Value::Object(_) => current.get(key).unwrap_or(NULL),
+                Value::Null => NULL,
+                // `jq` fails here and the script reads an empty value.
+                _ => return Err(Stop::Fallback),
+            };
+        }
+        Ok(current)
+    }
+
+    /// A string as `json_get "$INPUT" '.a.b'` gives it: missing, `null` and
+    /// `false` are empty, and trailing newlines are gone. Any other type, and
+    /// any text outside plain ASCII, goes to the script.
+    pub fn s(&self, path: &[&str]) -> Step<String> {
+        text_of(self.value(path)?)
+    }
+
+    /// `json_get "$INPUT" '.a // .b // ""'`: the first value that is not
+    /// `null` or `false`.
+    pub fn first(&self, paths: &[&[&str]]) -> Step<String> {
+        for path in paths {
+            let value = self.value(path)?;
+            if !matches!(value, Value::Null | Value::Bool(false)) {
+                return text_of(value);
+            }
+        }
+        Ok(String::new())
+    }
+
+    /// The `sessionId` that `log_decision` reads from `INPUT`.
+    pub fn session(&self) -> Step<String> {
+        self.s(&["session_id"])
+    }
+
+    /// The home folder, which bash always has.
+    pub fn home(&self) -> Step<String> {
+        let home = self.env("HOME")?;
+        if home.is_empty() {
+            return Err(Stop::Fallback);
+        }
+        Ok(home)
+    }
+
+    /// What `$(pwd)` prints. Bash keeps an inherited `PWD` that is an absolute
+    /// path to the working folder; for any other `PWD` it asks the system.
+    pub fn cwd(&self) -> Step<String> {
+        let here = fs::metadata(".").map_err(|_| Stop::Fallback)?;
+        let pwd = self.env("PWD")?;
+        let names_here = pwd.starts_with('/')
+            && fs::metadata(&pwd).is_ok_and(|named| named.dev() == here.dev() && named.ino() == here.ino());
+        if names_here {
+            // Bash first removes `.`, `..` and empty parts; the script decides then.
+            let clean = !pwd.split('/').any(|part| part == "." || part == "..")
+                && !pwd.contains("//")
+                && (pwd == "/" || !pwd.ends_with('/'));
+            return if clean { Ok(pwd) } else { Err(Stop::Fallback) };
+        }
+        let system = std::env::current_dir().map_err(|_| Stop::Fallback)?;
+        system.into_os_string().into_string().map_err(|_| Stop::Fallback)
+    }
+}
+
+fn text_of(value: &Value) -> Step<String> {
+    let text = match value {
+        Value::Null | Value::Bool(false) => "",
+        Value::Bool(true) => "true",
+        Value::Str(text) => text.as_str(),
+        _ => return Err(Stop::Fallback),
+    };
+    if !plain(text) {
+        return Err(Stop::Fallback);
+    }
+    Ok(text.trim_end_matches('\n').to_string())
+}
+
+/// Printable ASCII, newline and tab. Other text can match a `[[:space:]]` or
+/// a word boundary differently from one locale to the next.
+pub fn plain(text: &str) -> bool {
+    text.bytes().all(|b| matches!(b, 0x20..=0x7e | b'\n' | b'\t'))
+}
+
+/// One native front.
+pub struct Front {
+    /// The `run <id>` argument: the script name without `.sh`.
+    pub id: &'static str,
+    pub script: Pin,
+    /// The library files the fronted paths load, below `lib/`.
+    pub libs: &'static [Pin],
+    /// False for a hook that never reads its event.
+    pub reads_stdin: bool,
+    pub run: fn(&Cx) -> Step<Decision>,
+}
+
+/// The libraries every logging hook loads before its first verdict.
+pub const LOG_LIBS: [Pin; 4] = [
+    pin!("lib/stdin-json.sh"),
+    pin!("lib/verdict.sh"),
+    pin!("lib/log-decision.sh"),
+    pin!("lib/bootstrap-endpoint-path.sh"),
+];
+
+fn matches_pin(path: &Path, pin: &Pin) -> bool {
+    match fs::read(path) {
+        Ok(bytes) => fnv1a(&bytes) == pin.hash,
+        Err(_) => false,
+    }
+}
+
+/// True when the script and its libraries are the files the front was checked against.
+pub fn pins_match(front: &Front, script: &Path) -> bool {
+    let Some(dir) = script.parent() else { return false };
+    if !matches_pin(script, &front.script) {
+        return false;
+    }
+    // The deploy layout keeps `lib/` beside the scripts; the source layout one up.
+    let lib = if dir.join("lib").is_dir() { dir.join("lib") } else { dir.join("../lib") };
+    LOG_LIBS.iter().chain(front.libs).all(|pin| {
+        let name = pin.name.rsplit('/').next().unwrap_or(pin.name);
+        matches_pin(&lib.join(name), pin)
+    })
+}
+
+/// Values that `log_decision` would add to the row. A caller that sets them
+/// gets the script, so the front never has to copy that logic.
+const LOG_OVERRIDES: [&str; 4] = ["HOOK_TOOL_NAME", "HOOK_EVENT_NAME", "HOOK_LATENCY_MS", "HOOK_SESSION_ID"];
+
+pub enum Attempt {
+    /// The front answered; exit with this code.
+    Exit(u8),
+    /// The script must run. `Some` holds the stdin the front has read.
+    Fallback(Option<Vec<u8>>),
+}
+
+pub fn attempt(front: &Front, script: &Path) -> Attempt {
+    let env: EnvFn = &|name| std::env::var_os(name);
+    if !pins_match(front, script) {
+        return Attempt::Fallback(None);
+    }
+    if LOG_OVERRIDES.iter().any(|name| env(name).is_some_and(|value| !value.is_empty())) {
+        return Attempt::Fallback(None);
+    }
+    let Some(log) = log_path(env) else { return Attempt::Fallback(None) };
+    let mut raw = Vec::new();
+    if front.reads_stdin && io::stdin().lock().read_to_end(&mut raw).is_err() {
+        return Attempt::Fallback(Some(raw));
+    }
+    let stdin = front.reads_stdin.then_some(());
+    match (front.run)(&Cx::new(env, &raw)) {
+        Ok(decision) | Err(Stop::Done(decision)) => {
+            if decision.log {
+                // The `hookId` a script logs is its own name.
+                append_log(&log, &log_line(front.id, &decision, now_secs()));
+            }
+            Attempt::Exit(0)
+        }
+        Err(Stop::Fallback) => Attempt::Fallback(stdin.map(|()| raw)),
+    }
+}
+
+/// `${HOOK_DECISIONS_LOG:-$HOME/.cache/agentbrew/hook-decisions.jsonl}`.
+fn log_path(env: EnvFn) -> Option<PathBuf> {
+    let set = |name: &str| env(name).filter(|value| !value.is_empty());
+    if let Some(path) = set("HOOK_DECISIONS_LOG") {
+        return Some(PathBuf::from(path));
+    }
+    set("HOME").map(|home| PathBuf::from(home).join(".cache/agentbrew/hook-decisions.jsonl"))
+}
+
+fn now_secs() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_secs())
+}
+
+/// `date -u +%Y-%m-%dT%H:%M:%S.000Z` for a Unix time.
+pub fn utc_stamp(secs: u64) -> String {
+    let (days, rest) = ((secs / 86_400) as i64, secs % 86_400);
+    // Days to a civil date, after Howard Hinnant's `civil_from_days`.
+    let z = days + 719_468;
+    let (era, doe) = (z.div_euclid(146_097), z.rem_euclid(146_097));
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.000Z",
+        rest / 3_600,
+        rest % 3_600 / 60,
+        rest % 60
+    )
+}
+
+/// A JSON string as `jq -c` writes it.
+fn jq_str(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
+            '\r' => out.push_str("\\r"),
+            '\u{8}' => out.push_str("\\b"),
+            '\u{c}' => out.push_str("\\f"),
+            c if (c as u32) < 0x20 || c as u32 == 0x7f => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// The row `log_decision` appends: same keys, same order, empty values left out.
+pub fn log_line(hook_id: &str, decision: &Decision, secs: u64) -> String {
+    let mut line = format!(
+        "{{\"timestamp\":{},\"hookId\":{},\"decision\":{},\"reason\":{}",
+        jq_str(&utc_stamp(secs)),
+        jq_str(hook_id),
+        jq_str(decision.decision),
+        jq_str(&decision.reason)
+    );
+    for (key, value) in [("toolName", &decision.tool), ("event", &decision.event), ("sessionId", &decision.session)] {
+        if !value.is_empty() {
+            line.push_str(&format!(",\"{key}\":{}", jq_str(value)));
+        }
+    }
+    line.push_str("}\n");
+    line
+}
+
+/// Appends one row. As in the script, a log that cannot be written is not an error.
+fn append_log(path: &Path, line: &str) {
+    if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
+        if !dir.is_dir() {
+            let _ = fs::create_dir_all(dir);
+        }
+    }
+    if let Ok(mut file) = OpenOptions::new().append(true).create(true).open(path) {
+        let _ = file.write_all(line.as_bytes());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn no_env(_: &str) -> Option<OsString> {
+        None
+    }
+
+    #[test]
+    fn the_stamp_is_the_utc_date_command_format() {
+        assert_eq!(utc_stamp(0), "1970-01-01T00:00:00.000Z");
+        assert_eq!(utc_stamp(951_782_400), "2000-02-29T00:00:00.000Z");
+        assert_eq!(utc_stamp(1_709_251_199), "2024-02-29T23:59:59.000Z");
+        assert_eq!(utc_stamp(1_797_379_200), "2026-12-16T00:00:00.000Z");
+        assert_eq!(utc_stamp(4_102_444_799), "2099-12-31T23:59:59.000Z");
+    }
+
+    #[test]
+    fn the_row_has_the_keys_of_log_decision_in_order() {
+        let vars = Vars { tool: "Bash".into(), event: "PreToolUse".into(), session: "s-1".into() };
+        assert_eq!(
+            log_line("no-git-add-all", &vars.allow("no add-all pattern detected"), 0),
+            "{\"timestamp\":\"1970-01-01T00:00:00.000Z\",\"hookId\":\"no-git-add-all\",\"decision\":\"allow\",\
+             \"reason\":\"no add-all pattern detected\",\"toolName\":\"Bash\",\"event\":\"PreToolUse\",\"sessionId\":\"s-1\"}\n"
+        );
+        let bare = Vars::default().bypass("tool \"x\\y\"\n is not Bash");
+        assert_eq!(
+            log_line("h", &bare, 0),
+            "{\"timestamp\":\"1970-01-01T00:00:00.000Z\",\"hookId\":\"h\",\"decision\":\"bypass\",\
+             \"reason\":\"tool \\\"x\\\\y\\\"\\n is not Bash\"}\n"
+        );
+    }
+
+    #[test]
+    fn a_string_is_read_as_json_get_reads_it() {
+        let raw = r#"{"a":{"b":"text\n\n","t":true,"f":false,"n":null,"num":1,"obj":{}},"s":"x","u":"café"}"#;
+        let cx = Cx::new(&no_env, raw.as_bytes());
+        assert_eq!(cx.s(&["a", "b"]), Ok("text".to_string()));
+        assert_eq!(cx.s(&["a", "t"]), Ok("true".to_string()));
+        assert_eq!(cx.s(&["a", "f"]), Ok(String::new()));
+        assert_eq!(cx.s(&["a", "n"]), Ok(String::new()));
+        assert_eq!(cx.s(&["a", "missing"]), Ok(String::new()));
+        assert_eq!(cx.s(&["missing", "deeper"]), Ok(String::new()));
+        assert_eq!(cx.s(&["a", "num"]), Err(Stop::Fallback));
+        assert_eq!(cx.s(&["a", "obj"]), Err(Stop::Fallback));
+        assert_eq!(cx.s(&["s", "deeper"]), Err(Stop::Fallback), "jq cannot index a string");
+        assert_eq!(cx.s(&["u"]), Err(Stop::Fallback), "non-ASCII text goes to the script");
+        assert_eq!(cx.first(&[&["a", "n"], &["a", "f"], &["s"]]), Ok("x".to_string()));
+        assert_eq!(cx.first(&[&["a", "n"], &["missing"]]), Ok(String::new()));
+    }
+
+    #[test]
+    fn an_event_that_is_not_one_object_goes_to_the_script() {
+        for raw in [&b""[..], b"[]", b"\"text\"", b"{} {}", b"{\"a\":1}\0", b"not json"] {
+            let cx = Cx::new(&no_env, raw);
+            assert_eq!(cx.s(&["a"]), Err(Stop::Fallback), "{:?}", String::from_utf8_lossy(raw));
+        }
+    }
+
+    #[test]
+    fn the_hash_tells_two_files_apart() {
+        assert_eq!(fnv1a(b""), 0xcbf2_9ce4_8422_2325);
+        assert_eq!(fnv1a(b"a"), 0xaf63_dc4c_8601_ec8c);
+        assert_ne!(fnv1a(b"exit 0\n"), fnv1a(b"exit 2\n"));
+    }
+}

@@ -86,13 +86,85 @@ run_fixture() {
     HOOK_DECISIONS_LOG="$HOOK_DECISIONS_LOG" "$fixture_bash" "$1"
 }
 
+# HOOK_FIXTURES_NATIVE=<agentbrew-hook binary> runs the native parity check:
+# each fixture runs from a scratch copy of the tree in which a shim stands in
+# for every hook script. The shim (scripts/hook-native-parity.sh) gives each
+# event to the binary's native front and to the hook script, and records any
+# difference. The hooks/lib fixtures do not call a hook script, so this mode
+# leaves them out. Docs: docs/hook-protocol.md "Native fronts".
+native_state=""
+if [[ -n "${HOOK_FIXTURES_NATIVE:-}" ]]; then
+  native_bin="$(cd "$(dirname "$HOOK_FIXTURES_NATIVE")" && pwd)/$(basename "$HOOK_FIXTURES_NATIVE")"
+  if [[ ! -x "$native_bin" ]]; then
+    echo "Hook fixture tests: HOOK_FIXTURES_NATIVE is not a program: $HOOK_FIXTURES_NATIVE" >&2
+    exit 1
+  fi
+  native_state="$fixture_log_dir/native-state"
+  native_root="$fixture_log_dir/native-tree"
+  mkdir -p "$native_state" "$native_root/hooks/checks"
+  # The scratch tree links to the real one, except for hooks/checks.
+  for entry in "$repo_root"/* "$repo_root"/.[!.]*; do
+    [[ ! -e "$entry" || "${entry##*/}" == hooks ]] || ln -s "$entry" "$native_root/${entry##*/}"
+  done
+  for entry in "$repo_root"/hooks/*; do
+    [[ "${entry##*/}" == checks ]] || ln -s "$entry" "$native_root/hooks/${entry##*/}"
+  done
+  for entry in "$repo_root"/hooks/checks/*; do
+    name="${entry##*/}"
+    case "$name" in
+      *.test.sh) cp "$entry" "$native_root/hooks/checks/$name" ;;
+      *.sh)
+        # The shim ends at its `exec` line. The text of the hook script comes
+        # after it for a fixture that reads that text; bash never runs it there.
+        {
+          # shellcheck disable=SC2016 # the shim expands $BASH and $@, not this script
+          printf '#!/bin/bash\nexec "$BASH" %q %q %q %q "$@"\n' \
+            "$repo_root/scripts/hook-native-parity.sh" "$native_bin" "$entry" "$native_state"
+          cat "$entry"
+        } >"$native_root/hooks/checks/$name"
+        chmod +x "$native_root/hooks/checks/$name"
+        ;;
+      *) ln -s "$entry" "$native_root/hooks/checks/$name" ;;
+    esac
+  done
+  fixtures="$(printf '%s\n' "$fixtures" | while IFS= read -r f; do
+    case "$f" in "$repo_root"/hooks/checks/*) printf '%s\n' "$native_root/hooks/checks/${f##*/}" ;; esac
+  done)"
+  if [[ -z "$fixtures" ]]; then
+    echo "Hook fixture tests: no hooks/checks fixture to run against the native binary" >&2
+    exit 1
+  fi
+fi
+
 echo "Hook fixture tests ($("$fixture_bash" -c 'echo "bash $BASH_VERSION"')):"
 while IFS= read -r fixture; do
   [[ -n "$fixture" ]] || continue
   rel="${fixture#"$repo_root"/}"
+  [[ -z "$native_state" ]] || rel="${fixture#"$native_root"/} (native parity)"
   echo "  → $rel"
   run_fixture "$fixture"
   echo "  ✓ $rel"
 done <<<"$fixtures"
+
+if [[ -n "$native_state" ]]; then
+  events="$(wc -l <"$native_state/events" 2>/dev/null || echo 0)"
+  decided="$(wc -l <"$native_state/decided" 2>/dev/null || echo 0)"
+  differences=0
+  for record in "$native_state"/mismatch.*; do
+    [[ -f "$record" ]] || continue
+    differences=$((differences + 1))
+    echo "  ✗ the native front and the hook script differ:" >&2
+    sed 's/^/      /' "$record" >&2
+  done
+  echo "Native parity: the binary decided $((decided)) of $((events)) hook calls; $differences differ from the hook script"
+  if ((differences > 0)); then
+    exit 1
+  fi
+  # A run in which no front answers proves nothing: the binary or its pins are wrong.
+  if ((decided == 0)) && [[ -z "${HOOK_FIXTURE_FILTER:-}" ]]; then
+    echo "Native parity: no hook call was decided natively" >&2
+    exit 1
+  fi
+fi
 
 echo "Hook fixture tests: all passed"

@@ -56,13 +56,6 @@ step() {
   "$@"
 }
 
-check_changed_task_predictions() {
-  local baseline
-  baseline="$(git show "$base:TASKS.md")"
-  node skill-plugins/workflow/pre-register/scripts/check-preregistration.mjs \
-    TASKS.md --baseline <(printf '%s\n' "$baseline")
-}
-
 # Files that every test or build depends on: only the full gate covers them.
 full_gate_paths='^(package\.json|package-lock\.json|\.npmrc|\.node-version|tsconfig[^/]*\.json|tsup\.config\.ts|vitest[^/]*\.ts|biome\.json|knip\.json)$'
 full="$(grep -E "$full_gate_paths" <<<"$changed" || true)"
@@ -70,7 +63,7 @@ if [[ -n "$full" ]]; then
   echo "verify:changed: these files need the full gate:"
   sed 's/^/  /' <<<"$full"
   if has '^TASKS\.md$'; then
-    step check_changed_task_predictions
+    step bash scripts/check-task-predictions.sh "$base"
   fi
   [[ "$dry_run" == 1 ]] && exit 0
   exec npm run verify
@@ -184,7 +177,7 @@ step git diff --check "$base"
 if [[ -e TASKS.md ]]; then
   step npx --yes @tasks-md/lint@0.10.2 --require-prereg TASKS.md
   if has '^TASKS\.md$'; then
-    step check_changed_task_predictions
+    step bash scripts/check-task-predictions.sh "$base"
   fi
 fi
 step node scripts/lint-tasks-stability.mjs TASKS.md

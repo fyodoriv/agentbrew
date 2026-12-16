@@ -292,7 +292,7 @@ describe("fix", () => {
     expect(syncCallTimes[0]).toBe(3);
   });
 
-  it("calls syncInstructions before syncRules to preserve the managed section", async () => {
+  it("calls syncRules before syncInstructions, as sync does (#1426)", async () => {
     mockLoadState.mockReturnValue(makeState());
 
     const callOrder: string[] = [];
@@ -310,7 +310,7 @@ describe("fix", () => {
     const rulesIndex = callOrder.indexOf("syncRules");
     expect(instructionsIndex).toBeGreaterThanOrEqual(0);
     expect(rulesIndex).toBeGreaterThanOrEqual(0);
-    expect(instructionsIndex).toBeLessThan(rulesIndex);
+    expect(rulesIndex).toBeLessThan(instructionsIndex);
   });
 
   it("leaves the shared-rules dedupe to syncRules (one pass per fix)", async () => {

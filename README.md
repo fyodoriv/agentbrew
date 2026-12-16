@@ -575,11 +575,25 @@ and source directories for the modules you select. Select `skills` to update
 tracked skill sources. Select `mcp` to register managed memory.
 
 For example, `agentbrew sync --only commands` leaves the native Claude
-marketplace unchanged. A selection that includes hooks, MCP, or rules
-refreshes the complete native marketplace when plugins are installed.
-When a valid lock records zero installed plugins, the selection leaves
-native marketplace cleanup to a full sync. Every live sync refreshes
-the privacy redaction patterns.
+marketplace unchanged. On macOS and Linux, ordinary sync refreshes
+privacy redaction patterns before publishing selected plugin output.
+
+- `--only hooks` deploys declared plugin hooks and scripts.
+- `--only rules` adds the SessionStart handler for plugin rules.
+- `--only mcp` deploys plugin server entries and launchers.
+
+You can combine these names. A selection leaves plugin activation and
+unrelated output alone. Run `agentbrew sync` without a selection to
+register and enable new plugins, clean up stale output, or establish
+verified output receipts for an older marketplace. Full sync respects
+explicitly disabled plugins. Other platforms require a full sync for
+native plugin output.
+
+On macOS and Linux, sync and plugin changes share a publication lock.
+If a writer is active, wait for it to finish. If a run was interrupted,
+check `agentbrew status --json` for `nativePublication` and verify the
+prior output before recovery. Agentbrew preserves the record and
+refuses further publication while it exists.
 
 When an Agentfile is in effect (`--agentfile`, the global Agentfile, or a project Agentfile), the Agentfile decides the skill set. A plain `sync` installs the catalog recommended set only on a machine with no Agentfile; an Agentfile asks for it with `recommended: true`. A skill you remove from the Agentfile is pruned from its source on the next sync that includes skills.
 
@@ -753,6 +767,8 @@ agentbrew status --ci --ignore-session-env  # for health checks run by an agent
 **Agent-session env.** `env-hygiene` drift flags vars such as `CLAUDECODE` that leak into child agent sessions. An agent session (for example Claude Code) sets `CLAUDECODE` in its own child processes. So when an agent runs `agentbrew status`, `CLAUDECODE` is in the process env, but that is not machine drift. If the caller is an agent session (`CLAUDECODE` set and no tty), or you pass `--ignore-session-env`, status prints it as a `warning:` line and does not count it as drift. If a shell startup file (`~/.zshrc`, `~/.zprofile`, `~/.bashrc`, and similar) exports `CLAUDECODE`, it is still drift: that file leaks the var into every session.
 
 Every drift item ends with its fix (`— fix: <command>`). Each command run, sync, scheduled repair, and error also adds one content-free line to `~/.local/share/agentbrew/logs/events.jsonl` (`AGENTBREW_EVENTS=0` turns it off; the file is cut to its newest 1 MiB when it passes 2 MiB). These lines feed the anonymous [telemetry](#telemetry). See [`docs/observability.md`](docs/observability.md).
+
+**Instructions drift.** `instructions out of date` means the block between the `agentbrew:instructions` markers differs from what the next sync writes. The sync drops template sections whose headings your managed rules already have, including Agentfile rule layers. Status compares against that same text. `agentbrew sync` and `agentbrew status --fix` both deploy rules before instructions, so one pass clears this drift. An edit inside the block stays drift until the next sync.
 
 When the global CLI runs from a git checkout (for example after `npm link`), `agentbrew status` also checks that its `dist/` is current. Each build writes `dist/build-info.json` with the commit it came from. If the checkout later moved to a commit that changes `src/`, `templates/`, `package.json`, `package-lock.json`, or `tsup.config.ts`, status reports `CLI build: stale` with the rebuild command. `agentbrew sync` prints the same warning before its status line or any sync work. Sync help and invalid options do not run that status check. The warning needs a build that includes this check; rebuild an older CLI once to enable it. `agentbrew status --fix` rebuilds inside a Git checkout.
 

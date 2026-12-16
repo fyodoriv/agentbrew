@@ -172,6 +172,16 @@ Then run `agentbrew sync`. The source repo owns the skill files — agentbrew ju
 
 **Rule**: Never have both repos write to the same target path.
 
+## Claude marketplace ownership
+
+`src/plugins/claude-native.ts` builds the full marketplace.
+`src/plugins/claude-native-selected.ts` checks signed inputs and output
+receipts before a scoped repair. Hooks own declared hook groups and
+scripts. Rules own the generated SessionStart handler in the same JSON
+file. MCP owns server entries and launchers. The index and plugin
+metadata identify the shared source. A selected repair must leave
+activation settings and unrelated files alone.
+
 ## Codex native output
 
 MCP, rules, and skills sync also use existing Orca directories on macOS.

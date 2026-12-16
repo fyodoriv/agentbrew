@@ -298,7 +298,7 @@ async function runPreparedSync(options: SyncCommandOptions, agentfileBaseDir?: s
   }
 
   const syncModules = options.only === undefined ? undefined : modules.map(({ name }) => name);
-  if (!options.dryRun) await emitNativePluginOutput(syncModules);
+  if (!options.dryRun && !(await emitNativePluginOutput(syncModules))) return false;
   await handleSyncFirstRun(options);
 
   const installAgentfileItems = shouldInstallAgentfileItems(options.only);
@@ -410,18 +410,23 @@ async function refuseSyncOnLockDrift(): Promise<boolean> {
 }
 
 /** Publish the native marketplace when needed. Keep redaction current for every live sync. */
-async function emitNativePluginOutput(syncModules?: readonly string[]): Promise<void> {
+async function emitNativePluginOutput(syncModules?: readonly string[]): Promise<boolean> {
   try {
-    if (!syncModules || syncModules.some((name) => name === "hooks" || name === "mcp" || name === "rules")) {
-      const { emitClaudeNative } = await import("./plugins/claude-native.js");
-      if (syncModules) emitClaudeNative({ skipEmptyPublication: true });
-      else emitClaudeNative();
-    }
     const { writeRedactPatterns } = await import("./plugins/leak-audit.js");
-    writeRedactPatterns();
+    const modules = syncModules?.filter((name) => name === "hooks" || name === "mcp" || name === "rules");
+    if (modules?.length === 0) {
+      writeRedactPatterns();
+    } else {
+      const { emitClaudeNative } = await import("./plugins/claude-native.js");
+      emitClaudeNative(
+        modules ? { modules, prepare: writeRedactPatterns } : { certifyFullOutput: true, prepare: writeRedactPatterns },
+      );
+    }
+    return true;
   } catch (e) {
     console.error(`✗ Native Claude Code plugin output failed: ${e instanceof Error ? e.message : String(e)}`);
     process.exitCode = 1;
+    return false;
   }
 }
 

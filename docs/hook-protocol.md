@@ -439,7 +439,24 @@ contract, each judge's rubric (its file up to `## Calibration`), and the
 LF line endings and trailing spaces and end-of-file blank lines cut), so any
 other edit by any tool, a space inside a line included, makes the verdicts
 stale, while a trailing-space edit or a commit keeps the state (judging it
-again is a re-roll). Each judge call's prompt must equal the
+again is a re-roll).
+
+Changing a comment can make a verdict stale without fixing the work.
+The Stop hook also compares the code in the current round with earlier
+rounds of the same goal. If the code matches a failed round, the hook
+reports its lowest score and blocks a claim of success. Fix the work
+before spending another round. The same score limits and overseer
+adjustments apply to both rounds.
+
+The `gs3-` token starts with a code hash and ends with the full state hash.
+The code hash skips `//` and `/* … */` comments and unquoted whitespace in
+C-like sources such as TypeScript and Rust. In shell and plain text it
+skips `#` comments and blank lines, trims indentation and keeps spaces
+between arguments. Markdown headings and shebangs still count. This is a
+text comparison. It can misread multiline strings and significant indentation.
+Older tokens have no code hash to compare.
+
+Each judge call's prompt must equal the
 output of `hooks/lib/goal-judge-prompt.sh <contract> <id>` (no added text)
 and must leave `subagent_type` out or set it to `general-purpose` (no
 fork, no custom agent type); the prompt embeds the rubric, so judges never read the
@@ -505,7 +522,21 @@ score. Judge files must meet a rubric floor (`Field:`, `Applies:`,
 that steers the judge, and a `Rubric <sha>: <defect>` calibration line for
 the current rubric once the file has notes; after a scored round that line
 must cite the state token of an earlier score line). Each Stop parses the
-transcript once with jq (the `/goal` row comes from grep-selected lines). While a judge with its exact official prompt
+transcript once with jq (the `/goal` row comes from grep-selected lines).
+Session-scope caches beside the contract keep a Stop fast on a large
+transcript (issue #1409): `<session>.statecache-*` keeps each judged file's
+normalized hash with its size, mtime, ctime, inode, and mode, so only edited
+files are read again (a file written less than `RUN_GOAL_STATE_RACY` (2)
+seconds before it was read is not cached); `<session>.floorcache` keeps the
+judge files that met the rubric floor, keyed by their content, the score
+history, and the bar; `<session>.canoncache` keeps the canonical judge
+prompts, keyed by every file the prompt script reads; and
+`<session>.rowscache` keeps the jq rows with the transcript size read. The
+transcript only grows, so the next Stop reuses those rows when the 4 KB
+before that size are unchanged and the new bytes hold no judge, overseer,
+`/goal`, notification, SendMessage, agent-id, or tool-use text; it then
+reads only the runner's model from them. Each cache gives the same result
+as none. Delete them to force a full check. While a judge with its exact official prompt
 runs in the background it allows up to 10 times and rewrites a met result
 line to `in progress (waiting on N judge(s) ...)`; if it cannot rewrite it,
 it blocks. A failed counter write never turns a block into an allow. After five blocks it rewrites the result to

@@ -25,6 +25,8 @@
 #   analyze      aider, its own `--show-prompts` holds every line of the skill
 #   mcp          Kimi Code reports enabled global memory through its local API.
 #                Other clients show memory enabled or connected in `mcp list`.
+#                A fail names one fixed reason (command failed, timed out, no
+#                memory row, not connected) and never quotes server output.
 #                Orca runs Claude Code and Codex, so it needs both.
 #                aider has no MCP client, so it fails with the reason.
 #   guard-hooks  scripts/agent-guard-check.sh passes for the agent
@@ -188,14 +190,30 @@ check_skills() { # agent
   esac
 }
 
-mcp_memory_on() { # cli -> 0 when its own `mcp list` shows memory enabled or connected
-  local out
-  out="$(run_cmd "$1" mcp list)" || return 1
+# 0 when the CLI's own `mcp list` shows memory enabled or connected. Otherwise
+# it prints one of four fixed reasons: the command failed, timed out, lists no
+# memory row, or shows the row not connected. A reason never quotes the output,
+# which can hold server endpoints.
+mcp_memory_on() { # cli
+  local out rc row
+  out="$(run_cmd "$1" mcp list)"; rc=$?
+  # perl's alarm ends the command with SIGALRM: exit 128 + 14.
+  [ "$rc" -ne 142 ] || { echo "\`$1 mcp list\` timed out after ${CHECK_TIMEOUT}s"; return 1; }
+  [ "$rc" -eq 0 ] || { echo "\`$1 mcp list\` failed with exit $rc"; return 1; }
   if [ "$1" = openhands ]; then
-    grep -qE '^[[:space:]]*• memory \[✓ enabled\][[:space:]]*$' <<<"$out"
-    return
+    row="$(grep -E '^[[:space:]]*• memory \[' <<<"$out")"
+  else
+    row="$(grep -iE '^[^[:alnum:]]*memory[: ]' <<<"$out")"
   fi
-  grep -iE '^[^[:alnum:]]*memory[: ]' <<<"$out" | grep -qiE 'connected|enabled'
+  [ -n "$row" ] || { echo "\`$1 mcp list\` lists no memory server"; return 1; }
+  if [ "$1" = openhands ]; then
+    grep -qE '^[[:space:]]*• memory \[✓ enabled\][[:space:]]*$' <<<"$row" && return 0
+  else
+    # Whole words only: "disconnected" and "not connected" stay red.
+    grep -iE '(^|[^[:alpha:]])(connected|enabled)([^[:alpha:]]|$)' <<<"$row" \
+      | grep -qviE 'not (connected|enabled)' && return 0
+  fi
+  echo "\`$1 mcp list\` shows the memory server not connected or enabled"; return 1
 }
 
 check_mcp() { # agent
@@ -206,11 +224,12 @@ check_mcp() { # agent
         else echo "Kimi MCP API unavailable"; fi
         return 1
       } ;;
-    claude-code | codex | opencode | openhands)
-      mcp_memory_on "$(agent_cli "$1")" || { echo "its mcp list does not show the memory server enabled"; return 1; } ;;
+    claude-code | codex | opencode | openhands) mcp_memory_on "$(agent_cli "$1")" ;;
     orca)
-      mcp_memory_on claude && mcp_memory_on codex \
-        || { echo "Claude Code or Codex, which Orca runs, does not show the memory server"; return 1; } ;;
+      local cli why
+      for cli in claude codex; do
+        why="$(mcp_memory_on "$cli")" || { echo "Orca runs $cli, and $why"; return 1; }
+      done ;;
     aider) check_aider_mcp ;;
     *) echo "no MCP check for this agent yet"; return 1 ;;
   esac

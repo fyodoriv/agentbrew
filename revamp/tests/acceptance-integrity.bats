@@ -6081,6 +6081,43 @@ SH
   done
 }
 
+@test "agent check: OpenCode memory failures name distinct reasons and keep endpoints out of evidence" {
+  local rev ev mode reasons=()
+  rev="$(git -C "$AGENTBREW" rev-parse HEAD)"
+  ev="$T/home/.local/state/revamp/agent-matrix/opencode-$REVAMP_TODAY.txt"
+  printf 'env\tresult\tdate\trevision\tevidence\n' >"$REVAMP_AGENT_MATRIX"
+  export REVAMP_AGENT_TOOLS="$T/tools" REVAMP_AGENT_CHECK_TIMEOUT=2
+  echo mcp >"$REVAMP_AGENT_TOOLS"
+  # The rows look like `opencode mcp list`: icon, name, status, then the endpoint.
+  stub opencode <<'SH'
+[ "$1" != --version ] || { echo 1.0; exit 0; }
+[ "$*" = "mcp list" ] || exit 1
+url=http://127.0.0.1:4321/fixture-endpoint
+case "$MODE" in
+  command-failure) echo "Error: $url refused the connection" >&2; exit 3 ;;
+  timeout) exec sleep 10 ;;
+  missing-row) echo "●  ✓ memory-other connected"; echo "    $url" ;;
+  disconnected) echo "●  ✗ memory disconnected"; echo "    $url" ;;
+  connected) echo "●  ✓ memory connected"; echo "    $url" ;;
+esac
+SH
+  for mode in command-failure timeout missing-row disconnected; do
+    MODE="$mode" run bash "$REAL_DIR/agent-check.sh" --revision "$rev" opencode
+    [ "$status" -eq 1 ]
+    grep -qxF "revamp-tool-check: opencode mcp $rev fail" "$ev"
+    [ "$(grep -cE '127\.0\.0\.1|fixture-endpoint|refused' "$ev")" = 0 ]
+    reasons+=("$(grep '^why: mcp ' "$ev")")
+  done
+  [[ "${reasons[0]}" == *"exit 3"* ]]
+  [[ "${reasons[1]}" == *"timed out after 2s"* ]]
+  [[ "${reasons[2]}" == *"lists no memory server"* ]]
+  [[ "${reasons[3]}" == *"not connected or enabled"* ]]
+  [ "$(printf '%s\n' "${reasons[@]}" | sort -u | wc -l | tr -d ' ')" = 4 ]
+  MODE=connected run bash "$REAL_DIR/agent-check.sh" --revision "$rev" opencode
+  [ "$status" -eq 0 ]
+  grep -qxF "revamp-tool-check: opencode mcp $rev pass" "$ev"
+}
+
 @test "agent check: Kimi needs an enabled global memory entry from its own API" {
   local rev ev mode
   rev="$(git -C "$AGENTBREW" rev-parse HEAD)"

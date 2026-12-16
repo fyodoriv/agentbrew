@@ -3,6 +3,7 @@ import { join } from "node:path";
 import chalk from "chalk";
 import { sync as writeFileAtomicSync } from "write-file-atomic";
 import { addToAgentfile, globalAgentfileDir } from "../agentfile.js";
+import { cliError } from "../core/cli-error.js";
 import { buildMcpmClientList } from "../core/mcp-agent-map.js";
 import { extractEnvVars, isEnvVarResolved } from "../mcp/mcp-setup.js";
 import { getSetupInstructions } from "../mcp/mcp-status.js";
@@ -525,7 +526,10 @@ export async function installCliTool(tool: CatalogCliTool): Promise<void> {
 
   const sourceDir = resolveCliCommandsDir(tool.name);
   if (!sourceDir) {
-    console.error(chalk.yellow(`  Command files not found for '${tool.name}'.`));
+    cliError(
+      `  Command files not found for '${tool.name}'.`,
+      "Reinstall agentbrew, or check that the catalog or overlay listing this tool ships its command folder.",
+    );
     return;
   }
 

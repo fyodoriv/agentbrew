@@ -163,6 +163,18 @@ check "sed e flag with an ampersand still blocked" 2 "sed 's/x/sleep 9 \&/e' f" 
 check "assignment prefix to a command still blocked" 2 "EDITOR='x &' git commit" false
 check "bash -c with a quoted detach still blocked" 2 "bash -c \"sleep 9 &\"" false
 check "bare sleep detach still blocked" 2 "sleep 100 &" false
+# Quoted data in unfamiliar commands and substitutions (#1994).
+check "browser query string" 0 'agent-browser open "https://example.com/search?q=a&page=2"' false
+check "query string inside substitution" 0 'x=$(curl -s "https://e.example.com/?a=1&b=2")' false
+check "attached awk separator" 0 "awk -F'&' '{print \$1}' f" false
+check "script argument" 0 'npx tsx s.ts "a & b"' false
+check "redirect and quoted pipeline argument" 0 'cmd 2>&1 | grep "a & b"' false
+check "unknown program with attached option" 0 "my-tool --query='a&b'" false
+check "real detach after a quoted query" 2 'my-tool "a&b" &' false
+check "detach inside substitution" 2 'x=$(my-tool "a&b" &)' false
+check "shell inside substitution" 2 "x=\$(bash -c 'sleep 1 &')" false
+check "node executes a command" 2 "node -e 'require(\"child_process\").exec(\"sleep 1 &\")'" false
+check "shell in a pipeline" 2 "my-tool 'a&b' | sh -c 'sleep 1 &'" false
 # A cat heredoc that writes a text file (a PR body) is text, even with code
 # spans in it or a script run next to it (#1831). A body that can run code,
 # a file a later command runs, and a heredoc piped on stay code.

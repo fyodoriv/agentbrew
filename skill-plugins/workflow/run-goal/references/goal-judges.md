@@ -341,13 +341,18 @@ excuse a met claim.
 ```
 GOAL-OVERSEER-VERDICT
 State: <state token>
+Blockers: <number of high-severity blockers listed; 0 when none>
 Ruling <judge id>: <0-10>/10 - <one-line reason>
 ```
 
    One Ruling line per judge. The hook uses each ruling as that judge's
    effective score, moved at most 2 points from the judge's own score. A
-   round with no overseer, an edited overseer prompt, a second overseer on
-   one state, or an overseer on an expensive model cannot pass. Follow
+   `Blockers:` count above 0, or no `Blockers:` line, blocks the round
+   whatever the rulings. Run the overseer on a cheap Agent family no judge
+   used when one is free (with a Codex judge and Sonnet judges, use `haiku`).
+   A round with no overseer, an edited overseer prompt, a second overseer on
+   one state, an overseer on an expensive model, or an overseer on a judge's
+   family while another is free cannot pass. Follow
    [the iteration steps](#3-iterate-the-work) before fixing a blocker.
 5. **Focused re-judge.** When only one judge is under the bar, check its
    path to a passing score first. Fix the confirmed blockers and re-judge

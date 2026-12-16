@@ -681,6 +681,12 @@ paths in each Bash `git add`, including chained commands and Git options
 such as `-C` and `-c`. The hook allows favicons, fixtures, storyshots,
 snapshots and Playwright `__screenshots__` baselines.
 
+Quote paths that contain spaces. The hook treats each quoted path as one
+argument. It ignores image names in commit messages and PR descriptions,
+including examples in heredoc bodies. It still checks later `git add` commands.
+Use a quoted delimiter such as `<<'BODY'` for literal text. With an unquoted
+delimiter, the hook also checks simple command substitutions in the body.
+
 For directories and whole-tree adds, the hook uses `git ls-files` to check
 modified and untracked paths without changing the index. It skips deletions,
 respects ignore rules unless forced, and checks only tracked changes for

@@ -8,7 +8,9 @@ import sys
 
 # Skip quoted and escaped text before looking for command boundaries.
 SHELL = re.compile(
-    r"""'[^']*'|"(?:\\.|[^"\\])*"|\\.|(?P<end>(?:^|(?<=[\s;&|()]))\#[^\n]*|[;&|()\n])""",
+    r"""'[^']*'|"(?:\\.|[^"\\])*"|\\."""
+    r"""|(?<!<)<<(?P<tabs>-?)[ \t]*(?P<delimiter>'[^']*'|"(?:\\.|[^"\\])*"|\\?[\w.-]+)(?=$|[\s;&|()<>])"""
+    r"""|(?P<end>(?:^|(?<=[\s;&|()]))\#[^\n]*|[;&|()\n])""",
     re.DOTALL,
 )
 GIT_VALUES = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"}
@@ -132,7 +134,7 @@ def blocked_image(cwd, args):
     flags = set()
     options = True
     for word in args:
-        if word in ("<", ">", ">>", "<<"):
+        if word in ("<", ">", ">>", "<<", "<<<"):
             next(args, None)
         elif options and word == "--":
             options = False
@@ -163,13 +165,41 @@ def blocked_image(cwd, args):
     return next((path for path in files if screenshot(path)), None)
 
 
-def blocked(source, cwd, mode):
-    start = 0
-    for match in SHELL.finditer(source + "\n"):
+def segments(source, skip_heredocs):
+    pending = []
+    start = pos = 0
+    while True:
+        match = SHELL.search(source, pos)
+        if not match:
+            return
+        pos = match.end()
+        if skip_heredocs and match["delimiter"] is not None:
+            delimiter = shlex.split(match["delimiter"])[0]
+            pending.append((match["tabs"], delimiter, delimiter == match["delimiter"]))
         if match["end"] is None:
             continue
-        segment = source[start:match.start()].replace("\\\n", "")
-        start = match.end()
+        yield source[start:match.start()].replace("\\\n", "")
+        # Bodies start after the entire command line, in redirection order.
+        # Resume scanning past each delimiter so quotes in data cannot
+        # consume a later command. Leave unmatched markers alone.
+        if match["end"] == "\n" and pending:
+            for tabs, delimiter, expands in pending:
+                prefix = r"^\t*" if tabs else "^"
+                end = re.compile(prefix + re.escape(delimiter) + "\n", re.M).search(source, pos)
+                if not end:
+                    break
+                # An unquoted delimiter still permits command substitution.
+                if expands:
+                    substitutions = r"(?<!\\)(?:\$\(([^()]*)\)|`([^`]*)`)"
+                    for sub in re.finditer(substitutions, source[pos:end.start()]):
+                        yield from segments(sub[sub.lastindex] + "\n", False)
+                pos = end.end()
+            pending.clear()
+        start = pos
+
+
+def blocked(source, cwd, mode):
+    for segment in segments(source + "\n", mode == "--screenshots"):
         if "git" not in segment:
             continue
         lexer = shlex.shlex(segment, posix=True, punctuation_chars="<>")

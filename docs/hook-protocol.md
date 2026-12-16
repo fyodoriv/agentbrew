@@ -923,6 +923,43 @@ chat-channel setting are not covered yet (#822).
 Use `HOOK_BYPASS_REVIEW_ASK_REMINDER=1` to bypass it.
 Enable it in the hooks overlay `enabled:` list.
 
+## PR body files in a shared temp folder
+
+Every agent session on a machine shares one temp folder. In the agent
+sandbox, `$TMPDIR` is `/tmp/claude-<uid>` for all of them. In 2026-12 two
+sessions each wrote `$TMPDIR/pr-body.md`, and one PR got the other session's
+body and prediction (#2006).
+
+`gh-pr-body-file-shared-tmp` (PreToolUse on Bash) blocks a `gh pr create` or
+`gh pr edit` that reads its body from a fixed name in a shared temp folder.
+It reads the path from `--body-file`, `-F` and `--body "$(cat <path>)"`, and
+from a variable that the same command sets.
+
+- **Shared temp folders:** `$TMPDIR` (the hook's own value, or `/tmp`),
+  `/tmp`, `/var/tmp` and the macOS per-user `/var/folders/*/*/T`, with or
+  without `/private`.
+- **Blocked:** a path below one of them in which no part looks unique, such
+  as `$TMPDIR/pr-body.md`, `/tmp/pr-body-12.md` or `$TMPDIR/pr-12/body.md`.
+- **Allowed:** a path with a unique part: a `mktemp` name
+  (`pr-body.a8Fk2Qx1`), a `mktemp -d` folder, or the session scratchpad
+  (its path holds the session id). A part looks unique when it has 6 or more
+  letters and digits in a row that mix digits with letters, or upper case
+  with lower case.
+- **Also allowed:** a path outside the temp folders, a relative path, stdin
+  (`-`), and a path the hook cannot read: a variable set in another call, or
+  any other expansion such as `$(mktemp)` or `$$`.
+
+The block names the fix: `body="$(mktemp "${TMPDIR:-/tmp}/pr-body.XXXXXXXX")"`,
+then `--body-file "$body"`. Give `mktemp` the template: on macOS a bare
+`mktemp` writes to the per-user temp folder, which the agent sandbox denies.
+
+Known limits: it catches mistakes, not evasion. A fixed name with a long run
+of mixed letters and digits (`prbody2006.md`) passes. `-F` counts only when
+no `;`, `&` or `|` stands between `gh pr` and the flag. Other commands that
+read a body file (`gh pr comment`, `gh issue create`) are not covered.
+Use `HOOK_BYPASS_GH_PR_BODY_FILE_SHARED_TMP=1` to bypass it.
+Enable it in the hooks overlay `enabled:` list.
+
 ## Cross-workspace publishing
 
 The opt-in hook `no-cross-workspace-publish` blocks three commands before the

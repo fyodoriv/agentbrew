@@ -62,6 +62,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `gh-pr-body-file-shared-tmp`, an opt-in PreToolUse hook for Claude Code and
+  Codex. It blocks a `gh pr create` or `gh pr edit` that reads its body from
+  a fixed name in a temp folder every session shares, such as
+  `$TMPDIR/pr-body.md`: another session can overwrite that file. The block
+  names `mktemp` and the session scratchpad (#2006).
 - `review-ask-reminder`, an opt-in PostToolUse hook for Claude Code. After a
   plain `gh pr edit <n> --add-reviewer <login>` call, it reminds the agent to
   check the request and draft the chat review ask. It never sends a message

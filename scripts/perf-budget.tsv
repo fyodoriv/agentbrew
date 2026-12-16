@@ -22,6 +22,7 @@ hook-no-home-crawl	200	bash hooks/checks/no-home-crawl.sh	{"hook_event_name":"Pr
 hook-poll-loop-hint	200	bash hooks/checks/poll-loop-hint.sh	{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git status"},"cwd":"/tmp","session_id":"perf-gate","tool_use_id":"perf-gate"}
 hook-review-ask-reminder	200	bash hooks/checks/review-ask-reminder.sh	{"hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"command":"git status"},"tool_response":{"stdout":"","stderr":"","interrupted":false},"cwd":"/tmp","session_id":"perf-gate","tool_use_id":"perf-gate"}
 hook-pr-body-docs	200	bash hooks/checks/gh-pr-body-requires-docs.sh	{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git status"},"cwd":"/tmp","session_id":"perf-gate","tool_use_id":"perf-gate"}
+hook-pr-body-file-tmp	200	bash hooks/checks/gh-pr-body-file-shared-tmp.sh	{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git status"},"cwd":"/tmp","session_id":"perf-gate","tool_use_id":"perf-gate"}
 
 # Runtime paths: the gate times the commands only when the diff touches one.
 # A test file (*.test.ts, *.test.sh) never counts.

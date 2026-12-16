@@ -59,10 +59,12 @@ if [ -n "$VIOLATIONS" ]; then
   ERRORS=$((ERRORS + 1))
 fi
 
-# 4b. Ban `printf|echo ... | grep -q` in hook fixtures (*.test.sh) too. Under
-# pipefail, stock macOS grep exits at the first match and printf gets SIGPIPE
-# even on small multi-line text, so the assert fails only off a developer PATH.
-VIOLATIONS=$(grep -rnE '(printf|echo)[[:space:]][^|]*\|[[:space:]]*grep[[:space:]]+-[A-Za-z]*q' hooks --include='*.test.sh' \
+# 4b. Ban `printf|echo ... | grep -q` in hook fixtures (*.test.sh) too, with
+# -q anywhere in the flags or as --quiet. Under pipefail, stock macOS grep
+# exits at the first match; text over PIPE_BUF (512 bytes) reaches the pipe in
+# more than one write, so printf can get SIGPIPE and the assert reads "no
+# match" (#2096, #2143). docs/hook-protocol.md "Timing and safety".
+VIOLATIONS=$(grep -rnE '(printf|echo)[[:space:]][^|]*\|[[:space:]]*grep([[:space:]]+-[A-Za-z]+)*[[:space:]]+(-[A-Za-z]*q|--quiet)' hooks --include='*.test.sh' \
   | grep -vE '^[^:]+:[0-9]+:[[:space:]]*#' \
   || true)
 

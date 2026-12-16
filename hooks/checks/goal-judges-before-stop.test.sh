@@ -801,7 +801,7 @@ expect "a deleted contract with a not-met retro allows" 0 "$(run cdel)"
 expect "no contract after /goal clear allows" 0 "$(run cdel2)"
 : >"$ROOT/cdel3.jsonl"; new_goal_row cdel3 "ship it"; mkdir -p "$ROOT/work-cdel3"
 printf 'Done when\nMetric\nPivot\nJudges: ja, jb, jc\nJudged paths: %s\n' "$ROOT/work-cdel3" >"$RUN_GOAL_STATE_DIR/cdel3.contract.md"
-check "a Stop with no result line says to write in progress" bash -c "printf '%s' \"\$1\" | grep -F -q 'write Goal result: in progress'" _ "$(run_out cdel3)"
+check "a Stop with no result line says to write in progress" bash -c "grep -F -q 'write Goal result: in progress' <<<\"\$1\"" _ "$(run_out cdel3)"
 
 goal ownok "Goal result: met (3/3 met)"; new_goal_row ownok "make the export fast"
 printf 'make the export fast\n' >"$RUN_GOAL_STATE_DIR/ownok.owner.md"; panel ownok 9 9 9

@@ -32,6 +32,7 @@ mkdir -p "$TMP/bin"
 cat > "$TMP/bin/gh" <<'EOF'
 #!/bin/bash
 printf '%s\n' "$*" >> "${MOCK_GH_ARGS:-/dev/null}"
+[ -z "${MOCK_GH_SLEEP:-}" ] || exec sleep "$MOCK_GH_SLEEP"
 printf '%s' "${MOCK_GH_OUTPUT:-}"
 EOF
 cat > "$TMP/bin/timeout" <<'EOF'
@@ -114,6 +115,28 @@ assert_exit_code "Test 10b (no --repo, failing CI, $hook_bash → block)" 2 \
   "$(env -u BASH_ENV -u ENV DOTFILES_DIR="$TMP" PATH="$TMP/bin:$PATH" \
     MOCK_GH_OUTPUT='{"statusCheckRollup":[{"conclusion":"FAILURE"}],"mergeStateStatus":"CLEAN"}' \
     bash -c "printf '%s' '$(stop_input "$T_NOREPO")' | $hook_bash '$SCRIPT' >/dev/null 2>&1; echo \$?" | tail -1)"
+
+# Test 10c: with no timeout or gtimeout on PATH (a Mac without coreutils),
+# the hook still asks gh and blocks a red PR (#2201).
+mkdir -p "$TMP/notimeout"
+IFS=: read -r -a path_dirs <<<"$PATH"
+for dir in "$TMP/bin" "${path_dirs[@]}"; do
+  [ -d "$dir" ] && ln -s "$dir"/* "$TMP/notimeout/" 2>/dev/null
+done
+rm -f "$TMP/notimeout/timeout" "$TMP/notimeout/gtimeout"
+assert_exit_code "Test 10c (no timeout binary, failing CI → block)" 2 \
+  "$(env -u BASH_ENV -u ENV DOTFILES_DIR="$TMP" PATH="$TMP/notimeout" \
+    MOCK_GH_OUTPUT='{"statusCheckRollup":[{"conclusion":"FAILURE"}],"mergeStateStatus":"CLEAN"}' \
+    "$TMP/notimeout/bash" -c "printf '%s' '$(stop_input "$T_READY")' | $hook_bash '$SCRIPT' >/dev/null 2>&1; echo \$?" | tail -1)"
+
+# Test 10d: without a timeout binary, a stalled gh still can't hang the Stop
+# hook: the fallback limit stops it and the hook only warns.
+started=$SECONDS
+assert_exit_code "Test 10d (no timeout binary, stalled gh → warn)" 0 \
+  "$(env -u BASH_ENV -u ENV DOTFILES_DIR="$TMP" PATH="$TMP/notimeout" MOCK_GH_SLEEP=30 \
+    "$TMP/notimeout/bash" -c "printf '%s' '$(stop_input "$T_READY")' | $hook_bash '$SCRIPT' >/dev/null 2>&1; echo \$?" | tail -1)"
+if [ $((SECONDS - started)) -lt 20 ]; then PASS=$((PASS + 1)); else
+  FAIL=$((FAIL + 1)); FAIL_DETAILS+=("Test 10d: stalled gh held the hook for $((SECONDS - started))s"); fi
 
 # Test 11: a merged PR is done, whatever GitHub reports as its merge state.
 assert_exit_code "Test 11 (merged PR → allow)" 0 \

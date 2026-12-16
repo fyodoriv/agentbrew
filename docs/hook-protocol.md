@@ -1218,6 +1218,8 @@ A standalone literal echo, fixed-format print, commit message, or quoted
 text heredoc leaves the prior target in place. The whole command must match.
 An executable suffix, uncertain syntax, or expandable heredoc still follows
 the conservative path.
+The status query has a 5-second limit. It uses `timeout`, then `gtimeout`.
+On a Mac without coreutils, it uses a `perl` alarm, so a red PR still blocks.
 The selected target exists only for that hook invocation. Merged or closed
 PRs pass the readiness check. This is a best-effort status guard, not proof
 that a goal's delivery criteria are met.

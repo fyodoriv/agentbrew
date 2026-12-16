@@ -76,6 +76,8 @@ export interface NativeEntryOptions {
   binary?: string | null;
   /** The folder the binary reads scripts from. Default: the deploy folder. */
   deployDir?: string;
+  /** Report a direct dotfiles fallback once per probe, outside repairable drift. */
+  onDotfilesFallback?: (agent: string, binary: string) => void;
 }
 
 /**
@@ -99,7 +101,10 @@ export function withNativeEntryPoint(
     if (id !== undefined) return { ...hook, command: nativeHookCommand(binary, id) };
     const dotfilesId = dotfilesHookId(hook.command);
     if (dotfilesId === undefined) return hook;
-    dotfilesSupported ??= supportsDotfiles(binary);
+    if (dotfilesSupported === undefined) {
+      dotfilesSupported = supportsDotfiles(binary);
+      if (!dotfilesSupported) options.onDotfilesFallback?.(agentName, binary);
+    }
     return dotfilesSupported ? { ...hook, command: `${shellWord(binary)} run-dotfiles ${dotfilesId}` } : hook;
   });
 }

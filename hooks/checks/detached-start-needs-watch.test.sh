@@ -174,6 +174,9 @@ check "real detach after a quoted query" 2 'my-tool "a&b" &' false
 check "detach inside substitution" 2 'x=$(my-tool "a&b" &)' false
 check "shell inside substitution" 2 "x=\$(bash -c 'sleep 1 &')" false
 check "node executes a command" 2 "node -e 'require(\"child_process\").exec(\"sleep 1 &\")'" false
+check "npx command string" 2 "npx -c 'sleep 1 &'" false
+check "wrapped shell command" 2 "docker exec box sh -c 'sleep 1 &'" false
+check "literal substitution text" 0 "my-tool '\$(a & b)'" false
 check "shell in a pipeline" 2 "my-tool 'a&b' | sh -c 'sleep 1 &'" false
 # A cat heredoc that writes a text file (a PR body) is text, even with code
 # spans in it or a script run next to it (#1831). A body that can run code,

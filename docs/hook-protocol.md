@@ -813,7 +813,14 @@ and loop bodies. For example, `worker & pid=$!; sleep 3 && kill -0 "$pid"`
 checks that the child is still running. A condition can skip the watch.
 Confirm a PID, lock, or log line before reporting that the child started.
 
-Text is not a detach. The hook ignores an `&` in a quoted-tag heredoc fed to
+The hook ignores quoted `&` in ordinary arguments, including query strings in
+`agent-browser open "https://example.com/?a=1&b=2"` and
+`x=$(curl -s "https://example.com/?a=1&b=2")`. It checks the commands inside
+the substitution. It keeps quoted code for runners such as `bash -c`, `eval`
+and `ssh`. If a pipeline feeds a shell, the hook checks the whole pipeline.
+A custom wrapper that runs argument text as shell code can escape detection.
+
+The hook also ignores an `&` in a quoted-tag heredoc fed to
 an interpreter's stdin (`python3 - <<'EOF'`, also `node`, `perl`, `ruby`),
 even when the same call runs another script after it. A heredoc fed to a
 shell, an unquoted tag, and `-c` code stay code.

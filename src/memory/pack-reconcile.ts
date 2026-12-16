@@ -262,21 +262,23 @@ export function discoverPacks(searchPaths: string[]): DiscoveredPack[] {
     const dir = resolve(rawPath);
     const manifestPath = join(dir, "pack.yaml");
     if (!existsSync(manifestPath)) continue;
+    let pack: ReturnType<typeof loadMemoryPackFromDir>;
     try {
-      const pack = loadMemoryPackFromDir(dir);
-      if (seen.has(pack.manifest.id)) continue;
-      seen.add(pack.manifest.id);
-      discovered.push({
-        id: pack.manifest.id,
-        path: dir,
-        title: pack.manifest.title,
-        version: pack.manifest.version,
-        privacy: pack.manifest.privacy,
-        installed: readPackLedger(pack.manifest.id) !== undefined,
-      });
+      pack = loadMemoryPackFromDir(dir);
     } catch {
-      // skip invalid pack dirs
+      continue; // skip invalid pack dirs
     }
+    if (seen.has(pack.manifest.id)) continue;
+    seen.add(pack.manifest.id);
+    discovered.push({
+      id: pack.manifest.id,
+      path: dir,
+      title: pack.manifest.title,
+      version: pack.manifest.version,
+      privacy: pack.manifest.privacy,
+      // Outside the try: a ledger that does not parse must surface, not hide the pack.
+      installed: readPackLedger(pack.manifest.id) !== undefined,
+    });
   }
   return discovered;
 }

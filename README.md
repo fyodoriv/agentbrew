@@ -662,6 +662,10 @@ memory rows, pack ledgers, and stable server metadata.
 Only `memory pack install` and installed pack updates write records.
 Lookups read all pages. Uninstall keeps the ledger until it confirms
 no pack-tagged rows remain.
+Pack ledgers are written atomically, so an interrupted write keeps the old one.
+A ledger that does not parse stops pack commands with an error that names
+the file. Move it aside, then run `agentbrew memory pack install <id>` to
+rebuild it.
 A record that the memory service refuses as similar to another memory is
 reported as `not stored <key> (similar to <hash>)`. It never goes into the
 ledger, and a pack update changes only rows that carry the pack's tags, so

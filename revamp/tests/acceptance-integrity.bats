@@ -1601,6 +1601,29 @@ GOOD_HOOKS='{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command"
   [ "$status" -eq 1 ]; [[ "$output" == *"median is 10 ms"* ]]
 }
 
+@test "S10 calls the bench with the load guard" {
+  hooks_cfg "$GOOD_HOOKS"
+  stub agentbrew-hook <<<'[[ " $* " == *" --max-load 4 "* ]] || exit 1; echo "{\"median_ms\": 3.1, \"load_1m_after\": 2.5}"'
+  run story_S10
+  [ "$status" -eq 0 ]
+}
+
+@test "S10 unavailable evidence: a bench refused for load (exit 75) is incomplete" {
+  hooks_cfg "$GOOD_HOOKS"
+  stub agentbrew-hook <<<'echo "agentbrew-hook bench: the 1-minute load average is 34.50, over --max-load 4" >&2; exit 75'
+  run story_S10
+  [ "$status" -eq 2 ]; [[ "$output" == *"too busy"*"34.50"* ]]
+}
+
+@test "S10 unavailable evidence: load that rose during the bench is incomplete, not red or green" {
+  hooks_cfg "$GOOD_HOOKS"; stub agentbrew-hook <<<'echo "{\"median_ms\": 3.1, \"load_1m_after\": 9.25}"'
+  run story_S10
+  [ "$status" -eq 2 ]; [[ "$output" == *"rose to 9.25"* ]]
+  stub agentbrew-hook <<<'echo "{\"median_ms\": 30, \"load_1m_after\": 9.25}"'
+  run story_S10
+  [ "$status" -eq 2 ]
+}
+
 @test "S10 false success: invalid hook config is not green" {
   hooks_cfg '{"hooks": ['; stub agentbrew-hook <<<'echo "{\"median_ms\": 3.1}"'
   run story_S10

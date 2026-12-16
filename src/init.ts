@@ -53,6 +53,7 @@ const STATE_KEYS_ON_INIT: Record<keyof AgentBrewState, "rebuild" | "keep"> = {
   defaultModel: "keep",
   defaultEffort: "keep",
   modelOverrides: "keep",
+  aiderReadSkills: "keep",
 };
 
 function detectAndSave(previousState?: AgentBrewState): InitResult | undefined {

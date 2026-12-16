@@ -963,7 +963,10 @@ the hook blocks again.
 ## Retry failed calls before stop
 
 `retry-failed-before-stop` (Stop, opt-in) checks the current user turn
-for unresolved tool failures. An explicit `is_error: true` counts for any tool.
+for unresolved tool failures. It uses Python 3 to read message rows backward
+to the latest real prompt. A long run of attachments cannot hide an earlier
+failure in that turn.
+An explicit `is_error: true` counts for any tool.
 Only MCP calls (`mcp__` prefix) also count connection errors reported in
 text alone. A successful Bash search can return a log line that says
 “timed out” without triggering a retry.

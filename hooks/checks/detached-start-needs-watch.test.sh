@@ -16,6 +16,15 @@ check "disown blocked" 2 "node worker.js & disown" false
 check "tracked run_in_background ok" 0 "sidequest gifts refill --for mom" true
 check "tracked bg nohup ok" 0 "nohup scripts/ship.sh" true
 check "detach with kill -0 check ok" 0 "node w.js >l 2>&1 & pid=\$!; sleep 3; kill -0 \$pid && tail -5 l" false
+check "watch after &&" 0 'node w.js >l 2>&1 & pid=$!; sleep 3 && kill -0 $pid && tail -5 l' false
+check "watch in if" 0 'node w.js >l 2>&1 & pid=$!; sleep 3; if kill -0 $pid; then tail -5 l; fi' false
+check "watch in while" 0 'w & while kill -0 $!; do sleep 1; done' false
+check "negated watch in until" 0 'w & until ! pgrep w; do sleep 1; done' false
+check "watch after then" 0 'w & if test -n "$!"; then wait; fi' false
+check "watch after do" 0 'w & for pid in $!; do wait "$pid"; done' false
+check "no watch after &&" 2 'w & sleep 3 && tail -5 l' false
+check "watch words as arguments" 2 'w & sleep 3 && echo if wait' false
+check "commented watch after &&" 2 'w & sleep 3 # && wait' false
 check "detach with wait ok" 0 "a & b & wait" false
 check "&& is not a detach" 0 "pnpm install && pnpm build" false
 check "2>&1 is not a detach" 0 "make test 2>&1 | tail" false

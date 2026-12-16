@@ -424,6 +424,13 @@ never counts as a passed job. It still reads that stderr for TLS and network err
 It still reports the first failed job immediately. If the run stays pending
 until the timeout, the watcher exits with code 124.
 
+If GitHub rate limits a run or PR read (HTTP 403 with a rate-limit message
+or HTTP 429), the watcher retries after 60 seconds, then doubles the wait
+up to 5 minutes. A numeric `Retry-After` in the `gh` error sets the minimum
+wait, even above that cap. A successful read resets the delay. These waits
+count toward `--timeout`. Other read errors still stop the watch after
+three consecutive failures.
+
 When the base keeps moving, run
 `python3 scripts/pr_readiness.py <number> --repo fyodoriv/agentbrew`.
 It merges the latest base into a behind PR and polls its checks again.

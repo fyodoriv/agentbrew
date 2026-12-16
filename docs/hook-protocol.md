@@ -909,7 +909,10 @@ filled in, so a script that loads a key prints the key into the
 transcript. A filter after it cannot take the key back. Debug with
 lengths, exit codes, or the response shape instead. Load a key inside a
 pipe, never into a variable. Quoted or heredoc text that only mentions
-tracing is allowed. Bypass once with `HOOK_BYPASS_NO_SHELL_XTRACE=1`, and
+tracing is allowed. For `sh -c` and variants such as `bash -lc`, the hook
+checks the script argument for tracing. It blocks `bash -c 'set -x; make'`
+and allows `bash -c 'make' && echo "removed set -x"`.
+Bypass once with `HOOK_BYPASS_NO_SHELL_XTRACE=1`, and
 only for a script that reads no secret.
 
 ## Check for a live watch before stop

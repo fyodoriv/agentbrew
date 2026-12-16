@@ -28,6 +28,9 @@ bash -x a"
 check "tracing in script blocked" 2 "bash -c 'set -x; make'"
 check "tracing in second script blocked" 2 "sh -c 'true' && /bin/zsh -lc \"echo hi; set -o xtrace\""
 check "tracing after escaped quotes blocked" 2 'bash -c "echo \"start\"; set -x"'
+check "continued script blocked" 2 "bash -c \\
+  'set -x; make'"
+check "joined script fragments blocked" 2 "bash -c 'echo '\\''hi'\\''; set -x'"
 check "commit after script ok" 0 "bash -c 'npm test' && git commit -m \"fix: drop set -x from ci script\""
 check "search before script ok" 0 "rg -n \"set -x\" scripts/ | sh -c 'wc -l'"
 check "message after login shell ok" 0 "zsh -lc 'agentbrew sync' && echo \"removed set -o xtrace\""

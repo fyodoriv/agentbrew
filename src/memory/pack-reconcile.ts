@@ -87,6 +87,16 @@ export function planPackReconcile(
 
     actions.push({ key: record.key, action: "update", memoryId: remote.id });
   }
+  // Prune what the new version dropped. Delete only rows that carry this
+  // pack's tags; a ledger-only key can point at a user memory, so it only
+  // loses its ledger entry.
+  const packKeys = new Set(pack.records.map((record) => record.key));
+  for (const [key, remote] of existingByKey) {
+    if (!packKeys.has(key)) actions.push({ key, action: "delete", memoryId: remote.id });
+  }
+  for (const key of Object.keys(ledger?.records ?? {})) {
+    if (!packKeys.has(key) && !existingByKey.has(key)) actions.push({ key, action: "delete" });
+  }
   return actions;
 }
 
@@ -197,6 +207,14 @@ async function applyPackRecordActions(
   const nextRecords: Record<string, PackLedgerRecordState> = { ...(ledger?.records ?? {}) };
   const applied: PackReconcileAction[] = [];
   for (const action of actions) {
+    if (action.action === "delete") {
+      // memoryDelete returns false for a row that is already gone and throws
+      // on a real failure, which keeps the old ledger for the next update.
+      if (action.memoryId) await client.memoryDelete(action.memoryId);
+      delete nextRecords[action.key];
+      applied.push(action);
+      continue;
+    }
     const record = pack.records.find((r) => r.key === action.key);
     if (!record) {
       applied.push(action);

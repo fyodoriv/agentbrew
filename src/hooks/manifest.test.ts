@@ -648,6 +648,22 @@ describe("canonical hook manifest", () => {
     }
   });
 
+  it("reads the declared or default bypass variable unless the manifest says none", () => {
+    const repoRoot = resolve(import.meta.dirname, "../..");
+    const { hooks } = resolveManifest(repoRoot, {
+      overlayPath: join(tempRoot(), "missing-overlay.yaml"),
+      requireCanonical: true,
+    });
+    const missing = [];
+    for (const { id, script, bypassEnvVar } of hooks) {
+      if (bypassEnvVar === "none") continue;
+      const name = bypassEnvVar ?? `HOOK_BYPASS_${id.toUpperCase().replaceAll("-", "_")}`;
+      const source = readFileSync(join(repoRoot, "hooks", script), "utf8").replace(/^\s*#.*$/gm, "");
+      if (!new RegExp(`\\$\\{?${name}\\b`).test(source)) missing.push(`${id}: ${name}`);
+    }
+    expect(missing).toEqual([]);
+  });
+
   it("declares a verdict that each script can really emit", () => {
     const repoRoot = resolve(import.meta.dirname, "../..");
     const { resolved: resolvedManifest } = loadManagedHooksFromManifest(repoRoot, "/tmp/deployed-hooks", {

@@ -18,7 +18,7 @@
 #
 # Allowed: `pytest --maxfail=N`, `pytest -x`, `--bail`, `--fail-fast`, `--max-failures`, `bats --abort`
 # (only in the same bats command, as other tools use --abort for other things), or an env var whose
-# name has FAIL_FAST or STORM (a repo's own early stop), and every foreground run.
+# name has FAIL_FAST or STORM (a repo's own early stop), nextest's default, and every foreground run.
 # Allowed CI reads: one-shot `gh pr checks`, `gh run view`, and the watcher itself.
 # Blocked: a background watcher whose limit (`timeout N` wrapper, --timeout, or else the watcher's
 # default) is longer than the tool's background limit (tool_input.timeout, default 1800 s), as the
@@ -46,7 +46,7 @@ CMD="$(json_get "$INPUT" '.tool_input.command')"
 # A full-run CI wait, foreground or background, hides the first failed job until the last job ends.
 WATCHER="$__HOOK_LIB_DIR/ci-watch-fail-fast.sh"
 # Match shell code only, so a commit message or heredoc that names gh run watch is not a wait.
-CODE="$(printf '%s' "$CMD" | perl "$__HOOK_LIB_DIR/shell-code-only.pl" 2>/dev/null)" || CODE="$CMD"
+CODE="$(printf '%s' "$CMD" | perl "$__HOOK_LIB_DIR/shell-code-only.pl" --suite 2>/dev/null)" || CODE="$CMD"
 if ! grep -qE 'ci-watch-fail-fast' <<<"$CODE" &&
   grep -qE '(^|[^[:alnum:]_-])gh[[:space:]]+(run[[:space:]]+watch|pr[[:space:]]+checks([[:space:]]+[^;&|]*)?[[:space:]]--watch)([^[:alnum:]_-]|$)' <<<"$CODE"; then
   verdict_block "$HOOK_ID" "this CI wait returns only when the whole run ends, so a failed job stays unseen for minutes. Use the fail-fast watcher (run_in_background: true, Bash tool timeout 2700000 ms for its default 2700 s limit): bash $WATCHER <run-id|pr-number> --repo OWNER/REPO. It exits on the first failed job with its log lines and never cancels the run. Fix that failure, then run the same command with --rest in the background, with a background timeout at least as long as the watcher's own limit (--timeout, default 2700 s): it waits for the other jobs and lists every failure, so one push fixes them all. It exits 0 only when every check passed."
@@ -83,6 +83,17 @@ fi
 source "$__HOOK_LIB_DIR/test-suite.sh"
 # A limit on a different command does not stop this suite.
 _needs_limit() {
+  # Nextest stops on the first failure unless a profile or option disables it.
+  RE_NEXTEST='(^|[[:space:]/(])cargo[[:blank:]]+nextest([[:space:])]|$)'
+  RE_OPT_OUT='[[:space:]](--no-fail-fast|--nff|--max-fail[=[:space:]]+all)([[:space:])]|$)'
+  RE_PROFILE='(^|[[:space:](])(--profile[=[:space:]]|-P|NEXTEST_PROFILE=)'
+  RE_LIMIT='[[:space:]](--fail-fast|--max-fail[=[:space:]]+[1-9][0-9]*(:wait|:immediate)?)([[:space:])]|$)'
+  if [[ "$1" =~ $RE_NEXTEST ]]; then
+    if [[ "$1" =~ $RE_OPT_OUT || ( "$1" =~ $RE_PROFILE && ! "$1" =~ $RE_LIMIT ) ]]; then
+      verdict_block "$HOOK_ID" "cargo nextest stops on failure by default. Remove --no-fail-fast, --nff or --max-fail=all. With a profile, add --fail-fast or --max-fail=5. To run all tests, use the foreground."
+    fi
+    return 1
+  fi
   if grep -qE -- '(^|[[:space:]])-failfast(=true)?([[:space:]]|$)|--maxfail|(^|[[:space:]])-x([[:space:]]|$)|--exitfirst|--bail|--fail-fast|--max-failures|[A-Z_]*(FAIL_FAST|STORM)[A-Z_]*=' <<<"$1"; then
     return 1
   fi
@@ -92,8 +103,12 @@ _needs_limit() {
   return 0
 }
 
-stripped="$(printf '%s\n' "$CMD" | _strip_text)"
-if ! _has_test_run "$stripped" _needs_limit; then
+# Include code passed to a launcher (for example, bash -c 'npm t').
+if [[ "$CODE" == *-c* || "$CODE" == *eval* || "$CODE" == *'$('* || "$CODE" == *'`'* ]]; then
+  nested="$(printf '%s\n' "$CMD" | _strip_text --nested | perl "$__HOOK_LIB_DIR/shell-code-only.pl" --suite)"
+  CODE+=$'\n'"$nested"
+fi
+if ! _has_test_run "$CODE" _needs_limit; then
   verdict_allow "$HOOK_ID" "no suite without a fail-fast limit"
 fi
 verdict_block "$HOOK_ID" "a background test suite needs a fail-fast limit, or a broken setup fails every test for hours unseen — add --maxfail=50 (pytest), --bail=50 (vitest/jest), --abort (bats), -failfast (Go), --max-failures=1 (Playwright) or the repo's early-stop env var. If the suite has no limit, use hosted CI or run it in the foreground where permitted. On the first failure: fix it, then rerun the suite once with a higher limit to list the rest, and fold them into the same fix."

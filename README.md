@@ -240,6 +240,7 @@ agentbrew install agent-usage-guard       # a Claude Code plugin from the catalo
 agentbrew install verify-everything       # a bundle: a named group of catalog items, installed together
 agentbrew catalog --bundles               # list bundles and their members
 agentbrew install review-tasks            # tasks.md /review-tasks: audit a task queue for stale or misprioritized work
+agentbrew install lint-tasks              # tasks.md /lint-tasks; next-task, task-ops, setup and migrate come from tasks.md too
 agentbrew install wrap-up                 # /wrap-up: deliver finished work, draft the rest as a leak-checked PR + task
 agentbrew install review-pr               # /review-pr: review a PR with a per-run folder and a verify pass; posts only on your yes
 agentbrew install sourced-calculations    # every computed number shows its inputs, sources, steps, and assumptions
@@ -438,6 +439,7 @@ defaultEffort: xhigh             # reasoning effort, for agents that store it se
 modelOverrides:
   codex: null                    # null = skip; keep that agent's own model
                                  # (a string swaps in that provider's id for the same model)
+aiderReadSkills: [handoff]       # skills aider reads from ~/.aider.conf.yml (see "Supported agents")
 ```
 
 `${VAR}` substitutes from your shell environment at sync time; `${VAR:-default}` provides a fallback.
@@ -475,7 +477,7 @@ Drift-repair re-applies the default every 30 minutes, so a manually flipped mode
 
 **Work day.** `/work` lives in [careerbrew](https://github.com/fyodoriv/careerbrew), not in agentbrew (#610). Install careerbrew and run `agentbrew sync`: its Agentfile (`commands: [./commands]`) deploys careerbrew's `/work`. Add day steps with `careerbrew config set work_steps "/a, /b"`. An Agentfile `workSteps:` key is still accepted, but agentbrew ignores it, and the next sync removes old `workSteps` from `state.yaml`.
 
-**Merging overlays.** `agentbrew agentfile merge` builds one normalized Agentfile from multiple inputs. List-like fields (`mcp`, `skills`, `sources`, `commands`, `agents`, `hooks`, `excludeAgents`, `workSteps`) merge in file order; duplicate MCP, hook, or `workSteps` entries (same step name) keep their original position but use the later definition. A hook is a duplicate when its `event`, `matcher`, and `agents:` list all match, so same-event hooks for different agents stay separate. A later file's hooks replace every earlier hook with the same key. Inside one file, hooks with the same key but different commands all stay, because agents run every hook that matches; an exact copy is dropped. `rules` are additive and path-based rules are expanded before writing the merged file. Scalar metadata fields (including `defaultModel` and `defaultEffort`) use the later file; `modelOverrides` merges per agent with the later file winning.
+**Merging overlays.** `agentbrew agentfile merge` builds one normalized Agentfile from multiple inputs. List-like fields (`mcp`, `skills`, `sources`, `commands`, `agents`, `hooks`, `excludeAgents`, `aiderReadSkills`, `workSteps`) merge in file order; duplicate MCP, hook, or `workSteps` entries (same step name) keep their original position but use the later definition. A hook is a duplicate when its `event`, `matcher`, and `agents:` list all match, so same-event hooks for different agents stay separate. A later file's hooks replace every earlier hook with the same key. Inside one file, hooks with the same key but different commands all stay, because agents run every hook that matches; an exact copy is dropped. `rules` are additive and path-based rules are expanded before writing the merged file. Scalar metadata fields (including `defaultModel` and `defaultEffort`) use the later file; `modelOverrides` merges per agent with the later file winning.
 
 ### Workspaces
 
@@ -1064,9 +1066,16 @@ Run `agentbrew sync --dry-run` to preview changes.
 Aider has no global rules file. When `aider` is on `PATH` or
 `~/.aider.conf.yml` exists, `agentbrew sync` adds
 `~/.config/agentbrew/AGENTS.md` to the `read:` list in `~/.aider.conf.yml`.
-Sync only adds that entry. It keeps your other lines and comments. If adding
-the entry would make the YAML invalid or replace an existing list, sync prints
-the line to add and changes nothing.
+Aider has no skill loader either. To give it skills, name them in the
+Agentfile's `aiderReadSkills:` list (for example `[handoff, analyze]`). Sync
+then adds each `~/.agents/skills/<name>/SKILL.md` after `AGENTS.md`. Each listed
+skill costs prompt tokens in every aider chat, so list only the ones you use.
+Sync only adds entries. It keeps your other lines and comments, and it adds to
+your own `read:` list when that list has one `- entry` per line. If adding an
+entry would make the YAML invalid or change any other value (a `[a, b]` list,
+for example), sync prints the lines to add and changes nothing. A chosen skill
+that is not in `~/.agents/skills` gets a warning. Sync never removes an entry:
+delete a dropped skill's line yourself.
 
 Codex and OpenCode also read `~/.agents/skills` by themselves, and OpenCode
 reads `~/.claude/skills`. A skill in one of those folders reaches them

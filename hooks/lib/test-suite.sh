@@ -8,7 +8,7 @@
 # the end. Quoted words that look like a path stay, so `cd "~/x/agentbrew"`
 # still names its folder.
 _strip_text() {
-  perl -0777 -pe '
+  SUITE_NESTED_ONLY="${1:-}" perl -0777 -pe '
     my @extra;
     s/<<-?\s*(["\x27]?)(\w+)\1([^\n]*\n)(?:.*?\n)??[ \t]*\2[ \t]*$/ $3/gms;
     s/\b(?:ba|z|da)?sh[ \t]+(?:-\w+[ \t]+)*-\w*c\w*[ \t]+("(?:[^"\\]|\\.)*"|\x27[^\x27]*\x27)/
@@ -22,6 +22,8 @@ _strip_text() {
       $in =~ m{^[\w.~\x2f\$-]*\x2f[\w.~\x2f\$-]*$} ? $in : length($in) ? "Q" : ""/gse;
     s/\$\(([^()]*)\)/push @extra, $1; "S"/ge;
     s/`([^`]*)`/push @extra, $1; "S"/ge;
+    # The background hook already parsed the outer command.
+    $_ = "" if $ENV{SUITE_NESTED_ONLY} eq "--nested";
     $_ .= join("", map { "\n$_\n" } @extra);
   '
 }
@@ -30,7 +32,7 @@ _strip_text() {
 _is_test_script() {
   case "$1" in
     verify:build-pipeline) return 1 ;;
-    test|test:*|t|verify|verify:*|check:oss) return 0 ;;
+    test|test:*|t|verify|verify:*|check:oss|checkup) return 0 ;;
   esac
   return 1
 }
@@ -41,8 +43,19 @@ _is_test_run() {
   read -r -a w <<< "$1" || true
   while [ "${#w[@]}" -gt 0 ]; do
     case "${w[0]}" in
-      *=*|if|while|until|then|do|else|elif|'!'|time|nohup|exec|command|sudo|caffeinate|env|eval|heavy-run|--exclusive)
+      *=*|if|while|until|then|do|else|elif|'!'|time|nohup|exec|sudo|caffeinate|eval|heavy-run|--exclusive)
         w=("${w[@]:1}") ;;
+      # `command -v X` and `command -V X` only look X up.
+      command) case "${w[1]:-}" in -v|-V) return 1 ;; esac
+        w=("${w[@]:1}") ;;
+      # `env -u NAME` and `env -C DIR` take a value word: skip it too.
+      env) w=("${w[@]:1}")
+        while [ "${#w[@]}" -gt 0 ] && [[ "${w[0]}" == -* ]]; do
+          case "${w[0]}" in
+            -u|--unset|-C|--chdir) w=("${w[@]:2}") ;;
+            *) w=("${w[@]:1}") ;;
+          esac
+        done ;;
       nice|timeout) w=("${w[@]:1}")
         while [ "${#w[@]}" -gt 0 ] && [[ "${w[0]}" == -* || "${w[0]}" =~ ^[0-9.]+[smhd]?$ ]]; do w=("${w[@]:1}"); done ;;
       -*) w=("${w[@]:1}") ;;
@@ -129,7 +142,7 @@ _is_test_run() {
       # `bash scripts/verify.sh` runs the gate.
       _is_test_run "${w[*]:1}"
       return ;;
-    verify.sh|verify-changed.sh|run-hook-fixtures.sh)
+    verify.sh|verify-changed.sh|run-hook-fixtures.sh|checkup.sh)
       return 0 ;;
   esac
   return 1

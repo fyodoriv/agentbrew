@@ -287,8 +287,8 @@ difference before you trust the local status again.
 
 Outside the hosted and local gates, run lint, typecheck and build on your machine.
 
-- The opt-in PreToolUse:Bash hook `block-local-tests` (`hooks/checks/block-local-tests.sh`) blocks a test run inside an agentbrew checkout. It recognizes `pytest`, `jest`, `bats`, `cargo test`, `cargo nextest`, `go test`, `vitest`, `npm t`, `npm test`, `npm run test*`, `npm run verify*`, `npm run check:oss`, `node --test`, `tsx --test`, `bun test`, `yarn vitest`, `playwright test`, `scripts/verify*.sh`, `scripts/run-hook-fixtures.sh`. It also catches them behind `xargs`, `find -exec`, `npx`, `npm exec`, `pnpm dlx`, `bash -c` and `eval`.
-- It allows lint, typecheck, build, `shellcheck`, one hook's own `.test.sh`, `bash scripts/local-gate.sh <pr>`, and every command outside an agentbrew checkout.
+- The opt-in PreToolUse:Bash hook `block-local-tests` (`hooks/checks/block-local-tests.sh`) blocks a test run inside an agentbrew checkout. It recognizes `pytest`, `jest`, `bats`, `cargo test`, `cargo nextest`, `go test`, `vitest`, `npm t`, `npm test`, `npm run test*`, `npm run verify*`, `npm run check:oss`, `npm run checkup`, `node --test`, `tsx --test`, `bun test`, `yarn vitest`, `playwright test`, `scripts/verify*.sh`, `scripts/checkup.sh`, `scripts/run-hook-fixtures.sh`. It also catches them behind `xargs`, `find -exec`, `npx`, `npm exec`, `pnpm dlx`, `env -u NAME`, `command`, `bash -c` and `eval`.
+- It allows lint, typecheck, build, `shellcheck`, one hook's own `.test.sh`, a lookup such as `command -v vitest`, `bash scripts/local-gate.sh <pr>`, and every command outside an agentbrew checkout.
 - Turn it on: add `block-local-tests` under `enabled:` in your hooks overlay, then `agentbrew sync`.
 - Opt out: `export AGENTBREW_ALLOW_LOCAL_TESTS=1` before the agent starts. Setting it inside an agent command does nothing: the hook reads its own environment.
 - It is a guardrail, not a security boundary. A command name built at run time (`$(which vitest)`) passes. `npm run verify:build-pipeline` (a build check) is allowed. The session folder always counts, so `cd ~ && npx vitest` started in a checkout is blocked too.
@@ -458,8 +458,16 @@ it needs no network call for this. A TLS or network error (for example the x509 
 `OSS Readiness` check is listed and `CI` has not started. Before you merge, confirm with
 one `gh pr checks <n>` that no check is pending.
 
+If the command ends with `--repo`, `--interval` or `--timeout` without a
+value, the watcher names the flag on stderr and exits 2 before calling GitHub.
+
 When you watch a run ID, the watcher waits for GitHub to mark the run
-`completed` and list jobs before it reports success. It reads `gh` stderr
+`completed` before it reports success. If the run ends without jobs, the
+watcher prints the run conclusion and exits 1 for a failure such as
+`startup_failure`. An explicit `success` exits 0 without a job verification
+receipt. Without a conclusion or jobs, the watcher keeps waiting.
+
+It reads `gh` stderr
 (hints and warnings) apart from the job list and the start line, in run and PR mode, so a hint
 never counts as a passed job. It still reads that stderr for TLS and network errors.
 It still reports the first failed job immediately. If the run stays pending
@@ -543,6 +551,11 @@ publish surface passes the strict no-internal-refs scrub:
 ```bash
 scripts/validate-public-release.sh
 ```
+
+The scrub fails on any `github.<name>.<tld>` host and any ticket-shaped key
+(`ABC-123`). It allows three look-alikes: the `github.example.com` placeholder,
+`UTF-8` (and `UTF-16`/`UTF-32`), and `SHA-256` (and the other SHA sizes). A
+real host or key on the same line still fails.
 
 ## Turn it off or on
 

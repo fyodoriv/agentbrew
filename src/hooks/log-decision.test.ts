@@ -1,5 +1,5 @@
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -36,6 +36,19 @@ describe("hooks/lib/log-decision.sh", () => {
     const log = join(tempDir(), "decisions.jsonl");
     run({ HOME: tempDir(), HOOK_DECISIONS_LOG: log }, JSON.stringify({ session_id: "abc-123", tool_name: "Edit" }));
     expect(JSON.parse(readFileSync(log, "utf8")).sessionId).toBe("abc-123");
+  });
+
+  it("still returns 0 and writes a row when date fails (a failed fork under load)", () => {
+    const bin = tempDir();
+    writeFileSync(join(bin, "date"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    const log = join(tempDir(), "decisions.jsonl");
+    const out = spawnSync("bash", ["-c", `set -e; source "${LIB}"; log_decision demo-hook block "why"; echo after`], {
+      env: { PATH: `${bin}:${process.env.PATH ?? ""}`, HOME: tempDir(), HOOK_DECISIONS_LOG: log },
+      encoding: "utf8",
+    });
+    expect(out.status).toBe(0);
+    expect(out.stdout).toBe("after\n");
+    expect(JSON.parse(readFileSync(log, "utf8"))).toMatchObject({ hookId: "demo-hook", decision: "block" });
   });
 
   it("omits sessionId when the input has none (fixture runs)", () => {

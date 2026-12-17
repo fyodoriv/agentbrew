@@ -9,11 +9,13 @@
 # Blocks an ad hoc local test run inside an agentbrew checkout. A pull
 # request's tests run on hosted CI (the merge check) or in the optional
 # local gate.
-# Blocked there: suites in lib/test-suite.sh, including npm/pnpm/yarn test,
-# `run test*`, `run verify*`, `run check:oss`, scripts/verify*.sh and
-# scripts/run-hook-fixtures.sh. Also when started by xargs, find -exec, npx,
-# bunx, npm exec, pnpm dlx, `bash -c` or eval.
+# Blocked there: vitest, playwright test, node --test, npm/pnpm/yarn test,
+# `run test*`, `run verify*`, `run check:oss`, `run checkup`,
+# scripts/verify*.sh, scripts/checkup.sh and scripts/run-hook-fixtures.sh.
+# Also when started by xargs, find -exec, npx, bunx, npm exec, pnpm dlx,
+# `env`, `command`, `bash -c` or eval.
 # Allowed: lint, typecheck, build, shellcheck, one hook's own .test.sh,
+# `command -v X` (a lookup),
 # `bash scripts/local-gate.sh <pr>` (it queues the full gate through heavy-run
 # and posts the PR's `local-gate` status), and any command outside an
 # agentbrew checkout. A checkout is a folder (or a parent of
@@ -32,7 +34,7 @@ input=$(cat)
 
 # Fast exit: most commands hold no word that can start a test run.
 case "$input" in
-  *test*|*verify*|*check:oss*|*hook-fixtures*|*npm*|*yarn*|*jest*|*bats*) ;;
+  *test*|*verify*|*check:oss*|*hook-fixtures*|*npm*|*yarn*|*jest*|*bats*|*checkup*) ;;
   *) exit 0 ;;
 esac
 

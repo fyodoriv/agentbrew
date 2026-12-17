@@ -1,2 +1,5 @@
 # The lowest gh version (x.y.z) the task skills were checked on (X04).
-# One line. Empty until M9 records it; X04 is incomplete until then.
+# One line. X04 is incomplete while it is empty.
+# Checked 2026-12-16: tasks.md 5199c2c, `bash scripts/check-skills.sh`,
+# every `gh issue` verb and flag in skills/ accepted (tasksmd/tasks.md#79).
+2.107.0

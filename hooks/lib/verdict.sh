@@ -14,6 +14,8 @@
 # instead of `exit` directly, so we get consistent telemetry logging.
 # The log_decision call writes a JSON line to ~/.cache/agentbrew/hook-decisions.jsonl
 # (event-source-of-truth for what hooks fired + their outcomes).
+# The log is best effort: each verdict prints its message first, and a failed
+# log write never changes the exit code or hides the message (#2096).
 
 set -euo pipefail
 
@@ -31,7 +33,7 @@ source "$__VERDICT_LIB_DIR/log-decision.sh"
 verdict_allow() {
   local hook_id="$1"
   local reason="${2:-allowed}"
-  log_decision "$hook_id" "allow" "$reason"
+  log_decision "$hook_id" "allow" "$reason" || true
   exit 0
 }
 
@@ -53,8 +55,8 @@ __verdict_report_only() {
     END { exit !(found && !bad) }' "$file" 2>/dev/null
 }
 
-# Block the tool call. Logs the decision, prints a human-readable message
-# to stderr (which Claude Code surfaces to the agent), exits 2.
+# Block the tool call. Prints a human-readable message to stderr (which
+# Claude Code surfaces to the agent), logs the decision, exits 2.
 #
 # Convention: stderr message format is "<hook id>: <rule violation> — <fix>".
 # Multi-line OK; agent sees the whole message.
@@ -66,11 +68,11 @@ verdict_block() {
   local hook_id="$1"
   local message="$2"
   if __verdict_report_only "$hook_id"; then
-    log_decision "$hook_id" "would-block" "$message"
+    log_decision "$hook_id" "would-block" "$message" || true
     exit 0
   fi
-  log_decision "$hook_id" "block" "$message"
   echo "[hook $hook_id] $message" >&2
+  log_decision "$hook_id" "block" "$message" || true
   exit 2
 }
 
@@ -82,8 +84,8 @@ verdict_block() {
 verdict_warn() {
   local hook_id="$1"
   local message="$2"
-  log_decision "$hook_id" "warn" "$message"
   echo "[hook $hook_id WARN] $message" >&2
+  log_decision "$hook_id" "warn" "$message" || true
   exit 0
 }
 
@@ -97,8 +99,8 @@ verdict_mutate() {
   local hook_id="$1"
   local reason="$2"
   local rewrite_json="$3"
-  log_decision "$hook_id" "mutate" "$reason"
   printf '%s\n' "$rewrite_json"
+  log_decision "$hook_id" "mutate" "$reason" || true
   exit 0
 }
 
@@ -110,6 +112,6 @@ verdict_mutate() {
 verdict_bypass() {
   local hook_id="$1"
   local reason="$2"
-  log_decision "$hook_id" "bypass" "$reason"
+  log_decision "$hook_id" "bypass" "$reason" || true
   exit 0
 }

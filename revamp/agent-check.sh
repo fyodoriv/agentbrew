@@ -7,8 +7,8 @@
 #   agent-check.sh [--revision <commit>] [agent...]
 #
 # For each agent (default: all of AGENT_ENVS) it runs one check per tool in
-# data/agent-tools.txt, writes an evidence file and appends one row to
-# data/agent-matrix.tsv (env, result, date, revision, evidence). The evidence
+# data/agent-tools.txt and the tasks check, writes an evidence file and appends
+# one row to data/agent-matrix.tsv (env, result, date, revision, evidence). The evidence
 # file holds:
 #   revamp-agent-check: <agent> <revision> pass|fail
 #   revamp-tool-check: <agent> <tool> <revision> pass|fail
@@ -17,10 +17,14 @@
 # An agent passes only when its CLI answers and every tool passes. An agent
 # that is not installed or needs a login gets a fail row with the reason; it
 # is never skipped.
+# The tasks check is for replace-list rows X02 to X04, not for S22: it writes
+# its own "revamp-tool-check: <agent> tasks ..." line (and a why line on a
+# fail), and decides the agent's row only when data/agent-tools.txt lists it.
 #
 # Each tool is checked where the agent itself reads it:
 #   skills       the agent lists its skills (Orca: `orca skills installed`),
-#                or its skills folder holds skills with a name and a description
+#                or a skills folder it reads holds skills with a name and a
+#                description (Codex and OpenHands read ~/.agents/skills too)
 #   handoff,     that skill is in the agent's skills (the same source); for
 #   analyze      aider, its own `--show-prompts` holds every line of the skill
 #   mcp          Kimi Code reports enabled global memory through its local API.
@@ -32,6 +36,8 @@
 #   guard-hooks  scripts/agent-guard-check.sh passes for the agent
 #   rulesync     Rulesync renders a one-rule fixture for the agent's target
 #                in a scratch folder
+#   tasks        every skill folder of the tasks.md checkout (skills/*/SKILL.md)
+#                is in the agent's skills, read as for handoff and analyze
 # The checks read the agents' config and write only the evidence files, the
 # matrix and scratch folders. Exit 0 when every agent passes, 1 when one
 # fails, 64 on a usage error.
@@ -81,11 +87,13 @@ agent_cli() {
   case "$1" in claude-code) echo claude ;; *) echo "$1" ;; esac
 }
 
-# The folder the agent reads skills from (STORIES.md S11), or nothing.
+# The folders the agent reads skills from (STORIES.md S11), or nothing.
+# Codex reads ~/.agents/skills as its user scope, next to ~/.codex/skills:
+# `codex debug prompt-input` lists both as skill roots.
 skills_dirs() {
   case "$1" in
     claude-code) echo "$HOME_DIR/.claude/skills" ;;
-    codex) echo "$HOME_DIR/.codex/skills" ;;
+    codex) printf '%s\n' "$HOME_DIR/.codex/skills" "$HOME_DIR/.agents/skills" ;;
     opencode) echo "$HOME_DIR/.config/opencode/skills" ;;
     kimi) echo "$HOME_DIR/.agents/skills" ;;
     openhands) printf '%s\n' "$HOME_DIR/.agents/skills" "$HOME_DIR/.openhands/skills" ;;
@@ -127,10 +135,10 @@ skill_in_prompt() { # prompt-file skill-file
     END { exit miss }' "$1" "$2"
 }
 
-check_aider_skill() { # skill
-  local ref="$HOME_DIR/.agents/skills/$1/SKILL.md" prompt
+check_aider_skill() { # skill [prompt]
+  local ref="$HOME_DIR/.agents/skills/$1/SKILL.md" prompt="${2:-}"
   valid_skill "$ref" "$1" || { echo "no valid $1 skill in ~/.agents/skills to compare with aider's prompt"; return 1; }
-  prompt="$(aider_prompt)" || { echo "$prompt"; return 1; }
+  [ $# -gt 1 ] || prompt="$(aider_prompt)" || { echo "$prompt"; return 1; }
   skill_in_prompt <(printf '%s\n' "$prompt") "$ref" \
     || { echo "aider's prompt does not hold the $1 skill (list its SKILL.md under read: in ~/.aider.conf.yml)"; return 1; }
 }
@@ -148,15 +156,27 @@ check_aider_mcp() {
   return 1
 }
 
-# Prints a reason and returns 1 when the tool fails.
-check_skill_named() { # agent skill
+# What Orca lists or aider's prompt holds: read once for many skills.
+skill_listing() { # agent
+  local out
+  case "$1" in
+    orca) out="$(run_cmd orca skills installed)" || { echo "orca skills installed failed"; return 1; } ;;
+    aider) out="$(aider_prompt)" || { echo "$out"; return 1; } ;;
+    *) return 0 ;;
+  esac
+  printf '%s\n' "$out"
+}
+
+# Prints a reason and returns 1 when the tool fails. The listing is the
+# skill_listing output, when the caller already has it.
+check_skill_named() { # agent skill [listing]
   local dir out
   case "$1" in
     orca)
-      out="$(run_cmd orca skills installed)" || { echo "orca skills installed failed"; return 1; }
+      if [ $# -gt 2 ]; then out="$3"; else out="$(skill_listing orca)" || { echo "$out"; return 1; }; fi
       grep -qE "^$2 \(" <<<"$out" || { echo "orca does not list $2"; return 1; }
       ;;
-    aider) check_aider_skill "$2" ;;
+    aider) check_aider_skill "$2" ${3+"$3"} ;;
     *)
       while IFS= read -r dir; do
         valid_skill "$dir/$2/SKILL.md" "$2" && return 0
@@ -266,9 +286,29 @@ check_rulesync() { # agent
   rm -rf "$t"
 }
 
+# The task skills (replace-list rows X02 to X04): each skill folder of the
+# tasks.md checkout must be in the agent's skills. Names every missing skill
+# and the reason for the first one.
+check_tasks() { # agent
+  local f name listing why first="" missing="" total=0 bad=0
+  listing="$(skill_listing "$1")" || { echo "$listing"; return 1; }
+  for f in "$TASKSMD"/skills/*/SKILL.md; do
+    [ -e "$f" ] || continue
+    name="$(basename "$(dirname "$f")")"
+    total=$((total + 1))
+    why="$(check_skill_named "$1" "$name" "$listing")" && continue
+    bad=$((bad + 1)); missing="$missing $name"
+    [ -n "$first" ] || first="${why##*$'\n'}"
+  done
+  # No skill to look for is a fail, never a pass for 0 of 0 skills.
+  [ "$total" -gt 0 ] || { echo "tasks.md has no plain skill folders (skills/*/SKILL.md)"; return 1; }
+  [ "$bad" -eq 0 ] || { echo "$bad of $total tasks.md skills are not in the agent's skills (${missing# }): $first"; return 1; }
+}
+
 check_tool() { # agent tool
   case "$2" in
     skills) check_skills "$1" ;;
+    tasks) check_tasks "$1" ;;
     mcp) check_mcp "$1" ;;
     guard-hooks) check_guard "$1" ;;
     rulesync) check_rulesync "$1" ;;
@@ -307,10 +347,30 @@ for agent in "${agents[@]}"; do
     result=fail
     body="why: tool-list no tool to check in $AGENT_TOOLS"$'\n'
   fi
-  { printf 'revamp-agent-check: %s %s %s\n' "$agent" "$revision" "$result"; printf '%s' "$body"; } >"$ev"
+  # The task skills line (X02 to X04). It does not change the S22 result.
+  tasks_body=""
+  tasks_note=""
+  case " ${tools[*]-} " in
+    *" tasks "*) ;;
+    *)
+      if [ -n "$broken" ]; then
+        why="$broken"
+      else
+        why="$(check_tasks "$agent")" && why=""
+      fi
+      if [ -z "$why" ]; then
+        tasks_body="revamp-tool-check: $agent tasks $revision pass"$'\n'
+        tasks_note=", task skills pass"
+      else
+        tasks_body="revamp-tool-check: $agent tasks $revision fail"$'\n'"why: tasks ${why##*$'\n'}"$'\n'
+        tasks_note=", task skills fail"
+      fi
+      ;;
+  esac
+  { printf 'revamp-agent-check: %s %s %s\n' "$agent" "$revision" "$result"; printf '%s%s' "$body" "$tasks_body"; } >"$ev"
   case "$ev" in "$HOME_DIR"/*) shown="~/${ev#"$HOME_DIR"/}" ;; *) shown="$ev" ;; esac
   printf '%s\t%s\t%s\t%s\t%s\n' "$agent" "$result" "$day" "$revision" "$shown" >>"$AGENT_MATRIX"
-  echo "$agent: $result ($(grep -c ' pass$' <<<"$body") of ${#tools[@]} tools pass)"
+  echo "$agent: $result ($(grep -c ' pass$' <<<"$body") of ${#tools[@]} tools pass)$tasks_note"
   [ "$result" = pass ] || failed=1
 done
 exit "$failed"

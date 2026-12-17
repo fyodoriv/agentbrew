@@ -1,0 +1,53 @@
+def blocks: .message.content? | arrays | .[] | objects;
+# A host row is a user row the host writes, not the person: a task notice
+# (`origin.kind`, or text that starts with `<task-notification>`) or a
+# compaction summary. It does not start a new turn (issue 1984).
+def host_row:
+  (.isCompactSummary // false) == true or
+  ((.origin | type) == "object" and .origin.kind == "task-notification") or
+  ([.message.content | strings, (arrays | .[] | objects | select(.type == "text") | .text | strings)]
+   | first // "" | test("^\\s*<task-notification>"));
+def starts_turn:
+  .type == "user" and (.isMeta // false | not) and (host_row | not) and
+  ((.message.content | type) == "string" or
+    (([blocks | select(.type == "text")] | length) > 0 and
+     ([blocks | select(.type == "tool_result")] | length) == 0));
+
+def text: if type == "string" then . elif type == "array" then map(.text? // "") | join(" ") else "" end;
+def valid_tool_name: (strings | test("\\A[A-Za-z_][A-Za-z0-9_.:-]{0,127}\\z")) // false;
+def safe_name: if valid_tool_name then . else "unnamed tool" end;
+def unique_by_id: group_by(.id) | map(select(length == 1) | .[0]) | INDEX(.id);
+
+# Input runs newest first. A true marker proves we found a real prompt.
+# Restore row order without reversing the blocks within a message.
+[label $stop | inputs | objects
+ | if starts_turn then true, break $stop
+   else [blocks | select(.type == "tool_use" or .type == "tool_result")] | select(length > 0)
+   end]
+| select(last == true)
+| [ .[:-1] | reverse[] | .[] ] as $blocks
+| [ $blocks[] | select(.type == "tool_use") | select(.id | strings | length > 0) ] as $calls
+| ($calls | unique_by_id) as $unique_calls
+| [ $blocks[] | select(.type == "tool_result") | select(.tool_use_id | strings | length > 0)
+    | . as $r | ($r.content | text) as $t
+    | { id: $r.tool_use_id,
+        denied: ($t | test("\\buser (?:doesn.t want to proceed|denied)\\b|\\btool use was rejected by the user\\b"; "i")),
+        failed: (($r.is_error // false) or
+          (($unique_calls[$r.tool_use_id].name | type == "string" and startswith("mcp__"))
+           and ($t | test("not connected|timed out|ECONNREFUSED|connection refused"; "i")))) } ] as $results
+| ($results | unique_by_id) as $unique_results
+| [ $calls | to_entries[] | .key as $i | .value as $c
+    | select($unique_calls[$c.id] != null)
+    | $unique_results[$c.id] as $r
+    | select($r != null) | { i: $i, name: $c.name, input: $c.input, failed: $r.failed, denied: $r.denied } ] as $done
+| [ $done[] | select(.failed and (.denied | not)) | . as $f
+    | select(any($done[];
+        .i > $f.i and .name == $f.name and (.name | valid_tool_name)
+        and ($f.input | type == "object") and (.input | type == "object")
+        and .input == $f.input and (.denied or (.failed | not))) | not) ]
+| if length == 0 then empty else
+    "Unresolved tool failures this turn: "
+    + (map(.name | safe_name) | unique | join(", "))
+    + ". Retry only authorized actions that are safe to repeat. "
+    + "Verify an uncertain outcome first, or report what is unresolved."
+  end

@@ -19,6 +19,11 @@ copy the rule. Copies drift, and drifted copies become conflicts.
 
 Memory holds facts, not rules. A rule found in memory moves to its owner.
 
+The template keeps short forms to stay within its 8 KiB budget. Their
+exceptions live in `docs/shared-rules.md`: the owner's style lock in
+**## Communication** and the default-browser choice in
+**## Browser and web UI work**.
+
 ## The check
 
 `agentbrew lint` runs the rule-ownership check on the deployed global

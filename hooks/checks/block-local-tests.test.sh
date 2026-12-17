@@ -31,7 +31,9 @@ for c in "npx vitest run src/x.test.ts" "vitest" "npm test" "npm t" "npm run tes
          "bash scripts/verify.sh" "bash scripts/run-hook-fixtures.sh" "heavy-run npm run verify" \
          "heavy-run --no-pause npm run verify" "go test ./..." "cargo test" "pytest" "jest" "bats suite.bats" \
          "NO_CACHE=1 npm run verify" "npm run lint && npm test" "cd sub && npx vitest run" \
-         "npm --prefix . run test:all" "npm test | tail -5"; do
+         "npm --prefix . run test:all" "npm test | tail -5" \
+         "npm run checkup" "bash scripts/checkup.sh" "env -u CI npm test" "env --unset CI -u NO_CACHE npx vitest run" \
+         "command npm test" "command -p vitest"; do
   check 2 "$c"
 done
 
@@ -55,7 +57,8 @@ for c in "npm run lint" "npm run lint:changed" "npx tsc --noEmit" "npm run typec
          "pnpm dlx prettier ." "npx -c 'tsc --noEmit'" "git commit -m 'npm test'" \
          "echo 'npm test' | xargs echo" "vitest --version" "npx vitest list" \
          "bash hooks/checks/block-local-tests.test.sh" "gh pr checks 1 --watch" "npm run verify:build-pipeline" "yarn biome check src" \
-         "bash scripts/local-gate.sh 2076" "scripts/local-gate.sh 2076 --repo fyodoriv/agentbrew"; do
+         "bash scripts/local-gate.sh 2076" "scripts/local-gate.sh 2076 --repo fyodoriv/agentbrew" \
+         "command -v vitest" "command -V npm test" "command -v vitest && echo found"; do
   check 0 "$c"
 done
 

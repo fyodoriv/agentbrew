@@ -298,11 +298,19 @@ fn a_command_a_hook_may_stop_reaches_its_script() {
         ("pr-merge-preflight", &["gh pr merge 5", "g\\h p'r' merge 5"]),
         (
             "no-destructive-commands",
-            &["rm -rf build", "rm -v -f build", "git stash drop", "gh repo delete x", "npm publish", "gh pr merge 5 --admin"],
+            &[
+                "rm -rf build",
+                "rm -v -f build",
+                "git stash drop",
+                "gh repo delete x",
+                "npm publish",
+                "gh pr merge 5 --admin",
+                "cd repo && env FOO=1 git stash drop",
+            ],
         ),
         ("no-home-crawl", &["rg needle ~", "cd x && find / -name y", "grep -r x ~"]),
         ("no-cross-workspace-publish", &["git push origin x", "gh pr create", "gh repo fork"]),
-        ("block-local-tests", &["npx vitest run", "npm run verify", "npm test"]),
+        ("block-local-tests", &["npx vitest run", "npm run verify", "npm test", "npm run checkup"]),
         ("poll-loop-hint", &["until gh run view 1; do sleep 5; done", "while true; do sleep 1; done"]),
     ];
     let hooks: Vec<&str> = cases.iter().map(|(id, _)| *id).collect();
@@ -369,6 +377,8 @@ fn edit_cases(id: &str, scratch: &Scratch) -> Vec<Case> {
         ("Write", "/w/src/a.lock", "x\n"),
         ("Write", "/w/src/notes.txt", "x\n"),
         ("Write", "/w/src/state/thing.ts", "export const pick = (s) => s.a;\n"),
+        ("Write", "/w/src/selectors/__tests__/a.ts", "fetch('/x');\n"),
+        ("Write", "/w/src/userSelectors.js", "export const at = (s) => new Date();\n"),
         ("Write", "/w/skills/SKILL.md.bak", "name: x\n"),
         ("Edit", "/w/src/a.py", "x = 1\n"),
         ("Write", "", "x"),

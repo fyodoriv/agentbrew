@@ -30,6 +30,7 @@ Decision record: [`decisions/adopt-rule-16-default-by-default.md`](decisions/ado
 | `--bundles` | knob | Filters browse output to bundles. |
 | `--check` | debug | Read-only preview of an update or sync; the default does the work. |
 | `--ci` | knob | CI exit-code mode; a human run should not exit 1 on drift. |
+| `--cli` | knob | Filters browse output to CLI tools. The default shows every catalog section. |
 | `--command` | knob | Supplies the server command; input, not behavior. |
 | `--commit` | knob | Supplies the repository and commit checked by the assessment. The recorder cannot infer them. |
 | `--confirm` | disruptive | Deletes memory; deletion must never be the default. |

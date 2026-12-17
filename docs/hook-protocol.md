@@ -1184,6 +1184,11 @@ that path count as part of the workspace if Git reports the same common
 directory for both checkouts. An independent clone with the same `origin`
 still needs approval. The hook checks the target in linked worktrees too.
 
+Git push checks include path-qualified Git commands and the `command` and
+`env` prefixes. The hook reads Git's `-C`, `-c`, pager, `--git-dir`, and
+`--work-tree` options before it checks the push. An explicit Git directory or
+work tree outside the workspace also needs approval.
+
 To publish after the user approves the target in the current session, set
 `AGENT_PUBLIC_WRITE_APPROVAL` to a value that includes `repo=<owner/repo>`.
 Set it in the agent's environment or as a prefix on the command. The dotfiles

@@ -273,8 +273,15 @@ match. Every `gh-pr-*` hook reads the body through this file; do not copy a
 `--body-file` parser into a hook. `gh_pr_body_file` finds a readable
 `--body-file` (quoted, unquoted, or `=`). `gh_pr_body_or_file` returns that
 file, else the inline `--body` with `\n` expanded. `gh_pr_body_text` returns
-the file, else the raw inline body. For a multi-line `--body` such as a heredoc,
-both return the whole command.
+the file, else the raw inline body. For a multi-line `--body`, both can
+fall back to the whole command.
+
+The PR body hooks ignore commands and flags in heredoc text. For example,
+writing a script with `cat > release.sh <<'EOF'` can include a line that
+starts with `gh pr create`. When `gh pr create` or `gh pr edit` reads a
+heredoc with `--body-file -`, the hooks check the supplied text as the PR
+body. An example `--body "hi"` inside that text cannot replace it. The
+`--body "$(cat <<'EOF' …)"` form also returns just the heredoc text.
 
 For `--body "$(cat body.md)"`, read the file relative to the hook's working
 directory. An absolute path also works. Read only a simple, literal path.

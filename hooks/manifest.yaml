@@ -312,7 +312,7 @@ hooks:
     defaultEnabled: false
 
   - id: manual-test-steps-start-at-app-url
-    description: Block gh pr create when body has test-plan section but no app URL
+    description: Require an app URL in the first PR test-plan instruction
     event: PreToolUse
     matcher: Bash
     script: checks/manual-test-steps-start-at-app-url.sh

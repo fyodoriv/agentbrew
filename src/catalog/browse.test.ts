@@ -199,7 +199,15 @@ describe("showCatalog — CLI Tools display", () => {
     mockLoadCatalog.mockReturnValue({
       skills: [],
       mcp_servers: [],
-      rules: [{ name: "matching-rule", description: "A rule", category: "testing", recommended: false }],
+      rules: [
+        {
+          name: "matching-rule",
+          description: "A rule",
+          category: "testing",
+          recommended: false,
+          content: "Rule content",
+        },
+      ],
       cli_tools: [tool],
     });
 

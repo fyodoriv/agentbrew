@@ -42,6 +42,12 @@ The full and changed-file lint commands include shipped skill scripts in
 | Build check on a `v*` tag push (`publish.yml`, read-only) | Tags a person pushes. Tags from the release job use the workflow token, which starts no workflow | Not needed |
 | npm publish | Never (frozen until the Homebrew install works) | Never |
 
+The macOS memory daemon fixture resets its `runLaunchctl` mock after each
+case so a `load` error stays in the case that sets it. Use `mockReset()` for
+module-factory mocks created with `vi.fn(defaultImplementation)` when a
+case replaces the default. Clearing call history or restoring spies leaves
+that replacement active in Vitest 4.
+
 The nightly macOS full gate installs Homebrew coreutils so quota-sprint exercises its real GNU timeout deadlines during worker launch and cleanup.
 
 Hosted runners can start jobs with SIGPIPE ignored. A pipe that relies on

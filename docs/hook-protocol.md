@@ -283,6 +283,10 @@ file, else the inline `--body` with `\n` expanded. `gh_pr_body_text` returns
 the file, else the raw inline body. For a multi-line `--body`, both can
 fall back to the whole command.
 
+The Docs and validation checks read body files and heredocs as written.
+A Windows path such as `C:\config` leaves later headings intact. The checks
+expand literal `\n` only when reading escaped inline body text.
+
 The PR body hooks ignore commands and flags in heredoc text. For example,
 writing a script with `cat > release.sh <<'EOF'` can include a line that
 starts with `gh pr create`. When `gh pr create` or `gh pr edit` reads a
@@ -1115,6 +1119,16 @@ chat-channel setting are not covered yet (#822).
 Use `HOOK_BYPASS_REVIEW_ASK_REMINDER=1` to bypass it.
 Enable it in the hooks overlay `enabled:` list.
 
+## Manual test plan app URLs
+
+The opt-in `manual-test-steps-start-at-app-url` hook checks pull request
+bodies on `gh pr create` and `gh pr edit`, including readable body files.
+Start the test-plan section with the URL the reviewer should open.
+For example, write `1. Open https://staging.example.org/settings`.
+The first nonblank instruction accepts HTTPS on any host. Local testing
+can use HTTP on `localhost` or `127.0.0.1`. A link in a later step or
+another section does not count.
+
 ## PR body files in a shared temp folder
 
 Every agent session on a machine shares one temp folder. In the agent
@@ -1170,6 +1184,11 @@ shell runs them: `gh pr create` to another repo, `gh repo fork`, and
 that path count as part of the workspace if Git reports the same common
 directory for both checkouts. An independent clone with the same `origin`
 still needs approval. The hook checks the target in linked worktrees too.
+
+Git push checks include path-qualified Git commands and the `command` and
+`env` prefixes. The hook reads Git's `-C`, `-c`, pager, `--git-dir`, and
+`--work-tree` options before it checks the push. An explicit Git directory or
+work tree outside the workspace also needs approval.
 
 To publish after the user approves the target in the current session, set
 `AGENT_PUBLIC_WRITE_APPROVAL` to a value that includes `repo=<owner/repo>`.

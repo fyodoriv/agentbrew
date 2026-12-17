@@ -121,28 +121,29 @@ gh_pr_body_file() {
   printf '%s' "$file"
 }
 
-# gh_pr_body_or_file COMMAND REPO_DIR
-# Prints the PR body for checks that read it line by line: a readable
-# --body-file, else gh_pr_body_from_command (inline --body with \n expanded,
-# or the whole command for a multi-line --body). Fails when neither exists.
-gh_pr_body_or_file() {
+# Prefer a literal heredoc that writes the PR body file in this command.
+gh_pr_body_with_mode() {
+  local command="$1" repo_dir="$2" mode="$3"
   local file
-  if file="$(gh_pr_body_file "$1" "$2")"; then
+  if [[ "$command" == *'<<'* && "$command" == *'--body-file'* ]] &&
+    perl "$__HOOK_LIB_DIR/shell-code-only.pl" --gh-file-body "$repo_dir" <<<"$command"; then
+    return 0
+  fi
+  if file="$(gh_pr_body_file "$command" "$repo_dir")"; then
     cat "$file"
     return 0
   fi
-  gh_pr_body_from_command "$1" "$2"
+  gh_pr_inline_body "$command" "$repo_dir" "$mode"
+}
+
+# gh_pr_body_or_file COMMAND REPO_DIR
+# Prints file text or inline text with \n expanded.
+gh_pr_body_or_file() {
+  gh_pr_body_with_mode "$1" "$2" expanded
 }
 
 # gh_pr_body_text COMMAND REPO_DIR
-# Prints the PR body: a readable --body-file (relative paths resolve against
-# REPO_DIR), else the inline --body, else (for a multi-line --body such as a
-# heredoc) the whole command. It prints the text raw; the caller expands \n.
+# Prints raw body text. The caller expands \n.
 gh_pr_body_text() {
-  local file
-  if file="$(gh_pr_body_file "$1" "$2")"; then
-    cat "$file"
-    return 0
-  fi
-  gh_pr_inline_body "$1" "$2" raw
+  gh_pr_body_with_mode "$1" "$2" raw
 }

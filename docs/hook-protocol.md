@@ -281,7 +281,12 @@ match. Every `gh-pr-*` hook reads the body through this file; do not copy a
 `--body-file` (quoted, unquoted, or `=`). `gh_pr_body_or_file` returns that
 file, else the inline `--body` with `\n` expanded. `gh_pr_body_text` returns
 the file, else the raw inline body. For a multi-line `--body`, both can
-fall back to the whole command.
+fall back to the whole command. Both prefer text from a preceding literal
+`cat > body.md <<'EOF'` write to the named body file in the same shell
+command. The write can put the output redirect after the heredoc redirect.
+The hooks match quoted or unquoted literal paths and use the last matching
+write before the PR call. They inspect the text without running `cat` or
+writing the file.
 
 The PR body hooks ignore commands and flags in heredoc text. For example,
 writing a script with `cat > release.sh <<'EOF'` can include a line that

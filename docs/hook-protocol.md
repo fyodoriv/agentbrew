@@ -313,7 +313,9 @@ preserve literal text, so `--body '$BODY'` still gets checked.
 The manifest `verdict` names what the script itself emits. A hook that only
 detects text that another tool rewrites later declares `warn`, not `mutate`.
 The attribution hooks work this way: the dotfiles `gh` wrapper and
-`commit-msg` hook do the strip. The shared helper
+`commit-msg` hook do the strip. The pre-tool commit hook checks the start of
+each literal `-m` or `--message` value and still checks multiline messages.
+The shared helper
 `hooks/lib/strip-agent-attribution.sh` puts the agent footer before a
 trailing git trailer block (`Task:`, `Signed-off-by:`), because git reads
 trailers only from the last paragraph. To check trailers like `git log` does,
@@ -348,8 +350,9 @@ appends one JSON line to `~/.cache/agentbrew/hook-decisions.jsonl`.
 - A hook test that runs a check script directly should export
   `HOOK_DECISIONS_LOG` to a temp file too.
 - The log is best effort. A verdict helper prints its message before it
-  writes the row. A failed write (for example, `date` or a fork fails under
-  load) never hides the message or changes the exit code. `log_decision`
+  writes the row. The logger creates missing parent directories on demand.
+  If the path is unusable, the verdict keeps its original message and exit
+  code. The failed append adds no shell error to stderr. `log_decision`
   itself returns `0`, so a hook that calls it directly under `set -e` keeps
   running.
 
@@ -789,8 +792,11 @@ The wrapper refuses a command-line replacement of the commit hook path.
 The commit hooks and remote protections also apply.
 
 The wrapper and the `no-force-push-protected` Bash hook check push
-destinations against `main`, `master` and `develop`. They recognize
-`--force`, `--force-with-lease` and grouped flags such as `-uf`.
+destinations against the exact branch names `main`, `master` and `develop`.
+A feature branch such as `fix/main-docs` can still be pushed with `--force`.
+The Bash hook evaluates each push command on its own, even when the shell
+input also checks out `main` or mentions a push in a commit message.
+The guards recognize `--force`, `--force-with-lease` and grouped flags such as `-uf`.
 A leading `+` forces only that refspec. For example, `+HEAD:main` is
 blocked, while `+main:topic` targets the feature branch. For a forced
 push with no refspec or with a bare `HEAD`, the guard checks the current
@@ -1182,6 +1188,11 @@ shell runs them: `gh pr create` to another repo, `gh repo fork`, and
 that path count as part of the workspace if Git reports the same common
 directory for both checkouts. An independent clone with the same `origin`
 still needs approval. The hook checks the target in linked worktrees too.
+
+Git push checks include path-qualified Git commands and the `command` and
+`env` prefixes. The hook reads Git's `-C`, `-c`, pager, `--git-dir`, and
+`--work-tree` options before it checks the push. An explicit Git directory or
+work tree outside the workspace also needs approval.
 
 To publish after the user approves the target in the current session, set
 `AGENT_PUBLIC_WRITE_APPROVAL` to a value that includes `repo=<owner/repo>`.

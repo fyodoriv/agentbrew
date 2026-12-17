@@ -66,7 +66,7 @@ Skills:
 MCP servers: (no matches)
 ```
 
-Narrow by type with `--skills`, `--mcp`, `--rules`, or `--sources` — combine with `--search` for targeted lookups.
+Narrow by type with `--skills`, `--mcp`, `--rules`, or `--sources` — combine with `--search` for targeted lookups. When you combine `--sources` with `--search`, the sources footer counts only the matching registry and personal sources; without `--search`, it reports the full totals.
 
 ## See full details for a single item
 

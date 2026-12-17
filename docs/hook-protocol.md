@@ -299,7 +299,7 @@ preserve literal text, so `--body '$BODY'` still gets checked.
 | Verdict | Exit / stdout / stderr |
 |---|---|
 | Allow | Exit `0` with empty stdout. |
-| Warn | Exit `0` and print a concise warning to stderr. |
+| Warn | Exit `0`. Send the hint as context on supported events. Keep stderr for diagnostics. |
 | Block | Exit `2` and print a concise, actionable explanation to stderr. |
 | Mutate | Exit `0` with agent-supported rewrite JSON on stdout. Only use on events whose host supports mutation. |
 
@@ -319,12 +319,20 @@ script can emit its declared verdict: `block` needs `verdict_block` or a
 Blocking messages must tell the agent exactly how to retry successfully. Do not
 print secrets, full environment dumps, or unrelated transcript contents.
 
-A `warn` hook on `UserPromptSubmit` can add context instead of a stderr line.
-It prints `{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"…"}}`
-on stdout and exits `0`. Claude Code ignores a top-level `additionalContext`.
-A `PreToolUse` hint works the same way with `"hookEventName":"PreToolUse"`
-and no `permissionDecision`, so the call still runs; `poll-loop-hint` does
-this. Claude Code does not show the agent stderr from a hook that exits `0`.
+Claude Code hides stderr from the agent when a hook exits `0`.
+Set `HOOK_EVENT_NAME` from the input before calling `verdict_warn`.
+For `PreToolUse`, `PostToolUse`, `UserPromptSubmit` and `SessionStart`,
+the helper also writes a JSON object like this to stdout:
+
+```json
+{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"[hook example WARN] Check the edit."}}
+```
+
+The event name must match the input. The warning leaves permission decisions
+to the host. Keep stdout empty on `Stop` because
+[adding context continues the turn](https://code.claude.com/docs/en/hooks#stop-decision-control).
+For missing or unsupported events, or if JSON encoding fails, the warning
+still reaches stderr and the helper attempts to log the decision.
 
 ## Decision log
 

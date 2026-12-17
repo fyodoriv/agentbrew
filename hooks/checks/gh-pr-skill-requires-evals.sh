@@ -139,6 +139,7 @@ if [ -n "$MODIFIED_SKILL_DIRS" ]; then
     [ -n "$skill_dir" ] || continue
     evals_path="$skill_dir/evals/evals.json"
     if ! path_changed_in_diff "$evals_path"; then
+      HOOK_EVENT_NAME="$(json_get "$INPUT" '.hook_event_name' || true)"
       verdict_warn "$HOOK_ID" "Existing skill changed without adding a new evals/evals.json file. Consider updating evals and documenting results with skill-author."
     fi
   done <<<"$MODIFIED_SKILL_DIRS"

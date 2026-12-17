@@ -31,6 +31,8 @@
 #                Other clients show memory enabled or connected in `mcp list`.
 #                A fail names one fixed reason (command failed, timed out, no
 #                memory row, not connected) and never quotes server output.
+#                A missing row adds the output's shape from counts only: empty
+#                output, empty list, other servers only or unknown row shape.
 #                Orca runs Claude Code and Codex, so it needs both.
 #                aider has no MCP client, so it fails with the reason.
 #   guard-hooks  scripts/agent-guard-check.sh passes for the agent
@@ -210,10 +212,28 @@ check_skills() { # agent
   esac
 }
 
+# The shape of `mcp list` output that has no memory row, from counts only:
+# non-blank lines, "No MCP servers configured" notices, status rows (a line
+# with a whole server status word) and other lines. It never quotes a line.
+# OpenCode 2.x asks its running server for the list and prints the notice
+# with exit 0 when that server reports no servers.
+mcp_list_shape() { # output
+  local lines notice status kind
+  lines="$(grep -c '[^[:space:]]' <<<"$1")"
+  notice="$(grep -ciE '^[[:space:]]*No MCP servers configured' <<<"$1")"
+  status="$(grep -iE '(^|[^[:alpha:]])(connected|disconnected|enabled|disabled|failed|needs authentication|pending)([^[:alpha:]]|$)' <<<"$1" \
+    | grep -civE '^[[:space:]]*No MCP servers configured')"
+  if [ "$lines" -eq 0 ]; then kind="empty output"
+  elif [ "$notice" -gt 0 ]; then kind="empty list"
+  elif [ "$status" -gt 0 ]; then kind="other servers only"
+  else kind="unknown row shape"; fi
+  echo "$kind ($lines lines: $notice no-servers notice, $status status rows, $((lines - notice - status)) other)"
+}
+
 # 0 when the CLI's own `mcp list` shows memory enabled or connected. Otherwise
 # it prints one of four fixed reasons: the command failed, timed out, lists no
 # memory row, or shows the row not connected. A reason never quotes the output,
-# which can hold server endpoints.
+# which can hold server endpoints; a missing row adds only its shape counts.
 mcp_memory_on() { # cli
   local out rc row
   out="$(run_cmd "$1" mcp list)"; rc=$?
@@ -225,7 +245,7 @@ mcp_memory_on() { # cli
   else
     row="$(grep -iE '^[^[:alnum:]]*memory[: ]' <<<"$out")"
   fi
-  [ -n "$row" ] || { echo "\`$1 mcp list\` lists no memory server"; return 1; }
+  [ -n "$row" ] || { echo "\`$1 mcp list\` lists no memory server: $(mcp_list_shape "$out")"; return 1; }
   if [ "$1" = openhands ]; then
     grep -qE '^[[:space:]]*• memory \[✓ enabled\][[:space:]]*$' <<<"$row" && return 0
   else

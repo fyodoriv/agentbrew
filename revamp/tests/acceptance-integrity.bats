@@ -6393,11 +6393,14 @@ case "$MODE" in
   command-failure) echo "Error: $url refused the connection" >&2; exit 3 ;;
   timeout) exec sleep 10 ;;
   missing-row) echo "●  ✓ memory-other connected"; echo "    $url" ;;
+  empty-list) echo "No MCP servers configured" ;;
+  empty-output) : ;;
+  unknown-shape) echo "servers:"; echo "  - tool-a $url" ;;
   disconnected) echo "●  ✗ memory disconnected"; echo "    $url" ;;
   connected) echo "●  ✓ memory connected"; echo "    $url" ;;
 esac
 SH
-  for mode in command-failure timeout missing-row disconnected; do
+  for mode in command-failure timeout missing-row disconnected empty-list unknown-shape empty-output; do
     MODE="$mode" run bash "$REAL_DIR/agent-check.sh" --revision "$rev" opencode
     [ "$status" -eq 1 ]
     grep -qxF "revamp-tool-check: opencode mcp $rev fail" "$ev"
@@ -6406,9 +6409,14 @@ SH
   done
   [[ "${reasons[0]}" == *"exit 3"* ]]
   [[ "${reasons[1]}" == *"timed out after 2s"* ]]
-  [[ "${reasons[2]}" == *"lists no memory server"* ]]
+  [ "${reasons[2]}" = 'why: mcp `opencode mcp list` lists no memory server: other servers only (2 lines: 0 no-servers notice, 1 status rows, 1 other)' ]
   [[ "${reasons[3]}" == *"not connected or enabled"* ]]
-  [ "$(printf '%s\n' "${reasons[@]}" | sort -u | wc -l | tr -d ' ')" = 4 ]
+  # A missing row names its shape from counts, so an empty list and a changed
+  # row format read apart.
+  [ "${reasons[4]}" = 'why: mcp `opencode mcp list` lists no memory server: empty list (1 lines: 1 no-servers notice, 0 status rows, 0 other)' ]
+  [ "${reasons[5]}" = 'why: mcp `opencode mcp list` lists no memory server: unknown row shape (2 lines: 0 no-servers notice, 0 status rows, 2 other)' ]
+  [ "${reasons[6]}" = 'why: mcp `opencode mcp list` lists no memory server: empty output (0 lines: 0 no-servers notice, 0 status rows, 0 other)' ]
+  [ "$(printf '%s\n' "${reasons[@]}" | sort -u | wc -l | tr -d ' ')" = 7 ]
   MODE=connected run bash "$REAL_DIR/agent-check.sh" --revision "$rev" opencode
   [ "$status" -eq 0 ]
   grep -qxF "revamp-tool-check: opencode mcp $rev pass" "$ev"

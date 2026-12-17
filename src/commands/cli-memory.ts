@@ -179,7 +179,7 @@ function performMemoryMaintenance() {
   logMaintenanceStage("upstream");
   const result = invokeMemoryMaintenance();
   logMaintenanceStage(result.ok ? "backup" : "upstream-failed");
-  // Upstream maintain checks the schema only. This command writes the daily backup.
+  // Upstream maintain checks the schema only; write the daily backup here.
   const backup = result.ok ? rotateMemoryBackup(resolveMemoryDbPath(), resolveMemoryBackupsDir()) : null;
   if (backup && !backup.ok) {
     logMaintenanceStage("backup-failed");
@@ -243,10 +243,7 @@ async function repairMemoryRuntime(): Promise<{
     mcpHealthy = await waitForMemoryMcpHealthy();
   }
   const bootstrapHealthy = mcpHealthy && (await mcpBootstrapProfileHealthy());
-  const maintenance = invokeMemoryMaintenance();
-  if (maintenance.ok) {
-    recordMemoryMaintenanceSuccess();
-  }
+  const { result: maintenance } = performMemoryMaintenance();
   const failures = [
     !mcpHealthy ? "memory MCP unavailable" : "",
     !bootstrapHealthy ? "behavioral bootstrap unavailable" : "",

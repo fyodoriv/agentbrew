@@ -275,10 +275,12 @@ Both hooks are on by default for Claude Code and need `node` on the hook
 The recorder adds fixed `sleepLoop` and `shellMode` enums to new Bash rows.
 `sleepLoop` is `until-while-sleep-v1`, `for-sleep-v1`, `not-observed-v1`, or
 `unknown-v1`. It reuses the hint's code-only helper and command-position
-heuristic: a loop keyword is followed later by a sleep command. Quotes,
+heuristic: a sleep command comes after a loop keyword and before that
+loop's `done`. Each loop keyword opens a loop and each `done` closes the
+newest one, so a sleep after the loop ends does not count. Quotes,
 comments and heredoc bodies are removed. This is not a shell grammar; it
-does not prove execution, causal polling, or that sleep belongs to that loop.
-Until/while takes precedence when both signals occur. The hint still warns
+does not prove execution or causal polling. Until/while takes precedence
+when both signals occur. The hint still warns
 only on until/while; observing for/sleep does not add a warning.
 
 `shellMode` is foreground or background only when the payload explicitly
@@ -310,7 +312,7 @@ the loop ends or the call times out. The opt-in hook `poll-loop-hint`
 adds a hint as `additionalContext`. It never blocks.
 
 - It fires when an `until` or `while` loop in command position has a `sleep`
-  command after it.
+  command before its `done`. A `sleep` after the loop ends gets no hint.
 - It stays silent for loops without `sleep`, for `run_in_background: true`
   calls, and for the words inside quotes, comments, or heredoc bodies.
   `hooks/lib/shell-code-only.pl` strips those parts first. A loop inside

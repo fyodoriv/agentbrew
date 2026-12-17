@@ -31,13 +31,13 @@ export GIT_CONFIG_GLOBAL=/dev/null
 TMP_ROOT="$(mktemp -d)"
 trap 'rm -rf "$TMP_ROOT"' EXIT
 
-# Workspace: a repo whose origin is me/app, with a second remote that points
-# at someone else's repo.
+# Workspace with distinct publish targets.
 WORKSPACE="$TMP_ROOT/workspace"
 mkdir -p "$WORKSPACE"
 git -C "$WORKSPACE" init -q -b main
 git -C "$WORKSPACE" remote add origin https://github.com/me/app.git
 git -C "$WORKSPACE" remote add upstream git@github.com:other/app.git
+git -C "$WORKSPACE" remote add third https://github.com/third/app.git
 # A linked checkout outside the workspace path.
 git -C "$WORKSPACE" -c user.name=Test -c user.email=test@example.com \
   commit -q --allow-empty -m initial || exit 1
@@ -82,6 +82,8 @@ assert_exit_code "gh pr create --repo other on the allowlist passes" 0 \
 assert_exit_code "linked worktree PR passes" 0 "$(run_hook 'cd ../linked && gh pr create --repo me/app')"
 assert_exit_code "gh pr create from a repo outside the workspace blocks" 2 \
   "$(run_hook "cd $OUTSIDE && gh pr create --title x")"
+assert_exit_code "approved PR outside the workspace uses its implicit target" 0 \
+  "$(run_hook "cd $OUTSIDE && gh pr create --title x" AGENT_PUBLIC_WRITE_APPROVAL='repo=me/app')"
 
 # gh repo fork
 assert_exit_code "gh repo fork blocks" 2 "$(run_hook 'gh repo fork other/app --clone=false')"
@@ -107,6 +109,12 @@ assert_exit_code "outside a Git repository blocks" 2 "$(run_hook 'git -C .. push
 assert_exit_code "cd outside && git push blocks" 2 "$(run_hook "cd $OUTSIDE && git push")"
 assert_exit_code "git push to another repo with approval passes" 0 \
   "$(run_hook 'git push upstream feat/x' AGENT_PUBLIC_WRITE_APPROVAL='repo=other/app')"
+assert_exit_code "approved push does not authorize a later target" 2 \
+  "$(run_hook 'AGENT_PUBLIC_WRITE_APPROVAL=repo=other/app git push upstream feat && git push third feat')"
+assert_exit_code "allowlisted push does not authorize a later target" 2 \
+  "$(run_hook 'git push upstream feat && git push third feat' AGENT_GH_ALLOWLIST_FILE="$TMP_ROOT/allowlist.txt")"
+assert_exit_code "independently permitted pushes pass together" 0 \
+  "$(run_hook 'git push upstream feat && git push origin feat' AGENT_PUBLIC_WRITE_APPROVAL='repo=other/app')"
 assert_exit_code "CLAUDE_PROJECT_DIR widens the workspace" 0 \
   "$(run_hook "cd $OUTSIDE && git push" CLAUDE_PROJECT_DIR="$TMP_ROOT")"
 

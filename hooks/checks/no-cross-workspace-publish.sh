@@ -128,16 +128,16 @@ allowlisted() {
   return 1
 }
 
-# deny TARGET REASON: block unless approved or allowlisted.
+# Return for this target only. Later publishes still need their own checks.
 deny() {
   local slug="$1"
   local reason="$2"
   local allow_list="${3:-yes}"
   if approved "$slug" "$SEG_APPROVAL"; then
-    verdict_allow "$HOOK_ID" "approved publish to $slug"
+    return 0
   fi
   if [ "$allow_list" = "yes" ] && [ -n "$slug" ] && allowlisted "$slug"; then
-    verdict_allow "$HOOK_ID" "allowlisted publish to $slug"
+    return 0
   fi
   verdict_block "$HOOK_ID" "$reason Publishing outside this workspace needs the user's approval in this session.
 Ask the user. After a clear yes, run the command with AGENT_PUBLIC_WRITE_APPROVAL='repo=${slug:-<owner/repo>}' set.
@@ -161,6 +161,7 @@ check_gh_pr_create() {
   if [ -z "$target" ]; then
     inside_workspace "$dir" && return 0
     deny "$here" "gh pr create runs in $dir, outside the workspace $WORKSPACE_ROOT."
+    return 0
   fi
   target="$(repo_slug "$target")"
   if [ "$target" = "$here" ] && inside_workspace "$dir"; then
@@ -272,4 +273,4 @@ while IFS= read -r segment; do
   esac
 done <<<"$SEGMENTS"
 
-verdict_allow "$HOOK_ID" "publishing stays inside the workspace"
+verdict_allow "$HOOK_ID" "all publish checks passed"

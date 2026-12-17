@@ -83,6 +83,7 @@ log_decision() {
   if [ -z "$session_id" ] && [ -n "${INPUT:-}" ] && [ -n "$jq_bin" ]; then
     session_id="$("$jq_bin" -r '.session_id // empty' <<<"$INPUT" 2>/dev/null || true)"
   fi
+  # Redirect stderr first so a failed append cannot print a shell error.
   if [ -n "$jq_bin" ]; then
     "$jq_bin" -nc \
       --arg timestamp "$timestamp" \
@@ -102,10 +103,10 @@ log_decision() {
       + (if $toolName != "" then { toolName: $toolName } else {} end)
       + (if $event != "" then { event: $event } else {} end)
       + (if $latencyMs != "" then { latencyMs: ($latencyMs | tonumber) } else {} end)
-      + (if $sessionId != "" then { sessionId: $sessionId } else {} end)' >> "$__LOG_FILE" 2>/dev/null || true
+      + (if $sessionId != "" then { sessionId: $sessionId } else {} end)' 2>/dev/null >> "$__LOG_FILE" || true
   else
     # jq missing — write a minimal line. Better some data than none.
     printf '{"timestamp":"%s","hookId":"%s","decision":"%s","reason":"%s"}\n' \
-      "$timestamp" "$hook_id" "$decision" "${reason//\"/\\\"}" >> "$__LOG_FILE" 2>/dev/null || true
+      "$timestamp" "$hook_id" "$decision" "${reason//\"/\\\"}" 2>/dev/null >> "$__LOG_FILE" || true
   fi
 }

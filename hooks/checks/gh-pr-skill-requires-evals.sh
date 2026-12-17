@@ -50,7 +50,9 @@ resolve_base_ref() {
 skill_dir_for_path() {
   local path="$1"
   case "$path" in
-    .agents/skills/*/SKILL.md | .claude/skills/*/SKILL.md | skill-plugins/dev/*/SKILL.md | skills/*/SKILL.md)
+    # Bash case wildcards span slashes. Skip templates nested inside skills.
+    skill-plugins/*/*/*/SKILL.md) return 0 ;;
+    .agents/skills/*/SKILL.md | .claude/skills/*/SKILL.md | skill-plugins/*/*/SKILL.md | skills/*/SKILL.md)
       printf '%s\n' "${path%/SKILL.md}"
       ;;
   esac

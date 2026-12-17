@@ -206,6 +206,24 @@ setup_adds_skill_without_evals() {
   write_skill "$1" "demo"
 }
 
+setup_adds_workflow_skill_without_evals() {
+  write_skill "$1" "demo"
+  mkdir -p "$1/skill-plugins"
+  mv "$1/.agents/skills" "$1/skill-plugins/workflow"
+}
+
+setup_adds_workflow_skill_with_evals() {
+  setup_adds_skill_with_assertions_evals "$1"
+  mkdir -p "$1/skill-plugins"
+  mv "$1/.agents/skills" "$1/skill-plugins/workflow"
+}
+
+setup_adds_nested_template() {
+  local template="$1/skill-plugins/workflow/new-project/templates/demo"
+  mkdir -p "$template"
+  echo template >"$template/SKILL.md"
+}
+
 setup_adds_skill_with_expectations_evals() {
   write_skill "$1" "demo"
   write_evals "$1" "demo" "expectations"
@@ -293,6 +311,10 @@ setup_unrelated_pr() {
 BODY="$(valid_body)"
 run_case "adds-skill-with-evals" 0 setup_adds_skill_with_assertions_evals "$BODY"
 run_case "adds-skill-no-evals" 2 setup_adds_skill_without_evals "$BODY"
+run_case "workflow-skill-no-evals" 2 setup_adds_workflow_skill_without_evals "$BODY"
+assert_stderr_contains "workflow-skill-no-evals" "skill-plugins/workflow/demo/evals/evals.json" "$LAST_STDERR"
+run_case "workflow-skill-with-evals" 0 setup_adds_workflow_skill_with_evals "$BODY"
+run_case "nested-skill-template" 0 setup_adds_nested_template "$(missing_sections_body)"
 run_case "adds-skill-evals-but-no-pr-section" 2 setup_adds_skill_with_assertions_evals "$(missing_sections_body)"
 run_case "adds-skill-evals-with-only-results-section" 2 setup_adds_skill_with_assertions_evals "$(only_results_body)"
 run_case "adds-skill-evals-with-only-runbook-section" 2 setup_adds_skill_with_assertions_evals "$(only_runbook_body)"

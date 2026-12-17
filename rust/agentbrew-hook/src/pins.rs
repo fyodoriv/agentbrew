@@ -29,7 +29,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("checks/gh-pr-body-requires-docs.sh", 0xdeda21034f8abb12),
     ("checks/gh-pr-body-requires-rationale.sh", 0xf93f905b63e234f2),
     ("checks/gh-pr-body-requires-validation.sh", 0x446bdf6c5a85fb91),
-    ("checks/gh-pr-skill-requires-evals.sh", 0x10f5dcbaeddbcac2),
+    ("checks/gh-pr-skill-requires-evals.sh", 0x87607246af62815a),
     ("checks/git-strip-agent-attribution.sh", 0x1ec91933d7715732),
     ("checks/goal-contract-before-edit.sh", 0x5bf71c9dd3ca3b78),
     ("checks/goal-judges-before-stop.sh", 0x1d584d22ce0ee5c9),

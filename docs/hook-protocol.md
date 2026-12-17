@@ -1203,6 +1203,10 @@ listed in `~/.config/agent-gh-allowlist.txt` pass `gh pr create` and
   `gh-pr-skill-requires-evals` skip body checks for label, title and
   reviewer edits. They still check edits with `--body`, `-b`,
   `--body-file` or `-F`, even when the file cannot be read.
+- `gh-pr-skill-requires-evals` checks `skill-plugins/<plugin>/<skill>/SKILL.md`
+  for every plugin, including `workflow`. New skills must include
+  `evals/evals.json` in the same PR. Edits to existing skills without
+  eval changes trigger a warning.
 
 ## Check deployed hook scripts
 

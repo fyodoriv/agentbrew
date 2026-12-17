@@ -1,13 +1,12 @@
 import { basename } from "node:path";
 import {
+  INSTRUCTIONS_END_MARKER as INSTRUCTIONS_END,
+  INSTRUCTIONS_START_MARKER as INSTRUCTIONS_START,
   indexOfMarkerAtLineStart,
   END_MARKER as MANAGED_END_MARKER,
   START_MARKER as MANAGED_START_MARKER,
 } from "./marker-utils.js";
 import { extractManagedSection, wrapManaged } from "./rules-sync.js";
-
-const INSTRUCTIONS_START = "<!-- agentbrew:instructions:start -->";
-const INSTRUCTIONS_END = "<!-- agentbrew:instructions:end -->";
 
 /**
  * Default token warning threshold (~8,000 tokens estimated as bytes/4).

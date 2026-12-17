@@ -900,6 +900,14 @@ bunx ccusage claude daily --json   # optional Claude runtime (skipped gracefully
 
 `agentbrew lint` fails when a deployed global instruction file exceeds 8 KiB (8,192 bytes). It measures the whole file, including user text and managed rules. Move detailed procedures into on-demand skills in the source repo, then sync.
 
+The error names the file that owns each part of the text, so you edit the source and not the generated copy:
+
+- **shared rules**: `~/.config/agentbrew/shared-rules.md` (the block between `<!-- agentbrew:start -->` and `<!-- agentbrew:end -->`).
+- **agentbrew template**: `templates/AGENTS.md` (the block between the `agentbrew:instructions` markers).
+- **your text outside the agentbrew markers**: the deployed file itself.
+
+It also lists the three largest `##` sections. Move those into skills first. When two agents get the same text, the second one prints only `same text as <agent>`.
+
 **What gets captured:**
 
 - projected deployed rules tokens and soft-token headroom

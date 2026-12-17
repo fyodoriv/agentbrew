@@ -66,6 +66,9 @@ strip_quotes() {
   printf '%s' "$text"
 }
 
+if [[ "$COMMAND" == *'<<'* ]]; then
+  COMMAND="$(gh_command_without_heredocs "$COMMAND")"
+fi
 NL=$'\n'
 # Join backslash-continued lines, so the flag is on the line of its command.
 CMD="${COMMAND//\\$NL/ }"

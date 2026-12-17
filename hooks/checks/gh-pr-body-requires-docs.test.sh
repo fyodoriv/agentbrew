@@ -87,6 +87,16 @@ assert_exit_code "Test 15 (gh pr create inside a python string passes)" 0 "$(run
 assert_exit_code "Test 16 (after && with an env prefix still blocks)" 2 "$(run_hook "$(heredoc_input 'cd repo && GH_HOST=github.com gh pr create --body "## Summary"')")"
 assert_exit_code "Test 17 (inside \$( ) still blocks)" 2 "$(run_hook "$(heredoc_input 'url=$(gh pr create --body "## Summary")')")"
 
+assert_exit_code "script heredoc is data" 0 "$(run_hook "$(heredoc_input $'cat > release.sh <<\'EOF\'\ngh pr create --body "hi"\nEOF')")"
+assert_exit_code "stdin PR example is data" 0 "$(run_hook "$(heredoc_input $'gh pr create --body-file - <<\'EOF\'\n## Summary\nFix the retry loop because requests time out.\ngh pr create --body "hi"\n## Docs\nUpdated.\nEOF')")"
+assert_exit_code "stdin PR without Docs blocks" 2 "$(run_hook "$(heredoc_input $'gh pr edit 1 --body-file=- <<-"END"\n\t## Summary\n\tMissing section.\n\tEND')")"
+assert_exit_code "real PR after script still blocks" 2 "$(run_hook "$(heredoc_input $'cat <<EOF\n## Docs\nEOF\ngh pr create --body "hi"')")"
+assert_exit_code "script cannot override real body" 0 "$(run_hook "$(heredoc_input $'cat <<EOF\ngh pr create --body "hi"\nEOF\ngh pr create --body "## Docs"')")"
+assert_exit_code "unrelated heredoc cannot supply Docs" 2 "$(run_hook "$(heredoc_input $'cat <<EOF\n## Docs\nEOF\ngh pr create --body-file - <<PR\n## Summary\nPR')")"
+
+assert_exit_code "cat body example is data" 0 "$(run_hook "$(heredoc_input $'gh pr create --body "$(cat <<EOF\n## Docs\ngh pr create --body "hi"\nEOF\n)"')")"
+assert_exit_code "flag after redirect still checks stdin" 2 "$(run_hook "$(heredoc_input $'gh pr create <<PR --body-file "-"\n## Summary\nPR')")"
+
 echo ""
 echo "gh-pr-body-requires-docs.sh: $PASS passed, $FAIL failed"
 if [ "$FAIL" -gt 0 ]; then

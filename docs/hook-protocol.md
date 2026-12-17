@@ -1173,6 +1173,10 @@ The hook checks each publish in a command chain. If you approve a push to
 allowlist entry. The hook blocks the whole chain before the shell runs it
 if any publish fails its check.
 
+Separators inside literal quotes stay in the same argument. For example,
+you can mention `git push` after a semicolon in a commit message. A push
+that follows the commit as a separate command still needs its own check.
+
 ## Timing and safety
 
 - Deterministic hooks should complete in under 2 seconds.

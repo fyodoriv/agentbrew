@@ -516,8 +516,8 @@ fn async_human_comms_blocks(cx: &Cx) -> Step<Decision> {
     let mut vars = input_vars(cx)?;
     vars.event = cx.s(&["hook_event_name"])?;
     vars.tool = cx.s(&["tool_name"])?;
-    if ["Read", "Grep", "Glob", "TodoWrite", "NotebookRead"].contains(&vars.tool.as_str()) {
-        return Ok(vars.bypass(format!("read-only tool {} (always allowed)", vars.tool)));
+    if ["Read", "Grep", "Glob", "TodoWrite", "NotebookRead", "AskUserQuestion"].contains(&vars.tool.as_str()) {
+        return Ok(vars.bypass(format!("tool {} (always allowed)", vars.tool)));
     }
     if ends_in(&cx.s(&["tool_input", "file_path"])?, &["/ask_human.md", "/ASK_HUMAN.md"]) {
         return Ok(vars.bypass("writing ask_human.md itself (always allowed)"));
@@ -1290,7 +1290,7 @@ mod tests {
         assert_eq!(reason("no-home-crawl", event).as_deref(), Some("tool Read is not Bash, Grep, or Glob"));
         assert_eq!(reason("code-no-timestamps", event).as_deref(), Some("tool Read is not Write|Edit"));
         assert_eq!(reason("comment-proportionality", event).as_deref(), Some("tool Read is not Write"));
-        assert_eq!(reason("async-human-comms-blocks", event).as_deref(), Some("read-only tool Read (always allowed)"));
+        assert_eq!(reason("async-human-comms-blocks", event).as_deref(), Some("tool Read (always allowed)"));
         assert_eq!(reason("goal-contract-before-edit", event).as_deref(), Some("not a file edit"));
         assert_eq!(reason("tasks-md-backend-guard", event).as_deref(), Some("outside task file edit events"));
         let grep = r#"{"tool_name":"Grep","tool_input":{"path":"~"}}"#;

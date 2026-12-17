@@ -122,13 +122,14 @@ new_repo_with_existing_skill() {
 run_hook() {
   local repo="$1"
   local command="$2"
+  shift 2
   local stderr_file="$repo/stderr.txt"
   local stdout_file="$repo/stdout.txt"
   local input
   mkdir -p "$repo/home"
   input="$(jq -n --arg command "$command" --arg cwd "$repo" '{session_id:"test-session", transcript_path:"/tmp/gh-pr-skill-requires-evals-test.jsonl", hook_event_name:"PreToolUse", tool_name:"Bash", cwd:$cwd, tool_input:{command:$command}}')"
   set +e
-  printf '%s' "$input" | HOME="$repo/home" bash "$SCRIPT" >"$stdout_file" 2>"$stderr_file"
+  printf '%s' "$input" | env "$@" HOME="$repo/home" /bin/bash "$SCRIPT" >"$stdout_file" 2>"$stderr_file"
   LAST_EXIT=$?
   set -e
   LAST_STDERR="$(cat "$stderr_file")"
@@ -310,6 +311,20 @@ setup_unrelated_pr() {
 
 BODY="$(valid_body)"
 run_case "adds-skill-with-evals" 0 setup_adds_skill_with_assertions_evals "$BODY"
+
+make_tmp
+TMP_RESOLVER="$LAST_TMP"
+new_repo "$TMP_RESOLVER/repo"
+setup_adds_skill_with_assertions_evals "$TMP_RESOLVER/repo"
+commit_all "$TMP_RESOLVER/repo" "fixture with jq off PATH"
+mkdir "$TMP_RESOLVER/bin"
+for tool in awk cat dirname git grep head mkdir perl sed sort; do
+  ln -s "$(type -P "$tool")" "$TMP_RESOLVER/bin/$tool"
+done
+run_hook "$TMP_RESOLVER/repo" "gh pr create --body \"$BODY\"" \
+  -i PATH="$TMP_RESOLVER/bin" DOTFILES_JQ="$(type -P jq)"
+assert_exit_code "valid evals with jq only through DOTFILES_JQ ($LAST_STDERR)" 0 "$LAST_EXIT"
+
 run_case "adds-skill-no-evals" 2 setup_adds_skill_without_evals "$BODY"
 run_case "workflow-skill-no-evals" 2 setup_adds_workflow_skill_without_evals "$BODY"
 assert_stderr_contains "workflow-skill-no-evals" "skill-plugins/workflow/demo/evals/evals.json" "$LAST_STDERR"

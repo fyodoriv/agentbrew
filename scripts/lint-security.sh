@@ -136,6 +136,19 @@ if [ -n "$VIOLATIONS" ]; then
   ERRORS=$((ERRORS + 1))
 fi
 
+# 7. Use the hook's jq resolver so DOTFILES_JQ works without jq on PATH.
+VIOLATIONS=$(grep -nE --exclude='*.test.sh' \
+  '(^|[|;&]|\$\()[[:blank:]]*((if|elif|then|else|do|!|command|exec)[[:blank:]]+)*jq([[:blank:]<>)]|$)' \
+  hooks/checks/*.sh \
+  | grep -vE '^[^:]+:[0-9]+:[[:blank:]]*#' \
+  || true)
+if [ -n "$VIOLATIONS" ]; then
+  echo "❌ Bare jq calls in hook scripts:"
+  echo "$VIOLATIONS"
+  echo "   Use hook_jq from hooks/lib/stdin-json.sh."
+  ERRORS=$((ERRORS + 1))
+fi
+
 if [ "$ERRORS" -gt 0 ]; then
   echo ""
   echo "Security lint failed with $ERRORS violation(s)."

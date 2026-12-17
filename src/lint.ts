@@ -13,6 +13,7 @@ import { errorMessage } from "./core/errors.js";
 import { logSkipped } from "./core/logger.js";
 import { MCP_INTERSECTION_AGENTS } from "./core/mcp-agent-map.js";
 import { detectSecretsInServers } from "./core/secret-detector.js";
+import { explainGlobalInstructionsSize, type InstructionsOwnerKind } from "./global-instructions-size.js";
 import { getAdapter } from "./mcp/adapters.js";
 import { sweepCatalogPins } from "./mcp/catalog-pin-sweep.js";
 import { sweepPlaywrightIsolated } from "./mcp/playwright-isolated-sweep.js";
@@ -118,9 +119,36 @@ function lintAgentsMd(): { errors: number } {
   return { errors: 1 };
 }
 
+const OWNER_LABELS: Readonly<Record<InstructionsOwnerKind, string>> = {
+  "shared-rules": "shared rules",
+  template: "agentbrew template",
+  "user-text": "your text outside the agentbrew markers",
+};
+
+/** Print which file owns each part of an oversized rules file and its largest sections. */
+function printGlobalInstructionsOwners(content: string, targetPath: string): void {
+  const { parts, sections } = explainGlobalInstructionsSize(content, {
+    "shared-rules": expandHome(SHARED_RULES_PATH),
+    template: getInstructionsSourcePath(),
+    "user-text": targetPath,
+  });
+  console.error("      Owners (edit the owner file, then run `agentbrew sync`):");
+  for (const part of parts) {
+    console.error(`        ${String(part.bytes).padStart(6)} bytes  ${OWNER_LABELS[part.owner]}: ${part.path}`);
+  }
+  if (sections.length === 0) return;
+  console.error("      Largest sections (move these into on-demand skills first):");
+  for (const section of sections) {
+    console.error(
+      `        ${String(section.bytes).padStart(6)} bytes  ## ${section.heading} (${OWNER_LABELS[section.owner]})`,
+    );
+  }
+}
+
 function lintGlobalInstructionBytes(): number {
   let errors = 0;
   const seen = new Set<string>();
+  const reported = new Map<string, string>();
   const state = loadState();
   if (state && !Array.isArray(state.agents)) return 0; // lintStateYaml reports malformed state.
   for (const { agentName, expandedPath } of getRulesFileTargets(state)) {
@@ -129,9 +157,15 @@ function lintGlobalInstructionBytes(): number {
     try {
       const file = statSync(expandedPath, { throwIfNoEntry: false });
       if (!file || file.size <= GLOBAL_INSTRUCTIONS_BYTE_BUDGET) continue;
+      const content = readFileSync(expandedPath, "utf-8");
+      const sameAs = reported.get(content);
       console.error(
-        `  ${ICON_ERROR} ${agentName} global instructions: ${file.size} bytes > ${GLOBAL_INSTRUCTIONS_BYTE_BUDGET}. Move detailed rules into on-demand skills.`,
+        `  ${ICON_ERROR} ${agentName} global instructions: ${file.size} bytes > ${GLOBAL_INSTRUCTIONS_BYTE_BUDGET} (${expandedPath})${sameAs ? `; same text as ${sameAs}` : ""}`,
       );
+      if (!sameAs) {
+        reported.set(content, agentName);
+        printGlobalInstructionsOwners(content, expandedPath);
+      }
     } catch {
       console.error(`  ${ICON_ERROR} Cannot measure ${agentName} global instructions`);
     }

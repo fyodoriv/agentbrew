@@ -11,8 +11,8 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("checks/a-pr-is-not-ready.sh", 0x1e28e5f24944ba3d),
     ("checks/always-on-watch-stop.sh", 0x1b40a0f51ea1c338),
     ("checks/async-human-comms-blocks.sh", 0x59bea36052f5e35d),
-    ("checks/background-suite-fail-fast.sh", 0xe651064a035ec0d4),
-    ("checks/block-local-tests.sh", 0x9748ec8d2b5009a6),
+    ("checks/background-suite-fail-fast.sh", 0x31b4b89ade3808e4),
+    ("checks/block-local-tests.sh", 0x4dfd5b1cd57134b6),
     ("checks/code-no-timestamps.sh", 0x641aca7abe28937a),
     ("checks/comment-adjacency.sh", 0x1cef37ad4d074ac8),
     ("checks/comment-brevity-in-tests.sh", 0x7b50a624199ec202),
@@ -81,6 +81,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("lib/shell-code-only.pl", 0xed793812399d7412),
     ("lib/stdin-json.sh", 0x0c3a3a2aae2742a7),
     ("lib/strip-agent-attribution.sh", 0xf3216d1e75a769e1),
+    ("lib/test-suite.sh", 0x0c360f17cd0b31c8),
     ("lib/verdict.sh", 0xb649107fe32e7953),
     ("lib/verification-results.jq", 0xb358d83c420957e4),
 ];

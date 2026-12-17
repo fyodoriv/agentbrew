@@ -100,7 +100,6 @@ Windsurf and Devin were removed: keep them out ([note](README.md#supported-agent
 - `jks-js` is a local stub (`scripts/stubs/jks-js`) that keeps the unpatched `node-forge` out until upstream fixes it.
 - Catalog builds: `dist/` templates can hold stale helpers; rebuild before sync. [Pull](README.md#selected-pull-modules).
 - Per-user schedulers: `src/core/`, fakes; queued repair refuses inherited `HEAVY_RUN_HELD`.
-- PR hooks match `gh pr` even inside heredocs; write hook test input with the Write tool.
 - Hook scripts run under macOS `/bin/bash` 3.2 (no `${var,,}`). Put long jq programs in `hooks/lib/*.jq`. Write a JSON default as `"${INPUT:-{\}}"`; `scripts/lint-security.sh` rejects `"${INPUT:-{}}"`. Use `hook_python` for Python.
 - Install e2e is scratch-only (`sandbox-exec`). Register new install paths in `scripts/install-e2e-if-needed.sh`.
 - `.agents/requirements.yaml` maps each new-project area to the files that meet it. Change a mapped file, keep the map true.

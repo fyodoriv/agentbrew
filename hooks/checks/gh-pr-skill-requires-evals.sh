@@ -61,7 +61,7 @@ skill_dir_for_path() {
 is_valid_evals_file() {
   local path="$1"
   [ -f "$REPO_DIR/$path" ] || return 1
-  jq -e '
+  hook_jq -e '
     def countChecks($name):
       (if (.[$name]? | type == "array") then [.[$name][]? | select(type == "string" and (gsub("^\\s+|\\s+$"; "") | length > 0))] | length else 0 end);
     (.evals | type == "array" and length >= 3) and

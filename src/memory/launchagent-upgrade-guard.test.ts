@@ -41,6 +41,7 @@ afterEach(() => {
   rmSync(memoryDisableReceiptPath(), { force: true });
   rmSync(join(homedir(), ".env"), { force: true });
   vi.restoreAllMocks();
+  vi.mocked(runLaunchctl).mockReset();
   vi.mocked(probeLaunchctl).mockImplementation((args) => ({ status: args[0] === "getenv" ? 0 : 113, stdout: "" }));
   vi.unstubAllEnvs();
   vi.clearAllMocks();

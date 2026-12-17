@@ -6,8 +6,8 @@
 # **Verdict**: block
 # **Source rule**: shared-rules.md:645 "A PR Is Not Ready Until It's Rebased and Green (IRON LAW)"
 #
-# When an agent's turn included a `gh pr create` / `gh pr ready` /
-# `gh pr merge` invocation, block the Stop event until the PR is:
+# When an agent's session included a `gh pr create` / `gh pr ready` /
+# `gh pr merge` / `gh pr edit` invocation, block the Stop event until the PR is:
 #   (a) ahead of base (not behind main)
 #   (b) green on CI checks (or pending — never red without explicit acknowledgment)
 #
@@ -20,7 +20,7 @@
 #   - Agent ran `gh pr ready 1234`; PR is behind main by 5 commits; tries to Stop → block
 #
 # **What does NOT get blocked**:
-#   - No `gh pr` activity in this turn — irrelevant
+#   - Only read-only PR commands in this session — irrelevant
 #   - PR has only pending checks (CI still running) — too early to judge
 #   - Agent already said "CI failures are expected because X" in transcript — heuristic looks for "ack-red" markers
 #
@@ -68,7 +68,7 @@ if ! printf '%s' "$PR_TARGET" | jq -e 'type == "object" and .unavailable == fals
 fi
 PR_ACTIVITY=$(printf '%s' "$PR_TARGET" | jq -r '.activity')
 if [ "$PR_ACTIVITY" != "true" ]; then
-  verdict_bypass "$HOOK_ID" "no gh pr create/ready/merge in this turn"
+  verdict_bypass "$HOOK_ID" "no gh pr create/ready/merge/edit in this session"
 fi
 PR_NUM=$(printf '%s' "$PR_TARGET" | jq -r '.number // empty' 2>/dev/null || true)
 

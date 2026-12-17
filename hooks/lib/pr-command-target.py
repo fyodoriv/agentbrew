@@ -133,11 +133,14 @@ def target(command, words=None):
 
 
 def pending_create(command, words, tool_id):
-    if not isinstance(tool_id, str) or not tool_id or words[1:3] != ["pr", "create"]:
+    if words[1:3] != ["pr", "create"]:
         return None
     if os.path.basename(words[0]) != "gh" or has_unsupported_words(command, words):
         return None
     options = pr_options("create", words[3:])
+    # Transcripts without a tool ID can still supply the number via checks.
+    if not isinstance(tool_id, str):
+        tool_id = None
     return (tool_id, options[0]) if options is not None else None
 
 
@@ -300,7 +303,7 @@ def main():
                 for item in content:
                     if not isinstance(item, dict):
                         continue
-                    if item.get("type") == "tool_result" and pending and item.get("tool_use_id") == pending[0]:
+                    if item.get("type") == "tool_result" and pending and pending[0] and item.get("tool_use_id") == pending[0]:
                         latest = created_target(item, pending[1])
                         pending = None
                         continue
@@ -320,9 +323,19 @@ def main():
                     )
                     if (not actions and not mentions_pr) or is_literal_note(command):
                         continue
+                    # Reads cannot redirect a session's work or cancel a pending URL.
+                    # A numbered checks command can fill in an unresolved creation.
+                    if actions == ["view"]:
+                        continue
+                    if actions == ["checks"]:
+                        if pending:
+                            latest = target(command, words)
+                            if latest:
+                                pending = None
+                        continue
                     pending = pending_create(command, words, item.get("id")) if actions else None
                     if actions:
-                        activity = activity or any(action in ("create", "ready", "merge") for action in actions)
+                        activity = activity or any(action in ("create", "ready", "merge", "edit") for action in actions)
                         latest = target(command, words)
                     else:
                         activity = True

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Test fixture for checks/a-pr-is-not-ready.sh
 #
-# Stop-event hook: when the turn ran `gh pr create/ready/merge`, block the
+# Stop-event hook: when the session ran `gh pr create/ready/merge/edit`, block the
 # Stop if the PR has failing CI or is BEHIND/DIRTY. Reads the transcript
 # JSONL; queries `gh pr view`. Tests mock `gh`/`timeout` via a temp PATH so
 # the block/allow paths are deterministic without network.
@@ -33,7 +33,11 @@ cat > "$TMP/bin/gh" <<'EOF'
 #!/bin/bash
 printf '%s\n' "$*" >> "${MOCK_GH_ARGS:-/dev/null}"
 [ -z "${MOCK_GH_SLEEP:-}" ] || exec sleep "$MOCK_GH_SLEEP"
-printf '%s' "${MOCK_GH_OUTPUT:-}"
+if [[ "$*" == "pr view 10 --repo octo/repo --json "* ]]; then
+  printf '%s' '{"state":"MERGED"}'
+else
+  printf '%s' "${MOCK_GH_OUTPUT:-}"
+fi
 EOF
 cat > "$TMP/bin/timeout" <<'EOF'
 #!/bin/bash
@@ -74,6 +78,20 @@ assert_exit_code "create then checks blocks a red PR" 2 "$(run_mocked "$(stop_in
 transcript="$(mk_transcript readonly.jsonl 'gh pr checks 123')"
 assert_exit_code "checks alone stays read-only" 0 "$(run_mocked "$(stop_input "$transcript")" "$red")"
 
+transcript="$(mk_transcript uncertain.jsonl "$create && true" 'gh pr checks 123')"
+assert_exit_code "compound create cannot authorize a checks target" 0 "$(run_mocked "$(stop_input "$transcript")" "$red")"
+
+view='gh pr view 42 --repo octo/other'
+transcript="$(mk_transcript merged.jsonl "$create" 'gh pr merge 10 --squash --repo octo/repo' "$view")"
+: > "$TMP/gh.args"
+assert_exit_code "merged PR then view unrelated red PR" 0 \
+  "$(MOCK_GH_ARGS="$TMP/gh.args" run_mocked "$(stop_input "$transcript")" "$red")"
+if ! grep -q '^pr view 10 --repo octo/repo --json ' "$TMP/gh.args"; then
+  FAIL=$((FAIL + 1)); FAIL_DETAILS+=("expected status query for the merged PR")
+fi
+transcript="$(mk_transcript edit.jsonl 'gh pr edit 123 -R octo/repo --title updated')"
+assert_exit_code "edited red PR blocks" 2 "$(run_mocked "$(stop_input "$transcript")" "$red")"
+
 check_create_result() {
   local label="$1" result="$2" expected="$3" transcript="$TMP/result.jsonl"
   jq -c --arg command "${4:-$create}" '.message.content[0] |= (.id = "create" | .input.command = $command)' "$T_CREATE" > "$transcript"
@@ -91,6 +109,12 @@ check_create_result() {
 
 result='{"type":"tool_result","tool_use_id":"create","content":"https://github.com/octo/repo/pull/123\n"}'
 check_create_result "create URL blocks a red PR" "$result" 2
+# A later prompt and read-only commands cannot hide the created PR's failure.
+printf '%s\n' '{"type":"user","message":{"role":"user","content":"Review another PR"}}' >> "$TMP/result.jsonl"
+cat "$(mk_transcript review.jsonl "$view" 'gh pr checks 10 -R octo/repo')" >> "$TMP/result.jsonl"
+assert_exit_code "earlier red creation survives later reads" 2 \
+  "$(run_mocked "$(stop_input "$TMP/result.jsonl")" "$red")"
+
 check_create_result "create text block" "$(jq '.content = [{type:"text",text:.content}]' <<<"$result")" 2
 check_create_result "unrelated result" "$(jq '.tool_use_id = "other"' <<<"$result")" 0
 check_create_result "failed create" "$(jq '.is_error = true' <<<"$result")" 0
@@ -98,6 +122,17 @@ check_create_result "URL in prose" "$(jq '.content = "See " + .content' <<<"$res
 check_create_result "ambiguous output" "$(jq '.content += "https://github.com/other/repo/pull/7"' <<<"$result")" 0
 check_create_result "wrong repository" "$result" 0 "$create -R other/repo"
 check_create_result "compound create" "$result" 0 "$create && echo https://github.com/octo/repo/pull/123"
+
+transcript="$TMP/pending.jsonl"
+jq -c '.message.content[0].id = "create"' "$T_CREATE" > "$transcript"
+cat "$(mk_transcript view.jsonl "$view")" >> "$transcript"
+jq -nc --argjson result "$result" '{message:{content:[$result]}}' >> "$transcript"
+: > "$TMP/gh.args"
+assert_exit_code "view preserves pending creation" 2 \
+  "$(MOCK_GH_ARGS="$TMP/gh.args" run_mocked "$(stop_input "$transcript")" "$red")"
+if ! grep -q '^pr view 123 --repo octo/repo --json ' "$TMP/gh.args"; then
+  FAIL=$((FAIL + 1)); FAIL_DETAILS+=("view replaced pending creation")
+fi
 
 # A late create result must not override a newer checks command.
 transcript="$TMP/late.jsonl"

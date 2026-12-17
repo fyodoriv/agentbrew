@@ -8,7 +8,7 @@
 
 /// A file below `hooks/`, then its FNV-1a hash (`native::fnv1a`).
 pub const REVIEWED: &[(&str, u64)] = &[
-    ("checks/a-pr-is-not-ready.sh", 0xb7151c2803e78925),
+    ("checks/a-pr-is-not-ready.sh", 0x1e28e5f24944ba3d),
     ("checks/always-on-watch-stop.sh", 0x1b40a0f51ea1c338),
     ("checks/async-human-comms-blocks.sh", 0x59bea36052f5e35d),
     ("checks/background-suite-fail-fast.sh", 0xe651064a035ec0d4),
@@ -76,7 +76,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("lib/goal-state.sh", 0xbfb19ec7db0420b4),
     ("lib/log-decision.sh", 0x6d109cf6c890589f),
     ("lib/no-home-crawl.py", 0x70a7bb7d8840eab6),
-    ("lib/pr-command-target.py", 0x6f45c4414eb4939f),
+    ("lib/pr-command-target.py", 0x8ad9bd62d71f55b2),
     ("lib/retry-failed-before-stop.jq", 0xc3d0eed2a830e090),
     ("lib/shell-code-only.pl", 0x69f19fa32626dcee),
     ("lib/stdin-json.sh", 0x0c3a3a2aae2742a7),

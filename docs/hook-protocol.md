@@ -5,7 +5,11 @@ and deployed by `agentbrew sync` to every detected agent with a native hook
 surface.
 
 Git checks commit headers through the dotfiles `commit-msg` hook and commitlint.
-This covers editor and command-line commits without parsing shell commands.
+It reads the first line of the message Git prepares. With repeated `-m`
+options or a heredoc, the body cannot override the header. The same check
+applies to `git commit -am`, `git -C <path> commit` and editor commits.
+Run `bash -c 'source revamp/tests/helpers.bash && check_commit_msg_hook'`
+to exercise the dotfiles hook in a scratch repository.
 
 ## Source of truth
 

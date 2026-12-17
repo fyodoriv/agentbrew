@@ -283,6 +283,10 @@ file, else the inline `--body` with `\n` expanded. `gh_pr_body_text` returns
 the file, else the raw inline body. For a multi-line `--body`, both can
 fall back to the whole command.
 
+The Docs and validation checks read body files and heredocs as written.
+A Windows path such as `C:\config` leaves later headings intact. The checks
+expand literal `\n` only when reading escaped inline body text.
+
 The PR body hooks ignore commands and flags in heredoc text. For example,
 writing a script with `cat > release.sh <<'EOF'` can include a line that
 starts with `gh pr create`. When `gh pr create` or `gh pr edit` reads a

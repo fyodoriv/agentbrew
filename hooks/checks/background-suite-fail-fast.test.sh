@@ -8,6 +8,27 @@ check() { # label expected-exit command background [tool-timeout-ms]
   local got; echo "$input" | bash "$SCRIPT" >/dev/null 2>&1; got=$?
   if [ "$got" != "$2" ]; then echo "FAIL $1: expected $2, got $got"; FAIL=1; fi
 }
+# The same suite commands are safe to run in the foreground (#2002).
+for suite in "heavy-run --no-pause npm run verify" "npx playwright test" "go test ./..." \
+             "npm t" "bun test" "node --test" "cargo test" \
+             "npx jest" "pnpm --filter app run test:unit" "bash -c 'npm t'"; do
+  check "bg $suite" 2 "$suite" true
+  check "fg $suite" 0 "$suite" false
+done
+check "bg nextest does not limit npm" 2 "cargo nextest run && npm t" true
+check "bg nested quoted example" 0 "bash -c 'echo npm t'" true
+check "bg checkup" 2 "env -u CI npm run checkup" true
+check "bg lookup" 0 "command -v vitest" true
+check "bg wrapped pytest" 2 "uv run pytest" true
+check "bg unrelated bail" 2 "echo --bail && npm t" true
+check "bg second suite unlimited" 2 "go test -failfast ./... && node --test" true
+check "bg each suite limited" 0 "go test -failfast ./... && bun test --bail" true
+check "bg go failfast" 0 "go test -failfast ./..." true
+check "bg playwright max failures" 0 "npx playwright test --max-failures=1" true
+check "bg bun bail" 0 "bun test --bail" true
+check "bg build only" 0 "npm run verify:build-pipeline" true
+check "bg quoted command" 0 "echo 'go test ./...'" true
+check "bg playwright report" 0 "npx playwright show-report" true
 check "bg pytest blocked" 2 "heavy-run .venv/bin/python -m pytest -q" true
 check "bg pytest maxfail ok" 0 "heavy-run .venv/bin/python -m pytest -q --maxfail=50" true
 check "bg pytest -x ok" 0 "pytest -q -x tests/" true

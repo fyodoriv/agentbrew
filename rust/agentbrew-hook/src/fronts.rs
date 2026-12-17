@@ -502,8 +502,8 @@ fn block_local_tests(cx: &Cx) -> Step<Decision> {
         return Ok(silent());
     }
     // The script tests the raw event text before it loads any library.
-    const WORDS: [&[u8]; 7] =
-        [b"vitest", b"test", b"verify", b"playwright", b"check:oss", b"hook-fixtures", b"checkup"];
+    const WORDS: [&[u8]; 9] =
+        [b"test", b"verify", b"check:oss", b"hook-fixtures", b"checkup", b"npm", b"yarn", b"jest", b"bats"];
     let named = |word: &[u8]| cx.raw.windows(word.len()).any(|window| window == word);
     if cx.raw.contains(&0) || WORDS.iter().any(|word| named(word)) {
         return fallback();
@@ -1058,8 +1058,8 @@ pub const FRONTS: &[Front] = &[
     front!("a-pr-is-not-ready", a_pr_is_not_ready, ["pr-command-target.py"]),
     front!("always-on-watch-stop", always_on_watch_stop, ["always-on-watch-stop.py"], false),
     front!("async-human-comms-blocks", async_human_comms_blocks),
-    front!("background-suite-fail-fast", background_suite_fail_fast, ["ci-watch-fail-fast.sh", "shell-code-only.pl"]),
-    front!("block-local-tests", block_local_tests, ["ci-watch-fail-fast.sh"]),
+    front!("background-suite-fail-fast", background_suite_fail_fast, ["ci-watch-fail-fast.sh", "shell-code-only.pl", "test-suite.sh"]),
+    front!("block-local-tests", block_local_tests, ["ci-watch-fail-fast.sh", "test-suite.sh"]),
     front!("code-no-timestamps", code_no_timestamps),
     front!("comment-adjacency", comment_adjacency),
     front!("comment-brevity-in-tests", comment_brevity_in_tests),
@@ -1454,6 +1454,9 @@ mod tests {
         assert_eq!(decide("block-local-tests", &[], &bash("npx vitest run")), Err(Stop::Fallback));
         assert_eq!(decide("block-local-tests", &[], &bash("npm run verify")), Err(Stop::Fallback));
         assert_eq!(decide("block-local-tests", &[], &bash("npm run checkup")), Err(Stop::Fallback));
+        for command in ["npm t", "pnpm t", "yarn t", "jest", "bats suite.bats"] {
+            assert_eq!(decide("block-local-tests", &[], &bash(command)), Err(Stop::Fallback));
+        }
         let allowed = decide("block-local-tests", &[("AGENTBREW_ALLOW_LOCAL_TESTS", "1")], &bash("npx vitest run")).unwrap();
         assert!(!allowed.log);
     }

@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A slow `launchctl` or `plutil` check no longer blocks the memory
+  LaunchAgent with a "protected backup" reason. A check that times out runs
+  once more with a 3x limit. A second timeout reports `launchctl timed out
+  after 15 s`. A memory sync failure is now a sync error, also with
+  `--quiet` (#2020).
+
 - `selectors-pure` now checks `userSelectors.ts` and `*.selectors.js`
   files, and blocks `new Date()` and `performance.now()`. It no longer
   blocks test files under `__tests__/` or a state key named `fetch`

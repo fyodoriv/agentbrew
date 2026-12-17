@@ -210,12 +210,20 @@ assert_exit_code "Test 10c (no timeout binary, failing CI → block)" 2 \
 
 # Test 10d: without a timeout binary, a stalled gh still can't hang the Stop
 # hook: the fallback limit stops it and the hook only warns.
+: > "$TMP/stalled-gh.args"
 started=$SECONDS
-assert_exit_code "Test 10d (no timeout binary, stalled gh → warn)" 0 \
-  "$(env -u BASH_ENV -u ENV DOTFILES_DIR="$TMP" PATH="$TMP/notimeout" MOCK_GH_SLEEP=30 \
-    "$TMP/notimeout/bash" -c "printf '%s' '$(stop_input "$T_READY")' | $hook_bash '$SCRIPT' >/dev/null 2>&1; echo \$?" | tail -1)"
+stalled_output="$(stop_input "$T_READY" | env -u BASH_ENV -u ENV \
+  DOTFILES_DIR="$TMP" PATH="$TMP/notimeout" MOCK_GH_SLEEP=30 MOCK_GH_ARGS="$TMP/stalled-gh.args" \
+  "$hook_bash" "$SCRIPT" 2>&1)"
+assert_exit_code "Test 10d (no timeout binary, stalled gh → warn)" 0 "$?"
 if [ $((SECONDS - started)) -lt 20 ]; then PASS=$((PASS + 1)); else
   FAIL=$((FAIL + 1)); FAIL_DETAILS+=("Test 10d: stalled gh held the hook for $((SECONDS - started))s"); fi
+if [ "$(cat "$TMP/stalled-gh.args")" = 'pr view 123 --repo octo/repo --json state,mergeable,mergeStateStatus,statusCheckRollup' ] &&
+  [[ "$stalled_output" == *"[hook a-pr-is-not-ready WARN] Couldn't fetch PR #123 status"* ]]; then
+  PASS=$((PASS + 1))
+else
+  FAIL=$((FAIL + 1)); FAIL_DETAILS+=("Test 10d: expected one PR #123 lookup and a fetch warning")
+fi
 
 # Test 11: a merged PR is done, whatever GitHub reports as its merge state.
 assert_exit_code "Test 11 (merged PR → allow)" 0 \

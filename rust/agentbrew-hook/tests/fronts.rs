@@ -281,6 +281,21 @@ fn bash_hooks_answer_as_their_scripts() {
     check_all(&BASH_HOOKS, &bash_cases, &nothing);
 }
 
+#[test]
+fn pending_human_comms_allows_questions_and_leaves_blocks_to_the_script() {
+    let cases = [
+        case(
+            Front::Answers,
+            r#"{"hook_event_name":"PreToolUse","tool_name":"AskUserQuestion","tool_input":{}}"#,
+        ),
+        case(Front::StepsAside, bash_call("cat ask_human.md")),
+    ];
+    let failures = check_hook("async-human-comms-blocks", &cases, &|scratch| {
+        fs::write(scratch.path("work/ask_human.md"), "---\nstatus: PeNdInG\n---\n").unwrap();
+    });
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// Commands that can end in a block or a warning: the script must decide.
 #[test]
 fn a_command_a_hook_may_stop_reaches_its_script() {

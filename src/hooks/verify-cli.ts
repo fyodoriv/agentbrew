@@ -32,7 +32,10 @@ export function runHooksVerify(options?: HooksVerifyOptions): number {
     return 1;
   }
 
-  const drift = checkHooksDrift().filter((item) => item.type === "hooks");
+  let oldBinary: string | undefined;
+  const drift = checkHooksDrift((agent, binary) => {
+    if (!target || target === agent) oldBinary = binary;
+  }).filter((item) => item.type === "hooks");
   const filtered = target ? drift.filter((item) => item.agent === target) : drift;
 
   if (options?.json) {
@@ -43,6 +46,12 @@ export function runHooksVerify(options?: HooksVerifyOptions): number {
   console.log(chalk.bold("\nHooks verify\n"));
   const scope = target ?? "all detected hook agents";
   console.log(chalk.dim(`  Scope: ${scope}`));
+
+  if (oldBinary) {
+    console.log(
+      chalk.yellow(`  ${oldBinary} lacks run-dotfiles. Dotfiles hooks run directly. Run: brew upgrade agentbrew-hook`),
+    );
+  }
 
   if (filtered.length === 0) {
     console.log(`  ${ICON_SUCCESS} Deployed hooks match manifest for ${scope}`);

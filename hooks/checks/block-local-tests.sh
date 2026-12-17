@@ -10,10 +10,12 @@
 # request's tests run on hosted CI (the merge check) or in the optional
 # local gate.
 # Blocked there: vitest, playwright test, node --test, npm/pnpm/yarn test,
-# `run test*`, `run verify*`, `run check:oss`, scripts/verify*.sh and
-# scripts/run-hook-fixtures.sh. Also when started by xargs, find -exec, npx,
-# bunx, npm exec, pnpm dlx, `bash -c` or eval.
+# `run test*`, `run verify*`, `run check:oss`, `run checkup`,
+# scripts/verify*.sh, scripts/checkup.sh and scripts/run-hook-fixtures.sh.
+# Also when started by xargs, find -exec, npx, bunx, npm exec, pnpm dlx,
+# `env`, `command`, `bash -c` or eval.
 # Allowed: lint, typecheck, build, shellcheck, one hook's own .test.sh,
+# `command -v X` (a lookup),
 # `bash scripts/local-gate.sh <pr>` (it queues the full gate through heavy-run
 # and posts the PR's `local-gate` status), and any command outside an
 # agentbrew checkout. A checkout is a folder (or a parent of
@@ -32,7 +34,7 @@ input=$(cat)
 
 # Fast exit: most commands hold no word that can start a test run.
 case "$input" in
-  *vitest*|*test*|*verify*|*playwright*|*check:oss*|*hook-fixtures*) ;;
+  *vitest*|*test*|*verify*|*playwright*|*check:oss*|*hook-fixtures*|*checkup*) ;;
   *) exit 0 ;;
 esac
 
@@ -105,7 +107,7 @@ done < <(printf '%s\n' "$stripped" \
 _is_test_script() {
   case "$1" in
     verify:build-pipeline) return 1 ;;
-    test|test:*|t|verify|verify:*|check:oss) return 0 ;;
+    test|test:*|t|verify|verify:*|check:oss|checkup) return 0 ;;
   esac
   return 1
 }
@@ -116,8 +118,19 @@ _is_test_run() {
   read -r -a w <<< "$1" || true
   while [ "${#w[@]}" -gt 0 ]; do
     case "${w[0]}" in
-      *=*|if|while|until|then|do|else|elif|'!'|time|nohup|exec|command|sudo|caffeinate|env|eval|heavy-run|--exclusive)
+      *=*|if|while|until|then|do|else|elif|'!'|time|nohup|exec|sudo|caffeinate|eval|heavy-run|--exclusive)
         w=("${w[@]:1}") ;;
+      # `command -v X` and `command -V X` only look X up.
+      command) case "${w[1]:-}" in -v|-V) return 1 ;; esac
+        w=("${w[@]:1}") ;;
+      # `env -u NAME` and `env -C DIR` take a value word: skip it too.
+      env) w=("${w[@]:1}")
+        while [ "${#w[@]}" -gt 0 ] && [[ "${w[0]}" == -* ]]; do
+          case "${w[0]}" in
+            -u|--unset|-C|--chdir) w=("${w[@]:2}") ;;
+            *) w=("${w[@]:1}") ;;
+          esac
+        done ;;
       nice|timeout) w=("${w[@]:1}")
         while [ "${#w[@]}" -gt 0 ] && [[ "${w[0]}" == -* || "${w[0]}" =~ ^[0-9.]+[smhd]?$ ]]; do w=("${w[@]:1}"); done ;;
       -*) w=("${w[@]:1}") ;;
@@ -196,7 +209,7 @@ _is_test_run() {
       # `bash scripts/verify.sh` runs the gate.
       _is_test_run "${w[*]:1}"
       return ;;
-    verify.sh|verify-changed.sh|run-hook-fixtures.sh)
+    verify.sh|verify-changed.sh|run-hook-fixtures.sh|checkup.sh)
       return 0 ;;
   esac
   return 1

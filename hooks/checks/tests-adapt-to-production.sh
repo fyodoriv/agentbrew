@@ -8,22 +8,20 @@
 #
 # Blocks diffs that add test-accommodation wrappers in production code:
 # functions named `lookup*Spy`, `defer*Until`, `wrap*ForTest`, `*ForTesting`,
-# `*Mock`, `__test*` etc. that exist solely so tests can mock / poke the
+# `__test*` etc. that exist solely so tests can mock / poke the
 # internals. Production code should be designed for production semantics;
 # tests should adapt to it (via dependency injection at the boundary,
 # spy libraries, or rewriting the test).
 #
 # **What gets blocked**:
 #   - Diff in `src/foo.ts` adds `export const lookupForTest = () => ...`
-#   - Diff in `src/api.ts` adds `function deferUntilTest()`
+#   - Diff in `src/api.ts` adds `function resetForTesting()`
 #   - Diff in `src/state.ts` adds `__testReset()` exported function
 #
 # **What does NOT get blocked**:
 #   - Same diff in `src/foo.test.ts` (test files can do anything)
 #   - Diff in `src/__tests__/*` directory
-#   - DI boundary: function named `inject*Dependency` that has a clear
-#     non-test caller too — heuristic skips when the same diff calls the
-#     function from a non-test path
+#   - Production names such as useMockApi and waitForTestRun
 #
 # **Bypass**: `HOOK_BYPASS_TESTS_ADAPT_TO_PRODUCTION=1` for the rare
 # legitimate test-only hook (e.g. a `__resetForTest` in a stateful
@@ -59,8 +57,8 @@ fi
 FILE_PATH="$(json_get "$INPUT" '.tool_input.file_path')"
 
 # Skip: this hook only fires on PRODUCTION code (not tests)
-case "$FILE_PATH" in
-  *.test.*|*.spec.*|*/__tests__/*|*/tests/*|*/test/*|*.bats)
+case "/$FILE_PATH" in
+  *.test.*|*.spec.*|*.stories.*|*/__tests__/*|*/tests/*|*/test/*|*.bats|*/__mocks__/*|*/mocks/*|*/fixtures/*)
     verdict_bypass "$HOOK_ID" "$FILE_PATH is a test file (out of scope)"
     ;;
 esac
@@ -83,14 +81,13 @@ if [ -z "$CONTENT" ]; then
   verdict_bypass "$HOOK_ID" "no content"
 fi
 
-# Detect test-accommodation wrapper patterns
-# These are exported function / const names that only make sense for tests
-WRAPPER_REGEX='\b(export[[:space:]]+(const|function|let|var)[[:space:]]+|function[[:space:]]+|const[[:space:]]+|let[[:space:]]+)([a-zA-Z_]*ForTest[a-zA-Z_]*|[a-zA-Z_]*ForTesting[a-zA-Z_]*|__test[A-Z][a-zA-Z_]*|lookup[A-Z][a-zA-Z_]*Spy|defer[A-Z][a-zA-Z_]*Until|wrap[A-Z][a-zA-Z_]*ForTest|[a-zA-Z_]*Mock[A-Z][a-zA-Z_]*)\b'
+# Match complete declaration names. "ForTest" can also start a longer word.
+WRAPPER_REGEX='\b(export[[:space:]]+(const|function|let|var)|function|const|let)[[:space:]]+([a-zA-Z0-9_$]*ForTest(ing)?|__test([A-Z][a-zA-Z0-9_$]*)?|lookup[A-Z][a-zA-Z0-9_$]*Spy|defer[A-Z][a-zA-Z0-9_$]*Until)([^a-zA-Z0-9_$]|$)'
+TEST_BRANCH_REGEX="^[[:space:]]*if[[:space:]]*\\([[:space:]]*process\\.env\\.NODE_ENV[[:space:]]*===[[:space:]]*('test'|\"test\")[[:space:]]*\\)"
 
-if grep -qE "$WRAPPER_REGEX" <<<"$CONTENT"; then
-  OFFENDING="$(grep -m1 -nE "$WRAPPER_REGEX" <<<"$CONTENT")"
-  verdict_block "$HOOK_ID" "Tests Adapt to Production, Not the Other Way Around (IRON LAW): found test-accommodation wrapper in $FILE_PATH at '$OFFENDING'.
-Production code should not contain *ForTest / __test* / lookup*Spy / wrap*ForTest functions. Refactor:
+if OFFENDING="$(grep -m1 -nE -e "$WRAPPER_REGEX" -e "$TEST_BRANCH_REGEX" <<<"$CONTENT")"; then
+  verdict_block "$HOOK_ID" "Tests Adapt to Production, Not the Other Way Around (IRON LAW): found test-only code in $FILE_PATH at '$OFFENDING'.
+Keep test-only wrappers and NODE_ENV test branches out of production code. Refactor:
   (a) Use dependency injection at the function/class boundary (inject the dependency in the constructor or as an arg)
   (b) Use a spy library in the test instead (sinon, vi.spyOn, vi.mock)
   (c) Rewrite the test to use the production API + assert on observable behavior

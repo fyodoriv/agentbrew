@@ -9,6 +9,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `selectors-pure` now checks `userSelectors.ts` and `*.selectors.js`
+  files, and blocks `new Date()` and `performance.now()`. It no longer
+  blocks test files under `__tests__/` or a state key named `fetch`
+  (`state.requests.fetch.status`); only a `fetch(` call counts (#1976).
+
+- `code-no-timestamps` now blocks a date anywhere in a comment, such as
+  `// Last updated <date>`, `//<date> quick fix` and a trailing
+  `// As of <date>`. A date in a URL, path or version string stays
+  allowed (#1972).
+
+- `code-no-timestamps` no longer blocks test files, fixtures, `.mdx` or
+  `.rst` files, or an Edit that only keeps a dated comment from
+  `old_string`. A new dated comment in source code still blocks (#1971).
+
+- `agentbrew memory maintain --json` now exits 1 when it prints
+  `"ok": false`, as the plain form already did. `agentbrew memory backup` now
+  checks its backup: when verification fails, it names the file and exits 1.
+  Its JSON output gains an `ok` field. A scheduler or agent that reads the
+  exit code no longer records these failures as success (#2016).
+
 - A skill first used after a native goal ends no longer blocks Stop up to
   three times. `goal-retro-before-stop` now reads the host's `goal_status`
   row: skills first used after a `met` or `failed` row need no retro line,
@@ -62,6 +82,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `gh-pr-body-file-shared-tmp`, an opt-in PreToolUse hook for Claude Code and
+  Codex. It blocks a `gh pr create` or `gh pr edit` that reads its body from
+  a fixed name in a temp folder every session shares, such as
+  `$TMPDIR/pr-body.md`: another session can overwrite that file. The block
+  names `mktemp` and the session scratchpad (#2006).
 - `review-ask-reminder`, an opt-in PostToolUse hook for Claude Code. After a
   plain `gh pr edit <n> --add-reviewer <login>` call, it reminds the agent to
   check the request and draft the chat review ask. It never sends a message

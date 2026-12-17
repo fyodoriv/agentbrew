@@ -50,7 +50,7 @@ readonly HOOK_ID="skill-names-user-facing-verbs"
 
 # Anti-pattern dictionary: generic jargon markers, plus any terms the
 # operator or org overlay adds through SKILL_NAMES_JARGON_TERMS.
-JARGON_TERMS="domain-jargon"
+JARGON_TERMS="domain-jargon|workspace-bridge"
 if [ -n "${SKILL_NAMES_JARGON_TERMS:-}" ]; then
   JARGON_TERMS="$JARGON_TERMS|$SKILL_NAMES_JARGON_TERMS"
 fi

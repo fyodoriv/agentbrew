@@ -96,14 +96,14 @@ in_no_work_tree() {
 }
 OUTSIDE='[]'
 if command -v git >/dev/null 2>&1; then
-  OUTSIDE="$(hook_jq -nr --arg mode edited-paths -f "$__HOOK_LIB_DIR/verification-results.jq" "$TRANSCRIPT_PATH" 2>/dev/null |
+  OUTSIDE="$(hook_jq -Rnr --arg mode edited-paths -f "$__HOOK_LIB_DIR/verification-results.jq" "$TRANSCRIPT_PATH" 2>/dev/null |
     sort -u | while IFS= read -r path; do
       if [ -n "$path" ] && in_no_work_tree "$path"; then printf '%s\n' "$path"; fi
     done | hook_jq -Rnc '[inputs]')" || OUTSIDE='[]'
 fi
 
 # The parser counts this turn's edits and matches checks to successful results.
-COUNTS="$(hook_jq -nr --argjson outside "$OUTSIDE" -f "$__HOOK_LIB_DIR/verification-results.jq" "$TRANSCRIPT_PATH" 2>/dev/null)" ||
+COUNTS="$(hook_jq -Rnr --argjson outside "$OUTSIDE" -f "$__HOOK_LIB_DIR/verification-results.jq" "$TRANSCRIPT_PATH" 2>/dev/null)" ||
   verdict_bypass "$HOOK_ID" "could not read the transcript"
 IFS=$'\t' read -r CODE_EDITS VERIFY_CMDS <<< "$COUNTS"
 

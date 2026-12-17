@@ -94,6 +94,20 @@ run_case() { # label expected-exit want-text... -- args...
 }
 fresh() { FIX="$ROOT/$1"; mkdir -p "$FIX"; }
 
+# Bound the process externally because a stuck parser never reaches --timeout.
+fresh missing
+env -u BASH_ENV -u ENV FIX="$FIX" PATH="$ROOT/bin:$PATH" node - "$SCRIPT" <<'JS' || FAIL=1
+const { spawnSync } = require("node:child_process");
+for (const flag of ["--repo", "--interval", "--timeout"]) {
+  const result = spawnSync("bash", [process.argv[2], "1234", flag], { encoding: "utf8", timeout: 1000 });
+  if (result.status !== 2 || !result.stderr.includes(flag + " needs a value")) {
+    console.error("FAIL", flag, "expected exit 2 and a missing value error, got", result.error?.code ?? result.status, result.stderr);
+    process.exitCode = 1;
+  }
+}
+JS
+[ ! -s "$FIX/calls" ] || { echo "FAIL missing value: called gh"; FAIL=1; }
+
 # 1. First failure: exits on the first failed job while another still runs.
 fresh first
 echo "{\"status\":\"in_progress\",\"jobs\":[$(job A in_progress '' 11),$(job B in_progress '' 12)]}" >"$FIX/jobs-1.json"
@@ -138,9 +152,24 @@ echo '{"status":"pending","jobs":[]}' >"$FIX/jobs-1.json"
 printf 'hint: waiting for jobs\nhint: try gh event listen\n' >"$FIX/hint"
 run_case "pending with hints" 124 "timed out" "!completed with 'success'" -- --timeout 0 1234567
 
-# Even a completed run needs a real job. Hints cannot supply one.
+# Hints cannot supply a missing conclusion or a real job.
 echo '{"status":"completed","jobs":[]}' >"$FIX/jobs-1.json"
 run_case "empty with hints" 124 "timed out" "!completed with 'success'" -- --timeout 0 1234567
+
+# A zero timeout leaves only the first poll to report a terminal conclusion.
+fresh startup
+echo '{"status":"completed","headSha":"","conclusion":"startup_failure","jobs":[]}' >"$FIX/jobs-1.json"
+run_case "startup failure" 1 "startup_failure" "!timed out" "!still running" -- --timeout 0 1234567
+run_case "startup failure rest" 1 "startup_failure" "!timed out" -- --rest --timeout 0 1234567
+
+fresh emptygreen
+echo '{"status":"completed","headSha":"abc123","conclusion":"success","jobs":[]}' >"$FIX/jobs-1.json"
+run_case "empty success" 0 "success" "no jobs" "!completed with 'success'" -- --timeout 0 1234567
+
+fresh queued
+echo '{"status":"queued","conclusion":null,"jobs":[]}' >"$FIX/jobs-1.json"
+echo '{"status":"completed","conclusion":"cancelled","jobs":[]}' >"$FIX/jobs-2.json"
+run_case "cancelled in queue" 1 "cancelled" "!timed out" -- --timeout 3 1234567
 
 # gh stderr is never read as a job row, even when a line has the row's shape
 # (#2030): a PR with no checks yet waits instead of passing.

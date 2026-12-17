@@ -19,6 +19,8 @@ use std::time::{Duration, Instant};
 /// The hook list that `agentbrew sync` deploys from, fixed at build time.
 const MANIFEST: &str = include_str!("../../../hooks/manifest.yaml");
 
+/// The smallest run count whose two guarded medians in a row repeat within
+/// 20% on an idle machine. Measured values: docs/hook-protocol.md "Benchmark".
 pub const DEFAULT_RUNS: u32 = 5;
 pub const MAX_RUNS: u32 = 100;
 

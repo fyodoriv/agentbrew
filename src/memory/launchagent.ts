@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, unlinkSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { sync as writeFileAtomicSync } from "write-file-atomic";
@@ -10,6 +10,7 @@ import {
   resolveAgentBrewCliJsPath,
   resolveSchedulerNode,
 } from "../sync/scheduler-paths.js";
+import { verifySqliteBackup, writeMemoryBackup } from "./backup.js";
 import {
   MEMORY_DAEMON_ENVIRONMENT,
   MEMORY_MAINTENANCE_TRACE_ENV,
@@ -17,7 +18,12 @@ import {
   MEMORY_UVX_ARGS,
 } from "./constants.js";
 import { resolveUvxBin } from "./invoke.js";
-import { defaultMemoryDbPath, memoryLaunchAgentLogDir } from "./paths.js";
+import {
+  defaultMemoryBackupsDir,
+  defaultMemoryDbPath,
+  memoryDisableReceiptPath,
+  memoryLaunchAgentLogDir,
+} from "./paths.js";
 
 export const MEMORY_AGENT_LABEL = "com.agentbrew.mcp-memory";
 export const MEMORY_MAINTAIN_LABEL = "com.agentbrew.mcp-memory-maintain";
@@ -194,6 +200,21 @@ interface ReconcilePlistResult {
   loaded: boolean;
   disabled: boolean;
   reloaded: boolean;
+  /** Why the job did not load: launchctl's error text, or a note that the job never appeared. */
+  error?: string;
+}
+
+/** launchctl's own error text: its stderr when it printed one, else the error message. */
+function launchctlErrorText(error: unknown): string {
+  const stderr = (error as { stderr?: unknown })?.stderr;
+  const text = typeof stderr === "string" || Buffer.isBuffer(stderr) ? String(stderr).trim() : "";
+  if (text) return text;
+  return error instanceof Error ? error.message.trim() : String(error);
+}
+
+/** The command that clears a disabled memory daemon label (for example after an endpoint safe mode). */
+export function memoryDaemonEnableCommand(): string {
+  return `launchctl enable gui/${userInfo().uid}/${MEMORY_AGENT_LABEL}`;
 }
 
 function reconcilePlist(
@@ -222,15 +243,26 @@ function reconcilePlist(
       loaded,
       disabled: false,
       reloaded: !wasLoaded && loaded,
+      ...(loaded ? {} : { error: `launchctl load exited 0, but ${label} did not appear in launchd` }),
     };
-  } catch {
+  } catch (error) {
     return {
       changed: contentChanged || !wasLoaded,
       loaded: false,
       disabled: false,
       reloaded: false,
+      error: launchctlErrorText(error),
     };
   }
+}
+
+/** The load error and clearing command for a daemon job that did not load; empty when it loaded. */
+function daemonLoadFailure(daemon: ReconcilePlistResult): { daemonLoadError?: string; daemonEnableCommand?: string } {
+  if (daemon.loaded) return {};
+  return {
+    daemonLoadError: daemon.error ?? "the memory daemon job did not load",
+    daemonEnableCommand: memoryDaemonEnableCommand(),
+  };
 }
 
 export function memoryLaunchAgentSupported(): boolean {
@@ -488,12 +520,50 @@ function noCustomLaunchdMemoryEnvironment(): boolean {
   return true;
 }
 
-export function installMemoryLaunchAgents(): {
+const PRIOR_MEMORY_BLOCKED = "memory setup requires a protected backup and a verified database path";
+
+/** True when `memory disable` stopped a verified agentbrew job that used this database. */
+function disableReceiptMatches(home: string): boolean {
+  try {
+    const receipt = JSON.parse(readFileSync(memoryDisableReceiptPath(home), "utf-8")) as { dbPath?: unknown };
+    return receipt.dbPath === defaultMemoryDbPath(home);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A database without a daemon plist is reused only when agentbrew ran it
+ * (a disable receipt) or after a verified backup (`--adopt-existing`).
+ * Returns the block reason, or undefined when setup may continue.
+ */
+function priorMemoryBlock(home: string, daemonPlist: string, adoptExisting: boolean): string | undefined {
+  if (existsSync(daemonPlist) || noKnownPriorMemory(home)) return undefined;
+  const dotenvAbsent = [join(home, ".env"), join(home, ".mcp-memory", ".env")].every(knownPathAbsent);
+  if (!dotenvAbsent || !noCustomLaunchdMemoryEnvironment()) return PRIOR_MEMORY_BLOCKED;
+  if (disableReceiptMatches(home)) return undefined;
+  if (!adoptExisting) {
+    return "memory setup found an existing database that agentbrew did not start; run `agentbrew memory enable --adopt-existing` to back it up and use it";
+  }
+  try {
+    const backup = writeMemoryBackup(defaultMemoryDbPath(home), defaultMemoryBackupsDir(home));
+    if (verifySqliteBackup(backup).ok) return undefined;
+  } catch {
+    // reported below
+  }
+  return "memory setup could not verify a backup of the existing database; nothing changed";
+}
+
+export function installMemoryLaunchAgents(options: { adoptExisting?: boolean } = {}): {
   installed: boolean;
   upgradeBlocked?: boolean;
   changed?: boolean;
   daemonRestarted?: boolean;
   daemonLoaded?: boolean;
+  /** launchctl's error text when the daemon job did not load. */
+  daemonLoadError?: string;
+  /** The command that clears a disabled daemon label; set only when the daemon did not load. */
+  daemonEnableCommand?: string;
   maintainLoaded?: boolean;
   maintainDisabled?: boolean;
   maintainReloaded?: boolean;
@@ -520,13 +590,8 @@ export function installMemoryLaunchAgents(): {
   }
 
   const daemonPlist = memoryPlistPath();
-  if (!existsSync(daemonPlist) && !noKnownPriorMemory(home)) {
-    return {
-      installed: false,
-      upgradeBlocked: true,
-      reason: "memory setup requires a protected backup and a verified database path",
-    };
-  }
+  const priorMemoryReason = priorMemoryBlock(home, daemonPlist, options.adoptExisting === true);
+  if (priorMemoryReason) return { installed: false, upgradeBlocked: true, reason: priorMemoryReason };
   if (![join(home, ".env"), join(home, ".mcp-memory", ".env")].every(knownPathAbsent)) {
     return {
       installed: false,
@@ -564,20 +629,38 @@ export function installMemoryLaunchAgents(): {
   const maintenance = reconcilePlist(maintain, MEMORY_MAINTAIN_LABEL, buildMaintainPlist(home, pathValue, logDir), {
     required: false,
   });
+  rmSync(memoryDisableReceiptPath(home), { force: true });
 
   return {
     installed: true,
     changed: daemon.changed || maintenance.changed,
     daemonRestarted: daemon.changed,
     daemonLoaded: daemon.loaded,
+    ...daemonLoadFailure(daemon),
     maintainLoaded: maintenance.loaded,
     maintainDisabled: maintenance.disabled,
     maintainReloaded: maintenance.reloaded,
   };
 }
 
+/** Record that the job being removed was agentbrew's own, so `memory enable` can reuse its database. */
+function writeDisableReceipt(home: string): void {
+  const daemonPlist = memoryPlistPath();
+  if (!existsSync(daemonPlist)) return;
+  const launcher = readMemoryDaemonPlist(daemonPlist)?.ProgramArguments;
+  const uvxBin = Array.isArray(launcher) && typeof launcher[0] === "string" ? launcher[0] : "";
+  const receipt = memoryDisableReceiptPath(home);
+  if (!installedMemoryJobIdentityMatches(daemonPlist, home, uvxBin) || !installedMemoryJobPinMatches(daemonPlist)) {
+    rmSync(receipt, { force: true });
+    return;
+  }
+  mkdirSync(dirname(receipt), { recursive: true });
+  writeFileAtomicSync(receipt, `${JSON.stringify({ dbPath: defaultMemoryDbPath(home) })}\n`, { mode: 0o600 });
+}
+
 export function uninstallMemoryLaunchAgents(): void {
   if (!memoryLaunchAgentSupported()) return;
+  writeDisableReceipt(homedir());
   for (const plist of [memoryPlistPath(), maintainPlistPath()]) {
     if (!existsSync(plist)) continue;
     unloadPlist(plist);

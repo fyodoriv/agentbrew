@@ -71,6 +71,8 @@ printf 'export KEEP_ME=present\n' >"$CLAUDE_ENV_FILE"
 cp "$hooks_dir/checks/git-script-guard.sh" "$fixture/deployed/git-script-guard.sh"
 cp "$hooks_dir/lib/git" "$fixture/deployed/lib/git"
 cp "$hooks_dir/lib/stdin-json.sh" "$hooks_dir/lib/bootstrap-endpoint-path.sh" "$fixture/deployed/lib/"
+HOOK_BYPASS_GIT_SCRIPT_GUARD=1 /bin/bash "$fixture/deployed/git-script-guard.sh" <<<'{"hook_event_name":"SessionStart"}'
+[[ "$(cat "$CLAUDE_ENV_FILE")" == 'export KEEP_ME=present' ]]
 /bin/bash "$fixture/deployed/git-script-guard.sh" <<<'{"hook_event_name":"SessionStart"}'
 export PATH="$fixture_path"
 # A shell inside this fixture gets the same environment file Claude uses.

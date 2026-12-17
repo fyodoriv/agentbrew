@@ -484,6 +484,36 @@ describe("lint", () => {
     expect(calls).toContain("unreadable");
   });
 
+  it("names the baseline commit as the shared-rules growth fix, and TASKS.md only when it exists", () => {
+    const agentsMdPath = join(testDir, "AGENTS.md");
+    writeFileSync(agentsMdPath, "# Instructions");
+    vi.mocked(getInstructionsSourcePath).mockReturnValue(agentsMdPath);
+
+    const repoDir = process.env.AGENTBREW_DIR as string;
+    mkdirSync(join(repoDir, "docs"), { recursive: true });
+    writeFileSync(join(repoDir, "docs", "shared-rules.md"), "## Core\nshort\n");
+    const sharedRulesDir = join(mockHome, ".config", "agentbrew");
+    mkdirSync(sharedRulesDir, { recursive: true });
+    writeFileSync(join(sharedRulesDir, "shared-rules.md"), `## Core\n${"grown rule text ".repeat(200)}\n`);
+    const growthError = () =>
+      (console.error as ReturnType<typeof vi.fn>).mock.calls
+        .flat()
+        .map(String)
+        .find((line) => line.includes("shared-rules.md grew"));
+
+    expect(lint()).toBe(false);
+    const noTasksFile = growthError();
+    expect(noTasksFile).toContain(`copy ${join(sharedRulesDir, "shared-rules.md")} to docs/shared-rules.md`);
+    expect(noTasksFile).not.toContain("TASKS.md");
+
+    vi.mocked(console.error).mockClear();
+    writeFileSync(join(repoDir, "TASKS.md"), "# Tasks\n\n- [ ] unrelated task\n");
+    expect(lint()).toBe(false);
+    const tasksFile = growthError();
+    expect(tasksFile).toContain("docs/shared-rules.md");
+    expect(tasksFile).toContain("open trim/context-budget task in TASKS.md");
+  });
+
   it("shows commands section when commands dir exists with valid files", () => {
     const agentsMdPath = join(testDir, "AGENTS.md");
     writeFileSync(agentsMdPath, "# Instructions");

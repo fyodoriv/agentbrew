@@ -36,6 +36,11 @@ export function memoryMaintainMarkerPath(home = homedir()): string {
   return join(resolveStateHome(home, process.env.XDG_STATE_HOME), "agentbrew/memory-maintain.ok");
 }
 
+/** Written by `memory disable` after it verified the managed job; lets `memory enable` reuse the database. */
+export function memoryDisableReceiptPath(home = homedir()): string {
+  return join(resolveStateHome(home, process.env.XDG_STATE_HOME), "agentbrew/memory-disabled.json");
+}
+
 export function memoryProjectSyncLedgerPath(home = homedir(), stateHome = process.env.XDG_STATE_HOME): string {
   return join(resolveStateHome(home, stateHome), "agentbrew", MEMORY_PROJECT_SYNC_LEDGER_FILE);
 }

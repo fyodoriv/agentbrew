@@ -58,7 +58,9 @@ The hosted gate (`.github/workflows/ci.yml`) runs `npm run verify`. It has no se
 - **Shared rules:** `docs/shared-rules.md`
 - **Built-in skills:** `docs/skill-baselines.json` (token + line counts, keyed by skill folder name; the lint looks up skills in both `skill-plugins/dev/*` and `skill-plugins/workflow/*`, and a skill with no entry skips the growth check)
 
-Update `docs/skill-baselines.json` in the same PR when intentionally growing a built-in skill. Set `tokens` to the skill's current body size, so the next edit has the full ~200-token margin again. The lint reads open trim/context-budget tasks only from a root `TASKS.md`; this repo tracks tasks in GitHub issues, so here the baseline update is the only path.
+Update `docs/skill-baselines.json` in the same PR when intentionally growing a built-in skill. Set `tokens` to the skill's current body size, so the next edit has the full ~200-token margin again. The error message names the skill key and the value to set. The lint reads open trim/context-budget tasks only from a root `TASKS.md`. This repo tracks tasks in GitHub issues, so here the baseline update is the only path, and the message mentions a trim task only in a repo that has a `TASKS.md`.
+
+When you grow the deployed `~/.config/agentbrew/shared-rules.md` on purpose, copy it to `docs/shared-rules.md` and commit it in the same PR. Otherwise trim it. The shared-rules growth error names this fix, and mentions a trim task only in a repo that has a `TASKS.md`.
 
 **Optional delegated validators (not CI gates):** `skill-validator` skill or upstream CLI for frontmatter/spec checks before publishing skills; `agentbrew lint` remains authoritative in CI.
 

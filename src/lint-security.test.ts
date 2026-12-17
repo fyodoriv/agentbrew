@@ -66,3 +66,23 @@ describe("lint-security.sh fixture pipefail rule", () => {
     expect(lintHook(body, "fixture.test.sh").status).toBe(0);
   });
 });
+
+describe("lint-security.sh awk pipefail rule", () => {
+  it.each([
+    ["awk piped to head -1", `OUT=$(printf '%s' "$CONTENT" | awk '\n  /x/ { print }\n' | head -1)`],
+    ["awk piped to head -n 3", `OUT=$(printf '%s' "$CONTENT" | awk '\n  /x/ { print }\n' | head -n 3)`],
+  ])("fails on %s in a hook script", (_label, body) => {
+    const result = lintHook(body);
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain("awk program piped to 'head' in hook scripts");
+  });
+
+  it.each([
+    ["awk that caps its own output", `OUT=$(printf '%s' "$CONTENT" | awk '\n  /x/ && !f { print; f=1 }\n')`],
+    ["a comment naming the pattern", "# ' | head after awk SIGPIPEs under pipefail"],
+    ["a fixture file", `OUT=$(printf '%s' "$CONTENT" | awk '\n  /x/ { print }\n' | head -1)`],
+  ])("passes with %s", (_label, body) => {
+    const name = _label === "a fixture file" ? "fixture.test.sh" : "fixture.sh";
+    expect(lintHook(body, name).status).toBe(0);
+  });
+});

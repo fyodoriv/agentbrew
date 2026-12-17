@@ -35,7 +35,13 @@ vi.mock("./types.js", async (importOriginal) => {
   };
 });
 
+vi.mock("../agentfile.js", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../agentfile.js")>();
+  return { ...original, installToProject: vi.fn() };
+});
+
 const { install } = await import("./install.js");
+const { installToProject } = await import("../agentfile.js");
 const { installMcpServer } = await import("./install-other.js");
 const { resolveRegistryServer } = await import("../adapters/mcp-registry.js");
 
@@ -117,6 +123,22 @@ describe("install with the MCP Registry flag", () => {
     expect(output()).toContain("MCP Registry unreachable");
     expect(output()).toContain("not found in catalog");
     expect(installMcpServer).not.toHaveBeenCalled();
+  });
+
+  it("adds a registry-only server to the project Agentfile under --local (#2019)", async () => {
+    process.env.AGENTBREW_MCP_REGISTRY = "1";
+    vi.mocked(resolveRegistryServer).mockResolvedValue({
+      ok: true,
+      registryName: "ai.example/remote-docs",
+      server: REGISTRY_SERVER,
+    });
+    await install("ai.example/remote-docs", { local: "/work/project" });
+    expect(installToProject).toHaveBeenCalledWith(
+      "/work/project",
+      expect.objectContaining({ name: "remote-docs", url: "https://docs.example.com/mcp" }),
+    );
+    expect(installMcpServer).not.toHaveBeenCalled();
+    expect(process.exitCode).toBeUndefined();
   });
 
   it("shows a dry run without installing", async () => {

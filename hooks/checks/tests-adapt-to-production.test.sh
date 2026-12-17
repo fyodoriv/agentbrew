@@ -7,7 +7,7 @@
 #
 # This is a BLOCK hook (verdict_block → exit 2): it blocks production code
 # (NOT test files) that adds test-accommodation wrappers — *ForTest /
-# *ForTesting / __testX / lookup*Spy / defer*Until / wrap*ForTest / *MockX.
+# *ForTesting / __testX / lookup*Spy / defer*Until / wrap*ForTest.
 # A violation exits 2 with "[hook tests-adapt-to-production] ..." on stderr.
 
 set -uo pipefail
@@ -51,9 +51,20 @@ assert_exit_code "Test 1 (clean production code)" 0 "$TEST1_EXIT"
 TEST2_INPUT='{"hook_event_name":"PostToolUse","tool_name":"Write","tool_input":{"file_path":"/repo/src/foo.ts","content":"export const lookupForTest = () => state.value;"}}'
 TEST2_EXIT=$(echo "$TEST2_INPUT" | bash "$SCRIPT" 2>/dev/null; echo $?)
 TEST2_EXIT=$(echo "$TEST2_EXIT" | tail -1)
-TEST2_ERR=$(echo "$TEST2_INPUT" | bash "$SCRIPT" 2>&1 >/dev/null)
+TEST2_ERR=$(echo "$TEST2_INPUT" | bash "$SCRIPT" 2>&1 >/dev/null; echo "exit=$?")
 assert_exit_code "Test 2 (lookupForTest in prod → block)" 2 "$TEST2_EXIT"
-assert_stderr_contains "Test 2 stderr (block path reached)" "tests-adapt-to-production" "$TEST2_ERR"
+# On failure, show the second run's own exit code and stderr (flaky under load, #2096).
+assert_stderr_contains "Test 2 stderr (block path reached; got: $TEST2_ERR)" "tests-adapt-to-production" "$TEST2_ERR"
+
+# Test 2b: the decision logger fails (here `date` fails, as a fork can under
+# load). The hook must still print its block line and exit 2.
+FAIL_BIN="$(mktemp -d "${TMPDIR:-/tmp}/tatp-fail-bin.XXXXXX")"
+printf '#!/bin/sh\nexit 1\n' >"$FAIL_BIN/date"
+chmod +x "$FAIL_BIN/date"
+TEST2B_ERR=$(echo "$TEST2_INPUT" | PATH="$FAIL_BIN:$PATH" bash "$SCRIPT" 2>&1 >/dev/null; echo "exit=$?")
+rm -rf "$FAIL_BIN"
+assert_exit_code "Test 2b (logger fails → still block; got: $TEST2B_ERR)" "exit=2" "$(tail -1 <<<"$TEST2B_ERR")"
+assert_stderr_contains "Test 2b stderr (logger fails → block line printed)" "\[hook tests-adapt-to-production\]" "$TEST2B_ERR"
 
 # Test 3: production Edit adds `export function __testReset` → block (exit 2)
 TEST3_INPUT='{"hook_event_name":"PostToolUse","tool_name":"Edit","tool_input":{"file_path":"/repo/src/state.ts","old_string":"","new_string":"export function __testReset() { count = 0; }"}}'
@@ -84,6 +95,27 @@ TEST7_INPUT='{"hook_event_name":"PostToolUse","tool_name":"Write","tool_input":{
 TEST7_EXIT=$(HOOK_BYPASS_TESTS_ADAPT_TO_PRODUCTION=1 bash -c "echo '$TEST7_INPUT' | bash '$SCRIPT' 2>/dev/null; echo \$?")
 TEST7_EXIT=$(echo "$TEST7_EXIT" | tail -1)
 assert_exit_code "Test 7 (HOOK_BYPASS env var allows)" 0 "$TEST7_EXIT"
+
+# Use a known violation in exempt paths so an accidental allow cannot hide a path bug.
+check_edit() {
+  local expected="$1" tool="$2" path="$3" text="$4" input
+  input=$(jq -nc --arg tool "$tool" --arg path "$path" --arg text "$text" \
+    '{hook_event_name:"PostToolUse",tool_name:$tool,tool_input:({file_path:$path} +
+      (if $tool == "Write" then {content:$text} else {new_string:$text} end))}') || exit 1
+  bash "$SCRIPT" <<<"$input" >/dev/null 2>&1
+  assert_exit_code "$tool $path ($text)" "$expected" "$?"
+}
+
+check_edit 0 Edit src/config.ts 'export const useMockApi = process.env.MOCK === "1";'
+check_edit 0 Edit src/ci/poll.ts 'function waitForTestRun(id) {}'
+for path in src/__mocks__/api.ts src/mocks/handlers.ts src/api.stories.tsx fixtures/data.ts mocks/api.ts src/fixtures/data.ts; do
+  check_edit 0 Write "$path" 'export const lookupForTest = () => 1;'
+done
+check_edit 2 Write src/mocksExtra/state.ts 'function resetForTesting() {}'
+check_edit 2 Edit src/state.ts "if (process.env.NODE_ENV === 'test') { reset(); }"
+check_edit 2 Write src/state.ts 'if(process.env.NODE_ENV==="test") reset();'
+check_edit 0 Write src/state.ts 'if (process.env.NODE_ENV === "production") start();'
+check_edit 0 Edit src/state.ts "// if (process.env.NODE_ENV === 'test')"
 
 # Report
 echo ""

@@ -28,9 +28,15 @@
 # other form ("met", "fully met", "done").
 #
 # **Contract**: `Judges: <id>, <id>, <id>` and `Judged paths: <path>, ...`.
-# A goal is active when the transcript's last `/goal` command with an argument
-# set one. A missing contract file during an active goal blocks (deleting it
-# is not a way out).
+# A native `/goal` needs a contract only with run-goal installed or a pending
+# marker for this session. An existing contract always enters judging.
+#
+# **Scope** (issue #1403): every file an Edit, Write, MultiEdit, or
+# NotebookEdit call changed after the last `/goal` line must sit under a
+# judged path (`goal-state.sh --unjudged`); a changed file left out blocks,
+# named in the message. Files outside a git work tree, ignored by git, gone,
+# or in the state or judge folder are not part of the change. Bash changes
+# have their own Git check (`goal-state.sh --bash-scope`, issue #2192).
 #
 # **Goal end** (issue #1982): the host ends a native goal with a
 # `goal_status` attachment whose `met` or `failed` is true. After such a row
@@ -150,6 +156,7 @@
 #
 # **Configuration** (optional):
 #   - RUN_GOAL_STATE_DIR: state folder. Default `$HOME/.cache/agentbrew/run-goal`.
+#   - RUN_GOAL_SKILL_DIR: same installed skill folder as goal-set-loads-run-goal.
 #   - RUN_GOAL_JUDGE_DIR: judge cache. Default `$HOME/.config/agentbrew/goal-judges`.
 #   - RUN_GOAL_JUDGE_MIN: lowest passing score. Default 8. The judge and
 #     overseer prompts read it too ("Path to <min>:"), so set it for the
@@ -374,10 +381,18 @@ if [ -n "$SEL" ]; then
 fi
 case "$G_FINAL" in *[!A-Za-z0-9_.-]*) G_FINAL="" ;; esac
 SEL=""
+# Match goal-set-loads-run-goal before writing any state for a native goal.
+# An existing contract still gates even without a readable transcript.
+if [ ! -f "$CONTRACT" ]; then
+  [ "$G_ACTIVE" = 1 ] || verdict_allow "$HOOK_ID" "no active goal contract"
+  SKILL_DIR="${RUN_GOAL_SKILL_DIR:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/run-goal}"
+  [ -f "$STATE_DIR/$SESSION_ID.pending" ] || [ -f "$SKILL_DIR/SKILL.md" ] ||
+    verdict_allow "$HOOK_ID" "run-goal skill not installed"
+fi
+
 # The owner text comes from the transcript. Rewrite the owner file when it
 # differs (whitespace aside), so the runner's prompts and the hook's agree.
-# This runs before any early allow: the runner builds judge prompts while
-# the retro still says in progress.
+# The runner builds judge prompts while the retro still says in progress.
 G_OWNER=""
 [ -z "$G_ROW" ] ||
   G_OWNER="$(printf '%s\n' "$G_ROW" | awk -F'\t' '$1=="G" && !d {print $3; d=1}' | hook_jq -Rr '@base64d' 2>/dev/null || true)"
@@ -386,9 +401,6 @@ if [ "$G_ACTIVE" = 1 ] && [ -n "$G_OWNER" ]; then
   [ -f "$OWNER" ] && [ "$(norm_ws <"$OWNER")" = "$(printf '%s' "$G_OWNER" | norm_ws)" ] ||
     { mkdir -p "$STATE_DIR" && printf '%s\n' "$G_OWNER" >"$OWNER"; } 2>/dev/null || true
 fi
-# No contract and no active goal: nothing to judge. A contract with no
-# readable transcript still gates (fail closed).
-[ -f "$CONTRACT" ] || [ "$G_ACTIVE" = 1 ] || verdict_allow "$HOOK_ID" "no active goal contract"
 
 if [ "${HOOK_BYPASS_GOAL_JUDGES_BEFORE_STOP:-0}" = "1" ]; then
   verdict_bypass "$HOOK_ID" "HOOK_BYPASS_GOAL_JUDGES_BEFORE_STOP=1"
@@ -406,6 +418,23 @@ count() { local n=0; [ -f "$1" ] && n="$(cat "$1" 2>/dev/null || echo 0)"; case 
 PROBLEMS=""
 SEP=$'\036'
 add() { PROBLEMS="$PROBLEMS$SEP$1"; }
+# Files this goal changed (issue #1403): each file_path or notebook_path of
+# an Edit, Write, MultiEdit, or NotebookEdit call after the last /goal line,
+# up to the host goal_status row that ended the goal when the hook judges
+# the final state. One grep first, so jq reads only the lines with a path.
+changed_files() {
+  [ -n "$TRANSCRIPT" ] || return 0
+  local gl
+  gl="$(grep -nF '<command-name>/goal</command-name>' "$TRANSCRIPT" 2>/dev/null | tail -1 | cut -d: -f1 || true)"
+  tail -n +"${gl:-1}" "$TRANSCRIPT" 2>/dev/null |
+    awk -v ended="${ENDED_NOTE:+1}" 'ended && index($0, "\"goal_status\"") &&
+      (index($0, "\"met\":true") || index($0, "\"failed\":true")) { exit } { print }' |
+    grep -F -e '"file_path"' -e '"notebook_path"' |
+    hook_jq -R -r '(try fromjson catch null) | select(type == "object" and .type == "assistant")
+      | .message.content | if type == "array" then .[] else empty end
+      | select(type == "object" and .type == "tool_use" and (.name | IN("Edit", "Write", "MultiEdit", "NotebookEdit")))
+      | (.input.file_path // .input.notebook_path // empty) | strings' 2>/dev/null || true
+}
 # NL = the number of non-empty lines in $1, counted in this shell: a
 # sed|wc|tr pipeline per count made every Stop slow (issue #1410).
 nlines() { local l; NL=0; while IFS= read -r l; do [ -z "$l" ] || NL=$((NL + 1)); done <<<"$1"; }
@@ -475,6 +504,12 @@ else
   if [ "$G_ENDED" = 1 ] && [ -n "$G_FINAL" ] && [ "$(count "$COUNTER")" = 0 ] && [ "$(count "$FALLBACK")" = 0 ]; then
     TOKEN="$G_FINAL"
     ENDED_NOTE="goal ended (host goal_status); "
+  fi
+  # Scope (issue #1403): every file this goal changed must be judged.
+  UNJUDGED="$(changed_files | RUN_GOAL_JUDGE_DIR="$JUDGE_DIR" bash "$__HOOK_LIB_DIR/goal-state.sh" --unjudged "$CONTRACT" 2>/dev/null || true)"
+  if [ -n "$UNJUDGED" ]; then
+    nlines "$UNJUDGED"; n="$NL"
+    add "the contract's Judged paths: line leaves out $n file(s) this goal changed: $(printf '%s\n' "$UNJUDGED" | head -10 | paste -sd ' ' -)$([ "$n" -le 10 ] || printf ' (and %s more)' "$((n - 10))"); list each, or a folder above it, on the Judged paths: line before the first judging round (a contract change after it blocks); after a round, file the gap as a task and write Goal result: partly met (<why>)"
   fi
   if ! canon_cached; then
     NOW_CONTRACT="$(bash "$__HOOK_LIB_DIR/goal-state.sh" --file-sha "$CONTRACT" 2>/dev/null || true)"

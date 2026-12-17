@@ -5,6 +5,7 @@ import { basename, join } from "node:path";
 import chalk from "chalk";
 import { getGitTimeout, gitExec } from "../core/git-retry.js";
 import { checkoutRewrittenCache, realignDivergedCache } from "./cache-realign.js";
+import { cacheOriginMatches } from "./source-cache-origin.js";
 import {
   assertSourceCheckoutLease,
   isUnknownSourceGitTermination,
@@ -586,6 +587,10 @@ function pullLatest(cachePath: string, sourceUrl: string, cacheKey: string): voi
         ? ` Kept ${realigned.kept} local commit(s) on ${realigned.salvageBranch}.`
         : "";
       console.warn(`  ⚠ Realigned diverged cache for ${sourceUrl} to ${realigned.upstream}.${kept}`);
+    } else if (realigned.status === "dirty") {
+      console.warn(
+        `  ⚠ Could not refresh ${sourceUrl} — using cached data. ${cachePath} has uncommitted changes (${realigned.files.join(", ")}); commit or remove them to refresh.`,
+      );
     } else {
       const message = err instanceof Error ? err.message.split("\n")[0] : String(err);
       console.warn(`  ⚠ Could not refresh ${sourceUrl} — using cached data. (${message})`);
@@ -628,6 +633,19 @@ function cloneNew(source: Source, cachePath: string, targetSha: string | undefin
   return cachePath;
 }
 
+/**
+ * Refuse a cache that another source cloned. Two URLs can share one folder
+ * name (`acme/skills.v2` and `acme/skills_v2`), and a pull there would serve
+ * the other repo's skills. The failure is kept for this process.
+ */
+function assertSourceCacheOrigin(source: Source, cachePath: string): void {
+  if (cacheOriginMatches(cachePath, toGitUrl(source))) return;
+  const url = redactUrlCredentials(source.url);
+  const hint = `${cachePath} is not a checkout of ${url}. Another source may share this cache folder: remove one of the two sources, or delete ${cachePath} to clone ${url} again.`;
+  sessionFailed.set(source.url, hint);
+  throw new Error(`refusing cached checkout for ${url}: ${hint}`);
+}
+
 function cloneOrPull(source: Source, options?: { sha?: string }): string | undefined {
   return withSourceCheckoutLeaseSync({ path: getSourceCacheDir(source), source: source.url }, () =>
     cloneOrPullLeased(source, options),
@@ -648,6 +666,8 @@ function cloneOrPullLeased(source: Source, options?: { sha?: string }): string |
       }
       return cachePath;
     }
+
+    assertSourceCacheOrigin(source, cachePath);
 
     // Actual fetch — log once, before the network round-trip
     console.log(chalk.dim(`  Fetching ${redactUrlCredentials(source.url)}...`));
@@ -786,6 +806,8 @@ async function prefetchCachedSources(sources: Source[]): Promise<void> {
     if (sessionFetched.has(`${source.url}:HEAD`)) return false;
     const dir = getSourceCacheDir(source);
     if (seenDirs.has(dir) || !existsSync(join(dir, ".git"))) return false;
+    // A cache another source cloned is left for the one-at-a-time path, which refuses it.
+    if (!cacheOriginMatches(dir, toGitUrl(source))) return false;
     seenDirs.add(dir);
     return true;
   });

@@ -45,6 +45,9 @@ run plan example/project
 run launch
 run launch
 count 'worktree create' 1
+count 'merge check the repo rules declare' 1
+count 'push and wait for the hosted checks' 1
+count 'Run the full local gate' 0
 run tick
 run tick
 count 'agent send owned' 1

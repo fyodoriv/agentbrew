@@ -762,7 +762,10 @@ upkeep_repos() {
     and .weeks[-1] == (.weeks[-1] | .gross = 2 | .bot = 1 | .revamp = 1 | .self_made = 0)
     and .baseline.weeks == 8 and .baseline.net_per_4w == 16 and .baseline.self_made_per_4w == 16
     and .last_4w == {weeks: 4, gross: 8, bot: 4, revamp: 4, self_made: 0, net: 4}
-    and ([.gaps[].column] | index("owner_minutes") != null)' <<<"$output"
+    and ([.gaps[].column] | index("owner_minutes") != null)
+    and ([.gaps[] | select(.column == "owner_jobs") | .reason] | first | test("#1633"))
+    and ([.gaps[] | select(.column == "ci_runner_minutes") | .reason] | first | test("public repos bill no"))
+    and all(.weeks[]; .owner_jobs == null and .ci_runner_minutes == null)' <<<"$output"
   run story_S03; [ "$status" -eq 0 ]
   run story_S04; [ "$status" -eq 0 ]
 }
@@ -850,6 +853,9 @@ SH
   [[ "$output" == *"repo not found"* ]]
   run upkeep-report --weeks 0
   [ "$status" -eq 64 ]
+  run upkeep-report --help
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"standard runners bill nothing"*"64 bad argument." ]]
 }
 
 @test "upkeep-report: the table names the baseline, the last 4 weeks and the gaps" {
@@ -1411,7 +1417,7 @@ tasks_ready() { # the task skills are real, every host ran them, and gh meets th
   GH_VER=2.59.9 run row_eval X04; [ "$status" -eq 1 ]; [[ "$output" == *"gh 2.59.9 is older than the pinned 2.60.0"* ]]
   GH_VER=2.60.0 run row_eval X04; [ "$status" -eq 0 ]
   GH_VER=10.0.0 run row_eval X04; [ "$status" -eq 0 ]
-  cp "$REAL_DIR/data/gh-pin.txt" "$REVAMP_GH_PIN"
+  printf '# no pin recorded yet\n' >"$REVAMP_GH_PIN"
   run row_eval X04; [ "$status" -eq 2 ]; [[ "$output" == *"no gh version pin"* ]]
   echo 2.60.0 >"$REVAMP_GH_PIN"; rm "$T/bin/gh"
   run row_eval X04; [ "$status" -eq 1 ]; [[ "$output" == *"gh is not installed"* ]]
@@ -1422,6 +1428,27 @@ tasks_ready() { # the task skills are real, every host ran them, and gh meets th
   run row_eval X02; [ "$status" -eq 1 ]; [[ "$output" == *"6 of 7 required hosts"* ]]
   tasks_ready; rm "$T/agents.tsv"
   run row_eval X04; [ "$status" -eq 1 ]; [[ "$output" == *"no agent matrix"* ]]
+}
+
+@test "task retirement: the recorded gh pin is one version (x.y.z)" {
+  [[ "$(grep -vE '^[[:space:]]*(#|$)' "$REAL_DIR/data/gh-pin.txt")" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+}
+
+@test "replace list: a path gone upstream but tracked in a stale checkout says to pull" {
+  r="$T/apps/tooling/tasks.md"
+  commit_files "$r" commands/next-task.md; git -C "$r" push -q -u origin main
+  run row_eval X02
+  [ "$status" -eq 1 ]; [ "$output" = "X02: tooling/tasks.md/commands is still tracked" ]
+  # Behind, but the path is still tracked upstream: no note.
+  commit_files "$r" other.md; git -C "$r" push -q origin main; git -C "$r" checkout -q -B main HEAD~1
+  run row_eval X02
+  [ "$status" -eq 1 ]; [ "$output" = "X02: tooling/tasks.md/commands is still tracked" ]
+  git -C "$r" merge -q --ff-only origin/main
+  git -C "$r" rm -rq commands; git -C "$r" commit -qm "remove commands"; git -C "$r" push -q origin main
+  git -C "$r" checkout -q -B main HEAD~1
+  run row_eval X02
+  [ "$status" -eq 1 ]
+  [ "$output" = "X02: tooling/tasks.md/commands is still tracked in the local checkout; its upstream branch is 1 ahead and has no such path: pull the checkout" ]
 }
 
 @test "task retirement: a deleted queue with no migration is red" {
@@ -1511,7 +1538,7 @@ GOOD_HOOKS='{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command"
     {"command":"echo agentbrew-hook run y"},
     {"command":"agentbrew-hook run-dotfiles block-local-tests"}
   ]}]}}'
-  [ "$(claude_hook_counts)" = $'2\t2' ]
+  [ "$(claude_hook_counts)" = $'2\t2\t0\t0\t0' ]
   stub agentbrew-hook <<<'echo "{\"median_ms\": 3.1}"'
   run story_S10
   [ "$status" -eq 0 ]
@@ -1532,6 +1559,29 @@ GOOD_HOOKS='{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command"
   ]}]}}'
   run story_S10
   [ "$status" -eq 1 ]; [[ "$output" == *"8 of 9"* ]]
+}
+
+@test "S10 names the script folders and why sync left a script direct" {
+  hooks_cfg '{"hooks":{"PreToolUse":[{"hooks":[
+    {"command":"agentbrew-hook run x"},
+    {"command":"~/.config/dotfiles/hooks/block-local-tests.sh"},
+    {"command":"~/.config/dotfiles/hooks/require-heavy-run.sh"},
+    {"command":"bash ~/.claude/codeassist/hooks-scripts/y.sh"},
+    {"command":"agentbrew-hook bench"}
+  ]}]}}'
+  [ "$(claude_hook_counts)" = $'5\t1\t2\t1\t1' ]
+  run story_S10
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"4 of 5 eligible Claude hook commands do not run agentbrew-hook (direct scripts: 2 dotfiles, 1 deploy folder; other agentbrew-hook forms: 1); agentbrew-hook is not on PATH" ]]
+  # The 2026-12-16 regression: a binary from before run-dotfiles keeps every dotfiles script direct.
+  stub agentbrew-hook <<<'[ "$1" = --help ] && echo "  agentbrew-hook run <id>"'
+  run story_S10
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"4 of 5"*"; agentbrew-hook on PATH has no run-dotfiles: run brew upgrade fyodoriv/tap/agentbrew-hook, then agentbrew sync --only hooks" ]]
+  stub agentbrew-hook <<<'[ "$1" = --help ] && echo "  agentbrew-hook run-dotfiles <id>"'
+  run story_S10
+  [ "$status" -eq 1 ]; [[ "$output" == *"4 of 5"*"; run agentbrew sync --only hooks" ]]
+  [[ "$output" != *"has no run-dotfiles"* ]]
 }
 
 @test "S10 rejects a deployed shell hook even when its name mentions the binary" {
@@ -1555,6 +1605,29 @@ GOOD_HOOKS='{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command"
   hooks_cfg "$GOOD_HOOKS"; stub agentbrew-hook <<<'echo "{\"median_ms\": 10}"'
   run story_S10
   [ "$status" -eq 1 ]; [[ "$output" == *"median is 10 ms"* ]]
+}
+
+@test "S10 calls the bench with the load guard" {
+  hooks_cfg "$GOOD_HOOKS"
+  stub agentbrew-hook <<<'[[ " $* " == *" --max-load 4 "* ]] || exit 1; echo "{\"median_ms\": 3.1, \"load_1m_after\": 2.5}"'
+  run story_S10
+  [ "$status" -eq 0 ]
+}
+
+@test "S10 unavailable evidence: a bench refused for load (exit 75) is incomplete" {
+  hooks_cfg "$GOOD_HOOKS"
+  stub agentbrew-hook <<<'echo "agentbrew-hook bench: the 1-minute load average is 34.50, over --max-load 4" >&2; exit 75'
+  run story_S10
+  [ "$status" -eq 2 ]; [[ "$output" == *"too busy"*"34.50"* ]]
+}
+
+@test "S10 unavailable evidence: load that rose during the bench is incomplete, not red or green" {
+  hooks_cfg "$GOOD_HOOKS"; stub agentbrew-hook <<<'echo "{\"median_ms\": 3.1, \"load_1m_after\": 9.25}"'
+  run story_S10
+  [ "$status" -eq 2 ]; [[ "$output" == *"rose to 9.25"* ]]
+  stub agentbrew-hook <<<'echo "{\"median_ms\": 30, \"load_1m_after\": 9.25}"'
+  run story_S10
+  [ "$status" -eq 2 ]
 }
 
 @test "S10 false success: invalid hook config is not green" {
@@ -3103,21 +3176,54 @@ run_receipt() { # tsv: the receipt run.sh writes for it
   [ "$status" -eq 0 ]
 }
 
-@test "X11: require commitlint to reject bad and accept good headers" {
+x11_hook() {
   mkdir -p "$DOTFILES/git-hooks"
   local hook="$DOTFILES/git-hooks/commit-msg"
-  printf '#!/bin/bash\ncommitlint <"$1"\n' >"$hook"
+  cat >"$hook" <<'SH'
+#!/bin/bash
+git rev-parse --is-inside-work-tree >/dev/null || exit 1
+sed '/^#/d; /^$/d' "$1" >>"$FIX/messages"
+head -n 1 "$1" | commitlint
+SH
   chmod +x "$hook"
   stub commitlint <<'SH'
 grep -qxF 'feat: add revamp fixture'
 SH
+}
+
+@test "X11: check the messages Git prepares for repeated -m, heredoc, -am and -C" {
+  x11_hook
   run row_eval X11
   [ "$status" -eq 0 ]
+  diff -u - "$T/messages" <<'EOF'
+feat: add revamp fixture
+Second paragraph.
+feat: add revamp fixture
+Heredoc body.
+bad grouped subject
+bad directory subject
+EOF
+}
+
+@test "X11: require commitlint to reject bad and accept good headers" {
+  x11_hook
   for rc in 0 1; do
     echo "exit $rc" >"$T/bin/commitlint"
     run row_eval X11
     [ "$status" -eq 1 ]
   done
+}
+
+@test "X11: a Git error before the hook runs cannot count as rejection" {
+  x11_hook
+  stub git <<'SH'
+case " $* " in *" -am "*) exit 1 ;; esac
+exec /usr/bin/git "$@"
+SH
+  hash -r # setup ran Git before we installed the stub
+  run row_eval X11
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"no commit-msg result for -am"* ]]
 }
 
 @test "Mac typed defaults: a major macOS upgrade re-applies, a minor one does not" {
@@ -4691,6 +4797,55 @@ gauge_values() { jq -c -s '[.[] | select(.event == "revamp.gauge") | .properties
   jq -e '[.batch[] | select(.properties.name == "prs_merged_14d")][0].properties.readable == false' "$FIX/curl.body"
 }
 
+gh_limit_fixture() { # gh_store_fixture whose merged-PR list GitHub's per-minute limit refuses $1 times;
+  # the hourly GraphQL budget reads GH_LEFT (default 3900); sleep logs its seconds to $T/slept
+  gh_store_fixture 2
+  echo "$1" >"$T/refusals"; rm -f "$T/slept"
+  stub_gh_prs <<'SH'
+echo "$1 $2" >>"$FIX/gh-calls"
+case "$1 $2" in
+  "pr list") n="$(cat "$FIX/refusals")"
+    if [ "$n" -gt 0 ]; then
+      echo $((n - 1)) >"$FIX/refusals"
+      echo "${GH_REFUSAL:-GraphQL: API rate limit already exceeded for user ID 1.}" >&2; exit 1
+    fi
+    cat "$FIX/gh-prs.json" ;;
+  "run list") cat "$FIX/gh-runs.json" ;;
+  "api rate_limit") echo "${GH_LEFT:-3900}" ;;
+  *) exit 1 ;;
+esac
+SH
+  stub sleep <<<'echo "$1" >>"$FIX/slept"'
+}
+merged_gauges_sent() { # -> readable flags of the three merged-PR gauges in the last send
+  jq -c '[.batch[] | select(.properties.name | IN("prs_merged_14d", "prs_merged_7d", "pr_lead_time_median_h")) | .properties.readable]' "$FIX/curl.body"
+}
+
+@test "GitHub read store: a send waits out GitHub's secondary limit on a merged-PR read and still reads every gauge (#2036)" {
+  gh_limit_fixture 1
+  run_metrics
+  [ "$status" -eq 0 ]; [[ "$output" == *"sent "*" events (HTTP 200)"* ]]
+  [ "$(merged_gauges_sent)" = '[true,true,true]' ]
+  jq -e '[.batch[] | select(.properties.name == "prs_merged_14d")][0].properties.value == 2' "$FIX/curl.body"
+  [ "$(cat "$T/slept")" = 60 ]
+  # the limit refuses every try: 60, 120, 240 s for each list, then unreadable; later gauges do not wait again
+  gh_limit_fixture 99
+  run_metrics
+  [ "$status" -eq 0 ]
+  [ "$(merged_gauges_sent)" = '[false,false,false]' ]
+  [ "$(tr '\n' ' ' <"$T/slept")" = "60 120 240 60 120 240 " ]
+  # an empty hourly budget refills only on the hour: no wait
+  gh_limit_fixture 99
+  GH_LEFT=0 run_metrics
+  [ "$(merged_gauges_sent)" = '[false,false,false]' ]
+  [ ! -e "$T/slept" ]
+  # a failure that is not a rate limit never waits; the next gauge reads the list again
+  gh_limit_fixture 1
+  GH_REFUSAL="error connecting to api.github.com" run_metrics
+  [ "$(merged_gauges_sent)" = '[false,true,true]' ]
+  [ ! -e "$T/slept" ]
+}
+
 @test "GitHub read store: files older than a day are deleted, newer ones stay" {
   gh_store_fixture 2
   export REVAMP_GAUGES='prs_merged_14d|S05|prs|up|1'
@@ -6044,6 +6199,147 @@ SH
   run bash "$REAL_DIR/agent-check.sh" --revision "$rev" aider
   grep -qxF "why: analyze no valid analyze skill in ~/.agents/skills to compare with aider's prompt" "$ev"
   AGENT_ENVS=(aider); [ "$(agent_envs_passing)" = 0 ]
+}
+
+task_skill() { # folder name...: a real skill of that name in the folder
+  local d="$1" s; shift
+  for s in "$@"; do
+    mkdir -p "$d/$s"
+    printf -- '---\nname: %s\ndescription: fixture for %s\n---\n\n1. List the tasks of %s:\n\n   gh issue list --label tasks.md\n\n2. Claim one.\n3. Close it.\n' \
+      "$s" "$s" "$s" >"$d/$s/SKILL.md"
+  done
+}
+
+@test "agent check: the tasks line passes only when the agent reads every tasks.md skill (X02 to X04)" {
+  local rev ev
+  rev="$(git -C "$AGENTBREW" rev-parse HEAD)"
+  ev="$T/home/.local/state/revamp/agent-matrix/claude-code-2026-12-05.txt"
+  printf 'env\tresult\tdate\trevision\tevidence\n' >"$REVAMP_AGENT_MATRIX"
+  export REVAMP_AGENT_TOOLS="$T/tools" REVAMP_TODAY=2026-12-05
+  echo skills >"$T/tools"
+  task_skill "$T/apps/tooling/tasks.md/skills" next-task task-ops
+  task_skill "$T/home/.claude/skills" next-task task-ops
+  stub claude <<'SH'
+case "$1" in --version) echo 1.0 ;; *) exit 1 ;; esac
+SH
+  # positive: the agent reads every task skill, so its evidence has the line X02 needs
+  run bash "$REAL_DIR/agent-check.sh" --revision "$rev" claude-code
+  [ "$status" -eq 0 ]; [[ "$output" == *"claude-code: pass (1 of 1 tools pass), task skills pass"* ]]
+  grep -qxF "revamp-tool-check: claude-code tasks $rev pass" "$ev"
+  AGENT_ENVS=(claude-code)
+  run row_eval X02; [ "$status" -eq 0 ]
+  # one skill is missing: a fail line with the reason, and the row is red
+  rm -r "$T/home/.claude/skills/task-ops"
+  run bash "$REAL_DIR/agent-check.sh" --revision "$rev" claude-code
+  # the task skills are no S22 tool: the agent's own row still passes
+  [ "$status" -eq 0 ]; [[ "$output" == *"claude-code: pass (1 of 1 tools pass), task skills fail"* ]]
+  grep -qxF "revamp-agent-check: claude-code $rev pass" "$ev"
+  [ "$(AGENT_TOOLS="$T/tools" agent_envs_passing)" = 1 ]
+  grep -qxF "revamp-tool-check: claude-code tasks $rev fail" "$ev"
+  grep -qxF "why: tasks 1 of 2 tasks.md skills are not in the agent's skills (task-ops): no valid task-ops skill in the agent's skills folder" "$ev"
+  [ "$(grep -c '^revamp-tool-check: claude-code tasks ' "$ev")" = 1 ]
+  run row_eval X02; [ "$status" -eq 1 ]; [[ "$output" == *"0 of 1 required hosts"* ]]
+  # a skill folder with another skill's name does not count
+  task_skill "$T/home/.claude/skills" task-ops
+  sed -i.b 's/^name: task-ops/name: other/' "$T/home/.claude/skills/task-ops/SKILL.md"
+  run bash "$REAL_DIR/agent-check.sh" --revision "$rev" claude-code
+  grep -qxF "revamp-tool-check: claude-code tasks $rev fail" "$ev"
+  # tasks.md has no skill folder: never a pass for 0 of 0 skills
+  rm -r "$T/apps/tooling/tasks.md/skills"
+  run bash "$REAL_DIR/agent-check.sh" --revision "$rev" claude-code
+  grep -qxF "why: tasks tasks.md has no plain skill folders (skills/*/SKILL.md)" "$ev"
+  # an agent that is not installed gets the fail line too
+  run bash "$REAL_DIR/agent-check.sh" --revision "$rev" kimi
+  grep -qxF "why: tasks kimi is not installed on this Mac" "$T/home/.local/state/revamp/agent-matrix/kimi-2026-12-05.txt"
+  # listed as an S22 tool, tasks is checked once and decides the agent's row
+  printf 'skills\ntasks\n' >"$T/tools"
+  run bash "$REAL_DIR/agent-check.sh" --revision "$rev" claude-code
+  [ "$status" -eq 1 ]; [[ "$output" == *"claude-code: fail (1 of 2 tools pass)"* ]]
+  [ "$(grep -c '^revamp-tool-check: claude-code tasks ' "$ev")" = 1 ]
+}
+
+@test "agent check: Orca and aider read the task skills from their own source, asked once" {
+  local rev ev
+  rev="$(git -C "$AGENTBREW" rev-parse HEAD)"
+  printf 'env\tresult\tdate\trevision\tevidence\n' >"$REVAMP_AGENT_MATRIX"
+  export REVAMP_AGENT_TOOLS="$T/tools" REVAMP_TODAY=2026-12-05
+  echo skills >"$T/tools"
+  task_skill "$T/apps/tooling/tasks.md/skills" next-task task-ops
+  task_skill "$T/home/.agents/skills" next-task task-ops
+  # Orca lists its skills itself
+  stub orca <<'SH'
+case "$1 ${2:-}" in
+  "--version ") echo 1.0 ;;
+  "skills installed") echo x >>"$FIX/orca-calls"; printf '%s (global)\n' handoff next-task ${ORCA_EXTRA:-} ;;
+  *) exit 1 ;;
+esac
+SH
+  ev="$T/home/.local/state/revamp/agent-matrix/orca-2026-12-05.txt"
+  ORCA_EXTRA=task-ops run bash "$REAL_DIR/agent-check.sh" --revision "$rev" orca
+  grep -qxF "revamp-tool-check: orca tasks $rev pass" "$ev"
+  # once for the skills tool, once for all the task skills
+  [ "$(grep -c . "$T/orca-calls")" = 2 ]
+  run bash "$REAL_DIR/agent-check.sh" --revision "$rev" orca
+  grep -qxF "why: tasks 1 of 2 tasks.md skills are not in the agent's skills (task-ops): orca does not list task-ops" "$ev"
+  # aider holds a skill only when its own prompt holds every line of it
+  echo 'rules' >"$T/home/AGENTS.md"
+  stub aider <<'SH'
+case "$1" in
+  --version) echo 'aider 0.86.2' ;;
+  --show-prompts)
+    echo x >>"$FIX/aider-calls"
+    [ -z "${AIDER_PROMPT_FAIL:-}" ] || { echo 'boom' >&2; exit 1; }
+    echo 'SYSTEM Act as an expert software developer.'
+    sed -n 's/^  - //p' "$HOME/.aider.conf.yml" | while read -r f; do
+      echo "USER $f"; sed 's/^/USER /' "$f"
+    done ;;
+  *) exit 1 ;;
+esac
+SH
+  ev="$T/home/.local/state/revamp/agent-matrix/aider-2026-12-05.txt"
+  printf 'read:\n  - %s\n  - %s\n  - %s\n' "$T/home/AGENTS.md" \
+    "$T/home/.agents/skills/next-task/SKILL.md" "$T/home/.agents/skills/task-ops/SKILL.md" >"$T/home/.aider.conf.yml"
+  run bash "$REAL_DIR/agent-check.sh" --revision "$rev" aider
+  grep -qxF "revamp-tool-check: aider tasks $rev pass" "$ev"
+  [ "$(grep -c . "$T/aider-calls")" = 1 ]
+  printf 'read:\n  - %s\n  - %s\n' "$T/home/AGENTS.md" "$T/home/.agents/skills/next-task/SKILL.md" >"$T/home/.aider.conf.yml"
+  run bash "$REAL_DIR/agent-check.sh" --revision "$rev" aider
+  grep -qxF "why: tasks 1 of 2 tasks.md skills are not in the agent's skills (task-ops): aider's prompt does not hold the task-ops skill (list its SKILL.md under read: in ~/.aider.conf.yml)" "$ev"
+  AIDER_PROMPT_FAIL=1 run bash "$REAL_DIR/agent-check.sh" --revision "$rev" aider
+  grep -qxF "why: tasks aider --show-prompts failed: boom" "$ev"
+}
+
+@test "agent check: Codex reads a skill from ~/.agents/skills or ~/.codex/skills (S11)" {
+  local rev ev
+  rev="$(git -C "$AGENTBREW" rev-parse HEAD)"
+  ev="$T/home/.local/state/revamp/agent-matrix/codex-2026-12-05.txt"
+  printf 'env\tresult\tdate\trevision\tevidence\n' >"$REVAMP_AGENT_MATRIX"
+  export REVAMP_AGENT_TOOLS="$T/tools" REVAMP_TODAY=2026-12-05
+  echo skills >"$T/tools"
+  task_skill "$T/apps/tooling/tasks.md/skills" next-task task-ops
+  stub codex <<'SH'
+case "$1" in --version) echo 1.0 ;; *) exit 1 ;; esac
+SH
+  # positive: one skill in each folder Codex reads by itself
+  task_skill "$T/home/.agents/skills" next-task
+  task_skill "$T/home/.codex/skills" task-ops
+  run bash "$REAL_DIR/agent-check.sh" --revision "$rev" codex
+  [ "$status" -eq 0 ]; [[ "$output" == *"codex: pass (1 of 1 tools pass), task skills pass"* ]]
+  grep -qxF "revamp-tool-check: codex tasks $rev pass" "$ev"
+  # positive: the shared folder alone is enough
+  rm -r "$T/home/.codex"
+  task_skill "$T/home/.agents/skills" task-ops
+  run bash "$REAL_DIR/agent-check.sh" --revision "$rev" codex
+  [ "$status" -eq 0 ]; grep -qxF "revamp-tool-check: codex tasks $rev pass" "$ev"
+  # negative: a skill in neither folder is a fail with the reason
+  rm -r "$T/home/.agents/skills/next-task"
+  run bash "$REAL_DIR/agent-check.sh" --revision "$rev" codex
+  grep -qxF "revamp-tool-check: codex tasks $rev fail" "$ev"
+  grep -qxF "why: tasks 1 of 2 tasks.md skills are not in the agent's skills (next-task): no valid next-task skill in the agent's skills folder" "$ev"
+  # negative: a folder that Codex does not read does not count
+  task_skill "$T/home/.claude/skills" next-task
+  run bash "$REAL_DIR/agent-check.sh" --revision "$rev" codex
+  grep -qxF "revamp-tool-check: codex tasks $rev fail" "$ev"
 }
 
 @test "agent check: OpenHands loads shared skills and AGENTS.md and needs enabled memory" {

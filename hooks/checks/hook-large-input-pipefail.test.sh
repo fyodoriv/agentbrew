@@ -49,6 +49,8 @@ for repeat in 0 1; do
   run_case "selectors-pure ($tag)" selectors-pure.sh /repo/src/user.selector.ts 'export const s = () => Date.now();' "$repeat" 2 "Date.now"
   run_case "tests-adapt-to-production ($tag)" tests-adapt-to-production.sh /repo/src/foo.ts 'export const lookupForTest = () => 1;' "$repeat" 2 "lookupForTest"
   run_case "pending-internal-work ($tag)" pending-internal-work-needs-ticket.sh /repo/src/foo.ts '// TODO fix later' "$repeat" 0 "without a ticket"
+  run_case "comment-adjacency ($tag)" comment-adjacency.sh /repo/src/foo.ts $'// documents foo\n\nexport const s = 1;' "$repeat" 0 "Comment Adjacency"
+  run_case "comment-brevity-in-tests ($tag)" comment-brevity-in-tests.sh /repo/src/foo.test.ts $'// a\n// b\n// c\n// d\nit("works", () => {});' "$repeat" 0 "Comment Brevity"
 done
 
 echo ""

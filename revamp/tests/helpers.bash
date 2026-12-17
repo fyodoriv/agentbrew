@@ -276,12 +276,23 @@ row_eval() {
   if [ -n "$path" ] && [ "$path" != "-" ] && [ "$repo" != "-" ]; then
     tracked "$r" "$path"; rc=$?
     case "$rc" in
-      0) echo "$id: $repo/$path is still tracked"; return 1 ;;
+      0) echo "$id: $repo/$path is still tracked$(stale_checkout_note "$r" "$path")"; return 1 ;;
       1) ;;
       *) echo "$id: cannot read the file list of $repo"; return 2 ;;
     esac
   fi
   run_check "$id" "$check"
+}
+
+# A path that upstream removed stays tracked in a checkout nobody pulled.
+# Reads the last fetched upstream branch; it never fetches.
+stale_checkout_note() { # repo path
+  local ahead files
+  ahead="$(git -C "$1" rev-list --count 'HEAD..@{upstream}' 2>/dev/null)" || return 0
+  [ "$ahead" -gt 0 ] || return 0
+  files="$(git -C "$1" ls-tree -r --name-only '@{upstream}' -- "$2" 2>/dev/null)" || return 0
+  [ -z "$files" ] || return 0
+  echo " in the local checkout; its upstream branch is $ahead ahead and has no such path: pull the checkout"
 }
 
 tracked() { # repo path -> 0 tracked, 1 not tracked, 2 the file list cannot be read
@@ -916,14 +927,57 @@ check_careerbrew_uses_restic() {
 }
 
 # -- X11: commit-msg hook.
-check_commit_msg_hook() {
-  local h="$DOTFILES/git-hooks/commit-msg" t
+check_commit_msg_hook() (
+  local h="$DOTFILES/git-hooks/commit-msg" t var git_vars
   [ -x "$h" ] || { red "no commit-msg hook"; return; }
   grep -q commitlint "$h" || { red "commit-msg hook does not call commitlint"; return; }
-  t="$(scratch)" || return; printf 'bad subject\n' >"$t/bad"; printf 'feat: add revamp fixture\n' >"$t/good"
-  ! (cd "$t" && "$h" "$t/bad") >/dev/null 2>&1 || { red "commit-msg hook accepted a bad subject"; return; }
-  (cd "$t" && "$h" "$t/good") >/dev/null 2>&1 || { red "commit-msg hook rejected a good subject"; return; }
-}
+  t="$(scratch)" || return
+  trap 'rm -rf "$t"' EXIT
+  # Keep Git writes inside this probe, even when called from a Git hook.
+  git_vars="$(git rev-parse --local-env-vars)" || { incomplete "cannot isolate Git"; return; }
+  while read -r var; do unset "$var"; done <<<"$git_vars"
+  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+  export X11_HOOK="$h" X11_RESULT="$t/result"
+  cd "$t" && git init -q --template= repo && mkdir hooks &&
+    git -C repo config core.hooksPath "$t/hooks" &&
+    git -C repo config user.name fixture &&
+    git -C repo config user.email fixture@example.com ||
+    { incomplete "cannot prepare commit fixture"; return; }
+
+  # Distinguish a hook rejection from Git failing before it reached the hook.
+  cat >hooks/commit-msg <<'SH'
+#!/bin/bash
+"$X11_HOOK" "$1"
+rc=$?
+echo "$rc" >"$X11_RESULT"
+exit "$rc"
+SH
+  chmod +x hooks/commit-msg || { incomplete "cannot install commit fixture"; return; }
+  cd repo || return 2
+  echo seed >tracked && git add tracked || { incomplete "cannot stage fixture"; return; }
+  x11_commit() {
+    local expected="$1" form="$2" actual=0
+    shift 2
+    : >"$X11_RESULT"
+    git "$@" >/dev/null 2>&1 || actual=$?
+    [ -s "$X11_RESULT" ] || { incomplete "no commit-msg result for $form"; return; }
+    [ "$actual" -eq "$expected" ] && [ "$(cat "$X11_RESULT")" = "$expected" ] ||
+      { red "unexpected commit-msg verdict for $form"; return; }
+  }
+  x11_commit 0 "repeated -m" commit -m "feat: add revamp fixture" -m "Second paragraph." || return
+  echo changed >tracked
+  x11_commit 0 "heredoc" commit -a -m "$(cat <<'EOF'
+feat: add revamp fixture
+
+Heredoc body.
+EOF
+)" || return
+  echo modified >tracked
+  x11_commit 1 "-am" commit -am "bad grouped subject" || return
+  git add tracked || { incomplete "cannot stage fixture"; return; }
+  cd .. || return 2
+  x11_commit 1 "-C" -C repo commit -m "bad directory subject"
+)
 
 # -- X13: typed macOS defaults, with host scope.
 # Lines: domain key type value host(any|current).
@@ -1895,34 +1949,57 @@ story_S09() {
 
 # Read one settings snapshot. Match sync's native and fallback commands
 # (src/hooks/native-entry.ts), never a mention in another tool's inline shell.
-# Print only counts, even for commands containing newlines.
+# Print only counts, even for commands containing newlines: eligible, native,
+# then the three kinds that are not native (direct dotfiles scripts, direct
+# deploy-folder scripts, other agentbrew-hook forms).
 claude_hook_counts() {
   jq -er '
     def binary: "^(?:(?:[A-Za-z0-9_/.+@:-]*/)?agentbrew-hook|\u0027/[^\\n]*/agentbrew-hook\u0027)";
     def script: "^(?:bash )?(?:~|/[^\\n]*|[$]HOME)/";
     [.hooks // {} | .[][] | .hooks[]? | select((.type // "command") == "command")
       | .command // empty
-      | if test(binary + " run(?:-dotfiles)? [A-Za-z0-9][A-Za-z0-9_-]*\\z") then true
-        elif test(binary + "(?:\\s|\\z)") then false
-        elif test(script + "\\.claude/codeassist/hooks-scripts/[^/]+\\.sh\\z") then false
-        elif test(script + "\\.config/dotfiles/hooks/[^/]+\\.sh\\z") then false
+      | if test(binary + " run(?:-dotfiles)? [A-Za-z0-9][A-Za-z0-9_-]*\\z") then "native"
+        elif test(binary + "(?:\\s|\\z)") then "form"
+        elif test(script + "\\.claude/codeassist/hooks-scripts/[^/]+\\.sh\\z") then "deploy"
+        elif test(script + "\\.config/dotfiles/hooks/[^/]+\\.sh\\z") then "dotfiles"
         else empty end]
-    | [length, (map(select(.)) | length)] | @tsv' "$HOME_DIR/.claude/settings.json"
+    | [length, (("native", "dotfiles", "deploy", "form") as $kind | map(select(. == $kind)) | length)]
+    | @tsv' "$HOME_DIR/.claude/settings.json"
 }
 
+# Why sync left a script direct (src/hooks/native-entry.ts): it found no binary,
+# or one from before run-dotfiles, or it has not run since the binary changed.
+s10_sync_hint() { # direct-dotfiles-count
+  command -v agentbrew-hook >/dev/null 2>&1 || { echo "agentbrew-hook is not on PATH"; return; }
+  if [ "$1" -gt 0 ] && ! agentbrew-hook --help 2>/dev/null | grep -qF 'agentbrew-hook run-dotfiles <id>'; then
+    echo "agentbrew-hook on PATH has no run-dotfiles: run brew upgrade fyodoriv/tap/agentbrew-hook, then agentbrew sync --only hooks"
+  else
+    echo "run agentbrew sync --only hooks"
+  fi
+}
+
+# S10 times hooks only below this 1-minute load average (docs/hook-protocol.md#benchmark).
+S10_MAX_LOAD=4
+
 story_S10() {
-  local cfg="$HOME_DIR/.claude/settings.json" counts total native other out ms
+  local cfg="$HOME_DIR/.claude/settings.json" counts total native dotfiles deploy form other out ms rc=0 after
   [ -r "$cfg" ] || { incomplete "cannot read $cfg"; return; }
   counts="$(claude_hook_counts 2>&1)" \
     || { red "Claude hook settings cannot be parsed: $(last_line "$counts")"; return; }
-  read -r total native <<<"$counts"
+  read -r total native dotfiles deploy form <<<"$counts"
   [ "$total" -gt 0 ] || { red "no eligible Claude hook commands found"; return; }
   other=$((total - native))
-  [ "$other" -eq 0 ] || { red "$other of $total eligible Claude hook commands do not run agentbrew-hook"; return; }
+  [ "$other" -eq 0 ] || { red "$other of $total eligible Claude hook commands do not run agentbrew-hook (direct scripts: $dotfiles dotfiles, $deploy deploy folder; other agentbrew-hook forms: $form); $(s10_sync_hint "$dotfiles")"; return; }
   command -v agentbrew-hook >/dev/null 2>&1 || { red "agentbrew-hook is not on PATH"; return; }
-  out="$(agentbrew-hook bench --fixtures --json 2>&1)" || { red "agentbrew-hook bench failed: $(last_line "$out")"; return; }
+  out="$(agentbrew-hook bench --fixtures --json --max-load "$S10_MAX_LOAD" 2>&1)" || rc=$?
+  # Exit 75: the machine is too busy (or its load is unknown), so no median is a fact.
+  [ "$rc" -ne 75 ] || { incomplete "the machine is too busy to time hooks: $(last_line "$out")"; return; }
+  [ "$rc" -eq 0 ] || { red "agentbrew-hook bench failed: $(last_line "$out")"; return; }
   ms="$(jq -r '.median_ms | numbers' <<<"$out" 2>/dev/null)"
   [ -n "$ms" ] || { red "agentbrew-hook bench gave no median_ms"; return; }
+  after="$(jq -r '.load_1m_after | numbers' <<<"$out" 2>/dev/null)"
+  [ -z "$after" ] || awk -v l="$after" -v m="$S10_MAX_LOAD" 'BEGIN { exit !(l <= m) }' \
+    || { incomplete "the load average rose to $after during the bench, over $S10_MAX_LOAD; time the hooks again on a quieter machine"; return; }
   awk -v m="$ms" 'BEGIN { exit !(m < 10) }' || { red "hook median is $ms ms; budget is 10 ms"; return; }
 }
 

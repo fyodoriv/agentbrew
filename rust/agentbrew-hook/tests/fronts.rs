@@ -298,11 +298,19 @@ fn a_command_a_hook_may_stop_reaches_its_script() {
         ("pr-merge-preflight", &["gh pr merge 5", "g\\h p'r' merge 5"]),
         (
             "no-destructive-commands",
-            &["rm -rf build", "rm -v -f build", "git stash drop", "gh repo delete x", "npm publish", "gh pr merge 5 --admin"],
+            &[
+                "rm -rf build",
+                "rm -v -f build",
+                "git stash drop",
+                "gh repo delete x",
+                "npm publish",
+                "gh pr merge 5 --admin",
+                "cd repo && env FOO=1 git stash drop",
+            ],
         ),
         ("no-home-crawl", &["rg needle ~", "cd x && find / -name y", "grep -r x ~"]),
         ("no-cross-workspace-publish", &["git push origin x", "gh pr create", "gh repo fork"]),
-        ("block-local-tests", &["npx vitest run", "npm run verify", "npm test"]),
+        ("block-local-tests", &["npx vitest run", "npm run verify", "npm test", "npm run checkup"]),
         ("poll-loop-hint", &["until gh run view 1; do sleep 5; done", "while true; do sleep 1; done"]),
     ];
     let hooks: Vec<&str> = cases.iter().map(|(id, _)| *id).collect();
@@ -339,11 +347,17 @@ const EDIT_HOOKS: [&str; 12] = [
     "tests-adapt-to-production",
 ];
 
-fn edit_cases(_: &str, scratch: &Scratch) -> Vec<Case> {
+fn edit_cases(id: &str, scratch: &Scratch) -> Vec<Case> {
     let file = scratch.path("work/src/example.ts");
     let file = file.to_str().unwrap();
     let small = "export const example = 1;\n";
     let mut cases = vec![case(Front::Answers, edit_call("Write", file, small))];
+    if id == "tests-adapt-to-production" {
+        for path in ["/w/src/__mocks__/api.ts", "mocks/handlers.ts", "src/fixtures/data.ts", "src/api.stories.tsx"] {
+            cases.push(case(Front::Answers, edit_call("Write", path, small)));
+        }
+        cases.push(case(Front::Answers, edit_call("Edit", file, "export const useMockApi = true;")));
+    }
     let long = "const a = 1;\n".repeat(25);
     let spaced = "a\n\n  \n\t\nb\n";
     for (tool, path, text) in [
@@ -363,6 +377,8 @@ fn edit_cases(_: &str, scratch: &Scratch) -> Vec<Case> {
         ("Write", "/w/src/a.lock", "x\n"),
         ("Write", "/w/src/notes.txt", "x\n"),
         ("Write", "/w/src/state/thing.ts", "export const pick = (s) => s.a;\n"),
+        ("Write", "/w/src/selectors/__tests__/a.ts", "fetch('/x');\n"),
+        ("Write", "/w/src/userSelectors.js", "export const at = (s) => new Date();\n"),
         ("Write", "/w/skills/SKILL.md.bak", "name: x\n"),
         ("Edit", "/w/src/a.py", "x = 1\n"),
         ("Write", "", "x"),
@@ -389,12 +405,13 @@ fn an_edit_a_hook_may_stop_reaches_its_script() {
     let dated = format!("// {day} added\nconst a = 1;");
     let wrapper = ["export function reset", "ForTest() {}"].concat();
     let mark = ["// TO", "DO later"].concat();
-    let cases: [(&str, &str, &str); 9] = [
+    let cases: [(&str, &str, &str); 10] = [
         ("code-no-timestamps", "/w/a.ts", dated.as_str()),
         ("comment-adjacency", "/w/a.ts", "// about a\n\nconst a = 1;"),
         ("comment-adjacency", "/w/a.ts", "\nexport const a = 1;"),
         ("comment-brevity-in-tests", "/w/a.spec.ts", "it('x', () => {});"),
         ("tests-adapt-to-production", "/w/a.ts", wrapper.as_str()),
+        ("tests-adapt-to-production", "/w/a.ts", "if (process.env.NODE_ENV === 'test') reset();"),
         ("pending-internal-work-needs-ticket", "/w/a.ts", mark.as_str()),
         ("selectors-pure", "/w/a.selector.ts", "Date.now()"),
         ("skill-names-user-facing-verbs", "/w/skills/x/SKILL.md", "name: x"),

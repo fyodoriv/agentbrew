@@ -68,6 +68,7 @@ const AGENTFILE_KNOWN_KEYS = new Set([
   "defaultModel",
   "defaultEffort",
   "modelOverrides",
+  "aiderReadSkills",
   "task_backend",
   "repo",
   "project",
@@ -404,6 +405,14 @@ function hasOpenContextTrimTask(tasksContent: string): boolean {
   return false;
 }
 
+/** Error text that names the fix: commit the baseline or trim, plus a trim task only where a TASKS.md exists. */
+function sharedRulesGrowthErrorMessage(delta: number, hasTasksFile: boolean): string {
+  const deployed = expandHome(SHARED_RULES_PATH);
+  const fix = `if the growth is intended, copy ${deployed} to docs/shared-rules.md in the agentbrew repo and commit it; otherwise trim it`;
+  const trimTask = hasTasksFile ? ", or add an open trim/context-budget task in TASKS.md" : "";
+  return `shared-rules.md grew ~${estimateTokens(delta).toLocaleString()} tokens vs docs/shared-rules.md; ${fix}${trimTask}`;
+}
+
 function lintSharedRulesBaselineGrowth(content: string): { errors: number; warnings: number } {
   const agentBrewDir = process.env.AGENTBREW_DIR ?? resolve(join(import.meta.dirname, ".."));
   const baselinePath = join(agentBrewDir, "docs", "shared-rules.md");
@@ -423,8 +432,9 @@ function lintSharedRulesBaselineGrowth(content: string): { errors: number; warni
     Buffer.byteLength(stripManagedSharedRulesBlocks(baseline), "utf-8");
   if (delta <= SHARED_RULES_GROWTH_CHAR_THRESHOLD) return { errors: 0, warnings: 0 };
 
-  let tasksContent = "";
+  let tasksContent: string | undefined;
   if (existsSync(tasksPath)) {
+    tasksContent = "";
     try {
       tasksContent = readFileSync(tasksPath, "utf-8");
     } catch (e) {
@@ -432,16 +442,14 @@ function lintSharedRulesBaselineGrowth(content: string): { errors: number; warni
     }
   }
 
-  if (hasOpenContextTrimTask(tasksContent)) {
+  if (tasksContent !== undefined && hasOpenContextTrimTask(tasksContent)) {
     console.log(
       `  ${ICON_WARNING} shared-rules.md grew ~${estimateTokens(delta).toLocaleString()} tokens vs docs/shared-rules.md baseline — open context-budget trim task linked`,
     );
     return { errors: 0, warnings: 1 };
   }
 
-  console.error(
-    `  ${ICON_ERROR} shared-rules.md grew ~${estimateTokens(delta).toLocaleString()} tokens vs docs/shared-rules.md without an open trim/context-budget task in TASKS.md — add a paired trim task or revert`,
-  );
+  console.error(`  ${ICON_ERROR} ${sharedRulesGrowthErrorMessage(delta, tasksContent !== undefined)}`);
   return { errors: 1, warnings: 0 };
 }
 

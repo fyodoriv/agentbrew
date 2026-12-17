@@ -311,6 +311,7 @@ new_repo_with_existing_skill "$TMP_MODIFY/repo"
 setup_modifies_existing_skill_without_evals "$TMP_MODIFY/repo"
 commit_all "$TMP_MODIFY/repo" "modify existing"
 run_hook "$TMP_MODIFY/repo" "gh pr create --body \"$(missing_sections_body)\""
+jq -se --arg event PreToolUse -f "${SCRIPT%/*}/../../scripts/assert-warning-context.jq" "$TMP_MODIFY/repo/stdout.txt" >/dev/null || exit 1
 assert_exit_code "modifies-existing-skill-without-new-evals" 0 "$LAST_EXIT"
 assert_stderr_contains "modifies-existing-skill-without-new-evals" "WARN" "$LAST_STDERR"
 

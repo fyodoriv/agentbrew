@@ -933,9 +933,13 @@ or Bun. Logs and test names can quote those messages. A command such as
 
 `no-shell-xtrace` blocks a Bash command that turns on shell tracing:
 `bash -x`, `sh -ex`, `set -x`, `set -o xtrace`, `shopt -os xtrace`, or
-`SHELLOPTS=xtrace`. Tracing prints each command with its variables
-filled in, so a script that loads a key prints the key into the
-transcript. A filter after it cannot take the key back. Debug with
+`SHELLOPTS=xtrace`. The hook follows named options in both shell and
+`set` commands. It blocks `bash -o xtrace script.sh` and
+`set -euo pipefail -x`. It allows `set -o pipefail` and `bash -o pipefail script.sh -x`.
+In the latter command, the script receives `-x` as an argument.
+
+Tracing prints each command with its variables filled in, so a script
+that loads a key prints the key into the transcript. A filter after it cannot take the key back. Debug with
 lengths, exit codes, or the response shape instead. Load a key inside a
 pipe, never into a variable. Quoted or heredoc text that only mentions
 tracing is allowed. For `sh -c` and variants such as `bash -lc`, the hook

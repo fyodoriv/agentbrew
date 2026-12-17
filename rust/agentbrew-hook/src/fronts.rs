@@ -1077,7 +1077,7 @@ pub const FRONTS: &[Front] = &[
     front!("gh-pr-body-requires-rationale", gh_pr_body_requires_rationale, ["gh-pr-body-from-command.sh", "shell-code-only.pl"]),
     front!("gh-pr-body-requires-validation", gh_pr_body_requires_validation, ["gh-pr-body-from-command.sh", "shell-code-only.pl"]),
     front!("gh-pr-skill-requires-evals", gh_pr_skill_requires_evals, ["gh-pr-body-from-command.sh", "shell-code-only.pl"]),
-    front!("git-strip-agent-attribution", git_strip_agent_attribution, ["strip-agent-attribution.sh"]),
+    front!("git-strip-agent-attribution", git_strip_agent_attribution, ["git-staging.py", "strip-agent-attribution.sh"]),
     front!("goal-contract-before-edit", goal_contract_before_edit),
     front!("goal-judges-before-stop", goal_judges_before_stop, ["goal-bash-scope.pl", "goal-judge-path.awk", "goal-judge-prompt.sh", "goal-judge-verdicts.jq", "goal-overseer-prompt.sh", "goal-state.sh"]),
     front!("goal-retro-before-stop", goal_retro_before_stop, ["background-launches.jq"]),

@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `agentbrew catalog --search` no longer prints `No results` after listing a
+  matching CLI tool, a community skill matched by its source URL, a matching
+  source, or a deprecated plugin shown with `--include-deprecated`. Searches
+  that match only hidden deprecated entries or only a section excluded by a
+  type filter now print `No results` instead of the footer (#2024).
+
 - `selectors-pure` now checks `userSelectors.ts` and `*.selectors.js`
   files, and blocks `new Date()` and `performance.now()`. It no longer
   blocks test files under `__tests__/` or a state key named `fetch`

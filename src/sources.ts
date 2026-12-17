@@ -41,6 +41,14 @@ function matchesSearch(text: string, search: string): boolean {
   return text.toLowerCase().includes(lower);
 }
 
+function matchesRegistrySearch(source: CatalogSource, search: string): boolean {
+  return matchesSearch(`${source.name} ${source.description} ${source.category}`, search);
+}
+
+function matchesPersonalSearch(source: Source, search: string): boolean {
+  return matchesSearch(`${source.url} ${source.type}`, search);
+}
+
 interface SourcesData {
   registry: CatalogSource[];
   personal: Array<{ url: string; type: string; skills: string[]; commitSha?: string; addedAt: string }>;
@@ -53,20 +61,18 @@ function collectSourcesData(options?: { search?: string }): SourcesData {
   const personalSources = state?.sources ?? [];
   const registryNames = new Set(sources.map((s) => s.name));
 
-  const registry = search
-    ? sources.filter((s) => matchesSearch(`${s.name} ${s.description} ${s.category}`, search))
-    : sources;
+  const registry = search ? sources.filter((s) => matchesRegistrySearch(s, search)) : sources;
 
   const uniquePersonal = personalSources.filter((s) => !registryNames.has(s.url));
-  const personal = (
-    search ? uniquePersonal.filter((s) => matchesSearch(`${s.url} ${s.type}`, search)) : uniquePersonal
-  ).map((s) => ({
-    url: s.url,
-    type: s.type,
-    skills: s.skillsInstalled,
-    commitSha: s.commitSha,
-    addedAt: s.addedAt,
-  }));
+  const personal = (search ? uniquePersonal.filter((s) => matchesPersonalSearch(s, search)) : uniquePersonal).map(
+    (s) => ({
+      url: s.url,
+      type: s.type,
+      skills: s.skillsInstalled,
+      commitSha: s.commitSha,
+      addedAt: s.addedAt,
+    }),
+  );
 
   return { registry, personal };
 }
@@ -79,16 +85,8 @@ function printRegistrySource(source: CatalogSource, addedSourceUrls: Set<string>
   console.log(chalk.dim(`      ${source.description}`));
 }
 
-function printRegistryCategory(
-  sources: CatalogSource[],
-  category: string,
-  search: string | undefined,
-  addedSourceUrls: Set<string>,
-): void {
-  const filtered = sources.filter((s) => {
-    if (search && !matchesSearch(`${s.name} ${s.description} ${s.category}`, search)) return false;
-    return s.category === category;
-  });
+function printRegistryCategory(sources: CatalogSource[], category: string, addedSourceUrls: Set<string>): void {
+  const filtered = sources.filter((s) => s.category === category);
   if (filtered.length === 0) return;
   console.log(chalk.dim(`  ${category}`));
   for (const source of filtered) {
@@ -96,16 +94,12 @@ function printRegistryCategory(
   }
 }
 
-function printRegistrySources(
-  sources: CatalogSource[],
-  search: string | undefined,
-  addedSourceUrls: Set<string>,
-): void {
+function printRegistrySources(sources: CatalogSource[], addedSourceUrls: Set<string>): void {
   if (sources.length === 0) return;
   console.log(chalk.bold("\nRegistry Sources\n"));
   const categories = [...new Set(sources.map((s) => s.category))];
   for (const category of categories) {
-    printRegistryCategory(sources, category, search, addedSourceUrls);
+    printRegistryCategory(sources, category, addedSourceUrls);
   }
 }
 
@@ -126,12 +120,10 @@ function formatOriginTag(origin: Source["origin"]): string {
   return "";
 }
 
-function printPersonalSources(personalSources: Source[], registryNames: Set<string>, search: string | undefined): void {
-  const uniquePersonal = personalSources.filter((s) => !registryNames.has(s.url));
-  const filtered = search ? uniquePersonal.filter((s) => matchesSearch(`${s.url} ${s.type}`, search)) : uniquePersonal;
-  if (filtered.length === 0) return;
+function printPersonalSources(personalSources: Source[]): void {
+  if (personalSources.length === 0) return;
   console.log(chalk.bold("\nPersonal Sources\n"));
-  for (const source of filtered) {
+  for (const source of personalSources) {
     printPersonalSource(source);
   }
 }
@@ -151,9 +143,11 @@ export function showSources(options?: { search?: string; showFooter?: boolean; j
   const registryNames = new Set(sources.map((s) => s.name));
   const addedSourceUrls = new Set(personalSources.map((s) => s.url));
   const uniquePersonal = personalSources.filter((s) => !registryNames.has(s.url));
+  const matchedRegistry = search ? sources.filter((s) => matchesRegistrySearch(s, search)) : sources;
+  const matchedPersonal = search ? uniquePersonal.filter((s) => matchesPersonalSearch(s, search)) : uniquePersonal;
 
-  printRegistrySources(sources, search, addedSourceUrls);
-  printPersonalSources(personalSources, registryNames, search);
+  printRegistrySources(matchedRegistry, addedSourceUrls);
+  printPersonalSources(matchedPersonal);
 
   if (sources.length === 0 && uniquePersonal.length === 0) {
     console.log(chalk.yellow("\nNo sources found.\n"));
@@ -163,7 +157,7 @@ export function showSources(options?: { search?: string; showFooter?: boolean; j
 
   if (options?.showFooter !== false) {
     console.log(chalk.dim("\n  ★ = recommended  ✓ = added"));
-    console.log(chalk.dim(`  ${sources.length} registry, ${uniquePersonal.length} personal`));
+    console.log(chalk.dim(`  ${matchedRegistry.length} registry, ${matchedPersonal.length} personal`));
     console.log(chalk.dim("  Add source: agentbrew install <repo>"));
     console.log();
   }

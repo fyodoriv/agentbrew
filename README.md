@@ -616,7 +616,7 @@ agentbrew memory disable      # remove the wiring and the LaunchAgent; keep the 
 agentbrew memory doctor --ready # startup gate: initialize + initialized notification + non-empty tools/list + bootstrap
 agentbrew memory doctor       # verify full MCP discovery, behavioral bootstrap, schema, and backups
 agentbrew memory transport-report --json # read-only compatibility evidence before a security migration
-agentbrew memory fix          # repair the LaunchAgent, wait for discovery readiness, then maintain the store
+agentbrew memory fix          # repair the LaunchAgent, wait for discovery readiness, then maintain and back up the store
 agentbrew memory sync-projects # ingest Claude project-memory files through the managed MCP client
 agentbrew memory sync-projects --check # report changed project stores without contacting the daemon
 agentbrew memory sync-projects --force # deliberately re-ingest every discovered store
@@ -664,6 +664,12 @@ fanout. Sync records it as a sync error, also with `--quiet`, so
 If `memory fix` recovers or restarts the daemon, restart any agent that held
 a stale MCP connection. agentbrew never kills agent processes. Cold login
 ordering should start memory before the IDE.
+
+`memory fix` runs the same maintenance as `memory maintain`: a schema check
+followed by a verified backup rotation. It refreshes the maintenance success
+marker only after the backup verifies. When the backup fails (for example,
+`sqlite3` is missing or the backup disk is full), `memory fix` exits 1 with
+the backup error and leaves the previous marker untouched.
 
 The daemon runs on Python 3.13 (`uvx --python 3.13`). uvx otherwise picks the
 newest Python it has, and the service's `onnxruntime` dependency has no wheels

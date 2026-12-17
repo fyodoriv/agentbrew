@@ -113,6 +113,46 @@ describe("lint", () => {
     }
   });
 
+  it("names the owner file and the largest sections of oversized global instructions", () => {
+    const template = join(testDir, "template.md");
+    writeFileSync(template, "# Short bootstrap");
+    vi.mocked(getInstructionsSourcePath).mockReturnValue(template);
+
+    const hosts = [
+      { name: "claude-code", rulesFile: "~/.claude/CLAUDE.md", skillsDir: "", detected: true },
+      { name: "gemini-cli", rulesFile: "~/.gemini/GEMINI.md", skillsDir: "", detected: true },
+    ];
+    const definitions = AGENT_DEFINITIONS as AgentConfig[];
+    definitions.push(...hosts);
+    try {
+      const content = [
+        "<!-- agentbrew:instructions:start -->",
+        "# Short bootstrap",
+        "<!-- agentbrew:instructions:end -->",
+        "<!-- agentbrew:start -->",
+        "## Git and delivery",
+        "g".repeat(9000),
+        "<!-- agentbrew:end -->",
+        "",
+      ].join("\n");
+      for (const host of hosts) {
+        mkdirSync(join(mockHome, host.rulesFile.split("/")[1]));
+        writeFileSync(expandHome(host.rulesFile), content);
+      }
+
+      expect(lint()).toBe(false);
+
+      const errors = (console.error as ReturnType<typeof vi.fn>).mock.calls.flat().join("\n");
+      expect(errors).toContain(`shared rules: ${join(mockHome, ".config/agentbrew/shared-rules.md")}`);
+      expect(errors).toContain(`agentbrew template: ${template}`);
+      expect(errors).toMatch(/\d+ bytes {2}## Git and delivery \(shared rules\)/);
+      expect(errors).toContain("same text as claude-code");
+      expect(errors.match(/Largest sections/g)).toHaveLength(1);
+    } finally {
+      definitions.splice(-hosts.length);
+    }
+  });
+
   it("returns false when AGENTS.md is missing", () => {
     vi.mocked(getInstructionsSourcePath).mockReturnValue(join(testDir, "nonexistent.md"));
 

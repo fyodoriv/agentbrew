@@ -432,9 +432,14 @@ expect "a goal_status row that is neither met nor failed does not end the goal" 
 touch "$RUN_GOAL_STATE_DIR/gnew.contract.md"
 printf -- '%b' "$END_OK" >"$RUN_GOAL_STATE_DIR/gnew.retro.md"
 TX="$(ended_tx gnew met)"
-goal_row "$TX" "ship v3"
+goal_row "$TX" $'\t ship v3 \n'
 skill_row "$TX" newer-skill
-expect "a new /goal after the end row gates skills again" 2 "$(run gnew)"
+expect "a new /goal with padded arguments gates skills again" 2 "$(run gnew)"
+touch "$RUN_GOAL_STATE_DIR/gclear.contract.md"
+printf -- '%b' "$END_OK" >"$RUN_GOAL_STATE_DIR/gclear.retro.md"
+TX="$(ended_tx gclear met)"
+goal_row "$TX" $'\t ClEaR \n'
+expect "a padded /goal clear leaves the end row in effect" 0 "$(run gclear)"
 TX="$TX_SAVE"
 
 # Issue #1992: only the label can supply evidence for a used skill.

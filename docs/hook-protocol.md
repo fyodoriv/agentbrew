@@ -251,7 +251,10 @@ schemas evolve independently.
 
 Use Bash parameter expansion for startup paths and `read_hook_stdin` for
 the JSON payload. This saves external launches on hosts with slow process
-startup. Run Python helpers through `hook_python` in `stdin-json.sh`.
+startup. Run jq filters through `hook_jq` in `stdin-json.sh`. It uses
+`DOTFILES_JQ` when set and looks on PATH otherwise.
+`npm run lint:security` checks production hook scripts for bare jq calls.
+Run Python helpers through `hook_python` in `stdin-json.sh`.
 It uses an explicit `HOOK_PYTHON` override first, then an installed macOS
 developer toolchain, then Python on `PATH`. It passes `-I` in each case.
 The task edit check uses system Python for executable filtering before it
@@ -659,6 +662,8 @@ fails. It shares the three-block limit with the skills check.
 contract file exists, it blocks Stop until `<session_id>.retro.md` has one
 line per skill used (each `Skill` call, plus each `skills/<name>/SKILL.md`
 read, plus `run-goal`) with a commit SHA, a PR, an issue, or `task`.
+The hook ignores surrounding whitespace and letter case in `/goal` control
+arguments such as `clear`. This works with stock macOS jq 1.7.
 Start each line with the exact skill name and a colon, as in
 `- review: PR #123`. A `review-pr:` entry or a mention of `review` in
 another entry cannot satisfy `review`. The list marker (`-` or `*`) and

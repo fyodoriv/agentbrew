@@ -15,10 +15,10 @@
 #   A number with 6 or more digits is a run ID; a shorter number or a PR URL is a PR.
 #   Without --repo: GH_REPO, then the git origin of the current folder (no network).
 #
-# Exit codes: 0 every check passed; 1 a check failed; 124 timeout; 3 gh error.
+# Exit codes: 0 passed; 1 failed; 2 missing flag value; 3 usage or gh error; 124 timeout.
 # A TLS or network error (as in an agent sandbox) exits 3 at once, with the cause.
 # gh stderr (hints, warnings) is kept apart from the receipt and the job rows.
-# On success in run mode it prints "Run <workflow> (<id>) completed with 'success'",
+# With successful jobs, run mode prints "Run <workflow> (<id>) completed with 'success'",
 # the same line `gh run watch --exit-status` prints, so verify-before-completion
 # accepts it as hosted proof.
 # A job cancelled with 0 steps whose annotation says no hosted runner acquired
@@ -40,11 +40,16 @@ usage() { sed -n '13,16p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 3; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --repo) REPO="${2:-}"; shift 2 ;;
+    --repo|--interval|--timeout)
+      [ "$#" -ge 2 ] || { echo "ci-watch-fail-fast: $1 needs a value" >&2; exit 2; }
+      case "$1" in
+        --repo) REPO="$2" ;;
+        --interval) INTERVAL="$2" ;;
+        --timeout) TIMEOUT="$2" ;;
+      esac
+      shift 2 ;;
     --repo=*) REPO="${1#--repo=}"; shift ;;
-    --interval) INTERVAL="${2:-}"; shift 2 ;;
     --interval=*) INTERVAL="${1#--interval=}"; shift ;;
-    --timeout) TIMEOUT="${2:-}"; shift 2 ;;
     --timeout=*) TIMEOUT="${1#--timeout=}"; shift ;;
     --rest) REST=1; shift ;;
     -h|--help) usage ;;
@@ -91,10 +96,11 @@ die_if_unreachable() { # gh-output
 
 # One snapshot as TSV lines: name <TAB> state <TAB> job-id <TAB> link.
 # Job states are pass | fail | pending | skip. Run mode adds a status row.
+# Use a placeholder for a missing SHA so read keeps the conclusion in column 5.
 snapshot() {
   if [ "$MODE" = run ]; then
-    gh run view "$TARGET" --repo "$REPO" --json jobs,status,headSha -q '
-      (["run", "status", .status, .headSha] | @tsv),
+    gh run view "$TARGET" --repo "$REPO" --json jobs,status,headSha,conclusion -q '
+      (["run", "status", .status, ((.headSha | select(. != "")) // "-"), .conclusion] | @tsv),
       (.jobs[] |
       [.name,
        (if .status != "completed" then "pending"
@@ -227,11 +233,11 @@ while :; do
     if [ "$ERRORS" -ge 3 ]; then echo "ci-watch-fail-fast: gh failed 3 times in a row: $GH_OUTPUT" >&2; exit 3; fi
   else
     ERRORS=0
-    total=0; pending=0; failed=""; run_status=""; run_head=""
-    while IFS=$'\t' read -r name state job link; do
+    total=0; pending=0; failed=""; run_status=""; run_head=""; run_conclusion=""
+    while IFS=$'\t' read -r name state job link conclusion; do
       [ -n "$name" ] || continue
       case "$state" in
-        status) run_status="$job"; run_head="$link"; continue ;;
+        status) run_status="$job"; run_head="$link"; run_conclusion="$conclusion"; continue ;;
         pass|skip) ;;
         pending) pending=$((pending + 1)) ;;
         fail) failed="$failed$name"$'\t'"$job"$'\t'"$link"$'\n' ;;
@@ -249,6 +255,14 @@ while :; do
       fi
     else
       clear_watch
+    fi
+
+    # A workflow can end before creating jobs. Keep this distinct from
+    # the success receipt that verifies jobs ran.
+    if [ "$total" = 0 ] && [ "$run_status" = completed ] && [ -n "$run_conclusion" ]; then
+      echo "Run $TARGET ended with '$run_conclusion' (no jobs)"
+      [ "$run_conclusion" = success ] && exit 0
+      exit 1
     fi
 
     if [ -n "$failed" ] && [ "$REST" = 0 ]; then

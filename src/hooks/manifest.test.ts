@@ -520,10 +520,11 @@ describe("canonical hook manifest", () => {
       .filter((hook) => hook.event === "PreToolUse" && hook.matcher === "Bash")
       .map((hook) => hook.id);
 
-    expect(bashHookIds).toHaveLength(24);
+    expect(bashHookIds).toHaveLength(25);
     expect(bashHookIds).not.toContain("git-commit-conventional");
     expect(bashHookIds).toContain("no-destructive-commands");
     expect(bashHookIds).toContain("no-shell-xtrace");
+    expect(bashHookIds).toContain("gh-pr-body-file-shared-tmp");
     expect([...resolvedManifest.offByDefault].sort()).toEqual(
       [...bashHookIds, "context-budget-measure", "session-entry-context", ...OWNER_WORKFLOW_HOOK_IDS].sort(),
     );
@@ -645,6 +646,22 @@ describe("canonical hook manifest", () => {
       expect(resolvedManifest.offByDefault).not.toContain(id);
       expect(managed.find((hook) => hook.command === `bash /tmp/deployed-hooks/${id}.sh`)?.async).toBeUndefined();
     }
+  });
+
+  it("reads the declared or default bypass variable unless the manifest says none", () => {
+    const repoRoot = resolve(import.meta.dirname, "../..");
+    const { hooks } = resolveManifest(repoRoot, {
+      overlayPath: join(tempRoot(), "missing-overlay.yaml"),
+      requireCanonical: true,
+    });
+    const missing = [];
+    for (const { id, script, bypassEnvVar } of hooks) {
+      if (bypassEnvVar === "none") continue;
+      const name = bypassEnvVar ?? `HOOK_BYPASS_${id.toUpperCase().replaceAll("-", "_")}`;
+      const source = readFileSync(join(repoRoot, "hooks", script), "utf8").replace(/^\s*#.*$/gm, "");
+      if (!new RegExp(`\\$\\{?${name}\\b`).test(source)) missing.push(`${id}: ${name}`);
+    }
+    expect(missing).toEqual([]);
   });
 
   it("declares a verdict that each script can really emit", () => {

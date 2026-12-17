@@ -33,13 +33,28 @@ contract is back or the retro says not met.
 | `RUN_GOAL_JUDGE_MODELS` | 2 | model families needed among the allowed ones; lower it only when fewer families can run (then say so in the report) |
 | `RUN_GOAL_JUDGE_ALLOWED_FAMILIES` | `sonnet haiku codex` | model families a judge or the overseer may run on (spaces or commas); only the owner adds an expensive one. `codex` is an official Codex judge run (section 2) |
 | `RUN_GOAL_JUDGE_ROUNDS` | 2 | only the owner sets it (this machine or one session), to spend more tokens on judging |
-| `RUN_GOAL_JUDGE_SLACK` | 1 | points one judge may sit under the minimum while every other judge meets it (needs 3 or more judges); 0 means every judge meets the minimum |
-| `RUN_GOAL_JUDGE_FOCUSED` | 4 | focused re-judges allowed per goal (a state judged by only some judges) |
+| `RUN_GOAL_JUDGE_SLACK` | 1 | points one judge may sit under `RUN_GOAL_JUDGE_MIN` when every other judge meets it and the panel has 3 or more judges (the 8, 8, 7 bar); 0 means every judge must meet the minimum |
+| `RUN_GOAL_JUDGE_FOCUSED` | 4 | focused re-judges allowed per goal: re-running only the judge under the bar on a changed state (section 2 step 5); uses no full round |
 | `RUN_GOAL_JUDGE_DIR` | `~/.config/agentbrew/goal-judges` | the judge cache lives elsewhere |
 
-**Cost**: one round is three fresh subagents reading the judged paths, plus
-the overseer. A contract gets at most two full rounds by default, to save
-tokens. Restarting an unchanged contract in the same session keeps those
+**Model families**: `sonnet` (Claude Sonnet) and `haiku` (Claude Haiku) are
+two separate Claude model families; `codex` (OpenAI's Codex CLI, section 2)
+is a third. `RUN_GOAL_JUDGE_MODELS` counts distinct families, not judges:
+`sonnet`, `haiku`, `sonnet` meets the default of 2, while three `sonnet`
+judges (or three Codex judges) are one family and block unless the owner
+lowers it. Opus and Fable are Claude families too, but they cost more and
+are blocked unless the owner adds them to `RUN_GOAL_JUDGE_ALLOWED_FAMILIES`.
+Omitting `model` (or setting `inherit`) runs on your own model.
+
+**Cost**: one full round launches three fresh judges reading the judged
+paths, plus one overseer (four subagent runs). By default a contract gets at
+most two full rounds (`RUN_GOAL_JUDGE_ROUNDS`), to save tokens, plus up to
+four focused re-judges (`RUN_GOAL_JUDGE_FOCUSED`). With three judges that is
+up to 2 × 4 = 8 full-round runs and 4 single-judge focused runs — 12
+subagent runs in all (more when a focused re-judge reruns two judges). A
+focused re-judge that reaches the bar is then finished by the other judges
+and the overseer on that state, which counts as one of the two full rounds.
+Restarting an unchanged contract in the same session keeps those
 rounds. The latest goal still needs its own verdicts. Never ask the owner
 for another round: when the rounds run out below the bar, file the unmet
 findings as tasks and continue (next section). The owner alone may raise the
@@ -54,9 +69,17 @@ So before you launch judges, record each long suite's result in the judged
 paths (a `judge-evidence.md` with the command, `git rev-parse HEAD`, exit
 code, and last lines).
 
-**Tests.** One macOS CI job ran the focused claims suite in 0.47 seconds
-and the full Stop suite in 6 minutes 45 seconds. Use the focused suite for
-fast feedback. [Hosted job](https://github.com/fyodoriv/agentbrew/actions/runs/45869716692/job/140081832409)
+**Tests.** Use the focused claims suite for fast feedback:
+`bash hooks/checks/goal-judge-claims.test.sh` took 0.47 seconds on the hosted
+macOS job below. Before shipping hook changes, run the full Stop suite:
+`bash hooks/checks/goal-judges-before-stop.test.sh` took 6 minutes 45 seconds
+in that job (before its groups ran in parallel) and ends with one total line,
+`goal-judges-before-stop: N passed, N failed (G groups)`. The other goal hook
+suites in the same job took 5.8 seconds (`goal-retro-before-stop.test.sh`),
+1.3 seconds (`goal-contract-before-edit.test.sh`), and 1.3 seconds
+(`goal-set-loads-run-goal.test.sh`). To run one hook fixture through the
+stock-Mac runner, use `HOOK_FIXTURE_FILTER=goal-judges-before-stop bash scripts/run-hook-fixtures.sh`.
+[Hosted job](https://github.com/fyodoriv/agentbrew/actions/runs/45869716692/job/140081832409)
 
 ## When the rounds run out
 
@@ -121,6 +144,11 @@ faster.
    files. List each as an absolute path to a file or directory that already
    exists. A description such as "worktree diff" causes a `judged path missing`
    error and prevents the judges from starting.
+   Cover every file the goal changes: the Stop hook blocks, and names the
+   file, when an Edit, Write, MultiEdit, or NotebookEdit after `/goal`
+   changed a file in a git work tree that no judged path covers. List the
+   repo or a folder above each file before the first round; a contract
+   change after it blocks.
    The line holds bare paths only, comma-separated: put notes such as "(and the PR diffs it links)" elsewhere, because `goal-judge-prompt.sh` reads the whole line as paths.
    A research or Q&A goal with no repo writes its answer to
    `<state dir>/<session id>.answer.md` (next to the contract; the write is
@@ -414,11 +442,13 @@ and the exact scope the operator approved.
   unless the owner asks for them.
 - Where and when to file follow-ups: in the task backend of the repo the
   follow-up is about (`TASKS.md` or the repo's declared backend), or in the
-  retro for a goal with no repo. File them **before** the judges run: a task
-  added to a judged repo changes the state token. Record a follow-up that
-  a passing round first finds in the retro. File it in the repo's declared
-  task backend after the Stop hook accepts the result. Use the next session
-  if the task write changes the judged paths.
+  retro for a goal with no repo. Follow-ups found before the passing round
+  are filed **before** the judges run: a task added to a judged repo changes
+  the state token. A follow-up first found **by** the passing round goes in
+  the retro during the goal. File it in the repo's declared task backend
+  after the Stop hook accepts the passing result; use the next session when
+  the task write changes a judged path, because an edit after the verdicts
+  makes them stale.
   Judges help the runner: they find the worst bugs first and list every fix
   in round 1, give each blocker a severity, and only a high-severity blocker
   (a false pass, a lost verdict, no exit, an unmet done-when) caps a score.

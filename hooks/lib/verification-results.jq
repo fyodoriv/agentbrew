@@ -1,3 +1,6 @@
+# Read raw lines in both passes so a partial write loses only that row.
+def transcript_rows: inputs | fromjson? | objects;
+
 def blocks: .message.content? | arrays | .[] | objects;
 # A host row is a user row the host writes, not the person: a task notice
 # (`origin.kind`, or text that starts with `<task-notification>`) or a
@@ -27,7 +30,9 @@ def local_gate:
   test("^(?:" +
     "(?:npm|yarn|pnpm)\\s+(?:test|run\\s+(?:test|verify|build|check|lint|typecheck))|" +
     "npx\\s+(?:vitest|jest|tsc|biome)|tsc\\s+--noEmit|pytest|shellcheck|bats|" +
-    "go\\s+test|cargo\\s+(?:test|check)|make\\s+check|(?:bash\\s+)?(?:\\./)?scripts/check\\.sh|" +
+    "go\\s+test|cargo\\s+(?:test|check)|(?:bash\\s+)?(?:\\./)?scripts/check\\.sh|" +
+    "(?:make\\s+(?:test|check)|node\\s+--test|python3?\\s+-m\\s+(?:pytest|unittest)|" +
+    "bash\\s+(?:(?:\\./)?scripts/run-hook-fixtures\\.sh|[A-Za-z0-9_./~+@%-]+\\.test\\.sh))(?=\\s|$)|" +
     "uv\\s+run\\s+(?:pytest|ruff\\s+check|pyright)" +
     ")\\b");
 
@@ -71,9 +76,9 @@ def passed($gate):
     ($text | test("(?m)^Run [^\\r\\n]* \\(" + $gate.run + "\\) (?:has already )?completed with \\x27success\\x27\\s*$")));
 
 if ($ARGS.named.mode // "") == "edited-paths" then
-  inputs | blocks | select(edits_code_path) | .input.file_path
+  transcript_rows | blocks | select(edits_code_path) | .input.file_path
 else
-reduce inputs as $row
+reduce transcript_rows as $row
   ({edits: 0, checks: {}};
     if $row | starts_turn then {edits: 0, checks: {}}
     else reduce ($row | blocks) as $entry (.;

@@ -95,17 +95,16 @@ Windsurf and Devin were removed: keep them out ([note](README.md#supported-agent
 - Each test file gets a scratch `HOME` and scrubbed `AGENTBREW_*`/`NO_CACHE` env (`vitest.isolated-home.ts`). It fails on writes to the real `~/.config/agentbrew` or `~/.claude`, and on new repo files. Instructions sync writes `context/*.md` under `AGENTBREW_DIR`, so never point it at the repo root in a test; use a scratch copy (`scratchRepoRoot()` in `src/integration.test.ts`).
 - The owner's global gitignore lists `TASKS.md`. Fixture git repos need `GIT_CONFIG_GLOBAL=/dev/null`; store templates as `*.template.md`.
 - A vitest `globalSetup` teardown error only logs, never fails the run. Use a `setupFiles` `afterAll` hook.
-- In the agent sandbox, ssh, `gh` TLS, `.git/config` writes, tsx IPC, and hook-fixture `mktemp` fail; run them outside it (`$TMPDIR` differs).
+- Agent sandbox: ssh, `gh` TLS, `.git/config` writes, tsx IPC and hook-fixture `mktemp` fail; run them outside. Sessions share its `$TMPDIR`: use `mktemp "$TMPDIR/x.XXXXXX"`.
 - A fake tool first on `PATH` in a test needs `BASH_ENV` and `ENV` deleted from the child env (the host `BASH_ENV` re-adds dotfiles shims).
 - `jks-js` is a local stub (`scripts/stubs/jks-js`) that keeps the unpatched `node-forge` out until upstream fixes it.
 - Catalog builds: `dist/` templates can hold stale helpers; rebuild before sync. [Pull](README.md#selected-pull-modules).
 - Per-user schedulers: `src/core/`, fakes; queued repair refuses inherited `HEAVY_RUN_HELD`.
-- PR hooks match `gh pr` even inside heredocs; write hook test input with the Write tool.
 - Hook scripts run under macOS `/bin/bash` 3.2 (no `${var,,}`). Put long jq programs in `hooks/lib/*.jq`. Write a JSON default as `"${INPUT:-{\}}"`; `scripts/lint-security.sh` rejects `"${INPUT:-{}}"`. Use `hook_python` for Python.
 - Install e2e is scratch-only (`sandbox-exec`). Register new install paths in `scripts/install-e2e-if-needed.sh`.
 - `.agents/requirements.yaml` maps each new-project area to the files that meet it. Change a mapped file, keep the map true.
 - `gh auth token` returns an env `GITHUB_TOKEN`/`GH_TOKEN` before its keyring; `resolveEnvVar` strips both so the keyring wins. Tests stub `gh` on `PATH`.
-- Tests run with `AGENTBREW_EVENTS=0`. A new event field must pass `sanitizeEvent` ([`docs/observability.md`](docs/observability.md)).
+- Tests run with `AGENTBREW_EVENTS=0`. A new event field must pass `sanitizeEvent` ([doc](docs/observability.md)).
 - Name a real-e2e scenario after its stories (`usNN-usMM-...`) and list it in `real-e2e/SCENARIO_MAP.md`.
 - [OpenCode](docs/hook-protocol.md#opencode-hooks) can admit sessions before V2 hooks load. Bootstrap settings use a schema fixture.
 - Fast gate order: `git diff --check "$base"`, then the task lints. Fix schema, whitespace and conflict errors first.
@@ -125,6 +124,6 @@ Windsurf and Devin were removed: keep them out ([note](README.md#supported-agent
 
 - Behavior changes update their routed docs ([feature guide](docs/feature-guide.md)).
 - A gotcha that cost you time goes into `## Gotchas` in the same PR, or becomes a test or lint.
-- Every PR body has a `## Docs` section: the docs you changed, or `Docs: none — <reason>`. The opt-in hook `gh-pr-body-requires-docs` enforces it.
+- Every PR body has a `## Docs` section: the docs you changed, or `Docs: none — <reason>` (opt-in hook `gh-pr-body-requires-docs`).
 - A new top-level `docs/*.md` file needs a row in [`docs/README.md`](docs/README.md). `src/docs/agent-guide-contract.test.ts` checks it, this file, and the README opening.
 - Repos outside agentbrew: follow [`docs/agent-guide-baseline.md`](docs/agent-guide-baseline.md).

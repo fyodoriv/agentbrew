@@ -355,9 +355,22 @@ function skillBodyFindings(
   return findings;
 }
 
+/** Error text that names the fix: the baseline update, plus a trim task only where a TASKS.md exists. */
+function skillGrowthErrorMessage(
+  tokens: number,
+  tokenDelta: number,
+  dirName: string,
+  hasOpenTrimTask: boolean | undefined,
+): string {
+  const fix = `if the growth is intended, set "${dirName}".tokens in docs/skill-baselines.json to ${tokens}`;
+  const trimTask = hasOpenTrimTask === undefined ? "" : `, or add an open trim task that names ${dirName} in TASKS.md`;
+  return `SKILL.md grew ~${tokenDelta.toLocaleString()} tokens vs docs/skill-baselines.json; ${fix}${trimTask}`;
+}
+
 function skillBaselineFinding(
   tokens: number,
   path: string,
+  dirName: string,
   baseline: SkillBaselineEntry,
   hasOpenTrimTask: boolean | undefined,
 ): AgentBloatFinding | undefined {
@@ -372,7 +385,7 @@ function skillBaselineFinding(
     path,
     message:
       severity === "error"
-        ? `SKILL.md grew ~${tokenDelta.toLocaleString()} tokens vs docs/skill-baselines.json without an open trim task in TASKS.md`
+        ? skillGrowthErrorMessage(tokens, tokenDelta, dirName, hasOpenTrimTask)
         : `SKILL.md grew ~${tokenDelta.toLocaleString()} tokens vs baseline — open trim task linked`,
     measured: tokens,
     threshold: baseline.tokens,
@@ -387,6 +400,7 @@ export function lintSkillBloat(
     dirName: string;
     skillDir?: string;
     baseline?: SkillBaselineEntry;
+    /** Undefined when the repo has no TASKS.md (for example, a repo that tracks tasks in GitHub issues). */
     hasOpenTrimTask?: boolean;
   },
 ): AgentBloatFinding[] {
@@ -403,7 +417,13 @@ export function lintSkillBloat(
     ...skillRuleFindings(split.body, options.path),
   ];
   if (options.baseline) {
-    const baselineFinding = skillBaselineFinding(tokens, options.path, options.baseline, options.hasOpenTrimTask);
+    const baselineFinding = skillBaselineFinding(
+      tokens,
+      options.path,
+      options.dirName,
+      options.baseline,
+      options.hasOpenTrimTask,
+    );
     if (baselineFinding) findings.push(baselineFinding);
   }
   return findings;
@@ -495,7 +515,7 @@ export function lintMdcBloat(content: string, path: string): AgentBloatFinding[]
 function collectBuiltinSkillFindings(
   repoRoot: string,
   baselines: SkillBaselines,
-  tasksContent: string,
+  tasksContent: string | undefined,
 ): AgentBloatFinding[] {
   const findings: AgentBloatFinding[] = [];
   for (const plugin of ["dev", "workflow"]) {
@@ -512,7 +532,7 @@ function collectBuiltinSkillFindings(
           dirName: entry,
           skillDir,
           baseline: baselines[entry],
-          hasOpenTrimTask: hasOpenTrimTask(tasksContent, entry),
+          hasOpenTrimTask: tasksContent === undefined ? undefined : hasOpenTrimTask(tasksContent, entry),
         }),
       );
     }
@@ -572,7 +592,7 @@ export function collectAgentBloatFindings(options: CollectAgentBloatOptions = {}
   const commandsDir = options.commandsDir ?? expandHome(COMMANDS_DIR);
   const tasksPath = options.tasksMdPath ?? join(repoRoot, "TASKS.md");
 
-  let tasksContent = "";
+  let tasksContent: string | undefined;
   if (existsSync(tasksPath)) {
     try {
       tasksContent = readFileSync(tasksPath, "utf-8");

@@ -31,6 +31,14 @@ Burn measurements need two observations from the same window. Workers start and 
 
 Set `repos`, `hosts`, `host_cap`, `ci` and `review` in `$SPRINT_DIR/settings.json`. The defaults select agentbrew and dotfiles, all three hosts, six workers per host, a threshold of three queued hosted macOS jobs and ten green PRs. The reader checks the repo’s task backend using yq. GitHub issue queues use the tasks.md label. File queues use the tasks CLI on the default branch’s TASKS.md with unblocked and unclaimed filters. A Jira backend without a reader stays on hold. The `draft_workflows` setting maps each repo to its reviewed Git workflows directory tree SHA. For a changed tree, the check reads the new workflow definitions and verifies their runner labels and draft guards. An unclassified runner or condition closes admission. The reviewed dotfiles workflows select Ubuntu or skip macOS jobs on draft PR pushes.
 
+### Usage history
+
+Each pace check that reads the meters appends one line per known window to `$SPRINT_DIR/usage-history.tsv`. A dry run writes nothing. The tab-separated columns are the reading's Unix time, the host, the window (for example `weekly` or `Fable weekly`), percentage used and the Unix reset time. Unknown readings are not written. Lines older than 35 days are dropped. The scheduled job adds a reading about every 15 minutes while the schedule is on. Use the file for weekly and monthly model reports. This command prints how many hours of the last week have a reading for each host and window:
+
+```bash
+awk -F'\t' -v since="$(($(date +%s) - 604800))" '$1 >= since && !seen[$2" "$3" "int($1/3600)]++ {n[$2" "$3]++} END {for (k in n) print k": "n[k]"/168 hours"}' "$SPRINT_DIR/usage-history.tsv"
+```
+
 ### AI distribution of work
 
 Work does not stop when one AI subscription nears its limit. A host at 95% or more on any window is near limit. In each pace tick, at most 20% of new launches (rounded down) go to near-limit hosts. The rest go to hosts below 95%, ranked as usual. With five launches, a near-limit Claude gets one and Codex and Kimi share four. With four or fewer launches it gets none.
@@ -59,7 +67,7 @@ Plan reads bounded tails of recent Codex session logs, selects the weekly window
 
 ## Run and measure
 
-Run `bash scripts/sprint.sh launch` in the window. Each issue gets a worktree and Codex chat. Start a small batch with a lower MAX_WORKERS for launch. Run launch again to fill remaining slots after a measured improvement. The default ceiling is 35. The field sprint spent about 0.6 weekly percentage points/minute at both 30 and 100 workers. Watch host load, CI queue age and API headroom before raising the cap.
+Run `bash scripts/sprint.sh launch` in the window. Each issue gets a worktree and Codex chat. The launch brief tells each worker to gate its PR on the merge check the repo rules declare. For a hosted merge check, such as [agentbrew's](https://github.com/fyodoriv/agentbrew/blob/main/docs/ci.md#the-hosted-full-gate-is-the-merge-check), the worker pushes and waits for the hosted checks. It runs only the checks for its changed files through heavy-run. It queues no full gate and no local gate script on the shared Mac. A repo with no hosted merge check keeps its full gate through heavy-run. Start a small batch with a lower MAX_WORKERS for launch. Run launch again to fill remaining slots after a measured improvement. The default ceiling is 35. The field sprint spent about 0.6 weekly percentage points/minute at both 30 and 100 workers. Watch host load, CI queue age and API headroom before raising the cap.
 
 Schedule `bash scripts/sprint.sh tick` every five minutes and a separate wake for `bash scripts/sprint.sh pause` exactly at reset minus five minutes. Register both wakes before launching. If another command holds the sprint lock at checkpoint time, retry pause as soon as it exits. Keep working until the checkpoint. Each tick reports weekly usage and average points/minute for the same reset plus the shared GitHub API budget (often 5,000/hour). Stop admitting work if CI stalls or API headroom falls. Allow one manual reproduction run per branch.
 

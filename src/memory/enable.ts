@@ -4,7 +4,14 @@ import { installMemoryLaunchAgents, memoryLaunchAgentSupported, uninstallMemoryL
 
 export interface MemoryEnableResult {
   enabled: boolean;
-  launchAgent: { installed: boolean; upgradeBlocked?: boolean; reason?: string };
+  launchAgent: {
+    installed: boolean;
+    upgradeBlocked?: boolean;
+    reason?: string;
+    daemonLoaded?: boolean;
+    daemonLoadError?: string;
+    daemonEnableCommand?: string;
+  };
 }
 
 export function isMemoryEnabled(state: AgentBrewState): boolean {
@@ -85,9 +92,9 @@ export function disableMemoryInState(state: AgentBrewState): void {
   // Preserve memory.packPaths and ledgers — disable only removes managed wiring.
 }
 
-export function enableMemory(state: AgentBrewState): MemoryEnableResult {
+export function enableMemory(state: AgentBrewState, options: { adoptExisting?: boolean } = {}): MemoryEnableResult {
   const launchAgent = memoryLaunchAgentSupported()
-    ? installMemoryLaunchAgents()
+    ? installMemoryLaunchAgents(options)
     : { installed: false, upgradeBlocked: false, reason: "no boot persistence on non-macOS" };
   if (launchAgent.upgradeBlocked) return { enabled: isMemoryEnabled(state), launchAgent };
   enableMemoryInState(state);

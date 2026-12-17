@@ -14,7 +14,9 @@
 # (squash / rebase / merge-commit) handle the integration.
 #
 # **What gets blocked**:
-#   - `git push -f origin main`
+#   - `git push -uf origin main`
+#   - `git push origin +HEAD:main`
+#   - `git push -f` on main
 #   - `git push --force origin master`
 #   - `git push --force-with-lease origin develop`
 #   - `git push origin main --force` (flag order doesn't matter)
@@ -61,21 +63,18 @@ if [ -z "$COMMAND" ]; then
   verdict_bypass "$HOOK_ID" "no command to check"
 fi
 
-# Match git push with --force / -f / --force-with-lease anywhere in command
-FORCE_REGEX='\bgit[[:space:]]+push\b.*?(--force|-f\b|--force-with-lease)'
-
-if ! grep -qE "$FORCE_REGEX" <<<"$COMMAND"; then
+if [[ "$COMMAND" != *git* || "$COMMAND" != *p*u*s*h* ]]; then
   verdict_allow "$HOOK_ID" "no force-push flag detected"
 fi
 
-# Now check if the target branch is protected. Match patterns like:
-#   git push origin main
-#   git push -f origin master
-#   git push --force-with-lease origin develop
-PROTECTED_REGEX='\b(main|master|develop)\b'
-
-if grep -qE "$PROTECTED_REGEX" <<<"$COMMAND"; then
-  verdict_block "$HOOK_ID" "git push --force to main/master/develop is forbidden — overwrites other contributors' commits. Use a feature branch + PR instead. Bypass: HOOK_BYPASS_NO_FORCE_PUSH_PROTECTED=1 (only for post-incident history rewrites)."
+CWD=""
+if [[ "$INPUT" == *'"cwd"'* ]]; then
+  CWD="$(json_get "$INPUT" '.cwd')"
+fi
+decision="$(hook_python -S "$__HOOK_LIB_DIR/git-staging.py" --force-push "$CWD" <<<"$COMMAND")" ||
+  verdict_block "$HOOK_ID" "Could not check Git arguments. Check the hook installation."
+if [ "$decision" = block ]; then
+  verdict_block "$HOOK_ID" "Cannot confirm a safe push destination. Never force-push to main, master or develop. Name a feature branch and open a PR."
 fi
 
-verdict_allow "$HOOK_ID" "force-push to non-protected branch (allowed)"
+verdict_allow "$HOOK_ID" "no force-push flag detected"

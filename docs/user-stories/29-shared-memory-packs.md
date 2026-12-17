@@ -16,9 +16,9 @@ agentbrew memory doctor --ready      # startup gate: full MCP discovery + bootst
 agentbrew memory doctor              # exit non-zero when discovery/runtime unhealthy
 agentbrew memory transport-report --json # read-only evidence before a transport/auth migration
 agentbrew memory fix                 # kickstart daemon + run maintenance
-agentbrew memory backup              # safe SQLite backup via sqlite3 .backup
+agentbrew memory backup              # safe SQLite backup; exit 1 when verify fails
 agentbrew memory verify-backup       # integrity_check + active row count
-agentbrew memory maintain [--deep]   # schema check + optional deep maintenance
+agentbrew memory maintain [--deep]   # schema check + deep maintenance; exit 1 on failure
 agentbrew memory pack list           # discovered packs (global + team overlay paths)
 agentbrew memory pack install <id>   # explicit install into local semantic store
 agentbrew memory pack update <id>    # reconcile installed pack to manifest fingerprint
@@ -41,7 +41,7 @@ agentbrew memory pack uninstall <id> # dry-run unless --confirm; pack-tagged row
 2. **Sync refreshes installed only** — `agentbrew sync` reconciles packs listed in `~/.config/agentbrew/memory-packs/<id>.json` ledgers, not every discovered pack path. A write the memory tool rejects (`isError: true`) stops the update with the tool's error text and leaves the ledger unchanged; a duplicate store is treated as success. A pack record whose memory the user deleted is stored again, and the ledger takes the new ID; this includes an update that answers `Memory not found`.
 3. **Removing a pack path never deletes pack memories** — SQLite rows and ledgers remain on disk until `memory pack uninstall --confirm`.
 4. **Shared HTTP transport** — one loopback Streamable HTTP endpoint (`127.0.0.1:18765/mcp`) fans out to all agents via MCP sync; avoids duplicate Python/ONNX processes per agent.
-5. **Discovery is a health invariant** — readiness completes Streamable HTTP `initialize` → `notifications/initialized` → `tools/list`, preserves `MCP-Session-Id`, accepts JSON/SSE, and fails when `tools/list` is empty or unavailable.
+5. **Discovery is a health invariant** — readiness completes Streamable HTTP `initialize` → `notifications/initialized` → `tools/list`, preserves `MCP-Session-Id`, accepts JSON/SSE, and fails when `tools/list` is empty or unavailable after 3 tries. A slow `tools/list` never restarts a healthy daemon, and the doctor names a timeout apart from an empty tool set.
 6. **Bootstrap is a health invariant** — the managed daemon always sets `MCP_BOOTSTRAP_ENABLED=true` and caps bootstrap at 1,536 tokens; `memory doctor` fails when `get_bootstrap_profile` is disabled or unavailable.
 7. **Sync reconciles without churn** — when memory is enabled, sync repairs a missing or drifted LaunchAgent and waits for full HTTP discovery readiness before pack work or MCP fanout. An unchanged loaded plist is not restarted.
 8. **Upstream schemas are exact** — client calls use `tag_match`, `metadata.tags`, `content_hash`, and versioned `updates` as defined by pinned `mcp-memory-service[sqlite]==11.7.0`.

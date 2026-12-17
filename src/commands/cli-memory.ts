@@ -3,8 +3,14 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Command } from "commander";
 import { newestBackupInDir, rotateMemoryBackup, verifySqliteBackup, writeMemoryBackup } from "../memory/backup.js";
-import { MEMORY_MAINTENANCE_TRACE_ENV } from "../memory/constants.js";
-import { disableMemory, enableMemory, getMemoryPackSearchPaths, isMemoryEnabled } from "../memory/enable.js";
+import { MEMORY_MAINTENANCE_TRACE_ENV, MEMORY_MCP_URL } from "../memory/constants.js";
+import {
+  disableMemory,
+  enableMemory,
+  getMemoryPackSearchPaths,
+  isMemoryEnabled,
+  type MemoryEnableResult,
+} from "../memory/enable.js";
 import { buildMemoryStatusJson, runMemoryDoctor, runMemoryReadinessDoctor } from "../memory/health.js";
 import { invokeMemory, invokeMemoryMaintenance } from "../memory/invoke.js";
 import {
@@ -19,7 +25,7 @@ import {
   buildMemoryTransportReport,
   createFetchMemoryMcpClient,
   mcpBootstrapProfileHealthy,
-  mcpToolsListHealthy,
+  probeMemoryToolsList,
   waitForMemoryMcpHealthy,
 } from "../memory/mcp-client.js";
 import {
@@ -230,7 +236,8 @@ async function repairMemoryRuntime(): Promise<{
       failureMessage: launchAgent.reason,
     };
   }
-  let mcpHealthy = launchAgent.changed ? await waitForMemoryMcpHealthy() : await mcpToolsListHealthy();
+  // Retries before the kickstart below: `kickstart -k` kills a busy but healthy daemon.
+  let mcpHealthy = launchAgent.changed ? await waitForMemoryMcpHealthy() : (await probeMemoryToolsList()).ok;
   if (!mcpHealthy && supported) {
     kickstartMemoryDaemon();
     mcpHealthy = await waitForMemoryMcpHealthy();
@@ -299,17 +306,35 @@ function presentMemoryTransportReport(
   if (!report.availability.ok) process.exitCode = 1;
 }
 
+function presentMemoryEnabled(launchAgent: MemoryEnableResult["launchAgent"], daemonNotLoaded: boolean): void {
+  console.log("Memory enabled — shared MCP URL wired into agentbrew state.");
+  if (daemonNotLoaded) printDaemonNotLoaded(launchAgent);
+  else if (launchAgent.installed) console.log("LaunchAgent installed (macOS).");
+  else if (launchAgent.reason) console.log(launchAgent.reason);
+}
+
+function printDaemonNotLoaded(launchAgent: MemoryEnableResult["launchAgent"]): void {
+  console.error("LaunchAgent written (macOS), but the memory daemon did not load.");
+  console.error(`launchctl: ${launchAgent.daemonLoadError ?? "unknown error"}`);
+  console.error(`State is saved as enabled; agents point at ${MEMORY_MCP_URL}, which nothing serves yet.`);
+  if (launchAgent.daemonEnableCommand) {
+    console.error(`If the label is disabled, clear it: ${launchAgent.daemonEnableCommand}`);
+  }
+  console.error("Then run: agentbrew memory fix");
+}
+
 export function registerMemoryCommands(program: Command): void {
   const memory = program.command("memory").description("Shared semantic memory runtime and pack manager");
 
   memory
     .command("enable")
     .description("Install shared HTTP memory MCP wiring and optional macOS LaunchAgent")
+    .option("--adopt-existing", "Back up and verify a database agentbrew did not start, then use it")
     .option("--json", "Output result as JSON")
-    .action((options: { json?: boolean }) => {
+    .action((options: { adoptExisting?: boolean; json?: boolean }) => {
       const state = requireState();
       if (!state) return;
-      const result = enableMemory(state);
+      const result = enableMemory(state, { adoptExisting: options.adoptExisting === true });
       if (result.launchAgent.upgradeBlocked) {
         process.exitCode = 1;
         if (options.json) printJson({ ...result });
@@ -317,16 +342,11 @@ export function registerMemoryCommands(program: Command): void {
         return;
       }
       saveState(state);
-      if (options.json) {
-        printJson({ ...result });
-      } else {
-        console.log("Memory enabled — shared MCP URL wired into agentbrew state.");
-        if (result.launchAgent.installed) {
-          console.log("LaunchAgent installed (macOS).");
-        } else if (result.launchAgent.reason) {
-          console.log(result.launchAgent.reason);
-        }
-      }
+      // The plist is written but launchd did not load the daemon: nothing serves the wired URL (#2015).
+      const daemonNotLoaded = result.launchAgent.installed && result.launchAgent.daemonLoaded === false;
+      if (daemonNotLoaded) process.exitCode = 1;
+      if (options.json) printJson({ ...result });
+      else presentMemoryEnabled(result.launchAgent, daemonNotLoaded);
     });
 
   memory
@@ -414,9 +434,13 @@ export function registerMemoryCommands(program: Command): void {
       const source = resolveMemoryDbPath();
       const dest = writeMemoryBackup(source, resolveMemoryBackupsDir());
       const verified = verifySqliteBackup(dest);
-      const payload = { source, dest, activeCount: verified.activeCount };
+      const payload = { ok: verified.ok, source, dest, activeCount: verified.activeCount };
       if (options.json) printJson(payload);
-      else console.log(`Backup written: ${dest} (${verified.activeCount ?? "?"} active rows)`);
+      else if (verified.ok) console.log(`Backup written: ${dest} (${verified.activeCount} active rows)`);
+      if (!verified.ok) {
+        console.error(`Backup verification failed: ${dest}`);
+        process.exitCode = 1;
+      }
     });
 
   memory
@@ -453,6 +477,7 @@ export function registerMemoryCommands(program: Command): void {
           stdout: result.stdout,
           stderr: result.stderr,
         });
+        if (!result.ok) process.exitCode = 1;
         return;
       }
       if (!result.ok) {

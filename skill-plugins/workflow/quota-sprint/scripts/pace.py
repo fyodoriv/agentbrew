@@ -49,6 +49,31 @@ def write(path, data):
     os.replace(f.name, path)
 
 
+HISTORY_DAYS = 35
+
+
+def record(readings, now):
+    """Append each known meter reading to usage-history.tsv; drop lines past 35 days."""
+    path = STATE / "usage-history.tsv"
+    cutoff = now - HISTORY_DAYS * 86400
+    lines = []
+    if path.exists():
+        for old in path.read_text().splitlines():
+            epoch = old.split("\t", 1)[0]
+            if epoch.isdigit() and int(epoch) >= cutoff:
+                lines.append(old)
+    seen = set(lines)
+    for host, rows in readings.items():
+        for r in rows:
+            if r["used"] is None:
+                continue
+            new = f"{r['stamp'] or now}\t{host}\t{r['window']}\t{r['used']}\t{r['reset']}"
+            if new not in seen:
+                seen.add(new)
+                lines.append(new)
+    write(path, "".join(f"{x}\n" for x in lines).encode())
+
+
 def lifecycle(run, action):
     subprocess.run(
         ["bash", str(SCRIPT), action],
@@ -115,6 +140,8 @@ def pace(dry, scheduled):
             raise ValueError("invalid capacity setting")
     accounts = orca_accounts()
     readings = {host: read(host, accounts, now) for host in hosts}
+    if not dry:
+        record(readings, now)
     claude_model = None
     codex_model = None
     claude_ids = []

@@ -64,6 +64,7 @@ write_tasks valid
 run_case "Valid root edit" Edit "$project/TASKS.md" "$fixture_path" 0
 write_tasks invalid
 cp "$project/TASKS.md" "$fixture/expected.md"
+HOOK_BYPASS_TASKS_MD_LINT_ON_EDIT=1 run_case "Bypassed invalid edit" Write TASKS.md "$fixture_path" 0
 run_case "Missing required field" Write TASKS.md "$fixture_path" 2 "Run tasks-lint --require-prereg TASKS.md"
 cmp "$fixture/expected.md" "$project/TASKS.md"
 run_case "Unrelated file" Edit "$project/README.md" "$fixture_path" 0

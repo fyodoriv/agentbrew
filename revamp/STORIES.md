@@ -88,6 +88,12 @@ coverage. The dotfiles runner executes the original file so its shebang
 selects the interpreter and it can find its helpers. A deployed hook with
 the same ID stays separate.
 
+A red S10 counts the direct scripts by folder and names the cause: no
+`agentbrew-hook` on `PATH`, a binary from before `run-dotfiles` (upgrade it,
+then sync), or a sync that has not run since the binary changed.
+`src/revamp/s10-native-routing.test.ts` runs this check on what sync writes
+for every manifest hook, so a hook that sync cannot route fails the PR gate.
+
 ## Replace list
 
 `replacements.tsv` has one row per replace-list item and 8 columns:
@@ -97,6 +103,8 @@ the same ID stays separate.
 - `upstream_pr`: `-` (no upstream change needed), `pending` (needed, not filed yet) or the PR link.
 - `kind`: `core` rows count toward S18; `bet` rows are trials that may be dropped; `done-already` rows need no work.
 - `fallback`: for a row that needs an upstream change, the command that must pass when the PR is closed without merging (we keep our own path and it still works).
+
+The `path` and `check` columns read the local checkout under `~/apps`, never the remote. When the last fetched upstream branch no longer has the path and the checkout is behind it, the reason says to pull the checkout.
 
 A row with an upstream PR is done only when the PR is merged and its check passes, or the PR is closed and its fallback passes. A pending PR is red. An open PR is red until its fallback deadline: six weeks after GitHub's `createdAt` for the PR (milestone M12, #1683). From the deadline on, the row's fallback decides it, as for a closed PR: a working fallback passes, a broken one stays red. An open PR with no readable `createdAt` is incomplete. The PR must be in the upstream repo `data/contributions.tsv` names for that row, mention the row's feature and change a file under the row's path regex (a docs-only PR implements nothing); a PR used by two rows is red. A row done by its fallback is reported apart ("kept our own path because upstream declined or missed the six-week deadline"; S17 lists rows past the deadline on their own), not as a finished migration.
 
@@ -152,13 +160,21 @@ Rerun both modes before each M6, M7 and M8 deletion batch, because S23 allows at
 
 | Tool | Check |
 |---|---|
-| `skills` | the skills folder that the agent reads holds valid skills. OpenHands reads both `~/.agents/skills` and `~/.openhands/skills`. Orca lists them with `orca skills installed`. aider needs `~/.aider.conf.yml` to read `AGENTS.md`. |
-| `handoff`, `analyze` | that skill is in the agent's skills. aider has no skill loader: it passes when its own `aider --show-prompts` holds every line of `~/.agents/skills/<skill>/SKILL.md`, so list that file under `read:` in `~/.aider.conf.yml`. |
+| `skills` | the skills folder that the agent reads holds valid skills. Codex reads both `~/.codex/skills` and `~/.agents/skills` (S11); its own `codex debug prompt-input` lists both as skill roots. OpenHands reads both `~/.agents/skills` and `~/.openhands/skills`. Orca lists them with `orca skills installed`. aider needs `~/.aider.conf.yml` to read `AGENTS.md`. |
+| `handoff`, `analyze` | that skill is in the agent's skills. aider has no skill loader: it passes when its own `aider --show-prompts` holds every line of `~/.agents/skills/<skill>/SKILL.md`, so name the skill in the Agentfile's `aiderReadSkills:` list and `agentbrew sync` lists that file under `read:` in `~/.aider.conf.yml`. |
 | `mcp` | Kimi Code must report an enabled global `memory` entry through its local API (`kimi web --json --port 0`). A missing API fails the check. Other clients use `mcp list` to show the memory server enabled or connected. A fail names one of four reasons: the command failed (with its exit code), timed out, lists no `memory` row, or shows the row not connected or enabled. A `disconnected` or `not connected` row stays red. The reason never quotes the output, so server endpoints stay out of the evidence. OpenHands must mark the exact `memory` server enabled. Orca runs Claude Code and Codex, so it needs both. aider 0.86 has no MCP client, so its `mcp` row fails with the reason (agentbrew#2155); the reason changes when `aider --help` lists an MCP option. |
 | `guard-hooks` | `scripts/agent-guard-check.sh` passes for the agent |
 | `rulesync` | Rulesync renders a one-rule fixture for the agent's target in a scratch folder. OpenHands, Kimi and aider need the rule in `AGENTS.md`. |
 
 An agent that is not installed, needs a login or lacks a feature gets a `fail` row. The evidence file names the reason on a `why:` line. Such an agent is never skipped. The check reads the tool list once, so a streamed list works; an empty list gives every agent a `fail` row with a `why: tool-list` line. Commit the matrix rows. The evidence files stay on this Mac.
+
+The same run also writes the task skills line that replace-list rows X02 to X04 read: `revamp-tool-check: <agent> tasks <revision> pass`.
+
+- The `tasks` check looks for every skill folder of the tasks.md checkout (`skills/*/SKILL.md`) in the agent's skills. It reads them as it does for `handoff` and `analyze`. It asks Orca for its list once and aider for its prompt once.
+- An agent that lacks a skill gets a `fail` line and a `why: tasks` line. That line names each missing skill and the reason for the first one.
+- A checkout with no skill folder fails. An agent that is not installed fails with that reason.
+- The `tasks` line does not change the agent's S22 row or the exit status, because `data/agent-tools.txt` does not list it. The summary line of the run ends with `task skills pass` or `task skills fail`.
+- X02 to X04 also need the agent's newest row to pass. So fix a red S22 tool first, then install the missing task skills and run the check again.
 
 ## Dotfiles rollback without scripts
 
@@ -204,6 +220,8 @@ A hand check: with a Claude-format `.mcp.json` added next to `mcp.json` (server 
 - `--ci` adds `ci_wall_minutes`: the wall minutes of completed workflow runs, queue time included. This is the formula of `ci_minutes_per_merge_7d`, not billed runner minutes. It reads every run from GitHub, so it is slow (about a minute a week for agentbrew).
 - `baseline` sums the 8 weeks before the locked cutoff and gives `self_made_per_4w` and `net_per_4w` (net is `gross - bot`, the S04 number). `last_4w` sums the latest 4 complete weeks. `baseline` is `null` until the cutoff is locked.
 - `gaps` names each column that has no data source yet: owner minutes, owner-requested jobs, and billed runner minutes. The report never shows these as 0.
+- `owner_jobs` stays a gap until the `triaged` and `owner-ask` labels of #1633 exist. Agents file and label issues with the owner's GitHub token, so the author, the label events and the issue body cannot tell owner jobs apart. In the 12 weeks to 2026-12-16, more than 100 agent-filed issues had no agent footer (#2060).
+- `ci_runner_minutes` stays a gap. All four repos are public, so standard GitHub-hosted runners bill nothing. The billing usage API also needs the `user` token scope. `ci_wall_minutes` is the cost proxy.
 - A repo that was re-rooted for its public release has no git history before its root commit. The report starts at the first week that every repo fully covers, and names the short repo under `gaps`. To back-fill, list the old history in `~/.local/state/revamp/upkeep-history.tsv` (`REVAMP_UPKEEP_HISTORY`). The columns are `repo`, `git_dir` and `ref`, tab-separated, with a header. Commits there count only before the repo's own root commit, so no commit counts twice. A listed repo counts as complete back to its first commit. The file holds private paths, so keep it out of the repo.
 - For the 2026-12-13 change, only careerbrew (re-rooted on 2026-11-12) is short. List the bare mirror saved at its public cutover with ref `main`; the other three repos start early enough. With it, the baseline has 8 weeks (2026-10-12 to 2026-12-06). When the baseline is short, S03 and S04 name the report's `weeks` gap.
 - S03 and S04 also need the latest 4 complete weeks to start on or after the change, and S21 needs 8. Until then each red reason names the first day it can be measured: the first Monday on or after the change, plus 4 or 8 weeks. For 2026-12-13 that is 2027-01-11 (S03, S04) and 2027-02-08 (S21). Waiting is the only fix; the checks stay as strict.
@@ -239,7 +257,7 @@ Each is built by its milestone; until then the row is red.
 - X13: `dotfiles/bin/dotfiles-defaults-reapply` applies the managed defaults again only after a macOS major upgrade (`REVAMP_DEFAULTS_REAPPLY`). That run must write every managed key with its type, value and host, and leave out the keys in the owner's skip list (`DOTFILES_MACOS_DEFAULTS_SKIP`). The parity tests change one write value at a time for boolean, integer, float and string defaults. Each failure must identify the affected key. A minor update and a second run on the same version must write nothing. The Dock keeps the folder tiles `bin/setup-dock` adds today (`REVAMP_DOCK_FOLDERS`).
 - X13 undo: `defaults_record` and `defaults_restore` give a key-level undo. The snapshot stops when a key cannot be read (it never records a guess of absent). The restore fails when one write fails or a key comes back with another type; arrays and dictionaries keep their type.
 - X01: M8 calls `git_maintenance_record` first, then registers each repo with `git_maintenance_add <record> <repo>`, which notes the registration as its own. `git_maintenance_undo` removes only those registrations and the scheduler M8 added; a repo registered later by someone else stays. The scheduler plist needs an hourly trigger (`StartCalendarInterval` or `StartInterval`), and launchd must run the same arguments the plist holds.
-- X02 to X04: every `tasks.md/skills/*/SKILL.md` has a name, a description and at least 3 lines of steps; each of the seven agents has a `revamp-tool-check: <agent> tasks <revision> pass` line in its agent-matrix evidence file; a skill runs a `gh issue` command at the start of a line; and `gh` is at least the version in `data/gh-pin.txt`.
+- X02 to X04: every `tasks.md/skills/*/SKILL.md` has a name, a description and at least 3 lines of steps; each of the seven agents has a `revamp-tool-check: <agent> tasks <revision> pass` line in its agent-matrix evidence file, written by `bash revamp/agent-check.sh` ([Seven-agent check](#seven-agent-check)); a skill runs a `gh issue` command at the start of a line; and `gh` is at least the version in `data/gh-pin.txt`.
 - X09: `careerbrew backup create` must run `restic backup` (`REVAMP_BACKUP_CMD`). The check runs it in a scratch home with a recording `restic`.
 - X12: `new-project/scripts/scaffold.sh` must call `copier copy`. The check runs it with a recording `copier`.
 - X17: `dotfiles-doctor --module chezmoi --json` must run `chezmoi verify` and report its failure (`REVAMP_DOCTOR_CMD`).

@@ -73,6 +73,25 @@ describe("lintSkillBloat", () => {
       expect.objectContaining({ ruleId: BLOAT_RULE.SKILL_BASELINE_GROWTH, severity: "error" }),
     );
   });
+
+  it("names the baseline update as the fix, and a trim task only when TASKS.md exists", () => {
+    const content = `---\nname: grow\ndescription: Use when you need to grow this skill for tests\n---\n${"grow ".repeat(4000)}\n`;
+    const growthMessage = (hasOpenTrimTask: boolean | undefined) =>
+      lintSkillBloat(content, {
+        path: "skill-plugins/workflow/grow/SKILL.md",
+        dirName: "grow",
+        baseline: { tokens: 100, lines: 20 },
+        hasOpenTrimTask,
+      }).find((f) => f.ruleId === BLOAT_RULE.SKILL_BASELINE_GROWTH)?.message;
+
+    const noTasksFile = growthMessage(undefined);
+    expect(noTasksFile).toMatch(/set "grow"\.tokens in docs\/skill-baselines\.json to \d+/);
+    expect(noTasksFile).not.toContain("TASKS.md");
+
+    const tasksFile = growthMessage(false);
+    expect(tasksFile).toMatch(/set "grow"\.tokens in docs\/skill-baselines\.json to \d+/);
+    expect(tasksFile).toContain("open trim task that names grow in TASKS.md");
+  });
 });
 
 describe("doc quality", () => {
@@ -220,6 +239,24 @@ describe("collectAgentBloatFindings", () => {
       ["alpha", "warning"],
       ["beta", "error"],
     ]);
+  });
+
+  it("does not point at TASKS.md in a repo that has none", () => {
+    const repoRoot = temporaryRepo();
+    mkdirSync(join(repoRoot, "skill-plugins", "workflow", "alpha", "references"), { recursive: true });
+    writeFileSync(
+      join(repoRoot, "skill-plugins", "workflow", "alpha", "SKILL.md"),
+      `---\nname: alpha\ndescription: Use when testing growth messages in the bloat lint\n---\n${"grow ".repeat(4000)}\n`,
+    );
+    mkdirSync(join(repoRoot, "docs"), { recursive: true });
+    writeFileSync(join(repoRoot, "docs", "skill-baselines.json"), JSON.stringify({ alpha: { tokens: 100, lines: 5 } }));
+    const growth = collectAgentBloatFindings({ repoRoot, commandsDir: join(repoRoot, "none") }).filter(
+      (f) => f.ruleId === BLOAT_RULE.SKILL_BASELINE_GROWTH,
+    );
+    expect(growth).toHaveLength(1);
+    expect(growth[0].severity).toBe("error");
+    expect(growth[0].message).toContain("docs/skill-baselines.json");
+    expect(growth[0].message).not.toContain("TASKS.md");
   });
 
   it("reports template mdc broad glob warnings", () => {

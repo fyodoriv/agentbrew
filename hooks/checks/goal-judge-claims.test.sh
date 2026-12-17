@@ -122,6 +122,17 @@ if [ "$missing_rc" = 2 ] && [ "$(grep -cF 'create the contract' <<<"$missing_mes
 else
   FAIL=$((FAIL + 1)); echo "  FAIL: missing contract gives no single recovery hint"
 fi
+if grep -qF '.contract.md' <<<"$missing_message" && grep -qF 'goal-contract.md' <<<"$missing_message"; then
+  PASS=$((PASS + 1))
+else
+  FAIL=$((FAIL + 1)); echo "  FAIL: missing contract hint omits where session contracts live or how to write one without /goal"
+fi
+custom_state="$(RUN_GOAL_STATE_DIR="$tc.state" bash "$PROMPT_SH" "$tc" ja 2>&1 || true)"
+if grep -qF "$tc.state/<session id>.contract.md" <<<"$custom_state"; then
+  PASS=$((PASS + 1))
+else
+  FAIL=$((FAIL + 1)); echo "  FAIL: missing contract hint ignores RUN_GOAL_STATE_DIR"
+fi
 # Goal iteration 2: a bare "reach N" score target goes; "reach N users" stays.
 tc="$(mktemp "${TMPDIR:-/tmp}/gjc.XXXXXX")"
 printf '%s\n' '1. Reach 8.0 within two rounds.' 'Reach 8 after one iteration' 'Goal: reach 9.' >"$tc"

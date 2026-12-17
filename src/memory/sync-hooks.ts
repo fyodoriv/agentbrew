@@ -4,7 +4,7 @@ import { installMemoryLaunchAgents, kickstartMemoryDaemon, memoryLaunchAgentSupp
 import {
   createFetchMemoryMcpClient,
   mcpInitializeHealthy,
-  mcpToolsListHealthy,
+  probeMemoryToolsList,
   waitForMemoryMcpHealthy,
 } from "./mcp-client.js";
 import { reconcileAllInstalledPacks } from "./pack-reconcile.js";
@@ -25,7 +25,8 @@ export async function prepareMemoryForMcpSync(state: AgentBrewState, deps: Prepa
   const supported = (deps.launchAgentSupported ?? memoryLaunchAgentSupported)();
   const install = deps.installLaunchAgents ?? installMemoryLaunchAgents;
   const initializeHealthy = deps.initializeHealthy ?? (() => mcpInitializeHealthy());
-  const toolsListHealthy = deps.toolsListHealthy ?? (() => mcpToolsListHealthy());
+  // Retries before the kickstart below: `kickstart -k` kills a busy but healthy daemon.
+  const toolsListHealthy = deps.toolsListHealthy ?? (async () => (await probeMemoryToolsList()).ok);
   const readinessHealthy =
     deps.readinessHealthy ??
     (async () => {

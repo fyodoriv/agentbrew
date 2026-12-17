@@ -162,6 +162,19 @@ including changes since the branch forked. A plan or edits to another
 skill do not reset the limit. A fix to the same skill can ship with its
 regression case immediately.
 
+## Static inventory gate
+
+Agent-facing artifacts are also testable build inputs. The inventory in `src/agent-artifacts/inventory.ts` discovers repo-owned prompts/configuration (`Agentfile.yaml`, `src/catalog.yaml`, `templates/AGENTS.md`, `src/core/agents.yaml`, `hooks/manifest.yaml`, `hooks/checks/*`, built-in skills, and catalog CLI command markdown) and classifies each record as `{ kind, name, sourcePath, targetAgents, risk, coverage }`. Run the static gate when touching those surfaces:
+
+```bash
+npm test src/agent-artifacts
+bash hooks/checks/gh-pr-agent-artifacts-require-tests.test.sh
+```
+
+High-risk artifacts need deterministic tests, behavioral evals, or an exemption reason. The PR-time hook accepts same-PR `*.test.*`, `hooks/checks/*.test.sh`, `agent-artifact-evals/**`, `evals/evals.json`, or `Agent artifact test exemption: <reason>` in the PR body.
+
+You can change a PR title, label or reviewer without resubmitting the body. The artifact and skill hooks check the body when you create the PR or replace its description.
+
 ## Exemptions
 
 If a high-risk artifact cannot reasonably be covered by deterministic tests or

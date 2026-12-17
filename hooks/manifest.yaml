@@ -29,7 +29,8 @@
 #   script          path relative to agentbrew/hooks/ (e.g. checks/code-no-timestamps.sh)
 #   tier            "deterministic" (the LLM "verifier" tier was retired; see docs/hook-protocol.md)
 #   verdict         "block" (exit 2) | "warn" (stderr only) | "mutate" (rewrite tool_input)
-#   bypassEnvVar    optional env var that disables this hook (default: HOOK_BYPASS_<ID_UPPERCASE>)
+#   bypassEnvVar    env var that disables this hook, or "none" to forbid bypass.
+#                   Default: HOOK_BYPASS_<ID_UPPERCASE> with hyphens replaced by underscores.
 #   sourceRule      reference to the original IRON LAW (file:line) the hook implements
 #   agents          which agents to deploy to.
 #   async           optional; true lets Claude Code run the hook in the background (the tool call does not wait).
@@ -158,6 +159,17 @@ hooks:
     agents: ["claude-code", "codex"]
     defaultEnabled: false
 
+  - id: gh-pr-body-file-shared-tmp
+    description: Block gh pr create/edit that reads its body from a fixed name in a temp folder every session shares ($TMPDIR/pr-body.md); name mktemp and the session scratchpad
+    event: PreToolUse
+    matcher: Bash
+    script: checks/gh-pr-body-file-shared-tmp.sh
+    tier: deterministic
+    verdict: block
+    sourceRule: 'docs/hook-protocol.md "PR body files in a shared temp folder" (#2006: a PR got the body another session wrote)'
+    agents: ["claude-code", "codex"]
+    defaultEnabled: false
+
   - id: gh-pr-skill-requires-evals
     description: Block skill PRs that add SKILL.md without evals/evals.json and eval-result sections
     event: PreToolUse
@@ -233,6 +245,7 @@ hooks:
     script: checks/no-commit-no-verify.sh
     tier: deterministic
     verdict: block
+    bypassEnvVar: none
     sourceRule: agentbrew/TASKS.md policy "do NOT bypass commit hooks (--no-verify)" + dotfiles/TASKS.md
     agents: ["claude-code", "codex"]
     defaultEnabled: false
@@ -260,7 +273,7 @@ hooks:
     defaultEnabled: false
 
   - id: selectors-pure
-    description: Block Write/Edit to selector files that add Date.now/fetch/Math.random/network calls
+    description: Block Write/Edit to selector files that add Date.now/new Date()/performance.now/fetch()/Math.random/network calls
     event: PreToolUse
     matcher: Write|Edit
     script: checks/selectors-pure.sh
@@ -280,7 +293,7 @@ hooks:
     agents: ["claude-code"]
 
   - id: a-pr-is-not-ready
-    description: Block Stop after gh pr create/ready/merge if PR has failing CI or is behind main
+    description: Block Stop after gh pr create/ready/merge/edit if PR has failing CI or is behind main
     event: Stop
     script: checks/a-pr-is-not-ready.sh
     tier: deterministic

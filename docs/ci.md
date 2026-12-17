@@ -240,6 +240,9 @@ The local gate runs the same full gate on the owner's Mac and posts a
 `local-gate` commit status. It is a second opinion, not the merge check.
 It stays as an optional owner tool (#2098): a PR never needs it to merge, so
 do not queue it on the shared Mac to gate a PR.
+Quota-sprint workers follow the same rule: their launch brief gates a PR on
+the merge check the repo rules declare, so they wait for the hosted checks
+here (#2129).
 Run it from any checkout of this repo, after the PR head is pushed:
 
 ```sh
@@ -284,8 +287,8 @@ difference before you trust the local status again.
 
 Outside the hosted and local gates, run lint, typecheck and build on your machine.
 
-- The opt-in PreToolUse:Bash hook `block-local-tests` (`hooks/checks/block-local-tests.sh`) blocks a test run inside an agentbrew checkout: `vitest`, `npm test`, `npm run test*`, `npm run verify*`, `npm run check:oss`, `node --test`, `tsx --test`, `bun test`, `yarn vitest`, `playwright test`, `scripts/verify*.sh`, `scripts/run-hook-fixtures.sh`. It also catches them behind `xargs`, `find -exec`, `npx`, `npm exec`, `pnpm dlx`, `bash -c` and `eval`.
-- It allows lint, typecheck, build, `shellcheck`, one hook's own `.test.sh`, `bash scripts/local-gate.sh <pr>`, and every command outside an agentbrew checkout.
+- The opt-in PreToolUse:Bash hook `block-local-tests` (`hooks/checks/block-local-tests.sh`) blocks a test run inside an agentbrew checkout: `vitest`, `npm test`, `npm run test*`, `npm run verify*`, `npm run check:oss`, `npm run checkup`, `node --test`, `tsx --test`, `bun test`, `yarn vitest`, `playwright test`, `scripts/verify*.sh`, `scripts/checkup.sh`, `scripts/run-hook-fixtures.sh`. It also catches them behind `xargs`, `find -exec`, `npx`, `npm exec`, `pnpm dlx`, `env -u NAME`, `command`, `bash -c` and `eval`.
+- It allows lint, typecheck, build, `shellcheck`, one hook's own `.test.sh`, a lookup such as `command -v vitest`, `bash scripts/local-gate.sh <pr>`, and every command outside an agentbrew checkout.
 - Turn it on: add `block-local-tests` under `enabled:` in your hooks overlay, then `agentbrew sync`.
 - Opt out: `export AGENTBREW_ALLOW_LOCAL_TESTS=1` before the agent starts. Setting it inside an agent command does nothing: the hook reads its own environment.
 - It is a guardrail, not a security boundary. A command name built at run time (`$(which vitest)`) passes. `npm run verify:build-pipeline` (a build check) is allowed. The session folder always counts, so `cd ~ && npx vitest` started in a checkout is blocked too.
@@ -455,8 +458,16 @@ it needs no network call for this. A TLS or network error (for example the x509 
 `OSS Readiness` check is listed and `CI` has not started. Before you merge, confirm with
 one `gh pr checks <n>` that no check is pending.
 
+If the command ends with `--repo`, `--interval` or `--timeout` without a
+value, the watcher names the flag on stderr and exits 2 before calling GitHub.
+
 When you watch a run ID, the watcher waits for GitHub to mark the run
-`completed` and list jobs before it reports success. It reads `gh` stderr
+`completed` before it reports success. If the run ends without jobs, the
+watcher prints the run conclusion and exits 1 for a failure such as
+`startup_failure`. An explicit `success` exits 0 without a job verification
+receipt. Without a conclusion or jobs, the watcher keeps waiting.
+
+It reads `gh` stderr
 (hints and warnings) apart from the job list and the start line, in run and PR mode, so a hint
 never counts as a passed job. It still reads that stderr for TLS and network errors.
 It still reports the first failed job immediately. If the run stays pending
@@ -507,6 +518,44 @@ says the job was not acquired by a runner, it prints
 of `FAILED`. Rerun the job; do not change code. A cancel with no annotation (a newer push
 or a manual cancel) stays `FAILED`. If the annotations cannot be read, it prints
 `RUNNER CAPACITY (likely)`. The exit code stays 1 until the rerun passes.
+
+## Build, e2e and release checks
+
+`npm run lint` and `npm run verify` also fail on repo-root `=...` files, which usually come from unquoted shell package constraints. Quote Python specs in docs or setup commands, for example `pip install 'package>=1.2.3'`.
+
+`npm run build` fails before `tsup` when `node_modules` has drifted from `package-lock.json`, with the remediation `deps out of sync — run npm ci`. After `tsup`, the postbuild guard runs `node dist/cli.js --version` so CI catches missing or unrunnable CLI output instead of leaving `bin/agentbrew` to fall back to source execution later.
+
+Apple Silicon source builds use installed Cargo, including ordinary Rustup
+and Homebrew locations outside PATH. Without Cargo, or when Cargo cannot
+compile or link the helper, they use the source-bound checked-in native pair
+through the same staged atomic publisher. A linker failure warns that an
+unreadable SDK may be the cause and names `SDKROOT` as the override. They never
+reuse an unverified Cargo target or silently omit native checkup records.
+[Installation behavior](../INSTALL.md) explains refusal and recovery, including
+the build, privacy and reproducibility controls. Native source or bootstrap
+changes require regenerating that pair with the registered offline builder.
+
+Real e2e scenarios (opt-in; fixture-backed):
+
+```bash
+npm run test:real-e2e                  # all scenarios
+npm run test:real-e2e:selected -- real-e2e/scenarios/us04-share-rules.test.ts
+npm run test:real-e2e:selected -- instructions rules agents hooks mcp
+```
+
+Before an npm/public release, run
+[`scripts/validate-public-release.sh`](../scripts/validate-public-release.sh). It checks
+that package metadata points at `github.com/fyodoriv/agentbrew` and that the
+publish surface passes the strict no-internal-refs scrub:
+
+```bash
+scripts/validate-public-release.sh
+```
+
+The scrub fails on any `github.<name>.<tld>` host and any ticket-shaped key
+(`ABC-123`). It allows three look-alikes: the `github.example.com` placeholder,
+`UTF-8` (and `UTF-16`/`UTF-32`), and `SHA-256` (and the other SHA sizes). A
+real host or key on the same line still fails.
 
 ## Turn it off or on
 

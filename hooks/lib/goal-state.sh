@@ -8,6 +8,14 @@
 # Usage: bash goal-state.sh <contract path> [judge dir]
 #        bash goal-state.sh --rubric-sha <judge file>   (16 hex of the rubric)
 #        bash goal-state.sh --file-sha <file>           (16 hex of the file)
+#        bash goal-state.sh --unjudged <contract path> [judge dir]
+#            reads changed files (absolute paths, one per line) on stdin and
+#            prints each one that no judged path covers (issue #1403)
+#
+# Unjudged files: a judged path covers a file when it is the file or a
+# folder above it (symlinks resolved). A changed file that no longer exists,
+# lies outside a git work tree, is ignored by git, or sits in the state or
+# judge folder is not part of the goal's change, so it is never printed.
 #
 # The first half identifies the code across rounds. The full token covers:
 #   - the contract file (so its `Judges:` and `Judged paths:` lines are frozen),
@@ -133,6 +141,8 @@ if [ "${1:-}" = "--file-sha" ]; then
   exit 0
 fi
 
+UNJUDGED=0
+[ "${1:-}" != "--unjudged" ] || { UNJUDGED=1; shift; }
 BASH_SCOPE=0
 if [ "${1:-}" = --bash-scope ]; then BASH_SCOPE=1; shift; fi
 CONTRACT="${1:-}"
@@ -171,6 +181,26 @@ if [ "$BASH_SCOPE" = 1 ]; then
 fi
 [ -n "$JUDGES" ] || { echo "goal-state: contract has no 'Judges: <id>, <id>, <id>' line" >&2; exit 2; }
 [ -n "$PATHS" ] || { echo "goal-state: contract has no 'Judged paths: <path>, ...' line" >&2; exit 2; }
+
+if [ "$UNJUDGED" = 1 ]; then
+  # Covered or bookkeeping files go first (no git call), then git decides
+  # for the few left: only a file in a work tree and not ignored is a change.
+  cover=("$(dirname "$CONTRACT")" "$JUDGE_DIR")
+  while IFS= read -r p; do cover+=("${p/#\~/$HOME}"); done <<<"$PATHS"
+  # shellcheck disable=SC2016 # a Perl program, not shell
+  perl -MCwd=realpath -e 'use strict; my @cover = grep { defined } map { realpath($_) } @ARGV; my %seen;
+    while (my $f = <STDIN>) { chomp $f; next unless $f =~ m{^/} && !$seen{$f}++ && -f $f;
+      my $r = realpath($f) // next;
+      next if grep { $r eq $_ || index($r, "$_/") == 0 } @cover;
+      print "$f\n" }' "${cover[@]}" 2>/dev/null |
+    while IFS= read -r f; do
+      d="$(dirname "$f")"
+      [ "$(git -C "$d" rev-parse --is-inside-work-tree 2>/dev/null)" = true ] || continue
+      git -C "$d" check-ignore -q -- "$f" 2>/dev/null && continue
+      printf '%s\n' "$f"
+    done
+  exit 0
+fi
 
 RUBRICS=()
 # Floor cache (issue #1409), session scope: <session>.floorcache beside the

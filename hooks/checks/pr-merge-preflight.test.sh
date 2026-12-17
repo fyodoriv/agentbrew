@@ -80,6 +80,7 @@ check() {
   printf 'ok - %s\n' "$name"
 }
 
+HOOK_BYPASS_PR_MERGE_PREFLIGHT=1 check 'bypass skips GitHub' 0 0 "$explicit" "$ready"
 check 'verified numbered request' 0 1 "$explicit" "$ready"
 grep -Fxq 42 "$GH_FIXTURE_RECEIPT"
 grep -Fxq github.com/fixture/repo "$GH_FIXTURE_RECEIPT"

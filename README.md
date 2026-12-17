@@ -252,6 +252,8 @@ agentbrew install --git https://github.com/org/mcp-server  # clone, build, auto-
 agentbrew install vercel-labs/skills      # add a GitHub skill repo as a source
 agentbrew remove context7                 # auto-detects type, removes from all agents
 agentbrew catalog --search security       # browse + search the catalog
+agentbrew catalog --cli                   # list CLI tools
+agentbrew catalog --cli --search review   # search CLI tools
 agentbrew skills coverage --builtins      # require in-repo skill eval coverage
 agentbrew skills validate                 # check SKILL.md frontmatter and body (exit 1 on errors)
 ```

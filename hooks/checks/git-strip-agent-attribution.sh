@@ -70,7 +70,11 @@ fi
 source "$__HOOK_LIB_DIR/strip-agent-attribution.sh"
 COMBINED_RE=$(_agent_attr_combined_re)
 
-if grep -iqE "$COMBINED_RE" <<<"$COMMAND"; then
+# Git starts a new paragraph for each message argument. Read the literal
+# values so a mention of -m inside a subject does not start a paragraph.
+if grep -iqE "$COMBINED_RE" <<<"$COMMAND" ||
+  { MESSAGES="$(hook_python -S "$__HOOK_LIB_DIR/git-staging.py" --commit-messages <<<"$COMMAND")" &&
+    grep -iqE "$COMBINED_RE" <<<"$MESSAGES"; }; then
   verdict_warn "$HOOK_ID" "git commit contains foreign agent attribution. The dotfiles/git-hooks/commit-msg hook will strip vendor-specific trailers (Co-Authored-By: <agent>, Generated with [<agent>]) and append the canonical Fyodor footer. To silence: omit the explicit agent attribution from -m messages — the footer is added automatically."
 fi
 

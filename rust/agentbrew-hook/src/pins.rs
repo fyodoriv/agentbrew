@@ -37,7 +37,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("checks/goal-set-loads-run-goal.sh", 0xb9567507d3cc2c3d),
     ("checks/goal-wait-needs-background.sh", 0xea66a65afc0df381),
     ("checks/jira-no-grandchildren.sh", 0xb18e089723cca350),
-    ("checks/manual-test-steps-start-at-app-url.sh", 0xf275dea251569eb0),
+    ("checks/manual-test-steps-start-at-app-url.sh", 0x98b8b980b4c362d8),
     ("checks/next-task-open-work-first.sh", 0x6ae1ba971893601e),
     ("checks/no-binary-screenshots.sh", 0xb75c6f23c69baefa),
     ("checks/no-commit-no-verify.sh", 0x988370351aad215b),

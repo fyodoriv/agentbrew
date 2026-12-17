@@ -76,7 +76,7 @@ awk '
   }
   result == 2 && /[^[:space:]]/ {
     line = tolower($0)
-    if (line ~ /(^|[^[:alnum:]_])(https:\/\/[[:alnum:]][[:alnum:].-]*|http:\/\/(localhost|127\.0\.0\.1))(:[0-9]+)?([/?#[:space:]>)`"]|$)/) result = 0
+    if (line ~ /(^|[^[:alnum:]_])(https:\/\/[[:alnum:]][[:alnum:].-]*|http:\/\/(localhost|127\.0\.0\.1))(:[0-9]+)?([\/?#[:space:]>)`"]|$)/) result = 0
     exit
   }
   END { exit result }

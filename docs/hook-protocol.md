@@ -1150,6 +1150,14 @@ read a body file (`gh pr comment`, `gh issue create`) are not covered.
 Use `HOOK_BYPASS_GH_PR_BODY_FILE_SHARED_TMP=1` to bypass it.
 Enable it in the hooks overlay `enabled:` list.
 
+## Pending questions for the owner
+
+When enabled in Claude Code, `async-human-comms-blocks` pauses unrelated tool
+calls while `ask_human.md` has `status: PENDING` in any letter case. The block
+notice points to the Read tool for opening the file. Claude Code can also use
+`AskUserQuestion` to reach the owner. After the owner answers, set
+`status: RESOLVED` and retry the blocked call.
+
 ## Cross-workspace publishing
 
 The opt-in hook `no-cross-workspace-publish` blocks three commands before the

@@ -878,12 +878,20 @@ function logPreSyncHeader(
  * (see `mcp-sync-carveout-matrix.test.ts`). Permission allowlists declared via
  * `mcpPermissionsConfig` are synced after both paths.
  */
-async function maybeRunMemorySyncBeforeMcpFanout(state: AgentBrewState, quiet: boolean, log: Logger): Promise<void> {
+/** Returns the memory failure, so the caller records it as a sync error after the MCP fan-out. */
+async function maybeRunMemorySyncBeforeMcpFanout(
+  state: AgentBrewState,
+  quiet: boolean,
+  log: Logger,
+): Promise<string | undefined> {
   try {
     await prepareMemoryForMcpSync(state);
     await syncInstalledMemoryPacks(state);
+    return undefined;
   } catch (error) {
-    if (!quiet) log.log(log.dim(`  Memory sync skipped: ${errorMessage(error)}`));
+    const message = `Memory sync skipped: ${errorMessage(error)}`;
+    if (!quiet) log.log(log.dim(`  ${message}`));
+    return message;
   }
 }
 
@@ -893,14 +901,14 @@ async function prepareEnabledMemoryForMcpFanout(
   ctx: Partial<Context> | undefined,
   quiet: boolean,
   log: Logger,
-): Promise<void> {
-  if (dryRun || !isMemoryEnabled(state)) return;
+): Promise<string | undefined> {
+  if (dryRun || !isMemoryEnabled(state)) return undefined;
 
   if (ensureMemoryMcpServer(state)) {
     if (ctx?.state) ctx.state.save(state);
     else saveState(state);
   }
-  await maybeRunMemorySyncBeforeMcpFanout(state, quiet, log);
+  return maybeRunMemorySyncBeforeMcpFanout(state, quiet, log);
 }
 
 /** Carve-out: shared (per-agent native writes for every target agent). */
@@ -998,8 +1006,11 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
 
   // Keep the non-memory path synchronous until its first existing await.
   // Several integrations call syncMcpServers without awaiting it.
+  // A memory failure does not stop the fan-out; it is thrown at the end, so
+  // the sync runner records it in the sync error log even with --quiet.
+  let memoryError: string | undefined;
   if (isMemoryEnabled(state)) {
-    await prepareEnabledMemoryForMcpFanout(state, dryRun, ctx, quiet, log);
+    memoryError = await prepareEnabledMemoryForMcpFanout(state, dryRun, ctx, quiet, log);
   }
 
   const allServers = filterInvalidServers(computeServerList({ userServers: getStateServers(state) }), (msg) => {
@@ -1010,6 +1021,7 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
   const { active: servers, quarantined } = partitionQuarantined(allServers);
   if (servers.length === 0 && !prune) {
     if (!quiet) log.log("No MCP servers to sync.");
+    throwMemorySyncError(memoryError);
     return;
   }
 
@@ -1080,6 +1092,12 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
     ...agentResults.flatMap((result) => (result.unparsable ? [result.unparsable] : [])),
     ...unparsable,
   ]);
+  throwMemorySyncError(memoryError);
+}
+
+/** A thrown error is what the sync runner records in the sync error log. */
+function throwMemorySyncError(message: string | undefined): void {
+  if (message) throw new Error(message);
 }
 
 /** Taken after every sync write, so the next sync compares against the

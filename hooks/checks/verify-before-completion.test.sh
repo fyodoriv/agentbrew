@@ -157,7 +157,6 @@ check_result "a local gate piped to tail gives no verification" 2 "npm test 2>&1
 check_result "a watch piped to grep gives no verification" 2 "$WATCH | grep success" test false "Run CI (46110246456) completed with 'success'"
 check_result "two trailing cuts give no verification" 2 "$WATCH | tail -9 | head -4" test false "Run CI (46110246456) completed with 'success'"
 
-# (a) scratch edits outside any git working tree.
 run_transcript() { # $1 label, $2 expected exit, rest = JSONL rows
   local label="$1" expected="$2" transcript="$TMP/rows.jsonl"
   shift 2
@@ -165,6 +164,19 @@ run_transcript() { # $1 label, $2 expected exit, rest = JSONL rows
   assert_exit_code "$label" "$expected" \
     "$(run_hook "$(jq -cn --arg t "$transcript" '{hook_event_name:"Stop",transcript_path:$t}')")"
 }
+
+# Each suffix must trigger verification on its own.
+for ext in mjs cjs mts cts swift kt kts scala php cs m mm; do
+  run_transcript "Edit .$ext needs a check" 2 "${EDIT_TS/foo.ts/foo.$ext}"
+done
+MULTI="$(jq -cn --arg path "$REPO/src/foo.ts" '{message:{content:[{type:"tool_use",name:"MultiEdit",input:{file_path:$path,edits:[{old_string:"a",new_string:"b"}]}}]}}')"
+NOTEBOOK="$(jq -cn --arg path "$REPO/demo.ipynb" '{message:{content:[{type:"tool_use",name:"NotebookEdit",input:{notebook_path:$path,new_source:"print(1)"}}]}}')"
+run_transcript "MultiEdit needs a check" 2 "$MULTI"
+run_transcript "MultiEdit on docs needs no check" 0 "${MULTI/foo.ts/foo.md}"
+run_transcript "NotebookEdit needs a check" 2 "$NOTEBOOK"
+run_transcript "a scratch notebook needs no check" 0 "${NOTEBOOK/$REPO/$SCRATCH}"
+run_transcript "a check after notebook and module edits verifies both" 0 "$NOTEBOOK" "${EDIT_TS/foo.ts/foo.mjs}" "$BASH_TEST" "$BASH_OK"
+
 BG_PYTEST='{"message":{"content":[{"type":"tool_use","name":"Bash","id":"test","input":{"command":"uv run pytest","run_in_background":true}}]}}'
 run_transcript "a scratch script edit needs no check" 0 "$EDIT_SCRATCH" "$BASH_ECHO"
 run_transcript "a new scratch folder edit needs no check" 0 "$EDIT_SCRATCH_NEW"

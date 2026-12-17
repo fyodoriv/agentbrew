@@ -999,6 +999,16 @@ cannot be verified. It publishes no transcript or stamp contents.
 
 See `hooks/checks/always-on-watch-stop.test.sh` for the covered cases.
 
+## Verify code edits before Stop
+
+`verify-before-completion` requires a successful check after the last
+code edit in the turn. It reads `file_path` for `Write`, `Edit` and
+`MultiEdit`, and `notebook_path` for `NotebookEdit`. This includes
+JavaScript and TypeScript modules (`.mjs`, `.cjs`, `.mts`, `.cts`) and
+Jupyter notebooks (`.ipynb`). See the [path matcher](../hooks/lib/verification-results.jq)
+for all supported extensions. Scratch files outside Git working trees
+need no check.
+
 ## Local checks before Stop
 
 After a code edit, `verify-before-completion` accepts a successful

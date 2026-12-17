@@ -438,6 +438,25 @@ describe("new-project skill", () => {
     expect(result.stdout).toContain("ok US-01 setup");
   });
 
+  it("passes the e2e setup story when setup prints much output after the healthy line", () => {
+    const dir = fresh("tool-none", "large-setup-output");
+    // grep -q exits at the first match. When much output follows, a piped writer gets
+    // SIGPIPE and pipefail fails the check even though the line was found.
+    writeFileSync(
+      join(dir, "scripts", "setup.sh"),
+      '#!/usr/bin/env bash\nmkdir -p .metrics\necho "doctor: all checks passed"\nhead -c 4194304 /dev/zero | tr "\\0" "x"\necho\n',
+      { mode: 0o755 },
+    );
+    const result = spawnSync("/bin/bash", [join(dir, "tests", "e2e", "us-01-setup.sh")], {
+      cwd: dir,
+      encoding: "utf-8",
+      env,
+      maxBuffer: 64 * 1024 * 1024,
+    });
+    expect(result.status, result.stdout.slice(-200) + result.stderr).toBe(0);
+    expect(result.stdout).toContain("ok US-01 setup");
+  });
+
   it("fails check-docs when a story test does not name its story id", () => {
     const dir = fresh("tool-none", "story-id");
     const test = join(dir, "tests", "e2e", "us-01-setup.sh");

@@ -309,7 +309,9 @@ preserve literal text, so `--body '$BODY'` still gets checked.
 The manifest `verdict` names what the script itself emits. A hook that only
 detects text that another tool rewrites later declares `warn`, not `mutate`.
 The attribution hooks work this way: the dotfiles `gh` wrapper and
-`commit-msg` hook do the strip. The shared helper
+`commit-msg` hook do the strip. The pre-tool commit hook checks the start of
+each literal `-m` or `--message` value and still checks multiline messages.
+The shared helper
 `hooks/lib/strip-agent-attribution.sh` puts the agent footer before a
 trailing git trailer block (`Task:`, `Signed-off-by:`), because git reads
 trailers only from the last paragraph. To check trailers like `git log` does,

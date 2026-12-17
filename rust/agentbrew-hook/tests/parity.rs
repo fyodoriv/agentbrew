@@ -120,9 +120,13 @@ fn parity_git_strip_agent_attribution_warns() {
     // The hook warns on trailers that name an agent tool; built from parts so
     // this file holds no such trailer.
     let trailer = ["Co-Authored", "-By: Claude <noreply@anthropic.com>"].concat();
-    let command = format!("git commit -m \\\"fix: x\\n\\n{trailer}\\\"");
-    let warned = assert_parity("git-strip-agent-attribution", &bash_event(&command), 0);
-    assert!(!warned.stderr.is_empty(), "a warning reaches stderr");
+    for command in [
+        format!("git commit -m \\\"fix: x\\n\\n{trailer}\\\""),
+        format!("git commit -m \\\"fix: x\\\" -m \\\"{trailer}\\\""),
+    ] {
+        let warned = assert_parity("git-strip-agent-attribution", &bash_event(&command), 0);
+        assert!(!warned.stderr.is_empty(), "a warning reaches stderr");
+    }
 }
 
 /// A stand-in hook script in a scratch scripts folder.

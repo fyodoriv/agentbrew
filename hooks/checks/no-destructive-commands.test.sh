@@ -49,6 +49,32 @@ check() {
 HOOK_BYPASS_NO_DESTRUCTIVE_COMMANDS=1 check 'explicit bypass' 0 Bash 'git stash drop'
 HOOK_BYPASS_NO_DESTRUCTIVE_COMMANDS=0 check 'inactive bypass' 2 Bash 'git stash drop'
 
+check_chains() {
+  local failed=0
+  check 'delete after cd' 2 Bash 'cd /tmp && rm -rf ~/apps' || failed=1
+  check 'drop after cd' 2 Bash 'cd repo && git stash drop' || failed=1
+  check 'publish after cd' 2 Bash 'cd pkg && npm publish' || failed=1
+  check 'admin merge after cd' 2 Bash 'cd x && gh pr merge 12 --admin' || failed=1
+  check 'assignment before delete' 2 Bash 'FOO=1 rm -rf ~/apps' || failed=1
+  check 'assignment before drop' 2 Bash 'GIT_DIR=.git git stash drop' || failed=1
+  check 'sudo delete' 2 Bash 'sudo rm -rf /usr/local/lib' || failed=1
+  check 'command delete' 2 Bash 'command rm -rf ~/apps' || failed=1
+  check 'env delete' 2 Bash 'env rm -rf ~/apps' || failed=1
+  check 'relative delete after cd' 2 Bash 'cd x && rm -rf ./dist' || failed=1
+  check 'fallback with nested wrappers' 2 Bash 'false || exec sudo -n -u root /usr/bin/env FOO=1 command -- git stash clear' || failed=1
+  check 'pipeline after redirection' 2 Bash 'echo ok 2>&1 | gh repo delete' || failed=1
+  check 'command after comment' 2 Bash $'true # ignore && echo ok\nnpm publish' || failed=1
+  check 'quoted separators' 0 Bash $'echo "ok; npm publish\nrm -rf ~/apps" && git stash list' || failed=1
+  check 'escaped separators' 0 Bash 'echo \; npm publish \| git stash drop' || failed=1
+  check 'commented chain' 0 Bash 'true; # npm publish && git stash drop' || failed=1
+  check 'wrapper lookup' 0 Bash 'command -v npm publish' || failed=1
+  check 'here-document data' 0 Bash $'cat <<EOF\nnpm publish\nEOF' || failed=1
+  check 'after here-document' 2 Bash $'cat <<EOF\ntext\nEOF\ngit stash drop' || failed=1
+  TMPDIR="$scratch" check 'temporary cleanup after cd' 0 Bash 'cd x && rm -rf $TMPDIR/nested' || failed=1
+  check 'ordinary wrapped operations' 0 Bash 'cd x && env FOO=1 git stash list | command npm pack --dry-run' || failed=1
+  return "$failed"
+}
+
 check_github() {
   local failed=0
   check 'delete repository' 2 Bash 'gh repo delete example/project --yes' || failed=1
@@ -67,7 +93,7 @@ check_github() {
   check 'administrator spelling after option terminator' 0 Bash 'gh pr merge -- --admin' || failed=1
   check 'deletion words as prose' 0 Bash 'printf "%s" "gh repo delete example/project"' || failed=1
   check 'deletion words in another tool' 0 Read 'gh repo delete example/project' || failed=1
-  check 'later shell command' 0 Bash 'true; gh repo delete example/project' || failed=1
+  check 'later shell command' 2 Bash 'true; gh repo delete example/project' || failed=1
   check 'administrator spelling in comment' 0 Bash 'gh pr merge 123 # --admin' || failed=1
   check 'root repository option' 2 Bash 'gh -R example/project pr merge 123 --admin' || failed=1
   check 'parent repository option' 2 Bash 'gh pr --repo=example/project merge 123 --admin' || failed=1
@@ -103,7 +129,7 @@ check_npm() {
   check 'unrelated npm script name' 0 Bash 'npm run publish' || failed=1
   check 'owner release entry point name' 0 Bash 'npm run publish:latest' || failed=1
   check 'publish words in another tool' 0 Read 'npm publish' || failed=1
-  check 'later publish command' 0 Bash 'true; npm publish' || failed=1
+  check 'later publish command' 2 Bash 'true; npm publish' || failed=1
   check 'npm text in a multiline merge body' 0 Bash $'gh pr merge 123 --squash --body "mention npm publish\nmore text"' || failed=1
   check 'npm text in a multiline Git message' 0 Bash $'git commit -m "mention npm publish\nmore text"' || failed=1
   if [ -e "$NPM_CALL_RECEIPT" ]; then
@@ -147,6 +173,7 @@ case "${1:-}" in
   recursive-delete) check_recursive_delete; exit 0 ;;
 esac
 
+check_chains
 check 'drop' 2 Bash 'git stash drop'
 check 'clear' 2 Bash 'git stash clear'
 check 'path and worktree option' 2 Bash "\"$scratch/bin/git\" -C other-tree stash drop"

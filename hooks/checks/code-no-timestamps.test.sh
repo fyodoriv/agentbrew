@@ -121,6 +121,36 @@ assert_exit_code "Test 17 (new dated comment in src/x.ts)" 2 "$(run_hook "$TEST1
 TEST18_INPUT='{"hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"file_path":"/w/src/latest.ts","content":"// 2026-05-27 fix"}}'
 assert_exit_code "Test 18 (src/latest.ts is not a test path)" 2 "$(run_hook "$TEST18_INPUT" | tail -1)"
 
+# Tests 19-21: a date anywhere in a comment line blocks (issue #1972).
+TEST19_INPUT='{"hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"file_path":"/w/src/x.ts","content":"  // Last updated 2026-05-27 by the agent\nexport const x = 1;"}}'
+assert_exit_code "Test 19 (// Last updated <date>)" 2 "$(run_hook "$TEST19_INPUT" | tail -1)"
+
+TEST20_INPUT='{"hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"file_path":"/w/src/y.ts","content":"  //2026-05-27 quick fix\nexport const y = 1;"}}'
+assert_exit_code "Test 20 (//<date> with no blank)" 2 "$(run_hook "$TEST20_INPUT" | tail -1)"
+
+TEST21_INPUT='{"hook_event_name":"PreToolUse","tool_name":"Edit","tool_input":{"file_path":"/w/src/z.ts","old_string":"","new_string":"const z = 1; // As of 2026-05-27 the API returns a list"}}'
+assert_exit_code "Test 21 (trailing // As of <date>)" 2 "$(run_hook "$TEST21_INPUT" | tail -1)"
+
+# Tests 22-25: dated URLs, version strings and dates in code stay allowed.
+TEST22_INPUT='{"hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"file_path":"/w/src/a.ts","content":"// See https://blog.example.com/2026-05-27/post\nexport const a = 1;"}}'
+assert_exit_code "Test 22 (dated URL in a comment)" 0 "$(run_hook "$TEST22_INPUT" | tail -1)"
+
+TEST23_INPUT='{"hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"file_path":"/w/src/b.py","content":"# pinned to release v2026-05-27\nimport os"}}'
+assert_exit_code "Test 23 (version string in a comment)" 0 "$(run_hook "$TEST23_INPUT" | tail -1)"
+
+TEST24_INPUT='{"hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"file_path":"/w/src/c.ts","content":"const url = \"https://example.com/api?day=2026-05-27\";"}}'
+assert_exit_code "Test 24 (dated URL in code)" 0 "$(run_hook "$TEST24_INPUT" | tail -1)"
+
+TEST25_INPUT='{"hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"file_path":"/w/src/d.ts","content":"const area = width * parse(\"2026-05-27\");"}}'
+assert_exit_code "Test 25 (multiplication before a date string)" 0 "$(run_hook "$TEST25_INPUT" | tail -1)"
+
+# Test 26: the message names the line of a wider match.
+TEST26_ERR="$(echo "$TEST19_INPUT" | bash "$SCRIPT" 2>&1 >/dev/null)"
+case "$TEST26_ERR" in
+  *"1:  // Last updated 2026-05-27 by the agent"*) PASS=$((PASS + 1)) ;;
+  *) FAIL=$((FAIL + 1)); FAIL_DETAILS+=("Test 26 message: expected line 1, got: $TEST26_ERR") ;;
+esac
+
 # Report
 echo ""
 echo "code-no-timestamps.sh: $PASS passed, $FAIL failed"

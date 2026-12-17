@@ -637,16 +637,23 @@ export function sessionStats(sid, { dir = perfDir(), nowMs = Date.now() } = {}) 
   const cacheDir = join(dir, ".cache");
   const cacheFile = join(cacheDir, `statusline-${safeSid}.json`);
   let cache = { version: STATUSLINE_CACHE_VERSION, files: {}, toolMs: 0, slowKey: null, slowMs: 0 };
+  // Rewriting an unchanged cache on every refresh costs a disk write that can stall under load.
+  let changed = true;
   try {
     const saved = JSON.parse(readFileSync(cacheFile, "utf8"));
-    if (saved?.version === STATUSLINE_CACHE_VERSION) cache = { ...cache, ...saved };
+    if (saved?.version === STATUSLINE_CACHE_VERSION) {
+      cache = { ...cache, ...saved };
+      changed = false;
+    }
   } catch {
     // First refresh for this session.
   }
   for (const file of monthFilesSince(dir, nowMs - 31 * DAY_MS, nowMs)) {
     const name = basename(file);
     let from = cache.files[name] ?? 0;
-    if (statSync(file).size < from) from = 0;
+    const size = statSync(file).size;
+    if (size < from) from = 0;
+    else if (size === from) continue;
     const bytes = readFrom(file, from);
     // Only consume whole lines; a half-written row waits for the next refresh.
     const cut = bytes.lastIndexOf(0x0a) + 1;
@@ -658,8 +665,10 @@ export function sessionStats(sid, { dir = perfDir(), nowMs = Date.now() } = {}) 
         cache.slowKey = row.key;
       }
     }
+    if (cache.files[name] !== from + cut) changed = true;
     cache.files[name] = from + cut;
   }
+  if (!changed) return { toolMs: cache.toolMs, slowKey: cache.slowKey, slowMs: cache.slowMs };
   try {
     mkdirSync(cacheDir, { recursive: true, mode: 0o700 });
     writeFileSync(cacheFile, JSON.stringify(cache), { mode: 0o600 });

@@ -1,4 +1,4 @@
-"""Classify known leading commands without evaluating shell input."""
+"""Classify literal commands without evaluating shell input."""
 
 import os
 import re
@@ -17,19 +17,75 @@ GH_MERGE_LONG_OPTIONS_WITH_VALUE = (
 )
 GH_MERGE_SHORT_OPTIONS_WITH_VALUE = "AbFRt"
 TRUE_BOOL_VALUES = ("1", "t", "T", "true", "True", "TRUE")
-BASH_END = re.compile(r"""'[^']*'|"(?:\\.|[^"\\])*"|\\.|(?P<redirect>&>>?|[<>])|(?P<end>(?:^|[ \t<>])#.*|[;&|()])""")
 TEMP_ARGUMENT = re.compile(r"rm[ \t]+(?:-[A-Za-z-]+[ \t]+)+\$TMPDIR/[A-Za-z0-9._/-]+[ \t]*")
 
 
-def leading_command(source):
-    first_line = source.lstrip().partition("\n")[0]
+# Consume quoted and escaped text before shell operators.
+SHELL = re.compile(
+    r"""'[^']*'|"(?:\\.|[^"\\])*"|\\."""
+    r"""|(?<!<)<<(?P<tabs>-?)[ \t]*(?P<delimiter>'[^']*'|"(?:\\.|[^"\\])*"|\\?[\w.-]+)(?=$|[\s;&|()<>])"""
+    r"""|(?P<redirect>&>>?|[<>]&|>\||[<>])"""
+    r"""|(?P<end>(?:^|(?<=[\s;&|()<>]))#[^\n]*|[;&|()\n])""",
+    re.DOTALL,
+)
+WRAPPER_VALUES = {
+    "command": set(),
+    "exec": {"-a"},
+    "env": {"-u", "--unset", "-C", "--chdir", "-P"},
+    "sudo": {"-u", "--user", "-g", "--group", "-C", "-D", "--chdir", "-h", "-p", "-r", "-t"},
+}
+
+
+def simple_commands(source):
+    pending = []
+    start = pos = 0
     has_redirection = False
-    for match in BASH_END.finditer(first_line):
-        if match.group("end") is not None:
-            return first_line[: match.start()], has_redirection
-        if match.group("redirect") is not None:
+    while True:
+        match = SHELL.search(source, pos)
+        if not match:
+            yield source[start:], has_redirection
+            return
+        pos = match.end()
+        if match["delimiter"] is not None:
+            pending.append((match["tabs"], shlex.split(match["delimiter"])[0]))
             has_redirection = True
-    return first_line, has_redirection
+        elif match["redirect"] is not None:
+            has_redirection = True
+        elif match["end"] is not None:
+            yield source[start:match.start()], has_redirection
+            has_redirection = False
+            # Here-document bodies are data, starting after the whole line.
+            if match["end"] == "\n":
+                for tabs, delimiter in pending:
+                    prefix = r"^\t*" if tabs else "^"
+                    end = re.compile(prefix + re.escape(delimiter) + r"(?:\n|$)", re.M).search(source, pos)
+                    if not end:
+                        return
+                    pos = end.end()
+                pending.clear()
+            start = pos
+
+
+def executable_name(words):
+    word = next(words, "")
+    while word:
+        if re.match(r"[a-zA-Z_][a-zA-Z_0-9]*=", word):
+            word = next(words, "")
+            continue
+        name = os.path.basename(word)
+        if name not in WRAPPER_VALUES:
+            return name
+        word = next(words, "")
+        while word.startswith("-"):
+            option = word
+            word = next(words, "")
+            if option == "--":
+                break
+            if name == "command" and ("v" in option or "V" in option):
+                return ""  # Look up a name without running it.
+            if option in WRAPPER_VALUES[name]:
+                word = next(words, "")
+    return ""
 
 
 def discards_stash(words):
@@ -171,11 +227,20 @@ def recursive_force_outside_scratch(command_line, words, has_redirection):
 
 
 def classify(source, npm_only=False):
-    command_line, has_redirection = leading_command(source)
+    for segment, has_redirection in simple_commands(source):
+        command_line = segment.lstrip().replace("\\\n", "")
+        if command_line:
+            decision = classify_command(command_line, has_redirection, npm_only)
+            if decision != "allow":
+                return decision
+    return "allow"
+
+
+def classify_command(command_line, has_redirection, npm_only):
     words = shlex.shlex(command_line, posix=True, punctuation_chars="<>")
     words.whitespace_split = True
     words.commenters = ""
-    executable = os.path.basename(next(words, ""))
+    executable = executable_name(words)
 
     if executable == "npm" and next(words, "") == "publish":
         return "npm-publish"

@@ -8,6 +8,28 @@ check() { # label expected-exit command background
   local got; echo "$input" | bash "$SCRIPT" >/dev/null 2>&1; got=$?
   if [ "$got" != "$2" ]; then echo "FAIL $1: expected $2, got $got"; FAIL=1; fi
 }
+# A search or lookup can name a detach command without running it (#1995).
+check "search for nohup" 0 "rg -n nohup scripts/" false
+check "search for disown" 0 "grep -rn disown hooks/" false
+check "command lookup" 0 "command -v setsid" false
+check "path lookup" 0 "which setsid" false
+check "history search" 0 "git log -S nohup" false
+check "coproc argument" 0 "echo coproc" false
+check "wrapped lookup" 0 "sudo env X=1 command -V nohup" false
+check "path argument" 0 "ls /usr/bin/setsid" false
+check "watch before actual detach" 2 "rg nohup; wait; setsid job" false
+check "detach after search" 2 "rg nohup && nohup job" false
+check "sudo and env prefixes" 2 "sudo -u root env X=1 /usr/bin/setsid job" false
+check "command invocation" 2 "command nohup job" false
+check "leading redirection" 2 ">log nohup job" false
+check "shell options with a detach" 2 "sudo bash -o pipefail -c 'setsid job'" false
+check "wrapped search" 0 "env X=1 rg nohup" false
+check "plain disown" 2 "run; disown" false
+check "conditional coproc" 2 "if true; then coproc job; fi" false
+check "subshell" 2 "(nohup job)" false
+check "quoted shell start without ampersand" 2 "bash -lc 'nohup job'" false
+check "remote start without ampersand" 2 "ssh host 'setsid job'" false
+check "watch after wrapped start" 0 "X=1 nohup job; pgrep job" false
 check "nohup with no watch blocked" 2 "nohup sidequest gifts refill --for mom > log 2>&1 &" false
 check "trailing & blocked" 2 "scripts/ship.sh --title x &" false
 check "claude -p & blocked" 2 "claude -p 'refill' >out.txt 2>&1 & echo started" false
@@ -29,6 +51,11 @@ check "quoted shell command with a watch" 0 "bash -c 'w & sleep 3 && wait'" fals
 check "commented watch after &&" 2 'w & sleep 3 # && wait' false
 check "detach with wait ok" 0 "a & b & wait" false
 check "&& is not a detach" 0 "pnpm install && pnpm build" false
+check "stderr pipe stays foreground" 0 "npm run build |& tail -20" false
+check "stderr pipe in quoted shell code" 0 "bash -c 'npm run build |& tail -20'" false
+check "background pipeline blocked" 2 "npm run build |& tail -20 &" false
+check "stderr pipe after a literal backslash" 0 'echo \\|& tail' false
+check "escaped pipe before a detach blocked" 2 'echo \|&' false
 check "2>&1 is not a detach" 0 "make test 2>&1 | tail" false
 check "&> is not a detach" 0 "make &> log.txt" false
 check "foreground ok" 0 "scripts/ship.sh --title x" false
@@ -120,6 +147,31 @@ check "rg with a quoted ampersand ok" 0 "rg -n 'a & b' src" false
 check "python stdin heredoc with an ampersand ok" 0 "python3 - <<'EOF'
 x = 1 & 2
 EOF" false
+check "python implicit stdin" 0 "python3 <<'EOF'
+print(5 & 3)
+EOF" false
+check "node implicit stdin before another script" 0 "node <<'EOF'
+console.log(5 & 3)
+EOF
+bash t.sh" false
+check "implicit stdin with an unquoted literal body" 0 "python3 <<EOF
+print(5 & 3)
+EOF" false
+check "unquoted stdin still expands shell commands" 2 "python3 <<EOF
+\$(sleep 9 &)
+EOF" false
+check "implicit stdin with a trailing detach" 2 "node <<'EOF' &
+console.log(5 & 3)
+EOF" false
+check "script path keeps the heredoc visible" 2 "python3 run.py <<'EOF'
+sleep 9 &
+EOF" false
+check "script path after the redirection still counts" 2 "python3 <<'EOF' run.py
+sleep 9 &
+EOF" false
+check "shell argument is not an interpreter command" 2 "sh -s python3 <<'EOF'
+sleep 9 &
+EOF" false
 check "python -c with an ampersand still blocked" 2 "python3 -c 'import os' &" false
 check "grep then a bare detach still blocked" 2 "grep -c 'x' f; nohup y &" false
 check "python heredoc then a detach still blocked" 2 "python3 - <<'EOF'
@@ -178,6 +230,14 @@ check "npx command string" 2 "npx -c 'sleep 1 &'" false
 check "wrapped shell command" 2 "docker exec box sh -c 'sleep 1 &'" false
 check "literal substitution text" 0 "my-tool '\$(a & b)'" false
 check "shell in a pipeline" 2 "my-tool 'a&b' | sh -c 'sleep 1 &'" false
+# GitHub CLI query parameters and Markdown in issue bodies (#2031).
+check "quoted API query" 0 'gh api "search/issues?q=bug&per_page=1"' false
+check "quoted API query with raw field" 0 'gh api "search/issues?q=bug&per_page=1" --raw-field sort=created' false
+check "issue body with a code span" 0 "gh issue create --body 'Run \`sleep 9 &\` here'" false
+check "issue body with a repo option" 0 'gh issue create --repo owner/repo --body "Run sleep 9 & here"' false
+check "detach after a quoted API query" 2 'gh api "search/issues?q=bug&per_page=1" &' false
+check "backticks run inside double quotes" 2 'gh issue create --body "Run `sleep 9 &` here"' false
+check "unquoted backticks still run" 2 'echo `sleep 9 &`' false
 # A cat heredoc that writes a text file (a PR body) is text, even with code
 # spans in it or a script run next to it (#1831). A body that can run code,
 # a file a later command runs, and a heredoc piped on stay code.

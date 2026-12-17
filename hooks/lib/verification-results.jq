@@ -1,3 +1,6 @@
+# Read raw lines in both passes so a partial write loses only that row.
+def transcript_rows: inputs | fromjson? | objects;
+
 def blocks: .message.content? | arrays | .[] | objects;
 # A host row is a user row the host writes, not the person: a task notice
 # (`origin.kind`, or text that starts with `<task-notification>`) or a
@@ -73,9 +76,9 @@ def passed($gate):
     ($text | test("(?m)^Run [^\\r\\n]* \\(" + $gate.run + "\\) (?:has already )?completed with \\x27success\\x27\\s*$")));
 
 if ($ARGS.named.mode // "") == "edited-paths" then
-  inputs | blocks | select(edits_code_path) | .input.file_path
+  transcript_rows | blocks | select(edits_code_path) | .input.file_path
 else
-reduce inputs as $row
+reduce transcript_rows as $row
   ({edits: 0, checks: {}};
     if $row | starts_turn then {edits: 0, checks: {}}
     else reduce ($row | blocks) as $entry (.;

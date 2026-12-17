@@ -267,7 +267,7 @@ fn no_force_push_protected(cx: &Cx) -> Step<Decision> {
     let mut vars = input_vars(cx)?;
     let command =
         bash_command(cx, &mut vars, EVENT | TOOL, "tool {} is not Bash", Some("no command to check"))?;
-    if command.contains("git") && command.contains("push") && any_in(&command, &["--force", "-f"]) {
+    if command.contains("git") && joined(&command).contains("push") {
         return fallback();
     }
     Ok(vars.allow("no force-push flag detected"))
@@ -557,20 +557,17 @@ fn starts_with_a_date(text: &[u8]) -> bool {
         && text[9].is_ascii_digit()
 }
 
-/// The dated-comment pattern of code-no-timestamps, for one line: a comment
-/// mark (`//`, `#`, `/*`, `*`), blanks, then a date.
+/// A line that the dated-comment patterns of code-no-timestamps may match: a
+/// comment mark (`//`, `#`, `/*`, `*`), then a date anywhere later in the
+/// line. This is wider than the script, which then decides.
 fn has_a_dated_comment(line: &str) -> bool {
     let bytes = line.as_bytes();
-    (0..bytes.len()).any(|at| {
-        let mark_end = match bytes[at] {
-            b'#' | b'*' => at + 1,
-            b'/' if bytes.get(at + 1) == Some(&b'/') => at + 2,
-            _ => return false,
-        };
-        let rest = &line[mark_end..];
-        let date = rest.trim_start_matches(BLANKS);
-        date.len() < rest.len() && starts_with_a_date(date.as_bytes())
-    })
+    let mark = (0..bytes.len()).find(|&at| match bytes[at] {
+        b'#' | b'*' => true,
+        b'/' => bytes.get(at + 1) == Some(&b'/'),
+        _ => false,
+    });
+    mark.is_some_and(|mark| (mark + 1..bytes.len()).any(|at| starts_with_a_date(&bytes[at..])))
 }
 
 /// The test and fixture paths that code-no-timestamps skips (its second `case`).
@@ -1069,17 +1066,17 @@ pub const FRONTS: &[Front] = &[
     front!("comment-proportionality", comment_proportionality),
     front!("cross-team-code-batch", cross_team_code_batch),
     front!("detached-start-needs-watch", detached_start_needs_watch),
-    front!("env-correct-urls", env_correct_urls, ["gh-pr-body-from-command.sh"]),
+    front!("env-correct-urls", env_correct_urls, ["gh-pr-body-from-command.sh", "shell-code-only.pl"]),
     front!("gdoc-comment-preservation", gdoc_comment_preservation),
     front!("gdoc-surgical-edit-only", gdoc_surgical_edit_only),
-    front!("gh-pr-agent-artifacts-require-tests", gh_pr_agent_artifacts_require_tests, ["gh-pr-body-from-command.sh"]),
-    front!("gh-pr-body-attribution", gh_pr_body_attribution, ["gh-pr-body-from-command.sh", "strip-agent-attribution.sh"]),
-    front!("gh-pr-body-no-review-response", gh_pr_body_no_review_response, ["gh-pr-body-from-command.sh"]),
-    front!("gh-pr-body-related-prs-not-first", gh_pr_body_related_prs_not_first, ["gh-pr-body-from-command.sh"]),
-    front!("gh-pr-body-requires-docs", gh_pr_body_requires_docs, ["gh-pr-body-from-command.sh"]),
-    front!("gh-pr-body-requires-rationale", gh_pr_body_requires_rationale, ["gh-pr-body-from-command.sh"]),
-    front!("gh-pr-body-requires-validation", gh_pr_body_requires_validation, ["gh-pr-body-from-command.sh"]),
-    front!("gh-pr-skill-requires-evals", gh_pr_skill_requires_evals, ["gh-pr-body-from-command.sh"]),
+    front!("gh-pr-agent-artifacts-require-tests", gh_pr_agent_artifacts_require_tests, ["gh-pr-body-from-command.sh", "shell-code-only.pl"]),
+    front!("gh-pr-body-attribution", gh_pr_body_attribution, ["gh-pr-body-from-command.sh", "shell-code-only.pl", "strip-agent-attribution.sh"]),
+    front!("gh-pr-body-no-review-response", gh_pr_body_no_review_response, ["gh-pr-body-from-command.sh", "shell-code-only.pl"]),
+    front!("gh-pr-body-related-prs-not-first", gh_pr_body_related_prs_not_first, ["gh-pr-body-from-command.sh", "shell-code-only.pl"]),
+    front!("gh-pr-body-requires-docs", gh_pr_body_requires_docs, ["gh-pr-body-from-command.sh", "shell-code-only.pl"]),
+    front!("gh-pr-body-requires-rationale", gh_pr_body_requires_rationale, ["gh-pr-body-from-command.sh", "shell-code-only.pl"]),
+    front!("gh-pr-body-requires-validation", gh_pr_body_requires_validation, ["gh-pr-body-from-command.sh", "shell-code-only.pl"]),
+    front!("gh-pr-skill-requires-evals", gh_pr_skill_requires_evals, ["gh-pr-body-from-command.sh", "shell-code-only.pl"]),
     front!("git-strip-agent-attribution", git_strip_agent_attribution, ["strip-agent-attribution.sh"]),
     front!("goal-contract-before-edit", goal_contract_before_edit),
     front!("goal-judges-before-stop", goal_judges_before_stop, ["goal-bash-scope.pl", "goal-judge-path.awk", "goal-judge-prompt.sh", "goal-judge-verdicts.jq", "goal-overseer-prompt.sh", "goal-state.sh"]),
@@ -1087,13 +1084,13 @@ pub const FRONTS: &[Front] = &[
     front!("goal-set-loads-run-goal", goal_set_loads_run_goal, ["goal-bash-scope.pl", "goal-judge-path.awk", "goal-judge-prompt.sh", "goal-judge-verdicts.jq", "goal-overseer-prompt.sh", "goal-state.sh"]),
     front!("goal-wait-needs-background", goal_wait_needs_background, ["background-launches.jq"]),
     front!("jira-no-grandchildren", jira_no_grandchildren),
-    front!("manual-test-steps-start-at-app-url", manual_test_steps_start_at_app_url, ["gh-pr-body-from-command.sh"]),
+    front!("manual-test-steps-start-at-app-url", manual_test_steps_start_at_app_url, ["gh-pr-body-from-command.sh", "shell-code-only.pl"]),
     front!("next-task-open-work-first", next_task_open_work_first),
     front!("no-binary-screenshots", no_binary_screenshots, ["git-staging.py"]),
     front!("no-commit-no-verify", no_commit_no_verify, ["git-staging.py"]),
     front!("no-cross-workspace-publish", no_cross_workspace_publish),
     front!("no-destructive-commands", no_destructive_commands, ["destructive-command.py"]),
-    front!("no-force-push-protected", no_force_push_protected),
+    front!("no-force-push-protected", no_force_push_protected, ["git-staging.py", "git"]),
     front!("no-git-add-all", no_git_add_all, ["git-staging.py"]),
     front!("no-home-crawl", no_home_crawl, ["no-home-crawl.py"]),
     front!("no-shell-xtrace", no_shell_xtrace),
@@ -1102,7 +1099,7 @@ pub const FRONTS: &[Front] = &[
     front!("perf-task-review", perf_task_review),
     front!("poll-loop-hint", poll_loop_hint, ["ci-watch-fail-fast.sh", "shell-code-only.pl"]),
     front!("pr-merge-preflight", pr_merge_preflight, ["pr-command-target.py"]),
-    front!("retry-failed-before-stop", retry_failed_before_stop),
+    front!("retry-failed-before-stop", retry_failed_before_stop, ["retry-failed-before-stop.jq"]),
     front!("selectors-pure", selectors_pure),
     front!("skill-names-user-facing-verbs", skill_names_user_facing_verbs),
     front!("start-refused-caught", start_refused_caught),
@@ -1201,6 +1198,8 @@ mod tests {
             ("no-commit-no-verify", "git 'com'mit -n"),
             ("no-force-push-protected", "git push --force origin main"),
             ("no-force-push-protected", "git push -f origin main"),
+            ("no-force-push-protected", "git push origin +HEAD:main"),
+            ("no-force-push-protected", "git -C repo push -uf origin main"),
             ("git-strip-agent-attribution", "git commit -m x"),
             ("no-shell-xtrace", "bash -x run.sh"),
             ("no-shell-xtrace", "set -x"),
@@ -1374,7 +1373,9 @@ mod tests {
         assert!(has_a_dated_comment(&format!("// {DAY} x")));
         assert!(has_a_dated_comment(concat!("code(); #   20", "99-19-39")));
         assert!(has_a_dated_comment(&format!(" * {DAY}")));
-        assert!(!has_a_dated_comment(&format!("//{DAY}")));
+        assert!(has_a_dated_comment(&format!("//{DAY}")));
+        assert!(has_a_dated_comment(&format!("  // Last updated {DAY} by the agent")));
+        assert!(has_a_dated_comment(&format!("const z = 1; // As of {DAY} the API")));
         assert!(!has_a_dated_comment(concat!("// 20", "19-05-27")));
         assert!(!has_a_dated_comment(&format!("const d = '{DAY}';")));
         assert!(!has_a_dated_comment(concat!("// 20", "26-25-27")));

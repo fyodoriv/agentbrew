@@ -24,6 +24,21 @@ check "after a heredoc blocked" 2 "cat > a <<EOF
 x
 EOF
 bash -x a"
+# Only the script after -c runs as code. Other words can mention tracing.
+check "tracing in script blocked" 2 "bash -c 'set -x; make'"
+check "tracing in second script blocked" 2 "sh -c 'true' && /bin/zsh -lc \"echo hi; set -o xtrace\""
+check "tracing after escaped quotes blocked" 2 'bash -c "echo \"start\"; set -x"'
+check "continued script blocked" 2 "bash -c \\
+  'set -x; make'"
+check "joined script fragments blocked" 2 "bash -c 'echo '\\''hi'\\''; set -x'"
+check "commit after script ok" 0 "bash -c 'npm test' && git commit -m \"fix: drop set -x from ci script\""
+check "search before script ok" 0 "rg -n \"set -x\" scripts/ | sh -c 'wc -l'"
+check "message after login shell ok" 0 "zsh -lc 'agentbrew sync' && echo \"removed set -o xtrace\""
+check "positional argument ok" 0 "sh -c 'echo \"\$1\"' sh 'set -x'"
+check "quoted shell example ok" 0 "echo \"bash -c 'set -x'\""
+check "heredoc after script ok" 0 "sh -c 'true' && cat <<EOF
+set -x
+EOF"
 # Allowed.
 check "plain bash ok" 0 "bash scripts/run.sh --dry-run"
 check "bash -n syntax check ok" 0 "bash -n scripts/run.sh"

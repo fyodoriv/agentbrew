@@ -271,7 +271,8 @@ Hooks that check `gh pr` commands use `hooks/lib/gh-pr-body-from-command.sh`.
 prefixes). An `echo` or a Python string that mentions `gh pr create` does not
 match. Every `gh-pr-*` hook reads the body through this file; do not copy a
 `--body-file` parser into a hook. `gh_pr_body_file` finds a readable
-`--body-file` (quoted, unquoted, or `=`). `gh_pr_body_or_file` returns that
+`--body-file` or `-F` (quoted, unquoted, or `=`). It resolves `$TMPDIR/` and
+`$HOME/` outside single quotes and `~/` in unquoted paths. `gh_pr_body_or_file` returns that
 file, else the inline `--body` with `\n` expanded. `gh_pr_body_text` returns
 the file, else the raw inline body. For a multi-line `--body` such as a heredoc,
 both return the whole command.
@@ -1029,6 +1030,9 @@ or edited with `gh pr create` or `gh pr edit` and marked for the owner's
 review ("needs owner review", "owner should review", "do not merge without
 the owner", "owner's review"). Only a command that runs `gh` counts; text
 inside quotes or a heredoc body (test fixtures, `printf` strings) does not.
+The hook checks titles and inline text in the command. It also uses the
+shared body reader for `-F`, `--body-file` and
+`--body "$(cat body.md)"`. The file must still be readable at Stop.
 A PR that `gh pr view` reports as merged is skipped. Each other one must be
 put to the owner before the
 session stops: an `AskUserQuestion` call that names it (`#12` or

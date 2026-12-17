@@ -52,7 +52,7 @@ result() { # $1 id, $2 text
 say() { printf '{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"%s"}]}}\n' "$1"; }
 run_hook() { # $1 transcript, $2 session id; prints "rc|stderr"
   local err rc
-  err="$(printf '{"hook_event_name":"Stop","session_id":"%s","transcript_path":"%s","stop_hook_active":false}' "$2" "$1" | bash "$SCRIPT" 2>&1 >/dev/null)"
+  err="$(printf '{"hook_event_name":"Stop","session_id":"%s","transcript_path":"%s","stop_hook_active":false,"cwd":"%s"}' "$2" "$1" "$TMP" | bash "$SCRIPT" 2>&1 >/dev/null)"
   rc=$?
   printf '%s|%s' "$rc" "$err"
 }
@@ -239,12 +239,15 @@ body_case() { # label, flags, expected exit
   body_case short "-F $TMP/body.md" 2
   body_case temp '--body-file "$TMPDIR/body.md"' 2
   body_case cat "--body \"\$(cat $TMP/body.md)\"" 2
+  body_case relative '--body "$(cat body.md)"' 2
   body_case home '-F "${HOME}/body with spaces.md"' 2
   body_case tilde '--body-file ~/body.md' 2
   body_case literal "--body-file '\$TMPDIR/body.md'" 0
   body_case quoted-cat "--body '\$(cat $TMP/body.md)'" 0
   body_case missing '-F "$TMPDIR/missing.md"' 0
   body_case negated '-F "$TMPDIR/negated.md"' 0
+  body_case chained "--title docs && grep -F $TMP/body.md" 0
+  body_case quoted "--title 'use -F $TMP/body.md here'" 0
   body_case stdin '-F -' 0
 }
 

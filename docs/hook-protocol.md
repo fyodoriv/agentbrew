@@ -251,7 +251,10 @@ schemas evolve independently.
 
 Use Bash parameter expansion for startup paths and `read_hook_stdin` for
 the JSON payload. This saves external launches on hosts with slow process
-startup. Run Python helpers through `hook_python` in `stdin-json.sh`.
+startup. Run jq filters through `hook_jq` in `stdin-json.sh`. It uses
+`DOTFILES_JQ` when set and looks on PATH otherwise.
+`npm run lint:security` checks production hook scripts for bare jq calls.
+Run Python helpers through `hook_python` in `stdin-json.sh`.
 It uses an explicit `HOOK_PYTHON` override first, then an installed macOS
 developer toolchain, then Python on `PATH`. It passes `-I` in each case.
 The task edit check uses system Python for executable filtering before it

@@ -97,6 +97,33 @@ assert_exit_code "unrelated heredoc cannot supply Docs" 2 "$(run_hook "$(heredoc
 assert_exit_code "cat body example is data" 0 "$(run_hook "$(heredoc_input $'gh pr create --body "$(cat <<EOF\n## Docs\ngh pr create --body "hi"\nEOF\n)"')")"
 assert_exit_code "flag after redirect still checks stdin" 2 "$(run_hook "$(heredoc_input $'gh pr create <<PR --body-file "-"\n## Summary\nPR')")"
 
+check_file_heredoc() {
+  local input
+  input="$(jq -nc --arg cwd "$body_dir" --arg cmd "$3" \
+    '{hook_event_name:"PreToolUse",tool_name:"Bash",cwd:$cwd,tool_input:{command:$cmd}}')"
+  assert_exit_code "$1" "$2" "$(run_hook "$input")"
+}
+
+check_file_heredoc "same-command write replaces stale body without Docs" 0 \
+  $'cat > nodocs.md <<\'EOF\'\n## Docs\nUpdated.\nEOF\ngh pr create --body-file nodocs.md'
+check_file_heredoc "same-command write supplies body before file exists" 2 \
+  $'cat > new.md <<EOF && gh pr create --body-file=new.md\n## Summary\nMissing section.\nEOF'
+check_file_heredoc "same-command write replaces stale body with Docs" 2 \
+  $'cat <<-"EOF" > "./body.md"\n\t## Summary\n\tEOF\ngh pr edit 1 --body-file=\'body.md\''
+check_file_heredoc "quoted path with spaces and absolute read" 2 \
+  $'cat > "new body.md" <<\'EOF\'\n## Summary\nEOF\n'"gh pr create --body-file \"$body_dir/new body.md\""
+check_file_heredoc "unrelated write leaves the body file in use" 2 \
+  $'cat > other.md <<EOF\n## Docs\nEOF\ngh pr create --body-file nodocs.md'
+check_file_heredoc "later write leaves the body file in use" 2 \
+  $'gh pr create --body-file nodocs.md\ncat > nodocs.md <<EOF\n## Docs\nEOF'
+check_file_heredoc "last matching write supplies the body" 2 \
+  $'cat > body.md <<EOF\n## Docs\nEOF\ncat > body.md <<EOF\n## Summary\nEOF\ngh pr create --body-file body.md'
+check_file_heredoc "flags inside heredoc examples stay data" 2 \
+  $'cat > new.md <<EOF\ngh pr create --body-file body.md\n## Summary\nEOF\ngh pr create --body-file new.md'
+check_file_heredoc "quoted flag text cannot select a different file" 2 \
+  $'cat > new.md <<EOF\n## Summary\nEOF\ncat > example.md <<EOF\n## Docs\nEOF\ngh pr create --title "Example --body-file example.md" --body-file new.md'
+assert_exit_code "inspection does not write the body file" 0 "$(test ! -e "$body_dir/new.md"; echo $?)"
+
 echo ""
 echo "gh-pr-body-requires-docs.sh: $PASS passed, $FAIL failed"
 if [ "$FAIL" -gt 0 ]; then

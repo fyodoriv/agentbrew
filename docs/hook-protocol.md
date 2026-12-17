@@ -1113,6 +1113,16 @@ chat-channel setting are not covered yet (#822).
 Use `HOOK_BYPASS_REVIEW_ASK_REMINDER=1` to bypass it.
 Enable it in the hooks overlay `enabled:` list.
 
+## Manual test plan app URLs
+
+The opt-in `manual-test-steps-start-at-app-url` hook checks pull request
+bodies on `gh pr create` and `gh pr edit`, including readable body files.
+Start the test-plan section with the URL the reviewer should open.
+For example, write `1. Open https://staging.example.org/settings`.
+The first nonblank instruction accepts HTTPS on any host. Local testing
+can use HTTP on `localhost` or `127.0.0.1`. A link in a later step or
+another section does not count.
+
 ## PR body files in a shared temp folder
 
 Every agent session on a machine shares one temp folder. In the agent

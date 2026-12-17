@@ -94,29 +94,40 @@ gh_pr_body_from_command() {
 }
 
 # gh_pr_body_file COMMAND REPO_DIR
-# Prints the path of a readable --body-file (quoted or unquoted, with `=` or a
-# space). A relative path resolves against REPO_DIR. Fails when there is no
-# --body-file, it is `-` (stdin), or the file cannot be read.
+# Resolve a readable file without running shell input. Only unquoted ~ and
+# known directory prefixes outside single quotes can expand.
 gh_pr_body_file() {
-  local command="$1"
-  local repo_dir="$2"
-  local file
+  local command="$1" repo_dir="$2" file
   if [[ "$command" == *'<<'* ]]; then
     command="$(gh_command_without_heredocs "$command")"
   fi
-  file="$(printf '%s' "$command" | sed -nE "s/.*--body-file(=|[[:space:]]+)\"([^\"]*)\".*/\2/p" | head -1)"
-  if [ -z "$file" ]; then
-    file="$(printf '%s' "$command" | sed -nE "s/.*--body-file(=|[[:space:]]+)'([^']*)'.*/\2/p" | head -1)"
-  fi
-  if [ -z "$file" ]; then
-    file="$(printf '%s' "$command" | sed -nE "s/.*--body-file(=|[[:space:]]+)([^[:space:]]+).*/\2/p" | head -1)"
-  fi
-  if [ -z "$file" ] || [ "$file" = "-" ]; then
-    return 1
-  fi
-  if [ "${file#/}" = "$file" ]; then
-    file="$repo_dir/$file"
-  fi
+  local word="(\"[^\"]*\"|'[^']*'|[^[:space:];|&()<>\"']+)"
+  # Stay within the PR command. A later grep -F takes a pattern, not a body.
+  local prefix="gh[[:blank:]]+pr[[:blank:]]+(create|edit)([[:blank:]]+$word+)*[[:blank:]]+"
+  local flag="${prefix}(--body-file(=|[[:blank:]]+)|-F=?[[:blank:]]*)$word([[:space:];|&)<>]|$)"
+  command="${command//\\$'\n'/}"
+  [[ "$command" =~ $flag ]] || return 1
+  file="${BASH_REMATCH[6]}"
+  case "$file" in
+    \'*\') file="${file:1:${#file}-2}" ;;
+    *)
+      case "$file" in
+        \"*\") file="${file:1:${#file}-2}" ;;
+        \~/*) file="$HOME/${file#*/}" ;;
+      esac
+      # shellcheck disable=SC2016
+      case "$file" in
+        '$TMPDIR/'* | '${TMPDIR}/'*) [ -n "${TMPDIR:-}" ] || return 1; file="$TMPDIR/${file#*/}" ;;
+        '$HOME/'* | '${HOME}/'*) file="$HOME/${file#*/}" ;;
+        *'$'* | *'`'*) return 1 ;;
+      esac
+      ;;
+  esac
+  case "$file" in
+    '' | - | /dev/stdin) return 1 ;;
+    /*) ;;
+    *) file="${repo_dir:-$PWD}/$file" ;;
+  esac
   [ -f "$file" ] && [ -r "$file" ] || return 1
   printf '%s' "$file"
 }

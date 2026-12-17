@@ -1133,6 +1133,11 @@ Set it in the agent's environment or as a prefix on the command. The dotfiles
 listed in `~/.config/agent-gh-allowlist.txt` pass `gh pr create` and
 `git push` without approval. They do not pass `gh repo fork`.
 
+The hook checks each publish in a command chain. If you approve a push to
+`upstream`, a later push to another repo still needs its own approval or
+allowlist entry. The hook blocks the whole chain before the shell runs it
+if any publish fails its check.
+
 ## Timing and safety
 
 - Deterministic hooks should complete in under 2 seconds.

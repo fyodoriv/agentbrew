@@ -74,7 +74,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("lib/goal-judge-verdicts.jq", 0xee63a9f3c0f9d480),
     ("lib/goal-overseer-prompt.sh", 0x397ac195e01b1837),
     ("lib/goal-state.sh", 0xbfb19ec7db0420b4),
-    ("lib/log-decision.sh", 0x6d109cf6c890589f),
+    ("lib/log-decision.sh", 0xbec84118653508f3),
     ("lib/no-home-crawl.py", 0x70a7bb7d8840eab6),
     ("lib/pr-command-target.py", 0x8ad9bd62d71f55b2),
     ("lib/retry-failed-before-stop.jq", 0xc3d0eed2a830e090),

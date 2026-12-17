@@ -4,6 +4,11 @@
 #
 # Shared helpers for hooks that check `gh pr ...` shell commands.
 
+# Keep quoted arguments intact when removing heredocs for flag checks.
+gh_command_without_heredocs() {
+  perl "$__HOOK_LIB_DIR/shell-code-only.pl" --gh-command <<<"$1"
+}
+
 # gh_in_command_position COMMAND SUBCOMMAND_ERE
 # Succeeds when `gh <subcommand>` runs as a command: at a line start, or after
 # ; & | ( or $(, with optional VAR=value prefixes. A mention inside quoted text
@@ -12,6 +17,9 @@
 gh_in_command_position() {
   local command="$1"
   local subcommand="$2"
+  if [[ "$command" == *'<<'* ]]; then
+    command="$(gh_command_without_heredocs "$command")"
+  fi
   grep -qE "(^|[;&|(]|\\\$\\()[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*gh[[:space:]]+${subcommand}\\b" <<<"$command"
 }
 
@@ -22,6 +30,9 @@ gh_pr_edit_without_body() {
   if ! gh_in_command_position "$command" 'pr[[:space:]]+edit' ||
     gh_in_command_position "$command" 'pr[[:space:]]+create'; then
     return 1
+  fi
+  if [[ "$command" == *'<<'* ]]; then
+    command="$(gh_command_without_heredocs "$command")"
   fi
   hook_python -c '
 import shlex
@@ -46,6 +57,12 @@ except ValueError:
 gh_pr_inline_body() {
   local command="$1" repo_dir="$2" mode="$3"
   local body file
+  if [[ "$command" == *'<<'* ]]; then
+    if perl "$__HOOK_LIB_DIR/shell-code-only.pl" --gh-body <<<"$command"; then
+      return 0
+    fi
+    command="$(gh_command_without_heredocs "$command")"
+  fi
   local cat_pattern='^\$\(cat[[:blank:]]+([[:alnum:]_./][[:alnum:]_./+-]*)[[:blank:]]*\)$'
   body="$(printf '%s' "$command" | sed -nE 's/.*--body[[:space:]]+"([^"]*)".*/\1/p' | head -1)"
   if [[ "$body" == '$'* ]]; then
@@ -81,6 +98,9 @@ gh_pr_body_from_command() {
 # known directory prefixes outside single quotes can expand.
 gh_pr_body_file() {
   local command="$1" repo_dir="$2" file
+  if [[ "$command" == *'<<'* ]]; then
+    command="$(gh_command_without_heredocs "$command")"
+  fi
   local word="(\"[^\"]*\"|'[^']*'|[^[:space:];|&()<>\"']+)"
   # Stay within the PR command. A later grep -F takes a pattern, not a body.
   local prefix="gh[[:blank:]]+pr[[:blank:]]+(create|edit)([[:blank:]]+$word+)*[[:blank:]]+"

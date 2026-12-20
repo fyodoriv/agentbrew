@@ -6442,6 +6442,27 @@ SH
   done
 }
 
+@test "agent check: OpenHands without mcp list reports an MCP failure" {
+  local rev ev
+  rev="$(git -C "$AGENTBREW" rev-parse HEAD)"
+  ev="$T/home/.local/state/revamp/agent-matrix/openhands-$REVAMP_TODAY.txt"
+  printf 'env\tresult\tdate\trevision\tevidence\n' >"$REVAMP_AGENT_MATRIX"
+  export REVAMP_AGENT_TOOLS="$T/tools"
+  echo mcp >"$REVAMP_AGENT_TOOLS"
+  stub openhands <<'SH'
+case "$*" in
+  --version) echo 'OpenHands CLI fixture' ;;
+  "mcp list") echo "Error: No such command 'mcp'." >&2; exit 2 ;;
+  *) exit 1 ;;
+esac
+SH
+  run bash "$REAL_DIR/agent-check.sh" --revision "$rev" openhands
+  [ "$status" -eq 1 ]
+  grep -qxF "revamp-agent-check: openhands $rev fail" "$ev"
+  grep -qxF "revamp-tool-check: openhands mcp $rev fail" "$ev"
+  grep -qxF 'why: mcp `openhands mcp list` failed with exit 2' "$ev"
+}
+
 @test "agent check: OpenCode memory failures name distinct reasons and keep endpoints out of evidence" {
   local rev ev mode reasons=()
   rev="$(git -C "$AGENTBREW" rev-parse HEAD)"

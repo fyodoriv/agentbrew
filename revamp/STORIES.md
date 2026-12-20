@@ -177,7 +177,7 @@ The script appends one row per agent to `data/agent-matrix.tsv`, and writes the 
 | `guard-hooks` | `scripts/agent-guard-check.sh` passes for the agent |
 | `rulesync` | Rulesync renders a one-rule fixture for the agent's target in a scratch folder. For OpenHands, Kimi, and aider, the `agentsmd` target must write the complete fixture line in the root `AGENTS.md`. The native Rulesync `openhands` target can exit successfully without writing a root rule. A renderer error or a missing, misplaced, or incomplete rule fails the check. |
 
-An agent that is not installed, needs a login or lacks a feature gets a `fail` row. The evidence file names the reason on a `why:` line. Such an agent is never skipped. The check reads the tool list once, so a streamed list works; an empty list gives every agent a `fail` row with a `why: tool-list` line. Commit the matrix rows. The evidence files stay on this Mac.
+An agent that is not installed, needs a login or lacks a feature gets a `fail` row. The evidence file names the reason on a `why:` line. Such an agent is never skipped. For example, an OpenHands build that starts but rejects `mcp list` gets an MCP `fail` row with the command's exit code. The check reads the tool list once, so a streamed list works; an empty list gives every agent a `fail` row with a `why: tool-list` line. Commit the matrix rows. The evidence files stay on this Mac.
 
 The same run also writes the task skills line that replace-list rows X02 to X04 read: `revamp-tool-check: <agent> tasks <revision> pass`.
 

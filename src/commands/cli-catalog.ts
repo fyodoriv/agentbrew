@@ -12,10 +12,11 @@ import { cliMissingArg } from "../core/cli-error.js";
 export function registerCatalogCommands(program: Command): void {
   const catalogCmd = program
     .command("catalog")
-    .description("Browse available skills, MCP servers, rules, and sources")
+    .description("Browse available skills, MCP servers, rules, CLI tools, and sources")
     .option("--skills", "Show skills only")
     .option("--mcp", "Show MCP servers only")
     .option("--rules", "Show rules only")
+    .option("--cli", "Show CLI tools only")
     .option("--sources", "Show skill sources only")
     .option("--bundles", "Show bundles (groups of items that install together)")
     .option("-s, --search <term>", "Filter by keyword")
@@ -30,6 +31,7 @@ export function registerCatalogCommands(program: Command): void {
         skills?: boolean;
         mcp?: boolean;
         rules?: boolean;
+        cli?: boolean;
         sources?: boolean;
         bundles?: boolean;
         search?: string;

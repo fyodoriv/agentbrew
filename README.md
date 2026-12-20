@@ -252,6 +252,8 @@ agentbrew install --git https://github.com/org/mcp-server  # clone, build, auto-
 agentbrew install vercel-labs/skills      # add a GitHub skill repo as a source
 agentbrew remove context7                 # auto-detects type, removes from all agents
 agentbrew catalog --search security       # browse + search the catalog
+agentbrew catalog --cli                   # list CLI tools
+agentbrew catalog --cli --search review   # search CLI tools
 agentbrew skills coverage --builtins      # require in-repo skill eval coverage
 agentbrew skills validate                 # check SKILL.md frontmatter and body (exit 1 on errors)
 ```
@@ -614,7 +616,7 @@ agentbrew memory disable      # remove the wiring and the LaunchAgent; keep the 
 agentbrew memory doctor --ready # startup gate: initialize + initialized notification + non-empty tools/list + bootstrap
 agentbrew memory doctor       # verify full MCP discovery, behavioral bootstrap, schema, and backups
 agentbrew memory transport-report --json # read-only compatibility evidence before a security migration
-agentbrew memory fix          # repair the LaunchAgent, wait for discovery readiness, then maintain the store
+agentbrew memory fix          # repair the LaunchAgent, wait for discovery readiness, then maintain and back up the store
 agentbrew memory sync-projects # ingest Claude project-memory files through the managed MCP client
 agentbrew memory sync-projects --check # report changed project stores without contacting the daemon
 agentbrew memory sync-projects --force # deliberately re-ingest every discovered store
@@ -653,10 +655,21 @@ Behavioral bootstrap is enabled with a 1,536-token cap so a fresh agent session
 can load relevant durable context. LaunchAgent reconciliation is idempotent: a
 normal sync does not restart a healthy unchanged daemon, but configuration
 drift is rewritten before MCP fanout.
+Each `launchctl` and `plutil` check gets 5 s. A check that times out runs once
+more with 15 s. If that also times out, sync reports `launchctl timed out
+after 15 s` and leaves the job as it is. A memory failure does not stop the MCP
+fanout. Sync records it as a sync error, also with `--quiet`, so
+`agentbrew status` shows it.
 
 If `memory fix` recovers or restarts the daemon, restart any agent that held
 a stale MCP connection. agentbrew never kills agent processes. Cold login
 ordering should start memory before the IDE.
+
+`memory fix` runs the same maintenance as `memory maintain`: a schema check
+followed by a verified backup rotation. It refreshes the maintenance success
+marker only after the backup verifies. When the backup fails (for example,
+`sqlite3` is missing or the backup disk is full), `memory fix` exits 1 with
+the backup error and leaves the previous marker untouched.
 
 The daemon runs on Python 3.13 (`uvx --python 3.13`). uvx otherwise picks the
 newest Python it has, and the service's `onnxruntime` dependency has no wheels
@@ -899,6 +912,14 @@ bunx ccusage claude daily --json   # optional Claude runtime (skipped gracefully
 ```
 
 `agentbrew lint` fails when a deployed global instruction file exceeds 8 KiB (8,192 bytes). It measures the whole file, including user text and managed rules. Move detailed procedures into on-demand skills in the source repo, then sync.
+
+The error names the file that owns each part of the text, so you edit the source and not the generated copy:
+
+- **shared rules**: `~/.config/agentbrew/shared-rules.md` (the block between `<!-- agentbrew:start -->` and `<!-- agentbrew:end -->`).
+- **agentbrew template**: `templates/AGENTS.md` (the block between the `agentbrew:instructions` markers).
+- **your text outside the agentbrew markers**: the deployed file itself.
+
+It also lists the three largest `##` sections. Move those into skills first. When two agents get the same text, the second one prints only `same text as <agent>`.
 
 **What gets captured:**
 

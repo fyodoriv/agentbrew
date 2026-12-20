@@ -5,7 +5,11 @@ and deployed by `agentbrew sync` to every detected agent with a native hook
 surface.
 
 Git checks commit headers through the dotfiles `commit-msg` hook and commitlint.
-This covers editor and command-line commits without parsing shell commands.
+It reads the first line of the message Git prepares. With repeated `-m`
+options or a heredoc, the body cannot override the header. The same check
+applies to `git commit -am`, `git -C <path> commit` and editor commits.
+Run `bash -c 'source revamp/tests/helpers.bash && check_commit_msg_hook'`
+to exercise the dotfiles hook in a scratch repository.
 
 ## Source of truth
 
@@ -247,7 +251,10 @@ schemas evolve independently.
 
 Use Bash parameter expansion for startup paths and `read_hook_stdin` for
 the JSON payload. This saves external launches on hosts with slow process
-startup. Run Python helpers through `hook_python` in `stdin-json.sh`.
+startup. Run jq filters through `hook_jq` in `stdin-json.sh`. It uses
+`DOTFILES_JQ` when set and looks on PATH otherwise.
+`npm run lint:security` checks production hook scripts for bare jq calls.
+Run Python helpers through `hook_python` in `stdin-json.sh`.
 It uses an explicit `HOOK_PYTHON` override first, then an installed macOS
 developer toolchain, then Python on `PATH`. It passes `-I` in each case.
 The task edit check uses system Python for executable filtering before it
@@ -277,6 +284,10 @@ file, else the inline `--body` with `\n` expanded. `gh_pr_body_text` returns
 the file, else the raw inline body. For a multi-line `--body`, both can
 fall back to the whole command.
 
+The Docs and validation checks read body files and heredocs as written.
+A Windows path such as `C:\config` leaves later headings intact. The checks
+expand literal `\n` only when reading escaped inline body text.
+
 The PR body hooks ignore commands and flags in heredoc text. For example,
 writing a script with `cat > release.sh <<'EOF'` can include a line that
 starts with `gh pr create`. When `gh pr create` or `gh pr edit` reads a
@@ -303,7 +314,9 @@ preserve literal text, so `--body '$BODY'` still gets checked.
 The manifest `verdict` names what the script itself emits. A hook that only
 detects text that another tool rewrites later declares `warn`, not `mutate`.
 The attribution hooks work this way: the dotfiles `gh` wrapper and
-`commit-msg` hook do the strip. The shared helper
+`commit-msg` hook do the strip. The pre-tool commit hook checks the start of
+each literal `-m` or `--message` value and still checks multiline messages.
+The shared helper
 `hooks/lib/strip-agent-attribution.sh` puts the agent footer before a
 trailing git trailer block (`Task:`, `Signed-off-by:`), because git reads
 trailers only from the last paragraph. To check trailers like `git log` does,
@@ -338,8 +351,9 @@ appends one JSON line to `~/.cache/agentbrew/hook-decisions.jsonl`.
 - A hook test that runs a check script directly should export
   `HOOK_DECISIONS_LOG` to a temp file too.
 - The log is best effort. A verdict helper prints its message before it
-  writes the row. A failed write (for example, `date` or a fork fails under
-  load) never hides the message or changes the exit code. `log_decision`
+  writes the row. The logger creates missing parent directories on demand.
+  If the path is unusable, the verdict keeps its original message and exit
+  code. The failed append adds no shell error to stderr. `log_decision`
   itself returns `0`, so a hook that calls it directly under `set -e` keeps
   running.
 
@@ -652,6 +666,8 @@ fails. It shares the three-block limit with the skills check.
 contract file exists, it blocks Stop until `<session_id>.retro.md` has one
 line per skill used (each `Skill` call, plus each `skills/<name>/SKILL.md`
 read, plus `run-goal`) with a commit SHA, a PR, an issue, or `task`.
+The hook ignores surrounding whitespace and letter case in `/goal` control
+arguments such as `clear`. This works with stock macOS jq 1.7.
 Start each line with the exact skill name and a colon, as in
 `- review: PR #123`. A `review-pr:` entry or a mention of `review` in
 another entry cannot satisfy `review`. The list marker (`-` or `*`) and
@@ -777,8 +793,11 @@ The wrapper refuses a command-line replacement of the commit hook path.
 The commit hooks and remote protections also apply.
 
 The wrapper and the `no-force-push-protected` Bash hook check push
-destinations against `main`, `master` and `develop`. They recognize
-`--force`, `--force-with-lease` and grouped flags such as `-uf`.
+destinations against the exact branch names `main`, `master` and `develop`.
+A feature branch such as `fix/main-docs` can still be pushed with `--force`.
+The Bash hook evaluates each push command on its own, even when the shell
+input also checks out `main` or mentions a push in a commit message.
+The guards recognize `--force`, `--force-with-lease` and grouped flags such as `-uf`.
 A leading `+` forces only that refspec. For example, `+HEAD:main` is
 blocked, while `+main:topic` targets the feature branch. For a forced
 push with no refspec or with a bare `HEAD`, the guard checks the current
@@ -926,13 +945,33 @@ such as "lock held" or "already running". It skips standalone `gh run view`,
 or Bun. Logs and test names can quote those messages. A command such as
 `gh run list && npm run dev` still gets checked.
 
+### Background test suites
+
+The opt-in `background-suite-fail-fast` hook requires a limit when a Bash
+tool call sets `run_in_background: true` and runs a suite. It shares
+[`test-suite.sh`](../hooks/lib/test-suite.sh) with
+[`block-local-tests`](ci.md#ad-hoc-test-runs-hook-block-local-tests).
+Both check the command a launcher starts, including `heavy-run --no-pause npm run verify`.
+If you chain commands, set a limit on each suite. A flag on the first
+command does not stop failures in the next one.
+
+Use a limit the runner supports, such as `go test -failfast ./...`,
+`npx playwright test --max-failures=1` or `bun test --bail`.
+For a suite with no limit, use hosted CI or run in the foreground where
+local tests are allowed. Agentbrew's `npm run verify` does not forward
+a bail flag to Vitest. Use the [hosted gate](ci.md#the-hosted-full-gate-is-the-merge-check).
+
 ## Never trace a shell near a secret
 
 `no-shell-xtrace` blocks a Bash command that turns on shell tracing:
 `bash -x`, `sh -ex`, `set -x`, `set -o xtrace`, `shopt -os xtrace`, or
-`SHELLOPTS=xtrace`. Tracing prints each command with its variables
-filled in, so a script that loads a key prints the key into the
-transcript. A filter after it cannot take the key back. Debug with
+`SHELLOPTS=xtrace`. The hook follows named options in both shell and
+`set` commands. It blocks `bash -o xtrace script.sh` and
+`set -euo pipefail -x`. It allows `set -o pipefail` and `bash -o pipefail script.sh -x`.
+In the latter command, the script receives `-x` as an argument.
+
+Tracing prints each command with its variables filled in, so a script
+that loads a key prints the key into the transcript. A filter after it cannot take the key back. Debug with
 lengths, exit codes, or the response shape instead. Load a key inside a
 pipe, never into a variable. Quoted or heredoc text that only mentions
 tracing is allowed. For `sh -c` and variants such as `bash -lc`, the hook
@@ -972,6 +1011,16 @@ to end. The hook allows the stop when the transcript or stamp identity
 cannot be verified. It publishes no transcript or stamp contents.
 
 See `hooks/checks/always-on-watch-stop.test.sh` for the covered cases.
+
+## Verify code edits before Stop
+
+`verify-before-completion` requires a successful check after the last
+code edit in the turn. It reads `file_path` for `Write`, `Edit` and
+`MultiEdit`, and `notebook_path` for `NotebookEdit`. This includes
+JavaScript and TypeScript modules (`.mjs`, `.cjs`, `.mts`, `.cts`) and
+Jupyter notebooks (`.ipynb`). See the [path matcher](../hooks/lib/verification-results.jq)
+for all supported extensions. Scratch files outside Git working trees
+need no check.
 
 ## Local checks before Stop
 
@@ -1078,6 +1127,16 @@ chat-channel setting are not covered yet (#822).
 Use `HOOK_BYPASS_REVIEW_ASK_REMINDER=1` to bypass it.
 Enable it in the hooks overlay `enabled:` list.
 
+## Manual test plan app URLs
+
+The opt-in `manual-test-steps-start-at-app-url` hook checks pull request
+bodies on `gh pr create` and `gh pr edit`, including readable body files.
+Start the test-plan section with the URL the reviewer should open.
+For example, write `1. Open https://staging.example.org/settings`.
+The first nonblank instruction accepts HTTPS on any host. Local testing
+can use HTTP on `localhost` or `127.0.0.1`. A link in a later step or
+another section does not count.
+
 ## PR body files in a shared temp folder
 
 Every agent session on a machine shares one temp folder. In the agent
@@ -1115,6 +1174,14 @@ read a body file (`gh pr comment`, `gh issue create`) are not covered.
 Use `HOOK_BYPASS_GH_PR_BODY_FILE_SHARED_TMP=1` to bypass it.
 Enable it in the hooks overlay `enabled:` list.
 
+## Pending questions for the owner
+
+When enabled in Claude Code, `async-human-comms-blocks` pauses unrelated tool
+calls while `ask_human.md` has `status: PENDING` in any letter case. The block
+notice points to the Read tool for opening the file. Claude Code can also use
+`AskUserQuestion` to reach the owner. After the owner answers, set
+`status: RESOLVED` and retry the blocked call.
+
 ## Cross-workspace publishing
 
 The opt-in hook `no-cross-workspace-publish` blocks three commands before the
@@ -1126,12 +1193,26 @@ that path count as part of the workspace if Git reports the same common
 directory for both checkouts. An independent clone with the same `origin`
 still needs approval. The hook checks the target in linked worktrees too.
 
+Git push checks include path-qualified Git commands and the `command` and
+`env` prefixes. The hook reads Git's `-C`, `-c`, pager, `--git-dir`, and
+`--work-tree` options before it checks the push. An explicit Git directory or
+work tree outside the workspace also needs approval.
+
 To publish after the user approves the target in the current session, set
 `AGENT_PUBLIC_WRITE_APPROVAL` to a value that includes `repo=<owner/repo>`.
 Set it in the agent's environment or as a prefix on the command. The dotfiles
 `gh` wrapper reads the same variable and stays as the shell backstop. Repos
 listed in `~/.config/agent-gh-allowlist.txt` pass `gh pr create` and
 `git push` without approval. They do not pass `gh repo fork`.
+
+The hook checks each publish in a command chain. If you approve a push to
+`upstream`, a later push to another repo still needs its own approval or
+allowlist entry. The hook blocks the whole chain before the shell runs it
+if any publish fails its check.
+
+Separators inside literal quotes stay in the same argument. For example,
+you can mention `git push` after a semicolon in a commit message. A push
+that follows the commit as a separate command still needs its own check.
 
 ## Timing and safety
 
@@ -1207,6 +1288,10 @@ listed in `~/.config/agent-gh-allowlist.txt` pass `gh pr create` and
   `gh-pr-skill-requires-evals` skip body checks for label, title and
   reviewer edits. They still check edits with `--body`, `-b`,
   `--body-file` or `-F`, even when the file cannot be read.
+- `gh-pr-skill-requires-evals` checks `skill-plugins/<plugin>/<skill>/SKILL.md`
+  for every plugin, including `workflow`. New skills must include
+  `evals/evals.json` in the same PR. Edits to existing skills without
+  eval changes trigger a warning.
 
 ## Check deployed hook scripts
 
@@ -1509,15 +1594,17 @@ See the README "Releases" section.
 
 ## PR readiness lookup
 
-The Claude `a-pr-is-not-ready` Stop hook checks PR status after
-`gh pr create`, `ready`, or `merge`. A numbered `gh pr checks`, `view`,
-`ready`, `merge`, or `edit` command supplies the target. Running
-`gh pr checks` alone does not trigger a status query.
+The Claude `a-pr-is-not-ready` Stop hook tracks the latest PR the session
+created, marked ready, merged, or edited. It keeps that target across turns.
+Running `gh pr view` leaves both the target and a pending creation alone.
+A numbered `gh pr checks` can supply a missing target after creation.
+It cannot replace a known target or trigger a status query on its own.
 
 For `gh pr create`, the hook matches the Bash tool ID to its successful
 result. It accepts a single GitHub.com PR URL as plain text or a text block.
 The URL supplies the repository and number and must match any explicit
-repository flag. A later PR command supersedes a pending creation result.
+repository flag. A later action on a PR or a numbered
+`gh pr checks` supersedes a pending creation result.
 
 The hook uses Python's standard shell-word parser for simple commands.
 Quoted body text is an opaque argument. Repository flags
@@ -1532,6 +1619,8 @@ An executable suffix, uncertain syntax, or expandable heredoc still follows
 the conservative path.
 The status query has a 5-second limit. It uses `timeout`, then `gtimeout`.
 On a Mac without coreutils, it uses a `perl` alarm, so a red PR still blocks.
+If the query times out, the hook warns with the PR number and lets the
+session stop after one lookup.
 The selected target exists only for that hook invocation. Merged or closed
 PRs pass the readiness check. This is a best-effort status guard, not proof
 that a goal's delivery criteria are met.

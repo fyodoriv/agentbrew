@@ -68,6 +68,7 @@ import { sync as writeFileSync } from "write-file-atomic";
 import { discoverUnmanagedServers } from "../import.js";
 import * as adapters from "../mcp/adapters.js";
 import { JsonAdapter } from "../mcp/adapters.js";
+import { prepareMemoryForMcpSync } from "../memory/sync-hooks.js";
 import { loadState, saveState } from "../state.js";
 import {
   delegateMcpClientEdit,
@@ -162,6 +163,23 @@ describe("syncMcpServers", () => {
 
     await syncMcpServers({ quiet: true }, ctx);
     expect(save).toHaveBeenCalledTimes(1);
+  });
+
+  it("records a memory failure as a sync error after the fan-out, even in quiet mode", async () => {
+    const state: AgentBrewState = {
+      agents: [],
+      sources: [],
+      mcpServers: [],
+      memory: { enabled: true },
+      catalogVersion: "0.1.0",
+    };
+    const ctx = createTestContext(state);
+    vi.mocked(prepareMemoryForMcpSync).mockRejectedValueOnce(new Error("launchctl timed out after 15 s"));
+
+    await expect(syncMcpServers({ quiet: true }, ctx)).rejects.toThrow(
+      "Memory sync skipped: launchctl timed out after 15 s",
+    );
+    expect(isMcpmAvailable).toHaveBeenCalled();
   });
 
   it("keeps the managed loopback memory transport reachable by every primary agent", () => {

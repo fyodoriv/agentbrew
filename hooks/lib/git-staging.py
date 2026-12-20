@@ -59,6 +59,8 @@ def inspect_command(words, cwd, mode):
         return False
     if mode == "--force-push":
         return action == "push" and blocked_push(cwd, args)
+    if mode == "--commit-messages":
+        return "\n".join(commit_messages(args)) if action == "commit" else False
     if action not in ("add", "commit"):
         return False
 
@@ -100,6 +102,29 @@ def inspect_command(words, cwd, mode):
                         next(args, None)
                     break
     return False
+
+
+def commit_messages(args):
+    for word in args:
+        if word == "--":
+            break
+        if word in ("<", ">", ">>", "<<", "<<<"):
+            next(args, None)
+        elif word.startswith("--"):
+            flag, equals, value = word.partition("=")
+            if flag in COMMIT_VALUES:
+                value = value if equals else next(args, "")
+                if flag == "--message":
+                    yield value
+        elif word.startswith("-"):
+            for i, flag in enumerate(word[1:], 2):
+                if flag in "Su":
+                    break
+                if flag in "mFcCt":
+                    value = word[i:] or next(args, "")
+                    if flag == "m":
+                        yield value
+                    break
 
 
 def blocked_push(cwd, args):
@@ -219,8 +244,8 @@ def segments(source, skip_heredocs):
         start = pos
 
 
-def blocked(source, cwd, mode):
-    for segment in segments(source + "\n", mode in ("--screenshots", "--force-push")):
+def inspect_shell(source, cwd, mode):
+    for segment in segments(source + "\n", mode in ("--screenshots", "--force-push", "--commit-messages")):
         if "git" not in segment:
             continue
         lexer = shlex.shlex(segment, posix=True, punctuation_chars="<>")
@@ -229,17 +254,20 @@ def blocked(source, cwd, mode):
         try:
             result = inspect_command(lexer, cwd, mode)
             if result:
-                return result
+                yield result
         except ValueError:
             # Skip incomplete quotes without dropping subsequent commands.
             continue
-    return False
 
 
 if __name__ == "__main__":
     mode = sys.argv[1] if len(sys.argv) > 1 else "--broad-staging"
     cwd = sys.argv[2] if mode in ("--screenshots", "--force-push") else ""
-    result = blocked(sys.stdin.read(), cwd or os.getcwd(), mode)
+    results = inspect_shell(sys.stdin.read(), cwd or os.getcwd(), mode)
+    if mode == "--commit-messages":
+        print("\n".join(results))
+        sys.exit(0)
+    result = next(results, False)
     if mode == "--screenshots":
         print(result or "")
     else:

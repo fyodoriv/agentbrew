@@ -545,9 +545,9 @@ check_git_maintenance() {
   # Run the scheduler's own command once on a fixture repo and see maintenance happen.
   t="$(scratch)" || return
   git init -q --bare "$t/origin.git" && git init -q -b main "$t/seed" \
-    && git -C "$t/seed" -c user.name=f -c user.email=f@example.com commit -q --allow-empty -m seed \
+    && git -C "$t/seed" -c user.name=f -c user.email=f@example.com commit -q --allow-empty -m "test: seed the maintenance fixture" \
     && git -C "$t/seed" push -q "$t/origin.git" main && git clone -q "$t/origin.git" "$t/repo" \
-    && git -C "$t/seed" -c user.name=f -c user.email=f@example.com commit -q --allow-empty -m new \
+    && git -C "$t/seed" -c user.name=f -c user.email=f@example.com commit -q --allow-empty -m "test: add a commit to prefetch" \
     && git -C "$t/seed" push -q "$t/origin.git" main \
     || { incomplete "cannot build the maintenance fixture"; return; }
   : >"$t/gitconfig"
@@ -820,7 +820,8 @@ check_chezmoi_add_forget() {
   command -v chezmoi >/dev/null 2>&1 || { red "chezmoi is not installed"; return; }
   local t
   t="$(scratch)" || return; chezmoi_tmp "$t"
-  echo keep >"$t/dst/home/.revamp-fixture"
+  # A private file gets a private_ prefix in chezmoi. Set the mode only for this scratch file.
+  (umask 022; echo keep >"$t/dst/home/.revamp-fixture") || { incomplete "cannot create the copy fixture"; return; }
   HOME="$t/dst/home" "${CZ[@]}" add "$t/dst/home/.revamp-fixture" >/dev/null 2>&1 || { red "chezmoi add failed"; return; }
   [ -f "$t/src/dot_revamp-fixture" ] || { red "chezmoi add made no source copy"; return; }
   [ ! -L "$t/dst/home/.revamp-fixture" ] || { red "chezmoi add left a link, not a copy"; return; }
@@ -927,14 +928,57 @@ check_careerbrew_uses_restic() {
 }
 
 # -- X11: commit-msg hook.
-check_commit_msg_hook() {
-  local h="$DOTFILES/git-hooks/commit-msg" t
+check_commit_msg_hook() (
+  local h="$DOTFILES/git-hooks/commit-msg" t var git_vars
   [ -x "$h" ] || { red "no commit-msg hook"; return; }
   grep -q commitlint "$h" || { red "commit-msg hook does not call commitlint"; return; }
-  t="$(scratch)" || return; printf 'bad subject\n' >"$t/bad"; printf 'feat: add revamp fixture\n' >"$t/good"
-  ! (cd "$t" && "$h" "$t/bad") >/dev/null 2>&1 || { red "commit-msg hook accepted a bad subject"; return; }
-  (cd "$t" && "$h" "$t/good") >/dev/null 2>&1 || { red "commit-msg hook rejected a good subject"; return; }
-}
+  t="$(scratch)" || return
+  trap 'rm -rf "$t"' EXIT
+  # Keep Git writes inside this probe, even when called from a Git hook.
+  git_vars="$(git rev-parse --local-env-vars)" || { incomplete "cannot isolate Git"; return; }
+  while read -r var; do unset "$var"; done <<<"$git_vars"
+  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+  export X11_HOOK="$h" X11_RESULT="$t/result"
+  cd "$t" && git init -q --template= repo && mkdir hooks &&
+    git -C repo config core.hooksPath "$t/hooks" &&
+    git -C repo config user.name fixture &&
+    git -C repo config user.email fixture@example.com ||
+    { incomplete "cannot prepare commit fixture"; return; }
+
+  # Distinguish a hook rejection from Git failing before it reached the hook.
+  cat >hooks/commit-msg <<'SH'
+#!/bin/bash
+"$X11_HOOK" "$1"
+rc=$?
+echo "$rc" >"$X11_RESULT"
+exit "$rc"
+SH
+  chmod +x hooks/commit-msg || { incomplete "cannot install commit fixture"; return; }
+  cd repo || return 2
+  echo seed >tracked && git add tracked || { incomplete "cannot stage fixture"; return; }
+  x11_commit() {
+    local expected="$1" form="$2" actual=0
+    shift 2
+    : >"$X11_RESULT"
+    git "$@" >/dev/null 2>&1 || actual=$?
+    [ -s "$X11_RESULT" ] || { incomplete "no commit-msg result for $form"; return; }
+    [ "$actual" -eq "$expected" ] && [ "$(cat "$X11_RESULT")" = "$expected" ] ||
+      { red "unexpected commit-msg verdict for $form"; return; }
+  }
+  x11_commit 0 "repeated -m" commit -m "feat: add revamp fixture" -m "Second paragraph." || return
+  echo changed >tracked
+  x11_commit 0 "heredoc" commit -a -m "$(cat <<'EOF'
+feat: add revamp fixture
+
+Heredoc body.
+EOF
+)" || return
+  echo modified >tracked
+  x11_commit 1 "-am" commit -am "bad grouped subject" || return
+  git add tracked || { incomplete "cannot stage fixture"; return; }
+  cd .. || return 2
+  x11_commit 1 "-C" -C repo commit -m "bad directory subject"
+)
 
 # -- X13: typed macOS defaults, with host scope.
 # Lines: domain key type value host(any|current).

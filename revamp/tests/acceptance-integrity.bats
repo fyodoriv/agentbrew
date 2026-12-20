@@ -1825,6 +1825,14 @@ x07_merged() {
   [ "$status" -eq 0 ]
 }
 
+@test "S13 enrollment choice: a private umask still exercises add and forget" {
+  printf 'id\tanswer\tsource\nQ2\ta (copies)\towner\n' >"$REVAMP_DECISIONS"
+  umask 077
+  run row_eval X10
+  [ "$status" -eq 0 ]
+  [ "$(umask)" = 0077 ]
+}
+
 @test "S13 enrollment choice: Q2 copies with the scripts still tracked is red" {
   printf 'id\tanswer\tsource\nQ2\ta (copies)\towner\n' >"$REVAMP_DECISIONS"
   commit_files "$T/apps/tooling/dotfiles" bin/dotfiles-add
@@ -3053,6 +3061,21 @@ run_receipt() { # tsv: the receipt run.sh writes for it
   [ "$status" -eq 0 ]
 }
 
+@test "Mac Git scheduler: fixture commits pass a conventional subject hook" {
+  mac_good
+  mkdir -p "$T/hooks"
+  cat >"$T/hooks/commit-msg" <<'SH'
+#!/bin/sh
+grep -Eq '^[a-z]+: .+' "$1" || exit 1
+echo accepted >>"$FIX/accepted"
+SH
+  chmod +x "$T/hooks/commit-msg"
+  git config --global core.hooksPath "$T/hooks"
+  run row_eval X01
+  [ "$status" -eq 0 ]
+  [ "$(wc -l <"$T/accepted")" -eq 2 ]
+}
+
 @test "Mac Git scheduler: an inert scheduler command is red" {
   mac_good
   sched_plist /bin/echo for-each-repo --config=maintenance.repo maintenance run --schedule=hourly
@@ -3176,21 +3199,54 @@ run_receipt() { # tsv: the receipt run.sh writes for it
   [ "$status" -eq 0 ]
 }
 
-@test "X11: require commitlint to reject bad and accept good headers" {
+x11_hook() {
   mkdir -p "$DOTFILES/git-hooks"
   local hook="$DOTFILES/git-hooks/commit-msg"
-  printf '#!/bin/bash\ncommitlint <"$1"\n' >"$hook"
+  cat >"$hook" <<'SH'
+#!/bin/bash
+git rev-parse --is-inside-work-tree >/dev/null || exit 1
+sed '/^#/d; /^$/d' "$1" >>"$FIX/messages"
+head -n 1 "$1" | commitlint
+SH
   chmod +x "$hook"
   stub commitlint <<'SH'
 grep -qxF 'feat: add revamp fixture'
 SH
+}
+
+@test "X11: check the messages Git prepares for repeated -m, heredoc, -am and -C" {
+  x11_hook
   run row_eval X11
   [ "$status" -eq 0 ]
+  diff -u - "$T/messages" <<'EOF'
+feat: add revamp fixture
+Second paragraph.
+feat: add revamp fixture
+Heredoc body.
+bad grouped subject
+bad directory subject
+EOF
+}
+
+@test "X11: require commitlint to reject bad and accept good headers" {
+  x11_hook
   for rc in 0 1; do
     echo "exit $rc" >"$T/bin/commitlint"
     run row_eval X11
     [ "$status" -eq 1 ]
   done
+}
+
+@test "X11: a Git error before the hook runs cannot count as rejection" {
+  x11_hook
+  stub git <<'SH'
+case " $* " in *" -am "*) exit 1 ;; esac
+exec /usr/bin/git "$@"
+SH
+  hash -r # setup ran Git before we installed the stub
+  run row_eval X11
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"no commit-msg result for -am"* ]]
 }
 
 @test "Mac typed defaults: a major macOS upgrade re-applies, a minor one does not" {

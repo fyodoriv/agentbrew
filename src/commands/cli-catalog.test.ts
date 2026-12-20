@@ -56,6 +56,15 @@ describe("registerCatalogCommands", () => {
       expect(mockShowCatalog).toHaveBeenCalledWith(expect.objectContaining({ rules: true }));
     });
 
+    it.each([
+      { args: ["--cli"], expected: { cli: true } },
+      { args: ["--cli", "--search", "foo"], expected: { cli: true, search: "foo" } },
+    ])("passes $args through", async ({ args, expected }) => {
+      const program = buildProgram();
+      await program.parseAsync(["node", "test", "catalog", ...args]);
+      expect(mockShowCatalog).toHaveBeenCalledWith(expect.objectContaining(expected));
+    });
+
     it("passes --sources flag through", async () => {
       const program = buildProgram();
       await program.parseAsync(["node", "test", "catalog", "--sources"]);

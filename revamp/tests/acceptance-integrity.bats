@@ -6342,7 +6342,7 @@ SH
   grep -qxF "revamp-tool-check: codex tasks $rev fail" "$ev"
 }
 
-@test "agent check: OpenHands loads shared skills and AGENTS.md and needs enabled memory" {
+@test "agent check: OpenHands verifies handoff discovery, shared skills, rules and memory" {
   local rev ev s
   rev="$(git -C "$AGENTBREW" rev-parse HEAD)"
   ev="$T/home/.local/state/revamp/agent-matrix/openhands-$REVAMP_TODAY.txt"
@@ -6366,6 +6366,29 @@ SH
 printf 'revamp-tool-check: %s guard-hooks %s pass\n' "$3" "$2"
 SH
   export REVAMP_GUARD_CHECK="$T/bin/guard" MEMORY_STATUS="✓ enabled"
+  run bash "$REAL_DIR/agent-check.sh" --revision "$rev" openhands
+  grep -qxF "revamp-tool-check: openhands handoff $rev fail" "$ev"
+  grep -qxF "why: handoff OpenHands skill discovery is unavailable for this launcher" "$ev"
+
+  stub python <<'SH'
+case "$1" in
+  -I)
+    [ "$HOME" = "$REVAMP_HOME" ] && [ "$2" = -c ] || exit 1
+    exit "${DISCOVERY_STATUS:-0}"
+    ;;
+  *) exec bash "$@" ;;
+esac
+SH
+  { printf '#!%s/bin/python\n' "$T"; tail -n +2 "$T/bin/openhands"; } >"$T/openhands"
+  cp "$T/openhands" "$T/bin/openhands"
+  DISCOVERY_STATUS=3 run bash "$REAL_DIR/agent-check.sh" --revision "$rev" openhands
+  grep -qxF "revamp-tool-check: openhands handoff $rev fail" "$ev"
+  grep -qxF "why: handoff OpenHands did not discover the handoff skill" "$ev"
+
+  DISCOVERY_STATUS=1 run bash "$REAL_DIR/agent-check.sh" --revision "$rev" openhands
+  grep -qxF "revamp-tool-check: openhands handoff $rev fail" "$ev"
+  grep -qxF "why: handoff OpenHands user skill loader failed with exit 1" "$ev"
+
   run bash "$REAL_DIR/agent-check.sh" --revision "$rev" openhands
   [ "$status" -eq 0 ]
   grep -qxF "revamp-agent-check: openhands $rev pass" "$ev"

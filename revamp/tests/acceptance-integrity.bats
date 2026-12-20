@@ -6377,6 +6377,94 @@ SH
   done
 }
 
+@test "agent check: OpenHands discovers analyze only when its front matter passes strict AgentSkills rules" {
+  local rev ev bad want_why
+  rev="$(git -C "$AGENTBREW" rev-parse HEAD)"
+  ev="$T/home/.local/state/revamp/agent-matrix/openhands-2026-12-05.txt"
+  printf 'env\tresult\tdate\trevision\tevidence\n' >"$REVAMP_AGENT_MATRIX"
+  mkdir -p "$T/home/.agents/skills/handoff"
+  printf -- '---\nname: handoff\ndescription: fixture\n---\nsteps\n' >"$T/home/.agents/skills/handoff/SKILL.md"
+  stub openhands <<'SH'
+case "$*" in
+  --version) echo 1.0 ;;
+  "mcp list") echo '  • memory [✓ enabled]' ;;
+  *) exit 1 ;;
+esac
+SH
+  stub rulesync <<'SH'
+[ "$3" = agentsmd ] || exit 1
+cp .rulesync/rules/overview.md AGENTS.md
+SH
+  stub guard <<'SH'
+printf 'revamp-tool-check: %s guard-hooks %s pass\n' "$3" "$2"
+SH
+  export REVAMP_GUARD_CHECK="$T/bin/guard" REVAMP_TODAY=2026-12-05
+
+  # positive: the shipped analyze skill (folded description) in the shared folder
+  mkdir -p "$T/home/.agents/skills/analyze"
+  cp "$REAL_DIR/../skill-plugins/workflow/analyze/SKILL.md" "$T/home/.agents/skills/analyze/SKILL.md"
+  run bash "$REAL_DIR/agent-check.sh" --revision "$rev" openhands
+  [ "$status" -eq 0 ]
+  grep -qxF "revamp-tool-check: openhands analyze $rev pass" "$ev"
+  AGENT_ENVS=(openhands); [ "$(agent_envs_passing)" = 1 ]
+
+  # positive: the native ~/.openhands/skills folder backs discovery too
+  rm -r "$T/home/.agents/skills/analyze"
+  mkdir -p "$T/home/.openhands/skills/analyze"
+  cp "$REAL_DIR/../skill-plugins/workflow/analyze/SKILL.md" "$T/home/.openhands/skills/analyze/SKILL.md"
+  run bash "$REAL_DIR/agent-check.sh" --revision "$rev" openhands
+  [ "$status" -eq 0 ]
+  grep -qxF "revamp-tool-check: openhands analyze $rev pass" "$ev"
+
+  # regression: missing from both folders stays a visible fail
+  rm -r "$T/home/.openhands/skills/analyze"
+  run bash "$REAL_DIR/agent-check.sh" --revision "$rev" openhands
+  [ "$status" -eq 1 ]
+  grep -qxF "revamp-tool-check: openhands analyze $rev fail" "$ev"
+  grep -qxF "why: analyze no analyze skill in ~/.agents/skills or ~/.openhands/skills" "$ev"
+  [ "$(agent_envs_passing)" = 0 ]
+
+  # regression: files OpenHands' strict loader skips must never pass
+  mkdir -p "$T/home/.agents/skills/analyze"
+  for bad in uppercase underscore double-hyphen leading-hyphen too-long mismatch unclosed-quote bad-yaml empty-desc triggers-scalar; do
+    case "$bad" in
+      uppercase) want_why="name must be a 1-64 character lowercase hyphenated string"
+        printf -- '---\nname: Analyze\ndescription: Check drift.\n---\nsteps\n' ;;
+      underscore) want_why="name must be a 1-64 character lowercase hyphenated string"
+        printf -- '---\nname: analyze_v2\ndescription: Check drift.\n---\nsteps\n' ;;
+      double-hyphen) want_why="name must be a 1-64 character lowercase hyphenated string"
+        printf -- '---\nname: analyze--v2\ndescription: Check drift.\n---\nsteps\n' ;;
+      leading-hyphen) want_why="name must be a 1-64 character lowercase hyphenated string"
+        printf -- '---\nname: -analyze\ndescription: Check drift.\n---\nsteps\n' ;;
+      too-long) want_why="name must be a 1-64 character lowercase hyphenated string"
+        printf -- '---\nname: %064d0\ndescription: Check drift.\n---\nsteps\n' 0 ;;
+      mismatch) want_why="name does not match its skill folder"
+        printf -- '---\nname: other\ndescription: Check drift.\n---\nsteps\n' ;;
+      unclosed-quote) want_why="front matter is not valid YAML"
+        printf -- '---\nname: analyze\ndescription: "unclosed\n---\nsteps\n' ;;
+      bad-yaml) want_why="front matter is not valid YAML"
+        printf -- '---\nname: analyze\ndescription: Check drift.\nmetadata: [unclosed\n---\nsteps\n' ;;
+      empty-desc) want_why="description must be a non-empty string"
+        printf -- '---\nname: analyze\ndescription: ""\n---\nsteps\n' ;;
+      triggers-scalar) want_why="triggers must be a list"
+        printf -- '---\nname: analyze\ndescription: Check drift.\ntriggers: notalist\n---\nsteps\n' ;;
+    esac >"$T/home/.agents/skills/analyze/SKILL.md"
+    run bash "$REAL_DIR/agent-check.sh" --revision "$rev" openhands
+    [ "$status" -eq 1 ]
+    grep -qxF "revamp-tool-check: openhands analyze $rev fail" "$ev"
+    grep -qxF "revamp-agent-check: openhands $rev fail" "$ev"
+    grep -qxF "why: analyze $want_why" "$ev"
+    [ "$(agent_envs_passing)" = 0 ]
+  done
+
+  # a skipped shared copy does not hide a valid native copy, as in the CLI
+  mkdir -p "$T/home/.openhands/skills/analyze"
+  cp "$REAL_DIR/../skill-plugins/workflow/analyze/SKILL.md" "$T/home/.openhands/skills/analyze/SKILL.md"
+  run bash "$REAL_DIR/agent-check.sh" --revision "$rev" openhands
+  [ "$status" -eq 0 ]
+  grep -qxF "revamp-tool-check: openhands analyze $rev pass" "$ev"
+}
+
 @test "agent check: OpenCode memory failures name distinct reasons and keep endpoints out of evidence" {
   local rev ev mode reasons=()
   rev="$(git -C "$AGENTBREW" rev-parse HEAD)"

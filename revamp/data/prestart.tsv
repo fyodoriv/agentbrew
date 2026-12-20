@@ -5,7 +5,7 @@ dotfiles#989	task	Tag dotfiles (no history rewrite, D2 answered 2026-12-09)	an a
 #1670	task	PR judge gate: two judges, two rounds, merged head	agent; its own PR is judged by hand (R2)	#1670	open	M3,M4,M5,M6,M7,M8,M9,M10,M11,M12,M13,M14,M15	no implementation merge
 #1671	task	Daily report page every evening, pivots first	the coordinating session (R3)	#1671	open	M3,M4,M5,M6,M7,M8,M9,M10,M11,M12,M13,M14,M15	no merge after the first evening
 #1672	task	Finish or close open PRs older than a week	agent; you see the list in the daily report	#1672	open	M3	M3 does not start
-#1673	task	Restore rehearsal and seven-agent check (also gates the M6 hook deletion step)	agent	#1673	open	M7,M8	no deletion
+#1673	task	Restore rehearsal and S22 check (also gates the M6 hook deletion step)	agent	#1673	open	M7,M8	no deletion
 #1674	task	Move app tasks to GitHub Issues, none lost (Q3)	agent	#1674	open	M9	M9 does not start
 D3	decision	HOMEBREW_TAP_TOKEN secret for fyodoriv/homebrew-tap	you	D3	pending	M4	M4 does not start
 D4	submission	Submit the upstream PRs to third-party repos	you	D4	pending	M12,M14	our own versions stay
@@ -33,8 +33,8 @@ N8	rule	Plans out of git: plans live in issues and PR bodies	every agent	#1628	o
 N9	rule	Version bumps come from tags, not commits	agent	#1701	on, checked in the daily report	-	no hand version bump
 N10	rule	Fix forward in the same PR: a fix within 8 hours on the same files joins the original change	the coordinating session	#1700	on, checked in the daily report	-	no split fix PRs
 N11	rule	Before any deletion batch, check one non-Claude host too	agent	#1673	on	-	no deletion on Claude logs alone
-U1	question	Skill and hook use in Codex, OpenCode and on the second machine	agent	#1673	open, answered by the seven-agent check	-	none before M8
-U2	question	Each adopted or piloted tool in Codex, OpenCode, Kimi, OpenHands and aider	agent	#1673	open, answered by the S22 matrix	-	none before M8
+U1	question	Skill and hook use in Codex, OpenCode and on the second machine	agent	#1673	open, answered by the S22 check	-	none before M8
+U2	question	Each adopted or piloted tool in the required S22 agents	agent	#1673	open, answered by the S22 matrix	-	none before M8
 U3	question	Hooks outside Claude Code, Codex and OpenCode need a fallback	agent	#1702	open, before M6	M6	none before M6
 U4	question	Our real private pattern in gitleaks' regex engine	agent	#1703	open, before M8	M8	none before M8
 U5	question	career-ops and the Rust identity crate for Outlook sign-in (X22)	agent	#1704	open, before M11	M11	none before M11

@@ -837,8 +837,8 @@ skip the hooks, one normal commit):
 bash scripts/agent-guard-check.sh
 ```
 
-It prints one line per agent for the seven-agent matrix
-(`revamp/data/agent-matrix.tsv`, story S22):
+The guard fixture includes aider by default. [S22](../revamp/STORIES.md#required-agents)
+requires only the agents listed there. Each passing agent gets a line in this format.
 `revamp-tool-check: <agent> guard-hooks <revision> pass`. An agent that the
 manifest gives the `no-commit-no-verify` hook is checked through that hook.
 Every other agent is checked through `guard-run`. The check proves the guard

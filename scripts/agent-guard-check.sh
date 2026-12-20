@@ -1,6 +1,6 @@
 #!/bin/bash
 # Run the guard fixture on each agent's guard path and print one evidence
-# line per agent for the seven-agent matrix (revamp/data/agent-matrix.tsv):
+# line per agent for the agent matrix (revamp/data/agent-matrix.tsv):
 #
 #   revamp-tool-check: <agent> guard-hooks <revision> pass|fail
 #

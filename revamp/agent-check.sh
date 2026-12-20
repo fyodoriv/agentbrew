@@ -277,13 +277,19 @@ check_rulesync() { # agent
   t="$(scratch)" || { echo "no scratch folder"; return 1; }
   mkdir -p "$t/proj/.rulesync/rules" "$t/home"
   printf -- '---\nroot: true\ntargets: ["*"]\n---\nrule-agent-check\n' >"$t/proj/.rulesync/rules/overview.md"
-  local target output="$t/proj"
+  local target reason=""
   target="$(rulesync_targets "$1")"
-  if [ "$target" = agentsmd ]; then output="$t/proj/AGENTS.md"; fi
-  (cd "$t/proj" && HOME="$t/home" with_timeout rulesync generate --targets "$target" --features rules >/dev/null 2>&1) \
-    && grep -rqs --exclude-dir=.rulesync rule-agent-check "$output" \
-    || { rm -rf "$t"; echo "rulesync did not render a rule for $(rulesync_targets "$1")"; return 1; }
+  if ! (cd "$t/proj" && HOME="$t/home" with_timeout rulesync generate --targets "$target" --features rules >/dev/null 2>&1); then
+    reason="rulesync generate failed for $target"
+  elif [ "$target" = agentsmd ]; then
+    # The shared root rule must be in the file the agent reads.
+    grep -qxF 'rule-agent-check' "$t/proj/AGENTS.md" 2>/dev/null \
+      || reason="rulesync did not render the complete rule in AGENTS.md for $1"
+  elif ! grep -rqs --exclude-dir=.rulesync rule-agent-check "$t/proj"; then
+    reason="rulesync did not render a rule for $target"
+  fi
   rm -rf "$t"
+  [ -z "$reason" ] || { echo "$reason"; return 1; }
 }
 
 # The task skills (replace-list rows X02 to X04): each skill folder of the

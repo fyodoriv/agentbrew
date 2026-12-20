@@ -268,7 +268,31 @@ check_git_command() {
 # Walk the command one simple command at a time. `cd DIR` and `git -C DIR`
 # change the directory that later commands run in.
 CUR_DIR="$START_DIR"
-SEGMENTS="$(printf '%s\n' "$COMMAND" | sed -E 's/(&&|\|\||;|\||\$\(|\(|\))/\n/g')"
+# Keep literal argument values for target and approval checks. Keep the
+# original split for shell forms that this scan cannot safely classify.
+SEGMENTS="$(perl -0777 -pe '
+  my $raw = $_;
+  my $fallback;
+  s{
+    (\x24\x27(?:\\.|[^\x27\\])*\x27|\x27[^\x27]*\x27|"(?:\\.|[^"\\])*"|\\.)
+    | ((?:^|(?<=[\s;&|()]))\#[^\n]*|(?<!<)<<(?!<)|\x60)
+    | (&&|\|\||;|\||\$\(|[()])
+  }{
+    my ($literal, $complex) = ($1, $2);
+    $fallback = 1 if defined($complex) ||
+      (defined($literal) && $literal =~ /^"(?:\\.|[^"\\\$\x60]|\$(?!\())*(?:\$\(|\x60)/s);
+    if (defined($literal)) {
+      $literal =~ tr/\n/\t/;
+      $literal;
+    } else {
+      "\n";
+    }
+  }gsex;
+  if ($fallback) {
+    $_ = $raw;
+    s/&&|\|\||;|\||\$\(|[()]/\n/g;
+  }
+' <<<"$COMMAND")"
 # Read literal quoted options as single words, without evaluating shell input.
 WORD_RE="^[[:space:]]*(([^[:space:]\"']|\"[^\"]*\"|'[^']*')+)"
 QUOTED_WORD_RE="^([^\"']*=)?(\"(.*)\"|'(.*)')$"

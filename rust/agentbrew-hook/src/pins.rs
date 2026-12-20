@@ -41,7 +41,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("checks/next-task-open-work-first.sh", 0x6ae1ba971893601e),
     ("checks/no-binary-screenshots.sh", 0xb75c6f23c69baefa),
     ("checks/no-commit-no-verify.sh", 0x988370351aad215b),
-    ("checks/no-cross-workspace-publish.sh", 0x956961060c21fb36),
+    ("checks/no-cross-workspace-publish.sh", 0x2804f5b098ed1c31),
     ("checks/no-destructive-commands.sh", 0x826522d1bc4cdb87),
     ("checks/no-force-push-protected.sh", 0xdef2f94c99ca4059),
     ("checks/no-git-add-all.sh", 0x7c19eecef6eaf98c),

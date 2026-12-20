@@ -157,6 +157,16 @@ assert_exit_code "wrapped non-push command with push as an argument passes" 0 \
 
 # Not publishing
 assert_exit_code "echoed mention passes" 0 "$(run_hook "echo 'gh repo fork other/app'")"
+assert_exit_code "double-quoted commit message passes" 0 \
+  "$(run_hook 'git commit -m "docs: then; git push upstream main"')"
+assert_exit_code "single-quoted publish example passes" 0 \
+  "$(run_hook "git commit -m 'docs: examples (git push upstream main) || gh repo fork other/app'")"
+assert_exit_code "multiline quoted publish example passes" 0 \
+  "$(run_hook $'git commit -m "docs: examples\ngit push upstream main\nmore text"')"
+assert_exit_code "real push after a quoted example blocks" 2 \
+  "$(run_hook 'git commit -m "docs: then; git push origin main" && git push upstream main')"
+assert_exit_code "real push in a double-quoted substitution blocks" 2 \
+  "$(run_hook 'printf "%s" "$(git push upstream main)"')"
 assert_exit_code "gh pr view passes" 0 "$(run_hook 'gh pr view 3 --repo other/app')"
 assert_exit_code "git status passes" 0 "$(run_hook 'git status')"
 NON_BASH='{"hook_event_name":"PreToolUse","tool_name":"Edit","tool_input":{"file_path":"x"}}'

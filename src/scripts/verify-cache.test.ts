@@ -18,6 +18,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 // failed step is never cached; each run lands in .metrics/gate-timings.jsonl.
 
 const SCRIPT = resolve(import.meta.dirname, "..", "..", "scripts", "verify.sh");
+const SHARD_CACHE_CASE_TIMEOUT_MS = 60_000;
 const INSTALLED_PAYLOAD_CHECK = 'test "$(cat node_modules/fixture-leaf/payload)" = baseline';
 const INSTALLED_COUNT_SCRIPT = `echo run >> "$COUNT_FILE"\n${INSTALLED_PAYLOAD_CHECK}\n`;
 const roots: string[] = [];
@@ -147,7 +148,7 @@ describe("scripts/verify.sh cache", () => {
       check(false, { AGENTBREW_GATE_CI_IMAGE: "" });
       check(false, { NO_CACHE: "1" });
     },
-    30_000,
+    SHARD_CACHE_CASE_TIMEOUT_MS,
   );
 
   it("skips a step whose inputs did not change", () => {

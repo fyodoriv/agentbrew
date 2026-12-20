@@ -70,8 +70,9 @@ assert_stderr_contains "Test 2 stderr (warn path reached)" "WARN" "$TEST2_ERR"
 
 # Test 3: Edit new_string with comment, blank, function → warn
 TEST3_INPUT='{"hook_event_name":"PostToolUse","tool_name":"Edit","tool_input":{"file_path":"/repo/src/bar.ts","old_string":"","new_string":"// helper for bar\n\nfunction bar() { return 1; }"}}'
-TEST3_EXIT=$(echo "$TEST3_INPUT" | bash "$SCRIPT" 2>/dev/null; echo $?)
-TEST3_EXIT=$(echo "$TEST3_EXIT" | tail -1)
+TEST3_OUT=$(bash "$SCRIPT" <<<"$TEST3_INPUT" 2>/dev/null)
+TEST3_EXIT=$?
+jq -se --arg event PostToolUse -f "${SCRIPT%/*}/../../scripts/assert-warning-context.jq" <<<"$TEST3_OUT" >/dev/null || exit 1
 TEST3_ERR=$(echo "$TEST3_INPUT" | bash "$SCRIPT" 2>&1 >/dev/null)
 assert_exit_code "Test 3 (orphaned comment Edit → warn exits 0)" 0 "$TEST3_EXIT"
 assert_stderr_contains "Test 3 stderr (warn path reached)" "WARN" "$TEST3_ERR"

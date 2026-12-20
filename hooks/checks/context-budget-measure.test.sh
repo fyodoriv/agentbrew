@@ -74,7 +74,8 @@ if [ -n "$NODE_BIN" ]; then
   export PATH="$TMP/node-bin:$PATH"
 fi
 export HOME="$TMP"
-T5_RC=$(printf '%s' '{"hook_event_name":"SessionStart"}' | bash "$SCRIPT" 2>"$TMP/stderr.txt"; echo $?)
+T5_RC=$(printf '%s' '{"hook_event_name":"SessionStart"}' | bash "$SCRIPT" >"$TMP/out" 2>"$TMP/stderr.txt"; echo $?)
+jq -se --arg event SessionStart -f "${SCRIPT%/*}/../../scripts/assert-warning-context.jq" "$TMP/out" >/dev/null || exit 1
 T5_ERR=$(cat "$TMP/stderr.txt" 2>/dev/null || true)
 assert_exit_code "Test 5 (low headroom → warn exit 0)" 0 "$T5_RC"
 if grep -q "context headroom low" <<<"$T5_ERR"; then

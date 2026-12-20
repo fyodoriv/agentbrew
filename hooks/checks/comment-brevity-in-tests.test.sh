@@ -71,8 +71,9 @@ assert_stderr_excludes "Test 2 stderr (no warning)" "WARN" "$TEST2_ERR"
 
 # Test 3: 4 comment lines before it() (count > 3) → warn (exit 0 + WARN)
 TEST3_INPUT='{"hook_event_name":"PostToolUse","tool_name":"Write","tool_input":{"file_path":"/repo/src/foo.test.ts","content":"// line 1\n// line 2\n// line 3\n// line 4\nit(\"works\", () => {});"}}'
-TEST3_EXIT=$(echo "$TEST3_INPUT" | bash "$SCRIPT" 2>/dev/null; echo $?)
-TEST3_EXIT=$(echo "$TEST3_EXIT" | tail -1)
+TEST3_OUT=$(bash "$SCRIPT" <<<"$TEST3_INPUT" 2>/dev/null)
+TEST3_EXIT=$?
+jq -se --arg event PostToolUse -f "${SCRIPT%/*}/../../scripts/assert-warning-context.jq" <<<"$TEST3_OUT" >/dev/null || exit 1
 TEST3_ERR=$(echo "$TEST3_INPUT" | bash "$SCRIPT" 2>&1 >/dev/null)
 assert_exit_code "Test 3 (long block Write → warn exits 0)" 0 "$TEST3_EXIT"
 assert_stderr_contains "Test 3 stderr (warn path reached)" "WARN" "$TEST3_ERR"

@@ -81,7 +81,7 @@ step_inputs() {
   # The fixtures run hook scripts, the perf helper, and the wrap-up skill's
   # open-work script, and the goal-judge claims test greps the run-goal judge
   # guide (src/scripts/verify-cache.test.ts checks this list).
-  hook-fixtures) echo "hooks templates/scripts skill-plugins/workflow/wrap-up skill-plugins/workflow/run-goal/references/goal-judges.md scripts/run-hook-fixtures.sh" ;;
+  hook-fixtures) echo "hooks templates/scripts skill-plugins/workflow/wrap-up skill-plugins/workflow/run-goal/references/goal-judges.md scripts/assert-warning-context.jq scripts/run-hook-fixtures.sh" ;;
   esac
 }
 

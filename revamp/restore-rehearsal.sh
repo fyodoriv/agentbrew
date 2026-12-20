@@ -196,31 +196,45 @@ undo_source_ok() {
     total=$((total + 1))
     [ -e "$t/dotfiles/launchagents/$label.plist.tmpl" ] || [ -e "$t/dotfiles/launchagents/$label.plist" ] \
       || missing=$((missing + 1))
-  done <"$LAUNCHD_SNAPSHOT"
+  done <<<"$1"
   rm -rf "$t"
   echo "undo source: $((total - missing)) of $total dotfiles jobs have a plist source"
   [ "$missing" -eq 0 ]
 }
 
 rehearse_launchd() {
-  local result=pass sum
-  [ -s "$LAUNCHD_SNAPSHOT" ] || take_snapshot
-  valid_launchd_snapshot "$LAUNCHD_SNAPSHOT" || die "the snapshot is malformed: $(tilde "$LAUNCHD_SNAPSHOT")"
-  undo_source_ok || result=fail
-  launchd_rollback_ok "$LAUNCHD_SNAPSHOT" 2>/dev/null || result=fail
+  local result=pass sum plan policy_hash row receipt="$LAUNCHD_RESTORE_RECEIPT"
+  local header=$'date\tsnapshot_sha256\tresult'
+  schedule_profile_ok || return
+  if [ "$MAC_PROFILE" != personal ] && [ ! -s "$LAUNCHD_SNAPSHOT" ]; then take_snapshot; fi
+  plan="$(launchd_restore_plan "$LAUNCHD_SNAPSHOT")" || return
   sum="$(shasum -a 256 "$LAUNCHD_SNAPSHOT" | cut -d' ' -f1)"
-  [ -s "$LAUNCHD_RESTORE_RECEIPT" ] || printf 'date\tsnapshot_sha256\tresult\n' >"$LAUNCHD_RESTORE_RECEIPT" \
-    || die "cannot write the receipt"
-  printf '%s\t%s\t%s\n' "$TODAY" "$sum" "$result" >>"$LAUNCHD_RESTORE_RECEIPT" || die "cannot write the receipt"
+  if [ "$MAC_PROFILE" = personal ]; then
+    policy_hash="$(launchd_policy_hash "$plan")" || die "cannot read the LaunchAgent policy"
+    receipt="$LAUNCHD_POLICY_RECEIPT"
+    if [ "$receipt" = "$LAUNCHD_RESTORE_RECEIPT" ] || [ "$receipt" -ef "$LAUNCHD_RESTORE_RECEIPT" ]; then
+      die "the policy receipt must be separate from the original rehearsal receipt"
+    fi
+    header+=$'\tpolicy_sha256'
+  fi
+  undo_source_ok "$plan" || result=fail
+  launchd_restore_matches "$plan" || result=fail
+  printf -v row '%s\t%s\t%s' "$TODAY" "$sum" "$result"
+  if [ "$MAC_PROFILE" = personal ]; then row+=$'\t'"$policy_hash"; fi
+  umask 077
+  [ -s "$receipt" ] || printf '%s\n' "$header" >"$receipt" || die "cannot write the receipt"
+  [ "$(head -1 "$receipt")" = "$header" ] || die "the existing receipt has the wrong header"
+  printf '%s\n' "$row" >>"$receipt" || die "cannot write the receipt"
   echo "launchd restore: $result"
   [ "$result" = pass ]
 }
 
-usage() { echo "usage: restore-rehearsal.sh config [--prune] | launchd" >&2; exit 64; }
+usage() { echo "usage: restore-rehearsal.sh config [--prune] | launchd | launchd-plan" >&2; exit 64; }
 case "${1:-}" in
   config)
     [ "$#" -eq 1 ] || { [ "$#" -eq 2 ] && [ "$2" = --prune ]; } || usage
     rehearse_config "${2:-}" ;;
   launchd) [ "$#" -eq 1 ] || usage; rehearse_launchd ;;
+  launchd-plan) [ "$#" -eq 1 ] || usage; launchd_restore_plan "$LAUNCHD_SNAPSHOT" ;;
   *) usage ;;
 esac

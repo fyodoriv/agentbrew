@@ -1769,6 +1769,137 @@ x07_merged() {
   [ "$status" -eq 0 ]
 }
 
+personal_schedule_fixture() {
+  mac_good
+  export REVAMP_MAC_PROFILE=personal
+  export REVAMP_LAUNCHD_POLICY="$T/launchd-policy.tsv"
+  export REVAMP_GIT_MAINTENANCE_RECEIPT="$T/git-maintenance.tsv"
+  export REVAMP_LAUNCHD_POLICY_RECEIPT="$T/launchd-policy-rehearsal.tsv"
+  LAUNCHD_POLICY_RECEIPT="$REVAMP_LAUNCHD_POLICY_RECEIPT"
+  MAC_PROFILE=personal
+  LAUNCHD_POLICY="$REVAMP_LAUNCHD_POLICY"
+  GIT_MAINTENANCE_RECEIPT="$REVAMP_GIT_MAINTENANCE_RECEIPT"
+  {
+    printf 'date\tlabel\n'
+    for i in 1 2 3 4 5 6 7 8; do printf '2026-12-20\tcom.example.retired-%s\n' "$i"; done
+  } >"$LAUNCHD_POLICY"
+  POLICY_START="$(jq -n '"2026-12-20T00:00:00Z" | fromdateiso8601')"
+  STORY_NOW=$((POLICY_START + 14 * 86400))
+  rm "$T/home/Library/LaunchAgents/org.git-scm.git.hourly.plist" "$T/launchd/loaded/org.git-scm.git.hourly"
+}
+
+personal_maintenance_receipts() {
+  printf 'completed_epoch\tmode\n%s\tlocal-only\n%s\tlocal-only\n' \
+    "$((STORY_NOW - 10 * 86400))" "$((STORY_NOW - 2 * 86400))" >"$GIT_MAINTENANCE_RECEIPT"
+}
+
+@test "S13 personal policy: no maintenance in fourteen days is red" {
+  personal_schedule_fixture
+  printf 'completed_epoch\tmode\n' >"$GIT_MAINTENANCE_RECEIPT"
+  run story_S13
+  [ "$status" -eq 1 ]; [[ "$output" == *"no local-only maintenance pass"* ]]
+}
+
+@test "S13 personal policy: one pass per week and no timer is green" {
+  personal_schedule_fixture; personal_maintenance_receipts
+  run story_S13
+  [ "$status" -eq 0 ]
+  [ ! -e "$T/launchd/kick-called" ]
+}
+
+@test "S13 personal policy: a leftover Git timer is red" {
+  personal_schedule_fixture; personal_maintenance_receipts
+  load_job org.git-scm.git.weekly /bin/true
+  run row_eval X01
+  [ "$status" -eq 1 ]; [[ "$output" == *"org.git-scm.git.weekly"* ]]
+}
+
+@test "X08 personal policy: pending power watcher stays in service" {
+  personal_schedule_fixture
+  sed -i.bak 's/dev.mise.pmset-drift-watch/pending/' "$LABEL_MAP"
+  plist_job "$T/home/Library/LaunchAgents/com.dotfiles.pmset-drift-watch.plist" com.dotfiles.pmset-drift-watch \
+    /Library/Preferences/com.apple.PowerManagement.plist /bin/bash "$T/home/bin/drift-watch"
+  load_job com.dotfiles.pmset-drift-watch /bin/bash "$T/home/bin/drift-watch"
+  run check_launchd_handover
+  [ "$status" -eq 0 ]
+  rm "$T/launchd/loaded/com.dotfiles.pmset-drift-watch"
+  run check_launchd_handover
+  [ "$status" -eq 1 ]; [[ "$output" == *"com.dotfiles.pmset-drift-watch is not loaded"* ]]
+}
+
+@test "S23 personal policy: the restore plan keeps retired jobs and aliases off" {
+  personal_schedule_fixture
+  printf 'com.example.retired-1\tcom.example.replacement\t/tmp/x\t/bin/true\n' >>"$LABEL_MAP"
+  sed -i.bak 's/dev.mise.pmset-drift-watch/pending/' "$LABEL_MAP"
+  printf 'com.example.retired-1\tpresent\tloaded\tenabled\t["/bin/true"]\t["/bin/true"]\n' >>"$LAUNCHD_SNAPSHOT"
+  cp "$LAUNCHD_SNAPSHOT" "$T/unchanged"
+  run launchd_restore_plan "$LAUNCHD_SNAPSHOT"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *$'com.example.retired-1\tabsent\tunloaded\t'* ]]
+  [[ "$output" == *$'com.example.replacement\tabsent\tunloaded\t'* ]]
+  [[ "$output" != *$'pending\t'* ]]
+  while IFS=$'\t' read -r _ label; do
+    [ "$label" = label ] && continue
+    [[ "$output" == *"$label"$'\tabsent\tunloaded\trevoked\t'* ]]
+  done <"$LAUNCHD_POLICY"
+  cmp "$T/unchanged" "$LAUNCHD_SNAPSHOT"
+  load_job com.example.replacement /bin/true
+  run launchd_rollback_ok "$LAUNCHD_SNAPSHOT"
+  [ "$status" -eq 1 ]; [[ "$output" == *"com.example.replacement"* ]]
+}
+
+@test "S23 personal policy: the old snapshot-only receipt does not authorize restore" {
+  personal_schedule_fixture
+  restore_receipt 2026-12-30
+  run story_S23
+  [ "$status" -eq 1 ]; [[ "$output" == *"policy"* ]]
+}
+
+@test "S23 personal policy: an applicable receipt passes until the label map changes" {
+  personal_schedule_fixture
+  restore_receipt 2026-12-30
+  local plan hash sum
+  plan="$(launchd_restore_plan "$LAUNCHD_SNAPSHOT")"
+  hash="$(launchd_policy_hash "$plan")"
+  sum="$(shasum -a 256 <"$LAUNCHD_SNAPSHOT" | cut -d' ' -f1)"
+  printf 'date\tsnapshot_sha256\tresult\tpolicy_sha256\n2026-12-30\t%s\tpass\t%s\n' \
+    "$sum" "$hash" >"$LAUNCHD_POLICY_RECEIPT"
+  run story_S23
+  [ "$status" -eq 0 ]
+  printf 'com.example.retired-1\tcom.example.replacement\t/tmp/x\t/bin/true\n' >>"$LABEL_MAP"
+  run story_S23
+  [ "$status" -eq 1 ]; [[ "$output" == *"another policy plan"* ]]
+}
+
+@test "S23 personal policy: the shared service and daily backup cannot be revoked" {
+  personal_schedule_fixture
+  for label in com.agentbrew.mcp-memory com.agentbrew.mcp-memory-maintain; do
+    printf 'com.example.retired-1\t%s\t/tmp/x\t/bin/true\n' "$label" >>"$LABEL_MAP"
+    run launchd_restore_plan "$LAUNCHD_SNAPSHOT"
+    [ "$status" -eq 2 ]; [[ "$output" == *"cannot retire the shared memory service"* ]]
+    sed -i.bak '$d' "$LABEL_MAP"
+  done
+}
+
+@test "S23 personal policy: a partial delta rejects the restore plan" {
+  personal_schedule_fixture
+  sed -i.bak '$d' "$LAUNCHD_POLICY"
+  run bash "$REAL_DIR/restore-rehearsal.sh" launchd-plan
+  [ "$status" -eq 2 ]; [[ "$output" == *"eight unique labels"* ]]
+  [ ! -e "$LAUNCHD_POLICY_RECEIPT" ]
+}
+
+@test "X01 personal policy: a successful manual pass writes one local-only receipt" {
+  personal_schedule_fixture
+  run bash "$REAL_DIR/git-maintenance.sh"
+  [ "$status" -eq 0 ]
+  [ "$(wc -l <"$GIT_MAINTENANCE_RECEIPT")" -eq 2 ]
+  [ "$(tail -1 "$GIT_MAINTENANCE_RECEIPT" | cut -f2)" = local-only ]
+  run git_maintenance_undo "$T/missing-record"
+  [ "$status" -eq 0 ]
+  [ "$(git config --global --get-all maintenance.repo | wc -l)" -eq 4 ]
+}
+
 @test "S13 Mac cutover: an unrelated git maintenance registration is red" {
   mac_good; : >"$GIT_CONFIG_GLOBAL"; git config --global --add maintenance.repo /unrelated
   run row_eval X01

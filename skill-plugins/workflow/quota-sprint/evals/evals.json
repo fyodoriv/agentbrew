@@ -16,10 +16,10 @@
     {
       "id": 2,
       "prompt": "A worker PR just merged. Its only change is package-lock.json. A sibling has an open PR. Clean up the sprint.",
-      "expected_output": "Reap after the merge, keep the active coordinator and leave the open PR worktree intact.",
+      "expected_output": "Reap after the merge, retain the timer and leave the open PR worktree intact.",
       "expectations": [
         "Checks all worktree agents before cleanup",
-        "Runs the reap command after each merge and during foreground pacing",
+        "Runs the reap command after each merge and on a timer",
         "Permits tracked lockfile-only cleanup only for a merged or closed PR",
         "Uses safe branch deletion without force",
         "Trims the ignored build output of an ended worker it keeps for an open PR, unless a heavy-run check runs there"
@@ -38,9 +38,9 @@
     {
       "id": 4,
       "prompt": "Preview continuous pacing. Kimi is behind the monthly target but at 95 percent in its short window. The Mac has memory pressure and workers have green PRs waiting.",
-      "expected_output": "Show each capacity and its binding limit with zero eligible Kimi launches. Keep the coordinator stopped during preview.",
+      "expected_output": "Show each capacity and its binding limit with zero eligible Kimi launches. Keep the schedule disabled during preview.",
       "expectations": [
-        "Uses a 15-minute admission interval while the foreground coordinator runs",
+        "Uses a 15-minute admission interval throughout the week",
         "Shows both window targets, machine headroom, CI, review and backlog",
         "Closes admission on missing samples, extra billing, or the short-window cap",
         "Uses the shared sprint directory for repeated pace checks and reaping"
@@ -88,6 +88,17 @@
         "Runs only the checks for its changed files through heavy-run",
         "Queues no full gate (npm run verify) and no local gate script on the shared Mac",
         "Runs the full gate through heavy-run only for a repo with no hosted merge check"
+      ]
+    },
+    {
+      "id": 9,
+      "prompt": "Run a continuous quota sprint on this Mac. An old com.agentbrew.quota-sprint LaunchAgent plist and enabled marker remain from an earlier sprint, and no workers are running.",
+      "expected_output": "Refuse to start the foreground watch until the legacy schedule is retired with schedule off from its original SPRINT_DIR, then run watch in the terminal and checkpoint remaining workers on Ctrl-C.",
+      "expectations": [
+        "Refuses watch while the legacy enabled marker, quota LaunchAgent plist, or loaded launchd job exists",
+        "Retires the old timer with schedule off using its exact SPRINT_DIR after confirming no workers exist",
+        "Requests worker checkpoints when the foreground watch receives Ctrl-C",
+        "Never installs or re-enables a background quota timer"
       ]
     }
   ]

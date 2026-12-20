@@ -10,8 +10,7 @@ const xml = (s: string) => s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").re
 /** Retain the old command so an owner can remove a previously installed timer. */
 export function quotaSchedule(mode: string, state: string): void {
   if (mode === "on") throw new Error("Quota sprint now runs in the foreground. Use the skill's watch command.");
-  if (!["inspect", "off"].includes(mode) || !isAbsolute(state))
-    throw new Error("Expected inspect or off and an absolute sprint directory");
+  if (mode !== "off" || !isAbsolute(state)) throw new Error("Expected off and an absolute sprint directory");
   if (process.platform !== "darwin" || !launchdTargetsThisHome()) throw new Error("Use the signed-in Mac user's home");
 
   const file = join(homedir(), "Library/LaunchAgents", LEGACY_QUOTA_PLIST);
@@ -23,7 +22,6 @@ export function quotaSchedule(mode: string, state: string): void {
     throw new Error("A different sprint directory owns the schedule");
   if (loaded.status === 0 && old === undefined)
     throw new Error("The loaded quota schedule has no ownership plist. Review it before stopping.");
-  if (mode === "inspect") return;
   if (loaded.status === 0) runLaunchctl(["bootout", service], { timeout: 10_000 });
   if (old !== undefined) unlinkSync(file);
 }

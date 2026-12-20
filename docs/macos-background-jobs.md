@@ -21,6 +21,12 @@ when they deliver a service or recovery you need while your terminal is closed.
   A scheduled job can be registered and idle between runs.
 - Use System Settings to see the name presented to the user. Apple also
   documents `sfltool dumpbtm` for inspection. It may require authorization.
+- `launchctl list | grep com.agentbrew.quota-sprint` prints nothing once the
+  retired quota timer is removed. `agentbrew auto-sync install`,
+  `agentbrew sync`, `agentbrew fix`, and `agentbrew auto-sync cleanup` never
+  reinstall or reload it. Retire an old timer with `schedule off` from its
+  original `SPRINT_DIR` as described in the
+  [quota-sprint skill](../skill-plugins/workflow/quota-sprint/SKILL.md).
 
 ## Why System Settings can say Bash
 

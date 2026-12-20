@@ -5,8 +5,11 @@ import io
 import json
 import os
 from pathlib import Path
+import signal
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -63,14 +66,144 @@ class ForegroundWatch(unittest.TestCase):
     def test_wrong_legacy_owner_does_not_change_state_or_checkpoint(self):
         marker = self.root / "enabled"
         marker.touch()
+        legacy = self.root / "Library/LaunchAgents/com.agentbrew.quota-sprint.plist"
+        legacy.parent.mkdir(parents=True)
+        legacy.write_text("<key>SPRINT_DIR</key><string>/other/sprint</string>")
         with (
-            patch.object(pace, "command", side_effect=RuntimeError("wrong owner")),
+            patch.object(pace.Path, "home", return_value=self.root),
+            patch.object(pace, "command") as command,
             patch.object(pace, "pause_remaining_runs") as checkpoint,
-            self.assertRaisesRegex(RuntimeError, "wrong owner"),
+            self.assertRaisesRegex(RuntimeError, "different sprint directory"),
         ):
             pace.schedule_off()
+        command.assert_not_called()
         self.assertTrue(marker.is_file())
         checkpoint.assert_not_called()
+
+    def test_schedule_off_clears_marker_and_calls_cli_off(self):
+        marker = self.root / "enabled"
+        marker.touch()
+        legacy = self.root / "Library/LaunchAgents/com.agentbrew.quota-sprint.plist"
+        legacy.parent.mkdir(parents=True)
+        legacy.write_text(f"<key>SPRINT_DIR</key><string>{self.root}</string>")
+        with (
+            patch.object(pace.Path, "home", return_value=self.root),
+            patch.object(pace, "command") as command,
+            patch.object(pace, "pause_remaining_runs") as checkpoint,
+        ):
+            pace.schedule_off()
+        self.assertFalse(marker.exists())
+        checkpoint.assert_called_once()
+        command.assert_called_once_with(
+            "agentbrew", "auto-sync", "quota-sprint", "off", str(self.root)
+        )
+
+    def test_watch_refuses_loaded_legacy_launchd_job(self):
+        with (
+            patch.object(pace.Path, "home", return_value=self.root),
+            patch.object(pace, "legacy_schedule_loaded", return_value=True),
+            patch.object(pace, "pace") as cycle,
+            self.assertRaisesRegex(SystemExit, "Legacy quota schedule"),
+        ):
+            pace.watch()
+        cycle.assert_not_called()
+
+    def test_ctrl_c_subprocess_checkpoints_watch(self):
+        home = self.root / "home"
+        home.mkdir()
+        state = self.root / "state"
+        run = state / "runs" / "sample@repo-1"
+        worker = run / "workers" / "sample@repo-1"
+        worker.mkdir(parents=True)
+        worktree = self.root / "worktree"
+        worktree.mkdir()
+        (worker / "path").write_text(str(worktree))
+        (worker / "repo").write_text("sample/repo")
+        (run / "queue").write_text("sample/repo\trepo-id\t1\n")
+        (run / "host").write_text("codex")
+        (run / "reset").write_text(str(int(time.time()) + 3600))
+        (state / "settings.json").write_text(
+            json.dumps(dict(repos=[], hosts=["codex"], ci=0, review=0, host_cap=0))
+        )
+        stub_log = self.root / "stub.log"
+        sessions = self.root / "sessions"
+        sessions.mkdir()
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        stubs = {
+            "orca": (
+                'printf \'orca %s\\n\' "$*" >> "$STUB_LOG"\n'
+                'if [[ $1 == agent && $2 == list ]]; then\n'
+                '  printf \'{"ok":true,"result":{"truncated":false,"agents":[{"kind":"chat","agent":"codex","state":"working","worktreeId":"wt::%s","orcaSessionId":"sess-1","lastAssistantMessage":"Working"}]}}\\n\' "$STUB_WORKTREE"\n'
+                'elif [[ $1 == agent && $2 == models ]]; then\n'
+                '  echo \'{"result":{"models":[]}}\'\n'
+                'elif [[ $1 == agent && $2 == send ]]; then\n'
+                '  echo \'{"ok":true,"result":{"requestId":"req-1"}}\'\n'
+                'elif [[ $1 == account && $2 == list ]]; then\n'
+                '  echo \'{"ok":true,"result":{"rateLimits":{}}}\'\n'
+                'elif [[ $1 == repo && $2 == list ]]; then\n'
+                '  echo \'{"result":{"repos":[]}}\'\n'
+                'else\n'
+                '  echo \'{"ok":false}\'\n'
+                'fi\n'
+            ),
+            "gh": (
+                'printf \'gh %s\\n\' "$*" >> "$STUB_LOG"\n'
+                'if [[ $1 == api && $2 == rate_limit ]]; then\n'
+                '  echo \'{"resources":{"core":{"remaining":4999,"reset":1800003600}}}\'\n'
+                'else\n'
+                '  echo \'[]\'\n'
+                'fi\n'
+            ),
+            "launchctl": 'printf \'launchctl %s\\n\' "$*" >> "$STUB_LOG"\nexit 113\n',
+        }
+        for name, body in stubs.items():
+            script = bin_dir / name
+            script.write_text("#!/usr/bin/env bash\nset -euo pipefail\n" + body)
+            script.chmod(0o755)
+        env = {
+            key: value
+            for key, value in os.environ.items()
+            if key not in {"BASH_ENV", "ENV", "SPRINT_DIR"}
+        }
+        env.update(
+            HOME=str(home),
+            SPRINT_DIR=str(state),
+            STUB_LOG=str(stub_log),
+            STUB_WORKTREE=str(worktree),
+            CODEX_SESSIONS=str(sessions),
+            PATH=f"{bin_dir}:{env.get('PATH', '/usr/bin:/bin')}",
+        )
+        proc = subprocess.Popen(
+            ["bash", str(pace.SCRIPT), "watch"],
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            start_new_session=True,
+        )
+
+        def stop_proc():
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=5)
+
+        self.addCleanup(stop_proc)
+        deadline = time.monotonic() + 15
+        while not (state / "samples.json").exists():
+            if proc.poll() is not None:
+                self.fail(f"watch exited early: {proc.stdout.read()}")
+            if time.monotonic() >= deadline:
+                self.fail("watch did not finish its first pace cycle")
+            time.sleep(0.05)
+        os.killpg(proc.pid, signal.SIGINT)
+        out, _ = proc.communicate(timeout=15)
+        self.assertEqual(proc.returncode, 0, out)
+        self.assertIn("Verify worker stop receipts for: sample@repo-1", out)
+        self.assertEqual((worker / "paused").read_text().strip(), "req-1")
+        calls = stub_log.read_text()
+        self.assertIn("orca agent send sess-1 Checkpoint now.", calls)
+        self.assertNotIn("worktree create", calls)
 
     def test_failed_checkpoint_does_not_skip_other_runs(self):
         first, second = self.root / "first", self.root / "second"

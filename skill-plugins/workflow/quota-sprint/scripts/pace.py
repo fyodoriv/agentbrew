@@ -98,16 +98,41 @@ def pause_remaining_runs():
         raise RuntimeError("Review checkpoint failures for: " + ", ".join(failed))
 
 
+def legacy_plist():
+    return Path.home() / "Library/LaunchAgents/com.agentbrew.quota-sprint.plist"
+
+
+def legacy_schedule_loaded():
+    if sys.platform != "darwin":
+        return False
+    try:
+        result = subprocess.run(
+            ["launchctl", "print", f"gui/{os.getuid()}/com.agentbrew.quota-sprint"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return True
+    return result.returncode == 0
+
+
+def verify_legacy_owner():
+    plist = legacy_plist()
+    if plist.exists() and f"<key>SPRINT_DIR</key><string>{STATE}</string>" not in plist.read_text():
+        raise RuntimeError("A different sprint directory owns the schedule")
+
+
 def schedule_off():
-    command("agentbrew", "auto-sync", "quota-sprint", "inspect", str(STATE))
+    verify_legacy_owner()
     (STATE / "enabled").unlink(missing_ok=True)
     pause_remaining_runs()
     command("agentbrew", "auto-sync", "quota-sprint", "off", str(STATE))
 
 
 def watch():
-    legacy_plist = Path.home() / "Library/LaunchAgents/com.agentbrew.quota-sprint.plist"
-    if (STATE / "enabled").exists() or legacy_plist.exists():
+    if (STATE / "enabled").exists() or legacy_plist().exists() or legacy_schedule_loaded():
         sys.exit("Legacy quota schedule detected. Run schedule off with its original SPRINT_DIR first.")
     stopping = False
 

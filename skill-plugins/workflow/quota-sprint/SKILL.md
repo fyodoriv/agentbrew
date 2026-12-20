@@ -24,12 +24,17 @@ minutes. Press Ctrl-C to close admission and request checkpoints for remaining
 workers. Verify each worker stopped before closing out its work. After a force
 kill or power loss, reopen the sprint and inspect the saved runs.
 
-An old macOS timer continues until you explicitly retire it. To migrate, run
-`bash "$sprint" schedule off` with the old timer's exact `SPRINT_DIR`. Verify
-its workers have stopped and the timer is gone before starting `watch`.
-The foreground command refuses a legacy timer or enabled marker for safety.
-Keep the private directory until you merge or hand off every PR. Durable
-reservations prevent the same issue from launching twice.
+An old macOS timer continues until you explicitly retire it. Confirm no sprint
+workers are still running, then run `bash "$sprint" schedule off` with the old
+timer's exact `SPRINT_DIR`. It refuses a plist owned by another directory,
+removes the `enabled` marker so any in-flight timer tick launches nothing,
+requests checkpoints for remaining runs, and removes the LaunchAgent through
+`agentbrew auto-sync quota-sprint off`. Verify each worker stopped and
+`launchctl list | grep com.agentbrew.quota-sprint` prints nothing before
+starting `watch`. The foreground command refuses a loaded quota job, legacy
+plist, or enabled marker. Install, sync, repair, and legacy cleanup never
+reinstall the retired timer. Keep the private directory until you merge or
+hand off every PR. Durable reservations prevent launching an issue twice.
 
 ### Read the plan
 

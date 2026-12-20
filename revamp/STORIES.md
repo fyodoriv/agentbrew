@@ -108,6 +108,13 @@ The `path` and `check` columns read the local checkout under `~/apps`, never the
 
 A row with an upstream PR is done only when the PR is merged and its check passes, or the PR is closed and its fallback passes. A pending PR is red. An open PR is red until its fallback deadline: six weeks after GitHub's `createdAt` for the PR (milestone M12, #1683). From the deadline on, the row's fallback decides it, as for a closed PR: a working fallback passes, a broken one stays red. An open PR with no readable `createdAt` is incomplete. The PR must be in the upstream repo `data/contributions.tsv` names for that row, mention the row's feature and change a file under the row's path regex (a docs-only PR implements nothing); a PR used by two rows is red. A row done by its fallback is reported apart ("kept our own path because upstream declined or missed the six-week deadline"; S17 lists rows past the deadline on their own), not as a finished migration.
 
+### Mac fixture checks (#2373)
+
+X01 must reach the scheduled Git command even when a commit message hook
+requires conventional subjects. X10 must add and forget a regular copy even
+when the shell starts with umask 077. Run both checks with
+`bats -f 'Mac Git scheduler|S13 enrollment choice' revamp/tests/acceptance-integrity.bats`.
+
 ## Pilot exits
 
 Two `bet` rows are pilots that end in a dated keep or drop: X25 (M10 workflow pilot, decision D7) and X23 (M13 Agent Plugins trial, decision D8, #1649). `data/pilots.tsv` names each pilot's milestone, its decision, the old tool's paths and the outcomes the pilot must report. `data/pilot-results.tsv` gets one row per outcome run.

@@ -1825,6 +1825,14 @@ x07_merged() {
   [ "$status" -eq 0 ]
 }
 
+@test "S13 enrollment choice: a private umask still exercises add and forget" {
+  printf 'id\tanswer\tsource\nQ2\ta (copies)\towner\n' >"$REVAMP_DECISIONS"
+  umask 077
+  run row_eval X10
+  [ "$status" -eq 0 ]
+  [ "$(umask)" = 0077 ]
+}
+
 @test "S13 enrollment choice: Q2 copies with the scripts still tracked is red" {
   printf 'id\tanswer\tsource\nQ2\ta (copies)\towner\n' >"$REVAMP_DECISIONS"
   commit_files "$T/apps/tooling/dotfiles" bin/dotfiles-add
@@ -3051,6 +3059,21 @@ run_receipt() { # tsv: the receipt run.sh writes for it
   mac_good
   run row_eval X01
   [ "$status" -eq 0 ]
+}
+
+@test "Mac Git scheduler: fixture commits pass a conventional subject hook" {
+  mac_good
+  mkdir -p "$T/hooks"
+  cat >"$T/hooks/commit-msg" <<'SH'
+#!/bin/sh
+grep -Eq '^[a-z]+: .+' "$1" || exit 1
+echo accepted >>"$FIX/accepted"
+SH
+  chmod +x "$T/hooks/commit-msg"
+  git config --global core.hooksPath "$T/hooks"
+  run row_eval X01
+  [ "$status" -eq 0 ]
+  [ "$(wc -l <"$T/accepted")" -eq 2 ]
 }
 
 @test "Mac Git scheduler: an inert scheduler command is red" {

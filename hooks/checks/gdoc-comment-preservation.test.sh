@@ -50,8 +50,9 @@ assert_exit_code "Test 3 (deleteCommentReply blocked)" 2 "$TEST3_EXIT"
 
 # Test 4: batchUpdate with deleteRange op → warn, not block (exit 0)
 TEST4_INPUT='{"hook_event_name":"PreToolUse","tool_name":"mcp__google-drive-mcp__batchUpdate","tool_input":{"requests":"[{deleteRange:{range:{startIndex:1,endIndex:9}}}]"}}'
-TEST4_EXIT=$(echo "$TEST4_INPUT" | bash "$SCRIPT" 2>/dev/null; echo $?)
-TEST4_EXIT=$(echo "$TEST4_EXIT" | tail -1)
+TEST4_OUT=$(bash "$SCRIPT" <<<"$TEST4_INPUT" 2>/dev/null)
+TEST4_EXIT=$?
+jq -se --arg event PreToolUse -f "${SCRIPT%/*}/../../scripts/assert-warning-context.jq" <<<"$TEST4_OUT" >/dev/null || exit 1
 assert_exit_code "Test 4 (batchUpdate deleteRange warns, exit 0)" 0 "$TEST4_EXIT"
 
 # Test 5: Non-matching tool (Bash) → bypass (exit 0)

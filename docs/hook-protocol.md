@@ -306,7 +306,7 @@ preserve literal text, so `--body '$BODY'` still gets checked.
 | Verdict | Exit / stdout / stderr |
 |---|---|
 | Allow | Exit `0` with empty stdout. |
-| Warn | Exit `0` and print a concise warning to stderr. |
+| Warn | Exit `0`. Send the hint as context on supported events. Keep stderr for diagnostics. |
 | Block | Exit `2` and print a concise, actionable explanation to stderr. |
 | Mutate | Exit `0` with agent-supported rewrite JSON on stdout. Only use on events whose host supports mutation. |
 
@@ -328,12 +328,20 @@ script can emit its declared verdict: `block` needs `verdict_block` or a
 Blocking messages must tell the agent exactly how to retry successfully. Do not
 print secrets, full environment dumps, or unrelated transcript contents.
 
-A `warn` hook on `UserPromptSubmit` can add context instead of a stderr line.
-It prints `{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"…"}}`
-on stdout and exits `0`. Claude Code ignores a top-level `additionalContext`.
-A `PreToolUse` hint works the same way with `"hookEventName":"PreToolUse"`
-and no `permissionDecision`, so the call still runs; `poll-loop-hint` does
-this. Claude Code does not show the agent stderr from a hook that exits `0`.
+Claude Code hides stderr from the agent when a hook exits `0`.
+Set `HOOK_EVENT_NAME` from the input before calling `verdict_warn`.
+For `PreToolUse`, `PostToolUse`, `UserPromptSubmit` and `SessionStart`,
+the helper also writes a JSON object like this to stdout:
+
+```json
+{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"[hook example WARN] Check the edit."}}
+```
+
+The event name must match the input. The warning leaves permission decisions
+to the host. Keep stdout empty on `Stop` because
+[adding context continues the turn](https://code.claude.com/docs/en/hooks#stop-decision-control).
+For missing or unsupported events, or if JSON encoding fails, the warning
+still reaches stderr and the helper attempts to log the decision.
 
 ## Decision log
 
@@ -642,6 +650,20 @@ bracketed reason keeps the judge check active. A reason that reports
 one completed step and states what remains can still mark the goal incomplete.
 Procedure: `skill-plugins/workflow/run-goal/references/goal-judges.md`.
 
+`RUN_GOAL_JUDGE_VENDORS=2` requires a Claude panel with exactly one
+[personal ChatGPT judge](../skill-plugins/workflow/run-goal/references/goal-judges.md#personal-chatgpt-judge-for-a-public-patch).
+Stop checks the exact foreground call to the deployed `goal-judge-hosted.sh`
+and its quoted prompt. Direct Codex calls and model names cannot establish
+a second vendor. The vendor setting is part of the session panel cache key.
+The default of 1 keeps ordinary panels unchanged.
+
+**Mixed panel trial (#1408).** On an approved public diff, compare the
+methodology judge's bias control score with the Claude-only baseline of
+6/10. Aim for at least 8/10 and a hosted response in under five minutes.
+Stop on any unauthorized send or a gap above three points on two goals.
+See [Zheng et al. (2023)](https://arxiv.org/abs/2306.05685) on
+self-enhancement bias.
+
 `goal-wait-needs-background` (Stop) stops the chat loop while a goal waits on
 CI. While the contract file exists, it blocks a Stop whose last reply says it
 waits on CI or checks ("waiting on CI", "checks are still queued") when no
@@ -837,8 +859,8 @@ skip the hooks, one normal commit):
 bash scripts/agent-guard-check.sh
 ```
 
-It prints one line per agent for the seven-agent matrix
-(`revamp/data/agent-matrix.tsv`, story S22):
+The guard fixture includes aider by default. [S22](../revamp/STORIES.md#required-agents)
+requires only the agents listed there. Each passing agent gets a line in this format.
 `revamp-tool-check: <agent> guard-hooks <revision> pass`. An agent that the
 manifest gives the `no-commit-no-verify` hook is checked through that hook.
 Every other agent is checked through `guard-run`. The check proves the guard

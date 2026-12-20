@@ -1202,6 +1202,26 @@ call rsha Agent rs1 haiku "$p"; result rsha rs1 "$(block_text jc 9 "$st")"
 expect "a judge prompt with a changed Rubric-SHA header does not count" 2 "$(run rsha)"
 }
 
+group_hosted() {
+  local hosted="bash '$(cd "$HERE/../lib" && pwd -P)/goal-judge-hosted.sh'"
+  goal single "Goal result: met"; panel single 9 9 9
+  expect "ordinary Claude families still pass by default" 0 "$(run single)"
+  expect "cached Claude families are only one vendor" 2 "$(run single RUN_GOAL_JUDGE_VENDORS=2)"
+  goal mixed "Goal result: met"
+  codex_judge mixed ja 9 "$hosted"; judge mixed jb 9 haiku; judge mixed jc 9 sonnet; oversee mixed sonnet
+  expect "checked personal ChatGPT counts with Claude" 0 "$(run mixed RUN_GOAL_JUDGE_VENDORS=2)"
+  expect "a hosted round needs explicit opt-in" 2 "$(run mixed)"
+  goal direct "Goal result: met"
+  codex_judge direct ja 9; judge direct jb 9 haiku; judge direct jc 9 sonnet; oversee direct sonnet
+  expect "raw Codex has no verified vendor" 2 "$(run direct RUN_GOAL_JUDGE_VENDORS=2)"
+  goal steered "Goal result: met"
+  codex_judge steered ja 9 "$hosted" " altered"; judge steered jb 9 haiku; judge steered jc 9 sonnet; oversee steered sonnet
+  expect "the hosted prompt is checked" 2 "$(run steered RUN_GOAL_JUDGE_VENDORS=2)"
+  goal spoof "Goal result: met"
+  codex_judge spoof ja 9 "bash '/tmp/goal-judge-hosted.sh'"; judge spoof jb 9 haiku; judge spoof jc 9 sonnet
+  check "a same-name script elsewhere is unofficial" grep -q '1 of them unofficial' <(run_out spoof RUN_GOAL_JUDGE_ROUNDS=0)
+}
+
 group_codex() {
 goal cx1 "Goal result: met (3/3 met)"; codex_judge cx1 ja 9; judge cx1 jb 9 haiku; judge cx1 jc 9 sonnet; oversee cx1 sonnet
 expect "a Codex judge verdict with a matching State line counts" 0 "$(run cx1)"
@@ -1482,7 +1502,7 @@ unset RUN_GOAL_STATE_RACY
 }
 
 # Slowest groups first, so the last groups to start are short ones.
-ALL_GROUPS="scope rounds giveup2 round10 round6 giveup models background scores cache rerolls rounds2 round10b round6b codex retro goalend round4 verdicts round9 promise pathbar freeze round13 lastround optin editscope"
+ALL_GROUPS="scope rounds giveup2 round10 round6 giveup models background scores cache rerolls rounds2 round10b round6b codex hosted retro goalend round4 verdicts round9 promise pathbar freeze round13 lastround optin editscope"
 
 run_group() { # name; call in a subshell: it sets ROOT and the exported folders
   GROUP="$1"; ROOT="$BASE/$1"; PASS=0; FAIL=0; FAIL_DETAILS=()

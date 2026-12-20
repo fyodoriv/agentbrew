@@ -1,8 +1,8 @@
 id	verdict	repo	path	check	upstream_pr	kind	fallback
 X01	REPLACE	tooling/dotfiles	bin/git-maintain	check_git_maintenance	-	core	-
-X02	REPLACE	tooling/tasks.md	commands	check_skill_folders	-	core	-
-X03	REPLACE	tooling/tasks.md	packages/mcp	check_skill_folders	-	core	-
-X04	REPLACE	tooling/tasks.md	packages/cli/src/backend/github-issues.ts	check_skills_call_gh	-	core	-
+X02	REPLACE	tooling/tasks.md	commands	check_skill_folders && check_task_hosts	-	core	-
+X03	REPLACE	tooling/tasks.md	packages/mcp	check_skill_folders && check_task_hosts	-	core	-
+X04	REPLACE	tooling/tasks.md	packages/cli/src/backend/github-issues.ts	check_skill_folders && check_task_hosts && check_skills_call_gh	-	core	-
 X05	REPLACE	tooling/tasks.md	packages/parser	test -e "$TASKSMD/spec.md"	-	bet	-
 X06	WRAP	tooling/tasks.md	packages/lint	check_issue_body_lint	-	core	-
 X07	WRAP	tooling/agentbrew	src/sync/rules-delegate.ts	check_rulesync_render && gone "$AGENTBREW" src/sync/commands-delegate.ts	pending	core	check_retained_renderer

@@ -2,7 +2,7 @@
 # shellcheck disable=SC2015,SC2088
 # SC2015: each "a && b || c" here has a c that is right whenever a or b fails.
 # SC2088: "~/" is written on purpose, as the matrix stores it.
-# The seven-agent check for story S22 (STORIES.md, "Seven-agent check").
+# The required agents run by default for S22. Pass aider explicitly to check it.
 #
 #   agent-check.sh [--revision <commit>] [agent...]
 #
@@ -61,8 +61,9 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ ${#agents[@]} -gt 0 ] || agents=("${AGENT_ENVS[@]}")
+known_agents=("${AGENT_ENVS[@]}" aider)
 for a in "${agents[@]}"; do
-  case " ${AGENT_ENVS[*]} " in *" $a "*) ;; *) echo "Unknown agent: $a (known: ${AGENT_ENVS[*]})" >&2; exit 64 ;; esac
+  case " ${known_agents[*]} " in *" $a "*) ;; *) echo "Unknown agent: $a (known: ${known_agents[*]})" >&2; exit 64 ;; esac
 done
 [ -n "$revision" ] || revision="$(git -C "$here/.." rev-parse HEAD)"
 [[ "$revision" =~ ^[0-9a-f]{7,40}$ ]] || { echo "Not a commit id: $revision" >&2; exit 64; }
@@ -317,13 +318,19 @@ check_rulesync() { # agent
   t="$(scratch)" || { echo "no scratch folder"; return 1; }
   mkdir -p "$t/proj/.rulesync/rules" "$t/home"
   printf -- '---\nroot: true\ntargets: ["*"]\n---\nrule-agent-check\n' >"$t/proj/.rulesync/rules/overview.md"
-  local target output="$t/proj"
+  local target reason=""
   target="$(rulesync_targets "$1")"
-  if [ "$target" = agentsmd ]; then output="$t/proj/AGENTS.md"; fi
-  (cd "$t/proj" && HOME="$t/home" with_timeout rulesync generate --targets "$target" --features rules >/dev/null 2>&1) \
-    && grep -rqs --exclude-dir=.rulesync rule-agent-check "$output" \
-    || { rm -rf "$t"; echo "rulesync did not render a rule for $(rulesync_targets "$1")"; return 1; }
+  if ! (cd "$t/proj" && HOME="$t/home" with_timeout rulesync generate --targets "$target" --features rules >/dev/null 2>&1); then
+    reason="rulesync generate failed for $target"
+  elif [ "$target" = agentsmd ]; then
+    # The shared root rule must be in the file the agent reads.
+    grep -qxF 'rule-agent-check' "$t/proj/AGENTS.md" 2>/dev/null \
+      || reason="rulesync did not render the complete rule in AGENTS.md for $1"
+  elif ! grep -rqs --exclude-dir=.rulesync rule-agent-check "$t/proj"; then
+    reason="rulesync did not render a rule for $target"
+  fi
   rm -rf "$t"
+  [ -z "$reason" ] || { echo "$reason"; return 1; }
 }
 
 # The task skills (replace-list rows X02 to X04): each skill folder of the

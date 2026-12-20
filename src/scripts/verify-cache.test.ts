@@ -18,6 +18,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 // failed step is never cached; each run lands in .metrics/gate-timings.jsonl.
 
 const SCRIPT = resolve(import.meta.dirname, "..", "..", "scripts", "verify.sh");
+const SHARD_CACHE_CASE_TIMEOUT_MS = 60_000;
 const INSTALLED_PAYLOAD_CHECK = 'test "$(cat node_modules/fixture-leaf/payload)" = baseline';
 const INSTALLED_COUNT_SCRIPT = `echo run >> "$COUNT_FILE"\n${INSTALLED_PAYLOAD_CHECK}\n`;
 const roots: string[] = [];
@@ -45,6 +46,7 @@ function scratchRepo(stepCommand = "bash count.sh", childEnv = gitEnv) {
   roots.push(repo);
   mkdirSync(join(repo, "scripts"));
   copyFileSync(SCRIPT, join(repo, "scripts", "verify.sh"));
+  copyFileSync(resolve(dirname(SCRIPT), "verify-test-shards.sh"), join(repo, "scripts", "verify-test-shards.sh"));
   writeFileSync(join(repo, ".gitignore"), ".metrics/\n");
   writeFileSync(join(repo, "a.txt"), "one\n");
   writeFileSync(join(repo, "count.sh"), 'echo run >> "$COUNT_FILE"\n');
@@ -68,10 +70,87 @@ function scratchRepo(stepCommand = "bash count.sh", childEnv = gitEnv) {
       return 0;
     }
   };
-  return { repo, run, runs };
+  return { repo, run, runs, git };
 }
 
 describe("scripts/verify.sh cache", () => {
+  it.each([
+    ["runtime", "src/mcp/mcp-git-install.test.ts", "src/mcp/mcp-git.ts", "docs/outside.md"],
+    [
+      "skill-tools",
+      "src/skills/watch-issues.test.ts",
+      "skill-plugins/workflow/watch-issues/scripts/watch-pass.sh",
+      "src/mcp/outside.ts",
+    ],
+    [
+      "supervisor",
+      "src/plugins/lifecycle-observation-supervisor.test.ts",
+      "src/plugins/lifecycle-observation-supervisor-fixture.mjs",
+      "src/plugins/outside.ts",
+    ],
+  ])(
+    "only reuses the %s shard for the same qualified inputs",
+    (shard, test, input, outside) => {
+      const { repo, run, git } = scratchRepo();
+      const env = {
+        AGENTBREW_GATE_CI_IMAGE: "fixture-image",
+        GITHUB_ACTIONS: "true",
+        RUNNER_ENVIRONMENT: "github-hosted",
+        PATH: `${join(repo, "node_modules/.bin")}:${process.env.PATH}`,
+      };
+      const step = `test-${shard}`;
+      const write = (path: string, contents: string) => {
+        mkdirSync(dirname(join(repo, path)), { recursive: true });
+        writeFileSync(join(repo, path), contents);
+      };
+      const commit = (...paths: string[]) => {
+        git("add", "--", ...paths);
+        git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "fixture update");
+      };
+      const check = (cached: boolean, overrides = {}) => {
+        const result = run({ ...env, ...overrides });
+        expect(result.status, result.stderr).toBe(0);
+        expect(result.stdout).toContain(`${step}: ${cached ? "cached" : "ok"}`);
+      };
+
+      write("node_modules/vitest/vitest.mjs", 'console.log("fixture vitest");\n');
+      mkdirSync(join(repo, "node_modules/.bin"), { recursive: true });
+      const npm = join(repo, "node_modules/.bin/npm");
+      writeFileSync(npm, "#!/bin/sh\necho fixture-npm-1\n", { mode: 0o755 });
+      write(".gitignore", ".metrics/\nnode_modules/\n");
+      write("plan.txt", `${step} bash scripts/verify-test-shards.sh ${shard}\n`);
+      for (const path of [test, input, "package-lock.json", "vitest.config.ts"]) write(path, "initial\n");
+      commit(
+        ".gitignore",
+        "plan.txt",
+        "scripts/verify-test-shards.sh",
+        test,
+        input,
+        "package-lock.json",
+        "vitest.config.ts",
+      );
+      check(false);
+      check(true);
+      write(outside, "outside\n");
+      commit(outside);
+      check(true);
+      write(input, "dirty\n");
+      check(false);
+      for (const path of [input, test, "package-lock.json", "vitest.config.ts"]) {
+        write(path, "changed\n");
+        commit(path);
+        check(false);
+      }
+      check(true);
+      writeFileSync(npm, "#!/bin/sh\necho fixture-npm-2\n");
+      check(false);
+      check(false, { AGENTBREW_GATE_CI_IMAGE: "other-image" });
+      check(false, { AGENTBREW_GATE_CI_IMAGE: "" });
+      check(false, { NO_CACHE: "1" });
+    },
+    SHARD_CACHE_CASE_TIMEOUT_MS,
+  );
+
   it("skips a step whose inputs did not change", () => {
     const { run, runs } = scratchRepo();
     expect(run().status).toBe(0);

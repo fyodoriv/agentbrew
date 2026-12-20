@@ -89,18 +89,16 @@ jobs:
           if [ -z "${ImageOS:-}" ] || [ -z "${ImageVersion:-}" ] || [ -z "${RUNNER_ARCH:-}" ]; then
             exit 0
           fi
-          printf 'scope=gate-%s-%s-%s\n' "$ImageOS" "$ImageVersion" "$RUNNER_ARCH" >> "$GITHUB_OUTPUT"
+          printf 'scope=gate-main-v1-%s-%s-%s\n' "$ImageOS" "$ImageVersion" "$RUNNER_ARCH" >> "$GITHUB_OUTPUT"
 
       - name: Restore the gate step cache
-        # scripts/verify.sh skips a step whose inputs passed before, like nx.
-        # A cache entry cannot be changed, so each run saves a new one and
-        # restores the newest. A pull request reads its own entries and
-        # main's; it cannot write to main's.
+        # This namespace is written by main only.
+        id: gate-cache
         if: steps.gate-image.outputs.scope != ''
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/gate-cache
-          key: ${{ steps.gate-image.outputs.scope }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: ${{ steps.gate-image.outputs.scope }}-lookup
           restore-keys: |
             ${{ steps.gate-image.outputs.scope }}-
 
@@ -112,7 +110,25 @@ jobs:
 
       - name: Linux gate with hook fixtures running alongside
         timeout-minutes: 40
+        env:
+          AGENTBREW_GATE_CI_IMAGE: ${{ steps.gate-image.outputs.scope }}
         run: npm run verify -- --without-hook-fixtures
+
+      - name: Identify the passing gate cache snapshot
+        id: gate-snapshot
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && steps.gate-image.outputs.scope != ''
+        working-directory: ${{ runner.temp }}/gate-cache
+        run: |
+          set -o pipefail
+          digest=$(find . -type f -print | LC_ALL=C sort | sha256sum)
+          printf 'digest=%s\n' "${digest%% *}" >> "$GITHUB_OUTPUT"
+
+      - name: Save the gate step cache from main
+        if: steps.gate-snapshot.outputs.digest != '' && steps.gate-cache.outputs.cache-matched-key != format('{0}-{1}', steps.gate-image.outputs.scope, steps.gate-snapshot.outputs.digest)
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/gate-cache
+          key: ${{ steps.gate-image.outputs.scope }}-${{ steps.gate-snapshot.outputs.digest }}
 
       - name: Record an interrupted gate step
         if: always() && env.AGENTBREW_GATE_TRACE != ''

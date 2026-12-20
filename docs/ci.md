@@ -209,8 +209,21 @@ restore and save are skipped.
 The source-only artifact and task-stability lints can reuse a pass across an
 unrelated docs change. The artifact lint checks for a root artifact before
 using a cached pass. The task lint checks the queue and allowlist and declines
-cache reuse for untracked ignored inputs or unresolved file types. Tools that
-read the installed dependency graph keep their current cache policy.
+cache reuse for untracked ignored inputs or unresolved file types.
+
+The Linux gate can reuse passing results for the runtime, skill-tool and
+supervisor test shards in `scripts/verify-test-shards.sh`. Their keys include
+the reviewed inputs, test configuration and setup, lockfile, tool versions
+and runner image. The workflow enables reuse after a fresh `npm ci`. Local
+and macOS gates run these shards fresh. The `test-all` step runs the remaining
+tests every time, including new tests and tests with unresolved inputs such as
+repository history, built artifacts or live services. When a scoped suite adds
+an input, add its path to the shard and extend its invalidation test. Move the
+suite back to `test-all` if its inputs cannot be bounded.
+
+PR jobs restore the shared snapshot from `main`. Only successful `main` jobs
+save it. The save key uses the runner image and a digest of the pass marker
+names. A run that restores the same marker set skips the save.
 
 Hosted CI allows 40 minutes for the verification step and 45 minutes for the
 job. Open the run's `gate-log-<runner>-attempt-<number>` artifact to see UTC

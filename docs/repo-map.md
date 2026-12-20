@@ -198,6 +198,11 @@ in these homes, as it does for terminal Codex. It updates the package argument a
 use formats other than Codex TOML. Rules update the managed section in
 `AGENTS.md`. The deployment manifest records the skill links agentbrew adds.
 
+The `orca-bundled` catalog source delegates to the local Orca CLI through
+`src/catalog/orca-skills.ts`. Orca owns those skill folders and links.
+Skills sync asks Orca to update existing copies. Git source pulls and
+Agentbrew's link manifest do not manage them.
+
 Commands deploy as explicit native `agentbrew-command-<name>` skills under
 `~/.codex/skills/`; legacy clients also get `~/.codex/prompts/*.md`. The prompt transform keeps `description`, `argument-hint`, `$ARGUMENTS`,
 and positional placeholders. It removes Claude-only frontmatter. Codex custom

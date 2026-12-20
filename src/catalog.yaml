@@ -300,11 +300,29 @@ skills:
     rationale: "Every project benefits from an Agentfile. Agents should create one when entering a repo without one."
 
   - name: agent-browser
-    description: "Browser automation CLI — navigate, snapshot, interact, screenshot, diff, auth. Replaces Playwright MCP."
+    description: "Browser automation CLI for sessions outside Orca. Navigate, interact, inspect pages and take screenshots."
     source: vercel-labs/agent-browser
     category: browser
     recommended: true
     rationale: "Web interaction is a universal need. Screenshots, forms, navigation."
+
+  - name: orca-cli
+    description: "Operate Orca worktrees, terminals and the embedded browser. Uses the guide bundled with the installed Orca CLI."
+    source: orca-bundled
+    category: browser
+    recommended: false
+
+  - name: orca-computer-use
+    description: "Drive native apps through Orca when a CLI or API cannot do the job. Uses the guide bundled with the installed Orca CLI."
+    source: orca-bundled
+    category: productivity
+    recommended: false
+
+  - name: orchestration
+    description: "Coordinate Orca worker agents. Uses the guide bundled with the installed Orca CLI."
+    source: orca-bundled
+    category: productivity
+    recommended: false
 
   - name: tutor-setup
     description: >

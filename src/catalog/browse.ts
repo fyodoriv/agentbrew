@@ -1,8 +1,10 @@
+import { existsSync } from "node:fs";
 import chalk from "chalk";
 import { getStateSources } from "../agentfile.js";
 import { loadAgentDefinitions } from "../core/agents.js";
 import { showSources } from "../sources.js";
 import { loadState } from "../state.js";
+import { ORCA_SKILL_SOURCE, orcaSkillPath } from "./orca-skills.js";
 import type {
   Catalog,
   CatalogClaudePlugin,
@@ -41,7 +43,8 @@ function collectFilteredSkills(
     installedBySource.get(sourceUrl)?.has(skillName) ?? false;
   const builtinDisplay: DisplaySkill[] = catalog.skills.map((s) => ({
     ...s,
-    installed: isBuiltinInstalled(s.name, s.source),
+    installed:
+      s.source === ORCA_SKILL_SOURCE ? existsSync(orcaSkillPath(s.name)) : isBuiltinInstalled(s.name, s.source),
   }));
   const skills = [...builtinDisplay, ...uniqueSourceSkills].filter((s) => isVisibleByDeprecation(s, includeDeprecated));
   if (search) {

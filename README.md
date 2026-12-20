@@ -232,6 +232,7 @@ Use `agentbrew install quota-sprint` to enable `/quota-sprint owner/repo` for a 
 ```bash
 agentbrew install debug                   # skill from the catalog (every agent)
 agentbrew install modern-web-guidance     # browser compatibility, modernization, and Chrome extensions
+agentbrew install orca-cli                # guide bundled with your installed Orca CLI
 agentbrew install context7                # live library docs MCP (recommended, all agents)
 agentbrew install sourcegraph             # enterprise code search MCP (token + instance URL)
 agentbrew install storybook-screenshot    # catalog CLI command + package binary
@@ -257,6 +258,15 @@ agentbrew catalog --cli --search review   # search CLI tools
 agentbrew skills coverage --builtins      # require in-repo skill eval coverage
 agentbrew skills validate                 # check SKILL.md frontmatter and body (exit 1 on errors)
 ```
+
+The opt-in `orca-cli`, `orca-computer-use` and `orchestration` catalog skills
+come from the installed Orca CLI. Install Orca first, then install the
+skills you want. Use `--local` for the current project's `.agents/skills`.
+Orca writes the shared copies and links for the agents it detects.
+`agentbrew sync --only skills` asks Orca to refresh existing bundled copies
+for your user and current project. Orca keeps customized copies and reports
+skips. To inspect a skip or verify the match, run
+`orca skills update --all --dry-run`. Add `--local` for project copies.
 
 If a catalog install reports that setup is missing, it exits with status 1. Run `agentbrew init` before you retry. If any item of `install --recommended` fails, the run names the failed items instead of printing `✓ Recommended setup complete.`, and it exits with status 1. A catalog CLI tool whose command folder is missing also exits with status 1. If a rule install reports that shared rules are missing, run `agentbrew rules init` first.
 

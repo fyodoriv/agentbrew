@@ -6,30 +6,31 @@ import { logSkipped } from "../core/logger.js";
 import { loadState } from "../state.js";
 import { formatSuggestion } from "../suggest.js";
 import { getSkillSources } from "../sync/skills-sync.js";
+import { ORCA_SKILL_SOURCE, orcaSkillPath } from "./orca-skills.js";
 import type { CatalogSkill, DisplaySkill } from "./types.js";
 import { getSourceSkills, loadCatalog } from "./types.js";
 
+function readLocalSkillContent(path: string, sourceLabel: string) {
+  if (!existsSync(path)) return undefined;
+  try {
+    return { content: readFileSync(path, "utf-8"), sourceLabel };
+  } catch (e) {
+    logSkipped("catalog/show/readFileSync", e);
+    return undefined;
+  }
+}
+
 /** Find a skill's SKILL.md content from local sources. */
-function findLocalSkillContent(name: string): { content: string; sourceLabel: string; path: string } | undefined {
+function findLocalSkillContent(name: string, catalogSource: string) {
+  if (catalogSource === ORCA_SKILL_SOURCE) return readLocalSkillContent(orcaSkillPath(name), "Orca");
   const sources = getSkillSources();
   for (const source of sources) {
     const skillPaths = source.scanner(source.path);
     for (const skillPath of skillPaths) {
       const skillName = skillPath.split("/").pop();
       if (skillName !== name) continue;
-      const skillMdPath = join(skillPath, "SKILL.md");
-      if (existsSync(skillMdPath)) {
-        try {
-          return {
-            content: readFileSync(skillMdPath, "utf-8"),
-            sourceLabel: source.label,
-            path: skillMdPath,
-          };
-        } catch (e) {
-          logSkipped("catalog/show/readFileSync", e);
-          // unreadable — skip
-        }
-      }
+      const content = readLocalSkillContent(join(skillPath, "SKILL.md"), source.label);
+      if (content) return content;
     }
   }
   return undefined;
@@ -122,7 +123,7 @@ function printSkillDetail(skill: CatalogSkill | DisplaySkill, name: string): voi
   if ("rationale" in skill && skill.rationale) console.log(chalk.dim(`  Why: ${skill.rationale}`));
   if ("installed" in skill && skill.installed) console.log(chalk.green("  ✓ Installed"));
 
-  const local = findLocalSkillContent(name);
+  const local = findLocalSkillContent(name, skill.source);
   if (local) {
     console.log(chalk.dim(`\n  ─── SKILL.md (from ${local.sourceLabel}) ───\n`));
     console.log(local.content);

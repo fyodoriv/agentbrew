@@ -17,6 +17,7 @@ import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import yaml from "js-yaml";
 import { LOCAL_SKILL_DIRECTORY_ORIGIN } from "../agentfile-skill-directories.js";
 import { getSourceCacheDir } from "../catalog/index-source.js";
+import { refreshOrcaSkills } from "../catalog/orca-skills.js";
 import { recordedSkillConversion } from "../catalog/skill-conversions.js";
 import { loadCatalog } from "../catalog/types.js";
 import { filterReadsFromAgents } from "../core/agents.js";
@@ -963,6 +964,7 @@ function logSkillCopies(plan: SkillsPlan, backups: CopyBackups, dryRun: boolean,
  *  data-driven via {@link buildDeployTargets}). */
 export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>): Promise<SkillsSyncResult> {
   const { quiet, verbose, dryRun, log } = parseSyncConfig(options, ctx);
+  if (!dryRun) await syncOrcaSkills(log, quiet);
 
   // ── Read and pure diff phases ───────────────────────────────────────────
   const _state = ctx?.state ? ctx.state.load() : loadState();
@@ -1062,6 +1064,16 @@ export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>):
     skipped: skippedByTarget,
     replacedCopies: backups.replaced,
   };
+}
+
+async function syncOrcaSkills(log: Logger, quiet: boolean): Promise<void> {
+  const results = await refreshOrcaSkills();
+  if (!quiet && results.some((result) => result.changedCount)) log.log("  Refreshed bundled Orca skills.");
+  if (results.some((result) => result.leftAloneCount)) {
+    log.warn(
+      "Orca kept existing skill copies. Run `orca skills update --all --dry-run` to inspect them. Add `--local` for project copies.",
+    );
+  }
 }
 
 interface LogSyncOutputOpts {

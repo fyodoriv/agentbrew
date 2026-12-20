@@ -5,6 +5,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tempfile
@@ -83,15 +84,55 @@ def lifecycle(run, action):
     )
 
 
-def schedule(mode):
-    marker = STATE / "enabled"
-    if mode == "off":
-        marker.unlink(missing_ok=True)
-        for run in runs():
+def pause_remaining_runs():
+    pending = runs()
+    failed = []
+    for run in pending:
+        try:
             lifecycle(run, "pause")
-    command("agentbrew", "auto-sync", "quota-sprint", mode, str(STATE))
-    if mode == "on":
-        marker.touch()
+        except (OSError, subprocess.SubprocessError):
+            failed.append(run.name)
+    if pending:
+        print("Verify worker stop receipts for: " + ", ".join(run.name for run in pending))
+    if failed:
+        raise RuntimeError("Review checkpoint failures for: " + ", ".join(failed))
+
+
+def schedule_off():
+    command("agentbrew", "auto-sync", "quota-sprint", "inspect", str(STATE))
+    (STATE / "enabled").unlink(missing_ok=True)
+    pause_remaining_runs()
+    command("agentbrew", "auto-sync", "quota-sprint", "off", str(STATE))
+
+
+def watch():
+    legacy_plist = Path.home() / "Library/LaunchAgents/com.agentbrew.quota-sprint.plist"
+    if (STATE / "enabled").exists() or legacy_plist.exists():
+        sys.exit("Legacy quota schedule detected. Run schedule off with its original SPRINT_DIR first.")
+    stopping = False
+
+    def request_stop(_signum, _frame):
+        nonlocal stopping
+        stopping = True
+
+    def stop_requested():
+        return stopping
+
+    signals = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+    handlers = [(sig, signal.signal(sig, request_stop)) for sig in signals]
+    try:
+        print("Quota sprint is watching in this terminal. Press Ctrl-C to checkpoint and stop.", flush=True)
+        while not stopping:
+            next_check = time.monotonic() + 60
+            pace(False, True, stop_requested)
+            while not stopping and time.monotonic() < next_check:
+                time.sleep(min(1, max(0, next_check - time.monotonic())))
+    finally:
+        try:
+            pause_remaining_runs()
+        finally:
+            for sig, handler in handlers:
+                signal.signal(sig, handler)
 
 
 def task_run(repo, number):
@@ -109,8 +150,8 @@ def runs():
     ]
 
 
-def pace(dry, scheduled):
-    enabled = (STATE / "enabled").is_file()
+def pace(dry, scheduled, stop_requested=None):
+    enabled = stop_requested is not None or (STATE / "enabled").is_file()
     now = int(time.time())
     if not dry and not enabled:
         print("Schedule off. Launched 0 workers.")
@@ -332,7 +373,8 @@ def pace(dry, scheduled):
     if dry:
         return
     for host, (repo, selector, number) in zip(assignments, tasks):
-        if not (STATE / "enabled").exists() or time.time() >= deadlines[host] - 300:
+        admission_closed = stop_requested() if stop_requested is not None else not (STATE / "enabled").exists()
+        if admission_closed or time.time() >= deadlines[host] - 300:
             continue
         run = task_run(repo, number)
         run.mkdir(parents=True, exist_ok=False)
@@ -423,12 +465,16 @@ def allocate(limits, samples, machine_data, ranking, backlog, review):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["pace", "schedule"])
+    parser.add_argument("action", choices=["pace", "watch", "schedule"])
     parser.add_argument("mode", nargs="?", choices=["on", "off"])
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--scheduled", action="store_true")
     args = parser.parse_args()
     os.umask(0o077)
+    if args.action == "schedule" and args.mode != "off":
+        parser.error("only schedule off is supported; use watch for foreground pacing")
+    if args.action == "watch" and (args.mode or args.dry_run or args.scheduled):
+        parser.error("watch takes no arguments; use pace --dry-run to preview")
     if args.dry_run:
         pace(True, False)
         return
@@ -441,16 +487,18 @@ def main():
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             sys.exit("Another pace check is active")
-        if args.action == "schedule" and args.mode:
-            schedule(args.mode)
-        elif args.action == "pace":
-            pace(False, args.scheduled)
+        if args.action == "schedule":
+            schedule_off()
+        elif args.action == "watch":
+            watch()
         else:
-            parser.error("schedule requires on or off")
+            pace(False, args.scheduled)
 
 
 if __name__ == "__main__":
     try:
         main()
+    except RuntimeError as error:
+        sys.exit(str(error))
     except subprocess.SubprocessError:
         sys.exit("Quota check incomplete: required host or repository command failed")

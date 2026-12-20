@@ -20,6 +20,72 @@ import usage
 NOW = 1800000000
 
 
+class ForegroundWatch(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        state = patch.object(pace, "STATE", self.root)
+        state.start()
+        self.addCleanup(state.stop)
+
+    def test_signal_closes_admission_and_checkpoints_remaining_workers(self):
+        def tick(dry, scheduled, stop_requested):
+            self.assertEqual((dry, scheduled), (False, True))
+            self.assertFalse(stop_requested())
+            pace.signal.raise_signal(pace.signal.SIGTERM)
+            self.assertTrue(stop_requested())
+
+        with (
+            patch.object(pace.Path, "home", return_value=self.root),
+            patch.object(pace, "pace", side_effect=tick) as cycle,
+            patch.object(pace, "pause_remaining_runs") as checkpoint,
+            patch.object(pace, "command") as command,
+        ):
+            pace.watch()
+        cycle.assert_called_once()
+        checkpoint.assert_called_once()
+        command.assert_not_called()
+        self.assertFalse((self.root / "enabled").exists())
+
+    def test_existing_timer_blocks_foreground_watch(self):
+        legacy = self.root / "Library/LaunchAgents/com.agentbrew.quota-sprint.plist"
+        legacy.parent.mkdir(parents=True)
+        legacy.touch()
+        with (
+            patch.object(pace.Path, "home", return_value=self.root),
+            patch.object(pace, "pace") as cycle,
+            self.assertRaisesRegex(SystemExit, "Legacy quota schedule"),
+        ):
+            pace.watch()
+        cycle.assert_not_called()
+
+    def test_wrong_legacy_owner_does_not_change_state_or_checkpoint(self):
+        marker = self.root / "enabled"
+        marker.touch()
+        with (
+            patch.object(pace, "command", side_effect=RuntimeError("wrong owner")),
+            patch.object(pace, "pause_remaining_runs") as checkpoint,
+            self.assertRaisesRegex(RuntimeError, "wrong owner"),
+        ):
+            pace.schedule_off()
+        self.assertTrue(marker.is_file())
+        checkpoint.assert_not_called()
+
+    def test_failed_checkpoint_does_not_skip_other_runs(self):
+        first, second = self.root / "first", self.root / "second"
+        with (
+            patch.object(pace, "runs", return_value=[first, second]),
+            patch.object(pace, "lifecycle", side_effect=[OSError(), None]) as checkpoint,
+            self.assertRaisesRegex(RuntimeError, "first"),
+        ):
+            pace.pause_remaining_runs()
+        self.assertEqual(
+            [call.args for call in checkpoint.call_args_list],
+            [(first, "pause"), (second, "pause")],
+        )
+
+
 class Admission(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

@@ -2,10 +2,10 @@
 set -euo pipefail
 umask 077
 here=$(cd "$(dirname "$0")" && pwd)
-action=${1:?expected plan, launch, tick, broadcast, pause, resume, collect or reap}
+action=${1:?expected pace, watch, schedule, plan, launch, tick, broadcast, pause, resume, collect or reap}
 shift
-if [[ $action == pace || $action == schedule ]]; then
-  exec python3 -E -s -B "$here/pace.py" "$action" "$@"
+if [[ $action == pace || $action == watch || $action == schedule ]]; then
+  exec python3 -E -u -s -B "$here/pace.py" "$action" "$@"
 fi
 state=${SPRINT_DIR:?set SPRINT_DIR to a private directory for this sprint}
 [[ $state == /* ]] || { echo "Use an absolute SPRINT_DIR" >&2; exit 1; }

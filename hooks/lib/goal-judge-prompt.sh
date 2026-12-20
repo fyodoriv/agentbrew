@@ -57,6 +57,10 @@ contract_text() {
       print "(1 line removed by the prompt builder)"; next }
     { print }' "$1"
 }
+if [ "$#" -eq 0 ]; then
+  printf '%s\n' 'Usage: bash goal-judge-prompt.sh <contract path> <judge id> [judge dir]' >&2
+  exit 2
+fi
 if [ "${1:-}" = "--contract-text" ]; then contract_text "${2:-}"; exit 0; fi
 
 LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

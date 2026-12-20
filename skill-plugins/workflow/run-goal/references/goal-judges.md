@@ -505,6 +505,12 @@ and the exact scope the operator approved.
   that only misses a field standard is a follow-up. The overseer raises a
   score lowered by a low blocker or a follow-up. This keeps each round's
   new findings from moving the bar.
+  Start each finding with `Blocker (high):`, `Blocker (low):`, or
+  `Follow-up:`, followed by a short title on that line. Reuse the title
+  for a blocker that carries over. For a clean report, include
+  `No defects found.` on its own line. Stop warns when a report is missing
+  labels or when two consecutive full rounds each raise a new blocker.
+  Review the goal plan before spending another round after that warning.
 - Then judge the new state: with one judge under the bar, re-judge only that judge (focused re-judge, step 5); with two or more, run **all three** judges again. Judging one judge twice on one state is a re-roll and fails.
   A launch counts, not a verdict: a judge stopped before its verdict and
   launched again on the same state is a re-roll too.

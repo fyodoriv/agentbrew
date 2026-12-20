@@ -30,6 +30,8 @@
 #   J <tool_use_id> <judge> <state> <report, base64>
 #               one report per judge call, quoting the most detailed copy of
 #               its first verdict
+#   D <tool_use_id> [<blocker title, base64>]
+#               a missing label (no title) or one labelled blocker
 #   O <tool_use_id> <state> <model> <type_ok> <messaged> <prompt, base64>
 #               one per overseer call (GOAL-OVERSEER-PROMPT header)
 #   Q <tool_use_id> <judge> <score>
@@ -102,9 +104,21 @@ def f($k): "[ \t>*_-]*" + $k + "[*_]*:[*_ \t]*([^\r\n<*_][^\r\n<]*?)[*_ \t]*(?:\
 def judge_verdicts:
   [ scan("[*_]*GOAL-JUDGE-VERDICT[*_]*[ \t]*\r?\n" + f("Judge") + f("Score") + f("Cache") + f("State"))
     | map(trim | gsub("^`|`$"; "")) ];
-def judge_report_length:
+def judge_report:
   (capture("<result>(?<body>[\\s\\S]*?)</result>").body // .)
-  | split("GOAL-JUDGE-VERDICT")[0] | trim | length;
+  | split("GOAL-JUDGE-VERDICT")[0] | trim;
+def defect_rows($id):
+  judge_report | split("\n")
+  | map(gsub("\\*\\*|__"; "") | trim) as $lines
+  | [ $lines[] | capture("^(?:(?:#+|[-*+]|[0-9]+[.)])[ \\t]+)*(?<kind>blocker|follow-up)(?:[ \\t]*\\((?:high|low)\\))?[ \\t]*[:–—][ \\t]*(?<title>.*)$"; "i") ] as $labels
+  | if ($labels | length) == 0 and ($lines | any(ascii_downcase == "no defects found.") | not) then
+      ["D", $id] | @tsv
+    else
+      $labels[] | select((.kind | ascii_downcase) == "blocker")
+      | (.title | ascii_downcase | gsub("\\s+"; " ") | trim) as $title
+      | select($title != "")
+      | ["D", $id, ($title | @base64)] | @tsv
+    end;
 
 [ inputs | fromjson? ] as $all
 | ([ range(0; $all | length) as $i | $all[$i]
@@ -210,7 +224,7 @@ elif $mode == "g" then
 | (reduce ($judge_outputs[] | select(.value.verdicts | length == 1)) as $entry ({};
     $entry.value as $output
     | .[$output.id] as $report
-    | ($output.text | judge_report_length) as $length
+    | ($output.text | judge_report | length) as $length
     | if $report == null then
         .[$output.id] = {index: $entry.key, verdict: $output.verdicts[0], text: $output.text, length: $length}
       elif $output.verdicts[0] == $report.verdict and $length > $report.length then
@@ -277,7 +291,8 @@ elif $mode == "g" then
           # Keep one J row at the first verdict's position, even when a later
           # copy had more detail.
           (if $judge_reports[$id].index == $index then
-             ["J", $id, $judge, $x[3], ($judge_reports[$id].text | trim | @base64)] | @tsv
+             (["J", $id, $judge, $x[3], ($judge_reports[$id].text | trim | @base64)] | @tsv),
+             ($judge_reports[$id].text | defect_rows($id))
            else empty end)
       else empty end )
   end

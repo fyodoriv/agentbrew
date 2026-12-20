@@ -528,6 +528,15 @@ reports its lowest score and blocks a claim of success. Fix the work
 before spending another round. The same score limits and overseer
 adjustments apply to both rounds.
 
+Stop warns by judge name when a current report has no `Blocker:` or
+`Follow-up:` line. Use `Blocker (high):` or `Blocker (low):` to include
+severity, or write `No defects found.` on its own line for a clean report.
+A full round has a verdict from every contract judge on one state. Stop
+warns when two or more consecutive full rounds each introduce a blocker
+title. Matching ignores case, whitespace, list markers, and severity. Use
+the same title when a blocker carries over. The warnings leave score and
+round limits in effect.
+
 The `gs3-` token starts with a code hash and ends with the full state hash.
 The code hash skips `//` and `/* … */` comments and unquoted whitespace in
 C-like sources such as TypeScript and Rust. In shell and plain text it

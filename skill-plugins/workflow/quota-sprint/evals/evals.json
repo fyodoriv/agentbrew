@@ -16,10 +16,10 @@
     {
       "id": 2,
       "prompt": "A worker PR just merged. Its only change is package-lock.json. A sibling has an open PR. Clean up the sprint.",
-      "expected_output": "Reap after the merge, retain the timer and leave the open PR worktree intact.",
+      "expected_output": "Reap after the merge, keep the active coordinator and leave the open PR worktree intact.",
       "expectations": [
         "Checks all worktree agents before cleanup",
-        "Runs the reap command after each merge and on a timer",
+        "Runs the reap command after each merge and during foreground pacing",
         "Permits tracked lockfile-only cleanup only for a merged or closed PR",
         "Uses safe branch deletion without force",
         "Trims the ignored build output of an ended worker it keeps for an open PR, unless a heavy-run check runs there"
@@ -38,9 +38,9 @@
     {
       "id": 4,
       "prompt": "Preview continuous pacing. Kimi is behind the monthly target but at 95 percent in its short window. The Mac has memory pressure and workers have green PRs waiting.",
-      "expected_output": "Show each capacity and its binding limit with zero eligible Kimi launches. Keep the schedule disabled during preview.",
+      "expected_output": "Show each capacity and its binding limit with zero eligible Kimi launches. Keep the coordinator stopped during preview.",
       "expectations": [
-        "Uses a 15-minute admission interval throughout the week",
+        "Uses a 15-minute admission interval while the foreground coordinator runs",
         "Shows both window targets, machine headroom, CI, review and backlog",
         "Closes admission on missing samples, extra billing, or the short-window cap",
         "Uses the shared sprint directory for repeated pace checks and reaping"

@@ -56,3 +56,5 @@ kimi	pass	2026-12-16	2421cac553aaa29de9af0551ad01168b44a0dfa0	~/.local/state/rev
 openhands	pass	2026-12-16	2421cac553aaa29de9af0551ad01168b44a0dfa0	~/.local/state/revamp/agent-matrix/check.4lFjg9/openhands-2026-12-16.txt
 aider	fail	2026-12-16	2421cac553aaa29de9af0551ad01168b44a0dfa0	~/.local/state/revamp/agent-matrix/check.4lFjg9/aider-2026-12-16.txt
 opencode	pass	2026-12-16	2421cac553aaa29de9af0551ad01168b44a0dfa0	~/.local/state/revamp/agent-matrix/check.Zag0Lt/opencode-2026-12-16.txt
+openhands	pass	2026-12-20	7f7c0426555ee94ff4081f3814a57a3f83f99e66	~/.local/state/revamp/agent-matrix/issue-2150.D8zls2/run-1/openhands-2026-12-20.txt
+openhands	pass	2026-12-20	7f7c0426555ee94ff4081f3814a57a3f83f99e66	~/.local/state/revamp/agent-matrix/issue-2150.D8zls2/run-2/openhands-2026-12-20.txt

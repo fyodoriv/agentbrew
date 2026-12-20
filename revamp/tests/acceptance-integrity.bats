@@ -6390,11 +6390,47 @@ SH
   grep -qxF "revamp-tool-check: codex tasks $rev fail" "$ev"
 }
 
+@test "agent check: OpenHands skills require the SDK loader to discover a user skill" {
+  local rev ev
+  rev="$(git -C "$AGENTBREW" rev-parse HEAD)"
+  ev="$T/home/.local/state/revamp/agent-matrix/openhands-$REVAMP_TODAY.txt"
+  printf 'env\tresult\tdate\trevision\tevidence\n' >"$REVAMP_AGENT_MATRIX"
+  export REVAMP_AGENT_TOOLS="$T/tools"
+  echo skills >"$REVAMP_AGENT_TOOLS"
+  task_skill "$T/source" fixture-skill
+  mkdir -p "$T/home/.openhands/skills"
+  ln -s "$T/source/fixture-skill" "$T/home/.openhands/skills/fixture-skill"
+
+  stub openhands <<'SH'
+[ "$1" = --version ] && echo 'OpenHands CLI fixture'
+SH
+  run bash "$REAL_DIR/agent-check.sh" --revision "$rev" openhands
+  grep -qxF "revamp-tool-check: openhands skills $rev fail" "$ev"
+  grep -qxF "why: skills OpenHands skill discovery is unavailable for this launcher" "$ev"
+
+  # Use a Python launcher with a controllable SDK discovery result.
+  printf '#!%s\n' "$T/bin/python3" >"$T/bin/openhands"
+  stub python3 <<'SH'
+if [ "${2:-}" = --version ]; then echo 'OpenHands CLI fixture'; exit 0; fi
+[ "$1" = -I ] && [ "$2" = -c ] && [ "$HOME" = "$FIX/home" ] || exit 9
+exit "$SKILL_LOADER_EXIT"
+SH
+  SKILL_LOADER_EXIT=3 run bash "$REAL_DIR/agent-check.sh" --revision "$rev" openhands
+  grep -qxF "revamp-tool-check: openhands skills $rev fail" "$ev"
+  grep -qxF "why: skills OpenHands did not discover a valid user skill" "$ev"
+
+  SKILL_LOADER_EXIT=0 run bash "$REAL_DIR/agent-check.sh" --revision "$rev" openhands
+  [ "$status" -eq 0 ]
+  grep -qxF "revamp-tool-check: openhands skills $rev pass" "$ev"
+}
+
 @test "agent check: OpenHands loads shared skills and AGENTS.md and needs enabled memory" {
   local rev ev s mode
   rev="$(git -C "$AGENTBREW" rev-parse HEAD)"
   ev="$T/home/.local/state/revamp/agent-matrix/openhands-$REVAMP_TODAY.txt"
   printf 'env\tresult\tdate\trevision\tevidence\n' >"$REVAMP_AGENT_MATRIX"
+  export REVAMP_AGENT_TOOLS="$T/tools"
+  printf '%s\n' mcp guard-hooks handoff analyze rulesync >"$REVAMP_AGENT_TOOLS"
   for s in handoff analyze; do
     mkdir -p "$T/home/.agents/skills/$s"
     printf -- '---\nname: %s\ndescription: fixture\n---\nsteps\n' "$s" >"$T/home/.agents/skills/$s/SKILL.md"

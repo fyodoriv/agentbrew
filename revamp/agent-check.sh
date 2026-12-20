@@ -27,6 +27,7 @@
 #                description (Codex and OpenHands read ~/.agents/skills too)
 #   handoff,     that skill is in the agent's skills (the same source); for
 #   analyze      aider, its own `--show-prompts` holds every line of the skill
+#                OpenHands verifies handoff through its SDK user skill loader
 #   mcp          Kimi Code reports enabled global memory through its local API.
 #                Other clients show memory enabled or connected in `mcp list`.
 #                A fail names one fixed reason (command failed, timed out, no
@@ -141,6 +142,45 @@ check_aider_skill() { # skill [prompt]
   [ $# -gt 1 ] || prompt="$(aider_prompt)" || { echo "$prompt"; return 1; }
   skill_in_prompt <(printf '%s\n' "$prompt") "$ref" \
     || { echo "aider's prompt does not hold the $1 skill (list its SKILL.md under read: in ~/.aider.conf.yml)"; return 1; }
+}
+
+# The CLI uses this SDK loader when building its agent context. Use the
+# launcher's interpreter so the check sees the SDK that OpenHands runs with.
+check_openhands_handoff() {
+  local launcher interpreter argument extra rc=0
+  launcher="$(command -v openhands)"
+  read -r interpreter argument extra <"$launcher"
+  case "$interpreter" in
+    '#!/usr/bin/env') interpreter="$(command -v "$argument")"; argument="" ;;
+    '#!'*) interpreter="${interpreter#\#!}" ;;
+    *) interpreter="" ;;
+  esac
+  if [[ ! "${interpreter##*/}" =~ ^python([0-9]+(\.[0-9]+)?)?$ || ! -x "$interpreter" || -n "$argument$extra" ]]; then
+    echo "OpenHands skill discovery is unavailable for this launcher"; return 1
+  fi
+
+  # Suppress SDK output, which can contain local paths and skill content.
+  HOME="$HOME_DIR" with_timeout "$interpreter" -I -c '
+from pathlib import Path
+
+from openhands.sdk.skills import load_user_skills
+
+sources = {
+    Path.home() / directory / "skills" / "handoff" / "SKILL.md"
+    for directory in (".agents", ".openhands")
+}
+for skill in load_user_skills():
+    if skill.name == "handoff" and skill.description and skill.source and Path(skill.source) in sources:
+        raise SystemExit(0)
+raise SystemExit(3)
+' >/dev/null 2>&1 || rc=$?
+  case "$rc" in
+    0) return 0 ;;
+    3) echo "OpenHands did not discover the handoff skill" ;;
+    142) echo "OpenHands user skill loader timed out after ${CHECK_TIMEOUT}s" ;;
+    *) echo "OpenHands user skill loader failed with exit $rc" ;;
+  esac
+  return 1
 }
 
 # aider 0.86 has no MCP client (agentbrew#2155). Ask aider itself, so a release
@@ -312,6 +352,9 @@ check_tool() { # agent tool
     mcp) check_mcp "$1" ;;
     guard-hooks) check_guard "$1" ;;
     rulesync) check_rulesync "$1" ;;
+    handoff)
+      if [ "$1" = openhands ]; then check_openhands_handoff; else check_skill_named "$1" "$2"; fi
+      ;;
     *) check_skill_named "$1" "$2" ;;
   esac
 }

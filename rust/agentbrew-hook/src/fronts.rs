@@ -1094,7 +1094,7 @@ pub const FRONTS: &[Front] = &[
     front!("no-git-add-all", no_git_add_all, ["git-staging.py"]),
     front!("no-home-crawl", no_home_crawl, ["no-home-crawl.py"]),
     front!("no-shell-xtrace", no_shell_xtrace),
-    front!("owner-review-pr-needs-ask", owner_review_pr_needs_ask, ["shell-code-only.pl"]),
+    front!("owner-review-pr-needs-ask", owner_review_pr_needs_ask, ["gh-pr-body-from-command.sh", "shell-code-only.pl"]),
     front!("pending-internal-work-needs-ticket", pending_internal_work_needs_ticket),
     front!("perf-task-review", perf_task_review),
     front!("poll-loop-hint", poll_loop_hint, ["ci-watch-fail-fast.sh", "shell-code-only.pl"]),

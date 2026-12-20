@@ -278,7 +278,8 @@ Hooks that check `gh pr` commands use `hooks/lib/gh-pr-body-from-command.sh`.
 prefixes). An `echo` or a Python string that mentions `gh pr create` does not
 match. Every `gh-pr-*` hook reads the body through this file; do not copy a
 `--body-file` parser into a hook. `gh_pr_body_file` finds a readable
-`--body-file` (quoted, unquoted, or `=`). `gh_pr_body_or_file` returns that
+`--body-file` or `-F` (quoted, unquoted, or `=`). It resolves `$TMPDIR/` and
+`$HOME/` outside single quotes and `~/` in unquoted paths. `gh_pr_body_or_file` returns that
 file, else the inline `--body` with `\n` expanded. `gh_pr_body_text` returns
 the file, else the raw inline body. For a multi-line `--body`, both can
 fall back to the whole command.
@@ -306,7 +307,7 @@ preserve literal text, so `--body '$BODY'` still gets checked.
 | Verdict | Exit / stdout / stderr |
 |---|---|
 | Allow | Exit `0` with empty stdout. |
-| Warn | Exit `0` and print a concise warning to stderr. |
+| Warn | Exit `0`. Send the hint as context on supported events. Keep stderr for diagnostics. |
 | Block | Exit `2` and print a concise, actionable explanation to stderr. |
 | Mutate | Exit `0` with agent-supported rewrite JSON on stdout. Only use on events whose host supports mutation. |
 
@@ -328,12 +329,20 @@ script can emit its declared verdict: `block` needs `verdict_block` or a
 Blocking messages must tell the agent exactly how to retry successfully. Do not
 print secrets, full environment dumps, or unrelated transcript contents.
 
-A `warn` hook on `UserPromptSubmit` can add context instead of a stderr line.
-It prints `{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"…"}}`
-on stdout and exits `0`. Claude Code ignores a top-level `additionalContext`.
-A `PreToolUse` hint works the same way with `"hookEventName":"PreToolUse"`
-and no `permissionDecision`, so the call still runs; `poll-loop-hint` does
-this. Claude Code does not show the agent stderr from a hook that exits `0`.
+Claude Code hides stderr from the agent when a hook exits `0`.
+Set `HOOK_EVENT_NAME` from the input before calling `verdict_warn`.
+For `PreToolUse`, `PostToolUse`, `UserPromptSubmit` and `SessionStart`,
+the helper also writes a JSON object like this to stdout:
+
+```json
+{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"[hook example WARN] Check the edit."}}
+```
+
+The event name must match the input. The warning leaves permission decisions
+to the host. Keep stdout empty on `Stop` because
+[adding context continues the turn](https://code.claude.com/docs/en/hooks#stop-decision-control).
+For missing or unsupported events, or if JSON encoding fails, the warning
+still reaches stderr and the helper attempts to log the decision.
 
 ## Decision log
 
@@ -1099,6 +1108,9 @@ or edited with `gh pr create` or `gh pr edit` and marked for the owner's
 review ("needs owner review", "owner should review", "do not merge without
 the owner", "owner's review"). Only a command that runs `gh` counts; text
 inside quotes or a heredoc body (test fixtures, `printf` strings) does not.
+The hook checks titles and inline text in the command. It also uses the
+shared body reader for `-F`, `--body-file` and
+`--body "$(cat body.md)"`. The file must still be readable at Stop.
 A PR that `gh pr view` reports as merged is skipped. Each other one must be
 put to the owner before the
 session stops: an `AskUserQuestion` call that names it (`#12` or

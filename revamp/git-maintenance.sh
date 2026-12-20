@@ -12,7 +12,8 @@ git_maintenance_registrations_ok || exit "$?"
 git_timers_off || exit "$?"
 
 for repo in "${TOOL_REPOS[@]}"; do
-  git -C "$repo" maintenance run --task=commit-graph --task=pack-refs
+  GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL= \
+    git -C "$repo" maintenance run --task=commit-graph --task=pack-refs
 done
 
 umask 077

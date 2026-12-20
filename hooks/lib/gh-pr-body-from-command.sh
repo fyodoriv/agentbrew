@@ -103,11 +103,14 @@ gh_pr_body_file() {
   fi
   local word="(\"[^\"]*\"|'[^']*'|[^[:space:];|&()<>\"']+)"
   # Stay within the PR command. A later grep -F takes a pattern, not a body.
-  local prefix="gh[[:blank:]]+pr[[:blank:]]+(create|edit)([[:blank:]]+$word+)*[[:blank:]]+"
+  # gh global flags (-R X, --repo X, --repo=X) may sit between gh and pr.
+  local gflag="(-R[[:blank:]]+$word|--[A-Za-z][A-Za-z-]*(=$word|[[:blank:]]+$word)?)"
+  local prefix="gh([[:blank:]]+$gflag)*[[:blank:]]+pr[[:blank:]]+(create|edit)([[:blank:]]+$word+)*[[:blank:]]+"
   local flag="${prefix}(--body-file(=|[[:blank:]]+)|-F=?[[:blank:]]*)$word([[:space:];|&)<>]|$)"
   command="${command//\\$'\n'/}"
   [[ "$command" =~ $flag ]] || return 1
-  file="${BASH_REMATCH[6]}"
+  # The file word is the group before the closing delimiter group.
+  file="${BASH_REMATCH[${#BASH_REMATCH[@]}-2]}"
   case "$file" in
     \'*\') file="${file:1:${#file}-2}" ;;
     *)

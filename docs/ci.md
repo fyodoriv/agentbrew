@@ -231,6 +231,13 @@ timestamps and outcomes for each gate step. If a step was interrupted, its
 end row gives the time the runner recorded the interruption. A runner that
 stops or uses the full job budget may be unable to upload the trace.
 
+Run `bash scripts/count-macos-gate-overruns.sh` to count recent macOS nightly
+runs with a verification job over 40 minutes that has no trace for its
+attempt. Set `SINCE=YYYY-MM-DD` to choose a start date. The counter lists
+jobs once per run and requests artifacts only for runs with a long job.
+[PR #1371](https://github.com/fyodoriv/agentbrew/pull/1371) records the
+frozen comparison and the historical cohort from before the nightly split.
+
 To check timeout reporting, dispatch `macos-nightly.yml` on a branch with
 `gate_timeout_probe` enabled (`gh workflow run macos-nightly.yml --ref <branch> -f gate_timeout_probe=true`). The macOS probe should fail at its one-minute step limit and upload
 the trace under a separate check name.

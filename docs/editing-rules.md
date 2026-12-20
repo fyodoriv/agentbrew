@@ -128,8 +128,9 @@ working checkout. Hosted CI checks its own checkout of the change.
 - **Repo checkup**: its speed step is the speed review of
   [`docs/agent-perf.md`](agent-perf.md).
 - **Fast gate order**: `git diff --check "$base"` runs first, then
-  the task lints (`@tasks-md/lint` runs only while a `TASKS.md` exists), before
-  the later checks.
+  the task lints, then the remaining checks. The file lint runs only when
+  `TASKS.md` exists. See [Task queues](shared-rules.md#task-queues) for the
+  command.
 - **`src/cli.test.ts` timeout under load**: re-run that file first, before you
   look for another cause.
 - **`jks-js` stub**: it stays until upstream fixes the `node-forge` dependency.

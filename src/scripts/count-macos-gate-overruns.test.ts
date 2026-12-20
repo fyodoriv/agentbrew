@@ -4,24 +4,22 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, it } from "vitest";
 
-it("queries artifacts only for long runs and counts an uploaded trace for the macOS attempt after it expires", () => {
+it("counts missing macOS traces across 50 runs with at most 60 API calls", () => {
   const scratch = mkdtempSync(join(tmpdir(), "gate-attempts-"));
   const apiCalls = join(scratch, "calls");
   const gh = String.raw`#!/bin/bash
 set -euo pipefail
 for arg in "$@"; do query="$arg"; done
 if [ "$1" = run ] && [ "$2" = list ]; then
-  jq -r "$query" <<'JSON'
-[{"databaseId":1},{"databaseId":2},{"databaseId":3},{"databaseId":4}]
-JSON
+  jq -nr "[range(1; 51) | {databaseId: .}] | $query"
   exit
 fi
 
 [ "$1" = api ]
 printf '%s\n' "$2" >> "$FIXTURE_CALLS"
 case "$2" in
-  */1/jobs\?*) end="2026-11-25T01:20:00Z" ;;
-  */jobs\?*) end="2026-11-25T01:50:00Z" ;;
+  */[234]/jobs\?*) end="2026-11-25T01:50:00Z" ;;
+  */jobs\?*) end="2026-11-25T01:20:00Z" ;;
   */2/artifacts\?*) name=gate-log-ubuntu-latest-attempt-2 ;;
   */3/artifacts\?*) name=gate-log-macos-latest-attempt-1 ;;
   */4/artifacts\?*) name=gate-log-macos-latest-attempt-2 ;;
@@ -44,7 +42,8 @@ fi
 
     expect(result).toBe("2\n");
     const calls = readFileSync(apiCalls, "utf-8").trim().split("\n");
-    expect(calls).toHaveLength(7);
+    expect(calls.filter((call) => call.includes("/jobs?"))).toHaveLength(50);
+    expect(calls.length).toBeLessThanOrEqual(60);
     expect(calls.filter((call) => call.includes("/artifacts?")).map((call) => call.split("/")[5])).toEqual([
       "2",
       "3",

@@ -30,7 +30,7 @@ if [ -z "${1:-}" ]; then
   exit 2
 fi
 
-LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 CONTRACT="${1:-}"
 SRC="${2:-}"
 JUDGE_DIR="${RUN_GOAL_JUDGE_DIR:-$HOME/.config/agentbrew/goal-judges}"

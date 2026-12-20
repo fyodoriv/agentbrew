@@ -642,6 +642,13 @@ bracketed reason keeps the judge check active. A reason that reports
 one completed step and states what remains can still mark the goal incomplete.
 Procedure: `skill-plugins/workflow/run-goal/references/goal-judges.md`.
 
+`RUN_GOAL_JUDGE_VENDORS=2` requires a Claude panel with exactly one
+[personal ChatGPT judge](../skill-plugins/workflow/run-goal/references/goal-judges.md#personal-chatgpt-judge-for-a-public-patch).
+Stop checks the exact foreground call to the deployed `goal-judge-hosted.sh`
+and its quoted prompt. Direct Codex calls and model names cannot establish
+a second vendor. The vendor setting is part of the session panel cache key.
+The default of 1 keeps ordinary panels unchanged.
+
 **Mixed panel trial (#1408).** On an approved public diff, compare the
 methodology judge's bias control score with the Claude-only baseline of
 6/10. Aim for at least 8/10 and a hosted response in under five minutes.

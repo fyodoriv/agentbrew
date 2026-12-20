@@ -76,9 +76,9 @@ Something breaks silently: nobody notices until a tool stops working.
   `/offline --dry-run` to inventory first. Missing controls or incomplete
   evidence produce `NOT SAFE`, never a shutdown guarantee.
 - **Judged goals.** With `run-goal` installed, the Stop hook `goal-judges-before-stop`
-  ends the goal as met only after three fresh judge agents on three other
-  model families score the work 8/10 or more, and an overseer agent checks
-  each judge. Write `Goal result: not met (<why>)` to stop honestly instead.
+  requires a fresh panel across model families and an overseer review.
+  Owners can opt in to a [personal ChatGPT judge for a public patch](skill-plugins/workflow/run-goal/references/goal-judges.md#personal-chatgpt-judge-for-a-public-patch).
+  This sends only the approved review text and patch to OpenAI. Write `Goal result: not met (<why>)` to stop honestly instead.
   Follow-up edits after the goal ends as met do not reopen the judging.
   How to run a round: [goal-judges.md](skill-plugins/workflow/run-goal/references/goal-judges.md).
 - **Orca workers by default.** Inside the Orca multi-agent IDE, every

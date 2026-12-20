@@ -754,7 +754,7 @@ configuration.
 
 When memory is enabled, `agentbrew sync` adds it to the global MCP configuration
 for detected OpenHands and Kimi Code (`kimi-cli`) installations.
-[S22](revamp/STORIES.md#seven-agent-check) checks `openhands mcp list` and
+[S22](revamp/STORIES.md#required-agents) checks `openhands mcp list` and
 Kimi Code’s local API for an enabled `memory` entry.
 
 A background scheduler (LaunchAgent / systemd / cron) runs `agentbrew fix` every 30 minutes. If an agent update or manual edit breaks your config, it auto-repairs. The same tick does these MCP checks:

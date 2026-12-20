@@ -96,7 +96,8 @@ if [[ "$COMMAND" =~ $literal_push ]]; then
   # The guard inspects these arguments in check-only mode. Keep the same
   # two-second decision deadline as the tokenizer.
   IFS= read -r -t 2 decision < <(
-    if /bin/bash -p "$__HOOK_LIB_DIR/git" --agentbrew-check-only git -C "$CWD" "${push_words[@]:1}" >/dev/null 2>&1; then
+    exec 2>/dev/null
+    if /bin/bash -p "$__HOOK_LIB_DIR/git" --agentbrew-check-only git -C "$CWD" "${push_words[@]:1}" >/dev/null; then
       printf 'allow\n'
     else
       printf 'block\n'

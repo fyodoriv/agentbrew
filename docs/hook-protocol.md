@@ -819,6 +819,10 @@ destinations against the exact branch names `main`, `master` and `develop`.
 A feature branch such as `fix/main-docs` can still be pushed with `--force`.
 The Bash hook evaluates each push command on its own, even when the shell
 input also checks out `main` or mentions a push in a commit message.
+For a plain `git push` with literal arguments, the Bash hook passes those
+arguments directly to the wrapper in check-only mode. Quoted arguments,
+shell syntax, and Git options before `push` use the shared tokenizer.
+Both paths only check the destination.
 The guards recognize `--force`, `--force-with-lease` and grouped flags such as `-uf`.
 A leading `+` forces only that refspec. For example, `+HEAD:main` is
 blocked, while `+main:topic` targets the feature branch. For a forced

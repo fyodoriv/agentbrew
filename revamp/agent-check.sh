@@ -24,7 +24,8 @@
 # Each tool is checked where the agent itself reads it:
 #   skills       the agent lists its skills (Orca: `orca skills installed`),
 #                or a skills folder it reads holds skills with a name and a
-#                description (Codex and OpenHands read ~/.agents/skills too)
+#                description (Codex reads ~/.agents/skills too). OpenHands
+#                must discover a valid user SKILL.md through its own SDK.
 #   handoff,     that skill is in the agent's skills (the same source); for
 #   analyze      OpenHands, its SKILL.md front matter also passes the strict
 #                AgentSkills rules its CLI loader enforces; for aider, its own
@@ -285,6 +286,44 @@ check_aider_skill() { # skill [prompt]
     || { echo "aider's prompt does not hold the $1 skill (list its SKILL.md under read: in ~/.aider.conf.yml)"; return 1; }
 }
 
+# Use the launcher's interpreter to query the same SDK that OpenHands uses
+# for user skills. The SDK output can contain local paths, so keep it private.
+check_openhands_skills() {
+  local launcher interpreter argument extra rc=0
+  launcher="$(command -v openhands)"
+  read -r interpreter argument extra <"$launcher"
+  case "$interpreter" in
+    '#!/usr/bin/env') interpreter="$(command -v "$argument")"; argument="" ;;
+    '#!'*) interpreter="${interpreter#\#!}" ;;
+    *) interpreter="" ;;
+  esac
+  if [[ ! "${interpreter##*/}" =~ ^python([0-9]+(\.[0-9]+)?)?$ || ! -x "$interpreter" || -n "$argument$extra" ]]; then
+    echo "OpenHands skill discovery is unavailable for this launcher"; return 1
+  fi
+
+  HOME="$HOME_DIR" with_timeout "$interpreter" -I -c '
+from pathlib import Path
+
+from openhands.sdk.skills import load_user_skills
+
+roots = {Path.home() / config / "skills" for config in (".agents", ".openhands")}
+for skill in load_user_skills():
+    if not (skill.is_agentskills_format and skill.name and skill.description and skill.source):
+        continue
+    source = Path(skill.source)
+    if source.name == "SKILL.md" and source.parent.parent in roots:
+        raise SystemExit(0)
+raise SystemExit(3)
+' >/dev/null 2>&1 || rc=$?
+  case "$rc" in
+    0) return 0 ;;
+    3) echo "OpenHands did not discover a valid user skill" ;;
+    142) echo "OpenHands user skill loader timed out after ${CHECK_TIMEOUT}s" ;;
+    *) echo "OpenHands user skill loader failed with exit $rc" ;;
+  esac
+  return 1
+}
+
 # aider 0.86 has no MCP client (agentbrew#2155). Ask aider itself, so a release
 # that adds one shows up here instead of staying hidden behind a fixed reason.
 check_aider_mcp() {
@@ -336,6 +375,7 @@ check_skills() { # agent
       out="$(run_cmd orca skills installed)" || { echo "orca skills installed failed"; return 1; }
       grep -qE '^[A-Za-z0-9_.:-]+ \(' <<<"$out" || { echo "orca lists no skills"; return 1; }
       ;;
+    openhands) check_openhands_skills ;;
     aider)
       [ -r "$HOME_DIR/.aider.conf.yml" ] || { echo "no ~/.aider.conf.yml, so aider does not read AGENTS.md"; return 1; }
       grep -qE 'AGENTS\.md' "$HOME_DIR/.aider.conf.yml" || { echo "~/.aider.conf.yml does not read AGENTS.md"; return 1; }

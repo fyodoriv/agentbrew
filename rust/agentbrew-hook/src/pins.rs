@@ -43,7 +43,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("checks/no-commit-no-verify.sh", 0x988370351aad215b),
     ("checks/no-cross-workspace-publish.sh", 0x2804f5b098ed1c31),
     ("checks/no-destructive-commands.sh", 0x826522d1bc4cdb87),
-    ("checks/no-force-push-protected.sh", 0xdef2f94c99ca4059),
+    ("checks/no-force-push-protected.sh", 0xcd9a0e68e1b285fb),
     ("checks/no-git-add-all.sh", 0x7c19eecef6eaf98c),
     ("checks/no-home-crawl.sh", 0x601d63a895c2a4fb),
     ("checks/no-shell-xtrace.sh", 0x13e49dfe7a8bcbd2),

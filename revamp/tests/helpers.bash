@@ -545,9 +545,9 @@ check_git_maintenance() {
   # Run the scheduler's own command once on a fixture repo and see maintenance happen.
   t="$(scratch)" || return
   git init -q --bare "$t/origin.git" && git init -q -b main "$t/seed" \
-    && git -C "$t/seed" -c user.name=f -c user.email=f@example.com commit -q --allow-empty -m seed \
+    && git -C "$t/seed" -c user.name=f -c user.email=f@example.com commit -q --allow-empty -m "test: seed the maintenance fixture" \
     && git -C "$t/seed" push -q "$t/origin.git" main && git clone -q "$t/origin.git" "$t/repo" \
-    && git -C "$t/seed" -c user.name=f -c user.email=f@example.com commit -q --allow-empty -m new \
+    && git -C "$t/seed" -c user.name=f -c user.email=f@example.com commit -q --allow-empty -m "test: add a commit to prefetch" \
     && git -C "$t/seed" push -q "$t/origin.git" main \
     || { incomplete "cannot build the maintenance fixture"; return; }
   : >"$t/gitconfig"
@@ -820,7 +820,8 @@ check_chezmoi_add_forget() {
   command -v chezmoi >/dev/null 2>&1 || { red "chezmoi is not installed"; return; }
   local t
   t="$(scratch)" || return; chezmoi_tmp "$t"
-  echo keep >"$t/dst/home/.revamp-fixture"
+  # A private file gets a private_ prefix in chezmoi. Set the mode only for this scratch file.
+  (umask 022; echo keep >"$t/dst/home/.revamp-fixture") || { incomplete "cannot create the copy fixture"; return; }
   HOME="$t/dst/home" "${CZ[@]}" add "$t/dst/home/.revamp-fixture" >/dev/null 2>&1 || { red "chezmoi add failed"; return; }
   [ -f "$t/src/dot_revamp-fixture" ] || { red "chezmoi add made no source copy"; return; }
   [ ! -L "$t/dst/home/.revamp-fixture" ] || { red "chezmoi add left a link, not a copy"; return; }

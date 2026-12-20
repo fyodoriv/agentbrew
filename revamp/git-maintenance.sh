@@ -12,7 +12,7 @@ git_maintenance_registrations_ok || exit "$?"
 git_timers_off || exit "$?"
 
 for repo in "${TOOL_REPOS[@]}"; do
-  GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL= \
+  GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL='' \
     git -C "$repo" maintenance run --task=commit-graph --task=pack-refs
 done
 

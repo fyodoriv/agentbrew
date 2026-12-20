@@ -502,8 +502,8 @@ fn block_local_tests(cx: &Cx) -> Step<Decision> {
         return Ok(silent());
     }
     // The script tests the raw event text before it loads any library.
-    const WORDS: [&[u8]; 7] =
-        [b"vitest", b"test", b"verify", b"playwright", b"check:oss", b"hook-fixtures", b"checkup"];
+    const WORDS: [&[u8]; 9] =
+        [b"test", b"verify", b"check:oss", b"hook-fixtures", b"checkup", b"npm", b"yarn", b"jest", b"bats"];
     let named = |word: &[u8]| cx.raw.windows(word.len()).any(|window| window == word);
     if cx.raw.contains(&0) || WORDS.iter().any(|word| named(word)) {
         return fallback();
@@ -516,8 +516,8 @@ fn async_human_comms_blocks(cx: &Cx) -> Step<Decision> {
     let mut vars = input_vars(cx)?;
     vars.event = cx.s(&["hook_event_name"])?;
     vars.tool = cx.s(&["tool_name"])?;
-    if ["Read", "Grep", "Glob", "TodoWrite", "NotebookRead"].contains(&vars.tool.as_str()) {
-        return Ok(vars.bypass(format!("read-only tool {} (always allowed)", vars.tool)));
+    if ["Read", "Grep", "Glob", "TodoWrite", "NotebookRead", "AskUserQuestion"].contains(&vars.tool.as_str()) {
+        return Ok(vars.bypass(format!("tool {} (always allowed)", vars.tool)));
     }
     if ends_in(&cx.s(&["tool_input", "file_path"])?, &["/ask_human.md", "/ASK_HUMAN.md"]) {
         return Ok(vars.bypass("writing ask_human.md itself (always allowed)"));
@@ -1058,8 +1058,8 @@ pub const FRONTS: &[Front] = &[
     front!("a-pr-is-not-ready", a_pr_is_not_ready, ["pr-command-target.py"]),
     front!("always-on-watch-stop", always_on_watch_stop, ["always-on-watch-stop.py"], false),
     front!("async-human-comms-blocks", async_human_comms_blocks),
-    front!("background-suite-fail-fast", background_suite_fail_fast, ["ci-watch-fail-fast.sh", "shell-code-only.pl"]),
-    front!("block-local-tests", block_local_tests, ["ci-watch-fail-fast.sh"]),
+    front!("background-suite-fail-fast", background_suite_fail_fast, ["ci-watch-fail-fast.sh", "shell-code-only.pl", "test-suite.sh"]),
+    front!("block-local-tests", block_local_tests, ["ci-watch-fail-fast.sh", "test-suite.sh"]),
     front!("code-no-timestamps", code_no_timestamps),
     front!("comment-adjacency", comment_adjacency),
     front!("comment-brevity-in-tests", comment_brevity_in_tests),
@@ -1077,7 +1077,7 @@ pub const FRONTS: &[Front] = &[
     front!("gh-pr-body-requires-rationale", gh_pr_body_requires_rationale, ["gh-pr-body-from-command.sh", "shell-code-only.pl"]),
     front!("gh-pr-body-requires-validation", gh_pr_body_requires_validation, ["gh-pr-body-from-command.sh", "shell-code-only.pl"]),
     front!("gh-pr-skill-requires-evals", gh_pr_skill_requires_evals, ["gh-pr-body-from-command.sh", "shell-code-only.pl"]),
-    front!("git-strip-agent-attribution", git_strip_agent_attribution, ["strip-agent-attribution.sh"]),
+    front!("git-strip-agent-attribution", git_strip_agent_attribution, ["git-staging.py", "strip-agent-attribution.sh"]),
     front!("goal-contract-before-edit", goal_contract_before_edit),
     front!("goal-judges-before-stop", goal_judges_before_stop, ["goal-bash-scope.pl", "goal-judge-path.awk", "goal-judge-prompt.sh", "goal-judge-verdicts.jq", "goal-overseer-prompt.sh", "goal-state.sh"]),
     front!("goal-retro-before-stop", goal_retro_before_stop, ["background-launches.jq"]),
@@ -1230,6 +1230,10 @@ mod tests {
             ("no-home-crawl", "cd x && find . -name y"),
             ("no-home-crawl", "'fd' x"),
             ("no-cross-workspace-publish", "git push origin x"),
+            ("no-cross-workspace-publish", "git -c push.default=current push upstream"),
+            ("no-cross-workspace-publish", "git --no-pager push upstream x"),
+            ("no-cross-workspace-publish", "command git push upstream x"),
+            ("no-cross-workspace-publish", "env GIT_TERMINAL_PROMPT=0 /usr/bin/git push upstream x"),
             ("no-cross-workspace-publish", "gh pr create"),
             ("no-cross-workspace-publish", "gh repo fork"),
             ("start-refused-caught", "bin/server start"),
@@ -1286,7 +1290,7 @@ mod tests {
         assert_eq!(reason("no-home-crawl", event).as_deref(), Some("tool Read is not Bash, Grep, or Glob"));
         assert_eq!(reason("code-no-timestamps", event).as_deref(), Some("tool Read is not Write|Edit"));
         assert_eq!(reason("comment-proportionality", event).as_deref(), Some("tool Read is not Write"));
-        assert_eq!(reason("async-human-comms-blocks", event).as_deref(), Some("read-only tool Read (always allowed)"));
+        assert_eq!(reason("async-human-comms-blocks", event).as_deref(), Some("tool Read (always allowed)"));
         assert_eq!(reason("goal-contract-before-edit", event).as_deref(), Some("not a file edit"));
         assert_eq!(reason("tasks-md-backend-guard", event).as_deref(), Some("outside task file edit events"));
         let grep = r#"{"tool_name":"Grep","tool_input":{"path":"~"}}"#;
@@ -1454,6 +1458,9 @@ mod tests {
         assert_eq!(decide("block-local-tests", &[], &bash("npx vitest run")), Err(Stop::Fallback));
         assert_eq!(decide("block-local-tests", &[], &bash("npm run verify")), Err(Stop::Fallback));
         assert_eq!(decide("block-local-tests", &[], &bash("npm run checkup")), Err(Stop::Fallback));
+        for command in ["npm t", "pnpm t", "yarn t", "jest", "bats suite.bats"] {
+            assert_eq!(decide("block-local-tests", &[], &bash(command)), Err(Stop::Fallback));
+        }
         let allowed = decide("block-local-tests", &[("AGENTBREW_ALLOW_LOCAL_TESTS", "1")], &bash("npx vitest run")).unwrap();
         assert!(!allowed.log);
     }

@@ -36,25 +36,26 @@ INPUT="$(read_hook_stdin)"
 [ "$(json_get "$INPUT" '.tool_name')" = "Bash" ] || verdict_bypass "$HOOK_ID" "not Bash"
 CMD="$(json_get "$INPUT" '.tool_input.command')"
 
-# Turning tracing on, as code: `set -x`, `set -eux`, `set -o xtrace`, `shopt -os xtrace`, SHELLOPTS.
-SET_ON='(?<![\w-])set\s+(?:-[A-Za-wyz]+\s+)*-[A-Za-z]*x|(?<![\w-])set\s+-o\s+xtrace\b|(?<![\w-])shopt\b[^;\n|&]*\bxtrace\b|\bSHELLOPTS=\S*xtrace'
-# A shell started with a flag set that holds x: `bash -x`, `sh -ex`, `/bin/bash -e -x`, `zsh -xc`.
-SHELL_X='(?<![\w-])(?:ba|z|k|da)?sh\s+(?:-[A-Za-wyz]+\s+)*-[A-Za-z]*x[A-Za-z]*(?=\s|$)'
-
-export SET_ON SHELL_X
 # Strip heredocs first. Scan quotes in order so a shell example inside a
-# message cannot introduce a script. Keep shell flags visible for SHELL_X.
+# message cannot introduce a script. Keep shell flags visible for the final scan.
 if perl -0777 -ne '
   s/(?<!<)<<(?!<)-?[ \t]*([\x27"]?)(\w+)\1([^\n]*\n)(?:.*?\n)??[ \t]*\2[ \t]*(?=\n|\z)/$3/sg;
-  my $shell_c = qr/(?<![\w-])(?:ba|z|k|da)?sh\s+(?:-[A-Za-z]+\s+)*?-[A-Za-z]*c[A-Za-z]*\s+(?:--\s+)?(?:\\\n[ \t]*)*/;
+  # A trailing -o takes a name, including in groups like -euo pipefail.
+  # Try the current flag before skipping it, so -o xtrace is visible.
+  my $flags = qr/(?:-[A-Za-z]*o\s+\w+\s+|-[A-Za-z]+\s+)*?/;
+  my $trace = qr/$flags-[A-Za-z]*(?:x[A-Za-z]*\b|o\s+xtrace\b)/;
+  my $set_on = qr/(?<![\w-])set\s+$trace|(?<![\w-])shopt\b[^;\n|&]*\bxtrace\b|\bSHELLOPTS=\S*xtrace/;
+  # A script name ending in .sh is not the shell command sh.
+  my $shell = qr/(?<![\w.-])(?:ba|z|k|da)?sh\s+/;
+  my $shell_c = qr/$shell$flags-[A-Za-z]*c[A-Za-z]*\s+(?:--\s+)?(?:\\\n[ \t]*)*/;
   my $quoted = qr/\x27[^\x27]*\x27|"(?:\\.|[^"\\])*"/s;
   my $word = qr/(?:$quoted|\\.|[^\s;&|()<>\x27"\\])+/s;
   s{($shell_c)($word)|(?<![\w\\])$quoted}{
     my ($prefix, $script) = ($1, $2);
-    exit 0 if defined $prefix && $script =~ /$ENV{SET_ON}/;
+    exit 0 if defined $prefix && $script =~ /$set_on/;
     ($prefix // "") . "Q"
   }ge;
-  exit((/$ENV{SET_ON}|$ENV{SHELL_X}/) ? 0 : 1)
+  exit((/$set_on|$shell$trace/) ? 0 : 1)
 ' <<<"$CMD"; then
   :
 else

@@ -293,7 +293,7 @@ hooks:
     agents: ["claude-code"]
 
   - id: a-pr-is-not-ready
-    description: Block Stop after gh pr create/ready/merge if PR has failing CI or is behind main
+    description: Block Stop after gh pr create/ready/merge/edit if PR has failing CI or is behind main
     event: Stop
     script: checks/a-pr-is-not-ready.sh
     tier: deterministic
@@ -312,7 +312,7 @@ hooks:
     defaultEnabled: false
 
   - id: manual-test-steps-start-at-app-url
-    description: Block gh pr create when body has test-plan section but no app URL
+    description: Require an app URL in the first PR test-plan instruction
     event: PreToolUse
     matcher: Bash
     script: checks/manual-test-steps-start-at-app-url.sh

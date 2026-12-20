@@ -42,6 +42,12 @@ The full and changed-file lint commands include shipped skill scripts in
 | Build check on a `v*` tag push (`publish.yml`, read-only) | Tags a person pushes. Tags from the release job use the workflow token, which starts no workflow | Not needed |
 | npm publish | Never (frozen until the Homebrew install works) | Never |
 
+The macOS memory daemon fixture resets its `runLaunchctl` mock after each
+case so a `load` error stays in the case that sets it. Use `mockReset()` for
+module-factory mocks created with `vi.fn(defaultImplementation)` when a
+case replaces the default. Clearing call history or restoring spies leaves
+that replacement active in Vitest 4.
+
 The nightly macOS full gate installs Homebrew coreutils so quota-sprint exercises its real GNU timeout deadlines during worker launch and cleanup.
 
 Hosted runners can start jobs with SIGPIPE ignored. A pipe that relies on
@@ -287,7 +293,7 @@ difference before you trust the local status again.
 
 Outside the hosted and local gates, run lint, typecheck and build on your machine.
 
-- The opt-in PreToolUse:Bash hook `block-local-tests` (`hooks/checks/block-local-tests.sh`) blocks a test run inside an agentbrew checkout: `vitest`, `npm test`, `npm run test*`, `npm run verify*`, `npm run check:oss`, `npm run checkup`, `node --test`, `tsx --test`, `bun test`, `yarn vitest`, `playwright test`, `scripts/verify*.sh`, `scripts/checkup.sh`, `scripts/run-hook-fixtures.sh`. It also catches them behind `xargs`, `find -exec`, `npx`, `npm exec`, `pnpm dlx`, `env -u NAME`, `command`, `bash -c` and `eval`.
+- The opt-in PreToolUse:Bash hook `block-local-tests` (`hooks/checks/block-local-tests.sh`) blocks a test run inside an agentbrew checkout. It recognizes `pytest`, `jest`, `bats`, `cargo test`, `cargo nextest`, `go test`, `vitest`, `npm t`, `npm test`, `npm run test*`, `npm run verify*`, `npm run check:oss`, `npm run checkup`, `node --test`, `tsx --test`, `bun test`, `yarn vitest`, `playwright test`, `scripts/verify*.sh`, `scripts/checkup.sh`, `scripts/run-hook-fixtures.sh`. It also catches them behind `xargs`, `find -exec`, `npx`, `npm exec`, `pnpm dlx`, `env -u NAME`, `command`, `bash -c` and `eval`.
 - It allows lint, typecheck, build, `shellcheck`, one hook's own `.test.sh`, a lookup such as `command -v vitest`, `bash scripts/local-gate.sh <pr>`, and every command outside an agentbrew checkout.
 - Turn it on: add `block-local-tests` under `enabled:` in your hooks overlay, then `agentbrew sync`.
 - Opt out: `export AGENTBREW_ALLOW_LOCAL_TESTS=1` before the agent starts. Setting it inside an agent command does nothing: the hook reads its own environment.

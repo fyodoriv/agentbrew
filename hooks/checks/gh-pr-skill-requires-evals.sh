@@ -50,7 +50,9 @@ resolve_base_ref() {
 skill_dir_for_path() {
   local path="$1"
   case "$path" in
-    .agents/skills/*/SKILL.md | .claude/skills/*/SKILL.md | skill-plugins/dev/*/SKILL.md | skills/*/SKILL.md)
+    # Bash case wildcards span slashes. Skip templates nested inside skills.
+    skill-plugins/*/*/*/SKILL.md) return 0 ;;
+    .agents/skills/*/SKILL.md | .claude/skills/*/SKILL.md | skill-plugins/*/*/SKILL.md | skills/*/SKILL.md)
       printf '%s\n' "${path%/SKILL.md}"
       ;;
   esac
@@ -59,7 +61,7 @@ skill_dir_for_path() {
 is_valid_evals_file() {
   local path="$1"
   [ -f "$REPO_DIR/$path" ] || return 1
-  jq -e '
+  hook_jq -e '
     def countChecks($name):
       (if (.[$name]? | type == "array") then [.[$name][]? | select(type == "string" and (gsub("^\\s+|\\s+$"; "") | length > 0))] | length else 0 end);
     (.evals | type == "array" and length >= 3) and

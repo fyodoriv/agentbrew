@@ -6391,7 +6391,7 @@ SH
 }
 
 @test "agent check: OpenHands loads shared skills and AGENTS.md and needs enabled memory" {
-  local rev ev s
+  local rev ev s mode
   rev="$(git -C "$AGENTBREW" rev-parse HEAD)"
   ev="$T/home/.local/state/revamp/agent-matrix/openhands-$REVAMP_TODAY.txt"
   printf 'env\tresult\tdate\trevision\tevidence\n' >"$REVAMP_AGENT_MATRIX"
@@ -6408,7 +6408,13 @@ esac
 SH
   stub rulesync <<'SH'
 [ "$3" = agentsmd ] || exit 1
-cp .rulesync/rules/overview.md "${DEST:-AGENTS.md}"
+case "${RULESYNC_MODE:-root}" in
+  root) sed -n '5p' .rulesync/rules/overview.md >AGENTS.md ;;
+  skipped) exit 0 ;;
+  wrong-path) sed -n '5p' .rulesync/rules/overview.md >other.md ;;
+  partial-rule) printf '%s\n' 'prefix-rule-agent-check-suffix' >AGENTS.md ;;
+  unsupported) exit 1 ;;
+esac
 SH
   stub guard <<'SH'
 printf 'revamp-tool-check: %s guard-hooks %s pass\n' "$3" "$2"
@@ -6417,8 +6423,19 @@ SH
   run bash "$REAL_DIR/agent-check.sh" --revision "$rev" openhands
   [ "$status" -eq 0 ]
   grep -qxF "revamp-agent-check: openhands $rev pass" "$ev"
+  grep -qxF "revamp-tool-check: openhands rulesync $rev pass" "$ev"
+  for mode in skipped wrong-path partial-rule unsupported; do
+    RULESYNC_MODE="$mode" run bash "$REAL_DIR/agent-check.sh" --revision "$rev" openhands
+    [ "$status" -eq 1 ]
+    grep -qxF "revamp-tool-check: openhands rulesync $rev fail" "$ev"
+    if [ "$mode" = unsupported ]; then
+      grep -qxF 'why: rulesync rulesync generate failed for agentsmd' "$ev"
+    else
+      grep -qxF 'why: rulesync rulesync did not render the complete rule in AGENTS.md for openhands' "$ev"
+    fi
+  done
   rm "$T/home/.agents/skills/analyze/SKILL.md"
-  DEST=other.md MEMORY_STATUS="✗ disabled" run bash "$REAL_DIR/agent-check.sh" --revision "$rev" openhands
+  RULESYNC_MODE=wrong-path MEMORY_STATUS="✗ disabled" run bash "$REAL_DIR/agent-check.sh" --revision "$rev" openhands
   [ "$status" -eq 1 ]
   for s in mcp analyze rulesync; do
     grep -qxF "revamp-tool-check: openhands $s $rev fail" "$ev"

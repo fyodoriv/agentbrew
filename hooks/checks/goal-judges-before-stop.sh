@@ -162,6 +162,8 @@
 #     overseer prompts read it too ("Path to <min>:"), so set it for the
 #     whole session, not for one command.
 #   - RUN_GOAL_JUDGE_COUNT: judges needed. Default 3.
+#   - RUN_GOAL_JUDGE_VENDORS: 2 requires one checked personal ChatGPT
+#     judge plus Claude. Default 1 leaves the existing panel policy intact.
 #   - RUN_GOAL_JUDGE_MODELS: different judge model families needed. Default 2.
 #   - RUN_GOAL_JUDGE_ALLOWED_FAMILIES: model families a judge or the overseer
 #     may run on, split by spaces or commas. Default `sonnet haiku codex`
@@ -282,6 +284,7 @@ JUDGE_DIR="${RUN_GOAL_JUDGE_DIR:-$HOME/.config/agentbrew/goal-judges}"
 MIN="${RUN_GOAL_JUDGE_MIN:-8}"
 NEED="${RUN_GOAL_JUDGE_COUNT:-3}"
 MODELS="${RUN_GOAL_JUDGE_MODELS:-2}"
+VENDORS="${RUN_GOAL_JUDGE_VENDORS:-1}"
 ALLOWED=" $(printf '%s' "${RUN_GOAL_JUDGE_ALLOWED_FAMILIES:-sonnet haiku codex}" | tr -s ', \t\n' '    ' | sed 's/^ //; s/ $//') "
 ROUNDS="${RUN_GOAL_JUDGE_ROUNDS:-2}"
 FOCUSED="${RUN_GOAL_JUDGE_FOCUSED:-4}"
@@ -610,7 +613,7 @@ panel_digest() {
     $d->addfile(\*STDIN);
     print $d->hexdigest;' "${BASH_SOURCE[0]}" "$LIB_REAL/goal-overseer-prompt.sh" \
     "$LIB_REAL/goal-judge-path.awk" "$HISTORY" "$CANON_KEY" "$NOW_CONTRACT" "$JUDGES" \
-    "$RUBRIC_SHAS" "$MODELS" "$ALLOWED" "$ROUNDS" "$FOCUSED" "$SLACK" "$1" <<<"$ROWS" 2>/dev/null
+    "$RUBRIC_SHAS" "$MODELS" "$VENDORS" "$ALLOWED" "$ROUNDS" "$FOCUSED" "$SLACK" "$1" <<<"$ROWS" 2>/dev/null
 }
 allow_consensus() {
   rm -f "$COUNTER" "$WAITS" "$FALLBACK" 2>/dev/null || true
@@ -687,6 +690,8 @@ ODD="$(printf '%s\n' "$PROWS" | awk -F'\t' '$3 != "" {print $3}' | LC_ALL=C sort
 RUNNER_JUDGES=0
 LOWEST=""
 MISSING=""
+HOSTED=0
+CLAUDE=0
 if [ -n "$TOKEN" ]; then
   while IFS= read -r id; do
     [ -n "$id" ] || continue
@@ -699,7 +704,12 @@ if [ -n "$TOKEN" ]; then
     elif [ "$n" -gt 1 ]; then
       add "$id was judged $n times on one state (a re-roll); change the work, then judge all again"; continue
     fi
-    IFS=$'\t' read -r _ tid _ score vcache _ model ok typeok msg _ <<<"$mine"
+    IFS=$'\t' read -r _ tid _ score vcache _ model ok typeok msg _ vendor <<<"$mine"
+    case "$vendor:$model" in
+      openai:codex) HOSTED=$((HOSTED + 1)) ;;
+      agent:sonnet|agent:haiku|agent:opus|agent:fable) CLAUDE=$((CLAUDE + 1)) ;;
+      *) [ "$VENDORS" != 2 ] || add "$id needs a Claude Agent or the checked personal ChatGPT script" ;;
+    esac
     [ "${vcache/#\~/$HOME}" = "$cache" ] || add "$id cites cache $vcache, not $cache"
     [ "$ok" = 1 ] || add "$id's prompt is not the exact output of goal-judge-prompt.sh for this state"
     [ "$typeok" = 1 ] || add "$id ran as a fork or a custom agent type; leave subagent_type out, or set it to general-purpose"
@@ -723,6 +733,12 @@ if [ -n "$TOKEN" ]; then
       add "$id's calibration line for state $TOKEN states a score other than $score/10; keep only the verdict's score there"
   done <<<"$JUDGES"
   [ -n "$MISSING" ] && add "no verdict for the current state $TOKEN from:$MISSING"
+  case "$VENDORS" in
+    1) [ "$HOSTED" -eq 0 ] || add "the hosted judge requires RUN_GOAL_JUDGE_VENDORS=2" ;;
+    2) [ "$HOSTED" -eq 1 ] && [ "$CLAUDE" -gt 0 ] ||
+         add "use one personal ChatGPT judge via bash '$LIB_REAL/goal-judge-hosted.sh' and Claude for the rest" ;;
+    *) add "RUN_GOAL_JUDGE_VENDORS must be 1 or 2" ;;
+  esac
   NF=0
   for f in $USED_FAMILIES; do NF=$((NF + 1)); done
   [ -n "$SCORES" ] && [ "$NF" -lt "$MODELS" ] &&
@@ -909,13 +925,17 @@ if [ -f "$RETRO" ] && awk "$CLAIM_AWK"' claim($0) { c = 1 } END { exit !c }' "$R
 else
   WHY="No Goal result line says the goal is not met, so this Stop needs a judge consensus. Mid-goal (a question round, a wait), write Goal result: in progress (<why>) and stop again."
 fi
+CODEX_GUIDE="A Codex judge instead runs as one foreground Bash call: codex exec - 2>/dev/null <<'EOF', the prompt, then EOF."
+if [ "$VENDORS" = 2 ]; then
+  CODEX_GUIDE="For the personal ChatGPT judge, follow the public patch approval steps in the guide. Only after approval run bash '$LIB_REAL/goal-judge-hosted.sh' <<'EOF', the prompt, then EOF in the foreground."
+fi
 MSG="Goal cannot end as met yet (block $((blocks + 1)) of $MAX_BLOCKS).
 Next step: $NEXT
 Problems:
 $LIST${SCOPE_NOTE:+
 $SCOPE_NOTE}
 Why: $WHY
-How to judge: for each contract judge, print its prompt with \`$PROMPT_CMD\` and pass it unchanged as the prompt of one fresh-context Agent call (no subagent_type, or general-purpose), each on a cheap model ($ALLOWED), $MODELS families at least, never your own expensive one. A Codex judge instead runs as one foreground Bash call: codex exec - 2>/dev/null <<'EOF', the prompt, then EOF. Then add a calibration line with session $SESSION_ID, the state, and the score to each judge's ## Calibration. When every judge has reported, print the overseer prompt with \`$OVERSEER_CMD\` and pass it unchanged to one more fresh Agent call, on a cheap model ($ALLOWED); it checks each judge and gives a Ruling per judge (at most 2 points from the judge's score). Every effective score needs $MIN/10 or more, within $ROUNDS rounds.
+How to judge: for each contract judge, print its prompt with \`$PROMPT_CMD\` and pass it unchanged as the prompt of one fresh-context Agent call (no subagent_type, or general-purpose), each on a cheap model ($ALLOWED), $MODELS families at least, never your own expensive one. $CODEX_GUIDE Then add a calibration line with session $SESSION_ID, the state, and the score to each judge's ## Calibration. When every judge has reported, print the overseer prompt with \`$OVERSEER_CMD\` and pass it unchanged to one more fresh Agent call, on a cheap model ($ALLOWED); it checks each judge and gives a Ruling per judge (at most 2 points from the judge's score). Every effective score needs $MIN/10 or more, within $ROUNDS rounds.
 Honest exit: file each unmet finding as a task, then write Goal result: partly met (N tasks filed: <ids>) in $RETRO.${RATE:+
 Pass rate so far (score >= $MIN): $RATE.}
 Guide: run-goal references/goal-judges.md"

@@ -2,7 +2,7 @@
 # shellcheck disable=SC2015,SC2088
 # SC2015: each "a && b || c" here has a c that is right whenever a or b fails.
 # SC2088: "~/" is written on purpose, as the matrix stores it.
-# The seven-agent check for story S22 (STORIES.md, "Seven-agent check").
+# The required agents run by default for S22. Pass aider explicitly to check it.
 #
 #   agent-check.sh [--revision <commit>] [agent...]
 #
@@ -62,8 +62,9 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ ${#agents[@]} -gt 0 ] || agents=("${AGENT_ENVS[@]}")
+known_agents=("${AGENT_ENVS[@]}" aider)
 for a in "${agents[@]}"; do
-  case " ${AGENT_ENVS[*]} " in *" $a "*) ;; *) echo "Unknown agent: $a (known: ${AGENT_ENVS[*]})" >&2; exit 64 ;; esac
+  case " ${known_agents[*]} " in *" $a "*) ;; *) echo "Unknown agent: $a (known: ${known_agents[*]})" >&2; exit 64 ;; esac
 done
 [ -n "$revision" ] || revision="$(git -C "$here/.." rev-parse HEAD)"
 [[ "$revision" =~ ^[0-9a-f]{7,40}$ ]] || { echo "Not a commit id: $revision" >&2; exit 64; }

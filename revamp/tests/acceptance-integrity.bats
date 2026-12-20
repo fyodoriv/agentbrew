@@ -1376,19 +1376,21 @@ apps_with_npm_tasks_md|S07|apps|down|0' run_metrics --dry-run
 
 # --------------------------------------------------------- task retirement
 
+required_agents=(claude-code codex opencode orca kimi openhands)
+
 tasks_ready() { # the task skills are real, every host ran them, and gh meets the pin
   local d="$T/apps/tooling/tasks.md/skills/next-task" e
   mkdir -p "$d"
   printf -- '---\nname: next-task\ndescription: Pick the next open task and claim it.\n---\n\n1. List the open tasks:\n\n   gh issue list --label tasks.md --state open\n\n2. Claim one and work on it.\n3. Close it from the pull request.\n' >"$d/SKILL.md"
   agent_matrix 2026-11-30
-  for e in claude-code codex opencode orca kimi openhands aider; do
+  for e in "${required_agents[@]}"; do
     printf 'revamp-tool-check: %s tasks %s pass\n' "$e" "$AGENT_REV" >>"$T/home/agent-logs/$e.txt"
   done
   echo 2.60.0 >"$REVAMP_GH_PIN"
   stub gh <<<'[ "$1" = --version ] && echo "gh version ${GH_VER:-2.104.0} (2026-11-12)"'
 }
 
-@test "task retirement: real skills, every host and a current gh pass" {
+@test "task retirement: X02 to X04 pass without aider evidence" {
   tasks_ready
   run row_eval X02; [ "$status" -eq 0 ]
   run row_eval X03; [ "$status" -eq 0 ]
@@ -1423,10 +1425,19 @@ tasks_ready() { # the task skills are real, every host ran them, and gh meets th
   run row_eval X04; [ "$status" -eq 1 ]; [[ "$output" == *"gh is not installed"* ]]
 }
 
-@test "task retirement: a missing required host is red" {
-  tasks_ready; sed -i.b '/ tasks /d' "$T/home/agent-logs/kimi.txt"
-  run row_eval X02; [ "$status" -eq 1 ]; [[ "$output" == *"6 of 7 required hosts"* ]]
-  tasks_ready; rm "$T/agents.tsv"
+@test "task retirement: X02 to X04 reject missing task evidence from each required host" {
+  tasks_ready
+  local e id file
+  for e in "${required_agents[@]}"; do
+    file="$T/home/agent-logs/$e.txt"
+    sed -i.b '/ tasks /d' "$file"
+    for id in X02 X03 X04; do
+      run row_eval "$id"
+      [ "$status" -eq 1 ]; [[ "$output" == *"5 of 6 required hosts"* ]]
+    done
+    mv "$file.b" "$file"
+  done
+  rm "$T/agents.tsv"
   run row_eval X04; [ "$status" -eq 1 ]; [[ "$output" == *"no agent matrix"* ]]
 }
 
@@ -1823,6 +1834,14 @@ x07_merged() {
   printf 'id\tanswer\tsource\nQ2\ta (copies)\towner\n' >"$REVAMP_DECISIONS"
   run row_eval X10
   [ "$status" -eq 0 ]
+}
+
+@test "S13 enrollment choice: a private umask still exercises add and forget" {
+  printf 'id\tanswer\tsource\nQ2\ta (copies)\towner\n' >"$REVAMP_DECISIONS"
+  umask 077
+  run row_eval X10
+  [ "$status" -eq 0 ]
+  [ "$(umask)" = 0077 ]
 }
 
 @test "S13 enrollment choice: Q2 copies with the scripts still tracked is red" {
@@ -3053,6 +3072,21 @@ run_receipt() { # tsv: the receipt run.sh writes for it
   [ "$status" -eq 0 ]
 }
 
+@test "Mac Git scheduler: fixture commits pass a conventional subject hook" {
+  mac_good
+  mkdir -p "$T/hooks"
+  cat >"$T/hooks/commit-msg" <<'SH'
+#!/bin/sh
+grep -Eq '^[a-z]+: .+' "$1" || exit 1
+echo accepted >>"$FIX/accepted"
+SH
+  chmod +x "$T/hooks/commit-msg"
+  git config --global core.hooksPath "$T/hooks"
+  run row_eval X01
+  [ "$status" -eq 0 ]
+  [ "$(wc -l <"$T/accepted")" -eq 2 ]
+}
+
 @test "Mac Git scheduler: an inert scheduler command is red" {
   mac_good
   sched_plist /bin/echo for-each-repo --config=maintenance.repo maintenance run --schedule=hourly
@@ -4006,7 +4040,7 @@ agent_matrix() { # date for every env; each row names a real agentbrew commit an
   rev="$(git -C "$T/apps/tooling/agentbrew" rev-parse --short HEAD)"; AGENT_REV="$rev"
   mkdir -p "$T/home/agent-logs"
   { printf 'env\tresult\tdate\trevision\tevidence\n'
-    for e in claude-code codex opencode orca kimi openhands aider; do
+    for e in "${required_agents[@]}"; do
       { printf 'revamp-agent-check: %s %s pass\n' "$e" "$rev"
         grep -vE '^[[:space:]]*(#|$)' "$REAL_DIR/data/agent-tools.txt" | while read -r tool; do
           printf 'revamp-tool-check: %s %s %s pass\n' "$e" "$tool" "$rev"; done; } >"$T/home/agent-logs/$e.txt"
@@ -4019,8 +4053,8 @@ agent_matrix() { # date for every env; each row names a real agentbrew commit an
   agent_matrix 2026-11-30
   run story_S22; [ "$status" -eq 0 ]
   sed -i.bak '/revamp-tool-check/d' "$T/home/agent-logs/kimi.txt"
-  run story_S22; [ "$status" -eq 1 ]; [[ "$output" == *"6 of 7 agents"* ]]
-  agent_matrix 2026-11-30; sed -i.bak '/ rulesync /d' "$T/home/agent-logs/aider.txt"
+  run story_S22; [ "$status" -eq 1 ]; [[ "$output" == *"5 of 6 agents"* ]]
+  agent_matrix 2026-11-30; sed -i.bak '/ rulesync /d' "$T/home/agent-logs/openhands.txt"
   run story_S22; [ "$status" -eq 1 ]
   # S23: the LaunchAgent restore must be rehearsed against the current snapshot
   restore_receipt 2026-11-27
@@ -4033,7 +4067,7 @@ agent_matrix() { # date for every env; each row names a real agentbrew commit an
   run story_S23; [ "$status" -eq 1 ]; [[ "$output" == *"did not pass"* ]]
 }
 
-@test "S22 positive: seven agents with a recent pass row pass" {
+@test "S22 positive: the required agents pass without aider evidence" {
   agent_matrix 2026-11-30
   run story_S22
   [ "$status" -eq 0 ]
@@ -4041,25 +4075,25 @@ agent_matrix() { # date for every env; each row names a real agentbrew commit an
 
 @test "S22 false success: an old row, a fail row, a row with no evidence or no file is red" {
   agent_matrix 2026-10-01
-  run story_S22; [ "$status" -eq 1 ]; [[ "$output" == *"0 of 7"* ]]
+  run story_S22; [ "$status" -eq 1 ]; [[ "$output" == *"0 of 6"* ]]
   agent_matrix 2026-11-30; sed -i.bak 's/^kimi\tpass/kimi\tfail/' "$T/agents.tsv"
-  run story_S22; [ "$status" -eq 1 ]; [[ "$output" == *"6 of 7"* ]]
-  agent_matrix 2026-11-30; sed -i.bak 's|^\(aider\tpass\t2026-11-30\t[0-9a-f]*\t\).*|\1|' "$T/agents.tsv"
-  run story_S22; [ "$status" -eq 1 ]; [[ "$output" == *"6 of 7"* ]]
+  run story_S22; [ "$status" -eq 1 ]; [[ "$output" == *"5 of 6"* ]]
+  agent_matrix 2026-11-30; sed -i.bak 's|^\(openhands\tpass\t2026-11-30\t[0-9a-f]*\t\).*|\1|' "$T/agents.tsv"
+  run story_S22; [ "$status" -eq 1 ]; [[ "$output" == *"5 of 6"* ]]
   rm "$T/agents.tsv"
   run story_S22; [ "$status" -eq 1 ]
 }
 
 @test "S22 false success: a newer fail row overrides an older pass, and a placeholder is no evidence" {
   agent_matrix 2026-11-30; printf 'codex\tfail\t2026-12-05\t%s\t~/agent-logs/codex.txt\n' "$AGENT_REV" >>"$T/agents.tsv"
-  run story_S22; [ "$status" -eq 1 ]; [[ "$output" == *"6 of 7"* ]]
+  run story_S22; [ "$status" -eq 1 ]; [[ "$output" == *"5 of 6"* ]]
   agent_matrix 2026-11-30; sed -i.bak 's|^orca\tpass\t2026-11-30\t.*|orca\tpass\t2026-11-30\t-\t-|' "$T/agents.tsv"
-  run story_S22; [ "$status" -eq 1 ]; [[ "$output" == *"6 of 7"* ]]
+  run story_S22; [ "$status" -eq 1 ]; [[ "$output" == *"5 of 6"* ]]
 }
 
 @test "destructive readiness: same-day receipt reversal, so a later fail on the same date decides" {
   agent_matrix 2026-12-05; printf 'codex\tfail\t2026-12-05\t%s\t~/agent-logs/codex.txt\n' "$AGENT_REV" >>"$T/agents.tsv"
-  run story_S22; [ "$status" -eq 1 ]; [[ "$output" == *"6 of 7"* ]]
+  run story_S22; [ "$status" -eq 1 ]; [[ "$output" == *"5 of 6"* ]]
   restore_receipt 2026-12-05; printf '.codex\tno\t2026-12-05\n' >>"$T/restore.tsv"
   run story_S23; [ "$status" -eq 1 ]; [[ "$output" == *"not identical"* ]]
   # the reverse order: a fail, then a later same-day pass, releases
@@ -4068,13 +4102,19 @@ agent_matrix() { # date for every env; each row names a real agentbrew commit an
 }
 
 @test "destructive readiness: missing evidence, evidence for another agent or a commit not in agentbrew holds S22" {
-  agent_matrix 2026-12-05; rm "$T/home/agent-logs/kimi.txt"
-  run story_S22; [ "$status" -eq 1 ]; [[ "$output" == *"6 of 7"* ]]
+  agent_matrix 2026-12-05
+  local e file
+  for e in "${required_agents[@]}"; do
+    file="$T/home/agent-logs/$e.txt"
+    mv "$file" "$file.b"
+    run story_S22; [ "$status" -eq 1 ]; [[ "$output" == *"5 of 6"* ]]
+    mv "$file.b" "$file"
+  done
   agent_matrix 2026-12-05; cp "$T/home/agent-logs/codex.txt" "$T/home/agent-logs/kimi.txt"
-  run story_S22; [ "$status" -eq 1 ]; [[ "$output" == *"6 of 7"* ]]
-  agent_matrix 2026-12-05; sed -i.bak "s/^aider\tpass\t2026-12-05\t$AGENT_REV/aider\tpass\t2026-12-05\tdeadbee/" "$T/agents.tsv"
-  printf 'revamp-agent-check: aider deadbee pass\n' >"$T/home/agent-logs/aider.txt"
-  run story_S22; [ "$status" -eq 1 ]; [[ "$output" == *"6 of 7"* ]]
+  run story_S22; [ "$status" -eq 1 ]; [[ "$output" == *"5 of 6"* ]]
+  agent_matrix 2026-12-05; sed -i.bak "s/^openhands\tpass\t2026-12-05\t$AGENT_REV/openhands\tpass\t2026-12-05\tdeadbee/" "$T/agents.tsv"
+  printf 'revamp-agent-check: openhands deadbee pass\n' >"$T/home/agent-logs/openhands.txt"
+  run story_S22; [ "$status" -eq 1 ]; [[ "$output" == *"5 of 6"* ]]
 }
 
 @test "destructive readiness: a target absent from this Mac is deferred, and no target at all is incomplete" {
@@ -4395,7 +4435,7 @@ gauge() { # name -> its properties from the last dry run
     REVAMP_MANIFEST="$T/manifest.tsv" REVAMP_AGENT_MATRIX="$T/agents.tsv" REVAMP_GAUGES='job_search_parity_pass|S16|features|up|0
 apps_with_npm_tasks_md|S07|apps|down|0
 core_rows_old_path_left|S18|rows|down|0
-agent_envs_passing|S22|agents|up|7
+agent_envs_passing|S22|agents|up|6
 owner_decisions_overdue|health|decisions|down|0
 task_issues_missing_fields|S06|issues|down|0' run_metrics --dry-run
   for g in job_search_parity_pass apps_with_npm_tasks_md core_rows_old_path_left agent_envs_passing owner_decisions_overdue; do
@@ -5299,11 +5339,11 @@ owner_decisions_open|health|decisions|down|count_only'
   metrics_fixture
   daily_report 2026-12-07T01:26:40Z; agent_matrix 2026-11-30; restore_receipt 2026-11-27
   REVAMP_GAUGES='daily_report_age_h|S20|hours|down|24
-agent_envs_passing|S22|agents|up|7
+agent_envs_passing|S22|agents|up|6
 restore_rehearsal_age_days|S23|days|down|30' run_metrics --dry-run
   [ "$status" -eq 0 ]
   jq -e -s 'map(select(.event == "revamp.gauge") | {(.properties.name): .properties.value}) | add
-    | .daily_report_age_h == 12 and .agent_envs_passing == 7 and .restore_rehearsal_age_days == 10' "$M/events.jsonl"
+    | .daily_report_age_h == 12 and .agent_envs_passing == 6 and .restore_rehearsal_age_days == 10' "$M/events.jsonl"
   rm "$T/daily.json" "$T/restore.tsv"
   REVAMP_GAUGES='daily_report_age_h|S20|hours|down|24
 restore_rehearsal_age_days|S23|days|down|30' run_metrics --dry-run
@@ -6067,6 +6107,14 @@ SH
   [ "$status" -eq 1 ]; [[ "$output" == *"1 of 2 dotfiles jobs"* ]]
   [ "$(tail -1 "$REVAMP_LAUNCHD_RESTORE_RECEIPT" | cut -f3)" = fail ]
   run launchd_restore_age; [ "$status" -ne 0 ]
+}
+
+@test "agent check: the default run records only the required S22 agents" {
+  printf 'env\tresult\tdate\trevision\tevidence\n' >"$REVAMP_AGENT_MATRIX"
+  # No agent CLIs in the fixture. Each required agent still gets a fail row.
+  run bash "$REAL_DIR/agent-check.sh" --revision "$(git -C "$AGENTBREW" rev-parse HEAD)"
+  [ "$status" -eq 1 ]
+  diff <(printf '%s\n' "${required_agents[@]}" | sort) <(tail -n +2 "$REVAMP_AGENT_MATRIX" | cut -f1 | sort)
 }
 
 @test "agent check: a working agent gets a pass row S22 accepts; a missing one gets a fail row with the reason" {

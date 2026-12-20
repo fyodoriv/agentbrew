@@ -23,7 +23,7 @@
 #               contract)
 #   H <n>       number of distinct named judges called on one state in one
 #               earlier goal scope, using the current contract hash
-#   V <tool_use_id> <judge> <score> <cache> <state> <model> <prompt_ok> <type_ok> <messaged> <header_ok>
+#   V <tool_use_id> <judge> <score> <cache> <state> <model> <prompt_ok> <type_ok> <messaged> <header_ok> <vendor>
 #   T <family>  the runner's model family (its last turn), so the hook can
 #               keep the runner's own model from holding a judge majority
 #   M <tool_use_id>   a result with more than one verdict block (ignored)
@@ -79,10 +79,16 @@ def nocheck: gsub("(?<s>^|[;&|\n])[ \t]*(ba|z)?sh[ \t]+-n[ \t][^;&|\n]*"; "\(.s)
 def header($k): (capture("(?m)^" + $k + ":[ \t]*(?<v>[^\r\n]*)").v // "") | trim;
 def judge_prompt: test("^\\s*GOAL-JUDGE-PROMPT v[0-9]");
 def judge_id: if judge_prompt then (header("Judge-Id") | ascii_downcase) else "" end;
-# The heredoc body of an official Codex judge run (see the header), else
-# nothing. The body may not hold the tag as a line: the shell would end the
-# heredoc there and run the rest as commands.
-def codex_body:
+# Require the deployed script, foreground execution and a literal heredoc.
+def hosted_body:
+  select(.name == "Bash" and (.input.run_in_background? != true))
+  | (.input.command // "" | strings)
+  | ("bash '" + $lib + "/goal-judge-hosted.sh' <<'EOF'\n") as $prefix
+  | select(startswith($prefix) and endswith("\nEOF"))
+  | .[($prefix | length):-4]
+  | select(judge_prompt and (split("\n") | all(. != "EOF")));
+# A tag inside the body ends the heredoc and would run the rest as commands.
+def direct_codex_body:
   if .name == "Bash" and (.input.run_in_background? != true) then
     ((.input.command // "") | tostring
      | capture("^\\s*(?:timeout[ \t]+[0-9]+[smhd]?[ \t]+)?codex[ \t]+exec(?:[ \t]+(?:(?:-m|--model|-s|--sandbox|-C|--cd|--color)[ \t]+[A-Za-z0-9._/~:+-]+|-c[ \t]+'?(?:model_reasoning_effort|model)=\"?[A-Za-z0-9._-]+\"?'?|--skip-git-repo-check|--ephemeral))*(?:[ \t]+-)?(?:[ \t]+2>[ \t]*/dev/null)?[ \t]+<<[ \t]*(?:'(?<a>[A-Za-z_][A-Za-z0-9_]*)'|\"(?<b>[A-Za-z_][A-Za-z0-9_]*)\")[ \t]*\n(?<body>[\\s\\S]*?)\n(?<end>[A-Za-z_][A-Za-z0-9_]*)[ \t]*\\s*$")
@@ -90,6 +96,7 @@ def codex_body:
      | select(.end == $tag and (.body | split("\n") | any(. == $tag) | not))
      | .body | select(judge_prompt))
   else empty end;
+def codex_body: hosted_body, direct_codex_body;
 # A field line in a verdict block; tolerates list, quote, and bold marks.
 def f($k): "[ \t>*_-]*" + $k + "[*_]*:[*_ \t]*([^\r\n<*_][^\r\n<]*?)[*_ \t]*(?:\r?\n|(?=<)|$)";
 def judge_verdicts:
@@ -151,6 +158,8 @@ elif $mode == "g" then
          typeok: (if $cx != null or ((.input.subagent_type // "") | IN("", "general-purpose")) then "1" else "0" end),
          name: (if $cx != null then "" else ((.input.name // "") | tostring) end),
          codex: ($cx != null),
+         vendor: (if $cx != null then (if ([hosted_body] | length) == 1 then "openai" else "direct" end)
+                  elif .name == "Agent" or .name == "Task" then "agent" else "unknown" end),
          bg: (.input.run_in_background? == true) }} ]
    | from_entries) as $agents
 | ([ $rows[] | select(.type == "assistant") | .message.content[]? | select(.type == "tool_use")
@@ -177,6 +186,7 @@ elif $mode == "g" then
            and ($agents[.id].overseer | not)
            and ((((.input.prompt // "") | tostring) | test("^\\s*GOAL-JUDGE-PROMPT v[0-9]") | not)
                 or $agents[.id].judge == ""))
+         or (.name == "Bash" and $agents[.id] == null and ((.input.command // "") | tostring | contains("goal-judge-hosted.sh")))
          or (.name == "Bash" and $agents[.id] == null
            and (((.input.command // "") | tostring) | nocheck
                 | test("(^|[;&|(`{\n]|\\$\\()[ \t]*(([A-Za-z_][A-Za-z0-9_]*=[^ \t]*|env|nohup|exec|time|command|sudo|timeout[ \t]+[^ \t]+)[ \t]+)*(claude[ \t]+([^;&|]*[ \t])?(-p|--print)|codex[ \t]+exec|ollama[ \t]+(run|generate)|llm)([^A-Za-z0-9_-]|$)|(curl|xh|http|wget)[^;&|]*(11434|/api/(generate|chat))"))))
@@ -263,7 +273,7 @@ elif $mode == "g" then
            # run of an earlier round (for the score history).
            (if ($call.prompt | test("^\\s*GOAL-JUDGE-PROMPT v[0-9]"))
                and ($call.prompt | contains("\nJudge-Id: " + $judge + "\n"))
-               and ($call.prompt | contains("\nState: " + $x[3] + "\n")) then "1" else "0" end)] | @tsv,
+               and ($call.prompt | contains("\nState: " + $x[3] + "\n")) then "1" else "0" end), $call.vendor] | @tsv,
           # Keep one J row at the first verdict's position, even when a later
           # copy had more detail.
           (if $judge_reports[$id].index == $index then

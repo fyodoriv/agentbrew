@@ -620,7 +620,7 @@ agentbrew memory doctor       # verify full MCP discovery, behavioral bootstrap,
 agentbrew memory transport-report --json # read-only compatibility evidence before a security migration
 agentbrew memory fix          # repair the LaunchAgent, wait for discovery readiness, then maintain and back up the store
 agentbrew memory sync-projects # ingest Claude project-memory files through the managed MCP client
-agentbrew memory sync-projects --check # report changed project stores without contacting the daemon
+agentbrew memory sync-projects --check # check project-store freshness offline
 agentbrew memory sync-projects --force # deliberately re-ingest every discovered store
 agentbrew sync                # keeps the daemon definition and every agent's MCP URL converged
 ```
@@ -632,8 +632,9 @@ launchctl's error text and the command that clears a disabled label
 (`launchctl enable gui/<uid>/com.agentbrew.mcp-memory`). State stays enabled,
 so run `agentbrew memory fix` after you clear the block.
 
-New installations use upstream MCP Memory Service 12.9.0, which includes the
-[local-origin security fix](https://github.com/doobidoo/mcp-memory-service/security/advisories/GHSA-8p26-g7wp-65jw).
+New installations use upstream MCP Memory Service 12.9.0 with `tokenizers==0.23.3`.
+The tokenizer pin keeps the ONNX batch API available for embeddings. The service
+release includes the [local-origin security fix](https://github.com/doobidoo/mcp-memory-service/security/advisories/GHSA-8p26-g7wp-65jw).
 If an existing managed job has a different or unreadable service version or
 launch settings, sync and repair leave it in place. A controlled upgrade with
 a verified recovery backup is required before changing the version. The
@@ -734,7 +735,9 @@ outcomes in local AgentBrew state; memory text and source paths stay out of
 that evidence.
 
 Use `--check` when a caller needs a non-zero result for changed
-or unsynced stores. The managed Claude Code `SessionEnd` hook records a
+or unsynced stores. This check runs offline and reports daemon health as
+unchecked. Run `agentbrew memory doctor --ready` to test the daemon.
+The managed Claude Code `SessionEnd` hook records a
 non-blocking receipt and debounces only after a successful run, so a failed
 child is retried by the next session. The daily job remains the recovery path.
 

@@ -77,9 +77,9 @@ revoked_launchd_labels() {
   ' "$LAUNCHD_POLICY")" || { incomplete "the LaunchAgent policy delta needs eight unique labels dated $PERSONAL_POLICY_DATE"; return; }
   [ -f "$LABEL_MAP" ] && [ -r "$LABEL_MAP" ] \
     || { incomplete "no LaunchAgent label map at $LABEL_MAP"; return; }
-  labels="$(awk -F '\t' -v revoked="$labels" -v timers="${GIT_TIMER_LABELS[*]}" '
+  labels="$(awk -F '\t' -v revoked="${labels//$'\n'/ }" -v timers="${GIT_TIMER_LABELS[*]}" '
     BEGIN {
-      n = split(revoked, ls, "\n")
+      n = split(revoked, ls, " ")
       for (i = 1; i <= n; i++) off[ls[i]] = 1
       n = split(timers, ls, " ")
       for (i = 1; i <= n; i++) off[ls[i]] = 1
@@ -126,9 +126,9 @@ launchd_restore_plan() { # historical snapshot -> policy-adjusted expected state
   fi
   local revoked
   revoked="$(revoked_launchd_labels)" || return
-  awk -F '\t' -v revoked="$revoked" '
+  awk -F '\t' -v revoked="${revoked//$'\n'/ }" '
     BEGIN {
-      n = split(revoked, labels, "\n")
+      n = split(revoked, labels, " ")
       for (i = 1; i <= n; i++) off[labels[i]] = 1
     }
     !($1 in off) { print }

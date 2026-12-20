@@ -18,15 +18,16 @@
 #       target <TAB> identical (yes|no) <TAB> date <TAB> archive <TAB> sha256
 #     Exit 0 when every target is identical, 1 when one is not, 2 on an error.
 #
+#   restore-rehearsal.sh launchd-plan
+#     Prints the expected LaunchAgent state. Revoked rows stay off.
+#
 #   restore-rehearsal.sh launchd
-#     Takes the before-M7 LaunchAgent snapshot when it does not exist yet
-#     (labels: REVAMP_LAUNCHD_PREFIXES, plists and loaded jobs). Then rehearses
-#     its restore: the dotfiles undo bundle matches its receipt and clones into
-#     a scratch folder that holds a plist source for every com.dotfiles label
-#     in the snapshot, and launchd_rollback_ok passes against the snapshot.
-#     Appends "date <TAB> snapshot_sha256 <TAB> result" to
-#     LAUNCHD_RESTORE_RECEIPT (header written once).
-#     Exit 0 pass, 1 fail, 2 on an error.
+#     Rehearses against the before-M7 snapshot and any applicable policy.
+#     Requires the original snapshot on the personal profile. Other profiles
+#     can take a first snapshot of the configured prefixes when none exists.
+#     Restores the dotfiles undo bundle in scratch space and checks plist
+#     sources for allowed labels. Compares actual state without changing it.
+#     The personal profile appends a receipt separate from the historical one.
 #
 # Output names targets and counts only; paths that differ go to a log file
 # next to the archives. The archives hold credentials: they stay on this Mac,

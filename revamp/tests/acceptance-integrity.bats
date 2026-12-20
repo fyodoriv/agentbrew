@@ -1855,15 +1855,22 @@ personal_maintenance_receipts() {
   [ "$status" -eq 1 ]; [[ "$output" == *"policy"* ]]
 }
 
-@test "S23 personal policy: an applicable receipt passes until the label map changes" {
+@test "S23 personal policy: rehearsal preserves history and records the applicable policy" {
   personal_schedule_fixture
+  launchd_state com.agentbrew.mcp-memory >"$LAUNCHD_SNAPSHOT"
   restore_receipt 2026-12-30
-  local plan hash sum
-  plan="$(launchd_restore_plan "$LAUNCHD_SNAPSHOT")"
-  hash="$(launchd_policy_hash "$plan")"
-  sum="$(shasum -a 256 <"$LAUNCHD_SNAPSHOT" | cut -d' ' -f1)"
-  printf 'date\tsnapshot_sha256\tresult\tpolicy_sha256\n2026-12-30\t%s\tpass\t%s\n' \
-    "$sum" "$hash" >"$LAUNCHD_POLICY_RECEIPT"
+  cp "$LAUNCHD_RESTORE_RECEIPT" "$T/original-receipt"
+  cp "$LAUNCHD_SNAPSHOT" "$T/original-snapshot"
+  REVAMP_TODAY=2026-12-30
+  export REVAMP_DOTFILES_BUNDLE_RECEIPT="$T/dotfiles-bundle.tsv"
+  git -C "$DOTFILES" bundle create "$T/dotfiles.bundle" --all
+  printf 'date\tarchive\tsha256\thead\n2026-12-30\t%s\t%s\t%s\n' "$T/dotfiles.bundle" \
+    "$(shasum -a 256 <"$T/dotfiles.bundle" | cut -d' ' -f1)" \
+    "$(git -C "$DOTFILES" rev-parse HEAD)" >"$REVAMP_DOTFILES_BUNDLE_RECEIPT"
+  run bash "$REAL_DIR/restore-rehearsal.sh" launchd
+  [ "$status" -eq 0 ]
+  cmp "$T/original-receipt" "$LAUNCHD_RESTORE_RECEIPT"
+  cmp "$T/original-snapshot" "$LAUNCHD_SNAPSHOT"
   run story_S23
   [ "$status" -eq 0 ]
   printf 'com.example.retired-1\tcom.example.replacement\t/tmp/x\t/bin/true\n' >>"$LABEL_MAP"

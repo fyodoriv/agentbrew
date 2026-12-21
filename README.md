@@ -321,7 +321,7 @@ Git refusal messages identify the rejected step and its next explicit action. A 
 - agentbrew prints key names only, never values.
 - An unattended install (`--yes`, or no terminal on stdin or stdout) also stops git's https login prompt (`GIT_TERMINAL_PROMPT=0`, no askpass program). A private https repo then clones only with saved credentials, such as a credential helper; without them, the clone fails at once instead of waiting.
 SSH runs with `-o BatchMode=yes` added to your own ssh command (`GIT_SSH_COMMAND`, `core.sshCommand`, or `GIT_SSH`), so it fails instead of asking for a passphrase or a host key.
-- A token in a git URL (`https://user:token@host/...` or `https://token@host/...`) never shows in anything agentbrew prints: the CLI filters all of its stdout and stderr, so the token appears as `***`. A tool agentbrew runs with your terminal attached (`npx skills add` for a skill source) prints on its own; give such a source a credential helper instead of a token in its URL. The server's saved `gitUrl` leaves it out, while the repo cache keeps it for fetching. If you delete the cache, set up a credential helper before `mcp update`.
+- A token in a git URL (`https://user:token@host/...`) shows as `***` in all agentbrew output, and the saved `gitUrl` leaves it out. The repo cache keeps it for fetching, so set up a credential helper before you delete the cache and run `mcp update`. A tool that runs with your terminal attached (`npx skills add` for a skill source) prints on its own: give such a source a credential helper, not a token in its URL.
 
 Copilot in VS Code uses the default profile’s `mcp.json`.
 
@@ -329,7 +329,7 @@ Copilot in VS Code uses the default profile’s `mcp.json`.
 
 A fresh install always writes the hosted server, even on a machine with a local `~/.local/bin/*-github-mcp` launcher: GitHub maintains the hosted server, and the catalog curates rather than hosts. The launcher is used only to repair an old entry.
 
-One that still names the archived npm package on a machine that has a launcher, or one whose launcher path no longer exists. To use a launcher for a new install, add the server by hand with the launcher as its command.
+The launcher repairs an entry that still names the archived npm package, or whose launcher path no longer exists. To use a launcher for a new install, add the server by hand with the launcher as its command.
 
 **Official MCP Registry (opt-in).** With `AGENTBREW_MCP_REGISTRY=1`, `install` looks up a name the local catalog does not have in the [official MCP Registry](https://registry.modelcontextprotocol.io/) — for example `AGENTBREW_MCP_REGISTRY=1 agentbrew install io.github.upstash/context7 --dry-run`. Local catalog entries always win, and a registry outage falls back to the local catalog with a one-line warning. Details: [docs/competition/official-mcp-registry-vs-agentbrew.md](docs/competition/official-mcp-registry-vs-agentbrew.md).
 

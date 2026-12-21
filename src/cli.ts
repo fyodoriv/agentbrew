@@ -99,6 +99,7 @@ export const HELP_COMMAND_GROUPS: ReadonlyArray<{ title: string; names: readonly
       "import",
       "export",
       "lock",
+      "sources",
       "completions",
       "hook",
       "auto-sync",

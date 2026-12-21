@@ -65,6 +65,8 @@ export const TERMINAL_ONLY: Readonly<Record<string, string>> = {
  * this machine. An agent says what the action changes and runs it only after the user says yes.
  */
 export const CONFIRM: Readonly<Record<string, string>> = {
+  "sources.release-stale":
+    "verify all Git processes for the checkout have stopped before passing --confirm-git-stopped",
   sync: "rewrites every agent's config and prunes what agentbrew does not manage (preview: --dry-run; undo: --rollback)",
   init: "writes agent configs, downloads the recommended set, and schedules drift repair",
   install: "downloads skills or MCP servers that every agent will run (preview: --dry-run)",

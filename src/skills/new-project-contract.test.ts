@@ -448,9 +448,11 @@ describe("new-project skill", () => {
         cwd: dir,
         encoding: "utf-8",
         env,
+        // The failing story echoes the whole 1 MiB capture, which fills the default buffer.
+        maxBuffer: 16 * 1024 * 1024,
       });
     };
-    const tail = "head -c 1048576 /dev/zero | tr '\\0' 'x'; echo";
+    const tail ="head -c 1048576 /dev/zero | tr '\\0' 'x'; echo";
     const healthy = runStory(
       "setup-large-output",
       `#!/bin/bash\nmkdir -p .metrics\necho "doctor: all checks passed"\n${tail}\n`,

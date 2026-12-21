@@ -335,6 +335,29 @@ hooks:
     sourceRule: shared-rules.md:1063 "Pending Internal Work Must Be Tracked (IRON LAW)"
     agents: ["claude-code"]
 
+  - id: owner-text-warnings-stop
+    description: Warn when a final reply gives an issue, PR, or task number without its title
+    event: Stop
+    script: checks/owner-text-warnings.sh
+    tier: deterministic
+    verdict: warn
+    bypassEnvVar: HOOK_BYPASS_OWNER_TEXT_WARNINGS
+    sourceRule: 'Owner rules "IDs with names" (#1391 Warn on bare IDs and unnamed state scope)'
+    agents: ["claude-code"]
+    defaultEnabled: false
+
+  - id: owner-text-warnings
+    description: Warn when an edit adds an unnamed state scope or another runtime-wide registry owner
+    event: PostToolUse
+    matcher: Write|Edit
+    script: checks/owner-text-warnings.sh
+    tier: deterministic
+    verdict: warn
+    bypassEnvVar: HOOK_BYPASS_OWNER_TEXT_WARNINGS
+    sourceRule: 'Owner rules "Name the lifecycle scope of mutable state" (docs/hook-protocol.md)'
+    agents: ["claude-code"]
+    defaultEnabled: false
+
   - id: tasks-md-lint-on-edit
     description: Check a root TASKS.md after an edit and prompt the agent to fix invalid fields
     event: PostToolUse
@@ -725,6 +748,17 @@ hooks:
     sourceRule: 'docs/hook-protocol.md "Check for a live watch before stop"'
     agents: ["claude-code"]
     defaultEnabled: false  # owner workflow; opt in via the overlay `enabled:`
+
+  - id: closeout-before-stop
+    description: Remind the agent once per session about each missing closeout step
+    event: Stop
+    script: checks/closeout-before-stop.sh
+    tier: deterministic
+    verdict: block
+    bypassEnvVar: HOOK_BYPASS_CLOSEOUT_BEFORE_STOP
+    sourceRule: 'docs/hook-protocol.md "Check closeout before Stop"'
+    agents: ["claude-code"]
+    defaultEnabled: false
 
   - id: retry-failed-before-stop
     description: Remind the agent once to check unresolved tool failures and repeat only authorized actions that are safe to repeat

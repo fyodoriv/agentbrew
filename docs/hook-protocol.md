@@ -1085,6 +1085,36 @@ cannot be verified. It publishes no transcript or stamp contents.
 
 See `hooks/checks/always-on-watch-stop.test.sh` for the covered cases.
 
+## Check closeout before Stop
+
+To enable this Claude Code hook, add `closeout-before-stop` to `enabled:` in
+the hooks overlay and run `agentbrew sync`. It can share a Stop command
+with other checks through the [hook dispatcher](#hook-dispatcher). Set
+`HOOK_BYPASS_CLOSEOUT_BEFORE_STOP=1` to bypass it.
+
+- **Status footer.** The hook reads the labels from dotfiles'
+  `config/agentfile-owner-rules.yaml` and follows its reference to the installed
+  owner workflow. Set `DOTFILES_DIR` for a checkout outside the default
+  location. If the rules are unavailable, the footer check is skipped.
+- **Rule and skill sync.** A successful Claude Code `Edit`, `MultiEdit` or
+  `Write` to a skill or rule source needs a later successful
+  `agentbrew sync` in the same turn. Run it as a standalone Bash command.
+- **Long-run report.** When at least five minutes elapsed between the
+  first tool call and the last assistant message in the turn, the hook looks
+  for a successful [Artifact publish](https://code.claude.com/docs/en/agent-sdk/typescript#artifact).
+  For private reports or hosts without the tool, use the
+  [local HTML fallback](shared-rules.md#long-run-reports).
+
+The hook combines missing steps in one reminder and remembers each reminder
+once per session. A file under `${XDG_CACHE_HOME:-~/.cache}/agentbrew/closeout-before-stop/`
+stores only the reminder IDs. It can be removed after the session ends.
+The hook skips subagent turns and Stops with `stop_hook_active` set. It does
+not copy transcript content into the decision log. Memory saves follow the
+session-end workflow.
+
+See the [Claude Code Stop reference](https://code.claude.com/docs/en/hooks#stop)
+and the [closeout fixtures](../hooks/checks/closeout-before-stop.test.sh).
+
 ## Verify code edits before Stop
 
 `verify-before-completion` requires a successful check after the last
@@ -1254,6 +1284,30 @@ no `;`, `&` or `|` stands between `gh pr` and the flag. Other commands that
 read a body file (`gh pr comment`, `gh issue create`) are not covered.
 Use `HOOK_BYPASS_GH_PR_BODY_FILE_SHARED_TMP=1` to bypass it.
 Enable it in the hooks overlay `enabled:` list.
+
+## Owner text warnings
+
+Add `owner-text-warnings-stop` and `owner-text-warnings` to `enabled:` in
+`~/.config/agentbrew/hooks-overlay/manifest.yaml`, then run `agentbrew sync`.
+These opt-in checks use Claude Code's final-reply and file-edit payloads.
+On other agents, follow the written owner rules when you write a reply or edit a file.
+
+- Stop checks the host's final reply, with the latest assistant text in the
+  transcript as a fallback. Give the title after a reference, as in
+  `#123 Fix the spinner`, or include it in the link label. The check skips
+  code spans, code blocks, block quotes, and URL fragments. Stop warnings
+  go to stderr and the hook decision log. They leave the reply in place.
+- After Write or Edit, the check looks for added terms such as `globalState`,
+  “global state”, or “singleton”. Use a name such as browser-page scope.
+  When an edit adds detectable JavaScript or TypeScript access to
+  `globalThis` or `Symbol.for`, the check looks for another module that
+  already uses either primitive in the same Git worktree. Keep both in a
+  single owner module and document its lifecycle and cleanup there.
+  The check treats Write content as new and compares Edit replacements
+  with their old text. It uses text patterns, so it can miss indirect access.
+
+Set `HOOK_BYPASS_OWNER_TEXT_WARNINGS=1` to skip both checks for a session.
+Run the synthetic checks with `bash hooks/checks/owner-text-warnings.test.sh`.
 
 ## Pending questions for the owner
 

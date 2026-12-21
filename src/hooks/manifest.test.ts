@@ -79,8 +79,11 @@ const OWNER_WORKFLOW_HOOK_IDS = [
   "gdoc-surgical-edit-only",
   "perf-task-review",
   "always-on-watch-stop",
+  "closeout-before-stop",
   "retry-failed-before-stop",
   "no-home-crawl",
+  "owner-text-warnings",
+  "owner-text-warnings-stop",
   "git-script-guard",
   "review-ask-reminder",
 ];

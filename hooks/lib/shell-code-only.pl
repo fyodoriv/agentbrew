@@ -20,11 +20,15 @@ my $skill_limits = @ARGV && $ARGV[0] eq '--skill-limits';
 my $suite = @ARGV && $ARGV[0] eq '--suite';
 # PR hooks need the original quoted arguments and the stdin body separately.
 # Keep offsets in the input so example flags never enter the argument scan.
-my $gh = @ARGV && $ARGV[0] =~ /\A--gh-(?:command|body)\z/;
+my $gh_file = @ARGV && $ARGV[0] eq '--gh-file-body';
+my $gh = $gh_file || (@ARGV && $ARGV[0] =~ /\A--gh-(?:command|body)\z/);
+my %file_heredocs;    # shell command offset => heredoc text
 my ($start, $command, $body) = (0, '');
 my $out = '';
 sub quoted {
   my ($word, $empty) = @_;
+  # Keep literal filename words opaque to the command and flag scans.
+  return '"' . unpack('H*', $word) . '"' if $gh_file && $word =~ /\A[\w.\/+ -]+\z/;
   return '-' if $gh && $word eq '-';
   if ($skill_limits) {
     return $word if $word =~ /\A--watch(?:=[\w.-]+)?\z/;
@@ -55,6 +59,33 @@ sub pr_heredoc {
   my $gflag = qr/(?:-R=?\s*[^\s;&|()]+|--[A-Za-z][A-Za-z-]*(?:=[^\s;&|()]+|\s+[^\s;&|()]+)?)/;
   return 0 unless $call =~ /\bgh(?:\s+$gflag)*\s+pr(?:\s+$gflag)*\s+(?:create|edit)\b/;
   return $call =~ /\s(?:--body-file(?:=|\s+)|-F\s*)-(?=\s|<|$)/;
+}
+
+# Find a literal cat write before the PR command that reads that file.
+# The scan uses shell code with quotes masked and heredoc bodies removed.
+sub pr_file_heredoc {
+  my ($cwd) = @_;
+  require File::Spec;
+  my $path = qr/(?:"([0-9a-f]+)"|([\w.\/+-]+))/;
+  my %writes;
+  while ($out =~ /([^;&|()\n]+)(?=(&&|[;&|()\n]|\z))/g) {
+    my ($call, $separator, $offset) = ($1, $2, $-[1]);
+    if ($call =~ /\A\s*cat\s*(?:<<\s*>\s*$path|>\s*$path\s*<<)\s*\z/) {
+      my $file = defined($1) ? pack('H*', $1) : $2;
+      $file //= defined($3) ? pack('H*', $3) : $4;
+      next unless $separator eq '&&' || $separator =~ /\A[;\n]?\z/;
+      my $redirect = $offset + index($call, '<<');
+      next unless exists $file_heredocs{$redirect};
+      $writes{File::Spec->rel2abs($file, $cwd)} = $file_heredocs{$redirect};
+    } elsif ($call =~ /\A\s*(?:cd|pushd|popd)(?=\s|\z)/) {
+      %writes = ();
+    } elsif ($call =~ /\A\s*(?:[A-Za-z_]\w*=\S+\s+)*gh\s+pr\s+(?:create|edit)(?=\s|\z)/
+      && $call =~ /\s--body-file(?:=|\s+)$path(?=\s|<|>|\z)/) {
+      my $file = defined($1) ? pack('H*', $1) : $2;
+      return $writes{File::Spec->rel2abs($file, $cwd)};
+    }
+  }
+  return undef;
 }
 
 my @pending;    # [delimiter, strip_tabs, code offset, inline cat]
@@ -121,13 +152,18 @@ while ($i < $n) {
       my ($delim, $strip, $offset, $cat) = @$h;
       my $stdin = $cat || ($gh && pr_heredoc($offset));
       $body = '' if $stdin;
+      my $file_body = '';
       while ($i < $n) {
         my $nl = index($s, "\n", $i);
         my $line = $nl < 0 ? substr($s, $i) : substr($s, $i, $nl - $i);
         $i = $nl < 0 ? $n : $nl + 1;
         $line =~ s/\A\t+// if $strip;
-        last if $line eq $delim;
+        if ($line eq $delim) {
+          $file_heredocs{$offset} = $file_body if $gh_file && !$cat;
+          last;
+        }
         $body .= "$line\n" if $stdin;
+        $file_body .= "$line\n" if $gh_file;
       }
       $i += 2 if $cat && substr($s, $i, 2) eq ')"';
     }
@@ -141,7 +177,11 @@ while ($i < $n) {
 }
 
 if ($gh) {
-  if ($ARGV[0] eq '--gh-body') {
+  if ($gh_file) {
+    my $file_body = pr_file_heredoc($ARGV[1]);
+    exit 1 unless defined $file_body;
+    print $file_body;
+  } elsif ($ARGV[0] eq '--gh-body') {
     exit 1 unless defined $body;
     print $body;
   } else {

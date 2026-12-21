@@ -111,7 +111,7 @@ vi.mock("./sync/mcp-sync.js", () => ({ syncMcpServers: () => record("mcp") }));
 vi.mock("./sync/rules-sync.js", () => ({ syncRules: () => record("rules") }));
 vi.mock("./sync/command-sync.js", () => ({ syncCommands: () => record("commands") }));
 vi.mock("./sync/agents-sync.js", () => ({ syncAgentDefs: () => record("agents") }));
-vi.mock("./sync/skills-sync.js", () => ({ syncSkills: () => record("skills") }));
+vi.mock("./sync/skills-sync.js", () => ({ syncSkillsOrThrow: () => record("skills") }));
 vi.mock("./sync/hooks-sync.js", () => ({ syncHooks: () => record("hooks") }));
 vi.mock("./sync/model-sync.js", () => ({ syncModels: () => record("models") }));
 vi.mock("./sync/instructions-sync.js", () => ({ syncInstructions: () => record("instructions") }));

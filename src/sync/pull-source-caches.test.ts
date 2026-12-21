@@ -31,7 +31,7 @@ vi.mock("../mcp/git-candidate.js", () => ({
 }));
 vi.mock("./mcp-sync.js", () => ({ syncMcpServers: vi.fn() }));
 vi.mock("./rules-sync.js", () => ({ syncRules: vi.fn() }));
-vi.mock("./skills-sync.js", () => ({ syncSkills: vi.fn() }));
+vi.mock("./skills-sync.js", () => ({ syncSkillsOrThrow: vi.fn() }));
 vi.mock("./command-sync.js", () => ({ syncCommands: vi.fn() }));
 vi.mock("./agents-sync.js", () => ({ syncAgentDefs: vi.fn() }));
 vi.mock("./hooks-sync.js", () => ({ syncHooks: vi.fn() }));

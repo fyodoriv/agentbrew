@@ -7,13 +7,26 @@
 # A worktree is removed only when ALL of these hold:
 #   1. It is not the main worktree, not locked, and not the caller's own.
 #   2. No agent in it is working or waiting (every agent state is "done").
-#   3. Every commit on HEAD is on a remote branch, or HEAD is a pull request head.
-#   4. Its only uncommitted changes are allowlisted generated files.
-#   5. Its branch has no open pull request.
-#   6. With no pull request at all, it has been idle for --idle-hours (default 48).
+#   3. No rebase, merge, cherry-pick, revert or bisect is in progress, and HEAD
+#      is on a branch (a detached HEAD stays).
+#   4. Every commit on HEAD is on origin, or HEAD is a pull request head.
+#   5. Its only changes are the allowlisted lockfile (root path, status " M"),
+#      plus ignored files that are rebuildable (node_modules, dist, caches...).
+#      Any other ignored file, such as .env.local, keeps the worktree.
+#   6. Neither its branch nor its HEAD is an open pull request.
+#   7. With no pull request at all, it has been idle for --idle-hours (default 48).
 #
-# It fails closed. When it cannot read the agent list, the pull request list,
-# or the remote refs, it removes nothing for the affected scope and exits 3.
+# Just before each removal it reads the agent list again and re-runs every check.
+#
+# It fails closed. When the agent list is unreadable, empty or truncated, or a
+# pull request list is unreadable or cut, or origin cannot be fetched, or an
+# agent points at a worktree it cannot map, it removes nothing for that scope
+# and exits 3.
+#
+# Limits: a pull request in an upstream repo (a fork setup) is not seen. A
+# session started outside a worktree without an agent is not seen either.
+# A lockfile-only change is discarded, so do not use this on a lockfile edit
+# you want to keep.
 #
 # Output (tab separated): "would rm" lines in a dry run, "rm" lines with --go,
 # "keep" lines with --verbose, and one summary line.
@@ -62,17 +75,71 @@ command -v jq >/dev/null 2>&1 || { echo "error: jq is required; removing nothing
 
 orca="${ORCA_CLI_COMMAND:-}"
 
+# Real path of a directory, or the input when it does not exist.
+realp() {
+  (cd "$1" 2>/dev/null && pwd -P) || printf '%s' "$1"
+}
+
+# Real path of the git common dir of a checkout; empty when it is not one.
+common_dir() {
+  local c
+  c=$(git -C "$1" rev-parse --git-common-dir 2>/dev/null </dev/null) || return 0
+  case "$c" in /*) ;; *) c="$1/$c" ;; esac
+  (cd "$c" 2>/dev/null && pwd -P)
+}
+
 # --- Agent list: fail closed ---
-if [ -n "$agents_file" ]; then
-  agents_raw=$(cat "$agents_file" 2>/dev/null) || agents_raw=""
-elif [ -n "$orca" ] && [ -x "$orca" ]; then
-  agents_raw=$("$orca" agent list --json 2>/dev/null) || agents_raw=""
-else
-  agents_raw=""
-fi
-agents=$(printf '%s' "$agents_raw" | jq -c '(.result.agents // .agents) | select(type == "array")' 2>/dev/null) || agents=""
-if [ -z "$agents" ]; then
-  echo "error: agent list unreadable; removing nothing" >&2
+# Sets `agents`: a JSON array of {state, updatedAt, r (real worktree path), c (git common dir)}.
+# Fails on an unreadable, not-ok, truncated or empty list.
+pathmap='{}'
+agents=""
+load_agents() {
+  local raw norm missing tsv p top rp c
+  if [ -n "$agents_file" ]; then
+    raw=$(cat "$agents_file" 2>/dev/null </dev/null) || return 1
+  elif [ -n "$orca" ] && [ -x "$orca" ]; then
+    raw=$("$orca" agent list --json 2>/dev/null </dev/null) || return 1
+  else
+    return 1
+  fi
+  norm=$(printf '%s' "$raw" | jq -c '
+    select(type == "object" and .ok != false and .truncated != true)
+    | (.result // .) as $r
+    | select($r.truncated != true)
+    | $r.agents
+    | select(type == "array" and length > 0)' 2>/dev/null) || return 1
+  [ -n "$norm" ] || return 1
+
+  missing=$(printf '%s' "$norm" | jq -r --argjson m "$pathmap" '
+    .[] | ((.worktreeId // "") | sub("^[^:]*::"; "")) as $p
+    | select($p != "" and ($m | has($p) | not)) | $p' 2>/dev/null | sort -u) || return 1
+  tsv=""
+  while IFS= read -r p <&3; do
+    [ -n "$p" ] || continue
+    rp=$p
+    c=""
+    if [ -d "$p" ]; then
+      top=$(git -C "$p" rev-parse --show-toplevel 2>/dev/null </dev/null) || top=""
+      rp=$(realp "${top:-$p}")
+      c=$(common_dir "$p")
+    fi
+    tsv="$tsv$p	$rp	$c
+"
+  done 3<<EOF
+$missing
+EOF
+  if [ -n "$tsv" ]; then
+    pathmap=$(printf '%s' "$tsv" | jq -c -Rn --argjson m "$pathmap" '
+      $m + ([inputs | select(length > 0) | split("\t") | {(.[0]): {r: .[1], c: .[2]}}] | add // {})') || return 1
+  fi
+  agents=$(printf '%s' "$norm" | jq -c --argjson m "$pathmap" '
+    [ .[] | ((.worktreeId // "") | sub("^[^:]*::"; "")) as $p
+      | {state: .state, updatedAt: (.updatedAt // 0), r: ($m[$p].r // $p), c: ($m[$p].c // "")} ]') || return 1
+  [ -n "$agents" ]
+}
+
+if ! load_agents; then
+  echo "error: agent list unreadable, empty or truncated; removing nothing" >&2
   exit 3
 fi
 
@@ -82,13 +149,15 @@ errors=0
 removable=0
 removed=0
 kept=0
+rc=""
+known="[]"
 
 say_keep() {
   kept=$((kept + 1))
   if $verbose; then printf 'keep\t%s\t%s\n' "$path" "$1"; fi
 }
 
-# Is $1 an allowlisted generated file name?
+# Is $1 an allowlisted generated file at the repo root?
 allowed_name() {
   local name
   for name in "${allow[@]}"; do [ "$name" = "$1" ] && return 0; done
@@ -100,43 +169,86 @@ has_line() {
   [ -n "$1" ] && grep -qxF -- "$1" <<<"$2"
 }
 
-# Print a keep reason for a dirty tree, or nothing when only allowlisted files changed.
+# Is the last path component of an ignored entry a rebuildable directory or file?
+rebuildable() {
+  case "$1" in
+    node_modules|target|dist|build|out|.next|.nuxt|.turbo|.cache|.parcel-cache|.vite|.vitest|coverage|\
+    .venv|venv|__pycache__|.pytest_cache|.mypy_cache|.ruff_cache|.tox|.gradle|.DS_Store|*.tsbuildinfo|*.pyc)
+      return 0 ;;
+  esac
+  return 1
+}
+
+# Print the name of a git operation in progress, or nothing.
+op_in_progress() {
+  local n p
+  for n in rebase-merge rebase-apply MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD BISECT_LOG sequencer; do
+    p=$(git -C "$path" rev-parse --git-path "$n" 2>/dev/null </dev/null) || { echo "unreadable"; return; }
+    case "$p" in /*) ;; *) p="$path/$p" ;; esac
+    if [ -e "$p" ]; then echo "$n"; return; fi
+  done
+}
+
+# Print a keep reason for a dirty tree, or nothing when only expendable files differ.
 dirty_reason() {
-  local entries status line file
-  if ! entries=$(git -C "$path" ls-files -v 2>/dev/null); then echo "index unreadable"; return; fi
+  local entries status subs line code file name
+  if ! entries=$(git -C "$path" ls-files -v 2>/dev/null </dev/null); then echo "index unreadable"; return; fi
   if grep -qE '^[a-zS] ' <<<"$entries"; then echo "hidden index entries"; return; fi
-  if ! status=$(git --no-optional-locks -C "$path" status --porcelain=v1 --untracked-files=normal 2>/dev/null); then
+  if ! status=$(git --no-optional-locks -C "$path" status --porcelain=v1 --untracked-files=normal \
+      --ignored=matching --ignore-submodules=none 2>/dev/null </dev/null); then
     echo "status unreadable"; return
   fi
+  subs=$(git -C "$path" submodule status 2>/dev/null </dev/null) || subs=""
+  if grep -qE '^[+U]' <<<"$subs"; then echo "dirty submodule"; return; fi
   while IFS= read -r line; do
     [ -n "$line" ] || continue
+    code=${line:0:2}
     file=${line:3}
     case "$file" in
-      *'"'*|*' -> '*|*/) echo "uncommitted changes"; return ;;
+      *'"'*|*' -> '*) echo "uncommitted changes"; return ;;
     esac
-    allowed_name "${file##*/}" || { echo "uncommitted changes"; return; }
+    if [ "$code" = '!!' ]; then
+      name=${file%/}
+      name=${name##*/}
+      rebuildable "$name" || { echo "ignored files present"; return; }
+      continue
+    fi
+    if [ "$code" != ' M' ] || ! allowed_name "$file"; then echo "uncommitted changes"; return; fi
   done <<EOF
 $status
 EOF
 }
 
+# Print the name of an agent whose worktree is in this repo but not in its worktree list.
+unmapped_agent() {
+  jq -r --arg c "$rc" --argjson k "$known" '
+    .[] | select(.c == $c and .r != "" and (. as $a | $k | map(. == $a.r) | any | not)) | .r' \
+    <<<"$agents" | head -1
+}
+
 # Print the outcome for one worktree: "keep<TAB>reason" or "rm<TAB>reason".
 decide() {
-  local info active last_agent unpushed reason commit_ts last idle_s
+  local info active last_agent rp unpushed reason op commit_ts last idle_s
   [ "$main" = true ] && { printf 'keep\tmain worktree\n'; return; }
   [ "$locked" = true ] && { printf 'keep\tlocked\n'; return; }
   [ -d "$path" ] || { printf 'keep\tcheckout missing\n'; return; }
   case "$caller/" in "$path"/*) printf 'keep\tcaller is inside it\n'; return ;; esac
 
-  info=$(printf '%s' "$agents" | jq -c --arg p "$path" '
-    [ .[] | select(((.worktreeId // "") | split("::") | last) == $p) ]
+  rp=$(realp "$path")
+  info=$(jq -c --arg p "$rp" '
+    [ .[] | select(.r == $p) ]
     | { active: ([ .[] | select(.state != "done") ] | length),
-        last: ([ .[] | (.updatedAt // 0) ] | max // 0) }' 2>/dev/null) || { printf 'keep\tagent list unreadable\n'; return; }
-  active=$(printf '%s' "$info" | jq -r '.active')
-  last_agent=$(printf '%s' "$info" | jq -r '.last')
+        last: ([ .[] | .updatedAt ] | max // 0) }' <<<"$agents" 2>/dev/null) || { printf 'keep\tagent list unreadable\n'; return; }
+  active=$(jq -r '.active' <<<"$info")
+  last_agent=$(jq -r '.last' <<<"$info")
   [ "$active" = 0 ] || { printf 'keep\tagent working or waiting\n'; return; }
 
-  unpushed=$(git -C "$path" rev-list --count HEAD --not --remotes 2>/dev/null) || { printf 'keep\tcommits unreadable\n'; return; }
+  op=$(op_in_progress)
+  [ -z "$op" ] || { printf 'keep\tgit operation in progress (%s)\n' "$op"; return; }
+  [ -n "$branch" ] || { printf 'keep\tdetached HEAD\n'; return; }
+
+  # Only origin counts as saved: fetch --prune origin makes those refs true.
+  unpushed=$(git -C "$path" rev-list --count HEAD --not --remotes=origin 2>/dev/null </dev/null) || { printf 'keep\tcommits unreadable\n'; return; }
   if [ "$unpushed" != 0 ] && ! has_line "$head" "$pr_heads"; then
     printf 'keep\tunpushed commits\n'; return
   fi
@@ -144,15 +256,15 @@ decide() {
   reason=$(dirty_reason)
   [ -z "$reason" ] || { printf 'keep\t%s\n' "$reason"; return; }
 
-  if [ -n "$branch" ] && has_line "$branch" "$open_branches"; then
+  if has_line "$branch" "$open_branches" || has_line "$head" "$open_heads"; then
     printf 'keep\topen PR\n'; return
   fi
 
-  if { [ -n "$branch" ] && has_line "$branch" "$all_branches"; } || has_line "$head" "$pr_heads"; then
+  if has_line "$branch" "$all_branches" || has_line "$head" "$pr_heads"; then
     printf 'rm\tPR closed or merged, nothing unique\n'; return
   fi
 
-  commit_ts=$(git -C "$path" log -1 --format=%ct 2>/dev/null) || { printf 'keep\tcommit time unreadable\n'; return; }
+  commit_ts=$(git -C "$path" log -1 --format=%ct 2>/dev/null </dev/null) || { printf 'keep\tcommit time unreadable\n'; return; }
   last=$commit_ts
   [ $((last_agent / 1000)) -le "$last" ] || last=$((last_agent / 1000))
   idle_s=$((now - last))
@@ -164,27 +276,34 @@ decide() {
 
 remove_worktree() {
   if [ -n "$orca" ] && [ -x "$orca" ]; then
-    "$orca" worktree rm --worktree "path:$path" --force >/dev/null 2>&1
+    "$orca" worktree rm --worktree "path:$path" --force >/dev/null 2>&1 </dev/null
   else
-    git -C "$repo" worktree remove --force "$path" >/dev/null 2>&1
+    git -C "$repo" worktree remove --force "$path" >/dev/null 2>&1 </dev/null
   fi
 }
 
 act() { # $1 = outcome line from decide
-  local verdict=${1%%$'\t'*} why=${1#*$'\t'}
+  local verdict=${1%%$'\t'*} why=${1#*$'\t'} again
   if [ "$verdict" = keep ]; then say_keep "$why"; return; fi
-  removable=$((removable + 1))
-  if ! $go; then printf 'would rm\t%s\t%s\n' "$path" "$why"; return; fi
-  if [ "$(git -C "$path" rev-parse HEAD 2>/dev/null || true)" != "$head" ]; then
-    removable=$((removable - 1)); say_keep "HEAD changed during the check"; return
+  if ! $go; then removable=$((removable + 1)); printf 'would rm\t%s\t%s\n' "$path" "$why"; return; fi
+
+  # Read the world again just before the removal: agents, HEAD, and every check.
+  if ! load_agents; then say_keep "agent list unreadable at removal"; return; fi
+  if [ -n "$(unmapped_agent)" ]; then say_keep "agent path unmapped at removal"; return; fi
+  if [ "$(git -C "$path" rev-parse HEAD 2>/dev/null </dev/null || true)" != "$head" ]; then
+    say_keep "HEAD changed during the check"; return
   fi
+  again=$(decide)
+  if [ "${again%%$'\t'*}" != rm ]; then say_keep "changed before removal: ${again#*$'\t'}"; return; fi
+
   if remove_worktree; then
     removed=$((removed + 1))
-    mkdir -p "$(dirname "$log")" 2>/dev/null || true
-    printf '%s\trm\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$path" "$why" >> "$log" 2>/dev/null || true
+    if ! { mkdir -p "$(dirname "$log")" && printf '%s\trm\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$path" "$why" >> "$log"; } 2>/dev/null; then
+      echo "warning: removed $path but could not write $log" >&2
+    fi
     printf 'rm\t%s\t%s\n' "$path" "$why"
   else
-    removable=$((removable - 1)); errors=1; say_keep "removal failed"
+    errors=1; say_keep "removal failed"
   fi
 }
 
@@ -202,6 +321,9 @@ github_slug() { # $1 = repo path
   printf '%s' "$url"
 }
 
+open_limit=500
+all_limit=1000
+
 for repo in "${repos[@]}"; do
   if ! git -C "$repo" rev-parse --git-dir >/dev/null 2>&1; then
     echo "error: $repo is not a git repo; skipping it" >&2; errors=1; continue
@@ -209,28 +331,38 @@ for repo in "${repos[@]}"; do
   if ! slug=$(github_slug "$repo") || ! command -v gh >/dev/null 2>&1; then
     echo "error: $repo has no readable GitHub origin or gh is missing; skipping it" >&2; errors=1; continue
   fi
-  if ! open_json=$(gh pr list --repo "$slug" --state open --limit 500 --json headRefName 2>/dev/null) \
-     || ! all_json=$(gh pr list --repo "$slug" --state all --limit 1000 --json headRefName,headRefOid 2>/dev/null) \
-     || ! open_branches=$(printf '%s' "$open_json" | jq -r 'if type == "array" then .[].headRefName else error("bad") end' 2>/dev/null) \
-     || ! all_branches=$(printf '%s' "$all_json" | jq -r 'if type == "array" then .[].headRefName else error("bad") end' 2>/dev/null) \
-     || ! pr_heads=$(printf '%s' "$all_json" | jq -r '.[].headRefOid' 2>/dev/null); then
+  if ! open_json=$(gh pr list --repo "$slug" --state open --limit "$open_limit" --json headRefName,headRefOid 2>/dev/null </dev/null) \
+     || ! all_json=$(gh pr list --repo "$slug" --state all --limit "$all_limit" --json headRefName,headRefOid 2>/dev/null </dev/null) \
+     || ! open_branches=$(jq -r 'if type == "array" then .[].headRefName else error("bad") end' <<<"$open_json" 2>/dev/null) \
+     || ! open_heads=$(jq -r '.[].headRefOid' <<<"$open_json" 2>/dev/null) \
+     || ! all_branches=$(jq -r 'if type == "array" then .[].headRefName else error("bad") end' <<<"$all_json" 2>/dev/null) \
+     || ! pr_heads=$(jq -r '.[].headRefOid' <<<"$all_json" 2>/dev/null); then
     echo "error: PR list for $slug unreadable; removing nothing from $repo" >&2; errors=1; continue
   fi
-  if [ "$(printf '%s' "$open_json" | jq 'length')" -ge 500 ]; then
-    echo "error: $slug has 500 or more open PRs, so the list may be cut; removing nothing from $repo" >&2
+  if [ "$(jq 'length' <<<"$open_json")" -ge "$open_limit" ] || [ "$(jq 'length' <<<"$all_json")" -ge "$all_limit" ]; then
+    echo "error: $slug has too many PRs, so the list may be cut; removing nothing from $repo" >&2
     errors=1; continue
   fi
-  if ! git -C "$repo" fetch --quiet --prune origin 2>/dev/null; then
+  if ! git -C "$repo" fetch --quiet --prune origin 2>/dev/null </dev/null; then
     echo "error: fetch for $repo failed; remote refs may be stale; removing nothing from it" >&2
     errors=1; continue
   fi
-  if ! listing=$(git -C "$repo" worktree list --porcelain 2>/dev/null); then
+  if ! listing=$(git -C "$repo" worktree list --porcelain 2>/dev/null </dev/null); then
     echo "error: worktree list for $repo unreadable" >&2; errors=1; continue
+  fi
+
+  rc=$(common_dir "$repo")
+  known=$(sed -n 's/^worktree //p' <<<"$listing" | while IFS= read -r w; do printf '%s\n' "$(realp "$w")"; done | jq -R . | jq -sc .)
+  unm=$(unmapped_agent)
+  if [ -n "$unm" ]; then
+    echo "error: an agent points at $unm, which is not a worktree of $repo; removing nothing from it" >&2
+    errors=1; continue
   fi
 
   main=true
   path="" head="" branch="" locked=false
-  while IFS= read -r line; do
+  # Read the list on fd 3 so no command in the loop can swallow it.
+  while IFS= read -r line <&3; do
     case "$line" in
       "worktree "*) path=${line#worktree } ;;
       "HEAD "*) head=${line#HEAD } ;;
@@ -244,7 +376,7 @@ for repo in "${repos[@]}"; do
         path="" head="" branch="" locked=false
         ;;
     esac
-  done <<EOF
+  done 3<<EOF
 $listing
 
 EOF

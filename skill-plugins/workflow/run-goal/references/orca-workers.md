@@ -173,12 +173,18 @@ changed only because npm had rewritten `package-lock.json`.
   and again with `--go`. Pass every repo the goal touched. Run it outside the
   agent sandbox, because the Orca CLI cannot be reached inside it.
 - **What it removes:** a worktree that is not a main worktree, has no working
-  or waiting agent, has every commit on a remote (or equal to a PR head),
-  changes only allowlisted generated files (`package-lock.json`), has no open
-  PR, and, with no PR at all, has been idle for 48 hours (`--idle-hours`).
-- **It fails closed.** When it cannot read the agent list, the PR list, or the
-  remote refs, it removes nothing and exits 3. Report that line. Do not remove
-  by hand to get around it.
+  or waiting agent, has no rebase, merge or cherry-pick in progress, sits on a
+  branch (a detached HEAD stays), has every commit on origin (or equal to a PR
+  head), and has neither its branch nor its HEAD in an open PR. Its only
+  changes are the root `package-lock.json` (status ` M`, so the lockfile edit is
+  discarded) and rebuildable ignored files (`node_modules`, `dist`, caches). Any
+  other ignored file, such as `.env.local`, keeps it. With no PR at all it must
+  also be idle for 48 hours (`--idle-hours`). Just before each removal it reads
+  the agent list again and repeats every check.
+- **It fails closed.** When the agent list is unreadable, empty or truncated, a
+  PR list is unreadable or cut, origin cannot be fetched, or an agent points at
+  a worktree it cannot map, it removes nothing for that scope and exits 3.
+  Report that line. Do not remove by hand to get around it.
 - **Never ask the owner to close workspaces or sessions.** When load is high,
   list the top CPU processes (`ps -Ao pcpu,pid,command -r | head`), name the
   real cause (usually running builds and tests), and report what you did.

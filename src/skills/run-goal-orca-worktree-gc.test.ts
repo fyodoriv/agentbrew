@@ -7,6 +7,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -20,6 +21,7 @@ const scratch = realpathSync(mkdtempSync(join(tmpdir(), "run-goal-worktree-gc-")
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 const OLD = "2020-01-01T00:00:00Z";
+const ZERO_SHA = "0".repeat(40);
 const gitEnv = {
   ...process.env,
   GIT_CONFIG_GLOBAL: "/dev/null",
@@ -29,7 +31,6 @@ const gitEnv = {
   GIT_COMMITTER_NAME: "t",
   GIT_COMMITTER_EMAIL: "t@example.com",
 };
-
 const { BASH_ENV: _b, ENV: _e, ...cleanEnv } = gitEnv as Record<string, string | undefined>;
 
 function git(cwd: string, args: string[], env: Record<string, string> = {}) {
@@ -44,8 +45,9 @@ const repo = join(scratch, "repo");
 const caller = join(scratch, "caller");
 const openFile = join(scratch, "open.json");
 const allFile = join(scratch, "all.json");
+const orcaLog = join(scratch, "orca.log");
 
-/** A branch worktree: `commit` adds a commit (dated `date`), `push` publishes it. */
+/** A branch worktree: `commit` adds a commit (dated `commit`), `push` publishes it. */
 function worktree(name: string, opts: { commit?: string; push?: boolean } = {}) {
   const path = join(scratch, "wt", name);
   git(repo, ["worktree", "add", "-q", "-b", name, path, "origin/main"]);
@@ -60,27 +62,25 @@ function worktree(name: string, opts: { commit?: string; push?: boolean } = {}) 
 
 type Agent = { worktree: string; state: string };
 
-function agentsFile(agents: Agent[]) {
+/** An Orca `agent list --json` answer. The main checkout always gets a finished agent, so the list is never empty. */
+function agentsFile(agents: Agent[], result: Record<string, unknown> = {}) {
   const file = join(scratch, "agents.json");
-  const rows = agents.map((a, i) => ({
+  const rows = [...agents, { worktree: repo, state: "done" }].map((a, i) => ({
     orcaSessionId: `s${i}`,
     state: a.state,
     worktreeId: `repo-id::${a.worktree}`,
     updatedAt: 1_577_836_800_000,
   }));
-  writeFileSync(file, JSON.stringify({ ok: true, result: { agents: rows } }));
+  writeFileSync(file, JSON.stringify({ ok: true, result: { agents: rows, ...result } }));
   return file;
 }
 
-function prs(open: string[], all: { branch: string; sha: string }[] = []) {
-  writeFileSync(openFile, JSON.stringify(open.map((headRefName) => ({ headRefName }))));
-  writeFileSync(
-    allFile,
-    JSON.stringify([
-      ...open.map((headRefName) => ({ headRefName, headRefOid: "0".repeat(40) })),
-      ...all.map((p) => ({ headRefName: p.branch, headRefOid: p.sha })),
-    ]),
-  );
+type Pr = { branch: string; sha?: string };
+
+function prs(open: Pr[], closed: Pr[] = []) {
+  const row = (p: Pr) => ({ headRefName: p.branch, headRefOid: p.sha ?? ZERO_SHA });
+  writeFileSync(openFile, JSON.stringify(open.map(row)));
+  writeFileSync(allFile, JSON.stringify([...open, ...closed].map(row)));
 }
 
 function run(args: string[], env: Record<string, string> = {}, cwd = caller) {
@@ -98,6 +98,8 @@ const removable = (stdout: string) =>
     .filter((l) => l.startsWith("would rm"))
     .map((l) => l.split("\t")[1]);
 
+const keepLine = (path: string, why: string) => new RegExp(`keep\\t${path}\\t${why}`);
+
 beforeAll(() => {
   mkdirSync(bin, { recursive: true });
   const gh = join(bin, "gh");
@@ -113,10 +115,28 @@ esac
   );
   chmodSync(gh, 0o755);
 
+  // A stub of the Orca CLI: it answers `agent list --json` and `worktree rm`, and drains stdin.
+  const orca = join(bin, "orca");
+  writeFileSync(
+    orca,
+    `#!/bin/sh
+echo "$*" >> "${orcaLog}"
+case "$1 $2" in
+  "agent list") cat "$FAKE_ORCA_AGENTS" ;;
+  "worktree rm")
+    cat >/dev/null
+    git -C "${repo}" worktree remove --force "\${4#path:}" ;;
+  *) exit 1 ;;
+esac
+`,
+  );
+  chmodSync(orca, 0o755);
+
   git(scratch, ["init", "-q", "--bare", "-b", "main", origin]);
   git(scratch, ["clone", "-q", origin, repo]);
   writeFileSync(join(repo, "package-lock.json"), "{}\n");
   writeFileSync(join(repo, "README.md"), "x\n");
+  writeFileSync(join(repo, ".gitignore"), ".env.local\nnode_modules/\n");
   git(repo, ["add", "."]);
   git(repo, ["commit", "-q", "-m", "init"], { GIT_AUTHOR_DATE: OLD, GIT_COMMITTER_DATE: OLD });
   git(repo, ["push", "-q", "origin", "HEAD:main"]);
@@ -136,7 +156,7 @@ describe("run-goal orca-worktree-gc.sh", () => {
     writeFileSync(join(dirty, "scratch.txt"), "work\n");
     const recent = worktree("recent", { commit: new Date().toISOString(), push: true });
     const working = worktree("working", { commit: OLD, push: true });
-    prs(["open-pr"]);
+    prs([{ branch: "open-pr" }]);
     const agents = agentsFile([
       ...[unpushed, openPr, lock, dirty, recent].map((worktree) => ({ worktree, state: "done" })),
       { worktree: working, state: "working" },
@@ -145,12 +165,12 @@ describe("run-goal orca-worktree-gc.sh", () => {
     const r = run(["--agents-file", agents, "--verbose"]);
     expect(r.status).toBe(0);
     expect(removable(r.stdout)).toEqual([lock]);
-    expect(r.stdout).toMatch(new RegExp(`keep\\t${unpushed}\\tunpushed commits`));
-    expect(r.stdout).toMatch(new RegExp(`keep\\t${openPr}\\topen PR`));
-    expect(r.stdout).toMatch(new RegExp(`keep\\t${dirty}\\tuncommitted changes`));
-    expect(r.stdout).toMatch(new RegExp(`keep\\t${recent}\\tno PR, idle`));
-    expect(r.stdout).toMatch(new RegExp(`keep\\t${working}\\tagent working or waiting`));
-    expect(r.stdout).toMatch(new RegExp(`keep\\t${repo}\\tmain worktree`));
+    expect(r.stdout).toMatch(keepLine(unpushed, "unpushed commits"));
+    expect(r.stdout).toMatch(keepLine(openPr, "open PR"));
+    expect(r.stdout).toMatch(keepLine(dirty, "uncommitted changes"));
+    expect(r.stdout).toMatch(keepLine(recent, "no PR, idle"));
+    expect(r.stdout).toMatch(keepLine(working, "agent working or waiting"));
+    expect(r.stdout).toMatch(keepLine(repo, "main worktree"));
     for (const p of [unpushed, openPr, lock, dirty, recent, working]) expect(existsSync(p)).toBe(true);
   });
 
@@ -193,6 +213,34 @@ describe("run-goal orca-worktree-gc.sh", () => {
     expect(existsSync(wt)).toBe(true);
   });
 
+  it("removes nothing when the agent list is truncated, not ok, or empty", () => {
+    const wt = worktree("agents-cut", { commit: OLD, push: true });
+    prs([]);
+    const cases: Record<string, unknown>[] = [
+      { ok: true, result: { agents: [{ state: "done", worktreeId: `x::${repo}` }], truncated: true } },
+      { ok: false, result: { agents: [{ state: "done", worktreeId: `x::${repo}` }] } },
+      { ok: true, result: { agents: [] } },
+    ];
+    for (const body of cases) {
+      const file = join(scratch, "agents-cut.json");
+      writeFileSync(file, JSON.stringify(body));
+      const r = run(["--agents-file", file, "--go"]);
+      expect(r.status).toBe(3);
+      expect(r.stdout).toBe("");
+    }
+    expect(existsSync(wt)).toBe(true);
+  });
+
+  it("matches a working agent whose path is a symlink to the worktree", () => {
+    const wt = worktree("agent-via-link", { commit: OLD, push: true });
+    const link = join(scratch, "link-to-agent-via-link");
+    symlinkSync(wt, link);
+    prs([]);
+    const r = run(["--agents-file", agentsFile([{ worktree: link, state: "working" }]), "--verbose"]);
+    expect(r.stdout).toMatch(keepLine(wt, "agent working or waiting"));
+    expect(removable(r.stdout)).not.toContain(wt);
+  });
+
   it("removes nothing when the PR list cannot be read", () => {
     const wt = worktree("prs-unreadable", { commit: OLD, push: true });
     prs([]);
@@ -207,7 +255,84 @@ describe("run-goal orca-worktree-gc.sh", () => {
     const wt = worktree("caller-inside", { commit: OLD, push: true });
     prs([]);
     const r = run(["--agents-file", agentsFile([{ worktree: wt, state: "done" }]), "--verbose"], {}, wt);
-    expect(r.stdout).toMatch(new RegExp(`keep\\t${wt}\\tcaller is inside it`));
+    expect(r.stdout).toMatch(keepLine(wt, "caller is inside it"));
+  });
+
+  it("keeps a detached HEAD at an open PR head, and a renamed branch at one", () => {
+    const src = worktree("pr-source", { commit: OLD, push: true });
+    const sha = git(src, ["rev-parse", "HEAD"]);
+    const detached = join(scratch, "wt", "detached-at-pr");
+    git(repo, ["worktree", "add", "-q", "--detach", detached, sha]);
+    const renamed = worktree("renamed-locally", { commit: OLD, push: true });
+    const renamedSha = git(renamed, ["rev-parse", "HEAD"]);
+    prs([
+      { branch: "pr-source", sha },
+      { branch: "published-name", sha: renamedSha },
+    ]);
+    const agents = agentsFile([src, detached, renamed].map((worktree) => ({ worktree, state: "done" })));
+    const r = run(["--agents-file", agents, "--verbose"]);
+    expect(r.stdout).toMatch(keepLine(detached, "detached HEAD"));
+    expect(r.stdout).toMatch(keepLine(renamed, "open PR"));
+    expect(removable(r.stdout)).not.toContain(detached);
+    expect(removable(r.stdout)).not.toContain(renamed);
+  });
+
+  it("counts only commits on origin, after origin's deleted branch is pruned", () => {
+    const wt = worktree("origin-branch-deleted", { commit: OLD, push: true });
+    git(repo, ["push", "-q", "origin", "--delete", "origin-branch-deleted"]);
+    prs([]);
+    const r = run(["--agents-file", agentsFile([{ worktree: wt, state: "done" }]), "--verbose"]);
+    expect(r.stdout).toMatch(keepLine(wt, "unpushed commits"));
+  });
+
+  it("keeps a worktree with a rebase in progress", () => {
+    const wt = worktree("mid-rebase", { commit: OLD, push: true });
+    mkdirSync(join(git(wt, ["rev-parse", "--absolute-git-dir"]), "rebase-merge"));
+    prs([]);
+    const r = run(["--agents-file", agentsFile([{ worktree: wt, state: "done" }]), "--verbose"]);
+    expect(r.stdout).toMatch(keepLine(wt, "git operation in progress \\(rebase-merge\\)"));
+  });
+
+  it("keeps an ignored file that is not rebuildable and drops a rebuildable one", () => {
+    const secret = worktree("ignored-secret", { commit: OLD, push: true });
+    writeFileSync(join(secret, ".env.local"), "TOKEN=placeholder\n");
+    const build = worktree("ignored-build", { commit: OLD, push: true });
+    mkdirSync(join(build, "node_modules"));
+    writeFileSync(join(build, "node_modules", "x.js"), "x\n");
+    prs([]);
+    const agents = agentsFile([secret, build].map((worktree) => ({ worktree, state: "done" })));
+    const r = run(["--agents-file", agents, "--verbose"]);
+    expect(r.stdout).toMatch(keepLine(secret, "ignored files present"));
+    expect(removable(r.stdout)).toContain(build);
+  });
+
+  it("keeps a staged or untracked lockfile change and a nested lockfile", () => {
+    const staged = worktree("lock-staged", { commit: OLD, push: true });
+    writeFileSync(join(staged, "package-lock.json"), '{"staged":true}\n');
+    git(staged, ["add", "package-lock.json"]);
+    const nested = worktree("lock-nested", { commit: OLD, push: true });
+    mkdirSync(join(nested, "sub"));
+    writeFileSync(join(nested, "sub", "package-lock.json"), "{}\n");
+    prs([]);
+    const agents = agentsFile([staged, nested].map((worktree) => ({ worktree, state: "done" })));
+    const r = run(["--agents-file", agents, "--verbose"]);
+    expect(r.stdout).toMatch(keepLine(staged, "uncommitted changes"));
+    expect(r.stdout).toMatch(keepLine(nested, "uncommitted changes"));
+  });
+
+  it("removes through the Orca CLI, reads the agent list from it, and survives a command that reads stdin", () => {
+    const a = worktree("orca-a", { commit: OLD, push: true });
+    const b = worktree("orca-b", { commit: OLD, push: true });
+    prs([]);
+    const agents = agentsFile([a, b].map((worktree) => ({ worktree, state: "done" })));
+    const r = run(["--go"], { ORCA_CLI_COMMAND: join(bin, "orca"), FAKE_ORCA_AGENTS: agents });
+    expect(r.status).toBe(0);
+    expect(existsSync(a)).toBe(false);
+    expect(existsSync(b)).toBe(false);
+    const calls = readFileSync(orcaLog, "utf-8");
+    expect(calls).toContain("agent list --json");
+    expect(calls).toContain(`worktree rm --worktree path:${a} --force`);
+    expect(calls).toContain(`worktree rm --worktree path:${b} --force`);
   });
 
   it("rejects a call with no repo", () => {

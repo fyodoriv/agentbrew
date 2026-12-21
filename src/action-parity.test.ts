@@ -187,7 +187,10 @@ describe("action parity: CLI and agents (agentbrew has no UI)", () => {
     // A UI needs a server or a UI framework. When one lands, add a test that the UI lists every
     // action and runs the argument-free ones (careerbrew: tests/unit/test_action_parity.py).
     // A server that is not a UI (an OAuth loopback, a test fake) goes in NOT_A_UI with the reason.
-    const NOT_A_UI: Record<string, string> = {};
+    const NOT_A_UI: Record<string, string> = {
+      "src/test-utils/rustup-outage.ts":
+        "a test fake: a loopback endpoint that refuses Rustup downloads and counts them",
+    };
     const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf-8")) as Record<string, unknown>;
     const deps = Object.keys({ ...(pkg.dependencies as object), ...(pkg.devDependencies as object) });
     const uiFrameworks = ["express", "fastify", "koa", "hono", "next", "react", "vue", "svelte", "electron", "vite"];

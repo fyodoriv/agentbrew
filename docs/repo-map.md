@@ -114,6 +114,10 @@ These modules write `~/.claude/settings.json` through `src/core/json-text-edit.t
 It edits only the values that changed, so the person's own text keeps its exact bytes
 (escapes such as `\u000a`, one-line arrays, CRLF line ends).
 
+If a hook settings write fails, `agentbrew sync` records an error that names the
+file and exits with code 1. Other hook targets can still sync. The failed target
+keeps its previous managed hook keys and IDs so a retry can remove stale hooks.
+
 ### Deterministic hooks
 
 Before deployment, `hooks-sync.ts` calls `hooks/stale-runtime.ts` to compare

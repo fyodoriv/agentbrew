@@ -511,11 +511,13 @@ A sync preview shows its own result and preserves the manifest and error
 history from the last real sync. If a selected module fails, the preview
 shows the error and exits with status 1.
 
-Sync never rewrites a JSON settings or MCP file it cannot parse, such as a
-`settings.json` with one trailing comma. It leaves that file unchanged,
-syncs the other agents, and then reports one error that names the file and
-the line of the syntax error. Sync and its preview exit with status 1. Fix
-the file, then run `agentbrew sync` again.
+Sync leaves JSON settings and MCP files it cannot parse unchanged. It names
+the file and gives the line of the syntax error. If a selected sync module
+fails to read its target, sync continues with the other agents and exits
+with status 1. A post-sync MCP repair warns and skips the file, then
+continues with the other files. Fix the named file and run `agentbrew sync`
+again. If `agentbrew setup opencode` reports a parse error, fix the named
+file and rerun setup.
 
 When a source refresh finds a recorded skill-to-plugin conversion, it names
 the plugin and links to the upstream setup. Existing copies stay in place.

@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.0.0] — Unreleased
 
+### Added
+
+- The `run-goal` skill ships `scripts/orca-worktree-gc.sh`. A coordinator runs
+  it on every pass, so finished Orca worktrees leave without an ask to the
+  owner. It removes a worktree only when no agent works in it, every commit is
+  on a remote, only `package-lock.json` changed, and its branch has no open PR
+  (48 idle hours when there is no PR at all). It fails closed when the agent
+  list or a PR list cannot be read (#2472).
+
 ### Fixed
 
 - `agentbrew sync` no longer skips memory when `~/.env` or

@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -136,7 +137,7 @@ esac
   git(scratch, ["clone", "-q", origin, repo]);
   writeFileSync(join(repo, "package-lock.json"), "{}\n");
   writeFileSync(join(repo, "README.md"), "x\n");
-  writeFileSync(join(repo, ".gitignore"), ".env.local\nnode_modules/\n");
+  writeFileSync(join(repo, ".gitignore"), ".env.local\nnode_modules/\ndist/\nout/\n");
   git(repo, ["add", "."]);
   git(repo, ["commit", "-q", "-m", "init"], { GIT_AUTHOR_DATE: OLD, GIT_COMMITTER_DATE: OLD });
   git(repo, ["push", "-q", "origin", "HEAD:main"]);
@@ -318,6 +319,79 @@ describe("run-goal orca-worktree-gc.sh", () => {
     const r = run(["--agents-file", agents, "--verbose"]);
     expect(r.stdout).toMatch(keepLine(staged, "uncommitted changes"));
     expect(r.stdout).toMatch(keepLine(nested, "uncommitted changes"));
+  });
+
+  it("keeps a nested ignored out/ dir and drops a top-level dist/", () => {
+    const nested = worktree("ignored-nested-out", { commit: OLD, push: true });
+    mkdirSync(join(nested, "reports", "out"), { recursive: true });
+    writeFileSync(join(nested, "reports", "out", "result.csv"), "a,b\n");
+    const top = worktree("ignored-top-dist", { commit: OLD, push: true });
+    mkdirSync(join(top, "dist"));
+    writeFileSync(join(top, "dist", "x.js"), "x\n");
+    prs([]);
+    const agents = agentsFile([nested, top].map((worktree) => ({ worktree, state: "done" })));
+    const r = run(["--agents-file", agents, "--verbose"]);
+    expect(r.stdout).toMatch(keepLine(nested, "ignored files present"));
+    expect(removable(r.stdout)).toContain(top);
+  });
+
+  it("warns on a cut all-state PR list and keeps a worktree whose PR it cannot find", () => {
+    const unknown = worktree("cut-unknown", { commit: OLD, push: true });
+    const known = worktree("cut-known", { commit: OLD, push: true });
+    const closed = Array.from({ length: 1000 }, (_, i) => ({ headRefName: `old-${i}`, headRefOid: ZERO_SHA }));
+    writeFileSync(openFile, "[]");
+    writeFileSync(allFile, JSON.stringify([...closed, { headRefName: "cut-known", headRefOid: ZERO_SHA }]));
+    const agents = agentsFile([unknown, known].map((worktree) => ({ worktree, state: "done" })));
+    const r = run(["--agents-file", agents, "--verbose"]);
+    expect(r.status).toBe(0);
+    expect(r.stderr).toContain("warning: the PR list");
+    expect(r.stdout).toMatch(keepLine(unknown, "PR list cut, PR state unknown"));
+    expect(removable(r.stdout)).toContain(known);
+  });
+
+  it("removes nothing when the open PR list is at its limit", () => {
+    const wt = worktree("open-list-full", { commit: OLD, push: true });
+    const open = Array.from({ length: 500 }, (_, i) => ({ headRefName: `open-${i}`, headRefOid: ZERO_SHA }));
+    writeFileSync(openFile, JSON.stringify(open));
+    writeFileSync(allFile, JSON.stringify(open));
+    const r = run(["--agents-file", agentsFile([{ worktree: wt, state: "done" }]), "--go"]);
+    expect(r.status).toBe(3);
+    expect(r.stdout).not.toMatch(/^rm\t/m);
+    expect(r.stderr).toContain("500 or more open PRs");
+    expect(existsSync(wt)).toBe(true);
+  });
+
+  it("removes nothing when origin cannot be fetched", () => {
+    const wt = worktree("fetch-fails", { commit: OLD, push: true });
+    prs([]);
+    renameSync(origin, `${origin}.away`);
+    try {
+      const r = run(["--agents-file", agentsFile([{ worktree: wt, state: "done" }]), "--go"]);
+      expect(r.status).toBe(3);
+      expect(r.stdout).not.toMatch(/^rm\t/m);
+      expect(r.stderr).toContain("fetch for");
+    } finally {
+      renameSync(`${origin}.away`, origin);
+    }
+    expect(existsSync(wt)).toBe(true);
+  });
+
+  it("removes nothing from a repo when an agent points at a worktree the repo does not list", () => {
+    const src = worktree("unmapped-src", { commit: OLD, push: true });
+    const other = worktree("unmapped-bystander", { commit: OLD, push: true });
+    const moved = join(scratch, "moved-unmapped");
+    // Git still lists the old path, so the moved checkout is a worktree of this repo that it does not list.
+    renameSync(src, moved);
+    prs([]);
+    const agents = agentsFile([
+      { worktree: moved, state: "done" },
+      { worktree: other, state: "done" },
+    ]);
+    const r = run(["--agents-file", agents, "--go"]);
+    expect(r.status).toBe(3);
+    expect(r.stdout).not.toMatch(/^rm\t/m);
+    expect(r.stderr).toContain("is not a worktree of");
+    expect(existsSync(other)).toBe(true);
   });
 
   it("removes through the Orca CLI, reads the agent list from it, and survives a command that reads stdin", () => {

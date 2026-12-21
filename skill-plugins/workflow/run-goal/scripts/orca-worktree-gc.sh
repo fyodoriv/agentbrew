@@ -11,17 +11,19 @@
 #      is on a branch (a detached HEAD stays).
 #   4. Every commit on HEAD is on origin, or HEAD is a pull request head.
 #   5. Its only changes are the allowlisted lockfile (root path, status " M"),
-#      plus ignored files that are rebuildable (node_modules, dist, caches...).
+#      plus rebuildable ignored files (node_modules anywhere; dist, build, caches
+#      at the repo top level).
 #      Any other ignored file, such as .env.local, keeps the worktree.
 #   6. Neither its branch nor its HEAD is an open pull request.
 #   7. With no pull request at all, it has been idle for --idle-hours (default 48).
 #
 # Just before each removal it reads the agent list again and re-runs every check.
 #
-# It fails closed. When the agent list is unreadable, empty or truncated, or a
-# pull request list is unreadable or cut, or origin cannot be fetched, or an
-# agent points at a worktree it cannot map, it removes nothing for that scope
-# and exits 3.
+# It fails closed. When the agent list is unreadable, empty or truncated, or the
+# open pull request list is unreadable or cut, or the all-state list is
+# unreadable, or origin cannot be fetched, or an agent points at a worktree it
+# cannot map, it removes nothing for that scope and exits 3. A cut all-state
+# list only warns: a worktree with no pull request found in it is kept.
 #
 # Limits: a pull request in an upstream repo (a fork setup) is not seen. A
 # session started outside a worktree without an agent is not seen either.
@@ -169,12 +171,19 @@ has_line() {
   [ -n "$1" ] && grep -qxF -- "$1" <<<"$2"
 }
 
-# Is the last path component of an ignored entry a rebuildable directory or file?
+# Is an ignored entry rebuildable? node_modules, __pycache__ and a few files count
+# at any depth. Build outputs and caches count at the repo top level only, so an
+# ignored reports/out/ or data/build/ keeps the worktree.
 rebuildable() {
-  case "$1" in
-    node_modules|target|dist|build|out|.next|.nuxt|.turbo|.cache|.parcel-cache|.vite|.vitest|coverage|\
-    .venv|venv|__pycache__|.pytest_cache|.mypy_cache|.ruff_cache|.tox|.gradle|.DS_Store|*.tsbuildinfo|*.pyc)
-      return 0 ;;
+  local p=${1%/} base
+  base=${p##*/}
+  case "$base" in
+    node_modules|__pycache__|.DS_Store|*.pyc|*.tsbuildinfo) return 0 ;;
+  esac
+  case "$p" in */*) return 1 ;; esac
+  case "$p" in
+    target|dist|build|out|.next|.nuxt|.turbo|.cache|.parcel-cache|.vite|.vitest|coverage|\
+    .venv|venv|.pytest_cache|.mypy_cache|.ruff_cache|.tox|.gradle) return 0 ;;
   esac
   return 1
 }
@@ -191,7 +200,7 @@ op_in_progress() {
 
 # Print a keep reason for a dirty tree, or nothing when only expendable files differ.
 dirty_reason() {
-  local entries status subs line code file name
+  local entries status subs line code file
   if ! entries=$(git -C "$path" ls-files -v 2>/dev/null </dev/null); then echo "index unreadable"; return; fi
   if grep -qE '^[a-zS] ' <<<"$entries"; then echo "hidden index entries"; return; fi
   if ! status=$(git --no-optional-locks -C "$path" status --porcelain=v1 --untracked-files=normal \
@@ -208,9 +217,7 @@ dirty_reason() {
       *'"'*|*' -> '*) echo "uncommitted changes"; return ;;
     esac
     if [ "$code" = '!!' ]; then
-      name=${file%/}
-      name=${name##*/}
-      rebuildable "$name" || { echo "ignored files present"; return; }
+      rebuildable "$file" || { echo "ignored files present"; return; }
       continue
     fi
     if [ "$code" != ' M' ] || ! allowed_name "$file"; then echo "uncommitted changes"; return; fi
@@ -232,9 +239,9 @@ decide() {
   [ "$main" = true ] && { printf 'keep\tmain worktree\n'; return; }
   [ "$locked" = true ] && { printf 'keep\tlocked\n'; return; }
   [ -d "$path" ] || { printf 'keep\tcheckout missing\n'; return; }
-  case "$caller/" in "$path"/*) printf 'keep\tcaller is inside it\n'; return ;; esac
-
   rp=$(realp "$path")
+  case "$caller/" in "$path"/*|"$rp"/*) printf 'keep\tcaller is inside it\n'; return ;; esac
+
   info=$(jq -c --arg p "$rp" '
     [ .[] | select(.r == $p) ]
     | { active: ([ .[] | select(.state != "done") ] | length),
@@ -262,6 +269,10 @@ decide() {
 
   if has_line "$branch" "$all_branches" || has_line "$head" "$pr_heads"; then
     printf 'rm\tPR closed or merged, nothing unique\n'; return
+  fi
+
+  if [ "$all_cut" = true ]; then
+    printf 'keep\tPR list cut, PR state unknown\n'; return
   fi
 
   commit_ts=$(git -C "$path" log -1 --format=%ct 2>/dev/null </dev/null) || { printf 'keep\tcommit time unreadable\n'; return; }
@@ -323,6 +334,7 @@ github_slug() { # $1 = repo path
 
 open_limit=500
 all_limit=1000
+all_cut=false
 
 for repo in "${repos[@]}"; do
   if ! git -C "$repo" rev-parse --git-dir >/dev/null 2>&1; then
@@ -339,9 +351,15 @@ for repo in "${repos[@]}"; do
      || ! pr_heads=$(jq -r '.[].headRefOid' <<<"$all_json" 2>/dev/null); then
     echo "error: PR list for $slug unreadable; removing nothing from $repo" >&2; errors=1; continue
   fi
-  if [ "$(jq 'length' <<<"$open_json")" -ge "$open_limit" ] || [ "$(jq 'length' <<<"$all_json")" -ge "$all_limit" ]; then
-    echo "error: $slug has too many PRs, so the list may be cut; removing nothing from $repo" >&2
+  if [ "$(jq 'length' <<<"$open_json")" -ge "$open_limit" ]; then
+    echo "error: $slug has $open_limit or more open PRs, so the list may be cut; removing nothing from $repo" >&2
     errors=1; continue
+  fi
+  # A cut all-state list only hides old PRs: it can keep more worktrees, never fewer.
+  all_cut=false
+  if [ "$(jq 'length' <<<"$all_json")" -ge "$all_limit" ]; then
+    all_cut=true
+    echo "warning: the PR list for $slug is cut at $all_limit; a worktree with no PR found is kept" >&2
   fi
   if ! git -C "$repo" fetch --quiet --prune origin 2>/dev/null </dev/null; then
     echo "error: fetch for $repo failed; remote refs may be stale; removing nothing from it" >&2

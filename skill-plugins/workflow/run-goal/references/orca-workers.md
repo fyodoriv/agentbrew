@@ -177,14 +177,15 @@ changed only because npm had rewritten `package-lock.json`.
   branch (a detached HEAD stays), has every commit on origin (or equal to a PR
   head), and has neither its branch nor its HEAD in an open PR. Its only
   changes are the root `package-lock.json` (status ` M`, so the lockfile edit is
-  discarded) and rebuildable ignored files (`node_modules`, `dist`, caches). Any
+  discarded) and rebuildable ignored files (`node_modules` at any depth; `dist`, `build`, caches at the repo top level). Any
   other ignored file, such as `.env.local`, keeps it. With no PR at all it must
   also be idle for 48 hours (`--idle-hours`). Just before each removal it reads
   the agent list again and repeats every check.
 - **It fails closed.** When the agent list is unreadable, empty or truncated, a
-  PR list is unreadable or cut, origin cannot be fetched, or an agent points at
+  PR list is unreadable, the open PR list is cut, origin cannot be fetched, or an agent points at
   a worktree it cannot map, it removes nothing for that scope and exits 3.
-  Report that line. Do not remove by hand to get around it.
+  Report that line. Do not remove by hand to get around it. A cut list of all
+  PRs (more than 1000) only warns and keeps any worktree with no PR found.
 - **Never ask the owner to close workspaces or sessions.** When load is high,
   list the top CPU processes (`ps -Ao pcpu,pid,command -r | head`), name the
   real cause (usually running builds and tests), and report what you did.

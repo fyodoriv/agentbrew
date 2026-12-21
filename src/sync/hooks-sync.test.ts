@@ -1438,7 +1438,7 @@ describe("syncHooks with the hook dispatcher", () => {
           {
             type: "command",
             command: dispatchCommand("no-git-add-all", "no-commit-no-verify", "poll-loop-hint"),
-            timeout: 60,
+            timeout: 45,
           },
         ],
       },

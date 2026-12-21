@@ -192,6 +192,8 @@ export interface ReportOptions {
   title?: string;
   bodyFile?: string;
   repo?: string;
+  /** One label to add when the issue is posted, such as `work-blocker`. */
+  label?: string;
   yes?: boolean;
   dryRun?: boolean;
   off?: boolean;
@@ -304,6 +306,7 @@ interface Draft {
   me: string;
   title: string;
   body: string;
+  label?: string;
   scrub: ScrubResult;
 }
 
@@ -313,6 +316,9 @@ function buildDraft(options: ReportOptions, home: string, run: Runner, cwd: stri
     return { ok: false, error: "Pass --title and --body-file (a Markdown draft of the issue)." };
   }
   if (!existsSync(options.bodyFile)) return { ok: false, error: `No such file: ${options.bodyFile}` };
+  if (options.label !== undefined && !/^[A-Za-z0-9][A-Za-z0-9 ._:/-]{0,49}$/.test(options.label)) {
+    return { ok: false, error: "--label takes one plain label name, such as work-blocker." };
+  }
   const repo = resolveRepo(run, cwd, options.repo);
   if (!repo) return { ok: false, error: "Cannot tell which repo to report to. Pass --repo <owner/name>." };
   const login = run("gh", ["api", "user", "--jq", ".login"], cwd);
@@ -329,7 +335,7 @@ function buildDraft(options: ReportOptions, home: string, run: Runner, cwd: stri
     findings: body.findings.map((f, i) => ({ ...f, count: f.count + (title.findings[i]?.count ?? 0) })),
     remaining: body.remaining + title.remaining,
   };
-  return { repo, me, title: title.text, body: `${body.text.trimEnd()}${FOOTER}`, scrub };
+  return { repo, me, title: title.text, body: `${body.text.trimEnd()}${FOOTER}`, label: options.label, scrub };
 }
 
 function printDraft(draft: Draft, duplicates: string[], log: (line: string) => void): void {
@@ -341,6 +347,7 @@ function printDraft(draft: Draft, duplicates: string[], log: (line: string) => v
   log("");
   log("──── exact text that would be posted ────");
   log(`Title: ${draft.title}`);
+  if (draft.label) log(`Label: ${draft.label}`);
   log(draft.body);
   log("─────────────────────────────────────────");
   log(welcomeLine(draft.repo));
@@ -352,7 +359,17 @@ function postIssue(draft: Draft, run: Runner, cwd: string): { url?: string; erro
   writeFileSync(bodyPath, draft.body);
   const posted = run(
     "gh",
-    ["issue", "create", "--repo", draft.repo, "--title", draft.title, "--body-file", bodyPath],
+    [
+      "issue",
+      "create",
+      "--repo",
+      draft.repo,
+      "--title",
+      draft.title,
+      "--body-file",
+      bodyPath,
+      ...(draft.label ? ["--label", draft.label] : []),
+    ],
     cwd,
   );
   rmSync(bodyPath, { force: true });

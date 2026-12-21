@@ -18,6 +18,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `agentbrew catalog --search` no longer prints `No results` after listing a
+  matching CLI tool, a community skill matched by its source URL, a matching
+  source, or a deprecated plugin shown with `--include-deprecated`. Searches
+  that match only hidden deprecated entries or only a section excluded by a
+  type filter now print `No results` instead of the footer (#2024).
+
 - `agentbrew sync` no longer skips memory when `~/.env` or
   `~/.mcp-memory/.env` exists and the memory job is already loaded, matches
   its plist and is current. Sync leaves that job as it is. When a rewrite is

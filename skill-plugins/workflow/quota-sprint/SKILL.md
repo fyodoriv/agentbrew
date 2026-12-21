@@ -23,18 +23,28 @@ every minute when probes finish on time and considers admission every 15
 minutes. Press Ctrl-C to close admission and request checkpoints for remaining
 workers. Verify each worker stopped before closing out its work. After a force
 kill or power loss, reopen the sprint and inspect the saved runs.
+Agents never background `watch`. For a foreground run without a terminal, pass
+`watch --max-minutes N` to close admission at the limit. Allow time for the last
+probe and checkpoint requests to finish.
 
 An old macOS timer continues until you explicitly retire it. Confirm no sprint
 workers are still running, then run `bash "$sprint" schedule off` with the old
 timer's exact `SPRINT_DIR`. It refuses a plist owned by another directory,
-removes the `enabled` marker so any in-flight timer tick launches nothing,
-requests checkpoints for remaining runs, and removes the LaunchAgent through
-`agentbrew auto-sync quota-sprint off`. Verify each worker stopped and
+backs up the legacy files under `~/.local/state/agentbrew/backups/`, and prints
+the backup paths when it removes files. It removes the `enabled` marker before
+requesting checkpoints, then removes the LaunchAgent even when a checkpoint
+request fails. Verify each worker stopped and
 `launchctl list | grep com.agentbrew.quota-sprint` prints nothing before
 starting `watch`. The foreground command refuses a loaded quota job, legacy
 plist, or enabled marker. Install, sync, repair, and legacy cleanup never
 reinstall the retired timer. Keep the private directory until you merge or
 hand off every PR. Durable reservations prevent launching an issue twice.
+
+If the job is loaded but its plist is missing, inspect it with
+`launchctl print gui/$(id -u)/com.agentbrew.quota-sprint`. Confirm it is the
+retired sprint and that its workers are stopped. Then run
+`launchctl bootout gui/$(id -u)/com.agentbrew.quota-sprint` and retry
+`schedule off` from the original sprint directory.
 
 ### Read the plan
 

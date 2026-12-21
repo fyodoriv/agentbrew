@@ -7,6 +7,11 @@ const launchctl = vi.hoisted(() => vi.fn((..._args: unknown[]) => ""));
 const probe = vi.hoisted(() => vi.fn());
 const targetsHome = vi.hoisted(() => vi.fn(() => true));
 
+vi.mock("node:fs", async (importOriginal) => {
+  const fs = await importOriginal<typeof import("node:fs")>();
+  return { ...fs, writeFileSync: vi.fn(fs.writeFileSync) };
+});
+
 vi.mock("../core/launchctl.js", () => ({
   launchdTargetsThisHome: targetsHome,
   probeLaunchctl: probe,
@@ -19,6 +24,10 @@ import { LEGACY_QUOTA_PLIST, quotaSchedule } from "./quota-schedule.js";
 
 const originalPlatform = process.platform;
 const state = "/example/private-sprint";
+
+function backupRoot(): string {
+  return join(homedir(), ".local", "state", "agentbrew", "backups");
+}
 
 function launchAgentsDir(): string {
   return join(homedir(), "Library", "LaunchAgents");
@@ -57,7 +66,9 @@ function mutatingLaunchctlCalls(): unknown[][] {
 }
 
 beforeEach(() => {
+  vi.mocked(writeFileSync).mockReset();
   rmSync(launchAgentsDir(), { recursive: true, force: true });
+  rmSync(backupRoot(), { recursive: true, force: true });
   launchctl.mockClear();
   probe.mockReset();
   targetsHome.mockReset().mockReturnValue(true);
@@ -116,7 +127,10 @@ describe("quotaSchedule", () => {
 
   it("boots out a loaded owned schedule and removes its plist", () => {
     const path = writePlist(LEGACY_QUOTA_PLIST, legacyQuotaPlist(state));
-    probe.mockReturnValue({ status: 0, stdout: "state = running" });
+    const before = readFileSync(path);
+    probe.mockReturnValueOnce({ status: 0, stdout: "state = running" }).mockReturnValue({ status: 113, stdout: "" });
+    vi.mocked(console.log).mockRestore();
+    const receipt = vi.spyOn(console, "log");
 
     quotaSchedule("off", state);
 
@@ -124,13 +138,40 @@ describe("quotaSchedule", () => {
     expect(probe).toHaveBeenCalledWith(["print", service], 10_000);
     expect(launchctl).toHaveBeenCalledWith(["bootout", service], { timeout: 10_000 });
     expect(existsSync(path)).toBe(false);
+    const [stamp] = readdirSync(backupRoot());
+    const backup = join(backupRoot(), stamp, LEGACY_QUOTA_PLIST);
+    expect(readFileSync(backup)).toEqual(before);
+    expect(receipt).toHaveBeenCalledWith(`Removed legacy quota plist. Backup: ${backup}`);
   });
 
-  it("removes an unloaded owned plist without calling bootout", () => {
+  it("keeps the owned plist and loaded job when the backup fails", () => {
     const path = writePlist(LEGACY_QUOTA_PLIST, legacyQuotaPlist(state));
+    probe.mockReturnValue({ status: 0, stdout: "state = running" });
+    vi.mocked(writeFileSync).mockImplementationOnce(() => {
+      throw new Error("disk full during backup");
+    });
+
+    expect(() => quotaSchedule("off", state)).toThrow("disk full during backup");
+    expect(readFileSync(path, "utf8")).toBe(legacyQuotaPlist(state));
+    expect(mutatingLaunchctlCalls()).toEqual([]);
+  });
+
+  it("does nothing when the legacy plist and job are absent", () => {
     probe.mockReturnValue({ status: 113, stdout: "" });
 
     quotaSchedule("off", state);
+
+    expect(existsSync(backupRoot())).toBe(false);
+    expect(mutatingLaunchctlCalls()).toEqual([]);
+    expect(console.log).not.toHaveBeenCalled();
+  });
+
+  it("removes an unloaded owned plist without calling bootout", () => {
+    const dir = "/example/private & sprint";
+    const path = writePlist(LEGACY_QUOTA_PLIST, legacyQuotaPlist("/example/private &amp; sprint"));
+    probe.mockReturnValue({ status: 113, stdout: "" });
+
+    quotaSchedule("off", dir);
 
     expect(mutatingLaunchctlCalls()).toEqual([]);
     expect(existsSync(path)).toBe(false);

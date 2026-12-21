@@ -25,7 +25,8 @@ when they deliver a service or recovery you need while your terminal is closed.
   retired quota timer is removed. `agentbrew auto-sync install`,
   `agentbrew sync`, `agentbrew fix`, and `agentbrew auto-sync cleanup` never
   reinstall or reload it. Retire an old timer with `schedule off` from its
-  original `SPRINT_DIR` as described in the
+  original `SPRINT_DIR`. Keep the backup paths printed during retirement
+  until you have verified the timer and its workers stopped. See the
   [quota-sprint skill](../skill-plugins/workflow/quota-sprint/SKILL.md).
 
 ## Why System Settings can say Bash

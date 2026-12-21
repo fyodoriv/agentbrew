@@ -41,6 +41,7 @@ class ForegroundWatch(unittest.TestCase):
 
         with (
             patch.object(pace.Path, "home", return_value=self.root),
+            patch.object(pace, "legacy_schedule_loaded", return_value=False),
             patch.object(pace, "pace", side_effect=tick) as cycle,
             patch.object(pace, "pause_remaining_runs") as checkpoint,
             patch.object(pace, "command") as command,
@@ -81,22 +82,97 @@ class ForegroundWatch(unittest.TestCase):
         checkpoint.assert_not_called()
 
     def test_schedule_off_clears_marker_and_calls_cli_off(self):
-        marker = self.root / "enabled"
-        marker.touch()
+        state = self.root / "sprint & test"
+        state.mkdir()
+        marker = state / "enabled"
+        marker_bytes = b"\x00enabled\r\n"
+        marker.write_bytes(marker_bytes)
         legacy = self.root / "Library/LaunchAgents/com.agentbrew.quota-sprint.plist"
         legacy.parent.mkdir(parents=True)
-        legacy.write_text(f"<key>SPRINT_DIR</key><string>{self.root}</string>")
+        legacy_bytes = f"<key>SPRINT_DIR</key><string>{self.root}/sprint &amp; test</string>\r\n".encode()
+        legacy.write_bytes(legacy_bytes)
+
+        def remove(*_, **_kwargs):
+            legacy.unlink()
+            return ""
+
         with (
             patch.object(pace.Path, "home", return_value=self.root),
-            patch.object(pace, "command") as command,
+            patch.object(pace, "STATE", state),
+            patch.object(pace, "legacy_schedule_loaded", return_value=False),
+            patch.object(pace, "command", side_effect=remove) as command,
             patch.object(pace, "pause_remaining_runs") as checkpoint,
         ):
             pace.schedule_off()
         self.assertFalse(marker.exists())
         checkpoint.assert_called_once()
         command.assert_called_once_with(
-            "agentbrew", "auto-sync", "quota-sprint", "off", str(self.root)
+            "agentbrew", "auto-sync", "quota-sprint", "off", str(state), timeout=100
         )
+        backup, = (self.root / ".local/state/agentbrew/backups").iterdir()
+        self.assertEqual((backup / marker.name).read_bytes(), marker_bytes)
+        self.assertEqual((backup / legacy.name).read_bytes(), legacy_bytes)
+
+    def test_schedule_off_keeps_marker_when_copy_fails(self):
+        marker = self.root / "enabled"
+        marker.write_bytes(b"enabled")
+        with (
+            patch.object(pace.Path, "home", return_value=self.root),
+            patch.object(pace, "legacy_schedule_loaded", return_value=False),
+            patch("shutil.copyfile", side_effect=OSError("disk full")),
+            patch.object(pace, "command") as command,
+            patch.object(pace, "pause_remaining_runs") as checkpoint,
+            self.assertRaisesRegex(OSError, "disk full"),
+        ):
+            pace.schedule_off()
+        self.assertEqual(marker.read_bytes(), b"enabled")
+        checkpoint.assert_not_called()
+        command.assert_not_called()
+
+    def test_schedule_off_shows_the_removal_error(self):
+        (self.root / "enabled").touch()
+        error = subprocess.CalledProcessError(1, ["agentbrew"], stderr="launchd denied bootout\n")
+        with (
+            patch.object(pace.Path, "home", return_value=self.root),
+            patch.object(pace, "legacy_schedule_loaded", return_value=False),
+            patch.object(pace, "pause_remaining_runs", side_effect=RuntimeError("Orca timed out")),
+            patch.object(pace, "command", side_effect=error),
+            self.assertRaisesRegex(RuntimeError, r"Orca timed out\n.*launchd denied bootout"),
+        ):
+            pace.schedule_off()
+
+    def test_schedule_off_removes_timer_after_failed_checkpoint(self):
+        (self.root / "enabled").touch()
+        calls = []
+
+        def fail_checkpoint():
+            self.assertFalse((self.root / "enabled").exists())
+            calls.append("checkpoint")
+            raise RuntimeError("Orca timed out")
+
+        with (
+            patch.object(pace.Path, "home", return_value=self.root),
+            patch.object(pace, "legacy_schedule_loaded", return_value=False),
+            patch.object(pace, "pause_remaining_runs", side_effect=fail_checkpoint),
+            patch.object(pace, "command", side_effect=lambda *_, **_kwargs: calls.append("remove") or ""),
+            self.assertRaisesRegex(RuntimeError, "Orca timed out"),
+        ):
+            pace.schedule_off()
+        self.assertEqual(calls, ["checkpoint", "remove"])
+
+    def test_schedule_off_is_noop_without_a_legacy_schedule(self):
+        with (
+            patch.object(sys, "argv", ["pace.py", "schedule", "off"]),
+            patch.object(pace.os, "umask"),
+            patch.object(pace.Path, "home", return_value=self.root),
+            patch.object(pace, "legacy_schedule_loaded", return_value=False),
+            patch.object(pace, "pause_remaining_runs") as checkpoint,
+            patch.object(pace, "command") as command,
+        ):
+            pace.main()
+        self.assertEqual(list(self.root.iterdir()), [])
+        checkpoint.assert_not_called()
+        command.assert_not_called()
 
     def test_watch_refuses_loaded_legacy_launchd_job(self):
         with (
@@ -107,6 +183,107 @@ class ForegroundWatch(unittest.TestCase):
         ):
             pace.watch()
         cycle.assert_not_called()
+
+    def test_watch_retries_one_probe_failure_without_checkpointing(self):
+        elapsed = 0
+
+        def sleep(seconds):
+            nonlocal elapsed
+            elapsed += seconds
+
+        def tick(*_):
+            if elapsed == 0:
+                raise KeyError("temporary probe failure")
+            checkpoint.assert_not_called()
+            pace.signal.raise_signal(pace.signal.SIGINT)
+
+        output = io.StringIO()
+        with (
+            patch.object(pace, "legacy_schedule_present", return_value=False),
+            patch.object(pace, "pace", side_effect=tick) as cycle,
+            patch.object(pace, "pause_remaining_runs") as checkpoint,
+            patch.object(pace.time, "monotonic", side_effect=lambda: elapsed),
+            patch.object(pace.time, "sleep", side_effect=sleep),
+            contextlib.redirect_stderr(output),
+        ):
+            pace.watch(1)
+        self.assertEqual(cycle.call_count, 2)
+        self.assertEqual(elapsed, 5)
+        self.assertIn("temporary probe failure", output.getvalue())
+        checkpoint.assert_called_once()
+
+    def test_watch_exits_at_the_deadline_and_checkpoints(self):
+        elapsed = 0
+
+        def tick(_dry, _scheduled, stop_requested):
+            nonlocal elapsed
+            self.assertFalse(stop_requested())
+            elapsed = 60
+            self.assertTrue(stop_requested())
+
+        with (
+            patch.object(pace, "legacy_schedule_present", return_value=False),
+            patch.object(pace, "pace", side_effect=tick) as cycle,
+            patch.object(pace, "pause_remaining_runs") as checkpoint,
+            patch.object(pace.time, "monotonic", side_effect=lambda: elapsed),
+        ):
+            pace.watch(1)
+        cycle.assert_called_once()
+        checkpoint.assert_called_once()
+
+    def test_watch_checkpoints_after_the_probe_retry_fails(self):
+        elapsed = 0
+
+        def sleep(seconds):
+            nonlocal elapsed
+            elapsed += seconds
+
+        with (
+            patch.object(pace, "legacy_schedule_present", return_value=False),
+            patch.object(pace, "pace", side_effect=ValueError("probe unavailable")) as cycle,
+            patch.object(pace, "pause_remaining_runs") as checkpoint,
+            patch.object(pace.time, "monotonic", side_effect=lambda: elapsed),
+            patch.object(pace.time, "sleep", side_effect=sleep),
+            contextlib.redirect_stderr(io.StringIO()),
+            self.assertRaisesRegex(RuntimeError, "failed after one retry: probe unavailable"),
+        ):
+            pace.watch()
+        self.assertEqual(cycle.call_count, 2)
+        checkpoint.assert_called_once()
+
+    def test_pace_rejects_unsupported_or_unbounded_nonterminal_calls(self):
+        for args, reason in (
+            (["schedule", "on"], "only schedule off"),
+            (["watch", "--scheduled"], "watch accepts only --max-minutes"),
+            (["watch", "--max-minutes", "0"], "positive number of minutes"),
+            (["watch"], "watch requires a foreground terminal"),
+        ):
+            with self.subTest(args=args):
+                proc = subprocess.run(
+                    [sys.executable, "-B", str(pace.SCRIPT.with_name("pace.py")), *args],
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                )
+                self.assertEqual(proc.returncode, 2, proc.stderr)
+                self.assertIn(reason, proc.stderr)
+
+    def test_watch_rejects_an_unbounded_background_terminal_job(self):
+        stderr = io.StringIO()
+        with (
+            patch.object(sys, "argv", ["pace.py", "watch"]),
+            patch.object(pace.os, "umask"),
+            patch.object(sys.stdin, "isatty", return_value=True),
+            patch.object(sys.stdin, "fileno", return_value=0),
+            patch.object(pace.os, "tcgetpgrp", return_value=1),
+            patch.object(pace.os, "getpgrp", return_value=2),
+            contextlib.redirect_stderr(stderr),
+            self.assertRaises(SystemExit) as error,
+        ):
+            pace.main()
+        self.assertEqual(error.exception.code, 2)
+        self.assertIn("watch requires a foreground terminal", stderr.getvalue())
 
     def test_ctrl_c_subprocess_checkpoints_watch(self):
         home = self.root / "home"
@@ -188,8 +365,9 @@ class ForegroundWatch(unittest.TestCase):
             PATH=f"{bin_dir}:{env.get('PATH', '/usr/bin:/bin')}",
         )
         proc = subprocess.Popen(
-            ["bash", str(pace.SCRIPT), "watch"],
+            ["bash", str(pace.SCRIPT), "watch", "--max-minutes", "2"],
             env=env,
+            stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
@@ -197,9 +375,10 @@ class ForegroundWatch(unittest.TestCase):
         )
 
         def stop_proc():
-            if proc.poll() is None:
-                proc.kill()
-                proc.wait(timeout=5)
+            with contextlib.suppress(ProcessLookupError):
+                if proc.poll() is None:
+                    os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait(timeout=5)
 
         self.addCleanup(proc.stdout.close)
         self.addCleanup(stop_proc)

@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A memory job that launchd reports with a property agentbrew does not
+  know no longer blocks memory sync. The block now needs `keepalive` and
+  `runatload`, and every launch setting is still compared on its own line.
+  When the running job does differ, `Memory sync skipped` names the field
+  and the next step (`agentbrew memory doctor`) (#2453).
+
 - A command whose frontmatter one agent cannot convert (for example
   `argument-hint: [a] [b]` for Codex) now skips only that command for that
   agent. Other commands and agents still sync, the manifest is saved, and

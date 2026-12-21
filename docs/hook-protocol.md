@@ -894,11 +894,11 @@ The hook blocks declarations such as `__testReset`, `lookupForTest` and
 
 ## Check task files after an edit
 
-To check a project's root `TASKS.md` after Claude Code writes or edits it,
-include `tasks-md-lint-on-edit` in the machine overlay's `enabled:` list.
-Use system Python and install `tasks-lint` in a tool directory outside the
-session and edited projects.
-Preview with `agentbrew sync --dry-run`, then run `agentbrew sync`.
+`tasks-md-lint-on-edit` is on by default. It checks a project's root
+`TASKS.md` after Claude Code writes or edits it. It needs system Python and
+`tasks-lint` installed in a tool directory outside the session and edited
+projects. To turn it off on one machine, add it to the machine overlay's
+`disabled:` list.
 
 A valid file stays quiet. A validation error asks the agent to run
 `tasks-lint --require-prereg TASKS.md` and fix the reported fields.

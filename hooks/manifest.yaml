@@ -341,7 +341,6 @@ hooks:
     verdict: block
     sourceRule: shared-rules.md "Task queues"
     agents: ["claude-code"]
-    defaultEnabled: false
 
   - id: tasks-md-backend-guard
     description: Block Write/Edit to TASKS.md in a repo whose declared task backend is github-issues or jira

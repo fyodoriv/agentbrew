@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { logSkipped } from "../core/logger.js";
 import { AGENT_DEFINITIONS, type AgentConfig } from "../types.js";
 import { expandHome } from "../utils.js";
-import { readMcpJson, writeMcpJson } from "./mcp.js";
+import { readMcpJsonStrict, reportMcpConfigReadFailure, writeMcpJson } from "./mcp.js";
 
 /**
  * Why this exists
@@ -141,9 +141,9 @@ export function sweepOneJsonConfigForPlaywrightIsolated(
   if (!existsSync(path)) return { fixedCount: 0, findings: [] };
   let config: Record<string, unknown>;
   try {
-    config = readMcpJson(path) as Record<string, unknown>;
+    config = readMcpJsonStrict(path);
   } catch (e) {
-    logSkipped("mcp/playwright-isolated-sweep/read", e);
+    reportMcpConfigReadFailure("mcp/playwright-isolated-sweep/read", e);
     return { fixedCount: 0, findings: [] };
   }
   const slices = collectPlaywrightSlices(config, mcpKey);

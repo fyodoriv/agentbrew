@@ -5,10 +5,10 @@ export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 here=$(cd "$(dirname "$0")/../scripts" && pwd)
 temp=$(mktemp -d)
 trap 'rm -rf "$temp"' EXIT
-export SPRINT_DIR="$temp/run" WT="$temp/worker" CALLS="$temp/removals" PATH="$temp/bin:$PATH"
+export SPRINT_DIR="$temp/run" WT="$temp/worker" LATER="$temp/later" CALLS="$temp/removals" PATH="$temp/bin:$PATH"
 record="$SPRINT_DIR/workers/example@project-1"
 mkdir -p "$temp/bin" "$record"
-git init -q -b main "$temp/repo"
+git init -q -b master "$temp/repo"
 echo baseline > "$temp/repo/package-lock.json"
 echo node_modules/ > "$temp/repo/.gitignore"
 git -C "$temp/repo" add -f package-lock.json .gitignore
@@ -25,10 +25,22 @@ cat > "$temp/bin/orca" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
 case "$1 $2" in
-  'worktree show') jq -n --arg path "$WT" '{ok:true,result:{worktree:{path:$path,repoId:"repo-id",linkedIssue:(if env.FILE_TASK=="1" then null else 1 end),instanceId:"instance-one",hostId:"local",isMainWorktree:false}}}' ;;
+  'worktree show')
+    if [[ $4 == "path:$LATER" ]]; then
+      jq -n --arg path "$LATER" '{ok:true,result:{worktree:{path:$path,repoId:"repo-id",linkedIssue:2,hostId:"local",isMainWorktree:false}}}'
+      exit
+    fi
+    [[ ${FAILURE:-} != identity ]]
+    jq -n --arg path "$WT" '{ok:true,result:{worktree:{path:$path,repoId:"repo-id",linkedIssue:(if env.FILE_TASK=="1" then null else 1 end),instanceId:"instance-one",hostId:"local",isMainWorktree:false}}}' ;;
   'agent list') jq -n --arg state "$AGENT" '{ok:true,result:{truncated:false,agents:[{state:$state}]}}' ;;
   'worktree rm')
-    [[ $# == 6 && $3 == --worktree && $4 == "path:$WT" && $5 == --delete-branch && $6 == --json ]]
+    [[ $# == 6 && $3 == --worktree && $5 == --delete-branch && $6 == --json ]]
+    if [[ $4 == "path:$LATER" ]]; then
+      echo rm-later >> "$CALLS"
+      echo '{"ok":true,"result":{"branchDeleteOutcome":"preserved"}}'
+      exit
+    fi
+    [[ $4 == "path:$WT" && ${FAILURE:-} != removal ]]
     [[ -z $(git -C "$WT" status --porcelain) ]]
     echo rm >> "$CALLS"
     echo '{"ok":true,"result":{"branchDeleteOutcome":"preserved"}}' ;;
@@ -43,8 +55,32 @@ STUB
 cat > "$temp/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
-if [[ $1 == api ]]; then echo "$BASE"; exit; fi
+if [[ $1 == api ]]; then
+  case "$2" in
+    repos/example/project) [[ ${FAILURE:-} != default ]]; echo master ;;
+    repos/example/project/commits/master) [[ ${FAILURE:-} != commit ]]; echo "$BASE" ;;
+    repos/example/project/commits/main)
+      if [[ ${FAILURE:-} == commit || ${REQUIRE_MASTER:-} == 1 ]]; then
+        echo 'gh: No commit found for SHA: main (HTTP 422)' >&2
+        exit 1
+      fi
+      echo "$BASE" ;;
+    *) exit 1 ;;
+  esac
+  exit
+fi
 [[ $1 == pr && $2 == list ]]
+if [[ $* == *'--head later '* ]]; then
+  if [[ $* == *'--state open '* ]]; then echo '[]'; exit; fi
+  jq -n --arg head "$(git -C "$LATER" rev-parse HEAD)" '[{state:"MERGED",headRefOid:$head,isCrossRepository:false}]'
+  exit
+fi
+if [[ $* == *'--state all '* ]]; then
+  case ${FAILURE:-} in
+    history) exit 1 ;;
+    malformed-history) echo '{}'; exit ;;
+  esac
+fi
 if [[ $PR == error ]]; then exit 1; fi
 if [[ $PR == none || ( $* == *'--state open '* && $PR != OPEN ) ]]; then echo '[]'; exit; fi
 jq -n --arg state "$PR" --arg head "$(git -C "$WT" rev-parse HEAD)" '[{state:$state,headRefOid:$head,isCrossRepository:false}]'
@@ -94,6 +130,39 @@ echo different-instance > "$record/instance"
 kept
 echo instance-one > "$record/instance"
 reaped
+unset FILE_TASK
+echo 1 > "$record/task"
+printf 'example/project\trepo-id\t1\nexample/project\trepo-id\t2\n' > "$SPRINT_DIR/queue"
+later_record="$SPRINT_DIR/workers/example@project-2"
+mkdir -p "$later_record"
+echo example/project > "$later_record/repo"
+echo "$LATER" > "$later_record/path"
+git -C "$temp/repo" worktree add -qb later "$LATER"
+PR=none
+check_isolation() {
+  local failure=$1 reason=$2 output status=0
+  output=$(FAILURE=$failure run 2>&1) || status=$?
+  printf '%s\n' "$output"
+  if [[ $status != 0 ]]; then
+    printf 'FAIL %s: expected reap exit 0, received %s\n' "$failure" "$status" >&2
+    return 1
+  fi
+  [[ $output == *"Keep workers/${record##*/}: $reason"* ]]
+  [[ ! -e $record/reaped && $(cat "$later_record/reaped") == preserved ]]
+  [[ $(cat "$CALLS") == rm-later ]]
+  : > "$CALLS"
+  rm "$later_record/reaped"
+}
+check_isolation commit "unknown default branch commit"
+check_isolation default "unknown default branch"
+check_isolation identity "worktree state unknown"
+check_isolation history "PR history unknown"
+check_isolation malformed-history "PR history unknown"
+check_isolation removal "reap failed"
+rm "$later_record/path" "$later_record/repo"
+rmdir "$later_record"
+REQUIRE_MASTER=1 reaped
+echo 'PASS master default and continuation after unknown state or failed removal'
 git -C "$WT" -c user.name=Fixture -c user.email=fixture@example.com -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -qm ahead --allow-empty
 kept
 echo 'PASS safe removal, build output trim of ended kept workers, active and open guards, ahead commits, dirty files, lockfile exception and repeat cleanup'

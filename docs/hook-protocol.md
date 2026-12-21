@@ -145,26 +145,20 @@ Orca (a multi-agent IDE) adds its own status hooks to
 `~/.claude/settings.json` and `~/.codex/hooks.json`. Orca owns these
 entries. Sync treats them as foreign (`src/sync/orca-hooks.ts`).
 
-Sync knows an Orca hook only by Orca's anchored forms, never by a word in
-the command:
+Sync recognizes the Codex wrapper marker `: orca-agent-hook-form=N;` and
+the Claude wrapper when its shell branch runs
+`/bin/sh "${HOME-}/.orca/agent-hooks/claude-hook.sh"`. It also recognizes a
+direct script command under the current home folder's `.orca/agent-hooks/`
+or `Library/Application Support/orca/`, or under
+`Orca.app/Contents/Resources/`. Quoted script paths can contain spaces.
 
-- the Codex wrapper, which starts with `: orca-agent-hook-form=N;`;
-- the Claude wrapper, a shell `if` that runs
-  `/bin/sh "${HOME-}/.orca/agent-hooks/claude-hook.sh"`;
-- a command that runs a script under an Orca folder:
-  `~/.orca/agent-hooks/`, `~/Library/Application Support/orca/...`, or any
-  `Orca.app/Contents/Resources/`.
+Sync keeps the existing Orca entries and their order. New managed groups
+go at the end of an event. New handlers in a shared group go after an
+Orca handler if adding them earlier would shift it.
 
-What sync does with them:
-
-- Sync keeps Orca's group and handler indexes when it adds or updates its
-  own hooks. Orca's reconciler uses those indexes, and the live Codex file
-  has Orca's group first. Desired hooks reuse agentbrew's handler slots one
-  by one. Extra hooks go after an Orca hook in the same group, and a new
-  group goes only at the end of an event.
-- Limit: when sync removes one of its own hooks or groups that sits before
-  an Orca hook, that Orca hook moves down by one. A JSON array cannot keep an
-  empty slot. Orca's trust record uses indexes, so that hook may need to be\n  trusted again.
+- Replacing an earlier managed group or handler in place keeps Orca's
+  index. Removing one can shift the index. Codex records hook trust by
+  group and handler index, so a shifted entry can require approval again.
 - With an older manifest that records keys but not hooks, sync keeps a
   person's hook that shares a key with an agentbrew hook already in the
   file. It removes such a sibling only when the sibling runs a script from
@@ -173,23 +167,22 @@ What sync does with them:
   same decision. A desired hook with the same command as an Orca hook stays
   Orca's: sync keeps it with its fields (for example `timeout`) and adds no
   copy.
-- When an Orca entry runs a script that is missing, sync keeps the entry and
-  warns once per run. It resolves `~`, `$HOME`, `${HOME-}`, and quoted
-  absolute paths. The Codex wrapper runs `$ORCA_AGENT_HOOK_ROOT/...` first;
-  sync checks that script only when the variable is set. Without it, the
-  home-folder fallback is listed as unchecked (in `--verbose`), not missing.
-  Windows `.cmd` paths are never checked.
+- Sync warns once when a script selected by a known Unix hook command
+  is missing. The supported Codex wrapper checks its root script when
+  both the pane key and `ORCA_AGENT_HOOK_ROOT` are set. It checks the home
+  script when the root is unset and both the pane key and hook port are
+  set. Sync skips script checks for unfamiliar wrappers and Windows
+  `.cmd` scripts. Use `--verbose` to see paths skipped because sync
+  could not confirm the active branch.
 - When an Orca entry repeats in one event, sync keeps both copies and warns
   once per run. Home spelling and quotes do not make two copies different.
 - Drift and doctor check only agentbrew's own hooks, so stale or repeated
   Orca entries never show there.
 
-`src/sync/orca-hooks.test.ts` proves this with real files in a scratch HOME.
-Between syncs, an Orca model rewrites the whole file and keeps each Orca
-handler in its slot, as Orca does. Across three cycles of `sync`, Orca
-restart, and `sync --dry-run`, agentbrew writes only on cycle 1 and finds
-no change after it. The fixtures in `src/sync/fixtures/orca/` are scrubbed
-copies of Orca's real layout.
+The scratch-home tests replay the standalone Orca groups in the Claude
+and Codex fixtures. They cover a refresh in place and the addition of a
+missing group. After the files converge, sync and its dry run report no
+further changes.
 
 ## Runtime contract
 
@@ -313,7 +306,12 @@ parser into a hook. `gh_pr_body_file` finds a readable
 `$HOME/` outside single quotes and `~/` in unquoted paths. `gh_pr_body_or_file` returns that
 file, else the inline `--body` with `\n` expanded. `gh_pr_body_text` returns
 the file, else the raw inline body. For a multi-line `--body`, both can
-fall back to the whole command.
+fall back to the whole command. Both prefer text from a preceding literal
+`cat > body.md <<'EOF'` write to the named body file in the same shell
+command. The write can put the output redirect after the heredoc redirect.
+The hooks match quoted or unquoted literal paths and use the last matching
+write before the PR call. They inspect the text without running `cat` or
+writing the file.
 
 The Docs and validation checks read body files and heredocs as written.
 A Windows path such as `C:\config` leaves later headings intact. The checks
@@ -425,6 +423,48 @@ sets the `name:` field in `SKILL.md` to a name containing the whole term
 is blocked and `configure-workspace` is allowed. Set
 `SKILL_NAMES_JARGON_TERMS` to add terms separated by `|`. The defaults
 still apply.
+
+## Skill-scoped limits
+
+Enable `skill-scoped-limits` in the hook overlay and run `agentbrew sync`.
+This Claude Code hook checks the last `Skill` tool call in the session
+transcript. A new skill replaces the previous scope. A failed invocation
+leaves the previous scope active. It reads the personal skill first, then
+checks project and parent skill folders. Skill symlinks work as usual.
+
+Use a JSON array on one line in YAML frontmatter:
+
+```yaml
+limits: ["read-only", "no-questions-when-unattended", "no-installs"]
+```
+
+- `read-only` blocks file editing tools. The hook also recognizes bare
+  edit tool names in the single-line `disallowed-tools` list. Use that
+  native field for Claude Code's own turn-scoped protection.
+- `no-questions-when-unattended` blocks `AskUserQuestion` when a launcher
+  sets `AGENTBREW_UNATTENDED=1` or Claude reports an SDK entrypoint.
+- `no-installs` blocks common package-manager install commands.
+
+Once enabled, the same hook checks Bash even with no active skill. It
+blocks `--watch`, foreground `npm run dev`, and direct credential output
+from commands such as `gh auth token`, `printenv`, and `echo "$API_KEY"`.
+Use Bash's `run_in_background` for dev servers. The hook logs fixed
+verdict reasons to `hook-decisions.jsonl` without copying command or
+transcript text.
+
+The scope heuristic covers plain local skills with a recorded `Skill`
+tool call and an accessible `SKILL.md`. It does not infer slash-only,
+plugin, managed, or cloud skill activations. Skill prose still applies
+on agents without this transcript format. The shell checks catch direct
+mistakes. Use agent permissions for enforcement across shell scripts,
+MCP tools, or skills Claude Code loads from other locations. See the
+[Claude Code skills reference](https://code.claude.com/docs/en/skills).
+
+Run `bash hooks/checks/skill-scoped-limits.test.sh` for synthetic coverage.
+For a live sample, compare `ev:"attempt"` rows from `perf-record` with
+their completion rows using `sid` and `id`. For edit and question rows,
+look up the preceding Skill row and known launch mode. Count completed
+restricted calls separately from attempts that the hook blocked.
 
 ## Home-folder searches
 
@@ -1343,6 +1383,11 @@ shell runs them: `gh pr create` to another repo, `gh repo fork`, and
 that path count as part of the workspace if Git reports the same common
 directory for both checkouts. An independent clone with the same `origin`
 still needs approval. The hook checks the target in linked worktrees too.
+
+The PR check reads `-R`, `--repo`, and `--repo=...` before or after
+`pr create`. If the command repeats the repo option, the last value selects
+the target. The fork check also recognizes flags before `repo fork`.
+The native front sends potential publish commands to the Bash parser.
 
 Git push checks include path-qualified Git commands and the `command` and
 `env` prefixes. The hook reads Git's `-C`, `-c`, pager, `--git-dir`, and

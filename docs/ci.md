@@ -406,7 +406,17 @@ Tests that drive a child process on a busy runner:
 
 ## Run the local gate without pauses
 
-Run the full local gate as `heavy-run --no-pause npm run verify`.
+Select the Node version in [`.node-version`](../.node-version) with npm 10, then
+run `heavy-run --no-pause npm run verify`. The gate prints the Node and npm
+versions before its first step and stops if either version is wrong.
+`npm run verify` clears `BASH_ENV` and `ENV` before starting the gate shell.
+
+If shell startup also changes the versions used by `heavy-run` itself, select
+the pinned Node version and clear the startup variables before launching the queue.
+
+```sh
+env -u BASH_ENV -u ENV heavy-run --no-pause npm run verify
+```
 
 - A plain `heavy-run` run can be paused under memory pressure. heavy-run
   stops the whole process tree (SIGSTOP) and lets it go on later (SIGCONT).
@@ -538,6 +548,8 @@ names the watcher.
    (a `timeout N` wrapper, `--timeout`, or else the 2700 s default) is longer than the
    tool's background limit (default 1800 s). It finds the watcher on any line of the
    command, after `env` or `VAR=value` words, and inside `(...)`.
+   Put the wrapper or flag on the watcher command. Timeouts on other lines
+   do not apply, except on lines joined with a backslash.
 4. Never push an empty commit to start the run again.
 
 A job that GitHub cancelled before any step ran is often not a code failure. On busy

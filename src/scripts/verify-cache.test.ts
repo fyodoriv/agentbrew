@@ -18,7 +18,9 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 // edit to any tracked or untracked file re-runs it; NO_CACHE=1 runs all; a
 // failed step is never cached; each run lands in .metrics/gate-timings.jsonl.
 
-const SCRIPT = resolve(import.meta.dirname, "..", "..", "scripts", "verify.sh");
+const ROOT = resolve(import.meta.dirname, "..", "..");
+const SCRIPT = join(ROOT, "scripts", "verify.sh");
+const NODE_VERSION = readFileSync(join(ROOT, ".node-version"), "utf8").trim();
 const SHARD_CACHE_CASE_TIMEOUT_MS = 60_000;
 const INSTALLED_PAYLOAD_CHECK = 'test "$(cat node_modules/fixture-leaf/payload)" = baseline';
 const INSTALLED_COUNT_SCRIPT = `echo run >> "$COUNT_FILE"\n${INSTALLED_PAYLOAD_CHECK}\n`;
@@ -47,6 +49,7 @@ function scratchRepo(stepCommand = "bash count.sh", childEnv = gitEnv) {
   roots.push(repo);
   mkdirSync(join(repo, "scripts"));
   copyFileSync(SCRIPT, join(repo, "scripts", "verify.sh"));
+  copyFileSync(join(ROOT, ".node-version"), join(repo, ".node-version"));
   copyFileSync(resolve(dirname(SCRIPT), "verify-test-shards.sh"), join(repo, "scripts", "verify-test-shards.sh"));
   writeFileSync(join(repo, ".gitignore"), ".metrics/\n");
   writeFileSync(join(repo, "a.txt"), "one\n");
@@ -58,8 +61,8 @@ function scratchRepo(stepCommand = "bash count.sh", childEnv = gitEnv) {
   git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "init");
   const countFile = join(repo, "..", `${repo.split("/").pop()}.count`);
   roots.push(countFile);
-  const run = (env: Record<string, string> = {}) =>
-    spawnSync("bash", ["scripts/verify.sh"], {
+  const run = (env: Record<string, string> = {}, viaNpm = false) =>
+    spawnSync(viaNpm ? "npm" : "bash", viaNpm ? ["run", "verify"] : ["scripts/verify.sh"], {
       cwd: repo,
       encoding: "utf-8",
       env: { ...childEnv, VERIFY_PLAN: join(repo, "plan.txt"), COUNT_FILE: countFile, ...env },
@@ -73,6 +76,54 @@ function scratchRepo(stepCommand = "bash count.sh", childEnv = gitEnv) {
   };
   return { repo, run, runs, git };
 }
+
+describe("verification runtime", () => {
+  function pathOverride(repo: string, tool = "node") {
+    const alternate = join(repo, "alternate-runtime");
+    mkdirSync(alternate);
+    writeFileSync(
+      join(alternate, tool),
+      tool === "node"
+        ? '#!/bin/sh\nif [ "$1" = --version ]; then echo v24.0.0; else exec "$REAL_NODE" "$@"; fi\n'
+        : "#!/bin/sh\necho 12.0.0\n",
+      { mode: 0o755 },
+    );
+    const startup = join(repo, "startup.bash");
+    writeFileSync(startup, 'export PATH="$ALTERNATE_RUNTIME:$PATH"\n');
+    return { BASH_ENV: startup, ENV: startup, ALTERNATE_RUNTIME: alternate, REAL_NODE: process.execPath };
+  }
+
+  it("keeps the pinned runtime in the gate and its Bash children when npm launches it", () => {
+    const { repo, run, runs } = scratchRepo();
+    const { scripts } = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
+    writeFileSync(join(repo, "package.json"), JSON.stringify({ scripts: { verify: scripts.verify } }));
+    writeFileSync(
+      join(repo, "count.sh"),
+      'printf "child runtime: Node %s, npm %s\\n" "$(node --version)" "$(npm --version)"\necho run >> "$COUNT_FILE"\n',
+    );
+
+    const startup = pathOverride(repo);
+    const result = run(startup, true);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toMatch(new RegExp(`child runtime: Node v${NODE_VERSION}\\.[^,]+, npm 10\\.`));
+    expect(result.stdout.match(/^verify: runtime /gm) ?? []).toHaveLength(1);
+    expect(run(startup, true).status).toBe(0);
+    expect(runs()).toBe(2);
+  });
+
+  it.each([
+    ["node", "Node v24.0.0"],
+    ["npm", "npm 12.0.0"],
+  ])("stops a direct Bash invocation before any step when startup changes %s", (tool, actual) => {
+    const { repo, run, runs } = scratchRepo();
+
+    const result = run(pathOverride(repo, tool));
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(`expected Node ${NODE_VERSION} and npm 10`);
+    expect(result.stderr).toContain(actual);
+    expect(runs()).toBe(0);
+  });
+});
 
 describe("scripts/verify.sh cache", () => {
   it.each([
@@ -117,7 +168,7 @@ describe("scripts/verify.sh cache", () => {
       write("node_modules/vitest/vitest.mjs", 'console.log("fixture vitest");\n');
       mkdirSync(join(repo, "node_modules/.bin"), { recursive: true });
       const npm = join(repo, "node_modules/.bin/npm");
-      writeFileSync(npm, "#!/bin/sh\necho fixture-npm-1\n", { mode: 0o755 });
+      writeFileSync(npm, "#!/bin/sh\necho 10.0.0\n", { mode: 0o755 });
       write(".gitignore", ".metrics/\nnode_modules/\n");
       write("plan.txt", `${step} bash scripts/verify-test-shards.sh ${shard}\n`);
       for (const path of [test, input, "package-lock.json", "vitest.config.ts"]) write(path, "initial\n");
@@ -143,7 +194,7 @@ describe("scripts/verify.sh cache", () => {
         check(false);
       }
       check(true);
-      writeFileSync(npm, "#!/bin/sh\necho fixture-npm-2\n");
+      writeFileSync(npm, "#!/bin/sh\necho 10.0.1\n");
       check(false);
       check(false, { AGENTBREW_GATE_CI_IMAGE: "other-image" });
       check(false, { AGENTBREW_GATE_CI_IMAGE: "" });

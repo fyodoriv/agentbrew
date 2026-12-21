@@ -20,7 +20,7 @@ cat > "$temp/bin/gh" <<'STUB'
 set -euo pipefail
 case "$1" in
   issue) echo '[{"number":1,"assignees":[]},{"number":2,"assignees":[]}]' ;;
-  api) echo '4800' ;;
+  api) [[ ${GH_OFFLINE:-0} == 0 ]] && echo '4800' ;;
   *) exit 1 ;;
 esac
 STUB
@@ -55,7 +55,7 @@ run tick
 run tick
 count 'agent send owned' 1
 MESSAGE="Another question?"
-run tick
+GH_OFFLINE=1 run tick | grep -F "GitHub API budget unknown"
 count 'agent send owned' 2
 CLOCK=1800000900
 run tick

@@ -1,12 +1,7 @@
-/**
- * Orca (a multi-agent IDE) writes its own status hooks into files that
- * agentbrew also syncs: `~/.claude/settings.json` and `~/.codex/hooks.json`.
- * Orca owns those entries. Sync keeps them in their place and leaves them
- * out of its diff. This module tells them apart by Orca's anchored command
- * forms, never by a word anywhere in a command. Pure functions; no
- * module-scope state.
- */
+import { homedir } from "node:os";
+import { posix } from "node:path";
 
+/** Recognize Orca's hook commands without running them. */
 interface HookItemLike {
   command?: string;
   prompt?: string;
@@ -17,91 +12,129 @@ interface HookGroupLike {
   hooks: HookItemLike[];
 }
 
-// A home folder spelled the ways Orca and people write it.
-const HOME = String.raw`(?:\$\{HOME-?\}|\$HOME|~)`;
-// Folders that hold Orca's hook scripts.
-const ABS_DIRS = String.raw`(?:/[^"'\s/]+)*?`;
-const ORCA_ROOT = String.raw`(?:(?:${HOME}|${ABS_DIRS})/\.orca/agent-hooks/|(?:${HOME}|${ABS_DIRS})/Library/Application Support/orca/|(?:${HOME}|${ABS_DIRS})/Orca\.app/Contents/Resources/)`;
+const HOME_PREFIX = /^(?:\$\{HOME-?\}|\$HOME|~)(?=\/)/;
+const HOME_HOOKS = ".orca/agent-hooks";
+const APP_SUPPORT = "Library/Application Support/orca";
+const ORCA_BUNDLE = /(?:^|\/)Orca\.app\/Contents\/Resources\/.+/;
+const CODEX_MARKER = /^: orca-agent-hook-form=\d+;/;
+const CLAUDE_START = /^if \[ -[nz] "\$\{HOME-\}" \]/;
+const CLAUDE_SCRIPT = `"\${HOME-}/.orca/agent-hooks/claude-hook.sh"`;
+const CLAUDE_PID_SETUP = [`ORCA_HOOK_AGENT_PID="\${PPID:-}"`, ";", "export", "ORCA_HOOK_AGENT_PID", ";"];
 
-// Codex form: starts with Orca's form marker.
-const CODEX_FORM = /^: orca-agent-hook-form=\d+;/;
-// Claude form: a shell `if` that runs Orca's wrapper with /bin/sh.
-const CLAUDE_FORM = /^if \[ -[nz] "\$\{HOME-\}" \].*?\/bin\/sh "\$\{HOME-\}\/\.orca\/agent-hooks\/claude-hook\.sh"/s;
-// Direct form: the command runs a script under an Orca folder,
-// optionally through an interpreter.
-const DIRECT_FORM = new RegExp(
-  String.raw`^\s*(?:(?:/usr/bin/env\s+)?(?:/bin/)?(?:ba)?sh\s+|node\s+|python3?\s+)?(["']?)(${ORCA_ROOT}[^"'\s;]*?)\1(?=\s|;|$)`,
-  "s",
-);
+// Match whole shell words, including their quotes. Consume comments as one token.
+const CLAUDE_TOKENS = /#[^\n]*|(?:'[^']*'|"(?:(?:\\.)|[^"\\])*"|\\.|[^\s'"\\;|&()<>])+|[;|&()<>]/gs;
+const DIRECT_FORM =
+  /^\s*(?:(?:\/usr\/bin\/env[ \t]+)?(?:\/bin\/)?(?:ba)?sh[ \t]+|node[ \t]+|python3?[ \t]+)?(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^"'\s;|&()<>]+))(?=\s|[;|&<>]|$)/;
 
-export type OrcaForm = "codex-wrapper" | "claude-wrapper" | "direct";
+const CODEX_PRIMARY = `"\${ORCA_AGENT_HOOK_ROOT-}/agent-hooks/codex-hook.sh"`;
+const CODEX_FALLBACK = `"\${HOME-}/.orca/agent-hooks/codex-hook.sh"`;
+const CODEX_UNIX_FORM = [
+  ": orca-agent-hook-form=2;",
+  `if [ -n "\${ORCA_PANE_KEY-}" ] && [ -n "\${ORCA_AGENT_HOOK_ROOT-}" ]`,
+  `&& [ -f ${CODEX_PRIMARY} ]; then /bin/sh ${CODEX_PRIMARY} || :;`,
+  `elif [ -z "\${ORCA_AGENT_HOOK_ROOT-}" ] && [ -n "\${ORCA_PANE_KEY-}" ] && [ -n "\${ORCA_AGENT_HOOK_PORT-}" ]`,
+  `&& [ -f ${CODEX_FALLBACK} ]; then /bin/sh ${CODEX_FALLBACK} || :;`,
+  "else { command -p cat 2>/dev/null || cat; } >/dev/null 2>&1 || :; fi",
+].join(" ");
 
-/** Orca's form for this hook, or undefined when Orca does not own it. */
-export function orcaHookForm(item: HookItemLike): OrcaForm | undefined {
-  const command = item.command ?? "";
-  if (CODEX_FORM.test(command)) return "codex-wrapper";
-  if (CLAUDE_FORM.test(command)) return "claude-wrapper";
-  if (DIRECT_FORM.test(command)) return "direct";
-  return undefined;
+type OrcaHook =
+  | { form: "codex-wrapper"; command: string }
+  | { form: "claude-wrapper"; path: string }
+  | { form: "direct"; path: string; args: string };
+
+function runsClaudeScript(command: string): boolean {
+  if (!CLAUDE_START.test(command)) return false;
+  const tokens = command.match(CLAUDE_TOKENS) ?? [];
+  return tokens.some((token, index) => {
+    if (token !== "then" || tokens[index - 1] !== ";") return false;
+    let script = index + 1;
+    if (CLAUDE_PID_SETUP.every((word, offset) => tokens[script + offset] === word)) {
+      script += CLAUDE_PID_SETUP.length;
+    }
+    return tokens[script] === "/bin/sh" && tokens[script + 1] === CLAUDE_SCRIPT;
+  });
+}
+
+function directHook(command: string, home: string): OrcaHook | undefined {
+  const match = DIRECT_FORM.exec(command);
+  if (!match) return undefined;
+  const [, doubleQuoted, singleQuoted, unquoted] = match;
+  const operand = doubleQuoted ?? singleQuoted ?? unquoted;
+  const homePrefix = HOME_PREFIX.exec(operand)?.[0];
+  if ((homePrefix === "~" && !unquoted) || (homePrefix && singleQuoted)) return undefined;
+  const rest = operand.slice(homePrefix?.length ?? 0);
+  if (/[\\$`]/.test(rest) || (unquoted && /[*?[#]/.test(rest))) return undefined;
+  if (!rest.startsWith("/") || rest.endsWith("/") || rest.split("/").some((part) => part === "." || part === "..")) {
+    return undefined;
+  }
+
+  const path = posix.normalize(resolveHomePath(operand, home));
+  const fromHome = posix.relative(home, path);
+  if (!fromHome.startsWith(`${HOME_HOOKS}/`) && !fromHome.startsWith(`${APP_SUPPORT}/`) && !ORCA_BUNDLE.test(path)) {
+    return undefined;
+  }
+  return { form: "direct", path, args: command.slice(match[0].length).trim() };
+}
+
+function recognizeOrcaHook(item: HookItemLike, home: string): OrcaHook | undefined {
+  const command = item.command?.trim() ?? "";
+  if (CODEX_MARKER.test(command)) return { form: "codex-wrapper", command };
+  if (runsClaudeScript(command))
+    return { form: "claude-wrapper", path: posix.join(home, HOME_HOOKS, "claude-hook.sh") };
+  return directHook(command, home);
 }
 
 export function isOrcaHookItem(item: HookItemLike): boolean {
-  return orcaHookForm(item) !== undefined;
+  return recognizeOrcaHook(item, homedir()) !== undefined;
 }
 
 /** Resolve `~`, `$HOME`, `${HOME}` and `${HOME-}` at the start of a path. */
 export function resolveHomePath(path: string, home: string): string {
-  return path.replace(new RegExp(`^${HOME}(?=/)`), home);
+  return path.replace(HOME_PREFIX, () => home);
 }
 
-const HOME_WRAPPER = (name: string) =>
-  new RegExp(String.raw`/bin/sh "\$\{HOME-\}(/\.orca/agent-hooks/${name}-hook\.sh)"`);
+interface OrcaHookEnv {
+  root?: string;
+  pane?: string;
+  port?: string;
+}
 
 export interface OrcaScripts {
-  /** Scripts the hook runs on macOS and Linux. */
   checked: string[];
-  /** Fallback scripts that run only when a branch we cannot see from sync is taken. */
   unchecked: string[];
 }
 
-/**
- * Scripts an Orca hook runs. The Codex wrapper first runs
- * `$ORCA_AGENT_HOOK_ROOT/agent-hooks/codex-hook.sh`; that folder is set only
- * inside Orca. Its home-folder script is a fallback, so it is unchecked
- * unless `orcaRoot` gives the primary folder. Windows `.cmd` paths never run here.
- */
-export function orcaScriptPaths(item: HookItemLike, home: string, orcaRoot?: string): OrcaScripts {
-  const command = item.command ?? "";
-  const form = orcaHookForm(item);
-  if (form === "claude-wrapper") {
-    const match = HOME_WRAPPER("claude").exec(command);
-    return { checked: match ? [`${home}${match[1]}`] : [], unchecked: [] };
+function scriptPaths(hook: OrcaHook | undefined, home: string, env: OrcaHookEnv): OrcaScripts {
+  if (!hook) return { checked: [], unchecked: [] };
+  if (hook.form !== "codex-wrapper") {
+    return { checked: /\.cmd$/i.test(hook.path) ? [] : [hook.path], unchecked: [] };
   }
-  if (form === "codex-wrapper") {
-    const fallback = HOME_WRAPPER("codex").exec(command);
-    const fallbacks = fallback ? [`${home}${fallback[1]}`] : [];
-    if (orcaRoot) return { checked: [`${orcaRoot}/agent-hooks/codex-hook.sh`], unchecked: fallbacks };
-    return { checked: [], unchecked: fallbacks };
+  // A new or old wrapper may use different guards with the same marker.
+  if (hook.command !== CODEX_UNIX_FORM) return { checked: [], unchecked: [] };
+
+  const fallback = posix.join(home, HOME_HOOKS, "codex-hook.sh");
+  if (env.root) {
+    const primary = posix.join(env.root, "agent-hooks", "codex-hook.sh");
+    if (env.pane && posix.isAbsolute(env.root)) return { checked: [primary], unchecked: [] };
+    return { checked: [], unchecked: [primary] };
   }
-  if (form === "direct") {
-    const match = DIRECT_FORM.exec(command);
-    return { checked: match ? [resolveHomePath(match[2], home)] : [], unchecked: [] };
-  }
-  return { checked: [], unchecked: [] };
+  if (env.pane && env.port) return { checked: [fallback], unchecked: [] };
+  return { checked: [], unchecked: [fallback] };
 }
 
-/**
- * Identity of one Orca hook for the duplicate check: its form, the resolved
- * scripts it runs, and (for the direct form) its arguments. Spelling of the
- * home folder and quotes do not matter. Settings such as `timeout` are not
- * part of it: two copies that differ only in a setting still run twice.
- */
+export function orcaScriptPaths(item: HookItemLike, home: string, env: OrcaHookEnv = {}): OrcaScripts {
+  return scriptPaths(recognizeOrcaHook(item, home), home, env);
+}
+
+/** Compare normalized script paths and arguments. Ignore hook settings such as timeout. */
 export function orcaHookIdentity(item: HookItemLike, home: string): string {
-  const form = orcaHookForm(item) ?? "none";
-  const scripts = orcaScriptPaths(item, home);
-  const command = item.command ?? "";
-  const args = form === "direct" ? command.replace(DIRECT_FORM, "").trim() : "";
-  return [form, ...scripts.checked, ...scripts.unchecked, args].join("\u0000");
+  return hookIdentity(recognizeOrcaHook(item, home));
+}
+
+function hookIdentity(hook: OrcaHook | undefined): string {
+  if (!hook) return "none";
+  if (hook.form === "codex-wrapper") return [hook.form, hook.command].join("\u0000");
+  return [hook.form, hook.path, hook.form === "direct" ? hook.args : ""].join("\u0000");
 }
 
 export interface OrcaHookIssues {
@@ -119,17 +152,26 @@ interface IssueSets {
 interface IssueContext {
   home: string;
   exists: (path: string) => boolean;
-  orcaRoot?: string;
+  env: OrcaHookEnv;
+}
+
+function noteScriptIssues(hook: OrcaHook, ctx: IssueContext, sets: IssueSets): void {
+  const scripts = scriptPaths(hook, ctx.home, ctx.env);
+  for (const path of scripts.checked) if (!ctx.exists(path)) sets.missing.add(path);
+  for (const path of scripts.unchecked) sets.unchecked.add(path);
 }
 
 function noteEventIssues(event: string, groups: HookGroupLike[], ctx: IssueContext, sets: IssueSets): void {
-  const items = groups.flatMap((group) => (group.hooks ?? []).filter(isOrcaHookItem).map((item) => ({ group, item })));
-  const ids = items.map(({ group, item }) => `${group.matcher ?? "*"} ${orcaHookIdentity(item, ctx.home)}`);
-  if (new Set(ids).size < ids.length) sets.duplicates.add(event);
-  for (const { item } of items) {
-    const scripts = orcaScriptPaths(item, ctx.home, ctx.orcaRoot);
-    for (const path of scripts.checked) if (!ctx.exists(path)) sets.missing.add(path);
-    for (const path of scripts.unchecked) sets.unchecked.add(path);
+  const ids = new Set<string>();
+  for (const group of groups) {
+    for (const item of group.hooks ?? []) {
+      const hook = recognizeOrcaHook(item, ctx.home);
+      if (!hook) continue;
+      const id = `${group.matcher ?? "*"} ${hookIdentity(hook)}`;
+      if (ids.has(id)) sets.duplicates.add(event);
+      ids.add(id);
+      noteScriptIssues(hook, ctx, sets);
+    }
   }
 }
 
@@ -138,11 +180,11 @@ export function findOrcaHookIssues(
   config: Record<string, HookGroupLike[]>,
   home: string,
   exists: (path: string) => boolean,
-  orcaRoot?: string,
+  env: OrcaHookEnv = {},
 ): OrcaHookIssues {
   const sets: IssueSets = { missing: new Set(), unchecked: new Set(), duplicates: new Set() };
   for (const [event, groups] of Object.entries(config)) {
-    if (Array.isArray(groups)) noteEventIssues(event, groups, { home, exists, orcaRoot }, sets);
+    if (Array.isArray(groups)) noteEventIssues(event, groups, { home, exists, env }, sets);
   }
   return {
     missingScripts: [...sets.missing],

@@ -68,7 +68,7 @@ Something breaks silently: nobody notices until a tool stops working.
 - **Never destroys your data.** Manual edits, user-added servers, custom rules — all survive every sync, update, and auto-repair.
 - **Declarative.** Commit an `Agentfile.yaml` to your dotfiles; a fresh machine bootstraps in one command.
 - **Curated 200+-item catalog.** It holds skills from [Vercel][], [Anthropic][], [obra/superpowers][], [Every Compound Engineering][], [gstack][], [Supabase][], [Trail of Bits][], [slavingia/skills][], and [awesome-design-md][]. The team overlay adds more when enabled.
-- **Restore the last snapshot.** A real sync saves the previous configuration. Run `sync --rollback` to restore it. The CLI rejects `--rollback` and `--dry-run` together.
+- **Restore the last snapshot.** A real sync, `sync --pull` included, saves the previous configuration. Run `sync --rollback` to restore it. The CLI rejects `--rollback` and `--dry-run` together.
 - **Repo verification.** [`/verify`](commands/verify.md) detects the repo type,
   runs its gate, and reports the actual result for each changed repo.
 - **Offline handoff.** [`/offline`](commands/offline.md) preserves active work
@@ -321,13 +321,15 @@ Git refusal messages identify the rejected step and its next explicit action. A 
 - agentbrew prints key names only, never values.
 - An unattended install (`--yes`, or no terminal on stdin or stdout) also stops git's https login prompt (`GIT_TERMINAL_PROMPT=0`, no askpass program). A private https repo then clones only with saved credentials, such as a credential helper; without them, the clone fails at once instead of waiting.
 SSH runs with `-o BatchMode=yes` added to your own ssh command (`GIT_SSH_COMMAND`, `core.sshCommand`, or `GIT_SSH`), so it fails instead of asking for a passphrase or a host key.
-- A token in a git URL (`https://user:token@host/...` or `https://token@host/...`) never shows in anything agentbrew prints: the CLI filters all of its stdout and stderr, so the token appears as `***`. A tool agentbrew runs with your terminal attached (`npx skills add` for a skill source) prints on its own; give such a source a credential helper instead of a token in its URL. The server's saved `gitUrl` leaves it out, while the repo cache keeps it for fetching. If you delete the cache, set up a credential helper before `mcp update`.
+- A token in a git URL (`https://user:token@host/...`) shows as `***` in all agentbrew output, and the saved `gitUrl` leaves it out. The repo cache keeps it for fetching, so set up a credential helper before you delete the cache and run `mcp update`. A tool that runs with your terminal attached (`npx skills add` for a skill source) prints on its own: give such a source a credential helper, not a token in its URL.
+
+Copilot in VS Code uses the default profile’s `mcp.json`.
 
 **GitHub MCP.** `agentbrew install github` deploys GitHub's own hosted server (`https://api.githubcopilot.com/mcp/`) with `Authorization: Bearer ${GITHUB_TOKEN}`. The old `@modelcontextprotocol/server-github` npm package is archived. On load, agentbrew moves a saved `github` entry that still names it to the hosted server.
 
 A fresh install always writes the hosted server, even on a machine with a local `~/.local/bin/*-github-mcp` launcher: GitHub maintains the hosted server, and the catalog curates rather than hosts. The launcher is used only to repair an old entry.
 
-One that still names the archived npm package on a machine that has a launcher, or one whose launcher path no longer exists. To use a launcher for a new install, add the server by hand with the launcher as its command.
+The launcher repairs an entry that still names the archived npm package, or whose launcher path no longer exists. To use a launcher for a new install, add the server by hand with the launcher as its command.
 
 **Official MCP Registry (opt-in).** With `AGENTBREW_MCP_REGISTRY=1`, `install` looks up a name the local catalog does not have in the [official MCP Registry](https://registry.modelcontextprotocol.io/) — for example `AGENTBREW_MCP_REGISTRY=1 agentbrew install io.github.upstash/context7 --dry-run`. Local catalog entries always win, and a registry outage falls back to the local catalog with a one-line warning. Details: [docs/competition/official-mcp-registry-vs-agentbrew.md](docs/competition/official-mcp-registry-vs-agentbrew.md).
 
@@ -576,7 +578,7 @@ agentbrew sync --only mcp       # sync one surface; installs skills only with --
 agentbrew sync --rollback       # restore from last pre-sync snapshot
 ```
 
-Every sync creates a timestamped snapshot. Pruning only touches entries agentbrew deployed — user-added items are always preserved.
+Sync takes a [rollback snapshot](docs/user-stories/26-rollback.md) before deployment. Pruning only touches entries agentbrew deployed — user-added items are always preserved.
 
 During a selected sync, Agentfiles defer live rule writes until you select
 `rules`, and defer pruning dropped Agentfile skills until you select `skills`.
@@ -624,7 +626,7 @@ agentbrew memory doctor       # verify full MCP discovery, behavioral bootstrap,
 agentbrew memory transport-report --json # read-only compatibility evidence before a security migration
 agentbrew memory fix          # repair the LaunchAgent, wait for discovery readiness, then maintain and back up the store
 agentbrew memory sync-projects # ingest Claude project-memory files through the managed MCP client
-agentbrew memory sync-projects --check # report changed project stores without contacting the daemon
+agentbrew memory sync-projects --check # check project-store freshness offline
 agentbrew memory sync-projects --force # deliberately re-ingest every discovered store
 agentbrew sync                # keeps the daemon definition and every agent's MCP URL converged
 ```
@@ -636,7 +638,7 @@ launchctl's error text and the command that clears a disabled label
 (`launchctl enable gui/<uid>/com.agentbrew.mcp-memory`). State stays enabled,
 so run `agentbrew memory fix` after you clear the block.
 
-New installations use upstream MCP Memory Service 12.9.0, which includes the
+New installs use MCP Memory Service 12.9.0 with `tokenizers==0.23.3` and the
 [local-origin security fix](https://github.com/doobidoo/mcp-memory-service/security/advisories/GHSA-8p26-g7wp-65jw).
 If an existing managed job has a different or unreadable service version or
 launch settings, sync and repair leave it in place. A controlled upgrade with
@@ -660,12 +662,14 @@ try timed out, got an empty tool set, or could not connect.
 Behavioral bootstrap is enabled with a 1,536-token cap so a fresh agent session
 can load relevant durable context. LaunchAgent reconciliation is idempotent: a
 normal sync does not restart a healthy unchanged daemon, but configuration
-drift is rewritten before MCP fanout.
+drift is rewritten before MCP fanout. An older agentbrew job upgrades after a
+fresh verified backup.
 Each `launchctl` and `plutil` check gets 5 s. A check that times out runs once
 more with 15 s. If that also times out, sync reports `launchctl timed out
 after 15 s` and leaves the job as it is. A memory failure does not stop the MCP
 fanout. Sync records it as a sync error, also with `--quiet`, so
 `agentbrew status` shows it.
+A failed MCP write for one agent is recorded the same way, after the other agents sync.
 
 If `memory fix` recovers or restarts the daemon, restart any agent that held
 a stale MCP connection. agentbrew never kills agent processes. Cold login
@@ -737,10 +741,10 @@ only hashed file-tree fingerprints, counts, timestamps, and bounded scheduler
 outcomes in local AgentBrew state; memory text and source paths stay out of
 that evidence.
 
-Use `--check` when a caller needs a non-zero result for changed
-or unsynced stores. The managed Claude Code `SessionEnd` hook records a
-non-blocking receipt and debounces only after a successful run, so a failed
-child is retried by the next session. The daily job remains the recovery path.
+`--check` exits 1 for stale stores and reports daemon health as unchecked.
+Run `agentbrew memory doctor --ready` to check the daemon.
+The Claude Code `SessionEnd` hook writes a receipt and debounces after success.
+The next session and the daily job can retry failed syncs.
 
 The ledger lives at `$XDG_STATE_HOME/agentbrew/memory-project-sync.json`
 (`~/.local/state` when `XDG_STATE_HOME` is unset or empty). Runs that overlap,
@@ -888,8 +892,8 @@ entitlement only its owning team can grant. Left in place, one such endpoint
 reports a failed MCP connection in every agent on every launch, which buries
 the failures that are actionable.
 
-Add a `quarantine` block to the server in `state.yaml` to keep the definition
-and its evidence while holding it out of every agent config and out of mcpm:
+Add a `quarantine` block in `state.yaml` to keep the definition and its evidence.
+Sync with pruning enabled withdraws deployed copies:
 
 ```yaml
 mcpServers:
@@ -902,12 +906,11 @@ mcpServers:
       evidence: 'trace 1-abc; unsubscribed in the internal MCP marketplace'
 ```
 
-Every sync then reports one line naming the server, the reason, and the owner
-who can lift the block. Remove the block once the endpoint works again.
+Sync reports the server, reason, and owner. Remove the block once the endpoint works again.
 
 ## Context budget measurement
 
-Two planes — **static** (always-on rules/skills/MCP inventory) and **runtime** (Claude session usage). Automated snapshots land in `~/.config/agentbrew/metrics/` so future agent sessions can investigate without manual setup.
+Static snapshots cover rules, skills, MCP, and [Codex instruction bytes](docs/measure-context-budget.md). Runtime snapshots show Claude usage. Both live in `~/.config/agentbrew/metrics/`.
 
 ```bash
 agentbrew measure context          # refresh latest.json + dated history
@@ -1346,7 +1349,7 @@ Rule 9 requires Hypothesis, Success/Acceptance, Pivot, Measurement, and Anchor o
 
 `npm run verify` also runs `scripts/check-rule-3-test-first.mjs`, the test-first half of rule 3. It fails when the branch (committed or not) changes a non-test file under `src/` but changes no test file, unless a commit message on the branch has a `Test exemption: <reason>` line. It compares against `origin/main` (`--base <ref>` or `TEST_FIRST_BASE` to change it) and skips when that ref has no merge base.
 
-`npm run verify` starts with `scripts/check-lockfile-sync.sh`. It runs `npm ci --dry-run` with npm 10 on a temp copy of `package.json` and `package-lock.json`, and fails when they disagree. Newer npm accepts some lockfiles that npm 10 rejects, so a lockfile can pass for you and still break `npm ci` for npm 10 users.
+`npm run verify` checks the [gate runtime](docs/ci.md#run-the-local-gate-without-pauses) before it runs `scripts/check-lockfile-sync.sh`. That script runs `npm ci --dry-run` with npm 10 on a temp copy of `package.json` and `package-lock.json`, and fails when they disagree. Newer npm accepts some lockfiles that npm 10 rejects, so a lockfile can pass for you and still break `npm ci` for npm 10 users.
 
 The step is cached until a package file changes. npm 10 comes from the npx cache; with no network and no cache, the check fails in seconds with a clear message. `lefthook.yml` runs the same check on pre-push when a pushed commit touches a package file.
 

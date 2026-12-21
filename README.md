@@ -890,8 +890,8 @@ entitlement only its owning team can grant. Left in place, one such endpoint
 reports a failed MCP connection in every agent on every launch, which buries
 the failures that are actionable.
 
-Add a `quarantine` block to the server in `state.yaml` to keep the definition
-and its evidence while holding it out of every agent config and out of mcpm:
+Add a `quarantine` block in `state.yaml` to keep the definition and its evidence.
+Sync with pruning enabled withdraws deployed copies:
 
 ```yaml
 mcpServers:
@@ -904,8 +904,7 @@ mcpServers:
       evidence: 'trace 1-abc; unsubscribed in the internal MCP marketplace'
 ```
 
-Every sync then reports one line naming the server, the reason, and the owner
-who can lift the block. Remove the block once the endpoint works again.
+Sync reports the server, reason, and owner. Remove the block once the endpoint works again.
 
 ## Context budget measurement
 

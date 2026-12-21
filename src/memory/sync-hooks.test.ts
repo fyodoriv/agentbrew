@@ -99,6 +99,12 @@ describe("prepareMemoryForMcpSync", () => {
       expect(bootstrapProbe).toHaveBeenCalledTimes(1);
     });
 
+    it("bounds each probe request to 15 s", async () => {
+      const bootstrapProbe = vi.fn(async (_options: { timeoutMs: number }) => ({ ok: true }) as const);
+      await prepareMemoryForMcpSync(state(true), { ...upgraded, bootstrapProbe });
+      expect(bootstrapProbe).toHaveBeenCalledWith({ timeoutMs: 15_000 });
+    });
+
     it("keeps the upgraded job and warns with the server error and the next step", async () => {
       const kickstart = vi.fn();
       const bootstrapProbe = vi.fn(async () => ({ ok: false, reason: "profile-failed" }) as const);

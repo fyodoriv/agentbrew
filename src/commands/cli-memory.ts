@@ -508,6 +508,9 @@ export function registerMemoryCommands(program: Command): void {
       else if (result.ok) presentConfidenceRepair(result, apply);
       if (!result.ok) {
         console.error(`Confidence repair failed: ${result.error}`);
+        if (!options.json && result.backup && !result.error?.includes(result.backup)) {
+          console.error(`Backup kept at: ${result.backup}`);
+        }
         process.exitCode = 1;
       }
     });

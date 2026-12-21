@@ -35,7 +35,7 @@ export interface PrepareMemoryDeps {
   waitUntilHealthy?: () => Promise<boolean>;
   kickstart?: () => boolean | undefined;
   /** Asked once after an upgrade restart: does `get_bootstrap_profile` serve a profile? */
-  bootstrapProbe?: () => Promise<MemoryBootstrapProbe>;
+  bootstrapProbe?: (options: { timeoutMs: number }) => Promise<MemoryBootstrapProbe>;
   bootstrapServerError?: () => string | undefined;
 }
 
@@ -55,9 +55,7 @@ async function bootstrapProfileWarning(
   deps: PrepareMemoryDeps,
 ): Promise<string | undefined> {
   if (!upgradeBackup) return undefined;
-  const probe = await (
-    deps.bootstrapProbe ?? (() => probeMemoryBootstrapProfile({ timeoutMs: BOOTSTRAP_PROBE_TIMEOUT_MS }))
-  )();
+  const probe = await (deps.bootstrapProbe ?? probeMemoryBootstrapProfile)({ timeoutMs: BOOTSTRAP_PROBE_TIMEOUT_MS });
   if (probe.ok) return undefined;
   const serverError =
     probe.reason === "profile-failed" ? (deps.bootstrapServerError ?? lastBootstrapServerError)() : undefined;

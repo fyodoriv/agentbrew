@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -189,10 +189,39 @@ describe.skipIf(!hasSqlite)("with a fixture database", () => {
 
       expect(result.ok).toBe(false);
       expect(result.error).toContain("expected to convert 2 records and 1 changed");
-      expect(result.error).toContain(backups);
+      expect(result.error).toContain("Some changes are already committed");
+      expect(result.error).toContain(`copy ${result.backup} over ${db}`);
+      expect(result.error).toContain("stop the memory job");
       expect(result.converted).toBe(1);
       expect(metadataOf("aaa111")).toEqual({ confidence: 0.8, keep: "yes" });
       expect(metadataOf("bbb222")).toEqual({ confidence: " 1 " });
+    });
+
+    it("says the database is busy, that nothing changed, and where the backup is", () => {
+      const before = sql("SELECT group_concat(metadata) FROM memories;");
+      // A write lock held by another connection, as a busy memory job would hold it.
+      const holder = spawn("sqlite3", [db], { stdio: ["pipe", "ignore", "ignore"] });
+      try {
+        holder.stdin.write("BEGIN IMMEDIATE;\n");
+        // Give the child time to take the lock before the repair asks for it.
+        execFileSync("sleep", ["1"]);
+
+        const result = repairTextConfidence(db, backups, {
+          apply: true,
+          now: new Date("2026-12-21T10:00:00Z"),
+          busyTimeoutMs: 200,
+        });
+
+        expect(result.ok).toBe(false);
+        expect(result.applied).toBe(false);
+        expect(result.error).toBe(
+          `memory database is busy; nothing changed; backup kept at ${join(backups, "agentbrew-memory_20261221_100000.db")}; retry`,
+        );
+        expect(result.backup).toBe(join(backups, "agentbrew-memory_20261221_100000.db"));
+      } finally {
+        holder.kill();
+      }
+      expect(sql("SELECT group_concat(metadata) FROM memories;")).toBe(before);
     });
 
     it("changes nothing when the backup cannot be written", () => {

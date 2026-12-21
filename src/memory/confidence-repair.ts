@@ -19,6 +19,7 @@ import { type SqliteBackupOptions, verifySqliteBackup, writeMemoryBackup } from 
 const SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/;
 const NUMERIC_TEXT = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 const BUSY_TIMEOUT_MS = 10_000;
+const DATABASE_BUSY = /database is (?:locked|busy)|SQLITE_BUSY/i;
 // SQLite may evaluate AND terms in any order, so guard json_type with CASE.
 const IS_TEXT_CONFIDENCE =
   "CASE WHEN json_valid(metadata) THEN json_type(metadata, '$.confidence') = 'text' ELSE 0 END";
@@ -33,6 +34,8 @@ export interface TextConfidenceScan {
 export interface ConfidenceRepairOptions extends SqliteBackupOptions {
   apply: boolean;
   now?: Date;
+  /** How long a write waits for another writer before it gives up. */
+  busyTimeoutMs?: number;
 }
 
 export interface ConfidenceRepairResult {
@@ -75,12 +78,32 @@ export function scanTextConfidence(dbPath: string, options: SqliteBackupOptions 
   return scan;
 }
 
-function updateScript(records: TextConfidenceScan["convertible"]): string {
+function updateScript(records: TextConfidenceScan["convertible"], busyTimeoutMs: number): string {
   const updates = records.map(
     ({ id, value }) =>
       `UPDATE memories SET metadata = json_set(metadata, '$.confidence', ${value}) WHERE content_hash = '${id}' AND deleted_at IS NULL AND ${IS_TEXT_CONFIDENCE};`,
   );
-  return [`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS};`, "BEGIN IMMEDIATE;", ...updates, "COMMIT;", ""].join("\n");
+  return [`PRAGMA busy_timeout = ${busyTimeoutMs};`, "BEGIN IMMEDIATE;", ...updates, "COMMIT;", ""].join("\n");
+}
+
+/** One transaction. A failure leaves the database as it was, and the message says so. */
+function writeConversions(
+  dbPath: string,
+  records: TextConfidenceScan["convertible"],
+  backup: string,
+  options: ConfidenceRepairOptions,
+): void {
+  try {
+    execFileSync(options.sqliteBin ?? "sqlite3", ["-bail", dbPath], {
+      encoding: "utf-8",
+      input: updateScript(records, options.busyTimeoutMs ?? BUSY_TIMEOUT_MS),
+    });
+  } catch (error) {
+    const why = DATABASE_BUSY.test(errorMessage(error))
+      ? "memory database is busy"
+      : `the update failed and was rolled back (${errorMessage(error)})`;
+    throw new Error(`${why}; nothing changed; backup kept at ${backup}; retry`);
+  }
 }
 
 /**
@@ -115,10 +138,7 @@ export function repairTextConfidence(
     if (!verifySqliteBackup(backup, options).ok) {
       throw new Error(`backup could not be verified, so nothing changed: ${backup}`);
     }
-    execFileSync(options.sqliteBin ?? "sqlite3", ["-bail", dbPath], {
-      encoding: "utf-8",
-      input: updateScript(before.convertible),
-    });
+    writeConversions(dbPath, before.convertible, backup, options);
     const after = scanTextConfidence(dbPath, options);
     result.applied = true;
     result.converted = before.convertible.length - after.convertible.length;
@@ -127,7 +147,7 @@ export function repairTextConfidence(
     // update skipped does not, so a short count means something did not apply.
     if (result.converted !== before.convertible.length) {
       throw new Error(
-        `expected to convert ${before.convertible.length} records and ${result.converted} changed; run the dry run again to see what is left. Backup: ${backup}`,
+        `expected to convert ${before.convertible.length} records and ${result.converted} changed. Some changes are already committed. To undo them: stop the memory job, copy ${backup} over ${dbPath} and delete ${dbPath}-wal and ${dbPath}-shm if they exist, then start the job with \`agentbrew memory fix\`. To see what is left, run the dry run again`,
       );
     }
     return result;

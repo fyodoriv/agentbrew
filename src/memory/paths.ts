@@ -1,6 +1,7 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { expandHome, resolveStateHome } from "../utils.js";
+import { memoryChildEnvironment } from "./memory-environment.js";
 
 export const MEMORY_PACKS_LEDGER_DIR = "~/.config/agentbrew/memory-packs";
 export const MEMORY_PROJECT_SYNC_LEDGER_FILE = "memory-project-sync.json";
@@ -14,8 +15,13 @@ export function defaultMemoryBackupsDir(home = homedir()): string {
   return join(home, "Library/Application Support/mcp-memory/backups");
 }
 
+/**
+ * The database the managed memory service uses. It ignores a caller's `MCP_MEMORY_SQLITE_PATH`,
+ * because the job and the `memory` children run without it (#2465), so backup and check-db agree.
+ */
 export function resolveMemoryDbPath(env: NodeJS.ProcessEnv = process.env): string {
-  if (env.MCP_MEMORY_SQLITE_PATH) return env.MCP_MEMORY_SQLITE_PATH;
+  const { MCP_MEMORY_SQLITE_PATH } = memoryChildEnvironment(env);
+  if (MCP_MEMORY_SQLITE_PATH) return MCP_MEMORY_SQLITE_PATH;
   return defaultMemoryDbPath();
 }
 

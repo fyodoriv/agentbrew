@@ -41,6 +41,9 @@ Before you add, claim, or close a task, detect each repo's backend
    `bash <skill-dir>/scripts/watch-pass.sh [repo...]`
    It prints up to five items not handled yet (`--limit K` changes it). Explicit
    priorities across all repositories come first in P0, P1, P2, P3 order.
+   Issues labelled `work-blocker` come before all of them, above P0, in every
+   repo: the work Mac filed them because they stop `/work` there, and it cannot
+   push a fix itself. Remove the label when the fix is on the default branch.
    The pass reads priority headings in task files and P0–P3 GitHub labels,
    including labels such as "priority: P0". It orders unranked items as
    broken PRs, your issues, task-file entries, then other people's issues.
@@ -60,6 +63,8 @@ Before you add, claim, or close a task, detect each repo's backend
    agent scouting and retro follow-ups otherwise turn into a commit stream
    nobody asked for (issue 1626). A `hold  <repo>: N agent-filed issue(s)`
    line counts them; it is not a failed read. Never add `triaged` yourself.
+   A `work-blocker` issue is never held: the owner's request for that label is
+   the triage, so it needs no `triaged` label even with the agent footer.
 2. **Read dashboard comments** (needs the ArtifactComments tool; load it
    with ToolSearch, and skip this step when it is missing):
    `bash <skill-dir>/scripts/list-dashboards.sh` prints `<skill><TAB><url>`

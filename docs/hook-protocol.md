@@ -1064,6 +1064,12 @@ For hook changes,
 run `bash scripts/run-hook-fixtures.sh` or a single fixture such as
 `bash hooks/checks/verify-before-completion.test.sh`.
 
+A repo's declared gate counts too, when its call has a passing result:
+`make lint` (the dotfiles gate), `make lint-full`, `make verify`, `make ci`,
+`make test-all`, `make test-changed`, `npm run checkup`, and
+`bash scripts/{verify,verify-changed,local-gate,checkup}.sh`. A call with no
+result, or one that another hook refused, never counts: no result, no verified.
+
 Other examples include `make test`, `make check`, `node --test`,
 `python -m pytest` and `python -m unittest`. Both Python commands also
 work with `python3`. A failed check or a local check piped to `tail`

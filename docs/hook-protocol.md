@@ -275,9 +275,14 @@ Interrupt keep their three-second limit.
 Hooks that check `gh pr` commands use `hooks/lib/gh-pr-body-from-command.sh`.
 `gh_in_command_position` matches `gh pr create` only where a command starts
 (line start, after `;`, `&`, `|`, `(`, or `$(`, with optional `VAR=value`
-prefixes). An `echo` or a Python string that mentions `gh pr create` does not
-match. Every `gh-pr-*` hook reads the body through this file; do not copy a
-`--body-file` parser into a hook. `gh_pr_body_file` finds a readable
+prefixes). Global flags such as `-R owner/repo`, `-Rowner/repo`, `-R=owner/repo`,
+`--repo owner/repo`, `--repo=owner/repo`, and other `--flag[=value]` tokens may
+sit between `gh` and `pr` (or `issue`), or between `pr` and its action;
+`GH_GLOBAL_FLAGS_RE` matches them for command-position checks, `--body-file`
+lookup, and the owner-review Stop hook.
+An `echo` or a Python string that mentions `gh pr create` does not match. Every
+`gh-pr-*` hook reads the body through this file; do not copy a `--body-file`
+parser into a hook. `gh_pr_body_file` finds a readable
 `--body-file` or `-F` (quoted, unquoted, or `=`). It resolves `$TMPDIR/` and
 `$HOME/` outside single quotes and `~/` in unquoted paths. `gh_pr_body_or_file` returns that
 file, else the inline `--body` with `\n` expanded. `gh_pr_body_text` returns
@@ -1110,8 +1115,10 @@ Use `HOOK_BYPASS_RETRY_FAILED_BEFORE_STOP=1` to bypass this reminder.
 `owner-review-pr-needs-ask` (Stop) finds each PR that the session created
 or edited with `gh pr create` or `gh pr edit` and marked for the owner's
 review ("needs owner review", "owner should review", "do not merge without
-the owner", "owner's review"). Only a command that runs `gh` counts; text
-inside quotes or a heredoc body (test fixtures, `printf` strings) does not.
+the owner", "owner's review"). Global flags between `gh` and `pr` (for example
+`gh -R owner/repo pr create` or `gh --repo=owner/repo pr edit 12`) do not hide
+the command. Only a command that runs `gh` counts; text inside quotes or a
+heredoc body (test fixtures, `printf` strings) does not.
 The hook checks titles and inline text in the command. It also uses the
 shared body reader for `-F`, `--body-file` and
 `--body "$(cat body.md)"`. The file must still be readable at Stop.

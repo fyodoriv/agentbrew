@@ -60,6 +60,10 @@ check "after a heredoc that writes the file" 2 'cat > "$TMPDIR/pr-body.md" <<EOF
 EOF
 gh pr create --title x --body-file "$TMPDIR/pr-body.md"'
 check "after cd and an env prefix" 2 'cd repo && GH_HOST=github.com gh pr edit 12 --body-file "$TMPDIR/pr-body.md"'
+check "repo flag before pr" 2 'gh -R o/r pr edit 12 --body-file "$TMPDIR/pr-body.md"'
+check "--repo= before pr with -F" 2 'gh --repo=o/r pr create -F /tmp/pr-body.md'
+check "--repo before pr with cat body" 2 'gh --repo o/r pr create --body "$(cat /tmp/pr-body.md)"'
+check "repo flag between pr and edit" 2 'gh pr -R o/r edit 12 --body-file "$TMPDIR/pr-body.md"'
 check_in /opt/agent-tmp "literal path under the hook's own TMPDIR" 2 'gh pr edit 12 --body-file /opt/agent-tmp/pr-body.md'
 check_in /opt/agent-tmp/ "\$TMPDIR with a trailing slash" 2 'gh pr edit 12 --body-file "$TMPDIR/pr-body.md"'
 

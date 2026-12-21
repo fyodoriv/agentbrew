@@ -726,6 +726,17 @@ hooks:
     agents: ["claude-code"]
     defaultEnabled: false  # owner workflow; opt in via the overlay `enabled:`
 
+  - id: closeout-before-stop
+    description: Remind the agent once per session about each missing closeout step
+    event: Stop
+    script: checks/closeout-before-stop.sh
+    tier: deterministic
+    verdict: block
+    bypassEnvVar: HOOK_BYPASS_CLOSEOUT_BEFORE_STOP
+    sourceRule: 'docs/hook-protocol.md "Check closeout before Stop"'
+    agents: ["claude-code"]
+    defaultEnabled: false
+
   - id: retry-failed-before-stop
     description: Remind the agent once to check unresolved tool failures and repeat only authorized actions that are safe to repeat
     event: Stop

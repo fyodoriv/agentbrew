@@ -771,7 +771,7 @@ function bridgeStateMcpToMcpm(
   servers: McpServer[],
   agents: AgentConfig[],
   log: Logger,
-  options: { dryRun: boolean; quiet: boolean },
+  options: { dryRun: boolean; quiet: boolean; prune: boolean },
   manifest: Manifest,
 ): void {
   if (options.dryRun || servers.length === 0) return;
@@ -795,7 +795,10 @@ function bridgeStateMcpToMcpm(
   // Compare exact definitions, not only names. This keeps steady-state syncs
   // subprocess-free while repairing stale mcpm entries after an Agentfile
   // changes a server's backend or transport.
-  const unreachable = reconcileIntersectionClientEntries(AGENT_DEFINITIONS, detectedAgents, servers);
+  // The reconcile drops a stale bare entry before the client edit. That is a removal, so it needs prune.
+  const unreachable = reconcileIntersectionClientEntries(AGENT_DEFINITIONS, detectedAgents, servers, {
+    prune: options.prune,
+  });
   const changed = servers.filter(
     (server) => unreachable.has(server.name) || !mcpServerConfigEquals(server, readMcpmServer(server.name)),
   );
@@ -1041,14 +1044,14 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
   // Remote HTTPS servers are withheld from mcpm and written natively to every
   // client instead — see `requiresNativeHttpTransport`.
   const viaMcpm = servers.filter((server) => !requiresNativeHttpTransport(server));
-  if (mcpmAvailable) bridgeStateMcpToMcpm(viaMcpm, state.agents, log, { dryRun, quiet }, manifest);
+  if (mcpmAvailable) bridgeStateMcpToMcpm(viaMcpm, state.agents, log, { dryRun, quiet, prune }, manifest);
 
   const agentResults = await Promise.all(
     fanOutMcpWrites(state.agents, detectedAgents, servers, orca, { dryRun, prune, managedNames, mcpmAvailable }),
   );
   warnUnconfiguredAgents(state.agents, log, { quiet, dryRun });
   warnOpenCodeDroppedEnv(detectedAgents, servers, log, quiet);
-  runStdioOnlyRemotePrune(state.agents, managedNames, log, { dryRun, quiet });
+  runStdioOnlyRemotePrune(state.agents, managedNames, log, { dryRun, quiet, prune });
   const unparsable = syncDetectedMcpPermissions(
     state.agents,
     servers,
@@ -1140,13 +1143,14 @@ function warnOpenCodeDroppedEnv(targetAgents: AgentConfig[], servers: McpServer[
   for (const line of OpenCodeAdapter.droppedEnvWarnings(servers)) log.warn(line);
 }
 
-/** Remove agentbrew-written remote entries from stdio-only clients (see `STDIO_ONLY_MCP_AGENTS`). */
+/** Remove agentbrew-written remote entries from stdio-only clients (see `STDIO_ONLY_MCP_AGENTS`). Needs prune. */
 function runStdioOnlyRemotePrune(
   agents: AgentConfig[],
   managedNames: ReadonlySet<string>,
   log: Logger,
-  options: { dryRun: boolean; quiet: boolean },
+  options: { dryRun: boolean; quiet: boolean; prune: boolean },
 ): void {
+  if (!options.prune) return;
   for (const agent of getMcpmIntersectionAgents(agents).filter((a) => STDIO_ONLY_MCP_AGENTS.has(a.name))) {
     try {
       const removed = pruneManagedRemoteEntries(agent, managedNames, options.dryRun);

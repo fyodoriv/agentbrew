@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestContext } from "../core/context.js";
 import type { Manifest } from "../manifest.js";
 import { makeMcpAgentDef } from "../test-utils/mcp-fixtures.js";
@@ -233,6 +233,102 @@ describe("syncMcpServers", () => {
 
     await syncMcpServers();
     expect(mockWriteFileSync).toHaveBeenCalled();
+  });
+});
+
+// US12: `sync --no-prune` only adds and updates. These two paths sit outside the
+// per-client diff, so each needs its own fixture through `syncMcpServers`.
+describe("syncMcpServers no-prune: removal paths outside the per-client diff", () => {
+  const isClientConfig = (suffix: string) => (path: unknown) => String(path).endsWith(suffix);
+
+  afterEach(() => {
+    mockReadMcpmServer.mockReturnValue(undefined);
+    mockMcpServerConfigEquals.mockImplementation((left, right) => JSON.stringify(left) === JSON.stringify(right));
+    mockDelegateMcpNew.mockReturnValue({ ok: false } as never);
+    mockDelegateMcpClientEdit.mockReturnValue({ ok: false, carveOuts: [], perClient: [] } as never);
+  });
+
+  /** Run one sync against an in-memory client config; returns the config after the run. */
+  async function syncWithClientConfig(
+    suffix: string,
+    config: Record<string, unknown>,
+    options: { prune: boolean },
+    manifest: Manifest,
+  ): Promise<Record<string, unknown>> {
+    let current = config;
+    const matches = isClientConfig(suffix);
+    await mockExistsSync.withImplementation(matches, () =>
+      mockReadFileSync.withImplementation(
+        (path) => (matches(path) ? JSON.stringify(current) : "{}"),
+        () =>
+          mockWriteFileSync.withImplementation(
+            (path, data) => {
+              if (matches(path)) current = JSON.parse(String(data));
+            },
+            () => syncMcpServers({ quiet: true, ...options }, { manifest }),
+          ),
+      ),
+    );
+    return current;
+  }
+
+  it.each([
+    false,
+    true,
+  ])("stdio-only remote prune keeps the managed entry unless prune is on (prune=%s)", async (prune) => {
+    const figma = { type: "http", url: "https://mcp.figma.com/mcp" };
+    const stdio = { command: "npx", args: ["-y", "@test/mcp"] };
+    mockLoadState.mockReturnValue({
+      agents: [makeMcpAgentDef("claude-desktop")],
+      sources: [],
+      mcpServers: [makeServer({ name: "test-server" })],
+      catalogVersion: "0.1.0",
+    });
+
+    const after = await syncWithClientConfig(
+      "/claude_desktop_config.json",
+      { mcpServers: { figma, "test-server": stdio } },
+      { prune },
+      { hashes: {}, managedMcpServers: ["figma"] },
+    );
+
+    const servers = after.mcpServers as Record<string, unknown>;
+    expect(servers.figma).toEqual(prune ? undefined : figma);
+    expect(servers["test-server"]).toBeDefined();
+  });
+
+  it.each([false, true])("bridge reconcile keeps a stale bare entry unless prune is on (prune=%s)", async (prune) => {
+    const stale = { command: "npx", args: ["-y", "@test/mcp@0.5.0"] };
+    const server = makeServer({ name: "test-server" });
+    mockLoadState.mockReturnValue({
+      agents: [makeMcpAgentDef("claude-code")],
+      sources: [],
+      mcpServers: [server],
+      catalogVersion: "0.1.0",
+    });
+    mockReadMcpmServer.mockReturnValue(server);
+    mockMcpServerConfigEquals.mockReturnValue(true);
+    mockDelegateMcpNew.mockReturnValue({ ok: true } as never);
+    mockDelegateMcpClientEdit.mockReturnValue({
+      ok: true,
+      carveOuts: [],
+      perClient: [{ client: "claude-code" }],
+    } as never);
+
+    const after = await syncWithClientConfig(
+      "/.claude.json",
+      { mcpServers: { "test-server": stale } },
+      { prune },
+      { hashes: {} },
+    );
+
+    const servers = after.mcpServers as Record<string, unknown>;
+    // Off: the entry stays and the client still reaches the server, so no bridge edit is needed.
+    // On: the stale entry goes and the bridge wires the server in its place.
+    expect(servers["test-server"]).toEqual(prune ? undefined : stale);
+    if (prune) {
+      expect(mockDelegateMcpClientEdit).toHaveBeenCalledWith(expect.objectContaining({ serverName: "test-server" }));
+    }
   });
 });
 

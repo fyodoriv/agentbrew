@@ -71,16 +71,19 @@ interface ProjectMemorySyncCommandOptions {
 }
 
 function presentProjectMemoryCheck(result: ProjectMemorySyncCheck, options: ProjectMemorySyncCommandOptions): void {
+  if (result.status === "drifted") process.exitCode = 1;
   if (options.json) {
-    printJson(result);
-  } else if (result.status === "none") {
+    printJson({ ...result, daemonHealth: "unchecked" });
+    return;
+  }
+  if (result.status === "none") {
     console.log("memory-sync: no project memory stores with content");
   } else if (result.status === "drifted") {
     console.log(`memory-sync: ${result.stale}/${result.stores} stores need sync`);
   } else {
     console.log(`memory-sync: ${result.stores} stores up to date`);
   }
-  if (result.status === "drifted") process.exitCode = 1;
+  console.log("memory-sync: offline freshness check (daemon health unchecked)");
 }
 
 function presentProjectMemoryStore(store: ProjectMemorySyncStoreResult): void {
@@ -179,7 +182,7 @@ function performMemoryMaintenance() {
   logMaintenanceStage("upstream");
   const result = invokeMemoryMaintenance();
   logMaintenanceStage(result.ok ? "backup" : "upstream-failed");
-  // Upstream maintain checks the schema only. This command writes the daily backup.
+  // Upstream maintain checks the schema only; write the daily backup here.
   const backup = result.ok ? rotateMemoryBackup(resolveMemoryDbPath(), resolveMemoryBackupsDir()) : null;
   if (backup && !backup.ok) {
     logMaintenanceStage("backup-failed");
@@ -243,10 +246,7 @@ async function repairMemoryRuntime(): Promise<{
     mcpHealthy = await waitForMemoryMcpHealthy();
   }
   const bootstrapHealthy = mcpHealthy && (await mcpBootstrapProfileHealthy());
-  const maintenance = invokeMemoryMaintenance();
-  if (maintenance.ok) {
-    recordMemoryMaintenanceSuccess();
-  }
+  const { result: maintenance } = performMemoryMaintenance();
   const failures = [
     !mcpHealthy ? "memory MCP unavailable" : "",
     !bootstrapHealthy ? "behavioral bootstrap unavailable" : "",
@@ -495,7 +495,7 @@ export function registerMemoryCommands(program: Command): void {
     .option("--force", "Re-ingest every populated store regardless of metadata freshness")
     .option("--quiet", "Print only the summary")
     .option("--json", "Output result as JSON")
-    .option("--check", "Report unsynced project-memory changes without ingesting")
+    .option("--check", "Check project-memory freshness offline without testing daemon health")
     .action(runProjectMemorySyncCommand);
 
   memory

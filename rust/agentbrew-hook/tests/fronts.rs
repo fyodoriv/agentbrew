@@ -281,6 +281,21 @@ fn bash_hooks_answer_as_their_scripts() {
     check_all(&BASH_HOOKS, &bash_cases, &nothing);
 }
 
+#[test]
+fn pending_human_comms_allows_questions_and_leaves_blocks_to_the_script() {
+    let cases = [
+        case(
+            Front::Answers,
+            r#"{"hook_event_name":"PreToolUse","tool_name":"AskUserQuestion","tool_input":{}}"#,
+        ),
+        case(Front::StepsAside, bash_call("cat ask_human.md")),
+    ];
+    let failures = check_hook("async-human-comms-blocks", &cases, &|scratch| {
+        fs::write(scratch.path("work/ask_human.md"), "---\nstatus: PeNdInG\n---\n").unwrap();
+    });
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 /// Commands that can end in a block or a warning: the script must decide.
 #[test]
 fn a_command_a_hook_may_stop_reaches_its_script() {
@@ -292,13 +307,32 @@ fn a_command_a_hook_may_stop_reaches_its_script() {
         ("no-shell-xtrace", &["bash -x run.sh", "set -x", "set -o xtrace", "sh -c 'set -x; ls'"]),
         ("detached-start-needs-watch", &["sleep 5 &", "nohup server", "no\\hup server", "setsid x", "x; disown"]),
         ("background-suite-fail-fast", &["gh run watch 1", "gh pr checks 5 --watch"]),
-        ("gh-pr-body-requires-docs", &["gh pr create --body x", "cd x && gh  pr edit 5 --body y", "gh\tpr create"]),
+        (
+            "gh-pr-body-requires-docs",
+            &[
+                "gh pr create --body x",
+                "cd x && gh  pr edit 5 --body y",
+                "gh\tpr create",
+                "gh -R o/r pr create --body x",
+                "gh --repo o/r pr edit 5 --body y",
+                "gh --repo=o/r pr create --body x",
+                "gh pr -R o/r create --body x",
+            ],
+        ),
         ("gh-pr-body-attribution", &["gh issue comment 5 --body x", "gh pr comment 5 --body x"]),
         ("no-binary-screenshots", &["git add shot.png"]),
         ("pr-merge-preflight", &["gh pr merge 5", "g\\h p'r' merge 5"]),
         (
             "no-destructive-commands",
-            &["rm -rf build", "rm -v -f build", "git stash drop", "gh repo delete x", "npm publish", "gh pr merge 5 --admin"],
+            &[
+                "rm -rf build",
+                "rm -v -f build",
+                "git stash drop",
+                "gh repo delete x",
+                "npm publish",
+                "gh pr merge 5 --admin",
+                "cd repo && env FOO=1 git stash drop",
+            ],
         ),
         ("no-home-crawl", &["rg needle ~", "cd x && find / -name y", "grep -r x ~"]),
         ("no-cross-workspace-publish", &["git push origin x", "gh pr create", "gh repo fork"]),

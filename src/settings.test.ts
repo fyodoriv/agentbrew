@@ -35,6 +35,7 @@ describe("settings table", () => {
       ["skillInstallMode", "auto", "default"],
       ["autoRepair", "on", "default"],
       ["builtinCommands", "on", "default"],
+      ["hookDispatcher", "on", "default"],
     ]);
   });
 

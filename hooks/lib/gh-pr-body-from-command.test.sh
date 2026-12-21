@@ -1,60 +1,90 @@
 #!/bin/bash
-# Run directly for extraction, or source from a hook fixture for its verdicts.
-body_forms() {
-  local check="$1" body="$2" dir
-  dir="$(mktemp -d)" || return 1
-  printf '%s\n' "$body" > "$dir/body.md"
-  local HOME="$dir" TMPDIR="$dir"
-  export HOME TMPDIR
-  "$check" 'gh pr create -F body.md'
-  "$check" "gh pr edit 7 -b \"$body\""
-  "$check" "gh pr create --body='$body'"
-  "$check" 'gh pr create --body-file body.md'
-  "$check" 'gh pr create --body-file=body.md'
-  "$check" 'gh pr create --body-file "$TMPDIR/body.md"'
-  "$check" 'gh pr edit 7 -F "$HOME/body.md"'
-  "$check" 'gh pr create -F ~/body.md'
-  "$check" "gh pr create --body-file - <<'END'
-$body
-END
-echo done"
-  rm -rf "$dir"
-}
-
-check_body_hook() {
-  local rc=0
-  jq -nc --arg cwd "$dir" --arg cmd "$1" \
-    '{hook_event_name:"PreToolUse",tool_name:"Bash",cwd:$cwd,tool_input:{command:$cmd}}' |
-    bash "$SCRIPT" >/dev/null 2>&1 || rc=$?
-  assert_exit_code "$1" 2 "$rc"
-}
-
-if [[ "$0" != "${BASH_SOURCE[0]}" ]]; then return 0; fi
+# Test fixture for lib/gh-pr-body-from-command.sh: gh_pr_body_file (#1960).
 set -uo pipefail
-source "$(dirname "$0")/stdin-json.sh"
-source "$(dirname "$0")/gh-pr-body-from-command.sh"
 
-fail=0
-check_text() {
-  local actual
-  if ! actual="$(gh_pr_body_or_file "$1" "$dir")" || [[ "$actual" != "$body" ]]; then
-    echo "wrong body for $1" >&2
-    fail=1
+lib_dir="$(cd "$(dirname "$0")" && pwd)"
+scratch="$(mktemp -d "${TMPDIR:-/tmp}/gh-pr-body-file.XXXXXX")"
+trap 'rm -rf "$scratch"' EXIT
+__HOOK_LIB_DIR="$lib_dir"
+# shellcheck source=stdin-json.sh
+source "$lib_dir/stdin-json.sh"
+set +e
+# shellcheck source=gh-pr-body-from-command.sh
+source "$lib_dir/gh-pr-body-from-command.sh"
+printf 'body\n' >"$scratch/b.md"
+
+PASS=0
+FAIL=0
+FAIL_DETAILS=()
+# label, command, expected rc (0 = file found, 1 = none)
+case_rc() {
+  local out rc
+  out="$(gh_pr_body_file "$2" "$scratch")"
+  rc=$?
+  if [ "$rc" = "$3" ] && { [ "$3" = 1 ] || [ "$out" = "$scratch/b.md" ]; }; then
+    PASS=$((PASS + 1))
+  else
+    FAIL=$((FAIL + 1))
+    FAIL_DETAILS+=("$1: expected rc $3, got rc $rc ($out)")
   fi
 }
-body_forms check_text $'## Summary\nIt works.'
-dir="$(mktemp -d)"
-trap 'rm -rf "$dir"' EXIT
-body=$'## Summary\nIt works.'
-printf '%s\n' "$body" > "$dir/with spaces.md"
-check_text "gh pr create -F'with spaces.md'"
-check_text "gh pr create -b'$body'"
-check_text "grep -F x file && gh pr create --title 'example -F file' --body=\"$body\""
-check_text "gh pr create -F - <<END
-$body
-END
-echo '## Docs'"
-if gh_pr_body_text 'gh pr create --body-file -' "$dir"; then exit 1; fi
-if HOME="$dir" gh_pr_body_text "gh pr create -F '\$HOME/with spaces.md'" "$dir"; then exit 1; fi
-(( fail == 0 )) || exit 1
-echo "PR body extraction passed"
+
+case_rc plain "gh pr create --title t --body-file $scratch/b.md" 0
+case_rc repo-short "gh -R o/r pr create --title t --body-file $scratch/b.md" 0
+case_rc repo-long "gh --repo o/r pr edit 12 -F $scratch/b.md" 0
+case_rc repo-equals "gh --repo=o/r pr edit 12 -F $scratch/b.md" 0
+case_rc repo-equals-body-file "gh --repo=o/r pr edit 12 --body-file=$scratch/b.md" 0
+case_rc chained "gh -R o/r pr edit 12 --title docs && grep -F $scratch/b.md" 1
+case_rc chained-plain "gh pr edit 12 --title docs && grep -F $scratch/b.md" 1
+case_rc quoted-title "gh -R o/r pr edit 12 --title 'use -F $scratch/b.md here'" 1
+case_rc not-pr "gh -R o/r issue create --body-file $scratch/b.md" 1
+case_rc repo-attached "gh -Ro/r pr create --title t --body-file $scratch/b.md" 0
+case_rc repo-short-equals "gh -R=o/r pr edit 12 --body-file $scratch/b.md" 0
+case_rc repo-quoted "gh --repo 'o/r' pr create --body-file $scratch/b.md" 0
+
+# label, command, subcommand ERE, expected rc (0 = command position, 1 = not)
+pos_rc() {
+  local rc=0
+  gh_in_command_position "$2" "$3" || rc=1
+  if [ "$rc" = "$4" ]; then
+    PASS=$((PASS + 1))
+  else
+    FAIL=$((FAIL + 1))
+    FAIL_DETAILS+=("$1: expected rc $4, got rc $rc")
+  fi
+}
+
+pos_rc plain "gh pr create --body x" 'pr[[:space:]]+(create|edit)' 0
+pos_rc short-repo "gh -R o/r pr create --body x" 'pr[[:space:]]+(create|edit)' 0
+pos_rc long-repo "gh --repo o/r pr edit 12 --body x" 'pr[[:space:]]+(create|edit)' 0
+pos_rc repo-equals "gh --repo=o/r pr create --body x" 'pr[[:space:]]+(create|edit)' 0
+pos_rc repo-between "gh pr -R o/r create --body x" 'pr[[:space:]]+(create|edit)' 0
+pos_rc repo-after-edit "gh pr edit --repo=o/r 12 --body x" 'pr[[:space:]]+(create|edit)' 0
+pos_rc chained "cd repo && GH_HOST=github.com gh -R o/r pr create --body x" 'pr[[:space:]]+(create|edit)' 0
+pos_rc issue "(gh --repo o/r issue create --body x)" '(pr|issue)[[:space:]]+(create|edit)' 0
+pos_rc view "gh -R o/r pr view 12" 'pr[[:space:]]+(create|edit)' 1
+pos_rc other-subcommand "gh -R o/r issue list" '(pr|issue)[[:space:]]+(create|edit)' 1
+pos_rc echoed "echo 'gh -R o/r pr create --body x'" 'pr[[:space:]]+(create|edit)' 1
+pos_rc heredoc-data $'cat > release.sh <<\'EOF\'\ngh -R o/r pr create --body x\nEOF' 'pr[[:space:]]+(create|edit)' 1
+pos_rc heredoc-stdin $'gh -R o/r pr create --body-file - <<\'EOF\'\n## Summary\nEOF' 'pr[[:space:]]+(create|edit)' 0
+
+edit_rc() {
+  local rc=0
+  gh_pr_edit_without_body "$2" || rc=1
+  if [ "$rc" = "$3" ]; then
+    PASS=$((PASS + 1))
+  else
+    FAIL=$((FAIL + 1))
+    FAIL_DETAILS+=("$1: expected rc $3, got rc $rc")
+  fi
+}
+edit_rc flagged-no-body "gh -R o/r pr edit 12 --add-label bug" 0
+edit_rc flagged-with-body "gh --repo=o/r pr edit 12 --body x" 1
+edit_rc between-no-body "gh pr -R o/r edit 12 --add-label bug" 0
+edit_rc between-with-body "gh pr --repo=o/r edit 12 --body x" 1
+
+echo "gh-pr-body-from-command.sh: $PASS passed, $FAIL failed"
+if [ "$FAIL" -gt 0 ]; then
+  for detail in "${FAIL_DETAILS[@]}"; do echo "  ✗ $detail"; done
+  exit 1
+fi

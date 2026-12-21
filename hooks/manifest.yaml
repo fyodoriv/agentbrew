@@ -34,6 +34,9 @@
 #   sourceRule      reference to the original IRON LAW (file:line) the hook implements
 #   agents          which agents to deploy to.
 #   async           optional; true lets Claude Code run the hook in the background (the tool call does not wait).
+#   isolate         optional; true keeps the hook out of the hook dispatcher (docs/hook-protocol.md "Hook dispatcher"):
+#                   it runs as its own command in its own process. Use it for a script that reads "$0", execs
+#                   itself, or must not share an environment with other checks.
 #   defaultEnabled  optional; false makes the hook opt-in. Its script still deploys, but sync wires it into
 #                   agent hooks files only when the overlay lists its id under `enabled:`. Omit to keep it on.
 #
@@ -78,6 +81,17 @@ hooks:
     sourceRule: shared-rules.md "Security and secrets" — never expose secrets
     agents: ["claude-code"]
     defaultEnabled: false  # PreToolUse:Bash hooks are opt-in; enable via the overlay `enabled:`
+
+  - id: banned-items
+    description: Block owner-denied installs, API endpoints, config entries, and unsafe desktop commands
+    event: PreToolUse
+    matcher: Bash|Write|Edit
+    script: checks/banned-items.sh
+    tier: deterministic
+    verdict: block
+    sourceRule: 'Owner audit (https://github.com/fyodoriv/agentbrew/issues/1388)'
+    agents: ["claude-code"]
+    defaultEnabled: false
 
   - id: start-refused-caught
     description: After a start, stop the agent when the output says it was refused (lock held, already running)
@@ -293,7 +307,7 @@ hooks:
     agents: ["claude-code"]
 
   - id: a-pr-is-not-ready
-    description: Block Stop after gh pr create/ready/merge if PR has failing CI or is behind main
+    description: Block Stop after gh pr create/ready/merge/edit if PR has failing CI or is behind main
     event: Stop
     script: checks/a-pr-is-not-ready.sh
     tier: deterministic
@@ -312,7 +326,7 @@ hooks:
     defaultEnabled: false
 
   - id: manual-test-steps-start-at-app-url
-    description: Block gh pr create when body has test-plan section but no app URL
+    description: Require an app URL in the first PR test-plan instruction
     event: PreToolUse
     matcher: Bash
     script: checks/manual-test-steps-start-at-app-url.sh
@@ -332,6 +346,29 @@ hooks:
     sourceRule: shared-rules.md:1063 "Pending Internal Work Must Be Tracked (IRON LAW)"
     agents: ["claude-code"]
 
+  - id: owner-text-warnings-stop
+    description: Warn when a final reply gives an issue, PR, or task number without its title
+    event: Stop
+    script: checks/owner-text-warnings.sh
+    tier: deterministic
+    verdict: warn
+    bypassEnvVar: HOOK_BYPASS_OWNER_TEXT_WARNINGS
+    sourceRule: 'Owner rules "IDs with names" (#1391 Warn on bare IDs and unnamed state scope)'
+    agents: ["claude-code"]
+    defaultEnabled: false
+
+  - id: owner-text-warnings
+    description: Warn when an edit adds an unnamed state scope or another runtime-wide registry owner
+    event: PostToolUse
+    matcher: Write|Edit
+    script: checks/owner-text-warnings.sh
+    tier: deterministic
+    verdict: warn
+    bypassEnvVar: HOOK_BYPASS_OWNER_TEXT_WARNINGS
+    sourceRule: 'Owner rules "Name the lifecycle scope of mutable state" (docs/hook-protocol.md)'
+    agents: ["claude-code"]
+    defaultEnabled: false
+
   - id: tasks-md-lint-on-edit
     description: Check a root TASKS.md after an edit and prompt the agent to fix invalid fields
     event: PostToolUse
@@ -341,7 +378,6 @@ hooks:
     verdict: block
     sourceRule: shared-rules.md "Task queues"
     agents: ["claude-code"]
-    defaultEnabled: false
 
   - id: tasks-md-backend-guard
     description: Block Write/Edit to TASKS.md in a repo whose declared task backend is github-issues or jira
@@ -352,6 +388,28 @@ hooks:
     verdict: block
     bypassEnvVar: HOOK_BYPASS_TASKS_MD_BACKEND_GUARD
     sourceRule: shared-rules.md "Task queues" (one task source per repo)
+    agents: ["claude-code"]
+
+  - id: generated-targets
+    description: Block Write/Edit to files agentbrew sync generates (rules files, generated hook entries) and name the source file
+    event: PreToolUse
+    matcher: Write|Edit
+    script: checks/generated-targets.sh
+    tier: deterministic
+    verdict: block
+    bypassEnvVar: HOOK_BYPASS_GENERATED_TARGETS
+    sourceRule: shared-rules.md "Edit the source, never the installed mirror"
+    agents: ["claude-code"]
+
+  - id: doc-hygiene
+    description: Warn after a markdown edit that adds a broken relative link, or a PR number, branch name or Status heading to a skill, rule or AGENTS.md
+    event: PostToolUse
+    matcher: Write|Edit
+    script: checks/doc-hygiene.sh
+    tier: deterministic
+    verdict: warn
+    bypassEnvVar: HOOK_BYPASS_DOC_HYGIENE
+    sourceRule: shared-rules.md "Timeless committed content (IRON LAW)"
     agents: ["claude-code"]
 
   - id: tests-adapt-to-production
@@ -590,6 +648,7 @@ hooks:
     bypassEnvVar: HOOK_BYPASS_MEMORY_SYNC_PROJECTS
     sourceRule: 'docs/user-stories/29-shared-memory-packs.md project-memory ingestion invariant'
     agents: ["claude-code"]
+    isolate: true  # starts itself again with "$0", so it needs its own process
 
   # ── Agent perf log (per-step timing; read with ~/.config/agentbrew/scripts/agent-perf.mjs) ──
   # One script, five events. Each ID deploys its own copy of checks/perf-record.sh.
@@ -700,6 +759,17 @@ hooks:
     sourceRule: 'docs/hook-protocol.md "Check for a live watch before stop"'
     agents: ["claude-code"]
     defaultEnabled: false  # owner workflow; opt in via the overlay `enabled:`
+
+  - id: closeout-before-stop
+    description: Remind the agent once per session about each missing closeout step
+    event: Stop
+    script: checks/closeout-before-stop.sh
+    tier: deterministic
+    verdict: block
+    bypassEnvVar: HOOK_BYPASS_CLOSEOUT_BEFORE_STOP
+    sourceRule: 'docs/hook-protocol.md "Check closeout before Stop"'
+    agents: ["claude-code"]
+    defaultEnabled: false
 
   - id: retry-failed-before-stop
     description: Remind the agent once to check unresolved tool failures and repeat only authorized actions that are safe to repeat

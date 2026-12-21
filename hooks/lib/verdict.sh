@@ -7,8 +7,7 @@
 # Claude Code interprets hook outcomes by exit code + stderr + stdout JSON:
 #   exit 0 + empty stdout         → allow (hook didn't fire / passed)
 #   exit 2 + stderr message       → block (stderr shown to agent)
-#   exit 0 + stdout JSON          → mutate / advise (PostToolUse only;
-#                                   {"decision": "approve", "rewrite": {...}})
+#   exit 0 + stdout JSON          → advise or mutate on supported events
 #
 # Discipline: every hook calls verdict_allow / verdict_block / verdict_mutate
 # instead of `exit` directly, so we get consistent telemetry logging.
@@ -76,15 +75,19 @@ verdict_block() {
   exit 2
 }
 
-# Emit a warning (stderr) without blocking. Logs the decision, prints
-# stderr, exits 0. Use this when you want to surface a hint but not
-# stop the agent.
-#
+# Keep stderr for diagnostics. Stop context would start another turn.
 # Usage: verdict_warn "hookId" "warning message"
 verdict_warn() {
   local hook_id="$1"
   local message="$2"
-  echo "[hook $hook_id WARN] $message" >&2
+  local warning="[hook $hook_id WARN] $message"
+  printf '%s\n' "$warning" >&2
+  case "${HOOK_EVENT_NAME:-}" in
+    PreToolUse|PostToolUse|UserPromptSubmit|SessionStart)
+      "${DOTFILES_JQ:-jq}" -nc --arg event "$HOOK_EVENT_NAME" --arg hint "$warning" \
+        '{hookSpecificOutput: {hookEventName: $event, additionalContext: $hint}}' || true
+      ;;
+  esac
   log_decision "$hook_id" "warn" "$message" || true
   exit 0
 }

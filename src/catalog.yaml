@@ -237,10 +237,17 @@ skills:
 
   - name: next-task
     description: "Pick and work on the next task from TASKS.md — autonomous coding loop with claim/complete lifecycle."
-    source: built-in
+    source: tasksmd/tasks.md
     category: task-management
     recommended: true
     rationale: "Autonomous task loop — the core workflow for agent-driven development."
+
+  - name: task-ops
+    description: "Run one task operation (list, pick, claim, release, complete, add, enrich) on the repo's declared task backend (tasks.md /task-ops)."
+    source: tasksmd/tasks.md
+    category: task-management
+    recommended: true
+    rationale: "next-task hands its list, claim, and complete steps to task-ops on the GitHub issues backend, so the loop needs both."
 
   - name: review-tasks
     description: "Review every open task for truth, usefulness, and priority against the code and history, then clean the queue (tasks.md /review-tasks)."
@@ -248,6 +255,24 @@ skills:
     category: task-management
     recommended: false
     rationale: "Queues rot: shipped work lingers and priorities drift. Format lint cannot see that; an evidence-based review can."
+
+  - name: lint-tasks
+    description: "Validate the task queue against the tasks.md spec, on TASKS.md files or on GitHub issue bodies (tasks.md /lint-tasks)."
+    source: tasksmd/tasks.md
+    category: task-management
+    recommended: false
+
+  - name: setup
+    description: "Set up a tasks.md task queue in a repo (tasks.md /setup)."
+    source: tasksmd/tasks.md
+    category: task-management
+    recommended: false
+
+  - name: migrate
+    description: "Move a repo's TASKS.md queue to the collision-free git-native backend (tasks.md /migrate)."
+    source: tasksmd/tasks.md
+    category: task-management
+    recommended: false
 
   - name: context-budget
     description: "Metrics-driven context trim — read latest.json, run agentbrew lint, file TASKS.md trim work."
@@ -319,20 +344,6 @@ skills:
     category: quality
     recommended: true
     rationale: "Architecture review — when to pivot, what to kill, build vs buy."
-
-  - name: aggressive-cut
-    description: "Brutal-honest moat audit + staged aggressive deletion of a codebase that has outgrown its 1-FTE maintenance budget. Codified from a real 70K → 7K LOC cut."
-    source: built-in
-    category: quality
-    recommended: false
-    rationale: |
-      Solo-maintained projects accumulate code faster than the operator can maintain it. The 1-FTE sustainable
-      LOC budget is ~5-10K; many projects pass that without realising. This skill operationalises the
-      "brutal-honest moat audit + staged deletion with parity-test-before-delete" pattern that shipped a
-      real 70K → 7K LOC cut. Use it before any major rewrite — if 80%+ of the codebase is reproducible from existing OSS
-      composed with a thin shell, the rewrite is "delete + write the shell", not "build a v2 from scratch".
-      Sequels strategic-review (which decides whether to pivot) — once the answer is "yes, cut", this skill
-      runs the cut with parity-test-before-delete discipline.
 
   - name: iterate
     description: "Autonomous iterative improvement loop: modify → verify → keep/discard → repeat. Drives a measurable metric toward a target with atomic changes and auto-rollback."
@@ -1908,7 +1919,7 @@ mcp_servers:
   - name: memory
     description: "Local-first semantic memory for agents — SQLite-vec, ONNX embeddings, BM25/vector hybrid retrieval, RRF fusion, and autonomous consolidation."
     command: uvx
-    args: ["--system-certs", "--from", "mcp-memory-service[sqlite]==12.9.0", "memory", "server"]
+    args: ["--python", "3.13", "--system-certs", "--from", "mcp-memory-service[sqlite]==12.9.0", "--with", "tokenizers==0.23.3", "memory", "server"]
     env:
       MCP_MEMORY_STORAGE_BACKEND: sqlite_vec
       MCP_HYBRID_FUSION_METHOD: rrf

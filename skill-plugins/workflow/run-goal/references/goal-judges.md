@@ -30,6 +30,7 @@ contract is back or the retro says not met.
 |---|---|---|
 | `RUN_GOAL_JUDGE_MIN` | 8 | the owner sets another bar for this machine. Set it for the whole session: the judge and overseer prompts carry it ("Path to <min>:"), so a bar changed mid-goal makes the prompts stale |
 | `RUN_GOAL_JUDGE_COUNT` | 3 | never lower it to pass a goal |
+| `RUN_GOAL_JUDGE_VENDORS` | 1 | set 2 only for the [opt-in public patch review](#personal-chatgpt-judge-for-a-public-patch) |
 | `RUN_GOAL_JUDGE_MODELS` | 2 | model families needed among the allowed ones; lower it only when fewer families can run (then say so in the report) |
 | `RUN_GOAL_JUDGE_ALLOWED_FAMILIES` | `sonnet haiku codex` | model families a judge or the overseer may run on (spaces or commas); only the owner adds an expensive one. `codex` is an official Codex judge run (section 2) |
 | `RUN_GOAL_JUDGE_ROUNDS` | 2 | only the owner sets it (this machine or one session), to spend more tokens on judging |
@@ -111,6 +112,53 @@ or finish:
 Safety gates stay: required verification, owner review of privacy code,
 leak checks, and approval for destructive steps are never skipped to finish
 faster.
+
+### Personal ChatGPT judge for a public patch
+
+Use this only when the owner requests a mixed panel on a personal machine.
+The owner sets `RUN_GOAL_JUDGE_VENDORS=2` and `RUN_GOAL_JUDGE_PERSONAL=1`
+for the session. Keep the remaining judges on Claude. Never substitute a
+direct Codex call, API key or another provider. Leave this off on work
+machines. A team setting, corporate CA or org telemetry policy blocks the
+script even with both settings.
+
+1. Use a personal ChatGPT login in Codex CLI with file-based authentication.
+   The runner needs `yq` v4, Gitleaks with `stdin`, the owner's local
+   private-reference pattern and a Codex CLI with `--ignore-user-config`.
+2. Include one absolute path ending in `.diff` in `Judged paths:` alongside
+   the work. Use a public Git patch of at most 64 KiB with text hunks.
+   Refresh it before each round. Local judges must verify it covers the
+   intended change. Pick a rubric that can score the patch alone.
+3. Build the canonical prompt as usual. In a private folder outside the
+   judged paths, preview the exact bytes for approval. Use the physical
+   hook library path printed by Stop for `lib`.
+
+   ```bash
+   bash "$lib/goal-judge-prompt.sh" "$contract" "$judge" > prompt
+   bash "$lib/goal-judge-hosted.sh" --preview < prompt > review.txt
+   ```
+
+4. The owner reviews the entire preview, including the rubric and role.
+   Scanners can miss private text. Never approve private or secret material.
+   Only the owner copies an approved preview to
+   `~/.config/agentbrew/goal-judge-approved.txt` with mode 600.
+   This machine-local approval applies only to identical bytes. Remove it
+   after the round. A changed patch or rubric needs a fresh review.
+5. Run exactly this foreground Bash call, substituting the physical path
+   and the complete prompt. Keep the single quotes and the literal EOF tag.
+
+   ```bash
+   bash '/absolute/hook/lib/goal-judge-hosted.sh' <<'EOF'
+   <the printed prompt, unchanged>
+   EOF
+   ```
+
+Only the review instructions, rubric, role and patch go to ChatGPT.
+The script restores the judge ID, cache path and state locally. It uses
+a temporary home for the call, disables shell tools, apps, plugins and
+web search, and limits Codex to 260 seconds. Missing approval, login,
+scanners or a valid response means no verdict. Record an unmet goal if
+the panel cannot finish. Never lower the vendor requirement to pass.
 
 ## 1. Pick the judges (in the contract, before any work)
 

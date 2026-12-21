@@ -6,10 +6,7 @@
 # (assumes you're in agentbrew/hooks/checks/).
 #
 # Verdict contract (verdict.sh): block → exit 2, allow/bypass → exit 0.
-# The hook fires on `gh pr create` / `gh pr edit`. When the command has a
-# test-plan section header (## Test plan / ## Manual test steps / ...) it
-# blocks unless an app URL (app.example.com / localhost / 127.0.0.1) also
-# appears. The hook greps the whole command, so a real `\n` is fine here.
+# The first test-plan instruction must contain an HTTPS URL or an HTTP loopback URL.
 
 set -uo pipefail
 
@@ -95,6 +92,36 @@ CP_ARGS='--body "## Test plan\n1. Click the button"'
 assert_exit_code "echoed gh pr mention passes" 0 "$(cp_exit "echo 'gh pr create $CP_ARGS'")"
 assert_exit_code "python string gh pr mention passes" 0 "$(cp_exit "python3 -c \"s = 'gh pr create $CP_ARGS'\"")"
 assert_exit_code "cd && GH_HOST=... gh pr create still blocks" 2 "$(cp_exit "cd x && GH_HOST=github.com gh pr create $CP_ARGS")"
+
+assert_exit_code "HTTPS staging URL in step one" 0 "$(cp_exit 'gh pr create --body "## Test plan
+
+1. Open https://staging.example.org/settings
+2. Check the settings page"')"
+assert_exit_code "HTTP loopback URL in step one" 0 "$(cp_exit 'gh pr edit 123 --body "## How to test
+- Open http://127.0.0.1:3000/settings"')"
+assert_exit_code "documentation link in another section does not count" 2 "$(cp_exit 'gh pr create --body "## Summary
+See https://docs.example.org/setup.
+
+## Test plan
+1. Install dependencies"')"
+assert_exit_code "URL in step two does not count" 2 "$(cp_exit 'gh pr create --body "## Test plan
+1. Install dependencies
+2. Open https://staging.app.example.com/settings"')"
+assert_exit_code "HTTP hostname must be loopback" 2 "$(cp_exit 'gh pr create --body "## Test plan
+1. Open http://localhost.example.org/settings"')"
+assert_exit_code "HTTP loopback name in a path does not count" 2 "$(cp_exit 'gh pr create --body "## Test plan
+1. Open http://example.org/localhost"')"
+assert_exit_code "text after an empty test plan does not count" 2 "$(cp_exit 'gh pr create --body "## Test plan
+
+## References
+https://staging.app.example.com/settings"')"
+
+BODY_DIR="$(mktemp -d)"
+trap 'rm -f "$BODY_DIR/plan.md"; rmdir "$BODY_DIR"' EXIT
+printf '## Test plan\n1. Install dependencies\n' > "$BODY_DIR/plan.md"
+assert_exit_code "body file with no URL blocks" 2 "$(cd "$BODY_DIR" && cp_exit 'gh pr create --body-file plan.md')"
+printf '## Test plan\n1. Open https://staging.example.org/settings\n' > "$BODY_DIR/plan.md"
+assert_exit_code "body file with HTTPS staging URL passes" 0 "$(cd "$BODY_DIR" && cp_exit 'gh pr create --body-file plan.md')"
 
 echo ""
 echo "manual-test-steps-start-at-app-url.sh: $PASS passed, $FAIL failed"

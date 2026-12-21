@@ -125,6 +125,7 @@ vi.mock("./types.js", async (importOriginal) => {
 });
 
 import { cpSync, mkdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { select } from "@inquirer/prompts";
 import { sync as writeFileAtomicSync } from "write-file-atomic";
 import { addToAgentfile, installSkillToProject, installToProject } from "../agentfile.js";
@@ -1004,13 +1005,33 @@ describe("installSkill — built-in source", () => {
     expect(logs).toContain("already installed (skipped)");
   });
 
-  it("catalog next-task entry uses built-in source (not remote GitHub)", async () => {
-    // Restore real catalog to verify the actual catalog.yaml entry
+  it("checks that every built-in catalog skill has a shipped SKILL.md", async () => {
+    const { loadBaseCatalog } = await vi.importActual<typeof import("./types.js")>("./types.js");
+    const { readdirSync, statSync } = await vi.importActual<typeof import("node:fs")>("node:fs");
+    const skillsRoot = join(import.meta.dirname, "..", "..", "skill-plugins");
+    const pluginDirs = readdirSync(skillsRoot, { withFileTypes: true }).filter((entry) => entry.isDirectory());
+    const { skills } = loadBaseCatalog({ path: join(import.meta.dirname, "..", "catalog.yaml") });
+    const missingSkills = skills
+      .filter(({ source }) => source === "built-in")
+      .filter(
+        ({ name }) =>
+          !pluginDirs.some(({ name: plugin }) =>
+            statSync(join(skillsRoot, plugin, name, "SKILL.md"), { throwIfNoEntry: false })?.isFile(),
+          ),
+      )
+      .map(({ name }) => name);
+
+    expect(missingSkills).toEqual([]);
+  });
+
+  it("catalog lists every tasks.md skill from tasksmd/tasks.md, not as built-in (#2295)", async () => {
+    // A built-in entry with no skill-plugins copy installs nothing on a new Mac,
+    // and a skill with no entry is never offered: both left agents without it.
     const { loadCatalog: realLoadCatalog } = await vi.importActual<typeof import("./types.js")>("./types.js");
     const catalog = realLoadCatalog();
-    const nextTask = catalog.skills.find((s) => s.name === "next-task");
-    expect(nextTask).toBeDefined();
-    expect(nextTask?.source).toBe("built-in");
+    for (const name of ["lint-tasks", "migrate", "next-task", "review-tasks", "setup", "task-ops"]) {
+      expect(catalog.skills.find((s) => s.name === name)?.source, name).toBe("tasksmd/tasks.md");
+    }
   });
 });
 

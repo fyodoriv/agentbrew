@@ -117,6 +117,21 @@ for command in "bash hooks/checks/foo.sh" "bash foo.test.sh.bak" "make test-data
   "python -m unittest.mock" "node --test-reporter=spec" "make test --dry-run"; do
   check_result "$command does not run a gate" 2 "$command" test
 done
+# Issue 1392: a repo's declared gate counts when it has a passing result.
+# The dotfiles gate is `make lint`; agentbrew declares scripts and npm names.
+for command in "heavy-run make lint" "make lint" "heavy-run make lint-full" "make verify" \
+  "make test-all" "heavy-run --no-pause make ci" "bash scripts/verify.sh" \
+  "bash scripts/verify-changed.sh" "bash scripts/local-gate.sh 2403" \
+  "npm run checkup" "heavy-run bash scripts/checkup.sh"; do
+  check_result "declared gate $command passed" 0 "$command" test false "ok"
+  check_result "declared gate $command failed" 2 "$command" test true "Exit code 2"
+  check_result "declared gate $command refused" 2 "$command" test true "PreToolUse hook refused the command"
+  check_result "declared gate $command has no result" 2 "$command"
+done
+for command in "make lint-tasks-freshness" "make linting" "make lint --dry-run" "make cicd" \
+  "bash scripts/verify-competition-claims.ts" "bash scripts/verify.sh.bak" "npm run checkup:report"; do
+  check_result "$command does not run a declared gate" 2 "$command" test
+done
 check_result "the existing changed gate still counts" 0 "npm run verify:changed" test
 check_result "a blocking hosted check gives verification" 0 "gh run watch 123 --exit-status" test false "Run CI (123) has already completed with 'success'"
 check_result "a hosted check must propagate failure" 2 "gh run watch 123" test false "Run CI (123) completed with 'success'"
@@ -157,7 +172,6 @@ check_result "a local gate piped to tail gives no verification" 2 "npm test 2>&1
 check_result "a watch piped to grep gives no verification" 2 "$WATCH | grep success" test false "Run CI (46110246456) completed with 'success'"
 check_result "two trailing cuts give no verification" 2 "$WATCH | tail -9 | head -4" test false "Run CI (46110246456) completed with 'success'"
 
-# (a) scratch edits outside any git working tree.
 run_transcript() { # $1 label, $2 expected exit, rest = JSONL rows
   local label="$1" expected="$2" transcript="$TMP/rows.jsonl"
   shift 2
@@ -165,6 +179,19 @@ run_transcript() { # $1 label, $2 expected exit, rest = JSONL rows
   assert_exit_code "$label" "$expected" \
     "$(run_hook "$(jq -cn --arg t "$transcript" '{hook_event_name:"Stop",transcript_path:$t}')")"
 }
+
+# Each suffix must trigger verification on its own.
+for ext in mjs cjs mts cts swift kt kts scala php cs m mm; do
+  run_transcript "Edit .$ext needs a check" 2 "${EDIT_TS/foo.ts/foo.$ext}"
+done
+MULTI="$(jq -cn --arg path "$REPO/src/foo.ts" '{message:{content:[{type:"tool_use",name:"MultiEdit",input:{file_path:$path,edits:[{old_string:"a",new_string:"b"}]}}]}}')"
+NOTEBOOK="$(jq -cn --arg path "$REPO/demo.ipynb" '{message:{content:[{type:"tool_use",name:"NotebookEdit",input:{notebook_path:$path,new_source:"print(1)"}}]}}')"
+run_transcript "MultiEdit needs a check" 2 "$MULTI"
+run_transcript "MultiEdit on docs needs no check" 0 "${MULTI/foo.ts/foo.md}"
+run_transcript "NotebookEdit needs a check" 2 "$NOTEBOOK"
+run_transcript "a scratch notebook needs no check" 0 "${NOTEBOOK/$REPO/$SCRATCH}"
+run_transcript "a check after notebook and module edits verifies both" 0 "$NOTEBOOK" "${EDIT_TS/foo.ts/foo.mjs}" "$BASH_TEST" "$BASH_OK"
+
 BG_PYTEST='{"message":{"content":[{"type":"tool_use","name":"Bash","id":"test","input":{"command":"uv run pytest","run_in_background":true}}]}}'
 run_transcript "a scratch script edit needs no check" 0 "$EDIT_SCRATCH" "$BASH_ECHO"
 run_transcript "a new scratch folder edit needs no check" 0 "$EDIT_SCRATCH_NEW"

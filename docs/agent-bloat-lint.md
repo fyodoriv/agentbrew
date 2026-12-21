@@ -60,6 +60,8 @@ The hosted gate (`.github/workflows/ci.yml`) runs `npm run verify`. It has no se
 
 Update `docs/skill-baselines.json` in the same PR when intentionally growing a built-in skill. Set `tokens` to the skill's current body size, so the next edit has the full ~200-token margin again. The error message names the skill key and the value to set. The lint reads open trim/context-budget tasks only from a root `TASKS.md`. This repo tracks tasks in GitHub issues, so here the baseline update is the only path, and the message mentions a trim task only in a repo that has a `TASKS.md`.
 
+When you grow the deployed `~/.config/agentbrew/shared-rules.md` on purpose, copy it to `docs/shared-rules.md` and commit it in the same PR. Otherwise trim it. The shared-rules growth error names this fix, and mentions a trim task only in a repo that has a `TASKS.md`.
+
 **Optional delegated validators (not CI gates):** `skill-validator` skill or upstream CLI for frontmatter/spec checks before publishing skills; `agentbrew lint` remains authoritative in CI.
 
 **Optional audit tools:** `scripts/audit-context-tree.sh` wraps Repomix `--token-count-tree`; runtime usage via `bunx ccusage` or `openusage daily --json` (see `context-budget` skill and [`competition/token-usage-tools.md`](competition/token-usage-tools.md)).

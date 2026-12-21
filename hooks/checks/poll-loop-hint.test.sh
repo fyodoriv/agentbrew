@@ -41,11 +41,15 @@ run_case "until loop with sleep" hint 'until gh pr view 5 --json state | grep -q
 run_case "while loop with sleep" hint 'while ! curl -sf localhost:3000; do sleep 2; done; echo up'
 run_case "multi-line loop after cd" hint $'cd ~/x && until tail -3 log | grep -E "done|fail"; do\n  sleep 30\ndone'
 run_case "while true with sleep later in body" hint 'while true; do test -f out.txt && break; echo waiting; sleep 5; done'
+run_case "sleep after an inner for loop ends" hint 'while true; do for f in *.log; do wc -l "$f"; done; sleep 5; done'
 
 # Loops without sleep → silent.
 run_case "plain until without sleep" silent 'until make build; do git pull; done'
 run_case "while read loop" silent 'git branch | while read -r b; do echo "$b"; done'
 run_case "sleep with no loop" silent 'sleep 5 && echo hi'
+run_case "sleep after the while loop ends" silent 'while read -r f; do echo "$f"; done < list.txt; sleep 2'
+run_case "sleep after a multi-line until ends" silent $'until make; do git pull\ndone\nsleep 2'
+run_case "sleep in a for loop after a while ends" silent 'while read -r f; do echo "$f"; done; for n in 1 2; do sleep 1; done'
 
 # Loop words that are only text → silent.
 run_case "loop inside double quotes" silent 'echo "until x; do sleep 1; done"'

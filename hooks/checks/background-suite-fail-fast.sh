@@ -61,13 +61,14 @@ fi
 RE_RUN='(^|&&|\|\||;|\()[[:space:]]*(env[[:space:]]+)?([[:alpha:]_][[:alnum:]_]*=[^[:space:]]*[[:space:]]+)*(timeout[[:space:]]+[0-9]+[smh]?[[:space:]]+)?(bash[[:space:]]+)?[^[:space:]]*ci-watch-fail-fast\.sh([[:space:];&|)]|$)'
 RE_WRAP='(^|[^[:alnum:]_-])timeout[[:space:]]+([0-9]+)([smh]?)[[:space:]][^;&|]*ci-watch-fail-fast'
 RE_FLAG='ci-watch-fail-fast[^;&|]*[[:space:]]--timeout[=[:space:]]+([0-9]+)'
+watcher_code="${CODE//$'\n'/;}"
 wrap=""; flag=""
-if [[ "$CODE" =~ $RE_WRAP ]]; then
+if [[ "$watcher_code" =~ $RE_WRAP ]]; then
   wrap="${BASH_REMATCH[2]}"
   case "${BASH_REMATCH[3]}" in m) wrap=$((wrap * 60)) ;; h) wrap=$((wrap * 3600)) ;; esac
 fi
-if [[ "$CODE" =~ $RE_FLAG ]]; then flag="${BASH_REMATCH[1]}"; fi
-if [ -n "$wrap$flag" ] || [[ "${CODE//$'\n'/;}" =~ $RE_RUN ]]; then
+if [[ "$watcher_code" =~ $RE_FLAG ]]; then flag="${BASH_REMATCH[1]}"; fi
+if [ -n "$wrap$flag" ] || [[ "$watcher_code" =~ $RE_RUN ]]; then
   inner="$flag"
   [ -n "$inner" ] || inner="$(sed -n 's/^TIMEOUT=\([0-9][0-9]*\)$/\1/p' "$WATCHER" 2>/dev/null | head -n 1)"
   [ -n "$inner" ] || inner=2700
@@ -79,36 +80,36 @@ if [ -n "$wrap$flag" ] || [[ "${CODE//$'\n'/;}" =~ $RE_RUN ]]; then
   fi
 fi
 
-# nextest stops on the first failure by default. A selected profile can disable it.
-# Check each invocation before the generic flags, so a limit in another command
-# cannot mask an opt-out and nextest's default cannot excuse another suite.
-reason="no test suite"
-if [[ "$CODE" == *nextest* ]]; then
+# shellcheck source=../lib/test-suite.sh
+source "$__HOOK_LIB_DIR/test-suite.sh"
+# A limit on a different command does not stop this suite.
+_needs_limit() {
+  # Nextest stops on the first failure unless a profile or option disables it.
   RE_NEXTEST='(^|[[:space:]/(])cargo[[:blank:]]+nextest([[:space:])]|$)'
   RE_OPT_OUT='[[:space:]](--no-fail-fast|--nff|--max-fail[=[:space:]]+all)([[:space:])]|$)'
   RE_PROFILE='(^|[[:space:](])(--profile[=[:space:]]|-P|NEXTEST_PROFILE=)'
   RE_LIMIT='[[:space:]](--fail-fast|--max-fail[=[:space:]]+[1-9][0-9]*(:wait|:immediate)?)([[:space:])]|$)'
-  remaining=""
-  while IFS= read -r part; do
-    if [[ "$part" =~ $RE_NEXTEST ]]; then
-      if [[ "$part" =~ $RE_OPT_OUT || ( "$part" =~ $RE_PROFILE && ! "$part" =~ $RE_LIMIT ) ]]; then
-        verdict_block "$HOOK_ID" "cargo nextest stops on failure by default. Remove --no-fail-fast, --nff or --max-fail=all. With a profile, add --fail-fast or --max-fail=5. To run all tests, use the foreground."
-      fi
-      reason="cargo nextest has a fail-fast limit"
-      part="${part//--fail-fast/}"
+  if [[ "$1" =~ $RE_NEXTEST ]]; then
+    if [[ "$1" =~ $RE_OPT_OUT || ( "$1" =~ $RE_PROFILE && ! "$1" =~ $RE_LIMIT ) ]]; then
+      verdict_block "$HOOK_ID" "cargo nextest stops on failure by default. Remove --no-fail-fast, --nff or --max-fail=all. With a profile, add --fail-fast or --max-fail=5. To run all tests, use the foreground."
     fi
-    remaining+="$part"$'\n'
-  done <<<"${CODE//[;&|]/$'\n'}"
-  CODE="$remaining"
-fi
+    return 1
+  fi
+  if grep -qE -- '(^|[[:space:]])-failfast(=true)?([[:space:]]|$)|--maxfail|(^|[[:space:]])-x([[:space:]]|$)|--exitfirst|--bail|--fail-fast|--max-failures|[A-Z_]*(FAIL_FAST|STORM)[A-Z_]*=' <<<"$1"; then
+    return 1
+  fi
+  if grep -qE -- '(^|[^[:alnum:]_-])bats([[:space:]]+[^;&|]*)?[[:space:]]--abort([[:space:]]|$)' <<<"$1"; then
+    return 1
+  fi
+  return 0
+}
 
-if ! grep -qE '(^|[^[:alnum:]_-])(pytest|vitest|jest|bats)([^[:alnum:]_-]|$)|(npm|pnpm|yarn) (run )?test|cargo test' <<<"$CODE"; then
-  verdict_allow "$HOOK_ID" "$reason"
+# Include code passed to a launcher (for example, bash -c 'npm t').
+if [[ "$CODE" == *-c* || "$CODE" == *eval* || "$CODE" == *'$('* || "$CODE" == *'`'* ]]; then
+  nested="$(printf '%s\n' "$CMD" | _strip_text --nested | perl "$__HOOK_LIB_DIR/shell-code-only.pl" --suite)"
+  CODE+=$'\n'"$nested"
 fi
-if grep -qE -- '--maxfail|(^|[[:space:]])-x([[:space:]]|$)|--exitfirst|--bail|--fail-fast|--max-failures|[A-Z_]*(FAIL_FAST|STORM)[A-Z_]*=' <<<"$CODE"; then
-  verdict_allow "$HOOK_ID" "has a fail-fast limit"
+if ! _has_test_run "$CODE" _needs_limit; then
+  verdict_allow "$HOOK_ID" "no suite without a fail-fast limit"
 fi
-if grep -qE -- '(^|[^[:alnum:]_-])bats([[:space:]]+[^;&|]*)?[[:space:]]--abort([[:space:]]|$)' <<<"$CODE"; then
-  verdict_allow "$HOOK_ID" "bats --abort stops on the first failure"
-fi
-verdict_block "$HOOK_ID" "a background test suite needs a fail-fast limit, or a broken setup fails every test for hours unseen — add --maxfail=50 (pytest), --bail=50 (vitest/jest), --abort (bats) or the repo's early-stop env var, then run it again. On the first failure: fix it, then rerun the suite once with a higher limit to list the rest, and fold them into the same fix."
+verdict_block "$HOOK_ID" "a background test suite needs a fail-fast limit, or a broken setup fails every test for hours unseen — add --maxfail=50 (pytest), --bail=50 (vitest/jest), --abort (bats), -failfast (Go), --max-failures=1 (Playwright) or the repo's early-stop env var. If the suite has no limit, use hosted CI or run it in the foreground where permitted. On the first failure: fix it, then rerun the suite once with a higher limit to list the rest, and fold them into the same fix."

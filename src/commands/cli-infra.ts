@@ -66,7 +66,7 @@ export function registerInfraCommands(program: Command, _autoSync: () => Promise
 
   autoSyncCmd
     .command("quota-sprint <mode> <state>", { hidden: true })
-    .description("Manage the quota-sprint skill timer")
+    .description("Remove a previously installed quota-sprint timer")
     .action(quotaSchedule);
 
   autoSyncCmd

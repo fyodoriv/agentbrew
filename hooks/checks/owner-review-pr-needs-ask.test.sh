@@ -251,6 +251,94 @@ body_case() { # label, flags, expected exit
   body_case stdin '-F -' 0
 }
 
+# 23. Issue #2381: gh global flags (-R X, --repo X, --repo=X, --flag[=value])
+# between gh and pr must not hide a PR create or edit from the hook.
+expect_pr_block() { # label, session, pr number, expected exit, transcript
+  local rc
+  OUT="$(run_hook "$5" "$2")"
+  rc="${OUT%%|*}"
+  if [ "$rc" = "$4" ] && { [ "$4" = 0 ] || [[ "$OUT" == *"#$3"* ]]; }; then
+    check "$1 ($OUT)" 0
+  else
+    check "$1 ($OUT)" 1
+  fi
+}
+flag_create() { # label, flags, body, expected exit
+  local id="fc-$1"
+  {
+    user "x"
+    bashj "$id" "gh $2 pr create --title t --body \"$3\""
+    result "$id" "https://github.com/o/r/pull/2381"
+  } >"$TMP/flag.jsonl"
+  expect_pr_block "$1 expected $4 naming #2381" "flag-$1" 2381 "$4" "$TMP/flag.jsonl"
+}
+flag_create short-repo '-R o/r' 'Needs owner review (privacy).' 2
+flag_create long-repo '--repo o/r' 'Needs owner review (privacy).' 2
+flag_create repo-equals '--repo=o/r' 'Needs owner review (privacy).' 2
+flag_create other-flag '--hostname=github.com --repo=o/r' 'Needs owner review (privacy).' 2
+flag_create short-attached '-Ro/r' 'Needs owner review (privacy).' 2
+flag_create unmarked '--repo=o/r' 'Routine fix.' 0
+flag_create negated '-R o/r' "This does not need the owner's review." 0
+
+for form in '-R o/r' '--repo o/r' '--repo=o/r'; do
+  slug="${form//[^A-Za-z0-9]/-}"
+  {
+    user "x"
+    bashj "ff-$slug" "gh $form pr create --title t --body-file $TMP/body.md"
+    result "ff-$slug" "https://github.com/o/r/pull/2382"
+  } >"$TMP/flag-file.jsonl"
+  expect_pr_block "$form pr create --body-file expected 2 naming #2382" "flag-file-$slug" 2382 2 "$TMP/flag-file.jsonl"
+done
+
+# The PR number comes from the edit command even without a /pull/ URL.
+for form in '-R o/r' '--repo o/r' '--repo=o/r'; do
+  slug="${form//[^A-Za-z0-9]/-}"
+  {
+    user "x"
+    bashj "fe-$slug" "gh $form pr edit 2383 --body-file $TMP/body.md"
+    result "fe-$slug" "ok"
+  } >"$TMP/flag-edit.jsonl"
+  expect_pr_block "$form pr edit 2383 --body-file expected 2 naming #2383" "flag-edit-$slug" 2383 2 "$TMP/flag-edit.jsonl"
+done
+
+for form in 'pr -R o/r edit' 'pr --repo o/r edit' 'pr --repo=o/r edit' 'pr edit -R o/r'; do
+  slug="${form//[^A-Za-z0-9]/-}"
+  {
+    user "x"
+    bashj "fx-$slug" "gh $form 2386 --body-file $TMP/body.md"
+    result "fx-$slug" "ok"
+  } >"$TMP/flag-edit-pos.jsonl"
+  expect_pr_block "gh $form 2386 expected 2 naming #2386" "flag-edit-pos-$slug" 2386 2 "$TMP/flag-edit-pos.jsonl"
+done
+
+{
+  user "x"
+  bashj fc-mid 'gh pr --repo=o/r create --title t --body-file '"$TMP/body.md"
+  result fc-mid "https://github.com/o/r/pull/2387"
+} >"$TMP/flag-create-mid.jsonl"
+expect_pr_block "gh pr --repo=o/r create expected 2 naming #2387" flag-create-mid 2387 2 "$TMP/flag-create-mid.jsonl"
+
+# A heredoc stdin body still reaches the marker check behind a global flag.
+T_FLAG_HD="$TMP/flag-heredoc.jsonl"
+{
+  user "x"
+  bashj hd 'gh -R o/r pr create --title t --body-file - <<EOF
+Needs owner review (privacy).
+EOF'
+  result hd "https://github.com/o/r/pull/2384"
+} >"$T_FLAG_HD"
+expect_pr_block "global flag with stdin heredoc expected 2 naming #2384" flag-heredoc 2384 2 "$T_FLAG_HD"
+
+# Quoted text that only mentions a flagged gh pr command is not a command.
+T_FLAG_QUOTE="$TMP/flag-quote.jsonl"
+{
+  user "x"
+  bashj fq 'echo "gh -R o/r pr create --body \"Needs owner review\""'
+  result fq "https://github.com/o/r/pull/2385"
+} >"$T_FLAG_QUOTE"
+OUT="$(run_hook "$T_FLAG_QUOTE" flag-quote)"
+check "quoted flagged gh pr mention expected 0 ($OUT)" "$([ "${OUT%%|*}" = 0 ] && echo 0 || echo 1)"
+
 echo ""
 echo "owner-review-pr-needs-ask.sh: $PASS passed, $FAIL failed"
 if [ "$FAIL" -gt 0 ]; then

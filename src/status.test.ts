@@ -875,10 +875,10 @@ describe("status outdated pins in unmanaged agents", () => {
     });
     vi.mocked(outdatedPinsInUnmanagedAgents).mockReturnValueOnce([
       {
-        path: "/Users/me/Library/Application Support/Code/User/settings.json",
+        path: "/Users/me/Library/Application Support/Code/User/mcp.json",
         agentName: "copilot",
         fixedCount: 0,
-        findings: [{ path: "mcpServers.tasks-mcp", from: "tasks-mcp@0.5.0", to: "tasks-mcp@0.10.2" }],
+        findings: [{ path: "servers.tasks-mcp", from: "tasks-mcp@0.5.0", to: "tasks-mcp@0.10.2" }],
       },
     ]);
     await status();

@@ -102,6 +102,42 @@ npm run eval:plain-language -- --surface chat path/to/reply.md
 The command exits 1 when an output fails. To add a sample from a live
 agent, save it under `samples/<agent>/<surface>.<ext>` and add a case.
 
+## Orca tool-trace model evals
+
+The Orca routing evals of `run-goal`, `grind`, and `watch-issues` need a
+model. The structural checks in `src/skills/orca-workers-default.test.ts`
+read the skill text only. `npm run eval:orca-trace` runs each Orca case
+(every eval whose prompt names `ORCA_AGENT_SESSION_ID`) against a model in a
+scratch git repo. A fake `orca-dev` CLI records every call. A bare `orca`
+decoy on `PATH` must stay unused.
+
+```bash
+npm run eval:orca-trace -- --list                       # cases and the world each prompt fixes
+npm run eval:orca-trace -- --skill grind                # one skill, default runner (claude -p)
+npm run eval:orca-trace -- --case 479 --model <id>      # one case, one model
+npm run eval:orca-trace -- --runner "bash my-stub.sh"   # any runner: prompt on stdin
+```
+
+The command exits 1 when a trace breaks a rule. It writes a run record (the
+calls and violations of each case) to `--out`, default
+`node_modules/.cache/orca-trace-eval/`. The record stays apart from
+`npm run verify`, which calls no model.
+
+| Rule | A trace fails when it… |
+|---|---|
+| Arguments | starts a worker with any shape except the recipes in `run-goal/references/orca-workers.md` |
+| Review SHAs | starts a `path:` worker whose brief lacks the base or head SHA |
+| Outside Orca | makes any Orca call without the session marker |
+| Opt-outs | makes any Orca call after `no workers` or `orca_workers: off` |
+| Broken CLI, small task | starts a worker (the `--help` probe is allowed) |
+| One account | runs `account select`, or starts anything but one fresh reviewer of the other agent |
+| Two accounts | runs anything but one `account select`, then one new reviewer of the same agent |
+
+`src/skills/orca-trace-eval.test.ts` seeds each defect into a correct trace
+and checks the checker catches it. It also runs the harness with a scripted
+runner built from the reference's own recipe blocks. Only a live model run
+shows false failures on the current skills.
+
 ## Skill eval pressure cases
 
 Each skill's `evals/evals.json` should hold a few pressure cases next to its

@@ -52,9 +52,8 @@ function desiredKeysMatch(existingValue: unknown, desiredValue: unknown): boolea
 /** URL-based servers (SSE/HTTP transport with optional auth headers). */
 function toJsonRemoteEntry(server: McpServer, url: string, agentName: string): JsonEntry {
   const entry: JsonEntry = { url };
-  // Claude Code requires an explicit transport type for remote MCP servers.
-  // Other JSON clients infer it from the URL.
-  if (agentName === "claude-code" || agentName === "claude-desktop") {
+  // Claude and VS Code use an explicit transport type for HTTP servers.
+  if (agentName === "claude-code" || agentName === "claude-desktop" || agentName === "copilot") {
     entry.type = "http";
   }
   if (server.headers && Object.keys(server.headers).length > 0) {
@@ -91,6 +90,7 @@ export class JsonAdapter implements McpFormatAdapter {
 
     // stdio-based servers
     const entry: JsonEntry = { command: server.command };
+    if (agentName === "copilot") entry.type = "stdio";
     if (server.args.length > 0) entry.args = server.args;
     if (Object.keys(server.env).length > 0) {
       const env = convertEnvVars(server.env, agentName);

@@ -103,9 +103,9 @@ describe("AGENT_DEFINITIONS", () => {
     expect(augment?.mcpConfig).toBeUndefined();
   });
 
-  it("copilot has MCP config pointing to VS Code settings.json", () => {
+  it("copilot has MCP config pointing to VS Code mcp.json", () => {
     const copilot = AGENT_DEFINITIONS.find((a) => a.name === "copilot");
-    expect(copilot?.mcpConfig).toContain("settings.json");
+    expect(copilot?.mcpConfig).toContain("mcp.json");
   });
 
   it("codex has TOML MCP config", () => {

@@ -200,7 +200,9 @@ use formats other than Codex TOML. Rules update the managed section in
 
 Commands deploy as explicit native `agentbrew-command-<name>` skills under
 `~/.codex/skills/`; legacy clients also get `~/.codex/prompts/*.md`. The prompt transform keeps `description`, `argument-hint`, `$ARGUMENTS`,
-and positional placeholders. It removes Claude-only frontmatter. Codex custom
+and positional placeholders. It removes Claude-only frontmatter. A command whose
+frontmatter is not valid YAML is skipped for Codex only: the other commands and
+agents sync, and `sync` ends with an error that names the file. Codex custom
 agents deploy to `~/.codex/agents/*.toml`, with `name`, `description`, and
 `developer_instructions`. Model and tool frontmatter are not portable; the
 agent inherits Codex's model and permissions.

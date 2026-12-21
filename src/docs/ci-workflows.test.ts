@@ -379,6 +379,17 @@ describe("hosted workflows", () => {
     expect(nightly).toContain("revamp/tests/acceptance-integrity.bats");
   });
 
+  it("macos-nightly.yml provisions the Rust toolchain before the gate runs (#1398)", () => {
+    const text = workflows.find((w) => w.name === "macos-nightly.yml")?.text ?? "";
+    const lines = codeLines(text).map((line) => line.trim());
+    const provision = lines.indexOf("- name: Provision the Rust toolchain");
+    const gate = lines.indexOf("run: npm run verify");
+    expect(provision).toBeGreaterThan(-1);
+    expect(gate).toBeGreaterThan(provision);
+    expect(lines).toContain("rustup toolchain install stable --profile minimal --no-self-update");
+    expect(lines).toContain("rustup default stable");
+  });
+
   it("ci.yml checks lockfile integrity before installing dependencies", () => {
     const text = workflows.find((w) => w.name === "ci.yml")?.text ?? "";
     const lines = codeLines(text).map((line) => line.trim());

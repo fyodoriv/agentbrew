@@ -1919,7 +1919,7 @@ mcp_servers:
   - name: memory
     description: "Local-first semantic memory for agents — SQLite-vec, ONNX embeddings, BM25/vector hybrid retrieval, RRF fusion, and autonomous consolidation."
     command: uvx
-    args: ["--system-certs", "--from", "mcp-memory-service[sqlite]==12.9.0", "memory", "server"]
+    args: ["--python", "3.13", "--system-certs", "--from", "mcp-memory-service[sqlite]==12.9.0", "--with", "tokenizers==0.23.3", "memory", "server"]
     env:
       MCP_MEMORY_STORAGE_BACKEND: sqlite_vec
       MCP_HYBRID_FUSION_METHOD: rrf

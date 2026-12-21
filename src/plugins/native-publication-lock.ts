@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   closeSync,
+  constants,
   fstatSync,
   fsyncSync,
   lstatSync,
@@ -29,6 +30,7 @@ export interface NativeWriteIntent {
 type BeginNativeMutation = (intent?: readonly NativeWriteIntent[]) => () => void;
 
 const NATIVE_PUBLICATION_LOCK_NAME = ".agentbrew-native-publication.lock";
+const MAX_OWNER_RECORD_BYTES = 256 * 1024;
 
 export type NativePublicationStatus = "owner-record-present" | "unavailable";
 
@@ -57,12 +59,55 @@ export function inspectNativePublicationStatus(): NativePublicationStatus | unde
   }
 }
 
-function acquire(path: string): number {
+function readOwnerPid(path: string, owner: number): number | undefined {
+  try {
+    const metadata = lstatSync(path);
+    if (!isPrivateOwnerRecord(metadata, owner)) return undefined;
+    const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const record = fstatSync(fd);
+      if (
+        !isPrivateOwnerRecord(record, owner) ||
+        record.dev !== metadata.dev ||
+        record.ino !== metadata.ino ||
+        record.size === 0 ||
+        record.size > MAX_OWNER_RECORD_BYTES
+      ) {
+        return undefined;
+      }
+      const bytes = Buffer.alloc(record.size + 1);
+      const count = readSync(fd, bytes, 0, bytes.length, 0);
+      if (count !== record.size) return undefined;
+      const pid: unknown = JSON.parse(bytes.toString("utf8", 0, count))?.pid;
+      if (typeof pid === "number" && Number.isInteger(pid) && pid > 0 && pid <= 0x7fffffff) return pid;
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    // A new writer may still be recording ownership. Keep the fence in place.
+  }
+  return undefined;
+}
+
+function describeBusyOwner(path: string, owner: number): string {
+  const pid = readOwnerPid(path, owner);
+  if (pid === undefined) return "Owner PID unavailable. Verify with `agentbrew status --verbose`.";
+
+  let observed = `Recorded owner PID ${pid}`;
+  try {
+    process.kill(pid, 0);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ESRCH") observed += " is no longer running";
+  }
+  return `${observed}. Verify with \`ps -p ${pid} -o pid=,etime=,comm=\`.`;
+}
+
+function acquire(path: string, owner: number): number {
   try {
     return openSync(path, "wx+", 0o600);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    throw new Error("Claude native publication is busy or has an earlier owner that needs verification.");
+    throw new Error(`Claude native publication is busy. ${describeBusyOwner(path, owner)}`);
   }
 }
 
@@ -75,7 +120,7 @@ export function withNativePublicationLock<T>(publish: (beginMutation: BeginNativ
   }
 
   const path = join(home, NATIVE_PUBLICATION_LOCK_NAME);
-  const fd = acquire(path);
+  const fd = acquire(path, directory.uid);
   try {
     const identity = fstatSync(fd);
     const owner = { pid: process.pid, token: randomUUID() };
@@ -110,7 +155,7 @@ export function withNativePublicationLock<T>(publish: (beginMutation: BeginNativ
             throw new Error("Claude native publication intent is outside its admitted bounds.");
           }
           const planned = Buffer.from(JSON.stringify({ ...owner, intent }));
-          if (planned.length > 256 * 1024) {
+          if (planned.length > MAX_OWNER_RECORD_BYTES) {
             throw new Error("Claude native publication intent is outside its admitted bounds.");
           }
           // Keep the owner even if a short write or crash leaves a partial intent.

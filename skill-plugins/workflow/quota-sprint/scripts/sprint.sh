@@ -121,11 +121,17 @@ fi
 agents=$(orca_call agent list | jq -ce '.result.agents|arrays')
 shopt -s nullglob
 pids=()
+names=()
+failed_sends=()
+# Record each failed send and keep going. The caller reports them after the
+# loop, so one refused send never skips the workers after its batch.
 wait_sends() {
-  local pid failed=0
-  for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+  local i
+  for i in "${!pids[@]}"; do
+    wait "${pids[$i]}" || failed_sends+=("${names[$i]}")
+  done
   pids=()
-  return "$failed"
+  names=()
 }
 for worker in workers/*; do
   [[ -s $worker/path && -s $worker/repo ]] || { echo "Inspect uncertain launch: $worker"; continue; }
@@ -170,6 +176,7 @@ for worker in workers/*; do
         send "$id" "${1:?provide broadcast message}" &
       fi
       pids+=("$!")
+      names+=("$worker")
       if (( ${#pids[@]} >= 8 )); then wait_sends; fi ;;
     resume)
       [[ ! -e $worker/resume-attempt && $last == STOPPED ]] || continue
@@ -189,3 +196,7 @@ for worker in workers/*; do
   esac
 done
 if (( ${#pids[@]} )); then wait_sends; fi
+if (( ${#failed_sends[@]} )); then
+  echo "Send failed for ${#failed_sends[@]} worker(s): ${failed_sends[*]}" >&2
+  exit 1
+fi

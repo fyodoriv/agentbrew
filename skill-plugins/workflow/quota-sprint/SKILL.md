@@ -102,7 +102,7 @@ Tick answers waiting chats once per full question hash with a fixed scope policy
 
 ## Checkpoint and hand off
 
-At the checkpoint, pause requests a draft PR with exact remaining steps under `## Pending`. Workers end with STOPPED for unfinished work or WRAPPED for completed work. Inspect acknowledgments and run `bash scripts/sprint.sh collect` for branch, dirty files and PR state. Report missing worktrees, local changes and blocked gates to the coordinator.
+At the checkpoint, pause requests a draft PR with exact remaining steps under `## Pending`. Workers end with STOPPED for unfinished work or WRAPPED for completed work. A refused send never skips later workers: pause and broadcast finish the whole loop, then exit 1 and name each failed worker. Rerun pause to retry only those. Pace logs `Pause incomplete` and keeps pausing the other runs. Inspect acknowledgments and run `bash scripts/sprint.sh collect` for branch, dirty files and PR state. Report missing worktrees, local changes and blocked gates to the coordinator.
 
 Effort is fixed at launch. After reset, leave workers paused or run `RESUME_EFFORT=low bash scripts/sprint.sh resume`. It sends a CONTINUATION brief in a fresh chat in each confirmed unfinished worktree. The brief points to git status, git log and the PR's pending steps. If Orca still shows working after STOPPED, wait briefly for the checkpoint turn receipt. Leave an unconfirmed worker paused. Closing a terminal cannot stop a chat.
 

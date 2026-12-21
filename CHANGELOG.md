@@ -15,6 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that match only hidden deprecated entries or only a section excluded by a
   type filter now print `No results` instead of the footer (#2024).
 
+- `sync --pull` now saves a rollback snapshot of agent configs before it
+  deploys, as a plain sync does. Before, `sync --rollback` after a pull
+  restored an older snapshot and lost edits made in between. `--pull
+  --dry-run` still takes none (#1916).
+
 - Sync no longer deletes your text when a start marker has no end marker
   in a rules or instructions file (for example after you delete the
   `<!-- agentbrew:end -->` line by hand). It leaves the file unchanged and

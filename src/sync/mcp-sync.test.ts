@@ -96,6 +96,7 @@ const mockExistsSync = vi.mocked(existsSync);
 const mockReadFileSync = vi.mocked(readFileSync);
 const mockWriteFileSync = vi.mocked(writeFileSync);
 const mockSpawnSync = vi.mocked(spawnSync);
+
 const mockLoadState = vi.mocked(loadState);
 const mockSaveState = vi.mocked(saveState);
 const mockDiscoverUnmanagedServers = vi.mocked(discoverUnmanagedServers);
@@ -105,8 +106,20 @@ const mockMcpServerConfigEquals = vi.mocked(mcpServerConfigEquals);
 const mockReadMcpmServer = vi.mocked(readMcpmServer);
 const mockIsMcpmAvailable = vi.mocked(isMcpmAvailable);
 
+/** Config files for one test: reads see earlier writes. Cleared before each test. */
+const configFiles: Record<string, string> = {};
+
+/** Make config files remember writes, so the post-write readback sees what was written. Unwritten files read as `{}`. */
+function mockWritableConfigFiles(): void {
+  mockReadFileSync.mockImplementation((pathArg) => configFiles[String(pathArg)] ?? "{}");
+  mockWriteFileSync.mockImplementation((path: string | Buffer, data: string | Buffer) => {
+    configFiles[String(path)] = String(data);
+  });
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
+  for (const path of Object.keys(configFiles)) delete configFiles[path];
   mockIsMcpmAvailable.mockReturnValue(true);
   mockDiscoverUnmanagedServers.mockReset();
   mockDiscoverUnmanagedServers.mockReturnValue([]);
@@ -201,7 +214,7 @@ describe("syncMcpServers", () => {
       catalogVersion: "0.1.0",
     });
     mockExistsSync.mockReturnValue(true);
-    mockReadFileSync.mockReturnValue("{}");
+    mockWritableConfigFiles();
 
     await syncMcpServers();
     expect(mockWriteFileSync).toHaveBeenCalled();
@@ -476,7 +489,7 @@ describe("syncMcpServers — claude-code intersection skip (slice 4a)", () => {
       catalogVersion: "0.1.0",
     });
     mockExistsSync.mockReturnValue(true);
-    mockReadFileSync.mockReturnValue("{}");
+    mockWritableConfigFiles();
 
     await syncMcpServers();
 
@@ -493,7 +506,7 @@ describe("syncMcpServers — claude-code intersection skip (slice 4a)", () => {
       catalogVersion: "0.1.0",
     });
     mockExistsSync.mockReturnValue(true);
-    mockReadFileSync.mockReturnValue("{}");
+    mockWritableConfigFiles();
     mockWriteFileSync.mockClear();
 
     await syncMcpServers();
@@ -510,7 +523,7 @@ describe("syncMcpServers — claude-code intersection skip (slice 4a)", () => {
       catalogVersion: "0.1.0",
     });
     mockExistsSync.mockReturnValue(true);
-    mockReadFileSync.mockReturnValue("{}");
+    mockWritableConfigFiles();
 
     await syncMcpServers();
 
@@ -533,7 +546,7 @@ describe("syncMcpServers — native fallback when mcpm is not installed", () => 
   beforeEach(() => {
     mockIsMcpmAvailable.mockReturnValue(false);
     mockExistsSync.mockReturnValue(true);
-    mockReadFileSync.mockReturnValue("{}");
+    mockWritableConfigFiles();
   });
 
   it("writes state servers into ~/.claude.json", async () => {
@@ -721,7 +734,7 @@ describe("syncMcpServers — bridgeStateMcpToMcpm", () => {
       catalogVersion: "0.1.0",
     });
     mockExistsSync.mockReturnValue(true);
-    mockReadFileSync.mockReturnValue("{}");
+    mockWritableConfigFiles();
 
     await syncMcpServers();
 
@@ -844,13 +857,13 @@ describe("syncMcpServers error resilience", () => {
     });
     // readFileSync returns empty config so new server will be added
     mockExistsSync.mockReturnValue(true);
-    mockReadFileSync.mockReturnValue("{}");
+    mockWritableConfigFiles();
     // write fails with permission error
     mockWriteFileSync.mockImplementation(() => {
       throw new Error("EACCES: permission denied");
     });
 
-    await syncMcpServers();
+    await expect(syncMcpServers()).rejects.toThrow(/kiro: write failed: .*EACCES: permission denied/u);
     const calls = [
       ...(console.log as ReturnType<typeof vi.fn>).mock.calls,
       ...(console.error as ReturnType<typeof vi.fn>).mock.calls,
@@ -859,6 +872,22 @@ describe("syncMcpServers error resilience", () => {
       .join(" ");
     expect(calls).toContain("write failed");
     expect(calls).toContain("1 failed");
+  });
+
+  it("throws in quiet mode too, so auto-sync records the failure", async () => {
+    mockLoadState.mockReturnValue({
+      agents: [makeMcpAgentDef("kiro", { skillsDir: "x" })],
+      sources: [],
+      mcpServers: [makeServer()],
+      catalogVersion: "0.1.0",
+    });
+    mockExistsSync.mockReturnValue(true);
+    mockWritableConfigFiles();
+    mockWriteFileSync.mockImplementation(() => {
+      throw new Error("EACCES: permission denied");
+    });
+
+    await expect(syncMcpServers({ quiet: true })).rejects.toThrow(/^kiro: write failed/u);
   });
 });
 
@@ -1258,7 +1287,8 @@ describe("syncMcpServers — partial failures across agents", () => {
       fileStore[String(path)] = String(data);
     });
 
-    await syncMcpServers();
+    // The failing agent does not stop the other one: the error is thrown after the fan-out.
+    await expect(syncMcpServers()).rejects.toThrow(/amp: write failed: .*EACCES: amp write failed/u);
     const calls = [
       ...(console.log as ReturnType<typeof vi.fn>).mock.calls,
       ...(console.error as ReturnType<typeof vi.fn>).mock.calls,
@@ -1268,6 +1298,7 @@ describe("syncMcpServers — partial failures across agents", () => {
     expect(calls).toContain("write failed");
     expect(calls).toContain("1 failed");
     expect(calls).toContain("amp");
+    expect(Object.keys(fileStore).some((path) => !path.includes("amp/settings"))).toBe(true);
   });
 });
 
@@ -1537,7 +1568,7 @@ describe("syncMcpServers — dry run idempotency", () => {
       catalogVersion: "0.1.0",
     });
     mockExistsSync.mockReturnValue(true);
-    mockReadFileSync.mockReturnValue("{}");
+    mockWritableConfigFiles();
     mockWriteFileSync.mockClear();
 
     await syncMcpServers({ dryRun: true });
@@ -1554,13 +1585,13 @@ describe("syncMcpServers — unexpected agent errors", () => {
       catalogVersion: "0.1.0",
     });
     mockExistsSync.mockReturnValue(true);
-    mockReadFileSync.mockReturnValue("{}");
+    mockWritableConfigFiles();
 
     const spy = vi.spyOn(adapters, "getAdapter").mockImplementationOnce(() => {
       throw new Error("adapter init failed");
     });
 
-    await syncMcpServers();
+    await expect(syncMcpServers()).rejects.toThrow(/^kiro: adapter init failed/u);
     spy.mockRestore();
 
     const calls = [
@@ -1584,7 +1615,7 @@ describe("syncMcpServers — unmanaged server discovery logging", () => {
       catalogVersion: "0.1.0",
     });
     mockExistsSync.mockReturnValue(true);
-    mockReadFileSync.mockReturnValue("{}");
+    mockWritableConfigFiles();
 
     await syncMcpServers({ discover: true });
 
@@ -1608,7 +1639,7 @@ describe("syncMcpServers — unmanaged server discovery logging", () => {
       catalogVersion: "0.1.0",
     });
     mockExistsSync.mockReturnValue(true);
-    mockReadFileSync.mockReturnValue("{}");
+    mockWritableConfigFiles();
 
     await syncMcpServers();
 
@@ -1631,7 +1662,7 @@ describe("syncMcpServers — unmanaged server discovery logging", () => {
       catalogVersion: "0.1.0",
     });
     mockExistsSync.mockReturnValue(true);
-    mockReadFileSync.mockReturnValue("{}");
+    mockWritableConfigFiles();
 
     await syncMcpServers({ discover: true });
 
@@ -1655,7 +1686,7 @@ describe("syncMcpServers — unmanaged server discovery logging", () => {
       catalogVersion: "0.1.0",
     });
     mockExistsSync.mockReturnValue(true);
-    mockReadFileSync.mockReturnValue("{}");
+    mockWritableConfigFiles();
 
     await syncMcpServers();
 
@@ -1716,8 +1747,7 @@ describe("syncMcpServers — kiro carve-out (default mcpServers key)", () => {
       catalogVersion: "0.1.0",
     });
     mockExistsSync.mockReturnValue(true);
-    mockReadFileSync.mockReturnValue("{}");
-    mockWriteFileSync.mockImplementation(() => {});
+    mockWritableConfigFiles();
 
     await syncMcpServers();
 
@@ -1742,8 +1772,7 @@ describe("syncMcpServers — opencode carve-out (`mcp` key + opencode 1.14+ shap
       catalogVersion: "0.1.0",
     });
     mockExistsSync.mockReturnValue(true);
-    mockReadFileSync.mockReturnValue("{}");
-    mockWriteFileSync.mockImplementation(() => {});
+    mockWritableConfigFiles();
 
     await syncMcpServers();
 
@@ -1775,8 +1804,7 @@ describe("syncMcpServers — amp carve-out (`amp.mcpServers` flat dotted key)", 
       catalogVersion: "0.1.0",
     });
     mockExistsSync.mockReturnValue(true);
-    mockReadFileSync.mockReturnValue("{}");
-    mockWriteFileSync.mockImplementation(() => {});
+    mockWritableConfigFiles();
 
     await syncMcpServers();
 
@@ -1850,7 +1878,7 @@ describe("syncMcpServers — config read failures", () => {
       catalogVersion: "0.1.0",
     });
     mockExistsSync.mockReturnValue(true);
-    mockReadFileSync.mockReturnValue("{}");
+    mockWritableConfigFiles();
 
     class ThrowingRead extends JsonAdapter {
       override readEntries(): Record<string, Record<string, unknown>> {
@@ -1860,7 +1888,7 @@ describe("syncMcpServers — config read failures", () => {
 
     const spy = vi.spyOn(adapters, "getAdapter").mockReturnValueOnce(new ThrowingRead() as never);
 
-    await syncMcpServers();
+    await expect(syncMcpServers()).rejects.toThrow(/^kiro: read failed: adapter readEntries failed/u);
     spy.mockRestore();
 
     const calls = [
@@ -1886,8 +1914,7 @@ describe("syncMcpServers — invalid server filtering", () => {
       catalogVersion: "0.1.0",
     });
     mockExistsSync.mockReturnValue(true);
-    mockReadFileSync.mockReturnValue("{}");
-    mockWriteFileSync.mockImplementation(() => {});
+    mockWritableConfigFiles();
 
     await syncMcpServers();
 
@@ -1907,7 +1934,7 @@ describe("syncMcpServers — invalid server filtering", () => {
       catalogVersion: "0.1.0",
     });
     mockExistsSync.mockReturnValue(true);
-    mockReadFileSync.mockReturnValue("{}");
+    mockWritableConfigFiles();
 
     await syncMcpServers();
 
@@ -1929,8 +1956,7 @@ describe("syncMcpServers — invalid server filtering", () => {
       catalogVersion: "0.1.0",
     });
     mockExistsSync.mockReturnValue(true);
-    mockReadFileSync.mockReturnValue("{}");
-    mockWriteFileSync.mockImplementation(() => {});
+    mockWritableConfigFiles();
 
     await syncMcpServers();
 
@@ -1946,7 +1972,7 @@ describe("syncMcpServers — invalid server filtering", () => {
       catalogVersion: "0.1.0",
     });
     mockExistsSync.mockReturnValue(true);
-    mockReadFileSync.mockReturnValue("{}");
+    mockWritableConfigFiles();
 
     await syncMcpServers();
 

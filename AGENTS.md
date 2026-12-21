@@ -101,7 +101,6 @@ Windsurf and Devin were removed: keep them out ([note](README.md#supported-agent
 - Catalog builds: `dist/` templates can hold stale helpers; rebuild before sync. [Pull](README.md#selected-pull-modules).
 - Per-user schedulers: `src/core/`, fakes; queued repair refuses inherited `HEAVY_RUN_HELD`.
 - Hook scripts run under macOS `/bin/bash` 3.2 (no `${var,,}`). Put long jq programs in `hooks/lib/*.jq`. Write a JSON default as `"${INPUT:-{\}}"`; `scripts/lint-security.sh` rejects `"${INPUT:-{}}"`. Use `hook_python` for Python.
-- `hooks/lib/{bootstrap-endpoint-path,log-decision,stdin-json,verdict}.sh` are pinned by hash in `rust/agentbrew-hook/src/pins.rs`: an edit turns the native fronts off until a new binary. Put speedups in `hooks/lib/dispatch-shims.sh`. In `hooks/dispatch.sh`, keep apostrophes out of comments inside `$(...)` (bash 3.2 misparses them).
 - Install e2e is scratch-only (`sandbox-exec`). Register new install paths in `scripts/install-e2e-if-needed.sh`.
 - `.agents/requirements.yaml` maps each new-project area to the files that meet it. Change a mapped file, keep the map true.
 - `gh auth token` returns an env `GITHUB_TOKEN`/`GH_TOKEN` before its keyring; `resolveEnvVar` strips both so the keyring wins. Tests stub `gh` on `PATH`.

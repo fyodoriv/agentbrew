@@ -25,7 +25,7 @@ describe("withDispatcher", () => {
     expect(result[0]).toMatchObject({ event: "PreToolUse", matcher: "Bash", type: "command" });
   });
 
-  it("scales the timeout with the group size, up to four checks' worth", () => {
+  it("scales the timeout with the group size, up to MAX_TIMEOUT_FACTOR", () => {
     expect(withDispatcher("claude-code", [hook("a"), hook("b")], options)[0].timeout).toBe(30);
     const many = ["a", "b", "c", "d", "e", "f"].map((id) => hook(id));
     expect(withDispatcher("claude-code", many, options)[0].timeout).toBe(60);

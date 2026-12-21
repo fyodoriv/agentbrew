@@ -39,6 +39,7 @@ vi.mock("../core/agent-runtime.js", async (importOriginal) => ({
 }));
 
 vi.mock("../hooks/deploy.js", () => ({
+  DISPATCHER_SCRIPT: "dispatch.sh",
   defaultDeployDir: vi.fn(() => "/home/test/.claude/codeassist/hooks-scripts"),
   deployHookScripts: vi.fn(() => ({
     deployed: 0,

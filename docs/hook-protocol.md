@@ -1424,7 +1424,8 @@ changes no lib file. A lib file is pinned by hash in
 `rust/agentbrew-hook/src/pins.rs`, and an edit turns the native fronts off
 until a new binary ships. The shims are functions in the dispatcher process.
 A subshell inherits them; a `bash <check>` child does not, so a check run alone
-never sees them.
+never sees them. Keep apostrophes out of comments inside `$(...)` in
+`dispatch.sh`: bash 3.2 misparses them.
 
 - `source` does nothing for a lib the dispatcher loaded already.
 - `json_get` answers `.tool_name`, `.hook_event_name`, `.tool_input.command`,

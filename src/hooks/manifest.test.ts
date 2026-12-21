@@ -530,12 +530,7 @@ describe("canonical hook manifest", () => {
     expect(bashHookIds).toContain("no-shell-xtrace");
     expect(bashHookIds).toContain("gh-pr-body-file-shared-tmp");
     expect([...resolvedManifest.offByDefault].sort()).toEqual(
-      [
-        ...bashHookIds,
-        "context-budget-measure",
-        "skill-scoped-limits",
-        ...OWNER_WORKFLOW_HOOK_IDS,
-      ].sort(),
+      [...bashHookIds, "context-budget-measure", "skill-scoped-limits", ...OWNER_WORKFLOW_HOOK_IDS].sort(),
     );
     expect(resolvedManifest.hooks.find((hook) => hook.id === "skill-scoped-limits")).toMatchObject({
       event: "PreToolUse",

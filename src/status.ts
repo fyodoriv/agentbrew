@@ -615,8 +615,9 @@ function printVerboseSyncSection(): void {
   }
 }
 
-export function collectStatusData(): StatusData | undefined {
-  const state = requireState();
+/** `stderr: true` prints the "not initialized" hint on stderr so JSON callers keep a clean stdout. */
+export function collectStatusData(options?: { stderr?: boolean }): StatusData | undefined {
+  const state = requireState(options?.stderr ? { stderr: true } : undefined);
   if (!state) return undefined;
 
   const agents = state.agents.map((a) => ({ name: a.name, detected: !!a.detected }));

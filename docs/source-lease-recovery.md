@@ -1,10 +1,16 @@
 # Recover a source checkout lease
 
-If a refresh reports a busy checkout, read the lease folder, owner PID and
-status, and checkout path in the error. Keep those paths local. Older builds
-show only the first 12 characters of the lease ID. For an older error, use the
-full folder name from `~/.cache/agentbrew/source-checkout-leases/` and verify
+An explicit pull skips a checkout when its lease stays busy or Git termination
+is uncertain. Other sources can deploy. Read the lease folder, owner PID and
+status, and checkout path in the skipped-source line or refusal. Keep those
+paths local. Older builds show only the first 12 characters of the lease ID.
+For an older error, use the full folder name from `~/.cache/agentbrew/source-checkout-leases/` and verify
 which checkout it belongs to. Leave ambiguous matches in place.
+
+`agentbrew status` and `agentbrew status --json` show a warning for each
+skipped source. A pull that verifies the source checkout clears its warning.
+Skill sync keeps existing copies and links from a skipped checkout while
+the warning is active.
 
 1. If the owner is alive, let the refresh finish and retry. If the owner is
    unknown, keep the lease in place.
@@ -13,7 +19,7 @@ which checkout it belongs to. Leave ambiguous matches in place.
    and an empty lock scan alone cannot prove the helpers stopped. Pause other
    tools that can write to this checkout during recovery.
 3. Set `lease_id` to the full checkout ID and `checkout` to the checkout path
-   from the error.
+   from the source result.
 
    ```bash
    agentbrew catalog release-stale "$lease_id" "$checkout" --confirm-git-stopped

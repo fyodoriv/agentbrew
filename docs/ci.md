@@ -404,6 +404,11 @@ Tests that drive a child process on a busy runner:
 - Wait until a signal file holds its expected text, not only until it exists.
   The writer creates the file before it writes the text.
 
+The hook startup tests give the real PreToolUse verdict cases a 15-second
+watchdog and use a separate one-second deadline to test timeout reporting.
+If a fixture exceeds its deadline, the error lists the command and its
+arguments.
+
 ## Run the local gate without pauses
 
 Select the Node version in [`.node-version`](../.node-version) with npm 10, then

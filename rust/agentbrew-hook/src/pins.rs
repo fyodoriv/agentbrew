@@ -67,7 +67,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("lib/destructive-command.py", 0xf874d7b97aecbca5),
     ("lib/gh-pr-body-from-command.sh", 0xbccaa071ea5cf2db),
     ("lib/git", 0x23541069ece47320),
-    ("lib/git-staging.py", 0xfe85bc461c9769e3),
+    ("lib/git-staging.py", 0xd87b1938c752f01f),
     ("lib/goal-bash-scope.pl", 0x3cb88560e3aac303),
     ("lib/goal-judge-hosted.py", 0x5132b2df5fac1cf1),
     ("lib/goal-judge-hosted.sh", 0x3317af1914105fd6),

@@ -288,14 +288,9 @@ Catalog entries marked built-in must ship a `SKILL.md` under `skill-plugins/`. T
 **Claude Code plugins from the catalog.** A `claude_plugins:` catalog entry names a repo, a full 40-character commit, and its `plugin@marketplace`. `agentbrew install <name>` clones the repo at that commit into `~/.local/share/agentbrew/claude-plugins/<name>`, registers the checkout as a directory marketplace, and enables the plugin, all through the `claude` CLI. (Claude Code itself can pin a marketplace only to a branch or tag, and both can move.) `agentbrew remove <name>` uninstalls the plugin, removes the marketplace and the checkout. `agentbrew status` reports drift: a checkout that moved, a plugin that is off, a marketplace that points elsewhere, or a catalog pin that changed. agentbrew records what it installed in `~/.config/agentbrew/claude-plugins.json` and touches only those plugins. `agentbrew catalog` (and `--search`, `--format json`) lists them with their repo and pinned commit, and `agentbrew install <name> --dry-run` previews one. A catalog Claude Code plugin is never recommended, so `install --recommended` never installs one.
 
 **Native Claude publication status.** Run `agentbrew status --verbose`
-to see whether a publication owner record needs review. With `--json`,
-`nativePublication` is `owner-record-present` when its file metadata
-matches, or `unavailable` when Agentbrew cannot verify the metadata.
-This signal requires readable Agentbrew state. The probe uses file
-metadata only and leaves the record in place.
-It checks file metadata only: a regular file with one link, mode `0600`,
-and the verified home-directory owner. Runtime coordination and recovery
-are separate from this signal.
+to check owner record metadata. With `--json`, `nativePublication` is
+`owner-record-present` for a private record with verified metadata, or
+`unavailable` when verification fails. This needs readable Agentbrew state.
 
 **Pin a git install.** `agentbrew install --git <url> --ref <ref>` (also `mcp add --git`) checks out one exact commit:
 
@@ -604,9 +599,10 @@ explicitly disabled plugins. Other platforms require a full sync for
 native plugin output.
 
 On macOS and Linux, sync and plugin changes share a publication lock.
-Check the recorded PID with the `ps` command in the error. If the PID is
-unavailable, run `agentbrew status --verbose` to check record metadata.
-Agentbrew keeps the record. Verify prior output before recovery.
+Check the PID with the `ps` command in the error. For a stopped owner,
+run `agentbrew plugin release-stale-publication --confirm-output-unverified`.
+This archives the record and accepts that prior output may be incomplete.
+Then run `agentbrew sync` to republish.
 
 When an Agentfile is in effect (`--agentfile`, the global Agentfile, or a project Agentfile), the Agentfile decides the skill set. A plain `sync` installs the catalog recommended set only on a machine with no Agentfile; an Agentfile asks for it with `recommended: true`. A skill you remove from the Agentfile is pruned from its source on the next sync that includes skills.
 
@@ -1083,7 +1079,7 @@ A selected pull skips the mixed recommended install. When skills are excluded, i
 
 Excluded modules defer skill cleanup and rule-file reconciliation, including reconciliation through linked files. A later skills-selected run uses the retained cleanup ownership. Source URL corrections still apply before fetching. Links directly into refreshed source caches can observe new source bytes.
 
-Agentbrew's managed cache writers share a checkout lease across processes. An explicit pull keeps it until its file copies and revision reads finish. It waits for another refresh; a synchronous writer reports a busy checkout instead of changing it. If Git child termination is unknown after a timeout, the lease stays in place for verification. Leases are never removed because of age or a parent PID alone. Manual Git commands do not honor this lease.
+Explicit pulls hold acquired checkout leases through skill copies and revision reads. They skip busy checkouts and keep the lease if Git termination is uncertain. Other sources still deploy. Later pulls check the lease again. The summary lists checkout IDs and links to [source lease recovery](docs/source-lease-recovery.md). Manual Git commands ignore these leases.
 
 Local artifact checkouts remain owner-managed. The output names the read path and asks you to fast-forward it explicitly. Git-installed MCP branches use the verified fresh-runtime updater. Pins and refusals remain visible. An artifact registration that still points into the previous MCP runtime stays there until you update that registration. The running checkout is never pulled in place.
 

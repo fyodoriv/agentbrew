@@ -82,6 +82,8 @@ export const CONFIRM: Readonly<Record<string, string>> = {
   "plugin.remove": "deletes a plugin and everything it emitted",
   "memory.disable": "removes the memory wiring from every agent (the data stays)",
   "memory.pack.uninstall": "deletes the pack's memories",
+  "memory.repair-confidence":
+    "with --apply it rewrites record metadata in the memory database, after a verified backup (preview: no flag)",
   "rules.remove": "removes a rule block from shared-rules.md",
   "rules.dedupe": "rewrites shared-rules.md",
   contribute: "pushes this branch and opens a public pull request (preview: --dry-run)",
@@ -116,6 +118,7 @@ export const AGENT_NOTES: Readonly<Record<string, string>> = {
   "plugin.update": "show the diff first; a capability change needs the user's own terminal",
   "plugin.trust": "pass --yes only after the user says yes",
   report: "show the draft first; pass --yes only after the user says yes",
+  "memory.repair-confidence": "run it without --apply first and show the ids; add --apply only after the user says yes",
   "memory.pack.uninstall":
     "run it without --confirm first and show the list; add --confirm only after the user says yes",
   "metrics.share": "run --dry-run first and show what would leave this machine",

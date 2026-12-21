@@ -197,6 +197,21 @@ describe("syncMcpServers", () => {
     expect(isMcpmAvailable).toHaveBeenCalled();
   });
 
+  it("does not fail sync when the upgraded memory job only returns a bootstrap warning", async () => {
+    const state: AgentBrewState = {
+      agents: [],
+      sources: [],
+      mcpServers: [],
+      memory: { enabled: true },
+      catalogVersion: "0.1.0",
+    };
+    const ctx = createTestContext(state);
+    vi.mocked(prepareMemoryForMcpSync).mockResolvedValueOnce("The upgraded memory job serves no bootstrap profile.");
+
+    await syncMcpServers({ quiet: true }, ctx);
+    expect(prepareMemoryForMcpSync).toHaveBeenCalled();
+  });
+
   it("keeps the managed loopback memory transport reachable by every primary agent", () => {
     const primary = ["claude-code", "kiro", "codex"].map((name) => makeMcpAgentDef(name));
     const memory = makeServer({ name: "memory", command: "", args: [], url: "http://127.0.0.1:18765/mcp" });

@@ -205,6 +205,13 @@ describe("context-budget snapshot", () => {
     expect(paths[1]).toContain("latest.json");
   });
 
+  it("asks the status collector to print its setup hint on stderr", async () => {
+    const { collectStatusData } = await import("../status.js");
+    vi.mocked(collectStatusData).mockClear();
+    buildContextBudgetSnapshot({ skipCcusage: true, quiet: true });
+    expect(collectStatusData).toHaveBeenCalledWith({ stderr: true });
+  });
+
   it("dry-run skips writes", () => {
     const result = measureContextBudget({ dryRun: true, skipCcusage: true, quiet: true });
     expect(result.writtenPaths).toEqual([]);

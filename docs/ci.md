@@ -582,6 +582,17 @@ reuse an unverified Cargo target or silently omit native checkup records.
 the build, privacy and reproducibility controls. Native source or bootstrap
 changes require regenerating that pair with the registered offline builder.
 
+The native Cargo cache tests (`src/source-build-capability.test.ts`) run Cargo
+under a scratch `HOME`, which hides the host Rustup home. A Rustup `cargo`
+proxy would then sync the stable channel over the network. The tests pin
+`RUSTUP_HOME` and `RUSTUP_TOOLCHAIN` to the toolchain the host already has, and
+point `RUSTUP_DIST_SERVER` and `RUSTUP_UPDATE_ROOT` at a loopback endpoint that
+refuses every request and counts them
+(`src/test-utils/rustup-outage.ts`). Each case asserts zero requests. In
+`macos-nightly.yml` the step "Provision the Rust toolchain" installs stable
+before the gate. A host with no such toolchain makes the cases fail against the
+refusing endpoint instead of downloading one.
+
 Real e2e scenarios (opt-in; fixture-backed):
 
 ```bash

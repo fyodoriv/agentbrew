@@ -76,7 +76,9 @@ check 2 'no-installs skill blocks a chained npm install' Bash 'git status && npm
 check 0 'no-installs skill allows a test' Bash 'npm test'
 skill other after-verify
 check 0 'ordinary skill allows an install' Bash 'npm i'
-skill ../../review traversal
+# This path is a skill name in the synthetic transcript.
+parent_path=../..
+skill "$parent_path/review" traversal
 check 0 'invalid skill path cannot inherit another skill limit' Edit
 mkdir -p "$TMP/repo/.claude/skills/review"
 printf '%s\n' '---' 'name: review' 'limits: []' '---' > "$TMP/repo/.claude/skills/review/SKILL.md"

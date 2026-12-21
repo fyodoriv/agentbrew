@@ -118,7 +118,9 @@ def inspect_command(words, cwd, mode):
 def limits_paths(path):
     """True when a git add pathspec names less than the whole work tree."""
     # Magic pathspecs such as ":!x" or ":(top)" can still match everything.
-    if path.startswith(":"):
+    # The hook expands no variables, "~" or substitutions, and an absolute
+    # path may be the work tree itself, so none of these name a narrower target.
+    if path.startswith((":", "~", "/")) or "$" in path or "`" in path:
         return False
     path = os.path.normpath(path)
     return bool(re.search(r"[^*?./\[\]]", path))

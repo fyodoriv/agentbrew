@@ -371,6 +371,14 @@ export interface AgentBrewState {
    *     `agentbrew config set hookDispatcher off`.
    */
   hookDispatcher?: "on" | "off";
+  /** Claude model and effort for workers that plan, review and merge. See `src/settings.ts`. */
+  plannerModel?: string;
+  plannerEffort?: "low" | "medium" | "high" | "xhigh" | "max";
+  /** Claude model and effort for workers that write code. */
+  implementerModel?: string;
+  implementerEffort?: "low" | "medium" | "high" | "xhigh" | "max";
+  /** Comma-separated agent ids that write code, in order. */
+  implementerAgents?: string;
   /**
    * Default model id deployed to every detected agent that declares a
    * `modelConfig` surface in agents.yaml (see `src/sync/model-sync.ts`).

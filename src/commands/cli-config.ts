@@ -20,7 +20,9 @@ export function showConfig(options: { json?: boolean } = {}): void {
 
 function printRow(row: SettingRow, width: number): void {
   const source = row.source === "default" ? chalk.dim("(default)") : chalk.cyan("(state.yaml)");
-  console.log(`  ${row.key.padEnd(width)}  ${chalk.bold(row.value)} ${source}  ${chalk.dim(row.allowed.join(" | "))}`);
+  console.log(
+    `  ${row.key.padEnd(width)}  ${chalk.bold(row.value)} ${source}  ${chalk.dim(row.example ? `e.g. ${row.example}` : row.allowed.join(" | "))}`,
+  );
   console.log(chalk.dim(`  ${"".padEnd(width)}  ${row.help}`));
 }
 

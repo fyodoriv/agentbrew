@@ -41,6 +41,8 @@ interface Scenario {
    * `none` sets neither.
    */
   resolved?: "path" | "cli-command" | "none";
+  /** Rows the fake agentbrew returns; unset means the defaults, `null` means no agentbrew. */
+  settings?: { key: string; value: string }[] | null;
 }
 
 const FAKE_CLI = `#!/bin/sh\nfor a in "$@"; do printf '%s\\n' "$a"; done >> "$FAKE_LOG"\necho '<<end>>' >> "$FAKE_LOG"\n[ "\${ORCA_FAKE_FAIL:-0}" = 1 ] && exit 1\nexit 0\n`;
@@ -74,6 +76,14 @@ function runWithFakeOrca(script: string, scenario: Scenario) {
   writeFileSync(decoy, FAKE_CLI.replaceAll("$FAKE_LOG", decoyLog));
   chmodSync(fake, 0o755);
   chmodSync(decoy, 0o755);
+  // Always a fake, so the host's own agentbrew settings never leak into a test.
+  const defaultsFile = resolve(ROOT, "skill-plugins/workflow/quota-sprint/scripts/model-defaults.json");
+  const defaults = Object.entries(JSON.parse(readFileSync(defaultsFile, "utf-8")) as Record<string, string>);
+  const settings =
+    scenario.settings === undefined ? defaults.map(([key, value]) => ({ key, value })) : scenario.settings;
+  const reply = settings ? `echo '${JSON.stringify({ settings })}'` : "exit 127";
+  writeFileSync(join(bin, "agentbrew"), `#!/bin/sh\n${reply}\n`);
+  chmodSync(join(bin, "agentbrew"), 0o755);
   const env: NodeJS.ProcessEnv = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null" };
   delete env.BASH_ENV;
   delete env.ENV;
@@ -95,6 +105,11 @@ function runWithFakeOrca(script: string, scenario: Scenario) {
     `brief=${dir}/brief.md`,
     `review_brief=${dir}/review.md`,
     `writer_worktree=${dir}/wt`,
+    `plan_brief=${dir}/plan.md`,
+    "worker_name=sample",
+    `model_defaults=${defaultsFile}`,
+    // Only the start blocks read the model variables.
+    /\$(planner|implementer)/.test(script) ? blocks.get("orca-models") : "",
     "",
   ].join("\n");
   const result = spawnSync("bash", ["-c", prelude + script], { cwd, env, encoding: "utf-8" });
@@ -249,8 +264,38 @@ describe("Orca workers by default (#1590)", () => {
 });
 
 describe("Orca route and start recipes (fake orca on PATH)", () => {
-  it("has the route and both start blocks", () => {
-    expect([...blocks.keys()].sort()).toEqual(["orca-route", "orca-start-reviewer", "orca-start-writer"]);
+  it("has the route, the model lookup and the start blocks", () => {
+    expect([...blocks.keys()].sort()).toEqual([
+      "orca-create-implementer",
+      "orca-models",
+      "orca-route",
+      "orca-start-planner",
+      "orca-start-reviewer",
+      "orca-start-writer",
+    ]);
+  });
+
+  it("passes the configured planner and implementer pairs to the workers", () => {
+    const settings = [
+      { key: "plannerModel", value: "planner-x" },
+      { key: "plannerEffort", value: "max" },
+      { key: "implementerModel", value: "implementer-y" },
+      { key: "implementerEffort", value: "low" },
+      { key: "implementerAgents", value: "claude" },
+    ];
+    const script = [blocks.get("orca-start-planner"), blocks.get("orca-create-implementer")].join("\n");
+    const run = runWithFakeOrca(`echo brief > "$brief"\n${script}`, { settings });
+    expect(run.status).toBe(0);
+    expect(run.stdout).not.toContain("default worker models");
+    expect(run.calls[0].join(" ")).toContain("--model planner-x --effort max");
+    expect(run.calls[1].join(" ")).toContain("--model implementer-y --effort low");
+  });
+
+  it("uses the default pairs and says so when agentbrew cannot answer", () => {
+    const run = runWithFakeOrca(blocks.get("orca-start-writer") ?? "", { settings: null });
+    expect(run.status).toBe(0);
+    expect(run.stdout.match(/using the default worker models/g)).toHaveLength(1);
+    expect(run.calls[0].join(" ")).toContain("--model claude-sonnet-5-6 --effort medium");
   });
 
   it("makes zero Orca calls without the session marker", () => {
@@ -291,7 +336,11 @@ describe("Orca route and start recipes (fake orca on PATH)", () => {
         "--worktree",
         "new-child",
         "--agent",
-        "codex",
+        "claude",
+        "--model",
+        "claude-sonnet-5-6",
+        "--effort",
+        "medium",
         "--spec-file",
         `${run.dir}/brief.md`,
         "--json",
@@ -304,7 +353,7 @@ describe("Orca route and start recipes (fake orca on PATH)", () => {
         "--worktree",
         `path:${run.dir}/wt`,
         "--agent",
-        "claude",
+        "codex",
         "--spec-file",
         `${run.dir}/review.md`,
         "--json",

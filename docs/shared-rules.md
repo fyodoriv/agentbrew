@@ -43,6 +43,7 @@ These apply to skills, chains, and wizards that perform work (real edits), not r
 - On a blocker (e.g. a dependency ticket or missing prerequisite), do not silently stop — ask the user what to do (proceed partially / stage scaffolding / skip / abort), in the same batch.
 - Label every step executed / dry-run (no side effects) / skipped (already done) in output and closeout.
 - A demo of a skill must exercise real behavior (real file edits), not a markdown stand-in.
+- **Worker models.** Planners plan, review and merge. Implementers write code. Both come from `agentbrew config`; never hand-write a model in a launch.
 
 ## User-private commands
 

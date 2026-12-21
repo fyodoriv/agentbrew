@@ -40,6 +40,23 @@ It prints the state, what needs you, and a `Next:` line with the exact command f
 
 `agentbrew config` shows each setting with its value and source; `agentbrew config set <key> <value>` checks a value and saves it. Agents find every other command with `agentbrew actions --json`: one list generated from the CLI, with each command's arguments and whether it needs the user's own terminal or a yes first. agentbrew has no UI of its own, so every action runs through the CLI and agents; `src/action-parity.test.ts` fails when a command misses the agent path.
 
+**Worker models.** One setting decides which model plans and which implements; agentbrew's skills read it at every worker start.
+
+```bash
+agentbrew config set plannerModel claude-opus-5-6
+agentbrew config set implementerModel claude-sonnet-5-6
+```
+
+| Key | Default | Value |
+|---|---|---|
+| `plannerModel` | `claude-opus-5-6` | a model id |
+| `plannerEffort` | `xhigh` | `low`, `medium`, `high`, `xhigh`, `max` |
+| `implementerModel` | `claude-sonnet-5-6` | a model id |
+| `implementerEffort` | `medium` | `low`, `medium`, `high`, `xhigh`, `max` |
+| `implementerAgents` | `claude,kimi,codex` | ordered agent ids, no spaces |
+
+The implementer model and effort apply to Claude. Kimi and Codex keep the model from their own config.
+
 **Who it is for:** developers who use more than one AI coding agent and want one place to manage skills, MCP servers, rules, and commands.
 **Documentation:** use the [ranked feature guide](docs/feature-guide.md) to choose what to enable. Find detailed instructions in the [documentation map](docs/README.md). Contributors and coding agents: start with [`AGENTS.md`](AGENTS.md).
 

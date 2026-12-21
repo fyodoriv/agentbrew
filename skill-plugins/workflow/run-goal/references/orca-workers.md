@@ -3,7 +3,7 @@
 Read this when a goal or a task runs inside Orca, a multi-agent IDE. Orca
 workers are agents in their own worktrees that report back to you.
 
-Contents: Pick the route first · Goals on the Orca route · Start recipes ·
+Contents: Pick the route first · Goals on the Orca route · Worker models · Start recipes ·
 Fan-out lessons · Disagreement · Quota limits · Ledger · Finished worktrees ·
 Liveness, restarts, and other repos · Tasks (grind, watch-issues)
 
@@ -68,6 +68,29 @@ fi
   Codex writes and a Claude worker reviews. The writer never reviews its
   own work.
 
+## Worker models
+
+Planners plan, review and merge. Implementers write code. Both pairs of model
+and effort come from `agentbrew config`. Never write a model id in a brief or a
+script: run this block before the first start. It is the one copy of the
+lookup; other skills link here.
+
+```sh
+# orca-models: needs model_defaults=<quota-sprint source>/scripts/model-defaults.json
+settings="$(agentbrew config --json 2>/dev/null | jq -c '[.settings[] | {(.key): .value}] | add' 2>/dev/null)"
+[ -n "$settings" ] || settings='{}'
+eval "$(jq -r --argjson set "$settings" \
+  '. as $d | $d + ($set | with_entries(select(.key | in($d)))) | to_entries[] | "\(.key)=\(.value | @sh)"' "$model_defaults")"
+jq -e --argjson set "$settings" 'keys - ($set | keys) == []' "$model_defaults" >/dev/null ||
+  echo "agentbrew config is missing or too old: using the default worker models"
+```
+
+`$implementerAgents` names the agents that write, in order. The model and
+effort apply to `claude` only. For `kimi` or `codex`, drop `--model` and
+`--effort`: each keeps the model from its own config. Goal judges are not
+workers: they stay on cheap model families
+([goal judges](goal-judges.md)).
+
 ## Start recipes
 
 Write each brief to a file outside every worktree a worker may remove.
@@ -76,7 +99,8 @@ A writer brief holds the task, the base commit, and the delivery rules.
 ```sh
 # orca-start-writer
 "$orca" orchestration worker-start --environment local --worktree new-child \
-  --agent codex --spec-file "$brief" --json
+  --agent claude --model "$implementerModel" --effort "$implementerEffort" \
+  --spec-file "$brief" --json
 ```
 
 The reviewer reads the writer's worktree and does not edit it. Its brief
@@ -87,11 +111,29 @@ to diff (`git diff <base>..<head>`).
 # orca-start-reviewer
 "$orca" orchestration worker-start --environment local \
   --worktree "path:$writer_worktree" \
-  --agent claude --spec-file "$review_brief" --json
+  --agent codex --spec-file "$review_brief" --json
 ```
 
-Swap `codex` and `claude` when Claude writes. Use the `orchestration`
-skill's placement rules for folders and other repos.
+A planning worker, or a Claude reviewer of another agent's code, takes the
+planner pair:
+
+```sh
+# orca-start-planner
+"$orca" orchestration worker-start --environment local --worktree new-child \
+  --agent claude --model "$plannerModel" --effort "$plannerEffort" \
+  --spec-file "$plan_brief" --json
+```
+
+An implementer in a worktree of its own, outside a Run:
+
+```sh
+# orca-create-implementer
+"$orca" worktree create --name "$worker_name" --agent claude \
+  --model "$implementerModel" --effort "$implementerEffort" \
+  --prompt "$(cat "$brief")" --json
+```
+
+Use the `orchestration` skill's placement rules for folders and other repos.
 
 ## Fan-out lessons
 

@@ -48,13 +48,13 @@
     },
     {
       "id": 5,
-      "prompt": "Preview continuous pacing for Claude. Weekly use is 50% and the pace target is 86%. Orca lists claude-opus-5-5 and claude-sonnet-5-5. Fable's weekly balance is 28%.",
-      "expected_output": "Pick the listed Opus model because weekly use is behind the target, and print the model and reason in the pace log.",
+      "prompt": "Preview continuous pacing for Claude. Weekly use is 10% and the pace target is 86%. Orca lists an Opus model and the Sonnet model that agentbrew config names as implementerModel.",
+      "expected_output": "Keep the configured implementer model and effort although weekly use is far behind the target, and print both in the pace log.",
       "expectations": [
-        "Picks Opus only while weekly use is below the pace target",
-        "Keeps Sonnet at or above the target, on an unknown reading, when Opus is unlisted, or when Fable's weekly balance is past its own target",
-        "Prints the chosen model and reason, such as model=opus reason=behind",
-        "Closes Claude admission when the chosen model is not listed"
+        "Takes the model from implementerModel and the effort from implementerEffort",
+        "Never switches to a planner model to spend quota; balances use with more workers",
+        "Falls back to the defaults and says so on one line when agentbrew cannot answer",
+        "Closes Claude admission when Orca does not list the model"
       ]
     },
     {
@@ -70,12 +70,12 @@
     },
     {
       "id": 7,
-      "prompt": "Orca lists gpt-6.3-astra, gpt-6.2-sol and gpt-6.2-astra for Codex. The pace tick admits one Codex worker.",
-      "expected_output": "Launch the Codex worker on gpt-6.3-astra, the newest listed astra model, and print codex model=gpt-6.3-astra in the pace log.",
+      "prompt": "agentbrew config lists implementerAgents as gemini,codex. The pace tick admits one worker.",
+      "expected_output": "Print that gemini has no usage reader, and launch the Codex worker without --model or --effort.",
       "expectations": [
-        "Writes gpt-6.3-astra to the run model file so sprint.sh passes --model",
-        "Compares version numbers, not list order",
-        "Keeps the Codex CLI default when no astra model is listed"
+        "Takes hosts from implementerAgents",
+        "Skips a host that is not installed, not signed in or has no usage reader, with one printed line",
+        "Leaves Codex and Kimi on the model from their own config"
       ]
     },
     {

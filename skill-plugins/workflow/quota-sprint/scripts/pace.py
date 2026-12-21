@@ -1,10 +1,12 @@
 """One coordinator per private sprint directory. Every create has a durable reservation."""
 
 import argparse
+import contextlib
 import fcntl
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import tempfile
@@ -74,21 +76,54 @@ def record(readings, now):
     write(path, "".join(f"{x}\n" for x in lines).encode())
 
 
-def lifecycle(run, action):
-    subprocess.run(
-        ["bash", str(SCRIPT), action],
+def lifecycle(run, action, timeout=180, grace=10):
+    """Run one sprint.sh action. A timeout sends SIGTERM first so its EXIT trap frees lock/."""
+    args = ["bash", str(SCRIPT), action]
+    proc = subprocess.Popen(
+        args,
         env=dict(os.environ, SPRINT_DIR=str(run), MAX_WORKERS="1"),
-        check=True,
-        timeout=180,
+        start_new_session=True,
     )
+    try:
+        code = proc.wait(timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+            proc.wait(grace)
+        except ProcessLookupError:
+            pass
+        except subprocess.TimeoutExpired:
+            # SIGKILL skips the trap. This call held the lock, so clear what it left.
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+            with contextlib.suppress(OSError):
+                (Path(run) / "lock").rmdir()
+        raise
+    if code:
+        raise subprocess.CalledProcessError(code, args)
+
+
+def contain(runs_, action, failed):
+    """Run an action for each run. One failing run is recorded and does not stop the rest."""
+    for run in runs_:
+        try:
+            lifecycle(run, action)
+        except (OSError, subprocess.SubprocessError) as error:
+            print(f"{action} failed for {run.name}: {error}")
+            failed.append(run.name)
 
 
 def schedule(mode):
     marker = STATE / "enabled"
     if mode == "off":
         marker.unlink(missing_ok=True)
-        for run in runs():
-            lifecycle(run, "pause")
+        failed = []
+        contain(runs(), "pause", failed)
+        if failed:
+            raise subprocess.SubprocessError(
+                f"sprint call failed for {', '.join(failed)}"
+            )
     command("agentbrew", "auto-sync", "quota-sprint", mode, str(STATE))
     if mode == "on":
         marker.touch()
@@ -110,6 +145,13 @@ def runs():
 
 
 def pace(dry, scheduled):
+    failed = []
+    pace_runs(dry, scheduled, failed)
+    if failed:
+        raise subprocess.SubprocessError(f"sprint call failed for {', '.join(failed)}")
+
+
+def pace_runs(dry, scheduled, failed):
     enabled = (STATE / "enabled").is_file()
     now = int(time.time())
     if not dry and not enabled:
@@ -122,13 +164,14 @@ def pace(dry, scheduled):
     )
     existing = runs()
     if not dry:
-        for run in existing:
-            if now >= int((run / "reset").read_text()) - 300:
-                lifecycle(run, "pause")
+        contain(
+            [r for r in existing if now >= int((r / "reset").read_text()) - 300],
+            "pause",
+            failed,
+        )
         if scheduled and now - previous.get("checked", 0) < 900:
             return
-        for run in existing:
-            lifecycle(run, "reap")
+        contain(existing, "reap", failed)
     config = DEFAULTS.copy()
     if (STATE / "settings.json").is_file():
         config.update(json.loads((STATE / "settings.json").read_text()))
@@ -174,6 +217,7 @@ def pace(dry, scheduled):
             r for r in readings["claude"] if r["window"] != "Fable weekly"
         ]
     if not dry:
+        unsafe_runs = []
         for run in existing:
             runhost = (
                 (run / "host").read_text().strip()
@@ -188,7 +232,8 @@ def pace(dry, scheduled):
                 or not (0 <= now - r["stamp"] <= 900)
                 for r in rows
             ):
-                lifecycle(run, "pause")
+                unsafe_runs.append(run)
+        contain(unsafe_runs, "pause", failed)
     tasks, waiting, green = work(config["repos"], config["draft_workflows"])
     try:
         queued, running = mac_queue()
@@ -300,11 +345,12 @@ def pace(dry, scheduled):
                     or hard_stop(r, active, now)
                     for r in rows
                 )
-                lifecycle(
-                    run,
+                contain(
+                    [run],
                     "pause"
                     if unsafe or now >= int((run / "reset").read_text()) - 300
                     else "tick",
+                    failed,
                 )
     if not dry:
         write(STATE / "samples.json", json.dumps(samples).encode())

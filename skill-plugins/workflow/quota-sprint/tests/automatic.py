@@ -42,6 +42,7 @@ class Admission(unittest.TestCase):
         self.waiting = self.green = 0
         self.prior = {}
         self.models = ["claude-opus-5-5", "claude-sonnet-5-5"]
+        self.lifecycle_effect = None
 
     def check(self, dry=True):
         (self.root / "settings.json").write_text(json.dumps(self.conf))
@@ -75,9 +76,12 @@ class Admission(unittest.TestCase):
             ),
             patch.object(pace, "orca_accounts", return_value={}),
             patch.object(pace, "read", return_value=self.rows),
-            patch.object(pace, "lifecycle") as launch,
+            patch.object(
+                pace, "lifecycle", side_effect=self.lifecycle_effect
+            ) as launch,
             contextlib.redirect_stdout(output),
         ):
+            self.launch = launch
             pace.pace(dry, False)
             if dry or not (self.root / "enabled").exists():
                 launch.assert_not_called()
@@ -101,6 +105,29 @@ class Admission(unittest.TestCase):
         self.assertEqual(self.actions, ["launch"])
         self.assertEqual((runs / "sample@repo-2" / "queue").read_text(), "sample/repo\trepo\t2\n")
         self.assertEqual((worker / "reaped").read_text(), "finished")
+
+    def due_run(self, name):
+        run = self.root / "runs" / name
+        (run / "workers" / name).mkdir(parents=True)
+        (run / "reset").write_text(str(NOW))
+        (run / "queue").write_text("")
+        return run
+
+    def test_failed_pause_for_one_run_does_not_stop_the_others(self):
+        # #1879: a run whose sprint call fails must not skip later runs.
+        (self.root / "enabled").touch()
+        self.tasks = []
+        a, b = self.due_run("sample@repo-1"), self.due_run("sample@repo-2")
+
+        def effect(run, action):
+            if run == a:
+                raise pace.subprocess.CalledProcessError(1, "sprint.sh")
+
+        self.lifecycle_effect = effect
+        with self.assertRaises(pace.subprocess.SubprocessError):
+            self.check(False)
+        self.assertIn(("pause", b), [(x.args[1], x.args[0]) for x in self.launch.call_args_list])
+        self.assertIn(("reap", b), [(x.args[1], x.args[0]) for x in self.launch.call_args_list])
 
     def test_usage_history_keeps_35_days_of_known_readings(self):
         # #2027: weekly model reports need a meter reading for every hour.
@@ -458,6 +485,29 @@ class Readers(unittest.TestCase):
                 )
             )
             self.assertEqual([r["used"] for r in usage.codex()], [23, 30])
+
+
+class TimedOutSprintCall(unittest.TestCase):
+    def test_timeout_releases_the_sprint_lock(self):
+        # #1879: SIGKILL skipped the EXIT trap, so lock/ blocked every later call.
+        with tempfile.TemporaryDirectory() as tmp:
+            temp = Path(tmp)
+            (temp / "bin").mkdir()
+            slow = temp / "bin" / "orca"
+            slow.write_text("#!/usr/bin/env bash\nexec sleep 30\n")
+            slow.chmod(0o755)
+            run = temp / "run"
+            run.mkdir()
+            (run / "reset").write_text(str(NOW + 9999))
+            env = dict(os.environ, PATH=f"{temp / 'bin'}:{os.environ['PATH']}")
+            # The host BASH_ENV can shim timeout and hide the stub's delay.
+            env = {k: v for k, v in env.items() if k not in ("BASH_ENV", "ENV")}
+            for _ in range(2):
+                with patch.dict(os.environ, env, clear=True), self.assertRaises(
+                    pace.subprocess.TimeoutExpired
+                ):
+                    pace.lifecycle(run, "pause", timeout=2)
+                self.assertFalse((run / "lock").exists())
 
 
 if __name__ == "__main__":

@@ -86,6 +86,62 @@ describe("prepareMemoryForMcpSync", () => {
     expect(waitUntilHealthy).toHaveBeenCalledTimes(1);
   });
 
+  describe("after an upgrade restart", () => {
+    const upgraded = {
+      launchAgentSupported: () => true,
+      installLaunchAgents: () => ({ installed: true, changed: true, upgradeBackup: "/backups/pre-upgrade.plist" }),
+      waitUntilHealthy: vi.fn(async () => true),
+    };
+
+    it("returns no warning when the upgraded job serves a bootstrap profile", async () => {
+      const bootstrapProbe = vi.fn(async () => ({ ok: true }) as const);
+      await expect(prepareMemoryForMcpSync(state(true), { ...upgraded, bootstrapProbe })).resolves.toBeUndefined();
+      expect(bootstrapProbe).toHaveBeenCalledTimes(1);
+    });
+
+    it("bounds each probe request to 15 s", async () => {
+      const bootstrapProbe = vi.fn(async (_options: { timeoutMs: number }) => ({ ok: true }) as const);
+      await prepareMemoryForMcpSync(state(true), { ...upgraded, bootstrapProbe });
+      expect(bootstrapProbe).toHaveBeenCalledWith({ timeoutMs: 15_000 });
+    });
+
+    it("keeps the upgraded job and warns with the server error and the next step", async () => {
+      const kickstart = vi.fn();
+      const bootstrapProbe = vi.fn(async () => ({ ok: false, reason: "profile-failed" }) as const);
+      const warning = await prepareMemoryForMcpSync(state(true), {
+        ...upgraded,
+        kickstart,
+        bootstrapProbe,
+        bootstrapServerError: () => "Unknown format code 'f' for object of type 'str'",
+      });
+      expect(warning).toContain("Unknown format code 'f' for object of type 'str'");
+      expect(warning).toContain("agentbrew memory repair-confidence");
+      expect(warning).toContain("The job stays upgraded");
+      expect(kickstart).not.toHaveBeenCalled();
+    });
+
+    it("names the doctor as the next step when the cause is unknown", async () => {
+      const warning = await prepareMemoryForMcpSync(state(true), {
+        ...upgraded,
+        bootstrapProbe: async () => ({ ok: false, reason: "unavailable" }),
+      });
+      expect(warning).toContain("agentbrew memory doctor");
+    });
+
+    it("does not ask for a profile when no upgrade happened", async () => {
+      const bootstrapProbe = vi.fn(async () => ({ ok: false, reason: "profile-failed" }) as const);
+      await expect(
+        prepareMemoryForMcpSync(state(true), {
+          launchAgentSupported: () => true,
+          installLaunchAgents: () => ({ installed: true, changed: true }),
+          waitUntilHealthy: vi.fn(async () => true),
+          bootstrapProbe,
+        }),
+      ).resolves.toBeUndefined();
+      expect(bootstrapProbe).not.toHaveBeenCalled();
+    });
+  });
+
   it("fails when the shared endpoint remains unavailable", async () => {
     await expect(
       prepareMemoryForMcpSync(state(true), {

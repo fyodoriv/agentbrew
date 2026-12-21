@@ -133,7 +133,8 @@ if [ -n "$TRANSCRIPT" ] && [ -f "$TRANSCRIPT" ]; then
     length as $n
     | ([ range(0; $n) as $i | .[$i] | select(.type == "user") | .message.content | strings
        | select(test("^\\s*<command-name>/goal</command-name>"))
-       | select((capture("<command-args>(?<a>[\\s\\S]*?)</command-args>").a // "" | trim | ascii_downcase)
+       | select((capture("<command-args>(?<a>[\\s\\S]*?)</command-args>").a // ""
+                | gsub("^\\s+|\\s+$"; "") | ascii_downcase)
                 | IN("", "clear", "stop", "off", "reset", "none", "cancel") | not)
        | $i ] | last // -1) as $start
     | ([ range(0; $n) as $i | .[$i]

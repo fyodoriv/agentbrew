@@ -1,9 +1,9 @@
-import { readFileSync } from "node:fs";
-import { userInfo } from "node:os";
-import { join } from "node:path";
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir, userInfo } from "node:os";
+import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { installFakeLaunchctl } from "../test-utils/fake-launchctl.js";
-import { launchdTargetsThisHome, probeLaunchctl, runLaunchctl } from "./launchctl.js";
+import { launchdTargetsThisHome, ProbeTimeoutError, probeLaunchctl, runLaunchctl } from "./launchctl.js";
 
 let fake: ReturnType<typeof installFakeLaunchctl>;
 
@@ -42,6 +42,42 @@ describe("launchctl guard", () => {
     expect(launchdTargetsThisHome()).toBe(true);
     runLaunchctl(["load", "/nonexistent/real plist.plist"]);
     expect(fake.calls()).toEqual([["load", "/nonexistent/real plist.plist"]]);
+  });
+});
+
+/** A fake launchctl first on PATH that sleeps 2 s on the first call, or on every call. */
+function installSlowLaunchctl(always: boolean): () => void {
+  const dir = mkdtempSync(join(tmpdir(), "slow-launchctl-"));
+  const marker = join(dir, "first-call-done");
+  const script = join(dir, "launchctl");
+  const slow = always ? "exec sleep 2" : `[ -f '${marker}' ] || { : > '${marker}'; exec sleep 2; }`;
+  writeFileSync(script, `#!/bin/sh\n${slow}\nprintf 'job\\n'\nexit 0\n`);
+  chmodSync(script, 0o755);
+  const previousPath = process.env.PATH;
+  process.env.PATH = `${dir}${delimiter}${previousPath ?? ""}`;
+  return () => {
+    process.env.PATH = previousPath;
+  };
+}
+
+describe("launchctl probe timeout", () => {
+  it("retries a timed-out probe once with a longer limit", () => {
+    const restore = installSlowLaunchctl(false);
+    try {
+      expect(probeLaunchctl(["print", "gui/0/slow"], 300)).toEqual({ status: 0, stdout: "job\n" });
+    } finally {
+      restore();
+    }
+  });
+
+  it("names the timeout when the retry times out too", () => {
+    const restore = installSlowLaunchctl(true);
+    try {
+      expect(() => probeLaunchctl(["print", "gui/0/slow"], 100)).toThrow(ProbeTimeoutError);
+      expect(() => probeLaunchctl(["print", "gui/0/slow"], 100)).toThrow("launchctl timed out after 0.3 s");
+    } finally {
+      restore();
+    }
   });
 });
 

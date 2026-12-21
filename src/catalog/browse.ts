@@ -414,6 +414,17 @@ function printClaudePluginsSection(plugins: CatalogClaudePlugin[]): void {
   }
 }
 
+interface CatalogBrowseOptions {
+  skills?: boolean;
+  mcp?: boolean;
+  rules?: boolean;
+  cli?: boolean;
+  sources?: boolean;
+  search?: string;
+  format?: OutputFormat;
+  includeDeprecated?: boolean;
+}
+
 interface FilteredCatalogSections {
   builtinSkills: DisplaySkill[];
   sourceSkills: DisplaySkill[];
@@ -514,16 +525,7 @@ function printCatalogFooter(totalSources: number, totalSourceSkills: number): vo
   console.log();
 }
 
-export async function showCatalog(options: {
-  skills?: boolean;
-  mcp?: boolean;
-  rules?: boolean;
-  cli?: boolean;
-  sources?: boolean;
-  search?: string;
-  format?: OutputFormat;
-  includeDeprecated?: boolean;
-}): Promise<void> {
+export async function showCatalog(options: CatalogBrowseOptions): Promise<void> {
   const format = options.format ?? "text";
 
   if (format === "json" || format === "markdown") {

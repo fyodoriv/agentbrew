@@ -433,11 +433,27 @@ describe("hosted workflows", () => {
     expect(text).toContain("fork code never runs here");
   });
 
-  it("scopes both gate cache operations to the runner image version", () => {
+  it("restores the image-scoped cache on PRs and publishes unique snapshots only from main", () => {
     const text = workflows.find((workflow) => workflow.name === "ci.yml")?.text ?? "";
+    const { jobs } = load(text) as {
+      jobs: {
+        verify: { steps: { id?: string; name?: string; uses?: string; if?: string; with?: { key?: string } }[] };
+      };
+    };
+    const steps = jobs.verify.steps;
     expect(text).toContain('"$ImageOS" "$ImageVersion" "$RUNNER_ARCH" >> "$GITHUB_OUTPUT"');
-    expect(text).toContain("if: steps.gate-image.outputs.scope != ''");
-    expect(text).toContain("key: ${{ steps.gate-image.outputs.scope }}-");
+    const restore = steps.find((step) => step.id === "gate-cache");
+    expect(restore?.uses).toMatch(/^actions\/cache\/restore@/);
+    expect(restore?.if).toBe("steps.gate-image.outputs.scope != ''");
     expect(text).toContain("restore-keys: |\n            ${{ steps.gate-image.outputs.scope }}-");
+    const snapshot = steps.find((step) => step.id === "gate-snapshot");
+    expect(snapshot?.if).toContain("github.ref == 'refs/heads/main' && github.event_name != 'pull_request'");
+    const save = steps.find((step) => step.uses?.startsWith("actions/cache/save@"));
+    expect(save?.if).toContain("steps.gate-snapshot.outputs.digest != ''");
+    expect(save?.if).toContain("steps.gate-cache.outputs.cache-matched-key !=");
+    expect(save?.with?.key).toBe("${{ steps.gate-image.outputs.scope }}-${{ steps.gate-snapshot.outputs.digest }}");
+    expect(steps.filter((step) => step.uses?.startsWith("actions/cache@")).map((step) => step.name)).toEqual([
+      "Cache Playwright browsers",
+    ]);
   });
 });

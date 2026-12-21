@@ -22,3 +22,4 @@ H3	owner time on the tooling fleet: about 30 minutes a day (not job-search hours
 D9	npm: freeze agentbrew at 0.3.4; no npm publish from the release job; deprecate each npm package with a brew notice once brew install works (S09)	owner 2026-12-13	-	-
 first_rule_change	Owner merges the rollout date lock PR (#1684)	on trigger; becomes pending owner answer with a due date	on trigger	before the first M3 rule PR
 judge_gate_active	Owner merges the rollout date lock PR (#1682)	on trigger; becomes pending owner answer with a due date	on trigger	the day #1670 turns on
+D10	S22 and X02 to X04 require claude-code, codex, opencode, orca, kimi and openhands. The owner has never used aider. Keep its checks optional (#2320, #2155).	owner 2026-12-20	-	-

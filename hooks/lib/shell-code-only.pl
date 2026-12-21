@@ -43,7 +43,8 @@ sub pr_heredoc {
   my ($before) = substr($out, 0, $offset) =~ /([^;&|()\n]*)\z/;
   my ($after) = substr($out, $offset) =~ /\A([^;&|()\n]*)/;
   my $call = $before . $after;
-  return 0 unless $call =~ /\bgh\s+pr\s+(?:create|edit)\b/;
+  my $gflag = qr/(?:-R=?\s*[^\s;&|()]+|--[A-Za-z][A-Za-z-]*(?:=[^\s;&|()]+|\s+[^\s;&|()]+)?)/;
+  return 0 unless $call =~ /\bgh(?:\s+$gflag)*\s+pr(?:\s+$gflag)*\s+(?:create|edit)\b/;
   return $call =~ /\s(?:--body-file(?:=|\s+)|-F\s*)-(?=\s|<|$)/;
 }
 
@@ -139,15 +140,20 @@ if ($gh) {
   }
 } elsif (@ARGV && $ARGV[0] eq '--sleep-loop-signal') {
   # Same command-position heuristic as poll-loop-hint, not a shell grammar.
+  # A `sleep` counts only while a loop is open: each loop keyword opens one
+  # and each `done` closes the newest, so a sleep after the loop ends is not
+  # a sleep loop.
   $out =~ s/\n/;/g;
   my $position = qr/(?:^|[;&|({]|\s(?:do|then|else))\s*/;
-  if ($out =~ /${position}(?:until|while)\s.*${position}sleep(?:\s|;|$)/) {
-    print 'until-while-sleep-v1';
-  } elsif ($out =~ /${position}for\s.*${position}sleep(?:\s|;|$)/) {
-    print 'for-sleep-v1';
-  } else {
-    print 'not-observed-v1';
+  my @open;
+  my $signal = 'not-observed-v1';
+  while ($out =~ /${position}(?:(until|while|for)\s|(done)(?=[\s;&|)<>]|$)|(sleep)(?=\s|;|$))/g) {
+    if (defined $1) { push @open, $1; }
+    elsif (defined $2) { pop @open; }
+    elsif (grep { $_ ne 'for' } @open) { $signal = 'until-while-sleep-v1'; last; }
+    elsif (@open) { $signal = 'for-sleep-v1'; }
   }
+  print $signal;
 } else {
   print $out;
 }

@@ -11,9 +11,7 @@
 # exits 0; the violation cases additionally assert the warn message
 # reached stderr, proving the verdict path genuinely fired.
 #
-# Note: the attribution regex anchors `^Co-Authored-By:` / `^Generated
-# with` to the start of a line, so violation messages use a real `\n`
-# (single backslash-n in the JSON) to place the trailer at line start.
+# Multiline fixtures use JSON escapes to place the trailer at line start.
 
 set -uo pipefail
 
@@ -48,8 +46,9 @@ assert_stderr_contains() {
 
 # Test 1: git commit -m with Co-Authored-By: Claude trailer → warn (exit 0 + stderr)
 TEST1_INPUT='{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git commit -m \"fix the bug\n\nCo-Authored-By: Claude <noreply@anthropic.com>\""}}'
-TEST1_EXIT=$(echo "$TEST1_INPUT" | bash "$SCRIPT" 2>/dev/null; echo $?)
-TEST1_EXIT=$(echo "$TEST1_EXIT" | tail -1)
+TEST1_OUT=$(bash "$SCRIPT" <<<"$TEST1_INPUT" 2>/dev/null)
+TEST1_EXIT=$?
+jq -se --arg event PreToolUse -f "${SCRIPT%/*}/../../scripts/assert-warning-context.jq" <<<"$TEST1_OUT" >/dev/null || exit 1
 assert_exit_code "Test 1 (Co-Authored-By: Claude) exit" 0 "$TEST1_EXIT"
 TEST1_STDERR=$(echo "$TEST1_INPUT" | bash "$SCRIPT" 2>&1 1>/dev/null)
 assert_stderr_contains "Test 1 (Co-Authored-By: Claude) warn fired" "foreign agent attribution" "$TEST1_STDERR"
@@ -106,6 +105,34 @@ TEST8_INPUT='{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"c
 TEST8_EXIT=$(MINSKY_PIPELINE=1 bash -c "echo '$TEST8_INPUT' | bash '$SCRIPT' 2>/dev/null; echo \$?")
 TEST8_EXIT=$(echo "$TEST8_EXIT" | tail -1)
 assert_exit_code "Test 8 (MINSKY_PIPELINE bypass allows)" 0 "$TEST8_EXIT"
+
+assert_commit_decision() {
+  local label="$1" expected="$2" command="$3"
+  local fixture decision_log stderr rc=0
+  decision_log=$(mktemp)
+  fixture=$(jq -cn --arg command "$command" \
+    '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$command}}')
+  stderr=$(HOOK_DECISIONS_LOG="$decision_log" bash "$SCRIPT" 2>&1 <<<"$fixture") || rc=$?
+  assert_exit_code "$label exit" 0 "$rc"
+  assert_exit_code "$label decision" "$expected" "$(jq -r '.decision' "$decision_log")"
+  if [ "$expected" = warn ]; then
+    assert_stderr_contains "$label warning" "foreign agent attribution" "$stderr"
+  fi
+  rm -f "$decision_log"
+}
+
+assert_commit_decision "second -m" warn \
+  'git commit -m "feat: x" -m "Co-Authored-By: Claude <noreply@anthropic.com>"'
+assert_commit_decision "long message option" warn \
+  "git commit -m 'feat: x' --message='Generated with [Claude Code](https://claude.com/claude-code)'"
+assert_commit_decision "attached short message option" warn \
+  "git commit -m 'feat: x' -m'Co-Authored-By: Claude <noreply@anthropic.com>'"
+assert_commit_decision "quoted subject mention" allow \
+  "git commit -m 'docs: explain -m \"Co-Authored-By: Claude <noreply@anthropic.com>\"'"
+assert_commit_decision "human coauthor" allow \
+  'git commit -m "feat: x" -m "Co-Authored-By: Alex <alex@example.com>"'
+assert_commit_decision "path after option delimiter" allow \
+  'git commit -m "feat: x" -- -m "Co-Authored-By: Claude <noreply@anthropic.com>"'
 
 # Tests 9-11: the shared strip library (hooks/lib/strip-agent-attribution.sh)
 # keeps git trailers last. git reads trailers only from the last paragraph.

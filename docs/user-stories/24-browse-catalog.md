@@ -14,6 +14,7 @@ agentbrew catalog --search review         # keyword search across names + descri
 agentbrew catalog --skills                # skills only
 agentbrew catalog --mcp                   # MCP servers only
 agentbrew catalog --rules                 # rule sets only
+agentbrew catalog --cli                   # CLI tools only
 agentbrew catalog --sources               # skill source repos only
 agentbrew catalog show <name>             # full details for one item
 agentbrew catalog --json                  # machine-readable, for scripts
@@ -66,7 +67,9 @@ Skills:
 MCP servers: (no matches)
 ```
 
-Narrow by type with `--skills`, `--mcp`, `--rules`, or `--sources` — combine with `--search` for targeted lookups.
+Combine `--search` with a type flag such as `--skills`, `--mcp`, `--rules`, `--cli`, or `--sources`.
+For example, `agentbrew catalog --cli --search review` searches CLI tools.
+The terminal prints `No results` if no CLI tool matches. When you combine `--sources` with `--search`, the sources footer counts only the matching registry and personal sources; without `--search`, it reports the full totals.
 
 ## See full details for a single item
 

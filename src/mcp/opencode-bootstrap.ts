@@ -9,7 +9,7 @@ import { readOpencodeMajor } from "../core/opencode-version.js";
 import { BACKUPS_DIR } from "../paths.js";
 import { buildLaunchAgentPath, LAUNCHAGENT_LANG } from "../sync/scheduler-paths.js";
 import { expandHome } from "../utils.js";
-import { readMcpJson, writeMcpJson } from "./mcp.js";
+import { readMcpJsonStrict, writeMcpJson } from "./mcp.js";
 import { AGENTBREW_OLLAMA_LABEL, deferToOllamaApp, ollamaAppOwnsStartup } from "./ollama-app-owner.js";
 
 const OPENCODE_CONFIG = "~/.config/opencode/opencode.json";
@@ -458,9 +458,7 @@ function detectOpencodeMajor(): 1 | 2 {
  *  Exported for the source-driven config-write harness. */
 export function writeOpencodeProviderConfig(model: string, contextTokens = 40960): void {
   const configPath = expandHome(OPENCODE_CONFIG);
-  mkdirSync(expandHome("~/.config/opencode"), { recursive: true });
-
-  const config = readMcpJson(configPath) as Record<string, unknown>;
+  const config = readMcpJsonStrict(configPath);
   writeMcpJson(configPath, buildOpencodeProviderConfig(config, model, detectOpencodeMajor(), contextTokens));
 }
 

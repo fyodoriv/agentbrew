@@ -3,6 +3,7 @@ import { createTestContext } from "../core/context.js";
 import type { Manifest } from "../manifest.js";
 import { makeMcpAgentDef } from "../test-utils/mcp-fixtures.js";
 import type { AgentBrewState, McpServer } from "../types.js";
+import { expandHome } from "../utils.js";
 
 vi.mock("node:fs", () => ({
   existsSync: vi.fn(),
@@ -58,6 +59,7 @@ vi.mock("./mcp-delegate.js", () => ({
   })),
   delegateMcpNew: vi.fn(() => ({ ok: false })),
   isMcpmAvailable: vi.fn(() => true),
+  listMcpmServerNames: vi.fn(() => new Set()),
   mcpServerConfigEquals: vi.fn((left, right) => JSON.stringify(left) === JSON.stringify(right)),
   readMcpmServer: vi.fn(() => undefined),
 }));
@@ -68,6 +70,7 @@ import { sync as writeFileSync } from "write-file-atomic";
 import { discoverUnmanagedServers } from "../import.js";
 import * as adapters from "../mcp/adapters.js";
 import { JsonAdapter } from "../mcp/adapters.js";
+import { prepareMemoryForMcpSync } from "../memory/sync-hooks.js";
 import { loadState, saveState } from "../state.js";
 import {
   delegateMcpClientEdit,
@@ -164,6 +167,23 @@ describe("syncMcpServers", () => {
     expect(save).toHaveBeenCalledTimes(1);
   });
 
+  it("records a memory failure as a sync error after the fan-out, even in quiet mode", async () => {
+    const state: AgentBrewState = {
+      agents: [],
+      sources: [],
+      mcpServers: [],
+      memory: { enabled: true },
+      catalogVersion: "0.1.0",
+    };
+    const ctx = createTestContext(state);
+    vi.mocked(prepareMemoryForMcpSync).mockRejectedValueOnce(new Error("launchctl timed out after 15 s"));
+
+    await expect(syncMcpServers({ quiet: true }, ctx)).rejects.toThrow(
+      "Memory sync skipped: launchctl timed out after 15 s",
+    );
+    expect(isMcpmAvailable).toHaveBeenCalled();
+  });
+
   it("keeps the managed loopback memory transport reachable by every primary agent", () => {
     const primary = ["claude-code", "kiro", "codex"].map((name) => makeMcpAgentDef(name));
     const memory = makeServer({ name: "memory", command: "", args: [], url: "http://127.0.0.1:18765/mcp" });
@@ -185,6 +205,50 @@ describe("syncMcpServers", () => {
 
     await syncMcpServers();
     expect(mockWriteFileSync).toHaveBeenCalled();
+  });
+});
+
+describe("syncMcpServers post-sync ownership", () => {
+  it.each([false, true])("keeps user MCP entries with prune=%s", async (prune) => {
+    const missingScript = "/missing/project/dist/index.js";
+    const userEntries = {
+      "ask-human": { command: "node", args: ["ask.js"] },
+      mydev: { command: "node", args: [missingScript] },
+    };
+    const project = "/fixture/project";
+    const retired = { command: "/missing/retired-mcp" };
+    const staleJira = { command: "node", args: ["jira.js"] };
+    let config = {
+      mcpServers: { ...userEntries, "jira-mcp": staleJira },
+      projects: { [project]: { mcpServers: { retired, mydev: userEntries.mydev } } },
+    };
+    mockLoadState.mockReturnValue({
+      agents: [],
+      sources: [],
+      mcpServers: [makeServer({ name: "composio" })],
+      catalogVersion: "0.1.0",
+    });
+    const isClaudeConfig = (path: unknown) => String(path).endsWith("/.claude.json");
+    const manifest: Manifest = { hashes: {}, managedMcpServers: ["retired", "jira-mcp"] };
+
+    await mockExistsSync.withImplementation(isClaudeConfig, () =>
+      mockReadFileSync.withImplementation(
+        (path) => (isClaudeConfig(path) ? JSON.stringify(config) : "{}"),
+        () =>
+          mockWriteFileSync.withImplementation(
+            (path, data) => {
+              if (isClaudeConfig(path)) config = JSON.parse(String(data));
+            },
+            () => syncMcpServers({ prune }, { manifest }),
+          ),
+      ),
+    );
+
+    expect.soft(config.mcpServers).toEqual(prune ? userEntries : { ...userEntries, "jira-mcp": staleJira });
+    expect
+      .soft(config.projects[project].mcpServers)
+      .toEqual(prune ? { mydev: userEntries.mydev } : { retired, mydev: userEntries.mydev });
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining(missingScript));
   });
 });
 
@@ -1731,31 +1795,49 @@ describe("syncMcpServers — amp carve-out (`amp.mcpServers` flat dotted key)", 
   });
 });
 
-describe("syncMcpServers — copilot carve-out (VS Code settings.json)", () => {
-  it("writes to VS Code settings.json with default `mcpServers` key", async () => {
+describe("syncMcpServers — Copilot in VS Code", () => {
+  it("syncs stdio and HTTP servers to mcp.json and preserves commented settings", async () => {
+    const agent = makeMcpAgentDef("copilot");
+    const configDir = expandHome(
+      process.platform === "darwin" ? "~/Library/Application Support/Code/User" : "~/.config/Code/User",
+    );
+    const settingsPath = `${configDir}/settings.json`;
+    const mcpPath = `${configDir}/mcp.json`;
+    const settings = '{\n  // Keep my editor preferences.\n  "editor.tabSize": 4\n}\n';
+    const mcp = {
+      inputs: [{ id: "local-input", type: "promptString", description: "Local input" }],
+      servers: { personal: { type: "stdio", command: "personal-mcp" } },
+    };
+    const files = new Map([
+      [settingsPath, settings],
+      [mcpPath, JSON.stringify(mcp)],
+    ]);
     mockLoadState.mockReturnValue({
-      agents: [makeMcpAgentDef("copilot")],
+      agents: [agent],
       sources: [],
-      mcpServers: [makeServer({ name: "copilot-srv" })],
+      mcpServers: [
+        makeServer({ name: "local-fixture", env: { FIXTURE_TOKEN: "${EXAMPLE_TOKEN}" } }),
+        makeServer({ name: "remote-fixture", url: "https://example.com/mcp", env: {} }),
+      ],
       catalogVersion: "0.1.0",
     });
     mockExistsSync.mockReturnValue(true);
-    mockReadFileSync.mockReturnValue("{}");
-    mockWriteFileSync.mockImplementation(() => {});
+    mockReadFileSync.mockImplementation((path) => files.get(String(path)) ?? "{}");
+    mockWriteFileSync.mockImplementation((path, body) => {
+      files.set(String(path), String(body));
+    });
 
     await syncMcpServers();
 
-    const writes = mockWriteFileSync.mock.calls.map((c) => ({
-      path: String(c[0]),
-      body: String(c[1]),
-    }));
-    // mcpConfig resolves to ~/Library/Application Support/Code/User/settings.json
-    // on darwin or ~/.config/Code/User/settings.json on Linux.
-    const copilotWrite = writes.find((w) => w.path.includes("Code/User/settings.json"));
-    expect(copilotWrite).toBeDefined();
-    const parsed = JSON.parse(copilotWrite!.body);
-    expect(parsed.mcpServers?.["copilot-srv"]).toBeDefined();
-    expect(parsed.mcpServers?.["copilot-srv"]?.command).toBe("npx");
+    expect(files.get(settingsPath)).toBe(settings);
+    expect(JSON.parse(files.get(mcpPath)!)).toMatchObject({
+      inputs: mcp.inputs,
+      servers: {
+        personal: mcp.servers.personal,
+        "local-fixture": { type: "stdio", command: "npx", env: { FIXTURE_TOKEN: "${env:EXAMPLE_TOKEN}" } },
+        "remote-fixture": { type: "http", url: "https://example.com/mcp" },
+      },
+    });
   });
 });
 

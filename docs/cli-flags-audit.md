@@ -35,6 +35,7 @@ Decision record: [`decisions/adopt-rule-16-default-by-default.md`](decisions/ado
 | `--command` | knob | Supplies the server command; input, not behavior. |
 | `--commit` | knob | Supplies the repository and commit checked by the assessment. The recorder cannot infer them. |
 | `--confirm` | disruptive | Deletes memory; deletion must never be the default. |
+| `--confirm-git-stopped` | disruptive | Releases a stale source lease. The caller must first check that Git processes for the checkout have stopped. |
 | `--days` | knob | Time window for a report; the value is the knob. |
 | `--deep` | disruptive | Installs and calls each MCP server; too slow and side-effecting for every probe. |
 | `--discover` | debug | Prints user-added MCP servers found in agent configs; extra output for debugging. |

@@ -11,6 +11,7 @@ import type { Logger } from "../core/logger.js";
 import { logSkipped } from "../core/logger.js";
 import { findAgentbrewRepoRoot } from "../core/repo-root.js";
 import { defaultDeployDir, deployHookScripts } from "../hooks/deploy.js";
+import { dispatcherEnabled, withDispatcher } from "../hooks/dispatch.js";
 import { loadManagedHooksFromManifest } from "../hooks/manifest.js";
 import { withNativeEntryPoint } from "../hooks/native-entry.js";
 import { defaultSourceRepoCandidates, staleRuntimeWarning } from "../hooks/stale-runtime.js";
@@ -598,7 +599,12 @@ function syncSingleTarget(
   dryRun: boolean,
   orcaNotes?: OrcaNotes,
 ): { actions: HooksDiffAction[]; managedKeys: string[]; managedIds: string[] } {
-  const targetHooks = withNativeEntryPoint(target.agentName, filterHooksForTarget(hooks, target.agentName));
+  const targetHooks = withNativeEntryPoint(
+    target.agentName,
+    withDispatcher(target.agentName, filterHooksForTarget(hooks, target.agentName), {
+      enabled: dispatcherEnabled(process.env, loadState()),
+    }),
+  );
   const desiredConfig = toClaudeHooksConfig(targetHooks);
   const previousManagedKeys = previousManagedKeysForTarget(manifest, target);
   const managedKeys = managedKeysForConfig(desiredConfig);

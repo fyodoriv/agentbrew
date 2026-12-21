@@ -79,6 +79,17 @@ hooks:
     agents: ["claude-code"]
     defaultEnabled: false  # PreToolUse:Bash hooks are opt-in; enable via the overlay `enabled:`
 
+  - id: banned-items
+    description: Block owner-denied installs, API endpoints, config entries, and unsafe desktop commands
+    event: PreToolUse
+    matcher: Bash|Write|Edit
+    script: checks/banned-items.sh
+    tier: deterministic
+    verdict: block
+    sourceRule: 'Owner audit (https://github.com/fyodoriv/agentbrew/issues/1388)'
+    agents: ["claude-code"]
+    defaultEnabled: false
+
   - id: start-refused-caught
     description: After a start, stop the agent when the output says it was refused (lock held, already running)
     event: PostToolUse

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -141,6 +141,8 @@ describe("quotaSchedule", () => {
     const [stamp] = readdirSync(backupRoot());
     const backup = join(backupRoot(), stamp, LEGACY_QUOTA_PLIST);
     expect(readFileSync(backup)).toEqual(before);
+    expect(statSync(join(backupRoot(), stamp)).mode & 0o777).toBe(0o700);
+    expect(statSync(backup).mode & 0o777).toBe(0o600);
     expect(receipt).toHaveBeenCalledWith(`Removed legacy quota plist. Backup: ${backup}`);
   });
 

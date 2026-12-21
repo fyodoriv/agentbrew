@@ -112,6 +112,9 @@ class ForegroundWatch(unittest.TestCase):
         backup, = (self.root / ".local/state/agentbrew/backups").iterdir()
         self.assertEqual((backup / marker.name).read_bytes(), marker_bytes)
         self.assertEqual((backup / legacy.name).read_bytes(), legacy_bytes)
+        self.assertEqual(backup.stat().st_mode & 0o777, 0o700)
+        self.assertEqual((backup / marker.name).stat().st_mode & 0o777, 0o600)
+        self.assertEqual((backup / legacy.name).stat().st_mode & 0o777, 0o600)
 
     def test_schedule_off_keeps_marker_when_copy_fails(self):
         marker = self.root / "enabled"
@@ -130,16 +133,23 @@ class ForegroundWatch(unittest.TestCase):
         command.assert_not_called()
 
     def test_schedule_off_shows_the_removal_error(self):
-        (self.root / "enabled").touch()
-        error = subprocess.CalledProcessError(1, ["agentbrew"], stderr="launchd denied bootout\n")
-        with (
-            patch.object(pace.Path, "home", return_value=self.root),
-            patch.object(pace, "legacy_schedule_loaded", return_value=False),
-            patch.object(pace, "pause_remaining_runs", side_effect=RuntimeError("Orca timed out")),
-            patch.object(pace, "command", side_effect=error),
-            self.assertRaisesRegex(RuntimeError, r"Orca timed out\n.*launchd denied bootout"),
+        for error, detail in (
+            (subprocess.CalledProcessError(1, ["agentbrew"], stderr="launchd denied bootout\n"), "launchd denied bootout"),
+            (subprocess.TimeoutExpired(["agentbrew"], 100, stderr=b"launchd timed out\xff\n"), "launchd timed out\ufffd"),
         ):
-            pace.schedule_off()
+            with self.subTest(error=type(error).__name__):
+                (self.root / "enabled").touch()
+                with (
+                    patch.object(pace.Path, "home", return_value=self.root),
+                    patch.object(pace, "legacy_schedule_loaded", return_value=False),
+                    patch.object(pace, "pause_remaining_runs", side_effect=RuntimeError("Orca timed out")),
+                    patch.object(pace, "command", side_effect=error),
+                    self.assertRaises(RuntimeError) as raised,
+                ):
+                    pace.schedule_off()
+                self.assertEqual(
+                    str(raised.exception), f"Orca timed out\nCould not remove the legacy quota schedule: {detail}"
+                )
 
     def test_schedule_off_removes_timer_after_failed_checkpoint(self):
         (self.root / "enabled").touch()
@@ -255,7 +265,7 @@ class ForegroundWatch(unittest.TestCase):
         for args, reason in (
             (["schedule", "on"], "only schedule off"),
             (["watch", "--scheduled"], "watch accepts only --max-minutes"),
-            (["watch", "--max-minutes", "0"], "positive number of minutes"),
+            (["watch", "--max-minutes", "0"], "1 to 1440 minutes"),
             (["watch"], "watch requires a foreground terminal"),
         ):
             with self.subTest(args=args):
@@ -268,6 +278,24 @@ class ForegroundWatch(unittest.TestCase):
                 )
                 self.assertEqual(proc.returncode, 2, proc.stderr)
                 self.assertIn(reason, proc.stderr)
+
+    def test_watch_accepts_at_most_1440_minutes(self):
+        with (
+            patch.object(pace.os, "umask"),
+            patch.object(pace, "watch") as watch,
+            patch.object(sys, "argv", ["pace.py", "watch", "--max-minutes", "1440"]),
+        ):
+            pace.main()
+            watch.assert_called_once_with(1440)
+            watch.reset_mock()
+            with (
+                patch.object(sys, "argv", ["pace.py", "watch", "--max-minutes", "1441"]),
+                contextlib.redirect_stderr(io.StringIO()),
+                self.assertRaises(SystemExit) as raised,
+            ):
+                pace.main()
+            self.assertEqual(raised.exception.code, 2)
+            watch.assert_not_called()
 
     def test_watch_rejects_an_unbounded_background_terminal_job(self):
         stderr = io.StringIO()

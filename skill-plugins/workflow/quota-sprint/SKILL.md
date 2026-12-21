@@ -24,8 +24,8 @@ minutes. Press Ctrl-C to close admission and request checkpoints for remaining
 workers. Verify each worker stopped before closing out its work. After a force
 kill or power loss, reopen the sprint and inspect the saved runs.
 Agents never background `watch`. For a foreground run without a terminal, pass
-`watch --max-minutes N` to close admission at the limit. Allow time for the last
-probe and checkpoint requests to finish.
+`watch --max-minutes N` to close admission at the limit. Use 1 to 1,440 minutes.
+Allow time for the last probe and checkpoint requests to finish.
 
 An old macOS timer continues until you explicitly retire it. Confirm no sprint
 workers are still running, then run `bash "$sprint" schedule off` with the old

@@ -44,6 +44,7 @@ DEFAULTS = dict(
         "fyodoriv/cashcast": "fc1b7fa949db3e1a18a6d4830a538a549fcb0799",
     },
 )
+MAX_WATCH_MINUTES = 1440
 
 
 def write(path, data):
@@ -139,14 +140,17 @@ def schedule_off():
     backup_root.mkdir(mode=0o700, parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     backup = Path(tempfile.mkdtemp(prefix=f"{stamp}-quota-sprint-", dir=backup_root))
+    backup.chmod(0o700)
     had_plist = plist.exists()
     had_marker = marker.exists()
     # An older installed CLI may remove the plist without making its own backup.
     if had_plist:
         shutil.copyfile(plist, backup / plist.name)
+        (backup / plist.name).chmod(0o600)
         print(f"Backed up legacy plist to {backup / plist.name}")
     if had_marker:
         shutil.copyfile(marker, backup / marker.name)
+        (backup / marker.name).chmod(0o600)
         marker.unlink()
         print(f"Removed enabled marker. Backup: {backup / marker.name}")
 
@@ -167,8 +171,10 @@ def schedule_off():
                 print(f"Removed legacy quota plist. Backup: {backup / plist.name}")
             print("No legacy quota job is loaded.")
         except (RuntimeError, OSError, subprocess.SubprocessError) as error:
-            detail = getattr(error, "stderr", None) or str(error)
-            message = f"Could not remove the legacy quota schedule: {detail.strip()}"
+            detail = getattr(error, "stderr", None)
+            if isinstance(detail, bytes):
+                detail = detail.decode(errors="replace")
+            message = f"Could not remove the legacy quota schedule: {(detail or '').strip() or error}"
             if checkpoint_error:
                 message = f"{checkpoint_error}\n{message}"
             raise RuntimeError(message) from error
@@ -558,8 +564,8 @@ def main():
         parser.error("only schedule off is supported; use watch for foreground pacing")
     if args.action == "watch" and (args.mode or args.dry_run or args.scheduled):
         parser.error("watch accepts only --max-minutes N; use pace --dry-run to preview")
-    if args.max_minutes is not None and (args.action != "watch" or args.max_minutes <= 0):
-        parser.error("--max-minutes requires watch and a positive number of minutes")
+    if args.max_minutes is not None and (args.action != "watch" or not 1 <= args.max_minutes <= MAX_WATCH_MINUTES):
+        parser.error(f"--max-minutes requires watch and 1 to {MAX_WATCH_MINUTES} minutes")
     if args.action == "watch" and args.max_minutes is None:
         try:
             foreground = sys.stdin.isatty() and os.tcgetpgrp(sys.stdin.fileno()) == os.getpgrp()

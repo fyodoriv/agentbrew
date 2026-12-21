@@ -23,7 +23,7 @@ keep() {
 [[ -d $path && -f $path/.git ]] || keep "missing linked Git worktree"
 repo_id=$(awk -F '\t' -v repo="$repo" -v issue="$issue" '$1==repo && $3==issue {print $2}' queue)
 [[ -n $repo_id ]] || keep "missing sprint queue entry"
-tree=$("$timer" 30 orca worktree show --worktree "$selector" --json)
+tree=$("$timer" 30 orca worktree show --worktree "$selector" --json) || keep "worktree state unknown"
 jq -e --arg path "$path" --arg repo "$repo_id" --arg issue "$issue" --arg instance "$instance" '
   .ok == true and (.result.worktree | .path == $path and .repoId == $repo
   and .hostId == "local" and .isMainWorktree == false and
@@ -39,29 +39,34 @@ ended() {
 }
 ended || keep "worker busy or session state unknown"
 ended_seen=1
-branch=$(git -C "$path" branch --show-current)
+branch=$(git -C "$path" branch --show-current) || keep "branch unknown"
 [[ -n $branch && $branch != main ]] || keep "detached or main branch"
-head=$(git -C "$path" rev-parse HEAD)
+head=$(git -C "$path" rev-parse HEAD) || keep "HEAD unknown"
 prs() {
   "$timer" 30 gh pr list --repo "$repo" --head "$branch" --state "$1" --limit 1 --json state,headRefOid,isCrossRepository
 }
 no_open_pr() { prs open | jq -e 'type=="array" and length==0' >/dev/null; }
 no_open_pr || keep "open PR or unknown PR status"
-history=$(prs all)
+history=$(prs all) || keep "PR history unknown"
 closed=$(jq -er --arg head "$head" '
   if type!="array" then error("invalid PR list")
   elif length==0 then "none"
   elif (first | (.state=="MERGED" or .state=="CLOSED") and .isCrossRepository==false and .headRefOid==$head)
-  then "closed" else "unknown" end' <<< "$history")
+  then "closed" else "unknown" end' <<< "$history") || keep "PR history unknown"
 case "$closed" in
   none)
-    main=$("$timer" 30 gh api "repos/$repo/commits/main" --jq .sha)
-    git -C "$path" merge-base --is-ancestor "$head" "$main" || keep "commits ahead of main or unknown main"
+    default_branch=$("$timer" 30 gh api "repos/$repo" --jq '.default_branch // empty') || keep "unknown default branch"
+    [[ -n $default_branch ]] || keep "unknown default branch"
+    [[ $branch != "$default_branch" ]] || keep "current branch is the default branch"
+    ref=$(jq -nr --arg branch "$default_branch" '$branch|@uri') || keep "unknown default branch"
+    default_head=$("$timer" 30 gh api "repos/$repo/commits/$ref" --jq '.sha // empty') || keep "unknown default branch commit"
+    [[ -n $default_head ]] || keep "unknown default branch commit"
+    git -C "$path" merge-base --is-ancestor "$head" "$default_head" || keep "commits ahead of the default branch or unknown default branch commit"
     ;;
   unknown) keep "PR head or state changed" ;;
 esac
 status() { git -C "$path" status --porcelain=v1 --untracked-files=all --ignore-submodules=none; }
-dirty=$(status)
+dirty=$(status) || keep "worktree status unknown"
 if [[ -n $dirty ]]; then
   case "$closed:$dirty" in
     'closed: M package-lock.json'|'closed:M  package-lock.json'|'closed:MM package-lock.json') ;;
@@ -73,7 +78,7 @@ fi
 ended || keep "agent state changed"
 no_open_pr || keep "PR state changed"
 [[ $(git -C "$path" branch --show-current) == "$branch" && $(git -C "$path" rev-parse HEAD) == "$head" ]] || keep "branch changed"
-current=$(status)
+current=$(status) || keep "worktree status unknown"
 [[ $current == "$dirty" ]] || keep "worktree changed"
 if [[ -n $dirty ]]; then
   git -C "$path" restore --source=HEAD --staged --worktree -- package-lock.json

@@ -95,7 +95,9 @@ if [[ $action == reap ]]; then
   shopt -s nullglob
   for worker in workers/*; do
     [[ -s $worker/path && -s $worker/repo && ! -e $worker/reaped ]] || continue
-    bash "$here/reap.sh" "$worker"
+    if ! bash "$here/reap.sh" "$worker"; then
+      printf 'Keep %s: reap failed\n' "$worker" >&2
+    fi
   done
   exit
 fi

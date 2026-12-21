@@ -698,13 +698,6 @@ or malformed registration before it fans the server out to agent configs.
 needs to be restarted or rediscovered. Repairs keep the SQLite store, existing
 memory rows, pack ledgers, and stable server metadata.
 
-A successful `agentbrew memory maintain` or `agentbrew memory fix` records its
-timestamp in `$XDG_STATE_HOME/agentbrew/memory-maintain.ok`
-(`~/.local/state/agentbrew/memory-maintain.ok` when `XDG_STATE_HOME` is unset),
-creating the state folder if it is missing. Once memory has been enabled for
-more than a day, `agentbrew memory doctor` fails with `maintain_marker:
-maintenance never succeeded` when that marker is absent.
-
 `memoryPacks` merges base and overlay paths relative to each Agentfile.
 Only `memory pack install` and installed pack updates write records.
 Lookups read all pages. Uninstall keeps the ledger until it confirms

@@ -121,7 +121,8 @@ class ForegroundWatch(unittest.TestCase):
         (worker / "repo").write_text("sample/repo")
         (run / "queue").write_text("sample/repo\trepo-id\t1\n")
         (run / "host").write_text("codex")
-        (run / "reset").write_text(str(int(time.time()) + 3600))
+        now = int(time.time())
+        (run / "reset").write_text(str(now + 3600))
         (state / "settings.json").write_text(
             json.dumps(dict(repos=[], hosts=["codex"], ci=0, review=0, host_cap=0))
         )
@@ -130,7 +131,16 @@ class ForegroundWatch(unittest.TestCase):
         sessions.mkdir()
         bin_dir = self.root / "bin"
         bin_dir.mkdir()
+        account = {
+            "status": "ok",
+            "updatedAt": now * 1000,
+            "weekly": {"usedPercent": 12, "resetsAt": (now + 3600) * 1000},
+        }
         stubs = {
+            "sysctl": (
+                '[[ $* == "-n kern.memorystatus_level kern.memorystatus_vm_pressure_level hw.memsize" ]]\n'
+                "printf '%s\\n' 75 1 17179869184\n"
+            ),
             "orca": (
                 'printf \'orca %s\\n\' "$*" >> "$STUB_LOG"\n'
                 'if [[ $1 == agent && $2 == list ]]; then\n'
@@ -140,7 +150,7 @@ class ForegroundWatch(unittest.TestCase):
                 'elif [[ $1 == agent && $2 == send ]]; then\n'
                 '  echo \'{"ok":true,"result":{"requestId":"req-1"}}\'\n'
                 'elif [[ $1 == account && $2 == list ]]; then\n'
-                '  echo \'{"ok":true,"result":{"rateLimits":{}}}\'\n'
+                '  printf "%s\\n" "$STUB_ACCOUNT"\n'
                 'elif [[ $1 == repo && $2 == list ]]; then\n'
                 '  echo \'{"result":{"repos":[]}}\'\n'
                 'else\n'
@@ -169,6 +179,9 @@ class ForegroundWatch(unittest.TestCase):
         env.update(
             HOME=str(home),
             SPRINT_DIR=str(state),
+            STUB_ACCOUNT=json.dumps(
+                {"ok": True, "result": {"rateLimits": {"codex": account}}}
+            ),
             STUB_LOG=str(stub_log),
             STUB_WORKTREE=str(worktree),
             CODEX_SESSIONS=str(sessions),
@@ -188,6 +201,7 @@ class ForegroundWatch(unittest.TestCase):
                 proc.kill()
                 proc.wait(timeout=5)
 
+        self.addCleanup(proc.stdout.close)
         self.addCleanup(stop_proc)
         deadline = time.monotonic() + 15
         while not (state / "samples.json").exists():
@@ -196,13 +210,14 @@ class ForegroundWatch(unittest.TestCase):
             if time.monotonic() >= deadline:
                 self.fail("watch did not finish its first pace cycle")
             time.sleep(0.05)
+        self.assertFalse((worker / "paused").exists(), "Worker paused before Ctrl-C")
         os.killpg(proc.pid, signal.SIGINT)
         out, _ = proc.communicate(timeout=15)
         self.assertEqual(proc.returncode, 0, out)
         self.assertIn("Verify worker stop receipts for: sample@repo-1", out)
         self.assertEqual((worker / "paused").read_text().strip(), "req-1")
         calls = stub_log.read_text()
-        self.assertIn("orca agent send sess-1 Checkpoint now.", calls)
+        self.assertEqual(calls.count("orca agent send sess-1 Checkpoint now."), 1)
         self.assertNotIn("worktree create", calls)
 
     def test_failed_checkpoint_does_not_skip_other_runs(self):

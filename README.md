@@ -87,7 +87,9 @@ Something breaks silently: nobody notices until a tool stops working.
   task with 2 or more independent parts or a required cross-agent review.
   To opt out, say "no workers", or put the line `orca_workers: off` in your
   rules or the repo's `AGENTS.md`. That line is an instruction to the agent,
-  not an `agentbrew config` setting. Details:
+  not an `agentbrew config` setting. A usage limit pauses only the limited
+  agent, and a local ledger (`orca-goals.jsonl`, no goal text) records quota
+  hits, parked tasks, and goal times per route. Details:
   [orca-workers.md](skill-plugins/workflow/run-goal/references/orca-workers.md).
 
 

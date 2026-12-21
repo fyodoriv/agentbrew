@@ -32,7 +32,7 @@ describe("buildAgentMatrix", () => {
     expect(row?.hooks).toBe(false);
   });
 
-  it("marks copilot as skills+mcp+rules (mcp via VS Code settings.json, rules added by rules-delegate slice 3c)", () => {
+  it("marks copilot as skills+mcp+rules (MCP via VS Code mcp.json, rules added by rules-delegate slice 3c)", () => {
     const row = buildAgentMatrix().find((r) => r.name === "copilot");
     expect(row?.skills).toBe(true);
     expect(row?.mcp).toBe(true);

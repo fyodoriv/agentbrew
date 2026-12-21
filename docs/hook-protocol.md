@@ -756,6 +756,11 @@ checkout. The Bash hook blocks `git add` with `-A`, `--all`, `-u`, `--update`,
 or a path of `.`, `./`, or `:/`. It also blocks `git commit -a`, `-am`, and
 `--all`. Git options such as `-C` can precede the subcommand.
 
+A staging-all flag is allowed when every pathspec names a narrower target, such
+as `git add -A src/old-file.ts` (stages a deletion) or `git add -u docs/`.
+A bare flag, a whole-tree pathspec (`.`, `./`, `*`, `src/..`), a magic pathspec
+(`:!x`) or `--pathspec-from-file` still blocks.
+
 Use `git add -- src/a.ts` or `git add -p`, check `git diff --cached`, then
 run `git commit -m "fix: handle empty input"`. The hook reads literal shell
 arguments. It does not expand variables or resolve Git aliases.

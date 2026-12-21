@@ -80,28 +80,48 @@ def inspect_command(words, cwd, mode):
         short_flags = "Au" if adding else "a"
     values = ADD_VALUES if adding else COMMIT_VALUES
     options = True
+    # Staging-all flags on git add are fine when every pathspec names a
+    # narrower target (#1941). Any whole-tree or magic pathspec still blocks.
+    broad = False
+    paths = []
     for word in args:
         if not options or not word.startswith("-"):
             if adding and word in (".", "./", ":/"):
                 return True
+            paths.append(word)
         elif word == "--":
             options = False
         elif word.startswith("--"):
             if word in long_flags:
-                return True
+                if not adding:
+                    return True
+                broad = True
+            if adding and word.partition("=")[0] == "--pathspec-from-file":
+                paths.append(":")  # The file may list the whole tree.
             if word in values:
                 next(args, None)
         else:
             for i, flag in enumerate(word[1:], 2):
                 if flag in short_flags:
-                    return True
+                    if not adding:
+                        return True
+                    broad = True
                 # The rest of -mdata is a message. -S and -u take optional
                 # attached values, so they never consume the following word.
                 if not adding and flag in "mFcCtSu":
                     if i == len(word) and flag not in "Su":
                         next(args, None)
                     break
-    return False
+    return broad and not (paths and all(limits_paths(path) for path in paths))
+
+
+def limits_paths(path):
+    """True when a git add pathspec names less than the whole work tree."""
+    # Magic pathspecs such as ":!x" or ":(top)" can still match everything.
+    if path.startswith(":"):
+        return False
+    path = os.path.normpath(path)
+    return bool(re.search(r"[^*?./\[\]]", path))
 
 
 def commit_messages(args):

@@ -14,9 +14,9 @@ agentbrew sync --rollback        # restore every agent's config from the pre-syn
 
 ## How it works
 
-Sync saves existing agent config files under your home directory before it
-runs the deployment modules. Use `agentbrew sync --rollback` to restore the
-latest snapshot after a bad deployment.
+A real sync, `sync --pull` included, saves existing agent config files under
+your home directory before it runs the deployment modules. `--dry-run` saves none. Use
+`agentbrew sync --rollback` to restore the latest snapshot after a bad deployment.
 
 ### Files in a snapshot
 

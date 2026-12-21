@@ -17,9 +17,11 @@ import { withSourceCheckoutLeases } from "./catalog/source-checkout-lease.js";
 import { loadCatalog } from "./catalog/types.js";
 import { filterSyncModules } from "./cli-helpers.js";
 import { clearSyncErrors, errorMessage, SyncError, SyncErrorCollector, saveSyncErrors } from "./core/errors.js";
+import { logSkipped } from "./core/logger.js";
 import { redactUrlCredentials } from "./core/redact-url.js";
 import { readLock, updateLock } from "./lock.js";
 import { loadManifest, saveManifest } from "./manifest.js";
+import { snapshotAgentConfigs } from "./ops.js";
 import { pruneDroppedAgentfileSkills, removeInstalledSkillStaging } from "./source-skill-prune.js";
 import { requireState, saveState } from "./state.js";
 import { syncAgentDefs } from "./sync/agents-sync.js";
@@ -412,6 +414,17 @@ function selectedSyncEngines(options: UpdateOptions | undefined): typeof SYNC_EN
   return options?.only === undefined ? SYNC_ENGINES : filterSyncModules(SYNC_ENGINES, options.only);
 }
 
+/** Saves the rollback point `sync --rollback` restores. `--pull` skips runSyncParallel, where a plain sync snapshots. */
+function snapshotBeforePullDeploy(isDryRun: boolean): void {
+  if (isDryRun) return;
+  try {
+    snapshotAgentConfigs();
+  } catch (e) {
+    logSkipped("update/snapshotAgentConfigs", e);
+    /* non-fatal: a failed snapshot must not block the pull */
+  }
+}
+
 export async function update(options?: UpdateOptions): Promise<void> {
   const engines = selectedSyncEngines(options);
   if (!engines) return;
@@ -458,6 +471,7 @@ export async function update(options?: UpdateOptions): Promise<void> {
   if (selectedModules.has("rules")) refreshCatalogRulesIfNeeded(isDryRun);
 
   // 7. Re-sync all engines to all agents (skip in dry-run)
+  snapshotBeforePullDeploy(isDryRun);
   if (!isDryRun && !(await syncAllEngines(requestedSkills, engines))) {
     console.log(chalk.bold.yellow("\n⚠ Update finished with sync errors — run `agentbrew status` for details.\n"));
     return;

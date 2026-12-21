@@ -576,9 +576,7 @@ agentbrew sync --only mcp       # sync one surface; installs skills only with --
 agentbrew sync --rollback       # restore from last pre-sync snapshot
 ```
 
-Before deploying, sync takes a timestamped snapshot of existing agent config files under your home directory. This covers MCP, rules, hooks, model settings, MCP permissions, commands, and agent definitions. Rollback exits 1 if the snapshot is missing or a file cannot be restored. See the [rollback guide](docs/user-stories/26-rollback.md).
-
-Pruning only touches entries agentbrew deployed. User-added items are preserved.
+Sync takes a [rollback snapshot](docs/user-stories/26-rollback.md) before deployment. Pruning only touches entries agentbrew deployed — user-added items are always preserved.
 
 During a selected sync, Agentfiles defer live rule writes until you select
 `rules`, and defer pruning dropped Agentfile skills until you select `skills`.

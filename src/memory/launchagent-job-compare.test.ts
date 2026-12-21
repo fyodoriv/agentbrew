@@ -40,8 +40,7 @@ function job(overrides: Overrides = {}): string {
   return overrides.replace ? text.replace(...overrides.replace) : text;
 }
 
-const compare = (stdout: string, plist: MemoryDaemonPlist | undefined = saved) =>
-  compareLoadedMemoryJob(stdout, plist, HOME, PLIST);
+const compare = (stdout: string) => compareLoadedMemoryJob(stdout, saved, HOME, PLIST);
 
 describe("compareLoadedMemoryJob", () => {
   it("accepts the job as launchd prints it today", () => {
@@ -118,8 +117,8 @@ describe("compareLoadedMemoryJob", () => {
   });
 
   it("blocks when the saved plist cannot be read", () => {
-    expect(compare(job(), undefined)).toBe("the saved plist has no EnvironmentVariables");
-    expect(compare(job(), { EnvironmentVariables: saved.EnvironmentVariables })).toBe(
+    expect(compareLoadedMemoryJob(job(), undefined, HOME, PLIST)).toBe("the saved plist has no EnvironmentVariables");
+    expect(compareLoadedMemoryJob(job(), { EnvironmentVariables: saved.EnvironmentVariables }, HOME, PLIST)).toBe(
       "the saved plist has no readable ProgramArguments",
     );
   });

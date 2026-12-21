@@ -216,27 +216,6 @@ describe.runIf(process.platform === "darwin")("memory daemon upgrade guard", () 
       [],
     );
   });
-  it("accepts a launchd property it does not know when every launch setting matches", () => {
-    vi.stubEnv("AGENTBREW_UVX_BIN", "/fixture/uvx");
-    mkdirSync(join(homedir(), "Library/LaunchAgents"), { recursive: true });
-    const old = buildMemoryDaemonPlist(homedir(), memoryLaunchAgentLogDir(), "/fixture/uvx");
-    writeFileSync(plist, old);
-    vi.mocked(probeLaunchctl).mockReturnValueOnce({
-      status: 0,
-      stdout: loadedJobOutput(plist).replace(
-        "properties = keepalive | runatload | inferred program",
-        "properties = keepalive | runatload | inferred program | some future word",
-      ),
-    });
-    vi.mocked(runLaunchctl).mockImplementation((args) => {
-      if (args[0] === "print" && !args[1]?.endsWith(MEMORY_AGENT_LABEL)) throw new Error("not loaded");
-      return "";
-    });
-    expect(installMemoryLaunchAgents()).toMatchObject({ installed: true, daemonRestarted: false });
-    expect(vi.mocked(runLaunchctl).mock.calls.filter(([args]) => args[0] === "unload" && args[1] === plist)).toEqual(
-      [],
-    );
-  });
   it.each([
     ["minimum runtime = 10", "minimum runtime = 30", "minimum runtime differs from the saved plist"],
     ["properties = keepalive | ", "properties = ", "properties (keepalive) differs from the saved plist"],

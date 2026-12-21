@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - A launchd property agentbrew does not know, such as the `managed LWCR` and
-  `has LWCR` words newer macOS adds, no longer skips memory sync. The running
+  `has LWCR` words newer macOS adds, no longer skips memory sync. The loaded
   job must still list `keepalive` and `runatload`, and its arguments, paths,
   runtime, HOME and environment must match the saved plist. When one does not,
   `Memory sync skipped` names that field and the `launchctl print` command to

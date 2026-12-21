@@ -56,6 +56,13 @@ export const SETTINGS: readonly Setting[] = [
     help: "on: sync deploys agentbrew's own commands (/agentbrew). off: sync removes the copies it deployed.",
     appliesOn: "the next `agentbrew sync`",
   },
+  {
+    key: "hookDispatcher",
+    default: "on",
+    allowed: ["on", "off"],
+    help: "on: sync writes one Claude Code hook command per event and matcher; it runs all that group's checks in one process. off: one command per check.",
+    appliesOn: "the next `agentbrew sync`",
+  },
 ];
 
 /** True when the user turned agentbrew's built-in commands off (`builtinCommands: off`). */

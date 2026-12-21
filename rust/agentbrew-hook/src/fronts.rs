@@ -59,13 +59,14 @@ fn word_then_space(text: &str, word: &str) -> bool {
     text.match_indices(word).any(|(at, _)| text[at + word.len()..].starts_with(SPACES))
 }
 
-/// `gh`, whitespace, then one of `firsts`. False means that no
-/// `gh <first> ...` command can be in the text.
+/// `gh`, whitespace, then one of `firsts` or a flag (`-R`, `--repo`, ...) that
+/// the script's global-flag pattern lets stand before the subcommand. False
+/// means that no `gh <first> ...` command can be in the text.
 fn gh_then(text: &str, firsts: &[&str]) -> bool {
     text.match_indices("gh").any(|(at, _)| {
         let rest = &text[at + 2..];
         let word = rest.trim_start_matches(SPACES);
-        word.len() < rest.len() && firsts.iter().any(|first| word.starts_with(first))
+        word.len() < rest.len() && (word.starts_with('-') || firsts.iter().any(|first| word.starts_with(first)))
     })
 }
 
@@ -1214,6 +1215,8 @@ mod tests {
             ("gh-pr-body-requires-docs", "gh pr create --body x"),
             ("gh-pr-body-requires-docs", "cd x && gh  pr edit 5"),
             ("gh-pr-body-requires-docs", "gh\tpr create"),
+            ("gh-pr-body-requires-docs", "gh -R o/r pr create --body x"),
+            ("gh-pr-body-requires-docs", "gh --repo=o/r pr edit 5 --body y"),
             ("gh-pr-body-attribution", "gh issue comment 5 --body x"),
             ("cross-team-code-batch", "gh pr create --title x"),
             ("no-binary-screenshots", "git add shot.png"),
@@ -1469,6 +1472,8 @@ mod tests {
     fn the_command_helpers_match_their_patterns() {
         assert!(gh_then("gh pr create", &["pr"]));
         assert!(gh_then("x; gh \n pr", &["pr"]));
+        assert!(gh_then("gh -R o/r pr create", &["pr"]));
+        assert!(gh_then("gh --repo=o/r pr create", &["pr"]));
         assert!(!gh_then("ghpr create", &["pr"]));
         assert!(!gh_then("gh issue list", &["pr"]));
         assert!(!gh_then("high risk", &["pr"]));

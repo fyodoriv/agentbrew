@@ -75,7 +75,7 @@ CMD="${COMMAND//\\$NL/ }"
 
 # The regular expressions live in variables: bash 3.2 reads them reliably
 # only that way. WORD is one shell word: quoted, or bare up to a separator.
-GH="gh[[:space:]]+pr[[:space:]]+(create|edit)"
+GH="gh([[:space:]]+$GH_GLOBAL_FLAGS_RE)*[[:space:]]+pr([[:space:]]+$GH_GLOBAL_FLAGS_RE)*[[:space:]]+(create|edit)"
 WORD="(\"[^\"$NL]*\"|'[^'$NL]*'|[^[:space:];|&)]+)"
 LONG_FLAG_RE="$GH([[:space:]][^$NL]*)?[[:space:]]--body-file(=|[[:space:]]+)$WORD"
 SHORT_FLAG_RE="$GH([[:space:]][^$NL;|&]*)?[[:space:]]-F[[:space:]]*$WORD"
@@ -83,11 +83,11 @@ CAT_RE="$GH([[:space:]][^$NL]*)?[[:space:]](--body|-b)(=|[[:space:]]+)\"?\\\$\\(
 
 ARG=""
 if [[ "$CMD" =~ $LONG_FLAG_RE ]]; then
-  ARG="${BASH_REMATCH[4]}"
+  ARG="${BASH_REMATCH[${#BASH_REMATCH[@]}-1]}"
 elif [[ "$CMD" =~ $SHORT_FLAG_RE ]]; then
-  ARG="${BASH_REMATCH[3]}"
+  ARG="${BASH_REMATCH[${#BASH_REMATCH[@]}-1]}"
 elif [[ "$CMD" =~ $CAT_RE ]]; then
-  ARG="${BASH_REMATCH[6]}"
+  ARG="${BASH_REMATCH[${#BASH_REMATCH[@]}-1]}"
 fi
 if [ -z "$ARG" ]; then
   verdict_allow "$HOOK_ID" "no body file"

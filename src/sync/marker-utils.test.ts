@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { END_MARKER, indexOfMarkerAtLineStart, START_MARKER } from "./marker-utils.js";
+import { describeMarkerPairing, END_MARKER, indexOfMarkerAtLineStart, START_MARKER } from "./marker-utils.js";
 
 describe("indexOfMarkerAtLineStart", () => {
   it("finds marker at position 0", () => {
@@ -102,5 +102,41 @@ Caliber project-level config.
     // so the parser must return -1.
     const caliberStartLike = `<!-- caliber:managed:X -->`;
     expect(indexOfMarkerAtLineStart(caliberStartLike, START_MARKER)).toBe(-1);
+  });
+});
+
+describe("describeMarkerPairing", () => {
+  it("returns undefined when both markers are absent", () => {
+    expect(describeMarkerPairing("plain text", START_MARKER, END_MARKER, "f.md")).toBeUndefined();
+  });
+
+  it("returns undefined for a well-ordered pair", () => {
+    const content = `a\n${START_MARKER}\nx\n${END_MARKER}\nb`;
+    expect(describeMarkerPairing(content, START_MARKER, END_MARKER, "f.md")).toBeUndefined();
+  });
+
+  it("names the file and line of a start marker without an end marker", () => {
+    const content = `a\nb\n${START_MARKER}\nuser text A\n`;
+    const message = describeMarkerPairing(content, START_MARKER, END_MARKER, "~/CLAUDE.md");
+    expect(message).toContain("~/CLAUDE.md:3");
+    expect(message).toContain("no matching");
+  });
+
+  it("names the file and line of an end marker without a start marker", () => {
+    const content = `a\n${END_MARKER}\n`;
+    const message = describeMarkerPairing(content, START_MARKER, END_MARKER, "f.md");
+    expect(message).toContain("f.md:2");
+  });
+
+  it("flags an end marker that comes before the start marker", () => {
+    const content = `${END_MARKER}\nmid\n${START_MARKER}\n`;
+    const message = describeMarkerPairing(content, START_MARKER, END_MARKER, "f.md");
+    expect(message).toContain("f.md:1");
+    expect(message).toContain("before");
+  });
+
+  it("ignores markers quoted mid-line in prose", () => {
+    const content = `Use \`${START_MARKER}\` to open a block.\n`;
+    expect(describeMarkerPairing(content, START_MARKER, END_MARKER, "f.md")).toBeUndefined();
   });
 });

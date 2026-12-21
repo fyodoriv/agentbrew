@@ -1,5 +1,6 @@
 import { basename } from "node:path";
 import {
+  describeMarkerPairing,
   INSTRUCTIONS_END_MARKER as INSTRUCTIONS_END,
   INSTRUCTIONS_START_MARKER as INSTRUCTIONS_START,
   indexOfMarkerAtLineStart,
@@ -236,7 +237,9 @@ function renderInstructionsBlock(instructionsContent: string, managed: string | 
 export function mergeInstructionsWithManagedSection(
   instructionsContent: string,
   existingFileContent: string | undefined,
+  sourcePath = "instructions file",
 ): string {
+  if (existingFileContent) assertMarkersPaired(existingFileContent, sourcePath);
   if (!existingFileContent) {
     const wrappedInstructions = `${INSTRUCTIONS_START}\n${instructionsContent.trimEnd()}\n${INSTRUCTIONS_END}`;
     return `${wrappedInstructions}\n`;
@@ -288,6 +291,18 @@ export function mergeInstructionsWithManagedSection(
   // Prepend the template and keep everything (minus the managed block, which
   // we re-append from `managedBlock` so its position stays canonical).
   return `${wrappedInstructions}\n\n${bodyWithoutManaged.trimEnd()}${managedBlock}${ending}`;
+}
+
+/**
+ * Refuse to merge into a file with a lone or misordered marker. The merge
+ * would pair it with the fresh block on the next run and drop the user text
+ * between them (#1906). The error names the file and the line.
+ */
+function assertMarkersPaired(fileContent: string, path: string): void {
+  const problem =
+    describeMarkerPairing(fileContent, MANAGED_START_MARKER, MANAGED_END_MARKER, path) ??
+    describeMarkerPairing(fileContent, INSTRUCTIONS_START, INSTRUCTIONS_END, path);
+  if (problem !== undefined) throw new Error(problem);
 }
 
 /**

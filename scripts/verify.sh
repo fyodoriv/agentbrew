@@ -16,13 +16,30 @@
 # the same inputs in another (hook-fixtures, for example). Keys older than 14
 # days are pruned. AGENTBREW_GATE_CACHE_DIR overrides the location.
 #
-# Usage: bash scripts/verify.sh            (npm run verify)
-#        NO_CACHE=1 bash scripts/verify.sh
+# Usage: npm run verify
+#        NO_CACHE=1 npm run verify
 # Runs under macOS /bin/bash 3.2.
 # <!-- scope: human-approved task meet-new-project-requirements (TASKS.md); this file closes steps 7 and 8 -->
 set -uo pipefail
 
 cd "$(git rev-parse --show-toplevel)" || exit 1
+# An outer shell may already have sourced a startup file. Keep those runs out of the cache.
+startup_env="${VERIFY_STARTUP_ENV:-}${BASH_ENV:-}${ENV:-}"
+unset VERIFY_STARTUP_ENV BASH_ENV ENV
+read -r expected_node < .node-version || exit 1
+node_version="$(node --version)" || node_version=unavailable
+npm_version="$(npm --version)" || npm_version=unavailable
+case "$node_version:$npm_version" in
+  "v$expected_node":10.* | "v$expected_node".*:10.*)
+    printf 'verify: runtime Node %s, npm %s\n' "$node_version" "$npm_version"
+    ;;
+  *)
+    printf 'verify: expected Node %s and npm 10, found Node %s and npm %s.\n' \
+      "$expected_node" "$node_version" "$npm_version" >&2
+    printf 'Select the Node version in .node-version, then run env -u BASH_ENV -u ENV heavy-run --no-pause npm run verify.\n' >&2
+    exit 1
+    ;;
+esac
 # shellcheck source=scripts/verify-test-shards.sh
 source scripts/verify-test-shards.sh || exit 1
 # Gate runs call the CLI (skills:coverage); keep them out of the event log.
@@ -166,7 +183,7 @@ source_only_step() {
 
 cache_scope() {
   local qualification=0
-  [ -z "${BASH_ENV:-}${ENV:-}${NODE_OPTIONS:-}${NODE_PATH:-}" ] || return 0
+  [ -z "$startup_env${NODE_OPTIONS:-}${NODE_PATH:-}" ] || return 0
   case "$*" in
     "test-runtime bash scripts/verify-test-shards.sh runtime"|"test-skill-tools bash scripts/verify-test-shards.sh skill-tools"|"test-supervisor bash scripts/verify-test-shards.sh supervisor")
       if test_shard_ci; then printf '%s\n' hosted-test; fi

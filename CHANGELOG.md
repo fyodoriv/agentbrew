@@ -15,6 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that match only hidden deprecated entries or only a section excluded by a
   type filter now print `No results` instead of the footer (#2024).
 
+- A command whose frontmatter one agent cannot convert (for example
+  `argument-hint: [a] [b]` for Codex) now skips only that command for that
+  agent. Other commands and agents still sync, the manifest is saved, and
+  `sync` exits 1 with an error that names the source file (#1925).
+
 - `sync --pull` now saves a rollback snapshot of agent configs before it
   deploys, as a plain sync does. Before, `sync --rollback` after a pull
   restored an older snapshot and lost edits made in between. `--pull

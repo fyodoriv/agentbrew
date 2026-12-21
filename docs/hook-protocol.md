@@ -306,7 +306,12 @@ parser into a hook. `gh_pr_body_file` finds a readable
 `$HOME/` outside single quotes and `~/` in unquoted paths. `gh_pr_body_or_file` returns that
 file, else the inline `--body` with `\n` expanded. `gh_pr_body_text` returns
 the file, else the raw inline body. For a multi-line `--body`, both can
-fall back to the whole command.
+fall back to the whole command. Both prefer text from a preceding literal
+`cat > body.md <<'EOF'` write to the named body file in the same shell
+command. The write can put the output redirect after the heredoc redirect.
+The hooks match quoted or unquoted literal paths and use the last matching
+write before the PR call. They inspect the text without running `cat` or
+writing the file.
 
 The Docs and validation checks read body files and heredocs as written.
 A Windows path such as `C:\config` leaves later headings intact. The checks

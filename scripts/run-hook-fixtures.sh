@@ -139,11 +139,63 @@ if [[ -n "${HOOK_FIXTURES_NATIVE:-}" ]]; then
   fi
 fi
 
+# HOOK_FIXTURES_DISPATCH=1 runs every hooks/checks fixture through the hook
+# dispatcher (hooks/dispatch.sh): each check script gets a one-line prefix that
+# hands its own run to the dispatcher with its id, so the fixture sees the exit
+# code, stdout and stderr that the dispatcher gives. The hooks/lib fixtures do
+# not call a check script, so this mode leaves them out. Docs:
+# docs/hook-protocol.md "Hook dispatcher".
+dispatch_root=""
+if [[ "${HOOK_FIXTURES_DISPATCH:-0}" == 1 ]]; then
+  dispatch_root="$fixture_log_dir/dispatch-tree"
+  mkdir -p "$dispatch_root/hooks/checks"
+  # The scratch tree links to the real one, except for hooks/checks.
+  for entry in "$repo_root"/* "$repo_root"/.[!.]*; do
+    [[ ! -e "$entry" || "${entry##*/}" == hooks ]] || ln -s "$entry" "$dispatch_root/${entry##*/}"
+  done
+  for entry in "$repo_root"/hooks/*; do
+    [[ "${entry##*/}" == checks ]] || ln -s "$entry" "$dispatch_root/hooks/${entry##*/}"
+  done
+  # Checks with `isolate: true` never run through the dispatcher, so they run as they are.
+  isolated="$(awk '$1 == "script:" { n = $2; sub(/.*\//, "", n) } $1 == "isolate:" && $2 == "true" { print n }' "$repo_root/hooks/manifest.yaml")"
+  for entry in "$repo_root"/hooks/checks/*; do
+    name="${entry##*/}"
+    case "$name" in
+      *.test.sh) cp "$entry" "$dispatch_root/hooks/checks/$name" ;;
+      *.sh)
+        if grep -qxF -- "$name" <<<"$isolated"; then
+          cp "$entry" "$dispatch_root/hooks/checks/$name"
+          continue
+        fi
+        # The dispatcher sources this file, so the prefix sees the flag and runs the text below it.
+        # A fixture that copies the script elsewhere runs the copy as it is: the dispatcher
+        # would run the original, not the copy.
+        {
+          # shellcheck disable=SC2016 # the prefix expands these, not this script
+          printf '#!/bin/bash\n[ -n "${HOOK_FIXTURE_DISPATCHED:-}" ] || [ "$(cd "${BASH_SOURCE[0]%%/*}" 2>/dev/null && pwd -P)" != %q ] || HOOK_FIXTURE_DISPATCHED=1 exec "$BASH" %q %q "$@"\n' \
+            "$(cd "$dispatch_root/hooks/checks" && pwd -P)" "$dispatch_root/hooks/dispatch.sh" "${name%.sh}"
+          cat "$entry"
+        } >"$dispatch_root/hooks/checks/$name"
+        chmod +x "$dispatch_root/hooks/checks/$name"
+        ;;
+      *) ln -s "$entry" "$dispatch_root/hooks/checks/$name" ;;
+    esac
+  done
+  fixtures="$(printf '%s\n' "$fixtures" | while IFS= read -r f; do
+    case "$f" in "$repo_root"/hooks/checks/*) printf '%s\n' "$dispatch_root/hooks/checks/${f##*/}" ;; esac
+  done)"
+  if [[ -z "$fixtures" ]]; then
+    echo "Hook fixture tests: no hooks/checks fixture to run through the dispatcher" >&2
+    exit 1
+  fi
+fi
+
 echo "Hook fixture tests ($("$fixture_bash" -c 'echo "bash $BASH_VERSION"')):"
 while IFS= read -r fixture; do
   [[ -n "$fixture" ]] || continue
   rel="${fixture#"$repo_root"/}"
   [[ -z "$native_state" ]] || rel="${fixture#"$native_root"/} (native parity)"
+  [[ -z "$dispatch_root" ]] || rel="${fixture#"$dispatch_root"/} (dispatcher)"
   echo "  → $rel"
   run_fixture "$fixture"
   echo "  ✓ $rel"

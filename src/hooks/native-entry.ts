@@ -62,7 +62,7 @@ function supportsDotfiles(binary: string): boolean {
   return result.status === 0 && result.stdout.includes("agentbrew-hook run-dotfiles <id>");
 }
 
-function shellWord(value: string): string {
+export function shellWord(value: string): string {
   return SHELL_SAFE.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
 }
 

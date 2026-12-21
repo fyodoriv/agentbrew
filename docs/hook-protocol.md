@@ -145,26 +145,20 @@ Orca (a multi-agent IDE) adds its own status hooks to
 `~/.claude/settings.json` and `~/.codex/hooks.json`. Orca owns these
 entries. Sync treats them as foreign (`src/sync/orca-hooks.ts`).
 
-Sync knows an Orca hook only by Orca's anchored forms, never by a word in
-the command:
+Sync recognizes the Codex wrapper marker `: orca-agent-hook-form=N;` and
+the Claude wrapper when its shell branch runs
+`/bin/sh "${HOME-}/.orca/agent-hooks/claude-hook.sh"`. It also recognizes a
+direct script command under the current home folder's `.orca/agent-hooks/`
+or `Library/Application Support/orca/`, or under
+`Orca.app/Contents/Resources/`. Quoted script paths can contain spaces.
 
-- the Codex wrapper, which starts with `: orca-agent-hook-form=N;`;
-- the Claude wrapper, a shell `if` that runs
-  `/bin/sh "${HOME-}/.orca/agent-hooks/claude-hook.sh"`;
-- a command that runs a script under an Orca folder:
-  `~/.orca/agent-hooks/`, `~/Library/Application Support/orca/...`, or any
-  `Orca.app/Contents/Resources/`.
+Sync keeps the existing Orca entries and their order. New managed groups
+go at the end of an event. New handlers in a shared group go after an
+Orca handler if adding them earlier would shift it.
 
-What sync does with them:
-
-- Sync keeps Orca's group and handler indexes when it adds or updates its
-  own hooks. Orca's reconciler uses those indexes, and the live Codex file
-  has Orca's group first. Desired hooks reuse agentbrew's handler slots one
-  by one. Extra hooks go after an Orca hook in the same group, and a new
-  group goes only at the end of an event.
-- Limit: when sync removes one of its own hooks or groups that sits before
-  an Orca hook, that Orca hook moves down by one. A JSON array cannot keep an
-  empty slot. Orca's trust record uses indexes, so that hook may need to be\n  trusted again.
+- Replacing an earlier managed group or handler in place keeps Orca's
+  index. Removing one can shift the index. Codex records hook trust by
+  group and handler index, so a shifted entry can require approval again.
 - With an older manifest that records keys but not hooks, sync keeps a
   person's hook that shares a key with an agentbrew hook already in the
   file. It removes such a sibling only when the sibling runs a script from
@@ -173,23 +167,22 @@ What sync does with them:
   same decision. A desired hook with the same command as an Orca hook stays
   Orca's: sync keeps it with its fields (for example `timeout`) and adds no
   copy.
-- When an Orca entry runs a script that is missing, sync keeps the entry and
-  warns once per run. It resolves `~`, `$HOME`, `${HOME-}`, and quoted
-  absolute paths. The Codex wrapper runs `$ORCA_AGENT_HOOK_ROOT/...` first;
-  sync checks that script only when the variable is set. Without it, the
-  home-folder fallback is listed as unchecked (in `--verbose`), not missing.
-  Windows `.cmd` paths are never checked.
+- Sync warns once when a script selected by a known Unix hook command
+  is missing. The supported Codex wrapper checks its root script when
+  both the pane key and `ORCA_AGENT_HOOK_ROOT` are set. It checks the home
+  script when the root is unset and both the pane key and hook port are
+  set. Sync skips script checks for unfamiliar wrappers and Windows
+  `.cmd` scripts. Use `--verbose` to see paths skipped because sync
+  could not confirm the active branch.
 - When an Orca entry repeats in one event, sync keeps both copies and warns
   once per run. Home spelling and quotes do not make two copies different.
 - Drift and doctor check only agentbrew's own hooks, so stale or repeated
   Orca entries never show there.
 
-`src/sync/orca-hooks.test.ts` proves this with real files in a scratch HOME.
-Between syncs, an Orca model rewrites the whole file and keeps each Orca
-handler in its slot, as Orca does. Across three cycles of `sync`, Orca
-restart, and `sync --dry-run`, agentbrew writes only on cycle 1 and finds
-no change after it. The fixtures in `src/sync/fixtures/orca/` are scrubbed
-copies of Orca's real layout.
+The scratch-home tests replay the standalone Orca groups in the Claude
+and Codex fixtures. They cover a refresh in place and the addition of a
+missing group. After the files converge, sync and its dry run report no
+further changes.
 
 ## Runtime contract
 

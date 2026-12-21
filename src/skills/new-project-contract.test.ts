@@ -438,6 +438,30 @@ describe("new-project skill", () => {
     expect(result.stdout).toContain("ok US-01 setup");
   });
 
+  it("passes the setup story when the doctor line is followed by more than a pipe buffer", () => {
+    // `echo "$out" | grep -q` under pipefail breaks the pipe once grep matches, so a healthy
+    // setup could report FAIL. A 1 MiB tail makes that race lose every time.
+    const runStory = (name: string, setup: string) => {
+      const dir = fresh("tool-none", name);
+      writeFileSync(join(dir, "scripts", "setup.sh"), setup, { mode: 0o755 });
+      return spawnSync("/bin/bash", [join(dir, "tests", "e2e", "us-01-setup.sh")], {
+        cwd: dir,
+        encoding: "utf-8",
+        env,
+      });
+    };
+    const tail = "head -c 1048576 /dev/zero | tr '\\0' 'x'; echo";
+    const healthy = runStory(
+      "setup-large-output",
+      `#!/bin/bash\nmkdir -p .metrics\necho "doctor: all checks passed"\n${tail}\n`,
+    );
+    expect(healthy.status, healthy.stdout + healthy.stderr).toBe(0);
+    expect(healthy.stdout).toContain("ok US-01 setup");
+    const unhealthy = runStory("setup-large-output-fail", `#!/bin/bash\nmkdir -p .metrics\n${tail}\n`);
+    expect(unhealthy.status).toBe(1);
+    expect(unhealthy.stdout).toContain("FAIL: setup did not end healthy");
+  });
+
   it("fails check-docs when a story test does not name its story id", () => {
     const dir = fresh("tool-none", "story-id");
     const test = join(dir, "tests", "e2e", "us-01-setup.sh");

@@ -666,9 +666,9 @@ drift is rewritten before MCP fanout. An older agentbrew job upgrades after a
 fresh verified backup.
 Each `launchctl` and `plutil` check gets 5 s. A check that times out runs once
 more with 15 s. If that also times out, sync reports `launchctl timed out
-after 15 s` and leaves the job as it is. A memory failure does not stop the MCP
-fanout. Sync records it as a sync error, also with `--quiet`, so
-`agentbrew status` shows it.
+after 15 s`. A block warns (exit 0) if the job answers. A memory failure
+does not stop the MCP fanout. Sync logs it as a sync error (also with
+`--quiet`) that `agentbrew status` shows.
 A failed MCP write for one agent is recorded the same way, after the other agents sync.
 
 If `memory fix` recovers or restarts the daemon, restart any agent that held

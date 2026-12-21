@@ -4,8 +4,8 @@ Read this when a goal or a task runs inside Orca, a multi-agent IDE. Orca
 workers are agents in their own worktrees that report back to you.
 
 Contents: Pick the route first · Goals on the Orca route · Start recipes ·
-Fan-out lessons · Disagreement · Quota limits · Ledger · Liveness, restarts,
-and other repos · Tasks (grind, watch-issues)
+Fan-out lessons · Disagreement · Quota limits · Ledger · Finished worktrees ·
+Liveness, restarts, and other repos · Tasks (grind, watch-issues)
 
 ## Pick the route first
 
@@ -160,6 +160,41 @@ and counts, never goal text, and it never leaves the machine. Use
 - `orca-ledger.py summary [--days 14]` prints the median goal time per
   route, the change in percent, orphaned worktrees, quota hits per agent,
   and the share of parked tasks that resumed.
+
+## Finished worktrees
+
+The coordinator removes finished worktrees itself. It never asks the owner to
+close workspaces or agent sessions. One Mac held 200 worktrees and 221 finished
+sessions, and 139 of those worktrees held nothing unique: 114 showed as
+changed only because npm had rewritten `package-lock.json`.
+
+- **Run the script on every pass and at goal end.** Preview first, then remove:
+  `bash <run-goal source>/scripts/orca-worktree-gc.sh --repo <repo> [--repo <repo> ...]`
+  and again with `--go`. Pass every repo the goal touched. Run it outside the
+  agent sandbox, because the Orca CLI cannot be reached inside it.
+- **What it removes:** a worktree that is not a main worktree, has no working
+  or waiting agent, has no rebase, merge or cherry-pick in progress, sits on a
+  branch (a detached HEAD stays), has every commit on origin (or equal to a PR
+  head), and has neither its branch nor its HEAD in an open PR. Its only
+  changes are the root `package-lock.json` (status ` M`, so the lockfile edit is
+  discarded) and rebuildable ignored files (`node_modules` at any depth; `dist`, `build`, caches at the repo top level). Any
+  other ignored file, such as `.env.local`, keeps it. With no PR at all it must
+  also be idle for 48 hours (`--idle-hours`). Just before each removal it reads
+  the agent list again and repeats every check.
+- **It fails closed.** When the agent list is unreadable, empty or truncated, a
+  PR list is unreadable, the open PR list is cut, origin cannot be fetched, or an agent points at
+  a worktree it cannot map, it removes nothing for that scope and exits 3.
+  Report that line. Do not remove by hand to get around it. A cut list of all
+  PRs (more than 1000) only warns and keeps any worktree with no PR found.
+- **Never ask the owner to close workspaces or sessions.** When load is high,
+  list the top CPU processes (`ps -Ao pcpu,pid,command -r | head`), name the
+  real cause (usually running builds and tests), and report what you did.
+  Closing finished sessions did not lower the load in the 2026-12-21 check.
+- **A worker restores generated lockfile changes before it reports done:**
+  `git checkout -- package-lock.json` when it did not mean to change it.
+- Its log is `~/.local/state/agentbrew/orca-worktree-gc.log`. The goal check:
+  `bash <run-goal source>/scripts/orca-worktree-gc.sh --repo <repo> | grep -c '^would rm'`
+  prints 5 or fewer after a pass.
 
 ## Liveness, restarts, and other repos
 

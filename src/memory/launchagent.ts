@@ -636,13 +636,33 @@ function priorMemoryBlock(home: string, daemonPlist: string, adoptExisting: bool
   return "memory setup could not verify a backup of the existing database; nothing changed";
 }
 
+/** What `dotenvGuardReason` needs to decide; plain values so the decision runs on any platform. */
+export interface DotenvGuardInput {
+  home: string;
+  /** The dotenv files that exist, as absolute paths. */
+  present: string[];
+  loadedState: "loaded" | "absent";
+  /** The saved plist's shape, or undefined when none could be read. */
+  shape: MemoryDaemonPlistShape | undefined;
+  pinMatches: boolean;
+}
+
 /**
  * The block reason when an upstream dotenv file could point the job at another
  * database and agentbrew would rewrite the daemon plist. A loaded job that
- * matches its plist and the current shape and pin is left as it is, so the
- * dotenv file puts nothing at risk and the guard does not apply.
+ * matches its plist, the current shape and the current pin is left as it is,
+ * so the dotenv file puts nothing at risk and the guard does not apply.
  * Reasons name the file path only, never its contents.
  */
+export function dotenvGuardReason(input: DotenvGuardInput): string | undefined {
+  const { home, present, loadedState, shape, pinMatches } = input;
+  if (present.length === 0) return undefined;
+  if (loadedState === "loaded" && shape === "current" && pinMatches) return undefined;
+  const names = present.map((path) => path.replace(home, "~")).join(" and ");
+  const these = present.length === 1 ? "that file" : "those files";
+  return `memory setup requires a verified database path when upstream dotenv files exist (${names}). Next: run \`agentbrew memory doctor\` to see which database the job uses. The file may hold the real path, so copy ${these} to a safe place first, and remove the original only if doctor shows the right database. Then run \`agentbrew sync\` again`;
+}
+
 function dotenvBlock(
   home: string,
   daemonPlist: string,
@@ -654,15 +674,14 @@ function dotenvBlock(
   if (present.length === 0) return undefined;
   // Outside any try: a ProbeTimeoutError must reach installMemoryLaunchAgents.
   const saved = loadedState === "loaded" && existsSync(daemonPlist) ? readMemoryDaemonPlist(daemonPlist) : undefined;
-  if (
-    saved &&
-    classifyMemoryDaemonPlist(saved, home, uvxBin, logDir) === "current" &&
-    installedMemoryJobPinMatches(daemonPlist)
-  ) {
-    return undefined;
-  }
-  const names = present.map((path) => path.replace(home, "~")).join(" and ");
-  return `memory setup requires a verified database path when upstream dotenv files exist (${names}). Next: run \`agentbrew memory doctor\`; if it reports the right database, move ${present.length === 1 ? "that file" : "those files"} aside and run \`agentbrew sync\` again`;
+  const shape = saved ? classifyMemoryDaemonPlist(saved, home, uvxBin, logDir) : undefined;
+  return dotenvGuardReason({
+    home,
+    present,
+    loadedState,
+    shape,
+    pinMatches: installedMemoryJobPinMatches(daemonPlist),
+  });
 }
 
 interface MemoryLaunchAgentInstallResult {

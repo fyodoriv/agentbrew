@@ -349,7 +349,7 @@ describe("watch-issues pass", () => {
     const root = mkdtempSync(join(tmpdir(), "watch-pass-"));
     const footer = "Body.\n\n---\n_🤖 Written by an agent, not Fyodor. Ping me if this looks off._\n";
     const issues = [
-      { number: 30, title: "ranked P0", author: { login: "me" }, labels: [{ name: "priority/P0" }] },
+      { number: 30, title: "ranked P0", author: { login: "me" }, labels: [{ name: "priority: P0" }] },
       {
         number: 31,
         title: "blocks work, agent-filed, not triaged",
@@ -361,18 +361,18 @@ describe("watch-issues pass", () => {
         number: 32,
         title: "blocks work, P3",
         author: { login: "me" },
-        labels: [{ name: "work-blocker" }, { name: "priority/P3" }],
+        labels: [{ name: "work-blocker" }, { name: "priority: P3" }],
       },
       { number: 33, title: "agent finding, no label", author: { login: "me" }, body: footer },
     ];
-    const out = pass(root, fakeGh(root, issues, []), ["--limit", "3", fixtureRepo(root)]);
+    const repo = fixtureRepo(root, "git@github.com:acme/demo.git", { tasks: null });
+    const out = pass(root, fakeGh(root, issues, []), ["--limit", "3", repo]);
     const keys = out
       .trim()
       .split("\n")
       .filter((l) => l.startsWith("new\t"))
       .map((l) => l.split("\t")[1]);
-    expect(keys.slice(0, 3).sort()).toEqual(["issue acme/demo#30", "issue acme/demo#31", "issue acme/demo#32"]);
-    expect(keys.indexOf("issue acme/demo#30")).toBe(2);
+    expect(keys).toEqual(["issue acme/demo#31", "issue acme/demo#32", "issue acme/demo#30"]);
     expect(out).toContain(line("issue acme/demo#31", "by someone (outside): blocks work, agent-filed, not triaged"));
     expect(out).toContain("hold  demo: 1 agent-filed issue(s) wait for the weekly triaged label");
     expect(out).not.toContain("#33");

@@ -68,6 +68,7 @@ Please leave out secrets, tokens, and private paths.
 
 Run `agentbrew report --off`. Agents then stop offering reports on this
 machine. `agentbrew report --on` turns them back on.
+
 ## Labels
 
 ### `work-blocker`

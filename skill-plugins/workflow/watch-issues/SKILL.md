@@ -44,6 +44,8 @@ Before you add, claim, or close a task, detect each repo's backend
    Issues labelled `work-blocker` come before all of them, above P0, in every
    repo: the work Mac filed them because they stop `/work` there, and it cannot
    push a fix itself. Remove the label when the fix is on the default branch.
+   Many blockers can fill all `--limit` slots, so no ranked or unranked work
+   shows until they are handled or marked `--done`.
    The pass reads priority headings in task files and P0–P3 GitHub labels,
    including labels such as "priority: P0". It orders unranked items as
    broken PRs, your issues, task-file entries, then other people's issues.

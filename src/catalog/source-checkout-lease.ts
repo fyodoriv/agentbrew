@@ -39,7 +39,11 @@ interface CheckoutScope {
   active: boolean;
   allowedPaths: Set<string>;
   held: Map<string, HeldCheckout>;
+  busy: Set<string>;
 }
+
+export const SOURCE_LEASE_RECOVERY_URL =
+  "https://github.com/fyodoriv/agentbrew/blob/main/docs/source-lease-recovery.md";
 
 const LEASE_WAIT_MS = 5_000;
 const LEASE_POLL_MS = 20;
@@ -51,7 +55,7 @@ function refusal(reason: string): never {
   throw new SourceCheckoutLeaseRefusal(`Source checkout unavailable: ${reason}. No unlocked fallback is allowed.`);
 }
 
-function busyRefusal(target: PreparedTarget): never {
+function leaseDetails(target: PreparedTarget): string {
   let pid: number | undefined;
   try {
     pid = readLeaseOwner(target.lockPath).pid;
@@ -59,10 +63,13 @@ function busyRefusal(target: PreparedTarget): never {
     // The other invocation can finish, or it may not have published its owner yet.
   }
   const status = pid === undefined ? "owner PID unknown" : `owner PID ${pid} (${ownerLiveness(pid)})`;
-  const id = basename(target.lockPath);
-  refusal(
-    `checkout is busy or its previous owner needs verification; checkout ID ${id}; lease ${JSON.stringify(target.lockPath)}; ${status}; checkout ${JSON.stringify(target.actual)}; see https://github.com/fyodoriv/agentbrew/blob/main/docs/source-lease-recovery.md`,
-  );
+  return `checkout ID ${basename(target.lockPath)}; lease ${JSON.stringify(target.lockPath)}; ${status}; checkout ${JSON.stringify(target.actual)}`;
+}
+
+const BUSY_CHECKOUT_REASON = "checkout is busy or its previous owner needs verification";
+
+function busyRefusal(target: PreparedTarget): never {
+  refusal(`${BUSY_CHECKOUT_REASON}; ${leaseDetails(target)}; see ${SOURCE_LEASE_RECOVERY_URL}`);
 }
 
 /** Resolve aliases and conservatively fold lease-key case so fresh names cannot race on case-insensitive volumes. */
@@ -243,13 +250,14 @@ export function releaseStaleSourceCheckout(leaseId: string, checkout: string): {
   return { lockPath, archived };
 }
 
-function inheritedScope(targets: readonly PreparedTarget[]): CheckoutScope | undefined {
+function inheritedScope(targets: readonly PreparedTarget[], skipUnavailable = false): CheckoutScope | undefined {
   const scope = checkoutScopes.getStore();
   if (!scope) return undefined;
   if (!scope.active) refusal("the owning invocation has ended");
   for (const target of targets) {
     const held = scope.held.get(target.key);
     if (!scope.allowedPaths.has(target.actual)) refusal("a nested operation requested an unreserved canonical path");
+    if (skipUnavailable && (scope.busy.has(target.key) || held?.poisoned)) continue;
     if (!held?.active) refusal("a nested operation requested an unreserved checkout");
     if (held.poisoned) refusal("Git child termination is unknown; its lease is retained for verification");
     assertLeaseIdentity(held);
@@ -262,6 +270,7 @@ function endScope(scope: CheckoutScope): void {
   scope.active = false;
   scope.allowedPaths.clear();
   scope.held.clear();
+  scope.busy.clear();
   for (const checkout of held) checkout.active = false;
   const failures: unknown[] = [];
   for (const checkout of held) {
@@ -280,13 +289,7 @@ function endScope(scope: CheckoutScope): void {
     });
 }
 
-function assertScopeReadable(scope: CheckoutScope): void {
-  if (!scope.active || [...scope.held.values()].some((held) => !held.active || held.poisoned))
-    refusal("Git child termination or invocation ownership is unknown; its lease is retained for verification");
-  for (const held of scope.held.values()) assertLeaseIdentity(held);
-}
-
-async function acquireWaiting(target: PreparedTarget, deadline: number): Promise<HeldCheckout> {
+async function acquireWaiting(target: PreparedTarget, deadline: number): Promise<HeldCheckout | undefined> {
   let reported = false;
   for (;;) {
     const held = tryAcquire(target);
@@ -295,33 +298,45 @@ async function acquireWaiting(target: PreparedTarget, deadline: number): Promise
       console.log(`Waiting for another refresh of ${target.label}.`);
       reported = true;
     }
-    if (Date.now() >= deadline) busyRefusal(target);
+    if (Date.now() >= deadline) return;
     await new Promise((done) => setTimeout(done, LEASE_POLL_MS));
   }
 }
 
-async function runScopedAsync<T>(scope: CheckoutScope, work: () => Promise<T>): Promise<T> {
+function retainUncertainTargets(scope: CheckoutScope, targets: readonly PreparedTarget[]): void {
+  for (const target of targets) {
+    const held = scope.held.get(target.key);
+    if (held) held.poisoned = true;
+  }
+}
+
+async function runScopedAsync<T>(
+  scope: CheckoutScope,
+  targets: readonly PreparedTarget[],
+  work: () => Promise<T>,
+  skipUnavailable: boolean,
+): Promise<T> {
   try {
     const result = await work();
-    assertScopeReadable(scope);
+    inheritedScope(targets, skipUnavailable);
     return result;
   } catch (error) {
-    if (isUnknownSourceGitTermination(error)) for (const held of scope.held.values()) held.poisoned = true;
+    if (isUnknownSourceGitTermination(error)) retainUncertainTargets(scope, targets);
     throw error;
   }
 }
 
-function runScopedSync<T>(scope: CheckoutScope, work: () => T): T {
+function runScopedSync<T>(scope: CheckoutScope, targets: readonly PreparedTarget[], work: () => T): T {
   try {
     const result = work();
     if (result && typeof (result as { then?: unknown }).then === "function") {
-      for (const held of scope.held.values()) held.poisoned = true;
+      retainUncertainTargets(scope, targets);
       refusal("an asynchronous operation used the synchronous writer boundary");
     }
-    assertScopeReadable(scope);
+    inheritedScope(targets);
     return result;
   } catch (error) {
-    if (isUnknownSourceGitTermination(error)) for (const held of scope.held.values()) held.poisoned = true;
+    if (isUnknownSourceGitTermination(error)) retainUncertainTargets(scope, targets);
     throw error;
   }
 }
@@ -330,26 +345,29 @@ function runScopedSync<T>(scope: CheckoutScope, work: () => T): T {
 export async function withSourceCheckoutLeases<T>(
   targets: readonly SourceCheckoutTarget[],
   work: () => Promise<T>,
+  { skipUnavailable = false } = {},
 ): Promise<T> {
   const prepared = prepareTargets(targets);
-  const inherited = inheritedScope(prepared);
-  if (inherited) return runScopedAsync(inherited, work);
+  const inherited = inheritedScope(prepared, skipUnavailable);
+  if (inherited) return runScopedAsync(inherited, prepared, work, skipUnavailable);
   if (prepared.length === 0) return work();
   ensureLeaseRoot();
   const scope: CheckoutScope = {
     active: true,
     held: new Map(),
+    busy: new Set(),
     allowedPaths: new Set(prepared.map((target) => target.actual)),
   };
   const deadline = Date.now() + LEASE_WAIT_MS;
   try {
     for (const target of prepared) {
-      if (!scope.held.has(target.key)) scope.held.set(target.key, await acquireWaiting(target, deadline));
+      if (scope.held.has(target.key) || scope.busy.has(target.key)) continue;
+      const checkout = await acquireWaiting(target, deadline);
+      if (checkout) scope.held.set(target.key, checkout);
+      else if (skipUnavailable) scope.busy.add(target.key);
+      else busyRefusal(target);
     }
-    return await checkoutScopes.run(scope, () => runScopedAsync(scope, work));
-  } catch (error) {
-    if (isUnknownSourceGitTermination(error)) for (const held of scope.held.values()) held.poisoned = true;
-    throw error;
+    return await checkoutScopes.run(scope, () => runScopedAsync(scope, prepared, work, skipUnavailable));
   } finally {
     endScope(scope);
   }
@@ -359,21 +377,19 @@ export async function withSourceCheckoutLeases<T>(
 export function withSourceCheckoutLeaseSync<T>(target: SourceCheckoutTarget, work: () => T): T {
   const prepared = prepareTargets([target]);
   const inherited = inheritedScope(prepared);
-  if (inherited) return runScopedSync(inherited, work);
+  if (inherited) return runScopedSync(inherited, prepared, work);
   ensureLeaseRoot();
   const scope: CheckoutScope = {
     active: true,
     held: new Map(),
+    busy: new Set(),
     allowedPaths: new Set(prepared.map((target) => target.actual)),
   };
   try {
     const checkout = tryAcquire(prepared[0] as PreparedTarget);
     if (!checkout) busyRefusal(prepared[0] as PreparedTarget);
     scope.held.set(checkout.key, checkout);
-    return checkoutScopes.run(scope, () => runScopedSync(scope, work));
-  } catch (error) {
-    if (isUnknownSourceGitTermination(error)) for (const held of scope.held.values()) held.poisoned = true;
-    throw error;
+    return checkoutScopes.run(scope, () => runScopedSync(scope, prepared, work));
   } finally {
     endScope(scope);
   }
@@ -406,6 +422,20 @@ export function noteSourceGitFailure(path: string, error: unknown): void {
 
 export function sourceCheckoutTerminationUnknown(path: string): boolean {
   return checkoutScopes.getStore()?.held.get(sourceCheckoutKey(path))?.poisoned === true;
+}
+
+/** Outcome metadata for explicit pull. A skipped checkout never grants read or write access. */
+export function sourceCheckoutSkip(path: string): { checkoutId: string; reason: string } | undefined {
+  const scope = checkoutScopes.getStore();
+  if (!scope?.active) return;
+  const [target] = prepareTargets([{ path }]);
+  if (!target) return;
+  const reason = scope.held.get(target.key)?.poisoned
+    ? "Git child termination is unknown; the checkout lease is retained for verification"
+    : scope.busy.has(target.key)
+      ? BUSY_CHECKOUT_REASON
+      : undefined;
+  if (reason) return { checkoutId: basename(target.lockPath), reason: `${reason}; ${leaseDetails(target)}` };
 }
 
 /** Git-ref helpers also serve private MCP candidates; observe only an already reserved source target. */

@@ -25,6 +25,7 @@ import {
   MEMORY_UVX_ARGS,
 } from "./constants.js";
 import { resolveUvxBin } from "./invoke.js";
+import { launchdMemoryEnvironmentBlock } from "./memory-environment.js";
 import {
   defaultMemoryBackupsDir,
   defaultMemoryDbPath,
@@ -435,7 +436,8 @@ function inspectLoadedMemoryJob(): LoadedMemoryJob {
   const job = probeLaunchctl(["print", `gui/${userInfo().uid}/${MEMORY_AGENT_LABEL}`], 5_000);
   if (!job) return blockedJob("launchctl print gave no answer");
   if (job.status !== 0 && job.status !== 113) return blockedJob(`launchctl print exited ${job.status}`);
-  if (!noCustomLaunchdMemoryEnvironment()) return blockedJob("launchd sets a custom memory environment variable");
+  const customEnvironment = customLaunchdMemoryEnvironment();
+  if (customEnvironment) return blockedJob(customEnvironment);
   if (job.status === 113) return { state: "absent" };
   const plistPath = memoryPlistPath();
   const detail = compareLoadedMemoryJob(job.stdout, readMemoryDaemonPlist(plistPath), homedir(), plistPath);
@@ -587,26 +589,15 @@ function knownPathAbsent(path: string): boolean {
 function noKnownPriorMemory(home: string): boolean {
   const paths = [defaultMemoryDbPath(home), join(home, ".env"), join(home, ".mcp-memory", ".env")];
   if (!paths.every(knownPathAbsent)) return false;
-  return noCustomLaunchdMemoryEnvironment();
+  return customLaunchdMemoryEnvironment() === undefined;
 }
 
-function noCustomLaunchdMemoryEnvironment(): boolean {
-  for (const name of [
-    "MCP_MEMORY_SQLITE_PATH",
-    "MCP_MEMORY_SQLITEVEC_PATH",
-    "MCP_MEMORY_BASE_DIR",
-    "MCP_MEMORY_STORAGE_BACKEND",
-    "XDG_DATA_HOME",
-    "XDG_CONFIG_HOME",
-    "PYTHONPATH",
-    "PYTHONHOME",
-    "VIRTUAL_ENV",
-  ]) {
-    if (process.env[name]) return false;
+/** The block reason when launchd sets a listed name (never the caller's shell), else undefined. */
+function customLaunchdMemoryEnvironment(): string | undefined {
+  return launchdMemoryEnvironmentBlock((name) => {
     const value = probeLaunchctl(["getenv", name], 5_000);
-    if (!value || value.status !== 0 || value.stdout.trim()) return false;
-  }
-  return true;
+    return value && value.status === 0 ? value.stdout : undefined;
+  });
 }
 
 const PRIOR_MEMORY_BLOCKED = "memory setup requires a protected backup and a verified database path";
@@ -629,7 +620,9 @@ function disableReceiptMatches(home: string): boolean {
 function priorMemoryBlock(home: string, daemonPlist: string, adoptExisting: boolean): string | undefined {
   if (existsSync(daemonPlist) || noKnownPriorMemory(home)) return undefined;
   const dotenvAbsent = [join(home, ".env"), join(home, ".mcp-memory", ".env")].every(knownPathAbsent);
-  if (!dotenvAbsent || !noCustomLaunchdMemoryEnvironment()) return PRIOR_MEMORY_BLOCKED;
+  if (!dotenvAbsent) return PRIOR_MEMORY_BLOCKED;
+  const customEnvironment = customLaunchdMemoryEnvironment();
+  if (customEnvironment) return `${PRIOR_MEMORY_BLOCKED}: ${customEnvironment}`;
   if (disableReceiptMatches(home)) return undefined;
   if (!adoptExisting) {
     return "memory setup found an existing database that agentbrew did not start; run `agentbrew memory enable --adopt-existing` to back it up and use it";

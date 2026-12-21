@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `agentbrew sync` no longer skips memory when your shell sets `VIRTUAL_ENV`,
+  `PYTHONPATH` or another Python or database variable (for example under
+  `uv run`). Only a variable that launchd itself holds blocks memory sync, and
+  the message now names it and gives the fix: `launchctl unsetenv NAME`. The
+  `memory` and `uvx` commands that agentbrew starts run without those
+  variables, as the memory job does (#2465).
+
 - `agentbrew sync` no longer skips memory for good when the memory job was
   written by an older agentbrew. A plist that only lacks newer `uvx` arguments
   (such as `--with tokenizers==...`) or newer `MCP_*` environment keys, and has

@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `agentbrew sync` no longer skips memory when `~/.env` or
+  `~/.mcp-memory/.env` exists and the memory job is already loaded, matches
+  its plist and is current. Sync leaves that job as it is. When a rewrite is
+  needed, the message now names the dotenv file (never its contents) and the
+  next step: run `agentbrew memory doctor`, and copy the file before you
+  remove it (#2369).
+
 - `agentbrew memory doctor` now says why `bootstrap_profile` fails. Upstream
   hides a failed profile build behind "No data available yet." and logs the
   real error, so doctor prints the newest `Error in get_bootstrap_profile`

@@ -636,6 +636,54 @@ function priorMemoryBlock(home: string, daemonPlist: string, adoptExisting: bool
   return "memory setup could not verify a backup of the existing database; nothing changed";
 }
 
+/** What `dotenvGuardReason` needs to decide; plain values so the decision runs on any platform. */
+export interface DotenvGuardInput {
+  home: string;
+  /** The dotenv files that exist, as absolute paths. */
+  present: string[];
+  loadedState: "loaded" | "absent";
+  /** The saved plist's shape, or undefined when none could be read. */
+  shape: MemoryDaemonPlistShape | undefined;
+  pinMatches: boolean;
+}
+
+/**
+ * The block reason when an upstream dotenv file could point the job at another
+ * database and agentbrew would rewrite the daemon plist. A loaded job that
+ * matches its plist, the current shape and the current pin is left as it is,
+ * so the dotenv file puts nothing at risk and the guard does not apply.
+ * Reasons name the file path only, never its contents.
+ */
+export function dotenvGuardReason(input: DotenvGuardInput): string | undefined {
+  const { home, present, loadedState, shape, pinMatches } = input;
+  if (present.length === 0) return undefined;
+  if (loadedState === "loaded" && shape === "current" && pinMatches) return undefined;
+  const names = present.map((path) => path.replace(home, "~")).join(" and ");
+  const these = present.length === 1 ? "that file" : "those files";
+  return `memory setup requires a verified database path when upstream dotenv files exist (${names}). Next: run \`agentbrew memory doctor\` to see which database the job uses. The file may hold the real path, so copy ${these} to a safe place first, and remove the original only if doctor shows the right database. Then run \`agentbrew sync\` again`;
+}
+
+function dotenvBlock(
+  home: string,
+  daemonPlist: string,
+  uvxBin: string,
+  logDir: string,
+  loadedState: "loaded" | "absent",
+): string | undefined {
+  const present = [join(home, ".env"), join(home, ".mcp-memory", ".env")].filter((path) => !knownPathAbsent(path));
+  if (present.length === 0) return undefined;
+  // Outside any try: a ProbeTimeoutError must reach installMemoryLaunchAgents.
+  const saved = loadedState === "loaded" && existsSync(daemonPlist) ? readMemoryDaemonPlist(daemonPlist) : undefined;
+  const shape = saved ? classifyMemoryDaemonPlist(saved, home, uvxBin, logDir) : undefined;
+  return dotenvGuardReason({
+    home,
+    present,
+    loadedState,
+    shape,
+    pinMatches: installedMemoryJobPinMatches(daemonPlist),
+  });
+}
+
 interface MemoryLaunchAgentInstallResult {
   installed: boolean;
   upgradeBlocked?: boolean;
@@ -794,13 +842,6 @@ function installMemoryLaunchAgentsAfterProbes(options: {
   const daemonPlist = memoryPlistPath();
   const priorMemoryReason = priorMemoryBlock(home, daemonPlist, options.adoptExisting === true);
   if (priorMemoryReason) return { installed: false, upgradeBlocked: true, reason: priorMemoryReason };
-  if (![join(home, ".env"), join(home, ".mcp-memory", ".env")].every(knownPathAbsent)) {
-    return {
-      installed: false,
-      upgradeBlocked: true,
-      reason: "memory setup requires a verified database path when upstream dotenv files exist",
-    };
-  }
   const loadedJob = inspectLoadedMemoryJob();
   if (loadedJob.state === "blocked") {
     return {
@@ -809,6 +850,8 @@ function installMemoryLaunchAgentsAfterProbes(options: {
       reason: `memory upgrade requires a protected backup and a verified job: ${loadedJob.detail}. Next: run \`launchctl print gui/$(id -u)/${MEMORY_AGENT_LABEL}\` to see the job. If it looks right, file it with \`agentbrew report\``,
     };
   }
+  const dotenvReason = dotenvBlock(home, daemonPlist, uvxBin, logDir, loadedJob.state);
+  if (dotenvReason) return { installed: false, upgradeBlocked: true, reason: dotenvReason };
   const reconciled = reconcileDaemonJob({
     daemonPlist,
     home,

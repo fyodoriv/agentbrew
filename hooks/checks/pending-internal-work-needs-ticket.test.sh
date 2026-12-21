@@ -80,8 +80,9 @@ assert_stderr_excludes "Test 3 stderr (no warning)" "WARN" "$TEST3_ERR"
 
 # Test 4: bare TODO, no ticket/owner (Write) → warn (exit 0 + WARN)
 TEST4_INPUT='{"hook_event_name":"PostToolUse","tool_name":"Write","tool_input":{"file_path":"/repo/src/foo.ts","content":"// TODO: fix the foo later\nexport const foo = 1;"}}'
-TEST4_EXIT=$(echo "$TEST4_INPUT" | bash "$SCRIPT" 2>/dev/null; echo $?)
-TEST4_EXIT=$(echo "$TEST4_EXIT" | tail -1)
+TEST4_OUT=$(bash "$SCRIPT" <<<"$TEST4_INPUT" 2>/dev/null)
+TEST4_EXIT=$?
+jq -se --arg event PostToolUse -f "${SCRIPT%/*}/../../scripts/assert-warning-context.jq" <<<"$TEST4_OUT" >/dev/null || exit 1
 TEST4_ERR=$(echo "$TEST4_INPUT" | bash "$SCRIPT" 2>&1 >/dev/null)
 assert_exit_code "Test 4 (bare TODO Write → warn exits 0)" 0 "$TEST4_EXIT"
 assert_stderr_contains "Test 4 stderr (warn path reached)" "WARN" "$TEST4_ERR"

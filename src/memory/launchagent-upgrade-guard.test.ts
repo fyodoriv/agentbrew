@@ -1,10 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("../core/launchctl.js", () => ({
+vi.mock("../core/launchctl.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../core/launchctl.js")>()),
   launchdTargetsThisHome: () => true,
   probeLaunchctl: vi.fn((args: string[]) => ({ status: args[0] === "getenv" ? 0 : 113, stdout: "" })),
   runLaunchctl: vi.fn((args: string[]) => {
@@ -13,7 +14,7 @@ vi.mock("../core/launchctl.js", () => ({
   }),
 }));
 
-import { probeLaunchctl, runLaunchctl } from "../core/launchctl.js";
+import { ProbeTimeoutError, probeLaunchctl, runLaunchctl } from "../core/launchctl.js";
 import { MEMORY_PINNED_SPEC, MEMORY_UVX_ARGS } from "./constants.js";
 import * as invoke from "./invoke.js";
 import {
@@ -21,8 +22,14 @@ import {
   installMemoryLaunchAgents,
   MEMORY_AGENT_LABEL,
   memoryDaemonPath,
+  uninstallMemoryLaunchAgents,
 } from "./launchagent.js";
-import { defaultMemoryDbPath, memoryLaunchAgentLogDir } from "./paths.js";
+import {
+  defaultMemoryBackupsDir,
+  defaultMemoryDbPath,
+  memoryDisableReceiptPath,
+  memoryLaunchAgentLogDir,
+} from "./paths.js";
 import { prepareMemoryForMcpSync } from "./sync-hooks.js";
 
 const plist = join(homedir(), "Library/LaunchAgents", `${MEMORY_AGENT_LABEL}.plist`);
@@ -30,8 +37,11 @@ const plist = join(homedir(), "Library/LaunchAgents", `${MEMORY_AGENT_LABEL}.pli
 afterEach(() => {
   rmSync(plist, { force: true });
   rmSync(defaultMemoryDbPath(), { force: true });
+  rmSync(defaultMemoryBackupsDir(), { recursive: true, force: true });
+  rmSync(memoryDisableReceiptPath(), { force: true });
   rmSync(join(homedir(), ".env"), { force: true });
   vi.restoreAllMocks();
+  vi.mocked(runLaunchctl).mockReset();
   vi.mocked(probeLaunchctl).mockImplementation((args) => ({ status: args[0] === "getenv" ? 0 : 113, stdout: "" }));
   vi.unstubAllEnvs();
   vi.clearAllMocks();
@@ -70,6 +80,22 @@ describe.runIf(process.platform === "darwin")("memory daemon upgrade guard", () 
     vi.mocked(probeLaunchctl).mockReturnValueOnce({
       status: 0,
       stdout: loadedJobOutput(plist).replace(MEMORY_PINNED_SPEC, previousSpec),
+    });
+    expect(installMemoryLaunchAgents()).toMatchObject({ installed: false, upgradeBlocked: true });
+    expect(readFileSync(plist, "utf-8")).toBe(old);
+    expect(vi.mocked(runLaunchctl)).not.toHaveBeenCalled();
+  });
+  it("leaves a managed job without the tokenizer pin untouched", () => {
+    vi.stubEnv("AGENTBREW_UVX_BIN", "/fixture/uvx");
+    mkdirSync(join(homedir(), "Library/LaunchAgents"), { recursive: true });
+    const old = buildMemoryDaemonPlist(homedir(), memoryLaunchAgentLogDir(), "/fixture/uvx").replace(
+      / {4}<string>--with<\/string>\n {4}<string>tokenizers==[^<]+<\/string>\n/u,
+      "",
+    );
+    writeFileSync(plist, old);
+    vi.mocked(probeLaunchctl).mockReturnValueOnce({
+      status: 0,
+      stdout: loadedJobOutput(plist).replace(/\t\t--with\n\t\ttokenizers==[^\n]+\n/u, ""),
     });
     expect(installMemoryLaunchAgents()).toMatchObject({ installed: false, upgradeBlocked: true });
     expect(readFileSync(plist, "utf-8")).toBe(old);
@@ -299,6 +325,49 @@ describe.runIf(process.platform === "darwin")("memory daemon upgrade guard", () 
     expect(vi.mocked(runLaunchctl).mock.calls.some(([args]) => args[0] === "load")).toBe(true);
   });
 
+  it("keeps the launchctl error text and the clearing command when the daemon load fails (#2015)", () => {
+    vi.stubEnv("AGENTBREW_UVX_BIN", "/fixture/uvx");
+    vi.mocked(runLaunchctl).mockImplementation((args) => {
+      if (args[0] === "print") throw new Error("fixture job not loaded");
+      if (args[0] === "load" && args[1] === plist) {
+        throw Object.assign(new Error("Command failed: launchctl load"), {
+          stderr: "Load failed: 5: Input/output error\n",
+        });
+      }
+      return "";
+    });
+
+    expect(installMemoryLaunchAgents()).toMatchObject({
+      installed: true,
+      daemonLoaded: false,
+      daemonLoadError: "Load failed: 5: Input/output error",
+      daemonEnableCommand: expect.stringMatching(new RegExp(`^launchctl enable gui/\\d+/${MEMORY_AGENT_LABEL}$`)),
+    });
+  });
+
+  it("reports a daemon job that never appears after a clean load (#2015)", () => {
+    vi.stubEnv("AGENTBREW_UVX_BIN", "/fixture/uvx");
+
+    expect(installMemoryLaunchAgents()).toMatchObject({
+      installed: true,
+      daemonLoaded: false,
+      daemonLoadError: expect.stringContaining(`${MEMORY_AGENT_LABEL} did not appear`),
+    });
+  });
+
+  it("omits load failure fields when the daemon loads", () => {
+    vi.stubEnv("AGENTBREW_UVX_BIN", "/fixture/uvx");
+    vi.mocked(runLaunchctl).mockImplementation((args) => {
+      if (args[0] === "print" && !args[1]?.endsWith(MEMORY_AGENT_LABEL)) throw new Error("not loaded");
+      return "";
+    });
+
+    const result = installMemoryLaunchAgents();
+    expect(result).toMatchObject({ installed: true, daemonLoaded: true });
+    expect(result).not.toHaveProperty("daemonLoadError");
+    expect(result).not.toHaveProperty("daemonEnableCommand");
+  });
+
   it("does not start a new job against a pre-existing default database", () => {
     vi.stubEnv("AGENTBREW_UVX_BIN", "/fixture/uvx");
     const db = defaultMemoryDbPath();
@@ -309,6 +378,80 @@ describe.runIf(process.platform === "darwin")("memory daemon upgrade guard", () 
     expect(
       vi.mocked(runLaunchctl).mock.calls.filter(([args]) => ["load", "unload", "kickstart"].includes(args[0])),
     ).toEqual([]);
+  });
+
+  it("names the command that clears the block for an existing database", () => {
+    vi.stubEnv("AGENTBREW_UVX_BIN", "/fixture/uvx");
+    mkdirSync(join(homedir(), "Library/Application Support/mcp-memory"), { recursive: true });
+    writeFileSync(defaultMemoryDbPath(), "synthetic existing database");
+
+    expect(installMemoryLaunchAgents().reason).toContain("agentbrew memory enable --adopt-existing");
+  });
+
+  it("re-enables after disable and keeps the existing database", () => {
+    vi.stubEnv("AGENTBREW_UVX_BIN", "/fixture/uvx");
+    mkdirSync(join(homedir(), "Library/LaunchAgents"), { recursive: true });
+    writeFileSync(plist, buildMemoryDaemonPlist(homedir(), memoryLaunchAgentLogDir(), "/fixture/uvx"));
+    mkdirSync(join(homedir(), "Library/Application Support/mcp-memory"), { recursive: true });
+    writeFileSync(defaultMemoryDbPath(), "synthetic existing database");
+
+    uninstallMemoryLaunchAgents();
+    expect(existsSync(plist)).toBe(false);
+
+    expect(installMemoryLaunchAgents()).toMatchObject({ installed: true });
+    expect(readFileSync(defaultMemoryDbPath(), "utf-8")).toBe("synthetic existing database");
+    expect(existsSync(plist)).toBe(true);
+    expect(existsSync(memoryDisableReceiptPath())).toBe(false);
+  });
+
+  it("does not trust a disable of a job agentbrew did not verify", () => {
+    vi.stubEnv("AGENTBREW_UVX_BIN", "/fixture/uvx");
+    mkdirSync(join(homedir(), "Library/LaunchAgents"), { recursive: true });
+    writeFileSync(plist, buildMemoryDaemonPlist(homedir(), memoryLaunchAgentLogDir(), "/fixture/wrapper"));
+    mkdirSync(join(homedir(), "Library/Application Support/mcp-memory"), { recursive: true });
+    writeFileSync(defaultMemoryDbPath(), "synthetic existing database");
+
+    uninstallMemoryLaunchAgents();
+
+    expect(existsSync(memoryDisableReceiptPath())).toBe(false);
+    expect(installMemoryLaunchAgents()).toMatchObject({ installed: false, upgradeBlocked: true });
+  });
+
+  it("adopts an existing database after a verified backup", () => {
+    vi.stubEnv("AGENTBREW_UVX_BIN", "/fixture/uvx");
+    const db = defaultMemoryDbPath();
+    mkdirSync(join(homedir(), "Library/Application Support/mcp-memory"), { recursive: true });
+    execFileSync("sqlite3", [db, "CREATE TABLE memories (deleted_at TEXT); INSERT INTO memories VALUES (NULL);"]);
+    const before = readFileSync(db);
+
+    expect(installMemoryLaunchAgents({ adoptExisting: true })).toMatchObject({ installed: true });
+    expect(readFileSync(db)).toEqual(before);
+    expect(readdirSync(defaultMemoryBackupsDir()).filter((name) => name.endsWith(".db"))).toHaveLength(1);
+  });
+
+  it("does not adopt a database whose backup cannot be verified", () => {
+    vi.stubEnv("AGENTBREW_UVX_BIN", "/fixture/uvx");
+    mkdirSync(join(homedir(), "Library/Application Support/mcp-memory"), { recursive: true });
+    writeFileSync(defaultMemoryDbPath(), "synthetic existing database");
+
+    expect(installMemoryLaunchAgents({ adoptExisting: true })).toMatchObject({
+      installed: false,
+      upgradeBlocked: true,
+    });
+    expect(readFileSync(defaultMemoryDbPath(), "utf-8")).toBe("synthetic existing database");
+    expect(existsSync(plist)).toBe(false);
+  });
+
+  it("does not adopt a database when launchd has a custom path", () => {
+    vi.stubEnv("AGENTBREW_UVX_BIN", "/fixture/uvx");
+    mkdirSync(join(homedir(), "Library/Application Support/mcp-memory"), { recursive: true });
+    writeFileSync(defaultMemoryDbPath(), "synthetic existing database");
+    vi.mocked(probeLaunchctl).mockImplementation((args) =>
+      args[0] === "getenv" ? { status: 0, stdout: "/fixture/custom-memory.db\n" } : { status: 113, stdout: "" },
+    );
+
+    expect(installMemoryLaunchAgents({ adoptExisting: true })).toMatchObject({ upgradeBlocked: true });
+    expect(existsSync(defaultMemoryBackupsDir())).toBe(false);
   });
 
   it("does not guess the database when an upstream working-directory dotenv exists", () => {
@@ -334,6 +477,20 @@ describe.runIf(process.platform === "darwin")("memory daemon upgrade guard", () 
     } finally {
       vi.mocked(probeLaunchctl).mockImplementation((args) => ({ status: args[0] === "getenv" ? 0 : 113, stdout: "" }));
     }
+  });
+
+  it("names a launchctl timeout instead of the protected-backup checks", () => {
+    vi.stubEnv("AGENTBREW_UVX_BIN", "/fixture/uvx");
+    vi.mocked(probeLaunchctl).mockImplementationOnce(() => {
+      throw new ProbeTimeoutError("launchctl", 15_000);
+    });
+    const result = installMemoryLaunchAgents();
+    expect(result).toMatchObject({ installed: false, upgradeBlocked: true });
+    expect(result.reason).toMatch(/^launchctl timed out after 15 s; /);
+    expect(result.reason).not.toContain("protected backup");
+    expect(
+      vi.mocked(runLaunchctl).mock.calls.filter(([args]) => ["load", "unload", "kickstart"].includes(args[0])),
+    ).toEqual([]);
   });
 
   it("does not start a new job when launchd environment cannot be checked", () => {

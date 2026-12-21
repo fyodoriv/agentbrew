@@ -173,6 +173,10 @@ group_retro() {
 expect "no contract allows" 0 "$(run s0)"
 printf 'Done when\n' >"$RUN_GOAL_STATE_DIR/s1.contract.md"; : >"$ROOT/s1.jsonl"
 expect "no retro yet blocks while a contract exists (success-gated)" 2 "$(run s1)"
+missing_prompt_out="$(bash "$PROMPT_SH" "$RUN_GOAL_STATE_DIR/no-such.contract.md" ja 2>&1)"; missing_prompt_rc=$?
+expect "a missing contract makes goal-judge-prompt exit 2" 2 "$missing_prompt_rc"
+check "the missing-contract error names how to create the contract and find the session file" \
+  bash -c 'grep -qF "create the contract" <<<"$1" && grep -qF "$2/<session id>.contract.md" <<<"$1"' _ "$missing_prompt_out" "$RUN_GOAL_STATE_DIR"
 
 # Retro forms: every claim form is gated; known not-met forms are not.
 for form in "Goal result: partly met (2/3 met)" "Goal result: not met" "Goal result: in progress (clock goal, wrap-up at 18:00)" \
@@ -791,7 +795,37 @@ check "a bypass with no active goal logs no goal, not a bypass" \
   bash -c "tail -1 '$HOOK_DECISIONS_LOG' | jq -e '.reason | test(\"no active goal\")' >/dev/null"
 }
 
+group_optin() {
+  local i
+  export HOME="$ROOT/home"
+  unset CLAUDE_CONFIG_DIR RUN_GOAL_SKILL_DIR
+  mkdir -p "$HOME"
+  new_goal_row native "make the flaky test pass"
+  for i in 1 2 3 4 5 6; do
+    expect "native goal without run-goal allows Stop $i" 0 "$(run native)"
+  done
+  check "no retro for a native goal" test ! -e "$RUN_GOAL_STATE_DIR/native.retro.md"
+  check "no owner text for a native goal" test ! -e "$RUN_GOAL_STATE_DIR/native.owner.md"
+  check "no block counter for a native goal" test ! -e "$RUN_GOAL_STATE_DIR/native.judgeblocks"
+
+  new_goal_row pending "finish the export"
+  touch "$RUN_GOAL_STATE_DIR/pending.pending"
+  expect "a pending goal still needs its contract" 2 "$(run pending)"
+
+  goal contracted "Goal result: met"
+  expect "an existing contract still needs judges without the skill" 2 "$(run contracted)"
+
+  export CLAUDE_CONFIG_DIR="$HOME/custom"
+  mkdir -p "$CLAUDE_CONFIG_DIR/skills/run-goal"
+  touch "$CLAUDE_CONFIG_DIR/skills/run-goal/SKILL.md"
+  new_goal_row installed "finish the export"
+  expect "run-goal in the configured folder requires a contract" 2 "$(run installed)"
+}
+
 group_round4() {
+export RUN_GOAL_SKILL_DIR="$ROOT/skill"
+mkdir -p "$RUN_GOAL_SKILL_DIR"
+touch "$RUN_GOAL_SKILL_DIR/SKILL.md"
 # Round 4 attacks.
 : >"$ROOT/cdel.jsonl"; new_goal_row cdel "ship the export"; printf 'Goal result: met\n' >"$RUN_GOAL_STATE_DIR/cdel.retro.md"
 expect "a deleted contract during an active goal blocks" 2 "$(run cdel)"
@@ -1168,6 +1202,26 @@ call rsha Agent rs1 haiku "$p"; result rsha rs1 "$(block_text jc 9 "$st")"
 expect "a judge prompt with a changed Rubric-SHA header does not count" 2 "$(run rsha)"
 }
 
+group_hosted() {
+  local hosted="bash '$(cd "$HERE/../lib" && pwd -P)/goal-judge-hosted.sh'"
+  goal single "Goal result: met"; panel single 9 9 9
+  expect "ordinary Claude families still pass by default" 0 "$(run single)"
+  expect "cached Claude families are only one vendor" 2 "$(run single RUN_GOAL_JUDGE_VENDORS=2)"
+  goal mixed "Goal result: met"
+  codex_judge mixed ja 9 "$hosted"; judge mixed jb 9 haiku; judge mixed jc 9 sonnet; oversee mixed sonnet
+  expect "checked personal ChatGPT counts with Claude" 0 "$(run mixed RUN_GOAL_JUDGE_VENDORS=2)"
+  expect "a hosted round needs explicit opt-in" 2 "$(run mixed)"
+  goal direct "Goal result: met"
+  codex_judge direct ja 9; judge direct jb 9 haiku; judge direct jc 9 sonnet; oversee direct sonnet
+  expect "raw Codex has no verified vendor" 2 "$(run direct RUN_GOAL_JUDGE_VENDORS=2)"
+  goal steered "Goal result: met"
+  codex_judge steered ja 9 "$hosted" " altered"; judge steered jb 9 haiku; judge steered jc 9 sonnet; oversee steered sonnet
+  expect "the hosted prompt is checked" 2 "$(run steered RUN_GOAL_JUDGE_VENDORS=2)"
+  goal spoof "Goal result: met"
+  codex_judge spoof ja 9 "bash '/tmp/goal-judge-hosted.sh'"; judge spoof jb 9 haiku; judge spoof jc 9 sonnet
+  check "a same-name script elsewhere is unofficial" grep -q '1 of them unofficial' <(run_out spoof RUN_GOAL_JUDGE_ROUNDS=0)
+}
+
 group_codex() {
 goal cx1 "Goal result: met (3/3 met)"; codex_judge cx1 ja 9; judge cx1 jb 9 haiku; judge cx1 jc 9 sonnet; oversee cx1 sonnet
 expect "a Codex judge verdict with a matching State line counts" 0 "$(run cx1)"
@@ -1316,6 +1370,55 @@ new_goal_row gnew "second goal"; printf 'second goal\n' >"$RUN_GOAL_STATE_DIR/gn
 expect "a met row before the latest /goal does not end the new goal" 2 "$(run gnew)"
 }
 
+# Issue #1403: every file the goal changed through an edit tool must sit
+# under a judged path; a changed file left out blocks with the file named.
+edit_row() { # session, tool, path
+  jq -cn --arg n "$2" --arg f "$3" --arg id "e$RANDOM$RANDOM" '{type:"assistant",message:{model:"claude-opus-5-5",content:[{type:"tool_use",id:$id,name:$n,
+    input:(if $n == "NotebookEdit" then {notebook_path:$f} else {file_path:$f} end)}]}}' >>"$ROOT/$1.jsonl"
+}
+git_repo() { mkdir -p "$1" && GIT_CONFIG_GLOBAL=/dev/null git -C "$1" init -q; }
+group_editscope() {
+OTHER="$ROOT/other"; git_repo "$OTHER"; echo "x" >"$OTHER/lib.sh"; printf 'build/\n' >"$OTHER/.gitignore"
+mkdir -p "$OTHER/build"; echo "x" >"$OTHER/build/out.js"
+# The state and judge folders sit in a git work tree here, so only their
+# own exclusion keeps the retro and the calibration notes out.
+git_repo "$RUN_GOAL_STATE_DIR"; git_repo "$RUN_GOAL_JUDGE_DIR"
+
+goal sin "Goal result: met (3/3 met)"; git_repo "$ROOT/work-sin"; edit_row sin Edit "$ROOT/work-sin/app.txt"
+edit_row sin Write "$RUN_GOAL_STATE_DIR/sin.retro.md"; edit_row sin Edit "$RUN_GOAL_JUDGE_DIR/ja.md"
+panel sin 9 9 9
+expect "edits inside the judged paths, the state folder, and the judge folder allow" 0 "$(run sin)"
+
+for tool in Edit Write MultiEdit NotebookEdit; do
+  s="sout$tool"; goal "$s" "Goal result: met (3/3 met)"; edit_row "$s" "$tool" "$OTHER/lib.sh"; panel "$s" 9 9 9
+  expect "a $tool of a file outside the judged paths blocks" 2 "$(run "$s")"
+done
+check "the block names the unjudged file" grep -q "leaves out 1 file(s) this goal changed: $OTHER/lib.sh" <(run_out soutEdit)
+check "the unjudged file is the next step" grep -q "^Next step: the contract's Judged paths: line leaves out" <(run_out soutWrite)
+
+goal snoj "Goal result: met (3/3 met)"; edit_row snoj Edit "$OTHER/lib.sh"
+check "the block names the file before any judging round" grep -q "this goal changed: $OTHER/lib.sh" <(run_out snoj)
+
+goal sign "Goal result: met (3/3 met)"; edit_row sign Write "$OTHER/build/out.js"; edit_row sign Write "$ROOT/scratch-notes.md"
+echo "x" >"$ROOT/scratch-notes.md"; edit_row sign Edit "$OTHER/gone.sh"; edit_row sign Edit "relative/lib.sh"; panel sign 9 9 9
+expect "git-ignored, non-git, missing, and relative files are not part of the change" 0 "$(run sign)"
+
+goal sold "Goal result: met (3/3 met)"; edit_row sold Edit "$OTHER/lib.sh"; new_goal_row sold "ship v2"
+printf 'ship v2\n' >"$RUN_GOAL_STATE_DIR/sold.owner.md"; panel sold 9 9 9
+expect "an edit before the last /goal line is outside this goal" 0 "$(run sold)"
+
+goal send "Goal result: met (3/3 met)"; new_goal_row send "ship v2"; printf 'ship v2\n' >"$RUN_GOAL_STATE_DIR/send.owner.md"
+panel send 9 9 9
+expect "a judged goal allows before the host ends it" 0 "$(run send)"
+goal_status_row send met; edit_row send Edit "$OTHER/lib.sh"
+expect "a follow-up edit after a met goal_status row allows" 0 "$(run send)"
+
+goal sdir "Goal result: met (3/3 met)"
+sed -i.bak "s|^Judged paths: .*|Judged paths: $ROOT/work-sdir, $OTHER|" "$RUN_GOAL_STATE_DIR/sdir.contract.md"
+rm -f "$RUN_GOAL_STATE_DIR/sdir.contract.md.bak"; edit_row sdir Edit "$OTHER/lib.sh"; panel sdir 9 9 9
+expect "a judged folder above the changed file covers it" 0 "$(run sdir)"
+}
+
 filler() { jq -cn --arg m "${2:-claude-opus-5-5}" '{type:"assistant",message:{model:$m,content:[{type:"text",text:"a turn with no judge rows"}]}}' >>"$ROOT/$1.jsonl"; }
 
 # Issue #1409: the Stop caches (judged-file hashes, rubric floor results,
@@ -1399,7 +1502,7 @@ unset RUN_GOAL_STATE_RACY
 }
 
 # Slowest groups first, so the last groups to start are short ones.
-ALL_GROUPS="scope rounds giveup2 round10 round6 giveup models background scores cache rerolls rounds2 round10b round6b codex retro goalend round4 verdicts round9 promise pathbar freeze round13 lastround"
+ALL_GROUPS="scope rounds giveup2 round10 round6 giveup models background scores cache rerolls rounds2 round10b round6b codex hosted retro goalend round4 verdicts round9 promise pathbar freeze round13 lastround optin editscope"
 
 run_group() { # name; call in a subshell: it sets ROOT and the exported folders
   GROUP="$1"; ROOT="$BASE/$1"; PASS=0; FAIL=0; FAIL_DETAILS=()

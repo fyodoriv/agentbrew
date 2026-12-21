@@ -4,13 +4,31 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, it } from "vitest";
 
-it("queries artifacts only for long runs and counts an uploaded trace for the macOS attempt after it expires", () => {
+it.each([
+  { created: "", workflows: ["macOS nightly"], missing: 2 },
+  {
+    created: "2026-11-25T00:00:00Z..2026-11-25T17:30:00Z",
+    workflows: ["macOS nightly", "CI"],
+    missing: 3,
+  },
+])("counts missing macOS attempt traces from $workflows", ({ created, workflows, missing }) => {
   const scratch = mkdtempSync(join(tmpdir(), "gate-attempts-"));
   const apiCalls = join(scratch, "calls");
   const gh = String.raw`#!/bin/bash
 set -euo pipefail
 for arg in "$@"; do query="$arg"; done
 if [ "$1" = run ] && [ "$2" = list ]; then
+  while [ "$1" != --workflow ]; do shift; done
+  workflow="$2"
+  [ "$3 $4" = "--limit 50" ]
+  [ "$5 $6" = "--created $FIXTURE_CREATED" ]
+  printf '%s\n' "$workflow" >> "$FIXTURE_WORKFLOWS"
+  if [ "$workflow" = CI ]; then
+    jq -r "$query" <<'JSON'
+[{"databaseId":5}]
+JSON
+    exit
+  fi
   jq -r "$query" <<'JSON'
 [{"databaseId":1},{"databaseId":2},{"databaseId":3},{"databaseId":4}]
 JSON
@@ -25,6 +43,7 @@ case "$2" in
   */2/artifacts\?*) name=gate-log-ubuntu-latest-attempt-2 ;;
   */3/artifacts\?*) name=gate-log-macos-latest-attempt-1 ;;
   */4/artifacts\?*) name=gate-log-macos-latest-attempt-2 ;;
+  */5/artifacts\?*) printf '{"artifacts":[]}\n' | jq -r "$query"; exit ;;
   *) exit 97 ;;
 esac
 if [[ "$2" == */jobs\?* ]]; then
@@ -39,17 +58,23 @@ fi
     const script = resolve(import.meta.dirname, "../../scripts/count-macos-gate-overruns.sh");
     const result = execFileSync("bash", [script], {
       encoding: "utf-8",
-      env: { PATH: `${scratch}:${process.env.PATH}`, FIXTURE_CALLS: apiCalls },
+      env: {
+        PATH: `${scratch}:${process.env.PATH}`,
+        CREATED: created,
+        SINCE: "",
+        FIXTURE_CALLS: apiCalls,
+        FIXTURE_CREATED: created || ">=2026-11-25",
+        FIXTURE_WORKFLOWS: join(scratch, "workflows"),
+      },
     });
 
-    expect(result).toBe("2\n");
+    expect(result).toBe(`${missing}\n`);
+    expect(readFileSync(join(scratch, "workflows"), "utf-8").trim().split("\n")).toEqual(workflows);
     const calls = readFileSync(apiCalls, "utf-8").trim().split("\n");
-    expect(calls).toHaveLength(7);
-    expect(calls.filter((call) => call.includes("/artifacts?")).map((call) => call.split("/")[5])).toEqual([
-      "2",
-      "3",
-      "4",
-    ]);
+    expect(calls).toHaveLength(created ? 9 : 7);
+    expect(calls.filter((call) => call.includes("/artifacts?")).map((call) => call.split("/")[5])).toEqual(
+      created ? ["2", "3", "4", "5"] : ["2", "3", "4"],
+    );
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }

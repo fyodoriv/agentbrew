@@ -6,8 +6,8 @@
 # **Verdict**: block
 # **Source rule**: shared-rules.md:645 "A PR Is Not Ready Until It's Rebased and Green (IRON LAW)"
 #
-# When an agent's turn included a `gh pr create` / `gh pr ready` /
-# `gh pr merge` invocation, block the Stop event until the PR is:
+# When an agent's session included a `gh pr create` / `gh pr ready` /
+# `gh pr merge` / `gh pr edit` invocation, block the Stop event until the PR is:
 #   (a) ahead of base (not behind main)
 #   (b) green on CI checks (or pending — never red without explicit acknowledgment)
 #
@@ -20,7 +20,7 @@
 #   - Agent ran `gh pr ready 1234`; PR is behind main by 5 commits; tries to Stop → block
 #
 # **What does NOT get blocked**:
-#   - No `gh pr` activity in this turn — irrelevant
+#   - Only read-only PR commands in this session — irrelevant
 #   - PR has only pending checks (CI still running) — too early to judge
 #   - Agent already said "CI failures are expected because X" in transcript — heuristic looks for "ack-red" markers
 #
@@ -63,21 +63,21 @@ fi
 # Parse argument words without executing them. Quoted metadata is opaque;
 # unsupported shell syntax clears the target instead of guessing its repo.
 PR_TARGET=$(hook_python "$__HOOK_LIB_DIR/pr-command-target.py" "$TRANSCRIPT_PATH" 2>/dev/null || true)
-if ! printf '%s' "$PR_TARGET" | jq -e 'type == "object" and .unavailable == false' >/dev/null 2>&1; then
+if ! printf '%s' "$PR_TARGET" | hook_jq -e 'type == "object" and .unavailable == false' >/dev/null 2>&1; then
   verdict_warn "$HOOK_ID" "Couldn't resolve PR command arguments; verify the target and status before claiming done."
 fi
-PR_ACTIVITY=$(printf '%s' "$PR_TARGET" | jq -r '.activity')
+PR_ACTIVITY=$(printf '%s' "$PR_TARGET" | hook_jq -r '.activity')
 if [ "$PR_ACTIVITY" != "true" ]; then
-  verdict_bypass "$HOOK_ID" "no gh pr create/ready/merge in this turn"
+  verdict_bypass "$HOOK_ID" "no gh pr create/ready/merge/edit in this session"
 fi
-PR_NUM=$(printf '%s' "$PR_TARGET" | jq -r '.number // empty' 2>/dev/null || true)
+PR_NUM=$(printf '%s' "$PR_TARGET" | hook_jq -r '.number // empty' 2>/dev/null || true)
 
 if [ -z "$PR_NUM" ]; then
   # Couldn't extract PR number from transcript — best-effort warn
   verdict_warn "$HOOK_ID" "gh pr activity detected but couldn't extract PR number to verify status. Run \`gh pr checks <num>\` manually before claiming done."
 fi
 
-REPO=$(printf '%s' "$PR_TARGET" | jq -r '.repo // empty' 2>/dev/null || true)
+REPO=$(printf '%s' "$PR_TARGET" | hook_jq -r '.repo // empty' 2>/dev/null || true)
 
 # Check PR status. Use a 5s timeout — gh API can stall and we don't want
 # to freeze the Stop event. Default-allow on timeout (best-effort).
@@ -107,20 +107,20 @@ fi
 
 # A merged or closed PR is finished: its merge state no longer matters
 # (GitHub can report a merged PR as DIRTY).
-PR_STATE=$(echo "$PR_INFO" | jq -r '.state // ""' 2>/dev/null || echo "")
+PR_STATE=$(echo "$PR_INFO" | hook_jq -r '.state // ""' 2>/dev/null || echo "")
 case "$PR_STATE" in
   MERGED|CLOSED) verdict_allow "$HOOK_ID" "PR #$PR_NUM is $PR_STATE" ;;
 esac
 
 # Check for FAILURE conclusions
-FAILED=$(echo "$PR_INFO" | jq -r '[.statusCheckRollup[]?.conclusion] | map(select(. == "FAILURE")) | length' 2>/dev/null || echo "0")
+FAILED=$(echo "$PR_INFO" | hook_jq -r '[.statusCheckRollup[]?.conclusion] | map(select(. == "FAILURE")) | length' 2>/dev/null || echo "0")
 
 if [ "$FAILED" -gt 0 ]; then
   verdict_block "$HOOK_ID" "A PR Is Not Ready (IRON LAW): PR #$PR_NUM has $FAILED failing CI check(s). Run \`gh pr checks $PR_NUM\` to see which. Fix CI before claiming done. If failures are expected (e.g. WIP draft), bypass via HOOK_BYPASS_A_PR_IS_NOT_READY=1 and document the reason in the PR body."
 fi
 
 # Check for behind-main / dirty mergeable
-MERGE_STATE=$(echo "$PR_INFO" | jq -r '.mergeStateStatus // ""' 2>/dev/null)
+MERGE_STATE=$(echo "$PR_INFO" | hook_jq -r '.mergeStateStatus // ""' 2>/dev/null)
 case "$MERGE_STATE" in
   "BEHIND")
     verdict_block "$HOOK_ID" "A PR Is Not Ready (IRON LAW): PR #$PR_NUM is BEHIND main. Rebase + push before claiming done: \`git fetch origin main && git rebase origin/main && git push --force-with-lease\`. Bypass: HOOK_BYPASS_A_PR_IS_NOT_READY=1."

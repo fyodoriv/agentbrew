@@ -17,7 +17,30 @@ agentbrew plugin rollback <name>                                     # back to t
 agentbrew plugin remove <name>                                       # everything it emitted goes
 ```
 
-Team overlays (`agentbrew team set`) were removed in agentbrew 1.0. `agentbrew team ...` now prints the migration steps and exits 1. See README "Migrating from team overlays (1.0)".
+Team overlays (`agentbrew team set`) were removed in agentbrew 1.0. `agentbrew team ...` now prints the migration steps and exits 1. See [Migrating from team overlays (1.0)](#migrating-from-team-overlays-10).
+
+## Migrating from team overlays (1.0)
+
+agentbrew 1.0 removed `agentbrew team set|unset|status` and the overlay `catalog-overlay.yaml` merge. Running `agentbrew team ...` now prints the steps below and exits 1. To move an overlay to a plugin:
+
+<!-- runnable: false reason="needs a legacy overlay checkout and a signed plugin repo" -->
+```bash
+agentbrew plugin migrate ~/path/to/agentbrew-your-org   # draft YAML on stdout, unmapped items on stderr
+agentbrew plugin test ~/path/to/agentbrew-your-org      # fix every problem it lists
+git -C ~/path/to/agentbrew-your-org tag -s v1.0.0 -m v1.0.0 && git -C ~/path/to/agentbrew-your-org push --tags
+agentbrew plugin add git@github.example.com:your-org/agentbrew-your-org.git@v1.0.0 --signer "ssh-ed25519 AAAA..."
+```
+
+What does not carry over on its own:
+
+- remote `sources:` (add them to the catalog)
+- overlay MCP entries (write `mcp/servers.yaml` with secret references and pinned versions)
+- executable MCP-format adapters and overlay agent definitions (not supported; agentbrew no longer loads plugin code)
+- detect scripts, and the overlay catalog merge
+
+An old `team:` block in `state.yaml` is ignored.
+
+A company overlay that already moved to a plugin follows the [org overlay update plan](https://github.com/fyodoriv/agentbrew/issues/2045) to adopt the 2026-11 core (task `org-overlay-adopt-core-2026-11`).
 
 ## When to use this
 

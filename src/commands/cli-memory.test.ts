@@ -20,10 +20,15 @@ vi.mock("../state.js", () => ({
   saveState: vi.fn(),
 }));
 
-vi.mock("../memory/backup.js", async (original) => ({
-  ...(await original<typeof import("../memory/backup.js")>()),
-  rotateMemoryBackup: vi.fn(() => ({ ok: true, path: "/fixture/backup.db" })),
-}));
+vi.mock("../memory/backup.js", async (original) => {
+  const actual = await original<typeof import("../memory/backup.js")>();
+  return {
+    ...actual,
+    rotateMemoryBackup: vi.fn(() => ({ ok: true, path: "/fixture/backup.db" })),
+    verifySqliteBackup: vi.fn(actual.verifySqliteBackup),
+    writeMemoryBackup: vi.fn(actual.writeMemoryBackup),
+  };
+});
 
 vi.mock("../memory/enable.js", () => ({
   enableMemory: vi.fn(() => ({ enabled: true, launchAgent: { installed: false } })),
@@ -102,7 +107,7 @@ vi.mock("../memory/invoke.js", () => ({
 import { existsSync, mkdirSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname } from "node:path";
-import { rotateMemoryBackup } from "../memory/backup.js";
+import { rotateMemoryBackup, verifySqliteBackup, writeMemoryBackup } from "../memory/backup.js";
 import { enableMemory } from "../memory/enable.js";
 import { invokeMemoryMaintenance } from "../memory/invoke.js";
 import { installMemoryLaunchAgents, kickstartMemoryDaemon, memoryLaunchAgentSupported } from "../memory/launchagent.js";
@@ -229,6 +234,53 @@ describe("memory maintenance success marker", () => {
   });
 });
 
+describe("memory command exit codes", () => {
+  it("exits 1 from maintain --json when maintenance fails, and still prints the JSON", async () => {
+    vi.mocked(invokeMemoryMaintenance).mockReturnValueOnce({
+      ok: false,
+      status: 1,
+      stdout: "",
+      stderr: "synthetic memory failure",
+      command: "memory maintain",
+    });
+    await buildProgram().parseAsync(["node", "test", "memory", "maintain", "--json"]);
+    const json = vi.mocked(console.log).mock.calls.at(-1)?.[0];
+    expect(JSON.parse(String(json))).toMatchObject({ ok: false, stderr: "synthetic memory failure" });
+    expect(process.exitCode).toBe(1);
+  });
+
+  it("exits 0 from maintain --json when maintenance succeeds", async () => {
+    await buildProgram().parseAsync(["node", "test", "memory", "maintain", "--json"]);
+    const json = vi.mocked(console.log).mock.calls.at(-1)?.[0];
+    expect(JSON.parse(String(json)).ok).toBe(true);
+    expect(process.exitCode).toBeUndefined();
+  });
+
+  it.each([
+    [[]],
+    [["--json"]],
+  ] as const)("exits 1 from backup %j and names the file when verification fails", async (flags) => {
+    vi.mocked(writeMemoryBackup).mockReturnValueOnce("/fixture/backups/bad.db");
+    vi.mocked(verifySqliteBackup).mockReturnValueOnce({ ok: false });
+    await buildProgram().parseAsync(["node", "test", "memory", "backup", ...flags]);
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("/fixture/backups/bad.db"));
+    expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining("Backup written"));
+    if (flags.length > 0) {
+      const json = vi.mocked(console.log).mock.calls.at(-1)?.[0];
+      expect(JSON.parse(String(json))).toMatchObject({ ok: false, dest: "/fixture/backups/bad.db" });
+    }
+    expect(process.exitCode).toBe(1);
+  });
+
+  it("exits 0 from backup when verification passes", async () => {
+    vi.mocked(writeMemoryBackup).mockReturnValueOnce("/fixture/backups/good.db");
+    vi.mocked(verifySqliteBackup).mockReturnValueOnce({ ok: true, activeCount: 3 });
+    await buildProgram().parseAsync(["node", "test", "memory", "backup"]);
+    expect(console.log).toHaveBeenCalledWith("Backup written: /fixture/backups/good.db (3 active rows)");
+    expect(process.exitCode).toBeUndefined();
+  });
+});
+
 describe("registerMemoryCommands", () => {
   it("does not save or claim enablement when an upgrade is refused", async () => {
     vi.mocked(enableMemory).mockReturnValueOnce({
@@ -241,6 +293,52 @@ describe("registerMemoryCommands", () => {
     expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining("Memory enabled"));
     expect(console.error).toHaveBeenCalledWith("protected backup required");
     expect(process.exitCode).toBe(1);
+  });
+
+  it("passes --adopt-existing to enable", async () => {
+    await buildProgram().parseAsync(["node", "test", "memory", "enable", "--adopt-existing"]);
+    expect(enableMemory).toHaveBeenCalledWith(expect.anything(), { adoptExisting: true });
+  });
+
+  it("exits 1 and prints the launchctl error when the daemon did not load (#2015)", async () => {
+    vi.mocked(enableMemory).mockReturnValueOnce({
+      enabled: true,
+      launchAgent: {
+        installed: true,
+        daemonLoaded: false,
+        daemonLoadError: "Load failed: 5: Input/output error",
+        daemonEnableCommand: "launchctl enable gui/501/com.agentbrew.mcp-memory",
+      },
+    });
+    await buildProgram().parseAsync(["node", "test", "memory", "enable"]);
+    expect(saveState).toHaveBeenCalledOnce();
+    expect(console.log).not.toHaveBeenCalledWith("LaunchAgent installed (macOS).");
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("Load failed: 5: Input/output error"));
+    expect(console.error).toHaveBeenCalledWith(
+      expect.stringContaining("launchctl enable gui/501/com.agentbrew.mcp-memory"),
+    );
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("State is saved as enabled"));
+    expect(process.exitCode).toBe(1);
+  });
+
+  it("exits 1 with the load error in JSON when the daemon did not load", async () => {
+    vi.mocked(enableMemory).mockReturnValueOnce({
+      enabled: true,
+      launchAgent: { installed: true, daemonLoaded: false, daemonLoadError: "Load failed: 5: Input/output error" },
+    });
+    await buildProgram().parseAsync(["node", "test", "memory", "enable", "--json"]);
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining('"daemonLoadError"'));
+    expect(process.exitCode).toBe(1);
+  });
+
+  it("reports an installed LaunchAgent and exits 0 when the daemon loaded", async () => {
+    vi.mocked(enableMemory).mockReturnValueOnce({
+      enabled: true,
+      launchAgent: { installed: true, daemonLoaded: true },
+    });
+    await buildProgram().parseAsync(["node", "test", "memory", "enable"]);
+    expect(console.log).toHaveBeenCalledWith("LaunchAgent installed (macOS).");
+    expect(process.exitCode).toBeUndefined();
   });
 
   it("registers memory top-level command with pack subcommands", async () => {
@@ -260,12 +358,66 @@ describe("registerMemoryCommands", () => {
     const program = buildProgram();
     await program.parseAsync(["node", "test", "memory", "fix", "--json"]);
     expect(console.log).toHaveBeenCalledWith(expect.stringContaining('"bootstrapHealthy": true'));
+    expect(rotateMemoryBackup).toHaveBeenCalledOnce();
     expect(writeFileSync).toHaveBeenCalledWith(
       expect.stringContaining("memory-maintain.ok"),
       expect.stringMatching(/^\d{4}-\d{2}-\d{2}T.*\n$/),
       "utf-8",
     );
     expect(process.exitCode).toBeUndefined();
+  });
+
+  it.each([
+    [[]],
+    [["--json"]],
+  ] as const)("exits 1 from memory fix %j without refreshing the marker when backup rotation fails", async (flags) => {
+    vi.mocked(rotateMemoryBackup).mockReturnValueOnce({
+      ok: false,
+      path: null,
+      error: "synthetic backup disk full",
+    });
+    const program = buildProgram();
+    await program.parseAsync(["node", "test", "memory", "fix", ...flags]);
+
+    expect(writeFileSync).not.toHaveBeenCalledWith(
+      expect.stringContaining("memory-maintain.ok"),
+      expect.any(String),
+      expect.any(String),
+    );
+    if (flags.length > 0) {
+      const json = vi.mocked(console.log).mock.calls.at(-1)?.[0];
+      expect(JSON.parse(String(json))).toMatchObject({
+        ok: false,
+        maintainOk: false,
+        stderr: expect.stringContaining("memory backup failed: synthetic backup disk full"),
+        failureMessage: expect.stringContaining("memory backup failed: synthetic backup disk full"),
+      });
+    } else {
+      expect(console.error).toHaveBeenCalledWith(
+        expect.stringContaining("memory backup failed: synthetic backup disk full"),
+      );
+    }
+    expect(process.exitCode).toBe(1);
+  });
+
+  it("skips backup rotation and the success marker during memory fix when upstream maintenance fails", async () => {
+    vi.mocked(invokeMemoryMaintenance).mockReturnValueOnce({
+      ok: false,
+      status: 1,
+      stdout: "",
+      stderr: "synthetic schema failure",
+      command: "check-db",
+    });
+    const program = buildProgram();
+    await program.parseAsync(["node", "test", "memory", "fix", "--json"]);
+
+    expect(rotateMemoryBackup).not.toHaveBeenCalled();
+    expect(writeFileSync).not.toHaveBeenCalledWith(
+      expect.stringContaining("memory-maintain.ok"),
+      expect.any(String),
+      expect.any(String),
+    );
+    expect(process.exitCode).toBe(1);
   });
 
   it("reports an unavailable daemon LaunchAgent even when an old daemon still responds", async () => {
@@ -383,6 +535,17 @@ describe("registerMemoryCommands", () => {
     await program.parseAsync(["node", "test", "memory", "sync-projects", "--check"]);
 
     expect(console.log).toHaveBeenCalledWith("memory-sync: 1 stores up to date");
+    expect(console.log).toHaveBeenCalledWith("memory-sync: offline freshness check (daemon health unchecked)");
+    expect(syncClaudeProjectMemories).not.toHaveBeenCalled();
+    expect(process.exitCode).toBeUndefined();
+  });
+
+  it("marks daemon health as unchecked in the JSON freshness report", async () => {
+    const program = buildProgram();
+    await program.parseAsync(["node", "test", "memory", "sync-projects", "--check", "--json"]);
+
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining('"daemonHealth": "unchecked"'));
+    expect(syncClaudeProjectMemories).not.toHaveBeenCalled();
     expect(process.exitCode).toBeUndefined();
   });
 

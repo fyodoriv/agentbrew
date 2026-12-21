@@ -66,12 +66,20 @@ def command_words(command):
 
 def pr_options(action, words, strict=False):
     values = {
+        "checks": {"-i", "--interval", "-q", "--jq", "--json", "-t", "--template"},
+        "create": {
+            "-a", "--assignee", "--attach", "-B", "--base", "-b", "--body", "-F", "--body-file",
+            "-H", "--head", "-l", "--label", "-m", "--milestone", "-p", "--project", "--recover",
+            "-r", "--reviewer", "-T", "--template", "-t", "--title",
+        },
         "merge": {"-A", "--author-email", "-b", "--body", "-F", "--body-file", "--match-head-commit", "-t", "--subject"},
         "view": {"-q", "--jq", "--json", "-t", "--template"},
         "ready": set(),
         "edit": {"--add-assignee", "--add-label", "--add-project", "--add-reviewer", "--attach", "-B", "--base", "-b", "--body", "-F", "--body-file", "-m", "--milestone", "--remove-assignee", "--remove-label", "--remove-project", "--remove-reviewer", "-t", "--title"},
     }[action]
     switches = {
+        "checks": {"--fail-fast", "--required", "--watch", "-w", "--web"},
+        "create": {"-d", "--draft", "-e", "--editor", "-f", "--fill", "--fill-first", "--fill-verbose", "--no-maintainer-edit"},
         "merge": {"--admin", "--auto", "-d", "--delete-branch", "--disable-auto", "-m", "--merge", "-r", "--rebase", "-s", "--squash"},
         "view": {"-c", "--comments", "-w", "--web"},
         "ready": {"--undo"},
@@ -118,10 +126,39 @@ def target(command, words=None):
     if os.path.basename(words[0]) != "gh" or words[1] != "pr":
         return None
     action, number = words[2:4]
-    if action not in ("view", "ready", "merge", "edit") or not number.isascii() or not number.isdigit():
+    if action not in ("checks", "view", "ready", "merge", "edit") or not number.isascii() or not number.isdigit():
         return None
     options = pr_options(action, words[4:])
     return {"number": number, "repo": options[0]} if options is not None else None
+
+
+def pending_create(command, words, tool_id):
+    if words[1:3] != ["pr", "create"]:
+        return None
+    if os.path.basename(words[0]) != "gh" or has_unsupported_words(command, words):
+        return None
+    options = pr_options("create", words[3:])
+    # Transcripts without a tool ID can still supply the number via checks.
+    if not isinstance(tool_id, str):
+        tool_id = None
+    return (tool_id, options[0]) if options is not None else None
+
+
+def created_target(result, repo):
+    if result.get("is_error", False) is not False:
+        return None
+    content = result.get("content")
+    if isinstance(content, list) and len(content) == 1:
+        block = content[0]
+        if isinstance(block, dict) and block.get("type") == "text":
+            content = block.get("text")
+    url = PUBLIC_PR_URL.fullmatch(content.strip()) if isinstance(content, str) else None
+    if not url:
+        return None
+    slug, number = url.groups()
+    if repo and repo.lower() not in (slug.lower(), "github.com/" + slug.lower()):
+        return None
+    return {"number": number, "repo": repo or slug}
 
 
 def check_ready(check):
@@ -249,6 +286,7 @@ def reviewer_request(command):
 
 def main():
     latest = None
+    pending = None
     activity = False
     unavailable = False
     try:
@@ -263,7 +301,13 @@ def main():
                 if not isinstance(content, list):
                     continue
                 for item in content:
-                    if not isinstance(item, dict) or item.get("type") != "tool_use" or item.get("name") != "Bash":
+                    if not isinstance(item, dict):
+                        continue
+                    if item.get("type") == "tool_result" and pending and pending[0] and item.get("tool_use_id") == pending[0]:
+                        latest = created_target(item, pending[1])
+                        pending = None
+                        continue
+                    if item.get("type") != "tool_use" or item.get("name") != "Bash":
                         continue
                     inputs = item.get("input", {})
                     command = inputs.get("command", "") if isinstance(inputs, dict) else ""
@@ -275,12 +319,23 @@ def main():
                         if os.path.basename(words[i]) == "gh" and words[i + 1] == "pr"
                     ]
                     mentions_pr = (words is not None and "pr" in words) or re.search(
-                        r"\bpr\s+(create|ready|merge|view|edit)\b", command
+                        r"\bpr\s+(create|checks|ready|merge|view|edit)\b", command
                     )
                     if (not actions and not mentions_pr) or is_literal_note(command):
                         continue
+                    # Reads cannot redirect a session's work or cancel a pending URL.
+                    # A numbered checks command can fill in an unresolved creation.
+                    if actions == ["view"]:
+                        continue
+                    if actions == ["checks"]:
+                        if pending:
+                            latest = target(command, words)
+                            if latest:
+                                pending = None
+                        continue
+                    pending = pending_create(command, words, item.get("id")) if actions else None
                     if actions:
-                        activity = activity or any(action in ("create", "ready", "merge") for action in actions)
+                        activity = activity or any(action in ("create", "ready", "merge", "edit") for action in actions)
                         latest = target(command, words)
                     else:
                         activity = True

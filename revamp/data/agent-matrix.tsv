@@ -48,3 +48,13 @@ orca	pass	2026-12-16	04d6739c0537c60a7bd612a6a7d9ce2aa1692594	~/.local/state/rev
 kimi	pass	2026-12-16	04d6739c0537c60a7bd612a6a7d9ce2aa1692594	~/.local/state/revamp/agent-matrix/check.6D4m2r/kimi-2026-12-16.txt
 openhands	pass	2026-12-16	04d6739c0537c60a7bd612a6a7d9ce2aa1692594	~/.local/state/revamp/agent-matrix/check.6D4m2r/openhands-2026-12-16.txt
 aider	fail	2026-12-16	04d6739c0537c60a7bd612a6a7d9ce2aa1692594	~/.local/state/revamp/agent-matrix/check.6D4m2r/aider-2026-12-16.txt
+claude-code	pass	2026-12-16	2421cac553aaa29de9af0551ad01168b44a0dfa0	~/.local/state/revamp/agent-matrix/check.4lFjg9/claude-code-2026-12-16.txt
+codex	pass	2026-12-16	2421cac553aaa29de9af0551ad01168b44a0dfa0	~/.local/state/revamp/agent-matrix/check.4lFjg9/codex-2026-12-16.txt
+opencode	fail	2026-12-16	2421cac553aaa29de9af0551ad01168b44a0dfa0	~/.local/state/revamp/agent-matrix/check.4lFjg9/opencode-2026-12-16.txt
+orca	pass	2026-12-16	2421cac553aaa29de9af0551ad01168b44a0dfa0	~/.local/state/revamp/agent-matrix/check.4lFjg9/orca-2026-12-16.txt
+kimi	pass	2026-12-16	2421cac553aaa29de9af0551ad01168b44a0dfa0	~/.local/state/revamp/agent-matrix/check.4lFjg9/kimi-2026-12-16.txt
+openhands	pass	2026-12-16	2421cac553aaa29de9af0551ad01168b44a0dfa0	~/.local/state/revamp/agent-matrix/check.4lFjg9/openhands-2026-12-16.txt
+aider	fail	2026-12-16	2421cac553aaa29de9af0551ad01168b44a0dfa0	~/.local/state/revamp/agent-matrix/check.4lFjg9/aider-2026-12-16.txt
+opencode	pass	2026-12-16	2421cac553aaa29de9af0551ad01168b44a0dfa0	~/.local/state/revamp/agent-matrix/check.Zag0Lt/opencode-2026-12-16.txt
+openhands	pass	2026-12-20	7f7c0426555ee94ff4081f3814a57a3f83f99e66	~/.local/state/revamp/agent-matrix/issue-2150.D8zls2/run-1/openhands-2026-12-20.txt
+openhands	pass	2026-12-20	7f7c0426555ee94ff4081f3814a57a3f83f99e66	~/.local/state/revamp/agent-matrix/issue-2150.D8zls2/run-2/openhands-2026-12-20.txt

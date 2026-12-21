@@ -18,11 +18,12 @@ source "$__HOOK_LIB_DIR/gh-pr-body-from-command.sh"
 readonly HOOK_ID="gh-pr-agent-artifacts-require-tests"
 readonly BYPASS_ENV_VAR="HOOK_BYPASS_GH_PR_AGENT_ARTIFACTS_REQUIRE_TESTS"
 
+INPUT="$(read_hook_stdin)"
 if [ "${HOOK_BYPASS_GH_PR_AGENT_ARTIFACTS_REQUIRE_TESTS:-0}" = "1" ]; then
+  HOOK_EVENT_NAME="$(json_get "$INPUT" '.hook_event_name' || true)"
   verdict_warn "$HOOK_ID" "$BYPASS_ENV_VAR=1: bypassing agent artifact evidence gate. File a P0 follow-up task that records which agent artifact paths shipped without same-PR tests or evals."
 fi
 
-INPUT="$(read_hook_stdin)"
 HOOK_TOOL_NAME="$(json_get "$INPUT" '.tool_name')"
 if [ "$HOOK_TOOL_NAME" != "Bash" ]; then
   verdict_bypass "$HOOK_ID" "tool $HOOK_TOOL_NAME is not Bash"
@@ -179,6 +180,7 @@ BODY_TEXT="$(gh_pr_body_text "$COMMAND" "$REPO_DIR")" || {
 }
 EXEMPTION_REASON="$(exemption_reason "$BODY_TEXT")"
 if [ -n "$EXEMPTION_REASON" ]; then
+  HOOK_EVENT_NAME="$(json_get "$INPUT" '.hook_event_name' || true)"
   verdict_warn "$HOOK_ID" "Agent artifact test exemption accepted: $EXEMPTION_REASON"
 fi
 

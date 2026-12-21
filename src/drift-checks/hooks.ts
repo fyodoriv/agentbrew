@@ -9,8 +9,9 @@ import {
   readRegularHookFile,
   resolveHookScriptSource,
 } from "../hooks/deploy.js";
+import { dispatchedIds, dispatcherEnabled, withDispatcher } from "../hooks/dispatch.js";
 import { loadManagedHooksFromManifest, manifestEntryToManagedHook, type ResolvedManifest } from "../hooks/manifest.js";
-import { findNativeHookBinary, withNativeEntryPoint } from "../hooks/native-entry.js";
+import { findNativeHookBinary, type NativeEntryOptions, withNativeEntryPoint } from "../hooks/native-entry.js";
 import { loadManifest } from "../manifest.js";
 import { loadState } from "../state.js";
 import { filterHooksForTarget } from "../sync/hooks-sync.js";
@@ -295,21 +296,22 @@ function hookScriptDrift(
   scripts: TrackedHookScript[],
   targetHooks: ManagedHook[],
   deployed: HooksByEvent,
-  ownership: ManagedHookOwnership,
+  ownership: ManagedHookOwnership & { deployDir: string },
 ): DriftItem[] {
   if (scripts.length === 0) return [];
-  const registered = new Set(
-    targetHooks
-      .filter(
-        (hook) =>
-          ownership.keys.has(hookKey(hook.event, hook.matcher)) &&
-          (!ownership.ids || ownership.ids.has(hookIdentity(hook))) &&
-          isHookPresent(deployed[hook.event], hook),
-      )
-      .map(hookIdentity),
+  const present = targetHooks.filter(
+    (hook) =>
+      ownership.keys.has(hookKey(hook.event, hook.matcher)) &&
+      (!ownership.ids || ownership.ids.has(hookIdentity(hook))) &&
+      isHookPresent(deployed[hook.event], hook),
   );
+  const registered = new Set(present.map(hookIdentity));
+  // A check that runs through a dispatcher command is registered when that command is.
+  const dispatched = new Set(present.flatMap((hook) => dispatchedIds(hook.command ?? "", ownership.deployDir) ?? []));
   return scripts
-    .filter((script) => registered.has(hookIdentity(script.hook)) && hookScriptIsStale(script))
+    .filter(
+      (script) => (registered.has(hookIdentity(script.hook)) || dispatched.has(script.id)) && hookScriptIsStale(script),
+    )
     .map((script) => ({
       agent: agentName,
       type: "hooks",
@@ -370,14 +372,19 @@ function hooksDriftForAgent(
   managedHooks: ManagedHook[],
   ownership: ManagedHookOwnership,
   allScripts: TrackedHookScript[],
-  binary: string | null,
+  forms: { native: NativeEntryOptions; dispatch: { enabled: boolean; deployDir: string } },
 ): DriftItem[] {
+  const { native, dispatch } = forms;
   if (!agent.hooksFile) return [];
   // The same filter and the same command form as sync writes for this agent.
-  const targetHooks = withNativeEntryPoint(agent.name, filterHooksForTarget(managedHooks, agent.name), { binary });
+  const targetHooks = withNativeEntryPoint(
+    agent.name,
+    withDispatcher(agent.name, filterHooksForTarget(managedHooks, agent.name), { ...dispatch, binary: native.binary }),
+    native,
+  );
   const scripts = allScripts.map((script) => ({
     ...script,
-    hook: withNativeEntryPoint(agent.name, [script.hook], { binary })[0],
+    hook: withNativeEntryPoint(agent.name, [script.hook], { binary: native.binary })[0],
   }));
   const filePath = resolveHooksFilePath(agent);
   if (!existsSync(filePath)) return missingHooksFileDrift(agent, targetHooks);
@@ -387,13 +394,13 @@ function hooksDriftForAgent(
   const missing = targetHooks.length > 0 ? findMissingHooks(agent, deployed, targetHooks, ownership.keys) : [];
   return [
     ...missingHooksDrift(agent.name, missing),
-    ...hookScriptDrift(agent.name, scripts, targetHooks, deployed, ownership),
+    ...hookScriptDrift(agent.name, scripts, targetHooks, deployed, { ...ownership, deployDir: dispatch.deployDir }),
     ...permissionDefaultsDrift(agent.name, settings),
   ];
 }
 
 /** Check hooks drift for all agents with hooks support. */
-export function checkHooksDrift(): DriftItem[] {
+export function checkHooksDrift(onDotfilesFallback?: NativeEntryOptions["onDotfilesFallback"]): DriftItem[] {
   const state = loadState();
   if (!state) return [];
 
@@ -408,11 +415,17 @@ export function checkHooksDrift(): DriftItem[] {
   const managedHooks = mergeManagedHooks(state.hooks ?? [], manifestHooks?.managed ?? []);
   const scripts = trackedHookScripts(repoRoot, deployDir, manifestHooks?.resolved);
 
-  const binary = findNativeHookBinary() ?? null;
+  const native = { binary: findNativeHookBinary() ?? null, onDotfilesFallback };
+  const dispatch = { enabled: dispatcherEnabled(process.env, state), deployDir };
   const drift: DriftItem[] = [];
 
   for (const agent of hookAgents) {
-    drift.push(...hooksDriftForAgent(agent, managedHooks, managedOwnershipForAgent(manifest, agent), scripts, binary));
+    drift.push(
+      ...hooksDriftForAgent(agent, managedHooks, managedOwnershipForAgent(manifest, agent), scripts, {
+        native,
+        dispatch,
+      }),
+    );
   }
 
   return drift;

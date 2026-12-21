@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ManagedHook } from "../types.js";
 import { defaultDeployDir, deployHookScripts } from "./deploy.js";
 import { loadManagedHooksFromManifest, manifestEntryToManagedHook } from "./manifest.js";
@@ -148,7 +148,9 @@ describe("withNativeEntryPoint", () => {
     );
     expect(withNativeEntryPoint("claude-code", others, { binary })).toEqual(others);
     executable(scratch, "agentbrew-hook", "echo old-version\n");
-    expect(withNativeEntryPoint("claude-code", hooks, { binary })).toEqual(hooks);
+    const onDotfilesFallback = vi.fn();
+    expect(withNativeEntryPoint("claude-code", hooks, { binary, onDotfilesFallback })).toEqual(hooks);
+    expect(onDotfilesFallback).toHaveBeenCalledExactlyOnceWith("claude-code", binary);
   });
 
   it("keeps bash commands when there is no binary, so no hook is lost", () => {

@@ -28,9 +28,15 @@
 # other form ("met", "fully met", "done").
 #
 # **Contract**: `Judges: <id>, <id>, <id>` and `Judged paths: <path>, ...`.
-# A goal is active when the transcript's last `/goal` command with an argument
-# set one. A missing contract file during an active goal blocks (deleting it
-# is not a way out).
+# A native `/goal` needs a contract only with run-goal installed or a pending
+# marker for this session. An existing contract always enters judging.
+#
+# **Scope** (issue #1403): every file an Edit, Write, MultiEdit, or
+# NotebookEdit call changed after the last `/goal` line must sit under a
+# judged path (`goal-state.sh --unjudged`); a changed file left out blocks,
+# named in the message. Files outside a git work tree, ignored by git, gone,
+# or in the state or judge folder are not part of the change. Bash changes
+# have their own Git check (`goal-state.sh --bash-scope`, issue #2192).
 #
 # **Goal end** (issue #1982): the host ends a native goal with a
 # `goal_status` attachment whose `met` or `failed` is true. After such a row
@@ -150,11 +156,14 @@
 #
 # **Configuration** (optional):
 #   - RUN_GOAL_STATE_DIR: state folder. Default `$HOME/.cache/agentbrew/run-goal`.
+#   - RUN_GOAL_SKILL_DIR: same installed skill folder as goal-set-loads-run-goal.
 #   - RUN_GOAL_JUDGE_DIR: judge cache. Default `$HOME/.config/agentbrew/goal-judges`.
 #   - RUN_GOAL_JUDGE_MIN: lowest passing score. Default 8. The judge and
 #     overseer prompts read it too ("Path to <min>:"), so set it for the
 #     whole session, not for one command.
 #   - RUN_GOAL_JUDGE_COUNT: judges needed. Default 3.
+#   - RUN_GOAL_JUDGE_VENDORS: 2 requires one checked personal ChatGPT
+#     judge plus Claude. Default 1 leaves the existing panel policy intact.
 #   - RUN_GOAL_JUDGE_MODELS: different judge model families needed. Default 2.
 #   - RUN_GOAL_JUDGE_ALLOWED_FAMILIES: model families a judge or the overseer
 #     may run on, split by spaces or commas. Default `sonnet haiku codex`
@@ -275,6 +284,7 @@ JUDGE_DIR="${RUN_GOAL_JUDGE_DIR:-$HOME/.config/agentbrew/goal-judges}"
 MIN="${RUN_GOAL_JUDGE_MIN:-8}"
 NEED="${RUN_GOAL_JUDGE_COUNT:-3}"
 MODELS="${RUN_GOAL_JUDGE_MODELS:-2}"
+VENDORS="${RUN_GOAL_JUDGE_VENDORS:-1}"
 ALLOWED=" $(printf '%s' "${RUN_GOAL_JUDGE_ALLOWED_FAMILIES:-sonnet haiku codex}" | tr -s ', \t\n' '    ' | sed 's/^ //; s/ $//') "
 ROUNDS="${RUN_GOAL_JUDGE_ROUNDS:-2}"
 FOCUSED="${RUN_GOAL_JUDGE_FOCUSED:-4}"
@@ -374,10 +384,18 @@ if [ -n "$SEL" ]; then
 fi
 case "$G_FINAL" in *[!A-Za-z0-9_.-]*) G_FINAL="" ;; esac
 SEL=""
+# Match goal-set-loads-run-goal before writing any state for a native goal.
+# An existing contract still gates even without a readable transcript.
+if [ ! -f "$CONTRACT" ]; then
+  [ "$G_ACTIVE" = 1 ] || verdict_allow "$HOOK_ID" "no active goal contract"
+  SKILL_DIR="${RUN_GOAL_SKILL_DIR:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/run-goal}"
+  [ -f "$STATE_DIR/$SESSION_ID.pending" ] || [ -f "$SKILL_DIR/SKILL.md" ] ||
+    verdict_allow "$HOOK_ID" "run-goal skill not installed"
+fi
+
 # The owner text comes from the transcript. Rewrite the owner file when it
 # differs (whitespace aside), so the runner's prompts and the hook's agree.
-# This runs before any early allow: the runner builds judge prompts while
-# the retro still says in progress.
+# The runner builds judge prompts while the retro still says in progress.
 G_OWNER=""
 [ -z "$G_ROW" ] ||
   G_OWNER="$(printf '%s\n' "$G_ROW" | awk -F'\t' '$1=="G" && !d {print $3; d=1}' | hook_jq -Rr '@base64d' 2>/dev/null || true)"
@@ -386,9 +404,6 @@ if [ "$G_ACTIVE" = 1 ] && [ -n "$G_OWNER" ]; then
   [ -f "$OWNER" ] && [ "$(norm_ws <"$OWNER")" = "$(printf '%s' "$G_OWNER" | norm_ws)" ] ||
     { mkdir -p "$STATE_DIR" && printf '%s\n' "$G_OWNER" >"$OWNER"; } 2>/dev/null || true
 fi
-# No contract and no active goal: nothing to judge. A contract with no
-# readable transcript still gates (fail closed).
-[ -f "$CONTRACT" ] || [ "$G_ACTIVE" = 1 ] || verdict_allow "$HOOK_ID" "no active goal contract"
 
 if [ "${HOOK_BYPASS_GOAL_JUDGES_BEFORE_STOP:-0}" = "1" ]; then
   verdict_bypass "$HOOK_ID" "HOOK_BYPASS_GOAL_JUDGES_BEFORE_STOP=1"
@@ -406,6 +421,23 @@ count() { local n=0; [ -f "$1" ] && n="$(cat "$1" 2>/dev/null || echo 0)"; case 
 PROBLEMS=""
 SEP=$'\036'
 add() { PROBLEMS="$PROBLEMS$SEP$1"; }
+# Files this goal changed (issue #1403): each file_path or notebook_path of
+# an Edit, Write, MultiEdit, or NotebookEdit call after the last /goal line,
+# up to the host goal_status row that ended the goal when the hook judges
+# the final state. One grep first, so jq reads only the lines with a path.
+changed_files() {
+  [ -n "$TRANSCRIPT" ] || return 0
+  local gl
+  gl="$(grep -nF '<command-name>/goal</command-name>' "$TRANSCRIPT" 2>/dev/null | tail -1 | cut -d: -f1 || true)"
+  tail -n +"${gl:-1}" "$TRANSCRIPT" 2>/dev/null |
+    awk -v ended="${ENDED_NOTE:+1}" 'ended && index($0, "\"goal_status\"") &&
+      (index($0, "\"met\":true") || index($0, "\"failed\":true")) { exit } { print }' |
+    grep -F -e '"file_path"' -e '"notebook_path"' |
+    hook_jq -R -r '(try fromjson catch null) | select(type == "object" and .type == "assistant")
+      | .message.content | if type == "array" then .[] else empty end
+      | select(type == "object" and .type == "tool_use" and (.name | IN("Edit", "Write", "MultiEdit", "NotebookEdit")))
+      | (.input.file_path // .input.notebook_path // empty) | strings' 2>/dev/null || true
+}
 # NL = the number of non-empty lines in $1, counted in this shell: a
 # sed|wc|tr pipeline per count made every Stop slow (issue #1410).
 nlines() { local l; NL=0; while IFS= read -r l; do [ -z "$l" ] || NL=$((NL + 1)); done <<<"$1"; }
@@ -475,6 +507,12 @@ else
   if [ "$G_ENDED" = 1 ] && [ -n "$G_FINAL" ] && [ "$(count "$COUNTER")" = 0 ] && [ "$(count "$FALLBACK")" = 0 ]; then
     TOKEN="$G_FINAL"
     ENDED_NOTE="goal ended (host goal_status); "
+  fi
+  # Scope (issue #1403): every file this goal changed must be judged.
+  UNJUDGED="$(changed_files | RUN_GOAL_JUDGE_DIR="$JUDGE_DIR" bash "$__HOOK_LIB_DIR/goal-state.sh" --unjudged "$CONTRACT" 2>/dev/null || true)"
+  if [ -n "$UNJUDGED" ]; then
+    nlines "$UNJUDGED"; n="$NL"
+    add "the contract's Judged paths: line leaves out $n file(s) this goal changed: $(printf '%s\n' "$UNJUDGED" | head -10 | paste -sd ' ' -)$([ "$n" -le 10 ] || printf ' (and %s more)' "$((n - 10))"); list each, or a folder above it, on the Judged paths: line before the first judging round (a contract change after it blocks); after a round, file the gap as a task and write Goal result: partly met (<why>)"
   fi
   if ! canon_cached; then
     NOW_CONTRACT="$(bash "$__HOOK_LIB_DIR/goal-state.sh" --file-sha "$CONTRACT" 2>/dev/null || true)"
@@ -575,7 +613,7 @@ panel_digest() {
     $d->addfile(\*STDIN);
     print $d->hexdigest;' "${BASH_SOURCE[0]}" "$LIB_REAL/goal-overseer-prompt.sh" \
     "$LIB_REAL/goal-judge-path.awk" "$HISTORY" "$CANON_KEY" "$NOW_CONTRACT" "$JUDGES" \
-    "$RUBRIC_SHAS" "$MODELS" "$ALLOWED" "$ROUNDS" "$FOCUSED" "$SLACK" "$1" <<<"$ROWS" 2>/dev/null
+    "$RUBRIC_SHAS" "$MODELS" "$VENDORS" "$ALLOWED" "$ROUNDS" "$FOCUSED" "$SLACK" "$1" <<<"$ROWS" 2>/dev/null
 }
 allow_consensus() {
   rm -f "$COUNTER" "$WAITS" "$FALLBACK" 2>/dev/null || true
@@ -652,6 +690,8 @@ ODD="$(printf '%s\n' "$PROWS" | awk -F'\t' '$3 != "" {print $3}' | LC_ALL=C sort
 RUNNER_JUDGES=0
 LOWEST=""
 MISSING=""
+HOSTED=0
+CLAUDE=0
 if [ -n "$TOKEN" ]; then
   while IFS= read -r id; do
     [ -n "$id" ] || continue
@@ -664,7 +704,12 @@ if [ -n "$TOKEN" ]; then
     elif [ "$n" -gt 1 ]; then
       add "$id was judged $n times on one state (a re-roll); change the work, then judge all again"; continue
     fi
-    IFS=$'\t' read -r _ tid _ score vcache _ model ok typeok msg _ <<<"$mine"
+    IFS=$'\t' read -r _ tid _ score vcache _ model ok typeok msg _ vendor <<<"$mine"
+    case "$vendor:$model" in
+      openai:codex) HOSTED=$((HOSTED + 1)) ;;
+      agent:sonnet|agent:haiku|agent:opus|agent:fable) CLAUDE=$((CLAUDE + 1)) ;;
+      *) [ "$VENDORS" != 2 ] || add "$id needs a Claude Agent or the checked personal ChatGPT script" ;;
+    esac
     [ "${vcache/#\~/$HOME}" = "$cache" ] || add "$id cites cache $vcache, not $cache"
     [ "$ok" = 1 ] || add "$id's prompt is not the exact output of goal-judge-prompt.sh for this state"
     [ "$typeok" = 1 ] || add "$id ran as a fork or a custom agent type; leave subagent_type out, or set it to general-purpose"
@@ -688,6 +733,12 @@ if [ -n "$TOKEN" ]; then
       add "$id's calibration line for state $TOKEN states a score other than $score/10; keep only the verdict's score there"
   done <<<"$JUDGES"
   [ -n "$MISSING" ] && add "no verdict for the current state $TOKEN from:$MISSING"
+  case "$VENDORS" in
+    1) [ "$HOSTED" -eq 0 ] || add "the hosted judge requires RUN_GOAL_JUDGE_VENDORS=2" ;;
+    2) [ "$HOSTED" -eq 1 ] && [ "$CLAUDE" -gt 0 ] ||
+         add "use one personal ChatGPT judge via bash '$LIB_REAL/goal-judge-hosted.sh' and Claude for the rest" ;;
+    *) add "RUN_GOAL_JUDGE_VENDORS must be 1 or 2" ;;
+  esac
   NF=0
   for f in $USED_FAMILIES; do NF=$((NF + 1)); done
   [ -n "$SCORES" ] && [ "$NF" -lt "$MODELS" ] &&
@@ -874,13 +925,17 @@ if [ -f "$RETRO" ] && awk "$CLAIM_AWK"' claim($0) { c = 1 } END { exit !c }' "$R
 else
   WHY="No Goal result line says the goal is not met, so this Stop needs a judge consensus. Mid-goal (a question round, a wait), write Goal result: in progress (<why>) and stop again."
 fi
+CODEX_GUIDE="A Codex judge instead runs as one foreground Bash call: codex exec - 2>/dev/null <<'EOF', the prompt, then EOF."
+if [ "$VENDORS" = 2 ]; then
+  CODEX_GUIDE="For the personal ChatGPT judge, follow the public patch approval steps in the guide. Only after approval run bash '$LIB_REAL/goal-judge-hosted.sh' <<'EOF', the prompt, then EOF in the foreground."
+fi
 MSG="Goal cannot end as met yet (block $((blocks + 1)) of $MAX_BLOCKS).
 Next step: $NEXT
 Problems:
 $LIST${SCOPE_NOTE:+
 $SCOPE_NOTE}
 Why: $WHY
-How to judge: for each contract judge, print its prompt with \`$PROMPT_CMD\` and pass it unchanged as the prompt of one fresh-context Agent call (no subagent_type, or general-purpose), each on a cheap model ($ALLOWED), $MODELS families at least, never your own expensive one. A Codex judge instead runs as one foreground Bash call: codex exec - 2>/dev/null <<'EOF', the prompt, then EOF. Then add a calibration line with session $SESSION_ID, the state, and the score to each judge's ## Calibration. When every judge has reported, print the overseer prompt with \`$OVERSEER_CMD\` and pass it unchanged to one more fresh Agent call, on a cheap model ($ALLOWED); it checks each judge and gives a Ruling per judge (at most 2 points from the judge's score). Every effective score needs $MIN/10 or more, within $ROUNDS rounds.
+How to judge: for each contract judge, print its prompt with \`$PROMPT_CMD\` and pass it unchanged as the prompt of one fresh-context Agent call (no subagent_type, or general-purpose), each on a cheap model ($ALLOWED), $MODELS families at least, never your own expensive one. $CODEX_GUIDE Then add a calibration line with session $SESSION_ID, the state, and the score to each judge's ## Calibration. When every judge has reported, print the overseer prompt with \`$OVERSEER_CMD\` and pass it unchanged to one more fresh Agent call, on a cheap model ($ALLOWED); it checks each judge and gives a Ruling per judge (at most 2 points from the judge's score). Every effective score needs $MIN/10 or more, within $ROUNDS rounds.
 Honest exit: file each unmet finding as a task, then write Goal result: partly met (N tasks filed: <ids>) in $RETRO.${RATE:+
 Pass rate so far (score >= $MIN): $RATE.}
 Guide: run-goal references/goal-judges.md"

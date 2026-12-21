@@ -1,4 +1,5 @@
 #!/bin/bash
+# Bypass: HOOK_BYPASS_NO_DESTRUCTIVE_COMMANDS=1
 set -euo pipefail
 
 hook_dir="${BASH_SOURCE[0]%/*}"
@@ -11,6 +12,10 @@ source "$lib/stdin-json.sh"
 source "$lib/verdict.sh"
 
 readonly HOOK_ID="no-destructive-commands"
+if [ "${HOOK_BYPASS_NO_DESTRUCTIVE_COMMANDS:-0}" = "1" ]; then
+  verdict_bypass "$HOOK_ID" "HOOK_BYPASS_NO_DESTRUCTIVE_COMMANDS=1"
+fi
+
 input="$(read_hook_stdin)"
 export HOOK_EVENT_NAME HOOK_TOOL_NAME
 HOOK_EVENT_NAME="$(json_get "$input" '.hook_event_name')"

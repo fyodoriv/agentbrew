@@ -92,6 +92,28 @@ TEST8_EXIT=$(HOOK_BYPASS_SELECTORS_PURE=1 bash -c "echo '$TEST8_INPUT' | bash '$
 TEST8_EXIT=$(echo "$TEST8_EXIT" | tail -1)
 assert_exit_code "Test 8 (HOOK_BYPASS env var allows)" 0 "$TEST8_EXIT"
 
+# Issue #1976 cases: scope and regex gaps in both directions.
+run_case() {
+  local label="$1" expected="$2" input="$3" rc
+  echo "$input" | bash "$SCRIPT" >/dev/null 2>&1
+  rc=$?
+  assert_exit_code "$label" "$expected" "$rc"
+}
+run_case "Test 9 (new Date() in *.selectors.ts → block)" 2 \
+  '{"hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"file_path":"/repo/src/store/user.selectors.ts","content":"export const today = (s) => new Date();"}}'
+run_case "Test 10 (Date.now in userSelectors.ts → block)" 2 \
+  '{"hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"file_path":"/repo/src/store/userSelectors.ts","content":"export const stamp = (s) => Date.now();"}}'
+run_case "Test 11 (selectors/__tests__ mocking fetch → allow)" 0 \
+  '{"hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"file_path":"/repo/src/selectors/__tests__/user.ts","content":"global.fetch = jest.fn(); fetch(\"/x\");"}}'
+run_case "Test 12 (state.requests.fetch.status → allow)" 0 \
+  '{"hook_event_name":"PreToolUse","tool_name":"Edit","tool_input":{"file_path":"/repo/src/store/request.selectors.ts","old_string":"","new_string":"export const sel = (state) => state.requests.fetch.status;"}}'
+run_case "Test 13 (performance.now in *.selector.js → block)" 2 \
+  '{"hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"file_path":"/repo/src/user.selector.js","content":"export const t = () => performance.now();"}}'
+run_case "Test 14 (new Date(state.at) is pure → allow)" 0 \
+  '{"hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"file_path":"/repo/src/user.selectors.ts","content":"export const at = (state) => new Date(state.at);"}}'
+run_case "Test 15 (DateSelector.tsx component out of scope → allow)" 0 \
+  '{"hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"file_path":"/repo/src/DateSelector.tsx","content":"export const D = () => new Date();"}}'
+
 # Report
 echo ""
 echo "selectors-pure.sh: $PASS passed, $FAIL failed"

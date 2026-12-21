@@ -7,11 +7,12 @@
 # **Source rule**: shared-rules.md:368 "Selectors Must Be Pure (IRON LAW)"
 #
 # Blocks Write|Edit to Redux/RTK selector files (`*.selector.ts`,
-# `*.selectors.ts`, files under `selectors/` directory) that introduce
-# impure operations: `Date.now()`, `fetch()`, `Math.random()`, network
-# calls, side effects. Selectors must be pure functions of state so
-# `createSelector` memoization works + re-render cycles stay
-# predictable.
+# `*.selectors.ts`, `userSelectors.ts`, the same in .tsx/.js/.jsx, and files
+# under a `selectors/` directory) that introduce impure operations:
+# `Date.now()`, `new Date()`, `performance.now()`, `fetch()`,
+# `Math.random()`, network calls, side effects. Selectors must be pure
+# functions of state so `createSelector` memoization works + re-render
+# cycles stay predictable.
 #
 # **What gets blocked**:
 #   - Write/Edit to `userSelectors.ts` that adds `Date.now()`
@@ -21,7 +22,10 @@
 # **What does NOT get blocked**:
 #   - Selectors using pure operations (Object.values, map, filter, etc.)
 #   - Non-selector files using Date.now / fetch (irrelevant scope)
-#   - Test files (*.test.ts, *.spec.ts) — tests can mock anything
+#   - Test files (*.test.*, *.spec.*, anything under __tests__/) — tests can
+#     mock anything
+#   - A state key named `fetch` (`state.requests.fetch.status`); only a
+#     `fetch(` call counts
 #
 # **Bypass**: `HOOK_BYPASS_SELECTORS_PURE=1` for the rare case where
 # impurity IS the design (e.g. a deliberately-non-memoized "freshness"
@@ -56,10 +60,10 @@ FILE_PATH="$(json_get "$INPUT" '.tool_input.file_path')"
 
 # Only fire on selector files
 case "$FILE_PATH" in
-  *.test.ts|*.test.tsx|*.spec.ts|*.spec.tsx)
+  *.test.*|*.spec.*|*/__tests__/*)
     verdict_bypass "$HOOK_ID" "test file — mocking allowed"
     ;;
-  *.selector.ts|*.selector.tsx|*.selectors.ts|*.selectors.tsx|*selectors/*)
+  *.selector.ts|*.selector.tsx|*.selector.js|*.selector.jsx|*[Ss]electors.ts|*[Ss]electors.tsx|*[Ss]electors.js|*[Ss]electors.jsx|*selectors/*)
     : # in scope — continue
     ;;
   *)
@@ -79,8 +83,9 @@ if [ -z "$CONTENT" ]; then
   verdict_bypass "$HOOK_ID" "no content"
 fi
 
-# Check for impure operations
-IMPURE_REGEX='\b(Date\.now|Math\.random|fetch|XMLHttpRequest|axios|navigator\.|window\.location|document\.cookie|localStorage|sessionStorage)\b'
+# Check for impure operations. `new Date()` without arguments reads the
+# clock; `new Date(state.at)` is pure. `fetch` counts only as a call.
+IMPURE_REGEX='\b(Date\.now|performance\.now|Math\.random|XMLHttpRequest|axios|navigator\.|window\.location|document\.cookie|localStorage|sessionStorage)\b|\bnew[[:space:]]+Date[[:space:]]*\([[:space:]]*\)|\bfetch[[:space:]]*\('
 
 if grep -qE "$IMPURE_REGEX" <<<"$CONTENT"; then
   OFFENDING="$(grep -m1 -nE "$IMPURE_REGEX" <<<"$CONTENT")"

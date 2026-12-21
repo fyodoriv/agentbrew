@@ -1,4 +1,5 @@
 #!/bin/bash
+# Bypass: HOOK_BYPASS_TASKS_MD_LINT_ON_EDIT=1
 
 set -euo pipefail
 
@@ -14,6 +15,10 @@ source "$hook_lib/stdin-json.sh"
 source "$hook_lib/verdict.sh"
 
 readonly HOOK_ID=tasks-md-lint-on-edit
+if [ "${HOOK_BYPASS_TASKS_MD_LINT_ON_EDIT:-0}" = "1" ]; then
+  verdict_bypass "$HOOK_ID" "HOOK_BYPASS_TASKS_MD_LINT_ON_EDIT=1"
+fi
+
 INPUT="$(read_hook_stdin)"
 
 status=0

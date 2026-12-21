@@ -69,9 +69,11 @@ log_decision() {
   local reason="${3:-}"
 
   # ISO-8601 timestamp with millisecond precision. date(1) on macOS doesn't
-  # support %N, so fall back to seconds-precision if needed.
+  # support %N, so fall back to seconds-precision if needed. If date fails
+  # (a fork can fail under load), log an empty timestamp: under the hook's
+  # set -e, a failed step here would end the hook before its verdict.
   local timestamp
-  timestamp="$(date -u +"%Y-%m-%dT%H:%M:%S.000Z" 2>/dev/null || date -u +"%Y-%m-%dT%H:%M:%SZ")"
+  timestamp="$(date -u +"%Y-%m-%dT%H:%M:%S.000Z" 2>/dev/null || date -u +"%Y-%m-%dT%H:%M:%SZ" 2>/dev/null)" || timestamp=""
 
   # Build the JSON line via jq -nc (compact, single-line, escaped). Falling
   # back to printf if jq isn't available — log lines may be ugly but the
@@ -81,6 +83,7 @@ log_decision() {
   if [ -z "$session_id" ] && [ -n "${INPUT:-}" ] && [ -n "$jq_bin" ]; then
     session_id="$("$jq_bin" -r '.session_id // empty' <<<"$INPUT" 2>/dev/null || true)"
   fi
+  # Redirect stderr first so a failed append cannot print a shell error.
   if [ -n "$jq_bin" ]; then
     "$jq_bin" -nc \
       --arg timestamp "$timestamp" \
@@ -100,10 +103,10 @@ log_decision() {
       + (if $toolName != "" then { toolName: $toolName } else {} end)
       + (if $event != "" then { event: $event } else {} end)
       + (if $latencyMs != "" then { latencyMs: ($latencyMs | tonumber) } else {} end)
-      + (if $sessionId != "" then { sessionId: $sessionId } else {} end)' >> "$__LOG_FILE" 2>/dev/null || true
+      + (if $sessionId != "" then { sessionId: $sessionId } else {} end)' 2>/dev/null >> "$__LOG_FILE" || true
   else
     # jq missing — write a minimal line. Better some data than none.
     printf '{"timestamp":"%s","hookId":"%s","decision":"%s","reason":"%s"}\n' \
-      "$timestamp" "$hook_id" "$decision" "${reason//\"/\\\"}" >> "$__LOG_FILE" 2>/dev/null || true
+      "$timestamp" "$hook_id" "$decision" "${reason//\"/\\\"}" 2>/dev/null >> "$__LOG_FILE" || true
   fi
 }

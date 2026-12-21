@@ -8,9 +8,9 @@
 #
 # At the end of every agent turn (Stop event), check the transcript for
 # evidence that verification was actually run. If the agent modified code
-# files (Write/Edit on *.ts/.tsx/.js/.jsx/.py/.sh) but never completed a
+# files with Write, Edit, MultiEdit or NotebookEdit but never completed a
 # verify command (npm test / npx vitest / tsc / npm run build /
-# npm run verify / pytest / shellcheck), BLOCK the Stop — the agent
+# npm run verify / make lint / make check / pytest / shellcheck), BLOCK the Stop — the agent
 # can't claim "done" without empirical proof.
 #
 # **What gets blocked**:
@@ -19,7 +19,7 @@
 #   - Agent updates a bash script, never runs `shellcheck` or `bats` → block
 #
 # **What does NOT get blocked**:
-#   - Read-only sessions (no Write/Edit calls)
+#   - Read-only sessions
 #   - Edits outside any git working tree (scratch scripts in /tmp, $TMPDIR,
 #     ~/.cache, the agent scratchpad): no repo gate applies to them
 #   - Pure docs / markdown sessions (no code-shaped files touched)
@@ -42,7 +42,7 @@
 # summary is a user row the host writes; it does not start a turn.
 #
 # **Heuristic**: parses the transcript JSONL file for tool_use entries.
-# Counts Write/Edit on code files and successful verify results. Best-
+# Counts edits to code files and successful verify results. Best-
 # effort — false negatives (allowed when shouldn't be) are preferable to
 # false positives (blocked legitimate work). Cron-wired auto-heal could
 # tighten this later.
@@ -96,14 +96,14 @@ in_no_work_tree() {
 }
 OUTSIDE='[]'
 if command -v git >/dev/null 2>&1; then
-  OUTSIDE="$(hook_jq -nr --arg mode edited-paths -f "$__HOOK_LIB_DIR/verification-results.jq" "$TRANSCRIPT_PATH" 2>/dev/null |
+  OUTSIDE="$(hook_jq -Rnr --arg mode edited-paths -f "$__HOOK_LIB_DIR/verification-results.jq" "$TRANSCRIPT_PATH" 2>/dev/null |
     sort -u | while IFS= read -r path; do
       if [ -n "$path" ] && in_no_work_tree "$path"; then printf '%s\n' "$path"; fi
     done | hook_jq -Rnc '[inputs]')" || OUTSIDE='[]'
 fi
 
 # The parser counts this turn's edits and matches checks to successful results.
-COUNTS="$(hook_jq -nr --argjson outside "$OUTSIDE" -f "$__HOOK_LIB_DIR/verification-results.jq" "$TRANSCRIPT_PATH" 2>/dev/null)" ||
+COUNTS="$(hook_jq -Rnr --argjson outside "$OUTSIDE" -f "$__HOOK_LIB_DIR/verification-results.jq" "$TRANSCRIPT_PATH" 2>/dev/null)" ||
   verdict_bypass "$HOOK_ID" "could not read the transcript"
 IFS=$'\t' read -r CODE_EDITS VERIFY_CMDS <<< "$COUNTS"
 

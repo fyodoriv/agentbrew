@@ -48,8 +48,9 @@ assert_stderr_contains() {
 
 # Test 1: body with Co-Authored-By: Claude trailer → warn (exit 0 + stderr)
 TEST1_INPUT='{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"gh pr create --title \"fix\" --body \"## Summary\nFix the thing because reasons\n\nCo-Authored-By: Claude <noreply@anthropic.com>\""}}'
-TEST1_EXIT=$(echo "$TEST1_INPUT" | bash "$SCRIPT" 2>/dev/null; echo $?)
-TEST1_EXIT=$(echo "$TEST1_EXIT" | tail -1)
+TEST1_OUT=$(bash "$SCRIPT" <<<"$TEST1_INPUT" 2>/dev/null)
+TEST1_EXIT=$?
+jq -se --arg event PreToolUse -f "${SCRIPT%/*}/../../scripts/assert-warning-context.jq" <<<"$TEST1_OUT" >/dev/null || exit 1
 assert_exit_code "Test 1 (Co-Authored-By: Claude) exit" 0 "$TEST1_EXIT"
 TEST1_STDERR=$(echo "$TEST1_INPUT" | bash "$SCRIPT" 2>&1 1>/dev/null)
 assert_stderr_contains "Test 1 (Co-Authored-By: Claude) warn fired" "foreign agent attribution" "$TEST1_STDERR"
@@ -118,6 +119,15 @@ if [ -z "$(cp_stderr "echo 'gh pr create $CP_ARGS'")" ]; then PASS=$((PASS + 1))
   FAIL=$((FAIL + 1)); FAIL_DETAILS+=("echoed gh pr create mention: unexpectedly warned"); fi
 if [ -n "$(cp_stderr "cd x && GH_HOST=github.com gh pr create $CP_ARGS")" ]; then PASS=$((PASS + 1)); else
   FAIL=$((FAIL + 1)); FAIL_DETAILS+=("cd && GH_HOST=... gh pr create: did not warn"); fi
+
+assert_exit_code "script heredoc is data" 0 "$(cp_exit $'cat > release.sh <<\'EOF\'\ngh pr create --body "hi"\nEOF')"
+assert_exit_code "stdin PR example is data" 0 "$(cp_exit $'gh pr create --body-file - <<\'EOF\'\n## Summary\nFix the retry loop because requests time out.\ngh pr create --body "hi"\nEOF')"
+if [ -n "$(cp_stderr "cat <<EOF
+gh pr create $CP_ARGS
+EOF")" ]; then
+  FAIL=$((FAIL + 1))
+  FAIL_DETAILS+=("script heredoc unexpectedly warned")
+fi
 
 # Report
 echo ""

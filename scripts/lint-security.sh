@@ -75,6 +75,23 @@ if [ -n "$VIOLATIONS" ]; then
   ERRORS=$((ERRORS + 1))
 fi
 
+# 4c. Ban a multi-line awk program piped into `head` in hook scripts. Under
+# `set -o pipefail`, once `head` has enough lines it exits, awk gets SIGPIPE
+# (141) on output past the pipe buffer, and the hook aborts (#1978). Cap the
+# matches awk prints instead (`if (!found) { print ...; found = 1 }`) so awk
+# reads all of stdin and exits 0.
+VIOLATIONS=$(grep -rnE "^[[:space:]]*' \| head" hooks/checks hooks/lib --include='*.sh' \
+  | grep -v '\.test\.sh' \
+  | grep -v 'pipefail-ok' \
+  || true)
+
+if [ -n "$VIOLATIONS" ]; then
+  echo "❌ awk program piped to 'head' in hook scripts (SIGPIPE under pipefail):"
+  echo "$VIOLATIONS"
+  echo "   Cap the lines awk prints instead of piping to head."
+  ERRORS=$((ERRORS + 1))
+fi
+
 # 5. Ban a grep or rg pattern that starts with `-` and no `-e`/`--` before it.
 # The tool parses it as an option, exits 2, and the guarded branch never runs
 # (for example `grep -qE '--body-file'`). Use `grep -qE -e '--body-file'`.
@@ -116,6 +133,19 @@ if [ -n "$VIOLATIONS" ]; then
   echo "❌ JSON default \"\${VAR:-{}}\" appends a stray } when VAR is set:"
   echo "$VIOLATIONS"
   echo "   Write \"\${VAR:-{\\}}\" instead."
+  ERRORS=$((ERRORS + 1))
+fi
+
+# 7. Use the hook's jq resolver so DOTFILES_JQ works without jq on PATH.
+VIOLATIONS=$(grep -nE --exclude='*.test.sh' \
+  '(^|[|;&]|\$\()[[:blank:]]*((if|elif|then|else|do|!|command|exec)[[:blank:]]+)*jq([[:blank:]<>)]|$)' \
+  hooks/checks/*.sh \
+  | grep -vE '^[^:]+:[0-9]+:[[:blank:]]*#' \
+  || true)
+if [ -n "$VIOLATIONS" ]; then
+  echo "❌ Bare jq calls in hook scripts:"
+  echo "$VIOLATIONS"
+  echo "   Use hook_jq from hooks/lib/stdin-json.sh."
   ERRORS=$((ERRORS + 1))
 fi
 

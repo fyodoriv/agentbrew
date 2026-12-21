@@ -95,14 +95,16 @@ if [[ $action == reap ]]; then
   shopt -s nullglob
   for worker in workers/*; do
     [[ -s $worker/path && -s $worker/repo && ! -e $worker/reaped ]] || continue
-    bash "$here/reap.sh" "$worker"
+    if ! bash "$here/reap.sh" "$worker"; then
+      printf 'Keep %s: reap failed\n' "$worker" >&2
+    fi
   done
   exit
 fi
 case "$action" in tick|pause|resume|broadcast|collect) ;; *) die "Unknown action";; esac
 if [[ $action == tick ]] && (( $(now) >= stop )); then action=pause; fi
 if [[ $action == tick ]]; then
-  gh_call api rate_limit --jq '.resources.core | {remaining,reset}'
+  gh_call api rate_limit --jq '.resources.core | {remaining,reset}' || echo "GitHub API budget unknown"
   [[ $host == codex ]] && sample=$(bash "$here/weekly.sh") && {
     IFS=$'\t' read -r stamp inferred used <<< "$sample"
     if [[ $inferred == "$reset" ]]; then

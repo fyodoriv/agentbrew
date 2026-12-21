@@ -1440,8 +1440,29 @@ check "a same-size edit to a cached file changes the state token" test "$t0" != 
 expect "the token after an edit equals a fresh hash" "$(fresh cst)" "$t1"
 printf 'v2  \r\n\n' >"$ROOT/work-cst/b.txt"
 expect "a whitespace-only edit keeps the token with the cache" "$t1" "$(RUN_GOAL_STATE_RACY=0 bash "$STATE_SH" "$RUN_GOAL_STATE_DIR/cst.contract.md")"
-echo "v3" >"$ROOT/work-cst/b.txt"; bash "$STATE_SH" "$RUN_GOAL_STATE_DIR/cst.contract.md" >/dev/null
-check "a file written within the racy window is not cached" bash -c "! grep -q 'b.txt' '$RUN_GOAL_STATE_DIR'/cst.statecache-*"
+# Set the state reader's clock relative to the file's real timestamps.
+# Both cache checks must give the same result even if the runner stalls.
+cat >"$ROOT/GoalCacheFixtureClock.pm" <<'PERL'
+use strict;
+use List::Util qw(max);
+use Time::HiRes ();
+
+my @stat = Time::HiRes::stat($ENV{GOAL_CACHE_FIXTURE_FILE});
+die "cannot stat cache fixture: $!" unless @stat;
+my $now = max(@stat[9, 10]) + $ENV{GOAL_CACHE_FIXTURE_AGE};
+*Time::HiRes::time = sub () { $now };
+1;
+PERL
+cache_state_at_age() {
+  GOAL_CACHE_FIXTURE_FILE="$ROOT/work-cst/b.txt" GOAL_CACHE_FIXTURE_AGE="$1" \
+    PERL5LIB="$ROOT" PERL5OPT=-MGoalCacheFixtureClock RUN_GOAL_STATE_RACY=2 \
+    bash "$STATE_SH" "$RUN_GOAL_STATE_DIR/cst.contract.md" >/dev/null
+}
+echo "v3" >"$ROOT/work-cst/b.txt"
+check "the state script reads the file inside the racy window" cache_state_at_age 1
+expect "a file written within the racy window is not cached" 0 "$(grep -cF '/b.txt' "$RUN_GOAL_STATE_DIR"/cst.statecache-*)"
+check "the state script reads the file outside the racy window" cache_state_at_age 3
+check "a file outside the racy window is cached" grep -qF '/b.txt' "$RUN_GOAL_STATE_DIR"/cst.statecache-*
 check "the floor cache lists each judge that met the floor" test "$(wc -l <"$RUN_GOAL_STATE_DIR/cst.floorcache" | tr -d ' ')" -ge 3
 perl -0pi -e 's/## Calibration/- Speed: strict; capped at 9 on a gap.\n\n## Calibration/' "$RUN_GOAL_JUDGE_DIR/jc.md"
 expect "a rubric edit below the floor blocks even with a floor cache" 2 "$(bash "$STATE_SH" "$RUN_GOAL_STATE_DIR/cst.contract.md" >/dev/null 2>&1; echo $?)"

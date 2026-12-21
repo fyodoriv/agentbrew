@@ -404,6 +404,12 @@ Tests that drive a child process on a busy runner:
 - Wait until a signal file holds its expected text, not only until it exists.
   The writer creates the file before it writes the text.
 
+For the goal state hash cache fixture, run
+`/bin/bash hooks/checks/goal-judges-before-stop.test.sh cache`.
+The fixture sets the reader's clock from the file's modification and change
+times. It checks cache exclusion at an age of one second and inclusion at
+three seconds, on either side of the two-second window.
+
 ## Run the local gate without pauses
 
 Select the Node version in [`.node-version`](../.node-version) with npm 10, then

@@ -76,14 +76,26 @@ script: run this block before the first start. It is the one copy of the
 lookup; other skills link here.
 
 ```sh
-# orca-models: needs model_defaults=<quota-sprint source>/scripts/model-defaults.json
-settings="$(agentbrew config --json 2>/dev/null | jq -c '[.settings[] | {(.key): .value}] | add' 2>/dev/null)"
-[ -n "$settings" ] || settings='{}'
-eval "$(jq -r --argjson set "$settings" \
-  '. as $d | $d + ($set | with_entries(select(.key | in($d)))) | to_entries[] | "\(.key)=\(.value | @sh)"' "$model_defaults")"
-jq -e --argjson set "$settings" 'keys - ($set | keys) == []' "$model_defaults" >/dev/null ||
-  echo "agentbrew config is missing or too old: using the default worker models"
+# orca-models: model_defaults=<quota-sprint source>/scripts/model-defaults.json, for missing keys only
+unset plannerModel plannerEffort implementerModel implementerEffort implementerAgents
+keys='["plannerModel","plannerEffort","implementerModel","implementerEffort","implementerAgents"]'
+models="$(agentbrew config --json 2>/dev/null | jq -c --argjson k "$keys" \
+  '[.settings[] | select(.key as $key | $k | index($key)) | {(.key): .value}] | add // {}' 2>/dev/null)"
+[ -n "$models" ] || models='{}'
+if ! printf '%s' "$models" | jq -e --argjson k "$keys" '$k - keys == []' >/dev/null; then
+  if [ -r "${model_defaults:-}" ]; then
+    models="$(jq -c --argjson set "$models" '. + $set' "$model_defaults")"
+    echo "agentbrew config is missing or too old: using the default worker models"
+  else
+    echo "agentbrew config is missing or too old and there is no fallback file: start no worker"
+  fi
+fi
+eval "$(printf '%s' "$models" | jq -r 'to_entries[] | "\(.key)=\(.value | @sh)"')"
 ```
+
+`agentbrew config` needs no other file. With no value and no fallback file,
+the recipes below stop before a start, so no worker gets an empty or a wrong
+model.
 
 `$implementerAgents` names the agents that write, in order. The model and
 effort apply to `claude` only. For `kimi` or `codex`, drop `--model` and
@@ -99,7 +111,7 @@ A writer brief holds the task, the base commit, and the delivery rules.
 ```sh
 # orca-start-writer
 "$orca" orchestration worker-start --environment local --worktree new-child \
-  --agent claude --model "$implementerModel" --effort "$implementerEffort" \
+  --agent claude --model "${implementerModel:?no worker model}" --effort "${implementerEffort:?no worker effort}" \
   --spec-file "$brief" --json
 ```
 
@@ -120,7 +132,7 @@ planner pair:
 ```sh
 # orca-start-planner
 "$orca" orchestration worker-start --environment local --worktree new-child \
-  --agent claude --model "$plannerModel" --effort "$plannerEffort" \
+  --agent claude --model "${plannerModel:?no worker model}" --effort "${plannerEffort:?no worker effort}" \
   --spec-file "$plan_brief" --json
 ```
 
@@ -129,7 +141,7 @@ An implementer in a worktree of its own, outside a Run:
 ```sh
 # orca-create-implementer
 "$orca" worktree create --name "$worker_name" --agent claude \
-  --model "$implementerModel" --effort "$implementerEffort" \
+  --model "${implementerModel:?no worker model}" --effort "${implementerEffort:?no worker effort}" \
   --prompt "$(cat "$brief")" --json
 ```
 

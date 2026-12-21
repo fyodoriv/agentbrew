@@ -43,6 +43,8 @@ interface Scenario {
   resolved?: "path" | "cli-command" | "none";
   /** Rows the fake agentbrew returns; unset means the defaults, `null` means no agentbrew. */
   settings?: { key: string; value: string }[] | null;
+  /** The quota-sprint skill is not installed, so there is no fallback file. */
+  noDefaultsFile?: boolean;
 }
 
 const FAKE_CLI = `#!/bin/sh\nfor a in "$@"; do printf '%s\\n' "$a"; done >> "$FAKE_LOG"\necho '<<end>>' >> "$FAKE_LOG"\n[ "\${ORCA_FAKE_FAIL:-0}" = 1 ] && exit 1\nexit 0\n`;
@@ -107,7 +109,7 @@ function runWithFakeOrca(script: string, scenario: Scenario) {
     `writer_worktree=${dir}/wt`,
     `plan_brief=${dir}/plan.md`,
     "worker_name=sample",
-    `model_defaults=${defaultsFile}`,
+    `model_defaults=${scenario.noDefaultsFile ? join(dir, "absent.json") : defaultsFile}`,
     // Only the start blocks read the model variables.
     /\$(planner|implementer)/.test(script) ? blocks.get("orca-models") : "",
     "",
@@ -296,6 +298,22 @@ describe("Orca route and start recipes (fake orca on PATH)", () => {
     expect(run.status).toBe(0);
     expect(run.stdout.match(/using the default worker models/g)).toHaveLength(1);
     expect(run.calls[0].join(" ")).toContain("--model claude-sonnet-5-6 --effort medium");
+  });
+
+  it("needs no fallback file when agentbrew answers", () => {
+    const keys = ["plannerModel", "plannerEffort", "implementerModel", "implementerEffort", "implementerAgents"];
+    const settings = keys.map((key) => ({ key, value: `${key}-x` }));
+    const run = runWithFakeOrca(blocks.get("orca-start-writer") ?? "", { settings, noDefaultsFile: true });
+    expect(run.status).toBe(0);
+    expect(run.stdout).toBe("");
+    expect(run.calls[0].join(" ")).toContain("--model implementerModel-x --effort implementerEffort-x");
+  });
+
+  it("starts no worker when agentbrew and the fallback file are both missing", () => {
+    const run = runWithFakeOrca(blocks.get("orca-start-writer") ?? "", { settings: null, noDefaultsFile: true });
+    expect(run.status).not.toBe(0);
+    expect(run.stdout).toContain("start no worker");
+    expect(run.calls).toEqual([]);
   });
 
   it("makes zero Orca calls without the session marker", () => {

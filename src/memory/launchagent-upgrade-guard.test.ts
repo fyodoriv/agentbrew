@@ -85,6 +85,22 @@ describe.runIf(process.platform === "darwin")("memory daemon upgrade guard", () 
     expect(readFileSync(plist, "utf-8")).toBe(old);
     expect(vi.mocked(runLaunchctl)).not.toHaveBeenCalled();
   });
+  it("leaves a managed job without the tokenizer pin untouched", () => {
+    vi.stubEnv("AGENTBREW_UVX_BIN", "/fixture/uvx");
+    mkdirSync(join(homedir(), "Library/LaunchAgents"), { recursive: true });
+    const old = buildMemoryDaemonPlist(homedir(), memoryLaunchAgentLogDir(), "/fixture/uvx").replace(
+      / {4}<string>--with<\/string>\n {4}<string>tokenizers==[^<]+<\/string>\n/u,
+      "",
+    );
+    writeFileSync(plist, old);
+    vi.mocked(probeLaunchctl).mockReturnValueOnce({
+      status: 0,
+      stdout: loadedJobOutput(plist).replace(/\t\t--with\n\t\ttokenizers==[^\n]+\n/u, ""),
+    });
+    expect(installMemoryLaunchAgents()).toMatchObject({ installed: false, upgradeBlocked: true });
+    expect(readFileSync(plist, "utf-8")).toBe(old);
+    expect(vi.mocked(runLaunchctl)).not.toHaveBeenCalled();
+  });
   it("does not replace a matching-pin job launched by a different executable", () => {
     vi.stubEnv("AGENTBREW_UVX_BIN", "/fixture/uvx");
     mkdirSync(join(homedir(), "Library/LaunchAgents"), { recursive: true });

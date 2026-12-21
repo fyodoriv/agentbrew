@@ -34,11 +34,12 @@ describe("invokeMemoryMaintenance", () => {
 });
 
 describe("invokeMemory", () => {
-  it("pins the Python that uvx runs the memory CLI on", () => {
+  it("pins Python and the ONNX-compatible tokenizer for the memory CLI", () => {
     spawnSync.mockReset().mockReturnValueOnce({ status: 0, stdout: "", stderr: "" });
     invokeMemory(["check-db"], { uvxBin: "/opt/homebrew/bin/uvx" });
     const args = spawnSync.mock.calls[0]?.[1] as string[];
     expect(args.slice(0, 2)).toEqual(["--python", MEMORY_PYTHON_VERSION]);
+    expect(args.slice(args.indexOf("memory") - 2, args.indexOf("memory"))).toEqual(["--with", "tokenizers==0.23.3"]);
     expect(args.at(-1)).toBe("check-db");
   });
 });

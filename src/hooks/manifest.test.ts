@@ -82,7 +82,6 @@ const OWNER_WORKFLOW_HOOK_IDS = [
   "retry-failed-before-stop",
   "no-home-crawl",
   "git-script-guard",
-  "tasks-md-lint-on-edit",
   "review-ask-reminder",
 ];
 
@@ -541,7 +540,6 @@ describe("canonical hook manifest", () => {
       verdict: "block",
       agents: ["claude-code"],
     });
-    expect(managed.find((hook) => hook.command?.includes("tasks-md-lint-on-edit.sh"))).toBeUndefined();
   });
 
   it("wires the TASKS.md backend guard by default, before Claude Code edits", () => {
@@ -556,11 +554,11 @@ describe("canonical hook manifest", () => {
     });
   });
 
-  it("wires the enabled task edit check into Claude Code only", () => {
+  it("wires the task edit check by default, into Claude Code only", () => {
     const repoRoot = resolve(import.meta.dirname, "../..");
-    const overlayPath = join(tempRoot(), "overlay.yaml");
-    writeManifest(overlayPath, "version: 1\nenabled: [tasks-md-lint-on-edit]\nhooks: []\n");
-    const { managed } = loadManagedHooksFromManifest(repoRoot, "/tmp/deployed-hooks", { overlayPath });
+    const { managed } = loadManagedHooksFromManifest(repoRoot, "/tmp/deployed-hooks", {
+      overlayPath: join(tempRoot(), "missing-overlay.yaml"),
+    });
     const claude = toClaudeHooksConfig(filterHooksForTarget(managed, "claude-code"));
     const groups = claude.PostToolUse?.filter((group) =>
       group.hooks.some((hook) => hook.command?.endsWith("/tasks-md-lint-on-edit.sh")),
@@ -570,6 +568,14 @@ describe("canonical hook manifest", () => {
     expect(
       filterHooksForTarget(managed, "codex").some((hook) => hook.command?.endsWith("/tasks-md-lint-on-edit.sh")),
     ).toBe(false);
+  });
+
+  it("lets the machine overlay turn the task edit check off", () => {
+    const repoRoot = resolve(import.meta.dirname, "../..");
+    const overlayPath = join(tempRoot(), "overlay.yaml");
+    writeManifest(overlayPath, "version: 1\ndisabled: [tasks-md-lint-on-edit]\nhooks: []\n");
+    const { managed } = loadManagedHooksFromManifest(repoRoot, "/tmp/deployed-hooks", { overlayPath });
+    expect(managed.some((hook) => hook.command?.endsWith("/tasks-md-lint-on-edit.sh"))).toBe(false);
   });
 
   it("wires the enabled Git script guard into Claude Code session startup only", () => {

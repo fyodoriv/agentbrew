@@ -10,7 +10,7 @@
 # evidence that verification was actually run. If the agent modified code
 # files with Write, Edit, MultiEdit or NotebookEdit but never completed a
 # verify command (npm test / npx vitest / tsc / npm run build /
-# npm run verify / pytest / shellcheck), BLOCK the Stop — the agent
+# npm run verify / make lint / make check / pytest / shellcheck), BLOCK the Stop — the agent
 # can't claim "done" without empirical proof.
 #
 # **What gets blocked**:

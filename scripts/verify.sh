@@ -83,7 +83,7 @@ step_inputs() {
   # The fixtures run hook scripts, the perf helper, and the wrap-up skill's
   # open-work script, and the goal-judge claims test greps the run-goal judge
   # guide (src/scripts/verify-cache.test.ts checks this list).
-  hook-fixtures) echo "hooks templates/scripts skill-plugins/workflow/wrap-up skill-plugins/workflow/run-goal/references/goal-judges.md scripts/assert-warning-context.jq scripts/run-hook-fixtures.sh" ;;
+  hook-fixtures) echo "hooks src/core/agents.yaml templates/scripts skill-plugins/workflow/wrap-up skill-plugins/workflow/run-goal/references/goal-judges.md scripts/assert-warning-context.jq scripts/run-hook-fixtures.sh" ;;
     test-runtime|test-skill-tools|test-supervisor)
       local shard="${1#test-}"
       echo "$(test_shard_files "$shard") $(test_shard_inputs "$shard") package.json package-lock.json .npmrc .node-version .gitignore tsconfig.json vitest.config.ts vitest.isolated-home.ts vitest.tasks-guard.ts scripts/stubs scripts/verify.sh scripts/verify-test-shards.sh .github/workflows/ci.yml"

@@ -908,7 +908,7 @@ Sync reports the server, reason, and owner. Remove the block once the endpoint w
 
 ## Context budget measurement
 
-Two planes — **static** (always-on rules/skills/MCP inventory) and **runtime** (Claude session usage). Automated snapshots land in `~/.config/agentbrew/metrics/` so future agent sessions can investigate without manual setup.
+Static snapshots cover rules, skills, MCP, and [Codex instruction bytes](docs/measure-context-budget.md). Runtime snapshots show Claude usage. Both live in `~/.config/agentbrew/metrics/`.
 
 ```bash
 agentbrew measure context          # refresh latest.json + dated history

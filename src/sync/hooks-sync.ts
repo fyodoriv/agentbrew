@@ -645,8 +645,11 @@ interface OrcaNotes {
 }
 
 function noteOrcaIssues(notes: OrcaNotes, filePath: string, config: ClaudeHooksConfig): void {
-  const orcaRoot = process.env.ORCA_AGENT_HOOK_ROOT || undefined;
-  const issues = findOrcaHookIssues(config, expandHome("~"), existsSync, orcaRoot);
+  const issues = findOrcaHookIssues(config, expandHome("~"), existsSync, {
+    root: process.env.ORCA_AGENT_HOOK_ROOT,
+    pane: process.env.ORCA_PANE_KEY,
+    port: process.env.ORCA_AGENT_HOOK_PORT,
+  });
   for (const path of issues.missingScripts) notes.missingScripts.add(path);
   for (const path of issues.uncheckedScripts) notes.uncheckedScripts.add(path);
   for (const event of issues.duplicateEvents) notes.duplicates.add(`${event} in ${filePath}`);
@@ -666,7 +669,7 @@ function logOrcaNotes(notes: OrcaNotes, sctx: SyncHooksContext): void {
   }
   if (notes.uncheckedScripts.size > 0 && sctx.verbose && !sctx.quiet) {
     log.log(
-      `  ${log.dim("-")} Orca fallback hook scripts not checked (they run only outside Orca's own folder): ${[...notes.uncheckedScripts].join(", ")}`,
+      `  ${log.dim("-")} Orca hook scripts not checked (the active branch could not be confirmed): ${[...notes.uncheckedScripts].join(", ")}`,
     );
   }
 }

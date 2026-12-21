@@ -79,13 +79,18 @@ unset GIT_DIR GIT_WORK_TREE
 git init -q --template= -b main "$fixture/protected repo" || exit 1
 git init -q --template= -b topic "$fixture/topic" || exit 1
 cd "$fixture/protected repo" || exit 1
+check_hook() {
+  local expected="$1" command="$2" input
+  input="$(jq -cn --arg cmd "$command" '{tool_name:"Bash",tool_input:{command:$cmd}}')"
+  bash "$SCRIPT" <<<"$input" >/dev/null 2>&1
+  assert_exit_code "hook: $command" "$expected" "$?"
+}
+
 check_push() {
-  local expected="$1" command input
+  local expected="$1" command
   shift
   printf -v command ' %q' "$@"
-  input="$(jq -cn --arg cmd "git$command" '{tool_name:"Bash",tool_input:{command:$cmd}}')"
-  bash "$SCRIPT" <<<"$input" >/dev/null 2>&1
-  assert_exit_code "hook$command" "$expected" "$?"
+  check_hook "$expected" "git$command"
   /bin/bash "${SCRIPT%/*}/../lib/git" --agentbrew-check-only /usr/bin/git "$@" >/dev/null 2>&1
   assert_exit_code "wrapper$command" "$expected" "$?"
 }
@@ -111,10 +116,34 @@ check_push 0 push --force origin HEAD:topic
 check_push 0 -C ../topic push -f
 check_push 0 push origin HEAD
 
+# A protected name in a feature branch or another command does not set the destination.
+check_push 0 push --force origin fix/main-docs
+check_push 0 push -f origin chore/develop-script
+check_hook 0 'git push --force origin feat/x && git checkout main'
+check_hook 0 'git commit -m "docs: explain why git push -f origin main is blocked"'
+check_push 2 push -f origin HEAD:main
+
 # The event can name a different checkout from the hook process.
 input="$(jq -cn --arg cwd "$fixture/topic" '{cwd:$cwd,tool_name:"Bash",tool_input:{command:"git push -f"}}')"
 bash "$SCRIPT" <<<"$input" >/dev/null 2>&1
 assert_exit_code "use event cwd for an implied topic branch" 0 "$?"
+
+# Plain arguments reach the check-only guard even without the tokenizer.
+# A topic checkout lets us distinguish an allow from a tokenizer startup error.
+(
+  export HOOK_PYTHON=/usr/bin/false
+  cd "$fixture/topic" || exit 1
+  input="$(jq -cn --arg cwd "$fixture/protected repo" '{cwd:$cwd,hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:"git push -f"}}')"
+  reply="$(bash "$SCRIPT" <<<"$input" 2>&1)"
+  status=$?
+  [[ "$status" == 2 && "$reply" == *'Cannot confirm a safe push destination'* ]] || exit 1
+  input="$(jq -cn '{tool_name:"Bash",tool_input:{command:"git\tpush  -f origin feat/x  "}}')"
+  bash "$SCRIPT" <<<"$input" >/dev/null 2>&1
+)
+assert_exit_code "literal pushes use the guard without starting Python" 0 "$?"
+
+check_hook 2 "git 'push' -f origin main"
+check_hook 2 $'git status\ngit push -f origin main'
 
 # Report
 echo ""

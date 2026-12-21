@@ -123,7 +123,7 @@ export const AGENT_NOTES: Readonly<Record<string, string>> = {
 
 /** Hidden commands that are not actions, and why. Hidden commands are not in the catalog. */
 export const NOT_ACTIONS: Readonly<Record<string, string>> = {
-  "auto-sync.quota-sprint": "internal LaunchAgent installer used by the quota-sprint skill through sprint.sh schedule",
+  "auto-sync.quota-sprint": "legacy removal path used by the quota-sprint skill through sprint.sh schedule off",
   fix: "the drift-repair scheduler's entry point (LaunchAgent, systemd, cron); people and agents run `agentbrew sync`",
   team: "removed in 1.0; it only prints a pointer to `agentbrew plugin`",
 };

@@ -61,7 +61,7 @@ skill_dir_for_path() {
 is_valid_evals_file() {
   local path="$1"
   [ -f "$REPO_DIR/$path" ] || return 1
-  jq -e '
+  hook_jq -e '
     def countChecks($name):
       (if (.[$name]? | type == "array") then [.[$name][]? | select(type == "string" and (gsub("^\\s+|\\s+$"; "") | length > 0))] | length else 0 end);
     (.evals | type == "array" and length >= 3) and
@@ -141,6 +141,7 @@ if [ -n "$MODIFIED_SKILL_DIRS" ]; then
     [ -n "$skill_dir" ] || continue
     evals_path="$skill_dir/evals/evals.json"
     if ! path_changed_in_diff "$evals_path"; then
+      HOOK_EVENT_NAME="$(json_get "$INPUT" '.hook_event_name' || true)"
       verdict_warn "$HOOK_ID" "Existing skill changed without adding a new evals/evals.json file. Consider updating evals and documenting results with skill-author."
     fi
   done <<<"$MODIFIED_SKILL_DIRS"

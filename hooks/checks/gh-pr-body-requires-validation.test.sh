@@ -85,6 +85,13 @@ run_cmd() {
 }
 HEREDOC_MISSING=$'gh pr create --title "x" --body "$(cat <<\'EOF\'\n## Summary\nWhy.\nEOF\n)"'
 HEREDOC_FULL=$'cd repo && GH_HOST=github.com gh pr create --title "x" --body "$(cat <<\'EOF\'\n## Requirements checklist\n- [x] a\n\n## Previous state\n1. before\n\n## Validation steps\n1. verify\nEOF\n)"'
+BODY_FILE="$(mktemp)"
+trap 'rm -f "$BODY_FILE"' EXIT
+printf '%s\n' 'Read `C:\config`.' '## Requirements checklist' '## Previous state' '## Validation steps' > "$BODY_FILE"
+assert_exit_code "body file keeps validation headings after a Windows path" 0 "$(run_cmd "gh pr create --body-file $BODY_FILE")"
+printf '%s\n' '## Requirements checklist' '## Previous state' 'Literal text: \n## Validation steps' > "$BODY_FILE"
+assert_exit_code "body file needs a real validation heading" 2 "$(run_cmd "gh pr edit 42 --body-file $BODY_FILE")"
+
 assert_exit_code "Test 8 (heredoc body missing sections blocks)" 2 "$(run_cmd "$HEREDOC_MISSING")"
 assert_exit_code "Test 9 (heredoc body with all sections)" 0 "$(run_cmd "$HEREDOC_FULL")"
 assert_exit_code "Test 10 (gh pr create inside echoed JSON passes)" 0 "$(run_cmd "echo '{\"command\":\"gh pr create --body x\"}' | bash hook.sh")"

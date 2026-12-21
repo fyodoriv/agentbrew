@@ -13,15 +13,17 @@ import {
 // that the last sync took before it wrote anything.
 
 describe("us26 rollback", () => {
-  it("says there is no snapshot before the first sync", async () => {
+  it("exits 1 when there is no snapshot before the first sync", async () => {
     await runWithScenarioSandbox("us26-rollback", async ({ fixtureDir, rootDir }) => {
       const homeDir = join(rootDir, "home");
       const repoRoot = resolve(import.meta.dirname, "..", "..");
       copyFixtureDirectories(fixtureDir, [{ from: "home", to: homeDir }]);
       await seedScenarioState(homeDir, repoRoot);
 
-      const result = await runScenarioCli({ repoRoot, homeDir, args: ["sync", "--rollback"] });
-      expect(result.stderr).toContain("No config snapshots found");
+      await expect(runScenarioCli({ repoRoot, homeDir, args: ["sync", "--rollback"] })).rejects.toMatchObject({
+        code: 1,
+        stderr: expect.stringContaining("No config snapshots found"),
+      });
     });
   }, 60_000);
 

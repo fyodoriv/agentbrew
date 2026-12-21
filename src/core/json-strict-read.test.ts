@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ConfigError } from "./errors.js";
-import { readJsonFileStrict, throwUnparsableFiles } from "./json-strict-read.js";
+import { readJsonFileStrict, throwConfigErrors } from "./json-strict-read.js";
 
 describe("readJsonFileStrict", () => {
   let dir: string;
@@ -50,12 +50,12 @@ describe("readJsonFileStrict", () => {
   });
 });
 
-describe("throwUnparsableFiles", () => {
+describe("throwConfigErrors", () => {
   it("does nothing for no errors and names every file otherwise", () => {
-    expect(() => throwUnparsableFiles([])).not.toThrow();
+    expect(() => throwConfigErrors([])).not.toThrow();
     const one = new ConfigError("/a.json", "not valid JSON");
-    expect(() => throwUnparsableFiles([one])).toThrow(one);
-    expect(() => throwUnparsableFiles([one, new ConfigError("/b.json", "not valid JSON")])).toThrow(
+    expect(() => throwConfigErrors([one])).toThrow(one);
+    expect(() => throwConfigErrors([one, new ConfigError("/b.json", "not valid JSON")])).toThrow(
       "/a.json: not valid JSON; /b.json: not valid JSON",
     );
   });

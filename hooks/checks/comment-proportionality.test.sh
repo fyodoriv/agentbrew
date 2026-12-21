@@ -74,7 +74,7 @@ run_hook() {
   local log="$RUN_DIR/decisions.jsonl"
   : >"$log"
   HOOK_RC=0
-  echo "$1" | HOOK_DECISIONS_LOG="$log" bash "$SCRIPT" >/dev/null 2>"$RUN_DIR/err" || HOOK_RC=$?
+  echo "$1" | HOOK_DECISIONS_LOG="$log" bash "$SCRIPT" >"$RUN_DIR/out" 2>"$RUN_DIR/err" || HOOK_RC=$?
   HOOK_ERR="$(cat "$RUN_DIR/err")"
   HOOK_REASON="$(tail -1 "$log" | sed -n 's/.*"decision":"\([a-z]*\)","reason":"\([^"]*\)".*/\1: \2/p' | cut -c1-80)"
 }
@@ -96,6 +96,7 @@ assert_stderr_excludes "Test 1 stderr (no warning)" "WARN" "$HOOK_ERR"
 # Test 2: comment-heavy Write (70% comments) → warn (exit 0 + WARN)
 TEST2_INPUT="{\"hook_event_name\":\"PostToolUse\",\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"/repo/src/big.ts\",\"content\":\"$HEAVY\"}}"
 run_hook "$TEST2_INPUT"
+jq -se --arg event PostToolUse -f "${SCRIPT%/*}/../../scripts/assert-warning-context.jq" "$RUN_DIR/out" >/dev/null || exit 1
 assert_exit_code "Test 2 (over-commented Write → warn exits 0)" 0 "$HOOK_RC"
 assert_stderr_contains "Test 2 stderr (warn path reached; hook logged $HOOK_REASON)" "WARN" "$HOOK_ERR"
 

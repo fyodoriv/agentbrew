@@ -191,18 +191,27 @@ describe("showCatalog — CLI Tools display", () => {
       .join("\n");
     expect(allCalls).toContain("matching-tool");
     expect(allCalls).not.toContain("other-tool");
+    expect(allCalls).not.toContain("No results");
   });
 
-  it("omits CLI Tools section when no tools match the search", async () => {
+  it("reports no results when the search only matches an excluded section", async () => {
     const tool = makeCliTool({ name: "some-tool", description: "tool description" });
     mockLoadCatalog.mockReturnValue({
       skills: [],
       mcp_servers: [],
-      rules: [],
+      rules: [
+        {
+          name: "matching-rule",
+          description: "A rule",
+          category: "testing",
+          recommended: false,
+          content: "Rule content",
+        },
+      ],
       cli_tools: [tool],
     });
 
-    await showCatalog({ cli: true, search: "zzz-no-match" });
+    await showCatalog({ cli: true, search: "matching" });
 
     const allCalls = [
       ...(console.log as ReturnType<typeof vi.fn>).mock.calls,
@@ -211,6 +220,8 @@ describe("showCatalog — CLI Tools display", () => {
       .flat()
       .join("\n");
     expect(allCalls).not.toContain("CLI Tools");
+    expect(allCalls).not.toContain("matching-rule");
+    expect(allCalls).toContain('No results for "matching".');
   });
 
   it("calls showSources when sources option is set", async () => {

@@ -262,6 +262,9 @@ shape question matters more than the absolute number.
 config-file path was confirmed by reading the corresponding adapter file in
 both repos.
 
+The table below records the original client split. Since [#1902](https://github.com/fyodoriv/agentbrew/issues/1902),
+agentbrew's native Copilot sync targets the same VS Code user `mcp.json` file as mcpm's `vscode` client.
+
 ### 3-way diff
 
 | agentbrew (15) | mcpm (14) | Status | Notes |
@@ -275,7 +278,7 @@ both repos.
 | `goose` | `goose-cli` | **Intersection (rename)** | Both write `~/.config/goose/config.yaml` |
 | `roo-code` | `roo-code` | **Intersection** | Both via VS Code extension globalStorage path |
 | `devin` | — | **agentbrew-only** | `~/.config/devin/config.json`. Devin Cognition product; not on mcpm. **Carve-out (org/Cognition-internal product context).** Same rationale as `delegate-skill-install-to-skills-cli`'s `devin` carve-out. |
-| `copilot` | (`vscode` is separate) | **Different surfaces of VS Code** | agentbrew `copilot` writes `~/Library/Application Support/Code/User/settings.json` (the VS Code main settings file, MCP key under `mcp.servers`). mcpm `vscode` writes `~/Library/Application Support/Code/User/mcp.json` (newer dedicated file). They coexist; not a rename. **Contribute upstream to mcpm**: add a "vscode-settings-json" client variant, or fold into the existing `vscode` manager via a settings-vs-mcp.json toggle. |
+| `copilot` | (`vscode` is separate) | **Different surfaces of VS Code** | Agentbrew targeted the main `settings.json` file. The mcpm `vscode` client targeted the dedicated `mcp.json` file. |
 | `opencode` | — | **agentbrew-only** | `~/.config/opencode/opencode.json`. **Contribute upstream**: small adapter (~30 LOC equivalent in mcpm Python). |
 | `kiro` | — | **agentbrew-only** | `~/.kiro/settings/mcp.json`. **Contribute upstream**: small adapter. |
 | `amp` | — | **agentbrew-only** | `~/.config/amp/settings.json`. **Contribute upstream**: small adapter. |

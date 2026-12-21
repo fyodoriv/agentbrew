@@ -526,14 +526,9 @@ describe("canonical hook manifest", () => {
     expect(bashHookIds).toContain("no-shell-xtrace");
     expect(bashHookIds).toContain("gh-pr-body-file-shared-tmp");
     expect([...resolvedManifest.offByDefault].sort()).toEqual(
-      [...bashHookIds, "context-budget-measure", "session-entry-context", ...OWNER_WORKFLOW_HOOK_IDS].sort(),
+      [...bashHookIds, "context-budget-measure", ...OWNER_WORKFLOW_HOOK_IDS].sort(),
     );
     expect(managed.filter((hook) => hook.matcher === "Bash")).toEqual([]);
-    expect(resolvedManifest.hooks.find((hook) => hook.id === "session-entry-context")).toMatchObject({
-      event: "SessionStart",
-      agents: ["claude-code"],
-    });
-    expect(managed.find((hook) => hook.command?.includes("session-entry-context.sh"))).toBeUndefined();
     expect(resolvedManifest.hooks.find((hook) => hook.id === "tasks-md-lint-on-edit")).toMatchObject({
       event: "PostToolUse",
       matcher: "Write|Edit",
@@ -541,6 +536,23 @@ describe("canonical hook manifest", () => {
       agents: ["claude-code"],
     });
     expect(managed.find((hook) => hook.command?.includes("tasks-md-lint-on-edit.sh"))).toBeUndefined();
+  });
+
+  it.each(["claude-code", "codex"])("wires startup project context for %s unless disabled", (agent) => {
+    const repoRoot = resolve(import.meta.dirname, "../..");
+    const overlayPath = join(tempRoot(), "overlay.yaml");
+    const startupContextHooks = () => {
+      const { managed } = loadManagedHooksFromManifest(repoRoot, "/tmp/deployed-hooks", { overlayPath });
+      const config = toClaudeHooksConfig(filterHooksForTarget(managed, agent));
+      return (config.SessionStart ?? []).flatMap((group) =>
+        group.hooks.filter((hook) => hook.command?.endsWith("/session-entry-context.sh")),
+      );
+    };
+
+    expect(startupContextHooks()).toHaveLength(1);
+
+    writeManifest(overlayPath, "version: 1\ndisabled: [session-entry-context]\nhooks: []\n");
+    expect(startupContextHooks()).toEqual([]);
   });
 
   it("wires the TASKS.md backend guard by default, before Claude Code edits", () => {

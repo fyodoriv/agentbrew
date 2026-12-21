@@ -666,8 +666,7 @@ hooks:
     tier: deterministic
     verdict: allow
     sourceRule: shared-rules.md "Session entry"
-    agents: ["claude-code"]
-    defaultEnabled: false
+    agents: ["claude-code", "codex"]
 
   - id: perf-brief
     description: At session start, give the agent the 7-day agent time brief for the project (silent without data)

@@ -159,6 +159,38 @@ describe("agentbrew report", () => {
     expect(lines.join("\n")).toContain("Only with a second yes");
   });
 
+  it("adds the label to the posted issue and shows it in the preview (issue 2469)", () => {
+    const { home, body } = scratch();
+    const { run, calls } = fakeGh();
+    const lines: string[] = [];
+    const result = report({
+      title: "Sync fails",
+      bodyFile: body,
+      repo: "fyodoriv/agentbrew",
+      label: "work-blocker",
+      yes: true,
+      home,
+      user: "jdoe",
+      run,
+      log: (l) => lines.push(l),
+    });
+    expect(result.mode).toBe("posted");
+    expect(calls.find((c) => c.startsWith("gh issue create"))).toContain("--label work-blocker");
+    expect(lines).toContain("Label: work-blocker");
+  });
+
+  it("posts without a label flag when none is given, and rejects a malformed label", () => {
+    const { home, body } = scratch();
+    const { run, calls } = fakeGh();
+    const base = { title: "t", bodyFile: body, repo: "fyodoriv/agentbrew", yes: true, home, user: "jdoe", run };
+    report({ ...base, log: () => {} });
+    expect(calls.find((c) => c.startsWith("gh issue create"))).not.toContain("--label");
+    const bad = report({ ...base, label: "-x\nbad", log: () => {} });
+    expect(bad.ok).toBe(false);
+    expect(bad.error).toContain("--label");
+    expect(calls.filter((c) => c.startsWith("gh issue create"))).toHaveLength(1);
+  });
+
   it("dry run with --yes still posts nothing", () => {
     const { home, body } = scratch();
     const { run, calls } = fakeGh();

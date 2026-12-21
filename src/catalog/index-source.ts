@@ -1056,6 +1056,7 @@ function refreshCheckoutGroup(sources: Source[], group: number[], outcomes: Sour
       }
       // Aliases share the lease. A timeout invalidates all receipts for the checkout.
       const skipped = checkout && sourceCheckoutSkip(checkout);
+      const refreshed = [...identities.values()].some(({ status }) => status === "refreshed" || status === "unchanged");
       group.forEach((index) => {
         const source = sources[index] as Source;
         const outcome = skipped
@@ -1069,6 +1070,7 @@ function refreshCheckoutGroup(sources: Source[], group: number[], outcomes: Sour
         if (!outcome) throw new Error("Source checkout group did not report an outcome.");
         outcomes[index] = { ...outcome };
         applyPullOutcome(source, outcome);
+        if (source.type === "local" && refreshed && !skipped) delete source.skippedCheckoutId;
       });
     },
     { skipUnavailable: true },
@@ -1078,10 +1080,15 @@ function refreshCheckoutGroup(sources: Source[], group: number[], outcomes: Sour
 function applyPullOutcome(source: Source, outcome: SourcePullOutcome): void {
   if (outcome.path) {
     source.availableItems = indexCachedSource(source, outcome.path);
-    if (outcome.status === "refreshed" || outcome.status === "unchanged") source.indexedAt = new Date().toISOString();
+    if (outcome.status === "refreshed" || outcome.status === "unchanged") {
+      source.indexedAt = new Date().toISOString();
+      delete source.skippedCheckoutId;
+    }
   }
-  if (outcome.checkoutId) sessionFailed.set(source.url, outcome.reason);
-  else if (outcome.sha) source.commitSha = outcome.sha;
+  if (outcome.checkoutId) {
+    source.skippedCheckoutId = outcome.checkoutId;
+    sessionFailed.set(source.url, "Source checkout lease needs verification.");
+  } else if (outcome.sha) source.commitSha = outcome.sha;
   else delete source.commitSha;
   console.log(`  ${redactUrlCredentials(source.url)} — ${outcome.status}: ${outcome.reason}`);
 }

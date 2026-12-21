@@ -5,6 +5,7 @@ import { AGENTFILE_NAMES, getConfigServers, getStateServers, getStateSources } f
 import { checkRetiredModsDrift } from "./catalog/claude-plugin.js";
 import { catalogRuleDrift } from "./catalog/install-other.js";
 import { type InstalledSkillClash, installedSkillClashes } from "./catalog/skill-owners.js";
+import { SOURCE_LEASE_RECOVERY_URL } from "./catalog/source-checkout-lease.js";
 import { loadCatalog } from "./catalog/types.js";
 import { checkCliBuildDrift } from "./cli-build-health.js";
 import { type AgentRuntime, inspectAgentRuntime, unmanagedAgentSkills } from "./core/agent-runtime.js";
@@ -12,6 +13,7 @@ import { checkEnvHygiene } from "./core/env-sanitize.js";
 import { loadSyncErrors } from "./core/errors.js";
 import { detectOrcaHost, orcaHostLines } from "./core/hosts.js";
 import { logSkipped } from "./core/logger.js";
+import { redactUrlCredentials } from "./core/redact-url.js";
 import { checkMcpEnvVarsDrift } from "./drift.js";
 import { readDesktopMcpFailures } from "./drift-checks/claude-desktop-mcp.js";
 import { silentLintCounts } from "./lint.js";
@@ -73,6 +75,7 @@ interface StatusData {
   skills: Array<{ source: string; names: string[] }>;
   commands: { count: number; deployedTo: number; totalTargets: number };
   instructions: { targets: number; upToDate: number; outOfDate: number; notDeployed: number; kept: number } | undefined;
+  sourceWarnings?: Array<{ source: string; checkoutId: string; recoveryUrl: string }>;
   syncErrors: Array<{ module?: string; message: string }> | undefined;
   mcpHealth: { failing: number; generatedAt?: string } | undefined;
   skillNameClashes: InstalledSkillClash[];
@@ -615,6 +618,28 @@ function printVerboseSyncSection(): void {
   }
 }
 
+function sourceCheckoutWarnings(state: AgentbrewState): NonNullable<StatusData["sourceWarnings"]> {
+  return getStateSources(state).flatMap((source) =>
+    source.skippedCheckoutId
+      ? [
+          {
+            source: redactUrlCredentials(source.url),
+            checkoutId: source.skippedCheckoutId,
+            recoveryUrl: SOURCE_LEASE_RECOVERY_URL,
+          },
+        ]
+      : [],
+  );
+}
+
+function printSourceCheckoutWarnings(state: AgentbrewState): void {
+  for (const { source, checkoutId, recoveryUrl } of sourceCheckoutWarnings(state)) {
+    console.log(
+      `  ${ICON_WARNING} Source lease needs verification for ${JSON.stringify(source)}. Checkout ID ${checkoutId}. See ${recoveryUrl}`,
+    );
+  }
+}
+
 export function collectStatusData(): StatusData | undefined {
   const state = requireState();
   if (!state) return undefined;
@@ -647,6 +672,7 @@ export function collectStatusData(): StatusData | undefined {
   }
   const snapshot = loadMcpHealthSnapshot();
   const unhealthy = unhealthyMcpEntries(snapshot);
+  const sourceWarnings = sourceCheckoutWarnings(state);
 
   return {
     agents,
@@ -658,6 +684,7 @@ export function collectStatusData(): StatusData | undefined {
     commands,
     instructions,
     syncErrors,
+    ...(sourceWarnings.length ? { sourceWarnings } : {}),
     mcpHealth: snapshot ? { failing: unhealthy.length, generatedAt: snapshot.generatedAt } : undefined,
     skillNameClashes: installedSkillClashes(getStateSources(state)),
     commandNameClashes: commandNameClashes(state),
@@ -775,6 +802,7 @@ export async function status(options?: { json?: boolean; verbose?: boolean }): P
   );
   printSkillNameClashes(state, "  ");
   printUnmanagedOutdatedPins(state, "  ");
+  printSourceCheckoutWarnings(state);
 
   // Sync errors. Note: this line reports ONLY whether the last `agentbrew
   // sync` invocation completed without errors — it does NOT imply zero drift.
@@ -832,6 +860,7 @@ async function statusVerbose(state: NonNullable<ReturnType<typeof requireState>>
   printVerboseSourcesSection(state);
   printSkillNameClashes(state, "  ");
   printUnmanagedOutdatedPins(state, "  ");
+  printSourceCheckoutWarnings(state);
   printVerboseSkillsSection();
   printVerboseCommandsSection();
   printVerboseInstructionsSection();

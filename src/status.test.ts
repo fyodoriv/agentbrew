@@ -934,6 +934,32 @@ describe("status sync errors section", () => {
     mockExistsSync.mockReturnValue(false);
   });
 
+  it("shows a retained checkout as a warning in text and JSON until cleared", async () => {
+    const source = makeSource({ url: "example/fixture", skippedCheckoutId: "fixture-checkout" });
+    mockLoadState.mockReturnValue({ agents: [], sources: [source], mcpServers: [], catalogVersion: "0.1.0" });
+    mockLoadSyncErrors.mockReturnValue({ lastSyncAt: new Date().toISOString(), errors: [] });
+
+    await status();
+    expect(vi.mocked(console.log).mock.calls.flat().join("\n")).toContain(
+      'Source lease needs verification for "example/fixture". Checkout ID fixture-checkout.',
+    );
+    expect(vi.mocked(console.log).mock.calls.flat().join("\n")).toContain("source-lease-recovery.md");
+    await status({ json: true });
+    const skipped = JSON.parse(String(vi.mocked(console.log).mock.lastCall?.[0]));
+    expect(skipped.sourceWarnings).toEqual([
+      {
+        source: "example/fixture",
+        checkoutId: "fixture-checkout",
+        recoveryUrl: expect.stringContaining("source-lease-recovery.md"),
+      },
+    ]);
+    expect(skipped).not.toHaveProperty("syncErrors");
+
+    delete source.skippedCheckoutId;
+    await status({ json: true });
+    expect(JSON.parse(String(vi.mocked(console.log).mock.lastCall?.[0]))).not.toHaveProperty("sourceWarnings");
+  });
+
   it("shows sync errors when errors exist", async () => {
     mockLoadSyncErrors.mockReturnValue({
       lastSyncAt: new Date().toISOString(),

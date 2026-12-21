@@ -7,6 +7,11 @@ paths local. Older builds show only the first 12 characters of the lease ID.
 For an older error, use the full folder name from `~/.cache/agentbrew/source-checkout-leases/` and verify
 which checkout it belongs to. Leave ambiguous matches in place.
 
+`agentbrew status` and `agentbrew status --json` show a warning for each
+skipped source. A pull that verifies the source checkout clears its warning.
+Skill sync keeps existing copies and links from a skipped checkout while
+the warning is active.
+
 1. If the owner is alive, let the refresh finish and retry. If the owner is
    unknown, keep the lease in place.
 2. If the owner is dead, check that every Git process for this checkout has

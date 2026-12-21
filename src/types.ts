@@ -219,6 +219,8 @@ export interface Source {
   addedAt: string;
   indexedAt?: string;
   commitSha?: string;
+  /** Last checkout skipped by explicit pull. Cleared after a verified refresh. */
+  skippedCheckoutId?: string;
   bootstrapScript?: string;
   /**
    * Where this source was added from. `undefined` is treated as `"user"` by

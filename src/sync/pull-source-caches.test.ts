@@ -878,6 +878,9 @@ it("deploys healthy sources beside a retained source lease and retries after rel
       expect(syncHooks).toHaveBeenCalledTimes(index + 1);
       expect(readFileSync(installed, "utf8")).toContain(`healthy ${label}`);
       expect(loadState()?.sources?.find((source) => source.url === healthy.source.url)?.commitSha).toBe(accepted);
+      const saved = loadState()?.sources?.find((source) => source.url === retained.source.url);
+      if (label === "released") expect(saved).not.toHaveProperty("skippedCheckoutId");
+      else expect(saved).toHaveProperty("skippedCheckoutId", leaseId);
       const expectedRetainedSha = label === "released" ? newer : retainedSha;
       expect(loadState()?.sources?.find((source) => source.url === retained.source.url)?.commitSha).toBe(
         expectedRetainedSha,
@@ -902,6 +905,42 @@ it("deploys healthy sources beside a retained source lease and retries after rel
     await gate.drain(pending ? Promise.allSettled([pending]) : undefined);
     rmSync(lease, { recursive: true, force: true });
     log.mockRestore();
+  }
+});
+
+it("skips a source leased by a live process and keeps its owner record", async () => {
+  const { source, cache } = fixture("live-owner");
+  saveState({ ...defaultState(), sources: [source] });
+  const leaseId = createHash("sha256").update(sourceCheckoutKey(cache)).digest("hex");
+  const owner = join(homedir(), ".cache", "agentbrew", "source-checkout-leases", leaseId, "owner");
+  const release = join(root, "release-live-owner");
+  const child = productionChild(
+    homedir(),
+    `import { withSourceCheckoutLeases } from "./src/catalog/source-checkout-lease.ts";
+    import { existsSync } from "node:fs";
+    await withSourceCheckoutLeases([{path: ${JSON.stringify(cache)}}], async () => {
+      console.log("FIXTURE_LIVE_OWNER_READY");
+      while (!existsSync(${JSON.stringify(release)})) await new Promise(done => setTimeout(done, 20));
+    });`,
+  );
+  try {
+    await fixtureHandshake(() => child.done() || child.output().includes("FIXTURE_LIVE_OWNER_READY"));
+    expect(child.done()).toBe(false);
+    const record = readFileSync(owner, "utf-8");
+    expect(JSON.parse(record).pid).not.toBe(process.pid);
+    const log = vi.spyOn(console, "log");
+    try {
+      await update({ only: "hooks" });
+      expect(log.mock.calls.map(([line]) => String(line)).join("\n")).toContain("Waiting for another refresh");
+    } finally {
+      log.mockRestore();
+    }
+    expect(process.exitCode).toBeUndefined();
+    expect(loadState()?.sources?.[0]).toHaveProperty("skippedCheckoutId", leaseId);
+    expect(readFileSync(owner, "utf-8")).toBe(record);
+  } finally {
+    writeFileSync(release, "release");
+    await cleanupFixtureChildren([child]);
   }
 });
 

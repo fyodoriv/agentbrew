@@ -28,7 +28,7 @@ interface RawAgentEntry {
   mcpFormat?: unknown;
   mcpPermissionsConfig?: unknown;
   mcpConfigVscodeExt?: unknown;
-  mcpConfigVscodeSettings?: unknown;
+  mcpConfigVscodeMcp?: unknown;
   rulesFile?: unknown;
   commandsDir?: unknown;
   agentsDir?: unknown;
@@ -52,7 +52,7 @@ const EXPERIMENTAL_FORBIDDEN_FIELDS = [
   "mcpConfig",
   "mcpPermissionsConfig",
   "mcpConfigVscodeExt",
-  "mcpConfigVscodeSettings",
+  "mcpConfigVscodeMcp",
   "rulesFile",
   "commandsDir",
   "agentsDir",
@@ -78,7 +78,7 @@ function countMcpAccessModes(entry: RawAgentEntry): number {
   let modes = 0;
   if (entry.mcpConfig !== undefined) modes += 1;
   if (entry.mcpConfigVscodeExt !== undefined) modes += 1;
-  if (entry.mcpConfigVscodeSettings !== undefined) modes += 1;
+  if (entry.mcpConfigVscodeMcp !== undefined) modes += 1;
   return modes;
 }
 
@@ -107,7 +107,7 @@ function pushFieldImplicationViolations(entry: RawAgentEntry, violations: string
   }
   if (countMcpAccessModes(entry) > 1) {
     violations.push(
-      `'${name}' sets more than one MCP access mode — pick exactly one of mcpConfig, mcpConfigVscodeExt, mcpConfigVscodeSettings`,
+      `'${name}' sets more than one MCP access mode — pick exactly one of mcpConfig, mcpConfigVscodeExt, mcpConfigVscodeMcp`,
     );
   }
   if (entry.mcpPermissionsConfig !== undefined && countMcpAccessModes(entry) === 0) {
@@ -327,10 +327,10 @@ describe("loadAgentDefinitions", () => {
     expect(cline?.mcpConfig).toContain("cline_mcp_settings.json");
   });
 
-  it("copilot has mcpConfig pointing to VS Code settings.json", () => {
+  it("copilot has mcpConfig pointing to VS Code mcp.json", () => {
     const copilot = loadAgentDefinitions().find((d) => d.name === "copilot");
     expect(copilot?.skillsDir).toBe("~/.copilot/skills");
-    expect(copilot?.mcpConfig).toContain("settings.json");
+    expect(copilot?.mcpConfig).toContain("mcp.json");
     // Slice 3c of `delegate-rules-to-ai-rules` adds a user-global
     // rulesFile at ~/.copilot/AGENTS.md. Copilot reads project-local
     // `.github/copilot-instructions.md` today; the user-global path
@@ -466,7 +466,7 @@ describe("agents.yaml consistency", () => {
         name: "broken",
         skillsDir: "~/x/skills",
         mcpConfig: "~/x/mcp.json",
-        mcpConfigVscodeSettings: true,
+        mcpConfigVscodeMcp: true,
       },
     ]);
     expect(violations.some((v) => v.includes("MCP access"))).toBe(true);

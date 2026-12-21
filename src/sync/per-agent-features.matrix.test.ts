@@ -215,7 +215,7 @@ describe("Feature-presence stays declared in agents.yaml (drift guard)", () => {
     { name: "goose", surfaces: ["skills", "rules-file", "mcp-config"] },
     { name: "codex", surfaces: ["skills", "rules-file", "commands", "agents", "hooks", "mcp-config"] },
     { name: "augment", surfaces: ["skills", "rules-file"] },
-    { name: "copilot", surfaces: ["skills", "rules-file"] }, // mcpConfigVscodeSettings tracked separately
+    { name: "copilot", surfaces: ["skills", "rules-file"] }, // mcpConfigVscodeMcp tracked separately
     { name: "opencode", surfaces: ["skills", "rules-file", "commands", "mcp-config"] },
   ] as const;
 

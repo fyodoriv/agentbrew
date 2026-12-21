@@ -9,7 +9,7 @@ import { mcpServerConfigEquals } from "./mcp-delegate.js";
  *
  * Locks in the metadata invariants that define which agents get native
  * MCP config writes (carve-outs) vs which get mcpm delegation (intersection).
- * Each row asserts: target path (`mcpConfig` or `mcpConfigVscodeSettings`),
+ * Each row asserts: target path (`mcpConfig` or `mcpConfigVscodeMcp`),
  * mcpKey, mcpFormat dispatch, and set-membership classification.
  *
  * The 2048-LOC `mcp-sync.test.ts` extensively covers per-server SYNC behavior
@@ -54,8 +54,8 @@ interface CarveoutRow {
   name: string;
   /**
    * Expected RESOLVED mcpConfig path on the loaded AGENT_DEFINITIONS.
-   * The loader (`src/core/agents.ts:loadEntryMcpConfig`) translates
-   * `mcpConfigVscodeSettings: true` and `mcpConfigVscodeExt: {...}` to
+   * The loader (`src/core/agents.ts:resolveMcpConfigPath`) translates
+   * `mcpConfigVscodeMcp: true` and `mcpConfigVscodeExt: {...}` to
    * literal OS paths at load time, so by the time tests read
    * `def.mcpConfig` they get the resolved path either way. This avoids
    * a per-row "is it VS Code routed" branch — the matrix asserts the
@@ -90,20 +90,11 @@ const CARVEOUT_MATRIX: CarveoutRow[] = [
   },
   {
     name: "copilot",
-    // Copilot routes through VS Code's settings.json via the
-    // `mcpConfigVscodeSettings: true` flag in agents.yaml. The loader
-    // at `src/core/agents.ts` resolves that flag to the literal
-    // `~/Library/Application Support/Code/User/settings.json` path on
-    // macOS at AGENT_DEFINITIONS load time — so by the time we read
-    // mcpConfig from the loaded def, it's the resolved path, not the
-    // flag. The matrix pins the resolved path so a future change to
-    // the VS Code settings location surfaces here.
-    // Linux keeps VS Code settings under ~/.config.
     expectedMcpConfig:
       process.platform === "darwin"
-        ? "~/Library/Application Support/Code/User/settings.json"
-        : "~/.config/Code/User/settings.json",
-    expectedMcpKey: undefined, // default mcpServers
+        ? "~/Library/Application Support/Code/User/mcp.json"
+        : "~/.config/Code/User/mcp.json",
+    expectedMcpKey: "servers",
     expectedMcpFormat: undefined, // default JSON
   },
   {

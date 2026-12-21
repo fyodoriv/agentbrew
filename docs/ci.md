@@ -538,6 +538,8 @@ names the watcher.
    (a `timeout N` wrapper, `--timeout`, or else the 2700 s default) is longer than the
    tool's background limit (default 1800 s). It finds the watcher on any line of the
    command, after `env` or `VAR=value` words, and inside `(...)`.
+   Put the wrapper or flag on the watcher command. Timeouts on other lines
+   do not apply, except on lines joined with a backslash.
 4. Never push an empty commit to start the run again.
 
 A job that GitHub cancelled before any step ran is often not a code failure. On busy

@@ -17,6 +17,7 @@ import {
 import { getInstructionsSourcePath } from "../sync/instructions-sync.js";
 import { ICON_ERROR, ICON_SUCCESS, ICON_WARNING } from "../ui/output.js";
 import { expandHome } from "../utils.js";
+import { type CodexInstructionBytes, collectCodexInstructionBytes } from "./codex-instruction-bytes.js";
 import { buildContextBudgetAlerts, formatContextBudgetAlertLines } from "./context-budget-alerts.js";
 import {
   extractRuntimeTodayFromCcusage,
@@ -63,6 +64,7 @@ export interface ContextBudgetSnapshot {
   };
   /** Sources of the deployed claude-code rules file and their shares (#518); absent when the file is missing. */
   deployed?: DeployedBreakdown & { file: string };
+  codex?: CodexInstructionBytes;
   inventory: {
     agentCount: number;
     detectedAgentCount: number;
@@ -232,6 +234,7 @@ export function buildContextBudgetSnapshot(options?: {
     measuredAt: new Date().toISOString(),
     static: staticBlock,
     deployed: collectDeployedBreakdown(),
+    codex: collectCodexInstructionBytes(),
     inventory: {
       agentCount: status?.agents.length ?? 0,
       detectedAgentCount: detectedAgents.length,
@@ -305,6 +308,25 @@ function printRuntimeSummary(runtime: ContextBudgetSnapshot["runtime"]): void {
   }
 }
 
+function printCodexInstructionBytes(codex: ContextBudgetSnapshot["codex"]): void {
+  if (!codex) return;
+  const { configFile, projectDocMaxBytes: limit, global, project, combined } = codex;
+  console.log(`  Codex local instruction bytes (project_doc_max_bytes in ${configFile})`);
+  const projectStatus =
+    limit === 0 ? " (loading disabled)" : project.overLimit ? " (project files exceed the limit)" : "";
+  console.log(`    Project files: ${project.bytes.toLocaleString()} / ${limit.toLocaleString()} bytes${projectStatus}`);
+  for (const source of project.files) {
+    console.log(
+      `      ${source.file}: ${source.bytes.toLocaleString()} bytes, ${source.loadedBytes.toLocaleString()} loadable`,
+    );
+  }
+  if (global) console.log(`    Global: ${global.file}: ${global.bytes.toLocaleString()} bytes`);
+  const combinedStatus = combined.status === "above-limit" ? " — above the project-file limit" : "";
+  console.log(
+    `    Combined: ${combined.bytes.toLocaleString()} bytes (lower bound, host thread bytes unavailable)${combinedStatus}`,
+  );
+}
+
 function printHumanSummary(snapshot: ContextBudgetSnapshot, writtenPaths: string[]): void {
   const { static: s, inventory } = snapshot;
   const icon = s.lintPassed ? ICON_SUCCESS : ICON_ERROR;
@@ -322,6 +344,7 @@ function printHumanSummary(snapshot: ContextBudgetSnapshot, writtenPaths: string
   );
   printTopSections(s.topSections);
   printDeployedBreakdown(snapshot.deployed);
+  printCodexInstructionBytes(snapshot.codex);
   console.log(`  ${chalk.dim("headroom")} ~${s.softTokenHeadroom.toLocaleString()} tokens to soft target`);
   console.log(
     `  ${chalk.dim("inventory")} ${inventory.detectedAgentCount} agents, ${inventory.mcpServerCount} MCP, ${inventory.skillCount} skills`,

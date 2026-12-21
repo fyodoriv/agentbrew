@@ -4,8 +4,8 @@ import { sync as writeFileSync } from "write-file-atomic";
 import { keepsClaudePermissions } from "../core/claude-permissions.js";
 import type { Context } from "../core/context.js";
 import { createContext } from "../core/context.js";
-import { ConfigError } from "../core/errors.js";
-import { readJsonFileStrict, throwUnparsableFiles } from "../core/json-strict-read.js";
+import { ConfigError, errorMessage } from "../core/errors.js";
+import { readJsonFileStrict, throwConfigErrors } from "../core/json-strict-read.js";
 import { existingText, jsonTextFor } from "../core/json-text-edit.js";
 import type { Logger } from "../core/logger.js";
 import { logSkipped } from "../core/logger.js";
@@ -477,11 +477,12 @@ export function applyClaudeCodePermissionDefaults(
 }
 
 function writeSettingsFile(filePath: string, settings: SettingsJson): void {
+  const content = jsonTextFor(existingText(filePath), settings);
   try {
     mkdirSync(dirname(filePath), { recursive: true });
-    writeFileSync(filePath, jsonTextFor(existingText(filePath), settings), "utf-8");
-  } catch (e) {
-    logSkipped("sync/hooks-sync/writeSettingsFile/write", e);
+    writeFileSync(filePath, content, "utf-8");
+  } catch (cause) {
+    throw new ConfigError(filePath, `could not write hooks (${errorMessage(cause)})`, { cause });
   }
 }
 
@@ -644,8 +645,11 @@ interface OrcaNotes {
 }
 
 function noteOrcaIssues(notes: OrcaNotes, filePath: string, config: ClaudeHooksConfig): void {
-  const orcaRoot = process.env.ORCA_AGENT_HOOK_ROOT || undefined;
-  const issues = findOrcaHookIssues(config, expandHome("~"), existsSync, orcaRoot);
+  const issues = findOrcaHookIssues(config, expandHome("~"), existsSync, {
+    root: process.env.ORCA_AGENT_HOOK_ROOT,
+    pane: process.env.ORCA_PANE_KEY,
+    port: process.env.ORCA_AGENT_HOOK_PORT,
+  });
   for (const path of issues.missingScripts) notes.missingScripts.add(path);
   for (const path of issues.uncheckedScripts) notes.uncheckedScripts.add(path);
   for (const event of issues.duplicateEvents) notes.duplicates.add(`${event} in ${filePath}`);
@@ -665,7 +669,7 @@ function logOrcaNotes(notes: OrcaNotes, sctx: SyncHooksContext): void {
   }
   if (notes.uncheckedScripts.size > 0 && sctx.verbose && !sctx.quiet) {
     log.log(
-      `  ${log.dim("-")} Orca fallback hook scripts not checked (they run only outside Orca's own folder): ${[...notes.uncheckedScripts].join(", ")}`,
+      `  ${log.dim("-")} Orca hook scripts not checked (the active branch could not be confirmed): ${[...notes.uncheckedScripts].join(", ")}`,
     );
   }
 }
@@ -677,8 +681,9 @@ interface SyncHooksContext {
   log: Logger;
   manifest: Manifest;
   sharedManifest: boolean;
-  /** Files left unchanged because they do not parse; reported once at the end. */
-  unparsable: ConfigError[];
+  /** Failed hook targets for this sync run. */
+  configErrors: ConfigError[];
+  claudeSettingsFailed: boolean;
 }
 
 /** Log a single target's result (up-to-date or changed). */
@@ -702,7 +707,8 @@ function processHooksTargets(targets: HooksTarget[], hooks: ManagedHook[], sctx:
       result = syncSingleTarget(target, hooks, sctx.manifest, sctx.dryRun, orcaNotes);
     } catch (error) {
       if (!(error instanceof ConfigError)) throw error;
-      sctx.unparsable.push(error);
+      sctx.configErrors.push(error);
+      if (target.agentName === "claude-code") sctx.claudeSettingsFailed = true;
       continue;
     }
     if (!sctx.dryRun) {
@@ -718,6 +724,9 @@ function processHooksTargets(targets: HooksTarget[], hooks: ManagedHook[], sctx:
     total += result.actions.length;
   }
   logOrcaNotes(orcaNotes, sctx);
+  if (!sctx.claudeSettingsFailed) {
+    total += syncClaudeStatusLine(targets, sctx) + syncClaudeSandboxSockets(targets, sctx);
+  }
   return total;
 }
 
@@ -770,7 +779,7 @@ function syncClaudeSandboxSockets(targets: HooksTarget[], sctx: SyncHooksContext
 /** Finalize the sync: update manifest and save if needed. */
 function finalizeSyncManifest(sctx: SyncHooksContext, hooks: ManagedHook[], previousSize: number): void {
   if (sctx.dryRun) return;
-  updateManagedKeys(sctx.manifest, hooks, previousSize);
+  if (!sctx.claudeSettingsFailed) updateManagedKeys(sctx.manifest, hooks, previousSize);
   if (!sctx.sharedManifest) saveManifest(sctx.manifest);
 }
 
@@ -826,7 +835,8 @@ export async function syncHooks(options?: SyncOptions, ctx?: Partial<Context>): 
     log,
     manifest,
     sharedManifest: ctx?.manifest !== undefined,
-    unparsable: [],
+    configErrors: [],
+    claudeSettingsFailed: false,
   };
 
   if (!quiet && (hooks.length > 0 || previousManagedKeys.size > 0)) {
@@ -834,16 +844,13 @@ export async function syncHooks(options?: SyncOptions, ctx?: Partial<Context>): 
     log.log(log.bold(`\n${label}\n`));
   }
 
-  const totalChanges =
-    processHooksTargets(targets, hooks, sctx) +
-    syncClaudeStatusLine(targets, sctx) +
-    syncClaudeSandboxSockets(targets, sctx);
+  const totalChanges = processHooksTargets(targets, hooks, sctx);
   finalizeSyncManifest(sctx, hooks, previousManagedKeys.size);
+  throwConfigErrors(sctx.configErrors);
 
   if (!quiet && totalChanges > 0) {
     log.log(log.bold(`\n${dryRun ? "Would apply:" : "Done."} ${totalChanges} hook change(s).\n`));
   }
-  throwUnparsableFiles(sctx.unparsable);
 }
 
 /** Texts that may name a deployed hook script: every agent hook config file

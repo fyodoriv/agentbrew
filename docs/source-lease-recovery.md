@@ -1,17 +1,27 @@
 # Source checkout lease needs verification
 
-A busy checkout may still belong to an active refresh. The checkout ID in the
-error is the first 12 characters of the corresponding directory name under
-`~/.cache/agentbrew/source-checkout-leases/`. More than one matching prefix is
-ambiguous; do not assume which checkout it identifies.
+A busy checkout may still belong to an active refresh. An explicit pull waits
+briefly, skips a checkout whose lease remains busy, and continues with other
+sources. If a Git child times out and Agentbrew cannot verify its termination,
+the current pull also skips that checkout and keeps its lease.
 
-Wait for the active refresh to finish, then retry. A missing owner PID alone
-does not prove that its Git descendants stopped or that their work is complete.
-Keep the lease in place unless you can independently verify the owner and all
-related work. If you cannot establish that, leave it in place and seek help.
-Do not share the owner record or its token when asking for help.
+The final summary reports the checkout ID. It is the first 12 characters
+of the directory name under `~/.cache/agentbrew/source-checkout-leases/`.
 
-If the owner releases the directory before a waiting refresh can inspect it,
-the refresh retries within its existing time limit. It starts work only after
-it creates its own lease. A refresh that does not wait reports the checkout as
-busy so you can retry.
+## Verify or clear a retained lease
+
+1. Wait for any active refresh to finish, then retry `agentbrew sync --pull`.
+   Each pull checks the lease directory again. If its owner released it, the
+   new pull can acquire its own lease and verify the checkout before using it.
+2. If the lease persists, pause scheduled sync jobs and stop other Agentbrew
+   processes that might use the checkout. Use the reported checkout ID to
+   locate exactly one matching lease directory. Leave it in place if the ID
+   is ambiguous, the directory is a symlink, or you cannot establish ownership.
+3. Verify independently that the lease owner and all related Git, SSH, hook,
+   and helper processes have stopped. A missing owner PID or an old directory
+   cannot establish this. Leave the lease in place if you cannot verify it.
+   Keep the owner record and its token private.
+4. After verification, move that one lease directory out of the lease root
+   to a private backup location. Run `agentbrew sync --pull` before restarting
+   scheduled jobs. Check the source result for any remaining checkout or
+   origin problem.

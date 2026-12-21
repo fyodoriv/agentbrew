@@ -1,4 +1,6 @@
+import { AsyncResource } from "node:async_hooks";
 import { execFile, execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -47,11 +49,16 @@ import {
   isSourceFailed,
   resetSessionCache,
 } from "../catalog/index-source.js";
-import { SourceCheckoutLeaseRefusal, withSourceCheckoutLeases } from "../catalog/source-checkout-lease.js";
+import {
+  SourceCheckoutLeaseRefusal,
+  sourceCheckoutKey,
+  withSourceCheckoutLeases,
+} from "../catalog/source-checkout-lease.js";
 import { readLock, writeLock } from "../lock.js";
 import { defaultState, loadState, saveState } from "../state.js";
 import type { Source } from "../types.js";
 import { update } from "../update.js";
+import { syncHooks } from "./hooks-sync.js";
 import { pullReadCheckouts } from "./pull-source-caches.js";
 
 let root: string;
@@ -138,7 +145,7 @@ function gatedGit() {
   ) => {
     const path = args[0] === "clone" ? args.at(-1)! : options.cwd!;
     const checkoutKey = args[0] === "clone" ? path : realpathSync.native(path);
-    calls.push({ path, checkoutKey, args, options, callback, completed: false });
+    calls.push({ path, checkoutKey, args, options, callback: AsyncResource.bind(callback), completed: false });
     active += 1;
     maxActive = Math.max(maxActive, active);
     maxSamePath = Math.max(
@@ -814,6 +821,80 @@ describe("explicit pull bounded progress (#780)", () => {
     expect(gate.maxSamePath()).toBeLessThanOrEqual(1);
   });
 });
+
+it("deploys healthy sources beside a retained source lease and retries after release (#1577)", async () => {
+  const healthy = fixture("healthy");
+  const retained = fixture("retained");
+  const retainedSha = git(retained.cache, "rev-parse", "HEAD");
+  retained.source.commitSha = retainedSha;
+  const newer = commit(retained.repo, "retained upstream update");
+  const lockEntry = (source: Source, sha: string, skills: string[]) => ({
+    source: source.url,
+    type: source.type,
+    sha,
+    skills,
+    lockedAt: "2026-12-21",
+  });
+  saveState({
+    ...defaultState(),
+    sources: [retained.source, healthy.source],
+    skillSourceDirs: [{ label: "retained", path: join(retained.cache, "skills") }],
+  });
+  writeLock({
+    locked: [
+      lockEntry(retained.source, retainedSha, []),
+      lockEntry(healthy.source, git(healthy.cache, "rev-parse", "HEAD"), ["fixture"]),
+    ],
+  });
+  const log = vi.spyOn(console, "log");
+  const leaseId = createHash("sha256").update(sourceCheckoutKey(retained.cache)).digest("hex");
+  const lease = join(homedir(), ".cache", "agentbrew", "source-checkout-leases", leaseId);
+  const installed = join(homedir(), ".config", "agentbrew", "installed-skills", "fixture", "SKILL.md");
+  const gate = gatedGit();
+  let pending: Promise<void> | undefined;
+  try {
+    let owner: string | undefined;
+    for (const [index, label] of ["timeout", "retained", "released"].entries()) {
+      if (label === "released") rmSync(lease, { recursive: true });
+      const start = gate.calls.length;
+      const accepted = commit(healthy.repo, `healthy ${label}`);
+      pending = update({ skillName: "fixture", only: "skills,hooks" });
+      if (label === "timeout") {
+        await fixtureHandshake(() => gate.calls.some((call) => call.path === retained.cache));
+        const call = gate.calls.find((candidate) => candidate.path === retained.cache)!;
+        call.completed = true;
+        call.callback(Object.assign(new Error("fixture timeout"), { killed: true }), "", "");
+      }
+      await gate.drain(Promise.allSettled([pending]));
+      await pending;
+      expect(process.exitCode).toBeUndefined();
+      expect(syncHooks).toHaveBeenCalledTimes(index + 1);
+      expect(readFileSync(installed, "utf8")).toContain(`healthy ${label}`);
+      expect(loadState()?.sources?.find((source) => source.url === healthy.source.url)?.commitSha).toBe(accepted);
+      const expectedRetainedSha = label === "released" ? newer : retainedSha;
+      expect(loadState()?.sources?.find((source) => source.url === retained.source.url)?.commitSha).toBe(
+        expectedRetainedSha,
+      );
+      expect(readLock().locked.find((entry) => entry.source === retained.source.url)?.sha).toBe(expectedRetainedSha);
+      expect(readLock().locked.find((entry) => entry.source === healthy.source.url)?.sha).toBe(accepted);
+      expect(git(retained.cache, "rev-parse", "HEAD")).toBe(expectedRetainedSha);
+      if (label === "retained") {
+        expect(gate.calls.slice(start).some((call) => call.path === retained.cache)).toBe(false);
+        expect(readFileSync(join(lease, "owner"), "utf8")).toBe(owner);
+      }
+      if (label === "timeout") owner = readFileSync(join(lease, "owner"), "utf8");
+    }
+    expect(existsSync(lease)).toBe(false);
+    const output = log.mock.calls.map(([line]) => String(line)).join("\n");
+    expect(output).toContain("skipped: source checkout lease needs verification");
+    expect(output).toContain(`checkout ID ${leaseId.slice(0, 12)}`);
+    expect(output).toMatch(/Update finished with skipped.*\n+Skipped source checkout IDs: .*source-lease-recovery\.md/);
+  } finally {
+    await gate.drain(pending ? Promise.allSettled([pending]) : undefined);
+    rmSync(lease, { recursive: true, force: true });
+    log.mockRestore();
+  }
+}, 30_000);
 
 describe("source cache name collision (#2023)", () => {
   it("refuses another source's cache on a normal fetch and keeps that checkout", () => {

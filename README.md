@@ -927,6 +927,8 @@ The error names the file that owns each part of the text, so you edit the source
 - **agentbrew template**: `templates/AGENTS.md` (the block between the `agentbrew:instructions` markers).
 - **your text outside the agentbrew markers**: the deployed file itself.
 
+If a start marker has no matching end marker (or the reverse, or the end comes first), sync leaves that file unchanged and reports an error with the file path and line. Add the missing marker or remove the stray one, then sync again.
+
 It also lists the three largest `##` sections. Move those into skills first. When two agents get the same text, the second one prints only `same text as <agent>`.
 
 **What gets captured:**

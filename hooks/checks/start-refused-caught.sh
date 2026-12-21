@@ -39,7 +39,15 @@ fi
 if grep -qE '^[[:space:]]*(rg|grep|cat|less|head|tail|sed|jq|git (log|show|diff|grep))[[:space:]]' <<<"$CMD"; then
   verdict_allow "$HOOK_ID" "a read"
 fi
-OUT="$(jq -r '[.tool_response.stdout?, .tool_response.stderr?, (.tool_response|strings)?] | map(select(.)) | join("\n")' <<<"$INPUT" 2>/dev/null || true)"
+# A log or test name can quote a refusal. Keep checking compound commands
+# because a later command can start a real job.
+ci_read='gh[[:space:]]+run[[:space:]]+(view|list|watch)'
+test_script='(npm|pnpm|yarn|bun)[[:space:]]+run[[:space:]]+test'
+if [[ "$CMD" =~ ^[[:space:]]*($ci_read|$test_script)([[:space:]]|$) &&
+      "$CMD" != *[$'\n;&|`']* && "$CMD" != *\$\(* ]]; then
+  verdict_allow "$HOOK_ID" "CI read or test script"
+fi
+OUT="$(hook_jq -r '[.tool_response.stdout?, .tool_response.stderr?, (.tool_response|strings)?] | map(select(.)) | join("\n")' <<<"$INPUT" 2>/dev/null || true)"
 HIT="$(grep -iEo 'already running|lock (is )?held|is locked|could not acquire( the)? lock|another (run|instance)[^.]{0,40}(running|in progress)|start refused|refused to start|skipped[: ]+(already )?running|"state" *: *"(running|locked|refused|busy)"' <<<"$OUT" | head -1 || true)"
 [ -n "$HIT" ] || verdict_allow "$HOOK_ID" "no refusal"
 verdict_block "$HOOK_ID" "the output says \"$HIT\": this start was probably refused, and an older run (or none) is what is running. Do not report it as started. Check the real process (its pid with kill -0, its lock file, or a fresh log line), wait for the running one to end or start one run that covers all the work, then say exactly how many runs are live."

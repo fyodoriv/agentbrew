@@ -15,10 +15,10 @@ agentbrew memory status --json       # daemon, schema, backup freshness
 agentbrew memory doctor --ready      # startup gate: full MCP discovery + bootstrap
 agentbrew memory doctor              # exit non-zero when discovery/runtime unhealthy
 agentbrew memory transport-report --json # read-only evidence before a transport/auth migration
-agentbrew memory fix                 # kickstart daemon + run maintenance
-agentbrew memory backup              # safe SQLite backup via sqlite3 .backup
+agentbrew memory fix                 # kickstart daemon + schema check + verified backup rotation
+agentbrew memory backup              # safe SQLite backup; exit 1 when verify fails
 agentbrew memory verify-backup       # integrity_check + active row count
-agentbrew memory maintain [--deep]   # schema check + optional deep maintenance
+agentbrew memory maintain [--deep]   # schema check + deep maintenance; exit 1 on failure
 agentbrew memory pack list           # discovered packs (global + team overlay paths)
 agentbrew memory pack install <id>   # explicit install into local semantic store
 agentbrew memory pack update <id>    # reconcile installed pack to manifest fingerprint
@@ -30,7 +30,7 @@ agentbrew memory pack uninstall <id> # dry-run unless --confirm; pack-tagged row
 
 | Layer | Owner | Notes |
 | --- | --- | --- |
-| Memory runtime (daemon, SQLite, backups) | **agentbrew** | Org-neutral; delegates to pinned `mcp-memory-service[sqlite]==11.7.0` via `uvx` |
+| Memory runtime (daemon, SQLite, backups) | **agentbrew** | Org-neutral; delegates to `mcp-memory-service[sqlite]==12.9.0` with `tokenizers==0.23.3` via `uvx` |
 | Generic / example packs | **agentbrew** | Fixture under `src/memory/fixtures/` — never org-specific content |
 | Private / company packs | **company repo** | Declared in an Agentfile `memoryPacks:` path; agentbrew discovers and persists resolved paths only |
 | Local DB, backups, memory IDs | **never committed** | Live under `~/Library/Application Support/mcp-memory/` and `~/.config/agentbrew/memory-packs/` |
@@ -38,19 +38,20 @@ agentbrew memory pack uninstall <id> # dry-run unless --confirm; pack-tagged row
 ## Invariants
 
 1. **Explicit pack install** — packs are never auto-loaded from overlay discovery alone. `memory pack install` (or `sync` refreshing **installed** ledgers only) writes records.
-2. **Sync refreshes installed only** — `agentbrew sync` reconciles packs listed in `~/.config/agentbrew/memory-packs/<id>.json` ledgers, not every discovered pack path. A write the memory tool rejects (`isError: true`) stops the update with the tool's error text and leaves the ledger unchanged; a duplicate store is the one tool error treated as success.
+2. **Sync refreshes installed only** — `agentbrew sync` reconciles packs listed in `~/.config/agentbrew/memory-packs/<id>.json` ledgers, not every discovered pack path. A write the memory tool rejects (`isError: true`) stops the update with the tool's error text and leaves the ledger unchanged; a duplicate store is treated as success. A pack record whose memory the user deleted is stored again, and the ledger takes the new ID; this includes an update that answers `Memory not found`.
 3. **Removing a pack path never deletes pack memories** — SQLite rows and ledgers remain on disk until `memory pack uninstall --confirm`.
 4. **Shared HTTP transport** — one loopback Streamable HTTP endpoint (`127.0.0.1:18765/mcp`) fans out to all agents via MCP sync; avoids duplicate Python/ONNX processes per agent.
-5. **Discovery is a health invariant** — readiness completes Streamable HTTP `initialize` → `notifications/initialized` → `tools/list`, preserves `MCP-Session-Id`, accepts JSON/SSE, and fails when `tools/list` is empty or unavailable.
+5. **Discovery is a health invariant** — readiness completes Streamable HTTP `initialize` → `notifications/initialized` → `tools/list`, preserves `MCP-Session-Id`, accepts JSON/SSE, and fails when `tools/list` is empty or unavailable after 3 tries. A slow `tools/list` never restarts a healthy daemon, and the doctor names a timeout apart from an empty tool set.
 6. **Bootstrap is a health invariant** — the managed daemon always sets `MCP_BOOTSTRAP_ENABLED=true` and caps bootstrap at 1,536 tokens; `memory doctor` fails when `get_bootstrap_profile` is disabled or unavailable.
 7. **Sync reconciles without churn** — when memory is enabled, sync repairs a missing or drifted LaunchAgent and waits for full HTTP discovery readiness before pack work or MCP fanout. An unchanged loaded plist is not restarted.
-8. **Upstream schemas are exact** — client calls use `tag_match`, `metadata.tags`, `content_hash`, and versioned `updates` as defined by pinned `mcp-memory-service[sqlite]==11.7.0`.
+8. **Upstream schemas are exact** — client calls use `tag_match`, `metadata.tags`, `content_hash`, and versioned `updates` from the pinned service.
 9. **Uninstall safety** — `memory pack uninstall` requires `--confirm` after a dry-run summary; deletes only rows tagged with the verified pack id/hash; sentinel and non-pack memories are preserved. Pack lookups read every page before planning changes. Confirmed uninstall checks the pack tag again after deletion. If a lookup or deletion fails, or any pack-tagged row remains, uninstall stops and keeps the ledger for retry.
-10. **Managed registration self-heals** — when `memory.enabled` is true, state contains one valid managed `memory` HTTP server. `agentbrew sync` repairs a missing or malformed entry before fan-out, and `agentbrew memory fix` also restores daemon readiness without replacing the SQLite database or deleting memory rows.
+10. **Managed registration self-heals** — when `memory.enabled` is true, state contains one valid managed `memory` HTTP server. `agentbrew sync` repairs a missing or malformed entry before fan-out, and `agentbrew memory fix` also restores daemon readiness without replacing the SQLite database or deleting memory rows. `memory fix` shares `memory maintain`'s backup rotation and writes the maintenance success marker only after a backup verifies; a failed backup exits non-zero with the backup error and leaves the previous marker untouched.
 11. **Agentfile declarations converge** — base and overlay `memory.enabled` declarations merge monotonically, and `memoryPacks` paths are normalized relative to their declaring Agentfiles before they enter state. Generating an Agentfile preserves these fields without serializing the managed HTTP transport as a generic MCP entry.
-12. **Claude project-memory ingestion is managed** — `agentbrew memory sync-projects` is the only project-file ingestion transport. Normal runs ingest only stores whose hashed metadata fingerprint changed; `--force` is the explicit recovery re-ingest. Records carry `claude-project-memory`, readable `project:<slug>`, and collision-resistant `project-source:sha256:…` tags. The readable label may collide and is never the sole provenance key. Recall remains global by default; callers use the source tag only for intentional filtering. The command exits zero when the daemon is unavailable, exits non-zero with the tool's error text when a memory tool answers `isError: true` (the ledger does not advance), and records only hashed file-tree metadata, counts, timestamps, and bounded scheduler outcomes. Claude Code's non-blocking `SessionEnd` hook records a receipt and debounces only after success; the daily job remains recovery.
+12. **Claude project-memory ingestion is managed** — `agentbrew memory sync-projects` is the only project-file ingestion transport. Normal runs ingest only stores whose hashed metadata fingerprint changed; `--force` is the explicit recovery re-ingest. Records carry `claude-project-memory`, readable `project:<slug>`, and collision-resistant `project-source:sha256:…` tags. The readable label may collide and is never the sole provenance key. Recall remains global by default; callers use the source tag only for intentional filtering. The command exits zero when the daemon is unavailable, exits non-zero with the tool's error text when a memory tool answers `isError: true` (the ledger does not advance), and records only hashed file-tree metadata, counts, timestamps, and bounded scheduler outcomes. The offline `--check` reports drift and shows that daemon health was unchecked. Claude Code's non-blocking `SessionEnd` hook records a receipt and debounces only after success; the daily job remains recovery.
 13. **Primary-agent recall is shared** — Claude Code and Codex receive the same managed loopback memory MCP through the normal fan-out. Claude's project directory is one source, not a separate memory backend.
 14. **Transport hardening is evidence-gated** — the pinned 11.7 runtime continues to use its compatible session-based discovery path until `memory transport-report` records loopback, Origin, unauthenticated-access, timeout, and five-primary-agent compatibility evidence. The report is read-only and does not make an authentication or protocol migration decision.
+15. **Maintenance success is observable** — `memory maintain` and `memory fix` create `$XDG_STATE_HOME/agentbrew/` when missing and write `memory-maintain.ok` on success. Once memory has been enabled for more than a day (from the managed server's `addedAt`), `memory doctor` fails a missing marker as `maintenance never succeeded`; fresh installs and disabled memory stay quiet.
 
 ## Pack layout (v1)
 

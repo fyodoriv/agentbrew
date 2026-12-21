@@ -34,6 +34,9 @@ for (const key of Object.keys(process.env)) {
 // Hook sync writes `bash` commands in tests, also when the developer has the
 // agentbrew-hook binary installed (src/hooks/native-entry.ts).
 process.env.AGENTBREW_HOOK_BIN = "";
+// Hook sync writes one command per check in tests; a dispatcher test turns it on
+// (src/hooks/dispatch.ts).
+process.env.AGENTBREW_HOOK_DISPATCH = "0";
 // Keep the real npm cache so `npx` in tests stays offline-fast.
 process.env.npm_config_cache ??= join(realHome, ".npm");
 process.env.HOME = scratchHome;

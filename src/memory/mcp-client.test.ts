@@ -140,6 +140,24 @@ describe("memory MCP client response parsing", () => {
     ).resolves.toBe(false);
   });
 
+  it("tells a disabled bootstrap from a failed profile build", async () => {
+    const { classifyBootstrapProfileText } = await import("./mcp-client.js");
+    const header = "=== BEHAVIORAL PROFILE (v1) ===";
+    expect(classifyBootstrapProfileText(`${header}\n\nNo data available yet.\n=== END PROFILE ===`)).toEqual({
+      ok: false,
+      reason: "profile-failed",
+    });
+    expect(classifyBootstrapProfileText(`${header}\n\nBootstrap disabled. Set MCP_BOOTSTRAP_ENABLED=true.`)).toEqual({
+      ok: false,
+      reason: "disabled",
+    });
+    expect(classifyBootstrapProfileText("Unknown tool: get_bootstrap_profile")).toEqual({
+      ok: false,
+      reason: "unavailable",
+    });
+    expect(classifyBootstrapProfileText(`${header}\nRelevant context`)).toEqual({ ok: true });
+  });
+
   it("passes the bootstrap check for each upstream 12.9.0 formatter", async () => {
     const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
     const answer = (text: string) =>
@@ -580,5 +598,66 @@ describe("memory transport report", () => {
     expect(report.availability).toMatchObject({ ok: false, kind: "http" });
     expect(report.origin.policy).toBe("unknown");
     expect(report.hardeningGate.blockers).toContain("The current session-based discovery handshake is unavailable.");
+  });
+});
+
+/** A daemon whose first `slowToolsLists` tools/list calls hang until the client aborts. */
+function slowToolsListFetch(slowToolsLists: number, tools: unknown[] = [{ name: "memory_search" }]) {
+  let toolsListCalls = 0;
+  const fetchImpl: typeof fetch = async (_input, init) => {
+    const payload = JSON.parse(String(init?.body)) as { method: string };
+    if (payload.method === "initialize") {
+      return new Response('{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{}}}', {
+        status: 200,
+      });
+    }
+    if (payload.method === "notifications/initialized") return new Response("", { status: 202 });
+    toolsListCalls += 1;
+    if (toolsListCalls <= slowToolsLists) {
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+      });
+    }
+    return new Response(JSON.stringify({ jsonrpc: "2.0", id: 2, result: { tools } }), { status: 200 });
+  };
+  return { fetchImpl, toolsListCalls: () => toolsListCalls };
+}
+
+describe("probeMemoryToolsList", () => {
+  const noSleep = async () => {};
+
+  it("retries a slow tools/list and passes when a later try answers", async () => {
+    const { probeMemoryToolsList } = await import("./mcp-client.js");
+    const daemon = slowToolsListFetch(2);
+    const probe = await probeMemoryToolsList({ fetchImpl: daemon.fetchImpl, timeoutMs: 20, sleep: noSleep });
+
+    expect(probe).toMatchObject({ ok: true, attempts: 3 });
+    expect(daemon.toolsListCalls()).toBe(3);
+  });
+
+  it("reports a timeout after every try times out", async () => {
+    const { probeMemoryToolsList } = await import("./mcp-client.js");
+    const sleeps: number[] = [];
+    const probe = await probeMemoryToolsList({
+      fetchImpl: slowToolsListFetch(Number.POSITIVE_INFINITY).fetchImpl,
+      timeoutMs: 20,
+      sleep: async (ms) => {
+        sleeps.push(ms);
+      },
+    });
+
+    expect(probe).toMatchObject({ ok: false, attempts: 3, failure: "timeout" });
+    expect(sleeps).toEqual([1_000, 2_000]);
+  });
+
+  it("reports an empty tool set apart from a timeout", async () => {
+    const { probeMemoryToolsList } = await import("./mcp-client.js");
+    const probe = await probeMemoryToolsList({
+      fetchImpl: slowToolsListFetch(0, []).fetchImpl,
+      timeoutMs: 20,
+      sleep: noSleep,
+    });
+
+    expect(probe).toMatchObject({ ok: false, failure: "empty" });
   });
 });

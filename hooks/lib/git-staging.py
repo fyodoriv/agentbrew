@@ -8,7 +8,9 @@ import sys
 
 # Skip quoted and escaped text before looking for command boundaries.
 SHELL = re.compile(
-    r"""'[^']*'|"(?:\\.|[^"\\])*"|\\.|(?P<end>(?:^|(?<=[\s;&|()]))\#[^\n]*|[;&|()\n])""",
+    r"""'[^']*'|"(?:\\.|[^"\\])*"|\\."""
+    r"""|(?<!<)<<(?P<tabs>-?)[ \t]*(?P<delimiter>'[^']*'|"(?:\\.|[^"\\])*"|\\?[\w.-]+)(?=$|[\s;&|()<>])"""
+    r"""|(?P<end>(?:^|(?<=[\s;&|()]))\#[^\n]*|[;&|()\n])""",
     re.DOTALL,
 )
 GIT_VALUES = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"}
@@ -55,6 +57,10 @@ def inspect_command(words, cwd, mode):
             break
     else:
         return False
+    if mode == "--force-push":
+        return action == "push" and blocked_push(cwd, args)
+    if mode == "--commit-messages":
+        return "\n".join(commit_messages(args)) if action == "commit" else False
     if action not in ("add", "commit"):
         return False
 
@@ -98,6 +104,48 @@ def inspect_command(words, cwd, mode):
     return False
 
 
+def commit_messages(args):
+    for word in args:
+        if word == "--":
+            break
+        if word in ("<", ">", ">>", "<<", "<<<"):
+            next(args, None)
+        elif word.startswith("--"):
+            flag, equals, value = word.partition("=")
+            if flag in COMMIT_VALUES:
+                value = value if equals else next(args, "")
+                if flag == "--message":
+                    yield value
+        elif word.startswith("-"):
+            for i, flag in enumerate(word[1:], 2):
+                if flag in "Su":
+                    break
+                if flag in "mFcCt":
+                    value = word[i:] or next(args, "")
+                    if flag == "m":
+                        yield value
+                    break
+
+
+def blocked_push(cwd, args):
+    import subprocess
+
+    # Pass literal push arguments to the same guard used by guard-run.
+    # Never run the submitted command or replay its Git configuration.
+    guard = os.path.join(os.path.dirname(__file__), "git")
+    cmd = ["/bin/bash", "-p", guard, "--agentbrew-check-only", "git", "-C", cwd, "push"]
+    words = []
+    for word in args:
+        if word in ("<", ">", ">>", "<<", "<<<"):
+            next(args, None)
+        else:
+            words.append(word)
+    try:
+        return subprocess.run(cmd + words, stderr=subprocess.DEVNULL, timeout=2).returncode != 0
+    except (OSError, subprocess.TimeoutExpired):
+        return True
+
+
 IMAGE = re.compile(r"\.(png|jpe?g|gif|webp|bmp)$", re.I)
 EXEMPT = ("__storyshots__/", "fixtures/", "snapshots/", "__screenshots__/", "favicon")
 
@@ -132,7 +180,7 @@ def blocked_image(cwd, args):
     flags = set()
     options = True
     for word in args:
-        if word in ("<", ">", ">>", "<<"):
+        if word in ("<", ">", ">>", "<<", "<<<"):
             next(args, None)
         elif options and word == "--":
             options = False
@@ -163,13 +211,41 @@ def blocked_image(cwd, args):
     return next((path for path in files if screenshot(path)), None)
 
 
-def blocked(source, cwd, mode):
-    start = 0
-    for match in SHELL.finditer(source + "\n"):
+def segments(source, skip_heredocs):
+    pending = []
+    start = pos = 0
+    while True:
+        match = SHELL.search(source, pos)
+        if not match:
+            return
+        pos = match.end()
+        if skip_heredocs and match["delimiter"] is not None:
+            delimiter = shlex.split(match["delimiter"])[0]
+            pending.append((match["tabs"], delimiter, delimiter == match["delimiter"]))
         if match["end"] is None:
             continue
-        segment = source[start:match.start()].replace("\\\n", "")
-        start = match.end()
+        yield source[start:match.start()].replace("\\\n", "")
+        # Bodies start after the entire command line, in redirection order.
+        # Resume scanning past each delimiter so quotes in data cannot
+        # consume a later command. Leave unmatched markers alone.
+        if match["end"] == "\n" and pending:
+            for tabs, delimiter, expands in pending:
+                prefix = r"^\t*" if tabs else "^"
+                end = re.compile(prefix + re.escape(delimiter) + "\n", re.M).search(source, pos)
+                if not end:
+                    break
+                # An unquoted delimiter still permits command substitution.
+                if expands:
+                    substitutions = r"(?<!\\)(?:\$\(([^()]*)\)|`([^`]*)`)"
+                    for sub in re.finditer(substitutions, source[pos:end.start()]):
+                        yield from segments(sub[sub.lastindex] + "\n", False)
+                pos = end.end()
+            pending.clear()
+        start = pos
+
+
+def inspect_shell(source, cwd, mode):
+    for segment in segments(source + "\n", mode in ("--screenshots", "--force-push", "--commit-messages")):
         if "git" not in segment:
             continue
         lexer = shlex.shlex(segment, posix=True, punctuation_chars="<>")
@@ -178,17 +254,20 @@ def blocked(source, cwd, mode):
         try:
             result = inspect_command(lexer, cwd, mode)
             if result:
-                return result
+                yield result
         except ValueError:
             # Skip incomplete quotes without dropping subsequent commands.
             continue
-    return False
 
 
 if __name__ == "__main__":
     mode = sys.argv[1] if len(sys.argv) > 1 else "--broad-staging"
-    cwd = sys.argv[2] if mode == "--screenshots" else ""
-    result = blocked(sys.stdin.read(), cwd or os.getcwd(), mode)
+    cwd = sys.argv[2] if mode in ("--screenshots", "--force-push") else ""
+    results = inspect_shell(sys.stdin.read(), cwd or os.getcwd(), mode)
+    if mode == "--commit-messages":
+        print("\n".join(results))
+        sys.exit(0)
+    result = next(results, False)
     if mode == "--screenshots":
         print(result or "")
     else:

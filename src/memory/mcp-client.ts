@@ -24,6 +24,13 @@ export interface MemoryIngestOptions {
   tags: string[];
 }
 
+/**
+ * Why `get_bootstrap_profile` is not serving a profile.
+ * `profile-failed`: the server raised while it built the profile. Upstream
+ * hides the error behind a "No data available yet." profile and logs it.
+ */
+export type MemoryBootstrapProbe = { ok: true } | { ok: false; reason: "disabled" | "profile-failed" | "unavailable" };
+
 export interface MemoryIngestResult {
   chunksStored: number;
 }
@@ -31,6 +38,8 @@ export interface MemoryIngestResult {
 export interface MemoryMcpClient {
   initialize(): Promise<boolean>;
   bootstrapProfileEnabled(): Promise<boolean>;
+  /** Like `bootstrapProfileEnabled`, but says why the profile is not served. */
+  bootstrapProfileProbe?(): Promise<MemoryBootstrapProbe>;
   tagMatch(tags: string[], matchAll?: boolean): Promise<MemoryMcpMemoryRow[]>;
   memorySearch(query: string, mode?: "semantic" | "exact" | "hybrid" | "ranked"): Promise<MemoryMcpMemoryRow[]>;
   memoryIngest(options: MemoryIngestOptions): Promise<MemoryIngestResult>;
@@ -781,6 +790,15 @@ function isBootstrapProfileText(text: string): boolean {
   return BOOTSTRAP_PROFILE_HEADER.test(text) && !BOOTSTRAP_PROFILE_FAILURE.test(text);
 }
 
+/** Names the failure behind a profile text that is not a served profile. */
+export function classifyBootstrapProfileText(text: string): MemoryBootstrapProbe {
+  if (isBootstrapProfileText(text)) return { ok: true };
+  if (BOOTSTRAP_PROFILE_HEADER.test(text)) {
+    return { ok: false, reason: /bootstrap disabled/i.test(text) ? "disabled" : "profile-failed" };
+  }
+  return { ok: false, reason: "unavailable" };
+}
+
 const DUPLICATE_STORE = /duplicate content detected/i;
 const SIMILAR_STORE = /similar to ([a-f0-9]+)/i;
 const PLAIN_TEXT_ERROR = /^\s*Error\b/i;
@@ -810,7 +828,9 @@ async function allowDuplicateStore(call: Promise<unknown>): Promise<unknown> {
   }
 }
 
-export function createFetchMemoryMcpClient(options: FetchMemoryMcpClientOptions = {}): MemoryMcpClient {
+export function createFetchMemoryMcpClient(
+  options: FetchMemoryMcpClientOptions = {},
+): MemoryMcpClient & Required<Pick<MemoryMcpClient, "bootstrapProfileProbe">> {
   const url = options.url ?? MEMORY_MCP_URL;
   const fetchImpl = options.fetchImpl ?? fetch;
   const timeoutMs = options.timeoutMs ?? DEFAULT_MEMORY_OPERATION_TIMEOUT_MS;
@@ -859,7 +879,7 @@ export function createFetchMemoryMcpClient(options: FetchMemoryMcpClientOptions 
         return false;
       }
     },
-    async bootstrapProfileEnabled() {
+    async bootstrapProfileProbe() {
       try {
         const result = await post("tools/call", {
           name: "get_bootstrap_profile",
@@ -870,10 +890,13 @@ export function createFetchMemoryMcpClient(options: FetchMemoryMcpClientOptions 
             max_tokens: 256,
           },
         });
-        return isBootstrapProfileText(toolResultText(result));
+        return classifyBootstrapProfileText(toolResultText(result));
       } catch {
-        return false;
+        return { ok: false, reason: "unavailable" };
       }
+    },
+    async bootstrapProfileEnabled() {
+      return (await this.bootstrapProfileProbe()).ok;
     },
     async tagMatch(tags, matchAll = true) {
       const pageSize = 100;
@@ -986,10 +1009,64 @@ export async function mcpToolsListHealthy(options: FetchMemoryMcpClientOptions =
   }
 }
 
+export interface MemoryToolsListProbe {
+  ok: boolean;
+  /** Tries made, the passing one included. */
+  attempts: number;
+  /** Why the last try failed. */
+  failure?: "timeout" | "empty" | "unavailable";
+  detail: string;
+}
+
+export interface MemoryToolsListProbeOptions extends FetchMemoryMcpClientOptions {
+  /** Total tries. A busy but healthy daemon can miss one 5 s window. */
+  attempts?: number;
+  /** Wait before the second try; it doubles before each later try. */
+  backoffMs?: number;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+const DEFAULT_TOOLS_LIST_ATTEMPTS = 3;
+const DEFAULT_TOOLS_LIST_BACKOFF_MS = 1_000;
+
+/**
+ * Readiness probe that tolerates load: up to 3 handshakes of 5 s each, with
+ * 1 s and 2 s waits between them (18 s at most). Callers kickstart the daemon
+ * only after this fails, so one slow tools/list never kills a healthy daemon.
+ */
+export async function probeMemoryToolsList(options: MemoryToolsListProbeOptions = {}): Promise<MemoryToolsListProbe> {
+  const attempts = Math.max(1, options.attempts ?? DEFAULT_TOOLS_LIST_ATTEMPTS);
+  const backoffMs = options.backoffMs ?? DEFAULT_TOOLS_LIST_BACKOFF_MS;
+  const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  let last: MemoryTransportProbe = { ok: false, detail: "not probed", elapsedMs: 0 };
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    if (attempt > 1) await sleep(backoffMs * 2 ** (attempt - 2));
+    const { probe } = await handshakeProbe({
+      url: options.url,
+      fetchImpl: options.fetchImpl,
+      timeoutMs: options.timeoutMs,
+      protocolVersion: "2025-06-18",
+      clientName: "agentbrew-memory",
+      clientVersion: "1",
+    });
+    if (probe.ok) return { ok: true, attempts: attempt, detail: probe.detail };
+    last = probe;
+  }
+  const failure = last.kind === "timeout" ? "timeout" : last.kind === "empty" ? "empty" : "unavailable";
+  return { ok: false, attempts, failure, detail: last.detail };
+}
+
 export async function mcpBootstrapProfileHealthy(options: FetchMemoryMcpClientOptions = {}): Promise<boolean> {
+  return (await probeMemoryBootstrapProfile(options)).ok;
+}
+
+/** Asks `get_bootstrap_profile` for a profile and says why it did not come. */
+export async function probeMemoryBootstrapProfile(
+  options: FetchMemoryMcpClientOptions = {},
+): Promise<MemoryBootstrapProbe> {
   const client = createFetchMemoryMcpClient(options);
-  if (!(await client.initialize())) return false;
-  return client.bootstrapProfileEnabled();
+  if (!(await client.initialize())) return { ok: false, reason: "unavailable" };
+  return client.bootstrapProfileProbe();
 }
 
 export async function waitForMemoryMcpHealthy(

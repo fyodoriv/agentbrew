@@ -45,7 +45,7 @@ export function readJsonFileStrict(filePath: string, options: { allowComments: b
 }
 
 /** Throw one error that names every file in `errors`; do nothing when it is empty. */
-export function throwUnparsableFiles(errors: readonly ConfigError[]): void {
+export function throwConfigErrors(errors: readonly ConfigError[]): void {
   if (errors.length === 0) return;
   if (errors.length === 1) throw errors[0];
   throw new AgentBrewError("CONFIG_ERROR", errors.map((error) => error.message).join("; "));

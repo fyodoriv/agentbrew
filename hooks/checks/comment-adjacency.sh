@@ -75,13 +75,13 @@ ORPHANED=$(printf '%s' "$CONTENT" | awk '
     next
   }
   /^[[:space:]]*(export|function|const|let|var|class|type|interface|async)[[:space:]]/ {
-    if (blank_after_comment && NR == blank_line + 1) {
+    if (!found && blank_after_comment && NR == blank_line + 1) {
       print NR ": " $0
-      blank_after_comment = 0
+      found = 1
     }
   }
   { blank_after_comment = 0 }
-' | head -1)
+')
 
 if [ -n "$ORPHANED" ]; then
   verdict_warn "$HOOK_ID" "Comment Adjacency (IRON LAW): possible orphaned comment in $FILE_PATH near '$ORPHANED'. Move the comment immediately above the function/const it documents (no blank line). Bypass: HOOK_BYPASS_COMMENT_ADJACENCY=1."

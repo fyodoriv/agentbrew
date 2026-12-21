@@ -7,9 +7,11 @@
  * agree on the command form. No module-scope state.
  */
 
+import { spawnSync } from "node:child_process";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { findExecutable } from "../core/agent-runtime.js";
 import type { ManagedHook } from "../types.js";
+import { expandHome } from "../utils.js";
 import { defaultDeployDir } from "./deploy.js";
 
 const BINARY_NAME = "agentbrew-hook";
@@ -40,13 +42,27 @@ export function findNativeHookBinary(env: NodeJS.ProcessEnv = process.env): stri
 /** The hook id when `command` is exactly `bash <deployDir>/<id>.sh`, the one
  *  form that `agentbrew-hook run <id>` starts. */
 export function deployedHookId(command: string, deployDir: string): string | undefined {
-  const prefix = `bash ${join(deployDir, "/")}`;
+  return scriptId(command, `bash ${join(deployDir, "/")}`);
+}
+
+function scriptId(command: string, prefix: string): string | undefined {
   if (!command.startsWith(prefix) || !command.endsWith(".sh")) return undefined;
   const id = command.slice(prefix.length, -".sh".length);
   return HOOK_ID.test(id) ? id : undefined;
 }
 
-function shellWord(value: string): string {
+/** Match only direct calls. An explicit interpreter or arguments must survive unchanged. */
+function dotfilesHookId(command: string): string | undefined {
+  return scriptId(expandHome(command), expandHome("~/.config/dotfiles/hooks/"));
+}
+
+/** An older binary would reject the command and skip the guard. */
+function supportsDotfiles(binary: string): boolean {
+  const result = spawnSync(binary, ["--help"], { encoding: "utf8", timeout: 1000, maxBuffer: 16384 });
+  return result.status === 0 && result.stdout.includes("agentbrew-hook run-dotfiles <id>");
+}
+
+export function shellWord(value: string): string {
   return SHELL_SAFE.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`;
 }
 
@@ -60,10 +76,12 @@ export interface NativeEntryOptions {
   binary?: string | null;
   /** The folder the binary reads scripts from. Default: the deploy folder. */
   deployDir?: string;
+  /** Report a direct dotfiles fallback once per probe, outside repairable drift. */
+  onDotfilesFallback?: (agent: string, binary: string) => void;
 }
 
 /**
- * The hooks for one agent, with each deployed-script command moved to the
+ * The hooks for one agent, with each supported command moved to the
  * binary. Without a binary, and for other agents, the hooks come back
  * unchanged, so a machine without `agentbrew-hook` keeps every hook.
  */
@@ -76,8 +94,17 @@ export function withNativeEntryPoint(
   const binary = options.binary === undefined ? findNativeHookBinary() : options.binary;
   if (!binary) return hooks;
   const deployDir = options.deployDir ?? defaultDeployDir();
+  let dotfilesSupported: boolean | undefined;
   return hooks.map((hook) => {
-    const id = hook.type === "command" && hook.command ? deployedHookId(hook.command, deployDir) : undefined;
-    return id === undefined ? hook : { ...hook, command: nativeHookCommand(binary, id) };
+    if (hook.type !== "command" || !hook.command) return hook;
+    const id = deployedHookId(hook.command, deployDir);
+    if (id !== undefined) return { ...hook, command: nativeHookCommand(binary, id) };
+    const dotfilesId = dotfilesHookId(hook.command);
+    if (dotfilesId === undefined) return hook;
+    if (dotfilesSupported === undefined) {
+      dotfilesSupported = supportsDotfiles(binary);
+      if (!dotfilesSupported) options.onDotfilesFallback?.(agentName, binary);
+    }
+    return dotfilesSupported ? { ...hook, command: `${shellWord(binary)} run-dotfiles ${dotfilesId}` } : hook;
   });
 }

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { type MemoryMcpClient, MemoryStoreSimilarError } from "./mcp-client.js";
+import { McpToolError, type MemoryMcpClient, MemoryStoreSimilarError } from "./mcp-client.js";
 import {
   filterSupersededTags,
   loadMemoryPackFromDir,
@@ -87,6 +87,16 @@ export function planPackReconcile(
 
     actions.push({ key: record.key, action: "update", memoryId: remote.id });
   }
+  // Prune what the new version dropped. Delete only rows that carry this
+  // pack's tags; a ledger-only key can point at a user memory, so it only
+  // loses its ledger entry.
+  const packKeys = new Set(pack.records.map((record) => record.key));
+  for (const [key, remote] of existingByKey) {
+    if (!packKeys.has(key)) actions.push({ key, action: "delete", memoryId: remote.id });
+  }
+  for (const key of Object.keys(ledger?.records ?? {})) {
+    if (!packKeys.has(key) && !existingByKey.has(key)) actions.push({ key, action: "delete" });
+  }
   return actions;
 }
 
@@ -119,6 +129,52 @@ function buildPackLedgerRecord(
   };
 }
 
+function isMemoryNotFound(error: unknown): boolean {
+  return error instanceof McpToolError && /^\s*Error:\s*Memory not found\b/i.test(error.toolText);
+}
+
+async function storePackRecord(
+  client: MemoryMcpClient,
+  record: MemoryPackRecord,
+  tags: string[],
+  fingerprint: string,
+): Promise<PackLedgerRecordState | MemoryStoreSimilarError> {
+  let memoryId: string | undefined;
+  try {
+    memoryId = await client.memoryStore(record.content, tags, record.conversationId);
+  } catch (error) {
+    if (error instanceof MemoryStoreSimilarError) return error;
+    throw error;
+  }
+  if (!memoryId) throw new Error(`memory_store failed for ${record.key}`);
+  return buildPackLedgerRecord(memoryId, record, fingerprint);
+}
+
+async function updatePackRecord(
+  client: MemoryMcpClient,
+  record: MemoryPackRecord,
+  action: PackReconcileAction,
+  tags: string[],
+  fingerprint: string,
+): Promise<PackLedgerRecordState | MemoryStoreSimilarError | undefined> {
+  if (!action.memoryId) return undefined;
+  // Pack reconciliation repairs pack metadata in place so an existing local
+  // memory keeps its identity and is not hidden behind a superseded row.
+  let memoryId: string | undefined;
+  try {
+    memoryId = await client.memoryUpdate(action.memoryId, record.content, tags, { versioned: false });
+  } catch (error) {
+    // The user deleted the row after the list read it: store the record again
+    // and report the action as a store.
+    if (!isMemoryNotFound(error)) throw error;
+    action.action = "store";
+    delete action.memoryId;
+    return storePackRecord(client, record, tags, fingerprint);
+  }
+  if (!memoryId) throw new Error(`memory_update failed for ${record.key}`);
+  return buildPackLedgerRecord(memoryId, record, fingerprint);
+}
+
 async function applyPackRecordAction(
   client: MemoryMcpClient,
   record: MemoryPackRecord,
@@ -126,24 +182,8 @@ async function applyPackRecordAction(
   tags: string[],
   fingerprint: string,
 ): Promise<PackLedgerRecordState | MemoryStoreSimilarError | undefined> {
-  if (action.action === "store") {
-    let memoryId: string | undefined;
-    try {
-      memoryId = await client.memoryStore(record.content, tags, record.conversationId);
-    } catch (error) {
-      if (error instanceof MemoryStoreSimilarError) return error;
-      throw error;
-    }
-    if (!memoryId) throw new Error(`memory_store failed for ${record.key}`);
-    return buildPackLedgerRecord(memoryId, record, fingerprint);
-  }
-  if (action.action === "update" && action.memoryId) {
-    // Pack reconciliation repairs pack metadata in place so an existing local
-    // memory keeps its identity and is not hidden behind a superseded row.
-    const memoryId = await client.memoryUpdate(action.memoryId, record.content, tags, { versioned: false });
-    if (!memoryId) throw new Error(`memory_update failed for ${record.key}`);
-    return buildPackLedgerRecord(memoryId, record, fingerprint);
-  }
+  if (action.action === "store") return storePackRecord(client, record, tags, fingerprint);
+  if (action.action === "update") return updatePackRecord(client, record, action, tags, fingerprint);
   if (action.action === "noop" && action.memoryId) {
     return buildPackLedgerRecord(action.memoryId, record, fingerprint);
   }
@@ -167,6 +207,14 @@ async function applyPackRecordActions(
   const nextRecords: Record<string, PackLedgerRecordState> = { ...(ledger?.records ?? {}) };
   const applied: PackReconcileAction[] = [];
   for (const action of actions) {
+    if (action.action === "delete") {
+      // memoryDelete returns false for a row that is already gone and throws
+      // on a real failure, which keeps the old ledger for the next update.
+      if (action.memoryId) await client.memoryDelete(action.memoryId);
+      delete nextRecords[action.key];
+      applied.push(action);
+      continue;
+    }
     const record = pack.records.find((r) => r.key === action.key);
     if (!record) {
       applied.push(action);
@@ -232,21 +280,23 @@ export function discoverPacks(searchPaths: string[]): DiscoveredPack[] {
     const dir = resolve(rawPath);
     const manifestPath = join(dir, "pack.yaml");
     if (!existsSync(manifestPath)) continue;
+    let pack: ReturnType<typeof loadMemoryPackFromDir>;
     try {
-      const pack = loadMemoryPackFromDir(dir);
-      if (seen.has(pack.manifest.id)) continue;
-      seen.add(pack.manifest.id);
-      discovered.push({
-        id: pack.manifest.id,
-        path: dir,
-        title: pack.manifest.title,
-        version: pack.manifest.version,
-        privacy: pack.manifest.privacy,
-        installed: readPackLedger(pack.manifest.id) !== undefined,
-      });
+      pack = loadMemoryPackFromDir(dir);
     } catch {
-      // skip invalid pack dirs
+      continue; // skip invalid pack dirs
     }
+    if (seen.has(pack.manifest.id)) continue;
+    seen.add(pack.manifest.id);
+    discovered.push({
+      id: pack.manifest.id,
+      path: dir,
+      title: pack.manifest.title,
+      version: pack.manifest.version,
+      privacy: pack.manifest.privacy,
+      // Outside the try: a ledger that does not parse must surface, not hide the pack.
+      installed: readPackLedger(pack.manifest.id) !== undefined,
+    });
   }
   return discovered;
 }

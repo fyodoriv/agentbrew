@@ -1,5 +1,14 @@
-import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -12,10 +21,28 @@ const script = resolve(import.meta.dirname, "../../scripts/local-gate.sh");
 const repoName = "fyodoriv/agentbrew";
 const token = "fixture-token-must-not-print";
 const scratchRoots: string[] = [];
+const groups: ChildProcess[] = [];
 
 afterEach(() => {
+  for (const child of groups.splice(0)) killGroup(child, "SIGKILL");
   for (const root of scratchRoots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
+
+function killGroup(child: ChildProcess, signal: NodeJS.Signals) {
+  try {
+    if (child.pid) process.kill(-child.pid, signal);
+  } catch {
+    // The group is already gone.
+  }
+}
+
+async function waitFor(path: string) {
+  const deadline = Date.now() + 15_000;
+  while (!existsSync(path)) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${path}`);
+    await new Promise((done) => setTimeout(done, 25));
+  }
+}
 
 type Gate = "pass" | "fail";
 
@@ -25,8 +52,11 @@ function fixture() {
   const repo = join(root, "repo");
   const origin = join(root, "origin.git");
   const bin = join(root, "bin");
-  const runs = join(root, "runs");
-  for (const dir of [repo, bin, runs]) mkdirSync(dir);
+  const tmp = join(root, "tmp");
+  const cache = join(root, "cache");
+  // #2105: run folders live outside $TMPDIR, which macOS sweeps at 03:35.
+  const runs = join(cache, "agentbrew", "local-gate.noindex");
+  for (const dir of [repo, bin, tmp, runs]) mkdirSync(dir, { recursive: true });
   const files = {
     pr: join(root, "pr.json"),
     movedPr: join(root, "moved-pr.json"),
@@ -38,8 +68,10 @@ function fixture() {
     [
       "#!/bin/sh",
       `if [ "$*" = "api repos/${repoName}/pulls/7" ]; then cat "$FIXTURE_PR"; exit 0; fi`,
-      `case "$*" in "api --method POST repos/${repoName}/statuses/"*) printf '%s\\n' "$*" >>"$FIXTURE_STATUSES"; exit 0 ;; esac`,
-      'echo "unexpected gh $*" >&2; exit 1',
+      `case "$*" in "api --method POST repos/${repoName}/statuses/"*) printf '%s\\n' "$*" >>"$FIXTURE_STATUSES" ;; *) echo "unexpected gh $*" >&2; exit 1 ;; esac`,
+      // A slow network call while the run is being stopped.
+      'case "$*" in *state=error*) [ -z "$FIXTURE_ERROR_HANG" ] || { : >"$FIXTURE_ERROR_HANG"; sleep 30; } ;; esac',
+      "exit 0",
       "",
     ].join("\n"),
     { mode: 0o700 },
@@ -66,7 +98,8 @@ function fixture() {
     GIT_COMMITTER_NAME: "Fixture",
     GIT_COMMITTER_EMAIL: "fixture@example.invalid",
     GH_TOKEN: token,
-    TMPDIR: runs,
+    TMPDIR: tmp,
+    XDG_CACHE_HOME: cache,
     FIXTURE_PR: files.pr,
     FIXTURE_STATUSES: files.statuses,
     FIXTURE_HEAVY: files.heavy,
@@ -82,7 +115,10 @@ function fixture() {
   git(root, "init", "--bare", "-b", "main", origin);
   git(repo, "init", "-b", "main");
   mkdirSync(join(repo, "scripts"));
-  writeFileSync(join(repo, "scripts", "worktree-deps.sh"), "echo deps ok\n");
+  writeFileSync(
+    join(repo, "scripts", "worktree-deps.sh"),
+    '[ -z "$FIXTURE_DEPS_HANG" ] || { : >"$FIXTURE_DEPS_HANG"; sleep 30; }\necho deps ok\n',
+  );
   git(repo, "add", ".");
   git(repo, "commit", "-m", "base");
   git(repo, "remote", "add", "origin", origin);
@@ -121,10 +157,23 @@ function fixture() {
     });
     return { code: result.status, output: `${result.stdout}${result.stderr}` };
   };
+  // Starts a run in its own process group, so a test can stop the whole
+  // group the way a harness stops a background task.
+  const start = (extra: NodeJS.ProcessEnv = {}) => {
+    const child = spawn("bash", [script, "7"], {
+      cwd: repo,
+      env: { ...env, FIXTURE_GATE: "pass", FIXTURE_MOVED_PR: "", ...extra },
+      detached: true,
+      stdio: "ignore",
+    });
+    groups.push(child);
+    const closed = new Promise<number | null>((done) => child.on("close", (code) => done(code)));
+    return { child, closed };
+  };
   const read = (path: string) => (existsSync(path) ? readFileSync(path, "utf-8") : "");
   const worktrees = () => git(repo, "worktree", "list", "--porcelain").match(/^worktree /gm)?.length ?? 0;
   const leftovers = () => readdirSync(runs).flatMap((dir) => readdirSync(join(runs, dir)));
-  return { files, head, run, read, writePr, worktrees, leftovers };
+  return { root, repo, tmp, runs, files, head, run, start, git, read, writePr, worktrees, leftovers };
 }
 
 describe("scripts/local-gate.sh", () => {
@@ -144,6 +193,36 @@ describe("scripts/local-gate.sh", () => {
     expect(f.worktrees()).toBe(1);
     expect(f.leftovers()).toEqual(["gate.log"]);
     expect(output).not.toContain(token);
+  });
+
+  // #2105: macOS deletes files older than 3 days under $TMPDIR every day at
+  // 03:35, and cloned node_modules keep their old dates.
+  it("keeps the run folder under the cache folder, not under $TMPDIR", () => {
+    const f = fixture();
+    const { code, output } = f.run("pass");
+    expect(code, output).toBe(0);
+    expect(f.read(f.files.heavy)).toContain(`|${f.runs}/agentbrew-local-gate.`);
+    expect(readdirSync(f.tmp).filter((name) => name.startsWith("agentbrew-local-gate."))).toEqual([]);
+    expect(output).toContain(`local-gate: log: ${f.runs}/agentbrew-local-gate.`);
+  });
+
+  it("removes run folders older than 14 days that hold no pid file", () => {
+    const f = fixture();
+    const old = new Date(Date.now() - 20 * 24 * 3600 * 1000);
+    const stale = join(f.runs, "agentbrew-local-gate.stale");
+    const busy = join(f.runs, "agentbrew-local-gate.busy");
+    const fresh = join(f.runs, "agentbrew-local-gate.fresh");
+    for (const dir of [stale, busy, fresh]) {
+      mkdirSync(dir);
+      writeFileSync(join(dir, "gate.log"), "old log\n");
+    }
+    writeFileSync(join(busy, "pid"), `${process.pid}\n`);
+    for (const dir of [stale, busy]) utimesSync(dir, old, old);
+    const { code, output } = f.run("pass");
+    expect(code, output).toBe(0);
+    expect(existsSync(stale)).toBe(false);
+    expect(existsSync(busy)).toBe(true);
+    expect(existsSync(fresh)).toBe(true);
   });
 
   it("posts failure with the failed step when the gate fails", () => {
@@ -182,5 +261,66 @@ describe("scripts/local-gate.sh", () => {
     expect(f.read(f.files.statuses)).toBe("");
     expect(f.read(f.files.heavy)).toBe("");
     expect(f.worktrees()).toBe(1);
+  });
+
+  // #2094: stopping a background task stops its whole process group.
+  describe("a hard stop of the process group", () => {
+    it("removes the worktree and posts error after SIGTERM during the dependency install", async () => {
+      const f = fixture();
+      const hang = join(f.root, "deps-started");
+      const { child, closed } = f.start({ FIXTURE_DEPS_HANG: hang });
+      await waitFor(hang);
+      expect(f.worktrees()).toBe(2);
+      killGroup(child, "SIGTERM");
+      expect(await closed).toBe(130);
+      expect(f.worktrees()).toBe(1);
+      expect(f.read(f.files.statuses)).toContain(`statuses/${f.head} -f state=error -f context=local-gate`);
+    });
+
+    it("removes the worktree before the error post, so a SIGKILL after SIGTERM leaves none", async () => {
+      const f = fixture();
+      const hang = join(f.root, "deps-started");
+      const posting = join(f.root, "error-post-started");
+      const { child, closed } = f.start({ FIXTURE_DEPS_HANG: hang, FIXTURE_ERROR_HANG: posting });
+      await waitFor(hang);
+      killGroup(child, "SIGTERM");
+      await waitFor(posting);
+      killGroup(child, "SIGKILL");
+      await closed;
+      expect(f.worktrees()).toBe(1);
+    });
+
+    it("sweeps the worktree of a run killed with SIGKILL at the start of the next run", async () => {
+      const f = fixture();
+      const hang = join(f.root, "deps-started");
+      const { child, closed } = f.start({ FIXTURE_DEPS_HANG: hang });
+      await waitFor(hang);
+      killGroup(child, "SIGKILL");
+      await closed;
+      // No trap survives SIGKILL: the worktree stays until the next run.
+      expect(f.worktrees()).toBe(2);
+      const { code, output } = f.run("pass");
+      expect(code, output).toBe(0);
+      expect(output).toContain("removed a stale worktree from a stopped run");
+      expect(f.worktrees()).toBe(1);
+      // The dead run's pid file goes too, so its folder can age out.
+      expect(readdirSync(f.runs).filter((dir) => existsSync(join(f.runs, dir, "pid")))).toEqual([]);
+    });
+
+    it.each([
+      ["a run that is still alive", `${process.pid}\n`],
+      ["a run without a pid file (an older script)", null],
+    ])("keeps the worktree of %s", (_name, pid) => {
+      const f = fixture();
+      const live = join(f.runs, "agentbrew-local-gate.live");
+      mkdirSync(live);
+      if (pid !== null) writeFileSync(join(live, "pid"), pid);
+      f.git(f.repo, "worktree", "add", "--quiet", "--detach", join(live, "worktree"), f.head);
+      const { code, output } = f.run("pass");
+      expect(code, output).toBe(0);
+      expect(output).not.toContain("stale worktree");
+      expect(f.worktrees()).toBe(2);
+      expect(existsSync(join(live, "worktree"))).toBe(true);
+    });
   });
 });

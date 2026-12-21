@@ -4,15 +4,44 @@
 #
 # Shared helpers for hooks that check `gh pr ...` shell commands.
 
+# One shell word: double-quoted, single-quoted, or bare up to a shell separator.
+GH_WORD_RE="(\"[^\"]*\"|'[^']*'|[^[:space:];|&()<>\"']+)"
+# gh global flags (-R X, -RX, -R=X, --repo X, --repo=X, --flag[=value]) may sit
+# between gh and its subcommand, or between pr and its action.
+GH_GLOBAL_FLAGS_RE="(-R=?[[:space:]]*$GH_WORD_RE|--[A-Za-z][A-Za-z-]*(=$GH_WORD_RE|[[:space:]]+$GH_WORD_RE)?)"
+# In a raw JSONL transcript line, quotes inside the command are backslash-escaped,
+# so the bare-word form also admits double quotes. Used by sourcing Stop hooks.
+# shellcheck disable=SC2034
+GH_JSON_WORD_RE="(\"[^\"]*\"|'[^']*'|[^[:space:];|&()<>']+)"
+# shellcheck disable=SC2034
+GH_JSON_GLOBAL_FLAGS_RE="(-R=?[[:space:]]*$GH_JSON_WORD_RE|--[A-Za-z][A-Za-z-]*(=$GH_JSON_WORD_RE|[[:space:]]+$GH_JSON_WORD_RE)?)"
+
+# Keep quoted arguments intact when removing heredocs for flag checks.
+gh_command_without_heredocs() {
+  perl "$__HOOK_LIB_DIR/shell-code-only.pl" --gh-command <<<"$1"
+}
+
 # gh_in_command_position COMMAND SUBCOMMAND_ERE
-# Succeeds when `gh <subcommand>` runs as a command: at a line start, or after
-# ; & | ( or $(, with optional VAR=value prefixes. A mention inside quoted text
-# (an echo, a Python string) does not match.
+# Succeeds when `gh [global flags] <subcommand>` runs as a command: at a line
+# start, or after ; & | ( or $(, with optional VAR=value prefixes. A mention
+# inside quoted text (an echo, a Python string) does not match.
 # Example: gh_in_command_position "$COMMAND" 'pr[[:space:]]+(create|edit)'
 gh_in_command_position() {
   local command="$1"
   local subcommand="$2"
-  grep -qE "(^|[;&|(]|\\\$\\()[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*gh[[:space:]]+${subcommand}\\b" <<<"$command"
+  if [[ "$command" == *'<<'* ]]; then
+    command="$(gh_command_without_heredocs "$command")"
+  fi
+  local gap="([[:space:]]+$GH_GLOBAL_FLAGS_RE)*[[:space:]]+"
+  # Allow global flags at each [[:space:]]+ gap in the subcommand pattern.
+  # Split on the quoted literal: ${var//pat/repl} would expand & in $gap on bash 5.2.
+  local rest="$subcommand" rebuilt=""
+  while [[ "$rest" == *"[[:space:]]+"* ]]; do
+    rebuilt="${rebuilt}${rest%%"[[:space:]]+"*}${gap}"
+    rest="${rest#*"[[:space:]]+"}"
+  done
+  subcommand="${rebuilt}${rest}"
+  grep -qE "(^|[;&|(]|\\\$\\()[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*gh${gap}${subcommand}\\b" <<<"$command"
 }
 
 # A create anywhere in a chain still needs a body. Check flags before
@@ -22,6 +51,9 @@ gh_pr_edit_without_body() {
   if ! gh_in_command_position "$command" 'pr[[:space:]]+edit' ||
     gh_in_command_position "$command" 'pr[[:space:]]+create'; then
     return 1
+  fi
+  if [[ "$command" == *'<<'* ]]; then
+    command="$(gh_command_without_heredocs "$command")"
   fi
   hook_python -c '
 import shlex
@@ -46,6 +78,12 @@ except ValueError:
 gh_pr_inline_body() {
   local command="$1" repo_dir="$2" mode="$3"
   local body file
+  if [[ "$command" == *'<<'* ]]; then
+    if perl "$__HOOK_LIB_DIR/shell-code-only.pl" --gh-body <<<"$command"; then
+      return 0
+    fi
+    command="$(gh_command_without_heredocs "$command")"
+  fi
   local cat_pattern='^\$\(cat[[:blank:]]+([[:alnum:]_./][[:alnum:]_./+-]*)[[:blank:]]*\)$'
   body="$(printf '%s' "$command" | sed -nE 's/.*--body[[:space:]]+"([^"]*)".*/\1/p' | head -1)"
   if [[ "$body" == '$'* ]]; then
@@ -77,52 +115,67 @@ gh_pr_body_from_command() {
 }
 
 # gh_pr_body_file COMMAND REPO_DIR
-# Prints the path of a readable --body-file (quoted or unquoted, with `=` or a
-# space). A relative path resolves against REPO_DIR. Fails when there is no
-# --body-file, it is `-` (stdin), or the file cannot be read.
+# Resolve a readable file without running shell input. Only unquoted ~ and
+# known directory prefixes outside single quotes can expand.
 gh_pr_body_file() {
-  local command="$1"
-  local repo_dir="$2"
-  local file
-  file="$(printf '%s' "$command" | sed -nE "s/.*--body-file(=|[[:space:]]+)\"([^\"]*)\".*/\2/p" | head -1)"
-  if [ -z "$file" ]; then
-    file="$(printf '%s' "$command" | sed -nE "s/.*--body-file(=|[[:space:]]+)'([^']*)'.*/\2/p" | head -1)"
+  local command="$1" repo_dir="$2" file
+  if [[ "$command" == *'<<'* ]]; then
+    command="$(gh_command_without_heredocs "$command")"
   fi
-  if [ -z "$file" ]; then
-    file="$(printf '%s' "$command" | sed -nE "s/.*--body-file(=|[[:space:]]+)([^[:space:]]+).*/\2/p" | head -1)"
-  fi
-  if [ -z "$file" ] || [ "$file" = "-" ]; then
-    return 1
-  fi
-  if [ "${file#/}" = "$file" ]; then
-    file="$repo_dir/$file"
-  fi
+  # Stay within the PR command. A later grep -F takes a pattern, not a body.
+  local prefix="gh([[:blank:]]+$GH_GLOBAL_FLAGS_RE)*[[:blank:]]+pr([[:blank:]]+$GH_GLOBAL_FLAGS_RE)*[[:blank:]]+(create|edit)([[:blank:]]+$GH_WORD_RE+)*[[:blank:]]+"
+  local flag="${prefix}(--body-file(=|[[:blank:]]+)|-F=?[[:blank:]]*)$GH_WORD_RE([[:space:];|&)<>]|$)"
+  command="${command//\\$'\n'/}"
+  [[ "$command" =~ $flag ]] || return 1
+  # The file word is the group before the closing delimiter group.
+  file="${BASH_REMATCH[${#BASH_REMATCH[@]}-2]}"
+  case "$file" in
+    \'*\') file="${file:1:${#file}-2}" ;;
+    *)
+      case "$file" in
+        \"*\") file="${file:1:${#file}-2}" ;;
+        \~/*) file="$HOME/${file#*/}" ;;
+      esac
+      # shellcheck disable=SC2016
+      case "$file" in
+        '$TMPDIR/'* | '${TMPDIR}/'*) [ -n "${TMPDIR:-}" ] || return 1; file="$TMPDIR/${file#*/}" ;;
+        '$HOME/'* | '${HOME}/'*) file="$HOME/${file#*/}" ;;
+        *'$'* | *'`'*) return 1 ;;
+      esac
+      ;;
+  esac
+  case "$file" in
+    '' | - | /dev/stdin) return 1 ;;
+    /*) ;;
+    *) file="${repo_dir:-$PWD}/$file" ;;
+  esac
   [ -f "$file" ] && [ -r "$file" ] || return 1
   printf '%s' "$file"
 }
 
-# gh_pr_body_or_file COMMAND REPO_DIR
-# Prints the PR body for checks that read it line by line: a readable
-# --body-file, else gh_pr_body_from_command (inline --body with \n expanded,
-# or the whole command for a multi-line --body). Fails when neither exists.
-gh_pr_body_or_file() {
+# Prefer a literal heredoc that writes the PR body file in this command.
+gh_pr_body_with_mode() {
+  local command="$1" repo_dir="$2" mode="$3"
   local file
-  if file="$(gh_pr_body_file "$1" "$2")"; then
+  if [[ "$command" == *'<<'* && "$command" == *'--body-file'* ]] &&
+    perl "$__HOOK_LIB_DIR/shell-code-only.pl" --gh-file-body "$repo_dir" <<<"$command"; then
+    return 0
+  fi
+  if file="$(gh_pr_body_file "$command" "$repo_dir")"; then
     cat "$file"
     return 0
   fi
-  gh_pr_body_from_command "$1" "$2"
+  gh_pr_inline_body "$command" "$repo_dir" "$mode"
+}
+
+# gh_pr_body_or_file COMMAND REPO_DIR
+# Prints file text or inline text with \n expanded.
+gh_pr_body_or_file() {
+  gh_pr_body_with_mode "$1" "$2" expanded
 }
 
 # gh_pr_body_text COMMAND REPO_DIR
-# Prints the PR body: a readable --body-file (relative paths resolve against
-# REPO_DIR), else the inline --body, else (for a multi-line --body such as a
-# heredoc) the whole command. It prints the text raw; the caller expands \n.
+# Prints raw body text. The caller expands \n.
 gh_pr_body_text() {
-  local file
-  if file="$(gh_pr_body_file "$1" "$2")"; then
-    cat "$file"
-    return 0
-  fi
-  gh_pr_inline_body "$1" "$2" raw
+  gh_pr_body_with_mode "$1" "$2" raw
 }

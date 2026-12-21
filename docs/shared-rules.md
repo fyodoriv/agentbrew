@@ -91,7 +91,7 @@ A long task or a user-requested deadline remains valid.
 - **Scope:** no bypass outside approved repo families; never bypass someone else's PR.
 - **Pushes:** agents push approved feature branches; on git-push guard retry with explicit repo path + `/bin/bash -lc`.
 - **PRs, stacks, Jira:** use `gh` for PRs and the Jira MCP server (or a team overlay's Jira skill) for tickets. No `Status:` lines or file inventories in PR bodies. Vision trace: **## Session entry**. E2E/automation non-blocking. Report **`Merged N/M PRs`**.
-- **PR review recipients.** Request only named reviewers. Use the approved delivery workflow to check automatic review assignments before opening a non-draft PR or marking one ready. Keep the PR in draft if a team could receive a request or the rules are unclear. Preserve existing review requests and requirements.
+- **PR review recipients.** Request only named reviewers. Use the approved delivery workflow to check automatic review assignments before opening a non-draft PR or marking one ready. Keep the PR in draft if a team could receive a request or the rules are unclear. Preserve existing review requests and requirements. A review ask has two parts: the reviewers on the PR and a chat message that asks them. After you add reviewers, draft that message for the user; send nothing without approval. Hook: `review-ask-reminder` (opt-in).
 - **PR opener (IRON LAW):** `## Summary` (2–3 sentences): what the change does, then why it is useful. Follow with `## Details`; rewrite from verified facts before merge. Add a `## Real vs mocked` table when tests, fixtures, mocks, stubs, a simulator, harness, or POC change. Inventory every changed test group and name what each mock replaces. Date one-off observations and label screenshot captions as real or simulated.
 - **Ask for merge approval at once (IRON LAW):** when a PR needs the owner's review or approval before merge, ask for it in chat right away, with a one-tap answer (AskUserQuestion with Merge / Not yet, or the app's next-step buttons). Never end with "ready for review". On a yes, merge as soon as the hosted checks are green (Merge gate below). Hook: `owner-review-pr-needs-ask`.
 - **Merge means merge (IRON LAW):** a PR is done when its commit lands on the default branch. Close a PR as superseded or duplicate only with mechanical proof that its diff is already on the base (an empty diff after a rebase onto it), posted on the PR, or when the owner says so. Try one rebase before closing a `CONFLICTING` PR. Never close PRs to drain a queue.
@@ -139,7 +139,7 @@ A long task or a user-requested deadline remains valid.
 
 - **Temporary screenshots (IRON LAW):** Save agent/browser verification PNGs under `~/apps/agent-scratch/screenshots/` (override with `AGENT_SCREENSHOT_DIR`). Use descriptive names. Never leave session screenshots in `$HOME`, `/tmp`, or product repos. Playwright MCP `browser_take_screenshot` must use an absolute path in that directory (e.g. `~/apps/agent-scratch/screenshots/<task>-<step>.png`).
 - Do not ask the user to open/navigate/click web pages. Use browser automation.
-- For SSO-gated pages, attach to the one shared agents Chrome (`9223`) and work in your own tab. Use at most three browsers: the user's own (never, unless told), the shared agents Chrome, and one temporary browser held through `temp-browser acquire|release` (fresh profile, one holder at a time; never take over a live lease). Never start another browser when the agents Chrome is down; report it.
+- For SSO-gated pages, attach to the one shared agents Chrome (`9223`) and work in your own tab. Use at most three browsers: the user's own (never, unless told; the user's pick of it as the agent app's default browser counts as told), the shared agents Chrome, and one temporary browser held through `temp-browser acquire|release` (fresh profile, one holder at a time; never take over a live lease). Never start another browser when the agents Chrome is down; report it.
 - Pin that tab: `agent-browser --session <agent>-<task> --pin-tab connect <port>`, then pass the same `--session` on every command, so agents that share one Chrome never drive each other's tabs.
 - Never launch Chrome on launchd-owned profiles. If auth is required, open the target in a stable **headed** SSO browser in a background tab, never raise or focus it, and tell the user which page and browser need sign-in. Then start a background URL/title/HTML listener polling every 2–5 seconds; resume immediately when authenticated, without waiting for the user to reply “done.” Never claim a CDP tab is visible to the user.
 - Non-SSO pages use the same shared agents Chrome; isolation needs go through the temporary browser lock.
@@ -209,7 +209,8 @@ these three axes when a task allows it:
 
 - **Attention-friendly default:** Write agent-authored natural-language text so a
   reader with little time or attention can scan it.
-- This is the default style. Follow a user's explicit request for another style.
+- This is the default style. Follow a user's explicit request for another style,
+  unless the owner's rules lock the style.
 - Use ASD-STE100-style plain English.
 - Apply it to chat, status updates, docs, PRs, issue comments, task text, memory
   summaries, prompts, code comments, and every skill, rule, command, or tool

@@ -137,7 +137,7 @@ mcpm ls                # show what mcpm has wired into each intersection client
 Targets:
 - **Native carve-outs** — agentbrew writes the config file directly:
   Kiro (`~/.kiro/settings/mcp.json`),
-  Copilot (`~/Library/.../Code/User/settings.json`), OpenCode, Amp, Overlay Desktop.
+  Copilot (`~/Library/.../Code/User/mcp.json`), OpenCode, Amp, Overlay Desktop.
 - **mcpm-managed (`MCP_INTERSECTION_AGENTS`)** — agentbrew bridges to `mcpm`:
   Claude Code (`~/.claude.json`), Codex,
   Claude Desktop, Cline, Gemini CLI, Goose, Roo Code.

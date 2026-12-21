@@ -7,7 +7,6 @@ import {
   collectHygieneRemovals,
   findBrokenMcpmOnlyKeys,
   findRedundantMcpmKeys,
-  findRemovableStaleKeys,
   fixBrokenGithubLauncherEntry,
   fixDeprecatedGithubEntry,
   fixDeprecatedMemoryServerArgs,
@@ -58,24 +57,25 @@ describe("mcpm hygiene helpers", () => {
     ).toEqual(["mcpm_ask-human"]);
   });
 
-  it("removes stale jira-mcp when composio is managed", () => {
-    expect(findRemovableStaleKeys({ "jira-mcp": {}, "ask-human": {} }, new Set(["composio"]))).toEqual([
-      "jira-mcp",
-      "ask-human",
-    ]);
+  it("keeps a hand-configured ask-human and removes managed stale jira-mcp", () => {
+    const servers = { "jira-mcp": {}, "ask-human": { command: "node" } };
+    expect(collectHygieneRemovals(servers, new Set(["composio"]), new Set(["jira-mcp"]))).toEqual(["jira-mcp"]);
   });
 
-  it("collectHygieneRemovals deduplicates keys", () => {
+  it("deduplicates managed wrappers and keeps untracked wrappers", () => {
     expect(
       collectHygieneRemovals(
         {
-          "chrome-devtools": { command: "npx" },
-          "mcpm_chrome-devtools": { command: "mcpm" },
+          "ask-human": { command: "npx" },
           "mcpm_ask-human": { command: "mcpm" },
+          "mcpm_jira-mcp": { command: "mcpm" },
+          local: { command: "node" },
+          mcpm_local: { command: "mcpm" },
         },
-        new Set(["composio"]),
+        new Set(),
+        new Set(["ask-human"]),
       ),
-    ).toEqual(["mcpm_chrome-devtools", "mcpm_ask-human"]);
+    ).toEqual(["mcpm_ask-human", "ask-human"]);
   });
 });
 
@@ -129,8 +129,10 @@ describe("broken registry names from a team overlay", () => {
 
   it("drops mcpm wrappers only for the names on the list", () => {
     const servers = { "mcpm_example-remote": { command: "mcpm" }, mcpm_context7: { command: "mcpm" } };
-    expect(collectHygieneRemovals(servers, new Set(), withOverlay)).toEqual(["mcpm_example-remote"]);
-    expect(collectHygieneRemovals(servers, new Set())).toEqual([]);
+    expect(collectHygieneRemovals(servers, new Set(), new Set(["example-remote"]), withOverlay)).toEqual([
+      "mcpm_example-remote",
+    ]);
+    expect(collectHygieneRemovals(servers, new Set(), new Set(["example-remote"]))).toEqual([]);
   });
 
   it("still lets agentbrew state protect an overlay-listed server", () => {

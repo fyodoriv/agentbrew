@@ -40,7 +40,7 @@ assert_stderr_contains() {
   local label="$1"
   local expected="$2"
   local actual="$3"
-  if printf '%s' "$actual" | grep -q "$expected"; then
+  if grep -q "$expected" <<<"$actual"; then
     PASS=$((PASS + 1))
   else
     FAIL=$((FAIL + 1))
@@ -162,6 +162,7 @@ commit_all "$repo" "exemption"
 run_hook "$repo" "gh pr create --body \"$(body)
 
 Agent artifact test exemption: migration is covered by manual runbook\""
+jq -se --arg event PreToolUse -f "${SCRIPT%/*}/../../scripts/assert-warning-context.jq" "$repo/stdout.txt" >/dev/null || exit 1
 assert_exit_code "explicit exemption allows" 0 "$LAST_EXIT"
 assert_stderr_contains "explicit exemption warns" "Agent artifact test exemption accepted" "$LAST_STDERR"
 printf 'Agent artifact test exemption: covered by manual runbook\n' >"$repo/body.md"
@@ -182,6 +183,7 @@ printf '%s' "$input" | HOOK_BYPASS_GH_PR_AGENT_ARTIFACTS_REQUIRE_TESTS=1 HOME="$
 bypass_exit=$?
 set -e
 assert_exit_code "bypass env allows" 0 "$bypass_exit"
+jq -se --arg event PreToolUse -f "${SCRIPT%/*}/../../scripts/assert-warning-context.jq" "$repo/bypass.out" >/dev/null || exit 1
 assert_stderr_contains "bypass env asks for follow-up" "File a P0 follow-up task" "$(cat "$repo/bypass.err")"
 
 # Command position: an echoed mention is not a PR command; a real one after

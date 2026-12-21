@@ -1,10 +1,17 @@
-import { writeFileSync, writeSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, writeFileSync, writeSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Command } from "commander";
 import { newestBackupInDir, rotateMemoryBackup, verifySqliteBackup, writeMemoryBackup } from "../memory/backup.js";
-import { MEMORY_MAINTENANCE_TRACE_ENV } from "../memory/constants.js";
-import { disableMemory, enableMemory, getMemoryPackSearchPaths, isMemoryEnabled } from "../memory/enable.js";
+import { type ConfidenceRepairResult, repairTextConfidence } from "../memory/confidence-repair.js";
+import { MEMORY_BACKUP_KEEP, MEMORY_MAINTENANCE_TRACE_ENV, MEMORY_MCP_URL } from "../memory/constants.js";
+import {
+  disableMemory,
+  enableMemory,
+  getMemoryPackSearchPaths,
+  isMemoryEnabled,
+  type MemoryEnableResult,
+} from "../memory/enable.js";
 import { buildMemoryStatusJson, runMemoryDoctor, runMemoryReadinessDoctor } from "../memory/health.js";
 import { invokeMemory, invokeMemoryMaintenance } from "../memory/invoke.js";
 import {
@@ -19,7 +26,7 @@ import {
   buildMemoryTransportReport,
   createFetchMemoryMcpClient,
   mcpBootstrapProfileHealthy,
-  mcpToolsListHealthy,
+  probeMemoryToolsList,
   waitForMemoryMcpHealthy,
 } from "../memory/mcp-client.js";
 import {
@@ -50,6 +57,37 @@ function printJson(value: unknown): void {
   console.log(JSON.stringify(value, null, 2));
 }
 
+const REPAIR_IDS_SHOWN = 20;
+
+function idList(ids: string[]): string {
+  const shown = ids.slice(0, REPAIR_IDS_SHOWN).join(", ");
+  return ids.length > REPAIR_IDS_SHOWN ? `${shown} (+${ids.length - REPAIR_IDS_SHOWN} more)` : shown;
+}
+
+/** Prints ids and counts only, never record content. */
+function presentConfidenceRepair(result: ConfidenceRepairResult, apply: boolean): void {
+  if (result.total === 0) {
+    console.log("No memory record has a text confidence value.");
+    return;
+  }
+  console.log(
+    `Memory records with a text confidence value: ${result.total} (${result.convertibleIds.length} numeric, ${result.total - result.convertibleIds.length} not numeric)`,
+  );
+  if (result.convertibleIds.length > 0) console.log(`  numeric, can be converted: ${idList(result.convertibleIds)}`);
+  if (result.otherIds.length > 0) console.log(`  not numeric, left as they are: ${idList(result.otherIds)}`);
+  if (!apply) {
+    if (result.convertibleIds.length > 0) {
+      console.log("Dry run, nothing changed. Next: run `agentbrew memory repair-confidence --apply`.");
+    }
+    return;
+  }
+  if (result.backup) {
+    console.log(`Backup written and verified: ${result.backup}`);
+    console.log(`Daily backup rotation keeps the newest ${MEMORY_BACKUP_KEEP}. Copy this one if you want to keep it.`);
+  }
+  console.log(`Converted ${result.converted} record${result.converted === 1 ? "" : "s"} to a number.`);
+}
+
 function defaultPackSearchPaths(): string[] {
   const state = loadState();
   if (!state) return [builtinFixturePack];
@@ -65,16 +103,19 @@ interface ProjectMemorySyncCommandOptions {
 }
 
 function presentProjectMemoryCheck(result: ProjectMemorySyncCheck, options: ProjectMemorySyncCommandOptions): void {
+  if (result.status === "drifted") process.exitCode = 1;
   if (options.json) {
-    printJson(result);
-  } else if (result.status === "none") {
+    printJson({ ...result, daemonHealth: "unchecked" });
+    return;
+  }
+  if (result.status === "none") {
     console.log("memory-sync: no project memory stores with content");
   } else if (result.status === "drifted") {
     console.log(`memory-sync: ${result.stale}/${result.stores} stores need sync`);
   } else {
     console.log(`memory-sync: ${result.stores} stores up to date`);
   }
-  if (result.status === "drifted") process.exitCode = 1;
+  console.log("memory-sync: offline freshness check (daemon health unchecked)");
 }
 
 function presentProjectMemoryStore(store: ProjectMemorySyncStoreResult): void {
@@ -173,7 +214,7 @@ function performMemoryMaintenance() {
   logMaintenanceStage("upstream");
   const result = invokeMemoryMaintenance();
   logMaintenanceStage(result.ok ? "backup" : "upstream-failed");
-  // Upstream maintain checks the schema only. This command writes the daily backup.
+  // Upstream maintain checks the schema only; write the daily backup here.
   const backup = result.ok ? rotateMemoryBackup(resolveMemoryDbPath(), resolveMemoryBackupsDir()) : null;
   if (backup && !backup.ok) {
     logMaintenanceStage("backup-failed");
@@ -189,7 +230,9 @@ function performMemoryMaintenance() {
 }
 
 function recordMemoryMaintenanceSuccess(): void {
-  writeFileSync(memoryMaintainMarkerPath(), `${new Date().toISOString()}\n`, "utf-8");
+  const marker = memoryMaintainMarkerPath();
+  mkdirSync(dirname(marker), { recursive: true });
+  writeFileSync(marker, `${new Date().toISOString()}\n`, "utf-8");
 }
 
 function daemonLaunchAgentFailure(launchAgent: { daemonLoaded?: boolean }): string {
@@ -230,16 +273,14 @@ async function repairMemoryRuntime(): Promise<{
       failureMessage: launchAgent.reason,
     };
   }
-  let mcpHealthy = launchAgent.changed ? await waitForMemoryMcpHealthy() : await mcpToolsListHealthy();
+  // Retries before the kickstart below: `kickstart -k` kills a busy but healthy daemon.
+  let mcpHealthy = launchAgent.changed ? await waitForMemoryMcpHealthy() : (await probeMemoryToolsList()).ok;
   if (!mcpHealthy && supported) {
     kickstartMemoryDaemon();
     mcpHealthy = await waitForMemoryMcpHealthy();
   }
   const bootstrapHealthy = mcpHealthy && (await mcpBootstrapProfileHealthy());
-  const maintenance = invokeMemoryMaintenance();
-  if (maintenance.ok) {
-    recordMemoryMaintenanceSuccess();
-  }
+  const { result: maintenance } = performMemoryMaintenance();
   const failures = [
     !mcpHealthy ? "memory MCP unavailable" : "",
     !bootstrapHealthy ? "behavioral bootstrap unavailable" : "",
@@ -299,17 +340,35 @@ function presentMemoryTransportReport(
   if (!report.availability.ok) process.exitCode = 1;
 }
 
+function presentMemoryEnabled(launchAgent: MemoryEnableResult["launchAgent"], daemonNotLoaded: boolean): void {
+  console.log("Memory enabled — shared MCP URL wired into agentbrew state.");
+  if (daemonNotLoaded) printDaemonNotLoaded(launchAgent);
+  else if (launchAgent.installed) console.log("LaunchAgent installed (macOS).");
+  else if (launchAgent.reason) console.log(launchAgent.reason);
+}
+
+function printDaemonNotLoaded(launchAgent: MemoryEnableResult["launchAgent"]): void {
+  console.error("LaunchAgent written (macOS), but the memory daemon did not load.");
+  console.error(`launchctl: ${launchAgent.daemonLoadError ?? "unknown error"}`);
+  console.error(`State is saved as enabled; agents point at ${MEMORY_MCP_URL}, which nothing serves yet.`);
+  if (launchAgent.daemonEnableCommand) {
+    console.error(`If the label is disabled, clear it: ${launchAgent.daemonEnableCommand}`);
+  }
+  console.error("Then run: agentbrew memory fix");
+}
+
 export function registerMemoryCommands(program: Command): void {
   const memory = program.command("memory").description("Shared semantic memory runtime and pack manager");
 
   memory
     .command("enable")
     .description("Install shared HTTP memory MCP wiring and optional macOS LaunchAgent")
+    .option("--adopt-existing", "Back up and verify a database agentbrew did not start, then use it")
     .option("--json", "Output result as JSON")
-    .action((options: { json?: boolean }) => {
+    .action((options: { adoptExisting?: boolean; json?: boolean }) => {
       const state = requireState();
       if (!state) return;
-      const result = enableMemory(state);
+      const result = enableMemory(state, { adoptExisting: options.adoptExisting === true });
       if (result.launchAgent.upgradeBlocked) {
         process.exitCode = 1;
         if (options.json) printJson({ ...result });
@@ -317,16 +376,11 @@ export function registerMemoryCommands(program: Command): void {
         return;
       }
       saveState(state);
-      if (options.json) {
-        printJson({ ...result });
-      } else {
-        console.log("Memory enabled — shared MCP URL wired into agentbrew state.");
-        if (result.launchAgent.installed) {
-          console.log("LaunchAgent installed (macOS).");
-        } else if (result.launchAgent.reason) {
-          console.log(result.launchAgent.reason);
-        }
-      }
+      // The plist is written but launchd did not load the daemon: nothing serves the wired URL (#2015).
+      const daemonNotLoaded = result.launchAgent.installed && result.launchAgent.daemonLoaded === false;
+      if (daemonNotLoaded) process.exitCode = 1;
+      if (options.json) printJson({ ...result });
+      else presentMemoryEnabled(result.launchAgent, daemonNotLoaded);
     });
 
   memory
@@ -414,9 +468,13 @@ export function registerMemoryCommands(program: Command): void {
       const source = resolveMemoryDbPath();
       const dest = writeMemoryBackup(source, resolveMemoryBackupsDir());
       const verified = verifySqliteBackup(dest);
-      const payload = { source, dest, activeCount: verified.activeCount };
+      const payload = { ok: verified.ok, source, dest, activeCount: verified.activeCount };
       if (options.json) printJson(payload);
-      else console.log(`Backup written: ${dest} (${verified.activeCount ?? "?"} active rows)`);
+      else if (verified.ok) console.log(`Backup written: ${dest} (${verified.activeCount} active rows)`);
+      if (!verified.ok) {
+        console.error(`Backup verification failed: ${dest}`);
+        process.exitCode = 1;
+      }
     });
 
   memory
@@ -439,6 +497,25 @@ export function registerMemoryCommands(program: Command): void {
     });
 
   memory
+    .command("repair-confidence")
+    .description("Find memory records whose confidence is text and store it as a number (dry run unless --apply)")
+    .option("--apply", "Write a verified backup, then convert numeric text to a number")
+    .option("--json", "Output as JSON")
+    .action((options: { apply?: boolean; json?: boolean }) => {
+      const apply = options.apply === true;
+      const result = repairTextConfidence(resolveMemoryDbPath(), resolveMemoryBackupsDir(), { apply });
+      if (options.json) printJson(result);
+      else if (result.ok) presentConfidenceRepair(result, apply);
+      if (!result.ok) {
+        console.error(`Confidence repair failed: ${result.error}`);
+        if (!options.json && result.backup && !result.error?.includes(result.backup)) {
+          console.error(`Backup kept at: ${result.backup}`);
+        }
+        process.exitCode = 1;
+      }
+    });
+
+  memory
     .command("maintain")
     .description("Run upstream memory maintenance (schema check, backup rotation)")
     .option("--deep", "Run deep maintenance when supported")
@@ -453,6 +530,7 @@ export function registerMemoryCommands(program: Command): void {
           stdout: result.stdout,
           stderr: result.stderr,
         });
+        if (!result.ok) process.exitCode = 1;
         return;
       }
       if (!result.ok) {
@@ -470,7 +548,7 @@ export function registerMemoryCommands(program: Command): void {
     .option("--force", "Re-ingest every populated store regardless of metadata freshness")
     .option("--quiet", "Print only the summary")
     .option("--json", "Output result as JSON")
-    .option("--check", "Report unsynced project-memory changes without ingesting")
+    .option("--check", "Check project-memory freshness offline without testing daemon health")
     .action(runProjectMemorySyncCommand);
 
   memory

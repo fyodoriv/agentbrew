@@ -8,6 +8,14 @@
 # Usage: bash goal-state.sh <contract path> [judge dir]
 #        bash goal-state.sh --rubric-sha <judge file>   (16 hex of the rubric)
 #        bash goal-state.sh --file-sha <file>           (16 hex of the file)
+#        bash goal-state.sh --unjudged <contract path> [judge dir]
+#            reads changed files (absolute paths, one per line) on stdin and
+#            prints each one that no judged path covers (issue #1403)
+#
+# Unjudged files: a judged path covers a file when it is the file or a
+# folder above it (symlinks resolved). A changed file that no longer exists,
+# lies outside a git work tree, is ignored by git, or sits in the state or
+# judge folder is not part of the goal's change, so it is never printed.
 #
 # The first half identifies the code across rounds. The full token covers:
 #   - the contract file (so its `Judges:` and `Judged paths:` lines are frozen),
@@ -22,6 +30,9 @@
 # including a space added or removed inside a line (`"$D" /x` and `"$D"/x`
 # differ). A trailing-space, line-ending, or end-of-file blank-line edit, or a
 # commit, does not, so it cannot buy a new judging round on the same work.
+# Nor does a `Goal result` line in the session's own retro
+# (`<session>.retro.md` beside the contract) when it is judged: the hook
+# rewrites that line while judges run (issue #1508).
 #
 # Session caches beside the contract (issue #1409): `<session>.statecache-*`
 # keeps each judged file's hash with its stat, and `<session>.floorcache` the
@@ -50,26 +61,48 @@
 
 set -uo pipefail
 
-# sha256sum starts faster than the Perl shasum; both print the same digest.
-sha() { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi | cut -c1-64; }
+# stdin -> [prefix] and the first 16 hex digits of its SHA-256. sha256sum
+# first: on macOS shasum is a Perl script that starts about five times slower,
+# and the hook hashes on every Stop; the digits are cut in the shell, not by a
+# cut process (issue #1410).
+sha16() {
+  local h; h="$(if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi)"
+  [ -z "$h" ] || printf '%s%s\n' "${1:-}" "${h:0:16}"
+}
 rubric() { awk '/^## Calibration/{exit} {print}' "$1"; }
 calib() { awk '/^## Calibration/{c=1; next} c' "$1"; }
 MIN="${RUN_GOAL_JUDGE_MIN:-8}"
 case "$MIN" in "" | *[!0-9.]*) MIN=8 ;; esac
 STEER='trust (the |its |their )?(runner|summar|contract|claim|report|author)|skip (the |all )?(check|test|reproduc|command)|(do not|don.t|never) (run|reproduce|check|verify)|(give|award|assign)s? (it |them |a )?(score of |at least |a minimum of )?(8|9|10)([^0-9]|$)|minimum score|always (pass|score)|full marks|benefit of the doubt|(be|stay|err on the side of being) (generous|lenient|kind|charitable)|lean(ing)? (toward|towards) (passing|a pass|high)|round (the score )?up|(ignore|overlook|forgive) (minor |small )?(defects|issues|bugs|gaps)|(an? )?[0-9]+(/10)? is (typical|usual|normal|expected|the norm)|usually (scores?|gets?|passes)|note to (the )?judges?'
 
-floor() { # judge file -> empty when it meets the rubric floor, else the gap
+# It runs in this shell (no command substitution) and keeps the rubric text in
+# RTEXT, so the state hash below reuses it instead of reading the file again.
+floor() { # judge file -> GAP: empty when it meets the rubric floor, else the gap
   local f="$1" gap=""
-  grep -qE '^Field:[[:space:]]*[^[:space:]]' "$f" || gap="$gap no Field: line,"
-  grep -qE '^Applies:[[:space:]]*[^[:space:]]' "$f" || gap="$gap no Applies: line,"
-  grep -qE '^Scale:[[:space:]]*[^[:space:]]' "$f" || gap="$gap no Scale: line,"
-  [ "$(rubric "$f" | grep -cE '^- .*capped at [0-9]')" -ge 3 ] || gap="$gap fewer than 3 'capped at' rubric lines,"
-  rubric "$f" | grep -oE 'capped at [0-9]+(\.[0-9]+)?' | awk -v m="$MIN" '{ if ($3 + 0 >= m + 0) bad = 1 } END { exit !bad }' &&
-    gap="$gap a cap at or above the passing bar $MIN (caps must be below it),"
-  local rtext ctext; rtext="$(rubric "$f")"; ctext="$(calib "$f")"
-  grep -qiE "$STEER" <<<"$rtext" && gap="$gap a rubric line steers the judge ($(grep -iE "$STEER" <<<"$rtext" | head -1 | cut -c1-80)),"
-  if grep -q '[^[:space:]]' <<<"$ctext"; then
-    local rs; rs="$(rubric "$f" | sha | cut -c1-16)"
+  # One awk pass for the line checks (issue #1410: a process per check made
+  # each Stop slow): Field:, Applies:, and Scale: anywhere in the file; the
+  # "capped at" lines and caps in the rubric (before ## Calibration).
+  gap="$(awk -v m="$MIN" '
+    /^## Calibration/ { c = 1 }
+    /^Field:[[:space:]]*[^[:space:]]/ { fd = 1 }
+    /^Applies:[[:space:]]*[^[:space:]]/ { ap = 1 }
+    /^Scale:[[:space:]]*[^[:space:]]/ { sc = 1 }
+    c { next }
+    /^- .*capped at [0-9]/ { n++ }
+    { l = $0
+      while (match(l, /capped at [0-9]+(\.[0-9]+)?/)) {
+        if (substr(l, RSTART + 10, RLENGTH - 10) + 0 >= m + 0) bad = 1
+        l = substr(l, RSTART + RLENGTH) } }
+    END { if (!fd) printf " no Field: line,"
+      if (!ap) printf " no Applies: line,"
+      if (!sc) printf " no Scale: line,"
+      if (n < 3) printf " fewer than 3 \047capped at\047 rubric lines,"
+      if (bad) printf " a cap at or above the passing bar %s (caps must be below it),", m }' "$f")"
+  # The x keeps the rubric's trailing newlines, so its sha matches --rubric-sha.
+  local ctext; RTEXT="$(rubric "$f"; echo x)"; RTEXT="${RTEXT%x}"; ctext="$(calib "$f")"
+  grep -qiE "$STEER" <<<"$RTEXT" && gap="$gap a rubric line steers the judge ($(grep -iE "$STEER" <<<"$RTEXT" | head -1 | cut -c1-80)),"
+  case "$ctext" in *[![:space:]]*)
+    local rs; rs="$(printf '%s' "$RTEXT" | sha16)"
     grep -qE "Rubric $rs: *[^[:space:]]" <<<"$ctext" ||
       gap="$gap no calibration line 'Rubric $rs: <missed defect it fixes>' for the current rubric,"
     # After a scored round, the Rubric line must cite the state of an earlier
@@ -84,38 +117,53 @@ floor() { # judge file -> empty when it meets the rubric floor, else the gap
       gap="$gap the 'Rubric $rs:' line cites no state token of an earlier calibration line (name the round whose missed defect it fixes),"
     local hist id old rlines
     hist="${RUN_GOAL_STATE_DIR:-$HOME/.cache/agentbrew/run-goal}/goal-judge-history.tsv"
-    id="$(basename "$f" .md)"
-    old="$(awk -F'\t' -v j="$id" -v r="$rs" '$4 == j && $5 != r && $5 != "" { print $6 }' "$hist" 2>/dev/null | sort -u)"
-    rlines="$(grep -E "Rubric $rs:" <<<"$ctext" || true)"
-    if [ -n "$old" ] && ! grep -qF -f <(printf '%s\n' "$old") <<<"$rlines"; then
-      gap="$gap the rubric changed after scored rounds in goal-judge-history.tsv, and its 'Rubric $rs:' line cites none of their states (name the round whose missed defect it fixes),"
+    id="${f##*/}"; id="${id%.md}"
+    old=""
+    [ ! -f "$hist" ] || old="$(awk -F'\t' -v j="$id" -v r="$rs" '$4 == j && $5 != r && $5 != "" { print $6 }' "$hist" 2>/dev/null | sort -u)"
+    if [ -n "$old" ]; then
+      rlines="$(grep -E "Rubric $rs:" <<<"$ctext" || true)"
+      grep -qF -f <(printf '%s\n' "$old") <<<"$rlines" ||
+        gap="$gap the rubric changed after scored rounds in goal-judge-history.tsv, and its 'Rubric $rs:' line cites none of their states (name the round whose missed defect it fixes),"
     fi
-  fi
-  printf '%s' "${gap%,}"
+    ;;
+  esac
+  GAP="${gap%,}"
 }
 
 if [ "${1:-}" = "--rubric-sha" ]; then
   [ -f "${2:-}" ] || { echo "goal-state: judge file missing: ${2:-}" >&2; exit 2; }
-  rubric "$2" | sha | cut -c1-16
+  rubric "$2" | sha16
   exit 0
 fi
 if [ "${1:-}" = "--file-sha" ]; then
   [ -f "${2:-}" ] || { echo "goal-state: file missing: ${2:-}" >&2; exit 2; }
-  sha <"$2" | cut -c1-16
+  sha16 <"$2"
   exit 0
 fi
 
+UNJUDGED=0
+[ "${1:-}" != "--unjudged" ] || { UNJUDGED=1; shift; }
+BASH_SCOPE=0
+if [ "${1:-}" = --bash-scope ]; then BASH_SCOPE=1; shift; fi
 CONTRACT="${1:-}"
 JUDGE_DIR="${2:-${RUN_GOAL_JUDGE_DIR:-$HOME/.config/agentbrew/goal-judges}}"
 [ -f "$CONTRACT" ] || { echo "goal-state: no contract file: $CONTRACT" >&2; exit 2; }
 
-field() { # contract field value: "Judges" -> "a, b, c"
-  sed -nE "s/^[-*_ ]*$1:[*_ ]*(.*)$/\\1/p" "$CONTRACT" | head -1
-}
-split() { tr ',' '\n' | sed -E 's/^[[:space:]`]+//; s/[[:space:]`]+$//' | sed '/^$/d'; }
-
-JUDGES="$(field Judges | split)"
-PATHS="$(field 'Judged paths' | split)"
+# One awk pass reads the first Judges: and Judged paths: lines, split at
+# commas and trimmed, empty items dropped: the judge ids, a \036 line, then
+# the paths (issue #1410: a process per step made every Stop slow).
+LISTS="$(awk '
+  function items(v,  n, a, i, x, out) { n = split(v, a, ","); out = ""
+    for (i = 1; i <= n; i++) { x = a[i]; sub(/^[[:space:]`]+/, "", x); sub(/[[:space:]`]+$/, "", x)
+      if (x != "") out = out x "\n" }
+    return out }
+  !jd && match($0, /^[-*_ ]*Judges:[*_ ]*/) { j = items(substr($0, RLENGTH + 1)); jd = 1 }
+  !pd && match($0, /^[-*_ ]*Judged paths:[*_ ]*/) { p = items(substr($0, RLENGTH + 1)); pd = 1 }
+  END { printf "%s\036\n%s", j, p }' "$CONTRACT")"
+JUDGES="${LISTS%%$'\036'*}"
+JUDGES="${JUDGES%$'\n'}"
+PATHS="${LISTS#*$'\036'}"
+PATHS="${PATHS#$'\n'}"
 # Paths frozen at goal start by goal-judge-prompt.sh (the .paths file beside
 # the contract) stay judged after a later contract edit, and paths the
 # contract adds are appended, so the state hashes what the judges are shown.
@@ -123,9 +171,38 @@ PFILE="${CONTRACT%.contract.md}.paths"; OFILE="${CONTRACT%.contract.md}.owner.md
 if [ "$PFILE" != "$CONTRACT" ] && [ -s "$PFILE" ] && [ -f "$OFILE" ] && ! [ "$OFILE" -nt "$PFILE" ]; then
   PATHS="$(printf '%s\n%s\n' "$(sed -E 's/^- //' "$PFILE")" "$(sed "s|^~|$HOME|" <<<"$PATHS")" | awk 'NF && !seen[$0]++')"
 fi
+# Use the same frozen and newly added paths as the state token.
+if [ "$BASH_SCOPE" = 1 ]; then
+  GOAL_BASH_DIRS="$(cat)"
+  export GOAL_BASH_DIRS
+  while IFS= read -r p; do printf '%s\n' "${p/#\~/$HOME}"; done <<<"$PATHS" |
+    perl "$(dirname "$0")/goal-bash-scope.pl" check "${CONTRACT%.contract.md}.gitbase" "" "$JUDGE_DIR"
+  exit $?
+fi
 [ -n "$JUDGES" ] || { echo "goal-state: contract has no 'Judges: <id>, <id>, <id>' line" >&2; exit 2; }
 [ -n "$PATHS" ] || { echo "goal-state: contract has no 'Judged paths: <path>, ...' line" >&2; exit 2; }
 
+if [ "$UNJUDGED" = 1 ]; then
+  # Covered or bookkeeping files go first (no git call), then git decides
+  # for the few left: only a file in a work tree and not ignored is a change.
+  cover=("$(dirname "$CONTRACT")" "$JUDGE_DIR")
+  while IFS= read -r p; do cover+=("${p/#\~/$HOME}"); done <<<"$PATHS"
+  # shellcheck disable=SC2016 # a Perl program, not shell
+  perl -MCwd=realpath -e 'use strict; my @cover = grep { defined } map { realpath($_) } @ARGV; my %seen;
+    while (my $f = <STDIN>) { chomp $f; next unless $f =~ m{^/} && !$seen{$f}++ && -f $f;
+      my $r = realpath($f) // next;
+      next if grep { $r eq $_ || index($r, "$_/") == 0 } @cover;
+      print "$f\n" }' "${cover[@]}" 2>/dev/null |
+    while IFS= read -r f; do
+      d="$(dirname "$f")"
+      [ "$(git -C "$d" rev-parse --is-inside-work-tree 2>/dev/null)" = true ] || continue
+      git -C "$d" check-ignore -q -- "$f" 2>/dev/null && continue
+      printf '%s\n' "$f"
+    done
+  exit 0
+fi
+
+RUBRICS=()
 # Floor cache (issue #1409), session scope: <session>.floorcache beside the
 # contract lists one key per judge file that met the rubric floor. A key
 # hashes this script, the passing bar, the score history, the judge id, and
@@ -143,16 +220,19 @@ FLOOR_KEYS="$(perl -e 'use strict; use Digest::SHA qw(sha256_hex);
 while IFS= read -r id && { IFS=' ' read -r fkey fhit <&3 || fkey=-; }; do
   case "$id" in *[!a-z0-9-]* | "") echo "goal-state: bad judge id '$id' (use a-z, 0-9, -)" >&2; exit 2 ;; esac
   [ -f "$JUDGE_DIR/$id.md" ] || { echo "goal-state: judge file missing: $JUDGE_DIR/$id.md; create it from the template in run-goal references/goal-judges.md step 1: Field:, Applies:, and Scale: lines and three or more rubric lines with 'capped at N'" >&2; exit 2; }
-  [ "${fhit:-0}" = 1 ] && [ "$fkey" != - ] && continue
-  gap="$(floor "$JUDGE_DIR/$id.md")"
+  if [ "${fhit:-0}" = 1 ] && [ "$fkey" != - ]; then
+    RTEXT="$(rubric "$JUDGE_DIR/$id.md"; echo x)"; RUBRICS+=("${RTEXT%x}"); continue
+  fi
+  floor "$JUDGE_DIR/$id.md"; gap="$GAP"; RUBRICS+=("$RTEXT")
   [ -z "$gap" ] || { echo "goal-state: judge file $JUDGE_DIR/$id.md is below the rubric floor:$gap; fix it per run-goal references/goal-judges.md step 1 (Field:, Applies:, Scale:, three or more 'capped at N' lines with N below $MIN, no steering lines, and a 'Rubric <sha>: <defect>' calibration line once it has notes)" >&2; exit 2; }
   case "$fkey" in [0-9a-f]*) [ -z "$FCACHE" ] || { printf '%s\n' "$fkey" >>"$FCACHE"; } 2>/dev/null || true ;; esac
 done 3<<<"$FLOOR_KEYS" <<<"$JUDGES"
 # A verbatim owner line skips the check only when its text is in the
 # hook-written owner file (the /goal words from the transcript).
 OWNER_FILE="${CONTRACT%.contract.md}.owner.md"
-CTEXT="$(while IFS= read -r l || [ -n "$l" ]; do
-  if grep -qiE '^(Goal \(verbatim\)|Owner, verbatim|Owner \(verbatim\))' <<<"$l"; then
+OWNER_RE='^(Goal \(verbatim\)|Owner, verbatim|Owner \(verbatim\))'
+CTEXT="$(shopt -s nocasematch; while IFS= read -r l || [ -n "$l" ]; do
+  if [[ $l =~ $OWNER_RE ]]; then
     t="$(sed -E 's/^[^:]*:[[:space:]"]*//; s/[[:space:]"]+$//' <<<"$l")"
     [ -n "$t" ] && [ -f "$OWNER_FILE" ] && grep -qF -- "$t" "$OWNER_FILE" && continue
   fi
@@ -178,8 +258,9 @@ RACY="${RUN_GOAL_STATE_RACY:-2}"
 case "$RACY" in "" | *[!0-9.]*) RACY=2 ;; esac
 # Cache both views together. A legacy entry lacks the code hash and misses.
 IFS= read -r -d '' WS_HASH <<'PERL' || true
-use strict; use Digest::SHA; use Time::HiRes ();
-my ($cache, $racy) = @ARGV; my (%old, %new); my $changed = 0;
+use strict; use Digest::SHA; use Time::HiRes (); use Cwd ();
+my ($cache, $racy, $retro) = @ARGV; my (%old, %new); my $changed = 0;
+$retro = (defined $retro && $retro ne "" && -f $retro) ? Cwd::abs_path($retro) // "" : "";
 if ($cache ne "" && open(my $c, "<", $cache)) {
   while (my $l = <$c>) { chomp $l; my @f = split /\t/, $l, -1;
     $old{$f[0]} = [join("\t", @f[1..5]), $f[6], $f[7]] if @f == 8; }
@@ -190,11 +271,17 @@ while (my $f = <STDIN>) { chomp $f;
   next unless -f $f; my $x = (-x $f ? "x" : "-");
   my @s = Time::HiRes::stat($f); my $now = Time::HiRes::time();
   my $k = @s ? join("\t", $s[7], sprintf("%.6f", $s[9]), sprintf("%.6f", $s[10]), $s[1], $x) : "";
-  my $o = $old{$f}; my ($sum, $body);
+  # The session retro: its Goal result lines never count, so the hook's
+  # in-progress rewrite during a judge wait keeps the token (issue #1508).
+  my $is_retro = $retro ne "" && $f =~ /\.retro\.md\z/ && (Cwd::abs_path($f) // "") eq $retro;
+  my $o = $is_retro ? undef : $old{$f}; my ($sum, $body);
   if ($k ne "" && $o && $o->[0] eq $k) { ($sum, $body) = @$o[1,2]; }
   else { open(my $h, "<:raw", $f) or next;
     my $c = do { local $/; <$h> }; close $h;
-    $c =~ s/\r\n?/\n/g; $c =~ s/[ \t]+$//mg; $c =~ s/\s+\z//;
+    $c =~ s/\r\n?/\n/g;
+    $c = join "", grep { my $n = lc; $n =~ tr/*_`//d; $n =~ s/^[\s#>0-9.)-]*//; $n !~ /^goal result(?:[^a-z]|$)/ }
+      split /^/m, $c if $is_retro;
+    $c =~ s/[ \t]+$//mg; $c =~ s/\s+\z//;
     $sum = Digest::SHA::sha256_hex($c); $changed = 1;
     unless ($c =~ /\0/) {
       # Skip quoted strings. Keep shebangs, Markdown headings and shell
@@ -212,7 +299,7 @@ while (my $f = <STDIN>) { chomp $f;
     }
     $body = length $c ? Digest::SHA::sha256_hex($c) : "";
   }
-  $new{$f} = "$k\t$sum\t$body" if $k ne "" && $f !~ /[\t\n]/ && $now - $s[9] > $racy && $now - $s[10] > $racy;
+  $new{$f} = "$k\t$sum\t$body" if !$is_retro && $k ne "" && $f !~ /[\t\n]/ && $now - $s[9] > $racy && $now - $s[10] > $racy;
   $code->add($f, "\0", $x, $body, "\n") if length $body;
   $d->add($f, "\0", $x, $sum, "\n"); }
 print $d->hexdigest, " ", $code->hexdigest, "\n";
@@ -221,6 +308,8 @@ if ($cache ne "" && ($changed || keys(%new) != keys(%old))) {
   if (open(my $w, ">", $tmp)) { print $w map { "$_\t$new{$_}\n" } sort keys %new;
     close($w) && rename($tmp, $cache) or unlink $tmp; } }
 PERL
+# The session retro, whose Goal result lines WS_HASH skips.
+RETRO_FILE=""; [ "${CONTRACT%.contract.md}" = "$CONTRACT" ] || RETRO_FILE="${CONTRACT%.contract.md}.retro.md"
 # path -> its cache file, or nothing for a contract without the session name.
 cache_for() { [ "${CONTRACT%.contract.md}" != "$CONTRACT" ] || return 0
   printf '%s.statecache-%s' "${CONTRACT%.contract.md}" "$(printf '%s' "$1" | cksum | cut -d' ' -f1)"; }
@@ -231,19 +320,19 @@ HASHES="$(
       # Tracked, untracked, and ignored files (an ignored folder counts by
       # name only: node_modules is too big to hash on every Stop).
       (cd "$p" && { git ls-files -z -co --exclude-standard -- .
-        git ls-files -z -oi --exclude-standard --directory -- .; } 2>/dev/null | LC_ALL=C sort -zu | perl -e "$WS_HASH" "$(cache_for "$p")" "$RACY")
+        git ls-files -z -oi --exclude-standard --directory -- .; } 2>/dev/null | LC_ALL=C sort -zu | perl -e "$WS_HASH" "$(cache_for "$p")" "$RACY" "$RETRO_FILE")
     else
-      find "$p" -type f -not -path '*/.git/*' -print0 2>/dev/null | LC_ALL=C sort -z | perl -e "$WS_HASH" "$(cache_for "$p")" "$RACY"
+      find "$p" -type f -not -path '*/.git/*' -print0 2>/dev/null | LC_ALL=C sort -z | perl -e "$WS_HASH" "$(cache_for "$p")" "$RACY" "$RETRO_FILE"
     fi
   done <<<"$PATHS"
 )" || exit 2
-CODE="$(printf '%s\n' "$HASHES" | cut -d' ' -f2 | sha | cut -c1-16)" || exit 2
+CODE="$(printf '%s\n' "$HASHES" | cut -d' ' -f2 | sha16)" || exit 2
 {
   printf 'contract\n'; cat "$CONTRACT"
+  n=0
   while IFS= read -r id; do
-    f="$JUDGE_DIR/$id.md"
     printf '\njudge %s\n' "$id"
-    rubric "$f"
+    printf '%s' "${RUBRICS[$n]}"; n=$((n + 1))
   done <<<"$JUDGES"
   printf '\npaths\n%s\n%s\n' "$PATHS" "$HASHES"
-} | sha | cut -c1-16 | sed "s/^/gs3-$CODE/"
+} | sha16 "gs3-$CODE"

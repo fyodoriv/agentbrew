@@ -9,6 +9,97 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `agentbrew sync` no longer skips memory when `~/.env` or
+  `~/.mcp-memory/.env` exists and the memory job is already loaded, matches
+  its plist and is current. Sync leaves that job as it is. When a rewrite is
+  needed, the message now names the dotenv file (never its contents) and the
+  next step: run `agentbrew memory doctor`, and copy the file before you
+  remove it (#2369).
+
+- `agentbrew memory doctor` now says why `bootstrap_profile` fails. Upstream
+  hides a failed profile build behind "No data available yet." and logs the
+  real error, so doctor prints the newest `Error in get_bootstrap_profile`
+  line from the memory job's log. One stored record with a text `confidence`
+  value, which upstream cannot format, fails the whole profile. Doctor names
+  that cause. After an upgrade restart, sync asks for a profile once and
+  prints one warning if none comes. It keeps the upgraded job and does not
+  fail (#2464).
+
+- New `agentbrew memory repair-confidence` finds records whose `confidence` is
+  text and lists their ids, never their content. `--apply` writes a verified
+  backup, then stores numbers from 0 to 1 held as text as numbers and leaves
+  other text as it is (#2464).
+
+- `agentbrew sync` no longer skips memory when your shell sets `VIRTUAL_ENV`,
+  `PYTHONPATH` or another Python or database variable (for example under
+  `uv run`). Only a variable that launchd itself holds blocks memory sync, and
+  the message now names it and gives the fix: `launchctl unsetenv NAME`. The
+  `memory` and `uvx` commands that agentbrew starts run without those
+  variables, as the memory job does (#2465).
+
+- `agentbrew sync` no longer skips memory for good when the memory job was
+  written by an older agentbrew. A plist that only lacks newer `uvx` arguments
+  (such as `--with tokenizers==...`) or newer `MCP_*` environment keys, and has
+  the same label, paths, program and package pin, now counts as an older
+  shape. With a fresh verified backup, sync saves the old plist, rewrites it,
+  restarts the job and checks that it answers `tools/list`. If that check
+  fails, sync restores the old plist, restarts it and says why. Without a
+  backup, or for any other difference, the block stays and names the reason
+  (#2458).
+
+- A launchd property agentbrew does not know, such as the `managed LWCR` and
+  `has LWCR` words newer macOS adds, no longer skips memory sync. The loaded
+  job must still list `keepalive` and `runatload`, and its arguments, paths,
+  runtime, HOME and environment must match the saved plist. When one does not,
+  `Memory sync skipped` names that field and the `launchctl print` command to
+  see the job (#2453).
+
+- A command whose frontmatter one agent cannot convert (for example
+  `argument-hint: [a] [b]` for Codex) now skips only that command for that
+  agent. Other commands and agents still sync, the manifest is saved, and
+  `sync` exits 1 with an error that names the source file (#1925).
+
+- `sync --pull` now saves a rollback snapshot of agent configs before it
+  deploys, as a plain sync does. Before, `sync --rollback` after a pull
+  restored an older snapshot and lost edits made in between. `--pull
+  --dry-run` still takes none (#1916).
+
+- Sync no longer deletes your text when a start marker has no end marker
+  in a rules or instructions file (for example after you delete the
+  `<!-- agentbrew:end -->` line by hand). It leaves the file unchanged and
+  reports an error with the file path and line (#1906).
+
+- A slow `launchctl` or `plutil` check no longer blocks the memory
+  LaunchAgent with a "protected backup" reason. A check that times out runs
+  once more with a 3x limit. A second timeout reports `launchctl timed out
+  after 15 s`. A memory sync failure is now a sync error, also with
+  `--quiet` (#2020).
+
+- `selectors-pure` now checks `userSelectors.ts` and `*.selectors.js`
+  files, and blocks `new Date()` and `performance.now()`. It no longer
+  blocks test files under `__tests__/` or a state key named `fetch`
+  (`state.requests.fetch.status`); only a `fetch(` call counts (#1976).
+
+- `code-no-timestamps` now blocks a date anywhere in a comment, such as
+  `// Last updated <date>`, `//<date> quick fix` and a trailing
+  `// As of <date>`. A date in a URL, path or version string stays
+  allowed (#1972).
+
+- `code-no-timestamps` no longer blocks test files, fixtures, `.mdx` or
+  `.rst` files, or an Edit that only keeps a dated comment from
+  `old_string`. A new dated comment in source code still blocks (#1971).
+
+- `agentbrew memory maintain --json` now exits 1 when it prints
+  `"ok": false`, as the plain form already did. `agentbrew memory backup` now
+  checks its backup: when verification fails, it names the file and exits 1.
+  Its JSON output gains an `ok` field. A scheduler or agent that reads the
+  exit code no longer records these failures as success (#2016).
+
+- A skill first used after a native goal ends no longer blocks Stop up to
+  three times. `goal-retro-before-stop` now reads the host's `goal_status`
+  row: skills first used after a `met` or `failed` row need no retro line,
+  and skills used before it still do (#2120).
+
 - Follow-up edits after a met `/goal` no longer block Stop five times or
   rewrite the retro to "partly met". `goal-judges-before-stop` now reads the
   host's `goal_status` row: after a `met` or `failed` row, it checks the
@@ -57,6 +148,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `gh-pr-body-file-shared-tmp`, an opt-in PreToolUse hook for Claude Code and
+  Codex. It blocks a `gh pr create` or `gh pr edit` that reads its body from
+  a fixed name in a temp folder every session shares, such as
+  `$TMPDIR/pr-body.md`: another session can overwrite that file. The block
+  names `mktemp` and the session scratchpad (#2006).
+- `review-ask-reminder`, an opt-in PostToolUse hook for Claude Code. After a
+  plain `gh pr edit <n> --add-reviewer <login>` call, it reminds the agent to
+  check the request and draft the chat review ask. It never sends a message
+  (#822, #2052).
 - Automatic releases: after every check on `main` passes, the `Release on need`
   workflow tags and releases `main` when a `feat`, `fix`, `perf` or breaking
   commit landed since the last tag. It attaches the package build and the

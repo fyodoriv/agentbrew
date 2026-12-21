@@ -12,41 +12,45 @@
 agentbrew sync --rollback        # restore every agent's config from the pre-sync snapshot
 ```
 
-## The guarantee
+## How it works
 
-Every `agentbrew sync` creates a timestamped snapshot of every agent config file it is about to write — *before* it writes anything. If something goes wrong, `sync --rollback` restores the previous state. No user action is unrecoverable.
+A real sync, `sync --pull` included, saves existing agent config files before
+it runs the deployment modules. This includes configs outside your home
+directory set through `CLAUDE_CONFIG_DIR` or `XDG_CONFIG_HOME`. `--dry-run`
+saves no snapshot. Use `agentbrew sync --rollback` to restore the latest
+snapshot after a bad deployment.
 
-This exists because the tool touches many config files across many agents in one command, and mistakes happen — a bad Agentfile, a misconfigured MCP server, an agent that changed its format, or a bug in agentbrew itself. Without a one-command undo, users couldn't trust the tool.
+### Files in a snapshot
 
-Rollback is an [essential capability](../VISION.md#the-essential-core). It is never removed, never gated behind a flag, and never requires the user to have planned for it.
+| Files | Examples |
+|------|----------|
+| MCP, hook, model, and MCP permission settings | `~/.kiro/settings/mcp.json`, `~/.claude/settings.json`, `~/.codex/config.toml`, `~/.codex/hooks.json` |
+| Rules and instructions | `~/.claude/CLAUDE.md`, `~/.config/agentbrew/AGENTS.md` |
+| Commands in each agent's format | `~/.claude/commands/review__deep.md`, `~/.gemini/commands/review.toml` |
+| Agent definitions in each agent's format | `~/.claude/agents/reviewer.md`, `~/.codex/agents/reviewer.toml` |
 
-## What gets restored
+Snapshots that contain only home config files mirror home-relative paths in
+`~/.config/agentbrew/backups/config-snapshot-<timestamp>-<id>-tree/`.
+Snapshots with external config files use a `-split` directory in the same
+location. The `home/` subtree holds home-relative paths. The `external/`
+subtree mirrors absolute paths from the filesystem root.
+Rollback also reads older flat snapshots. Their filename encoding could
+lose literal double underscores when the snapshot was created.
 
-The snapshot captures every file agentbrew is about to touch in a given sync:
+### Scope
 
-| Path | Restored? | Notes |
-|------|-----------|-------|
-| `~/.kiro/settings/mcp.json`, `~/.claude/*.json`, `~/.codex/config.toml`, etc. | Yes | Every MCP config file for every detected agent |
-| `~/.claude/CLAUDE.md`, agent instruction files | Yes | Rules + instructions files |
-| `~/.config/agentbrew/commands/`, `~/.claude/commands/`, `~/.gemini/commands/` | Yes | Command directories |
-| `~/.config/agentbrew/agents/`, per-agent agent-definition dirs | Yes | Agent persona files |
-| Symlinks in `~/.*/skills/` directories | Yes | Skill symlinks — their targets (the source repos) are untouched |
-
-The snapshot lives at `~/.config/agentbrew/backups/<timestamp>/` with the original directory structure mirrored inside. You can inspect a snapshot manually if you want to see what the rollback will do before running it.
-
-## What does not get rolled back
-
-- **`state.yaml`** — agentbrew's own state file is not snapshotted by `sync --rollback`. The rollback restores the *deployed* state on disk, not the *declared* state. If `state.yaml` had a bad entry that caused the bad sync, rolling back the deployed files will get silently re-broken on the next `agentbrew sync`. Fix the state (or the Agentfile that populated it) before running sync again.
-- **Source repos cached under `~/.cache/agentbrew/`** — these are downloaded content, not user-modifiable, and can always be re-fetched.
-- **Files agentbrew didn't touch this sync** — the snapshot is scoped to the files the sync was about to change. Untouched files stay as they are.
-
-For `state.yaml` rollback, there's a separate path — the hidden `agentbrew sync --rollback` command restores the last state backup. See `agentbrew sync --rollback --help`. The two rollbacks solve different problems, which is why they're distinct.
+Rollback copies files back from the snapshot. It leaves files created after
+the snapshot, skill links, downloaded sources, and `state.yaml` in place.
+Run rollback with the same config directory overrides you used for sync.
+Rollback skips external files whose saved paths no longer match a config
+target or whose paths redirect through a link within the configured directory.
+It reports an incomplete restore if it skips a file.
+If your Agentfile or agentbrew state caused the problem, fix it before you
+sync again.
 
 ## Snapshot retention
 
 AgentBrew keeps the last **10 sync snapshots** by default. Older ones are pruned automatically. 10 is enough to recover from "I ran sync three times today and the one before the last one was fine" without consuming unbounded disk space.
-
-Each snapshot is small — a few kilobytes per agent config file. Total footprint on a well-populated machine is under 1 MB. You don't need to manage it.
 
 ## When to use rollback
 
@@ -63,20 +67,13 @@ Each snapshot is small — a few kilobytes per agent config file. Total footprin
 ```
 $ agentbrew sync --rollback
 
-Restoring agent configs from: ~/.config/agentbrew/backups/2026-04-19T18-30-22Z/
-
-  ✓ kiro           (~/.kiro/settings/mcp.json)
-  ✓ claude-code    (~/.claude/CLAUDE.md)
-  ✓ claude-code    (~/.claude/commands/)
-  ✓ codex          (~/.codex/config.toml)
-
-Restored <count> file(s) across <count> agent(s).
-
-  Agent configs are back to the state before the last sync.
-  state.yaml is unchanged — run `agentbrew sync` again after fixing the root cause.
+✓ Restored 3 config files from snapshot 2026-04-19 18:30:22
+  Run `agentbrew sync` if you want to re-deploy current state.
 ```
 
-Exit code 0 on success, 1 if the snapshot is missing or unreadable.
+Rollback exits 0 when it restores every file in the snapshot. It exits 1
+when there is no snapshot, the snapshot cannot be read, or a file fails
+to restore.
 
 ## Recovery workflow
 
@@ -93,7 +90,7 @@ agentbrew status
 # 4. Figure out what caused the problem
 agentbrew status --verbose              # is any MCP config suspect?
 agentbrew lint                          # is the Agentfile or state.yaml malformed?
-cat ~/.config/agentbrew/backups/<latest>/.kiro/settings/mcp.json  # what did sync have?
+ls ~/.config/agentbrew/backups/<latest>  # inspect the saved layout
 tail -n 20 ~/.local/share/agentbrew/logs/auto-sync.log  # recent sync history (auto-sync runs)
 
 # 5. Fix the root cause — edit state.yaml, correct the Agentfile, remove a
@@ -106,7 +103,7 @@ Rollback is cheap. Use it as a diagnostic tool, not just an emergency lever.
 
 ## What if rollback itself fails?
 
-If `~/.config/agentbrew/backups/` is corrupted, empty, or deleted, rollback can't restore what isn't there — the command prints an error with the missing path and exits 1.
+If `~/.config/agentbrew/backups/` is corrupted, empty, or deleted, rollback prints an error and exits 1.
 
 In that case, your recovery path is the declarative state:
 

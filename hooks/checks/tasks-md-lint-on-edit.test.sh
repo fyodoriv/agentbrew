@@ -46,7 +46,11 @@ run_case() {
     '{hook_event_name:"PostToolUse",tool_name:$tool,cwd:$cwd,tool_input:{file_path:$file}}')
   output=$(env -u DOTFILES_DIR -u DOTFILES_JQ HOME="$fixture_home" PATH="$fixture_path" \
     HOOK_DECISIONS_LOG="$fixture/decisions.jsonl" \
-    /bin/bash "$script" <<<"$payload" 2>&1) || rc=$?
+    /bin/bash "$script" <<<"$payload" 2>"$fixture/err") || rc=$?
+  if [[ "$expected" == 0 && -n "$message" ]]; then
+    jq -se --arg event PostToolUse -f "${script%/*}/../../scripts/assert-warning-context.jq" <<<"$output" >/dev/null || exit 1
+  fi
+  output+="$(cat "$fixture/err")"
   if [[ "$rc" != "$expected" || "$output" == *synthetic-private-marker* ]]; then
     printf '%s\n' "$label: expected exit $expected with no marker, received $rc" >&2
     exit 1
@@ -64,6 +68,7 @@ write_tasks valid
 run_case "Valid root edit" Edit "$project/TASKS.md" "$fixture_path" 0
 write_tasks invalid
 cp "$project/TASKS.md" "$fixture/expected.md"
+HOOK_BYPASS_TASKS_MD_LINT_ON_EDIT=1 run_case "Bypassed invalid edit" Write TASKS.md "$fixture_path" 0
 run_case "Missing required field" Write TASKS.md "$fixture_path" 2 "Run tasks-lint --require-prereg TASKS.md"
 cmp "$fixture/expected.md" "$project/TASKS.md"
 run_case "Unrelated file" Edit "$project/README.md" "$fixture_path" 0

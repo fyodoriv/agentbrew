@@ -67,15 +67,15 @@ agentbrew auto-sync uninstall   # disable background repair
 
 Sync changes only agents agentbrew manages (detected). For an agent it does not manage, such as VS Code Copilot without `~/.copilot`, `agentbrew status` prints an `Outdated pin` line with the exact one-line edit, and `status --json` lists it under `unmanagedOutdatedPins`; neither counts as drift.
 
-Every `agentbrew sync` sweeps each agent's JSON MCP config — the global block
-and every per-project block, including Claude Code's `projects.<path>.mcpServers`
-overrides — and applies three idempotent repairs:
+Post-sync endpoint repair checks each agent's JSON MCP config. It checks the
+global block and every per-project block, including Claude Code's
+`projects.<path>.mcpServers` overrides.
 
 | Repair | What it fixes |
 |--------|---------------|
-| Prune unresolvable command | An entry whose absolute command or script path no longer exists, typically a deleted checkout. Servers agentbrew state owns are never pruned this way. |
+| Check command and script paths | Reports and keeps user entries with missing absolute or home-relative paths. With pruning enabled, removes a broken entry for a previously managed server that has left state. Regular sync updates entries defined in state. |
 | Inject corporate CA | A server launched through `uv`, `uvx`, `pipx`, or `pip`, or proxied by `mcpm`, behind a TLS-inspecting proxy. Adds `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, and `UV_NATIVE_TLS=1`. Node runners are unaffected. |
-| Withdraw quarantined | An endpoint marked unusable in state — see below. |
+| Withdraw quarantined | With pruning enabled, withdraws an endpoint marked unusable in state. |
 
 Set `AGENTBREW_CA_BUNDLE` to override CA discovery. The probe additionally
 installs the same bundle into its own process at runtime, so a remote HTTPS MCP
@@ -84,8 +84,9 @@ is not reported as an outage just because Node ignores the system keychain.
 ### Remote HTTPS MCPs bypass mcpm
 
 A server whose `url` is HTTPS on a non-loopback host is written natively into
-every client's config, including the mcpm-managed intersection clients, and any
-leftover `mcpm_<name>` wrapper is removed. Two reasons, either sufficient:
+every client's config, including the mcpm-managed intersection clients. With
+pruning enabled, sync also removes leftover managed `mcpm_<name>` wrappers.
+Two reasons, either sufficient:
 
 - **OAuth belongs to the client.** Remote MCPs such as Figma authenticate per
   client and keep the token in that client's own credential store. mcpm cannot

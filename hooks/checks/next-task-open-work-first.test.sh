@@ -54,7 +54,7 @@ check "other prompt stays silent" "fix the next-task docs" "$FIXTURE_ROOT/busy" 
 check "skill not installed stays silent" "/next-task" "$FIXTURE_ROOT/busy" 0 "$NOT_INSTALLED"
 check "not a git checkout stays silent" "/next-task" "$FIXTURE_ROOT" 0
 out="$(printf '{"prompt":"/next-task","cwd":"%s"}' "$FIXTURE_ROOT/busy" | HOOK_BYPASS_NEXT_TASK_OPEN_WORK_FIRST=1 WRAP_UP_SKILL_DIR="$SKILL" bash "$SCRIPT" 2>/dev/null)"
-if [ "$?" = 0 ] && ! printf '%s' "$out" | grep -q additionalContext; then PASS=$((PASS + 1)); else
+if [ "$?" = 0 ] && ! grep -q additionalContext <<<"$out"; then PASS=$((PASS + 1)); else
   FAIL=$((FAIL + 1)); FAIL_DETAILS+=("bypass: expected silence"); fi
 
 echo ""

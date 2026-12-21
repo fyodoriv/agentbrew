@@ -52,6 +52,10 @@ printf '## Summary\nWhy.\n\n## Docs\n- AGENTS.md: new gotcha\n' > "$BODY_FILE"
 assert_exit_code "Test 10 (--body-file with ## Docs)" 0 "$(run_hook "$(body_file_input "$BODY_FILE")")"
 printf '## Summary\nWhy.\n' > "$BODY_FILE"
 assert_exit_code "Test 11 (--body-file without docs blocks)" 2 "$(run_hook "$(body_file_input "$BODY_FILE")")"
+printf '%s\n' '## Summary' 'Read `C:\config`.' '## Docs' 'Updated.' > "$BODY_FILE"
+assert_exit_code "body file keeps Docs after a Windows path" 0 "$(run_hook "$(body_file_input "$BODY_FILE")")"
+printf '%s\n' '## Summary' 'Literal text: \n## Docs' > "$BODY_FILE"
+assert_exit_code "body file needs a real Docs heading" 2 "$(run_hook "$(body_file_input "$BODY_FILE")")"
 rm -f "$BODY_FILE"
 body_dir="$(mktemp -d)"
 trap 'rm -rf "$body_dir"' EXIT
@@ -86,6 +90,49 @@ assert_exit_code "Test 14 (gh pr create inside echoed JSON passes)" 0 "$(run_hoo
 assert_exit_code "Test 15 (gh pr create inside a python string passes)" 0 "$(run_hook "$(heredoc_input $'python3 - <<\'PY\'\ns = \'gh pr create --body x\'\nPY')")"
 assert_exit_code "Test 16 (after && with an env prefix still blocks)" 2 "$(run_hook "$(heredoc_input 'cd repo && GH_HOST=github.com gh pr create --body "## Summary"')")"
 assert_exit_code "Test 17 (inside \$( ) still blocks)" 2 "$(run_hook "$(heredoc_input 'url=$(gh pr create --body "## Summary")')")"
+
+assert_exit_code "script heredoc is data" 0 "$(run_hook "$(heredoc_input $'cat > release.sh <<\'EOF\'\ngh pr create --body "hi"\nEOF')")"
+assert_exit_code "stdin PR example is data" 0 "$(run_hook "$(heredoc_input $'gh pr create --body-file - <<\'EOF\'\n## Summary\nFix the retry loop because requests time out.\ngh pr create --body "hi"\n## Docs\nUpdated.\nEOF')")"
+assert_exit_code "stdin PR without Docs blocks" 2 "$(run_hook "$(heredoc_input $'gh pr edit 1 --body-file=- <<-"END"\n\t## Summary\n\tMissing section.\n\tEND')")"
+assert_exit_code "real PR after script still blocks" 2 "$(run_hook "$(heredoc_input $'cat <<EOF\n## Docs\nEOF\ngh pr create --body "hi"')")"
+assert_exit_code "script cannot override real body" 0 "$(run_hook "$(heredoc_input $'cat <<EOF\ngh pr create --body "hi"\nEOF\ngh pr create --body "## Docs"')")"
+assert_exit_code "unrelated heredoc cannot supply Docs" 2 "$(run_hook "$(heredoc_input $'cat <<EOF\n## Docs\nEOF\ngh pr create --body-file - <<PR\n## Summary\nPR')")"
+
+assert_exit_code "cat body example is data" 0 "$(run_hook "$(heredoc_input $'gh pr create --body "$(cat <<EOF\n## Docs\ngh pr create --body "hi"\nEOF\n)"')")"
+assert_exit_code "flag after redirect still checks stdin" 2 "$(run_hook "$(heredoc_input $'gh pr create <<PR --body-file "-"\n## Summary\nPR')")"
+
+# Global flags between gh and pr do not hide the PR command (#2381).
+assert_exit_code "gh -R before pr without Docs blocks" 2 "$(run_hook "$(heredoc_input 'gh -R o/r pr create --body "## Summary"')")"
+assert_exit_code "gh --repo= before pr without Docs blocks" 2 "$(run_hook "$(heredoc_input 'gh --repo=o/r pr edit 1 --body "## Summary"')")"
+assert_exit_code "gh --repo before pr with stdin body blocks" 2 "$(run_hook "$(heredoc_input $'gh --repo o/r pr create --body-file - <<\'EOF\'\n## Summary\nNo docs.\nEOF')")"
+assert_exit_code "gh pr -R between pr and create blocks" 2 "$(run_hook "$(heredoc_input 'gh pr -R o/r create --body "## Summary"')")"
+
+check_file_heredoc() {
+  local input
+  input="$(jq -nc --arg cwd "$body_dir" --arg cmd "$3" \
+    '{hook_event_name:"PreToolUse",tool_name:"Bash",cwd:$cwd,tool_input:{command:$cmd}}')"
+  assert_exit_code "$1" "$2" "$(run_hook "$input")"
+}
+
+check_file_heredoc "same-command write replaces stale body without Docs" 0 \
+  $'cat > nodocs.md <<\'EOF\'\n## Docs\nUpdated.\nEOF\ngh pr create --body-file nodocs.md'
+check_file_heredoc "same-command write supplies body before file exists" 2 \
+  $'cat > new.md <<EOF && gh pr create --body-file=new.md\n## Summary\nMissing section.\nEOF'
+check_file_heredoc "same-command write replaces stale body with Docs" 2 \
+  $'cat <<-"EOF" > "./body.md"\n\t## Summary\n\tEOF\ngh pr edit 1 --body-file=\'body.md\''
+check_file_heredoc "quoted path with spaces and absolute read" 2 \
+  $'cat > "new body.md" <<\'EOF\'\n## Summary\nEOF\n'"gh pr create --body-file \"$body_dir/new body.md\""
+check_file_heredoc "unrelated write leaves the body file in use" 2 \
+  $'cat > other.md <<EOF\n## Docs\nEOF\ngh pr create --body-file nodocs.md'
+check_file_heredoc "later write leaves the body file in use" 2 \
+  $'gh pr create --body-file nodocs.md\ncat > nodocs.md <<EOF\n## Docs\nEOF'
+check_file_heredoc "last matching write supplies the body" 2 \
+  $'cat > body.md <<EOF\n## Docs\nEOF\ncat > body.md <<EOF\n## Summary\nEOF\ngh pr create --body-file body.md'
+check_file_heredoc "flags inside heredoc examples stay data" 2 \
+  $'cat > new.md <<EOF\ngh pr create --body-file body.md\n## Summary\nEOF\ngh pr create --body-file new.md'
+check_file_heredoc "quoted flag text cannot select a different file" 2 \
+  $'cat > new.md <<EOF\n## Summary\nEOF\ncat > example.md <<EOF\n## Docs\nEOF\ngh pr create --title "Example --body-file example.md" --body-file new.md'
+assert_exit_code "inspection does not write the body file" 0 "$(test ! -e "$body_dir/new.md"; echo $?)"
 
 echo ""
 echo "gh-pr-body-requires-docs.sh: $PASS passed, $FAIL failed"

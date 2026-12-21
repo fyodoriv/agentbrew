@@ -5,10 +5,16 @@ real_git=
 check_only=false
 if [[ "${1:-}" == --agentbrew-check-only ]]; then
   real_git="${2:-}"
-  [[ "$real_git" == /* && -f "$real_git" && -x "$real_git" && ! "$real_git" -ef "$0" ]] || exit 64
+  # The shell hook requests PATH lookup, skipping this wrapper as usual.
+  if [[ "$real_git" == git ]]; then
+    real_git=
+  else
+    [[ "$real_git" == /* && -f "$real_git" && -x "$real_git" && ! "$real_git" -ef "$0" ]] || exit 64
+  fi
   check_only=true
   shift 2
-else
+fi
+if [[ -z "$real_git" ]]; then
   paths="${PATH:-}:"
   while [[ -n "$paths" ]]; do
     directory="${paths%%:*}"
@@ -43,6 +49,10 @@ while [[ $# -gt 0 ]]; do
       fi
       options+=("$1" "$2")
       shift 2
+      ;;
+    -C?*)
+      options+=("$1")
+      shift
       ;;
     --config-env=*)
       setting="${1#*=}"
@@ -189,36 +199,59 @@ case "$command" in
     ;;
   push)
     force=false
-    target=false
     remote_seen=false
+    parse_options=true
+    refs=()
     while [[ $# -gt 0 ]]; do
-      case "$1" in
-        --repo=*) remote_seen=true ;;
-        --repo|--receive-pack|--exec|-o|--push-option)
-          [[ "$1" != --repo ]] || remote_seen=true
-          [[ $# -eq 1 ]] || shift
-          ;;
-        -f|--force|--force-with-lease|--force-with-lease=*) force=true ;;
-        -*) ;;
-        *)
-          if $remote_seen; then
-            ref="${1##*:}"
-            case "${ref#+}" in
-              main|master|develop|refs/heads/main|refs/heads/master|refs/heads/develop)
-                [[ "$1" != +* ]] || block 'Use an ordinary branch and pull request for changes to a protected branch.'
-                target=true
-                ;;
-            esac
-          else
-            remote_seen=true
-          fi
+      item="$1"
+      shift
+      if $parse_options; then
+        case "$item" in
+          --) parse_options=false; continue ;;
+          --repo=*) remote_seen=true; continue ;;
+          --repo|--receive-pack|--exec|--push-option)
+            [[ "$item" != --repo ]] || remote_seen=true
+            [[ $# -eq 0 ]] || shift
+            continue
+            ;;
+          --force|--force-with-lease|--force-with-lease=*) force=true; continue ;;
+          --*) continue ;;
+          -?*)
+            # -o takes a value. Its attached text is not a flag group.
+            flags="${item#-}"
+            while [[ -n "$flags" ]]; do
+              case "$flags" in
+                f*) force=true ;;
+                o*) [[ "$flags" != o || $# -eq 0 ]] || shift; break ;;
+              esac
+              flags="${flags#?}"
+            done
+            continue
+            ;;
+        esac
+      fi
+      if $remote_seen; then
+        refs+=("$item")
+      else
+        remote_seen=true
+      fi
+    done
+
+    # A flag applies to all destinations. A leading + applies only to its ref.
+    [[ ${#refs[@]} -gt 0 ]] || refs=(HEAD)
+    for ref in "${refs[@]}"; do
+      $force || [[ "$ref" == +* ]] || continue
+      destination="${ref#+}"
+      if [[ "$destination" == HEAD ]]; then
+        destination=$("$real_git" "${options[@]}" symbolic-ref -q HEAD 2>/dev/null) ||
+          block 'Cannot verify the current branch. Name the push destination explicitly.'
+      fi
+      case "${destination##*:}" in
+        main|master|develop|refs/heads/main|refs/heads/master|refs/heads/develop)
+          block 'Use an ordinary branch and pull request for changes to a protected branch.'
           ;;
       esac
-      shift
     done
-    if $force && $target; then
-      block 'Use an ordinary branch and pull request for changes to a protected branch.'
-    fi
     ;;
 esac
 

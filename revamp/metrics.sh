@@ -10,7 +10,8 @@
 #       file), and sends them to PostHog unless --dry-run or consent says no.
 #       A dry run reuses each GitHub read of a run that made it under 10 minutes
 #       ago (REVAMP_GH_CACHE_TTL seconds; 0 turns it off). A send always reads
-#       GitHub again.
+#       GitHub again. A merged-PR read that GitHub's per-minute limit refuses
+#       waits 60, 120, then 240 seconds and tries again (#2036).
 #   metrics.sh due [--days N]
 #       Prints when metrics were last sent and exits 1 when that is N days ago or
 #       more (default 7), or never. Agents use it to suggest a new run.
@@ -92,9 +93,27 @@ ghq() {
     printf '%s\n' "$out"
     return 0
   fi
-  out="$(to gh "$@" 2>/dev/null)" || return
+  out="$(to gh "$@" 2>"${GH_ERR:-/dev/null}")" || return
   [ -z "$f" ] || gh_store_write "$f" "$key" <<<"$out"
   printf '%s\n' "$out"
+}
+# GitHub's per-minute (secondary) limit can refuse a read while the hourly budget
+# still has thousands of points (#2036: about 6 minutes on 2026-12-13). ghq_patient
+# is ghq that waits out such a refusal: one more try after each wait. An empty hourly
+# GraphQL budget refills only on the hour, so it is not waited out. Exit 2: GitHub's
+# limit still refuses the read; exit 1: any other failure.
+GH_RETRY_WAITS=(60 120 240)
+ghq_patient() {
+  local out i=0 err="${RUN_TMP:+$RUN_TMP/gh.err}"
+  [ -n "$err" ] || { ghq "$@"; return; }
+  while :; do
+    out="$(GH_ERR="$err" ghq "$@")" && { printf '%s\n' "$out"; return 0; }
+    grep -qi 'rate limit' "$err" 2>/dev/null || return 1
+    [ "$i" -lt "${#GH_RETRY_WAITS[@]}" ] || return 2
+    [ "$(to gh api rate_limit --jq .resources.graphql.remaining 2>/dev/null)" != 0 ] || return 2
+    sleep "${GH_RETRY_WAITS[$i]}"
+    i=$((i + 1))
+  done
 }
 
 # ---- gauges -------------------------------------------------------------
@@ -139,7 +158,7 @@ plan_issues|S19|issues|up|2|2
 daily_report_age_h|S20|hours|down|16|24
 daily_report_late_7d|S20|times|down|0|1
 owner_minutes_week_4w|S21|minutes|down|230|270
-agent_envs_passing|S22|agents|up|7|7
+agent_envs_passing|S22|agents|up|6|6
 restore_rehearsal_age_days|S23|days|down|30|30
 career_ops_pin_ok|S24|bool|up|1|1
 worker_hosts_active|S25|hosts|up|3|2
@@ -204,9 +223,11 @@ merged_prs_json() {
   local r out='[]' page cache="${RUN_TMP:+$RUN_TMP/merged-$1.json}"
   # Several gauges read the same list; one run reads it from GitHub once.
   if [ -n "$cache" ] && [ -s "$cache" ]; then cat "$cache"; return; fi
+  # GitHub's limit refused this list after every wait: the later gauges of this run do not wait again.
+  [ -z "$cache" ] || [ ! -e "$cache.refused" ] || return 1
   for r in "${GH_REPOS[@]}"; do
-    page="$(ghq pr list -R "$r" --state merged --search "merged:>=$(days_ago "$1")" --limit "$GH_LIMIT" \
-      --json "$MERGED_PR_FIELDS")" || return 1
+    page="$(ghq_patient pr list -R "$r" --state merged --search "merged:>=$(days_ago "$1")" --limit "$GH_LIMIT" \
+      --json "$MERGED_PR_FIELDS")" || { [ $? != 2 ] || [ -z "$cache" ] || : >"$cache.refused"; return 1; }
     not_full "$page" || return 1
     page="$(jq -c --arg repo "$r" 'map(. + {repo:$repo})' <<<"$page")" || return 1
     out="$(json_concat "$out" "$page")" || return 1
@@ -218,7 +239,7 @@ merged_prs_with_commits() { # days -> merged_prs_json with each PR's commit ids 
   local r prs page out='[]'
   prs="$(merged_prs_json "$1")" || return 1
   for r in "${GH_REPOS[@]}"; do
-    page="$(jq -c --arg r "$r" 'map(select(.repo == $r))' <<<"$prs" | add_pr_commits "$r" "$(days_ago "$1")" ghq)" || return 1
+    page="$(jq -c --arg r "$r" 'map(select(.repo == $r))' <<<"$prs" | add_pr_commits "$r" "$(days_ago "$1")" ghq_patient)" || return 1
     out="$(json_concat "$out" "$page")" || return 1
   done
   printf '%s' "$out"
@@ -289,15 +310,15 @@ g_task_issues_missing_fields() {
 }
 # A pending app is still searchable. A broken migration invalidates both gauges.
 app_migration_status() {
-  git -C "$2" ls-files --error-unmatch TASKS.md >/dev/null 2>&1 && return 1
+  git -C "$2" cat-file -e HEAD:TASKS.md 2>/dev/null && return 1
   [ "$(app_backend "$2")" = github-issues ] || return 1
   verified_task_rows "$1" >/dev/null 2>&1 || return 2
 }
 g_apps_with_npm_tasks_md() {
   local a r rc n=0 seen=0
   for a in "${TASKS_APPS[@]}"; do
-    r="$(task_app_path "$a")"
-    need_repo "$r" 2>/dev/null || return 1
+    [ -n "$RUN_TMP" ] || return 1
+    r="$(task_app_snapshot "$a" "$RUN_TMP")" || return 1
     seen=1
     app_migration_status "$a" "$r" || [ "$?" = 1 ] || return 1
     rc=0
@@ -441,8 +462,8 @@ g_commits_7d_human() {
 g_apps_on_issues() {
   local a r n=0 seen=0
   for a in "${TASKS_APPS[@]}"; do
-    r="$(task_app_path "$a")"
-    need_repo "$r" 2>/dev/null || return 1
+    [ -n "$RUN_TMP" ] || return 1
+    r="$(task_app_snapshot "$a" "$RUN_TMP")" || return 1
     seen=1
     if app_migration_status "$a" "$r"; then
       n=$((n + 1))

@@ -79,6 +79,9 @@ assert_exit_code "cd && GH_HOST=... gh pr create still blocks" 2 "$(cp_exit "cd 
 CP_HEREDOC=$'gh pr create --title "x" --body "$(cat <<\'EOF\'\n## Summary\nFix\n\n## Reviewer feedback addressed\n- done\nEOF\n)"'
 assert_exit_code "heredoc body with a review-response section blocks" 2 "$(cp_exit "$CP_HEREDOC")"
 
+assert_exit_code "script heredoc is data" 0 "$(cp_exit $'cat > release.sh <<\'EOF\'\ngh pr create --body "## Reviewer feedback addressed"\nEOF')"
+assert_exit_code "stdin PR example is data" 0 "$(cp_exit $'gh pr create --body-file - <<\'EOF\'\n## Summary\nFix the retry loop because requests time out.\ngh pr create --body "## Reviewer feedback addressed"\nEOF')"
+
 if [ "$FAIL" -eq 0 ]; then
   echo "gh-pr-body-no-review-response.sh: $PASS passed, $FAIL failed"
   exit 0

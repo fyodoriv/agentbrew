@@ -1,5 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { MEMORY_UVX_ARGS } from "./constants.js";
+import { memoryChildEnvironment } from "./memory-environment.js";
 
 export interface MemoryInvokeOptions {
   memoryBin?: string;
@@ -40,7 +41,8 @@ export function invokeMemory(
 } {
   const memoryBin = resolveMemoryBin(options);
   const uvxBin = resolveUvxBin(options);
-  const env = options?.env ?? process.env;
+  // The daemon runs without the caller's Python and database variables; so must this child.
+  const env = memoryChildEnvironment(options?.env ?? process.env);
 
   let result: ReturnType<typeof spawnSync>;
   if (memoryBin) {

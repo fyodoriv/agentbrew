@@ -1,26 +1,43 @@
-import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, unlinkSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { sync as writeFileAtomicSync } from "write-file-atomic";
-import { launchdTargetsThisHome, probeLaunchctl, runLaunchctl } from "../core/launchctl.js";
+import {
+  launchdTargetsThisHome,
+  ProbeTimeoutError,
+  probeLaunchctl,
+  runLaunchctl,
+  spawnProbe,
+} from "../core/launchctl.js";
 import {
   buildLaunchAgentPath,
   LAUNCHAGENT_LANG,
   resolveAgentBrewCliJsPath,
   resolveSchedulerNode,
 } from "../sync/scheduler-paths.js";
+import { backupIsFresh, newestBackupInDir, verifySqliteBackup, writeMemoryBackup } from "./backup.js";
 import {
+  MEMORY_BACKUP_MAX_AGE_SEC,
   MEMORY_DAEMON_ENVIRONMENT,
+  MEMORY_DAEMON_ENVIRONMENT_ADDED_LATER,
   MEMORY_MAINTENANCE_TRACE_ENV,
   MEMORY_PINNED_SPEC,
   MEMORY_UVX_ARGS,
 } from "./constants.js";
 import { resolveUvxBin } from "./invoke.js";
-import { defaultMemoryDbPath, memoryLaunchAgentLogDir } from "./paths.js";
+import { launchdMemoryEnvironmentBlock } from "./memory-environment.js";
+import {
+  defaultMemoryBackupsDir,
+  defaultMemoryDbPath,
+  memoryDisableReceiptPath,
+  memoryLaunchAgentLogDir,
+} from "./paths.js";
 
 export const MEMORY_AGENT_LABEL = "com.agentbrew.mcp-memory";
 export const MEMORY_MAINTAIN_LABEL = "com.agentbrew.mcp-memory-maintain";
+
+/** The memory daemon arguments that follow the `uvx` arguments. */
+const MEMORY_DAEMON_SERVER_ARGS = ["server", "--streamable-http", "--sse-host", "127.0.0.1", "--sse-port", "18765"];
 
 function launchAgentsDir(): string {
   return join(homedir(), "Library/LaunchAgents");
@@ -67,13 +84,7 @@ export function buildMemoryDaemonPlist(home: string, logDir: string, uvxBin: str
   <key>ProgramArguments</key>
   <array>
     <string>${uvxBin}</string>
-${MEMORY_UVX_ARGS.map((arg) => `    <string>${escapeXml(arg)}</string>`).join("\n")}
-    <string>server</string>
-    <string>--streamable-http</string>
-    <string>--sse-host</string>
-    <string>127.0.0.1</string>
-    <string>--sse-port</string>
-    <string>18765</string>
+${[...MEMORY_UVX_ARGS, ...MEMORY_DAEMON_SERVER_ARGS].map((arg) => `    <string>${escapeXml(arg)}</string>`).join("\n")}
   </array>
   <key>RunAtLoad</key>
   <true/>
@@ -194,6 +205,21 @@ interface ReconcilePlistResult {
   loaded: boolean;
   disabled: boolean;
   reloaded: boolean;
+  /** Why the job did not load: launchctl's error text, or a note that the job never appeared. */
+  error?: string;
+}
+
+/** launchctl's own error text: its stderr when it printed one, else the error message. */
+function launchctlErrorText(error: unknown): string {
+  const stderr = (error as { stderr?: unknown })?.stderr;
+  const text = typeof stderr === "string" || Buffer.isBuffer(stderr) ? String(stderr).trim() : "";
+  if (text) return text;
+  return error instanceof Error ? error.message.trim() : String(error);
+}
+
+/** The command that clears a disabled memory daemon label (for example after an endpoint safe mode). */
+export function memoryDaemonEnableCommand(): string {
+  return `launchctl enable gui/${userInfo().uid}/${MEMORY_AGENT_LABEL}`;
 }
 
 function reconcilePlist(
@@ -222,15 +248,26 @@ function reconcilePlist(
       loaded,
       disabled: false,
       reloaded: !wasLoaded && loaded,
+      ...(loaded ? {} : { error: `launchctl load exited 0, but ${label} did not appear in launchd` }),
     };
-  } catch {
+  } catch (error) {
     return {
       changed: contentChanged || !wasLoaded,
       loaded: false,
       disabled: false,
       reloaded: false,
+      error: launchctlErrorText(error),
     };
   }
+}
+
+/** The load error and clearing command for a daemon job that did not load; empty when it loaded. */
+function daemonLoadFailure(daemon: ReconcilePlistResult): { daemonLoadError?: string; daemonEnableCommand?: string } {
+  if (daemon.loaded) return {};
+  return {
+    daemonLoadError: daemon.error ?? "the memory daemon job did not load",
+    daemonEnableCommand: memoryDaemonEnableCommand(),
+  };
 }
 
 export function memoryLaunchAgentSupported(): boolean {
@@ -292,7 +329,7 @@ export function memoryMaintenanceLaunchAgentStatus(): MemoryMaintenanceLaunchAge
   };
 }
 
-interface MemoryDaemonPlist {
+export interface MemoryDaemonPlist {
   [key: string]: unknown;
   WorkingDirectory?: unknown;
   EnvironmentVariables?: unknown;
@@ -300,11 +337,8 @@ interface MemoryDaemonPlist {
 }
 
 function readMemoryDaemonPlist(plistPath: string): MemoryDaemonPlist | undefined {
-  const result = spawnSync("/usr/bin/plutil", ["-convert", "json", "-o", "-", "--", plistPath], {
-    encoding: "utf-8",
-    timeout: 5_000,
-  });
-  if (result.error || result.status !== 0) return undefined;
+  const result = spawnProbe("/usr/bin/plutil", ["-convert", "json", "-o", "-", "--", plistPath], 5_000);
+  if (!result || result.status !== 0) return undefined;
   try {
     return JSON.parse(result.stdout) as MemoryDaemonPlist;
   } catch {
@@ -312,131 +346,220 @@ function readMemoryDaemonPlist(plistPath: string): MemoryDaemonPlist | undefined
   }
 }
 
-function loadedMemoryEnvironmentMatches(output: string, home: string): boolean {
+/** Why the loaded job's environment differs from the saved plist, or undefined when it matches. Names only, never values. */
+function loadedEnvironmentMismatch(output: string, home: string, savedEnvironment: unknown): string | undefined {
   const block = /^\tenvironment = \{\n([\s\S]*?)^\t\}/m.exec(output)?.[1];
-  if (!block) return false;
+  if (!block) return "the job has no environment block";
   const entries = [...block.matchAll(/^\t\t([^\n]+?) => (.*)$/gm)];
   const env = Object.fromEntries(entries.map((entry) => [entry[1], entry[2]]));
-  if (Object.keys(env).length !== entries.length) return false;
-  const saved = readMemoryDaemonPlist(memoryPlistPath())?.EnvironmentVariables;
-  if (!saved || typeof saved !== "object") return false;
-  const savedEnv = saved as Record<string, unknown>;
-  if (env.PATH !== savedEnv.PATH || env.LANG !== savedEnv.LANG) return false;
+  if (Object.keys(env).length !== entries.length) return "the job environment lists a variable twice";
+  if (!savedEnvironment || typeof savedEnvironment !== "object") return "the saved plist has no EnvironmentVariables";
+  const savedEnv = savedEnvironment as Record<string, unknown>;
+  for (const key of ["PATH", "LANG"]) {
+    if (env[key] !== savedEnv[key]) return `environment ${key} differs from the saved plist`;
+  }
   const expected: Record<string, string> = { HOME: home, ...MEMORY_DAEMON_ENVIRONMENT };
-  if (Object.entries(expected).some(([key, value]) => env[key] !== value)) return false;
-  if (
-    !Object.entries(env).every(([key, value]) => {
-      if (/^(XDG_DATA_HOME|XDG_CONFIG_HOME|PYTHONPATH|PYTHONHOME|VIRTUAL_ENV)$/.test(key)) return false;
-      return !key.startsWith("MCP_") || expected[key] === value;
-    })
-  )
-    return false;
+  // A key agentbrew added later, missing from both the job and the saved plist, is an older
+  // agentbrew shape; classifyMemoryDaemonPlist decides whether it may be upgraded.
+  const olderMissing = (key: string) =>
+    MEMORY_DAEMON_ENVIRONMENT_ADDED_LATER.includes(key) && env[key] === undefined && savedEnv[key] === undefined;
+  const wrong = Object.keys(expected).find((key) => env[key] !== expected[key] && !olderMissing(key));
+  if (wrong) return `environment ${wrong} differs from the value agentbrew sets`;
+  const foreign = Object.keys(env).find(
+    (key) =>
+      /^(XDG_DATA_HOME|XDG_CONFIG_HOME|PYTHONPATH|PYTHONHOME|VIRTUAL_ENV)$/.test(key) ||
+      (key.startsWith("MCP_") && expected[key] !== env[key]),
+  );
+  if (foreign) return `environment sets ${foreign}, which agentbrew does not`;
   for (const name of ["inherited environment", "default environment"]) {
     const inherited = new RegExp(`^\\t${name} = \\{\\n([\\s\\S]*?)^\\t\\}`, "m").exec(output)?.[1];
-    if (
-      inherited === undefined ||
-      /^\t\t(?:MCP_|XDG_DATA_HOME|XDG_CONFIG_HOME|PYTHONPATH|PYTHONHOME|VIRTUAL_ENV)/m.test(inherited)
-    )
-      return false;
+    if (inherited === undefined) return `the job has no ${name} block`;
+    if (/^\t\t(?:MCP_|XDG_DATA_HOME|XDG_CONFIG_HOME|PYTHONPATH|PYTHONHOME|VIRTUAL_ENV)/m.test(inherited)) {
+      return `the ${name} sets a memory or Python path variable`;
+    }
   }
-  return true;
+  return undefined;
 }
 
-function loadedMemoryJobState(): "loaded" | "absent" | "blocked" {
-  const job = probeLaunchctl(["print", `gui/${userInfo().uid}/${MEMORY_AGENT_LABEL}`], 5_000);
-  if (!job) return "blocked";
-  if (job.status !== 0 && job.status !== 113) return "blocked";
-  if (!noCustomLaunchdMemoryEnvironment()) return "blocked";
-  if (job.status === 113) return "absent";
-  const identity = parseLaunchctlJobIdentity(job.stdout);
-  const workingDirectory = /^\tworking directory = (.+)$/m.exec(job.stdout)?.[1]?.trim();
-  if (/^\troot directory = /m.test(job.stdout)) return "blocked";
-  if (identity.path !== memoryPlistPath() || identity.home !== homedir() || workingDirectory !== homedir())
-    return "blocked";
-  if (!loadedMemoryEnvironmentMatches(job.stdout, homedir())) return "blocked";
-  const args = /^\targuments = \{\n([\s\S]*?)^\t\}/m.exec(job.stdout)?.[1] ?? "";
+/**
+ * Compare `launchctl print` output for the memory job with its saved plist.
+ * Returns the first mismatch as a plain sentence, or undefined when the launch
+ * settings match. Pure: no launchctl call, so it runs on any platform.
+ *
+ * The `properties` line only needs `keepalive` and `runatload`. macOS adds
+ * informational words to it (for example `managed LWCR`), and every setting that
+ * matters is compared on its own line. Words such as `disabled` are ignored on
+ * purpose. This compares launch settings only: it does not read `state` or
+ * `last exit code`, and the old strict word list did not either (#2453).
+ */
+export function compareLoadedMemoryJob(
+  stdout: string,
+  saved: MemoryDaemonPlist | undefined,
+  home: string,
+  plistPath: string,
+): string | undefined {
+  const identity = parseLaunchctlJobIdentity(stdout);
+  const workingDirectory = /^\tworking directory = (.+)$/m.exec(stdout)?.[1]?.trim();
+  if (/^\troot directory = /m.test(stdout)) return "the job sets a root directory";
+  if (identity.path !== plistPath) return "the job was loaded from a different plist path";
+  if (identity.home !== home) return "environment HOME is not your home folder";
+  if (workingDirectory !== home) return "working directory is not your home folder";
+  const environment = loadedEnvironmentMismatch(stdout, home, saved?.EnvironmentVariables);
+  if (environment) return environment;
+  const args = /^\targuments = \{\n([\s\S]*?)^\t\}/m.exec(stdout)?.[1] ?? "";
   const values = args
     .split("\n")
     .map((value) => value.trim())
     .filter(Boolean);
-  const saved = readMemoryDaemonPlist(memoryPlistPath());
   const savedArgs = saved?.ProgramArguments;
-  const field = (name: string) => new RegExp(`^\\t${name} = (.*)$`, "m").exec(job.stdout)?.[1];
+  if (!Array.isArray(savedArgs)) return "the saved plist has no readable ProgramArguments";
+  const field = (name: string) => new RegExp(`^\\t${name} = (.*)$`, "m").exec(stdout)?.[1];
   const properties = field("properties")?.split(" | ") ?? [];
-  const matches =
-    Array.isArray(savedArgs) &&
-    JSON.stringify(values) === JSON.stringify(savedArgs) &&
-    field("program") === savedArgs[0] &&
-    field("stdout path") === saved?.StandardOutPath &&
-    field("stderr path") === saved?.StandardErrorPath &&
-    field("minimum runtime") === String(saved?.ThrottleInterval) &&
-    properties.includes("keepalive") &&
-    properties.includes("runatload") &&
-    properties.every((value) => ["keepalive", "runatload", "inferred program"].includes(value));
-  return matches ? "loaded" : "blocked";
+  const checks: { name: string; ok: boolean }[] = [
+    { name: "arguments", ok: JSON.stringify(values) === JSON.stringify(savedArgs) },
+    { name: "program", ok: field("program") === savedArgs[0] },
+    { name: "stdout path", ok: field("stdout path") === saved?.StandardOutPath },
+    { name: "stderr path", ok: field("stderr path") === saved?.StandardErrorPath },
+    { name: "minimum runtime", ok: field("minimum runtime") === String(saved?.ThrottleInterval) },
+    { name: "properties (keepalive)", ok: properties.includes("keepalive") },
+    { name: "properties (runatload)", ok: properties.includes("runatload") },
+  ];
+  const failed = checks.find((check) => !check.ok);
+  return failed ? `${failed.name} differs from the saved plist` : undefined;
+}
+
+type LoadedMemoryJob = { state: "loaded" | "absent" } | { state: "blocked"; detail: string };
+
+const blockedJob = (detail: string): LoadedMemoryJob => ({ state: "blocked", detail });
+
+function inspectLoadedMemoryJob(): LoadedMemoryJob {
+  const job = probeLaunchctl(["print", `gui/${userInfo().uid}/${MEMORY_AGENT_LABEL}`], 5_000);
+  if (!job) return blockedJob("launchctl print gave no answer");
+  if (job.status !== 0 && job.status !== 113) return blockedJob(`launchctl print exited ${job.status}`);
+  const customEnvironment = customLaunchdMemoryEnvironment();
+  if (customEnvironment) return blockedJob(customEnvironment);
+  if (job.status === 113) return { state: "absent" };
+  const plistPath = memoryPlistPath();
+  const detail = compareLoadedMemoryJob(job.stdout, readMemoryDaemonPlist(plistPath), homedir(), plistPath);
+  return detail ? blockedJob(detail) : { state: "loaded" };
+}
+
+/** "foreign" carries a reason that names fields only, never values. */
+export type MemoryDaemonPlistShape = "current" | "older" | { foreign: string };
+
+/** `uvx` argument groups in spec order. Only a flag group other than `--from` (the pin) may be missing. */
+function memoryUvxArgGroups(): { args: string[]; optional: boolean }[] {
+  const spec: readonly string[] = MEMORY_UVX_ARGS;
+  const groups: { args: string[]; optional: boolean }[] = [];
+  for (let i = 0; i < spec.length; i++) {
+    const arg = spec[i] as string;
+    const next = spec[i + 1];
+    const pair = arg.startsWith("--") && next !== undefined && !next.startsWith("--");
+    groups.push({ args: pair ? [arg, next] : [arg], optional: arg.startsWith("--") && arg !== "--from" });
+    if (pair) i++;
+  }
+  groups.push({ args: [...MEMORY_DAEMON_SERVER_ARGS], optional: false });
+  return groups;
+}
+
+/** True when `installed` is the spec arguments with whole optional groups removed, in the same order. */
+function isOlderUvxArgs(installed: unknown[]): boolean {
+  let at = 0;
+  for (const group of memoryUvxArgGroups()) {
+    if (group.args.every((arg, offset) => installed[at + offset] === arg)) at += group.args.length;
+    else if (!group.optional) return false;
+  }
+  return at === installed.length;
+}
+
+/**
+ * Decide whether an installed memory plist is the current spec, an older
+ * agentbrew shape, or foreign. Older shape: same label, paths, settings,
+ * launcher and pin; the arguments are the current ones with whole optional
+ * groups missing (for example `--with tokenizers==...`, #2401), and the
+ * environment lacks only keys agentbrew added later. Anything else is
+ * foreign. Pure: no launchctl call, so it runs on any platform.
+ */
+export function classifyMemoryDaemonPlist(
+  plist: MemoryDaemonPlist | undefined,
+  home: string,
+  uvxBin: string,
+  logDir: string,
+): MemoryDaemonPlistShape {
+  const fixed = plist ? fixedFieldMismatch(plist, home, logDir) : "the plist cannot be read";
+  if (!plist || fixed) return { foreign: fixed ?? "the plist cannot be read" };
+  const env = memoryEnvironmentShape(plist.EnvironmentVariables, home);
+  if (typeof env === "object") return env;
+  const args = plist.ProgramArguments;
+  // The configured uvx is trusted; this check prevents switching launchers.
+  if (!Array.isArray(args) || !isAbsolute(uvxBin) || basename(uvxBin) !== "uvx" || args[0] !== uvxBin) {
+    return { foreign: "the launcher program differs" };
+  }
+  if (!isOlderUvxArgs(args.slice(1))) return { foreign: "the launch arguments or package pin differ" };
+  const current = JSON.stringify(args.slice(1)) === JSON.stringify([...MEMORY_UVX_ARGS, ...MEMORY_DAEMON_SERVER_ARGS]);
+  return env === "older" || !current ? "older" : "current";
+}
+
+const PLIST_KEYS = [
+  "Label",
+  "ProgramArguments",
+  "RunAtLoad",
+  "KeepAlive",
+  "ThrottleInterval",
+  "WorkingDirectory",
+  "EnvironmentVariables",
+  "StandardOutPath",
+  "StandardErrorPath",
+];
+
+/** Why the top-level keys or fixed fields differ from the spec, or undefined. */
+function fixedFieldMismatch(plist: MemoryDaemonPlist, home: string, logDir: string): string | undefined {
+  if (Object.keys(plist).length !== PLIST_KEYS.length || !PLIST_KEYS.every((key) => Object.hasOwn(plist, key))) {
+    return "the plist has different top-level keys";
+  }
+  const same =
+    plist.Label === MEMORY_AGENT_LABEL &&
+    plist.RunAtLoad === true &&
+    plist.KeepAlive === true &&
+    plist.ThrottleInterval === 10 &&
+    plist.StandardOutPath === join(logDir, "mcp-memory.out.log") &&
+    plist.StandardErrorPath === join(logDir, "mcp-memory.err.log") &&
+    plist.WorkingDirectory === home;
+  return same ? undefined : "the label, log paths, working directory or launch settings differ";
+}
+
+/**
+ * The environment is current when it holds every key agentbrew sets, older
+ * when it only lacks keys agentbrew added later, foreign when a key is unknown or differs.
+ * Reasons name keys only, never values.
+ */
+function memoryEnvironmentShape(environment: unknown, home: string): "current" | "older" | { foreign: string } {
+  if (!environment || typeof environment !== "object") return { foreign: "the plist has no EnvironmentVariables" };
+  const installed = environment as Record<string, unknown>;
+  if (typeof installed.PATH !== "string" || !installed.PATH || installed.PATH.includes("\0")) {
+    return { foreign: "environment PATH is missing or unreadable" };
+  }
+  const expected: Record<string, string> = { HOME: home, LANG: LAUNCHAGENT_LANG, ...MEMORY_DAEMON_ENVIRONMENT };
+  for (const [key, value] of Object.entries(installed)) {
+    if (key === "PATH") continue;
+    if (!(key in expected)) return { foreign: `environment ${key} is not set by agentbrew` };
+    if (expected[key] !== value) return { foreign: `environment ${key} differs from the value agentbrew sets` };
+  }
+  if (installed.HOME !== home || installed.LANG !== LAUNCHAGENT_LANG) {
+    return { foreign: "environment HOME or LANG is missing" };
+  }
+  const missing = Object.keys(expected).filter((key) => !(key in installed));
+  const unknownMissing = missing.find((key) => !MEMORY_DAEMON_ENVIRONMENT_ADDED_LATER.includes(key));
+  if (unknownMissing) return { foreign: `environment ${unknownMissing} is missing` };
+  return missing.length === 0 ? "current" : "older";
 }
 
 function installedMemoryJobIdentityMatches(plistPath: string, home: string, uvxBin: string): boolean {
   if (!existsSync(plistPath)) return true;
+  // Outside the try: a ProbeTimeoutError must reach installMemoryLaunchAgents.
+  const plist = readMemoryDaemonPlist(plistPath);
   try {
-    const plist = readMemoryDaemonPlist(plistPath);
-    if (!plist) return false;
-    const allowed = [
-      "Label",
-      "ProgramArguments",
-      "RunAtLoad",
-      "KeepAlive",
-      "ThrottleInterval",
-      "WorkingDirectory",
-      "EnvironmentVariables",
-      "StandardOutPath",
-      "StandardErrorPath",
-    ];
-    const logDir = memoryLaunchAgentLogDir();
-    if (
-      Object.keys(plist).length !== allowed.length ||
-      !allowed.every((key) => Object.hasOwn(plist, key)) ||
-      plist.Label !== MEMORY_AGENT_LABEL ||
-      plist.RunAtLoad !== true ||
-      plist.KeepAlive !== true ||
-      plist.ThrottleInterval !== 10 ||
-      plist.StandardOutPath !== join(logDir, "mcp-memory.out.log") ||
-      plist.StandardErrorPath !== join(logDir, "mcp-memory.err.log") ||
-      plist.WorkingDirectory !== home ||
-      !plist.EnvironmentVariables ||
-      typeof plist.EnvironmentVariables !== "object"
-    )
-      return false;
-    const env = plist.EnvironmentVariables as Record<string, unknown>;
-    if (typeof env.PATH !== "string" || !env.PATH || env.PATH.includes("\0")) return false;
-    const expected: Record<string, string> = {
-      HOME: home,
-      LANG: LAUNCHAGENT_LANG,
-      ...MEMORY_DAEMON_ENVIRONMENT,
-    };
-    for (const [key, value] of Object.entries(env)) {
-      if (key === "PATH") continue;
-      if (!(key in expected) || expected[key] !== value) return false;
-    }
-    if (Object.entries(expected).some(([key, value]) => env[key] !== value)) return false;
-    const args = plist.ProgramArguments;
-    const expectedArgs = [
-      ...MEMORY_UVX_ARGS,
-      "server",
-      "--streamable-http",
-      "--sse-host",
-      "127.0.0.1",
-      "--sse-port",
-      "18765",
-    ];
-    return (
-      Array.isArray(args) &&
-      // The configured uvx is trusted; this check prevents switching launchers.
-      isAbsolute(uvxBin) &&
-      basename(uvxBin) === "uvx" &&
-      args[0] === uvxBin &&
-      JSON.stringify(args.slice(1)) === JSON.stringify(expectedArgs)
-    );
+    return classifyMemoryDaemonPlist(plist, home, uvxBin, memoryLaunchAgentLogDir()) === "current";
   } catch {
     return false;
   }
@@ -466,39 +589,236 @@ function knownPathAbsent(path: string): boolean {
 function noKnownPriorMemory(home: string): boolean {
   const paths = [defaultMemoryDbPath(home), join(home, ".env"), join(home, ".mcp-memory", ".env")];
   if (!paths.every(knownPathAbsent)) return false;
-  return noCustomLaunchdMemoryEnvironment();
+  return customLaunchdMemoryEnvironment() === undefined;
 }
 
-function noCustomLaunchdMemoryEnvironment(): boolean {
-  for (const name of [
-    "MCP_MEMORY_SQLITE_PATH",
-    "MCP_MEMORY_SQLITEVEC_PATH",
-    "MCP_MEMORY_BASE_DIR",
-    "MCP_MEMORY_STORAGE_BACKEND",
-    "XDG_DATA_HOME",
-    "XDG_CONFIG_HOME",
-    "PYTHONPATH",
-    "PYTHONHOME",
-    "VIRTUAL_ENV",
-  ]) {
-    if (process.env[name]) return false;
+/** The block reason when launchd sets a listed name (never the caller's shell), else undefined. */
+function customLaunchdMemoryEnvironment(): string | undefined {
+  return launchdMemoryEnvironmentBlock((name) => {
     const value = probeLaunchctl(["getenv", name], 5_000);
-    if (!value || value.status !== 0 || value.stdout.trim()) return false;
-  }
-  return true;
+    return value && value.status === 0 ? value.stdout : undefined;
+  });
 }
 
-export function installMemoryLaunchAgents(): {
+const PRIOR_MEMORY_BLOCKED = "memory setup requires a protected backup and a verified database path";
+
+/** True when `memory disable` stopped a verified agentbrew job that used this database. */
+function disableReceiptMatches(home: string): boolean {
+  try {
+    const receipt = JSON.parse(readFileSync(memoryDisableReceiptPath(home), "utf-8")) as { dbPath?: unknown };
+    return receipt.dbPath === defaultMemoryDbPath(home);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A database without a daemon plist is reused only when agentbrew ran it
+ * (a disable receipt) or after a verified backup (`--adopt-existing`).
+ * Returns the block reason, or undefined when setup may continue.
+ */
+function priorMemoryBlock(home: string, daemonPlist: string, adoptExisting: boolean): string | undefined {
+  if (existsSync(daemonPlist) || noKnownPriorMemory(home)) return undefined;
+  const dotenvAbsent = [join(home, ".env"), join(home, ".mcp-memory", ".env")].every(knownPathAbsent);
+  if (!dotenvAbsent) return PRIOR_MEMORY_BLOCKED;
+  const customEnvironment = customLaunchdMemoryEnvironment();
+  if (customEnvironment) return `${PRIOR_MEMORY_BLOCKED}: ${customEnvironment}`;
+  if (disableReceiptMatches(home)) return undefined;
+  if (!adoptExisting) {
+    return "memory setup found an existing database that agentbrew did not start; run `agentbrew memory enable --adopt-existing` to back it up and use it";
+  }
+  try {
+    const backup = writeMemoryBackup(defaultMemoryDbPath(home), defaultMemoryBackupsDir(home));
+    if (verifySqliteBackup(backup).ok) return undefined;
+  } catch {
+    // reported below
+  }
+  return "memory setup could not verify a backup of the existing database; nothing changed";
+}
+
+/** What `dotenvGuardReason` needs to decide; plain values so the decision runs on any platform. */
+export interface DotenvGuardInput {
+  home: string;
+  /** The dotenv files that exist, as absolute paths. */
+  present: string[];
+  loadedState: "loaded" | "absent";
+  /** The saved plist's shape, or undefined when none could be read. */
+  shape: MemoryDaemonPlistShape | undefined;
+  pinMatches: boolean;
+}
+
+/**
+ * The block reason when an upstream dotenv file could point the job at another
+ * database and agentbrew would rewrite the daemon plist. A loaded job that
+ * matches its plist, the current shape and the current pin is left as it is,
+ * so the dotenv file puts nothing at risk and the guard does not apply.
+ * Reasons name the file path only, never its contents.
+ */
+export function dotenvGuardReason(input: DotenvGuardInput): string | undefined {
+  const { home, present, loadedState, shape, pinMatches } = input;
+  if (present.length === 0) return undefined;
+  if (loadedState === "loaded" && shape === "current" && pinMatches) return undefined;
+  const names = present.map((path) => path.replace(home, "~")).join(" and ");
+  const these = present.length === 1 ? "that file" : "those files";
+  return `memory setup requires a verified database path when upstream dotenv files exist (${names}). Next: run \`agentbrew memory doctor\` to see which database the job uses. The file may hold the real path, so copy ${these} to a safe place first, and remove the original only if doctor shows the right database. Then run \`agentbrew sync\` again`;
+}
+
+function dotenvBlock(
+  home: string,
+  daemonPlist: string,
+  uvxBin: string,
+  logDir: string,
+  loadedState: "loaded" | "absent",
+): string | undefined {
+  const present = [join(home, ".env"), join(home, ".mcp-memory", ".env")].filter((path) => !knownPathAbsent(path));
+  if (present.length === 0) return undefined;
+  // Outside any try: a ProbeTimeoutError must reach installMemoryLaunchAgents.
+  const saved = loadedState === "loaded" && existsSync(daemonPlist) ? readMemoryDaemonPlist(daemonPlist) : undefined;
+  const shape = saved ? classifyMemoryDaemonPlist(saved, home, uvxBin, logDir) : undefined;
+  return dotenvGuardReason({
+    home,
+    present,
+    loadedState,
+    shape,
+    pinMatches: installedMemoryJobPinMatches(daemonPlist),
+  });
+}
+
+interface MemoryLaunchAgentInstallResult {
   installed: boolean;
   upgradeBlocked?: boolean;
+  /** Set when an older plist was rewritten: the saved copy of the old plist, for `rollbackMemoryDaemonUpgrade`. */
+  upgradeBackup?: string;
   changed?: boolean;
   daemonRestarted?: boolean;
   daemonLoaded?: boolean;
+  /** launchctl's error text when the daemon job did not load. */
+  daemonLoadError?: string;
+  /** The command that clears a disabled daemon label; set only when the daemon did not load. */
+  daemonEnableCommand?: string;
   maintainLoaded?: boolean;
   maintainDisabled?: boolean;
   maintainReloaded?: boolean;
   reason?: string;
-} {
+}
+
+/**
+ * A probe that timed out twice blocks the install with a reason that names
+ * the timeout, not the protected-backup checks it could not finish.
+ */
+export function installMemoryLaunchAgents(
+  options: { adoptExisting?: boolean; upgradeOlderShape?: boolean } = {},
+): MemoryLaunchAgentInstallResult {
+  try {
+    return installMemoryLaunchAgentsAfterProbes(options);
+  } catch (error) {
+    if (!(error instanceof ProbeTimeoutError)) throw error;
+    return {
+      installed: false,
+      upgradeBlocked: true,
+      reason: `${error.message}; the memory job was not changed. Run agentbrew sync again when the Mac is less busy`,
+    };
+  }
+}
+
+const PRE_UPGRADE_PLIST = `${MEMORY_AGENT_LABEL}.plist.pre-upgrade`;
+
+/** True when the newest backup is fresh and passes the integrity check. */
+function freshVerifiedBackupExists(home: string): boolean {
+  const newest = newestBackupInDir(defaultMemoryBackupsDir(home));
+  return newest !== undefined && backupIsFresh(newest, MEMORY_BACKUP_MAX_AGE_SEC) && verifySqliteBackup(newest).ok;
+}
+
+/**
+ * Put the saved old plist back and restart it after an upgrade failed its
+ * restart check. Returns the sentence that names the failure and the next step.
+ */
+export function rollbackMemoryDaemonUpgrade(backupPath: string, failure: string): string {
+  const next = "Next: run `agentbrew memory doctor`, then `agentbrew report` if it still fails";
+  try {
+    const restored = reconcilePlist(memoryPlistPath(), MEMORY_AGENT_LABEL, readFileSync(backupPath, "utf-8"), {
+      required: true,
+    });
+    if (restored.loaded) return `${failure}; the previous memory job was restored and reloaded. ${next}`;
+    return `${failure}; restoring the previous job failed: ${restored.error ?? "it did not load"}. Saved copy: ${backupPath}. ${next}`;
+  } catch (error) {
+    return `${failure}; restoring the previous job failed: ${launchctlErrorText(error)}. Saved copy: ${backupPath}. ${next}`;
+  }
+}
+
+/** The block result when the installed plist may not be rewritten, or undefined when it may. */
+function upgradeShapeBlock(
+  shape: MemoryDaemonPlistShape,
+  daemonPlist: string,
+  home: string,
+  upgradeOlderShape: boolean,
+): MemoryLaunchAgentInstallResult | undefined {
+  const blocked = (why: string): MemoryLaunchAgentInstallResult => ({
+    installed: false,
+    upgradeBlocked: true,
+    reason: `memory upgrade requires a protected backup and a verified restart: ${why}`,
+  });
+  if (typeof shape === "object") return blocked(`${shape.foreign}, so it is not an older agentbrew job`);
+  if (!installedMemoryJobPinMatches(daemonPlist)) {
+    return blocked("the installed package pin differs, so it is not an older agentbrew job");
+  }
+  if (shape !== "older") return undefined;
+  if (!upgradeOlderShape) {
+    return blocked("the installed job is from an older agentbrew. Next: run `agentbrew sync` to upgrade it");
+  }
+  if (freshVerifiedBackupExists(home)) return undefined;
+  return blocked(
+    "the installed job is from an older agentbrew and there is no fresh verified backup. Next: run `agentbrew memory backup`, then `agentbrew sync`",
+  );
+}
+
+/**
+ * Rewrite or keep the daemon plist. An older agentbrew shape is rewritten only
+ * with a fresh verified backup, after its plist is saved; a job that does not
+ * load is rolled back at once.
+ */
+function reconcileDaemonJob(input: {
+  daemonPlist: string;
+  home: string;
+  logDir: string;
+  uvxBin: string;
+  loadedState: "loaded" | "absent";
+  upgradeOlderShape: boolean;
+}): { daemon: ReconcilePlistResult; upgradeBackup?: string } | { blocked: MemoryLaunchAgentInstallResult } {
+  const { daemonPlist, home, logDir, uvxBin } = input;
+  // Outside any try: a ProbeTimeoutError must reach installMemoryLaunchAgents.
+  const exists = existsSync(daemonPlist);
+  const saved = exists ? readMemoryDaemonPlist(daemonPlist) : undefined;
+  const shape = exists ? classifyMemoryDaemonPlist(saved, home, uvxBin, logDir) : "current";
+  const blocked = upgradeShapeBlock(shape, daemonPlist, home, input.upgradeOlderShape);
+  if (blocked) return { blocked };
+  const upgradeBackup = shape === "older" ? join(defaultMemoryBackupsDir(home), PRE_UPGRADE_PLIST) : undefined;
+  if (upgradeBackup) writeFileAtomicSync(upgradeBackup, readFileSync(daemonPlist, "utf-8"), { mode: 0o600 });
+  const savedEnv = saved?.EnvironmentVariables as Record<string, unknown> | undefined;
+  const savedPath = typeof savedEnv?.PATH === "string" ? savedEnv.PATH : undefined;
+  if (input.loadedState === "loaded" && saved && shape === "current") {
+    return { daemon: { changed: false, loaded: true, disabled: false, reloaded: false } };
+  }
+  const content = buildMemoryDaemonPlist(home, logDir, uvxBin, savedPath);
+  let daemon: ReconcilePlistResult;
+  try {
+    daemon = reconcilePlist(daemonPlist, MEMORY_AGENT_LABEL, content, { required: true });
+  } catch (error) {
+    if (!upgradeBackup) throw error;
+    daemon = { changed: true, loaded: false, disabled: false, reloaded: false, error: launchctlErrorText(error) };
+  }
+  if (upgradeBackup && !daemon.loaded) {
+    const failure = `the upgraded memory job did not load (${daemon.error ?? "it did not appear in launchd"})`;
+    const reason = rollbackMemoryDaemonUpgrade(upgradeBackup, failure);
+    return { blocked: { installed: false, upgradeBlocked: true, reason } };
+  }
+  return { daemon, ...(upgradeBackup ? { upgradeBackup } : {}) };
+}
+
+function installMemoryLaunchAgentsAfterProbes(options: {
+  adoptExisting?: boolean;
+  upgradeOlderShape?: boolean;
+}): MemoryLaunchAgentInstallResult {
   if (!memoryLaunchAgentSupported()) {
     return { installed: false, reason: "no boot persistence on non-macOS" };
   }
@@ -520,64 +840,66 @@ export function installMemoryLaunchAgents(): {
   }
 
   const daemonPlist = memoryPlistPath();
-  if (!existsSync(daemonPlist) && !noKnownPriorMemory(home)) {
+  const priorMemoryReason = priorMemoryBlock(home, daemonPlist, options.adoptExisting === true);
+  if (priorMemoryReason) return { installed: false, upgradeBlocked: true, reason: priorMemoryReason };
+  const loadedJob = inspectLoadedMemoryJob();
+  if (loadedJob.state === "blocked") {
     return {
       installed: false,
       upgradeBlocked: true,
-      reason: "memory setup requires a protected backup and a verified database path",
+      reason: `memory upgrade requires a protected backup and a verified job: ${loadedJob.detail}. Next: run \`launchctl print gui/$(id -u)/${MEMORY_AGENT_LABEL}\` to see the job. If it looks right, file it with \`agentbrew report\``,
     };
   }
-  if (![join(home, ".env"), join(home, ".mcp-memory", ".env")].every(knownPathAbsent)) {
-    return {
-      installed: false,
-      upgradeBlocked: true,
-      reason: "memory setup requires a verified database path when upstream dotenv files exist",
-    };
-  }
-  const loadedState = loadedMemoryJobState();
-  if (loadedState === "blocked") {
-    return {
-      installed: false,
-      upgradeBlocked: true,
-      reason: "memory upgrade requires a protected backup and a verified running job",
-    };
-  }
-  if (!installedMemoryJobIdentityMatches(daemonPlist, home, uvxBin) || !installedMemoryJobPinMatches(daemonPlist)) {
-    return {
-      installed: false,
-      upgradeBlocked: true,
-      reason: "memory upgrade requires a protected backup and a verified restart",
-    };
-  }
-  const savedEnv = (existsSync(daemonPlist) ? readMemoryDaemonPlist(daemonPlist)?.EnvironmentVariables : undefined) as
-    | Record<string, unknown>
-    | undefined;
-  const savedPath = typeof savedEnv?.PATH === "string" ? savedEnv.PATH : undefined;
-  const daemon =
-    loadedState === "loaded" && existsSync(daemonPlist)
-      ? { changed: false, loaded: true, disabled: false, reloaded: false }
-      : reconcilePlist(daemonPlist, MEMORY_AGENT_LABEL, buildMemoryDaemonPlist(home, logDir, uvxBin, savedPath), {
-          required: true,
-        });
+  const dotenvReason = dotenvBlock(home, daemonPlist, uvxBin, logDir, loadedJob.state);
+  if (dotenvReason) return { installed: false, upgradeBlocked: true, reason: dotenvReason };
+  const reconciled = reconcileDaemonJob({
+    daemonPlist,
+    home,
+    logDir,
+    uvxBin,
+    loadedState: loadedJob.state,
+    upgradeOlderShape: options.upgradeOlderShape === true,
+  });
+  if ("blocked" in reconciled) return reconciled.blocked;
+  const { daemon, upgradeBackup } = reconciled;
 
   const maintain = maintainPlistPath();
   const maintenance = reconcilePlist(maintain, MEMORY_MAINTAIN_LABEL, buildMaintainPlist(home, pathValue, logDir), {
     required: false,
   });
+  rmSync(memoryDisableReceiptPath(home), { force: true });
 
   return {
     installed: true,
+    ...(upgradeBackup ? { upgradeBackup } : {}),
     changed: daemon.changed || maintenance.changed,
     daemonRestarted: daemon.changed,
     daemonLoaded: daemon.loaded,
+    ...daemonLoadFailure(daemon),
     maintainLoaded: maintenance.loaded,
     maintainDisabled: maintenance.disabled,
     maintainReloaded: maintenance.reloaded,
   };
 }
 
+/** Record that the job being removed was agentbrew's own, so `memory enable` can reuse its database. */
+function writeDisableReceipt(home: string): void {
+  const daemonPlist = memoryPlistPath();
+  if (!existsSync(daemonPlist)) return;
+  const launcher = readMemoryDaemonPlist(daemonPlist)?.ProgramArguments;
+  const uvxBin = Array.isArray(launcher) && typeof launcher[0] === "string" ? launcher[0] : "";
+  const receipt = memoryDisableReceiptPath(home);
+  if (!installedMemoryJobIdentityMatches(daemonPlist, home, uvxBin) || !installedMemoryJobPinMatches(daemonPlist)) {
+    rmSync(receipt, { force: true });
+    return;
+  }
+  mkdirSync(dirname(receipt), { recursive: true });
+  writeFileAtomicSync(receipt, `${JSON.stringify({ dbPath: defaultMemoryDbPath(home) })}\n`, { mode: 0o600 });
+}
+
 export function uninstallMemoryLaunchAgents(): void {
   if (!memoryLaunchAgentSupported()) return;
+  writeDisableReceipt(homedir());
   for (const plist of [memoryPlistPath(), maintainPlistPath()]) {
     if (!existsSync(plist)) continue;
     unloadPlist(plist);

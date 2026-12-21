@@ -26,7 +26,8 @@ export type LaunchdEnvReader = (name: string) => string | undefined;
 export function launchdMemoryEnvironmentBlock(read: LaunchdEnvReader): string | undefined {
   for (const name of MEMORY_FOREIGN_ENV_NAMES) {
     const value = read(name);
-    if (value === undefined) return `launchctl getenv ${name} gave no answer`;
+    if (value === undefined)
+      return `launchctl getenv ${name} gave no answer; run \`launchctl getenv ${name}\` to check`;
     if (value.trim()) return `launchd sets ${name}; clear it with \`launchctl unsetenv ${name}\``;
   }
   return undefined;

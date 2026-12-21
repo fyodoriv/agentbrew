@@ -684,6 +684,35 @@ describe.runIf(process.platform === "darwin")("memory daemon upgrade guard", () 
     expect(installMemoryLaunchAgents()).toMatchObject({ installed: true });
   });
 
+  it("ignores the caller's shell variables for a loaded job and for a fresh install (#2465)", () => {
+    vi.stubEnv("AGENTBREW_UVX_BIN", "/fixture/uvx");
+    vi.stubEnv("VIRTUAL_ENV", "/fixture/caller-venv");
+    vi.stubEnv("PYTHONPATH", "/fixture/caller-py");
+    mkdirSync(join(homedir(), "Library/LaunchAgents"), { recursive: true });
+    writeFileSync(plist, buildMemoryDaemonPlist(homedir(), memoryLaunchAgentLogDir(), "/fixture/uvx"));
+    vi.mocked(probeLaunchctl).mockReturnValueOnce({ status: 0, stdout: loadedJobOutput(plist) });
+    expect(installMemoryLaunchAgents()).toMatchObject({ installed: true });
+
+    rmSync(plist, { force: true });
+    expect(installMemoryLaunchAgents()).toMatchObject({ installed: true });
+  });
+
+  it("blocks a loaded job when launchd sets VIRTUAL_ENV and names the variable (#2465)", () => {
+    vi.stubEnv("AGENTBREW_UVX_BIN", "/fixture/uvx");
+    mkdirSync(join(homedir(), "Library/LaunchAgents"), { recursive: true });
+    writeFileSync(plist, buildMemoryDaemonPlist(homedir(), memoryLaunchAgentLogDir(), "/fixture/uvx"));
+    vi.mocked(probeLaunchctl).mockImplementation((args) =>
+      args[0] === "getenv"
+        ? { status: 0, stdout: args[1] === "VIRTUAL_ENV" ? "/fixture/launchd-venv\n" : "" }
+        : { status: 0, stdout: loadedJobOutput(plist) },
+    );
+
+    const result = installMemoryLaunchAgents();
+    expect(result).toMatchObject({ installed: false, upgradeBlocked: true });
+    expect(result.reason).toContain("launchctl unsetenv VIRTUAL_ENV");
+    expect(result.reason).not.toContain("/fixture/launchd-venv");
+  });
+
   describe("older agentbrew job (#2458)", () => {
     // The job an agentbrew from before #2401 wrote: no tokenizers pin, no MCP_BOOTSTRAP_MAX_TOKENS.
     const current = () => buildMemoryDaemonPlist(homedir(), memoryLaunchAgentLogDir(), "/fixture/uvx");

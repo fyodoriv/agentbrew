@@ -15,6 +15,7 @@ import {
   MEMORY_FOREIGN_ENV_NAMES,
   memoryChildEnvironment,
 } from "./memory-environment.js";
+import { defaultMemoryDbPath, resolveMemoryDbPath } from "./paths.js";
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -49,7 +50,7 @@ describe("launchdMemoryEnvironmentBlock (#2465)", () => {
 
   it("blocks and names the variable when launchctl gives no answer", () => {
     expect(launchdMemoryEnvironmentBlock(() => undefined)).toBe(
-      `launchctl getenv ${MEMORY_FOREIGN_ENV_NAMES[0]} gave no answer`,
+      `launchctl getenv ${MEMORY_FOREIGN_ENV_NAMES[0]} gave no answer; run \`launchctl getenv ${MEMORY_FOREIGN_ENV_NAMES[0]}\` to check`,
     );
   });
 
@@ -88,5 +89,9 @@ describe("memory child environment (#2465)", () => {
     invokeMemory(["check-db"], { uvxBin: "/fixture/uvx", env: { PATH: "/fixture/bin", VIRTUAL_ENV: "/fixture/v" } });
 
     expect((spawnSync.mock.calls[0]?.[2] as { env: NodeJS.ProcessEnv }).env).toEqual({ PATH: "/fixture/bin" });
+  });
+
+  it("resolves the database path without the caller's MCP_MEMORY_SQLITE_PATH", () => {
+    expect(resolveMemoryDbPath({ MCP_MEMORY_SQLITE_PATH: "/fixture/caller.db" })).toBe(defaultMemoryDbPath());
   });
 });

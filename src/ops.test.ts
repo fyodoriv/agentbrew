@@ -1,133 +1,134 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-
-vi.mock("node:fs", () => ({
-  existsSync: vi.fn(),
-  mkdirSync: vi.fn(),
-  copyFileSync: vi.fn(),
-  readdirSync: vi.fn(() => []),
-  rmSync: vi.fn(),
-}));
-
-import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { rollbackAgentConfigs, snapshotAgentConfigs } from "./ops.js";
+import { BACKUPS_DIR } from "./paths.js";
+import { AGENT_DEFINITIONS } from "./types.js";
+import { expandHome } from "./utils.js";
 
-const mockExistsSync = vi.mocked(existsSync);
-const mockReaddirSync = vi.mocked(readdirSync);
-const mockCopyFileSync = vi.mocked(copyFileSync);
-const mockMkdirSync = vi.mocked(mkdirSync);
-const mockRmSync = vi.mocked(rmSync);
+const backupDir = expandHome(BACKUPS_DIR);
+const configFiles = [
+  ".claude.json",
+  ".claude/CLAUDE.md",
+  ".claude/settings.json",
+  ".codex/config.toml",
+  ".codex/hooks.json",
+  ".codex/agents/reviewer.toml",
+  ".gemini/commands/review.toml",
+  ".firebender/commands/review-ai-rules.mdc",
+  ".claude/commands/review__deep.md",
+  ".claude/fixture-model.json",
+  ".claude/fixture-permissions.json",
+  ".config/agentbrew/AGENTS.md",
+  ".config/agentbrew/shared-rules.md",
+  ".config/agentbrew/commands/hello.md",
+  ".config/agentbrew/agents/helper.md",
+  "Library/Application Support/orca/codex-accounts/fixture__account/home/config.toml",
+  "Library/Application Support/orca/codex-accounts/fixture__account/home/AGENTS.md",
+];
+
+function write(path: string, content: string | Buffer): void {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, content);
+}
+
+function writeConfig(path: string, content: string | Buffer): void {
+  write(join(homedir(), path), content);
+}
 
 beforeEach(() => {
-  vi.clearAllMocks();
   vi.spyOn(console, "log").mockImplementation(() => {});
   vi.spyOn(console, "error").mockImplementation(() => {});
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  rmSync(backupDir, { recursive: true, force: true });
+  for (const path of configFiles) rmSync(join(homedir(), path), { force: true, recursive: true });
+  rmSync(join(homedir(), ".claude/commands/review/deep.md"), { force: true });
 });
 
 describe("snapshotAgentConfigs", () => {
-  it("returns undefined when no config paths collected", () => {
-    mockExistsSync.mockReturnValue(false);
-
-    const result = snapshotAgentConfigs();
-
-    expect(result).toBeUndefined();
+  it("returns undefined when no config paths exist", () => {
+    expect(snapshotAgentConfigs()).toBeUndefined();
   });
 
-  it("creates snapshot dir and copies files", () => {
-    mockExistsSync.mockImplementation((p) => String(p).includes("mcp.json"));
-    mockReaddirSync.mockReturnValue([] as unknown as ReturnType<typeof readdirSync>);
-
-    const result = snapshotAgentConfigs();
-
-    expect(result).toBeTypeOf("string");
-    expect(result).toContain("config-snapshot-");
-    expect(mockMkdirSync).toHaveBeenCalled();
-    expect(mockCopyFileSync).toHaveBeenCalled();
-  });
-
-  it("returns undefined and cleans up when no files could be copied", () => {
-    mockExistsSync.mockImplementation((p) => String(p).includes("mcp.json"));
-    mockCopyFileSync.mockImplementation(() => {
-      throw new Error("permission denied");
+  it("snapshots and restores config targets byte-for-byte, including names containing __", async () => {
+    const claude = AGENT_DEFINITIONS.find(({ name }) => name === "claude-code")!;
+    // Production Claude shares these settings with hooks. Separate them to prove each field is collected.
+    vi.spyOn(claude, "modelConfig", "get").mockReturnValue({
+      ...claude.modelConfig!,
+      file: "~/.claude/fixture-model.json",
     });
-    mockReaddirSync.mockReturnValue([] as unknown as ReturnType<typeof readdirSync>);
-
-    const result = snapshotAgentConfigs();
-
-    expect(result).toBeUndefined();
-    expect(mockRmSync).toHaveBeenCalled();
-  });
-
-  it("prunes old snapshots exceeding retention limit", () => {
-    mockExistsSync.mockImplementation((p) => String(p).includes("mcp.json"));
-    mockCopyFileSync.mockImplementation(() => {});
-    const snapshots = Array.from({ length: 12 }, (_, i) => `config-snapshot-2026-01-${String(i + 1).padStart(2, "0")}`);
-    mockReaddirSync.mockImplementation((p) => {
-      const path = String(p);
-      if (path.includes("backups")) return snapshots as unknown as ReturnType<typeof readdirSync>;
-      return [] as unknown as ReturnType<typeof readdirSync>;
+    vi.spyOn(claude, "mcpPermissionsConfig", "get").mockReturnValue({
+      file: "~/.claude/fixture-permissions.json",
     });
 
-    const result = snapshotAgentConfigs();
+    const original = configFiles.map((path) => Buffer.from(`before ${path}\r\n`));
+    for (const [index, path] of configFiles.entries()) writeConfig(path, original[index]);
 
-    expect(result).toBeTypeOf("string");
-    expect(mockRmSync).toHaveBeenCalledTimes(2);
+    expect(snapshotAgentConfigs()).toBeDefined();
+    for (const path of configFiles) writeConfig(path, "after");
+    rmSync(join(homedir(), ".codex/hooks.json"));
+
+    expect(await rollbackAgentConfigs()).toBe(true);
+
+    const restored = configFiles.map((path) => {
+      const file = join(homedir(), path);
+      return existsSync(file) ? readFileSync(file) : undefined;
+    });
+    expect(configFiles.filter((_, index) => !restored[index]?.equals(original[index]))).toEqual([]);
+    expect(existsSync(join(homedir(), ".claude/commands/review/deep.md"))).toBe(false);
+  });
+
+  it("retains the latest snapshots across both formats", () => {
+    for (let day = 1; day <= 10; day++) {
+      const snapshot = `config-snapshot-2020-01-${String(day).padStart(2, "0")}`;
+      write(join(backupDir, snapshot, ".claude__CLAUDE.md"), "old");
+    }
+    writeConfig(".claude/CLAUDE.md", "new");
+    const snapshot = snapshotAgentConfigs()!;
+
+    expect(existsSync(snapshot)).toBe(true);
+    expect(readdirSync(backupDir)).toHaveLength(10);
+    expect(existsSync(join(backupDir, "config-snapshot-2020-01-01"))).toBe(false);
   });
 });
 
 describe("rollbackAgentConfigs", () => {
-  beforeEach(() => {
-    vi.spyOn(console, "warn").mockImplementation(() => {});
-  });
+  it.each([false, true])("reports failure with no snapshot (backup dir exists: %s)", async (backupDirExists) => {
+    if (backupDirExists) mkdirSync(backupDir, { recursive: true });
 
-  it("warns when no backup dir", async () => {
-    mockExistsSync.mockReturnValue(false);
-
-    await rollbackAgentConfigs();
-
+    expect(await rollbackAgentConfigs()).toBe(false);
     expect(console.error).toHaveBeenCalledWith(expect.stringContaining("No config snapshots"));
   });
 
-  it("warns when no snapshots found", async () => {
-    mockExistsSync.mockReturnValue(true);
-    mockReaddirSync.mockReturnValue([] as unknown as ReturnType<typeof readdirSync>);
+  it("ignores snapshots that have not been published", async () => {
+    write(join(backupDir, ".config-snapshot-fixture", ".claude", "CLAUDE.md"), "staged");
 
-    await rollbackAgentConfigs();
-
-    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("No config snapshots"));
+    expect(await rollbackAgentConfigs()).toBe(false);
+    expect(existsSync(join(homedir(), ".claude/CLAUDE.md"))).toBe(false);
   });
 
-  it("restores files from latest snapshot", async () => {
-    mockExistsSync.mockReturnValue(true);
-    mockReaddirSync.mockImplementation((p) => {
-      const path = String(p);
-      if (path.includes("config-snapshot")) {
-        return [".fixture__mcp.json", ".claude__CLAUDE.md"] as unknown as ReturnType<typeof readdirSync>;
-      }
-      return ["config-snapshot-2026-01-01", "config-snapshot-2026-01-02"] as unknown as ReturnType<typeof readdirSync>;
-    });
+  it("restores the latest legacy flat snapshot", async () => {
+    write(join(backupDir, "config-snapshot-2020-01-01", ".claude__CLAUDE.md"), "older");
+    write(join(backupDir, "config-snapshot-2020-01-02", ".claude__CLAUDE.md"), "latest");
 
-    await rollbackAgentConfigs();
+    expect(await rollbackAgentConfigs()).toBe(true);
 
-    expect(mockMkdirSync).toHaveBeenCalled();
-    expect(mockCopyFileSync).toHaveBeenCalled();
-    expect(console.log).toHaveBeenCalledWith(expect.stringContaining("Restored"));
+    expect(readFileSync(join(homedir(), ".claude/CLAUDE.md"), "utf-8")).toBe("latest");
   });
 
-  it("warns on individual file restore failure", async () => {
-    mockExistsSync.mockReturnValue(true);
-    mockReaddirSync.mockImplementation((p) => {
-      const path = String(p);
-      if (path.includes("config-snapshot")) {
-        return [".fixture__mcp.json"] as unknown as ReturnType<typeof readdirSync>;
-      }
-      return ["config-snapshot-2026-01-01"] as unknown as ReturnType<typeof readdirSync>;
-    });
-    mockCopyFileSync.mockImplementation(() => {
-      throw new Error("permission denied");
-    });
+  it("reports an individual restore failure and restores the remaining files", async () => {
+    const snapshot = join(backupDir, "config-snapshot-2020-01-01");
+    write(join(snapshot, ".claude__CLAUDE.md"), "before");
+    write(join(snapshot, ".claude__settings.json"), "before");
+    mkdirSync(join(homedir(), ".claude/CLAUDE.md"), { recursive: true });
 
-    await rollbackAgentConfigs();
-
+    expect(await rollbackAgentConfigs()).toBe(false);
     expect(console.warn).toHaveBeenCalledWith(expect.stringContaining("Failed to restore"));
+    expect(readFileSync(join(homedir(), ".claude/settings.json"), "utf-8")).toBe("before");
   });
 });

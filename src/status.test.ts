@@ -804,6 +804,12 @@ describe("status --json", () => {
     mockLoadState.mockReturnValue(undefined);
     expect(collectStatusData()).toBeUndefined();
   });
+
+  it("collectStatusData sends the setup hint to stderr when asked", () => {
+    mockLoadState.mockReturnValue(undefined);
+    expect(collectStatusData({ stderr: true })).toBeUndefined();
+    expect(mockLoadState).toHaveBeenCalledWith({ stderr: true });
+  });
 });
 
 describe("status skill name clashes", () => {

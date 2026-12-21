@@ -206,7 +206,7 @@ export function buildContextBudgetSnapshot(options?: {
   const projectedTokens = estimateTokens(projectedChars);
   const bloatFindings = shared ? findSharedRulesBloat(shared.content) : [];
   const lintResult = runLintCheck(options?.quiet ?? false);
-  const status = collectStatusData();
+  const status = collectStatusData({ stderr: true });
   const detectedAgents = status?.agents.filter((a) => a.detected) ?? [];
 
   const staticBlock = {

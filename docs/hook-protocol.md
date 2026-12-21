@@ -914,6 +914,38 @@ the task rules at delivery.
 `HOOK_BYPASS_TASKS_MD_BACKEND_GUARD=1`.
 
 
+## Edit the source, not the generated file
+
+`generated-targets` is on by default. It blocks a Write or Edit to a file
+that `agentbrew sync` generates, and the block message names the source file
+and `agentbrew sync`.
+
+- Rules files such as `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md`. The
+  hook blocks only a file that carries an `<!-- agentbrew:` marker. A
+  hand-written file with no marker stays editable. The list matches the
+  `rulesFile:` entries in `src/core/agents.yaml`; the fixture checks it.
+- Generated hook entries in `~/.claude/settings.json` and
+  `~/.codex/hooks.json`. An Edit is blocked when its old or new text holds a
+  generated hook command. A Write is blocked when it changes how many such
+  commands the file holds. Edits to permissions, env or model pass, so the
+  update-config skill keeps working.
+
+The session sandbox can already deny some of these paths. The hook covers the
+agents that run without that sandbox. Bypass once with
+`HOOK_BYPASS_GENERATED_TARGETS=1`.
+
+`doc-hygiene` is on by default. After a Write or Edit to a `*.md` file it
+warns, once per edit, about text the edit added:
+
+- a relative link whose target file does not exist;
+- in a skill, rule, `AGENTS.md` or `CLAUDE.md`: a PR number, a branch name or
+  a `## Status` heading (shared-rules "Timeless committed content").
+
+Links and lines that an Edit's old text already held stay silent, as do
+external links, `#anchor` links, absolute paths and fenced code blocks. The
+hook never blocks. Bypass with `HOOK_BYPASS_DOC_HYGIENE=1`.
+
+
 ## Watch background commands
 
 `background-suite-fail-fast` ignores suite names and limits in quoted

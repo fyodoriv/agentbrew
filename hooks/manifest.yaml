@@ -354,6 +354,28 @@ hooks:
     sourceRule: shared-rules.md "Task queues" (one task source per repo)
     agents: ["claude-code"]
 
+  - id: generated-targets
+    description: Block Write/Edit to files agentbrew sync generates (rules files, generated hook entries) and name the source file
+    event: PreToolUse
+    matcher: Write|Edit
+    script: checks/generated-targets.sh
+    tier: deterministic
+    verdict: block
+    bypassEnvVar: HOOK_BYPASS_GENERATED_TARGETS
+    sourceRule: shared-rules.md "Edit the source, never the installed mirror"
+    agents: ["claude-code"]
+
+  - id: doc-hygiene
+    description: Warn after a markdown edit that adds a broken relative link, or a PR number, branch name or Status heading to a skill, rule or AGENTS.md
+    event: PostToolUse
+    matcher: Write|Edit
+    script: checks/doc-hygiene.sh
+    tier: deterministic
+    verdict: warn
+    bypassEnvVar: HOOK_BYPASS_DOC_HYGIENE
+    sourceRule: shared-rules.md "Timeless committed content (IRON LAW)"
+    agents: ["claude-code"]
+
   - id: tests-adapt-to-production
     description: Block diff that adds test-accommodation wrappers (*ForTest, __test*, lookup*Spy) in production code
     event: PostToolUse

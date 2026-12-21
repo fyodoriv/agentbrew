@@ -338,6 +338,7 @@ hooks:
     script: checks/owner-text-warnings.sh
     tier: deterministic
     verdict: warn
+    bypassEnvVar: HOOK_BYPASS_OWNER_TEXT_WARNINGS
     sourceRule: 'Owner rules "IDs with names" (#1391 Warn on bare IDs and unnamed state scope)'
     agents: ["claude-code"]
     defaultEnabled: false
@@ -349,6 +350,7 @@ hooks:
     script: checks/owner-text-warnings.sh
     tier: deterministic
     verdict: warn
+    bypassEnvVar: HOOK_BYPASS_OWNER_TEXT_WARNINGS
     sourceRule: 'Owner rules "Name the lifecycle scope of mutable state" (docs/hook-protocol.md)'
     agents: ["claude-code"]
     defaultEnabled: false

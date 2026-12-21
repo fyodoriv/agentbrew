@@ -1228,6 +1228,7 @@ On other agents, follow the written owner rules when you write a reply or edit a
   The check treats Write content as new and compares Edit replacements
   with their old text. It uses text patterns, so it can miss indirect access.
 
+Set `HOOK_BYPASS_OWNER_TEXT_WARNINGS=1` to skip both checks for a session.
 Run the synthetic checks with `bash hooks/checks/owner-text-warnings.test.sh`.
 
 ## Pending questions for the owner

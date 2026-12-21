@@ -12,6 +12,10 @@ source "$HOOK_LIB/stdin-json.sh"
 # shellcheck source=../lib/verdict.sh
 source "$HOOK_LIB/verdict.sh"
 
+if [[ "${HOOK_BYPASS_OWNER_TEXT_WARNINGS:-0}" == 1 ]]; then
+  verdict_bypass owner-text-warnings "HOOK_BYPASS_OWNER_TEXT_WARNINGS=1"
+fi
+
 result="$(hook_python "$HOOK_LIB/owner-text-warnings.py" 2>/dev/null)" || result=""
 case "$result" in
   id)

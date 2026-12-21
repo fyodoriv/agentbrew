@@ -80,6 +80,8 @@ const OWNER_WORKFLOW_HOOK_IDS = [
   "always-on-watch-stop",
   "retry-failed-before-stop",
   "no-home-crawl",
+  "owner-text-warnings",
+  "owner-text-warnings-stop",
   "git-script-guard",
   "tasks-md-lint-on-edit",
   "review-ask-reminder",

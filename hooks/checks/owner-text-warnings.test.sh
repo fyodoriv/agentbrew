@@ -81,6 +81,7 @@ check 'source comment is silent' silent "$(edit other.ts '// The runtime binds g
 check 'source string is silent' silent "$(edit other.ts 'const label = "globalThis";')"
 check 'existing access in the edit is silent' silent "$(edit other.ts 'globalThis.other = 2;' 'globalThis.other = 1;')"
 check 'Write checks new content' scope "$(jq -nc '{hook_event_name:"PostToolUse", tool_name:"Write", tool_input:{file_path:"doc.md", content:"Uses singleton."}}')"
+HOOK_BYPASS_OWNER_TEXT_WARNINGS=1 check 'explicit bypass is silent' silent "$(stop 'See #123.')"
 check 'bad JSON is silent' silent '{'
 
 [[ "$failures" == 0 ]]

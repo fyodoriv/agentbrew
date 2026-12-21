@@ -14,6 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   agent. Other commands and agents still sync, the manifest is saved, and
   `sync` exits 1 with an error that names the source file (#1925).
 
+- Sync no longer deletes your text when a start marker has no end marker
+  in a rules or instructions file (for example after you delete the
+  `<!-- agentbrew:end -->` line by hand). It leaves the file unchanged and
+  reports an error with the file path and line (#1906).
+
 - A slow `launchctl` or `plutil` check no longer blocks the memory
   LaunchAgent with a "protected backup" reason. A check that times out runs
   once more with a 3x limit. A second timeout reports `launchctl timed out

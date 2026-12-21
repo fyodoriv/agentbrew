@@ -67,6 +67,7 @@ afterEach(() => {
 // Hooks that encode one maintainer's workflow. They ship off; a machine opts
 // in through the overlay `enabled:` list (the owner's dotfiles do this).
 const OWNER_WORKFLOW_HOOK_IDS = [
+  "banned-items",
   "start-refused-caught",
   "code-no-timestamps",
   "selectors-pure",
@@ -78,8 +79,11 @@ const OWNER_WORKFLOW_HOOK_IDS = [
   "gdoc-surgical-edit-only",
   "perf-task-review",
   "always-on-watch-stop",
+  "closeout-before-stop",
   "retry-failed-before-stop",
   "no-home-crawl",
+  "owner-text-warnings",
+  "owner-text-warnings-stop",
   "git-script-guard",
   "review-ask-reminder",
 ];
@@ -598,6 +602,21 @@ describe("canonical hook manifest", () => {
     const { managed } = loadManagedHooksFromManifest(repoRoot, "/tmp/deployed-hooks", { overlayPath });
     expect(filterHooksForTarget(managed, "claude-code").filter(usesGuard)).toMatchObject([
       { event: "PreToolUse", matcher: "Bash" },
+    ]);
+    expect(filterHooksForTarget(managed, "codex").find(usesGuard)).toBeUndefined();
+  });
+
+  it("wires the opt-in denylist before Claude runs commands or edits config", () => {
+    const repoRoot = resolve(import.meta.dirname, "../..");
+    const overlayPath = join(tempRoot(), "overlay.yaml");
+    const usesGuard = (hook: { command?: string }) => hook.command?.endsWith("/banned-items.sh");
+    const byDefault = loadManagedHooksFromManifest(repoRoot, "/tmp/deployed-hooks", { overlayPath });
+    expect(byDefault.managed.find(usesGuard)).toBeUndefined();
+
+    writeManifest(overlayPath, "version: 1\nenabled: [banned-items]\nhooks: []\n");
+    const { managed } = loadManagedHooksFromManifest(repoRoot, "/tmp/deployed-hooks", { overlayPath });
+    expect(filterHooksForTarget(managed, "claude-code").filter(usesGuard)).toMatchObject([
+      { event: "PreToolUse", matcher: "Bash|Write|Edit" },
     ]);
     expect(filterHooksForTarget(managed, "codex").find(usesGuard)).toBeUndefined();
   });

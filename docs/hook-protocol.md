@@ -145,26 +145,20 @@ Orca (a multi-agent IDE) adds its own status hooks to
 `~/.claude/settings.json` and `~/.codex/hooks.json`. Orca owns these
 entries. Sync treats them as foreign (`src/sync/orca-hooks.ts`).
 
-Sync knows an Orca hook only by Orca's anchored forms, never by a word in
-the command:
+Sync recognizes the Codex wrapper marker `: orca-agent-hook-form=N;` and
+the Claude wrapper when its shell branch runs
+`/bin/sh "${HOME-}/.orca/agent-hooks/claude-hook.sh"`. It also recognizes a
+direct script command under the current home folder's `.orca/agent-hooks/`
+or `Library/Application Support/orca/`, or under
+`Orca.app/Contents/Resources/`. Quoted script paths can contain spaces.
 
-- the Codex wrapper, which starts with `: orca-agent-hook-form=N;`;
-- the Claude wrapper, a shell `if` that runs
-  `/bin/sh "${HOME-}/.orca/agent-hooks/claude-hook.sh"`;
-- a command that runs a script under an Orca folder:
-  `~/.orca/agent-hooks/`, `~/Library/Application Support/orca/...`, or any
-  `Orca.app/Contents/Resources/`.
+Sync keeps the existing Orca entries and their order. New managed groups
+go at the end of an event. New handlers in a shared group go after an
+Orca handler if adding them earlier would shift it.
 
-What sync does with them:
-
-- Sync keeps Orca's group and handler indexes when it adds or updates its
-  own hooks. Orca's reconciler uses those indexes, and the live Codex file
-  has Orca's group first. Desired hooks reuse agentbrew's handler slots one
-  by one. Extra hooks go after an Orca hook in the same group, and a new
-  group goes only at the end of an event.
-- Limit: when sync removes one of its own hooks or groups that sits before
-  an Orca hook, that Orca hook moves down by one. A JSON array cannot keep an
-  empty slot. Orca's trust record uses indexes, so that hook may need to be\n  trusted again.
+- Replacing an earlier managed group or handler in place keeps Orca's
+  index. Removing one can shift the index. Codex records hook trust by
+  group and handler index, so a shifted entry can require approval again.
 - With an older manifest that records keys but not hooks, sync keeps a
   person's hook that shares a key with an agentbrew hook already in the
   file. It removes such a sibling only when the sibling runs a script from
@@ -173,23 +167,22 @@ What sync does with them:
   same decision. A desired hook with the same command as an Orca hook stays
   Orca's: sync keeps it with its fields (for example `timeout`) and adds no
   copy.
-- When an Orca entry runs a script that is missing, sync keeps the entry and
-  warns once per run. It resolves `~`, `$HOME`, `${HOME-}`, and quoted
-  absolute paths. The Codex wrapper runs `$ORCA_AGENT_HOOK_ROOT/...` first;
-  sync checks that script only when the variable is set. Without it, the
-  home-folder fallback is listed as unchecked (in `--verbose`), not missing.
-  Windows `.cmd` paths are never checked.
+- Sync warns once when a script selected by a known Unix hook command
+  is missing. The supported Codex wrapper checks its root script when
+  both the pane key and `ORCA_AGENT_HOOK_ROOT` are set. It checks the home
+  script when the root is unset and both the pane key and hook port are
+  set. Sync skips script checks for unfamiliar wrappers and Windows
+  `.cmd` scripts. Use `--verbose` to see paths skipped because sync
+  could not confirm the active branch.
 - When an Orca entry repeats in one event, sync keeps both copies and warns
   once per run. Home spelling and quotes do not make two copies different.
 - Drift and doctor check only agentbrew's own hooks, so stale or repeated
   Orca entries never show there.
 
-`src/sync/orca-hooks.test.ts` proves this with real files in a scratch HOME.
-Between syncs, an Orca model rewrites the whole file and keeps each Orca
-handler in its slot, as Orca does. Across three cycles of `sync`, Orca
-restart, and `sync --dry-run`, agentbrew writes only on cycle 1 and finds
-no change after it. The fixtures in `src/sync/fixtures/orca/` are scrubbed
-copies of Orca's real layout.
+The scratch-home tests replay the standalone Orca groups in the Claude
+and Codex fixtures. They cover a refresh in place and the addition of a
+missing group. After the files converge, sync and its dry run report no
+further changes.
 
 ## Runtime contract
 
@@ -224,6 +217,27 @@ same verified `TMPDIR`. An absolute path does not depend on that variable.
 
 Add `no-destructive-commands` to `enabled:` in the hooks overlay and run
 `agentbrew sync` to turn on the check.
+
+`banned-items` is an opt-in Claude Code `PreToolUse` check. Add it to
+`enabled:` in the hooks overlay and run `agentbrew sync`. Other agents can
+run the same script with a compatible tool payload. It needs Bash and Python 3.
+
+The [denylist](../hooks/lib/banned-items.tsv) ships with the hook helpers.
+Each row gives the command or config scope, the match, and the fix. The check
+covers literal installs, HTTP client destinations, scoped config entries,
+new GitHub tasks explicitly scoped to the frozen agent by label or title
+prefix, direct Chrome launches missing either keychain isolation flag,
+inline AppleScript keyboard or activation commands, and git installs missing
+`--ref`. It checks the incoming text on `Write` and `Edit` for the listed
+config paths. It leaves prose, test fixtures, and shell here-document bodies
+alone. It does not interpret script files, evaluate shell variables, or read
+other files named in tool input.
+
+The decision log records `banned-items`, the verdict, and the matching row
+ID for a block. It omits the input command and file contents. Use the
+[report-only setting](#report-only-week) to count would-block decisions before
+enforcing the rule. `HOOK_BYPASS_BANNED_ITEMS=1` in the hook environment
+bypasses this check.
 
 `pr-merge-preflight` is an opt-in Claude Code check for a direct Bash
 merge on github.com. Put the PR number first and use
@@ -1080,6 +1094,36 @@ cannot be verified. It publishes no transcript or stamp contents.
 
 See `hooks/checks/always-on-watch-stop.test.sh` for the covered cases.
 
+## Check closeout before Stop
+
+To enable this Claude Code hook, add `closeout-before-stop` to `enabled:` in
+the hooks overlay and run `agentbrew sync`. It can share a Stop command
+with other checks through the [hook dispatcher](#hook-dispatcher). Set
+`HOOK_BYPASS_CLOSEOUT_BEFORE_STOP=1` to bypass it.
+
+- **Status footer.** The hook reads the labels from dotfiles'
+  `config/agentfile-owner-rules.yaml` and follows its reference to the installed
+  owner workflow. Set `DOTFILES_DIR` for a checkout outside the default
+  location. If the rules are unavailable, the footer check is skipped.
+- **Rule and skill sync.** A successful Claude Code `Edit`, `MultiEdit` or
+  `Write` to a skill or rule source needs a later successful
+  `agentbrew sync` in the same turn. Run it as a standalone Bash command.
+- **Long-run report.** When at least five minutes elapsed between the
+  first tool call and the last assistant message in the turn, the hook looks
+  for a successful [Artifact publish](https://code.claude.com/docs/en/agent-sdk/typescript#artifact).
+  For private reports or hosts without the tool, use the
+  [local HTML fallback](shared-rules.md#long-run-reports).
+
+The hook combines missing steps in one reminder and remembers each reminder
+once per session. A file under `${XDG_CACHE_HOME:-~/.cache}/agentbrew/closeout-before-stop/`
+stores only the reminder IDs. It can be removed after the session ends.
+The hook skips subagent turns and Stops with `stop_hook_active` set. It does
+not copy transcript content into the decision log. Memory saves follow the
+session-end workflow.
+
+See the [Claude Code Stop reference](https://code.claude.com/docs/en/hooks#stop)
+and the [closeout fixtures](../hooks/checks/closeout-before-stop.test.sh).
+
 ## Verify code edits before Stop
 
 `verify-before-completion` requires a successful check after the last
@@ -1249,6 +1293,30 @@ no `;`, `&` or `|` stands between `gh pr` and the flag. Other commands that
 read a body file (`gh pr comment`, `gh issue create`) are not covered.
 Use `HOOK_BYPASS_GH_PR_BODY_FILE_SHARED_TMP=1` to bypass it.
 Enable it in the hooks overlay `enabled:` list.
+
+## Owner text warnings
+
+Add `owner-text-warnings-stop` and `owner-text-warnings` to `enabled:` in
+`~/.config/agentbrew/hooks-overlay/manifest.yaml`, then run `agentbrew sync`.
+These opt-in checks use Claude Code's final-reply and file-edit payloads.
+On other agents, follow the written owner rules when you write a reply or edit a file.
+
+- Stop checks the host's final reply, with the latest assistant text in the
+  transcript as a fallback. Give the title after a reference, as in
+  `#123 Fix the spinner`, or include it in the link label. The check skips
+  code spans, code blocks, block quotes, and URL fragments. Stop warnings
+  go to stderr and the hook decision log. They leave the reply in place.
+- After Write or Edit, the check looks for added terms such as `globalState`,
+  “global state”, or “singleton”. Use a name such as browser-page scope.
+  When an edit adds detectable JavaScript or TypeScript access to
+  `globalThis` or `Symbol.for`, the check looks for another module that
+  already uses either primitive in the same Git worktree. Keep both in a
+  single owner module and document its lifecycle and cleanup there.
+  The check treats Write content as new and compares Edit replacements
+  with their old text. It uses text patterns, so it can miss indirect access.
+
+Set `HOOK_BYPASS_OWNER_TEXT_WARNINGS=1` to skip both checks for a session.
+Run the synthetic checks with `bash hooks/checks/owner-text-warnings.test.sh`.
 
 ## Pending questions for the owner
 

@@ -323,6 +323,8 @@ Git refusal messages identify the rejected step and its next explicit action. A 
 SSH runs with `-o BatchMode=yes` added to your own ssh command (`GIT_SSH_COMMAND`, `core.sshCommand`, or `GIT_SSH`), so it fails instead of asking for a passphrase or a host key.
 - A token in a git URL (`https://user:token@host/...` or `https://token@host/...`) never shows in anything agentbrew prints: the CLI filters all of its stdout and stderr, so the token appears as `***`. A tool agentbrew runs with your terminal attached (`npx skills add` for a skill source) prints on its own; give such a source a credential helper instead of a token in its URL. The server's saved `gitUrl` leaves it out, while the repo cache keeps it for fetching. If you delete the cache, set up a credential helper before `mcp update`.
 
+Copilot in VS Code uses the default profile’s `mcp.json`.
+
 **GitHub MCP.** `agentbrew install github` deploys GitHub's own hosted server (`https://api.githubcopilot.com/mcp/`) with `Authorization: Bearer ${GITHUB_TOKEN}`. The old `@modelcontextprotocol/server-github` npm package is archived. On load, agentbrew moves a saved `github` entry that still names it to the hosted server.
 
 A fresh install always writes the hosted server, even on a machine with a local `~/.local/bin/*-github-mcp` launcher: GitHub maintains the hosted server, and the catalog curates rather than hosts. The launcher is used only to repair an old entry.
@@ -511,11 +513,13 @@ A sync preview shows its own result and preserves the manifest and error
 history from the last real sync. If a selected module fails, the preview
 shows the error and exits with status 1.
 
-Sync never rewrites a JSON settings or MCP file it cannot parse, such as a
-`settings.json` with one trailing comma. It leaves that file unchanged,
-syncs the other agents, and then reports one error that names the file and
-the line of the syntax error. Sync and its preview exit with status 1. Fix
-the file, then run `agentbrew sync` again.
+Sync leaves JSON settings and MCP files it cannot parse unchanged. It names
+the file and gives the line of the syntax error. If a selected sync module
+fails to read its target, sync continues with the other agents and exits
+with status 1. A post-sync MCP repair warns and skips the file, then
+continues with the other files. Fix the named file and run `agentbrew sync`
+again. If `agentbrew setup opencode` reports a parse error, fix the named
+file and rerun setup.
 
 When a source refresh finds a recorded skill-to-plugin conversion, it names
 the plugin and links to the upstream setup. Existing copies stay in place.
@@ -574,7 +578,7 @@ agentbrew sync --only mcp       # sync one surface; installs skills only with --
 agentbrew sync --rollback       # restore from last pre-sync snapshot
 ```
 
-Every sync creates a timestamped snapshot. Pruning only touches entries agentbrew deployed — user-added items are always preserved.
+Sync takes a [rollback snapshot](docs/user-stories/26-rollback.md) before deployment. Pruning only touches entries agentbrew deployed — user-added items are always preserved.
 
 During a selected sync, Agentfiles defer live rule writes until you select
 `rules`, and defer pruning dropped Agentfile skills until you select `skills`.
@@ -622,7 +626,7 @@ agentbrew memory doctor       # verify full MCP discovery, behavioral bootstrap,
 agentbrew memory transport-report --json # read-only compatibility evidence before a security migration
 agentbrew memory fix          # repair the LaunchAgent, wait for discovery readiness, then maintain and back up the store
 agentbrew memory sync-projects # ingest Claude project-memory files through the managed MCP client
-agentbrew memory sync-projects --check # report changed project stores without contacting the daemon
+agentbrew memory sync-projects --check # check project-store freshness offline
 agentbrew memory sync-projects --force # deliberately re-ingest every discovered store
 agentbrew sync                # keeps the daemon definition and every agent's MCP URL converged
 ```
@@ -634,7 +638,7 @@ launchctl's error text and the command that clears a disabled label
 (`launchctl enable gui/<uid>/com.agentbrew.mcp-memory`). State stays enabled,
 so run `agentbrew memory fix` after you clear the block.
 
-New installations use upstream MCP Memory Service 12.9.0, which includes the
+New installs use MCP Memory Service 12.9.0 with `tokenizers==0.23.3` and the
 [local-origin security fix](https://github.com/doobidoo/mcp-memory-service/security/advisories/GHSA-8p26-g7wp-65jw).
 If an existing managed job has a different or unreadable service version or
 launch settings, sync and repair leave it in place. A controlled upgrade with
@@ -735,10 +739,10 @@ only hashed file-tree fingerprints, counts, timestamps, and bounded scheduler
 outcomes in local AgentBrew state; memory text and source paths stay out of
 that evidence.
 
-Use `--check` when a caller needs a non-zero result for changed
-or unsynced stores. The managed Claude Code `SessionEnd` hook records a
-non-blocking receipt and debounces only after a successful run, so a failed
-child is retried by the next session. The daily job remains the recovery path.
+`--check` exits 1 for stale stores and reports daemon health as unchecked.
+Run `agentbrew memory doctor --ready` to check the daemon.
+The Claude Code `SessionEnd` hook writes a receipt and debounces after success.
+The next session and the daily job can retry failed syncs.
 
 The ledger lives at `$XDG_STATE_HOME/agentbrew/memory-project-sync.json`
 (`~/.local/state` when `XDG_STATE_HOME` is unset or empty). Runs that overlap,
@@ -886,8 +890,8 @@ entitlement only its owning team can grant. Left in place, one such endpoint
 reports a failed MCP connection in every agent on every launch, which buries
 the failures that are actionable.
 
-Add a `quarantine` block to the server in `state.yaml` to keep the definition
-and its evidence while holding it out of every agent config and out of mcpm:
+Add a `quarantine` block in `state.yaml` to keep the definition and its evidence.
+Sync with pruning enabled withdraws deployed copies:
 
 ```yaml
 mcpServers:
@@ -900,12 +904,11 @@ mcpServers:
       evidence: 'trace 1-abc; unsubscribed in the internal MCP marketplace'
 ```
 
-Every sync then reports one line naming the server, the reason, and the owner
-who can lift the block. Remove the block once the endpoint works again.
+Sync reports the server, reason, and owner. Remove the block once the endpoint works again.
 
 ## Context budget measurement
 
-Two planes — **static** (always-on rules/skills/MCP inventory) and **runtime** (Claude session usage). Automated snapshots land in `~/.config/agentbrew/metrics/` so future agent sessions can investigate without manual setup.
+Static snapshots cover rules, skills, MCP, and [Codex instruction bytes](docs/measure-context-budget.md). Runtime snapshots show Claude usage. Both live in `~/.config/agentbrew/metrics/`.
 
 ```bash
 agentbrew measure context          # refresh latest.json + dated history
@@ -922,6 +925,8 @@ The error names the file that owns each part of the text, so you edit the source
 - **shared rules**: `~/.config/agentbrew/shared-rules.md` (the block between `<!-- agentbrew:start -->` and `<!-- agentbrew:end -->`).
 - **agentbrew template**: `templates/AGENTS.md` (the block between the `agentbrew:instructions` markers).
 - **your text outside the agentbrew markers**: the deployed file itself.
+
+If a start marker has no matching end marker (or the reverse, or the end comes first), sync leaves that file unchanged and reports an error with the file path and line. Add the missing marker or remove the stray one, then sync again.
 
 It also lists the three largest `##` sections. Move those into skills first. When two agents get the same text, the second one prints only `same text as <agent>`.
 
@@ -967,6 +972,10 @@ node ~/.config/agentbrew/scripts/agent-perf.mjs report --project NAME --blocked-
 ```
 
 At session start, the `perf-brief` hook gives the agent a short brief of the slowest steps. When dotfiles is installed, the `updates-landed` hook also passes on its once-a-day "updates landed, run the checkup" line (`dotfiles-updates-landed`; dotfiles keeps that state), so the agent can suggest the checkup. After a turn with 5 or more minutes of tool time, the opt-in `perf-task-review` Stop hook asks the agent for a short "Time review" once. The opt-in `retry-failed-before-stop` Stop hook names unresolved tool failures and prompts the agent to verify uncertain outcomes before it retries safe, authorized actions.
+
+The opt-in [Claude Code closeout hook](docs/hook-protocol.md#check-closeout-before-stop)
+reminds the agent about a missing status footer, config sync, or long-run report.
+In other agents, use the owner workflow's closeout steps directly.
 
 `AGENTBREW_PERF_REVIEW_MIN_SECS` changes the threshold. Turn it on by listing it under `enabled:` in `~/.config/agentbrew/hooks-overlay/manifest.yaml`.
 

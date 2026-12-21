@@ -61,13 +61,14 @@ fi
 RE_RUN='(^|&&|\|\||;|\()[[:space:]]*(env[[:space:]]+)?([[:alpha:]_][[:alnum:]_]*=[^[:space:]]*[[:space:]]+)*(timeout[[:space:]]+[0-9]+[smh]?[[:space:]]+)?(bash[[:space:]]+)?[^[:space:]]*ci-watch-fail-fast\.sh([[:space:];&|)]|$)'
 RE_WRAP='(^|[^[:alnum:]_-])timeout[[:space:]]+([0-9]+)([smh]?)[[:space:]][^;&|]*ci-watch-fail-fast'
 RE_FLAG='ci-watch-fail-fast[^;&|]*[[:space:]]--timeout[=[:space:]]+([0-9]+)'
+watcher_code="${CODE//$'\n'/;}"
 wrap=""; flag=""
-if [[ "$CODE" =~ $RE_WRAP ]]; then
+if [[ "$watcher_code" =~ $RE_WRAP ]]; then
   wrap="${BASH_REMATCH[2]}"
   case "${BASH_REMATCH[3]}" in m) wrap=$((wrap * 60)) ;; h) wrap=$((wrap * 3600)) ;; esac
 fi
-if [[ "$CODE" =~ $RE_FLAG ]]; then flag="${BASH_REMATCH[1]}"; fi
-if [ -n "$wrap$flag" ] || [[ "${CODE//$'\n'/;}" =~ $RE_RUN ]]; then
+if [[ "$watcher_code" =~ $RE_FLAG ]]; then flag="${BASH_REMATCH[1]}"; fi
+if [ -n "$wrap$flag" ] || [[ "$watcher_code" =~ $RE_RUN ]]; then
   inner="$flag"
   [ -n "$inner" ] || inner="$(sed -n 's/^TIMEOUT=\([0-9][0-9]*\)$/\1/p' "$WATCHER" 2>/dev/null | head -n 1)"
   [ -n "$inner" ] || inner=2700

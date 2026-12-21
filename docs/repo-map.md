@@ -85,6 +85,8 @@ state.yaml (mcpServers)          →  mcp-sync.ts                  →  Native M
                                                                       `mcpPermissionsConfig` also writes permissions.allow
                                                                       for Claude Code. Pruning uses managedMcpServers
                                                                       from the manifest to preserve untracked grants.
+                                                                      Post-sync endpoint and mcpm cleanup also use
+                                                                      managedMcpServers and honor `--no-prune`.
 shared-rules.md                  →  rules-sync.ts                →  Native writes for `AGENTBREW_ONLY_RULES_AGENTS` (paths in
                                                                       src/sync/rules-sync-carveout-matrix.test.ts); agents in
                                                                       `CANARY_DELEGATED_AGENTS` go through `ai-rules generate`
@@ -113,6 +115,10 @@ Orca app-support folder          →  sandbox-sync.ts              →  ~/.claud
 These modules write `~/.claude/settings.json` through `src/core/json-text-edit.ts`.
 It edits only the values that changed, so the person's own text keeps its exact bytes
 (escapes such as `\u000a`, one-line arrays, CRLF line ends).
+
+If a hook settings write fails, `agentbrew sync` records an error that names the
+file and exits with code 1. Other hook targets can still sync. The failed target
+keeps its previous managed hook keys and IDs so a retry can remove stale hooks.
 
 ### Deterministic hooks
 
@@ -167,9 +173,13 @@ Then run `agentbrew sync`. The source repo owns the skill files — agentbrew ju
 | `~/.gemini/` | **agentbrew** | commands/ |
 | `~/.copilot/` | **agentbrew** | skills/, AGENTS.md |
 | `~/Library/.../Claude/` | **agentbrew** | claude_desktop_config.json (mcpServers key only; Cowork reads rules/commands/agents from `~/.claude/`) |
-| `~/Library/.../Code/User/` | **agentbrew** | settings.json (mcpServers key only) |
+| `~/Library/Application Support/Code/User/mcp.json` (macOS), `~/.config/Code/User/mcp.json` (Linux) | **agentbrew** | MCP servers for the default VS Code profile under `servers` |
 | `~/Library/.../TeamDesktopApp/` | **agentbrew** | skills/, mcp-config.json |
 | `~/.config/agentbrew/` | **agentbrew** | state.yaml, shared rules, commands, backups, manifest |
+
+Agentbrew sync leaves VS Code's `settings.json` untouched. In VS Code, open
+**Chat: Open Customizations** and select **MCP Servers** to see the synced
+servers. [VS Code MCP configuration](https://code.visualstudio.com/docs/agents/reference/mcp-configuration#editor-forwarding-to-copilot)
 
 **Rule**: Never have both repos write to the same target path.
 

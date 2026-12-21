@@ -3,10 +3,13 @@
 set -uo pipefail
 SCRIPT="$(dirname "$(readlink -f "$0" 2>/dev/null || realpath "$0")")/background-suite-fail-fast.sh"
 FAIL=0
-check() { # label expected-exit command background [tool-timeout-ms]
+check() { # label expected-exit command background [tool-timeout-ms] [expected-message]
   local input; input=$(jq -nc --arg c "$3" --argjson b "$4" --argjson t "${5:-null}" '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:({command:$c,run_in_background:$b} + if $t == null then {} else {timeout:$t} end)}')
-  local got; echo "$input" | bash "$SCRIPT" >/dev/null 2>&1; got=$?
+  local output got; output=$(echo "$input" | bash "$SCRIPT" 2>&1); got=$?
   if [ "$got" != "$2" ]; then echo "FAIL $1: expected $2, got $got"; FAIL=1; fi
+  if [ -n "${6:-}" ] && ! grep -Fq -- "$6" <<<"$output"; then
+    echo "FAIL $1: expected message containing '$6', got '$output'"; FAIL=1
+  fi
 }
 # The same suite commands are safe to run in the foreground (#2002).
 for suite in "heavy-run --no-pause npm run verify" "npx playwright test" "go test ./..." \
@@ -115,6 +118,15 @@ check "bg watcher minutes wrapper blocked" 2 "timeout 45m $W 1373" true
 check "bg watcher wrapper capped by flag ok" 0 "timeout 3600 $W 1373 --timeout 900" true
 check "fg watcher wrapper ok" 0 "timeout 2700 $W 1373" false
 check "other command timeout not matched" 0 "timeout 2700 sleep 1; $W 1373 --timeout 600" true
+# agentbrew#1861: a timeout belongs to its own command.
+check "wrapper on previous line ignored" 2 "timeout 600 git fetch
+$W 1373" true
+check "flag on following line ignored" 2 "$W 1373
+some-tool --timeout 60" true
+check "wrapper before semicolon ignored" 2 "timeout 600 git fetch; $W 1373" true
+check "diagnostic uses watcher flag" 2 "$W 1373 --timeout 900
+some-tool --timeout 3600" true 600000 "may run 900 s"
+check "watcher flag on continued line applies" 0 "$W 1373 "$'\\\n'"  --timeout 600" true
 # agentbrew#1791: a plain watcher has the same 2700 s default limit as the wrapped one, so it gets the same verdict.
 check "bg plain watcher over default blocked" 2 "$W 1373 --repo fyodoriv/agentbrew" true
 check "bg plain watcher with tool limit ok" 0 "$W 1373 --repo fyodoriv/agentbrew" true 2700000

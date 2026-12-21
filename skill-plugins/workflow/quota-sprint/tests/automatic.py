@@ -945,6 +945,30 @@ class Readers(unittest.TestCase):
             self.assertEqual([r["used"] for r in usage.codex()], [23, 30])
 
 
+class Lifecycle(unittest.TestCase):
+    def run_failing(self, action):
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "sprint.sh"
+            script.write_text("exit 1\n")
+            with patch.object(pace, "SCRIPT", script):
+                pace.lifecycle(Path(tmp), action)
+
+    def test_failed_actions_raise_for_contain_to_record(self):
+        for action in ("pause", "tick", "reap"):
+            with self.assertRaises(pace.subprocess.CalledProcessError):
+                self.run_failing(action)
+
+    def test_contain_pauses_the_other_runs_after_one_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "sprint.sh"
+            script.write_text('[ "$(basename "$SPRINT_DIR")" = bad ] && exit 1\nexit 0\n')
+            runs = [Path(tmp) / "bad", Path(tmp) / "good"]
+            failed = []
+            with patch.object(pace, "SCRIPT", script), contextlib.redirect_stdout(io.StringIO()):
+                pace.contain(runs, "pause", failed)
+            self.assertEqual(failed, ["bad"])
+
+
 class TimedOutSprintCall(unittest.TestCase):
     def test_timeout_releases_the_sprint_lock(self):
         # #1879: SIGKILL skipped the EXIT trap, so lock/ blocked every later call.

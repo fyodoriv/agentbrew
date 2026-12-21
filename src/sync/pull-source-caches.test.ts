@@ -50,6 +50,7 @@ import {
   resetSessionCache,
 } from "../catalog/index-source.js";
 import {
+  releaseStaleSourceCheckout,
   SourceCheckoutLeaseRefusal,
   sourceCheckoutKey,
   withSourceCheckoutLeases,
@@ -855,7 +856,13 @@ it("deploys healthy sources beside a retained source lease and retries after rel
   try {
     let owner: string | undefined;
     for (const [index, label] of ["timeout", "retained", "released"].entries()) {
-      if (label === "released") rmSync(lease, { recursive: true });
+      if (label === "released") {
+        // Model the first invocation exiting once all its fixture Git work is done.
+        const ownerPath = join(lease, "owner");
+        const record = JSON.parse(readFileSync(ownerPath, "utf8"));
+        writeFileSync(ownerPath, JSON.stringify({ ...record, pid: 2_147_483_647 }));
+        releaseStaleSourceCheckout(leaseId, retained.cache);
+      }
       const start = gate.calls.length;
       const accepted = commit(healthy.repo, `healthy ${label}`);
       pending = update({ skillName: "fixture", only: "skills,hooks" });
@@ -887,7 +894,9 @@ it("deploys healthy sources beside a retained source lease and retries after rel
     expect(existsSync(lease)).toBe(false);
     const output = log.mock.calls.map(([line]) => String(line)).join("\n");
     expect(output).toContain("skipped: source checkout lease needs verification");
-    expect(output).toContain(`checkout ID ${leaseId.slice(0, 12)}`);
+    expect(output).toContain(`checkout ID ${leaseId};`);
+    expect(output).toContain(`checkout ${JSON.stringify(realpathSync.native(retained.cache))}`);
+    expect(output).toContain("agentbrew catalog release-stale");
     expect(output).toMatch(/Update finished with skipped.*\n+Skipped source checkout IDs: .*source-lease-recovery\.md/);
   } finally {
     await gate.drain(pending ? Promise.allSettled([pending]) : undefined);

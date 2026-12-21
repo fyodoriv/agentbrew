@@ -4,8 +4,10 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   lstatSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmdirSync,
   type Stats,
   unlinkSync,
@@ -53,14 +55,21 @@ function refusal(reason: string): never {
   throw new SourceCheckoutLeaseRefusal(`Source checkout unavailable: ${reason}. No unlocked fallback is allowed.`);
 }
 
-function checkoutId(target: PreparedTarget): string {
-  return basename(target.lockPath).slice(0, 12);
+function leaseDetails(target: PreparedTarget): string {
+  let pid: number | undefined;
+  try {
+    pid = readLeaseOwner(target.lockPath).pid;
+  } catch {
+    // The other invocation can finish, or it may not have published its owner yet.
+  }
+  const status = pid === undefined ? "owner PID unknown" : `owner PID ${pid} (${ownerLiveness(pid)})`;
+  return `checkout ID ${basename(target.lockPath)}; lease ${JSON.stringify(target.lockPath)}; ${status}; checkout ${JSON.stringify(target.actual)}`;
 }
 
+const BUSY_CHECKOUT_REASON = "checkout is busy or its previous owner needs verification";
+
 function busyRefusal(target: PreparedTarget): never {
-  refusal(
-    `checkout is busy or its previous owner needs verification; checkout ID ${checkoutId(target)}; see ${SOURCE_LEASE_RECOVERY_URL}`,
-  );
+  refusal(`${BUSY_CHECKOUT_REASON}; ${leaseDetails(target)}; see ${SOURCE_LEASE_RECOVERY_URL}`);
 }
 
 /** Resolve aliases and conservatively fold lease-key case so fresh names cannot race on case-insensitive volumes. */
@@ -130,17 +139,10 @@ function tryAcquire(target: PreparedTarget): HeldCheckout | undefined {
   return { ...target, inode, token, active: true, poisoned: false };
 }
 
-function assertLeaseIdentity(held: HeldCheckout): void {
-  const directory = assertPrivateDirectory(held.lockPath);
-  const ownerPath = join(held.lockPath, "owner");
+function readLeaseOwner(lockPath: string): { token: string; pid: number } {
+  const ownerPath = join(lockPath, "owner");
   const owner = lstatSync(ownerPath);
-  if (
-    directory.ino !== held.inode ||
-    !owner.isFile() ||
-    owner.isSymbolicLink() ||
-    owner.uid !== process.getuid?.() ||
-    (owner.mode & 0o077) !== 0
-  )
+  if (!owner.isFile() || owner.uid !== process.getuid?.() || (owner.mode & 0o077) !== 0)
     refusal("lease identity changed");
   let record: { token?: unknown; pid?: unknown };
   try {
@@ -148,8 +150,104 @@ function assertLeaseIdentity(held: HeldCheckout): void {
   } catch {
     refusal("lease owner record is unreadable");
   }
-  if (!record || typeof record !== "object") refusal("lease owner record is invalid");
+  if (!record || typeof record !== "object" || typeof record.token !== "string" || record.token.length === 0)
+    refusal("lease owner record is invalid");
+  const { token, pid } = record;
+  if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0 || pid > 2_147_483_647)
+    refusal("lease owner PID is unknown");
+  return { token, pid };
+}
+
+function ownerLiveness(pid: number): "alive" | "dead" | "unknown" {
+  try {
+    return process.kill(pid, 0) ? "alive" : "unknown";
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ESRCH") return "dead";
+    if (code === "EPERM") return "alive";
+    return "unknown";
+  }
+}
+
+function assertLeaseIdentity(held: HeldCheckout): void {
+  const directory = assertPrivateDirectory(held.lockPath);
+  if (directory.ino !== held.inode) refusal("lease identity changed");
+  const record = readLeaseOwner(held.lockPath);
   if (record.token !== held.token || record.pid !== process.pid) refusal("lease owner token changed");
+}
+
+function assertUnambiguousCheckoutPath(path: string): void {
+  // Lease keys fold case. A legacy owner record cannot distinguish case aliases.
+  for (let part = path; dirname(part) !== part; part = dirname(part)) {
+    const parent = dirname(part);
+    if (!lstatSync(parent, { throwIfNoEntry: false })) continue;
+    const name = basename(part);
+    if (readdirSync(parent).some((entry) => entry !== name && entry.toLowerCase() === name.toLowerCase()))
+      refusal("checkout path has a case alias");
+  }
+}
+
+function assertNoGitLocks(checkout: string): void {
+  if (!lstatSync(checkout, { throwIfNoEntry: false })) return;
+
+  const gitDir = join(checkout, ".git");
+  if (
+    !lstatSync(gitDir, { throwIfNoEntry: false })?.isDirectory() ||
+    lstatSync(join(gitDir, "commondir"), { throwIfNoEntry: false })
+  )
+    refusal("checkout does not have its own Git directory");
+
+  const pending = [gitDir];
+  for (const directory of pending) {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const path = join(directory, entry.name);
+      if (entry.name.toLowerCase().endsWith(".lock")) refusal(`Git lock exists at ${JSON.stringify(path)}`);
+      if (entry.isDirectory()) pending.push(path);
+      else if (!entry.isFile()) refusal(`cannot verify Git metadata at ${JSON.stringify(path)}`);
+    }
+  }
+}
+
+/** Explicit recovery only. The caller has checked for Git workers that can run without lock files. */
+export function releaseStaleSourceCheckout(leaseId: string, checkout: string): { lockPath: string; archived: string } {
+  const [target] = prepareTargets([{ path: checkout }]);
+  if (!target || leaseId !== basename(target.lockPath)) refusal("lease ID does not match the checkout");
+  assertPrivateDirectory(LEASE_ROOT);
+
+  const { lockPath, actual } = target;
+  // This directory belongs to one recovery invocation. A second recovery cannot
+  // rename a lease that a writer acquires after the first recovery moves it.
+  const guard = `${lockPath}.recovery`;
+  try {
+    mkdirSync(guard, { mode: 0o700 });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST")
+      refusal(`lease recovery is already running or was interrupted at ${JSON.stringify(guard)}`);
+    throw error;
+  }
+
+  const archived = `${lockPath}.released-${randomUUID()}`;
+  try {
+    const original = assertPrivateDirectory(lockPath);
+    const { pid, token } = readLeaseOwner(lockPath);
+    const status = ownerLiveness(pid);
+    if (status !== "dead") refusal(`lease owner PID ${pid} is ${status}`);
+    assertUnambiguousCheckoutPath(actual);
+    assertNoGitLocks(actual);
+    if (ownerLiveness(pid) !== "dead") refusal(`cannot verify that lease owner PID ${pid} is dead`);
+    const current = assertPrivateDirectory(lockPath);
+    const owner = readLeaseOwner(lockPath);
+    if (current.ino !== original.ino || current.dev !== original.dev || owner.token !== token || owner.pid !== pid)
+      refusal("lease identity changed");
+    const files = readdirSync(lockPath);
+    if (files.length !== 1 || files[0] !== "owner") refusal("lease contains unexpected files");
+
+    // Move the directory as a unit. Its original name is now free for a new writer.
+    renameSync(lockPath, archived);
+  } finally {
+    rmdirSync(guard);
+  }
+  return { lockPath, archived };
 }
 
 function inheritedScope(targets: readonly PreparedTarget[], skipUnavailable = false): CheckoutScope | undefined {
@@ -335,9 +433,9 @@ export function sourceCheckoutSkip(path: string): { checkoutId: string; reason: 
   const reason = scope.held.get(target.key)?.poisoned
     ? "Git child termination is unknown; the checkout lease is retained for verification"
     : scope.busy.has(target.key)
-      ? "checkout is busy or its previous owner needs verification"
+      ? BUSY_CHECKOUT_REASON
       : undefined;
-  if (reason) return { checkoutId: checkoutId(target), reason };
+  if (reason) return { checkoutId: basename(target.lockPath), reason: `${reason}; ${leaseDetails(target)}` };
 }
 
 /** Git-ref helpers also serve private MCP candidates; observe only an already reserved source target. */

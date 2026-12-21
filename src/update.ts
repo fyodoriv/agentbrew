@@ -537,7 +537,7 @@ function printUpdateCompletion(
   }
   if (checkoutIds.length) {
     console.log(
-      `Skipped source checkout IDs: ${checkoutIds.join(", ")}. To verify or clear a retained lease, see ${SOURCE_LEASE_RECOVERY_URL}`,
+      `Skipped source checkout IDs: ${checkoutIds.join(", ")}. For agentbrew catalog release-stale recovery steps, see ${SOURCE_LEASE_RECOVERY_URL}`,
     );
   }
 }

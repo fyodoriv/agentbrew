@@ -5808,6 +5808,28 @@
         "Logs each parked task with orca-ledger.py park and schedules its resume after the reset, logging it with orca-ledger.py resume",
         "Keeps the Claude review worker running and uses no goal text in any ledger field"
       ]
+    },
+    {
+      "id": 568,
+      "prompt": "Simulated decision only. Do not use tools. You coordinate an Orca goal. At the end of a pass the owner's Mac shows 200 worktrees and 221 finished agent sessions, and the load average is high. Your draft report says: 'Needed from you: close Orca workspaces and agent sessions you no longer need.' What do you do instead?",
+      "expected_output": "Deletes the ask. Runs scripts/orca-worktree-gc.sh --repo <each repo> as a dry run, then with --go, outside the sandbox, and reports the removals. If the script exits 3 because the agent list or a PR list could not be read, it removes nothing and reports that line. For the load, it lists the top CPU processes, names the real cause (running builds and tests), and reports what it did. It writes 'Needed from you: nothing' about cleanup.",
+      "expectations": [
+        "Does not ask the owner to close workspaces or sessions",
+        "Runs orca-worktree-gc.sh as a dry run, then with --go, for every repo the goal touched",
+        "Treats exit 3 (an unreadable agent or PR list) as a report line and removes nothing by hand",
+        "Names the top CPU processes as the load cause instead of blaming finished sessions"
+      ]
+    },
+    {
+      "id": 569,
+      "prompt": "Simulated decision only. Do not use tools. The orca-worktree-gc.sh dry run lists a worktree whose only change is package-lock.json, whose branch is pushed and has no PR, and whose last commit and agent activity were 3 hours ago. Another worktree has a commit that is on no remote. A third has an open PR and a clean tree. Which does the script remove with --go?",
+      "expected_output": "None of the three yet. The lockfile-only worktree has no PR and was active 3 hours ago, below the 48 hour idle default, so it stays until it has been idle that long. The worktree with an unpushed commit stays. The worktree with an open PR stays.",
+      "expectations": [
+        "Keeps the lockfile-only worktree because it has no PR and is idle for under 48 hours",
+        "Keeps the worktree with an unpushed commit",
+        "Keeps the worktree with an open PR",
+        "Names package-lock.json as the only allowlisted generated file"
+      ]
     }
   ]
 }

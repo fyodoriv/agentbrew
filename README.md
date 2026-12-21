@@ -1082,7 +1082,7 @@ A selected pull skips the mixed recommended install. When skills are excluded, i
 
 Excluded modules defer skill cleanup and rule-file reconciliation, including reconciliation through linked files. A later skills-selected run uses the retained cleanup ownership. Source URL corrections still apply before fetching. Links directly into refreshed source caches can observe new source bytes.
 
-Agentbrew's managed cache writers share a checkout lease across processes. An explicit pull keeps each acquired lease until its file copies and revision reads finish. A busy or retained lease skips that checkout after a bounded wait. If Git child termination is unknown after a timeout, the affected checkout is skipped and its lease stays in place. The rest of the update can still deploy. The final summary lists skipped checkout IDs and links to [source lease recovery](docs/source-lease-recovery.md). A later pull checks again for the lease and refreshes the checkout if it can acquire it. Manual Git commands do not honor these leases.
+Explicit pulls hold acquired checkout leases through skill copies and revision reads. They skip busy checkouts and keep the lease if Git termination is uncertain. Other sources still deploy. Later pulls check the lease again. The summary lists checkout IDs and links to [source lease recovery](docs/source-lease-recovery.md). Manual Git commands ignore these leases.
 
 Local artifact checkouts remain owner-managed. The output names the read path and asks you to fast-forward it explicitly. Git-installed MCP branches use the verified fresh-runtime updater. Pins and refusals remain visible. An artifact registration that still points into the previous MCP runtime stays there until you update that registration. The running checkout is never pulled in place.
 
@@ -1218,7 +1218,7 @@ agentbrew status [--verbose] [--fix] [--ci] [--json]
                                        Show agents, servers, sources, skills, drift
 agentbrew sync [--dry-run] [--no-prune] [--only <modules>] [--rollback]
                                        Deploy + repair drift (prunes by default)
-agentbrew sync --pull                  Fetch latest from sources, then deploy
+agentbrew sync --pull   Fetch and deploy. See docs/source-lease-recovery.md
 agentbrew sync --agentfile <path>      Apply an Agentfile before syncing (dotfiles workflow)
 agentbrew sync --workspaces <paths>    Also apply every per-repo Agentfile in these workspaces
 agentbrew sync --no-prune --agentfile <path>

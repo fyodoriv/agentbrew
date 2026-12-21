@@ -1062,7 +1062,7 @@ function refreshCheckoutGroup(sources: Source[], group: number[], outcomes: Sour
           ? {
               source: source.url,
               status: "skipped" as const,
-              reason: `${skipped.reason}; checkout ID ${skipped.checkoutId}.`,
+              reason: `${skipped.reason}.`,
               checkoutId: skipped.checkoutId,
             }
           : identities.get(`${source.type}:${source.url}`);

@@ -123,6 +123,16 @@ describe("showSources", () => {
     expect(output).toContain("anthropics/skills");
   });
 
+  it("returns the number of printed sources matching the search", () => {
+    mockLoadState.mockReturnValue(undefined);
+
+    const matched = showSources({ search: "anthropics/skills", showFooter: false });
+    const unmatched = showSources({ search: "zzz-no-such-source", showFooter: false });
+
+    expect(matched).toBe(1);
+    expect(unmatched).toBe(0);
+  });
+
   it("reports matched registry and personal counts in the footer when searching", () => {
     mockLoadState.mockReturnValue({
       agents: [],

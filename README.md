@@ -602,13 +602,9 @@ explicitly disabled plugins. Other platforms require a full sync for
 native plugin output.
 
 On macOS and Linux, sync and plugin changes share a publication lock.
-When the lock blocks publication, the error names the recorded PID and
-prints a `ps` command to check it. If that command returns no process,
-the writer is gone. A PID can be reused, so check the process name and
-elapsed time before deciding to wait. If Agentbrew cannot read the PID,
-the error points to `agentbrew status --verbose` to check the record
-metadata. Verify the prior output before recovery. Agentbrew preserves
-the record because an interrupted writer may have left partial output.
+Check the recorded PID with the `ps` command in the error. If the PID is
+unavailable, run `agentbrew status --verbose` to check record metadata.
+Agentbrew keeps the record. Verify prior output before recovery.
 
 When an Agentfile is in effect (`--agentfile`, the global Agentfile, or a project Agentfile), the Agentfile decides the skill set. A plain `sync` installs the catalog recommended set only on a machine with no Agentfile; an Agentfile asks for it with `recommended: true`. A skill you remove from the Agentfile is pruned from its source on the next sync that includes skills.
 

@@ -9,6 +9,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `agentbrew sync` no longer skips memory when your shell sets `VIRTUAL_ENV`,
+  `PYTHONPATH` or another Python or database variable (for example under
+  `uv run`). Only a variable that launchd itself holds blocks memory sync, and
+  the message now names it and gives the fix: `launchctl unsetenv NAME`. The
+  `memory` and `uvx` commands that agentbrew starts run without those
+  variables, as the memory job does (#2465).
+
+- `agentbrew sync` no longer skips memory for good when the memory job was
+  written by an older agentbrew. A plist that only lacks newer `uvx` arguments
+  (such as `--with tokenizers==...`) or newer `MCP_*` environment keys, and has
+  the same label, paths, program and package pin, now counts as an older
+  shape. With a fresh verified backup, sync saves the old plist, rewrites it,
+  restarts the job and checks that it answers `tools/list`. If that check
+  fails, sync restores the old plist, restarts it and says why. Without a
+  backup, or for any other difference, the block stays and names the reason
+  (#2458).
+
+- A launchd property agentbrew does not know, such as the `managed LWCR` and
+  `has LWCR` words newer macOS adds, no longer skips memory sync. The loaded
+  job must still list `keepalive` and `runatload`, and its arguments, paths,
+  runtime, HOME and environment must match the saved plist. When one does not,
+  `Memory sync skipped` names that field and the `launchctl print` command to
+  see the job (#2453).
+
 - A command whose frontmatter one agent cannot convert (for example
   `argument-hint: [a] [b]` for Codex) now skips only that command for that
   agent. Other commands and agents still sync, the manifest is saved, and

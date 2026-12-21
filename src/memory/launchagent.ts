@@ -19,6 +19,7 @@ import { backupIsFresh, newestBackupInDir, verifySqliteBackup, writeMemoryBackup
 import {
   MEMORY_BACKUP_MAX_AGE_SEC,
   MEMORY_DAEMON_ENVIRONMENT,
+  MEMORY_DAEMON_ENVIRONMENT_ADDED_LATER,
   MEMORY_MAINTENANCE_TRACE_ENV,
   MEMORY_PINNED_SPEC,
   MEMORY_UVX_ARGS,
@@ -357,9 +358,10 @@ function loadedEnvironmentMismatch(output: string, home: string, savedEnvironmen
     if (env[key] !== savedEnv[key]) return `environment ${key} differs from the saved plist`;
   }
   const expected: Record<string, string> = { HOME: home, ...MEMORY_DAEMON_ENVIRONMENT };
-  // An MCP_* key missing from both the job and the saved plist is an older agentbrew
-  // shape; classifyMemoryDaemonPlist decides whether it may be upgraded.
-  const olderMissing = (key: string) => key.startsWith("MCP_") && env[key] === undefined && savedEnv[key] === undefined;
+  // A key agentbrew added later, missing from both the job and the saved plist, is an older
+  // agentbrew shape; classifyMemoryDaemonPlist decides whether it may be upgraded.
+  const olderMissing = (key: string) =>
+    MEMORY_DAEMON_ENVIRONMENT_ADDED_LATER.includes(key) && env[key] === undefined && savedEnv[key] === undefined;
   const wrong = Object.keys(expected).find((key) => env[key] !== expected[key] && !olderMissing(key));
   if (wrong) return `environment ${wrong} differs from the value agentbrew sets`;
   const foreign = Object.keys(env).find(
@@ -473,7 +475,7 @@ function isOlderUvxArgs(installed: unknown[]): boolean {
  * agentbrew shape, or foreign. Older shape: same label, paths, settings,
  * launcher and pin; the arguments are the current ones with whole optional
  * groups missing (for example `--with tokenizers==...`, #2401), and the
- * environment lacks only `MCP_*` keys agentbrew sets now. Anything else is
+ * environment lacks only keys agentbrew added later. Anything else is
  * foreign. Pure: no launchctl call, so it runs on any platform.
  */
 export function classifyMemoryDaemonPlist(
@@ -526,7 +528,7 @@ function fixedFieldMismatch(plist: MemoryDaemonPlist, home: string, logDir: stri
 
 /**
  * The environment is current when it holds every key agentbrew sets, older
- * when it only lacks some of them, foreign when a key is unknown or differs.
+ * when it only lacks keys agentbrew added later, foreign when a key is unknown or differs.
  * Reasons name keys only, never values.
  */
 function memoryEnvironmentShape(environment: unknown, home: string): "current" | "older" | { foreign: string } {
@@ -544,7 +546,10 @@ function memoryEnvironmentShape(environment: unknown, home: string): "current" |
   if (installed.HOME !== home || installed.LANG !== LAUNCHAGENT_LANG) {
     return { foreign: "environment HOME or LANG is missing" };
   }
-  return Object.keys(expected).every((key) => key in installed) ? "current" : "older";
+  const missing = Object.keys(expected).filter((key) => !(key in installed));
+  const unknownMissing = missing.find((key) => !MEMORY_DAEMON_ENVIRONMENT_ADDED_LATER.includes(key));
+  if (unknownMissing) return { foreign: `environment ${unknownMissing} is missing` };
+  return missing.length === 0 ? "current" : "older";
 }
 
 function installedMemoryJobIdentityMatches(plistPath: string, home: string, uvxBin: string): boolean {
@@ -693,7 +698,7 @@ export function rollbackMemoryDaemonUpgrade(backupPath: string, failure: string)
     const restored = reconcilePlist(memoryPlistPath(), MEMORY_AGENT_LABEL, readFileSync(backupPath, "utf-8"), {
       required: true,
     });
-    if (restored.loaded) return `${failure}; the previous memory job was restored and restarted. ${next}`;
+    if (restored.loaded) return `${failure}; the previous memory job was restored and reloaded. ${next}`;
     return `${failure}; restoring the previous job failed: ${restored.error ?? "it did not load"}. Saved copy: ${backupPath}. ${next}`;
   } catch (error) {
     return `${failure}; restoring the previous job failed: ${launchctlErrorText(error)}. Saved copy: ${backupPath}. ${next}`;
@@ -754,7 +759,13 @@ function reconcileDaemonJob(input: {
     return { daemon: { changed: false, loaded: true, disabled: false, reloaded: false } };
   }
   const content = buildMemoryDaemonPlist(home, logDir, uvxBin, savedPath);
-  const daemon = reconcilePlist(daemonPlist, MEMORY_AGENT_LABEL, content, { required: true });
+  let daemon: ReconcilePlistResult;
+  try {
+    daemon = reconcilePlist(daemonPlist, MEMORY_AGENT_LABEL, content, { required: true });
+  } catch (error) {
+    if (!upgradeBackup) throw error;
+    daemon = { changed: true, loaded: false, disabled: false, reloaded: false, error: launchctlErrorText(error) };
+  }
   if (upgradeBackup && !daemon.loaded) {
     const failure = `the upgraded memory job did not load (${daemon.error ?? "it did not appear in launchd"})`;
     const reason = rollbackMemoryDaemonUpgrade(upgradeBackup, failure);

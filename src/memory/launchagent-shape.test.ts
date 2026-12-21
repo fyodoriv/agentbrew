@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { LAUNCHAGENT_LANG } from "../sync/scheduler-paths.js";
 import { MEMORY_DAEMON_ENVIRONMENT, MEMORY_PINNED_SPEC, MEMORY_UVX_ARGS } from "./constants.js";
 import { classifyMemoryDaemonPlist, MEMORY_AGENT_LABEL, type MemoryDaemonPlist } from "./launchagent.js";
 
@@ -18,7 +19,7 @@ function plist(overrides: Partial<MemoryDaemonPlist> = {}): MemoryDaemonPlist {
     KeepAlive: true,
     ThrottleInterval: 10,
     WorkingDirectory: HOME,
-    EnvironmentVariables: { HOME, PATH: "/fixture/bin", LANG: "en_US.UTF-8", ...MEMORY_DAEMON_ENVIRONMENT },
+    EnvironmentVariables: { HOME, PATH: "/fixture/bin", LANG: LAUNCHAGENT_LANG, ...MEMORY_DAEMON_ENVIRONMENT },
     StandardOutPath: `${LOG_DIR}/mcp-memory.out.log`,
     StandardErrorPath: `${LOG_DIR}/mcp-memory.err.log`,
     ...overrides,
@@ -49,6 +50,12 @@ describe("classifyMemoryDaemonPlist", () => {
 
   it("accepts a plist that only lacks an MCP environment key", () => {
     expect(shape(withoutEnvKey("MCP_BOOTSTRAP_MAX_TOKENS"))).toBe("older");
+  });
+
+  it("blocks a plist that lacks a key agentbrew did not add later", () => {
+    for (const key of ["MCP_MEMORY_STORAGE_BACKEND", "MCP_EMBEDDING_MODEL", "MCP_BACKUP_ENABLED"]) {
+      expect(shape(withoutEnvKey(key))).toEqual({ foreign: `environment ${key} is missing` });
+    }
   });
 
   it("accepts a plist that only lacks the tokenizers pin", () => {

@@ -698,6 +698,8 @@ describe.runIf(process.platform === "darwin")("memory daemon upgrade guard", () 
       const old = older();
       expect(old).not.toBe(current());
       writeFileSync(plist, old);
+      // The loaded job has the older environment too: it lacks MCP_BOOTSTRAP_MAX_TOKENS.
+      expect(loadedJobOutput(plist)).not.toContain("MCP_BOOTSTRAP_MAX_TOKENS");
       vi.mocked(probeLaunchctl).mockImplementation((args) =>
         args[0] === "print"
           ? { status: 0, stdout: loadedJobOutput(plist).replace(/\t\t--with\n\t\ttokenizers==[^\n]+\n/u, "") }
@@ -762,7 +764,9 @@ describe.runIf(process.platform === "darwin")("memory daemon upgrade guard", () 
         },
       );
 
-      await expect(failed).rejects.toThrow(/did not answer tools\/list; the previous memory job was restored/);
+      await expect(failed).rejects.toThrow(
+        /did not answer tools\/list; the previous memory job was restored and reloaded/,
+      );
       expect(readFileSync(plist, "utf-8")).toBe(old);
       const daemonLoads = vi
         .mocked(runLaunchctl)

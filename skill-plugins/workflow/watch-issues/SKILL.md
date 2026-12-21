@@ -1,5 +1,6 @@
 ---
 name: watch-issues
+limits: ["no-questions-when-unattended"]
 description: >
   Keep watching a set of repos and fix new work as soon as it appears: each
   pass lists new open GitHub issues (including safe reports users file with

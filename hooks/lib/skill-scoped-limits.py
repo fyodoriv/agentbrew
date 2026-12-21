@@ -115,7 +115,9 @@ def shell_limits(command, background):
         part = parts[index].strip()
         end = parts[index + 1] if index + 1 < len(parts) else ""
         part = re.sub(r"^(?:(?:[A-Za-z_]\w*=\S*|command|exec|env)\s+)+", "", part)
-        if re.search(r"(?:^|\s)--watch(?:\s|=|$)", part):
+        if re.search(r"(?:^|\s)--watch(?:\s|=|$)", part) and not re.match(
+            r"(?:echo|printf|rg|grep|git\s+grep)(?=\s|$)", part
+        ):
             return "Use a one-shot command. --watch keeps the shell running.", False
         if re.match(r"npm\s+run\s+dev(?=\s|$)", part) and not (background or end == "&"):
             return "Run npm run dev with Bash run_in_background enabled.", False

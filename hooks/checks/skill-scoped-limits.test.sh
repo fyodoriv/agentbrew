@@ -43,6 +43,7 @@ check 2 'foreground dev before another background command is blocked' Bash 'npm 
 check 2 'explicit watch flag is blocked in background' Bash 'npm test -- --watch' true
 check 2 'quoted watch flag is still an argument' Bash 'npm test -- "--watch=true"'
 check 0 'watch flag mentioned in example text is allowed' Bash 'echo "npm test -- --watch"'
+check 0 'searching for the flag is allowed' Bash 'rg -- --watch'
 check 0 'watch flag in a heredoc is allowed' Bash $'cat <<EOF\nnpm test --watch\nEOF'
 check 2 'direct credential printing is blocked' Bash 'gh auth token'
 check 0 'credential capture is allowed' Bash 'token=$(gh auth token)'

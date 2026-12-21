@@ -526,8 +526,21 @@ describe("canonical hook manifest", () => {
     expect(bashHookIds).toContain("no-shell-xtrace");
     expect(bashHookIds).toContain("gh-pr-body-file-shared-tmp");
     expect([...resolvedManifest.offByDefault].sort()).toEqual(
-      [...bashHookIds, "context-budget-measure", "session-entry-context", ...OWNER_WORKFLOW_HOOK_IDS].sort(),
+      [
+        ...bashHookIds,
+        "context-budget-measure",
+        "session-entry-context",
+        "skill-scoped-limits",
+        ...OWNER_WORKFLOW_HOOK_IDS,
+      ].sort(),
     );
+    expect(resolvedManifest.hooks.find((hook) => hook.id === "skill-scoped-limits")).toMatchObject({
+      event: "PreToolUse",
+      matcher: "Bash|Write|Edit|MultiEdit|NotebookEdit|AskUserQuestion",
+      verdict: "block",
+      agents: ["claude-code"],
+    });
+    expect(managed.find((hook) => hook.command?.includes("skill-scoped-limits.sh"))).toBeUndefined();
     expect(managed.filter((hook) => hook.matcher === "Bash")).toEqual([]);
     expect(resolvedManifest.hooks.find((hook) => hook.id === "session-entry-context")).toMatchObject({
       event: "SessionStart",

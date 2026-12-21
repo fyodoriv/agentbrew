@@ -1337,6 +1337,10 @@ that path count as part of the workspace if Git reports the same common
 directory for both checkouts. An independent clone with the same `origin`
 still needs approval. The hook checks the target in linked worktrees too.
 
+The PR check reads `-R`, `--repo`, and `--repo=...` before or after
+`pr create`. If the command repeats the repo option, the last value selects
+the target. The fork check also recognizes flags before `repo fork`.
+
 Git push checks include path-qualified Git commands and the `command` and
 `env` prefixes. The hook reads Git's `-C`, `-c`, pager, `--git-dir`, and
 `--work-tree` options before it checks the push. An explicit Git directory or

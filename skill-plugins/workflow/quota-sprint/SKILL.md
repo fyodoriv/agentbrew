@@ -45,6 +45,8 @@ Work does not stop when one AI subscription nears its limit. A host at 95% or mo
 
 A near-limit host stops fully at the hard stop. The hard stop is 99% used, or projected use that crosses 100% before the window resets. Running workers keep running until the hard stop; they no longer pause at 95%. Below 95%, a run pauses only when the next 15 minutes would reach 99%. The pace log prints the split, for example `handoff claude>=95: claude=1 codex=2 kimi=2`.
 
+If the backlog read fails, the check launches no workers. It still checks projected usage, pauses runs at the hard stop, and saves the check time for the next scheduled tick.
+
 A deadline requests a checkpoint five minutes before reset. A checkpoint is asynchronous. The table limits projected usage over the next interval. The coordinator must keep subscription billing controls in place during an in-flight turn. Inspect uncertain receipts before retrying or resuming. Review all green PRs centrally and run `pace` after a merge to reap eligible trees.
 
 ## Manual weekly sprint

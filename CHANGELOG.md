@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `sync --pull` now saves a rollback snapshot of agent configs before it
+  deploys, as a plain sync does. Before, `sync --rollback` after a pull
+  restored an older snapshot and lost edits made in between. `--pull
+  --dry-run` still takes none (#1916).
+
 - A slow `launchctl` or `plutil` check no longer blocks the memory
   LaunchAgent with a "protected backup" reason. A check that times out runs
   once more with a 3x limit. A second timeout reports `launchctl timed out

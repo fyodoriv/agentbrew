@@ -14,7 +14,7 @@ agentbrew sync --rollback        # restore every agent's config from the pre-syn
 
 ## The guarantee
 
-Every `agentbrew sync` creates a timestamped snapshot of every agent config file it is about to write — *before* it writes anything. If something goes wrong, `sync --rollback` restores the previous state. No user action is unrecoverable.
+Every `agentbrew sync` that writes (`--pull` included, `--dry-run` excluded) creates a timestamped snapshot of every agent config file it is about to write — *before* it writes anything. If something goes wrong, `sync --rollback` restores the previous state. No user action is unrecoverable.
 
 This exists because the tool touches many config files across many agents in one command, and mistakes happen — a bad Agentfile, a misconfigured MCP server, an agent that changed its format, or a bug in agentbrew itself. Without a one-command undo, users couldn't trust the tool.
 

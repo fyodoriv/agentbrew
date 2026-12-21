@@ -168,4 +168,58 @@ describe("memory doctor", () => {
     });
     expect(unloaded.ok).toBe(false);
   });
+
+  it("fails maintain_marker as never succeeded when memory was enabled over a day ago without a marker", async () => {
+    const now = new Date("2026-12-16T12:00:00.000Z");
+    const report = await runMemoryDoctor({
+      mcpHealthy: async () => true,
+      toolsListHealthy: async () => true,
+      bootstrapHealthy: async () => true,
+      checkDb: () => true,
+      newestBackup: () => "/tmp/memory-backup.db",
+      backupFresh: () => true,
+      verifyBackup: () => true,
+      projectSyncCheck: () => ({ stores: 0, stale: 0, status: "none" }),
+      maintainMarkerPath: () => "/tmp/no-memory-maintain-marker",
+      memoryEnabledSince: () => now.getTime() - 25 * 60 * 60 * 1_000,
+      now: () => now,
+    });
+
+    expect(report.checks).toContainEqual({
+      name: "maintain_marker",
+      ok: false,
+      detail: "maintenance never succeeded — run agentbrew memory maintain",
+    });
+    expect(report.ok).toBe(false);
+  });
+
+  it("stays quiet on a missing marker within a day of enabling memory or when enablement time is unknown", async () => {
+    const now = new Date("2026-12-16T12:00:00.000Z");
+    const base = {
+      mcpHealthy: async () => true,
+      toolsListHealthy: async () => true,
+      bootstrapHealthy: async () => true,
+      checkDb: () => true,
+      newestBackup: () => "/tmp/memory-backup.db",
+      backupFresh: () => true,
+      verifyBackup: () => true,
+      projectSyncCheck: () => ({ stores: 0, stale: 0, status: "none" as const }),
+      maintainMarkerPath: () => "/tmp/no-memory-maintain-marker",
+      now: () => now,
+    };
+
+    const freshInstall = await runMemoryDoctor({
+      ...base,
+      memoryEnabledSince: () => now.getTime() - 23 * 60 * 60 * 1_000,
+    });
+    expect(freshInstall.checks.some((check) => check.name === "maintain_marker")).toBe(false);
+    expect(freshInstall.ok).toBe(true);
+
+    const disabledOrUnknown = await runMemoryDoctor({
+      ...base,
+      memoryEnabledSince: () => undefined,
+    });
+    expect(disabledOrUnknown.checks.some((check) => check.name === "maintain_marker")).toBe(false);
+    expect(disabledOrUnknown.ok).toBe(true);
+  });
 });

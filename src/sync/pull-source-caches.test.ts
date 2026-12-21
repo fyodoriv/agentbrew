@@ -894,7 +894,7 @@ it("deploys healthy sources beside a retained source lease and retries after rel
     rmSync(lease, { recursive: true, force: true });
     log.mockRestore();
   }
-}, 30_000);
+});
 
 describe("source cache name collision (#2023)", () => {
   it("refuses another source's cache on a normal fetch and keeps that checkout", () => {

@@ -1218,7 +1218,7 @@ agentbrew status [--verbose] [--fix] [--ci] [--json]
                                        Show agents, servers, sources, skills, drift
 agentbrew sync [--dry-run] [--no-prune] [--only <modules>] [--rollback]
                                        Deploy + repair drift (prunes by default)
-agentbrew sync --pull                  Fetch latest from sources, then deploy
+agentbrew sync --pull   Fetch and deploy. See docs/source-lease-recovery.md
 agentbrew sync --agentfile <path>      Apply an Agentfile before syncing (dotfiles workflow)
 agentbrew sync --workspaces <paths>    Also apply every per-repo Agentfile in these workspaces
 agentbrew sync --no-prune --agentfile <path>

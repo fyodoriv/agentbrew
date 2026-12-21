@@ -1,7 +1,16 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentBrewState } from "../types.js";
+import { rollbackMemoryDaemonUpgrade } from "./launchagent.js";
 import { probeMemoryToolsList } from "./mcp-client.js";
 import { prepareMemoryForMcpSync } from "./sync-hooks.js";
+
+// Rollback talks to launchd; the tests only need to know it was asked.
+vi.mock("./launchagent.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./launchagent.js")>()),
+  rollbackMemoryDaemonUpgrade: vi.fn(
+    (backup: string, failure: string) => `${failure}; the previous memory job was restored from ${backup}`,
+  ),
+}));
 
 function state(enabled: boolean): AgentBrewState {
   return {
@@ -84,6 +93,51 @@ describe("prepareMemoryForMcpSync", () => {
     expect(toolsListHealthy).toHaveBeenCalledTimes(1);
     expect(kickstart).toHaveBeenCalledTimes(1);
     expect(waitUntilHealthy).toHaveBeenCalledTimes(1);
+  });
+
+  describe("after an upgrade restart", () => {
+    const upgraded = {
+      launchAgentSupported: () => true,
+      installLaunchAgents: () => ({ installed: true, changed: true, upgradeBackup: "/backups/pre-upgrade.plist" }),
+      waitUntilHealthy: vi.fn(async () => true),
+    };
+
+    beforeEach(() => vi.mocked(rollbackMemoryDaemonUpgrade).mockClear());
+
+    it("keeps the upgraded job when it serves a bootstrap profile", async () => {
+      const bootstrapProbe = vi.fn(async () => ({ ok: true }) as const);
+      await prepareMemoryForMcpSync(state(true), { ...upgraded, bootstrapProbe });
+      expect(bootstrapProbe).toHaveBeenCalledTimes(1);
+      expect(rollbackMemoryDaemonUpgrade).not.toHaveBeenCalled();
+    });
+
+    it("rolls back and names the server error when the profile build fails", async () => {
+      const bootstrapProbe = vi.fn(async () => ({ ok: false, reason: "profile-failed" }) as const);
+      await expect(
+        prepareMemoryForMcpSync(state(true), {
+          ...upgraded,
+          bootstrapProbe,
+          bootstrapServerError: () => "Unknown format code 'f' for object of type 'str'",
+        }),
+      ).rejects.toThrow(
+        /upgraded memory job could not serve a bootstrap profile \(the memory server failed to build the profile: Unknown format code 'f' for object of type 'str'.*previous memory job was restored/s,
+      );
+      expect(rollbackMemoryDaemonUpgrade).toHaveBeenCalledWith(
+        "/backups/pre-upgrade.plist",
+        expect.stringContaining("Unknown format code 'f'"),
+      );
+    });
+
+    it("does not ask for a profile when no upgrade happened", async () => {
+      const bootstrapProbe = vi.fn(async () => ({ ok: false, reason: "profile-failed" }) as const);
+      await prepareMemoryForMcpSync(state(true), {
+        launchAgentSupported: () => true,
+        installLaunchAgents: () => ({ installed: true, changed: true }),
+        waitUntilHealthy: vi.fn(async () => true),
+        bootstrapProbe,
+      });
+      expect(bootstrapProbe).not.toHaveBeenCalled();
+    });
   });
 
   it("fails when the shared endpoint remains unavailable", async () => {

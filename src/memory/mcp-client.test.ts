@@ -140,6 +140,24 @@ describe("memory MCP client response parsing", () => {
     ).resolves.toBe(false);
   });
 
+  it("tells a disabled bootstrap from a failed profile build", async () => {
+    const { classifyBootstrapProfileText } = await import("./mcp-client.js");
+    const header = "=== BEHAVIORAL PROFILE (v1) ===";
+    expect(classifyBootstrapProfileText(`${header}\n\nNo data available yet.\n=== END PROFILE ===`)).toEqual({
+      ok: false,
+      reason: "profile-failed",
+    });
+    expect(classifyBootstrapProfileText(`${header}\n\nBootstrap disabled. Set MCP_BOOTSTRAP_ENABLED=true.`)).toEqual({
+      ok: false,
+      reason: "disabled",
+    });
+    expect(classifyBootstrapProfileText("Unknown tool: get_bootstrap_profile")).toEqual({
+      ok: false,
+      reason: "unavailable",
+    });
+    expect(classifyBootstrapProfileText(`${header}\nRelevant context`)).toEqual({ ok: true });
+  });
+
   it("passes the bootstrap check for each upstream 12.9.0 formatter", async () => {
     const { createFetchMemoryMcpClient } = await import("./mcp-client.js");
     const answer = (text: string) =>

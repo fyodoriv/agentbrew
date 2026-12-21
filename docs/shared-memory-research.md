@@ -108,6 +108,24 @@ Kiro formatter). These answers fail the check, and doctor exits 1:
 - error text or any other text without a profile header;
 - the "Bootstrap disabled" and "No data available yet." fallbacks.
 
+The doctor detail says which failure it is:
+
+- "Bootstrap disabled": the job has no `MCP_BOOTSTRAP_ENABLED=true`. Run `agentbrew sync`.
+- "No data available yet.": the server raised while it built the profile.
+  Upstream catches the error, logs `Error in get_bootstrap_profile: ...` and
+  hides it from the client. Doctor reads the newest such line from
+  `mcp-memory.err.log` in the agentbrew logs folder and prints it.
+- Anything else: `disabled or unavailable`.
+
+A known cause is data, not settings. Upstream formats each record's
+`confidence` metadata with `:.2f` (`server_impl.py`, pins 12.9.0 and 13.6.0).
+One stored record with a text value, such as `"0.8"`, fails the whole profile
+with `Unknown format code 'f' for object of type 'str'`. Store the value as a
+number to fix it.
+
+After an upgrade restart, sync asks for a profile once. If none comes, it
+restores the old job and says why, as it does when `tools/list` fails.
+
 ## Verification
 
 `src/sync/shared-memory-catalog-rule.test.ts` uses the real catalog install and

@@ -46,6 +46,49 @@ describe("memory doctor", () => {
     expect(report.ok).toBe(false);
   });
 
+  it("names the server error when upstream hides a failed profile build", async () => {
+    const { probeMemoryBootstrapProfile } = await import("./mcp-client.js");
+    // Upstream 12.9.0 and 13.6.0 catch the error and answer with this text.
+    const hidden = "=== BEHAVIORAL PROFILE (v1) ===\n\nNo data available yet.\n=== END PROFILE ===";
+    const fetchImpl = async () =>
+      new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: hidden }] } }), {
+        status: 200,
+      });
+    const report = await runMemoryDoctor({
+      mcpHealthy: async () => true,
+      toolsListHealthy: async () => true,
+      bootstrapHealthy: () => probeMemoryBootstrapProfile({ fetchImpl }),
+      bootstrapServerError: () => "Unknown format code 'f' for object of type 'str'",
+      checkDb: () => true,
+      newestBackup: () => "/tmp/memory-backup.db",
+      backupFresh: () => true,
+      verifyBackup: () => true,
+    });
+
+    expect(report.checks).toContainEqual({
+      name: "bootstrap_profile",
+      ok: false,
+      detail:
+        "the memory server failed to build the profile: Unknown format code 'f' for object of type 'str'. A stored memory has a text confidence value where upstream expects a number",
+    });
+  });
+
+  it("points at the log when the failed profile build left no error line", async () => {
+    const report = await runMemoryDoctor({
+      mcpHealthy: async () => true,
+      toolsListHealthy: async () => true,
+      bootstrapHealthy: async () => ({ ok: false, reason: "profile-failed" }),
+      bootstrapServerError: () => undefined,
+      checkDb: () => true,
+      newestBackup: () => "/tmp/memory-backup.db",
+      backupFresh: () => true,
+      verifyBackup: () => true,
+    });
+
+    const check = report.checks.find((c) => c.name === "bootstrap_profile");
+    expect(check?.detail).toContain("mcp-memory.err.log");
+  });
+
   it("reports bootstrap profile health when the tool is enabled", async () => {
     const report = await runMemoryDoctor({
       mcpHealthy: async () => true,

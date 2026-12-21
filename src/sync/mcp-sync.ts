@@ -6,7 +6,7 @@ import { keepsClaudePermissions } from "../core/claude-permissions.js";
 import type { Context } from "../core/context.js";
 import { createContext } from "../core/context.js";
 import { ConfigError, errorMessage } from "../core/errors.js";
-import { throwUnparsableFiles } from "../core/json-strict-read.js";
+import { throwConfigErrors } from "../core/json-strict-read.js";
 import type { Logger } from "../core/logger.js";
 import { logSkipped } from "../core/logger.js";
 import { buildMcpmClientList, MCP_INTERSECTION_AGENTS, STDIO_ONLY_MCP_AGENTS } from "../core/mcp-agent-map.js";
@@ -1088,7 +1088,7 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
     const externalNames = state.externalMcpServers?.length ? new Set(state.externalMcpServers) : undefined;
     await logSyncSummary(totals, { dryRun, discover, externalNames }, detectedAgents.length, servers, log);
   }
-  throwUnparsableFiles([
+  throwConfigErrors([
     ...agentResults.flatMap((result) => (result.unparsable ? [result.unparsable] : [])),
     ...unparsable,
   ]);

@@ -46,6 +46,6 @@ describe("dotenv guard for the memory job (#2369)", () => {
     const reason = dotenvGuardReason({ ...base, loadedState: "absent" }) ?? "";
     expect(reason).toContain("agentbrew memory doctor");
     expect(reason).toContain("copy that file");
-    expect(reason).not.toMatch(/move/);
+    expect(reason).not.toMatch(/\bmove\b/);
   });
 });

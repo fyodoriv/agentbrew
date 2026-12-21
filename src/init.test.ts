@@ -7,7 +7,7 @@ vi.mock("./utils.js", () => ({
   formatAge: vi.fn(() => "just now"),
   parseJsonc: vi.fn((s: string) => JSON.parse(s)),
   vscodeExtConfigPath: vi.fn(() => ""),
-  vscodeSettingsPath: vi.fn(() => ""),
+  vscodeMcpConfigPath: vi.fn(() => ""),
   parseKeyValuePairs: vi.fn(() => ({})),
 }));
 

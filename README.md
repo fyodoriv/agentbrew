@@ -323,6 +323,8 @@ Git refusal messages identify the rejected step and its next explicit action. A 
 SSH runs with `-o BatchMode=yes` added to your own ssh command (`GIT_SSH_COMMAND`, `core.sshCommand`, or `GIT_SSH`), so it fails instead of asking for a passphrase or a host key.
 - A token in a git URL (`https://user:token@host/...` or `https://token@host/...`) never shows in anything agentbrew prints: the CLI filters all of its stdout and stderr, so the token appears as `***`. A tool agentbrew runs with your terminal attached (`npx skills add` for a skill source) prints on its own; give such a source a credential helper instead of a token in its URL. The server's saved `gitUrl` leaves it out, while the repo cache keeps it for fetching. If you delete the cache, set up a credential helper before `mcp update`.
 
+Copilot in VS Code uses the default profile’s `mcp.json`.
+
 **GitHub MCP.** `agentbrew install github` deploys GitHub's own hosted server (`https://api.githubcopilot.com/mcp/`) with `Authorization: Bearer ${GITHUB_TOKEN}`. The old `@modelcontextprotocol/server-github` npm package is archived. On load, agentbrew moves a saved `github` entry that still names it to the hosted server.
 
 A fresh install always writes the hosted server, even on a machine with a local `~/.local/bin/*-github-mcp` launcher: GitHub maintains the hosted server, and the catalog curates rather than hosts. The launcher is used only to repair an old entry.

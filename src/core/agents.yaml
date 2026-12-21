@@ -44,8 +44,7 @@
 #   mcpConfig: string — direct path to the agent's MCP config file.
 #   mcpConfigVscodeExt: { extensionId, filename } — compute the path via a
 #         VS Code extension's globalStorage directory.
-#   mcpConfigVscodeSettings: true — route MCP config through VS Code
-#         settings.json (Copilot).
+#   mcpConfigVscodeMcp: true — use the default VS Code profile's mcp.json.
 #   mcpKey: string — JSON/YAML key for the servers object. Defaults to
 #         "mcpServers". Only meaningful with MCP access enabled.
 #   mcpFormat: "json" | "yaml" | "toml" | "overlay-desktop" — config file
@@ -89,7 +88,7 @@
 #  4. `commandTransform` and `commandFileExt` require `commandsDir`.
 #  5. `hooksKey` requires `hooksFile`.
 #  6. MCP access is at most one of `mcpConfig` / `mcpConfigVscodeExt` /
-#     `mcpConfigVscodeSettings` (never two).
+#     `mcpConfigVscodeMcp` (never two).
 #  7. `experimental: true` implies skills-only — no other sync-surface field
 #     may be set.
 #  8. Every `readsFrom` name must resolve to another entry in this file.
@@ -195,7 +194,8 @@
   # the file exists for consistency with agentbrew's convention and as a
   # documented upstream-contribution target.
   rulesFile: ~/.copilot/AGENTS.md
-  mcpConfigVscodeSettings: true
+  mcpConfigVscodeMcp: true
+  mcpKey: servers
 
 - name: opencode
   skillsDir: ~/.config/opencode/skills

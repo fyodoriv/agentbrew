@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestContext } from "../core/context.js";
 import type { Manifest } from "../manifest.js";
 import { makeMcpAgentDef } from "../test-utils/mcp-fixtures.js";
@@ -226,6 +226,13 @@ describe("syncMcpServers", () => {
 describe("syncMcpServers no-prune: removal paths outside the per-client diff", () => {
   const isClientConfig = (suffix: string) => (path: unknown) => String(path).endsWith(suffix);
 
+  afterEach(() => {
+    mockReadMcpmServer.mockReturnValue(undefined);
+    mockMcpServerConfigEquals.mockImplementation((left, right) => JSON.stringify(left) === JSON.stringify(right));
+    mockDelegateMcpNew.mockReturnValue({ ok: false } as never);
+    mockDelegateMcpClientEdit.mockReturnValue({ ok: false, carveOuts: [], perClient: [] } as never);
+  });
+
   /** Run one sync against an in-memory client config; returns the config after the run. */
   async function syncWithClientConfig(
     suffix: string,
@@ -301,10 +308,12 @@ describe("syncMcpServers no-prune: removal paths outside the per-client diff", (
     );
 
     const servers = after.mcpServers as Record<string, unknown>;
-    // Off: the entry stays, so the client still reaches the server.
-    // On: the stale entry goes and the bridge wires the server instead.
+    // Off: the entry stays and the client still reaches the server, so no bridge edit is needed.
+    // On: the stale entry goes and the bridge wires the server in its place.
     expect(servers["test-server"]).toEqual(prune ? undefined : stale);
-    expect(mockDelegateMcpClientEdit).toHaveBeenCalledWith(expect.objectContaining({ serverName: "test-server" }));
+    if (prune) {
+      expect(mockDelegateMcpClientEdit).toHaveBeenCalledWith(expect.objectContaining({ serverName: "test-server" }));
+    }
   });
 });
 

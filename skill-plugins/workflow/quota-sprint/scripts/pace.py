@@ -189,21 +189,26 @@ def pace(dry, scheduled):
                 for r in rows
             ):
                 lifecycle(run, "pause")
-    tasks, waiting, green = work(config["repos"], config["draft_workflows"])
+    ci_capacity = 0
     try:
-        queued, running = mac_queue()
-        print(
-            f"Hosted macOS jobs running={running}/5 queued={queued} threshold={config['ci']}"
-        )
-        for repo in config["repos"]:
-            jobs = jobs_per_push(repo)
+        backlog = work(config["repos"], config["draft_workflows"])
+    except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError):
+        backlog = None
+    tasks, waiting, green = backlog if backlog is not None else ([], 0, 0)
+    if backlog is not None:
+        try:
+            queued, running = mac_queue()
             print(
-                f"{repo} macOS jobs on latest PR push={jobs if jobs is not None else 'unknown'}"
+                f"Hosted macOS jobs running={running}/5 queued={queued} threshold={config['ci']}"
             )
-        ci_capacity = config["host_cap"] if queued < config["ci"] else 0
-    except (ValueError, KeyError, OSError, subprocess.SubprocessError):
-        print("Hosted macOS queue or push cost unknown. CI admission closed.")
-        ci_capacity = 0
+            for repo in config["repos"]:
+                jobs = jobs_per_push(repo)
+                print(
+                    f"{repo} macOS jobs on latest PR push={jobs if jobs is not None else 'unknown'}"
+                )
+            ci_capacity = config["host_cap"] if queued < config["ci"] else 0
+        except (ValueError, KeyError, OSError, subprocess.SubprocessError):
+            print("Hosted macOS queue or push cost unknown. CI admission closed.")
     agents = json.loads(command("orca", "agent", "list", "--json"))["result"]
     if agents["truncated"]:
         raise ValueError("incomplete Orca agent list")
@@ -236,9 +241,10 @@ def pace(dry, scheduled):
     print(
         f"Memory free={system['available'] // 1048576} MiB, reserve=25%, pressure={system['pressure']}, load={system['load']:.2f}/{system['cores']} CPUs"
     )
-    print(
-        f"Worker PRs waiting={waiting}, green={green}/{config['review']}, outstanding reservations={pending}"
-    )
+    if backlog is not None:
+        print(
+            f"Worker PRs waiting={waiting}, green={green}/{config['review']}, outstanding reservations={pending}"
+        )
     all_limits = {}
     samples = {"checked": now, "admitted": previous.get("admitted", 0)}
     ranking = {}
@@ -308,6 +314,9 @@ def pace(dry, scheduled):
                 )
     if not dry:
         write(STATE / "samples.json", json.dumps(samples).encode())
+    if backlog is None:
+        print("Backlog unavailable. Launched 0 workers.")
+        return
     assignments = allocate(
         all_limits, samples, system, ranking, len(tasks), config["review"] - green
     )

@@ -15,6 +15,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   needed, the message now names the dotenv file (never its contents) and the
   next step: run `agentbrew memory doctor`, then move the file aside (#2369).
 
+- `agentbrew memory doctor` now says why `bootstrap_profile` fails. Upstream
+  hides a failed profile build behind "No data available yet." and logs the
+  real error, so doctor prints the newest `Error in get_bootstrap_profile`
+  line from the memory job's log. One stored record with a text `confidence`
+  value, which upstream cannot format, fails the whole profile. Doctor names
+  that cause. After an upgrade restart, sync asks for a profile once and
+  prints one warning if none comes. It keeps the upgraded job and does not
+  fail (#2464).
+
+- New `agentbrew memory repair-confidence` finds records whose `confidence` is
+  text and lists their ids, never their content. `--apply` writes a verified
+  backup, then stores numbers from 0 to 1 held as text as numbers and leaves
+  other text as it is (#2464).
+
 - `agentbrew sync` no longer skips memory when your shell sets `VIRTUAL_ENV`,
   `PYTHONPATH` or another Python or database variable (for example under
   `uv run`). Only a variable that launchd itself holds blocks memory sync, and

@@ -662,7 +662,8 @@ try timed out, got an empty tool set, or could not connect.
 Behavioral bootstrap is enabled with a 1,536-token cap so a fresh agent session
 can load relevant durable context. LaunchAgent reconciliation is idempotent: a
 normal sync does not restart a healthy unchanged daemon, but configuration
-drift is rewritten before MCP fanout.
+drift is rewritten before MCP fanout. An older agentbrew job upgrades after a
+fresh verified backup.
 Each `launchctl` and `plutil` check gets 5 s. A check that times out runs once
 more with 15 s. If that also times out, sync reports `launchctl timed out
 after 15 s` and leaves the job as it is. A memory failure does not stop the MCP

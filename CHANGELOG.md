@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `agentbrew sync` no longer skips memory for good when the memory job was
+  written by an older agentbrew. A plist that only lacks newer `uvx` arguments
+  (such as `--with tokenizers==...`) or newer `MCP_*` environment keys, and has
+  the same label, paths, program and package pin, now counts as an older
+  shape. With a fresh verified backup, sync saves the old plist, rewrites it,
+  restarts the job and checks that it answers `tools/list`. If that check
+  fails, sync restores the old plist, restarts it and says why. Without a
+  backup, or for any other difference, the block stays and names the reason
+  (#2458).
+
 - A launchd property agentbrew does not know, such as the `managed LWCR` and
   `has LWCR` words newer macOS adds, no longer skips memory sync. The loaded
   job must still list `keepalive` and `runatload`, and its arguments, paths,

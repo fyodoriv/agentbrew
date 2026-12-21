@@ -99,6 +99,11 @@ Optional fields:
 - `async`: set `true` to let Claude Code run the hook in the background, so
   the tool call does not wait for it. Use it only for hooks that record data
   and never block, such as `perf-record`.
+- `isolate`: set `true` to keep the hook out of the [hook dispatcher](#hook-dispatcher).
+  It runs as its own command in its own process. Use it for a script that
+  reads `$0`, starts itself again, or must not share a process with other
+  checks. `memory-sync-projects-session-end` does this. The ID `dispatch` is
+  reserved for the dispatcher's own script.
 - `defaultEnabled`: set `false` to make the hook opt-in. Its script still
   deploys, but sync wires it into agent hooks files only on machines whose
   overlay lists the ID under `enabled:`. The PreToolUse:Bash hooks and
@@ -894,11 +899,11 @@ The hook blocks declarations such as `__testReset`, `lookupForTest` and
 
 ## Check task files after an edit
 
-To check a project's root `TASKS.md` after Claude Code writes or edits it,
-include `tasks-md-lint-on-edit` in the machine overlay's `enabled:` list.
-Use system Python and install `tasks-lint` in a tool directory outside the
-session and edited projects.
-Preview with `agentbrew sync --dry-run`, then run `agentbrew sync`.
+`tasks-md-lint-on-edit` is on by default. It checks a project's root
+`TASKS.md` after Claude Code writes or edits it. It needs system Python and
+`tasks-lint` installed in a tool directory outside the session and edited
+projects. To turn it off on one machine, add it to the machine overlay's
+`disabled:` list.
 
 A valid file stays quiet. A validation error asks the agent to run
 `tasks-lint --require-prereg TASKS.md` and fix the reported fields.
@@ -912,6 +917,38 @@ the task rules at delivery.
 `.tasksmd.json`). A repo has one task source. The block message names the
 `gh issue create` command to use instead. Bypass once with
 `HOOK_BYPASS_TASKS_MD_BACKEND_GUARD=1`.
+
+
+## Edit the source, not the generated file
+
+`generated-targets` is on by default. It blocks a Write or Edit to a file
+that `agentbrew sync` generates, and the block message names the source file
+and `agentbrew sync`.
+
+- Rules files such as `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md`. The
+  hook blocks only a file that carries an `<!-- agentbrew:` marker. A
+  hand-written file with no marker stays editable. The list matches the
+  `rulesFile:` entries in `src/core/agents.yaml`; the fixture checks it.
+- Generated hook entries in `~/.claude/settings.json` and
+  `~/.codex/hooks.json`. An Edit is blocked when its old or new text holds a
+  generated hook command. A Write is blocked when it changes how many such
+  commands the file holds. Edits to permissions, env or model pass, so the
+  update-config skill keeps working.
+
+The session sandbox can already deny some of these paths. The hook covers the
+agents that run without that sandbox. Bypass once with
+`HOOK_BYPASS_GENERATED_TARGETS=1`.
+
+`doc-hygiene` is on by default. After a Write or Edit to a `*.md` file it
+warns, once per edit, about text the edit added:
+
+- a relative link whose target file does not exist;
+- in a skill, rule, `AGENTS.md` or `CLAUDE.md`: a PR number, a branch name or
+  a `## Status` heading (shared-rules "Timeless committed content").
+
+Links and lines that an Edit's old text already held stay silent, as do
+external links, `#anchor` links, absolute paths and fenced code blocks. The
+hook never blocks. Bypass with `HOOK_BYPASS_DOC_HYGIENE=1`.
 
 
 ## Watch background commands
@@ -1063,6 +1100,12 @@ check results still count.
 For hook changes,
 run `bash scripts/run-hook-fixtures.sh` or a single fixture such as
 `bash hooks/checks/verify-before-completion.test.sh`.
+
+A repo's declared gate counts too, when its call has a passing result:
+`make lint` (the dotfiles gate), `make lint-full`, `make verify`, `make ci`,
+`make test-all`, `make test-changed`, `npm run checkup`, and
+`bash scripts/{verify,verify-changed,local-gate,checkup}.sh`. A call with no
+result, or one that another hook refused, never counts: no result, no verified.
 
 Other examples include `make test`, `make check`, `node --test`,
 `python -m pytest` and `python -m unittest`. Both Python commands also
@@ -1338,6 +1381,111 @@ untouched.
 
 Run `agentbrew sync --only hooks` to refresh a tracked copy, then run verify
 again. Registration drift remains a separate entry.
+
+## Hook dispatcher
+
+A Bash tool call used to start one hook process per check. Each process
+started `bash`, loaded the shared libs (about 55 ms of CPU, mostly the
+endpoint-path bootstrap) and read stdin again. The dispatcher runs every check
+of one event and matcher in one process.
+
+**Wiring.** For Claude Code, `agentbrew sync` writes one command per event,
+matcher and timeout, in place of one per check:
+
+```text
+bash ~/.claude/codeassist/hooks-scripts/dispatch.sh [--front <agentbrew-hook>] <id> <id> ...
+```
+
+The ids are the deployed check scripts, in manifest order, without repeats.
+`dispatch.sh` and its helpers (`lib/dispatch-shims.sh`, `lib/dispatch-merge.jq`)
+deploy with the checks. The group's timeout is the check timeout times the
+number of checks, at most four times. The code is `src/hooks/dispatch.ts`.
+Sync and `agentbrew hooks verify` both call it, so they expect the same form.
+
+A hook stays its own command when it is alone in its group, has `async`, `if`,
+`once` or `statusMessage`, has `isolate: true` in the manifest, or is not a
+plain `bash <deploy folder>/<id>.sh` command. That includes the dotfiles
+guards (`~/.config/dotfiles/hooks/<id>.sh`), which keep their own ordering and
+interpreters. Codex keeps one command per check: each changed definition needs
+a new trust review there.
+
+**Setting.** `agentbrew config set hookDispatcher off` goes back to one command
+per check on the next `agentbrew sync`. `AGENTBREW_HOOK_DISPATCH=0` or `1`
+overrides the setting; the test suite sets it to `0`.
+
+**Contract.** The dispatcher has no verdict of its own.
+
+- It reads stdin once. Each check gets the same text, and runs in a subshell of
+  the dispatcher, so its `exit`, `set`, variables and `cd` end with it.
+- Checks run in the order of the arguments. The first check that exits 2 ends
+  the run: its stderr and exit code 2 are the result, and no later check runs.
+  The message is the check's own.
+- Any other exit code is a non-blocking error, as before. Its stderr passes on
+  and the run goes on. With no JSON to print, the first such code is the exit
+  code. With JSON to print the exit code is 0, because the agent reads JSON
+  only then.
+- When one check prints JSON, it passes through unchanged. When several do,
+  `lib/dispatch-merge.jq` merges them: texts (`reason`, `systemMessage`,
+  `additionalContext`) join in order, a block decision wins, a permission
+  decision takes the strictest value (`deny`, `ask`, `allow`), `continue: false`
+  wins, and `updatedInput` merges in order.
+- **Rewrite order.** A check that prints `updatedInput` changes `tool_input`
+  for the checks after it. Rewrites apply in manifest order, and a later
+  check sees the earlier rewrite.
+- `HOOK_BYPASS_*` switches work as before; each check reads its own.
+- A check starts with the `PATH` the dispatcher was given. Its own `source` of a
+  lib applies the `PATH` the libs set up, as a lone `bash <check>` does, so a
+  check that saves its caller's `PATH` first still sees the caller's.
+- The event goes to each check from one temp file in `TMPDIR`, or in `/tmp`
+  when `TMPDIR` is missing or cannot be written. The dispatcher removes it on
+  exit, also on `TERM`, and calls `/bin/rm`, so a test `rm` on `PATH` never sees it.
+  With no writable folder it exits 1 and runs no check.
+- `--front <binary>`: the dispatcher first runs
+  `AGENTBREW_HOOK_NATIVE=only <binary> run <id>` for each check. Exit 0 means
+  a [native front](#native-fronts) answered, and the script does not start.
+  Exit 75, 64 or 127 means no answer: the check runs in the dispatcher. Any
+  other exit code is the check's own result (an older binary starts the
+  script itself). Sync writes `--front` when the binary is on `PATH` at a
+  path that needs no shell quoting.
+- The libs and shims load on the first check that runs as a script. A run in
+  which every check is answered by a front loads nothing.
+- If the libs cannot load, each check runs as `bash <check>`, the old way.
+
+**Shims.** `lib/dispatch-shims.sh` makes a check cheap inside a subshell, and
+changes no lib file. A lib file is pinned by hash in
+`rust/agentbrew-hook/src/pins.rs`, and an edit turns the native fronts off
+until a new binary ships. The shims are functions in the dispatcher process.
+A subshell inherits them; a `bash <check>` child does not, so a check run alone
+never sees them. Keep apostrophes out of comments inside `$(...)` in
+`dispatch.sh`: bash 3.2 misparses them.
+
+- `source` does nothing for a lib the dispatcher loaded already.
+- `json_get` answers `.tool_name`, `.hook_event_name`, `.tool_input.command`,
+  `.tool_input.file_path`, `.cwd` and `.session_id` from one `jq` call, when the
+  input text is the dispatcher's. Other paths and other text ask `jq`.
+- `log_decision` writes the row in bash when every field is printable ASCII,
+  with the bytes `jq` would give. Other rows go to the lib's own function.
+  `HOOK_DISPATCH_FAST_LOG=0` turns this off.
+
+**Tests.** `hooks/lib/dispatch.test.sh` covers the contract above.
+`HOOK_FIXTURES_DISPATCH=1 bash scripts/run-hook-fixtures.sh` runs every
+`hooks/checks/*.test.sh` through the dispatcher: each check script gets a
+one-line prefix that hands its run to `dispatch.sh` with its id. The fixture
+sees the exit code, stdout and stderr that the dispatcher gives. A check with
+`isolate: true` runs as it is, and so does a copy of a script that a fixture
+makes elsewhere (the dispatcher would run the original).
+
+**Measure.** `bash scripts/hook-chain-bench.sh --runs 10 <id>...` times the
+PreToolUse Bash chain on one `git status` event, once as one process per
+check and once through the dispatcher, and prints the median CPU (user plus
+system) of each.
+
+**Known limits.** The dotfiles guards are separate commands, so a Bash call
+still starts them beside the dispatcher. The dotfiles `block-local-tests`
+and this repo's `block-local-tests` are two different scripts with one name
+(each guards its own checkout); both run, because the dispatcher keys on the
+script, not the name. A native `dispatch` verb in `agentbrew-hook` would run
+all fronts in one process and start the dispatcher only for the rest.
 
 ## Native entry point
 

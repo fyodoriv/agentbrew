@@ -1080,6 +1080,36 @@ cannot be verified. It publishes no transcript or stamp contents.
 
 See `hooks/checks/always-on-watch-stop.test.sh` for the covered cases.
 
+## Check closeout before Stop
+
+To enable this Claude Code hook, add `closeout-before-stop` to `enabled:` in
+the hooks overlay and run `agentbrew sync`. It can share a Stop command
+with other checks through the [hook dispatcher](#hook-dispatcher). Set
+`HOOK_BYPASS_CLOSEOUT_BEFORE_STOP=1` to bypass it.
+
+- **Status footer.** The hook reads the labels from dotfiles'
+  `config/agentfile-owner-rules.yaml` and follows its reference to the installed
+  owner workflow. Set `DOTFILES_DIR` for a checkout outside the default
+  location. If the rules are unavailable, the footer check is skipped.
+- **Rule and skill sync.** A successful Claude Code `Edit`, `MultiEdit` or
+  `Write` to a skill or rule source needs a later successful
+  `agentbrew sync` in the same turn. Run it as a standalone Bash command.
+- **Long-run report.** When at least five minutes elapsed between the
+  first tool call and the last assistant message in the turn, the hook looks
+  for a successful [Artifact publish](https://code.claude.com/docs/en/agent-sdk/typescript#artifact).
+  For private reports or hosts without the tool, use the
+  [local HTML fallback](shared-rules.md#long-run-reports).
+
+The hook combines missing steps in one reminder and remembers each reminder
+once per session. A file under `${XDG_CACHE_HOME:-~/.cache}/agentbrew/closeout-before-stop/`
+stores only the reminder IDs. It can be removed after the session ends.
+The hook skips subagent turns and Stops with `stop_hook_active` set. It does
+not copy transcript content into the decision log. Memory saves follow the
+session-end workflow.
+
+See the [Claude Code Stop reference](https://code.claude.com/docs/en/hooks#stop)
+and the [closeout fixtures](../hooks/checks/closeout-before-stop.test.sh).
+
 ## Verify code edits before Stop
 
 `verify-before-completion` requires a successful check after the last

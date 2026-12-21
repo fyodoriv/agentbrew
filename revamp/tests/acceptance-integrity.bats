@@ -4027,12 +4027,24 @@ owner_minutes_fixture() { # eight owner_minutes values for the 8 weeks after a 2
   upkeep_fixture 25 6 0 1 6 0 1 6 0 1 6 0 1
   run rollout_date first_rule_change
   [ "$status" -eq 0 ]; [ "$output" = 2026-10-05 ]
-  # A rolled-over cutoff can match the report's own string; it is still not a real day.
-  move_cutoff 2026-02-30
+  # S03 checks the report before it compares the locked date, so keep the report valid
+  # (2026-10-05) and lock only the impossible day in rollout.tsv.
+  printf 'change\tdate\nfirst_rule_change\t2026-02-30\njudge_gate_active\t2026-10-01T12:00:00Z\n' >"$REVAMP_ROLLOUT"
   run rollout_date first_rule_change
   [ "$status" -eq 1 ]; [[ "$output" == *"no locked first_rule_change"* ]]
   run story_S03
   [ "$status" -eq 1 ]; [[ "$output" == *"no locked first_rule_change"* ]]
+}
+
+@test "locked baseline rejects an impossible report cutoff date such as February 30" {
+  upkeep_fixture 25 6 0 1 6 0 1 6 0 1 6 0 1
+  run story_S03; [ "$status" -eq 0 ]
+  # The rollout.tsv lock stays a real day (2026-10-05); only the report's own date is impossible.
+  upkeep_edit '.first_rule_change = "2026-02-30"'
+  run rollout_date first_rule_change
+  [ "$status" -eq 0 ]; [ "$output" = 2026-10-05 ]
+  run story_S03
+  [ "$status" -eq 1 ]; [[ "$output" == *"report weeks are invalid: no first_rule_change date"* ]]
 }
 
 agent_matrix() { # date for every env; each row names a real agentbrew commit and its own evidence file

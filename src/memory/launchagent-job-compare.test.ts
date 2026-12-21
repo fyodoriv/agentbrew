@@ -110,6 +110,22 @@ describe("compareLoadedMemoryJob", () => {
     expect(compare(job({ env: { MCP_EXTRA: "1" } }))).toBe("environment sets MCP_EXTRA, which agentbrew does not");
   });
 
+  it("accepts an MCP key that both the job and the saved plist lack (an older agentbrew job)", () => {
+    const withoutKey = job({ replace: ["\t\tMCP_BOOTSTRAP_MAX_TOKENS => 1536\n", ""] });
+    expect(compare(withoutKey)).toBeUndefined();
+  });
+
+  it("names an MCP key that the saved plist sets but the job lacks", () => {
+    const withoutKey = job({ replace: ["\t\tMCP_BOOTSTRAP_MAX_TOKENS => 1536\n", ""] });
+    const savedWithKey = {
+      ...saved,
+      EnvironmentVariables: { ...(saved.EnvironmentVariables as object), MCP_BOOTSTRAP_MAX_TOKENS: "1536" },
+    };
+    expect(compareLoadedMemoryJob(withoutKey, savedWithKey, HOME, PLIST)).toBe(
+      "environment MCP_BOOTSTRAP_MAX_TOKENS differs from the value agentbrew sets",
+    );
+  });
+
   it("blocks memory variables inherited from launchd", () => {
     expect(compare(job({ inherited: "\t\tMCP_MEMORY_SQLITE_PATH => /fixture/db\n" }))).toBe(
       "the inherited environment sets a memory or Python path variable",

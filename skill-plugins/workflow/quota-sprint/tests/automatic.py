@@ -460,5 +460,24 @@ class Readers(unittest.TestCase):
             self.assertEqual([r["used"] for r in usage.codex()], [23, 30])
 
 
+class Lifecycle(unittest.TestCase):
+    def run_failing(self, action):
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "sprint.sh"
+            script.write_text("exit 1\n")
+            with patch.object(pace, "SCRIPT", script):
+                with contextlib.redirect_stderr(io.StringIO()) as err:
+                    pace.lifecycle(Path(tmp), action)
+        return err.getvalue()
+
+    def test_failed_pause_does_not_stop_other_runs(self):
+        self.assertIn("Pause incomplete", self.run_failing("pause"))
+
+    def test_other_failures_still_raise(self):
+        for action in ("tick", "reap"):
+            with self.assertRaises(pace.subprocess.CalledProcessError):
+                self.run_failing(action)
+
+
 if __name__ == "__main__":
     unittest.main()

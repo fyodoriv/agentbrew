@@ -31,9 +31,12 @@ printf '%s\n' "$*" >> "$CALLS"
 case "$1 $2" in
   'repo list') echo '{"result":{"repos":[{"gitRemoteIdentity":{"canonicalKey":"github.com/example/project"},"id":"repo-id"}]}}' ;;
   'worktree create') echo '{"ok":true,"result":{"worktree":{"path":"/fixture/worktree"}}}' ;;
-  'agent list') jq -n --arg s "$STATUS" --arg m "$MESSAGE" '{result:{agents:[{kind:"chat",agent:"codex",orcaSessionId:"owned",worktreeId:"repo-id::/fixture/worktree",state:$s,lastAssistantMessage:$m},{kind:"chat",agent:"codex",orcaSessionId:"other",worktreeId:"other::/other",state:"waiting"}]}}' ;;
+  'agent list') if [[ -n ${MANY:-} ]]; then
+    jq -n '{result:{agents:[range(1;11)|{kind:"chat",agent:"codex",orcaSessionId:"s\(.)",worktreeId:"repo-id::/fixture/w\(.)",state:"working",lastAssistantMessage:""}]}}'
+  else jq -n --arg s "$STATUS" --arg m "$MESSAGE" '{result:{agents:[{kind:"chat",agent:"codex",orcaSessionId:"owned",worktreeId:"repo-id::/fixture/worktree",state:$s,lastAssistantMessage:$m},{kind:"chat",agent:"codex",orcaSessionId:"other",worktreeId:"other::/other",state:"waiting"}]}}'; fi ;;
   'agent wait') exit 2 ;;
-  'agent send'|'agent launch') echo '{"ok":true,"result":{"requestId":"receipt"}}' ;;
+  'agent send'|'agent launch') [[ -z ${REFUSE:-} || $3 != "$REFUSE" ]] || exit 1
+    echo '{"ok":true,"result":{"requestId":"receipt"}}' ;;
   *) exit 1 ;;
 esac
 STUB
@@ -76,4 +79,22 @@ count 'CONTINUATION' 1
 count 'effort low' 1
 run broadcast 'checkpoint status'
 count 'agent send other' 0
-echo 'PASS weekly reset, cap, retries, question hashes, urgent pause and cheap continuation'
+# One refused send must not skip the workers after its batch of 8.
+many="$temp/many"
+mkdir -p "$many/workers"
+echo 1800001200 > "$many/reset"
+for n in 1 2 3 4 5 6 7 8 9 10; do
+  w="$many/workers/example@project-$n"
+  mkdir "$w"
+  echo "/fixture/w$n" > "$w/path"
+  echo example/project > "$w/repo"
+done
+many_out=$(SPRINT_DIR="$many" MANY=1 REFUSE=s1 run pause 2>&1) && exit 1
+[[ $(find "$many/workers" -name paused | wc -l) -eq 9 ]]
+[[ ! -e "$many/workers/example@project-1/paused" ]]
+[[ -s "$many/workers/example@project-10/paused" ]]
+[[ $many_out == *'Send failed for 1 worker(s): workers/example@project-1'* ]]
+[[ ! -e "$many/lock" ]]
+SPRINT_DIR="$many" MANY=1 run pause
+[[ -s "$many/workers/example@project-1/paused" ]]
+echo 'PASS weekly reset, cap, retries, question hashes, urgent pause, one refused send and cheap continuation'

@@ -75,12 +75,18 @@ def record(readings, now):
 
 
 def lifecycle(run, action):
-    subprocess.run(
+    done = subprocess.run(
         ["bash", str(SCRIPT), action],
         env=dict(os.environ, SPRINT_DIR=str(run), MAX_WORKERS="1"),
-        check=True,
         timeout=180,
     )
+    if not done.returncode:
+        return
+    # A pause that ran the whole loop but had failed sends already named them.
+    # Keep pausing the other runs; the next tick retries this one.
+    if action != "pause":
+        raise subprocess.CalledProcessError(done.returncode, done.args)
+    print(f"Pause incomplete for {run} (exit {done.returncode}).", file=sys.stderr)
 
 
 def schedule(mode):

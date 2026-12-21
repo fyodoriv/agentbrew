@@ -276,6 +276,23 @@ describe("mergeInstructionsWithManagedSection", () => {
   });
 });
 
+describe("mergeInstructionsWithManagedSection — unpaired markers (#1906)", () => {
+  it("throws on a managed start marker with no end marker, naming file and line", () => {
+    const existing = "# Mine\n<!-- agentbrew:start -->\nuser text A\n";
+    expect(() => mergeInstructionsWithManagedSection("tpl", existing, "~/CLAUDE.md")).toThrow("~/CLAUDE.md:2");
+  });
+
+  it("throws on an instructions start marker with no end marker", () => {
+    const existing = "<!-- agentbrew:instructions:start -->\nuser text A\n";
+    expect(() => mergeInstructionsWithManagedSection("tpl", existing, "f.md")).toThrow("f.md:1");
+  });
+
+  it("throws on a managed end marker with no start marker", () => {
+    const existing = "user text A\n<!-- agentbrew:end -->\n";
+    expect(() => mergeInstructionsWithManagedSection("tpl", existing, "f.md")).toThrow("f.md:2");
+  });
+});
+
 describe("isInstructionsUpToDate", () => {
   it("returns true when deployed matches new marker format", () => {
     const deployed = [

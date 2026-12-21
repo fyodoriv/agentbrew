@@ -231,9 +231,20 @@ timestamps and outcomes for each gate step. If a step was interrupted, its
 end row gives the time the runner recorded the interruption. A runner that
 stops or uses the full job budget may be unable to upload the trace.
 
-To check timeout reporting, dispatch `macos-nightly.yml` on a branch with
-`gate_timeout_probe` enabled (`gh workflow run macos-nightly.yml --ref <branch> -f gate_timeout_probe=true`). The macOS probe should fail at its one-minute step limit and upload
-the trace under a separate check name.
+To check macOS timeout reporting, run
+`gh workflow run macos-nightly.yml --ref <branch> -f gate_timeout_probe=true`.
+In `verify timeout probe (macos-latest)`, check that the gate hits its
+one-minute limit and `Upload the gate trace` succeeds. Download the
+`gate-log-macos-latest-attempt-<number>` artifact for that job attempt.
+The TSV must have a UTC `start` row and a later `end` row marked `interrupted`
+for `probe-sleep`. The standard macOS gate has 40 minutes within its
+45-minute job budget.
+
+To count macOS verification runs that exceeded 40 minutes without a matching
+attempt trace, run `SINCE=<merge date> bash scripts/count-macos-gate-overruns.sh`.
+It checks the latest 50 macOS nightly runs in that period. To check a historical
+window across the nightly and legacy CI workflows, set `CREATED` instead. For
+the original incident, use `CREATED=2026-11-25T00:00:00Z..2026-11-25T17:30:00Z`.
 
 The last gate line reports `verify: passed; N of M steps from cache`. To run
 every step, delete the entries with `gh cache delete --all`. This also removes

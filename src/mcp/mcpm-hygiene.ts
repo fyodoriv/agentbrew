@@ -16,7 +16,7 @@ function loadAgentDefinitionsForHygiene(): Omit<AgentConfig, "detected">[] {
   return loadAgentDefinitions();
 }
 
-import { readGooseYaml, readMcpJson, writeGooseYaml, writeMcpJson } from "./mcp.js";
+import { readGooseYaml, readMcpJsonStrict, reportMcpConfigReadFailure, writeGooseYaml, writeMcpJson } from "./mcp.js";
 
 export const MCPM_PREFIX = "mcpm_";
 
@@ -246,7 +246,7 @@ interface FormatHandler {
 }
 
 const JSON_HANDLER: FormatHandler = {
-  read: (path) => readMcpJson(path) as Record<string, unknown>,
+  read: readMcpJsonStrict,
   write: writeMcpJson,
   logTag: "mcp/mcpm-hygiene/json",
 };
@@ -297,7 +297,7 @@ function sweepOneConfig(
   try {
     config = handler.read(path);
   } catch (error) {
-    logSkipped(`${handler.logTag}/read`, error);
+    reportMcpConfigReadFailure(`${handler.logTag}/read`, error);
     return { removedKeys: [], fixedGithub: false, fixedMemory: false };
   }
 
@@ -478,7 +478,7 @@ function pruneStaleBareEntries(
   try {
     config = JSON_HANDLER.read(path);
   } catch (error) {
-    logSkipped("mcp/mcpm-hygiene/reconcile/read", error);
+    reportMcpConfigReadFailure("mcp/mcpm-hygiene/reconcile/read", error);
     return undefined;
   }
   const rawServers = config[mcpKey];

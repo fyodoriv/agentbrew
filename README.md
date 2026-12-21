@@ -636,9 +636,8 @@ launchctl's error text and the command that clears a disabled label
 (`launchctl enable gui/<uid>/com.agentbrew.mcp-memory`). State stays enabled,
 so run `agentbrew memory fix` after you clear the block.
 
-New installations use upstream MCP Memory Service 12.9.0 with `tokenizers==0.23.3`.
-The tokenizer pin keeps the ONNX batch API available for embeddings. The service
-release includes the [local-origin security fix](https://github.com/doobidoo/mcp-memory-service/security/advisories/GHSA-8p26-g7wp-65jw).
+New installs use MCP Memory Service 12.9.0 with `tokenizers==0.23.3` and the
+[local-origin security fix](https://github.com/doobidoo/mcp-memory-service/security/advisories/GHSA-8p26-g7wp-65jw).
 If an existing managed job has a different or unreadable service version or
 launch settings, sync and repair leave it in place. A controlled upgrade with
 a verified recovery backup is required before changing the version. The
@@ -738,12 +737,10 @@ only hashed file-tree fingerprints, counts, timestamps, and bounded scheduler
 outcomes in local AgentBrew state; memory text and source paths stay out of
 that evidence.
 
-Use `--check` when a caller needs a non-zero result for changed
-or unsynced stores. This check runs offline and reports daemon health as
-unchecked. Run `agentbrew memory doctor --ready` to test the daemon.
-The managed Claude Code `SessionEnd` hook records a
-non-blocking receipt and debounces only after a successful run, so a failed
-child is retried by the next session. The daily job remains the recovery path.
+`--check` exits 1 for stale stores and reports daemon health as unchecked.
+Run `agentbrew memory doctor --ready` to check the daemon.
+The Claude Code `SessionEnd` hook writes a receipt and debounces after success.
+The next session and the daily job can retry failed syncs.
 
 The ledger lives at `$XDG_STATE_HOME/agentbrew/memory-project-sync.json`
 (`~/.local/state` when `XDG_STATE_HOME` is unset or empty). Runs that overlap,

@@ -6,20 +6,45 @@ argument-hint: "[owner/repo ...] [issue query] [model, effort, cap or reset over
 
 # Subscription quota sprint
 
-## Switch on
+## Run a foreground sprint
 
-After merge, update the local agentbrew CLI and install the updated skill. Run these commands from the coordinator on the Mac. Keep the same private absolute `SPRINT_DIR` for manual and scheduled checks. To take over an existing sprint, export its directory before this block.
+Run these commands in a terminal with the quota-sprint skill installed. Keep
+one private absolute `SPRINT_DIR` for previews and worker state.
 
 ```bash
-agentbrew install quota-sprint
 export SPRINT_DIR="${SPRINT_DIR:-$HOME/.local/state/agentbrew/quota-sprint}"
 sprint="$HOME/.config/agentbrew/installed-skills/quota-sprint/scripts/sprint.sh"
 bash "$sprint" pace --dry-run
-bash "$sprint" schedule on
-bash "$sprint" pace
+bash "$sprint" watch
 ```
 
-Run `bash "$sprint" schedule off` to close admission, checkpoint owned workers and remove the user LaunchAgent. The job wakes every minute for deadlines and runs admission every 15 minutes. The coordinator can also run `pace` directly. A lock serializes admission. Durable issue reservations survive restart. If an issue returns to the queue while its automatic run directory still exists, pacing skips it and considers the next task. Keep the private directory until the coordinator has merged or handed off every PR.
+Keep the terminal open while workers run. The coordinator checks deadlines
+every minute when probes finish on time and considers admission every 15
+minutes. Press Ctrl-C to close admission and request checkpoints for remaining
+workers. Verify each worker stopped before closing out its work. After a force
+kill or power loss, reopen the sprint and inspect the saved runs.
+Agents never background `watch`. For a foreground run without a terminal, pass
+`watch --max-minutes N` to close admission at the limit. Use 1 to 1,440 minutes.
+Allow time for the last probe and checkpoint requests to finish.
+
+An old macOS timer continues until you explicitly retire it. Confirm no sprint
+workers are still running, then run `bash "$sprint" schedule off` with the old
+timer's exact `SPRINT_DIR`. It refuses a plist owned by another directory,
+backs up the legacy files under `~/.local/state/agentbrew/backups/`, and prints
+the backup paths when it removes files. It removes the `enabled` marker before
+requesting checkpoints, then removes the LaunchAgent even when a checkpoint
+request fails. Verify each worker stopped and
+`launchctl list | grep com.agentbrew.quota-sprint` prints nothing before
+starting `watch`. The foreground command refuses a loaded quota job, legacy
+plist, or enabled marker. Install, sync, repair, and legacy cleanup never
+reinstall the retired timer. Keep the private directory until you merge or
+hand off every PR. Durable reservations prevent launching an issue twice.
+
+If the job is loaded but its plist is missing, inspect it with
+`launchctl print gui/$(id -u)/com.agentbrew.quota-sprint`. Confirm it is the
+retired sprint and that its workers are stopped. Then run
+`launchctl bootout gui/$(id -u)/com.agentbrew.quota-sprint` and retry
+`schedule off` from the original sprint directory.
 
 ### Read the plan
 
@@ -33,7 +58,7 @@ Set `repos`, `hosts`, `host_cap`, `ci` and `review` in `$SPRINT_DIR/settings.jso
 
 ### Usage history
 
-Each pace check that reads the meters appends one line per known window to `$SPRINT_DIR/usage-history.tsv`. A dry run writes nothing. The tab-separated columns are the reading's Unix time, the host, the window (for example `weekly` or `Fable weekly`), percentage used and the Unix reset time. Unknown readings are not written. Lines older than 35 days are dropped. The scheduled job adds a reading about every 15 minutes while the schedule is on. Use the file for weekly and monthly model reports. This command prints how many hours of the last week have a reading for each host and window:
+Each pace check that reads the meters appends one line per known window to `$SPRINT_DIR/usage-history.tsv`. A dry run writes nothing. The tab-separated columns are the reading's Unix time, the host, the window (for example `weekly` or `Fable weekly`), percentage used and the Unix reset time. Unknown readings are not written. Lines older than 35 days are dropped. The foreground watcher adds a reading about every 15 minutes while it runs. Use the file for weekly and monthly model reports. This command prints how many hours of the last week have a reading for each host and window:
 
 ```bash
 awk -F'\t' -v since="$(($(date +%s) - 604800))" '$1 >= since && !seen[$2" "$3" "int($1/3600)]++ {n[$2" "$3]++} END {for (k in n) print k": "n[k]"/168 hours"}' "$SPRINT_DIR/usage-history.tsv"
@@ -45,7 +70,9 @@ Work does not stop when one AI subscription nears its limit. A host at 95% or mo
 
 A near-limit host stops fully at the hard stop. The hard stop is 99% used, or projected use that crosses 100% before the window resets. Running workers keep running until the hard stop; they no longer pause at 95%. Below 95%, a run pauses only when the next 15 minutes would reach 99%. The pace log prints the split, for example `handoff claude>=95: claude=1 codex=2 kimi=2`.
 
-A deadline requests a checkpoint five minutes before reset. A checkpoint is asynchronous. The table limits projected usage over the next interval. The coordinator must keep subscription billing controls in place during an in-flight turn. Inspect uncertain receipts before retrying or resuming. Review all green PRs centrally and run `pace` after a merge to reap eligible trees.
+If the backlog read fails, the check launches no workers. It still checks projected usage, pauses runs at the hard stop, and saves the check time for the next scheduled tick.
+
+A deadline requests a checkpoint five minutes before reset. A checkpoint is asynchronous. The table limits projected usage over the next interval. The coordinator must keep subscription billing controls in place during an in-flight turn. Inspect uncertain receipts before retrying or resuming. Review green PRs centrally. After each merge, let the active watcher reap the worker or run `reap` with that worker’s saved run directory as `SPRINT_DIR`.
 
 ## Manual weekly sprint
 
@@ -69,7 +96,7 @@ Plan reads bounded tails of recent Codex session logs, selects the weekly window
 
 Run `bash scripts/sprint.sh launch` in the window. Each issue gets a worktree and Codex chat. The launch brief tells each worker to gate its PR on the merge check the repo rules declare. For a hosted merge check, such as [agentbrew's](https://github.com/fyodoriv/agentbrew/blob/main/docs/ci.md#the-hosted-full-gate-is-the-merge-check), the worker pushes and waits for the hosted checks. It runs only the checks for its changed files through heavy-run. It queues no full gate and no local gate script on the shared Mac. A repo with no hosted merge check keeps its full gate through heavy-run. Start a small batch with a lower MAX_WORKERS for launch. Run launch again to fill remaining slots after a measured improvement. The default ceiling is 35. The field sprint spent about 0.6 weekly percentage points/minute at both 30 and 100 workers. Watch host load, CI queue age and API headroom before raising the cap.
 
-Schedule `bash scripts/sprint.sh tick` every five minutes and a separate wake for `bash scripts/sprint.sh pause` exactly at reset minus five minutes. Register both wakes before launching. If another command holds the sprint lock at checkpoint time, retry pause as soon as it exits. Keep working until the checkpoint. Each tick reports weekly usage and average points/minute for the same reset plus the shared GitHub API budget (often 5,000/hour). Stop admitting work if CI stalls or API headroom falls. Allow one manual reproduction run per branch.
+From your active coordinator, run `bash scripts/sprint.sh tick` every five minutes and `bash scripts/sprint.sh pause` five minutes before reset. Start only if you can stay available through the checkpoint. If another command holds the sprint lock at checkpoint time, retry pause as soon as it exits. Keep working until the checkpoint. Each tick reports weekly usage and average points/minute for the same reset plus the shared GitHub API budget (often 5,000/hour). Stop admitting work if CI stalls or API headroom falls. Allow one manual reproduction run per branch.
 
 Tick answers waiting chats once per full question hash with a fixed scope policy. For urgent changes use `bash scripts/sprint.sh broadcast 'message'`. It sends to this run's workers concurrently with `--now`. A regular send can queue behind a long turn.
 
@@ -79,10 +106,10 @@ At the checkpoint, pause requests a draft PR with exact remaining steps under `#
 
 Effort is fixed at launch. After reset, leave workers paused or run `RESUME_EFFORT=low bash scripts/sprint.sh resume`. It sends a CONTINUATION brief in a fresh chat in each confirmed unfinished worktree. The brief points to git status, git log and the PR's pending steps. If Orca still shows working after STOPPED, wait briefly for the checkpoint turn receipt. Leave an unconfirmed worker paused. Closing a terminal cannot stop a chat.
 
-An uncertain answer in answers/ needs manual reconciliation before retry. A lost create or resume receipt leaves a reservation under workers/. Inspect the worktree and chat in Orca before repairing it. If a coordinator dies holding lock/, verify its command and child sends have ended before removing that empty directory. Keep the sprint directory until every PR and local change has a recorded disposition. Report results with the quota samples, PR links, CI state and first remaining step.
+An uncertain answer in answers/ needs manual reconciliation before retry. A lost create or resume receipt leaves a reservation under workers/. Inspect the worktree and chat in Orca before repairing it. Automatic pacing gives each sprint call 180 seconds. On a timeout it sends SIGTERM, then SIGKILL after 10 seconds, and removes the `lock/` the call left, and a failed run never stops the pause or reap of the other runs: pacing reports the failed run names and ends with "Quota check incomplete" after the other runs are handled. If a coordinator dies holding lock/, verify its command and child sends have ended before removing that empty directory. Keep the sprint directory until every PR and local change has a recorded disposition. Report results with the quota samples, PR links, CI state and first remaining step.
 
 ## Reap finished workers
 
-Register a five-minute cleanup timer before launch. Its command is `bash scripts/sprint.sh reap` with the same SPRINT_DIR. The coordinator also runs it immediately after each merge. The worker ends its turn first so Orca can stop its sessions during removal. Retry a busy sprint lock on the next wake. Keep the timer until each worker is reaped or handed off.
+Run `bash scripts/sprint.sh reap` from the coordinator with the same `SPRINT_DIR` after each merge. The worker ends its turn first so Orca can stop its sessions during removal. Retry after an active command releases the sprint lock. Keep the saved state until each worker is reaped or handed off.
 
-Reap checks the recorded worktree, current branch, GitHub PR and all Orca agents there. It keeps open PRs, busy workers and dirty trees. A kept worker whose agents have all ended loses its ignored `node_modules`, `target` and `.venv` through the wrap-up skill's `trim-build-output.sh`, unless a heavy-run check still runs there. A clean branch with no PR qualifies if HEAD is already in main. A closed or merged PR qualifies at its exact head. Only then may the script restore tracked changes confined to package-lock.json. The removal requests safe local branch deletion. Orca can preserve the branch and reports that outcome in the worker record.
+Reap checks the recorded worktree, current branch, GitHub PR and all Orca agents there. It keeps open PRs, busy workers and dirty trees. A kept worker whose agents have all ended loses its ignored `node_modules`, `target` and `.venv` through the wrap-up skill's `trim-build-output.sh`, unless a heavy-run check still runs there. A clean branch with no PR qualifies if its HEAD is already on the repository’s default branch. If a lookup fails, reap reports why it kept that worker and continues with later workers. If a removal fails, check the worktree and its receipt before retrying. A closed or merged PR qualifies at its exact head. Only then may the script restore tracked changes confined to package-lock.json. The removal requests safe local branch deletion. Orca can preserve the branch and reports that outcome in the worker record.

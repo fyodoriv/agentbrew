@@ -56,9 +56,9 @@ if [ -z "$COMMAND" ]; then
   verdict_bypass "$HOOK_ID" "no command to check"
 fi
 
-# Keep the Git screen broad so the command walk owns option and wrapper parsing.
-GH_PUBLISH_RE='(^|[;&|(]|\$\()[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*gh[[:space:]]+(pr[[:space:]]+create|repo[[:space:]]+fork)\b'
-if [[ "$COMMAND" != *push* ]] && ! grep -qE "$GH_PUBLISH_RE" <<<"$COMMAND"; then
+# Let the command walk handle option and wrapper parsing for both CLIs.
+if [[ "$COMMAND" != *push* && ( "$COMMAND" != *gh* ||
+  ( "$COMMAND" != *create* && "$COMMAND" != *fork* ) ) ]]; then
   verdict_allow "$HOOK_ID" "no publishing command"
 fi
 
@@ -153,8 +153,15 @@ check_gh_pr_create() {
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --repo | -R) target="${2:-}"; shift ;;
-      --repo=*) target="${1#--repo=}" ;;
+      --repo=* | -R=*) target="${1#*=}" ;;
       -R?*) target="${1#-R}" ;;
+      -a | --assignee | --attach | -B | --base | -b | --body | -F | --body-file | -H | --head | \
+        -l | --label | -m | --milestone | -p | --project | --recover | -r | --reviewer | -T | --template | -t | --title)
+        # A flag-like argument can be a title, body, or other option value.
+        [ "$#" -ge 2 ] || break
+        shift
+        ;;
+      --) break ;;
     esac
     shift
   done
@@ -187,6 +194,37 @@ check_gh_repo_fork() {
   [ -n "$target" ] || target="$(origin_slug "$dir")"
   target="$(repo_slug "$target")"
   deny "$target" "gh repo fork creates a new repo from ${target:-this repo}." no
+}
+
+# check_gh_command DIR ARGS...
+check_gh_command() {
+  local dir="$1"
+  shift
+  local -a repo_options=()
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --repo | -R)
+        [ "$#" -ge 2 ] || return 0
+        repo_options+=("$1" "$2")
+        shift
+        ;;
+      --repo=* | -R?*) repo_options+=("$1") ;;
+      --) return 0 ;;
+      -*) ;;
+      *) break ;;
+    esac
+    shift
+  done
+  case "${1:-} ${2:-}" in
+    "pr create")
+      # Keep option order so the last repository flag takes precedence.
+      check_gh_pr_create "$dir" ${repo_options[@]+"${repo_options[@]}"} "${@:3}"
+      ;;
+    "repo fork")
+      # The fork source is a positional argument, not a repo selector flag.
+      check_gh_repo_fork "$dir" "${@:3}"
+      ;;
+  esac
 }
 
 # check_git_command DIR ARGS...
@@ -335,11 +373,7 @@ while IFS= read -r segment; do
       CUR_DIR="$target_dir"
       ;;
     gh)
-      if [ "${words[1]:-}" = "pr" ] && [ "${words[2]:-}" = "create" ]; then
-        check_gh_pr_create "$CUR_DIR" "${words[@]:3}"
-      elif [ "${words[1]:-}" = "repo" ] && [ "${words[2]:-}" = "fork" ]; then
-        check_gh_repo_fork "$CUR_DIR" "${words[@]:3}"
-      fi
+      check_gh_command "$CUR_DIR" "${words[@]:1}"
       ;;
     git | */git)
       check_git_command "$CUR_DIR" "${words[@]:1}"

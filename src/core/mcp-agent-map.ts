@@ -11,8 +11,8 @@
  *     (no `copilot`/`kiro`/`roo-code` renames here — those are skills-CLI-only).
  *   - Different carve-out set: see {@link AGENTBREW_ONLY_MCP_AGENTS} and
  *     {@link AGENTBREW_ONLY_MCP_RATIONALE} (adapter contribute candidates
- *     `opencode`, `kiro`, `amp` stay native until upstream PRs land; hard
- *     product-context carve-outs include `overlay-desktop`, `copilot`).
+ *     `opencode`, `kiro`, `amp` stay native until upstream PRs land).
+ *     Copilot uses native sync to the VS Code profile MCP file.
  *
  * Why a separate file (not extending `agent-name-map.ts`): each delegation
  * has its own rename/carve-out shape; sharing would force a "which-tool"
@@ -50,8 +50,6 @@ export const AGENTBREW_TO_MCPM: Readonly<Record<string, string>> = Object.freeze
  *
  * Re-evaluate as upstream PRs land. Small-adapter contribute candidates
  * (`opencode`, `kiro`, `amp`) come off this map when upstream adapters land.
- * Hard product-context carve-out (`copilot`) likely stays forever —
- * a VS Code product surface that won't go upstream.
  * (organization's overlay-desktop is an overlay agent, not core.)
  */
 export const AGENTBREW_ONLY_MCP_RATIONALE: Readonly<Record<string, string>> = Object.freeze({
@@ -64,13 +62,7 @@ export const AGENTBREW_ONLY_MCP_RATIONALE: Readonly<Record<string, string>> = Ob
   openhands: "mcpm has no OpenHands client for ~/.openhands/mcp.json.",
   "kimi-cli": "mcpm has no Kimi Code client for ~/.kimi-code/mcp.json.",
 
-  // copilot: agentbrew writes ~/Library/.../Code/User/settings.json with
-  // an `mcp.servers` key (the VS Code main settings file). mcpm's `vscode`
-  // client writes the modern dedicated `~/Library/.../Code/User/mcp.json`
-  // file. They cover different surfaces of the same product. Either
-  // contribute upstream as a settings.json variant of mcpm.vscode, or keep
-  // native. TBD in slice 6 of `delegate-mcp-to-mcpm`.
-  copilot: "agentbrew writes VS Code settings.json mcp.servers key; mcpm's vscode client uses dedicated mcp.json.",
+  copilot: "Copilot sync targets the VS Code profile mcp.json; mcpm calls this client vscode.",
 
   // opencode: small adapter contribute candidate in mcpm Python. Slice 6
   // of `delegate-mcp-to-mcpm` files an upstream adapter PR. Until it

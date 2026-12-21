@@ -68,6 +68,18 @@ assert_exit_code "gh pr create in the workspace passes" 0 "$(run_hook 'gh pr cre
 assert_exit_code "gh pr create --repo of the workspace passes" 0 "$(run_hook 'gh pr create --repo me/app --title x')"
 assert_exit_code "gh pr create --repo other blocks" 2 "$(run_hook 'gh pr create --repo other/app --title x')"
 assert_exit_code "gh pr create -R other blocks" 2 "$(run_hook 'gh pr create -R other/app --title x')"
+assert_exit_code "leading gh -R other blocks" 2 "$(run_hook 'gh -R other/app pr create --title x')"
+assert_exit_code "leading gh --repo other blocks" 2 "$(run_hook 'gh --repo other/app pr create --title x')"
+assert_exit_code "leading gh --repo=other blocks" 2 "$(run_hook 'gh --repo=other/app pr create --title x')"
+assert_exit_code "leading gh -R workspace passes" 0 "$(run_hook 'gh -R me/app pr create --title x')"
+assert_exit_code "quoted leading repo uses the approval target" 0 \
+  "$(run_hook 'gh --repo="other/app" pr create --title x' AGENT_PUBLIC_WRITE_APPROVAL='repo=other/app')"
+assert_exit_code "another leading gh option and attached -R are recognized" 2 \
+  "$(run_hook 'gh --help=false -Rother/app pr create --title x')"
+assert_exit_code "last gh repo option selects the target" 2 \
+  "$(run_hook 'gh -R me/app pr create --repo=other/app --title x')"
+assert_exit_code "PR title text does not replace the leading repo" 2 \
+  "$(run_hook 'gh -R other/app pr create --title "--repo=me/app"')"
 assert_exit_code "gh pr create --repo=other after cd && env prefix blocks" 2 \
   "$(run_hook 'cd . && GH_HOST=github.com gh pr create --repo=other/app --title x')"
 assert_exit_code "gh pr create --repo other with approval passes" 0 \
@@ -87,6 +99,8 @@ assert_exit_code "approved PR outside the workspace uses its implicit target" 0 
 
 # gh repo fork
 assert_exit_code "gh repo fork blocks" 2 "$(run_hook 'gh repo fork other/app --clone=false')"
+assert_exit_code "gh repo fork with a leading gh option blocks" 2 \
+  "$(run_hook 'gh --help=false repo fork other/app --clone=false')"
 assert_exit_code "gh repo fork with approval passes" 0 \
   "$(run_hook 'gh repo fork other/app' AGENT_PUBLIC_WRITE_APPROVAL='repo=other/app')"
 
@@ -168,6 +182,7 @@ assert_exit_code "real push after a quoted example blocks" 2 \
 assert_exit_code "real push in a double-quoted substitution blocks" 2 \
   "$(run_hook 'printf "%s" "$(git push upstream main)"')"
 assert_exit_code "gh pr view passes" 0 "$(run_hook 'gh pr view 3 --repo other/app')"
+assert_exit_code "gh pr view with a leading repo passes" 0 "$(run_hook 'gh -R other/app pr view 3')"
 assert_exit_code "git status passes" 0 "$(run_hook 'git status')"
 NON_BASH='{"hook_event_name":"PreToolUse","tool_name":"Edit","tool_input":{"file_path":"x"}}'
 assert_exit_code "non-Bash tool passes" 0 "$(printf '%s' "$NON_BASH" | bash "$SCRIPT" >/dev/null 2>&1; echo $?)"

@@ -265,6 +265,8 @@ export interface ManagedHook {
   once?: boolean;
   if?: string;
   statusMessage?: string;
+  /** Manifest hooks only: run in its own process, never inside the hook dispatcher (src/hooks/dispatch.ts). */
+  isolate?: boolean;
   /** Source of this hook. Can be "agentfile", "user", "catalog", or "team:<label>". */
   source: string;
 }
@@ -361,6 +363,14 @@ export interface AgentBrewState {
    *     `agentbrew config set builtinCommands off` or `agentbrew remove agentbrew`.
    */
   builtinCommands?: "on" | "off";
+  /**
+   * Machine-local choice for how Claude Code hooks start.
+   *   - `"on"` (default): sync writes one command per event and matcher; it runs
+   *     every check of that group in one process (hooks/dispatch.sh).
+   *   - `"off"`: sync writes one command per check, as before. Set with
+   *     `agentbrew config set hookDispatcher off`.
+   */
+  hookDispatcher?: "on" | "off";
   /**
    * Default model id deployed to every detected agent that declares a
    * `modelConfig` surface in agents.yaml (see `src/sync/model-sync.ts`).

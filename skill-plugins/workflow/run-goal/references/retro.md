@@ -153,6 +153,10 @@ eval edit. After the `Goal result:` line is in the retro file, run:
 - Without a retro file (another agent host), pass
   `--goal <short id> --outcome success|partial|blocked` instead of `--retro`.
 
+Inside Orca (or when you compare routes), also log the goal's wall time and
+its orphaned worktrees with `scripts/orca-ledger.py`. See the Ledger section of
+[orca-workers.md](orca-workers.md).
+
 ## 6. Remember
 
 If the agent has a memory tool, store the reusable lessons: decisions with

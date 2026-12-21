@@ -15,6 +15,9 @@ export const MEMORY_UVX_ARGS = [
   "--system-certs",
   "--from",
   MEMORY_PINNED_SPEC,
+  // Upstream ONNX calls Tokenizer.encode_batch, which tokenizers 1.0 removed.
+  "--with",
+  "tokenizers==0.23.3",
   "memory",
 ] as const;
 

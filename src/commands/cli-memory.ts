@@ -71,16 +71,19 @@ interface ProjectMemorySyncCommandOptions {
 }
 
 function presentProjectMemoryCheck(result: ProjectMemorySyncCheck, options: ProjectMemorySyncCommandOptions): void {
+  if (result.status === "drifted") process.exitCode = 1;
   if (options.json) {
-    printJson(result);
-  } else if (result.status === "none") {
+    printJson({ ...result, daemonHealth: "unchecked" });
+    return;
+  }
+  if (result.status === "none") {
     console.log("memory-sync: no project memory stores with content");
   } else if (result.status === "drifted") {
     console.log(`memory-sync: ${result.stale}/${result.stores} stores need sync`);
   } else {
     console.log(`memory-sync: ${result.stores} stores up to date`);
   }
-  if (result.status === "drifted") process.exitCode = 1;
+  console.log("memory-sync: offline freshness check (daemon health unchecked)");
 }
 
 function presentProjectMemoryStore(store: ProjectMemorySyncStoreResult): void {
@@ -492,7 +495,7 @@ export function registerMemoryCommands(program: Command): void {
     .option("--force", "Re-ingest every populated store regardless of metadata freshness")
     .option("--quiet", "Print only the summary")
     .option("--json", "Output result as JSON")
-    .option("--check", "Report unsynced project-memory changes without ingesting")
+    .option("--check", "Check project-memory freshness offline without testing daemon health")
     .action(runProjectMemorySyncCommand);
 
   memory

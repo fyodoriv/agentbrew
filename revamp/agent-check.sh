@@ -2,7 +2,7 @@
 # shellcheck disable=SC2015,SC2088
 # SC2015: each "a && b || c" here has a c that is right whenever a or b fails.
 # SC2088: "~/" is written on purpose, as the matrix stores it.
-# The seven-agent check for story S22 (STORIES.md, "Seven-agent check").
+# The required agents run by default for S22. Pass aider explicitly to check it.
 #
 #   agent-check.sh [--revision <commit>] [agent...]
 #
@@ -24,9 +24,12 @@
 # Each tool is checked where the agent itself reads it:
 #   skills       the agent lists its skills (Orca: `orca skills installed`),
 #                or a skills folder it reads holds skills with a name and a
-#                description (Codex and OpenHands read ~/.agents/skills too)
+#                description (Codex reads ~/.agents/skills too). OpenHands
+#                must discover a valid user SKILL.md through its own SDK.
 #   handoff,     that skill is in the agent's skills (the same source); for
-#   analyze      aider, its own `--show-prompts` holds every line of the skill
+#   analyze      OpenHands, its SKILL.md front matter also passes the strict
+#                AgentSkills rules its CLI loader enforces; for aider, its own
+#                `--show-prompts` holds every line of the skill
 #   mcp          Kimi Code reports enabled global memory through its local API.
 #                Other clients show memory enabled or connected in `mcp list`.
 #                A fail names one fixed reason (command failed, timed out, no
@@ -60,8 +63,9 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ ${#agents[@]} -gt 0 ] || agents=("${AGENT_ENVS[@]}")
+known_agents=("${AGENT_ENVS[@]}" aider)
 for a in "${agents[@]}"; do
-  case " ${AGENT_ENVS[*]} " in *" $a "*) ;; *) echo "Unknown agent: $a (known: ${AGENT_ENVS[*]})" >&2; exit 64 ;; esac
+  case " ${known_agents[*]} " in *" $a "*) ;; *) echo "Unknown agent: $a (known: ${known_agents[*]})" >&2; exit 64 ;; esac
 done
 [ -n "$revision" ] || revision="$(git -C "$here/.." rev-parse HEAD)"
 [[ "$revision" =~ ^[0-9a-f]{7,40}$ ]] || { echo "Not a commit id: $revision" >&2; exit 64; }
@@ -111,6 +115,145 @@ valid_skill() { # file [name]
     END { exit !(done && n != "" && d && (want == "" || n == want)) }' "$1"
 }
 
+# OpenHands discovers <dir>/<name>/SKILL.md with Skill.load(strict=True):
+# PyYAML must parse the front matter, name must be a string of 1-64 lowercase
+# letters, digits and single hyphens matching the folder, description must be a
+# non-empty string, and an inline triggers value must be a list. A file that
+# breaks these is skipped by OpenHands even though valid_skill accepts it.
+# Prints a fixed reason and returns 1 when OpenHands would skip the skill.
+valid_openhands_skill() { # file name
+  [ -r "$1" ] || { echo "$2 skill has no readable SKILL.md"; return 1; }
+  awk -v want="$2" '
+    function trim(s) { gsub(/^[ \t]+|[ \t]+$/, "", s); return s }
+    function fail(msg) { print msg; failed = 1; exit 1 }
+    function unquote(s, q, i, n) {
+      s = trim(s); q = substr(s, 1, 1); n = length(s)
+      if (q != "\"" && q != "\047") { sub(/[ \t]+#.*/, "", s); return trim(s) }
+      for (i = 2; i <= n; i++) {
+        if (q == "\"" && substr(s, i, 1) == "\\") { i++; continue }
+        if (substr(s, i, 1) == q) {
+          if (q == "\047" && substr(s, i + 1, 1) == "\047") { i++; continue }
+          return substr(s, 2, i - 2)
+        }
+      }
+      return s
+    }
+    function valid_quoted(s, i, n, c) {
+      n = length(s); c = substr(s, 1, 1)
+      if (n < 2 || (c != "\"" && c != "\047")) return 0
+      for (i = 2; i <= n; i++) {
+        if (c == "\"" && substr(s, i, 1) == "\\") { i++; continue }
+        if (substr(s, i, 1) == c) {
+          if (c == "\047" && substr(s, i + 1, 1) == "\047") { i++; continue }
+          return substr(s, i + 1) ~ /^[ \t]*(#.*)?$/
+        }
+      }
+      return 0
+    }
+    function valid_flow(s, i, n, c, q, depth) {
+      n = length(s); q = ""; depth = 0
+      for (i = 1; i <= n; i++) {
+        c = substr(s, i, 1)
+        if (q == "\"") {
+          if (c == "\\") i++
+          else if (c == "\"") q = ""
+          continue
+        }
+        if (q == "\047") {
+          if (c == "\047" && substr(s, i + 1, 1) == "\047") i++
+          else if (c == "\047") q = ""
+          continue
+        }
+        if (c == "\"" || c == "\047") { q = c; continue }
+        if (c == "#") break
+        if (c == "[" || c == "{") depth++
+        else if (c == "]" || c == "}") { depth--; if (depth < 0 || (depth == 0 && trim(substr(s, i + 1)) !~ /^(#.*)?$/)) return 0 }
+      }
+      return q == "" && depth == 0
+    }
+    function bad_inline(s) {
+      s = trim(s)
+      if (s == "" || substr(s, 1, 1) == "#") return 0
+      if (substr(s, 1, 1) == "\"" || substr(s, 1, 1) == "\047") return !valid_quoted(s)
+      if (substr(s, 1, 1) == "[" || substr(s, 1, 1) == "{") return !valid_flow(s)
+      sub(/[ \t]+#.*/, "", s)
+      return index(s, ": ") > 0 || s ~ /:$/
+    }
+    NR == 1 {
+      sub(/\r$/, "")
+      if ($0 != "---") fail("front matter must start with ---")
+      next
+    }
+    {
+      sub(/\r$/, "")
+      if ($0 == "---") {
+        if (in_block && !block_text) fail("description must not be empty")
+        done = 1; exit
+      }
+      if (in_block) {
+        if ($0 ~ /^[ \t]*$/) next
+        if ($0 ~ /^[ \t]/) {
+          if ($0 ~ /^[ \t]*\t/) fail("front matter is not valid YAML")
+          if (trim($0) != "") block_text = 1
+          next
+        }
+        in_block = 0
+        if (!block_text) fail("description must not be empty")
+      }
+      if ($0 ~ /^[ \t]*\t/) fail("front matter is not valid YAML")
+      if ($0 ~ /^[ \t]/) next
+      if ($0 !~ /^[A-Za-z0-9_-]+:/) fail("front matter is not valid YAML")
+      key = $0; sub(/:.*/, "", key)
+      val = $0; sub(/^[A-Za-z0-9_-]+:[ \t]*/, "", val)
+      raw = trim(val)
+      if (key == "name") {
+        if (bad_inline(val)) fail("front matter is not valid YAML")
+        if (raw ~ /^(y|Y|yes|Yes|YES|n|N|no|No|NO|true|True|TRUE|false|False|FALSE|on|On|ON|off|Off|OFF|null|Null|NULL|~)$/)
+          fail("name must be a 1-64 character lowercase hyphenated string")
+        name = unquote(val)
+        if (name !~ /^[a-z0-9]+(-[a-z0-9]+)*$/ || length(name) > 64)
+          fail("name must be a 1-64 character lowercase hyphenated string")
+        if (name != want) fail("name does not match its skill folder")
+        seen_name = 1
+      } else if (key == "description") {
+        seen_desc = 1
+        if (raw ~ /^[>|][+-]?[0-9]?([ \t]+#.*)?$/) {
+          in_block = 1; block_text = 0; next
+        }
+        if (bad_inline(val)) fail("front matter is not valid YAML")
+        if (raw == "" || raw ~ /^(null|Null|NULL|~)$/ || substr(raw, 1, 1) == "#" ||
+            substr(raw, 1, 1) == "[" || substr(raw, 1, 1) == "{" || unquote(val) == "")
+          fail("description must be a non-empty string")
+      } else if (key == "triggers") {
+        if (bad_inline(val)) fail("front matter is not valid YAML")
+        if (raw != "" && substr(raw, 1, 1) != "#" && substr(raw, 1, 1) != "[")
+          fail("triggers must be a list")
+      } else if (bad_inline(val)) {
+        fail("front matter is not valid YAML")
+      }
+    }
+    END {
+      if (failed) exit 1
+      if (!done) { print "front matter is not closed"; exit 1 }
+      if (!seen_name) { print "front matter has no name"; exit 1 }
+      if (!seen_desc) { print "front matter has no description"; exit 1 }
+    }
+  ' "$1"
+}
+
+check_openhands_skill() { # skill
+  local dir why first=""
+  while IFS= read -r dir; do
+    [ -e "$dir/$1/SKILL.md" ] || continue
+    if why="$(valid_openhands_skill "$dir/$1/SKILL.md" "$1")"; then
+      return 0
+    fi
+    [ -n "$first" ] || first="$why"
+  done < <(skills_dirs openhands)
+  if [ -n "$first" ]; then echo "$first"; else echo "no $1 skill in ~/.agents/skills or ~/.openhands/skills"; fi
+  return 1
+}
+
 # aider has no skill loader. It loads each file in the read: list of
 # ~/.aider.conf.yml into every chat, and `aider --show-prompts` prints that
 # prompt, read-only files included, without calling a model. Prints the prompt
@@ -141,6 +284,44 @@ check_aider_skill() { # skill [prompt]
   [ $# -gt 1 ] || prompt="$(aider_prompt)" || { echo "$prompt"; return 1; }
   skill_in_prompt <(printf '%s\n' "$prompt") "$ref" \
     || { echo "aider's prompt does not hold the $1 skill (list its SKILL.md under read: in ~/.aider.conf.yml)"; return 1; }
+}
+
+# Use the launcher's interpreter to query the same SDK that OpenHands uses
+# for user skills. The SDK output can contain local paths, so keep it private.
+check_openhands_skills() {
+  local launcher interpreter argument extra rc=0
+  launcher="$(command -v openhands)"
+  read -r interpreter argument extra <"$launcher"
+  case "$interpreter" in
+    '#!/usr/bin/env') interpreter="$(command -v "$argument")"; argument="" ;;
+    '#!'*) interpreter="${interpreter#\#!}" ;;
+    *) interpreter="" ;;
+  esac
+  if [[ ! "${interpreter##*/}" =~ ^python([0-9]+(\.[0-9]+)?)?$ || ! -x "$interpreter" || -n "$argument$extra" ]]; then
+    echo "OpenHands skill discovery is unavailable for this launcher"; return 1
+  fi
+
+  HOME="$HOME_DIR" with_timeout "$interpreter" -I -c '
+from pathlib import Path
+
+from openhands.sdk.skills import load_user_skills
+
+roots = {Path.home() / config / "skills" for config in (".agents", ".openhands")}
+for skill in load_user_skills():
+    if not (skill.is_agentskills_format and skill.name and skill.description and skill.source):
+        continue
+    source = Path(skill.source)
+    if source.name == "SKILL.md" and source.parent.parent in roots:
+        raise SystemExit(0)
+raise SystemExit(3)
+' >/dev/null 2>&1 || rc=$?
+  case "$rc" in
+    0) return 0 ;;
+    3) echo "OpenHands did not discover a valid user skill" ;;
+    142) echo "OpenHands user skill loader timed out after ${CHECK_TIMEOUT}s" ;;
+    *) echo "OpenHands user skill loader failed with exit $rc" ;;
+  esac
+  return 1
 }
 
 # aider 0.86 has no MCP client (agentbrew#2155). Ask aider itself, so a release
@@ -177,6 +358,7 @@ check_skill_named() { # agent skill [listing]
       grep -qE "^$2 \(" <<<"$out" || { echo "orca does not list $2"; return 1; }
       ;;
     aider) check_aider_skill "$2" ${3+"$3"} ;;
+    openhands) check_openhands_skill "$2" ;;
     *)
       while IFS= read -r dir; do
         valid_skill "$dir/$2/SKILL.md" "$2" && return 0
@@ -193,6 +375,7 @@ check_skills() { # agent
       out="$(run_cmd orca skills installed)" || { echo "orca skills installed failed"; return 1; }
       grep -qE '^[A-Za-z0-9_.:-]+ \(' <<<"$out" || { echo "orca lists no skills"; return 1; }
       ;;
+    openhands) check_openhands_skills ;;
     aider)
       [ -r "$HOME_DIR/.aider.conf.yml" ] || { echo "no ~/.aider.conf.yml, so aider does not read AGENTS.md"; return 1; }
       grep -qE 'AGENTS\.md' "$HOME_DIR/.aider.conf.yml" || { echo "~/.aider.conf.yml does not read AGENTS.md"; return 1; }
@@ -277,13 +460,19 @@ check_rulesync() { # agent
   t="$(scratch)" || { echo "no scratch folder"; return 1; }
   mkdir -p "$t/proj/.rulesync/rules" "$t/home"
   printf -- '---\nroot: true\ntargets: ["*"]\n---\nrule-agent-check\n' >"$t/proj/.rulesync/rules/overview.md"
-  local target output="$t/proj"
+  local target reason=""
   target="$(rulesync_targets "$1")"
-  if [ "$target" = agentsmd ]; then output="$t/proj/AGENTS.md"; fi
-  (cd "$t/proj" && HOME="$t/home" with_timeout rulesync generate --targets "$target" --features rules >/dev/null 2>&1) \
-    && grep -rqs --exclude-dir=.rulesync rule-agent-check "$output" \
-    || { rm -rf "$t"; echo "rulesync did not render a rule for $(rulesync_targets "$1")"; return 1; }
+  if ! (cd "$t/proj" && HOME="$t/home" with_timeout rulesync generate --targets "$target" --features rules >/dev/null 2>&1); then
+    reason="rulesync generate failed for $target"
+  elif [ "$target" = agentsmd ]; then
+    # The shared root rule must be in the file the agent reads.
+    grep -qxF 'rule-agent-check' "$t/proj/AGENTS.md" 2>/dev/null \
+      || reason="rulesync did not render the complete rule in AGENTS.md for $1"
+  elif ! grep -rqs --exclude-dir=.rulesync rule-agent-check "$t/proj"; then
+    reason="rulesync did not render a rule for $target"
+  fi
   rm -rf "$t"
+  [ -z "$reason" ] || { echo "$reason"; return 1; }
 }
 
 # The task skills (replace-list rows X02 to X04): each skill folder of the

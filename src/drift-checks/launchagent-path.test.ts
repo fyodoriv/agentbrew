@@ -26,6 +26,7 @@ import {
   checkLaunchAgentPathDrift,
   ensurePlistLocale,
   extractPlistPath,
+  listAgentbrewLaunchAgentPlists,
   plistHasLocale,
   setPlistPath,
 } from "./launchagent-path.js";
@@ -41,6 +42,15 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllEnvs();
+});
+
+it.runIf(process.platform === "darwin")("excludes the retired quota timer from environment repair", () => {
+  mockExistsSync.mockReturnValue(true);
+  mockReaddirSync.mockReturnValue([
+    "com.agentbrew.check.plist",
+    "com.agentbrew.quota-sprint.plist",
+  ] as unknown as ReturnType<typeof readdirSync>);
+  expect(listAgentbrewLaunchAgentPlists()).toEqual(["/home/user/Library/LaunchAgents/com.agentbrew.check.plist"]);
 });
 
 describe("extractPlistPath", () => {

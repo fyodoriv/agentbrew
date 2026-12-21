@@ -209,8 +209,21 @@ restore and save are skipped.
 The source-only artifact and task-stability lints can reuse a pass across an
 unrelated docs change. The artifact lint checks for a root artifact before
 using a cached pass. The task lint checks the queue and allowlist and declines
-cache reuse for untracked ignored inputs or unresolved file types. Tools that
-read the installed dependency graph keep their current cache policy.
+cache reuse for untracked ignored inputs or unresolved file types.
+
+The Linux gate can reuse passing results for the runtime, skill-tool and
+supervisor test shards in `scripts/verify-test-shards.sh`. Their keys include
+the reviewed inputs, test configuration and setup, lockfile, tool versions
+and runner image. The workflow enables reuse after a fresh `npm ci`. Local
+and macOS gates run these shards fresh. The `test-all` step runs the remaining
+tests every time, including new tests and tests with unresolved inputs such as
+repository history, built artifacts or live services. When a scoped suite adds
+an input, add its path to the shard and extend its invalidation test. Move the
+suite back to `test-all` if its inputs cannot be bounded.
+
+PR jobs restore the shared snapshot from `main`. Only successful `main` jobs
+save it. The save key uses the runner image and a digest of the pass marker
+names. A run that restores the same marker set skips the save.
 
 Hosted CI allows 40 minutes for the verification step and 45 minutes for the
 job. Open the run's `gate-log-<runner>-attempt-<number>` artifact to see UTC
@@ -218,9 +231,20 @@ timestamps and outcomes for each gate step. If a step was interrupted, its
 end row gives the time the runner recorded the interruption. A runner that
 stops or uses the full job budget may be unable to upload the trace.
 
-To check timeout reporting, dispatch `macos-nightly.yml` on a branch with
-`gate_timeout_probe` enabled (`gh workflow run macos-nightly.yml --ref <branch> -f gate_timeout_probe=true`). The macOS probe should fail at its one-minute step limit and upload
-the trace under a separate check name.
+To check macOS timeout reporting, run
+`gh workflow run macos-nightly.yml --ref <branch> -f gate_timeout_probe=true`.
+In `verify timeout probe (macos-latest)`, check that the gate hits its
+one-minute limit and `Upload the gate trace` succeeds. Download the
+`gate-log-macos-latest-attempt-<number>` artifact for that job attempt.
+The TSV must have a UTC `start` row and a later `end` row marked `interrupted`
+for `probe-sleep`. The standard macOS gate has 40 minutes within its
+45-minute job budget.
+
+To count macOS verification runs that exceeded 40 minutes without a matching
+attempt trace, run `SINCE=<merge date> bash scripts/count-macos-gate-overruns.sh`.
+It checks the latest 50 macOS nightly runs in that period. To check a historical
+window across the nightly and legacy CI workflows, set `CREATED` instead. For
+the original incident, use `CREATED=2026-11-25T00:00:00Z..2026-11-25T17:30:00Z`.
 
 The last gate line reports `verify: passed; N of M steps from cache`. To run
 every step, delete the entries with `gh cache delete --all`. This also removes
@@ -524,6 +548,8 @@ names the watcher.
    (a `timeout N` wrapper, `--timeout`, or else the 2700 s default) is longer than the
    tool's background limit (default 1800 s). It finds the watcher on any line of the
    command, after `env` or `VAR=value` words, and inside `(...)`.
+   Put the wrapper or flag on the watcher command. Timeouts on other lines
+   do not apply, except on lines joined with a backslash.
 4. Never push an empty commit to start the run again.
 
 A job that GitHub cancelled before any step ran is often not a code failure. On busy

@@ -99,6 +99,11 @@ Optional fields:
 - `async`: set `true` to let Claude Code run the hook in the background, so
   the tool call does not wait for it. Use it only for hooks that record data
   and never block, such as `perf-record`.
+- `isolate`: set `true` to keep the hook out of the [hook dispatcher](#hook-dispatcher).
+  It runs as its own command in its own process. Use it for a script that
+  reads `$0`, starts itself again, or must not share a process with other
+  checks. `memory-sync-projects-session-end` does this. The ID `dispatch` is
+  reserved for the dispatcher's own script.
 - `defaultEnabled`: set `false` to make the hook opt-in. Its script still
   deploys, but sync wires it into agent hooks files only on machines whose
   overlay lists the ID under `enabled:`. The PreToolUse:Bash hooks and
@@ -140,26 +145,20 @@ Orca (a multi-agent IDE) adds its own status hooks to
 `~/.claude/settings.json` and `~/.codex/hooks.json`. Orca owns these
 entries. Sync treats them as foreign (`src/sync/orca-hooks.ts`).
 
-Sync knows an Orca hook only by Orca's anchored forms, never by a word in
-the command:
+Sync recognizes the Codex wrapper marker `: orca-agent-hook-form=N;` and
+the Claude wrapper when its shell branch runs
+`/bin/sh "${HOME-}/.orca/agent-hooks/claude-hook.sh"`. It also recognizes a
+direct script command under the current home folder's `.orca/agent-hooks/`
+or `Library/Application Support/orca/`, or under
+`Orca.app/Contents/Resources/`. Quoted script paths can contain spaces.
 
-- the Codex wrapper, which starts with `: orca-agent-hook-form=N;`;
-- the Claude wrapper, a shell `if` that runs
-  `/bin/sh "${HOME-}/.orca/agent-hooks/claude-hook.sh"`;
-- a command that runs a script under an Orca folder:
-  `~/.orca/agent-hooks/`, `~/Library/Application Support/orca/...`, or any
-  `Orca.app/Contents/Resources/`.
+Sync keeps the existing Orca entries and their order. New managed groups
+go at the end of an event. New handlers in a shared group go after an
+Orca handler if adding them earlier would shift it.
 
-What sync does with them:
-
-- Sync keeps Orca's group and handler indexes when it adds or updates its
-  own hooks. Orca's reconciler uses those indexes, and the live Codex file
-  has Orca's group first. Desired hooks reuse agentbrew's handler slots one
-  by one. Extra hooks go after an Orca hook in the same group, and a new
-  group goes only at the end of an event.
-- Limit: when sync removes one of its own hooks or groups that sits before
-  an Orca hook, that Orca hook moves down by one. A JSON array cannot keep an
-  empty slot. Orca's trust record uses indexes, so that hook may need to be\n  trusted again.
+- Replacing an earlier managed group or handler in place keeps Orca's
+  index. Removing one can shift the index. Codex records hook trust by
+  group and handler index, so a shifted entry can require approval again.
 - With an older manifest that records keys but not hooks, sync keeps a
   person's hook that shares a key with an agentbrew hook already in the
   file. It removes such a sibling only when the sibling runs a script from
@@ -168,23 +167,22 @@ What sync does with them:
   same decision. A desired hook with the same command as an Orca hook stays
   Orca's: sync keeps it with its fields (for example `timeout`) and adds no
   copy.
-- When an Orca entry runs a script that is missing, sync keeps the entry and
-  warns once per run. It resolves `~`, `$HOME`, `${HOME-}`, and quoted
-  absolute paths. The Codex wrapper runs `$ORCA_AGENT_HOOK_ROOT/...` first;
-  sync checks that script only when the variable is set. Without it, the
-  home-folder fallback is listed as unchecked (in `--verbose`), not missing.
-  Windows `.cmd` paths are never checked.
+- Sync warns once when a script selected by a known Unix hook command
+  is missing. The supported Codex wrapper checks its root script when
+  both the pane key and `ORCA_AGENT_HOOK_ROOT` are set. It checks the home
+  script when the root is unset and both the pane key and hook port are
+  set. Sync skips script checks for unfamiliar wrappers and Windows
+  `.cmd` scripts. Use `--verbose` to see paths skipped because sync
+  could not confirm the active branch.
 - When an Orca entry repeats in one event, sync keeps both copies and warns
   once per run. Home spelling and quotes do not make two copies different.
 - Drift and doctor check only agentbrew's own hooks, so stale or repeated
   Orca entries never show there.
 
-`src/sync/orca-hooks.test.ts` proves this with real files in a scratch HOME.
-Between syncs, an Orca model rewrites the whole file and keeps each Orca
-handler in its slot, as Orca does. Across three cycles of `sync`, Orca
-restart, and `sync --dry-run`, agentbrew writes only on cycle 1 and finds
-no change after it. The fixtures in `src/sync/fixtures/orca/` are scrubbed
-copies of Orca's real layout.
+The scratch-home tests replay the standalone Orca groups in the Claude
+and Codex fixtures. They cover a refresh in place and the addition of a
+missing group. After the files converge, sync and its dry run report no
+further changes.
 
 ## Runtime contract
 
@@ -219,6 +217,27 @@ same verified `TMPDIR`. An absolute path does not depend on that variable.
 
 Add `no-destructive-commands` to `enabled:` in the hooks overlay and run
 `agentbrew sync` to turn on the check.
+
+`banned-items` is an opt-in Claude Code `PreToolUse` check. Add it to
+`enabled:` in the hooks overlay and run `agentbrew sync`. Other agents can
+run the same script with a compatible tool payload. It needs Bash and Python 3.
+
+The [denylist](../hooks/lib/banned-items.tsv) ships with the hook helpers.
+Each row gives the command or config scope, the match, and the fix. The check
+covers literal installs, HTTP client destinations, scoped config entries,
+new GitHub tasks explicitly scoped to the frozen agent by label or title
+prefix, direct Chrome launches missing either keychain isolation flag,
+inline AppleScript keyboard or activation commands, and git installs missing
+`--ref`. It checks the incoming text on `Write` and `Edit` for the listed
+config paths. It leaves prose, test fixtures, and shell here-document bodies
+alone. It does not interpret script files, evaluate shell variables, or read
+other files named in tool input.
+
+The decision log records `banned-items`, the verdict, and the matching row
+ID for a block. It omits the input command and file contents. Use the
+[report-only setting](#report-only-week) to count would-block decisions before
+enforcing the rule. `HOOK_BYPASS_BANNED_ITEMS=1` in the hook environment
+bypasses this check.
 
 `pr-merge-preflight` is an opt-in Claude Code check for a direct Bash
 merge on github.com. Put the PR number first and use
@@ -275,10 +294,16 @@ Interrupt keep their three-second limit.
 Hooks that check `gh pr` commands use `hooks/lib/gh-pr-body-from-command.sh`.
 `gh_in_command_position` matches `gh pr create` only where a command starts
 (line start, after `;`, `&`, `|`, `(`, or `$(`, with optional `VAR=value`
-prefixes). An `echo` or a Python string that mentions `gh pr create` does not
-match. Every `gh-pr-*` hook reads the body through this file; do not copy a
-`--body-file` parser into a hook. `gh_pr_body_file` finds a readable
-`--body-file` (quoted, unquoted, or `=`). `gh_pr_body_or_file` returns that
+prefixes). Global flags such as `-R owner/repo`, `-Rowner/repo`, `-R=owner/repo`,
+`--repo owner/repo`, `--repo=owner/repo`, and other `--flag[=value]` tokens may
+sit between `gh` and `pr` (or `issue`), or between `pr` and its action;
+`GH_GLOBAL_FLAGS_RE` matches them for command-position checks, `--body-file`
+lookup, and the owner-review Stop hook.
+An `echo` or a Python string that mentions `gh pr create` does not match. Every
+`gh-pr-*` hook reads the body through this file; do not copy a `--body-file`
+parser into a hook. `gh_pr_body_file` finds a readable
+`--body-file` or `-F` (quoted, unquoted, or `=`). It resolves `$TMPDIR/` and
+`$HOME/` outside single quotes and `~/` in unquoted paths. `gh_pr_body_or_file` returns that
 file, else the inline `--body` with `\n` expanded. `gh_pr_body_text` returns
 the file, else the raw inline body. For a multi-line `--body`, both can
 fall back to the whole command.
@@ -306,7 +331,7 @@ preserve literal text, so `--body '$BODY'` still gets checked.
 | Verdict | Exit / stdout / stderr |
 |---|---|
 | Allow | Exit `0` with empty stdout. |
-| Warn | Exit `0` and print a concise warning to stderr. |
+| Warn | Exit `0`. Send the hint as context on supported events. Keep stderr for diagnostics. |
 | Block | Exit `2` and print a concise, actionable explanation to stderr. |
 | Mutate | Exit `0` with agent-supported rewrite JSON on stdout. Only use on events whose host supports mutation. |
 
@@ -328,12 +353,20 @@ script can emit its declared verdict: `block` needs `verdict_block` or a
 Blocking messages must tell the agent exactly how to retry successfully. Do not
 print secrets, full environment dumps, or unrelated transcript contents.
 
-A `warn` hook on `UserPromptSubmit` can add context instead of a stderr line.
-It prints `{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"…"}}`
-on stdout and exits `0`. Claude Code ignores a top-level `additionalContext`.
-A `PreToolUse` hint works the same way with `"hookEventName":"PreToolUse"`
-and no `permissionDecision`, so the call still runs; `poll-loop-hint` does
-this. Claude Code does not show the agent stderr from a hook that exits `0`.
+Claude Code hides stderr from the agent when a hook exits `0`.
+Set `HOOK_EVENT_NAME` from the input before calling `verdict_warn`.
+For `PreToolUse`, `PostToolUse`, `UserPromptSubmit` and `SessionStart`,
+the helper also writes a JSON object like this to stdout:
+
+```json
+{"hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"[hook example WARN] Check the edit."}}
+```
+
+The event name must match the input. The warning leaves permission decisions
+to the host. Keep stdout empty on `Stop` because
+[adding context continues the turn](https://code.claude.com/docs/en/hooks#stop-decision-control).
+For missing or unsupported events, or if JSON encoding fails, the warning
+still reaches stderr and the helper attempts to log the decision.
 
 ## Decision log
 
@@ -642,6 +675,20 @@ bracketed reason keeps the judge check active. A reason that reports
 one completed step and states what remains can still mark the goal incomplete.
 Procedure: `skill-plugins/workflow/run-goal/references/goal-judges.md`.
 
+`RUN_GOAL_JUDGE_VENDORS=2` requires a Claude panel with exactly one
+[personal ChatGPT judge](../skill-plugins/workflow/run-goal/references/goal-judges.md#personal-chatgpt-judge-for-a-public-patch).
+Stop checks the exact foreground call to the deployed `goal-judge-hosted.sh`
+and its quoted prompt. Direct Codex calls and model names cannot establish
+a second vendor. The vendor setting is part of the session panel cache key.
+The default of 1 keeps ordinary panels unchanged.
+
+**Mixed panel trial (#1408).** On an approved public diff, compare the
+methodology judge's bias control score with the Claude-only baseline of
+6/10. Aim for at least 8/10 and a hosted response in under five minutes.
+Stop on any unauthorized send or a gap above three points on two goals.
+See [Zheng et al. (2023)](https://arxiv.org/abs/2306.05685) on
+self-enhancement bias.
+
 `goal-wait-needs-background` (Stop) stops the chat loop while a goal waits on
 CI. While the contract file exists, it blocks a Stop whose last reply says it
 waits on CI or checks ("waiting on CI", "checks are still queued") when no
@@ -796,6 +843,10 @@ destinations against the exact branch names `main`, `master` and `develop`.
 A feature branch such as `fix/main-docs` can still be pushed with `--force`.
 The Bash hook evaluates each push command on its own, even when the shell
 input also checks out `main` or mentions a push in a commit message.
+For a plain `git push` with literal arguments, the Bash hook passes those
+arguments directly to the wrapper in check-only mode. Quoted arguments,
+shell syntax, and Git options before `push` use the shared tokenizer.
+Both paths only check the destination.
 The guards recognize `--force`, `--force-with-lease` and grouped flags such as `-uf`.
 A leading `+` forces only that refspec. For example, `+HEAD:main` is
 blocked, while `+main:topic` targets the feature branch. For a forced
@@ -837,8 +888,8 @@ skip the hooks, one normal commit):
 bash scripts/agent-guard-check.sh
 ```
 
-It prints one line per agent for the seven-agent matrix
-(`revamp/data/agent-matrix.tsv`, story S22):
+The guard fixture includes aider by default. [S22](../revamp/STORIES.md#required-agents)
+requires only the agents listed there. Each passing agent gets a line in this format.
 `revamp-tool-check: <agent> guard-hooks <revision> pass`. An agent that the
 manifest gives the `no-commit-no-verify` hook is checked through that hook.
 Every other agent is checked through `guard-run`. The check proves the guard
@@ -862,11 +913,11 @@ The hook blocks declarations such as `__testReset`, `lookupForTest` and
 
 ## Check task files after an edit
 
-To check a project's root `TASKS.md` after Claude Code writes or edits it,
-include `tasks-md-lint-on-edit` in the machine overlay's `enabled:` list.
-Use system Python and install `tasks-lint` in a tool directory outside the
-session and edited projects.
-Preview with `agentbrew sync --dry-run`, then run `agentbrew sync`.
+`tasks-md-lint-on-edit` is on by default. It checks a project's root
+`TASKS.md` after Claude Code writes or edits it. It needs system Python and
+`tasks-lint` installed in a tool directory outside the session and edited
+projects. To turn it off on one machine, add it to the machine overlay's
+`disabled:` list.
 
 A valid file stays quiet. A validation error asks the agent to run
 `tasks-lint --require-prereg TASKS.md` and fix the reported fields.
@@ -880,6 +931,38 @@ the task rules at delivery.
 `.tasksmd.json`). A repo has one task source. The block message names the
 `gh issue create` command to use instead. Bypass once with
 `HOOK_BYPASS_TASKS_MD_BACKEND_GUARD=1`.
+
+
+## Edit the source, not the generated file
+
+`generated-targets` is on by default. It blocks a Write or Edit to a file
+that `agentbrew sync` generates, and the block message names the source file
+and `agentbrew sync`.
+
+- Rules files such as `~/.claude/CLAUDE.md` and `~/.codex/AGENTS.md`. The
+  hook blocks only a file that carries an `<!-- agentbrew:` marker. A
+  hand-written file with no marker stays editable. The list matches the
+  `rulesFile:` entries in `src/core/agents.yaml`; the fixture checks it.
+- Generated hook entries in `~/.claude/settings.json` and
+  `~/.codex/hooks.json`. An Edit is blocked when its old or new text holds a
+  generated hook command. A Write is blocked when it changes how many such
+  commands the file holds. Edits to permissions, env or model pass, so the
+  update-config skill keeps working.
+
+The session sandbox can already deny some of these paths. The hook covers the
+agents that run without that sandbox. Bypass once with
+`HOOK_BYPASS_GENERATED_TARGETS=1`.
+
+`doc-hygiene` is on by default. After a Write or Edit to a `*.md` file it
+warns, once per edit, about text the edit added:
+
+- a relative link whose target file does not exist;
+- in a skill, rule, `AGENTS.md` or `CLAUDE.md`: a PR number, a branch name or
+  a `## Status` heading (shared-rules "Timeless committed content").
+
+Links and lines that an Edit's old text already held stay silent, as do
+external links, `#anchor` links, absolute paths and fenced code blocks. The
+hook never blocks. Bypass with `HOOK_BYPASS_DOC_HYGIENE=1`.
 
 
 ## Watch background commands
@@ -1011,6 +1094,36 @@ cannot be verified. It publishes no transcript or stamp contents.
 
 See `hooks/checks/always-on-watch-stop.test.sh` for the covered cases.
 
+## Check closeout before Stop
+
+To enable this Claude Code hook, add `closeout-before-stop` to `enabled:` in
+the hooks overlay and run `agentbrew sync`. It can share a Stop command
+with other checks through the [hook dispatcher](#hook-dispatcher). Set
+`HOOK_BYPASS_CLOSEOUT_BEFORE_STOP=1` to bypass it.
+
+- **Status footer.** The hook reads the labels from dotfiles'
+  `config/agentfile-owner-rules.yaml` and follows its reference to the installed
+  owner workflow. Set `DOTFILES_DIR` for a checkout outside the default
+  location. If the rules are unavailable, the footer check is skipped.
+- **Rule and skill sync.** A successful Claude Code `Edit`, `MultiEdit` or
+  `Write` to a skill or rule source needs a later successful
+  `agentbrew sync` in the same turn. Run it as a standalone Bash command.
+- **Long-run report.** When at least five minutes elapsed between the
+  first tool call and the last assistant message in the turn, the hook looks
+  for a successful [Artifact publish](https://code.claude.com/docs/en/agent-sdk/typescript#artifact).
+  For private reports or hosts without the tool, use the
+  [local HTML fallback](shared-rules.md#long-run-reports).
+
+The hook combines missing steps in one reminder and remembers each reminder
+once per session. A file under `${XDG_CACHE_HOME:-~/.cache}/agentbrew/closeout-before-stop/`
+stores only the reminder IDs. It can be removed after the session ends.
+The hook skips subagent turns and Stops with `stop_hook_active` set. It does
+not copy transcript content into the decision log. Memory saves follow the
+session-end workflow.
+
+See the [Claude Code Stop reference](https://code.claude.com/docs/en/hooks#stop)
+and the [closeout fixtures](../hooks/checks/closeout-before-stop.test.sh).
+
 ## Verify code edits before Stop
 
 `verify-before-completion` requires a successful check after the last
@@ -1031,6 +1144,12 @@ check results still count.
 For hook changes,
 run `bash scripts/run-hook-fixtures.sh` or a single fixture such as
 `bash hooks/checks/verify-before-completion.test.sh`.
+
+A repo's declared gate counts too, when its call has a passing result:
+`make lint` (the dotfiles gate), `make lint-full`, `make verify`, `make ci`,
+`make test-all`, `make test-changed`, `npm run checkup`, and
+`bash scripts/{verify,verify-changed,local-gate,checkup}.sh`. A call with no
+result, or one that another hook refused, never counts: no result, no verified.
 
 Other examples include `make test`, `make check`, `node --test`,
 `python -m pytest` and `python -m unittest`. Both Python commands also
@@ -1083,8 +1202,13 @@ Use `HOOK_BYPASS_RETRY_FAILED_BEFORE_STOP=1` to bypass this reminder.
 `owner-review-pr-needs-ask` (Stop) finds each PR that the session created
 or edited with `gh pr create` or `gh pr edit` and marked for the owner's
 review ("needs owner review", "owner should review", "do not merge without
-the owner", "owner's review"). Only a command that runs `gh` counts; text
-inside quotes or a heredoc body (test fixtures, `printf` strings) does not.
+the owner", "owner's review"). Global flags between `gh` and `pr` (for example
+`gh -R owner/repo pr create` or `gh --repo=owner/repo pr edit 12`) do not hide
+the command. Only a command that runs `gh` counts; text inside quotes or a
+heredoc body (test fixtures, `printf` strings) does not.
+The hook checks titles and inline text in the command. It also uses the
+shared body reader for `-F`, `--body-file` and
+`--body "$(cat body.md)"`. The file must still be readable at Stop.
 A PR that `gh pr view` reports as merged is skipped. Each other one must be
 put to the owner before the
 session stops: an `AskUserQuestion` call that names it (`#12` or
@@ -1169,6 +1293,30 @@ no `;`, `&` or `|` stands between `gh pr` and the flag. Other commands that
 read a body file (`gh pr comment`, `gh issue create`) are not covered.
 Use `HOOK_BYPASS_GH_PR_BODY_FILE_SHARED_TMP=1` to bypass it.
 Enable it in the hooks overlay `enabled:` list.
+
+## Owner text warnings
+
+Add `owner-text-warnings-stop` and `owner-text-warnings` to `enabled:` in
+`~/.config/agentbrew/hooks-overlay/manifest.yaml`, then run `agentbrew sync`.
+These opt-in checks use Claude Code's final-reply and file-edit payloads.
+On other agents, follow the written owner rules when you write a reply or edit a file.
+
+- Stop checks the host's final reply, with the latest assistant text in the
+  transcript as a fallback. Give the title after a reference, as in
+  `#123 Fix the spinner`, or include it in the link label. The check skips
+  code spans, code blocks, block quotes, and URL fragments. Stop warnings
+  go to stderr and the hook decision log. They leave the reply in place.
+- After Write or Edit, the check looks for added terms such as `globalState`,
+  “global state”, or “singleton”. Use a name such as browser-page scope.
+  When an edit adds detectable JavaScript or TypeScript access to
+  `globalThis` or `Symbol.for`, the check looks for another module that
+  already uses either primitive in the same Git worktree. Keep both in a
+  single owner module and document its lifecycle and cleanup there.
+  The check treats Write content as new and compares Edit replacements
+  with their old text. It uses text patterns, so it can miss indirect access.
+
+Set `HOOK_BYPASS_OWNER_TEXT_WARNINGS=1` to skip both checks for a session.
+Run the synthetic checks with `bash hooks/checks/owner-text-warnings.test.sh`.
 
 ## Pending questions for the owner
 
@@ -1301,6 +1449,111 @@ untouched.
 
 Run `agentbrew sync --only hooks` to refresh a tracked copy, then run verify
 again. Registration drift remains a separate entry.
+
+## Hook dispatcher
+
+A Bash tool call used to start one hook process per check. Each process
+started `bash`, loaded the shared libs (about 55 ms of CPU, mostly the
+endpoint-path bootstrap) and read stdin again. The dispatcher runs every check
+of one event and matcher in one process.
+
+**Wiring.** For Claude Code, `agentbrew sync` writes one command per event,
+matcher and timeout, in place of one per check:
+
+```text
+bash ~/.claude/codeassist/hooks-scripts/dispatch.sh [--front <agentbrew-hook>] <id> <id> ...
+```
+
+The ids are the deployed check scripts, in manifest order, without repeats.
+`dispatch.sh` and its helpers (`lib/dispatch-shims.sh`, `lib/dispatch-merge.jq`)
+deploy with the checks. The group's timeout is the check timeout times the
+number of checks, at most four times. The code is `src/hooks/dispatch.ts`.
+Sync and `agentbrew hooks verify` both call it, so they expect the same form.
+
+A hook stays its own command when it is alone in its group, has `async`, `if`,
+`once` or `statusMessage`, has `isolate: true` in the manifest, or is not a
+plain `bash <deploy folder>/<id>.sh` command. That includes the dotfiles
+guards (`~/.config/dotfiles/hooks/<id>.sh`), which keep their own ordering and
+interpreters. Codex keeps one command per check: each changed definition needs
+a new trust review there.
+
+**Setting.** `agentbrew config set hookDispatcher off` goes back to one command
+per check on the next `agentbrew sync`. `AGENTBREW_HOOK_DISPATCH=0` or `1`
+overrides the setting; the test suite sets it to `0`.
+
+**Contract.** The dispatcher has no verdict of its own.
+
+- It reads stdin once. Each check gets the same text, and runs in a subshell of
+  the dispatcher, so its `exit`, `set`, variables and `cd` end with it.
+- Checks run in the order of the arguments. The first check that exits 2 ends
+  the run: its stderr and exit code 2 are the result, and no later check runs.
+  The message is the check's own.
+- Any other exit code is a non-blocking error, as before. Its stderr passes on
+  and the run goes on. With no JSON to print, the first such code is the exit
+  code. With JSON to print the exit code is 0, because the agent reads JSON
+  only then.
+- When one check prints JSON, it passes through unchanged. When several do,
+  `lib/dispatch-merge.jq` merges them: texts (`reason`, `systemMessage`,
+  `additionalContext`) join in order, a block decision wins, a permission
+  decision takes the strictest value (`deny`, `ask`, `allow`), `continue: false`
+  wins, and `updatedInput` merges in order.
+- **Rewrite order.** A check that prints `updatedInput` changes `tool_input`
+  for the checks after it. Rewrites apply in manifest order, and a later
+  check sees the earlier rewrite.
+- `HOOK_BYPASS_*` switches work as before; each check reads its own.
+- A check starts with the `PATH` the dispatcher was given. Its own `source` of a
+  lib applies the `PATH` the libs set up, as a lone `bash <check>` does, so a
+  check that saves its caller's `PATH` first still sees the caller's.
+- The event goes to each check from one temp file in `TMPDIR`, or in `/tmp`
+  when `TMPDIR` is missing or cannot be written. The dispatcher removes it on
+  exit, also on `TERM`, and calls `/bin/rm`, so a test `rm` on `PATH` never sees it.
+  With no writable folder it exits 1 and runs no check.
+- `--front <binary>`: the dispatcher first runs
+  `AGENTBREW_HOOK_NATIVE=only <binary> run <id>` for each check. Exit 0 means
+  a [native front](#native-fronts) answered, and the script does not start.
+  Exit 75, 64 or 127 means no answer: the check runs in the dispatcher. Any
+  other exit code is the check's own result (an older binary starts the
+  script itself). Sync writes `--front` when the binary is on `PATH` at a
+  path that needs no shell quoting.
+- The libs and shims load on the first check that runs as a script. A run in
+  which every check is answered by a front loads nothing.
+- If the libs cannot load, each check runs as `bash <check>`, the old way.
+
+**Shims.** `lib/dispatch-shims.sh` makes a check cheap inside a subshell, and
+changes no lib file. A lib file is pinned by hash in
+`rust/agentbrew-hook/src/pins.rs`, and an edit turns the native fronts off
+until a new binary ships. The shims are functions in the dispatcher process.
+A subshell inherits them; a `bash <check>` child does not, so a check run alone
+never sees them. Keep apostrophes out of comments inside `$(...)` in
+`dispatch.sh`: bash 3.2 misparses them.
+
+- `source` does nothing for a lib the dispatcher loaded already.
+- `json_get` answers `.tool_name`, `.hook_event_name`, `.tool_input.command`,
+  `.tool_input.file_path`, `.cwd` and `.session_id` from one `jq` call, when the
+  input text is the dispatcher's. Other paths and other text ask `jq`.
+- `log_decision` writes the row in bash when every field is printable ASCII,
+  with the bytes `jq` would give. Other rows go to the lib's own function.
+  `HOOK_DISPATCH_FAST_LOG=0` turns this off.
+
+**Tests.** `hooks/lib/dispatch.test.sh` covers the contract above.
+`HOOK_FIXTURES_DISPATCH=1 bash scripts/run-hook-fixtures.sh` runs every
+`hooks/checks/*.test.sh` through the dispatcher: each check script gets a
+one-line prefix that hands its run to `dispatch.sh` with its id. The fixture
+sees the exit code, stdout and stderr that the dispatcher gives. A check with
+`isolate: true` runs as it is, and so does a copy of a script that a fixture
+makes elsewhere (the dispatcher would run the original).
+
+**Measure.** `bash scripts/hook-chain-bench.sh --runs 10 <id>...` times the
+PreToolUse Bash chain on one `git status` event, once as one process per
+check and once through the dispatcher, and prints the median CPU (user plus
+system) of each.
+
+**Known limits.** The dotfiles guards are separate commands, so a Bash call
+still starts them beside the dispatcher. The dotfiles `block-local-tests`
+and this repo's `block-local-tests` are two different scripts with one name
+(each guards its own checkout); both run, because the dispatcher keys on the
+script, not the name. A native `dispatch` verb in `agentbrew-hook` would run
+all fronts in one process and start the dispatcher only for the rest.
 
 ## Native entry point
 

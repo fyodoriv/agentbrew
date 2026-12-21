@@ -345,20 +345,6 @@ skills:
     recommended: true
     rationale: "Architecture review — when to pivot, what to kill, build vs buy."
 
-  - name: aggressive-cut
-    description: "Brutal-honest moat audit + staged aggressive deletion of a codebase that has outgrown its 1-FTE maintenance budget. Codified from a real 70K → 7K LOC cut."
-    source: built-in
-    category: quality
-    recommended: false
-    rationale: |
-      Solo-maintained projects accumulate code faster than the operator can maintain it. The 1-FTE sustainable
-      LOC budget is ~5-10K; many projects pass that without realising. This skill operationalises the
-      "brutal-honest moat audit + staged deletion with parity-test-before-delete" pattern that shipped a
-      real 70K → 7K LOC cut. Use it before any major rewrite — if 80%+ of the codebase is reproducible from existing OSS
-      composed with a thin shell, the rewrite is "delete + write the shell", not "build a v2 from scratch".
-      Sequels strategic-review (which decides whether to pivot) — once the answer is "yes, cut", this skill
-      runs the cut with parity-test-before-delete discipline.
-
   - name: iterate
     description: "Autonomous iterative improvement loop: modify → verify → keep/discard → repeat. Drives a measurable metric toward a target with atomic changes and auto-rollback."
     source: fyodoriv/agentbrew
@@ -1933,7 +1919,7 @@ mcp_servers:
   - name: memory
     description: "Local-first semantic memory for agents — SQLite-vec, ONNX embeddings, BM25/vector hybrid retrieval, RRF fusion, and autonomous consolidation."
     command: uvx
-    args: ["--system-certs", "--from", "mcp-memory-service[sqlite]==12.9.0", "memory", "server"]
+    args: ["--python", "3.13", "--system-certs", "--from", "mcp-memory-service[sqlite]==12.9.0", "--with", "tokenizers==0.23.3", "memory", "server"]
     env:
       MCP_MEMORY_STORAGE_BACKEND: sqlite_vec
       MCP_HYBRID_FUSION_METHOD: rrf

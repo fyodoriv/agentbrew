@@ -97,11 +97,11 @@ export function vscodeExtConfigPath(extensionId: string, filename: string): stri
   return `${base}/${extensionId}/settings/${filename}`;
 }
 
-/** Build the platform-specific path to VS Code's main settings.json. */
-export function vscodeSettingsPath(): string {
+/** Build the platform-specific path to the default VS Code profile's MCP file. */
+export function vscodeMcpConfigPath(): string {
   return process.platform === "darwin"
-    ? "~/Library/Application Support/Code/User/settings.json"
-    : "~/.config/Code/User/settings.json";
+    ? "~/Library/Application Support/Code/User/mcp.json"
+    : "~/.config/Code/User/mcp.json";
 }
 
 /**

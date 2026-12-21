@@ -9,7 +9,7 @@ export default defineConfig({
     experimental: {
       fsModuleCache: true,
     },
-    include: ["src/**/*.test.ts"],
+    include: process.env.VERIFY_TEST_FILES?.split(" ") ?? ["src/**/*.test.ts"],
     exclude: [
       ...configDefaults.exclude,
       "src/sync-selection-binding.prep.test.ts",

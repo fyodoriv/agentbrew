@@ -59,13 +59,14 @@ fn word_then_space(text: &str, word: &str) -> bool {
     text.match_indices(word).any(|(at, _)| text[at + word.len()..].starts_with(SPACES))
 }
 
-/// `gh`, whitespace, then one of `firsts`. False means that no
-/// `gh <first> ...` command can be in the text.
+/// `gh`, whitespace, then one of `firsts` or a flag (`-R`, `--repo`, ...) that
+/// the script's global-flag pattern lets stand before the subcommand. False
+/// means that no `gh <first> ...` command can be in the text.
 fn gh_then(text: &str, firsts: &[&str]) -> bool {
     text.match_indices("gh").any(|(at, _)| {
         let rest = &text[at + 2..];
         let word = rest.trim_start_matches(SPACES);
-        word.len() < rest.len() && firsts.iter().any(|first| word.starts_with(first))
+        word.len() < rest.len() && (word.starts_with('-') || firsts.iter().any(|first| word.starts_with(first)))
     })
 }
 
@@ -1079,9 +1080,9 @@ pub const FRONTS: &[Front] = &[
     front!("gh-pr-skill-requires-evals", gh_pr_skill_requires_evals, ["gh-pr-body-from-command.sh", "shell-code-only.pl"]),
     front!("git-strip-agent-attribution", git_strip_agent_attribution, ["git-staging.py", "strip-agent-attribution.sh"]),
     front!("goal-contract-before-edit", goal_contract_before_edit),
-    front!("goal-judges-before-stop", goal_judges_before_stop, ["goal-bash-scope.pl", "goal-judge-path.awk", "goal-judge-prompt.sh", "goal-judge-verdicts.jq", "goal-overseer-prompt.sh", "goal-state.sh"]),
+    front!("goal-judges-before-stop", goal_judges_before_stop, ["goal-bash-scope.pl", "goal-judge-hosted.py", "goal-judge-hosted.sh", "goal-judge-path.awk", "goal-judge-prompt.sh", "goal-judge-verdicts.jq", "goal-overseer-prompt.sh", "goal-state.sh"]),
     front!("goal-retro-before-stop", goal_retro_before_stop, ["background-launches.jq"]),
-    front!("goal-set-loads-run-goal", goal_set_loads_run_goal, ["goal-bash-scope.pl", "goal-judge-path.awk", "goal-judge-prompt.sh", "goal-judge-verdicts.jq", "goal-overseer-prompt.sh", "goal-state.sh"]),
+    front!("goal-set-loads-run-goal", goal_set_loads_run_goal, ["goal-bash-scope.pl", "goal-judge-hosted.py", "goal-judge-hosted.sh", "goal-judge-path.awk", "goal-judge-prompt.sh", "goal-judge-verdicts.jq", "goal-overseer-prompt.sh", "goal-state.sh"]),
     front!("goal-wait-needs-background", goal_wait_needs_background, ["background-launches.jq"]),
     front!("jira-no-grandchildren", jira_no_grandchildren),
     front!("manual-test-steps-start-at-app-url", manual_test_steps_start_at_app_url, ["gh-pr-body-from-command.sh", "shell-code-only.pl"]),
@@ -1094,7 +1095,7 @@ pub const FRONTS: &[Front] = &[
     front!("no-git-add-all", no_git_add_all, ["git-staging.py"]),
     front!("no-home-crawl", no_home_crawl, ["no-home-crawl.py"]),
     front!("no-shell-xtrace", no_shell_xtrace),
-    front!("owner-review-pr-needs-ask", owner_review_pr_needs_ask, ["shell-code-only.pl"]),
+    front!("owner-review-pr-needs-ask", owner_review_pr_needs_ask, ["gh-pr-body-from-command.sh", "shell-code-only.pl"]),
     front!("pending-internal-work-needs-ticket", pending_internal_work_needs_ticket),
     front!("perf-task-review", perf_task_review),
     front!("poll-loop-hint", poll_loop_hint, ["ci-watch-fail-fast.sh", "shell-code-only.pl"]),
@@ -1214,6 +1215,8 @@ mod tests {
             ("gh-pr-body-requires-docs", "gh pr create --body x"),
             ("gh-pr-body-requires-docs", "cd x && gh  pr edit 5"),
             ("gh-pr-body-requires-docs", "gh\tpr create"),
+            ("gh-pr-body-requires-docs", "gh -R o/r pr create --body x"),
+            ("gh-pr-body-requires-docs", "gh --repo=o/r pr edit 5 --body y"),
             ("gh-pr-body-attribution", "gh issue comment 5 --body x"),
             ("cross-team-code-batch", "gh pr create --title x"),
             ("no-binary-screenshots", "git add shot.png"),
@@ -1469,6 +1472,8 @@ mod tests {
     fn the_command_helpers_match_their_patterns() {
         assert!(gh_then("gh pr create", &["pr"]));
         assert!(gh_then("x; gh \n pr", &["pr"]));
+        assert!(gh_then("gh -R o/r pr create", &["pr"]));
+        assert!(gh_then("gh --repo=o/r pr create", &["pr"]));
         assert!(!gh_then("ghpr create", &["pr"]));
         assert!(!gh_then("gh issue list", &["pr"]));
         assert!(!gh_then("high risk", &["pr"]));

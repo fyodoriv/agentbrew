@@ -43,7 +43,8 @@ sub pr_heredoc {
   my ($before) = substr($out, 0, $offset) =~ /([^;&|()\n]*)\z/;
   my ($after) = substr($out, $offset) =~ /\A([^;&|()\n]*)/;
   my $call = $before . $after;
-  return 0 unless $call =~ /\bgh\s+pr\s+(?:create|edit)\b/;
+  my $gflag = qr/(?:-R=?\s*[^\s;&|()]+|--[A-Za-z][A-Za-z-]*(?:=[^\s;&|()]+|\s+[^\s;&|()]+)?)/;
+  return 0 unless $call =~ /\bgh(?:\s+$gflag)*\s+pr(?:\s+$gflag)*\s+(?:create|edit)\b/;
   return $call =~ /\s(?:--body-file(?:=|\s+)|-F\s*)-(?=\s|<|$)/;
 }
 

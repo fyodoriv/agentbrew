@@ -1250,6 +1250,30 @@ read a body file (`gh pr comment`, `gh issue create`) are not covered.
 Use `HOOK_BYPASS_GH_PR_BODY_FILE_SHARED_TMP=1` to bypass it.
 Enable it in the hooks overlay `enabled:` list.
 
+## Owner text warnings
+
+Add `owner-text-warnings-stop` and `owner-text-warnings` to `enabled:` in
+`~/.config/agentbrew/hooks-overlay/manifest.yaml`, then run `agentbrew sync`.
+These opt-in checks use Claude Code's final-reply and file-edit payloads.
+On other agents, follow the written owner rules when you write a reply or edit a file.
+
+- Stop checks the host's final reply, with the latest assistant text in the
+  transcript as a fallback. Give the title after a reference, as in
+  `#123 Fix the spinner`, or include it in the link label. The check skips
+  code spans, code blocks, block quotes, and URL fragments. Stop warnings
+  go to stderr and the hook decision log. They leave the reply in place.
+- After Write or Edit, the check looks for added terms such as `globalState`,
+  “global state”, or “singleton”. Use a name such as browser-page scope.
+  When an edit adds detectable JavaScript or TypeScript access to
+  `globalThis` or `Symbol.for`, the check looks for another module that
+  already uses either primitive in the same Git worktree. Keep both in a
+  single owner module and document its lifecycle and cleanup there.
+  The check treats Write content as new and compares Edit replacements
+  with their old text. It uses text patterns, so it can miss indirect access.
+
+Set `HOOK_BYPASS_OWNER_TEXT_WARNINGS=1` to skip both checks for a session.
+Run the synthetic checks with `bash hooks/checks/owner-text-warnings.test.sh`.
+
 ## Pending questions for the owner
 
 When enabled in Claude Code, `async-human-comms-blocks` pauses unrelated tool

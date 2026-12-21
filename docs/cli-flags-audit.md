@@ -57,6 +57,7 @@ Decision record: [`decisions/adopt-rule-16-default-by-default.md`](decisions/ado
 | `--dir` | knob | Names the folder for `setup --all` repo clones; the default `~/apps` is used without it. |
 | `--into` | knob | Names the repo `audit-skills` proposes to adopt local items into; input, not behavior. |
 | `--json` | knob | Machine-readable output for scripts; humans get the table by default. |
+| `--label` | knob | Names one label for the posted report issue; input, not behavior. |
 | `--local` | knob | Scope choice for install (project folder). |
 | `--markdown` | knob | Output format for docs generation. |
 | `--mcp` | knob | Filters browse output to MCP servers. |

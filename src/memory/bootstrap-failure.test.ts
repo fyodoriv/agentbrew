@@ -49,6 +49,9 @@ describe("bootstrapFailureDetail", () => {
     expect(bootstrapFailureDetail(failed, "Unknown format code 'f' for object of type 'str'")).toContain(
       "text confidence value",
     );
+    expect(bootstrapFailureDetail(failed, "'>' not supported between instances of 'str' and 'float'")).toContain(
+      "agentbrew memory repair-confidence",
+    );
     expect(bootstrapFailureDetail(failed, "database is locked")).toBe(
       "the memory server failed to build the profile: database is locked",
     );

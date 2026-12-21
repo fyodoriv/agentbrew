@@ -17,6 +17,9 @@ import {
 } from "./mcp-client.js";
 import { reconcileAllInstalledPacks } from "./pack-reconcile.js";
 
+/** One bounded ask: the client default is 120 s per request, which would stall sync. */
+const BOOTSTRAP_PROBE_TIMEOUT_MS = 15_000;
+
 export interface PrepareMemoryDeps {
   launchAgentSupported?: () => boolean;
   installLaunchAgents?: () => {
@@ -52,7 +55,9 @@ async function bootstrapProfileWarning(
   deps: PrepareMemoryDeps,
 ): Promise<string | undefined> {
   if (!upgradeBackup) return undefined;
-  const probe = await (deps.bootstrapProbe ?? (() => probeMemoryBootstrapProfile()))();
+  const probe = await (
+    deps.bootstrapProbe ?? (() => probeMemoryBootstrapProfile({ timeoutMs: BOOTSTRAP_PROBE_TIMEOUT_MS }))
+  )();
   if (probe.ok) return undefined;
   const serverError =
     probe.reason === "profile-failed" ? (deps.bootstrapServerError ?? lastBootstrapServerError)() : undefined;

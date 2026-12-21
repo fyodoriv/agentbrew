@@ -20,8 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - New `agentbrew memory repair-confidence` finds records whose `confidence` is
   text and lists their ids, never their content. `--apply` writes a verified
-  backup, then stores plain numbers in text as numbers and leaves other text
-  as it is (#2464).
+  backup, then stores numbers from 0 to 1 held as text as numbers and leaves
+  other text as it is (#2464).
 
 - `agentbrew sync` no longer skips memory for good when the memory job was
   written by an older agentbrew. A plist that only lacks newer `uvx` arguments

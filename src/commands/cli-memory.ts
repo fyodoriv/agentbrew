@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import type { Command } from "commander";
 import { newestBackupInDir, rotateMemoryBackup, verifySqliteBackup, writeMemoryBackup } from "../memory/backup.js";
 import { type ConfidenceRepairResult, repairTextConfidence } from "../memory/confidence-repair.js";
-import { MEMORY_MAINTENANCE_TRACE_ENV, MEMORY_MCP_URL } from "../memory/constants.js";
+import { MEMORY_BACKUP_KEEP, MEMORY_MAINTENANCE_TRACE_ENV, MEMORY_MCP_URL } from "../memory/constants.js";
 import {
   disableMemory,
   enableMemory,
@@ -81,7 +81,10 @@ function presentConfidenceRepair(result: ConfidenceRepairResult, apply: boolean)
     }
     return;
   }
-  if (result.backup) console.log(`Backup written and verified: ${result.backup}`);
+  if (result.backup) {
+    console.log(`Backup written and verified: ${result.backup}`);
+    console.log(`Daily backup rotation keeps the newest ${MEMORY_BACKUP_KEEP}. Copy this one if you want to keep it.`);
+  }
   console.log(`Converted ${result.converted} record${result.converted === 1 ? "" : "s"} to a number.`);
 }
 

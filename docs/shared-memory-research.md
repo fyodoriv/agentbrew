@@ -135,13 +135,20 @@ metadata is text. It prints ids (content hashes) and counts, never record
 content. It is a dry run unless you pass `--apply`.
 
 With `--apply`, the command writes a new backup and verifies it. If that
-fails, nothing changes. It then stores each plain number in text (such as
-`"0.8"`) as a number, in one transaction through the `sqlite3` CLI, with a
-10 s busy wait so a running job is not stopped. Text that is not a plain
-number (such as `"high"`) is listed and left as it is. Upstream has no tool
-to edit metadata for many records, so this is a direct database update inside
-the protected-backup path. Run it again after you fix the writer that stored
-the text.
+fails, nothing changes. It then stores each number from 0 to 1 that is held as
+text (such as `"0.8"`) as a number, in one transaction through the `sqlite3`
+CLI, with a 10 s busy wait so a running job is not stopped. The table's
+full-text index triggers fire on that update, as they do for upstream's own
+metadata updates. Text that is not a number (such as `"high"`) and numbers
+outside 0 to 1 (such as `"80"`) are listed and left as they are. If the count
+of changed records is lower than expected, the command exits 1 and names the
+backup. Upstream has no tool to edit metadata for many records, so this is a
+direct database update inside the protected-backup path. Daily backup rotation
+keeps only the newest few, so copy the repair backup if you want to keep it.
+
+The scan covers every memory type. Upstream's profile reads only some types,
+so a record of another type is listed even when it cannot fail the profile.
+Run the command again after you fix the writer that stored the text.
 
 ## Verification
 

@@ -8,6 +8,9 @@ import { type SqliteBackupOptions, verifySqliteBackup, writeMemoryBackup } from 
  * with `:.2f`. One record whose value is text, such as "0.8", fails the whole
  * profile. This module finds those records and stores the value as a number.
  *
+ * Only a plain number from 0 to 1 is converted. Text outside that range, such
+ * as "80", and text that is not a number are listed and left as they are.
+ *
  * It reads and writes the `metadata` JSON column of the `memories` table with
  * the `sqlite3` CLI, as the backup code does. It never selects or prints
  * record content: it handles ids (content hashes) and counts only.
@@ -21,9 +24,9 @@ const IS_TEXT_CONFIDENCE =
   "CASE WHEN json_valid(metadata) THEN json_type(metadata, '$.confidence') = 'text' ELSE 0 END";
 
 export interface TextConfidenceScan {
-  /** Records whose text value is a plain number. */
+  /** Records whose text value is a plain number from 0 to 1. */
   convertible: Array<{ id: string; value: number }>;
-  /** Ids of records whose text value is not a plain number. They are never changed. */
+  /** Ids of records whose text value is not a number from 0 to 1. They are never changed. */
   other: string[];
 }
 
@@ -66,7 +69,7 @@ export function scanTextConfidence(dbPath: string, options: SqliteBackupOptions 
   for (const row of rows) {
     const id = String(row.id);
     const value = typeof row.value === "string" ? parseNumericText(row.value) : undefined;
-    if (value !== undefined && SAFE_ID.test(id)) scan.convertible.push({ id, value });
+    if (value !== undefined && value >= 0 && value <= 1 && SAFE_ID.test(id)) scan.convertible.push({ id, value });
     else scan.other.push(id);
   }
   return scan;
@@ -120,6 +123,13 @@ export function repairTextConfidence(
     result.applied = true;
     result.converted = before.convertible.length - after.convertible.length;
     result.otherIds = after.other;
+    // A concurrent writer that fixed a record also counts here; a record the
+    // update skipped does not, so a short count means something did not apply.
+    if (result.converted !== before.convertible.length) {
+      throw new Error(
+        `expected to convert ${before.convertible.length} records and ${result.converted} changed; run the dry run again to see what is left. Backup: ${backup}`,
+      );
+    }
     return result;
   } catch (error) {
     return { ...result, ok: false, error: errorMessage(error) };

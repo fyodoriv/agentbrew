@@ -1274,7 +1274,7 @@ agentbrew metrics share [--dry-run] [--send] [--sink dir:<path>|git:<path>|none]
 agentbrew contribute [--dry-run] [--title <t> --body-file <f>] [--draft]
                                        Open a PR from this branch upstream
                                        (checks upstream push access; forks when access is absent)
-agentbrew report --title <t> --body-file <f> [--repo <owner/name>] [--label <name>] [--yes] [--dry-run]
+agentbrew report --title <t> --body-file <f> [--repo <owner/name>] [--yes] [--dry-run]
 agentbrew report --off | --on
                                        Draft an issue for a tool's repo: scrub private
                                        details, show the exact text, post only with --yes

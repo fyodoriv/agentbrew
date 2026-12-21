@@ -28,7 +28,7 @@ PRs merge on the [hosted full gate](docs/ci.md#the-hosted-full-gate-is-the-merge
 | Task queue lint | `node scripts/lint-tasks-stability.mjs TASKS.md` |
 | Hook fixtures | `bash scripts/run-hook-fixtures.sh` |
 | Inner-loop gate (what the diff can break); may say `merge-ready` | `npm run verify:changed` |
-| Full gate, background (`NO_CACHE=1` runs all) | `heavy-run --no-pause npm run verify` |
+| Full gate, background (`NO_CACHE=1` runs all) | `bash scripts/local-gate.sh --checkout` |
 | Optional local PR gate | `bash scripts/local-gate.sh <pr>` |
 | Repo checkup (doctor, gate, metrics, speed, audit) | `npm run checkup` |
 | Install e2e (scratch HOME) | `npm run test:install-e2e` (gates run it on install paths) |

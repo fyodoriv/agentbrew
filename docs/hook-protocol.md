@@ -48,6 +48,10 @@ Perl and skips the shared endpoint PATH bootstrap. The helper
 gets a fixed system tool path, with an installed macOS toolchain Git preferred
 over the system launcher, and a bounded lifetime. Missing helpers,
 non-repositories, malformed events, and timed-out helpers produce no context.
+The deadline is 0.75 seconds. Only test fixtures may lengthen it, with
+`SESSION_ENTRY_CONTEXT_DEADLINE_SECONDS` (a number above 0 and up to 30; any
+other value keeps 0.75). Fixtures check the output with a long deadline, so a
+busy machine cannot fail them, and check the timeout cases separately.
 Output JSON is capped at 2,048 bytes. Its capture file belongs to one hook
 invocation and is removed when the capture closes; no persistent state is kept.
 Add the ID under `enabled:` in the machine overlay, preview with

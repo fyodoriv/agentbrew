@@ -135,7 +135,13 @@ describe("load-project-context.sh", () => {
     const result = spawnSync("/bin/bash", [join(PROJECT_ROOT, "hooks/checks/session-entry-context.sh")], {
       cwd: repo,
       encoding: "utf-8",
-      env: { ...SCRIPT_ENV, HOME: home, NODE_OPTIONS: `--require=${join(repo, "preload.cjs")}` },
+      // A busy host can pass the 0.75 s default before a healthy hook prints.
+      env: {
+        ...SCRIPT_ENV,
+        HOME: home,
+        NODE_OPTIONS: `--require=${join(repo, "preload.cjs")}`,
+        SESSION_ENTRY_CONTEXT_DEADLINE_SECONDS: "20",
+      },
       input: JSON.stringify({ hook_event_name: "SessionStart", cwd: repo }),
     });
 

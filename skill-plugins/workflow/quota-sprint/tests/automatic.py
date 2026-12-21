@@ -807,6 +807,22 @@ class Admission(unittest.TestCase):
         self.assertEqual((run / "model").read_text(), "claude-custom-1")
         self.assertEqual((run / "effort").read_text(), "low")
 
+    def test_claude_start_beside_an_earlier_run_keeps_the_configured_pair(self):
+        # #2482 review: an earlier run's queue row overwrote the model settings.
+        self.claude(10)
+        self.config = dict(implementerModel="claude-custom-1", implementerEffort="low")
+        self.models.append("claude-custom-1")
+        old = self.due_run("sample@repo-999")
+        (old / "queue").write_text("sample/repo\trepo\t999\n")
+        (old / "reset").write_text(str(NOW + 3600))
+        (old / "host").write_text("claude")
+        self.tasks = self.tasks[:1]
+        (self.root / "enabled").touch()
+        self.check(False)
+        new = self.root / "runs" / "sample@repo-1"
+        self.assertEqual((new / "model").read_text(), "claude-custom-1")
+        self.assertEqual((new / "effort").read_text(), "low")
+
     def test_missing_agentbrew_uses_the_defaults_and_says_so_once(self):
         self.claude(10)
         self.config_error = FileNotFoundError("agentbrew")

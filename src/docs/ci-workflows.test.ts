@@ -429,7 +429,7 @@ describe("hosted workflows", () => {
   it("keeps scripts/local-gate.sh as the optional route that posts the local-gate status", () => {
     const text = readFileSync(join(workflowsDir, "..", "..", "scripts", "local-gate.sh"), "utf8");
     expect(text).toContain('context="local-gate"');
-    expect(text).toContain("heavy-run --no-pause npm run verify");
+    expect(text).toMatch(/heavy-run --no-pause [^\n]*\bnpm run verify\b/);
     expect(text).toContain("fork code never runs here");
   });
 

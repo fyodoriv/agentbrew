@@ -15,6 +15,7 @@ import { tmpdir, userInfo } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cargoProducer } from "./test-utils/cargo-producers.js";
+import { hostRustupPin, provisionedRustupEnv, startDistributionOutage } from "./test-utils/rustup-outage.js";
 
 const source = resolve(import.meta.dirname, "..");
 const native = await import(new URL("../scripts/native-build-tools.mjs", import.meta.url).href);
@@ -548,140 +549,152 @@ describe("native capability trust boundary", () => {
 
   it.runIf(process.platform === "darwin" && process.arch === "arm64").each(["final copy", "producer cache"])(
     "rebuilds a substituted newer executable from actual Cargo cache %s",
-    (variant) => {
+    async (variant) => {
       const f = fixture();
       const cargo = native.resolveCargo();
       expect(cargo).toBeTruthy();
-      const cache = join(f.root, "cargo-cache");
-      mkdirSync(cache);
-      builder.privateRegistry(
-        cache,
-        readFileSync(join(f.root, "rust/checkup-run/Cargo.lock"), "utf8"),
-        join(process.env.CARGO_HOME || join(userInfo().homedir, ".cargo"), "registry"),
-      );
-      const env = {
-        ...f.env,
-        CARGO_HOME: cache,
-        PATH: `${dirname(cargo)}:${dirname(process.execPath)}:/usr/bin:/bin`,
-        CARGO_NET_OFFLINE: "true",
-        CARGO_BUILD_JOBS: "1",
-        MACOSX_DEPLOYMENT_TARGET: "11.0",
-        DEVELOPER_DIR: "/Applications/Xcode.app/Contents/Developer",
-      };
-      const compile = () =>
-        spawnSync("/bin/bash", ["scripts/build-checkup-run.sh"], {
-          cwd: f.root,
-          env,
-          encoding: "utf8",
-          timeout: 600_000,
-        });
-      expect(existsSync(join(f.root, "rust/checkup-run/target"))).toBe(false);
-      const first = spawnSync(
-        cargo,
-        [
-          "build",
-          "--locked",
-          "--release",
-          "--manifest-path",
-          join(f.root, "rust/checkup-run/Cargo.toml"),
-          "--target",
-          native.TARGET,
-          "--target-dir",
-          join(f.root, "rust/checkup-run/target"),
-        ],
-        {
-          cwd: f.root,
-          env,
-          encoding: "utf8",
-          timeout: 600_000,
-        },
-      );
-      expect(first.status, first.stderr).toBe(0);
-      const path = join(f.root, "rust/checkup-run/target/aarch64-apple-darwin/release/checkup-run");
-      expect(fs.lstatSync(path).size).toBeLessThanOrEqual(64 * 1024 * 1024);
-      const original = readFileSync(path);
-      const substituted = readFileSync(join(f.directory, "publish-dist"));
-      expect(native.sha256(original)).not.toBe(native.sha256(substituted));
-      const targets = [path];
-      if (variant === "producer cache") {
-        const producer = producerPath(
-          dirname(path),
-          original,
-          f.root,
-          path,
-          () => producerDiagnostic(first.stderr, env, () => producerProbe(cargo, f.root, dirname(path))),
-          (message) => console.error(message),
+      // The fixture HOME hides the host Rustup home, so a Rustup proxy would sync
+      // the stable channel over the network (#1398). Pin it to the host toolchain
+      // and make every Rustup download host a counting endpoint that refuses.
+      const hostHome = userInfo().homedir;
+      const pin = hostRustupPin(cargo, hostHome, { ...process.env, HOME: hostHome });
+      const outage = await startDistributionOutage(join(f.root, "rustup-requests.log"));
+      try {
+        const cache = join(f.root, "cargo-cache");
+        mkdirSync(cache);
+        builder.privateRegistry(
+          cache,
+          readFileSync(join(f.root, "rust/checkup-run/Cargo.lock"), "utf8"),
+          join(process.env.CARGO_HOME || join(userInfo().homedir, ".cargo"), "registry"),
         );
-        targets.push(producer);
-      }
-      const future = new Date(Date.now() + 60_000);
-      for (const target of targets) {
-        writeFileSync(target, substituted);
-        utimesSync(target, future, future);
-      }
-      for (const target of targets) expect(readFileSync(target)).toEqual(substituted);
-      const second = compile();
-      expect(second.status, second.stderr).toBe(0);
-      const verification = spawnSync(
-        process.execPath,
-        [
-          "--input-type=module",
-          "-e",
-          `const native=await import(${JSON.stringify(join(f.root, "scripts/native-build-tools.mjs"))});native.readPair(${JSON.stringify(f.root)},true);`,
-        ],
-        {
+        const env = {
+          ...f.env,
+          CARGO_HOME: cache,
+          PATH: `${dirname(cargo)}:${dirname(process.execPath)}:/usr/bin:/bin`,
+          CARGO_NET_OFFLINE: "true",
+          CARGO_BUILD_JOBS: "1",
+          MACOSX_DEPLOYMENT_TARGET: "11.0",
+          DEVELOPER_DIR: "/Applications/Xcode.app/Contents/Developer",
+          ...provisionedRustupEnv(pin, outage),
+        };
+        const compile = () =>
+          spawnSync("/bin/bash", ["scripts/build-checkup-run.sh"], {
+            cwd: f.root,
+            env,
+            encoding: "utf8",
+            timeout: 600_000,
+          });
+        expect(existsSync(join(f.root, "rust/checkup-run/target"))).toBe(false);
+        const first = spawnSync(
+          cargo,
+          [
+            "build",
+            "--locked",
+            "--release",
+            "--manifest-path",
+            join(f.root, "rust/checkup-run/Cargo.toml"),
+            "--target",
+            native.TARGET,
+            "--target-dir",
+            join(f.root, "rust/checkup-run/target"),
+          ],
+          {
+            cwd: f.root,
+            env,
+            encoding: "utf8",
+            timeout: 600_000,
+          },
+        );
+        expect(first.status, first.stderr).toBe(0);
+        const path = join(f.root, "rust/checkup-run/target/aarch64-apple-darwin/release/checkup-run");
+        expect(fs.lstatSync(path).size).toBeLessThanOrEqual(64 * 1024 * 1024);
+        const original = readFileSync(path);
+        const substituted = readFileSync(join(f.directory, "publish-dist"));
+        expect(native.sha256(original)).not.toBe(native.sha256(substituted));
+        const targets = [path];
+        if (variant === "producer cache") {
+          const producer = producerPath(
+            dirname(path),
+            original,
+            f.root,
+            path,
+            () => producerDiagnostic(first.stderr, env, () => producerProbe(cargo, f.root, dirname(path))),
+            (message) => console.error(message),
+          );
+          targets.push(producer);
+        }
+        const future = new Date(Date.now() + 60_000);
+        for (const target of targets) {
+          writeFileSync(target, substituted);
+          utimesSync(target, future, future);
+        }
+        for (const target of targets) expect(readFileSync(target)).toEqual(substituted);
+        const second = compile();
+        expect(second.status, second.stderr).toBe(0);
+        const verification = spawnSync(
+          process.execPath,
+          [
+            "--input-type=module",
+            "-e",
+            `const native=await import(${JSON.stringify(join(f.root, "scripts/native-build-tools.mjs"))});native.readPair(${JSON.stringify(f.root)},true);`,
+          ],
+          {
+            cwd: f.root,
+            env,
+            encoding: "utf8",
+          },
+        );
+        expect(verification.status, "the resulting source receipt must validate").toBe(0);
+        const actualDigest = native.sha256(readFileSync(path));
+        const receipt = JSON.parse(readFileSync(join(dirname(path), "manifest.json"), "utf8"));
+        expect(receipt.artifacts["checkup-run"].sha256).toBe(actualDigest);
+        expect(receipt.toolchain.clang).not.toBe("clang fixture");
+        expect(receipt.toolchain.sdk).not.toBe("sdk fixture");
+        expect(receipt.toolchain.ld).not.toBe("ld fixture");
+        const state = join(f.root, "native-state");
+        const invoke = (...args: string[]) => {
+          const result = spawnSync(path, args, {
+            cwd: f.root,
+            env: { ...env, XDG_STATE_HOME: state },
+            encoding: "utf8",
+            timeout: 10_000,
+          });
+          expect(result.status, result.stderr).toBe(0);
+          return JSON.parse(result.stdout);
+        };
+        const label = "cargo-cache-fixture";
+        expect(invoke("show", label, "--json")).toEqual({ status: "missing", record: null, record_sha256: null });
+        const commit = execFileSync("/usr/bin/git", ["rev-parse", "HEAD"], {
           cwd: f.root,
-          env,
+          env: f.env,
           encoding: "utf8",
-        },
-      );
-      expect(verification.status, "the resulting source receipt must validate").toBe(0);
-      const actualDigest = native.sha256(readFileSync(path));
-      const receipt = JSON.parse(readFileSync(join(dirname(path), "manifest.json"), "utf8"));
-      expect(receipt.artifacts["checkup-run"].sha256).toBe(actualDigest);
-      expect(receipt.toolchain.clang).not.toBe("clang fixture");
-      expect(receipt.toolchain.sdk).not.toBe("sdk fixture");
-      expect(receipt.toolchain.ld).not.toBe("ld fixture");
-      const state = join(f.root, "native-state");
-      const invoke = (...args: string[]) => {
-        const result = spawnSync(path, args, {
-          cwd: f.root,
-          env: { ...env, XDG_STATE_HOME: state },
-          encoding: "utf8",
-          timeout: 10_000,
+        }).trim();
+        const payload = { finished_at: "2099-01-01T00:00:00Z", result: "green", commits: { fixture: commit } };
+        const recorded = invoke(
+          "record",
+          label,
+          "--finished-at",
+          payload.finished_at,
+          "--result",
+          "green",
+          "--commit",
+          `fixture=${commit}`,
+          "--json",
+        );
+        const recordDigest = native.sha256(readFileSync(join(state, "checkups", `${label}.json`)));
+        expect(recorded).toEqual({ status: "recorded", record: payload, record_sha256: recordDigest, changed: true });
+        expect(invoke("show", label, "--json")).toEqual({
+          status: "present",
+          record: payload,
+          record_sha256: recordDigest,
         });
-        expect(result.status, result.stderr).toBe(0);
-        return JSON.parse(result.stdout);
-      };
-      const label = "cargo-cache-fixture";
-      expect(invoke("show", label, "--json")).toEqual({ status: "missing", record: null, record_sha256: null });
-      const commit = execFileSync("/usr/bin/git", ["rev-parse", "HEAD"], {
-        cwd: f.root,
-        env: f.env,
-        encoding: "utf8",
-      }).trim();
-      const payload = { finished_at: "2099-01-01T00:00:00Z", result: "green", commits: { fixture: commit } };
-      const recorded = invoke(
-        "record",
-        label,
-        "--finished-at",
-        payload.finished_at,
-        "--result",
-        "green",
-        "--commit",
-        `fixture=${commit}`,
-        "--json",
-      );
-      const recordDigest = native.sha256(readFileSync(join(state, "checkups", `${label}.json`)));
-      expect(recorded).toEqual({ status: "recorded", record: payload, record_sha256: recordDigest, changed: true });
-      expect(invoke("show", label, "--json")).toEqual({
-        status: "present",
-        record: payload,
-        record_sha256: recordDigest,
-      });
-      expect(actualDigest).not.toBe(native.sha256(substituted));
-      expect(actualDigest, "the original recorder digest must also be restored").toBe(native.sha256(original));
-      fs.writeSync(2, `Source-cache byte identity: ${variant} ${actualDigest === native.sha256(original)}\n`);
+        expect(actualDigest).not.toBe(native.sha256(substituted));
+        expect(actualDigest, "the original recorder digest must also be restored").toBe(native.sha256(original));
+        fs.writeSync(2, `Source-cache byte identity: ${variant} ${actualDigest === native.sha256(original)}\n`);
+        expect(outage.requests(), "no build may ask a Rust distribution host for a toolchain").toBe(0);
+      } finally {
+        outage.stop();
+      }
     },
     600_000,
   );

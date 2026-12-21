@@ -30,7 +30,7 @@ import { syncMcpServers } from "./sync/mcp-sync.js";
 import { syncModels } from "./sync/model-sync.js";
 import { pullReadCheckouts } from "./sync/pull-source-caches.js";
 import { syncRules } from "./sync/rules-sync.js";
-import { syncSkills } from "./sync/skills-sync.js";
+import { syncSkillsOrThrow } from "./sync/skills-sync.js";
 import type { AgentBrewState, Source } from "./types.js";
 import { ICON_ERROR, ICON_SUCCESS } from "./ui/output.js";
 import { hasProtectedSkillOwner } from "./update-owner-preservation.js";
@@ -298,7 +298,7 @@ const SYNC_ENGINES: ReadonlyArray<{
   {
     name: "skills",
     label: "Skills",
-    run: (requests) => (requests.length ? syncSkills({ requestedSkills: requests }) : syncSkills()),
+    run: (requests) => (requests.length ? syncSkillsOrThrow({ requestedSkills: requests }) : syncSkillsOrThrow()),
   },
   { name: "commands", label: "Commands", run: () => syncCommands() },
   { name: "agents", label: "Agents", run: () => syncAgentDefs() },

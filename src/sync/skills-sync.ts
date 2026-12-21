@@ -435,6 +435,7 @@ export interface ReplacedSkillCopy extends SkillCopy {
 export interface SkillsSyncResult {
   agentCount: number;
   skillCount: number;
+  failed: number;
   bySource: Record<string, number>;
   vendorNeutral: boolean;
   /** Per-target skip lists — mirrors SkillTargetDiff.skipped. Empty when no
@@ -657,7 +658,7 @@ function deploySymlinkEntry(
     return "deployed";
   } catch (err) {
     const message = errorMessage(err);
-    log.log(`  ${log.red("✗")} Failed to deploy skill ${symlink.name} to ${dest}: ${message}`);
+    log.error(`  ✗ Failed to deploy skill ${symlink.name} to ${dest}: ${message}`);
     return "failed";
   }
 }
@@ -669,7 +670,6 @@ function deployDiffTarget(
   knownSourcePaths: Set<string>,
   backups: CopyBackups,
   options: {
-    quiet: boolean;
     verbose: boolean;
     dryRun: boolean;
     log: Logger;
@@ -679,13 +679,13 @@ function deployDiffTarget(
     onDeployed: (dest: string, source: string) => void;
   },
 ): { label: string; deployed: number; failed: number; skipped: number } {
-  const { quiet, verbose, dryRun, log } = options;
+  const { verbose, dryRun, log } = options;
   if (!dryRun) {
     try {
       mkdirSync(diff.skillsDir, { recursive: true });
       prepareSkillLinks(diff.skillsDir, knownSourcePaths, options);
     } catch (error) {
-      if (!quiet) log.log(`  ${log.red("✗")} ${diff.label}: cannot create skills dir — ${errorMessage(error)}`);
+      log.error(`  ✗ ${diff.label}: cannot prepare skills dir ${diff.skillsDir}: ${errorMessage(error)}`);
       return { label: diff.label, deployed: 0, failed: 1, skipped: 0 };
     }
   }
@@ -730,7 +730,7 @@ function formatTargetLine(
   const failedSuffix = result.failed > 0 ? ` (${result.failed} failed)` : "";
   const skippedSuffix = result.skipped > 0 ? ` (${result.skipped} user-owned, skipped)` : "";
   const incompatibleSuffix = (result.incompatible ?? 0) > 0 ? ` (${result.incompatible} excluded from deployment)` : "";
-  const icon = dryRun ? log.blue("~") : log.green("✓");
+  const icon = result.failed > 0 ? log.red("✗") : dryRun ? log.blue("~") : log.green("✓");
   return `  ${icon} ${result.label}: ${result.deployed} skills${failedSuffix}${skippedSuffix}${incompatibleSuffix}`;
 }
 
@@ -970,7 +970,15 @@ export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>):
 
   if (!plan) {
     if (!quiet) log.warn("No agents detected — skipping skills sync.");
-    return { agentCount: 0, skillCount: 0, bySource: {}, vendorNeutral: false, skipped: {}, replacedCopies: [] };
+    return {
+      agentCount: 0,
+      skillCount: 0,
+      failed: 0,
+      bySource: {},
+      vendorNeutral: false,
+      skipped: {},
+      replacedCopies: [],
+    };
   }
   const { detectedAgents, allSkills, bySource, deployTargets, vendorNeutralEnabled, diffs, knownSourcePaths } = plan;
   const manifest = ctx?.manifest ?? loadManifest();
@@ -1013,7 +1021,6 @@ export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>):
   const backups: CopyBackups = { root: join(expandHome(BACKUPS_DIR), "skill-copies", stamp), replaced: [] };
   const targetResults = diffs.map((diff) => {
     const base = deployDiffTarget(diff, knownSourcePaths, backups, {
-      quiet,
       verbose,
       dryRun,
       log,
@@ -1057,11 +1064,18 @@ export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>):
   return {
     agentCount: detectedAgents.length,
     skillCount: allSkills.size,
+    failed: targetResults.reduce((count, target) => count + target.failed, 0),
     bySource,
     vendorNeutral: vendorNeutralEnabled,
     skipped: skippedByTarget,
     replacedCopies: backups.replaced,
   };
+}
+
+/** Report one module error after all skill targets have been tried. */
+export async function syncSkillsOrThrow(options?: SyncOptions, ctx?: Partial<Context>): Promise<void> {
+  const { failed } = await syncSkills(options, ctx);
+  if (failed > 0) throw new Error(`Skill deployment failed. Failed operations (${failed}).`);
 }
 
 interface LogSyncOutputOpts {

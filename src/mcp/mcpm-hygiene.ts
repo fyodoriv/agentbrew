@@ -50,6 +50,8 @@ export interface McpmHygieneFileResult {
 
 export interface McpmHygieneSweepOptions {
   dryRun?: boolean;
+  prune?: boolean;
+  managedNames?: ReadonlySet<string>;
   detected?: AgentConfig[];
   stateServerNames?: ReadonlySet<string>;
   /** Pass from callers that already import agent definitions. The lazy
@@ -106,7 +108,7 @@ export function findBrokenMcpmOnlyKeys(
   });
 }
 
-export function findRemovableStaleKeys(servers: Record<string, unknown>, stateNames: ReadonlySet<string>): string[] {
+function findStaleRegistryKeys(servers: Record<string, unknown>, stateNames: ReadonlySet<string>): string[] {
   const removable: string[] = [];
   if (stateNames.has("composio") && "jira-mcp" in servers && !stateNames.has("jira-mcp")) {
     removable.push("jira-mcp");
@@ -228,15 +230,15 @@ export function migrateDeprecatedGithubServer(
 export function collectHygieneRemovals(
   servers: Record<string, unknown>,
   stateNames: ReadonlySet<string>,
+  managedNames: ReadonlySet<string>,
   brokenNames: readonly string[] = BROKEN_MCPM_REGISTRY_SERVERS,
 ): string[] {
-  return [
-    ...new Set([
-      ...findRedundantMcpmKeys(servers),
-      ...findBrokenMcpmOnlyKeys(servers, stateNames, brokenNames),
-      ...findRemovableStaleKeys(servers, stateNames),
-    ]),
-  ];
+  const candidates = new Set([
+    ...findRedundantMcpmKeys(servers),
+    ...findBrokenMcpmOnlyKeys(servers, stateNames, brokenNames),
+    ...findStaleRegistryKeys(servers, stateNames),
+  ]);
+  return [...candidates].filter((key) => managedNames.has(key) || managedNames.has(mcpmBareName(key) ?? key));
 }
 
 interface FormatHandler {
@@ -329,13 +331,15 @@ function sweepOneConfig(
 export function sweepMcpmHygiene(options: McpmHygieneSweepOptions = {}): McpmHygieneFileResult[] {
   const {
     dryRun = false,
+    prune = false,
+    managedNames = new Set<string>(),
     detected,
     stateServerNames = new Set<string>(),
     agentDefinitions,
     brokenRegistryServers = BROKEN_MCPM_REGISTRY_SERVERS,
   } = options;
   const collectRemovals = (servers: Record<string, unknown>) =>
-    collectHygieneRemovals(servers, stateServerNames, brokenRegistryServers);
+    prune ? collectHygieneRemovals(servers, stateServerNames, managedNames, brokenRegistryServers) : [];
   const detectedNames = detected
     ? new Set(detected.filter((agent) => agent.detected).map((agent) => agent.name))
     : undefined;

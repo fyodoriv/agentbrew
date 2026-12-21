@@ -1077,8 +1077,9 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
     }));
     runPostSyncCatalogPinSweep(state.agents, log, quiet, orcaConfigs);
     runPostSyncPlaywrightIsolatedSweep(state.agents, log, quiet);
-    runPostSyncEndpointRepairSweep(servers, quarantined, log, quiet);
-    runPostSyncMcpmHygieneSweep(state.agents, servers, quarantined, log, quiet);
+    const cleanup = { managedNames, prune, quiet };
+    runPostSyncEndpointRepairSweep(servers, quarantined, log, cleanup);
+    runPostSyncMcpmHygieneSweep(state.agents, servers, quarantined, log, cleanup);
     recordMcpmBridgeFingerprint(manifest, viaMcpm, state.agents, mcpmAvailable);
     persistManagedNames(manifest, managedNames, sharedManifest);
   }
@@ -1213,14 +1214,18 @@ function runPostSyncPlaywrightIsolatedSweep(agents: AgentConfig[], log: Logger, 
   }
 }
 
-/** Post-sync sweep that prunes MCP entries whose command no longer exists and adds the
- *  corporate CA bundle to Python-runner entries, across global and per-project scopes.
- *  See `src/mcp/endpoint-repair.ts` for the full rationale. */
+interface PostSyncCleanupOptions {
+  managedNames: ReadonlySet<string>;
+  prune: boolean;
+  quiet: boolean;
+}
+
+/** Report missing paths, prune retired managed entries, and add the CA bundle. */
 function runPostSyncEndpointRepairSweep(
   servers: McpServer[],
   quarantined: McpServer[],
   log: Logger,
-  quiet: boolean,
+  { managedNames, prune, quiet }: PostSyncCleanupOptions,
 ): void {
   try {
     const stateServerNames = new Set(servers.map((server) => server.name));
@@ -1228,11 +1233,15 @@ function runPostSyncEndpointRepairSweep(
     // probes every agent that has a config file on disk, so restricting the
     // repair to detected agents would report failures the sweep can never fix.
     // The sweep is a no-op for agents whose config file does not exist.
+    const managedEntryKeys = new Set([...managedNames].flatMap((name) => [name, `${MCPM_PREFIX}${name}`]));
     const results = sweepMcpEndpointRepairs({
       stateServerNames,
+      managedEntryKeys,
+      prune,
       quarantinedEntryKeys: quarantinedEntryKeys(quarantined),
     });
     if (quiet) return;
+    logEndpointRepairWarnings(results, log);
     logEndpointRepairSummary(results, log);
     logQuarantineNotices(quarantined, log);
   } catch (e) {
@@ -1243,6 +1252,14 @@ function runPostSyncEndpointRepairSweep(
 
 function countRepairs(results: EndpointRepairFileResult[], kind: EndpointRepairKind): number {
   return results.reduce((sum, result) => sum + result.findings.filter((finding) => finding.kind === kind).length, 0);
+}
+
+function logEndpointRepairWarnings(results: EndpointRepairFileResult[], log: Logger): void {
+  for (const { agentName, findings } of results) {
+    for (const { kind, path, detail } of findings) {
+      if (kind === "report-unresolvable-command") log.log(`  Kept ${agentName} MCP entry ${path} (${detail}).`);
+    }
+  }
 }
 
 function logEndpointRepairSummary(results: EndpointRepairFileResult[], log: Logger): void {
@@ -1283,26 +1300,27 @@ function runPostSyncMcpmHygieneSweep(
   servers: McpServer[],
   quarantined: McpServer[],
   log: Logger,
-  quiet: boolean,
+  { managedNames, prune, quiet }: PostSyncCleanupOptions,
 ): void {
   try {
     const stateServerNames = new Set(servers.map((server) => server.name));
-    const detectedAgents = agents.filter((agent) => agent.detected).map((agent) => agent.name);
     const brokenRegistryServers = loadBrokenMcpmRegistryServers();
-    const removedFromMcpm = [
-      ...uninstallBrokenMcpmRegistryServers(detectedAgents, false, stateServerNames, brokenRegistryServers),
-      ...uninstallQuarantinedMcpmServers(
-        detectedAgents,
-        quarantined.map((server) => server.name),
-        false,
-      ),
-      ...uninstallNativeOnlyMcpmServers(
-        detectedAgents,
-        servers.filter(requiresNativeHttpTransport).map((server) => server.name),
-        false,
-      ),
-    ];
-    const results = sweepMcpmHygiene({ stateServerNames, agentDefinitions: AGENT_DEFINITIONS, brokenRegistryServers });
+    const removedFromMcpm = prune
+      ? uninstallManagedMcpmServers(
+          agents,
+          servers,
+          quarantined,
+          stateServerNames,
+          brokenRegistryServers.filter((name) => managedNames.has(name)),
+        )
+      : [];
+    const results = sweepMcpmHygiene({
+      stateServerNames,
+      managedNames,
+      prune,
+      agentDefinitions: AGENT_DEFINITIONS,
+      brokenRegistryServers,
+    });
     const removedKeys = results.reduce((sum, result) => sum + result.removedKeys.length, 0);
     const fixedGithub = results.filter((result) => result.fixedGithub).length;
     const fixedMemory = results.filter((result) => result.fixedMemory).length;
@@ -1329,6 +1347,29 @@ function runPostSyncMcpmHygieneSweep(
   } catch (e) {
     logSkipped("mcp-sync/mcpm-hygiene-sweep", e);
   }
+}
+
+function uninstallManagedMcpmServers(
+  agents: AgentConfig[],
+  servers: McpServer[],
+  quarantined: McpServer[],
+  stateServerNames: ReadonlySet<string>,
+  managedBrokenRegistryServers: readonly string[],
+): string[] {
+  const detectedAgents = agents.filter((agent) => agent.detected).map((agent) => agent.name);
+  return [
+    ...uninstallBrokenMcpmRegistryServers(detectedAgents, false, stateServerNames, managedBrokenRegistryServers),
+    ...uninstallQuarantinedMcpmServers(
+      detectedAgents,
+      quarantined.map((server) => server.name),
+      false,
+    ),
+    ...uninstallNativeOnlyMcpmServers(
+      detectedAgents,
+      servers.filter(requiresNativeHttpTransport).map((server) => server.name),
+      false,
+    ),
+  ];
 }
 
 // ── CLI mutation commands (extracted to mcp-sync-commands.ts) ────────────────

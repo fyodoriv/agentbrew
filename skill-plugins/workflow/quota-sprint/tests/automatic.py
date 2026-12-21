@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -41,13 +42,15 @@ class Admission(unittest.TestCase):
         self.tasks = [("sample/repo", "repo", i + 1) for i in range(90)]
         self.waiting = self.green = 0
         self.prior = {}
+        self.active = 1
+        self.work_error = None
         self.models = ["claude-opus-5-5", "claude-sonnet-5-5"]
 
     def check(self, dry=True):
         (self.root / "settings.json").write_text(json.dumps(self.conf))
         samples = {
             r["window"]: dict(
-                r, stamp=NOW - 600, used=self.prior.get(r["window"], 10), active=1
+                r, stamp=NOW - 600, used=self.prior.get(r["window"], 10), active=self.active
             )
             for r in self.rows
         }
@@ -55,7 +58,7 @@ class Admission(unittest.TestCase):
         output = io.StringIO()
         agents = {
             "result": {
-                "agents": [{"agent": "codex", "state": "working"}],
+                "agents": [{"agent": "codex", "state": "working"}] * self.active,
                 "truncated": False,
             }
         }
@@ -71,7 +74,10 @@ class Admission(unittest.TestCase):
             patch.object(pace, "machine", return_value=self.system),
             patch.object(pace, "command", side_effect=fake),
             patch.object(
-                pace, "work", return_value=(self.tasks, self.waiting, self.green)
+                pace,
+                "work",
+                return_value=(self.tasks, self.waiting, self.green),
+                side_effect=self.work_error,
             ),
             patch.object(pace, "orca_accounts", return_value={}),
             patch.object(pace, "read", return_value=self.rows),
@@ -202,6 +208,38 @@ class Admission(unittest.TestCase):
         self.prior = {"5-hour": 99.49}
         self.check(False)
         self.assertIn("pause", self.actions)
+
+    def test_backlog_failure_still_pauses_and_saves_check(self):
+        (self.root / "enabled").touch()
+        run = self.root / "runs" / "sample@repo-999"
+        (run / "workers" / run.name).mkdir(parents=True)
+        (run / "queue").write_text("sample/repo\trepo\t999\n")
+        (run / "host").write_text("codex")
+        (run / "reset").write_text(str(NOW + 3600))
+        self.active = 2
+        self.rows[1].update(used=97, reset=NOW + 1800)
+        self.prior = {"5-hour": 93}
+        self.work_error = subprocess.CalledProcessError(1, ["gh"])
+
+        output = self.check(False)
+
+        self.assertEqual(self.actions, ["reap", "pause"])
+        self.assertIn("Backlog unavailable. Launched 0 workers.", output)
+        samples = json.loads((self.root / "samples.json").read_text())
+        self.assertEqual(samples["checked"], NOW)
+        self.assertAlmostEqual(samples["codex"]["5-hour"]["rate"], 0.2)
+        self.assertEqual(sorted((self.root / "runs").iterdir()), [run])
+        with (
+            patch.object(pace, "STATE", self.root),
+            patch.object(pace.time, "time", return_value=NOW + 60),
+            patch.object(pace, "lifecycle") as lifecycle,
+            patch.object(pace, "read") as read,
+            patch.object(pace, "work") as work,
+        ):
+            pace.pace(False, True)
+        lifecycle.assert_not_called()
+        read.assert_not_called()
+        work.assert_not_called()
 
     def test_hard_stop(self):
         row = dict(used=96, rate=0.001, reset=NOW + 1800)

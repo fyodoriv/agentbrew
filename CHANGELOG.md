@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Memory sync no longer skips on newer macOS. The loaded memory job now
+  lists `managed LWCR` and `has LWCR` in its `launchctl print` properties.
+  Agentbrew accepts both. Any other unknown property still blocks the
+  upgrade (#2453).
+
 - A command whose frontmatter one agent cannot convert (for example
   `argument-hint: [a] [b]` for Codex) now skips only that command for that
   agent. Other commands and agents still sync, the manifest is saved, and

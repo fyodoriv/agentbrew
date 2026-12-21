@@ -406,7 +406,9 @@ function loadedMemoryJobState(): "loaded" | "absent" | "blocked" {
     field("minimum runtime") === String(saved?.ThrottleInterval) &&
     properties.includes("keepalive") &&
     properties.includes("runatload") &&
-    properties.every((value) => ["keepalive", "runatload", "inferred program"].includes(value));
+    properties.every((value) =>
+      ["keepalive", "runatload", "inferred program", "managed LWCR", "has LWCR"].includes(value),
+    );
   return matches ? "loaded" : "blocked";
 }
 

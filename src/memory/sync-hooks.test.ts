@@ -67,6 +67,41 @@ describe("prepareMemoryForMcpSync", () => {
     expect(kickstart).not.toHaveBeenCalled();
   });
 
+  describe("when the job upgrade is blocked", () => {
+    const blocked = {
+      launchAgentSupported: () => true,
+      installLaunchAgents: () => ({
+        installed: false,
+        upgradeBlocked: true,
+        reason: "memory upgrade requires a protected backup and a verified job: unknown launchd property",
+      }),
+    };
+
+    it("returns the reason as a warning, not an error, when the running job answers", async () => {
+      const kickstart = vi.fn();
+      const warning = await prepareMemoryForMcpSync(state(true), {
+        ...blocked,
+        readinessHealthy: vi.fn(async () => true),
+        kickstart,
+      });
+      expect(warning).toContain("unknown launchd property");
+      expect(warning).toContain("The memory job was not changed");
+      expect(kickstart).not.toHaveBeenCalled();
+    });
+
+    it("still fails when the running job does not answer, and names the block", async () => {
+      const kickstart = vi.fn();
+      await expect(
+        prepareMemoryForMcpSync(state(true), {
+          ...blocked,
+          readinessHealthy: vi.fn(async () => false),
+          kickstart,
+        }),
+      ).rejects.toThrow("unknown launchd property");
+      expect(kickstart).not.toHaveBeenCalled();
+    });
+  });
+
   it("requires tools/list during unchanged-daemon readiness", async () => {
     const toolsListHealthy = vi.fn(async () => false);
     const kickstart = vi.fn();

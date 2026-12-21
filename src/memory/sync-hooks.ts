@@ -65,8 +65,24 @@ async function bootstrapProfileWarning(
 }
 
 /**
+ * The job was left as it is, so the block is only a failure when the job it
+ * left does not answer. A running job gives a warning (sync exits 0); a dead
+ * one throws with the block reason (sync exits 1). It never restarts the job:
+ * a block means the job may not be changed, and a restart changes it.
+ */
+async function blockedUpgradeWarning(
+  reason: string | undefined,
+  readinessHealthy: () => Promise<boolean>,
+): Promise<string> {
+  const why = reason ?? "memory upgrade is blocked pending a protected backup";
+  if (!(await readinessHealthy())) throw new Error(why);
+  return `${why.replace(/[.\s]+$/, "")}. The memory job was not changed and still answers.`;
+}
+
+/**
  * Ensure loopback memory daemon is reachable before MCP fanout when memory is enabled.
- * Returns a warning when the upgraded job serves no bootstrap profile.
+ * Returns a warning when the job was not upgraded (blocked, but still answering)
+ * or when the upgraded job serves no bootstrap profile.
  */
 export async function prepareMemoryForMcpSync(
   state: AgentBrewState,
@@ -90,9 +106,7 @@ export async function prepareMemoryForMcpSync(
   const launchAgent: ReturnType<typeof install> = supported
     ? install()
     : { installed: false, changed: false, upgradeBlocked: false };
-  if (launchAgent.upgradeBlocked) {
-    throw new Error(launchAgent.reason ?? "memory upgrade is blocked pending a protected backup");
-  }
+  if (launchAgent.upgradeBlocked) return blockedUpgradeWarning(launchAgent.reason, readinessHealthy);
   let healthy = launchAgent.changed ? await waitUntilHealthy() : await readinessHealthy();
   if (!healthy && supported) {
     kickstart();

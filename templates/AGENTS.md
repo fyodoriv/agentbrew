@@ -41,7 +41,7 @@ With `.worktrees/` or active orchestration, only the orchestrator may commit sou
 
 ### Browser work
 
-Use automation. Leave the user's browser alone unless told. Use shared Chrome (9223, attach-first) or one locked `temp-browser`. Poll SSO up to 120s, then background per `sso-background-work`.
+Use automation. Leave the user's browser alone unless told. Use shared Chrome (9223, attach-first) or one locked `temp-browser`. Poll SSO up to 120s, then background per `sso-background-work`. Name every Chrome tab group you create (see shared-rules **## Browser and web UI work**).
 
 ### Verification + security
 

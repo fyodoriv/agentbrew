@@ -75,6 +75,10 @@ temp-browser release --owner '<agent>-<task>'                    # deletes the p
 - Never take it over while the holder's lease is live. An expired lease, or a browser that has exited, may be taken over.
 - Release it as soon as you are done.
 
+### Tab groups
+
+Name every Chrome tab group you create, at creation: agent and task in a few words. Rule and details: shared-rules **## Browser and web UI work**.
+
 ### Hard bans
 
 - ❌ asking the user to open/navigate/click a web page

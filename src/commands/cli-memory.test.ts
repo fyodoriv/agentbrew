@@ -495,6 +495,17 @@ describe("registerMemoryCommands", () => {
     await program.parseAsync(["node", "test", "memory", "sync-projects", "--check"]);
 
     expect(console.log).toHaveBeenCalledWith("memory-sync: 1 stores up to date");
+    expect(console.log).toHaveBeenCalledWith("memory-sync: offline freshness check (daemon health unchecked)");
+    expect(syncClaudeProjectMemories).not.toHaveBeenCalled();
+    expect(process.exitCode).toBeUndefined();
+  });
+
+  it("marks daemon health as unchecked in the JSON freshness report", async () => {
+    const program = buildProgram();
+    await program.parseAsync(["node", "test", "memory", "sync-projects", "--check", "--json"]);
+
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining('"daemonHealth": "unchecked"'));
+    expect(syncClaudeProjectMemories).not.toHaveBeenCalled();
     expect(process.exitCode).toBeUndefined();
   });
 

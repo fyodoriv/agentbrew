@@ -4,6 +4,7 @@ import { MEMORY_MAINTENANCE_TRACE_ENV } from "../memory/constants.js";
 import { MEMORY_AGENT_LABEL, MEMORY_MAINTAIN_LABEL } from "../memory/launchagent.js";
 import { autoRepairOptedOut } from "../settings.js";
 import { loadState } from "../state.js";
+import { LEGACY_QUOTA_PLIST } from "../sync/quota-schedule.js";
 import { queuedRepairCommand } from "../sync/scheduled-repair-command.js";
 import {
   LAUNCHAGENT_LANG,
@@ -99,13 +100,13 @@ export function ensurePlistLocale(plistContent: string): string {
   );
 }
 
-/** List installed com.agentbrew.* plist paths on disk (macOS only). */
+/** List installed plists eligible for environment repair (macOS only). */
 export function listAgentbrewLaunchAgentPlists(): string[] {
   if (process.platform !== "darwin") return [];
   const dir = expandHome("~/Library/LaunchAgents");
   if (!existsSync(dir)) return [];
   return readdirSync(dir)
-    .filter((name) => name.startsWith(AGENTBREW_LA_PREFIX) && name.endsWith(".plist"))
+    .filter((name) => name.startsWith(AGENTBREW_LA_PREFIX) && name.endsWith(".plist") && name !== LEGACY_QUOTA_PLIST)
     .map((name) => join(dir, name));
 }
 

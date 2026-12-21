@@ -1153,22 +1153,66 @@ describe("syncHooks", () => {
     expect(logs).toContain("pruned");
   });
 
-  it("should not throw when writeFileSync fails", async () => {
+  it("keeps ownership after a denied settings write so retry removes the old hook", async () => {
+    const settingsPath = "/home/test/.claude/settings.json";
     const hooks: ManagedHook[] = [
-      { event: "PreToolUse", matcher: undefined, type: "command", command: "echo ok", source: "agentfile" },
+      { event: "PreToolUse", matcher: "Bash", type: "command", command: "echo OLD", source: "agentfile" },
     ];
     mockLoadState.mockReturnValue({
       mcpServers: [],
-      agents: [{ name: "claude-code", detected: true }],
+      agents: [
+        { name: "claude-code", detected: true },
+        { name: "project-hooks-agent", detected: true },
+      ],
       hooks,
     } as never);
-    mockLoadManifest.mockReturnValue({ hashes: {}, managedHookKeys: [] } as never);
-    mockExistsSync.mockReturnValue(false);
-    mockWriteFileSync.mockImplementationOnce(() => {
-      throw new Error("EACCES: permission denied");
+    const manifest = { hashes: {} };
+    mockLoadManifest.mockReturnValue(manifest);
+    const files = new Map<string, string>();
+    let denySettingsWrite = false;
+    mockExistsSync.mockImplementation((path) => files.has(String(path)));
+    mockReadFileSync.mockImplementation((path) => files.get(String(path)) ?? "");
+    mockWriteFileSync.mockImplementation((path, content) => {
+      if (path === settingsPath && denySettingsWrite) {
+        throw new Error("EACCES: permission denied");
+      }
+      files.set(path, String(content));
     });
 
-    await expect(syncHooks({ quiet: true })).resolves.not.toThrow();
+    try {
+      await syncHooks({ quiet: true });
+      const original = files.get(settingsPath);
+      expect(original).toContain("echo OLD");
+
+      hooks[0] = { ...hooks[0], matcher: "Other", command: "echo NEW" };
+      denySettingsWrite = true;
+      const error = await syncHooks().catch((cause: unknown) => cause);
+      expect.soft(error).toBeInstanceOf(Error);
+      expect.soft(String(error)).toMatch(/settings\.json: .*EACCES/u);
+      expect(files.get(settingsPath)).toBe(original);
+      expect.soft(mockSaveManifest).toHaveBeenLastCalledWith({
+        hashes: {},
+        managedHookKeys: ["PreToolUse:Bash"],
+        managedHookKeysByAgent: {
+          "claude-code": ["PreToolUse:Bash"],
+          "project-hooks-agent": ["PreToolUse:Other"],
+        },
+        managedHookIdsByAgent: {
+          "claude-code": ["PreToolUse:Bash echo OLD"],
+          "project-hooks-agent": ["PreToolUse:Other echo NEW"],
+        },
+      });
+      expect.soft(vi.mocked(console.log).mock.calls.flat().join("\n")).not.toContain("claude-code —");
+      expect.soft(mockSyncStatusLine).toHaveBeenCalledTimes(1);
+
+      denySettingsWrite = false;
+      await syncHooks({ quiet: true });
+      expect(JSON.parse(files.get(settingsPath) ?? "{}").hooks.PreToolUse).toEqual([
+        { matcher: "Other", hooks: [{ type: "command", command: "echo NEW" }] },
+      ]);
+    } finally {
+      mockWriteFileSync.mockReset();
+    }
   });
 
   it("keeps the user's own settings text byte-for-byte when it adds managed hooks", async () => {

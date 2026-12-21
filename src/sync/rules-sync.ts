@@ -19,7 +19,7 @@ import { ICON_INFO, ICON_SUCCESS } from "../ui/output.js";
 import { expandHome } from "../utils.js";
 import { refreshCatalogTemplateRules } from "./catalog-template-rules.js";
 import { compressSkillsListing } from "./instructions-sync.js";
-import { indexOfMarkerAtLineStart } from "./marker-utils.js";
+import { describeMarkerPairing, indexOfMarkerAtLineStart } from "./marker-utils.js";
 import { getOrcaCodexHomes } from "./orca-codex-homes.js";
 import { delegateRulesGenerate } from "./rules-delegate.js";
 import { cleanupStaleAgentfileArtifacts, refreshAgentfileRuleHashesAfterRewrite } from "./stale-agentfile-artifacts.js";
@@ -58,12 +58,14 @@ interface RulesTarget {
   path: string;
 }
 
-type RulesDiffAction = "updated" | "up-to-date" | "skipped";
+type RulesDiffAction = "updated" | "up-to-date" | "skipped" | "error";
 
 interface RulesTargetDiff {
   agentName: string;
   action: RulesDiffAction;
   newContent?: string;
+  /** Set when action is "error": why the file was left untouched. */
+  error?: string;
 }
 
 // ── Pure functions (no I/O, trivially testable) ─────────────────────────────
@@ -74,13 +76,22 @@ interface RulesTargetDiff {
  *  fall back to native content silently). */
 export function computeRulesDiff(
   mergedRules: string,
-  targets: Array<{ agentName: string; existingContent: string | undefined }>,
+  targets: Array<{ agentName: string; existingContent: string | undefined; expandedPath?: string }>,
   delegated?: ReadonlyMap<string, string>,
 ): RulesTargetDiff[] {
   return targets.map((target) => {
     if (target.existingContent === undefined) {
       return { agentName: target.agentName, action: "skipped" as const };
     }
+    // A lone or misordered marker would pair with the fresh block on the next
+    // run and drop the user text between them (#1906): leave the file alone.
+    const unpaired = describeMarkerPairing(
+      target.existingContent,
+      START_MARKER,
+      END_MARKER,
+      target.expandedPath ?? target.agentName,
+    );
+    if (unpaired !== undefined) return { agentName: target.agentName, action: "error" as const, error: unpaired };
     const delegatedContent = delegated?.get(target.agentName);
     if (delegatedContent === undefined && CANARY_DELEGATED_AGENTS.has(target.agentName)) {
       return { agentName: target.agentName, action: "skipped" as const };
@@ -193,6 +204,7 @@ interface RuleDiff {
   agentName: string;
   action: string;
   newContent?: string;
+  error?: string;
 }
 
 /** Carve-out: shared (per-target diff dispatcher; called for every carve-out
@@ -211,6 +223,11 @@ function processRuleDiff(
     // summary line in logRulesSyncSummary.
     if (!options.quiet && options.verbose) log.log(log.dim(`  - ${diff.agentName} — skipped (file not found)`));
     return { synced: 0, errors: 0, missingFile: 1 };
+  }
+  if (diff.action === "error") {
+    const message = diff.error ?? `${diff.agentName}: rules file left unchanged`;
+    if (!options.quiet) log.log(`  ${log.red("✗")} ${diff.agentName} — ${log.red(message)}`);
+    return { synced: 0, errors: 1, missingFile: 0 };
   }
   if (diff.action !== "updated") {
     if (options.verbose) log.log(`  ${log.green("✓")} ${diff.agentName} — up to date`);

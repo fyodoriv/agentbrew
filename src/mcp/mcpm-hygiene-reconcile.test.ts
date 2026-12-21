@@ -84,7 +84,11 @@ describe("reconcileIntersectionClientEntries", () => {
       JSON.stringify({ mcpServers: { playwright: { command: "npx" }, mcpm_playwright: { command: "mcpm" } } }),
     );
 
-    const results = sweepMcpmHygiene({ agentDefinitions: [claudeCodeDefinition(home)] });
+    const results = sweepMcpmHygiene({
+      agentDefinitions: [claudeCodeDefinition(home)],
+      prune: true,
+      managedNames: new Set(["playwright"]),
+    });
 
     expect(results.map((result) => result.removedKeys)).toEqual([["mcpm_playwright"]]);
     expect(Object.keys(JSON.parse(readFileSync(claudeJson, "utf-8")).mcpServers)).toEqual(["playwright"]);
@@ -99,6 +103,8 @@ describe("reconcileIntersectionClientEntries", () => {
 
     const results = sweepMcpmHygiene({
       agentDefinitions: [claudeCodeDefinition(home)],
+      prune: true,
+      managedNames: new Set(["example-remote"]),
       brokenRegistryServers: ["ask-human", "jira-mcp", "example-remote"],
     });
 

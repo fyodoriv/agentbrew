@@ -19,3 +19,38 @@ export function indexOfMarkerAtLineStart(content: string, marker: string): numbe
     searchFrom = idx + 1;
   }
 }
+
+/** 1-based line number of the character at `index`. */
+function lineNumberAt(content: string, index: number): number {
+  let line = 1;
+  for (let i = content.indexOf("\n"); i !== -1 && i < index; i = content.indexOf("\n", i + 1)) line++;
+  return line;
+}
+
+/**
+ * Describe why a start/end marker pair in `content` cannot be rewritten safely,
+ * or return `undefined` when the pair is absent or well formed. A lone marker
+ * (or an end marker before its start) makes a rewrite pair it with the wrong
+ * marker and drop the user text between them, so callers refuse to write and
+ * report this message. The message names `path` and the line of the marker.
+ */
+export function describeMarkerPairing(
+  content: string,
+  startMarker: string,
+  endMarker: string,
+  path: string,
+): string | undefined {
+  const startIdx = indexOfMarkerAtLineStart(content, startMarker);
+  const endIdx = indexOfMarkerAtLineStart(content, endMarker);
+  if (startIdx === -1 && endIdx === -1) return undefined;
+  if (startIdx === -1) {
+    return `${path}:${lineNumberAt(content, endIdx)}: "${endMarker}" has no matching "${startMarker}". Add the missing marker or remove this one, then sync again.`;
+  }
+  if (endIdx === -1) {
+    return `${path}:${lineNumberAt(content, startIdx)}: "${startMarker}" has no matching "${endMarker}". Add the missing marker or remove this one, then sync again.`;
+  }
+  if (endIdx < startIdx) {
+    return `${path}:${lineNumberAt(content, endIdx)}: "${endMarker}" comes before "${startMarker}" (line ${lineNumberAt(content, startIdx)}). Put the markers in order, then sync again.`;
+  }
+  return undefined;
+}

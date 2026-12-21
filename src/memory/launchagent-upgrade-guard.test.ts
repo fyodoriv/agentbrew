@@ -40,6 +40,7 @@ afterEach(() => {
   rmSync(defaultMemoryBackupsDir(), { recursive: true, force: true });
   rmSync(memoryDisableReceiptPath(), { force: true });
   rmSync(join(homedir(), ".env"), { force: true });
+  rmSync(join(homedir(), ".mcp-memory", ".env"), { force: true });
   vi.restoreAllMocks();
   vi.mocked(runLaunchctl).mockReset();
   vi.mocked(probeLaunchctl).mockImplementation((args) => ({ status: args[0] === "getenv" ? 0 : 113, stdout: "" }));
@@ -670,6 +671,33 @@ describe.runIf(process.platform === "darwin")("memory daemon upgrade guard", () 
     expect(
       vi.mocked(runLaunchctl).mock.calls.filter(([args]) => ["load", "unload", "kickstart"].includes(args[0])),
     ).toEqual([]);
+  });
+
+  it("keeps a verified loaded job untouched when an upstream dotenv file exists (#2369)", () => {
+    vi.stubEnv("AGENTBREW_UVX_BIN", "/fixture/uvx");
+    mkdirSync(join(homedir(), "Library/LaunchAgents"), { recursive: true });
+    mkdirSync(join(homedir(), ".mcp-memory"), { recursive: true });
+    const current = buildMemoryDaemonPlist(homedir(), memoryLaunchAgentLogDir(), "/fixture/uvx");
+    writeFileSync(plist, current);
+    writeFileSync(join(homedir(), ".mcp-memory", ".env"), "MCP_MEMORY_SQLITE_PATH=/fixture/custom.db\n");
+    vi.mocked(probeLaunchctl).mockImplementation((args) =>
+      args[0] === "print" ? { status: 0, stdout: loadedJobOutput(plist) } : { status: 0, stdout: "" },
+    );
+    expect(installMemoryLaunchAgents()).toMatchObject({ installed: true, daemonRestarted: false });
+    expect(readFileSync(plist, "utf-8")).toBe(current);
+  });
+
+  it("names the dotenv file and the next step, never its contents (#2369)", () => {
+    vi.stubEnv("AGENTBREW_UVX_BIN", "/fixture/uvx");
+    mkdirSync(join(homedir(), "Library/LaunchAgents"), { recursive: true });
+    mkdirSync(join(homedir(), ".mcp-memory"), { recursive: true });
+    writeFileSync(plist, buildMemoryDaemonPlist(homedir(), memoryLaunchAgentLogDir(), "/fixture/uvx"));
+    writeFileSync(join(homedir(), ".mcp-memory", ".env"), "MCP_MEMORY_SQLITE_PATH=/fixture/secret-path.db\n");
+    const result = installMemoryLaunchAgents();
+    expect(result).toMatchObject({ installed: false, upgradeBlocked: true });
+    expect(result.reason).toContain("~/.mcp-memory/.env");
+    expect(result.reason).toContain("agentbrew memory doctor");
+    expect(result.reason).not.toContain("secret-path");
   });
 
   it("permits a loaded job whose pin matches the installed file", () => {

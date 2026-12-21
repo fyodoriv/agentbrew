@@ -68,26 +68,18 @@ const write = (path: string, value: unknown) => {
   writeFileSync(path, `${JSON.stringify(value, null, 2)}\n`);
 };
 
-/**
- * Model of an Orca restart, after Orca's own reconciler: an Orca handler
- * keeps its group and handler index, and Orca appends its group only when the
- * event has none. Orca always rewrites the whole file. Returns true when the
- * content (not only the bytes) changed.
- */
+/** Replay the fixture layouts: refresh a standalone group or append a missing one. */
 function orcaRestart(path: string, template: HooksFile): boolean {
   const before = read(path);
   const next = structuredClone(before);
   for (const [event, groups] of Object.entries(template.hooks)) {
-    const canonical = groups.filter((group) => group.hooks.some((item) => isOrcaCommand(item.command)));
-    if (canonical.length === 0) continue;
+    const canonical = groups.find((group) => group.hooks.some((item) => isOrcaCommand(item.command)));
+    if (!canonical) continue;
     const current = next.hooks[event] ?? [];
-    const anchored = current.some((group) => group.hooks.some((item) => isOrcaCommand(item.command)));
-    if (anchored) {
-      const item = canonical[0].hooks[0];
-      for (const group of current) group.hooks = group.hooks.map((h) => (isOrcaCommand(h.command) ? { ...item } : h));
-    } else {
-      next.hooks[event] = [...current, ...structuredClone(canonical)];
-    }
+    const index = current.findIndex((group) => group.hooks.length === 1 && isOrcaCommand(group.hooks[0].command));
+    if (index === -1) current.push(structuredClone(canonical));
+    else current[index] = structuredClone(canonical);
+    next.hooks[event] = current;
   }
   writeFileSync(path, `${JSON.stringify(next, null, 2)}\n`);
   return !isDeepStrictEqual(before, next);
@@ -123,6 +115,8 @@ beforeEach(() => {
   vi.stubEnv("HOME", home);
   vi.stubEnv("AGENTBREW_REPO_ROOT", "/repo");
   vi.stubEnv("ORCA_AGENT_HOOK_ROOT", "");
+  vi.stubEnv("ORCA_PANE_KEY", "");
+  vi.stubEnv("ORCA_AGENT_HOOK_PORT", "");
   vi.spyOn(console, "log").mockImplementation(() => {});
   vi.spyOn(console, "error").mockImplementation(() => {});
   claude = join(home, ".claude/settings.json");
@@ -188,6 +182,32 @@ describe("sync and an Orca restart", () => {
     expect(read(codex)).toEqual(before.codex);
   });
 
+  it("accepts a Claude group refreshed after a user group and a Codex group appended at restart", async () => {
+    const templates = { claude: read(claude), codex: read(codex) };
+    await syncWrites();
+
+    const claudeBefore = read(claude);
+    claudeBefore.hooks.Stop[1].hooks[0].timeout = 90;
+    write(claude, claudeBefore);
+    const codexBefore = read(codex);
+    codexBefore.hooks.PreToolUse.shift();
+    write(codex, codexBefore);
+
+    expect(orcaRestart(claude, templates.claude)).toBe(true);
+    expect(read(claude).hooks.Stop).toEqual([
+      claudeBefore.hooks.Stop[0],
+      templates.claude.hooks.Stop[1],
+      ...claudeBefore.hooks.Stop.slice(2),
+    ]);
+    expect(orcaRestart(codex, templates.codex)).toBe(true);
+    expect(read(codex).hooks.PreToolUse).toEqual([
+      ...codexBefore.hooks.PreToolUse,
+      templates.codex.hooks.PreToolUse[0],
+    ]);
+    expect(await syncWrites()).toBe(0);
+    expect(await dryRunChanges()).toBe(0);
+  });
+
   it("works as before when Orca is absent", async () => {
     const plain = (path: string) => {
       const config = read(path);
@@ -213,6 +233,7 @@ describe("Orca warnings on a normal sync", () => {
   it("keeps entries whose script is missing and warns once for both formats", async () => {
     rmSync(join(home, ".orca"), { recursive: true });
     vi.stubEnv("ORCA_AGENT_HOOK_ROOT", join(home, "orca-root"));
+    vi.stubEnv("ORCA_PANE_KEY", "test-pane");
     const slots = { claude: orcaSlots(claude), codex: orcaSlots(codex) };
     await syncWrites({ quiet: false });
     const warnings = errors().filter((line) => line.includes("missing script"));
@@ -223,10 +244,16 @@ describe("Orca warnings on a normal sync", () => {
     expect({ claude: orcaSlots(claude), codex: orcaSlots(codex) }).toEqual(slots);
   });
 
-  it("does not call a Codex fallback missing when Orca's own folder is unknown", async () => {
+  it("warns for the Codex home script only inside a pane with a port and without a root", async () => {
     rmSync(join(home, ".orca/agent-hooks/codex-hook.sh"));
     await syncWrites({ quiet: false });
     expect(errors().filter((line) => line.includes("missing script"))).toEqual([]);
+    vi.stubEnv("ORCA_PANE_KEY", "test-pane");
+    vi.stubEnv("ORCA_AGENT_HOOK_PORT", "1234");
+    await syncWrites({ quiet: false });
+    const warnings = errors().filter((line) => line.includes("missing script"));
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain(join(home, ".orca/agent-hooks/codex-hook.sh"));
   });
 
   it("keeps a duplicated Orca entry in both formats, reports no change for it, and warns once", async () => {
@@ -348,11 +375,15 @@ describe("Orca ownership", () => {
     for (const command of [
       ORCA_CLAUDE.command,
       ORCA_CODEX.command,
+      'if [ -n "${HOME-}" ] && [ -x "${HOME-}/.orca/agent-hooks/claude-hook.sh" ]; then ' +
+        'ORCA_HOOK_AGENT_PID="${PPID:-}"; export ORCA_HOOK_AGENT_PID; ' +
+        '/bin/sh "${HOME-}/.orca/agent-hooks/claude-hook.sh"; else :; fi',
       "node '/Applications/Orca.app/Contents/Resources/hooks/status.js'",
       "node /Applications/Utilities/Orca.app/Contents/Resources/status.js",
       '"${HOME-}/Library/Application Support/orca/claude-hook-plugin/orca-status-hooks/hooks/status.sh"',
       "/bin/sh ~/.orca/agent-hooks/codex-hook.sh",
-      'sh "/opt/agent/.orca/agent-hooks/codex-hook.sh"',
+      `sh "${home}/.orca/agent-hooks/codex-hook.sh"`,
+      'node "/Applications/Test Builds/Orca.app/Contents/Resources/My Hooks/status.js"',
     ]) {
       expect(isOrcaHookItem({ command }), command).toBe(true);
     }
@@ -366,6 +397,15 @@ describe("Orca ownership", () => {
       "echo ~/.orca/agent-hooks/claude-hook.sh",
       "cat ~/.orca/agent-hooks/codex-hook.sh",
       "bash ~/my/ORCA_AGENT_HOOK_ROOT.sh",
+      'if [ -n "${HOME-}" ]; then :; fi # /bin/sh "${HOME-}/.orca/agent-hooks/claude-hook.sh"',
+      "if [ -n \"${HOME-}\" ]; then printf '%s' 'then /bin/sh \"${HOME-}/.orca/agent-hooks/claude-hook.sh\"'; fi",
+      'if [ -n "${HOME-}" ]; then # /bin/sh "${HOME-}/.orca/agent-hooks/claude-hook.sh"\n:; fi',
+      'bash "/Applications/Other.app/Contents/Resources/.orca/agent-hooks/user.sh"',
+      `bash "${home}/other-app/.orca/agent-hooks/user.sh"`,
+      "bash ~/.orca/agent-hooks/../../user.sh",
+      'bash "~/.orca/agent-hooks/user.sh"',
+      "bash ~/.orca/agent-hooks/*.sh",
+      "bash ~/.orca/agent-hooks/",
     ]) {
       expect(isOrcaHookItem({ command }), command).toBe(false);
     }
@@ -388,18 +428,51 @@ describe("Orca script paths", () => {
     expect(orcaScriptPaths({ command: "sh $HOME/.orca/agent-hooks/codex-hook.sh" }, "/h").checked).toEqual(want);
     expect(orcaScriptPaths({ command: '"${HOME}/.orca/agent-hooks/codex-hook.sh"' }, "/h").checked).toEqual(want);
     expect(orcaScriptPaths({ command: 'sh "/h/.orca/agent-hooks/codex-hook.sh"' }, "/h").checked).toEqual(want);
+    expect(
+      orcaScriptPaths(
+        { command: 'node "/Applications/Test Builds/Orca.app/Contents/Resources/My Hooks/status.js" --flag' },
+        "/h",
+      ).checked,
+    ).toEqual(["/Applications/Test Builds/Orca.app/Contents/Resources/My Hooks/status.js"]);
     expect(orcaScriptPaths(ORCA_CLAUDE, "/h").checked).toEqual(["/h/.orca/agent-hooks/claude-hook.sh"]);
   });
 
-  it("calls the Codex home fallback unchecked unless Orca's own folder is known", () => {
-    expect(orcaScriptPaths(ORCA_CODEX, "/h")).toEqual({ checked: [], unchecked: want() });
-    expect(orcaScriptPaths(ORCA_CODEX, "/h", "/root")).toEqual({
-      checked: ["/root/agent-hooks/codex-hook.sh"],
-      unchecked: want(),
-    });
-    function want() {
-      return ["/h/.orca/agent-hooks/codex-hook.sh"];
+  it("checks only the Codex branch selected by the root, pane, and port", () => {
+    const fallback = "/h/.orca/agent-hooks/codex-hook.sh";
+    const primary = "/root/agent-hooks/codex-hook.sh";
+    const config = { Stop: [{ hooks: [ORCA_CODEX] }] };
+    const exists = vi.fn(() => false);
+    const cases = [
+      { env: {}, expected: [] },
+      { env: { pane: "pane" }, expected: [] },
+      { env: { port: "1234" }, expected: [] },
+      { env: { pane: "pane", port: "1234" }, expected: [fallback] },
+      { env: { root: "/root", port: "1234" }, expected: [] },
+      { env: { root: "/root", pane: "pane" }, expected: [primary] },
+      { env: { root: "/root", pane: "pane", port: "1234" }, expected: [primary] },
+    ];
+    for (const { env, expected } of cases) {
+      exists.mockClear();
+      expect(findOrcaHookIssues(config, "/h", exists, env).missingScripts).toEqual(expected);
+      expect(exists.mock.calls).toEqual(expected.map((path) => [path]));
     }
+    expect(orcaScriptPaths(ORCA_CODEX, "/h").unchecked).toEqual([fallback]);
+  });
+
+  it("keeps unfamiliar marked wrappers but skips their script checks", () => {
+    const command = ORCA_CODEX.command.replace("form=2", "form=3");
+    const changed = ORCA_CODEX.command.replace(' && [ -n "${ORCA_AGENT_HOOK_PORT-}" ]', "");
+    for (const candidate of [command, changed, ": orca-agent-hook-form=2; :"]) {
+      expect(isOrcaHookItem({ command: candidate })).toBe(true);
+      expect(orcaScriptPaths({ command: candidate }, "/h", { root: "/root", pane: "pane" }).checked).toEqual([]);
+    }
+  });
+
+  it("never probes a Windows script", () => {
+    const command = "~/.orca/agent-hooks/claude-hook.CMD";
+    const exists = vi.fn(() => false);
+    expect(findOrcaHookIssues({ Stop: [{ hooks: [{ command }] }] }, home, exists).missingScripts).toEqual([]);
+    expect(exists).not.toHaveBeenCalled();
   });
 
   it("treats home spellings and quotes as one hook for the duplicate check", () => {

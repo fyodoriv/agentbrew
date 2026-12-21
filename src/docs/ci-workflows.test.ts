@@ -140,6 +140,28 @@ describe("hosted workflows", () => {
     expect(tap?.run).not.toMatch(/\|\| true/);
   });
 
+  it("the release workflow finishes the newest release when a later push needs no release", () => {
+    const text = workflows.find((w) => w.name === RELEASE)?.text ?? "";
+    type Step = { id?: string; name?: string; if?: string; run?: string };
+    const { jobs } = load(text) as { jobs: Record<string, { steps: Step[] }> };
+    const steps = jobs.release?.steps ?? [];
+    const plan = steps.find((step) => step.id === "plan")?.run ?? "";
+    // A plan that names the newest release for repair turns on the archive
+    // and tap steps for it, never the build, tag or publish steps.
+    const repair = plan.slice(plan.indexOf('if [ "$(field repair)" = true ]'), plan.indexOf("elif"));
+    expect(repair).toContain("needed=true");
+    expect(repair).toContain("release=false");
+    // A tag without a GitHub Release fails loudly instead of skipping green.
+    expect(repair).toContain("exit 1");
+    expect(plan).toContain("-e '^repair='");
+    // The tap step says whether the agentbrew-hook formula is behind, before
+    // the agentbrew formula write can fail.
+    const tap = steps.find((step) => step.id === "tap")?.run ?? "";
+    expect(tap.indexOf("release-on-need.mjs tap-behind")).toBeGreaterThan(-1);
+    expect(tap.indexOf("tap-behind")).toBeLessThan(tap.indexOf("release-on-need.mjs tap "));
+    expect(tap.indexOf('echo "hook_tap=false"')).toBeLessThan(tap.indexOf("exit 0"));
+  });
+
   it("the release workflow ships agentbrew-hook: one archive per formula platform, then the tap formula", async () => {
     // @ts-expect-error -- plain ESM script without type declarations
     const { PLATFORMS } = await import("../../scripts/agentbrew-hook-formula.mjs");
@@ -167,6 +189,7 @@ describe("hosted workflows", () => {
       version: "${{ steps.plan.outputs.version }}",
       tag: "${{ steps.plan.outputs.tag }}",
       hook_build: "${{ steps.hook.outputs.build }}",
+      hook_tap: "${{ steps.tap.outputs.hook_tap }}",
     });
     // The release job says whether an archive is missing. It runs on `needed`
     // (a rerun included), after the release exists and before the tap step,
@@ -211,10 +234,11 @@ describe("hosted workflows", () => {
 
     const formula = jobs["hook-formula"] as Job;
     expect(formula.needs).toEqual(["release", "hook-binaries"]);
-    // It runs when the release exists, also when the build job was skipped
-    // because every archive was there. A failed build stops it.
+    // It runs when the release exists and an archive was built, or the tap
+    // check did not say the tap is current. A push after a complete release
+    // starts no extra job. A failed build stops it.
     expect(formula.if).toBe(
-      "${{ !cancelled() && needs.release.outputs.hook_build != '' && needs.hook-binaries.result != 'failure' }}",
+      "${{ !cancelled() && needs.release.outputs.hook_build != '' && needs.hook-binaries.result != 'failure' && (needs.release.outputs.hook_build == 'true' || needs.release.outputs.hook_tap != 'false') }}",
     );
     expect(formula.permissions).toEqual({ contents: "read" });
     const download = formula.steps.find((step) => step.name === "Download the published agentbrew-hook archives");
@@ -283,6 +307,49 @@ describe("hosted workflows", () => {
     expect(withMacos).toEqual(["hook-binaries"]);
     const runners = JSON.stringify(release.jobs["hook-binaries"]).match(/macos-[\w.-]+/g);
     expect(runners).toEqual(["macos-latest"]);
+  });
+
+  // GitHub Free runs at most 5 macOS jobs at once for the whole account, and
+  // agentbrew, careerbrew and dotfiles share them (#2233). This repo holds at
+  // most 2: the nightly runs its macOS jobs one after another, and the release
+  // adds one short build.
+  it("keeps this repo within 2 of the account's 5 macOS slots", () => {
+    type Job = { "runs-on"?: string; needs?: string | string[]; strategy?: Record<string, unknown> };
+    type Workflow = {
+      on: Record<string, unknown>;
+      concurrency?: { group: string; "cancel-in-progress": boolean };
+      jobs: Record<string, Job>;
+    };
+    const macos = workflows
+      .map(({ name, text }) => ({ name, workflow: load(text) as Workflow }))
+      .filter(({ workflow }) => /macos/i.test(JSON.stringify(workflow.jobs)));
+    expect(macos.map(({ name }) => name)).toEqual(["macos-nightly.yml", RELEASE]);
+    for (const { name, workflow } of macos) {
+      // A newer run of the same ref replaces the older one. A release cut in
+      // half must finish, so the release queues instead.
+      expect(workflow.concurrency?.group, name).toMatch(/github\.workflow.*github\.ref/);
+      expect(workflow.concurrency?.["cancel-in-progress"], name).toBe(name !== RELEASE);
+      // A macOS matrix takes at most 2 slots per run.
+      for (const [id, job] of Object.entries(workflow.jobs)) {
+        if (!/macos/i.test(JSON.stringify(job.strategy ?? {}))) continue;
+        expect(job.strategy?.["max-parallel"], `${name}/${id}`).toBeLessThanOrEqual(2);
+      }
+      // agentbrew starts scheduled macOS work at 05:xx UTC, on an odd minute;
+      // careerbrew uses 07:xx and dotfiles 09:xx.
+      const schedule = (workflow.on.schedule ?? []) as { cron: string }[];
+      for (const { cron } of schedule) {
+        const [minute, hour] = cron.split(" ");
+        expect(hour, `${name} ${cron}`).toBe("5");
+        expect(Number(minute) % 2, `${name} ${cron}`).toBe(1);
+      }
+    }
+    // The nightly holds one slot: verify and the timeout probe exclude each
+    // other, and every other macOS job waits for verify.
+    const nightly = macos.find(({ name }) => name === "macos-nightly.yml")?.workflow.jobs ?? {};
+    for (const [id, job] of Object.entries(nightly)) {
+      if (id === "verify" || id === "timeout-probe" || !/macos/.test(job["runs-on"] ?? "")) continue;
+      expect([job.needs].flat(), id).toContain("verify");
+    }
   });
 
   it.each(workflows)("$name cancels a superseded pull request run", ({ name, text }) => {
@@ -366,11 +433,27 @@ describe("hosted workflows", () => {
     expect(text).toContain("fork code never runs here");
   });
 
-  it("scopes both gate cache operations to the runner image version", () => {
+  it("restores the image-scoped cache on PRs and publishes unique snapshots only from main", () => {
     const text = workflows.find((workflow) => workflow.name === "ci.yml")?.text ?? "";
+    const { jobs } = load(text) as {
+      jobs: {
+        verify: { steps: { id?: string; name?: string; uses?: string; if?: string; with?: { key?: string } }[] };
+      };
+    };
+    const steps = jobs.verify.steps;
     expect(text).toContain('"$ImageOS" "$ImageVersion" "$RUNNER_ARCH" >> "$GITHUB_OUTPUT"');
-    expect(text).toContain("if: steps.gate-image.outputs.scope != ''");
-    expect(text).toContain("key: ${{ steps.gate-image.outputs.scope }}-");
+    const restore = steps.find((step) => step.id === "gate-cache");
+    expect(restore?.uses).toMatch(/^actions\/cache\/restore@/);
+    expect(restore?.if).toBe("steps.gate-image.outputs.scope != ''");
     expect(text).toContain("restore-keys: |\n            ${{ steps.gate-image.outputs.scope }}-");
+    const snapshot = steps.find((step) => step.id === "gate-snapshot");
+    expect(snapshot?.if).toContain("github.ref == 'refs/heads/main' && github.event_name != 'pull_request'");
+    const save = steps.find((step) => step.uses?.startsWith("actions/cache/save@"));
+    expect(save?.if).toContain("steps.gate-snapshot.outputs.digest != ''");
+    expect(save?.if).toContain("steps.gate-cache.outputs.cache-matched-key !=");
+    expect(save?.with?.key).toBe("${{ steps.gate-image.outputs.scope }}-${{ steps.gate-snapshot.outputs.digest }}");
+    expect(steps.filter((step) => step.uses?.startsWith("actions/cache@")).map((step) => step.name)).toEqual([
+      "Cache Playwright browsers",
+    ]);
   });
 });

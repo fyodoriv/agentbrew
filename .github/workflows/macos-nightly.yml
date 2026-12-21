@@ -4,7 +4,10 @@ name: macOS nightly
 # slots across every repo, so no pull_request, push or merge_group job uses
 # one (src/docs/ci-workflows.test.ts fails if one does). On a pull request,
 # macOS coverage is the local gate on the owner's Mac. This workflow is never
-# a required check. See docs/ci.md.
+# a required check. GitHub Free runs at most 5 macOS jobs at once for the
+# whole account, so this repo holds at most 2 (one here, one release build)
+# and starts at 05:xx UTC; careerbrew uses 07:xx and dotfiles 09:xx. See
+# docs/ci.md.
 #
 # Safety: no secrets, read-only token, steps never print the environment.
 
@@ -118,6 +121,7 @@ jobs:
         with:
           name: gate-log-macos-latest-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/gate-trace.tsv
+          if-no-files-found: error
 
   timeout-probe:
     name: verify timeout probe (macos-latest)
@@ -134,7 +138,10 @@ jobs:
     # (revamp/tests/stories.bats) reads this Mac and GitHub, so it stays
     # local (bash revamp/run.sh).
     name: Revamp negative controls
-    if: ${{ !inputs.gate_timeout_probe }}
+    # After verify, pass or fail, so the nightly holds one of the account's
+    # 5 macOS slots at a time (#2233).
+    needs: verify
+    if: ${{ !cancelled() && !inputs.gate_timeout_probe }}
     runs-on: macos-latest
     timeout-minutes: 25
     steps:

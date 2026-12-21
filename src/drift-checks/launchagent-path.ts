@@ -1,8 +1,10 @@
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
-import { MEMORY_AGENT_LABEL } from "../memory/launchagent.js";
+import { MEMORY_MAINTENANCE_TRACE_ENV } from "../memory/constants.js";
+import { MEMORY_AGENT_LABEL, MEMORY_MAINTAIN_LABEL } from "../memory/launchagent.js";
 import { autoRepairOptedOut } from "../settings.js";
 import { loadState } from "../state.js";
+import { LEGACY_QUOTA_PLIST } from "../sync/quota-schedule.js";
 import { queuedRepairCommand } from "../sync/scheduled-repair-command.js";
 import {
   LAUNCHAGENT_LANG,
@@ -98,13 +100,13 @@ export function ensurePlistLocale(plistContent: string): string {
   );
 }
 
-/** List installed com.agentbrew.* plist paths on disk (macOS only). */
+/** List installed plists eligible for environment repair (macOS only). */
 export function listAgentbrewLaunchAgentPlists(): string[] {
   if (process.platform !== "darwin") return [];
   const dir = expandHome("~/Library/LaunchAgents");
   if (!existsSync(dir)) return [];
   return readdirSync(dir)
-    .filter((name) => name.startsWith(AGENTBREW_LA_PREFIX) && name.endsWith(".plist"))
+    .filter((name) => name.startsWith(AGENTBREW_LA_PREFIX) && name.endsWith(".plist") && name !== LEGACY_QUOTA_PLIST)
     .map((name) => join(dir, name));
 }
 
@@ -137,6 +139,24 @@ function checkPlistNodeDrift(plistPath: string, content: string): DriftItem[] {
   const stable = resolveSchedulerNode({ execPath: program, env: {} });
   if (stable === program) return [];
   return drift(`${plistPath}: runs ${program}, which a Node upgrade deletes; use ${stable} — run ${fix}`);
+}
+
+/**
+ * The nightly memory job writes stage markers only when its plist sets the
+ * trace (#1089). A plist written before the trace existed stays silent until
+ * `agentbrew memory fix` rewrites it, so a killed run cannot show its last step.
+ */
+function checkMaintainTraceDrift(plistPath: string, content: string): DriftItem[] {
+  if (basename(plistPath) !== `${MEMORY_MAINTAIN_LABEL}.plist`) return [];
+  const trace = new RegExp(`<key>${MEMORY_MAINTENANCE_TRACE_ENV}</key>\\s*<string>1</string>`, "u");
+  if (trace.test(content)) return [];
+  return [
+    {
+      agent: "launchagent",
+      type: "memory-launchagent",
+      detail: `${plistPath}: no stage trace, so a killed run cannot show its last step — run agentbrew memory fix`,
+    },
+  ];
 }
 
 function checkRepairQueueDrift(plistPath: string, content: string, home: string): DriftItem[] {
@@ -200,6 +220,7 @@ export function checkLaunchAgentPathDrift(): DriftItem[] {
     }
 
     items.push(...checkPlistNodeDrift(plistPath, content));
+    items.push(...checkMaintainTraceDrift(plistPath, content));
 
     if (!plistHasLocale(content)) {
       items.push({

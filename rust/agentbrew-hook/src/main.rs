@@ -1,19 +1,27 @@
 //! agentbrew-hook: one native entry point for agentbrew's agent hooks.
 //!
-//! `agentbrew-hook run <id>` replaces itself with `bash <scripts-dir>/<id>.sh`.
-//! The hook script inherits stdin, stdout, stderr and the environment, so it
-//! reads the same hook event and gives the same verdict as a direct call.
+//! `agentbrew-hook run <id>` first asks the hook's native front (`fronts.rs`)
+//! for a verdict. A front gives only the allow and bypass verdicts that need
+//! no child process. For every other event the binary replaces itself with
+//! `bash <scripts-dir>/<id>.sh`. The script gets the same stdin, stdout,
+//! stderr and environment, so it gives the same verdict as a direct call.
 //! `agentbrew-hook bench --fixtures` times every hook on a fixture event.
-//! Contract: docs/hook-protocol.md "Native entry point".
+//! Contract: docs/hook-protocol.md "Native entry point" and "Native fronts".
 
 mod bench;
+mod fronts;
+mod json;
+mod native;
+mod pins;
 
 use std::env;
 use std::ffi::{OsStr, OsString};
-use std::io::{self, Write};
-use std::os::unix::process::CommandExt;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Seek, Write};
+use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
+use std::process::{Command, ExitCode, Stdio};
 
 /// The release job sets AGENTBREW_HOOK_VERSION to the release tag's version.
 const VERSION: &str = match option_env!("AGENTBREW_HOOK_VERSION") {
@@ -30,20 +38,31 @@ const DEFAULT_SCRIPTS_DIR: [&str; 3] = [".claude", "codeassist", "hooks-scripts"
 // Exit 2 means "block" to an agent, so this binary never uses it for its own errors.
 const EXIT_USAGE: u8 = 64;
 const EXIT_NOT_FOUND: u8 = 127;
+/// `bench --max-load` on a busy machine: try again later (EX_TEMPFAIL).
+const EXIT_BUSY: u8 = 75;
 
 const USAGE: &str = "\
 agentbrew-hook: one native entry point for agentbrew's agent hooks
 
 Usage:
-  agentbrew-hook run <id>    Run the hook script <id>.sh on the hook event from stdin.
-                             Its output and exit code are the hook's own.
-  agentbrew-hook bench [--fixtures] [--json] [--runs <n>]
-                             Time every hook on a fixture event, bash start
-                             included, and print the median (default 5 runs each).
+  agentbrew-hook run <id>    Run the hook <id> on the hook event from stdin. The
+                             binary gives a cheap allow or bypass verdict itself;
+                             for every other event it runs the script <id>.sh.
+                             The output and exit code are the hook's own.
+  agentbrew-hook run-dotfiles <id>
+                             Execute ~/.config/dotfiles/hooks/<id>.sh directly
+                             with its own interpreter.
+  agentbrew-hook bench [--fixtures] [--json] [--runs <n>] [--max-load <n>]
+                             Time every hook on a fixture event and print the
+                             median (default 5 runs each) and the load average.
+                             --max-load refuses to run, with exit 75, when the
+                             1-minute load average is above <n>.
   agentbrew-hook --version   Print the version.
   agentbrew-hook --help      Print this help.
 
 Scripts folder: $AGENTBREW_HOOK_SCRIPTS_DIR, else ~/.claude/codeassist/hooks-scripts.
+AGENTBREW_HOOK_NATIVE=0 always runs the script. AGENTBREW_HOOK_NATIVE=only never
+runs it: an event that needs the script exits 75.
 Exit codes: the hook's own; 64 for a usage error; 127 when the script or bash is missing
 (for bench: when no hook script is deployed).
 ";
@@ -53,6 +72,7 @@ enum Action {
     Help,
     Version,
     Run(String),
+    RunDotfiles(String),
     Bench(bench::Options),
 }
 
@@ -63,6 +83,8 @@ fn parse_args(args: &[OsString]) -> Result<Action, String> {
         ["--help" | "-h"] => Ok(Action::Help),
         ["--version" | "-V"] => Ok(Action::Version),
         ["run", id] if is_hook_id(id) => Ok(Action::Run((*id).to_string())),
+        ["run-dotfiles", id] if is_hook_id(id) => Ok(Action::RunDotfiles((*id).to_string())),
+        ["run-dotfiles", ..] => Err("run-dotfiles takes one hook id".to_string()),
         ["run", id] => Err(format!("not a hook id: {id:?}")),
         ["run", ..] => Err("run takes one hook id".to_string()),
         ["bench", flags @ ..] => parse_bench(flags).map(Action::Bench),
@@ -73,7 +95,7 @@ fn parse_args(args: &[OsString]) -> Result<Action, String> {
 
 /// `--fixtures` names the only input today, the built-in fixture events.
 fn parse_bench(flags: &[&str]) -> Result<bench::Options, String> {
-    let mut options = bench::Options { json: false, runs: bench::DEFAULT_RUNS };
+    let mut options = bench::Options { json: false, runs: bench::DEFAULT_RUNS, max_load: None };
     let mut rest = flags.iter();
     while let Some(flag) = rest.next() {
         match *flag {
@@ -86,6 +108,15 @@ fn parse_bench(flags: &[&str]) -> Result<bench::Options, String> {
                     .ok()
                     .filter(|n| (1..=bench::MAX_RUNS).contains(n))
                     .ok_or_else(|| format!("--runs takes 1 to {}, not {n:?}", bench::MAX_RUNS))?;
+            }
+            "--max-load" => {
+                let n = rest.next().ok_or("--max-load takes a number")?;
+                let max = n
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|n| n.is_finite() && *n > 0.0)
+                    .ok_or_else(|| format!("--max-load takes a number above 0, not {n:?}"))?;
+                options.max_load = Some(max);
             }
             other => return Err(format!("unknown bench flag: {other:?}")),
         }
@@ -126,6 +157,20 @@ fn env_scripts_dir() -> Result<PathBuf, ExitCode> {
         .ok_or_else(|| fail(EXIT_NOT_FOUND, &format!("HOME is not set; set {SCRIPTS_DIR_ENV}")))
 }
 
+/// Dotfiles hooks choose their interpreter by shebang. Never use a deployed
+/// script or a native front with the same ID.
+fn run_dotfiles(id: &str) -> ExitCode {
+    if env::var_os(native::MODE_ENV).as_deref() == Some(OsStr::new("only")) {
+        return ExitCode::from(native::EXIT_UNDECIDED);
+    }
+    let Some(home) = env::var_os("HOME").map(PathBuf::from).filter(|path| path.is_absolute()) else {
+        return fail(EXIT_NOT_FOUND, "run-dotfiles needs an absolute HOME");
+    };
+    let script = script_path(&home.join(".config/dotfiles/hooks"), id);
+    let error = Command::new(&script).exec();
+    fail(EXIT_NOT_FOUND, &format!("cannot start {}: {error}", script.display()))
+}
+
 fn run(id: &str) -> ExitCode {
     let dir = match env_scripts_dir() {
         Ok(dir) => dir,
@@ -138,9 +183,93 @@ fn run(id: &str) -> ExitCode {
             &format!("no hook script {}; run `agentbrew sync` to deploy it", script.display()),
         );
     }
+    let mode = env::var_os(native::MODE_ENV);
+    let mode = mode.as_deref().and_then(OsStr::to_str).unwrap_or("");
+    let mut read = None;
+    if mode != "0" {
+        if let Some(front) = fronts::find(id) {
+            match native::attempt(front, &script) {
+                native::Attempt::Exit(code) => return ExitCode::from(code),
+                native::Attempt::Fallback(stdin) => read = stdin,
+            }
+        }
+        if mode == "only" {
+            return ExitCode::from(native::EXIT_UNDECIDED);
+        }
+    }
+    start_script(&script, read)
+}
+
+/// Runs the hook script. `read` is the stdin that a front has taken; the
+/// script gets it again.
+fn start_script(script: &Path, read: Option<Vec<u8>>) -> ExitCode {
+    let mut bash = Command::new("bash");
+    bash.arg(script);
+    match read {
+        None => {}
+        Some(input) if input.is_empty() => {
+            bash.stdin(Stdio::null());
+        }
+        Some(input) => match replay_file(&input) {
+            Ok(file) => {
+                bash.stdin(Stdio::from(file));
+            }
+            Err(_) => return pipe_script(bash, script, &input),
+        },
+    }
     // exec returns only when it fails: on success bash takes over this process.
-    let error = Command::new("bash").arg(&script).exec();
+    let error = bash.exec();
     fail(EXIT_NOT_FOUND, &format!("cannot start bash for {}: {error}", script.display()))
+}
+
+/// The hook event in a file that has no name any more, open at its start. A
+/// file keeps `exec`: no process stays between the agent and the script.
+fn replay_file(input: &[u8]) -> io::Result<File> {
+    let dir = env::temp_dir();
+    let mut last = io::Error::other("no attempt");
+    for attempt in 0..4u32 {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.subsec_nanos());
+        let path = dir.join(format!("agentbrew-hook-{}-{nanos}-{attempt}", std::process::id()));
+        // `create_new` refuses a path that exists, a symlink included.
+        match OpenOptions::new().read(true).write(true).create_new(true).mode(0o600).open(&path) {
+            Ok(mut file) => {
+                let removed = fs::remove_file(&path);
+                file.write_all(input)?;
+                file.rewind()?;
+                removed?;
+                return Ok(file);
+            }
+            Err(error) => last = error,
+        }
+    }
+    Err(last)
+}
+
+/// The slow way, for a machine with no usable temp folder: stay as the
+/// parent, write the event to a pipe and pass the script's exit code on.
+fn pipe_script(mut bash: Command, script: &Path, input: &[u8]) -> ExitCode {
+    let mut child = match bash.stdin(Stdio::piped()).spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            return fail(EXIT_NOT_FOUND, &format!("cannot start bash for {}: {error}", script.display()))
+        }
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        // A script that stops reading early is not an error.
+        let _ = stdin.write_all(input);
+    }
+    match child.wait() {
+        Ok(status) => ExitCode::from(exit_byte(status.code(), status.signal())),
+        Err(error) => fail(EXIT_NOT_FOUND, &format!("cannot wait for {}: {error}", script.display())),
+    }
+}
+
+/// The exit code a shell reports: the code, or 128 plus the signal.
+fn exit_byte(code: Option<i32>, signal: Option<i32>) -> u8 {
+    let value = code.unwrap_or_else(|| 128 + signal.unwrap_or(0));
+    u8::try_from(value & 0xff).unwrap_or(1)
 }
 
 fn run_bench(options: &bench::Options) -> ExitCode {
@@ -152,7 +281,11 @@ fn run_bench(options: &bench::Options) -> ExitCode {
         Ok(exe) => exe,
         Err(error) => return fail(EXIT_NOT_FOUND, &format!("cannot find this binary: {error}")),
     };
-    let report = match bench::run_bench(&exe, &dir, bench::manifest_hooks(), options.runs) {
+    let load = bench::load_average();
+    if let Err(problem) = bench::load_guard(load, options.max_load) {
+        return fail(EXIT_BUSY, &problem);
+    }
+    let report = match bench::run_bench(&exe, &dir, bench::manifest_hooks(), options.runs, load) {
         Ok(report) => report,
         Err(error) => return fail(EXIT_NOT_FOUND, &format!("bench failed: {error}")),
     };
@@ -179,6 +312,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Ok(Action::Run(id)) => run(&id),
+        Ok(Action::RunDotfiles(id)) => run_dotfiles(&id),
         Ok(Action::Bench(options)) => run_bench(&options),
         Err(problem) => {
             let _ = writeln!(io::stderr(), "agentbrew-hook: {problem}\n\n{USAGE}");
@@ -209,12 +343,16 @@ mod tests {
 
     #[test]
     fn parses_bench_flags() {
-        let default = bench::Options { json: false, runs: bench::DEFAULT_RUNS };
+        let default = bench::Options { json: false, runs: bench::DEFAULT_RUNS, max_load: None };
         assert_eq!(parse_args(&args(&["bench"])), Ok(Action::Bench(default.clone())));
         assert_eq!(parse_args(&args(&["bench", "--fixtures"])), Ok(Action::Bench(default)));
         assert_eq!(
             parse_args(&args(&["bench", "--fixtures", "--json", "--runs", "9"])),
-            Ok(Action::Bench(bench::Options { json: true, runs: 9 }))
+            Ok(Action::Bench(bench::Options { json: true, runs: 9, max_load: None }))
+        );
+        assert_eq!(
+            parse_args(&args(&["bench", "--max-load", "4"])),
+            Ok(Action::Bench(bench::Options { json: false, runs: bench::DEFAULT_RUNS, max_load: Some(4.0) }))
         );
     }
 
@@ -227,6 +365,11 @@ mod tests {
         assert!(parse_args(&args(&["bench", "--runs", "0"])).is_err());
         assert!(parse_args(&args(&["bench", "--runs", "x"])).is_err());
         assert!(parse_args(&args(&["bench", "--slow"])).is_err());
+        assert!(parse_args(&args(&["bench", "--max-load"])).is_err());
+        assert!(parse_args(&args(&["bench", "--max-load", "0"])).is_err());
+        assert!(parse_args(&args(&["bench", "--max-load", "-1"])).is_err());
+        assert!(parse_args(&args(&["bench", "--max-load", "inf"])).is_err());
+        assert!(parse_args(&args(&["bench", "--max-load", "x"])).is_err());
         assert!(parse_args(&args(&["--version", "extra"])).is_err());
     }
 

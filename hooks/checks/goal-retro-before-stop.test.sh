@@ -52,6 +52,17 @@ expect "counter removed on success" 0 "$(has s1.stopblocks)"
 expect "retro kept for review" 1 "$(has s1.retro.md)"
 expect "a later Stop with the same retro still allows" 0 "$(run s1)"
 expect "contract still kept after a second passing Stop" 1 "$(has s1.contract.md)"
+# Issue #1991: negative wording can describe the case the update covers.
+touch "$RUN_GOAL_STATE_DIR/description.contract.md"
+for update in 'PR #1890 adds the case where a judge did not report' \
+  'https://github.com/example/project/pull/1890 handles skipped checks' \
+  'commit 1fcff84 prevents duplicate reports'; do
+  printf -- '- write-changelog: fixed, commit 4a0ac04\n- run-goal: %s\n' "$update" >"$RUN_GOAL_STATE_DIR/description.retro.md"
+  expect "allow update: $update" 0 "$(run description)"
+done
+touch "$RUN_GOAL_STATE_DIR/skipped.contract.md"
+printf -- '- write-changelog: fixed, commit 4a0ac04\n- run-goal: did not update, PR #1890 already covers it\n' >"$RUN_GOAL_STATE_DIR/skipped.retro.md"
+expect "a skipped update citing an earlier PR blocks" 2 "$(run skipped)"
 touch "$RUN_GOAL_STATE_DIR/issueurl.contract.md"
 printf -- '- write-changelog: fixed, commit 4a0ac04\n- run-goal: new eval, https://github.com/example/project/issues/123\n' >"$RUN_GOAL_STATE_DIR/issueurl.retro.md"
 expect "numeric issue URL allows" 0 "$(run issueurl)"
@@ -379,6 +390,78 @@ touch "$RUN_GOAL_STATE_DIR/close6.contract.md"
 for _ in 1 2 3; do run close6 >/dev/null; done
 printf -- '%b' "${SKILLS_OK}Goal result: met\n" >"$RUN_GOAL_STATE_DIR/close6.retro.md"
 expect "closeout gives up after three blocks like the skills check" 0 "$(run close6)"
+TX="$TX_SAVE"
+
+# Issue #2120: the host ends a native goal with a goal_status row (met or
+# failed). Skills first used after that row belong to follow-up turns.
+TX_SAVE="$TX"
+skill_row() { jq -cn --arg s "$2" '{type:"assistant",message:{content:[{type:"tool_use",name:"Skill",input:{skill:$s}}]}}' >>"$1"; }
+goal_row() { jq -cn --arg a "$2" '{type:"user",message:{content:("<command-name>/goal</command-name>\n<command-args>" + $a + "</command-args>")}}' >>"$1"; }
+status_row() { # transcript, met|failed|open
+  jq -cn --arg k "$2" '{type:"attachment",attachment:({type:"goal_status",condition:"ship v2"}
+    + (if $k == "met" then {met:true,reason:"done"} elif $k == "failed" then {met:false,failed:true,reason:"gave up"}
+       else {met:false,sentinel:true} end))}' >>"$1"
+}
+ended_tx() { # name, end row kind; prints the transcript path
+  local t="$ROOT/$1.jsonl"
+  : >"$t"
+  goal_row "$t" "ship v2"
+  skill_row "$t" run-goal
+  skill_row "$t" write-changelog
+  status_row "$t" "$2"
+  skill_row "$t" later-skill
+  echo "$t"
+}
+END_OK='- write-changelog: fixed, commit 4a0ac04\n- run-goal: new eval, PR #130\nGoal result: met\nAccomplished: A\nWhy useful: B\nNext task: C\n'
+touch "$RUN_GOAL_STATE_DIR/gend.contract.md"
+printf -- '%b' "$END_OK" >"$RUN_GOAL_STATE_DIR/gend.retro.md"
+TX="$(ended_tx gend met)"
+expect "a skill first used after a met goal_status row needs no retro line" 0 "$(run gend)"
+touch "$RUN_GOAL_STATE_DIR/gfail.contract.md"
+printf -- '%b' "$END_OK" >"$RUN_GOAL_STATE_DIR/gfail.retro.md"
+TX="$(ended_tx gfail failed)"
+expect "a skill first used after a failed goal_status row needs no retro line" 0 "$(run gfail)"
+touch "$RUN_GOAL_STATE_DIR/gbefore.contract.md"
+printf -- '%b' '- run-goal: new eval, PR #130\nGoal result: met\nAccomplished: A\nWhy useful: B\nNext task: C\n' >"$RUN_GOAL_STATE_DIR/gbefore.retro.md"
+TX="$(ended_tx gbefore met)"
+expect "a skill used before the end row still needs its retro line" 2 "$(run gbefore)"
+touch "$RUN_GOAL_STATE_DIR/gopen.contract.md"
+printf -- '%b' "$END_OK" >"$RUN_GOAL_STATE_DIR/gopen.retro.md"
+TX="$(ended_tx gopen open)"
+expect "a goal_status row that is neither met nor failed does not end the goal" 2 "$(run gopen)"
+touch "$RUN_GOAL_STATE_DIR/gnew.contract.md"
+printf -- '%b' "$END_OK" >"$RUN_GOAL_STATE_DIR/gnew.retro.md"
+TX="$(ended_tx gnew met)"
+goal_row "$TX" $'\t ship v3 \n'
+skill_row "$TX" newer-skill
+expect "a new /goal with padded arguments gates skills again" 2 "$(run gnew)"
+touch "$RUN_GOAL_STATE_DIR/gclear.contract.md"
+printf -- '%b' "$END_OK" >"$RUN_GOAL_STATE_DIR/gclear.retro.md"
+TX="$(ended_tx gclear met)"
+goal_row "$TX" $'\t ClEaR \n'
+expect "a padded /goal clear leaves the end row in effect" 0 "$(run gclear)"
+TX="$TX_SAVE"
+
+# Issue #1992: only the label can supply evidence for a used skill.
+TX="$ROOT/labels.jsonl"
+skill_row "$TX" run-goal
+skill_row "$TX" review
+touch "$RUN_GOAL_STATE_DIR/labels.contract.md"
+retro="$RUN_GOAL_STATE_DIR/labels.retro.md"
+printf -- '- run-goal: PR #130\n- review-pr: PR #1891\n' >"$retro"
+expect "review-pr cannot cover review" 2 "$(run labels)"
+printf -- '- run-goal: added review: PR #130\n' >"$retro"
+expect "a mention in another update cannot cover review" 2 "$(run labels)"
+printf -- '- review: PR #1891' >>"$retro"
+expect "an exact review entry allows" 0 "$(run labels)"
+printf -- 'run-goal: PR #130\n* `review`: PR #1891\n' >"$retro"
+expect "plain and Markdown skill labels allow" 0 "$(run labels)"
+
+TX="$ROOT/implicit.jsonl"
+skill_row "$TX" run-goal-helper
+touch "$RUN_GOAL_STATE_DIR/implicit.contract.md"
+printf -- '- run-goal-helper: PR #130\n' >"$RUN_GOAL_STATE_DIR/implicit.retro.md"
+expect "run-goal-helper cannot replace the required run-goal" 2 "$(run implicit)"
 TX="$TX_SAVE"
 
 echo "goal-retro-before-stop.test.sh: $PASS passed, $FAIL failed"

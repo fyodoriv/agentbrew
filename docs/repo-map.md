@@ -74,7 +74,8 @@ agentbrew state                     sync engine                     target
 ───────────────                     ───────────                     ──────
 state.yaml (mcpServers)          →  mcp-sync.ts                  →  Native MCP writes for `AGENTBREW_ONLY_MCP_AGENTS`
                                                                       (paths pinned in src/sync/mcp-sync-carveout-matrix.test.ts,
-                                                                      e.g. ~/.kiro/settings/mcp.json,
+                                                                      e.g. ~/.openhands/mcp.json, ~/.kimi-code/mcp.json,
+                                                                      ~/.kiro/settings/mcp.json,
                                                                       ~/.config/opencode/opencode.json); intersection clients
                                                                       in `MCP_INTERSECTION_AGENTS` delegate to `mcpm install` +
                                                                       `mcpm client edit` via mcp-delegate.ts. The bridge is
@@ -84,6 +85,8 @@ state.yaml (mcpServers)          →  mcp-sync.ts                  →  Native M
                                                                       `mcpPermissionsConfig` also writes permissions.allow
                                                                       for Claude Code. Pruning uses managedMcpServers
                                                                       from the manifest to preserve untracked grants.
+                                                                      Post-sync endpoint and mcpm cleanup also use
+                                                                      managedMcpServers and honor `--no-prune`.
 shared-rules.md                  →  rules-sync.ts                →  Native writes for `AGENTBREW_ONLY_RULES_AGENTS` (paths in
                                                                       src/sync/rules-sync-carveout-matrix.test.ts); agents in
                                                                       `CANARY_DELEGATED_AGENTS` go through `ai-rules generate`
@@ -95,11 +98,11 @@ shared-rules.md                  →  rules-sync.ts                →  Native w
 installed skills + opt-in dirs  →  skills-sync.ts               →  ~/.*/skills/* (symlinks — agents with readsFrom are skipped)
 ~/.config/agentbrew/agents/      →  agents-sync.ts               →  ~/.claude/agents/*.md, ~/.codex/agents/*.md, etc.
 templates/AGENTS.md              →  instructions-sync.ts         →  ~/.claude/CLAUDE.md, ~/.augment/guidelines.md, etc.
-  (aider: aider-read.ts)                                             ~/.aider.conf.yml read: (adds AGENTS.md only)
+  (aider: aider-read.ts)                                             ~/.aider.conf.yml read: (adds AGENTS.md + aiderReadSkills)
 templates/scripts/* +            →  helper-scripts.ts            →  ~/.config/agentbrew/scripts/* (only missing or
   scripts/check-pr-vision-trace.mjs                                   agentbrew-written files)
 Agentfile hooks                  →  hooks-sync.ts                →  ~/.claude/settings.json (hooks key)
-  (hooks/native-entry.ts)                                             deployed scripts run through agentbrew-hook
+  (hooks/native-entry.ts)                                             deployed scripts and direct dotfiles hooks use agentbrew-hook when supported
                                                                       when the binary is on PATH (Claude Code only)
 agent-perf.mjs statusline        →  statusline-sync.ts           →  ~/.claude/settings.json (statusLine; only absent or
   (called from hooks-sync.ts)                                         agentbrew-written values)
@@ -112,6 +115,10 @@ Orca app-support folder          →  sandbox-sync.ts              →  ~/.claud
 These modules write `~/.claude/settings.json` through `src/core/json-text-edit.ts`.
 It edits only the values that changed, so the person's own text keeps its exact bytes
 (escapes such as `\u000a`, one-line arrays, CRLF line ends).
+
+If a hook settings write fails, `agentbrew sync` records an error that names the
+file and exits with code 1. Other hook targets can still sync. The failed target
+keeps its previous managed hook keys and IDs so a retry can remove stale hooks.
 
 ### Deterministic hooks
 
@@ -166,9 +173,13 @@ Then run `agentbrew sync`. The source repo owns the skill files — agentbrew ju
 | `~/.gemini/` | **agentbrew** | commands/ |
 | `~/.copilot/` | **agentbrew** | skills/, AGENTS.md |
 | `~/Library/.../Claude/` | **agentbrew** | claude_desktop_config.json (mcpServers key only; Cowork reads rules/commands/agents from `~/.claude/`) |
-| `~/Library/.../Code/User/` | **agentbrew** | settings.json (mcpServers key only) |
+| `~/Library/Application Support/Code/User/mcp.json` (macOS), `~/.config/Code/User/mcp.json` (Linux) | **agentbrew** | MCP servers for the default VS Code profile under `servers` |
 | `~/Library/.../TeamDesktopApp/` | **agentbrew** | skills/, mcp-config.json |
 | `~/.config/agentbrew/` | **agentbrew** | state.yaml, shared rules, commands, backups, manifest |
+
+Agentbrew sync leaves VS Code's `settings.json` untouched. In VS Code, open
+**Chat: Open Customizations** and select **MCP Servers** to see the synced
+servers. [VS Code MCP configuration](https://code.visualstudio.com/docs/agents/reference/mcp-configuration#editor-forwarding-to-copilot)
 
 **Rule**: Never have both repos write to the same target path.
 
@@ -199,7 +210,9 @@ use formats other than Codex TOML. Rules update the managed section in
 
 Commands deploy as explicit native `agentbrew-command-<name>` skills under
 `~/.codex/skills/`; legacy clients also get `~/.codex/prompts/*.md`. The prompt transform keeps `description`, `argument-hint`, `$ARGUMENTS`,
-and positional placeholders. It removes Claude-only frontmatter. Codex custom
+and positional placeholders. It removes Claude-only frontmatter. A command whose
+frontmatter is not valid YAML is skipped for Codex only: the other commands and
+agents sync, and `sync` ends with an error that names the file. Codex custom
 agents deploy to `~/.codex/agents/*.toml`, with `name`, `description`, and
 `developer_instructions`. Model and tool frontmatter are not portable; the
 agent inherits Codex's model and permissions.

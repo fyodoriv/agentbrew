@@ -10,7 +10,7 @@ import type {
   ModelConfig,
   SkillFeature,
 } from "../types.js";
-import { vscodeExtConfigPath, vscodeSettingsPath } from "../utils.js";
+import { vscodeExtConfigPath, vscodeMcpConfigPath } from "../utils.js";
 import { errorMessage } from "./errors.js";
 import { resolveTransform } from "./transforms.js";
 
@@ -26,7 +26,7 @@ interface AgentYamlEntry {
   mcpFormat?: "json" | "yaml" | "toml" | "opencode" | (string & {});
   mcpPermissionsConfig?: McpPermissionsConfig;
   mcpConfigVscodeExt?: { extensionId: string; filename: string };
-  mcpConfigVscodeSettings?: boolean;
+  mcpConfigVscodeMcp?: boolean;
   rulesFile?: string;
   commandsDir?: string;
   agentsDir?: string;
@@ -116,8 +116,8 @@ function resolveMcpConfigPath(entry: AgentYamlEntry): string | undefined {
   if (entry.mcpConfigVscodeExt) {
     return vscodeExtConfigPath(entry.mcpConfigVscodeExt.extensionId, entry.mcpConfigVscodeExt.filename);
   }
-  if (entry.mcpConfigVscodeSettings) {
-    return vscodeSettingsPath();
+  if (entry.mcpConfigVscodeMcp) {
+    return vscodeMcpConfigPath();
   }
   return maybeResolve(entry.mcpConfig);
 }

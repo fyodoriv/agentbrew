@@ -5,6 +5,8 @@
 # - A code diff (src/, scripts/, real-e2e/, templates/) also runs the
 #   typecheck and Biome when source files changed, and `vitest related` on the
 #   changed source files, instead of the whole suite.
+# - A diff that touches src/**/*.test.ts also runs the inline Vitest timeout
+#   check (scripts/check-vitest-timeouts.mjs) against the base ref.
 # - A change to the build or test setup (package files, tsconfig, vitest or
 #   Biome config) runs the full `npm run verify`.
 #
@@ -184,6 +186,10 @@ step node scripts/lint-tasks-stability.mjs TASKS.md
 step node scripts/check-rule-8-pattern-conformance.mjs
 step node scripts/check-rule-16-defaults.mjs
 step bash scripts/lint-repo-artifacts.sh
+# The full gate rejects a new inline Vitest timeout in its first minutes.
+if has '^src/.*\.test\.ts$'; then
+  step node scripts/check-vitest-timeouts.mjs "$base_ref"
+fi
 
 # Typecheck and Biome only when source files changed (tsc covers deletions).
 if has '^(src|scripts|real-e2e)/.*\.(ts|tsx|mts|cts)$'; then

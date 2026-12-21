@@ -1,7 +1,7 @@
 #!/bin/bash
 # Test fixture for checks/a-pr-is-not-ready.sh
 #
-# Stop-event hook: when the turn ran `gh pr create/ready/merge`, block the
+# Stop-event hook: when the session ran `gh pr create/ready/merge/edit`, block the
 # Stop if the PR has failing CI or is BEHIND/DIRTY. Reads the transcript
 # JSONL; queries `gh pr view`. Tests mock `gh`/`timeout` via a temp PATH so
 # the block/allow paths are deterministic without network.
@@ -32,7 +32,12 @@ mkdir -p "$TMP/bin"
 cat > "$TMP/bin/gh" <<'EOF'
 #!/bin/bash
 printf '%s\n' "$*" >> "${MOCK_GH_ARGS:-/dev/null}"
-printf '%s' "${MOCK_GH_OUTPUT:-}"
+[ -z "${MOCK_GH_SLEEP:-}" ] || exec sleep "$MOCK_GH_SLEEP"
+if [[ "$*" == "pr view 10 --repo octo/repo --json "* ]]; then
+  printf '%s' '{"state":"MERGED"}'
+else
+  printf '%s' "${MOCK_GH_OUTPUT:-}"
+fi
 EOF
 cat > "$TMP/bin/timeout" <<'EOF'
 #!/bin/bash
@@ -65,6 +70,81 @@ assert_exit_code "Test 3 (no gh pr activity → bypass)" 0 "$(run_plain "$(stop_
 
 # Test 4: Stop + `gh pr create` only (no PR number to verify) → warn (exit 0)
 assert_exit_code "Test 4 (pr create, no number → warn)" 0 "$(run_plain "$(stop_input "$T_CREATE")")"
+
+red='{"statusCheckRollup":[{"conclusion":"FAILURE"}]}'
+create='gh pr create --title x --body y'
+transcript="$(mk_transcript checks.jsonl "$create" 'gh pr checks 123')"
+assert_exit_code "create then checks blocks a red PR" 2 "$(run_mocked "$(stop_input "$transcript")" "$red")"
+transcript="$(mk_transcript readonly.jsonl 'gh pr checks 123')"
+assert_exit_code "checks alone stays read-only" 0 "$(run_mocked "$(stop_input "$transcript")" "$red")"
+
+transcript="$(mk_transcript uncertain.jsonl "$create && true" 'gh pr checks 123')"
+assert_exit_code "compound create cannot authorize a checks target" 0 "$(run_mocked "$(stop_input "$transcript")" "$red")"
+
+view='gh pr view 42 --repo octo/other'
+transcript="$(mk_transcript merged.jsonl "$create" 'gh pr merge 10 --squash --repo octo/repo' "$view")"
+: > "$TMP/gh.args"
+assert_exit_code "merged PR then view unrelated red PR" 0 \
+  "$(MOCK_GH_ARGS="$TMP/gh.args" run_mocked "$(stop_input "$transcript")" "$red")"
+if ! grep -q '^pr view 10 --repo octo/repo --json ' "$TMP/gh.args"; then
+  FAIL=$((FAIL + 1)); FAIL_DETAILS+=("expected status query for the merged PR")
+fi
+transcript="$(mk_transcript edit.jsonl 'gh pr edit 123 -R octo/repo --title updated')"
+assert_exit_code "edited red PR blocks" 2 "$(run_mocked "$(stop_input "$transcript")" "$red")"
+
+check_create_result() {
+  local label="$1" result="$2" expected="$3" transcript="$TMP/result.jsonl"
+  jq -c --arg command "${4:-$create}" '.message.content[0] |= (.id = "create" | .input.command = $command)' "$T_CREATE" > "$transcript"
+  jq -nc --argjson result "$result" '{message:{content:[$result]}}' >> "$transcript"
+  : > "$TMP/gh.args"
+  assert_exit_code "$label" "$expected" \
+    "$(MOCK_GH_ARGS="$TMP/gh.args" run_mocked "$(stop_input "$transcript")" "$red")"
+  if [ "$expected" = 2 ]; then
+    if grep -q '^pr view 123 --repo octo/repo --json ' "$TMP/gh.args"; then return; fi
+  elif [ ! -s "$TMP/gh.args" ]; then
+    return
+  fi
+  FAIL=$((FAIL + 1)); FAIL_DETAILS+=("$label: unexpected status query: $(cat "$TMP/gh.args")")
+}
+
+result='{"type":"tool_result","tool_use_id":"create","content":"https://github.com/octo/repo/pull/123\n"}'
+check_create_result "create URL blocks a red PR" "$result" 2
+# A later prompt and read-only commands cannot hide the created PR's failure.
+printf '%s\n' '{"type":"user","message":{"role":"user","content":"Review another PR"}}' >> "$TMP/result.jsonl"
+cat "$(mk_transcript review.jsonl "$view" 'gh pr checks 10 -R octo/repo')" >> "$TMP/result.jsonl"
+assert_exit_code "earlier red creation survives later reads" 2 \
+  "$(run_mocked "$(stop_input "$TMP/result.jsonl")" "$red")"
+
+check_create_result "create text block" "$(jq '.content = [{type:"text",text:.content}]' <<<"$result")" 2
+check_create_result "unrelated result" "$(jq '.tool_use_id = "other"' <<<"$result")" 0
+check_create_result "failed create" "$(jq '.is_error = true' <<<"$result")" 0
+check_create_result "URL in prose" "$(jq '.content = "See " + .content' <<<"$result")" 0
+check_create_result "ambiguous output" "$(jq '.content += "https://github.com/other/repo/pull/7"' <<<"$result")" 0
+check_create_result "wrong repository" "$result" 0 "$create -R other/repo"
+check_create_result "compound create" "$result" 0 "$create && echo https://github.com/octo/repo/pull/123"
+
+transcript="$TMP/pending.jsonl"
+jq -c '.message.content[0].id = "create"' "$T_CREATE" > "$transcript"
+cat "$(mk_transcript view.jsonl "$view")" >> "$transcript"
+jq -nc --argjson result "$result" '{message:{content:[$result]}}' >> "$transcript"
+: > "$TMP/gh.args"
+assert_exit_code "view preserves pending creation" 2 \
+  "$(MOCK_GH_ARGS="$TMP/gh.args" run_mocked "$(stop_input "$transcript")" "$red")"
+if ! grep -q '^pr view 123 --repo octo/repo --json ' "$TMP/gh.args"; then
+  FAIL=$((FAIL + 1)); FAIL_DETAILS+=("view replaced pending creation")
+fi
+
+# A late create result must not override a newer checks command.
+transcript="$TMP/late.jsonl"
+jq -c '.message.content[0].id = "create"' "$T_CREATE" > "$transcript"
+cat "$(mk_transcript newer.jsonl 'gh pr checks 42 -R newer/repo --watch --fail-fast')" >> "$transcript"
+jq -nc --argjson result "$result" '{message:{content:[$result]}}' >> "$transcript"
+: > "$TMP/gh.args"
+assert_exit_code "newer checks command wins" 2 \
+  "$(MOCK_GH_ARGS="$TMP/gh.args" run_mocked "$(stop_input "$transcript")" "$red")"
+if ! grep -q '^pr view 42 --repo newer/repo --json ' "$TMP/gh.args"; then
+  FAIL=$((FAIL + 1)); FAIL_DETAILS+=("late result changed the checks target")
+fi
 
 # Test 5: Stop + `gh pr ready 123` + PR has a FAILURE check → block (exit 2)
 assert_exit_code "Test 5 (failing CI → block)" 2 \
@@ -114,6 +194,36 @@ assert_exit_code "Test 10b (no --repo, failing CI, $hook_bash → block)" 2 \
   "$(env -u BASH_ENV -u ENV DOTFILES_DIR="$TMP" PATH="$TMP/bin:$PATH" \
     MOCK_GH_OUTPUT='{"statusCheckRollup":[{"conclusion":"FAILURE"}],"mergeStateStatus":"CLEAN"}' \
     bash -c "printf '%s' '$(stop_input "$T_NOREPO")' | $hook_bash '$SCRIPT' >/dev/null 2>&1; echo \$?" | tail -1)"
+
+# Test 10c: with no timeout or gtimeout on PATH (a Mac without coreutils),
+# the hook still asks gh and blocks a red PR (#2201).
+mkdir -p "$TMP/notimeout"
+IFS=: read -r -a path_dirs <<<"$PATH"
+for dir in "$TMP/bin" "${path_dirs[@]}"; do
+  [ -d "$dir" ] && ln -s "$dir"/* "$TMP/notimeout/" 2>/dev/null
+done
+rm -f "$TMP/notimeout/timeout" "$TMP/notimeout/gtimeout"
+assert_exit_code "Test 10c (no timeout binary, failing CI → block)" 2 \
+  "$(env -u BASH_ENV -u ENV DOTFILES_DIR="$TMP" PATH="$TMP/notimeout" \
+    MOCK_GH_OUTPUT='{"statusCheckRollup":[{"conclusion":"FAILURE"}],"mergeStateStatus":"CLEAN"}' \
+    "$TMP/notimeout/bash" -c "printf '%s' '$(stop_input "$T_READY")' | $hook_bash '$SCRIPT' >/dev/null 2>&1; echo \$?" | tail -1)"
+
+# Test 10d: without a timeout binary, a stalled gh still can't hang the Stop
+# hook: the fallback limit stops it and the hook only warns.
+: > "$TMP/stalled-gh.args"
+started=$SECONDS
+stalled_output="$(stop_input "$T_READY" | env -u BASH_ENV -u ENV \
+  DOTFILES_DIR="$TMP" PATH="$TMP/notimeout" MOCK_GH_SLEEP=30 MOCK_GH_ARGS="$TMP/stalled-gh.args" \
+  "$hook_bash" "$SCRIPT" 2>&1)"
+assert_exit_code "Test 10d (no timeout binary, stalled gh → warn)" 0 "$?"
+if [ $((SECONDS - started)) -lt 20 ]; then PASS=$((PASS + 1)); else
+  FAIL=$((FAIL + 1)); FAIL_DETAILS+=("Test 10d: stalled gh held the hook for $((SECONDS - started))s"); fi
+if [ "$(cat "$TMP/stalled-gh.args")" = 'pr view 123 --repo octo/repo --json state,mergeable,mergeStateStatus,statusCheckRollup' ] &&
+  [[ "$stalled_output" == *"[hook a-pr-is-not-ready WARN] Couldn't fetch PR #123 status"* ]]; then
+  PASS=$((PASS + 1))
+else
+  FAIL=$((FAIL + 1)); FAIL_DETAILS+=("Test 10d: expected one PR #123 lookup and a fetch warning")
+fi
 
 # Test 11: a merged PR is done, whatever GitHub reports as its merge state.
 assert_exit_code "Test 11 (merged PR → allow)" 0 \

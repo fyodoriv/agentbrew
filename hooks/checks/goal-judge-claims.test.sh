@@ -122,6 +122,17 @@ if [ "$missing_rc" = 2 ] && [ "$(grep -cF 'create the contract' <<<"$missing_mes
 else
   FAIL=$((FAIL + 1)); echo "  FAIL: missing contract gives no single recovery hint"
 fi
+if grep -qF '.contract.md' <<<"$missing_message" && grep -qF 'goal-contract.md' <<<"$missing_message"; then
+  PASS=$((PASS + 1))
+else
+  FAIL=$((FAIL + 1)); echo "  FAIL: missing contract hint omits where session contracts live or how to write one without /goal"
+fi
+custom_state="$(RUN_GOAL_STATE_DIR="$tc.state" bash "$PROMPT_SH" "$tc" ja 2>&1 || true)"
+if grep -qF "$tc.state/<session id>.contract.md" <<<"$custom_state"; then
+  PASS=$((PASS + 1))
+else
+  FAIL=$((FAIL + 1)); echo "  FAIL: missing contract hint ignores RUN_GOAL_STATE_DIR"
+fi
 # Goal iteration 2: a bare "reach N" score target goes; "reach N users" stays.
 tc="$(mktemp "${TMPDIR:-/tmp}/gjc.XXXXXX")"
 printf '%s\n' '1. Reach 8.0 within two rounds.' 'Reach 8 after one iteration' 'Goal: reach 9.' >"$tc"
@@ -162,18 +173,17 @@ has "only a high-severity blocker caps a rubric line" "$PROMPT_SH" "Only a high-
 has "every listed fix has a severity and a check" "$PROMPT_SH" "Every fix you list, at any score, names its severity"
 has "a later round adds deductions only for regressions" "$PROMPT_SH" "add a new deduction only for a regression or for code that changed since"
 has "an unfinished check is unverified, not a deduction" "$PROMPT_SH" "is unverified, not a deduction"
-has "a judge keeps one role for the whole goal" "$PROMPT_SH" 'basename "$CONTRACT" .contract.md | cksum'
+has "a judge keeps one role for the whole goal" "$PROMPT_SH" 'read -r OFF _ <<<"$(printf '"'"'%s\n'"'"' "$NAME" | cksum)"'
 has "judged paths are frozen at goal start" "$PROMPT_SH" 'PATHS_FILE="${CONTRACT%.contract.md}.paths"'
-has "the overseer holds judges to their promise" "$OV" "Hold each judge to its earlier Path to 8"
+has "the overseer holds judges to their promise" "$OV" "Hold each judge to its earlier Path to \$MIN"
 has "the overseer lets only a high-severity blocker cap a score" "$OV" "Only a high-severity blocker caps a score"
 has "a task-id-only notification binds to its judge" "$DIR/../lib/goal-judge-verdicts.jq" '$task2id'
 has "one low judge gets a focused re-judge" "$DIR/goal-judges-before-stop.sh" "re-judge only \$LOWID"
 has "an overseer with no tool calls cannot change a score" "$DIR/goal-judges-before-stop.sh" 'otools:-}" = 0'
 has "the guide documents rounds per goal" "$DIR/../../skill-plugins/workflow/run-goal/references/goal-judges.md" "rounds per goal"
 # The promise heading match, run on a numbered heading.
-re="$(grep -oE "/\^\[#\*_ >-\]\*[^/]*Path to 8:/" "$OV" | head -1)"
 for h in '### 5. Path to 8:' '**Path to 8:**' '## Path to 8:' '- **Path to 8:**' 'Path to 8:'; do
-  if [ -n "$re" ] && printf '%s\n' "$h" | awk "$re {f=1} END {exit !f}"; then PASS=$((PASS + 1)); else FAIL=$((FAIL + 1)); echo "  FAIL: promise heading '$h' is not matched"; fi
+  if [ -n "$(printf '%s\n' "$h" | awk -v min=8 -f "$DIR/../lib/goal-judge-path.awk")" ]; then PASS=$((PASS + 1)); else FAIL=$((FAIL + 1)); echo "  FAIL: promise heading '$h' is not matched"; fi
 done
 # After an edit, the judge and overseer keep the frozen path and append the
 # added one, in one list (#1719).

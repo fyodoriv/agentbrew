@@ -13,6 +13,11 @@ mkdir -p "$ROOT/bin"
 cat >"$ROOT/bin/gh" <<'FAKE'
 #!/bin/bash
 echo "$*" >>"$FIX/calls"
+if [ -f "$FIX/error-1" ]; then
+  n=$(($(cat "$FIX/attempt" 2>/dev/null || echo 0) + 1))
+  echo "$n" >"$FIX/attempt"
+  if [ -s "$FIX/error-$n" ]; then cat "$FIX/error-$n" >&2; exit 1; fi
+fi
 # FAKE_GH_FAIL makes every call fail with that stderr line (a TLS error, say).
 [ -n "${FAKE_GH_FAIL:-}" ] && { echo "$FAKE_GH_FAIL" >&2; exit 1; }
 # $FIX/snap-fail makes only the jobs or checks reads fail, with its text on stderr.
@@ -52,7 +57,11 @@ case "$*" in
   *) echo "fake gh: unexpected $*" >&2; exit 1 ;;
 esac
 FAKE
-chmod +x "$ROOT/bin/gh"
+cat >"$ROOT/bin/sleep" <<'FAKE'
+#!/bin/bash
+echo "$1" >>"$FIX/sleeps"
+FAKE
+chmod +x "$ROOT/bin/gh" "$ROOT/bin/sleep"
 
 job() { # name status conclusion id
   printf '{"name":"%s","status":"%s","conclusion":"%s","databaseId":%s,"url":"https://github.com/o/r/actions/runs/1234567/job/%s"}' "$1" "$2" "$3" "$4" "$4"
@@ -84,6 +93,20 @@ run_case() { # label expected-exit want-text... -- args...
   if grep -q 'cancel' "$FIX/calls" 2>/dev/null; then echo "FAIL $label: the watcher cancelled the run"; FAIL=1; fi
 }
 fresh() { FIX="$ROOT/$1"; mkdir -p "$FIX"; }
+
+# Bound the process externally because a stuck parser never reaches --timeout.
+fresh missing
+env -u BASH_ENV -u ENV FIX="$FIX" PATH="$ROOT/bin:$PATH" node - "$SCRIPT" <<'JS' || FAIL=1
+const { spawnSync } = require("node:child_process");
+for (const flag of ["--repo", "--interval", "--timeout"]) {
+  const result = spawnSync("bash", [process.argv[2], "1234", flag], { encoding: "utf8", timeout: 1000 });
+  if (result.status !== 2 || !result.stderr.includes(flag + " needs a value")) {
+    console.error("FAIL", flag, "expected exit 2 and a missing value error, got", result.error?.code ?? result.status, result.stderr);
+    process.exitCode = 1;
+  }
+}
+JS
+[ ! -s "$FIX/calls" ] || { echo "FAIL missing value: called gh"; FAIL=1; }
 
 # 1. First failure: exits on the first failed job while another still runs.
 fresh first
@@ -129,9 +152,24 @@ echo '{"status":"pending","jobs":[]}' >"$FIX/jobs-1.json"
 printf 'hint: waiting for jobs\nhint: try gh event listen\n' >"$FIX/hint"
 run_case "pending with hints" 124 "timed out" "!completed with 'success'" -- --timeout 0 1234567
 
-# Even a completed run needs a real job. Hints cannot supply one.
+# Hints cannot supply a missing conclusion or a real job.
 echo '{"status":"completed","jobs":[]}' >"$FIX/jobs-1.json"
 run_case "empty with hints" 124 "timed out" "!completed with 'success'" -- --timeout 0 1234567
+
+# A zero timeout leaves only the first poll to report a terminal conclusion.
+fresh startup
+echo '{"status":"completed","headSha":"","conclusion":"startup_failure","jobs":[]}' >"$FIX/jobs-1.json"
+run_case "startup failure" 1 "startup_failure" "!timed out" "!still running" -- --timeout 0 1234567
+run_case "startup failure rest" 1 "startup_failure" "!timed out" -- --rest --timeout 0 1234567
+
+fresh emptygreen
+echo '{"status":"completed","headSha":"abc123","conclusion":"success","jobs":[]}' >"$FIX/jobs-1.json"
+run_case "empty success" 0 "success" "no jobs" "!completed with 'success'" -- --timeout 0 1234567
+
+fresh queued
+echo '{"status":"queued","conclusion":null,"jobs":[]}' >"$FIX/jobs-1.json"
+echo '{"status":"completed","conclusion":"cancelled","jobs":[]}' >"$FIX/jobs-2.json"
+run_case "cancelled in queue" 1 "cancelled" "!timed out" -- --timeout 3 1234567
 
 # gh stderr is never read as a job row, even when a line has the row's shape
 # (#2030): a PR with no checks yet waits instead of passing.
@@ -148,6 +186,35 @@ fresh looptls
 echo '[]' >"$FIX/checks-1.json"
 echo 'Get "https://api.github.com/graphql": dial tcp: i/o timeout' >"$FIX/snap-fail"
 run_case "loop tls" 3 "cannot reach GitHub" "dial tcp" -- 1373
+
+# The first read is the receipt. Throttle the next three job reads.
+fresh throttled
+touch "$FIX/error-1"
+for n in 2 3 4; do echo 'HTTP 403: API rate limit exceeded' >"$FIX/error-$n"; done
+cp "$ROOT/green/jobs-1.json" "$FIX/"
+run_case "three rate limits" 0 "Run CI (1234567) completed with 'success'" -- 1234567
+[ "$(paste -sd, "$FIX/sleeps")" = 60,120,240 ] || { echo "FAIL exponential waits"; FAIL=1; }
+
+fresh retryafter
+printf 'HTTP 429: Too Many Requests\r\nretry-after: 420\r\n' >"$FIX/error-1"
+echo 'HTTP 429' >"$FIX/error-3"
+echo "[$(chk lint fail 21)]" >"$FIX/checks-1.json"
+run_case "PR throttle" 1 "head=abc123" "FAILED: lint" -- 1373
+[ "$(paste -sd, "$FIX/sleeps")" = 420,60 ] || { echo "FAIL Retry-After or reset"; FAIL=1; }
+
+fresh forbidden
+echo 'HTTP 403: Resource not accessible' >"$FIX/snap-fail"
+run_case "permission denied" 3 "gh failed 3 times" -- 1234567
+
+fresh limitedtimeout
+echo 'HTTP 429' >"$FIX/snap-fail"
+run_case "rate limit timeout" 124 "timed out" "rate limit" -- --timeout 0 1234567
+
+fresh capped
+for n in 1 2 3 4 5; do echo 'HTTP 429' >"$FIX/error-$n"; done
+cp "$ROOT/green/jobs-1.json" "$FIX/"
+run_case "capped backoff" 0 "completed with 'success'" -- 1234567
+[ "$(paste -sd, "$FIX/sleeps")" = 60,120,240,300,300 ] || { echo "FAIL backoff cap"; FAIL=1; }
 
 # GitHub may still add jobs after the visible ones pass.
 fresh registering

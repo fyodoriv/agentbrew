@@ -369,10 +369,7 @@ function printRulesSection(rules: CatalogRule[], search?: string): void {
 
 /** Renders the CLI tools section to stdout. */
 function printCliSection(catalog: Catalog, search?: string, includeDeprecated: boolean = false): void {
-  const cliTools = (catalog.cli_tools ?? []).filter((t) => isVisibleByDeprecation(t, includeDeprecated));
-  const filteredTools = search
-    ? cliTools.filter((t) => matchesSearch(`${t.name} ${t.description} ${t.category}`, search))
-    : cliTools;
+  const filteredTools = collectFilteredCliTools(catalog.cli_tools, search, includeDeprecated);
   if (filteredTools.length === 0) return;
   console.log(chalk.bold("\nCLI Tools\n"));
   console.log(chalk.dim(`  Commands that work with all ${loadAgentDefinitions().length} agents via shell access\n`));
@@ -397,19 +394,22 @@ function printClaudePluginsSection(catalog: Catalog, search?: string, includeDep
   }
 }
 
+interface CatalogBrowseOptions {
+  skills?: boolean;
+  mcp?: boolean;
+  rules?: boolean;
+  cli?: boolean;
+  sources?: boolean;
+  search?: string;
+  format?: OutputFormat;
+  includeDeprecated?: boolean;
+}
+
 /** Renders all catalog sections based on the provided display options. */
 function renderCatalogSections(
   catalog: Catalog,
   uniqueSourceSkills: DisplaySkill[],
-  options: {
-    skills?: boolean;
-    mcp?: boolean;
-    rules?: boolean;
-    cli?: boolean;
-    sources?: boolean;
-    search?: string;
-    includeDeprecated?: boolean;
-  },
+  options: CatalogBrowseOptions,
   showAll: boolean,
 ): void {
   const search = options.search;
@@ -444,9 +444,19 @@ function renderCatalogSections(
   }
 }
 
-/** Counts total search results across all catalog categories. */
-function countSearchResults(catalog: Catalog, uniqueSourceSkills: DisplaySkill[], search: string): number {
+/** Counts search results for the terminal's empty-result message. */
+function countSearchResults(
+  catalog: Catalog,
+  uniqueSourceSkills: DisplaySkill[],
+  search: string,
+  options: CatalogBrowseOptions,
+): number {
   let count = 0;
+  if (options.cli) {
+    count = collectFilteredCliTools(catalog.cli_tools, search, options.includeDeprecated ?? false).length;
+    if (!options.skills && !options.mcp && !options.rules && !options.sources) return count;
+  }
+
   count += catalog.skills.filter((s) => matchesSearch(`${s.name} ${s.description} ${s.category}`, search)).length;
   count += catalog.mcp_servers.filter((s) => matchesSearch(`${s.name} ${s.description}`, search)).length;
   count += catalog.rules.filter((r) => matchesSearch(`${r.name} ${r.description}`, search)).length;
@@ -467,16 +477,7 @@ function printCatalogFooter(totalSources: number, totalSourceSkills: number): vo
   console.log();
 }
 
-export async function showCatalog(options: {
-  skills?: boolean;
-  mcp?: boolean;
-  rules?: boolean;
-  cli?: boolean;
-  sources?: boolean;
-  search?: string;
-  format?: OutputFormat;
-  includeDeprecated?: boolean;
-}): Promise<void> {
+export async function showCatalog(options: CatalogBrowseOptions): Promise<void> {
   const format = options.format ?? "text";
 
   if (format === "json" || format === "markdown") {
@@ -500,7 +501,7 @@ export async function showCatalog(options: {
 
   renderCatalogSections(catalog, uniqueSourceSkills, options, showAll);
 
-  if (search && countSearchResults(catalog, uniqueSourceSkills, search) === 0) {
+  if (search && countSearchResults(catalog, uniqueSourceSkills, search, options) === 0) {
     console.log(chalk.yellow(`\n  No results for "${search}".`));
     console.log(chalk.dim("  Try a different keyword, or run `agentbrew catalog` to see everything.\n"));
     return;

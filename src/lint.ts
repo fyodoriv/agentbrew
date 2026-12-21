@@ -13,6 +13,7 @@ import { errorMessage } from "./core/errors.js";
 import { logSkipped } from "./core/logger.js";
 import { MCP_INTERSECTION_AGENTS } from "./core/mcp-agent-map.js";
 import { detectSecretsInServers } from "./core/secret-detector.js";
+import { explainGlobalInstructionsSize, type InstructionsOwnerKind } from "./global-instructions-size.js";
 import { getAdapter } from "./mcp/adapters.js";
 import { sweepCatalogPins } from "./mcp/catalog-pin-sweep.js";
 import { sweepPlaywrightIsolated } from "./mcp/playwright-isolated-sweep.js";
@@ -68,6 +69,7 @@ const AGENTFILE_KNOWN_KEYS = new Set([
   "defaultModel",
   "defaultEffort",
   "modelOverrides",
+  "aiderReadSkills",
   "task_backend",
   "repo",
   "project",
@@ -117,9 +119,36 @@ function lintAgentsMd(): { errors: number } {
   return { errors: 1 };
 }
 
+const OWNER_LABELS: Readonly<Record<InstructionsOwnerKind, string>> = {
+  "shared-rules": "shared rules",
+  template: "agentbrew template",
+  "user-text": "your text outside the agentbrew markers",
+};
+
+/** Print which file owns each part of an oversized rules file and its largest sections. */
+function printGlobalInstructionsOwners(content: string, targetPath: string): void {
+  const { parts, sections } = explainGlobalInstructionsSize(content, {
+    "shared-rules": expandHome(SHARED_RULES_PATH),
+    template: getInstructionsSourcePath(),
+    "user-text": targetPath,
+  });
+  console.error("      Owners (edit the owner file, then run `agentbrew sync`):");
+  for (const part of parts) {
+    console.error(`        ${String(part.bytes).padStart(6)} bytes  ${OWNER_LABELS[part.owner]}: ${part.path}`);
+  }
+  if (sections.length === 0) return;
+  console.error("      Largest sections (move these into on-demand skills first):");
+  for (const section of sections) {
+    console.error(
+      `        ${String(section.bytes).padStart(6)} bytes  ## ${section.heading} (${OWNER_LABELS[section.owner]})`,
+    );
+  }
+}
+
 function lintGlobalInstructionBytes(): number {
   let errors = 0;
   const seen = new Set<string>();
+  const reported = new Map<string, string>();
   const state = loadState();
   if (state && !Array.isArray(state.agents)) return 0; // lintStateYaml reports malformed state.
   for (const { agentName, expandedPath } of getRulesFileTargets(state)) {
@@ -128,9 +157,15 @@ function lintGlobalInstructionBytes(): number {
     try {
       const file = statSync(expandedPath, { throwIfNoEntry: false });
       if (!file || file.size <= GLOBAL_INSTRUCTIONS_BYTE_BUDGET) continue;
+      const content = readFileSync(expandedPath, "utf-8");
+      const sameAs = reported.get(content);
       console.error(
-        `  ${ICON_ERROR} ${agentName} global instructions: ${file.size} bytes > ${GLOBAL_INSTRUCTIONS_BYTE_BUDGET}. Move detailed rules into on-demand skills.`,
+        `  ${ICON_ERROR} ${agentName} global instructions: ${file.size} bytes > ${GLOBAL_INSTRUCTIONS_BYTE_BUDGET} (${expandedPath})${sameAs ? `; same text as ${sameAs}` : ""}`,
       );
+      if (!sameAs) {
+        reported.set(content, agentName);
+        printGlobalInstructionsOwners(content, expandedPath);
+      }
     } catch {
       console.error(`  ${ICON_ERROR} Cannot measure ${agentName} global instructions`);
     }
@@ -404,6 +439,14 @@ function hasOpenContextTrimTask(tasksContent: string): boolean {
   return false;
 }
 
+/** Error text that names the fix: commit the baseline or trim, plus a trim task only where a TASKS.md exists. */
+function sharedRulesGrowthErrorMessage(delta: number, hasTasksFile: boolean): string {
+  const deployed = expandHome(SHARED_RULES_PATH);
+  const fix = `if the growth is intended, copy ${deployed} to docs/shared-rules.md in the agentbrew repo and commit it; otherwise trim it`;
+  const trimTask = hasTasksFile ? ", or add an open trim/context-budget task in TASKS.md" : "";
+  return `shared-rules.md grew ~${estimateTokens(delta).toLocaleString()} tokens vs docs/shared-rules.md; ${fix}${trimTask}`;
+}
+
 function lintSharedRulesBaselineGrowth(content: string): { errors: number; warnings: number } {
   const agentBrewDir = process.env.AGENTBREW_DIR ?? resolve(join(import.meta.dirname, ".."));
   const baselinePath = join(agentBrewDir, "docs", "shared-rules.md");
@@ -423,8 +466,9 @@ function lintSharedRulesBaselineGrowth(content: string): { errors: number; warni
     Buffer.byteLength(stripManagedSharedRulesBlocks(baseline), "utf-8");
   if (delta <= SHARED_RULES_GROWTH_CHAR_THRESHOLD) return { errors: 0, warnings: 0 };
 
-  let tasksContent = "";
+  let tasksContent: string | undefined;
   if (existsSync(tasksPath)) {
+    tasksContent = "";
     try {
       tasksContent = readFileSync(tasksPath, "utf-8");
     } catch (e) {
@@ -432,16 +476,14 @@ function lintSharedRulesBaselineGrowth(content: string): { errors: number; warni
     }
   }
 
-  if (hasOpenContextTrimTask(tasksContent)) {
+  if (tasksContent !== undefined && hasOpenContextTrimTask(tasksContent)) {
     console.log(
       `  ${ICON_WARNING} shared-rules.md grew ~${estimateTokens(delta).toLocaleString()} tokens vs docs/shared-rules.md baseline — open context-budget trim task linked`,
     );
     return { errors: 0, warnings: 1 };
   }
 
-  console.error(
-    `  ${ICON_ERROR} shared-rules.md grew ~${estimateTokens(delta).toLocaleString()} tokens vs docs/shared-rules.md without an open trim/context-budget task in TASKS.md — add a paired trim task or revert`,
-  );
+  console.error(`  ${ICON_ERROR} ${sharedRulesGrowthErrorMessage(delta, tasksContent !== undefined)}`);
   return { errors: 1, warnings: 0 };
 }
 

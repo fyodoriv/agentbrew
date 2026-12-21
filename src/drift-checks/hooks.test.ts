@@ -1,6 +1,11 @@
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+vi.mock("node:child_process", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("node:child_process")>()),
+  spawnSync: vi.fn(),
+}));
+
 vi.mock("node:fs", async (importOriginal) => ({
   constants: (await importOriginal<typeof import("node:fs")>()).constants,
   closeSync: vi.fn(),
@@ -66,10 +71,12 @@ vi.mock("../utils.js", async (importOriginal) => {
   };
 });
 
+import { spawnSync } from "node:child_process";
 import { existsSync, fstatSync, openSync, readFileSync } from "node:fs";
 import { findExecutable } from "../core/agent-runtime.js";
 import { defaultDeployDir } from "../hooks/deploy.js";
 import { loadManagedHooksFromManifest, manifestEntryToManagedHook } from "../hooks/manifest.js";
+import { runHooksVerify } from "../hooks/verify-cli.js";
 import { loadManifest } from "../manifest.js";
 import { loadState } from "../state.js";
 import { checkHooksDrift } from "./hooks.js";
@@ -678,6 +685,44 @@ describe("checkHooksDrift with the agentbrew-hook binary", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
     mockFindExecutable.mockReset();
+  });
+
+  it.each([
+    { binary: "old", notes: 1 },
+    { binary: "current", notes: 0 },
+    { binary: "absent", notes: 0 },
+  ])("explains direct dotfiles hooks with binary status $binary without scheduling repair", ({ binary, notes }) => {
+    binaryFound(binary !== "absent");
+    const current = binary === "current";
+    vi.mocked(spawnSync).mockReturnValue({
+      status: 0,
+      stdout: current ? "agentbrew-hook run-dotfiles <id>" : "agentbrew-hook run <id>",
+    } as never);
+    const command = "~/.config/dotfiles/hooks/example.sh";
+    mockLoadState.mockReturnValue({
+      agents: [{ name: "claude-code", detected: true }],
+      hooks: [{ event: "Stop", type: "command", command, source: "agentfile" }],
+    } as never);
+    mockLoadManifest.mockReturnValue({ hashes: {}, managedHookKeys: ["Stop:*"] });
+    mockLoadManagedHooks.mockReturnValue({ managed: [], resolved: { hooks: [] } } as never);
+    mockExistsSync.mockImplementation((path) => String(path) === SETTINGS);
+    mockReadFileSync.mockReturnValue(settingsText(current ? `${BINARY} run-dotfiles example` : command));
+
+    expect(checkHooksDrift()).toEqual([]);
+    expect(runHooksVerify()).toBe(0);
+    const lines = vi.mocked(console.log).mock.calls.flat().join("\n").split("\n");
+    const advice = lines.filter((line) => line.includes("brew upgrade agentbrew-hook"));
+    expect(advice).toHaveLength(notes);
+    if (notes) {
+      expect(advice[0]).toContain(BINARY);
+      expect(advice[0]).toContain("run-dotfiles");
+      vi.mocked(console.log).mockClear();
+      expect(runHooksVerify({ json: true })).toBe(0);
+      expect(JSON.parse(vi.mocked(console.log).mock.calls.flat().join(""))).toEqual({
+        agents: ["claude-code"],
+        drift: [],
+      });
+    }
   });
 
   it("accepts the agentbrew-hook command when the binary is found", () => {

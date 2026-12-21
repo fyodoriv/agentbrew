@@ -120,9 +120,13 @@ fn parity_git_strip_agent_attribution_warns() {
     // The hook warns on trailers that name an agent tool; built from parts so
     // this file holds no such trailer.
     let trailer = ["Co-Authored", "-By: Claude <noreply@anthropic.com>"].concat();
-    let command = format!("git commit -m \\\"fix: x\\n\\n{trailer}\\\"");
-    let warned = assert_parity("git-strip-agent-attribution", &bash_event(&command), 0);
-    assert!(!warned.stderr.is_empty(), "a warning reaches stderr");
+    for command in [
+        format!("git commit -m \\\"fix: x\\n\\n{trailer}\\\""),
+        format!("git commit -m \\\"fix: x\\\" -m \\\"{trailer}\\\""),
+    ] {
+        let warned = assert_parity("git-strip-agent-attribution", &bash_event(&command), 0);
+        assert!(!warned.stderr.is_empty(), "a warning reaches stderr");
+    }
 }
 
 /// A stand-in hook script in a scratch scripts folder.
@@ -202,8 +206,60 @@ fn version_and_help_print_to_stdout() {
     let help = Command::new(BIN).arg("--help").output().unwrap();
     assert_eq!(help.status.code(), Some(0));
     assert!(String::from_utf8_lossy(&help.stdout).contains("agentbrew-hook run <id>"));
+    assert!(String::from_utf8_lossy(&help.stdout).contains("agentbrew-hook run-dotfiles <id>"));
 
     let usage = Command::new(BIN).output().unwrap();
     assert_eq!(usage.status.code(), Some(64));
     assert!(usage.stdout.is_empty());
+}
+
+#[test]
+fn dotfiles_exec_preserves_path_interpreter_event_and_verdict() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let scratch = Scratch::new("dotfiles with spaces");
+    let folder = scratch.0.join(".config/dotfiles/hooks");
+    fs::create_dir_all(&folder).unwrap();
+    let script = folder.join("block-local-tests.sh");
+    fs::write(&script, b"#!/bin/sh\necho \"$$ $0\"\ncat\necho blocked >&2\nexit 2\n").unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    // A same-name deployed hook and a bash on PATH must both be ignored.
+    for name in ["block-local-tests.sh", "bash"] {
+        let decoy = scratch.0.join(name);
+        fs::write(&decoy, b"#!/bin/sh\nexit 99\n").unwrap();
+        fs::set_permissions(&decoy, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let mut child = Command::new(BIN)
+        .args(["run-dotfiles", "block-local-tests"])
+        .env("HOME", &scratch.0)
+        .env("PATH", format!("{}:/bin:/usr/bin", scratch.0.display()))
+        .env("AGENTBREW_HOOK_SCRIPTS_DIR", &scratch.0)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let pid = child.id();
+    let _ = child.stdin.take().unwrap().write_all(b"event");
+    let result = child.wait_with_output().unwrap();
+    assert_eq!(result.status.code(), Some(2));
+    assert_eq!(result.stdout, format!("{pid} {}\nevent", script.display()).as_bytes());
+    assert_eq!(result.stderr, b"blocked\n");
+
+    let only = Command::new(BIN)
+        .args(["run-dotfiles", "block-local-tests"])
+        .env("HOME", &scratch.0)
+        .env("AGENTBREW_HOOK_NATIVE", "only")
+        .output()
+        .unwrap();
+    assert_eq!(only.status.code(), Some(75));
+    assert!(only.stdout.is_empty());
+}
+
+#[test]
+fn dotfiles_rejects_paths_and_requires_home() {
+    for (id, status) in [("../other", 64), ("/tmp/script", 64), ("check", 127)] {
+        let result = Command::new(BIN).args(["run-dotfiles", id]).env_remove("HOME").output().unwrap();
+        assert_eq!(result.status.code(), Some(status));
+    }
 }

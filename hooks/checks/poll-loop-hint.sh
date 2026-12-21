@@ -13,10 +13,11 @@
 # raise the poll interval.
 #
 # **Hints on**: a loop keyword in command position (`until`/`while`) with a
-# `sleep` command after it, for example
+# `sleep` command before the loop's `done`, for example
 #   until test -f build.done; do sleep 10; done
 #
-# **Silent on**: loops without `sleep`, the words inside quoted strings,
+# **Silent on**: loops without `sleep`, a `sleep` after the loop's `done`,
+# the words inside quoted strings,
 # comments, or heredoc bodies (stripped by lib/shell-code-only.pl), and
 # calls with `run_in_background: true` (the agent already gets a notice).
 #

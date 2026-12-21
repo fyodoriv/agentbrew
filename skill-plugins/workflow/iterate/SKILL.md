@@ -1,5 +1,6 @@
 ---
 name: iterate
+limits: ["no-questions-when-unattended"]
 description: >
   Autonomous iterative improvement loop: modify → verify → keep/discard → repeat.
   Drives a measurable metric toward a target using atomic changes with automatic rollback,

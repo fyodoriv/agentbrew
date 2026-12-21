@@ -45,7 +45,7 @@ assert_stderr_contains() {
   local label="$1"
   local needle="$2"
   local haystack="$3"
-  if printf '%s' "$haystack" | grep -q -- "$needle"; then
+  if grep -q -- "$needle" <<<"$haystack"; then
     PASS=$((PASS + 1))
   else
     FAIL=$((FAIL + 1))
@@ -57,7 +57,7 @@ assert_stderr_excludes() {
   local label="$1"
   local needle="$2"
   local haystack="$3"
-  if printf '%s' "$haystack" | grep -q -- "$needle"; then
+  if grep -q -- "$needle" <<<"$haystack"; then
     FAIL=$((FAIL + 1))
     FAIL_DETAILS+=("$label: expected stderr NOT to contain '$needle'")
   else
@@ -74,7 +74,7 @@ run_hook() {
   local log="$RUN_DIR/decisions.jsonl"
   : >"$log"
   HOOK_RC=0
-  echo "$1" | HOOK_DECISIONS_LOG="$log" bash "$SCRIPT" >/dev/null 2>"$RUN_DIR/err" || HOOK_RC=$?
+  echo "$1" | HOOK_DECISIONS_LOG="$log" bash "$SCRIPT" >"$RUN_DIR/out" 2>"$RUN_DIR/err" || HOOK_RC=$?
   HOOK_ERR="$(cat "$RUN_DIR/err")"
   HOOK_REASON="$(tail -1 "$log" | sed -n 's/.*"decision":"\([a-z]*\)","reason":"\([^"]*\)".*/\1: \2/p' | cut -c1-80)"
 }
@@ -96,6 +96,7 @@ assert_stderr_excludes "Test 1 stderr (no warning)" "WARN" "$HOOK_ERR"
 # Test 2: comment-heavy Write (70% comments) → warn (exit 0 + WARN)
 TEST2_INPUT="{\"hook_event_name\":\"PostToolUse\",\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"/repo/src/big.ts\",\"content\":\"$HEAVY\"}}"
 run_hook "$TEST2_INPUT"
+jq -se --arg event PostToolUse -f "${SCRIPT%/*}/../../scripts/assert-warning-context.jq" "$RUN_DIR/out" >/dev/null || exit 1
 assert_exit_code "Test 2 (over-commented Write → warn exits 0)" 0 "$HOOK_RC"
 assert_stderr_contains "Test 2 stderr (warn path reached; hook logged $HOOK_REASON)" "WARN" "$HOOK_ERR"
 
@@ -186,6 +187,13 @@ TEST7D_OUT=$(
 )
 assert_equals "Test 7d (helpers pass the failure on)" "has=137" "$TEST7D_OUT"
 rm -f "$JQ_CALLS_FILE" "$TEST7C_ERR"
+
+# Test 8: a zero comment count must keep its column in the awk output.
+CODE_ONLY=$(printf 'export const v%d = 1;\\n' {1..25})
+run_hook "{\"hook_event_name\":\"PostToolUse\",\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"/repo/src/values.ts\",\"content\":\"$CODE_ONLY\"}}"
+assert_exit_code "Test 8 (comment-free Write)" 0 "$HOOK_RC"
+assert_equals "Test 8 (logged decision)" "allow: comment ratio 0% within threshold" "$HOOK_REASON"
+assert_stderr_excludes "Test 8 stderr (no warning)" "WARN" "$HOOK_ERR"
 
 # Report
 echo ""

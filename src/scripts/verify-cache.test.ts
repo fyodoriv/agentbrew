@@ -11,13 +11,17 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { load } from "js-yaml";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 // scripts/verify.sh: a step that passed on the same inputs is skipped; an
 // edit to any tracked or untracked file re-runs it; NO_CACHE=1 runs all; a
 // failed step is never cached; each run lands in .metrics/gate-timings.jsonl.
 
-const SCRIPT = resolve(import.meta.dirname, "..", "..", "scripts", "verify.sh");
+const ROOT = resolve(import.meta.dirname, "..", "..");
+const SCRIPT = join(ROOT, "scripts", "verify.sh");
+const NODE_VERSION = readFileSync(join(ROOT, ".node-version"), "utf8").trim();
+const SHARD_CACHE_CASE_TIMEOUT_MS = 60_000;
 const INSTALLED_PAYLOAD_CHECK = 'test "$(cat node_modules/fixture-leaf/payload)" = baseline';
 const INSTALLED_COUNT_SCRIPT = `echo run >> "$COUNT_FILE"\n${INSTALLED_PAYLOAD_CHECK}\n`;
 const roots: string[] = [];
@@ -45,6 +49,8 @@ function scratchRepo(stepCommand = "bash count.sh", childEnv = gitEnv) {
   roots.push(repo);
   mkdirSync(join(repo, "scripts"));
   copyFileSync(SCRIPT, join(repo, "scripts", "verify.sh"));
+  copyFileSync(join(ROOT, ".node-version"), join(repo, ".node-version"));
+  copyFileSync(resolve(dirname(SCRIPT), "verify-test-shards.sh"), join(repo, "scripts", "verify-test-shards.sh"));
   writeFileSync(join(repo, ".gitignore"), ".metrics/\n");
   writeFileSync(join(repo, "a.txt"), "one\n");
   writeFileSync(join(repo, "count.sh"), 'echo run >> "$COUNT_FILE"\n');
@@ -55,8 +61,8 @@ function scratchRepo(stepCommand = "bash count.sh", childEnv = gitEnv) {
   git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "init");
   const countFile = join(repo, "..", `${repo.split("/").pop()}.count`);
   roots.push(countFile);
-  const run = (env: Record<string, string> = {}) =>
-    spawnSync("bash", ["scripts/verify.sh"], {
+  const run = (env: Record<string, string> = {}, viaNpm = false) =>
+    spawnSync(viaNpm ? "npm" : "bash", viaNpm ? ["run", "verify"] : ["scripts/verify.sh"], {
       cwd: repo,
       encoding: "utf-8",
       env: { ...childEnv, VERIFY_PLAN: join(repo, "plan.txt"), COUNT_FILE: countFile, ...env },
@@ -68,10 +74,135 @@ function scratchRepo(stepCommand = "bash count.sh", childEnv = gitEnv) {
       return 0;
     }
   };
-  return { repo, run, runs };
+  return { repo, run, runs, git };
 }
 
+describe("verification runtime", () => {
+  function pathOverride(repo: string, tool = "node") {
+    const alternate = join(repo, "alternate-runtime");
+    mkdirSync(alternate);
+    writeFileSync(
+      join(alternate, tool),
+      tool === "node"
+        ? '#!/bin/sh\nif [ "$1" = --version ]; then echo v24.0.0; else exec "$REAL_NODE" "$@"; fi\n'
+        : "#!/bin/sh\necho 12.0.0\n",
+      { mode: 0o755 },
+    );
+    const startup = join(repo, "startup.bash");
+    writeFileSync(startup, 'export PATH="$ALTERNATE_RUNTIME:$PATH"\n');
+    return { BASH_ENV: startup, ENV: startup, ALTERNATE_RUNTIME: alternate, REAL_NODE: process.execPath };
+  }
+
+  it("keeps the pinned runtime in the gate and its Bash children when npm launches it", () => {
+    const { repo, run, runs } = scratchRepo();
+    const { scripts } = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
+    writeFileSync(join(repo, "package.json"), JSON.stringify({ scripts: { verify: scripts.verify } }));
+    writeFileSync(
+      join(repo, "count.sh"),
+      'printf "child runtime: Node %s, npm %s\\n" "$(node --version)" "$(npm --version)"\necho run >> "$COUNT_FILE"\n',
+    );
+
+    const startup = pathOverride(repo);
+    const result = run(startup, true);
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toMatch(new RegExp(`child runtime: Node v${NODE_VERSION}\\.[^,]+, npm 10\\.`));
+    expect(result.stdout.match(/^verify: runtime /gm) ?? []).toHaveLength(1);
+    expect(run(startup, true).status).toBe(0);
+    expect(runs()).toBe(2);
+  });
+
+  it.each([
+    ["node", "Node v24.0.0"],
+    ["npm", "npm 12.0.0"],
+  ])("stops a direct Bash invocation before any step when startup changes %s", (tool, actual) => {
+    const { repo, run, runs } = scratchRepo();
+
+    const result = run(pathOverride(repo, tool));
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(`expected Node ${NODE_VERSION} and npm 10`);
+    expect(result.stderr).toContain(actual);
+    expect(runs()).toBe(0);
+  });
+});
+
 describe("scripts/verify.sh cache", () => {
+  it.each([
+    ["runtime", "src/mcp/mcp-git-install.test.ts", "src/mcp/mcp-git.ts", "docs/outside.md"],
+    [
+      "skill-tools",
+      "src/skills/watch-issues.test.ts",
+      "skill-plugins/workflow/watch-issues/scripts/watch-pass.sh",
+      "src/mcp/outside.ts",
+    ],
+    [
+      "supervisor",
+      "src/plugins/lifecycle-observation-supervisor.test.ts",
+      "src/plugins/lifecycle-observation-supervisor-fixture.mjs",
+      "src/plugins/outside.ts",
+    ],
+  ])(
+    "only reuses the %s shard for the same qualified inputs",
+    (shard, test, input, outside) => {
+      const { repo, run, git } = scratchRepo();
+      const env = {
+        AGENTBREW_GATE_CI_IMAGE: "fixture-image",
+        GITHUB_ACTIONS: "true",
+        RUNNER_ENVIRONMENT: "github-hosted",
+        PATH: `${join(repo, "node_modules/.bin")}:${process.env.PATH}`,
+      };
+      const step = `test-${shard}`;
+      const write = (path: string, contents: string) => {
+        mkdirSync(dirname(join(repo, path)), { recursive: true });
+        writeFileSync(join(repo, path), contents);
+      };
+      const commit = (...paths: string[]) => {
+        git("add", "--", ...paths);
+        git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "fixture update");
+      };
+      const check = (cached: boolean, overrides = {}) => {
+        const result = run({ ...env, ...overrides });
+        expect(result.status, result.stderr).toBe(0);
+        expect(result.stdout).toContain(`${step}: ${cached ? "cached" : "ok"}`);
+      };
+
+      write("node_modules/vitest/vitest.mjs", 'console.log("fixture vitest");\n');
+      mkdirSync(join(repo, "node_modules/.bin"), { recursive: true });
+      const npm = join(repo, "node_modules/.bin/npm");
+      writeFileSync(npm, "#!/bin/sh\necho 10.0.0\n", { mode: 0o755 });
+      write(".gitignore", ".metrics/\nnode_modules/\n");
+      write("plan.txt", `${step} bash scripts/verify-test-shards.sh ${shard}\n`);
+      for (const path of [test, input, "package-lock.json", "vitest.config.ts"]) write(path, "initial\n");
+      commit(
+        ".gitignore",
+        "plan.txt",
+        "scripts/verify-test-shards.sh",
+        test,
+        input,
+        "package-lock.json",
+        "vitest.config.ts",
+      );
+      check(false);
+      check(true);
+      write(outside, "outside\n");
+      commit(outside);
+      check(true);
+      write(input, "dirty\n");
+      check(false);
+      for (const path of [input, test, "package-lock.json", "vitest.config.ts"]) {
+        write(path, "changed\n");
+        commit(path);
+        check(false);
+      }
+      check(true);
+      writeFileSync(npm, "#!/bin/sh\necho 10.0.1\n");
+      check(false);
+      check(false, { AGENTBREW_GATE_CI_IMAGE: "other-image" });
+      check(false, { AGENTBREW_GATE_CI_IMAGE: "" });
+      check(false, { NO_CACHE: "1" });
+    },
+    SHARD_CACHE_CASE_TIMEOUT_MS,
+  );
+
   it("skips a step whose inputs did not change", () => {
     const { run, runs } = scratchRepo();
     expect(run().status).toBe(0);
@@ -141,6 +272,45 @@ describe("scripts/verify.sh cache", () => {
       ["start", "broken"],
       ["end", "broken", "failed"],
     ]);
+  });
+
+  it("preserves the interrupted step for the macOS timeout probe artifact", () => {
+    type Step = { name: string; run?: string; if?: string; with?: Record<string, string> };
+    type Job = { "timeout-minutes": number; steps: Step[] };
+    const workflow = resolve(dirname(SCRIPT), "../.github/workflows/macos-nightly.yml");
+    const { jobs } = load(readFileSync(workflow, "utf8")) as { jobs: Record<string, Job> };
+    const verify = jobs.verify;
+    const probe = jobs["timeout-probe"];
+    const gate = verify.steps.find((step) => step.run === "npm run verify");
+    const finalize = probe.steps.find((step) => step.name === "Record an interrupted gate step");
+    const upload = probe.steps.find((step) => step.name === "Upload the gate trace");
+    expect(verify["timeout-minutes"]).toBe(45);
+    expect(probe.steps).toEqual(verify.steps);
+    expect(gate).toHaveProperty("timeout-minutes", "${{ inputs.gate_timeout_probe && 1 || 40 }}");
+    expect(finalize?.if).toMatch(/^always\(\)/);
+    expect(upload?.if).toMatch(/^always\(\)/);
+
+    const { repo, run } = scratchRepo();
+    writeFileSync(join(repo, "plan.txt"), "probe-sleep bash stop-gate.sh\n");
+    writeFileSync(join(repo, "stop-gate.sh"), 'sleep 1\nkill -KILL "$PPID"\n');
+    const trace = join(repo, ".metrics", "gate-trace.tsv");
+    const env = { ...gitEnv, AGENTBREW_GATE_TRACE: trace, NO_CACHE: "1" };
+    expect(run(env).signal).toBe("SIGKILL");
+    execFileSync("bash", ["-ec", finalize?.run ?? ""], { cwd: repo, env });
+    const rows = readFileSync(trace, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => line.split("\t"));
+    expect(rows.map((row) => row.slice(1))).toEqual([
+      ["start", "probe-sleep"],
+      ["end", "probe-sleep", "interrupted"],
+    ]);
+    expect(Date.parse(rows[1][0])).toBeGreaterThan(Date.parse(rows[0][0]));
+    expect(upload?.with).toMatchObject({
+      name: "gate-log-macos-latest-attempt-${{ github.run_attempt }}",
+      path: "${{ runner.temp }}/gate-trace.tsv",
+      "if-no-files-found": "error",
+    });
   });
 
   it("keys the lockfile-sync step on the package files only", () => {
@@ -368,32 +538,54 @@ describe("installed dependency cache admission", () => {
     return `${bin}:${gitEnv.PATH}`;
   }
 
-  it("retains four actual independent warm hits and executes the changed installed input", () => {
-    const { repo, run, runs } = scratchRepo();
-    const payload = installFixture(repo);
-    independentScripts(repo);
-    writeFileSync(join(repo, "count.sh"), INSTALLED_COUNT_SCRIPT);
-    writeFileSync(join(repo, "plan.txt"), `${independent.join("\n")}\ncount bash count.sh\n`);
+  // One gate run per unit: the cold run is a shared fixture, so a loaded Mac
+  // no longer has to fit three runs in one test's time limit (agentbrew#2123).
+  describe("four independent steps and one installed-input step", () => {
+    const owned: string[] = [];
+    let fixture: ReturnType<typeof scratchRepo>;
+    let payload: string;
+    let cold: ReturnType<ReturnType<typeof scratchRepo>["run"]>;
 
-    const cold = run();
-    expect(cold.status, cold.stderr).toBe(0);
-    expect(cold.stdout).toContain("Hook fixture tests: all passed");
-    expect(cold.stdout).toContain("tasks-stability: OK");
-    const warm = run();
-    writeFileSync(payload, "changed\n");
-    const drift = run();
+    beforeAll(() => {
+      fixture = scratchRepo();
+      // The file-level afterEach empties `roots`; this repo must outlive each test.
+      owned.push(...roots.splice(0));
+      payload = installFixture(fixture.repo);
+      independentScripts(fixture.repo);
+      writeFileSync(join(fixture.repo, "count.sh"), INSTALLED_COUNT_SCRIPT);
+      writeFileSync(join(fixture.repo, "plan.txt"), `${independent.join("\n")}\ncount bash count.sh\n`);
+      cold = fixture.run();
+    });
 
-    expect(warm.status).toBe(0);
-    for (const step of independent) {
-      const name = step.split(" ")[0];
-      expect(warm.stdout).toContain(`${name}: cached`);
-      expect(drift.stdout).toContain(`${name}: cached`);
-    }
-    expect(warm.stdout).toContain("4 of 5 steps from cache");
-    expect(drift.stdout).not.toContain("count: cached");
-    expect(drift.status).toBe(1);
-    expect(runs()).toBe(3);
-    console.info("LOCKED_INSTALL_N4_WARM independent=4/4 dependency_sensitive=0/1 drift=refused");
+    afterAll(() => {
+      for (const root of owned.splice(0)) rmSync(root, { recursive: true, force: true });
+    });
+
+    it("runs the real independent checks on a cold gate", () => {
+      expect(cold.status, cold.stderr).toBe(0);
+      expect(cold.stdout).toContain("Hook fixture tests: all passed");
+      expect(cold.stdout).toContain("tasks-stability: OK");
+    });
+
+    it("retains four actual independent warm hits", () => {
+      const before = fixture.runs();
+      const warm = fixture.run();
+      expect(warm.status, warm.stderr).toBe(0);
+      for (const step of independent) expect(warm.stdout).toContain(`${step.split(" ")[0]}: cached`);
+      expect(warm.stdout).toContain("4 of 5 steps from cache");
+      expect(fixture.runs()).toBe(before + 1);
+    });
+
+    it("executes the changed installed input", () => {
+      const before = fixture.runs();
+      writeFileSync(payload, "changed\n");
+      const drift = fixture.run();
+      for (const step of independent) expect(drift.stdout).toContain(`${step.split(" ")[0]}: cached`);
+      expect(drift.stdout).not.toContain("count: cached");
+      expect(drift.status).toBe(1);
+      expect(fixture.runs()).toBe(before + 1);
+      console.info("LOCKED_INSTALL_N4_WARM independent=4/4 dependency_sensitive=0/1 drift=refused");
+    });
   });
 
   it("does not trust the name of an independent step with a different command", () => {

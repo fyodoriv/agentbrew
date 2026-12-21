@@ -11,9 +11,9 @@ import subprocess
 from usage import duration
 
 
-def command(*args, cwd=None):
+def command(*args, cwd=None, timeout=45):
     return subprocess.run(
-        args, check=True, text=True, capture_output=True, timeout=45, cwd=cwd
+        args, check=True, text=True, capture_output=True, timeout=timeout, cwd=cwd
     ).stdout
 
 

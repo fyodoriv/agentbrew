@@ -4,11 +4,27 @@ import { installMemoryLaunchAgents, memoryLaunchAgentSupported, uninstallMemoryL
 
 export interface MemoryEnableResult {
   enabled: boolean;
-  launchAgent: { installed: boolean; upgradeBlocked?: boolean; reason?: string };
+  launchAgent: {
+    installed: boolean;
+    upgradeBlocked?: boolean;
+    reason?: string;
+    daemonLoaded?: boolean;
+    daemonLoadError?: string;
+    daemonEnableCommand?: string;
+  };
 }
 
 export function isMemoryEnabled(state: AgentBrewState): boolean {
   return state.memory?.enabled === true;
+}
+
+/** Epoch ms when the managed memory server was first registered, while memory is enabled. */
+export function memoryEnabledSince(state: AgentBrewState | undefined): number | undefined {
+  if (!state || !isMemoryEnabled(state)) return undefined;
+  const addedAt = state.mcpServers?.find((server) => server.name === MEMORY_MANAGED_SERVER_NAME)?.addedAt;
+  if (!addedAt) return undefined;
+  const enabledAt = Date.parse(addedAt);
+  return Number.isFinite(enabledAt) ? enabledAt : undefined;
 }
 
 function buildManagedMemoryServer(addedAt = new Date().toISOString()): McpServer {
@@ -85,9 +101,9 @@ export function disableMemoryInState(state: AgentBrewState): void {
   // Preserve memory.packPaths and ledgers — disable only removes managed wiring.
 }
 
-export function enableMemory(state: AgentBrewState): MemoryEnableResult {
+export function enableMemory(state: AgentBrewState, options: { adoptExisting?: boolean } = {}): MemoryEnableResult {
   const launchAgent = memoryLaunchAgentSupported()
-    ? installMemoryLaunchAgents()
+    ? installMemoryLaunchAgents(options)
     : { installed: false, upgradeBlocked: false, reason: "no boot persistence on non-macOS" };
   if (launchAgent.upgradeBlocked) return { enabled: isMemoryEnabled(state), launchAgent };
   enableMemoryInState(state);

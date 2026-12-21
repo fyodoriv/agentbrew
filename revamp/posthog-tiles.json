@@ -886,7 +886,7 @@
           ]
         }
       },
-      "description": "Theory: we believe checking each tool in all seven agents catches \"works in Claude only\" before a deletion. Success: ≥ 7 (of 7) within 30 days. Pivot: < 7 when an M8 batch is ready: hold the batch; an agent cannot run a check for 2 milestones: name it unsupported in the plan instead of counting it. See revamp/METRICS.md."
+      "description": "Theory: we believe checking each tool in every required agent catches \"works in Claude only\" before a deletion. Success: ≥ 6 (of 6) within 30 days. Pivot: < 6 when an M8 batch is ready: hold the batch; an agent cannot run a check for 2 milestones: name it unsupported in the plan instead of counting it. See revamp/METRICS.md."
     },
     {
       "name": "Revamp S23: restore all agent config from a backup rehearsed in the last 30 days",

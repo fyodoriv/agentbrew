@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ManagedHook } from "../types.js";
 import { defaultDeployDir, deployHookScripts } from "./deploy.js";
 import { loadManagedHooksFromManifest, manifestEntryToManagedHook } from "./manifest.js";
@@ -114,6 +114,43 @@ describe("withNativeEntryPoint", () => {
     expect(withNativeEntryPoint("claude-code", [deployed], options)).toEqual([
       { ...deployed, command: `${BINARY} run no-git-add-all` },
     ]);
+  });
+
+  it("routes direct dotfiles registrations by ID only when the binary supports them", () => {
+    const binary = executable(
+      scratch,
+      "agentbrew-hook",
+      'test "$1" = --help && echo "  agentbrew-hook run-dotfiles <id>"\n',
+    );
+    const registrations = [
+      ["block-dangerous-git", "Bash"],
+      ["require-heavy-run", "Bash"],
+      ["block-local-tests", "Bash"],
+      ["prepend-endpoint-path", "Bash"],
+      ["prepend-endpoint-path", "Shell"],
+      ["prepend-endpoint-path", "Task"],
+      ["block-tasks-md-edit", "Edit|Write|MultiEdit"],
+      ["session-endpoint-path", "*"],
+    ];
+    const hooks = registrations.map(([id, matcher], i) =>
+      hook(`${i ? "~" : process.env.HOME}/.config/dotfiles/hooks/${id}.sh`, {
+        source: "agentfile",
+        matcher,
+        event: matcher === "*" ? "SessionStart" : "PreToolUse",
+      }),
+    );
+    expect(withNativeEntryPoint("claude-code", hooks, { binary })).toEqual(
+      hooks.map((item, i) => ({ ...item, command: `${binary} run-dotfiles ${registrations[i][0]}` })),
+    );
+    expect(withNativeEntryPoint("codex", hooks, { binary })).toBe(hooks);
+    const others = ["../escape.sh", "x.sh --arg", "x.sh;echo hi", "nested/x.sh"].map((name) =>
+      hook(`~/.config/dotfiles/hooks/${name}`),
+    );
+    expect(withNativeEntryPoint("claude-code", others, { binary })).toEqual(others);
+    executable(scratch, "agentbrew-hook", "echo old-version\n");
+    const onDotfilesFallback = vi.fn();
+    expect(withNativeEntryPoint("claude-code", hooks, { binary, onDotfilesFallback })).toEqual(hooks);
+    expect(onDotfilesFallback).toHaveBeenCalledExactlyOnceWith("claude-code", binary);
   });
 
   it("keeps bash commands when there is no binary, so no hook is lost", () => {

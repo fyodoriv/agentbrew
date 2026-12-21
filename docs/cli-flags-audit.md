@@ -17,9 +17,11 @@ Decision record: [`decisions/adopt-rule-16-default-by-default.md`](decisions/ado
 
 | Flag | Category | Why it is not the default |
 |---|---|---|
+| `--adopt-existing` | disruptive | Starts the memory daemon on a database agentbrew did not start; the user must confirm that database is theirs. It backs it up first. |
 | `--agent` | knob | Picks one agent; the default already covers every agent. |
 | `--agentfile` | knob | Points at an Agentfile path; the default path is used without it. |
 | `--all` | knob | Widens `mcp` output to every server; the default is the managed set. On `setup`, runs the multi-repo chain, which clones and installs other repos; too wide for plain `setup`. |
+| `--apply` | disruptive | Rewrites record metadata in the memory database (`memory repair-confidence`). The default is a dry run that lists ids. It writes a verified backup first. |
 | `--args` | knob | Supplies server arguments; input, not behavior. |
 | `--base` | knob | Names the upstream base branch for a contribution PR; input, not behavior. |
 | `--body-file` | knob | Names the PR body file; input, not behavior. |
@@ -29,6 +31,7 @@ Decision record: [`decisions/adopt-rule-16-default-by-default.md`](decisions/ado
 | `--bundles` | knob | Filters browse output to bundles. |
 | `--check` | debug | Read-only preview of an update or sync; the default does the work. |
 | `--ci` | knob | CI exit-code mode; a human run should not exit 1 on drift. |
+| `--cli` | knob | Filters browse output to CLI tools. The default shows every catalog section. |
 | `--command` | knob | Supplies the server command; input, not behavior. |
 | `--commit` | knob | Supplies the repository and commit checked by the assessment. The recorder cannot infer them. |
 | `--confirm` | disruptive | Deletes memory; deletion must never be the default. |

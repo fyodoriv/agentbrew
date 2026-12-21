@@ -45,14 +45,22 @@ exit 0
   writeFileSync(join(stubs, "launchctl"), `#!/bin/bash\necho "launchctl $*" >> "${log}"\n`);
   chmodSync(join(stubs, "agentbrew"), 0o755);
   chmodSync(join(stubs, "launchctl"), 0o755);
-  const env = {
+  // The account home is a folder that is not the scratch HOME, so tests never
+  // wait on the user directory lookup (Open Directory on macOS).
+  const accountHome = join(root, "account-home");
+  mkdirSync(accountHome);
+  const env: NodeJS.ProcessEnv = {
     ...process.env,
     HOME: home,
+    AGENTBREW_INSTALL_ACCOUNT_HOME: accountHome,
     XDG_STATE_HOME: join(home, ".local", "state"),
     PATH: `${stubs}:${process.env.PATH}`,
     AGENTBREW_INSTALL_CLI: join(stubs, "agentbrew"),
     AGENTBREW_INSTALL_BIN_DIR: join(home, ".local", "bin"),
   };
+  // A host BASH_ENV can put real tools before the launchctl stub on PATH.
+  delete env.BASH_ENV;
+  delete env.ENV;
   const runEnv = (runEnvVars: NodeJS.ProcessEnv, ...args: string[]) =>
     spawnSync("bash", [SCRIPT, ...args], { env: runEnvVars, encoding: "utf-8" });
   const run = (...args: string[]) => runEnv(env, ...args);
@@ -306,6 +314,25 @@ esac
     expect(existsSync(join(home, "Library", "LaunchAgents", "com.agentbrew.check.plist"))).toBe(false);
     // launchd is per user: a scratch HOME restore removes the plist but never boots out a job.
     expect(readFileSync(log, "utf-8")).not.toContain("launchctl bootout");
+  });
+
+  it("a restore boots out the new job only when HOME is the account's own home (stubbed launchctl)", () => {
+    const { home, log, env, runEnv } = sandbox("lint");
+    const result = runEnv({ ...env, AGENTBREW_INSTALL_ACCOUNT_HOME: home }, "run", "--yes");
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain("Restored your settings");
+    expect(readFileSync(log, "utf-8")).toMatch(/^launchctl bootout gui\/\d+ .*com\.agentbrew\.check\.plist$/m);
+    expect(existsSync(join(home, "Library", "LaunchAgents", "com.agentbrew.check.plist"))).toBe(false);
+  });
+
+  it("a restore still finishes and never calls launchctl when the account lookup fails", () => {
+    const { home, log, env, runEnv } = sandbox("lint");
+    const result = runEnv({ ...env, AGENTBREW_INSTALL_ACCOUNT_HOME: "" }, "run", "--yes");
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain("Restored your settings");
+    expect(readFileSync(join(home, ".claude", "settings.json"), "utf-8")).toBe('{"user":"original"}\n');
+    expect(existsSync(join(home, "Library", "LaunchAgents", "com.agentbrew.check.plist"))).toBe(false);
+    expect(readFileSync(log, "utf-8")).not.toContain("launchctl");
   });
 
   it("restores on a failed setup too, and `restore` undoes a finished install by hand", () => {

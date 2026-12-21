@@ -85,6 +85,13 @@ run_cmd() {
 }
 HEREDOC_MISSING=$'gh pr create --title "x" --body "$(cat <<\'EOF\'\n## Summary\nWhy.\nEOF\n)"'
 HEREDOC_FULL=$'cd repo && GH_HOST=github.com gh pr create --title "x" --body "$(cat <<\'EOF\'\n## Requirements checklist\n- [x] a\n\n## Previous state\n1. before\n\n## Validation steps\n1. verify\nEOF\n)"'
+BODY_FILE="$(mktemp)"
+trap 'rm -f "$BODY_FILE"' EXIT
+printf '%s\n' 'Read `C:\config`.' '## Requirements checklist' '## Previous state' '## Validation steps' > "$BODY_FILE"
+assert_exit_code "body file keeps validation headings after a Windows path" 0 "$(run_cmd "gh pr create --body-file $BODY_FILE")"
+printf '%s\n' '## Requirements checklist' '## Previous state' 'Literal text: \n## Validation steps' > "$BODY_FILE"
+assert_exit_code "body file needs a real validation heading" 2 "$(run_cmd "gh pr edit 42 --body-file $BODY_FILE")"
+
 assert_exit_code "Test 8 (heredoc body missing sections blocks)" 2 "$(run_cmd "$HEREDOC_MISSING")"
 assert_exit_code "Test 9 (heredoc body with all sections)" 0 "$(run_cmd "$HEREDOC_FULL")"
 assert_exit_code "Test 10 (gh pr create inside echoed JSON passes)" 0 "$(run_cmd "echo '{\"command\":\"gh pr create --body x\"}' | bash hook.sh")"
@@ -106,6 +113,9 @@ CP_ARGS='--body "## Summary\nship it"'
 assert_exit_code "echoed gh pr mention passes" 0 "$(cp_exit "echo 'gh pr create $CP_ARGS'")"
 assert_exit_code "python string gh pr mention passes" 0 "$(cp_exit "python3 -c \"s = 'gh pr create $CP_ARGS'\"")"
 assert_exit_code "cd && GH_HOST=... gh pr create still blocks" 2 "$(cp_exit "cd x && GH_HOST=github.com gh pr create $CP_ARGS")"
+
+assert_exit_code "script heredoc is data" 0 "$(cp_exit $'cat > release.sh <<\'EOF\'\ngh pr create --body "hi"\nEOF')"
+assert_exit_code "stdin PR example is data" 0 "$(cp_exit $'gh pr create --body-file - <<\'EOF\'\n## Summary\nFix the retry loop because requests time out.\ngh pr create --body "hi"\n## Requirements checklist\n## Previous state\n## Validation steps\nEOF')"
 
 echo ""
 echo "gh-pr-body-requires-validation.sh: $PASS passed, $FAIL failed"

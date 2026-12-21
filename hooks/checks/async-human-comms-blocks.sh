@@ -7,8 +7,7 @@
 # **Source rule**: shared-rules.md:135 "Async human comms — ask_human.md (ADOPTED CONVENTION, IRON LAW)"
 #
 # When the current repo has an `ask_human.md` file at root with a
-# `status: PENDING` field in YAML frontmatter, BLOCK all non-read tool
-# calls until the agent acknowledges the pending question.
+# pending status, block unrelated tool calls until the user answers.
 #
 # The async human comms protocol: the agent writes its question to
 # `ask_human.md` with `status: PENDING`, the user answers later, the
@@ -17,11 +16,10 @@
 # this hook enforces that hard.
 #
 # **What gets blocked**:
-#   - Bash, Write, Edit, mcp__github__*, etc. — all tools that mutate
-#   - The first PreToolUse hook fires when ask_human.md status=PENDING
+#   - Bash, writes to other files, and other tools outside the allowlist
 #
 # **What does NOT get blocked**:
-#   - Read tools (Read, Grep, Glob) — those are fine, agent might be reading the user's answer
+#   - Read, Grep, Glob, TodoWrite, NotebookRead, and AskUserQuestion
 #   - Write|Edit to ask_human.md itself — agent updating the file
 #   - When no ask_human.md exists OR status != PENDING
 #
@@ -50,10 +48,10 @@ HOOK_EVENT_NAME="$(json_get "$INPUT" '.hook_event_name')"
 export HOOK_TOOL_NAME
 HOOK_TOOL_NAME="$(json_get "$INPUT" '.tool_name')"
 
-# Read tools are allowed
+# Let the agent read the file and ask the user directly.
 case "$HOOK_TOOL_NAME" in
-  Read|Grep|Glob|TodoWrite|NotebookRead)
-    verdict_bypass "$HOOK_ID" "read-only tool $HOOK_TOOL_NAME (always allowed)"
+  Read|Grep|Glob|TodoWrite|NotebookRead|AskUserQuestion)
+    verdict_bypass "$HOOK_ID" "tool $HOOK_TOOL_NAME (always allowed)"
     ;;
 esac
 
@@ -93,9 +91,9 @@ if grep -qiE '^status:' "$ASK_HUMAN_FILE" 2>/dev/null; then
   STATUS=$(grep -iE '^status:' "$ASK_HUMAN_FILE" 2>/dev/null | head -1 | sed 's/^status:[[:space:]]*//I' | tr -d '"' | tr -d "'" | awk '{print $1}' || true)
 fi
 
-if [ -z "$STATUS" ] || [ "$STATUS" != "PENDING" ]; then
+if [[ "$STATUS" != [Pp][Ee][Nn][Dd][Ii][Nn][Gg] ]]; then
   verdict_bypass "$HOOK_ID" "ask_human.md status=$STATUS (not PENDING)"
 fi
 
 verdict_block "$HOOK_ID" "Async Human Comms (IRON LAW): $ASK_HUMAN_FILE has status: PENDING. Wait for the user's answer before proceeding with tool $HOOK_TOOL_NAME.
-Read the file: \`cat $ASK_HUMAN_FILE\`. When the user updates it with their answer, set status: RESOLVED and retry. Bypass: HOOK_BYPASS_ASYNC_HUMAN_COMMS_BLOCKS=1 (only for urgent rollback while user is offline)."
+Use the Read tool to open $ASK_HUMAN_FILE. When the user updates it with their answer, set status: RESOLVED and retry. Bypass: HOOK_BYPASS_ASYNC_HUMAN_COMMS_BLOCKS=1 (only for urgent rollback while user is offline)."

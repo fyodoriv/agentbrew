@@ -577,6 +577,8 @@ agentbrew sync --rollback       # restore from last pre-sync snapshot
 ```
 
 Every sync creates a timestamped snapshot. Pruning only touches entries agentbrew deployed — user-added items are always preserved.
+MCP cleanup reports user entries with missing command or script paths and keeps those entries.
+Pass `--no-prune` to disable entry removal by the post-sync endpoint and mcpm cleanup passes.
 
 During a selected sync, Agentfiles defer live rule writes until you select
 `rules`, and defer pruning dropped Agentfile skills until you select `skills`.
@@ -889,7 +891,7 @@ reports a failed MCP connection in every agent on every launch, which buries
 the failures that are actionable.
 
 Add a `quarantine` block to the server in `state.yaml` to keep the definition
-and its evidence while holding it out of every agent config and out of mcpm:
+and its evidence while excluding it from deployment:
 
 ```yaml
 mcpServers:
@@ -902,8 +904,8 @@ mcpServers:
       evidence: 'trace 1-abc; unsubscribed in the internal MCP marketplace'
 ```
 
-Every sync then reports one line naming the server, the reason, and the owner
-who can lift the block. Remove the block once the endpoint works again.
+Sync reports the server, the reason, and the owner who can lift the block.
+A sync with pruning enabled withdraws existing entries from agent configs and mcpm. Remove the block once the endpoint works again.
 
 ## Context budget measurement
 

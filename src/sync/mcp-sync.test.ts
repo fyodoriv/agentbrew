@@ -58,6 +58,7 @@ vi.mock("./mcp-delegate.js", () => ({
   })),
   delegateMcpNew: vi.fn(() => ({ ok: false })),
   isMcpmAvailable: vi.fn(() => true),
+  listMcpmServerNames: vi.fn(() => new Set()),
   mcpServerConfigEquals: vi.fn((left, right) => JSON.stringify(left) === JSON.stringify(right)),
   readMcpmServer: vi.fn(() => undefined),
 }));
@@ -203,6 +204,50 @@ describe("syncMcpServers", () => {
 
     await syncMcpServers();
     expect(mockWriteFileSync).toHaveBeenCalled();
+  });
+});
+
+describe("syncMcpServers post-sync ownership", () => {
+  it.each([false, true])("keeps user MCP entries with prune=%s", async (prune) => {
+    const missingScript = "/missing/project/dist/index.js";
+    const userEntries = {
+      "ask-human": { command: "node", args: ["ask.js"] },
+      mydev: { command: "node", args: [missingScript] },
+    };
+    const project = "/fixture/project";
+    const retired = { command: "/missing/retired-mcp" };
+    const staleJira = { command: "node", args: ["jira.js"] };
+    let config = {
+      mcpServers: { ...userEntries, "jira-mcp": staleJira },
+      projects: { [project]: { mcpServers: { retired, mydev: userEntries.mydev } } },
+    };
+    mockLoadState.mockReturnValue({
+      agents: [],
+      sources: [],
+      mcpServers: [makeServer({ name: "composio" })],
+      catalogVersion: "0.1.0",
+    });
+    const isClaudeConfig = (path: unknown) => String(path).endsWith("/.claude.json");
+    const manifest: Manifest = { hashes: {}, managedMcpServers: ["retired", "jira-mcp"] };
+
+    await mockExistsSync.withImplementation(isClaudeConfig, () =>
+      mockReadFileSync.withImplementation(
+        (path) => (isClaudeConfig(path) ? JSON.stringify(config) : "{}"),
+        () =>
+          mockWriteFileSync.withImplementation(
+            (path, data) => {
+              if (isClaudeConfig(path)) config = JSON.parse(String(data));
+            },
+            () => syncMcpServers({ prune }, { manifest }),
+          ),
+      ),
+    );
+
+    expect.soft(config.mcpServers).toEqual(prune ? userEntries : { ...userEntries, "jira-mcp": staleJira });
+    expect
+      .soft(config.projects[project].mcpServers)
+      .toEqual(prune ? { mydev: userEntries.mydev } : { retired, mydev: userEntries.mydev });
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining(missingScript));
   });
 });
 

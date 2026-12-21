@@ -208,7 +208,13 @@ describe("repairOneMcpConfig", () => {
       },
     });
 
-    const result = repairOneMcpConfig(path, "mcpServers", { dryRun: false, stateServerNames: NO_STATE, exists });
+    const result = repairOneMcpConfig(path, "mcpServers", {
+      dryRun: false,
+      prune: true,
+      managedEntryKeys: new Set(["atlassian"]),
+      stateServerNames: NO_STATE,
+      exists,
+    });
 
     expect(result.fixedCount).toBe(1);
     expect(result.findings[0]).toMatchObject({
@@ -220,6 +226,31 @@ describe("repairOneMcpConfig", () => {
     expect(Object.keys(after.projects["/Users/me/app"].mcpServers)).toEqual(["context7"]);
   });
 
+  it("reports an untracked home-relative script and leaves the file byte-for-byte unchanged", () => {
+    const path = write("local.json", {
+      mcpServers: { mydev: { command: "node", args: ["~/missing/dist/index.js"] } },
+    });
+    const before = readFileSync(path, "utf-8");
+    const result = repairOneMcpConfig(path, "mcpServers", {
+      dryRun: false,
+      prune: true,
+      managedEntryKeys: new Set(["other"]),
+      stateServerNames: NO_STATE,
+    });
+    expect(result).toEqual({
+      fixedCount: 0,
+      findings: [
+        {
+          path: "mcpServers.mydev",
+          server: "mydev",
+          kind: "report-unresolvable-command",
+          detail: "missing path: ~/missing/dist/index.js",
+        },
+      ],
+    });
+    expect(readFileSync(path, "utf-8")).toBe(before);
+  });
+
   it("never prunes a server agentbrew state owns", () => {
     const original = {
       mcpServers: { "jira-mcp": { command: "/gone/bin/jira-wrapper.sh", args: [] } },
@@ -227,6 +258,8 @@ describe("repairOneMcpConfig", () => {
     const path = write("state-owned.json", original);
     const result = repairOneMcpConfig(path, "mcpServers", {
       dryRun: false,
+      prune: true,
+      managedEntryKeys: new Set(["jira-mcp"]),
       stateServerNames: new Set(["jira-mcp"]),
       exists,
     });
@@ -290,7 +323,14 @@ describe("repairOneMcpConfig", () => {
         atlassian: { command: "uvx", args: ["mcp-atlassian"] },
       },
     });
-    const opts = { dryRun: false, stateServerNames: NO_STATE, caBundlePath: CA, exists };
+    const opts = {
+      dryRun: false,
+      prune: true,
+      managedEntryKeys: new Set(["dead"]),
+      stateServerNames: NO_STATE,
+      caBundlePath: CA,
+      exists,
+    };
     expect(repairOneMcpConfig(path, "mcpServers", opts).fixedCount).toBe(2);
     expect(repairOneMcpConfig(path, "mcpServers", opts).findings).toEqual([]);
   });
@@ -308,6 +348,7 @@ describe("repairOneMcpConfig", () => {
     const result = repairOneMcpConfig(path, "mcpServers", {
       dryRun: false,
       stateServerNames: new Set(["blocked", "context7"]),
+      prune: true,
       quarantinedEntryKeys: new Set(["blocked", "mcpm_blocked"]),
       exists,
     });
@@ -326,6 +367,7 @@ describe("repairOneMcpConfig", () => {
     const result = repairOneMcpConfig(path, "mcpServers", {
       dryRun: false,
       stateServerNames: new Set(["blocked"]),
+      prune: true,
       quarantinedEntryKeys: new Set(["blocked", "mcpm_blocked"]),
       exists,
     });
@@ -334,6 +376,20 @@ describe("repairOneMcpConfig", () => {
     const after = read(path) as { mcpServers: object; projects: Record<string, { mcpServers: object }> };
     expect(after.mcpServers).toEqual({});
     expect(after.projects["/Users/me/app"].mcpServers).toEqual({});
+  });
+
+  it("keeps quarantined entries with pruning disabled", () => {
+    const original = { mcpServers: { blocked: { url: "http://localhost:8098/blocked" } } };
+    const path = write("quarantined-no-prune.json", original);
+    const result = repairOneMcpConfig(path, "mcpServers", {
+      dryRun: false,
+      prune: false,
+      stateServerNames: NO_STATE,
+      quarantinedEntryKeys: new Set(["blocked", "mcpm_blocked"]),
+      exists,
+    });
+    expect(result.fixedCount).toBe(0);
+    expect(read(path)).toEqual(original);
   });
 
   it("leaves entries alone when nothing is quarantined", () => {
@@ -353,6 +409,8 @@ describe("repairOneMcpConfig", () => {
     const path = write("amp.json", { "amp.mcpServers": { dead: { command: "/gone/bin/x" } } });
     const result = repairOneMcpConfig(path, "amp.mcpServers", {
       dryRun: false,
+      prune: true,
+      managedEntryKeys: new Set(["dead"]),
       stateServerNames: NO_STATE,
       exists,
     });

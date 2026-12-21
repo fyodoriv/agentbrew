@@ -171,6 +171,10 @@ Then run `agentbrew sync`. The source repo owns the skill files — agentbrew ju
 | `~/Library/.../TeamDesktopApp/` | **agentbrew** | skills/, mcp-config.json |
 | `~/.config/agentbrew/` | **agentbrew** | state.yaml, shared rules, commands, backups, manifest |
 
+Agentbrew sync leaves VS Code's `settings.json` untouched. In VS Code, open
+**Chat: Open Customizations** and select **MCP Servers** to see the synced
+servers. [VS Code MCP configuration](https://code.visualstudio.com/docs/agents/reference/mcp-configuration#editor-forwarding-to-copilot)
+
 **Rule**: Never have both repos write to the same target path.
 
 ## Claude marketplace ownership

@@ -1,5 +1,6 @@
 ---
 name: grind
+limits: ["no-questions-when-unattended"]
 description: >
   Autonomous sweep-then-implement loop: run a full-sweep audit, merge findings
   into TASKS.md, then pick and ship tasks one by one (commit, push, PR, merge).

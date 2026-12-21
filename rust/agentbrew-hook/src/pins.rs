@@ -80,7 +80,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("lib/no-home-crawl.py", 0x70a7bb7d8840eab6),
     ("lib/pr-command-target.py", 0x8ad9bd62d71f55b2),
     ("lib/retry-failed-before-stop.jq", 0xc3d0eed2a830e090),
-    ("lib/shell-code-only.pl", 0xca0d525fced23c6a),
+    ("lib/shell-code-only.pl", 0x3f6f6fbfad608dfb),
     ("lib/stdin-json.sh", 0x0c3a3a2aae2742a7),
     ("lib/strip-agent-attribution.sh", 0xf3216d1e75a769e1),
     ("lib/test-suite.sh", 0x0c360f17cd0b31c8),

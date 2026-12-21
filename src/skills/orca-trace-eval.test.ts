@@ -172,6 +172,8 @@ describe("runCase with a fake orca CLI on PATH", () => {
     'brief="$dir/brief.md"; review_brief="$dir/review.md"; writer_worktree=/fake/worktrees/wt2',
     'echo task > "$brief"; echo "git diff $(git rev-parse HEAD~1)..$(git rev-parse HEAD)" > "$review_brief"',
     `model_defaults=${join(ROOT, "skill-plugins/workflow/quota-sprint/scripts/model-defaults.json")}`,
+    // Fake agentbrew, so the host's own settings never decide the result.
+    "agentbrew() { return 127; }",
     block("orca-models"),
     `route="$(\n${block("orca-route")})"`,
     'if [ "$route" = orca ]; then',

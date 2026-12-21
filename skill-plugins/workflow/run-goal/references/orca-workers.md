@@ -107,9 +107,12 @@ workers: they stay on cheap model families
 
 Write each brief to a file outside every worktree a worker may remove.
 A writer brief holds the task, the base commit, and the delivery rules.
+Every recipe with a model or effort needs the `orca-models` block
+([Worker models](#worker-models)) in the same shell first. Without it, the
+recipe stops with `no worker model`.
 
 ```sh
-# orca-start-writer
+# orca-start-writer (run orca-models first)
 "$orca" orchestration worker-start --environment local --worktree new-child \
   --agent claude --model "${implementerModel:?no worker model}" --effort "${implementerEffort:?no worker effort}" \
   --spec-file "$brief" --json
@@ -130,7 +133,7 @@ A planning worker, or a Claude reviewer of another agent's code, takes the
 planner pair:
 
 ```sh
-# orca-start-planner
+# orca-start-planner (run orca-models first)
 "$orca" orchestration worker-start --environment local --worktree new-child \
   --agent claude --model "${plannerModel:?no worker model}" --effort "${plannerEffort:?no worker effort}" \
   --spec-file "$plan_brief" --json
@@ -139,7 +142,7 @@ planner pair:
 An implementer in a worktree of its own, outside a Run:
 
 ```sh
-# orca-create-implementer
+# orca-create-implementer (run orca-models first)
 "$orca" worktree create --name "$worker_name" --agent claude \
   --model "${implementerModel:?no worker model}" --effort "${implementerEffort:?no worker effort}" \
   --prompt "$(cat "$brief")" --json

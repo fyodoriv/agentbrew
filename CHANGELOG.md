@@ -12,10 +12,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `agentbrew memory doctor` now says why `bootstrap_profile` fails. Upstream
   hides a failed profile build behind "No data available yet." and logs the
   real error, so doctor prints the newest `Error in get_bootstrap_profile`
-  line from the memory job's log. It adds a hint when a stored memory has a
-  text `confidence` value, which upstream cannot format. After an upgrade
-  restart, sync also asks for a bootstrap profile. If none comes, it restores
-  the old job and names the reason (#2464).
+  line from the memory job's log. One stored record with a text `confidence`
+  value, which upstream cannot format, fails the whole profile. Doctor names
+  that cause. After an upgrade restart, sync asks for a profile once and
+  prints one warning if none comes. It keeps the upgraded job and does not
+  fail (#2464).
+
+- New `agentbrew memory repair-confidence` finds records whose `confidence` is
+  text and lists their ids, never their content. `--apply` writes a verified
+  backup, then stores plain numbers in text as numbers and leaves other text
+  as it is (#2464).
 
 - `agentbrew sync` no longer skips memory for good when the memory job was
   written by an older agentbrew. A plist that only lacks newer `uvx` arguments

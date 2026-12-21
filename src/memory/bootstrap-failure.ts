@@ -56,7 +56,7 @@ export function bootstrapFailureDetail(
   const cause = serverError ? `: ${serverError}` : " (see mcp-memory.err.log in the agentbrew logs folder)";
   const hint =
     serverError && TEXT_WHERE_NUMBER.test(serverError)
-      ? ". A stored memory has a text confidence value where upstream expects a number"
+      ? ". A stored memory has a text confidence value where upstream expects a number. Next: run agentbrew memory repair-confidence"
       : "";
   return `the memory server failed to build the profile${cause}${hint}`;
 }

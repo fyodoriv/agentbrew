@@ -123,8 +123,25 @@ One stored record with a text value, such as `"0.8"`, fails the whole profile
 with `Unknown format code 'f' for object of type 'str'`. Store the value as a
 number to fix it.
 
-After an upgrade restart, sync asks for a profile once. If none comes, it
-restores the old job and says why, as it does when `tools/list` fails.
+After an upgrade restart, sync asks for a profile once. If none comes, sync
+prints one warning with the server error and the next step. The upgraded job
+stays and sync does not fail, because the cause is a stored record and the old
+job would fail the same way.
+
+### Repair text confidence values
+
+`agentbrew memory repair-confidence` finds active records whose `confidence`
+metadata is text. It prints ids (content hashes) and counts, never record
+content. It is a dry run unless you pass `--apply`.
+
+With `--apply`, the command writes a new backup and verifies it. If that
+fails, nothing changes. It then stores each plain number in text (such as
+`"0.8"`) as a number, in one transaction through the `sqlite3` CLI, with a
+10 s busy wait so a running job is not stopped. Text that is not a plain
+number (such as `"high"`) is listed and left as it is. Upstream has no tool
+to edit metadata for many records, so this is a direct database update inside
+the protected-backup path. Run it again after you fix the writer that stored
+the text.
 
 ## Verification
 

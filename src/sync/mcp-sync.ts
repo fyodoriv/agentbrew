@@ -884,7 +884,8 @@ async function maybeRunMemorySyncBeforeMcpFanout(
   log: Logger,
 ): Promise<string | undefined> {
   try {
-    await prepareMemoryForMcpSync(state);
+    const warning = await prepareMemoryForMcpSync(state);
+    if (warning) log.warn(warning);
     await syncInstalledMemoryPacks(state);
     return undefined;
   } catch (error) {

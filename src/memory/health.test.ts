@@ -69,7 +69,7 @@ describe("memory doctor", () => {
       name: "bootstrap_profile",
       ok: false,
       detail:
-        "the memory server failed to build the profile: Unknown format code 'f' for object of type 'str'. A stored memory has a text confidence value where upstream expects a number",
+        "the memory server failed to build the profile: Unknown format code 'f' for object of type 'str'. A stored memory has a text confidence value where upstream expects a number. Next: run agentbrew memory repair-confidence",
     });
   });
 

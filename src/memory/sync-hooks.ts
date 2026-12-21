@@ -43,23 +43,33 @@ function unhealthyMessage(upgradeBackup: string | undefined): string {
 }
 
 /**
- * After an upgrade restart the job must also serve a bootstrap profile, which
- * `tools/list` does not show. A job that cannot is rolled back, and the error
- * names the server's reason.
+ * After an upgrade restart, ask once for a bootstrap profile, which `tools/list`
+ * does not show. A failure is a warning, not a sync error and not a rollback:
+ * the cause is a stored record, so the old job would fail the same way.
  */
-async function requireBootstrapProfile(upgradeBackup: string | undefined, deps: PrepareMemoryDeps): Promise<void> {
-  if (!upgradeBackup) return;
+async function bootstrapProfileWarning(
+  upgradeBackup: string | undefined,
+  deps: PrepareMemoryDeps,
+): Promise<string | undefined> {
+  if (!upgradeBackup) return undefined;
   const probe = await (deps.bootstrapProbe ?? (() => probeMemoryBootstrapProfile()))();
-  if (probe.ok) return;
+  if (probe.ok) return undefined;
   const serverError =
     probe.reason === "profile-failed" ? (deps.bootstrapServerError ?? lastBootstrapServerError)() : undefined;
-  const failure = `the upgraded memory job could not serve a bootstrap profile (${bootstrapFailureDetail(probe, serverError)})`;
-  throw new Error(rollbackMemoryDaemonUpgrade(upgradeBackup, failure));
+  const detail = bootstrapFailureDetail(probe, serverError);
+  const next = detail.includes("Next:") ? "" : " Next: run `agentbrew memory doctor`.";
+  return `The upgraded memory job serves no bootstrap profile: ${detail}.${next} The job stays upgraded.`;
 }
 
-/** Ensure loopback memory daemon is reachable before MCP fanout when memory is enabled. */
-export async function prepareMemoryForMcpSync(state: AgentBrewState, deps: PrepareMemoryDeps = {}): Promise<void> {
-  if (!isMemoryEnabled(state)) return;
+/**
+ * Ensure loopback memory daemon is reachable before MCP fanout when memory is enabled.
+ * Returns a warning when the upgraded job serves no bootstrap profile.
+ */
+export async function prepareMemoryForMcpSync(
+  state: AgentBrewState,
+  deps: PrepareMemoryDeps = {},
+): Promise<string | undefined> {
+  if (!isMemoryEnabled(state)) return undefined;
   const supported = (deps.launchAgentSupported ?? memoryLaunchAgentSupported)();
   const install = deps.installLaunchAgents ?? (() => installMemoryLaunchAgents({ upgradeOlderShape: true }));
   const initializeHealthy = deps.initializeHealthy ?? (() => mcpInitializeHealthy());
@@ -86,7 +96,7 @@ export async function prepareMemoryForMcpSync(state: AgentBrewState, deps: Prepa
     healthy = await waitUntilHealthy();
   }
   if (!healthy) throw new Error(unhealthyMessage(launchAgent.upgradeBackup));
-  await requireBootstrapProfile(launchAgent.upgradeBackup, deps);
+  return bootstrapProfileWarning(launchAgent.upgradeBackup, deps);
 }
 
 /** Reconcile only installed pack ledgers — never auto-installs discovered packs. */

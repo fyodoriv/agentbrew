@@ -1,16 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { AgentBrewState } from "../types.js";
-import { rollbackMemoryDaemonUpgrade } from "./launchagent.js";
 import { probeMemoryToolsList } from "./mcp-client.js";
 import { prepareMemoryForMcpSync } from "./sync-hooks.js";
-
-// Rollback talks to launchd; the tests only need to know it was asked.
-vi.mock("./launchagent.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("./launchagent.js")>()),
-  rollbackMemoryDaemonUpgrade: vi.fn(
-    (backup: string, failure: string) => `${failure}; the previous memory job was restored from ${backup}`,
-  ),
-}));
 
 function state(enabled: boolean): AgentBrewState {
   return {
@@ -102,40 +93,45 @@ describe("prepareMemoryForMcpSync", () => {
       waitUntilHealthy: vi.fn(async () => true),
     };
 
-    beforeEach(() => vi.mocked(rollbackMemoryDaemonUpgrade).mockClear());
-
-    it("keeps the upgraded job when it serves a bootstrap profile", async () => {
+    it("returns no warning when the upgraded job serves a bootstrap profile", async () => {
       const bootstrapProbe = vi.fn(async () => ({ ok: true }) as const);
-      await prepareMemoryForMcpSync(state(true), { ...upgraded, bootstrapProbe });
+      await expect(prepareMemoryForMcpSync(state(true), { ...upgraded, bootstrapProbe })).resolves.toBeUndefined();
       expect(bootstrapProbe).toHaveBeenCalledTimes(1);
-      expect(rollbackMemoryDaemonUpgrade).not.toHaveBeenCalled();
     });
 
-    it("rolls back and names the server error when the profile build fails", async () => {
+    it("keeps the upgraded job and warns with the server error and the next step", async () => {
+      const kickstart = vi.fn();
       const bootstrapProbe = vi.fn(async () => ({ ok: false, reason: "profile-failed" }) as const);
-      await expect(
-        prepareMemoryForMcpSync(state(true), {
-          ...upgraded,
-          bootstrapProbe,
-          bootstrapServerError: () => "Unknown format code 'f' for object of type 'str'",
-        }),
-      ).rejects.toThrow(
-        /upgraded memory job could not serve a bootstrap profile \(the memory server failed to build the profile: Unknown format code 'f' for object of type 'str'.*previous memory job was restored/s,
-      );
-      expect(rollbackMemoryDaemonUpgrade).toHaveBeenCalledWith(
-        "/backups/pre-upgrade.plist",
-        expect.stringContaining("Unknown format code 'f'"),
-      );
+      const warning = await prepareMemoryForMcpSync(state(true), {
+        ...upgraded,
+        kickstart,
+        bootstrapProbe,
+        bootstrapServerError: () => "Unknown format code 'f' for object of type 'str'",
+      });
+      expect(warning).toContain("Unknown format code 'f' for object of type 'str'");
+      expect(warning).toContain("agentbrew memory repair-confidence");
+      expect(warning).toContain("The job stays upgraded");
+      expect(kickstart).not.toHaveBeenCalled();
+    });
+
+    it("names the doctor as the next step when the cause is unknown", async () => {
+      const warning = await prepareMemoryForMcpSync(state(true), {
+        ...upgraded,
+        bootstrapProbe: async () => ({ ok: false, reason: "unavailable" }),
+      });
+      expect(warning).toContain("agentbrew memory doctor");
     });
 
     it("does not ask for a profile when no upgrade happened", async () => {
       const bootstrapProbe = vi.fn(async () => ({ ok: false, reason: "profile-failed" }) as const);
-      await prepareMemoryForMcpSync(state(true), {
-        launchAgentSupported: () => true,
-        installLaunchAgents: () => ({ installed: true, changed: true }),
-        waitUntilHealthy: vi.fn(async () => true),
-        bootstrapProbe,
-      });
+      await expect(
+        prepareMemoryForMcpSync(state(true), {
+          launchAgentSupported: () => true,
+          installLaunchAgents: () => ({ installed: true, changed: true }),
+          waitUntilHealthy: vi.fn(async () => true),
+          bootstrapProbe,
+        }),
+      ).resolves.toBeUndefined();
       expect(bootstrapProbe).not.toHaveBeenCalled();
     });
   });

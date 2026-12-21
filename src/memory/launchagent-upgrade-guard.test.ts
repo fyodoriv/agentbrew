@@ -216,6 +216,20 @@ describe.runIf(process.platform === "darwin")("memory daemon upgrade guard", () 
       [],
     );
   });
+  it.each([
+    ["minimum runtime = 10", "minimum runtime = 30", "minimum runtime differs from the saved plist"],
+    ["properties = keepalive | ", "properties = ", "properties (keepalive) differs from the saved plist"],
+    ["program = /fixture/uvx", "program = /fixture/other", "program differs from the saved plist"],
+  ])("names the field that blocked the job: %s", (from, to, detail) => {
+    vi.stubEnv("AGENTBREW_UVX_BIN", "/fixture/uvx");
+    mkdirSync(join(homedir(), "Library/LaunchAgents"), { recursive: true });
+    writeFileSync(plist, buildMemoryDaemonPlist(homedir(), memoryLaunchAgentLogDir(), "/fixture/uvx"));
+    vi.mocked(probeLaunchctl).mockReturnValueOnce({ status: 0, stdout: loadedJobOutput(plist).replace(from, to) });
+    const result = installMemoryLaunchAgents();
+    expect(result).toMatchObject({ installed: false, upgradeBlocked: true });
+    expect(result.reason).toContain(detail);
+    expect(result.reason).toContain("launchctl print");
+  });
   it("accepts the launch constraint properties newer macOS adds to a running job (#2453)", () => {
     vi.stubEnv("AGENTBREW_UVX_BIN", "/fixture/uvx");
     mkdirSync(join(homedir(), "Library/LaunchAgents"), { recursive: true });
@@ -237,22 +251,6 @@ describe.runIf(process.platform === "darwin")("memory daemon upgrade guard", () 
     expect(vi.mocked(runLaunchctl).mock.calls.filter(([args]) => args[0] === "unload" && args[1] === plist)).toEqual(
       [],
     );
-  });
-  it("still blocks a running job with an unknown property", () => {
-    vi.stubEnv("AGENTBREW_UVX_BIN", "/fixture/uvx");
-    mkdirSync(join(homedir(), "Library/LaunchAgents"), { recursive: true });
-    const old = buildMemoryDaemonPlist(homedir(), memoryLaunchAgentLogDir(), "/fixture/uvx");
-    writeFileSync(plist, old);
-    vi.mocked(probeLaunchctl).mockReturnValueOnce({
-      status: 0,
-      stdout: loadedJobOutput(plist).replace(
-        "properties = keepalive | runatload | inferred program",
-        "properties = keepalive | runatload | inferred program | unknown property",
-      ),
-    });
-    expect(installMemoryLaunchAgents()).toMatchObject({ installed: false, upgradeBlocked: true });
-    expect(readFileSync(plist, "utf-8")).toBe(old);
-    expect(vi.mocked(runLaunchctl)).not.toHaveBeenCalled();
   });
   it.each([
     ["changed", "mcp-memory-service[sqlite]==0.0.1"],

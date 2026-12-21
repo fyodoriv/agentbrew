@@ -942,6 +942,8 @@ It also lists the three largest `##` sections. Move those into skills first. Whe
 
 It gives each source's share and lists any long line that appears in two sources, so you can see what to move into a skill or keep in one place. The `lintPassed`, `lintErrors`, and `lintWarnings` fields, like the `Config:` line in `agentbrew status`, use the same checks and counts as `agentbrew lint`, in every mode.
 
+The optional `codex` block shows local project-file bytes, the configured project-file limit, and a combined lower bound. See [Diagnose the Codex combined-instructions warning](docs/measure-context-budget.md#diagnose-the-codex-combined-instructions-warning).
+
 **What stays native, and why.** Runtime usage comes from standard tools: ccusage (Claude) and openusage (multi-provider). agentbrew only runs them and keeps their JSON.
 
 The rest is agentbrew-specific, so no standard tool computes it. The projected size of the deployed rules file (`rules-hygiene.ts`), the top shared-rules sections, the agent/MCP/skill inventory from `agentbrew status`, headroom alerts, and the capture throttle.

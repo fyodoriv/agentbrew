@@ -424,6 +424,48 @@ is blocked and `configure-workspace` is allowed. Set
 `SKILL_NAMES_JARGON_TERMS` to add terms separated by `|`. The defaults
 still apply.
 
+## Skill-scoped limits
+
+Enable `skill-scoped-limits` in the hook overlay and run `agentbrew sync`.
+This Claude Code hook checks the last `Skill` tool call in the session
+transcript. A new skill replaces the previous scope. A failed invocation
+leaves the previous scope active. It reads the personal skill first, then
+checks project and parent skill folders. Skill symlinks work as usual.
+
+Use a JSON array on one line in YAML frontmatter:
+
+```yaml
+limits: ["read-only", "no-questions-when-unattended", "no-installs"]
+```
+
+- `read-only` blocks file editing tools. The hook also recognizes bare
+  edit tool names in the single-line `disallowed-tools` list. Use that
+  native field for Claude Code's own turn-scoped protection.
+- `no-questions-when-unattended` blocks `AskUserQuestion` when a launcher
+  sets `AGENTBREW_UNATTENDED=1` or Claude reports an SDK entrypoint.
+- `no-installs` blocks common package-manager install commands.
+
+Once enabled, the same hook checks Bash even with no active skill. It
+blocks `--watch`, foreground `npm run dev`, and direct credential output
+from commands such as `gh auth token`, `printenv`, and `echo "$API_KEY"`.
+Use Bash's `run_in_background` for dev servers. The hook logs fixed
+verdict reasons to `hook-decisions.jsonl` without copying command or
+transcript text.
+
+The scope heuristic covers plain local skills with a recorded `Skill`
+tool call and an accessible `SKILL.md`. It does not infer slash-only,
+plugin, managed, or cloud skill activations. Skill prose still applies
+on agents without this transcript format. The shell checks catch direct
+mistakes. Use agent permissions for enforcement across shell scripts,
+MCP tools, or skills Claude Code loads from other locations. See the
+[Claude Code skills reference](https://code.claude.com/docs/en/skills).
+
+Run `bash hooks/checks/skill-scoped-limits.test.sh` for synthetic coverage.
+For a live sample, compare `ev:"attempt"` rows from `perf-record` with
+their completion rows using `sid` and `id`. For edit and question rows,
+look up the preceding Skill row and known launch mode. Count completed
+restricted calls separately from attempts that the hook blocked.
+
 ## Home-folder searches
 
 `no-home-crawl` (PreToolUse on Bash, Grep, and Glob; opt-in) blocks a
@@ -1341,6 +1383,11 @@ shell runs them: `gh pr create` to another repo, `gh repo fork`, and
 that path count as part of the workspace if Git reports the same common
 directory for both checkouts. An independent clone with the same `origin`
 still needs approval. The hook checks the target in linked worktrees too.
+
+The PR check reads `-R`, `--repo`, and `--repo=...` before or after
+`pr create`. If the command repeats the repo option, the last value selects
+the target. The fork check also recognizes flags before `repo fork`.
+The native front sends potential publish commands to the Bash parser.
 
 Git push checks include path-qualified Git commands and the `command` and
 `env` prefixes. The hook reads Git's `-C`, `-c`, pager, `--git-dir`, and

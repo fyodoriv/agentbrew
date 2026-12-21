@@ -21,6 +21,7 @@ Decision record: [`decisions/adopt-rule-16-default-by-default.md`](decisions/ado
 | `--agent` | knob | Picks one agent; the default already covers every agent. |
 | `--agentfile` | knob | Points at an Agentfile path; the default path is used without it. |
 | `--all` | knob | Widens `mcp` output to every server; the default is the managed set. On `setup`, runs the multi-repo chain, which clones and installs other repos; too wide for plain `setup`. |
+| `--apply` | disruptive | Rewrites record metadata in the memory database (`memory repair-confidence`). The default is a dry run that lists ids. It writes a verified backup first. |
 | `--args` | knob | Supplies server arguments; input, not behavior. |
 | `--base` | knob | Names the upstream base branch for a contribution PR; input, not behavior. |
 | `--body-file` | knob | Names the PR body file; input, not behavior. |

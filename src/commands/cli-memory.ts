@@ -3,7 +3,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Command } from "commander";
 import { newestBackupInDir, rotateMemoryBackup, verifySqliteBackup, writeMemoryBackup } from "../memory/backup.js";
-import { MEMORY_MAINTENANCE_TRACE_ENV, MEMORY_MCP_URL } from "../memory/constants.js";
+import { type ConfidenceRepairResult, repairTextConfidence } from "../memory/confidence-repair.js";
+import { MEMORY_BACKUP_KEEP, MEMORY_MAINTENANCE_TRACE_ENV, MEMORY_MCP_URL } from "../memory/constants.js";
 import {
   disableMemory,
   enableMemory,
@@ -54,6 +55,37 @@ const builtinFixturePack = join(fileURLToPath(new URL(".", import.meta.url)), ".
 
 function printJson(value: unknown): void {
   console.log(JSON.stringify(value, null, 2));
+}
+
+const REPAIR_IDS_SHOWN = 20;
+
+function idList(ids: string[]): string {
+  const shown = ids.slice(0, REPAIR_IDS_SHOWN).join(", ");
+  return ids.length > REPAIR_IDS_SHOWN ? `${shown} (+${ids.length - REPAIR_IDS_SHOWN} more)` : shown;
+}
+
+/** Prints ids and counts only, never record content. */
+function presentConfidenceRepair(result: ConfidenceRepairResult, apply: boolean): void {
+  if (result.total === 0) {
+    console.log("No memory record has a text confidence value.");
+    return;
+  }
+  console.log(
+    `Memory records with a text confidence value: ${result.total} (${result.convertibleIds.length} numeric, ${result.total - result.convertibleIds.length} not numeric)`,
+  );
+  if (result.convertibleIds.length > 0) console.log(`  numeric, can be converted: ${idList(result.convertibleIds)}`);
+  if (result.otherIds.length > 0) console.log(`  not numeric, left as they are: ${idList(result.otherIds)}`);
+  if (!apply) {
+    if (result.convertibleIds.length > 0) {
+      console.log("Dry run, nothing changed. Next: run `agentbrew memory repair-confidence --apply`.");
+    }
+    return;
+  }
+  if (result.backup) {
+    console.log(`Backup written and verified: ${result.backup}`);
+    console.log(`Daily backup rotation keeps the newest ${MEMORY_BACKUP_KEEP}. Copy this one if you want to keep it.`);
+  }
+  console.log(`Converted ${result.converted} record${result.converted === 1 ? "" : "s"} to a number.`);
 }
 
 function defaultPackSearchPaths(): string[] {
@@ -462,6 +494,25 @@ export function registerMemoryCommands(program: Command): void {
       if (options.json) printJson(payload);
       else console.log(verified.ok ? `OK (${verified.activeCount} rows)` : "FAILED");
       if (!verified.ok) process.exitCode = 1;
+    });
+
+  memory
+    .command("repair-confidence")
+    .description("Find memory records whose confidence is text and store it as a number (dry run unless --apply)")
+    .option("--apply", "Write a verified backup, then convert numeric text to a number")
+    .option("--json", "Output as JSON")
+    .action((options: { apply?: boolean; json?: boolean }) => {
+      const apply = options.apply === true;
+      const result = repairTextConfidence(resolveMemoryDbPath(), resolveMemoryBackupsDir(), { apply });
+      if (options.json) printJson(result);
+      else if (result.ok) presentConfidenceRepair(result, apply);
+      if (!result.ok) {
+        console.error(`Confidence repair failed: ${result.error}`);
+        if (!options.json && result.backup && !result.error?.includes(result.backup)) {
+          console.error(`Backup kept at: ${result.backup}`);
+        }
+        process.exitCode = 1;
+      }
     });
 
   memory

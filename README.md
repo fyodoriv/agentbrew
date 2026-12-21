@@ -68,7 +68,7 @@ Something breaks silently: nobody notices until a tool stops working.
 - **Never destroys your data.** Manual edits, user-added servers, custom rules — all survive every sync, update, and auto-repair.
 - **Declarative.** Commit an `Agentfile.yaml` to your dotfiles; a fresh machine bootstraps in one command.
 - **Curated 200+-item catalog.** It holds skills from [Vercel][], [Anthropic][], [obra/superpowers][], [Every Compound Engineering][], [gstack][], [Supabase][], [Trail of Bits][], [slavingia/skills][], and [awesome-design-md][]. The team overlay adds more when enabled.
-- **Restore the last snapshot.** A real sync saves the previous configuration. Run `sync --rollback` to restore it. The CLI rejects `--rollback` and `--dry-run` together.
+- **Restore the last snapshot.** A real sync, `sync --pull` included, saves the previous configuration. Run `sync --rollback` to restore it. The CLI rejects `--rollback` and `--dry-run` together.
 - **Repo verification.** [`/verify`](commands/verify.md) detects the repo type,
   runs its gate, and reports the actual result for each changed repo.
 - **Offline handoff.** [`/offline`](commands/offline.md) preserves active work
@@ -668,6 +668,7 @@ more with 15 s. If that also times out, sync reports `launchctl timed out
 after 15 s` and leaves the job as it is. A memory failure does not stop the MCP
 fanout. Sync records it as a sync error, also with `--quiet`, so
 `agentbrew status` shows it.
+A failed MCP write for one agent is recorded the same way, after the other agents sync.
 
 If `memory fix` recovers or restarts the daemon, restart any agent that held
 a stale MCP connection. agentbrew never kills agent processes. Cold login
@@ -908,7 +909,7 @@ Sync reports the server, reason, and owner. Remove the block once the endpoint w
 
 ## Context budget measurement
 
-Two planes — **static** (always-on rules/skills/MCP inventory) and **runtime** (Claude session usage). Automated snapshots land in `~/.config/agentbrew/metrics/` so future agent sessions can investigate without manual setup.
+Static snapshots cover rules, skills, MCP, and [Codex instruction bytes](docs/measure-context-budget.md). Runtime snapshots show Claude usage. Both live in `~/.config/agentbrew/metrics/`.
 
 ```bash
 agentbrew measure context          # refresh latest.json + dated history

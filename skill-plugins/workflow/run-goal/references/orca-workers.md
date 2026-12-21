@@ -4,8 +4,8 @@ Read this when a goal or a task runs inside Orca, a multi-agent IDE. Orca
 workers are agents in their own worktrees that report back to you.
 
 Contents: Pick the route first · Goals on the Orca route · Start recipes ·
-Fan-out lessons · Disagreement · Quota limits · Liveness, restarts, and
-other repos · Tasks (grind, watch-issues)
+Fan-out lessons · Disagreement · Quota limits · Ledger · Liveness, restarts,
+and other repos · Tasks (grind, watch-issues)
 
 ## Pick the route first
 
@@ -123,7 +123,8 @@ cannot decide, and give both positions.
 
 When an agent reports a usage limit:
 
-1. Stop dispatch to the limited agent.
+1. Stop dispatch to the limited agent. Log it: `python3 <run-goal source>/scripts/orca-ledger.py
+   quota --agent <codex|claude> [--reset-at <ISO time from its message>]`.
 2. List its accounts: `"$orca" account list --agent <codex|claude> --json`.
 3. Each affected review gets exactly one live reviewer. Before you start a
    replacement, confirm with `worker-show` that the limited worker has
@@ -139,7 +140,26 @@ When an agent reports a usage limit:
      exception. The writer never reviews itself.
    - **No independent reviewer left:** park the review gate; do not merge.
 4. Without a second account, park the limited agent's writing work with the
-   reset time from the agent's own message, and schedule its resume.
+   reset time from the agent's own message, and schedule its resume. Log
+   each parked task with `orca-ledger.py park --task <id> --agent <agent>
+   [--reset-at <ISO time>]`, and each restart with `orca-ledger.py resume
+   --task <id>`. While parked, the other agent and local models keep the
+   unblocked work moving.
+
+## Ledger
+
+The Orca route records three numbers in a local file,
+`~/.local/state/agentbrew/orca-goals.jsonl`. It holds ids, agents, routes,
+and counts, never goal text, and it never leaves the machine. Use
+`scripts/orca-ledger.py`:
+
+- At the end of every goal, on either route:
+  `orca-ledger.py goal --goal <short id> --route <orca|native> --duration-s N`.
+- At wrap-up, count the goal's worktrees that nothing removed and no open PR
+  or dirty tree keeps: `orca-ledger.py orphans --goal <short id> --count N`.
+- `orca-ledger.py summary [--days 14]` prints the median goal time per
+  route, the change in percent, orphaned worktrees, quota hits per agent,
+  and the share of parked tasks that resumed.
 
 ## Liveness, restarts, and other repos
 

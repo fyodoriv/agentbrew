@@ -1,6 +1,16 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import {
+  existsSync,
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join, relative } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { rollbackAgentConfigs, snapshotAgentConfigs } from "./ops.js";
 import { BACKUPS_DIR } from "./paths.js";
@@ -45,9 +55,126 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   rmSync(backupDir, { recursive: true, force: true });
   for (const path of configFiles) rmSync(join(homedir(), path), { force: true, recursive: true });
   rmSync(join(homedir(), ".claude/commands/review/deep.md"), { force: true });
+});
+
+describe("external config snapshots", () => {
+  let scratch: string;
+  let claudeRoot: string;
+  let xdgRoot: string;
+
+  beforeEach(() => {
+    scratch = mkdtempSync(join(tmpdir(), "agentbrew-external-config-"));
+    claudeRoot = join(scratch, "claude config");
+    xdgRoot = join(scratch, "xdg config");
+    vi.stubEnv("CLAUDE_CONFIG_DIR", claudeRoot);
+    vi.stubEnv("XDG_CONFIG_HOME", xdgRoot);
+  });
+
+  afterEach(() => {
+    rmSync(scratch, { recursive: true, force: true });
+  });
+
+  async function loadOps() {
+    vi.resetModules();
+    return import("./ops.js");
+  }
+
+  it.each([false, true])("restores external config bytes (with home config: %s)", async (withHome) => {
+    const ops = await loadOps();
+    const files = [
+      join(claudeRoot, "settings.json"),
+      join(claudeRoot, "commands", "review__deep.md"),
+      join(claudeRoot, "agents", "reviewer.md"),
+      join(xdgRoot, "copilot", "AGENTS.md"),
+    ];
+    if (withHome) files.push(join(homedir(), ".codex/config.toml"));
+    const original = files.map((_, index) => Buffer.from(`before ${index}\r\n`));
+    for (const [index, file] of files.entries()) write(file, original[index]);
+    expect(ops.snapshotAgentConfigs()).toBeDefined();
+    rmSync(claudeRoot, { recursive: true });
+    for (const file of files.filter((file) => !file.startsWith(claudeRoot))) write(file, "after");
+
+    expect(await ops.rollbackAgentConfigs()).toBe(true);
+    expect(files.map((file) => readFileSync(file))).toEqual(original);
+  });
+
+  it("rejects an external snapshot file that does not match a declared config target", async () => {
+    const ops = await loadOps();
+    const settings = join(claudeRoot, "settings.json");
+    const undeclared = join(claudeRoot, "notes.json");
+    write(settings, "before");
+    write(undeclared, "keep");
+    const snapshot = ops.snapshotAgentConfigs()!;
+    write(join(snapshot, "external", relative("/", undeclared)), "unsafe");
+    write(settings, "after");
+
+    expect(await ops.rollbackAgentConfigs()).toBe(false);
+    expect(readFileSync(settings, "utf8")).toBe("before");
+    expect(readFileSync(undeclared, "utf8")).toBe("keep");
+  });
+
+  it("rejects a saved destination when its config override changes", async () => {
+    const ops = await loadOps();
+    const settings = join(claudeRoot, "settings.json");
+    write(settings, "before");
+    expect(ops.snapshotAgentConfigs()).toBeDefined();
+    write(settings, "after");
+    const newRoot = join(scratch, "new config");
+    vi.stubEnv("CLAUDE_CONFIG_DIR", newRoot);
+
+    expect(await (await loadOps()).rollbackAgentConfigs()).toBe(false);
+    expect(readFileSync(settings, "utf8")).toBe("after");
+    expect(existsSync(newRoot)).toBe(false);
+  });
+
+  it("rejects a link from a declared external target to an undeclared file", async () => {
+    const ops = await loadOps();
+    const settings = join(claudeRoot, "settings.json");
+    const undeclared = join(claudeRoot, "notes.json");
+    write(settings, "before");
+    expect(ops.snapshotAgentConfigs()).toBeDefined();
+    rmSync(settings);
+    write(undeclared, "keep");
+    symlinkSync(undeclared, settings);
+
+    expect(await ops.rollbackAgentConfigs()).toBe(false);
+    expect(readFileSync(undeclared, "utf8")).toBe("keep");
+  });
+
+  it("restores a hard-linked config without changing the other file", async () => {
+    const ops = await loadOps();
+    const settings = join(claudeRoot, "settings.json");
+    const undeclared = join(scratch, "notes.json");
+    write(settings, "before");
+    expect(ops.snapshotAgentConfigs()).toBeDefined();
+    rmSync(settings);
+    write(undeclared, "keep");
+    linkSync(undeclared, settings);
+
+    expect(await ops.rollbackAgentConfigs()).toBe(true);
+    expect(readFileSync(settings, "utf8")).toBe("before");
+    expect(readFileSync(undeclared, "utf8")).toBe("keep");
+  });
+
+  it("rejects a home snapshot path that redirects through a directory link", async () => {
+    const snapshot = join(backupDir, "config-snapshot-2020-01-01-tree");
+    const undeclared = join(scratch, "settings.json");
+    write(join(snapshot, ".claude", "settings.json"), "unsafe");
+    write(undeclared, "keep");
+    const claudeDir = join(homedir(), ".claude");
+    rmSync(claudeDir, { recursive: true, force: true });
+    symlinkSync(scratch, claudeDir);
+    try {
+      expect(await rollbackAgentConfigs()).toBe(false);
+      expect(readFileSync(undeclared, "utf8")).toBe("keep");
+    } finally {
+      rmSync(claudeDir);
+    }
+  });
 });
 
 describe("snapshotAgentConfigs", () => {

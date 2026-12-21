@@ -952,7 +952,9 @@ class TimedOutSprintCall(unittest.TestCase):
             temp = Path(tmp)
             (temp / "bin").mkdir()
             slow = temp / "bin" / "orca"
-            slow.write_text("#!/usr/bin/env bash\nexec sleep 30\n")
+            # The killed call leaves its timeout child behind, and that child holds
+            # the test's pipes open until it ends, so keep the delay short.
+            slow.write_text("#!/usr/bin/env bash\nexec sleep 4\n")
             slow.chmod(0o755)
             run = temp / "run"
             run.mkdir()
@@ -960,12 +962,13 @@ class TimedOutSprintCall(unittest.TestCase):
             env = dict(os.environ, PATH=f"{temp / 'bin'}:{os.environ['PATH']}")
             # The host BASH_ENV can shim timeout and hide the stub's delay.
             env = {k: v for k, v in env.items() if k not in ("BASH_ENV", "ENV")}
-            for _ in range(2):
-                with patch.dict(os.environ, env, clear=True), self.assertRaises(
-                    pace.subprocess.TimeoutExpired
-                ):
-                    pace.lifecycle(run, "pause", timeout=2)
+            with patch.dict(os.environ, env, clear=True):
+                with self.assertRaises(pace.subprocess.TimeoutExpired):
+                    pace.lifecycle(run, "pause", timeout=1, grace=1)
                 self.assertFalse((run / "lock").exists())
+                # The next call must not fail with "mkdir: lock: File exists".
+                slow.write_text("#!/usr/bin/env bash\necho '{\"result\":{\"agents\":[]}}'\n")
+                pace.lifecycle(run, "pause", timeout=30)
 
 
 if __name__ == "__main__":

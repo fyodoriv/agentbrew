@@ -25,6 +25,7 @@ import { findOrcaHookIssues, isOrcaHookItem } from "./orca-hooks.js";
 import { migrateLegacyShellPermissionSettings } from "./permission-patterns.js";
 import { syncSandboxSockets } from "./sandbox-sync.js";
 import { syncStatusLine } from "./statusline-sync.js";
+import { syncTranscriptRetention } from "./transcript-retention-sync.js";
 
 // ── Pure types ──────────────────────────────────────────────────────────────
 
@@ -725,7 +726,10 @@ function processHooksTargets(targets: HooksTarget[], hooks: ManagedHook[], sctx:
   }
   logOrcaNotes(orcaNotes, sctx);
   if (!sctx.claudeSettingsFailed) {
-    total += syncClaudeStatusLine(targets, sctx) + syncClaudeSandboxSockets(targets, sctx);
+    total +=
+      syncClaudeStatusLine(targets, sctx) +
+      syncClaudeSandboxSockets(targets, sctx) +
+      syncClaudeTranscriptRetention(targets, sctx);
   }
   return total;
 }
@@ -774,6 +778,22 @@ function syncClaudeSandboxSockets(targets: HooksTarget[], sctx: SyncHooksContext
     sctx.log.log(`  ${sctx.log.dim("-")} claude-code — Orca sandbox socket kept off (removed by the user)`);
   }
   return 0;
+}
+
+/** Keep Claude Code session transcripts for a year unless the user chose otherwise. Returns 1 on a change. */
+function syncClaudeTranscriptRetention(targets: HooksTarget[], sctx: SyncHooksContext): number {
+  const claude = targets.find((target) => target.agentName === "claude-code" && target.format === "claude-settings");
+  if (!claude || loadState()?.claudeTranscriptRetention === "keep") return 0;
+  const result = syncTranscriptRetention({ settingsPath: resolveHooksFilePath(claude), dryRun: sctx.dryRun });
+  if (!result) return 0;
+  const changed = result.action === "installed";
+  // A dry run always shows the value in effect.
+  if (!sctx.quiet && (changed || sctx.dryRun)) {
+    const icon = changed && sctx.dryRun ? sctx.log.blue("~") : sctx.log.green("✓");
+    const note = changed ? (sctx.dryRun ? "would be set" : "set") : "kept";
+    sctx.log.log(`  ${icon} claude-code — transcript retention ${note} (cleanupPeriodDays: ${result.days})`);
+  }
+  return changed ? 1 : 0;
 }
 
 /** Finalize the sync: update manifest and save if needed. */

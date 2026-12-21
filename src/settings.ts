@@ -36,6 +36,13 @@ export const SETTINGS: readonly Setting[] = [
     appliesOn: "the next `agentbrew sync` (keep does not undo what an earlier sync wrote)",
   },
   {
+    key: "claudeTranscriptRetention",
+    default: "manage",
+    allowed: ["manage", "keep"],
+    help: "manage: sync keeps Claude Code transcripts 365 days when you set no cleanupPeriodDays. keep: sync adds nothing.",
+    appliesOn: "the next `agentbrew sync` (keep does not undo what an earlier sync wrote)",
+  },
+  {
     key: "skillInstallMode",
     default: "auto",
     allowed: ["auto", "delegate", "native"],

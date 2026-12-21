@@ -111,6 +111,8 @@ agent-perf.mjs statusline        →  statusline-sync.ts           →  ~/.claud
   (called from hooks-sync.ts)                                         agentbrew-written values)
 Agentfile defaultModel/Effort    →  model-sync.ts                →  ~/.claude/settings.json (model, effortLevel),
                                                                       ~/.codex/config.toml (model, model_reasoning_effort).
+cleanupPeriodDays: 365           →  transcript-retention-sync.ts →  ~/.claude/settings.json (cleanupPeriodDays;
+  (called from hooks-sync.ts)                                         only when absent)
 Orca app-support folder          →  sandbox-sync.ts              →  ~/.claude/settings.json (sandbox.network.allowUnixSockets;
   (called from hooks-sync.ts)                                         add-only, macOS, when Orca is installed)
 ```

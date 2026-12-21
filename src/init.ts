@@ -47,6 +47,7 @@ const STATE_KEYS_ON_INIT: Record<keyof AgentBrewState, "rebuild" | "keep"> = {
   organization: "keep",
   skillInstallMode: "keep",
   claudePermissions: "keep",
+  claudeTranscriptRetention: "keep",
   autoRepair: "keep",
   scheduledRepairQueue: "keep",
   builtinCommands: "keep",

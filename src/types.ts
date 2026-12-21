@@ -348,6 +348,13 @@ export interface AgentBrewState {
    */
   claudePermissions?: "manage" | "keep";
   /**
+   * Machine-local choice for Claude Code transcript retention.
+   *   - `"manage"` (default): sync sets `cleanupPeriodDays: 365` when the
+   *     settings file has no value; an existing value is kept.
+   *   - `"keep"`: sync adds nothing, so Claude Code's own default applies.
+   */
+  claudeTranscriptRetention?: "manage" | "keep";
+  /**
    * Machine-local choice for the background drift-repair job.
    *   - `"on"` (default): `init` installs it and bare `agentbrew` proposes
    *     `agentbrew auto-sync install` when it is missing.

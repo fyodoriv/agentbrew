@@ -249,7 +249,29 @@ describe.runIf(process.platform === "darwin")("memory daemon upgrade guard", () 
     const result = installMemoryLaunchAgents();
     expect(result).toMatchObject({ installed: false, upgradeBlocked: true });
     expect(result.reason).toContain(detail);
-    expect(result.reason).toContain("agentbrew memory doctor");
+    expect(result.reason).toContain("launchctl print");
+  });
+  it("accepts the launch constraint properties newer macOS adds to a running job (#2453)", () => {
+    vi.stubEnv("AGENTBREW_UVX_BIN", "/fixture/uvx");
+    mkdirSync(join(homedir(), "Library/LaunchAgents"), { recursive: true });
+    const old = buildMemoryDaemonPlist(homedir(), memoryLaunchAgentLogDir(), "/fixture/uvx");
+    writeFileSync(plist, old);
+    vi.mocked(probeLaunchctl).mockReturnValueOnce({
+      status: 0,
+      stdout: loadedJobOutput(plist).replace(
+        "properties = keepalive | runatload | inferred program",
+        "properties = keepalive | runatload | inferred program | managed LWCR | has LWCR",
+      ),
+    });
+    vi.mocked(runLaunchctl).mockImplementation((args) => {
+      if (args[0] === "print" && !args[1]?.endsWith(MEMORY_AGENT_LABEL)) throw new Error("not loaded");
+      return "";
+    });
+    expect(installMemoryLaunchAgents()).toMatchObject({ installed: true, daemonRestarted: false });
+    expect(readFileSync(plist, "utf-8")).toBe(old);
+    expect(vi.mocked(runLaunchctl).mock.calls.filter(([args]) => args[0] === "unload" && args[1] === plist)).toEqual(
+      [],
+    );
   });
   it.each([
     ["changed", "mcp-memory-service[sqlite]==0.0.1"],

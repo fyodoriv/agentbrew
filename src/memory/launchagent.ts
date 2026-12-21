@@ -329,7 +329,7 @@ export function memoryMaintenanceLaunchAgentStatus(): MemoryMaintenanceLaunchAge
   };
 }
 
-interface MemoryDaemonPlist {
+export interface MemoryDaemonPlist {
   [key: string]: unknown;
   WorkingDirectory?: unknown;
   EnvironmentVariables?: unknown;
@@ -346,81 +346,97 @@ function readMemoryDaemonPlist(plistPath: string): MemoryDaemonPlist | undefined
   }
 }
 
-function loadedMemoryEnvironmentMatches(output: string, home: string): boolean {
+/** Why the loaded job's environment differs from the saved plist, or undefined when it matches. Names only, never values. */
+function loadedEnvironmentMismatch(output: string, home: string, savedEnvironment: unknown): string | undefined {
   const block = /^\tenvironment = \{\n([\s\S]*?)^\t\}/m.exec(output)?.[1];
-  if (!block) return false;
+  if (!block) return "the job has no environment block";
   const entries = [...block.matchAll(/^\t\t([^\n]+?) => (.*)$/gm)];
   const env = Object.fromEntries(entries.map((entry) => [entry[1], entry[2]]));
-  if (Object.keys(env).length !== entries.length) return false;
-  const saved = readMemoryDaemonPlist(memoryPlistPath())?.EnvironmentVariables;
-  if (!saved || typeof saved !== "object") return false;
-  const savedEnv = saved as Record<string, unknown>;
-  if (env.PATH !== savedEnv.PATH || env.LANG !== savedEnv.LANG) return false;
+  if (Object.keys(env).length !== entries.length) return "the job environment lists a variable twice";
+  if (!savedEnvironment || typeof savedEnvironment !== "object") return "the saved plist has no EnvironmentVariables";
+  const savedEnv = savedEnvironment as Record<string, unknown>;
+  for (const key of ["PATH", "LANG"]) {
+    if (env[key] !== savedEnv[key]) return `environment ${key} differs from the saved plist`;
+  }
   const expected: Record<string, string> = { HOME: home, ...MEMORY_DAEMON_ENVIRONMENT };
-  if (Object.entries(expected).some(([key, value]) => env[key] !== value)) return false;
-  if (
-    !Object.entries(env).every(([key, value]) => {
-      if (/^(XDG_DATA_HOME|XDG_CONFIG_HOME|PYTHONPATH|PYTHONHOME|VIRTUAL_ENV)$/.test(key)) return false;
-      return !key.startsWith("MCP_") || expected[key] === value;
-    })
-  )
-    return false;
+  const wrong = Object.keys(expected).find((key) => env[key] !== expected[key]);
+  if (wrong) return `environment ${wrong} differs from the value agentbrew sets`;
+  const foreign = Object.keys(env).find(
+    (key) =>
+      /^(XDG_DATA_HOME|XDG_CONFIG_HOME|PYTHONPATH|PYTHONHOME|VIRTUAL_ENV)$/.test(key) ||
+      (key.startsWith("MCP_") && expected[key] !== env[key]),
+  );
+  if (foreign) return `environment sets ${foreign}, which agentbrew does not`;
   for (const name of ["inherited environment", "default environment"]) {
     const inherited = new RegExp(`^\\t${name} = \\{\\n([\\s\\S]*?)^\\t\\}`, "m").exec(output)?.[1];
-    if (
-      inherited === undefined ||
-      /^\t\t(?:MCP_|XDG_DATA_HOME|XDG_CONFIG_HOME|PYTHONPATH|PYTHONHOME|VIRTUAL_ENV)/m.test(inherited)
-    )
-      return false;
+    if (inherited === undefined) return `the job has no ${name} block`;
+    if (/^\t\t(?:MCP_|XDG_DATA_HOME|XDG_CONFIG_HOME|PYTHONPATH|PYTHONHOME|VIRTUAL_ENV)/m.test(inherited)) {
+      return `the ${name} sets a memory or Python path variable`;
+    }
   }
-  return true;
+  return undefined;
+}
+
+/**
+ * Compare `launchctl print` output for the memory job with its saved plist.
+ * Returns the first mismatch as a plain sentence, or undefined when the launch
+ * settings match. Pure: no launchctl call, so it runs on any platform.
+ *
+ * The `properties` line only needs `keepalive` and `runatload`. macOS adds
+ * informational words to it (for example `managed LWCR`), and every setting that
+ * matters is compared on its own line. Words such as `disabled` are ignored on
+ * purpose. This compares launch settings only: it does not read `state` or
+ * `last exit code`, and the old strict word list did not either (#2453).
+ */
+export function compareLoadedMemoryJob(
+  stdout: string,
+  saved: MemoryDaemonPlist | undefined,
+  home: string,
+  plistPath: string,
+): string | undefined {
+  const identity = parseLaunchctlJobIdentity(stdout);
+  const workingDirectory = /^\tworking directory = (.+)$/m.exec(stdout)?.[1]?.trim();
+  if (/^\troot directory = /m.test(stdout)) return "the job sets a root directory";
+  if (identity.path !== plistPath) return "the job was loaded from a different plist path";
+  if (identity.home !== home) return "environment HOME is not your home folder";
+  if (workingDirectory !== home) return "working directory is not your home folder";
+  const environment = loadedEnvironmentMismatch(stdout, home, saved?.EnvironmentVariables);
+  if (environment) return environment;
+  const args = /^\targuments = \{\n([\s\S]*?)^\t\}/m.exec(stdout)?.[1] ?? "";
+  const values = args
+    .split("\n")
+    .map((value) => value.trim())
+    .filter(Boolean);
+  const savedArgs = saved?.ProgramArguments;
+  if (!Array.isArray(savedArgs)) return "the saved plist has no readable ProgramArguments";
+  const field = (name: string) => new RegExp(`^\\t${name} = (.*)$`, "m").exec(stdout)?.[1];
+  const properties = field("properties")?.split(" | ") ?? [];
+  const checks: { name: string; ok: boolean }[] = [
+    { name: "arguments", ok: JSON.stringify(values) === JSON.stringify(savedArgs) },
+    { name: "program", ok: field("program") === savedArgs[0] },
+    { name: "stdout path", ok: field("stdout path") === saved?.StandardOutPath },
+    { name: "stderr path", ok: field("stderr path") === saved?.StandardErrorPath },
+    { name: "minimum runtime", ok: field("minimum runtime") === String(saved?.ThrottleInterval) },
+    { name: "properties (keepalive)", ok: properties.includes("keepalive") },
+    { name: "properties (runatload)", ok: properties.includes("runatload") },
+  ];
+  const failed = checks.find((check) => !check.ok);
+  return failed ? `${failed.name} differs from the saved plist` : undefined;
 }
 
 type LoadedMemoryJob = { state: "loaded" | "absent" } | { state: "blocked"; detail: string };
 
 const blockedJob = (detail: string): LoadedMemoryJob => ({ state: "blocked", detail });
 
-/**
- * Compare the running job with the saved plist. A block names the first field
- * that did not match. The `properties` line only needs `keepalive` and
- * `runatload`: macOS adds informational words to it (for example `managed LWCR`),
- * and every launch setting that matters is compared on its own line (#2453).
- */
 function inspectLoadedMemoryJob(): LoadedMemoryJob {
   const job = probeLaunchctl(["print", `gui/${userInfo().uid}/${MEMORY_AGENT_LABEL}`], 5_000);
   if (!job) return blockedJob("launchctl print gave no answer");
   if (job.status !== 0 && job.status !== 113) return blockedJob(`launchctl print exited ${job.status}`);
   if (!noCustomLaunchdMemoryEnvironment()) return blockedJob("launchd sets a custom memory environment variable");
   if (job.status === 113) return { state: "absent" };
-  const identity = parseLaunchctlJobIdentity(job.stdout);
-  const workingDirectory = /^\tworking directory = (.+)$/m.exec(job.stdout)?.[1]?.trim();
-  if (/^\troot directory = /m.test(job.stdout)) return blockedJob("the job sets a root directory");
-  if (identity.path !== memoryPlistPath()) return blockedJob("path is not the agentbrew memory plist");
-  if (identity.home !== homedir()) return blockedJob("environment HOME is not your home folder");
-  if (workingDirectory !== homedir()) return blockedJob("working directory is not your home folder");
-  if (!loadedMemoryEnvironmentMatches(job.stdout, homedir())) {
-    return blockedJob("environment differs from the saved plist");
-  }
-  const args = /^\targuments = \{\n([\s\S]*?)^\t\}/m.exec(job.stdout)?.[1] ?? "";
-  const values = args
-    .split("\n")
-    .map((value) => value.trim())
-    .filter(Boolean);
-  const saved = readMemoryDaemonPlist(memoryPlistPath());
-  const savedArgs = saved?.ProgramArguments;
-  if (!Array.isArray(savedArgs)) return blockedJob("the saved plist has no readable ProgramArguments");
-  const field = (name: string) => new RegExp(`^\\t${name} = (.*)$`, "m").exec(job.stdout)?.[1];
-  const properties = field("properties")?.split(" | ") ?? [];
-  const mismatch = [
-    ["arguments", JSON.stringify(values) === JSON.stringify(savedArgs)],
-    ["program", field("program") === savedArgs[0]],
-    ["stdout path", field("stdout path") === saved?.StandardOutPath],
-    ["stderr path", field("stderr path") === saved?.StandardErrorPath],
-    ["minimum runtime", field("minimum runtime") === String(saved?.ThrottleInterval)],
-    ["properties (keepalive)", properties.includes("keepalive")],
-    ["properties (runatload)", properties.includes("runatload")],
-  ].find(([, ok]) => !ok);
-  return mismatch ? blockedJob(`${mismatch[0]} differs from the saved plist`) : { state: "loaded" };
+  const plistPath = memoryPlistPath();
+  const detail = compareLoadedMemoryJob(job.stdout, readMemoryDaemonPlist(plistPath), homedir(), plistPath);
+  return detail ? blockedJob(detail) : { state: "loaded" };
 }
 
 function installedMemoryJobIdentityMatches(plistPath: string, home: string, uvxBin: string): boolean {
@@ -639,7 +655,7 @@ function installMemoryLaunchAgentsAfterProbes(options: { adoptExisting?: boolean
     return {
       installed: false,
       upgradeBlocked: true,
-      reason: `memory upgrade requires a protected backup and a verified running job: ${loadedJob.detail}. Run \`agentbrew memory doctor\` to inspect the job, or \`agentbrew report\` if it looks right`,
+      reason: `memory upgrade requires a protected backup and a verified job: ${loadedJob.detail}. Next: run \`launchctl print gui/$(id -u)/${MEMORY_AGENT_LABEL}\` to see the job. If it looks right, file it with \`agentbrew report\``,
     };
   }
   const loadedState = loadedJob.state;

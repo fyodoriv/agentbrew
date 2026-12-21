@@ -1,12 +1,22 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 // #2472: coordinators remove finished Orca worktrees by themselves, and fail closed.
 const script = join(process.cwd(), "skill-plugins", "workflow", "run-goal", "scripts", "orca-worktree-gc.sh");
-const scratch = mkdtempSync(join(tmpdir(), "run-goal-worktree-gc-"));
+// Git prints real paths, so the fixture paths must be real too (macOS /var is a link).
+const scratch = realpathSync(mkdtempSync(join(tmpdir(), "run-goal-worktree-gc-")));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 const OLD = "2020-01-01T00:00:00Z";
@@ -112,7 +122,7 @@ esac
   git(repo, ["push", "-q", "origin", "HEAD:main"]);
   git(repo, ["fetch", "-q", "origin"]);
   git(repo, ["config", "remote.origin.url", "https://github.com/octo/fixture.git"]);
-  git(repo, ["config", `url..insteadOf`, "https://github.com/octo/fixture.git"]);
+  git(repo, ["config", `url.${origin}.insteadOf`, "https://github.com/octo/fixture.git"]);
   mkdirSync(caller, { recursive: true });
 });
 

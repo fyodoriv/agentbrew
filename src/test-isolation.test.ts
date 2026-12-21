@@ -17,9 +17,11 @@ describe("test isolation", () => {
     expect(process.env.NO_CACHE).toBeUndefined();
     expect(
       Object.keys(process.env).filter((key) => key.startsWith("AGENTBREW_") && key !== "AGENTBREW_EVENTS"),
-    ).toEqual(["AGENTBREW_HOOK_BIN"]);
+    ).toEqual(["AGENTBREW_HOOK_BIN", "AGENTBREW_HOOK_DISPATCH"]);
     // Empty means: hook sync never uses an installed agentbrew-hook binary.
     expect(process.env.AGENTBREW_HOOK_BIN).toBe("");
+    // Off: hook sync keeps one command per check, as the existing hook tests expect.
+    expect(process.env.AGENTBREW_HOOK_DISPATCH).toBe("0");
   });
 
   it("refuses writes to the real ~/.config/agentbrew and ~/.claude", async () => {

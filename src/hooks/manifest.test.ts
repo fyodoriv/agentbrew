@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { filterHooksForTarget, toClaudeHooksConfig } from "../sync/hooks-sync.js";
+import { withDispatcher } from "./dispatch.js";
 
 import {
   loadManagedHooksFromManifest,
@@ -539,15 +540,23 @@ describe("canonical hook manifest", () => {
   it.each(["claude-code", "codex"])("wires startup project context for %s unless disabled", (agent) => {
     const repoRoot = resolve(import.meta.dirname, "../..");
     const overlayPath = join(tempRoot(), "overlay.yaml");
+    const deployDir = "/tmp/deployed-hooks";
     const startupContextHooks = () => {
-      const { managed } = loadManagedHooksFromManifest(repoRoot, "/tmp/deployed-hooks", { overlayPath });
-      const config = toClaudeHooksConfig(filterHooksForTarget(managed, agent));
+      const { managed } = loadManagedHooksFromManifest(repoRoot, deployDir, { overlayPath });
+      const dispatched = withDispatcher(agent, filterHooksForTarget(managed, agent), {
+        deployDir,
+        binary: null,
+        enabled: true,
+      });
+      const config = toClaudeHooksConfig(dispatched);
       return (config.SessionStart ?? []).flatMap((group) =>
-        group.hooks.filter((hook) => hook.command?.endsWith("/session-entry-context.sh")),
+        group.hooks.filter((hook) => hook.command?.includes("session-entry-context")),
       );
     };
 
-    expect(startupContextHooks()).toHaveLength(1);
+    expect(startupContextHooks()).toEqual([
+      expect.objectContaining({ command: `bash ${deployDir}/session-entry-context.sh` }),
+    ]);
 
     writeManifest(overlayPath, "version: 1\ndisabled: [session-entry-context]\nhooks: []\n");
     expect(startupContextHooks()).toEqual([]);

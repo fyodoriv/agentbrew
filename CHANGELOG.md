@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `agentbrew sync` no longer skips memory when `~/.env` or
+  `~/.mcp-memory/.env` exists and the memory job is already loaded, matches
+  its plist and is current. Sync leaves that job as it is. When a rewrite is
+  needed, the message now names the dotenv file (never its contents) and the
+  next step: run `agentbrew memory doctor`, then move the file aside (#2369).
+
 - `agentbrew sync` no longer skips memory when your shell sets `VIRTUAL_ENV`,
   `PYTHONPATH` or another Python or database variable (for example under
   `uv run`). Only a variable that launchd itself holds blocks memory sync, and

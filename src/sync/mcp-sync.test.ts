@@ -804,7 +804,7 @@ describe("syncMcpServers error resilience", () => {
       throw new Error("EACCES: permission denied");
     });
 
-    await syncMcpServers();
+    await expect(syncMcpServers()).rejects.toThrow(/kiro: write failed: EACCES: permission denied/u);
     const calls = [
       ...(console.log as ReturnType<typeof vi.fn>).mock.calls,
       ...(console.error as ReturnType<typeof vi.fn>).mock.calls,
@@ -813,6 +813,22 @@ describe("syncMcpServers error resilience", () => {
       .join(" ");
     expect(calls).toContain("write failed");
     expect(calls).toContain("1 failed");
+  });
+
+  it("throws in quiet mode too, so auto-sync records the failure", async () => {
+    mockLoadState.mockReturnValue({
+      agents: [makeMcpAgentDef("kiro", { skillsDir: "x" })],
+      sources: [],
+      mcpServers: [makeServer()],
+      catalogVersion: "0.1.0",
+    });
+    mockExistsSync.mockReturnValue(true);
+    mockReadFileSync.mockReturnValue("{}");
+    mockWriteFileSync.mockImplementation(() => {
+      throw new Error("EACCES: permission denied");
+    });
+
+    await expect(syncMcpServers({ quiet: true })).rejects.toThrow(/^kiro: write failed/u);
   });
 });
 
@@ -1212,7 +1228,8 @@ describe("syncMcpServers — partial failures across agents", () => {
       fileStore[String(path)] = String(data);
     });
 
-    await syncMcpServers();
+    // The failing agent does not stop the other one: the error is thrown after the fan-out.
+    await expect(syncMcpServers()).rejects.toThrow(/amp: write failed: EACCES: amp write failed/u);
     const calls = [
       ...(console.log as ReturnType<typeof vi.fn>).mock.calls,
       ...(console.error as ReturnType<typeof vi.fn>).mock.calls,
@@ -1222,6 +1239,7 @@ describe("syncMcpServers — partial failures across agents", () => {
     expect(calls).toContain("write failed");
     expect(calls).toContain("1 failed");
     expect(calls).toContain("amp");
+    expect(Object.keys(fileStore).some((path) => !path.includes("amp/settings"))).toBe(true);
   });
 });
 

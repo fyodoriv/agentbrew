@@ -6,7 +6,6 @@ import { keepsClaudePermissions } from "../core/claude-permissions.js";
 import type { Context } from "../core/context.js";
 import { createContext } from "../core/context.js";
 import { ConfigError, errorMessage } from "../core/errors.js";
-import { throwUnparsableFiles } from "../core/json-strict-read.js";
 import type { Logger } from "../core/logger.js";
 import { logSkipped } from "../core/logger.js";
 import { buildMcpmClientList, MCP_INTERSECTION_AGENTS, STDIO_ONLY_MCP_AGENTS } from "../core/mcp-agent-map.js";
@@ -1088,16 +1087,36 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
     const externalNames = state.externalMcpServers?.length ? new Set(state.externalMcpServers) : undefined;
     await logSyncSummary(totals, { dryRun, discover, externalNames }, detectedAgents.length, servers, log);
   }
-  throwUnparsableFiles([
-    ...agentResults.flatMap((result) => (result.unparsable ? [result.unparsable] : [])),
-    ...unparsable,
-  ]);
-  throwMemorySyncError(memoryError);
+  throwMcpSyncFailures(agentResults, unparsable, memoryError);
 }
 
 /** A thrown error is what the sync runner records in the sync error log. */
 function throwMemorySyncError(message: string | undefined): void {
   if (message) throw new Error(message);
+}
+
+/**
+ * Fail the sync after the whole fan-out has run, so one bad agent never stops
+ * the others. A per-agent `error` (read, write, readback) names its agent. An
+ * unparsable file is thrown as its own `ConfigError`, which already names the
+ * file. One failure is thrown as is; several become one aggregate error.
+ */
+function throwMcpSyncFailures(
+  agentResults: ReadonlyArray<{ name: string; error?: string; unparsable?: ConfigError }>,
+  unparsable: readonly ConfigError[],
+  memoryError: string | undefined,
+): void {
+  const failures: Error[] = [
+    ...agentResults.flatMap((result) => {
+      if (result.unparsable) return [result.unparsable];
+      return result.error ? [new Error(`${result.name}: ${result.error}`)] : [];
+    }),
+    ...unparsable,
+    ...(memoryError ? [new Error(memoryError)] : []),
+  ];
+  if (failures.length === 0) return;
+  if (failures.length === 1) throw failures[0];
+  throw new Error(failures.map((failure) => failure.message).join("; "));
 }
 
 /** Taken after every sync write, so the next sync compares against the

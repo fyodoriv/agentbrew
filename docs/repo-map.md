@@ -171,9 +171,13 @@ Then run `agentbrew sync`. The source repo owns the skill files — agentbrew ju
 | `~/.gemini/` | **agentbrew** | commands/ |
 | `~/.copilot/` | **agentbrew** | skills/, AGENTS.md |
 | `~/Library/.../Claude/` | **agentbrew** | claude_desktop_config.json (mcpServers key only; Cowork reads rules/commands/agents from `~/.claude/`) |
-| `~/Library/.../Code/User/` | **agentbrew** | settings.json (mcpServers key only) |
+| `~/Library/Application Support/Code/User/mcp.json` (macOS), `~/.config/Code/User/mcp.json` (Linux) | **agentbrew** | MCP servers for the default VS Code profile under `servers` |
 | `~/Library/.../TeamDesktopApp/` | **agentbrew** | skills/, mcp-config.json |
 | `~/.config/agentbrew/` | **agentbrew** | state.yaml, shared rules, commands, backups, manifest |
+
+Agentbrew sync leaves VS Code's `settings.json` untouched. In VS Code, open
+**Chat: Open Customizations** and select **MCP Servers** to see the synced
+servers. [VS Code MCP configuration](https://code.visualstudio.com/docs/agents/reference/mcp-configuration#editor-forwarding-to-copilot)
 
 **Rule**: Never have both repos write to the same target path.
 

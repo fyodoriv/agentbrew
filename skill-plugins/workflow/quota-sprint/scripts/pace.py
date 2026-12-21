@@ -299,12 +299,12 @@ def pace_runs(dry, scheduled, failed, stop_requested=None):
     config = DEFAULTS.copy()
     if (STATE / "settings.json").is_file():
         config.update(json.loads((STATE / "settings.json").read_text()))
-    models, note = read_settings(command)
+    worker, note = read_settings(command)
     if note:
         print(note)
     if "hosts" not in config:
         config["hosts"] = []
-        for agent in models["implementerAgents"].split(","):
+        for agent in worker["implementerAgents"].split(","):
             if agent in WINDOWS:
                 config["hosts"].append(agent)
             else:
@@ -441,10 +441,10 @@ def pace_runs(dry, scheduled, failed, stop_requested=None):
             print(f"{host} skipped: {skipped}")
             limits["installed and signed in"] = 0
         elif host == "claude":
-            wanted = models["implementerModel"]
+            wanted = worker["implementerModel"]
             claude_model = choose_claude(claude_ids, wanted)
             print(
-                f"claude model={wanted} effort={models['implementerEffort']}"
+                f"claude model={wanted} effort={worker['implementerEffort']}"
                 + ("" if claude_model else " (not listed by Orca)")
             )
             if not claude_model:
@@ -523,7 +523,7 @@ def pace_runs(dry, scheduled, failed, stop_requested=None):
         (run / "host").write_text(host)
         if host == "claude":
             (run / "model").write_text(claude_model)
-            (run / "effort").write_text(models["implementerEffort"])
+            (run / "effort").write_text(worker["implementerEffort"])
         (run / "reset").write_text(str(deadlines[host]))
         samples["admitted"] = now
         write(STATE / "samples.json", json.dumps(samples).encode())

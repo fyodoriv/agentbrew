@@ -111,7 +111,7 @@ function runWithFakeOrca(script: string, scenario: Scenario) {
     "worker_name=sample",
     `model_defaults=${scenario.noDefaultsFile ? join(dir, "absent.json") : defaultsFile}`,
     // Only the start blocks read the model variables.
-    /\$(planner|implementer)/.test(script) ? blocks.get("orca-models") : "",
+    /\$\{?(planner|implementer)/.test(script) ? blocks.get("orca-models") : "",
     "",
   ].join("\n");
   const result = spawnSync("bash", ["-c", prelude + script], { cwd, env, encoding: "utf-8" });

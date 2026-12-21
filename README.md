@@ -1084,9 +1084,6 @@ Agentbrew's managed cache writers share a checkout lease across processes. An ex
 
 Local artifact checkouts remain owner-managed. The output names the read path and asks you to fast-forward it explicitly. Git-installed MCP branches use the verified fresh-runtime updater. Pins and refusals remain visible. An artifact registration that still points into the previous MCP runtime stays there until you update that registration. The running checkout is never pulled in place.
 
-Claude Code can enforce [skill-scoped limits](docs/hook-protocol.md#skill-scoped-limits)
-through an opt-in hook. On other agents, follow the limits in the skill text.
-
 ## Supported agents
 
 Claude Code and Codex are first-class. The matrix also lists existing best-effort and experimental integrations.

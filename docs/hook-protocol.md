@@ -1340,6 +1340,7 @@ still needs approval. The hook checks the target in linked worktrees too.
 The PR check reads `-R`, `--repo`, and `--repo=...` before or after
 `pr create`. If the command repeats the repo option, the last value selects
 the target. The fork check also recognizes flags before `repo fork`.
+The native front sends potential publish commands to the Bash parser.
 
 Git push checks include path-qualified Git commands and the `command` and
 `env` prefixes. The hook reads Git's `-C`, `-c`, pager, `--git-dir`, and

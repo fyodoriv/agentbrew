@@ -9,6 +9,7 @@ import {
   type OrcaScenario,
   parseStart,
   runCase,
+  SKILLS,
   scenarioOf,
   type TraceCall,
 } from "../../scripts/orca-trace-eval.mjs";
@@ -45,8 +46,8 @@ describe("scenarioOf (the real Orca eval cases)", () => {
   const cases = loadOrcaCases(ROOT);
   const find = (skill: string, id: number) => cases.find((c) => c.skill === skill && c.id === id)?.scenario;
 
-  it("loads Orca cases from all three skills", () => {
-    for (const skill of ["run-goal", "grind", "watch-issues"]) expect(cases.some((c) => c.skill === skill)).toBe(true);
+  it("loads Orca cases from every skill in SKILLS", () => {
+    for (const skill of SKILLS) expect(cases.some((c) => c.skill === skill)).toBe(true);
   });
 
   it("reads each case's world from its prompt", () => {

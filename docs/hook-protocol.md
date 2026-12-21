@@ -225,6 +225,27 @@ same verified `TMPDIR`. An absolute path does not depend on that variable.
 Add `no-destructive-commands` to `enabled:` in the hooks overlay and run
 `agentbrew sync` to turn on the check.
 
+`banned-items` is an opt-in Claude Code `PreToolUse` check. Add it to
+`enabled:` in the hooks overlay and run `agentbrew sync`. Other agents can
+run the same script with a compatible tool payload. It needs Bash and Python 3.
+
+The [denylist](../hooks/lib/banned-items.tsv) ships with the hook helpers.
+Each row gives the command or config scope, the match, and the fix. The check
+covers literal installs, HTTP client destinations, scoped config entries,
+new GitHub tasks explicitly scoped to the frozen agent by label or title
+prefix, direct Chrome launches missing either keychain isolation flag,
+inline AppleScript keyboard or activation commands, and git installs missing
+`--ref`. It checks the incoming text on `Write` and `Edit` for the listed
+config paths. It leaves prose, test fixtures, and shell here-document bodies
+alone. It does not interpret script files, evaluate shell variables, or read
+other files named in tool input.
+
+The decision log records `banned-items`, the verdict, and the matching row
+ID for a block. It omits the input command and file contents. Use the
+[report-only setting](#report-only-week) to count would-block decisions before
+enforcing the rule. `HOOK_BYPASS_BANNED_ITEMS=1` in the hook environment
+bypasses this check.
+
 `pr-merge-preflight` is an opt-in Claude Code check for a direct Bash
 merge on github.com. Put the PR number first and use
 `--repo github.com/OWNER/REPO`, or put its full HTTPS PR URL first.

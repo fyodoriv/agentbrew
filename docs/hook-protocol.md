@@ -308,7 +308,12 @@ file, else the inline body with `\n` expanded. The inline body is `--body`,
 `--body=TEXT`, `-b TEXT` or `-bTEXT`, read as one shell word, so a multi-line
 value keeps its first line. `gh_pr_body_text` returns the file, else the raw
 inline body. For a multi-line `--body`, both can fall back to the whole
-command.
+command. Both prefer text from a preceding literal
+`cat > body.md <<'EOF'` write to the named body file in the same shell
+command. The write can put the output redirect after the heredoc redirect.
+The hooks match quoted or unquoted literal paths and use the last matching
+write before the PR call. They inspect the text without running `cat` or
+writing the file.
 
 The Docs and validation checks read body files and heredocs as written.
 A Windows path such as `C:\config` leaves later headings intact. The checks

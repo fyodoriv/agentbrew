@@ -56,9 +56,9 @@ if [ -z "$COMMAND" ]; then
   verdict_bypass "$HOOK_ID" "no command to check"
 fi
 
-# Cheap pre-filter: skip commands with no publishing verb in command position.
-PUBLISH_RE='(^|[;&|(]|\$\()[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*(gh[[:space:]]+(pr[[:space:]]+create|repo[[:space:]]+fork)|git([[:space:]]+-C[[:space:]]+[^[:space:]]+)*[[:space:]]+push)\b'
-if ! grep -qE "$PUBLISH_RE" <<<"$COMMAND"; then
+# Keep the Git screen broad so the command walk owns option and wrapper parsing.
+GH_PUBLISH_RE='(^|[;&|(]|\$\()[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*gh[[:space:]]+(pr[[:space:]]+create|repo[[:space:]]+fork)\b'
+if [[ "$COMMAND" != *push* ]] && ! grep -qE "$GH_PUBLISH_RE" <<<"$COMMAND"; then
   verdict_allow "$HOOK_ID" "no publishing command"
 fi
 
@@ -76,10 +76,11 @@ repo_slug() {
   printf '%s' "$value" | tr '[:upper:]' '[:lower:]'
 }
 
-# origin_slug DIR: slug of DIR's origin remote, or empty.
+# origin_slug DIR [GIT OPTIONS...]: slug of the repository's origin, or empty.
 origin_slug() {
-  local url
-  url="$(git -C "$1" remote get-url origin 2>/dev/null || true)"
+  local dir="$1" url
+  shift
+  url="$(git -C "$dir" "$@" remote get-url origin 2>/dev/null || true)"
   [ -n "$url" ] && repo_slug "$url"
   return 0
 }
@@ -188,10 +189,46 @@ check_gh_repo_fork() {
   deny "$target" "gh repo fork creates a new repo from ${target:-this repo}." no
 }
 
-# check_git_push DIR ARGS...
-check_git_push() {
+# check_git_command DIR ARGS...
+check_git_command() {
   local dir="$1"
   shift
+  local git_dir="" work_tree="" path
+  local -a settings=(git)
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      -C)
+        [ "$#" -ge 2 ] || return 0
+        case "$2" in
+          "") ;;
+          /*) dir="$2" ;;
+          *) dir="$dir/$2" ;;
+        esac
+        shift
+        ;;
+      -c)
+        [ "$#" -ge 2 ] || return 0
+        settings+=(-c "$2")
+        shift
+        ;;
+      -p | --paginate | -P | --no-pager) ;;
+      --git-dir | --work-tree)
+        [ "$#" -ge 2 ] || return 0
+        if [ "$1" = "--git-dir" ]; then git_dir="$2"; else work_tree="$2"; fi
+        shift
+        ;;
+      --git-dir=*) git_dir="${1#*=}" ;;
+      --work-tree=*) work_tree="${1#*=}" ;;
+      *) break ;;
+    esac
+    shift
+  done
+  [ "${1:-}" = "push" ] || return 0
+  shift
+
+  local -a location=()
+  [ -z "$git_dir" ] || location+=("--git-dir=$git_dir")
+  [ -z "$work_tree" ] || location+=("--work-tree=$work_tree")
   local remote="" url target here branch
   while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -202,19 +239,25 @@ check_git_push() {
     esac
     shift
   done
-  here="$(origin_slug "$dir")"
-  if ! inside_workspace "$dir"; then
-    deny "$here" "git push runs in $dir, outside the workspace $WORKSPACE_ROOT."
-  fi
+  # Compare against the configured origin before applying transient -c settings.
+  here="$(origin_slug "$dir" ${location[@]+"${location[@]}"})"
+  settings+=(-C "$dir" ${location[@]+"${location[@]}"})
+  for path in "$dir" "$git_dir" "$work_tree"; do
+    [ -n "$path" ] || continue
+    if [ "$path" != "$dir" ] && [[ "$path" != /* ]]; then path="$dir/$path"; fi
+    if ! inside_workspace "$path"; then
+      deny "$here" "git push uses $path, outside the workspace $WORKSPACE_ROOT."
+    fi
+  done
   if [ -z "$remote" ]; then
-    branch="$(git -C "$dir" symbolic-ref --short -q HEAD 2>/dev/null || true)"
-    remote="$(git -C "$dir" config "branch.$branch.pushRemote" 2>/dev/null ||
-      git -C "$dir" config remote.pushDefault 2>/dev/null ||
-      git -C "$dir" config "branch.$branch.remote" 2>/dev/null || echo origin)"
+    branch="$("${settings[@]}" symbolic-ref --short -q HEAD 2>/dev/null || true)"
+    remote="$("${settings[@]}" config "branch.$branch.pushRemote" 2>/dev/null ||
+      "${settings[@]}" config remote.pushDefault 2>/dev/null ||
+      "${settings[@]}" config "branch.$branch.remote" 2>/dev/null || echo origin)"
   fi
   case "$remote" in
     *://* | *@*:* | */*) url="$remote" ;;
-    *) url="$(git -C "$dir" remote get-url --push "$remote" 2>/dev/null || true)" ;;
+    *) url="$("${settings[@]}" remote get-url --push "$remote" 2>/dev/null || true)" ;;
   esac
   [ -n "$url" ] || return 0
   target="$(repo_slug "$url")"
@@ -225,26 +268,65 @@ check_git_push() {
 # Walk the command one simple command at a time. `cd DIR` and `git -C DIR`
 # change the directory that later commands run in.
 CUR_DIR="$START_DIR"
-SEGMENTS="$(printf '%s\n' "$COMMAND" | sed -E 's/(&&|\|\||;|\||\$\(|\(|\))/\n/g')"
+# Keep literal argument values for target and approval checks. Keep the
+# original split for shell forms that this scan cannot safely classify.
+SEGMENTS="$(perl -0777 -pe '
+  my $raw = $_;
+  my $fallback;
+  s{
+    (\x24\x27(?:\\.|[^\x27\\])*\x27|\x27[^\x27]*\x27|"(?:\\.|[^"\\])*"|\\.)
+    | ((?:^|(?<=[\s;&|()]))\#[^\n]*|(?<!<)<<(?!<)|\x60)
+    | (&&|\|\||;|\||\$\(|[()])
+  }{
+    my ($literal, $complex) = ($1, $2);
+    $fallback = 1 if defined($complex) ||
+      (defined($literal) && $literal =~ /^"(?:\\.|[^"\\\$\x60]|\$(?!\())*(?:\$\(|\x60)/s);
+    if (defined($literal)) {
+      $literal =~ tr/\n/\t/;
+      $literal;
+    } else {
+      "\n";
+    }
+  }gsex;
+  if ($fallback) {
+    $_ = $raw;
+    s/&&|\|\||;|\||\$\(|[()]/\n/g;
+  }
+' <<<"$COMMAND")"
+# Read literal quoted options as single words, without evaluating shell input.
+WORD_RE="^[[:space:]]*(([^[:space:]\"']|\"[^\"]*\"|'[^']*')+)"
+QUOTED_WORD_RE="^([^\"']*=)?(\"(.*)\"|'(.*)')$"
 while IFS= read -r segment; do
-  read -r -a words <<<"$segment" || true
+  words=()
+  remaining="$segment"
+  while [[ "$remaining" =~ $WORD_RE ]]; do
+    word="${BASH_REMATCH[1]}"
+    remaining="${remaining#"${BASH_REMATCH[0]}"}"
+    words+=("$word")
+  done
   [ "${#words[@]}" -gt 0 ] || continue
+  for i in "${!words[@]}"; do
+    if [[ "${words[$i]}" =~ $QUOTED_WORD_RE ]]; then
+      words[i]="${BASH_REMATCH[1]:-}${BASH_REMATCH[3]:-}${BASH_REMATCH[4]:-}"
+    fi
+  done
   SEG_APPROVAL="${AGENT_PUBLIC_WRITE_APPROVAL:-}"
-  # Strip VAR=value prefixes; keep an inline approval token.
-  while [ "${#words[@]}" -gt 0 ] && [[ "${words[0]}" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; do
+  # Strip simple wrappers and assignments. Keep approval for this command.
+  while [ "${#words[@]}" -gt 0 ]; do
+    case "${words[0]}" in
+      command | env)
+        words=("${words[@]:1}")
+        if [ "${words[0]:-}" = "--" ]; then words=("${words[@]:1}"); fi
+        continue
+        ;;
+    esac
+    [[ "${words[0]}" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] || break
     if [[ "${words[0]}" == AGENT_PUBLIC_WRITE_APPROVAL=* ]]; then
-      SEG_APPROVAL="${segment#*AGENT_PUBLIC_WRITE_APPROVAL=}"
-      SEG_APPROVAL="${SEG_APPROVAL#[\"\']}"
-      SEG_APPROVAL="${SEG_APPROVAL%%[\"\']*}"
+      SEG_APPROVAL="${words[0]#*=}"
     fi
     words=("${words[@]:1}")
   done
   [ "${#words[@]}" -gt 0 ] || continue
-  for i in "${!words[@]}"; do
-    w="${words[$i]}"
-    w="${w#[\"\']}"
-    words[i]="${w%[\"\']}"
-  done
   case "${words[0]}" in
     cd)
       target_dir="${words[1]:-$HOME}"
@@ -259,16 +341,8 @@ while IFS= read -r segment; do
         check_gh_repo_fork "$CUR_DIR" "${words[@]:3}"
       fi
       ;;
-    git)
-      git_dir="$CUR_DIR"
-      rest=("${words[@]:1}")
-      while [ "${#rest[@]}" -ge 2 ] && [ "${rest[0]}" = "-C" ]; do
-        if [ "${rest[1]#/}" = "${rest[1]}" ]; then git_dir="$git_dir/${rest[1]}"; else git_dir="${rest[1]}"; fi
-        rest=("${rest[@]:2}")
-      done
-      if [ "${rest[0]:-}" = "push" ]; then
-        check_git_push "$git_dir" "${rest[@]:1}"
-      fi
+    git | */git)
+      check_git_command "$CUR_DIR" "${words[@]:1}"
       ;;
   esac
 done <<<"$SEGMENTS"

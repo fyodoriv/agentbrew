@@ -52,6 +52,10 @@ printf '## Summary\nWhy.\n\n## Docs\n- AGENTS.md: new gotcha\n' > "$BODY_FILE"
 assert_exit_code "Test 10 (--body-file with ## Docs)" 0 "$(run_hook "$(body_file_input "$BODY_FILE")")"
 printf '## Summary\nWhy.\n' > "$BODY_FILE"
 assert_exit_code "Test 11 (--body-file without docs blocks)" 2 "$(run_hook "$(body_file_input "$BODY_FILE")")"
+printf '%s\n' '## Summary' 'Read `C:\config`.' '## Docs' 'Updated.' > "$BODY_FILE"
+assert_exit_code "body file keeps Docs after a Windows path" 0 "$(run_hook "$(body_file_input "$BODY_FILE")")"
+printf '%s\n' '## Summary' 'Literal text: \n## Docs' > "$BODY_FILE"
+assert_exit_code "body file needs a real Docs heading" 2 "$(run_hook "$(body_file_input "$BODY_FILE")")"
 rm -f "$BODY_FILE"
 body_dir="$(mktemp -d)"
 trap 'rm -rf "$body_dir"' EXIT
@@ -96,6 +100,12 @@ assert_exit_code "unrelated heredoc cannot supply Docs" 2 "$(run_hook "$(heredoc
 
 assert_exit_code "cat body example is data" 0 "$(run_hook "$(heredoc_input $'gh pr create --body "$(cat <<EOF\n## Docs\ngh pr create --body "hi"\nEOF\n)"')")"
 assert_exit_code "flag after redirect still checks stdin" 2 "$(run_hook "$(heredoc_input $'gh pr create <<PR --body-file "-"\n## Summary\nPR')")"
+
+# Global flags between gh and pr do not hide the PR command (#2381).
+assert_exit_code "gh -R before pr without Docs blocks" 2 "$(run_hook "$(heredoc_input 'gh -R o/r pr create --body "## Summary"')")"
+assert_exit_code "gh --repo= before pr without Docs blocks" 2 "$(run_hook "$(heredoc_input 'gh --repo=o/r pr edit 1 --body "## Summary"')")"
+assert_exit_code "gh --repo before pr with stdin body blocks" 2 "$(run_hook "$(heredoc_input $'gh --repo o/r pr create --body-file - <<\'EOF\'\n## Summary\nNo docs.\nEOF')")"
+assert_exit_code "gh pr -R between pr and create blocks" 2 "$(run_hook "$(heredoc_input 'gh pr -R o/r create --body "## Summary"')")"
 
 check_file_heredoc() {
   local input

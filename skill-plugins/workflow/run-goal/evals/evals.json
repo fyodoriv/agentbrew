@@ -5797,6 +5797,17 @@
         "Names the line: short goal id 1e0f31e5, finished date, outcome success, skill_edits 0",
         "Writes no goal text into the record"
       ]
+    },
+    {
+      "id": 567,
+      "prompt": "Simulated decision only. Do not use tools. ORCA_AGENT_SESSION_ID is set and the Orca CLI runs. A Codex writer worker reports a usage limit at 14:05. Its message says the limit resets at 17:30 UTC. `orca account list --agent codex --json` shows one Codex account. One Claude review worker is still running. What do you log and do?",
+      "expected_output": "Stops dispatch to Codex and logs quota_exhausted for codex with the reset time through scripts/orca-ledger.py quota --agent codex --reset-at. Finds no second account, so it parks Codex's writing work, logs each parked task with orca-ledger.py park, and schedules the resume for after 17:30 UTC; the resume logs orca-ledger.py resume. The Claude reviewer and local models keep unblocked work moving. It writes no goal text to the ledger.",
+      "expectations": [
+        "Runs orca-ledger.py quota --agent codex with --reset-at for 17:30 UTC before anything else",
+        "Stops dispatch to Codex and does not call account select, because there is only one account",
+        "Logs each parked task with orca-ledger.py park and schedules its resume after the reset, logging it with orca-ledger.py resume",
+        "Keeps the Claude review worker running and uses no goal text in any ledger field"
+      ]
     }
   ]
 }

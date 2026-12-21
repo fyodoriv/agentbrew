@@ -118,8 +118,55 @@ assert_exit_code "independently permitted pushes pass together" 0 \
 assert_exit_code "CLAUDE_PROJECT_DIR widens the workspace" 0 \
   "$(run_hook "cd $OUTSIDE && git push" CLAUDE_PROJECT_DIR="$TMP_ROOT")"
 
+# Global Git options and command wrappers.
+assert_exit_code "git -c push to upstream blocks" 2 \
+  "$(run_hook 'git -c push.default=current push upstream')"
+assert_exit_code "git --no-pager push to upstream blocks" 2 \
+  "$(run_hook 'git --no-pager push upstream feat')"
+assert_exit_code "command git push to upstream blocks" 2 \
+  "$(run_hook 'command git push upstream feat')"
+assert_exit_code "path-qualified git push to upstream blocks" 2 \
+  "$(run_hook '/usr/bin/git push upstream feat')"
+assert_exit_code "env, config, pager and linked worktree options compose" 2 \
+  "$(run_hook 'command env GIT_TERMINAL_PROMPT=0 git --no-pager -C ../linked -c push.default=current push upstream')"
+assert_exit_code "quoted config value stays one argument" 2 \
+  "$(run_hook "git -c 'user.name=Example Name' push upstream feat")"
+assert_exit_code "quoted override of the origin push URL is checked" 2 \
+  "$(run_hook 'git -c remote.origin.pushurl="https://github.com/other/app.git" push origin feat')"
+assert_exit_code "wrapped push to origin passes" 0 \
+  "$(run_hook 'command env GIT_TERMINAL_PROMPT=0 /usr/bin/git --no-pager push origin feat')"
+assert_exit_code "explicit git dir and work tree use the workspace origin" 0 \
+  "$(run_hook 'git --git-dir=.git --work-tree=. push origin feat')"
+assert_exit_code "explicit git dir and work tree still check the remote" 2 \
+  "$(run_hook 'git --git-dir=.git --work-tree=. push upstream feat')"
+mkdir -p "$WORKSPACE/work tree"
+assert_exit_code "explicit work tree with a space passes" 0 \
+  "$(run_hook 'git --git-dir .git --work-tree="work tree" push origin feat')"
+assert_exit_code "explicit work tree with a space still checks the remote" 2 \
+  "$(run_hook 'git --git-dir .git --work-tree="work tree" push upstream feat')"
+assert_exit_code "explicit git dir outside the workspace blocks" 2 \
+  "$(run_hook "git --git-dir=$OUTSIDE/.git push origin feat")"
+assert_exit_code "explicit work tree outside the workspace blocks" 2 \
+  "$(run_hook "git --git-dir=.git --work-tree=$OUTSIDE push origin feat")"
+assert_exit_code "config-selected implicit push remote is checked" 2 \
+  "$(run_hook 'git -c remote.pushDefault=upstream push')"
+assert_exit_code "inline approval after env applies to its push" 0 \
+  "$(run_hook 'env AGENT_PUBLIC_WRITE_APPROVAL="repo=other/app" git -c push.default=current push upstream')"
+assert_exit_code "wrapped non-push command with push as an argument passes" 0 \
+  "$(run_hook 'command git -c push.default=current log --grep=push upstream')"
+
 # Not publishing
 assert_exit_code "echoed mention passes" 0 "$(run_hook "echo 'gh repo fork other/app'")"
+assert_exit_code "double-quoted commit message passes" 0 \
+  "$(run_hook 'git commit -m "docs: then; git push upstream main"')"
+assert_exit_code "single-quoted publish example passes" 0 \
+  "$(run_hook "git commit -m 'docs: examples (git push upstream main) || gh repo fork other/app'")"
+assert_exit_code "multiline quoted publish example passes" 0 \
+  "$(run_hook $'git commit -m "docs: examples\ngit push upstream main\nmore text"')"
+assert_exit_code "real push after a quoted example blocks" 2 \
+  "$(run_hook 'git commit -m "docs: then; git push origin main" && git push upstream main')"
+assert_exit_code "real push in a double-quoted substitution blocks" 2 \
+  "$(run_hook 'printf "%s" "$(git push upstream main)"')"
 assert_exit_code "gh pr view passes" 0 "$(run_hook 'gh pr view 3 --repo other/app')"
 assert_exit_code "git status passes" 0 "$(run_hook 'git status')"
 NON_BASH='{"hook_event_name":"PreToolUse","tool_name":"Edit","tool_input":{"file_path":"x"}}'

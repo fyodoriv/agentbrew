@@ -41,6 +41,7 @@ afterEach(() => {
   rmSync(memoryDisableReceiptPath(), { force: true });
   rmSync(join(homedir(), ".env"), { force: true });
   vi.restoreAllMocks();
+  vi.mocked(runLaunchctl).mockReset();
   vi.mocked(probeLaunchctl).mockImplementation((args) => ({ status: args[0] === "getenv" ? 0 : 113, stdout: "" }));
   vi.unstubAllEnvs();
   vi.clearAllMocks();
@@ -79,6 +80,22 @@ describe.runIf(process.platform === "darwin")("memory daemon upgrade guard", () 
     vi.mocked(probeLaunchctl).mockReturnValueOnce({
       status: 0,
       stdout: loadedJobOutput(plist).replace(MEMORY_PINNED_SPEC, previousSpec),
+    });
+    expect(installMemoryLaunchAgents()).toMatchObject({ installed: false, upgradeBlocked: true });
+    expect(readFileSync(plist, "utf-8")).toBe(old);
+    expect(vi.mocked(runLaunchctl)).not.toHaveBeenCalled();
+  });
+  it("leaves a managed job without the tokenizer pin untouched", () => {
+    vi.stubEnv("AGENTBREW_UVX_BIN", "/fixture/uvx");
+    mkdirSync(join(homedir(), "Library/LaunchAgents"), { recursive: true });
+    const old = buildMemoryDaemonPlist(homedir(), memoryLaunchAgentLogDir(), "/fixture/uvx").replace(
+      / {4}<string>--with<\/string>\n {4}<string>tokenizers==[^<]+<\/string>\n/u,
+      "",
+    );
+    writeFileSync(plist, old);
+    vi.mocked(probeLaunchctl).mockReturnValueOnce({
+      status: 0,
+      stdout: loadedJobOutput(plist).replace(/\t\t--with\n\t\ttokenizers==[^\n]+\n/u, ""),
     });
     expect(installMemoryLaunchAgents()).toMatchObject({ installed: false, upgradeBlocked: true });
     expect(readFileSync(plist, "utf-8")).toBe(old);

@@ -111,8 +111,8 @@ AGENT_TOOLS="${REVAMP_AGENT_TOOLS:-$DATA_DIR/agent-tools.txt}"
 # The lowest gh version the task skills were checked on (X04). Empty until M9 records it.
 GH_PIN="${REVAMP_GH_PIN:-$DATA_DIR/gh-pin.txt}"
 LAUNCHD_RESTORE_RECEIPT="${REVAMP_LAUNCHD_RESTORE_RECEIPT:-$HOME_DIR/.local/state/revamp/launchd-restore.tsv}"
-# The agents every tool must work in (owner rule, 2026-12-06).
-read -r -a AGENT_ENVS <<<"${REVAMP_AGENT_ENVS:-claude-code codex opencode orca kimi openhands aider}"
+# Required agents for S22 and X02 to X04 (decision D10).
+read -r -a AGENT_ENVS <<<"${REVAMP_AGENT_ENVS:-claude-code codex opencode orca kimi openhands}"
 # What the agent-config restore rehearsal must cover (plan: "If something goes wrong").
 # A target that does not exist on this Mac is deferred to the first Mac that has it.
 read -r -a RESTORE_TARGETS <<<"${REVAMP_RESTORE_TARGETS:-.claude .claude.json .codex .config/opencode .kiro}"
@@ -545,9 +545,9 @@ check_git_maintenance() {
   # Run the scheduler's own command once on a fixture repo and see maintenance happen.
   t="$(scratch)" || return
   git init -q --bare "$t/origin.git" && git init -q -b main "$t/seed" \
-    && git -C "$t/seed" -c user.name=f -c user.email=f@example.com commit -q --allow-empty -m seed \
+    && git -C "$t/seed" -c user.name=f -c user.email=f@example.com commit -q --allow-empty -m "test: seed the maintenance fixture" \
     && git -C "$t/seed" push -q "$t/origin.git" main && git clone -q "$t/origin.git" "$t/repo" \
-    && git -C "$t/seed" -c user.name=f -c user.email=f@example.com commit -q --allow-empty -m new \
+    && git -C "$t/seed" -c user.name=f -c user.email=f@example.com commit -q --allow-empty -m "test: add a commit to prefetch" \
     && git -C "$t/seed" push -q "$t/origin.git" main \
     || { incomplete "cannot build the maintenance fixture"; return; }
   : >"$t/gitconfig"
@@ -619,13 +619,12 @@ check_task_hosts() {
     || { red "the task skills have a pass line (revamp-tool-check: <agent> tasks <revision> pass) in ${n:-0} of ${#AGENT_ENVS[@]} required hosts"; return; }
 }
 
-check_skill_folders() { # X02, X03
+check_skill_folders() { # X02 to X04
   compgen -G "$TASKSMD/skills/*/SKILL.md" >/dev/null || { red "tasks.md has no plain skill folders (skills/*/SKILL.md)"; return; }
   local f
   for f in "$TASKSMD"/skills/*/SKILL.md; do
     skill_is_real "$f" || { red "tasks.md skill $(basename "$(dirname "$f")") is a placeholder (it needs a name, a description and at least 3 lines of steps)"; return; }
   done
-  check_task_hosts
 }
 
 version_ge() { # have want -> 0 when have >= want (x.y.z)
@@ -633,7 +632,6 @@ version_ge() { # have want -> 0 when have >= want (x.y.z)
 }
 
 check_skills_call_gh() { # X04
-  check_skill_folders || return
   # A command, not a mention: "gh issue <verb>" at the start of a line (a "$ " prompt is fine).
   grep -rqsE '^[[:space:]]*(\$[[:space:]]+)?gh issue (create|list|view|edit|close|comment|develop)([[:space:]]|$)' "$TASKSMD/skills" \
     || { red "tasks.md skills run no gh issue command (a mention in prose or in a comment does not count)"; return; }
@@ -820,7 +818,8 @@ check_chezmoi_add_forget() {
   command -v chezmoi >/dev/null 2>&1 || { red "chezmoi is not installed"; return; }
   local t
   t="$(scratch)" || return; chezmoi_tmp "$t"
-  echo keep >"$t/dst/home/.revamp-fixture"
+  # A private file gets a private_ prefix in chezmoi. Set the mode only for this scratch file.
+  (umask 022; echo keep >"$t/dst/home/.revamp-fixture") || { incomplete "cannot create the copy fixture"; return; }
   HOME="$t/dst/home" "${CZ[@]}" add "$t/dst/home/.revamp-fixture" >/dev/null 2>&1 || { red "chezmoi add failed"; return; }
   [ -f "$t/src/dot_revamp-fixture" ] || { red "chezmoi add made no source copy"; return; }
   [ ! -L "$t/dst/home/.revamp-fixture" ] || { red "chezmoi add left a link, not a copy"; return; }

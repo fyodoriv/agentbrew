@@ -318,12 +318,66 @@ describe("registerMemoryCommands", () => {
     const program = buildProgram();
     await program.parseAsync(["node", "test", "memory", "fix", "--json"]);
     expect(console.log).toHaveBeenCalledWith(expect.stringContaining('"bootstrapHealthy": true'));
+    expect(rotateMemoryBackup).toHaveBeenCalledOnce();
     expect(writeFileSync).toHaveBeenCalledWith(
       expect.stringContaining("memory-maintain.ok"),
       expect.stringMatching(/^\d{4}-\d{2}-\d{2}T.*\n$/),
       "utf-8",
     );
     expect(process.exitCode).toBeUndefined();
+  });
+
+  it.each([
+    [[]],
+    [["--json"]],
+  ] as const)("exits 1 from memory fix %j without refreshing the marker when backup rotation fails", async (flags) => {
+    vi.mocked(rotateMemoryBackup).mockReturnValueOnce({
+      ok: false,
+      path: null,
+      error: "synthetic backup disk full",
+    });
+    const program = buildProgram();
+    await program.parseAsync(["node", "test", "memory", "fix", ...flags]);
+
+    expect(writeFileSync).not.toHaveBeenCalledWith(
+      expect.stringContaining("memory-maintain.ok"),
+      expect.any(String),
+      expect.any(String),
+    );
+    if (flags.length > 0) {
+      const json = vi.mocked(console.log).mock.calls.at(-1)?.[0];
+      expect(JSON.parse(String(json))).toMatchObject({
+        ok: false,
+        maintainOk: false,
+        stderr: expect.stringContaining("memory backup failed: synthetic backup disk full"),
+        failureMessage: expect.stringContaining("memory backup failed: synthetic backup disk full"),
+      });
+    } else {
+      expect(console.error).toHaveBeenCalledWith(
+        expect.stringContaining("memory backup failed: synthetic backup disk full"),
+      );
+    }
+    expect(process.exitCode).toBe(1);
+  });
+
+  it("skips backup rotation and the success marker during memory fix when upstream maintenance fails", async () => {
+    vi.mocked(invokeMemoryMaintenance).mockReturnValueOnce({
+      ok: false,
+      status: 1,
+      stdout: "",
+      stderr: "synthetic schema failure",
+      command: "check-db",
+    });
+    const program = buildProgram();
+    await program.parseAsync(["node", "test", "memory", "fix", "--json"]);
+
+    expect(rotateMemoryBackup).not.toHaveBeenCalled();
+    expect(writeFileSync).not.toHaveBeenCalledWith(
+      expect.stringContaining("memory-maintain.ok"),
+      expect.any(String),
+      expect.any(String),
+    );
+    expect(process.exitCode).toBe(1);
   });
 
   it("reports an unavailable daemon LaunchAgent even when an old daemon still responds", async () => {
@@ -441,6 +495,17 @@ describe("registerMemoryCommands", () => {
     await program.parseAsync(["node", "test", "memory", "sync-projects", "--check"]);
 
     expect(console.log).toHaveBeenCalledWith("memory-sync: 1 stores up to date");
+    expect(console.log).toHaveBeenCalledWith("memory-sync: offline freshness check (daemon health unchecked)");
+    expect(syncClaudeProjectMemories).not.toHaveBeenCalled();
+    expect(process.exitCode).toBeUndefined();
+  });
+
+  it("marks daemon health as unchecked in the JSON freshness report", async () => {
+    const program = buildProgram();
+    await program.parseAsync(["node", "test", "memory", "sync-projects", "--check", "--json"]);
+
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining('"daemonHealth": "unchecked"'));
+    expect(syncClaudeProjectMemories).not.toHaveBeenCalled();
     expect(process.exitCode).toBeUndefined();
   });
 

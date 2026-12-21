@@ -46,7 +46,7 @@ vi.mock("./update-skill-policy.js", () => ({
   resolveUpdatePolicyPath: vi.fn(() => undefined),
 }));
 vi.mock("./update.js", () => ({ update: vi.fn() }));
-vi.mock("./ops.js", () => ({ rollbackAgentConfigs: vi.fn() }));
+vi.mock("./ops.js", () => ({ rollbackAgentConfigs: vi.fn(async () => true) }));
 
 import { checkForAutoUpgrade } from "./auto-upgrade.js";
 import { buildProgram } from "./cli.js";

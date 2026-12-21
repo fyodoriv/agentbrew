@@ -103,6 +103,23 @@ TEST8_EXIT=$(cd "$ROOT/no-status" && echo "$TEST8_INPUT" | bash "$SCRIPT" 2>/dev
 TEST8_EXIT=$(echo "$TEST8_EXIT" | tail -1)
 assert_exit_code "Test 8 (ask_human.md without status allows)" 0 "$TEST8_EXIT"
 
+# The block notice must send the agent to an allowed tool.
+READ_INPUT='{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"cat ask_human.md"}}'
+READ_NOTICE=$(cd "$PENDING_DIR" && printf '%s\n' "$READ_INPUT" | bash "$SCRIPT" 2>&1)
+assert_exit_code "Bash read while pending" 2 "$?"
+[[ "$READ_NOTICE" == *"Use the Read tool to open $PENDING_DIR/ask_human.md"* && "$READ_NOTICE" != *"cat "* ]]
+assert_exit_code "Block notice points to the Read tool" 0 "$?"
+
+QUESTION_INPUT='{"hook_event_name":"PreToolUse","tool_name":"AskUserQuestion","tool_input":{}}'
+(cd "$PENDING_DIR" && printf '%s\n' "$QUESTION_INPUT" | bash "$SCRIPT" 2>/dev/null)
+assert_exit_code "AskUserQuestion allowed while pending" 0 "$?"
+
+for pending_status in pending PeNdInG; do
+  printf -- '---\nstatus: %s\n---\n' "$pending_status" >"$PENDING_DIR/ask_human.md"
+  (cd "$PENDING_DIR" && printf '%s\n' "$TEST2_INPUT" | bash "$SCRIPT" 2>/dev/null)
+  assert_exit_code "Status $pending_status blocks Bash" 2 "$?"
+done
+
 # Report
 echo ""
 echo "async-human-comms-blocks.sh: $PASS passed, $FAIL failed"

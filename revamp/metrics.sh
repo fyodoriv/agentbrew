@@ -158,7 +158,7 @@ plan_issues|S19|issues|up|2|2
 daily_report_age_h|S20|hours|down|16|24
 daily_report_late_7d|S20|times|down|0|1
 owner_minutes_week_4w|S21|minutes|down|230|270
-agent_envs_passing|S22|agents|up|7|7
+agent_envs_passing|S22|agents|up|6|6
 restore_rehearsal_age_days|S23|days|down|30|30
 career_ops_pin_ok|S24|bool|up|1|1
 worker_hosts_active|S25|hosts|up|3|2

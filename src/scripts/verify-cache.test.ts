@@ -11,6 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { load } from "js-yaml";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 // scripts/verify.sh: a step that passed on the same inputs is skipped; an
@@ -220,6 +221,45 @@ describe("scripts/verify.sh cache", () => {
       ["start", "broken"],
       ["end", "broken", "failed"],
     ]);
+  });
+
+  it("preserves the interrupted step for the macOS timeout probe artifact", () => {
+    type Step = { name: string; run?: string; if?: string; with?: Record<string, string> };
+    type Job = { "timeout-minutes": number; steps: Step[] };
+    const workflow = resolve(dirname(SCRIPT), "../.github/workflows/macos-nightly.yml");
+    const { jobs } = load(readFileSync(workflow, "utf8")) as { jobs: Record<string, Job> };
+    const verify = jobs.verify;
+    const probe = jobs["timeout-probe"];
+    const gate = verify.steps.find((step) => step.run === "npm run verify");
+    const finalize = probe.steps.find((step) => step.name === "Record an interrupted gate step");
+    const upload = probe.steps.find((step) => step.name === "Upload the gate trace");
+    expect(verify["timeout-minutes"]).toBe(45);
+    expect(probe.steps).toEqual(verify.steps);
+    expect(gate).toHaveProperty("timeout-minutes", "${{ inputs.gate_timeout_probe && 1 || 40 }}");
+    expect(finalize?.if).toMatch(/^always\(\)/);
+    expect(upload?.if).toMatch(/^always\(\)/);
+
+    const { repo, run } = scratchRepo();
+    writeFileSync(join(repo, "plan.txt"), "probe-sleep bash stop-gate.sh\n");
+    writeFileSync(join(repo, "stop-gate.sh"), 'sleep 1\nkill -KILL "$PPID"\n');
+    const trace = join(repo, ".metrics", "gate-trace.tsv");
+    const env = { ...gitEnv, AGENTBREW_GATE_TRACE: trace, NO_CACHE: "1" };
+    expect(run(env).signal).toBe("SIGKILL");
+    execFileSync("bash", ["-ec", finalize?.run ?? ""], { cwd: repo, env });
+    const rows = readFileSync(trace, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => line.split("\t"));
+    expect(rows.map((row) => row.slice(1))).toEqual([
+      ["start", "probe-sleep"],
+      ["end", "probe-sleep", "interrupted"],
+    ]);
+    expect(Date.parse(rows[1][0])).toBeGreaterThan(Date.parse(rows[0][0]));
+    expect(upload?.with).toMatchObject({
+      name: "gate-log-macos-latest-attempt-${{ github.run_attempt }}",
+      path: "${{ runner.temp }}/gate-trace.tsv",
+      "if-no-files-found": "error",
+    });
   });
 
   it("keys the lockfile-sync step on the package files only", () => {

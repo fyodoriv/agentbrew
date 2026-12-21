@@ -3,8 +3,18 @@ set -euo pipefail
 
 repo=fyodoriv/agentbrew
 created="${CREATED:->=${SINCE:-2026-11-25}}"
-runs="$(gh run list --repo "github.com/$repo" --workflow "macOS nightly" --limit 50 \
-  --created "$created" --json databaseId --jq '.[].databaseId')"
+workflow_runs() {
+  gh run list --repo "github.com/$repo" --workflow "$1" --limit 50 \
+    --created "$created" --json databaseId --jq '.[].databaseId'
+}
+
+runs="$(workflow_runs 'macOS nightly')"
+# Before macOS moved to the nightly workflow, CI ran the verification job.
+# Include that history for explicit windows without scanning Linux CI by default.
+if [ -n "${CREATED:-}" ]; then
+  legacy_runs="$(workflow_runs CI)"
+  runs+=$'\n'"$legacy_runs"
+fi
 missing=0
 
 while IFS= read -r run; do

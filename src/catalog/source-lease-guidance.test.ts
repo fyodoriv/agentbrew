@@ -90,7 +90,7 @@ describe("source lease refusal guidance", () => {
 });
 
 function release(f: ReturnType<typeof fixture>, confirm = true) {
-  const args = ["sources", "release-stale", f.digest, f.path];
+  const args = ["catalog", "release-stale", f.digest, f.path];
   if (confirm) args.push("--confirm-git-stopped");
   return buildProgram().exitOverride().parseAsync(args, { from: "user" });
 }

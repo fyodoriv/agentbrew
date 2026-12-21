@@ -16,7 +16,7 @@ which checkout it belongs to. Leave ambiguous matches in place.
    from the error.
 
    ```bash
-   agentbrew sources release-stale "$lease_id" "$checkout" --confirm-git-stopped
+   agentbrew catalog release-stale "$lease_id" "$checkout" --confirm-git-stopped
    ```
 
 The command checks the checkout ID, the owner's PID, and the checkout's Git

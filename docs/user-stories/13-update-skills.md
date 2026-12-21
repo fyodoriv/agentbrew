@@ -39,7 +39,7 @@ If an interrupted refresh left a source checkout busy, follow the
 [lease recovery guide](../source-lease-recovery.md) before retrying.
 
 ```bash
-agentbrew sources release-stale "$lease_id" "$checkout" --confirm-git-stopped
+agentbrew catalog release-stale "$lease_id" "$checkout" --confirm-git-stopped
 ```
 
 ## Update a single skill

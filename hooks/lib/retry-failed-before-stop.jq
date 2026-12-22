@@ -1,4 +1,4 @@
-def blocks: .message.content? | arrays | .[] | objects;
+include "transcript-rows";
 # A host row is a user row the host writes, not the person: a task notice
 # (`origin.kind`, or text that starts with `<task-notification>`) or a
 # compaction summary. It does not start a new turn (issue 1984).

@@ -431,6 +431,13 @@ count() { local n=0; [ -f "$1" ] && n="$(cat "$1" 2>/dev/null || echo 0)"; case 
 PROBLEMS=""
 SEP=$'\036'
 add() { PROBLEMS="$PROBLEMS$SEP$1"; }
+# The numbered lines of real /goal messages. Claude Code also writes a copy
+# of a message as an api-request-blob row, which can come much later and must
+# not move the goal's start (issue 2524).
+goal_line_rows() {
+  grep -nF '<command-name>/goal</command-name>' "$TRANSCRIPT" 2>/dev/null |
+    grep -vF '"type":"api-request-blob"'
+}
 # Files this goal changed (issue #1403): each file_path or notebook_path of
 # an Edit, Write, MultiEdit, or NotebookEdit call after the last /goal line,
 # up to the host goal_status row that ended the goal when the hook judges
@@ -438,7 +445,7 @@ add() { PROBLEMS="$PROBLEMS$SEP$1"; }
 changed_files() {
   [ -n "$TRANSCRIPT" ] || return 0
   local gl
-  gl="$(grep -nF '<command-name>/goal</command-name>' "$TRANSCRIPT" 2>/dev/null | tail -1 | cut -d: -f1 || true)"
+  gl="$(goal_line_rows | tail -1 | cut -d: -f1 || true)"
   tail -n +"${gl:-1}" "$TRANSCRIPT" 2>/dev/null |
     awk -v ended="${ENDED_NOTE:+1}" 'ended && index($0, "\"goal_status\"") &&
       (index($0, "\"met\":true") || index($0, "\"failed\":true")) { exit } { print }' |
@@ -629,7 +636,7 @@ fi
 # Owner approvals of more rounds: only the owner's own typed messages after
 # the last /goal line. One grep first, so a session with none runs no jq.
 if [ -n "$TRANSCRIPT" ] && grep -qi 'approve' "$TRANSCRIPT" 2>/dev/null; then
-  GL="$(grep -nF '<command-name>/goal</command-name>' "$TRANSCRIPT" 2>/dev/null | tail -1 | cut -d: -f1 || true)"
+  GL="$(goal_line_rows | tail -1 | cut -d: -f1 || true)"
   APPROVED="$(tail -n +"${GL:-1}" "$TRANSCRIPT" | grep -i 'approve' | hook_jq -R -r --argjson base "$ROUNDS" '
     (try fromjson catch null) | select(type == "object" and .type == "user")
     | select((.isMeta // false) == false and (.isCompactSummary // false) == false and .toolUseResult == null)

@@ -334,6 +334,14 @@ run_transcript "a check before a notice still verifies" 0 "$USER_PROMPT" "$EDIT_
 run_transcript "a real prompt after a notice starts a new turn" 0 "$EDIT_TS" "$NOTICE_ORIGIN" "$USER_PROMPT" "$DONE"
 run_transcript "a finished watch with a user-row notice blocks again" 2 "$USER_PROMPT" "$EDIT_TS" "$WATCH_USE" "$WATCH_RES" "$NOTICE_ORIGIN" "$DONE"
 
+# Claude Code also writes copies of messages as api-request-blob rows (#2524).
+blob() { jq -c '{type:"api-request-blob",hash:"h",sessionId:"s",message:.message}' <<<"$1"; }
+run_transcript "a copied tool call keeps a passed check" 0 "$USER_PROMPT" "$EDIT_TS" "$BASH_TEST" "$BASH_OK" "$(blob "$BASH_TEST")" "$DONE"
+run_transcript "a copied tool result keeps a passed check" 0 "$USER_PROMPT" "$EDIT_TS" "$BASH_TEST" "$BASH_OK" "$(blob "$BASH_OK")" "$DONE"
+BASH_FAIL="$(jq -c '.message.content[0] |= (.is_error = true | .content = "Exit code 1")' <<<"$BASH_OK")"
+run_transcript "copied rows keep the block for a failed check" 2 "$USER_PROMPT" "$EDIT_TS" "$BASH_TEST" "$BASH_FAIL" "$(blob "$BASH_TEST")" "$(blob "$BASH_OK")" "$DONE"
+run_transcript "a copied edit does not count as a new edit" 0 "$USER_PROMPT" "$EDIT_TS" "$BASH_TEST" "$BASH_OK" "$(blob "$EDIT_TS")" "$DONE"
+
 echo ""
 echo "verify-before-completion.sh: $PASS passed, $FAIL failed"
 if [ "$FAIL" -gt 0 ]; then

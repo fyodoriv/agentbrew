@@ -86,7 +86,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("lib/test-suite.sh", 0x0c360f17cd0b31c8),
     ("lib/transcript-rows.jq", 0xa7c096bcfc51b003),
     ("lib/verdict.sh", 0xaa3b12be131155f1),
-    ("lib/verification-results.jq", 0x3b846262bfc335ca),
+    ("lib/verification-results.jq", 0x3c2c058bd135b651),
 ];
 
 const fn same(a: &[u8], b: &[u8]) -> bool {

@@ -104,9 +104,17 @@ check_result "a command that suppresses its exit status gives no verification" 2
 check_result "printing gate help gives no verification" 2 "npm test --help" test
 check_result "a dry run gives no verification" 2 "make check --dry-run" test
 check_result "a completed queued make check gives verification" 0 "heavy-run make check" test
+check_result "a completed queued yarn test gives verification" 0 "heavy-run yarn test" test
 check_result "a timeout inside the queue still gives verification" 0 "heavy-run timeout 180 npm test" test
 check_result "a no-pause queued gate gives verification" 0 "heavy-run --no-pause npm run verify" test
 check_result "a completed repository check script gives verification" 0 "scripts/check.sh" test
+check_result "foreground clippy gives verification" 0 "cargo clippy --workspace --all-targets -- -D warnings" test
+check_result "queued clippy gives verification" 0 "heavy-run cargo clippy" test
+check_result "clippy fix does not verify" 2 "cargo clippy --workspace --fix" test
+check_result "queued clippy fix does not verify" 2 "heavy-run cargo clippy --fix" test
+check_result "quoted clippy fix does not verify" 2 'cargo clippy "--fix"' test
+check_result "piped clippy does not verify" 2 "cargo clippy | tail -4" test
+check_result "failed clippy does not verify" 2 "cargo clippy" test false "Exit code 1"
 for command in "bash scripts/run-hook-fixtures.sh" "bash hooks/checks/foo.test.sh" \
   "make test" "python -m pytest" "node --test" "python -m unittest discover" \
   "python3 -m pytest -q" "bash ./scripts/run-hook-fixtures.sh" "node --test foo.js"; do
@@ -221,6 +229,24 @@ CHECK_TRANSCRIPT="$TMP/check-sequence.jsonl"
 CHECK_INPUT="{\"hook_event_name\":\"Stop\",\"transcript_path\":\"$CHECK_TRANSCRIPT\"}"
 USER_TEXT='{"type":"user","message":{"content":"Make another change."}}'
 BASH_FAILED="${BASH_OK/false/true}"
+
+QUEUED_CHECK='{"type":"assistant","timestamp":"2026-01-01T00:00:00Z","message":{"content":[{"type":"tool_use","name":"Bash","id":"test","input":{"command":"heavy-run cargo check --workspace"}}]}}'
+ORIGINAL_CHECK="$(jq -c --arg prefix "cd $REPO && " 'del(.timestamp) | .message.content[0].input.command |= ($prefix + .)' <<<"$QUEUED_CHECK")"
+DIFFERENT_CHECK="$(jq -c '.message.content[0].input.command += " --all-targets"' <<<"$ORIGINAL_CHECK")"
+BACKGROUND_CHECK="$(jq -c '.message.content[0].input.run_in_background = true' <<<"$ORIGINAL_CHECK")"
+run_transcript "a shortened and original queued check with the same id verify once" 0 \
+  "$EDIT_TS" "$QUEUED_CHECK" "$ORIGINAL_CHECK" "$BASH_OK"
+run_transcript "the original queued check can follow its result" 0 \
+  "$EDIT_TS" "$QUEUED_CHECK" "$BASH_OK" "$ORIGINAL_CHECK"
+run_transcript "different gates with the same id do not verify" 2 \
+  "$EDIT_TS" "$QUEUED_CHECK" "$DIFFERENT_CHECK" "$BASH_OK"
+run_transcript "a background copy with the same id does not verify" 2 \
+  "$EDIT_TS" "$QUEUED_CHECK" "$BACKGROUND_CHECK" "$BASH_OK"
+run_transcript "a later copy cannot verify an edit after the original check started" 2 \
+  "$EDIT_TS" "$QUEUED_CHECK" "$EDIT_TS" "$ORIGINAL_CHECK" "$BASH_OK"
+BG_CLIPPY='{"message":{"content":[{"type":"tool_use","name":"Bash","id":"test","input":{"command":"cargo clippy","run_in_background":true}}]}}'
+run_transcript "background clippy does not verify" 2 "$EDIT_TS" "$BG_CLIPPY" "$BASH_OK"
+
 printf '%s\n' "$BASH_TEST" "$BASH_OK" "$USER_TEXT" "$EDIT_TS" > "$CHECK_TRANSCRIPT"
 assert_exit_code "an earlier turn gives no verification" 2 "$(run_hook "$CHECK_INPUT")"
 printf '%s\n' "$EDIT_TS" "$BASH_TEST" "$BASH_OK" "$EDIT_TS" > "$CHECK_TRANSCRIPT"

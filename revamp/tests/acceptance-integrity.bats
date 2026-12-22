@@ -108,6 +108,7 @@ stub_gh() { # pr list, issue list and pr view read fixture files; GH_FAIL=1 fail
 [ -z "$GH_FAIL" ] || { echo "error connecting to api.github.com" >&2; exit 1; }
 case "$1 $2" in
   "pr list") cat "$FIX/gh-prs.json" ;;
+  "api --paginate") cat "$FIX/gh-rest-files" 2>/dev/null || : ;;
   "issue list") case " $* " in
       *" --label plan "*) cat "$FIX/gh-plan.json" 2>/dev/null || echo '[{"number":1}]' ;;
       *" --label tasks.md --state all "*) cat "$FIX/gh-task-issues.json" 2>/dev/null || echo '[{"number":12,"comments":[{"author":{"login":"fixture"},"body":"Requested: https://github.com/fixture/one/pull/7"}]}]' ;;

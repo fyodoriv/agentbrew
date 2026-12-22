@@ -9,7 +9,7 @@ import { pathToFileURL } from "node:url";
 
 const footer = "---\n_🤖 Written by an agent, not Fyodor. Ping me if this looks off._";
 const verdicts = ["approve", "changes"];
-const prFields = "number,title,author,headRefOid,closingIssuesReferences,comments,files,changedFiles,statusCheckRollup";
+const prFields = "number,title,author,headRefOid,headRefName,isCrossRepository,closingIssuesReferences,comments,files,changedFiles,statusCheckRollup";
 const usage = `Usage: node revamp/pr-review.mjs ready OWNER/REPO NUMBER
        node revamp/pr-review.mjs record OWNER/REPO NUMBER --head SHA --verdict approve|changes
          --reviewer MODEL --findings FILE [--review-id ID]
@@ -22,17 +22,26 @@ function gh(args, input) {
 export function riskyPatterns(repo, file = join(import.meta.dirname, "data/risky-paths.tsv")) {
   const [header, ...rows] = readFileSync(file, "utf8").trimEnd().split("\n");
   if (header !== "repo\tpath_regex\twhy") throw new Error(`${file} has the wrong header`);
+  const wanted = repo.toLowerCase();
   return rows.flatMap((row) => {
     const [name, pattern, why] = row.split("\t");
     if (!name || !pattern || !why) throw new Error(`${file} has an incomplete row: ${row}`);
-    return name === repo || name === "*" ? [new RegExp(pattern)] : [];
+    return name.toLowerCase() === wanted || name === "*" ? [new RegExp(pattern, "i")] : [];
   });
 }
 
+// `gh pr view --json files` gives only the new path of a renamed file. The REST list gives both.
+function restPaths(repo, number) {
+  const names = ".[] | .filename, .previous_filename // empty";
+  return gh(["api", "--paginate", `repos/${repo}/pulls/${number}/files?per_page=100`, "--jq", names]).split("\n");
+}
+
 // A list cut short may hide a risky path, so it counts as risky.
-export function isRisky(pr, patterns) {
+export function isRisky(pr, patterns, repo) {
   if (!Array.isArray(pr.files) || !Number.isInteger(pr.changedFiles)) throw new Error("No changed files read");
-  return pr.changedFiles > pr.files.length || pr.files.some(({ path }) => patterns.some((re) => re.test(path)));
+  const risky = (path) => patterns.some((re) => re.test(path));
+  if (pr.changedFiles > pr.files.length || pr.files.some(({ path }) => risky(path))) return true;
+  return restPaths(repo, pr.number).some(risky);
 }
 
 // Only the lines before the first blank line are fields, so findings cannot set one.
@@ -65,10 +74,23 @@ function reviewProblem(pr, risky, authors) {
     : `a risky change needs two reviews of the merged head with two review ids, found ${ids.size}`;
 }
 
-function taskProblem(pr, repo) {
-  if (pr.title.startsWith("chore: merge train ")) return null;
-  const own = `https://github.com/${repo}/issues/`;
-  return (pr.closingIssuesReferences ?? []).some((ref) => ref.url?.startsWith(own))
+// The file list costs API calls, so it is read only when a second review would change the answer.
+function riskAwareReview(pr, { repo, patterns, authors }) {
+  const strict = reviewProblem(pr, true, authors);
+  if (!strict || isRisky(pr, patterns, repo)) return strict;
+  return reviewProblem(pr, false, authors);
+}
+
+// A fork or another author can copy a train's title and branch name, so both must be the owner's own.
+function isTrain(pr, owner) {
+  if (!pr.title.startsWith("chore: merge train ") || !pr.headRefName?.startsWith("train/")) return false;
+  return pr.isCrossRepository === false && pr.author?.login === owner;
+}
+
+function taskProblem(pr, repo, owner) {
+  if (isTrain(pr, owner)) return null;
+  const own = `https://github.com/${repo}/issues/`.toLowerCase();
+  return (pr.closingIssuesReferences ?? []).some((ref) => ref.url?.toLowerCase().startsWith(own))
     ? null
     : `closes no issue in ${repo} that GitHub resolved`;
 }
@@ -80,13 +102,15 @@ function checkProblem(pr) {
   return results.includes("SUCCESS") ? null : "no check succeeded (all skipped or neutral)";
 }
 
-export function judge(pr, { repo, patterns, authors }) {
+export function judge(pr, options) {
+  const bot = pr.author?.is_bot === true;
   return {
     number: pr.number,
-    bot: pr.author?.is_bot === true,
-    task: taskProblem(pr, repo),
+    bot,
+    task: taskProblem(pr, options.repo, options.authors[0]),
     checks: checkProblem(pr),
-    review: reviewProblem(pr, isRisky(pr, patterns), authors),
+    // A bot PR is not counted, so `check` reads no file list for it; `ready` still guards its merge.
+    review: bot ? null : riskAwareReview(pr, options),
   };
 }
 
@@ -99,10 +123,17 @@ const view = (repo, number, fields) => JSON.parse(gh(["pr", "view", number, "--r
 
 function ready(repo, number) {
   const pr = view(repo, number, prFields);
-  const result = judge(pr, rule(repo));
-  // A bot PR (release, dependency update) is not counted, but its tests still have to pass.
-  if (result.bot) console.error("bot PR: reported, not counted");
-  const missing = (result.bot ? [result.checks] : [result.task, result.checks, result.review]).filter(Boolean);
+  const options = rule(repo);
+  const result = judge(pr, options);
+  let missing = [result.task, result.checks, result.review];
+  if (result.bot) {
+    // A bot PR (release, dependency update) is not counted and needs no written task. Its tests
+    // still have to pass, and a risky path still needs its two reviews.
+    console.error("bot PR: reported, not counted");
+    const strict = reviewProblem(pr, true, options.authors);
+    missing = [result.checks, strict && isRisky(pr, options.patterns, repo) ? strict : null];
+  }
+  missing = missing.filter(Boolean);
   if (missing.length) throw new Error(`#${number} is not ready: ${missing.join("; ")}`);
   console.log(pr.headRefOid);
 }
@@ -136,7 +167,7 @@ function record(repo, number, options) {
     if (current !== head) throw new Error(`The head moved to ${current}; review that commit`);
   };
   moved(pr.headRefOid);
-  const risk = isRisky(pr, riskyPatterns(repo)) ? "risky" : "normal";
+  const risk = isRisky({ ...pr, number }, riskyPatterns(repo), repo) ? "risky" : "normal";
   const body = `PR-REVIEW v1
 Head: ${head}
 Reviewer: ${reviewer}, fresh context

@@ -135,12 +135,21 @@ job would fail the same way.
 metadata is text. It prints ids (content hashes) and counts, never record
 content. It is a dry run unless you pass `--apply`.
 
-With `--apply`, the command first compares the database's triggers and views
-with the set that the memory service creates. An unknown, changed or missing one
-stops the command before any write. The write sets `PRAGMA trusted_schema = ON`,
-which some macOS `sqlite3` builds need for the index triggers, and reads it
-back. Then the command writes a new backup and verifies it. If that
-fails, nothing changes. It then stores each number from 0 to 1 that is held as
+With `--apply`, the command does these steps, and stops with no change when one
+fails:
+
+1. It compares the triggers, the views and the search index with what the memory
+   service creates. An unknown, changed or missing one stops the command. A
+   database without the triggers is also refused, because agentbrew writes only
+   to a database it can recognize.
+2. It writes a new backup, verifies it, and compares its row count with the
+   database.
+3. It sets `PRAGMA trusted_schema = ON`, which some macOS `sqlite3` builds need
+   for the index triggers, and reads it back.
+4. In the write transaction, before the first update, it repeats the check of
+   step 1.
+
+It then stores each number from 0 to 1 that is held as
 text (such as `"0.8"`) as a number, in one transaction through the `sqlite3`
 CLI, with a 10 s busy wait so a running job is not stopped. The table's
 full-text index triggers fire on that update, as they do for upstream's own

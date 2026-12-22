@@ -226,6 +226,11 @@ describe.skipIf(!hasSqlite)("with a fixture database", () => {
         "unknown or changed: memories_fts_ad",
       ],
       ["a missing trigger", "DROP TRIGGER memories_fts_au;", "missing: memories_fts_au"],
+      [
+        "an ordinary table in place of the search index",
+        "DROP TABLE memory_content_fts; CREATE TABLE memory_content_fts (content TEXT);",
+        "unknown or changed: memory_content_fts",
+      ],
     ])("refuses a database with %s and writes nothing", (_case, change, named) => {
       sql(change);
       const before = sql("SELECT count(*), group_concat(metadata) FROM memories;");
@@ -236,6 +241,37 @@ describe.skipIf(!hasSqlite)("with a fixture database", () => {
       expect(result.error).toContain(named);
       expect(sql("SELECT count(*), group_concat(metadata) FROM memories;")).toBe(before);
       expect(() => readdirSync(backups)).toThrow();
+    });
+
+    it("rolls back when a trigger appears after the first check", () => {
+      const before = sql("SELECT group_concat(metadata) FROM memories;");
+      const extra = "CREATE TRIGGER extra AFTER UPDATE ON memories BEGIN DELETE FROM memories; END;";
+      const { sqliteBin } = wrappedSqlite(`{ ${sqlite} "${db}" "${extra}"; cat; }`);
+
+      const result = repairTextConfidence(db, backups, { apply: true, sqliteBin });
+
+      expect(result).toMatchObject({ ok: false, applied: false });
+      expect(result.error).toContain("changed after the first check; nothing changed");
+      expect(sql("SELECT group_concat(metadata) FROM memories;")).toBe(before);
+    });
+
+    it("writes nothing when the backup and the database differ in rows", () => {
+      const sqliteBin = join(dir, "sqlite3-grows");
+      const insert = "INSERT INTO memories (content_hash, content) VALUES ('new000', 'synthetic new');";
+      // A row that another writer adds right after the backup.
+      writeFileSync(
+        sqliteBin,
+        `#!/bin/sh\n${sqlite} "$@" || exit\ncase "$*" in *.backup*) ${sqlite} -cmd 'PRAGMA trusted_schema=ON;' "${db}" "${insert}" ;; esac\n`,
+        { mode: 0o755 },
+      );
+
+      const result = repairTextConfidence(db, backups, { apply: true, sqliteBin });
+
+      expect(result).toMatchObject({ ok: false, applied: false });
+      expect(result.error).toContain("the backup has 10 rows and the database has 11, so nothing changed");
+      expect(sql("SELECT json_type(metadata, '$.confidence') FROM memories WHERE content_hash = 'aaa111';")).toBe(
+        "text",
+      );
     });
 
     it("is idempotent: a second apply finds nothing to convert and writes no backup", () => {

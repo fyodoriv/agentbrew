@@ -79,10 +79,12 @@ export function scanTextConfidence(dbPath: string, options: SqliteBackupOptions 
 }
 
 /**
- * The triggers that `mcp-memory-service` 12.9.0 creates (`storage/mixins/migrations.py`).
- * It creates no view.
+ * What `mcp-memory-service` 12.9.0 creates (`storage/mixins/migrations.py`): the
+ * search index and the three triggers that write to it. It creates no view.
  */
-const SERVICE_TRIGGERS: Readonly<Record<string, string>> = {
+const SERVICE_SCHEMA: Readonly<Record<string, string>> = {
+  memory_content_fts:
+    "CREATE VIRTUAL TABLE memory_content_fts USING fts5( content, content='memories', content_rowid='id', tokenize='trigram' )",
   memories_fts_ai:
     "CREATE TRIGGER memories_fts_ai AFTER INSERT ON memories BEGIN INSERT INTO memory_content_fts(rowid, content) VALUES (new.id, new.content); END",
   memories_fts_au:
@@ -91,40 +93,68 @@ const SERVICE_TRIGGERS: Readonly<Record<string, string>> = {
     "CREATE TRIGGER memories_fts_ad AFTER DELETE ON memories BEGIN DELETE FROM memory_content_fts WHERE rowid = old.id; END",
 };
 
+/** Every trigger and view, and the table that the service's triggers write to. */
+const CHECKED_OBJECTS = "(type IN ('trigger', 'view') OR name = 'memory_content_fts')";
+
+interface SchemaObject {
+  name: string;
+  sql: string;
+}
+
 /**
  * The write trusts the schema, so it runs whatever the database's triggers say.
- * Refuse a database whose triggers or views are not exactly the service's.
+ * Refuse a database whose triggers, views or search index are not exactly the
+ * service's. Returns them as stored, for the check inside the write.
  */
-function assertServiceSchema(dbPath: string, options: SqliteBackupOptions): void {
-  const sql = "SELECT name, sql FROM sqlite_master WHERE type IN ('trigger', 'view') ORDER BY name;";
+function assertServiceSchema(dbPath: string, options: SqliteBackupOptions): SchemaObject[] {
+  const sql = `SELECT name, sql FROM sqlite_master WHERE ${CHECKED_OBJECTS} ORDER BY name;`;
   const out = execFileSync(options.sqliteBin ?? defaultSqliteBin(), ["-readonly", "-json", dbPath, sql], {
     encoding: "utf-8",
   }).trim();
-  const rows = (out ? JSON.parse(out) : []) as Array<{ name: string; sql: string }>;
+  const rows = (out ? JSON.parse(out) : []) as SchemaObject[];
   const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
-  const known = rows.filter(
-    (row) => Object.hasOwn(SERVICE_TRIGGERS, row.name) && oneLine(row.sql) === SERVICE_TRIGGERS[row.name],
-  );
-  const unknown = rows.filter((row) => !known.includes(row)).map((row) => row.name);
-  const missing = Object.keys(SERVICE_TRIGGERS).filter((name) => !rows.some((row) => row.name === name));
-  if (unknown.length === 0 && missing.length === 0) return;
+  const unknown = rows
+    .filter((row) => !Object.hasOwn(SERVICE_SCHEMA, row.name) || oneLine(row.sql) !== SERVICE_SCHEMA[row.name])
+    .map((row) => row.name);
+  const missing = Object.keys(SERVICE_SCHEMA).filter((name) => !rows.some((row) => row.name === name));
+  if (unknown.length === 0 && missing.length === 0) return rows;
   const found = [
     unknown.length > 0 ? `unknown or changed: ${unknown.join(", ")}` : "",
     missing.length > 0 ? `missing: ${missing.join(", ")}` : "",
   ].filter(Boolean);
   throw new Error(
-    `the triggers and views are not the ones the memory service creates (${found.join("; ")}), so nothing changed`,
+    `the triggers, views and search index are not the ones the memory service creates (${found.join("; ")}). agentbrew writes only to a database it can recognize, so nothing changed`,
   );
 }
 
-/**
- * Stops the script unless this session reads `trusted_schema` as 1. An old
- * SQLite ignores a PRAGMA it does not know, without an error.
- */
-const REQUIRE_TRUSTED_SCHEMA =
-  "SELECT json_extract('{}', CASE WHEN (SELECT trusted_schema FROM pragma_trusted_schema) = 1 THEN '$' ELSE 'trusted_schema_is_off' END);";
+/** Stops the script, and so rolls back, unless `condition` is true. The error names `marker`. */
+function requireInScript(condition: string, marker: string): string {
+  return `SELECT json_extract('{}', CASE WHEN ${condition} THEN '$' ELSE '${marker}' END);`;
+}
 
-function updateScript(records: TextConfidenceScan["convertible"], busyTimeoutMs: number): string {
+/** An old SQLite ignores a PRAGMA it does not know, without an error. So read it back. */
+const REQUIRE_TRUSTED_SCHEMA = requireInScript(
+  "(SELECT trusted_schema FROM pragma_trusted_schema) = 1",
+  "trusted_schema_is_off",
+);
+
+/** The first check ran on another connection. Repeat it under the write lock. */
+function requireSameSchema(schema: SchemaObject[]): string {
+  const literal = (text: string): string => `'${text.replaceAll("'", "''")}'`;
+  const conditions = [
+    `(SELECT count(*) FROM sqlite_master WHERE ${CHECKED_OBJECTS}) = ${schema.length}`,
+    ...schema.map(
+      (row) => `EXISTS (SELECT 1 FROM sqlite_master WHERE name = ${literal(row.name)} AND sql = ${literal(row.sql)})`,
+    ),
+  ];
+  return requireInScript(conditions.join(" AND "), "schema_changed");
+}
+
+function updateScript(
+  records: TextConfidenceScan["convertible"],
+  schema: SchemaObject[],
+  busyTimeoutMs: number,
+): string {
   const updates = records.map(
     ({ id, value }) =>
       `UPDATE memories SET metadata = json_set(metadata, '$.confidence', ${value}) WHERE content_hash = '${id}' AND deleted_at IS NULL AND ${IS_TEXT_CONFIDENCE};`,
@@ -132,28 +162,37 @@ function updateScript(records: TextConfidenceScan["convertible"], busyTimeoutMs:
   // The UPDATE fires triggers that write the FTS5 index. Some macOS `sqlite3` builds
   // refuse that ("unsafe use of virtual table") unless the schema is trusted.
   const setup = ["PRAGMA trusted_schema = ON;", REQUIRE_TRUSTED_SCHEMA, `PRAGMA busy_timeout = ${busyTimeoutMs};`];
-  return [...setup, "BEGIN IMMEDIATE;", ...updates, "COMMIT;", ""].join("\n");
+  return [...setup, "BEGIN IMMEDIATE;", requireSameSchema(schema), ...updates, "COMMIT;", ""].join("\n");
 }
 
 /** One transaction. A failure leaves the database as it was, and the message says so. */
 function writeConversions(
   dbPath: string,
   records: TextConfidenceScan["convertible"],
+  schema: SchemaObject[],
   backup: string,
   options: ConfidenceRepairOptions,
 ): void {
   try {
     execFileSync(options.sqliteBin ?? defaultSqliteBin(), ["-bail", dbPath], {
       encoding: "utf-8",
-      input: updateScript(records, options.busyTimeoutMs ?? BUSY_TIMEOUT_MS),
+      input: updateScript(records, schema, options.busyTimeoutMs ?? BUSY_TIMEOUT_MS),
     });
   } catch (error) {
+    const [, ...stderr] = errorMessage(error).split("\n");
     let why = `the update failed and was rolled back (${errorMessage(error)})`;
     if (DATABASE_BUSY.test(errorMessage(error))) why = "memory database is busy";
-    else if (/trusted_schema/.test(errorMessage(error).split("\n").slice(1).join("\n")))
-      why = "this sqlite3 does not turn on PRAGMA trusted_schema";
+    else if (stderr.join(" ").includes("trusted_schema")) why = "this sqlite3 does not turn on PRAGMA trusted_schema";
+    else if (stderr.join(" ").includes("schema_changed"))
+      why = "the triggers or the search index changed after the first check";
     throw new Error(`${why}; nothing changed; backup kept at ${backup}; retry`);
   }
+}
+
+/** All rows, deleted ones too. */
+function rowCount(dbPath: string, options: SqliteBackupOptions): string {
+  const args = ["-readonly", dbPath, "SELECT count(*) FROM memories;"];
+  return execFileSync(options.sqliteBin ?? defaultSqliteBin(), args, { encoding: "utf-8" }).trim();
 }
 
 /**
@@ -183,13 +222,19 @@ export function repairTextConfidence(
     result.otherIds = before.other;
     if (!options.apply || before.convertible.length === 0) return result;
 
-    assertServiceSchema(dbPath, options);
+    const schema = assertServiceSchema(dbPath, options);
     const backup = writeMemoryBackup(dbPath, backupsDir, options.now, options);
     result.backup = backup;
     if (!verifySqliteBackup(backup, options).ok) {
       throw new Error(`backup could not be verified, so nothing changed: ${backup}`);
     }
-    writeConversions(dbPath, before.convertible, backup, options);
+    const [saved, rows] = [rowCount(backup, options), rowCount(dbPath, options)];
+    if (saved !== rows) {
+      throw new Error(
+        `the backup has ${saved} rows and the database has ${rows}, so nothing changed; retry: ${backup}`,
+      );
+    }
+    writeConversions(dbPath, before.convertible, schema, backup, options);
     const after = scanTextConfidence(dbPath, options);
     result.applied = true;
     result.converted = before.convertible.length - after.convertible.length;

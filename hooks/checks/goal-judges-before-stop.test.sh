@@ -933,6 +933,23 @@ cp "$ROOT/jcal.base" "$RUN_GOAL_JUDGE_DIR/jcal.md"
 printf -- '- Rubric %s: adds the Clear line after a doc mismatch missed in state gs2-0123456789abcdef.\n' "$rsha" >>"$RUN_GOAL_JUDGE_DIR/jcal.md"
 check "a Rubric <sha> line citing an earlier round's state lifts the block" bash "$STATE_SH" "$RUN_GOAL_STATE_DIR/calr.contract.md"
 
+# Issue #2493: a judge file that falls below the floor after its round blocks
+# for that reason only. The contract and the rubrics did not change.
+rubric_case calf jfl "- Clear: strict; capped at 6 on a mismatch."
+judge calf ja 9 sonnet; judge calf jb 9 haiku; judge calf jfl 9 haiku
+printf -- '- 2026-11-20 session calf state %s: 9/10. Caught: x. Missed: y.\n' "$(token calf)" >>"$RUN_GOAL_JUDGE_DIR/jfl.md"
+expect "calibration notes with no Rubric <sha> line after a round block" 2 "$(run calf)"
+check "that block names the floor" grep -q 'below the rubric floor' <(run_out calf)
+check "that block does not claim the contract or a rubric changed" bash -c '! grep -q "changed after" <<<"$1"' _ "$(run_out calf)"
+# An unreadable folder makes goal-state.sh exit with no message. That still blocks.
+if [ "$(id -u)" != 0 ]; then
+  goal silent "Goal result: met (3/3 met)"
+  mkdir -p "$ROOT/work-silent/locked"; chmod 000 "$ROOT/work-silent/locked"
+  expect "a state check that fails with no message blocks" 2 "$(run silent)"
+  check "that block says the state check failed" grep -q 'state check failed with no message' <(run_out silent)
+  chmod 755 "$ROOT/work-silent/locked"
+fi
+
 }
 
 # Split from group_round6 so the groups finish in about the same time (issue #1410).

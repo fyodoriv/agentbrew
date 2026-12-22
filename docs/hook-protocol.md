@@ -672,7 +672,14 @@ To print the prompt, pass the contract path and either a transcript path or
 `-` for report rows on stdin. Its `Ruling <judge>: N/10` lines set each
 effective score,
 clamped to 2 points from the judge's own; each ruling needs a one-line
-reason, and the verdict's `State:` must be the current token. A second
+reason, and the verdict's `State:` must be the current token. The verdict
+also needs a `Blockers: N` line, the count of high-severity blockers the
+overseer listed; N above 0 blocks a pass, even when every ruling meets the
+bar. When an allowed Agent family (not `codex`, which cannot host the
+overseer) is one no judge used, the overseer must run on such a family, so
+it never shares a family with a judge it corrects. With judges on both
+`sonnet` and `haiku` under the default allow-list no family is free, and
+the overseer may share one: only the runner's family is then excluded. A second
 overseer on one state is a re-roll. Judges and the overseer work to a
 hard time limits stated in their prompts: a judge reports by minute 8 and the overseer by minute 5, every command runs under `timeout 120`, and neither starts or waits on background jobs. The state token also covers file modes and ignored files (an
 ignored folder by name only). Each score

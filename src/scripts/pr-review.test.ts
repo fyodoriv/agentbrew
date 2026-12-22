@@ -22,6 +22,7 @@ function answer(over: Record<string, unknown> = {}, file = "pr") {
       title: "fix: thing",
       author: { login: "fyodoriv", is_bot: false },
       headRefOid: head,
+      headRefName: "fix/thing",
       closingIssuesReferences: [{ number: 7, url: `https://github.com/${repo}/issues/7` }],
       comments: [review("one")],
       files: [{ path: "src/status.ts" }],
@@ -46,12 +47,14 @@ const risky = { files: [{ path: "hooks/checks/x.sh" }] };
 beforeEach(() => {
   dir = mkdtempSync(join(homedir(), "review-fixture-"));
   // `pr view` answers from "pr". When "moved" exists, the second read answers from it.
+  // `api` prints "apifiles": the old and new paths of the REST file list.
   writeFileSync(
     join(dir, "gh"),
     `#!/bin/sh
 cd "$(dirname "$0")"
 case "$1 $2" in
 'pr view') if [ -e moved ] && [ -e seen ]; then cat moved; else cat pr; fi; : >seen ;;
+'api --paginate') echo "$*" >>calls; cat apifiles 2>/dev/null || : ;;
 'pr comment') cat >comment; echo 'https://github.com/${repo}/pull/42#issuecomment-1' ;;
 *) exit 1 ;;
 esac
@@ -99,7 +102,8 @@ it("lets a review id that asked for changes approve the same head later", () => 
 });
 
 it("asks no written task of a merge train, and counts no bot PR", () => {
-  answer({ title: "chore: merge train 2026-12-22-a", closingIssuesReferences: [] });
+  const train = { title: "chore: merge train 2026-12-22-a", headRefName: "train/2026-12-22-a" };
+  answer({ ...train, closingIssuesReferences: [] });
   expect(ready().status).toBe(0);
   answer({ author: { is_bot: true }, closingIssuesReferences: [], comments: [] });
   expect(ready().status).toBe(0);
@@ -117,6 +121,39 @@ it.each([
   "revamp/pr-review.mjs",
 ])("needs two reviews for %s", (path) => {
   answer({ files: [{ path }] });
+  expect(ready().stderr).toContain("needs two reviews");
+});
+
+it("needs two reviews for a file renamed out of a risky path", () => {
+  writeFileSync(join(dir, "apifiles"), "src/dispatch.sh\nhooks/dispatch.sh\n");
+  answer({ files: [{ path: "src/dispatch.sh" }] });
+  expect(ready().stderr).toContain("needs two reviews");
+  expect(readFileSync(join(dir, "calls"), "utf8")).toContain(`repos/${repo}/pulls/42/files`);
+});
+
+it("reads no REST file list when two reviews already approve", () => {
+  answer({ comments: [review("one"), review("two")] });
+  expect(ready().status).toBe(0);
+  expect(existsSync(join(dir, "calls"))).toBe(false);
+});
+
+it("keeps the rows of a repo spelled in another case", () => {
+  answer({ files: [{ path: "src/memory/backup.ts" }] });
+  expect(run(["ready", "FyodorIV/AgentBrew", "42"]).stderr).toContain("needs two reviews");
+});
+
+it("asks a written task of a train title on a branch outside train/", () => {
+  answer({ title: "chore: merge train 2026-12-22-a", closingIssuesReferences: [] });
+  expect(ready().stderr).toContain("closes no issue");
+});
+
+it("needs two reviews of a bot PR that changes a risky path", () => {
+  answer({ author: { is_bot: true }, closingIssuesReferences: [], comments: [], ...risky });
+  expect(ready().stderr).toContain("needs two reviews");
+});
+
+it("needs two reviews for a workflow", () => {
+  answer({ files: [{ path: ".github/workflows/ci.yml" }] });
   expect(ready().stderr).toContain("needs two reviews");
 });
 

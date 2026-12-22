@@ -175,12 +175,12 @@ load_activity() {
   if ! cwds=$(lsof -a -u "$(id -u)" -d cwd -Fpn 2>/dev/null) ||
      ! processes=$(LC_ALL=C ps -axww -o pid= -o ppid= -o etime= -o command= 2>/dev/null) ||
      ! process_dirs=$(awk -v idle="$worker_idle_seconds" '
-       function agent_family(pid, remaining) {
+       function old_agent_family(pid, remaining, top) {
          for (remaining = seen; pid in parent && remaining > 0; remaining--) {
-           if (agent[pid]) return 1
+           if (agent[pid]) top = pid
            pid = parent[pid]
          }
-         return 0
+         return top != "" && !(pid in parent) && elapsed[top] >= idle
        }
        FNR == NR {
          if ($1 !~ /^[0-9]+$/ || $2 !~ /^[0-9]+$/ || $3 !~ /^([0-9]+-)?([0-9]+:)?[0-9]+:[0-9]+$/ || NF < 4) {
@@ -193,6 +193,7 @@ load_activity() {
          cmd = $4
          sub(/^.*\//, "", cmd)
          parent[$1] = $2
+         elapsed[$1] = age
          agent[$1] = cmd ~ /^(codex|claude|opencode|kimi)$/
          shell = cmd ~ /^-?(bash|zsh|fish|sh)$/
          plain_shell = shell && (NF == 4 || (NF == 5 && $5 == "-l"))
@@ -211,7 +212,7 @@ load_activity() {
        /^n\// && pid {
          cwd = 1
          print ((pid in state) ? state[pid] : "busy") "\t" \
-               ((interactive[pid] || agent_family(pid)) ? "worker" : "independent") "\t" substr($0, 2)
+               ((interactive[pid] || old_agent_family(pid)) ? "worker" : "independent") "\t" substr($0, 2)
          next
        }
        { bad = 1 }
@@ -533,7 +534,7 @@ trim_worker() {
 }
 
 act() { # $1 = outcome line from decide
-  local verdict=${1%%$'\t'*} why=${1#*$'\t'} again
+  local verdict=${1%%$'\t'*} why=${1#*$'\t'} again reason
   if [ "$verdict" = keep ]; then
     say_keep "$why"
     if $trim_activity && worker_path; then trim_worker; fi
@@ -555,6 +556,8 @@ act() { # $1 = outcome line from decide
   again=$(decide)
   if [ "${again%%$'\t'*}" != rm ]; then say_keep "changed before removal: ${again#*$'\t'}"; return; fi
   removal_activity_clear || return 0
+  reason=$(dirty_reason)
+  if [ -n "$reason" ]; then say_keep "changed before removal: $reason"; return; fi
 
   if remove_worktree; then
     removed=$((removed + 1))

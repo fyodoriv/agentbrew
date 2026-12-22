@@ -464,7 +464,15 @@ describe("idle worker build output", () => {
       [140, 100, "opencode", queued],
       [150, 100, "-zsh", shellOnly],
     ];
-    writeFileSync(processRows, fixtures.map(([pid, ppid, command]) => `${pid} ${ppid} 00:01 ${command}\n`).join(""));
+    writeFileSync(
+      processRows,
+      fixtures
+        .map(([pid, ppid, command]) => {
+          const age = [110, 120, 140].includes(pid) ? "04:00:00" : "00:01";
+          return `${pid} ${ppid} ${age} ${command}\n`;
+        })
+        .join(""),
+    );
     writeFileSync(processCwds, fixtures.map(([pid, , , cwd]) => `p${pid}\nfcwd\nn${cwd}\n`).join(""));
     const agents = agentsFile([finished, manual, queued, shellOnly].map((worktree) => ({ worktree, state: "done" })));
     prs([]);
@@ -504,7 +512,7 @@ describe("idle worker build output", () => {
 
     expect(result.status, result.stderr).toBe(0);
     expect(readFileSync(probe, "utf8").trim()).toBe("2");
-    expect(result.stdout).toMatch(keepLine(worktreePath, "uncommitted changes"));
+    expect(result.stdout).toMatch(keepLine(worktreePath, "changed before removal: uncommitted changes"));
     expect(readFileSync(save, "utf8")).toBe("unsaved work\n");
   });
 

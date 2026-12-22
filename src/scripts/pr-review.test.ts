@@ -193,7 +193,9 @@ const ran = (conclusion: string, minute: number | null, workflowName = "CI", nam
 it.each([
   ["an old cancelled run", [ran("CANCELLED", 1), ran("SUCCESS", 2)]],
   ["an old failed run listed last", [ran("SUCCESS", 2), ran("FAILURE", 1)]],
-  ["a newest run that was skipped", [ran("FAILURE", 1), ran("SKIPPED", 2), ran("SUCCESS", 1, "CI", "lint")]],
+  ["a success after a failed run", [ran("FAILURE", 1), ran("SUCCESS", 2)]],
+  ["a skip after a cancelled run", [ran("CANCELLED", 1), ran("SKIPPED", 2), ran("SUCCESS", 1, "CI", "lint")]],
+  ["a skip after a success", [ran("SUCCESS", 1), ran("SKIPPED", 2)]],
 ])("is ready with %s", (_name, statusCheckRollup) => {
   answer({ statusCheckRollup });
   expect(ready().stderr).toBe("");
@@ -202,6 +204,8 @@ it.each([
 
 it.each([
   ["cancelled", [ran("SUCCESS", 1), ran("CANCELLED", 2)]],
+  ["skipped after a failed one", [ran("FAILURE", 1), ran("SKIPPED", 2), ran("SUCCESS", 1, "CI", "lint")]],
+  ["neutral after a failed one", [ran("FAILURE", 1), ran("NEUTRAL", 2), ran("SUCCESS", 1, "CI", "lint")]],
   ["failed", [ran("SUCCESS", 1), ran("FAILURE", 2)]],
   ["still running", [ran("SUCCESS", 1), { ...ran("", 2), status: "IN_PROGRESS" }]],
   ["queued with no start time", [ran("SUCCESS", 1), { ...ran("", null), status: "QUEUED" }]],
@@ -215,8 +219,8 @@ it.each([
   expect(ready().stderr).toContain("a check did not pass");
 });
 
-it("asks a success of the newest runs, not of an old one", () => {
-  answer({ statusCheckRollup: [ran("SUCCESS", 1), ran("SKIPPED", 2)] });
+it("asks a success when a skip sets a cancelled run aside", () => {
+  answer({ statusCheckRollup: [ran("CANCELLED", 1), ran("SKIPPED", 2)] });
   expect(ready().stderr).toContain("no check succeeded");
 });
 

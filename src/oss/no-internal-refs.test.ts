@@ -1,8 +1,8 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { listTrackedFiles } from "./tracked-files.js";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..", "..");
@@ -108,6 +108,38 @@ function findOffenders(pattern: RegExp): string[] {
   }
   return offenders;
 }
+
+describe("the configured private-pattern file", () => {
+  const fixtures: string[] = [];
+  const key = "OSS_READINESS_INTERNAL_PATTERN";
+
+  function fixture(content: string): string {
+    const root = mkdtempSync(join(tmpdir(), "oss-pattern-"));
+    fixtures.push(root);
+    const file = join(root, "oss-readiness.env");
+    writeFileSync(file, content);
+    return file;
+  }
+
+  afterEach(() => {
+    for (const root of fixtures.splice(0)) rmSync(root, { recursive: true, force: true });
+  });
+
+  it.each([
+    ["plain", `${key}=fixture-one`, "fixture-one"],
+    ["export", `export ${key}=fixture-one`, "fixture-one"],
+    ["single quotes", `${key}='fixture-one'`, "fixture-one"],
+    ["double quotes", `${key}="fixture-one"`, "fixture-one"],
+    ["append", `${key}=fixture-one\nexport ${key}="\${${key}:-}|fixture-two"`, "fixture-one|fixture-two"],
+  ])("reads a %s pattern", (_form, content, expected) => {
+    expect(readEnvFile(fixture(content))).toBe(expected);
+  });
+
+  it("fails when an existing file has no pattern", () => {
+    const file = fixture(`# fixture comment\n${key}=""`);
+    expect(() => readEnvFile(file)).toThrow(file);
+  });
+});
 
 describe("joinSplitStringLiterals", () => {
   it("joins template and concatenation pieces so a split term matches", () => {

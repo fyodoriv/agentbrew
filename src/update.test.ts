@@ -446,6 +446,39 @@ describe("update", () => {
     expect(logCalls).toMatch(/could not resolve SHA/);
   });
 
+  it("does not copy a skill from a remote checkout with local edits (#2580)", async () => {
+    mockLoadState.mockReturnValue({ ...makeState(), sources: [makeSource()] });
+    mockExecFileSync.mockReturnValue("up to date" as never);
+    mockGetSourceCachePath.mockReturnValue("/cache/user-repo");
+    // A dirty checkout has a path but no verified revision.
+    mockIndexAllSources.mockResolvedValueOnce([
+      { source: "user/repo", status: "skipped", reason: "Checkout has local changes.", path: "/cache/user-repo" },
+    ] as never);
+    await update();
+    expect(mockCopySkillFromCache).not.toHaveBeenCalled();
+    const logCalls = vi.mocked(console.log).mock.calls.flat().join("\n");
+    expect(logCalls).toMatch(/debug.*not copied.*user\/repo.*unverified/);
+  });
+
+  it("fails and names an installed skill that is gone upstream (#2580)", async () => {
+    mockLoadState.mockReturnValue({ ...makeState(), sources: [makeSource({ skillsInstalled: ["debug"] })] });
+    mockExecFileSync.mockReturnValue("up to date" as never);
+    mockGetSourceCachePath.mockReturnValue("/cache/no-skills");
+    mockCopySkillFromCache.mockReturnValueOnce(undefined);
+    const previousExitCode = process.exitCode;
+    process.exitCode = undefined;
+    try {
+      await update();
+      expect(process.exitCode).toBe(1);
+      const calls = [...vi.mocked(console.log).mock.calls, ...vi.mocked(console.error).mock.calls];
+      const logCalls = calls.flat().join("\n");
+      expect(logCalls).toMatch(/debug.*not found in user\/repo/);
+      expect(logCalls).not.toMatch(/All installed skills up to date|Update complete/);
+    } finally {
+      process.exitCode = previousExitCode;
+    }
+  });
+
   it("refreshes installed skills from source caches", async () => {
     const source = makeSource();
     mockLoadState.mockReturnValue({ ...makeState(), sources: [source] });

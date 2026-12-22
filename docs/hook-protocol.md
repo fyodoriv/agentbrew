@@ -39,10 +39,12 @@ when `package.json`, the manifest, or the template rules change.
 
 ## Manifest schema
 
-The opt-in `session-entry-context` hook runs the installed
+Sync enables `session-entry-context` by default for Claude Code and Codex.
+It runs as a separate command so it has its own startup budget.
+The hook runs the installed
 `~/.config/agentbrew/scripts/load-project-context.sh` at the repository root.
-It adds a document list and a shared-memory reminder to Claude Code startup
-context. It does not perform memory recall or run project code. The interpreter
+It adds a document list and a reminder to use the configured memory tools.
+The agent performs recall through those tools. The interpreter
 starts with an isolated environment before any modules load. This hook uses
 Perl and skips the shared endpoint PATH bootstrap. The helper
 gets a fixed system tool path, with an installed macOS toolchain Git preferred
@@ -54,8 +56,11 @@ other value keeps 0.75). Fixtures check the output with a long deadline, so a
 busy machine cannot fail them, and check the timeout cases separately.
 Output JSON is capped at 2,048 bytes. Its capture file belongs to one hook
 invocation and is removed when the capture closes; no persistent state is kept.
-Add the ID under `enabled:` in the machine overlay, preview with
-`agentbrew sync --dry-run`, then run `agentbrew sync` and start a new session.
+Run `agentbrew sync` and start a new session. For Codex, review the hook in
+`/hooks` and trust it before use. For agents without this hook, run
+`bash ~/.config/agentbrew/scripts/load-project-context.sh` at the repo root.
+To disable the hook, add `session-entry-context` under `disabled:` in the
+machine overlay and sync again.
 
 ```yaml
 version: 1

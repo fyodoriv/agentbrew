@@ -14,11 +14,11 @@ For non-trivial work run `bash ~/.config/agentbrew/scripts/load-project-context.
 
 Read `task-command-center` before coding from TASKS.md, Jira, Slack, or multi-repo work. Use `detect-task-backend` for queues. Edit TASKS.md only for file backends.
 
-Each task needs `Hypothesis`, `Measurement`, `Success`, `Pivot`, `Anchor`. Name the event, tile, or metrics command for user-facing changes. See shared-rules **## Task queues**.
+- Every task carries its measurement: `Hypothesis`, `Measurement`, `Success`, `Pivot`, `Anchor`. For user-facing changes name the event, tile or metrics command. See shared-rules **## Task queues**.
 
 ### User-facing language
 
-Default to ASD-STE100-style plain English in prose and code comments. See Agentbrew's `docs/shared-rules.md` **## Communication**. Follow explicit style requests. Preserve verbatim text and formats.
+Write agent-authored natural-language text so a reader with little time or attention can scan it. This is the default style. Follow a user's explicit request for another style. Use ASD-STE100-style plain English in prose and code comments. Put the answer first. Use short paragraphs, short, direct sentences and active voice. Keep one idea per sentence or bullet. Use headings, bullets, or numbered steps for scanning. Preserve verbatim text and required formats.
 
 ### Report tool problems upstream
 
@@ -30,9 +30,9 @@ Time slow steps. Run affected checks. Key reuse to all inputs and external state
 
 ### Git and delivery
 
-Work locally. Salvage-first git hygiene: inventory, classify, preserve useful work. Get explicit approval for destructive actions (`reset --hard`, `clean -fd`, force-push), protected-branch pushes, and public comments/reviews. No push/PR/issue/release/comment outside the current repo without request or standing approval.
+Do current-repo work locally. Salvage-first git hygiene: inventory, classify, preserve useful work. Get explicit confirmation before destructive operations (`reset --hard`, `clean -fd`, force-push), protected-branch pushes and public comments/reviews. No push/PR/issue/release/comment outside the current repo without request or standing approval.
 
-Never publish under the user's identity without explicit approval for that action this session. See shared-rules **## Git and delivery** for standing approvals. PR bodies must open with `## Summary` and two or three plain-language sentences of rationale, then a `## Details` bullet list, `## Docs`, validation and attribution.
+Never publish under the user's identity without explicit approval for the exact action in the current session. For standing approvals see shared-rules **## Git and delivery**. PR bodies must open with `## Summary` and two or three plain-language sentences of rationale, then a `## Details` bullet list, `## Docs`, validation and attribution.
 
 ### Pipeline-managed repos
 

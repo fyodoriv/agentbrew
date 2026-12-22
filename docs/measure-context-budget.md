@@ -70,9 +70,9 @@ change the template when measuring how much space the source edit saves.
 
 To check skill visibility, run `codex debug prompt-input` offline in a
 scratch home with the same installed model context window and local skill
-inventory. Compare the number of entries under `### Available skills` with
-a scratch control at a larger window. If raising the window adds entries,
-report the difference as skills omitted from the smaller render. Keep the
+inventory. Compare the names and counts under `### Available skills` with
+a scratch control at a larger window. Report the entries present only in
+the larger render as skills omitted from the smaller render. Keep the
 raw prompt private because it includes local rules. Report counts and
 settings, and state whether the probe includes remote plugins or host
 thread instructions.

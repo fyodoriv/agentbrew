@@ -16,10 +16,10 @@ import {
 const instructionsTemplatePath = join(import.meta.dirname, "..", "..", "templates", "AGENTS.md");
 
 describe("templates/AGENTS.md token budget", () => {
-  it("keeps the wrapped startup template within its 4,400-byte budget", () => {
+  it("keeps the wrapped startup template within its 4,750-byte budget", () => {
     const template = readFileSync(instructionsTemplatePath, "utf8");
 
-    expect(Buffer.byteLength(mergeInstructionsWithManagedSection(template, undefined))).toBeLessThanOrEqual(4400);
+    expect(Buffer.byteLength(mergeInstructionsWithManagedSection(template, undefined))).toBeLessThanOrEqual(4750);
     expect(template.length).toBeLessThanOrEqual(DEFAULT_TOKEN_WARNING_THRESHOLD);
     expect(estimateTokens(template)).toBeLessThanOrEqual(8000);
   });

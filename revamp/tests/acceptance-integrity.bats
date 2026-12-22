@@ -412,10 +412,11 @@ stub_agentbrew() { # sync mode: good | fail | empty | clobber | rule-only
   stub agentbrew <<'EOF'
 case "$1" in
   sync) m="$(cat "$FIX/agentbrew-mode")"
-    case "$m" in fail) exit 1 ;; empty) exit 0 ;; clobber) : >"$HOME/.claude/CLAUDE.md" ;; esac
-    cat "$HOME/.config/agentbrew/shared-rules.md" >>"$HOME/.claude/CLAUDE.md"
+    c="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+    case "$m" in fail) exit 1 ;; empty) exit 0 ;; clobber) : >"$c/CLAUDE.md" ;; esac
+    cat "$HOME/.config/agentbrew/shared-rules.md" >>"$c/CLAUDE.md"
     [ "$m" = rule-only ] && exit 0
-    mkdir -p "$HOME/.claude/commands"; cp "$HOME/.config/agentbrew/commands/revamp-fixture.md" "$HOME/.claude/commands/" ;;
+    mkdir -p "$c/commands"; cp "$HOME/.config/agentbrew/commands/revamp-fixture.md" "$c/commands/" ;;
   memory) [ -z "$MEMDOC_FAIL" ] ;;
   *) exit 1 ;;
 esac
@@ -2169,6 +2170,13 @@ x07_merged() {
   [ "$status" -eq 1 ]
 }
 
+@test "S12 replacement behavior: a set CLAUDE_CONFIG_DIR is not written to" {
+  x07_merged; stub_agentbrew good; mkdir -p "$T/live-profile"
+  CLAUDE_CONFIG_DIR="$T/live-profile" run story_S12
+  [ "$status" -eq 0 ]
+  [ -z "$(ls -A "$T/live-profile")" ]
+}
+
 # ------------------------------------------------------ S13 Mac cutover rows
 
 @test "S13 Mac cutover: positive control with every row done" {
@@ -3484,6 +3492,17 @@ declined_x14() { # [mas_script mode]: X14 declined as the real data has it
   four_prs CLOSED MERGED MERGED MERGED; x07_fallback fail; set_upstream X07=$R7
   run row_eval X07
   [ "$status" -eq 1 ]; [[ "$output" == *"still tracked"* ]]
+}
+
+@test "retirement behavior: one wrapper left fails the X07 fallback" {
+  four_prs CLOSED MERGED MERGED MERGED; stub_agentbrew good; set_upstream X07=$R7
+  for f in rules-delegate.ts commands-delegate.ts rulesync-render.ts; do
+    commit_files "$T/apps/tooling/agentbrew" "src/sync/$f"
+    run row_eval X07
+    [ "$status" -eq 1 ]; [[ "$output" == *"$f is still tracked"* ]]
+    git -C "$T/apps/tooling/agentbrew" rm -q "src/sync/$f"
+    git -C "$T/apps/tooling/agentbrew" commit -qm "rm $f"
+  done
 }
 
 @test "retirement behavior: our own sync that writes no command fails the X07 fallback" {

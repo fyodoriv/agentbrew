@@ -723,6 +723,7 @@ check_issue_body_lint() {
 # -- X07: agentbrew writes a rule and a command itself; hand edits stay.
 check_own_writer() {
   local t m
+  gone "$AGENTBREW" src/sync/rules-delegate.ts || return
   gone "$AGENTBREW" src/sync/rulesync-render.ts || return
   gone "$AGENTBREW" src/sync/commands-delegate.ts || return
   t="$(scratch)" || return; m="$RANDOM$RANDOM"
@@ -733,7 +734,9 @@ check_own_writer() {
     >"$t/.config/agentbrew/state.yaml"
   printf 'hand edit\n' >"$t/.claude/CLAUDE.md"
   # shellcheck disable=SC2086  # the entry point carries arguments
-  (cd "$t" && env -u AGENTBREW_DIR HOME="$t" AGENTBREW_EVENTS=0 $OWN_SYNC >/dev/null 2>&1) \
+  # A config override would send the sync into a live profile, so clear them all.
+  (cd "$t" && env -u AGENTBREW_DIR -u CLAUDE_CONFIG_DIR -u CODEX_HOME -u XDG_CONFIG_HOME -u XDG_STATE_HOME \
+    HOME="$t" AGENTBREW_EVENTS=0 $OWN_SYNC >/dev/null 2>&1) \
     || { red "agentbrew sync failed on a one-rule, one-command fixture"; return; }
   grep -qs "rule-$m" "$t/.claude/CLAUDE.md" || { red "agentbrew wrote no rule"; return; }
   grep -qxF 'hand edit' "$t/.claude/CLAUDE.md" || { red "agentbrew dropped a hand edit"; return; }

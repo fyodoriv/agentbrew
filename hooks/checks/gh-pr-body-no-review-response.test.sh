@@ -42,21 +42,9 @@ assert_exit_code "Test 3 (clean body)" 0 "$(run_hook "$TEST3_INPUT" | tail -1)"
 TEST4_INPUT='{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git status"}}'
 assert_exit_code "Test 4 (not gh pr)" 0 "$(run_hook "$TEST4_INPUT" | tail -1)"
 
-# Test 5: --body-file takes the early-allow branch (reason says so).
-# A pattern like '--body-file' must not be parsed as a grep option, or the
-# branch is skipped and the reason falls through to "no --body arg detected".
-FIXTURE_HOME="$(mktemp -d)"
-TEST5='{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"gh pr edit 12 --body-file /tmp/body.md"}}'
-echo "$TEST5" | HOME="$FIXTURE_HOME" HOOK_DECISIONS_LOG="$FIXTURE_HOME/.cache/agentbrew/hook-decisions.jsonl" bash "$SCRIPT" >/dev/null 2>&1
-assert_exit_code "Test 5 (--body-file exit)" 0 "$?"
-LOG_TEXT="$(cat "$FIXTURE_HOME/.cache/agentbrew/hook-decisions.jsonl" 2>/dev/null || true)"
-if [[ "$LOG_TEXT" == *"--body-file used"* ]]; then
-  PASS=$((PASS + 1))
-else
-  FAIL=$((FAIL + 1))
-  FAIL_DETAILS+=("Test 5 (--body-file branch): reason missing '--body-file used', got: $LOG_TEXT")
-fi
-rm -rf "$FIXTURE_HOME"
+# An unreadable file supplies no body to inspect.
+TEST5_INPUT='{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"gh pr edit 12 --body-file /nonexistent/agentbrew-body.md"}}'
+assert_exit_code "missing body file" 0 "$(run_hook "$TEST5_INPUT" | tail -1)"
 
 # Command position: a command that only mentions `gh pr` in quoted text is
 # not a PR command. A real one after `cd x &&` and an env prefix still is.
@@ -81,6 +69,10 @@ assert_exit_code "heredoc body with a review-response section blocks" 2 "$(cp_ex
 
 assert_exit_code "script heredoc is data" 0 "$(cp_exit $'cat > release.sh <<\'EOF\'\ngh pr create --body "## Reviewer feedback addressed"\nEOF')"
 assert_exit_code "stdin PR example is data" 0 "$(cp_exit $'gh pr create --body-file - <<\'EOF\'\n## Summary\nFix the retry loop because requests time out.\ngh pr create --body "## Reviewer feedback addressed"\nEOF')"
+
+source "$(dirname "$SCRIPT")/../lib/gh-pr-body-forms.test.sh"
+body_forms check_body_hook '## Reviewer feedback addressed
+Why.'
 
 if [ "$FAIL" -eq 0 ]; then
   echo "gh-pr-body-no-review-response.sh: $PASS passed, $FAIL failed"

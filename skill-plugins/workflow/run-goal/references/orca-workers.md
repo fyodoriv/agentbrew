@@ -245,10 +245,13 @@ changed only because npm had rewritten `package-lock.json`.
   GC trims ignored, untracked `node_modules`, `.venv` and `target` directories
   from worktrees with worker names. It uses the installed `wrap-up` skill's
   trimmer and keeps the worktree, commits, and edits.
-  Owner workspaces under the Orca root are kept.
-  GC skips a worker if its agent is working or waiting, its agent or top folder
-  changed in the past three hours, a build or test process uses its folder, a
-  process there started in the past three hours, or a heavy-run check uses it.
+  Only workers are eligible for this trim. The whole-worktree removal rules
+  above still apply to owner workspaces.
+  GC skips the trim during a Git operation, while an agent is working or
+  waiting, or when an agent or the top folder changed in the past three hours.
+  A build or test process, a process younger than three hours, or a heavy-run
+  check in the worktree also prevents trimming.
+  If heavy-run is absent, GC treats the queue as empty.
   When Orca reports an idle or finished agent, old parked agents and
   interactive shells do not prevent trimming. A resumed worker runs the repo
   setup again to restore its build output.

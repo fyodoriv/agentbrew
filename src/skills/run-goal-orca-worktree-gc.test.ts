@@ -249,7 +249,6 @@ describe("idle worker build output", () => {
 
   it("keeps owner workspaces and workers with recent activity, processes, or queued checks", () => {
     const owner = workerWithOutput("my-feature");
-    writeFileSync(join(owner, "README.md"), "x\n");
     const working = workerWithOutput("sprint-working");
     const recent = workerWithOutput("sprint-recent-agent");
     const build = workerWithOutput("sprint-old-build");
@@ -264,7 +263,7 @@ describe("idle worker build output", () => {
     ]);
     writeFileSync(processRows, "100 2-00:00:00 /bin/sh\n102 05:00:00 cargo build\n103 02:59:59 sleep 600\n");
     writeFileSync(processCwds, `p100\nfcwd\nn${caller}\np102\nfcwd\nn${build}\np103\nfcwd\nn${young}\n`);
-    prs([], [{ branch: "my-feature", sha: git(owner, ["rev-parse", "HEAD"]) }]);
+    prs([]);
     const result = run(["--agents-file", agents, "--go"], {
       FAKE_QUEUE: `free: 0/2 slots busy\nqueue 1: pid=104 cwd=${queued}/nested cmd=npm test (waiting: starting)`,
     });
@@ -273,6 +272,57 @@ describe("idle worker build output", () => {
     for (const path of [owner, working, recent, build, young, queued, changed]) {
       expect(existsSync(join(path, "node_modules")), path.split("/").at(-1)).toBe(true);
     }
+  });
+
+  it("still previews and removes eligible finished workspaces under the Orca root", () => {
+    const merged = worktree("merged-workspace", { commit: OLD, workspace: true });
+    const finished = worktree("sprint-finished", { commit: OLD, push: true, workspace: true });
+    prs([], [{ branch: "merged-workspace", sha: git(merged, ["rev-parse", "HEAD"]) }]);
+    const args = ["--agents-file", agentsFile([])];
+
+    expect(removable(run(args).stdout)).toEqual([merged, finished]);
+    expect(run([...args, "--go"]).status).toBe(0);
+    expect(existsSync(merged)).toBe(false);
+    expect(existsSync(finished)).toBe(false);
+  });
+
+  it("still trims and removes worktrees when heavy-run is absent", () => {
+    const noQueueBin = join(scratch, "no-heavy-run-bin");
+    mkdirSync(noQueueBin);
+    for (const command of ["gh", "lsof", "ps", "uv"]) {
+      symlinkSync(join(bin, command), join(noQueueBin, command));
+    }
+    const jq = spawnSync("/bin/sh", ["-c", "command -v jq"], { encoding: "utf-8" });
+    expect(jq.status).toBe(0);
+    symlinkSync(jq.stdout.trim(), join(noQueueBin, "jq"));
+    const env = { PATH: `${noQueueBin}:/usr/bin:/bin` };
+    expect(spawnSync("/bin/sh", ["-c", "command -v heavy-run"], { env }).status).toBe(1);
+
+    const idle = workerWithOutput("sprint-no-queue");
+    const finished = worktree("finished-no-queue", { commit: OLD, push: true });
+    prs([]);
+    const result = run(["--agents-file", agentsFile([]), "--go"], env);
+    expect(result.status, result.stderr).toBe(0);
+    expect(existsSync(idle)).toBe(true);
+    expect(existsSync(join(idle, "node_modules"))).toBe(false);
+    expect(existsSync(finished)).toBe(false);
+  });
+
+  it("keeps build output during a rebase or merge", () => {
+    const rebase = workerWithOutput("sprint-rebase");
+    const merge = workerWithOutput("sprint-merge");
+    const mergeDir = git(merge, ["rev-parse", "--absolute-git-dir"]);
+    mkdirSync(join(git(rebase, ["rev-parse", "--absolute-git-dir"]), "rebase-merge"));
+    writeFileSync(join(mergeDir, "MERGE_HEAD"), git(merge, ["rev-parse", "HEAD"]));
+    prs([]);
+    const args = ["--agents-file", agentsFile([])];
+
+    const preview = run(args);
+    expect(preview.status, preview.stderr).toBe(0);
+    expect(preview.stdout).not.toContain("Would trim");
+    const result = run([...args, "--go"]);
+    expect(result.status, result.stderr).toBe(0);
+    for (const path of [rebase, merge]) expect(existsSync(join(path, "node_modules", "build.bin"))).toBe(true);
   });
 
   it("makes no deletions with unreadable activity inputs", () => {

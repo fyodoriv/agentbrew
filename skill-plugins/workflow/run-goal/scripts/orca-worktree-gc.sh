@@ -206,6 +206,8 @@ load_activity() {
     echo "error: process list unreadable; removing nothing" >&2
     return 1
   fi
+  queue_dirs=""
+  command -v heavy-run >/dev/null 2>&1 || return 0
   # Some versions of --status report free slots even if opendir(queue) fails.
   for dir in "$heavy_state" "$heavy_state/queue" "$heavy_state/slots"; do
     if [ -e "$dir" ] && { [ ! -d "$dir" ] || [ ! -r "$dir" ] || [ ! -x "$dir" ]; }; then
@@ -246,10 +248,11 @@ worker_path() {
 }
 
 worker_busy() {
-  local activity cwd rp stamp state
-  [ "$main" = false ] && [ "$locked" = false ] && [ -d "$path" ] || return 0
+  local activity cwd op rp stamp state
   rp=$(realp "$path")
   case "$caller/" in "$path"/*|"$rp"/*) echo "caller is inside it"; return ;; esac
+  op=$(op_in_progress)
+  if [ -n "$op" ]; then echo "git operation in progress ($op)"; return; fi
   if ! state=$(jq -r --arg p "$rp" --argjson cutoff "$(((now - worker_idle_seconds) * 1000))" '
     map(select(.r == $p))
     | if length == 0 then "absent"
@@ -424,6 +427,7 @@ append_log() {
 trim_worker() {
   local result mode=""
   [ "$main" = false ] && [ "$locked" = false ] && [ -d "$path" ] || return 0
+  [ -z "$(worker_busy)" ] || return 0
   if $go; then
     if ! load_agents || [ -n "$(unmapped_agent)" ]; then
       echo "error: agent list unreadable or unmapped at trim; removing nothing further" >&2
@@ -452,18 +456,9 @@ trim_worker() {
 
 act() { # $1 = outcome line from decide
   local verdict=${1%%$'\t'*} why=${1#*$'\t'} again
-  local worker=false
-  if worker_path; then
-    worker=true
-    again=$(worker_busy)
-    if [ -n "$again" ]; then say_keep "$again"; return; fi
-  elif orca_workspace_path; then
-    say_keep "owner workspace"
-    return
-  fi
   if [ "$verdict" = keep ]; then
     say_keep "$why"
-    if $worker; then trim_worker; fi
+    if worker_path; then trim_worker; fi
     return
   fi
   if ! $go; then removable=$((removable + 1)); printf 'would rm\t%s\t%s\n' "$path" "$why"; return; fi
@@ -472,11 +467,6 @@ act() { # $1 = outcome line from decide
   if ! load_agents || [ -n "$(unmapped_agent)" ]; then
     echo "error: agent list unreadable or unmapped at removal; removing nothing further" >&2
     exit 3
-  fi
-  if $worker; then
-    load_activity || exit 3
-    again=$(worker_busy)
-    if [ -n "$again" ]; then say_keep "$again"; return; fi
   fi
   if [ "$(git -C "$path" rev-parse HEAD 2>/dev/null </dev/null || true)" != "$head" ]; then
     say_keep "HEAD changed during the check"; return

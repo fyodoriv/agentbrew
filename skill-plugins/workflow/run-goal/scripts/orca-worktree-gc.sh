@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Remove finished Orca worktrees that hold nothing unique.
+# Remove finished Orca worktrees and trim build output from idle workers.
 #
 # A coordinator runs this on every pass and at goal end, so the owner never has
 # to close finished workspaces. It is a dry run unless you pass --go.
@@ -31,6 +31,9 @@
 # session started outside a worktree without an agent is not seen either.
 # A lockfile-only change is discarded, so do not use this on a lockfile edit
 # you want to keep.
+# Retained worker worktrees can lose only ignored build output. A worker
+# that has been active in the last three hours is skipped. A live pass also
+# prunes the shared uv cache at most once per day.
 #
 # Output (tab separated): "would rm" lines in a dry run, "rm" lines with --go,
 # "keep" lines with --verbose, and one summary line.
@@ -149,12 +152,133 @@ fi
 
 now=$(date +%s)
 caller=$(pwd -P)
+workspace_root=$(realp "${ORCA_WORKSPACES_ROOT:-$HOME/orca/workspaces}")
+[ "$workspace_root" != / ] || { echo "error: the Orca workspace root cannot be /" >&2; exit 2; }
+skills_root=$(cd "$(dirname "${BASH_SOURCE[0]}")" && cd ../.. && pwd -P)
+trim_script="$skills_root/wrap-up/scripts/trim-build-output.sh"
+worker_idle_seconds=$((3 * 3600))
 errors=0
 removable=0
 removed=0
 kept=0
 rc=""
 known="[]"
+
+# Read cwd and age separately: lsof supplies paths, ps supplies full commands
+# and elapsed time. A cwd with unknown process details is treated as busy.
+load_activity() {
+  local cwd cwds dir processes resolved status
+  local heavy_state="${HEAVY_RUN_DIR:-$HOME/.local/state/heavy-run}"
+  if ! cwds=$(lsof -a -u "$(id -u)" -d cwd -Fpn 2>/dev/null) ||
+     ! processes=$(LC_ALL=C ps -axww -o pid= -o etime= -o command= 2>/dev/null) ||
+     ! process_dirs=$(awk -v idle="$worker_idle_seconds" '
+       FNR == NR {
+         if ($1 !~ /^[0-9]+$/ || $2 !~ /^([0-9]+-)?([0-9]+:)?[0-9]+:[0-9]+$/ || NF < 3) {
+           bad = 1; next
+         }
+         n = split($2, time, "[-:]")
+         age = time[n] + 60*time[n-1]
+         if (n >= 3) age += 3600*time[n-2]
+         if (n == 4) age += 86400*time[1]
+         cmd = $3
+         sub(/^.*\//, "", cmd)
+         # A parked agent or interactive shell may stay in an idle workspace
+         # for days. Its build/test children still get their own rows.
+         parked = cmd ~ /^(codex|claude|opencode|kimi)$/ ||
+                  (cmd ~ /^-?(bash|zsh|fish|sh)$/ && (NF == 3 || (NF == 4 && $4 == "-l")))
+         state[$1] = (age >= idle && parked) ? "parked" : "busy"
+         seen = 1
+         next
+       }
+       /^p[0-9]+$/ {
+         if (pid && !cwd) bad = 1
+         pid = substr($0, 2); cwd = 0; next
+       }
+       /^fcwd$/ { next }
+       /^n\// && pid {
+         cwd = 1
+         print ((pid in state) ? state[pid] : "busy") "\t" substr($0, 2)
+         next
+       }
+       { bad = 1 }
+       END { if (bad || !seen || !cwd) exit 1 }
+     ' /dev/fd/3 /dev/fd/4 3<<<"$processes" 4<<<"$cwds"); then
+    echo "error: process list unreadable; removing nothing" >&2
+    return 1
+  fi
+  queue_dirs=""
+  command -v heavy-run >/dev/null 2>&1 || return 0
+  # Some versions of --status report free slots even if opendir(queue) fails.
+  for dir in "$heavy_state" "$heavy_state/queue" "$heavy_state/slots"; do
+    if [ -e "$dir" ] && { [ ! -d "$dir" ] || [ ! -r "$dir" ] || [ ! -x "$dir" ]; }; then
+      echo "error: heavy-run state unreadable; removing nothing" >&2
+      return 1
+    fi
+  done
+  if ! status=$(heavy-run --status 2>/dev/null) ||
+     ! queue_dirs=$(awk '
+       /^(free|busy|exclusive): / { header = 1 }
+       /^(slot [0-9]+|queue [0-9]+|exclusive:)/ {
+         if (!match($0, / cwd=\/.* cmd=/)) { bad = 1; next }
+         path = substr($0, RSTART + 5)
+         sub(/ cmd=.*/, "", path)
+         print path
+       }
+       END { if (bad || !header) exit 1 }
+     ' <<<"$status" | while IFS= read -r cwd; do
+       printf 'busy\t%s\n' "$cwd"
+       resolved=$(realp "$cwd")
+       if [ "$resolved" != "$cwd" ]; then printf 'busy\t%s\n' "$resolved"; fi
+     done); then
+    echo "error: heavy-run queue unreadable; removing nothing" >&2
+    return 1
+  fi
+}
+
+# The owner can also use regular workspaces under the Orca workspace root.
+orca_workspace_path() {
+  local relative
+  case "$path" in "$workspace_root"/*/*) ;; *) return 1 ;; esac
+  relative=${path#"$workspace_root"/}
+  case "$relative" in */*/*) return 1 ;; esac
+}
+
+worker_path() {
+  orca_workspace_path && [[ "${path##*/}" =~ ^(sprint|finish|fin[0-9]+|audit|review)-.+$ ]]
+}
+
+worker_busy() {
+  local activity cwd op rp stamp state
+  rp=$(realp "$path")
+  case "$caller/" in "$path"/*|"$rp"/*) echo "caller is inside it"; return ;; esac
+  op=$(op_in_progress)
+  if [ -n "$op" ]; then echo "git operation in progress ($op)"; return; fi
+  if ! state=$(jq -r --arg p "$rp" --argjson cutoff "$(((now - worker_idle_seconds) * 1000))" '
+    map(select(.r == $p))
+    | if length == 0 then "absent"
+      elif all(.[]; (.state == "done" or .state == "idle")
+        and (.updatedAt | type == "number") and .updatedAt > 0 and .updatedAt <= $cutoff)
+      then "idle"
+      else "busy"
+      end
+  ' <<<"$agents") || [ "$state" = busy ]; then
+    echo "agent working or recently active"
+    return
+  fi
+  while IFS=$'\t' read -r activity cwd; do
+    [ -n "$cwd" ] || continue
+    if [ "$activity" = parked ] && [ "$state" = idle ]; then continue; fi
+    case "$cwd/" in "$path"/*|"$rp"/*) echo "process or heavy-run check uses it"; return ;; esac
+  done <<EOF
+$process_dirs
+$queue_dirs
+EOF
+  stamp=$(stat -c %Y "$rp" 2>/dev/null || stat -f %m "$rp" 2>/dev/null) || stamp=""
+  case "$stamp" in ''|*[!0-9]*) echo "worktree mtime unreadable"; return ;; esac
+  if [ "$stamp" -gt $((now - worker_idle_seconds)) ]; then echo "worktree recently changed"; fi
+}
+
+load_activity || exit 3
 
 say_keep() {
   kept=$((kept + 1))
@@ -295,14 +419,55 @@ remove_worktree() {
   fi
 }
 
+append_log() {
+  mkdir -p "$(dirname "$log")" &&
+    printf '%s\t%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$path" "$2" >> "$log"
+}
+
+trim_worker() {
+  local result mode=""
+  [ "$main" = false ] && [ "$locked" = false ] && [ -d "$path" ] || return 0
+  [ -z "$(worker_busy)" ] || return 0
+  if $go; then
+    if ! load_agents || [ -n "$(unmapped_agent)" ]; then
+      echo "error: agent list unreadable or unmapped at trim; removing nothing further" >&2
+      exit 3
+    fi
+    load_activity || exit 3
+    [ -z "$(worker_busy)" ] || return 0
+  else
+    mode=--dry-run
+  fi
+  if ! result=$(bash "$trim_script" ${mode:+"$mode"} "$path" </dev/null); then
+    echo "warning: could not trim $path: $result" >&2
+    errors=1
+    return
+  fi
+  case "$result" in
+    "Nothing to trim "*) return ;;
+    "Trimmed "*)
+      if ! append_log trim "${result##*: }" 2>/dev/null; then
+        echo "warning: trimmed $path but could not write $log" >&2
+      fi
+      ;;
+  esac
+  printf '%s\n' "$result"
+}
+
 act() { # $1 = outcome line from decide
   local verdict=${1%%$'\t'*} why=${1#*$'\t'} again
-  if [ "$verdict" = keep ]; then say_keep "$why"; return; fi
+  if [ "$verdict" = keep ]; then
+    say_keep "$why"
+    if worker_path; then trim_worker; fi
+    return
+  fi
   if ! $go; then removable=$((removable + 1)); printf 'would rm\t%s\t%s\n' "$path" "$why"; return; fi
 
   # Read the world again just before the removal: agents, HEAD, and every check.
-  if ! load_agents; then say_keep "agent list unreadable at removal"; return; fi
-  if [ -n "$(unmapped_agent)" ]; then say_keep "agent path unmapped at removal"; return; fi
+  if ! load_agents || [ -n "$(unmapped_agent)" ]; then
+    echo "error: agent list unreadable or unmapped at removal; removing nothing further" >&2
+    exit 3
+  fi
   if [ "$(git -C "$path" rev-parse HEAD 2>/dev/null </dev/null || true)" != "$head" ]; then
     say_keep "HEAD changed during the check"; return
   fi
@@ -311,7 +476,7 @@ act() { # $1 = outcome line from decide
 
   if remove_worktree; then
     removed=$((removed + 1))
-    if ! { mkdir -p "$(dirname "$log")" && printf '%s\trm\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$path" "$why" >> "$log"; } 2>/dev/null; then
+    if ! append_log rm "$why" 2>/dev/null; then
       echo "warning: removed $path but could not write $log" >&2
     fi
     printf 'rm\t%s\t%s\n' "$path" "$why"
@@ -407,6 +572,29 @@ leftover=("$(dirname "${BASH_SOURCE[0]}")/stop-leftover-processes.sh")
 if $go; then leftover+=(--go); fi
 if [ -n "$agents_file" ]; then leftover+=(--agents-file "$agents_file"); fi
 bash "${leftover[@]}" || errors=1
+
+# A nonblocking state lock lets parallel passes share one daily stamp.
+# uv takes its own cache lock and gives up quickly if it is already held.
+prune_uv_cache() {
+  command -v uv >/dev/null 2>&1 || return 0
+  local state="${XDG_STATE_HOME:-$HOME/.local/state}/agentbrew"
+  mkdir -p "$state" && UV_LOCK_TIMEOUT=1 perl -MFcntl=:flock -e '
+    open my $stamp, "+>>", $ARGV[0] or die "cannot open uv prune stamp: $!\n";
+    flock($stamp, LOCK_EX | LOCK_NB) or exit 0;
+    seek($stamp, 0, 0) or die "cannot read uv prune stamp: $!\n";
+    my $last = <$stamp> // "";
+    exit 0 if $last =~ /^\d+$/ && time - $last < 86400;
+    if (system("uv", "cache", "prune") != 0) {
+      print STDERR "uv cache prune deferred; the next pass will retry\n";
+      exit 0;
+    }
+    truncate($stamp, 0) && seek($stamp, 0, 0) or die "cannot reset uv prune stamp: $!\n";
+    print {$stamp} time, "\n" or die "cannot write uv prune stamp: $!\n";
+    close $stamp or die "cannot close uv prune stamp: $!\n";
+  ' "$state/uv-cache-prune.stamp"
+}
+
+if $go && [ "$errors" = 0 ]; then prune_uv_cache || errors=1; fi
 
 if $go; then
   printf 'summary\tremoved=%s kept=%s errors=%s\n' "$removed" "$kept" "$errors"

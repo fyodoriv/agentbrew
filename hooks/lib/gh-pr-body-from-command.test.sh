@@ -41,6 +41,13 @@ case_rc not-pr "gh -R o/r issue create --body-file $scratch/b.md" 1
 case_rc repo-attached "gh -Ro/r pr create --title t --body-file $scratch/b.md" 0
 case_rc repo-short-equals "gh -R=o/r pr edit 12 --body-file $scratch/b.md" 0
 case_rc repo-quoted "gh --repo 'o/r' pr create --body-file $scratch/b.md" 0
+case_rc timeout "timeout 60 gh pr create --body-file $scratch/b.md" 0
+case_rc time "time gh pr create --body-file $scratch/b.md" 0
+case_rc env "env X=1 gh pr create --body-file $scratch/b.md" 0
+case_rc if-condition "if gh pr create --body-file $scratch/b.md; then :; fi" 0
+case_rc then-body "if true; then gh pr create --body-file $scratch/b.md; fi" 0
+case_rc negated "! gh pr create --body-file $scratch/b.md" 0
+case_rc exec "exec gh pr create --body-file $scratch/b.md" 0
 
 # label, command, subcommand ERE, expected rc (0 = command position, 1 = not)
 pos_rc() {

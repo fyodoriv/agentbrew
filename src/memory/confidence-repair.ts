@@ -83,7 +83,10 @@ function updateScript(records: TextConfidenceScan["convertible"], busyTimeoutMs:
     ({ id, value }) =>
       `UPDATE memories SET metadata = json_set(metadata, '$.confidence', ${value}) WHERE content_hash = '${id}' AND deleted_at IS NULL AND ${IS_TEXT_CONFIDENCE};`,
   );
-  return [`PRAGMA busy_timeout = ${busyTimeoutMs};`, "BEGIN IMMEDIATE;", ...updates, "COMMIT;", ""].join("\n");
+  // The UPDATE fires triggers that write the FTS5 index. Some macOS `sqlite3` builds
+  // refuse that ("unsafe use of virtual table") unless the schema is trusted.
+  const setup = ["PRAGMA trusted_schema = ON;", `PRAGMA busy_timeout = ${busyTimeoutMs};`];
+  return [...setup, "BEGIN IMMEDIATE;", ...updates, "COMMIT;", ""].join("\n");
 }
 
 /** One transaction. A failure leaves the database as it was, and the message says so. */

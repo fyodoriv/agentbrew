@@ -1,5 +1,5 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -14,7 +14,7 @@ let db: string;
 let backups: string;
 
 function sql(statement: string, file = db): string {
-  return execFileSync(sqlite, [file, statement], { encoding: "utf-8" }).trim();
+  return execFileSync(sqlite, ["-cmd", "PRAGMA trusted_schema=ON;", file, statement], { encoding: "utf-8" }).trim();
 }
 
 function metadataOf(id: string): Record<string, unknown> {
@@ -170,6 +170,21 @@ describe.skipIf(!hasSqlite)("with a fixture database", () => {
       );
       // Raises when the index no longer matches the content table.
       expect(() => sql("INSERT INTO memory_content_fts(memory_content_fts) VALUES('integrity-check');")).not.toThrow();
+    });
+
+    // Only some macOS builds refuse the triggers without this, so check what is sent.
+    it("trusts the schema for its own write", () => {
+      const script = join(dir, "script.sql");
+      const wrapper = join(dir, "sqlite3-wrapper");
+      writeFileSync(
+        wrapper,
+        `#!/bin/sh\ncase "$1" in -bail) tee "${script}" | ${sqlite} "$@" ;; *) exec ${sqlite} "$@" ;; esac\n`,
+        { mode: 0o755 },
+      );
+
+      repairTextConfidence(db, backups, { apply: true, sqliteBin: wrapper });
+
+      expect(readFileSync(script, "utf-8").split("\n")[0]).toBe("PRAGMA trusted_schema = ON;");
     });
 
     it("is idempotent: a second apply finds nothing to convert and writes no backup", () => {

@@ -187,7 +187,7 @@ esac`,
   for (const [name, source] of Object.entries(probes)) {
     writeFileSync(join(bin, name), `#!/bin/sh\n${source}\n`, { mode: 0o755 });
   }
-  writeFileSync(processRows, "100 2-00:00:00 /bin/sh\n");
+  writeFileSync(processRows, "100 1 2-00:00:00 /bin/sh\n");
   writeFileSync(processCwds, `p100\nfcwd\nn${caller}\n`);
 
   git(scratch, ["init", "-q", "--bare", "-b", "main", origin]);
@@ -227,7 +227,7 @@ afterEach(() => {
   }
   worktrees.clear();
   orcaWorktrees.clear();
-  writeFileSync(processRows, "100 2-00:00:00 /bin/sh\n");
+  writeFileSync(processRows, "100 1 2-00:00:00 /bin/sh\n");
   writeFileSync(processCwds, `p100\nfcwd\nn${caller}\n`);
 });
 
@@ -244,7 +244,7 @@ describe("idle worker build output", () => {
     utimesSync(idle, new Date(OLD), new Date(OLD));
     const agents = agentsFile([{ worktree: idle, state: "idle" }]);
     prs([]);
-    writeFileSync(processRows, "100 2-00:00:00 /bin/sh\n101 2-00:00:00 /opt/bin/codex app-server\n");
+    writeFileSync(processRows, "100 1 2-00:00:00 /bin/sh\n101 100 2-00:00:00 /opt/bin/codex app-server\n");
     writeFileSync(processCwds, `p100\nfcwd\nn${caller}\np101\nfcwd\nn${idle}\n`);
 
     const preview = run(["--agents-file", agents]);
@@ -293,7 +293,7 @@ describe("idle worker build output", () => {
       { worktree: working, state: "working" },
       { worktree: recent, state: "done", updatedAt: Date.now() - 2 * 3_600_000 },
     ]);
-    writeFileSync(processRows, "100 2-00:00:00 /bin/sh\n102 05:00:00 cargo build\n103 02:59:59 sleep 600\n");
+    writeFileSync(processRows, "100 1 2-00:00:00 /bin/sh\n102 100 05:00:00 cargo build\n103 100 02:59:59 sleep 600\n");
     writeFileSync(processCwds, `p100\nfcwd\nn${caller}\np102\nfcwd\nn${build}\np103\nfcwd\nn${young}\n`);
     prs([]);
     const result = run(["--agents-file", agents, "--go"], {
@@ -424,7 +424,7 @@ describe("idle worker build output", () => {
     try {
       const [cwd] = await once(child.stdout, "data");
       expect(String(cwd).trim()).toBe(busy);
-      writeFileSync(processRows, `100 2-00:00:00 /bin/sh\n${child.pid} 00:01 node\n`);
+      writeFileSync(processRows, `100 1 2-00:00:00 /bin/sh\n${child.pid} 100 00:01 node\n`);
       writeFileSync(processCwds, `p100\nfcwd\nn${caller}\np${child.pid}\nfcwd\nn${String(cwd).trim()}\n`);
       prs([]);
       const result = run(["--agents-file", agentsFile([]), "--go"], {
@@ -440,6 +440,38 @@ describe("idle worker build output", () => {
       child.kill();
       await exited;
     }
+  });
+
+  it("removes finished agent windows and keeps independent activity", () => {
+    const finished = worktree("done-with-helpers", { commit: OLD, push: true });
+    const manual = worktree("done-with-manual-build", { commit: OLD, push: true });
+    const unknown = worktree("without-agent-record", { commit: OLD, push: true });
+    const queued = worktree("done-with-heavy-run", { commit: OLD, push: true });
+    const shellOnly = worktree("done-with-shell", { commit: OLD, push: true });
+    const fixtures: [number, number, string, string][] = [
+      [100, 1, "/bin/sh", caller],
+      [110, 100, "/opt/bin/claude", finished],
+      [111, 110, "node helper", finished],
+      [112, 111, "node grandchild", finished],
+      [120, 100, "codex", manual],
+      [121, 120, "node helper", manual],
+      [122, 100, "/bin/zsh -i", manual],
+      [123, 122, "cargo test", manual],
+      [130, 100, "codex", unknown],
+      [140, 100, "opencode", queued],
+      [150, 100, "-zsh", shellOnly],
+    ];
+    writeFileSync(processRows, fixtures.map(([pid, ppid, command]) => `${pid} ${ppid} 00:01 ${command}\n`).join(""));
+    writeFileSync(processCwds, fixtures.map(([pid, , , cwd]) => `p${pid}\nfcwd\nn${cwd}\n`).join(""));
+    const agents = agentsFile([finished, manual, queued, shellOnly].map((worktree) => ({ worktree, state: "done" })));
+    prs([]);
+    const result = run(["--agents-file", agents, "--go"], {
+      FAKE_QUEUE: `free: 0/2 slots busy\nqueue 1: cwd=${queued} cmd=fixture`,
+    });
+
+    expect(result.status, result.stderr).toBe(0);
+    for (const path of [finished, shellOnly]) expect(existsSync(path), path).toBe(false);
+    for (const path of [manual, unknown, queued]) expect(existsSync(path), path).toBe(true);
   });
 
   it("retries an unreadable removal probe once", () => {

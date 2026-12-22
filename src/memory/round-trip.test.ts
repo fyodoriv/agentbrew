@@ -58,6 +58,25 @@ describe("probeMemoryRoundTrip", () => {
     await expect(probeMemoryRoundTrip(client)).resolves.toMatchObject({ ok: false, step: "delete" });
   });
 
+  it("deletes the record again when the delete step fails once", async () => {
+    const { client, rows } = fakeClient();
+    vi.mocked(client.memoryDelete).mockRejectedValueOnce(new Error("synthetic delete failure"));
+    await expect(probeMemoryRoundTrip(client)).resolves.toEqual({
+      ok: false,
+      step: "delete",
+      detail: "synthetic delete failure",
+    });
+    expect([...rows.keys()]).toEqual(["user-row"]);
+  });
+
+  it("names the record that could not be deleted", async () => {
+    const { client } = fakeClient({ memoryDelete: async () => false });
+    await expect(probeMemoryRoundTrip(client)).resolves.toMatchObject({
+      ok: false,
+      detail: expect.stringContaining("Synthetic record synthetic-row may still be there"),
+    });
+  });
+
   it("fails when the service does not answer", async () => {
     const { client } = fakeClient({ initialize: async () => false });
     await expect(probeMemoryRoundTrip(client)).resolves.toMatchObject({ ok: false, step: "store" });

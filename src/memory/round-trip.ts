@@ -10,8 +10,9 @@ export type MemoryRoundTrip = { ok: true } | { ok: false; step: "store" | "recal
 
 /**
  * Prove that the memory service saves: store, recall and delete one synthetic
- * record. It touches no other record. A stored record is deleted even when the
- * recall fails. The detail can hold only server error text and that record's ID.
+ * record. It touches no other record. After any failure the stored record is
+ * deleted again, and its ID is named unless the delete is confirmed. The detail
+ * can hold only server error text and that record's ID.
  */
 export async function probeMemoryRoundTrip(
   client: MemoryMcpClient = createFetchMemoryMcpClient({ timeoutMs: ROUND_TRIP_TIMEOUT_MS }),
@@ -22,7 +23,7 @@ export async function probeMemoryRoundTrip(
   let id: string | undefined;
   const found = async () => (await client.memorySearch(content, "exact")).some((row) => row.content.includes(marker));
   const failed = (detail: string): MemoryRoundTrip => ({ ok: false, step, detail });
-  try {
+  const attempt = async (): Promise<MemoryRoundTrip> => {
     if (!(await client.initialize())) return failed("the service did not answer initialize");
     // A conversation ID keeps upstream from refusing the record as similar to an earlier check.
     id = await client.memoryStore(content, [ROUND_TRIP_TAG], marker);
@@ -33,9 +34,14 @@ export async function probeMemoryRoundTrip(
     await client.memoryDelete(id);
     if (await found()) return failed(`record ${id} is still there after the delete`);
     return { ok: true };
-  } catch (error) {
-    return failed(errorMessage(error).slice(0, 300));
-  } finally {
-    if (id && step === "recall") await client.memoryDelete(id).catch(() => false);
-  }
+  };
+  const result = await attempt().catch((error) => failed(errorMessage(error).slice(0, 300)));
+  if (result.ok || !id) return result;
+  // "Not found" resolves too, so only a throw is a failed delete.
+  const deleteFailed = await client.memoryDelete(id).then(
+    () => false,
+    () => true,
+  );
+  if (!deleteFailed && !(await found().catch(() => false))) return result;
+  return { ...result, detail: `${result.detail}. Synthetic record ${id} may still be there` };
 }

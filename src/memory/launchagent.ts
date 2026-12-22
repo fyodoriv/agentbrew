@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, unlinkSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, unlinkSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { sync as writeFileAtomicSync } from "write-file-atomic";
@@ -779,14 +779,33 @@ export function newestPreUpgradeRestore(): { dbBackup: string; command: string }
 /**
  * Put the saved old plist back and restart it after an upgrade failed its
  * check. The database is not restored: that drops newer records, so the owner
- * decides. Returns the sentence that names the failure and the next step.
+ * decides. The old job loads only after the new process is gone. Returns the
+ * sentence that names the failure and the next step.
  */
-export function rollbackMemoryDaemonUpgrade(backupPath: string, failure: string, dbBackup?: string): string {
+export function rollbackMemoryDaemonUpgrade(
+  backupPath: string,
+  failure: string,
+  dbBackup?: string,
+  wait: ProcessWait = systemProcessWait,
+): string {
   const next = "Next: run `agentbrew memory doctor`, then `agentbrew report` if it still fails";
   const data = dbBackup
     ? `. The database was not restored. Backup from just before the upgrade: ${dbBackup}. To restore it (this drops records saved after it), run: ${memoryRestoreCommand(dbBackup, backupPath)}`
     : "";
+  const notLoaded = (why: string) => {
+    const plist = shellQuote(memoryPlistPath());
+    return `${failure}; ${why}, so the old job was not loaded. Next: when no memory service process is left, run: launchctl unload ${plist} ; cp ${shellQuote(backupPath)} ${plist} && launchctl load ${plist}${data}`;
+  };
+  const release = acquireMemoryDbLock();
+  if (!release) return notLoaded("a memory command is using the database");
   try {
+    const pid = daemonProcessId();
+    if (pid === undefined) return notLoaded("launchd could not show the new memory process");
+    unloadPlist(memoryPlistPath());
+    if (isPlistLoaded(MEMORY_AGENT_LABEL)) return notLoaded("the new memory job did not stop");
+    if (pid !== null && !processExited(pid, wait)) {
+      return notLoaded(`the new memory process ${pid} did not stop within ${STOP_TIMEOUT_MS / 1000} s`);
+    }
     const restored = reconcilePlist(memoryPlistPath(), MEMORY_AGENT_LABEL, readFileSync(backupPath, "utf-8"), {
       required: true,
     });
@@ -794,6 +813,8 @@ export function rollbackMemoryDaemonUpgrade(backupPath: string, failure: string,
     return `${failure}; restoring the previous job failed: ${restored.error ?? "it did not load"}. Saved copy: ${backupPath}. ${next}${data}`;
   } catch (error) {
     return `${failure}; restoring the previous job failed: ${launchctlErrorText(error)}. Saved copy: ${backupPath}. ${next}${data}`;
+  } finally {
+    release();
   }
 }
 
@@ -809,16 +830,20 @@ function maintenanceMayBeRunning(): boolean {
 function writePreUpgradeDbBackup(home: string): string | undefined {
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   const dest = join(defaultMemoryBackupsDir(home), `pre-upgrade-${stamp}.sqlite`);
+  // Copy under another name first: a file with the pre-upgrade name is always verified.
+  const unverified = `${dest}.unverified`;
   try {
-    sqliteBackup(defaultMemoryDbPath(home), dest);
+    sqliteBackup(defaultMemoryDbPath(home), unverified);
+    // Row counts only, never contents. A copy with fewer rows is not a backup.
+    const rows = sqliteActiveCount(defaultMemoryDbPath(home));
+    if (rows === undefined || !verifySqliteBackup(unverified, { minActiveCount: rows }).ok) return undefined;
+    renameSync(unverified, dest);
+    return dest;
   } catch {
     return undefined;
+  } finally {
+    for (const file of [unverified, `${unverified}-wal`, `${unverified}-shm`]) rmSync(file, { force: true });
   }
-  // Row counts only, never contents. A copy with fewer rows is not a backup.
-  const rows = sqliteActiveCount(defaultMemoryDbPath(home));
-  if (rows !== undefined && verifySqliteBackup(dest, { minActiveCount: rows }).ok) return dest;
-  rmSync(dest, { force: true });
-  return undefined;
 }
 
 /** Start a job again from the plist that is on disk. True when it loaded. */
@@ -855,7 +880,13 @@ function processExited(pid: number, wait: ProcessWait): boolean {
 
 /** The daemon's process ID: null when launchd lists no process, undefined when launchd cannot say. */
 function daemonProcessId(): number | null | undefined {
-  const job = probeLaunchctl(["print", `gui/${userInfo().uid}/${MEMORY_AGENT_LABEL}`], 5_000);
+  let job: ReturnType<typeof probeLaunchctl>;
+  try {
+    job = probeLaunchctl(["print", `gui/${userInfo().uid}/${MEMORY_AGENT_LABEL}`], 5_000);
+  } catch (error) {
+    if (!(error instanceof ProbeTimeoutError)) throw error;
+    return undefined;
+  }
   if (job?.status === 113) return null;
   if (job?.status !== 0) return undefined;
   const pid = /^\tpid = (\d+)$/m.exec(job.stdout)?.[1];
@@ -969,7 +1000,7 @@ function upgradeDaemonJob(daemonPlist: string, home: string, content: string, wa
     }
     if (daemon.loaded) return { daemon, upgradeBackup, upgradeDbBackup: quiet.dbBackup };
     const failure = `the upgraded memory job did not load (${daemon.error ?? "it did not appear in launchd"})`;
-    const reason = rollbackMemoryDaemonUpgrade(upgradeBackup, failure, quiet.dbBackup);
+    const reason = rollbackMemoryDaemonUpgrade(upgradeBackup, failure, quiet.dbBackup, wait);
     quiet.restartMaintenance();
     return blocked(reason);
   } finally {

@@ -16,6 +16,7 @@
 #      Any other ignored file, such as .env.local, keeps the worktree.
 #   6. Neither its branch nor its HEAD is an open pull request.
 #   7. With no pull request at all, it has been idle for --idle-hours (default 48).
+#   8. No process or heavy-run job has its working directory inside it.
 #
 # Just before each removal it reads the agent list again and re-runs every check.
 # After the removals, stop-leftover-processes.sh stops (or, in a dry run, lists)
@@ -169,6 +170,7 @@ known="[]"
 load_activity() {
   local cwd cwds dir processes resolved status
   local heavy_state="${HEAVY_RUN_DIR:-$HOME/.local/state/heavy-run}"
+  activity_error=""
   if ! cwds=$(lsof -a -u "$(id -u)" -d cwd -Fpn 2>/dev/null) ||
      ! processes=$(LC_ALL=C ps -axww -o pid= -o etime= -o command= 2>/dev/null) ||
      ! process_dirs=$(awk -v idle="$worker_idle_seconds" '
@@ -203,7 +205,7 @@ load_activity() {
        { bad = 1 }
        END { if (bad || !seen || !cwd) exit 1 }
      ' /dev/fd/3 /dev/fd/4 3<<<"$processes" 4<<<"$cwds"); then
-    echo "warning: process list unreadable, skipping build output trim" >&2
+    activity_error="process list unreadable"
     return 1
   fi
   queue_dirs=""
@@ -211,7 +213,7 @@ load_activity() {
   # Some versions of --status report free slots even if opendir(queue) fails.
   for dir in "$heavy_state" "$heavy_state/queue" "$heavy_state/slots"; do
     if [ -e "$dir" ] && { [ ! -d "$dir" ] || [ ! -r "$dir" ] || [ ! -x "$dir" ]; }; then
-      echo "warning: heavy-run state unreadable, skipping build output trim" >&2
+      activity_error="heavy-run state unreadable"
       return 1
     fi
   done
@@ -230,7 +232,7 @@ load_activity() {
        resolved=$(realp "$cwd")
        if [ "$resolved" != "$cwd" ]; then printf 'busy\t%s\n' "$resolved"; fi
      done); then
-    echo "warning: heavy-run queue unreadable, skipping build output trim" >&2
+    activity_error="heavy-run queue unreadable"
     return 1
   fi
 }
@@ -251,8 +253,8 @@ load_worker_paths() {
   paths=$(jq -er '
     select(type == "object" and .ok != false and .truncated != true)
     | (.result // .) | select(.truncated != true)
-    | .worktrees | select(type == "array")
-    | map(select(.path | type == "string")
+    | .worktrees | select(type == "array" and length > 0)
+    | map(select(.path | type == "string" and (contains("\n") | not))
       | select(
           (.lineage.origin == "orchestration" and (.lineage.taskId | type == "string" and length > 0))
           or (.cliProvenance.kind == "created-by-cli"
@@ -270,8 +272,21 @@ worker_path() {
   orca_workspace_path && has_line "$(realp "$path")" "$worker_paths"
 }
 
+worktree_has_activity() {
+  local rp="$1" state="${2:-}" activity cwd
+  while IFS=$'\t' read -r activity cwd; do
+    [ -n "$cwd" ] || continue
+    if [ "$activity" = parked ] && [ "$state" = idle ]; then continue; fi
+    case "$cwd/" in "$path"/*|"$rp"/*) return 0 ;; esac
+  done <<EOF
+$process_dirs
+$queue_dirs
+EOF
+  return 1
+}
+
 worker_busy() {
-  local activity cwd op rp stamp state
+  local op rp stamp state
   rp=$(realp "$path")
   case "$caller/" in "$path"/*|"$rp"/*) echo "caller is inside it"; return ;; esac
   op=$(op_in_progress)
@@ -288,25 +303,38 @@ worker_busy() {
     echo "agent working or recently active"
     return
   fi
-  while IFS=$'\t' read -r activity cwd; do
-    [ -n "$cwd" ] || continue
-    if [ "$activity" = parked ] && [ "$state" = idle ]; then continue; fi
-    case "$cwd/" in "$path"/*|"$rp"/*) echo "process or heavy-run check uses it"; return ;; esac
-  done <<EOF
-$process_dirs
-$queue_dirs
-EOF
+  if worktree_has_activity "$rp" "$state"; then
+    echo "process or heavy-run check uses it"
+    return
+  fi
   stamp=$(stat -c %Y "$rp" 2>/dev/null || stat -f %m "$rp" 2>/dev/null) || stamp=""
   case "$stamp" in ''|*[!0-9]*) echo "worktree mtime unreadable"; return ;; esac
   if [ "$stamp" -gt $((now - worker_idle_seconds)) ]; then echo "worktree recently changed"; fi
 }
 
 trim_activity=true
-load_activity || trim_activity=false
+skip_trim_for_activity() {
+  echo "warning: $activity_error, skipping build output trim" >&2
+  trim_activity=false
+}
+load_activity || skip_trim_for_activity
 
 say_keep() {
   kept=$((kept + 1))
   if $verbose; then printf 'keep\t%s\t%s\n' "$path" "$1"; fi
+}
+
+removal_activity_clear() {
+  local reason=""
+  if { $go || ! $trim_activity; } && ! load_activity && ! load_activity; then
+    reason="$activity_error after retry"
+  elif worktree_has_activity "$(realp "$path")"; then
+    reason="process or heavy-run check uses it"
+  fi
+  [ -n "$reason" ] || return 0
+  say_keep "$reason"
+  if ! $verbose; then printf 'keep\t%s\t%s\n' "$path" "$reason"; fi
+  return 1
 }
 
 # Is $1 an allowlisted generated file at the repo root?
@@ -458,7 +486,7 @@ trim_worker() {
       exit 3
     fi
     if ! load_activity; then
-      trim_activity=false
+      skip_trim_for_activity
       return
     fi
     [ -z "$(worker_busy)" ] || return 0
@@ -467,7 +495,7 @@ trim_worker() {
   fi
   result=$(bash "$trim_script" ${mode:+"$mode"} "$path" </dev/null) || trim_status=$?
   if [ "$trim_status" -ne 0 ]; then
-    if [ "$trim_status" = 1 ] && [[ "$result" == "Keep $path: "* && "$result" != "Keep $path: could not remove "* ]]; then
+    if [ "$trim_status" = 1 ] && [[ "$result" == "Keep $path: "* ]]; then
       printf '%s\n' "$result"
       return
     fi
@@ -493,7 +521,10 @@ act() { # $1 = outcome line from decide
     if $trim_activity && worker_path; then trim_worker; fi
     return
   fi
-  if ! $go; then removable=$((removable + 1)); printf 'would rm\t%s\t%s\n' "$path" "$why"; return; fi
+  if ! $go; then
+    removal_activity_clear || return 0
+    removable=$((removable + 1)); printf 'would rm\t%s\t%s\n' "$path" "$why"; return
+  fi
 
   # Read the world again just before the removal: agents, HEAD, and every check.
   if ! load_agents || [ -n "$(unmapped_agent)" ]; then
@@ -505,6 +536,7 @@ act() { # $1 = outcome line from decide
   fi
   again=$(decide)
   if [ "${again%%$'\t'*}" != rm ]; then say_keep "changed before removal: ${again#*$'\t'}"; return; fi
+  removal_activity_clear || return 0
 
   if remove_worktree; then
     removed=$((removed + 1))
@@ -577,7 +609,7 @@ for repo in "${repos[@]}"; do
   fi
 
   if $trim_activity && ! load_worker_paths; then
-    echo "warning: Orca worktree records unreadable for $repo, skipping build output trim for it" >&2
+    echo "warning: Orca worktree records unreadable or empty for $repo, skipping build output trim for it" >&2
   fi
 
   main=true

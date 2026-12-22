@@ -240,7 +240,9 @@ changed only because npm had rewritten `package-lock.json`.
   discarded) and rebuildable ignored files (`node_modules` at any depth; `dist`, `build`, caches at the repo top level). Any
   other ignored file, such as `.env.local`, keeps it. With no PR at all it must
   also be idle for 48 hours (`--idle-hours`). Just before each removal it reads
-  the agent list again and repeats every check.
+  the agent list again and repeats every check. A process or heavy-run job
+  rooted inside the worktree keeps it. An unreadable activity check gets one
+  retry. If it still fails, the worktree stays and the rest of the pass runs.
 - **Trim build output from retained workers.** Under the Orca workspace root,
   GC trims ignored, untracked `node_modules`, `.venv` and `target` directories
   from worktrees that Orca records as created for orchestration tasks. A legacy
@@ -256,13 +258,15 @@ changed only because npm had rewritten `package-lock.json`.
   If heavy-run is absent, GC treats the queue as empty.
   If the process list or heavy-run queue cannot be read, GC warns once and
   skips the trim for the pass. The finished-worktree checks still run.
-  An unreadable Orca worktree list skips trims for that repo.
+  An unreadable or empty Orca worktree list skips trims for that repo.
+  Orca records with a newline in the path are ignored.
   When Orca reports an idle or finished agent, old parked agents and
   interactive shells do not prevent trimming. A resumed worker runs the repo
   setup again to restore its build output.
 - **Cache maintenance.** A `--go` pass also runs `uv cache prune` at most once
   per day when uv is installed. A protective `Keep` result from the trimmer
-  still allows the prune. If uv cannot take its cache lock, the next pass
+  still allows the prune. Unreadable file lists and index reads count as
+  trim failures. If uv cannot take its cache lock, the next pass
   retries. See [uv cache safety](https://docs.astral.sh/uv/concepts/cache/#cache-safety).
 - **It fails closed.** When the agent list is unreadable, empty or truncated, a
   PR list is unreadable, the open PR list is cut, origin cannot be fetched, or an agent points at a

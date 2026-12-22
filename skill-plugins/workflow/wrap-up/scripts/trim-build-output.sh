@@ -14,8 +14,8 @@
 # skipped: they point at another checkout's files.
 #
 # Prints "Trimmed <path>: <KiB> KiB in <n> folders", "Nothing to trim in
-# <path>" or "Keep <path>: <reason>".
-# Exit 0 when trimmed or nothing to trim, 1 when kept, 2 on bad input.
+# <path>", "Keep <path>: <reason>" or "Error <path>: <reason>".
+# Exit 0 when trimmed or nothing to trim, 1 when kept, 2 on failure.
 # Runs under macOS /bin/bash 3.2.
 
 set -uo pipefail
@@ -33,6 +33,10 @@ wt=$1
 keep() {
   printf 'Keep %s: %s\n' "$wt" "$*"
   exit 1
+}
+fail() {
+  printf 'Error %s: %s\n' "$wt" "$*"
+  exit 2
 }
 
 [ -d "$wt" ] || keep "not a folder"
@@ -65,6 +69,10 @@ fi
 
 kib=0
 count=0
+entries=$(mktemp "${TMPDIR:-/tmp}/trim-build-output.XXXXXX") || fail "cannot create ignored file list"
+trap 'rm -f -- "$entries"' EXIT
+git -C "$physical" ls-files --others --ignored --exclude-standard --directory -z > "$entries" ||
+  fail "ignored files unreadable"
 while IFS= read -r -d '' entry; do
   entry=${entry%/}
   case ${entry##*/} in node_modules | target | .venv) ;; *) continue ;; esac
@@ -73,7 +81,7 @@ while IFS= read -r -d '' entry; do
   # ls-files can list a folder when only its contents are ignored.
   git -C "$physical" check-ignore -q -- "$entry" || continue
   # An ignore rule can match a directory with tracked descendants.
-  tracked=$(git --literal-pathspecs -C "$physical" ls-files --cached -- "$entry") || keep "index unreadable"
+  tracked=$(git --literal-pathspecs -C "$physical" ls-files --cached -- "$entry") || fail "index unreadable"
   [ -z "$tracked" ] || continue
   size=$(du -sk "$dir" 2>/dev/null | awk '{print $1}')
   kib=$((kib + ${size:-0}))
@@ -81,9 +89,9 @@ while IFS= read -r -d '' entry; do
   if [ "$dry" = 1 ]; then
     printf 'Would remove %s\n' "$entry"
   else
-    rm -rf -- "$dir" || keep "could not remove $entry"
+    rm -rf -- "$dir" || fail "could not remove $entry"
   fi
-done < <(git -C "$physical" ls-files --others --ignored --exclude-standard --directory -z)
+done < "$entries"
 
 if [ "$count" = 0 ]; then
   printf 'Nothing to trim in %s\n' "$wt"

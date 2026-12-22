@@ -121,6 +121,28 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
+describe("native prebuilt Cargo selection", () => {
+  it("resolves the Homebrew Rustup proxy named cargo to the installed toolchain", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "ab-brew-rustup-")));
+    roots.push(root);
+    const bin = join(root, "bin");
+    const proxyDir = join(root, "Cellar", "rustup", "fixture", "libexec", "bin");
+    const toolchainDir = join(root, "toolchain", "bin");
+    for (const dir of [bin, proxyDir, toolchainDir]) mkdirSync(dir, { recursive: true });
+    const cargo = join(toolchainDir, "cargo");
+    writeFileSync(cargo, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    writeFileSync(join(proxyDir, "cargo"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    writeFileSync(
+      join(proxyDir, "rustup"),
+      `#!/bin/sh\n[ "$*" = "which cargo" ] || exit 1\nprintf '%s\\n' "${cargo}"\n`,
+      { mode: 0o755 },
+    );
+    symlinkSync(join(proxyDir, "cargo"), join(bin, "cargo"));
+
+    expect(builder.resolvePrebuiltCargo(join(bin, "cargo"))).toBe(cargo);
+  });
+});
+
 function fixture() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "ab-source-capability-")));
   roots.push(root);

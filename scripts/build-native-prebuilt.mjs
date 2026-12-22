@@ -160,6 +160,12 @@ export function publishArtifacts(root, pair, manifest) {
   publishPair(root, ["native", "checkup-run", "darwin-arm64"], pair, manifest);
 }
 
+export function resolvePrebuiltCargo(cargo) {
+  if (basename(fs.realpathSync(cargo)) === "rustup")
+    cargo = run(join(dirname(cargo), "rustup"), ["which", "cargo"], { cwd: ROOT }).trim();
+  return fs.realpathSync(cargo);
+}
+
 async function main() {
   if (
     process.platform !== "darwin" ||
@@ -167,11 +173,9 @@ async function main() {
     JSON.stringify(process.argv.slice(2)) !== '["--verify-reproducible"]'
   )
     throw new Error("Unsupported native builder invocation");
-  let cargo = resolveCargo();
-  if (!cargo) throw new Error("An existing Rust toolchain is required to prepare prebuilts");
-  if (basename(fs.realpathSync(cargo)) === "rustup")
-    cargo = run(join(dirname(cargo), "rustup"), ["which", "cargo"], { cwd: ROOT }).trim();
-  cargo = fs.realpathSync(cargo);
+  const installedCargo = resolveCargo();
+  if (!installedCargo) throw new Error("An existing Rust toolchain is required to prepare prebuilts");
+  const cargo = resolvePrebuiltCargo(installedCargo);
   const toolPath = `${dirname(cargo)}:/usr/bin:/bin:/usr/sbin:/sbin`;
   const version = (command, args) =>
     run(command, args, { env: { PATH: toolPath } })

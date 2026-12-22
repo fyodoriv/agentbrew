@@ -734,11 +734,16 @@ def usage(start, end, app="com.stablyai.orca"):
     db.execute("INSERT INTO ZOBJECT VALUES ('/app/usage', ?, ?, ?)",
                (start.timestamp() - 978307200, end.timestamp() - 978307200, app))
     db.commit()
+# A non-coding app row: macOS knows app usage from 23 November 00:00 on.
+def covered():
+    usage(at("2026-11-23", "00:00"), at("2026-11-23", "00:01"), "com.apple.Safari")
 # Each week's Monday: Orca in front 09:00-11:00 UTC (from 23 November on), one
 # tooling prompt at each clock time and one other prompt at 10:30.
 def weeks(first, count, clocks=("09:00", "09:10")):
     for i in range(count):
         day = (datetime.fromisoformat(first) + timedelta(days=7 * i)).date().isoformat()
+        if day == "2026-11-23":
+            covered()
         if day >= "2026-11-23":
             usage(at(day, "09:00"), at(day, "11:00"))
         for clock in clocks:
@@ -748,6 +753,7 @@ def weeks(first, count, clocks=("09:00", "09:10")):
 exec(sys.argv[1])
 PY
   export REVAMP_NOW_EPOCH=1796650000 # Monday 2026-12-07
+  printf 'change\tdate\nfirst_rule_change\t2026-12-13\n' >"$REVAMP_ROLLOUT"
 }
 owner() { python3 "$T/owner.py" "$1"; }
 owner_time() { "$REAL_DIR/bin/owner-time" "$@"; }
@@ -865,7 +871,6 @@ codex("sub", {"session_id": "s", "thread_source": "subagent", "cwd": "/tmp"},
   export PATH="$PATH:$REAL_DIR/bin"
   owner_time_fixture
   export REVAMP_NOW_EPOCH=1798000000 REVAMP_TODAY=2026-12-23
-  printf 'change\tdate\nfirst_rule_change\t2026-12-13\n' >"$REVAMP_ROLLOUT"
   owner 'weeks("2026-11-09", 6)'
   run upkeep-report --json
   jq -e '([.gaps[].column] | index("owner_minutes") != null) and all(.weeks[]; .owner_minutes == null)' <<<"$output"
@@ -873,6 +878,128 @@ codex("sub", {"session_id": "s", "thread_source": "subagent", "cwd": "/tmp"},
   run upkeep-report --json
   jq -e '([.gaps[].column] | index("owner_minutes") == null)
     and ([.weeks[] | select(.start >= "2026-11-09") | .owner_minutes] == [80, 80, 80, 80, 80, 80])' <<<"$output"
+}
+
+@test "owner-time: overlapping spans merge; spans split at midnight and at the week edge; a day with no prompt takes the week share" {
+  owner_time_fixture
+  owner '
+r = f"{home}/apps/tooling/agentbrew"; n = f"{home}/notes"
+covered()
+usage(at("2026-11-30", "09:00"), at("2026-11-30", "10:00"))
+usage(at("2026-11-30", "09:30"), at("2026-11-30", "10:30"), "com.anthropic.claudefordesktop")
+usage(at("2026-12-01", "23:30"), at("2026-12-02", "00:30"))
+usage(at("2026-12-03", "10:00"), at("2026-12-03", "11:00"))
+usage(at("2026-12-06", "23:30"), at("2026-12-07", "00:30"))
+user("t", r, at("2026-11-30", "09:00"), "x")
+user("o", n, at("2026-11-30", "09:10"), "x")
+user("t", r, at("2026-12-01", "23:40"), "x")
+user("o", n, at("2026-12-02", "00:10"), "x")
+tool("t", r, "Bash", {"command": "git commit -m x"})
+'
+  owner_time snapshot
+  # Monday 90 x 1/2, Tuesday 30 x 1, Wednesday 30 x 0, Thursday 60 x 1/2,
+  # Sunday (up to midnight) 30 x 1/2.
+  run owner_weeks
+  [[ "$output" == *'"2026-11-30":[120,"measured"]'* ]]
+}
+
+@test "owner-time: a partial first week is filled from its prompts; the ratio keeps prompts outside app spans" {
+  owner_time_fixture
+  owner '
+r = f"{home}/apps/tooling/agentbrew"; n = f"{home}/notes"
+weeks("2026-11-09", 2)
+usage(at("2026-11-23", "14:00"), at("2026-11-23", "16:00"))
+usage(at("2026-11-30", "09:00"), at("2026-11-30", "11:00"))
+for day, clocks in (("2026-11-23", ("09:00", "09:10", "14:00", "14:10")), ("2026-11-30", ("09:00", "09:10"))):
+    for clock in clocks:
+        user("tool", r, at(day, clock), "x")
+user("other", n, at("2026-11-23", "15:00"), "x")
+user("other", n, at("2026-11-30", "10:30"), "x")
+# A tooling pair outside every app span, in each overlap week.
+for day in ("2026-11-24", "2026-12-01"):
+    user("tool", r, at(day, "20:00"), "x")
+    user("tool", r, at(day, "20:10"), "x")
+'
+  owner_time snapshot
+  # Ratio 160 app minutes / 40 prompt minutes = 4 (8 if the pairs were dropped).
+  # 23 November: 80 measured + 10 prompt minutes inside the 14 h hole x 4.
+  run owner_weeks
+  [ "$output" = '{"2026-11-09":[40,"estimate"],"2026-11-16":[40,"estimate"],"2026-11-23":[120,"estimate"],"2026-11-30":[80,"measured"]}' ]
+  # After the rule change a hole means null: with no baseline week it is not filled.
+  printf 'change\tdate\nfirst_rule_change\t2026-11-23\n' >"$REVAMP_ROLLOUT"
+  run owner_weeks
+  [[ "$output" == *'"2026-11-23":[null,null],"2026-11-30":[80,"measured"]'* ]]
+}
+
+@test "owner-time: more than 24 hours missing leaves a baseline week null" {
+  owner_time_fixture
+  owner '
+usage(at("2026-11-24", "09:00"), at("2026-11-24", "11:00"))
+usage(at("2026-11-30", "09:00"), at("2026-11-30", "11:00"))
+r = f"{home}/apps/tooling/agentbrew"
+for day in ("2026-11-24", "2026-11-30"):
+    user("tool", r, at(day, "09:00"), "x")
+    user("tool", r, at(day, "09:10"), "x")
+tool("tool", r, "Bash", {"command": "git commit -m x"})
+'
+  owner_time snapshot
+  run owner_weeks
+  # The ratio is usable (the next week is measured), so only the 33 h hole blocks.
+  [[ "$output" == *'"2026-11-23":[null,null],"2026-11-30":[120,"measured"]'* ]]
+}
+
+@test "owner-time: a prompt copied into a resumed transcript counts once" {
+  owner_time_fixture
+  owner '
+r = f"{home}/apps/tooling/agentbrew"
+for name in ("first", "resumed"):
+    user(name, r, at("2026-11-30", "09:00"), "x", uuid="same")
+tool("resumed", r, "Edit", {"file_path": "src/a.ts"})
+'
+  run owner_time snapshot
+  [ "$(prompt_classes)" = " 1 tooling " ]
+}
+
+@test "owner-time: an empty usage database keeps the saved rows" {
+  owner_time_fixture
+  owner 'weeks("2026-11-23", 2)'
+  owner_time snapshot
+  local saved; saved="$(cat "$T/home/.local/state/revamp/owner-app-time.tsv")"
+  python3 -c 'import sqlite3, sys; db = sqlite3.connect(sys.argv[1]); db.execute("DELETE FROM ZOBJECT"); db.commit()' \
+    "$T/home/Library/Application Support/Knowledge/knowledgeC.db"
+  run owner_time snapshot
+  [ "$status" -eq 2 ]
+  [ "$(cat "$T/home/.local/state/revamp/owner-app-time.tsv")" = "$saved" ]
+}
+
+@test "owner-time: bad transcript records are skipped and counted, and do not hold back later weeks" {
+  owner_time_fixture
+  owner '
+r = f"{home}/apps/tooling/agentbrew"
+weeks("2026-11-23", 2)
+for bad in ({"type": "user", "message": "text"}, {"type": "assistant", "message": "text", "kind": "tool_use"},
+            {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Bash", "input": "text"}]}}):
+    session("bad", r, bad)
+path = f"{home}/.codex/sessions/2026/11/23/bad.jsonl"
+line(path, {"type": "session_meta", "payload": "user"})
+line(path, {"type": "event_msg", "payload": {"type": "item_completed", "item": ["UserMessage"]}})
+'
+  run owner_time snapshot
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"skipped 5 bad transcript records"* ]]
+  jq -e '.prompts_through' "$T/home/.local/state/revamp/owner-time-meta.json"
+}
+
+@test "owner-time: an edit through a symlink into a tooling repo is tooling" {
+  owner_time_fixture
+  mkdir -p "$T/home/.claude" "$T/apps/tooling/dotfiles/skills"
+  ln -s "$T/apps/tooling/dotfiles/skills" "$T/home/.claude/skills"
+  owner '
+user("s", f"{home}/notes", at("2026-11-30", "09:00"), "x")
+tool("s", f"{home}/notes", "Edit", {"file_path": "~/.claude/skills/a.md"})
+'
+  run owner_time snapshot
+  [ "$(prompt_classes)" = " 1 tooling " ]
 }
 
 # ------------------------------------------------- upkeep-report (bin/, #1627)
@@ -5665,6 +5792,7 @@ restore_rehearsal_age_days|S23|days|down|30' run_metrics --dry-run
   [[ "$output" != *"not sent: agentbrew telemetry consent is not yes"* ]]
   [ -s "$M/events.jsonl" ]
   [ ! -e "$FIX/curl.body" ]; [ ! -e "$M/last-sync" ]
+  [ ! -e "$T/home/.local/state/revamp/owner-time-meta.json" ] # no owner-time snapshot either
 }
 
 @test "metrics: an unreadable consent file is not sent" {
@@ -5672,6 +5800,7 @@ restore_rehearsal_age_days|S23|days|down|30' run_metrics --dry-run
   rm "$M/logs/telemetry.json"
   run_metrics
   [ "$status" -eq 0 ]; [[ "$output" == *"not sent"* ]]; [ ! -e "$FIX/curl.body" ]
+  [ -e "$T/home/.local/state/revamp/owner-time-meta.json" ] # a real run snapshots first
 }
 
 @test "metrics: an org sink policy (corporate machine) is never sent to PostHog" {

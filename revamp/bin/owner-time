@@ -32,6 +32,7 @@ APP_STORE = STATE / "owner-app-time.tsv"
 PROMPT_STORE = STATE / "owner-typed-prompts.tsv"
 META = STATE / "owner-time-meta.json"
 KNOWLEDGE = HOME / "Library/Application Support/Knowledge/knowledgeC.db"
+ROLLOUT = Path(os.environ.get("REVAMP_ROLLOUT") or Path(__file__).resolve().parent.parent / "data/rollout.tsv")
 APPS = (
     "com.stablyai.orca",
     "com.anthropic.claudefordesktop",
@@ -53,6 +54,7 @@ ESTIMATE_FROM = utc_day("2026-11-09")
 APP_FROM = utc_day("2026-11-23")
 OVERLAP = (APP_FROM, APP_FROM + WEEK)
 RATIO_LIMIT = 0.30
+HOLE_LIMIT = DAY  # a baseline week missing more app time than this has no number
 APP_SLACK = 120  # a prompt may fall this far outside an app span
 JOIN_GAP = 900  # prompts this close are one stretch of prompt time
 
@@ -108,7 +110,8 @@ def resolve(path, cwd):
 
 
 def tooling_file(path, cwd):
-    full = resolve(path, cwd)
+    # ~/.claude/skills and ~/.config/agentbrew can link into a tooling repo.
+    full = os.path.realpath(resolve(path, cwd))
     hit = TOOLING.search(full)
     if not hit:
         return False
@@ -158,6 +161,10 @@ def tooling_command(command, cwd):
 
 # ---------------------------------------------------------------- transcripts
 
+# A record of an unexpected shape is skipped and counted. Unlike an unreadable
+# file, it does not hold back prompts_through.
+BAD_RECORD = (AttributeError, TypeError, KeyError, ValueError)
+
 # Transcripts run to many gigabytes: parse only the lines that can matter.
 def claude_line(line):
     return '"tool_use"' in line or "queued_command" in line or ('"user"' in line and '"tool_result"' not in line)
@@ -179,7 +186,7 @@ def records(path, problems, wanted):
                     continue
                 try:
                     record = json.loads(line)
-                except ValueError:
+                except (ValueError, RecursionError):
                     continue
                 if isinstance(record, dict):
                     yield record
@@ -244,10 +251,10 @@ def claude_prompt(record):
     kind = origin.get("kind") if isinstance(origin, dict) else None
     keep = not flagged and meta in (None, "human", "sdk") and kind in (None, "human") \
         and (meta == "human" or typed(text))
-    return [i for i in ids if i], when, keep
+    return [i for i in ids if i and isinstance(i, str)], when, keep
 
 
-def claude_prompts(problems):
+def claude_prompts(problems, bad):
     """{time: tooling} for the typed prompts of every Claude Code session."""
     root = HOME / ".claude/projects"
     sessions = {}
@@ -265,26 +272,29 @@ def claude_prompts(problems):
             if tooling and not is_main:
                 continue
             for record in records(path, problems, claude_line):
-                cwd = record.get("cwd") or ""
-                if is_main:
-                    if worker is None and cwd:
-                        worker = bool(WORKER.search(cwd))
-                    found = claude_prompt(record)
-                    if found:
-                        mine.append(found)
-                        if first is None:
-                            first = found if worker else False
-                if record.get("type") != "assistant" or tooling:
-                    continue
-                for block in (record.get("message") or {}).get("content") or []:
-                    if not isinstance(block, dict) or block.get("type") != "tool_use":
+                try:
+                    cwd = record.get("cwd") or ""
+                    if is_main:
+                        if worker is None and cwd:
+                            worker = bool(WORKER.search(cwd))
+                        found = claude_prompt(record)
+                        if found:
+                            mine.append(found)
+                            if first is None:
+                                first = found if worker else False
+                    if record.get("type") != "assistant" or tooling:
                         continue
-                    given = block.get("input") or {}
-                    target = given.get("file_path") or given.get("notebook_path")
-                    if block.get("name") in ("Edit", "Write", "MultiEdit", "NotebookEdit") and target:
-                        tooling = tooling or tooling_file(target, cwd)
-                    elif block.get("name") == "Bash":
-                        tooling = tooling or tooling_command(given.get("command") or "", cwd)
+                    for block in (record.get("message") or {}).get("content") or []:
+                        if not isinstance(block, dict) or block.get("type") != "tool_use":
+                            continue
+                        given = block.get("input") or {}
+                        target = given.get("file_path") or given.get("notebook_path")
+                        if block.get("name") in ("Edit", "Write", "MultiEdit", "NotebookEdit") and target:
+                            tooling = tooling or tooling_file(target, cwd)
+                        elif block.get("name") == "Bash":
+                            tooling = tooling or tooling_command(given.get("command") or "", cwd)
+                except BAD_RECORD:
+                    bad.append(1)
         if first:
             skipped.update(first[0])
         for ids, when, keep in mine:
@@ -322,33 +332,36 @@ def codex_calls(payload, cwd):
     return [], []
 
 
-def codex_prompts(problems):
+def codex_prompts(problems, bad):
     """{time: tooling}. Subagent threads add to their session's evidence only."""
     tooling, prompts, workers = {}, [], {}
     for path in jsonl_files(HOME / ".codex/sessions", problems):
         session, main, cwd = str(path), True, ""
         items, plain = [], []
         for record in records(path, problems, codex_line):
-            payload = record.get("payload") or {}
-            if record.get("type") == "session_meta":
-                session = payload.get("session_id") or payload.get("id") or session
-                main = payload.get("thread_source") in (None, "user")
-                cwd = payload.get("cwd") or ""
-                continue
-            commands, paths = codex_calls(payload, cwd)
-            if not tooling.get(session):
-                tooling[session] = any(tooling_command(c, w) for c, w in commands) \
-                    or any(tooling_file(p, cwd) for p in paths)
-            when = epoch(record.get("timestamp"))
-            if not main or when is None:
-                continue
-            item = payload.get("item") or {}
-            if payload.get("type") == "item_completed" and item.get("type") == "UserMessage":
-                items.append((when, prompt_text(item.get("content")) or ""))
-            elif payload.get("type") == "message" and payload.get("role") == "user":
-                text = prompt_text(payload.get("content")) or ""
-                if not text.startswith(CODEX_INJECTED):
-                    plain.append((when, text))
+            try:
+                payload = record.get("payload") or {}
+                if record.get("type") == "session_meta":
+                    session = str(payload.get("session_id") or payload.get("id") or session)
+                    main = payload.get("thread_source") in (None, "user")
+                    cwd = payload.get("cwd") or ""
+                    continue
+                commands, paths = codex_calls(payload, cwd)
+                if not tooling.get(session):
+                    tooling[session] = any(tooling_command(c, w) for c, w in commands) \
+                        or any(tooling_file(p, cwd) for p in paths)
+                when = epoch(record.get("timestamp"))
+                if not main or when is None:
+                    continue
+                item = payload.get("item") or {}
+                if payload.get("type") == "item_completed" and item.get("type") == "UserMessage":
+                    items.append((when, prompt_text(item.get("content")) or ""))
+                elif payload.get("type") == "message" and payload.get("role") == "user":
+                    text = prompt_text(payload.get("content")) or ""
+                    if not text.startswith(CODEX_INJECTED):
+                        plain.append((when, text))
+            except BAD_RECORD:
+                bad.append(1)
         mine = items or plain
         if mine and WORKER.search(cwd) and session not in workers:
             workers[session] = mine[0][0]
@@ -446,12 +459,16 @@ def snapshot():
         write_private(APP_STORE, "start\tend\tapp\n"
                       + "".join(f"{s}\t{e}\t{a}\n" for (s, a), e in sorted(saved_apps.items())))
         meta["app_through"] = NOW
+        # The first moment app usage is known from: the store's oldest row or
+        # the oldest saved one. Before it, app time is missing.
+        first_known = [meta.get("app_since"), oldest, min((s for s, _ in saved_apps), default=None)]
+        meta["app_since"] = min(t for t in first_known if t is not None)
     except SourceError as error:
         failed.append(str(error))
 
-    problems = []
-    found = claude_prompts(problems)
-    for when, tooling in codex_prompts(problems).items():
+    problems, bad = [], []
+    found = claude_prompts(problems, bad)
+    for when, tooling in codex_prompts(problems, bad).items():
         found[when] = tooling or found.get(when, False)
     for when, tooling in found.items():
         added_prompts += when not in saved_prompts
@@ -466,6 +483,8 @@ def snapshot():
 
     write_private(META, json.dumps(meta) + "\n")
     print(f"owner-time: added {added_apps} app rows and {added_prompts} prompt rows")
+    if bad:
+        print(f"owner-time: skipped {len(bad)} bad transcript records", file=sys.stderr)
     for reason in failed:
         print(f"owner-time: {reason}", file=sys.stderr)
     return 2 if failed else 0
@@ -499,37 +518,64 @@ def measured_minutes(start, spans, prompts):
     return sum(m * (sum(s) / len(s) if s else sum(week) / len(week)) for m, s in zip(days, shares))
 
 
-def prompt_minutes(start, prompts):
-    """Tooling prompts at most 15 minutes apart, joined."""
+def prompt_minutes(low, high, prompts):
+    """Tooling prompts from low up to high, joined when at most 15 minutes apart."""
     total, last = 0.0, None
-    for when in sorted(t for t, c in prompts if c and start <= t < start + WEEK):
+    for when in sorted(t for t, c in prompts if c and low <= t < high):
         if last is not None and when - last <= JOIN_GAP:
             total += when - last
         last = when
     return total / 60
 
 
+def rule_change():
+    """The day locked in rollout.tsv, or None: no week is a baseline week then."""
+    day = dict(read_rows(ROLLOUT, "change\tdate")).get("first_rule_change")
+    try:
+        return utc_day(day) if day else None
+    except ValueError:
+        raise SourceError(f"{ROLLOUT.name} has no valid first_rule_change date")
+
+
 def week_minutes():
     meta = read_meta()
-    spans = merged((s, e) for (s, _), e in app_rows().items() if e > s)
+    saved = app_rows()
+    spans = merged((s, e) for (s, _), e in saved.items() if e > s)
     prompts = sorted(prompt_rows().items())
     if not prompts:
         return []
     prompts_through = meta.get("prompts_through") or 0
     app_through = meta.get("app_through") or 0
+    since = meta.get("app_since") or min((s for s, _ in saved), default=None)
+    lead = [[APP_FROM, since]] if since and since > APP_FROM else []
+    holes = merged(lead + meta.get("holes", []))
+    cutoff = rule_change()
+    # The ratio comes from covered time only. Prompts are not filtered by app
+    # span: the November weeks cannot be, and both sides must be the same kind.
+    covered = [(t, c) for t, c in prompts if not any(a <= t < b for a, b in holes)]
 
-    def measured(start):
-        end = start + WEEK
-        if min(prompts_through, app_through) < end or any(a < end and b > start for a, b in meta.get("holes", [])):
+    def app_minutes(start):
+        if min(prompts_through, app_through) < start + WEEK:
             return None
         return measured_minutes(start, spans, prompts)
 
-    pairs = [(measured(w), prompt_minutes(w, prompts)) for w in OVERLAP]
+    pairs = [(app_minutes(w), prompt_minutes(w, w + WEEK, covered)) for w in OVERLAP]
     ratio = None
     if all(app and typed_time for app, typed_time in pairs):
         each = [app / typed_time for app, typed_time in pairs]
         if max(each) / min(each) - 1 <= RATIO_LIMIT:
             ratio = sum(a for a, _ in pairs) / sum(p for _, p in pairs)
+
+    def app_week(start):
+        """(minutes, source) of a week from APP_FROM on."""
+        lost = [(max(a, start), min(b, start + WEEK)) for a, b in holes if a < start + WEEK and b > start]
+        part = app_minutes(start)
+        if not lost:
+            return part, "measured"
+        baseline = cutoff is not None and start + WEEK <= cutoff
+        if not baseline or part is None or not ratio or sum(b - a for a, b in lost) > HOLE_LIMIT:
+            return None, None
+        return part + sum(prompt_minutes(a, b, prompts) for a, b in lost) * ratio, "estimate"
 
     first = int(prompts[0][0] // DAY * DAY)
     first -= datetime.fromtimestamp(first, timezone.utc).weekday() * DAY
@@ -537,10 +583,10 @@ def week_minutes():
     for start in range(min(first, ESTIMATE_FROM), int(NOW) - WEEK + 1, WEEK):
         minutes, source = None, None
         if start >= APP_FROM:
-            minutes, source = measured(start), "measured"
+            minutes, source = app_week(start)
         elif (start >= ESTIMATE_FROM and ratio and prompts_through >= start + WEEK
               and any(start <= t < start + WEEK for t, _ in prompts)):
-            minutes, source = prompt_minutes(start, prompts) * ratio, "estimate"
+            minutes, source = prompt_minutes(start, start + WEEK, prompts) * ratio, "estimate"
         day = datetime.fromtimestamp(start, timezone.utc)
         year, number, _ = day.isocalendar()
         out.append({"week": f"{year}-W{number:02d}", "start": day.strftime("%Y-%m-%d"),

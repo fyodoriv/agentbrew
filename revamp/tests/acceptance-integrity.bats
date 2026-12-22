@@ -406,10 +406,16 @@ done
 EOF
 }
 
-# agentbrew: memory doctor.
-stub_agentbrew() {
+# agentbrew: sync (the X07 writer) and memory doctor.
+stub_agentbrew() { # sync mode: good | fail | empty | clobber | rule-only
+  echo "${1:-good}" >"$T/agentbrew-mode"
   stub agentbrew <<'EOF'
 case "$1" in
+  sync) m="$(cat "$FIX/agentbrew-mode")"
+    case "$m" in fail) exit 1 ;; empty) exit 0 ;; clobber) : >"$HOME/.claude/CLAUDE.md" ;; esac
+    cat "$HOME/.config/agentbrew/shared-rules.md" >>"$HOME/.claude/CLAUDE.md"
+    [ "$m" = rule-only ] && exit 0
+    mkdir -p "$HOME/.claude/commands"; cp "$HOME/.config/agentbrew/commands/revamp-fixture.md" "$HOME/.claude/commands/" ;;
   memory) [ -z "$MEMDOC_FAIL" ] ;;
   *) exit 1 ;;
 esac
@@ -2125,29 +2131,29 @@ skills_fixture() {
 
 # --------------------------------------------- S12 replacement behavior (X07)
 
-own_writer() { # the test that holds the recorded rules and commands text
-  commit_files "$T/apps/tooling/agentbrew" src/sync/native-text.test.ts
-}
 
 x07_merged() {
   set_upstream X07=https://github.com/dyoshikawa/rulesync/pull/9
   echo "https://github.com/dyoshikawa/rulesync/pull/9 MERGED feat: --strict flag fails on a skipped target" >"$T/pr-states"; stub_gh
 }
 
-@test "S12 replacement behavior: our own writer with its recorded-output test passes" {
-  x07_merged; own_writer
+@test "S12 replacement behavior: our own sync writes the rule and the command and keeps the hand edit" {
+  x07_merged; stub_agentbrew good
   run story_S12
   [ "$status" -eq 0 ]
 }
 
-@test "S12 replacement behavior: no recorded-output test is red even with the wrappers gone" {
+@test "S12 replacement behavior: a sync that fails, writes nothing or drops the hand edit is red" {
   x07_merged
-  run story_S12
-  [ "$status" -eq 1 ]; [[ "$output" == *"recorded rules and commands"* ]]
+  for case in "fail:sync failed" "empty:wrote no rule" "rule-only:wrote no command" "clobber:dropped a hand edit"; do
+    stub_agentbrew "${case%%:*}"
+    run story_S12
+    [ "$status" -eq 1 ]; [[ "$output" == *"${case#*:}"* ]]
+  done
 }
 
 @test "S12 replacement behavior: a tracked renderer or commands wrapper is red" {
-  x07_merged; own_writer
+  x07_merged; stub_agentbrew good
   for f in rulesync-render.ts commands-delegate.ts; do
     commit_files "$T/apps/tooling/agentbrew" "src/sync/$f"
     run story_S12
@@ -2158,7 +2164,7 @@ x07_merged() {
 }
 
 @test "S12 replacement behavior: a tracked rules wrapper keeps X07 red" {
-  x07_merged; own_writer; commit_files "$T/apps/tooling/agentbrew" src/sync/rules-delegate.ts
+  x07_merged; stub_agentbrew good; commit_files "$T/apps/tooling/agentbrew" src/sync/rules-delegate.ts
   run story_S12
   [ "$status" -eq 1 ]
 }
@@ -2984,7 +2990,7 @@ four_prs() { # state for X07 X08 X14 X26, each in its expected upstream repo and
 }
 
 contrib_good() { # the behavior each of the four contributions was for works
-  mac_good; own_writer; stub_agentbrew; mms_fixture good
+  mac_good; stub_agentbrew; mms_fixture good
 }
 
 @test "S17 contribution lifecycle: the real replace list tracks all four M14 contributions" {
@@ -3037,8 +3043,8 @@ x07_open() { # createdAt of an open X07 PR in the expected upstream repo
   echo "$R7 $1" >"$T/pr-created"; stub_gh
 }
 
-x07_fallback() { # good: the recorded-output test is tracked; fail: the renderer came back
-  own_writer
+x07_fallback() { # good: our own sync works; fail: the renderer came back
+  stub_agentbrew good
   [ "$1" = good ] || commit_files "$T/apps/tooling/agentbrew" src/sync/rulesync-render.ts
 }
 
@@ -3480,13 +3486,13 @@ declined_x14() { # [mas_script mode]: X14 declined as the real data has it
   [ "$status" -eq 1 ]; [[ "$output" == *"still tracked"* ]]
 }
 
-@test "retirement behavior: our own writer with no recorded-output test fails the X07 fallback" {
-  four_prs CLOSED MERGED MERGED MERGED; set_upstream X07=$R7
+@test "retirement behavior: our own sync that writes no command fails the X07 fallback" {
+  four_prs CLOSED MERGED MERGED MERGED; stub_agentbrew rule-only; set_upstream X07=$R7
   run row_eval X07
-  [ "$status" -eq 1 ]; [[ "$output" == *"recorded rules and commands"* ]]
+  [ "$status" -eq 1 ]; [[ "$output" == *"wrote no command"* ]]
 }
 
-@test "retirement behavior: our own writer with its test is done by fallback" {
+@test "retirement behavior: our own sync that works is done by fallback" {
   four_prs CLOSED MERGED MERGED MERGED; x07_fallback good; set_upstream X07=$R7
   run row_eval X07
   [ "$status" -eq 0 ]; [[ "$output" == *"done by fallback"* ]]
@@ -4338,14 +4344,14 @@ EOF
   [ "$status" -eq 1 ]; [[ "$output" == *"no issue labelled plan"* ]]
 }
 
-@test "provenance: story behavior: S12 with no recorded-output test is red" {
-  x07_merged
+@test "provenance: story behavior: S12 with a sync that writes the rule but no command is red" {
+  x07_merged; stub_agentbrew rule-only
   run story_S12
-  [ "$status" -eq 1 ]; [[ "$output" == *"recorded rules and commands"* ]]
+  [ "$status" -eq 1 ]; [[ "$output" == *"wrote no command"* ]]
 }
 
-@test "provenance: story behavior: S12 with the recorded-output test tracked passes" {
-  x07_merged; own_writer
+@test "provenance: story behavior: S12 with a rule and a command written passes" {
+  x07_merged; stub_agentbrew good
   run story_S12
   [ "$status" -eq 0 ]
 }

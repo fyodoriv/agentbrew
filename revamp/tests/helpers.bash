@@ -80,6 +80,7 @@ PILOT_RESULTS="${REVAMP_PILOT_RESULTS:-$DATA_DIR/pilot-results.tsv}"
 read -r -a MAS_EXCLUDED_IDS <<<"${REVAMP_MAS_EXCLUDED_IDS:-497799835 310633997}"
 DEFAULTS_JSON="${REVAMP_DEFAULTS_JSON:-$DOTFILES/data/macos-defaults.json}"
 # Entry points the checks call. Each one is built by the milestone named in STORIES.md.
+OWN_SYNC="${REVAMP_OWN_SYNC:-agentbrew sync --only rules,commands}"
 DOCTOR_CMD="${REVAMP_DOCTOR_CMD:-$DOTFILES/bin/dotfiles-doctor --module chezmoi --json}"
 DEFAULTS_REAPPLY="${REVAMP_DEFAULTS_REAPPLY:-$DOTFILES/bin/dotfiles-defaults-reapply}"
 # Folder tiles bin/setup-dock puts in the Dock today; X13 must keep them.
@@ -719,13 +720,24 @@ check_issue_body_lint() {
   done
 }
 
-# -- X07: agentbrew writes rules and commands itself; a tracked test holds the exact text.
+# -- X07: agentbrew writes a rule and a command itself; hand edits stay.
 check_own_writer() {
-  local rc
+  local t m
   gone "$AGENTBREW" src/sync/rulesync-render.ts || return
   gone "$AGENTBREW" src/sync/commands-delegate.ts || return
-  tracked "$AGENTBREW" src/sync/native-text.test.ts; rc=$?
-  case "$rc" in 0) ;; 1) red "no test holds the recorded rules and commands text" ;; *) incomplete "cannot read the agentbrew file list" ;; esac
+  t="$(scratch)" || return; m="$RANDOM$RANDOM"
+  mkdir -p "$t/.config/agentbrew/commands" "$t/.claude"
+  printf 'rule-%s\n' "$m" >"$t/.config/agentbrew/shared-rules.md"
+  printf 'command-%s\n' "$m" >"$t/.config/agentbrew/commands/revamp-fixture.md"
+  printf 'catalogVersion: fixture\nsources: []\nmcpServers: []\nagents:\n  - name: claude-code\n    detected: true\n    skillsDir: ~/.claude/skills\n' \
+    >"$t/.config/agentbrew/state.yaml"
+  printf 'hand edit\n' >"$t/.claude/CLAUDE.md"
+  # shellcheck disable=SC2086  # the entry point carries arguments
+  (cd "$t" && env -u AGENTBREW_DIR HOME="$t" AGENTBREW_EVENTS=0 $OWN_SYNC >/dev/null 2>&1) \
+    || { red "agentbrew sync failed on a one-rule, one-command fixture"; return; }
+  grep -qs "rule-$m" "$t/.claude/CLAUDE.md" || { red "agentbrew wrote no rule"; return; }
+  grep -qxF 'hand edit' "$t/.claude/CLAUDE.md" || { red "agentbrew dropped a hand edit"; return; }
+  grep -qsxF "command-$m" "$t/.claude/commands/revamp-fixture.md" || { red "agentbrew wrote no command"; return; }
 }
 
 # -- X08: LaunchAgent handover. data/launchd-label-map.tsv:
@@ -2090,7 +2102,7 @@ story_S11() {
   aider_reads_agents_md "$HOME_DIR/.aider.conf.yml" || { red "$HOME_DIR/.aider.conf.yml has no read: entry for AGENTS.md"; return; }
 }
 
-story_S12() { rows_story "Rulesync render-only (X07)" X07; }
+story_S12() { rows_story "Own rules and commands writer (X07)" X07; }
 
 story_S13() { rows_story "stock Mac tools" X01 X08 X10 X13 X14 X17 X18 X19; }
 

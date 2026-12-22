@@ -48,8 +48,8 @@ Detailed table is in [`docs/repo-map.md` § "Data Flow"](docs/repo-map.md#data-f
 | Source | Engine | Target | Carve-outs vs delegated |
 |---|---|---|---|
 | `state.yaml` `mcpServers` | `mcp-sync.ts` | Native and delegated MCP configs | `AGENTBREW_ONLY_MCP_AGENTS` stay native; `MCP_INTERSECTION_AGENTS` flow through `mcpm` (matrix: `src/sync/mcp-sync-carveout-matrix.test.ts`) |
-| `shared-rules.md` | `rules-sync.ts` | Native writer; text from Rulesync for some agents | `RULE_TARGETS` in `rulesync-render.ts` (matrix: `src/sync/rules-sync-carveout-matrix.test.ts`) |
-| `commands/*.md` | `command-sync.ts` | Native writer; text from Rulesync for some agents | `COMMAND_TARGETS` in `rulesync-render.ts` |
+| `shared-rules.md` | `rules-sync.ts` | Native writer; Rulesync checks the text for some agents | `RULE_TARGETS` in `rulesync-render.ts` (matrix: `src/sync/rules-sync-carveout-matrix.test.ts`) |
+| `commands/*.md` | `command-sync.ts` | Native writer; Rulesync checks the text for some agents | `COMMAND_TARGETS` in `rulesync-render.ts` |
 | installed skill selections + opt-in source dirs | `skills-sync.ts` | symlinks into `~/.*/skills/*` | agents with `readsFrom` skip duplicate |
 
 **Always-fresh managed skills.** Plain `agentbrew sync` (via `src/sync/soft-update.ts` + `refreshInstalledSkills` in `src/sync-runner.ts`) refetches stale caches and re-copies installed skills for agentbrew-managed sources only (`origin: catalog`, `team:<label>`, `global`). User/project/agentfile sources refresh on `agentbrew sync --pull` only. Built-in `skill-plugins/dev/` is read directly from the agentbrew checkout — no cache step.
@@ -113,7 +113,7 @@ row names a file that does not exist.
 | MCP Registry (`registry.modelcontextprotocol.io`) | `src/adapters/mcp-registry.ts` | adapter |
 | skills CLI (`npx skills`) | `src/update.ts` | direct: two read-and-update calls in one function; the delegation layer is `npx` itself |
 | mcpm.sh | `src/sync/mcp-delegate.ts` | direct: the `*-delegate.ts` module is the boundary for this tool |
-| Rulesync | `src/sync/rulesync-render.ts` | direct: one module owns the subprocess; the native text is the fallback |
+| Rulesync | `src/sync/rulesync-render.ts` | direct: one module owns the subprocess; it only checks the native text |
 | GitHub CLI (`gh`) | `src/integrations/gh-issues.ts` | direct: one integration module owns every call |
 | Ollama | `src/mcp/opencode-bootstrap.ts`, `src/mcp/ollama-app-owner.ts` | direct: optional local-model bootstrap; it defers to the Ollama app's login item when present |
 | git | `src/core/git-retry.ts`, `src/mcp/mcp-git.ts` | direct: a system tool, wrapped for retries only |

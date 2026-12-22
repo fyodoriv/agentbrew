@@ -86,14 +86,7 @@ beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
 
-// Slice 4 of delegate-commands-to-ai-rules: deleted the
-// `describe("stripFrontmatter", ...)`
-// blocks here, plus the SAMPLE_COMMAND / NO_FRONTMATTER fixtures they
-// consumed. They were duplicates of the canonical tests in
-// `src/core/transforms.test.ts` which assert the same functions. The
-// duplication was a slice-2-era convenience. These tests added
-// no signal beyond what transforms.test.ts already covers for
-// `stripFrontmatter`.
+// `stripFrontmatter` has its tests in `src/core/transforms.test.ts`.
 
 describe("syncCommands", () => {
   it("warns when commands directory does not exist", async () => {
@@ -341,7 +334,7 @@ describe("syncCommands", () => {
   });
 
   it("creates a missing commands dir when the agent's config folder exists, then deploys", async () => {
-    // opencode is not an ai-rules canary, so it deploys through the native path.
+    // opencode has no Rulesync command target, so its text is not checked against Rulesync.
     const opencodeRoot = `${homedir()}/.config/opencode`;
     const opencodeCommands = `${opencodeRoot}/commands`;
     const created = new Set<string>();

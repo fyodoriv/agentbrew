@@ -29,25 +29,51 @@ afterEach(() => {
 });
 
 /** Put a `rulesync` shell script first on PATH; it runs in the render folder with the scratch HOME. */
-function fakeRulesync(script: string): void {
-  writeFileSync(join(bin, "rulesync"), `#!/bin/sh\n${script}\n`);
+function fakeRulesync(script: string, version = "echo 51.0.0"): void {
+  writeFileSync(join(bin, "rulesync"), `#!/bin/sh\nif [ "$1" = --version ]; then ${version}; exit; fi\n${script}\n`);
   chmodSync(join(bin, "rulesync"), 0o755);
   vi.stubEnv("PATH", `${bin}:/usr/bin:/bin`);
 }
 
 describe("renderRules", () => {
-  it("returns the marked body of each target's output, and the native text where Rulesync has no target", () => {
-    fakeRulesync(
-      'mkdir -p "$HOME/.claude" && sed "s/strict/RENDERED/" .rulesync/rules/agentbrew.md >"$HOME/.claude/CLAUDE.md"',
-    );
+  const copyRules = 'mkdir -p "$HOME/.claude" && cp .rulesync/rules/agentbrew.md "$HOME/.claude/CLAUDE.md"';
+
+  it("returns the native text when Rulesync confirms it, also where it has no target", () => {
+    fakeRulesync(copyRules);
     const run = renderRules(["claude-code", "firebender", "augment"], RULES);
     expect(run.failure).toBeUndefined();
     expect(run.content).toEqual(
       new Map([
-        ["claude-code", HEADED.replace("strict", "RENDERED")],
+        ["claude-code", HEADED],
         ["firebender", HEADED],
       ]),
     );
+  });
+
+  it("keeps the native text and names the agent and version when Rulesync changes it", () => {
+    fakeRulesync(
+      'mkdir -p "$HOME/.claude" && sed "s/strict/CHANGED/" .rulesync/rules/agentbrew.md >"$HOME/.claude/CLAUDE.md"',
+      "echo 53.0.0",
+    );
+    const run = renderRules(["claude-code"], RULES);
+    expect(run.content.get("claude-code")).toBe(HEADED);
+    expect(run.failure).toBe("rulesync 53.0.0 changed the text for claude-code");
+  });
+
+  it.each([
+    ["older", "echo 50.9.9", "rulesync 50.9.9 is older than 51.0.0"],
+    ["unreadable", "echo nightly", "cannot read the rulesync version"],
+  ])("does not generate with an %s version", (_case, version, reason) => {
+    fakeRulesync(`touch "${bin}/ran"`, version);
+    expect(renderRules(["claude-code"], RULES).failure).toBe(reason);
+    expect(existsSync(join(bin, "ran"))).toBe(false);
+  });
+
+  it("stops Rulesync at the time limit", () => {
+    fakeRulesync("exec sleep 30");
+    const run = renderRules(["claude-code"], RULES, { timeoutMs: 2_000 });
+    expect(run.content.get("claude-code")).toBe(HEADED);
+    expect(run.failure).toBe("rulesync ran past its time limit");
   });
 
   it("gives Rulesync a scratch HOME and no redirecting variables", () => {
@@ -61,7 +87,7 @@ describe("renderRules", () => {
   it.each([
     ["is not installed", () => vi.stubEnv("PATH", bin), "rulesync is not installed"],
     ["exits non-zero", () => fakeRulesync("exit 3"), "Command failed"],
-    ["writes nothing", () => fakeRulesync("exit 0"), "rulesync wrote no .claude/CLAUDE.md"],
+    ["writes nothing", () => fakeRulesync("exit 0"), "rulesync 51.0.0 wrote no .claude/CLAUDE.md"],
   ])("returns the native text and the reason when Rulesync %s", (_case, arrange, reason) => {
     arrange();
     const run = renderRules(["claude-code"], RULES);
@@ -77,7 +103,7 @@ describe("renderRules", () => {
 });
 
 describe("renderCommands", () => {
-  it("keeps CRLF line endings that Rulesync turns into LF", () => {
+  it("counts CRLF and LF as equal and keeps the source endings", () => {
     fakeRulesync(
       'mkdir -p "$HOME/.claude/commands" && tr -d "\\r" <.rulesync/commands/crlf.md >"$HOME/.claude/commands/crlf.md"',
     );
@@ -99,7 +125,7 @@ describe("renderCommands", () => {
 });
 
 describe.skipIf(!hasRulesync)("real rulesync", { timeout: 60_000 }, () => {
-  it("renders rules and commands byte for byte", () => {
+  it("confirms the native rules and commands", () => {
     const agents = ["claude-code", "codex", "gemini-cli", "amp", "cline", "copilot", "goose", "kilo", "roo-code"];
     const rules = renderRules(agents, RULES);
     expect(rules.failure).toBeUndefined();

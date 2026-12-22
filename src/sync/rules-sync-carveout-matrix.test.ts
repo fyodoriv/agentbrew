@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { AGENT_DEFINITIONS, type AgentConfig } from "../types.js";
-import { RULE_TARGETS } from "./rulesync-render.js";
+import { COMMAND_TARGETS, RULE_TARGETS } from "./rulesync-render.js";
 
 /**
  * Per-agent matrix for rules sync: which agents get their own rendered content
@@ -118,5 +118,24 @@ describe("Rules rendered matrix", () => {
 
   it("RENDERED_MATRIX matches RULE_TARGETS", () => {
     expect(Object.keys(RULE_TARGETS).sort()).toEqual(RENDERED_MATRIX.map((row) => row.name).sort());
+  });
+
+  it("maps each agent to its Rulesync target name", () => {
+    const names = Object.entries(RULE_TARGETS).map(([agent, t]) => [agent, t?.target ?? null]);
+    expect(Object.fromEntries(names)).toEqual({
+      "claude-code": "claudecode",
+      codex: "codexcli",
+      "gemini-cli": "antigravity-cli",
+      amp: "amp",
+      cline: "cline",
+      copilot: "copilot",
+      firebender: null,
+      goose: "goose",
+      kilo: "kilo",
+      "roo-code": "roo",
+    });
+    expect(Object.entries(COMMAND_TARGETS).map(([agent, t]) => [agent, t.target])).toEqual([
+      ["claude-code", "claudecode"],
+    ]);
   });
 });

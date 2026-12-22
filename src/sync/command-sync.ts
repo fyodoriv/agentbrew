@@ -694,7 +694,7 @@ export function getAllSourceCommands(): Array<{ filename: string; content: strin
   return getCommandSourceInventory().map(({ filename, content, builtinName }) => ({ filename, content, builtinName }));
 }
 
-/** Renderer content for the targets; logs one line when Rulesync did not render it. */
+/** Content for the Rulesync targets; logs one line when Rulesync did not confirm it. */
 function renderForTargets(
   targets: ReadonlyArray<{ agentName: string }>,
   sources: SourceFile[],
@@ -702,7 +702,7 @@ function renderForTargets(
 ) {
   const agentNames = targets.map((target) => target.agentName);
   const { content, failure } = renderCommands(agentNames, sources);
-  if (failure && !out.quiet) out.log.warn(`Rulesync did not render the commands (${failure}); used the native writer.`);
+  if (failure && !out.quiet) out.log.warn(`Rulesync did not confirm the commands (${failure}); wrote the source text.`);
   return content;
 }
 

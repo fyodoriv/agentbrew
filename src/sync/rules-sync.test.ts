@@ -751,7 +751,7 @@ describe("syncRules — rendered content", () => {
     }
   });
 
-  it("warns once with the reason when Rulesync did not render", async () => {
+  it("warns once with the reason when Rulesync did not confirm", async () => {
     mockLoadState.mockReturnValue({
       agents: [],
       sources: [],
@@ -770,7 +770,7 @@ describe("syncRules — rendered content", () => {
     await syncRules();
 
     const warnings = (console.error as ReturnType<typeof vi.fn>).mock.calls.flat().join(" ");
-    expect(warnings.match(/Rulesync did not render the rules/g)).toHaveLength(1);
+    expect(warnings.match(/Rulesync did not confirm the rules/g)).toHaveLength(1);
     expect(warnings).toContain("rulesync is not installed");
   });
 });
@@ -810,9 +810,8 @@ describe("rules deduplication — shared paths", () => {
 // like `opencode` and `kiro`) must be silently dropped, and agents with one
 // (e.g. `claude-code`, `augment`) must pass through. A flipped filter would
 // either write to every agent (noise) or skip everyone (silent breakage).
-// See TASKS.md `sync-unsupported-agent-coverage-extended`. Slice 3c of
-// `delegate-rules-to-ai-rules` added rulesFile to copilot (and 6 other
-// "free-capability gain" agents), so copilot is no longer a valid
+// See TASKS.md `sync-unsupported-agent-coverage-extended`. Copilot and
+// other agents have a rulesFile, so copilot is no longer a valid
 // exclusion example; `opencode` (MCP+commands only) remains.
 describe("getRulesTargets — unsupported-agent skip coverage", () => {
   it("excludes agents without a rulesFile, keeps the ones that have one", () => {

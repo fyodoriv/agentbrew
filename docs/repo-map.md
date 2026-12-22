@@ -91,12 +91,12 @@ state.yaml (mcpServers)          →  mcp-sync.ts                  →  Native M
                                                                       Post-sync endpoint and mcpm cleanup also use
                                                                       managedMcpServers and honor `--no-prune`.
 shared-rules.md                  →  rules-sync.ts                →  Managed section written by agentbrew. Agents in
-                                                                      `RULE_TARGETS` (rulesync-render.ts) get text from
-                                                                      `rulesync generate`, or the same text natively when it
-                                                                      is missing or has no target. Status checks the same writer.
-~/.config/agentbrew/commands/    →  command-sync.ts              →  Written by agentbrew. Claude Code's text comes from
-                                                                      `rulesync generate` (rulesync-render.ts), with the
-                                                                      source text as the fallback; other agents get the source.
+                                                                      `RULE_TARGETS` (rulesync-render.ts) are also checked
+                                                                      against `rulesync generate`; the written text is always
+                                                                      native. Status checks the same writer.
+~/.config/agentbrew/commands/    →  command-sync.ts              →  Source text written by agentbrew. Claude Code's text is
+                                                                      also checked against `rulesync generate`
+                                                                      (rulesync-render.ts).
 installed skills + opt-in dirs  →  skills-sync.ts               →  ~/.*/skills/* (symlinks — agents with readsFrom are skipped)
 ~/.config/agentbrew/agents/      →  agents-sync.ts               →  ~/.claude/agents/*.md, ~/.codex/agents/*.md, etc.
 templates/AGENTS.md              →  instructions-sync.ts         →  ~/.claude/CLAUDE.md, ~/.augment/guidelines.md, etc.

@@ -416,7 +416,7 @@ export async function syncRules(options?: SyncOptions, ctx?: Partial<Context>): 
   // served per session by `agentbrew plugin rules` (#208 step 7).
   const diffs = computeRulesDiff(deployRules, targetInputs, rendered);
 
-  if (!quiet && failure) log.warn(`Rulesync did not render the rules (${failure}); used the native writer.`);
+  if (!quiet && failure) log.warn(`Rulesync did not confirm the rules (${failure}); wrote the native text.`);
   if (!quiet) logRulesHeader(log, dryRun);
 
   const sharedManifest = ctx?.manifest !== undefined;

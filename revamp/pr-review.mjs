@@ -9,7 +9,7 @@ import { pathToFileURL } from "node:url";
 
 const footer = "---\n_🤖 Written by an agent, not Fyodor. Ping me if this looks off._";
 const verdicts = ["approve", "changes"];
-const prFields = "number,title,author,headRefOid,headRefName,closingIssuesReferences,comments,files,changedFiles,statusCheckRollup";
+const prFields = "number,title,author,headRefOid,headRefName,isCrossRepository,closingIssuesReferences,comments,files,changedFiles,statusCheckRollup";
 const usage = `Usage: node revamp/pr-review.mjs ready OWNER/REPO NUMBER
        node revamp/pr-review.mjs record OWNER/REPO NUMBER --head SHA --verdict approve|changes
          --reviewer MODEL --findings FILE [--review-id ID]
@@ -26,7 +26,7 @@ export function riskyPatterns(repo, file = join(import.meta.dirname, "data/risky
   return rows.flatMap((row) => {
     const [name, pattern, why] = row.split("\t");
     if (!name || !pattern || !why) throw new Error(`${file} has an incomplete row: ${row}`);
-    return name.toLowerCase() === wanted || name === "*" ? [new RegExp(pattern)] : [];
+    return name.toLowerCase() === wanted || name === "*" ? [new RegExp(pattern, "i")] : [];
   });
 }
 
@@ -81,8 +81,14 @@ function riskAwareReview(pr, { repo, patterns, authors }) {
   return reviewProblem(pr, false, authors);
 }
 
-function taskProblem(pr, repo) {
-  if (pr.title.startsWith("chore: merge train ") && pr.headRefName?.startsWith("train/")) return null;
+// A fork or another author can copy a train's title and branch name, so both must be the owner's own.
+function isTrain(pr, owner) {
+  if (!pr.title.startsWith("chore: merge train ") || !pr.headRefName?.startsWith("train/")) return false;
+  return pr.isCrossRepository === false && pr.author?.login === owner;
+}
+
+function taskProblem(pr, repo, owner) {
+  if (isTrain(pr, owner)) return null;
   const own = `https://github.com/${repo}/issues/`.toLowerCase();
   return (pr.closingIssuesReferences ?? []).some((ref) => ref.url?.toLowerCase().startsWith(own))
     ? null
@@ -101,7 +107,7 @@ export function judge(pr, options) {
   return {
     number: pr.number,
     bot,
-    task: taskProblem(pr, options.repo),
+    task: taskProblem(pr, options.repo, options.authors[0]),
     checks: checkProblem(pr),
     // A bot PR is not counted, so `check` reads no file list for it; `ready` still guards its merge.
     review: bot ? null : riskAwareReview(pr, options),

@@ -54,7 +54,7 @@ beforeEach(() => {
 cd "$(dirname "$0")"
 case "$1 $2" in
 'pr view') if [ -e moved ] && [ -e seen ]; then cat moved; else cat pr; fi; : >seen ;;
-'api --paginate') echo "$*" >>calls; cat apifiles 2>/dev/null || : ;;
+'api --paginate') [ ! -e apifail ] || { echo 'API rate limit exceeded' >&2; exit 1; }; echo "$*" >>calls; cat apifiles 2>/dev/null || : ;;
 'pr comment') cat >comment; echo 'https://github.com/${repo}/pull/42#issuecomment-1' ;;
 *) exit 1 ;;
 esac
@@ -102,7 +102,11 @@ it("lets a review id that asked for changes approve the same head later", () => 
 });
 
 it("asks no written task of a merge train, and counts no bot PR", () => {
-  const train = { title: "chore: merge train 2026-12-22-a", headRefName: "train/2026-12-22-a" };
+  const train = {
+    title: "chore: merge train 2026-12-22-a",
+    headRefName: "train/2026-12-22-a",
+    isCrossRepository: false,
+  };
   answer({ ...train, closingIssuesReferences: [] });
   expect(ready().status).toBe(0);
   answer({ author: { is_bot: true }, closingIssuesReferences: [], comments: [] });
@@ -113,6 +117,7 @@ it("asks no written task of a merge train, and counts no bot PR", () => {
 
 it.each([
   "hooks/dispatch.sh",
+  "Hooks/dispatch.sh",
   "src/core/secret-detector.ts",
   "src/memory/backup.ts",
   "src/clean.ts",
@@ -145,6 +150,26 @@ it("keeps the rows of a repo spelled in another case", () => {
 it("asks a written task of a train title on a branch outside train/", () => {
   answer({ title: "chore: merge train 2026-12-22-a", closingIssuesReferences: [] });
   expect(ready().stderr).toContain("closes no issue");
+});
+
+it.each([
+  ["a fork", { isCrossRepository: true }],
+  ["another author", { isCrossRepository: false, author: { login: "stranger", is_bot: false } }],
+])("asks a written task of a train title and branch from %s", (_name, over) => {
+  answer({ title: "chore: merge train x", headRefName: "train/x", closingIssuesReferences: [], ...over });
+  expect(ready().stderr).toContain("closes no issue");
+});
+
+it("refuses when the REST file list cannot be read", () => {
+  writeFileSync(join(dir, "apifail"), "");
+  const result = ready();
+  expect(result).toMatchObject({ status: 1, stdout: "" });
+  expect(result.stderr).toContain("API rate limit exceeded");
+});
+
+it("adds no path for an empty previous_filename", () => {
+  writeFileSync(join(dir, "apifiles"), "src/status.ts\n\n");
+  expect(ready().status).toBe(0);
 });
 
 it("needs two reviews of a bot PR that changes a risky path", () => {

@@ -522,7 +522,7 @@ describe("leak check commands", () => {
 
   it.each([
     "scripts/verify-changed.sh",
-    "AGENTS.md",
+    "docs/editing-rules.md",
     ".github/workflows/oss-readiness.yml",
     "src/skills/run-goal-export-goals.test.ts",
   ])("%s never passes a private pattern as an argument", (file) => {
@@ -533,9 +533,9 @@ describe("leak check commands", () => {
   });
 });
 
-describe("the leak check documented in AGENTS.md", () => {
-  const delivery = readFileSync(resolve(import.meta.dirname, "..", "AGENTS.md"), "utf8").split("## Delivery\n")[1];
-  const command = delivery?.match(/bash -c 'source [\s\S]*?'(?: leak-check origin\/main)?/)?.[0] ?? "exit 99";
+describe("the documented leak check", () => {
+  const guide = readFileSync(resolve(import.meta.dirname, "..", "docs/editing-rules.md"), "utf8");
+  const command = guide.match(/bash -c 'source [\s\S]*?'(?: leak-check origin\/main)?/)?.[0] ?? "exit 99";
 
   function runCheck(base: string, pattern: string, check = command) {
     const root = repoWithChange("notes.txt");

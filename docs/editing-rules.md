@@ -115,6 +115,23 @@ The upload check blocks these direct calls without running them. Dynamic
 URLs need separate review. The local check reads tracked files in the
 working checkout. Hosted CI checks its own checkout of the change.
 
+### Leak check
+
+Run this check from the repo root before pushing. It must exit successfully and print `0`.
+
+```bash
+bash -c 'source ~/.config/oss-readiness/oss-readiness.env >/dev/null || exit 2
+[ -n "${OSS_READINESS_INTERNAL_PATTERN:-}" ] || exit 2
+diff=$(git diff "$@") || exit
+count=$(printf "%s" "$diff" | grep -icE -f <(printf "%s\n" "$OSS_READINESS_INTERNAL_PATTERN"))
+rc=$?
+[ "$rc" -le 1 ] || exit "$rc"
+printf "%s\n" "$count"
+[ "$count" = 0 ]' leak-check origin/main
+```
+
+A failed diff or scan exits with no count.
+
 ## Command and gotcha details
 
 `AGENTS.md` has a size limit, so it keeps these lines short. The full facts:

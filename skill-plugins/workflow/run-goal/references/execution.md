@@ -224,7 +224,7 @@ commit and push only when it is 0:
 When the gate fails, the whole line also exits 1, so a background task reports the failure.
 One run piped a failing suite into `tail`, and its commit and push still ran.
 A subshell hides it the same way: `( gate > "$log"; echo "rc=$?"; tail "$log" ) && git push` pushes after a failed gate, because the subshell ends with `tail`. Keep `rc` outside the subshell and test it.
-Stage the intended paths first. Run the [leak check in `AGENTS.md`](../../../../AGENTS.md#delivery)
+Stage the intended paths first. Run the [documented leak check](../../../../docs/editing-rules.md#leak-check)
 with `--cached` in place of `origin/main` to scan the staged diff. Commit only
 when the check exits successfully and prints `0`. A failed diff or scan
 exits with no count. A positive count blocks the commit.

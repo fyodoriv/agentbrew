@@ -557,9 +557,10 @@ A job with an older pin that agentbrew shipped (11.7.0) upgrades on
 `agentbrew sync` after `agentbrew memory backup`. Sync saves the old plist,
 restarts the job, then stores, recalls and deletes one synthetic record. When a
 step fails, sync restores the old job. Before the new service starts, sync
-waits for a quiet database (no maintenance run or memory command) and writes
-`backups/pre-upgrade-*.sqlite`, which rotation keeps. A rollback does not
-restore the database; the error prints the restore command. While the installed
+waits for a quiet database (no maintenance run or memory command, and the old
+process gone within 20 s) and writes `backups/pre-upgrade-*.sqlite`, which
+rotation keeps. A copy with fewer rows stops the upgrade. A rollback does not
+restore the database; the error and `memory doctor` print the restore command. While the installed
 pin differs, `memory maintain`, `fix`, `dashboard`, `repair-confidence` and the
 doctor's schema check do not open the database. A job with any other or unreadable
 version, or with other launch settings, stays in place. `memory doctor` names

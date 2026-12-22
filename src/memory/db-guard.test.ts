@@ -1,6 +1,23 @@
 import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+/** Set `once` to remove the lock just before it is read. */
+const vanish = vi.hoisted(() => ({ once: false }));
+vi.mock("node:fs", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs")>();
+  return {
+    ...actual,
+    readlinkSync: (path: string) => {
+      if (vanish.once) {
+        vanish.once = false;
+        actual.rmSync(path);
+      }
+      return actual.readlinkSync(path);
+    },
+  };
+});
+
 import { MEMORY_PINNED_SPEC } from "./constants.js";
 import { acquireMemoryDbLock, memoryDbBlockReason, memoryPlistPath } from "./db-guard.js";
 import { invokeMemory, invokeMemoryMaintenance } from "./invoke.js";
@@ -52,6 +69,14 @@ describe("database guard (#2494)", () => {
     holdLock(process.ppid);
     expect(invokeMemory(["check-db"], RUNS)).toMatchObject({ ok: false, blocked: true });
     expect(acquireMemoryDbLock()).toBeUndefined();
+  });
+
+  it("takes a lock that vanishes while it is read", () => {
+    holdLock(process.ppid);
+    vanish.once = true;
+    const release = acquireMemoryDbLock();
+    expect(release).toBeDefined();
+    release?.();
   });
 
   it("replaces the lock of a dead process and lets its own holder enter again", () => {

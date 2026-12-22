@@ -308,4 +308,16 @@ describe("memory doctor package pin and round trip (#2494)", () => {
     expect(report.checks).toContainEqual({ name: "round_trip", ok: false, detail: "store failed: synthetic failure" });
     expect(report.ok).toBe(false);
   });
+
+  it("names the pre-upgrade backup and the restore command without failing (#2494)", async () => {
+    const report = await runMemoryDoctor({
+      ...healthy,
+      installedPin: () => undefined,
+      preUpgradeRestore: () => ({ dbBackup: "/fixture/pre-upgrade-x.sqlite", command: "synthetic restore" }),
+    });
+    const check = report.checks.find((entry) => entry.name === "pre_upgrade_backup");
+    expect(check).toMatchObject({ ok: true, severity: "advisory" });
+    expect(check?.detail).toContain("/fixture/pre-upgrade-x.sqlite");
+    expect(check?.detail).toContain("synthetic restore");
+  });
 });

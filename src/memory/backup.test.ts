@@ -9,6 +9,7 @@ import {
   newestBackupInDir,
   pruneMemoryBackups,
   rotateMemoryBackup,
+  verifySqliteBackup,
   writeMemoryBackup,
 } from "./backup.js";
 
@@ -21,6 +22,18 @@ describe("memory backup helpers", () => {
 
   it("returns undefined when backup directory is missing", () => {
     expect(newestBackupInDir("/path/that/does/not/exist/agentbrew-memory-backups")).toBeUndefined();
+  });
+});
+
+describe("verifySqliteBackup row count (#2494)", () => {
+  it("fails an empty copy of a database that has rows", () => {
+    const dir = mkdtempSync(join(tmpdir(), "memory-verify-"));
+    const copy = join(dir, "empty.sqlite");
+    execFileSync("sqlite3", [copy, "CREATE TABLE memories (deleted_at TEXT);"]);
+
+    expect(verifySqliteBackup(copy, { minActiveCount: 1 }).ok).toBe(false);
+    expect(verifySqliteBackup(copy, { minActiveCount: 0 }).ok).toBe(true);
+    rmSync(dir, { recursive: true, force: true });
   });
 });
 

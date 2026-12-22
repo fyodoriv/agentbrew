@@ -11,7 +11,11 @@ import {
 import { installedMemoryJobPin } from "./db-guard.js";
 import { memoryEnabledSince } from "./enable.js";
 import { invokeMemory } from "./invoke.js";
-import { memoryLaunchAgentSupported, memoryMaintenanceLaunchAgentStatus } from "./launchagent.js";
+import {
+  memoryLaunchAgentSupported,
+  memoryMaintenanceLaunchAgentStatus,
+  newestPreUpgradeRestore,
+} from "./launchagent.js";
 import {
   type MemoryBootstrapProbe,
   type MemoryToolsListProbe,
@@ -59,6 +63,7 @@ export interface MemoryDoctorDeps {
   installedPin?: () => string | null | undefined;
   /** Opt-in: the doctor writes one synthetic record only when this is set. */
   roundTrip?: () => Promise<MemoryRoundTrip>;
+  preUpgradeRestore?: () => { dbBackup: string; command: string } | undefined;
 }
 
 const PROJECT_MEMORY_SYNC_MAX_AGE_MS = 26 * 60 * 60 * 1_000;
@@ -112,6 +117,18 @@ async function addRoundTripCheck(checks: MemoryDoctorCheck[], deps: MemoryDoctor
     name: "round_trip",
     ok: trip.ok,
     detail: trip.ok ? "stored, recalled and deleted one synthetic record" : `${trip.step} failed: ${trip.detail}`,
+  });
+}
+
+/** Shown after any upgrade, so a crash during one still leaves the way back in view. */
+function addPreUpgradeBackupCheck(checks: MemoryDoctorCheck[], deps: MemoryDoctorDeps): void {
+  const restore = (deps.preUpgradeRestore ?? newestPreUpgradeRestore)();
+  if (!restore) return;
+  checks.push({
+    name: "pre_upgrade_backup",
+    ok: true,
+    severity: "advisory",
+    detail: `${restore.dbBackup}. Restore only if an upgrade broke memory (drops records saved after the backup): ${restore.command}`,
   });
 }
 
@@ -225,6 +242,7 @@ export async function runMemoryDoctor(deps: MemoryDoctorDeps = {}): Promise<Memo
   await addRoundTripCheck(checks, deps);
   addSchemaCheck(checks, deps);
   addBackupCheck(checks, deps);
+  addPreUpgradeBackupCheck(checks, deps);
   addMaintenanceChecks(checks, deps);
   addProjectMemorySyncAdvisory(checks, deps);
 

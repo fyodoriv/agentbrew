@@ -41,7 +41,8 @@ export function memoryDbBlockReason(): string | undefined {
 export const MEMORY_DB_BUSY =
   "another memory command or an upgrade is using the database, so it was not opened. Next: try again when it ends";
 
-function holderAlive(pid: number): boolean {
+/** True when a process (or, for a negative ID, a process group) exists. */
+export function processExists(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
@@ -59,16 +60,23 @@ function holderAlive(pid: number): boolean {
 export function acquireMemoryDbLock(): (() => void) | undefined {
   const path = memoryDbLockPath();
   mkdirSync(dirname(path), { recursive: true });
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (let attempt = 0; attempt < 3; attempt++) {
     try {
       symlinkSync(String(process.pid), path);
       return () => rmSync(path, { force: true });
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
     }
-    const holder = Number(readlinkSync(path));
+    let holder: number;
+    try {
+      holder = Number(readlinkSync(path));
+    } catch (error) {
+      // The holder released it between the two calls: the lock is free.
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+      throw error;
+    }
     if (holder === process.pid) return () => {};
-    if (holderAlive(holder)) return undefined;
+    if (processExists(holder)) return undefined;
     rmSync(path, { force: true });
   }
   return undefined;

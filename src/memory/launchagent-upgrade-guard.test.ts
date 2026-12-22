@@ -1,6 +1,16 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -26,6 +36,8 @@ import {
   MEMORY_AGENT_LABEL,
   MEMORY_MAINTAIN_LABEL,
   memoryDaemonPath,
+  newestPreUpgradeRestore,
+  type ProcessWait,
   uninstallMemoryLaunchAgents,
 } from "./launchagent.js";
 import {
@@ -964,6 +976,106 @@ describe("memory daemon upgrade guard", () => {
         ["unload", plist],
         ["load", plist],
       ]);
+    });
+
+    /** A clock that moves only when the code sleeps; the process lives for `polls` checks. */
+    function fakeProcess(polls: number): ProcessWait & { time: () => number } {
+      let time = 0;
+      let left = polls;
+      return {
+        now: () => time,
+        sleep: (ms) => {
+          time += ms;
+        },
+        alive: () => left-- > 0,
+        time: () => time,
+      };
+    }
+
+    /** `launchctl print` of the running job also names its process. */
+    function addProcessId(): void {
+      const probe = vi.mocked(probeLaunchctl).getMockImplementation();
+      vi.mocked(probeLaunchctl).mockImplementation((args, timeout) => {
+        const job = probe?.(args, timeout);
+        return job && args[1]?.endsWith(MEMORY_AGENT_LABEL) ? { ...job, stdout: `${job.stdout}\tpid = 4242\n` } : job;
+      });
+    }
+
+    it("waits for the old process to exit before it copies the database (#2494)", () => {
+      installPinnedJob(OLD_PIN, true);
+      addProcessId();
+      const wait = fakeProcess(3);
+
+      const result = installMemoryLaunchAgents({ upgradeOlderShape: true, processWait: wait });
+
+      expect(result).toMatchObject({ installed: true, daemonLoaded: true });
+      expect(wait.time()).toBe(600);
+    });
+
+    it("changes nothing and loads the old job again when the old process does not stop (#2494)", () => {
+      const old = installPinnedJob(OLD_PIN, true);
+      addProcessId();
+      const wait = fakeProcess(Number.POSITIVE_INFINITY);
+
+      const result = installMemoryLaunchAgents({ upgradeOlderShape: true, processWait: wait });
+
+      expect(result.reason).toContain("did not stop within 20 s");
+      expect(result.reason).toContain("the old job was loaded again");
+      expect(wait.time()).toBe(20_000);
+      expect(readFileSync(plist, "utf-8")).toBe(old);
+      expect(preUpgradeCopies()).toEqual([]);
+      expect(changes().map(([verb, target]) => [verb, target])).toEqual([
+        ["unload", plist],
+        ["load", plist],
+      ]);
+      expect(existsSync(memoryDbLockPath())).toBe(false);
+    });
+
+    /** launchd refuses the upgraded plist and accepts the old one. */
+    function refuseNewJob(): void {
+      const launchd = vi.mocked(runLaunchctl).getMockImplementation();
+      vi.mocked(runLaunchctl).mockImplementation((args, options) => {
+        if (args[0] === "load" && args[1] === plist && readFileSync(plist, "utf-8").includes(MEMORY_PINNED_SPEC)) {
+          throw new Error("synthetic load failure");
+        }
+        return launchd?.(args, options) ?? "";
+      });
+    }
+
+    it("rolls back to the old job when the new one does not load (#2494)", () => {
+      const old = installPinnedJob(OLD_PIN, true);
+      refuseNewJob();
+
+      const result = installMemoryLaunchAgents({ upgradeOlderShape: true });
+
+      expect(result).toMatchObject({ installed: false, upgradeBlocked: true });
+      expect(result.reason).toContain("did not load (synthetic load failure)");
+      expect(result.reason).toContain("the previous memory job was restored and reloaded");
+      expect(result.reason).toContain("database was not restored");
+      expect(readFileSync(plist, "utf-8")).toBe(old);
+      expect(existsSync(memoryDbLockPath())).toBe(false);
+    });
+
+    it("restores the database with the printed command when the job is not loaded (#2494)", () => {
+      const old = installPinnedJob(OLD_PIN, true);
+      expect(installMemoryLaunchAgents({ upgradeOlderShape: true }).installed).toBe(true);
+      const restore = newestPreUpgradeRestore();
+      expect(restore?.command).toMatch(/^launchctl unload '[^']+' ; cp /u);
+      execFileSync("sqlite3", [defaultMemoryDbPath(), "INSERT INTO memories VALUES (NULL);"]);
+      // A launchctl on PATH whose unload fails, as it does for a job that is not loaded.
+      const bin = mkdtempSync(join(tmpdir(), "fake-launchctl-"));
+      writeFileSync(join(bin, "launchctl"), '#!/bin/sh\n[ "$1" != unload ]\n');
+      chmodSync(join(bin, "launchctl"), 0o755);
+      const env: NodeJS.ProcessEnv = { ...process.env, PATH: `${bin}:${process.env.PATH}` };
+      delete env.BASH_ENV;
+      delete env.ENV;
+
+      execFileSync("/bin/sh", ["-c", restore?.command ?? "false"], { env });
+
+      const rows = execFileSync("sqlite3", [defaultMemoryDbPath(), "SELECT COUNT(*) FROM memories;"]);
+      expect(String(rows).trim()).toBe("1");
+      expect(readFileSync(plist, "utf-8")).toBe(old);
+      rmSync(bin, { recursive: true, force: true });
     });
 
     it("restores the old plist and restarts it when the upgraded job does not answer", async () => {

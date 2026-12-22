@@ -68,6 +68,7 @@ vi.mock("../memory/launchagent.js", () => ({
   isMemoryLaunchAgentInstalled: vi.fn(() => false),
   kickstartMemoryDaemon: vi.fn(),
   memoryLaunchAgentSupported: vi.fn(() => false),
+  newestPreUpgradeRestore: vi.fn(),
 }));
 
 vi.mock("../memory/mcp-client.js", () => ({

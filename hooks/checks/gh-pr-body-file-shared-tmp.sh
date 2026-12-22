@@ -6,20 +6,8 @@
 # **Verdict**: block
 # **Source rule**: docs/hook-protocol.md "PR body files in a shared temp folder"
 #
-# Every agent session on a machine shares one temp folder: in the agent sandbox
-# $TMPDIR is /tmp/claude-<uid> for all of them. Two sessions that both write
-# $TMPDIR/pr-body.md overwrite each other, and a PR gets the other session's
-# body (seen 2026-12, agentbrew #2006).
-#
-# Blocked: `gh pr create` / `gh pr edit` that reads its body (--body-file, -F,
-# or --body "$(cat ...)") from a shared temp folder, when no part of the path
-# below that folder looks unique. Shared temp folders: $TMPDIR, /tmp, /var/tmp
-# and the macOS per-user /var/folders/*/*/T.
-# Allowed: a path with a mktemp name, a mktemp -d folder or a session id in it;
-# a path outside the temp folders; a path the hook cannot read (a variable set
-# in another command, an expansion, stdin).
-# Known limits (it catches mistakes, not evasion): a name with a long run of
-# mixed letters and digits counts as unique; -F counts only before a ; & or |.
+# A shell outside the sandbox can expand TMPDIR to a different folder.
+# Check file arguments before gh can read another session's text.
 # **Bypass**: `HOOK_BYPASS_GH_PR_BODY_FILE_SHARED_TMP=1`
 # Test: bash gh-pr-body-file-shared-tmp.test.sh
 
@@ -50,113 +38,139 @@ COMMAND="$(json_get "$INPUT" '.tool_input.command')"
 if [ -z "$COMMAND" ]; then
   verdict_bypass "$HOOK_ID" "no command"
 fi
+COMMAND="${COMMAND//\\$'\n'/}"
+case "$COMMAND" in
+  *'gh '* | *$'gh\t'*) ;;
+  *) verdict_bypass "$HOOK_ID" "no gh command" ;;
+esac
 
-# Act only on a real `gh pr create|edit` command, not a quoted mention.
-if ! gh_in_command_position "$COMMAND" 'pr[[:space:]]+(create|edit)'; then
-  verdict_bypass "$HOOK_ID" "not gh pr create/edit"
-fi
-
-# strip_quotes TEXT: print TEXT without one pair of surrounding quotes.
-strip_quotes() {
-  local text="$1"
-  case "$text" in
-    \"*\") text="${text#\"}"; text="${text%\"}" ;;
-    \'*\') text="${text#\'}"; text="${text%\'}" ;;
-  esac
-  printf '%s' "$text"
-}
-
+# Ignore example commands in quotes, comments and heredoc bodies.
+SHELL_CODE="$(perl "$__HOOK_LIB_DIR/shell-code-only.pl" <<<"$COMMAND")"
 if [[ "$COMMAND" == *'<<'* ]]; then
   COMMAND="$(gh_command_without_heredocs "$COMMAND")"
 fi
+SESSION_ID="$(json_get "$INPUT" '.session_id')"
 NL=$'\n'
-# Join backslash-continued lines, so the flag is on the line of its command.
-CMD="${COMMAND//\\$NL/ }"
 
-# The regular expressions live in variables: bash 3.2 reads them reliably
-# only that way. WORD is one shell word: quoted, or bare up to a separator.
-GH="gh([[:space:]]+$GH_GLOBAL_FLAGS_RE)*[[:space:]]+pr([[:space:]]+$GH_GLOBAL_FLAGS_RE)*[[:space:]]+(create|edit)"
-WORD="(\"[^\"$NL]*\"|'[^'$NL]*'|[^[:space:];|&)]+)"
-LONG_FLAG_RE="$GH([[:space:]][^$NL]*)?[[:space:]]--body-file(=|[[:space:]]+)$WORD"
-SHORT_FLAG_RE="$GH([[:space:]][^$NL;|&]*)?[[:space:]]-F[[:space:]]*$WORD"
-CAT_RE="$GH([[:space:]][^$NL]*)?[[:space:]](--body|-b)(=|[[:space:]]+)\"?\\\$\\((cat[[:space:]]+|<[[:space:]]*)$WORD"
+unquote_path() {
+  case "$1" in
+    \"*\" | \'*\') printf '%s' "${1:1:${#1}-2}" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
 
-ARG=""
-if [[ "$CMD" =~ $LONG_FLAG_RE ]]; then
-  ARG="${BASH_REMATCH[${#BASH_REMATCH[@]}-1]}"
-elif [[ "$CMD" =~ $SHORT_FLAG_RE ]]; then
-  ARG="${BASH_REMATCH[${#BASH_REMATCH[@]}-1]}"
-elif [[ "$CMD" =~ $CAT_RE ]]; then
-  ARG="${BASH_REMATCH[${#BASH_REMATCH[@]}-1]}"
-fi
-if [ -z "$ARG" ]; then
-  verdict_allow "$HOOK_ID" "no body file"
-fi
-ARG="$(strip_quotes "$ARG")"
-
-# A plain variable: read its value when this command sets it.
-VAR_RE='^\$\{?([[:alpha:]_][[:alnum:]_]*)\}?$'
-if [[ "$ARG" =~ $VAR_RE ]] && [ "${BASH_REMATCH[1]}" != "TMPDIR" ]; then
-  ASSIGN_RE="(^|[;&|([:space:]])${BASH_REMATCH[1]}=$WORD"
-  if ! [[ "$CMD" =~ $ASSIGN_RE ]]; then
-    verdict_allow "$HOOK_ID" "body file is a variable set elsewhere"
-  fi
-  ARG="$(strip_quotes "${BASH_REMATCH[2]}")"
-fi
-
-# `$TMPDIR` in the command is the temp folder this hook has, or /tmp.
-HOOK_TMP="${TMPDIR:-/tmp}"
-case "$ARG" in
-  '${TMPDIR'*'}'*) FILE="$HOOK_TMP/${ARG#*\}}" ;;
-  '$TMPDIR/'*) FILE="$HOOK_TMP/${ARG#*/}" ;;
-  *) FILE="$ARG" ;;
-esac
-
-# Any other expansion makes the path unknown. A path that is not absolute
-# belongs to the working folder.
-case "$FILE" in
-  *'$'* | *'`'*) verdict_allow "$HOOK_ID" "body file path has an expansion" ;;
-  /*) ;;
-  *) verdict_allow "$HOOK_ID" "body file is not in a shared temp folder" ;;
-esac
-
-# normalize_path PATH: no doubled or trailing slash, no macOS /private prefix.
 normalize_path() {
   local path="$1" slash=/
-  # bash 3.2 keeps a backslash that is written in the replacement text.
+  # Bash 3.2 keeps a backslash in replacement text.
   while [[ "$path" == *//* ]]; do path="${path//\/\//$slash}"; done
+  while [[ "$path" == */./* ]]; do path="${path//\/\.\//$slash}"; done
   path="${path%/}"
   case "$path" in
     /private/tmp | /private/tmp/* | /private/var/*) path="${path#/private}" ;;
   esac
   printf '%s' "$path"
 }
-FILE="$(normalize_path "$FILE")"
-HOOK_TMP="$(normalize_path "$HOOK_TMP")"
-# A TMPDIR of `/` must not make every absolute path a temp path.
+HOOK_TMP="$(normalize_path "${TMPDIR:-/tmp}")"
 [ -n "$HOOK_TMP" ] || HOOK_TMP=/tmp
 
-# BELOW is the part of the path that must hold a unique name.
-case "$FILE" in
-  /tmp/*) BELOW="${FILE#/tmp/}" ;;
-  /var/tmp/*) BELOW="${FILE#/var/tmp/}" ;;
-  /var/folders/*/*/T/*) BELOW="${FILE#/var/folders/*/*/T/}" ;;
-  "$HOOK_TMP"/*) BELOW="${FILE#/}" ;;
-  *) verdict_allow "$HOOK_ID" "body file is not in a shared temp folder" ;;
-esac
+# A fresh directory qualifies if a preceding output redirect writes the file.
+written_in_fresh_dir() {
+  local remaining="$1" name="$2" path="$3" target match
+  local write="(^|[;&$NL])([[:blank:]]*$GH_WORD_RE+)*([[:blank:]]*<<-?[[:blank:]]*$GH_WORD_RE)?[[:blank:]]*>>?[[:blank:]]*$GH_WORD_RE([[:space:];&<>]|$)"
+  case "$path" in
+    '' | */../* | */.. | *'$'* | *'`'*) return 1 ;;
+  esac
+  while [[ "$remaining" =~ $write ]]; do
+    match="${BASH_REMATCH[0]}"
+    target="${BASH_REMATCH[${#BASH_REMATCH[@]}-2]}"
+    case "$target" in
+      \'*) ;;
+      *)
+        target="$(unquote_path "$target")"
+        if [ "$target" = "\$$name$path" ] || [ "$target" = "\${$name}$path" ]; then
+          return 0
+        fi
+        ;;
+    esac
+    remaining="${remaining#*"$match"}"
+  done
+  return 1
+}
 
-# A unique name has a run of 6 or more letters and digits that mixes digits
-# with letters, or upper case with lower case: a mktemp name (tmp.Xk3LmQ9aZp),
-# a session id, a per-session folder. Words and plain numbers are fixed names.
-for run in ${BELOW//[^[:alnum:]]/ }; do
-  [ "${#run}" -ge 6 ] || continue
-  if [[ "$run" =~ [[:digit:]] && "$run" =~ [[:alpha:]] ]] || [[ "$run" =~ [[:upper:]] && "$run" =~ [[:lower:]] ]]; then
-    verdict_allow "$HOOK_ID" "body file path has a unique name"
-  fi
-done
+check_path() {
+  local raw="$1" before="$2" path name suffix assign value after
+  # Match literal shell syntax.
+  # shellcheck disable=SC2016
+  local variable='^\$(\{([A-Za-z_][A-Za-z_0-9]*)\}|([A-Za-z_][A-Za-z_0-9]*))(/.*)?$'
+  # shellcheck disable=SC2016
+  local temp_variable='^\$(TMPDIR(/|$)|\{TMPDIR([^[:alnum:]_}][^}]*)?\})'
+  local fresh='"?\$\([[:blank:]]*mktemp[[:blank:]]+(-d|--directory)'"([[:blank:]]+$GH_WORD_RE+)*"'[[:blank:]]*\)"?'
+  local dry_run="[[:blank:]]+['\"]?(-u|--dry-run)['\"]?([[:blank:])]|$)"
 
-verdict_block "$HOOK_ID" "the PR body file $ARG has a fixed name in a temp folder that every agent session on this machine shares. Another session can overwrite it, and the PR gets that session's body.
-Write the body to a path that only this session owns:
-  - body=\"\$(mktemp \"\${TMPDIR:-/tmp}/pr-body.XXXXXXXX\")\", then --body-file \"\$body\"
-  - or a file in the session scratchpad folder, or in a mktemp -d folder
+  path="$(unquote_path "$raw")"
+  case "$raw" in
+    \'*\') ;;
+    *)
+      if [[ "$path" =~ $variable ]]; then
+        name="${BASH_REMATCH[2]:-${BASH_REMATCH[3]}}"
+        suffix="${BASH_REMATCH[4]}"
+        if [ "$name" != TMPDIR ]; then
+          assign="(^|.*[;&$NL])[[:blank:]]*(export[[:blank:]]+)?$name=($fresh|$GH_WORD_RE)"
+          # Read the last preceding binding. Keep the write scan after it.
+          if [[ "$before" =~ $assign ]]; then
+            value="${BASH_REMATCH[3]}"
+            after="${before#"${BASH_REMATCH[0]}"}"
+            if [[ "$value" =~ ^$fresh$ ]]; then
+              if [[ ! "$value" =~ $dry_run ]] && written_in_fresh_dir "$after" "$name" "$suffix"; then
+                return 0
+              fi
+              block_path "$raw"
+            fi
+            path="$(unquote_path "$value")$suffix"
+          fi
+        fi
+      fi
+      # The hook and gh may see different values. Match the reference itself.
+      if [[ "$path" =~ $temp_variable ]]; then block_path "$raw"; fi
+      ;;
+  esac
+
+  path="$(normalize_path "$path")"
+  case "$path" in
+    /tmp | /tmp/* | /var/tmp | /var/tmp/* | /var/folders/*/*/T | /var/folders/*/*/T/* | "$HOOK_TMP" | "$HOOK_TMP"/*) ;;
+    *) return 0 ;;
+  esac
+
+  # The current session's literal scratchpad can live inside /tmp.
+  case "$raw:$path" in
+    *'$'* | *'`'* | */../* | */..) ;;
+    *)
+      if [ -n "$SESSION_ID" ] && [[ "$path" == */"$SESSION_ID"/scratchpad/* ]]; then
+        return 0
+      fi
+      ;;
+  esac
+  block_path "$raw"
+}
+
+block_path() {
+  verdict_block "$HOOK_ID" "The gh command can read another session's file at $1.
+Use a literal absolute path in this session's scratchpad, or create a fresh mktemp -d folder and write the file in the same shell command as gh.
 Bypass: HOOK_BYPASS_GH_PR_BODY_FILE_SHARED_TMP=1."
+}
+
+check_arguments() {
+  local remaining="$COMMAND" prior="" subcommand="$1" options="$2"
+  gh_in_command_position "$SHELL_CODE" "$subcommand" || return 0
+  while gh_file_argument "$remaining" "$subcommand" "$options"; do
+    check_path "$GH_FILE_WORD" "$prior$GH_FILE_BEFORE"
+    prior="$prior${remaining%"$GH_FILE_REST"}"
+    remaining="$GH_FILE_REST"
+  done
+}
+
+INLINE_CAT='((--body|-b)(=|[[:blank:]]+)"?\$\((cat[[:blank:]]+|<[[:blank:]]*))'
+check_arguments '(pr|issue)[[:space:]]+(create|edit|comment|review|merge|close|reopen)' "($GH_BODY_FILE_FLAG_RE|$INLINE_CAT)"
+check_arguments 'release[[:space:]]+(create|edit)' '(--notes-file(=|[[:blank:]]+)|-F=?[[:blank:]]*)'
+check_arguments 'api' '(--input(=|[[:blank:]]+))'
+verdict_allow "$HOOK_ID" "no shared temp file"

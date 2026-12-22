@@ -182,6 +182,58 @@ it("needs two reviews for a workflow", () => {
   expect(ready().stderr).toContain("needs two reviews");
 });
 
+// One run of a check, as `gh` lists it in statusCheckRollup.
+const ran = (conclusion: string, minute: number | null, workflowName = "CI", name = "tests") => ({
+  workflowName,
+  name,
+  conclusion,
+  startedAt: minute === null ? "0001-01-01T00:00:00Z" : `2026-12-22T19:0${minute}:00Z`,
+});
+
+it.each([
+  ["an old cancelled run", [ran("CANCELLED", 1), ran("SUCCESS", 2)]],
+  ["an old failed run listed last", [ran("SUCCESS", 2), ran("FAILURE", 1)]],
+  ["a success after a failed run", [ran("FAILURE", 1), ran("SUCCESS", 2)]],
+  ["a skip after a cancelled run", [ran("CANCELLED", 1), ran("SKIPPED", 2), ran("SUCCESS", 1, "CI", "lint")]],
+  ["a skip after a success", [ran("SUCCESS", 1), ran("SKIPPED", 2)]],
+])("is ready with %s", (_name, statusCheckRollup) => {
+  answer({ statusCheckRollup });
+  expect(ready().stderr).toBe("");
+  expect(ready().status).toBe(0);
+});
+
+it.each([
+  ["cancelled", [ran("SUCCESS", 1), ran("CANCELLED", 2)]],
+  ["skipped after a failed one", [ran("FAILURE", 1), ran("SKIPPED", 2), ran("SUCCESS", 1, "CI", "lint")]],
+  ["neutral after a failed one", [ran("FAILURE", 1), ran("NEUTRAL", 2), ran("SUCCESS", 1, "CI", "lint")]],
+  ["failed", [ran("SUCCESS", 1), ran("FAILURE", 2)]],
+  ["still running", [ran("SUCCESS", 1), { ...ran("", 2), status: "IN_PROGRESS" }]],
+  ["queued with no start time", [ran("SUCCESS", 1), { ...ran("", null), status: "QUEUED" }]],
+  ["failed with no start time", [ran("FAILURE", null), ran("SUCCESS", 2)]],
+  ["started at the same time as a failed one", [ran("FAILURE", 2), ran("SUCCESS", 2)]],
+  ["of another workflow with the same name", [ran("FAILURE", 1, "Release"), ran("SUCCESS", 2)]],
+  ["of another check in the workflow", [ran("FAILURE", 1, "CI", "lint"), ran("SUCCESS", 2)]],
+  ["of a check with no workflow name", [ran("FAILURE", 1, ""), ran("SUCCESS", 2, "")]],
+])("is not ready when the run that counts is %s", (_name, statusCheckRollup) => {
+  answer({ statusCheckRollup });
+  expect(ready().stderr).toContain("a check did not pass");
+});
+
+it("asks a success when a skip sets a cancelled run aside", () => {
+  answer({ statusCheckRollup: [ran("CANCELLED", 1), ran("SKIPPED", 2)] });
+  expect(ready().stderr).toContain("no check succeeded");
+});
+
+it("reads the newest run in `check` as in `ready`", () => {
+  answer({ statusCheckRollup: [ran("CANCELLED", 1), ran("SUCCESS", 2)] });
+  answer({ statusCheckRollup: [ran("SUCCESS", 1), ran("CANCELLED", 2)] }, "second");
+  const list = JSON.stringify(["pr", "second"].map((file) => JSON.parse(readFileSync(join(dir, file), "utf8"))));
+  expect(JSON.parse(run(["check", repo], list).stdout)).toMatchObject([
+    { checks: null },
+    { checks: "a check did not pass" },
+  ]);
+});
+
 function record(findings = "No findings.") {
   writeFileSync(join(dir, "findings"), findings);
   const args = ["record", repo, "42", "--head", head, "--verdict", "approve", "--reviewer", "model"];

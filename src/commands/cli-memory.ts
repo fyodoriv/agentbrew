@@ -66,17 +66,26 @@ function idList(ids: string[]): string {
   return ids.length > REPAIR_IDS_SHOWN ? `${shown} (+${ids.length - REPAIR_IDS_SHOWN} more)` : shown;
 }
 
-/** Prints ids and counts only, never record content. */
-function presentConfidenceRepair(result: ConfidenceRepairResult, apply: boolean): void {
+/** Prints ids, counts and single-word confidence values, never record content. */
+export function presentConfidenceRepair(result: ConfidenceRepairResult, apply: boolean): void {
+  const deleted = result.deletedText
+    ? `Deleted records with a text value: ${result.deletedText}. The profile does not read them, so they are left.`
+    : undefined;
   if (result.total === 0) {
     console.log("No memory record has a text confidence value.");
+    if (deleted) console.log(deleted);
     return;
   }
   console.log(
-    `Memory records with a text confidence value: ${result.total} (${result.convertibleIds.length} numeric, ${result.total - result.convertibleIds.length} not numeric)`,
+    `Memory records with a text confidence value: ${result.total} (${result.convertibleIds.length} can be converted, ${result.total - result.convertibleIds.length} cannot)`,
   );
-  if (result.convertibleIds.length > 0) console.log(`  numeric, can be converted: ${idList(result.convertibleIds)}`);
-  if (result.otherIds.length > 0) console.log(`  not numeric, left as they are: ${idList(result.otherIds)}`);
+  if (result.convertibleIds.length > 0) console.log(`  can be converted: ${idList(result.convertibleIds)}`);
+  if (result.otherIds.length > 0) {
+    console.log(`  left as they are: ${idList(result.otherIds)}`);
+    const values = result.otherLabels.map(({ label, count }) => `${JSON.stringify(label)} (${count})`);
+    console.log(`  their values: ${idList(values)}. The profile can still fail on them.`);
+  }
+  if (deleted) console.log(deleted);
   if (!apply) {
     if (result.convertibleIds.length > 0) {
       console.log("Dry run, nothing changed. Next: run `agentbrew memory repair-confidence --apply`.");

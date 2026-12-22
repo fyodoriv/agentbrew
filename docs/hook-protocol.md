@@ -1477,6 +1477,11 @@ that follows the commit as a separate command still needs its own check.
   empty `HOME`, and no other environment. So GNU tools, a newer jq, or the
   owner's dotfiles cannot hide a bash 3.2 or BSD bug. `HOOK_FIXTURES_HOST_ENV=1`
   runs with your own shell instead; `HOOK_FIXTURE_BASH` picks another bash.
+- Do not pass a value that can hold a line break to `awk -v`: the one true awk
+  (macOS before 27) exits 2 on it. Pass it through the environment and read
+  `ENVIRON`. `src/hooks/awk-v-lint.test.ts` reads every hook script and fails
+  on the forms that it can prove (`scripts/lint-awk-v.mjs`). It does not follow
+  a list that another file or a function argument brings in.
 - Bash 3.2 traps that fixtures hit: a `case` pattern inside `"$(...)"` needs
   the leading `(` (`case "$x" in (*a*) ...`); a `{"a","b"}` JSON literal inside
   `"$(...)"` brace-expands, so build JSON with `jq -n --arg`; jq 1.7 cannot

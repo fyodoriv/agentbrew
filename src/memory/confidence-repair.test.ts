@@ -2,7 +2,8 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { presentConfidenceRepair } from "../commands/cli-memory.js";
 import { defaultSqliteBin } from "./backup.js";
 import { parseNumericText, repairTextConfidence, scanTextConfidence } from "./confidence-repair.js";
 
@@ -57,7 +58,10 @@ const FIXTURE_SQL = `
     ('ggg777', 'synthetic seven', 'not json'),
     ('hhh888', 'synthetic eight', '{"confidence":"0.5"}'),
     ('iii999', 'synthetic nine', '{"confidence":"80"}'),
-    ('jjj000', 'synthetic ten', '{"confidence":"-3"}');
+    ('jjj000', 'synthetic ten', '{"confidence":"-3"}'),
+    ('kkk111', 'synthetic eleven', '{"confidence":"medium"}'),
+    ('lll222', 'synthetic twelve', '{"confidence":"low"}'),
+    ('mmm333', 'synthetic thirteen', '{"confidence":"certain"}');
   UPDATE memories SET deleted_at = 1.0 WHERE content_hash = 'hhh888';
 `;
 
@@ -103,9 +107,18 @@ describe.skipIf(!hasSqlite)("with a fixture database", () => {
         convertible: [
           { id: "aaa111", value: 0.8, text: "0.8" },
           { id: "bbb222", value: 1, text: " 1 " },
+          { id: "ccc333", value: 0.9, text: "high" },
+          { id: "kkk111", value: 0.6, text: "medium" },
+          { id: "lll222", value: 0.3, text: "low" },
         ],
-        // "high" is not a number; "80" and "-3" are numbers outside 0 to 1.
-        other: ["ccc333", "iii999", "jjj000"],
+        // "80" and "-3" are outside 0 to 1, and "certain" is not a known label.
+        other: ["iii999", "jjj000", "mmm333"],
+        otherLabels: [
+          { label: "80", count: 1 },
+          { label: "-3", count: 1 },
+          { label: "certain", count: 1 },
+        ],
+        deletedText: 1,
       });
     });
 
@@ -125,9 +138,10 @@ describe.skipIf(!hasSqlite)("with a fixture database", () => {
       expect(result).toMatchObject({
         ok: true,
         applied: false,
-        total: 5,
-        convertibleIds: ["aaa111", "bbb222"],
-        otherIds: ["ccc333", "iii999", "jjj000"],
+        total: 8,
+        convertibleIds: ["aaa111", "bbb222", "ccc333", "kkk111", "lll222"],
+        otherIds: ["iii999", "jjj000", "mmm333"],
+        deletedText: 1,
         converted: 0,
       });
       expect(sql("SELECT group_concat(metadata) FROM memories;")).toBe(before);
@@ -137,24 +151,65 @@ describe.skipIf(!hasSqlite)("with a fixture database", () => {
     it("never reports record content", () => {
       const result = JSON.stringify(repairTextConfidence(db, backups, { apply: true }));
       expect(result).not.toContain("synthetic");
-      expect(result).not.toContain("high");
     });
 
-    it("with apply writes a verified backup first, then converts numbers from 0 to 1 and leaves the rest", () => {
+    it.each([
+      "two words",
+      "some very private text",
+      "a@b.example",
+      "x".repeat(21),
+      "two\nlines",
+    ])("names no unknown value such as %j, in the text or the JSON output", (value) => {
+      sql(`UPDATE memories SET metadata = json_object('confidence', '${value}') WHERE content_hash = 'mmm333';`);
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+
+      const result = repairTextConfidence(db, backups, { apply: false });
+      presentConfidenceRepair(result, false);
+      const text = log.mock.calls.flat().join("\n");
+      log.mockRestore();
+
+      expect(result.otherLabels).toContainEqual({ label: "text value (hidden)", count: 1 });
+      for (const output of [text, JSON.stringify(result)]) {
+        expect(output).not.toContain(JSON.stringify(value).slice(1, -1));
+      }
+      expect(text).toContain('"text value (hidden)" (1)');
+    });
+
+    it("counts only the rows that the write changed", () => {
+      const change = join(dir, "change.sql");
+      writeFileSync(
+        change,
+        "UPDATE memories SET metadata = json_set(metadata, '$.confidence', 'certain') WHERE content_hash = 'ccc333';",
+      );
+      const { sqliteBin } = wrappedSqlite(
+        `{ ${sqlite} -cmd 'PRAGMA trusted_schema=ON;' "${db}" ".read ${change}"; cat; }`,
+      );
+
+      const result = repairTextConfidence(db, backups, { apply: true, sqliteBin });
+
+      // "certain" is no longer convertible, so only the count of changes can tell.
+      expect(result).toMatchObject({ ok: true, converted: 4 });
+      expect(result.otherIds).toContain("ccc333");
+    });
+
+    it("with apply writes a verified backup first, then converts labels and numbers and leaves the rest", () => {
       const result = repairTextConfidence(db, backups, { apply: true, now: new Date("2026-12-21T10:00:00Z") });
 
       expect(result).toMatchObject({
         ok: true,
         applied: true,
-        converted: 2,
-        otherIds: ["ccc333", "iii999", "jjj000"],
+        converted: 5,
+        otherIds: ["iii999", "jjj000", "mmm333"],
       });
       expect(result.backup).toBe(join(backups, "agentbrew-memory_20261221_100000.db"));
       expect(readdirSync(backups)).toEqual(["agentbrew-memory_20261221_100000.db"]);
       expect(metadataOf("aaa111")).toEqual({ confidence: 0.8, keep: "yes" });
       expect(metadataOf("bbb222")).toEqual({ confidence: 1 });
-      // Text that is not a number, and numbers outside 0 to 1, stay as they were.
-      expect(metadataOf("ccc333")).toEqual({ confidence: "high" });
+      expect(metadataOf("ccc333")).toEqual({ confidence: 0.9 });
+      expect(metadataOf("kkk111")).toEqual({ confidence: 0.6 });
+      expect(metadataOf("lll222")).toEqual({ confidence: 0.3 });
+      // An unknown label, and numbers outside 0 to 1, stay as they were.
+      expect(metadataOf("mmm333")).toEqual({ confidence: "certain" });
       expect(metadataOf("iii999")).toEqual({ confidence: "80" });
       expect(metadataOf("jjj000")).toEqual({ confidence: "-3" });
       expect(metadataOf("ddd444")).toEqual({ confidence: 0.9 });
@@ -166,6 +221,12 @@ describe.skipIf(!hasSqlite)("with a fixture database", () => {
         result.backup as string,
       );
       expect(inBackup).toBe("0.8");
+      // The CLI prints text and a number alike, so check the type too.
+      const typeInBackup = sql(
+        "SELECT json_type(metadata, '$.confidence') FROM memories WHERE content_hash = 'aaa111';",
+        result.backup as string,
+      );
+      expect(typeInBackup).toBe("text");
       expect(sql("SELECT json_type(metadata, '$.confidence') FROM memories WHERE content_hash = 'aaa111';")).toBe(
         "real",
       );
@@ -173,7 +234,7 @@ describe.skipIf(!hasSqlite)("with a fixture database", () => {
 
     it("keeps the full-text index in step with the table when the update fires its triggers", () => {
       // A refused update would leave the fixture untouched, and its index would still match.
-      expect(repairTextConfidence(db, backups, { apply: true })).toMatchObject({ ok: true, converted: 2 });
+      expect(repairTextConfidence(db, backups, { apply: true })).toMatchObject({ ok: true, converted: 5 });
       expect(sql("SELECT json_type(metadata, '$.confidence') FROM memories WHERE content_hash = 'aaa111';")).toBe(
         "real",
       );
@@ -270,7 +331,7 @@ describe.skipIf(!hasSqlite)("with a fixture database", () => {
 
       const result = repairTextConfidence(db, backups, { apply: true, sqliteBin });
 
-      expect(result).toMatchObject({ ok: true, applied: true, converted: 1 });
+      expect(result).toMatchObject({ ok: true, applied: true, converted: 4 });
       expect(metadataOf("aaa111")).toEqual({ confidence: "0.9", keep: "yes" });
       expect(metadataOf("bbb222")).toEqual({ confidence: 1 });
     });
@@ -288,7 +349,7 @@ describe.skipIf(!hasSqlite)("with a fixture database", () => {
       const result = repairTextConfidence(db, backups, { apply: true, sqliteBin });
 
       expect(result).toMatchObject({ ok: false, applied: false });
-      expect(result.error).toContain("the backup has 10 rows and the database has 11, so nothing changed");
+      expect(result.error).toContain("the backup has 13 rows and the database has 14, so nothing changed");
       expect(sql("SELECT json_type(metadata, '$.confidence') FROM memories WHERE content_hash = 'aaa111';")).toBe(
         "text",
       );
@@ -300,6 +361,8 @@ describe.skipIf(!hasSqlite)("with a fixture database", () => {
       const second = repairTextConfidence(db, backups, { apply: true, now: new Date("2026-12-21T11:00:00Z") });
 
       expect(second).toMatchObject({ ok: true, applied: false, total: 3, convertibleIds: [], converted: 0 });
+      // A record that held a number before is not touched.
+      expect(metadataOf("ddd444")).toEqual({ confidence: 0.9 });
       expect(readdirSync(backups)).toHaveLength(1);
     });
 
@@ -310,11 +373,11 @@ describe.skipIf(!hasSqlite)("with a fixture database", () => {
       const result = repairTextConfidence(db, backups, { apply: true, sqliteBin });
 
       expect(result.ok).toBe(false);
-      expect(result.error).toContain("expected to convert 2 records and 1 changed");
+      expect(result.error).toContain("expected to convert 5 records and 4 changed");
       expect(result.error).toContain("Some changes are already committed");
       expect(result.error).toContain(`copy ${result.backup} over ${db}`);
       expect(result.error).toContain("stop the memory job");
-      expect(result.converted).toBe(1);
+      expect(result.converted).toBe(4);
       expect(metadataOf("aaa111")).toEqual({ confidence: 0.8, keep: "yes" });
       expect(metadataOf("bbb222")).toEqual({ confidence: " 1 " });
     });

@@ -8,27 +8,40 @@ import { defaultSqliteBin, type SqliteBackupOptions, verifySqliteBackup, writeMe
  * with `:.2f`. One record whose value is text, such as "0.8", fails the whole
  * profile. This module finds those records and stores the value as a number.
  *
- * Only a plain number from 0 to 1 is converted. Text outside that range, such
- * as "80", and text that is not a number are listed and left as they are.
+ * A plain number from 0 to 1 and the labels `high`, `medium` and `low` are
+ * converted. Other text, such as "80" or "certain", is named and left as it is.
  *
  * It reads and writes the `metadata` JSON column of the `memories` table with
  * the `sqlite3` CLI, as the backup code does. It never selects or prints
- * record content: it handles ids (content hashes) and counts only.
+ * record content: it reports ids (content hashes), counts and single-word
+ * confidence values only.
  */
 
 const SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/;
 const NUMERIC_TEXT = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 const BUSY_TIMEOUT_MS = 10_000;
+const LABEL_VALUES: ReadonlyMap<string, number> = new Map([
+  ["high", 0.9],
+  ["medium", 0.6],
+  ["low", 0.3],
+]);
+/** Only a single short word is printed. A phrase could hold something private. */
+const PRINTABLE_LABEL = /^[A-Za-z0-9_-]{1,20}$/;
+const HIDDEN_LABEL = "text value (hidden)";
 const DATABASE_BUSY = /database is (?:locked|busy)|SQLITE_BUSY/i;
 // SQLite may evaluate AND terms in any order, so guard json_type with CASE.
 const IS_TEXT_CONFIDENCE =
   "CASE WHEN json_valid(metadata) THEN json_type(metadata, '$.confidence') = 'text' ELSE 0 END";
 
 export interface TextConfidenceScan {
-  /** Records whose text value is a plain number from 0 to 1. */
+  /** Records whose text value is a known label or a plain number from 0 to 1. */
   convertible: Array<{ id: string; value: number; text: string }>;
-  /** Ids of records whose text value is not a number from 0 to 1. They are never changed. */
+  /** Ids of records with any other text value. They are never changed. */
   other: string[];
+  /** Their values with the number of records for each. Only a single short word is named. */
+  otherLabels: Array<{ label: string; count: number }>;
+  /** Deleted records with a text value. The profile does not read them, and they are never changed. */
+  deletedText: number;
 }
 
 export interface ConfidenceRepairOptions extends SqliteBackupOptions {
@@ -46,6 +59,8 @@ export interface ConfidenceRepairResult {
   total: number;
   convertibleIds: string[];
   otherIds: string[];
+  otherLabels: TextConfidenceScan["otherLabels"];
+  deletedText: number;
   backup?: string;
   converted: number;
   error?: string;
@@ -59,23 +74,39 @@ export function parseNumericText(text: string): number | undefined {
   return Number.isFinite(value) ? value : undefined;
 }
 
-/** Find active records whose `confidence` metadata is text. Read only. */
+/** The number to store for a text value, or undefined when it must stay. */
+function numberForText(text: string): number | undefined {
+  const value = LABEL_VALUES.get(text.trim().toLowerCase()) ?? parseNumericText(text);
+  return value !== undefined && value >= 0 && value <= 1 ? value : undefined;
+}
+
+/** Find records whose `confidence` metadata is text. Read only. */
 export function scanTextConfidence(dbPath: string, options: SqliteBackupOptions = {}): TextConfidenceScan {
   const sqliteBin = options.sqliteBin ?? defaultSqliteBin();
-  const sql = `SELECT content_hash AS id, json_extract(metadata, '$.confidence') AS value FROM memories WHERE deleted_at IS NULL AND ${IS_TEXT_CONFIDENCE} ORDER BY content_hash;`;
+  const sql = `SELECT content_hash AS id, json_extract(metadata, '$.confidence') AS value, deleted_at IS NOT NULL AS deleted FROM memories WHERE ${IS_TEXT_CONFIDENCE} ORDER BY content_hash;`;
   const out = execFileSync(sqliteBin, ["-readonly", "-json", dbPath, sql], {
     encoding: "utf-8",
     maxBuffer: 64 * 1024 * 1024,
   }).trim();
-  const rows = (out ? JSON.parse(out) : []) as Array<{ id: unknown; value: unknown }>;
-  const scan: TextConfidenceScan = { convertible: [], other: [] };
+  const rows = (out ? JSON.parse(out) : []) as Array<{ id: unknown; value: unknown; deleted: number }>;
+  const scan: TextConfidenceScan = { convertible: [], other: [], otherLabels: [], deletedText: 0 };
+  const labels = new Map<string, number>();
   for (const row of rows) {
+    if (row.deleted) {
+      scan.deletedText += 1;
+      continue;
+    }
     const id = String(row.id);
     const text = typeof row.value === "string" ? row.value : "";
-    const value = parseNumericText(text);
-    if (value !== undefined && value >= 0 && value <= 1 && SAFE_ID.test(id)) scan.convertible.push({ id, value, text });
-    else scan.other.push(id);
+    const value = numberForText(text);
+    if (value !== undefined && SAFE_ID.test(id)) scan.convertible.push({ id, value, text });
+    else {
+      scan.other.push(id);
+      const label = PRINTABLE_LABEL.test(text) ? text : HIDDEN_LABEL;
+      labels.set(label, (labels.get(label) ?? 0) + 1);
+    }
   }
+  scan.otherLabels = [...labels].map(([label, count]) => ({ label, count }));
   return scan;
 }
 
@@ -151,6 +182,8 @@ function requireSameSchema(schema: SchemaObject[]): string {
   return requireInScript(conditions.join(" AND "), "schema_changed");
 }
 
+const CHANGED = "changed:";
+
 function updateScript(
   records: TextConfidenceScan["convertible"],
   schema: SchemaObject[],
@@ -159,7 +192,7 @@ function updateScript(
   // Only a row that still holds the text that was read: the memory job may have written a newer value.
   const updates = records.map(
     ({ id, value, text }) =>
-      `UPDATE memories SET metadata = json_set(metadata, '$.confidence', ${value}) WHERE content_hash = '${id}' AND deleted_at IS NULL AND ${IS_TEXT_CONFIDENCE} AND json_extract(metadata, '$.confidence') = CAST(X'${Buffer.from(text).toString("hex")}' AS TEXT);`,
+      `UPDATE memories SET metadata = json_set(metadata, '$.confidence', ${value}) WHERE content_hash = '${id}' AND deleted_at IS NULL AND ${IS_TEXT_CONFIDENCE} AND json_extract(metadata, '$.confidence') = CAST(X'${Buffer.from(text).toString("hex")}' AS TEXT); SELECT '${CHANGED}' || changes();`,
   );
   // The UPDATE fires triggers that write the FTS5 index. Some macOS `sqlite3` builds
   // refuse that ("unsafe use of virtual table") unless the schema is trusted.
@@ -167,19 +200,23 @@ function updateScript(
   return [...setup, "BEGIN IMMEDIATE;", requireSameSchema(schema), ...updates, "COMMIT;", ""].join("\n");
 }
 
-/** One transaction. A failure leaves the database as it was, and the message says so. */
+/** One transaction that returns how many rows it changed. A failure leaves the database as it was. */
 function writeConversions(
   dbPath: string,
   records: TextConfidenceScan["convertible"],
   schema: SchemaObject[],
   backup: string,
   options: ConfidenceRepairOptions,
-): void {
+): number {
   try {
-    execFileSync(options.sqliteBin ?? defaultSqliteBin(), ["-bail", dbPath], {
+    const out = execFileSync(options.sqliteBin ?? defaultSqliteBin(), ["-bail", dbPath], {
       encoding: "utf-8",
       input: updateScript(records, schema, options.busyTimeoutMs ?? BUSY_TIMEOUT_MS),
     });
+    return out
+      .split("\n")
+      .filter((line) => line.startsWith(CHANGED))
+      .reduce((sum, line) => sum + Number(line.slice(CHANGED.length)), 0);
   } catch (error) {
     const [, ...stderr] = errorMessage(error).split("\n");
     let why = `the update failed and was rolled back (${errorMessage(error)})`;
@@ -199,7 +236,7 @@ function rowCount(dbPath: string, options: SqliteBackupOptions): string {
 
 /**
  * Dry run by default. With `apply`, write and verify a new backup first, then
- * convert numeric text to a number in one transaction. A failure leaves the
+ * convert the labels and numeric text to numbers in one transaction. A failure leaves the
  * database as it was (`-bail` closes the connection and SQLite rolls back).
  * Never throws: a failure comes back as `{ ok: false, error }`.
  */
@@ -214,6 +251,8 @@ export function repairTextConfidence(
     total: 0,
     convertibleIds: [],
     otherIds: [],
+    otherLabels: [],
+    deletedText: 0,
     converted: 0,
   };
   try {
@@ -222,6 +261,8 @@ export function repairTextConfidence(
     result.total = before.convertible.length + before.other.length;
     result.convertibleIds = before.convertible.map((record) => record.id);
     result.otherIds = before.other;
+    result.otherLabels = before.otherLabels;
+    result.deletedText = before.deletedText;
     if (!options.apply || before.convertible.length === 0) return result;
 
     const schema = assertServiceSchema(dbPath, options);
@@ -236,13 +277,13 @@ export function repairTextConfidence(
         `the backup has ${saved} rows and the database has ${rows}, so nothing changed; retry: ${backup}`,
       );
     }
-    writeConversions(dbPath, before.convertible, schema, backup, options);
+    result.converted = writeConversions(dbPath, before.convertible, schema, backup, options);
     const after = scanTextConfidence(dbPath, options);
     result.applied = true;
     const read = new Map(before.convertible.map((record) => [record.id, record.text]));
     const left = after.convertible.filter((record) => read.has(record.id));
-    result.converted = before.convertible.length - left.length;
     result.otherIds = after.other;
+    result.otherLabels = after.otherLabels;
     // A record with a newer text stays for the next run. One that still holds the
     // text that was read means the update did not apply.
     if (left.some((record) => read.get(record.id) === record.text)) {

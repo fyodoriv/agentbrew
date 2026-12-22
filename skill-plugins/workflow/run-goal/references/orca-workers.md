@@ -243,7 +243,9 @@ changed only because npm had rewritten `package-lock.json`.
   the agent list again and repeats every check.
 - **Trim build output from retained workers.** Under the Orca workspace root,
   GC trims ignored, untracked `node_modules`, `.venv` and `target` directories
-  from worktrees with worker names. It uses the installed `wrap-up` skill's
+  from worktrees that Orca records as created for orchestration tasks. A legacy
+  worker name also qualifies when the Orca record shows a CLI-created worktree
+  with a startup agent. It uses the installed `wrap-up` skill's
   trimmer and keeps the worktree, commits, and edits.
   Only workers are eligible for this trim. The whole-worktree removal rules
   above still apply to owner workspaces.
@@ -252,15 +254,18 @@ changed only because npm had rewritten `package-lock.json`.
   A build or test process, a process younger than three hours, or a heavy-run
   check in the worktree also prevents trimming.
   If heavy-run is absent, GC treats the queue as empty.
+  If the process list or heavy-run queue cannot be read, GC warns once and
+  skips the trim for the pass. The finished-worktree checks still run.
+  An unreadable Orca worktree list skips trims for that repo.
   When Orca reports an idle or finished agent, old parked agents and
   interactive shells do not prevent trimming. A resumed worker runs the repo
   setup again to restore its build output.
 - **Cache maintenance.** A `--go` pass also runs `uv cache prune` at most once
-  per day when uv is installed. If uv cannot take its cache lock, the next pass
+  per day when uv is installed. A protective `Keep` result from the trimmer
+  still allows the prune. If uv cannot take its cache lock, the next pass
   retries. See [uv cache safety](https://docs.astral.sh/uv/concepts/cache/#cache-safety).
 - **It fails closed.** When the agent list is unreadable, empty or truncated, a
-  process list or heavy-run queue is unreadable, a PR list is unreadable, the
-  open PR list is cut, origin cannot be fetched, or an agent points at a
+  PR list is unreadable, the open PR list is cut, origin cannot be fetched, or an agent points at a
   worktree it cannot map, it removes nothing for that scope and exits 3.
   Report that line. Do not remove by hand to get around it. A cut list of all
   PRs (more than 1000) only warns and keeps any worktree with no PR found.

@@ -160,6 +160,7 @@ if [ -n "$FAKE_QUEUE_CHANGE" ]; then
   [ ! -f "$FAKE_QUEUE_CHANGE" ] || read -r n < "$FAKE_QUEUE_CHANGE"
   n=$((n + 1))
   echo "$n" > "$FAKE_QUEUE_CHANGE"
+  if [ "$n" = "$FAKE_QUEUE_FAIL_AT" ]; then exit 1; fi
   if [ "$n" -ge 3 ]; then
     echo "busy: 1/2 slots"
     echo "slot 1: cwd=$FAKE_QUEUE_PATH cmd=fixture"
@@ -196,10 +197,15 @@ esac`,
   mkdirSync(caller, { recursive: true });
 });
 
-function workerWithOutput(name: string, output = "node_modules", kind = "orchestration") {
+function workerWithOutput(
+  name: string,
+  output = "node_modules",
+  kind: "orchestration" | "cli" | "owner" = "orchestration",
+) {
   const path = worktree(name, { commit: OLD, workspace: true });
   if (kind === "orchestration") orcaWorktrees.set(path, { lineage: { origin: kind, taskId: "fixture-task" } });
   if (kind === "cli") orcaWorktrees.set(path, { cliProvenance: { kind: "created-by-cli", startupAgent: "codex" } });
+  if (kind === "owner") orcaWorktrees.set(path, { createdWithAgent: "codex" });
   mkdirSync(join(path, output), { recursive: true });
   writeFileSync(join(path, output, "build.bin"), "build\n");
   // The unpushed commit and this edit must survive a trim.
@@ -253,6 +259,7 @@ describe("idle worker build output", () => {
     writeFileSync(join(tracked, "node_modules", "untracked.bin"), "x");
     const unignored = workerWithOutput("sprint-unignored", "target");
     const linked = worktree("sprint-link", { commit: OLD, workspace: true });
+    orcaWorktrees.set(linked, { lineage: { origin: "orchestration", taskId: "fixture-task" } });
     symlinkSync(join(unignored, "target"), join(linked, "node_modules"));
     for (const path of [tracked, linked]) utimesSync(path, new Date(OLD), new Date(OLD));
     prs([]);
@@ -374,6 +381,21 @@ describe("idle worker build output", () => {
     expect(existsSync(join(worker, "node_modules"))).toBe(false);
     expect(existsSync(join(legacy, "node_modules"))).toBe(false);
     expect(existsSync(join(owner, "node_modules"))).toBe(true);
+  });
+
+  it("still removes finished worktrees if activity becomes unreadable at the trim recheck", () => {
+    const idle = workerWithOutput("sprint-recheck");
+    const finished = worktree("finished-after-recheck", { commit: OLD, push: true });
+    prs([]);
+    const result = run(["--agents-file", agentsFile([]), "--go"], {
+      FAKE_QUEUE_CHANGE: join(scratch, "queue-recheck"),
+      FAKE_QUEUE_FAIL_AT: "2",
+    });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stderr).toContain("skipping build output trim");
+    expect(existsSync(join(idle, "node_modules"))).toBe(true);
+    expect(existsSync(finished)).toBe(false);
   });
 
   it("runs the daily uv prune when the trimmer safely keeps a worker", () => {

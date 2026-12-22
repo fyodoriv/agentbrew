@@ -203,7 +203,7 @@ load_activity() {
        { bad = 1 }
        END { if (bad || !seen || !cwd) exit 1 }
      ' /dev/fd/3 /dev/fd/4 3<<<"$processes" 4<<<"$cwds"); then
-    echo "error: process list unreadable; removing nothing" >&2
+    echo "warning: process list unreadable, skipping build output trim" >&2
     return 1
   fi
   queue_dirs=""
@@ -211,7 +211,7 @@ load_activity() {
   # Some versions of --status report free slots even if opendir(queue) fails.
   for dir in "$heavy_state" "$heavy_state/queue" "$heavy_state/slots"; do
     if [ -e "$dir" ] && { [ ! -d "$dir" ] || [ ! -r "$dir" ] || [ ! -x "$dir" ]; }; then
-      echo "error: heavy-run state unreadable; removing nothing" >&2
+      echo "warning: heavy-run state unreadable, skipping build output trim" >&2
       return 1
     fi
   done
@@ -230,7 +230,7 @@ load_activity() {
        resolved=$(realp "$cwd")
        if [ "$resolved" != "$cwd" ]; then printf 'busy\t%s\n' "$resolved"; fi
      done); then
-    echo "error: heavy-run queue unreadable; removing nothing" >&2
+    echo "warning: heavy-run queue unreadable, skipping build output trim" >&2
     return 1
   fi
 }
@@ -243,8 +243,31 @@ orca_workspace_path() {
   case "$relative" in */*/*) return 1 ;; esac
 }
 
+load_worker_paths() {
+  local raw paths worker
+  worker_paths=""
+  [ -n "$orca" ] && [ -x "$orca" ] || return 0
+  raw=$("$orca" worktree list --repo "path:$repo" --json 2>/dev/null </dev/null) || return 1
+  paths=$(jq -er '
+    select(type == "object" and .ok != false and .truncated != true)
+    | (.result // .) | select(.truncated != true)
+    | .worktrees | select(type == "array")
+    | map(select(.path | type == "string")
+      | select(
+          (.lineage.origin == "orchestration" and (.lineage.taskId | type == "string" and length > 0))
+          or (.cliProvenance.kind == "created-by-cli"
+              and (.cliProvenance.startupAgent | type == "string" and length > 0)
+              and (.path | test("/(sprint|finish|fin[0-9]+|audit|review)-[^/]+$"))))
+      | .path) | join("\n")
+  ' <<<"$raw" 2>/dev/null) || return 1
+  while IFS= read -r worker; do
+    [ -n "$worker" ] || continue
+    worker_paths="$worker_paths$(realp "$worker")"$'\n'
+  done <<<"$paths"
+}
+
 worker_path() {
-  orca_workspace_path && [[ "${path##*/}" =~ ^(sprint|finish|fin[0-9]+|audit|review)-.+$ ]]
+  orca_workspace_path && has_line "$(realp "$path")" "$worker_paths"
 }
 
 worker_busy() {
@@ -278,7 +301,8 @@ EOF
   if [ "$stamp" -gt $((now - worker_idle_seconds)) ]; then echo "worktree recently changed"; fi
 }
 
-load_activity || exit 3
+trim_activity=true
+load_activity || trim_activity=false
 
 say_keep() {
   kept=$((kept + 1))
@@ -425,7 +449,7 @@ append_log() {
 }
 
 trim_worker() {
-  local result mode=""
+  local result mode="" trim_status=0
   [ "$main" = false ] && [ "$locked" = false ] && [ -d "$path" ] || return 0
   [ -z "$(worker_busy)" ] || return 0
   if $go; then
@@ -433,12 +457,20 @@ trim_worker() {
       echo "error: agent list unreadable or unmapped at trim; removing nothing further" >&2
       exit 3
     fi
-    load_activity || exit 3
+    if ! load_activity; then
+      trim_activity=false
+      return
+    fi
     [ -z "$(worker_busy)" ] || return 0
   else
     mode=--dry-run
   fi
-  if ! result=$(bash "$trim_script" ${mode:+"$mode"} "$path" </dev/null); then
+  result=$(bash "$trim_script" ${mode:+"$mode"} "$path" </dev/null) || trim_status=$?
+  if [ "$trim_status" -ne 0 ]; then
+    if [ "$trim_status" = 1 ] && [[ "$result" == "Keep $path: "* && "$result" != "Keep $path: could not remove "* ]]; then
+      printf '%s\n' "$result"
+      return
+    fi
     echo "warning: could not trim $path: $result" >&2
     errors=1
     return
@@ -458,7 +490,7 @@ act() { # $1 = outcome line from decide
   local verdict=${1%%$'\t'*} why=${1#*$'\t'} again
   if [ "$verdict" = keep ]; then
     say_keep "$why"
-    if worker_path; then trim_worker; fi
+    if $trim_activity && worker_path; then trim_worker; fi
     return
   fi
   if ! $go; then removable=$((removable + 1)); printf 'would rm\t%s\t%s\n' "$path" "$why"; return; fi
@@ -542,6 +574,10 @@ for repo in "${repos[@]}"; do
   if [ -n "$unm" ]; then
     echo "error: an agent points at $unm, which is not a worktree of $repo; removing nothing from it" >&2
     errors=1; continue
+  fi
+
+  if $trim_activity && ! load_worker_paths; then
+    echo "warning: Orca worktree records unreadable for $repo, skipping build output trim for it" >&2
   fi
 
   main=true

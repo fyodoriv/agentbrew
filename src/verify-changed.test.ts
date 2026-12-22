@@ -13,6 +13,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import yaml from "js-yaml";
 import { afterEach, describe, expect, it } from "vitest";
 
 const SCRIPT = resolve(import.meta.dirname, "..", "scripts", "verify-changed.sh");
@@ -495,11 +496,101 @@ describe("verify-changed.sh", () => {
   });
 });
 
+/** Lines that hand a private pattern to grep as an argument, in any form. */
+function argvPatternLines(text: string): string[] {
+  return text
+    .replaceAll("\\\n", " ")
+    .split("\n")
+    .filter((line) => {
+      const withoutPipes = line.replace(/<\(printf [^)]*\)/g, "");
+      return /\bgrep\b.*\$\{?OSS_READINESS_[A-Z_]*PATTERN/.test(withoutPipes);
+    });
+}
+
 describe("leak check commands", () => {
-  it.each(["scripts/verify-changed.sh", "AGENTS.md"])("%s never passes the private pattern as an argument", (file) => {
+  const name = "$OSS_READINESS_INTERNAL_PATTERN";
+
+  it.each([
+    `grep -icE -- "${name}"`,
+    `grep -icE -e "${name}"`,
+    `grep --regexp="${name}" file`,
+    `grep -E ${name} file`,
+    `git grep -e "$\{OSS_READINESS_PRIVATE_EMAIL_PATTERN}"`,
+  ])("the check catches %s", (command) => {
+    expect(argvPatternLines(command)).toEqual([command]);
+  });
+
+  it.each([
+    "scripts/verify-changed.sh",
+    "AGENTS.md",
+    ".github/workflows/oss-readiness.yml",
+  ])("%s never passes a private pattern as an argument", (file) => {
     const text = readFileSync(resolve(import.meta.dirname, "..", file), "utf8");
 
-    expect(text).not.toMatch(/-- "\$OSS_READINESS_INTERNAL_PATTERN"/);
+    expect(argvPatternLines(text)).toEqual([]);
     expect(text).toContain("-f <(printf");
+  });
+});
+
+describe("the private-email step of the OSS readiness workflow", () => {
+  const workflow = yaml.load(
+    readFileSync(resolve(import.meta.dirname, "..", ".github", "workflows", "oss-readiness.yml"), "utf8"),
+  ) as { jobs: Record<string, { steps: { name?: string; run?: string }[] }> };
+  const script = Object.values(workflow.jobs)
+    .flatMap((job) => job.steps)
+    .find((step) => step.name === "Block private emails in branch history")?.run;
+
+  it.each([
+    { label: "passes a clean history", pattern: "zzfixturemail", status: 0, output: "" },
+    { label: "blocks a matching email", pattern: "a@example", status: 1, output: "Private emails" },
+    { label: "blocks on a broken pattern", pattern: "zz(unclosed", status: 1, output: "scan failed" },
+  ])("$label", ({ pattern, status, output }) => {
+    const env: NodeJS.ProcessEnv = { ...process.env, OSS_READINESS_PRIVATE_EMAIL_PATTERN: pattern };
+    delete env.OSS_READINESS_ENV_FILE;
+
+    const result = spawnSync("bash", ["-e", "-c", script ?? "exit 99"], {
+      cwd: repoWithChange("notes.txt"),
+      env,
+      encoding: "utf8",
+    });
+
+    expect(result.status, result.stdout + result.stderr).toBe(status);
+    expect(result.stdout).toContain(output);
+  });
+});
+
+describe("the leak check of the fast gate", () => {
+  it.each([
+    { label: "passes with a pattern that matches nothing", pattern: "zzfixtureword", status: 0 },
+    { label: "blocks on a broken pattern", pattern: "zz(unclosed", status: 1 },
+  ])("$label", ({ pattern, status }) => {
+    const root = executionRepo();
+    writeFileSync(join(root, "TASKS.md"), `${emptyQueue}\n${completeTask}`);
+    // Outside the repo: the gate counts every untracked file there as a change.
+    const home = mkdtempSync(join(tmpdir(), "verify-changed-home-"));
+    roots.push(home);
+    mkdirSync(join(home, ".config", "oss-readiness"), { recursive: true });
+    writeFileSync(
+      join(home, ".config", "oss-readiness", "oss-readiness.env"),
+      `OSS_READINESS_INTERNAL_PATTERN='${pattern}'\n`,
+    );
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      PATH: `${join(root, ".fixture-bin")}:${process.env.PATH}`,
+      HOME: home,
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_CONFIG_NOSYSTEM: "1",
+      LC_ALL: "C",
+      FIXTURE_NODE: process.execPath,
+      FIXTURE_LINT: join(root, "node_modules/@tasks-md/lint/dist/cli.js"),
+    };
+    delete env.BASH_ENV;
+    delete env.ENV;
+
+    const result = spawnSync("bash", [SCRIPT, "HEAD"], { cwd: root, env, encoding: "utf8" });
+
+    expect(result.status, result.stdout + result.stderr).toBe(status);
+    expect(result.stdout).toContain("leak check:");
+    expect(result.stdout.includes("verify:changed: merge-ready")).toBe(status === 0);
   });
 });

@@ -62,7 +62,17 @@ jobs:
           private=()
           while IFS= read -r email; do
             [ -z "$email" ] && continue
-            printf '%s\n' "$email" | grep -Eq -- "$OSS_READINESS_PRIVATE_EMAIL_PATTERN" && private+=("$email")
+            # The pattern goes through a pipe: a process list shows arguments.
+            status=0
+            printf '%s\n' "$email" | grep -Eq -f <(printf '%s\n' "$OSS_READINESS_PRIVATE_EMAIL_PATTERN") || status=$?
+            case "$status" in
+              0) private+=("$email") ;;
+              1) ;;
+              *)
+                echo "::error::The private-email pattern scan failed."
+                exit 1
+                ;;
+            esac
           done < <(git log --format='%ae%n%ce' HEAD 2>/dev/null | sort -u)
           if [ "${#private[@]}" -gt 0 ]; then
             echo "::error::Private emails in branch history:"

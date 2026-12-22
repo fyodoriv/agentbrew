@@ -517,6 +517,13 @@ write a new draft for the user to review.
   cancels the run. Fix it, then run the same command with `--rest` to list
   every other failure, and fold them into one push
   ([external-waits.md](external-waits.md#act-on-the-first-failure)).
+- `--rest` lists other failed jobs, not later steps. A job that runs an
+  ordered step list stops at its first failed step, so every push can show
+  one new failure. Read the step list in the gate script. Before the first
+  push, and again after a failure, run every step that may run on this
+  machine (docs, inventories, lint, types, generated files), and read the
+  code of the steps that may not. In one goal two pull requests needed 4
+  pushes each, at 25 minutes a run.
 - A test that fails only on the clean runner has a hidden need: a tool, a
   shell, a config file, or another operating system.
 - Read the job log first. `gh api repos/<o>/<r>/actions/jobs/<id>/logs`

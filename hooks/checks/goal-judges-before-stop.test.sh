@@ -11,7 +11,8 @@
 # TMPDIR), so the groups run in parallel and share no files.
 # Run all groups:        bash goal-judges-before-stop.test.sh
 # Run named groups:      bash goal-judges-before-stop.test.sh round9 codex
-# List the groups:       bash goal-judges-before-stop.test.sh --list
+# Match group names:     ONLY=notify bash goal-judges-before-stop.test.sh
+# List matching groups:  bash goal-judges-before-stop.test.sh --list
 # Time a warm panel:     heavy-run --exclusive bash hooks/checks/goal-judges-before-stop.test.sh --bench
 # GOAL_JUDGES_TEST_JOBS=<n> caps how many groups run at once (default: the
 # CPU count). GOAL_JUDGES_TEST_JOBS=1 runs the groups one after another.
@@ -697,7 +698,9 @@ panel scoped 9 9 9
 expect "the new goal's own round counts" 0 "$(run scoped)"
 goal cleared "Goal result: met (3/3 met)"; panel cleared 9 9 9; new_goal_row cleared "clear"
 expect "/goal clear does not start a new judging scope" 0 "$(run cleared)"
+}
 
+group_notify() {
 goal notify "Goal result: met (3/3 met)"; st="$(token notify)"; judge notify ja 9 sonnet; judge notify jb 9
 call notify Agent bgjudge "haiku" "$(prompt notify jc)" '{"run_in_background":true}'
 result notify bgjudge "Async agent launched successfully."
@@ -746,7 +749,9 @@ note="<task-notification><task-id>tkres</task-id><result>$(block_text jc 9 "$st"
 jq -cn --arg t "$note" '{type:"user",message:{content:$t}}' >>"$ROOT/tkjudge.jsonl"
 calibrate tkjudge jc 9
 check "a resumed judge's final notification with only a task-id counts" grep -q "^Next step: no overseer ran" <<<"$(run_out tkjudge RUN_GOAL_JUDGE_MODELS=1)"
+}
 
+group_background_wait() {
 goal bgbash "Goal result: met (3/3 met)"
 jq -cn '{type:"assistant",message:{content:[{type:"tool_use",id:"bgx",name:"Bash",input:{command:"sleep 99999",run_in_background:true}}]}}' >>"$ROOT/bgbash.jsonl"
 result bgbash bgx "Command running in background with ID: bx1."
@@ -1440,8 +1445,29 @@ check "a same-size edit to a cached file changes the state token" test "$t0" != 
 expect "the token after an edit equals a fresh hash" "$(fresh cst)" "$t1"
 printf 'v2  \r\n\n' >"$ROOT/work-cst/b.txt"
 expect "a whitespace-only edit keeps the token with the cache" "$t1" "$(RUN_GOAL_STATE_RACY=0 bash "$STATE_SH" "$RUN_GOAL_STATE_DIR/cst.contract.md")"
-echo "v3" >"$ROOT/work-cst/b.txt"; bash "$STATE_SH" "$RUN_GOAL_STATE_DIR/cst.contract.md" >/dev/null
-check "a file written within the racy window is not cached" bash -c "! grep -q 'b.txt' '$RUN_GOAL_STATE_DIR'/cst.statecache-*"
+# Set the state reader's clock relative to the file's real timestamps.
+# Both cache checks must give the same result even if the runner stalls.
+cat >"$ROOT/GoalCacheFixtureClock.pm" <<'PERL'
+use strict;
+use List::Util qw(max);
+use Time::HiRes ();
+
+my @stat = Time::HiRes::stat($ENV{GOAL_CACHE_FIXTURE_FILE});
+die "cannot stat cache fixture: $!" unless @stat;
+my $now = max(@stat[9, 10]) + $ENV{GOAL_CACHE_FIXTURE_AGE};
+*Time::HiRes::time = sub () { $now };
+1;
+PERL
+cache_state_at_age() {
+  GOAL_CACHE_FIXTURE_FILE="$ROOT/work-cst/b.txt" GOAL_CACHE_FIXTURE_AGE="$1" \
+    PERL5LIB="$ROOT" PERL5OPT=-MGoalCacheFixtureClock RUN_GOAL_STATE_RACY=2 \
+    bash "$STATE_SH" "$RUN_GOAL_STATE_DIR/cst.contract.md" >/dev/null
+}
+echo "v3" >"$ROOT/work-cst/b.txt"
+check "the state script reads the file inside the racy window" cache_state_at_age 1
+expect "a file written within the racy window is not cached" 0 "$(grep -cF '/b.txt' "$RUN_GOAL_STATE_DIR"/cst.statecache-*)"
+check "the state script reads the file outside the racy window" cache_state_at_age 3
+check "a file outside the racy window is cached" grep -qF '/b.txt' "$RUN_GOAL_STATE_DIR"/cst.statecache-*
 check "the floor cache lists each judge that met the floor" test "$(wc -l <"$RUN_GOAL_STATE_DIR/cst.floorcache" | tr -d ' ')" -ge 3
 perl -0pi -e 's/## Calibration/- Speed: strict; capped at 9 on a gap.\n\n## Calibration/' "$RUN_GOAL_JUDGE_DIR/jc.md"
 expect "a rubric edit below the floor blocks even with a floor cache" 2 "$(bash "$STATE_SH" "$RUN_GOAL_STATE_DIR/cst.contract.md" >/dev/null 2>&1; echo $?)"
@@ -1502,7 +1528,7 @@ unset RUN_GOAL_STATE_RACY
 }
 
 # Slowest groups first, so the last groups to start are short ones.
-ALL_GROUPS="scope rounds giveup2 round10 round6 giveup models background scores cache rerolls rounds2 round10b round6b codex hosted retro goalend round4 verdicts round9 promise pathbar freeze round13 lastround optin editscope"
+ALL_GROUPS="scope rounds giveup2 round10 round6 giveup models background_wait scores background notify cache rerolls rounds2 round10b round6b codex hosted retro goalend round4 verdicts round9 promise pathbar freeze round13 lastround optin editscope"
 
 run_group() { # name; call in a subshell: it sets ROOT and the exported folders
   GROUP="$1"; ROOT="$BASE/$1"; PASS=0; FAIL=0; FAIL_DETAILS=()
@@ -1541,15 +1567,34 @@ group_bench() {
 
 case "${1:-}" in
   --bench) run_group bench; exit ;;
-  --list) for g in $ALL_GROUPS; do echo "$g"; done; exit 0 ;;
-  -h | --help) sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+  -h | --help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
 esac
 groups="$ALL_GROUPS"
-if [ "$#" -gt 0 ]; then
+if [ "$#" -gt 0 ] && [ "$1" != --list ]; then
   for g in "$@"; do
     case " $ALL_GROUPS " in *" $g "*) ;; *) echo "goal-judges-before-stop: no group '$g' (see --list)" >&2; exit 2 ;; esac
   done
   groups="$*"
+fi
+
+if [ -n "${ONLY:-}" ]; then
+  matching=()
+  for g in $groups; do
+    [[ "$g" == *"$ONLY"* ]] && matching+=("$g")
+  done
+  if [ "${#matching[@]}" -eq 0 ]; then
+    printf 'goal-judges-before-stop: no group matches ONLY=%s (see --list without ONLY)\n' "$ONLY" >&2
+    exit 2
+  fi
+  groups="${matching[*]}"
+fi
+
+if [ "${1:-}" = --list ]; then
+  for g in $groups; do echo "$g"; done
+  exit 0
+fi
+if [ -n "${ONLY:-}" ]; then
+  printf 'goal-judges-before-stop: selected %s\n' "$groups"
 fi
 
 jobs_max="${GOAL_JUDGES_TEST_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}"

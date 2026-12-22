@@ -213,6 +213,32 @@ These rule checks go in the daily report, not to PostHog.
 |---|---|---|---|---|
 | N10 (#1700) | a fix within 8 hours on the same files belongs in the original PR, so a daily list of split fixes cuts them | `bash revamp/split-fixes.sh` lists each split fix of the last 7 days: a `fix` or `revert` PR, opened after an earlier PR in the same repo merged, merged at most 8 hours after it, on one of its files. Exit 1 when it finds one; exit 2 when GitHub cannot be read (never 0) | 0 a week by week 2 (baseline 2026-12-12: 6 in 7 days) | more than 2 a week after week 2: make it a merge-gate check |
 
+## Owner minutes (S21)
+
+`bin/upkeep-report` gives each week `owner_minutes`, from `bin/owner-time` (#2059). No self-report. The method was fixed before any weekly result was read. Weeks and days are UTC.
+
+Two sources, both on this Mac:
+
+- **App time**: `/app/usage` in `~/Library/Application Support/Knowledge/knowledgeC.db`, for Orca, the Claude app, Ghostty and Terminal. It needs Full Disk Access and keeps about 28 days.
+- **Typed prompts**: Claude Code (`~/.claude/projects`) and Codex (`~/.codex/sessions`), main thread only.
+
+`owner-time snapshot` saves new rows to `~/.local/state/revamp/` (mode 600): `owner-app-time.tsv` and `owner-typed-prompts.tsv` (time, and `tooling` or `other`). No prompt text, title, file name or session id is saved. `metrics.sh` runs it first; it reads every transcript, so it takes about a minute. `owner-time weeks --json` prints the weekly minutes.
+
+1. **App minutes per day**: merged time with one of the four apps in front.
+2. **Typed prompts**: Claude Code prompts marked `human` or `sdk`, or unmarked, including prompts queued mid-turn. Left out: meta lines, summaries, task and CI notifications, command output, interrupt markers, agent mail, and the first prompt of a worker session (folder `sprint-`, `port-`, `revamp-` or `verify-`). Where app time exists, a prompt must also fall in an app span, or within 2 minutes of one.
+3. **Tooling**: a session that changed a file in one of the four repos or their worktrees, or ran `git commit`, `git push` or `gh` on one. A file careerbrew's `.gitignore` excludes (job search data) does not count.
+4. **A week**: the sum over its days of app minutes x (tooling prompts / all prompts). A day with app time and no prompt uses the week's share.
+5. **9 to 22 November** have no app time. They are marked `owner_minutes_source: "estimate"`, all others `"measured"`. Tooling prompts at most 15 minutes apart are joined, and that time is multiplied by a ratio: tooling app minutes over tooling prompt minutes in the two weeks from 23 November to 6 December. If the two weeks' ratios differ by more than 30% (larger over smaller), the November weeks stay `null`. The ratio's prompts are not filtered by app span: the November weeks cannot be filtered, so filtering only the overlap weeks would raise the baseline and make S21 easier to pass.
+6. **Missing app time** (a hole) is the stretch from 23 November to the first app row macOS or the saved rows still had, or rows macOS dropped before a snapshot saved them. The ratio uses covered time only. A baseline week (ended by the locked rule change) with at most 24 hours of holes is its measured part plus the prompt minutes inside the holes x the ratio, marked `estimate`. With more, and in every later week with a hole, it is `null`.
+
+A week is `null`, never 0, when it cannot be read: before 9 November, not yet covered by a snapshot, without app rows or typed prompts, or with holes that point 6 does not fill. A transcript record of an unexpected shape is skipped and counted; it does not hold back later weeks.
+
+Limits:
+
+- This Mac only.
+- Reading time in a browser is not counted.
+- Claude Code deletes old transcripts, so run a snapshot at least every few weeks.
+
 ## Not measured yet
 
 One guard has no data source yet. It has a task with a milestone, so it is not forgotten:

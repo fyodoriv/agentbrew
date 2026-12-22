@@ -63,7 +63,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync } from "no
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { sync as writeFileSync } from "write-file-atomic";
-import { loadManifest, writeIfChanged } from "../manifest.js";
+import { resolveTransform } from "../core/transforms.js";
+import { loadManifest, saveManifest, writeIfChanged } from "../manifest.js";
 import { loadState, saveState } from "../state.js";
 import {
   addCommand,
@@ -939,6 +940,83 @@ describe("computeCommandsDiff", () => {
     expect(diffs[0].pruned).toBe(1);
     const pruneAction = diffs[0].actions.find((a) => a.type === "prune");
     expect(pruneAction?.filename).toBe("stale.toml");
+  });
+});
+
+describe("computeCommandsDiff — a command one agent cannot convert (#1925)", () => {
+  // Claude-style frontmatter that js-yaml rejects: `[a] [b]` is two flow sequences in one value.
+  const badSource = { filename: "bad.md", content: "---\nargument-hint: [a] [b]\ndescription: Bad\n---\n# Bad\n" };
+  const goodSource = { filename: "good.md", content: "---\ndescription: Good\n---\n# Good\n" };
+  const codexTarget = (existingFiles = new Map<string, string>()) => ({
+    agentName: "codex",
+    exists: true,
+    transform: resolveTransform("codex") as (content: string) => string,
+    fileExt: ".md",
+    existingFiles,
+  });
+  const claudeTarget = {
+    agentName: "claude-code",
+    exists: true,
+    transform: identityTransform,
+    fileExt: ".md",
+    existingFiles: new Map<string, string>(),
+  };
+
+  it("still produces the diff for the other agent, and names the bad file in the codex error", () => {
+    const [codex, claude] = computeCommandsDiff([badSource], [codexTarget(), claudeTarget]);
+    expect(claude.actions).toEqual([{ filename: "bad.md", type: "write", content: badSource.content }]);
+    expect(claude.errors).toBeUndefined();
+    expect(codex.errors).toHaveLength(1);
+    expect(codex.errors?.[0]).toContain("codex");
+    expect(codex.errors?.[0]).toContain("bad.md");
+    expect(codex.errors?.[0]).not.toContain("\n");
+  });
+
+  it("still writes the good commands for the same agent", () => {
+    const [codex] = computeCommandsDiff([badSource, goodSource], [codexTarget()]);
+    expect(codex.actions.map((a) => a.filename)).toEqual(["good.md"]);
+    expect(codex.synced).toBe(1);
+    expect(codex.errors).toHaveLength(1);
+  });
+
+  it("does not prune the older copy of the command that failed to convert", () => {
+    const [codex] = computeCommandsDiff([badSource], [codexTarget(new Map([["bad.md", "old copy"]]))], {
+      prune: true,
+    });
+    expect(codex.actions).toEqual([]);
+    expect(codex.pruned).toBe(0);
+  });
+});
+
+describe("syncCommands — a command one agent cannot convert (#1925)", () => {
+  it("writes the rest, saves the manifest, then fails naming the file", async () => {
+    mockLoadState.mockReturnValue({
+      agents: [],
+      catalogVersion: "test",
+      commandSourceDirs: [{ label: "project", path: "/tmp/project/commands", origin: "agentfile" }],
+    });
+    mockExistsSync.mockImplementation((path) => !String(path).endsWith(".md"));
+    mockReaddirSync.mockImplementation(
+      (path) =>
+        (String(path) === "/tmp/project/commands" ? ["bad.md", "good.md"] : []) as unknown as ReturnType<
+          typeof readdirSync
+        >,
+    );
+    mockReadFileSync.mockImplementation((path) => {
+      const stringPath = String(path);
+      if (stringPath === "/tmp/project/commands/bad.md") return "---\nargument-hint: [a] [b]\n---\n# Bad\n";
+      if (stringPath === "/tmp/project/commands/good.md") return "---\ndescription: Good\n---\n# Good\n";
+      return "old content";
+    });
+
+    await expect(syncCommands()).rejects.toThrow(/bad\.md/);
+
+    expect(mockWriteIfChanged).toHaveBeenCalledWith(
+      expect.stringContaining("good.md"),
+      expect.any(String),
+      expect.anything(),
+    );
+    expect(saveManifest).toHaveBeenCalled();
   });
 });
 

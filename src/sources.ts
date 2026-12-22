@@ -128,11 +128,12 @@ function printPersonalSources(personalSources: Source[]): void {
   }
 }
 
-export function showSources(options?: { search?: string; showFooter?: boolean; json?: boolean }): void {
+/** Renders registry and personal sources and returns the number of source rows matched. */
+export function showSources(options?: { search?: string; showFooter?: boolean; json?: boolean }): number {
   if (options?.json) {
     const data = collectSourcesData({ search: options.search });
     console.log(JSON.stringify(data, null, 2));
-    return;
+    return data.registry.length + data.personal.length;
   }
 
   const sources = loadSources();
@@ -152,7 +153,7 @@ export function showSources(options?: { search?: string; showFooter?: boolean; j
   if (sources.length === 0 && uniquePersonal.length === 0) {
     console.log(chalk.yellow("\nNo sources found.\n"));
     console.log(chalk.dim("  Add one: agentbrew install <repo>"));
-    return;
+    return 0;
   }
 
   if (options?.showFooter !== false) {
@@ -161,4 +162,5 @@ export function showSources(options?: { search?: string; showFooter?: boolean; j
     console.log(chalk.dim("  Add source: agentbrew install <repo>"));
     console.log();
   }
+  return matchedRegistry.length + matchedPersonal.length;
 }

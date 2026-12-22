@@ -22,6 +22,7 @@ Prune only removes entries that agentbrew previously created. User-created conte
 | **MCP servers** | Servers in the `managedMcpServers` manifest that are no longer in state | Servers you added manually to agent configs |
 | **Skills** | Symlinks pointing to known agentbrew source directories | User-created directories, user-created symlinks |
 | **Commands** | Files tracked in the manifest (matching content hash) that are no longer in source. A command source folder (Agentfile `commands:`) that no longer exists is dropped from state with one warning, so its commands count as no longer in source. `agentbrew remove <label>` drops that source too. | Files you created or edited after deployment |
+| **Agent definitions** | Files (or `name/AGENT.md` subdirs) tracked in the manifest whose content still matches the deployed hash and that are no longer in source | Files you edited after deployment: sync keeps them and prints a `keeping` warning |
 
 ## Safety mechanisms
 
@@ -31,5 +32,7 @@ Prune only removes entries that agentbrew previously created. User-created conte
 - **Pre-sync snapshots**: every sync (including prune) creates a backup first. `agentbrew sync --rollback` restores if needed.
 
 With `--no-prune`, sync only adds and updates — it never removes.
+
+This also covers the MCP fan-out's two removal paths outside the per-client diff. Without prune, sync keeps managed remote entries in stdio-only clients. It also keeps a stale bare entry in a bridge client, and that entry still reaches its server. With prune, both are removed and the bridge re-wires the server.
 
 Command cleanup treats unchanged, hash-owned copies as outputs. Removing a declared source removes those copies from both primary hosts and the canonical mirror. Edited, untracked, unreadable, or symlinked leaves remain owner content. An empty command set still runs ownership-safe cleanup without invoking the external renderer.

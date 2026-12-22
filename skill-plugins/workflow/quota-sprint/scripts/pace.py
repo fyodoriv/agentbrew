@@ -1,14 +1,18 @@
 """One coordinator per private sprint directory. Every create has a durable reservation."""
 
 import argparse
+import contextlib
 import fcntl
 import json
 import os
 from pathlib import Path
+import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import time
+from xml.sax.saxutils import escape
 
 from capacity import (
     NEAR_LIMIT,
@@ -22,6 +26,7 @@ from capacity import (
     work,
 )
 from macos_ci import mac_queue, jobs_per_push
+from models import read_settings
 from usage import orca_accounts, read, WINDOWS
 
 SCRIPT = Path(__file__).resolve().with_name("sprint.sh")
@@ -30,7 +35,6 @@ STATE = Path(
 ).absolute()
 DEFAULTS = dict(
     repos=["fyodoriv/agentbrew", "fyodoriv/dotfiles"],
-    hosts=list(WINDOWS),
     ci=3,
     review=10,
     host_cap=6,
@@ -41,6 +45,7 @@ DEFAULTS = dict(
         "fyodoriv/cashcast": "fc1b7fa949db3e1a18a6d4830a538a549fcb0799",
     },
 )
+MAX_WATCH_MINUTES = 1440
 
 
 def write(path, data):
@@ -74,24 +79,178 @@ def record(readings, now):
     write(path, "".join(f"{x}\n" for x in lines).encode())
 
 
-def lifecycle(run, action):
-    subprocess.run(
-        ["bash", str(SCRIPT), action],
+def lifecycle(run, action, timeout=180, grace=10):
+    """Run one sprint.sh action. A timeout sends SIGTERM first so its EXIT trap frees lock/."""
+    args = ["bash", str(SCRIPT), action]
+    proc = subprocess.Popen(
+        args,
         env=dict(os.environ, SPRINT_DIR=str(run), MAX_WORKERS="1"),
-        check=True,
-        timeout=180,
+        start_new_session=True,
     )
+    try:
+        code = proc.wait(timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+            proc.wait(grace)
+        except ProcessLookupError:
+            pass
+        except subprocess.TimeoutExpired:
+            # SIGKILL skips the trap. This call held the lock, so clear what it left.
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+            with contextlib.suppress(OSError):
+                (Path(run) / "lock").rmdir()
+        raise
+    if code:
+        raise subprocess.CalledProcessError(code, args)
 
 
-def schedule(mode):
-    marker = STATE / "enabled"
-    if mode == "off":
-        marker.unlink(missing_ok=True)
-        for run in runs():
+def contain(runs_, action, failed):
+    """Run an action for each run. One failing run is recorded and does not stop the rest."""
+    for run in runs_:
+        try:
+            lifecycle(run, action)
+        except (OSError, subprocess.SubprocessError) as error:
+            print(f"{action} failed for {run.name}: {error}")
+            failed.append(run.name)
+
+
+def pause_remaining_runs():
+    pending = runs()
+    failed = []
+    for run in pending:
+        try:
             lifecycle(run, "pause")
-    command("agentbrew", "auto-sync", "quota-sprint", mode, str(STATE))
-    if mode == "on":
-        marker.touch()
+        except (OSError, subprocess.SubprocessError):
+            failed.append(run.name)
+    if pending:
+        print("Verify worker stop receipts for: " + ", ".join(run.name for run in pending))
+    if failed:
+        raise RuntimeError("Review checkpoint failures for: " + ", ".join(failed))
+
+
+def legacy_plist():
+    return Path.home() / "Library/LaunchAgents/com.agentbrew.quota-sprint.plist"
+
+
+def legacy_schedule_loaded():
+    if sys.platform != "darwin":
+        return False
+    result = subprocess.run(
+        ["launchctl", "print", f"gui/{os.getuid()}/com.agentbrew.quota-sprint"],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+    if result.returncode not in (0, 113):
+        raise RuntimeError(
+            f"Could not inspect the legacy quota job: {result.stderr.strip() or result.returncode}"
+        )
+    return result.returncode == 0
+
+
+def legacy_schedule_present():
+    return (STATE / "enabled").exists() or legacy_plist().exists() or legacy_schedule_loaded()
+
+
+def schedule_off():
+    marker = STATE / "enabled"
+    plist = legacy_plist()
+    if not legacy_schedule_present():
+        return
+    if plist.exists() and f"<key>SPRINT_DIR</key><string>{escape(str(STATE))}</string>" not in plist.read_text():
+        raise RuntimeError("A different sprint directory owns the schedule")
+    if not plist.exists() and legacy_schedule_loaded():
+        raise RuntimeError("The loaded quota schedule has no ownership plist. Confirm its owner before manual bootout.")
+
+    backup_root = Path.home() / ".local/state/agentbrew/backups"
+    backup_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    backup = Path(tempfile.mkdtemp(prefix=f"{stamp}-quota-sprint-", dir=backup_root))
+    backup.chmod(0o700)
+    had_plist = plist.exists()
+    had_marker = marker.exists()
+    # An older installed CLI may remove the plist without making its own backup.
+    if had_plist:
+        shutil.copyfile(plist, backup / plist.name)
+        (backup / plist.name).chmod(0o600)
+        print(f"Backed up legacy plist to {backup / plist.name}")
+    if had_marker:
+        shutil.copyfile(marker, backup / marker.name)
+        (backup / marker.name).chmod(0o600)
+        marker.unlink()
+        print(f"Removed enabled marker. Backup: {backup / marker.name}")
+
+    checkpoint_error = None
+    try:
+        pause_remaining_runs()
+    except RuntimeError as error:
+        checkpoint_error = error
+        raise
+    finally:
+        try:
+            # Allow for both launchd probe retries and the bootout.
+            output = command("agentbrew", "auto-sync", "quota-sprint", "off", str(STATE), timeout=100)
+            print(output, end="")
+            if plist.exists() or legacy_schedule_loaded():
+                raise RuntimeError("The legacy quota plist or loaded job still exists")
+            if had_plist and "Removed legacy quota plist." not in output:
+                print(f"Removed legacy quota plist. Backup: {backup / plist.name}")
+            print("No legacy quota job is loaded.")
+        except (RuntimeError, OSError, subprocess.SubprocessError) as error:
+            detail = getattr(error, "stderr", None)
+            if isinstance(detail, bytes):
+                detail = detail.decode(errors="replace")
+            message = f"Could not remove the legacy quota schedule: {(detail or '').strip() or error}"
+            if checkpoint_error:
+                message = f"{checkpoint_error}\n{message}"
+            raise RuntimeError(message) from error
+
+
+def watch(max_minutes=None):
+    if legacy_schedule_present():
+        sys.exit("Legacy quota schedule detected. Run schedule off with its original SPRINT_DIR first.")
+    stopping = False
+    started = time.monotonic()
+    retrying = False
+
+    def request_stop(_signum, _frame):
+        nonlocal stopping
+        stopping = True
+
+    def stop_requested():
+        return stopping or (max_minutes is not None and (time.monotonic() - started) / 60 >= max_minutes)
+
+    signals = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+    handlers = [(sig, signal.signal(sig, request_stop)) for sig in signals]
+    try:
+        duration = "in this terminal" if max_minutes is None else f"for up to {max_minutes} min"
+        print(f"Quota sprint is watching {duration}. Press Ctrl-C to checkpoint and stop.", flush=True)
+        while not stop_requested():
+            next_check = time.monotonic() + 60
+            try:
+                pace(False, True, stop_requested)
+            except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError) as error:
+                if stop_requested():
+                    break
+                if retrying:
+                    raise RuntimeError(f"Quota check failed after one retry: {error}") from error
+                print(f"Quota check failed. Retrying in 5 seconds: {error}", file=sys.stderr)
+                retrying = True
+                next_check = time.monotonic() + 5
+            else:
+                retrying = False
+            while not stop_requested() and time.monotonic() < next_check:
+                time.sleep(min(1, max(0, next_check - time.monotonic())))
+    finally:
+        try:
+            pause_remaining_runs()
+        finally:
+            for sig, handler in handlers:
+                signal.signal(sig, handler)
 
 
 def task_run(repo, number):
@@ -109,8 +268,15 @@ def runs():
     ]
 
 
-def pace(dry, scheduled):
-    enabled = (STATE / "enabled").is_file()
+def pace(dry, scheduled, stop_requested=None):
+    failed = []
+    pace_runs(dry, scheduled, failed, stop_requested)
+    if failed:
+        raise subprocess.SubprocessError(f"sprint call failed for {', '.join(failed)}")
+
+
+def pace_runs(dry, scheduled, failed, stop_requested=None):
+    enabled = stop_requested is not None or (STATE / "enabled").is_file()
     now = int(time.time())
     if not dry and not enabled:
         print("Schedule off. Launched 0 workers.")
@@ -122,16 +288,27 @@ def pace(dry, scheduled):
     )
     existing = runs()
     if not dry:
-        for run in existing:
-            if now >= int((run / "reset").read_text()) - 300:
-                lifecycle(run, "pause")
+        contain(
+            [r for r in existing if now >= int((r / "reset").read_text()) - 300],
+            "pause",
+            failed,
+        )
         if scheduled and now - previous.get("checked", 0) < 900:
             return
-        for run in existing:
-            lifecycle(run, "reap")
+        contain(existing, "reap", failed)
     config = DEFAULTS.copy()
     if (STATE / "settings.json").is_file():
         config.update(json.loads((STATE / "settings.json").read_text()))
+    model_settings, note = read_settings(command)
+    if note:
+        print(note)
+    if "hosts" not in config:
+        config["hosts"] = []
+        for agent in model_settings["implementerAgents"].split(","):
+            if agent in WINDOWS:
+                config["hosts"].append(agent)
+            else:
+                print(f"{agent} skipped: quota-sprint has no usage reader for it")
     hosts = config["hosts"]
     if not hosts or len(set(hosts)) != len(hosts) or set(hosts) - WINDOWS.keys():
         raise ValueError("invalid hosts")
@@ -143,19 +320,7 @@ def pace(dry, scheduled):
     if not dry:
         record(readings, now)
     claude_model = None
-    codex_model = None
     claude_ids = []
-    if "codex" in hosts:
-        try:
-            codex_model = choose_codex(
-                m["id"]
-                for m in json.loads(
-                    command("orca", "agent", "models", "--agent", "codex", "--json")
-                )["result"]["models"]
-            )
-        except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError):
-            pass
-        print(f"codex model={codex_model or 'cli-default'}")
     fable = []
     if "claude" in hosts:
         try:
@@ -174,6 +339,7 @@ def pace(dry, scheduled):
             r for r in readings["claude"] if r["window"] != "Fable weekly"
         ]
     if not dry:
+        unsafe_runs = []
         for run in existing:
             runhost = (
                 (run / "host").read_text().strip()
@@ -188,22 +354,28 @@ def pace(dry, scheduled):
                 or not (0 <= now - r["stamp"] <= 900)
                 for r in rows
             ):
-                lifecycle(run, "pause")
-    tasks, waiting, green = work(config["repos"], config["draft_workflows"])
+                unsafe_runs.append(run)
+        contain(unsafe_runs, "pause", failed)
+    ci_capacity = 0
     try:
-        queued, running = mac_queue()
-        print(
-            f"Hosted macOS jobs running={running}/5 queued={queued} threshold={config['ci']}"
-        )
-        for repo in config["repos"]:
-            jobs = jobs_per_push(repo)
+        backlog = work(config["repos"], config["draft_workflows"])
+    except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError):
+        backlog = None
+    tasks, waiting, green = backlog if backlog is not None else ([], 0, 0)
+    if backlog is not None:
+        try:
+            queued, running = mac_queue()
             print(
-                f"{repo} macOS jobs on latest PR push={jobs if jobs is not None else 'unknown'}"
+                f"Hosted macOS jobs running={running}/5 queued={queued} threshold={config['ci']}"
             )
-        ci_capacity = config["host_cap"] if queued < config["ci"] else 0
-    except (ValueError, KeyError, OSError, subprocess.SubprocessError):
-        print("Hosted macOS queue or push cost unknown. CI admission closed.")
-        ci_capacity = 0
+            for repo in config["repos"]:
+                jobs = jobs_per_push(repo)
+                print(
+                    f"{repo} macOS jobs on latest PR push={jobs if jobs is not None else 'unknown'}"
+                )
+            ci_capacity = config["host_cap"] if queued < config["ci"] else 0
+        except (ValueError, KeyError, OSError, subprocess.SubprocessError):
+            print("Hosted macOS queue or push cost unknown. CI admission closed.")
     agents = json.loads(command("orca", "agent", "list", "--json"))["result"]
     if agents["truncated"]:
         raise ValueError("incomplete Orca agent list")
@@ -236,9 +408,10 @@ def pace(dry, scheduled):
     print(
         f"Memory free={system['available'] // 1048576} MiB, reserve=25%, pressure={system['pressure']}, load={system['load']:.2f}/{system['cores']} CPUs"
     )
-    print(
-        f"Worker PRs waiting={waiting}, green={green}/{config['review']}, outstanding reservations={pending}"
-    )
+    if backlog is not None:
+        print(
+            f"Worker PRs waiting={waiting}, green={green}/{config['review']}, outstanding reservations={pending}"
+        )
     all_limits = {}
     samples = {"checked": now, "admitted": previous.get("admitted", 0)}
     ranking = {}
@@ -263,13 +436,16 @@ def pace(dry, scheduled):
         if 0 <= now - previous.get("admitted", 0) < 900:
             limits["previous admission"] = 0
         limits["host"] = max(0, config["host_cap"] - max(active, by_host[host]))
-        if host == "claude":
-            kind, claude_model, why = choose_claude(claude_ids, rows, fable, now)
-            weekly = next((r for r in rows if r["window"] == "weekly"), {})
+        skipped = skip_reason(host, rows)
+        if skipped:
+            print(f"{host} skipped: {skipped}")
+            limits["installed and signed in"] = 0
+        elif host == "claude":
+            wanted = model_settings["implementerModel"]
+            claude_model = choose_claude(claude_ids, wanted)
             print(
-                f"claude model={kind} id={claude_model or 'unlisted'} reason={why} "
-                f"weekly used={weekly.get('used')}% target="
-                f"{round(weekly['target'], 2) if weekly.get('target') is not None else None}%"
+                f"claude model={wanted} effort={model_settings['implementerEffort']}"
+                + ("" if claude_model else " (not listed by Orca)")
             )
             if not claude_model:
                 limits["verified Claude model"] = 0
@@ -300,14 +476,18 @@ def pace(dry, scheduled):
                     or hard_stop(r, active, now)
                     for r in rows
                 )
-                lifecycle(
-                    run,
+                contain(
+                    [run],
                     "pause"
                     if unsafe or now >= int((run / "reset").read_text()) - 300
                     else "tick",
+                    failed,
                 )
     if not dry:
         write(STATE / "samples.json", json.dumps(samples).encode())
+    if backlog is None:
+        print("Backlog unavailable. Launched 0 workers.")
+        return
     assignments = allocate(
         all_limits, samples, system, ranking, len(tasks), config["review"] - green
     )
@@ -332,7 +512,8 @@ def pace(dry, scheduled):
     if dry:
         return
     for host, (repo, selector, number) in zip(assignments, tasks):
-        if not (STATE / "enabled").exists() or time.time() >= deadlines[host] - 300:
+        admission_closed = stop_requested() if stop_requested is not None else not (STATE / "enabled").exists()
+        if admission_closed or time.time() >= deadlines[host] - 300:
             continue
         run = task_run(repo, number)
         run.mkdir(parents=True, exist_ok=False)
@@ -342,51 +523,25 @@ def pace(dry, scheduled):
         (run / "host").write_text(host)
         if host == "claude":
             (run / "model").write_text(claude_model)
-        elif host == "codex" and codex_model:
-            (run / "model").write_text(codex_model)
+            (run / "effort").write_text(model_settings["implementerEffort"])
         (run / "reset").write_text(str(deadlines[host]))
         samples["admitted"] = now
         write(STATE / "samples.json", json.dumps(samples).encode())
         lifecycle(run, "launch")
 
 
-def choose_codex(ids):
-    """Newest listed gpt-N-astra model, or None to keep the Codex CLI default."""
-    best = None
-    for i in ids:
-        parts = i.split("-")
-        if len(parts) != 3 or parts[0] != "gpt" or parts[2] != "astra":
-            continue
-        try:
-            version = tuple(int(n) for n in parts[1].split("."))
-        except ValueError:
-            continue
-        if best is None or version > best[0]:
-            best = (version, i)
-    return best and best[1]
+def choose_claude(ids, model):
+    """The configured implementer model, when Orca lists it."""
+    return model if model in ids else None
 
 
-def choose_claude(ids, rows, fable, now):
-    """Opus while weekly use is behind the pace line, so unused quota is spent; else Sonnet."""
-    sonnet = next((i for i in ids if i.startswith("claude-sonnet-")), None)
-    opus = next((i for i in ids if i.startswith("claude-opus-")), None)
-    weekly = next((r for r in rows if r["window"] == "weekly"), {})
-    used, target = weekly.get("used"), weekly.get("target")
-    if used is None or target is None:
-        why = "weekly-unknown"
-    elif used >= target:
-        why = "ahead"
-    elif not opus:
-        why = "opus-unlisted"
-    elif any(
-        r["reason"] or r["used"] is None or r["used"] >= line("weekly", r["reset"], now)
-        for r in fable
-    ):
-        # The model-specific weekly balance is at or past its own line.
-        why = "model-limit"
-    else:
-        return "opus", opus, "behind"
-    return "sonnet", sonnet, why
+def skip_reason(host, rows):
+    """Why this host can take no new worker, or None."""
+    if not shutil.which(host):
+        return "not installed"
+    if all(r["used"] is None for r in rows):
+        return f"not signed in or usage unreadable ({rows[0]['reason']})"
+    return None
 
 
 def allocate(limits, samples, machine_data, ranking, backlog, review):
@@ -423,17 +578,33 @@ def allocate(limits, samples, machine_data, ranking, backlog, review):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["pace", "schedule"])
+    parser.add_argument("action", choices=["pace", "watch", "schedule"])
     parser.add_argument("mode", nargs="?", choices=["on", "off"])
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--scheduled", action="store_true")
+    parser.add_argument("--max-minutes", type=int, metavar="N")
     args = parser.parse_args()
     os.umask(0o077)
+    if args.action == "schedule" and (args.mode != "off" or args.dry_run or args.scheduled):
+        parser.error("only schedule off is supported; use watch for foreground pacing")
+    if args.action == "watch" and (args.mode or args.dry_run or args.scheduled):
+        parser.error("watch accepts only --max-minutes N; use pace --dry-run to preview")
+    if args.max_minutes is not None and (args.action != "watch" or not 1 <= args.max_minutes <= MAX_WATCH_MINUTES):
+        parser.error(f"--max-minutes requires watch and 1 to {MAX_WATCH_MINUTES} minutes")
+    if args.action == "watch" and args.max_minutes is None:
+        try:
+            foreground = sys.stdin.isatty() and os.tcgetpgrp(sys.stdin.fileno()) == os.getpgrp()
+        except OSError:
+            foreground = False
+        if not foreground:
+            parser.error("watch requires a foreground terminal or --max-minutes N")
     if args.dry_run:
         pace(True, False)
         return
     if args.action == "pace" and not (STATE / "enabled").exists():
         pace(False, False)
+        return
+    if args.action == "schedule" and not legacy_schedule_present():
         return
     STATE.mkdir(parents=True, exist_ok=True)
     with (STATE / "pace.lock").open("a") as lock:
@@ -441,16 +612,16 @@ def main():
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             sys.exit("Another pace check is active")
-        if args.action == "schedule" and args.mode:
-            schedule(args.mode)
-        elif args.action == "pace":
-            pace(False, args.scheduled)
+        if args.action == "schedule":
+            schedule_off()
+        elif args.action == "watch":
+            watch(args.max_minutes)
         else:
-            parser.error("schedule requires on or off")
+            pace(False, args.scheduled)
 
 
 if __name__ == "__main__":
     try:
         main()
-    except subprocess.SubprocessError:
-        sys.exit("Quota check incomplete: required host or repository command failed")
+    except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as error:
+        sys.exit(str(error))

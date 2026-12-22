@@ -12,6 +12,7 @@ import {
   noteSourceGitFailure,
   SourceCheckoutLeaseRefusal,
   sourceCheckoutKey,
+  sourceCheckoutSkip,
   sourceCheckoutTerminationUnknown,
   withSourceCheckoutLeaseSync,
   withSourceCheckoutLeases,
@@ -832,6 +833,7 @@ export interface SourcePullOutcome {
   status: "refreshed" | "unchanged" | "skipped" | "failed";
   reason: string;
   sha?: string;
+  checkoutId?: string;
 }
 
 type PullGit = (path: string, ...args: string[]) => string;
@@ -1022,13 +1024,7 @@ async function refreshSourceForPull(source: Source): Promise<SourcePullOutcome> 
     }
     await refreshExistingSource(source, outcome, env, git);
   } catch {
-    if (sourceCheckoutTerminationUnknown(path)) {
-      delete outcome.path;
-      delete outcome.sha;
-      outcome.reason = "Git child termination is unknown; the checkout lease is retained for verification.";
-      return outcome;
-    }
-    recoverCheckoutReceipt(outcome, git);
+    if (!sourceCheckoutTerminationUnknown(path)) recoverCheckoutReceipt(outcome, git);
     outcome.reason = "Source refresh failed. Check the checkout and origin before retrying sync --pull.";
   } finally {
     // Later skill copies must read this decision's bytes, never retry with realignment.
@@ -1044,30 +1040,55 @@ function explicitCheckoutKey(source: Source): string {
 }
 
 function refreshCheckoutGroup(sources: Source[], group: number[], outcomes: SourcePullOutcome[]): Promise<void> {
-  const targets = group
-    .map((index) => sources[index] as Source)
+  const members = group.map((index) => sources[index] as Source);
+  const targets = members
     .filter((source) => source.type !== "local")
     .map((source) => ({ path: getSourceCacheDir(source), source: source.url }));
-  return withSourceCheckoutLeases(targets, async () => {
-    const identities = new Map<string, SourcePullOutcome>();
-    for (const index of group) {
-      const source = sources[index] as Source;
-      const identity = `${source.type}:${source.url}`;
-      const prior = identities.get(identity);
-      const outcome = prior ? { ...prior } : await refreshSourceForPull(source);
-      identities.set(identity, outcome);
-      outcomes[index] = outcome;
-      applyPullOutcome(source, outcome);
-    }
-  });
+  return withSourceCheckoutLeases(
+    targets,
+    async () => {
+      const identities = new Map<string, SourcePullOutcome>();
+      const checkout = targets[0]?.path;
+      for (const source of members) {
+        if (checkout && sourceCheckoutSkip(checkout)) break;
+        const identity = `${source.type}:${source.url}`;
+        if (!identities.has(identity)) identities.set(identity, await refreshSourceForPull(source));
+      }
+      // Aliases share the lease. A timeout invalidates all receipts for the checkout.
+      const skipped = checkout && sourceCheckoutSkip(checkout);
+      const refreshed = [...identities.values()].some(({ status }) => status === "refreshed" || status === "unchanged");
+      group.forEach((index) => {
+        const source = sources[index] as Source;
+        const outcome = skipped
+          ? {
+              source: source.url,
+              status: "skipped" as const,
+              reason: `${skipped.reason}.`,
+              checkoutId: skipped.checkoutId,
+            }
+          : identities.get(`${source.type}:${source.url}`);
+        if (!outcome) throw new Error("Source checkout group did not report an outcome.");
+        outcomes[index] = { ...outcome };
+        applyPullOutcome(source, outcome);
+        if (source.type === "local" && refreshed && !skipped) delete source.skippedCheckoutId;
+      });
+    },
+    { skipUnavailable: true },
+  );
 }
 
 function applyPullOutcome(source: Source, outcome: SourcePullOutcome): void {
   if (outcome.path) {
     source.availableItems = indexCachedSource(source, outcome.path);
-    if (outcome.status === "refreshed" || outcome.status === "unchanged") source.indexedAt = new Date().toISOString();
+    if (outcome.status === "refreshed" || outcome.status === "unchanged") {
+      source.indexedAt = new Date().toISOString();
+      delete source.skippedCheckoutId;
+    }
   }
-  if (outcome.sha) source.commitSha = outcome.sha;
+  if (outcome.checkoutId) {
+    source.skippedCheckoutId = outcome.checkoutId;
+    sessionFailed.set(source.url, "Source checkout lease needs verification.");
+  } else if (outcome.sha) source.commitSha = outcome.sha;
   else delete source.commitSha;
   console.log(`  ${redactUrlCredentials(source.url)} — ${outcome.status}: ${outcome.reason}`);
 }

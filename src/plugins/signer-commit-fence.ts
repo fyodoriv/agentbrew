@@ -1,24 +1,20 @@
-import { spawnSync } from "node:child_process";
 import { closeSync, constants, fstatSync, lstatSync, openSync, realpathSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { tryLockPluginDescriptor } from "./file-descriptor-lock.js";
 
 export class SignerCommitBusyError extends Error {
   readonly exitCode = 75;
 }
 
-function lockCommand() {
-  if (process.platform === "darwin") return { file: "/usr/bin/lockf", args: ["-s", "-t", "0", "3"] };
-  if (process.platform === "linux") return { file: "/usr/bin/flock", args: ["-n", "-E", "75", "3"] };
-  throw new Error("The shared plugin signer commit lock is unavailable on this platform.");
-}
-
 function acquireCommitLock(fd: number): void {
-  const { file, args } = lockCommand();
-  const result = spawnSync(file, args, { stdio: ["ignore", "ignore", "pipe", fd], timeout: 3000 });
-  if (result.status === 75) {
+  const status = tryLockPluginDescriptor(fd);
+  if (status === "busy") {
     throw new SignerCommitBusyError("The shared plugin signer registry is busy. Retry after publication finishes.");
   }
-  if (result.error || result.signal || result.status !== 0) {
+  if (status === "unsupported") {
+    throw new Error("The shared plugin signer commit lock is unavailable on this platform.");
+  }
+  if (status === "unavailable") {
     throw new Error("The shared plugin signer commit lock could not be obtained.");
   }
 }

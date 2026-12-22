@@ -82,6 +82,17 @@ hooks:
     agents: ["claude-code"]
     defaultEnabled: false  # PreToolUse:Bash hooks are opt-in; enable via the overlay `enabled:`
 
+  - id: skill-scoped-limits
+    description: Enforce active skill limits and block shell watch flags, foreground npm dev servers, and direct credential output
+    event: PreToolUse
+    matcher: Bash|Write|Edit|MultiEdit|NotebookEdit|AskUserQuestion
+    script: checks/skill-scoped-limits.sh
+    tier: deterministic
+    verdict: block
+    sourceRule: GitHub issue 1393 — skill-scoped tool limits
+    agents: ["claude-code"]
+    defaultEnabled: false  # PreToolUse:Bash hooks are opt-in; enable via the overlay `enabled:`
+
   - id: banned-items
     description: Block owner-denied installs, API endpoints, config entries, and unsafe desktop commands
     event: PreToolUse

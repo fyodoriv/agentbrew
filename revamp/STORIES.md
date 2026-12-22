@@ -299,7 +299,9 @@ first, with each decision's deadline. List each merged revamp PR with its
 issue and recorded judge scores. Mark missing scores as unavailable. Include
 upkeep numbers from the current metrics dry run. Include the split fixes of
 the last 7 days from `bash revamp/split-fixes.sh` (rule N10; see
-[`METRICS.md`](METRICS.md#daily-report-checks)).
+[`METRICS.md`](METRICS.md#daily-report-checks)). Include the output of
+`node revamp/actions-minutes.mjs`, warnings first
+([Actions minutes](METRICS.md#actions-minutes)).
 
 Set `REVAMP_DAILY_REPORT_URL` once in the settings file below. Before saving,
 prepare a private `report.json` from the planned report. Include every merged

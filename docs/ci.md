@@ -259,6 +259,9 @@ and `PR and changed tasks have a prediction`.
 
 - Watch a PR's run: `gh run list --repo fyodoriv/agentbrew --workflow CI --branch <branch>`,
   then the fail-fast watcher on its run ID.
+- A draft pull request runs neither job (#2531). Each job takes another name
+  on a draft, so both required names stay missing. A plain skip would not do:
+  GitHub counts a skipped required check as passed. `gh pr ready` starts both.
 - There is no summary job: a job that only combines two results still waits
   for a runner, and it waited 15 to 39 minutes per run (#2097).
 - Branch protection for `main` (applied by the owner): require

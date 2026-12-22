@@ -446,6 +446,24 @@ describe("update", () => {
     expect(logCalls).toMatch(/could not resolve SHA/);
   });
 
+  it("names the lease that kept a drifted source unlocked, and still deploys (#2576)", async () => {
+    const held = { ...makeSource(), url: "user/held", commitSha: "moved-sha" };
+    mockLoadState.mockReturnValue({ ...makeState(), sources: [held] });
+    mockExecFileSync.mockReturnValue("up to date" as never);
+    mockIndexAllSources.mockResolvedValueOnce([
+      { source: "user/held", status: "skipped", reason: "Source checkout lease is held.", checkoutId: "abc123def" },
+    ] as never);
+    mockReadLock.mockReturnValue({
+      locked: [{ source: "user/held", type: "github", sha: "old-sha", skills: [], lockedAt: "2026-01-01" }],
+    });
+    mockUpdateLock.mockReturnValue([{ source: "user/held", status: "error" }]);
+    await update();
+    const logCalls = vi.mocked(console.log).mock.calls.flat().join("\n");
+    expect(logCalls).toContain("user/held — lock not updated: Source checkout lease is held.");
+    expect(logCalls).toMatch(/stays stopped\. Release checkout abc123def/);
+    expect(mockSyncSkills).toHaveBeenCalled();
+  });
+
   it("refreshes installed skills from source caches", async () => {
     const source = makeSource();
     mockLoadState.mockReturnValue({ ...makeState(), sources: [source] });

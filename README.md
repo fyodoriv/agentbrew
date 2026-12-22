@@ -227,7 +227,7 @@ agentbrew works the same way on both. What changes is what a company plugin adds
 
 ## Install a skill or MCP server
 
-Use `agentbrew install quota-sprint` to enable `/quota-sprint owner/repo` for a weekly Codex quota reset. For continuous pacing across Codex, Claude and Kimi, follow the [switch-on steps](skill-plugins/workflow/quota-sprint/SKILL.md#switch-on). The coordinator reclaims finished worktrees after merges and on a timer. See the [coordinator workflow](skill-plugins/workflow/quota-sprint/SKILL.md).
+`agentbrew install quota-sprint` adds [`/quota-sprint owner/repo`](skill-plugins/workflow/quota-sprint/SKILL.md), which paces Orca workers across subscription windows.
 
 ```bash
 agentbrew install debug                   # skill from the catalog (every agent)
@@ -288,14 +288,9 @@ Catalog entries marked built-in must ship a `SKILL.md` under `skill-plugins/`. T
 **Claude Code plugins from the catalog.** A `claude_plugins:` catalog entry names a repo, a full 40-character commit, and its `plugin@marketplace`. `agentbrew install <name>` clones the repo at that commit into `~/.local/share/agentbrew/claude-plugins/<name>`, registers the checkout as a directory marketplace, and enables the plugin, all through the `claude` CLI. (Claude Code itself can pin a marketplace only to a branch or tag, and both can move.) `agentbrew remove <name>` uninstalls the plugin, removes the marketplace and the checkout. `agentbrew status` reports drift: a checkout that moved, a plugin that is off, a marketplace that points elsewhere, or a catalog pin that changed. agentbrew records what it installed in `~/.config/agentbrew/claude-plugins.json` and touches only those plugins. `agentbrew catalog` (and `--search`, `--format json`) lists them with their repo and pinned commit, and `agentbrew install <name> --dry-run` previews one. A catalog Claude Code plugin is never recommended, so `install --recommended` never installs one.
 
 **Native Claude publication status.** Run `agentbrew status --verbose`
-to see whether a publication owner record needs review. With `--json`,
-`nativePublication` is `owner-record-present` when its file metadata
-matches, or `unavailable` when Agentbrew cannot verify the metadata.
-This signal requires readable Agentbrew state. The probe uses file
-metadata only and leaves the record in place.
-It checks file metadata only: a regular file with one link, mode `0600`,
-and the verified home-directory owner. Runtime coordination and recovery
-are separate from this signal.
+to check owner record metadata. With `--json`, `nativePublication` is
+`owner-record-present` for a private record with verified metadata, or
+`unavailable` when verification fails. This needs readable Agentbrew state.
 
 **Pin a git install.** `agentbrew install --git <url> --ref <ref>` (also `mcp add --git`) checks out one exact commit:
 
@@ -378,6 +373,8 @@ On a new install, `bash scripts/install.sh run --yes --keep-claude-permissions` 
 `keep` does not undo what an earlier `sync` wrote. If `sync` already ran, also remove `defaultMode`, `skipAutoPermissionPrompt`, and any `mcp__*` allow rules you do not want from `~/.claude/settings.json`.
 
 **Hook commands.** By default, `sync` writes one Claude Code hook command per event and matcher; it runs every check of that group in one process. To get one command per check instead, run `agentbrew config set hookDispatcher off`, then `agentbrew sync`. See [Hook dispatcher](docs/hook-protocol.md#hook-dispatcher).
+
+**Worker models.** `agentbrew config set implementerModel <id>` changes which model writes code. See [worker models](docs/worker-models.md).
 
 **Scopes.** `install` is global by default (applies to every agent). Use `--local` / `--project` to install into the current repo's `.agentbrew/skills/` — ideal for project-specific conventions or team-shared skills. Skills go to `.agentbrew/skills/`; MCP servers (including `install <name> -- <cmd>` and `@scope/pkg`) go to the project `Agentfile.yaml`. Rules, CLI tools, Claude Code plugins, skills found only in a registered source, source repos, `--from`, and `--recommended` have no project scope yet: with `--local` they exit 1 and install nothing.
 
@@ -602,10 +599,10 @@ explicitly disabled plugins. Other platforms require a full sync for
 native plugin output.
 
 On macOS and Linux, sync and plugin changes share a publication lock.
-If a writer is active, wait for it to finish. If a run was interrupted,
-check `agentbrew status --json` for `nativePublication` and verify the
-prior output before recovery. Agentbrew preserves the record and
-refuses further publication while it exists.
+Check the PID with the `ps` command in the error. For a stopped owner,
+run `agentbrew plugin release-stale-publication --confirm-output-unverified`.
+This archives the record and accepts that prior output may be incomplete.
+Then run `agentbrew sync` to republish.
 
 When an Agentfile is in effect (`--agentfile`, the global Agentfile, or a project Agentfile), the Agentfile decides the skill set. A plain `sync` installs the catalog recommended set only on a machine with no Agentfile; an Agentfile asks for it with `recommended: true`. A skill you remove from the Agentfile is pruned from its source on the next sync that includes skills.
 
@@ -666,9 +663,9 @@ drift is rewritten before MCP fanout. An older agentbrew job upgrades after a
 fresh verified backup.
 Each `launchctl` and `plutil` check gets 5 s. A check that times out runs once
 more with 15 s. If that also times out, sync reports `launchctl timed out
-after 15 s` and leaves the job as it is. A memory failure does not stop the MCP
-fanout. Sync records it as a sync error, also with `--quiet`, so
-`agentbrew status` shows it.
+after 15 s`. A block warns (exit 0) if the job answers. A memory failure
+does not stop the MCP fanout. Sync logs it as a sync error (also with
+`--quiet`) that `agentbrew status` shows.
 A failed MCP write for one agent is recorded the same way, after the other agents sync.
 
 If `memory fix` recovers or restarts the daemon, restart any agent that held
@@ -1082,7 +1079,7 @@ A selected pull skips the mixed recommended install. When skills are excluded, i
 
 Excluded modules defer skill cleanup and rule-file reconciliation, including reconciliation through linked files. A later skills-selected run uses the retained cleanup ownership. Source URL corrections still apply before fetching. Links directly into refreshed source caches can observe new source bytes.
 
-Agentbrew's managed cache writers share a checkout lease across processes. An explicit pull keeps it until its file copies and revision reads finish. It waits for another refresh; a synchronous writer reports a busy checkout instead of changing it. If Git child termination is unknown after a timeout, the lease stays in place for verification. Leases are never removed because of age or a parent PID alone. Manual Git commands do not honor this lease.
+Explicit pulls hold acquired checkout leases through skill copies and revision reads. They skip busy checkouts and keep the lease if Git termination is uncertain. Other sources still deploy. Later pulls check the lease again. The summary lists checkout IDs and links to [source lease recovery](docs/source-lease-recovery.md). Manual Git commands ignore these leases.
 
 Local artifact checkouts remain owner-managed. The output names the read path and asks you to fast-forward it explicitly. Git-installed MCP branches use the verified fresh-runtime updater. Pins and refusals remain visible. An artifact registration that still points into the previous MCP runtime stays there until you update that registration. The running checkout is never pulled in place.
 
@@ -1218,7 +1215,7 @@ agentbrew status [--verbose] [--fix] [--ci] [--json]
                                        Show agents, servers, sources, skills, drift
 agentbrew sync [--dry-run] [--no-prune] [--only <modules>] [--rollback]
                                        Deploy + repair drift (prunes by default)
-agentbrew sync --pull                  Fetch latest from sources, then deploy
+agentbrew sync --pull   Fetch and deploy. See docs/source-lease-recovery.md
 agentbrew sync --agentfile <path>      Apply an Agentfile before syncing (dotfiles workflow)
 agentbrew sync --workspaces <paths>    Also apply every per-repo Agentfile in these workspaces
 agentbrew sync --no-prune --agentfile <path>

@@ -404,6 +404,17 @@ Tests that drive a child process on a busy runner:
 - Wait until a signal file holds its expected text, not only until it exists.
   The writer creates the file before it writes the text.
 
+The hook startup tests give the real PreToolUse verdict cases a 15-second
+watchdog and use a separate one-second deadline to test timeout reporting.
+If a fixture exceeds its deadline, the error lists the command and its
+arguments.
+
+For the goal state hash cache fixture, run
+`/bin/bash hooks/checks/goal-judges-before-stop.test.sh cache`.
+The fixture sets the reader's clock from the file's modification and change
+times. It checks cache exclusion at an age of one second and inclusion at
+three seconds, on either side of the two-second window.
+
 ## Run the local gate without pauses
 
 Select the Node version in [`.node-version`](../.node-version) with npm 10, then
@@ -576,6 +587,17 @@ reuse an unverified Cargo target or silently omit native checkup records.
 [Installation behavior](../INSTALL.md) explains refusal and recovery, including
 the build, privacy and reproducibility controls. Native source or bootstrap
 changes require regenerating that pair with the registered offline builder.
+
+The native Cargo cache tests (`src/source-build-capability.test.ts`) run Cargo
+under a scratch `HOME`, which hides the host Rustup home. A Rustup `cargo`
+proxy would then sync the stable channel over the network. The tests pin
+`RUSTUP_HOME` and `RUSTUP_TOOLCHAIN` to the toolchain the host already has, and
+point `RUSTUP_DIST_SERVER` and `RUSTUP_UPDATE_ROOT` at a loopback endpoint that
+refuses every request and counts them
+(`src/test-utils/rustup-outage.ts`). Each case asserts zero requests. In
+`macos-nightly.yml` the step "Provision the Rust toolchain" installs stable
+before the gate. A host with no such toolchain makes the cases fail against the
+refusing endpoint instead of downloading one.
 
 Real e2e scenarios (opt-in; fixture-backed):
 

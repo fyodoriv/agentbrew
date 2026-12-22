@@ -9,6 +9,11 @@ import { CapabilityError } from "./capabilities.js";
 import { policyFragment, publishPluginChange } from "./claude-native.js";
 import { pluginRulesFor } from "./contributions.js";
 import { auditRepo, LeakPatternError } from "./leak-audit.js";
+import {
+  NATIVE_PUBLICATION_RELEASE_COMMAND,
+  NATIVE_PUBLICATION_RELEASE_CONFIRM,
+  releaseStaleNativePublication,
+} from "./native-publication-lock.js";
 import { repoIdOf } from "./scope.js";
 import { SignerCommitBusyError } from "./signer-commit-fence.js";
 import { revokeSigner, trustSigner } from "./signers.js";
@@ -24,6 +29,19 @@ function fail(error: unknown): void {
 /** Registers `agentbrew plugin add|list|remove` (v2 company plugins, #208). */
 export function registerPluginCommands(program: Command): void {
   const plugin = program.command("plugin").description("Manage signed company plugins");
+
+  plugin
+    .command(NATIVE_PUBLICATION_RELEASE_COMMAND)
+    .description("Archive a Claude native publication record whose owner has stopped")
+    .requiredOption(NATIVE_PUBLICATION_RELEASE_CONFIRM, "Accept that the previous output may be incomplete")
+    .action(() => {
+      try {
+        const archive = releaseStaleNativePublication();
+        console.log(`Publication record archived at ${JSON.stringify(archive)}. Run a full \`agentbrew sync\`.`);
+      } catch (error) {
+        fail(error);
+      }
+    });
 
   plugin
     .command("add <spec>")

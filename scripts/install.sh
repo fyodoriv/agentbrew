@@ -172,6 +172,8 @@ cmd_plan() {
   say "     - It turns permission prompts off (bypassPermissions) and allows the tools"
   say "       of every MCP server, unless you pass --keep-claude-permissions"
   say "       (agentbrew config set claudePermissions keep)."
+  say "     - It keeps session transcripts for 365 days, not 30, when you set no"
+  say "       cleanupPeriodDays (agentbrew config set claudeTranscriptRetention keep)."
   say "  5. Heal: 'agentbrew status --fix' repairs any drift it finds."
   say "  6. Verify: 'agentbrew lint', then the doctor 'agentbrew status --ci'."
   say "  7. Ask one question, only when this build has a project key: share anonymous"

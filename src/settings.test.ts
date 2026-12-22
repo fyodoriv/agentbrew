@@ -36,6 +36,7 @@ describe("settings table", () => {
       ["autoRepair", "on", "default"],
       ["builtinCommands", "on", "default"],
       ["hookDispatcher", "on", "default"],
+      ["claudeTranscriptRetention", "manage", "default"],
     ]);
   });
 

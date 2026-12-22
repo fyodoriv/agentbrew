@@ -33,6 +33,10 @@ vi.mock("./statusline-sync.js", () => ({
   syncStatusLine: vi.fn(() => "unchanged"),
 }));
 
+vi.mock("./transcript-retention-sync.js", () => ({
+  syncTranscriptRetention: vi.fn(() => ({ action: "unchanged", days: 365 })),
+}));
+
 vi.mock("../core/agent-runtime.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../core/agent-runtime.js")>()),
   findExecutable: vi.fn(),
@@ -112,6 +116,7 @@ import {
 } from "./hooks-sync.js";
 import { orcaSocketDir } from "./sandbox-sync.js";
 import { syncStatusLine } from "./statusline-sync.js";
+import { syncTranscriptRetention } from "./transcript-retention-sync.js";
 
 const mockExistsSync = vi.mocked(existsSync);
 const mockReadFileSync = vi.mocked(readFileSync);
@@ -122,6 +127,7 @@ const mockSaveManifest = vi.mocked(saveManifest);
 const mockLoadManagedHooks = vi.mocked(loadManagedHooksFromManifest);
 const mockDeployHookScripts = vi.mocked(deployHookScripts);
 const mockSyncStatusLine = vi.mocked(syncStatusLine);
+const mockSyncTranscriptRetention = vi.mocked(syncTranscriptRetention);
 const mockFindExecutable = vi.mocked(findExecutable);
 
 beforeEach(() => {
@@ -706,6 +712,26 @@ describe("syncHooks", () => {
       manifest,
       dryRun: true,
     });
+  });
+
+  it.each([
+    [undefined, 1],
+    ["manage", 1],
+    ["keep", 0],
+  ])("pins Claude Code transcript retention unless the setting is keep (%s)", async (setting, calls) => {
+    mockLoadState.mockReturnValue({
+      mcpServers: [],
+      agents: [{ name: "claude-code", detected: true }],
+      hooks: [],
+      claudeTranscriptRetention: setting,
+    } as never);
+    mockLoadManifest.mockReturnValue({ hashes: {}, managedHookKeys: [] } as never);
+    mockExistsSync.mockReturnValue(false);
+    mockSyncTranscriptRetention.mockClear();
+
+    await syncHooks({ quiet: true, dryRun: true });
+
+    expect(mockSyncTranscriptRetention).toHaveBeenCalledTimes(calls);
   });
 
   it("should sync hooks to agent settings file", async () => {

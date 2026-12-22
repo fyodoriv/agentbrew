@@ -16,6 +16,8 @@ vi.mock("../hooks/manifest.js", () => ({
   manifestEntryToManagedHook: vi.fn(),
 }));
 vi.mock("./statusline-sync.js", () => ({ syncStatusLine: vi.fn(() => "unchanged") }));
+// Transcript retention has its own tests; it would add one settings write here.
+vi.mock("./transcript-retention-sync.js", () => ({ syncTranscriptRetention: vi.fn(() => null) }));
 vi.mock("../hooks/deploy.js", () => ({
   defaultDeployDir: vi.fn(() => "/deploy"),
   deployHookScripts: vi.fn(() => ({ deployed: 0, errors: [], orphans: [], orphansRemoved: false })),

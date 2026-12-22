@@ -372,7 +372,7 @@ On a new install, `bash scripts/install.sh run --yes --keep-claude-permissions` 
 
 `keep` does not undo what an earlier `sync` wrote. If `sync` already ran, also remove `defaultMode`, `skipAutoPermissionPrompt`, and any `mcp__*` allow rules you do not want from `~/.claude/settings.json`.
 
-**Claude Code transcripts.** Claude Code deletes session transcripts after 30 days. `sync` sets `cleanupPeriodDays` to `365` in `~/.claude/settings.json` when you have no value, so transcripts stay on disk for a year. They can hold text you pasted. A value that you set is never changed. To keep Claude Code's default, run `agentbrew config set claudeTranscriptRetention keep`. If `sync` already wrote the value, also remove it from the file.
+**Claude Code transcripts.** `sync` keeps them 365 days, not 30, unless you set `cleanupPeriodDays`. Opt out: `agentbrew config set claudeTranscriptRetention keep`.
 
 **Hook commands.** By default, `sync` writes one Claude Code hook command per event and matcher; it runs every check of that group in one process. To get one command per check instead, run `agentbrew config set hookDispatcher off`, then `agentbrew sync`. See [Hook dispatcher](docs/hook-protocol.md#hook-dispatcher).
 

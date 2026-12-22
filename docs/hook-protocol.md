@@ -1022,8 +1022,9 @@ Agentfile `task_backend:`, `.agents/tasks.config.yaml` or `.tasksmd.json`.
 In Claude Code and Codex it also checks `gh issue create` when `--label` or
 `-l` includes `tasks.md`. It reads literal `--body` values and existing
 `--body-file` paths. After changing directories in a command, use an absolute
-body file path. A missing or blank field blocks the command and points to
-`scripts/add-task.sh`. Other issue labels pass. Bypass once with
+body file path. If a field is missing or blank, the hook asks for `--body-file`
+with the absolute path of an existing file that contains all five fields.
+Other issue labels pass. Bypass once with
 `HOOK_BYPASS_TASKS_MD_BACKEND_GUARD=1`.
 
 

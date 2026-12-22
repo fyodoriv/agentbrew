@@ -73,10 +73,12 @@ run_case "Empty heading before an inline field" Bash "$issues" "gh issue create 
 run_case "Complete task file" Bash "$issues" 'gh issue create --label=tasks.md --body-file="task body.md"' 0
 run_case "Complete absolute task file" Bash "$issues" "gh -R owner/repo issue create -ltasks.md -F '$issues/task body.md'" 0
 run_case "Complete absolute file after cd" Bash "$issues" "cd nested && gh issue create -l tasks.md -F '$issues/task body.md'" 0
-run_case "Relative file after cd" Bash "$issues" 'cd nested && gh issue create -l tasks.md -F "task body.md"' 2 'scripts/add-task.sh'
-run_case "Missing body" Bash "$issues" 'gh issue create --label bug -l tasks.md' 2 'scripts/add-task.sh'
-run_case "Missing body with the new alias" Bash "$issues" 'gh issue new --label tasks.md' 2 'scripts/add-task.sh'
-run_case "Missing body file" Bash "$issues" 'gh issue create --label tasks.md -F missing.md' 2 'scripts/add-task.sh'
+run_case "Relative file after cd" Bash "$issues" 'cd nested && gh issue create -l tasks.md -F "task body.md"' 2 'Pass --body-file with the absolute path of an existing file'
+run_case "Missing body" Bash "$issues" 'gh issue create --label bug -l tasks.md' 2 'Pass --body-file with the absolute path of an existing file'
+run_case "Missing body with the new alias" Bash "$issues" 'gh issue new --label tasks.md' 2 'Pass --body-file with the absolute path of an existing file'
+run_case "Expanded body needs an inspectable file" Bash "$issues" 'gh issue create -l tasks.md --body "$(cat body.md)"' 2 \
+  'Pass --body-file with the absolute path of an existing file containing Hypothesis, Measurement, Success, Pivot and Anchor.'
+run_case "Missing body file" Bash "$issues" 'gh issue create --label tasks.md -F missing.md' 2 'Pass --body-file with the absolute path of an existing file'
 run_case "Second task is incomplete" Bash "$issues" "gh issue create --label tasks.md --body '$complete' && gh issue create --label tasks.md" 2 'Hypothesis'
 
 for field in "${fields[@]}"; do

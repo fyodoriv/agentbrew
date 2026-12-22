@@ -704,6 +704,177 @@ EOF
   done
 }
 
+# ------------------------------------------------- owner-time (bin/, #2059)
+
+# Synthetic sources under $T/home: an app usage database and transcripts.
+owner_time_fixture() {
+  cat >"$T/owner.py" <<'PY'
+import json, os, sqlite3, sys
+from datetime import datetime, timedelta
+home = os.environ["REVAMP_HOME"]
+def at(day, clock):
+    return datetime.fromisoformat(f"{day}T{clock}:00+00:00")
+def line(path, row):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "a") as out:
+        out.write(json.dumps(row) + "\n")
+def session(name, cwd, row):
+    line(f"{home}/.claude/projects/p/{name}.jsonl", dict(row, cwd=cwd))
+def user(name, cwd, when, text, **extra):
+    row = {"type": "user", "timestamp": when.isoformat(), "uuid": f"{name}-{when.timestamp()}",
+           "message": {"content": text}, "turnOrigin": "human"}
+    session(name, cwd, dict(row, **extra))
+def tool(name, cwd, tool_name, given):
+    session(name, cwd, {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": tool_name, "input": given}]}})
+def usage(start, end, app="com.stablyai.orca"):
+    path = f"{home}/Library/Application Support/Knowledge/knowledgeC.db"
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    db = sqlite3.connect(path)
+    db.execute("CREATE TABLE IF NOT EXISTS ZOBJECT (ZSTREAMNAME, ZSTARTDATE, ZENDDATE, ZVALUESTRING)")
+    db.execute("INSERT INTO ZOBJECT VALUES ('/app/usage', ?, ?, ?)",
+               (start.timestamp() - 978307200, end.timestamp() - 978307200, app))
+    db.commit()
+# Each week's Monday: Orca in front 09:00-11:00 UTC (from 23 November on), one
+# tooling prompt at each clock time and one other prompt at 10:30.
+def weeks(first, count, clocks=("09:00", "09:10")):
+    for i in range(count):
+        day = (datetime.fromisoformat(first) + timedelta(days=7 * i)).date().isoformat()
+        if day >= "2026-11-23":
+            usage(at(day, "09:00"), at(day, "11:00"))
+        for clock in clocks:
+            user("tool", f"{home}/apps/tooling/agentbrew", at(day, clock), "synthetic")
+        user("other", f"{home}/notes", at(day, "10:30"), "synthetic")
+    tool("tool", f"{home}/apps/tooling/agentbrew", "Bash", {"command": "git commit -m x"})
+exec(sys.argv[1])
+PY
+  export REVAMP_NOW_EPOCH=1796650000 # Monday 2026-12-07
+}
+owner() { python3 "$T/owner.py" "$1"; }
+owner_time() { "$REAL_DIR/bin/owner-time" "$@"; }
+owner_weeks() { owner_time weeks --json | jq -c 'map({(.start): [.owner_minutes, .owner_minutes_source]}) | add'; }
+prompt_classes() { tail -n +2 "$T/home/.local/state/revamp/owner-typed-prompts.tsv" | cut -f2 | sort | uniq -c | tr -s ' \n' ' '; }
+
+@test "owner-time: app minutes split by tooling prompts, November estimated, a second snapshot adds nothing" {
+  owner_time_fixture
+  owner 'weeks("2026-11-09", 4)'
+  run owner_time snapshot
+  [ "$status" -eq 0 ]
+  [ "$output" = "owner-time: added 2 app rows and 12 prompt rows" ]
+  run owner_time snapshot
+  [ "$output" = "owner-time: added 0 app rows and 0 prompt rows" ]
+  # Measured: 120 app minutes x 2 of 3 prompts = 80. Prompt time 10 minutes, so ratio 8.
+  run owner_weeks
+  [ "$output" = '{"2026-11-09":[80,"estimate"],"2026-11-16":[80,"estimate"],"2026-11-23":[80,"measured"],"2026-11-30":[80,"measured"]}' ]
+  local f
+  for f in owner-app-time.tsv owner-typed-prompts.tsv owner-time-meta.json; do
+    [ "$(stat -f %Lp "$T/home/.local/state/revamp/$f")" = 600 ]
+  done
+  ! grep -rqE 'synthetic|agentbrew|notes' "$T/home/.local/state/revamp"
+}
+
+@test "owner-time: overlap ratios more than 30% apart leave the November weeks null" {
+  owner_time_fixture
+  owner 'weeks("2026-11-09", 3); weeks("2026-11-30", 1, ("09:00", "09:14"))'
+  owner_time snapshot
+  run owner_weeks
+  [[ "$output" == *'"2026-11-09":[null,null],"2026-11-16":[null,null],"2026-11-23":[80,"measured"]'* ]]
+}
+
+@test "owner-time: only typed prompts count, and a worker launch is left out" {
+  owner_time_fixture
+  owner '
+r = f"{home}/apps/tooling/agentbrew"; d = "2026-11-23"
+user("a", r, at(d, "09:00"), "typed")
+user("a", r, at(d, "09:01"), "meta", isMeta=True)
+user("a", r, at(d, "09:02"), "summary", isCompactSummary=True)
+user("a", r, at(d, "09:03"), "timer", turnOrigin="scheduled")
+user("a", r, at(d, "09:04"), "done", turnOrigin="task_notification")
+user("a", r, at(d, "09:05"), "──── From: ORCA_SESSION_ID:x", turnOrigin="sdk")
+user("a", r, at(d, "09:06"), "<system-reminder>x</system-reminder> typed", turnOrigin="sdk")
+user("a", r, at(d, "09:07"), [{"type": "tool_result", "content": "x"}])
+w = f"{home}/orca/workspaces/agentbrew/sprint-x"
+user("w", w, at(d, "09:10"), "launch", turnOrigin="sdk")
+user("w", w, at(d, "09:11"), "typed", turnOrigin="sdk")
+tool("w", w, "Edit", {"file_path": w + "/src/a.ts"})
+tool("a", r, "Bash", {"command": "cd /tmp && gh pr view 1 -R fyodoriv/agentbrew"})
+'
+  run owner_time snapshot
+  [ "$(prompt_classes)" = " 3 tooling " ]
+}
+
+@test "owner-time: a job hunt in careerbrew is not tooling; a change to a committed path is" {
+  owner_time_fixture
+  echo '/data/' >"$T/apps/careerbrew/.gitignore"
+  owner '
+c = os.environ["REVAMP_APPS"] + "/careerbrew"
+user("job", c, at("2026-11-23", "09:00"), "typed")
+tool("job", c, "Write", {"file_path": c + "/data/tracker.md"})
+user("code", c, at("2026-11-23", "09:01"), "typed")
+tool("code", c, "Write", {"file_path": c + "/src/a.py"})
+'
+  run owner_time snapshot
+  [ "$status" -eq 2 ] # no app database here
+  [ "$(prompt_classes)" = " 1 other 1 tooling " ]
+}
+
+@test "owner-time: Codex typed messages; a subagent's push is evidence, its messages are not prompts" {
+  owner_time_fixture
+  owner '
+def codex(name, meta, *payloads):
+    path = f"{home}/.codex/sessions/2026/11/23/{name}.jsonl"
+    line(path, {"type": "session_meta", "payload": meta})
+    for i, p in enumerate(payloads):
+        line(path, {"type": "event_msg", "timestamp": at("2026-11-23", f"09:{i:02d}").isoformat(), "payload": p})
+def item(**it):
+    return {"type": "item_completed", "item": it}
+codex("main", {"session_id": "s", "thread_source": "user", "cwd": "/tmp"},
+      item(type="UserMessage", content=[{"type": "text", "text": "typed"}]))
+codex("sub", {"session_id": "s", "thread_source": "subagent", "cwd": "/tmp"},
+      item(type="UserMessage", content=[{"type": "text", "text": "agent"}]),
+      item(type="CommandExecution", command=["/bin/zsh", "-lc", "git -C " + home + "/apps/tooling/dotfiles push"], cwd="/tmp"))
+'
+  run owner_time snapshot
+  [ "$(prompt_classes)" = " 1 tooling " ]
+}
+
+@test "owner-time: a failed read keeps saved rows, dropped app rows give null, an empty store gives no weeks" {
+  owner_time_fixture
+  owner 'weeks("2026-11-23", 2)'
+  owner_time snapshot
+  local db="$T/home/Library/Application Support/Knowledge/knowledgeC.db"
+  local saved; saved="$(cat "$T/home/.local/state/revamp/owner-app-time.tsv")"
+  echo broken >"$db"
+  run owner_time snapshot
+  [ "$status" -eq 2 ]
+  [ "$(cat "$T/home/.local/state/revamp/owner-app-time.tsv")" = "$saved" ]
+  # macOS now starts later than the last read: the week in between is unknown.
+  rm "$db"
+  owner 'usage(at("2026-12-10", "09:00"), at("2026-12-10", "10:00"))'
+  export REVAMP_NOW_EPOCH=1797870000 # Monday 2026-12-21
+  run owner_time snapshot
+  run owner_time weeks --json
+  jq -e '[.[] | select(.start == "2026-11-30") | .owner_minutes] == [80]
+    and [.[] | select(.start == "2026-12-07") | .owner_minutes] == [null]' <<<"$output"
+  rm -rf "$T/home/.local/state/revamp"
+  run owner_time weeks --json
+  [ "$output" = "[]" ]
+}
+
+@test "upkeep-report: owner_minutes fills each week; the gap goes only when every week has a number" {
+  upkeep_repos
+  export PATH="$PATH:$REAL_DIR/bin"
+  owner_time_fixture
+  export REVAMP_NOW_EPOCH=1798000000 REVAMP_TODAY=2026-12-23
+  printf 'change\tdate\nfirst_rule_change\t2026-12-13\n' >"$REVAMP_ROLLOUT"
+  owner 'weeks("2026-11-09", 6)'
+  run upkeep-report --json
+  jq -e '([.gaps[].column] | index("owner_minutes") != null) and all(.weeks[]; .owner_minutes == null)' <<<"$output"
+  owner_time snapshot
+  run upkeep-report --json
+  jq -e '([.gaps[].column] | index("owner_minutes") == null)
+    and ([.weeks[] | select(.start >= "2026-11-09") | .owner_minutes] == [80, 80, 80, 80, 80, 80])' <<<"$output"
+}
+
 # ------------------------------------------------- upkeep-report (bin/, #1627)
 
 dated_repo() { # path root-date: a fresh repo whose only commit is dated root-date

@@ -1,7 +1,7 @@
+include "transcript-rows";
 # Read raw lines in both passes so a partial write loses only that row.
 def transcript_rows: inputs | fromjson? | objects;
 
-def blocks: .message.content? | arrays | .[] | objects;
 # A host row is a user row the host writes, not the person: a task notice
 # (`origin.kind`, or text that starts with `<task-notification>`) or a
 # compaction summary. It does not start a new turn (issue 1984).

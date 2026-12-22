@@ -60,7 +60,7 @@ PY
 }
 
 REASON="$(reverse_messages 2>/dev/null |
-  hook_jq -nr -f "$__HOOK_LIB_DIR/retry-failed-before-stop.jq" 2>/dev/null)"
+  hook_jq -L "$__HOOK_LIB_DIR" -nr -f "$__HOOK_LIB_DIR/retry-failed-before-stop.jq" 2>/dev/null)"
 [ -n "$REASON" ] || verdict_allow "$HOOK_ID" "no unretried failures"
 
 # shellcheck disable=SC2016

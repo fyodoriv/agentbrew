@@ -285,6 +285,18 @@ T21="$TMP/no-prompt.jsonl"
 OUT="$(run_hook "$T21" false)" && [ -z "$OUT" ]
 check "Test 21 failure without a known turn → allow ($OUT)" "$?"
 
+# Copied api-request-blob rows repeat a call id. They must not hide a failure (#2524).
+T_BLOB="$TMP/blob.jsonl"
+{
+  user "go"
+  call z1 Bash '{"command":"make check"}'
+  result z1 true "Exit code 2"
+  call z1 Bash '{"command":"make check"}' | jq -c '{type:"api-request-blob",hash:"h",sessionId:"s",message}'
+  result z1 true "Exit code 2" | jq -c '{type:"api-request-blob",hash:"h",sessionId:"s",message}'
+} >"$T_BLOB"
+OUT="$(run_hook "$T_BLOB" false)"
+check "copied rows keep the block for a failed call ($OUT)" "$(printf '%s' "$OUT" | jq -e '.decision=="block"' >/dev/null 2>&1 && echo 0 || echo 1)"
+
 echo ""
 echo "retry-failed-before-stop.sh: $PASS passed, $FAIL failed"
 if [ "$FAIL" -gt 0 ]; then

@@ -277,6 +277,12 @@ Code shape is:
 Scripts must tolerate missing fields and unknown extra fields because agent hook
 schemas evolve independently.
 
+A hook that reads the session file reads only rows of the type `user` and
+`assistant` for messages. Claude Code also writes copies of messages as
+`api-request-blob` rows, so a reader of every row counts one call twice. In jq,
+`include "transcript-rows"` and use `blocks` or `turn_row`. Pass
+`-L "$__HOOK_LIB_DIR"` to jq.
+
 Use Bash parameter expansion for startup paths and `read_hook_stdin` for
 the JSON payload. This saves external launches on hosts with slow process
 startup. Run jq filters through `hook_jq` in `stdin-json.sh`. It uses

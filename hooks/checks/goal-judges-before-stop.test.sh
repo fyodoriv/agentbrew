@@ -147,6 +147,12 @@ new_goal_row() { # session, condition
   jq -cn --arg c "$2" '{type:"user",message:{content:("<command-name>/goal</command-name>\n<command-message>goal</command-message>\n<command-args>" + $c + "</command-args>")}}' >>"$ROOT/$1.jsonl"
 }
 owner_says() { jq -cn --arg t "$2" '{type:"user",message:{role:"user",content:$t}}' >>"$ROOT/$1.jsonl"; }
+blob_goal() { # session, condition: the copy Claude Code writes of a /goal message
+  new_goal_row "$1" "$2"
+  local row; row="$(tail -1 "$ROOT/$1.jsonl" | jq -c '{type:"api-request-blob",hash:"h",sessionId:"s",message}')"
+  sed '$d' "$ROOT/$1.jsonl" >"$ROOT/$1.jsonl.tmp" && mv "$ROOT/$1.jsonl.tmp" "$ROOT/$1.jsonl"
+  printf '%s\n' "$row" >>"$ROOT/$1.jsonl"
+}
 rubric_case() { # session, judge id, rubric line
   printf '# %s\n\nField: testing\nApplies: a standard\nRubric:\n- Correct: strict; capped at 6 on a gap.\n- Safe: strict; capped at 5 on a hole.\n%s\nScale: lowest line after caps.\n\n## Calibration\n' "$2" "$3" >"$RUN_GOAL_JUDGE_DIR/$2.md"
   goal "$1" "Goal result: met (3/3 met)" "Judges: ja, jb, $2"
@@ -598,6 +604,9 @@ owner_says farm "approve round 4"
 expect "the owner's 'approve round 4' allows a fourth round" 0 "$(run farm)"
 cp "$ROOT/farm-base.jsonl" "$ROOT/farm.jsonl"; owner_says farm "Approve 2 more rounds"
 expect "the owner's 'approve 2 more rounds' allows a fourth round" 0 "$(run farm)"
+# A later api-request-blob copy of the /goal message is not a new goal line (#2524).
+cp "$ROOT/farm-base.jsonl" "$ROOT/farm.jsonl"; owner_says farm "approve round 4"; blob_goal farm "ship"
+expect "a copied /goal row keeps the owner's approval" 0 "$(run farm)"
 cp "$ROOT/farm-base.jsonl" "$ROOT/farm.jsonl"; owner_says farm "approve round 3"
 expect "an approval below the rounds used still blocks" 2 "$(run farm)"
 cp "$ROOT/farm-base.jsonl" "$ROOT/farm.jsonl"; owner_says farm "please approve round 4"
@@ -1553,6 +1562,9 @@ check "the unjudged file is the next step" grep -q "^Next step: the contract's J
 
 goal snoj "Goal result: met (3/3 met)"; edit_row snoj Edit "$OTHER/lib.sh"
 check "the block names the file before any judging round" grep -q "this goal changed: $OTHER/lib.sh" <(run_out snoj)
+
+goal sblob "Goal result: met (3/3 met)"; new_goal_row sblob ship; edit_row sblob Edit "$OTHER/lib.sh"; blob_goal sblob ship
+check "a copied /goal row does not hide earlier edits" grep -q "this goal changed: $OTHER/lib.sh" <(run_out sblob)
 
 goal sign "Goal result: met (3/3 met)"; edit_row sign Write "$OTHER/build/out.js"; edit_row sign Write "$ROOT/scratch-notes.md"
 echo "x" >"$ROOT/scratch-notes.md"; edit_row sign Edit "$OTHER/gone.sh"; edit_row sign Edit "relative/lib.sh"; panel sign 9 9 9

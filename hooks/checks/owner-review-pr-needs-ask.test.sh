@@ -339,6 +339,23 @@ T_FLAG_QUOTE="$TMP/flag-quote.jsonl"
 OUT="$(run_hook "$T_FLAG_QUOTE" flag-quote)"
 check "quoted flagged gh pr mention expected 0 ($OUT)" "$([ "${OUT%%|*}" = 0 ] && echo 0 || echo 1)"
 
+# Claude Code writes copies of messages as api-request-blob rows (#2524). This
+# hook needs no row filter: the last reply comes from assistant rows only, and
+# a repeated call collapses by id.
+copy() { jq -c '{type:"api-request-blob",hash:"h",sessionId:"s",message}'; }
+T_BLOB="$TMP/blob.jsonl"
+{
+  user "ship the fix"
+  say "All done."
+  say "PR #500 is ready for review." | copy
+} >"$T_BLOB"
+OUT="$(run_hook "$T_BLOB" s-blob)"
+check "a copied ready report is not the last reply ($OUT)" "$([ "${OUT%%|*}" = 0 ] && echo 0 || echo 1)"
+T_BLOB2="$TMP/blob2.jsonl"
+{ cat "$T1"; grep -F '"tool_' "$T1" | copy; } >"$T_BLOB2"
+OUT="$(run_hook "$T_BLOB2" s-blob2)"
+check "copied calls keep one block that names the PR once ($OUT)" "$([ "${OUT%%|*}" = 2 ] && [ "$(grep -o '#381' <<<"$OUT" | wc -l | tr -d ' ')" = "$(run_hook "$T1" s-blob3 | grep -o '#381' | wc -l | tr -d ' ')" ] && echo 0 || echo 1)"
+
 echo ""
 echo "owner-review-pr-needs-ask.sh: $PASS passed, $FAIL failed"
 if [ "$FAIL" -gt 0 ]; then

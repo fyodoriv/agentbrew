@@ -5207,6 +5207,31 @@ owner_decisions_overdue|health|decisions|down|0' run_metrics --dry-run
   gauge owner_decisions_overdue | jq -e '.readable == false'
 }
 
+@test "metrics: the S18 gauge and story agree on a done, declined, closed and broken row (#2543)" {
+  metrics_fixture; mac_good
+  local d="$T/apps/tooling/dotfiles" p=bin/dotfiles-mas-upgrade url=https://github.com/topgrade-rs/topgrade/pull/2
+  { head -1 "$REAL_DIR/replacements.tsv"; grep $'^X14\t' "$REAL_DIR/replacements.tsv"; } >"$REVAMP_MANIFEST"
+  agree() { # gauge value, story status
+    REVAMP_GAUGES='core_rows_old_path_left|S18|rows|down|0' run_metrics --dry-run
+    gauge core_rows_old_path_left | jq -e --argjson v "$1" '.readable == true and .value == $v' \
+      || { echo "gauge: $(gauge core_rows_old_path_left)"; return 1; }
+    run story_S18
+    [ "$status" -eq "$2" ] || { echo "story: $status $output"; return 1; }
+  }
+  # done: the PR is merged and the old script is gone
+  set_upstream X14=$url
+  agree 0 0
+  # declined, with the old script kept and working
+  commit_files "$d" "$p"; mas_script working; set_upstream X14=declined
+  agree 0 0
+  # closed without merging, with a working fallback
+  set_upstream X14=$url; echo "$url CLOSED feat(mas): exclude apps by id" >"$T/pr-states"
+  agree 0 0
+  # a broken fallback: the row is still on the old path
+  mas_script comment
+  agree 1 1
+}
+
 @test "metrics: the S17 gauge matches the X07 regex locally, not through GitHub search (#1855)" {
   metrics_fixture
   # GitHub search has no regex: a regex query finds nothing. The merged rulesync PR

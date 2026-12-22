@@ -89,7 +89,7 @@ export function buildMemoryDaemonPlist(home: string, logDir: string, uvxBin: str
   <string>${MEMORY_AGENT_LABEL}</string>
   <key>ProgramArguments</key>
   <array>
-    <string>${uvxBin}</string>
+    <string>${escapeXml(uvxBin)}</string>
 ${[...MEMORY_UVX_ARGS, ...MEMORY_DAEMON_SERVER_ARGS].map((arg) => `    <string>${escapeXml(arg)}</string>`).join("\n")}
   </array>
   <key>RunAtLoad</key>
@@ -99,21 +99,21 @@ ${[...MEMORY_UVX_ARGS, ...MEMORY_DAEMON_SERVER_ARGS].map((arg) => `    <string>$
   <key>ThrottleInterval</key>
   <integer>10</integer>
   <key>WorkingDirectory</key>
-  <string>${home}</string>
+  <string>${escapeXml(home)}</string>
   <key>EnvironmentVariables</key>
   <dict>
     <key>HOME</key>
-    <string>${home}</string>
+    <string>${escapeXml(home)}</string>
     <key>PATH</key>
-    <string>${pathValue}</string>
+    <string>${escapeXml(pathValue)}</string>
     <key>LANG</key>
     <string>${LAUNCHAGENT_LANG}</string>
 ${daemonEnvironmentXml}
   </dict>
   <key>StandardOutPath</key>
-  <string>${logDir}/mcp-memory.out.log</string>
+  <string>${escapeXml(logDir)}/mcp-memory.out.log</string>
   <key>StandardErrorPath</key>
-  <string>${logDir}/mcp-memory.err.log</string>
+  <string>${escapeXml(logDir)}/mcp-memory.err.log</string>
 </dict>
 </plist>`;
 }
@@ -131,9 +131,9 @@ export function buildMaintainPlist(home: string, pathValue: string, logDir: stri
   const nodeOverride = process.env.AGENTBREW_NODE_BIN?.trim();
   const nodeOverrideXml =
     nodeOverride && node === nodeOverride
-      ? `\n    <key>AGENTBREW_NODE_BIN</key>\n    <string>${nodeOverride}</string>`
+      ? `\n    <key>AGENTBREW_NODE_BIN</key>\n    <string>${escapeXml(nodeOverride)}</string>`
       : "";
-  const programArgsXml = maintainArgs.map((arg) => `    <string>${arg}</string>`).join("\n");
+  const programArgsXml = maintainArgs.map((arg) => `    <string>${escapeXml(arg)}</string>`).join("\n");
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -154,18 +154,18 @@ ${programArgsXml}
   <key>EnvironmentVariables</key>
   <dict>
     <key>HOME</key>
-    <string>${home}</string>
+    <string>${escapeXml(home)}</string>
     <key>PATH</key>
-    <string>${pathValue}</string>
+    <string>${escapeXml(pathValue)}</string>
     <key>LANG</key>
     <string>${LAUNCHAGENT_LANG}</string>
     <key>${MEMORY_MAINTENANCE_TRACE_ENV}</key>
     <string>1</string>${nodeOverrideXml}
   </dict>
   <key>StandardOutPath</key>
-  <string>${logDir}/mcp-memory-maintain.out.log</string>
+  <string>${escapeXml(logDir)}/mcp-memory-maintain.out.log</string>
   <key>StandardErrorPath</key>
-  <string>${logDir}/mcp-memory-maintain.err.log</string>
+  <string>${escapeXml(logDir)}/mcp-memory-maintain.err.log</string>
 </dict>
 </plist>`;
 }

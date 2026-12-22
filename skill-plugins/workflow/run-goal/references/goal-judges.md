@@ -442,7 +442,12 @@ Ruling <judge id>: <0-10>/10 - <one-line reason>
    Do not run the re-judged judge again there: a second launch on one state
    is a re-roll. Only a state with every judge and the overseer can pass,
    since a fix can break what another judge passed. The block's next step
-   names the focused re-judge when exactly one judge is under the bar.
+   names the focused re-judge when exactly one judge is under the bar and
+   focused re-judges are left; otherwise it names a full round. With no
+   verdict yet it names the full round; after a passing focused re-judge it
+   names only the judges still to run, then the overseer. The model-family
+   check waits for the full panel. With no blocker listed, the low judge's
+   open "Path to 8" items are the whole fix.
    The overseer quotes each judge's promise: the last line that starts with
    "Path to 8:" (the bar, `RUN_GOAL_JUDGE_MIN`; after any heading, number,
    or bold marks) and all that follows, inner headings, bold items, fenced
@@ -510,6 +515,12 @@ and the exact scope the operator approved.
   that only misses a field standard is a follow-up. The overseer raises a
   score lowered by a low blocker or a follow-up. This keeps each round's
   new findings from moving the bar.
+  Start each finding with `Blocker (high):`, `Blocker (low):`, or
+  `Follow-up:`, followed by a short title on that line. Reuse the title
+  for a blocker that carries over. For a clean report, include
+  `No defects found.` on its own line. Stop warns when a report is missing
+  labels or when two consecutive full rounds each raise a new blocker.
+  Review the goal plan before spending another round after that warning.
 - Then judge the new state: with one judge under the bar, re-judge only that judge (focused re-judge, step 5); with two or more, run **all three** judges again. Judging one judge twice on one state is a re-roll and fails.
   A launch counts, not a verdict: a judge stopped before its verdict and
   launched again on the same state is a re-roll too.

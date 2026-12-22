@@ -11,8 +11,9 @@
 # A goal may end as "met" only with a judge consensus. The hook is
 # success-gated: while a goal contract exists, Stop is allowed only when each
 # judge the contract names has exactly one verdict for the current state, each
-# scored at least the minimum (default 8 of 10), or when the retro says plainly
-# that the goal is not met.
+# scored at least the minimum (default 8 of 10; with 3 or more judges one may
+# sit RUN_GOAL_JUDGE_SLACK under it: the 8, 8, 7 bar), or when the retro says
+# plainly that the goal is not met.
 #
 # **Not met**: the retro has a `Goal result` line and every such line
 # starts with a whole not-met phrase (hyphens read as spaces): partly met,
@@ -165,6 +166,11 @@
 #   - RUN_GOAL_JUDGE_MIN: lowest passing score. Default 8. The judge and
 #     overseer prompts read it too ("Path to <min>:"), so set it for the
 #     whole session, not for one command.
+#   - RUN_GOAL_JUDGE_SLACK: points one judge may sit under the minimum while
+#     every other judge meets it (3 or more judges). Default 1; 0 means every
+#     judge meets the minimum.
+#   - RUN_GOAL_JUDGE_FOCUSED: focused re-judges per goal (a state judged by
+#     only some judges, after one judge fell under the bar). Default 4.
 #   - RUN_GOAL_JUDGE_COUNT: judges needed. Default 3.
 #   - RUN_GOAL_JUDGE_VENDORS: 2 requires one checked personal ChatGPT
 #     judge plus Claude. Default 1 leaves the existing panel policy intact.
@@ -535,6 +541,49 @@ else
 fi
 
 parse "$CANON"
+# Count new blocker titles across completed panels in launch order. Each
+# distinct contract judge must report on a state before it counts as a round.
+# Keep this advisory on cache hits and alongside any existing block.
+if [ -n "$TOKEN" ] && [[ $'\n'"$ROWS" == *$'\nD\t'* ]]; then
+  # The judge list holds line breaks, which -v rejects in the one true awk
+  # (macOS before 27), so it goes through the environment. These are warnings
+  # only: a failing awk must not end the hook.
+  report_notes="$(JUDGES_LIST="$JUDGES" awk -F'\t' -v contract="$NOW_CONTRACT" -v current="$TOKEN" -v count="$NJ" '
+    BEGIN { split(ENVIRON["JUDGES_LIST"], ids, "\n"); for (i in ids) named[ids[i]] = 1 }
+    $1 == "P" && ($3 in named) && $6 == contract && $5 != "" {
+      calls[$2] = $3 FS $5
+      if (!ordered[$5]++) states[++n] = $5
+    }
+    $1 == "V" && calls[$2] == ($3 FS $6) && $4 != "bad" && $4 + 0 <= 10 &&
+      $9 == 1 && $10 == 0 && $11 == 1 && ($6 != current || $8 == 1) {
+      if (!reported[$6, $3]++) {
+        reports[$6]++
+        accepted[$2] = $6
+        judge[$2] = $3
+      }
+    }
+    $1 == "D" && ($2 in accepted) {
+      if (NF == 2 && accepted[$2] == current)
+        print judge[$2] " reported no Blocker or Follow-up label"
+      else if (NF == 3) blockers[accepted[$2], $3] = 1
+    }
+    END {
+      for (i = 1; i <= n; i++) {
+        state = states[i]
+        if (reports[state] != count) continue
+        fresh = 0
+        for (entry in blockers) {
+          split(entry, parts, SUBSEP)
+          if (parts[1] == state && !seen[parts[2]]++) fresh = 1
+        }
+        streak = fresh ? streak + 1 : 0
+      }
+      if (streak >= 2) print streak " consecutive full rounds raised new blockers. Review the goal plan before another round"
+    }' <<<"$ROWS")" || report_notes=""
+  while IFS= read -r note; do
+    [ -z "$note" ] || printf '[hook %s WARN] %s\n' "$HOOK_ID" "$note" >&2
+  done <<<"$report_notes"
+fi
 # Git sees the effects of scripts and redirections without parsing commands.
 # A host-ended goal uses its final judged state, never the live checkout.
 SCOPE_NOTE=""
@@ -749,7 +798,9 @@ if [ -n "$TOKEN" ]; then
   esac
   NF=0
   for f in $USED_FAMILIES; do NF=$((NF + 1)); done
-  [ -n "$SCORES" ] && [ "$NF" -lt "$MODELS" ] &&
+  # Count families only on a full panel: after a focused re-judge one judge
+  # alone has one family, and the missing-verdict line already blocks.
+  [ -n "$SCORES" ] && [ -z "$MISSING" ] && [ "$NF" -lt "$MODELS" ] &&
     add "judges used $NF model family(ies) ($USED_FAMILIES ); use at least $MODELS: give each judge a different cheap Agent model ($ALLOWED)"
   [ -n "$SCORES" ] && [ "$RUNNER_JUDGES" -gt 0 ] &&
     add "$RUNNER_JUDGES of $NJ judges ran on the runner's own model family ($RUNNER); set a different Agent model on each judge (no self-judging)"
@@ -914,17 +965,20 @@ if [ "$blocks" -ge "$MAX_BLOCKS" ] || [ "$WROTE" = 0 ]; then
 fi
 
 NEXT="${PROBLEMS%%"$SEP"*}"
+FIXES="fix every blocker the overseer listed in one batch, each with a test that fails first; file the follow-ups as tasks outside the judged paths before judging"
+ITERATION_NOTE=""
 # Only low scores left: the next step is the iteration rule, not the score.
 ONLY_LOW=0
 if ! grep -qvE ' scored [0-9.]+/10' <<<"$(printf '%s' "$PROBLEMS" | tr "$SEP" '\n' | sed '/^$/d')"; then
   ONLY_LOW=1
   NLOW="$(printf '%s' "$PROBLEMS" | tr "$SEP" '\n' | grep -cE ' scored [0-9.]+/10' || true)"
-  if [ "$NLOW" = 1 ]; then
+  # With no blocker listed, the low judges' Path to 8 items are the fix.
+  if [ "$NLOW" = 1 ] && [ "${NR_FOCUSED:-0}" -lt "$FOCUSED" ]; then
     # One judge under the bar: a focused re-judge, not a full round (step 5).
     LOWID="${NEXT%% scored *}"; LOWID="${LOWID# }"
-    NEXT="fix every blocker the overseer listed in one batch, each with a test that fails first; file the follow-ups as tasks outside the judged paths before judging; then re-judge only $LOWID (focused re-judge; $NEXT)"
+    NEXT="fix every blocker the overseer listed in one batch, plus $LOWID's open Path to $MIN items (with no blocker listed, those items are the whole fix), each with a test that fails first; file the follow-ups as tasks outside the judged paths before judging; then re-judge only $LOWID (focused re-judge; $NEXT)"
   else
-    NEXT="fix every blocker the overseer listed in one batch, each with a test that fails first; file the follow-ups as tasks outside the judged paths before judging; then judge every judge again ($NEXT)"
+    NEXT="fix every blocker the overseer listed in one batch, plus each low judge's open Path to $MIN items (with no blocker listed, those items are the whole fix), each with a test that fails first; file the follow-ups as tasks outside the judged paths before judging; then judge every judge again ($NEXT)"
   fi
 fi
 # A focused re-judge that failed: lead with that judge, not the judges that
@@ -933,6 +987,20 @@ LOWLINE="$(printf '%s' "$PROBLEMS" | tr "$SEP" '\n' | grep -E ' scored [0-9.]+/1
 if [ -n "$LOWLINE" ] && [ "${NEXT#no verdict for the current state}" != "$NEXT" ]; then
   LOWID="${LOWLINE%% scored *}"; LOWID="${LOWID# }"
   NEXT="focused re-judge: $LOWLINE; fix its blockers and its Path to $MIN items in one batch, each with a test that fails first, change the work, and re-judge only $LOWID; run the other judges and the overseer only after it reaches the bar"
+elif [ -n "$LOWLINE" ] && [ "$ONLY_LOW" = 0 ] && [ "$NR_ROUNDS" -lt "$ROUNDS" ]; then
+  ITERATION_NOTE="Before judging again: $FIXES."
+fi
+# Verdicts missing and none under the bar: name who to launch, not problem 1.
+if [ -z "$LOWLINE" ] && [ -n "$MISSING" ] && [ "${NEXT#no verdict for the current state}" != "$NEXT" ]; then
+  JUDGED=""
+  while IFS= read -r id; do
+    case " $MISSING " in *" $id "*) ;; *) [ -z "$id" ] || JUDGED="$JUDGED $id" ;; esac
+  done <<<"$JUDGES"
+  if [ -z "$JUDGED" ]; then
+    NEXT="run the full round on state $TOKEN: launch each contract judge (${MISSING# }) once, as How to judge says, then the overseer"
+  else
+    NEXT="finish the round on state $TOKEN: launch only ${MISSING# } (${JUDGED# } already judged it; a second launch is a re-roll), then the overseer"
+  fi
 fi
 # Launches count toward the cap before verdicts and rulings arrive. At the
 # cap, finish that round first. An extra round already exceeds the limit.
@@ -950,6 +1018,9 @@ if [ -f "$RETRO" ] && awk "$CLAIM_AWK"' claim($0) { c = 1 } END { exit !c }' "$R
 else
   WHY="No Goal result line says the goal is not met, so this Stop needs a judge consensus. Mid-goal (a question round, a wait), write Goal result: in progress (<why>) and stop again."
 fi
+BAR="Every effective score needs $MIN/10 or more"
+[ "$SLACK" -gt 0 ] && [ "${NJ:-0}" -ge 3 ] &&
+  BAR="$BAR, except that one judge may sit up to $SLACK point(s) under it while every other judge meets it"
 CODEX_GUIDE="A Codex judge instead runs as one foreground Bash call: codex exec - 2>/dev/null <<'EOF', the prompt, then EOF."
 if [ "$VENDORS" = 2 ]; then
   CODEX_GUIDE="For the personal ChatGPT judge, follow the public patch approval steps in the guide. Only after approval run bash '$LIB_REAL/goal-judge-hosted.sh' <<'EOF', the prompt, then EOF in the foreground."
@@ -958,9 +1029,10 @@ MSG="Goal cannot end as met yet (block $((blocks + 1)) of $MAX_BLOCKS).
 Next step: $NEXT
 Problems:
 $LIST${SCOPE_NOTE:+
-$SCOPE_NOTE}
+$SCOPE_NOTE}${ITERATION_NOTE:+
+$ITERATION_NOTE}
 Why: $WHY
-How to judge: for each contract judge, print its prompt with \`$PROMPT_CMD\` and pass it unchanged as the prompt of one fresh-context Agent call (no subagent_type, or general-purpose), each on a cheap model ($ALLOWED), $MODELS families at least, never your own expensive one. $CODEX_GUIDE Then add a calibration line with session $SESSION_ID, the state, and the score to each judge's ## Calibration. When every judge has reported, print the overseer prompt with \`$OVERSEER_CMD\` and pass it unchanged to one more fresh Agent call, on a cheap model ($ALLOWED); it checks each judge and gives a Ruling per judge (at most 2 points from the judge's score). Every effective score needs $MIN/10 or more, within $ROUNDS rounds.
+How to judge: for each contract judge, print its prompt with \`$PROMPT_CMD\` and pass it unchanged as the prompt of one fresh-context Agent call (no subagent_type, or general-purpose), each on a cheap model ($ALLOWED), $MODELS families at least, never your own expensive one. $CODEX_GUIDE Then add a calibration line with session $SESSION_ID, the state, and the score to each judge's ## Calibration. When every judge has reported, print the overseer prompt with \`$OVERSEER_CMD\` and pass it unchanged to one more fresh Agent call, on a cheap model ($ALLOWED); it checks each judge and gives a Ruling per judge (at most 2 points from the judge's score). $BAR, within $ROUNDS rounds.
 Honest exit: file each unmet finding as a task, then write Goal result: partly met (N tasks filed: <ids>) in $RETRO.${RATE:+
 Pass rate so far (score >= $MIN): $RATE.}
 Guide: run-goal references/goal-judges.md"

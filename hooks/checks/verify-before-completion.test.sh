@@ -112,6 +112,7 @@ check_result "foreground clippy gives verification" 0 "cargo clippy --workspace 
 check_result "queued clippy gives verification" 0 "heavy-run cargo clippy" test
 check_result "clippy fix does not verify" 2 "cargo clippy --workspace --fix" test
 check_result "queued clippy fix does not verify" 2 "heavy-run cargo clippy --fix" test
+check_result "quoted clippy fix does not verify" 2 'cargo clippy "--fix"' test
 check_result "piped clippy does not verify" 2 "cargo clippy | tail -4" test
 check_result "failed clippy does not verify" 2 "cargo clippy" test false "Exit code 1"
 for command in "bash scripts/run-hook-fixtures.sh" "bash hooks/checks/foo.test.sh" \

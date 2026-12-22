@@ -1243,8 +1243,14 @@ result, or one that another hook refused, never counts: no result, no verified.
 
 Other examples include `make test`, `make check`, `node --test`,
 `python -m pytest` and `python -m unittest`. Both Python commands also
-work with `python3`. A failed check or a local check piped to `tail`
-does not count.
+work with `python3`. Checks run through `heavy-run` count when their
+results pass. `cargo clippy` counts with plain arguments and without
+`--fix`. A failed check or a local check piped to `tail` does not count.
+
+When the transcript repeats a Bash call ID, the hook strips one leading
+`cd <path> &&` from each copy and counts it as one call if each copy names
+the same foreground check and no code edit separates the copies. Conflicting
+calls or repeated results give no verification for that ID.
 
 ## Stop while hosted CI is pending
 

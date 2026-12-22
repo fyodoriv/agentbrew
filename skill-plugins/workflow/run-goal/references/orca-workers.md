@@ -241,9 +241,24 @@ changed only because npm had rewritten `package-lock.json`.
   other ignored file, such as `.env.local`, keeps it. With no PR at all it must
   also be idle for 48 hours (`--idle-hours`). Just before each removal it reads
   the agent list again and repeats every check.
+- **Trim build output from retained workers.** Under the Orca workspace root,
+  GC trims ignored, untracked `node_modules`, `.venv` and `target` directories
+  from worktrees with worker names. It uses the installed `wrap-up` skill's
+  trimmer and keeps the worktree, commits, and edits.
+  Owner workspaces under the Orca root are kept.
+  GC skips a worker if its agent is working or waiting, its agent or top folder
+  changed in the past three hours, a build or test process uses its folder, a
+  process there started in the past three hours, or a heavy-run check uses it.
+  When Orca reports an idle or finished agent, old parked agents and
+  interactive shells do not prevent trimming. A resumed worker runs the repo
+  setup again to restore its build output.
+- **Cache maintenance.** A `--go` pass also runs `uv cache prune` at most once
+  per day when uv is installed. If uv cannot take its cache lock, the next pass
+  retries. See [uv cache safety](https://docs.astral.sh/uv/concepts/cache/#cache-safety).
 - **It fails closed.** When the agent list is unreadable, empty or truncated, a
-  PR list is unreadable, the open PR list is cut, origin cannot be fetched, or an agent points at
-  a worktree it cannot map, it removes nothing for that scope and exits 3.
+  process list or heavy-run queue is unreadable, a PR list is unreadable, the
+  open PR list is cut, origin cannot be fetched, or an agent points at a
+  worktree it cannot map, it removes nothing for that scope and exits 3.
   Report that line. Do not remove by hand to get around it. A cut list of all
   PRs (more than 1000) only warns and keeps any worktree with no PR found.
 - **Leftover processes:** `orca worktree rm` can leave a worker's agent and
@@ -262,7 +277,8 @@ changed only because npm had rewritten `package-lock.json`.
   Closing finished sessions did not lower the load in the 2026-12-21 check.
 - **A worker restores generated lockfile changes before it reports done:**
   `git checkout -- package-lock.json` when it did not mean to change it.
-- Its log is `~/.local/state/agentbrew/orca-worktree-gc.log`. The goal check:
+- Its log is `~/.local/state/agentbrew/orca-worktree-gc.log`. Each `trim` row
+  records the worktree and the estimated KiB it reclaimed. The goal check:
   `bash <run-goal source>/scripts/orca-worktree-gc.sh --repo <repo> | grep -c '^would rm'`
   prints 5 or fewer after a pass.
 

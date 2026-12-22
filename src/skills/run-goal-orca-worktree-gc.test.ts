@@ -9,11 +9,12 @@ import {
   renameSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 // #2472: coordinators remove finished Orca worktrees by themselves, and fail closed.
 const script = join(process.cwd(), "skill-plugins", "workflow", "run-goal", "scripts", "orca-worktree-gc.sh");
@@ -47,11 +48,17 @@ const caller = join(scratch, "caller");
 const openFile = join(scratch, "open.json");
 const allFile = join(scratch, "all.json");
 const orcaLog = join(scratch, "orca.log");
+const workspaceRoot = join(scratch, "workspaces");
+const processRows = join(scratch, "processes");
+const processCwds = join(scratch, "cwds");
+const uvCalls = join(scratch, "uv.log");
+const worktrees = new Set<string>();
 
 /** A branch worktree: `commit` adds a commit (dated `commit`), `push` publishes it. */
-function worktree(name: string, opts: { commit?: string; push?: boolean } = {}) {
-  const path = join(scratch, "wt", name);
+function worktree(name: string, opts: { commit?: string; push?: boolean; workspace?: boolean } = {}) {
+  const path = opts.workspace ? join(workspaceRoot, "fixture", name) : join(scratch, "wt", name);
   git(repo, ["worktree", "add", "-q", "-b", name, path, "origin/main"]);
+  worktrees.add(path);
   if (opts.commit) {
     writeFileSync(join(path, `${name}.txt`), name);
     git(path, ["add", `${name}.txt`]);
@@ -61,7 +68,7 @@ function worktree(name: string, opts: { commit?: string; push?: boolean } = {}) 
   return path;
 }
 
-type Agent = { worktree: string; state: string };
+type Agent = { worktree: string; state: string; updatedAt?: number };
 
 /** An Orca `agent list --json` answer. The main checkout always gets a finished agent, so the list is never empty. */
 function agentsFile(agents: Agent[], result: Record<string, unknown> = {}) {
@@ -70,7 +77,7 @@ function agentsFile(agents: Agent[], result: Record<string, unknown> = {}) {
     orcaSessionId: `s${i}`,
     state: a.state,
     worktreeId: `repo-id::${a.worktree}`,
-    updatedAt: 1_577_836_800_000,
+    updatedAt: a.updatedAt ?? 1_577_836_800_000,
   }));
   writeFileSync(file, JSON.stringify({ ok: true, result: { agents: rows, ...result } }));
   return file;
@@ -89,7 +96,15 @@ function run(args: string[], env: Record<string, string> = {}, cwd = caller) {
     cwd,
     encoding: "utf-8",
     // The host BASH_ENV re-adds the real gh shim ahead of the fake one.
-    env: { ...cleanEnv, PATH: `${bin}:${process.env.PATH}`, ORCA_CLI_COMMAND: "", ...env },
+    env: {
+      ...cleanEnv,
+      PATH: `${bin}:${process.env.PATH}`,
+      HEAVY_RUN_DIR: join(scratch, "heavy-run"),
+      ORCA_CLI_COMMAND: "",
+      ORCA_WORKSPACES_ROOT: workspaceRoot,
+      XDG_STATE_HOME: join(scratch, "state"),
+      ...env,
+    },
   });
 }
 
@@ -133,11 +148,30 @@ esac
   );
   chmodSync(orca, 0o755);
 
+  const probes = {
+    "heavy-run": `[ -z "$FAKE_QUEUE_FAIL" ] || exit 1
+printf '%s\n' "\${FAKE_QUEUE:-free: 0/2 slots busy}"`,
+    lsof: `[ -z "$FAKE_PROCESS_FAIL" ] || exit 1
+case " $* " in *" -p "*) exit 1 ;; esac
+cat "${processCwds}"`,
+    ps: `case "$*" in
+  *etime=*) cat "${processRows}" ;;
+  *) exec /bin/ps "$@" ;;
+esac`,
+    uv: `printf '%s %s\n' "$UV_LOCK_TIMEOUT" "$*" >> "${uvCalls}"
+[ -z "$FAKE_UV_LOCK" ]`,
+  };
+  for (const [name, source] of Object.entries(probes)) {
+    writeFileSync(join(bin, name), `#!/bin/sh\n${source}\n`, { mode: 0o755 });
+  }
+  writeFileSync(processRows, "100 2-00:00:00 /bin/sh\n");
+  writeFileSync(processCwds, `p100\nfcwd\nn${caller}\n`);
+
   git(scratch, ["init", "-q", "--bare", "-b", "main", origin]);
   git(scratch, ["clone", "-q", origin, repo]);
   writeFileSync(join(repo, "package-lock.json"), "{}\n");
   writeFileSync(join(repo, "README.md"), "x\n");
-  writeFileSync(join(repo, ".gitignore"), ".env.local\nnode_modules/\ndist/\nout/\n");
+  writeFileSync(join(repo, ".gitignore"), ".env.local\nnode_modules/\ndist/\nout/\n.venv/\n");
   git(repo, ["add", "."]);
   git(repo, ["commit", "-q", "-m", "init"], { GIT_AUTHOR_DATE: OLD, GIT_COMMITTER_DATE: OLD });
   git(repo, ["push", "-q", "origin", "HEAD:main"]);
@@ -145,6 +179,133 @@ esac
   git(repo, ["config", "remote.origin.url", "https://github.com/octo/fixture.git"]);
   git(repo, ["config", `url.${origin}.insteadOf`, "https://github.com/octo/fixture.git"]);
   mkdirSync(caller, { recursive: true });
+});
+
+function workerWithOutput(name: string, output = "node_modules") {
+  const path = worktree(name, { commit: OLD, workspace: true });
+  mkdirSync(join(path, output), { recursive: true });
+  writeFileSync(join(path, output, "build.bin"), "build\n");
+  // The unpushed commit and this edit must survive a trim.
+  writeFileSync(join(path, "README.md"), "work in progress\n");
+  utimesSync(path, new Date(OLD), new Date(OLD));
+  return path;
+}
+
+afterEach(() => {
+  for (const path of worktrees) {
+    if (existsSync(path)) git(repo, ["worktree", "remove", "--force", path]);
+  }
+  worktrees.clear();
+  writeFileSync(processRows, "100 2-00:00:00 /bin/sh\n");
+  writeFileSync(processCwds, `p100\nfcwd\nn${caller}\n`);
+});
+
+describe("idle worker build output", () => {
+  it("previews and trims only eligible output from an idle worker with unique work", () => {
+    const idle = workerWithOutput("sprint-trim");
+    mkdirSync(join(idle, "nested", ".venv"), { recursive: true });
+    writeFileSync(join(idle, "nested", ".venv", "build.bin"), "x");
+    writeFileSync(join(idle, ".gitignore"), "node_modules/\n.venv/\ntarget/\n");
+    mkdirSync(join(idle, "target"));
+    writeFileSync(join(idle, "target", "build.bin"), "x");
+    writeFileSync(join(idle, ".env.local"), "keep\n");
+    const head = git(idle, ["rev-parse", "HEAD"]);
+    utimesSync(idle, new Date(OLD), new Date(OLD));
+    const agents = agentsFile([{ worktree: idle, state: "idle" }]);
+    prs([]);
+    writeFileSync(processRows, "100 2-00:00:00 /bin/sh\n101 2-00:00:00 /opt/bin/codex app-server\n");
+    writeFileSync(processCwds, `p100\nfcwd\nn${caller}\np101\nfcwd\nn${idle}\n`);
+
+    const preview = run(["--agents-file", agents]);
+    expect(preview.status).toBe(0);
+    expect(preview.stdout).toContain(`Would trim ${idle}:`);
+    expect(existsSync(join(idle, "node_modules"))).toBe(true);
+    const result = run(["--agents-file", agents, "--go"]);
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain(`Trimmed ${idle}:`);
+    for (const output of ["node_modules", "nested/.venv", "target"]) expect(existsSync(join(idle, output))).toBe(false);
+    expect(git(idle, ["rev-parse", "HEAD"])).toBe(head);
+    expect(readFileSync(join(idle, "README.md"), "utf-8")).toBe("work in progress\n");
+    expect(existsSync(join(idle, ".env.local"))).toBe(true);
+  });
+
+  it("keeps tracked, unignored, and symlinked output", () => {
+    const tracked = workerWithOutput("sprint-tracked");
+    git(tracked, ["add", "-f", "node_modules/build.bin"]);
+    writeFileSync(join(tracked, "node_modules", "untracked.bin"), "x");
+    const unignored = workerWithOutput("sprint-unignored", "target");
+    const linked = worktree("sprint-link", { commit: OLD, workspace: true });
+    symlinkSync(join(unignored, "target"), join(linked, "node_modules"));
+    for (const path of [tracked, linked]) utimesSync(path, new Date(OLD), new Date(OLD));
+    prs([]);
+
+    const result = run(["--agents-file", agentsFile([]), "--go"]);
+    expect(result.status).toBe(0);
+    expect(existsSync(join(tracked, "node_modules", "build.bin"))).toBe(true);
+    expect(existsSync(join(tracked, "node_modules", "untracked.bin"))).toBe(true);
+    expect(existsSync(join(unignored, "target"))).toBe(true);
+    expect(existsSync(join(linked, "node_modules"))).toBe(true);
+  });
+
+  it("keeps owner workspaces and workers with recent activity, processes, or queued checks", () => {
+    const owner = workerWithOutput("my-feature");
+    writeFileSync(join(owner, "README.md"), "x\n");
+    const working = workerWithOutput("sprint-working");
+    const recent = workerWithOutput("sprint-recent-agent");
+    const build = workerWithOutput("sprint-old-build");
+    const young = workerWithOutput("sprint-young-process");
+    const queued = workerWithOutput("sprint-queued");
+    const changed = workerWithOutput("sprint-top-changed");
+    const control = workerWithOutput("sprint-idle-control");
+    utimesSync(changed, new Date(), new Date());
+    const agents = agentsFile([
+      { worktree: working, state: "working" },
+      { worktree: recent, state: "done", updatedAt: Date.now() - 2 * 3_600_000 },
+    ]);
+    writeFileSync(processRows, "100 2-00:00:00 /bin/sh\n102 05:00:00 cargo build\n103 02:59:59 sleep 600\n");
+    writeFileSync(processCwds, `p100\nfcwd\nn${caller}\np102\nfcwd\nn${build}\np103\nfcwd\nn${young}\n`);
+    prs([], [{ branch: "my-feature", sha: git(owner, ["rev-parse", "HEAD"]) }]);
+    const result = run(["--agents-file", agents, "--go"], {
+      FAKE_QUEUE: `free: 0/2 slots busy\nqueue 1: pid=104 cwd=${queued}/nested cmd=npm test (waiting: starting)`,
+    });
+    expect(result.status).toBe(0);
+    expect(existsSync(join(control, "node_modules"))).toBe(false);
+    for (const path of [owner, working, recent, build, young, queued, changed]) {
+      expect(existsSync(join(path, "node_modules")), path.split("/").at(-1)).toBe(true);
+    }
+  });
+
+  it("makes no deletions with unreadable activity inputs", () => {
+    const keep = workerWithOutput("sprint-unreadable");
+    const removable = worktree("removal-must-wait", { commit: OLD, push: true });
+    const agents = agentsFile([]);
+    prs([]);
+    for (const [args, env, diagnostic] of [
+      [["--agents-file", join(scratch, "missing.json")], {}, "agent list"],
+      [["--agents-file", agents], { FAKE_PROCESS_FAIL: "1" }, "process"],
+      [["--agents-file", agents], { FAKE_QUEUE_FAIL: "1" }, "heavy-run"],
+      [["--agents-file", agents], { FAKE_QUEUE: "busy: 1/2 slots\nslot 1: missing cwd" }, "heavy-run"],
+    ] as const) {
+      const result = run([...args, "--go"], env);
+      expect(result.status).toBe(3);
+      expect(result.stderr).toContain(diagnostic);
+      expect(existsSync(join(keep, "node_modules"))).toBe(true);
+      expect(existsSync(removable)).toBe(true);
+    }
+  });
+
+  it("retries a failed uv prune and records only a successful day", () => {
+    const env = { XDG_STATE_HOME: join(scratch, "uv-state") };
+    const agents = ["--agents-file", agentsFile([])];
+    prs([]);
+    rmSync(uvCalls, { force: true });
+    expect(run(agents, env).status).toBe(0);
+    expect(existsSync(uvCalls)).toBe(false);
+    expect(run([...agents, "--go"], { ...env, FAKE_UV_LOCK: "1" }).status).toBe(0);
+    expect(run([...agents, "--go"], env).status).toBe(0);
+    expect(run([...agents, "--go"], env).status).toBe(0);
+    expect(readFileSync(uvCalls, "utf-8").trim().split("\n")).toEqual(["1 cache prune", "1 cache prune"]);
+  });
 });
 
 describe("run-goal orca-worktree-gc.sh", () => {
@@ -264,6 +425,7 @@ describe("run-goal orca-worktree-gc.sh", () => {
     const sha = git(src, ["rev-parse", "HEAD"]);
     const detached = join(scratch, "wt", "detached-at-pr");
     git(repo, ["worktree", "add", "-q", "--detach", detached, sha]);
+    worktrees.add(detached);
     const renamed = worktree("renamed-locally", { commit: OLD, push: true });
     const renamedSha = git(renamed, ["rev-parse", "HEAD"]);
     prs([
@@ -392,6 +554,7 @@ describe("run-goal orca-worktree-gc.sh", () => {
     expect(r.stdout).not.toMatch(/^rm\t/m);
     expect(r.stderr).toContain("is not a worktree of");
     expect(existsSync(other)).toBe(true);
+    renameSync(moved, src);
   });
 
   it("removes through the Orca CLI, reads the agent list from it, and survives a command that reads stdin", () => {

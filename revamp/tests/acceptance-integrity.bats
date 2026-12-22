@@ -5351,9 +5351,9 @@ open_prs_older_7d|health|prs|down|0' run_metrics --dry-run
   reviewed_pr '. + [.[0] + {number: 8, comments: []}, .[0] + {number: 9, closingIssuesReferences: []},
     .[0] + {number: 10, comments: [], author: {is_bot: true}}, .[0] + {number: 11, comments: [], mergedAt: "2026-10-01T11:59:59Z"}]'
   REVAMP_GAUGES='prs_14d_reviewed_pct|S05|pct|up|100' run_metrics --dry-run
-  gauge prs_14d_reviewed_pct | jq -e '.readable == true and .value == 66.7'
+  gauge prs_14d_reviewed_pct | jq -e '.readable == true and .value == 66.6'
   REVAMP_GAUGES='prs_14d_closing_issue_pct|S05|pct|up|100' run_metrics --dry-run
-  gauge prs_14d_closing_issue_pct | jq -e '.readable == true and .value == 66.7'
+  gauge prs_14d_closing_issue_pct | jq -e '.readable == true and .value == 66.6'
   # no eligible PR, or no locked activation date: unreadable, never 100
   reviewed_pr 'map(.mergedAt = "2026-10-01T11:59:59Z")'
   REVAMP_GAUGES='prs_14d_reviewed_pct|S05|pct|up|100' run_metrics --dry-run

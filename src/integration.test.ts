@@ -129,7 +129,8 @@ vi.mock("./sync/mcp-delegate.js", () => ({
 }));
 
 // Prevent autoSync from running full sync during initForce
-vi.mock("./sync-runner.js", () => ({
+vi.mock("./sync-runner.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./sync-runner.js")>()),
   autoSync: vi.fn(async () => {}),
 }));
 
@@ -175,6 +176,7 @@ import { applyAgentfile } from "./agentfile.js";
 import { detectAgents, discoverAllSkills } from "./agents.js";
 import { getSourceCacheDir, getSourceCachePath, indexAllSources, indexSource } from "./catalog/index-source.js";
 import { flushInstallSummary, install } from "./catalog/install.js";
+import { loadSyncErrors } from "./core/errors.js";
 import { resetStateManager } from "./core/state-manager.js";
 import { healthCheck } from "./health.js";
 import { discoverUnmanagedServers } from "./import.js";
@@ -194,6 +196,7 @@ import { delegateMcpClientEdit, delegateMcpNew, mcpServerConfigEquals, readMcpmS
 import { addMcpServer, removeMcpServer, syncMcpServers } from "./sync/mcp-sync.js";
 import { initRules, loadSharedRules, saveSharedRules, showRules, syncRules } from "./sync/rules-sync.js";
 import { syncSkills } from "./sync/skills-sync.js";
+import { buildSyncModules, runSyncParallel, runSyncWithErrorCollection } from "./sync-runner.js";
 import type { AgentBrewState } from "./types.js";
 import { refreshInstalledSkills, update } from "./update.js";
 import { expandHome } from "./utils.js";
@@ -1339,6 +1342,54 @@ describe("add source → index → install lifecycle (US07)", () => {
     for (const agentDir of AGENT_DIRS) {
       const skillLink = join(TEST_HOME, agentDir, "skills", "debug-skill");
       expect(existsSync(skillLink), `skill symlink missing in ${agentDir}`).toBe(true);
+    }
+  });
+
+  it.each([
+    ["sequential", runSyncWithErrorCollection],
+    ["parallel", runSyncParallel],
+  ] as const)("records a failed skill link in %s sync", async (mode, run) => {
+    saveState(makeState({ skillSourceDirs: [{ label: "fixture", path: SOURCE_DIR }] }));
+    const skillName = `blocked-skill-${mode}`;
+    mkdirSync(join(SOURCE_DIR, skillName));
+    writeFileSync(join(SOURCE_DIR, skillName, "SKILL.md"), "# Synthetic skill");
+    const blockedLink = join(TEST_HOME, ".codex", "skills", skillName);
+    writeFileSync(blockedLink, "user file");
+    const modules = buildSyncModules({ compact: true }).filter(({ name }) => name === "skills");
+    const log = captureLog();
+    const exitCode = process.exitCode;
+    const options = {
+      compact: true,
+      syncModules: ["skills"],
+      skipGlobalAgentfile: true,
+      installAgentfileItems: false,
+    };
+    try {
+      process.exitCode = 0;
+      await run(modules, options);
+
+      expect(process.exitCode).toBe(1);
+      expect(loadSyncErrors()?.errors).toEqual([
+        expect.objectContaining({
+          module: "skills",
+          message: "[skills] Skill deployment failed. Failed operations (1).",
+        }),
+      ]);
+      expect(log.calls()).not.toContain("✓ Synced");
+      expect(readFileSync(blockedLink, "utf-8")).toBe("user file");
+      expect(log.calls()).toContain(`Failed to deploy skill ${skillName} to ${blockedLink}`);
+      expect(existsSync(join(TEST_HOME, ".kiro", "skills", skillName))).toBe(true);
+
+      unlinkSync(blockedLink);
+      process.exitCode = 0;
+      await run(modules, options);
+
+      expect(loadSyncErrors()?.errors, log.calls()).toEqual([]);
+      expect(process.exitCode, log.calls()).toBe(0);
+      expect(lstatSync(blockedLink).isSymbolicLink()).toBe(true);
+    } finally {
+      process.exitCode = exitCode ?? 0;
+      log.reset();
     }
   });
 

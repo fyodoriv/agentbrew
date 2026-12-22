@@ -17,7 +17,7 @@ import { linkedWorktreeToSkip, linkedWorktreeWarning } from "./sync/linked-workt
 import { syncMcpServers } from "./sync/mcp-sync.js";
 import { syncModels } from "./sync/model-sync.js";
 import { syncRules } from "./sync/rules-sync.js";
-import { syncSkills } from "./sync/skills-sync.js";
+import { syncSkillsOrThrow } from "./sync/skills-sync.js";
 import {
   formatSoftUpdateSummary,
   isAgentbrewProvidedSkillSource,
@@ -437,7 +437,7 @@ export function buildSyncModules(options: {
     { name: "rules", fn: (shared) => syncRules(options, shared) },
     { name: "commands", fn: (shared) => syncCommands(options, shared) },
     { name: "agents", fn: (shared) => syncAgentDefs(options, shared) },
-    { name: "skills", fn: (shared) => syncSkills(options, shared) },
+    { name: "skills", fn: (shared) => syncSkillsOrThrow(options, shared) },
     { name: "hooks", fn: (shared) => syncHooks(options, shared) },
     { name: "models", fn: (shared) => syncModels(options, shared) },
     { name: "instructions", fn: (shared) => syncInstructions(options, shared) },

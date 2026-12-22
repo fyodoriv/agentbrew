@@ -86,7 +86,7 @@ describe("run-goal export-goals.py", () => {
     const log = join(g.home, "grep-args");
     mkdirSync(bin);
     const realGrep = spawnSync("sh", ["-c", "command -v grep"], { encoding: "utf-8" }).stdout.trim();
-    const shim = `#!/bin/sh\\nprintf "%s\\\\n" "$@" >>"$GREP_ARGS"\\nexec ${realGrep} "$@"\\n`;
+    const shim = `#!/bin/sh\nprintf "%s\\n" "$@" >>"$GREP_ARGS"\nexec ${realGrep} "$@"\n`;
     writeFileSync(join(bin, "grep"), shim);
     chmodSync(join(bin, "grep"), 0o755);
     const env: NodeJS.ProcessEnv = {

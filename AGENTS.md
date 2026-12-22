@@ -115,7 +115,7 @@ Windsurf and Devin were removed: keep them out ([note](README.md#supported-agent
 2. Make the change, with its tests and its docs.
 3. Iterate with `npm run lint:changed`; CI runs `npm run verify`.
    Then run the leak check:
-   `bash -c 'source ~/.config/oss-readiness/oss-readiness.env; git diff origin/main | grep -icE -- "$OSS_READINESS_INTERNAL_PATTERN"'` must print `0`.
+   `bash -c 'source ~/.config/oss-readiness/oss-readiness.env; git diff origin/main | grep -icE -f <(printf "%s\n" "$OSS_READINESS_INTERNAL_PATTERN")'` must print `0`.
 4. Commit the pre-registered hypothesis under a conventional header.
 5. Open a PR with `## Summary`, `## Details`, `## Docs`, [predictions for the PR and changed tasks](docs/ci.md#pre-registration) and `## Visual proof` (terminal transcript).
 6. When all hosted checks are green, squash-merge. Run the [file coverage check](docs/ci.md#check-a-squash-merge) from `/ship-it` after each merge. Verify its result before removing the worktree and branch.

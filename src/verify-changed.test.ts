@@ -494,3 +494,12 @@ describe("verify-changed.sh", () => {
     expect(result.stdout).toContain("no changes against main");
   });
 });
+
+describe("leak check commands", () => {
+  it.each(["scripts/verify-changed.sh", "AGENTS.md"])("%s never passes the private pattern as an argument", (file) => {
+    const text = readFileSync(resolve(import.meta.dirname, "..", file), "utf8");
+
+    expect(text).not.toMatch(/-- "\$OSS_READINESS_INTERNAL_PATTERN"/);
+    expect(text).toContain("-f <(printf");
+  });
+});

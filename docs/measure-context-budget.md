@@ -60,3 +60,19 @@ agentbrew measure context --quick --dry-run --json
 
 See the [Codex file loader](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/core/src/agents_md.rs)
 and the [combined warning check](https://github.com/openai/codex/blob/rust-v0.172.0/codex-rs/core/src/agents_md_manager.rs).
+
+## Compare a Codex rules change before deployment
+
+Record the installed byte counts first. Then render the candidate template
+into a scratch copy with the same merge used by instruction sync. Keep the
+same owner additions, managed rules, and repo guide in both copies. Only
+change the template when measuring how much space the source edit saves.
+
+To check skill visibility, run `codex debug prompt-input` offline in a
+scratch home with the same installed model context window and local skill
+inventory. Compare the number of entries under `### Available skills` with
+a scratch control at a larger window. If raising the window adds entries,
+report the difference as skills omitted from the smaller render. Keep the
+raw prompt private because it includes local rules. Report counts and
+settings, and state whether the probe includes remote plugins or host
+thread instructions.

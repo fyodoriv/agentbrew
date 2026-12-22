@@ -46,6 +46,7 @@ import { fakePlutil, parsePlistXml } from "../test-utils/fake-plutil.js";
 import { MEMORY_PINNED_SPEC, MEMORY_UVX_ARGS } from "./constants.js";
 import * as invoke from "./invoke.js";
 import {
+  buildMaintainPlist,
   buildMemoryDaemonPlist,
   installMemoryLaunchAgents,
   MEMORY_AGENT_LABEL,
@@ -131,6 +132,19 @@ it.runIf(platform === "darwin")("reads a built plist the same way as the real pl
     encoding: "utf8",
   });
   expect(parsePlistXml(built)).toEqual(JSON.parse(real));
+});
+
+// Runs on every platform, so Linux CI catches a path that macOS cannot read.
+it("escapes every path in both job files", () => {
+  const home = "/fixture/a&b<c";
+  for (const built of [
+    buildMemoryDaemonPlist(home, `${home}/logs`, `${home}/uvx`),
+    buildMaintainPlist(home, `${home}/bin`, `${home}/logs`),
+  ]) {
+    expect(built).not.toMatch(/&(?!amp;|lt;|gt;|quot;|apos;)/);
+    expect(built).not.toContain("b<c");
+    expect(parsePlistXml(built)).toMatchObject({ EnvironmentVariables: { HOME: home } });
+  }
 });
 
 describe("memory daemon upgrade guard", () => {

@@ -311,6 +311,48 @@ Each measurable goal has a goal, a pivot, and an exact command in
 - Codebase shrinks over time as upstream tools improve
 - New contributor adds a catalog entry in under 10 minutes
 
+## What comes next
+
+People can only trust AI output that is measured. Work runs in this order.
+
+### The floor, always first
+
+| Must hold | Kind | Check | State (2026-12-22) |
+|---|---|---|---|
+| Checks on `main` are green, nightly macOS included | blocks | `gh run list --branch main --workflow "macOS nightly" --limit 3` | Red. The latest run failed in revamp shell tests; #2539 and #2544 fixed them after it, not yet shown by a nightly. Earlier runs missed macOS tools: #2534. |
+| The privacy gate fails closed | blocks | `npx vitest run src/oss/no-internal-refs.test.ts` | Holds since #2562 closed #2560. |
+| A sync changes no file you wrote | blocks | `npm run proof:user-files` | Not measured: #2573. |
+| Each user story fails in 20% of runs or less | watched | `bash scripts/metrics.sh`, row `story_fail_rate` | Over for some stories on one machine. An exit 1 for findings, such as drift, counts as a failure: #2569. |
+| Code with no user story is deleted | watched | `bash scripts/metrics.sh`, row `source_lines` | Over the [kill line](metrics.md). First deletions: #2570. |
+
+A row that blocks must hold before the AI quality track starts; the tasks of a
+watched row come first in the queue but do not hold the track back.
+
+First deletions: the `storybook-screenshot` command and the plugin lifecycle
+observation code (after its open tasks close). #2570 gives their size. They
+close only a small part of the gap. The quarterly review sets the next size
+goal and decides on larger areas, starting with shared memory management,
+which is outside [the essential core](#the-essential-core).
+
+### The AI quality track, next in line
+
+Do the built-in skills help, and does a change make them worse? When the rows that
+block hold, this track comes before every other improvement.
+
+- **Number:** pass rate on written eval cases with a skill, minus without it, in points.
+- **Baseline:** not measured. Eval cases are checked for form, not run for a score.
+- **Target, by 2027-06-30:** 60 cases scored; the grader agrees with a person at
+  85% or more; no skill change lands with a lower score unnoticed.
+- **Stop:** agreement under 75% after one rubric rewrite, or three runs that
+  differ by more than 10 points. Then publish no score.
+- **Size:** wrap an existing eval tool. No new visible command and no new subsystem.
+
+### What stops
+
+Until the rows that block hold and the track has a first score: new agents, new catalog
+entries made only to widen coverage, more eval cases that nothing runs, and
+harness or hook work that fixes no failure a user met.
+
 ## Kill criteria
 
 If any trigger fires, open a keep-or-kill review in the next quarterly

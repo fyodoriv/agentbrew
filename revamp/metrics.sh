@@ -394,12 +394,20 @@ g_upstream_contributions_merged() {
 g_core_rows_old_path_left() {
   [ -r "$MANIFEST" ] || return 1
   [ "$(head -1 "$MANIFEST")" = $'id\tverdict\trepo\tpath\tcheck\tupstream_pr\tkind\tfallback' ] || return 1
-  local n=0 id repo path kind
-  while IFS=$'\t' read -r id _ repo path _ _ kind _; do
+  local n=0 id repo path upstream kind why rc
+  while IFS=$'\t' read -r id _ repo path _ upstream kind _; do
     [ "$id" = id ] || [ "$kind" != core ] || [ "$path" = - ] && continue
     # A repo that is not on this Mac cannot show that its old path is gone.
     [ -d "$APPS/$repo" ] || return 1
-    [ -e "$APPS/$repo/$path" ] && n=$((n + 1))
+    [ -e "$APPS/$repo/$path" ] || continue
+    if [ "$upstream" != - ]; then
+      # Story S18's own rule: a row done by its fallback keeps its path on
+      # purpose. A row the story cannot decide makes the gauge unreadable.
+      why="$(set +u; row_eval "$id" </dev/null)"; rc=$?
+      [ "$rc" -ne 2 ] || return 1
+      [ "$rc" -eq 0 ] && done_by_fallback "$why" && continue
+    fi
+    n=$((n + 1))
   done <"$MANIFEST"
   echo "$n"
 }

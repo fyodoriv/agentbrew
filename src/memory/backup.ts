@@ -9,8 +9,16 @@ export interface SqliteBackupOptions {
   sqliteBin?: string;
 }
 
+/**
+ * The `sqlite3` to run. On macOS use Apple's build: another one can come first on
+ * `PATH` (Android SDK platform-tools ships one) and cannot write the memory database.
+ */
+export function defaultSqliteBin(platform = process.platform, exists = existsSync): string {
+  return platform === "darwin" && exists("/usr/bin/sqlite3") ? "/usr/bin/sqlite3" : "sqlite3";
+}
+
 export function sqliteActiveCount(dbPath: string, options?: SqliteBackupOptions): number | undefined {
-  const sqliteBin = options?.sqliteBin ?? "sqlite3";
+  const sqliteBin = options?.sqliteBin ?? defaultSqliteBin();
   try {
     const out = execFileSync(sqliteBin, [dbPath, "SELECT COUNT(*) FROM memories WHERE deleted_at IS NULL;"], {
       encoding: "utf-8",
@@ -30,7 +38,7 @@ export function verifySqliteBackup(
   activeCount?: number;
 } {
   if (!existsSync(backupPath)) return { ok: false };
-  const sqliteBin = options?.sqliteBin ?? "sqlite3";
+  const sqliteBin = options?.sqliteBin ?? defaultSqliteBin();
   try {
     const integrity = execFileSync(sqliteBin, [backupPath, "PRAGMA integrity_check;"], {
       encoding: "utf-8",
@@ -51,7 +59,7 @@ export function sqliteBackup(sourceDb: string, destDb: string, options?: SqliteB
   if (!existsSync(sourceDb)) {
     throw new Error(`source database not found: ${sourceDb}`);
   }
-  const sqliteBin = options?.sqliteBin ?? "sqlite3";
+  const sqliteBin = options?.sqliteBin ?? defaultSqliteBin();
   mkdirSync(dirname(destDb), { recursive: true });
   const tempBackup = join(tmpdir(), `agentbrew-memory-backup-${process.pid}-${Date.now()}`);
   const staging = `${destDb}.partial.${process.pid}`;
@@ -102,10 +110,15 @@ export function newestBackupInDir(backupsDir: string): string | undefined {
 }
 
 /** Write a timestamped backup of `sourceDb` into `backupsDir` and return its path. */
-export function writeMemoryBackup(sourceDb: string, backupsDir: string, now: Date = new Date()): string {
+export function writeMemoryBackup(
+  sourceDb: string,
+  backupsDir: string,
+  now: Date = new Date(),
+  options?: SqliteBackupOptions,
+): string {
   const stamp = now.toISOString().replace(/[-:]/g, "").replace(/\..+/, "").replace("T", "_");
   const dest = join(backupsDir, `agentbrew-memory_${stamp}.db`);
-  sqliteBackup(sourceDb, dest);
+  sqliteBackup(sourceDb, dest, options);
   return dest;
 }
 

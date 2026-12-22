@@ -29,6 +29,7 @@ describe("plain-language output contract", () => {
 
   it("keeps the default in the cross-agent instruction template", () => {
     expect(instructionTemplate).toContain("### User-facing language");
+    expect(instructionTemplate).toContain("Put the answer first.");
     for (const pattern of plainLanguagePatterns) expect(instructionTemplate).toMatch(pattern);
   });
 

@@ -3131,6 +3131,7 @@ x07_fallback() { # mode for the kept renderer: good | fail; the delegates stay t
 }
 
 @test "S18 false success: X26 with no upstream PR is red" {
+  set_upstream X26=pending
   run row_eval X26
   [ "$status" -eq 1 ]; [[ "$output" == *"not filed"* ]]
 }
@@ -3346,6 +3347,11 @@ declined_x14() { # [mas_script mode]: X14 declined as the real data has it
   mac_good; mas_script working
   commit_files "$T/apps/tooling/dotfiles" bin/dotfiles-reload-launchagents
   chmod +x "$T/apps/tooling/dotfiles/bin/dotfiles-reload-launchagents"
+  # X08's fallback reads the old jobs: loaded as before M7, the disabled one still off.
+  plist_job "$T/home/Library/LaunchAgents/com.dotfiles.pmset-drift-watch.plist" com.dotfiles.pmset-drift-watch \
+    /Library/Preferences/com.apple.PowerManagement.plist /bin/bash "$T/home/bin/drift-watch"
+  load_job com.dotfiles.pmset-drift-watch /bin/bash "$T/home/bin/drift-watch"
+  printf '\t"com.dotfiles.mcp-memory" => disabled\n' >>"$T/launchd/disabled"
   cp "$REAL_DIR/replacements.tsv" "$REVAMP_MANIFEST"
   for id in X08 X14; do
     run row_eval "$id"

@@ -1,5 +1,4 @@
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -15,60 +14,51 @@ function readEnvFile(path: string): string | undefined {
   return requireOssPattern(config, "OSS_READINESS_INTERNAL_PATTERN", path);
 }
 
+type CheckContext = {
+  localFile?: string;
+  overlayRoot?: string;
+  toolingRoot?: string;
+  requirePattern?: boolean;
+};
+
 function findConfiguredPattern(): string | undefined {
-  if (process.env.OSS_READINESS_INTERNAL_PATTERN) return process.env.OSS_READINESS_INTERNAL_PATTERN;
+  const inherited = process.env.OSS_READINESS_INTERNAL_PATTERN;
+  const explicit = process.env.OSS_READINESS_ENV_FILE;
+  if (explicit) {
+    const pattern = readEnvFile(explicit);
+    if (!pattern) throw new Error("The configured OSS readiness pattern file is missing or for another repo.");
+    return pattern;
+  }
+  if (inherited?.trim()) return inherited;
 
-  const candidates = [
-    process.env.OSS_READINESS_ENV_FILE,
-    join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "oss-readiness", "oss-readiness.env"),
-    process.env.EXTRA_OVERLAY_ROOT ? join(process.env.EXTRA_OVERLAY_ROOT, "oss-readiness.env") : undefined,
-    ...listSiblingEnvFiles(),
-  ];
-
-  for (const candidate of candidates) {
-    if (!candidate) continue;
-    const pattern = readEnvFile(candidate);
+  const context: CheckContext = JSON.parse(process.env.OSS_READINESS_CHECK_CONTEXT ?? "{}");
+  const local = context.localFile ?? join(homedir(), ".config", "oss-readiness", "oss-readiness.env");
+  const overlay = context.overlayRoot ? join(context.overlayRoot, "oss-readiness.env") : undefined;
+  for (const file of [local, overlay, ...listSiblingEnvFiles(context.toolingRoot)]) {
+    if (!file) continue;
+    const pattern = readEnvFile(file);
     if (pattern) return pattern;
+  }
+  if (context.requirePattern) {
+    throw new Error("The dotfiles pre-push gate requires a private-reference scan, but no pattern file was found.");
   }
   return undefined;
 }
 
-function listSiblingEnvFiles(): string[] {
-  const roots = [join(process.env.DOTFILES_REPOS_DIR ?? join(homedir(), "apps"), "tooling")];
-  const paths: string[] = [];
-  for (const root of roots) {
-    try {
-      const output = execFileSync(
-        "bash",
-        [
-          "-lc",
-          'for file in "$1"/*/oss-readiness.env; do [ -f "$file" ] && printf \'%s\\n\' "$file"; done',
-          "--",
-          root,
-        ],
-        { stdio: "pipe" },
-      );
-      paths.push(
-        ...output
-          .toString()
-          .split("\n")
-          .filter((path) => path && !path.includes("*")),
-      );
-    } catch {}
+function listSiblingEnvFiles(root = join(homedir(), "apps", "tooling")): string[] {
+  try {
+    return readdirSync(root, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory() || entry.isSymbolicLink())
+      .map((entry) => join(root, entry.name, "oss-readiness.env"))
+      .sort();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw new Error("Could not list sibling OSS readiness pattern files.");
   }
-  return paths;
 }
 
 function isBinary(content: Buffer): boolean {
   return content.subarray(0, BINARY_SNIFF_BYTES).includes(0);
-}
-
-function listScanFiles(): string[] {
-  try {
-    return listTrackedFiles(REPO_ROOT);
-  } catch {
-    return [];
-  }
 }
 
 /**
@@ -81,14 +71,23 @@ function joinSplitStringLiterals(text: string): string {
 
 function findOffenders(pattern: RegExp): string[] {
   const offenders: string[] = [];
-  for (const relativePath of listScanFiles()) {
+  let paths: string[];
+  try {
+    paths = listTrackedFiles(REPO_ROOT);
+  } catch {
+    throw new Error("Could not list tracked files for the private-reference scan.");
+  }
+  for (const relativePath of paths) {
+    let buffer: Buffer;
     try {
-      const buffer = readFileSync(join(REPO_ROOT, relativePath));
-      if (isBinary(buffer)) continue;
-      const text = buffer.toString("utf-8");
-      const joined = joinSplitStringLiterals(text);
-      if (pattern.test(text) || (joined !== text && pattern.test(joined))) offenders.push(relativePath);
-    } catch {}
+      buffer = readFileSync(join(REPO_ROOT, relativePath));
+    } catch {
+      throw new Error(`Could not read tracked file for the private-reference scan: ${relativePath}`);
+    }
+    if (isBinary(buffer)) continue;
+    const text = buffer.toString("utf-8");
+    const joined = joinSplitStringLiterals(text);
+    if (pattern.test(text) || (joined !== text && pattern.test(joined))) offenders.push(relativePath);
   }
   return offenders;
 }
@@ -114,13 +113,14 @@ describe("the configured private-pattern file", () => {
     ["export", `export ${key}=fixture-one`, "fixture-one"],
     ["single quotes", `${key}='fixture-one'`, "fixture-one"],
     ["double quotes", `${key}="fixture-one"`, "fixture-one"],
+    ["indented CRLF", `  export ${key}="fixture-one"  \r\n`, "fixture-one"],
     ["append", `${key}=fixture-one\nexport ${key}="\${${key}:-}|fixture-two"`, "fixture-one|fixture-two"],
   ])("reads a %s pattern", (_form, content, expected) => {
     expect(readEnvFile(fixture(content))).toBe(expected);
   });
 
-  it("fails when an existing file has no pattern", () => {
-    const file = fixture(`# fixture comment\n${key}=""`);
+  it.each(['""', '"   "', "   "])("fails when an existing file has no pattern (%j)", (value) => {
+    const file = fixture(`# fixture comment\n${key}=${value}`);
     expect(() => readEnvFile(file)).toThrow(file);
   });
 
@@ -152,7 +152,7 @@ describe("OSS-readiness: no configured private references", () => {
   it("has no configured private references in tracked text files", () => {
     const pattern = findConfiguredPattern();
     if (!pattern) {
-      expect(pattern).toBeUndefined();
+      console.log("skipped: no pattern file");
       return;
     }
 

@@ -69,28 +69,32 @@ jobs:
           NODE
             ) || exit 1
           fi
-          if [ -z "$private_pattern" ]; then
+          if [[ -z "${private_pattern//[[:space:]]/}" ]]; then
             echo "No private email pattern configured; skipping private-email check."
             exit 0
           fi
 
+          if ! history=$(git log --format='%H%x09%ae%x09%ce' HEAD 2>/dev/null); then
+            echo "::error::Could not read commit history for the private-email scan."
+            exit 1
+          fi
           private=()
-          while IFS= read -r email; do
-            [ -z "$email" ] && continue
+          while IFS=$'\t' read -r commit author committer; do
+            [ -n "$commit" ] || continue
             # The pattern goes through a pipe: a process list shows arguments.
             status=0
-            printf '%s\n' "$email" | grep -Eq -f <(printf '%s\n' "$private_pattern") || status=$?
+            printf '%s\n' "$author" "$committer" | grep -Eq -f <(printf '%s\n' "$private_pattern") || status=$?
             case "$status" in
-              0) private+=("$email") ;;
+              0) private+=("$commit") ;;
               1) ;;
               *)
                 echo "::error::The private-email pattern scan failed."
                 exit 1
                 ;;
             esac
-          done < <(git log --format='%ae%n%ce' HEAD 2>/dev/null | sort -u)
+          done <<<"$history"
           if [ "${#private[@]}" -gt 0 ]; then
-            echo "::error::Private emails in branch history:"
+            echo "::error::Private emails in branch history (commit IDs):"
             printf '%s\n' "${private[@]}"
             echo ""
             echo "Amend the affected commits with a public identity before this PR can be merged."

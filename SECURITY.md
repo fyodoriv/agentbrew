@@ -81,8 +81,10 @@ Three independent leak categories are blocked:
    Jira project codes). Source of truth: `OSS_READINESS_INTERNAL_PATTERN` in
    the org overlay's `oss-readiness.env`. The check lives in
    [`src/oss/no-internal-refs.test.ts`](src/oss/no-internal-refs.test.ts).
-   An applicable file must supply the pattern. Contributors without a
-   pattern file can run the public checks.
+   `npm run check:oss` uses the caller's configuration paths and requires a
+   file when the dotfiles pre-push gate is installed. Contributors without
+   that gate or a pattern file see `skipped: no pattern file`. An unreadable
+   Git file list or tracked file fails the scan.
 
    Company plugins (#208) also ship leak patterns as data
    (`contributes.leak_patterns`). `agentbrew plugin leak-audit` checks tracked
@@ -93,7 +95,7 @@ Three independent leak categories are blocked:
    email. These appear in `git log` and identify both the company and the
    person. Source of truth: `OSS_READINESS_PRIVATE_EMAIL_PATTERN` in the org
    overlay's `oss-readiness.env`. The hosted check requires an email pattern
-   when `OSS_READINESS_ENV_FILE` is configured.
+   when `OSS_READINESS_ENV_FILE` is configured. A match reports the commit ID.
 
 3. **Secret leaks** — hardcoded API keys, OAuth tokens, AWS keys,
    private keys. Caught by:

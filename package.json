@@ -41,7 +41,7 @@
     "lint:security": "bash scripts/lint-security.sh",
     "lint:artifacts": "bash scripts/lint-repo-artifacts.sh",
     "lint:deadcode": "knip --no-progress",
-    "check:oss": "vitest run src/oss/",
+    "check:oss": "node scripts/check-oss.mjs",
     "eval:plain-language": "node agent-artifact-evals/plain-language/run.cjs",
     "eval:orca-trace": "node scripts/orca-trace-eval.mjs",
     "eval:agent-artifacts": "promptfoo eval -c agent-artifact-evals/promptfoo.yaml --no-cache --no-share --no-write --no-progress-bar",

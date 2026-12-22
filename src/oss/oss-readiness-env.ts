@@ -16,7 +16,7 @@ type PatternEnv = Partial<Record<EnvKey, string>>;
 function parseEnv(content: string, initial: PatternEnv): PatternEnv {
   const values = { ...initial };
   for (const line of content.split("\n")) {
-    const assignment = /^(?:export )?([A-Z_]+)=([^\n]*)$/.exec(line);
+    const assignment = /^[ \t]*(?:export[ \t]+)?([A-Z_]+)=(.*)$/.exec(line.trimEnd());
     if (!assignment) continue;
     const key = KEYS.find((candidate) => candidate === assignment[1]);
     if (!key) continue;
@@ -47,6 +47,6 @@ export function readOssReadinessEnv(file: string, initial: PatternEnv = {}): Pat
 
 export function requireOssPattern(config: PatternEnv | undefined, key: PatternKey, file: string): string {
   const pattern = config?.[key];
-  if (!pattern) throw new Error(`The OSS readiness pattern file ${file} has no ${key}.`);
+  if (!pattern?.trim()) throw new Error(`The OSS readiness pattern file ${file} has no ${key}.`);
   return pattern;
 }

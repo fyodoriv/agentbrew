@@ -549,14 +549,21 @@ describe("the private-email step of the OSS readiness workflow", () => {
     const env: NodeJS.ProcessEnv = { ...process.env, OSS_READINESS_PRIVATE_EMAIL_PATTERN: pattern };
     delete env.OSS_READINESS_ENV_FILE;
 
+    const cwd = repoWithChange("notes.txt");
     const result = spawnSync("bash", ["-e", "-c", script ?? "exit 99"], {
-      cwd: repoWithChange("notes.txt"),
+      cwd,
       env,
       encoding: "utf8",
     });
 
     expect(result.status, result.stdout + result.stderr).toBe(status);
     expect(result.stdout).toContain(output);
+    if (pattern === "a@example") {
+      const head = spawnSync("git", ["rev-parse", "HEAD"], { cwd, encoding: "utf8" });
+      expect(head.status).toBe(0);
+      expect(result.stdout).toContain(head.stdout.trim());
+      expect(result.stdout + result.stderr).not.toContain("a@example.com");
+    }
   });
 
   it.each([

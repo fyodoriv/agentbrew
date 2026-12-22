@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -82,6 +83,11 @@ function fakeLaunchd(...initial: string[]): void {
     if (verb === "unload") loaded.delete(label);
     return "";
   });
+}
+
+/** The lock is a link to a process number, not to a file. existsSync follows it and always says no. */
+function lockIsHeld(): boolean {
+  return lstatSync(memoryDbLockPath(), { throwIfNoEntry: false }) !== undefined;
 }
 
 afterEach(() => {
@@ -948,7 +954,7 @@ describe("memory daemon upgrade guard", () => {
 
       expect(copiesAt).toEqual({ unload: 0, load: 1 });
       expect(result.upgradeDbBackup).toContain("pre-upgrade-");
-      expect(existsSync(memoryDbLockPath())).toBe(false);
+      expect(lockIsHeld()).toBe(false);
     });
 
     it("does not swap while a maintenance run is active (#2494)", () => {
@@ -965,7 +971,7 @@ describe("memory daemon upgrade guard", () => {
       expect(result.reason).toContain("memory maintenance is running");
       expect(readFileSync(plist, "utf-8")).toBe(old);
       expect(changes()).toEqual([]);
-      expect(existsSync(memoryDbLockPath())).toBe(false);
+      expect(lockIsHeld()).toBe(false);
     });
 
     it("does not swap while another memory command holds the database (#2494)", () => {
@@ -1044,7 +1050,7 @@ describe("memory daemon upgrade guard", () => {
         ["unload", plist],
         ["load", plist],
       ]);
-      expect(existsSync(memoryDbLockPath())).toBe(false);
+      expect(lockIsHeld()).toBe(false);
     });
 
     /** launchd refuses the upgraded plist and accepts the old one. */
@@ -1069,7 +1075,7 @@ describe("memory daemon upgrade guard", () => {
       expect(result.reason).toContain("the previous memory job was restored and reloaded");
       expect(result.reason).toContain("database was not restored");
       expect(readFileSync(plist, "utf-8")).toBe(old);
-      expect(existsSync(memoryDbLockPath())).toBe(false);
+      expect(lockIsHeld()).toBe(false);
     });
 
     it("restores the database with the printed command when the job is not loaded (#2494)", () => {
@@ -1125,7 +1131,7 @@ describe("memory daemon upgrade guard", () => {
       expect(wait.time()).toBe(20_000);
       expect(changes().map(([verb]) => verb)).toEqual(["unload"]);
       expect(readFileSync(plist, "utf-8")).toBe(current());
-      expect(existsSync(memoryDbLockPath())).toBe(false);
+      expect(lockIsHeld()).toBe(false);
     });
 
     it("holds the database lock while it waits during a rollback (#2494)", () => {
@@ -1137,7 +1143,7 @@ describe("memory daemon upgrade guard", () => {
         now: () => 0,
         sleep: () => {},
         alive: () => {
-          lockedWhileWaiting = existsSync(memoryDbLockPath());
+          lockedWhileWaiting = lockIsHeld();
           return false;
         },
       };
@@ -1168,7 +1174,7 @@ describe("memory daemon upgrade guard", () => {
 
       expect(result.reason).toContain("launchd could not show the old memory process");
       expect(maintenanceLoaded()).toBe(true);
-      expect(existsSync(memoryDbLockPath())).toBe(false);
+      expect(lockIsHeld()).toBe(false);
     });
 
     const maintainPlist = join(homedir(), "Library/LaunchAgents", `${MEMORY_MAINTAIN_LABEL}.plist`);

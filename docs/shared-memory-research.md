@@ -135,7 +135,11 @@ job would fail the same way.
 metadata is text. It prints ids (content hashes) and counts, never record
 content. It is a dry run unless you pass `--apply`.
 
-With `--apply`, the command writes a new backup and verifies it. If that
+With `--apply`, the command first compares the database's triggers and views
+with the set that the memory service creates. An unknown, changed or missing one
+stops the command before any write. The write sets `PRAGMA trusted_schema = ON`,
+which some macOS `sqlite3` builds need for the index triggers, and reads it
+back. Then the command writes a new backup and verifies it. If that
 fails, nothing changes. It then stores each number from 0 to 1 that is held as
 text (such as `"0.8"`) as a number, in one transaction through the `sqlite3`
 CLI, with a 10 s busy wait so a running job is not stopped. The table's

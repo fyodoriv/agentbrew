@@ -73,6 +73,18 @@ describe("parseNumericText", () => {
   });
 });
 
+/** A `sqlite3` that logs its arguments and runs the write script through `filter`. */
+function wrappedSqlite(filter = "cat"): { sqliteBin: string; calls: () => string } {
+  const sqliteBin = join(dir, "sqlite3-wrapper");
+  const log = join(dir, "calls.log");
+  writeFileSync(
+    sqliteBin,
+    `#!/bin/sh\necho "$*" >>"${log}"\ncase "$1" in -bail) ${filter} | ${sqlite} "$@" ;; *) exec ${sqlite} "$@" ;; esac\n`,
+    { mode: 0o755 },
+  );
+  return { sqliteBin, calls: () => readFileSync(log, "utf-8") };
+}
+
 describe.skipIf(!hasSqlite)("with a fixture database", () => {
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), "agentbrew-confidence-repair-"));
@@ -175,16 +187,55 @@ describe.skipIf(!hasSqlite)("with a fixture database", () => {
     // Only some macOS builds refuse the triggers without this, so check what is sent.
     it("trusts the schema for its own write", () => {
       const script = join(dir, "script.sql");
-      const wrapper = join(dir, "sqlite3-wrapper");
-      writeFileSync(
-        wrapper,
-        `#!/bin/sh\ncase "$1" in -bail) tee "${script}" | ${sqlite} "$@" ;; *) exec ${sqlite} "$@" ;; esac\n`,
-        { mode: 0o755 },
-      );
+      const { sqliteBin } = wrappedSqlite(`tee "${script}"`);
 
-      repairTextConfidence(db, backups, { apply: true, sqliteBin: wrapper });
+      repairTextConfidence(db, backups, { apply: true, sqliteBin });
 
       expect(readFileSync(script, "utf-8").split("\n")[0]).toBe("PRAGMA trusted_schema = ON;");
+    });
+
+    it("writes the backup with the given sqlite3", () => {
+      const { sqliteBin, calls } = wrappedSqlite();
+
+      expect(repairTextConfidence(db, backups, { apply: true, sqliteBin }).ok).toBe(true);
+
+      expect(calls()).toContain(".backup");
+    });
+
+    it("stops before the write when the setting does not read back as on", () => {
+      const before = sql("SELECT group_concat(metadata) FROM memories;");
+      const { sqliteBin } = wrappedSqlite("sed 's/trusted_schema = ON/trusted_schema = OFF/'");
+
+      const result = repairTextConfidence(db, backups, { apply: true, sqliteBin });
+
+      expect(result).toMatchObject({ ok: false, applied: false });
+      expect(result.error).toContain("does not turn on PRAGMA trusted_schema; nothing changed");
+      expect(sql("SELECT group_concat(metadata) FROM memories;")).toBe(before);
+    });
+
+    it.each([
+      [
+        "an extra trigger",
+        "CREATE TRIGGER extra AFTER UPDATE ON memories BEGIN DELETE FROM memories; END;",
+        "unknown or changed: extra",
+      ],
+      ["a view", "CREATE VIEW extra AS SELECT 1;", "unknown or changed: extra"],
+      [
+        "a changed trigger",
+        "DROP TRIGGER memories_fts_ad; CREATE TRIGGER memories_fts_ad AFTER DELETE ON memories BEGIN DELETE FROM memories; END;",
+        "unknown or changed: memories_fts_ad",
+      ],
+      ["a missing trigger", "DROP TRIGGER memories_fts_au;", "missing: memories_fts_au"],
+    ])("refuses a database with %s and writes nothing", (_case, change, named) => {
+      sql(change);
+      const before = sql("SELECT count(*), group_concat(metadata) FROM memories;");
+
+      const result = repairTextConfidence(db, backups, { apply: true });
+
+      expect(result).toMatchObject({ ok: false, applied: false });
+      expect(result.error).toContain(named);
+      expect(sql("SELECT count(*), group_concat(metadata) FROM memories;")).toBe(before);
+      expect(() => readdirSync(backups)).toThrow();
     });
 
     it("is idempotent: a second apply finds nothing to convert and writes no backup", () => {
@@ -197,12 +248,10 @@ describe.skipIf(!hasSqlite)("with a fixture database", () => {
     });
 
     it("fails and names the backup when an update is skipped and the count falls short", () => {
-      // A trigger that skips one row stands in for a write that did not apply.
-      sql(
-        "CREATE TRIGGER skip_one BEFORE UPDATE ON memories WHEN NEW.content_hash = 'bbb222' BEGIN SELECT RAISE(IGNORE); END;",
-      );
+      // A write script without one row stands in for a write that did not apply.
+      const { sqliteBin } = wrappedSqlite("sed /bbb222/d");
 
-      const result = repairTextConfidence(db, backups, { apply: true });
+      const result = repairTextConfidence(db, backups, { apply: true, sqliteBin });
 
       expect(result.ok).toBe(false);
       expect(result.error).toContain("expected to convert 2 records and 1 changed");

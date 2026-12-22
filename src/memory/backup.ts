@@ -110,10 +110,15 @@ export function newestBackupInDir(backupsDir: string): string | undefined {
 }
 
 /** Write a timestamped backup of `sourceDb` into `backupsDir` and return its path. */
-export function writeMemoryBackup(sourceDb: string, backupsDir: string, now: Date = new Date()): string {
+export function writeMemoryBackup(
+  sourceDb: string,
+  backupsDir: string,
+  now: Date = new Date(),
+  options?: SqliteBackupOptions,
+): string {
   const stamp = now.toISOString().replace(/[-:]/g, "").replace(/\..+/, "").replace("T", "_");
   const dest = join(backupsDir, `agentbrew-memory_${stamp}.db`);
-  sqliteBackup(sourceDb, dest);
+  sqliteBackup(sourceDb, dest, options);
   return dest;
 }
 

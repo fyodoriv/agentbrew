@@ -246,6 +246,16 @@ changed only because npm had rewritten `package-lock.json`.
   a worktree it cannot map, it removes nothing for that scope and exits 3.
   Report that line. Do not remove by hand to get around it. A cut list of all
   PRs (more than 1000) only warns and keeps any worktree with no PR found.
+- **Leftover processes:** `orca worktree rm` can leave a worker's agent and
+  helpers running. The same script ends each pass with
+  `scripts/stop-leftover-processes.sh`, which lists them in a dry run and stops
+  them with `--go`. It stops only your own processes whose working folder is in
+  a deleted `~/orca/workspaces/<repo>/<name>` folder, where `<name>` starts with
+  `sprint-`, `finish-`, `fin<N>-`, `audit-` or `review-`, and Orca lists no
+  session for it. It sends TERM, never KILL, and prints a count. An unreadable
+  agent list stops nothing. Run it alone for only this step; `--root` and
+  `--pattern` change the folder and the names. If it ever stops a live session,
+  run it without `--go` and report it.
 - **Never ask the owner to close workspaces or sessions.** When load is high,
   list the top CPU processes (`ps -Ao pcpu,pid,command -r | head`), name the
   real cause (usually running builds and tests), and report what you did.

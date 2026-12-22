@@ -5,7 +5,7 @@ export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 here=$(cd "$(dirname "$0")/../scripts" && pwd)
 temp=$(mktemp -d)
 trap 'rm -rf "$temp"' EXIT
-export SPRINT_DIR="$temp/run" WT="$temp/worker" LATER="$temp/later" CALLS="$temp/removals" PATH="$temp/bin:$PATH"
+export SPRINT_DIR="$temp/run" WT="$temp/worker" LATER="$temp/later" CALLS="$temp/removals" ORCA_WORKSPACES_ROOT="$temp/workspaces" ORCA_CLI_COMMAND="" PATH="$temp/bin:$PATH"
 record="$SPRINT_DIR/workers/example@project-1"
 mkdir -p "$temp/bin" "$record"
 git init -q -b master "$temp/repo"

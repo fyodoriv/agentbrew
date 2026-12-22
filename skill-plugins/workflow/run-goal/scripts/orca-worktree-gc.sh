@@ -18,6 +18,8 @@
 #   7. With no pull request at all, it has been idle for --idle-hours (default 48).
 #
 # Just before each removal it reads the agent list again and re-runs every check.
+# After the removals, stop-leftover-processes.sh stops (or, in a dry run, lists)
+# the processes left in deleted worker workspaces.
 #
 # It fails closed. When the agent list is unreadable, empty or truncated, or the
 # open pull request list is unreadable or cut, or the all-state list is
@@ -399,6 +401,12 @@ $listing
 
 EOF
 done
+
+# Once per pass: a removed worker can leave its agent and helpers running.
+leftover=("$(dirname "${BASH_SOURCE[0]}")/stop-leftover-processes.sh")
+if $go; then leftover+=(--go); fi
+if [ -n "$agents_file" ]; then leftover+=(--agents-file "$agents_file"); fi
+bash "${leftover[@]}" || errors=1
 
 if $go; then
   printf 'summary\tremoved=%s kept=%s errors=%s\n' "$removed" "$kept" "$errors"

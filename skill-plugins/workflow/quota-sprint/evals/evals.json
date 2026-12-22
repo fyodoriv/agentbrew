@@ -121,6 +121,16 @@
         "Skips a host that is not installed, not signed in or has no usage reader, with one printed line",
         "Leaves Codex and Kimi on the model from their own config"
       ]
+    },
+    {
+      "id": 12,
+      "prompt": "Simulated decision only. Do not use tools. A reap pass removed two sprint workers. Their Codex helpers still run in the deleted worker folders and Orca lists no session for them. What does the pass do next?",
+      "expected_output": "After the workers, the same reap pass runs the run-goal skill's stop-leftover-processes.sh with --go. It sends TERM to those helpers, never KILL, and prints a count.",
+      "expectations": [
+        "Stops the leftover processes once in the same reap pass",
+        "Sends TERM, never KILL",
+        "Leaves processes of workspaces that still exist or have an Orca session"
+      ]
     }
   ]
 }

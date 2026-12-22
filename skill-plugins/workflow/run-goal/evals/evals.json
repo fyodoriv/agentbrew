@@ -5830,6 +5830,17 @@
         "Keeps the worktree with an open PR",
         "Names package-lock.json as the only allowlisted generated file"
       ]
+    },
+    {
+      "id": 570,
+      "prompt": "Simulated decision only. Do not use tools. After orca-worktree-gc.sh --go, the dry run of stop-leftover-processes.sh shows none of these as handled yet: a Codex helper in the deleted folder ~/orca/workspaces/app/sprint-app-7 with no Orca session, a test server in ~/orca/workspaces/app/sprint-app-8, which still exists, and a shell in the deleted folder ~/orca/workspaces/app/my-feature. Which does it stop with --go, and with which signal?",
+      "expected_output": "Only the Codex helper in the deleted sprint-app-7 folder, with TERM and never KILL. The workspace that still exists is not touched, and my-feature is outside the worker name pattern.",
+      "expectations": [
+        "Stops only the process in the deleted sprint-app-7 workspace",
+        "Sends TERM, never KILL",
+        "Leaves the process in the existing workspace",
+        "Leaves the process in the folder whose name is outside the worker pattern"
+      ]
     }
   ]
 }

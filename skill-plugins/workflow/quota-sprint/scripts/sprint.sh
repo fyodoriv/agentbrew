@@ -101,6 +101,13 @@ if [[ $action == reap ]]; then
       printf 'Keep %s: reap failed\n' "$worker" >&2
     fi
   done
+  # Once per pass: a removed worker can leave its agent and helpers running.
+  leftover="$here/../../run-goal/scripts/stop-leftover-processes.sh"
+  if [[ -f $leftover ]]; then
+    bash "$leftover" --go || echo "Leftover processes not stopped" >&2
+  else
+    echo "Leftover processes not checked: run-goal skill not found"
+  fi
   exit
 fi
 case "$action" in tick|pause|resume|broadcast|collect) ;; *) die "Unknown action";; esac

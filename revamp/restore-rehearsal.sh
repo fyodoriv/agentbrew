@@ -28,8 +28,9 @@
 #     Restores the dotfiles undo bundle in scratch space and checks plist
 #     sources for allowed labels. Compares actual state without changing it.
 #     The personal profile appends a receipt separate from the historical one.
-#     There a job may differ when the declared-changes file names it, and only
-#     when the historical receipt has a pass for the same snapshot.
+#     There a job may differ, or be new, when the declared-changes file names it
+#     (removed, edited or added), and only when the historical receipt has a pass
+#     for the same snapshot. The receipt counts the accepted changes.
 #
 # Output names targets and counts only; paths that differ go to a log file
 # next to the archives. The archives hold credentials: they stay on this Mac,
@@ -226,18 +227,24 @@ rehearse_launchd() {
       die "the policy receipt must be separate from the original rehearsal receipt"
     fi
     header+=$'\tpolicy_sha256'
+    # A receipt from before the count gets the column; its old rows count as 0.
+    if [ -s "$receipt" ] && [ "$(head -1 "$receipt")" = "$header" ]; then
+      { printf '%s\tdeclared\n' "$header"; tail -n +2 "$receipt"; } >"$receipt.tmp" && mv "$receipt.tmp" "$receipt" \
+        || die "cannot upgrade the receipt"
+    fi
+    header+=$'\tdeclared'
     revoked="$(revoked_launchd_labels)" || { printf '%s\n' "$revoked"; return 2; }
     declared="$(launchd_declared_changes "$revoked" "$LAUNCHD_SNAPSHOT")" || { printf '%s\n' "$declared"; return 2; }
   fi
   undo_source_ok "$plan" || result=fail
   if [ "$MAC_PROFILE" = personal ]; then
     original_rehearsal_passed "$sum" || { echo "no passing original rehearsal for this snapshot" >&2; result=fail; }
-    launchd_rehearsal_matches "$plan" "$declared" || result=fail
+    launchd_rehearsal_matches "$plan" "$declared" "$(snapshot_labels)" || result=fail
   else
     launchd_restore_matches "$plan" || result=fail
   fi
   printf -v row '%s\t%s\t%s' "$TODAY" "$sum" "$result"
-  if [ "$MAC_PROFILE" = personal ]; then row+=$'\t'"$policy_hash"; fi
+  if [ "$MAC_PROFILE" = personal ]; then row+=$'\t'"$policy_hash"$'\t'"$DECLARED_ACCEPTED"; fi
   umask 077
   [ -s "$receipt" ] || printf '%s\n' "$header" >"$receipt" || die "cannot write the receipt"
   [ "$(head -1 "$receipt")" = "$header" ] || die "the existing receipt has the wrong header"

@@ -116,7 +116,7 @@ revoked_launchd_labels() {
   LC_ALL=C sort <<<"$labels"
 }
 
-# The declared changes as "label<TAB>source" rows. No file declares nothing.
+# The declared changes as "label<TAB>state<TAB>source" rows. No file declares nothing.
 # Returns 2 for a malformed file, a duplicate or revoked label, or a date
 # before the snapshot (the day the snapshot file was last written).
 launchd_declared_changes() { # revoked labels (one per line), historical snapshot
@@ -127,19 +127,19 @@ launchd_declared_changes() { # revoked labels (one per line), historical snapsho
   since="$(date -r "$2" +%F 2>/dev/null)" || { incomplete "cannot read the date of the snapshot"; return; }
   rows="$(awk -F '\t' -v since="$since" -v revoked="${1//$'\n'/ }" '
     BEGIN { n = split(revoked, ls, " "); for (i = 1; i <= n; i++) off[ls[i]] = 1 }
-    NR == 1 { if ($0 != "date\tlabel\tsource") { print "the header is not date, label, source"; bad = 1; exit } next }
-    NF != 3 || $2 !~ /^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)+$/ ||
-      $3 !~ /^([A-Za-z0-9_.-]+\/)?[A-Za-z0-9_.-]+#[0-9]+$/ { print "line " NR " is malformed"; bad = 1; exit }
+    NR == 1 { if ($0 != "date\tlabel\tstate\tsource") { print "the header is not date, label, state, source"; bad = 1; exit } next }
+    NF != 4 || $3 !~ /^(removed|edited|added)$/ || $2 !~ /^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)+$/ ||
+      $4 !~ /^([A-Za-z0-9_.-]+\/)?[A-Za-z0-9_.-]+#[0-9]+$/ { print "line " NR " is malformed"; bad = 1; exit }
     seen[$2]++ { print $2 " is declared twice"; bad = 1; exit }
     $2 in off { print $2 " is revoked and cannot be declared"; bad = 1; exit }
     $1 < since { print $2 " is dated before the snapshot (" since ")"; bad = 1; exit }
-    { print $1 "\t" $2 "\t" $3 }
+    { print $1 "\t" $2 "\t" $3 "\t" $4 }
     END { if (!bad && NR == 0) { print "the file is empty"; bad = 1 } exit bad }
   ' "$LAUNCHD_CHANGES")" || { incomplete "declared LaunchAgent changes: $rows"; return; }
   while IFS=$'\t' read -r day _; do
     [ -z "$day" ] || is_day "$day" || { incomplete "declared LaunchAgent changes: $day is not a date"; return; }
   done <<<"$rows"
-  [ -z "$rows" ] || cut -f2,3 <<<"$rows"
+  [ -z "$rows" ] || cut -f2,3,4 <<<"$rows"
 }
 
 # Apply the delta to a copy of the historical state. Include off rows even for

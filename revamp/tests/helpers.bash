@@ -1442,18 +1442,52 @@ launchd_restore_matches() { # expected plan rows
     || { red "LaunchAgent state differs from the snapshot and applicable policy"; return; }
 }
 
-# The rehearsal only, never a real rollback: a label may differ from the plan
-# when it is declared. A revoked label is never declared, so it must be off.
-launchd_rehearsal_matches() { # expected plan rows, declared "label<TAB>source" rows
-  local now label source undeclared=""
+# The rehearsal only, never a real rollback: a label may differ from the plan, or
+# be new, when it is declared with a state that still holds. A revoked label is
+# never declared, so it must be off. The content of an edited or added job is not
+# compared; its plist hash is printed. Sets DECLARED_ACCEPTED.
+launchd_rehearsal_matches() { # plan rows, declared "label<TAB>state<TAB>source" rows, labels present now
+  local now planned differ new label state source exists in_plan changed rc plist sum undeclared="" wrong=""
+  DECLARED_ACCEPTED=0
   now="$(launchd_current_rows "$1")" || { printf '%s\n' "$now"; return 2; }
+  planned="$(cut -f1 <<<"$1" | LC_ALL=C sort -u)"
+  differ="$(comm -3 <(LC_ALL=C sort <<<"$1") <(LC_ALL=C sort <<<"$now") \
+    | awk -F '\t' '{ print ($1 == "" ? $2 : $1) }')"
+  new="$(comm -13 <(printf '%s\n' "$planned") <(LC_ALL=C sort -u <<<"$3"))"
   while IFS= read -r label; do
     [ -n "$label" ] || continue
-    source="$(awk -F '\t' -v l="$label" '$1 == l { print $2 }' <<<"$2")"
-    if [ -n "$source" ]; then echo "declared change: $label ($source)"; else undeclared="$undeclared $label"; fi
-  done < <(comm -3 <(LC_ALL=C sort <<<"$1") <(LC_ALL=C sort <<<"$now") \
-    | awk -F '\t' '{ print ($1 == "" ? $2 : $1) }' | LC_ALL=C sort -u)
-  [ -z "$undeclared" ] || { red "undeclared LaunchAgent differences:$undeclared"; return; }
+    changed=no; in_plan=no; exists=no; state=""; source=""
+    if grep -qxF "$label" <<<"$differ"$'\n'"$new"; then changed=yes; fi
+    IFS=$'\t' read -r state source <<<"$(awk -F '\t' -v l="$label" '$1 == l { print $2 "\t" $3 }' <<<"$2")"
+    if [ -z "$state" ]; then
+      [ "$changed" = no ] || undeclared="$undeclared $label"
+      continue
+    fi
+    if grep -qxF "$label" <<<"$planned"; then in_plan=yes; fi
+    plist="$HOME_DIR/Library/LaunchAgents/$label.plist"
+    rc=0; launchd_loaded "$label" || rc=$?
+    [ "$rc" -le 1 ] || { incomplete "launchctl cannot read $label"; return; }
+    if [ -e "$plist" ] || [ "$rc" -eq 0 ]; then exists=yes; fi
+    case "$state:$in_plan:$exists" in
+      removed:*:yes) wrong="$wrong; declared removed, but it exists: $label" ;;
+      edited:*:no) wrong="$wrong; declared edited, but it is missing: $label" ;;
+      edited:no:yes) wrong="$wrong; new job, declare it as added: $label" ;;
+      added:yes:*) wrong="$wrong; declared added, but it is in the snapshot: $label" ;;
+      *)
+        if [ "$changed" = no ]; then echo "declared, but no difference: $label"; continue; fi
+        sum="no plist"
+        [ ! -e "$plist" ] || sum="plist sha256 $(shasum -a 256 <"$plist" | cut -c1-12)"
+        echo "declared change: $label $state ($source), $sum"
+        DECLARED_ACCEPTED=$((DECLARED_ACCEPTED + 1)) ;;
+    esac
+  done < <(printf '%s\n' "$differ" "$new" "$(cut -f1 <<<"$2")" | LC_ALL=C sort -u)
+  [ -z "$undeclared" ] || wrong="; undeclared LaunchAgent differences:$undeclared$wrong"
+  [ -z "$wrong" ] || { red "${wrong#; }"; return; }
+}
+
+# Declared changes the newest rehearsal accepted. An older row without the value counts as 0.
+launchd_accepted_count() {
+  awk -F '\t' 'NR > 1 && NF { n = $5 } END { print n + 0 }' "$LAUNCHD_POLICY_RECEIPT"
 }
 
 # Forward check: no job that was disabled before M7 is enabled now.
@@ -2498,10 +2532,13 @@ launchd_restore_age() {
     [ -r "$receipt" ] || { RESTORE_WHY="the LaunchAgent restore has no policy rehearsal receipt"; return 1; }
   fi
   [ -r "$receipt" ] && [ -r "$LAUNCHD_SNAPSHOT" ] || { RESTORE_WHY="the LaunchAgent restore has not been rehearsed (no $LAUNCHD_RESTORE_RECEIPT or no snapshot)"; return 1; }
-  [ "$(head -1 "$receipt")" = "$header" ] || { RESTORE_WHY="the LaunchAgent restore receipt has the wrong header"; return 1; }
+  local first
+  first="$(head -1 "$receipt")"
+  [ "$first" = "$header" ] || { [ "$MAC_PROFILE" = personal ] && [ "$first" = "$header"$'\tdeclared' ]; } \
+    || { RESTORE_WHY="the LaunchAgent restore receipt has the wrong header"; return 1; }
   row="$(tail -n +2 "$receipt" | grep . | tail -1)"
   local got_plan
-  IFS=$'\t' read -r d sum res got_plan <<<"$row"
+  IFS=$'\t' read -r d sum res got_plan _ <<<"$row"
   [ "$MAC_PROFILE" != personal ] || [ "$got_plan" = "$want_plan" ] \
     || { RESTORE_WHY="the LaunchAgent restore was rehearsed against another policy plan"; return 1; }
   [ "$res" = pass ] || { RESTORE_WHY="the last LaunchAgent restore rehearsal did not pass"; return 1; }
@@ -2529,6 +2566,7 @@ story_S23() {
     local revoked
     revoked="$(revoked_launchd_labels)" || return
     launchd_revocations_off "$revoked" || return
+    echo "declared LaunchAgent changes accepted by the last rehearsal: $(launchd_accepted_count)"
   fi
 }
 

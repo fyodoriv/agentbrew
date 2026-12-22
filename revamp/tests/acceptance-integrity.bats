@@ -2305,20 +2305,20 @@ declared_change_fixture() {
 }
 
 declare_changes() { # row...
-  { printf 'date\tlabel\tsource\n'; printf '%b\n' "$@"; } >"$REVAMP_LAUNCHD_CHANGES"
+  { printf 'date\tlabel\tstate\tsource\n'; printf '%b\n' "$@"; } >"$REVAMP_LAUNCHD_CHANGES"
 }
 
 @test "S23 personal policy: a declared job change passes the rehearsal, and a later edit asks again" {
   declared_change_fixture
-  declare_changes '2026-12-21\tcom.example.kept\tdotfiles#1437'
+  declare_changes '2026-12-21\tcom.example.kept\tremoved\tdotfiles#1437'
   run bash "$REAL_DIR/restore-rehearsal.sh" launchd
-  [ "$status" -eq 0 ]; [[ "$output" == *"declared change: com.example.kept (dotfiles#1437)"* ]]
+  [ "$status" -eq 0 ]; [[ "$output" == *"declared change: com.example.kept removed (dotfiles#1437), no plist"* ]]
   LAUNCHD_CHANGES="$REVAMP_LAUNCHD_CHANGES"
   run story_S23
   [ "$status" -eq 0 ]
   run launchd_rollback_ok "$LAUNCHD_SNAPSHOT"
   [ "$status" -eq 1 ]
-  declare_changes '2026-12-22\tcom.example.kept\tdotfiles#1437'
+  declare_changes '2026-12-22\tcom.example.kept\tremoved\tdotfiles#1437'
   run story_S23
   [ "$status" -eq 1 ]; [[ "$output" == *"another policy plan"* ]]
 }
@@ -2332,7 +2332,7 @@ declare_changes() { # row...
 
 @test "S23 personal policy: a declared change needs a passing original rehearsal" {
   declared_change_fixture
-  declare_changes '2026-12-21\tcom.example.kept\tdotfiles#1437'
+  declare_changes '2026-12-21\tcom.example.kept\tremoved\tdotfiles#1437'
   sed -i.bak 's/pass$/fail/' "$REVAMP_LAUNCHD_RESTORE_RECEIPT"
   run bash "$REAL_DIR/restore-rehearsal.sh" launchd
   [ "$status" -eq 1 ]; [[ "$output" == *"no passing original rehearsal"* ]]
@@ -2340,16 +2340,83 @@ declare_changes() { # row...
 
 @test "S23 personal policy: a bad declared-changes file is incomplete" {
   declared_change_fixture
-  local good='2026-12-21\tcom.example.kept\tdotfiles#1437' bad
-  for bad in '2026-12-21\tcom.example.retired-1\tdotfiles#1' '2026-11-30\tcom.example.other\tdotfiles#1' \
-    '2026-12-21\tcom.example.kept\tdotfiles#2' '2026-12-21\tcom.example.other\tsomeone' \
-    '2026-13-40\tcom.example.other\tdotfiles#1'; do
+  local good='2026-12-21\tcom.example.kept\tremoved\tdotfiles#1437' bad
+  for bad in '2026-12-21\tcom.example.retired-1\tremoved\tdotfiles#1' '2026-11-30\tcom.example.other\tremoved\tdotfiles#1' \
+    '2026-12-21\tcom.example.kept\tremoved\tdotfiles#2' '2026-12-21\tcom.example.other\tremoved\tsomeone' \
+    '2026-13-40\tcom.example.other\tremoved\tdotfiles#1' '2026-12-21\tcom.example.other\tgone\tdotfiles#1'; do
     declare_changes "$good" "$bad"
     run bash "$REAL_DIR/restore-rehearsal.sh" launchd
     echo "$bad: $output"
     [ "$status" -eq 2 ]; [[ "$output" == *"declared LaunchAgent changes"* ]]
     [ ! -e "$REVAMP_LAUNCHD_POLICY_RECEIPT" ]
   done
+}
+
+kept_job_returns() {
+  plist_job "$T/home/Library/LaunchAgents/com.example.kept.plist" com.example.kept "" /bin/true
+  load_job com.example.kept /bin/true
+}
+
+@test "S23 personal policy: the receipt counts accepted changes and an old receipt reads as 0" {
+  declared_change_fixture
+  LAUNCHD_CHANGES="$REVAMP_LAUNCHD_CHANGES"
+  declare_changes '2026-12-21\tcom.example.kept\tremoved\tdotfiles#1437'
+  run bash "$REAL_DIR/restore-rehearsal.sh" launchd
+  [ "$status" -eq 0 ]
+  [ "$(tail -1 "$REVAMP_LAUNCHD_POLICY_RECEIPT" | cut -f5)" = 1 ]
+  run story_S23
+  [ "$status" -eq 0 ]; [[ "$output" == *"accepted by the last rehearsal: 1"* ]]
+  rm "$REVAMP_LAUNCHD_CHANGES" "$REVAMP_LAUNCHD_POLICY_RECEIPT"
+  kept_job_returns
+  run bash "$REAL_DIR/restore-rehearsal.sh" launchd
+  [ "$status" -eq 0 ]
+  cut -f1-4 "$REVAMP_LAUNCHD_POLICY_RECEIPT" >"$T/old" && cp "$T/old" "$REVAMP_LAUNCHD_POLICY_RECEIPT"
+  run story_S23
+  [ "$status" -eq 0 ]; [[ "$output" == *"accepted by the last rehearsal: 0"* ]]
+  run bash "$REAL_DIR/restore-rehearsal.sh" launchd
+  [ "$status" -eq 0 ]
+  [ "$(head -1 "$REVAMP_LAUNCHD_POLICY_RECEIPT" | cut -f5)" = declared ]
+}
+
+@test "S23 personal policy: a job declared removed that exists again fails" {
+  declared_change_fixture
+  declare_changes '2026-12-21\tcom.example.kept\tremoved\tdotfiles#1437'
+  kept_job_returns
+  run bash "$REAL_DIR/restore-rehearsal.sh" launchd
+  [ "$status" -eq 1 ]; [[ "$output" == *"declared removed, but it exists: com.example.kept"* ]]
+}
+
+@test "S23 personal policy: a job declared edited that is missing fails" {
+  declared_change_fixture
+  declare_changes '2026-12-21\tcom.example.kept\tedited\tdotfiles#1437'
+  run bash "$REAL_DIR/restore-rehearsal.sh" launchd
+  [ "$status" -eq 1 ]; [[ "$output" == *"declared edited, but it is missing: com.example.kept"* ]]
+}
+
+@test "S23 personal policy: a new job passes only when it is declared as added" {
+  declared_change_fixture
+  kept_job_returns
+  plist_job "$T/home/Library/LaunchAgents/com.agentbrew.new.plist" com.agentbrew.new "" /bin/true
+  run bash "$REAL_DIR/restore-rehearsal.sh" launchd
+  [ "$status" -eq 1 ]; [[ "$output" == *"undeclared LaunchAgent differences: com.agentbrew.new"* ]]
+  declare_changes '2026-12-21\tcom.agentbrew.new\tedited\tdotfiles#1'
+  run bash "$REAL_DIR/restore-rehearsal.sh" launchd
+  [ "$status" -eq 1 ]; [[ "$output" == *"declare it as added: com.agentbrew.new"* ]]
+  declare_changes '2026-12-21\tcom.agentbrew.new\tadded\tdotfiles#1'
+  run bash "$REAL_DIR/restore-rehearsal.sh" launchd
+  [ "$status" -eq 0 ]
+  local sum
+  sum="$(shasum -a 256 <"$T/home/Library/LaunchAgents/com.agentbrew.new.plist" | cut -c1-12)"
+  [[ "$output" == *"declared change: com.agentbrew.new added (dotfiles#1), plist sha256 $sum"* ]]
+}
+
+@test "S23 personal policy: a declared label with no difference is a note, not a failure" {
+  declared_change_fixture
+  kept_job_returns
+  declare_changes '2026-12-21\tcom.example.kept\tedited\tdotfiles#1437'
+  run bash "$REAL_DIR/restore-rehearsal.sh" launchd
+  [ "$status" -eq 0 ]; [[ "$output" == *"declared, but no difference: com.example.kept"* ]]
+  [ "$(tail -1 "$REVAMP_LAUNCHD_POLICY_RECEIPT" | cut -f5)" = 0 ]
 }
 
 @test "X01 personal policy: registrations in an included git config file count" {

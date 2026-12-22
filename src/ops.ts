@@ -1,175 +1,262 @@
 // Pattern: Memento (Gamma et al. 1994, Design Patterns). See VISION.md "Pattern conformance index".
-import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import {
+  copyFileSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+} from "node:fs";
+import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import chalk from "chalk";
+import { sync as atomicWrite } from "write-file-atomic";
 import { logSkipped } from "./core/logger.js";
-import { AGENTS_DIR, BACKUPS_DIR, COMMANDS_DIR, SHARED_RULES_PATH } from "./paths.js";
-import { AGENT_DEFINITIONS } from "./types.js";
+import { AGENTS_DIR, BACKUPS_DIR, CANONICAL_INSTRUCTIONS_PATH, COMMANDS_DIR, SHARED_RULES_PATH } from "./paths.js";
+import { getOrcaCodexHomes } from "./sync/orca-codex-homes.js";
+import { AGENT_DEFINITIONS, type AgentConfig } from "./types.js";
 import { ICON_SUCCESS } from "./ui/output.js";
 import { expandHome } from "./utils.js";
 
-function getBackupDir(): string {
-  return expandHome(BACKUPS_DIR);
-}
-
-// ── Agent config file backup/rollback ──────────────────────────────────────
-
 const MAX_CONFIG_SNAPSHOTS = 10;
 const SNAPSHOT_PREFIX = "config-snapshot-";
+const STAGING_PREFIX = ".config-snapshot-";
+const TREE_SUFFIX = "-tree";
+const SPLIT_SUFFIX = "-split";
 
-function collectMdFilesFromDir(dirPath: string): string[] {
+interface ConfigTarget {
+  path: string;
+  root: string;
+}
+
+type SnapshotLayout = "flat" | "tree" | "split";
+
+function collectDirectoryFiles(dirPath: string, extension: string): string[] {
   if (!existsSync(dirPath)) return [];
-  try {
-    return readdirSync(dirPath)
-      .filter((f) => f.endsWith(".md"))
-      .map((f) => join(dirPath, f));
-  } catch (e) {
-    logSkipped("ops/map", e);
-    /* skip unreadable */
-    return [];
-  }
+  return readdirSync(dirPath)
+    .filter((name) => name.endsWith(extension))
+    .map((name) => join(dirPath, name));
 }
 
-function collectAgentDefinitionPaths(): string[] {
-  const paths: string[] = [];
-  for (const agent of AGENT_DEFINITIONS) {
-    if (agent.mcpConfig) {
-      const expanded = expandHome(agent.mcpConfig);
-      if (existsSync(expanded)) paths.push(expanded);
-    }
-    if (agent.rulesFile) {
-      const expanded = expandHome(agent.rulesFile);
-      if (existsSync(expanded)) paths.push(expanded);
-    }
-    // Snapshot command files deployed to each agent
+function collectAgentFiles(dirPath: string, format: AgentConfig["agentsDirFormat"]): string[] {
+  if (format !== "subdir") return collectDirectoryFiles(dirPath, format === "codex" ? ".toml" : ".md");
+  if (!existsSync(dirPath)) return [];
+  return readdirSync(dirPath, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() || entry.isSymbolicLink())
+    .map((entry) => join(dirPath, entry.name, "AGENT.md"));
+}
+
+function collectDefinitionTargets(directoryView = (path: string) => path): ConfigTarget[] {
+  function directoryTargets(dir: string, collect: (view: string) => string[]): ConfigTarget[] {
+    const path = resolve(expandHome(dir));
+    const view = directoryView(path);
+    return collect(view).map((file) => ({ path: join(path, relative(view, file)), root: dirname(path) }));
+  }
+
+  return AGENT_DEFINITIONS.flatMap((agent) => {
+    const targets = [
+      agent.mcpConfig,
+      agent.rulesFile,
+      agent.hooksFile,
+      agent.modelConfig?.file,
+      agent.mcpPermissionsConfig?.file,
+    ]
+      .filter((path) => path !== undefined)
+      .map((file) => {
+        const path = resolve(expandHome(file));
+        return { path, root: dirname(path) };
+      });
     if (agent.commandsDir) {
-      paths.push(...collectMdFilesFromDir(expandHome(agent.commandsDir)));
+      targets.push(
+        ...directoryTargets(agent.commandsDir, (dir) => collectDirectoryFiles(dir, agent.commandFileExt ?? ".md")),
+      );
     }
-    // Snapshot agent definition files deployed to each agent
     if (agent.agentsDir) {
-      paths.push(...collectMdFilesFromDir(expandHome(agent.agentsDir)));
+      targets.push(...directoryTargets(agent.agentsDir, (dir) => collectAgentFiles(dir, agent.agentsDirFormat)));
     }
-  }
-  return paths;
+    return targets;
+  });
 }
 
-/** Collect all agent config file paths that sync operations may modify. */
+function isSafeRelative(path: string): boolean {
+  return path !== "" && !isAbsolute(path) && !path.split(sep).includes("..");
+}
+
+/** Collect existing agent config files. Multiple sync modules can share a file. */
 function collectAgentConfigPaths(): string[] {
-  const paths = collectAgentDefinitionPaths();
-  const home = expandHome("~");
-
-  // Also backup shared rules and instruction template source
-  const sharedRules = expandHome(SHARED_RULES_PATH);
-  if (existsSync(sharedRules)) paths.push(sharedRules);
-
-  // Backup canonical source directories
-  const canonicalDirs = [expandHome(COMMANDS_DIR), expandHome(AGENTS_DIR)];
-  for (const dir of canonicalDirs) {
-    paths.push(...collectMdFilesFromDir(dir));
-  }
-
-  // Deduplicate (some agents share config files via readsFrom)
-  return [...new Set(paths)].filter((p) => p.startsWith(home));
+  const paths = [
+    ...collectDefinitionTargets().map(({ path }) => path),
+    ...getOrcaCodexHomes().flatMap(({ path }) => [join(path, "config.toml"), join(path, "AGENTS.md")]),
+    expandHome(CANONICAL_INSTRUCTIONS_PATH),
+    expandHome(SHARED_RULES_PATH),
+    ...collectDirectoryFiles(expandHome(COMMANDS_DIR), ".md"),
+    ...collectDirectoryFiles(expandHome(AGENTS_DIR), ".md"),
+  ];
+  return [...new Set(paths.map((path) => resolve(path)))].filter(
+    (path) => existsSync(path) && statSync(path, { throwIfNoEntry: false })?.isFile(),
+  );
 }
 
-/** Create a timestamped snapshot of all agent config files that sync may modify.
- *  Snapshots are stored in `~/.config/agentbrew/backups/config-snapshot-{timestamp}/`
- *  as flat copies with relative paths encoded in the filename (/ → __). */
+function externalSnapshotPath(path: string): string {
+  return join("external", relative(parse(path).root, path));
+}
+
+function externalRestoreTargets(home: string, snapshotDir: string): Map<string, ConfigTarget> {
+  // List entries in the saved config directories so deleted targets can be restored.
+  return new Map(
+    collectDefinitionTargets((path) => join(snapshotDir, externalSnapshotPath(path)))
+      .filter(({ path }) => !isSafeRelative(relative(home, path)))
+      .map((target) => [externalSnapshotPath(target.path), target]),
+  );
+}
+
+function physicalPath(path: string): string {
+  if (lstatSync(path, { throwIfNoEntry: false })) return realpathSync(path);
+  return join(physicalPath(dirname(path)), basename(path));
+}
+
+function restoreConfigFile(source: string, { path, root }: ConfigTarget, external: boolean): void {
+  const realRoot = physicalPath(root);
+  const target = physicalPath(path);
+  if (!isSafeRelative(relative(realRoot, target))) throw new Error("Config target leaves its declared root");
+  if (external && target !== join(realRoot, relative(root, path))) {
+    throw new Error("External config target redirects to a different path");
+  }
+  const existing = statSync(target, { throwIfNoEntry: false });
+  if (existing && !existing.isFile()) throw new Error("Config target is not a regular file");
+  mkdirSync(dirname(target), { recursive: true });
+  // Replace the file entry so a hard link cannot redirect its contents.
+  const mode = existing?.mode ?? statSync(source).mode;
+  atomicWrite(target, readFileSync(source), { mode });
+}
+
+function restoreSnapshotFile(
+  snapshotDir: string,
+  file: string,
+  layout: SnapshotLayout,
+  home: string,
+  externalTargets: Map<string, ConfigTarget> | undefined,
+): void {
+  const source = join(snapshotDir, file);
+  if (layout === "split" && !file.startsWith(`home${sep}`)) {
+    const target = externalTargets?.get(file);
+    if (!target) throw new Error("External config target is no longer declared");
+    restoreConfigFile(source, target, true);
+    return;
+  }
+
+  let path = file;
+  if (layout === "flat") path = file.replace(/__/g, "/");
+  if (layout === "split") path = file.slice("home".length + 1);
+  if (!isSafeRelative(path)) throw new Error("Invalid snapshot path");
+  restoreConfigFile(source, { path: join(home, path), root: home }, false);
+}
+
+function snapshotNames(backupDir: string): string[] {
+  if (!existsSync(backupDir)) return [];
+  return readdirSync(backupDir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && entry.name.startsWith(SNAPSHOT_PREFIX))
+    .map((entry) => entry.name)
+    .sort();
+}
+
+/** Save agent configs before sync, including declared configs outside the home directory. */
 export function snapshotAgentConfigs(): string | undefined {
+  const home = expandHome("~");
   const paths = collectAgentConfigPaths();
   if (paths.length === 0) return undefined;
+  const hasExternal = paths.some((path) => !isSafeRelative(relative(home, path)));
 
-  const backupDir = getBackupDir();
-  const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
-  const snapshotDir = join(backupDir, `${SNAPSHOT_PREFIX}${timestamp}`);
-  mkdirSync(snapshotDir, { recursive: true });
-
-  const home = expandHome("~");
-  let copied = 0;
-  for (const filePath of paths) {
-    try {
-      // Encode the relative path as a flat filename: ~/.kiro/mcp.json → .kiro__mcp.json
-      const relativePath = relative(home, filePath);
-      const flatName = relativePath.replace(/\//g, "__");
-      copyFileSync(filePath, join(snapshotDir, flatName));
-      copied++;
-    } catch (e) {
-      logSkipped("ops/copyFileSync", e);
-      // Skip unreadable files — non-fatal
+  const backupDir = expandHome(BACKUPS_DIR);
+  mkdirSync(backupDir, { recursive: true });
+  const stagingDir = mkdtempSync(join(backupDir, STAGING_PREFIX));
+  let snapshotDir: string;
+  try {
+    for (const path of paths) {
+      const homePath = relative(home, path);
+      const storedPath = isSafeRelative(homePath)
+        ? join(hasExternal ? "home" : "", homePath)
+        : externalSnapshotPath(path);
+      const target = join(stagingDir, storedPath);
+      mkdirSync(dirname(target), { recursive: true });
+      copyFileSync(path, target);
     }
-  }
 
-  if (copied === 0) {
-    try {
-      rmSync(snapshotDir, { recursive: true, force: true });
-    } catch (e) {
-      logSkipped("ops/rmSync", e);
-      /* ignore */
-    }
+    // Stage outside the snapshot namespace so rollback never reads a partial copy.
+    const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
+    const id = basename(stagingDir).slice(STAGING_PREFIX.length);
+    snapshotDir = join(backupDir, `${SNAPSHOT_PREFIX}${timestamp}-${id}${hasExternal ? SPLIT_SUFFIX : TREE_SUFFIX}`);
+    renameSync(stagingDir, snapshotDir);
+  } catch (error) {
+    logSkipped("ops/snapshotAgentConfigs", error);
+    rmSync(stagingDir, { recursive: true, force: true });
     return undefined;
   }
 
-  // Prune old snapshots
   pruneOldSnapshots(backupDir);
-
   return snapshotDir;
 }
 
-/** Restore agent config files from the most recent snapshot. */
-export async function rollbackAgentConfigs(): Promise<void> {
-  const backupDir = getBackupDir();
-  if (!existsSync(backupDir)) {
-    console.error(chalk.yellow("No config snapshots found."));
-    return;
-  }
-
-  const snapshots = readdirSync(backupDir)
-    .filter((d) => d.startsWith(SNAPSHOT_PREFIX))
-    .sort()
-    .reverse();
-
-  if (snapshots.length === 0) {
-    console.error(chalk.yellow("No config snapshots found. Run `agentbrew sync` to create one."));
-    return;
-  }
-
-  const latest = snapshots[0];
-  const snapshotDir = join(backupDir, latest);
+/** Restore the latest snapshot. Return false if any file could not be restored. */
+export async function rollbackAgentConfigs(): Promise<boolean> {
+  const backupDir = expandHome(BACKUPS_DIR);
   const home = expandHome("~");
+  let latest: string | undefined;
+  let files: string[];
+  let layout: SnapshotLayout;
+  let externalTargets: Map<string, ConfigTarget> | undefined;
+  try {
+    latest = snapshotNames(backupDir).at(-1);
+    if (!latest) {
+      console.error(chalk.yellow("No config snapshots found. Run `agentbrew sync` to create one."));
+      return false;
+    }
+    const snapshotDir = join(backupDir, latest);
+    layout = latest.endsWith(SPLIT_SUFFIX) ? "split" : latest.endsWith(TREE_SUFFIX) ? "tree" : "flat";
+    files = readdirSync(snapshotDir, { recursive: layout !== "flat", withFileTypes: true })
+      .filter((entry) => entry.isFile())
+      .map((entry) => relative(snapshotDir, join(entry.parentPath, entry.name)));
+    if (layout === "split") externalTargets = externalRestoreTargets(home, snapshotDir);
+  } catch (error) {
+    logSkipped("ops/readSnapshot", error);
+    console.error(chalk.yellow("Could not read the config snapshot."));
+    return false;
+  }
 
+  const snapshotDir = join(backupDir, latest);
   let restored = 0;
-  for (const flatName of readdirSync(snapshotDir)) {
-    const relativePath = flatName.replace(/__/g, "/");
-    const targetPath = join(home, relativePath);
-    const sourcePath = join(snapshotDir, flatName);
+  for (const file of files) {
     try {
-      mkdirSync(dirname(targetPath), { recursive: true });
-      copyFileSync(sourcePath, targetPath);
+      restoreSnapshotFile(snapshotDir, file, layout, home, externalTargets);
       restored++;
-    } catch (e) {
-      logSkipped("ops/copyFileSync", e);
-      console.warn(`  ⚠ Failed to restore: ${relativePath}`);
+    } catch (error) {
+      logSkipped("ops/restoreSnapshot", error);
+      console.warn(`  ⚠ Failed to restore: ${file}`);
     }
   }
 
-  const snapshotTime = latest.replace(SNAPSHOT_PREFIX, "").replace(/-/g, ":").replace(/T/, " ").slice(0, 19);
+  if (files.length === 0 || restored !== files.length) {
+    console.error(chalk.yellow(`Rollback incomplete. Restored ${restored} of ${files.length} config files.`));
+    return false;
+  }
+
+  const timestamp = latest.slice(SNAPSHOT_PREFIX.length, SNAPSHOT_PREFIX.length + 19);
+  const snapshotTime = timestamp.replace(/T(\d\d)-(\d\d)-(\d\d)$/, " $1:$2:$3");
   console.log(`${ICON_SUCCESS} Restored ${restored} config files from snapshot ${snapshotTime}`);
   console.log(chalk.dim("  Run `agentbrew sync` if you want to re-deploy current state.\n"));
+  return true;
 }
 
-/** Remove old snapshots beyond the retention limit. */
 function pruneOldSnapshots(backupDir: string): void {
   try {
-    const snapshots = readdirSync(backupDir)
-      .filter((d) => d.startsWith(SNAPSHOT_PREFIX))
-      .sort();
-    while (snapshots.length > MAX_CONFIG_SNAPSHOTS) {
-      const oldest = snapshots.shift();
-      if (!oldest) break;
+    for (const oldest of snapshotNames(backupDir).slice(0, -MAX_CONFIG_SNAPSHOTS)) {
       rmSync(join(backupDir, oldest), { recursive: true, force: true });
     }
-  } catch (e) {
-    logSkipped("ops/rmSync", e);
-    // Non-fatal — pruning failure shouldn't affect sync
+  } catch (error) {
+    logSkipped("ops/pruneOldSnapshots", error);
   }
 }

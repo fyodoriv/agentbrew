@@ -72,7 +72,10 @@ state.memory.enabled === true
 The managed entry uses source `agentbrew-memory`, an empty command/argument/env
 set, and `http://127.0.0.1:18765/mcp`. Apply, sync, and repair paths reconcile a
 missing or malformed entry before computing agent fan-out. An unchanged entry
-keeps its `addedAt` metadata, so healthy syncs remain no-ops.
+keeps its `addedAt` metadata, so healthy syncs remain no-ops. `memory maintain`
+and `memory fix` write `$XDG_STATE_HOME/agentbrew/memory-maintain.ok` (creating
+its parent folder); `memory doctor` reads the managed entry's `addedAt` to fail
+a missing marker once memory has been enabled for more than a day.
 
 `Agentfile` merge preserves `memory.enabled` and deduplicates pack paths after
 resolving each path relative to its declaring file. Agentfile generation emits

@@ -1,5 +1,6 @@
 ---
 name: companion-test-gaps
+limits: ["no-installs"]
 description: >
   Read-only companion lane — analyze test coverage and identify gaps in a
   repo. Runs coverage tools, cross-references high-churn files, samples

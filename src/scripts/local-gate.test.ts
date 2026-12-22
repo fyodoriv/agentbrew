@@ -83,6 +83,22 @@ function fixture() {
       "merged=no; [ -f base-only.txt ] && merged=yes",
       'printf "%s|%s|merged=%s\\n" "$*" "$PWD" "$merged" >>"$FIXTURE_HEAVY"',
       '[ -z "$FIXTURE_MOVED_PR" ] || cp "$FIXTURE_MOVED_PR" "$FIXTURE_PR"',
+      'if [ "${FIXTURE_PAUSED:-0}" = 1 ]; then',
+      '  echo "heavy-run: paused: real-time app" >&2',
+      '  echo "heavy-run: resumed" >&2',
+      "fi",
+      "shift",
+      'exec "$@"',
+      "",
+    ].join("\n"),
+    { mode: 0o700 },
+  );
+  writeFileSync(
+    join(bin, "npm"),
+    [
+      "#!/bin/sh",
+      '[ "$*" = "run verify" ] || exit 99',
+      '[ "${FIXTURE_QUOTED_PAUSE:-0}" != 1 ] || echo "heavy-run: paused: fixture output" >&2',
       'if [ "$FIXTURE_GATE" = fail ]; then echo "--- test-all: FAILED in 5 ms (rc=1)"; exit 1; fi',
       'echo "verify: passed; 2 of 24 steps from cache. Timings: .metrics/gate-timings.jsonl"',
       "",
@@ -148,8 +164,8 @@ function fixture() {
     );
   writePr(files.pr, head, repoName);
 
-  const run = (gate: Gate, extra: NodeJS.ProcessEnv = {}) => {
-    const result = spawnSync("bash", [script, "7"], {
+  const run = (gate: Gate, extra: NodeJS.ProcessEnv = {}, args = ["7"]) => {
+    const result = spawnSync("bash", [script, ...args], {
       cwd: repo,
       env: { ...env, FIXTURE_GATE: gate, FIXTURE_MOVED_PR: "", ...extra },
       encoding: "utf-8",
@@ -182,7 +198,9 @@ describe("scripts/local-gate.sh", () => {
     const { code, output } = f.run("pass");
     expect(code, output).toBe(0);
     const heavy = f.read(f.files.heavy);
-    expect(heavy).toMatch(/^--no-pause npm run verify\|.*agentbrew-local-gate\.[^|]*\/worktree\|merged=yes$/m);
+    expect(heavy).toMatch(
+      /^--no-pause \/bin\/sh -c exec npm run verify 2>&1\|.*agentbrew-local-gate\.[^|]*\/worktree\|merged=yes$/m,
+    );
     const statuses = f.read(f.files.statuses).trim().split("\n");
     expect(statuses).toHaveLength(2);
     expect(statuses[0]).toContain(`statuses/${f.head} -f state=pending -f context=local-gate`);
@@ -227,13 +245,39 @@ describe("scripts/local-gate.sh", () => {
 
   it("posts failure with the failed step when the gate fails", () => {
     const f = fixture();
-    const { code, output } = f.run("fail");
+    const { code, output } = f.run("fail", { FIXTURE_QUOTED_PAUSE: "1" });
     expect(code, output).toBe(1);
+    expect(output).toContain("heavy-run: paused: fixture output");
     const statuses = f.read(f.files.statuses).trim().split("\n");
     expect(statuses.at(-1)).toContain(`statuses/${f.head} -f state=failure -f context=local-gate`);
     expect(statuses.at(-1)).toContain("description=Mac: verify failed at test-all (rc=1)");
     expect(f.worktrees()).toBe(1);
     expect(output).not.toContain(token);
+  });
+
+  it.each(["fail", "pass"] as const)("posts an inconclusive result after a pause even if verify would %s", (gate) => {
+    const f = fixture();
+    const { code, output } = f.run(gate, { FIXTURE_PAUSED: "1" });
+    expect(code, output).toBe(4);
+    expect(output).toContain("heavy-run: resumed");
+    expect(output).toContain("local-gate: inconclusive");
+    const statuses = f.read(f.files.statuses).trim().split("\n");
+    expect(statuses).toHaveLength(2);
+    expect(statuses[1]).toContain(`statuses/${f.head} -f state=error -f context=local-gate`);
+    expect(statuses[1]).toContain("description=Mac: verify inconclusive");
+    expect(f.worktrees()).toBe(1);
+  });
+
+  it("exits inconclusive in checkout mode without posting a commit status", () => {
+    const f = fixture();
+    const { code, output } = f.run("fail", { FIXTURE_PAUSED: "1" }, ["--checkout"]);
+    expect(code, output).toBe(4);
+    expect(output).toContain("heavy-run: resumed");
+    expect(output).toContain("--- test-all: FAILED");
+    expect(output).toContain("local-gate: inconclusive");
+    expect(f.read(f.files.statuses)).toBe("");
+    expect(f.read(f.files.heavy)).toMatch(/\|[^|]+\/repo\|merged=no$/m);
+    expect(f.worktrees()).toBe(1);
   });
 
   it("keeps the result on the tested SHA and exits 3 when the head moves during the run", () => {

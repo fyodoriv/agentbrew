@@ -7,7 +7,87 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.0.0] — Unreleased
 
+### Added
+
+- `agentbrew config set plannerModel|plannerEffort|implementerModel|implementerEffort|implementerAgents`
+  names the worker models once. `quota-sprint` and the `run-goal` Orca recipes
+  read them. `quota-sprint` no longer moves Claude workers to Opus while usage
+  is behind pace, takes its hosts from `implementerAgents`, and no longer picks
+  a Codex model (#2482).
+- The `run-goal` skill ships `scripts/orca-worktree-gc.sh`. A coordinator runs
+  it on every pass, so finished Orca worktrees leave without an ask to the
+  owner. It removes a worktree only when no agent works in it, every commit is
+  on a remote, only `package-lock.json` changed, and its branch has no open PR
+  (48 idle hours when there is no PR at all). It fails closed when the agent
+  list or a PR list cannot be read (#2472).
+
 ### Fixed
+
+- `agentbrew catalog --search` no longer prints `No results` after listing a
+  matching CLI tool, a community skill matched by its source URL, a matching
+  source, or a deprecated plugin shown with `--include-deprecated`. Searches
+  that match only hidden deprecated entries or only a section excluded by a
+  type filter now print `No results` instead of the footer (#2024).
+
+- `agentbrew sync` no longer skips memory when `~/.env` or
+  `~/.mcp-memory/.env` exists and the memory job is already loaded, matches
+  its plist and is current. Sync leaves that job as it is. When a rewrite is
+  needed, the message now names the dotenv file (never its contents) and the
+  next step: run `agentbrew memory doctor`, and copy the file before you
+  remove it (#2369).
+
+- `agentbrew memory doctor` now says why `bootstrap_profile` fails. Upstream
+  hides a failed profile build behind "No data available yet." and logs the
+  real error, so doctor prints the newest `Error in get_bootstrap_profile`
+  line from the memory job's log. One stored record with a text `confidence`
+  value, which upstream cannot format, fails the whole profile. Doctor names
+  that cause. After an upgrade restart, sync asks for a profile once and
+  prints one warning if none comes. It keeps the upgraded job and does not
+  fail (#2464).
+
+- New `agentbrew memory repair-confidence` finds records whose `confidence` is
+  text and lists their ids, never their content. `--apply` writes a verified
+  backup, then stores numbers from 0 to 1 held as text as numbers and leaves
+  other text as it is (#2464).
+
+- `agentbrew sync` no longer skips memory when your shell sets `VIRTUAL_ENV`,
+  `PYTHONPATH` or another Python or database variable (for example under
+  `uv run`). Only a variable that launchd itself holds blocks memory sync, and
+  the message now names it and gives the fix: `launchctl unsetenv NAME`. The
+  `memory` and `uvx` commands that agentbrew starts run without those
+  variables, as the memory job does (#2465).
+
+- `agentbrew sync` no longer skips memory for good when the memory job was
+  written by an older agentbrew. A plist that only lacks newer `uvx` arguments
+  (such as `--with tokenizers==...`) or newer `MCP_*` environment keys, and has
+  the same label, paths, program and package pin, now counts as an older
+  shape. With a fresh verified backup, sync saves the old plist, rewrites it,
+  restarts the job and checks that it answers `tools/list`. If that check
+  fails, sync restores the old plist, restarts it and says why. Without a
+  backup, or for any other difference, the block stays and names the reason
+  (#2458).
+
+- A launchd property agentbrew does not know, such as the `managed LWCR` and
+  `has LWCR` words newer macOS adds, no longer skips memory sync. The loaded
+  job must still list `keepalive` and `runatload`, and its arguments, paths,
+  runtime, HOME and environment must match the saved plist. When one does not,
+  `Memory sync skipped` names that field and the `launchctl print` command to
+  see the job (#2453).
+
+- A command whose frontmatter one agent cannot convert (for example
+  `argument-hint: [a] [b]` for Codex) now skips only that command for that
+  agent. Other commands and agents still sync, the manifest is saved, and
+  `sync` exits 1 with an error that names the source file (#1925).
+
+- `sync --pull` now saves a rollback snapshot of agent configs before it
+  deploys, as a plain sync does. Before, `sync --rollback` after a pull
+  restored an older snapshot and lost edits made in between. `--pull
+  --dry-run` still takes none (#1916).
+
+- Sync no longer deletes your text when a start marker has no end marker
+  in a rules or instructions file (for example after you delete the
+  `<!-- agentbrew:end -->` line by hand). It leaves the file unchanged and
+  reports an error with the file path and line (#1906).
 
 - A slow `launchctl` or `plutil` check no longer blocks the memory
   LaunchAgent with a "protected backup" reason. A check that times out runs

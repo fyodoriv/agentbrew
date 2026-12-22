@@ -1,0 +1,7 @@
+{
+  "plannerModel": "claude-opus-5-6",
+  "plannerEffort": "xhigh",
+  "implementerModel": "claude-sonnet-5-6",
+  "implementerEffort": "medium",
+  "implementerAgents": "claude,kimi,codex"
+}

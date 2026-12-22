@@ -171,7 +171,7 @@ function syncCanonicalInstructions(
     const existing = existsSync(canonicalPath)
       ? readFileSync(canonicalPath, "utf-8")
       : firstManagedRules(targets, manifest);
-    const merged = mergeInstructionsWithManagedSection(content, existing);
+    const merged = mergeInstructionsWithManagedSection(content, existing, canonicalPath);
 
     if (dryRun) {
       const onDisk = existsSync(canonicalPath) ? readFileSync(canonicalPath, "utf-8") : undefined;
@@ -196,7 +196,7 @@ function syncProprietaryAgent(
   try {
     const targetPath = expandHome(agent.rulesFile ?? "");
     const existing = existsSync(targetPath) ? readFileSync(targetPath, "utf-8") : undefined;
-    const merged = mergeInstructionsWithManagedSection(content, existing);
+    const merged = mergeInstructionsWithManagedSection(content, existing, targetPath);
 
     if (dryRun) {
       const changed = existing === undefined || !isInstructionsUpToDate(existing, content);

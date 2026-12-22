@@ -2,10 +2,10 @@
 set -euo pipefail
 umask 077
 here=$(cd "$(dirname "$0")" && pwd)
-action=${1:?expected plan, launch, tick, broadcast, pause, resume, collect or reap}
+action=${1:?expected pace, watch, schedule, plan, launch, tick, broadcast, pause, resume, collect or reap}
 shift
-if [[ $action == pace || $action == schedule ]]; then
-  exec python3 -E -s -B "$here/pace.py" "$action" "$@"
+if [[ $action == pace || $action == watch || $action == schedule ]]; then
+  exec python3 -E -u -s -B "$here/pace.py" "$action" "$@"
 fi
 state=${SPRINT_DIR:?set SPRINT_DIR to a private directory for this sprint}
 [[ $state == /* ]] || { echo "Use an absolute SPRINT_DIR" >&2; exit 1; }
@@ -48,6 +48,8 @@ options=()
 if [[ -f host ]]; then
   host=$(cat host)
   [[ ! -f model ]] || options=(--model "$(cat model)")
+  # Orca accepts --effort only with --model.
+  [[ ! -f model || ! -f effort ]] || options+=(--effort "$(cat effort)")
   case "$host" in codex|claude|kimi) ;; *) die "Unknown host";; esac
 else
   options=(--model "${MODEL:-}" --effort "${EFFORT:-high}")
@@ -95,14 +97,16 @@ if [[ $action == reap ]]; then
   shopt -s nullglob
   for worker in workers/*; do
     [[ -s $worker/path && -s $worker/repo && ! -e $worker/reaped ]] || continue
-    bash "$here/reap.sh" "$worker"
+    if ! bash "$here/reap.sh" "$worker"; then
+      printf 'Keep %s: reap failed\n' "$worker" >&2
+    fi
   done
   exit
 fi
 case "$action" in tick|pause|resume|broadcast|collect) ;; *) die "Unknown action";; esac
 if [[ $action == tick ]] && (( $(now) >= stop )); then action=pause; fi
 if [[ $action == tick ]]; then
-  gh_call api rate_limit --jq '.resources.core | {remaining,reset}'
+  gh_call api rate_limit --jq '.resources.core | {remaining,reset}' || echo "GitHub API budget unknown"
   [[ $host == codex ]] && sample=$(bash "$here/weekly.sh") && {
     IFS=$'\t' read -r stamp inferred used <<< "$sample"
     if [[ $inferred == "$reset" ]]; then
@@ -117,11 +121,17 @@ fi
 agents=$(orca_call agent list | jq -ce '.result.agents|arrays')
 shopt -s nullglob
 pids=()
+names=()
+failed_sends=()
+# Record each failed send and keep going. The caller reports them after the
+# loop, so one refused send never skips the workers after its batch.
 wait_sends() {
-  local pid failed=0
-  for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+  local i
+  for i in "${!pids[@]}"; do
+    wait "${pids[$i]}" || failed_sends+=("${names[$i]}")
+  done
   pids=()
-  return "$failed"
+  names=()
 }
 for worker in workers/*; do
   [[ -s $worker/path && -s $worker/repo ]] || { echo "Inspect uncertain launch: $worker"; continue; }
@@ -166,6 +176,7 @@ for worker in workers/*; do
         send "$id" "${1:?provide broadcast message}" &
       fi
       pids+=("$!")
+      names+=("$worker")
       if (( ${#pids[@]} >= 8 )); then wait_sends; fi ;;
     resume)
       [[ ! -e $worker/resume-attempt && $last == STOPPED ]] || continue
@@ -185,3 +196,7 @@ for worker in workers/*; do
   esac
 done
 if (( ${#pids[@]} )); then wait_sends; fi
+if (( ${#failed_sends[@]} )); then
+  echo "Send failed for ${#failed_sends[@]} worker(s): ${failed_sends[*]}" >&2
+  exit 1
+fi

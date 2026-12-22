@@ -80,8 +80,10 @@ the user leaves it alone.
 
 Before sending the ask, get an independent read against the live item.
 The reader fails a bare ID, a missing link, an unclear owner action, an
-unexplained choice, or a missing recommendation. Revise the ask until it
-passes. Use `**Needed from you:** nothing` when no user action is needed.
+unexplained choice, or a missing recommendation. It also fails any ask to
+close Orca workspaces or agent sessions: the coordinator removes those itself
+([orca-workers.md](orca-workers.md), Finished worktrees). Revise the ask until
+it passes. Use `**Needed from you:** nothing` when no user action is needed.
 
 The closeout lines (`Accomplished:`, `Why useful:`, `Next task:`) end
 every finished goal: the report, the closing chat message, and the retro file.

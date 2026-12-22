@@ -231,9 +231,20 @@ timestamps and outcomes for each gate step. If a step was interrupted, its
 end row gives the time the runner recorded the interruption. A runner that
 stops or uses the full job budget may be unable to upload the trace.
 
-To check timeout reporting, dispatch `macos-nightly.yml` on a branch with
-`gate_timeout_probe` enabled (`gh workflow run macos-nightly.yml --ref <branch> -f gate_timeout_probe=true`). The macOS probe should fail at its one-minute step limit and upload
-the trace under a separate check name.
+To check macOS timeout reporting, run
+`gh workflow run macos-nightly.yml --ref <branch> -f gate_timeout_probe=true`.
+In `verify timeout probe (macos-latest)`, check that the gate hits its
+one-minute limit and `Upload the gate trace` succeeds. Download the
+`gate-log-macos-latest-attempt-<number>` artifact for that job attempt.
+The TSV must have a UTC `start` row and a later `end` row marked `interrupted`
+for `probe-sleep`. The standard macOS gate has 40 minutes within its
+45-minute job budget.
+
+To count macOS verification runs that exceeded 40 minutes without a matching
+attempt trace, run `SINCE=<merge date> bash scripts/count-macos-gate-overruns.sh`.
+It checks the latest 50 macOS nightly runs in that period. To check a historical
+window across the nightly and legacy CI workflows, set `CREATED` instead. For
+the original incident, use `CREATED=2026-11-25T00:00:00Z..2026-11-25T17:30:00Z`.
 
 The last gate line reports `verify: passed; N of M steps from cache`. To run
 every step, delete the entries with `gh cache delete --all`. This also removes
@@ -276,7 +287,8 @@ bash scripts/local-gate.sh <pr-number>
   through `heavy-run --no-pause`, the Mac-wide queue. Do not wrap the script
   in `heavy-run`: it queues the gate itself.
 - It posts `success` or `failure` on the tested head SHA. The description
-  holds the gate summary or the failed step. A stopped run posts `error`.
+  holds the gate summary or the failed step. A stopped or paused run posts
+  `error`. For a pause, the description says the run is inconclusive.
 - When the head moved during the run, the result stays on the tested SHA and
   the script exits 3. Run it again for the new head.
 - It always removes the scratch worktree and prints the path of the kept log.
@@ -291,7 +303,8 @@ bash scripts/local-gate.sh <pr-number>
   second stop signal while it cleans up. A run killed with SIGKILL cannot
   clean up: the next run removes worktrees whose run is gone (each run folder
   holds the pid of its run) (#2094).
-- Exit codes: 0 passed, 1 failed, 2 refused or usage error, 3 head moved.
+- Exit codes: 0 passed, 1 failed, 2 refused or usage error, 3 head moved,
+  4 inconclusive after a pause.
   `NO_CACHE=1` runs every gate step.
 
 Who may run it: the owner, and agent sessions on the owner's Mac that use the
@@ -393,9 +406,33 @@ Tests that drive a child process on a busy runner:
 - Wait until a signal file holds its expected text, not only until it exists.
   The writer creates the file before it writes the text.
 
+The hook startup tests give the real PreToolUse verdict cases a 15-second
+watchdog and use a separate one-second deadline to test timeout reporting.
+If a fixture exceeds its deadline, the error lists the command and its
+arguments.
+
+For the goal state hash cache fixture, run
+`/bin/bash hooks/checks/goal-judges-before-stop.test.sh cache`.
+The fixture sets the reader's clock from the file's modification and change
+times. It checks cache exclusion at an age of one second and inclusion at
+three seconds, on either side of the two-second window.
+
 ## Run the local gate without pauses
 
-Run the full local gate as `heavy-run --no-pause npm run verify`.
+Select the Node version in [`.node-version`](../.node-version) with npm 10, then
+run `bash scripts/local-gate.sh --checkout` from the repo root. It queues the
+full gate through `heavy-run --no-pause` and exits 4 if the scheduler pauses it.
+This mode checks the current checkout and posts no commit status.
+The gate prints the Node and npm
+versions before its first step and stops if either version is wrong.
+`npm run verify` clears `BASH_ENV` and `ENV` before starting the gate shell.
+
+If shell startup also changes the versions used by `heavy-run` itself, select
+the pinned Node version and clear the startup variables before launching the queue.
+
+```sh
+env -u BASH_ENV -u ENV bash scripts/local-gate.sh --checkout
+```
 
 - A plain `heavy-run` run can be paused under memory pressure. heavy-run
   stops the whole process tree (SIGSTOP) and lets it go on later (SIGCONT).
@@ -404,11 +441,11 @@ Run the full local gate as `heavy-run --no-pause npm run verify`.
   out in 30000ms`, or `spawnSync git ETIMEDOUT`.
 - `--no-pause` keeps the run in a normal shared slot that memory pressure
   never pauses. A real-time app (a game) still pauses it.
-- A failed case from a paused run is not evidence. `heavy-run --status` and
-  the `heavy-run: paused` line in the log show a pause. Run the gate again
-  with `--no-pause`.
-- The `verify-before-completion` hook counts `heavy-run --no-pause <gate>`
-  as a local gate, the same as `heavy-run <gate>`.
+- The `heavy-run: paused` line in the log marks an inconclusive run.
+  The wrapper keeps the gate output for diagnosis. Retry after the
+  real-time app releases the queue.
+- The `verify-before-completion` hook counts `bash scripts/local-gate.sh --checkout`
+  and `heavy-run --no-pause <gate>` as local gates.
 
 Seen on 2026-12-12 (#1797): a paused full gate failed three cases in
 `src/plugins/claude-native.test.ts` and one in
@@ -527,6 +564,8 @@ names the watcher.
    (a `timeout N` wrapper, `--timeout`, or else the 2700 s default) is longer than the
    tool's background limit (default 1800 s). It finds the watcher on any line of the
    command, after `env` or `VAR=value` words, and inside `(...)`.
+   Put the wrapper or flag on the watcher command. Timeouts on other lines
+   do not apply, except on lines joined with a backslash.
 4. Never push an empty commit to start the run again.
 
 A job that GitHub cancelled before any step ran is often not a code failure. On busy
@@ -553,6 +592,17 @@ reuse an unverified Cargo target or silently omit native checkup records.
 [Installation behavior](../INSTALL.md) explains refusal and recovery, including
 the build, privacy and reproducibility controls. Native source or bootstrap
 changes require regenerating that pair with the registered offline builder.
+
+The native Cargo cache tests (`src/source-build-capability.test.ts`) run Cargo
+under a scratch `HOME`, which hides the host Rustup home. A Rustup `cargo`
+proxy would then sync the stable channel over the network. The tests pin
+`RUSTUP_HOME` and `RUSTUP_TOOLCHAIN` to the toolchain the host already has, and
+point `RUSTUP_DIST_SERVER` and `RUSTUP_UPDATE_ROOT` at a loopback endpoint that
+refuses every request and counts them
+(`src/test-utils/rustup-outage.ts`). Each case asserts zero requests. In
+`macos-nightly.yml` the step "Provision the Rust toolchain" installs stable
+before the gate. A host with no such toolchain makes the cases fail against the
+refusing endpoint instead of downloading one.
 
 Real e2e scenarios (opt-in; fixture-backed):
 

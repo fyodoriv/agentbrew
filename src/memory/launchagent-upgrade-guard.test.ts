@@ -40,6 +40,7 @@ afterEach(() => {
   rmSync(defaultMemoryBackupsDir(), { recursive: true, force: true });
   rmSync(memoryDisableReceiptPath(), { force: true });
   rmSync(join(homedir(), ".env"), { force: true });
+  rmSync(join(homedir(), ".mcp-memory", ".env"), { force: true });
   vi.restoreAllMocks();
   vi.mocked(runLaunchctl).mockReset();
   vi.mocked(probeLaunchctl).mockImplementation((args) => ({ status: args[0] === "getenv" ? 0 : 113, stdout: "" }));
@@ -80,6 +81,22 @@ describe.runIf(process.platform === "darwin")("memory daemon upgrade guard", () 
     vi.mocked(probeLaunchctl).mockReturnValueOnce({
       status: 0,
       stdout: loadedJobOutput(plist).replace(MEMORY_PINNED_SPEC, previousSpec),
+    });
+    expect(installMemoryLaunchAgents()).toMatchObject({ installed: false, upgradeBlocked: true });
+    expect(readFileSync(plist, "utf-8")).toBe(old);
+    expect(vi.mocked(runLaunchctl)).not.toHaveBeenCalled();
+  });
+  it("leaves a managed job without the tokenizer pin untouched", () => {
+    vi.stubEnv("AGENTBREW_UVX_BIN", "/fixture/uvx");
+    mkdirSync(join(homedir(), "Library/LaunchAgents"), { recursive: true });
+    const old = buildMemoryDaemonPlist(homedir(), memoryLaunchAgentLogDir(), "/fixture/uvx").replace(
+      / {4}<string>--with<\/string>\n {4}<string>tokenizers==[^<]+<\/string>\n/u,
+      "",
+    );
+    writeFileSync(plist, old);
+    vi.mocked(probeLaunchctl).mockReturnValueOnce({
+      status: 0,
+      stdout: loadedJobOutput(plist).replace(/\t\t--with\n\t\ttokenizers==[^\n]+\n/u, ""),
     });
     expect(installMemoryLaunchAgents()).toMatchObject({ installed: false, upgradeBlocked: true });
     expect(readFileSync(plist, "utf-8")).toBe(old);
@@ -190,6 +207,42 @@ describe.runIf(process.platform === "darwin")("memory daemon upgrade guard", () 
     );
     writeFileSync(plist, old);
     vi.mocked(probeLaunchctl).mockReturnValueOnce({ status: 0, stdout: loadedJobOutput(plist) });
+    vi.mocked(runLaunchctl).mockImplementation((args) => {
+      if (args[0] === "print" && !args[1]?.endsWith(MEMORY_AGENT_LABEL)) throw new Error("not loaded");
+      return "";
+    });
+    expect(installMemoryLaunchAgents()).toMatchObject({ installed: true, daemonRestarted: false });
+    expect(readFileSync(plist, "utf-8")).toBe(old);
+    expect(vi.mocked(runLaunchctl).mock.calls.filter(([args]) => args[0] === "unload" && args[1] === plist)).toEqual(
+      [],
+    );
+  });
+  it.each([
+    ["minimum runtime = 10", "minimum runtime = 30", "minimum runtime differs from the saved plist"],
+    ["properties = keepalive | ", "properties = ", "properties (keepalive) differs from the saved plist"],
+    ["program = /fixture/uvx", "program = /fixture/other", "program differs from the saved plist"],
+  ])("names the field that blocked the job: %s", (from, to, detail) => {
+    vi.stubEnv("AGENTBREW_UVX_BIN", "/fixture/uvx");
+    mkdirSync(join(homedir(), "Library/LaunchAgents"), { recursive: true });
+    writeFileSync(plist, buildMemoryDaemonPlist(homedir(), memoryLaunchAgentLogDir(), "/fixture/uvx"));
+    vi.mocked(probeLaunchctl).mockReturnValueOnce({ status: 0, stdout: loadedJobOutput(plist).replace(from, to) });
+    const result = installMemoryLaunchAgents();
+    expect(result).toMatchObject({ installed: false, upgradeBlocked: true });
+    expect(result.reason).toContain(detail);
+    expect(result.reason).toContain("launchctl print");
+  });
+  it("accepts the launch constraint properties newer macOS adds to a running job (#2453)", () => {
+    vi.stubEnv("AGENTBREW_UVX_BIN", "/fixture/uvx");
+    mkdirSync(join(homedir(), "Library/LaunchAgents"), { recursive: true });
+    const old = buildMemoryDaemonPlist(homedir(), memoryLaunchAgentLogDir(), "/fixture/uvx");
+    writeFileSync(plist, old);
+    vi.mocked(probeLaunchctl).mockReturnValueOnce({
+      status: 0,
+      stdout: loadedJobOutput(plist).replace(
+        "properties = keepalive | runatload | inferred program",
+        "properties = keepalive | runatload | inferred program | managed LWCR | has LWCR",
+      ),
+    });
     vi.mocked(runLaunchctl).mockImplementation((args) => {
       if (args[0] === "print" && !args[1]?.endsWith(MEMORY_AGENT_LABEL)) throw new Error("not loaded");
       return "";
@@ -620,6 +673,33 @@ describe.runIf(process.platform === "darwin")("memory daemon upgrade guard", () 
     ).toEqual([]);
   });
 
+  it("keeps a verified loaded job untouched when an upstream dotenv file exists (#2369)", () => {
+    vi.stubEnv("AGENTBREW_UVX_BIN", "/fixture/uvx");
+    mkdirSync(join(homedir(), "Library/LaunchAgents"), { recursive: true });
+    mkdirSync(join(homedir(), ".mcp-memory"), { recursive: true });
+    const current = buildMemoryDaemonPlist(homedir(), memoryLaunchAgentLogDir(), "/fixture/uvx");
+    writeFileSync(plist, current);
+    writeFileSync(join(homedir(), ".mcp-memory", ".env"), "MCP_MEMORY_SQLITE_PATH=/fixture/custom.db\n");
+    vi.mocked(probeLaunchctl).mockImplementation((args) =>
+      args[0] === "print" ? { status: 0, stdout: loadedJobOutput(plist) } : { status: 0, stdout: "" },
+    );
+    expect(installMemoryLaunchAgents()).toMatchObject({ installed: true, daemonRestarted: false });
+    expect(readFileSync(plist, "utf-8")).toBe(current);
+  });
+
+  it("names the dotenv file and the next step, never its contents (#2369)", () => {
+    vi.stubEnv("AGENTBREW_UVX_BIN", "/fixture/uvx");
+    mkdirSync(join(homedir(), "Library/LaunchAgents"), { recursive: true });
+    mkdirSync(join(homedir(), ".mcp-memory"), { recursive: true });
+    writeFileSync(plist, buildMemoryDaemonPlist(homedir(), memoryLaunchAgentLogDir(), "/fixture/uvx"));
+    writeFileSync(join(homedir(), ".mcp-memory", ".env"), "MCP_MEMORY_SQLITE_PATH=/fixture/secret-path.db\n");
+    const result = installMemoryLaunchAgents();
+    expect(result).toMatchObject({ installed: false, upgradeBlocked: true });
+    expect(result.reason).toContain("~/.mcp-memory/.env");
+    expect(result.reason).toContain("agentbrew memory doctor");
+    expect(result.reason).not.toContain("secret-path");
+  });
+
   it("permits a loaded job whose pin matches the installed file", () => {
     vi.stubEnv("AGENTBREW_UVX_BIN", "/fixture/uvx");
     mkdirSync(join(homedir(), "Library/LaunchAgents"), { recursive: true });
@@ -630,5 +710,125 @@ describe.runIf(process.platform === "darwin")("memory daemon upgrade guard", () 
     });
 
     expect(installMemoryLaunchAgents()).toMatchObject({ installed: true });
+  });
+
+  it("ignores the caller's shell variables for a loaded job and for a fresh install (#2465)", () => {
+    vi.stubEnv("AGENTBREW_UVX_BIN", "/fixture/uvx");
+    vi.stubEnv("VIRTUAL_ENV", "/fixture/caller-venv");
+    vi.stubEnv("PYTHONPATH", "/fixture/caller-py");
+    mkdirSync(join(homedir(), "Library/LaunchAgents"), { recursive: true });
+    writeFileSync(plist, buildMemoryDaemonPlist(homedir(), memoryLaunchAgentLogDir(), "/fixture/uvx"));
+    vi.mocked(probeLaunchctl).mockReturnValueOnce({ status: 0, stdout: loadedJobOutput(plist) });
+    expect(installMemoryLaunchAgents()).toMatchObject({ installed: true });
+
+    rmSync(plist, { force: true });
+    expect(installMemoryLaunchAgents()).toMatchObject({ installed: true });
+  });
+
+  it("blocks a loaded job when launchd sets VIRTUAL_ENV and names the variable (#2465)", () => {
+    vi.stubEnv("AGENTBREW_UVX_BIN", "/fixture/uvx");
+    mkdirSync(join(homedir(), "Library/LaunchAgents"), { recursive: true });
+    writeFileSync(plist, buildMemoryDaemonPlist(homedir(), memoryLaunchAgentLogDir(), "/fixture/uvx"));
+    vi.mocked(probeLaunchctl).mockImplementation((args) =>
+      args[0] === "getenv"
+        ? { status: 0, stdout: args[1] === "VIRTUAL_ENV" ? "/fixture/launchd-venv\n" : "" }
+        : { status: 0, stdout: loadedJobOutput(plist) },
+    );
+
+    const result = installMemoryLaunchAgents();
+    expect(result).toMatchObject({ installed: false, upgradeBlocked: true });
+    expect(result.reason).toContain("launchctl unsetenv VIRTUAL_ENV");
+    expect(result.reason).not.toContain("/fixture/launchd-venv");
+  });
+
+  describe("older agentbrew job (#2458)", () => {
+    // The job an agentbrew from before #2401 wrote: no tokenizers pin, no MCP_BOOTSTRAP_MAX_TOKENS.
+    const current = () => buildMemoryDaemonPlist(homedir(), memoryLaunchAgentLogDir(), "/fixture/uvx");
+    const older = () =>
+      current()
+        .replace(/ {4}<string>--with<\/string>\n {4}<string>tokenizers==[^<]+<\/string>\n/u, "")
+        .replace(/ {4}<key>MCP_BOOTSTRAP_MAX_TOKENS<\/key>\n {4}<string>[^<]*<\/string>\n/u, "");
+
+    function installOlderJob(withBackup: boolean): string {
+      vi.stubEnv("AGENTBREW_UVX_BIN", "/fixture/uvx");
+      mkdirSync(join(homedir(), "Library/LaunchAgents"), { recursive: true });
+      const old = older();
+      expect(old).not.toBe(current());
+      writeFileSync(plist, old);
+      // The loaded job has the older environment too: it lacks MCP_BOOTSTRAP_MAX_TOKENS.
+      expect(loadedJobOutput(plist)).not.toContain("MCP_BOOTSTRAP_MAX_TOKENS");
+      vi.mocked(probeLaunchctl).mockImplementation((args) =>
+        args[0] === "print"
+          ? { status: 0, stdout: loadedJobOutput(plist).replace(/\t\t--with\n\t\ttokenizers==[^\n]+\n/u, "") }
+          : { status: 0, stdout: "" },
+      );
+      vi.mocked(runLaunchctl).mockImplementation(() => "");
+      if (withBackup) {
+        mkdirSync(defaultMemoryBackupsDir(), { recursive: true });
+        execFileSync("sqlite3", [
+          join(defaultMemoryBackupsDir(), "agentbrew-memory_fixture.db"),
+          "CREATE TABLE memories (deleted_at TEXT); INSERT INTO memories VALUES (NULL);",
+        ]);
+      }
+      return old;
+    }
+
+    it("rewrites the plist and restarts the job after a fresh verified backup, keeping a copy of the old plist", () => {
+      const old = installOlderJob(true);
+
+      const result = installMemoryLaunchAgents({ upgradeOlderShape: true });
+
+      expect(result).toMatchObject({ installed: true, daemonRestarted: true, daemonLoaded: true });
+      expect(readFileSync(plist, "utf-8")).toBe(current());
+      expect(readFileSync(result.upgradeBackup as string, "utf-8")).toBe(old);
+      expect(vi.mocked(runLaunchctl).mock.calls.some(([args]) => args[0] === "load")).toBe(true);
+    });
+
+    it("blocks without a fresh verified backup and names the next step", () => {
+      const old = installOlderJob(false);
+
+      const result = installMemoryLaunchAgents({ upgradeOlderShape: true });
+
+      expect(result).toMatchObject({ installed: false, upgradeBlocked: true });
+      expect(result.reason).toContain("no fresh verified backup");
+      expect(result.reason).toContain("agentbrew memory backup");
+      expect(readFileSync(plist, "utf-8")).toBe(old);
+      expect(vi.mocked(runLaunchctl)).not.toHaveBeenCalled();
+    });
+
+    it("leaves the plist alone when the caller does not opt in to the upgrade", () => {
+      const old = installOlderJob(true);
+
+      const result = installMemoryLaunchAgents();
+
+      expect(result).toMatchObject({ installed: false, upgradeBlocked: true });
+      expect(result.reason).toContain("agentbrew sync");
+      expect(readFileSync(plist, "utf-8")).toBe(old);
+      expect(vi.mocked(runLaunchctl)).not.toHaveBeenCalled();
+    });
+
+    it("restores the old plist and restarts it when the upgraded job does not answer", async () => {
+      const old = installOlderJob(true);
+      const kickstart = vi.fn();
+
+      const failed = prepareMemoryForMcpSync(
+        { agents: [], catalogVersion: "0.3.0", memory: { enabled: true } },
+        {
+          launchAgentSupported: () => true,
+          installLaunchAgents: () => installMemoryLaunchAgents({ upgradeOlderShape: true }),
+          waitUntilHealthy: async () => false,
+          kickstart,
+        },
+      );
+
+      await expect(failed).rejects.toThrow(
+        /did not answer tools\/list; the previous memory job was restored and reloaded/,
+      );
+      expect(readFileSync(plist, "utf-8")).toBe(old);
+      const daemonLoads = vi
+        .mocked(runLaunchctl)
+        .mock.calls.filter(([args]) => args[0] === "load" && args[1] === plist);
+      expect(daemonLoads).toHaveLength(2); // the upgrade, then the rollback
+    });
   });
 });

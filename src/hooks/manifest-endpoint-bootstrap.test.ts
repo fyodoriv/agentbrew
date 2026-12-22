@@ -23,7 +23,8 @@ describe("manifest hook endpoint bootstrap", () => {
         continue;
       }
       if (entry.id === "session-entry-context") {
-        expect(content).toContain('exec /usr/bin/env -i HOME="${HOME:-}" PATH=/usr/bin:/bin /usr/bin/perl');
+        expect(content).toContain('exec /usr/bin/env -i HOME="${HOME:-}" PATH=/usr/bin:/bin \\\n');
+        expect(content).toContain("/usr/bin/perl");
         expect(content).not.toMatch(/bootstrap-endpoint-path\.sh|stdin-json\.sh/);
         continue;
       }

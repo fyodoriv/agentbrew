@@ -287,7 +287,8 @@ bash scripts/local-gate.sh <pr-number>
   through `heavy-run --no-pause`, the Mac-wide queue. Do not wrap the script
   in `heavy-run`: it queues the gate itself.
 - It posts `success` or `failure` on the tested head SHA. The description
-  holds the gate summary or the failed step. A stopped run posts `error`.
+  holds the gate summary or the failed step. A stopped or paused run posts
+  `error`. For a pause, the description says the run is inconclusive.
 - When the head moved during the run, the result stays on the tested SHA and
   the script exits 3. Run it again for the new head.
 - It always removes the scratch worktree and prints the path of the kept log.
@@ -302,7 +303,8 @@ bash scripts/local-gate.sh <pr-number>
   second stop signal while it cleans up. A run killed with SIGKILL cannot
   clean up: the next run removes worktrees whose run is gone (each run folder
   holds the pid of its run) (#2094).
-- Exit codes: 0 passed, 1 failed, 2 refused or usage error, 3 head moved.
+- Exit codes: 0 passed, 1 failed, 2 refused or usage error, 3 head moved,
+  4 inconclusive after a pause.
   `NO_CACHE=1` runs every gate step.
 
 Who may run it: the owner, and agent sessions on the owner's Mac that use the
@@ -418,7 +420,10 @@ three seconds, on either side of the two-second window.
 ## Run the local gate without pauses
 
 Select the Node version in [`.node-version`](../.node-version) with npm 10, then
-run `heavy-run --no-pause npm run verify`. The gate prints the Node and npm
+run `bash scripts/local-gate.sh --checkout` from the repo root. It queues the
+full gate through `heavy-run --no-pause` and exits 4 if the scheduler pauses it.
+This mode checks the current checkout and posts no commit status.
+The gate prints the Node and npm
 versions before its first step and stops if either version is wrong.
 `npm run verify` clears `BASH_ENV` and `ENV` before starting the gate shell.
 
@@ -426,7 +431,7 @@ If shell startup also changes the versions used by `heavy-run` itself, select
 the pinned Node version and clear the startup variables before launching the queue.
 
 ```sh
-env -u BASH_ENV -u ENV heavy-run --no-pause npm run verify
+env -u BASH_ENV -u ENV bash scripts/local-gate.sh --checkout
 ```
 
 - A plain `heavy-run` run can be paused under memory pressure. heavy-run
@@ -436,11 +441,11 @@ env -u BASH_ENV -u ENV heavy-run --no-pause npm run verify
   out in 30000ms`, or `spawnSync git ETIMEDOUT`.
 - `--no-pause` keeps the run in a normal shared slot that memory pressure
   never pauses. A real-time app (a game) still pauses it.
-- A failed case from a paused run is not evidence. `heavy-run --status` and
-  the `heavy-run: paused` line in the log show a pause. Run the gate again
-  with `--no-pause`.
-- The `verify-before-completion` hook counts `heavy-run --no-pause <gate>`
-  as a local gate, the same as `heavy-run <gate>`.
+- The `heavy-run: paused` line in the log marks an inconclusive run.
+  The wrapper keeps the gate output for diagnosis. Retry after the
+  real-time app releases the queue.
+- The `verify-before-completion` hook counts `bash scripts/local-gate.sh --checkout`
+  and `heavy-run --no-pause <gate>` as local gates.
 
 Seen on 2026-12-12 (#1797): a paused full gate failed three cases in
 `src/plugins/claude-native.test.ts` and one in

@@ -1893,6 +1893,12 @@ See the README "Releases" section.
    does this: `--list` names its groups, `bash
    hooks/checks/goal-judges-before-stop.test.sh round9 codex` runs only those,
    and `GOAL_JUDGES_TEST_JOBS=<n>` caps how many groups run at once.
+   To run the notification cases, use
+   `ONLY=notify bash hooks/checks/goal-judges-before-stop.test.sh`.
+   `ONLY` matches a literal part of each group name, including when you
+   pass group names or `--list`. Each selected group uses the same setup
+   and assertions as the full suite. A filter with no matches exits with
+   status 2.
    The slowest group sets the run time, so keep the groups about equal: split
    a group that grows at a `goal <session>` line, and list the slowest groups
    first. Each process start costs about 10 ms on a Mac with the dotfiles

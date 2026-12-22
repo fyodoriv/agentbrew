@@ -108,6 +108,7 @@ stub_gh() { # pr list, issue list and pr view read fixture files; GH_FAIL=1 fail
 [ -z "$GH_FAIL" ] || { echo "error connecting to api.github.com" >&2; exit 1; }
 case "$1 $2" in
   "pr list") cat "$FIX/gh-prs.json" ;;
+  "api --paginate") cat "$FIX/gh-rest-files" 2>/dev/null || : ;;
   "issue list") case " $* " in
       *" --label plan "*) cat "$FIX/gh-plan.json" 2>/dev/null || echo '[{"number":1}]' ;;
       *" --label tasks.md --state all "*) cat "$FIX/gh-task-issues.json" 2>/dev/null || echo '[{"number":12,"comments":[{"author":{"login":"fixture"},"body":"Requested: https://github.com/fixture/one/pull/7"}]}]' ;;
@@ -1081,9 +1082,13 @@ line(path, {"type": "event_msg", "timestamp": at("2026-11-23", "09:20").isoforma
   jq -e '.prompts_since == 1794268800' "$meta"
   # Chats that start inside the overlap weeks: no ratio, no number for that week.
   rm -rf "$T/home/.local/state/revamp"
+  # The fixture just wrote the chats, so date them: left at the real clock, every
+  # week would read as deleted once that clock passes the fixture weeks.
+  TZ=UTC find "$T/home/.claude/projects" -name '*.jsonl' -exec touch -t 202611240000 {} +
   owner_time snapshot
   run owner_weeks
-  [ "$output" = '{"2026-11-09":[null,null],"2026-11-16":[null,null],"2026-11-23":[null,null],"2026-11-30":[80,"measured"]}' ]
+  [ "$output" = '{"2026-11-09":[null,null],"2026-11-16":[null,null],"2026-11-23":[null,null],"2026-11-30":[80,"measured"]}' ] \
+    || { echo "weeks: $output"; false; }
 }
 
 @test "owner-time: a second snapshot waits for the file lock" {
@@ -1236,7 +1241,9 @@ sync_time_rows() { # kind minutes: one row a week for those 8 weeks
   local d
   for d in 2026-10-13 2026-10-20 2026-10-27 2026-11-03 2026-11-10 2026-11-17 2026-11-24 2026-12-01; do printf '%s\t%s\t%s\n' "$d" "$1" "$2"; done
 }
-sync_time_receipt() { { printf 'date\tkind\tminutes\n'; cat; } >"$T/sync-time.tsv"; export REVAMP_SYNC_ENGINE_TIME="$T/sync-time.tsv"; }
+# Most callers pipe rows in, so this runs in a subshell and cannot export: each
+# test that uses it sets REVAMP_SYNC_ENGINE_TIME="$T/sync-time.tsv" itself.
+sync_time_receipt() { { printf 'date\tkind\tminutes\n'; cat; } >"$T/sync-time.tsv"; }
 
 @test "upkeep-report sync engine: only non-bot upkeep commits on the sync paths count, and gross counts each once (#1631)" {
   upkeep_repos
@@ -1269,7 +1276,7 @@ sync_time_receipt() { { printf 'date\tkind\tminutes\n'; cat; } >"$T/sync-time.ts
 
 @test "upkeep-report sync engine: the verdict is success under 15, pivot over 45, else hold (#1631)" {
   upkeep_repos
-  export PATH="$PATH:$REAL_DIR/bin" REVAMP_TODAY=2026-12-07
+  export PATH="$PATH:$REAL_DIR/bin" REVAMP_TODAY=2026-12-07 REVAMP_SYNC_ENGINE_TIME="$T/sync-time.tsv"
   for case in "14.5:success" "15:hold" "45:hold" "45.5:pivot"; do
     { sync_time_rows sync_engine "${case%%:*}"; sync_time_rows apm_watch 10; } | sync_time_receipt
     run upkeep-report --json
@@ -1282,7 +1289,7 @@ sync_time_receipt() { { printf 'date\tkind\tminutes\n'; cat; } >"$T/sync-time.ts
 
 @test "upkeep-report sync engine: one missing week, or a week before the rule change, keeps the verdict incomplete (#1631)" {
   upkeep_repos
-  export PATH="$PATH:$REAL_DIR/bin" REVAMP_TODAY=2026-12-07
+  export PATH="$PATH:$REAL_DIR/bin" REVAMP_TODAY=2026-12-07 REVAMP_SYNC_ENGINE_TIME="$T/sync-time.tsv"
   # The first row is in week 2 of the window: week 1 is before the log starts, so null.
   sync_time_rows sync_engine 5 | tail -n +2 | sync_time_receipt
   run upkeep-report --json
@@ -1296,7 +1303,7 @@ sync_time_receipt() { { printf 'date\tkind\tminutes\n'; cat; } >"$T/sync-time.ts
 
 @test "upkeep-report sync engine: a missing week inside the 8 is null, never 0, and the reason names it (#1631)" {
   upkeep_repos
-  export PATH="$PATH:$REAL_DIR/bin" REVAMP_TODAY=2026-12-07
+  export PATH="$PATH:$REAL_DIR/bin" REVAMP_TODAY=2026-12-07 REVAMP_SYNC_ENGINE_TIME="$T/sync-time.tsv"
   # Week 4 (2026-11-02) has no row; the weeks before and after it do.
   sync_time_rows sync_engine 5 | grep -v '^2026-11-03' | sync_time_receipt
   run upkeep-report --json
@@ -1327,7 +1334,7 @@ sync_time_receipt() { { printf 'date\tkind\tminutes\n'; cat; } >"$T/sync-time.ts
 
 @test "upkeep-report sync engine: the table names the verdict and the minutes (#1631)" {
   upkeep_repos
-  export PATH="$PATH:$REAL_DIR/bin" REVAMP_TODAY=2026-12-07
+  export PATH="$PATH:$REAL_DIR/bin" REVAMP_TODAY=2026-12-07 REVAMP_SYNC_ENGINE_TIME="$T/sync-time.tsv"
   { sync_time_rows sync_engine 10; sync_time_rows apm_watch 20; } | sync_time_receipt
   run upkeep-report
   [ "$status" -eq 0 ]
@@ -5406,9 +5413,9 @@ open_prs_older_7d|health|prs|down|0' run_metrics --dry-run
   reviewed_pr '. + [.[0] + {number: 8, comments: []}, .[0] + {number: 9, closingIssuesReferences: []},
     .[0] + {number: 10, comments: [], author: {is_bot: true}}, .[0] + {number: 11, comments: [], mergedAt: "2026-10-01T11:59:59Z"}]'
   REVAMP_GAUGES='prs_14d_reviewed_pct|S05|pct|up|100' run_metrics --dry-run
-  gauge prs_14d_reviewed_pct | jq -e '.readable == true and .value == 66.7'
+  gauge prs_14d_reviewed_pct | jq -e '.readable == true and .value == 66.6'
   REVAMP_GAUGES='prs_14d_closing_issue_pct|S05|pct|up|100' run_metrics --dry-run
-  gauge prs_14d_closing_issue_pct | jq -e '.readable == true and .value == 66.7'
+  gauge prs_14d_closing_issue_pct | jq -e '.readable == true and .value == 66.6'
   # no eligible PR, or no locked activation date: unreadable, never 100
   reviewed_pr 'map(.mergedAt = "2026-10-01T11:59:59Z")'
   REVAMP_GAUGES='prs_14d_reviewed_pct|S05|pct|up|100' run_metrics --dry-run

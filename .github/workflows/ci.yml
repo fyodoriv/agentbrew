@@ -12,6 +12,10 @@ name: CI
 # branch, or a new main push cancels the older run of the same branch. The
 # nightly run has its own group, so a main push never cancels it.
 #
+# A draft pull request runs neither job (#2531). GitHub counts a skipped
+# required check as passed, so a draft's job takes another name: the two
+# required names stay missing until the pull request is ready.
+#
 # CI is Linux only: no job here may use a macOS runner
 # (src/docs/ci-workflows.test.ts). macOS coverage is the local gate and
 # macos-nightly.yml.
@@ -46,7 +50,8 @@ env:
 
 jobs:
   verify:
-    name: Linux verification
+    name: ${{ github.event.pull_request.draft && 'Draft, not run' || 'Linux verification' }}
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -146,7 +151,8 @@ jobs:
           path: ${{ runner.temp }}/gate-trace.tsv
 
   hooks:
-    name: Linux hook fixtures
+    name: ${{ github.event.pull_request.draft && 'Draft, fixtures not run' || 'Linux hook fixtures' }}
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

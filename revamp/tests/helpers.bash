@@ -515,7 +515,10 @@ launchd_live_args() {
 }
 
 plist_args() { # plist -> ProgramArguments as one JSON array, or nothing
-  plutil -extract ProgramArguments json -o - "$1" 2>/dev/null | jq -c . 2>/dev/null
+  local out
+  # A failed plutil may print its error to stdout (macOS 15), so never pipe it to jq.
+  out="$(plutil -extract ProgramArguments json -o - "$1" 2>/dev/null)" || return 0
+  jq -c . 2>/dev/null <<<"$out"
 }
 
 # A label-map arguments cell -> one JSON array. A cell that starts with "[" is a JSON
@@ -1777,7 +1780,7 @@ gh_list_full() { [ "$(jq 'length' <<<"$1")" -ge "$GH_LIMIT" ]; }
 
 # No commits here: gh pr list --json commits asks for 100 authors of each of 100
 # commits per PR, over GitHub's 500,000-node limit, so the read fails (#1779).
-MERGED_PR_FIELDS=number,url,title,author,body,labels,createdAt,mergedAt,closingIssuesReferences,comments,headRefOid,files,changedFiles,statusCheckRollup
+MERGED_PR_FIELDS=number,url,title,author,body,labels,createdAt,mergedAt,closingIssuesReferences,comments,headRefOid,headRefName,isCrossRepository,files,changedFiles,statusCheckRollup
 
 story_S05() {
   need_cmd gh || return

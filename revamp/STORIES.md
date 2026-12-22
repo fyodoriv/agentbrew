@@ -51,12 +51,15 @@ Main finding: no outside project replaces a whole tool. Most upkeep comes from o
 
 Owner decision, 22 December 2026: one review, two for risky changes. The owner writes nothing.
 
-1. The PR closes an issue in its own repo. A `chore: merge train ` PR needs none; each member PR is checked on its own.
+1. The PR closes an issue in its own repo. A `chore: merge train ` PR by the owner, on a `train/` branch of the same repo, needs none; each member PR is checked on its own.
+   A part of a long-running (umbrella) issue gets its own small issue, which the PR closes. A `Part of #N` line does not count.
 2. Every check passed, at least one with success.
+   For one workflow and check name, a success that started last sets the older runs aside. A newest run that is skipped or neutral sets only cancelled runs aside. Every run counts when a name or start time is missing, or two runs share the last start time.
 3. An agent that did not write the change saved a `PR-REVIEW v1` comment that approves the merged head. Only the owner's and the bot's comments count (`REVAMP_APP_GH_OWNER`, `REVAMP_REVIEW_BOT`).
 4. A PR that changes a path in [`data/risky-paths.tsv`](data/risky-paths.tsv) needs two such reviews with two review ids.
+   A renamed file counts under both its old and its new path.
 
-Bot PRs are reported, not counted. A `changes` verdict blocks until the same review id approves that head.
+Bot PRs are reported, not counted; `ready` still asks two reviews of one that changes a risky path. A `changes` verdict blocks until the same review id approves that head.
 Record from a checkout of main, with the findings in a file; then check before the merge:
 
 ```sh
@@ -307,7 +310,9 @@ first, with each decision's deadline. List each merged revamp PR with its
 issue and recorded judge scores. Mark missing scores as unavailable. Include
 upkeep numbers from the current metrics dry run. Include the split fixes of
 the last 7 days from `bash revamp/split-fixes.sh` (rule N10; see
-[`METRICS.md`](METRICS.md#daily-report-checks)).
+[`METRICS.md`](METRICS.md#daily-report-checks)). Include the output of
+`node revamp/actions-minutes.mjs`, warnings first
+([Actions minutes](METRICS.md#actions-minutes)).
 
 Set `REVAMP_DAILY_REPORT_URL` once in the settings file below. Before saving,
 prepare a private `report.json` from the planned report. Include every merged

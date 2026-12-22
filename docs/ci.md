@@ -119,7 +119,7 @@ Both thresholds hold. This closes the field observation for #1425.
 
 ## What the hosted gate does not cover
 
-- **Leaks.** The private-pattern file is not on the runner. Run the local leak check before every push.
+- **Leaks.** The private-pattern file is not on the runner. Run the local leak check before every push. `npm run verify:changed` runs it. It stops if `git diff` fails, and prints `leak check: skipped, no local pattern file` on a machine without the file.
 - **Tools the runner lacks.** The runner has no `ai-rules` CLI and no agent CLIs. Tests that need them accept the documented skip there. A change to delegated rule sync (`src/sync/rules-delegate.ts`) still needs `npm run verify:changed` on a machine with `ai-rules`.
 - **Linux image.** The Linux job uses `ubuntu-latest`. Keep the pinned Playwright version compatible with the runner image.
 
@@ -259,6 +259,9 @@ and `PR and changed tasks have a prediction`.
 
 - Watch a PR's run: `gh run list --repo fyodoriv/agentbrew --workflow CI --branch <branch>`,
   then the fail-fast watcher on its run ID.
+- A draft pull request runs neither job (#2531). Each job takes another name
+  on a draft, so both required names stay missing. A plain skip would not do:
+  GitHub counts a skipped required check as passed. `gh pr ready` starts both.
 - There is no summary job: a job that only combines two results still waits
   for a runner, and it waited 15 to 39 minutes per run (#2097).
 - Branch protection for `main` (applied by the owner): require

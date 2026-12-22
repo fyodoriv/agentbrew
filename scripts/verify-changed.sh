@@ -250,11 +250,19 @@ fi
 if [[ -f "$HOME/.config/oss-readiness/oss-readiness.env" ]]; then
   # shellcheck disable=SC1091
   source "$HOME/.config/oss-readiness/oss-readiness.env"
-  # The pattern goes through a pipe: a process list shows arguments.
-  leaks="$(git diff "$base" | grep -icE -f <(printf '%s\n' "$OSS_READINESS_INTERNAL_PATTERN") || true)"
   echo ""
+  # Read the diff first: a failed `git diff` in a pipe would count as zero matches.
+  diff="$(git diff "$base")" || {
+    echo "▶ leak check: could not run, git diff failed"
+    exit 1
+  }
+  # The pattern goes through a pipe: a process list shows arguments.
+  leaks="$(grep -icE -f <(printf '%s\n' "$OSS_READINESS_INTERNAL_PATTERN") <<<"$diff" || true)"
   echo "▶ leak check: $leaks match(es)"
   [[ "$leaks" == "0" ]] || exit 1
+else
+  echo ""
+  echo "▶ leak check: skipped, no local pattern file"
 fi
 
 verdict

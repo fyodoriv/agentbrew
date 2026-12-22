@@ -89,7 +89,8 @@ def main():
         home = Path(scratch)
         env = {"HOME": scratch, "CODEX_HOME": scratch, "PATH": os.environ["PATH"]}
         options = dict(cwd=scratch, env=env, stderr=subprocess.DEVNULL, stdout=subprocess.PIPE)
-        pattern = os.environ["OSS_READINESS_INTERNAL_PATTERN"].encode()
+        with os.fdopen(3, "rb") as source:
+            pattern = source.read()
         require(pattern)
         # Feed private patterns over a pipe, never the process command line.
         public = home / "review"

@@ -211,6 +211,23 @@ These rule checks go in the daily report, not to PostHog.
 | Rule | Theory | Check | Success | Pivot |
 |---|---|---|---|---|
 | N10 (#1700) | a fix within 8 hours on the same files belongs in the original PR, so a daily list of split fixes cuts them | `bash revamp/split-fixes.sh` lists each split fix of the last 7 days: a `fix` or `revert` PR, opened after an earlier PR in the same repo merged, merged at most 8 hours after it, on one of its files. Exit 1 when it finds one; exit 2 when GitHub cannot be read (never 0) | 0 a week by week 2 (baseline 2026-12-12: 6 in 7 days) | more than 2 a week after week 2: make it a merge-gate check |
+| #2531 | a daily forecast warns before the free Actions minutes run out, so no mail from GitHub is the first signal | `node revamp/actions-minutes.mjs` ([Actions minutes](#actions-minutes)). Exit 1 on a warning; exit 2 when GitHub cannot be read (never 0) | first warning on the December data within 24 h of the workflow change; a daily run under 60 s and 300 API calls | over 1,000 API calls or 180 s for a daily run: read only the billing summary and drop the per-job view |
+
+### Actions minutes
+
+`node revamp/actions-minutes.mjs` reads the job times of every repo you own through `gh api`.
+
+- **Private repos:** billed minutes this month and the forecast for the month end. Each job rounds up to a full minute. Windows counts twice, macOS ten times, self-hosted is free. The forecast uses the faster of the month's pace and the last three days' pace.
+- **Public repos:** job minutes per day. They share 20 job slots.
+- **Names:** private repos print as `private repo 1`, `private repo 2`, so the output can be shared. `--names` prints the names.
+- **At least:** a run whose job list answers a server error counts its duration. The total then says `at least`, and the next run reads the job list again.
+- **Warnings:** the private forecast is above 80% of the free minutes (`--free`, default 2,000), with the workflow that uses most. Or one public repo used over 14,400 job minutes in a day (half of the slots), with the job.
+- **Cache:** `~/.cache/revamp/actions-jobs.json` (owner-only) keeps the job times of finished runs. The first run reads the whole month and takes the longest. The last output line gives the API calls and seconds.
+- **Check on recorded data:** `node revamp/actions-minutes.mjs --replay revamp/data/actions-minutes-2026-12.json` (made-up repo names).
+
+Limits: public jobs come from GraphQL, which has no runner labels, so a self-hosted public job counts as a slot. Repos of another organization have their own slots and minutes and are not read. A re-run of a run created before the read window is not seen.
+
+`gh` extensions checked on 2026-12-22: [`codiform/gh-actions-usage`](https://github.com/codiform/gh-actions-usage) gives elapsed time, with no rounding, multipliers, forecast or job names. [`fchimpan/gh-workflow-stats`](https://github.com/fchimpan/gh-workflow-stats) gives run statistics of one workflow. Neither covers the counts above.
 
 ## Owner minutes (S21)
 

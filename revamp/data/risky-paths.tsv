@@ -1,5 +1,6 @@
 repo	path_regex	why
 *	(^|/)(hooks|agent-hooks|git-hooks|opencode-hooks)/|(^|/)lefthook\.yml$|guard	hooks and guards
+*	^\.github/workflows/	a workflow can write a review as the trusted bot account
 *	[Ss]ecret|[Ll]eak|redact|privacy|sanitiz|oss-readiness|gitleaks	secret and leak scans
 *	^(src|bin|lib|scripts|skill-plugins|crates|dot_[^/]+)/(.*[/_-])?(clean|cleanup|prune|reap|remove|delete|purge|uninstall|retire|sweep|kill|stop|trim|gc)[^/]*(\.(ts|mjs|js|sh|py|rs|bash))?$|worktree[^/]*\.(ts|mjs|sh|py|rs)$	code that deletes files, processes or worktrees
 fyodoriv/agentbrew	^src/memory/|^src/commands/cli-memory	the memory service

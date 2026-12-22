@@ -120,6 +120,7 @@ jobs:
           ls -l "$HOME/.cargo/bin" || true
           echo "cargo -> $(python3 -c 'import os,shutil;print(os.path.realpath(shutil.which("cargo")))')"
           echo "RUSTUP_HOME=${RUSTUP_HOME:-unset} CARGO_HOME=${CARGO_HOME:-unset}"
+          cargo fetch --locked --manifest-path rust/checkup-run/Cargo.toml
           npx vitest run src/memory/confidence-repair.test.ts src/memory/launchagent-upgrade-guard.test.ts src/source-build-capability.test.ts
 
       - name: Record an interrupted gate step

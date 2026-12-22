@@ -3,16 +3,18 @@ import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { defaultSqliteBin } from "./backup.js";
 import { parseNumericText, repairTextConfidence, scanTextConfidence } from "./confidence-repair.js";
 
-const hasSqlite = spawnSync("sqlite3", ["--version"]).status === 0;
+const sqlite = defaultSqliteBin();
+const hasSqlite = spawnSync(sqlite, ["--version"]).status === 0;
 
 let dir: string;
 let db: string;
 let backups: string;
 
 function sql(statement: string, file = db): string {
-  return execFileSync("sqlite3", [file, statement], { encoding: "utf-8" }).trim();
+  return execFileSync(sqlite, [file, statement], { encoding: "utf-8" }).trim();
 }
 
 function metadataOf(id: string): Record<string, unknown> {
@@ -200,7 +202,7 @@ describe.skipIf(!hasSqlite)("with a fixture database", () => {
     it("says the database is busy, that nothing changed, and where the backup is", () => {
       const before = sql("SELECT group_concat(metadata) FROM memories;");
       // A write lock held by another connection, as a busy memory job would hold it.
-      const holder = spawn("sqlite3", [db], { stdio: ["pipe", "ignore", "ignore"] });
+      const holder = spawn(sqlite, [db], { stdio: ["pipe", "ignore", "ignore"] });
       try {
         holder.stdin.write("BEGIN IMMEDIATE;\n");
         // Give the child time to take the lock before the repair asks for it.
@@ -242,5 +244,13 @@ describe.skipIf(!hasSqlite)("with a fixture database", () => {
       expect(result.ok).toBe(false);
       expect(result.error).toContain("memory database not found");
     });
+  });
+});
+
+describe("defaultSqliteBin", () => {
+  it("uses Apple's sqlite3 on macOS, whatever comes first on PATH", () => {
+    expect(defaultSqliteBin("darwin", () => true)).toBe("/usr/bin/sqlite3");
+    expect(defaultSqliteBin("darwin", () => false)).toBe("sqlite3");
+    expect(defaultSqliteBin("linux", () => true)).toBe("sqlite3");
   });
 });

@@ -94,6 +94,7 @@ Windsurf and Devin were removed: keep them out ([note](README.md#supported-agent
 - A test that creates this repo's `TASKS.md` fails (`vitest.tasks-guard.ts`); stub writers such as `writeFollowups`.
 - Each test file gets a scratch `HOME` and scrubbed `AGENTBREW_*`/`NO_CACHE` env (`vitest.isolated-home.ts`). It fails on writes to the real `~/.config/agentbrew` or `~/.claude`, and on new repo files. Instructions sync writes `context/*.md` under `AGENTBREW_DIR`, so never point it at the repo root in a test; use a scratch copy (`scratchRepoRoot()` in `src/integration.test.ts`).
 - The owner's global gitignore lists `TASKS.md`. Fixture git repos need `GIT_CONFIG_GLOBAL=/dev/null`; store templates as `*.template.md`.
+- Hosted macOS runners put Android's `sqlite3` first on `PATH`. Call `defaultSqliteBin()`.
 - A vitest `globalSetup` teardown error only logs, never fails the run. Use a `setupFiles` `afterAll` hook.
 - Agent sandbox: ssh, `gh` TLS, `.git/config` writes, tsx IPC and hook-fixture `mktemp` fail; run them outside. Sessions share its `$TMPDIR`: use `mktemp "$TMPDIR/x.XXXXXX"`.
 - A fake tool first on `PATH` in a test needs `BASH_ENV` and `ENV` deleted from the child env (the host `BASH_ENV` re-adds dotfiles shims).

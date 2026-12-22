@@ -31,6 +31,14 @@ describe("Rustup outage helpers", () => {
     );
   });
 
+  it("pins Homebrew's proxy, a file of its own beside rustup", () => {
+    const bin = join(scratch(), "bin");
+    mkdirSync(bin);
+    for (const name of ["rustup", "cargo"]) writeFileSync(join(bin, name), "#!/bin/sh\n", { mode: 0o755 });
+    const pin = hostRustupPin(join(bin, "cargo"), "/host/home", {}, () => "stable-x (default)\n");
+    expect(pin?.toolchain).toBe("stable-x");
+  });
+
   it("does not pin a Cargo that is not a Rustup proxy", () => {
     const bin = join(scratch(), "bin");
     mkdirSync(bin);

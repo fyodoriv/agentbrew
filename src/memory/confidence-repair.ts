@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { errorMessage } from "../core/errors.js";
-import { type SqliteBackupOptions, verifySqliteBackup, writeMemoryBackup } from "./backup.js";
+import { defaultSqliteBin, type SqliteBackupOptions, verifySqliteBackup, writeMemoryBackup } from "./backup.js";
 
 /**
  * Upstream `get_bootstrap_profile` formats each record's `confidence` metadata
@@ -61,7 +61,7 @@ export function parseNumericText(text: string): number | undefined {
 
 /** Find active records whose `confidence` metadata is text. Read only. */
 export function scanTextConfidence(dbPath: string, options: SqliteBackupOptions = {}): TextConfidenceScan {
-  const sqliteBin = options.sqliteBin ?? "sqlite3";
+  const sqliteBin = options.sqliteBin ?? defaultSqliteBin();
   const sql = `SELECT content_hash AS id, json_extract(metadata, '$.confidence') AS value FROM memories WHERE deleted_at IS NULL AND ${IS_TEXT_CONFIDENCE} ORDER BY content_hash;`;
   const out = execFileSync(sqliteBin, ["-readonly", "-json", dbPath, sql], {
     encoding: "utf-8",
@@ -94,7 +94,7 @@ function writeConversions(
   options: ConfidenceRepairOptions,
 ): void {
   try {
-    execFileSync(options.sqliteBin ?? "sqlite3", ["-bail", dbPath], {
+    execFileSync(options.sqliteBin ?? defaultSqliteBin(), ["-bail", dbPath], {
       encoding: "utf-8",
       input: updateScript(records, options.busyTimeoutMs ?? BUSY_TIMEOUT_MS),
     });

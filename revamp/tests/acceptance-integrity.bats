@@ -754,6 +754,9 @@ exec(sys.argv[1])
 PY
   export REVAMP_NOW_EPOCH=1796650000 # Monday 2026-12-07
   printf 'change\tdate\nfirst_rule_change\t2026-12-13\n' >"$REVAMP_ROLLOUT"
+  # An old chat file: the chats reach back before every fixture week.
+  mkdir -p "$T/home/.claude/projects/p"
+  TZ=UTC touch -t 202611010000 "$T/home/.claude/projects/p/oldest.jsonl"
 }
 owner() { python3 "$T/owner.py" "$1"; }
 owner_time() { "$REAL_DIR/bin/owner-time" "$@"; }
@@ -1000,6 +1003,112 @@ tool("s", f"{home}/notes", "Edit", {"file_path": "~/.claude/skills/a.md"})
 '
   run owner_time snapshot
   [ "$(prompt_classes)" = " 1 tooling " ]
+}
+
+@test "owner-time: git and gh in a symlinked folder of a tooling repo are tooling" {
+  owner_time_fixture
+  mkdir -p "$T/apps/tooling/dotfiles"
+  ln -s "$T/apps/tooling/dotfiles" "$T/home/link"
+  owner '
+n = f"{home}/notes"
+commands = ("git -C ~/link commit -m x", "cd ~/link && git push", "cd ~/link && gh pr list")
+for i, command in enumerate(commands):
+    user(f"s{i}", n, at("2026-11-30", f"09:0{i}"), "x")
+    tool(f"s{i}", n, "Bash", {"command": command})
+'
+  run owner_time snapshot
+  [ "$(prompt_classes)" = " 3 tooling " ]
+}
+
+@test "owner-time: a Codex session folder that is not text is skipped and counted" {
+  owner_time_fixture
+  owner '
+path = f"{home}/.codex/sessions/2026/11/30/a.jsonl"
+line(path, {"type": "session_meta", "payload": {"cwd": {"not": "text"}}})
+line(path, {"type": "event_msg", "timestamp": at("2026-11-30", "09:00").isoformat(),
+            "payload": {"type": "item_completed", "item": {"type": "UserMessage", "content": [{"type": "text", "text": "x"}]}}})
+'
+  run owner_time snapshot
+  [[ "$output" == *"added 0 app rows and 1 prompt rows"* ]]
+  [[ "$output" == *"skipped 1 bad transcript records"* ]]
+}
+
+@test "owner-time: a usage row with an empty start or end date is skipped" {
+  owner_time_fixture
+  owner 'weeks("2026-11-23", 1)'
+  python3 -c 'import sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+for start, end in ((None, 1.0), (1.0, None), ("", 1.0), (1.0, "")):
+    db.execute("INSERT INTO ZOBJECT VALUES (?, ?, ?, ?)", ("/app/usage", start, end, "com.stablyai.orca"))
+db.commit()' "$T/home/Library/Application Support/Knowledge/knowledgeC.db"
+  run owner_time snapshot
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"added 1 app rows"* ]]
+}
+
+@test "owner-time: a chat folder that disappears is a problem and does not move prompts_through" {
+  owner_time_fixture
+  owner '
+weeks("2026-11-23", 1)
+path = f"{home}/.codex/sessions/2026/11/23/a.jsonl"
+line(path, {"type": "session_meta", "payload": {"cwd": "/tmp"}})
+line(path, {"type": "event_msg", "timestamp": at("2026-11-23", "09:20").isoformat(),
+            "payload": {"type": "item_completed", "item": {"type": "UserMessage", "content": [{"type": "text", "text": "x"}]}}})
+'
+  owner_time snapshot
+  local meta="$T/home/.local/state/revamp/owner-time-meta.json" source
+  local first="$REVAMP_NOW_EPOCH" later=$((REVAMP_NOW_EPOCH + 86400))
+  export REVAMP_NOW_EPOCH="$later"
+  for source in Claude:.claude/projects Codex:.codex/sessions; do
+    mv "$T/home/${source#*:}" "$T/away"
+    run owner_time snapshot
+    [ "$status" -eq 2 ]
+    [[ "$output" == *"the ${source%%:*} chat folder is missing"* ]]
+    jq -e --argjson t "$first" '.prompts_through == $t' "$meta"
+    mv "$T/away" "$T/home/${source#*:}"
+  done
+  run owner_time snapshot
+  [ "$status" -eq 0 ]
+  jq -e --argjson t "$later" '.prompts_through == $t' "$meta"
+}
+
+@test "owner-time: a baseline week older than the oldest chat file has no number" {
+  owner_time_fixture
+  owner 'weeks("2026-11-09", 4)'
+  # The oldest chat left is from the second day of the first week.
+  TZ=UTC touch -t 202611100000 "$T/home/.claude/projects/p/oldest.jsonl"
+  owner_time snapshot
+  local meta="$T/home/.local/state/revamp/owner-time-meta.json"
+  jq -e '.prompts_since == 1794268800' "$meta"
+  run owner_weeks
+  [ "$output" = '{"2026-11-09":[null,null],"2026-11-16":[80,"estimate"],"2026-11-23":[80,"measured"],"2026-11-30":[80,"measured"]}' ]
+  # A later snapshot never moves the date forward: saved rows stay.
+  rm "$T/home/.claude/projects/p/oldest.jsonl"
+  owner_time snapshot
+  jq -e '.prompts_since == 1794268800' "$meta"
+  # Chats that start inside the overlap weeks: no ratio, no number for that week.
+  rm -rf "$T/home/.local/state/revamp"
+  owner_time snapshot
+  run owner_weeks
+  [ "$output" = '{"2026-11-09":[null,null],"2026-11-16":[null,null],"2026-11-23":[null,null],"2026-11-30":[80,"measured"]}' ]
+}
+
+@test "owner-time: a second snapshot waits for the file lock" {
+  owner_time_fixture
+  owner 'weeks("2026-11-23", 1)'
+  mkdir -p "$T/home/.local/state/revamp"
+  run python3 -c 'import fcntl, subprocess, sys
+with open(sys.argv[2], "w") as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    child = subprocess.Popen([sys.argv[1], "snapshot"])
+    try:
+        child.wait(timeout=3)
+        sys.exit("the snapshot did not wait")
+    except subprocess.TimeoutExpired:
+        pass
+sys.exit(child.wait(timeout=60))' "$REAL_DIR/bin/owner-time" "$T/home/.local/state/revamp/owner-time.lock"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"added 1 app rows"* ]]
 }
 
 # ------------------------------------------------- upkeep-report (bin/, #1627)

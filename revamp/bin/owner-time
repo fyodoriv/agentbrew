@@ -12,6 +12,7 @@ Exit codes: 0 done, 2 a source or the store could not be read (saved rows are
 kept), 64 bad argument.
 """
 import calendar
+import fcntl
 import json
 import os
 import re
@@ -31,6 +32,8 @@ STATE = HOME / ".local/state/revamp"
 APP_STORE = STATE / "owner-app-time.tsv"
 PROMPT_STORE = STATE / "owner-typed-prompts.tsv"
 META = STATE / "owner-time-meta.json"
+LOCK = STATE / "owner-time.lock"
+CHATS = {"Claude": HOME / ".claude/projects", "Codex": HOME / ".codex/sessions"}
 KNOWLEDGE = HOME / "Library/Application Support/Knowledge/knowledgeC.db"
 ROLLOUT = Path(os.environ.get("REVAMP_ROLLOUT") or Path(__file__).resolve().parent.parent / "data/rollout.tsv")
 APPS = (
@@ -143,7 +146,7 @@ def tooling_command(command, cwd):
                 if words[i] == "-C" and i + 1 < len(words):
                     where = resolve(words[i + 1], where)
                 i += 2 if words[i] in ("-C", "-c") else 1
-            if i < len(words) and words[i] in ("commit", "push") and TOOLING.search(where):
+            if i < len(words) and words[i] in ("commit", "push") and TOOLING.search(os.path.realpath(where)):
                 return True
         elif words[0] == "gh":
             named = None
@@ -154,7 +157,7 @@ def tooling_command(command, cwd):
                     named = word[7:]
             if named is None:
                 named = next((w for w in words if w.startswith("repos/")), None)
-            if GH_REPO.search(named) if named else TOOLING.search(here):
+            if GH_REPO.search(named) if named else TOOLING.search(os.path.realpath(here)):
                 return True
     return False
 
@@ -201,6 +204,18 @@ def jsonl_files(root, problems):
     for folder, _, names in os.walk(root, onerror=lambda _: problems.append("a transcript folder")):
         found += [Path(folder) / n for n in names if n.endswith(".jsonl")]
     return sorted(found)
+
+
+def oldest_chat(root):
+    """The last change of the oldest chat file, or None. Chat files are deleted
+    by age, so every chat from that time on is still there."""
+    changed = []
+    for path in jsonl_files(root, []):
+        try:
+            changed.append(path.stat().st_mtime)
+        except OSError:
+            pass  # the parse reports an unreadable file
+    return min(changed, default=None)
 
 
 def prompt_text(content):
@@ -256,7 +271,7 @@ def claude_prompt(record):
 
 def claude_prompts(problems, bad):
     """{time: tooling} for the typed prompts of every Claude Code session."""
-    root = HOME / ".claude/projects"
+    root = CHATS["Claude"]
     sessions = {}
     for path in jsonl_files(root, problems):
         parts = path.relative_to(root).parts
@@ -335,7 +350,7 @@ def codex_calls(payload, cwd):
 def codex_prompts(problems, bad):
     """{time: tooling}. Subagent threads add to their session's evidence only."""
     tooling, prompts, workers = {}, [], {}
-    for path in jsonl_files(HOME / ".codex/sessions", problems):
+    for path in jsonl_files(CHATS["Codex"], problems):
         session, main, cwd = str(path), True, ""
         items, plain = [], []
         for record in records(path, problems, codex_line):
@@ -344,7 +359,10 @@ def codex_prompts(problems, bad):
                 if record.get("type") == "session_meta":
                     session = str(payload.get("session_id") or payload.get("id") or session)
                     main = payload.get("thread_source") in (None, "user")
-                    cwd = payload.get("cwd") or ""
+                    folder = payload.get("cwd") or ""
+                    if not isinstance(folder, str):
+                        raise TypeError("cwd is not text")  # counted below
+                    cwd = folder
                     continue
                 commands, paths = codex_calls(payload, cwd)
                 if not tooling.get(session):
@@ -440,10 +458,19 @@ def knowledge():
         raise SourceError("cannot read the app usage database (needs Full Disk Access)")
     if oldest is None:
         raise SourceError("the app usage database has no rows")
-    return oldest + MAC_EPOCH, [(int(s + MAC_EPOCH), int(e + MAC_EPOCH), a) for s, e, a in rows]
+    return oldest + MAC_EPOCH, [(int(s + MAC_EPOCH), int(e + MAC_EPOCH), a) for s, e, a in rows
+                                if isinstance(s, (int, float)) and isinstance(e, (int, float))]
 
 
 def snapshot():
+    """One snapshot at a time: a second one waits, then adds to the first."""
+    STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with os.fdopen(os.open(LOCK, os.O_WRONLY | os.O_CREAT, 0o600), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return save_rows()
+
+
+def save_rows():
     meta, saved_apps, saved_prompts = read_meta(), app_rows(), prompt_rows()
     failed, added_apps, added_prompts = [], 0, 0
 
@@ -467,9 +494,24 @@ def snapshot():
         failed.append(str(error))
 
     problems, bad = [], []
-    found = claude_prompts(problems, bad)
-    for when, tooling in codex_prompts(problems, bad).items():
-        found[when] = tooling or found.get(when, False)
+    sources = set(meta.get("prompt_sources", []))
+    found, missing = {}, []
+    for name, read in (("Claude", claude_prompts), ("Codex", codex_prompts)):
+        rows = read(problems, bad)
+        if rows:
+            sources.add(name)
+        elif name in sources and not CHATS[name].exists():
+            missing.append(name)
+        for when, tooling in rows.items():
+            found[when] = tooling or found.get(when, False)
+    meta["prompt_sources"] = sorted(sources)
+    # Claude Code deletes old chats, so its folder sets the date. Codex sets it
+    # only on a machine that never had a Claude Code prompt.
+    since = oldest_chat(CHATS["Claude"])
+    if since is None and "Claude" not in sources:
+        since = oldest_chat(CHATS["Codex"])
+    if since is not None:
+        meta["prompts_since"] = min(since, meta.get("prompts_since", since))
     for when, tooling in found.items():
         added_prompts += when not in saved_prompts
         saved_prompts[when] = tooling or saved_prompts.get(when, False)
@@ -478,7 +520,8 @@ def snapshot():
             f"{t:.3f}\t{'tooling' if c else 'other'}\n" for t, c in sorted(saved_prompts.items())))
     if problems:
         failed.append(f"could not read {len(problems)} transcript files or folders")
-    elif found:
+    failed += [f"the {name} chat folder is missing; an earlier snapshot read prompts from it" for name in missing]
+    if found and not problems and not missing:
         meta["prompts_through"] = NOW
 
     write_private(META, json.dumps(meta) + "\n")
@@ -550,6 +593,11 @@ def week_minutes():
     lead = [[APP_FROM, since]] if since and since > APP_FROM else []
     holes = merged(lead + meta.get("holes", []))
     cutoff = rule_change()
+    prompts_since = meta.get("prompts_since")
+
+    def prompts_gone(start):
+        """Chats from the start of this week may be deleted."""
+        return prompts_since is not None and start < prompts_since
     # The ratio comes from covered time only. Prompts are not filtered by app
     # span: the November weeks cannot be, and both sides must be the same kind.
     covered = [(t, c) for t, c in prompts if not any(a <= t < b for a, b in holes)]
@@ -561,7 +609,7 @@ def week_minutes():
 
     pairs = [(app_minutes(w), prompt_minutes(w, w + WEEK, covered)) for w in OVERLAP]
     ratio = None
-    if all(app and typed_time for app, typed_time in pairs):
+    if not prompts_gone(OVERLAP[0]) and all(app and typed_time for app, typed_time in pairs):
         each = [app / typed_time for app, typed_time in pairs]
         if max(each) / min(each) - 1 <= RATIO_LIMIT:
             ratio = sum(a for a, _ in pairs) / sum(p for _, p in pairs)
@@ -570,9 +618,11 @@ def week_minutes():
         """(minutes, source) of a week from APP_FROM on."""
         lost = [(max(a, start), min(b, start + WEEK)) for a, b in holes if a < start + WEEK and b > start]
         part = app_minutes(start)
+        baseline = cutoff is not None and start + WEEK <= cutoff
+        if baseline and prompts_gone(start):
+            return None, None
         if not lost:
             return part, "measured"
-        baseline = cutoff is not None and start + WEEK <= cutoff
         if not baseline or part is None or not ratio or sum(b - a for a, b in lost) > HOLE_LIMIT:
             return None, None
         return part + sum(prompt_minutes(a, b, prompts) for a, b in lost) * ratio, "estimate"
@@ -584,7 +634,7 @@ def week_minutes():
         minutes, source = None, None
         if start >= APP_FROM:
             minutes, source = app_week(start)
-        elif (start >= ESTIMATE_FROM and ratio and prompts_through >= start + WEEK
+        elif (start >= ESTIMATE_FROM and ratio and prompts_through >= start + WEEK and not prompts_gone(start)
               and any(start <= t < start + WEEK for t, _ in prompts)):
             minutes, source = prompt_minutes(start, start + WEEK, prompts) * ratio, "estimate"
         day = datetime.fromtimestamp(start, timezone.utc)

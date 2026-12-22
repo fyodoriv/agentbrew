@@ -154,7 +154,7 @@ describe.skipIf(!hasSqlite)("with a fixture database", () => {
     });
 
     it.each([
-      "some private text",
+      "some very private text",
       "a@b.example",
       "x".repeat(21),
       "two\nlines",

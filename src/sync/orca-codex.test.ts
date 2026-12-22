@@ -88,7 +88,7 @@ describe("sync for Codex in Orca", () => {
         owner: { command: "owner-tool" },
         "example-server": { command: "example-tool" },
       });
-      expect(readFileSync(join(home, "AGENTS.md"), "utf-8")).toContain("# Orca owner rules");
+      expect(readFileSync(join(home, "AGENTS.md"), "utf-8")).toContain("# agentbrew\n\n# Shared rules");
       expect(readlinkSync(join(home, "skills", "example-skill"))).toBe(
         join(homedir(), "example-project", "skills", "example-skill"),
       );

@@ -168,6 +168,9 @@ if [ -n "$FAKE_QUEUE_CHANGE" ]; then
   n=$((n + 1))
   echo "$n" > "$FAKE_QUEUE_CHANGE"
   if [ "$n" = "$FAKE_QUEUE_FAIL_AT" ]; then exit 1; fi
+  if [ "$n" = 2 ] && [ -n "$FAKE_QUEUE_WRITE_FILE" ]; then
+    printf '%s\\n' "unsaved work" > "$FAKE_QUEUE_WRITE_FILE"
+  fi
   if [ "$n" -ge 3 ] && [ -n "$FAKE_QUEUE_PATH" ]; then
     echo "busy: 1/2 slots"
     echo "slot 1: cwd=$FAKE_QUEUE_PATH cmd=fixture"
@@ -472,6 +475,37 @@ describe("idle worker build output", () => {
     expect(result.status, result.stderr).toBe(0);
     for (const path of [finished, shellOnly]) expect(existsSync(path), path).toBe(false);
     for (const path of [manual, unknown, queued]) expect(existsSync(path), path).toBe(true);
+  });
+
+  it("keeps a new Codex process even with a finished Orca agent record", () => {
+    const worktreePath = worktree("new-codex-with-done-record", { commit: OLD, push: true });
+    writeFileSync(processRows, "100 1 2-00:00:00 /bin/sh\n110 100 00:01 codex\n111 110 00:01 node helper\n");
+    writeFileSync(processCwds, `p100\nfcwd\nn${caller}\np110\nfcwd\nn${worktreePath}\np111\nfcwd\nn${worktreePath}\n`);
+    prs([]);
+    const agents = agentsFile([{ worktree: worktreePath, state: "done" }]);
+
+    const result = run(["--agents-file", agents, "--go", "--verbose"]);
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toMatch(keepLine(worktreePath, "process or heavy-run check uses it"));
+    expect(existsSync(worktreePath)).toBe(true);
+  });
+
+  it("keeps a file written during the removal activity probe", () => {
+    const worktreePath = worktree("written-during-removal", { commit: OLD, push: true });
+    const save = join(worktreePath, "write-during-probe.txt");
+    prs([]);
+    const probe = join(scratch, "queue-write-during-probe");
+
+    const result = run(["--agents-file", agentsFile([]), "--go", "--verbose"], {
+      FAKE_QUEUE_CHANGE: probe,
+      FAKE_QUEUE_WRITE_FILE: save,
+    });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(readFileSync(probe, "utf8").trim()).toBe("2");
+    expect(result.stdout).toMatch(keepLine(worktreePath, "uncommitted changes"));
+    expect(readFileSync(save, "utf8")).toBe("unsaved work\n");
   });
 
   it("retries an unreadable removal probe once", () => {

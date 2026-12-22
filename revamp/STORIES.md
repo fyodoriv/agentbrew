@@ -113,7 +113,7 @@ A row with an upstream PR is done only when the PR is merged and its check passe
 
 Some projects cannot take our change. A `declined` row is decided by its `fallback` at once, as for a closed PR: a working fallback passes, a broken one stays red. It needs proof, or it is red:
 
-- the row is X08 (`jdx/mise` takes no outside pull requests) or X14 (`topgrade` bars AI-written changes and texts);
+- the row is X08 (`jdx/mise` takes no outside pull requests) or X14 (`topgrade` bars whole AI-written pull requests and descriptions, though it allows small AI-written snippets);
 - `declined_rule` in `data/contributions.tsv` links the upstream repo's rule at a full commit SHA;
 - `declined_decision` names an owner row in `decisions.tsv` whose answer starts with `declined` and names the row (D12).
 

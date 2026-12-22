@@ -537,7 +537,7 @@ describe("the leak check documented in AGENTS.md", () => {
   const delivery = readFileSync(resolve(import.meta.dirname, "..", "AGENTS.md"), "utf8").split("## Delivery\n")[1];
   const command = delivery?.match(/bash -c 'source [\s\S]*?'(?: leak-check origin\/main)?/)?.[0] ?? "exit 99";
 
-  function runCheck(base: string, pattern: string) {
+  function runCheck(base: string, pattern: string, check = command) {
     const root = repoWithChange("notes.txt");
     git(root, "add", "--", "notes.txt");
     const home = mkdtempSync(join(tmpdir(), "documented-leak-home-"));
@@ -545,13 +545,17 @@ describe("the leak check documented in AGENTS.md", () => {
     const config = join(home, ".config", "oss-readiness");
     mkdirSync(config, { recursive: true });
     writeFileSync(join(config, "oss-readiness.env"), `OSS_READINESS_INTERNAL_PATTERN='${pattern}'\n`);
-    const env = { ...process.env, HOME: home };
+    const env: NodeJS.ProcessEnv = { ...process.env, HOME: home };
     delete env.BASH_ENV;
     delete env.ENV;
-    return spawnSync("bash", ["-c", command.replace("origin/main", base)], { cwd: root, env, encoding: "utf8" });
+    return spawnSync("bash", ["-c", check.replace("origin/main", base)], { cwd: root, env, encoding: "utf8" });
   }
 
   it("prints no count if the documented git diff fails", () => {
+    const legacy = runCheck("nosuchref", "zzfixtureword", "git diff origin/main | grep -icE zzfixtureword");
+    expect(legacy.stderr).toContain("nosuchref");
+    expect(legacy.stdout).toBe("0\n");
+
     const result = runCheck("nosuchref", "zzfixtureword");
 
     expect(result.stderr).toContain("nosuchref");

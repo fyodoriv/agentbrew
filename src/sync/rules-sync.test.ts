@@ -23,8 +23,8 @@ vi.mock("../state.js", () => {
   return { loadState, requireState: loadState, saveState: vi.fn() };
 });
 
-vi.mock("./rulesync-render.js", () => ({
-  renderRules: vi.fn(() => ({ content: new Map() })),
+vi.mock("./native-rules.js", () => ({
+  nativeRules: vi.fn(() => new Map()),
 }));
 
 vi.mock("./orca-codex-homes.js", () => ({ getOrcaCodexHomes: () => [] }));
@@ -33,6 +33,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { sync as writeFileSync } from "write-file-atomic";
 import { saveManifest, writeIfChanged } from "../manifest.js";
 import { loadState } from "../state.js";
+import { nativeRules } from "./native-rules.js";
 import {
   chooseRulesFileWriters,
   computeRulesDiff,
@@ -48,7 +49,6 @@ import {
   syncRules,
   wrapManaged,
 } from "./rules-sync.js";
-import { renderRules } from "./rulesync-render.js";
 
 const mockExistsSync = vi.mocked(existsSync);
 const mockReadFileSync = vi.mocked(readFileSync);
@@ -57,7 +57,7 @@ const mockWriteFileSync = vi.mocked(writeFileSync);
 const mockWriteIfChanged = vi.mocked(writeIfChanged);
 const mockSaveManifest = vi.mocked(saveManifest);
 const mockLoadState = vi.mocked(loadState);
-const mockRenderRules = vi.mocked(renderRules);
+const mockNativeRules = vi.mocked(nativeRules);
 
 const START_MARKER = "<!-- agentbrew:start -->";
 const END_MARKER = "<!-- agentbrew:end -->";
@@ -633,13 +633,13 @@ describe("syncRules — rendered content", () => {
       return "# placeholder existing rules\n";
     });
 
-    mockRenderRules.mockReturnValue({
-      content: new Map([
+    mockNativeRules.mockReturnValue(
+      new Map([
         ["claude-code", "delegated payload claude"],
         ["codex", "delegated payload codex"],
         ["gemini-cli", "delegated payload gemini"],
       ]),
-    });
+    );
 
     const writes: Array<{ path: string; content: string }> = [];
     mockWriteIfChanged.mockImplementation((path, content) => {
@@ -649,9 +649,9 @@ describe("syncRules — rendered content", () => {
 
     await syncRules();
 
-    // One render call covers every agent; the renderer picks the ones it serves.
-    expect(mockRenderRules).toHaveBeenCalledTimes(1);
-    expect(mockRenderRules.mock.calls[0][0]).toEqual(expect.arrayContaining(["claude-code", "codex", "gemini-cli"]));
+    // One call covers every agent; nativeRules picks the ones it heads.
+    expect(mockNativeRules).toHaveBeenCalledTimes(1);
+    expect(mockNativeRules.mock.calls[0][0]).toEqual(expect.arrayContaining(["claude-code", "codex", "gemini-cli"]));
 
     // Each intersection agent's file gets ITS OWN delegated payload, not
     // the shared content and not another agent's delegated payload.
@@ -684,13 +684,13 @@ describe("syncRules — rendered content", () => {
       return `${START_MARKER}\nold\n${END_MARKER}`;
     });
 
-    mockRenderRules.mockReturnValue({
-      content: new Map([
+    mockNativeRules.mockReturnValue(
+      new Map([
         ["claude-code", "delegated claude"],
         ["codex", "delegated codex"],
         ["gemini-cli", "delegated gemini"],
       ]),
-    });
+    );
 
     const writes: Array<{ path: string; content: string }> = [];
     mockWriteIfChanged.mockImplementation((path, content) => {
@@ -728,7 +728,7 @@ describe("syncRules — rendered content", () => {
       return `${START_MARKER}\nold\n${END_MARKER}`;
     });
 
-    mockRenderRules.mockReturnValue({ content: new Map() });
+    mockNativeRules.mockReturnValue(new Map());
 
     const writes: Array<{ path: string; content: string }> = [];
     mockWriteIfChanged.mockImplementation((path, content) => {
@@ -749,29 +749,6 @@ describe("syncRules — rendered content", () => {
       expect(w).toBeDefined();
       expect(w?.content).toContain("fallback shared content");
     }
-  });
-
-  it("warns once with the reason when Rulesync did not confirm", async () => {
-    mockLoadState.mockReturnValue({
-      agents: [],
-      sources: [],
-      mcpServers: [],
-      catalogVersion: "0.1.0",
-    });
-    mockExistsSync.mockReturnValue(true);
-    mockReadFileSync.mockImplementation((p) => {
-      const path = String(p);
-      if (path.includes("shared-rules")) return "shared content";
-      return `${START_MARKER}\nold\n${END_MARKER}`;
-    });
-    mockRenderRules.mockReturnValue({ content: new Map(), failure: "rulesync is not installed" });
-
-    // logger.warn writes to stderr via `console.error`, not `console.warn`.
-    await syncRules();
-
-    const warnings = (console.error as ReturnType<typeof vi.fn>).mock.calls.flat().join(" ");
-    expect(warnings.match(/Rulesync did not confirm the rules/g)).toHaveLength(1);
-    expect(warnings).toContain("rulesync is not installed");
   });
 });
 
@@ -795,7 +772,7 @@ describe("rules deduplication — shared paths", () => {
       writePaths.push(String(filePath));
       return true;
     });
-    mockRenderRules.mockReturnValue({ content: new Map([["claude-code", "delegated claude"]]) });
+    mockNativeRules.mockReturnValue(new Map([["claude-code", "delegated claude"]]));
 
     await syncRules();
 
@@ -840,7 +817,7 @@ describe("getRulesTargets — unsupported-agent skip coverage", () => {
 // "all carve-outs work" but masks regressions where one carve-out's path
 // breaks while the other two still write.
 //
-// Agents outside RULE_TARGETS get the shared rules as they are
+// Agents outside HEADED_RULE_AGENTS get the shared rules as they are
 // (see rules-sync-carveout-matrix.test.ts):
 //   - augment: ~/.augment/guidelines.md
 //
@@ -861,12 +838,12 @@ describe("syncRules — augment carve-out (rules at ~/.augment/guidelines.md)", 
       return `${START_MARKER}\nold\n${END_MARKER}`;
     });
 
-    mockRenderRules.mockReturnValue({
-      content: new Map([
+    mockNativeRules.mockReturnValue(
+      new Map([
         ["claude-code", "delegated claude payload"],
         ["gemini-cli", "delegated gemini payload"],
       ]),
-    });
+    );
 
     const writes: Array<{ path: string; content: string }> = [];
     mockWriteIfChanged.mockImplementation((path, content) => {
@@ -901,12 +878,12 @@ describe("syncRules — undetected agents get no rules", () => {
       String(p).includes("shared-rules") ? "shared-rules content" : `${START_MARKER}\nold\n${END_MARKER}`,
     );
     mockReaddirSync.mockReturnValue(["house.md"] as unknown as ReturnType<typeof readdirSync>);
-    mockRenderRules.mockReturnValue({
-      content: new Map([
+    mockNativeRules.mockReturnValue(
+      new Map([
         ["claude-code", "delegated claude"],
         ["codex", "delegated codex"],
       ]),
-    });
+    );
     const writes: string[] = [];
     mockWriteIfChanged.mockImplementation((path) => {
       writes.push(String(path));

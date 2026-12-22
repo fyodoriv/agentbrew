@@ -10,7 +10,7 @@
  *      sync code's expectations).
  *
  *   2. The classification of an agent into native carve-out vs delegated
- *      (mcpm / Rulesync) sync stays consistent with its actual config
+ *      (mcpm) sync stays consistent with its actual config
  *      paths and the AGENTBREW_ONLY_* sets in `src/core/*-agent-map.ts`.
  *
  *   3. No path collision: agent defs must not share the same target path for the same feature —
@@ -33,7 +33,7 @@
 import { describe, expect, it } from "vitest";
 import { AGENTBREW_ONLY_MCP_AGENTS, AGENTBREW_TO_MCPM } from "../core/mcp-agent-map.js";
 import { AGENT_DEFINITIONS, VENDOR_NEUTRAL_SKILLS_DIR } from "../types.js";
-import { COMMAND_TARGETS, RULE_TARGETS } from "./rulesync-render.js";
+import { HEADED_RULE_AGENTS } from "./native-rules.js";
 
 /**
  * Paths that multiple agents legitimately share (vendor-neutral skill dirs).
@@ -133,7 +133,7 @@ describe("Per-agent path schema", () => {
 describe("Carve-out classification stays consistent with agents.yaml", () => {
   // For each (agent, surface) pair, the agent is either:
   //   - A native carve-out (agentbrew writes directly), OR
-  //   - Delegated (mcpm writes, or Rulesync renders), OR
+  //   - Delegated (mcpm writes), OR
   //   - Not configured for that surface at all.
   // The three sets must be mutually exclusive AND collectively cover every
   // agent that has the surface configured. Drift means a surface gets neither
@@ -149,15 +149,9 @@ describe("Carve-out classification stays consistent with agents.yaml", () => {
     }
   });
 
-  it("every agent in RULE_TARGETS has a rulesFile", () => {
-    for (const name of Object.keys(RULE_TARGETS)) {
+  it("every agent in HEADED_RULE_AGENTS has a rulesFile", () => {
+    for (const name of HEADED_RULE_AGENTS) {
       expect(AGENT_DEFINITIONS.find((a) => a.name === name)?.rulesFile, name).toBeDefined();
-    }
-  });
-
-  it("every agent in COMMAND_TARGETS has a commandsDir", () => {
-    for (const name of Object.keys(COMMAND_TARGETS)) {
-      expect(AGENT_DEFINITIONS.find((a) => a.name === name)?.commandsDir, name).toBeDefined();
     }
   });
 

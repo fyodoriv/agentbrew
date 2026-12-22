@@ -3,8 +3,6 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("./rulesync-render.js", () => ({ renderCommands: vi.fn(() => ({ content: new Map() })) }));
-
 import { loadManifest } from "../manifest.js";
 import { defaultState, invalidateState, saveState } from "../state.js";
 import { syncAgentDefs } from "./agents-sync.js";

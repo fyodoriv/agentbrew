@@ -13,7 +13,7 @@ Following VISION.md's "delegate, contribute, absorb" framework, agentbrew's road
 | **M0 — Single-user dogfood** | ✅ Done (2026-Q1) | The author's machine runs agentbrew daily across every supported agent. Pre-v1, no internal distribution. |
 | **M1 — Delegate to skills CLI** | ✅ Done (2026-04-28) | Parent task closed; residual sandbox/proxy/offline gate closed 2026-05-02. `npx skills add` is the primary path for delegated targets. |
 | **M2 — Delegate to mcpm.sh** | ✅ Done (2026-04-27) | The client intersection delegates to `mcpm install` + `mcpm client edit`; compatibility exceptions stay native. Upstream adapter PRs are filed. |
-| **M3 — Delegate to block/ai-rules** | ✅ Done (2026-04-28) | Superseded by #2536: agentbrew writes rules and commands, and `rulesync generate` checks the text (`src/sync/rulesync-render.ts`). |
+| **M3 — Delegate to block/ai-rules** | ✅ Done (2026-04-28) | Superseded by #2536: agentbrew writes rules and commands for every agent with its own code. |
 | **M4 — team overlay extraction** | ✅ Done (1.0) | Team overlays replaced by signed company plugins (#208); `agentbrew team` and the overlay catalog merge removed in 1.0. |
 | **M5 — Auto-load project context** | 🟢 Active | Catalog rule `load-project-context` + Claude Code SessionStart hook + `project-context-loader` skill ship together. Every agent session, every repo: VISION/ARCHITECTURE/MILESTONES/user-stories/competitors load into context. |
 | **M6 — Public OSS release** | ⏸️ Deferred | Triggers when delete-rate stays flat for 3 months (codebase has stopped shrinking). Until then, single-user discipline applies: breaking changes ship in one commit, no migration paths. |

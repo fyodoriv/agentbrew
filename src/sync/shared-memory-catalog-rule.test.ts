@@ -3,18 +3,19 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("./rulesync-render.js", () => ({
-  renderRules: vi.fn((agents: string[], sharedRules: string) => ({
-    content: new Map(agents.map((agent) => [agent, `Synthetic renderer\n${sharedRules}`])),
-  })),
+vi.mock("./native-rules.js", () => ({
+  nativeRules: vi.fn(
+    (agents: string[], sharedRules: string) =>
+      new Map(agents.map((agent) => [agent, `Synthetic renderer\n${sharedRules}`])),
+  ),
 }));
 
 import { installRule } from "../catalog/install-other.js";
 import { loadCatalog } from "../catalog/types.js";
 import { defaultState, saveState } from "../state.js";
 import { AGENT_DEFINITIONS } from "../types.js";
+import { nativeRules } from "./native-rules.js";
 import { saveSharedRules, syncRules } from "./rules-sync.js";
-import { renderRules } from "./rulesync-render.js";
 
 const ruleName = "memory-first-research";
 
@@ -75,6 +76,6 @@ describe("shared-memory research catalog rule", () => {
       expect(deployed).not.toContain("SYNTHETIC_PRIVATE_NOTE_BODY");
     }
     expect(readFileSync(privateNote, "utf-8")).toBe("SYNTHETIC_PRIVATE_NOTE_BODY\n");
-    expect(renderRules).toHaveBeenCalledWith(["claude-code", "codex"], expect.stringContaining(rule.content.trim()));
+    expect(nativeRules).toHaveBeenCalledWith(["claude-code", "codex"], expect.stringContaining(rule.content.trim()));
   });
 });

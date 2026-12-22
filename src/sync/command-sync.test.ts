@@ -49,9 +49,6 @@ vi.mock("./builtin-commands.js", () => ({
 }));
 
 // No renderer subprocess against the partially mocked node:fs.
-vi.mock("./rulesync-render.js", () => ({
-  renderCommands: vi.fn(() => ({ content: new Map() })),
-}));
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
@@ -334,7 +331,6 @@ describe("syncCommands", () => {
   });
 
   it("creates a missing commands dir when the agent's config folder exists, then deploys", async () => {
-    // opencode has no Rulesync command target, so its text is not checked against Rulesync.
     const opencodeRoot = `${homedir()}/.config/opencode`;
     const opencodeCommands = `${opencodeRoot}/commands`;
     const created = new Set<string>();
@@ -1032,42 +1028,5 @@ describe("getCommandTargets — unsupported-agent skip coverage", () => {
       expect(typeof target.transform).toBe("function");
       expect(target.fileExt).toMatch(/^\./u);
     }
-  });
-});
-
-describe("computeCommandsDiff — rendered content", () => {
-  const target = (agentName: string, transform = identityTransform) => ({
-    agentName,
-    exists: true,
-    transform,
-    fileExt: ".md",
-    existingFiles: new Map<string, string>(),
-  });
-
-  it("writes rendered content where it exists and the source text everywhere else", () => {
-    const rendered = new Map([["claude-code", new Map([["hello.md", "RENDERED"]])]]);
-    const diffs = computeCommandsDiff(
-      [
-        { filename: "hello.md", content: "# Source\n" },
-        { filename: "other.md", content: "# Other\n" },
-      ],
-      [target("claude-code"), target("amp")],
-      undefined,
-      rendered,
-    );
-    expect(diffs[0].actions.map((action) => action.content)).toEqual(["RENDERED", "# Other\n"]);
-    expect(diffs[1].actions.map((action) => action.content)).toEqual(["# Source\n", "# Other\n"]);
-  });
-
-  it("applies the target's transform to rendered content", () => {
-    const rendered = new Map([["amp", new Map([["run.md", "<!-- turbo -->"]])]]);
-    const transform = (content: string) => content.replace("<!-- turbo -->", "// turbo");
-    const diffs = computeCommandsDiff(
-      [{ filename: "run.md", content: "# source\n" }],
-      [target("amp", transform)],
-      undefined,
-      rendered,
-    );
-    expect(diffs[0].actions[0].content).toBe("// turbo");
   });
 });

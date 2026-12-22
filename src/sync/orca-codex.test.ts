@@ -25,10 +25,6 @@ vi.mock("./mcp-delegate.js", async (importOriginal) => ({
   isMcpmAvailable: () => false,
 }));
 
-vi.mock("./rulesync-render.js", () => ({
-  renderRules: () => ({ content: new Map([["codex", "Generated rules."]]) }),
-}));
-
 const config = readFileSync(new URL("./fixtures/orca-codex.toml", import.meta.url), "utf-8");
 const rules = "# Orca owner rules\n\n";
 const homes = () => {
@@ -92,7 +88,7 @@ describe("sync for Codex in Orca", () => {
         owner: { command: "owner-tool" },
         "example-server": { command: "example-tool" },
       });
-      expect(readFileSync(join(home, "AGENTS.md"), "utf-8")).toContain("Generated rules.");
+      expect(readFileSync(join(home, "AGENTS.md"), "utf-8")).toContain("# Orca owner rules");
       expect(readlinkSync(join(home, "skills", "example-skill"))).toBe(
         join(homedir(), "example-project", "skills", "example-skill"),
       );

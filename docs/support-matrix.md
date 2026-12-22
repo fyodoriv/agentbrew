@@ -158,6 +158,6 @@ still the fallback when the foreground watcher is not running.
 
 ### Command renderer availability
 
-[Rulesync](https://github.com/dyoshikawa/rulesync) renders rules and Claude Code commands in a scratch `HOME`, and agentbrew compares the result with its own text. agentbrew always writes its own text. When Rulesync is missing, older than 51.0.0, fails or changes the text, sync logs the reason. AMP and Firebender commands are not checked: they get the source Markdown. Every selected command, including Agentfile and user commands, keeps the same owner-edit protection and safe pruning. Codex command skills use the native bridge independently. Install Rulesync with `brew install rulesync` or `npm install -g rulesync`.
+agentbrew writes rules and commands with its own code. No outside program is needed. Every selected command, including Agentfile and user commands, keeps the same owner-edit protection and safe pruning. Codex command skills use the native bridge independently.
 
 See [command readiness](command-readiness.md) for a content-free, source-scoped deployment check and [local skill directories](skill-directories.md) for automatic future skill selection and owner-safe removal. Test runs require a frozen repo inventory; concurrent source additions trip the isolation guard.

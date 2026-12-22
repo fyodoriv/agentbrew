@@ -3,8 +3,6 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("./rulesync-render.js", () => ({ renderCommands: vi.fn(() => ({ content: new Map() })) }));
-
 import { contentHash } from "../manifest.js";
 import { setSetting } from "../settings.js";
 import { defaultState, invalidateState, saveState } from "../state.js";
@@ -107,7 +105,7 @@ describe("built-in commands", () => {
     );
   });
 
-  it("deploys built-in and user commands to Claude Code without Rulesync", async () => {
+  it("deploys built-in and user commands to Claude Code", async () => {
     mkdirSync(join(homedir(), ".claude", "commands"), { recursive: true });
     mkdirSync(userDir(), { recursive: true });
     writeFileSync(join(userDir(), "mine.md"), "# mine\n");
@@ -181,7 +179,7 @@ describe("built-in commands", () => {
     expect(existsSync(join(userDir(), "agentbrew.md"))).toBe(false);
   });
 
-  it("a user override reaches Claude Code without Rulesync, replacing the built-in copy", async () => {
+  it("a user override reaches Claude Code, replacing the built-in copy", async () => {
     const claudeCopy = join(homedir(), ".claude", "commands", "agentbrew.md");
     mkdirSync(join(homedir(), ".claude", "commands"), { recursive: true });
     await syncCommands({ quiet: true });
@@ -208,7 +206,7 @@ describe("built-in commands", () => {
     rmSync(join(homedir(), ".firebender"), { recursive: true, force: true });
   });
 
-  it("deploys user Claude commands without Rulesync when built-ins are disabled", async () => {
+  it("deploys user Claude commands when built-ins are disabled", async () => {
     expect(setSetting("builtinCommands", "off").ok).toBe(true);
     invalidateState();
     mkdirSync(join(homedir(), ".claude", "commands"), { recursive: true });

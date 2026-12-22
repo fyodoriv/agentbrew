@@ -2522,9 +2522,8 @@ describe("Agentfile parse → apply → sync (US16)", () => {
 // 22b. Cross-repo Agentfile → sync → teammate gets same setup (US23)
 // ═══════════════════════════════════════════════════════════════════════════
 
-// Tests in this describe spawn the `rulesync generate` subprocess via
-// `syncRules()` (and `mcpm` via `syncMcpServers()` for MCP carve-outs),
-// so they're I/O- and process-creation-heavy. They pass in <500 ms in
+// Tests in this describe spawn the `mcpm` subprocess via `syncMcpServers()`
+// for MCP carve-outs, so they're I/O- and process-creation-heavy. They pass in <500 ms in
 // isolation but flake under `npm run test:all` parallel load — the
 // `Agentfile with rules deploys to all agents on sync` test was observed
 // to time out at the default 5 s during PR #939's verify run. Match the

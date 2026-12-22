@@ -513,7 +513,7 @@
       "description": "Theory: we believe every skill in every agent removes \"works in Claude only\" surprises. Success: ≤ 0. Pivot: > 10 after the sync change: the sync model is wrong, so fix it upstream. See revamp/METRICS.md."
     },
     {
-      "name": "Revamp S12: get rules and commands rendered by Rulesync without losing hand edits",
+      "name": "Revamp S12: get my rules and commands in every agent, with no wrapper",
       "order": 14,
       "query": {
         "kind": "DataVisualizationNode",
@@ -542,7 +542,7 @@
           ]
         }
       },
-      "description": "Theory: we believe Rulesync can render our rules, so our delegates can go. Success: ≤ 0. Pivot: > 3, or upstream declines: keep our renderer and file the gap. See revamp/METRICS.md."
+      "description": "Theory: we believe writing rules and commands ourselves lets the wrappers go. Success: ≤ 0. Pivot: > 0 after X07: a wrapper or renderer came back, so remove it. See revamp/METRICS.md."
     },
     {
       "name": "Revamp S13: let stock tools look after my Mac",
@@ -702,7 +702,7 @@
           ]
         }
       },
-      "description": "Theory: we believe fixes upstream cost less than keeping them ourselves. Success: ≥ 4 (of 4). Pivot: < 4 with a PR open 6 weeks and no review: fall back and keep ours. See revamp/METRICS.md."
+      "description": "Theory: we believe fixes upstream cost less than keeping them ourselves. Success: ≥ 2 (of 2: X08 and X14 are declined, decision D12). Pivot: < 2 with a PR open 6 weeks and no review: fall back and keep ours. See revamp/METRICS.md."
     },
     {
       "name": "Revamp S18: see every core item of the replace list done",

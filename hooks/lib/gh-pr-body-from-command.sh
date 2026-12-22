@@ -16,6 +16,17 @@ GH_JSON_WORD_RE="(\"[^\"]*\"|'[^']*'|[^[:space:];|&()<>']+)"
 # shellcheck disable=SC2034
 GH_JSON_GLOBAL_FLAGS_RE="(-R=?[[:space:]]*$GH_JSON_WORD_RE|--[A-Za-z][A-Za-z-]*(=$GH_JSON_WORD_RE|[[:space:]]+$GH_JSON_WORD_RE)?)"
 
+# Add the global-flag gap at each boundary of a subcommand pattern.
+gh_subcommand_pattern() {
+  local rest="$1" gap="$2" rebuilt=""
+  # A replacement containing & has special meaning in Bash 5.2.
+  while [[ "$rest" == *"[[:space:]]+"* ]]; do
+    rebuilt="${rebuilt}${rest%%"[[:space:]]+"*}${gap}"
+    rest="${rest#*"[[:space:]]+"}"
+  done
+  printf '%s' "$rebuilt$rest"
+}
+
 # Keep quoted arguments intact when removing heredocs for flag checks.
 gh_command_without_heredocs() {
   perl "$__HOOK_LIB_DIR/shell-code-only.pl" --gh-command <<<"$1"
@@ -33,14 +44,7 @@ gh_in_command_position() {
     command="$(gh_command_without_heredocs "$command")"
   fi
   local gap="([[:space:]]+$GH_GLOBAL_FLAGS_RE)*[[:space:]]+"
-  # Allow global flags at each [[:space:]]+ gap in the subcommand pattern.
-  # Split on the quoted literal: ${var//pat/repl} would expand & in $gap on bash 5.2.
-  local rest="$subcommand" rebuilt=""
-  while [[ "$rest" == *"[[:space:]]+"* ]]; do
-    rebuilt="${rebuilt}${rest%%"[[:space:]]+"*}${gap}"
-    rest="${rest#*"[[:space:]]+"}"
-  done
-  subcommand="${rebuilt}${rest}"
+  subcommand="$(gh_subcommand_pattern "$subcommand" "$gap")"
   grep -qE "(^|[;&|(]|\\\$\\()[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*gh${gap}${subcommand}\\b" <<<"$command"
 }
 
@@ -158,6 +162,28 @@ gh_pr_body_from_command() {
   gh_pr_inline_body "$1" "${2:-$PWD}" expanded
 }
 
+# gh_file_argument COMMAND SUBCOMMAND_ERE FLAG_ERE [COMMAND_START_ERE]
+# Read one raw path word without expanding it or testing file existence. Keep
+# the command prefix so a caller can inspect writes before the post.
+gh_file_argument() {
+  local command="$1" subcommand="$2" options="$3" start="${4:-}"
+  local gap="([[:blank:]]+$GH_GLOBAL_FLAGS_RE)*[[:blank:]]+"
+  subcommand="$(gh_subcommand_pattern "$subcommand" "$gap")"
+  local prefix="${start}gh${gap}${subcommand}([[:blank:]]+$GH_WORD_RE+)*[[:blank:]]+"
+  local flag="${prefix}${options}$GH_WORD_RE([[:space:];|&)<>]|$)"
+  [[ "$command" =~ $flag ]] || return 1
+  # The path is the capture before the closing delimiter group.
+  GH_FILE_WORD="${BASH_REMATCH[${#BASH_REMATCH[@]}-2]}"
+  local match="${BASH_REMATCH[0]}" delimiter="${BASH_REMATCH[${#BASH_REMATCH[@]}-1]}"
+  # The shared temp guard reads these outputs.
+  # shellcheck disable=SC2034
+  GH_FILE_BEFORE="${command%%"$match"*}"
+  # shellcheck disable=SC2034
+  GH_FILE_REST="$delimiter${command#*"$match"}"
+}
+
+GH_BODY_FILE_FLAG_RE='(--body-file(=|[[:blank:]]+)|-F=?[[:blank:]]*)'
+
 # gh_pr_body_file COMMAND REPO_DIR
 # Resolve a readable file without running shell input. Only unquoted ~ and
 # known directory prefixes outside single quotes can expand.
@@ -166,13 +192,10 @@ gh_pr_body_file() {
   if [[ "$command" == *'<<'* ]]; then
     command="$(gh_command_without_heredocs "$command")"
   fi
-  # Stay within the PR command. A later grep -F takes a pattern, not a body.
-  local prefix="gh([[:blank:]]+$GH_GLOBAL_FLAGS_RE)*[[:blank:]]+pr([[:blank:]]+$GH_GLOBAL_FLAGS_RE)*[[:blank:]]+(create|edit)([[:blank:]]+$GH_WORD_RE+)*[[:blank:]]+"
-  local flag="${prefix}(--body-file(=|[[:blank:]]+)|-F=?[[:blank:]]*)$GH_WORD_RE([[:space:];|&)<>]|$)"
   command="${command//\\$'\n'/}"
-  [[ "$command" =~ $flag ]] || return 1
-  # The file word is the group before the closing delimiter group.
-  file="${BASH_REMATCH[${#BASH_REMATCH[@]}-2]}"
+  # Keep the lookup unanchored so wrappers such as time and env work.
+  gh_file_argument "$command" 'pr[[:space:]]+(create|edit)' "$GH_BODY_FILE_FLAG_RE" || return 1
+  file="$GH_FILE_WORD"
   case "$file" in
     \'*\') file="${file:1:${#file}-2}" ;;
     *)

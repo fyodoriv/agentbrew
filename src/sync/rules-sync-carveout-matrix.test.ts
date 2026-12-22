@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { AGENT_DEFINITIONS, type AgentConfig } from "../types.js";
-import { COMMAND_TARGETS, RULE_TARGETS } from "./rulesync-render.js";
+import { HEADED_RULE_AGENTS } from "./native-rules.js";
 
 /**
  * Per-agent matrix for rules sync: which agents get their own rendered content
- * (`RULE_TARGETS`) and which get the shared rules as they are.
+ * (`HEADED_RULE_AGENTS`) and which get the shared rules as they are.
  *
  * Sister to `src/sync/mcp-sync-carveout-matrix.test.ts` (PR #1078). It locks the
  * per-agent metadata, so a change that flips an agent's rulesFile or moves it
@@ -30,7 +30,7 @@ function defOf(name: string): Omit<AgentConfig, "detected"> {
 // ── Carve-out matrix (native rules write target) ──────────────────────────
 //
 // Each row pins (a) the expected rulesFile path, (b) the
-// classification (not in RULE_TARGETS).
+// classification (not in HEADED_RULE_AGENTS).
 // A carve-out that drifts on either path silently breaks rules sync for that
 // agent — this matrix is the regression fence.
 
@@ -62,13 +62,13 @@ describe("Rules carve-out matrix — per-agent metadata invariants", () => {
       expect(def.rulesFile).toBe(row.expectedRulesFile);
     });
 
-    it("gets the shared rules as they are (not in RULE_TARGETS)", () => {
-      expect(Object.hasOwn(RULE_TARGETS, row.name)).toBe(false);
+    it("gets the shared rules as they are (not in HEADED_RULE_AGENTS)", () => {
+      expect(HEADED_RULE_AGENTS.has(row.name)).toBe(false);
     });
   });
 });
 
-// ── Rendered matrix (own content, from Rulesync or its native copy) ─────────
+// ── Rendered matrix (own content: the `# agentbrew` heading) ─────────
 
 interface RenderedRow {
   /** Agent name. */
@@ -106,8 +106,8 @@ describe("Rules rendered matrix", () => {
       expect(() => defOf(row.name)).not.toThrow();
     });
 
-    it("is in RULE_TARGETS", () => {
-      expect(Object.hasOwn(RULE_TARGETS, row.name)).toBe(true);
+    it("is in HEADED_RULE_AGENTS", () => {
+      expect(HEADED_RULE_AGENTS.has(row.name)).toBe(true);
     });
 
     it(`has expected rules-surface shape: ${row.shape}`, () => {
@@ -116,26 +116,7 @@ describe("Rules rendered matrix", () => {
     });
   });
 
-  it("RENDERED_MATRIX matches RULE_TARGETS", () => {
-    expect(Object.keys(RULE_TARGETS).sort()).toEqual(RENDERED_MATRIX.map((row) => row.name).sort());
-  });
-
-  it("maps each agent to its Rulesync target name", () => {
-    const names = Object.entries(RULE_TARGETS).map(([agent, t]) => [agent, t?.target ?? null]);
-    expect(Object.fromEntries(names)).toEqual({
-      "claude-code": "claudecode",
-      codex: "codexcli",
-      "gemini-cli": "antigravity-cli",
-      amp: "amp",
-      cline: "cline",
-      copilot: "copilot",
-      firebender: null,
-      goose: "goose",
-      kilo: "kilo",
-      "roo-code": "roo",
-    });
-    expect(Object.entries(COMMAND_TARGETS).map(([agent, t]) => [agent, t.target])).toEqual([
-      ["claude-code", "claudecode"],
-    ]);
+  it("RENDERED_MATRIX matches HEADED_RULE_AGENTS", () => {
+    expect([...HEADED_RULE_AGENTS].sort()).toEqual(RENDERED_MATRIX.map((row) => row.name).sort());
   });
 });

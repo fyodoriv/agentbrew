@@ -146,12 +146,12 @@ npm_packages_deprecated|S09|packages|up|5|5
 claude_hook_commands|S10|commands|down|69|75
 claude_hook_commands_native|S10|commands|up|hook_total|35
 skills_missing_outside_claude|S11|skills|down|0|10
-sync_delegates_left|S12|files|down|0|3
+sync_delegates_left|S12|files|down|0|2
 launchagents_installed|S13|plists|down|41|46
 ollama_launchagents_ours|S14|plists|down|0|1
 careerbrew_py_files|S15|files|down|0|540
 job_search_parity_pass|S16|features|up|25|25
-upstream_contributions_merged|S17|prs|up|4|4
+upstream_contributions_merged|S17|prs|up|2|2
 core_rows_old_path_left|S18|rows|down|0|13
 plan_files_in_repos|S19|files|down|0|518
 plan_issues|S19|issues|up|2|2
@@ -346,7 +346,7 @@ g_sync_delegates_left() {
   local files
   need_repo "$AGENTBREW" 2>/dev/null || return 1
   files="$(tree_files "$AGENTBREW" src/sync)" || return 1
-  grep -cE -- '-delegate\.ts$' <<<"$files" || true
+  grep -cE -- '/((rules|commands)-delegate|rulesync-render)\.ts$' <<<"$files" || true
 }
 g_launchagents_installed() { [ -d "$HOME_DIR/Library/LaunchAgents" ] || return 1; find "$HOME_DIR/Library/LaunchAgents" -maxdepth 1 -name '*.plist' | count_lines; }
 g_ollama_launchagents_ours() {
@@ -380,7 +380,7 @@ t_features_listed() {
 g_upstream_contributions_merged() {
   local id repo rx page text n=0
   [ -r "$CONTRIBUTIONS" ] || return 1
-  while IFS=$'\t' read -r id repo rx _; do # the 4th column (changed-path regex) is for story S17
+  while IFS=$'\t' read -r id repo rx _; do # the later columns (changed path, declined proof) are for story S17
     [ "$id" = id ] && continue
     # GitHub search has no regex, so match the row's regex here, as contribution_state does.
     page="$(ghq pr list -R "$repo" --author fyodoriv --state merged --limit "$GH_LIMIT" --json number,title,body </dev/null)" || return 1

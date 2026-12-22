@@ -185,13 +185,13 @@ hooks:
     defaultEnabled: false
 
   - id: gh-pr-body-file-shared-tmp
-    description: Block gh pr create/edit that reads its body from a fixed name in a temp folder every session shares ($TMPDIR/pr-body.md); name mktemp and the session scratchpad
+    description: Block shared temp files on GitHub posts. Suggest a literal scratchpad path or a fresh directory created and populated in the same command.
     event: PreToolUse
     matcher: Bash
     script: checks/gh-pr-body-file-shared-tmp.sh
     tier: deterministic
     verdict: block
-    sourceRule: 'docs/hook-protocol.md "PR body files in a shared temp folder" (#2006: a PR got the body another session wrote)'
+    sourceRule: 'docs/hook-protocol.md "PR body files in a shared temp folder" (#2504)'
     agents: ["claude-code", "codex"]
     defaultEnabled: false
 

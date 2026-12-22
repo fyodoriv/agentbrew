@@ -126,12 +126,12 @@ PostHog holds only those five sends (read on 2026-12-13). So the four weeks befo
 | S10 | a native binary speeds up eligible Claude hooks | `claude_hook_commands` ([eligible commands](STORIES.md#s10-hook-ownership)) | 69 (P1, all commands) | ≤ 69: no new hook command before the port | > 75 (the baseline + 10%): hooks grow faster than the port, so port or drop the new ones first |
 | S10 | | `claude_hook_commands_native` (S10 also needs native = total and a median under 10 ms) | 0 (P1) | ≥ hook_total (all eligible commands) | < 35 (half the original baseline) when M6 ends: the port stalled, so profile one hook before porting more |
 | S11 | every skill in every agent removes "works in Claude only" surprises | `skills_missing_outside_claude` | 50 (P1) | ≤ 0 | > 10 after the sync change: the sync model is wrong, so fix it upstream |
-| S12 | Rulesync can render our rules, so our delegates can go | `sync_delegates_left` | 3 (P1) | ≤ 0 | > 3, or upstream declines: keep our renderer and file the gap |
+| S12 | writing rules and commands ourselves lets the wrappers go | `sync_delegates_left` | 2 (P1: the rules and commands wrappers) | ≤ 0 | > 0 after X07: a wrapper or renderer came back, so remove it |
 | S13 | stock macOS and Homebrew tools can replace our LaunchAgents | `launchagents_installed` | 46 (P1) | ≤ 41 (10% under the baseline) | > 46: a new job slipped in, so find its owner |
 | S14 | one Ollama owner ends port fights | `ollama_launchagents_ours` | 2 (P1) | ≤ 0 | > 1 after the Ollama app takes over, or the app fails to start models: keep one of ours, never two |
 | S15 | careerbrew without Python is easier to keep | `careerbrew_py_files` | 541 (P1) | ≤ 0 | > 540 (no drop) 4 weeks after the port starts: the port stalled, so keep Python for the stalled part |
 | S16 | a parity record keeps job search from losing features | `job_search_parity_pass` | 0 (P1) | ≥ 25: every feature in `data/job-search-features.txt` | < 25 when the switch is due, or any fail row: do not replace |
-| S17 | fixes upstream cost less than keeping them ourselves | `upstream_contributions_merged` | 0 (P1) | ≥ 4 (of 4) | < 4 with a PR open 6 weeks and no review: fall back and keep ours |
+| S17 | fixes upstream cost less than keeping them ourselves | `upstream_contributions_merged` | 0 (P1) | ≥ 2 (of 2: X08 and X14 are declined, decision D12) | < 2 with a PR open 6 weeks and no review: fall back and keep ours |
 | S18 | the replace list is real only when the old code is gone | `core_rows_old_path_left` | 13 (P1) | ≤ 0 | > 13: a done row went back to its old path, so reopen it in the story that owns it (S13–S17) |
 | S19 | plans in issues stay current; plan files go stale | `plan_files_in_repos` | 518 (P1) | ≤ 0 | > 518: new plan files still land in repos, so add a check that refuses them |
 | S19 | | `plan_issues` | 0 (P1) | ≥ 2 (1 per repo) | < 2 when the plan move ends: file the missing plan issue before deleting that repo's plan files |

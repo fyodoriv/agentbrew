@@ -20,8 +20,8 @@ import { expandHome } from "../utils.js";
 import { refreshCatalogTemplateRules } from "./catalog-template-rules.js";
 import { compressSkillsListing } from "./instructions-sync.js";
 import { describeMarkerPairing, indexOfMarkerAtLineStart } from "./marker-utils.js";
+import { nativeRules } from "./native-rules.js";
 import { getOrcaCodexHomes } from "./orca-codex-homes.js";
-import { renderRules } from "./rulesync-render.js";
 import { cleanupStaleAgentfileArtifacts, refreshAgentfileRuleHashesAfterRewrite } from "./stale-agentfile-artifacts.js";
 
 const START_MARKER = "<!-- agentbrew:start -->";
@@ -46,12 +46,12 @@ interface RulesTargetDiff {
 
 // ── Pure functions (no I/O, trivially testable) ─────────────────────────────
 
-/** One diff per target. `rendered` holds the agents with their own content
- *  (see `renderRules`); every other agent gets the shared rules as they are. */
+/** One diff per target. `headed` holds the agents with their own content
+ *  (see `nativeRules`); every other agent gets the shared rules as they are. */
 export function computeRulesDiff(
   mergedRules: string,
   targets: Array<{ agentName: string; existingContent: string | undefined; expandedPath?: string }>,
-  rendered?: ReadonlyMap<string, string>,
+  headed?: ReadonlyMap<string, string>,
 ): RulesTargetDiff[] {
   return targets.map((target) => {
     if (target.existingContent === undefined) {
@@ -66,7 +66,7 @@ export function computeRulesDiff(
       target.expandedPath ?? target.agentName,
     );
     if (unpaired !== undefined) return { agentName: target.agentName, action: "error" as const, error: unpaired };
-    const merged = rendered?.get(target.agentName) ?? mergedRules;
+    const merged = headed?.get(target.agentName) ?? mergedRules;
     const updated = replaceManagedSection(target.existingContent, merged);
     if (updated !== target.existingContent) {
       return { agentName: target.agentName, action: "updated" as const, newContent: updated };
@@ -255,10 +255,10 @@ function applyRuleDiffs(
 /** Select one available writer when multiple agents share a resolved rules path. */
 export function chooseRulesFileWriters<T extends { agentName: string; expandedPath: string }>(
   targets: T[],
-  rendered: ReadonlyMap<string, string>,
+  headed: ReadonlyMap<string, string>,
 ): T[] {
   const byResolved = new Map<string, T>();
-  const rank = (target: T): number => (rendered.has(target.agentName) ? 1 : 0);
+  const rank = (target: T): number => (headed.has(target.agentName) ? 1 : 0);
   for (const target of targets) {
     const expanded = target.expandedPath;
     let resolved = expanded;
@@ -379,10 +379,10 @@ function refreshRulesSafely(manifest: Manifest, dryRun: boolean): void {
 /** Carve-out: shared (entry-point orchestrator — runs the same diff/apply
  *  pipeline for every carve-out + the delegated bridge in one pass).
  *
- *  `deployRules` = shared rules + compressed skills listing: the renderer input
- *  and the content of every agent without its own.
+ *  `deployRules` = shared rules + compressed skills listing: the content of every
+ *  agent, under a heading for the agents in `nativeRules`.
  *
- *  One target list, one render call, one apply pass. */
+ *  One target list, one apply pass. */
 export async function syncRules(options?: SyncOptions, ctx?: Partial<Context>): Promise<void> {
   const { quiet, verbose, dryRun, log } = parseSyncOpts(options, ctx);
   const state = ctx?.state?.require({ quiet }) ?? requireState({ quiet });
@@ -410,13 +410,12 @@ export async function syncRules(options?: SyncOptions, ctx?: Partial<Context>): 
   // Never write rules for an agent the state marks not detected.
   const targets = getRulesFileTargets(state);
   const agentNames = targets.map((t) => t.agentName);
-  const { content: rendered, failure } = renderRules(agentNames, deployRules);
-  const targetInputs = chooseRulesFileWriters(targets, rendered).map(buildTargetInput);
+  const headed = nativeRules(agentNames, deployRules);
+  const targetInputs = chooseRulesFileWriters(targets, headed).map(buildTargetInput);
   // Plugin rules never go into global rules files: they are repo-scoped and
   // served per session by `agentbrew plugin rules` (#208 step 7).
-  const diffs = computeRulesDiff(deployRules, targetInputs, rendered);
+  const diffs = computeRulesDiff(deployRules, targetInputs, headed);
 
-  if (!quiet && failure) log.warn(`Rulesync did not confirm the rules (${failure}); wrote the native text.`);
   if (!quiet) logRulesHeader(log, dryRun);
 
   const sharedManifest = ctx?.manifest !== undefined;

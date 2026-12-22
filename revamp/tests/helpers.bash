@@ -80,7 +80,6 @@ PILOT_RESULTS="${REVAMP_PILOT_RESULTS:-$DATA_DIR/pilot-results.tsv}"
 read -r -a MAS_EXCLUDED_IDS <<<"${REVAMP_MAS_EXCLUDED_IDS:-497799835 310633997}"
 DEFAULTS_JSON="${REVAMP_DEFAULTS_JSON:-$DOTFILES/data/macos-defaults.json}"
 # Entry points the checks call. Each one is built by the milestone named in STORIES.md.
-RETAINED_RENDER="${REVAMP_RETAINED_RENDER:-agentbrew render-staging}"
 DOCTOR_CMD="${REVAMP_DOCTOR_CMD:-$DOTFILES/bin/dotfiles-doctor --module chezmoi --json}"
 DEFAULTS_REAPPLY="${REVAMP_DEFAULTS_REAPPLY:-$DOTFILES/bin/dotfiles-defaults-reapply}"
 # Folder tiles bin/setup-dock puts in the Dock today; X13 must keep them.
@@ -133,6 +132,9 @@ WORKERS="${REVAMP_WORKERS:-$HOME_DIR/.local/state/revamp/workers.tsv}"
 read -r -a WORKER_HOSTS <<<"${REVAMP_WORKER_HOSTS:-claude codex kimi}"
 # The four upstream contributions named in milestone M14.
 M14_CONTRIBUTIONS=(X07 X08 X14 X26)
+# The only rows whose upstream project's rules refuse our change (decision D12).
+# A code change, not a data edit, is needed to add one.
+DECLINABLE_CONTRIBUTIONS=(X08 X14)
 # M12 keeps our own path once an upstream PR has been open for six weeks:
 # from then on the row's fallback decides it, as for a declined PR (#1683).
 UPSTREAM_DEADLINE_DAYS=42
@@ -198,6 +200,29 @@ contribution_meta() { # id -> "repo<TAB>feature regex<TAB>path regex", or nothin
   awk -F'\t' -v id="$1" 'NR > 1 && $1 == id { print $2 "\t" $3 "\t" $4; exit }' "$CONTRIBUTIONS"
 }
 
+# declined_state id. A `declined` row is read as a CLOSED PR only with proof:
+# the row is in DECLINABLE_CONTRIBUTIONS, its declined_rule links the expected
+# upstream repo's rule at a fixed commit, and declined_decision names an owner
+# row in decisions.tsv whose answer starts with "declined" and names the row.
+# Prints CLOSED, or a reason with 1 (not proven) or 2 (cannot read).
+declined_state() {
+  local id="$1" want rule decision
+  [[ " ${DECLINABLE_CONTRIBUTIONS[*]} " == *" $id "* ]] \
+    || { echo "$id cannot be declined: only ${DECLINABLE_CONTRIBUTIONS[*]} can"; return 1; }
+  [ -r "$CONTRIBUTIONS" ] && [ -r "$DECISIONS" ] \
+    || { echo "$id: cannot read $CONTRIBUTIONS or $DECISIONS"; return 2; }
+  # "-" stands for an empty cell: read would merge two tabs into one.
+  IFS=$'\t' read -r want rule decision < <(awk -F'\t' -v id="$id" \
+    'NR > 1 && $1 == id { print $2 "\t" ($5 == "" ? "-" : $5) "\t" ($6 == "" ? "-" : $6); exit }' "$CONTRIBUTIONS")
+  [[ -n "$want" && "$rule" == "https://github.com/$want/blob/"* && "${rule#"https://github.com/$want/blob/"}" =~ ^[0-9a-f]{40}/. ]] \
+    || { echo "$id: declined with no link to the upstream rule at a fixed commit in $CONTRIBUTIONS"; return 1; }
+  awk -F'\t' -v d="$decision" -v id="$id" \
+    'NR > 1 && $1 == d && $2 ~ /^declined/ && $2 ~ ("(^|[^A-Za-z0-9])" id "([^A-Za-z0-9]|$)") && $3 ~ /^owner / { ok = 1 }
+     END { exit !ok }' "$DECISIONS" \
+    || { echo "$id: declined with no owner decision ($decision) in $DECISIONS"; return 1; }
+  echo CLOSED
+}
+
 # contribution_state id url. Prints MERGED, CLOSED, PENDING, or for an open PR
 # "OPEN <deadline>" before the six-week fallback deadline and "OVERDUE <deadline>"
 # from it on (deadline = the PR's createdAt + UPSTREAM_DEADLINE_DAYS), and returns 0.
@@ -208,8 +233,9 @@ contribution_meta() { # id -> "repo<TAB>feature regex<TAB>path regex", or nothin
 contribution_state() {
   local id="$1" url="$2" meta want feature paths repo out state n due
   [ "$url" = pending ] && { echo PENDING; return 0; }
+  [ "$url" = declined ] && { declined_state "$id"; return; }
   [[ "$url" =~ ^https://github\.com/([^/]+/[^/]+)/pull/[0-9]+$ ]] \
-    || { echo "upstream_pr is neither pending nor a PR link: $url"; return 2; }
+    || { echo "upstream_pr is not pending, declined or a PR link: $url"; return 2; }
   repo="${BASH_REMATCH[1]}"
   meta="$(contribution_meta "$id")"
   [ -n "$meta" ] || { echo "$id has no expected upstream repo in $CONTRIBUTIONS"; return 2; }
@@ -488,7 +514,10 @@ launchd_live_args() {
 }
 
 plist_args() { # plist -> ProgramArguments as one JSON array, or nothing
-  plutil -extract ProgramArguments json -o - "$1" 2>/dev/null | jq -c . 2>/dev/null
+  local out
+  # A failed plutil may print its error to stdout (macOS 15), so never pipe it to jq.
+  out="$(plutil -extract ProgramArguments json -o - "$1" 2>/dev/null)" || return 0
+  jq -c . 2>/dev/null <<<"$out"
 }
 
 # A label-map arguments cell -> one JSON array. A cell that starts with "[" is a JSON
@@ -687,41 +716,13 @@ check_issue_body_lint() {
   done
 }
 
-# -- X07: Rulesync renders a rule and a command into staging; hand edits stay.
-render_fixture() { # dir marker -> a project with one rule and one command, and a hand-edited home file
-  mkdir -p "$1/proj/.rulesync/rules" "$1/proj/.rulesync/commands" "$1/home/.claude"
-  printf -- '---\nroot: true\ntargets: ["*"]\n---\nrule-%s\n' "$2" >"$1/proj/.rulesync/rules/overview.md"
-  printf -- '---\ntargets: ["*"]\ndescription: fixture\n---\ncommand-%s\n' "$2" >"$1/proj/.rulesync/commands/revamp-fixture.md"
-  printf 'hand edit\n' >"$1/home/.claude/CLAUDE.md"; cp "$1/home/.claude/CLAUDE.md" "$1/hand-before"
-}
-
-rendered_ok() { # dir where marker
-  grep -rqs --exclude-dir=.rulesync "rule-$3" "$2" || { red "the renderer wrote no rule"; return; }
-  grep -rqs --exclude-dir=.rulesync "command-$3" "$2" || { red "the renderer wrote no command"; return; }
-  cmp -s "$1/hand-before" "$1/home/.claude/CLAUDE.md" || { red "the renderer changed a hand-edited file outside staging"; return; }
-}
-
-check_rulesync_render() {
-  command -v rulesync >/dev/null 2>&1 || { red "rulesync is not installed"; return; }
-  local t m
-  t="$(scratch)" || return; m="$RANDOM$RANDOM"; render_fixture "$t" "$m"
-  (cd "$t/proj" && HOME="$t/home" rulesync generate --targets claudecode --features rules,commands >/dev/null 2>&1) \
-    || { red "rulesync generate failed on a one-rule, one-command fixture"; return; }
-  rendered_ok "$t" "$t/proj" "$m"
-}
-
-# X07 fallback: our own delegates stay tracked and still render both kinds.
-check_retained_renderer() {
-  local f t m rc
-  for f in src/sync/rules-delegate.ts src/sync/commands-delegate.ts; do
-    tracked "$AGENTBREW" "$f"; rc=$?
-    case "$rc" in 0) ;; 1) red "the kept renderer is gone: $f"; return ;; *) incomplete "cannot read the agentbrew file list"; return ;; esac
-  done
-  t="$(scratch)" || return; m="$RANDOM$RANDOM"; render_fixture "$t" "$m"
-  # shellcheck disable=SC2086  # the entry point may carry arguments
-  (cd "$t/proj" && HOME="$t/home" $RETAINED_RENDER "$t/proj" "$t/stage" >/dev/null 2>&1) \
-    || { red "the kept renderer ($RETAINED_RENDER) failed on the fixture"; return; }
-  rendered_ok "$t" "$t/stage" "$m"
+# -- X07: agentbrew writes rules and commands itself; a tracked test holds the exact text.
+check_own_writer() {
+  local rc
+  gone "$AGENTBREW" src/sync/rulesync-render.ts || return
+  gone "$AGENTBREW" src/sync/commands-delegate.ts || return
+  tracked "$AGENTBREW" src/sync/native-text.test.ts; rc=$?
+  case "$rc" in 0) ;; 1) red "no test holds the recorded rules and commands text" ;; *) incomplete "cannot read the agentbrew file list" ;; esac
 }
 
 # -- X08: LaunchAgent handover. data/launchd-label-map.tsv:
@@ -2161,7 +2162,7 @@ story_S16() {
 
 # Every row that needs an upstream change: landed (MERGED in the expected repo
 # and naming the feature, then the row's own check passes), or declined
-# (CLOSED) or open past the six-week deadline, with a working fallback.
+# (CLOSED, or a proven `declined`) or open past the six-week deadline, with a working fallback.
 # Pending PRs and open PRs before the deadline are red.
 story_S17() {
   manifest_ok || return

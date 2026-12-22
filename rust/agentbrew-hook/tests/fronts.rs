@@ -317,6 +317,8 @@ fn a_command_a_hook_may_stop_reaches_its_script() {
                 "gh --repo o/r pr edit 5 --body y",
                 "gh --repo=o/r pr create --body x",
                 "gh pr -R o/r create --body x",
+                "timeout 60 gh pr create --body-file body.md",
+                "env X=1 gh pr edit 5 -F body.md",
             ],
         ),
         ("gh-pr-body-attribution", &["gh issue comment 5 --body x", "gh pr comment 5 --body x"]),

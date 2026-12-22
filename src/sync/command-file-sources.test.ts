@@ -9,7 +9,6 @@ import { getAllSourceCommands, syncCommands } from "./command-sync.js";
 import { commandNameClashes } from "./name-clashes.js";
 
 vi.mock("./builtin-commands.js", () => ({ builtinCommandsDir: () => undefined, builtinCommandNames: () => [] }));
-vi.mock("./rulesync-render.js", () => ({ renderCommands: vi.fn(() => ({ content: new Map() })) }));
 
 function fixture() {
   const dir = mkdtempSync(join(homedir(), "selected-command-"));

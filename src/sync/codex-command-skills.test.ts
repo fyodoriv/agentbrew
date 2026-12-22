@@ -25,7 +25,6 @@ import {
 import { syncCommands } from "./command-sync.js";
 
 vi.mock("./builtin-commands.js", () => ({ builtinCommandsDir: () => undefined, builtinCommandNames: () => [] }));
-vi.mock("./rulesync-render.js", () => ({ renderCommands: vi.fn(() => ({ content: new Map() })) }));
 
 describe("native Codex command skills", () => {
   it("makes a winning source command available as an explicit native skill", async () => {

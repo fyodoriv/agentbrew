@@ -60,10 +60,6 @@ vi.mock("./sync/rules-sync.js", async (importOriginal) => {
   };
 });
 
-vi.mock("./sync/rulesync-render.js", () => ({
-  nativeRules: vi.fn(() => new Map()),
-}));
-
 vi.mock("./sync/command-sync.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./sync/command-sync.js")>()),
   getAllSourceCommands: vi.fn(() => []),

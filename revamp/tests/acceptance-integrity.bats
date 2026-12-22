@@ -406,14 +406,10 @@ done
 EOF
 }
 
-# agentbrew: render-staging (the kept X07 renderer) and memory doctor.
-stub_agentbrew() { # render mode: good | fail | rule-only
-  echo "$1" >"$T/agentbrew-mode"
+# agentbrew: memory doctor.
+stub_agentbrew() {
   stub agentbrew <<'EOF'
 case "$1" in
-  render-staging) m="$(cat "$FIX/agentbrew-mode")"; [ "$m" != fail ] || exit 1
-    mkdir -p "$3/.claude/commands"; sed -n 5p "$2/.rulesync/rules/overview.md" >"$3/CLAUDE.md"
-    [ "$m" = rule-only ] || sed -n 5p "$2/.rulesync/commands/revamp-fixture.md" >"$3/.claude/commands/revamp-fixture.md" ;;
   memory) [ -z "$MEMDOC_FAIL" ] ;;
   *) exit 1 ;;
 esac
@@ -1082,9 +1078,13 @@ line(path, {"type": "event_msg", "timestamp": at("2026-11-23", "09:20").isoforma
   jq -e '.prompts_since == 1794268800' "$meta"
   # Chats that start inside the overlap weeks: no ratio, no number for that week.
   rm -rf "$T/home/.local/state/revamp"
+  # The fixture just wrote the chats, so date them: left at the real clock, every
+  # week would read as deleted once that clock passes the fixture weeks.
+  TZ=UTC find "$T/home/.claude/projects" -name '*.jsonl' -exec touch -t 202611240000 {} +
   owner_time snapshot
   run owner_weeks
-  [ "$output" = '{"2026-11-09":[null,null],"2026-11-16":[null,null],"2026-11-23":[null,null],"2026-11-30":[80,"measured"]}' ]
+  [ "$output" = '{"2026-11-09":[null,null],"2026-11-16":[null,null],"2026-11-23":[null,null],"2026-11-30":[80,"measured"]}' ] \
+    || { echo "weeks: $output"; false; }
 }
 
 @test "owner-time: a second snapshot waits for the file lock" {
@@ -1237,7 +1237,9 @@ sync_time_rows() { # kind minutes: one row a week for those 8 weeks
   local d
   for d in 2026-10-13 2026-10-20 2026-10-27 2026-11-03 2026-11-10 2026-11-17 2026-11-24 2026-12-01; do printf '%s\t%s\t%s\n' "$d" "$1" "$2"; done
 }
-sync_time_receipt() { { printf 'date\tkind\tminutes\n'; cat; } >"$T/sync-time.tsv"; export REVAMP_SYNC_ENGINE_TIME="$T/sync-time.tsv"; }
+# Most callers pipe rows in, so this runs in a subshell and cannot export: each
+# test that uses it sets REVAMP_SYNC_ENGINE_TIME="$T/sync-time.tsv" itself.
+sync_time_receipt() { { printf 'date\tkind\tminutes\n'; cat; } >"$T/sync-time.tsv"; }
 
 @test "upkeep-report sync engine: only non-bot upkeep commits on the sync paths count, and gross counts each once (#1631)" {
   upkeep_repos
@@ -1270,7 +1272,7 @@ sync_time_receipt() { { printf 'date\tkind\tminutes\n'; cat; } >"$T/sync-time.ts
 
 @test "upkeep-report sync engine: the verdict is success under 15, pivot over 45, else hold (#1631)" {
   upkeep_repos
-  export PATH="$PATH:$REAL_DIR/bin" REVAMP_TODAY=2026-12-07
+  export PATH="$PATH:$REAL_DIR/bin" REVAMP_TODAY=2026-12-07 REVAMP_SYNC_ENGINE_TIME="$T/sync-time.tsv"
   for case in "14.5:success" "15:hold" "45:hold" "45.5:pivot"; do
     { sync_time_rows sync_engine "${case%%:*}"; sync_time_rows apm_watch 10; } | sync_time_receipt
     run upkeep-report --json
@@ -1283,7 +1285,7 @@ sync_time_receipt() { { printf 'date\tkind\tminutes\n'; cat; } >"$T/sync-time.ts
 
 @test "upkeep-report sync engine: one missing week, or a week before the rule change, keeps the verdict incomplete (#1631)" {
   upkeep_repos
-  export PATH="$PATH:$REAL_DIR/bin" REVAMP_TODAY=2026-12-07
+  export PATH="$PATH:$REAL_DIR/bin" REVAMP_TODAY=2026-12-07 REVAMP_SYNC_ENGINE_TIME="$T/sync-time.tsv"
   # The first row is in week 2 of the window: week 1 is before the log starts, so null.
   sync_time_rows sync_engine 5 | tail -n +2 | sync_time_receipt
   run upkeep-report --json
@@ -1297,7 +1299,7 @@ sync_time_receipt() { { printf 'date\tkind\tminutes\n'; cat; } >"$T/sync-time.ts
 
 @test "upkeep-report sync engine: a missing week inside the 8 is null, never 0, and the reason names it (#1631)" {
   upkeep_repos
-  export PATH="$PATH:$REAL_DIR/bin" REVAMP_TODAY=2026-12-07
+  export PATH="$PATH:$REAL_DIR/bin" REVAMP_TODAY=2026-12-07 REVAMP_SYNC_ENGINE_TIME="$T/sync-time.tsv"
   # Week 4 (2026-11-02) has no row; the weeks before and after it do.
   sync_time_rows sync_engine 5 | grep -v '^2026-11-03' | sync_time_receipt
   run upkeep-report --json
@@ -1328,7 +1330,7 @@ sync_time_receipt() { { printf 'date\tkind\tminutes\n'; cat; } >"$T/sync-time.ts
 
 @test "upkeep-report sync engine: the table names the verdict and the minutes (#1631)" {
   upkeep_repos
-  export PATH="$PATH:$REAL_DIR/bin" REVAMP_TODAY=2026-12-07
+  export PATH="$PATH:$REAL_DIR/bin" REVAMP_TODAY=2026-12-07 REVAMP_SYNC_ENGINE_TIME="$T/sync-time.tsv"
   { sync_time_rows sync_engine 10; sync_time_rows apm_watch 20; } | sync_time_receipt
   run upkeep-report
   [ "$status" -eq 0 ]
@@ -2123,19 +2125,8 @@ skills_fixture() {
 
 # --------------------------------------------- S12 replacement behavior (X07)
 
-rulesync_stub() { # mode: good | fail | empty | clobber | rule-only
-  echo "$1" >"$T/rulesync-mode"
-  stub rulesync <<'EOF'
-m="$(cat "$FIX/rulesync-mode")"
-case "$m" in
-  fail) exit 42 ;;
-  empty) exit 0 ;;
-  clobber) echo overwritten >"$HOME/.claude/CLAUDE.md" ;;
-esac
-sed -n '5p' .rulesync/rules/overview.md >CLAUDE.md
-[ "$m" = rule-only ] && exit 0
-mkdir -p .claude/commands; sed -n '5p' .rulesync/commands/revamp-fixture.md >.claude/commands/revamp-fixture.md
-EOF
+own_writer() { # the test that holds the recorded rules and commands text
+  commit_files "$T/apps/tooling/agentbrew" src/sync/native-text.test.ts
 }
 
 x07_merged() {
@@ -2143,32 +2134,31 @@ x07_merged() {
   echo "https://github.com/dyoshikawa/rulesync/pull/9 MERGED feat: --strict flag fails on a skipped target" >"$T/pr-states"; stub_gh
 }
 
-@test "S12 replacement behavior: Rulesync renders into staging and keeps the hand edit" {
-  x07_merged; rulesync_stub good
+@test "S12 replacement behavior: our own writer with its recorded-output test passes" {
+  x07_merged; own_writer
   run story_S12
   [ "$status" -eq 0 ]
 }
 
-@test "S12 replacement behavior: a renderer that always fails is red even with the delegates gone" {
-  x07_merged; rulesync_stub fail
+@test "S12 replacement behavior: no recorded-output test is red even with the wrappers gone" {
+  x07_merged
   run story_S12
-  [ "$status" -eq 1 ]
+  [ "$status" -eq 1 ]; [[ "$output" == *"recorded rules and commands"* ]]
 }
 
-@test "S12 replacement behavior: a renderer that writes nothing is red" {
-  x07_merged; rulesync_stub empty
-  run story_S12
-  [ "$status" -eq 1 ]
+@test "S12 replacement behavior: a tracked renderer or commands wrapper is red" {
+  x07_merged; own_writer
+  for f in rulesync-render.ts commands-delegate.ts; do
+    commit_files "$T/apps/tooling/agentbrew" "src/sync/$f"
+    run story_S12
+    [ "$status" -eq 1 ]; [[ "$output" == *"$f is still tracked"* ]]
+    git -C "$T/apps/tooling/agentbrew" rm -q "src/sync/$f"
+    git -C "$T/apps/tooling/agentbrew" commit -qm "rm $f"
+  done
 }
 
-@test "S12 replacement behavior: a renderer that overwrites a hand edit is red" {
-  x07_merged; rulesync_stub clobber
-  run story_S12
-  [ "$status" -eq 1 ]; [[ "$output" == *"hand-edited"* ]]
-}
-
-@test "S12 replacement behavior: a tracked delegate keeps X07 red" {
-  x07_merged; rulesync_stub good; commit_files "$T/apps/tooling/agentbrew" src/sync/rules-delegate.ts
+@test "S12 replacement behavior: a tracked rules wrapper keeps X07 red" {
+  x07_merged; own_writer; commit_files "$T/apps/tooling/agentbrew" src/sync/rules-delegate.ts
   run story_S12
   [ "$status" -eq 1 ]
 }
@@ -2994,7 +2984,7 @@ four_prs() { # state for X07 X08 X14 X26, each in its expected upstream repo and
 }
 
 contrib_good() { # the behavior each of the four contributions was for works
-  mac_good; rulesync_stub good; stub_agentbrew good; mms_fixture good
+  mac_good; own_writer; stub_agentbrew; mms_fixture good
 }
 
 @test "S17 contribution lifecycle: the real replace list tracks all four M14 contributions" {
@@ -3013,7 +3003,7 @@ contrib_good() { # the behavior each of the four contributions was for works
 }
 
 @test "S17 contribution outcome: closed unmerged with a failing fallback is red" {
-  stub_agentbrew fail; mms_fixture broken-import; four_prs CLOSED CLOSED CLOSED CLOSED
+  mms_fixture broken-import; four_prs CLOSED CLOSED CLOSED CLOSED
   run story_S17
   [ "$status" -eq 1 ]; [[ "$output" == *"declined and fallback fails"* ]]
 }
@@ -3047,9 +3037,9 @@ x07_open() { # createdAt of an open X07 PR in the expected upstream repo
   echo "$R7 $1" >"$T/pr-created"; stub_gh
 }
 
-x07_fallback() { # mode for the kept renderer: good | fail; the delegates stay tracked
-  commit_files "$T/apps/tooling/agentbrew" src/sync/rules-delegate.ts src/sync/commands-delegate.ts
-  stub_agentbrew "$1"
+x07_fallback() { # good: the recorded-output test is tracked; fail: the renderer came back
+  own_writer
+  [ "$1" = good ] || commit_files "$T/apps/tooling/agentbrew" src/sync/rulesync-render.ts
 }
 
 @test "upstream fallback deadline: an open PR younger than six weeks waits, even with a working fallback" {
@@ -3096,7 +3086,7 @@ x07_fallback() { # mode for the kept renderer: good | fail; the delegates stay t
   [ "$status" -eq 0 ]; [[ "$output" == *"kept our own path"* ]]
   run story_S17
   [ "$status" -eq 0 ]
-  stub_agentbrew fail
+  commit_files "$T/apps/tooling/agentbrew" src/sync/rulesync-render.ts
   run story_S12
   [ "$status" -eq 1 ]
   run story_S17
@@ -3132,6 +3122,7 @@ x07_fallback() { # mode for the kept renderer: good | fail; the delegates stay t
 }
 
 @test "S18 false success: X26 with no upstream PR is red" {
+  set_upstream X26=pending
   run row_eval X26
   [ "$status" -eq 1 ]; [[ "$output" == *"not filed"* ]]
 }
@@ -3337,6 +3328,60 @@ run_receipt() { # tsv: the receipt run.sh writes for it
   [ "$status" -ne 0 ]
 }
 
+# ------------------------------------------- declined upstream (decision D12)
+
+declined_x14() { # [mas_script mode]: X14 declined as the real data has it
+  mac_good; set_upstream X14=declined; mas_script "${1:-working}"
+}
+
+@test "declined upstream: the real X08 and X14 rows are proven and pass by their fallbacks" {
+  mac_good; mas_script working
+  commit_files "$T/apps/tooling/dotfiles" bin/dotfiles-reload-launchagents
+  chmod +x "$T/apps/tooling/dotfiles/bin/dotfiles-reload-launchagents"
+  # X08's fallback reads the old jobs: loaded as before M7, the disabled one still off.
+  plist_job "$T/home/Library/LaunchAgents/com.dotfiles.pmset-drift-watch.plist" com.dotfiles.pmset-drift-watch \
+    /Library/Preferences/com.apple.PowerManagement.plist /bin/bash "$T/home/bin/drift-watch"
+  load_job com.dotfiles.pmset-drift-watch /bin/bash "$T/home/bin/drift-watch"
+  printf '\t"com.dotfiles.mcp-memory" => disabled\n' >>"$T/launchd/disabled"
+  cp "$REAL_DIR/replacements.tsv" "$REVAMP_MANIFEST"
+  for id in X08 X14; do
+    run row_eval "$id"
+    [ "$status" -eq 0 ] || { echo "$output"; false; }
+    [[ "$output" == *"done by fallback (upstream declined)"* ]]
+  done
+}
+
+@test "declined upstream: a broken fallback stays red" {
+  declined_x14 comment
+  run row_eval X14
+  [ "$status" -eq 1 ]; [[ "$output" == *"upstream declined; fallback"* ]]
+}
+
+@test "declined upstream: a row with no link to the project's rule is red" {
+  declined_x14
+  awk -F'\t' -v OFS='\t' '$1 == "X14" { $5 = "-" } { print }' "$REAL_DIR/data/contributions.tsv" >"$T/c.tsv"
+  CONTRIBUTIONS="$T/c.tsv"
+  run row_eval X14
+  [ "$status" -eq 1 ]; [[ "$output" == *"no link to the upstream rule"* ]]
+}
+
+@test "declined upstream: a row with no owner decision is red" {
+  declined_x14
+  grep -v $'^D12\t' "$REAL_DIR/decisions.tsv" >"$REVAMP_DECISIONS"
+  run row_eval X14
+  [ "$status" -eq 1 ]; [[ "$output" == *"no owner decision"* ]]
+}
+
+@test "declined upstream: another row cannot be declined, even with a link and a decision" {
+  contrib_good; set_upstream X26=declined
+  awk -F'\t' -v OFS='\t' '$1 == "X26" { $5 = "https://github.com/doobidoo/mcp-memory-service/blob/0123456789012345678901234567890123456789/CONTRIBUTING.md"; $6 = "D12" } { print }' \
+    "$REAL_DIR/data/contributions.tsv" >"$T/c.tsv"
+  CONTRIBUTIONS="$T/c.tsv"
+  printf 'id\tanswer\tsource\tdue\ttrigger\nD12\tdeclined: X26\towner 2026-12-22\t-\t-\n' >"$REVAMP_DECISIONS"
+  run row_eval X26
+  [ "$status" -eq 1 ]; [[ "$output" == *"cannot be declined"* ]]
+}
+
 # ===================================================== round 3: judge filters
 # Each test name starts with the filter a judge asked for. A second filter in
 # brackets selects the same test from the other judge's list.
@@ -3392,9 +3437,9 @@ run_receipt() { # tsv: the receipt run.sh writes for it
 }
 
 @test "strict contribution: the real identity data has a feature and a changed-path regex per M14 row" {
-  [ "$(head -1 "$REAL_DIR/data/contributions.tsv")" = $'id\tupstream_repo\tfeature_regex\tpath_regex' ]
+  [ "$(head -1 "$REAL_DIR/data/contributions.tsv")" = $'id\tupstream_repo\tfeature_regex\tpath_regex\tdeclined_rule\tdeclined_decision' ]
   for id in X07 X08 X14 X26; do
-    awk -F'\t' -v id="$id" '$1 == id && NF == 4 && $3 != "" && $4 != "" { ok = 1 } END { exit !ok }' "$REAL_DIR/data/contributions.tsv"
+    awk -F'\t' -v id="$id" '$1 == id && NF == 6 && $3 != "" && $4 != "" { ok = 1 } END { exit !ok }' "$REAL_DIR/data/contributions.tsv"
   done
   cut -f1-3 "$REAL_DIR/data/contributions.tsv" >"$T/contributions.tsv"
   REVAMP_CONTRIBUTIONS="$T/contributions.tsv"; source "$REAL_DIR/tests/helpers.bash"
@@ -3429,27 +3474,20 @@ run_receipt() { # tsv: the receipt run.sh writes for it
 
 # --------------------------------------------------- retirement behavior
 
-@test "retirement behavior: a kept renderer that fails is red" {
-  four_prs CLOSED MERGED MERGED MERGED; stub_agentbrew fail
-  commit_files "$T/apps/tooling/agentbrew" src/sync/rules-delegate.ts src/sync/commands-delegate.ts
-  set_upstream X07=$R7
-  { head -1 "$REVAMP_MANIFEST"; grep $'^X07\t' "$REVAMP_MANIFEST" | awk -F'\t' -v OFS='\t' '{ $4 = "-"; print }'; } >"$T/m" && mv "$T/m" "$REVAMP_MANIFEST"
+@test "retirement behavior: a renderer that came back fails the X07 fallback" {
+  four_prs CLOSED MERGED MERGED MERGED; x07_fallback fail; set_upstream X07=$R7
   run row_eval X07
-  [ "$status" -eq 1 ]; [[ "$output" == *"kept renderer"* ]]
+  [ "$status" -eq 1 ]; [[ "$output" == *"still tracked"* ]]
 }
 
-@test "retirement behavior: a kept renderer that writes only the rule is red" {
-  four_prs CLOSED MERGED MERGED MERGED; stub_agentbrew rule-only
-  commit_files "$T/apps/tooling/agentbrew" src/sync/rules-delegate.ts src/sync/commands-delegate.ts
-  { head -1 "$REVAMP_MANIFEST"; grep $'^X07\t' "$REVAMP_MANIFEST" | awk -F'\t' -v OFS='\t' '{ $4 = "-"; print }'; } >"$T/m" && mv "$T/m" "$REVAMP_MANIFEST"
+@test "retirement behavior: our own writer with no recorded-output test fails the X07 fallback" {
+  four_prs CLOSED MERGED MERGED MERGED; set_upstream X07=$R7
   run row_eval X07
-  [ "$status" -eq 1 ]; [[ "$output" == *"no command"* ]]
+  [ "$status" -eq 1 ]; [[ "$output" == *"recorded rules and commands"* ]]
 }
 
-@test "retirement behavior: a working kept renderer is done by fallback" {
-  four_prs CLOSED MERGED MERGED MERGED; stub_agentbrew good
-  commit_files "$T/apps/tooling/agentbrew" src/sync/rules-delegate.ts src/sync/commands-delegate.ts
-  { head -1 "$REVAMP_MANIFEST"; grep $'^X07\t' "$REVAMP_MANIFEST" | awk -F'\t' -v OFS='\t' '{ $4 = "-"; print }'; } >"$T/m" && mv "$T/m" "$REVAMP_MANIFEST"
+@test "retirement behavior: our own writer with its test is done by fallback" {
+  four_prs CLOSED MERGED MERGED MERGED; x07_fallback good; set_upstream X07=$R7
   run row_eval X07
   [ "$status" -eq 0 ]; [[ "$output" == *"done by fallback"* ]]
 }
@@ -4300,14 +4338,14 @@ EOF
   [ "$status" -eq 1 ]; [[ "$output" == *"no issue labelled plan"* ]]
 }
 
-@test "provenance: story behavior: S12 with a renderer that writes the rule but no command is red" {
-  x07_merged; rulesync_stub rule-only
+@test "provenance: story behavior: S12 with no recorded-output test is red" {
+  x07_merged
   run story_S12
-  [ "$status" -eq 1 ]; [[ "$output" == *"no command"* ]]
+  [ "$status" -eq 1 ]; [[ "$output" == *"recorded rules and commands"* ]]
 }
 
-@test "provenance: story behavior: S12 with a rule and a command rendered passes" {
-  x07_merged; rulesync_stub good
+@test "provenance: story behavior: S12 with the recorded-output test tracked passes" {
+  x07_merged; own_writer
   run story_S12
   [ "$status" -eq 0 ]
 }
@@ -5158,7 +5196,7 @@ case " $* " in
   *) echo '[]' ;;
 esac
 SH
-  local row='upstream_contributions_merged|S17|prs|up|4|4'
+  local row='upstream_contributions_merged|S17|prs|up|2|2'
   REVAMP_GAUGES="$row" run_metrics --dry-run
   [ "$status" -eq 0 ]
   gauge upstream_contributions_merged | jq -e '.readable == true and .value == 1' \

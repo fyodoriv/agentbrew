@@ -311,6 +311,45 @@ Each measurable goal has a goal, a pivot, and an exact command in
 - Codebase shrinks over time as upstream tools improve
 - New contributor adds a catalog entry in under 10 minutes
 
+## What comes next
+
+People can only trust AI output that is measured. Work runs in this order.
+
+### The floor, always first
+
+| Must hold | Check | State (2026-12-22) |
+|---|---|---|
+| Checks on `main` are green, nightly macOS included | `gh run list --branch main --workflow "macOS nightly" --limit 3` | Red: the last three nightly runs failed. |
+| The privacy gate fails closed | `gh issue view 2560 --json state` | Open: the test passes when it cannot read its pattern. |
+| A sync changes no file you wrote | `npm run docs:proof`, value `user_files_changed` | Not measured. |
+| Each user story fails in 20% of runs or less | `bash scripts/metrics.sh`, row `story_fail_rate` | Over for US03, US18, US25 and US29 on one machine. An exit 1 for drift counts as a failure. |
+| The source shrinks | `bash scripts/metrics.sh`, row `source_lines` | 70,668 lines. The 20,000 goal for 2027-01-01 will be missed. |
+
+First deletions: the `storybook-screenshot` command (no user story), the plugin
+lifecycle observation code (after its open tasks close), and documentation
+scanners that live under `src/`. These close only a small part of the gap. The
+quarterly review must decide on larger areas, starting with shared memory
+management, which is outside [the essential core](#the-essential-core).
+
+### The AI quality track, next in line
+
+Do the built-in skills help, and does a change make them worse? When the floor
+holds, this track comes before every other improvement.
+
+- **Number:** pass rate on written eval cases with a skill, minus without it, in points.
+- **Baseline:** not measured. Eval cases are checked for form, not run for a score.
+- **Target, by 2027-06-30:** 60 cases scored; the grader agrees with a person at
+  85% or more; no skill change lands with a lower score unnoticed.
+- **Stop:** agreement under 75% after one rubric rewrite, or three runs that
+  differ by more than 10 points. Then publish no score.
+- **Size:** wrap an existing eval tool. No new visible command and no new subsystem.
+
+### What stops
+
+Until the floor holds and the track has a first score: new agents, new catalog
+entries made only to widen coverage, more eval cases that nothing runs, and
+harness or hook work that fixes no failure a user met.
+
 ## Kill criteria
 
 If any trigger fires, open a keep-or-kill review in the next quarterly

@@ -120,6 +120,7 @@ jobs:
       - name: Build with the tag's version
         if: steps.plan.outputs.release == 'true'
         env:
+          AGENTBREW_BUILD_RELEASE: "1"
           VERSION: ${{ steps.plan.outputs.version }}
         run: |
           npm ci

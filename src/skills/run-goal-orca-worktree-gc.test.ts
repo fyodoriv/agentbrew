@@ -48,11 +48,13 @@ const caller = join(scratch, "caller");
 const openFile = join(scratch, "open.json");
 const allFile = join(scratch, "all.json");
 const orcaLog = join(scratch, "orca.log");
+const orcaWorktreeFile = join(scratch, "orca-worktrees.json");
 const workspaceRoot = join(scratch, "workspaces");
 const processRows = join(scratch, "processes");
 const processCwds = join(scratch, "cwds");
 const uvCalls = join(scratch, "uv.log");
 const worktrees = new Set<string>();
+const orcaWorktrees = new Map<string, Record<string, unknown>>();
 
 /** A branch worktree: `commit` adds a commit (dated `commit`), `push` publishes it. */
 function worktree(name: string, opts: { commit?: string; push?: boolean; workspace?: boolean } = {}) {
@@ -92,6 +94,8 @@ function prs(open: Pr[], closed: Pr[] = []) {
 }
 
 function run(args: string[], env: Record<string, string> = {}, cwd = caller) {
+  const rows = [...orcaWorktrees].map(([path, record]) => ({ path, ...record }));
+  writeFileSync(orcaWorktreeFile, JSON.stringify({ ok: true, result: { worktrees: rows, truncated: false } }));
   return spawnSync("bash", [script, "--repo", repo, "--log", join(scratch, "gc.log"), ...args], {
     cwd,
     encoding: "utf-8",
@@ -100,7 +104,7 @@ function run(args: string[], env: Record<string, string> = {}, cwd = caller) {
       ...cleanEnv,
       PATH: `${bin}:${process.env.PATH}`,
       HEAVY_RUN_DIR: join(scratch, "heavy-run"),
-      ORCA_CLI_COMMAND: "",
+      ORCA_CLI_COMMAND: join(bin, "orca"),
       ORCA_WORKSPACES_ROOT: workspaceRoot,
       XDG_STATE_HOME: join(scratch, "state"),
       ...env,
@@ -139,6 +143,7 @@ esac
 echo "$*" >> "${orcaLog}"
 case "$1 $2" in
   "agent list") cat "$FAKE_ORCA_AGENTS" ;;
+  "worktree list") cat "${orcaWorktreeFile}" ;;
   "worktree rm")
     cat >/dev/null
     git -C "${repo}" worktree remove --force "\${4#path:}" ;;
@@ -150,12 +155,22 @@ esac
 
   const probes = {
     "heavy-run": `[ -z "$FAKE_QUEUE_FAIL" ] || exit 1
+if [ -n "$FAKE_QUEUE_CHANGE" ]; then
+  n=0
+  [ ! -f "$FAKE_QUEUE_CHANGE" ] || read -r n < "$FAKE_QUEUE_CHANGE"
+  n=$((n + 1))
+  echo "$n" > "$FAKE_QUEUE_CHANGE"
+  if [ "$n" -ge 3 ]; then
+    echo "busy: 1/2 slots"
+    echo "slot 1: cwd=$FAKE_QUEUE_PATH cmd=fixture"
+    exit 0
+  fi
+fi
 printf '%s\n' "\${FAKE_QUEUE:-free: 0/2 slots busy}"`,
-    lsof: `[ -z "$FAKE_PROCESS_FAIL" ] || exit 1
-case " $* " in *" -p "*) exit 1 ;; esac
+    lsof: `case " $* " in *" -p "*) exit 1 ;; esac
 cat "${processCwds}"`,
     ps: `case "$*" in
-  *etime=*) cat "${processRows}" ;;
+  *etime=*) [ -z "$FAKE_PROCESS_FAIL" ] && cat "${processRows}" ;;
   *) exec /bin/ps "$@" ;;
 esac`,
     uv: `printf '%s %s\n' "$UV_LOCK_TIMEOUT" "$*" >> "${uvCalls}"
@@ -181,8 +196,10 @@ esac`,
   mkdirSync(caller, { recursive: true });
 });
 
-function workerWithOutput(name: string, output = "node_modules") {
+function workerWithOutput(name: string, output = "node_modules", kind = "orchestration") {
   const path = worktree(name, { commit: OLD, workspace: true });
+  if (kind === "orchestration") orcaWorktrees.set(path, { lineage: { origin: kind, taskId: "fixture-task" } });
+  if (kind === "cli") orcaWorktrees.set(path, { cliProvenance: { kind: "created-by-cli", startupAgent: "codex" } });
   mkdirSync(join(path, output), { recursive: true });
   writeFileSync(join(path, output, "build.bin"), "build\n");
   // The unpushed commit and this edit must survive a trim.
@@ -196,6 +213,7 @@ afterEach(() => {
     if (existsSync(path)) git(repo, ["worktree", "remove", "--force", path]);
   }
   worktrees.clear();
+  orcaWorktrees.clear();
   writeFileSync(processRows, "100 2-00:00:00 /bin/sh\n");
   writeFileSync(processCwds, `p100\nfcwd\nn${caller}\n`);
 });
@@ -248,7 +266,7 @@ describe("idle worker build output", () => {
   });
 
   it("keeps owner workspaces and workers with recent activity, processes, or queued checks", () => {
-    const owner = workerWithOutput("my-feature");
+    const owner = workerWithOutput("my-feature", "node_modules", "owner");
     const working = workerWithOutput("sprint-working");
     const recent = workerWithOutput("sprint-recent-agent");
     const build = workerWithOutput("sprint-old-build");
@@ -325,23 +343,53 @@ describe("idle worker build output", () => {
     for (const path of [rebase, merge]) expect(existsSync(join(path, "node_modules", "build.bin"))).toBe(true);
   });
 
-  it("makes no deletions with unreadable activity inputs", () => {
+  it("keeps build output but removes finished worktrees when activity reads fail", () => {
     const keep = workerWithOutput("sprint-unreadable");
-    const removable = worktree("removal-must-wait", { commit: OLD, push: true });
     const agents = agentsFile([]);
     prs([]);
-    for (const [args, env, diagnostic] of [
-      [["--agents-file", join(scratch, "missing.json")], {}, "agent list"],
-      [["--agents-file", agents], { FAKE_PROCESS_FAIL: "1" }, "process"],
-      [["--agents-file", agents], { FAKE_QUEUE_FAIL: "1" }, "heavy-run"],
-      [["--agents-file", agents], { FAKE_QUEUE: "busy: 1/2 slots\nslot 1: missing cwd" }, "heavy-run"],
-    ] as const) {
-      const result = run([...args, "--go"], env);
-      expect(result.status).toBe(3);
+    const cases: { env: Record<string, string>; diagnostic: string }[] = [
+      { env: { FAKE_PROCESS_FAIL: "1" }, diagnostic: "process" },
+      { env: { FAKE_QUEUE_FAIL: "1" }, diagnostic: "heavy-run" },
+      { env: { FAKE_QUEUE: "busy: 1/2 slots\nslot 1: missing cwd" }, diagnostic: "heavy-run" },
+    ];
+    for (const [i, { env, diagnostic }] of cases.entries()) {
+      const finished = worktree(`removable-with-failed-probe-${i}`, { commit: OLD, push: true });
+      const result = run(["--agents-file", agents, "--go"], env);
+      expect(result.status, result.stderr).toBe(0);
       expect(result.stderr).toContain(diagnostic);
+      expect(result.stderr).toContain("skipping build output trim");
       expect(existsSync(join(keep, "node_modules"))).toBe(true);
-      expect(existsSync(removable)).toBe(true);
+      expect(existsSync(finished)).toBe(false);
     }
+  });
+
+  it("uses Orca worker records instead of a worktree name", () => {
+    const worker = workerWithOutput("fetch-source");
+    const legacy = workerWithOutput("sprint-cli-worker", "node_modules", "cli");
+    const owner = workerWithOutput("sprint-owner", "node_modules", "owner");
+    prs([]);
+    const result = run(["--agents-file", agentsFile([]), "--go"]);
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(existsSync(join(worker, "node_modules"))).toBe(false);
+    expect(existsSync(join(legacy, "node_modules"))).toBe(false);
+    expect(existsSync(join(owner, "node_modules"))).toBe(true);
+  });
+
+  it("runs the daily uv prune when the trimmer safely keeps a worker", () => {
+    const idle = workerWithOutput("sprint-queue-race");
+    prs([]);
+    rmSync(uvCalls, { force: true });
+    const result = run(["--agents-file", agentsFile([]), "--go"], {
+      FAKE_QUEUE_CHANGE: join(scratch, "queue-race"),
+      FAKE_QUEUE_PATH: idle,
+      XDG_STATE_HOME: join(scratch, "queue-race-state"),
+    });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout).toContain(`Keep ${idle}:`);
+    expect(existsSync(join(idle, "node_modules"))).toBe(true);
+    expect(readFileSync(uvCalls, "utf8").trim()).toBe("1 cache prune");
   });
 
   it("retries a failed uv prune and records only a successful day", () => {

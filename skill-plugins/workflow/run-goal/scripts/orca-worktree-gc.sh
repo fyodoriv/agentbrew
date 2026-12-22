@@ -16,7 +16,8 @@
 #      Any other ignored file, such as .env.local, keeps the worktree.
 #   6. Neither its branch nor its HEAD is an open pull request.
 #   7. With no pull request at all, it has been idle for --idle-hours (default 48).
-#   8. No process or heavy-run job has its working directory inside it.
+#   8. No independent process or heavy-run job uses it. Finished agent windows
+#      and their helpers can be closed with the worktree.
 #
 # Just before each removal it reads the agent list again and re-runs every check.
 # After the removals, stop-leftover-processes.sh stops (or, in a dry run, lists)
@@ -165,31 +166,41 @@ kept=0
 rc=""
 known="[]"
 
-# Read cwd and age separately: lsof supplies paths, ps supplies full commands
-# and elapsed time. A cwd with unknown process details is treated as busy.
+# Read cwd and process details separately: lsof supplies paths, ps supplies
+# parent IDs, full commands and ages. Unknown processes are treated as busy.
 load_activity() {
   local cwd cwds dir processes resolved status
   local heavy_state="${HEAVY_RUN_DIR:-$HOME/.local/state/heavy-run}"
   activity_error=""
   if ! cwds=$(lsof -a -u "$(id -u)" -d cwd -Fpn 2>/dev/null) ||
-     ! processes=$(LC_ALL=C ps -axww -o pid= -o etime= -o command= 2>/dev/null) ||
+     ! processes=$(LC_ALL=C ps -axww -o pid= -o ppid= -o etime= -o command= 2>/dev/null) ||
      ! process_dirs=$(awk -v idle="$worker_idle_seconds" '
+       function agent_family(pid, remaining) {
+         for (remaining = seen; pid in parent && remaining > 0; remaining--) {
+           if (agent[pid]) return 1
+           pid = parent[pid]
+         }
+         return 0
+       }
        FNR == NR {
-         if ($1 !~ /^[0-9]+$/ || $2 !~ /^([0-9]+-)?([0-9]+:)?[0-9]+:[0-9]+$/ || NF < 3) {
+         if ($1 !~ /^[0-9]+$/ || $2 !~ /^[0-9]+$/ || $3 !~ /^([0-9]+-)?([0-9]+:)?[0-9]+:[0-9]+$/ || NF < 4) {
            bad = 1; next
          }
-         n = split($2, time, "[-:]")
+         n = split($3, time, "[-:]")
          age = time[n] + 60*time[n-1]
          if (n >= 3) age += 3600*time[n-2]
          if (n == 4) age += 86400*time[1]
-         cmd = $3
+         cmd = $4
          sub(/^.*\//, "", cmd)
+         parent[$1] = $2
+         agent[$1] = cmd ~ /^(codex|claude|opencode|kimi)$/
+         shell = cmd ~ /^-?(bash|zsh|fish|sh)$/
+         plain_shell = shell && (NF == 4 || (NF == 5 && $5 == "-l"))
+         interactive[$1] = plain_shell || (shell && NF == 5 && $5 ~ /^-(i|il|li)$/)
          # A parked agent or interactive shell may stay in an idle workspace
          # for days. Its build/test children still get their own rows.
-         parked = cmd ~ /^(codex|claude|opencode|kimi)$/ ||
-                  (cmd ~ /^-?(bash|zsh|fish|sh)$/ && (NF == 3 || (NF == 4 && $4 == "-l")))
-         state[$1] = (age >= idle && parked) ? "parked" : "busy"
-         seen = 1
+         state[$1] = (age >= idle && (agent[$1] || plain_shell)) ? "parked" : "busy"
+         seen++
          next
        }
        /^p[0-9]+$/ {
@@ -199,7 +210,8 @@ load_activity() {
        /^fcwd$/ { next }
        /^n\// && pid {
          cwd = 1
-         print ((pid in state) ? state[pid] : "busy") "\t" substr($0, 2)
+         print ((pid in state) ? state[pid] : "busy") "\t" \
+               ((interactive[pid] || agent_family(pid)) ? "worker" : "independent") "\t" substr($0, 2)
          next
        }
        { bad = 1 }
@@ -228,9 +240,9 @@ load_activity() {
        }
        END { if (bad || !header) exit 1 }
      ' <<<"$status" | while IFS= read -r cwd; do
-       printf 'busy\t%s\n' "$cwd"
+       printf 'busy\tindependent\t%s\n' "$cwd"
        resolved=$(realp "$cwd")
-       if [ "$resolved" != "$cwd" ]; then printf 'busy\t%s\n' "$resolved"; fi
+       if [ "$resolved" != "$cwd" ]; then printf 'busy\tindependent\t%s\n' "$resolved"; fi
      done); then
     activity_error="heavy-run queue unreadable"
     return 1
@@ -273,10 +285,11 @@ worker_path() {
 }
 
 worktree_has_activity() {
-  local rp="$1" state="${2:-}" activity cwd
-  while IFS=$'\t' read -r activity cwd; do
+  local rp="$1" state="${2:-}" activity owner cwd
+  while IFS=$'\t' read -r activity owner cwd; do
     [ -n "$cwd" ] || continue
     if [ "$activity" = parked ] && [ "$state" = idle ]; then continue; fi
+    if [ "$owner" = worker ] && [ "$state" = done ]; then continue; fi
     case "$cwd/" in "$path"/*|"$rp"/*) return 0 ;; esac
   done <<EOF
 $process_dirs
@@ -325,10 +338,15 @@ say_keep() {
 }
 
 removal_activity_clear() {
-  local reason=""
+  local reason="" state="" rp
+  rp=$(realp "$path")
+  if jq -e --arg p "$rp" 'map(select(.r == $p)) | length > 0 and all(.[]; .state == "done")' \
+      <<<"$agents" >/dev/null 2>&1; then
+    state=done
+  fi
   if { $go || ! $trim_activity; } && ! load_activity && ! load_activity; then
     reason="$activity_error after retry"
-  elif worktree_has_activity "$(realp "$path")"; then
+  elif worktree_has_activity "$rp" "$state"; then
     reason="process or heavy-run check uses it"
   fi
   [ -n "$reason" ] || return 0

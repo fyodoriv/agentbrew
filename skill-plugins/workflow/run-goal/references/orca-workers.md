@@ -240,9 +240,12 @@ changed only because npm had rewritten `package-lock.json`.
   discarded) and rebuildable ignored files (`node_modules` at any depth; `dist`, `build`, caches at the repo top level). Any
   other ignored file, such as `.env.local`, keeps it. With no PR at all it must
   also be idle for 48 hours (`--idle-hours`). Just before each removal it reads
-  the agent list again and repeats every check. A process or heavy-run job
-  rooted inside the worktree keeps it. An unreadable activity check gets one
-  retry. If it still fails, the worktree stays and the rest of the pass runs.
+  the agent list again and repeats every check. A heavy-run job or independent
+  process rooted inside the worktree keeps it. When Orca records finished agents
+  there, their processes, their descendants and interactive shells can close
+  with the worktree. Without an agent record, any process keeps it. An unreadable
+  activity check gets one retry. If it still fails, the worktree stays and the
+  rest of the pass runs.
 - **Trim build output from retained workers.** Under the Orca workspace root,
   GC trims ignored, untracked `node_modules`, `.venv` and `target` directories
   from worktrees that Orca records as created for orchestration tasks. A legacy

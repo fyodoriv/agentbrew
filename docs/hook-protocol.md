@@ -48,6 +48,10 @@ Perl and skips the shared endpoint PATH bootstrap. The helper
 gets a fixed system tool path, with an installed macOS toolchain Git preferred
 over the system launcher, and a bounded lifetime. Missing helpers,
 non-repositories, malformed events, and timed-out helpers produce no context.
+The deadline is 0.75 seconds. Only test fixtures may lengthen it, with
+`SESSION_ENTRY_CONTEXT_DEADLINE_SECONDS` (a number above 0 and up to 30; any
+other value keeps 0.75). Fixtures check the output with a long deadline, so a
+busy machine cannot fail them, and check the timeout cases separately.
 Output JSON is capped at 2,048 bytes. Its capture file belongs to one hook
 invocation and is removed when the capture closes; no persistent state is kept.
 Add the ID under `enabled:` in the machine overlay, preview with
@@ -821,6 +825,13 @@ Enable `no-git-add-all` to avoid staging another agent's edits in a shared
 checkout. The Bash hook blocks `git add` with `-A`, `--all`, `-u`, `--update`,
 or a path of `.`, `./`, or `:/`. It also blocks `git commit -a`, `-am`, and
 `--all`. Git options such as `-C` can precede the subcommand.
+
+A staging-all flag is allowed when every pathspec names a narrower target, such
+as `git add -A src/old-file.ts` (stages a deletion) or `git add -u docs/`.
+A bare flag, a whole-tree pathspec (`.`, `./`, `*`, `src/..`), a magic pathspec
+(`:!x`) or `--pathspec-from-file` still blocks. So does a pathspec the hook
+cannot read: one with `$` or a backtick, one that starts with `~`, or an
+absolute path.
 
 Use `git add -- src/a.ts` or `git add -p`, check `git diff --cached`, then
 run `git commit -m "fix: handle empty input"`. The hook reads literal shell

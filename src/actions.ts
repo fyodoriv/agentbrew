@@ -79,6 +79,8 @@ export const CONFIRM: Readonly<Record<string, string>> = {
   bootstrap: "runs a source's bootstrap script on this machine (preview: --dry-run)",
   "plugin.add": "installs a plugin and grants its declared capabilities",
   "plugin.update": "applies a new plugin version",
+  "plugin.release-stale-publication":
+    "archives a dead owner's lock record with --confirm-output-unverified; prior Claude output may be incomplete",
   "plugin.trust": "changes which SSH keys may sign a plugin",
   "plugin.rollback": "re-pins an older plugin version",
   "plugin.remove": "deletes a plugin and everything it emitted",

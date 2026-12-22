@@ -26,6 +26,7 @@ from capacity import (
     work,
 )
 from macos_ci import mac_queue, jobs_per_push
+from models import read_settings
 from usage import orca_accounts, read, WINDOWS
 
 SCRIPT = Path(__file__).resolve().with_name("sprint.sh")
@@ -34,7 +35,6 @@ STATE = Path(
 ).absolute()
 DEFAULTS = dict(
     repos=["fyodoriv/agentbrew", "fyodoriv/dotfiles"],
-    hosts=list(WINDOWS),
     ci=3,
     review=10,
     host_cap=6,
@@ -299,6 +299,16 @@ def pace_runs(dry, scheduled, failed, stop_requested=None):
     config = DEFAULTS.copy()
     if (STATE / "settings.json").is_file():
         config.update(json.loads((STATE / "settings.json").read_text()))
+    model_settings, note = read_settings(command)
+    if note:
+        print(note)
+    if "hosts" not in config:
+        config["hosts"] = []
+        for agent in model_settings["implementerAgents"].split(","):
+            if agent in WINDOWS:
+                config["hosts"].append(agent)
+            else:
+                print(f"{agent} skipped: quota-sprint has no usage reader for it")
     hosts = config["hosts"]
     if not hosts or len(set(hosts)) != len(hosts) or set(hosts) - WINDOWS.keys():
         raise ValueError("invalid hosts")
@@ -310,19 +320,7 @@ def pace_runs(dry, scheduled, failed, stop_requested=None):
     if not dry:
         record(readings, now)
     claude_model = None
-    codex_model = None
     claude_ids = []
-    if "codex" in hosts:
-        try:
-            codex_model = choose_codex(
-                m["id"]
-                for m in json.loads(
-                    command("orca", "agent", "models", "--agent", "codex", "--json")
-                )["result"]["models"]
-            )
-        except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError):
-            pass
-        print(f"codex model={codex_model or 'cli-default'}")
     fable = []
     if "claude" in hosts:
         try:
@@ -438,13 +436,16 @@ def pace_runs(dry, scheduled, failed, stop_requested=None):
         if 0 <= now - previous.get("admitted", 0) < 900:
             limits["previous admission"] = 0
         limits["host"] = max(0, config["host_cap"] - max(active, by_host[host]))
-        if host == "claude":
-            kind, claude_model, why = choose_claude(claude_ids, rows, fable, now)
-            weekly = next((r for r in rows if r["window"] == "weekly"), {})
+        skipped = skip_reason(host, rows)
+        if skipped:
+            print(f"{host} skipped: {skipped}")
+            limits["installed and signed in"] = 0
+        elif host == "claude":
+            wanted = model_settings["implementerModel"]
+            claude_model = choose_claude(claude_ids, wanted)
             print(
-                f"claude model={kind} id={claude_model or 'unlisted'} reason={why} "
-                f"weekly used={weekly.get('used')}% target="
-                f"{round(weekly['target'], 2) if weekly.get('target') is not None else None}%"
+                f"claude model={wanted} effort={model_settings['implementerEffort']}"
+                + ("" if claude_model else " (not listed by Orca)")
             )
             if not claude_model:
                 limits["verified Claude model"] = 0
@@ -522,51 +523,25 @@ def pace_runs(dry, scheduled, failed, stop_requested=None):
         (run / "host").write_text(host)
         if host == "claude":
             (run / "model").write_text(claude_model)
-        elif host == "codex" and codex_model:
-            (run / "model").write_text(codex_model)
+            (run / "effort").write_text(model_settings["implementerEffort"])
         (run / "reset").write_text(str(deadlines[host]))
         samples["admitted"] = now
         write(STATE / "samples.json", json.dumps(samples).encode())
         lifecycle(run, "launch")
 
 
-def choose_codex(ids):
-    """Newest listed gpt-N-astra model, or None to keep the Codex CLI default."""
-    best = None
-    for i in ids:
-        parts = i.split("-")
-        if len(parts) != 3 or parts[0] != "gpt" or parts[2] != "astra":
-            continue
-        try:
-            version = tuple(int(n) for n in parts[1].split("."))
-        except ValueError:
-            continue
-        if best is None or version > best[0]:
-            best = (version, i)
-    return best and best[1]
+def choose_claude(ids, model):
+    """The configured implementer model, when Orca lists it."""
+    return model if model in ids else None
 
 
-def choose_claude(ids, rows, fable, now):
-    """Opus while weekly use is behind the pace line, so unused quota is spent; else Sonnet."""
-    sonnet = next((i for i in ids if i.startswith("claude-sonnet-")), None)
-    opus = next((i for i in ids if i.startswith("claude-opus-")), None)
-    weekly = next((r for r in rows if r["window"] == "weekly"), {})
-    used, target = weekly.get("used"), weekly.get("target")
-    if used is None or target is None:
-        why = "weekly-unknown"
-    elif used >= target:
-        why = "ahead"
-    elif not opus:
-        why = "opus-unlisted"
-    elif any(
-        r["reason"] or r["used"] is None or r["used"] >= line("weekly", r["reset"], now)
-        for r in fable
-    ):
-        # The model-specific weekly balance is at or past its own line.
-        why = "model-limit"
-    else:
-        return "opus", opus, "behind"
-    return "sonnet", sonnet, why
+def skip_reason(host, rows):
+    """Why this host can take no new worker, or None."""
+    if not shutil.which(host):
+        return "not installed"
+    if all(r["used"] is None for r in rows):
+        return f"not signed in or usage unreadable ({rows[0]['reason']})"
+    return None
 
 
 def allocate(limits, samples, machine_data, ranking, backlog, review):

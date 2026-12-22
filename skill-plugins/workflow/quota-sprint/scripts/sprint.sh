@@ -48,6 +48,8 @@ options=()
 if [[ -f host ]]; then
   host=$(cat host)
   [[ ! -f model ]] || options=(--model "$(cat model)")
+  # Orca accepts --effort only with --model.
+  [[ ! -f model || ! -f effort ]] || options+=(--effort "$(cat effort)")
   case "$host" in codex|claude|kimi) ;; *) die "Unknown host";; esac
 else
   options=(--model "${MODEL:-}" --effort "${EFFORT:-high}")

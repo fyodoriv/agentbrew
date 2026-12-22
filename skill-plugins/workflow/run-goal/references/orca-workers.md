@@ -3,7 +3,7 @@
 Read this when a goal or a task runs inside Orca, a multi-agent IDE. Orca
 workers are agents in their own worktrees that report back to you.
 
-Contents: Pick the route first · Goals on the Orca route · Start recipes ·
+Contents: Pick the route first · Goals on the Orca route · Worker models · Start recipes ·
 Fan-out lessons · Disagreement · Quota limits · Ledger · Finished worktrees ·
 Liveness, restarts, and other repos · Tasks (grind, watch-issues)
 
@@ -68,15 +68,54 @@ fi
   Codex writes and a Claude worker reviews. The writer never reviews its
   own work.
 
+## Worker models
+
+Planners plan, review and merge. Implementers write code. Both pairs of model
+and effort come from `agentbrew config`. Never write a model id in a brief or a
+script: run this block before the first start. It is the one copy of the
+lookup; other skills link here.
+
+```sh
+# orca-models: model_defaults=<quota-sprint source>/scripts/model-defaults.json, for missing keys only
+unset plannerModel plannerEffort implementerModel implementerEffort implementerAgents
+keys='["plannerModel","plannerEffort","implementerModel","implementerEffort","implementerAgents"]'
+models="$(agentbrew config --json 2>/dev/null | jq -c --argjson k "$keys" \
+  '[.settings[] | select(.key as $key | $k | index($key)) | {(.key): .value}] | add // {}' 2>/dev/null)"
+[ -n "$models" ] || models='{}'
+if ! printf '%s' "$models" | jq -e --argjson k "$keys" '$k - keys == []' >/dev/null; then
+  if [ -r "${model_defaults:-}" ]; then
+    models="$(jq -c --argjson set "$models" '. + $set' "$model_defaults")"
+    echo "agentbrew config is missing or too old: using the default worker models"
+  else
+    echo "agentbrew config is missing or too old and there is no fallback file: start no worker"
+  fi
+fi
+eval "$(printf '%s' "$models" | jq -r 'to_entries[] | "\(.key)=\(.value | @sh)"')"
+```
+
+`agentbrew config` needs no other file. With no value and no fallback file,
+the recipes below stop before a start, so no worker gets an empty or a wrong
+model.
+
+`$implementerAgents` names the agents that write, in order. The model and
+effort apply to `claude` only. For `kimi` or `codex`, drop `--model` and
+`--effort`: each keeps the model from its own config. Goal judges are not
+workers: they stay on cheap model families
+([goal judges](goal-judges.md)).
+
 ## Start recipes
 
 Write each brief to a file outside every worktree a worker may remove.
 A writer brief holds the task, the base commit, and the delivery rules.
+Every recipe with a model or effort needs the `orca-models` block
+([Worker models](#worker-models)) in the same shell first. Without it, the
+recipe stops with `no worker model`.
 
 ```sh
-# orca-start-writer
+# orca-start-writer (run orca-models first)
 "$orca" orchestration worker-start --environment local --worktree new-child \
-  --agent codex --spec-file "$brief" --json
+  --agent claude --model "${implementerModel:?no worker model}" --effort "${implementerEffort:?no worker effort}" \
+  --spec-file "$brief" --json
 ```
 
 The reviewer reads the writer's worktree and does not edit it. Its brief
@@ -87,11 +126,29 @@ to diff (`git diff <base>..<head>`).
 # orca-start-reviewer
 "$orca" orchestration worker-start --environment local \
   --worktree "path:$writer_worktree" \
-  --agent claude --spec-file "$review_brief" --json
+  --agent codex --spec-file "$review_brief" --json
 ```
 
-Swap `codex` and `claude` when Claude writes. Use the `orchestration`
-skill's placement rules for folders and other repos.
+A planning worker, or a Claude reviewer of another agent's code, takes the
+planner pair:
+
+```sh
+# orca-start-planner (run orca-models first)
+"$orca" orchestration worker-start --environment local --worktree new-child \
+  --agent claude --model "${plannerModel:?no worker model}" --effort "${plannerEffort:?no worker effort}" \
+  --spec-file "$plan_brief" --json
+```
+
+An implementer in a worktree of its own, outside a Run:
+
+```sh
+# orca-create-implementer (run orca-models first)
+"$orca" worktree create --name "$worker_name" --agent claude \
+  --model "${implementerModel:?no worker model}" --effort "${implementerEffort:?no worker effort}" \
+  --prompt "$(cat "$brief")" --json
+```
+
+Use the `orchestration` skill's placement rules for folders and other repos.
 
 ## Fan-out lessons
 

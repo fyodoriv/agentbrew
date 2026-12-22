@@ -1,8 +1,10 @@
 import {
   existsSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -10,8 +12,10 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { Command } from "commander";
 import { expect, it, vi } from "vitest";
-import { withNativePublicationLock } from "./native-publication-lock.js";
+import { registerPluginCommands } from "./cli-plugin.js";
+import { releaseStaleNativePublication, withNativePublicationLock } from "./native-publication-lock.js";
 
 vi.mock("node:fs", async (original) => {
   const fs = await original<typeof import("node:fs")>();
@@ -83,7 +87,9 @@ it.skipIf(process.platform === "win32")("names a dead owner and gives the exact 
       expect(() => withNativePublicationLock(publish)).toThrow(
         new Error(
           "Claude native publication is busy. Recorded owner PID 12345 is no longer running. " +
-            "Verify with `ps -p 12345 -o pid=,etime=,comm=`.",
+            "Verify with `ps -p 12345 -o pid=,etime=,comm=`. " +
+            "To archive the record, run `agentbrew plugin release-stale-publication --confirm-output-unverified`. " +
+            "Then run a full `agentbrew sync` to republish native output.",
         ),
       );
       expect(probe).toHaveBeenCalledWith(12345, 0);
@@ -104,7 +110,118 @@ it.skipIf(process.platform === "win32")("does not follow a symlink in place of t
     const probe = vi.spyOn(process, "kill");
     try {
       expect(() => withNativePublicationLock(vi.fn())).toThrow("Verify with `agentbrew status --verbose`.");
+      expect(() => releaseStaleNativePublication()).toThrow(/private owner record/u);
+      expect(readFileSync(target, "utf8")).toBe(JSON.stringify({ pid: 12345 }));
       expect(probe).not.toHaveBeenCalled();
+    } finally {
+      probe.mockRestore();
+    }
+  });
+});
+
+function missingProcess(): never {
+  throw Object.assign(new Error("No such process"), { code: "ESRCH" });
+}
+
+function runRelease(...args: string[]): void {
+  const program = new Command().exitOverride().configureOutput({ writeErr: () => {} });
+  registerPluginCommands(program);
+  program.parse(["plugin", "release-stale-publication", ...args], { from: "user" });
+}
+
+it.skipIf(process.platform === "win32")(
+  "requires confirmation then archives a dead owner's record and admits publication",
+  () => {
+    inScratchHome((owner) => {
+      const record = JSON.stringify({ pid: 12345, token: "synthetic-owner", intent: [{ path: "synthetic-output" }] });
+      writeFileSync(owner, record, { mode: 0o600 });
+      const probe = vi.spyOn(process, "kill").mockImplementation(missingProcess);
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+      try {
+        expect(() => runRelease()).toThrow(/--confirm-output-unverified/u);
+        expect(readFileSync(owner, "utf8")).toBe(record);
+        expect(probe).not.toHaveBeenCalled();
+
+        runRelease("--confirm-output-unverified");
+        expect(existsSync(owner)).toBe(false);
+        const archives = readdirSync(dirname(owner));
+        expect(archives).toEqual([expect.stringMatching(/\.released-\d{4}-\d{2}-\d{2}T/u)]);
+        const archive = join(dirname(owner), archives[0]);
+        expect(statSync(archive).mode & 0o777).toBe(0o600);
+        expect(readFileSync(archive, "utf8")).toBe(record);
+        expect(log).toHaveBeenCalledWith(expect.stringContaining("agentbrew sync"));
+        expect(
+          withNativePublicationLock((beginMutation) => {
+            beginMutation();
+            return "published";
+          }),
+        ).toBe("published");
+        expect(readFileSync(archive, "utf8")).toBe(record);
+      } finally {
+        probe.mockRestore();
+        log.mockRestore();
+      }
+    });
+  },
+);
+
+it.skipIf(process.platform === "win32").each([
+  ["live", JSON.stringify({ pid: process.pid }), /could not verify.*PID.*stopped/u],
+  ["unreadable", '{"pid":', /PID unavailable/u],
+])("refuses a %s owner record", (_shape, record, message) => {
+  inScratchHome((owner) => {
+    writeFileSync(owner, record, { mode: 0o600 });
+    expect(() => releaseStaleNativePublication()).toThrow(message);
+    expect(readFileSync(owner, "utf8")).toBe(record);
+    expect(readdirSync(dirname(owner))).toHaveLength(1);
+  });
+});
+
+it.skipIf(process.platform === "win32").each(["inode", "bytes"])(
+  "refuses when the owner record changes its %s during release",
+  (change) => {
+    inScratchHome((owner) => {
+      const record = JSON.stringify({ pid: 12345, token: "original" });
+      const updated = record.replace("original", "modified");
+      writeFileSync(owner, record, { mode: 0o600 });
+      const probe = vi
+        .spyOn(process, "kill")
+        .mockImplementationOnce(missingProcess)
+        .mockImplementationOnce(() => {
+          if (change === "inode") {
+            const replacement = join(dirname(owner), "replacement");
+            writeFileSync(replacement, record, { mode: 0o600 });
+            renameSync(replacement, owner);
+          } else {
+            writeFileSync(owner, updated);
+          }
+          missingProcess();
+        });
+      try {
+        expect(() => releaseStaleNativePublication()).toThrow(/ownership changed/u);
+        expect(readFileSync(owner, "utf8")).toBe(change === "inode" ? record : updated);
+        expect(readdirSync(dirname(owner))).toHaveLength(1);
+      } finally {
+        probe.mockRestore();
+      }
+    });
+  },
+);
+
+it.skipIf(process.platform === "win32")("allows only one recovery to hold a record", () => {
+  inScratchHome((owner) => {
+    writeFileSync(owner, JSON.stringify({ pid: 12345 }), { mode: 0o600 });
+    const probe = vi
+      .spyOn(process, "kill")
+      .mockImplementationOnce(() => {
+        expect(() => releaseStaleNativePublication()).toThrow(/recovery is already running/u);
+        missingProcess();
+      })
+      .mockImplementation(missingProcess);
+    try {
+      const archive = releaseStaleNativePublication();
+      expect(existsSync(archive)).toBe(true);
+      expect(existsSync(owner)).toBe(false);
     } finally {
       probe.mockRestore();
     }

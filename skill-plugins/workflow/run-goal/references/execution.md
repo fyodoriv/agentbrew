@@ -522,8 +522,8 @@ write a new draft for the user to review.
   one new failure. Read the step list in the gate script. Before the first
   push, and again after a failure, run every step that may run on this
   machine (docs, inventories, lint, types, generated files), and read the
-  code of the steps that may not. In one goal two pull requests needed 4
-  pushes each, at 25 minutes a run.
+  code of the steps that may not. In one goal a pull request failed 4 hosted
+  runs of 25 to 49 minutes before it was green.
 - A test that fails only on the clean runner has a hidden need: a tool, a
   shell, a config file, or another operating system.
 - Read the job log first. `gh api repos/<o>/<r>/actions/jobs/<id>/logs`

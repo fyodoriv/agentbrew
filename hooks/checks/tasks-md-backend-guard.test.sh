@@ -61,13 +61,17 @@ fields=(Hypothesis Measurement Success Pivot Anchor)
 complete="$(printf -- '- **%s**: qualified value\n' "${fields[@]}")"
 printf '%s\n' "$complete" > "$issues/task body.md"
 run_case "Ordinary GitHub issue" Bash "$issues" 'gh issue create --label bug --body ""' 0
+run_case "Ordinary label with a comma" Bash "$issues" "gh issue create --label '\"bug,tasks.md\"'" 0
 run_case "Label in prose" Bash "$issues" 'gh issue create --body "example --label tasks.md"' 0
 run_case "Example command" Bash "$issues" "echo 'gh issue create --label tasks.md'" 0
 run_case "Issue edit" Bash "$issues" 'gh issue edit 42 --add-label tasks.md' 0
 run_case "Complete inline task" Bash "$issues" "gh issue create --label tasks.md --body '$complete'" 0
 run_case "Complete task file" Bash "$issues" 'gh issue create --label=tasks.md --body-file="task body.md"' 0
 run_case "Complete absolute task file" Bash "$issues" "gh -R owner/repo issue create -ltasks.md -F '$issues/task body.md'" 0
+run_case "Complete absolute file after cd" Bash "$issues" "cd nested && gh issue create -l tasks.md -F '$issues/task body.md'" 0
+run_case "Relative file after cd" Bash "$issues" 'cd nested && gh issue create -l tasks.md -F "task body.md"' 2 'scripts/add-task.sh'
 run_case "Missing body" Bash "$issues" 'gh issue create --label bug -l tasks.md' 2 'scripts/add-task.sh'
+run_case "Missing body with the new alias" Bash "$issues" 'gh issue new --label tasks.md' 2 'scripts/add-task.sh'
 run_case "Missing body file" Bash "$issues" 'gh issue create --label tasks.md -F missing.md' 2 'scripts/add-task.sh'
 run_case "Second task is incomplete" Bash "$issues" "gh issue create --label tasks.md --body '$complete' && gh issue create --label tasks.md" 2 'Hypothesis'
 

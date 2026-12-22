@@ -788,6 +788,12 @@ fn tasks_md(cx: &Cx, event: &str) -> Step<Decision> {
 
 fn tasks_md_backend_guard(cx: &Cx) -> Step<Decision> {
     cx.no_bypass("HOOK_BYPASS_TASKS_MD_BACKEND_GUARD")?;
+    if cx.s(&["hook_event_name"]).as_deref() == Ok("PreToolUse")
+        && cx.s(&["tool_name"]).as_deref() == Ok("Bash")
+        && cx.s(&["tool_input", "command"]).is_ok_and(|command| command.contains("gh"))
+    {
+        return fallback();
+    }
     tasks_md(cx, "PreToolUse")
 }
 
@@ -1105,7 +1111,7 @@ pub const FRONTS: &[Front] = &[
     front!("selectors-pure", selectors_pure),
     front!("skill-names-user-facing-verbs", skill_names_user_facing_verbs),
     front!("start-refused-caught", start_refused_caught),
-    front!("tasks-md-backend-guard", tasks_md_backend_guard),
+    front!("tasks-md-backend-guard", tasks_md_backend_guard, ["banned-items.py", "banned-items.tsv", "destructive-command.py"]),
     front!("tasks-md-lint-on-edit", tasks_md_lint_on_edit),
     front!("tests-adapt-to-production", tests_adapt_to_production),
     front!("verify-before-completion", verify_before_completion, ["ci-watch-fail-fast.sh", "transcript-rows.jq", "verification-results.jq"]),

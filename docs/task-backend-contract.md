@@ -79,11 +79,11 @@ One issue is one task:
 - Body: the task's field lines (`- **ID**: …`, `- **Hypothesis**: …`, `- **Measurement**: …`, `- **Success**: …`, `- **Pivot**: …`, `- **Anchor**: …`).
 - Labels: `tasks.md` and one of `priority/P0` … `priority/P3`.
 - List: `gh issue list --label tasks.md --state open`.
-- Add: `gh issue create --title "…" --body "…" --label tasks.md --label priority/P2`.
+- Add: use `scripts/add-task.sh`. For direct `gh issue create --label tasks.md`, include all five measurement fields in `--body` or `--body-file`.
 - Claim: `gh issue edit N --add-assignee @me`.
 - Close: the PR body says `Closes #N`, or `gh issue close N`.
 
-Under `github-issues` or `jira`, the repo keeps no tasks in `TASKS.md`. `tasks-lint` fails when declarations disagree or when such a repo still has `TASKS.md` tasks. The `tasks-md-backend-guard` hook blocks agent edits to `TASKS.md` in those repos.
+Under `github-issues` or `jira`, the repo keeps no tasks in `TASKS.md`. `tasks-lint` fails when declarations disagree or when such a repo still has `TASKS.md` tasks. The `tasks-md-backend-guard` hook blocks agent edits to `TASKS.md` in those repos and stops direct GitHub task creation when a measurement field is missing or blank.
 
 ## API
 

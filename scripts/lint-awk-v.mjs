@@ -1,7 +1,104 @@
 // Finds `awk -v name=value` calls in shell hooks whose value can hold a line
 // break. The one true awk (macOS before 27) exits 2 on that (#2513). The check
-// reads the text and runs nothing, so it reports only the forms it can prove.
+// reads the text and runs nothing, so it reports only the forms it can prove:
+// a line break written in the value, an inline command substitution, an array,
+// or a variable that the same file fills with a list.
+
+// One shell word from `start`, with quotes and nested $( ) kept whole.
+function word(text, start) {
+  const open = [];
+  let i = start;
+  for (; i < text.length; i += 1) {
+    const c = text[i];
+    const top = open.at(-1);
+    if (c === "\\" && top !== "'") i += 1;
+    else if (top === "'") {
+      if (c === "'") open.pop();
+    } else if (c === "$" && (text[i + 1] === "(" || text[i + 1] === "{")) {
+      open.push(text[i + 1] === "(" ? ")" : "}");
+      i += 1;
+    } else if (c === top) open.pop();
+    else if (c === '"' || (c === "'" && top !== '"') || (c === "(" && top === ")")) open.push(c === "(" ? ")" : c);
+    else if (open.length === 0 && /[\s;|&<>)]/.test(c)) break;
+  }
+  return text.slice(start, i);
+}
+
+// The value without the parts that cannot bring a line break into it.
+const trimmed = (value) =>
+  value
+    .replace(/\$\(\([\s\S]*?\)\)/g, "0")
+    .replace(/\$\{#\w+\}/g, "0")
+    .replace(/\$\{\w+:\+([^}$]*)\}/g, "$1");
+
+const withoutSubstitutions = (value) => {
+  let out = value;
+  for (let at = out.indexOf("$("); at >= 0; at = out.indexOf("$("))
+    out = out.slice(0, at) + out.slice(at + word(out, at).length);
+  return out;
+};
+
+// `${x%%$'\n'*}` removes text, so its pattern does not count.
+const withoutRemovals = (value) => value.replace(/(\$\{\w+)(%%?|##?)(?:\$'[^']*'|[^}])*\}/g, "$1}");
+
+const NEWLINE_LITERAL = /\$'[^']*\\n[^']*'/;
+const usedNames = (value) => [...value.matchAll(/\$\{?([A-Za-z_]\w*)/g)].map((m) => m[1]);
+const ARRAY = /\$[@*]|\$\{\w+\[[@*]\]/;
+
+// A command substitution whose output is a list: cat, or sort and tr to lines,
+// with no later cut to one line.
+function listCommand(value) {
+  if (!value.replace(/^"/, "").startsWith("$(")) return false;
+  const makers = [...value.matchAll(/^"?\$\(\s*cat\b|\btr [^|]*['"]\\n['"]|\|\s*(?:LC_ALL=C )?sort\b/g)];
+  if (makers.length === 0) return false;
+  return !/\b(head -(n ?)?1\b|tail -(n ?)?1\b|wc\b|tr -d [^|]*\\n)/.test(value.slice(makers.at(-1).index));
+}
+
+function listVariables(text) {
+  const assigned = [...text.matchAll(/(?:^|[\s;&|{(])([A-Za-z_]\w*)\+?=/g)].map((m) => [
+    m[1],
+    word(text, m.index + m[0].length),
+  ]);
+  const lists = new Set();
+  for (let size = -1; size !== lists.size; ) {
+    size = lists.size;
+    for (const [name, value] of assigned) {
+      const own = withoutRemovals(withoutSubstitutions(trimmed(value)));
+      if (
+        own.includes("\n") ||
+        NEWLINE_LITERAL.test(own) ||
+        listCommand(value) ||
+        usedNames(own).some((n) => lists.has(n))
+      )
+        lists.add(name);
+    }
+  }
+  return lists;
+}
+
+function breaksLine(value, lists) {
+  const rest = trimmed(value);
+  return (
+    rest.includes("\n") ||
+    NEWLINE_LITERAL.test(withoutRemovals(rest)) ||
+    rest.includes("$(") ||
+    ARRAY.test(rest) ||
+    usedNames(rest).some((name) => lists.has(name))
+  );
+}
 
 export function awkVFindings(source) {
-  return [];
+  // Comment lines and line continuations go, but each line keeps its number.
+  const text = source.replace(/^[ \t]*#.*$/gm, "").replace(/\\\n/g, " \u0000");
+  const lists = listVariables(text);
+  const findings = [];
+  for (const match of text.matchAll(/(?<=\s)-v\s*([A-Za-z_]\w*)=/g)) {
+    const before = text.slice(0, match.index);
+    const command = before.slice(before.lastIndexOf("\n") + 1);
+    if (!/(^|[\s(|;&/])awk\s/.test(command)) continue;
+    if (!breaksLine(word(text, match.index + match[0].length), lists)) continue;
+    const line = before.split("\n").length + before.split("\u0000").length - 1;
+    findings.push(`${line}: awk -v ${match[1]}= can hold a line break; pass it through ENVIRON`);
+  }
+  return findings;
 }

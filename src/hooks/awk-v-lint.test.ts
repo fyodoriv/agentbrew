@@ -15,6 +15,7 @@ describe("awk -v values in hooks (#2513)", () => {
     ["an attached -v", `list="a\nb"\nawk -F: -vlist="$list" 'BEGIN{}'`],
     ["a list built by appending", `rows="$rows$id\n"\nawk -v rows="$rows" 'BEGIN{}'`],
     ["a list made by tr", `J="$(tr ',' '\\n' <"$f" | sort -u)"\nawk -v j="$J" 'BEGIN{}'`],
+    ["a list split after a one-line cut", `J="$(head -1 "$f" | tr ',' '\\n' | sort -u)"\nawk -v j="$J" 'BEGIN{}'`],
     ["a part of such a list", `L="$(cat "$f")"\nJ="\${L%%:*}"\nawk -v j="$J" 'BEGIN{}'`],
     ["a call over two lines", `rows="$(cat "$f")"\nawk -F'\\t' -v n=1 \\\n  -v rows="$rows" 'BEGIN{}'`],
   ])("rejects %s", (_name, source) => {

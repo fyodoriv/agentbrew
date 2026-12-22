@@ -224,16 +224,10 @@ commit and push only when it is 0:
 When the gate fails, the whole line also exits 1, so a background task reports the failure.
 One run piped a failing suite into `tail`, and its commit and push still ran.
 A subshell hides it the same way: `( gate > "$log"; echo "rc=$?"; tail "$log" ) && git push` pushes after a failed gate, because the subshell ends with `tail`. Keep `rc` outside the subshell and test it.
-A count check such as `grep -c` swaps the gate's 0 and 1: it exits 1 when
-the count is 0 (clean) and 0 when it finds a match; an error exits 2. So
-never put it in the gate slot above, and never chain the next step on it
-with `&&`: a clean check then skips the commit, and a check that finds a
-leak lets the commit run. Stage first. Then count matches in the staged
-diff, and commit only when the count is exactly 0:
-`git add …; n=; d="$(mktemp "${TMPDIR:-/tmp}/staged.XXXXXX")"; git diff --cached > "$d" && n=$(grep -icE -- "${pattern:?}" "$d"); echo "count=$n"; [ "$n" = 0 ] && git commit …`.
-Plain `git diff` skips staged and new files. Commit only what is staged: no `-a`, no paths after `git commit`.
-A failed `git diff` leaves the count empty, so the commit does not run. An empty count means the check
-did not finish (an unset pattern, a grep error, or a diff grep skipped as binary): find the cause first.
+Stage the intended paths first. Run the [documented leak check](../../../../docs/editing-rules.md#leak-check)
+with `--cached` in place of `origin/main` to scan the staged diff. Commit only
+when the check exits successfully and prints `0`. A failed diff or scan
+exits with no count. A positive count blocks the commit.
 
 ## Served output
 

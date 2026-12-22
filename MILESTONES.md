@@ -30,7 +30,7 @@ Valid answers (from VISION.md § "Strategy: delegate, contribute, absorb"):
 
 ## Road to June 2027
 
-The floor in [`VISION.md`](VISION.md#what-comes-next) comes first. These milestones
+The floor rows that block, in [`VISION.md`](VISION.md#what-comes-next), come first. These milestones
 follow the AI quality track.
 
 | Date | Milestone | Number | What a visitor can see or run |

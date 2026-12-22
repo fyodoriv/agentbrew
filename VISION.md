@@ -317,24 +317,27 @@ People can only trust AI output that is measured. Work runs in this order.
 
 ### The floor, always first
 
-| Must hold | Check | State (2026-12-22) |
-|---|---|---|
-| Checks on `main` are green, nightly macOS included | `gh run list --branch main --workflow "macOS nightly" --limit 3` | Red: the last three nightly runs failed. |
-| The privacy gate fails closed | `gh issue view 2560 --json state` | Open: the test passes when it cannot read its pattern. |
-| A sync changes no file you wrote | `npm run docs:proof`, value `user_files_changed` | Not measured. |
-| Each user story fails in 20% of runs or less | `bash scripts/metrics.sh`, row `story_fail_rate` | Over for US03, US18, US25 and US29 on one machine. An exit 1 for drift counts as a failure. |
-| The source shrinks | `bash scripts/metrics.sh`, row `source_lines` | 70,668 lines. The 20,000 goal for 2027-01-01 will be missed. |
+| Must hold | Kind | Check | State (2026-12-22) |
+|---|---|---|---|
+| Checks on `main` are green, nightly macOS included | blocks | `gh run list --branch main --workflow "macOS nightly" --limit 3` | Red. The latest run failed in revamp shell tests; #2539 and #2544 fixed them after it, not yet shown by a nightly. Earlier runs missed macOS tools: #2534. |
+| The privacy gate fails closed | blocks | `npx vitest run src/oss/no-internal-refs.test.ts` | Holds since #2562 closed #2560. |
+| A sync changes no file you wrote | blocks | `npm run proof:user-files` | Not measured: #2573. |
+| Each user story fails in 20% of runs or less | watched | `bash scripts/metrics.sh`, row `story_fail_rate` | Over for some stories on one machine. An exit 1 for findings, such as drift, counts as a failure: #2569. |
+| Code with no user story is deleted | watched | `bash scripts/metrics.sh`, row `source_lines` | Over the [kill line](metrics.md). First deletions: #2570. |
 
-First deletions: the `storybook-screenshot` command (no user story), the plugin
-lifecycle observation code (after its open tasks close), and documentation
-scanners that live under `src/`. These close only a small part of the gap. The
-quarterly review must decide on larger areas, starting with shared memory
-management, which is outside [the essential core](#the-essential-core).
+A row that blocks must hold before the AI quality track starts; the tasks of a
+watched row come first in the queue but do not hold the track back.
+
+First deletions: the `storybook-screenshot` command and the plugin lifecycle
+observation code (after its open tasks close). #2570 gives their size. They
+close only a small part of the gap. The quarterly review sets the next size
+goal and decides on larger areas, starting with shared memory management,
+which is outside [the essential core](#the-essential-core).
 
 ### The AI quality track, next in line
 
-Do the built-in skills help, and does a change make them worse? When the floor
-holds, this track comes before every other improvement.
+Do the built-in skills help, and does a change make them worse? When the rows that
+block hold, this track comes before every other improvement.
 
 - **Number:** pass rate on written eval cases with a skill, minus without it, in points.
 - **Baseline:** not measured. Eval cases are checked for form, not run for a score.
@@ -346,7 +349,7 @@ holds, this track comes before every other improvement.
 
 ### What stops
 
-Until the floor holds and the track has a first score: new agents, new catalog
+Until the rows that block hold and the track has a first score: new agents, new catalog
 entries made only to widen coverage, more eval cases that nothing runs, and
 harness or hook work that fixes no failure a user met.
 

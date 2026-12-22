@@ -15,6 +15,9 @@ export const MEMORY_UVX_ARGS = [
   "--system-certs",
   "--from",
   MEMORY_PINNED_SPEC,
+  // Upstream ONNX calls Tokenizer.encode_batch, which tokenizers 1.0 removed.
+  "--with",
+  "tokenizers==0.23.3",
   "memory",
 ] as const;
 
@@ -43,6 +46,15 @@ export const MEMORY_DAEMON_ENVIRONMENT = {
   MCP_QUALITY_BOOST_ENABLED: "false",
   MCP_FORGETTING_ENABLED: "false",
 } as const;
+
+/**
+ * `MEMORY_DAEMON_ENVIRONMENT` keys that agentbrew added after its first plist.
+ * A plist may lack only these and still count as an older agentbrew job.
+ */
+export const MEMORY_DAEMON_ENVIRONMENT_ADDED_LATER: readonly string[] = [
+  "MCP_BOOTSTRAP_ENABLED",
+  "MCP_BOOTSTRAP_MAX_TOKENS",
+];
 
 /** Default max backup age before doctor reports stale (26 hours). */
 export const MEMORY_BACKUP_MAX_AGE_SEC = 93_600;

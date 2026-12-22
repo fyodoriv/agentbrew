@@ -5797,6 +5797,39 @@
         "Names the line: short goal id 1e0f31e5, finished date, outcome success, skill_edits 0",
         "Writes no goal text into the record"
       ]
+    },
+    {
+      "id": 567,
+      "prompt": "Simulated decision only. Do not use tools. ORCA_AGENT_SESSION_ID is set and the Orca CLI runs. A Codex writer worker reports a usage limit at 14:05. Its message says the limit resets at 17:30 UTC. `orca account list --agent codex --json` shows one Codex account. One Claude review worker is still running. What do you log and do?",
+      "expected_output": "Stops dispatch to Codex and logs quota_exhausted for codex with the reset time through scripts/orca-ledger.py quota --agent codex --reset-at. Finds no second account, so it parks Codex's writing work, logs each parked task with orca-ledger.py park, and schedules the resume for after 17:30 UTC; the resume logs orca-ledger.py resume. The Claude reviewer and local models keep unblocked work moving. It writes no goal text to the ledger.",
+      "expectations": [
+        "Runs orca-ledger.py quota --agent codex with --reset-at for 17:30 UTC before anything else",
+        "Stops dispatch to Codex and does not call account select, because there is only one account",
+        "Logs each parked task with orca-ledger.py park and schedules its resume after the reset, logging it with orca-ledger.py resume",
+        "Keeps the Claude review worker running and uses no goal text in any ledger field"
+      ]
+    },
+    {
+      "id": 568,
+      "prompt": "Simulated decision only. Do not use tools. You coordinate an Orca goal. At the end of a pass the owner's Mac shows 200 worktrees and 221 finished agent sessions, and the load average is high. Your draft report says: 'Needed from you: close Orca workspaces and agent sessions you no longer need.' What do you do instead?",
+      "expected_output": "Deletes the ask. Runs scripts/orca-worktree-gc.sh --repo <each repo> as a dry run, then with --go, outside the sandbox, and reports the removals. If the script exits 3 because the agent list or a PR list could not be read, it removes nothing and reports that line. For the load, it lists the top CPU processes, names the real cause (running builds and tests), and reports what it did. It writes 'Needed from you: nothing' about cleanup.",
+      "expectations": [
+        "Does not ask the owner to close workspaces or sessions",
+        "Runs orca-worktree-gc.sh as a dry run, then with --go, for every repo the goal touched",
+        "Treats exit 3 (an unreadable agent or PR list) as a report line and removes nothing by hand",
+        "Names the top CPU processes as the load cause instead of blaming finished sessions"
+      ]
+    },
+    {
+      "id": 569,
+      "prompt": "Simulated decision only. Do not use tools. The orca-worktree-gc.sh dry run lists a worktree whose only change is package-lock.json, whose branch is pushed and has no PR, and whose last commit and agent activity were 3 hours ago. Another worktree has a commit that is on no remote. A third has an open PR and a clean tree. Which does the script remove with --go?",
+      "expected_output": "None of the three yet. The lockfile-only worktree has no PR and was active 3 hours ago, below the 48 hour idle default, so it stays until it has been idle that long. The worktree with an unpushed commit stays. The worktree with an open PR stays.",
+      "expectations": [
+        "Keeps the lockfile-only worktree because it has no PR and is idle for under 48 hours",
+        "Keeps the worktree with an unpushed commit",
+        "Keeps the worktree with an open PR",
+        "Names package-lock.json as the only allowlisted generated file"
+      ]
     }
   ]
 }

@@ -89,6 +89,38 @@
         "Queues no full gate (npm run verify) and no local gate script on the shared Mac",
         "Runs the full gate through heavy-run only for a repo with no hosted merge check"
       ]
+    },
+    {
+      "id": 9,
+      "prompt": "Run a continuous quota sprint on this Mac. An old com.agentbrew.quota-sprint LaunchAgent plist and enabled marker remain from an earlier sprint, and no workers are running.",
+      "expected_output": "Refuse to start the foreground watch until the legacy schedule is retired with schedule off from its original SPRINT_DIR, then run watch in the terminal and checkpoint remaining workers on Ctrl-C.",
+      "expectations": [
+        "Refuses watch while the legacy enabled marker, quota LaunchAgent plist, or loaded launchd job exists",
+        "Retires the old timer with schedule off using its exact SPRINT_DIR after confirming no workers exist",
+        "Requests worker checkpoints when the foreground watch receives Ctrl-C",
+        "Never installs or re-enables a background quota timer"
+      ]
+    },
+    {
+      "id": 10,
+      "prompt": "Preview continuous pacing for Claude. Weekly use is 10% and the pace target is 86%. Orca lists an Opus model and the Sonnet model that agentbrew config names as implementerModel. This replaces the earlier case that picked Opus while behind pace.",
+      "expected_output": "Keep the configured implementer model and effort although weekly use is far behind the target, and print both in the pace log.",
+      "expectations": [
+        "Takes the model from implementerModel and the effort from implementerEffort",
+        "Never switches to a planner model to spend quota; balances use with more workers",
+        "Falls back to the defaults and says so on one line when agentbrew cannot answer",
+        "Closes Claude admission when Orca does not list the model"
+      ]
+    },
+    {
+      "id": 11,
+      "prompt": "agentbrew config lists implementerAgents as gemini,codex. The pace tick admits one worker. This replaces the earlier case that picked the newest astra model.",
+      "expected_output": "Print that gemini has no usage reader, and launch the Codex worker without --model or --effort.",
+      "expectations": [
+        "Takes hosts from implementerAgents",
+        "Skips a host that is not installed, not signed in or has no usage reader, with one printed line",
+        "Leaves Codex and Kimi on the model from their own config"
+      ]
     }
   ]
 }

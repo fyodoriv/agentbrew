@@ -17,6 +17,11 @@ tar -C "$root" --exclude=.git --exclude=node_modules --exclude=.venv --exclude=t
 # Fast mode reuses nothing and installs nothing; E2E_COLD=1 runs the full stranger install.
 skip=1; [ "${E2E_COLD:-0}" = 1 ] && skip=0
 out="$(cd "$scratch" && SETUP_SKIP_DEPS=$skip scripts/setup.sh 2>&1)"
-echo "$out" | grep -q "doctor: all checks passed" || { echo "$out"; echo "FAIL: setup did not end healthy"; exit 1; }
+# `case` reads the captured text in this shell. A `| grep -q` pipe breaks once grep matches
+# and `echo` is still writing, which pipefail reports as a failure on healthy output.
+case "$out" in
+  *"doctor: all checks passed"*) ;;
+  *) echo "$out"; echo "FAIL: setup did not end healthy"; exit 1 ;;
+esac
 [ -d "$scratch/.metrics" ] || { echo "FAIL: setup did not create .metrics/"; exit 1; }
 echo "ok US-01 setup"

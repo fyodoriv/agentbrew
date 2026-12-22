@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("node:fs", async () => {
   const actual = await vi.importActual<typeof import("node:fs")>("node:fs");
-  return { ...actual, writeFileSync: vi.fn(), writeSync: vi.fn() };
+  return { ...actual, mkdirSync: vi.fn(), writeFileSync: vi.fn(), writeSync: vi.fn() };
 });
 
 vi.mock("../state.js", () => ({
@@ -104,12 +104,15 @@ vi.mock("../memory/invoke.js", () => ({
   invokeMemoryMaintenance: vi.fn(() => ({ ok: true, status: 0, stdout: "", stderr: "", command: "memory maintain" })),
 }));
 
-import { writeFileSync, writeSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname } from "node:path";
 import { rotateMemoryBackup, verifySqliteBackup, writeMemoryBackup } from "../memory/backup.js";
 import { enableMemory } from "../memory/enable.js";
 import { invokeMemoryMaintenance } from "../memory/invoke.js";
 import { installMemoryLaunchAgents, kickstartMemoryDaemon, memoryLaunchAgentSupported } from "../memory/launchagent.js";
 import { probeMemoryToolsList } from "../memory/mcp-client.js";
+import { memoryMaintainMarkerPath } from "../memory/paths.js";
 import { checkProjectMemorySync, syncClaudeProjectMemories } from "../memory/project-sync.js";
 import { saveState } from "../state.js";
 import { registerMemoryCommands } from "./cli-memory.js";
@@ -191,6 +194,43 @@ describe("memory maintenance stage logging", () => {
     expect(invokeMemoryMaintenance).toHaveBeenCalledOnce();
     expect(rotateMemoryBackup).toHaveBeenCalledOnce();
     expect(writeFileSync).toHaveBeenCalledOnce();
+  });
+});
+
+describe("memory maintenance success marker", () => {
+  it.each([
+    "maintain",
+    "fix",
+  ] as const)("creates the parent folder before writing the marker in %s", async (subcommand) => {
+    const marker = memoryMaintainMarkerPath();
+    await buildProgram().parseAsync(["node", "test", "memory", subcommand, "--json"]);
+
+    expect(mkdirSync).toHaveBeenCalledWith(dirname(marker), { recursive: true });
+    expect(writeFileSync).toHaveBeenCalledWith(marker, expect.stringMatching(/^\d{4}-\d{2}-\d{2}T.*\n$/), "utf-8");
+    expect(vi.mocked(mkdirSync).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(writeFileSync).mock.invocationCallOrder[0] ?? 0,
+    );
+    expect(process.exitCode).toBeUndefined();
+  });
+
+  it("writes the marker when the scratch HOME has no ~/.local/state folder", async () => {
+    const actualFs = await vi.importActual<typeof import("node:fs")>("node:fs");
+    const marker = memoryMaintainMarkerPath();
+    expect(marker.startsWith(homedir())).toBe(true);
+    expect(existsSync(dirname(marker))).toBe(false);
+    vi.mocked(mkdirSync).mockImplementation(actualFs.mkdirSync);
+    vi.mocked(writeFileSync).mockImplementation(actualFs.writeFileSync);
+    try {
+      await buildProgram().parseAsync(["node", "test", "memory", "maintain", "--json"]);
+
+      expect(process.exitCode).toBeUndefined();
+      expect(existsSync(marker)).toBe(true);
+      expect(actualFs.readFileSync(marker, "utf-8")).toMatch(/^\d{4}-\d{2}-\d{2}T.*\n$/);
+    } finally {
+      rmSync(dirname(marker), { recursive: true, force: true });
+      vi.mocked(mkdirSync).mockReset();
+      vi.mocked(writeFileSync).mockReset();
+    }
   });
 });
 
@@ -495,6 +535,17 @@ describe("registerMemoryCommands", () => {
     await program.parseAsync(["node", "test", "memory", "sync-projects", "--check"]);
 
     expect(console.log).toHaveBeenCalledWith("memory-sync: 1 stores up to date");
+    expect(console.log).toHaveBeenCalledWith("memory-sync: offline freshness check (daemon health unchecked)");
+    expect(syncClaudeProjectMemories).not.toHaveBeenCalled();
+    expect(process.exitCode).toBeUndefined();
+  });
+
+  it("marks daemon health as unchecked in the JSON freshness report", async () => {
+    const program = buildProgram();
+    await program.parseAsync(["node", "test", "memory", "sync-projects", "--check", "--json"]);
+
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining('"daemonHealth": "unchecked"'));
+    expect(syncClaudeProjectMemories).not.toHaveBeenCalled();
     expect(process.exitCode).toBeUndefined();
   });
 

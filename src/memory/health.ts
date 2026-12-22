@@ -1,12 +1,16 @@
 import { existsSync } from "node:fs";
+import { loadState } from "../state.js";
 import { backupIsFresh, newestBackupInDir, verifySqliteBackup } from "./backup.js";
+import { describeBootstrapFailure } from "./bootstrap-failure.js";
 import { MEMORY_BACKUP_MAX_AGE_SEC, MEMORY_MCP_URL } from "./constants.js";
+import { memoryEnabledSince } from "./enable.js";
 import { invokeMemory } from "./invoke.js";
 import { memoryLaunchAgentSupported, memoryMaintenanceLaunchAgentStatus } from "./launchagent.js";
 import {
+  type MemoryBootstrapProbe,
   type MemoryToolsListProbe,
-  mcpBootstrapProfileHealthy,
   mcpInitializeHealthy,
+  probeMemoryBootstrapProfile,
   probeMemoryToolsList,
 } from "./mcp-client.js";
 import { memoryMaintainMarkerPath, resolveMemoryBackupsDir, resolveMemoryDbPath } from "./paths.js";
@@ -30,7 +34,10 @@ export interface MemoryDoctorDeps {
   mcpHealthy?: () => Promise<boolean>;
   /** A boolean, or the retrying probe's result so the doctor can say why tools/list failed. */
   toolsListHealthy?: () => Promise<boolean | MemoryToolsListProbe>;
-  bootstrapHealthy?: () => Promise<boolean>;
+  /** A boolean, or the probe's result so the doctor can say why no profile came. */
+  bootstrapHealthy?: () => Promise<boolean | MemoryBootstrapProbe>;
+  /** The newest bootstrap error in the memory job's log. */
+  bootstrapServerError?: () => string | undefined;
   checkDb?: () => boolean;
   newestBackup?: () => string | undefined;
   backupFresh?: (path: string) => boolean;
@@ -40,9 +47,11 @@ export interface MemoryDoctorDeps {
   launchAgentSupported?: () => boolean;
   maintainLaunchAgentStatus?: () => { installed: boolean; loaded: boolean; disabled: boolean };
   maintainMarkerPath?: () => string;
+  memoryEnabledSince?: () => number | undefined;
 }
 
 const PROJECT_MEMORY_SYNC_MAX_AGE_MS = 26 * 60 * 60 * 1_000;
+const MAINTAIN_MARKER_GRACE_MS = 24 * 60 * 60 * 1_000;
 
 function projectMemorySyncDoctorCheck(check: ProjectMemorySyncCheck, now: Date): MemoryDoctorCheck {
   if (check.status === "none") {
@@ -94,11 +103,24 @@ function addBackupCheck(checks: MemoryDoctorCheck[], deps: MemoryDoctorDeps): vo
   });
 }
 
+function addMissingMaintainMarkerCheck(checks: MemoryDoctorCheck[], deps: MemoryDoctorDeps): void {
+  const now = (deps.now ?? (() => new Date()))();
+  const enabledSince = (deps.memoryEnabledSince ?? (() => memoryEnabledSince(loadState())))();
+  if (enabledSince === undefined || now.getTime() - enabledSince <= MAINTAIN_MARKER_GRACE_MS) return;
+  checks.push({
+    name: "maintain_marker",
+    ok: false,
+    detail: "maintenance never succeeded — run agentbrew memory maintain",
+  });
+}
+
 function addMaintenanceChecks(checks: MemoryDoctorCheck[], deps: MemoryDoctorDeps): void {
   const marker = (deps.maintainMarkerPath ?? memoryMaintainMarkerPath)();
   if (existsSync(marker)) {
     const fresh = backupIsFresh(marker, MEMORY_BACKUP_MAX_AGE_SEC);
     checks.push({ name: "maintain_marker", ok: fresh, detail: marker });
+  } else {
+    addMissingMaintainMarkerCheck(checks, deps);
   }
   if (!(deps.launchAgentSupported ?? memoryLaunchAgentSupported)()) return;
   const maintain = (deps.maintainLaunchAgentStatus ?? memoryMaintenanceLaunchAgentStatus)();
@@ -145,11 +167,13 @@ export async function runMemoryReadinessDoctor(deps: MemoryDoctorDeps = {}): Pro
     detail: toolsListOk ? "non-empty tools/list" : toolsListFailureDetail(toolsList),
   });
 
-  const bootstrapOk = mcpOk && toolsListOk && (await (deps.bootstrapHealthy ?? (() => mcpBootstrapProfileHealthy()))());
+  const bootstrap =
+    mcpOk && toolsListOk ? await (deps.bootstrapHealthy ?? (() => probeMemoryBootstrapProfile()))() : false;
+  const bootstrapOk = typeof bootstrap === "boolean" ? bootstrap : bootstrap.ok;
   checks.push({
     name: "bootstrap_profile",
     ok: bootstrapOk,
-    detail: bootstrapOk ? "enabled" : "disabled or unavailable",
+    detail: bootstrapOk ? "enabled" : describeBootstrapFailure(bootstrap, deps.bootstrapServerError),
   });
   return { ok: checks.every((check) => check.ok), checks };
 }

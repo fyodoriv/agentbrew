@@ -152,6 +152,45 @@ describe("syncSkills", () => {
     expect(lstatSync(join(claudeSkillsDir, "debug")).isSymbolicLink()).toBe(true);
   });
 
+  it("keeps a missing skipped-source link and installed copy while deploying healthy skills", async () => {
+    const checkout = join(testDir, "retained");
+    const source = join(checkout, "skills", "debug");
+    const target = join(claudeSkillsDir, "debug");
+    const copy = join(ampSkillsDir, "debug");
+    mkdirSync(claudeSkillsDir, { recursive: true });
+    symlinkSync(source, target);
+    const unrecordedTarget = join(claudeSkillsDir, "unrecorded");
+    const unrecordedSource = join(checkout, "skills", "unrecorded");
+    symlinkSync(unrecordedSource, unrecordedTarget);
+    createSkill(ampSkillsDir, "debug");
+    writeFileSync(join(copy, ".agentbrew-filtered"), "");
+    createSkill(minskySkillsDir, "debug");
+    createSkill(minskySkillsDir, "healthy");
+
+    const state = loadState();
+    if (!state) throw new Error("Fixture state missing");
+    state.sources = [
+      {
+        url: checkout,
+        type: "local",
+        skillsInstalled: ["debug"],
+        availableItems: [],
+        addedAt: "2026-12-21",
+        skippedCheckoutId: "fixture-checkout",
+      },
+    ];
+    state.skillSourceDirs?.unshift({ label: "retained", path: join(checkout, "skills") });
+
+    const manifest = { hashes: {}, localSkillLinks: { [target]: source } };
+    await syncSkills({ quiet: true }, { manifest });
+    expect(readlinkSync(target)).toBe(source);
+    expect(manifest.localSkillLinks[target]).toBe(source);
+    expect(readlinkSync(unrecordedTarget)).toBe(unrecordedSource);
+    expect(readFileSync(join(copy, "SKILL.md"), "utf-8")).toBe("# debug");
+    expect(lstatSync(copy).isDirectory()).toBe(true);
+    expect(existsSync(join(claudeSkillsDir, "healthy"))).toBe(true);
+  });
+
   it("deploys only selected skills from tracked sources", async () => {
     const sourceDir = join(testDir, "source", "skills");
     createSkill(sourceDir, "installed-skill");

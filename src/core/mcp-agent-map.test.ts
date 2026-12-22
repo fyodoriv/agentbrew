@@ -238,7 +238,7 @@ describe("coverage invariant — every MCP-capable agent in agents.yaml is class
     const defs = loadAgentDefinitions();
     // Filter to MCP-capable agents only. `loadAgentDefinitions()` collapses
     // all three input shapes (`mcpConfig`, `mcpConfigVscodeExt`,
-    // `mcpConfigVscodeSettings`) into the resolved `mcpConfig` string field
+    // `mcpConfigVscodeMcp`) into the resolved `mcpConfig` string field
     // on the loaded AgentConfig — so a single `d.mcpConfig !== undefined`
     // check covers all three cases.
     const mcpCapable = defs.filter((d) => d.mcpConfig !== undefined);

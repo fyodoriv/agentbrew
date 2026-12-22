@@ -50,6 +50,8 @@ export interface McpmHygieneFileResult {
 
 export interface McpmHygieneSweepOptions {
   dryRun?: boolean;
+  prune?: boolean;
+  managedNames?: ReadonlySet<string>;
   detected?: AgentConfig[];
   stateServerNames?: ReadonlySet<string>;
   /** Pass from callers that already import agent definitions. The lazy
@@ -106,7 +108,7 @@ export function findBrokenMcpmOnlyKeys(
   });
 }
 
-export function findRemovableStaleKeys(servers: Record<string, unknown>, stateNames: ReadonlySet<string>): string[] {
+function findStaleRegistryKeys(servers: Record<string, unknown>, stateNames: ReadonlySet<string>): string[] {
   const removable: string[] = [];
   if (stateNames.has("composio") && "jira-mcp" in servers && !stateNames.has("jira-mcp")) {
     removable.push("jira-mcp");
@@ -228,15 +230,15 @@ export function migrateDeprecatedGithubServer(
 export function collectHygieneRemovals(
   servers: Record<string, unknown>,
   stateNames: ReadonlySet<string>,
+  managedNames: ReadonlySet<string>,
   brokenNames: readonly string[] = BROKEN_MCPM_REGISTRY_SERVERS,
 ): string[] {
-  return [
-    ...new Set([
-      ...findRedundantMcpmKeys(servers),
-      ...findBrokenMcpmOnlyKeys(servers, stateNames, brokenNames),
-      ...findRemovableStaleKeys(servers, stateNames),
-    ]),
-  ];
+  const candidates = new Set([
+    ...findRedundantMcpmKeys(servers),
+    ...findBrokenMcpmOnlyKeys(servers, stateNames, brokenNames),
+    ...findStaleRegistryKeys(servers, stateNames),
+  ]);
+  return [...candidates].filter((key) => managedNames.has(key) || managedNames.has(mcpmBareName(key) ?? key));
 }
 
 interface FormatHandler {
@@ -329,13 +331,15 @@ function sweepOneConfig(
 export function sweepMcpmHygiene(options: McpmHygieneSweepOptions = {}): McpmHygieneFileResult[] {
   const {
     dryRun = false,
+    prune = false,
+    managedNames = new Set<string>(),
     detected,
     stateServerNames = new Set<string>(),
     agentDefinitions,
     brokenRegistryServers = BROKEN_MCPM_REGISTRY_SERVERS,
   } = options;
   const collectRemovals = (servers: Record<string, unknown>) =>
-    collectHygieneRemovals(servers, stateServerNames, brokenRegistryServers);
+    prune ? collectHygieneRemovals(servers, stateServerNames, managedNames, brokenRegistryServers) : [];
   const detectedNames = detected
     ? new Set(detected.filter((agent) => agent.detected).map((agent) => agent.name))
     : undefined;
@@ -438,11 +442,15 @@ export function findStaleBareKeys(servers: Record<string, unknown>, stateServers
  * report which state servers some client cannot reach at all (no bare and
  * no `mcpm_` entry). The bridge re-wires those even when mcpm's own
  * `servers.json` already matches state.
+ *
+ * With `prune: false` (`sync --no-prune`) no entry is removed. A stale bare
+ * entry stays and still counts as reachable.
  */
 export function reconcileIntersectionClientEntries(
   agentDefinitions: readonly Omit<AgentConfig, "detected">[],
   detectedAgents: readonly string[],
   stateServers: readonly McpServer[],
+  options: { prune: boolean },
 ): Set<string> {
   const detected = new Set(detectedAgents.filter((name) => MCP_INTERSECTION_AGENTS.has(name)));
   const unreachable = new Set<string>();
@@ -454,6 +462,7 @@ export function reconcileIntersectionClientEntries(
       expandHome(agent.mcpConfig ?? ""),
       agent.mcpKey ?? "mcpServers",
       stateServers,
+      options.prune,
     );
     if (!servers) continue;
     for (const server of stateServers) {
@@ -472,6 +481,7 @@ function pruneStaleBareEntries(
   path: string,
   mcpKey: string,
   stateServers: readonly McpServer[],
+  prune: boolean,
 ): Record<string, unknown> | undefined {
   if (!existsSync(path)) return undefined;
   let config: Record<string, unknown>;
@@ -484,7 +494,7 @@ function pruneStaleBareEntries(
   const rawServers = config[mcpKey];
   const servers = isRecord(rawServers) ? rawServers : {};
   const stale = findStaleBareKeys(servers, stateServers);
-  if (stale.length === 0) return servers;
+  if (stale.length === 0 || !prune) return servers;
   for (const key of stale) delete servers[key];
   try {
     JSON_HANDLER.write(path, config);

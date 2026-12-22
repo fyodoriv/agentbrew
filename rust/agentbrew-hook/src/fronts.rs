@@ -492,7 +492,8 @@ fn no_cross_workspace_publish(cx: &Cx) -> Step<Decision> {
     let mut vars = input_vars(cx)?;
     let command =
         bash_command(cx, &mut vars, EVENT | TOOL, "tool {} is not Bash", Some("no command to check"))?;
-    if command.contains("push") || gh_then(&command, &["pr", "repo"]) {
+    // Match the script's screen and let it parse flags, quotes, and wrappers.
+    if command.contains("push") || (command.contains("gh") && any_in(&command, &["create", "fork"])) {
         return fallback();
     }
     Ok(vars.allow("no publishing command"))
@@ -1238,7 +1239,10 @@ mod tests {
             ("no-cross-workspace-publish", "command git push upstream x"),
             ("no-cross-workspace-publish", "env GIT_TERMINAL_PROMPT=0 /usr/bin/git push upstream x"),
             ("no-cross-workspace-publish", "gh pr create"),
+            ("no-cross-workspace-publish", "gh -R other/app pr create"),
+            ("no-cross-workspace-publish", "'gh' --repo=other/app pr create"),
             ("no-cross-workspace-publish", "gh repo fork"),
+            ("no-cross-workspace-publish", "gh --help=false repo fork other/app"),
             ("start-refused-caught", "bin/server start"),
             ("start-refused-caught", "nohup x"),
             ("start-refused-caught", "x &"),

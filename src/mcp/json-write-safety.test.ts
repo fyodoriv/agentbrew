@@ -60,7 +60,7 @@ it("mcpm reconciliation skips an unreadable client instead of treating it as emp
     const server = { name: "sample", command: "test-command", args: [], env: {}, source: "test" };
     const agent = agentWithConfig(path);
 
-    expect(reconcileIntersectionClientEntries([agent], [agent.name], [server])).toEqual(new Set());
+    expect(reconcileIntersectionClientEntries([agent], [agent.name], [server], { prune: true })).toEqual(new Set());
     expect(readFileSync(path)).toEqual(malformed);
     expect(warn).toHaveBeenCalledWith(expect.stringContaining(path));
   } finally {

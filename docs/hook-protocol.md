@@ -308,9 +308,11 @@ An `echo` or a Python string that mentions `gh pr create` does not match. Every
 parser into a hook. `gh_pr_body_file` finds a readable
 `--body-file` or `-F` (quoted, unquoted, or `=`). It resolves `$TMPDIR/` and
 `$HOME/` outside single quotes and `~/` in unquoted paths. `gh_pr_body_or_file` returns that
-file, else the inline `--body` with `\n` expanded. `gh_pr_body_text` returns
-the file, else the raw inline body. For a multi-line `--body`, both can
-fall back to the whole command. Both prefer text from a preceding literal
+file, else the inline body with `\n` expanded. The inline body is `--body`,
+`--body=TEXT`, `-b TEXT` or `-bTEXT`, read as one shell word, so a multi-line
+value keeps its first line. `gh_pr_body_text` returns the file, else the raw
+inline body. For a multi-line `--body`, both can fall back to the whole
+command. Both prefer text from a preceding literal
 `cat > body.md <<'EOF'` write to the named body file in the same shell
 command. The write can put the output redirect after the heredoc redirect.
 The hooks match quoted or unquoted literal paths and use the last matching
@@ -670,7 +672,14 @@ To print the prompt, pass the contract path and either a transcript path or
 `-` for report rows on stdin. Its `Ruling <judge>: N/10` lines set each
 effective score,
 clamped to 2 points from the judge's own; each ruling needs a one-line
-reason, and the verdict's `State:` must be the current token. A second
+reason, and the verdict's `State:` must be the current token. The verdict
+also needs a `Blockers: N` line, the count of high-severity blockers the
+overseer listed; N above 0 blocks a pass, even when every ruling meets the
+bar. When an allowed Agent family (not `codex`, which cannot host the
+overseer) is one no judge used, the overseer must run on such a family, so
+it never shares a family with a judge it corrects. With judges on both
+`sonnet` and `haiku` under the default allow-list no family is free, and
+the overseer may share one: only the runner's family is then excluded. A second
 overseer on one state is a re-roll. Judges and the overseer work to a
 hard time limits stated in their prompts: a judge reports by minute 8 and the overseer by minute 5, every command runs under `timeout 120`, and neither starts or waits on background jobs. The state token also covers file modes and ignored files (an
 ignored folder by name only). Each score
@@ -1886,6 +1895,12 @@ See the README "Releases" section.
    does this: `--list` names its groups, `bash
    hooks/checks/goal-judges-before-stop.test.sh round9 codex` runs only those,
    and `GOAL_JUDGES_TEST_JOBS=<n>` caps how many groups run at once.
+   To run the notification cases, use
+   `ONLY=notify bash hooks/checks/goal-judges-before-stop.test.sh`.
+   `ONLY` matches a literal part of each group name, including when you
+   pass group names or `--list`. Each selected group uses the same setup
+   and assertions as the full suite. A filter with no matches exits with
+   status 2.
    The slowest group sets the run time, so keep the groups about equal: split
    a group that grows at a `goal <session>` line, and list the slowest groups
    first. Each process start costs about 10 ms on a Mac with the dotfiles

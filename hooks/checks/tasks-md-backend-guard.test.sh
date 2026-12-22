@@ -66,6 +66,10 @@ run_case "Label in prose" Bash "$issues" 'gh issue create --body "example --labe
 run_case "Example command" Bash "$issues" "echo 'gh issue create --label tasks.md'" 0
 run_case "Issue edit" Bash "$issues" 'gh issue edit 42 --add-label tasks.md' 0
 run_case "Complete inline task" Bash "$issues" "gh issue create --label tasks.md --body '$complete'" 0
+headings="$(printf '## %s\n\nqualified value\n\n' "${fields[@]}")"
+run_case "Complete task with headings" Bash "$issues" "gh issue create -l tasks.md --body '$headings'" 0
+empty_heading=$'## Hypothesis\n\n'"${complete#*$'\n'}"
+run_case "Empty heading before an inline field" Bash "$issues" "gh issue create -l tasks.md --body '$empty_heading'" 2 'Hypothesis'
 run_case "Complete task file" Bash "$issues" 'gh issue create --label=tasks.md --body-file="task body.md"' 0
 run_case "Complete absolute task file" Bash "$issues" "gh -R owner/repo issue create -ltasks.md -F '$issues/task body.md'" 0
 run_case "Complete absolute file after cd" Bash "$issues" "cd nested && gh issue create -l tasks.md -F '$issues/task body.md'" 0

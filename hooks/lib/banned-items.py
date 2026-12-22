@@ -146,7 +146,11 @@ def task_body_file(value, cwd):
 
 def has_task_field(body, field):
     inline = rf"^[ \t>*-]*\*{{0,2}}{field}\*{{0,2}}[ \t]*:[ \t]*\*{{0,2}}[ \t]*[^ \t\r\n*_]"
-    heading = rf"^#{{1,6}}[ \t]*{field}[ \t]*\r?\n(?:[ \t]*\r?\n)*[ \t]*[^#\s*_]"
+    next_field = rf"[ \t>*-]*\*{{0,2}}(?:{'|'.join(TASK_FIELDS)})\*{{0,2}}[ \t]*:"
+    heading = (
+        rf"^#{{1,6}}[ \t]*{field}[ \t]*\r?\n(?:[ \t]*\r?\n)*"
+        rf"(?!{next_field})[ \t]*[^#\s*_]"
+    )
     return re.search(inline, body, re.M) or re.search(heading, body, re.M)
 
 

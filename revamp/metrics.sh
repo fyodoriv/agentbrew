@@ -134,8 +134,8 @@ upkeep_weeks_reported|S03|weeks|up|12|1
 upkeep_baseline_weeks|S03|weeks|up|8|8
 net_upkeep_pct_of_baseline|S04|pct|down|25|60
 prs_merged_14d|S05|prs|up|1|1
-prs_14d_closing_issue_pct|S05|pct|up|100|50
-prs_14d_two_judges_pct|S05|pct|up|100|50
+prs_14d_closing_issue_pct|S05|pct|up|100|90
+prs_14d_reviewed_pct|S05|pct|up|100|90
 tasks_md_files_in_tooling|S06|files|down|0|0
 open_task_issues|S06|issues|down|363|404
 task_issues_missing_fields|S06|issues|down|0|10
@@ -235,38 +235,24 @@ merged_prs_json() {
   [ -z "$cache" ] || printf '%s' "$out" >"$cache"
   printf '%s' "$out"
 }
-merged_prs_with_commits() { # days -> merged_prs_json with each PR's commit ids (the judge rule needs them)
-  local r prs page out='[]'
-  prs="$(merged_prs_json "$1")" || return 1
-  for r in "${GH_REPOS[@]}"; do
-    page="$(jq -c --arg r "$r" 'map(select(.repo == $r))' <<<"$prs" | add_pr_commits "$r" "$(days_ago "$1")" ghq_patient)" || return 1
-    out="$(json_concat "$out" "$page")" || return 1
-  done
-  printf '%s' "$out"
-}
 g_prs_merged_14d() { merged_prs_json 14 | jq -e 'length'; }
 g_prs_merged_7d() { merged_prs_json 7 | jq -e 'length'; }
-g_prs_14d_closing_issue_pct() {
-  local active prs repo tasks counts passed=0 total=0
-  active="$(rollout_date judge_gate_active)" || return 1
+# Story S05's own rule (revamp/pr-review.mjs) over the non-bot PRs merged since the
+# locked judge_gate_active time: the share with no problem in one part of the rule.
+s05_pct() { # task|review
+  local active prs repo rows all='[]' v
+  active="$(rollout_date judge_gate_active 2>/dev/null)" || return 1
   prs="$(merged_prs_json 14)" || return 1
   for repo in "${GH_REPOS[@]}"; do
-    tasks="$(request_tasks "$repo" ghq)" || return 1
-    counts="$(jq -r --arg repo "$repo" --argjson tasks "$tasks" --arg since "$active" --arg bootstrap "" --arg bot "$JUDGE_BOT" "$PR_GATE_JQ $REQUEST_JQ"' [.[] | select(.repo == $repo and in_cohort)] | [map(select([request_problems] == []))|length] + [length] | @tsv' <<<"$prs")" || return 1
-    passed=$((passed + ${counts%%$'\t'*}))
-    total=$((total + ${counts##*$'\t'}))
+    rows="$(jq -c --arg repo "$repo" --arg since "$active" '[.[] | select(.repo == $repo and (.mergedAt // "") >= $since)]' <<<"$prs" | judge_prs "$repo")" || return 1
+    all="$(json_concat "$all" "$rows")" || return 1
   done
-  [ "$total" -gt 0 ] && echo "$((100 * passed / total))"
-}
-g_prs_14d_two_judges_pct() {
-  # Story S05's own rule (helpers PR_GATE_JQ): two rounds, two judges at 8+/10, the
-  # merged head, over PRs merged since the locked judge_gate_active date only.
-  local v active
-  active="$(rollout_date judge_gate_active 2>/dev/null)" || return 1
-  v="$(merged_prs_with_commits 14 | jq -e --arg bootstrap "$(bootstrap_url)" --arg bot "$JUDGE_BOT" --arg since "$active" "$PR_GATE_JQ"' [.[] | select(in_cohort)]
-    | if length == 0 then error("none") else ([.[] | select([judge_problems] | length == 0)] | length) * 100 / length end')" || return 1
+  v="$(jq -e --arg part "$1" '[.[] | select(.bot | not)] | if length == 0 then error("none")
+    else (map(select(.[$part] == null)) | length) * 100 / length end' <<<"$all")" || return 1
   dec1 "$v"
 }
+g_prs_14d_closing_issue_pct() { s05_pct task; }
+g_prs_14d_reviewed_pct() { s05_pct review; }
 g_pr_lead_time_median_h() {
   local v
   v="$(merged_prs_json 14 | jq -e 'if length == 0 then error("none") else

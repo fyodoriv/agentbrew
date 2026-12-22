@@ -296,6 +296,9 @@ def main():
                     row = json.loads(line)
                 except ValueError:
                     continue
+                # Skip copies of messages (api-request-blob rows, issue 2524).
+                if isinstance(row, dict) and row.get("type") not in (None, "user", "assistant"):
+                    continue
                 message = row.get("message", {}) if isinstance(row, dict) else {}
                 content = message.get("content", []) if isinstance(message, dict) else []
                 if not isinstance(content, list):

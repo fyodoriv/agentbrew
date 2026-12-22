@@ -1101,14 +1101,14 @@ pub const FRONTS: &[Front] = &[
     front!("perf-task-review", perf_task_review),
     front!("poll-loop-hint", poll_loop_hint, ["ci-watch-fail-fast.sh", "shell-code-only.pl"]),
     front!("pr-merge-preflight", pr_merge_preflight, ["pr-command-target.py"]),
-    front!("retry-failed-before-stop", retry_failed_before_stop, ["retry-failed-before-stop.jq"]),
+    front!("retry-failed-before-stop", retry_failed_before_stop, ["retry-failed-before-stop.jq", "transcript-rows.jq"]),
     front!("selectors-pure", selectors_pure),
     front!("skill-names-user-facing-verbs", skill_names_user_facing_verbs),
     front!("start-refused-caught", start_refused_caught),
     front!("tasks-md-backend-guard", tasks_md_backend_guard),
     front!("tasks-md-lint-on-edit", tasks_md_lint_on_edit),
     front!("tests-adapt-to-production", tests_adapt_to_production),
-    front!("verify-before-completion", verify_before_completion, ["ci-watch-fail-fast.sh", "verification-results.jq"]),
+    front!("verify-before-completion", verify_before_completion, ["ci-watch-fail-fast.sh", "transcript-rows.jq", "verification-results.jq"]),
 ];
 
 pub fn find(id: &str) -> Option<&'static Front> {

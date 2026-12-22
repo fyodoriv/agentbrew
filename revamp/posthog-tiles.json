@@ -60,7 +60,7 @@
         "kind": "DataTableNode",
         "source": {
           "kind": "HogQLQuery",
-          "query": "SELECT properties.story AS story, transform(properties.name, ['stories_green', 'undo_tags_on_origin', 'eval_only_commits_28d', 'goals_zero_skill_edits_28d', 'upkeep_weeks_reported', 'net_upkeep_pct_of_baseline', 'prs_merged_14d', 'prs_14d_closing_issue_pct', 'prs_14d_two_judges_pct', 'tasks_md_files_in_tooling', 'open_task_issues', 'task_issues_missing_fields', 'apps_with_npm_tasks_md', 'apps_on_issues', 'agentbrew_hook_brew_installed', 'npm_packages_deprecated', 'claude_hook_commands', 'claude_hook_commands_native', 'skills_missing_outside_claude', 'sync_delegates_left', 'launchagents_installed', 'ollama_launchagents_ours', 'careerbrew_py_files', 'job_search_parity_pass', 'upstream_contributions_merged', 'core_rows_old_path_left', 'plan_files_in_repos', 'plan_issues', 'daily_report_age_h', 'owner_minutes_week_4w', 'agent_envs_passing', 'restore_rehearsal_age_days', 'career_ops_pin_ok', 'worker_hosts_active', 'prs_merged_7d', 'pr_lead_time_median_h', 'main_ci_success_pct', 'commits_7d_human', 'open_prs_older_7d', 'reverted_merges_14d_pct', 'ci_runner_min_per_merge_7d', 'owner_decisions_open', 'owner_decisions_overdue', 'upkeep_baseline_weeks', 'daily_report_late_7d', 'hook_false_blocks_7d'], ['Stories green', 'Repos with an undo tag on GitHub', 'Eval-only commits, worst skill-week', 'Goals with no skill edit, 28 days', 'Weeks with an upkeep report', 'Upkeep, % of the start level', 'PRs merged, 14 days', 'PRs that close an issue, %', 'PRs with two judge passes, %', 'TASKS.md files left in tooling', 'Open task issues', 'Task issues missing a field', 'Apps still on the npm tasks.md', 'Apps with tasks in GitHub Issues', 'Hook tool installed by brew (1 = yes)', 'Old npm packages marked deprecated', 'Claude hooks run by our scripts', 'Claude hooks run natively', 'Skills missing in other agents', 'Sync delegate files left', 'Background jobs (LaunchAgents) installed', 'Our Ollama background jobs', 'careerbrew Python files left', 'Job-search features at parity', 'Fixes merged upstream', 'Core rows still on the old path', 'Plan files kept in repos', 'Plans kept as issues', 'Daily report age, hours', 'Your minutes a week, 4-week mean', 'Agents with a recent pass', 'Days since restore rehearsal', 'career-ops pin includes the location fix (1 = yes)', 'Hosts with a worker on plan tasks (of 3)', 'PRs merged per week', 'PR lead time, median hours', 'Main-branch CI pass rate, %', 'Commits per week', 'Open PRs older than a week', 'Reverted merges, % (14 days)', 'CI runner minutes per merged PR', 'Decisions waiting on you', 'Decisions past their due date', 'Baseline weeks before the first rule (of 8)', 'Missed daily report slots, 7 days', 'Hook false blocks, 7 days'], properties.name) AS gauge, if(argMax(properties.readable, timestamp) = 'true' OR argMax(properties.readable, timestamp) = '1', toString(argMax(properties.value, timestamp)), 'not readable yet') AS latest, argMax(properties.target, timestamp) AS target, if(argMax(properties.direction, timestamp) = 'up', 'higher', 'lower') AS better FROM events WHERE event = 'revamp.gauge' AND timestamp > now() - INTERVAL 180 DAY GROUP BY story, properties.name ORDER BY story, gauge"
+          "query": "SELECT properties.story AS story, transform(properties.name, ['stories_green', 'undo_tags_on_origin', 'eval_only_commits_28d', 'goals_zero_skill_edits_28d', 'upkeep_weeks_reported', 'net_upkeep_pct_of_baseline', 'prs_merged_14d', 'prs_14d_closing_issue_pct', 'prs_14d_reviewed_pct', 'tasks_md_files_in_tooling', 'open_task_issues', 'task_issues_missing_fields', 'apps_with_npm_tasks_md', 'apps_on_issues', 'agentbrew_hook_brew_installed', 'npm_packages_deprecated', 'claude_hook_commands', 'claude_hook_commands_native', 'skills_missing_outside_claude', 'sync_delegates_left', 'launchagents_installed', 'ollama_launchagents_ours', 'careerbrew_py_files', 'job_search_parity_pass', 'upstream_contributions_merged', 'core_rows_old_path_left', 'plan_files_in_repos', 'plan_issues', 'daily_report_age_h', 'owner_minutes_week_4w', 'agent_envs_passing', 'restore_rehearsal_age_days', 'career_ops_pin_ok', 'worker_hosts_active', 'prs_merged_7d', 'pr_lead_time_median_h', 'main_ci_success_pct', 'commits_7d_human', 'open_prs_older_7d', 'reverted_merges_14d_pct', 'ci_runner_min_per_merge_7d', 'owner_decisions_open', 'owner_decisions_overdue', 'upkeep_baseline_weeks', 'daily_report_late_7d', 'hook_false_blocks_7d'], ['Stories green', 'Repos with an undo tag on GitHub', 'Eval-only commits, worst skill-week', 'Goals with no skill edit, 28 days', 'Weeks with an upkeep report', 'Upkeep, % of the start level', 'PRs merged, 14 days', 'PRs that close an issue, %', 'PRs with the saved reviews, %', 'TASKS.md files left in tooling', 'Open task issues', 'Task issues missing a field', 'Apps still on the npm tasks.md', 'Apps with tasks in GitHub Issues', 'Hook tool installed by brew (1 = yes)', 'Old npm packages marked deprecated', 'Claude hooks run by our scripts', 'Claude hooks run natively', 'Skills missing in other agents', 'Sync delegate files left', 'Background jobs (LaunchAgents) installed', 'Our Ollama background jobs', 'careerbrew Python files left', 'Job-search features at parity', 'Fixes merged upstream', 'Core rows still on the old path', 'Plan files kept in repos', 'Plans kept as issues', 'Daily report age, hours', 'Your minutes a week, 4-week mean', 'Agents with a recent pass', 'Days since restore rehearsal', 'career-ops pin includes the location fix (1 = yes)', 'Hosts with a worker on plan tasks (of 3)', 'PRs merged per week', 'PR lead time, median hours', 'Main-branch CI pass rate, %', 'Commits per week', 'Open PRs older than a week', 'Reverted merges, % (14 days)', 'CI runner minutes per merged PR', 'Decisions waiting on you', 'Decisions past their due date', 'Baseline weeks before the first rule (of 8)', 'Missed daily report slots, 7 days', 'Hook false blocks, 7 days'], properties.name) AS gauge, if(argMax(properties.readable, timestamp) = 'true' OR argMax(properties.readable, timestamp) = '1', toString(argMax(properties.value, timestamp)), 'not readable yet') AS latest, argMax(properties.target, timestamp) AS target, if(argMax(properties.direction, timestamp) = 'up', 'higher', 'lower') AS better FROM events WHERE event = 'revamp.gauge' AND timestamp > now() - INTERVAL 180 DAY GROUP BY story, properties.name ORDER BY story, gauge"
         }
       }
     },
@@ -217,13 +217,13 @@
       "description": "Theory: we believe most upkeep comes from our own rules, so changing the rules cuts net upkeep by 75%. Success: ≤ 25.0. Pivot: > 60 after 4 weeks of new rules: rules are not the cause, so re-plan. See revamp/METRICS.md."
     },
     {
-      "name": "Revamp S05: know every merged PR answers a real request and passed two judges",
+      "name": "Revamp S05: know every merged PR has a written task, passing tests and a review",
       "order": 7,
       "query": {
         "kind": "DataVisualizationNode",
         "source": {
           "kind": "HogQLQuery",
-          "query": "SELECT toDate(timestamp) AS day, maxIf(toFloat(properties.value), properties.name = 'prs_merged_14d') AS prs_merged_14d, maxIf(toFloat(properties.value), properties.name = 'prs_14d_closing_issue_pct') AS prs_14d_closing_issue_pct, maxIf(toFloat(properties.value), properties.name = 'prs_14d_two_judges_pct') AS prs_14d_two_judges_pct FROM events WHERE event = 'revamp.gauge' AND timestamp > now() - INTERVAL 180 DAY GROUP BY day ORDER BY day"
+          "query": "SELECT toDate(timestamp) AS day, maxIf(toFloat(properties.value), properties.name = 'prs_merged_14d') AS prs_merged_14d, maxIf(toFloat(properties.value), properties.name = 'prs_14d_closing_issue_pct') AS prs_14d_closing_issue_pct, maxIf(toFloat(properties.value), properties.name = 'prs_14d_reviewed_pct') AS prs_14d_reviewed_pct FROM events WHERE event = 'revamp.gauge' AND timestamp > now() - INTERVAL 180 DAY GROUP BY day ORDER BY day"
         },
         "display": "ActionsLineGraph",
         "chartSettings": {
@@ -256,21 +256,21 @@
               }
             },
             {
-              "column": "prs_14d_two_judges_pct",
+              "column": "prs_14d_reviewed_pct",
               "settings": {
                 "formatting": {
                   "prefix": "",
                   "suffix": ""
                 },
                 "display": {
-                  "label": "PRs with two judge passes, %"
+                  "label": "PRs with the saved reviews, %"
                 }
               }
             }
           ]
         }
       },
-      "description": "Theory: we believe linking each PR to a real issue and two judges stops work nobody asked for. Success: prs_merged_14d ≥ 1; prs_14d_closing_issue_pct ≥ 100; prs_14d_two_judges_pct ≥ 100. Pivot: prs_merged_14d < 1; prs_14d_closing_issue_pct < 50 two weeks after the rule; prs_14d_two_judges_pct < 50 two weeks after the rule. See revamp/METRICS.md."
+      "description": "Theory: we believe one saved review per PR is a rule that can be followed, and it stops work nobody asked for. Success: prs_merged_14d ≥ 1; prs_14d_closing_issue_pct ≥ 100; prs_14d_reviewed_pct ≥ 100. Pivot: prs_merged_14d < 1; prs_14d_closing_issue_pct < 90 a week after the rule; prs_14d_reviewed_pct < 90 a week after the rule. See revamp/METRICS.md."
     },
     {
       "name": "Revamp S06: find every tooling task in GitHub Issues with its five fields filled",
@@ -702,7 +702,7 @@
           ]
         }
       },
-      "description": "Theory: we believe fixes upstream cost less than keeping them ourselves. Success: ≥ 2 (of 2: X08 and X14 are declined, decision D11). Pivot: < 2 with a PR open 6 weeks and no review: fall back and keep ours. See revamp/METRICS.md."
+      "description": "Theory: we believe fixes upstream cost less than keeping them ourselves. Success: ≥ 2 (of 2: X08 and X14 are declined, decision D12). Pivot: < 2 with a PR open 6 weeks and no review: fall back and keep ours. See revamp/METRICS.md."
     },
     {
       "name": "Revamp S18: see every core item of the replace list done",

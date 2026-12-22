@@ -23,4 +23,5 @@ D9	npm: freeze agentbrew at 0.3.4; no npm publish from the release job; deprecat
 first_rule_change	Owner merges the rollout date lock PR (#1684)	on trigger; becomes pending owner answer with a due date	on trigger	before the first M3 rule PR
 judge_gate_active	Owner merges the rollout date lock PR (#1682)	on trigger; becomes pending owner answer with a due date	on trigger	the day #1670 turns on
 D10	S22 and X02 to X04 require claude-code, codex, opencode, orca, kimi and openhands. The owner has never used aider. Keep its checks optional (#2320, #2155).	owner 2026-12-20	-	-
-D11	declined: count X08 (jdx/mise takes no outside pull requests) and X14 (topgrade bars AI-written changes and texts) as declined; keep our own two scripts (#2526)	owner 2026-12-22	-	-
+D11	S05 review rule: a written task, passing tests and one saved review per PR; two reviews for safety checks, secrets, memory and deletes (data/risky-paths.tsv). Replaces R2 and the two-judge gate; the owner writes nothing (#2525)	owner 2026-12-22	-	-
+D12	declined: count X08 (jdx/mise takes no outside pull requests) and X14 (topgrade bars AI-written changes and texts) as declined; keep our own two scripts (#2526)	owner 2026-12-22	-	-

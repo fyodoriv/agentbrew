@@ -339,6 +339,15 @@ for possible in "${uncertain_cases[@]}"; do
   fi
 done
 
+# A copied api-request-blob row must not look like a new gh pr command (#2524).
+transcript="$(mk_transcript blob.jsonl 'gh pr ready 123 --repo octo/repo')"
+jq -nc '{type:"api-request-blob",hash:"h",sessionId:"s",message:{role:"assistant",content:[{type:"tool_use",name:"Bash",input:{command:"gh pr ready 99 --repo other/repo"}}]}}' >>"$transcript"
+if python3 "$TARGET_PARSER" "$transcript" | jq -e '.number == "123" and .repo == "octo/repo"' >/dev/null; then
+  PASS=$((PASS + 1))
+else
+  FAIL=$((FAIL + 1)); FAIL_DETAILS+=("a copied row changed the PR target")
+fi
+
 echo ""
 echo "a-pr-is-not-ready.sh: $PASS passed, $FAIL failed"
 if [ "$FAIL" -gt 0 ]; then

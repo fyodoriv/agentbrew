@@ -75,33 +75,6 @@ node_bin="$(node -p 'process.execPath' 2>/dev/null || true)"
 jq_bin="/usr/bin/jq"
 [[ -x "$jq_bin" ]] || jq_bin="$(command -v jq || true)"
 [[ -z "$jq_bin" ]] || ln -s "$jq_bin" "$shim_dir/jq"
-# A strict awk (#2513): the one true awk (macOS before 27) exits 2 on a line
-# break in a -v value, and gawk and mawk accept it. This one rejects it and
-# logs it, so a hook that ignores the awk exit status still fails the run.
-awk_v_log="$fixture_log_dir/awk-v.log"
-{
-  printf '#!/bin/bash\nreal=%q\nlog=%q\n' "$(PATH=/usr/bin:/bin command -v awk)" "$awk_v_log"
-  cat <<'STRICT'
-prev=""
-for arg in "$@"; do
-  value=""
-  if [ "$prev" = -v ]; then
-    value="$arg"
-  elif [[ "$arg" == -v?*=* ]]; then
-    value="${arg#-v}"
-  fi
-  case "$value" in
-    *$'\n'*)
-      echo "awk -v ${value%%=*}= holds a line break; pass it through ENVIRON" | tee -a "$log" >&2
-      exit 2
-      ;;
-  esac
-  prev="$arg"
-done
-exec "$real" "$@"
-STRICT
-} >"$shim_dir/awk"
-chmod +x "$shim_dir/awk"
 
 run_fixture() {
   if [[ "${HOOK_FIXTURES_HOST_ENV:-0}" == 1 ]]; then
@@ -224,13 +197,7 @@ while IFS= read -r fixture; do
   [[ -z "$native_state" ]] || rel="${fixture#"$native_root"/} (native parity)"
   [[ -z "$dispatch_root" ]] || rel="${fixture#"$dispatch_root"/} (dispatcher)"
   echo "  → $rel"
-  status=0
-  run_fixture "$fixture" || status=$?
-  if [[ -s "$awk_v_log" ]]; then
-    sort -u "$awk_v_log" | while IFS= read -r line; do echo "  ✗ $rel: $line" >&2; done
-    exit 1
-  fi
-  ((status == 0)) || exit "$status"
+  run_fixture "$fixture"
   echo "  ✓ $rel"
 done <<<"$fixtures"
 

@@ -2,10 +2,19 @@ import { existsSync } from "node:fs";
 import { loadState } from "../state.js";
 import { backupIsFresh, newestBackupInDir, verifySqliteBackup } from "./backup.js";
 import { describeBootstrapFailure } from "./bootstrap-failure.js";
-import { MEMORY_BACKUP_MAX_AGE_SEC, MEMORY_MCP_URL } from "./constants.js";
+import {
+  MEMORY_BACKUP_MAX_AGE_SEC,
+  MEMORY_MCP_URL,
+  MEMORY_OLDER_PINNED_SPECS,
+  MEMORY_PINNED_SPEC,
+} from "./constants.js";
 import { memoryEnabledSince } from "./enable.js";
 import { invokeMemory } from "./invoke.js";
-import { memoryLaunchAgentSupported, memoryMaintenanceLaunchAgentStatus } from "./launchagent.js";
+import {
+  installedMemoryJobPin,
+  memoryLaunchAgentSupported,
+  memoryMaintenanceLaunchAgentStatus,
+} from "./launchagent.js";
 import {
   type MemoryBootstrapProbe,
   type MemoryToolsListProbe,
@@ -17,6 +26,7 @@ import { memoryMaintainMarkerPath, resolveMemoryBackupsDir, resolveMemoryDbPath 
 import { checkProjectMemorySync, type ProjectMemorySyncCheck } from "./project-sync.js";
 import { readProjectMemorySyncLedger } from "./project-sync-ledger.js";
 import { readProjectMemorySyncSchedulerReceipt } from "./project-sync-scheduler-receipt.js";
+import type { MemoryRoundTrip } from "./round-trip.js";
 
 export interface MemoryDoctorCheck {
   name: string;
@@ -48,6 +58,10 @@ export interface MemoryDoctorDeps {
   maintainLaunchAgentStatus?: () => { installed: boolean; loaded: boolean; disabled: boolean };
   maintainMarkerPath?: () => string;
   memoryEnabledSince?: () => number | undefined;
+  /** The pin of the installed daemon job: undefined without a job, null when unreadable. */
+  installedPin?: () => string | null | undefined;
+  /** Opt-in: the doctor writes one synthetic record only when this is set. */
+  roundTrip?: () => Promise<MemoryRoundTrip>;
 }
 
 const PROJECT_MEMORY_SYNC_MAX_AGE_MS = 26 * 60 * 60 * 1_000;
@@ -75,6 +89,33 @@ function projectMemorySyncDoctorCheck(check: ProjectMemorySyncCheck, now: Date):
       ? `${check.stores} stores up to date`
       : `${check.stores} stores up to date but no successful sync within 26 hours`,
   };
+}
+
+function addPackagePinCheck(checks: MemoryDoctorCheck[], deps: MemoryDoctorDeps): void {
+  const pin = (deps.installedPin ?? installedMemoryJobPin)();
+  if (pin === undefined) return;
+  if (pin === MEMORY_PINNED_SPEC) {
+    checks.push({ name: "package_pin", ok: true, detail: pin });
+    return;
+  }
+  const next = MEMORY_OLDER_PINNED_SPECS.includes(pin ?? "")
+    ? "run `agentbrew memory backup`, then `agentbrew sync`"
+    : "update agentbrew if the installed pin is newer, else run `agentbrew report`";
+  checks.push({
+    name: "package_pin",
+    ok: false,
+    detail: `installed ${pin ?? "pin cannot be read"}, expected ${MEMORY_PINNED_SPEC}. Next: ${next}`,
+  });
+}
+
+async function addRoundTripCheck(checks: MemoryDoctorCheck[], deps: MemoryDoctorDeps): Promise<void> {
+  if (!deps.roundTrip) return;
+  const trip = await deps.roundTrip();
+  checks.push({
+    name: "round_trip",
+    ok: trip.ok,
+    detail: trip.ok ? "stored, recalled and deleted one synthetic record" : `${trip.step} failed: ${trip.detail}`,
+  });
 }
 
 function addSchemaCheck(checks: MemoryDoctorCheck[], deps: MemoryDoctorDeps): void {
@@ -181,6 +222,8 @@ export async function runMemoryReadinessDoctor(deps: MemoryDoctorDeps = {}): Pro
 export async function runMemoryDoctor(deps: MemoryDoctorDeps = {}): Promise<MemoryDoctorReport> {
   const readiness = await runMemoryReadinessDoctor(deps);
   const checks: MemoryDoctorCheck[] = [...readiness.checks];
+  addPackagePinCheck(checks, deps);
+  await addRoundTripCheck(checks, deps);
   addSchemaCheck(checks, deps);
   addBackupCheck(checks, deps);
   addMaintenanceChecks(checks, deps);

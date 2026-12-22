@@ -16,6 +16,7 @@ import {
   waitForMemoryMcpHealthy,
 } from "./mcp-client.js";
 import { reconcileAllInstalledPacks } from "./pack-reconcile.js";
+import { type MemoryRoundTrip, probeMemoryRoundTrip } from "./round-trip.js";
 
 /** One bounded ask: the client default is 120 s per request, which would stall sync. */
 const BOOTSTRAP_PROBE_TIMEOUT_MS = 15_000;
@@ -34,6 +35,8 @@ export interface PrepareMemoryDeps {
   readinessHealthy?: () => Promise<boolean>;
   waitUntilHealthy?: () => Promise<boolean>;
   kickstart?: () => boolean | undefined;
+  /** Run after an upgrade restart: store, recall and delete one synthetic record. */
+  roundTrip?: () => Promise<MemoryRoundTrip>;
   /** Asked once after an upgrade restart: does `get_bootstrap_profile` serve a profile? */
   bootstrapProbe?: (options: { timeoutMs: number }) => Promise<MemoryBootstrapProbe>;
   bootstrapServerError?: () => string | undefined;
@@ -43,6 +46,18 @@ export interface PrepareMemoryDeps {
 function unhealthyMessage(upgradeBackup: string | undefined): string {
   if (!upgradeBackup) return "shared memory MCP unavailable after LaunchAgent reconciliation";
   return rollbackMemoryDaemonUpgrade(upgradeBackup, "the upgraded memory job did not answer tools/list");
+}
+
+/**
+ * An upgraded job can answer `tools/list` while saving fails, so it must also
+ * store, recall and delete one synthetic record. If not, restore the old job.
+ */
+async function verifyUpgradedJob(upgradeBackup: string | undefined, deps: PrepareMemoryDeps): Promise<void> {
+  if (!upgradeBackup) return;
+  const trip = await (deps.roundTrip ?? probeMemoryRoundTrip)();
+  if (trip.ok) return;
+  const failure = `the upgraded memory job failed the ${trip.step} check (${trip.detail})`;
+  throw new Error(rollbackMemoryDaemonUpgrade(upgradeBackup, failure));
 }
 
 /**
@@ -113,6 +128,7 @@ export async function prepareMemoryForMcpSync(
     healthy = await waitUntilHealthy();
   }
   if (!healthy) throw new Error(unhealthyMessage(launchAgent.upgradeBackup));
+  await verifyUpgradedJob(launchAgent.upgradeBackup, deps);
   return bootstrapProfileWarning(launchAgent.upgradeBackup, deps);
 }
 

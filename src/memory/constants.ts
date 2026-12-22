@@ -2,6 +2,13 @@
 export const MEMORY_PINNED_SPEC = "mcp-memory-service[sqlite]==12.9.0" as const;
 
 /**
+ * Older pins that agentbrew itself shipped. An installed job with one of them
+ * is an older agentbrew job that sync may upgrade, not a foreign one (#2494).
+ * Add the previous pin here each time `MEMORY_PINNED_SPEC` changes.
+ */
+export const MEMORY_OLDER_PINNED_SPECS: readonly string[] = ["mcp-memory-service[sqlite]==11.7.0"];
+
+/**
  * Python version uvx uses for the memory service. Without a pin, uvx picks the
  * newest Python it has. onnxruntime ships wheels only up to 3.14, so on 3.15
  * the install fails and the daemon never listens.

@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Command } from "commander";
+import { type Command, Option } from "commander";
 import { newestBackupInDir, rotateMemoryBackup, verifySqliteBackup, writeMemoryBackup } from "../memory/backup.js";
 import { type ConfidenceRepairResult, repairTextConfidence } from "../memory/confidence-repair.js";
 import { MEMORY_BACKUP_KEEP, MEMORY_MAINTENANCE_TRACE_ENV, MEMORY_MCP_URL } from "../memory/constants.js";
@@ -49,6 +49,7 @@ import {
   writeProjectMemorySyncErrorReceipt,
   writeProjectMemorySyncResultReceipt,
 } from "../memory/project-sync-scheduler-receipt.js";
+import { probeMemoryRoundTrip } from "../memory/round-trip.js";
 import { loadState, requireState, saveState } from "../state.js";
 
 const builtinFixturePack = join(fileURLToPath(new URL(".", import.meta.url)), "../memory/fixtures/example-pack");
@@ -431,9 +432,12 @@ export function registerMemoryCommands(program: Command): void {
     .command("doctor")
     .description("Health checks for MCP initialize, tools/list discovery, schema, and backups")
     .option("--ready", "Check only the MCP discovery contract and behavioral bootstrap")
+    .addOption(new Option("--round-trip", "Also store, recall and delete one synthetic record").conflicts("ready"))
     .option("--json", "Output as JSON")
-    .action(async (options: { ready?: boolean; json?: boolean }) => {
-      const report = options.ready ? await runMemoryReadinessDoctor() : await runMemoryDoctor();
+    .action(async (options: { ready?: boolean; roundTrip?: boolean; json?: boolean }) => {
+      const report = options.ready
+        ? await runMemoryReadinessDoctor()
+        : await runMemoryDoctor(options.roundTrip ? { roundTrip: () => probeMemoryRoundTrip() } : {});
       presentMemoryDoctorReport(report, options);
     });
 

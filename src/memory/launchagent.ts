@@ -21,6 +21,7 @@ import {
   MEMORY_DAEMON_ENVIRONMENT,
   MEMORY_DAEMON_ENVIRONMENT_ADDED_LATER,
   MEMORY_MAINTENANCE_TRACE_ENV,
+  MEMORY_OLDER_PINNED_SPECS,
   MEMORY_PINNED_SPEC,
   MEMORY_UVX_ARGS,
 } from "./constants.js";
@@ -462,11 +463,18 @@ function memoryUvxArgGroups(): { args: string[]; optional: boolean }[] {
   return groups;
 }
 
-/** True when `installed` is the spec arguments with whole optional groups removed, in the same order. */
+/**
+ * True when `installed` is the spec arguments with whole optional groups removed,
+ * in the same order. The pin may be one that agentbrew shipped before.
+ */
 function isOlderUvxArgs(installed: unknown[]): boolean {
   let at = 0;
   for (const group of memoryUvxArgGroups()) {
-    if (group.args.every((arg, offset) => installed[at + offset] === arg)) at += group.args.length;
+    const matches = (arg: string, offset: number) => {
+      const found = installed[at + offset];
+      return found === arg || (arg === MEMORY_PINNED_SPEC && MEMORY_OLDER_PINNED_SPECS.includes(found as string));
+    };
+    if (group.args.every(matches)) at += group.args.length;
     else if (!group.optional) return false;
   }
   return at === installed.length;
@@ -474,11 +482,12 @@ function isOlderUvxArgs(installed: unknown[]): boolean {
 
 /**
  * Decide whether an installed memory plist is the current spec, an older
- * agentbrew shape, or foreign. Older shape: same label, paths, settings,
- * launcher and pin; the arguments are the current ones with whole optional
- * groups missing (for example `--with tokenizers==...`, #2401), and the
- * environment lacks only keys agentbrew added later. Anything else is
- * foreign. Pure: no launchctl call, so it runs on any platform.
+ * agentbrew shape, or foreign. Older shape: same label, paths, settings and
+ * launcher; the pin is the current one or one agentbrew shipped before (#2494),
+ * the arguments are the current ones with whole optional groups missing (for
+ * example `--with tokenizers==...`, #2401), and the environment lacks only keys
+ * agentbrew added later. Anything else is foreign. Pure: no launchctl call, so
+ * it runs on any platform.
  */
 export function classifyMemoryDaemonPlist(
   plist: MemoryDaemonPlist | undefined,
@@ -495,7 +504,11 @@ export function classifyMemoryDaemonPlist(
   if (!Array.isArray(args) || !isAbsolute(uvxBin) || basename(uvxBin) !== "uvx" || args[0] !== uvxBin) {
     return { foreign: "the launcher program differs" };
   }
-  if (!isOlderUvxArgs(args.slice(1))) return { foreign: "the launch arguments or package pin differ" };
+  const pin = args[args.indexOf("--from") + 1];
+  if (args.includes("--from") && pin !== MEMORY_PINNED_SPEC && !MEMORY_OLDER_PINNED_SPECS.includes(pin as string)) {
+    return { foreign: "the package pin is not one agentbrew shipped" };
+  }
+  if (!isOlderUvxArgs(args.slice(1))) return { foreign: "the launch arguments differ" };
   const current = JSON.stringify(args.slice(1)) === JSON.stringify([...MEMORY_UVX_ARGS, ...MEMORY_DAEMON_SERVER_ARGS]);
   return env === "older" || !current ? "older" : "current";
 }
@@ -565,16 +578,27 @@ function installedMemoryJobIdentityMatches(plistPath: string, home: string, uvxB
   }
 }
 
-function installedMemoryJobPinMatches(plistPath: string): boolean {
-  if (!existsSync(plistPath)) return true;
+/** The `--from` pin in a plist: undefined without a plist, null when it cannot be read. */
+function readInstalledPin(plistPath: string): string | null | undefined {
+  if (!existsSync(plistPath)) return undefined;
   try {
     const contents = readFileSync(plistPath, "utf-8");
     const args = /<key>ProgramArguments<\/key>\s*<array>([\s\S]*?)<\/array>/u.exec(contents)?.[1] ?? "";
     const pins = [...args.matchAll(/<string>--from<\/string>\s*<string>([^<]*)<\/string>/gu)];
-    return pins.length === 1 && pins[0]?.[1] === MEMORY_PINNED_SPEC;
+    return pins.length === 1 ? (pins[0]?.[1] ?? null) : null;
   } catch {
-    return false;
+    return null;
   }
+}
+
+/** The package pin of the installed daemon job, for `memory doctor`. */
+export function installedMemoryJobPin(): string | null | undefined {
+  return readInstalledPin(memoryPlistPath());
+}
+
+function installedMemoryJobPinMatches(plistPath: string): boolean {
+  const pin = readInstalledPin(plistPath);
+  return pin === undefined || pin === MEMORY_PINNED_SPEC;
 }
 
 function knownPathAbsent(path: string): boolean {
@@ -746,10 +770,13 @@ export function rollbackMemoryDaemonUpgrade(backupPath: string, failure: string)
   }
 }
 
+/** The next step for a job that agentbrew will not rewrite because of its pin. */
+const UNKNOWN_PIN_NEXT =
+  ". Next: run `agentbrew memory doctor` to compare the installed and expected pins. If the installed pin is newer, update agentbrew";
+
 /** The block result when the installed plist may not be rewritten, or undefined when it may. */
 function upgradeShapeBlock(
   shape: MemoryDaemonPlistShape,
-  daemonPlist: string,
   home: string,
   upgradeOlderShape: boolean,
 ): MemoryLaunchAgentInstallResult | undefined {
@@ -758,9 +785,9 @@ function upgradeShapeBlock(
     upgradeBlocked: true,
     reason: `memory upgrade requires a protected backup and a verified restart: ${why}`,
   });
-  if (typeof shape === "object") return blocked(`${shape.foreign}, so it is not an older agentbrew job`);
-  if (!installedMemoryJobPinMatches(daemonPlist)) {
-    return blocked("the installed package pin differs, so it is not an older agentbrew job");
+  if (typeof shape === "object") {
+    const next = shape.foreign.includes("package pin") ? UNKNOWN_PIN_NEXT : "";
+    return blocked(`${shape.foreign}, so it is not an older agentbrew job${next}`);
   }
   if (shape !== "older") return undefined;
   if (!upgradeOlderShape) {
@@ -790,7 +817,7 @@ function reconcileDaemonJob(input: {
   const exists = existsSync(daemonPlist);
   const saved = exists ? readMemoryDaemonPlist(daemonPlist) : undefined;
   const shape = exists ? classifyMemoryDaemonPlist(saved, home, uvxBin, logDir) : "current";
-  const blocked = upgradeShapeBlock(shape, daemonPlist, home, input.upgradeOlderShape);
+  const blocked = upgradeShapeBlock(shape, home, input.upgradeOlderShape);
   if (blocked) return { blocked };
   const upgradeBackup = shape === "older" ? join(defaultMemoryBackupsDir(home), PRE_UPGRADE_PLIST) : undefined;
   if (upgradeBackup) writeFileAtomicSync(upgradeBackup, readFileSync(daemonPlist, "utf-8"), { mode: 0o600 });

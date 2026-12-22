@@ -126,7 +126,20 @@ describe("prepareMemoryForMcpSync", () => {
       launchAgentSupported: () => true,
       installLaunchAgents: () => ({ installed: true, changed: true, upgradeBackup: "/backups/pre-upgrade.plist" }),
       waitUntilHealthy: vi.fn(async () => true),
+      roundTrip: vi.fn(async () => ({ ok: true }) as const),
     };
+
+    it("fails with the failed step when the round trip fails, and asks for no profile (#2494)", async () => {
+      const bootstrapProbe = vi.fn(async () => ({ ok: true }) as const);
+      await expect(
+        prepareMemoryForMcpSync(state(true), {
+          ...upgraded,
+          bootstrapProbe,
+          roundTrip: async () => ({ ok: false, step: "recall", detail: "synthetic failure" }),
+        }),
+      ).rejects.toThrow("failed the recall check (synthetic failure)");
+      expect(bootstrapProbe).not.toHaveBeenCalled();
+    });
 
     it("returns no warning when the upgraded job serves a bootstrap profile", async () => {
       const bootstrapProbe = vi.fn(async () => ({ ok: true }) as const);

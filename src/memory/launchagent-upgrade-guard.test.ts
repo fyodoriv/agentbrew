@@ -807,6 +807,62 @@ describe.runIf(process.platform === "darwin")("memory daemon upgrade guard", () 
       expect(vi.mocked(runLaunchctl)).not.toHaveBeenCalled();
     });
 
+    const OLD_PIN = "mcp-memory-service[sqlite]==11.7.0";
+
+    /** The job an 11.7.0 install runs: the given pin, no tokenizers pin. */
+    function installPinnedJob(pin: string, withBackup: boolean): string {
+      installOlderJob(withBackup);
+      const old = older().replace(MEMORY_PINNED_SPEC, pin);
+      writeFileSync(plist, old);
+      vi.mocked(probeLaunchctl).mockImplementation((args) => {
+        if (args[0] !== "print") return { status: 0, stdout: "" };
+        const loaded = loadedJobOutput(plist).replace(/\t\t--with\n\t\ttokenizers==[^\n]+\n/u, "");
+        return { status: 0, stdout: loaded.replace(MEMORY_PINNED_SPEC, pin) };
+      });
+      return old;
+    }
+
+    it("upgrades an 11.7.0 job after a fresh verified backup (#2494)", () => {
+      const old = installPinnedJob(OLD_PIN, true);
+
+      const result = installMemoryLaunchAgents({ upgradeOlderShape: true });
+
+      expect(result).toMatchObject({ installed: true, daemonRestarted: true, daemonLoaded: true });
+      expect(readFileSync(plist, "utf-8")).toBe(current());
+      expect(readFileSync(result.upgradeBackup as string, "utf-8")).toBe(old);
+    });
+
+    it.each([
+      [OLD_PIN, false, "agentbrew memory backup"],
+      ["mcp-memory-service[sqlite]==99.0.0", true, "agentbrew memory doctor"],
+    ])("refuses a job pinned to %s (backup: %s) and names the command (#2494)", (pin, withBackup, command) => {
+      const old = installPinnedJob(pin, withBackup);
+
+      const result = installMemoryLaunchAgents({ upgradeOlderShape: true });
+
+      expect(result).toMatchObject({ installed: false, upgradeBlocked: true });
+      expect(result.reason).toContain(command);
+      expect(readFileSync(plist, "utf-8")).toBe(old);
+      expect(vi.mocked(runLaunchctl)).not.toHaveBeenCalled();
+    });
+
+    it("restores the 11.7.0 plist when the round trip fails (#2494)", async () => {
+      const old = installPinnedJob(OLD_PIN, true);
+
+      const failed = prepareMemoryForMcpSync(
+        { agents: [], catalogVersion: "0.3.0", memory: { enabled: true } },
+        {
+          launchAgentSupported: () => true,
+          installLaunchAgents: () => installMemoryLaunchAgents({ upgradeOlderShape: true }),
+          waitUntilHealthy: async () => true,
+          roundTrip: async () => ({ ok: false, step: "store", detail: "synthetic failure" }),
+        },
+      );
+
+      await expect(failed).rejects.toThrow(/failed the store check .*the previous memory job was restored/);
+      expect(readFileSync(plist, "utf-8")).toBe(old);
+    });
+
     it("restores the old plist and restarts it when the upgraded job does not answer", async () => {
       const old = installOlderJob(true);
       const kickstart = vi.fn();

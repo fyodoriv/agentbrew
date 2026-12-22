@@ -508,7 +508,9 @@ if [ ! -f "$CONTRACT" ]; then
 elif [ "$NJ" -lt "$NEED" ]; then
   add "the contract names $NJ of $NEED judges (add a 'Judges: <id>, <id>, <id>' line before judging)"
 elif ! TOKEN="$(RUN_GOAL_JUDGE_DIR="$JUDGE_DIR" bash "$__HOOK_LIB_DIR/goal-state.sh" "$CONTRACT" 2>&1)"; then
-  add "${TOKEN#goal-state: }"
+  TOKEN="${TOKEN#goal-state: }"
+  # An empty message would add no problem and let the Stop pass.
+  add "${TOKEN:-the state check failed with no message; run goal-state.sh on the contract}"
   TOKEN=""
 else
   # The host ended the goal while no judges block was pending: judge the
@@ -667,9 +669,11 @@ if [ -n "$PROWS" ]; then
   EXTRA="$(printf '%s\n' "$FIRST_SET" | { grep -vxF -f <(printf '%s\n' "$JUDGES") || true; } | tr '\n' ' ')"
   [ -z "${EXTRA// /}" ] ||
     add "the first round judged ${EXTRA}which the contract's Judges: line no longer names; keep the first panel"
-  [ -z "$FIRST_CONTRACT" ] || [ "$FIRST_CONTRACT" = "$NOW_CONTRACT" ] ||
+  # No token means the state check failed and its own message is listed. The
+  # current contract and rubric hashes are then unknown, not changed (#2493).
+  [ -z "$TOKEN" ] || [ -z "$FIRST_CONTRACT" ] || [ "$FIRST_CONTRACT" = "$NOW_CONTRACT" ] ||
     add "the goal contract changed after the first round; judge against the contract you started with"
-  while IFS= read -r id; do
+  while [ -n "$TOKEN" ] && IFS= read -r id; do
     [ -n "$id" ] && [ -f "$JUDGE_DIR/$id.md" ] || continue
     first="$(printf '%s\n' "$PROWS" | awk -F'\t' -v j="$id" '$3==j && !d {print $4; d=1}')"
     now=""

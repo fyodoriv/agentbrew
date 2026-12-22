@@ -18,6 +18,7 @@ describe("awk -v values in hooks (#2513)", () => {
     ["a list split after a one-line cut", `J="$(head -1 "$f" | tr ',' '\\n' | sort -u)"\nawk -v j="$J" 'BEGIN{}'`],
     ["a part of such a list", `L="$(cat "$f")"\nJ="\${L%%:*}"\nawk -v j="$J" 'BEGIN{}'`],
     ["a call over two lines", `rows="$(cat "$f")"\nawk -F'\\t' -v n=1 \\\n  -v rows="$rows" 'BEGIN{}'`],
+    ["a quote before the name", `rows="$(cat "$f")"\nawk -v "list=$rows" 'BEGIN{}'`],
   ])("rejects %s", (_name, source) => {
     expect(awkVFindings(source)).toHaveLength(1);
   });
@@ -26,6 +27,8 @@ describe("awk -v values in hooks (#2513)", () => {
     ["ENVIRON", `rows="$(cat "$f")"\nROWS="$rows" awk 'BEGIN { print ENVIRON["ROWS"] }'`],
     ["one-line values", `s="$(date +%F)"\nawk -v s="$s" -v n="\${N:+1}" -v k=$((1 + 2)) 'BEGIN{}'`],
     ["a list cut to one line", `j="$(sort "$f" | head -1)"\nawk -v j="$j" 'BEGIN{}'`],
+    ["a command that prints one line", `awk -v stamp="$(date +%F)" 'BEGIN{}'`],
+    ["the first line of a list", `rows="$(cat "$f")"\nawk -v first="\${rows%%$'\\n'*}" 'BEGIN{}'`],
     ["a comment", `# awk -v list="$(cat f)"`],
     ["another command's -v", `command -v awk && printf -v list '%s' "$(cat f)"`],
   ])("accepts %s", (_name, source) => {

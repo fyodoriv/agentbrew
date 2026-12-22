@@ -1082,9 +1082,13 @@ line(path, {"type": "event_msg", "timestamp": at("2026-11-23", "09:20").isoforma
   jq -e '.prompts_since == 1794268800' "$meta"
   # Chats that start inside the overlap weeks: no ratio, no number for that week.
   rm -rf "$T/home/.local/state/revamp"
+  # The fixture just wrote the chats, so date them: left at the real clock, every
+  # week would read as deleted once that clock passes the fixture weeks.
+  TZ=UTC find "$T/home/.claude/projects" -name '*.jsonl' -exec touch -t 202611240000 {} +
   owner_time snapshot
   run owner_weeks
-  [ "$output" = '{"2026-11-09":[null,null],"2026-11-16":[null,null],"2026-11-23":[null,null],"2026-11-30":[80,"measured"]}' ]
+  [ "$output" = '{"2026-11-09":[null,null],"2026-11-16":[null,null],"2026-11-23":[null,null],"2026-11-30":[80,"measured"]}' ] \
+    || { echo "weeks: $output"; false; }
 }
 
 @test "owner-time: a second snapshot waits for the file lock" {

@@ -3138,6 +3138,7 @@ x07_fallback() { # mode for the kept renderer: good | fail; the delegates stay t
 }
 
 @test "S18 false success: X26 with no upstream PR is red" {
+  set_upstream X26=pending
   run row_eval X26
   [ "$status" -eq 1 ]; [[ "$output" == *"not filed"* ]]
 }
@@ -3343,6 +3344,60 @@ run_receipt() { # tsv: the receipt run.sh writes for it
   [ "$status" -ne 0 ]
 }
 
+# ------------------------------------------- declined upstream (decision D12)
+
+declined_x14() { # [mas_script mode]: X14 declined as the real data has it
+  mac_good; set_upstream X14=declined; mas_script "${1:-working}"
+}
+
+@test "declined upstream: the real X08 and X14 rows are proven and pass by their fallbacks" {
+  mac_good; mas_script working
+  commit_files "$T/apps/tooling/dotfiles" bin/dotfiles-reload-launchagents
+  chmod +x "$T/apps/tooling/dotfiles/bin/dotfiles-reload-launchagents"
+  # X08's fallback reads the old jobs: loaded as before M7, the disabled one still off.
+  plist_job "$T/home/Library/LaunchAgents/com.dotfiles.pmset-drift-watch.plist" com.dotfiles.pmset-drift-watch \
+    /Library/Preferences/com.apple.PowerManagement.plist /bin/bash "$T/home/bin/drift-watch"
+  load_job com.dotfiles.pmset-drift-watch /bin/bash "$T/home/bin/drift-watch"
+  printf '\t"com.dotfiles.mcp-memory" => disabled\n' >>"$T/launchd/disabled"
+  cp "$REAL_DIR/replacements.tsv" "$REVAMP_MANIFEST"
+  for id in X08 X14; do
+    run row_eval "$id"
+    [ "$status" -eq 0 ] || { echo "$output"; false; }
+    [[ "$output" == *"done by fallback (upstream declined)"* ]]
+  done
+}
+
+@test "declined upstream: a broken fallback stays red" {
+  declined_x14 comment
+  run row_eval X14
+  [ "$status" -eq 1 ]; [[ "$output" == *"upstream declined; fallback"* ]]
+}
+
+@test "declined upstream: a row with no link to the project's rule is red" {
+  declined_x14
+  awk -F'\t' -v OFS='\t' '$1 == "X14" { $5 = "-" } { print }' "$REAL_DIR/data/contributions.tsv" >"$T/c.tsv"
+  CONTRIBUTIONS="$T/c.tsv"
+  run row_eval X14
+  [ "$status" -eq 1 ]; [[ "$output" == *"no link to the upstream rule"* ]]
+}
+
+@test "declined upstream: a row with no owner decision is red" {
+  declined_x14
+  grep -v $'^D12\t' "$REAL_DIR/decisions.tsv" >"$REVAMP_DECISIONS"
+  run row_eval X14
+  [ "$status" -eq 1 ]; [[ "$output" == *"no owner decision"* ]]
+}
+
+@test "declined upstream: another row cannot be declined, even with a link and a decision" {
+  contrib_good; set_upstream X26=declined
+  awk -F'\t' -v OFS='\t' '$1 == "X26" { $5 = "https://github.com/doobidoo/mcp-memory-service/blob/0123456789012345678901234567890123456789/CONTRIBUTING.md"; $6 = "D12" } { print }' \
+    "$REAL_DIR/data/contributions.tsv" >"$T/c.tsv"
+  CONTRIBUTIONS="$T/c.tsv"
+  printf 'id\tanswer\tsource\tdue\ttrigger\nD12\tdeclined: X26\towner 2026-12-22\t-\t-\n' >"$REVAMP_DECISIONS"
+  run row_eval X26
+  [ "$status" -eq 1 ]; [[ "$output" == *"cannot be declined"* ]]
+}
+
 # ===================================================== round 3: judge filters
 # Each test name starts with the filter a judge asked for. A second filter in
 # brackets selects the same test from the other judge's list.
@@ -3398,9 +3453,9 @@ run_receipt() { # tsv: the receipt run.sh writes for it
 }
 
 @test "strict contribution: the real identity data has a feature and a changed-path regex per M14 row" {
-  [ "$(head -1 "$REAL_DIR/data/contributions.tsv")" = $'id\tupstream_repo\tfeature_regex\tpath_regex' ]
+  [ "$(head -1 "$REAL_DIR/data/contributions.tsv")" = $'id\tupstream_repo\tfeature_regex\tpath_regex\tdeclined_rule\tdeclined_decision' ]
   for id in X07 X08 X14 X26; do
-    awk -F'\t' -v id="$id" '$1 == id && NF == 4 && $3 != "" && $4 != "" { ok = 1 } END { exit !ok }' "$REAL_DIR/data/contributions.tsv"
+    awk -F'\t' -v id="$id" '$1 == id && NF == 6 && $3 != "" && $4 != "" { ok = 1 } END { exit !ok }' "$REAL_DIR/data/contributions.tsv"
   done
   cut -f1-3 "$REAL_DIR/data/contributions.tsv" >"$T/contributions.tsv"
   REVAMP_CONTRIBUTIONS="$T/contributions.tsv"; source "$REAL_DIR/tests/helpers.bash"
@@ -5152,6 +5207,31 @@ owner_decisions_overdue|health|decisions|down|0' run_metrics --dry-run
   gauge owner_decisions_overdue | jq -e '.readable == false'
 }
 
+@test "metrics: the S18 gauge and story agree on a done, declined, closed and broken row (#2543)" {
+  metrics_fixture; mac_good
+  local d="$T/apps/tooling/dotfiles" p=bin/dotfiles-mas-upgrade url=https://github.com/topgrade-rs/topgrade/pull/2
+  { head -1 "$REAL_DIR/replacements.tsv"; grep $'^X14\t' "$REAL_DIR/replacements.tsv"; } >"$REVAMP_MANIFEST"
+  agree() { # gauge value, story status
+    REVAMP_GAUGES='core_rows_old_path_left|S18|rows|down|0' run_metrics --dry-run
+    gauge core_rows_old_path_left | jq -e --argjson v "$1" '.readable == true and .value == $v' \
+      || { echo "gauge: $(gauge core_rows_old_path_left)"; return 1; }
+    run story_S18
+    [ "$status" -eq "$2" ] || { echo "story: $status $output"; return 1; }
+  }
+  # done: the PR is merged and the old script is gone
+  set_upstream X14=$url
+  agree 0 0
+  # declined, with the old script kept and working
+  commit_files "$d" "$p"; mas_script working; set_upstream X14=declined
+  agree 0 0
+  # closed without merging, with a working fallback
+  set_upstream X14=$url; echo "$url CLOSED feat(mas): exclude apps by id" >"$T/pr-states"
+  agree 0 0
+  # a broken fallback: the row is still on the old path
+  mas_script comment
+  agree 1 1
+}
+
 @test "metrics: the S17 gauge matches the X07 regex locally, not through GitHub search (#1855)" {
   metrics_fixture
   # GitHub search has no regex: a regex query finds nothing. The merged rulesync PR
@@ -5164,7 +5244,7 @@ case " $* " in
   *) echo '[]' ;;
 esac
 SH
-  local row='upstream_contributions_merged|S17|prs|up|4|4'
+  local row='upstream_contributions_merged|S17|prs|up|2|2'
   REVAMP_GAUGES="$row" run_metrics --dry-run
   [ "$status" -eq 0 ]
   gauge upstream_contributions_merged | jq -e '.readable == true and .value == 1' \

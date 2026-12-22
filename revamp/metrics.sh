@@ -151,7 +151,7 @@ launchagents_installed|S13|plists|down|41|46
 ollama_launchagents_ours|S14|plists|down|0|1
 careerbrew_py_files|S15|files|down|0|540
 job_search_parity_pass|S16|features|up|25|25
-upstream_contributions_merged|S17|prs|up|4|4
+upstream_contributions_merged|S17|prs|up|2|2
 core_rows_old_path_left|S18|rows|down|0|13
 plan_files_in_repos|S19|files|down|0|518
 plan_issues|S19|issues|up|2|2
@@ -380,7 +380,7 @@ t_features_listed() {
 g_upstream_contributions_merged() {
   local id repo rx page text n=0
   [ -r "$CONTRIBUTIONS" ] || return 1
-  while IFS=$'\t' read -r id repo rx _; do # the 4th column (changed-path regex) is for story S17
+  while IFS=$'\t' read -r id repo rx _; do # the later columns (changed path, declined proof) are for story S17
     [ "$id" = id ] && continue
     # GitHub search has no regex, so match the row's regex here, as contribution_state does.
     page="$(ghq pr list -R "$repo" --author fyodoriv --state merged --limit "$GH_LIMIT" --json number,title,body </dev/null)" || return 1
@@ -394,12 +394,20 @@ g_upstream_contributions_merged() {
 g_core_rows_old_path_left() {
   [ -r "$MANIFEST" ] || return 1
   [ "$(head -1 "$MANIFEST")" = $'id\tverdict\trepo\tpath\tcheck\tupstream_pr\tkind\tfallback' ] || return 1
-  local n=0 id repo path kind
-  while IFS=$'\t' read -r id _ repo path _ _ kind _; do
+  local n=0 id repo path upstream kind why rc
+  while IFS=$'\t' read -r id _ repo path _ upstream kind _; do
     [ "$id" = id ] || [ "$kind" != core ] || [ "$path" = - ] && continue
     # A repo that is not on this Mac cannot show that its old path is gone.
     [ -d "$APPS/$repo" ] || return 1
-    [ -e "$APPS/$repo/$path" ] && n=$((n + 1))
+    [ -e "$APPS/$repo/$path" ] || continue
+    if [ "$upstream" != - ]; then
+      # Story S18's own rule: a row done by its fallback keeps its path on
+      # purpose. A row the story cannot decide makes the gauge unreadable.
+      why="$(set +u; row_eval "$id" </dev/null)"; rc=$?
+      [ "$rc" -ne 2 ] || return 1
+      [ "$rc" -eq 0 ] && done_by_fallback "$why" && continue
+    fi
+    n=$((n + 1))
   done <"$MANIFEST"
   echo "$n"
 }

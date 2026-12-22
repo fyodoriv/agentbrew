@@ -2,7 +2,8 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { presentConfidenceRepair } from "../commands/cli-memory.js";
 import { defaultSqliteBin } from "./backup.js";
 import { parseNumericText, repairTextConfidence, scanTextConfidence } from "./confidence-repair.js";
 
@@ -152,6 +153,45 @@ describe.skipIf(!hasSqlite)("with a fixture database", () => {
       expect(result).not.toContain("synthetic");
     });
 
+    it.each([
+      "some private text",
+      "a@b.example",
+      "x".repeat(21),
+      "two\nlines",
+      "token_abc",
+    ])("names no unknown value such as %j, in the text or the JSON output", (value) => {
+      sql(`UPDATE memories SET metadata = json_object('confidence', '${value}') WHERE content_hash = 'mmm333';`);
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+
+      const result = repairTextConfidence(db, backups, { apply: false });
+      presentConfidenceRepair(result, false);
+      const text = log.mock.calls.flat().join("\n");
+      log.mockRestore();
+
+      expect(result.otherLabels).toContainEqual({ label: "other text", count: 1 });
+      for (const output of [text, JSON.stringify(result)]) {
+        expect(output).not.toContain(JSON.stringify(value).slice(1, -1));
+      }
+      expect(text).toContain('"other text" (1)');
+    });
+
+    it("counts only the rows that the write changed", () => {
+      const change = join(dir, "change.sql");
+      writeFileSync(
+        change,
+        "UPDATE memories SET metadata = json_set(metadata, '$.confidence', 'certain') WHERE content_hash = 'ccc333';",
+      );
+      const { sqliteBin } = wrappedSqlite(
+        `{ ${sqlite} -cmd 'PRAGMA trusted_schema=ON;' "${db}" ".read ${change}"; cat; }`,
+      );
+
+      const result = repairTextConfidence(db, backups, { apply: true, sqliteBin });
+
+      // "certain" is no longer convertible, so only the count of changes can tell.
+      expect(result).toMatchObject({ ok: true, converted: 4 });
+      expect(result.otherIds).toContain("ccc333");
+    });
+
     it("with apply writes a verified backup first, then converts labels and numbers and leaves the rest", () => {
       const result = repairTextConfidence(db, backups, { apply: true, now: new Date("2026-12-21T10:00:00Z") });
 
@@ -181,6 +221,12 @@ describe.skipIf(!hasSqlite)("with a fixture database", () => {
         result.backup as string,
       );
       expect(inBackup).toBe("0.8");
+      // The CLI prints text and a number alike, so check the type too.
+      const typeInBackup = sql(
+        "SELECT json_type(metadata, '$.confidence') FROM memories WHERE content_hash = 'aaa111';",
+        result.backup as string,
+      );
+      expect(typeInBackup).toBe("text");
       expect(sql("SELECT json_type(metadata, '$.confidence') FROM memories WHERE content_hash = 'aaa111';")).toBe(
         "real",
       );

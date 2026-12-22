@@ -13,7 +13,8 @@ import { defaultSqliteBin, type SqliteBackupOptions, verifySqliteBackup, writeMe
  *
  * It reads and writes the `metadata` JSON column of the `memories` table with
  * the `sqlite3` CLI, as the backup code does. It never selects or prints
- * record content: it handles ids (content hashes) and counts only.
+ * record content: it reports ids (content hashes), counts and short plain
+ * confidence values only.
  */
 
 const SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -24,7 +25,9 @@ const LABEL_VALUES: ReadonlyMap<string, number> = new Map([
   ["medium", 0.6],
   ["low", 0.3],
 ]);
-const LABEL_SHOWN_CHARS = 40;
+/** Only such a value is printed. Any other text could hold something private. */
+const PRINTABLE_LABEL = /^[A-Za-z0-9 .%-]{1,20}$/;
+const HIDDEN_LABEL = "other text";
 const DATABASE_BUSY = /database is (?:locked|busy)|SQLITE_BUSY/i;
 // SQLite may evaluate AND terms in any order, so guard json_type with CASE.
 const IS_TEXT_CONFIDENCE =
@@ -35,7 +38,7 @@ export interface TextConfidenceScan {
   convertible: Array<{ id: string; value: number; text: string }>;
   /** Ids of records with any other text value. They are never changed. */
   other: string[];
-  /** The text values of those records, cut short, with the number of records for each. */
+  /** Their values with the number of records for each. Only a short plain word or number is named. */
   otherLabels: Array<{ label: string; count: number }>;
   /** Deleted records with a text value. The profile does not read them, and they are never changed. */
   deletedText: number;
@@ -99,7 +102,7 @@ export function scanTextConfidence(dbPath: string, options: SqliteBackupOptions 
     if (value !== undefined && SAFE_ID.test(id)) scan.convertible.push({ id, value, text });
     else {
       scan.other.push(id);
-      const label = text.slice(0, LABEL_SHOWN_CHARS);
+      const label = PRINTABLE_LABEL.test(text) ? text : HIDDEN_LABEL;
       labels.set(label, (labels.get(label) ?? 0) + 1);
     }
   }
@@ -179,6 +182,8 @@ function requireSameSchema(schema: SchemaObject[]): string {
   return requireInScript(conditions.join(" AND "), "schema_changed");
 }
 
+const CHANGED = "changed:";
+
 function updateScript(
   records: TextConfidenceScan["convertible"],
   schema: SchemaObject[],
@@ -187,7 +192,7 @@ function updateScript(
   // Only a row that still holds the text that was read: the memory job may have written a newer value.
   const updates = records.map(
     ({ id, value, text }) =>
-      `UPDATE memories SET metadata = json_set(metadata, '$.confidence', ${value}) WHERE content_hash = '${id}' AND deleted_at IS NULL AND ${IS_TEXT_CONFIDENCE} AND json_extract(metadata, '$.confidence') = CAST(X'${Buffer.from(text).toString("hex")}' AS TEXT);`,
+      `UPDATE memories SET metadata = json_set(metadata, '$.confidence', ${value}) WHERE content_hash = '${id}' AND deleted_at IS NULL AND ${IS_TEXT_CONFIDENCE} AND json_extract(metadata, '$.confidence') = CAST(X'${Buffer.from(text).toString("hex")}' AS TEXT); SELECT '${CHANGED}' || changes();`,
   );
   // The UPDATE fires triggers that write the FTS5 index. Some macOS `sqlite3` builds
   // refuse that ("unsafe use of virtual table") unless the schema is trusted.
@@ -195,19 +200,23 @@ function updateScript(
   return [...setup, "BEGIN IMMEDIATE;", requireSameSchema(schema), ...updates, "COMMIT;", ""].join("\n");
 }
 
-/** One transaction. A failure leaves the database as it was, and the message says so. */
+/** One transaction that returns how many rows it changed. A failure leaves the database as it was. */
 function writeConversions(
   dbPath: string,
   records: TextConfidenceScan["convertible"],
   schema: SchemaObject[],
   backup: string,
   options: ConfidenceRepairOptions,
-): void {
+): number {
   try {
-    execFileSync(options.sqliteBin ?? defaultSqliteBin(), ["-bail", dbPath], {
+    const out = execFileSync(options.sqliteBin ?? defaultSqliteBin(), ["-bail", dbPath], {
       encoding: "utf-8",
       input: updateScript(records, schema, options.busyTimeoutMs ?? BUSY_TIMEOUT_MS),
     });
+    return out
+      .split("\n")
+      .filter((line) => line.startsWith(CHANGED))
+      .reduce((sum, line) => sum + Number(line.slice(CHANGED.length)), 0);
   } catch (error) {
     const [, ...stderr] = errorMessage(error).split("\n");
     let why = `the update failed and was rolled back (${errorMessage(error)})`;
@@ -268,12 +277,11 @@ export function repairTextConfidence(
         `the backup has ${saved} rows and the database has ${rows}, so nothing changed; retry: ${backup}`,
       );
     }
-    writeConversions(dbPath, before.convertible, schema, backup, options);
+    result.converted = writeConversions(dbPath, before.convertible, schema, backup, options);
     const after = scanTextConfidence(dbPath, options);
     result.applied = true;
     const read = new Map(before.convertible.map((record) => [record.id, record.text]));
     const left = after.convertible.filter((record) => read.has(record.id));
-    result.converted = before.convertible.length - left.length;
     result.otherIds = after.other;
     result.otherLabels = after.otherLabels;
     // A record with a newer text stays for the next run. One that still holds the

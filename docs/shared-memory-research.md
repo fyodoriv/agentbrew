@@ -164,7 +164,9 @@ stopped:
 | `low` | 0.3 |
 
 Labels match in any case. Every other value, such as `"certain"` or `"80"`, is
-named and left as it is, and the profile can still fail on it. Deleted records
+left as it is. It is named only when it is a short plain word or number
+(letters, digits, space, `.`, `%`, `-`, at most 20 characters). All other text
+shows as `other text`, and the profile can still fail on it. Deleted records
 are counted and left as they are: the total covers active records only, so a
 query of the whole table can show more. The table's
 full-text index triggers fire on that update, as they do for upstream's own

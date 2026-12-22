@@ -25,6 +25,8 @@ New top-level `docs/*.md` file? Add a row here in the same PR.
 
 | Doc | Answers | Audience |
 |---|---|---|
+| [`install-details.md`](install-details.md) | How do git installs, install env vars, and the skills CLI fallback work? | both |
+| [`drift-detection.md`](drift-detection.md) | How does scheduled repair work, and what does each drift line mean? | both |
 | [`skill-directories.md`](skill-directories.md) | How do I deploy every current and future local skill while preserving other owners? | both |
 | [`source-lease-recovery.md`](source-lease-recovery.md) | How do I recover a stale source checkout lease? | both |
 | [`shared-memory-research.md`](shared-memory-research.md) | How do I enable recall and dated updates for research? | both |

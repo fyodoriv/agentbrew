@@ -255,6 +255,57 @@ nx="$(run_out two2 RUN_GOAL_JUDGE_SLACK=1 | grep '^Next step:')"
 check "two low judges after a full round: judge every judge again" grep -q 'judge every judge again' <<<"$nx"
 }
 
+group_labels() {
+usage_out="$(bash "$PROMPT_SH" 2>&1)"; usage_rc=$?
+expect "the prompt without arguments exits 2" 2 "$usage_rc"
+check "the prompt without arguments prints usage" grep -q '^Usage: bash goal-judge-prompt.sh' <<<"$usage_out"
+
+goal labels "Goal result: met (3/3 met)"
+REPORT='The fixture misses the retry branch.' judge labels ja 9 sonnet
+REPORT='1. **Follow-up:** Add a retry example.' judge labels jb 9 haiku
+REPORT='No defects found.' judge labels jc 9 haiku
+oversee labels
+out="$(run_out labels)"; rc=$?
+expect "a missing label leaves a passing consensus intact" 0 "$rc"
+check "a label warning names the judge" grep -q 'WARN.*ja.*no Blocker or Follow-up label' <<<"$out"
+expect "labelled and clean reports do not warn" 1 "$(grep -c 'no Blocker or Follow-up label' <<<"$out")"
+check "a cached consensus still warns" grep -q 'WARN.*ja.*no Blocker or Follow-up label' <(run_out labels)
+
+goal streak "Goal result: met (3/3 met)"
+REPORT='- **Blocker (high):** Retry loses the result.' judge streak ja 6 sonnet
+REPORT='No defects found.' judge streak jb 9 haiku
+REPORT='No defects found.' judge streak jc 9 haiku
+oversee streak sonnet 6 9 9
+out="$(run_out streak)"
+check "a single round does not trigger the pivot" bash -c '! grep -q "consecutive full rounds" <<<"$1"' _ "$out"
+echo v2 >"$ROOT/work-streak/app.txt"
+REPORT='Blocker (low): Retry loses the result.' judge streak ja 6 sonnet
+out="$(run_out streak)"
+check "a repeat in a focused re-judge does not trigger the pivot" bash -c '! grep -q "consecutive full rounds" <<<"$1"' _ "$out"
+echo v3 >"$ROOT/work-streak/app.txt"
+REPORT='1. **Blocker:** Retry loses the result.
+2. **Blocker (high):** Timeout leaves the folder locked.' judge streak ja 6 sonnet
+REPORT='- Follow-up: Document the timeout.' judge streak jb 7 haiku
+REPORT='No defects found.' judge streak jc 9 haiku
+oversee streak sonnet 6 7 9
+out="$(run_out streak RUN_GOAL_JUDGE_ROUNDS=3)"
+check "two consecutive full rounds with new blockers trigger the pivot" grep -q 'WARN.*2 consecutive full rounds raised new blockers' <<<"$out"
+check "a failed full panel explains what to fix, file, and re-judge" \
+  grep -q 'Next step:.*fix every blocker.*test that fails first.*file the follow-ups.*judge every judge again' <<<"$out"
+
+out="$(run_out streak "RUN_GOAL_JUDGE_ROUNDS=3 RUN_GOAL_JUDGE_VENDORS=2")"
+check "a low score includes fix and filing guidance even with a separate panel problem" \
+  grep -q 'Before judging again:.*fix every blocker.*test that fails first.*file the follow-ups' <<<"$out"
+
+echo v4 >"$ROOT/work-streak/app.txt"
+REPORT='- Blocker: Timeout leaves the folder locked.' judge streak ja 6 sonnet
+REPORT='- Blocker: RETRY LOSES THE RESULT.' judge streak jb 7 haiku
+REPORT='No defects found.' judge streak jc 9 haiku
+oversee streak sonnet 6 7 9
+out="$(run_out streak RUN_GOAL_JUDGE_ROUNDS=4)"
+check "a full round without any new blocker resets the streak" bash -c '! grep -q "consecutive full rounds" <<<"$1"' _ "$out"
+}
+
 group_promise() {
 # Path to 8: a judge under 8 must promise the fixes; the overseer gets the promise next round.
 goal prom "Goal result: met (3/3 met)"
@@ -1602,7 +1653,7 @@ unset RUN_GOAL_STATE_RACY
 }
 
 # Slowest groups first, so the last groups to start are short ones.
-ALL_GROUPS="scope rounds giveup2 round10 round6 giveup models background_wait scores nextstep background notify cache rerolls rounds2 round10b round6b codex hosted retro goalend round4 verdicts round9 promise pathbar freeze round13 lastround optin editscope overseer"
+ALL_GROUPS="scope rounds giveup2 round10 round6 giveup models background_wait scores nextstep background notify cache rerolls rounds2 round10b round6b codex hosted retro goalend round4 verdicts round9 promise pathbar freeze round13 lastround optin editscope labels overseer"
 
 run_group() { # name; call in a subshell: it sets ROOT and the exported folders
   GROUP="$1"; ROOT="$BASE/$1"; PASS=0; FAIL=0; FAIL_DETAILS=()

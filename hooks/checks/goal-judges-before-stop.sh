@@ -541,6 +541,46 @@ else
 fi
 
 parse "$CANON"
+# Count new blocker titles across completed panels in launch order. Each
+# distinct contract judge must report on a state before it counts as a round.
+# Keep this advisory on cache hits and alongside any existing block.
+if [ -n "$TOKEN" ] && [[ $'\n'"$ROWS" == *$'\nD\t'* ]]; then
+  report_notes="$(awk -F'\t' -v judges="$JUDGES" -v contract="$NOW_CONTRACT" -v current="$TOKEN" -v count="$NJ" '
+    BEGIN { split(judges, ids, "\n"); for (i in ids) named[ids[i]] = 1 }
+    $1 == "P" && ($3 in named) && $6 == contract && $5 != "" {
+      calls[$2] = $3 FS $5
+      if (!ordered[$5]++) states[++n] = $5
+    }
+    $1 == "V" && calls[$2] == ($3 FS $6) && $4 != "bad" && $4 + 0 <= 10 &&
+      $9 == 1 && $10 == 0 && $11 == 1 && ($6 != current || $8 == 1) {
+      if (!reported[$6, $3]++) {
+        reports[$6]++
+        accepted[$2] = $6
+        judge[$2] = $3
+      }
+    }
+    $1 == "D" && ($2 in accepted) {
+      if (NF == 2 && accepted[$2] == current)
+        print judge[$2] " reported no Blocker or Follow-up label"
+      else if (NF == 3) blockers[accepted[$2], $3] = 1
+    }
+    END {
+      for (i = 1; i <= n; i++) {
+        state = states[i]
+        if (reports[state] != count) continue
+        fresh = 0
+        for (entry in blockers) {
+          split(entry, parts, SUBSEP)
+          if (parts[1] == state && !seen[parts[2]]++) fresh = 1
+        }
+        streak = fresh ? streak + 1 : 0
+      }
+      if (streak >= 2) print streak " consecutive full rounds raised new blockers. Review the goal plan before another round"
+    }' <<<"$ROWS")"
+  while IFS= read -r note; do
+    [ -z "$note" ] || printf '[hook %s WARN] %s\n' "$HOOK_ID" "$note" >&2
+  done <<<"$report_notes"
+fi
 # Git sees the effects of scripts and redirections without parsing commands.
 # A host-ended goal uses its final judged state, never the live checkout.
 SCOPE_NOTE=""
@@ -922,6 +962,8 @@ if [ "$blocks" -ge "$MAX_BLOCKS" ] || [ "$WROTE" = 0 ]; then
 fi
 
 NEXT="${PROBLEMS%%"$SEP"*}"
+FIXES="fix every blocker the overseer listed in one batch, each with a test that fails first; file the follow-ups as tasks outside the judged paths before judging"
+ITERATION_NOTE=""
 # Only low scores left: the next step is the iteration rule, not the score.
 ONLY_LOW=0
 if ! grep -qvE ' scored [0-9.]+/10' <<<"$(printf '%s' "$PROBLEMS" | tr "$SEP" '\n' | sed '/^$/d')"; then
@@ -942,6 +984,8 @@ LOWLINE="$(printf '%s' "$PROBLEMS" | tr "$SEP" '\n' | grep -E ' scored [0-9.]+/1
 if [ -n "$LOWLINE" ] && [ "${NEXT#no verdict for the current state}" != "$NEXT" ]; then
   LOWID="${LOWLINE%% scored *}"; LOWID="${LOWID# }"
   NEXT="focused re-judge: $LOWLINE; fix its blockers and its Path to $MIN items in one batch, each with a test that fails first, change the work, and re-judge only $LOWID; run the other judges and the overseer only after it reaches the bar"
+elif [ -n "$LOWLINE" ] && [ "$ONLY_LOW" = 0 ] && [ "$NR_ROUNDS" -lt "$ROUNDS" ]; then
+  ITERATION_NOTE="Before judging again: $FIXES."
 fi
 # Verdicts missing and none under the bar: name who to launch, not problem 1.
 if [ -z "$LOWLINE" ] && [ -n "$MISSING" ] && [ "${NEXT#no verdict for the current state}" != "$NEXT" ]; then
@@ -982,7 +1026,8 @@ MSG="Goal cannot end as met yet (block $((blocks + 1)) of $MAX_BLOCKS).
 Next step: $NEXT
 Problems:
 $LIST${SCOPE_NOTE:+
-$SCOPE_NOTE}
+$SCOPE_NOTE}${ITERATION_NOTE:+
+$ITERATION_NOTE}
 Why: $WHY
 How to judge: for each contract judge, print its prompt with \`$PROMPT_CMD\` and pass it unchanged as the prompt of one fresh-context Agent call (no subagent_type, or general-purpose), each on a cheap model ($ALLOWED), $MODELS families at least, never your own expensive one. $CODEX_GUIDE Then add a calibration line with session $SESSION_ID, the state, and the score to each judge's ## Calibration. When every judge has reported, print the overseer prompt with \`$OVERSEER_CMD\` and pass it unchanged to one more fresh Agent call, on a cheap model ($ALLOWED); it checks each judge and gives a Ruling per judge (at most 2 points from the judge's score). $BAR, within $ROUNDS rounds.
 Honest exit: file each unmet finding as a task, then write Goal result: partly met (N tasks filed: <ids>) in $RETRO.${RATE:+

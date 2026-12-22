@@ -15,16 +15,19 @@ import {
   resolveAgentBrewCliJsPath,
   resolveSchedulerNode,
 } from "../sync/scheduler-paths.js";
-import { backupIsFresh, newestBackupInDir, verifySqliteBackup, writeMemoryBackup } from "./backup.js";
+import { backupIsFresh, newestBackupInDir, sqliteBackup, verifySqliteBackup, writeMemoryBackup } from "./backup.js";
 import {
+  MEMORY_AGENT_LABEL,
   MEMORY_BACKUP_MAX_AGE_SEC,
   MEMORY_DAEMON_ENVIRONMENT,
   MEMORY_DAEMON_ENVIRONMENT_ADDED_LATER,
+  MEMORY_MAINTAIN_LABEL,
   MEMORY_MAINTENANCE_TRACE_ENV,
   MEMORY_OLDER_PINNED_SPECS,
   MEMORY_PINNED_SPEC,
   MEMORY_UVX_ARGS,
 } from "./constants.js";
+import { acquireMemoryDbLock, memoryPlistPath, readMemoryJobPin } from "./db-guard.js";
 import { resolveUvxBin } from "./invoke.js";
 import { launchdMemoryEnvironmentBlock } from "./memory-environment.js";
 import {
@@ -34,18 +37,13 @@ import {
   memoryLaunchAgentLogDir,
 } from "./paths.js";
 
-export const MEMORY_AGENT_LABEL = "com.agentbrew.mcp-memory";
-export const MEMORY_MAINTAIN_LABEL = "com.agentbrew.mcp-memory-maintain";
+export { MEMORY_AGENT_LABEL, MEMORY_MAINTAIN_LABEL };
 
 /** The memory daemon arguments that follow the `uvx` arguments. */
 const MEMORY_DAEMON_SERVER_ARGS = ["server", "--streamable-http", "--sse-host", "127.0.0.1", "--sse-port", "18765"];
 
 function launchAgentsDir(): string {
   return join(homedir(), "Library/LaunchAgents");
-}
-
-function memoryPlistPath(): string {
-  return join(launchAgentsDir(), `${MEMORY_AGENT_LABEL}.plist`);
 }
 
 function maintainPlistPath(): string {
@@ -578,26 +576,8 @@ function installedMemoryJobIdentityMatches(plistPath: string, home: string, uvxB
   }
 }
 
-/** The `--from` pin in a plist: undefined without a plist, null when it cannot be read. */
-function readInstalledPin(plistPath: string): string | null | undefined {
-  if (!existsSync(plistPath)) return undefined;
-  try {
-    const contents = readFileSync(plistPath, "utf-8");
-    const args = /<key>ProgramArguments<\/key>\s*<array>([\s\S]*?)<\/array>/u.exec(contents)?.[1] ?? "";
-    const pins = [...args.matchAll(/<string>--from<\/string>\s*<string>([^<]*)<\/string>/gu)];
-    return pins.length === 1 ? (pins[0]?.[1] ?? null) : null;
-  } catch {
-    return null;
-  }
-}
-
-/** The package pin of the installed daemon job, for `memory doctor`. */
-export function installedMemoryJobPin(): string | null | undefined {
-  return readInstalledPin(memoryPlistPath());
-}
-
 function installedMemoryJobPinMatches(plistPath: string): boolean {
-  const pin = readInstalledPin(plistPath);
+  const pin = readMemoryJobPin(plistPath);
   return pin === undefined || pin === MEMORY_PINNED_SPEC;
 }
 
@@ -713,6 +693,8 @@ interface MemoryLaunchAgentInstallResult {
   upgradeBlocked?: boolean;
   /** Set when an older plist was rewritten: the saved copy of the old plist, for `rollbackMemoryDaemonUpgrade`. */
   upgradeBackup?: string;
+  /** Set with `upgradeBackup`: the database copy taken after the old service stopped. */
+  upgradeDbBackup?: string;
   changed?: boolean;
   daemonRestarted?: boolean;
   daemonLoaded?: boolean;
@@ -753,21 +735,104 @@ function freshVerifiedBackupExists(home: string): boolean {
   return newest !== undefined && backupIsFresh(newest, MEMORY_BACKUP_MAX_AGE_SEC) && verifySqliteBackup(newest).ok;
 }
 
+const shellQuote = (value: string): string => `'${value.replaceAll("'", `'\\''`)}'`;
+
+/** The exact command that puts the old job back on the database from before the upgrade. */
+function memoryRestoreCommand(dbBackup: string, plistBackup: string): string {
+  const db = defaultMemoryDbPath();
+  const plist = shellQuote(memoryPlistPath());
+  return [
+    `launchctl unload ${plist}`,
+    `cp ${shellQuote(dbBackup)} ${shellQuote(db)}`,
+    `rm -f ${shellQuote(`${db}-wal`)} ${shellQuote(`${db}-shm`)}`,
+    `cp ${shellQuote(plistBackup)} ${plist}`,
+    `launchctl load ${plist}`,
+  ].join(" && ");
+}
+
 /**
  * Put the saved old plist back and restart it after an upgrade failed its
- * restart check. Returns the sentence that names the failure and the next step.
+ * check. The database is not restored: that drops newer records, so the owner
+ * decides. Returns the sentence that names the failure and the next step.
  */
-export function rollbackMemoryDaemonUpgrade(backupPath: string, failure: string): string {
+export function rollbackMemoryDaemonUpgrade(backupPath: string, failure: string, dbBackup?: string): string {
   const next = "Next: run `agentbrew memory doctor`, then `agentbrew report` if it still fails";
+  const data = dbBackup
+    ? `. The database was not restored. Backup from just before the upgrade: ${dbBackup}. To restore it (this drops records saved after it), run: ${memoryRestoreCommand(dbBackup, backupPath)}`
+    : "";
   try {
     const restored = reconcilePlist(memoryPlistPath(), MEMORY_AGENT_LABEL, readFileSync(backupPath, "utf-8"), {
       required: true,
     });
-    if (restored.loaded) return `${failure}; the previous memory job was restored and reloaded. ${next}`;
-    return `${failure}; restoring the previous job failed: ${restored.error ?? "it did not load"}. Saved copy: ${backupPath}. ${next}`;
+    if (restored.loaded) return `${failure}; the previous memory job was restored and reloaded. ${next}${data}`;
+    return `${failure}; restoring the previous job failed: ${restored.error ?? "it did not load"}. Saved copy: ${backupPath}. ${next}${data}`;
   } catch (error) {
-    return `${failure}; restoring the previous job failed: ${launchctlErrorText(error)}. Saved copy: ${backupPath}. ${next}`;
+    return `${failure}; restoring the previous job failed: ${launchctlErrorText(error)}. Saved copy: ${backupPath}. ${next}${data}`;
   }
+}
+
+/** True unless launchd shows that no maintenance run is active. */
+function maintenanceMayBeRunning(): boolean {
+  const job = probeLaunchctl(["print", `gui/${userInfo().uid}/${MEMORY_MAINTAIN_LABEL}`], 5_000);
+  if (!job) return true;
+  if (job.status === 113) return false;
+  return job.status !== 0 || /^\tstate = running$/m.test(job.stdout);
+}
+
+/** A verified database copy that daily rotation keeps, because its name does not end in `.db`. */
+function writePreUpgradeDbBackup(home: string): string | undefined {
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  const dest = join(defaultMemoryBackupsDir(home), `pre-upgrade-${stamp}.sqlite`);
+  try {
+    sqliteBackup(defaultMemoryDbPath(home), dest);
+  } catch {
+    return undefined;
+  }
+  return verifySqliteBackup(dest).ok ? dest : undefined;
+}
+
+/** Start a job again from the plist that is on disk. */
+function reloadJob(plistPath: string, label: string, required: boolean): void {
+  reconcilePlist(plistPath, label, readFileSync(plistPath, "utf-8"), { required });
+}
+
+interface QuietDatabase {
+  dbBackup: string;
+  /** Load the maintenance job again when the upgrade does not go on to reconcile it. */
+  restartMaintenance: () => void;
+  release: () => void;
+}
+
+/**
+ * Make the database quiet for an upgrade: no memory command or maintenance run,
+ * the old service stopped, and a new verified copy of what it left behind. When
+ * a step fails, the stopped jobs are started again and the reason comes back.
+ */
+function quietDatabaseForUpgrade(home: string, daemonPlist: string): QuietDatabase | { why: string } {
+  const release = acquireMemoryDbLock();
+  if (!release) return { why: "a memory command is using the database. Next: run `agentbrew sync` again when it ends" };
+  let restartMaintenance = () => {};
+  let restartDaemon = () => {};
+  const giveUp = (why: string) => {
+    restartDaemon();
+    restartMaintenance();
+    release();
+    return { why };
+  };
+  if (maintenanceMayBeRunning()) {
+    return giveUp("memory maintenance is running. Next: run `agentbrew sync` again when it ends");
+  }
+  const maintain = maintainPlistPath();
+  if (isPlistLoaded(MEMORY_MAINTAIN_LABEL)) {
+    unloadPlist(maintain);
+    restartMaintenance = () => reloadJob(maintain, MEMORY_MAINTAIN_LABEL, false);
+  }
+  unloadPlist(daemonPlist);
+  if (isPlistLoaded(MEMORY_AGENT_LABEL)) return giveUp("the old memory job did not stop");
+  restartDaemon = () => reloadJob(daemonPlist, MEMORY_AGENT_LABEL, true);
+  const dbBackup = writePreUpgradeDbBackup(home);
+  if (!dbBackup) return giveUp("the backup of the stopped database could not be verified");
+  return { dbBackup, restartMaintenance, release };
 }
 
 /** The next step for a job that agentbrew will not rewrite because of its pin. */
@@ -799,10 +864,42 @@ function upgradeShapeBlock(
   );
 }
 
+type DaemonReconcile =
+  | { daemon: ReconcilePlistResult; upgradeBackup?: string; upgradeDbBackup?: string }
+  | { blocked: MemoryLaunchAgentInstallResult };
+
+/**
+ * Replace an older job: save its plist, quiet the database, then load the new
+ * plist. A job that does not load is rolled back at once.
+ */
+function upgradeDaemonJob(daemonPlist: string, home: string, content: string): DaemonReconcile {
+  const blocked = (reason: string): DaemonReconcile => ({
+    blocked: { installed: false, upgradeBlocked: true, reason },
+  });
+  const upgradeBackup = join(defaultMemoryBackupsDir(home), PRE_UPGRADE_PLIST);
+  writeFileAtomicSync(upgradeBackup, readFileSync(daemonPlist, "utf-8"), { mode: 0o600 });
+  const quiet = quietDatabaseForUpgrade(home, daemonPlist);
+  if ("why" in quiet) return blocked(`memory upgrade did not start: ${quiet.why}`);
+  try {
+    let daemon: ReconcilePlistResult;
+    try {
+      daemon = reconcilePlist(daemonPlist, MEMORY_AGENT_LABEL, content, { required: true });
+    } catch (error) {
+      daemon = { changed: true, loaded: false, disabled: false, reloaded: false, error: launchctlErrorText(error) };
+    }
+    if (daemon.loaded) return { daemon, upgradeBackup, upgradeDbBackup: quiet.dbBackup };
+    const failure = `the upgraded memory job did not load (${daemon.error ?? "it did not appear in launchd"})`;
+    const reason = rollbackMemoryDaemonUpgrade(upgradeBackup, failure, quiet.dbBackup);
+    quiet.restartMaintenance();
+    return blocked(reason);
+  } finally {
+    quiet.release();
+  }
+}
+
 /**
  * Rewrite or keep the daemon plist. An older agentbrew shape is rewritten only
- * with a fresh verified backup, after its plist is saved; a job that does not
- * load is rolled back at once.
+ * with a fresh verified backup (see `upgradeDaemonJob`).
  */
 function reconcileDaemonJob(input: {
   daemonPlist: string;
@@ -811,7 +908,7 @@ function reconcileDaemonJob(input: {
   uvxBin: string;
   loadedState: "loaded" | "absent";
   upgradeOlderShape: boolean;
-}): { daemon: ReconcilePlistResult; upgradeBackup?: string } | { blocked: MemoryLaunchAgentInstallResult } {
+}): DaemonReconcile {
   const { daemonPlist, home, logDir, uvxBin } = input;
   // Outside any try: a ProbeTimeoutError must reach installMemoryLaunchAgents.
   const exists = existsSync(daemonPlist);
@@ -819,27 +916,14 @@ function reconcileDaemonJob(input: {
   const shape = exists ? classifyMemoryDaemonPlist(saved, home, uvxBin, logDir) : "current";
   const blocked = upgradeShapeBlock(shape, home, input.upgradeOlderShape);
   if (blocked) return { blocked };
-  const upgradeBackup = shape === "older" ? join(defaultMemoryBackupsDir(home), PRE_UPGRADE_PLIST) : undefined;
-  if (upgradeBackup) writeFileAtomicSync(upgradeBackup, readFileSync(daemonPlist, "utf-8"), { mode: 0o600 });
   const savedEnv = saved?.EnvironmentVariables as Record<string, unknown> | undefined;
   const savedPath = typeof savedEnv?.PATH === "string" ? savedEnv.PATH : undefined;
   if (input.loadedState === "loaded" && saved && shape === "current") {
     return { daemon: { changed: false, loaded: true, disabled: false, reloaded: false } };
   }
   const content = buildMemoryDaemonPlist(home, logDir, uvxBin, savedPath);
-  let daemon: ReconcilePlistResult;
-  try {
-    daemon = reconcilePlist(daemonPlist, MEMORY_AGENT_LABEL, content, { required: true });
-  } catch (error) {
-    if (!upgradeBackup) throw error;
-    daemon = { changed: true, loaded: false, disabled: false, reloaded: false, error: launchctlErrorText(error) };
-  }
-  if (upgradeBackup && !daemon.loaded) {
-    const failure = `the upgraded memory job did not load (${daemon.error ?? "it did not appear in launchd"})`;
-    const reason = rollbackMemoryDaemonUpgrade(upgradeBackup, failure);
-    return { blocked: { installed: false, upgradeBlocked: true, reason } };
-  }
-  return { daemon, ...(upgradeBackup ? { upgradeBackup } : {}) };
+  if (shape === "older") return upgradeDaemonJob(daemonPlist, home, content);
+  return { daemon: reconcilePlist(daemonPlist, MEMORY_AGENT_LABEL, content, { required: true }) };
 }
 
 function installMemoryLaunchAgentsAfterProbes(options: {
@@ -888,7 +972,7 @@ function installMemoryLaunchAgentsAfterProbes(options: {
     upgradeOlderShape: options.upgradeOlderShape === true,
   });
   if ("blocked" in reconciled) return reconciled.blocked;
-  const { daemon, upgradeBackup } = reconciled;
+  const { daemon, upgradeBackup, upgradeDbBackup } = reconciled;
 
   const maintain = maintainPlistPath();
   const maintenance = reconcilePlist(maintain, MEMORY_MAINTAIN_LABEL, buildMaintainPlist(home, pathValue, logDir), {
@@ -898,7 +982,7 @@ function installMemoryLaunchAgentsAfterProbes(options: {
 
   return {
     installed: true,
-    ...(upgradeBackup ? { upgradeBackup } : {}),
+    ...(upgradeBackup ? { upgradeBackup, upgradeDbBackup } : {}),
     changed: daemon.changed || maintenance.changed,
     daemonRestarted: daemon.changed,
     daemonLoaded: daemon.loaded,

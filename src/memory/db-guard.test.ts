@@ -1,0 +1,64 @@
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { MEMORY_PINNED_SPEC } from "./constants.js";
+import { acquireMemoryDbLock, memoryDbBlockReason, memoryPlistPath } from "./db-guard.js";
+import { invokeMemory, invokeMemoryMaintenance } from "./invoke.js";
+import { memoryDbLockPath } from "./paths.js";
+
+// A binary that always exits 0, so a result that is not blocked means it ran.
+const RUNS = { memoryBin: "true" };
+
+function installJobWithPin(pin: string): void {
+  mkdirSync(dirname(memoryPlistPath()), { recursive: true });
+  writeFileSync(
+    memoryPlistPath(),
+    `<key>ProgramArguments</key><array><string>--from</string><string>${pin}</string></array>`,
+  );
+}
+
+function holdLock(pid: number): void {
+  mkdirSync(dirname(memoryDbLockPath()), { recursive: true });
+  symlinkSync(String(pid), memoryDbLockPath());
+}
+
+afterEach(() => {
+  rmSync(memoryPlistPath(), { force: true });
+  rmSync(memoryDbLockPath(), { force: true });
+});
+
+describe("database guard (#2494)", () => {
+  it("runs a command without a job or with the expected pin", () => {
+    expect(invokeMemory(["check-db"], RUNS).ok).toBe(true);
+    installJobWithPin(MEMORY_PINNED_SPEC);
+    expect(invokeMemory(["check-db"], RUNS).ok).toBe(true);
+  });
+
+  it.each(["maintain", "check-db", "dashboard"])("does not run %s when the job has another pin", (command) => {
+    installJobWithPin("mcp-memory-service[sqlite]==11.7.0");
+    const result = invokeMemory([command], RUNS);
+    expect(result).toMatchObject({ ok: false, blocked: true, stdout: "" });
+    expect(result.stderr).toContain("agentbrew sync");
+  });
+
+  it("keeps maintenance blocked without a check-db fallback, and still stops the dashboard", () => {
+    installJobWithPin("mcp-memory-service[sqlite]==11.7.0");
+    expect(invokeMemoryMaintenance(RUNS)).toMatchObject({ blocked: true, command: "maintain" });
+    expect(invokeMemory(["stop-dashboard"], RUNS).ok).toBe(true);
+    expect(memoryDbBlockReason()).toContain(MEMORY_PINNED_SPEC);
+  });
+
+  it("does not run while another live process holds the lock", () => {
+    holdLock(process.ppid);
+    expect(invokeMemory(["check-db"], RUNS)).toMatchObject({ ok: false, blocked: true });
+    expect(acquireMemoryDbLock()).toBeUndefined();
+  });
+
+  it("replaces the lock of a dead process and lets its own holder enter again", () => {
+    holdLock(2 ** 30);
+    const release = acquireMemoryDbLock();
+    expect(release).toBeDefined();
+    expect(invokeMemory(["check-db"], RUNS).ok).toBe(true);
+    release?.();
+  });
+});

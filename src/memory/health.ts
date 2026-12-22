@@ -8,13 +8,10 @@ import {
   MEMORY_OLDER_PINNED_SPECS,
   MEMORY_PINNED_SPEC,
 } from "./constants.js";
+import { installedMemoryJobPin } from "./db-guard.js";
 import { memoryEnabledSince } from "./enable.js";
 import { invokeMemory } from "./invoke.js";
-import {
-  installedMemoryJobPin,
-  memoryLaunchAgentSupported,
-  memoryMaintenanceLaunchAgentStatus,
-} from "./launchagent.js";
+import { memoryLaunchAgentSupported, memoryMaintenanceLaunchAgentStatus } from "./launchagent.js";
 import {
   type MemoryBootstrapProbe,
   type MemoryToolsListProbe,
@@ -119,14 +116,16 @@ async function addRoundTripCheck(checks: MemoryDoctorCheck[], deps: MemoryDoctor
 }
 
 function addSchemaCheck(checks: MemoryDoctorCheck[], deps: MemoryDoctorDeps): void {
+  let blocked: string | undefined;
   const checkDb =
     deps.checkDb ??
     (() => {
       const result = invokeMemory(["check-db"]);
+      if (result.blocked) blocked = result.stderr;
       return result.ok;
     });
   const healthy = checkDb();
-  checks.push({ name: "schema", ok: healthy, detail: healthy ? "healthy" : "check-db failed" });
+  checks.push({ name: "schema", ok: healthy, detail: healthy ? "healthy" : (blocked ?? "check-db failed") });
 }
 
 function addBackupCheck(checks: MemoryDoctorCheck[], deps: MemoryDoctorDeps): void {

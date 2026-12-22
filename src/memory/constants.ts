@@ -70,6 +70,10 @@ export const MEMORY_BACKUP_KEEP = 14;
 
 export const MEMORY_MAINTENANCE_TRACE_ENV = "AGENTBREW_MEMORY_MAINTENANCE_TRACE";
 
+/** launchd labels of the managed memory service and its nightly maintenance. */
+export const MEMORY_AGENT_LABEL = "com.agentbrew.mcp-memory";
+export const MEMORY_MAINTAIN_LABEL = "com.agentbrew.mcp-memory-maintain";
+
 /** Managed MCP server name wired by `agentbrew memory enable`. */
 export const MEMORY_MANAGED_SERVER_NAME = "memory";
 

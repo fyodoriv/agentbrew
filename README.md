@@ -641,7 +641,12 @@ New installs use MCP Memory Service 12.9.0 with `tokenizers==0.23.3` and the
 A job with an older pin that agentbrew shipped (11.7.0) upgrades on
 `agentbrew sync` after `agentbrew memory backup`. Sync saves the old plist,
 restarts the job, then stores, recalls and deletes one synthetic record. When a
-step fails, sync restores the old job. A job with any other or unreadable
+step fails, sync restores the old job. Before the new service starts, sync
+waits for a quiet database (no maintenance run or memory command) and writes
+`backups/pre-upgrade-*.sqlite`, which rotation keeps. A rollback does not
+restore the database; the error prints the restore command. While the installed
+pin differs, `memory maintain`, `fix`, `dashboard`, `repair-confidence` and the
+doctor's schema check do not open the database. A job with any other or unreadable
 version, or with other launch settings, stays in place. `memory doctor` names
 the installed and expected pins. The configured `uvx` executable is trusted;
 this check does not verify its contents.

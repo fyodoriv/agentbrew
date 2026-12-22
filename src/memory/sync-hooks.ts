@@ -28,6 +28,7 @@ export interface PrepareMemoryDeps {
     changed?: boolean;
     upgradeBlocked?: boolean;
     upgradeBackup?: string;
+    upgradeDbBackup?: string;
     reason?: string;
   };
   initializeHealthy?: () => Promise<boolean>;
@@ -42,22 +43,28 @@ export interface PrepareMemoryDeps {
   bootstrapServerError?: () => string | undefined;
 }
 
+type UpgradeBackups = { upgradeBackup?: string; upgradeDbBackup?: string };
+
 /** After an upgrade the old plist is restored first; the message says what happened. */
-function unhealthyMessage(upgradeBackup: string | undefined): string {
+function unhealthyMessage({ upgradeBackup, upgradeDbBackup }: UpgradeBackups): string {
   if (!upgradeBackup) return "shared memory MCP unavailable after LaunchAgent reconciliation";
-  return rollbackMemoryDaemonUpgrade(upgradeBackup, "the upgraded memory job did not answer tools/list");
+  const failure = "the upgraded memory job did not answer tools/list";
+  return rollbackMemoryDaemonUpgrade(upgradeBackup, failure, upgradeDbBackup);
 }
 
 /**
  * An upgraded job can answer `tools/list` while saving fails, so it must also
  * store, recall and delete one synthetic record. If not, restore the old job.
  */
-async function verifyUpgradedJob(upgradeBackup: string | undefined, deps: PrepareMemoryDeps): Promise<void> {
+async function verifyUpgradedJob(
+  { upgradeBackup, upgradeDbBackup }: UpgradeBackups,
+  deps: PrepareMemoryDeps,
+): Promise<void> {
   if (!upgradeBackup) return;
   const trip = await (deps.roundTrip ?? probeMemoryRoundTrip)();
   if (trip.ok) return;
   const failure = `the upgraded memory job failed the ${trip.step} check (${trip.detail})`;
-  throw new Error(rollbackMemoryDaemonUpgrade(upgradeBackup, failure));
+  throw new Error(rollbackMemoryDaemonUpgrade(upgradeBackup, failure, upgradeDbBackup));
 }
 
 /**
@@ -127,8 +134,8 @@ export async function prepareMemoryForMcpSync(
     kickstart();
     healthy = await waitUntilHealthy();
   }
-  if (!healthy) throw new Error(unhealthyMessage(launchAgent.upgradeBackup));
-  await verifyUpgradedJob(launchAgent.upgradeBackup, deps);
+  if (!healthy) throw new Error(unhealthyMessage(launchAgent));
+  await verifyUpgradedJob(launchAgent, deps);
   return bootstrapProfileWarning(launchAgent.upgradeBackup, deps);
 }
 

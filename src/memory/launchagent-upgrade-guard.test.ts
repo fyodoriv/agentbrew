@@ -1,12 +1,14 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { basename, dirname, join } from "node:path";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.mock("../core/launchctl.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../core/launchctl.js")>()),
   launchdTargetsThisHome: () => true,
+  // The only spawnProbe call that reaches this mock is plutil.
+  spawnProbe: vi.fn((_command: string, args: string[]) => fakePlutil(args)),
   probeLaunchctl: vi.fn((args: string[]) => ({ status: args[0] === "getenv" ? 0 : 113, stdout: "" })),
   runLaunchctl: vi.fn((args: string[]) => {
     if (args[0] === "print") throw new Error("fixture job not loaded");
@@ -15,18 +17,21 @@ vi.mock("../core/launchctl.js", async (importOriginal) => ({
 }));
 
 import { ProbeTimeoutError, probeLaunchctl, runLaunchctl } from "../core/launchctl.js";
+import { fakePlutil, parsePlistXml } from "../test-utils/fake-plutil.js";
 import { MEMORY_PINNED_SPEC, MEMORY_UVX_ARGS } from "./constants.js";
 import * as invoke from "./invoke.js";
 import {
   buildMemoryDaemonPlist,
   installMemoryLaunchAgents,
   MEMORY_AGENT_LABEL,
+  MEMORY_MAINTAIN_LABEL,
   memoryDaemonPath,
   uninstallMemoryLaunchAgents,
 } from "./launchagent.js";
 import {
   defaultMemoryBackupsDir,
   defaultMemoryDbPath,
+  memoryDbLockPath,
   memoryDisableReceiptPath,
   memoryLaunchAgentLogDir,
 } from "./paths.js";
@@ -34,11 +39,30 @@ import { prepareMemoryForMcpSync } from "./sync-hooks.js";
 
 const plist = join(homedir(), "Library/LaunchAgents", `${MEMORY_AGENT_LABEL}.plist`);
 
+// The job logic is the same on every platform: launchctl and plutil are fakes here.
+const platform = process.platform;
+beforeAll(() => void Object.defineProperty(process, "platform", { value: "darwin" }));
+afterAll(() => void Object.defineProperty(process, "platform", { value: platform }));
+
+/** A launchd that remembers which labels are loaded. */
+function fakeLaunchd(...initial: string[]): void {
+  const loaded = new Set(initial);
+  vi.mocked(runLaunchctl).mockImplementation((args) => {
+    const [verb, target = ""] = args;
+    const label = basename(target).replace(/\.plist$/u, "");
+    if (verb === "print" && !loaded.has(label)) throw new Error("not loaded");
+    if (verb === "load") loaded.add(label);
+    if (verb === "unload") loaded.delete(label);
+    return "";
+  });
+}
+
 afterEach(() => {
   rmSync(plist, { force: true });
   rmSync(defaultMemoryDbPath(), { force: true });
   rmSync(defaultMemoryBackupsDir(), { recursive: true, force: true });
   rmSync(memoryDisableReceiptPath(), { force: true });
+  rmSync(memoryDbLockPath(), { force: true });
   rmSync(join(homedir(), ".env"), { force: true });
   rmSync(join(homedir(), ".mcp-memory", ".env"), { force: true });
   vi.restoreAllMocks();
@@ -59,16 +83,23 @@ function loadedJobOutput(plist: string, extraEnvironment = "", extraArgs = "", i
     "--sse-port",
     "18765",
   ];
-  const saved = JSON.parse(
-    execFileSync("/usr/bin/plutil", ["-convert", "json", "-o", "-", "--", plist], { encoding: "utf8" }),
-  );
+  const saved = parsePlistXml(readFileSync(plist, "utf8")) as { EnvironmentVariables: Record<string, string> };
   const env = Object.entries(saved.EnvironmentVariables as Record<string, string>)
     .map(([key, value]) => `\t\t${key} => ${value}\n`)
     .join("");
   return `\tpath = ${plist}\n\tprogram = /fixture/uvx\n\tworking directory = ${homedir()}\n\tstdout path = ${memoryLaunchAgentLogDir()}/mcp-memory.out.log\n\tstderr path = ${memoryLaunchAgentLogDir()}/mcp-memory.err.log\n\tminimum runtime = 10\n\tproperties = keepalive | runatload | inferred program\n\targuments = {\n${args.map((arg) => `\t\t${arg}\n`).join("")}${extraArgs}\t}\n\tenvironment = {\n${env}${extraEnvironment}\t}\n\tinherited environment = {\n${inherited}\t}\n\tdefault environment = {\n\t}\n`;
 }
 
-describe.runIf(process.platform === "darwin")("memory daemon upgrade guard", () => {
+it.runIf(platform === "darwin")("reads a built plist the same way as the real plutil", () => {
+  const built = buildMemoryDaemonPlist(homedir(), memoryLaunchAgentLogDir(), "/fixture/a&b/uvx");
+  const real = execFileSync("/usr/bin/plutil", ["-convert", "json", "-o", "-", "--", "-"], {
+    input: built,
+    encoding: "utf8",
+  });
+  expect(parsePlistXml(built)).toEqual(JSON.parse(real));
+});
+
+describe("memory daemon upgrade guard", () => {
   it("leaves an existing 11.7 daemon untouched until the controlled upgrade", () => {
     vi.stubEnv("AGENTBREW_UVX_BIN", "/fixture/uvx");
     mkdirSync(join(homedir(), "Library/LaunchAgents"), { recursive: true });
@@ -762,7 +793,12 @@ describe.runIf(process.platform === "darwin")("memory daemon upgrade guard", () 
           ? { status: 0, stdout: loadedJobOutput(plist).replace(/\t\t--with\n\t\ttokenizers==[^\n]+\n/u, "") }
           : { status: 0, stdout: "" },
       );
-      vi.mocked(runLaunchctl).mockImplementation(() => "");
+      fakeLaunchd(MEMORY_AGENT_LABEL);
+      mkdirSync(dirname(defaultMemoryDbPath()), { recursive: true });
+      execFileSync("sqlite3", [
+        defaultMemoryDbPath(),
+        "CREATE TABLE memories (deleted_at TEXT); INSERT INTO memories VALUES (NULL);",
+      ]);
       if (withBackup) {
         mkdirSync(defaultMemoryBackupsDir(), { recursive: true });
         execFileSync("sqlite3", [
@@ -860,7 +896,74 @@ describe.runIf(process.platform === "darwin")("memory daemon upgrade guard", () 
       );
 
       await expect(failed).rejects.toThrow(/failed the store check .*the previous memory job was restored/);
+      await expect(failed).rejects.toThrow(
+        /database was not restored.*cp '.*pre-upgrade-.*\.sqlite' '.*sqlite_vec\.db'/,
+      );
       expect(readFileSync(plist, "utf-8")).toBe(old);
+    });
+
+    const launchctlCalls = () => vi.mocked(runLaunchctl).mock.calls.map(([args]) => args);
+    const changes = () => launchctlCalls().filter(([verb]) => verb === "unload" || verb === "load");
+    const preUpgradeCopies = () =>
+      readdirSync(defaultMemoryBackupsDir()).filter((name) => /^pre-upgrade-.*\.sqlite$/u.test(name));
+
+    it("copies the database after the old service stops and before the new one starts (#2494)", () => {
+      installPinnedJob(OLD_PIN, true);
+      const launchd = vi.mocked(runLaunchctl).getMockImplementation();
+      const copiesAt: Record<string, number> = {};
+      vi.mocked(runLaunchctl).mockImplementation((args, options) => {
+        if (args[1] === plist) copiesAt[args[0] as string] = preUpgradeCopies().length;
+        return launchd?.(args, options) ?? "";
+      });
+
+      const result = installMemoryLaunchAgents({ upgradeOlderShape: true });
+
+      expect(copiesAt).toEqual({ unload: 0, load: 1 });
+      expect(result.upgradeDbBackup).toContain("pre-upgrade-");
+      expect(existsSync(memoryDbLockPath())).toBe(false);
+    });
+
+    it("does not swap while a maintenance run is active (#2494)", () => {
+      const old = installPinnedJob(OLD_PIN, true);
+      const probe = vi.mocked(probeLaunchctl).getMockImplementation();
+      vi.mocked(probeLaunchctl).mockImplementation((args, timeout) =>
+        args[1]?.endsWith(MEMORY_MAINTAIN_LABEL)
+          ? { status: 0, stdout: "\tstate = running\n" }
+          : probe?.(args, timeout),
+      );
+
+      const result = installMemoryLaunchAgents({ upgradeOlderShape: true });
+
+      expect(result.reason).toContain("memory maintenance is running");
+      expect(readFileSync(plist, "utf-8")).toBe(old);
+      expect(changes()).toEqual([]);
+      expect(existsSync(memoryDbLockPath())).toBe(false);
+    });
+
+    it("does not swap while another memory command holds the database (#2494)", () => {
+      const old = installPinnedJob(OLD_PIN, true);
+      mkdirSync(dirname(memoryDbLockPath()), { recursive: true });
+      symlinkSync(String(process.ppid), memoryDbLockPath());
+
+      const result = installMemoryLaunchAgents({ upgradeOlderShape: true });
+
+      expect(result.reason).toContain("a memory command is using the database");
+      expect(readFileSync(plist, "utf-8")).toBe(old);
+      expect(changes()).toEqual([]);
+    });
+
+    it("restarts the old job when the stopped database cannot be copied (#2494)", () => {
+      const old = installPinnedJob(OLD_PIN, true);
+      writeFileSync(defaultMemoryDbPath(), "synthetic damaged database");
+
+      const result = installMemoryLaunchAgents({ upgradeOlderShape: true });
+
+      expect(result.reason).toContain("could not be verified");
+      expect(readFileSync(plist, "utf-8")).toBe(old);
+      expect(changes().map(([verb, target]) => [verb, target])).toEqual([
+        ["unload", plist],
+        ["load", plist],
+      ]);
     });
 
     it("restores the old plist and restarts it when the upgraded job does not answer", async () => {

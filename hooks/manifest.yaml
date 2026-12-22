@@ -185,7 +185,7 @@ hooks:
     defaultEnabled: false
 
   - id: gh-pr-body-file-shared-tmp
-    description: Block shared temp file arguments on GitHub posts; recommend a literal session scratchpad path or a same-call mktemp directory
+    description: Block shared temp files on GitHub posts. Suggest a literal scratchpad path or a fresh directory created and populated in the same command.
     event: PreToolUse
     matcher: Bash
     script: checks/gh-pr-body-file-shared-tmp.sh

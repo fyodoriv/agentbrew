@@ -149,6 +149,9 @@ fails:
 4. In the write transaction, before the first update, it repeats the check of
    step 1.
 
+The write updates a record only if it still holds the value that was read. A
+value that the memory service changes after the backup is kept.
+
 It then stores each number from 0 to 1 that is held as
 text (such as `"0.8"`) as a number, in one transaction through the `sqlite3`
 CLI, with a 10 s busy wait so a running job is not stopped. The table's

@@ -26,7 +26,7 @@ const IS_TEXT_CONFIDENCE =
 
 export interface TextConfidenceScan {
   /** Records whose text value is a plain number from 0 to 1. */
-  convertible: Array<{ id: string; value: number }>;
+  convertible: Array<{ id: string; value: number; text: string }>;
   /** Ids of records whose text value is not a number from 0 to 1. They are never changed. */
   other: string[];
 }
@@ -71,8 +71,9 @@ export function scanTextConfidence(dbPath: string, options: SqliteBackupOptions 
   const scan: TextConfidenceScan = { convertible: [], other: [] };
   for (const row of rows) {
     const id = String(row.id);
-    const value = typeof row.value === "string" ? parseNumericText(row.value) : undefined;
-    if (value !== undefined && value >= 0 && value <= 1 && SAFE_ID.test(id)) scan.convertible.push({ id, value });
+    const text = typeof row.value === "string" ? row.value : "";
+    const value = parseNumericText(text);
+    if (value !== undefined && value >= 0 && value <= 1 && SAFE_ID.test(id)) scan.convertible.push({ id, value, text });
     else scan.other.push(id);
   }
   return scan;
@@ -155,9 +156,10 @@ function updateScript(
   schema: SchemaObject[],
   busyTimeoutMs: number,
 ): string {
+  // Only a row that still holds the text that was read: the memory job may have written a newer value.
   const updates = records.map(
-    ({ id, value }) =>
-      `UPDATE memories SET metadata = json_set(metadata, '$.confidence', ${value}) WHERE content_hash = '${id}' AND deleted_at IS NULL AND ${IS_TEXT_CONFIDENCE};`,
+    ({ id, value, text }) =>
+      `UPDATE memories SET metadata = json_set(metadata, '$.confidence', ${value}) WHERE content_hash = '${id}' AND deleted_at IS NULL AND ${IS_TEXT_CONFIDENCE} AND json_extract(metadata, '$.confidence') = CAST(X'${Buffer.from(text).toString("hex")}' AS TEXT);`,
   );
   // The UPDATE fires triggers that write the FTS5 index. Some macOS `sqlite3` builds
   // refuse that ("unsafe use of virtual table") unless the schema is trusted.
@@ -237,11 +239,13 @@ export function repairTextConfidence(
     writeConversions(dbPath, before.convertible, schema, backup, options);
     const after = scanTextConfidence(dbPath, options);
     result.applied = true;
-    result.converted = before.convertible.length - after.convertible.length;
+    const read = new Map(before.convertible.map((record) => [record.id, record.text]));
+    const left = after.convertible.filter((record) => read.has(record.id));
+    result.converted = before.convertible.length - left.length;
     result.otherIds = after.other;
-    // A concurrent writer that fixed a record also counts here; a record the
-    // update skipped does not, so a short count means something did not apply.
-    if (result.converted !== before.convertible.length) {
+    // A record with a newer text stays for the next run. One that still holds the
+    // text that was read means the update did not apply.
+    if (left.some((record) => read.get(record.id) === record.text)) {
       throw new Error(
         `expected to convert ${before.convertible.length} records and ${result.converted} changed. Some changes are already committed. To undo them: stop the memory job, copy ${backup} over ${dbPath} and delete ${dbPath}-wal and ${dbPath}-shm if they exist, then start the job with \`agentbrew memory fix\`. To see what is left, run the dry run again`,
       );

@@ -101,8 +101,8 @@ describe.skipIf(!hasSqlite)("with a fixture database", () => {
     it("lists active text values, split by whether they are numbers from 0 to 1", () => {
       expect(scanTextConfidence(db)).toEqual({
         convertible: [
-          { id: "aaa111", value: 0.8 },
-          { id: "bbb222", value: 1 },
+          { id: "aaa111", value: 0.8, text: "0.8" },
+          { id: "bbb222", value: 1, text: " 1 " },
         ],
         // "high" is not a number; "80" and "-3" are numbers outside 0 to 1.
         other: ["ccc333", "iii999", "jjj000"],
@@ -172,7 +172,11 @@ describe.skipIf(!hasSqlite)("with a fixture database", () => {
     });
 
     it("keeps the full-text index in step with the table when the update fires its triggers", () => {
-      repairTextConfidence(db, backups, { apply: true });
+      // A refused update would leave the fixture untouched, and its index would still match.
+      expect(repairTextConfidence(db, backups, { apply: true })).toMatchObject({ ok: true, converted: 2 });
+      expect(sql("SELECT json_type(metadata, '$.confidence') FROM memories WHERE content_hash = 'aaa111';")).toBe(
+        "real",
+      );
 
       expect(sql(`SELECT count(*) FROM memory_content_fts WHERE memory_content_fts MATCH '"synthetic one"';`)).toBe(
         "1",
@@ -253,6 +257,22 @@ describe.skipIf(!hasSqlite)("with a fixture database", () => {
       expect(result).toMatchObject({ ok: false, applied: false });
       expect(result.error).toContain("changed after the first check; nothing changed");
       expect(sql("SELECT group_concat(metadata) FROM memories;")).toBe(before);
+    });
+
+    it("keeps a value that another writer changes between the backup and the update", () => {
+      const change =
+        "UPDATE memories SET metadata = json_set(metadata, '$.confidence', '0.9') WHERE content_hash = 'aaa111';";
+      const file = join(dir, "change.sql");
+      writeFileSync(file, change);
+      const { sqliteBin } = wrappedSqlite(
+        `{ ${sqlite} -cmd 'PRAGMA trusted_schema=ON;' "${db}" ".read ${file}"; cat; }`,
+      );
+
+      const result = repairTextConfidence(db, backups, { apply: true, sqliteBin });
+
+      expect(result).toMatchObject({ ok: true, applied: true, converted: 1 });
+      expect(metadataOf("aaa111")).toEqual({ confidence: "0.9", keep: "yes" });
+      expect(metadataOf("bbb222")).toEqual({ confidence: 1 });
     });
 
     it("writes nothing when the backup and the database differ in rows", () => {

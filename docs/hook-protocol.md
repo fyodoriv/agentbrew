@@ -308,9 +308,11 @@ An `echo` or a Python string that mentions `gh pr create` does not match. Every
 parser into a hook. `gh_pr_body_file` finds a readable
 `--body-file` or `-F` (quoted, unquoted, or `=`). It resolves `$TMPDIR/` and
 `$HOME/` outside single quotes and `~/` in unquoted paths. `gh_pr_body_or_file` returns that
-file, else the inline `--body` with `\n` expanded. `gh_pr_body_text` returns
-the file, else the raw inline body. For a multi-line `--body`, both can
-fall back to the whole command. Both prefer text from a preceding literal
+file, else the inline body with `\n` expanded. The inline body is `--body`,
+`--body=TEXT`, `-b TEXT` or `-bTEXT`, read as one shell word, so a multi-line
+value keeps its first line. `gh_pr_body_text` returns the file, else the raw
+inline body. For a multi-line `--body`, both can fall back to the whole
+command. Both prefer text from a preceding literal
 `cat > body.md <<'EOF'` write to the named body file in the same shell
 command. The write can put the output redirect after the heredoc redirect.
 The hooks match quoted or unquoted literal paths and use the last matching

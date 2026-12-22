@@ -134,6 +134,10 @@ check_file_heredoc "quoted flag text cannot select a different file" 2 \
   $'cat > new.md <<EOF\n## Summary\nEOF\ncat > example.md <<EOF\n## Docs\nEOF\ngh pr create --title "Example --body-file example.md" --body-file new.md'
 assert_exit_code "inspection does not write the body file" 0 "$(test ! -e "$body_dir/new.md"; echo $?)"
 
+source "$(dirname "$SCRIPT")/../lib/gh-pr-body-forms.test.sh"
+body_forms check_body_hook '## Summary
+Why.'
+
 echo ""
 echo "gh-pr-body-requires-docs.sh: $PASS passed, $FAIL failed"
 if [ "$FAIL" -gt 0 ]; then

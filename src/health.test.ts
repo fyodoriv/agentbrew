@@ -321,6 +321,60 @@ describe("healthCheck --ci mode", () => {
     expect(process.exitCode).toBe(0);
   });
 
+  it("reports each Orca MCP overlap once without exposing connection values", async () => {
+    mockLoadState.mockReturnValue(
+      makeState({ mcpServers: ["playwright", "memory", "agentbrew-only"].map((name) => ({ name, source: "user" })) }),
+    );
+    mockExistsSync.mockReturnValue(false);
+    vi.mocked(detectHosts).mockReturnValueOnce({ orca: orcaHost });
+    mockReadFileSync.mockImplementation((path) =>
+      path === `${orcaHost.userDataPath}/mcp-servers/.orca/bot-tools.json`
+        ? JSON.stringify({
+            servers: [
+              { name: "playwright", command: "fixture-command" },
+              {
+                name: "memory",
+                url: "https://example.com/fixture-endpoint",
+                headers: { Authorization: "fixture-token" },
+              },
+              { name: "memory", command: "fixture-command" },
+              { name: "orca-only", command: "fixture-command" },
+            ],
+          })
+        : "",
+    );
+
+    await healthCheck({ ci: true });
+
+    const output = vi.mocked(console.log).mock.calls.flat().join("\n");
+    expect(output).toContain("orca-mcp-duplicate-servers=2");
+    expect(output).toContain('warning: orca [mcp] Duplicate server names: "memory", "playwright".');
+    expect(output).toContain("Keep Agentbrew as the shared memory source.");
+    expect(output).not.toMatch(/fixture-(command|endpoint|token)|orca-only|agentbrew-only/);
+    expect(process.exitCode).toBe(0);
+  });
+
+  it.each([
+    { fixture: '{"servers":[{"name":"orca-only","command":"tool"}]}', expected: "0" },
+    { fixture: undefined, expected: "0" },
+    { fixture: "{ malformed", expected: "unknown" },
+    { fixture: '{"servers":[null]}', expected: "unknown" },
+  ])("reports the Orca MCP overlap count as $expected for $fixture", async ({ fixture, expected }) => {
+    mockLoadState.mockReturnValue(makeState({ mcpServers: [{ name: "memory", source: "user" }] }));
+    mockExistsSync.mockReturnValue(false);
+    vi.mocked(detectHosts).mockReturnValueOnce({ orca: orcaHost });
+    mockReadFileSync.mockImplementation((path) => {
+      if (path !== `${orcaHost.userDataPath}/mcp-servers/.orca/bot-tools.json`) return "";
+      if (fixture === undefined) throw Object.assign(new Error("missing"), { code: "ENOENT" });
+      return fixture;
+    });
+
+    await healthCheck({ ci: true });
+
+    expect(console.log).toHaveBeenCalledWith(`orca-mcp-duplicate-servers=${expected}`);
+    expect(process.exitCode).toBe(0);
+  });
+
   it("reports caller CLAUDECODE as a warning, not drift, with ignoreSessionEnv (#348)", async () => {
     mockLoadState.mockReturnValue(
       makeState({
@@ -694,9 +748,11 @@ describe("healthCheck --json", () => {
     mockLoadState.mockReturnValue(makeState());
     mockExistsSync.mockReturnValue(false);
     vi.mocked(detectHosts).mockReturnValueOnce({ orca: orcaHost });
+    mockReadFileSync.mockReturnValue('{"servers":[]}');
     await healthCheck({ json: true });
     const data = JSON.parse((console.log as ReturnType<typeof vi.fn>).mock.calls[0][0]);
     expect(data.hosts.orca).toEqual(orcaHost);
+    expect(data.orcaMcpDuplicateServers).toEqual([]);
     expect(data.driftCount).toBe(0);
   });
 
@@ -706,6 +762,7 @@ describe("healthCheck --json", () => {
     await healthCheck({ json: true });
     const data = JSON.parse((console.log as ReturnType<typeof vi.fn>).mock.calls[0][0]);
     expect(data.hosts).toEqual({ orca: null });
+    expect(data).not.toHaveProperty("orcaMcpDuplicateServers");
   });
 
   it("outputs valid JSON with clean status", async () => {

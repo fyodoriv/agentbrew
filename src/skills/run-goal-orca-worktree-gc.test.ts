@@ -1,4 +1,5 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import {
   chmodSync,
   existsSync,
@@ -94,7 +95,7 @@ function prs(open: Pr[], closed: Pr[] = []) {
 }
 
 function run(args: string[], env: Record<string, string> = {}, cwd = caller) {
-  const rows = [...orcaWorktrees].map(([path, record]) => ({ path, ...record }));
+  const rows = [{ path: repo }, ...[...orcaWorktrees].map(([path, record]) => ({ path, ...record }))];
   writeFileSync(orcaWorktreeFile, JSON.stringify({ ok: true, result: { worktrees: rows, truncated: false } }));
   return spawnSync("bash", [script, "--repo", repo, "--log", join(scratch, "gc.log"), ...args], {
     cwd,
@@ -143,7 +144,13 @@ esac
 echo "$*" >> "${orcaLog}"
 case "$1 $2" in
   "agent list") cat "$FAKE_ORCA_AGENTS" ;;
-  "worktree list") cat "${orcaWorktreeFile}" ;;
+  "worktree list")
+    [ -z "$FAKE_ORCA_WORKTREES_FAIL" ] || exit 1
+    if [ -n "$FAKE_ORCA_WORKTREES_EMPTY" ]; then
+      echo '{"ok":true,"result":{"worktrees":[]}}'
+    else
+      cat "${orcaWorktreeFile}"
+    fi ;;
   "worktree rm")
     cat >/dev/null
     git -C "${repo}" worktree remove --force "\${4#path:}" ;;
@@ -350,7 +357,7 @@ describe("idle worker build output", () => {
     for (const path of [rebase, merge]) expect(existsSync(join(path, "node_modules", "build.bin"))).toBe(true);
   });
 
-  it("keeps build output but removes finished worktrees when activity reads fail", () => {
+  it("keeps worktrees when both activity reads fail and still prunes uv", () => {
     const keep = workerWithOutput("sprint-unreadable");
     const agents = agentsFile([]);
     prs([]);
@@ -361,12 +368,18 @@ describe("idle worker build output", () => {
     ];
     for (const [i, { env, diagnostic }] of cases.entries()) {
       const finished = worktree(`removable-with-failed-probe-${i}`, { commit: OLD, push: true });
-      const result = run(["--agents-file", agents, "--go"], env);
+      rmSync(uvCalls, { force: true });
+      const result = run(["--agents-file", agents, "--go"], {
+        ...env,
+        XDG_STATE_HOME: join(scratch, `state-failed-probe-${i}`),
+      });
       expect(result.status, result.stderr).toBe(0);
       expect(result.stderr).toContain(diagnostic);
       expect(result.stderr).toContain("skipping build output trim");
       expect(existsSync(join(keep, "node_modules"))).toBe(true);
-      expect(existsSync(finished)).toBe(false);
+      expect(result.stdout).toMatch(keepLine(finished, diagnostic));
+      expect(existsSync(finished)).toBe(true);
+      expect(readFileSync(uvCalls, "utf8").trim()).toBe("1 cache prune");
     }
   });
 
@@ -374,6 +387,7 @@ describe("idle worker build output", () => {
     const worker = workerWithOutput("fetch-source");
     const legacy = workerWithOutput("sprint-cli-worker", "node_modules", "cli");
     const owner = workerWithOutput("sprint-owner", "node_modules", "owner");
+    orcaWorktrees.set(`/unused-worktree\n${owner}`, { lineage: { origin: "orchestration", taskId: "fixture-task" } });
     prs([]);
     const result = run(["--agents-file", agentsFile([]), "--go"]);
 
@@ -381,6 +395,65 @@ describe("idle worker build output", () => {
     expect(existsSync(join(worker, "node_modules"))).toBe(false);
     expect(existsSync(join(legacy, "node_modules"))).toBe(false);
     expect(existsSync(join(owner, "node_modules"))).toBe(true);
+  });
+
+  it.each(["FAKE_ORCA_WORKTREES_FAIL", "FAKE_ORCA_WORKTREES_EMPTY"])(
+    "skips trims when the Orca worktree list is unavailable (%s)",
+    (mode) => {
+      const worker = workerWithOutput("sprint-record-unavailable");
+      const finished = worktree("finished-without-records", { commit: OLD, push: true });
+      prs([]);
+      const result = run(["--agents-file", agentsFile([]), "--go"], { [mode]: "1" });
+
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stderr).toContain("Orca worktree records unreadable or empty");
+      expect(existsSync(join(worker, "node_modules"))).toBe(true);
+      expect(existsSync(finished)).toBe(false);
+    },
+  );
+
+  it("keeps finished worktrees with a live child or queued check and removes an idle one", async () => {
+    const busy = worktree("finished-with-child", { commit: OLD, push: true });
+    const queued = worktree("finished-queued-check", { commit: OLD, push: true });
+    const idle = worktree("finished-idle-control", { commit: OLD, push: true });
+    const child = spawn(process.execPath, ["-e", "console.log(process.cwd()); setInterval(() => {}, 1000)"], {
+      cwd: busy,
+      stdio: ["ignore", "pipe", "inherit"],
+    });
+    const exited = once(child, "exit");
+    try {
+      const [cwd] = await once(child.stdout, "data");
+      expect(String(cwd).trim()).toBe(busy);
+      writeFileSync(processRows, `100 2-00:00:00 /bin/sh\n${child.pid} 00:01 node\n`);
+      writeFileSync(processCwds, `p100\nfcwd\nn${caller}\np${child.pid}\nfcwd\nn${String(cwd).trim()}\n`);
+      prs([]);
+      const result = run(["--agents-file", agentsFile([]), "--go"], {
+        FAKE_QUEUE: `free: 0/2 slots busy\nqueue 1: cwd=${queued} cmd=fixture`,
+      });
+
+      expect(result.status, result.stderr).toBe(0);
+      expect(existsSync(busy)).toBe(true);
+      expect(existsSync(queued)).toBe(true);
+      expect(existsSync(idle)).toBe(false);
+      expect(child.exitCode).toBeNull();
+    } finally {
+      child.kill();
+      await exited;
+    }
+  });
+
+  it("retries an unreadable removal probe once", () => {
+    const finished = worktree("finished-removal-retry", { commit: OLD, push: true });
+    prs([]);
+    const probe = join(scratch, "removal-retry");
+    const result = run(["--agents-file", agentsFile([]), "--go"], {
+      FAKE_QUEUE_CHANGE: probe,
+      FAKE_QUEUE_FAIL_AT: "2",
+    });
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(existsSync(finished)).toBe(false);
+    expect(readFileSync(probe, "utf8").trim()).toBe("3");
   });
 
   it("still removes finished worktrees if activity becomes unreadable at the trim recheck", () => {

@@ -16,6 +16,7 @@ $s = '' unless defined $s;
 
 # A quoted nextest option is still an argument, even when it disables fail-fast.
 # Keep single option words and limit values, never whole quoted descriptions.
+my $skill_limits = @ARGV && $ARGV[0] eq '--skill-limits';
 my $suite = @ARGV && $ARGV[0] eq '--suite';
 # PR hooks need the original quoted arguments and the stdin body separately.
 # Keep offsets in the input so example flags never enter the argument scan.
@@ -29,6 +30,14 @@ sub quoted {
   # Keep literal filename words opaque to the command and flag scans.
   return '"' . unpack('H*', $word) . '"' if $gh_file && $word =~ /\A[\w.\/+ -]+\z/;
   return '-' if $gh && $word eq '-';
+  if ($skill_limits) {
+    return $word if $word =~ /\A--watch(?:=[\w.-]+)?\z/;
+    if ($empty eq '""') {
+      my @vars = $word =~ /(?<!\\)(\$(?:\{[A-Za-z_]\w*\}|[A-Za-z_]\w*))/g;
+      push @vars, '$AGENTBREW_SECRET' if $word =~ /(?<!\\)\$\(\s*gh\s+auth\s+token\s*\)/;
+      return join(' ', @vars) if @vars;
+    }
+  }
   return $empty unless $suite;
   return $empty unless $word =~ /\A(?:
     --(?:no-)?fail-fast | --nff | --profile(?:=\S*)? | -P\S* |

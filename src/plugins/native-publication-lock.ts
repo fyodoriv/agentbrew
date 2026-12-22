@@ -1,12 +1,14 @@
 import { randomUUID } from "node:crypto";
 import {
   closeSync,
+  constants,
   fstatSync,
   fsyncSync,
   lstatSync,
   openSync,
   readSync,
   realpathSync,
+  renameSync,
   type Stats,
   unlinkSync,
   writeFileSync,
@@ -14,6 +16,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { tryLockPluginDescriptor } from "./file-descriptor-lock.js";
 
 interface FileState {
   digest: string;
@@ -29,6 +32,9 @@ export interface NativeWriteIntent {
 type BeginNativeMutation = (intent?: readonly NativeWriteIntent[]) => () => void;
 
 const NATIVE_PUBLICATION_LOCK_NAME = ".agentbrew-native-publication.lock";
+const MAX_OWNER_RECORD_BYTES = 256 * 1024;
+export const NATIVE_PUBLICATION_RELEASE_COMMAND = "release-stale-publication";
+export const NATIVE_PUBLICATION_RELEASE_CONFIRM = "--confirm-output-unverified";
 
 export type NativePublicationStatus = "owner-record-present" | "unavailable";
 
@@ -57,12 +63,135 @@ export function inspectNativePublicationStatus(): NativePublicationStatus | unde
   }
 }
 
-function acquire(path: string): number {
+function sameFile(left: Stats, right: Stats): boolean {
+  return left.dev === right.dev && left.ino === right.ino;
+}
+
+function withPrivateOwnerRecord<T>(path: string, owner: number, action: (fd: number, identity: Stats) => T): T {
+  const metadata = lstatSync(path, { throwIfNoEntry: false });
+  if (!metadata || !isPrivateOwnerRecord(metadata, owner)) {
+    throw new Error("Cannot verify a private owner record for Claude native publication.");
+  }
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const identity = fstatSync(fd);
+    if (!isPrivateOwnerRecord(identity, owner) || !sameFile(identity, metadata)) {
+      throw new Error("Claude native publication ownership changed. The current record was preserved.");
+    }
+    return action(fd, identity);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function readOwnerBytes(fd: number, size: number): Buffer | undefined {
+  if (size === 0 || size > MAX_OWNER_RECORD_BYTES) return undefined;
+  const bytes = Buffer.alloc(size + 1);
+  const count = readSync(fd, bytes, 0, bytes.length, 0);
+  return count === size ? bytes.subarray(0, count) : undefined;
+}
+
+function ownerPid(bytes: Buffer | undefined): number | undefined {
+  if (!bytes) return undefined;
+  try {
+    const pid: unknown = JSON.parse(bytes.toString("utf8"))?.pid;
+    if (typeof pid === "number" && Number.isInteger(pid) && pid > 0 && pid <= 0x7fffffff) return pid;
+  } catch {
+    // A writer may have been interrupted while saving the record.
+  }
+  return undefined;
+}
+
+function ownerHasStopped(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ESRCH";
+  }
+}
+
+function requireStoppedOwner(pid: number): void {
+  if (!ownerHasStopped(pid)) {
+    throw new Error(`Claude native publication could not verify that PID ${pid} stopped. The record was preserved.`);
+  }
+}
+
+function describeBusyOwner(path: string, owner: number): string {
+  let pid: number | undefined;
+  try {
+    pid = withPrivateOwnerRecord(path, owner, (fd, identity) => ownerPid(readOwnerBytes(fd, identity.size)));
+  } catch {
+    // An unreadable record still blocks publication.
+  }
+  if (pid === undefined) return "Owner PID unavailable. Verify with `agentbrew status --verbose`.";
+
+  const stopped = ownerHasStopped(pid);
+  const observed = stopped ? `Recorded owner PID ${pid} is no longer running` : `Recorded owner PID ${pid}`;
+  const verify = `${observed}. Verify with \`ps -p ${pid} -o pid=,etime=,comm=\`.`;
+  if (!stopped) return verify;
+  return (
+    `${verify} To archive the record, run \`agentbrew plugin ${NATIVE_PUBLICATION_RELEASE_COMMAND} ${NATIVE_PUBLICATION_RELEASE_CONFIRM}\`. ` +
+    "Then run a full `agentbrew sync` to republish native output."
+  );
+}
+
+/** Archive one dead writer's record when the caller explicitly requests recovery. */
+export function releaseStaleNativePublication(): string {
+  const home = realpathSync.native(homedir());
+  const directory = lstatSync(home);
+  if (!directory.isDirectory() || directory.uid !== process.getuid?.() || (directory.mode & 0o022) !== 0) {
+    throw new Error("Claude native publication cannot verify a private recovery directory.");
+  }
+
+  const path = join(home, NATIVE_PUBLICATION_LOCK_NAME);
+  return withPrivateOwnerRecord(path, directory.uid, (fd, identity) => {
+    // Serialize recovery on this inode without leaving another lock after a crash.
+    const status = tryLockPluginDescriptor(fd);
+    if (status === "busy") throw new Error("Claude native publication recovery is already running.");
+    if (status !== "locked") throw new Error("Claude native publication recovery could not lock the owner record.");
+
+    const bytes = readOwnerBytes(fd, identity.size);
+    const pid = ownerPid(bytes);
+    if (pid === undefined) throw new Error("Owner PID unavailable. The publication record was preserved.");
+    requireStoppedOwner(pid);
+
+    const timestamp = new Date().toISOString().replaceAll(":", "-");
+    const archive = `${path}.released-${timestamp}-${randomUUID()}`;
+    const currentHome = lstatSync(home, { throwIfNoEntry: false });
+    if (
+      !currentHome ||
+      !sameFile(currentHome, directory) ||
+      currentHome.uid !== directory.uid ||
+      (currentHome.mode & 0o022) !== 0
+    ) {
+      throw new Error("Claude native publication cannot verify a private recovery directory.");
+    }
+    requireStoppedOwner(pid);
+    const checked = readOwnerBytes(fd, identity.size);
+    const current = lstatSync(path, { throwIfNoEntry: false });
+    if (
+      !current ||
+      !isPrivateOwnerRecord(current, directory.uid) ||
+      !sameFile(current, identity) ||
+      !checked ||
+      !bytes?.equals(checked)
+    ) {
+      throw new Error("Claude native publication ownership changed. The current record was preserved.");
+    }
+
+    // The stale record still excludes publishers, and its descriptor excludes other recovery invocations.
+    renameSync(path, archive);
+    return archive;
+  });
+}
+
+function acquire(path: string, owner: number): number {
   try {
     return openSync(path, "wx+", 0o600);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    throw new Error("Claude native publication is busy or has an earlier owner that needs verification.");
+    throw new Error(`Claude native publication is busy. ${describeBusyOwner(path, owner)}`);
   }
 }
 
@@ -75,7 +204,7 @@ export function withNativePublicationLock<T>(publish: (beginMutation: BeginNativ
   }
 
   const path = join(home, NATIVE_PUBLICATION_LOCK_NAME);
-  const fd = acquire(path);
+  const fd = acquire(path, directory.uid);
   try {
     const identity = fstatSync(fd);
     const owner = { pid: process.pid, token: randomUUID() };
@@ -110,7 +239,7 @@ export function withNativePublicationLock<T>(publish: (beginMutation: BeginNativ
             throw new Error("Claude native publication intent is outside its admitted bounds.");
           }
           const planned = Buffer.from(JSON.stringify({ ...owner, intent }));
-          if (planned.length > 256 * 1024) {
+          if (planned.length > MAX_OWNER_RECORD_BYTES) {
             throw new Error("Claude native publication intent is outside its admitted bounds.");
           }
           // Keep the owner even if a short write or crash leaves a partial intent.

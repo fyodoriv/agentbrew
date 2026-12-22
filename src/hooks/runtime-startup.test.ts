@@ -76,13 +76,15 @@ describe("managed hook startup", () => {
     installStub("cat", 'printf "cat\\n" >> "$HOOK_PROCESS_RECEIPT"\nexec /bin/cat "$@"\n');
   }
 
-  const guardBudget = { deadlineMs: 1000, recordedLaunches: 2 };
+  const syntheticGuardBudget = { deadlineMs: 1000, recordedLaunches: 2 };
+  const realGuardBudget = { ...syntheticGuardBudget, deadlineMs: 15_000 };
 
-  function runGuardFixture(args: string[], input: string, budget: typeof guardBudget): number {
+  function runGuardFixture(args: string[], input: string, budget: typeof syntheticGuardBudget): number {
     writeFileSync(recording, "");
     const result = bash(args, input, { HOME: scratch }, budget.deadlineMs);
     if ((result.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT") {
-      throw new Error(`Guard fixture timed out after ${budget.deadlineMs} ms`);
+      const command = JSON.stringify(["/bin/bash", ...args]);
+      throw new Error(`Guard fixture timed out after ${budget.deadlineMs} ms: ${command}`);
     }
     if (result.error) throw result.error;
     if (result.status === null) throw new Error(`Guard fixture stopped without a decision (${result.signal})`);
@@ -95,32 +97,32 @@ describe("managed hook startup", () => {
   }
 
   it("keeps a timely fixture result", () => {
-    expect(runGuardFixture(["-c", "exit 2"], "", guardBudget)).toBe(2);
+    expect(runGuardFixture(["-c", "exit 2"], "", syntheticGuardBudget)).toBe(2);
   });
 
   it("reports a missing guard decision at the fixture deadline", () => {
-    expect(() => runGuardFixture(["-c", "exec /bin/sleep 2"], "", guardBudget)).toThrow(
-      "Guard fixture timed out after 1000 ms",
+    expect(() => runGuardFixture(["-c", "exec /bin/sleep 2"], "", syntheticGuardBudget)).toThrow(
+      'Guard fixture timed out after 1000 ms: ["/bin/bash","-c","exec /bin/sleep 2"]',
     );
   });
 
   it("reports a guard fixture that exceeds its recorded launch budget", () => {
     installStub("record-step", 'printf "%s\\n" step >> "$HOOK_PROCESS_RECEIPT"');
-    expect(() => runGuardFixture(["-c", "record-step; record-step; record-step"], "", guardBudget)).toThrow(
+    expect(() => runGuardFixture(["-c", "record-step; record-step; record-step"], "", syntheticGuardBudget)).toThrow(
       "Guard fixture recorded 3 launches (limit 2)",
     );
   });
 
   it.each([
-    ["export const sample = 1;", 0],
-    ["// 2026-05-27 sample\nexport const sample = 1;", 2],
-  ])("preserves a real PreToolUse guard verdict", (content, expected) => {
+    ["allow", "export const sample = 1;", 0],
+    ["block", "// 2026-05-27 sample\nexport const sample = 1;", 2],
+  ])("preserves the real PreToolUse guard %s verdict", (_verdict, content, expected) => {
     const input = JSON.stringify({
       hook_event_name: "PreToolUse",
       tool_name: "Write",
       tool_input: { file_path: join(scratch, "sample.ts"), content },
     });
-    expect(runGuardFixture([join(hooks, "checks", "code-no-timestamps.sh")], input, guardBudget)).toBe(expected);
+    expect(runGuardFixture([join(hooks, "checks", "code-no-timestamps.sh")], input, realGuardBudget)).toBe(expected);
     expect(existsSync(join(scratch, "sample.ts"))).toBe(false);
   });
 

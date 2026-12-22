@@ -442,11 +442,15 @@ export function findStaleBareKeys(servers: Record<string, unknown>, stateServers
  * report which state servers some client cannot reach at all (no bare and
  * no `mcpm_` entry). The bridge re-wires those even when mcpm's own
  * `servers.json` already matches state.
+ *
+ * With `prune: false` (`sync --no-prune`) no entry is removed. A stale bare
+ * entry stays and still counts as reachable.
  */
 export function reconcileIntersectionClientEntries(
   agentDefinitions: readonly Omit<AgentConfig, "detected">[],
   detectedAgents: readonly string[],
   stateServers: readonly McpServer[],
+  options: { prune: boolean },
 ): Set<string> {
   const detected = new Set(detectedAgents.filter((name) => MCP_INTERSECTION_AGENTS.has(name)));
   const unreachable = new Set<string>();
@@ -458,6 +462,7 @@ export function reconcileIntersectionClientEntries(
       expandHome(agent.mcpConfig ?? ""),
       agent.mcpKey ?? "mcpServers",
       stateServers,
+      options.prune,
     );
     if (!servers) continue;
     for (const server of stateServers) {
@@ -476,6 +481,7 @@ function pruneStaleBareEntries(
   path: string,
   mcpKey: string,
   stateServers: readonly McpServer[],
+  prune: boolean,
 ): Record<string, unknown> | undefined {
   if (!existsSync(path)) return undefined;
   let config: Record<string, unknown>;
@@ -488,7 +494,7 @@ function pruneStaleBareEntries(
   const rawServers = config[mcpKey];
   const servers = isRecord(rawServers) ? rawServers : {};
   const stale = findStaleBareKeys(servers, stateServers);
-  if (stale.length === 0) return servers;
+  if (stale.length === 0 || !prune) return servers;
   for (const key of stale) delete servers[key];
   try {
     JSON_HANDLER.write(path, config);

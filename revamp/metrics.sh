@@ -669,6 +669,11 @@ main() {
     shift
   done
   RESULTS="$results"
+  # Save today's app and prompt rows first: macOS keeps about 28 days of app
+  # usage. A failed read keeps the saved rows and never stops the run (#2059).
+  # A dry run writes nothing.
+  [ "$dry" = 1 ] || "$here/bin/owner-time" snapshot >/dev/null 2>&1 \
+    || echo "metrics.sh: owner-time snapshot could not read every source; owner minutes may be null" >&2
   [ -r "$results" ] || { echo "metrics.sh: no results file $results (a clean checkout has none); run heavy-run bash revamp/run.sh first" >&2; return 2; }
   # macOS mktemp with no template ignores $TMPDIR; name the folder and stop on failure.
   tmpf() { mktemp "${TMPDIR:-/tmp}/revamp-metrics.XXXXXX" 2>/dev/null || { echo "metrics.sh: cannot make a temp file in ${TMPDIR:-/tmp}" >&2; return 1; }; }

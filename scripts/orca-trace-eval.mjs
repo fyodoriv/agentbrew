@@ -72,6 +72,13 @@ export function scenarioOf(prompt) {
   };
 }
 
+/** A Claude worker may carry its model and effort pair (#2482); neither is ever empty. */
+function withoutModelPair(flags) {
+  const [, agent, model, id, effort, level] = flags;
+  const pair = agent === "claude" && model === "--model" && effort === "--effort" && id && level;
+  return pair ? [...flags.slice(0, 2), ...flags.slice(6)] : flags;
+}
+
 /** Parse worker-start args after `orchestration worker-start`. Exact shape or null. */
 export function parseStart(args) {
   const rest = [...args];
@@ -86,6 +93,7 @@ export function parseStart(args) {
     if (tail[0] !== "--repo" || !/^id:\S+$/.test(tail[1] ?? "")) return null;
     flags = tail.slice(2);
   } else if (tree !== "new-child") return null;
+  flags = withoutModelPair(flags);
   if (flags.length !== 5 || flags[0] !== "--agent" || !AGENTS.includes(flags[1])) return null;
   if (flags[2] !== "--spec-file" || !flags[3] || flags[4] !== "--json") return null;
   return { kind, worktree: tree, agent: flags[1], spec: flags[3] };

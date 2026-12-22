@@ -14,9 +14,11 @@ agentbrew sync --rollback        # restore every agent's config from the pre-syn
 
 ## How it works
 
-A real sync, `sync --pull` included, saves existing agent config files under
-your home directory before it runs the deployment modules. `--dry-run` saves none. Use
-`agentbrew sync --rollback` to restore the latest snapshot after a bad deployment.
+A real sync, `sync --pull` included, saves existing agent config files before
+it runs the deployment modules. This includes configs outside your home
+directory set through `CLAUDE_CONFIG_DIR` or `XDG_CONFIG_HOME`. `--dry-run`
+saves no snapshot. Use `agentbrew sync --rollback` to restore the latest
+snapshot after a bad deployment.
 
 ### Files in a snapshot
 
@@ -27,8 +29,11 @@ your home directory before it runs the deployment modules. `--dry-run` saves non
 | Commands in each agent's format | `~/.claude/commands/review__deep.md`, `~/.gemini/commands/review.toml` |
 | Agent definitions in each agent's format | `~/.claude/agents/reviewer.md`, `~/.codex/agents/reviewer.toml` |
 
-New snapshots mirror home-relative paths in
+Snapshots that contain only home config files mirror home-relative paths in
 `~/.config/agentbrew/backups/config-snapshot-<timestamp>-<id>-tree/`.
+Snapshots with external config files use a `-split` directory in the same
+location. The `home/` subtree holds home-relative paths. The `external/`
+subtree mirrors absolute paths from the filesystem root.
 Rollback also reads older flat snapshots. Their filename encoding could
 lose literal double underscores when the snapshot was created.
 
@@ -36,6 +41,10 @@ lose literal double underscores when the snapshot was created.
 
 Rollback copies files back from the snapshot. It leaves files created after
 the snapshot, skill links, downloaded sources, and `state.yaml` in place.
+Run rollback with the same config directory overrides you used for sync.
+Rollback skips external files whose saved paths no longer match a config
+target or whose paths redirect through a link within the configured directory.
+It reports an incomplete restore if it skips a file.
 If your Agentfile or agentbrew state caused the problem, fix it before you
 sync again.
 
@@ -81,7 +90,7 @@ agentbrew status
 # 4. Figure out what caused the problem
 agentbrew status --verbose              # is any MCP config suspect?
 agentbrew lint                          # is the Agentfile or state.yaml malformed?
-cat ~/.config/agentbrew/backups/<latest>/.kiro/settings/mcp.json  # what did sync have?
+ls ~/.config/agentbrew/backups/<latest>  # inspect the saved layout
 tail -n 20 ~/.local/share/agentbrew/logs/auto-sync.log  # recent sync history (auto-sync runs)
 
 # 5. Fix the root cause — edit state.yaml, correct the Agentfile, remove a

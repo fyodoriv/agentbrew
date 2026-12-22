@@ -9,12 +9,19 @@ use File::Temp qw(tempfile);
 use JSON::PP qw(decode_json);
 use Time::HiRes qw(alarm);
 
+# The startup deadline is 0.75 s. Test fixtures may lengthen it with
+# SESSION_ENTRY_CONTEXT_DEADLINE_SECONDS (a number from 0 up to 30). Any other
+# value keeps the default. The adapter passes this one variable through.
+my $deadline = 0.75;
+my $override = $ENV{SESSION_ENTRY_CONTEXT_DEADLINE_SECONDS} // '';
+$deadline = $override + 0 if $override =~ /^\d+(?:\.\d+)?$/ && $override > 0 && $override <= 30;
+
 my $helper_pid;
 $SIG{ALRM} = sub {
     kill 'KILL', -$helper_pid if defined $helper_pid;
     exit 0;
 };
-alarm 0.75;
+alarm $deadline;
 
 my $input = '';
 read STDIN, $input, 65537;

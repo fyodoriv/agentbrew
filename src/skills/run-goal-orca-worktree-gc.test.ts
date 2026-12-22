@@ -397,20 +397,20 @@ describe("idle worker build output", () => {
     expect(existsSync(join(owner, "node_modules"))).toBe(true);
   });
 
-  it.each(["FAKE_ORCA_WORKTREES_FAIL", "FAKE_ORCA_WORKTREES_EMPTY"])(
-    "skips trims when the Orca worktree list is unavailable (%s)",
-    (mode) => {
-      const worker = workerWithOutput("sprint-record-unavailable");
-      const finished = worktree("finished-without-records", { commit: OLD, push: true });
-      prs([]);
-      const result = run(["--agents-file", agentsFile([]), "--go"], { [mode]: "1" });
+  it.each([
+    "FAKE_ORCA_WORKTREES_FAIL",
+    "FAKE_ORCA_WORKTREES_EMPTY",
+  ])("skips trims when the Orca worktree list is unavailable (%s)", (mode) => {
+    const worker = workerWithOutput("sprint-record-unavailable");
+    const finished = worktree("finished-without-records", { commit: OLD, push: true });
+    prs([]);
+    const result = run(["--agents-file", agentsFile([]), "--go"], { [mode]: "1" });
 
-      expect(result.status, result.stderr).toBe(0);
-      expect(result.stderr).toContain("Orca worktree records unreadable or empty");
-      expect(existsSync(join(worker, "node_modules"))).toBe(true);
-      expect(existsSync(finished)).toBe(false);
-    },
-  );
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stderr).toContain("Orca worktree records unreadable or empty");
+    expect(existsSync(join(worker, "node_modules"))).toBe(true);
+    expect(existsSync(finished)).toBe(false);
+  });
 
   it("keeps finished worktrees with a live child or queued check and removes an idle one", async () => {
     const busy = worktree("finished-with-child", { commit: OLD, push: true });

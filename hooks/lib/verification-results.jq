@@ -24,6 +24,9 @@ def code_edit_path:
   strings | select(test("\\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|py|sh|go|rs|java|rb|cpp|c|h|swift|kt|kts|scala|php|cs|m|mm|ipynb)$"));
 
 def local_gate:
+  # Accept plain Clippy arguments so quoting or expansion cannot hide --fix.
+  (test("^cargo\\s+clippy(?:\\s+[A-Za-z0-9_./~+@:,=%-]+)*\\s*$") and
+    (test("\\s--fix(?:[=\\s]|$)") | not)) or
   test("^(?:" +
     "(?:npm|yarn|pnpm)\\s+(?:test|run\\s+(?:test|verify|build|check|lint|typecheck|checkup(?=\\s|$)))|" +
     "npx\\s+(?:vitest|jest|tsc|biome)|tsc\\s+--noEmit|pytest|shellcheck|bats|" +
@@ -39,8 +42,10 @@ def local_gate:
 # success line that the watch must print can prove the run passed.
 def trailing_cut: "\\s+(?:2>&1\\s*)?\\|\\s*(?:tail|head)\\s+-(?:n\\s*)?[0-9]+\\s*$";
 
+def without_leading_cd:
+  if type == "string" then sub("^\\s*cd\\s+[A-Za-z0-9_./~+@:,%=-]+\\s+&&\\s+"; "") else . end;
+
 def gate:
-  if type == "string" then sub("^\\s*cd\\s+[A-Za-z0-9_./~+@:,%=-]+\\s+&&\\s+"; "") else . end |
   (type == "string" and test(trailing_cut)) as $cut |
   if $cut then sub(trailing_cut; "") else . end |
   if type != "string" or test("[;&|\\n\\r]|\\s(?:--help|-h|--version|--dry-run|--list|--list-tests)(?:\\s|$)") then null
@@ -85,12 +90,15 @@ reduce transcript_rows as $row
         .edits += 1 | .paths[$path] = true
       elif $entry.type == "tool_use" and $entry.name == "Bash" and
            ($entry.id | type) == "string" and $entry.id != "" then
-        if .checks[$entry.id] != null then .checks[$entry.id] = {duplicate: true}
-        else
-          .checks[$entry.id] = {
-            gate: (if $entry.input.run_in_background == true then null else $entry.input.command | gate end),
-            after_edit: .edits
-          }
+        ($entry.input.command | without_leading_cd) as $command |
+        (if $entry.input.run_in_background == true then null else $command | gate end) as $gate |
+        .checks[$entry.id] as $attempt |
+        if $attempt == null then
+          .checks[$entry.id] = {command: (if $gate == null then null else $command end), gate: $gate, after_edit: .edits}
+        elif $gate == null or $attempt.gate != $gate or $attempt.command != $command or
+             $attempt.after_edit != .edits then
+          .checks[$entry.id] = {duplicate: true}
+        else .
         end
       elif $entry.type == "tool_result" and ($entry.tool_use_id | type) == "string" and
            .checks[$entry.tool_use_id] != null then

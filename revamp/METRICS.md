@@ -63,6 +63,8 @@ S16 and `job_search_parity_pass` read the same tracked Markdown record in career
 
 `upstream_contributions_merged` counts the rows of `data/contributions.tsv` with at least one merged PR by the owner in the row's upstream repo whose title or body matches the row's feature regex. It matches the regex locally, ignoring case, as story S17 does. GitHub search has no regex, so the gauge never sends the regex as a search query. A page as long as the list limit, or a regex that `grep -E` rejects, makes the gauge unreadable.
 
+`core_rows_old_path_left` counts the `core` rows of `replacements.tsv` whose old path still exists. It skips a row that story S18 counts as done by its fallback (its upstream PR is [declined](STORIES.md#declined-upstream), closed, or open past the deadline, and the fallback passes), because that row keeps its path on purpose. A row whose upstream state or fallback cannot be checked makes the gauge unreadable.
+
 A pass or pivot decision never uses the rounded display value: `success_met` says whether the unrounded reading meets `target` (down: at or under; up: at or over), and each gauge with a documented pivot line sends `pivot_met` for the unrounded reading (down: strictly past the pivot; up: strictly under it). So 25.09% upkeep reads `value: 25.0` with `success_met: false`, and 5 reverts in 99 merged PRs reads `5.0` with `pivot_met: true`.
 
 ### When it sends
@@ -126,7 +128,7 @@ PostHog holds only those five sends (read on 2026-12-13). So the four weeks befo
 | S10 | a native binary speeds up eligible Claude hooks | `claude_hook_commands` ([eligible commands](STORIES.md#s10-hook-ownership)) | 69 (P1, all commands) | ≤ 69: no new hook command before the port | > 75 (the baseline + 10%): hooks grow faster than the port, so port or drop the new ones first |
 | S10 | | `claude_hook_commands_native` (S10 also needs native = total and a median under 10 ms) | 0 (P1) | ≥ hook_total (all eligible commands) | < 35 (half the original baseline) when M6 ends: the port stalled, so profile one hook before porting more |
 | S11 | every skill in every agent removes "works in Claude only" surprises | `skills_missing_outside_claude` | 50 (P1) | ≤ 0 | > 10 after the sync change: the sync model is wrong, so fix it upstream |
-| S12 | writing rules and commands ourselves lets the wrappers go | `sync_delegates_left` | 2 (P1: the rules and commands wrappers) | ≤ 0 | > 0 after X07: a wrapper or renderer came back, so remove it |
+| S12 | writing rules and commands ourselves lets the wrappers go. The count keeps `mcp-delegate.ts`: it holds our own logic, and row X07 does not cover it (proposal D13) | `sync_delegates_left` | 3 (P1) | ≤ 0 | > 1 after X07: a rules or commands wrapper came back, so remove it |
 | S13 | stock macOS and Homebrew tools can replace our LaunchAgents | `launchagents_installed` | 46 (P1) | ≤ 41 (10% under the baseline) | > 46: a new job slipped in, so find its owner |
 | S14 | one Ollama owner ends port fights | `ollama_launchagents_ours` | 2 (P1) | ≤ 0 | > 1 after the Ollama app takes over, or the app fails to start models: keep one of ours, never two |
 | S15 | careerbrew without Python is easier to keep | `careerbrew_py_files` | 541 (P1) | ≤ 0 | > 540 (no drop) 4 weeks after the port starts: the port stalled, so keep Python for the stalled part |

@@ -49,7 +49,7 @@ ollama_launchagents_ours|Our Ollama background jobs
 careerbrew_py_files|careerbrew Python files left
 job_search_parity_pass|Job-search features at parity
 upstream_contributions_merged|Fixes merged upstream
-core_rows_old_path_left|Core rows still on the old path
+core_rows_old_path_left|Core rows left to move off the old path
 plan_files_in_repos|Plan files kept in repos
 plan_issues|Plans kept as issues
 daily_report_age_h|Daily report age, hours

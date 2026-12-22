@@ -334,6 +334,9 @@ gone() { # repo path -> 0 when the path is no longer tracked
   case "$?" in 1) return 0 ;; 0) red "$(basename "$1")/$2 is still tracked" ;; *) incomplete "cannot read the file list of $(basename "$1")" ;; esac
 }
 
+# A row_eval reason of a row kept on our own path by a working fallback.
+done_by_fallback() { [[ "$1" == *"done by fallback"* ]]; }
+
 # Evaluate several rows; RED or INCOMPLETE summary with one detail line per row.
 rows_story() { # label ids...
   local label="$1" id why rc reds="" incs=""
@@ -342,7 +345,7 @@ rows_story() { # label ids...
   for id in "$@"; do
     why="$(row_eval "$id")"; rc=$?
     case "$rc" in
-      0) [[ "$why" != *"done by fallback"* ]] || byfb="$byfb $id" ;;
+      0) ! done_by_fallback "$why" || byfb="$byfb $id" ;;
       2) incs="$incs $id"; echo "  $why" >&2 ;;
       *) reds="$reds $id"; echo "  $why" >&2 ;;
     esac

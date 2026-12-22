@@ -146,7 +146,7 @@ npm_packages_deprecated|S09|packages|up|5|5
 claude_hook_commands|S10|commands|down|69|75
 claude_hook_commands_native|S10|commands|up|hook_total|35
 skills_missing_outside_claude|S11|skills|down|0|10
-sync_delegates_left|S12|files|down|0|2
+sync_delegates_left|S12|files|down|0|3
 launchagents_installed|S13|plists|down|41|46
 ollama_launchagents_ours|S14|plists|down|0|1
 careerbrew_py_files|S15|files|down|0|540
@@ -346,7 +346,7 @@ g_sync_delegates_left() {
   local files
   need_repo "$AGENTBREW" 2>/dev/null || return 1
   files="$(tree_files "$AGENTBREW" src/sync)" || return 1
-  grep -cE -- '/((rules|commands)-delegate|rulesync-render)\.ts$' <<<"$files" || true
+  grep -cE -- '-delegate\.ts$' <<<"$files" || true
 }
 g_launchagents_installed() { [ -d "$HOME_DIR/Library/LaunchAgents" ] || return 1; find "$HOME_DIR/Library/LaunchAgents" -maxdepth 1 -name '*.plist' | count_lines; }
 g_ollama_launchagents_ours() {
@@ -394,12 +394,20 @@ g_upstream_contributions_merged() {
 g_core_rows_old_path_left() {
   [ -r "$MANIFEST" ] || return 1
   [ "$(head -1 "$MANIFEST")" = $'id\tverdict\trepo\tpath\tcheck\tupstream_pr\tkind\tfallback' ] || return 1
-  local n=0 id repo path kind
-  while IFS=$'\t' read -r id _ repo path _ _ kind _; do
+  local n=0 id repo path upstream kind why rc
+  while IFS=$'\t' read -r id _ repo path _ upstream kind _; do
     [ "$id" = id ] || [ "$kind" != core ] || [ "$path" = - ] && continue
     # A repo that is not on this Mac cannot show that its old path is gone.
     [ -d "$APPS/$repo" ] || return 1
-    [ -e "$APPS/$repo/$path" ] && n=$((n + 1))
+    [ -e "$APPS/$repo/$path" ] || continue
+    if [ "$upstream" != - ]; then
+      # Story S18's own rule: a row done by its fallback keeps its path on
+      # purpose. A row the story cannot decide makes the gauge unreadable.
+      why="$(set +u; row_eval "$id" </dev/null)"; rc=$?
+      [ "$rc" -ne 2 ] || return 1
+      [ "$rc" -eq 0 ] && done_by_fallback "$why" && continue
+    fi
+    n=$((n + 1))
   done <"$MANIFEST"
   echo "$n"
 }

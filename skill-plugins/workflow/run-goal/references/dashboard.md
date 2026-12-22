@@ -28,7 +28,8 @@ Privacy: the exporter only reads its inputs, and it fails closed. It loads
 `OSS_READINESS_INTERNAL_PATTERN` by sourcing
 `~/.config/oss-readiness/oss-readiness.env`, as the leak gates do, and
 applies it with `grep -iE` (not Python `re`, which misreads POSIX classes
-such as `[[:space:]]`). A missing env file, an empty pattern, or any output
+such as `[[:space:]]`). `grep` reads the pattern from a pipe, so a process
+list does not show it. A missing env file, an empty pattern, or any output
 line that still matches (`grep -icE`) makes it exit 2 and write nothing.
 Titles and retro lines are scrubbed:
 

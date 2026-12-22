@@ -516,7 +516,7 @@ plist_fires_hourly() {
 # -- X01: native git maintenance.
 git_maintenance_registrations_ok() {
   local regs r want got line missing=""
-  regs="$(git config --global --get-all maintenance.repo 2>/dev/null)" \
+  regs="$(git config --global --includes --get-all maintenance.repo 2>/dev/null)" \
     || { red "no repo is registered for git maintenance"; return; }
   for r in "${TOOL_REPOS[@]}"; do
     want="$(cd "$r" 2>/dev/null && pwd -P)" || { incomplete "repo not found: $r"; return; }
@@ -1424,16 +1424,36 @@ launchd_rollback_ok() { # snapshot
   launchd_restore_matches "$plan"
 }
 
-launchd_restore_matches() { # expected plan rows
+# Today's rows for the plan's labels; a revoked job that is off reads as revoked.
+launchd_current_rows() { # expected plan rows
   local now labels
   labels="$(cut -f1 <<<"$1")"
   # shellcheck disable=SC2086  # one validated label per word
   now="$(launchd_state $labels)" || { incomplete "launchctl cannot be read"; return; }
-  now="$(awk -F '\t' 'NR == FNR { if ($4 == "revoked") off[$1] = 1; next }
+  awk -F '\t' 'NR == FNR { if ($4 == "revoked") off[$1] = 1; next }
     off[$1] && $2 == "absent" && $3 == "unloaded" && $4 != "enabled" { $4 = "revoked" }
-    { print }' OFS=$'\t' <(printf '%s\n' "$1") - <<<"$now")"
+    { print }' OFS=$'\t' <(printf '%s\n' "$1") - <<<"$now"
+}
+
+launchd_restore_matches() { # expected plan rows
+  local now
+  now="$(launchd_current_rows "$1")" || { printf '%s\n' "$now"; return 2; }
   diff -u <(printf '%s\n' "$1") - <<<"$now" >&2 \
     || { red "LaunchAgent state differs from the snapshot and applicable policy"; return; }
+}
+
+# The rehearsal only, never a real rollback: a label may differ from the plan
+# when it is declared. A revoked label is never declared, so it must be off.
+launchd_rehearsal_matches() { # expected plan rows, declared "label<TAB>source" rows
+  local now label source undeclared=""
+  now="$(launchd_current_rows "$1")" || { printf '%s\n' "$now"; return 2; }
+  while IFS= read -r label; do
+    [ -n "$label" ] || continue
+    source="$(awk -F '\t' -v l="$label" '$1 == l { print $2 }' <<<"$2")"
+    if [ -n "$source" ]; then echo "declared change: $label ($source)"; else undeclared="$undeclared $label"; fi
+  done < <(comm -3 <(LC_ALL=C sort <<<"$1") <(LC_ALL=C sort <<<"$now") \
+    | awk -F '\t' '{ print ($1 == "" ? $2 : $1) }' | LC_ALL=C sort -u)
+  [ -z "$undeclared" ] || { red "undeclared LaunchAgent differences:$undeclared"; return; }
 }
 
 # Forward check: no job that was disabled before M7 is enabled now.

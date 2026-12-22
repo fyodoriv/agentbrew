@@ -4,6 +4,8 @@ MAC_PROFILE="${REVAMP_MAC_PROFILE:-}"
 LAUNCHD_POLICY="${REVAMP_LAUNCHD_POLICY:-$HOME_DIR/.local/state/revamp/launchd-policy-2026-12-20.tsv}"
 GIT_MAINTENANCE_RECEIPT="${REVAMP_GIT_MAINTENANCE_RECEIPT:-$HOME_DIR/.local/state/revamp/git-maintenance.tsv}"
 LAUNCHD_POLICY_RECEIPT="${REVAMP_LAUNCHD_POLICY_RECEIPT:-$HOME_DIR/.local/state/revamp/launchd-restore-policy.tsv}"
+# Job changes since the before-M7 snapshot that a person or a merged change declared.
+LAUNCHD_CHANGES="${REVAMP_LAUNCHD_CHANGES:-$HOME_DIR/.local/state/revamp/launchd-changes-since-M7.tsv}"
 PERSONAL_POLICY_DATE=2026-12-20
 GIT_TIMER_LABELS=(org.git-scm.git.hourly org.git-scm.git.daily org.git-scm.git.weekly com.dotfiles.git-maintain)
 
@@ -114,6 +116,32 @@ revoked_launchd_labels() {
   LC_ALL=C sort <<<"$labels"
 }
 
+# The declared changes as "label<TAB>source" rows. No file declares nothing.
+# Returns 2 for a malformed file, a duplicate or revoked label, or a date
+# before the snapshot (the day the snapshot file was last written).
+launchd_declared_changes() { # revoked labels (one per line), historical snapshot
+  [ -e "$LAUNCHD_CHANGES" ] || [ -L "$LAUNCHD_CHANGES" ] || return 0
+  [ -f "$LAUNCHD_CHANGES" ] && [ -r "$LAUNCHD_CHANGES" ] \
+    || { incomplete "the declared LaunchAgent changes cannot be read: $LAUNCHD_CHANGES"; return; }
+  local since rows day
+  since="$(date -r "$2" +%F 2>/dev/null)" || { incomplete "cannot read the date of the snapshot"; return; }
+  rows="$(awk -F '\t' -v since="$since" -v revoked="${1//$'\n'/ }" '
+    BEGIN { n = split(revoked, ls, " "); for (i = 1; i <= n; i++) off[ls[i]] = 1 }
+    NR == 1 { if ($0 != "date\tlabel\tsource") { print "the header is not date, label, source"; bad = 1; exit } next }
+    NF != 3 || $2 !~ /^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)+$/ ||
+      $3 !~ /^([A-Za-z0-9_.-]+\/)?[A-Za-z0-9_.-]+#[0-9]+$/ { print "line " NR " is malformed"; bad = 1; exit }
+    seen[$2]++ { print $2 " is declared twice"; bad = 1; exit }
+    $2 in off { print $2 " is revoked and cannot be declared"; bad = 1; exit }
+    $1 < since { print $2 " is dated before the snapshot (" since ")"; bad = 1; exit }
+    { print $1 "\t" $2 "\t" $3 }
+    END { if (!bad && NR == 0) { print "the file is empty"; bad = 1 } exit bad }
+  ' "$LAUNCHD_CHANGES")" || { incomplete "declared LaunchAgent changes: $rows"; return; }
+  while IFS=$'\t' read -r day _; do
+    [ -z "$day" ] || is_day "$day" || { incomplete "declared LaunchAgent changes: $day is not a date"; return; }
+  done <<<"$rows"
+  [ -z "$rows" ] || cut -f2,3 <<<"$rows"
+}
+
 # Apply the delta to a copy of the historical state. Include off rows even for
 # jobs absent from the original snapshot, so rehearsal checks those too.
 launchd_restore_plan() { # historical snapshot -> policy-adjusted expected state
@@ -150,8 +178,9 @@ launchd_revocations_off() { # one revoked label per line
 }
 
 launchd_policy_hash() { # policy-adjusted expected state
-  local delta map
+  local delta map changes=""
   delta="$(shasum -a 256 <"$LAUNCHD_POLICY")" || return
   map="$(shasum -a 256 <"$LABEL_MAP")" || return
-  printf '%s\n' "$delta" "$map" "$1" | shasum -a 256 | cut -d' ' -f1
+  if [ -e "$LAUNCHD_CHANGES" ]; then changes="$(shasum -a 256 <"$LAUNCHD_CHANGES")" || return; fi
+  printf '%s\n' "$delta" "$map" "$1" ${changes:+"$changes"} | shasum -a 256 | cut -d' ' -f1
 }

@@ -28,6 +28,8 @@
 #     Restores the dotfiles undo bundle in scratch space and checks plist
 #     sources for allowed labels. Compares actual state without changing it.
 #     The personal profile appends a receipt separate from the historical one.
+#     There a job may differ when the declared-changes file names it, and only
+#     when the historical receipt has a pass for the same snapshot.
 #
 # Output names targets and counts only; paths that differ go to a log file
 # next to the archives. The archives hold credentials: they stay on this Mac,
@@ -203,8 +205,15 @@ undo_source_ok() {
   [ "$missing" -eq 0 ]
 }
 
+# The historical rehearsal passed for this snapshot.
+original_rehearsal_passed() { # snapshot sha256
+  [ -r "$LAUNCHD_RESTORE_RECEIPT" ] \
+    && awk -F '\t' -v sum="$1" 'NR == 1 { if ($0 != "date\tsnapshot_sha256\tresult") exit; next }
+      $2 == sum && $3 == "pass" { found = 1 } END { exit !found }' "$LAUNCHD_RESTORE_RECEIPT"
+}
+
 rehearse_launchd() {
-  local result=pass sum plan policy_hash row receipt="$LAUNCHD_RESTORE_RECEIPT"
+  local result=pass sum plan policy_hash row revoked declared="" receipt="$LAUNCHD_RESTORE_RECEIPT"
   local header=$'date\tsnapshot_sha256\tresult'
   schedule_profile_ok || return
   if [ "$MAC_PROFILE" != personal ] && [ ! -s "$LAUNCHD_SNAPSHOT" ]; then take_snapshot; fi
@@ -217,9 +226,16 @@ rehearse_launchd() {
       die "the policy receipt must be separate from the original rehearsal receipt"
     fi
     header+=$'\tpolicy_sha256'
+    revoked="$(revoked_launchd_labels)" || { printf '%s\n' "$revoked"; return 2; }
+    declared="$(launchd_declared_changes "$revoked" "$LAUNCHD_SNAPSHOT")" || { printf '%s\n' "$declared"; return 2; }
   fi
   undo_source_ok "$plan" || result=fail
-  launchd_restore_matches "$plan" || result=fail
+  if [ "$MAC_PROFILE" = personal ]; then
+    original_rehearsal_passed "$sum" || { echo "no passing original rehearsal for this snapshot" >&2; result=fail; }
+    launchd_rehearsal_matches "$plan" "$declared" || result=fail
+  else
+    launchd_restore_matches "$plan" || result=fail
+  fi
   printf -v row '%s\t%s\t%s' "$TODAY" "$sum" "$result"
   if [ "$MAC_PROFILE" = personal ]; then row+=$'\t'"$policy_hash"; fi
   umask 077

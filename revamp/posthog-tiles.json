@@ -270,7 +270,7 @@
           ]
         }
       },
-      "description": "Theory: we believe linking each PR to a real issue and two judges stops work nobody asked for. Success: prs_merged_14d ≥ 1; prs_14d_closing_issue_pct ≥ 100; prs_14d_reviewed_pct ≥ 100. Pivot: prs_merged_14d < 1; prs_14d_closing_issue_pct < 50 two weeks after the rule; prs_14d_reviewed_pct < 50 two weeks after the rule. See revamp/METRICS.md."
+      "description": "Theory: we believe one saved review per PR is a rule that can be followed, and it stops work nobody asked for. Success: prs_merged_14d ≥ 1; prs_14d_closing_issue_pct ≥ 100; prs_14d_reviewed_pct ≥ 100. Pivot: prs_merged_14d < 1; prs_14d_closing_issue_pct < 90 a week after the rule; prs_14d_reviewed_pct < 90 a week after the rule. See revamp/METRICS.md."
     },
     {
       "name": "Revamp S06: find every tooling task in GitHub Issues with its five fields filled",

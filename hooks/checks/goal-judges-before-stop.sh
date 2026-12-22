@@ -545,8 +545,11 @@ parse "$CANON"
 # distinct contract judge must report on a state before it counts as a round.
 # Keep this advisory on cache hits and alongside any existing block.
 if [ -n "$TOKEN" ] && [[ $'\n'"$ROWS" == *$'\nD\t'* ]]; then
-  report_notes="$(awk -F'\t' -v judges="$JUDGES" -v contract="$NOW_CONTRACT" -v current="$TOKEN" -v count="$NJ" '
-    BEGIN { split(judges, ids, "\n"); for (i in ids) named[ids[i]] = 1 }
+  # The judge list holds line breaks, which -v rejects in the one true awk
+  # (macOS before 27), so it goes through the environment. These are warnings
+  # only: a failing awk must not end the hook.
+  report_notes="$(JUDGES_LIST="$JUDGES" awk -F'\t' -v contract="$NOW_CONTRACT" -v current="$TOKEN" -v count="$NJ" '
+    BEGIN { split(ENVIRON["JUDGES_LIST"], ids, "\n"); for (i in ids) named[ids[i]] = 1 }
     $1 == "P" && ($3 in named) && $6 == contract && $5 != "" {
       calls[$2] = $3 FS $5
       if (!ordered[$5]++) states[++n] = $5
@@ -576,7 +579,7 @@ if [ -n "$TOKEN" ] && [[ $'\n'"$ROWS" == *$'\nD\t'* ]]; then
         streak = fresh ? streak + 1 : 0
       }
       if (streak >= 2) print streak " consecutive full rounds raised new blockers. Review the goal plan before another round"
-    }' <<<"$ROWS")"
+    }' <<<"$ROWS")" || report_notes=""
   while IFS= read -r note; do
     [ -z "$note" ] || printf '[hook %s WARN] %s\n' "$HOOK_ID" "$note" >&2
   done <<<"$report_notes"

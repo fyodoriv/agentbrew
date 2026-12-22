@@ -271,6 +271,31 @@ check "a label warning names the judge" grep -q 'WARN.*ja.*no Blocker or Follow-
 expect "labelled and clean reports do not warn" 1 "$(grep -c 'no Blocker or Follow-up label' <<<"$out")"
 check "a cached consensus still warns" grep -q 'WARN.*ja.*no Blocker or Follow-up label' <(run_out labels)
 
+# The one true awk (macOS before 27) exits 2 on a line break in a -v value.
+# An empty DOTFILES_DIR stops the hook from putting its own awk ahead of it.
+mkdir -p "$ROOT/onetrueawk" "$ROOT/nodotfiles/bin"
+{
+  printf '#!/bin/bash\nreal=%q\n' "$(command -v awk)"
+  cat <<'FAKE'
+prev=""
+for a in "$@"; do
+  [ "$prev" != -v ] || [[ "$a" != *$'\n'* ]] || { echo "awk: newline in string" >&2; exit 2; }
+  prev="$a"
+done
+exec "$real" "$@"
+FAKE
+} >"$ROOT/onetrueawk/awk"
+chmod +x "$ROOT/onetrueawk/awk"
+goal bsdawk "Goal result: met (3/3 met)"
+REPORT='The fixture misses the retry branch.' judge bsdawk ja 9 sonnet
+REPORT='No defects found.' judge bsdawk jb 9 haiku
+REPORT='No defects found.' judge bsdawk jc 9 haiku
+oversee bsdawk
+out="$(unset BASH_ENV ENV; export DOTFILES_DIR="$ROOT/nodotfiles" PATH="$ROOT/onetrueawk:$PATH"; run_out bsdawk)"; rc=$?
+(export DOTFILES_DIR="$ROOT/nodotfiles"; run_out bsdawk >/dev/null); plain=$?
+expect "an awk that rejects line breaks in -v does not change the Stop result" "$plain" "$rc"
+check "and the label warning still prints" grep -q 'WARN.*ja.*no Blocker or Follow-up label' <<<"$out"
+
 goal streak "Goal result: met (3/3 met)"
 REPORT='- **Blocker (high):** Retry loses the result.' judge streak ja 6 sonnet
 REPORT='No defects found.' judge streak jb 9 haiku

@@ -1,8 +1,8 @@
 // Finds `awk -v name=value` calls in shell hooks whose value can hold a line
 // break. The one true awk (macOS before 27) exits 2 on that (#2513). The check
 // reads the text and runs nothing, so it reports only the forms it can prove:
-// a line break written in the value, an inline command substitution, an array,
-// or a variable that the same file fills with a list.
+// a line break written in the value, a command that prints a list, an array, or
+// a variable that the same file fills with a list.
 
 // The closer that the character at `i` opens, or undefined.
 function opens(text, i, top) {
@@ -48,14 +48,20 @@ const trimmed = (value) =>
   value
     .replace(/\$\(\([\s\S]*?\)\)/g, "0")
     .replace(/\$\{#\w+\}/g, "0")
-    .replace(/\$\{\w+:\+([^}$]*)\}/g, "$1");
+    .replace(/\$\{\w+:\+([^}$]*)\}/g, "$1")
+    // The first or the last line of a variable.
+    .replace(/\$\{\w+(%%\$'\\n'\*|##\*\$'\\n')\}/g, "0");
 
-const withoutSubstitutions = (value) => {
-  let out = value;
-  for (let at = out.indexOf("$("); at >= 0; at = out.indexOf("$("))
-    out = out.slice(0, at) + out.slice(at + word(out, at).length);
-  return out;
-};
+// The value split into its command substitutions and the text around them.
+function split(value) {
+  const found = [];
+  let rest = value;
+  for (let at = rest.indexOf("$("); at >= 0; at = rest.indexOf("$(")) {
+    found.push(word(rest, at));
+    rest = rest.slice(0, at) + rest.slice(at + found.at(-1).length);
+  }
+  return { found, rest };
+}
 
 // `${x%%$'\n'*}` removes text, so its pattern does not count.
 const withoutRemovals = (value) => value.replace(/(\$\{\w+)(%%?|##?)(?:\$'[^']*'|[^}])*\}/g, "$1}");
@@ -82,7 +88,7 @@ function listVariables(text) {
   for (let size = -1; size !== lists.size; ) {
     size = lists.size;
     for (const [name, value] of assigned) {
-      const own = withoutRemovals(withoutSubstitutions(trimmed(value)));
+      const own = withoutRemovals(split(trimmed(value)).rest);
       if (
         own.includes("\n") ||
         NEWLINE_LITERAL.test(own) ||
@@ -96,14 +102,22 @@ function listVariables(text) {
 }
 
 function breaksLine(value, lists) {
-  const rest = trimmed(value);
+  const { found, rest } = split(trimmed(value));
   return (
     rest.includes("\n") ||
     NEWLINE_LITERAL.test(withoutRemovals(rest)) ||
-    rest.includes("$(") ||
+    found.some(listCommand) ||
     ARRAY.test(rest) ||
     usedNames(rest).some((name) => lists.has(name))
   );
+}
+
+// The value of the -v that `match` starts, also when a quote opens before the name.
+function flagValue(text, match) {
+  const [all, quote] = match;
+  if (!quote) return word(text, match.index + all.length);
+  const quoted = word(text, match.index + all.indexOf(quote));
+  return quote + quoted.slice(quoted.indexOf("=") + 1);
 }
 
 export function awkVFindings(source) {
@@ -111,13 +125,13 @@ export function awkVFindings(source) {
   const text = source.replace(/^[ \t]*#.*$/gm, "").replace(/\\\n/g, " \u0000");
   const lists = listVariables(text);
   const findings = [];
-  for (const match of text.matchAll(/(?<=\s)-v\s*([A-Za-z_]\w*)=/g)) {
+  for (const match of text.matchAll(/(?<=\s)-v\s*(["']?)([A-Za-z_]\w*)=/g)) {
     const before = text.slice(0, match.index);
     const command = before.slice(before.lastIndexOf("\n") + 1);
     if (!/(^|[\s(|;&/])awk\s/.test(command)) continue;
-    if (!breaksLine(word(text, match.index + match[0].length), lists)) continue;
+    if (!breaksLine(flagValue(text, match), lists)) continue;
     const line = before.split("\n").length + before.split("\u0000").length - 1;
-    findings.push(`${line}: awk -v ${match[1]}= can hold a line break; pass it through ENVIRON`);
+    findings.push(`${line}: awk -v ${match[2]}= can hold a line break; pass it through ENVIRON`);
   }
   return findings;
 }

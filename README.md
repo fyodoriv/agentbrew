@@ -932,6 +932,15 @@ when it would hide an Orca URL tool with the same name. Sync preserves
 Orca project trust settings and leaves authentication files alone.
 Run `agentbrew sync --dry-run` to preview changes.
 
+Run `agentbrew status --ci` to check Orca MCP ownership. It reports
+`orca-mcp-duplicate-servers` and names servers registered by both Agentbrew
+and Orca. A count of `unknown` means Orca's bot tool list could not be read.
+Use one owner per server. Keep Agentbrew as the shared memory source. If Orca
+requires a separate token-scoped registration, document which client uses
+each registration before changing either one. These warnings are advisory.
+`agentbrew status --json` exposes the names in `orcaMcpDuplicateServers`
+(`null` when unreadable, omitted when Orca is absent).
+
 Aider has no global rules file. When `aider` is on `PATH` or
 `~/.aider.conf.yml` exists, `agentbrew sync` adds
 `~/.config/agentbrew/AGENTS.md` to the `read:` list in `~/.aider.conf.yml`.

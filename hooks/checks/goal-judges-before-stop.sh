@@ -657,9 +657,11 @@ if [ -n "$PROWS" ]; then
   EXTRA="$(printf '%s\n' "$FIRST_SET" | { grep -vxF -f <(printf '%s\n' "$JUDGES") || true; } | tr '\n' ' ')"
   [ -z "${EXTRA// /}" ] ||
     add "the first round judged ${EXTRA}which the contract's Judges: line no longer names; keep the first panel"
-  [ -z "$FIRST_CONTRACT" ] || [ "$FIRST_CONTRACT" = "$NOW_CONTRACT" ] ||
+  # No token means the state check failed and its own message is listed. The
+  # current contract and rubric hashes are then unknown, not changed (#2493).
+  [ -z "$TOKEN" ] || [ -z "$FIRST_CONTRACT" ] || [ "$FIRST_CONTRACT" = "$NOW_CONTRACT" ] ||
     add "the goal contract changed after the first round; judge against the contract you started with"
-  while IFS= read -r id; do
+  while [ -n "$TOKEN" ] && IFS= read -r id; do
     [ -n "$id" ] && [ -f "$JUDGE_DIR/$id.md" ] || continue
     first="$(printf '%s\n' "$PROWS" | awk -F'\t' -v j="$id" '$3==j && !d {print $4; d=1}')"
     now=""

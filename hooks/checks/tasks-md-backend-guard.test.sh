@@ -17,7 +17,8 @@ run_case() {
   local label="$1" tool="$2" repo="$3" file="$4" expected="$5" message="${6:-}"
   local payload output rc=0
   payload=$("$jq_bin" -nc --arg tool "$tool" --arg file "$file" --arg cwd "$repo" \
-    '{hook_event_name:"PreToolUse",tool_name:$tool,cwd:$cwd,tool_input:{file_path:$file}}')
+    '{hook_event_name:"PreToolUse",tool_name:$tool,cwd:$cwd,tool_input:
+      (if $tool == "Bash" then {command:$file} else {file_path:$file} end)}')
   output=$(env -u HOOK_BYPASS_TASKS_MD_BACKEND_GUARD HOOK_DECISIONS_LOG="$fixture/decisions.jsonl" \
     /bin/bash "$script" <<<"$payload" 2>&1) || rc=$?
   if [[ "$rc" != "$expected" ]]; then
@@ -55,6 +56,28 @@ run_case "Default file backend" Edit "$file_repo" "$file_repo/TASKS.md" 0
 no_git="$fixture/no-git"
 mkdir -p "$no_git"
 run_case "Outside a git repo" Write "$no_git" "$no_git/TASKS.md" 0
+
+fields=(Hypothesis Measurement Success Pivot Anchor)
+complete="$(printf -- '- **%s**: qualified value\n' "${fields[@]}")"
+printf '%s\n' "$complete" > "$issues/task body.md"
+run_case "Ordinary GitHub issue" Bash "$issues" 'gh issue create --label bug --body ""' 0
+run_case "Label in prose" Bash "$issues" 'gh issue create --body "example --label tasks.md"' 0
+run_case "Example command" Bash "$issues" "echo 'gh issue create --label tasks.md'" 0
+run_case "Issue edit" Bash "$issues" 'gh issue edit 42 --add-label tasks.md' 0
+run_case "Complete inline task" Bash "$issues" "gh issue create --label tasks.md --body '$complete'" 0
+run_case "Complete task file" Bash "$issues" 'gh issue create --label=tasks.md --body-file="task body.md"' 0
+run_case "Complete absolute task file" Bash "$issues" "gh -R owner/repo issue create -ltasks.md -F '$issues/task body.md'" 0
+run_case "Missing body" Bash "$issues" 'gh issue create --label bug -l tasks.md' 2 'scripts/add-task.sh'
+run_case "Missing body file" Bash "$issues" 'gh issue create --label tasks.md -F missing.md' 2 'scripts/add-task.sh'
+run_case "Second task is incomplete" Bash "$issues" "gh issue create --label tasks.md --body '$complete' && gh issue create --label tasks.md" 2 'Hypothesis'
+
+for field in "${fields[@]}"; do
+  missing="$(printf '%s\n' "$complete" | grep -vF "**$field**:")"
+  run_case "Missing $field" Bash "$issues" "gh issue create -l bug,tasks.md -b '$missing'" 2 "$field"
+  blank="$missing"$'\n'"- **$field**:  **  "
+  printf '%s\n' "$blank" > "$issues/task body.md"
+  run_case "Blank $field" Bash "$issues" 'gh issue create --label tasks.md --body-file "task body.md"' 2 "$field"
+done
 
 payload=$("$jq_bin" -nc --arg file "$issues/TASKS.md" --arg cwd "$issues" \
   '{hook_event_name:"PreToolUse",tool_name:"Write",cwd:$cwd,tool_input:{file_path:$file}}')

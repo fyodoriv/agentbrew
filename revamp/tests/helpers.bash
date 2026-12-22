@@ -1750,7 +1750,7 @@ gh_list_full() { [ "$(jq 'length' <<<"$1")" -ge "$GH_LIMIT" ]; }
 
 # No commits here: gh pr list --json commits asks for 100 authors of each of 100
 # commits per PR, over GitHub's 500,000-node limit, so the read fails (#1779).
-MERGED_PR_FIELDS=number,url,title,author,body,labels,createdAt,mergedAt,closingIssuesReferences,comments,headRefOid,files,changedFiles,statusCheckRollup
+MERGED_PR_FIELDS=number,url,title,author,body,labels,createdAt,mergedAt,closingIssuesReferences,comments,headRefOid,headRefName,files,changedFiles,statusCheckRollup
 
 story_S05() {
   need_cmd gh || return

@@ -167,7 +167,10 @@ export function renderCommands(
     wanted.map((agent) => [
       agent,
       new Map(
-        commands.map((c) => [c.filename, run.content.get(`${COMMAND_TARGETS[agent].dir}/${c.filename}`) ?? c.content]),
+        commands.map((c) => [
+          c.filename,
+          withSourceEndings(run.content.get(`${COMMAND_TARGETS[agent].dir}/${c.filename}`), c.content),
+        ]),
       ),
     ]),
   );

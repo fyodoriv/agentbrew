@@ -78,6 +78,7 @@ vi.mock("./sync/mcp-delegate.js", () => ({
 
 // No renderer subprocess: syncRules writes the shared-rules path the carve-outs rely on.
 vi.mock("./sync/rulesync-render.js", () => ({
+  nativeRules: vi.fn(() => new Map()),
   renderRules: vi.fn(() => ({ content: new Map() })),
 }));
 

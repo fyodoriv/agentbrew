@@ -1,0 +1,184 @@
+// The S05 review rule (STORIES.md): the one place that reads and writes PR-REVIEW comments.
+// `ready` guards a merge; story S05 and its gauges run `check` over merged-PR lists.
+import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+const footer = "---\n_🤖 Written by an agent, not Fyodor. Ping me if this looks off._";
+const verdicts = ["approve", "changes"];
+const prFields = "number,title,author,headRefOid,closingIssuesReferences,comments,files,changedFiles,statusCheckRollup";
+const usage = `Usage: node revamp/pr-review.mjs ready OWNER/REPO NUMBER
+       node revamp/pr-review.mjs record OWNER/REPO NUMBER --head SHA --verdict approve|changes
+         --reviewer MODEL --findings FILE [--review-id ID]
+       node revamp/pr-review.mjs check OWNER/REPO < merged-pr-list.json`;
+
+function gh(args, input) {
+  return execFileSync("gh", args, { encoding: "utf8", input, maxBuffer: 16_000_000, timeout: 60_000 });
+}
+
+export function riskyPatterns(repo, file = join(import.meta.dirname, "data/risky-paths.tsv")) {
+  const [header, ...rows] = readFileSync(file, "utf8").trimEnd().split("\n");
+  if (header !== "repo\tpath_regex\twhy") throw new Error(`${file} has the wrong header`);
+  return rows.flatMap((row) => {
+    const [name, pattern, why] = row.split("\t");
+    if (!name || !pattern || !why) throw new Error(`${file} has an incomplete row: ${row}`);
+    return name === repo || name === "*" ? [new RegExp(pattern)] : [];
+  });
+}
+
+// A list cut short may hide a risky path, so it counts as risky.
+export function isRisky(pr, patterns) {
+  if (!Array.isArray(pr.files) || !Number.isInteger(pr.changedFiles)) throw new Error("No changed files read");
+  return pr.changedFiles > pr.files.length || pr.files.some(({ path }) => patterns.some((re) => re.test(path)));
+}
+
+// Only the lines before the first blank line are fields, so findings cannot set one.
+function parseReview(body) {
+  const lines = (body ?? "").replaceAll("\r", "").trim().split("\n");
+  if (lines[0] !== "PR-REVIEW v1") return null;
+  const fields = {};
+  for (const line of lines.slice(1)) {
+    if (!line.trim()) break;
+    const match = /^([A-Za-z ]+):\s*(.*?)\s*$/.exec(line);
+    if (match) fields[match[1]] = match[2];
+  }
+  return fields;
+}
+
+function reviewProblem(pr, risky, authors) {
+  const latest = new Map();
+  for (const [index, comment] of (pr.comments ?? []).entries()) {
+    if (!authors.includes(comment.author?.login)) continue;
+    const fields = parseReview(comment.body);
+    if (!fields || fields.Head !== pr.headRefOid || !/\S.*, fresh context$/.test(fields.Reviewer ?? "")) continue;
+    latest.set(fields["Review id"] || `comment ${index}`, { id: fields["Review id"], verdict: fields.Verdict });
+  }
+  const reviews = [...latest.values()];
+  if (reviews.some((r) => r.verdict !== "approve")) return "a review of the merged head does not approve it";
+  if (!risky) return reviews.length ? null : "no review of the merged head";
+  const ids = new Set(reviews.map((r) => r.id).filter(Boolean));
+  return ids.size >= 2
+    ? null
+    : `a risky change needs two reviews of the merged head with two review ids, found ${ids.size}`;
+}
+
+function taskProblem(pr, repo) {
+  if (pr.title.startsWith("chore: merge train ")) return null;
+  const own = `https://github.com/${repo}/issues/`;
+  return (pr.closingIssuesReferences ?? []).some((ref) => ref.url?.startsWith(own))
+    ? null
+    : `closes no issue in ${repo} that GitHub resolved`;
+}
+
+function checkProblem(pr) {
+  const results = (pr.statusCheckRollup ?? []).map((c) => (c.conclusion || c.state || "").toUpperCase());
+  if (!results.length) return "no check results";
+  if (!results.every((r) => ["SUCCESS", "SKIPPED", "NEUTRAL"].includes(r))) return "a check did not pass";
+  return results.includes("SUCCESS") ? null : "no check succeeded (all skipped or neutral)";
+}
+
+export function judge(pr, { repo, patterns, authors }) {
+  return {
+    number: pr.number,
+    bot: pr.author?.is_bot === true,
+    task: taskProblem(pr, repo),
+    checks: checkProblem(pr),
+    review: reviewProblem(pr, isRisky(pr, patterns), authors),
+  };
+}
+
+function rule(repo) {
+  const { REVAMP_APP_GH_OWNER: owner, REVAMP_REVIEW_BOT: bot } = process.env;
+  return { repo, patterns: riskyPatterns(repo), authors: [owner || "fyodoriv", bot || "github-actions"] };
+}
+
+const view = (repo, number, fields) => JSON.parse(gh(["pr", "view", number, "--repo", repo, "--json", fields]));
+
+function ready(repo, number) {
+  const pr = view(repo, number, prFields);
+  const result = judge(pr, rule(repo));
+  // A bot PR (release, dependency update) is not counted, but its tests still have to pass.
+  if (result.bot) console.error("bot PR: reported, not counted");
+  const missing = (result.bot ? [result.checks] : [result.task, result.checks, result.review]).filter(Boolean);
+  if (missing.length) throw new Error(`#${number} is not ready: ${missing.join("; ")}`);
+  console.log(pr.headRefOid);
+}
+
+// Same pattern and grep as the pre-push leak check. No pattern means no post.
+function assertNoLeak(text) {
+  const file = process.env.OSS_READINESS_ENV_FILE || join(homedir(), ".config/oss-readiness/oss-readiness.env");
+  const script = `[ ! -r "$1" ] || . "$1"
+[ -n "$OSS_READINESS_INTERNAL_PATTERN" ] || exit 3
+grep -icE -f <(printf '%s\\n' "$OSS_READINESS_INTERNAL_PATTERN")
+[ $? -le 1 ]`;
+  let count;
+  try {
+    count = execFileSync("bash", ["-c", script, "leak-check", file], { encoding: "utf8", input: text, stdio: "pipe" });
+  } catch {
+    throw new Error("The leak check could not run, so nothing was posted");
+  }
+  if (count.trim() !== "0") throw new Error("The leak check matched the comment text, so nothing was posted");
+}
+
+function record(repo, number, options) {
+  const { head, verdict, reviewer, findings } = options;
+  const id = options["review-id"] ?? randomUUID();
+  if (!/^[0-9a-f]{40}$/.test(head ?? "") || !verdicts.includes(verdict) || !reviewer || !findings)
+    throw new Error(usage);
+  if (/[\r\n]/.test(`${reviewer}${id}`)) throw new Error("--reviewer and --review-id must each be one line");
+  const list = readFileSync(findings, "utf8").trim();
+  if (!list) throw new Error("The findings file is empty; say what was checked");
+  const pr = view(repo, number, "headRefOid,files,changedFiles");
+  const moved = (current) => {
+    if (current !== head) throw new Error(`The head moved to ${current}; review that commit`);
+  };
+  moved(pr.headRefOid);
+  const risk = isRisky(pr, riskyPatterns(repo)) ? "risky" : "normal";
+  const body = `PR-REVIEW v1
+Head: ${head}
+Reviewer: ${reviewer}, fresh context
+Review id: ${id}
+Verdict: ${verdict}
+Risk: ${risk}
+
+${list}
+
+${footer}`;
+  assertNoLeak(body);
+  moved(view(repo, number, "headRefOid").headRefOid);
+  console.log(gh(["pr", "comment", number, "--repo", repo, "--body-file", "-"], body).trim());
+}
+
+function parseOptions(args) {
+  const options = {};
+  for (let i = 0; i < args.length; i += 2) {
+    const name = /^--(head|verdict|reviewer|findings|review-id)$/.exec(args[i])?.[1];
+    if (!name || args[i + 1] === undefined) throw new Error(usage);
+    options[name] = args[i + 1];
+  }
+  return options;
+}
+
+function main([mode, repo, number, ...rest]) {
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repo ?? "")) throw new Error(usage);
+  if (mode === "check" && !number) {
+    const options = rule(repo);
+    return console.log(JSON.stringify(JSON.parse(readFileSync(0, "utf8")).map((pr) => judge(pr, options))));
+  }
+  if (!/^[1-9]\d*$/.test(number ?? "")) throw new Error(usage);
+  if (mode === "ready" && !rest.length) return ready(repo, number);
+  if (mode === "record") return record(repo, number, parseOptions(rest));
+  throw new Error(usage);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try {
+    main(process.argv.slice(2));
+  } catch (error) {
+    console.error(error.message);
+    process.exitCode = 1;
+  }
+}

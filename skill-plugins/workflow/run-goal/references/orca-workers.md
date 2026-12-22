@@ -239,8 +239,10 @@ changed only because npm had rewritten `package-lock.json`.
   changes are the root `package-lock.json` (status ` M`, so the lockfile edit is
   discarded) and rebuildable ignored files (`node_modules` at any depth; `dist`, `build`, caches at the repo top level). Any
   other ignored file, such as `.env.local`, keeps it. With no PR at all it must
-  also be idle for 48 hours (`--idle-hours`). Just before each removal it reads
-  the agent list again and repeats every check.
+  also be idle for 48 hours (`--idle-hours`). A `claude`, `codex`, `opencode`
+  or `kimi` process in a worktree for which Orca lists no agent keeps it. Just
+  before each removal it reads the agent and process lists again and repeats
+  every check.
 - **Trim build output from retained workers.** Under the Orca workspace root,
   GC trims ignored, untracked `node_modules`, `.venv` and `target` directories
   from worktrees with worker names. It uses the installed `wrap-up` skill's
@@ -252,14 +254,21 @@ changed only because npm had rewritten `package-lock.json`.
   A build or test process, a process younger than three hours, or a heavy-run
   check in the worktree also prevents trimming.
   If heavy-run is absent, GC treats the queue as empty.
+  A helper whose parent has exited (parent pid 1) is printed as an `orphan`
+  line with its pid and name. After 24 hours the script **ignores** it: it no
+  longer prevents trimming or removal. The script does not stop it. End it by
+  hand if nothing needs it. A build that you detach on purpose and that runs
+  longer than a day is ignored too.
   When Orca reports an idle or finished agent, old parked agents and
   interactive shells do not prevent trimming. A resumed worker runs the repo
   setup again to restore its build output.
 - **Cache maintenance.** A `--go` pass also runs `uv cache prune` at most once
   per day when uv is installed. If uv cannot take its cache lock, the next pass
   retries. See [uv cache safety](https://docs.astral.sh/uv/concepts/cache/#cache-safety).
-- **It fails closed.** When the agent list is unreadable, empty or truncated, a
-  process list or heavy-run queue is unreadable, a PR list is unreadable, the
+- **It fails closed.** When the agent list is unreadable, empty or truncated or
+  has a record with no worktree path, the process list is unreadable or leaves
+  out one of your processes, the heavy-run queue is unreadable or lists fewer
+  busy slots than it counts, a PR list is unreadable, the
   open PR list is cut, origin cannot be fetched, or an agent points at a
   worktree it cannot map, it removes nothing for that scope and exits 3.
   Report that line. Do not remove by hand to get around it. A cut list of all

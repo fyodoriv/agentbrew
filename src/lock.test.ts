@@ -459,6 +459,15 @@ describe("lock", () => {
       };
       expect(lockModule.refuseLockDrift([held])).toBe(true);
       expect(error.mock.calls.flat().join("\n")).toContain("cannot re-lock it until checkout abc123def is released");
+      error.mockClear();
+      // A credential in a source URL must not reach the terminal.
+      const secretUrl = "https://user:s3cret@host.example.com/repo.git";
+      lockModule.writeLock({
+        locked: [{ source: secretUrl, type: "url", sha: "old-sha", skills: [], lockedAt: "2026-01-01" }],
+      });
+      expect(lockModule.refuseLockDrift([{ ...held, url: secretUrl, type: "url" }])).toBe(true);
+      expect(error.mock.calls.flat().join("\n")).toContain("host.example.com/repo.git");
+      expect(error.mock.calls.flat().join("\n")).not.toContain("s3cret");
       process.exitCode = exitCode;
       error.mockRestore();
     });

@@ -135,13 +135,42 @@ job would fail the same way.
 metadata is text. It prints ids (content hashes) and counts, never record
 content. It is a dry run unless you pass `--apply`.
 
-With `--apply`, the command writes a new backup and verifies it. If that
-fails, nothing changes. It then stores each number from 0 to 1 that is held as
-text (such as `"0.8"`) as a number, in one transaction through the `sqlite3`
-CLI, with a 10 s busy wait so a running job is not stopped. The table's
+With `--apply`, the command does these steps, and stops with no change when one
+fails:
+
+1. It compares the triggers, the views and the search index with what the memory
+   service creates. An unknown, changed or missing one stops the command. A
+   database without the triggers is also refused, because agentbrew writes only
+   to a database it can recognize.
+2. It writes a new backup, verifies it, and compares its row count with the
+   database.
+3. It sets `PRAGMA trusted_schema = ON`, which some macOS `sqlite3` builds need
+   for the index triggers, and reads it back.
+4. In the write transaction, before the first update, it repeats the check of
+   step 1.
+
+The write updates a record only if it still holds the value that was read. A
+value that the memory service changes after the backup is kept.
+
+It then stores a number for each of these text values, in one transaction
+through the `sqlite3` CLI, with a 10 s busy wait so a running job is not
+stopped:
+
+| Text value | Stored |
+|---|---|
+| a number from 0 to 1, such as `"0.8"` | that number |
+| `high` | 0.9 |
+| `medium` | 0.6 |
+| `low` | 0.3 |
+
+Labels match in any case. Every other value, such as `"certain"` or `"80"`, is
+left as it is. It is named only when it is a single word (letters,
+digits, `-`, `_`, at most 20 characters). All other text, any phrase included,
+shows as `text value (hidden)`, and the profile can still fail on it. Deleted records
+are counted and left as they are: the total covers active records only, so a
+query of the whole table can show more. The table's
 full-text index triggers fire on that update, as they do for upstream's own
-metadata updates. Text that is not a number (such as `"high"`) and numbers
-outside 0 to 1 (such as `"80"`) are listed and left as they are. If the count
+metadata updates. If the count
 of changed records is lower than expected, the command exits 1, says that some
 changes are already committed, and gives the undo steps (stop the job, copy the
 backup over the database, start the job). If another writer holds the database

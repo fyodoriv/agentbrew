@@ -1,6 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, realpathSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 
 /**
  * Test helpers for native Cargo cache fixtures.
@@ -25,7 +25,8 @@ export function hostRustupPin(
   run: (command: string, args: string[]) => string = (command, args) =>
     execFileSync(command, args, { env: hostEnv, encoding: "utf8", timeout: 30_000 }),
 ): RustupPin | null {
-  if (basename(realpathSync(cargo)) !== "rustup") return null;
+  // A proxy has `rustup` beside its real file. Homebrew's proxy is not a link to `rustup`.
+  if (!existsSync(join(dirname(realpathSync(cargo)), "rustup"))) return null;
   const rustup = join(dirname(cargo), "rustup");
   const name = run(rustup, ["show", "active-toolchain"]).trim().split(/\s+/)[0];
   if (!name) return null;

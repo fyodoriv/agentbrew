@@ -533,6 +533,43 @@ describe("leak check commands", () => {
   });
 });
 
+describe("the leak check documented in AGENTS.md", () => {
+  const delivery = readFileSync(resolve(import.meta.dirname, "..", "AGENTS.md"), "utf8").split("## Delivery\n")[1];
+  const command = delivery?.match(/bash -c 'source [\s\S]*?'(?: leak-check origin\/main)?/)?.[0] ?? "exit 99";
+
+  function runCheck(base: string, pattern: string) {
+    const root = repoWithChange("notes.txt");
+    git(root, "add", "--", "notes.txt");
+    const home = mkdtempSync(join(tmpdir(), "documented-leak-home-"));
+    roots.push(home);
+    const config = join(home, ".config", "oss-readiness");
+    mkdirSync(config, { recursive: true });
+    writeFileSync(join(config, "oss-readiness.env"), `OSS_READINESS_INTERNAL_PATTERN='${pattern}'\n`);
+    const env = { ...process.env, HOME: home };
+    delete env.BASH_ENV;
+    delete env.ENV;
+    return spawnSync("bash", ["-c", command.replace("origin/main", base)], { cwd: root, env, encoding: "utf8" });
+  }
+
+  it("prints no count if the documented git diff fails", () => {
+    const result = runCheck("nosuchref", "zzfixtureword");
+
+    expect(result.stderr).toContain("nosuchref");
+    expect(result.status).not.toBe(0);
+    expect(result.stdout).toBe("");
+  });
+
+  it.each([
+    { pattern: "zzfixtureword", status: 0, output: "0\n" },
+    { pattern: "^\\+x$", status: 1, output: "1\n" },
+  ])("counts a successful diff with pattern $pattern", ({ pattern, status, output }) => {
+    const result = runCheck("HEAD", pattern);
+
+    expect(result.status, result.stderr).toBe(status);
+    expect(result.stdout).toBe(output);
+  });
+});
+
 describe("the private-email step of the OSS readiness workflow", () => {
   const workflow = yaml.load(
     readFileSync(resolve(import.meta.dirname, "..", ".github", "workflows", "oss-readiness.yml"), "utf8"),

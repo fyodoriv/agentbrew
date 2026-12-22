@@ -33,12 +33,12 @@ Main finding: no outside project replaces a whole tool. Most upkeep comes from o
 | S10 | get fast guard hooks from one native binary | every [eligible Claude hook](#s10-hook-ownership) runs `agentbrew-hook`, with a median under 10 ms on its fixtures |
 | S11 | get every skill in every agent I use | every Claude skill is in `~/.agents/skills` (Kimi, Orca) and in a folder that Codex (`~/.codex/skills`, `~/.agents/skills`) and OpenCode (`~/.config/opencode/skills`, `~/.claude/skills`, `~/.agents/skills`) read by themselves, and `~/.aider.conf.yml` lists `AGENTS.md` under `read:` |
 | S12 | get rules and commands rendered by Rulesync without losing hand edits | row X07 is done: Rulesync renders a fixture rule and a fixture command without touching a hand-edited file, and our delegates are gone; or upstream declined, or left the PR open for six weeks, and our kept renderer still renders both |
-| S13 | let stock tools look after my Mac | rows X01, X08, X10, X13, X14, X17, X18 and X19 pass their behavior checks. The personal profile checks [local-only Git maintenance](#personal-mac-schedule-policy-2026-12-20) |
+| S13 | let stock tools look after my Mac | rows X01, X08, X10, X13, X14, X17, X18 and X19 pass their behavior checks; X08 and X14 are [declined](#declined-upstream), so their fallbacks decide them. The personal profile checks [local-only Git maintenance](#personal-mac-schedule-policy-2026-12-20) |
 | S14 | have exactly one Ollama owner | no LaunchAgent of ours for Ollama is installed or loaded, port 11434 answers as Ollama, and the Ollama app owns the listener |
 | S15 | run careerbrew with no Python | careerbrew tracks no `.py` files, and row X09 passes (restic backup and restore round trip, and the careerbrew backup command itself runs `restic backup`) |
 | S16 | replace job search only after a parity check | careerbrew's job-search parity record names a `candidate:` revision, has a pass row for every feature in `data/job-search-features.txt`, and no fail row |
-| S17 | see upstream fixes land, not only get filed | each of the four M14 contributions (X07, X08, X14, X26) has its own PR in the expected upstream repo that names the feature (`data/contributions.tsv`), merged with the row's behavior check passing, or closed or open for six weeks with a working fallback; one PR never counts for two rows |
-| S18 | see every core item of the replace list done | every `core` row in `replacements.tsv` passes (old path gone and check passes, or upstream declined and fallback passes) |
+| S17 | see upstream fixes land, not only get filed | X07 and X26 each have their own PR in the expected upstream repo that names the feature (`data/contributions.tsv`), merged with the row's behavior check passing, or closed or open for six weeks with a working fallback; one PR never counts for two rows. X08 and X14 are [declined](#declined-upstream) by their projects' rules and pass by a working fallback |
+| S18 | see every core item of the replace list done | every `core` row in `replacements.tsv` passes (old path gone and check passes, or the upstream PR is closed or [declined](#declined-upstream), or open for six weeks, and the fallback passes) |
 | S19 | keep plans in issues, not repo files | agentbrew and dotfiles track no files under `docs/plans/`, and each has at least one issue labelled `plan` |
 | S20 | read one private progress page twice a day, pivot items first | the receipt `~/.local/state/revamp/daily-report.json` names the private report page (a claude.ai artifact link, `REVAMP_DAILY_REPORT_URL` once set), `pivots_first: true`, a `prs` list of `{repo, number}` (pivot order and PRs must match the reader), a `published` time at most 16 hours old, and a `history` of publish times with fewer than 2 missed slots in 7 days. The coordinating session publishes it at 9 am and 6 pm, also with no merge (decision R3). The night gap (6 pm to 9 am) is 15 hours, so 16 hours lets a morning report run up to 1 hour late; a missed report fails |
 | S21 | spend less of my own time on tooling | `upkeep-report --json` passes the S03 week checks and the locked cutoff, its latest 8 complete weeks all start on or after the first rule change, are distinct and consecutive, and the last ended less than 7 days ago; each has `owner_minutes`, and the mean (not rounded) of each 4-week half is at most 230 minutes a week and strictly below the mean of the last four complete weeks ending by the locked change. Missing baseline minutes make S21 incomplete |
@@ -100,13 +100,21 @@ for every manifest hook, so a hook that sync cannot route fails the PR gate.
 
 - `id`, `verdict`, `repo` (under `~/apps`), `path` that must be untracked when done.
 - `check`: a read-only command that exercises the replacement, usually a `check_*` function in `tests/helpers.bash`.
-- `upstream_pr`: `-` (no upstream change needed), `pending` (needed, not filed yet) or the PR link.
+- `upstream_pr`: `-` (no upstream change needed), `pending` (needed, not filed yet), `declined` ([the project's rules refuse it](#declined-upstream)) or the PR link.
 - `kind`: `core` rows count toward S18; `bet` rows are trials that may be dropped; `done-already` rows need no work.
-- `fallback`: for a row that needs an upstream change, the command that must pass when the PR is closed without merging (we keep our own path and it still works).
+- `fallback`: for a row that needs an upstream change, the command that must pass when the PR is closed without merging or the row is declined (we keep our own path and it still works).
 
 The `path` and `check` columns read the local checkout under `~/apps`, never the remote. When the last fetched upstream branch no longer has the path and the checkout is behind it, the reason says to pull the checkout.
 
 A row with an upstream PR is done only when the PR is merged and its check passes, or the PR is closed and its fallback passes. A pending PR is red. An open PR is red until its fallback deadline: six weeks after GitHub's `createdAt` for the PR (milestone M12, #1683). From the deadline on, the row's fallback decides it, as for a closed PR: a working fallback passes, a broken one stays red. An open PR with no readable `createdAt` is incomplete. The PR must be in the upstream repo `data/contributions.tsv` names for that row, mention the row's feature and change a file under the row's path regex (a docs-only PR implements nothing); a PR used by two rows is red. A row done by its fallback is reported apart ("kept our own path because upstream declined or missed the six-week deadline"; S17 lists rows past the deadline on their own), not as a finished migration.
+
+### Declined upstream
+
+Some projects cannot take our change. A `declined` row is decided by its `fallback` at once, as for a closed PR: a working fallback passes, a broken one stays red. It needs proof, or it is red:
+
+- the row is X08 (`jdx/mise` takes no outside pull requests) or X14 (`topgrade` bars AI-written changes and texts);
+- `declined_rule` in `data/contributions.tsv` links the upstream repo's rule at a full commit SHA;
+- `declined_decision` names an owner row in `decisions.tsv` whose answer starts with `declined` and names the row (D11).
 
 ### Mac fixture checks (#2373)
 
@@ -262,7 +270,7 @@ Small checked-in files in `data/`. A check that needs an empty file reports inco
 |---|---|---|
 | `data/pilots.tsv` | `row`, `milestone`, `decision`, `old` (the old tool's paths, kept on a drop), `outcomes` (the outcome ids the pilot must report): one row per pilot (X25, X23) | the coordinating session, when a pilot is added or its outcomes change |
 | `data/pilot-results.tsv` | `row`, `outcome`, `result` (`pass` or `fail`), `date`, `evidence` (an `https://` link or a file under `/` or `~/`): one row per outcome run, appended in order | the agent who runs the pilot, before the owner answers D7 or D8 |
-| `data/contributions.tsv` | per M14 row: the upstream repo the PR must be in, a feature regex its title or body must match, and a path regex one changed file must match | the M14 filer, when a PR is filed (the repo and feature are already set) |
+| `data/contributions.tsv` | per M14 row: the upstream repo the PR must be in, a feature regex its title or body must match, a path regex one changed file must match, and for a declined row the rule link and decision id (`-` otherwise) | the M14 filer, when a PR is filed (the repo and feature are already set); the coordinating session, on an owner decision to decline |
 | `data/launchd-label-map.tsv` | old LaunchAgent label → new mise label, watched paths, program arguments (split on spaces; write a JSON array when an argument holds a space). A job that was disabled before M7 still needs its new plist with these paths and arguments; it is not started | the M7/M8 implementer, when mise renders the jobs (use `pending` until a replacement exists) |
 | `data/gh-pin.txt` | the lowest `gh` version (x.y.z) the task skills were checked on; X04 is incomplete while it is empty | the M9 implementer, when the task skills are adopted |
 | `data/brew-profiles.tsv` | required packages for `core` and `full`, including shared packages in both sets. Exclude optional and enterprise additions | maintain with the dotfiles profile Brewfiles |

@@ -6,13 +6,13 @@ X04	REPLACE	tooling/tasks.md	packages/cli/src/backend/github-issues.ts	check_ski
 X05	REPLACE	tooling/tasks.md	packages/parser	test -e "$TASKSMD/spec.md"	-	bet	-
 X06	WRAP	tooling/tasks.md	packages/lint	check_issue_body_lint	-	core	-
 X07	WRAP	tooling/agentbrew	src/sync/rules-delegate.ts	check_rulesync_render && gone "$AGENTBREW" src/sync/commands-delegate.ts	pending	core	check_retained_renderer
-X08	CONTRIBUTE	tooling/dotfiles	bin/dotfiles-reload-launchagents	check_watchpaths	pending	core	test -x "$DOTFILES/bin/dotfiles-reload-launchagents" && check_watchpaths_kept
+X08	CONTRIBUTE	tooling/dotfiles	bin/dotfiles-reload-launchagents	check_watchpaths	declined	core	test -x "$DOTFILES/bin/dotfiles-reload-launchagents" && check_watchpaths_kept
 X09	WRAP	careerbrew	src/careerbrew/backup.py	check_restic_roundtrip && check_careerbrew_uses_restic	-	core	-
 X10	REPLACE	tooling/dotfiles	-	check_enrollment_choice	-	core	-
 X11	WRAP	tooling/agentbrew	hooks/checks/git-commit-conventional.sh	check_commit_msg_hook	-	core	-
 X12	WRAP	tooling/agentbrew	-	check_copier_render	-	core	-
 X13	WRAP	tooling/dotfiles	bin/setup-dock	gone "$DOTFILES" lib/apply-defaults.sh && check_defaults_applied && check_defaults_upgrade_trigger && check_dock_tiles	-	core	-
-X14	CONTRIBUTE	tooling/dotfiles	bin/dotfiles-mas-upgrade	check_mas_exclusions	pending	core	check_mas_script_keeps_ids
+X14	CONTRIBUTE	tooling/dotfiles	bin/dotfiles-mas-upgrade	check_mas_exclusions	declined	core	check_mas_script_keeps_ids
 X15	WRAP	tooling/dotfiles	launchagents/com.dotfiles.ollama.plist.tmpl	check_ollama_owner	-	core	-
 X16	WRAP	tooling/dotfiles	lib/secret-scan.sh	check_secret_scanner	-	core	-
 X17	WRAP	tooling/dotfiles	-	check_doctor_uses_verify && check_chezmoi_verify_drift	-	core	-
@@ -24,7 +24,7 @@ X22	WRAP	careerbrew	src/careerbrew/msauth.py	-	-	bet	-
 X23	WRAP	tooling/agentbrew	-	check_pilot_release X23	-	bet	-
 X24	WRAP	careerbrew	evals/run.py	compgen -G "$CAREERBREW/evals/promptfooconfig.*" >/dev/null	-	bet	-
 X25	WRAP	tooling/agentbrew	skill-plugins/workflow/handoff	check_pilot_release X25 && gone "$AGENTBREW" skill-plugins/workflow/analyze	-	bet	-
-X26	CONTRIBUTE	-	-	check_memory_installer	pending	core	check_memory_installer
+X26	CONTRIBUTE	-	-	check_memory_installer	https://github.com/doobidoo/mcp-memory-service/pull/2327	core	check_memory_installer
 X27	WRAP	tooling/agentbrew	-	command -v npx >/dev/null	-	done-already	-
 X28	WRAP	tooling/agentbrew	-	command -v mcpm >/dev/null	-	done-already	-
 X29	WRAP	tooling/agentbrew	-	-	-	done-already	-

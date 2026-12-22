@@ -702,7 +702,7 @@
           ]
         }
       },
-      "description": "Theory: we believe fixes upstream cost less than keeping them ourselves. Success: ≥ 4 (of 4). Pivot: < 4 with a PR open 6 weeks and no review: fall back and keep ours. See revamp/METRICS.md."
+      "description": "Theory: we believe fixes upstream cost less than keeping them ourselves. Success: ≥ 2 (of 2: X08 and X14 are declined, decision D11). Pivot: < 2 with a PR open 6 weeks and no review: fall back and keep ours. See revamp/METRICS.md."
     },
     {
       "name": "Revamp S18: see every core item of the replace list done",

@@ -132,7 +132,7 @@ PostHog holds only those five sends (read on 2026-12-13). So the four weeks befo
 | S14 | one Ollama owner ends port fights | `ollama_launchagents_ours` | 2 (P1) | ≤ 0 | > 1 after the Ollama app takes over, or the app fails to start models: keep one of ours, never two |
 | S15 | careerbrew without Python is easier to keep | `careerbrew_py_files` | 541 (P1) | ≤ 0 | > 540 (no drop) 4 weeks after the port starts: the port stalled, so keep Python for the stalled part |
 | S16 | a parity record keeps job search from losing features | `job_search_parity_pass` | 0 (P1) | ≥ 25: every feature in `data/job-search-features.txt` | < 25 when the switch is due, or any fail row: do not replace |
-| S17 | fixes upstream cost less than keeping them ourselves | `upstream_contributions_merged` | 0 (P1) | ≥ 4 (of 4) | < 4 with a PR open 6 weeks and no review: fall back and keep ours |
+| S17 | fixes upstream cost less than keeping them ourselves | `upstream_contributions_merged` | 0 (P1) | ≥ 2 (of 2: X08 and X14 are declined, decision D11) | < 2 with a PR open 6 weeks and no review: fall back and keep ours |
 | S18 | the replace list is real only when the old code is gone | `core_rows_old_path_left` | 13 (P1) | ≤ 0 | > 13: a done row went back to its old path, so reopen it in the story that owns it (S13–S17) |
 | S19 | plans in issues stay current; plan files go stale | `plan_files_in_repos` | 518 (P1) | ≤ 0 | > 518: new plan files still land in repos, so add a check that refuses them |
 | S19 | | `plan_issues` | 0 (P1) | ≥ 2 (1 per repo) | < 2 when the plan move ends: file the missing plan issue before deleting that repo's plan files |

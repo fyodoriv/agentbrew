@@ -151,7 +151,7 @@ launchagents_installed|S13|plists|down|41|46
 ollama_launchagents_ours|S14|plists|down|0|1
 careerbrew_py_files|S15|files|down|0|540
 job_search_parity_pass|S16|features|up|25|25
-upstream_contributions_merged|S17|prs|up|4|4
+upstream_contributions_merged|S17|prs|up|2|2
 core_rows_old_path_left|S18|rows|down|0|13
 plan_files_in_repos|S19|files|down|0|518
 plan_issues|S19|issues|up|2|2
@@ -394,7 +394,7 @@ t_features_listed() {
 g_upstream_contributions_merged() {
   local id repo rx page text n=0
   [ -r "$CONTRIBUTIONS" ] || return 1
-  while IFS=$'\t' read -r id repo rx _; do # the 4th column (changed-path regex) is for story S17
+  while IFS=$'\t' read -r id repo rx _; do # the later columns (changed path, declined proof) are for story S17
     [ "$id" = id ] && continue
     # GitHub search has no regex, so match the row's regex here, as contribution_state does.
     page="$(ghq pr list -R "$repo" --author fyodoriv --state merged --limit "$GH_LIMIT" --json number,title,body </dev/null)" || return 1

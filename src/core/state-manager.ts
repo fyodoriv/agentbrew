@@ -16,7 +16,7 @@ export const CURRENT_SCHEMA_VERSION = 1;
 
 export interface StateManager {
   load(): AgentBrewState | undefined;
-  require(options?: { quiet?: boolean }): AgentBrewState | undefined;
+  require(options?: { quiet?: boolean; stderr?: boolean }): AgentBrewState | undefined;
   save(state: AgentBrewState): false | undefined;
   update(fn: (state: AgentBrewState) => void): void;
   invalidate(): void;
@@ -217,7 +217,10 @@ export function createStateManager(io: StateIO): StateManager {
     require(options) {
       const state = ensureLoaded();
       if (!state && !options?.quiet) {
-        console.log(chalk.yellow("agentbrew not initialized. Run `agentbrew init` first."));
+        const hint = chalk.yellow("agentbrew not initialized. Run `agentbrew init` first.");
+        // `stderr` keeps stdout clean for callers that print JSON.
+        if (options?.stderr) console.error(hint);
+        else console.log(hint);
       }
       return state;
     },
@@ -268,7 +271,7 @@ export function createInMemoryStateManager(
       inner.invalidate();
       return inner.load();
     },
-    require(options?: { quiet?: boolean }) {
+    require(options?: { quiet?: boolean; stderr?: boolean }) {
       inner.invalidate();
       return inner.require({ quiet: true, ...options });
     },

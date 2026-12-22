@@ -704,6 +704,304 @@ EOF
   done
 }
 
+# ------------------------------------------------- owner-time (bin/, #2059)
+
+# Synthetic sources under $T/home: an app usage database and transcripts.
+owner_time_fixture() {
+  cat >"$T/owner.py" <<'PY'
+import json, os, sqlite3, sys
+from datetime import datetime, timedelta
+home = os.environ["REVAMP_HOME"]
+def at(day, clock):
+    return datetime.fromisoformat(f"{day}T{clock}:00+00:00")
+def line(path, row):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "a") as out:
+        out.write(json.dumps(row) + "\n")
+def session(name, cwd, row):
+    line(f"{home}/.claude/projects/p/{name}.jsonl", dict(row, cwd=cwd))
+def user(name, cwd, when, text, **extra):
+    row = {"type": "user", "timestamp": when.isoformat(), "uuid": f"{name}-{when.timestamp()}",
+           "message": {"content": text}, "turnOrigin": "human"}
+    session(name, cwd, dict(row, **extra))
+def tool(name, cwd, tool_name, given):
+    session(name, cwd, {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": tool_name, "input": given}]}})
+def usage(start, end, app="com.stablyai.orca"):
+    path = f"{home}/Library/Application Support/Knowledge/knowledgeC.db"
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    db = sqlite3.connect(path)
+    db.execute("CREATE TABLE IF NOT EXISTS ZOBJECT (ZSTREAMNAME, ZSTARTDATE, ZENDDATE, ZVALUESTRING)")
+    db.execute("INSERT INTO ZOBJECT VALUES ('/app/usage', ?, ?, ?)",
+               (start.timestamp() - 978307200, end.timestamp() - 978307200, app))
+    db.commit()
+# A non-coding app row: macOS knows app usage from 23 November 00:00 on.
+def covered():
+    usage(at("2026-11-23", "00:00"), at("2026-11-23", "00:01"), "com.apple.Safari")
+# Each week's Monday: Orca in front 09:00-11:00 UTC (from 23 November on), one
+# tooling prompt at each clock time and one other prompt at 10:30.
+def weeks(first, count, clocks=("09:00", "09:10")):
+    for i in range(count):
+        day = (datetime.fromisoformat(first) + timedelta(days=7 * i)).date().isoformat()
+        if day == "2026-11-23":
+            covered()
+        if day >= "2026-11-23":
+            usage(at(day, "09:00"), at(day, "11:00"))
+        for clock in clocks:
+            user("tool", f"{home}/apps/tooling/agentbrew", at(day, clock), "synthetic")
+        user("other", f"{home}/notes", at(day, "10:30"), "synthetic")
+    tool("tool", f"{home}/apps/tooling/agentbrew", "Bash", {"command": "git commit -m x"})
+exec(sys.argv[1])
+PY
+  export REVAMP_NOW_EPOCH=1796650000 # Monday 2026-12-07
+  printf 'change\tdate\nfirst_rule_change\t2026-12-13\n' >"$REVAMP_ROLLOUT"
+}
+owner() { python3 "$T/owner.py" "$1"; }
+owner_time() { "$REAL_DIR/bin/owner-time" "$@"; }
+owner_weeks() { owner_time weeks --json | jq -c 'map({(.start): [.owner_minutes, .owner_minutes_source]}) | add'; }
+prompt_classes() { tail -n +2 "$T/home/.local/state/revamp/owner-typed-prompts.tsv" | cut -f2 | sort | uniq -c | tr -s ' \n' ' '; }
+
+@test "owner-time: app minutes split by tooling prompts, November estimated, a second snapshot adds nothing" {
+  owner_time_fixture
+  owner 'weeks("2026-11-09", 4)'
+  run owner_time snapshot
+  [ "$status" -eq 0 ]
+  [ "$output" = "owner-time: added 2 app rows and 12 prompt rows" ]
+  run owner_time snapshot
+  [ "$output" = "owner-time: added 0 app rows and 0 prompt rows" ]
+  # Measured: 120 app minutes x 2 of 3 prompts = 80. Prompt time 10 minutes, so ratio 8.
+  run owner_weeks
+  [ "$output" = '{"2026-11-09":[80,"estimate"],"2026-11-16":[80,"estimate"],"2026-11-23":[80,"measured"],"2026-11-30":[80,"measured"]}' ]
+  local f
+  for f in owner-app-time.tsv owner-typed-prompts.tsv owner-time-meta.json; do
+    [ "$(stat -f %Lp "$T/home/.local/state/revamp/$f")" = 600 ]
+  done
+  ! grep -rqE 'synthetic|agentbrew|notes' "$T/home/.local/state/revamp"
+}
+
+@test "owner-time: overlap ratios more than 30% apart leave the November weeks null" {
+  owner_time_fixture
+  owner 'weeks("2026-11-09", 3); weeks("2026-11-30", 1, ("09:00", "09:14"))'
+  owner_time snapshot
+  run owner_weeks
+  [[ "$output" == *'"2026-11-09":[null,null],"2026-11-16":[null,null],"2026-11-23":[80,"measured"]'* ]]
+}
+
+@test "owner-time: only typed prompts count, and a worker launch is left out" {
+  owner_time_fixture
+  owner '
+r = f"{home}/apps/tooling/agentbrew"; d = "2026-11-23"
+user("a", r, at(d, "09:00"), "typed")
+user("a", r, at(d, "09:01"), "meta", isMeta=True)
+user("a", r, at(d, "09:02"), "summary", isCompactSummary=True)
+user("a", r, at(d, "09:03"), "timer", turnOrigin="scheduled")
+user("a", r, at(d, "09:04"), "done", turnOrigin="task_notification")
+user("a", r, at(d, "09:05"), "──── From: ORCA_SESSION_ID:x", turnOrigin="sdk")
+user("a", r, at(d, "09:06"), "<system-reminder>x</system-reminder> typed", turnOrigin="sdk")
+user("a", r, at(d, "09:07"), [{"type": "tool_result", "content": "x"}])
+w = f"{home}/orca/workspaces/agentbrew/sprint-x"
+user("w", w, at(d, "09:10"), "launch", turnOrigin="sdk")
+user("w", w, at(d, "09:11"), "typed", turnOrigin="sdk")
+tool("w", w, "Edit", {"file_path": w + "/src/a.ts"})
+tool("a", r, "Bash", {"command": "cd /tmp && gh pr view 1 -R fyodoriv/agentbrew"})
+'
+  run owner_time snapshot
+  [ "$(prompt_classes)" = " 3 tooling " ]
+}
+
+@test "owner-time: a job hunt in careerbrew is not tooling; a change to a committed path is" {
+  owner_time_fixture
+  echo '/data/' >"$T/apps/careerbrew/.gitignore"
+  owner '
+c = os.environ["REVAMP_APPS"] + "/careerbrew"
+user("job", c, at("2026-11-23", "09:00"), "typed")
+tool("job", c, "Write", {"file_path": c + "/data/tracker.md"})
+user("code", c, at("2026-11-23", "09:01"), "typed")
+tool("code", c, "Write", {"file_path": c + "/src/a.py"})
+'
+  run owner_time snapshot
+  [ "$status" -eq 2 ] # no app database here
+  [ "$(prompt_classes)" = " 1 other 1 tooling " ]
+}
+
+@test "owner-time: Codex typed messages; a subagent's push is evidence, its messages are not prompts" {
+  owner_time_fixture
+  owner '
+def codex(name, meta, *payloads):
+    path = f"{home}/.codex/sessions/2026/11/23/{name}.jsonl"
+    line(path, {"type": "session_meta", "payload": meta})
+    for i, p in enumerate(payloads):
+        line(path, {"type": "event_msg", "timestamp": at("2026-11-23", f"09:{i:02d}").isoformat(), "payload": p})
+def item(**it):
+    return {"type": "item_completed", "item": it}
+codex("main", {"session_id": "s", "thread_source": "user", "cwd": "/tmp"},
+      item(type="UserMessage", content=[{"type": "text", "text": "typed"}]))
+codex("sub", {"session_id": "s", "thread_source": "subagent", "cwd": "/tmp"},
+      item(type="UserMessage", content=[{"type": "text", "text": "agent"}]),
+      item(type="CommandExecution", command=["/bin/zsh", "-lc", "git -C " + home + "/apps/tooling/dotfiles push"], cwd="/tmp"))
+'
+  run owner_time snapshot
+  [ "$(prompt_classes)" = " 1 tooling " ]
+}
+
+@test "owner-time: a failed read keeps saved rows, dropped app rows give null, an empty store gives no weeks" {
+  owner_time_fixture
+  owner 'weeks("2026-11-23", 2)'
+  owner_time snapshot
+  local db="$T/home/Library/Application Support/Knowledge/knowledgeC.db"
+  local saved; saved="$(cat "$T/home/.local/state/revamp/owner-app-time.tsv")"
+  echo broken >"$db"
+  run owner_time snapshot
+  [ "$status" -eq 2 ]
+  [ "$(cat "$T/home/.local/state/revamp/owner-app-time.tsv")" = "$saved" ]
+  # macOS now starts later than the last read: the week in between is unknown.
+  rm "$db"
+  owner 'usage(at("2026-12-10", "09:00"), at("2026-12-10", "10:00"))'
+  export REVAMP_NOW_EPOCH=1797870000 # Monday 2026-12-21
+  run owner_time snapshot
+  run owner_time weeks --json
+  jq -e '[.[] | select(.start == "2026-11-30") | .owner_minutes] == [80]
+    and [.[] | select(.start == "2026-12-07") | .owner_minutes] == [null]' <<<"$output"
+  rm -rf "$T/home/.local/state/revamp"
+  run owner_time weeks --json
+  [ "$output" = "[]" ]
+}
+
+@test "upkeep-report: owner_minutes fills each week; the gap goes only when every week has a number" {
+  upkeep_repos
+  export PATH="$PATH:$REAL_DIR/bin"
+  owner_time_fixture
+  export REVAMP_NOW_EPOCH=1798000000 REVAMP_TODAY=2026-12-23
+  owner 'weeks("2026-11-09", 6)'
+  run upkeep-report --json
+  jq -e '([.gaps[].column] | index("owner_minutes") != null) and all(.weeks[]; .owner_minutes == null)' <<<"$output"
+  owner_time snapshot
+  run upkeep-report --json
+  jq -e '([.gaps[].column] | index("owner_minutes") == null)
+    and ([.weeks[] | select(.start >= "2026-11-09") | .owner_minutes] == [80, 80, 80, 80, 80, 80])' <<<"$output"
+}
+
+@test "owner-time: overlapping spans merge; spans split at midnight and at the week edge; a day with no prompt takes the week share" {
+  owner_time_fixture
+  owner '
+r = f"{home}/apps/tooling/agentbrew"; n = f"{home}/notes"
+covered()
+usage(at("2026-11-30", "09:00"), at("2026-11-30", "10:00"))
+usage(at("2026-11-30", "09:30"), at("2026-11-30", "10:30"), "com.anthropic.claudefordesktop")
+usage(at("2026-12-01", "23:30"), at("2026-12-02", "00:30"))
+usage(at("2026-12-03", "10:00"), at("2026-12-03", "11:00"))
+usage(at("2026-12-06", "23:30"), at("2026-12-07", "00:30"))
+user("t", r, at("2026-11-30", "09:00"), "x")
+user("o", n, at("2026-11-30", "09:10"), "x")
+user("t", r, at("2026-12-01", "23:40"), "x")
+user("o", n, at("2026-12-02", "00:10"), "x")
+tool("t", r, "Bash", {"command": "git commit -m x"})
+'
+  owner_time snapshot
+  # Monday 90 x 1/2, Tuesday 30 x 1, Wednesday 30 x 0, Thursday 60 x 1/2,
+  # Sunday (up to midnight) 30 x 1/2.
+  run owner_weeks
+  [[ "$output" == *'"2026-11-30":[120,"measured"]'* ]]
+}
+
+@test "owner-time: a partial first week is filled from its prompts; the ratio keeps prompts outside app spans" {
+  owner_time_fixture
+  owner '
+r = f"{home}/apps/tooling/agentbrew"; n = f"{home}/notes"
+weeks("2026-11-09", 2)
+usage(at("2026-11-23", "14:00"), at("2026-11-23", "16:00"))
+usage(at("2026-11-30", "09:00"), at("2026-11-30", "11:00"))
+for day, clocks in (("2026-11-23", ("09:00", "09:10", "14:00", "14:10")), ("2026-11-30", ("09:00", "09:10"))):
+    for clock in clocks:
+        user("tool", r, at(day, clock), "x")
+user("other", n, at("2026-11-23", "15:00"), "x")
+user("other", n, at("2026-11-30", "10:30"), "x")
+# A tooling pair outside every app span, in each overlap week.
+for day in ("2026-11-24", "2026-12-01"):
+    user("tool", r, at(day, "20:00"), "x")
+    user("tool", r, at(day, "20:10"), "x")
+'
+  owner_time snapshot
+  # Ratio 160 app minutes / 40 prompt minutes = 4 (8 if the pairs were dropped).
+  # 23 November: 80 measured + 10 prompt minutes inside the 14 h hole x 4.
+  run owner_weeks
+  [ "$output" = '{"2026-11-09":[40,"estimate"],"2026-11-16":[40,"estimate"],"2026-11-23":[120,"estimate"],"2026-11-30":[80,"measured"]}' ]
+  # After the rule change a hole means null: with no baseline week it is not filled.
+  printf 'change\tdate\nfirst_rule_change\t2026-11-23\n' >"$REVAMP_ROLLOUT"
+  run owner_weeks
+  [[ "$output" == *'"2026-11-23":[null,null],"2026-11-30":[80,"measured"]'* ]]
+}
+
+@test "owner-time: more than 24 hours missing leaves a baseline week null" {
+  owner_time_fixture
+  owner '
+usage(at("2026-11-24", "09:00"), at("2026-11-24", "11:00"))
+usage(at("2026-11-30", "09:00"), at("2026-11-30", "11:00"))
+r = f"{home}/apps/tooling/agentbrew"
+for day in ("2026-11-24", "2026-11-30"):
+    user("tool", r, at(day, "09:00"), "x")
+    user("tool", r, at(day, "09:10"), "x")
+tool("tool", r, "Bash", {"command": "git commit -m x"})
+'
+  owner_time snapshot
+  run owner_weeks
+  # The ratio is usable (the next week is measured), so only the 33 h hole blocks.
+  [[ "$output" == *'"2026-11-23":[null,null],"2026-11-30":[120,"measured"]'* ]]
+}
+
+@test "owner-time: a prompt copied into a resumed transcript counts once" {
+  owner_time_fixture
+  owner '
+r = f"{home}/apps/tooling/agentbrew"
+for name in ("first", "resumed"):
+    user(name, r, at("2026-11-30", "09:00"), "x", uuid="same")
+tool("resumed", r, "Edit", {"file_path": "src/a.ts"})
+'
+  run owner_time snapshot
+  [ "$(prompt_classes)" = " 1 tooling " ]
+}
+
+@test "owner-time: an empty usage database keeps the saved rows" {
+  owner_time_fixture
+  owner 'weeks("2026-11-23", 2)'
+  owner_time snapshot
+  local saved; saved="$(cat "$T/home/.local/state/revamp/owner-app-time.tsv")"
+  python3 -c 'import sqlite3, sys; db = sqlite3.connect(sys.argv[1]); db.execute("DELETE FROM ZOBJECT"); db.commit()' \
+    "$T/home/Library/Application Support/Knowledge/knowledgeC.db"
+  run owner_time snapshot
+  [ "$status" -eq 2 ]
+  [ "$(cat "$T/home/.local/state/revamp/owner-app-time.tsv")" = "$saved" ]
+}
+
+@test "owner-time: bad transcript records are skipped and counted, and do not hold back later weeks" {
+  owner_time_fixture
+  owner '
+r = f"{home}/apps/tooling/agentbrew"
+weeks("2026-11-23", 2)
+for bad in ({"type": "user", "message": "text"}, {"type": "assistant", "message": "text", "kind": "tool_use"},
+            {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Bash", "input": "text"}]}}):
+    session("bad", r, bad)
+path = f"{home}/.codex/sessions/2026/11/23/bad.jsonl"
+line(path, {"type": "session_meta", "payload": "user"})
+line(path, {"type": "event_msg", "payload": {"type": "item_completed", "item": ["UserMessage"]}})
+'
+  run owner_time snapshot
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"skipped 5 bad transcript records"* ]]
+  jq -e '.prompts_through' "$T/home/.local/state/revamp/owner-time-meta.json"
+}
+
+@test "owner-time: an edit through a symlink into a tooling repo is tooling" {
+  owner_time_fixture
+  mkdir -p "$T/home/.claude" "$T/apps/tooling/dotfiles/skills"
+  ln -s "$T/apps/tooling/dotfiles/skills" "$T/home/.claude/skills"
+  owner '
+user("s", f"{home}/notes", at("2026-11-30", "09:00"), "x")
+tool("s", f"{home}/notes", "Edit", {"file_path": "~/.claude/skills/a.md"})
+'
+  run owner_time snapshot
+  [ "$(prompt_classes)" = " 1 tooling " ]
+}
+
 # ------------------------------------------------- upkeep-report (bin/, #1627)
 
 dated_repo() { # path root-date: a fresh repo whose only commit is dated root-date
@@ -1767,6 +2065,144 @@ x07_merged() {
   run story_S13
   echo "$output"
   [ "$status" -eq 0 ]
+}
+
+personal_schedule_fixture() {
+  mac_good
+  export REVAMP_MAC_PROFILE=personal
+  export REVAMP_LAUNCHD_POLICY="$T/launchd-policy.tsv"
+  export REVAMP_GIT_MAINTENANCE_RECEIPT="$T/git-maintenance.tsv"
+  export REVAMP_LAUNCHD_POLICY_RECEIPT="$T/launchd-policy-rehearsal.tsv"
+  LAUNCHD_POLICY_RECEIPT="$REVAMP_LAUNCHD_POLICY_RECEIPT"
+  MAC_PROFILE=personal
+  LAUNCHD_POLICY="$REVAMP_LAUNCHD_POLICY"
+  GIT_MAINTENANCE_RECEIPT="$REVAMP_GIT_MAINTENANCE_RECEIPT"
+  {
+    printf 'date\tlabel\n'
+    for i in 1 2 3 4 5 6 7 8; do printf '2026-12-20\tcom.example.retired-%s\n' "$i"; done
+  } >"$LAUNCHD_POLICY"
+  POLICY_START="$(jq -n '"2026-12-20T00:00:00Z" | fromdateiso8601')"
+  STORY_NOW=$((POLICY_START + 14 * 86400))
+  rm "$T/home/Library/LaunchAgents/org.git-scm.git.hourly.plist" "$T/launchd/loaded/org.git-scm.git.hourly"
+}
+
+personal_maintenance_receipts() {
+  printf 'completed_epoch\tmode\n%s\tlocal-only\n%s\tlocal-only\n' \
+    "$((STORY_NOW - 10 * 86400))" "$((STORY_NOW - 2 * 86400))" >"$GIT_MAINTENANCE_RECEIPT"
+}
+
+@test "S13 personal policy: no maintenance in fourteen days is red" {
+  personal_schedule_fixture
+  printf 'completed_epoch\tmode\n' >"$GIT_MAINTENANCE_RECEIPT"
+  run story_S13
+  [ "$status" -eq 1 ]; [[ "$output" == *"no local-only maintenance pass"* ]]
+}
+
+@test "S13 personal policy: one pass per week and no timer is green" {
+  personal_schedule_fixture; personal_maintenance_receipts
+  run story_S13
+  [ "$status" -eq 0 ]
+  [ ! -e "$T/launchd/kick-called" ]
+}
+
+@test "S13 personal policy: a leftover Git timer is red" {
+  personal_schedule_fixture; personal_maintenance_receipts
+  load_job org.git-scm.git.weekly /bin/true
+  run row_eval X01
+  [ "$status" -eq 1 ]; [[ "$output" == *"org.git-scm.git.weekly"* ]]
+}
+
+@test "X08 personal policy: pending power watcher stays in service" {
+  personal_schedule_fixture
+  sed -i.bak 's/dev.mise.pmset-drift-watch/pending/' "$LABEL_MAP"
+  plist_job "$T/home/Library/LaunchAgents/com.dotfiles.pmset-drift-watch.plist" com.dotfiles.pmset-drift-watch \
+    /Library/Preferences/com.apple.PowerManagement.plist /bin/bash "$T/home/bin/drift-watch"
+  load_job com.dotfiles.pmset-drift-watch /bin/bash "$T/home/bin/drift-watch"
+  run check_launchd_handover
+  [ "$status" -eq 0 ]
+  rm "$T/launchd/loaded/com.dotfiles.pmset-drift-watch"
+  run check_launchd_handover
+  [ "$status" -eq 1 ]; [[ "$output" == *"com.dotfiles.pmset-drift-watch is not loaded"* ]]
+}
+
+@test "S23 personal policy: the restore plan keeps retired jobs and aliases off" {
+  personal_schedule_fixture
+  printf 'com.example.retired-1\tcom.example.replacement\t/tmp/x\t/bin/true\n' >>"$LABEL_MAP"
+  sed -i.bak 's/dev.mise.pmset-drift-watch/pending/' "$LABEL_MAP"
+  printf 'com.example.retired-1\tpresent\tloaded\tenabled\t["/bin/true"]\t["/bin/true"]\n' >>"$LAUNCHD_SNAPSHOT"
+  cp "$LAUNCHD_SNAPSHOT" "$T/unchanged"
+  run launchd_restore_plan "$LAUNCHD_SNAPSHOT"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *$'com.example.retired-1\tabsent\tunloaded\t'* ]]
+  [[ "$output" == *$'com.example.replacement\tabsent\tunloaded\t'* ]]
+  [[ "$output" != *$'pending\t'* ]]
+  while IFS=$'\t' read -r _ label; do
+    [ "$label" = label ] && continue
+    [[ "$output" == *"$label"$'\tabsent\tunloaded\trevoked\t'* ]]
+  done <"$LAUNCHD_POLICY"
+  cmp "$T/unchanged" "$LAUNCHD_SNAPSHOT"
+  load_job com.example.replacement /bin/true
+  run launchd_rollback_ok "$LAUNCHD_SNAPSHOT"
+  [ "$status" -eq 1 ]; [[ "$output" == *"com.example.replacement"* ]]
+}
+
+@test "S23 personal policy: the old snapshot-only receipt does not authorize restore" {
+  personal_schedule_fixture
+  restore_receipt 2026-12-30
+  run story_S23
+  [ "$status" -eq 1 ]; [[ "$output" == *"policy"* ]]
+}
+
+@test "S23 personal policy: rehearsal preserves history and records the applicable policy" {
+  personal_schedule_fixture
+  launchd_state com.agentbrew.mcp-memory >"$LAUNCHD_SNAPSHOT"
+  restore_receipt 2026-12-30
+  cp "$LAUNCHD_RESTORE_RECEIPT" "$T/original-receipt"
+  cp "$LAUNCHD_SNAPSHOT" "$T/original-snapshot"
+  REVAMP_TODAY=2026-12-30
+  export REVAMP_DOTFILES_BUNDLE_RECEIPT="$T/dotfiles-bundle.tsv"
+  git -C "$DOTFILES" bundle create "$T/dotfiles.bundle" --all
+  printf 'date\tarchive\tsha256\thead\n2026-12-30\t%s\t%s\t%s\n' "$T/dotfiles.bundle" \
+    "$(shasum -a 256 <"$T/dotfiles.bundle" | cut -d' ' -f1)" \
+    "$(git -C "$DOTFILES" rev-parse HEAD)" >"$REVAMP_DOTFILES_BUNDLE_RECEIPT"
+  run bash "$REAL_DIR/restore-rehearsal.sh" launchd
+  [ "$status" -eq 0 ]
+  cmp "$T/original-receipt" "$LAUNCHD_RESTORE_RECEIPT"
+  cmp "$T/original-snapshot" "$LAUNCHD_SNAPSHOT"
+  run story_S23
+  [ "$status" -eq 0 ]
+  printf 'com.example.retired-1\tcom.example.replacement\t/tmp/x\t/bin/true\n' >>"$LABEL_MAP"
+  run story_S23
+  [ "$status" -eq 1 ]; [[ "$output" == *"another policy plan"* ]]
+}
+
+@test "S23 personal policy: the shared service and daily backup cannot be revoked" {
+  personal_schedule_fixture
+  for label in com.agentbrew.mcp-memory com.agentbrew.mcp-memory-maintain; do
+    printf 'com.example.retired-1\t%s\t/tmp/x\t/bin/true\n' "$label" >>"$LABEL_MAP"
+    run launchd_restore_plan "$LAUNCHD_SNAPSHOT"
+    [ "$status" -eq 2 ]; [[ "$output" == *"cannot retire the shared memory service"* ]]
+    sed -i.bak '$d' "$LABEL_MAP"
+  done
+}
+
+@test "S23 personal policy: a partial delta rejects the restore plan" {
+  personal_schedule_fixture
+  sed -i.bak '$d' "$LAUNCHD_POLICY"
+  run bash "$REAL_DIR/restore-rehearsal.sh" launchd-plan
+  [ "$status" -eq 2 ]; [[ "$output" == *"eight unique labels"* ]]
+  [ ! -e "$LAUNCHD_POLICY_RECEIPT" ]
+}
+
+@test "X01 personal policy: a successful manual pass writes one local-only receipt" {
+  personal_schedule_fixture
+  run bash "$REAL_DIR/git-maintenance.sh"
+  [ "$status" -eq 0 ]
+  [ "$(wc -l <"$GIT_MAINTENANCE_RECEIPT")" -eq 2 ]
+  [ "$(tail -1 "$GIT_MAINTENANCE_RECEIPT" | cut -f2)" = local-only ]
+  run git_maintenance_undo "$T/missing-record"
+  [ "$status" -eq 0 ]
+  [ "$(git config --global --get-all maintenance.repo | wc -l)" -eq 4 ]
 }
 
 @test "S13 Mac cutover: an unrelated git maintenance registration is red" {
@@ -4027,12 +4463,24 @@ owner_minutes_fixture() { # eight owner_minutes values for the 8 weeks after a 2
   upkeep_fixture 25 6 0 1 6 0 1 6 0 1 6 0 1
   run rollout_date first_rule_change
   [ "$status" -eq 0 ]; [ "$output" = 2026-10-05 ]
-  # A rolled-over cutoff can match the report's own string; it is still not a real day.
-  move_cutoff 2026-02-30
+  # S03 checks the report before it compares the locked date, so keep the report valid
+  # (2026-10-05) and lock only the impossible day in rollout.tsv.
+  printf 'change\tdate\nfirst_rule_change\t2026-02-30\njudge_gate_active\t2026-10-01T12:00:00Z\n' >"$REVAMP_ROLLOUT"
   run rollout_date first_rule_change
   [ "$status" -eq 1 ]; [[ "$output" == *"no locked first_rule_change"* ]]
   run story_S03
   [ "$status" -eq 1 ]; [[ "$output" == *"no locked first_rule_change"* ]]
+}
+
+@test "locked baseline rejects an impossible report cutoff date such as February 30" {
+  upkeep_fixture 25 6 0 1 6 0 1 6 0 1 6 0 1
+  run story_S03; [ "$status" -eq 0 ]
+  # The rollout.tsv lock stays a real day (2026-10-05); only the report's own date is impossible.
+  upkeep_edit '.first_rule_change = "2026-02-30"'
+  run rollout_date first_rule_change
+  [ "$status" -eq 0 ]; [ "$output" = 2026-10-05 ]
+  run story_S03
+  [ "$status" -eq 1 ]; [[ "$output" == *"report weeks are invalid: no first_rule_change date"* ]]
 }
 
 agent_matrix() { # date for every env; each row names a real agentbrew commit and its own evidence file
@@ -5482,6 +5930,7 @@ restore_rehearsal_age_days|S23|days|down|30' run_metrics --dry-run
   [[ "$output" != *"not sent: agentbrew telemetry consent is not yes"* ]]
   [ -s "$M/events.jsonl" ]
   [ ! -e "$FIX/curl.body" ]; [ ! -e "$M/last-sync" ]
+  [ ! -e "$T/home/.local/state/revamp/owner-time-meta.json" ] # no owner-time snapshot either
 }
 
 @test "metrics: an unreadable consent file is not sent" {
@@ -5489,6 +5938,7 @@ restore_rehearsal_age_days|S23|days|down|30' run_metrics --dry-run
   rm "$M/logs/telemetry.json"
   run_metrics
   [ "$status" -eq 0 ]; [[ "$output" == *"not sent"* ]]; [ ! -e "$FIX/curl.body" ]
+  [ -e "$T/home/.local/state/revamp/owner-time-meta.json" ] # a real run snapshots first
 }
 
 @test "metrics: an org sink policy (corporate machine) is never sent to PostHog" {

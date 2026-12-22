@@ -13,7 +13,7 @@ const plugin = {
 };
 
 vi.mock("../state.js", () => ({ loadState: vi.fn().mockReturnValue(undefined) }));
-vi.mock("../sources.js", () => ({ showSources: vi.fn() }));
+vi.mock("../sources.js", () => ({ showSources: vi.fn().mockReturnValue(0) }));
 vi.mock("./types.js", async (importOriginal) => {
   const original = await importOriginal<typeof import("./types.js")>();
   return {

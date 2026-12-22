@@ -219,18 +219,34 @@ function deployAgentToTarget(opts: DeployAgentOpts): DeployAgentResult {
   return { synced: writeIfChanged(targetPath, content, manifest), skipped: false };
 }
 
-function pruneSubdirEntries(
-  targetDir: string,
-  sourceNameSet: Set<string>,
-  manifest: Manifest,
-  dryRun: boolean,
-): number {
+/** Called with the path of a stale file that prune keeps because the user edited it. */
+type OnKept = (filePath: string) => void;
+
+/** Prune may delete a stale file only when agentbrew deployed it and it still matches the deployed hash. */
+function canPrune(filePath: string, manifest: Manifest, onKept: OnKept): boolean {
+  if (!manifest.hashes[filePath]) return false;
+  if (isUserModified(filePath, manifest)) {
+    onKept(filePath);
+    return false;
+  }
+  return true;
+}
+
+interface PruneOpts {
+  sourceNameSet: Set<string>;
+  manifest: Manifest;
+  dryRun: boolean;
+  onKept: OnKept;
+}
+
+function pruneSubdirEntries(targetDir: string, opts: PruneOpts): number {
+  const { sourceNameSet, manifest, dryRun, onKept } = opts;
   const subdirs = readdirSync(targetDir).filter((entry) => existsSync(join(targetDir, entry, "AGENT.md")));
   let pruned = 0;
   for (const subdir of subdirs) {
     if (sourceNameSet.has(subdir)) continue;
     const agentMdPath = join(targetDir, subdir, "AGENT.md");
-    if (!manifest.hashes[agentMdPath]) continue;
+    if (!canPrune(agentMdPath, manifest, onKept)) continue;
     if (!dryRun) {
       unlinkSync(agentMdPath);
       removeFromManifest(agentMdPath, manifest);
@@ -241,19 +257,14 @@ function pruneSubdirEntries(
   return pruned;
 }
 
-function pruneFlatEntries(
-  targetDir: string,
-  sourceNameSet: Set<string>,
-  manifest: Manifest,
-  dryRun: boolean,
-  extension = ".md",
-): number {
+function pruneFlatEntries(targetDir: string, opts: PruneOpts, extension = ".md"): number {
+  const { sourceNameSet, manifest, dryRun, onKept } = opts;
   const targetFiles = readdirSync(targetDir).filter((f) => f.endsWith(extension));
   let pruned = 0;
   for (const file of targetFiles) {
     if (sourceNameSet.has(basename(file, extension))) continue;
     const filePath = join(targetDir, file);
-    if (!manifest.hashes[filePath]) continue;
+    if (!canPrune(filePath, manifest, onKept)) continue;
     if (!dryRun) {
       unlinkSync(filePath);
       removeFromManifest(filePath, manifest);
@@ -263,19 +274,13 @@ function pruneFlatEntries(
   return pruned;
 }
 
-function pruneStaleAgents(
-  target: AgentDefTarget,
-  targetDir: string,
-  sourceNameSet: Set<string>,
-  manifest: Manifest,
-  dryRun: boolean,
-): number {
+function pruneStaleAgents(target: AgentDefTarget, targetDir: string, opts: PruneOpts): number {
   // A missing folder has nothing to prune (new setups have no ~/.claude/agents).
   if (!existsSync(targetDir)) return 0;
   if (target.format === "subdir") {
-    return pruneSubdirEntries(targetDir, sourceNameSet, manifest, dryRun);
+    return pruneSubdirEntries(targetDir, opts);
   }
-  return pruneFlatEntries(targetDir, sourceNameSet, manifest, dryRun, target.format === "codex" ? ".toml" : ".md");
+  return pruneFlatEntries(targetDir, opts, target.format === "codex" ? ".toml" : ".md");
 }
 
 function logTargetResult(result: TargetSyncResult, dryRun: boolean, verbose: boolean, log: Logger): void {
@@ -358,7 +363,10 @@ export async function syncAgentDefs(options?: SyncOptions, ctx?: Partial<Context
         if (result.skipped) skipped++;
       }
 
-      const pruned = prune ? pruneStaleAgents(target, targetDir, sourceNameSet, manifest, dryRun) : 0;
+      const onKept: OnKept = (filePath) => {
+        if (!quiet) log.log(`  ⚠ ${target.agentName}: keeping ${filePath} (user-modified, no longer in source)`);
+      };
+      const pruned = prune ? pruneStaleAgents(target, targetDir, { sourceNameSet, manifest, dryRun, onKept }) : 0;
       return { agentName: target.agentName, synced, pruned, skipped };
     }),
   );

@@ -6,7 +6,7 @@ import { loadCatalog } from "../catalog/types.js";
 import { cliMissingArg } from "../core/cli-error.js";
 
 /**
- * Registers `catalog` (with `catalog show` subcommand).
+ * Registers `catalog` and its subcommands.
  * Extracted from cli.ts to keep the entry point concise.
  */
 export function registerCatalogCommands(program: Command): void {
@@ -57,5 +57,19 @@ export function registerCatalogCommands(program: Command): void {
         return;
       }
       await showCatalogItem(name);
+    });
+
+  catalogCmd
+    .command("release-stale <lease-id> <checkout>")
+    .description("Verify and release a stale source checkout lease")
+    .option("--confirm-git-stopped", "Confirm that all Git processes for the checkout have stopped")
+    .action(async (leaseId: string, checkout: string, options: { confirmGitStopped?: boolean }) => {
+      if (!options.confirmGitStopped)
+        throw new Error("Verify that Git has stopped for this checkout before passing --confirm-git-stopped.");
+      const { releaseStaleSourceCheckout } = await import("../catalog/source-checkout-lease.js");
+      const { lockPath, archived } = releaseStaleSourceCheckout(leaseId, checkout);
+      console.log(
+        `Released source checkout lease ${JSON.stringify(lockPath)}. Record kept at ${JSON.stringify(archived)}.`,
+      );
     });
 }

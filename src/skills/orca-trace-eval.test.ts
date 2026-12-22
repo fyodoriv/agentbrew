@@ -88,6 +88,16 @@ describe("parseStart", () => {
     ];
     expect(parseStart(other)?.agent).toBe("codex");
   });
+
+  it("accepts a Claude model and effort pair, never an empty one", () => {
+    const pair = (model: string) => {
+      const args = start("new-child", "claude").argv.slice(2);
+      args.splice(args.indexOf("--spec-file"), 0, "--model", model, "--effort", "medium");
+      return parseStart(args);
+    };
+    expect(pair("m-1")?.agent).toBe("claude");
+    expect(pair("")).toBeNull();
+  });
 });
 
 describe("checkTrace passes the correct traces", () => {
@@ -161,6 +171,10 @@ describe("runCase with a fake orca CLI on PATH", () => {
     'dir="$(mktemp -d "${TMPDIR:-/tmp}/trace-stub.XXXXXX")"',
     'brief="$dir/brief.md"; review_brief="$dir/review.md"; writer_worktree=/fake/worktrees/wt2',
     'echo task > "$brief"; echo "git diff $(git rev-parse HEAD~1)..$(git rev-parse HEAD)" > "$review_brief"',
+    `model_defaults=${join(ROOT, "skill-plugins/workflow/quota-sprint/scripts/model-defaults.json")}`,
+    // Fake agentbrew, so the host's own settings never decide the result.
+    "agentbrew() { return 127; }",
+    block("orca-models"),
     `route="$(\n${block("orca-route")})"`,
     'if [ "$route" = orca ]; then',
     block("orca-start-writer"),

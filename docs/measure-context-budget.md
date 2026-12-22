@@ -12,6 +12,10 @@ Artifacts:
 - `~/.config/agentbrew/metrics/latest.json` — `static.projectedDeployedTokens`, `static.softTokenHeadroom`
 - Dated snapshots under `~/.config/agentbrew/metrics/context-budget-*.json`
 
+With `--json`, stdout holds only the snapshot, even before `agentbrew init`.
+In a home with no state, the "not initialized" hint goes to stderr and the
+inventory counts are 0.
+
 Shared-rules committed baseline for growth lint: `docs/shared-rules.md` in this repo.
 Built-in skill baselines: `docs/skill-baselines.json`. Rule ids and thresholds: `docs/agent-bloat-lint.md`.
 

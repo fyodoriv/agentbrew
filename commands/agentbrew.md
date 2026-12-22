@@ -38,6 +38,8 @@ their next action, use `agentbrew install status-footer`, then
 
 Every other action: run `agentbrew actions --json`. It lists every command (generated from the CLI), its arguments, and three notes:
 
+If a source checkout stays busy after a refresh stopped, follow the [source lease recovery guide](https://github.com/fyodoriv/agentbrew/blob/main/docs/source-lease-recovery.md).
+
 - `terminal_only`: only the user can run it. Give them the exact command for their own terminal.
 - `confirm`: it is hard to undo. Say what it changes, and run it only after the user says yes.
 - `agent_note`: what you must do differently, for example a `--dry-run` to show first.

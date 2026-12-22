@@ -50,6 +50,10 @@ Perl and skips the shared endpoint PATH bootstrap. The helper
 gets a fixed system tool path, with an installed macOS toolchain Git preferred
 over the system launcher, and a bounded lifetime. Missing helpers,
 non-repositories, malformed events, and timed-out helpers produce no context.
+The deadline is 0.75 seconds. Only test fixtures may lengthen it, with
+`SESSION_ENTRY_CONTEXT_DEADLINE_SECONDS` (a number above 0 and up to 30; any
+other value keeps 0.75). Fixtures check the output with a long deadline, so a
+busy machine cannot fail them, and check the timeout cases separately.
 Output JSON is capped at 2,048 bytes. Its capture file belongs to one hook
 invocation and is removed when the capture closes; no persistent state is kept.
 Run `agentbrew sync` and start a new session. For Codex, review the hook in
@@ -826,6 +830,13 @@ Enable `no-git-add-all` to avoid staging another agent's edits in a shared
 checkout. The Bash hook blocks `git add` with `-A`, `--all`, `-u`, `--update`,
 or a path of `.`, `./`, or `:/`. It also blocks `git commit -a`, `-am`, and
 `--all`. Git options such as `-C` can precede the subcommand.
+
+A staging-all flag is allowed when every pathspec names a narrower target, such
+as `git add -A src/old-file.ts` (stages a deletion) or `git add -u docs/`.
+A bare flag, a whole-tree pathspec (`.`, `./`, `*`, `src/..`), a magic pathspec
+(`:!x`) or `--pathspec-from-file` still blocks. So does a pathspec the hook
+cannot read: one with `$` or a backtick, one that starts with `~`, or an
+absolute path.
 
 Use `git add -- src/a.ts` or `git add -p`, check `git diff --cached`, then
 run `git commit -m "fix: handle empty input"`. The hook reads literal shell
@@ -1880,6 +1891,12 @@ See the README "Releases" section.
    does this: `--list` names its groups, `bash
    hooks/checks/goal-judges-before-stop.test.sh round9 codex` runs only those,
    and `GOAL_JUDGES_TEST_JOBS=<n>` caps how many groups run at once.
+   To run the notification cases, use
+   `ONLY=notify bash hooks/checks/goal-judges-before-stop.test.sh`.
+   `ONLY` matches a literal part of each group name, including when you
+   pass group names or `--list`. Each selected group uses the same setup
+   and assertions as the full suite. A filter with no matches exits with
+   status 2.
    The slowest group sets the run time, so keep the groups about equal: split
    a group that grows at a `goal <session>` line, and list the slowest groups
    first. Each process start costs about 10 ms on a Mac with the dotfiles

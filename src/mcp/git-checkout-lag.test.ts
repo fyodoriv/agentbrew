@@ -1,6 +1,7 @@
 import { execFileSync, type SpawnSyncReturns, spawnSync } from "node:child_process";
 import {
   chmodSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -95,18 +96,16 @@ it("reports only a known behind checkout and leaves its contents and refs alone"
   const git = (cwd: string, ...args: string[]) =>
     execFileSync("git", args, { cwd, env, encoding: "utf8", stdio: "pipe" }).trim();
 
-  function checkout(
-    parent: string,
-    name: string,
-    position: "behind" | "current" | "diverged" | "detached" | "untracked",
-  ) {
-    const dir = join(parent, name);
-    mkdirSync(dir);
+  const template = join(root, "template");
+  let upstream = "";
+  // One full "behind" fixture is built with Git once. Every other position copies it and
+  // changes at most one ref, so the fixture needs about a third of the Git spawns.
+  function behindTemplate(dir: string) {
+    mkdirSync(dir, { recursive: true });
     git(dir, "init", "--template=", "-b", "main", "--quiet");
     writeFileSync(join(dir, "draft.txt"), "fixture bytes\n");
     git(dir, "add", "draft.txt");
     git(dir, "commit", "--quiet", "-m", "base");
-    if (position === "untracked") return dir;
     const base = git(dir, "rev-parse", "HEAD");
     git(dir, "remote", "add", "origin", "https://fixture.example.com/cache.git");
     git(dir, "switch", "--detach", "--quiet", base);
@@ -115,15 +114,34 @@ it("reports only a known behind checkout and leaves its contents and refs alone"
     git(dir, "update-ref", "refs/remotes/origin/main", upstream);
     git(dir, "config", "branch.main.remote", "origin");
     git(dir, "config", "branch.main.merge", "refs/heads/main");
-    if (position === "detached") return dir;
-    if (position === "current") git(dir, "update-ref", "refs/heads/main", upstream);
     git(dir, "switch", "--quiet", "main");
+    return { upstream };
+  }
+
+  function checkout(
+    parent: string,
+    name: string,
+    position: "behind" | "current" | "diverged" | "detached" | "untracked",
+  ) {
+    const dir = join(parent, name);
+    if (position === "untracked") {
+      mkdirSync(dir);
+      git(dir, "init", "--template=", "-b", "main", "--quiet");
+      writeFileSync(join(dir, "draft.txt"), "fixture bytes\n");
+      git(dir, "add", "draft.txt");
+      git(dir, "commit", "--quiet", "-m", "base");
+      return dir;
+    }
+    cpSync(template, dir, { recursive: true });
+    if (position === "current") git(dir, "update-ref", "refs/heads/main", upstream);
     if (position === "diverged") git(dir, "commit", "--allow-empty", "--quiet", "-m", "local");
+    if (position === "detached") git(dir, "switch", "--detach", "--quiet", upstream);
     return dir;
   }
 
   try {
     mkdirSync(cache);
+    ({ upstream } = behindTemplate(template));
     const behind = checkout(cache, "behind", "behind");
     const current = checkout(cache, "current", "current");
     const diverged = checkout(cache, "diverged", "diverged");

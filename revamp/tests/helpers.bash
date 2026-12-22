@@ -96,6 +96,8 @@ MEMORY_VERIFY_CMD="${REVAMP_MEMORY_VERIFY_CMD:-agentbrew memory verify-backup --
 MAINTAIN_WAIT="${REVAMP_MAINTAIN_WAIT:-900}" # seconds a kickstarted run may take
 MAINTAIN_POLL="${REVAMP_MAINTAIN_POLL:-5}"
 GIT_SCHED_LABEL=org.git-scm.git.hourly
+# shellcheck source=../schedule-policy.bash
+. "$REVAMP_DIR/schedule-policy.bash"
 TODAY="${REVAMP_TODAY:-$(date +%F)}"
 GH_LIMIT="${REVAMP_GH_LIMIT:-1000}"
 GOAL_LOG="${REVAMP_GOAL_LOG:-$HOME_DIR/.local/state/agentbrew/goal-retros.jsonl}"
@@ -512,8 +514,8 @@ plist_fires_hourly() {
 }
 
 # -- X01: native git maintenance.
-check_git_maintenance() {
-  local regs r want got line missing="" la="$HOME_DIR/Library/LaunchAgents" plist argv t rc
+git_maintenance_registrations_ok() {
+  local regs r want got line missing=""
   regs="$(git config --global --get-all maintenance.repo 2>/dev/null)" \
     || { red "no repo is registered for git maintenance"; return; }
   for r in "${TOOL_REPOS[@]}"; do
@@ -525,6 +527,16 @@ check_git_maintenance() {
     [ "$got" -eq 1 ] || missing="$missing $(basename "$r")"
   done
   [ -z "$missing" ] || { red "not registered for git maintenance:$missing"; return; }
+}
+
+check_git_maintenance() {
+  schedule_profile_ok || return
+  git_maintenance_registrations_ok || return
+  if [ "$MAC_PROFILE" = personal ]; then
+    check_personal_git_maintenance
+    return
+  fi
+  local la="$HOME_DIR/Library/LaunchAgents" plist argv t rc
   plist="$la/$GIT_SCHED_LABEL.plist"
   [ -r "$plist" ] || { red "git maintenance has no scheduler (no $plist)"; return; }
   argv="$(plutil -extract ProgramArguments json -o - "$plist" 2>/dev/null)" \
@@ -580,6 +592,11 @@ git_maintenance_add() { # record repo: register one repo for M8 and note it in t
 }
 
 git_maintenance_undo() { # record
+  schedule_profile_ok || return
+  if [ "$MAC_PROFILE" = personal ]; then
+    git_timers_off
+    return
+  fi
   [ -r "$1" ] || { incomplete "no git maintenance record at $1"; return; }
   grep -q $'^scheduler\t' "$1" || { incomplete "the git maintenance record has no scheduler line"; return; }
   local kind r
@@ -749,10 +766,22 @@ job_matches() { # label paths args -> the plist, its watched paths and the live 
 
 check_launchd_handover() {
   need_snapshot || return
-  local rows old new paths args rc snapdis nowdis
+  local rows old new paths args rc snapdis nowdis revoked=""
   rows="$(label_map_rows)" || return
+  schedule_profile_ok || return
+  if [ "$MAC_PROFILE" = personal ]; then
+    revoked="$(revoked_launchd_labels)" || return
+    launchd_revocations_off "$revoked" || return
+  fi
   while IFS=$'\t' read -r old new paths args; do
-    [ -n "$new" ] && [ "$new" != TBD ] || { incomplete "the label map has no new label for $old yet"; return; }
+    if grep -qxF "$old" <<<"$revoked"; then continue; fi
+    if [ "$new" = pending ] && [ "$MAC_PROFILE" = personal ]; then
+      check_kept_launchd_job "$old" "$paths" "$args" || return
+      continue
+    fi
+    case "$new" in
+      "" | TBD | pending) incomplete "the label map has no new label for $old yet"; return ;;
+    esac
     snapdis="$(snapshot_disabled "$old")"
     [ -n "$snapdis" ] || { incomplete "the before-M7 snapshot has no row for $old"; return; }
     launchd_loaded "$old"; rc=$?
@@ -760,8 +789,9 @@ check_launchd_handover() {
     [ ! -e "$HOME_DIR/Library/LaunchAgents/$old.plist" ] || { red "the old plist for $old is still installed"; return; }
     if [ "$snapdis" = disabled ]; then
       nowdis="$(launchd_state "$new")" || { incomplete "launchctl cannot be read"; return; }
-      nowdis="$(cut -f4 <<<"$nowdis")"
-      [ "$nowdis" = disabled ] || { red "$old was disabled before M7, but $new is $nowdis"; return; }
+      [ "$(cut -f4 <<<"$nowdis")" = disabled ] || { red "$old was disabled before M7, but $new is $(cut -f4 <<<"$nowdis")"; return; }
+      [ "$(cut -f3 <<<"$nowdis")" = unloaded ] \
+        || { red "$old was disabled before M7, but $new is loaded"; return; }
       # A disabled label with no plist is a lost job: enabling it later starts nothing.
       job_defined "$new" "$paths" "$args" || return
       continue
@@ -777,17 +807,28 @@ check_watchpaths() { # X08 after the upstream change lands
   check_launchd_handover
 }
 
+check_kept_launchd_job() { # label, paths, args
+  [ "$(snapshot_disabled "$1")" != disabled ] || return 0
+  local rc
+  launchd_loaded "$1"; rc=$?
+  case "$rc" in 0) ;; 1) red "$1 is not loaded"; return ;; *) incomplete "launchctl cannot read $1"; return ;; esac
+  job_matches "$@"
+}
+
 check_watchpaths_kept() { # X08 fallback: our old jobs keep their paths, arguments and state
   need_snapshot || return
-  local rows old paths args rc
+  local rows old paths args revoked=""
   rows="$(label_map_rows)" || return
+  schedule_profile_ok || return
+  if [ "$MAC_PROFILE" = personal ]; then
+    revoked="$(revoked_launchd_labels)" || return
+    launchd_revocations_off "$revoked" || return
+  fi
   while IFS=$'\t' read -r old _ paths args; do
-    [ "$(snapshot_disabled "$old")" = disabled ] && continue
-    launchd_loaded "$old"; rc=$?
-    case "$rc" in 0) ;; 1) red "$old is not loaded"; return ;; *) incomplete "launchctl cannot read $old"; return ;; esac
-    job_matches "$old" "$paths" "$args" || return
+    if grep -qxF "$old" <<<"$revoked"; then continue; fi
+    check_kept_launchd_job "$old" "$paths" "$args" || return
   done <<<"$rows"
-  launchd_disabled_kept || return
+  launchd_disabled_kept "$revoked"
 }
 
 # -- X10: owner question Q2.
@@ -1376,15 +1417,23 @@ valid_launchd_snapshot() {
   ' "$1"
 }
 
-# Rollback passes when the current state of every recorded label equals the snapshot.
+# Rollback compares current state to the historical snapshot plus current policy.
 launchd_rollback_ok() { # snapshot
-  [ -r "$1" ] || { incomplete "no LaunchAgent snapshot at $1"; return; }
-  valid_launchd_snapshot "$1" || { red "empty or malformed LaunchAgent snapshot at $1"; return; }
+  local plan
+  plan="$(launchd_restore_plan "$1")" || return
+  launchd_restore_matches "$plan"
+}
+
+launchd_restore_matches() { # expected plan rows
   local now labels
-  labels="$(cut -f1 "$1")"
-  # shellcheck disable=SC2086  # one label per word
+  labels="$(cut -f1 <<<"$1")"
+  # shellcheck disable=SC2086  # one validated label per word
   now="$(launchd_state $labels)" || { incomplete "launchctl cannot be read"; return; }
-  diff -u "$1" - <<<"$now" >&2 || { red "LaunchAgent state differs from the snapshot"; return; }
+  now="$(awk -F '\t' 'NR == FNR { if ($4 == "revoked") off[$1] = 1; next }
+    off[$1] && $2 == "absent" && $3 == "unloaded" && $4 != "enabled" { $4 = "revoked" }
+    { print }' OFS=$'\t' <(printf '%s\n' "$1") - <<<"$now")"
+  diff -u <(printf '%s\n' "$1") - <<<"$now" >&2 \
+    || { red "LaunchAgent state differs from the snapshot and applicable policy"; return; }
 }
 
 # Forward check: no job that was disabled before M7 is enabled now.
@@ -1393,6 +1442,7 @@ launchd_disabled_kept() {
   local label now
   while IFS=$'\t' read -r label _ _ state _; do
     [ "$state" = disabled ] || continue
+    if grep -qxF "$label" <<<"${1:-}"; then continue; fi
     now="$(launchd_state "$label")" || { incomplete "launchctl cannot be read"; return; }
     now="$(cut -f4 <<<"$now")"
     [ "$now" = disabled ] || { red "$label was disabled before M7 and is $now now"; return; }
@@ -2416,11 +2466,24 @@ restore_rehearsal_age() {
 # launchd_rollback_ok passed) against the snapshot that M7 will compare with.
 # Receipt header: date snapshot_sha256 result; the last row decides.
 launchd_restore_age() {
-  local row d sum res a
-  [ -r "$LAUNCHD_RESTORE_RECEIPT" ] && [ -r "$LAUNCHD_SNAPSHOT" ] || { RESTORE_WHY="the LaunchAgent restore has not been rehearsed (no $LAUNCHD_RESTORE_RECEIPT or no snapshot)"; return 1; }
-  [ "$(head -1 "$LAUNCHD_RESTORE_RECEIPT")" = $'date\tsnapshot_sha256\tresult' ] || { RESTORE_WHY="the LaunchAgent restore receipt has the wrong header"; return 1; }
-  row="$(tail -n +2 "$LAUNCHD_RESTORE_RECEIPT" | grep . | tail -1)"
-  IFS=$'\t' read -r d sum res <<<"$row"
+  local row d sum res a plan want_plan receipt="$LAUNCHD_RESTORE_RECEIPT" header=$'date\tsnapshot_sha256\tresult'
+  schedule_profile_ok || { RESTORE_WHY="the LaunchAgent policy profile is ambiguous"; return 1; }
+  if [ "$MAC_PROFILE" = personal ]; then
+    plan="$(launchd_restore_plan "$LAUNCHD_SNAPSHOT")" \
+      || { RESTORE_WHY="the LaunchAgent restore policy plan could not be built"; return 1; }
+    want_plan="$(launchd_policy_hash "$plan")" \
+      || { RESTORE_WHY="the LaunchAgent restore policy could not be read"; return 1; }
+    receipt="$LAUNCHD_POLICY_RECEIPT"
+    header+=$'\tpolicy_sha256'
+    [ -r "$receipt" ] || { RESTORE_WHY="the LaunchAgent restore has no policy rehearsal receipt"; return 1; }
+  fi
+  [ -r "$receipt" ] && [ -r "$LAUNCHD_SNAPSHOT" ] || { RESTORE_WHY="the LaunchAgent restore has not been rehearsed (no $LAUNCHD_RESTORE_RECEIPT or no snapshot)"; return 1; }
+  [ "$(head -1 "$receipt")" = "$header" ] || { RESTORE_WHY="the LaunchAgent restore receipt has the wrong header"; return 1; }
+  row="$(tail -n +2 "$receipt" | grep . | tail -1)"
+  local got_plan
+  IFS=$'\t' read -r d sum res got_plan <<<"$row"
+  [ "$MAC_PROFILE" != personal ] || [ "$got_plan" = "$want_plan" ] \
+    || { RESTORE_WHY="the LaunchAgent restore was rehearsed against another policy plan"; return 1; }
   [ "$res" = pass ] || { RESTORE_WHY="the last LaunchAgent restore rehearsal did not pass"; return 1; }
   [ "$sum" = "$(shasum -a 256 "$LAUNCHD_SNAPSHOT" | cut -d' ' -f1)" ] || { RESTORE_WHY="the LaunchAgent restore was rehearsed against another snapshot"; return 1; }
   valid_launchd_snapshot "$LAUNCHD_SNAPSHOT" || { RESTORE_WHY="empty or malformed LaunchAgent snapshot"; return 1; }
@@ -2442,6 +2505,11 @@ story_S23() {
   [ -z "$RESTORE_WHY" ] || { red "$RESTORE_WHY"; return; }
   a="$(restore_rehearsal_age)" || { red "the newest restore row is not identical = yes for one of: $(restore_targets_here | paste -sd ' ' -)"; return; }
   [ "$a" -le 30 ] || { red "the last full restore rehearsal is $a days old (limit 30)"; return; }
+  if [ "$MAC_PROFILE" = personal ]; then
+    local revoked
+    revoked="$(revoked_launchd_labels)" || return
+    launchd_revocations_off "$revoked" || return
+  fi
 }
 
 # ---- careerbrew stories (added 2026-12-09, decisions E1, E2, H1, H2) ----

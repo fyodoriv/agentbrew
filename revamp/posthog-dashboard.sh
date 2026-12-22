@@ -32,7 +32,7 @@ upkeep_weeks_reported|Weeks with an upkeep report
 net_upkeep_pct_of_baseline|Upkeep, % of the start level
 prs_merged_14d|PRs merged, 14 days
 prs_14d_closing_issue_pct|PRs that close an issue, %
-prs_14d_two_judges_pct|PRs with two judge passes, %
+prs_14d_reviewed_pct|PRs with the saved reviews, %
 tasks_md_files_in_tooling|TASKS.md files left in tooling
 open_task_issues|Open task issues
 task_issues_missing_fields|Task issues missing a field

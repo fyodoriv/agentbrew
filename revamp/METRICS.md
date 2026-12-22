@@ -39,11 +39,10 @@ GitHub has a per-minute (secondary) limit as well as the hourly budget. Other ag
 - A list still refused after the last wait is unreadable for the rest of the run, so later gauges do not wait again.
 - Other failures do not wait.
 
-### Merged-PR commits are a second, small read
+### Merged-PR lists leave out commits
 
 The merged-PR list leaves out `commits`. With it, `gh pr list` asks GitHub for 100 authors of each of 100 commits of each of 100 PRs a page. That is 1,000,000 nodes, over GitHub's 500,000-node limit, so every read failed (#1779).
-Story S05 and `prs_14d_two_judges_pct` need the commit ids. They read them with one GraphQL search per repo (`PR_COMMITS_QUERY` in `tests/helpers.bash`): 10,100 nodes a page, the newest 100 commits of each PR.
-A listed PR that this search does not return makes S05 incomplete and the gauge unreadable. It is never judged with no commits.
+Story S05 and its gauges read the changed paths and comments from that list. A list of changed files that GitHub cut short counts as risky.
 
 ## What is sent
 
@@ -114,9 +113,9 @@ PostHog holds only those five sends (read on 2026-12-13). So the four weeks befo
 | S03 | one weekly report with history makes upkeep visible | `upkeep_baseline_weeks` | none | ≥ 8 weeks before the first rule (the M3 rule gate) | < 8 when a rule PR is ready: hold the rule |
 | S03 | | `upkeep_weeks_reported` (valid weeks only: dated, distinct, ended) | none | ≥ 12 complete weeks by M15 | < 1 at the end of week 1: build the report before any other M3 work |
 | S04 | most upkeep comes from our own rules, so changing the rules cuts net upkeep by 75% | `net_upkeep_pct_of_baseline` (one decimal, rounded down; the same windows as S04) | none | ≤ 25.0 | > 60 after 4 weeks of new rules: rules are not the cause, so re-plan |
-| S05 | linking each PR to a real issue and two judges stops work nobody asked for | `prs_merged_14d` (the cohort size) | 333 (P1) | ≥ 1 | < 1: no cohort, so neither S05 percentage can be read; find out why nothing merges |
-| S05 | | `prs_14d_closing_issue_pct` (the S05 cohort from the locked UTC activation time and its request rule) | 13 (P1) | ≥ 100 | < 50 two weeks after the rule: the rule is too costly, so simplify it; under 100 once #1670 is on: stop merging and fix the gate |
-| S05 | | `prs_14d_two_judges_pct` (the same cohort and its judge rule; none is unreadable) | 0 (P1) | ≥ 100 | < 50 two weeks after the rule: simplify it; under 100 once #1670 is on: stop merging and fix the gate |
+| S05 | one saved review per PR is a rule that can be followed, and it stops work nobody asked for | `prs_merged_14d` (the cohort size) | 333 (P1) | ≥ 1 | < 1: no cohort, so neither S05 percentage can be read; find out why nothing merges |
+| S05 | | `prs_14d_closing_issue_pct` (non-bot PRs since the locked activation time with a written task) | 13 (P1) | ≥ 100 | < 90 a week after the rule: run `ready` inside the merge script |
+| S05 | | `prs_14d_reviewed_pct` (the same PRs with the saved reviews; none is unreadable) | unreadable (new) | ≥ 100 | < 90 a week after the rule: move `record` into the merge script |
 | S06 | tasks in GitHub Issues with five fields are easier to act on and to measure | `tasks_md_files_in_tooling` | 0 (P1) | ≤ 0 | > 0: a `TASKS.md` came back, so remove it and find what wrote it |
 | S06 | | `open_task_issues` | 404 (P1) | ≤ 363 (10% under the baseline) | > 404 at 4 weekly reads in a row: filing outpaces doing, so add a WIP cap |
 | S06 | | `task_issues_missing_fields` | 10 (P1) | ≤ 0 | > 10: the filing gate lets incomplete issues in, so fix `tasks-md check-issue` first |

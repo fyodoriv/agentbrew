@@ -14,7 +14,7 @@ load helpers
 
 @test "S04 net upkeep (gross minus bot; revamp work counts) in the last 4 weeks is at most 25% of the baseline" { check_story S04; }
 
-@test "S05 every PR merged in 14 days closes an issue and has two distinct judges at 8+" { check_story S05; }
+@test "S05 every PR merged in 14 days has a written task, passing checks and a saved review" { check_story S05; }
 
 @test "S06 tooling tasks live only in GitHub Issues, with all five fields filled in" { check_story S06; }
 

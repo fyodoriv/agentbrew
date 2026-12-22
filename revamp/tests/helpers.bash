@@ -1737,116 +1737,48 @@ story_S04() {
         printf "net upkeep cut %d%% (last 4 weeks %g = self-made %g + revamp %g, baseline %g per 4 weeks); target 75%%", (b > 0 ? int((1 - n / b) * 100 + 0.5) : 0), n, s, r, b }')"; return; }
 }
 
-# The PR judge gate (owner, 2026-12-06): two different judges at 8+/10 in each of
-# the last two rounds, the last round on the merged head, and every check green.
-# The gate (#1670) posts one block per judge, as a PR comment by JUDGE_BOT:
-#   PR-JUDGE-VERDICT
-#   Judge: <name>
-#   Score: <n>/10
-#   Head: <commit sha the judge read>
-#   Round: <n>
-# Blocks typed in the PR body or by anyone else do not count. A gate block missing
-# a line, or with a score over 10, makes the PR red: it may hide a newer low score.
-# Both judged rounds must read the full merged head SHA. Only PRs merged on or after the
-# locked judge_gate_active date (rollout.tsv) count. Story S05 and the
-# prs_14d_two_judges_pct gauge both use these jq functions on gh pr list JSON,
-# with --arg bot "$JUDGE_BOT" --arg since <judge_gate_active>.
-JUDGE_BOT="${REVAMP_JUDGE_BOT:-github-actions}"
-PR_GATE_JQ='def field($k): (capture("(?m)^" + $k + ":[ \t]*(?<v>[^ \t\r\n]+)[ \t]*\r?$") | .v) // null;
-  def blocks: [(if (.url // "") != "" and .url == $bootstrap then .body else (.comments[]? | select((.author.login // "") == $bot) | .body) end) // "" | split("PR-JUDGE-VERDICT")[1:][]
-    | {j: field("Judge"), s: field("Score"), h: field("Head"), r: field("Round")}];
-  def valid: (.j // "" | test("^[A-Za-z0-9_.@-]+$")) and (.s // "" | test("^([0-9]|10)/10$"))
-    and (.h // "" | test("^[0-9a-f]{7,40}$")) and (.r // "" | test("^[0-9]+$"));
-  def verdicts: [blocks[] | select(valid) | {j: (.j | ascii_downcase), s: (.s | split("/")[0] | tonumber), h, r: (.r | tonumber)}];
-  def round_ok($v; $r): [$v[] | select(.r == $r)] | group_by(.j) | map(min_by(.s)) | length >= 2 and all(.s >= 8);
-  def in_cohort: (.mergedAt // "") >= $since;
-  def judge_problems: (.headRefOid // "") as $head | [(.commits // [])[] | .oid // ""] as $oids
-    | verdicts as $v | ($v | map(.r) | max) as $R | ([blocks[] | select(valid | not)] | length) as $bad
-    | if $R == null then "no complete PR-JUDGE-VERDICT block from the gate (Judge, Score n/10, Head, Round)"
-      else (if $bad == 0 then empty else "\($bad) incomplete PR-JUDGE-VERDICT blocks from the gate" end),
-           (if round_ok($v; $R) and round_ok($v; $R - 1) then empty else "the last two judge rounds do not each have two different judges at 8+/10" end),
-           (if ($head != "") and ([$v[] | select(.r >= $R - 1) | .h] | all(. == $head)) then empty else "a judge round did not read the merged head" end),
-           (if [$v[] | select(.r >= $R - 1) | .h] | all(. as $h | any($oids[]; startswith($h))) then empty else "a judged round read a commit that is not in this PR" end)
-      end;
-  def check_problems: (.statusCheckRollup // []) | map((.conclusion // .state // "") | ascii_upcase) as $c
-    | if length == 0 then "no check results"
-      elif ($c | all(. as $x | ["SUCCESS", "SKIPPED", "NEUTRAL"] | index($x)) | not) then "a check did not pass"
-      elif ($c | index("SUCCESS")) == null then "no check succeeded (all skipped or neutral)"
-      else empty end;'
-
-bootstrap_url() {
-  awk -F'\t' '$1 == "judge_gate_bootstrap" {n++; url=$2} END {if(n == 1) print url}' "$ROLLOUT"
+# The S05 review rule (owner, 2026-12-22): each PR merged after the locked
+# judge_gate_active time has a written task, passing checks and one saved review,
+# two when its paths are risky. revamp/pr-review.mjs holds the rule; story S05 and
+# the prs_14d_* gauges run its `check` over gh pr list JSON.
+judge_prs() { # repo; a merged-PR list on stdin -> [{number, bot, task, checks, review}]
+  REVAMP_APP_GH_OWNER="$APP_GH_OWNER" node "$REVAMP_DIR/pr-review.mjs" check "$1"
 }
-
-request_tasks() {
-  local repo="$1" page
-  shift
-  page="$("$@" issue list -R "$repo" --label tasks.md --state all --limit "$GH_LIMIT" --json number,comments)" || return 1
-  jq -ce --arg owner "$APP_GH_OWNER" --argjson limit "$GH_LIMIT" 'select(type == "array" and length < $limit)
-    | map({number, requests: [.comments[]? | select(.author.login == $owner) | .body | select(startswith("Requested: https://github.com/"))]})' <<<"$page"
-}
-
-REQUEST_JQ='def request_problems: ("Requested: https://github.com/" + $repo + "/pull/" + (.number|tostring)) as $request | [(.closingIssuesReferences // [])[] | select((.url // "") | startswith("https://github.com/" + $repo + "/issues/"))] as $same
-    | if ([(.labels // [])[] | .name] | index("critical-repair")) and ((.body // "") | test("(?m)^Critical:[ \t]*(security|data-loss)\\b"))
-      then empty
-      elif ($same | length) == 0 then "closes no issue in \($repo) that GitHub resolved"
-      elif any($same[]; .number as $n | any($tasks[]; .number == $n and any(.requests[]?; . == $request))) then empty
-      elif any($same[]; .number as $n | any($tasks[]; .number == $n)) then "no owner request for this PR"
-      else "its closing issue has no tasks.md label, so it is no owner request" end;'
 
 # gh lists at most GH_LIMIT items; a full page means some were not read.
 gh_list_full() { [ "$(jq 'length' <<<"$1")" -ge "$GH_LIMIT" ]; }
 
-# gh pr list --json commits also asks for 100 authors of each of 100 commits per PR.
-# A page of 100 PRs is then 1,000,000 nodes, over GitHub's 500,000-node limit, and
-# the read fails (#1779). So merged-PR lists leave commits out, and this query reads
-# only the commit ids: 100 + 100 x 100 = 10,100 nodes a page. last: 100 keeps the
-# newest commits of a PR, the ones the judge rounds read.
-MERGED_PR_FIELDS=number,url,body,labels,createdAt,mergedAt,closingIssuesReferences,comments,headRefOid,statusCheckRollup
-PR_COMMITS_QUERY='query($q: String!, $endCursor: String) {
-  search(query: $q, type: ISSUE, first: 100, after: $endCursor) {
-    pageInfo { hasNextPage endCursor }
-    nodes { ... on PullRequest { number commits(last: 100) { nodes { commit { oid } } } } }
-  }
-}'
-# repo since gh-command...; a merged-PR list of that repo on stdin. Prints the list
-# with commits: [{oid}] on each PR. A listed PR the query did not return fails the
-# read, so no PR is judged with an empty commit list.
-add_pr_commits() {
-  local repo="$1" since="$2" pages
-  shift 2
-  pages="$("$@" api graphql --paginate -f q="repo:$repo is:pr is:merged merged:>=$since" -f query="$PR_COMMITS_QUERY")" || return 1
-  { cat; printf '\n%s\n' "$pages"; } | jq -c -s '.[0] as $prs | .[1:] as $pages
-    | if ($prs | type) != "array" or ($pages | length) == 0 or any($pages[]; (.data.search.nodes | type) != "array")
-      then error("no commit ids read")
-      else ([$pages[].data.search.nodes[] | select(.number != null) | {key: (.number | tostring), value: [.commits.nodes[] | {oid: .commit.oid}]}] | from_entries) as $c
-        | $prs | map(. + {commits: ($c[.number | tostring] // error("no commit ids for #\(.number)"))}) end'
-}
+# No commits here: gh pr list --json commits asks for 100 authors of each of 100
+# commits per PR, over GitHub's 500,000-node limit, so the read fails (#1779).
+MERGED_PR_FIELDS=number,url,title,author,body,labels,createdAt,mergedAt,closingIssuesReferences,comments,headRefOid,files,changedFiles,statusCheckRollup
 
 story_S05() {
   need_cmd gh || return
-  local repo json tasks since active rows num probs total=0 bad=0 old=0
-  active="$(rollout_date judge_gate_active 2>&1)" || { incomplete "the judge gate is not on yet: $active"; return; }
+  need_cmd node || return
+  local repo json since active rows num probs total=0 bad=0 old=0 bots=0 days
+  active="$(rollout_date judge_gate_active 2>&1)" || { incomplete "the review rule is not on yet: $active"; return; }
   since="$(date -v-14d +%F)"
   for repo in "${GH_REPOS[@]}"; do
     json="$(gh pr list -R "$repo" --state merged --limit "$GH_LIMIT" --search "merged:>=$since" --json "$MERGED_PR_FIELDS" 2>&1)" \
       || { incomplete "gh could not list merged PRs in $repo: $(last_line "$json")"; return; }
     jq -e 'type == "array"' >/dev/null 2>&1 <<<"$json" || { incomplete "gh gave no PR list for $repo"; return; }
     ! gh_list_full "$json" || { incomplete "$repo has $GH_LIMIT or more merged PRs in 14 days; the rest were not read"; return; }
-    json="$(add_pr_commits "$repo" "$since" gh <<<"$json" 2>&1)" \
-      || { incomplete "gh could not read the commits of merged PRs in $repo: $(last_line "$json")"; return; }
-    tasks="$(request_tasks "$repo" gh)" || { incomplete "could not read the complete tasks.md issue list for $repo"; return; }
     old=$((old + $(jq --arg since "$active" '[.[] | select((.mergedAt // "") < $since)] | length' <<<"$json")))
-    rows="$(jq -r --arg bootstrap "$(bootstrap_url)" --arg bot "$JUDGE_BOT" --arg since "$active" --arg repo "$repo" --argjson tasks "$tasks" \
-      "$PR_GATE_JQ $REQUEST_JQ"' .[] | select(in_cohort) | [.number, ([judge_problems, request_problems, check_problems] | join("; "))] | @tsv' <<<"$json")" || { incomplete "could not evaluate the PR evidence for $repo"; return; }
+    rows="$(jq -c --arg since "$active" '[.[] | select((.mergedAt // "") >= $since)]' <<<"$json" | judge_prs "$repo" 2>&1)" \
+      || { incomplete "could not evaluate the PR evidence for $repo: $(last_line "$rows")"; return; }
+    rows="$(jq -r '.[] | [.number, (if .bot then "bot" else ([.task, .review, .checks] | map(values) | join("; ")) end)] | @tsv' <<<"$rows")" \
+      || { incomplete "could not evaluate the PR evidence for $repo"; return; }
     while IFS=$'\t' read -r num probs; do
       [ -n "$num" ] || continue
+      if [ "$probs" = bot ]; then echo "  $repo#$num: opened by a bot, not counted" >&2; bots=$((bots + 1)); continue; fi
       total=$((total + 1))
       [ -z "$probs" ] || { echo "  $repo#$num: $probs" >&2; bad=$((bad + 1)); }
     done <<<"$rows"
   done
-  [ "$total" -gt 0 ] || { incomplete "no PR merged since the judge gate went on ($active) in ${GH_REPOS[*]}; nothing to check ($old older PRs not counted)"; return; }
-  [ "$bad" -eq 0 ] || { red "$bad problems in $total PRs merged since the judge gate went on ($old older PRs not counted)"; return; }
+  [ "$bad" -eq 0 ] || { red "$bad of $total PRs merged since the review rule went on break it ($bots bot and $old older PRs not counted)"; return; }
+  [ "$total" -gt 0 ] || { incomplete "no PR merged since the review rule went on ($active) in ${GH_REPOS[*]}; nothing to check ($bots bot and $old older PRs not counted)"; return; }
+  days=$(( (${STORY_NOW:-$(date +%s)} - $(jq -n --arg t "$active" '$t | fromdate')) / 86400 ))
+  [ "$days" -ge 7 ] || { incomplete "the review rule has been on for $days days; S05 needs 7"; return; }
 }
 
 # Each line: "#N Field" for an issue whose field is missing or blank, with the

@@ -1,0 +1,153 @@
+import { spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { beforeEach, expect, it } from "vitest";
+
+const script = join(import.meta.dirname, "../../revamp/pr-review.mjs");
+const repo = "fyodoriv/agentbrew";
+const head = "a".repeat(40);
+let dir: string;
+
+const review = (id: string, over: { head?: string; author?: string; verdict?: string } = {}) => ({
+  author: { login: over.author ?? "fyodoriv" },
+  body: `PR-REVIEW v1\nHead: ${over.head ?? head}\nReviewer: model, fresh context\nReview id: ${id}\nVerdict: ${over.verdict ?? "approve"}\nRisk: normal\n\nNo findings.`,
+});
+
+function answer(over: Record<string, unknown> = {}, file = "pr") {
+  writeFileSync(
+    join(dir, file),
+    JSON.stringify({
+      number: 42,
+      title: "fix: thing",
+      author: { login: "fyodoriv", is_bot: false },
+      headRefOid: head,
+      closingIssuesReferences: [{ number: 7, url: `https://github.com/${repo}/issues/7` }],
+      comments: [review("one")],
+      files: [{ path: "src/status.ts" }],
+      changedFiles: 1,
+      statusCheckRollup: [{ conclusion: "SUCCESS" }],
+      ...over,
+    }),
+  );
+}
+
+function run(args: string[], input?: string) {
+  return spawnSync(process.execPath, [script, ...args], {
+    encoding: "utf8",
+    input,
+    env: { PATH: `${dir}:/usr/bin:/bin`, HOME: dir, OSS_READINESS_INTERNAL_PATTERN: "made-up-private-name" },
+  });
+}
+
+const ready = () => run(["ready", repo, "42"]);
+const risky = { files: [{ path: "hooks/checks/x.sh" }] };
+
+beforeEach(() => {
+  dir = mkdtempSync(join(homedir(), "review-fixture-"));
+  // `pr view` answers from "pr". When "moved" exists, the second read answers from it.
+  writeFileSync(
+    join(dir, "gh"),
+    `#!/bin/sh
+cd "$(dirname "$0")"
+case "$1 $2" in
+'pr view') if [ -e moved ] && [ -e seen ]; then cat moved; else cat pr; fi; : >seen ;;
+'pr comment') cat >comment; echo 'https://github.com/${repo}/pull/42#issuecomment-1' ;;
+*) exit 1 ;;
+esac
+`,
+  );
+  chmodSync(join(dir, "gh"), 0o755);
+  answer();
+});
+
+it("prints the merge head for a normal PR with one review", () => {
+  expect(ready()).toMatchObject({ status: 0, stdout: `${head}\n` });
+});
+
+it.each([
+  ["a review of an old head", { comments: [review("one", { head: "b".repeat(40) })] }, "no review of the merged head"],
+  ["a review by a stranger", { comments: [review("one", { author: "stranger" })] }, "no review of the merged head"],
+  ["a review that asks for changes", { comments: [review("one", { verdict: "changes" })] }, "does not approve"],
+  ["no issue", { closingIssuesReferences: [] }, "closes no issue"],
+  [
+    "an issue in another repo",
+    { closingIssuesReferences: [{ url: "https://github.com/x/y/issues/7" }] },
+    "closes no issue",
+  ],
+  ["a red check", { statusCheckRollup: [{ conclusion: "FAILURE" }] }, "a check did not pass"],
+  ["a pending check", { statusCheckRollup: [{ conclusion: "", status: "IN_PROGRESS" }] }, "a check did not pass"],
+  ["only skipped checks", { statusCheckRollup: [{ conclusion: "SKIPPED" }] }, "no check succeeded"],
+  ["a risky PR with one review", risky, "needs two reviews"],
+  ["two comments with the same id", { ...risky, comments: [review("one"), review("one")] }, "needs two reviews"],
+  ["a changed-file list cut short", { changedFiles: 101 }, "needs two reviews"],
+])("is not ready with %s", (_name, over, missing) => {
+  answer(over);
+  const result = ready();
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain(missing);
+});
+
+it("accepts a risky PR with two review ids, one from the bot account", () => {
+  answer({ ...risky, comments: [review("one"), review("two", { author: "github-actions" })] });
+  expect(ready().status).toBe(0);
+});
+
+it("lets a review id that asked for changes approve the same head later", () => {
+  answer({ comments: [review("one", { verdict: "changes" }), review("one")] });
+  expect(ready().status).toBe(0);
+});
+
+it("asks no written task of a merge train, and counts no bot PR", () => {
+  answer({ title: "chore: merge train 2026-12-22-a", closingIssuesReferences: [] });
+  expect(ready().status).toBe(0);
+  answer({ author: { is_bot: true }, closingIssuesReferences: [], comments: [] });
+  expect(ready().status).toBe(0);
+  const list = JSON.stringify([JSON.parse(readFileSync(join(dir, "pr"), "utf8"))]);
+  expect(JSON.parse(run(["check", repo], list).stdout)).toMatchObject([{ number: 42, bot: true }]);
+});
+
+it.each([
+  "hooks/dispatch.sh",
+  "src/core/secret-detector.ts",
+  "src/memory/backup.ts",
+  "src/clean.ts",
+  "src/source-skill-prune.ts",
+  "scripts/prune-merged-worktrees.sh",
+  "revamp/pr-review.mjs",
+])("needs two reviews for %s", (path) => {
+  answer({ files: [{ path }] });
+  expect(ready().stderr).toContain("needs two reviews");
+});
+
+function record(findings = "No findings.") {
+  writeFileSync(join(dir, "findings"), findings);
+  const args = ["record", repo, "42", "--head", head, "--verdict", "approve", "--reviewer", "model"];
+  return run([...args, "--findings", join(dir, "findings")]);
+}
+
+it("records a comment that `ready` then accepts", () => {
+  answer({ ...risky, comments: [] });
+  expect(record().status).toBe(0);
+  const body = readFileSync(join(dir, "comment"), "utf8");
+  expect(body).toContain(`PR-REVIEW v1\nHead: ${head}\nReviewer: model, fresh context\nReview id: `);
+  expect(body).toContain("Verdict: approve\nRisk: risky\n\nNo findings.");
+  expect(body).toContain("Written by an agent, not Fyodor");
+  answer({ ...risky, comments: [{ author: { login: "fyodoriv" }, body }, review("second")] });
+  expect(ready().status).toBe(0);
+});
+
+it("posts nothing when the head moved before or during the record", () => {
+  answer({ headRefOid: "c".repeat(40) });
+  expect(record().stderr).toContain("The head moved");
+  answer();
+  rmSync(join(dir, "seen"));
+  answer({ headRefOid: "c".repeat(40) }, "moved");
+  expect(record().stderr).toContain("The head moved");
+  expect(existsSync(join(dir, "comment"))).toBe(false);
+});
+
+it("posts nothing when the leak check matches", () => {
+  expect(record("It names made-up-private-name.").stderr).toContain("leak check matched");
+  expect(existsSync(join(dir, "comment"))).toBe(false);
+});

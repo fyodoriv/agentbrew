@@ -25,7 +25,7 @@ Main finding: no outside project replaces a whole tool. Most upkeep comes from o
 | S02 | see a good goal end with no skill or eval edit | in the last 4 weeks, no skill gets more than one eval-only commit in a week, and the goal retro record holds at least one successful goal from those 4 weeks with `skill_edits` 0. `finished` must be a real date inside the window, both ends included. With a March 4 cutoff in 2026, February 28 counts and February 30 must be rejected |
 | S03 | read one weekly upkeep report with 8 weeks of history | `upkeep-report --json` gives `first_rule_change`, equal to the date locked in `data/rollout.tsv`, and dated ISO weeks (`week`, Monday `start`, `complete: true`), with no duplicate, overlap or gap; the 8 complete weeks right before the first rule change (they end on or before it and start less than 9 weeks before it) are the baseline and the latest 4 complete weeks start on or after it and end less than 7 days ago (current); every count is a number, none negative, and self_made = gross - bot - revamp |
 | S04 | see net upkeep down 75% for real | S03 holds, and over the 4 current weeks gross minus bot (revamp and adoption work count as upkeep) is at most 25% of the 8 baseline weeks per 4 weeks |
-| S05 | know every merged PR answers a real request and passed two judges | every PR merged in the last 14 days, and on or after the `judge_gate_active` UTC timestamp locked in `data/rollout.tsv` (older PRs are reported, not counted), closes an issue in its own repo that GitHub itself resolved (`closingIssuesReferences`) with the `tasks.md` label and an issue comment from the configured owner whose entire text is `Requested: <full PR URL>`, or is a critical repair (label `critical-repair` and a `Critical: security` or `Critical: data-loss` line); PR comments by the gate bot hold `PR-JUDGE-VERDICT` blocks (`Judge`, `Score: n/10`, `Head`, `Round`; only the exact PR URL locked under `judge_gate_bootstrap` reads verdicts from its body, and an incomplete gate block is red) where each of the last two rounds has two different judges at 8+/10 on the merged head of this PR; and every check in its rollup passed, at least one with success. No eligible PR, or no locked date, is incomplete. A full page of results is incomplete |
+| S05 | know every merged PR has a written task, passing tests and a review | every PR merged in the last 14 days, and on or after the `judge_gate_active` UTC timestamp locked in `data/rollout.tsv` (older PRs are reported, not counted), passes [the review rule](#the-s05-review-rule). The first PR that breaks it is red and is named with the missing part. With no break it stays incomplete until 7 days after activation. No counted PR, no locked date or a full page of results is incomplete |
 | S06 | find every tooling task in GitHub Issues with its five fields filled | the four tooling repos track no `TASKS.md`, every open `tasks.md` issue has a non-blank Hypothesis, Measurement, Success, Pivot and Anchor (a full page is incomplete), and the GitHub filing path (`scripts/add-task.sh --dry-run`, plus `tasks-md check-issue` when installed) accepts a complete body and rejects each field left out or blank |
 | S07 | find my app tasks in GitHub Issues too, with none lost | comic-studio, sidequest and cashcast track no `TASKS.md`, declare `task_backend: github-issues`, call no npm tasks.md package, and the verified local record maps every open task (`- [ ] ` line) of the app's last `TASKS.md` (`src_rev` resolves to the first parent of the latest removal on first-parent history) to its own issue in the private app repository, whose title equals the task text and whose body has the five fields (owner answer Q3, 2026-12-07) |
 | S08 | install the first native tool with one brew command | `fyodoriv/tap/agentbrew-hook` is installed by Homebrew and the `agentbrew-hook` on PATH is that native executable |
@@ -47,26 +47,24 @@ Main finding: no outside project replaces a whole tool. Most upkeep comes from o
 | S24 | start a job search from careerbrew backed by career-ops | careerbrew's `config/career-ops.yaml` on GitHub `main` (read with `gh api`) pins career-ops to a full 40-character commit SHA (`commit:`, not a tag), and GitHub's compare API says that commit is identical to or ahead of `cd3a80d7`, the US-only location fix (decisions E1, E2). A gh or network failure is incomplete |
 | S25 | have one worker per host on plan tasks | careerbrew's `skills/careerbrew-work-plan/SKILL.md` on GitHub `main` names claude, codex and kimi and has a quota rule, and the receipt `~/.local/state/revamp/workers.tsv` (`date`, `host`, `task`, `state`) has, for each of claude, codex and kimi, a newest row (latest date; on the same date the later line) dated within 2 days whose state is `working` or `done` (decisions H1, H2). No receipt is red; an unreadable one, or one with another header, is incomplete |
 
-## Run the S05 judge gate
+## The S05 review rule
 
-The coordinator runs the watcher from a trusted checkout of main on a Mac signed in to Claude Code. Use Node 22+, Git, the GitHub CLI, and Claude Code with `--safe-mode` (tested with 2.1.336). Set `REVAMP_JUDGE_BOT` to a dedicated machine account. Authenticate `gh` as that account with read access to the repo and its issues, write access to PR comments, and write access to commit statuses. Set the same bot login when running S05 and its metrics.
+Owner decision, 22 December 2026: one review, two for risky changes. The owner writes nothing.
+
+1. The PR closes an issue in its own repo. A `chore: merge train ` PR needs none; each member PR is checked on its own.
+2. Every check passed, at least one with success.
+3. An agent that did not write the change saved a `PR-REVIEW v1` comment that approves the merged head. Only the owner's and the bot's comments count (`REVAMP_APP_GH_OWNER`, `REVAMP_REVIEW_BOT`).
+4. A PR that changes a path in [`data/risky-paths.tsv`](data/risky-paths.tsv) needs two such reviews with two review ids.
+
+Bot PRs are reported, not counted. A `changes` verdict blocks until the same review id approves that head.
+Record from a checkout of main, with the findings in a file; then check before the merge:
 
 ```sh
-node revamp/pr-judge.mjs watch OWNER/REPO
+node revamp/pr-review.mjs record OWNER/REPO NUMBER --head SHA --verdict approve --reviewer MODEL --findings FILE
+node revamp/pr-review.mjs ready OWNER/REPO NUMBER
 ```
 
-Keep one watcher running per repo. It checks open PRs targeting main every minute and fetches the commits into the local Git object store. Each judge reads the diff and the linked task issue in a fresh, tool-free Sonnet session. A labelled critical repair can supply its request in the PR body. A score below 8 ends the run. Empty or binary diffs and review inputs above 400,000 bytes fail closed. Split oversized changes before retrying. A new head starts both rounds again. The comment records each score, head and round. The terminal shows the judges' reasons.
-
-At activation, the coordinator creates the checked-in [agentbrew branch ruleset](data/pr-judge-ruleset.json) once with an admin account:
-
-```sh
-gh api --method POST repos/fyodoriv/agentbrew/rulesets --input revamp/data/pr-judge-ruleset.json
-gh api repos/fyodoriv/agentbrew/rules/branches/main --jq '.[] | select(.type=="required_status_checks") | .parameters.required_status_checks[].context'
-```
-
-The ruleset requires a pull request, **Sonnet PR judges**, and agentbrew's hosted checks. Record the activation date in `data/rollout.tsv`. While the watcher is offline a new head waits for its required status. Before merging, the coordinator runs `node revamp/pr-judge.mjs ready OWNER/REPO NUMBER`. This read-only check verifies the bot, request, head and CI results. Use the printed SHA as the merge precondition (`--match-head-commit`).
-
-To retry a PR after fixing a runner error or correcting its issue link, run `node revamp/pr-judge.mjs run OWNER/REPO NUMBER`. For the gate's own PR, R2 uses `node revamp/pr-judge.mjs bootstrap OWNER/REPO NUMBER`. It prints the verdict blocks for the PR body and leaves publishing to the coordinator or worker. Run it again if the head changes.
+`ready` prints the SHA for `gh pr merge --match-head-commit`, or the missing part.
 
 ## S10 hook ownership
 
@@ -271,7 +269,8 @@ Small checked-in files in `data/`. A check that needs an empty file reports inco
 | `data/task-migration.tsv` | `app`, `count`, `sha256` only. Keep titles and issue numbers on the owner’s machine. | M9 migration (#1674) |
 | `data/agent-matrix.tsv` | `env`, `result`, `date`, `revision`, `evidence`: one row per check, appended in order | the agent who runs the S22 check (`bash revamp/agent-check.sh`), before each M8 batch (#1673) |
 | `data/agent-tools.txt` | the tools every agent must run for S22, one per line | the agent who runs the S22 check, when a tool is adopted or dropped (#1680). `bash scripts/agent-guard-check.sh` prints the `guard-hooks` lines (#1702) |
-| `data/rollout.tsv` | `change`, `date`: the locked `first_rule_change` and `judge_gate_active` dates (`-` until set) | the owner, in its own PR: `first_rule_change` before the first M3 rule PR (S03, S04 and S21 stay red while it is `-`, is not a real calendar day such as `2026-02-30`, or differs from the report, #1684); `judge_gate_active` records the bootstrap merge time in YYYY-MM-DDTHH:MM:SSZ format. Add `judge_gate_bootstrap` with the exact merged #1670 PR URL in the same lock (S05 is incomplete until then, #1682) |
+| `data/risky-paths.tsv` | `repo` (`*` for every repo), `path_regex` (a JavaScript regular expression on a changed path), `why`: the paths that need two S05 reviews | the agent who adds such code, in the same PR |
+| `data/rollout.tsv` | `change`, `date`: the locked `first_rule_change` and `judge_gate_active` dates (`-` until set) | the owner, in its own PR: `first_rule_change` before the first M3 rule PR (S03, S04 and S21 stay red while it is `-`, is not a real calendar day such as `2026-02-30`, or differs from the report, #1684); `judge_gate_active` records when the S05 review rule turned on, in YYYY-MM-DDTHH:MM:SSZ format (S05 is incomplete until 7 days after it) |
 | `data/prestart.tsv` | `id`, `kind` (submission, task, decision, gate, rule, question), `what`, `owner`, `task`, `status`, `blocks` (milestones), `day1`: every pre-start blocker, rule that starts now, and question not checked yet. Submission rows hold upstream submission while other work can start. Each milestone displays its own waits and exit criteria. M2 closes on research review. M10 and M13 close on the D7 and D8 pilot outcomes. R1 gates stream 0 (prep, M1); R4 gates each implementation stream, re-judged when its entry tasks close | the coordinating session, when a blocker, rule or question is added or closed (#1681, #1715) |
 | `~/.local/state/revamp/workers.tsv` | `date`, `host`, `task`, `state` (`working`, `done`, `blocked`, `stopped`): one row per worker event, appended in order (S25) | the coordinating session, each time `/work plan` starts, checks or stops a worker |
 | `data/streams.tsv` | `stream`, `name`, `milestones`, `entry` (prestart ids), `stories` | the coordinating session; `dashboard_prestart.py` refuses a repeated `data/prestart.tsv` id, a blocker missing from its stream, an entry that blocks none of the stream's milestones, any row without owner, task, status or day-1 effect, an unset rollout date missing from either the start or decision register, a missing upstream report question, a METRICS.md "Not measured yet" issue with no row, and a story in 0 or 2 streams. A closed task id closes the rule or question that points at it (#1681, #1715) |

@@ -24,6 +24,19 @@
 #   owner_minutes  the owner's own time on tooling, from bin/owner-time (#2059);
 #                null when this Mac has no saved number for the week
 #   owner_minutes_source  "measured" (app time) or "estimate" (typed prompts)
+#   sync_engine  (per week, and in the top-level summary) the sync-engine slice of
+#                the owner-time question in #1631: upkeep commits (not by a bot)
+#                that touch agentbrew's sync-engine paths, the owner minutes the
+#                receipt holds for those files, and the minutes spent reading apm
+#                releases. Paths: REVAMP_SYNC_ENGINE_PATHS (default src/sync).
+#                The receipt is REVAMP_SYNC_ENGINE_TIME (tab-separated, header
+#                date<TAB>kind<TAB>minutes, kind sync_engine or apm_watch). A tool
+#                writes it; nobody types it. No tool measures these minutes yet,
+#                so the values stay empty and the verdict stays incomplete until
+#                one does. A week with no row is null, not 0; a real zero is a row
+#                with 0 minutes. The summary's verdict is success when the mean of
+#                the latest 8 weeks is under 15 min, pivot when it is over 45, else
+#                hold; incomplete until 8 weeks since the first rule change have it.
 # Owner-requested jobs and billed runner minutes have no data
 # source yet. The report names them under "gaps" and leaves them out, never as 0.
 # Owner jobs: agents file and label issues with the owner's token, so no author,
@@ -47,7 +60,7 @@ while [ $# -gt 0 ]; do
     --json) json=1 ;;
     --ci) ci=1 ;;
     --weeks) weeks="${2:-}"; shift ;;
-    -h | --help) sed -n '4,38p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '4,51p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "upkeep-report: unknown argument $1" >&2; exit 64 ;;
   esac
   shift
@@ -80,11 +93,13 @@ read -r first last < <(jq -rn --arg today "$TODAY" --arg cut "$cutoff" --argjson
 # count 0. An unlisted repo is covered only from the first Monday on or after its
 # oldest commit; the report starts at the first week every repo covers.
 UPKEEP_HISTORY="${REVAMP_UPKEEP_HISTORY:-$HOME_DIR/.local/state/revamp/upkeep-history.tsv}"
-upkeep_lines() { # repo-name git-dir ref before-day(or empty)
-  local log
-  log="$(TZ=UTC git -C "$2" log "$3" --since="${first}T00:00:00Z" --date=format-local:%F \
-    --format='%cd%x1f%an%x1f%ae%x1f%s' 2>/dev/null)" || fail "cannot read the git log of $2 at $3"
-  awk -F'\037' -v repo="$1" -v before="$4" '
+upkeep_lines() { # repo-name git-dir ref before-day(or empty) [pathspec...]
+  local log name="$1" dir="$2" ref="$3" before="$4"
+  shift 4
+  local paths=(); [ $# -eq 0 ] || paths=(-- "$@")
+  log="$(TZ=UTC git -C "$dir" log "$ref" --since="${first}T00:00:00Z" --date=format-local:%F \
+    --format='%cd%x1f%an%x1f%ae%x1f%s' "${paths[@]+"${paths[@]}"}" 2>/dev/null)" || fail "cannot read the git log of $dir at $ref"
+  awk -F'\037' -v repo="$name" -v before="$before" '
     (before == "" || $1 < before) && match($4, /^(fix|chore)(\([^)]*\))?!?:/) {
       scope = ""; if (substr($4, 1, RLENGTH) ~ /\(/) { scope = substr($4, 1, RLENGTH); sub(/^[a-z]+\(/, "", scope); sub(/\).*/, "", scope) }
       if (($2 $3) ~ /\[bot\]/) c = "bot"
@@ -100,6 +115,11 @@ if [ -e "$UPKEEP_HISTORY" ]; then
   [ "$(head -1 "$UPKEEP_HISTORY" 2>/dev/null)" = $'repo\tgit_dir\tref' ] \
     || fail "$UPKEEP_HISTORY needs the header repo<TAB>git_dir<TAB>ref"
 fi
+# The sync-engine slice (#1631): the same upkeep commits, limited to agentbrew's
+# sync-engine paths. Kept apart from $commits so gross never counts a commit twice.
+read -r -a SYNC_PATHS <<<"${REVAMP_SYNC_ENGINE_PATHS:-src/sync}"
+SYNC_REPO="$(basename "$AGENTBREW")"
+sync_commits=""
 commits=""
 for r in "${TOOL_REPOS[@]}"; do
   name="$(basename "$r")"
@@ -107,6 +127,7 @@ for r in "${TOOL_REPOS[@]}"; do
   root="$(root_day "$r" "$GIT_REF")"
   [ -n "$root" ] || fail "cannot read the git log of $r at $GIT_REF"
   commits+="$(upkeep_lines "$name" "$r" "$GIT_REF" "")"$'\n'
+  [ "$name" != "$SYNC_REPO" ] || sync_commits+="$(upkeep_lines "$name" "$r" "$GIT_REF" "" "${SYNC_PATHS[@]}")"$'\n'
   kind=root
   if [ -e "$UPKEEP_HISTORY" ]; then
     while IFS=$'\t' read -r hr hd href; do
@@ -115,6 +136,7 @@ for r in "${TOOL_REPOS[@]}"; do
       old="$(root_day "$hd" "$href")"
       [ -n "$old" ] || fail "cannot read the history of $name in $hd at $href"
       commits+="$(upkeep_lines "$name" "$hd" "$href" "$root")"$'\n'
+      [ "$name" != "$SYNC_REPO" ] || sync_commits+="$(upkeep_lines "$name" "$hd" "$href" "$root" "${SYNC_PATHS[@]}")"$'\n'
       [[ "$old" < "$root" ]] && root_hist="$old" || root_hist="$root"
       root="$root_hist" kind=genesis
     done < <(tail -n +2 "$UPKEEP_HISTORY")
@@ -158,6 +180,22 @@ if [ "$ci" = 1 ]; then
   done
 fi
 
+# Minutes spent on the sync engine (#1631), one line per receipt row: date, kind,
+# minutes. kind sync_engine is owner time on the sync-engine files; apm_watch is
+# time spent reading apm releases. No receipt is no data (null), not 0 minutes.
+SYNC_TIME="${REVAMP_SYNC_ENGINE_TIME:-$HOME_DIR/.local/state/revamp/sync-engine-time.tsv}"
+sync_time='[]'
+if [ -e "$SYNC_TIME" ]; then
+  [ "$(head -1 "$SYNC_TIME" 2>/dev/null)" = $'date\tkind\tminutes' ] \
+    || fail "$SYNC_TIME needs the header date<TAB>kind<TAB>minutes"
+  sync_time="$(tail -n +2 "$SYNC_TIME" | jq -Rsc '
+    def day: strptime("%Y-%m-%d") | mktime;
+    [split("\n")[] | select(length > 0) | split("\t")
+      | if length == 3 and (.[0] | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")) and ((.[0] | try (day | strftime("%Y-%m-%d")) catch "") == .[0])
+           and (.[1] | IN("sync_engine", "apm_watch")) and (.[2] | test("^[0-9]+(\\.[0-9]+)?$"))
+        then {day: .[0], kind: .[1], min: (.[2] | tonumber)} else error("bad row") end]' 2>/dev/null)" \
+    || fail "$SYNC_TIME has a row that is not a real date, a kind (sync_engine or apm_watch) and a number of minutes"
+fi
 # Weekly owner minutes from the rows `owner-time snapshot` saved. A store that
 # cannot be read is no data (null and a named gap), never 0.
 owner="$("$here/bin/owner-time" weeks --json 2>/dev/null)" || owner='[]'
@@ -166,9 +204,13 @@ tmp="$(mktemp -d "${TMPDIR:-/tmp}/upkeep-report.XXXXXX")" || fail "cannot make a
 trap 'rm -rf "$tmp"' EXIT
 printf '%s\n' "$agent" >"$tmp/agent.json"
 printf '%s\n' "$runs" >"$tmp/runs.json"
+printf '%s\n' "$sync_time" >"$tmp/sync-time.json"
+printf '%s' "$sync_commits" >"$tmp/sync-commits.tsv"
 printf '%s\n' "$owner" >"$tmp/owner.json"
 report="$(jq -Rn --arg first "$first" --arg last "$last" --arg cut "$cutoff" --arg today "$TODAY" \
-  --argjson repos "$repos_json" --slurpfile agentf "$tmp/agent.json" --slurpfile runsf "$tmp/runs.json" --slurpfile ownerf "$tmp/owner.json" --argjson ci "$ci" '
+  --argjson repos "$repos_json" --slurpfile agentf "$tmp/agent.json" --slurpfile runsf "$tmp/runs.json" --slurpfile ownerf "$tmp/owner.json" --argjson ci "$ci" \
+  --slurpfile stf "$tmp/sync-time.json" --rawfile synccommits "$tmp/sync-commits.tsv" \
+  --argjson syncpaths "$(printf '%s\n' "${SYNC_PATHS[@]}" | jq -R . | jq -sc .)" '
   def day: strptime("%Y-%m-%d") | mktime;
   def monday: . - (((strftime("%u") | tonumber) - 1) * 86400);
   def iso: strftime("%Y-%m-%d");
@@ -186,6 +228,9 @@ report="$(jq -Rn --arg first "$first" --arg last "$last" --arg cut "$cutoff" --a
   | ($agent.rows | map(. + {start: (.day | wk)})) as $ag
   | $agent.since as $agent_from
   | ($runs | map(. + {start: (.day | wk)})) as $ru
+  | ($stf[0] | map(. + {start: (.day | wk)})) as $st
+  # Sync-engine upkeep commits, without bot commits (a bot costs the owner no time).
+  | ([$synccommits | split("\n")[] | select(length > 0) | split("\t") | select(.[2] | IN("self", "revamp")) | {start: (.[1] | wk)}]) as $sc
   | def counts($rows):
       ($rows | map(.c)) as $c
       | ([$c[] | select(. == "bot")] | length) as $bot
@@ -194,6 +239,9 @@ report="$(jq -Rn --arg first "$first" --arg last "$last" --arg cut "$cutoff" --a
     def hours($rows; $start):
       if $agent_from == null or $start < $agent_from then null
       else ([$rows[].ms] | add // 0) / 3600000 | r1 end;
+    def sync_min($kind; $start):
+      [$st[] | select(.kind == $kind and .start == $start) | .min]
+      | if length == 0 then null else add end;
     def minutes($rows): if $ci == 1 then ([$rows[].min] | add // 0) | round else null end;
     [range(([($first | day), ($covered | day)] | max); ($last | day) + 1; 604800) | iso] as $starts
   | {first_rule_change: (if $cut == "" then null else $cut end),
@@ -202,6 +250,8 @@ report="$(jq -Rn --arg first "$first" --arg last "$last" --arg cut "$cutoff" --a
      gaps: [{column: "owner_jobs", reason: "agents file and label issues with the owner token, so only the triaged and owner-ask labels can mark owner jobs; they wait for #1633"},
             {column: "ci_runner_minutes", reason: "public repos bill no standard runner minutes, and the billing API needs the user token scope; ci_wall_minutes is the cost proxy (#2060)"}]
            + (if $ci == 1 then [] else [{column: "ci_wall_minutes", reason: "not read; run with --ci"}] end)
+           + (if ($st | map(select(.kind == "sync_engine")) | length) > 0 then []
+              else [{column: "sync_engine_owner_minutes", reason: "no sync_engine rows in the sync-engine time receipt; owner minutes per file wait for #2059, so the verdict stays incomplete (#1631)"}] end)
            + (if $covered > $first then [{column: "weeks", reason: "no full history before \($covered): "
                + ([$roots[] | select(.from > $first) | "\(.repo) starts \(.root)"] | join(", "))
                + "; list older history in the upkeep history file"}] else [] end),
@@ -213,6 +263,8 @@ report="$(jq -Rn --arg first "$first" --arg last "$last" --arg cut "$cutoff" --a
          + counts($wc)
          + {owner_minutes: $owner[$s].owner_minutes, owner_minutes_source: $owner[$s].owner_minutes_source,
             agent_hours: hours($wa; $s), ci_wall_minutes: minutes($wr),
+            sync_engine: {upkeep_commits: ([$sc[] | select(.start == $s)] | length),
+                          owner_minutes: sync_min("sync_engine"; $s), apm_watch_minutes: sync_min("apm_watch"; $s)},
             repos: ([$repos[] as $r | {key: $r, value: (counts([$wc[] | select(.repo == $r)])
               + {agent_hours: hours([$wa[] | select(.repo == $r)]; $s), ci_wall_minutes: minutes([$wr[] | select(.repo == $r)])})}] | from_entries)}]}
   # owner_minutes is a gap until every week from the first of the 4 S21 baseline
@@ -228,7 +280,22 @@ report="$(jq -Rn --arg first "$first" --arg last "$last" --arg cut "$cutoff" --a
     (if $cut == "" then null else
        ($cut | day) as $c | [.weeks[] | select((.start | day) + 604800 <= $c and (.start | day) + 9 * 604800 > $c)] | .[-8:]
        | window(.) as $b | $b + {self_made_per_4w: ($b.self_made | per4w($b)), net_per_4w: ($b.net | per4w($b))} end) as $baseline
-  | . + {baseline: $baseline, last_4w: window(.weeks[-4:])}' <<<"$commits")" || fail "cannot build the report"
+  | def sync_summary:
+      (.weeks[-8:]) as $w
+      | (if $cut == "" then false else ($w | length) == 8 and all($w[]; (.start | day) >= ($cut | day)) end) as $window
+      | ([$w[].sync_engine.owner_minutes]) as $own
+      | ([$w[].sync_engine.apm_watch_minutes]) as $apm
+      | (if $window and all($own[]; . != null) then ($own | add / 8 | r1) else null end) as $mean
+      | {paths: $syncpaths, weeks: 8, success_under: 15, pivot_over: 45,
+         owner_minutes_mean: $mean,
+         apm_watch_minutes_mean: (if $window and all($apm[]; . != null) then ($apm | add / 8 | r1) else null end),
+         upkeep_commits_8w: ([$w[].sync_engine.upkeep_commits] | add // 0),
+         verdict: (if $mean == null then "incomplete" elif $mean < 15 then "success" elif $mean > 45 then "pivot" else "hold" end),
+         reason: (if $mean != null then null
+                  elif $window then "owner minutes on sync-engine files are missing for the week(s) from "
+                    + ([$w[] | select(.sync_engine.owner_minutes == null) | .start] | join(", "))
+                  else "the latest 8 complete weeks do not all start on or after the first rule change" end)};
+    . + {baseline: $baseline, last_4w: window(.weeks[-4:]), sync_engine: sync_summary}' <<<"$commits")" || fail "cannot build the report"
 
 if [ "$json" = 1 ]; then
   printf '%s\n' "$report"
@@ -237,11 +304,12 @@ fi
 
 jq -r '"Upkeep report for \(.repos | join(", ")) on \(.today). First rule change: \(.first_rule_change // "not locked")\n"' <<<"$report"
 jq -r 'def cell: if . == null then "-" else tostring end;
-  (["week", "start", "gross", "bot", "revamp", "self_made", "agent_h", "ci_wall_min", "owner_min"] | @tsv),
-  (.weeks[] | [.week, .start, .gross, .bot, .revamp, .self_made, (.agent_hours | cell), (.ci_wall_minutes | cell), (.owner_minutes | cell)] | @tsv)' <<<"$report" \
+  (["week", "start", "gross", "bot", "revamp", "self_made", "agent_h", "ci_wall_min", "owner_min", "sync_commits"] | @tsv),
+  (.weeks[] | [.week, .start, .gross, .bot, .revamp, .self_made, (.agent_hours | cell), (.ci_wall_minutes | cell), (.owner_minutes | cell), .sync_engine.upkeep_commits] | @tsv)' <<<"$report" \
   | column -t -s $'\t'
 jq -r '"",
   (if .baseline == null then "Baseline: none until data/rollout.tsv locks first_rule_change."
    else "Baseline (\(.baseline.weeks) weeks before the first rule change): self-made \(.baseline.self_made_per_4w) and net \(.baseline.net_per_4w) per 4 weeks." end),
   "Last 4 weeks: self-made \(.last_4w.self_made), revamp \(.last_4w.revamp), bot \(.last_4w.bot), net \(.last_4w.net) (gross minus bot).",
+  "Sync engine (#1631), latest \(.sync_engine.weeks) weeks: \(.sync_engine.verdict)\(if .sync_engine.reason then " (\(.sync_engine.reason))" else "" end); owner minutes a week \(.sync_engine.owner_minutes_mean // "-") (success under \(.sync_engine.success_under), pivot over \(.sync_engine.pivot_over)), apm release reading \(.sync_engine.apm_watch_minutes_mean // "-"), upkeep commits \(.sync_engine.upkeep_commits_8w).",
   "Gaps: \(.gaps | map("\(.column): \(.reason)") | join("; "))."' <<<"$report"

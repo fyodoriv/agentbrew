@@ -1,13 +1,16 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { arch, cpus, platform, totalmem } from "node:os";
+import { join } from "node:path";
 import chalk from "chalk";
-import { runLaunchctl } from "../core/launchctl.js";
+import { probeLaunchctl, runLaunchctl } from "../core/launchctl.js";
 import { logSkipped } from "../core/logger.js";
 import { readOpencodeMajor } from "../core/opencode-version.js";
+import { BACKUPS_DIR } from "../paths.js";
 import { buildLaunchAgentPath, LAUNCHAGENT_LANG } from "../sync/scheduler-paths.js";
 import { expandHome } from "../utils.js";
-import { readMcpJson, writeMcpJson } from "./mcp.js";
+import { readMcpJsonStrict, writeMcpJson } from "./mcp.js";
+import { AGENTBREW_OLLAMA_LABEL, deferToOllamaApp, ollamaAppOwnsStartup } from "./ollama-app-owner.js";
 
 const OPENCODE_CONFIG = "~/.config/opencode/opencode.json";
 const OPENCODE_SKILLS_DIR = "~/.config/opencode/skills";
@@ -507,9 +510,7 @@ function detectOpencodeMajor(): 1 | 2 {
  *  Exported for the source-driven config-write harness. */
 export function writeOpencodeProviderConfig(model: string, contextTokens = 40960): void {
   const configPath = expandHome(OPENCODE_CONFIG);
-  mkdirSync(expandHome("~/.config/opencode"), { recursive: true });
-
-  const config = readMcpJson(configPath) as Record<string, unknown>;
+  const config = readMcpJsonStrict(configPath);
   writeMcpJson(configPath, buildOpencodeProviderConfig(config, model, detectOpencodeMajor(), contextTokens));
 }
 
@@ -613,7 +614,9 @@ function ensureDirectories(): void {
  * and writes the OpenCode config.
  *
  * On Apple Silicon Macs:
- * - Installs a launchd agent that runs Ollama at Interactive QoS (nice -10)
+ * - Defers to the Ollama app when its login item (com.ollama.ollama) owns
+ *   startup, and retires an old agentbrew launcher after a verified backup
+ * - Otherwise installs a launchd agent that runs Ollama at Interactive QoS (nice -10)
  * - Enables OLLAMA_FLASH_ATTENTION for Metal-accelerated inference
  * - Sets OLLAMA_KEEP_ALIVE=-1 so the model stays hot in unified memory
  * - Tunes OLLAMA_NUM_CTX based on available memory headroom
@@ -651,6 +654,36 @@ export async function bootstrapOpencode(options?: { model?: string; dryRun?: boo
 
   console.log(chalk.bold("\n── Setup ───────────────────────────────────\n"));
 
+  const appOwnsStartup =
+    profile.isAppleSilicon &&
+    profile.os === "darwin" &&
+    ollamaAppOwnsStartup(probeLaunchctl(["list"], 5_000)?.stdout ?? "");
+  // Retire our old launcher before the readiness check: it competes with the app.
+  if (appOwnsStartup) {
+    // The app's login item serves port 11434; a second launcher only fails.
+    deferToOllamaApp({
+      dryRun,
+      plistPath: expandHome(`~/Library/LaunchAgents/${AGENTBREW_OLLAMA_LABEL}.plist`),
+      backupDir: join(expandHome(BACKUPS_DIR), "launchagents"),
+      unload: (plist) => {
+        try {
+          runLaunchctl(["unload", plist], { stdio: "pipe", timeout: 5_000 });
+        } catch (e) {
+          logSkipped("opencode-bootstrap/unloadRetiredLauncher", e);
+        }
+      },
+      load: (plist) => {
+        try {
+          runLaunchctl(["load", plist], { stdio: "pipe", timeout: 5_000 });
+        } catch (e) {
+          logSkipped("opencode-bootstrap/restoreLauncher", e);
+        }
+      },
+      isRunning: isOllamaRunning,
+      sleep: () => execFileSync("sleep", ["1"], { stdio: "pipe" }),
+    });
+  }
+
   let ollamaReadiness = profile.os === "darwin" ? checkLocalOllamaReadiness() : "available";
   if (ollamaReadiness === "invalid") return;
 
@@ -669,7 +702,7 @@ export async function bootstrapOpencode(options?: { model?: string; dryRun?: boo
   // ── 3. Configure + start Ollama with optimal settings ───────────────────
   if (ollamaReadiness === "reuse") {
     console.log(chalk.green(`  ✓ Reusing the existing Ollama endpoint at ${OLLAMA_URL}`));
-  } else if (profile.isAppleSilicon && profile.os === "darwin") {
+  } else if (!appOwnsStartup && profile.isAppleSilicon && profile.os === "darwin") {
     const ollamaEnv = computeOllamaEnv(profile);
 
     if (dryRun) {

@@ -87,6 +87,13 @@ assert_exit_code "echoed gh pr mention passes" 0 "$(cp_exit "echo 'gh pr create 
 assert_exit_code "python string gh pr mention passes" 0 "$(cp_exit "python3 -c \"s = 'gh pr create $CP_ARGS'\"")"
 assert_exit_code "cd && GH_HOST=... gh pr create still blocks" 2 "$(cp_exit "cd x && GH_HOST=github.com gh pr create $CP_ARGS")"
 
+assert_exit_code "script heredoc is data" 0 "$(cp_exit $'cat > release.sh <<\'EOF\'\ngh pr create --body "## Related PRs"\nEOF')"
+assert_exit_code "stdin PR example is data" 0 "$(cp_exit $'gh pr create --body-file - <<\'EOF\'\n## Summary\nFix the retry loop because requests time out.\ngh pr create --body "## Related PRs"\nEOF')"
+
+source "$(dirname "$SCRIPT")/../lib/gh-pr-body-forms.test.sh"
+body_forms check_body_hook '## Related PRs
+Why.'
+
 if [ "$FAIL" -eq 0 ]; then
   echo "gh-pr-body-related-prs-not-first.sh: $PASS passed, $FAIL failed"
   exit 0

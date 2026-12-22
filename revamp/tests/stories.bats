@@ -14,17 +14,17 @@ load helpers
 
 @test "S04 net upkeep (gross minus bot; revamp work counts) in the last 4 weeks is at most 25% of the baseline" { check_story S04; }
 
-@test "S05 every PR merged in 14 days closes an issue and has two distinct judges at 8+" { check_story S05; }
+@test "S05 every PR merged in 14 days has a written task, passing checks and a saved review" { check_story S05; }
 
 @test "S06 tooling tasks live only in GitHub Issues, with all five fields filled in" { check_story S06; }
 
-@test "S07 app tasks moved to GitHub Issues, none lost, no npm tasks.md" { check_story S07; }
+@test "S07 app tasks moved to GitHub Issues, private rows match public digests, none lost, no npm tasks.md" { check_story S07; }
 
 @test "S08 brew installs the first native tool, agentbrew-hook" { check_story S08; }
 
 @test "S09 old npm packages are deprecated with a message that names brew" { check_story S09; }
 
-@test "S10 every Claude hook runs agentbrew-hook, median under 10 ms" { check_story S10; }
+@test "S10 every eligible Claude hook runs agentbrew-hook, median under 10 ms" { check_story S10; }
 
 @test "S11 every Claude skill reaches Codex, OpenCode and ~/.agents; aider reads AGENTS.md" { check_story S11; }
 

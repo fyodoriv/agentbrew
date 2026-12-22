@@ -13,11 +13,19 @@ import { errorMessage } from "./core/errors.js";
 import { logSkipped } from "./core/logger.js";
 import { MCP_INTERSECTION_AGENTS } from "./core/mcp-agent-map.js";
 import { detectSecretsInServers } from "./core/secret-detector.js";
+import { explainGlobalInstructionsSize, type InstructionsOwnerKind } from "./global-instructions-size.js";
 import { getAdapter } from "./mcp/adapters.js";
 import { sweepCatalogPins } from "./mcp/catalog-pin-sweep.js";
 import { sweepPlaywrightIsolated } from "./mcp/playwright-isolated-sweep.js";
 import { sweepMcpConfigs } from "./mcp/resilient-sweep.js";
 import { COMMANDS_DIR, SHARED_RULES_PATH } from "./paths.js";
+import {
+  lintRuleConflicts,
+  REPO_GUIDE_BYTE_BUDGET,
+  type RuleSource,
+  readRuleSource,
+  unmanagedText,
+} from "./rules-conflict-lint.js";
 import {
   DEPLOYED_RULES_FILE_CHAR_BUDGET,
   findSharedRulesBloat,
@@ -35,7 +43,11 @@ import {
   estimateTokens,
   measureSections,
 } from "./sync/instructions-content.js";
-import { getInstructionsSourcePath } from "./sync/instructions-sync.js";
+import {
+  getCanonicalInstructionsPath,
+  getInstructionsSourcePath,
+  inspectInstructionsPath,
+} from "./sync/instructions-sync.js";
 import { getRulesFileTargets } from "./sync/rules-sync.js";
 import { getSkillSources } from "./sync/skills-sync.js";
 import { AGENT_DEFINITIONS } from "./types.js";
@@ -57,6 +69,7 @@ const AGENTFILE_KNOWN_KEYS = new Set([
   "defaultModel",
   "defaultEffort",
   "modelOverrides",
+  "aiderReadSkills",
   "task_backend",
   "repo",
   "project",
@@ -106,9 +119,36 @@ function lintAgentsMd(): { errors: number } {
   return { errors: 1 };
 }
 
+const OWNER_LABELS: Readonly<Record<InstructionsOwnerKind, string>> = {
+  "shared-rules": "shared rules",
+  template: "agentbrew template",
+  "user-text": "your text outside the agentbrew markers",
+};
+
+/** Print which file owns each part of an oversized rules file and its largest sections. */
+function printGlobalInstructionsOwners(content: string, targetPath: string): void {
+  const { parts, sections } = explainGlobalInstructionsSize(content, {
+    "shared-rules": expandHome(SHARED_RULES_PATH),
+    template: getInstructionsSourcePath(),
+    "user-text": targetPath,
+  });
+  console.error("      Owners (edit the owner file, then run `agentbrew sync`):");
+  for (const part of parts) {
+    console.error(`        ${String(part.bytes).padStart(6)} bytes  ${OWNER_LABELS[part.owner]}: ${part.path}`);
+  }
+  if (sections.length === 0) return;
+  console.error("      Largest sections (move these into on-demand skills first):");
+  for (const section of sections) {
+    console.error(
+      `        ${String(section.bytes).padStart(6)} bytes  ## ${section.heading} (${OWNER_LABELS[section.owner]})`,
+    );
+  }
+}
+
 function lintGlobalInstructionBytes(): number {
   let errors = 0;
   const seen = new Set<string>();
+  const reported = new Map<string, string>();
   const state = loadState();
   if (state && !Array.isArray(state.agents)) return 0; // lintStateYaml reports malformed state.
   for (const { agentName, expandedPath } of getRulesFileTargets(state)) {
@@ -117,9 +157,15 @@ function lintGlobalInstructionBytes(): number {
     try {
       const file = statSync(expandedPath, { throwIfNoEntry: false });
       if (!file || file.size <= GLOBAL_INSTRUCTIONS_BYTE_BUDGET) continue;
+      const content = readFileSync(expandedPath, "utf-8");
+      const sameAs = reported.get(content);
       console.error(
-        `  ${ICON_ERROR} ${agentName} global instructions: ${file.size} bytes > ${GLOBAL_INSTRUCTIONS_BYTE_BUDGET}. Move detailed rules into on-demand skills.`,
+        `  ${ICON_ERROR} ${agentName} global instructions: ${file.size} bytes > ${GLOBAL_INSTRUCTIONS_BYTE_BUDGET} (${expandedPath})${sameAs ? `; same text as ${sameAs}` : ""}`,
       );
+      if (!sameAs) {
+        reported.set(content, agentName);
+        printGlobalInstructionsOwners(content, expandedPath);
+      }
     } catch {
       console.error(`  ${ICON_ERROR} Cannot measure ${agentName} global instructions`);
     }
@@ -393,6 +439,14 @@ function hasOpenContextTrimTask(tasksContent: string): boolean {
   return false;
 }
 
+/** Error text that names the fix: commit the baseline or trim, plus a trim task only where a TASKS.md exists. */
+function sharedRulesGrowthErrorMessage(delta: number, hasTasksFile: boolean): string {
+  const deployed = expandHome(SHARED_RULES_PATH);
+  const fix = `if the growth is intended, copy ${deployed} to docs/shared-rules.md in the agentbrew repo and commit it; otherwise trim it`;
+  const trimTask = hasTasksFile ? ", or add an open trim/context-budget task in TASKS.md" : "";
+  return `shared-rules.md grew ~${estimateTokens(delta).toLocaleString()} tokens vs docs/shared-rules.md; ${fix}${trimTask}`;
+}
+
 function lintSharedRulesBaselineGrowth(content: string): { errors: number; warnings: number } {
   const agentBrewDir = process.env.AGENTBREW_DIR ?? resolve(join(import.meta.dirname, ".."));
   const baselinePath = join(agentBrewDir, "docs", "shared-rules.md");
@@ -412,8 +466,9 @@ function lintSharedRulesBaselineGrowth(content: string): { errors: number; warni
     Buffer.byteLength(stripManagedSharedRulesBlocks(baseline), "utf-8");
   if (delta <= SHARED_RULES_GROWTH_CHAR_THRESHOLD) return { errors: 0, warnings: 0 };
 
-  let tasksContent = "";
+  let tasksContent: string | undefined;
   if (existsSync(tasksPath)) {
+    tasksContent = "";
     try {
       tasksContent = readFileSync(tasksPath, "utf-8");
     } catch (e) {
@@ -421,16 +476,14 @@ function lintSharedRulesBaselineGrowth(content: string): { errors: number; warni
     }
   }
 
-  if (hasOpenContextTrimTask(tasksContent)) {
+  if (tasksContent !== undefined && hasOpenContextTrimTask(tasksContent)) {
     console.log(
       `  ${ICON_WARNING} shared-rules.md grew ~${estimateTokens(delta).toLocaleString()} tokens vs docs/shared-rules.md baseline — open context-budget trim task linked`,
     );
     return { errors: 0, warnings: 1 };
   }
 
-  console.error(
-    `  ${ICON_ERROR} shared-rules.md grew ~${estimateTokens(delta).toLocaleString()} tokens vs docs/shared-rules.md without an open trim/context-budget task in TASKS.md — add a paired trim task or revert`,
-  );
+  console.error(`  ${ICON_ERROR} ${sharedRulesGrowthErrorMessage(delta, tasksContent !== undefined)}`);
   return { errors: 1, warnings: 0 };
 }
 
@@ -464,6 +517,48 @@ function lintSharedRules(): { errors: number; warnings: number } {
     console.error(`  ${ICON_ERROR} shared-rules.md — unreadable`);
     return { errors: 1, warnings: 0 };
   }
+}
+
+/** Agent rules files that are separate files, not links to the canonical one. */
+function separateInstructionCopies(
+  canonical: RuleSource,
+  canonicalPath: string,
+): { canonical: RuleSource; copy: RuleSource }[] {
+  const files = [...new Set(AGENT_DEFINITIONS.map((agent) => agent.rulesFile).filter((f): f is string => !!f))];
+  return files
+    .filter((file) => inspectInstructionsPath(expandHome(file), canonicalPath) === "separate")
+    .map((file) => readRuleSource(file))
+    .filter((copy): copy is RuleSource => !!copy && unmanagedText(copy.content) !== "")
+    .map((copy) => ({ canonical, copy }));
+}
+
+/**
+ * One owner per rule: duplicates, one-owner topics, missing paths, retired
+ * names, byte budgets, and drift between deployed copies. See
+ * docs/rule-ownership.md.
+ */
+export function lintRuleOwnership(cwd = process.cwd()): { errors: number; warnings: number } {
+  console.log("");
+  console.log(chalk.bold("Rule conflicts\n"));
+  const canonicalPath = getCanonicalInstructionsPath();
+  const canonical = readRuleSource(canonicalPath, { budgetBytes: GLOBAL_INSTRUCTIONS_BYTE_BUDGET, homePaths: true });
+  const sources: RuleSource[] = canonical ? [canonical] : [];
+  const repoGuide = readRuleSource(join(cwd, "AGENTS.md"), { budgetBytes: REPO_GUIDE_BYTE_BUDGET, repoRoot: cwd });
+  if (repoGuide && resolve(repoGuide.path) !== canonicalPath) sources.push(repoGuide);
+  const copies = canonical ? separateInstructionCopies(canonical, canonicalPath) : [];
+  if (sources.length === 0) {
+    console.log(`  ${chalk.dim("○")} no deployed instructions found`);
+    return { errors: 0, warnings: 0 };
+  }
+  const findings = lintRuleConflicts(sources, { copies });
+  if (findings.length === 0) {
+    console.log(`  ${ICON_SUCCESS} ${sources.length + copies.length} file(s): each rule has one owner`);
+    return { errors: 0, warnings: 0 };
+  }
+  for (const f of findings) {
+    console.error(`  ${ICON_ERROR} ${f.path}${f.line ? `:${f.line}` : ""} [${f.ruleId}] ${f.message}`);
+  }
+  return { errors: findings.length, warnings: 0 };
 }
 
 /** Validate skill sources are accessible. */
@@ -681,6 +776,8 @@ export function lintCounts(): { errors: number; warnings: number } {
   const rulesResult = lintSharedRules();
   errors += rulesResult.errors;
   warnings += rulesResult.warnings;
+
+  errors += lintRuleOwnership().errors;
 
   const commandsResult = lintCommands();
   errors += commandsResult.errors;

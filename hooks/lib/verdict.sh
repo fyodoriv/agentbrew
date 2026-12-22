@@ -7,13 +7,14 @@
 # Claude Code interprets hook outcomes by exit code + stderr + stdout JSON:
 #   exit 0 + empty stdout         → allow (hook didn't fire / passed)
 #   exit 2 + stderr message       → block (stderr shown to agent)
-#   exit 0 + stdout JSON          → mutate / advise (PostToolUse only;
-#                                   {"decision": "approve", "rewrite": {...}})
+#   exit 0 + stdout JSON          → advise or mutate on supported events
 #
 # Discipline: every hook calls verdict_allow / verdict_block / verdict_mutate
 # instead of `exit` directly, so we get consistent telemetry logging.
 # The log_decision call writes a JSON line to ~/.cache/agentbrew/hook-decisions.jsonl
 # (event-source-of-truth for what hooks fired + their outcomes).
+# The log is best effort: each verdict prints its message first, and a failed
+# log write never changes the exit code or hides the message (#2096).
 
 set -euo pipefail
 
@@ -31,35 +32,63 @@ source "$__VERDICT_LIB_DIR/log-decision.sh"
 verdict_allow() {
   local hook_id="$1"
   local reason="${2:-allowed}"
-  log_decision "$hook_id" "allow" "$reason"
+  log_decision "$hook_id" "allow" "$reason" || true
   exit 0
 }
 
-# Block the tool call. Logs the decision, prints a human-readable message
-# to stderr (which Claude Code surfaces to the agent), exits 2.
+# Report-only week (docs/hook-protocol.md "Report-only week"). True when the
+# hook has a row in HOOK_REPORT_ONLY_FILE (hook, since, until; UTC days) and
+# today is inside since..until. Then verdict_block logs `would-block` and lets
+# the call run. A missing, unreadable or malformed file enforces the block.
+#
+# Usage: __verdict_report_only "hookId"
+__verdict_report_only() {
+  local file="${HOOK_REPORT_ONLY_FILE:-${HOME}/.config/agentbrew/hook-report-only.tsv}"
+  [ -f "$file" ] && [ -r "$file" ] || return 1
+  local today
+  today="$(date -u +%Y-%m-%d 2>/dev/null)" || return 1
+  awk -F'\t' -v id="$1" -v today="$today" '
+    function day(s) { return s ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/ }
+    NR == 1 { if ($0 != "hook\tsince\tuntil") { bad = 1; exit }; next }
+    $1 == id && NF == 3 && day($2) && day($3) && $2 <= today && today <= $3 { found = 1 }
+    END { exit !(found && !bad) }' "$file" 2>/dev/null
+}
+
+# Block the tool call. Prints a human-readable message to stderr (which
+# Claude Code surfaces to the agent), logs the decision, exits 2.
 #
 # Convention: stderr message format is "<hook id>: <rule violation> — <fix>".
 # Multi-line OK; agent sees the whole message.
+#
+# In the hook's report-only week it logs `would-block` and exits 0 instead.
 #
 # Usage: verdict_block "hookId" "violation message + how to fix"
 verdict_block() {
   local hook_id="$1"
   local message="$2"
-  log_decision "$hook_id" "block" "$message"
+  if __verdict_report_only "$hook_id"; then
+    log_decision "$hook_id" "would-block" "$message" || true
+    exit 0
+  fi
   echo "[hook $hook_id] $message" >&2
+  log_decision "$hook_id" "block" "$message" || true
   exit 2
 }
 
-# Emit a warning (stderr) without blocking. Logs the decision, prints
-# stderr, exits 0. Use this when you want to surface a hint but not
-# stop the agent.
-#
+# Keep stderr for diagnostics. Stop context would start another turn.
 # Usage: verdict_warn "hookId" "warning message"
 verdict_warn() {
   local hook_id="$1"
   local message="$2"
-  log_decision "$hook_id" "warn" "$message"
-  echo "[hook $hook_id WARN] $message" >&2
+  local warning="[hook $hook_id WARN] $message"
+  printf '%s\n' "$warning" >&2
+  case "${HOOK_EVENT_NAME:-}" in
+    PreToolUse|PostToolUse|UserPromptSubmit|SessionStart)
+      "${DOTFILES_JQ:-jq}" -nc --arg event "$HOOK_EVENT_NAME" --arg hint "$warning" \
+        '{hookSpecificOutput: {hookEventName: $event, additionalContext: $hint}}' || true
+      ;;
+  esac
+  log_decision "$hook_id" "warn" "$message" || true
   exit 0
 }
 
@@ -73,8 +102,8 @@ verdict_mutate() {
   local hook_id="$1"
   local reason="$2"
   local rewrite_json="$3"
-  log_decision "$hook_id" "mutate" "$reason"
   printf '%s\n' "$rewrite_json"
+  log_decision "$hook_id" "mutate" "$reason" || true
   exit 0
 }
 
@@ -86,6 +115,6 @@ verdict_mutate() {
 verdict_bypass() {
   local hook_id="$1"
   local reason="$2"
-  log_decision "$hook_id" "bypass" "$reason"
+  log_decision "$hook_id" "bypass" "$reason" || true
   exit 0
 }

@@ -60,6 +60,11 @@ Contents: Starting workers · Steering running agents · Files the main session 
   Read the dispatch with `worker-show` first and act only on its verified
   state; never stop, restart, or relaunch a worker Orca still shows as running
   ([orca-workers.md](orca-workers.md), Liveness, restarts, and other repos).
+- **Finished worktrees:** on the Orca route, run `scripts/orca-worktree-gc.sh`
+  with `--go` on every pass and at goal end, and never ask the owner to close
+  workspaces or sessions ([orca-workers.md](orca-workers.md), Finished
+  worktrees). Tell each worker to restore a lockfile that npm rewrote
+  (`git checkout -- package-lock.json`) before it reports done.
 - A new issue in a watch loop that touches files a running worker edits
   waits until that worker's PR merges. Start workers only on issues whose
   files do not overlap.
@@ -164,7 +169,10 @@ Contents: Starting workers · Steering running agents · Files the main session 
   `git worktree remove --force` after a failed commit deletes the uncommitted
   work; keep the edits in a script so they can be applied again.
 
-- Several PRs that each append to one file (an `evals.json`) conflict after
+- For run-goal, use `node scripts/add-eval.mjs skill-plugins/workflow/run-goal <entry.json>`.
+  Stage the printed case paths. Each distinct case gets its own id and file.
+  Keep the historical array intact. Run `node scripts/lint-eval-history.mjs`.
+- For other skills, several PRs that each append to one file (an `evals.json`) conflict after
   every merge. Merge main into a PR right before its gate, merge it as soon
   as the gate passes (`gh pr merge --match-head-commit <gated sha>`), and
   merge the next PR only after re-checking it is still MERGEABLE. Take a new

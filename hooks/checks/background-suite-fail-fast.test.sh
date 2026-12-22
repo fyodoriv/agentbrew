@@ -3,11 +3,35 @@
 set -uo pipefail
 SCRIPT="$(dirname "$(readlink -f "$0" 2>/dev/null || realpath "$0")")/background-suite-fail-fast.sh"
 FAIL=0
-check() { # label expected-exit command background [tool-timeout-ms]
+check() { # label expected-exit command background [tool-timeout-ms] [expected-message]
   local input; input=$(jq -nc --arg c "$3" --argjson b "$4" --argjson t "${5:-null}" '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:({command:$c,run_in_background:$b} + if $t == null then {} else {timeout:$t} end)}')
-  local got; echo "$input" | bash "$SCRIPT" >/dev/null 2>&1; got=$?
+  local output got; output=$(echo "$input" | bash "$SCRIPT" 2>&1); got=$?
   if [ "$got" != "$2" ]; then echo "FAIL $1: expected $2, got $got"; FAIL=1; fi
+  if [ -n "${6:-}" ] && ! grep -Fq -- "$6" <<<"$output"; then
+    echo "FAIL $1: expected message containing '$6', got '$output'"; FAIL=1
+  fi
 }
+# The same suite commands are safe to run in the foreground (#2002).
+for suite in "heavy-run --no-pause npm run verify" "npx playwright test" "go test ./..." \
+             "npm t" "bun test" "node --test" "cargo test" \
+             "npx jest" "pnpm --filter app run test:unit" "bash -c 'npm t'"; do
+  check "bg $suite" 2 "$suite" true
+  check "fg $suite" 0 "$suite" false
+done
+check "bg nextest does not limit npm" 2 "cargo nextest run && npm t" true
+check "bg nested quoted example" 0 "bash -c 'echo npm t'" true
+check "bg checkup" 2 "env -u CI npm run checkup" true
+check "bg lookup" 0 "command -v vitest" true
+check "bg wrapped pytest" 2 "uv run pytest" true
+check "bg unrelated bail" 2 "echo --bail && npm t" true
+check "bg second suite unlimited" 2 "go test -failfast ./... && node --test" true
+check "bg each suite limited" 0 "go test -failfast ./... && bun test --bail" true
+check "bg go failfast" 0 "go test -failfast ./..." true
+check "bg playwright max failures" 0 "npx playwright test --max-failures=1" true
+check "bg bun bail" 0 "bun test --bail" true
+check "bg build only" 0 "npm run verify:build-pipeline" true
+check "bg quoted command" 0 "echo 'go test ./...'" true
+check "bg playwright report" 0 "npx playwright show-report" true
 check "bg pytest blocked" 2 "heavy-run .venv/bin/python -m pytest -q" true
 check "bg pytest maxfail ok" 0 "heavy-run .venv/bin/python -m pytest -q --maxfail=50" true
 check "bg pytest -x ok" 0 "pytest -q -x tests/" true
@@ -17,6 +41,47 @@ check "storm env ok" 0 "REPO_STORM_LIMIT=25 pytest -q" true
 check "foreground ok" 0 "pytest -q" false
 check "bg non-test ok" 0 "cargo build --release" true
 check "pytest-xdist word not matched" 0 "echo pytest-xdist" true
+
+# Quoted descriptions do not start suites or set limits (agentbrew#2001).
+check "quoted suite in commit" 0 'npm run build && git commit -m "fix pytest flake"' true
+check "quoted flag in test name" 2 'npm test -- -t "renders -x flag"' true
+check "quoted bats abort" 2 "bats -f 'accepts --abort here' tests" true
+check "quoted nextest example" 0 "echo 'cargo nextest run --nff'" true
+check "quoted flag after nextest" 2 "cargo nextest run && pytest -k 'uses --bail'" true
+
+check "quoted limit in comment" 2 "pytest # --bail" true
+check "heredoc suite" 0 "cat <<EOF
+pytest
+EOF" true
+check "quoted nextest limit value" 2 'cargo nextest run --max-fail "all"' true
+check "quoted nextest profile" 2 'cargo nextest run "--profile=ci"' true
+check "quoted nextest override" 0 'cargo nextest run -P ci "--fail-fast"' true
+check "quoted bail in nextest chain" 2 "cargo nextest run '--bail' && pytest" true
+
+# nextest stops on failure by default, but a profile can change that (agentbrew#2003).
+check "bg nextest default" 0 "cargo nextest run" true
+check "bg wrapped nextest" 0 "heavy-run cargo nextest run --workspace" true
+check "bg nextest opt-out" 2 "cargo nextest run --no-fail-fast" true
+check "bg nextest quoted opt-out" 2 "cargo nextest run '--no-fail-fast'" true
+check "bg nextest opt-out alias" 2 "cargo nextest run --nff" true
+check "bg nextest unlimited" 2 "cargo nextest run --max-fail=all" true
+check "bg nextest profile" 2 "cargo nextest run --profile ci" true
+check "bg nextest profile equals" 2 "cargo nextest run --profile=ci" true
+check "bg nextest short profile" 2 "cargo nextest run -P ci" true
+check "bg nextest env profile" 2 "NEXTEST_PROFILE=ci cargo nextest run" true
+check "bg nextest explicit override" 0 "cargo nextest run --profile ci --fail-fast" true
+check "bg nextest numeric limit" 0 "cargo nextest run -P ci --max-fail 3" true
+check "bg cargo test still blocked" 2 "cargo test" true
+check "bg nextest does not exempt pytest" 2 "cargo nextest run && pytest" true
+check "bg nextest mention does not exempt pytest" 2 "pytest -k 'cargo nextest run'" true
+check "bg nextest limit belongs to nextest" 2 "cargo nextest run --fail-fast && pytest" true
+check "bg nextest profile needs its own limit" 2 "pytest -x && cargo nextest run --profile ci" true
+check "bg nextest opt-out in chain" 2 "cargo nextest run && cargo nextest run --no-fail-fast" true
+check "fg nextest opt-out" 0 "cargo nextest run --no-fail-fast" false
+msg=$(jq -nc '{tool_name:"Bash",tool_input:{command:"cargo nextest run --no-fail-fast",run_in_background:true}}' | bash "$SCRIPT" 2>&1 >/dev/null)
+for want in 'cargo nextest' '--no-fail-fast' '--fail-fast'; do
+  grep -Fq -- "$want" <<<"$msg" || { echo "FAIL: nextest message lacks: $want"; FAIL=1; }
+done
 
 # bats stops on its first failure with --abort (agentbrew#1697: a background heavy-run bats --abort was blocked).
 check "bg bats abort ok" 0 "heavy-run bats --abort revamp/tests/acceptance-integrity.bats" true
@@ -53,6 +118,15 @@ check "bg watcher minutes wrapper blocked" 2 "timeout 45m $W 1373" true
 check "bg watcher wrapper capped by flag ok" 0 "timeout 3600 $W 1373 --timeout 900" true
 check "fg watcher wrapper ok" 0 "timeout 2700 $W 1373" false
 check "other command timeout not matched" 0 "timeout 2700 sleep 1; $W 1373 --timeout 600" true
+# agentbrew#1861: a timeout belongs to its own command.
+check "wrapper on previous line ignored" 2 "timeout 600 git fetch
+$W 1373" true
+check "flag on following line ignored" 2 "$W 1373
+some-tool --timeout 60" true
+check "wrapper before semicolon ignored" 2 "timeout 600 git fetch; $W 1373" true
+check "diagnostic uses watcher flag" 2 "$W 1373 --timeout 900
+some-tool --timeout 3600" true 600000 "may run 900 s"
+check "watcher flag on continued line applies" 0 "$W 1373 "$'\\\n'"  --timeout 600" true
 # agentbrew#1791: a plain watcher has the same 2700 s default limit as the wrapped one, so it gets the same verdict.
 check "bg plain watcher over default blocked" 2 "$W 1373 --repo fyodoriv/agentbrew" true
 check "bg plain watcher with tool limit ok" 0 "$W 1373 --repo fyodoriv/agentbrew" true 2700000

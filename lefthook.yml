@@ -26,5 +26,5 @@ pre-push:
       glob: "{package.json,package-lock.json}"
       run: bash scripts/check-lockfile-sync.sh
     eval-history:
-      glob: "**/evals/evals.json"
+      glob: "**/evals/{evals.json,cases/*.json}"
       run: node scripts/lint-eval-history.mjs

@@ -18,6 +18,39 @@
 # Every path and command can be pointed at a fixture with REVAMP_* variables,
 # which is how tests/acceptance-integrity.bats runs these same functions.
 
+# Local settings for this Mac, so `bash revamp/run.sh` works in a fresh shell.
+# The file holds REVAMP_*=value lines, blank lines and # comments. It is parsed,
+# never sourced: no expansion, no command runs. One pair of outer quotes is
+# removed, and a leading ~/ becomes the home folder. An exported variable wins
+# over the file. Lifecycle scope: the sourcing shell (bats file, metrics.sh run).
+# The first bad line is kept in REVAMP_SETTINGS_ERROR; the stories that need
+# settings report it as incomplete.
+REVAMP_SETTINGS="${REVAMP_SETTINGS:-${REVAMP_HOME:-$HOME}/.config/revamp/settings.env}"
+REVAMP_SETTINGS_ERROR=""
+load_revamp_settings() { # [file]
+  local file="${1:-$REVAMP_SETTINGS}" line key value n=0
+  [ -f "$file" ] || return 0
+  [ -r "$file" ] || { REVAMP_SETTINGS_ERROR="$file is not readable"; return 0; }
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    line="${line%$'\r'}"
+    case "$line" in '' | '#'*) continue ;; esac
+    key="${line%%=*}"
+    if [ "$key" = "$line" ] || ! [[ "$key" =~ ^REVAMP_[A-Z0-9_]+$ ]]; then
+      [ -n "$REVAMP_SETTINGS_ERROR" ] || REVAMP_SETTINGS_ERROR="$file line $n is not a REVAMP_NAME=value line"
+      continue
+    fi
+    value="${line#*=}"
+    if [[ "$value" =~ ^\"(.*)\"$ ]] || [[ "$value" =~ ^\'(.*)\'$ ]]; then value="${BASH_REMATCH[1]}"; fi
+    # shellcheck disable=SC2088 # a literal ~/ prefix, matched on purpose
+    case "$value" in '~/'*) value="${REVAMP_HOME:-$HOME}/${value#'~/'}" ;; esac
+    [ -n "${!key+x}" ] && continue
+    printf -v "$key" '%s' "$value"
+    export "${key?}"
+  done <"$file"
+}
+load_revamp_settings
+
 APPS="${REVAMP_APPS:-$HOME/apps}"
 HOME_DIR="${REVAMP_HOME:-$HOME}"
 AGENTBREW="${REVAMP_AGENTBREW:-$APPS/tooling/agentbrew}"
@@ -63,6 +96,8 @@ MEMORY_VERIFY_CMD="${REVAMP_MEMORY_VERIFY_CMD:-agentbrew memory verify-backup --
 MAINTAIN_WAIT="${REVAMP_MAINTAIN_WAIT:-900}" # seconds a kickstarted run may take
 MAINTAIN_POLL="${REVAMP_MAINTAIN_POLL:-5}"
 GIT_SCHED_LABEL=org.git-scm.git.hourly
+# shellcheck source=../schedule-policy.bash
+. "$REVAMP_DIR/schedule-policy.bash"
 TODAY="${REVAMP_TODAY:-$(date +%F)}"
 GH_LIMIT="${REVAMP_GH_LIMIT:-1000}"
 GOAL_LOG="${REVAMP_GOAL_LOG:-$HOME_DIR/.local/state/agentbrew/goal-retros.jsonl}"
@@ -71,14 +106,15 @@ STORY_NOW="${REVAMP_NOW_EPOCH:-$(date +%s)}"
 DAILY_REPORT="${REVAMP_DAILY_REPORT:-$HOME_DIR/.local/state/revamp/daily-report.json}"
 RESTORE_RECEIPT="${REVAMP_RESTORE_RECEIPT:-$HOME_DIR/.local/state/revamp/restore-rehearsal.tsv}"
 AGENT_MATRIX="${REVAMP_AGENT_MATRIX:-$DATA_DIR/agent-matrix.tsv}"
+LOCAL_TASK_MIGRATION="${REVAMP_LOCAL_TASK_MIGRATION:-$HOME_DIR/.local/state/revamp/task-migration.tsv}"
 TASK_MIGRATION="${REVAMP_TASK_MIGRATION:-$DATA_DIR/task-migration.tsv}"
 ROLLOUT="${REVAMP_ROLLOUT:-$DATA_DIR/rollout.tsv}"
 AGENT_TOOLS="${REVAMP_AGENT_TOOLS:-$DATA_DIR/agent-tools.txt}"
 # The lowest gh version the task skills were checked on (X04). Empty until M9 records it.
 GH_PIN="${REVAMP_GH_PIN:-$DATA_DIR/gh-pin.txt}"
 LAUNCHD_RESTORE_RECEIPT="${REVAMP_LAUNCHD_RESTORE_RECEIPT:-$HOME_DIR/.local/state/revamp/launchd-restore.tsv}"
-# The agents every tool must work in (owner rule, 2026-12-06).
-read -r -a AGENT_ENVS <<<"${REVAMP_AGENT_ENVS:-claude-code codex opencode orca kimi openhands aider}"
+# Required agents for S22 and X02 to X04 (decision D10).
+read -r -a AGENT_ENVS <<<"${REVAMP_AGENT_ENVS:-claude-code codex opencode orca kimi openhands}"
 # What the agent-config restore rehearsal must cover (plan: "If something goes wrong").
 # A target that does not exist on this Mac is deferred to the first Mac that has it.
 read -r -a RESTORE_TARGETS <<<"${REVAMP_RESTORE_TARGETS:-.claude .claude.json .codex .config/opencode .kiro}"
@@ -97,6 +133,12 @@ WORKERS="${REVAMP_WORKERS:-$HOME_DIR/.local/state/revamp/workers.tsv}"
 read -r -a WORKER_HOSTS <<<"${REVAMP_WORKER_HOSTS:-claude codex kimi}"
 # The four upstream contributions named in milestone M14.
 M14_CONTRIBUTIONS=(X07 X08 X14 X26)
+# The only rows whose upstream project's rules refuse our change (decision D12).
+# A code change, not a data edit, is needed to add one.
+DECLINABLE_CONTRIBUTIONS=(X08 X14)
+# M12 keeps our own path once an upstream PR has been open for six weeks:
+# from then on the row's fallback decides it, as for a declined PR (#1683).
+UPSTREAM_DEADLINE_DAYS=42
 # Old npm package = Homebrew formula that must work before its notice ships.
 NPM_TO_BREW=(
   agentbrew=fyodoriv/tap/agentbrew
@@ -127,7 +169,11 @@ need_repo() {
     || incomplete "repo not found or not readable: $1"
 }
 
-scratch() { mktemp -d "${TMPDIR:-/tmp}/revamp.XXXXXX" 2>/dev/null || incomplete "cannot make a scratch folder"; }
+scratch() {
+  # Avoid a doubled slash in HOME that Path.home() would collapse.
+  local base="${TMPDIR:-/tmp}"
+  mktemp -d "${base%/}/revamp.XXXXXX" 2>/dev/null || incomplete "cannot make a scratch folder"
+}
 
 need_cmd() { command -v "$1" >/dev/null 2>&1 || incomplete "$1 is not installed, so this cannot be checked"; }
 
@@ -155,15 +201,42 @@ contribution_meta() { # id -> "repo<TAB>feature regex<TAB>path regex", or nothin
   awk -F'\t' -v id="$1" 'NR > 1 && $1 == id { print $2 "\t" $3 "\t" $4; exit }' "$CONTRIBUTIONS"
 }
 
-# contribution_state id url. Prints MERGED, CLOSED, OPEN or PENDING and returns 0.
+# declined_state id. A `declined` row is read as a CLOSED PR only with proof:
+# the row is in DECLINABLE_CONTRIBUTIONS, its declined_rule links the expected
+# upstream repo's rule at a fixed commit, and declined_decision names an owner
+# row in decisions.tsv whose answer starts with "declined" and names the row.
+# Prints CLOSED, or a reason with 1 (not proven) or 2 (cannot read).
+declined_state() {
+  local id="$1" want rule decision
+  [[ " ${DECLINABLE_CONTRIBUTIONS[*]} " == *" $id "* ]] \
+    || { echo "$id cannot be declined: only ${DECLINABLE_CONTRIBUTIONS[*]} can"; return 1; }
+  [ -r "$CONTRIBUTIONS" ] && [ -r "$DECISIONS" ] \
+    || { echo "$id: cannot read $CONTRIBUTIONS or $DECISIONS"; return 2; }
+  # "-" stands for an empty cell: read would merge two tabs into one.
+  IFS=$'\t' read -r want rule decision < <(awk -F'\t' -v id="$id" \
+    'NR > 1 && $1 == id { print $2 "\t" ($5 == "" ? "-" : $5) "\t" ($6 == "" ? "-" : $6); exit }' "$CONTRIBUTIONS")
+  [[ -n "$want" && "$rule" == "https://github.com/$want/blob/"* && "${rule#"https://github.com/$want/blob/"}" =~ ^[0-9a-f]{40}/. ]] \
+    || { echo "$id: declined with no link to the upstream rule at a fixed commit in $CONTRIBUTIONS"; return 1; }
+  awk -F'\t' -v d="$decision" -v id="$id" \
+    'NR > 1 && $1 == d && $2 ~ /^declined/ && $2 ~ ("(^|[^A-Za-z0-9])" id "([^A-Za-z0-9]|$)") && $3 ~ /^owner / { ok = 1 }
+     END { exit !ok }' "$DECISIONS" \
+    || { echo "$id: declined with no owner decision ($decision) in $DECISIONS"; return 1; }
+  echo CLOSED
+}
+
+# contribution_state id url. Prints MERGED, CLOSED, PENDING, or for an open PR
+# "OPEN <deadline>" before the six-week fallback deadline and "OVERDUE <deadline>"
+# from it on (deadline = the PR's createdAt + UPSTREAM_DEADLINE_DAYS), and returns 0.
 # Returns 1 with a reason when the PR is not this row's contribution (wrong
-# upstream repo, no mention of the feature, or the same PR on two rows).
+# upstream repo, no mention of the feature, no changed file under the row's
+# path regex, or the same PR on two rows).
 # Returns 2 when GitHub or the identity data cannot be read.
 contribution_state() {
-  local id="$1" url="$2" meta want feature paths repo out state n
+  local id="$1" url="$2" meta want feature paths repo out state n due
   [ "$url" = pending ] && { echo PENDING; return 0; }
+  [ "$url" = declined ] && { declined_state "$id"; return; }
   [[ "$url" =~ ^https://github\.com/([^/]+/[^/]+)/pull/[0-9]+$ ]] \
-    || { echo "upstream_pr is neither pending nor a PR link: $url"; return 2; }
+    || { echo "upstream_pr is not pending, declined or a PR link: $url"; return 2; }
   repo="${BASH_REMATCH[1]}"
   meta="$(contribution_meta "$id")"
   [ -n "$meta" ] || { echo "$id has no expected upstream repo in $CONTRIBUTIONS"; return 2; }
@@ -174,7 +247,7 @@ contribution_state() {
   n="$(awk -F'\t' -v u="$url" 'NR > 1 && $6 == u' "$MANIFEST" | grep -c .)"
   [ "$n" -le 1 ] || { echo "$id: $url is used by $n rows; one PR cannot satisfy two contributions"; return 1; }
   command -v gh >/dev/null 2>&1 || { echo "gh is not installed"; return 2; }
-  out="$(gh pr view "$url" --json state,title,body,files 2>&1)" || { echo "gh could not read $url: $(last_line "$out")"; return 2; }
+  out="$(gh pr view "$url" --json state,title,body,files,createdAt 2>&1)" || { echo "gh could not read $url: $(last_line "$out")"; return 2; }
   state="$(jq -r '.state // empty' <<<"$out" 2>/dev/null)"
   case "$state" in MERGED | CLOSED | OPEN) ;; *) echo "gh gave no PR state for $url"; return 2 ;; esac
   jq -r '(.title // "") + " " + (.body // "")' <<<"$out" | grep -qiE -- "$feature" \
@@ -182,7 +255,12 @@ contribution_state() {
   jq -e '.files | type == "array"' <<<"$out" >/dev/null 2>&1 || { echo "gh gave no changed files for $url"; return 2; }
   jq -r '.files[].path // empty' <<<"$out" | grep -qE -- "$paths" \
     || { echo "$id: $url changes no file that implements the feature (no path matches $paths)"; return 1; }
-  echo "$state"
+  [ "$state" = OPEN ] || { echo "$state"; return 0; }
+  due="$(jq -r --argjson now "$STORY_NOW" --argjson d "$UPSTREAM_DEADLINE_DAYS" \
+    '(.createdAt | fromdateiso8601) + $d * 86400 | "\(if $now >= . then "OVERDUE" else "OPEN" end) \(strftime("%Y-%m-%d"))"' \
+    <<<"$out" 2>/dev/null)" || due=""
+  [ -n "$due" ] || { echo "gh gave no readable creation time for open PR $url"; return 2; }
+  echo "$due"
 }
 
 # Run one check command. Prints a one-line reason on failure.
@@ -197,19 +275,23 @@ run_check() { # label command
 
 # Decide one replace-list row. 0 done, 1 not done, 2 cannot tell.
 # A row that needs an upstream change is done only when that PR is MERGED and
-# the check passes, or when the PR is CLOSED and the row's fallback passes.
+# the check passes, or when the PR is CLOSED, or OPEN past the six-week
+# deadline, and the row's fallback passes.
 row_eval() {
   manifest_ok 2>/dev/null || { echo "replace list missing or malformed"; return 2; }
-  local id="$1" line verdict repo path check upstream kind fallback state rc r
+  local id="$1" line verdict repo path check upstream kind fallback state due rc r
   line="$(manifest_row "$id")"
   [ -n "$line" ] || { echo "$id: not in the replace list"; return 1; }
   IFS=$'\t' read -r _ verdict repo path check upstream kind fallback <<<"$line"
   if [ -n "$upstream" ] && [ "$upstream" != "-" ]; then
     state="$(contribution_state "$id" "$upstream")"; rc=$?
     case "$rc" in 0) ;; 1) echo "$state"; return 1 ;; *) echo "$id: $state"; return 2 ;; esac
+    read -r state due <<<"$state"
     case "$state" in
       PENDING) echo "$id: upstream PR not filed yet"; return 1 ;;
-      OPEN) echo "$id: upstream PR still open ($upstream)"; return 1 ;;
+      OPEN) echo "$id: upstream PR still open ($upstream); fallback deadline $due"; return 1 ;;
+      OVERDUE) run_check "$id (upstream open past the six-week deadline; fallback)" "$fallback" || return
+               echo "$id: done by fallback (upstream open past the six-week deadline)"; return 0 ;;
       # A working fallback is reported apart from a finished migration.
       CLOSED) run_check "$id (upstream declined; fallback)" "$fallback" || return
               echo "$id: done by fallback (upstream declined)"; return 0 ;;
@@ -223,12 +305,23 @@ row_eval() {
   if [ -n "$path" ] && [ "$path" != "-" ] && [ "$repo" != "-" ]; then
     tracked "$r" "$path"; rc=$?
     case "$rc" in
-      0) echo "$id: $repo/$path is still tracked"; return 1 ;;
+      0) echo "$id: $repo/$path is still tracked$(stale_checkout_note "$r" "$path")"; return 1 ;;
       1) ;;
       *) echo "$id: cannot read the file list of $repo"; return 2 ;;
     esac
   fi
   run_check "$id" "$check"
+}
+
+# A path that upstream removed stays tracked in a checkout nobody pulled.
+# Reads the last fetched upstream branch; it never fetches.
+stale_checkout_note() { # repo path
+  local ahead files
+  ahead="$(git -C "$1" rev-list --count 'HEAD..@{upstream}' 2>/dev/null)" || return 0
+  [ "$ahead" -gt 0 ] || return 0
+  files="$(git -C "$1" ls-tree -r --name-only '@{upstream}' -- "$2" 2>/dev/null)" || return 0
+  [ -z "$files" ] || return 0
+  echo " in the local checkout; its upstream branch is $ahead ahead and has no such path: pull the checkout"
 }
 
 tracked() { # repo path -> 0 tracked, 1 not tracked, 2 the file list cannot be read
@@ -255,7 +348,7 @@ rows_story() { # label ids...
       *) reds="$reds $id"; echo "  $why" >&2 ;;
     esac
   done
-  [ -z "$byfb" ] || echo "$label: kept our own path because upstream declined:$byfb (a working fallback, not a finished migration)"
+  [ -z "$byfb" ] || echo "$label: kept our own path because upstream declined or missed the six-week deadline:$byfb (a working fallback, not a finished migration)"
   # One red row means the story is not done, whatever the unreadable rows say.
   [ -z "$reds" ] || { red "$label: rows not done:$reds${incs:+ (cannot check:$incs)}"; return; }
   [ -z "$incs" ] || { incomplete "$label: cannot check$incs"; return; }
@@ -422,7 +515,10 @@ launchd_live_args() {
 }
 
 plist_args() { # plist -> ProgramArguments as one JSON array, or nothing
-  plutil -extract ProgramArguments json -o - "$1" 2>/dev/null | jq -c . 2>/dev/null
+  local out
+  # A failed plutil may print its error to stdout (macOS 15), so never pipe it to jq.
+  out="$(plutil -extract ProgramArguments json -o - "$1" 2>/dev/null)" || return 0
+  jq -c . 2>/dev/null <<<"$out"
 }
 
 # A label-map arguments cell -> one JSON array. A cell that starts with "[" is a JSON
@@ -448,9 +544,9 @@ plist_fires_hourly() {
 }
 
 # -- X01: native git maintenance.
-check_git_maintenance() {
-  local regs r want got line missing="" la="$HOME_DIR/Library/LaunchAgents" plist argv t rc
-  regs="$(git config --global --get-all maintenance.repo 2>/dev/null)" \
+git_maintenance_registrations_ok() {
+  local regs r want got line missing=""
+  regs="$(git config --global --includes --get-all maintenance.repo 2>/dev/null)" \
     || { red "no repo is registered for git maintenance"; return; }
   for r in "${TOOL_REPOS[@]}"; do
     want="$(cd "$r" 2>/dev/null && pwd -P)" || { incomplete "repo not found: $r"; return; }
@@ -461,6 +557,16 @@ check_git_maintenance() {
     [ "$got" -eq 1 ] || missing="$missing $(basename "$r")"
   done
   [ -z "$missing" ] || { red "not registered for git maintenance:$missing"; return; }
+}
+
+check_git_maintenance() {
+  schedule_profile_ok || return
+  git_maintenance_registrations_ok || return
+  if [ "$MAC_PROFILE" = personal ]; then
+    check_personal_git_maintenance
+    return
+  fi
+  local la="$HOME_DIR/Library/LaunchAgents" plist argv t rc
   plist="$la/$GIT_SCHED_LABEL.plist"
   [ -r "$plist" ] || { red "git maintenance has no scheduler (no $plist)"; return; }
   argv="$(plutil -extract ProgramArguments json -o - "$plist" 2>/dev/null)" \
@@ -481,9 +587,9 @@ check_git_maintenance() {
   # Run the scheduler's own command once on a fixture repo and see maintenance happen.
   t="$(scratch)" || return
   git init -q --bare "$t/origin.git" && git init -q -b main "$t/seed" \
-    && git -C "$t/seed" -c user.name=f -c user.email=f@example.com commit -q --allow-empty -m seed \
+    && git -C "$t/seed" -c user.name=f -c user.email=f@example.com commit -q --allow-empty -m "test: seed the maintenance fixture" \
     && git -C "$t/seed" push -q "$t/origin.git" main && git clone -q "$t/origin.git" "$t/repo" \
-    && git -C "$t/seed" -c user.name=f -c user.email=f@example.com commit -q --allow-empty -m new \
+    && git -C "$t/seed" -c user.name=f -c user.email=f@example.com commit -q --allow-empty -m "test: add a commit to prefetch" \
     && git -C "$t/seed" push -q "$t/origin.git" main \
     || { incomplete "cannot build the maintenance fixture"; return; }
   : >"$t/gitconfig"
@@ -516,6 +622,11 @@ git_maintenance_add() { # record repo: register one repo for M8 and note it in t
 }
 
 git_maintenance_undo() { # record
+  schedule_profile_ok || return
+  if [ "$MAC_PROFILE" = personal ]; then
+    git_timers_off
+    return
+  fi
   [ -r "$1" ] || { incomplete "no git maintenance record at $1"; return; }
   grep -q $'^scheduler\t' "$1" || { incomplete "the git maintenance record has no scheduler line"; return; }
   local kind r
@@ -555,13 +666,12 @@ check_task_hosts() {
     || { red "the task skills have a pass line (revamp-tool-check: <agent> tasks <revision> pass) in ${n:-0} of ${#AGENT_ENVS[@]} required hosts"; return; }
 }
 
-check_skill_folders() { # X02, X03
+check_skill_folders() { # X02 to X04
   compgen -G "$TASKSMD/skills/*/SKILL.md" >/dev/null || { red "tasks.md has no plain skill folders (skills/*/SKILL.md)"; return; }
   local f
   for f in "$TASKSMD"/skills/*/SKILL.md; do
     skill_is_real "$f" || { red "tasks.md skill $(basename "$(dirname "$f")") is a placeholder (it needs a name, a description and at least 3 lines of steps)"; return; }
   done
-  check_task_hosts
 }
 
 version_ge() { # have want -> 0 when have >= want (x.y.z)
@@ -569,7 +679,6 @@ version_ge() { # have want -> 0 when have >= want (x.y.z)
 }
 
 check_skills_call_gh() { # X04
-  check_skill_folders || return
   # A command, not a mention: "gh issue <verb>" at the start of a line (a "$ " prompt is fine).
   grep -rqsE '^[[:space:]]*(\$[[:space:]]+)?gh issue (create|list|view|edit|close|comment|develop)([[:space:]]|$)' "$TASKSMD/skills" \
     || { red "tasks.md skills run no gh issue command (a mention in prose or in a comment does not count)"; return; }
@@ -687,10 +796,22 @@ job_matches() { # label paths args -> the plist, its watched paths and the live 
 
 check_launchd_handover() {
   need_snapshot || return
-  local rows old new paths args rc snapdis nowdis
+  local rows old new paths args rc snapdis nowdis revoked=""
   rows="$(label_map_rows)" || return
+  schedule_profile_ok || return
+  if [ "$MAC_PROFILE" = personal ]; then
+    revoked="$(revoked_launchd_labels)" || return
+    launchd_revocations_off "$revoked" || return
+  fi
   while IFS=$'\t' read -r old new paths args; do
-    [ -n "$new" ] && [ "$new" != TBD ] || { incomplete "the label map has no new label for $old yet"; return; }
+    if grep -qxF "$old" <<<"$revoked"; then continue; fi
+    if [ "$new" = pending ] && [ "$MAC_PROFILE" = personal ]; then
+      check_kept_launchd_job "$old" "$paths" "$args" || return
+      continue
+    fi
+    case "$new" in
+      "" | TBD | pending) incomplete "the label map has no new label for $old yet"; return ;;
+    esac
     snapdis="$(snapshot_disabled "$old")"
     [ -n "$snapdis" ] || { incomplete "the before-M7 snapshot has no row for $old"; return; }
     launchd_loaded "$old"; rc=$?
@@ -698,8 +819,9 @@ check_launchd_handover() {
     [ ! -e "$HOME_DIR/Library/LaunchAgents/$old.plist" ] || { red "the old plist for $old is still installed"; return; }
     if [ "$snapdis" = disabled ]; then
       nowdis="$(launchd_state "$new")" || { incomplete "launchctl cannot be read"; return; }
-      nowdis="$(cut -f4 <<<"$nowdis")"
-      [ "$nowdis" = disabled ] || { red "$old was disabled before M7, but $new is $nowdis"; return; }
+      [ "$(cut -f4 <<<"$nowdis")" = disabled ] || { red "$old was disabled before M7, but $new is $(cut -f4 <<<"$nowdis")"; return; }
+      [ "$(cut -f3 <<<"$nowdis")" = unloaded ] \
+        || { red "$old was disabled before M7, but $new is loaded"; return; }
       # A disabled label with no plist is a lost job: enabling it later starts nothing.
       job_defined "$new" "$paths" "$args" || return
       continue
@@ -715,17 +837,28 @@ check_watchpaths() { # X08 after the upstream change lands
   check_launchd_handover
 }
 
+check_kept_launchd_job() { # label, paths, args
+  [ "$(snapshot_disabled "$1")" != disabled ] || return 0
+  local rc
+  launchd_loaded "$1"; rc=$?
+  case "$rc" in 0) ;; 1) red "$1 is not loaded"; return ;; *) incomplete "launchctl cannot read $1"; return ;; esac
+  job_matches "$@"
+}
+
 check_watchpaths_kept() { # X08 fallback: our old jobs keep their paths, arguments and state
   need_snapshot || return
-  local rows old paths args rc
+  local rows old paths args revoked=""
   rows="$(label_map_rows)" || return
+  schedule_profile_ok || return
+  if [ "$MAC_PROFILE" = personal ]; then
+    revoked="$(revoked_launchd_labels)" || return
+    launchd_revocations_off "$revoked" || return
+  fi
   while IFS=$'\t' read -r old _ paths args; do
-    [ "$(snapshot_disabled "$old")" = disabled ] && continue
-    launchd_loaded "$old"; rc=$?
-    case "$rc" in 0) ;; 1) red "$old is not loaded"; return ;; *) incomplete "launchctl cannot read $old"; return ;; esac
-    job_matches "$old" "$paths" "$args" || return
+    if grep -qxF "$old" <<<"$revoked"; then continue; fi
+    check_kept_launchd_job "$old" "$paths" "$args" || return
   done <<<"$rows"
-  launchd_disabled_kept || return
+  launchd_disabled_kept "$revoked"
 }
 
 # -- X10: owner question Q2.
@@ -756,7 +889,8 @@ check_chezmoi_add_forget() {
   command -v chezmoi >/dev/null 2>&1 || { red "chezmoi is not installed"; return; }
   local t
   t="$(scratch)" || return; chezmoi_tmp "$t"
-  echo keep >"$t/dst/home/.revamp-fixture"
+  # A private file gets a private_ prefix in chezmoi. Set the mode only for this scratch file.
+  (umask 022; echo keep >"$t/dst/home/.revamp-fixture") || { incomplete "cannot create the copy fixture"; return; }
   HOME="$t/dst/home" "${CZ[@]}" add "$t/dst/home/.revamp-fixture" >/dev/null 2>&1 || { red "chezmoi add failed"; return; }
   [ -f "$t/src/dot_revamp-fixture" ] || { red "chezmoi add made no source copy"; return; }
   [ ! -L "$t/dst/home/.revamp-fixture" ] || { red "chezmoi add left a link, not a copy"; return; }
@@ -779,12 +913,13 @@ check_chezmoi_verify_drift() {
 
 # The doctor's managed-file check runs `chezmoi verify` and reports its failure.
 # A recording chezmoi first on PATH fails `verify`; the doctor is report-only here.
+# A host BASH_ENV (or ENV) can put the real chezmoi back in front, so drop both.
 check_doctor_uses_verify() {
   local t out rc
   t="$(scratch)" || return; mkdir -p "$t/bin"
   printf '#!/bin/bash\necho "$*" >>"%s/calls"\n[ "$1" = verify ] && exit 1\nexit 0\n' "$t" >"$t/bin/chezmoi"; chmod +x "$t/bin/chezmoi"
   # shellcheck disable=SC2086  # the entry point carries its arguments
-  out="$(PATH="$t/bin:$PATH" $DOCTOR_CMD 2>&1)"; rc=$?
+  out="$(env -u BASH_ENV -u ENV PATH="$t/bin:$PATH" $DOCTOR_CMD 2>&1)"; rc=$?
   grep -qs '^verify' "$t/calls" || { red "the doctor never ran chezmoi verify"; return; }
   [ "$rc" -ne 0 ] || grep -qiE '"(status|result)"[[:space:]]*:[[:space:]]*"(fail|error)' <<<"$out" \
     || { red "the doctor ran chezmoi verify but did not report its failure"; return; }
@@ -823,10 +958,11 @@ check_copier_render() {
   ! grep -qE '^(render_path|render|scaffold_with_copy)[[:space:]]*\(\)' "$s" || { red "the fallback renderer is still in scaffold.sh"; return; }
   t="$(scratch)" || return; mkdir -p "$t/tpl" "$t/rec" "$t/home"
   # The product entry point must hand the work to copier. A recording copier first
-  # on PATH notes each call and writes one file into the target folder.
+  # on PATH notes each call and writes one file into the target folder. A host
+  # BASH_ENV (or ENV) can put the real copier back in front, so drop both.
   printf '#!/bin/bash\necho "$*" >>"%s/copier-calls"\nfor a in "$@"; do d="$a"; done\nmkdir -p "$d" && echo fixture >"$d/README.md"\n' "$t" >"$t/rec/copier"
   chmod +x "$t/rec/copier"
-  (cd "$t" && HOME="$t/home" PATH="$t/rec:$PATH" bash "$s" "$t/new" --profile tool --name fixture >/dev/null 2>&1)
+  (cd "$t" && env -u BASH_ENV -u ENV HOME="$t/home" PATH="$t/rec:$PATH" bash "$s" "$t/new" --profile tool --name fixture >/dev/null 2>&1)
   grep -qs '^copy ' "$t/copier-calls" || { red "the scaffold script never calls copier copy"; return; }
   printf 'name:\n  type: str\n  default: fixture\n' >"$t/tpl/copier.yml"
   printf 'hello {{ name }}\n' >"$t/tpl/README.md.jinja"
@@ -849,25 +985,69 @@ check_restic_roundtrip() {
 
 # The careerbrew backup command itself must run restic. A recording restic first
 # on PATH notes each call; the run happens in a scratch home, so no real data moves.
+# A host BASH_ENV (or ENV) can put the real restic back in front, so drop both.
 check_careerbrew_uses_restic() {
   command -v "${BACKUP_CMD%% *}" >/dev/null 2>&1 || { red "no careerbrew backup entry point ($BACKUP_CMD)"; return; }
   local t
   t="$(scratch)" || return; mkdir -p "$t/bin" "$t/home"; printf 'fixture-only\n' >"$t/pw"
   printf '#!/bin/bash\necho "$*" >>"%s/restic-calls"\n' "$t" >"$t/bin/restic"; chmod +x "$t/bin/restic"
   # shellcheck disable=SC2086  # the entry point carries its arguments
-  (cd "$t" && export HOME="$t/home" PATH="$t/bin:$PATH" RESTIC_REPOSITORY="$t/repo" RESTIC_PASSWORD_FILE="$t/pw"; $BACKUP_CMD >/dev/null 2>&1)
+  (cd "$t" && export HOME="$t/home" PATH="$t/bin:$PATH" RESTIC_REPOSITORY="$t/repo" RESTIC_PASSWORD_FILE="$t/pw"; env -u BASH_ENV -u ENV $BACKUP_CMD >/dev/null 2>&1)
   grep -qsE '(^| )backup( |$)' "$t/restic-calls" || { red "the careerbrew backup command ($BACKUP_CMD) never runs restic backup"; return; }
 }
 
 # -- X11: commit-msg hook.
-check_commit_msg_hook() {
-  local h="$DOTFILES/git-hooks/commit-msg" t
+check_commit_msg_hook() (
+  local h="$DOTFILES/git-hooks/commit-msg" t var git_vars
   [ -x "$h" ] || { red "no commit-msg hook"; return; }
   grep -q commitlint "$h" || { red "commit-msg hook does not call commitlint"; return; }
-  t="$(scratch)" || return; printf 'bad subject\n' >"$t/bad"; printf 'feat: add revamp fixture\n' >"$t/good"
-  ! (cd "$t" && "$h" "$t/bad") >/dev/null 2>&1 || { red "commit-msg hook accepted a bad subject"; return; }
-  (cd "$t" && "$h" "$t/good") >/dev/null 2>&1 || { red "commit-msg hook rejected a good subject"; return; }
-}
+  t="$(scratch)" || return
+  trap 'rm -rf "$t"' EXIT
+  # Keep Git writes inside this probe, even when called from a Git hook.
+  git_vars="$(git rev-parse --local-env-vars)" || { incomplete "cannot isolate Git"; return; }
+  while read -r var; do unset "$var"; done <<<"$git_vars"
+  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+  export X11_HOOK="$h" X11_RESULT="$t/result"
+  cd "$t" && git init -q --template= repo && mkdir hooks &&
+    git -C repo config core.hooksPath "$t/hooks" &&
+    git -C repo config user.name fixture &&
+    git -C repo config user.email fixture@example.com ||
+    { incomplete "cannot prepare commit fixture"; return; }
+
+  # Distinguish a hook rejection from Git failing before it reached the hook.
+  cat >hooks/commit-msg <<'SH'
+#!/bin/bash
+"$X11_HOOK" "$1"
+rc=$?
+echo "$rc" >"$X11_RESULT"
+exit "$rc"
+SH
+  chmod +x hooks/commit-msg || { incomplete "cannot install commit fixture"; return; }
+  cd repo || return 2
+  echo seed >tracked && git add tracked || { incomplete "cannot stage fixture"; return; }
+  x11_commit() {
+    local expected="$1" form="$2" actual=0
+    shift 2
+    : >"$X11_RESULT"
+    git "$@" >/dev/null 2>&1 || actual=$?
+    [ -s "$X11_RESULT" ] || { incomplete "no commit-msg result for $form"; return; }
+    [ "$actual" -eq "$expected" ] && [ "$(cat "$X11_RESULT")" = "$expected" ] ||
+      { red "unexpected commit-msg verdict for $form"; return; }
+  }
+  x11_commit 0 "repeated -m" commit -m "feat: add revamp fixture" -m "Second paragraph." || return
+  echo changed >tracked
+  x11_commit 0 "heredoc" commit -a -m "$(cat <<'EOF'
+feat: add revamp fixture
+
+Heredoc body.
+EOF
+)" || return
+  echo modified >tracked
+  x11_commit 1 "-am" commit -am "bad grouped subject" || return
+  git add tracked || { incomplete "cannot stage fixture"; return; }
+  cd .. || return 2
+  x11_commit 1 "-C" -C repo commit -m "bad directory subject"
+)
 
 # -- X13: typed macOS defaults, with host scope.
 # Lines: domain key type value host(any|current).
@@ -960,7 +1140,8 @@ defaults_restore() { # record
 # The upgrade run must write every managed key with its type, value and host,
 # except a key the owner opted out of in the skip list (domain key per line,
 # $DOTFILES_MACOS_DEFAULTS_SKIP). A minor update and a second run on the same
-# version must write nothing.
+# version must write nothing. A host BASH_ENV (or ENV) can put the real
+# defaults and sw_vers back in front, so the entry point runs without both.
 check_defaults_upgrade_trigger() {
   [ -x "${DEFAULTS_REAPPLY%% *}" ] || { red "no defaults re-apply entry point ($DEFAULTS_REAPPLY)"; return; }
   [ -r "$DEFAULTS_JSON" ] || { incomplete "managed defaults list not readable: $DEFAULTS_JSON"; return; }
@@ -984,7 +1165,7 @@ EOF
   reapply() { # macOS version
     : >"$t/calls"
     # shellcheck disable=SC2086  # the entry point may carry arguments
-    (export HOME="$t/home" PATH="$t/bin:$PATH" FIXTURE_OS="$1" DOTFILES_MACOS_DEFAULTS_SKIP="$t/skip"; $DEFAULTS_REAPPLY >/dev/null 2>&1)
+    (export HOME="$t/home" PATH="$t/bin:$PATH" FIXTURE_OS="$1" DOTFILES_MACOS_DEFAULTS_SKIP="$t/skip"; env -u BASH_ENV -u ENV $DEFAULTS_REAPPLY >/dev/null 2>&1)
   }
   wrote() { awk -F'\t' '$2 == "write"' "$t/calls" | grep -c . || true; }
   reapply 15.6 || { red "the re-apply entry point failed on its first run"; return; }
@@ -1083,8 +1264,9 @@ for k, v in d.items():
         out += ["%s = %s" % (kk, json.dumps(vv)) for kk, vv in v.items()]
 print("\n".join(out))' "$cfg" >"$t/home/.config/topgrade.toml" 2>/dev/null || { red "cannot copy the [mas] settings"; return; }
   # A recording mas first on PATH lists one eligible app and every excluded one.
+  # A host BASH_ENV (or ENV) can put the real mas back in front, so drop both.
   mkdir -p "$t/bin"; recording_mas "$t/bin"
-  out="$(cd "$t" && HOME="$t/home" PATH="$t/bin:$PATH" topgrade --dry-run --only mas --skip-notify --yes 2>&1)" || { red "topgrade dry run of the mas step failed"; return; }
+  out="$(cd "$t" && env -u BASH_ENV -u ENV HOME="$t/home" PATH="$t/bin:$PATH" topgrade --dry-run --only mas --notify-end never --yes 2>&1)" || { red "topgrade dry run of the mas step failed"; return; }
   ! grep -qE 'mas upgrade[[:space:]]*$' <<<"$out" || { red "topgrade's mas step still upgrades every app"; return; }
   grep -E 'mas upgrade' <<<"$out" | grep -q 111111111 || { red "topgrade's mas step did not dispatch the eligible app"; return; }
   for id in "${MAS_EXCLUDED_IDS[@]}"; do
@@ -1217,7 +1399,7 @@ check_topgrade_dispatch() {
   test -e "$DOTFILES/dot_config/topgrade.toml.tmpl" || { red "dotfiles has no topgrade config template"; return; }
   local t out
   t="$(scratch)" || return; mkdir -p "$t/home"
-  out="$(cd "$t" && HOME="$t/home" topgrade --dry-run --only brew_formula --skip-notify --yes 2>&1)" \
+  out="$(cd "$t" && HOME="$t/home" topgrade --dry-run --only brew_formula --notify-end never --yes 2>&1)" \
     || { red "topgrade dry run failed"; return; }
   grep -qE 'brew.* upgrade' <<<"$out" || { red "topgrade dry run dispatched no brew upgrade"; return; }
 }
@@ -1265,15 +1447,77 @@ valid_launchd_snapshot() {
   ' "$1"
 }
 
-# Rollback passes when the current state of every recorded label equals the snapshot.
+# Rollback compares current state to the historical snapshot plus current policy.
 launchd_rollback_ok() { # snapshot
-  [ -r "$1" ] || { incomplete "no LaunchAgent snapshot at $1"; return; }
-  valid_launchd_snapshot "$1" || { red "empty or malformed LaunchAgent snapshot at $1"; return; }
+  local plan
+  plan="$(launchd_restore_plan "$1")" || return
+  launchd_restore_matches "$plan"
+}
+
+# Today's rows for the plan's labels; a revoked job that is off reads as revoked.
+launchd_current_rows() { # expected plan rows
   local now labels
-  labels="$(cut -f1 "$1")"
-  # shellcheck disable=SC2086  # one label per word
+  labels="$(cut -f1 <<<"$1")"
+  # shellcheck disable=SC2086  # one validated label per word
   now="$(launchd_state $labels)" || { incomplete "launchctl cannot be read"; return; }
-  diff -u "$1" - <<<"$now" >&2 || { red "LaunchAgent state differs from the snapshot"; return; }
+  awk -F '\t' 'NR == FNR { if ($4 == "revoked") off[$1] = 1; next }
+    off[$1] && $2 == "absent" && $3 == "unloaded" && $4 != "enabled" { $4 = "revoked" }
+    { print }' OFS=$'\t' <(printf '%s\n' "$1") - <<<"$now"
+}
+
+launchd_restore_matches() { # expected plan rows
+  local now
+  now="$(launchd_current_rows "$1")" || { printf '%s\n' "$now"; return 2; }
+  diff -u <(printf '%s\n' "$1") - <<<"$now" >&2 \
+    || { red "LaunchAgent state differs from the snapshot and applicable policy"; return; }
+}
+
+# The rehearsal only, never a real rollback: a label may differ from the plan, or
+# be new, when it is declared with a state that still holds. A revoked label is
+# never declared, so it must be off. The content of an edited or added job is not
+# compared; its plist hash is printed. Sets DECLARED_ACCEPTED.
+launchd_rehearsal_matches() { # plan rows, declared "label<TAB>state<TAB>source" rows, labels present now
+  local now planned differ new label state source exists in_plan changed rc plist sum undeclared="" wrong=""
+  DECLARED_ACCEPTED=0
+  now="$(launchd_current_rows "$1")" || { printf '%s\n' "$now"; return 2; }
+  planned="$(cut -f1 <<<"$1" | LC_ALL=C sort -u)"
+  differ="$(comm -3 <(LC_ALL=C sort <<<"$1") <(LC_ALL=C sort <<<"$now") \
+    | awk -F '\t' '{ print ($1 == "" ? $2 : $1) }')"
+  new="$(comm -13 <(printf '%s\n' "$planned") <(LC_ALL=C sort -u <<<"$3"))"
+  while IFS= read -r label; do
+    [ -n "$label" ] || continue
+    changed=no; in_plan=no; exists=no; state=""; source=""
+    if grep -qxF "$label" <<<"$differ"$'\n'"$new"; then changed=yes; fi
+    IFS=$'\t' read -r state source <<<"$(awk -F '\t' -v l="$label" '$1 == l { print $2 "\t" $3 }' <<<"$2")"
+    if [ -z "$state" ]; then
+      [ "$changed" = no ] || undeclared="$undeclared $label"
+      continue
+    fi
+    if grep -qxF "$label" <<<"$planned"; then in_plan=yes; fi
+    plist="$HOME_DIR/Library/LaunchAgents/$label.plist"
+    rc=0; launchd_loaded "$label" || rc=$?
+    [ "$rc" -le 1 ] || { incomplete "launchctl cannot read $label"; return; }
+    if [ -e "$plist" ] || [ "$rc" -eq 0 ]; then exists=yes; fi
+    case "$state:$in_plan:$exists" in
+      removed:*:yes) wrong="$wrong; declared removed, but it exists: $label" ;;
+      edited:*:no) wrong="$wrong; declared edited, but it is missing: $label" ;;
+      edited:no:yes) wrong="$wrong; new job, declare it as added: $label" ;;
+      added:yes:*) wrong="$wrong; declared added, but it is in the snapshot: $label" ;;
+      *)
+        if [ "$changed" = no ]; then echo "declared, but no difference: $label"; continue; fi
+        sum="no plist"
+        [ ! -e "$plist" ] || sum="plist sha256 $(shasum -a 256 <"$plist" | cut -c1-12)"
+        echo "declared change: $label $state ($source), $sum"
+        DECLARED_ACCEPTED=$((DECLARED_ACCEPTED + 1)) ;;
+    esac
+  done < <(printf '%s\n' "$differ" "$new" "$(cut -f1 <<<"$2")" | LC_ALL=C sort -u)
+  [ -z "$undeclared" ] || wrong="; undeclared LaunchAgent differences:$undeclared$wrong"
+  [ -z "$wrong" ] || { red "${wrong#; }"; return; }
+}
+
+# Declared changes the newest rehearsal accepted. An older row without the value counts as 0.
+launchd_accepted_count() {
+  awk -F '\t' 'NR > 1 && NF { n = $5 } END { print n + 0 }' "$LAUNCHD_POLICY_RECEIPT"
 }
 
 # Forward check: no job that was disabled before M7 is enabled now.
@@ -1282,6 +1526,7 @@ launchd_disabled_kept() {
   local label now
   while IFS=$'\t' read -r label _ _ state _; do
     [ "$state" = disabled ] || continue
+    if grep -qxF "$label" <<<"${1:-}"; then continue; fi
     now="$(launchd_state "$label")" || { incomplete "launchctl cannot be read"; return; }
     now="$(cut -f4 <<<"$now")"
     [ "$now" = disabled ] || { red "$label was disabled before M7 and is $now now"; return; }
@@ -1396,11 +1641,13 @@ upkeep_json() {
 # a missing or wrong date or label, a duplicate, overlapping or missing week,
 # a missing or negative count, a wrong self_made, or a week not marked complete.
 WEEK_PROBLEMS_JQ='def day: strptime("%Y-%m-%d") | mktime;
-  def isdate: type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$");
+  def isdate: type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+    and (. as $d | try ((day | strftime("%Y-%m-%d")) == $d) catch false);
   (if (.first_rule_change | isdate) then empty else "no first_rule_change date" end),
   ([.weeks[] | select(type != "object")] | if length > 0 then "\(length) weeks are not objects" else empty end),
   ([.weeks[] | objects] | to_entries[] | .key as $i | .value as $w | ($w.week // "week #\($i + 1)") as $id
-    | ( (if ($w.start | isdate) | not then "\($id) has no start date"
+    | ( (if $w.start == null then "\($id) has no start date"
+         elif ($w.start | isdate) | not then "\($id) has invalid start date \($w.start)"
          elif ($w.start | day | strftime("%u")) != "1" then "\($id) does not start on a Monday"
          elif ($w.week != ($w.start | day | strftime("%G-W%V"))) then "\($id) does not match its start date \($w.start)"
          else empty end),
@@ -1428,7 +1675,7 @@ rollout_date() { # key -> its locked date in rollout.tsv, or the reason on stder
   if [ "$1" = judge_gate_active ]; then
     jq -en --arg t "$d" '$t == ($t | fromdate | todate)' >/dev/null 2>&1 || { echo "missing or invalid UTC activation timestamp" >&2; return 1; }
   else
-    [[ "$d" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || { echo "rollout.tsv has no locked $1 date yet" >&2; return 1; }
+    is_day "$d" || { echo "rollout.tsv has no locked $1 date yet (need a real YYYY-MM-DD day)" >&2; return 1; }
   fi
   printf '%s\n' "$d"
 }
@@ -1480,11 +1727,31 @@ upkeep_windows() {
   [ -z "$bad" ] || { red "$bad"; return; }
   nums="$(jq -r --arg today "$TODAY" "$WEEK_WINDOWS_JQ" <<<"$out" 2>&1)" || { red "report weeks cannot be read: $(last_line "$nums")"; return; }
   IFS=$'\t' read -r nb nc age before _ <<<"$nums"
-  [ "$nb" = 8 ] || { red "report has $nb full weeks before the first rule change; the baseline needs 8"; return; }
+  [ "$nb" = 8 ] || { red "report has $nb full weeks before the first rule change; the baseline needs 8$(report_gap weeks <<<"$out")"; return; }
   [ "$nc" = 4 ] || { red "report has $nc finished weeks; it needs the latest 4"; return; }
   [ "$age" -lt 7 ] || { red "report is stale: its latest week ended $age days before $TODAY"; return; }
-  [ "$before" = 0 ] || { red "the latest 4 weeks start before the first rule change, so they cannot measure it"; return; }
+  [ "$before" = 0 ] || { red "the latest 4 weeks start before the first rule change, so they cannot measure it; $(first_pass_day "$(jq -r .first_rule_change <<<"$out")" 4)"; return; }
   printf '%s\n' "$nums"
+}
+
+# Report JSON on stdin. Prints "; <column> gap: <reason>" when the report names a
+# gap for the column, else nothing, so a red reason says which data is missing.
+report_gap() {
+  local why
+  why="$(jq -r --arg c "$1" '[.gaps[]? | select(.column == $c) | .reason] | first // empty' 2>/dev/null)"
+  [ -z "$why" ] || printf '; %s gap: %s' "$1" "$why"
+}
+
+# The first day a story that needs N full weeks on or after the first rule change
+# can be measured: the first Monday on or after the change, plus N weeks. Its last
+# week then ended the day before. Waiting is the only fix, so the reason names it.
+first_pass_day() { # cutoff weeks
+  local d
+  d="$(jq -rn --arg cut "$1" --argjson n "$2" 'def day: strptime("%Y-%m-%d") | mktime;
+    ($cut | day) as $c | ($c | strftime("%u") | tonumber) as $u
+    | (if $u == 1 then $c else $c + (8 - $u) * 86400 end) + $n * 604800 | strftime("%Y-%m-%d")' 2>/dev/null)" \
+    || { printf 'the first rule change %s is not a date' "$1"; return; }
+  printf 'it needs %s full weeks on or after %s, so it can be measured from %s' "$2" "$1" "$d"
 }
 
 story_S03() { upkeep_windows >/dev/null; }
@@ -1500,116 +1767,48 @@ story_S04() {
         printf "net upkeep cut %d%% (last 4 weeks %g = self-made %g + revamp %g, baseline %g per 4 weeks); target 75%%", (b > 0 ? int((1 - n / b) * 100 + 0.5) : 0), n, s, r, b }')"; return; }
 }
 
-# The PR judge gate (owner, 2026-12-06): two different judges at 8+/10 in each of
-# the last two rounds, the last round on the merged head, and every check green.
-# The gate (#1670) posts one block per judge, as a PR comment by JUDGE_BOT:
-#   PR-JUDGE-VERDICT
-#   Judge: <name>
-#   Score: <n>/10
-#   Head: <commit sha the judge read>
-#   Round: <n>
-# Blocks typed in the PR body or by anyone else do not count. A gate block missing
-# a line, or with a score over 10, makes the PR red: it may hide a newer low score.
-# Both judged rounds must read the full merged head SHA. Only PRs merged on or after the
-# locked judge_gate_active date (rollout.tsv) count. Story S05 and the
-# prs_14d_two_judges_pct gauge both use these jq functions on gh pr list JSON,
-# with --arg bot "$JUDGE_BOT" --arg since <judge_gate_active>.
-JUDGE_BOT="${REVAMP_JUDGE_BOT:-github-actions}"
-PR_GATE_JQ='def field($k): (capture("(?m)^" + $k + ":[ \t]*(?<v>[^ \t\r\n]+)[ \t]*\r?$") | .v) // null;
-  def blocks: [(if (.url // "") != "" and .url == $bootstrap then .body else (.comments[]? | select((.author.login // "") == $bot) | .body) end) // "" | split("PR-JUDGE-VERDICT")[1:][]
-    | {j: field("Judge"), s: field("Score"), h: field("Head"), r: field("Round")}];
-  def valid: (.j // "" | test("^[A-Za-z0-9_.@-]+$")) and (.s // "" | test("^([0-9]|10)/10$"))
-    and (.h // "" | test("^[0-9a-f]{7,40}$")) and (.r // "" | test("^[0-9]+$"));
-  def verdicts: [blocks[] | select(valid) | {j: (.j | ascii_downcase), s: (.s | split("/")[0] | tonumber), h, r: (.r | tonumber)}];
-  def round_ok($v; $r): [$v[] | select(.r == $r)] | group_by(.j) | map(min_by(.s)) | length >= 2 and all(.s >= 8);
-  def in_cohort: (.mergedAt // "") >= $since;
-  def judge_problems: (.headRefOid // "") as $head | [(.commits // [])[] | .oid // ""] as $oids
-    | verdicts as $v | ($v | map(.r) | max) as $R | ([blocks[] | select(valid | not)] | length) as $bad
-    | if $R == null then "no complete PR-JUDGE-VERDICT block from the gate (Judge, Score n/10, Head, Round)"
-      else (if $bad == 0 then empty else "\($bad) incomplete PR-JUDGE-VERDICT blocks from the gate" end),
-           (if round_ok($v; $R) and round_ok($v; $R - 1) then empty else "the last two judge rounds do not each have two different judges at 8+/10" end),
-           (if ($head != "") and ([$v[] | select(.r >= $R - 1) | .h] | all(. == $head)) then empty else "a judge round did not read the merged head" end),
-           (if [$v[] | select(.r >= $R - 1) | .h] | all(. as $h | any($oids[]; startswith($h))) then empty else "a judged round read a commit that is not in this PR" end)
-      end;
-  def check_problems: (.statusCheckRollup // []) | map((.conclusion // .state // "") | ascii_upcase) as $c
-    | if length == 0 then "no check results"
-      elif ($c | all(. as $x | ["SUCCESS", "SKIPPED", "NEUTRAL"] | index($x)) | not) then "a check did not pass"
-      elif ($c | index("SUCCESS")) == null then "no check succeeded (all skipped or neutral)"
-      else empty end;'
-
-bootstrap_url() {
-  awk -F'\t' '$1 == "judge_gate_bootstrap" {n++; url=$2} END {if(n == 1) print url}' "$ROLLOUT"
+# The S05 review rule (owner, 2026-12-22): each PR merged after the locked
+# judge_gate_active time has a written task, passing checks and one saved review,
+# two when its paths are risky. revamp/pr-review.mjs holds the rule; story S05 and
+# the prs_14d_* gauges run its `check` over gh pr list JSON.
+judge_prs() { # repo; a merged-PR list on stdin -> [{number, bot, task, checks, review}]
+  REVAMP_APP_GH_OWNER="$APP_GH_OWNER" node "$REVAMP_DIR/pr-review.mjs" check "$1"
 }
-
-request_tasks() {
-  local repo="$1" page
-  shift
-  page="$("$@" issue list -R "$repo" --label tasks.md --state all --limit "$GH_LIMIT" --json number,comments)" || return 1
-  jq -ce --arg owner "$APP_GH_OWNER" --argjson limit "$GH_LIMIT" 'select(type == "array" and length < $limit)
-    | map({number, requests: [.comments[]? | select(.author.login == $owner) | .body | select(startswith("Requested: https://github.com/"))]})' <<<"$page"
-}
-
-REQUEST_JQ='def request_problems: ("Requested: https://github.com/" + $repo + "/pull/" + (.number|tostring)) as $request | [(.closingIssuesReferences // [])[] | select((.url // "") | startswith("https://github.com/" + $repo + "/issues/"))] as $same
-    | if ([(.labels // [])[] | .name] | index("critical-repair")) and ((.body // "") | test("(?m)^Critical:[ \t]*(security|data-loss)\\b"))
-      then empty
-      elif ($same | length) == 0 then "closes no issue in \($repo) that GitHub resolved"
-      elif any($same[]; .number as $n | any($tasks[]; .number == $n and any(.requests[]?; . == $request))) then empty
-      elif any($same[]; .number as $n | any($tasks[]; .number == $n)) then "no owner request for this PR"
-      else "its closing issue has no tasks.md label, so it is no owner request" end;'
 
 # gh lists at most GH_LIMIT items; a full page means some were not read.
 gh_list_full() { [ "$(jq 'length' <<<"$1")" -ge "$GH_LIMIT" ]; }
 
-# gh pr list --json commits also asks for 100 authors of each of 100 commits per PR.
-# A page of 100 PRs is then 1,000,000 nodes, over GitHub's 500,000-node limit, and
-# the read fails (#1779). So merged-PR lists leave commits out, and this query reads
-# only the commit ids: 100 + 100 x 100 = 10,100 nodes a page. last: 100 keeps the
-# newest commits of a PR, the ones the judge rounds read.
-MERGED_PR_FIELDS=number,url,body,labels,createdAt,mergedAt,closingIssuesReferences,comments,headRefOid,statusCheckRollup
-PR_COMMITS_QUERY='query($q: String!, $endCursor: String) {
-  search(query: $q, type: ISSUE, first: 100, after: $endCursor) {
-    pageInfo { hasNextPage endCursor }
-    nodes { ... on PullRequest { number commits(last: 100) { nodes { commit { oid } } } } }
-  }
-}'
-# repo since gh-command...; a merged-PR list of that repo on stdin. Prints the list
-# with commits: [{oid}] on each PR. A listed PR the query did not return fails the
-# read, so no PR is judged with an empty commit list.
-add_pr_commits() {
-  local repo="$1" since="$2" pages
-  shift 2
-  pages="$("$@" api graphql --paginate -f q="repo:$repo is:pr is:merged merged:>=$since" -f query="$PR_COMMITS_QUERY")" || return 1
-  { cat; printf '\n%s\n' "$pages"; } | jq -c -s '.[0] as $prs | .[1:] as $pages
-    | if ($prs | type) != "array" or ($pages | length) == 0 or any($pages[]; (.data.search.nodes | type) != "array")
-      then error("no commit ids read")
-      else ([$pages[].data.search.nodes[] | select(.number != null) | {key: (.number | tostring), value: [.commits.nodes[] | {oid: .commit.oid}]}] | from_entries) as $c
-        | $prs | map(. + {commits: ($c[.number | tostring] // error("no commit ids for #\(.number)"))}) end'
-}
+# No commits here: gh pr list --json commits asks for 100 authors of each of 100
+# commits per PR, over GitHub's 500,000-node limit, so the read fails (#1779).
+MERGED_PR_FIELDS=number,url,title,author,body,labels,createdAt,mergedAt,closingIssuesReferences,comments,headRefOid,headRefName,isCrossRepository,files,changedFiles,statusCheckRollup
 
 story_S05() {
   need_cmd gh || return
-  local repo json tasks since active rows num probs total=0 bad=0 old=0
-  active="$(rollout_date judge_gate_active 2>&1)" || { incomplete "the judge gate is not on yet: $active"; return; }
+  need_cmd node || return
+  local repo json since active rows num probs total=0 bad=0 old=0 bots=0 days
+  active="$(rollout_date judge_gate_active 2>&1)" || { incomplete "the review rule is not on yet: $active"; return; }
   since="$(date -v-14d +%F)"
   for repo in "${GH_REPOS[@]}"; do
     json="$(gh pr list -R "$repo" --state merged --limit "$GH_LIMIT" --search "merged:>=$since" --json "$MERGED_PR_FIELDS" 2>&1)" \
       || { incomplete "gh could not list merged PRs in $repo: $(last_line "$json")"; return; }
     jq -e 'type == "array"' >/dev/null 2>&1 <<<"$json" || { incomplete "gh gave no PR list for $repo"; return; }
     ! gh_list_full "$json" || { incomplete "$repo has $GH_LIMIT or more merged PRs in 14 days; the rest were not read"; return; }
-    json="$(add_pr_commits "$repo" "$since" gh <<<"$json" 2>&1)" \
-      || { incomplete "gh could not read the commits of merged PRs in $repo: $(last_line "$json")"; return; }
-    tasks="$(request_tasks "$repo" gh)" || { incomplete "could not read the complete tasks.md issue list for $repo"; return; }
     old=$((old + $(jq --arg since "$active" '[.[] | select((.mergedAt // "") < $since)] | length' <<<"$json")))
-    rows="$(jq -r --arg bootstrap "$(bootstrap_url)" --arg bot "$JUDGE_BOT" --arg since "$active" --arg repo "$repo" --argjson tasks "$tasks" \
-      "$PR_GATE_JQ $REQUEST_JQ"' .[] | select(in_cohort) | [.number, ([judge_problems, request_problems, check_problems] | join("; "))] | @tsv' <<<"$json")" || { incomplete "could not evaluate the PR evidence for $repo"; return; }
+    rows="$(jq -c --arg since "$active" '[.[] | select((.mergedAt // "") >= $since)]' <<<"$json" | judge_prs "$repo" 2>&1)" \
+      || { incomplete "could not evaluate the PR evidence for $repo: $(last_line "$rows")"; return; }
+    rows="$(jq -r '.[] | [.number, (if .bot then "bot" else ([.task, .review, .checks] | map(values) | join("; ")) end)] | @tsv' <<<"$rows")" \
+      || { incomplete "could not evaluate the PR evidence for $repo"; return; }
     while IFS=$'\t' read -r num probs; do
       [ -n "$num" ] || continue
+      if [ "$probs" = bot ]; then echo "  $repo#$num: opened by a bot, not counted" >&2; bots=$((bots + 1)); continue; fi
       total=$((total + 1))
       [ -z "$probs" ] || { echo "  $repo#$num: $probs" >&2; bad=$((bad + 1)); }
     done <<<"$rows"
   done
-  [ "$total" -gt 0 ] || { incomplete "no PR merged since the judge gate went on ($active) in ${GH_REPOS[*]}; nothing to check ($old older PRs not counted)"; return; }
-  [ "$bad" -eq 0 ] || { red "$bad problems in $total PRs merged since the judge gate went on ($old older PRs not counted)"; return; }
+  [ "$bad" -eq 0 ] || { red "$bad of $total PRs merged since the review rule went on break it ($bots bot and $old older PRs not counted)"; return; }
+  [ "$total" -gt 0 ] || { incomplete "no PR merged since the review rule went on ($active) in ${GH_REPOS[*]}; nothing to check ($bots bot and $old older PRs not counted)"; return; }
+  days=$(( (${STORY_NOW:-$(date +%s)} - $(jq -n --arg t "$active" '$t | fromdate')) / 86400 ))
+  [ "$days" -ge 7 ] || { incomplete "the review rule has been on for $days days; S05 needs 7"; return; }
 }
 
 # Each line: "#N Field" for an issue whose field is missing or blank, with the
@@ -1623,65 +1822,138 @@ FIELDS_JQ='def has($f):
   .[] as $i | (($i.body | strings) // "") as $b | ["Hypothesis", "Measurement", "Success", "Pivot", "Anchor"][] as $f
   | select(($b | has($f)) | not) | "\($i.repo // "")#\($i.number) \($f)"'
 
-story_S06() {
-  local r repo json bad="" tracked_in="" rc
-  for r in "${TOOL_REPOS[@]}"; do
-    need_repo "$r" || return
-    tracked "$r" TASKS.md; rc=$?
-    case "$rc" in 0) tracked_in="$tracked_in $(basename "$r")" ;; 1) ;; *) incomplete "cannot read the file list of $(basename "$r")"; return ;; esac
-  done
-  [ -z "$tracked_in" ] || { red "still tracks TASKS.md:$tracked_in"; return; }
+list_task_gaps() {
+  local repo json
+  need_cmd jq || return
   need_cmd gh || return
   for repo in "${GH_REPOS[@]}"; do
     json="$(gh issue list -R "$repo" --label tasks.md --state open --limit "$GH_LIMIT" --json number,body 2>&1)" \
       || { incomplete "gh could not list tasks.md issues in $repo: $(last_line "$json")"; return; }
     jq -e 'type == "array"' >/dev/null 2>&1 <<<"$json" || { incomplete "gh gave no issue list for $repo"; return; }
     ! gh_list_full "$json" || { incomplete "$repo has $GH_LIMIT or more open tasks.md issues; the rest were not read"; return; }
-    bad="$bad$(jq -r "$FIELDS_JQ" <<<"$json" | awk -v r="$repo" '{ print " " r $1 "(" $2 ")" }' | sort -u | tr -d '\n')"
+    jq -r --arg repo "$repo" 'map(.repo = $repo) | '"$FIELDS_JQ" <<<"$json" \
+      || { incomplete "cannot parse task fields in $repo"; return; }
   done
-  [ -z "$bad" ] || { red "$(wc -w <<<"$bad" | tr -d ' ') blank or missing fields in open tasks.md issues, first:$(cut -d' ' -f1-4 <<<"$bad")"; return; }
-  # The filing path itself must reject each missing or blank field.
-  check_issue_body_lint || return
+}
+
+# Exercise the real GitHub filing path without writing an issue.
+check_task_flags() {
+  local script="$REVAMP_DIR/../scripts/add-task.sh" i rc
+  local -a args=(--hypothesis improve --measurement count --success zero --pivot retry --anchor source)
+  bash "$script" --title fixture --dry-run "${args[@]}" >/dev/null 2>&1 \
+    || { red "add-task rejected a complete task"; return; }
+  for ((i=0; i<${#args[@]}; i+=2)); do
+    rc=0
+    bash "$script" --title fixture --dry-run "${args[@]:0:i}" "${args[@]:i+2}" >/dev/null 2>&1 || rc=$?
+    [ "$rc" -eq 2 ] || { red "add-task did not reject missing ${args[i]} (exit $rc)"; return; }
+    rc=0
+    bash "$script" --title fixture --dry-run "${args[@]:0:i+1}" "_No response_" "${args[@]:i+2}" >/dev/null 2>&1 || rc=$?
+    [ "$rc" -eq 2 ] || { red "add-task did not reject blank ${args[i]} (exit $rc)"; return; }
+  done
+}
+
+story_S06() {
+  local r bad tracked_in="" rc
+  for r in "${TOOL_REPOS[@]}"; do
+    need_repo "$r" || return
+    tracked "$r" TASKS.md; rc=$?
+    case "$rc" in 0) tracked_in="$tracked_in $(basename "$r")" ;; 1) ;; *) incomplete "cannot read the file list of $(basename "$r")"; return ;; esac
+  done
+  [ -z "$tracked_in" ] || { red "still tracks TASKS.md:$tracked_in"; return; }
+  bad="$(list_task_gaps)" || return
+  if [ -n "$bad" ]; then
+    red "$(wc -l <<<"$bad" | tr -d ' ') blank or missing fields in open tasks.md issues, first: $(sed -n '1,4p' <<<"$bad" | paste -sd ',' -)"
+    return
+  fi
+  check_task_flags || return
+  if command -v tasks-md >/dev/null 2>&1; then check_issue_body_lint || return; fi
 }
 
 # Owner answer Q3 (2026-12-07): issues everywhere. Each app tracks no TASKS.md,
 # declares the github-issues backend, calls no npm tasks.md package, and the
 # migration record maps every open task of its last TASKS.md to its own issue.
-# data/task-migration.tsv columns: app src_rev task issue. src_rev is the app commit
-# whose TASKS.md was moved; task is the text after "- [ ] " on that task's line.
+task_app_path() {
+  if [ "$1" = cashcast ]; then
+    printf '%s' "${REVAMP_CASHCAST_PRIVATE:-$APPS/cashcast}"
+  else
+    printf '%s' "$APPS/$1"
+  fi
+}
+
+# Borrow local objects, but read HEAD from the server. The gauges share one
+# snapshot per app within a metrics run. Never print a private origin URL.
+task_app_snapshot() {
+  local app="$1" dir="$2" r url dest
+  r="$(task_app_path "$app")"
+  dest="$dir/s07-$app.git"
+  if [ ! -d "$dest" ]; then
+    need_repo "$r" || return
+    url="$(git -C "$r" remote get-url origin 2>/dev/null)" &&
+      (cd "$r" && GIT_TERMINAL_PROMPT=0 git clone -q --bare --no-local --single-branch --no-tags \
+        --reference-if-able . -- "$url" "$dest") 2>/dev/null ||
+      { incomplete "cannot fetch the default branch of $app"; return; }
+  fi
+  git -C "$dest" rev-parse --verify 'HEAD^{commit}' >/dev/null 2>&1 ||
+    { incomplete "no default commit for $app"; return; }
+  printf '%s' "$dest"
+}
+
+app_uses_npm_tasks() {
+  git -C "$1" grep -IqE '@tasks-md/|tasks-mcp|npx[[:space:]]+tasks-md|"tasks-md"[[:space:]]*:' HEAD -- . ':!package-lock.json' ':!pnpm-lock.yaml' ':!*.lock'
+}
+
+# Print only to a capturing caller. The private rows must never reach the dashboard.
+verified_task_rows() {
+  local app="$1" rows summary count digest
+  [ -r "$TASK_MIGRATION" ] || { red "no task migration record"; return; }
+  [ -r "$LOCAL_TASK_MIGRATION" ] || { incomplete "missing local task migration record"; return; }
+  [ "$(head -1 "$TASK_MIGRATION")" = $'app\tcount\tsha256' ] &&
+    [ "$(head -1 "$LOCAL_TASK_MIGRATION")" = $'app\tsrc_rev\ttask\tissue' ] ||
+    { incomplete "wrong task migration header"; return; }
+  rows="$(awk -F'\t' -v a="$app" 'NR > 1 && $1 == a {print}' "$LOCAL_TASK_MIGRATION" | LC_ALL=C sort)" || return 2
+  [ -n "$rows" ] || { red "$app has no rows in the task migration record"; return; }
+  summary="$(awk -F'\t' -v a="$app" 'NR > 1 && $1 == a {print}' "$TASK_MIGRATION")" || return 2
+  count="$(awk 'END {print NR}' <<<"$rows")"
+  digest="$(shasum -a 256 <<<"$rows")" || { incomplete "cannot hash task rows"; return; }
+  [ "$summary" = "$app"$'\t'"$count"$'\t'"${digest%% *}" ] ||
+    { red "$app migration count or digest mismatch"; return; }
+  printf '%s\n' "$rows"
+}
+
 app_backend() { # repo: prints the declared task backend, empty when none
   local r="$1" b
-  b="$(sed -n 's/^task_backend: *\([A-Za-z0-9_-]*\).*/\1/p' "$r/Agentfile.yaml" 2>/dev/null | head -1)"
-  [ -n "$b" ] || b="$(sed -n 's/^ *backend: *\([A-Za-z0-9_-]*\).*/\1/p' "$r/.agents/tasks.config.yaml" 2>/dev/null | head -1)"
+  b="$(git -C "$r" show HEAD:Agentfile.yaml 2>/dev/null | sed -n 's/^task_backend: *\([A-Za-z0-9_-]*\).*/\1/p' | head -1)"
+  [ -n "$b" ] || b="$(git -C "$r" show HEAD:.agents/tasks.config.yaml 2>/dev/null | sed -n 's/^ *backend: *\([A-Za-z0-9_-]*\).*/\1/p' | head -1)"
   printf '%s' "$b"
 }
-story_S07() {
-  need_cmd rg || return
-  local app r rc row before made
+story_S07() (
+  local app r rc dir
+  dir="$(scratch)" || return
+  trap 'rm -rf "$dir"' EXIT
   for app in "${TASKS_APPS[@]}"; do
-    r="$APPS/$app"
-    need_repo "$r" || return
-    git -C "$r" ls-files --error-unmatch TASKS.md >/dev/null 2>&1 && { red "$app still tracks TASKS.md"; return; }
+    r="$(task_app_snapshot "$app" "$dir")" || return
+    git -C "$r" cat-file -e HEAD:TASKS.md 2>/dev/null && { red "$app still tracks TASKS.md"; return; }
     [ "$(app_backend "$r")" = github-issues ] || { red "$app does not declare task_backend: github-issues"; return; }
-    rg -q --hidden -g '!node_modules' -g '!.git' -g '!*lock*' '@tasks-md/|tasks-mcp|npx +tasks-md' "$r"; rc=$?
+    rc=0
+    app_uses_npm_tasks "$r" || rc=$?
     case "$rc" in
       0) red "$app still calls the npm tasks.md packages"; return ;;
       1) ;;
-      *) incomplete "rg could not search $app"; return ;;
+      *) incomplete "git could not search $app"; return ;;
     esac
     task_migration_ok "$app" "$r" || return
   done
-}
+)
 
 task_migration_ok() { # app repo -> 0 when every open task of the moved TASKS.md has its own issue with the five fields
   local app="$1" r="$2" rows revs rev src mapped lost extra dup json bad
-  [ -r "$TASK_MIGRATION" ] || { red "no task migration record ($TASK_MIGRATION)"; return; }
-  [ "$(head -1 "$TASK_MIGRATION")" = $'app\tsrc_rev\ttask\tissue' ] || { incomplete "the task migration record header is wrong"; return; }
-  rows="$(awk -F'\t' -v a="$app" 'NR > 1 && $1 == a' "$TASK_MIGRATION")"
-  [ -n "$rows" ] || { red "$app has no rows in the task migration record"; return; }
+  local repo="$app"
+  [ "$app" != cashcast ] || repo=cashcast-private
+  rows="$(verified_task_rows "$app")" || return
   revs="$(cut -f2 <<<"$rows" | sort -u)"
   [ "$(wc -l <<<"$revs" | tr -d ' ')" = 1 ] || { red "$app migration rows name more than one source commit"; return; }
   rev="$revs"
+  [[ "$rev" =~ ^[a-f0-9]{4,40}$ ]] || { red "$app invalid source revision"; return; }
   src="$(git -C "$r" show "$rev:TASKS.md" 2>/dev/null)" || { red "$app source commit $rev has no TASKS.md"; return; }
   local removal parent
   removal="$(git -C "$r" log --first-parent --diff-filter=D --no-renames -1 --format=%H HEAD -- TASKS.md)"
@@ -1698,18 +1970,18 @@ task_migration_ok() { # app repo -> 0 when every open task of the moved TASKS.md
   dup="$(cut -f4 <<<"$rows" | sort | uniq -d | head -1)"
   [ -z "$dup" ] || { red "$app maps two tasks to the same issue #$dup"; return; }
   need_cmd gh || return
-  json="$(gh issue list -R "$APP_GH_OWNER/$app" --state all --limit "$GH_LIMIT" --json number,title,body 2>&1)" \
-    || { incomplete "gh could not list issues in $APP_GH_OWNER/$app: $(last_line "$json")"; return; }
-  jq -e 'type == "array"' >/dev/null 2>&1 <<<"$json" || { incomplete "gh gave no issue list for $APP_GH_OWNER/$app"; return; }
-  ! gh_list_full "$json" || { incomplete "$APP_GH_OWNER/$app has $GH_LIMIT or more issues; the rest were not read"; return; }
+  json="$(gh issue list -R "$APP_GH_OWNER/$repo" --state all --limit "$GH_LIMIT" --json number,title,body 2>&1)" \
+    || { incomplete "gh could not list issues in $APP_GH_OWNER/$repo"; return; }
+  jq -e 'type == "array"' >/dev/null 2>&1 <<<"$json" || { incomplete "gh gave no issue list for $APP_GH_OWNER/$repo"; return; }
+  ! gh_list_full "$json" || { incomplete "$APP_GH_OWNER/$repo has $GH_LIMIT or more issues; the rest were not read"; return; }
   bad="$(jq -r --argjson want "$(cut -f4 <<<"$rows" | jq -R -s 'split("\n") | map(select(length > 0) | tonumber)')" \
     '($want - map(.number)) as $miss | ($miss[] | "#\(.) does not exist"), ([.[] | select(.number as $n | $want | index($n))] | '"$FIELDS_JQ"')' <<<"$json" | head -3 | paste -sd ';' -)"
   [ -z "$bad" ] || { red "$app migrated issues are missing or incomplete: $bad"; return; }
-  bad="$(jq -r --arg rows "$rows" '
+  bad="$(jq -r --rawfile rows /dev/fd/3 '
     INDEX(.[]; .number | tostring) as $issues
-    | $rows | split("\n")[] | split("\t")
+    | $rows | split("\n")[] | select(length > 0) | split("\t")
     | select($issues[.[3]].title != .[2]) | "#\(.[3])"
-  ' <<<"$json")" || { incomplete "$app could not compare migration titles"; return; }
+  ' 3<<<"$rows" <<<"$json")" || { incomplete "$app could not compare migration titles"; return; }
   [ -z "$bad" ] || { red "$app mapped task title differs from issue $bad"; return; }
 }
 
@@ -1740,19 +2012,59 @@ story_S09() {
   done
 }
 
+# Read one settings snapshot. Match sync's native and fallback commands
+# (src/hooks/native-entry.ts), never a mention in another tool's inline shell.
+# Print only counts, even for commands containing newlines: eligible, native,
+# then the three kinds that are not native (direct dotfiles scripts, direct
+# deploy-folder scripts, other agentbrew-hook forms).
+claude_hook_counts() {
+  jq -er '
+    def binary: "^(?:(?:[A-Za-z0-9_/.+@:-]*/)?agentbrew-hook|\u0027/[^\\n]*/agentbrew-hook\u0027)";
+    def script: "^(?:bash )?(?:~|/[^\\n]*|[$]HOME)/";
+    [.hooks // {} | .[][] | .hooks[]? | select((.type // "command") == "command")
+      | .command // empty
+      | if test(binary + " run(?:-dotfiles)? [A-Za-z0-9][A-Za-z0-9_-]*\\z") then "native"
+        elif test(binary + "(?:\\s|\\z)") then "form"
+        elif test(script + "\\.claude/codeassist/hooks-scripts/[^/]+\\.sh\\z") then "deploy"
+        elif test(script + "\\.config/dotfiles/hooks/[^/]+\\.sh\\z") then "dotfiles"
+        else empty end]
+    | [length, (("native", "dotfiles", "deploy", "form") as $kind | map(select(. == $kind)) | length)]
+    | @tsv' "$HOME_DIR/.claude/settings.json"
+}
+
+# Why sync left a script direct (src/hooks/native-entry.ts): it found no binary,
+# or one from before run-dotfiles, or it has not run since the binary changed.
+s10_sync_hint() { # direct-dotfiles-count
+  command -v agentbrew-hook >/dev/null 2>&1 || { echo "agentbrew-hook is not on PATH"; return; }
+  if [ "$1" -gt 0 ] && ! agentbrew-hook --help 2>/dev/null | grep -qF 'agentbrew-hook run-dotfiles <id>'; then
+    echo "agentbrew-hook on PATH has no run-dotfiles: run brew upgrade fyodoriv/tap/agentbrew-hook, then agentbrew sync --only hooks"
+  else
+    echo "run agentbrew sync --only hooks"
+  fi
+}
+
+# S10 times hooks only below this 1-minute load average (docs/hook-protocol.md#benchmark).
+S10_MAX_LOAD=4
+
 story_S10() {
-  local cfg="$HOME_DIR/.claude/settings.json" cmds total other out ms
+  local cfg="$HOME_DIR/.claude/settings.json" counts total native dotfiles deploy form other out ms rc=0 after
   [ -r "$cfg" ] || { incomplete "cannot read $cfg"; return; }
-  cmds="$(jq -r '.hooks // {} | to_entries[] | .value[] | .hooks[]? | .command // empty' "$cfg" 2>&1)" \
-    || { red "Claude hook settings cannot be parsed: $(last_line "$cmds")"; return; }
-  total="$(grep -c . <<<"$cmds")"
-  [ "$total" -gt 0 ] || { red "no Claude hook commands found"; return; }
-  other="$(grep -vc 'agentbrew-hook' <<<"$cmds")"
-  [ "$other" -eq 0 ] || { red "$other of $total Claude hook commands do not run agentbrew-hook"; return; }
+  counts="$(claude_hook_counts 2>&1)" \
+    || { red "Claude hook settings cannot be parsed: $(last_line "$counts")"; return; }
+  read -r total native dotfiles deploy form <<<"$counts"
+  [ "$total" -gt 0 ] || { red "no eligible Claude hook commands found"; return; }
+  other=$((total - native))
+  [ "$other" -eq 0 ] || { red "$other of $total eligible Claude hook commands do not run agentbrew-hook (direct scripts: $dotfiles dotfiles, $deploy deploy folder; other agentbrew-hook forms: $form); $(s10_sync_hint "$dotfiles")"; return; }
   command -v agentbrew-hook >/dev/null 2>&1 || { red "agentbrew-hook is not on PATH"; return; }
-  out="$(agentbrew-hook bench --fixtures --json 2>&1)" || { red "agentbrew-hook bench failed: $(last_line "$out")"; return; }
+  out="$(agentbrew-hook bench --fixtures --json --max-load "$S10_MAX_LOAD" 2>&1)" || rc=$?
+  # Exit 75: the machine is too busy (or its load is unknown), so no median is a fact.
+  [ "$rc" -ne 75 ] || { incomplete "the machine is too busy to time hooks: $(last_line "$out")"; return; }
+  [ "$rc" -eq 0 ] || { red "agentbrew-hook bench failed: $(last_line "$out")"; return; }
   ms="$(jq -r '.median_ms | numbers' <<<"$out" 2>/dev/null)"
   [ -n "$ms" ] || { red "agentbrew-hook bench gave no median_ms"; return; }
+  after="$(jq -r '.load_1m_after | numbers' <<<"$out" 2>/dev/null)"
+  [ -z "$after" ] || awk -v l="$after" -v m="$S10_MAX_LOAD" 'BEGIN { exit !(l <= m) }' \
+    || { incomplete "the load average rose to $after during the bench, over $S10_MAX_LOAD; time the hooks again on a quieter machine"; return; }
   awk -v m="$ms" 'BEGIN { exit !(m < 10) }' || { red "hook median is $ms ms; budget is 10 ms"; return; }
 }
 
@@ -1768,18 +2080,39 @@ aider_reads_agents_md() {
     END { exit !found }' "$1"
 }
 
-story_S11() {
-  local src="$HOME_DIR/.claude/skills" s n=0 gaps=0 name d
-  [ -d "$src" ] && [ -r "$src" ] || { incomplete "cannot read $src"; return; }
-  for s in "$src"/*/; do
+# Each agent with the skill folders it reads by itself. A skill reaches an
+# agent when any of them holds it. Codex reads ~/.agents/skills as its user
+# scope and lists a same-name skill twice, so a second copy in ~/.codex/skills
+# is not required. OpenCode reads ~/.claude/skills and ~/.agents/skills too.
+# Sources: learn.chatgpt.com/docs/build-skills, opencode.ai/docs/skills.
+S11_AGENT_SKILL_DIRS=(
+  "codex:.codex/skills .agents/skills"
+  "opencode:.config/opencode/skills .claude/skills .agents/skills"
+  "agents:.agents/skills"
+)
+
+# Prints "<agent>:<skill>" for each Claude skill that an agent cannot read.
+skills_missing_by_agent() {
+  local s name row agent d hit
+  for s in "$HOME_DIR"/.claude/skills/*/; do
     [ -e "$s/SKILL.md" ] || continue
-    n=$((n + 1)); name="$(basename "$s")"
-    for d in "$HOME_DIR/.codex/skills" "$HOME_DIR/.config/opencode/skills" "$HOME_DIR/.agents/skills"; do
-      [ -e "$d/$name/SKILL.md" ] || gaps=$((gaps + 1))
+    name="$(basename "$s")"
+    for row in "${S11_AGENT_SKILL_DIRS[@]}"; do
+      agent="${row%%:*}"; hit=0
+      for d in ${row#*:}; do [ -e "$HOME_DIR/$d/$name/SKILL.md" ] && { hit=1; break; }; done
+      [ "$hit" -eq 1 ] || echo "$agent:$name"
     done
   done
+}
+
+story_S11() {
+  local src="$HOME_DIR/.claude/skills" s n=0 missing gaps
+  [ -d "$src" ] && [ -r "$src" ] || { incomplete "cannot read $src"; return; }
+  for s in "$src"/*/; do [ -e "$s/SKILL.md" ] && n=$((n + 1)); done
   [ "$n" -gt 0 ] || { red "no skills in $src"; return; }
-  [ "$gaps" -eq 0 ] || { red "$gaps skill copies missing across agents"; return; }
+  missing="$(skills_missing_by_agent)"
+  gaps="$(grep -c . <<<"$missing")"
+  [ "$gaps" -eq 0 ] || { red "$gaps skill copies missing across agents: $(head -5 <<<"$missing" | tr '\n' ' ')"; return; }
   aider_reads_agents_md "$HOME_DIR/.aider.conf.yml" || { red "$HOME_DIR/.aider.conf.yml has no read: entry for AGENTS.md"; return; }
 }
 
@@ -1817,33 +2150,52 @@ story_S15() {
   if [ "$rc" -eq 2 ]; then incomplete "backups: $why"; else red "backups do not run through restic yet: $why"; fi
 }
 
+job_search_parity_record() {
+  local files f
+  need_repo "$CAREERBREW" || return
+  files="$(git -C "$CAREERBREW" ls-files 2>&1)" || { incomplete "git ls-files failed in careerbrew"; return; }
+  f="$(grep -iE '(job-?search.*parity|parity.*job-?search).*\.md$' <<<"$files" | head -1)"
+  [ -n "$f" ] || { red "careerbrew has no job-search parity record"; return; }
+  [ -r "$CAREERBREW/$f" ] || { incomplete "parity record $f is tracked but not readable"; return; }
+  printf '%s\n' "$f"
+}
+
+# Print each passing Markdown feature once, using S16's case-insensitive match.
+job_search_passes() {
+  awk -F'|' '
+    /^\|/ && NF >= 4 && tolower($3) ~ /^[[:space:]]*pass[[:space:]]*$/ {
+      feature = tolower($2)
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", feature)
+      if (feature != "" && !seen[feature]++) print feature
+    }
+  ' "$CAREERBREW/$1" || incomplete "cannot read parity record $1"
+}
+
 # The parity record names the candidate revision and has a pass row for every
 # feature in data/job-search-features.txt, and no fail row.
 story_S16() {
-  need_repo "$CAREERBREW" || return
-  local files f feats feat fail
+  local f feats feat fail passes
   [ -r "$JOB_FEATURES" ] || { incomplete "no job-search feature inventory at $JOB_FEATURES"; return; }
   feats="$(grep -v '^[[:space:]]*#' "$JOB_FEATURES" | grep .)"
   [ -n "$feats" ] || { incomplete "the job-search feature inventory is empty"; return; }
-  files="$(git -C "$CAREERBREW" ls-files 2>&1)" || { incomplete "git ls-files failed in careerbrew"; return; }
-  f="$(grep -iE 'job-?search.*parity|parity.*job-?search' <<<"$files" | head -1)"
-  [ -n "$f" ] || { red "careerbrew has no job-search parity record"; return; }
-  [ -r "$CAREERBREW/$f" ] || { incomplete "parity record $f is tracked but not readable"; return; }
+  f="$(job_search_parity_record)" || return
   grep -qiE '^candidate( revision)?:[[:space:]]*[^[:space:]]+' "$CAREERBREW/$f" || { red "parity record $f names no candidate revision"; return; }
   fail="$(grep -ciE '\|[[:space:]]*fail[[:space:]]*\|' "$CAREERBREW/$f")"
   [ "$fail" -eq 0 ] || { red "parity record $f has $fail fail rows"; return; }
+  passes="$(job_search_passes "$f")" || return
   while IFS= read -r feat; do
-    grep -qiE "^\|[[:space:]]*${feat}[[:space:]]*\|[[:space:]]*pass[[:space:]]*\|" "$CAREERBREW/$f" \
+    grep -Fqix -- "$feat" <<<"$passes" \
       || { red "parity record $f has no pass row for: $feat"; return; }
   done <<<"$feats"
 }
 
 # Every row that needs an upstream change: landed (MERGED in the expected repo
 # and naming the feature, then the row's own check passes), or declined
-# (CLOSED) with a working fallback. Pending and open PRs are red.
+# (CLOSED, or a proven `declined`) or open past the six-week deadline, with a working fallback.
+# Pending PRs and open PRs before the deadline are red.
 story_S17() {
   manifest_ok || return
-  local id line upstream check fallback state rc why landed="" declined="" reds="" incs=""
+  local id line upstream check fallback state due rc why landed="" declined="" overdue="" reds="" incs=""
   for id in "${M14_CONTRIBUTIONS[@]}"; do
     line="$(manifest_row "$id")"
     upstream="$(cut -f6 <<<"$line")"
@@ -1857,6 +2209,7 @@ story_S17() {
       1) reds="$reds $id"; echo "  $state" >&2; continue ;;
       *) incs="$incs $id"; echo "  $id: $state" >&2; continue ;;
     esac
+    read -r state due <<<"$state"
     case "$state" in
       MERGED) why="$(run_check "$id" "$check")"; rc=$?
         case "$rc" in
@@ -1871,11 +2224,18 @@ story_S17() {
           2) incs="$incs $id"; echo "  $why" >&2 ;;
           *) reds="$reds $id"; echo "  $id: upstream declined and fallback fails: $why" >&2 ;;
         esac ;;
+      OVERDUE)
+        why="$(run_check "$id fallback" "$fallback")"; rc=$?
+        case "$rc" in
+          0) overdue="$overdue $id" ;;
+          2) incs="$incs $id"; echo "  $why" >&2 ;;
+          *) reds="$reds $id"; echo "  $id: open past the six-week deadline and fallback fails: $why" >&2 ;;
+        esac ;;
       PENDING) reds="$reds $id"; echo "  $id: upstream PR not filed yet" >&2 ;;
-      *) reds="$reds $id"; echo "  $id: upstream PR still open" >&2 ;;
+      *) reds="$reds $id"; echo "  $id: upstream PR still open; fallback deadline $due" >&2 ;;
     esac
   done < <(tail -n +2 "$MANIFEST")
-  echo "landed:${landed:- none}; declined with a working fallback:${declined:- none}"
+  echo "landed:${landed:- none}; declined with a working fallback:${declined:- none}; open past the six-week deadline with a working fallback:${overdue:- none}"
   [ -z "$incs" ] || { incomplete "cannot check upstream contributions:$incs"; return; }
   [ -z "$reds" ] || { red "upstream contributions not landed:$reds"; return; }
 }
@@ -1910,8 +2270,11 @@ story_S19() {
 
 # Age in hours of an ISO-8601 UTC time (YYYY-MM-DDTHH:MM:SSZ), or fails.
 age_hours() { jq -nr --arg t "$1" --argjson now "$STORY_NOW" '($t | fromdateiso8601) as $s | (($now - $s) / 3600 | floor)' 2>/dev/null; }
-# Age in days of a YYYY-MM-DD date, or fails.
-age_days() { jq -nr --arg d "$1" --argjson now "$STORY_NOW" '(($now - ($d | strptime("%Y-%m-%d") | mktime)) / 86400 | floor)' 2>/dev/null; }
+# Age in days of a real YYYY-MM-DD calendar day, or fails.
+age_days() {
+  is_day "$1" || return 1
+  jq -nr --arg d "$1" --argjson now "$STORY_NOW" '(($now - ($d | strptime("%Y-%m-%d") | mktime)) / 86400 | floor)' 2>/dev/null
+}
 
 # The owner reads one private progress page twice a day (9 am and 6 pm, decision
 # R3), pivots first, also on a day with no merge. The reporter writes the receipt
@@ -1922,19 +2285,23 @@ age_days() { jq -nr --arg d "$1" --argjson now "$STORY_NOW" '(($now - ($d | strp
 REPORT_LIMIT_H=16
 REPORT_LIMIT_S=$((REPORT_LIMIT_H * 3600))
 report_slots() {
-  TZ="${REVAMP_DAILY_REPORT_TZ:-UTC}" python3 -c '
-import datetime as dt, json, os, sys, time
-time.tzset()
+  python3 -c '
+import datetime as dt, json, os, sys
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+try:
+    zone = ZoneInfo(sys.argv[2])
+except (ZoneInfoNotFoundError, ValueError):
+    sys.exit(1)
 start = dt.date.fromisoformat(os.environ["REVAMP_DAILY_REPORT_START"])
 now = int(sys.argv[1])
 def slot(day, hour):
-    return dt.datetime.combine(day, dt.time(hour)).timestamp()
+    return dt.datetime.combine(day, dt.time(hour), tzinfo=zone).timestamp()
 first = slot(start, 18)
 if now < first:
     sys.exit(2)
 history = [dt.datetime.fromisoformat(t.replace("Z", "+00:00")).timestamp()
            for t in json.load(sys.stdin)["history"]]
-today = dt.date.fromtimestamp(now)
+today = dt.datetime.fromtimestamp(now, zone).date()
 missed = 0
 for offset in range(8):
     day = today - dt.timedelta(days=offset)
@@ -1944,25 +2311,34 @@ for offset in range(8):
         # An open slot is not missed yet; the 16 h age check catches a late one first.
         if due >= first and now - 604800 < due and end <= now:
             missed += not any(due <= t < end and t <= now for t in history)
-print(missed)' "$STORY_NOW"
+print(missed)' "$STORY_NOW" "${REVAMP_DAILY_REPORT_TZ:-UTC}"
 }
 report_receipt() { # -> the receipt as one JSON line, or a RED or INCOMPLETE reason
   local j page
-  [ -n "${REVAMP_DAILY_REPORT_START:-}" ] || { incomplete "configure the reporting start date"; return; }
+  [ -z "$REVAMP_SETTINGS_ERROR" ] || { incomplete "fix the settings file: $REVAMP_SETTINGS_ERROR"; return; }
+  [ -n "${REVAMP_DAILY_REPORT_START:-}" ] || { incomplete "configure the reporting start date: create $REVAMP_SETTINGS with REVAMP_DAILY_REPORT_START=YYYY-MM-DD"; return; }
   report_slots <<< '{"history":[]}' >/dev/null 2>&1 || { incomplete "waiting for the first evening or a valid schedule"; return; }
   [ -e "$DAILY_REPORT" ] || { red "no daily report has been published yet (no $DAILY_REPORT)"; return; }
   j="$(jq -c . "$DAILY_REPORT" 2>/dev/null)" && [ -n "$j" ] || { incomplete "the daily report receipt is empty or not valid JSON"; return; }
   jq -e --arg want "$DAILY_REPORT_URL" '.url | type == "string" and test("^https://claude\\.ai/(code/)?artifact/[A-Za-z0-9_-]{6,}$")
     and ($want == "" or . == $want)' <<<"$j" >/dev/null || { red "the daily report receipt does not name the private report page"; return; }
-  jq -e '.pivots_first == true' <<<"$j" >/dev/null || { red "the daily report does not put pivot items first"; return; }
+  jq -e '.pivots_first == true' <<<"$j" >/dev/null || { red "the daily report receipt must set pivots_first to true"; return; }
   jq -e '.prs | type == "array" and all(type == "object" and (.repo | type == "string" and test("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"))
     and (.number | type == "number" and . > 0 and floor == .))' <<<"$j" >/dev/null || { red "the daily report receipt has no valid prs list"; return; }
   jq -e '.published as $pub | ($pub | fromdateiso8601) as $p | (.history | type == "array")
     and all(.history[]; type == "string" and fromdateiso8601 <= $p) and any(.history[]; . == $pub)' <<<"$j" >/dev/null 2>&1 \
     || { red "the daily report receipt has no valid published time and history"; return; }
-  [ -n "$DAILY_REPORT_URL" ] && [ -n "${REVAMP_DAILY_REPORT_READER:-}" ] || { incomplete "configure the private page and publication reader"; return; }
+  [ -n "$DAILY_REPORT_URL" ] && [ -n "${REVAMP_DAILY_REPORT_READER:-}" ] || { incomplete "configure the private page and publication reader: set REVAMP_DAILY_REPORT_URL and REVAMP_DAILY_REPORT_READER in $REVAMP_SETTINGS"; return; }
   page="$("$REVAMP_DAILY_REPORT_READER" "$DAILY_REPORT_URL")" || { incomplete "could not read the published page"; return; }
-  jq -se --argjson receipt "$j" 'length == 1 and (.[0] | .url == $receipt.url and .published == $receipt.published)' <<<"$page" >/dev/null || { red "page publication differs from receipt"; return; }
+  # Allow the same save-to-receipt interval as read-report.py for any reader.
+  jq -se --argjson receipt "$j" '
+    length == 1 and (.[0] | .url == $receipt.url and
+      ((.published | fromdateiso8601) as $saved |
+       (($receipt.published | fromdateiso8601) - $saved) as $gap |
+       ($saved | todateiso8601) == .published and $gap >= 0 and $gap <= 1800))
+  ' <<<"$page" >/dev/null 2>&1 || { red "page publication differs from receipt"; return; }
+  jq -e --argjson receipt "$j" '.pivots_first == $receipt.pivots_first' <<<"$page" >/dev/null || { red "page pivots_first differs from receipt"; return; }
+  jq -e --argjson receipt "$j" '.prs == $receipt.prs' <<<"$page" >/dev/null || { red "page prs differs from receipt"; return; }
   printf '%s\n' "$j"
 }
 story_S20() {
@@ -1978,11 +2354,12 @@ story_S20() {
 # The owner's own typed time on tooling falls (plan: "Your time"). The weeks must
 # pass the S03 checks and the locked cutoff, every counted week must start on or
 # after the first rule change, and the latest must have ended less than 7 days
-# before TODAY. owner_minutes_windows N prints the unrounded mean of each 4-week
-# block of the latest N weeks, tab-separated, or fails.
+# before TODAY. owner_minutes_windows N [report] prints the unrounded mean of each
+# 4-week block of the latest N weeks, tab-separated, or fails. Without a report
+# JSON it reads upkeep-report.
 owner_minutes_windows() {
-  local out
-  out="$(upkeep_json 2>/dev/null)" || return 1
+  local out="${2-}"
+  [ -n "$out" ] || out="$(upkeep_json 2>/dev/null)" || return 1
   [ -z "$(week_problems <<<"$out")" ] || return 1
   [ -z "$(cutoff_problem <<<"$out")" ] || return 1
   jq -er --arg today "$TODAY" --argjson n "$1" 'def day: strptime("%Y-%m-%d") | mktime;
@@ -2004,9 +2381,14 @@ owner_minutes_mean() { owner_minutes_windows 4; }
 # The story: 4-week noise is about 80 minutes, so S21 needs 8 post-change weeks
 # with both 4-week means at most OWNER_MINUTES_MAX.
 story_S21() {
-  local m a b baseline
+  local m a b baseline out="" cut why=""
   command -v upkeep-report >/dev/null 2>&1 || { red "no upkeep-report command yet (M3), so owner minutes are not measured"; return; }
-  m="$(owner_minutes_windows 8)" || { red "the upkeep report has no valid owner_minutes for the 8 weeks after the locked first rule change, the latest ended within 7 days"; return; }
+  if ! { out="$(upkeep_json 2>/dev/null)" && m="$(owner_minutes_windows 8 "$out")"; }; then
+    # Name the first day the 8 weeks can exist and the missing source, if any.
+    cut="$(jq -r '.first_rule_change // empty' 2>/dev/null <<<"$out")"
+    [ -z "$cut" ] || why="; $(first_pass_day "$cut" 8)$(report_gap owner_minutes <<<"$out")"
+    red "the upkeep report has no valid owner_minutes for the 8 weeks after the locked first rule change, the latest ended within 7 days$why"; return
+  fi
   IFS=$'\t' read -r a b baseline <<<"$m"
   [ "$baseline" != missing ] || { incomplete "owner minutes need four complete pre-change baseline weeks (target $OWNER_MINUTES_MAX)"; return; }
   echo "owner minutes average $a then $b (baseline $baseline, target $OWNER_MINUTES_MAX)"
@@ -2088,8 +2470,7 @@ restore_rehearsal_age() {
     [ "$(cut -f2 <<<"$row")" = yes ] || return 1
     restore_archive_holds "$t" "$(cut -f4 <<<"$row")" "$(cut -f5 <<<"$row")" || return 1
     d="$(cut -f3 <<<"$row")"
-    a="$(age_days "$d")" || return 1
-    [[ "$a" =~ ^[0-9]+$ ]] || return 1
+    a="$(age_days "$d")" && [[ "$a" =~ ^[0-9]+$ ]] || { RESTORE_WHY="the restore receipt for $t has no valid date"; return 1; }
     [ "$a" -gt "$oldest" ] && oldest="$a"
   done <<<"$targets"
   launchd_restore_age >/dev/null || return 1
@@ -2101,11 +2482,27 @@ restore_rehearsal_age() {
 # launchd_rollback_ok passed) against the snapshot that M7 will compare with.
 # Receipt header: date snapshot_sha256 result; the last row decides.
 launchd_restore_age() {
-  local row d sum res a
-  [ -r "$LAUNCHD_RESTORE_RECEIPT" ] && [ -r "$LAUNCHD_SNAPSHOT" ] || { RESTORE_WHY="the LaunchAgent restore has not been rehearsed (no $LAUNCHD_RESTORE_RECEIPT or no snapshot)"; return 1; }
-  [ "$(head -1 "$LAUNCHD_RESTORE_RECEIPT")" = $'date\tsnapshot_sha256\tresult' ] || { RESTORE_WHY="the LaunchAgent restore receipt has the wrong header"; return 1; }
-  row="$(tail -n +2 "$LAUNCHD_RESTORE_RECEIPT" | grep . | tail -1)"
-  IFS=$'\t' read -r d sum res <<<"$row"
+  local row d sum res a plan want_plan receipt="$LAUNCHD_RESTORE_RECEIPT" header=$'date\tsnapshot_sha256\tresult'
+  schedule_profile_ok || { RESTORE_WHY="the LaunchAgent policy profile is ambiguous"; return 1; }
+  if [ "$MAC_PROFILE" = personal ]; then
+    plan="$(launchd_restore_plan "$LAUNCHD_SNAPSHOT")" \
+      || { RESTORE_WHY="the LaunchAgent restore policy plan could not be built"; return 1; }
+    want_plan="$(launchd_policy_hash "$plan")" \
+      || { RESTORE_WHY="the LaunchAgent restore policy could not be read"; return 1; }
+    receipt="$LAUNCHD_POLICY_RECEIPT"
+    header+=$'\tpolicy_sha256'
+    [ -r "$receipt" ] || { RESTORE_WHY="the LaunchAgent restore has no policy rehearsal receipt"; return 1; }
+  fi
+  [ -r "$receipt" ] && [ -r "$LAUNCHD_SNAPSHOT" ] || { RESTORE_WHY="the LaunchAgent restore has not been rehearsed (no $LAUNCHD_RESTORE_RECEIPT or no snapshot)"; return 1; }
+  local first
+  first="$(head -1 "$receipt")"
+  [ "$first" = "$header" ] || { [ "$MAC_PROFILE" = personal ] && [ "$first" = "$header"$'\tdeclared' ]; } \
+    || { RESTORE_WHY="the LaunchAgent restore receipt has the wrong header"; return 1; }
+  row="$(tail -n +2 "$receipt" | grep . | tail -1)"
+  local got_plan
+  IFS=$'\t' read -r d sum res got_plan _ <<<"$row"
+  [ "$MAC_PROFILE" != personal ] || [ "$got_plan" = "$want_plan" ] \
+    || { RESTORE_WHY="the LaunchAgent restore was rehearsed against another policy plan"; return 1; }
   [ "$res" = pass ] || { RESTORE_WHY="the last LaunchAgent restore rehearsal did not pass"; return 1; }
   [ "$sum" = "$(shasum -a 256 "$LAUNCHD_SNAPSHOT" | cut -d' ' -f1)" ] || { RESTORE_WHY="the LaunchAgent restore was rehearsed against another snapshot"; return 1; }
   valid_launchd_snapshot "$LAUNCHD_SNAPSHOT" || { RESTORE_WHY="empty or malformed LaunchAgent snapshot"; return 1; }
@@ -2127,6 +2524,12 @@ story_S23() {
   [ -z "$RESTORE_WHY" ] || { red "$RESTORE_WHY"; return; }
   a="$(restore_rehearsal_age)" || { red "the newest restore row is not identical = yes for one of: $(restore_targets_here | paste -sd ' ' -)"; return; }
   [ "$a" -le 30 ] || { red "the last full restore rehearsal is $a days old (limit 30)"; return; }
+  if [ "$MAC_PROFILE" = personal ]; then
+    local revoked
+    revoked="$(revoked_launchd_labels)" || return
+    launchd_revocations_off "$revoked" || return
+    echo "declared LaunchAgent changes accepted by the last rehearsal: $(launchd_accepted_count)"
+  fi
 }
 
 # ---- careerbrew stories (added 2026-12-09, decisions E1, E2, H1, H2) ----

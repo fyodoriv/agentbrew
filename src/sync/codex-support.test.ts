@@ -62,11 +62,13 @@ describe("Codex native formats", () => {
 describe("Codex hook policy scope", () => {
   it("deploys audited Bash policies while keeping incompatible file and goal hooks Claude-only", () => {
     const manifest = yaml.load(readFileSync(new URL("../../hooks/manifest.yaml", import.meta.url), "utf-8")) as {
-      hooks: Array<{ id: string; matcher?: string; agents: string[] }>;
+      hooks: Array<{ id: string; event: string; matcher?: string; agents: string[] }>;
     };
     const codex = manifest.hooks.filter((hook) => hook.agents.includes("codex"));
     expect(codex.map((hook) => hook.id)).toContain("no-git-add-all");
-    expect(codex.every((hook) => hook.matcher === "Bash")).toBe(true);
+    expect(codex.filter((hook) => hook.matcher !== "Bash")).toMatchObject([
+      { id: "session-entry-context", event: "SessionStart" },
+    ]);
     for (const id of [
       "goal-contract-before-edit",
       "goal-retro-before-stop",

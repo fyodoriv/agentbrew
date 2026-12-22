@@ -1,6 +1,7 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { expandHome, resolveStateHome } from "../utils.js";
+import { memoryChildEnvironment } from "./memory-environment.js";
 
 export const MEMORY_PACKS_LEDGER_DIR = "~/.config/agentbrew/memory-packs";
 export const MEMORY_PROJECT_SYNC_LEDGER_FILE = "memory-project-sync.json";
@@ -14,8 +15,13 @@ export function defaultMemoryBackupsDir(home = homedir()): string {
   return join(home, "Library/Application Support/mcp-memory/backups");
 }
 
+/**
+ * The database the managed memory service uses. It ignores a caller's `MCP_MEMORY_SQLITE_PATH`,
+ * because the job and the `memory` children run without it (#2465), so backup and check-db agree.
+ */
 export function resolveMemoryDbPath(env: NodeJS.ProcessEnv = process.env): string {
-  if (env.MCP_MEMORY_SQLITE_PATH) return env.MCP_MEMORY_SQLITE_PATH;
+  const { MCP_MEMORY_SQLITE_PATH } = memoryChildEnvironment(env);
+  if (MCP_MEMORY_SQLITE_PATH) return MCP_MEMORY_SQLITE_PATH;
   return defaultMemoryDbPath();
 }
 
@@ -34,6 +40,16 @@ export function memoryPackLedgerPath(packId: string): string {
 
 export function memoryMaintainMarkerPath(home = homedir()): string {
   return join(resolveStateHome(home, process.env.XDG_STATE_HOME), "agentbrew/memory-maintain.ok");
+}
+
+/** Held by the one process that may open the database: a memory command or an upgrade. */
+export function memoryDbLockPath(home = homedir()): string {
+  return join(resolveStateHome(home, process.env.XDG_STATE_HOME), "agentbrew/memory-db.lock");
+}
+
+/** Written by `memory disable` after it verified the managed job; lets `memory enable` reuse the database. */
+export function memoryDisableReceiptPath(home = homedir()): string {
+  return join(resolveStateHome(home, process.env.XDG_STATE_HOME), "agentbrew/memory-disabled.json");
 }
 
 export function memoryProjectSyncLedgerPath(home = homedir(), stateHome = process.env.XDG_STATE_HOME): string {

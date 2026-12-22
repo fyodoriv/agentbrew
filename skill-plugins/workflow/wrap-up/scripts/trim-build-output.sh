@@ -72,6 +72,9 @@ while IFS= read -r -d '' entry; do
   [ -d "$dir" ] && [ ! -L "$dir" ] || continue
   # ls-files can list a folder when only its contents are ignored.
   git -C "$physical" check-ignore -q -- "$entry" || continue
+  # An ignore rule can match a directory with tracked descendants.
+  tracked=$(git --literal-pathspecs -C "$physical" ls-files --cached -- "$entry") || keep "index unreadable"
+  [ -z "$tracked" ] || continue
   size=$(du -sk "$dir" 2>/dev/null | awk '{print $1}')
   kib=$((kib + ${size:-0}))
   count=$((count + 1))

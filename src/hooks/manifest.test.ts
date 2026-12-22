@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { filterHooksForTarget, toClaudeHooksConfig } from "../sync/hooks-sync.js";
+import { withDispatcher } from "./dispatch.js";
 
 import {
   loadManagedHooksFromManifest,
@@ -67,6 +68,7 @@ afterEach(() => {
 // Hooks that encode one maintainer's workflow. They ship off; a machine opts
 // in through the overlay `enabled:` list (the owner's dotfiles do this).
 const OWNER_WORKFLOW_HOOK_IDS = [
+  "banned-items",
   "start-refused-caught",
   "code-no-timestamps",
   "selectors-pure",
@@ -78,10 +80,13 @@ const OWNER_WORKFLOW_HOOK_IDS = [
   "gdoc-surgical-edit-only",
   "perf-task-review",
   "always-on-watch-stop",
+  "closeout-before-stop",
   "retry-failed-before-stop",
   "no-home-crawl",
+  "owner-text-warnings",
+  "owner-text-warnings-stop",
   "git-script-guard",
-  "tasks-md-lint-on-edit",
+  "review-ask-reminder",
 ];
 
 describe("usage-tip retirement", () => {
@@ -520,24 +525,52 @@ describe("canonical hook manifest", () => {
       .map((hook) => hook.id);
 
     expect(bashHookIds).toHaveLength(25);
+    expect(bashHookIds).not.toContain("git-commit-conventional");
     expect(bashHookIds).toContain("no-destructive-commands");
     expect(bashHookIds).toContain("no-shell-xtrace");
+    expect(bashHookIds).toContain("gh-pr-body-file-shared-tmp");
     expect([...resolvedManifest.offByDefault].sort()).toEqual(
-      [...bashHookIds, "context-budget-measure", "session-entry-context", ...OWNER_WORKFLOW_HOOK_IDS].sort(),
+      [...bashHookIds, "context-budget-measure", "skill-scoped-limits", ...OWNER_WORKFLOW_HOOK_IDS].sort(),
     );
-    expect(managed.filter((hook) => hook.matcher === "Bash")).toEqual([]);
-    expect(resolvedManifest.hooks.find((hook) => hook.id === "session-entry-context")).toMatchObject({
-      event: "SessionStart",
+    expect(resolvedManifest.hooks.find((hook) => hook.id === "skill-scoped-limits")).toMatchObject({
+      event: "PreToolUse",
+      matcher: "Bash|Write|Edit|MultiEdit|NotebookEdit|AskUserQuestion",
+      verdict: "block",
       agents: ["claude-code"],
     });
-    expect(managed.find((hook) => hook.command?.includes("session-entry-context.sh"))).toBeUndefined();
+    expect(managed.find((hook) => hook.command?.includes("skill-scoped-limits.sh"))).toBeUndefined();
+    expect(managed.filter((hook) => hook.matcher === "Bash")).toEqual([]);
     expect(resolvedManifest.hooks.find((hook) => hook.id === "tasks-md-lint-on-edit")).toMatchObject({
       event: "PostToolUse",
       matcher: "Write|Edit",
       verdict: "block",
       agents: ["claude-code"],
     });
-    expect(managed.find((hook) => hook.command?.includes("tasks-md-lint-on-edit.sh"))).toBeUndefined();
+  });
+
+  it.each(["claude-code", "codex"])("wires startup project context for %s unless disabled", (agent) => {
+    const repoRoot = resolve(import.meta.dirname, "../..");
+    const overlayPath = join(tempRoot(), "overlay.yaml");
+    const deployDir = "/tmp/deployed-hooks";
+    const startupContextHooks = () => {
+      const { managed } = loadManagedHooksFromManifest(repoRoot, deployDir, { overlayPath });
+      const dispatched = withDispatcher(agent, filterHooksForTarget(managed, agent), {
+        deployDir,
+        binary: null,
+        enabled: true,
+      });
+      const config = toClaudeHooksConfig(dispatched);
+      return (config.SessionStart ?? []).flatMap((group) =>
+        group.hooks.filter((hook) => hook.command?.includes("session-entry-context")),
+      );
+    };
+
+    expect(startupContextHooks()).toEqual([
+      expect.objectContaining({ command: `bash ${deployDir}/session-entry-context.sh` }),
+    ]);
+
+    writeManifest(overlayPath, "version: 1\ndisabled: [session-entry-context]\nhooks: []\n");
+    expect(startupContextHooks()).toEqual([]);
   });
 
   it("wires the TASKS.md backend guard by default, before Claude Code edits", () => {
@@ -552,11 +585,11 @@ describe("canonical hook manifest", () => {
     });
   });
 
-  it("wires the enabled task edit check into Claude Code only", () => {
+  it("wires the task edit check by default, into Claude Code only", () => {
     const repoRoot = resolve(import.meta.dirname, "../..");
-    const overlayPath = join(tempRoot(), "overlay.yaml");
-    writeManifest(overlayPath, "version: 1\nenabled: [tasks-md-lint-on-edit]\nhooks: []\n");
-    const { managed } = loadManagedHooksFromManifest(repoRoot, "/tmp/deployed-hooks", { overlayPath });
+    const { managed } = loadManagedHooksFromManifest(repoRoot, "/tmp/deployed-hooks", {
+      overlayPath: join(tempRoot(), "missing-overlay.yaml"),
+    });
     const claude = toClaudeHooksConfig(filterHooksForTarget(managed, "claude-code"));
     const groups = claude.PostToolUse?.filter((group) =>
       group.hooks.some((hook) => hook.command?.endsWith("/tasks-md-lint-on-edit.sh")),
@@ -566,6 +599,14 @@ describe("canonical hook manifest", () => {
     expect(
       filterHooksForTarget(managed, "codex").some((hook) => hook.command?.endsWith("/tasks-md-lint-on-edit.sh")),
     ).toBe(false);
+  });
+
+  it("lets the machine overlay turn the task edit check off", () => {
+    const repoRoot = resolve(import.meta.dirname, "../..");
+    const overlayPath = join(tempRoot(), "overlay.yaml");
+    writeManifest(overlayPath, "version: 1\ndisabled: [tasks-md-lint-on-edit]\nhooks: []\n");
+    const { managed } = loadManagedHooksFromManifest(repoRoot, "/tmp/deployed-hooks", { overlayPath });
+    expect(managed.some((hook) => hook.command?.endsWith("/tasks-md-lint-on-edit.sh"))).toBe(false);
   });
 
   it("wires the enabled Git script guard into Claude Code session startup only", () => {
@@ -589,6 +630,21 @@ describe("canonical hook manifest", () => {
     const { managed } = loadManagedHooksFromManifest(repoRoot, "/tmp/deployed-hooks", { overlayPath });
     expect(filterHooksForTarget(managed, "claude-code").filter(usesGuard)).toMatchObject([
       { event: "PreToolUse", matcher: "Bash" },
+    ]);
+    expect(filterHooksForTarget(managed, "codex").find(usesGuard)).toBeUndefined();
+  });
+
+  it("wires the opt-in denylist before Claude runs commands or edits config", () => {
+    const repoRoot = resolve(import.meta.dirname, "../..");
+    const overlayPath = join(tempRoot(), "overlay.yaml");
+    const usesGuard = (hook: { command?: string }) => hook.command?.endsWith("/banned-items.sh");
+    const byDefault = loadManagedHooksFromManifest(repoRoot, "/tmp/deployed-hooks", { overlayPath });
+    expect(byDefault.managed.find(usesGuard)).toBeUndefined();
+
+    writeManifest(overlayPath, "version: 1\nenabled: [banned-items]\nhooks: []\n");
+    const { managed } = loadManagedHooksFromManifest(repoRoot, "/tmp/deployed-hooks", { overlayPath });
+    expect(filterHooksForTarget(managed, "claude-code").filter(usesGuard)).toMatchObject([
+      { event: "PreToolUse", matcher: "Bash|Write|Edit" },
     ]);
     expect(filterHooksForTarget(managed, "codex").find(usesGuard)).toBeUndefined();
   });
@@ -643,6 +699,22 @@ describe("canonical hook manifest", () => {
       expect(resolvedManifest.offByDefault).not.toContain(id);
       expect(managed.find((hook) => hook.command === `bash /tmp/deployed-hooks/${id}.sh`)?.async).toBeUndefined();
     }
+  });
+
+  it("reads the declared or default bypass variable unless the manifest says none", () => {
+    const repoRoot = resolve(import.meta.dirname, "../..");
+    const { hooks } = resolveManifest(repoRoot, {
+      overlayPath: join(tempRoot(), "missing-overlay.yaml"),
+      requireCanonical: true,
+    });
+    const missing = [];
+    for (const { id, script, bypassEnvVar } of hooks) {
+      if (bypassEnvVar === "none") continue;
+      const name = bypassEnvVar ?? `HOOK_BYPASS_${id.toUpperCase().replaceAll("-", "_")}`;
+      const source = readFileSync(join(repoRoot, "hooks", script), "utf8").replace(/^\s*#.*$/gm, "");
+      if (!new RegExp(`\\$\\{?${name}\\b`).test(source)) missing.push(`${id}: ${name}`);
+    }
+    expect(missing).toEqual([]);
   });
 
   it("declares a verdict that each script can really emit", () => {

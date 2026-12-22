@@ -18,11 +18,12 @@ source "$__HOOK_LIB_DIR/gh-pr-body-from-command.sh"
 readonly HOOK_ID="gh-pr-agent-artifacts-require-tests"
 readonly BYPASS_ENV_VAR="HOOK_BYPASS_GH_PR_AGENT_ARTIFACTS_REQUIRE_TESTS"
 
+INPUT="$(read_hook_stdin)"
 if [ "${HOOK_BYPASS_GH_PR_AGENT_ARTIFACTS_REQUIRE_TESTS:-0}" = "1" ]; then
+  HOOK_EVENT_NAME="$(json_get "$INPUT" '.hook_event_name' || true)"
   verdict_warn "$HOOK_ID" "$BYPASS_ENV_VAR=1: bypassing agent artifact evidence gate. File a P0 follow-up task that records which agent artifact paths shipped without same-PR tests or evals."
 fi
 
-INPUT="$(read_hook_stdin)"
 HOOK_TOOL_NAME="$(json_get "$INPUT" '.tool_name')"
 if [ "$HOOK_TOOL_NAME" != "Bash" ]; then
   verdict_bypass "$HOOK_ID" "tool $HOOK_TOOL_NAME is not Bash"
@@ -35,6 +36,9 @@ fi
 
 if ! gh_in_command_position "$COMMAND" 'pr[[:space:]]+(create|edit)'; then
   verdict_bypass "$HOOK_ID" "not gh pr create/edit"
+fi
+if gh_pr_edit_without_body "$COMMAND"; then
+  verdict_bypass "$HOOK_ID" "PR edit leaves the body unchanged"
 fi
 
 REPO_DIR="$(json_get "$INPUT" '.cwd')"
@@ -52,12 +56,6 @@ resolve_base_ref() {
   else
     return 1
   fi
-}
-
-# The PR body (a readable --body-file, else the inline --body), or the whole
-# command when the body cannot be parsed out of it.
-pr_body_text() {
-  gh_pr_body_text "$COMMAND" "$REPO_DIR" || printf '%s' "$COMMAND"
 }
 
 inventory_high_risk_paths() {
@@ -126,7 +124,7 @@ is_test_evidence_path() {
 is_eval_evidence_path() {
   local path="$1"
   case "$path" in
-    evals/evals.json|*/evals/evals.json|agent-artifact-evals/*)
+    evals/evals.json|*/evals/evals.json|skill-plugins/workflow/run-goal/evals/cases/*.json|agent-artifact-evals/*)
       return 0
       ;;
     *)
@@ -174,9 +172,15 @@ if [ "$HAS_EVIDENCE" = "1" ]; then
   verdict_allow "$HOOK_ID" "agent artifact changes include test or eval evidence"
 fi
 
-BODY_TEXT="$(pr_body_text)"
+BODY_TEXT="$(gh_pr_body_text "$COMMAND" "$REPO_DIR")" || {
+  if [ "$?" = 2 ]; then
+    verdict_bypass "$HOOK_ID" "cannot inspect PR body for an exemption"
+  fi
+  BODY_TEXT="$COMMAND"
+}
 EXEMPTION_REASON="$(exemption_reason "$BODY_TEXT")"
 if [ -n "$EXEMPTION_REASON" ]; then
+  HOOK_EVENT_NAME="$(json_get "$INPUT" '.hook_event_name' || true)"
   verdict_warn "$HOOK_ID" "Agent artifact test exemption accepted: $EXEMPTION_REASON"
 fi
 

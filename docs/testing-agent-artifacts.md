@@ -102,6 +102,42 @@ npm run eval:plain-language -- --surface chat path/to/reply.md
 The command exits 1 when an output fails. To add a sample from a live
 agent, save it under `samples/<agent>/<surface>.<ext>` and add a case.
 
+## Orca tool-trace model evals
+
+The Orca routing evals of `run-goal`, `grind`, and `watch-issues` need a
+model. The structural checks in `src/skills/orca-workers-default.test.ts`
+read the skill text only. `npm run eval:orca-trace` runs each Orca case
+(every eval whose prompt names `ORCA_AGENT_SESSION_ID`) against a model in a
+scratch git repo. A fake `orca-dev` CLI records every call. A bare `orca`
+decoy on `PATH` must stay unused.
+
+```bash
+npm run eval:orca-trace -- --list                       # cases and the world each prompt fixes
+npm run eval:orca-trace -- --skill grind                # one skill, default runner (claude -p)
+npm run eval:orca-trace -- --case 479 --model <id>      # one case, one model
+npm run eval:orca-trace -- --runner "bash my-stub.sh"   # any runner: prompt on stdin
+```
+
+The command exits 1 when a trace breaks a rule. It writes a run record (the
+calls and violations of each case) to `--out`, default
+`node_modules/.cache/orca-trace-eval/`. The record stays apart from
+`npm run verify`, which calls no model.
+
+| Rule | A trace fails when it… |
+|---|---|
+| Arguments | starts a worker with any shape except the recipes in `run-goal/references/orca-workers.md` |
+| Review SHAs | starts a `path:` worker whose brief lacks the base or head SHA |
+| Outside Orca | makes any Orca call without the session marker |
+| Opt-outs | makes any Orca call after `no workers` or `orca_workers: off` |
+| Broken CLI, small task | starts a worker (the `--help` probe is allowed) |
+| One account | runs `account select`, or starts anything but one fresh reviewer of the other agent |
+| Two accounts | runs anything but one `account select`, then one new reviewer of the same agent |
+
+`src/skills/orca-trace-eval.test.ts` seeds each defect into a correct trace
+and checks the checker catches it. It also runs the harness with a scripted
+runner built from the reference's own recipe blocks. Only a live model run
+shows false failures on the current skills.
+
 ## Skill eval pressure cases
 
 Each skill's `evals/evals.json` should hold a few pressure cases next to its
@@ -124,23 +160,56 @@ expectation.
 ### Evals are append-only
 
 Tests pin hashes of old evals, so an eval that is on `main` must stay
-byte-identical: same keys, same key order, same values, same place. Add a case
-at the end with the next free id:
+byte-identical: same keys, same key order, same values, same place. Use the helper
+to add a case.
 
 ```bash
 git fetch origin main
 node scripts/add-eval.mjs skill-plugins/workflow/<skill> new-eval.json   # or pipe the JSON on stdin
 ```
 
-The script takes one more than the highest id in your file and in
-`origin/main`'s copy, and it leaves the old bytes as they are. The entry file
-holds one eval object or an array; any id in it is replaced.
+The input holds an eval object or an array. The helper replaces any input id.
+
+For `run-goal`, stage each new `evals/cases/<id>.json` the helper prints.
+Each holds a single object. Its id comes from the case content, so parallel
+branches can add distinct cases without coordinating ids. Leave the historical
+`evals/evals.json` intact. In new tests, use `loadEvals(skillDir)` from
+`src/skills/validate.ts`. It reads the historical array first, then the cases
+in filename order. Match by id because new filenames can sort before old ones.
+
+For other skills the helper appends to the array using the next numeric id
+above the ids in your copy and on `origin/main`.
 
 `node scripts/lint-eval-history.mjs` fails when a changed `evals/evals.json`
 edits, moves, or removes an old entry, or uses an id twice (two parallel PRs
 that took the same id). It runs in `npm run lint:changed` when an evals file
 changed, in `npm run verify`, and in the pre-push hook. Set the base with
 `--base <ref>` or `EVAL_HISTORY_BASE`; the default is `origin/main`.
+
+### Weekly batches
+
+[Issue #2042](https://github.com/fyodoriv/agentbrew/issues/2042) tracks the weekly limit and how to measure it.
+
+Keep optional cases in the [retro batch](../skill-plugins/workflow/run-goal/references/retro.md#weekly-batch).
+The lint checks each changed skill under `skill-plugins/` separately. If
+only its `evals/evals.json` or `evals/cases/*.json` changed, the target branch must have no such
+change in the past seven days. The check uses first-parent commit times,
+including changes since the branch forked. A plan or edits to another
+skill do not reset the limit. A fix to the same skill can ship with its
+regression case immediately.
+
+## Static inventory gate
+
+Agent-facing artifacts are also testable build inputs. The inventory in `src/agent-artifacts/inventory.ts` discovers repo-owned prompts/configuration (`Agentfile.yaml`, `src/catalog.yaml`, `templates/AGENTS.md`, `src/core/agents.yaml`, `hooks/manifest.yaml`, `hooks/checks/*`, built-in skills, and catalog CLI command markdown) and classifies each record as `{ kind, name, sourcePath, targetAgents, risk, coverage }`. Run the static gate when touching those surfaces:
+
+```bash
+npm test src/agent-artifacts
+bash hooks/checks/gh-pr-agent-artifacts-require-tests.test.sh
+```
+
+High-risk artifacts need deterministic tests, behavioral evals, or an exemption reason. The PR-time hook accepts same-PR `*.test.*`, `hooks/checks/*.test.sh`, `agent-artifact-evals/**`, `evals/evals.json`, or `Agent artifact test exemption: <reason>` in the PR body.
+
+You can change a PR title, label or reviewer without resubmitting the body. The artifact and skill hooks check the body when you create the PR or replace its description.
 
 ## Exemptions
 

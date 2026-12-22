@@ -24,6 +24,13 @@ export interface MemoryIngestOptions {
   tags: string[];
 }
 
+/**
+ * Why `get_bootstrap_profile` is not serving a profile.
+ * `profile-failed`: the server raised while it built the profile. Upstream
+ * hides the error behind a "No data available yet." profile and logs it.
+ */
+export type MemoryBootstrapProbe = { ok: true } | { ok: false; reason: "disabled" | "profile-failed" | "unavailable" };
+
 export interface MemoryIngestResult {
   chunksStored: number;
 }
@@ -31,6 +38,8 @@ export interface MemoryIngestResult {
 export interface MemoryMcpClient {
   initialize(): Promise<boolean>;
   bootstrapProfileEnabled(): Promise<boolean>;
+  /** Like `bootstrapProfileEnabled`, but says why the profile is not served. */
+  bootstrapProfileProbe?(): Promise<MemoryBootstrapProbe>;
   tagMatch(tags: string[], matchAll?: boolean): Promise<MemoryMcpMemoryRow[]>;
   memorySearch(query: string, mode?: "semantic" | "exact" | "hybrid" | "ranked"): Promise<MemoryMcpMemoryRow[]>;
   memoryIngest(options: MemoryIngestOptions): Promise<MemoryIngestResult>;
@@ -278,12 +287,44 @@ function parseStreamableResponse(
   return parsed;
 }
 
-function parseMcpResult(response: Response, body: string): unknown {
+/**
+ * A `tools/call` result that the server marked `isError: true`, or a write
+ * tool's plain-text failure. Write paths must throw it so no ledger advances
+ * over a failed write.
+ */
+export class McpToolError extends Error {
+  constructor(
+    readonly tool: string,
+    readonly toolText: string,
+  ) {
+    super(`${tool} failed: ${toolText.trim().slice(0, 500) || "tool reported an error"}`);
+    this.name = "McpToolError";
+  }
+}
+
+/**
+ * Upstream refused a store as a semantic duplicate of another memory. Nothing
+ * was stored, and the similar memory belongs to someone else (often the user),
+ * so callers must never adopt or overwrite it.
+ */
+export class MemoryStoreSimilarError extends Error {
+  constructor(readonly similarTo: string) {
+    super(`not stored (similar to ${similarTo})`);
+    this.name = "MemoryStoreSimilarError";
+  }
+}
+
+function parseMcpResult(response: Response, body: string, toolName?: string): unknown {
   if (!response.ok) throw new Error(`MCP HTTP ${response.status}`);
   if (!body.trim()) return undefined;
   const frame = parseMcpResponseBody(body);
   if (!frame) throw new Error("empty MCP response");
   if (frame.error) throw new Error(frame.error.message ?? "MCP error");
+  // MCP reports a failed tool as a result with isError: true, not as a
+  // JSON-RPC error. Upstream 12.9.0 raises on failed writes to set it.
+  if (toolName && (frame.result as { isError?: unknown } | undefined)?.isError === true) {
+    throw new McpToolError(toolName, toolResultText(frame.result));
+  }
   return frame.result;
 }
 
@@ -618,17 +659,34 @@ function rowFromMemoryEntry(entry: unknown): MemoryMcpMemoryRow | undefined {
   return parsed;
 }
 
-function extractMemories(result: unknown): MemoryMcpMemoryRow[] {
-  if (!result || typeof result !== "object") return [];
-  const obj = result as Record<string, unknown>;
-  const raw = obj.memories ?? obj.results ?? obj.items ?? obj.content;
-  if (!Array.isArray(raw)) return [];
-  const rows: MemoryMcpMemoryRow[] = [];
-  for (const entry of raw) {
-    const parsed = rowFromMemoryEntry(entry);
-    if (parsed) rows.push(parsed);
+function memoryListPayload(result: unknown): unknown {
+  const tool = result as { content?: Array<{ text?: string }>; structuredContent?: unknown };
+  if (tool?.structuredContent) return tool.structuredContent;
+  if (Array.isArray(tool?.content)) {
+    for (const block of tool.content) {
+      if (!block?.text) continue;
+      try {
+        return JSON.parse(block.text);
+      } catch {
+        // A later block may contain the JSON page.
+      }
+    }
   }
-  return rows;
+  return result;
+}
+
+function parseMemoryPage(result: unknown): MemoryMcpMemoryRow[] {
+  const payload = memoryListPayload(result) as Record<string, unknown>;
+  const raw = Array.isArray(payload)
+    ? payload
+    : (payload?.memories ?? payload?.results ?? payload?.items ?? payload?.content);
+  // A malformed page must never count as an empty or short page during uninstall.
+  if (!Array.isArray(raw)) throw new Error("memory_list returned an invalid page");
+  return raw.map((entry) => {
+    const row = rowFromMemoryEntry(entry);
+    if (!row) throw new Error("memory_list returned a row without an ID");
+    return row;
+  });
 }
 
 function memoryIdFromContentBlock(block: unknown): string | undefined {
@@ -637,8 +695,6 @@ function memoryIdFromContentBlock(block: unknown): string | undefined {
   if (typeof text !== "string") return undefined;
   const stored = text.match(/Memory stored successfully \(hash: ([a-f0-9]+)\)/i);
   if (stored?.[1]) return stored[1];
-  const duplicate = text.match(/similar to ([a-f0-9]+)/i);
-  if (duplicate?.[1]) return duplicate[1];
   const genericHash = text.match(/\bhash(?:\s+is|:)?\s*([a-f0-9]{16,})\b/i);
   if (genericHash?.[1]) return genericHash[1];
   try {
@@ -714,7 +770,67 @@ function extractMemoryId(result: unknown): string | undefined {
   return undefined;
 }
 
-export function createFetchMemoryMcpClient(options: FetchMemoryMcpClientOptions = {}): MemoryMcpClient {
+/**
+ * Upstream 12.9.0 profile headers: the default Claude formatter, then the
+ * Kiro formatter (MCP_BOOTSTRAP_FORMATTER=kiro).
+ */
+const BOOTSTRAP_PROFILE_HEADER = /^\s*(?:=== BEHAVIORAL PROFILE\b|# Bootstrap Profile\b)/;
+/**
+ * Upstream 12.9.0 wraps two failures in the profile header: bootstrap turned
+ * off, and "No data available yet." when profile generation raised.
+ */
+const BOOTSTRAP_PROFILE_FAILURE = /bootstrap disabled|^\s*No data available yet\.\s*$/im;
+
+/**
+ * True only for a text that parses as a bootstrap profile. An unknown-tool
+ * answer (`{"error": "Unknown tool: …"}`), an error text, or any other text
+ * fails, so doctor never reports a profile that memory cannot serve.
+ */
+function isBootstrapProfileText(text: string): boolean {
+  return BOOTSTRAP_PROFILE_HEADER.test(text) && !BOOTSTRAP_PROFILE_FAILURE.test(text);
+}
+
+/** Names the failure behind a profile text that is not a served profile. */
+export function classifyBootstrapProfileText(text: string): MemoryBootstrapProbe {
+  if (isBootstrapProfileText(text)) return { ok: true };
+  if (BOOTSTRAP_PROFILE_HEADER.test(text)) {
+    return { ok: false, reason: /bootstrap disabled/i.test(text) ? "disabled" : "profile-failed" };
+  }
+  return { ok: false, reason: "unavailable" };
+}
+
+const DUPLICATE_STORE = /duplicate content detected/i;
+const SIMILAR_STORE = /similar to ([a-f0-9]+)/i;
+const PLAIN_TEXT_ERROR = /^\s*Error\b/i;
+const PLAIN_TEXT_UPDATE_FAILURE = /^\s*(?:Error|Failed)\b/i;
+
+/**
+ * Upstream 12.9.0 still answers some write failures as plain text without
+ * isError: memory_update ("Failed versioned update: …", "Error: …"), and
+ * memory_delete and memory_ingest ("Error: …"). Treat that text as a failure.
+ */
+function throwOnPlainTextFailure(tool: string, result: unknown, pattern: RegExp): void {
+  const text = toolResultText(result);
+  if (pattern.test(text)) throw new McpToolError(tool, text);
+}
+
+/**
+ * Upstream 12.9.0 reports a duplicate store as isError. It is the one soft
+ * outcome: memoryStore recovers the ID of an exact match, and reports a
+ * semantic duplicate as not stored.
+ */
+async function allowDuplicateStore(call: Promise<unknown>): Promise<unknown> {
+  try {
+    return await call;
+  } catch (error) {
+    if (!(error instanceof McpToolError) || !DUPLICATE_STORE.test(error.toolText)) throw error;
+    return { content: [{ type: "text", text: error.toolText }] };
+  }
+}
+
+export function createFetchMemoryMcpClient(
+  options: FetchMemoryMcpClientOptions = {},
+): MemoryMcpClient & Required<Pick<MemoryMcpClient, "bootstrapProfileProbe">> {
   const url = options.url ?? MEMORY_MCP_URL;
   const fetchImpl = options.fetchImpl ?? fetch;
   const timeoutMs = options.timeoutMs ?? DEFAULT_MEMORY_OPERATION_TIMEOUT_MS;
@@ -741,7 +857,8 @@ export function createFetchMemoryMcpClient(options: FetchMemoryMcpClientOptions 
       });
       const responseSession = responseSessionId(response);
       if (responseSession) sessionId = responseSession;
-      return parseMcpResult(response, body);
+      const toolName = method === "tools/call" && typeof params?.name === "string" ? params.name : undefined;
+      return parseMcpResult(response, body, toolName);
     } catch (error) {
       if (error instanceof McpRequestTimeoutError) throw new Error(`MCP request timed out after ${timeoutMs}ms`);
       throw error;
@@ -762,7 +879,7 @@ export function createFetchMemoryMcpClient(options: FetchMemoryMcpClientOptions 
         return false;
       }
     },
-    async bootstrapProfileEnabled() {
+    async bootstrapProfileProbe() {
       try {
         const result = await post("tools/call", {
           name: "get_bootstrap_profile",
@@ -773,30 +890,30 @@ export function createFetchMemoryMcpClient(options: FetchMemoryMcpClientOptions 
             max_tokens: 256,
           },
         });
-        const text = toolResultText(result);
-        return text.length > 0 && !/bootstrap disabled/i.test(text);
+        return classifyBootstrapProfileText(toolResultText(result));
       } catch {
-        return false;
+        return { ok: false, reason: "unavailable" };
       }
     },
+    async bootstrapProfileEnabled() {
+      return (await this.bootstrapProfileProbe()).ok;
+    },
     async tagMatch(tags, matchAll = true) {
-      const result = await post("tools/call", {
-        name: "memory_list",
-        arguments: { tags, tag_match: matchAll ? "all" : "any", page_size: 100 },
-      });
-      const toolResult = result as { content?: Array<{ text?: string }>; structuredContent?: unknown };
-      if (toolResult.structuredContent) {
-        return extractMemories(toolResult.structuredContent);
-      }
-      for (const block of toolResult.content ?? []) {
-        if (!block?.text) continue;
-        try {
-          return extractMemories(JSON.parse(block.text));
-        } catch {
-          // try next block
+      const pageSize = 100;
+      const rows = new Map<string, MemoryMcpMemoryRow>();
+      for (let page = 1; ; page++) {
+        const result = await post("tools/call", {
+          name: "memory_list",
+          arguments: { tags, tag_match: matchAll ? "all" : "any", page, page_size: pageSize },
+        });
+        throwOnPlainTextFailure("memory_list", result, /^\s*Error listing memories:/i);
+        const batch = parseMemoryPage(result);
+        for (const row of batch) {
+          if (rows.has(row.id)) throw new Error("memory_list repeated a row across pages");
+          rows.set(row.id, row);
         }
+        if (batch.length < pageSize) return [...rows.values()];
       }
-      return extractMemories(result);
     },
     async memorySearch(query, mode = "exact") {
       const result = await post("tools/call", {
@@ -817,6 +934,7 @@ export function createFetchMemoryMcpClient(options: FetchMemoryMcpClientOptions 
           tags: options.tags,
         },
       });
+      throwOnPlainTextFailure("memory_ingest", result, PLAIN_TEXT_ERROR);
       return parseMemoryIngestResult(result);
     },
     async memoryStore(content, tags, conversationId) {
@@ -825,19 +943,22 @@ export function createFetchMemoryMcpClient(options: FetchMemoryMcpClientOptions 
         metadata: { tags, type: "reference" },
       };
       if (conversationId) argumentsPayload.conversation_id = conversationId;
-      const result = await post("tools/call", {
-        name: "memory_store",
-        arguments: argumentsPayload,
-      });
+      const result = await allowDuplicateStore(
+        post("tools/call", { name: "memory_store", arguments: argumentsPayload }),
+      );
+      const text = toolResultText(result);
+      const similar = DUPLICATE_STORE.test(text) ? text.match(SIMILAR_STORE) : null;
+      if (similar?.[1]) throw new MemoryStoreSimilarError(similar[1]);
       const memoryId = extractMemoryId(result);
       if (memoryId) return memoryId;
-      const text = toolResultText(result);
-      if (/duplicate content detected/i.test(text)) {
+      if (DUPLICATE_STORE.test(text)) {
         const rows = await this.memorySearch(content.slice(0, 180), "exact");
-        const exact = rows.find((row) => row.content.trim() === content.trim()) ?? rows[0];
+        // Adopt only a row with the same content. A row without a pack tag may
+        // be the user's own memory, so keep its earlier version.
+        const exact = rows.find((row) => row.content.trim() === content.trim());
         if (exact?.id) {
-          await this.memoryUpdate(exact.id, content, tags, { versioned: false });
-          return exact.id;
+          const packRow = exact.tags.some((tag) => tag.startsWith("pack:id:"));
+          return (await this.memoryUpdate(exact.id, content, tags, { versioned: !packRow })) ?? exact.id;
         }
       }
       return undefined;
@@ -851,13 +972,17 @@ export function createFetchMemoryMcpClient(options: FetchMemoryMcpClientOptions 
           versioned: options.versioned ?? true,
         },
       });
+      throwOnPlainTextFailure("memory_update", result, PLAIN_TEXT_UPDATE_FAILURE);
       return extractMemoryId(result) ?? id;
     },
     async memoryDelete(id) {
-      await post("tools/call", {
+      const result = await post("tools/call", {
         name: "memory_delete",
         arguments: { content_hash: id },
       });
+      // A row that is already gone is not a failed delete: report it as not deleted.
+      if (/^\s*Error:\s*Memory not found\b/i.test(toolResultText(result))) return false;
+      throwOnPlainTextFailure("memory_delete", result, PLAIN_TEXT_ERROR);
       return true;
     },
   };
@@ -884,10 +1009,64 @@ export async function mcpToolsListHealthy(options: FetchMemoryMcpClientOptions =
   }
 }
 
+export interface MemoryToolsListProbe {
+  ok: boolean;
+  /** Tries made, the passing one included. */
+  attempts: number;
+  /** Why the last try failed. */
+  failure?: "timeout" | "empty" | "unavailable";
+  detail: string;
+}
+
+export interface MemoryToolsListProbeOptions extends FetchMemoryMcpClientOptions {
+  /** Total tries. A busy but healthy daemon can miss one 5 s window. */
+  attempts?: number;
+  /** Wait before the second try; it doubles before each later try. */
+  backoffMs?: number;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+const DEFAULT_TOOLS_LIST_ATTEMPTS = 3;
+const DEFAULT_TOOLS_LIST_BACKOFF_MS = 1_000;
+
+/**
+ * Readiness probe that tolerates load: up to 3 handshakes of 5 s each, with
+ * 1 s and 2 s waits between them (18 s at most). Callers kickstart the daemon
+ * only after this fails, so one slow tools/list never kills a healthy daemon.
+ */
+export async function probeMemoryToolsList(options: MemoryToolsListProbeOptions = {}): Promise<MemoryToolsListProbe> {
+  const attempts = Math.max(1, options.attempts ?? DEFAULT_TOOLS_LIST_ATTEMPTS);
+  const backoffMs = options.backoffMs ?? DEFAULT_TOOLS_LIST_BACKOFF_MS;
+  const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  let last: MemoryTransportProbe = { ok: false, detail: "not probed", elapsedMs: 0 };
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    if (attempt > 1) await sleep(backoffMs * 2 ** (attempt - 2));
+    const { probe } = await handshakeProbe({
+      url: options.url,
+      fetchImpl: options.fetchImpl,
+      timeoutMs: options.timeoutMs,
+      protocolVersion: "2025-06-18",
+      clientName: "agentbrew-memory",
+      clientVersion: "1",
+    });
+    if (probe.ok) return { ok: true, attempts: attempt, detail: probe.detail };
+    last = probe;
+  }
+  const failure = last.kind === "timeout" ? "timeout" : last.kind === "empty" ? "empty" : "unavailable";
+  return { ok: false, attempts, failure, detail: last.detail };
+}
+
 export async function mcpBootstrapProfileHealthy(options: FetchMemoryMcpClientOptions = {}): Promise<boolean> {
+  return (await probeMemoryBootstrapProfile(options)).ok;
+}
+
+/** Asks `get_bootstrap_profile` for a profile and says why it did not come. */
+export async function probeMemoryBootstrapProfile(
+  options: FetchMemoryMcpClientOptions = {},
+): Promise<MemoryBootstrapProbe> {
   const client = createFetchMemoryMcpClient(options);
-  if (!(await client.initialize())) return false;
-  return client.bootstrapProfileEnabled();
+  if (!(await client.initialize())) return { ok: false, reason: "unavailable" };
+  return client.bootstrapProfileProbe();
 }
 
 export async function waitForMemoryMcpHealthy(

@@ -84,7 +84,17 @@ fi
 NOUN='(ci|checks?|gate|hosted|workflows?|pipelines?|builds?|github actions)'
 TAIL='([.,;:!?)]|$| \(| (jobs?|runs?|checks?|ci|gate|to|is|are|on|for|in|again|now|and|then|first|before|after|finish(es)?|complete|run))'
 WAIT_RE="((a)?wait(ing)?( (on|for))?:?(\*\*)?( [^ .]+){0,3} $NOUN$TAIL)|(^|[^a-z])(ci|checks?|gate|jobs?|workflows?|builds?)( [a-z]+){0,3} (is |are )?still (queued|pending|running)|(^|[^a-z])(ci|checks?|jobs?|gate)[^a-z.]{0,4}([a-z0-9]+[ ,]+){0,2}(is |are )?(queued|pending|running|in progress)"
-is_wait() { grep -qE "$WAIT_RE" <<<"$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"; }
+# Replace only the negated phrase. A period keeps the matcher from joining
+# words across it, and a separate wait in the same reply still counts.
+NEGATED="(^|[^a-z])(no|none|nothing|not) (of the |is )?((ci |hosted )?($NOUN|jobs?)|a?wait(ing)?|(still )?(queued|pending|running|in progress))"
+is_wait() {
+  local reply
+  reply="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
+  if [[ "$reply" == *no* ]]; then
+    reply="$(sed -E "s/$NEGATED/./g" <<<"$reply")"
+  fi
+  grep -qE "$WAIT_RE" <<<"$reply"
+}
 
 # The host's own last message, when it sends one, is checked before any
 # transcript scan: most Stops are not waits and cost no scan.

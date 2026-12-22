@@ -32,7 +32,7 @@ upkeep_weeks_reported|Weeks with an upkeep report
 net_upkeep_pct_of_baseline|Upkeep, % of the start level
 prs_merged_14d|PRs merged, 14 days
 prs_14d_closing_issue_pct|PRs that close an issue, %
-prs_14d_two_judges_pct|PRs with two judge passes, %
+prs_14d_reviewed_pct|PRs with the saved reviews, %
 tasks_md_files_in_tooling|TASKS.md files left in tooling
 open_task_issues|Open task issues
 task_issues_missing_fields|Task issues missing a field
@@ -64,25 +64,40 @@ main_ci_success_pct|Main-branch CI pass rate, %
 commits_7d_human|Commits per week
 open_prs_older_7d|Open PRs older than a week
 reverted_merges_14d_pct|Reverted merges, % (14 days)
-ci_minutes_per_merge_7d|CI minutes per merged PR
+ci_runner_min_per_merge_7d|CI runner minutes per merged PR
 owner_decisions_open|Decisions waiting on you
 owner_decisions_overdue|Decisions past their due date
 upkeep_baseline_weeks|Baseline weeks before the first rule (of 8)
-daily_report_late_7d|Missed daily report slots, 7 days'
+daily_report_late_7d|Missed daily report slots, 7 days
+hook_false_blocks_7d|Hook false blocks, 7 days'
 labels_json() { jq -R -s 'split("\n") | map(select(length > 0) | split("|") | {key: .[0], value: .[1]}) | from_entries' <<<"$LABELS"; }
 LBL="$(labels_json)"
 
 gauge_rows() { sed -n "/^GAUGES='/,/'\$/p" "$here/metrics.sh" | sed "s/^GAUGES='//; s/'\$//"; }
 
-# METRICS.md theory rows as JSON: {S01: {theory, success, pivot}, ...}
+# METRICS.md story rows (Story | Theory | Gauge | Baseline | Success | Pivot) as JSON:
+# {S01: {theory, success, pivot, success_short, pivot_short}, ...}. A story with several
+# gauges has one row per gauge and its theory on the first row; its cells join as
+# "gauge cell; gauge cell". The short form keeps each cell up to its first colon (the
+# number and when it applies), for a tile description over PostHog's 400 characters.
 theories() {
-  awk -F' \\| ' '/^\| S[0-9]+ \|/ { s = $1; sub(/^\| /, "", s); gsub(/`/, "", $4); gsub(/`/, "", $5); sub(/ *\|$/, "", $5)
-      printf "%s\t%s\t%s\t%s\n", s, $2, $4, $5 }' "$here/METRICS.md" \
-    | jq -R -s 'split("\n") | map(select(length > 0) | split("\t") | {key: .[0], value: {theory: .[1], success: .[2], pivot: .[3]}}) | from_entries'
+  awk -F'|' '/^\| S[0-9]+ \|/ { for (i = 2; i <= 7; i++) { gsub(/`/, "", $i); gsub(/^ +| +$/, "", $i) }
+      printf "%s\t%s\t%s\t%s\t%s\n", $2, $3, $4, $6, $7 }' "$here/METRICS.md" \
+    | jq -R -s 'def short: sub(":.*$"; "");
+      def cells(f): if length == 1 then .[0] | f else map((.gauge | split(" ")[0]) + " " + (. | f)) | join("; ") end;
+      split("\n") | map(select(length > 0) | split("\t") | {s: .[0], theory: .[1], gauge: .[2], success: .[3], pivot: .[4]})
+      | group_by(.s) | map({key: .[0].s, value: {theory: ([.[].theory | select(length > 0)][0] // "?"),
+          success: cells(.success), pivot: cells(.pivot), success_short: cells(.success | short), pivot_short: cells(.pivot | short)}})
+      | from_entries'
 }
-# METRICS.md "Repo health" rows as JSON: {gauge: the written Healthy rule}
+# story id, theories JSON -> the tile description: full cells, else short pivots, else short both.
+story_description() {
+  jq -r --arg s "$1" '.[$s] as $t | def d(su; pv): "Theory: we believe " + ($t.theory // "?") + ". Success: " + (su // "?") + ". Pivot: " + (pv // "?") + ". See revamp/METRICS.md.";
+    [d($t.success; $t.pivot), d($t.success; $t.pivot_short), d($t.success_short; $t.pivot_short)] | (map(select(length <= 400))[0] // last)' <<<"$2"
+}
+# METRICS.md "Repo health" rows as JSON: {gauge: the written Success and Pivot rules}
 health_rules() {
-  awk -F' \\| ' '/^\| `[a-z0-9_]+` \|/ { n = $1; gsub(/[|` ]/, "", n); h = $3; gsub(/`/, "", h); sub(/ *\|$/, "", h); print n "\t" h }' "$here/METRICS.md" \
+  awk -F' \\| ' '/^\| `[a-z0-9_]+` \|/ { n = $1; gsub(/[|` ]/, "", n); h = $4 ". Pivot: " $5; gsub(/`/, "", h); sub(/ *\|$/, "", h); print n "\t" h }' "$here/METRICS.md" \
     | jq -R -s 'split("\n") | map(select(length > 0) | split("\t") | {key: .[0], value: .[1]}) | from_entries'
 }
 titles() {
@@ -117,14 +132,13 @@ cmd_tiles() {
     names_arr="$(jq -r '[keys_unsorted[] | "'"'"'" + . + "'"'"'"] | join(", ")' <<<"$LBL")"
     labels_arr="$(jq -r '[.[] | "'"'"'" + . + "'"'"'"] | join(", ")' <<<"$LBL")"
     jq -n --argjson q "$(table "SELECT properties.story AS story, transform(properties.name, [$names_arr], [$labels_arr], properties.name) AS gauge, if(argMax(properties.readable, timestamp) = 'true' OR argMax(properties.readable, timestamp) = '1', toString(argMax(properties.value, timestamp)), 'not readable yet') AS latest, argMax(properties.target, timestamp) AS target, if(argMax(properties.direction, timestamp) = 'up', 'higher', 'lower') AS better FROM events WHERE event = 'revamp.gauge' AND timestamp > now() - INTERVAL $DAYS DAY GROUP BY story, properties.name ORDER BY story, gauge")" \
-      '{name: "Revamp: latest value per gauge", order: 2, description: "Latest value of every gauge, its target (a number, or a labelled rule such as trend_down when the rule is relative: see revamp/METRICS.md), and whether higher or lower is better. \"not readable yet\" means the evidence could not be read on the last run; it is never shown as 0.", query: $q}'
+      '{name: "Revamp: latest value per gauge", order: 2, description: "Latest value of every gauge, its numeric target, and whether higher or lower is better. \"not readable yet\" means the evidence could not be read on the last run; it is never shown as 0.", query: $q}'
     local s i=3 names
     while read -r s; do
       # shellcheck disable=SC2207
       names=($(awk -F'|' -v s="$s" '$2 == s { print $1 }' <<<"$rows"))
-      jq -n --arg s "$s" --argjson th "$th" --argjson ti "$ti" --argjson q "$(trend "${names[@]}")" --argjson o "$i" \
-        '{name: ("Revamp " + $s + ": " + ($ti[$s] // $s)), order: $o, query: $q,
-          description: ("Theory: we believe " + ($th[$s].theory // "?") + ". Success: " + ($th[$s].success // "?") + ". Pivot: " + ($th[$s].pivot // "?") + ". See revamp/METRICS.md.")}'
+      jq -n --arg s "$s" --arg desc "$(story_description "$s" "$th")" --argjson ti "$ti" --argjson q "$(trend "${names[@]}")" --argjson o "$i" \
+        '{name: ("Revamp " + $s + ": " + ($ti[$s] // $s)), order: $o, query: $q, description: $desc}'
       i=$((i + 1))
     done < <(cut -d'|' -f2 <<<"$rows" | grep -E '^S[0-9]+$' | sort -u -V)
     local name unit dir

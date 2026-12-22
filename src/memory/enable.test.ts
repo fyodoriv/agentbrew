@@ -8,6 +8,7 @@ import {
   ensureMemoryMcpServer,
   isManagedMemoryServer,
   isMemoryEnabled,
+  memoryEnabledSince,
   mergeMemoryPackPaths,
 } from "./enable.js";
 import { installMemoryLaunchAgents, memoryLaunchAgentSupported } from "./launchagent.js";
@@ -89,5 +90,33 @@ describe("memory enable state wiring", () => {
     expect(isMemoryEnabled(state)).toBe(false);
     expect(state.mcpServers?.some((s) => s.source === MEMORY_MANAGED_SOURCE)).toBe(false);
     expect(state.memory?.packPaths).toEqual(["/tmp/pack-a"]);
+  });
+
+  it("reads memoryEnabledSince from the managed server only while memory is enabled", () => {
+    expect(memoryEnabledSince(undefined)).toBeUndefined();
+    const state = baseState();
+    expect(memoryEnabledSince(state)).toBeUndefined();
+
+    enableMemoryInState(state);
+    const addedAt = state.mcpServers?.[0]?.addedAt;
+    expect(addedAt).toBeDefined();
+    expect(memoryEnabledSince(state)).toBe(Date.parse(addedAt ?? ""));
+
+    disableMemoryInState(state);
+    expect(memoryEnabledSince(state)).toBeUndefined();
+
+    state.memory = { enabled: true };
+    expect(memoryEnabledSince(state)).toBeUndefined();
+    state.mcpServers = [
+      {
+        name: MEMORY_MANAGED_SERVER_NAME,
+        command: "",
+        args: [],
+        env: {},
+        source: MEMORY_MANAGED_SOURCE,
+        addedAt: "not-a-date",
+      },
+    ];
+    expect(memoryEnabledSince(state)).toBeUndefined();
   });
 });

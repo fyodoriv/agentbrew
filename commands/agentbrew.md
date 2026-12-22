@@ -26,13 +26,19 @@ When the user asks to add Chrome's Modern Web Guidance, use `agentbrew install m
 
 When the user asks to clear a stale command directory after removing its Agentfile entry, preview `agentbrew remove <registered-command-directory> --dry-run` and use the same command without `--dry-run` to remove the registration. The source files stay on disk.
 
-When Claude starts without the project document list, use the opt-in `session-entry-context` hook described in the [hook guide](https://github.com/fyodoriv/agentbrew/blob/main/docs/hook-protocol.md#manifest-schema). Preview its approved overlay change with `agentbrew sync --dry-run`, then deploy with `agentbrew sync` and start a new session. Its memory reminder does not replace actual recall.
+If your session lacks the project document list, run `agentbrew sync` and start a new Claude Code or Codex session. See the [startup hook guide](https://github.com/fyodoriv/agentbrew/blob/main/docs/hook-protocol.md#manifest-schema) for Codex hook trust and the manual command for other agents.
 
 When the user wants Claude Bash scripts to protect shared Git work, use the [Git script guard](https://github.com/fyodoriv/agentbrew/blob/main/docs/hook-protocol.md#guard-git-calls-from-scripts). Preview the opted-in hook with `agentbrew sync --dry-run`, then apply the approved setup with `agentbrew sync` and start a new session.
 
 When the user asks to send chat messages themselves, enable the optional rule with `agentbrew install chat-drafts-only`. Preview with `agentbrew sync --dry-run`, then run the approved sync.
 
+When the user asks to turn on a footer for running work, watched answers, and
+their next action, use `agentbrew install status-footer`, then
+`agentbrew sync --only rules`.
+
 Every other action: run `agentbrew actions --json`. It lists every command (generated from the CLI), its arguments, and three notes:
+
+If a source checkout stays busy after a refresh stopped, follow the [source lease recovery guide](https://github.com/fyodoriv/agentbrew/blob/main/docs/source-lease-recovery.md).
 
 - `terminal_only`: only the user can run it. Give them the exact command for their own terminal.
 - `confirm`: it is hard to undo. Say what it changes, and run it only after the user says yes.

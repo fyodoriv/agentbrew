@@ -1,16 +1,20 @@
 # Used by hooks/checks/goal-judges-before-stop.sh with
 # `jq -R -r -n --argjson canon <{judge id: canonical prompt}> --arg lib <hook lib dir> --arg contract <contract path>
-# --arg mode <all|g> [--arg contract_sha <current contract hash>]`. Mode g prints only the G row (the hook runs it on the
-# grep-selected /goal command lines, so the full transcript is parsed once).
+# --arg mode <all|g|t> [--arg contract_sha <current contract hash>]`. Mode g prints only the G row (the hook runs it on the
+# grep-selected /goal command lines, so the full transcript is parsed once). Mode t prints only the T row.
 # Input: a Claude Code transcript, read as raw lines (a torn last line is
 # skipped, not fatal). Verdicts come from the latest `/goal <condition>`.
 # When a contract hash is supplied, earlier panels on that contract also
 # count toward the round cap.
 # Output, tab-separated:
-#   G <active> <owner text, base64>
+#   G <active> <owner text, base64> <ended> <final state>   (mode g adds the last two)
 #               active is 1 when the last `/goal` command with an argument
 #               set a goal (not clear/stop/...); the owner text is that
-#               argument, read from the transcript the runner cannot edit
+#               argument, read from the transcript the runner cannot edit;
+#               ended is 1 when a host `goal_status` attachment with met or
+#               failed true follows the latest goal start; the final state is
+#               the State of the last judge prompt before that row
+#   B <cwd>     distinct Bash working directories since the latest goal start
 #   R <n>       judge launches (background) with no completion yet; only
 #               a launch whose prompt is the exact official prompt counts
 #   P <tool_use_id> <judge> <rubric sha> <state> <contract sha>
@@ -19,19 +23,22 @@
 #               contract)
 #   H <n>       number of distinct named judges called on one state in one
 #               earlier goal scope, using the current contract hash
-#   V <tool_use_id> <judge> <score> <cache> <state> <model> <prompt_ok> <type_ok> <messaged> <header_ok>
+#   V <tool_use_id> <judge> <score> <cache> <state> <model> <prompt_ok> <type_ok> <messaged> <header_ok> <vendor>
 #   T <family>  the runner's model family (its last turn), so the hook can
 #               keep the runner's own model from holding a judge majority
 #   M <tool_use_id>   a result with more than one verdict block (ignored)
 #   J <tool_use_id> <judge> <state> <report, base64>
 #               one report per judge call, quoting the most detailed copy of
 #               its first verdict
+#   D <tool_use_id> [<blocker title, base64>]
+#               a missing label (no title) or one labelled blocker
 #   O <tool_use_id> <state> <model> <type_ok> <messaged> <prompt, base64>
 #               one per overseer call (GOAL-OVERSEER-PROMPT header)
 #   Q <tool_use_id> <judge> <score>
 #               a ruling from the overseer's last GOAL-OVERSEER-VERDICT block
 #               (Q: overseer id, judge, score, reason given 1/0;
-#                W: overseer id, the block's State: value)
+#                W: overseer id, the block's State: value, its Blockers: count
+#                or "-" when the block has no Blockers: line)
 #   U <tool_use_id>   an unofficial judge run: an Agent/Task call without the
 #               header, or a Bash call that starts a model (`claude -p`,
 #               `codex exec`, `ollama run`, `llm`, or an Ollama HTTP call, in
@@ -67,15 +74,24 @@ def texts: if type == "string" then . elif type == "array" then map(texts) | joi
 def trim: gsub("^\\s+|\\s+$"; "");
 def family: ascii_downcase as $m
   | first(("opus", "sonnet", "haiku", "fable") as $f | select($m | contains($f)) | $f) // $m;
+# The model family of the last main-thread assistant turn in an array of rows.
+def runner_family: [ .[] | select(.type == "assistant" and (.isSidechain // false | not)) | .message.model // empty | strings
+  | select(. != "<synthetic>") ] | last // "" | family;
 # Drop `sh -n <file>` / `bash -n <file>` segments: a syntax check runs nothing.
 def nocheck: gsub("(?<s>^|[;&|\n])[ \t]*(ba|z)?sh[ \t]+-n[ \t][^;&|\n]*"; "\(.s)");
 def header($k): (capture("(?m)^" + $k + ":[ \t]*(?<v>[^\r\n]*)").v // "") | trim;
 def judge_prompt: test("^\\s*GOAL-JUDGE-PROMPT v[0-9]");
 def judge_id: if judge_prompt then (header("Judge-Id") | ascii_downcase) else "" end;
-# The heredoc body of an official Codex judge run (see the header), else
-# nothing. The body may not hold the tag as a line: the shell would end the
-# heredoc there and run the rest as commands.
-def codex_body:
+# Require the deployed script, foreground execution and a literal heredoc.
+def hosted_body:
+  select(.name == "Bash" and (.input.run_in_background? != true))
+  | (.input.command // "" | strings)
+  | ("bash '" + $lib + "/goal-judge-hosted.sh' <<'EOF'\n") as $prefix
+  | select(startswith($prefix) and endswith("\nEOF"))
+  | .[($prefix | length):-4]
+  | select(judge_prompt and (split("\n") | all(. != "EOF")));
+# A tag inside the body ends the heredoc and would run the rest as commands.
+def direct_codex_body:
   if .name == "Bash" and (.input.run_in_background? != true) then
     ((.input.command // "") | tostring
      | capture("^\\s*(?:timeout[ \t]+[0-9]+[smhd]?[ \t]+)?codex[ \t]+exec(?:[ \t]+(?:(?:-m|--model|-s|--sandbox|-C|--cd|--color)[ \t]+[A-Za-z0-9._/~:+-]+|-c[ \t]+'?(?:model_reasoning_effort|model)=\"?[A-Za-z0-9._-]+\"?'?|--skip-git-repo-check|--ephemeral))*(?:[ \t]+-)?(?:[ \t]+2>[ \t]*/dev/null)?[ \t]+<<[ \t]*(?:'(?<a>[A-Za-z_][A-Za-z0-9_]*)'|\"(?<b>[A-Za-z_][A-Za-z0-9_]*)\")[ \t]*\n(?<body>[\\s\\S]*?)\n(?<end>[A-Za-z_][A-Za-z0-9_]*)[ \t]*\\s*$")
@@ -83,14 +99,27 @@ def codex_body:
      | select(.end == $tag and (.body | split("\n") | any(. == $tag) | not))
      | .body | select(judge_prompt))
   else empty end;
+def codex_body: hosted_body, direct_codex_body;
 # A field line in a verdict block; tolerates list, quote, and bold marks.
 def f($k): "[ \t>*_-]*" + $k + "[*_]*:[*_ \t]*([^\r\n<*_][^\r\n<]*?)[*_ \t]*(?:\r?\n|(?=<)|$)";
 def judge_verdicts:
   [ scan("[*_]*GOAL-JUDGE-VERDICT[*_]*[ \t]*\r?\n" + f("Judge") + f("Score") + f("Cache") + f("State"))
     | map(trim | gsub("^`|`$"; "")) ];
-def judge_report_length:
+def judge_report:
   (capture("<result>(?<body>[\\s\\S]*?)</result>").body // .)
-  | split("GOAL-JUDGE-VERDICT")[0] | trim | length;
+  | split("GOAL-JUDGE-VERDICT")[0] | trim;
+def defect_rows($id):
+  judge_report | split("\n")
+  | map(gsub("\\*\\*|__"; "") | trim) as $lines
+  | [ $lines[] | capture("^(?:(?:#+|[-*+]|[0-9]+[.)])[ \\t]+)*(?<kind>blocker|follow-up)(?:[ \\t]*\\((?:high|low)\\))?[ \\t]*[:–—][ \\t]*(?<title>.*)$"; "i") ] as $labels
+  | if ($labels | length) == 0 and ($lines | any(ascii_downcase == "no defects found.") | not) then
+      ["D", $id] | @tsv
+    else
+      $labels[] | select((.kind | ascii_downcase) == "blocker")
+      | (.title | ascii_downcase | gsub("\\s+"; " ") | trim) as $title
+      | select($title != "")
+      | ["D", $id, ($title | @base64)] | @tsv
+    end;
 
 [ inputs | fromjson? ] as $all
 | ([ range(0; $all | length) as $i | $all[$i]
@@ -105,7 +134,24 @@ def judge_report_length:
      | (capture("<command-args>(?<a>[\\s\\S]*?)</command-args>").a // "" | trim)
      | select(. != "") ] | last // "") as $lastargs
 | ($lastargs != "" and ($lastargs | ascii_downcase | IN("clear", "stop", "off", "reset", "none", "cancel") | not)) as $active
-| if $mode == "g" then "G\t\(if $active then 1 else 0 end)\t\($lastargs | @base64)" else
+| if $mode == "t" then
+  # Mode t prints only the T row, from the rows on stdin (the hook runs it on
+  # the rows appended since its cached parse; an empty family keeps the cache's).
+  "T\t\($all | runner_family)"
+elif $mode == "g" then
+  # The host ends a native goal with a goal_status row whose met or failed is
+  # true. The last such row after the latest goal start ends the goal; the
+  # state of the last judge prompt before it is the goal's final judged state.
+  ([ range(0; $all | length) as $i | $all[$i]
+     | select(.type == "attachment" and (.attachment | type) == "object" and .attachment.type == "goal_status"
+              and (.attachment.met == true or .attachment.failed == true))
+     | select($i > ($goal_starts | last // -1)) | $i ] | last) as $end
+  | (if $end == null then "" else
+      [ $all[$start:$end][] | select(.type == "assistant") | .message.content[]? | select(.type? == "tool_use")
+        | if .name == "Agent" or .name == "Task" then (.input.prompt | strings) else codex_body end
+        | select(judge_prompt and judge_id != "") | header("State") | select(test("^[A-Za-z0-9_.-]+$")) ]
+      | last // "" end) as $frozen
+  | "G\t\(if $active then 1 else 0 end)\t\($lastargs | @base64)\t\(if $end == null then 0 else 1 end)\t\($frozen)" else
   $all[$start:] as $rows
 | ([ $rows[] | select(.type == "user") | .message.content | arrays | .[]
      | select(.type? == "tool_result") | {id: .tool_use_id, text: (.content | texts)} ]) as $results
@@ -127,6 +173,8 @@ def judge_report_length:
          typeok: (if $cx != null or ((.input.subagent_type // "") | IN("", "general-purpose")) then "1" else "0" end),
          name: (if $cx != null then "" else ((.input.name // "") | tostring) end),
          codex: ($cx != null),
+         vendor: (if $cx != null then (if ([hosted_body] | length) == 1 then "openai" else "direct" end)
+                  elif .name == "Agent" or .name == "Task" then "agent" else "unknown" end),
          bg: (.input.run_in_background? == true) }} ]
    | from_entries) as $agents
 | ([ $rows[] | select(.type == "assistant") | .message.content[]? | select(.type == "tool_use")
@@ -153,6 +201,7 @@ def judge_report_length:
            and ($agents[.id].overseer | not)
            and ((((.input.prompt // "") | tostring) | test("^\\s*GOAL-JUDGE-PROMPT v[0-9]") | not)
                 or $agents[.id].judge == ""))
+         or (.name == "Bash" and $agents[.id] == null and ((.input.command // "") | tostring | contains("goal-judge-hosted.sh")))
          or (.name == "Bash" and $agents[.id] == null
            and (((.input.command // "") | tostring) | nocheck
                 | test("(^|[;&|(`{\n]|\\$\\()[ \t]*(([A-Za-z_][A-Za-z0-9_]*=[^ \t]*|env|nohup|exec|time|command|sudo|timeout[ \t]+[^ \t]+)[ \t]+)*(claude[ \t]+([^;&|]*[ \t])?(-p|--print)|codex[ \t]+exec|ollama[ \t]+(run|generate)|llm)([^A-Za-z0-9_-]|$)|(curl|xh|http|wget)[^;&|]*(11434|/api/(generate|chat))"))))
@@ -167,8 +216,7 @@ def judge_report_length:
 | ([ $notes[] | .id ] | unique) as $done
 | ([ $results[] | select(($agents[.id].judge // "") != "" or ($agents[.id].overseer // false))
      | {key: .id, value: ((.text | capture("agentId:[ \t]*(?<a>[A-Za-z0-9_-]+)").a) // "")} ] | from_entries) as $agentid
-| ([ $rows[] | select(.type == "assistant" and (.isSidechain // false | not)) | .message.model // empty | strings
-     | select(. != "<synthetic>") ] | last // "" | family) as $runner
+| ($rows | runner_family) as $runner
 | ([ ($results + $notes)[] | select($agents[.id] != null and ($agents[.id].overseer | not))
      | .id as $oid
      | . + {verdicts: (.text | judge_verdicts | if $agents[$oid].codex then unique else . end)} ] | to_entries) as $judge_outputs
@@ -177,7 +225,7 @@ def judge_report_length:
 | (reduce ($judge_outputs[] | select(.value.verdicts | length == 1)) as $entry ({};
     $entry.value as $output
     | .[$output.id] as $report
-    | ($output.text | judge_report_length) as $length
+    | ($output.text | judge_report | length) as $length
     | if $report == null then
         .[$output.id] = {index: $entry.key, verdict: $output.verdicts[0], text: $output.text, length: $length}
       elif $output.verdicts[0] == $report.verdict and $length > $report.length then
@@ -185,6 +233,10 @@ def judge_report_length:
       else . end)) as $judge_reports
 | "G\t\(if $active then 1 else 0 end)\t\($lastargs | @base64)",
   "T\t\($runner)",
+  ([ $rows[] | select(.type == "assistant") | .cwd as $cwd
+     | .message.content[]? | select(.type? == "tool_use" and .name == "Bash")
+     | (.input.cwd // .input.workdir // $cwd // "") | strings | select(test("[\\r\\n\\t]") | not) ]
+   | unique[] | "B\t\(.)"),
   "R\t\(($launched - $done) | length)",
   ( $unofficial[] | "U\t\(.)" ),
   ( ($ARGS.named.contract_sha // "") as $current_sha
@@ -217,8 +269,9 @@ def judge_report_length:
             | (.[2] | gsub("^\\s+|\\s+$"; "")) as $why
             | ["Q", $id, (.[0] | ascii_downcase), .[1],
                (if ($why | length) >= 2 and ($why | startswith("<") | not) then ($why | length | tostring) else "0" end)] | @tsv ),
-          ( [ scan("(?m)^[ \t>*_-]*State:[*_ \t]*([A-Za-z0-9_.-]+)") ][0][0] // ""
-            | ["W", $id, .] | @tsv ) ) ),
+          ( ([ scan("(?m)^[ \t>*_-]*Blockers[*_]*:[*_ \t]*([0-9]+)") ][0][0] // "-") as $blockers
+            | [ scan("(?m)^[ \t>*_-]*State:[*_ \t]*([A-Za-z0-9_.-]+)") ][0][0] // ""
+            | ["W", $id, ., $blockers] | @tsv ) ) ),
   ( $judge_outputs[] | .key as $index | .value
     | .id as $id | $agents[$id] as $call | .verdicts as $v
     | if ($v | length) > 1 then "M\t\($id)"
@@ -236,11 +289,12 @@ def judge_report_length:
            # run of an earlier round (for the score history).
            (if ($call.prompt | test("^\\s*GOAL-JUDGE-PROMPT v[0-9]"))
                and ($call.prompt | contains("\nJudge-Id: " + $judge + "\n"))
-               and ($call.prompt | contains("\nState: " + $x[3] + "\n")) then "1" else "0" end)] | @tsv,
+               and ($call.prompt | contains("\nState: " + $x[3] + "\n")) then "1" else "0" end), $call.vendor] | @tsv,
           # Keep one J row at the first verdict's position, even when a later
           # copy had more detail.
           (if $judge_reports[$id].index == $index then
-             ["J", $id, $judge, $x[3], ($judge_reports[$id].text | trim | @base64)] | @tsv
+             (["J", $id, $judge, $x[3], ($judge_reports[$id].text | trim | @base64)] | @tsv),
+             ($judge_reports[$id].text | defect_rows($id))
            else empty end)
       else empty end )
   end

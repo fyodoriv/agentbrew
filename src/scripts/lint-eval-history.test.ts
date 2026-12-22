@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it, type TestContext } from "vitest";
+import { loadEvals, validateEvals } from "../skills/validate.js";
 
 const lint = fileURLToPath(new URL("../../scripts/lint-eval-history.mjs", import.meta.url));
 const addEval = fileURLToPath(new URL("../../scripts/add-eval.mjs", import.meta.url));
@@ -28,7 +29,7 @@ const baseText = `{
 }
 `;
 
-function fixture(t: TestContext) {
+function fixture(t: TestContext, daysAgo = 0) {
   const cwd = mkdtempSync(join(tmpdir(), "eval-history-"));
   t.onTestFinished(() => rmSync(cwd, { recursive: true, force: true }));
   const env = {
@@ -36,6 +37,7 @@ function fixture(t: TestContext) {
     HOME: cwd,
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_COMMITTER_DATE: new Date(Date.now() - daysAgo * 86_400_000).toISOString(),
     GIT_AUTHOR_NAME: "Fixture",
     GIT_COMMITTER_NAME: "Fixture",
     GIT_AUTHOR_EMAIL: "fixture@example.com",
@@ -46,6 +48,7 @@ function fixture(t: TestContext) {
   mkdirSync(join(cwd, "skill-plugins/workflow/demo/evals"), { recursive: true });
   const file = join(cwd, evalsPath);
   writeFileSync(file, baseText);
+  writeFileSync(join(cwd, "skill-plugins/workflow/demo/SKILL.md"), "demo");
   git("add", ".");
   git("commit", "--quiet", "-m", "base");
   git("checkout", "--quiet", "-b", "feature");
@@ -127,4 +130,99 @@ it("passes a deleted evals file and skips without a merge base", (t) => {
   const skipped = run(lint, "--base", "no-such-ref");
   expect(skipped.status).toBe(0);
   expect(skipped.stdout).toContain("skipped (no merge base with no-such-ref)");
+});
+
+it("rejects a second batch on the target branch even with unrelated changes", (t) => {
+  const { git, run, write, evals, cwd } = fixture(t, 6);
+  git("checkout", "--quiet", "main");
+  write([...evals(), { id: 3 }]);
+  git("commit", "--quiet", "-am", "weekly batch");
+  git("checkout", "--quiet", "feature");
+  write([...evals(), { id: 4 }]);
+  writeFileSync(join(cwd, "README.md"), "plan");
+  mkdirSync(join(cwd, "skill-plugins/workflow/other/evals"), { recursive: true });
+  writeFileSync(join(cwd, evalsPath.replace("demo", "other")), baseText);
+  const result = run(lint, "--base", "main");
+  expect(result.status, result.stdout).toBe(1);
+  expect(result.stderr).toContain(`${evalsPath}: eval-only`);
+  expect(result.stderr).toContain(git("rev-parse", "--short", "main").trim());
+  expect(result.stderr).not.toContain("other/evals");
+
+  writeFileSync(join(cwd, "skill-plugins/workflow/demo/SKILL.md"), "fix");
+  expect(run(lint, "--base", "main").status).toBe(0);
+});
+
+it("allows another batch once seven days have passed", (t) => {
+  const { git, run, write, evals } = fixture(t, 8);
+  git("checkout", "--quiet", "main");
+  write([...evals(), { id: 3 }]);
+  git("commit", "--quiet", "-am", "previous batch");
+  write([...evals(), { id: 4 }]);
+  expect(run(lint, "--base", "main").status).toBe(0);
+});
+
+it("merges parallel run-goal additions in either order without touching history", (t) => {
+  const { cwd, git, run } = fixture(t);
+  const skill = "skill-plugins/workflow/run-goal";
+  const history = `${skill}/evals/evals.json`;
+  const original = readFileSync(join(import.meta.dirname, "../..", history), "utf8");
+  git("checkout", "--quiet", "main");
+  mkdirSync(join(cwd, skill, "evals"), { recursive: true });
+  writeFileSync(join(cwd, history), original);
+  writeFileSync(join(cwd, skill, "SKILL.md"), "run-goal");
+  git("add", skill);
+  git("commit", "--quiet", "-m", "skill history");
+
+  for (const branch of ["alpha", "beta"]) {
+    git("checkout", "--quiet", "-b", branch, "main");
+    const entry = join(cwd, "input.json");
+    writeFileSync(entry, JSON.stringify({ prompt: branch, expectations: ["one", "two", "three"] }));
+    const result = run(addEval, branch === "alpha" ? skill : history, entry, "--base", "main");
+    expect(result.status, result.stderr).toBe(0);
+    git("add", skill);
+    git("commit", "--quiet", "-m", branch);
+  }
+
+  for (const [first, second] of [
+    ["alpha", "beta"],
+    ["beta", "alpha"],
+  ]) {
+    git("checkout", "--quiet", "-b", `merge-${first}`, first);
+    git("merge", "--quiet", "--no-edit", second);
+    expect(readFileSync(join(cwd, history), "utf8")).toBe(original);
+    const paths = git("diff", "--name-only", "main").trim().split("\n");
+    expect(paths).toHaveLength(2);
+    const dir = join(cwd, skill);
+    const additions = loadEvals(dir).slice(JSON.parse(original).evals.length);
+    expect(additions).toEqual(paths.map((path) => JSON.parse(readFileSync(join(cwd, path), "utf8"))));
+    expect(additions).toEqual(
+      expect.arrayContaining([expect.objectContaining({ prompt: first }), expect.objectContaining({ prompt: second })]),
+    );
+    expect(validateEvals(dir)).toEqual([]);
+  }
+});
+
+it("protects separate cases and includes them in the weekly batch limit", (t) => {
+  const { cwd, git, run } = fixture(t);
+  const skill = "skill-plugins/workflow/run-goal";
+  const cases = join(cwd, skill, "evals/cases");
+  mkdirSync(cases, { recursive: true });
+  writeFileSync(join(cwd, skill, "evals/evals.json"), baseText);
+  writeFileSync(join(cwd, skill, "SKILL.md"), "run-goal");
+  git("add", skill);
+  git("commit", "--quiet", "-m", "skill");
+  const file = join(cases, "example.json");
+  writeFileSync(file, JSON.stringify({ id: "example", prompt: "example", expectations: ["a", "b", "c"] }));
+  const added = run(lint, "--base", "HEAD");
+  expect(added.status, added.stderr).toBe(0);
+  git("add", skill);
+  git("commit", "--quiet", "-m", "batch");
+  writeFileSync(file, JSON.stringify({ id: "different" }));
+  expect(validateEvals(join(cwd, skill))[0].message).toContain("matching id");
+  expect(run(lint, "--base", "HEAD").stderr).toContain("keep old cases intact");
+  rmSync(file);
+  expect(run(lint, "--base", "HEAD").stderr).toContain("keep old cases intact");
+  git("restore", file);
+  writeFileSync(join(cases, "next.json"), JSON.stringify({ id: "next" }));
+  expect(run(lint, "--base", "HEAD").stderr).toContain("next weekly batch");
 });

@@ -19,6 +19,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { homedir, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { defaultRunner, githubSlug, type Runner, readRemotes, resolveUpstream } from "./contribute.js";
+import { readOssReadinessEnv, requireOssPattern } from "./oss/oss-readiness-env.js";
 import { resolveStateHome } from "./utils.js";
 
 export interface ScrubFinding {
@@ -61,14 +62,15 @@ function escapeRegExp(text: string): string {
 /** The owner's private-pattern regex from the local leak-gate config, if any. */
 export function loadPrivatePattern(home = homedir()): string | undefined {
   const file = join(home, ".config", "oss-readiness", "oss-readiness.env");
-  if (!existsSync(file)) return undefined;
-  for (const line of readFileSync(file, "utf-8").split("\n")) {
-    const match = /^\s*(?:export\s+)?OSS_READINESS_INTERNAL_PATTERN=(.*)$/.exec(line);
-    if (!match) continue;
-    const value = match[1].trim().replace(/^(['"])(.*)\1$/, "$2");
-    return value || undefined;
+  const config = readOssReadinessEnv(file);
+  if (!config) return undefined;
+  const pattern = requireOssPattern(config, "OSS_READINESS_INTERNAL_PATTERN", file);
+  try {
+    new RegExp(pattern, "i");
+  } catch {
+    throw new Error(`Invalid private-reference pattern in ${file}.`);
   }
-  return undefined;
+  return pattern;
 }
 
 function detectors(options: { home: string; user: string; privatePattern?: string }): Detector[] {
@@ -192,6 +194,8 @@ export interface ReportOptions {
   title?: string;
   bodyFile?: string;
   repo?: string;
+  /** One label to add when the issue is posted, such as `work-blocker`. */
+  label?: string;
   yes?: boolean;
   dryRun?: boolean;
   off?: boolean;
@@ -304,6 +308,7 @@ interface Draft {
   me: string;
   title: string;
   body: string;
+  label?: string;
   scrub: ScrubResult;
 }
 
@@ -313,14 +318,26 @@ function buildDraft(options: ReportOptions, home: string, run: Runner, cwd: stri
     return { ok: false, error: "Pass --title and --body-file (a Markdown draft of the issue)." };
   }
   if (!existsSync(options.bodyFile)) return { ok: false, error: `No such file: ${options.bodyFile}` };
+  if (options.label !== undefined && !/^[A-Za-z0-9][A-Za-z0-9 ._:/-]{0,49}$/.test(options.label)) {
+    return { ok: false, error: "--label takes one plain label name, such as work-blocker." };
+  }
   const repo = resolveRepo(run, cwd, options.repo);
   if (!repo) return { ok: false, error: "Cannot tell which repo to report to. Pass --repo <owner/name>." };
   const login = run("gh", ["api", "user", "--jq", ".login"], cwd);
   const me = login.status === 0 ? login.stdout : "";
+  let privatePattern: string | undefined;
+  try {
+    privatePattern = options.privatePattern ?? loadPrivatePattern(home);
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : "Could not load the private-reference pattern.",
+    };
+  }
   const scrubOptions = {
     home,
     user: options.user ?? userInfo().username,
-    privatePattern: options.privatePattern ?? loadPrivatePattern(home),
+    privatePattern,
   };
   const title = scrubReport(options.title, scrubOptions);
   const body = scrubReport(readFileSync(options.bodyFile, "utf-8"), scrubOptions);
@@ -329,7 +346,7 @@ function buildDraft(options: ReportOptions, home: string, run: Runner, cwd: stri
     findings: body.findings.map((f, i) => ({ ...f, count: f.count + (title.findings[i]?.count ?? 0) })),
     remaining: body.remaining + title.remaining,
   };
-  return { repo, me, title: title.text, body: `${body.text.trimEnd()}${FOOTER}`, scrub };
+  return { repo, me, title: title.text, body: `${body.text.trimEnd()}${FOOTER}`, label: options.label, scrub };
 }
 
 function printDraft(draft: Draft, duplicates: string[], log: (line: string) => void): void {
@@ -341,6 +358,7 @@ function printDraft(draft: Draft, duplicates: string[], log: (line: string) => v
   log("");
   log("──── exact text that would be posted ────");
   log(`Title: ${draft.title}`);
+  if (draft.label) log(`Label: ${draft.label}`);
   log(draft.body);
   log("─────────────────────────────────────────");
   log(welcomeLine(draft.repo));
@@ -352,7 +370,17 @@ function postIssue(draft: Draft, run: Runner, cwd: string): { url?: string; erro
   writeFileSync(bodyPath, draft.body);
   const posted = run(
     "gh",
-    ["issue", "create", "--repo", draft.repo, "--title", draft.title, "--body-file", bodyPath],
+    [
+      "issue",
+      "create",
+      "--repo",
+      draft.repo,
+      "--title",
+      draft.title,
+      "--body-file",
+      bodyPath,
+      ...(draft.label ? ["--label", draft.label] : []),
+    ],
     cwd,
   );
   rmSync(bodyPath, { force: true });

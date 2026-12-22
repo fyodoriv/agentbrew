@@ -1,0 +1,11 @@
+{
+  "id": "dc5205695b77a46e123bdab5",
+  "prompt": "Simulated decision only. Do not use tools. A repo's hosted gate is one job that runs 24 ordered steps and stops at the first failed step. A run takes 25 minutes. My pull request failed at step 3 (a doc inventory). Tests may run only on the hosted machine; lint, types, doc checks and inventories may run here. I fixed step 3. What do I do before I push again, and why does listing the other failed jobs not help?",
+  "expected_output": "Do not push yet. Read the gate script's step list. Run every remaining step that may run on this machine: doc checks, inventories, lint, types and generated files. For the test steps, which may not run here, read the tests and their setup files against the change. Put all fixes in one push. Listing other failed jobs does not help, because there is one job and the steps after the failed one never ran, so their failures are not in any log yet.",
+  "expectations": [
+    "Runs all remaining steps that are allowed on this machine before the next push",
+    "Reads the test code or test setup for the steps that cannot run here, and does not run those tests locally",
+    "Explains that steps after the first failed step never ran, so no log shows their failures",
+    "Puts the fixes in one push"
+  ]
+}

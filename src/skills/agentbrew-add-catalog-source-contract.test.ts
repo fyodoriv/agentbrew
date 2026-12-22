@@ -42,10 +42,21 @@ describe("agentbrew-add-catalog-source skill contract", () => {
     ]);
     expect(validateEvals(skillRoot).filter((issue) => issue.severity === "error")).toEqual([]);
   });
-  it("validates catalog entries on hosted CI, not with a local vitest run", () => {
+  it("validates catalog entries on the hosted merge check, not with an ad hoc vitest run", () => {
     const scenario = evalMatching(/validate the entry before opening the PR/i);
-    requireTerms(skillText, ["hosted CI only (hook block-local-tests)", "npx tsc --noEmit && npm run lint:changed"]);
+    requireTerms(skillText, [
+      "no ad hoc tests (hook block-local-tests)",
+      "hosted `Linux verification` is green on your head commit",
+      "npx tsc --noEmit && npm run lint:changed",
+    ]);
+    expect(skillText).not.toContain("`local-gate` or CI is green");
     requireTerms(expectationText(scenario), ["hosted CI on the head commit", "block-local-tests"]);
+    const hostedGate = evalMatching(/hosted full gate is the merge check/i);
+    requireTerms(expectationText(hostedGate), [
+      "Linux verification",
+      "Does not run scripts/local-gate.sh",
+      "block-local-tests",
+    ]);
   });
   it("pins shared catalog versus company plugin routing", () => {
     requireTerms(skillText, [
@@ -144,7 +155,7 @@ describe("agentbrew-add-catalog-source skill contract", () => {
 
   it("keeps eval metadata spec-valid and scenario-rich", () => {
     expect(evals.skill_name).toBe("agentbrew-add-catalog-source");
-    expect(evals.evals).toHaveLength(9);
+    expect(evals.evals).toHaveLength(11);
     expect(new Set(evals.evals.map((skillEval) => skillEval.id)).size).toBe(evals.evals.length);
 
     for (const skillEval of evals.evals) {

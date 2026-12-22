@@ -50,7 +50,9 @@ resolve_base_ref() {
 skill_dir_for_path() {
   local path="$1"
   case "$path" in
-    .agents/skills/*/SKILL.md | .claude/skills/*/SKILL.md | skill-plugins/dev/*/SKILL.md | skills/*/SKILL.md)
+    # Bash case wildcards span slashes. Skip templates nested inside skills.
+    skill-plugins/*/*/*/SKILL.md) return 0 ;;
+    .agents/skills/*/SKILL.md | .claude/skills/*/SKILL.md | skill-plugins/*/*/SKILL.md | skills/*/SKILL.md)
       printf '%s\n' "${path%/SKILL.md}"
       ;;
   esac
@@ -59,7 +61,7 @@ skill_dir_for_path() {
 is_valid_evals_file() {
   local path="$1"
   [ -f "$REPO_DIR/$path" ] || return 1
-  jq -e '
+  hook_jq -e '
     def countChecks($name):
       (if (.[$name]? | type == "array") then [.[$name][]? | select(type == "string" and (gsub("^\\s+|\\s+$"; "") | length > 0))] | length else 0 end);
     (.evals | type == "array" and length >= 3) and
@@ -68,12 +70,6 @@ is_valid_evals_file() {
       ((countChecks("expectations") >= 3) or (countChecks("assertions") >= 3))
     )
   ' "$REPO_DIR/$path" >/dev/null
-}
-
-# The PR body (a readable --body-file, else the inline --body), or the whole
-# command when the body cannot be parsed out of it.
-pr_body_text() {
-  gh_pr_body_text "$COMMAND" "$REPO_DIR" || printf '%s' "$COMMAND"
 }
 
 has_skill_eval_sections() {
@@ -120,10 +116,13 @@ if [ -z "$ADDED_SKILL_DIRS" ] && [ -z "$MODIFIED_SKILL_DIRS" ]; then
   verdict_bypass "$HOOK_ID" "no skill SKILL.md changes"
 fi
 
-BODY_TEXT="$(pr_body_text)"
-
-if [ -n "$ADDED_SKILL_DIRS" ] && ! has_skill_eval_sections "$BODY_TEXT"; then
-  verdict_block "$HOOK_ID" "Skill PRs Must Ship Evals (IRON LAW): add both PR sections '## Skill eval results' and '## How to run these tests yourself'. Use the skill-author skill to generate and run evals."
+if [ -n "$ADDED_SKILL_DIRS" ] && ! gh_pr_edit_without_body "$COMMAND"; then
+  BODY_STATUS=0
+  BODY_TEXT="$(gh_pr_body_text "$COMMAND" "$REPO_DIR")" || BODY_STATUS=$?
+  # An unknown expansion skips only the headings. Still verify the eval files.
+  if [ "$BODY_STATUS" != 2 ] && ! has_skill_eval_sections "$BODY_TEXT"; then
+    verdict_block "$HOOK_ID" "Skill PRs Must Ship Evals (IRON LAW): add both PR sections '## Skill eval results' and '## How to run these tests yourself'. Use the skill-author skill to generate and run evals."
+  fi
 fi
 
 while IFS= read -r skill_dir; do
@@ -142,6 +141,7 @@ if [ -n "$MODIFIED_SKILL_DIRS" ]; then
     [ -n "$skill_dir" ] || continue
     evals_path="$skill_dir/evals/evals.json"
     if ! path_changed_in_diff "$evals_path"; then
+      HOOK_EVENT_NAME="$(json_get "$INPUT" '.hook_event_name' || true)"
       verdict_warn "$HOOK_ID" "Existing skill changed without adding a new evals/evals.json file. Consider updating evals and documenting results with skill-author."
     fi
   done <<<"$MODIFIED_SKILL_DIRS"

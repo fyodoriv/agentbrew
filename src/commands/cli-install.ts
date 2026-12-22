@@ -2,7 +2,7 @@ import chalk from "chalk";
 import type { Command } from "commander";
 import { addSource } from "../add-source.js";
 import { addSourceToAgentfile, addToAgentfile, globalAgentfileDir, installToProject } from "../agentfile.js";
-import { install } from "../catalog/install.js";
+import { install, refuseLocalInstall } from "../catalog/install.js";
 import { isLocalFolderPath, isNpxScopedPackage, isSourceRepoPath } from "../cli-helpers.js";
 import { cliMissingArg } from "../core/cli-error.js";
 import type { DriftItem } from "../drift.js";
@@ -75,6 +75,21 @@ interface InstallOptions {
 /** Returns true if the user requested a local/project-scoped install. */
 function isLocalInstall(options: InstallOptions): boolean {
   return !!(options.local || options.project);
+}
+
+/**
+ * The install route that has no project scope yet, if `--local` meets one.
+ * `install <name> -- <cmd>` and npx shorthand handle `--local` themselves.
+ */
+function globalOnlyRoute(name: string | undefined, options: InstallOptions): string | undefined {
+  if (options.git) return "an MCP server from --git";
+  if (options.command || options.url) return "an MCP server from --command or --url";
+  if (options.recommended) return "recommended items";
+  if (options.refreshRules) return "rules";
+  if (options.from) return "a skill from --from";
+  if (name && isSourceRepoPath(name)) return "a source repo";
+  if (name && isLocalFolderPath(name)) return "a local folder source";
+  return undefined;
 }
 
 /** Handle `install <name> -- <command> [args...]` syntax. Returns true if handled. */
@@ -314,6 +329,11 @@ async function executeInstall(
   }
   if (await handleDashDashInstall(name, options)) return;
   if (name && (await handleNpxShorthand(name, options))) return;
+  const globalOnly = isLocalInstall(options) ? globalOnlyRoute(name, options) : undefined;
+  if (globalOnly) {
+    refuseLocalInstall(globalOnly);
+    return;
+  }
   if (await handleLegacyFlagInstall(name, options, cmdArgs, knownFlags)) return;
 
   const localDir = isLocalInstall(options) ? process.cwd() : undefined;
@@ -369,7 +389,7 @@ export function registerInstallCommand(program: Command): void {
     .option("--ref <ref>", "Git tag, branch, or full commit ID; a tag wins over a same-named branch (used with --git)")
     .option("--fresh-runtime", "With --git, start with new cache-local state; retain the old runtime and copy no data")
     .option("--dry-run", "Preview what would be installed without applying")
-    .option("-L, --local", "Install to current project (.agentbrew/skills/ + Agentfile)")
+    .option("-L, --local", "Install a skill or MCP server to the current project; other kinds exit 1")
     .option("-G, --global", "Install globally (default)")
     .option("-P, --project", "Install to project (alias for --local)", undefined)
     .allowUnknownOption()

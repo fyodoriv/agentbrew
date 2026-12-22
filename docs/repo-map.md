@@ -44,7 +44,8 @@ A module's fetched-source memo is not a new explicit pull result. Test both
 
 Explicit pull uses invocation-owned source outcomes from `src/catalog/index-source.ts`.
 `src/catalog/source-checkout-lease.ts` owns the cross-process checkout leases.
-An invocation reserves its full sorted key set before starting work. Async local
+An invocation attempts to reserve its sorted key set before starting work.
+Explicit pull skips a key that stays busy after a bounded wait. Async local
 permission names exact canonical paths and a matching active token. It is cleared
 before release, so a queued callback cannot inherit permission from a finished
 invocation. A conservative folded collision key can serialize case-distinct paths
@@ -59,8 +60,10 @@ Mocked Git/filesystem unit suites mock the lease boundary; real ownership and
 process controls remain separate. Restore stubbed Git environment values in
 afterEach so an early assertion cannot hide the repository tree check.
 
-Unknown Git termination retains the lease; failed worker groups finish their
-settlement barrier before any other invocation-owned lease is released.
+Unknown Git termination retains the affected checkout lease. Explicit pull
+discards receipts for that checkout and its aliases and keeps the last saved
+index and revision. Healthy worker groups still supply receipts. All groups
+settle before any other invocation-owned lease is released.
 
 Only accepted clean checkout HEADs supply revision receipts. Ordinary source reads
 retain their process memo; that memo cannot suppress an explicit pull.
@@ -74,7 +77,8 @@ agentbrew state                     sync engine                     target
 ───────────────                     ───────────                     ──────
 state.yaml (mcpServers)          →  mcp-sync.ts                  →  Native MCP writes for `AGENTBREW_ONLY_MCP_AGENTS`
                                                                       (paths pinned in src/sync/mcp-sync-carveout-matrix.test.ts,
-                                                                      e.g. ~/.kiro/settings/mcp.json,
+                                                                      e.g. ~/.openhands/mcp.json, ~/.kimi-code/mcp.json,
+                                                                      ~/.kiro/settings/mcp.json,
                                                                       ~/.config/opencode/opencode.json); intersection clients
                                                                       in `MCP_INTERSECTION_AGENTS` delegate to `mcpm install` +
                                                                       `mcpm client edit` via mcp-delegate.ts. The bridge is
@@ -84,6 +88,8 @@ state.yaml (mcpServers)          →  mcp-sync.ts                  →  Native M
                                                                       `mcpPermissionsConfig` also writes permissions.allow
                                                                       for Claude Code. Pruning uses managedMcpServers
                                                                       from the manifest to preserve untracked grants.
+                                                                      Post-sync endpoint and mcpm cleanup also use
+                                                                      managedMcpServers and honor `--no-prune`.
 shared-rules.md                  →  rules-sync.ts                →  Native writes for `AGENTBREW_ONLY_RULES_AGENTS` (paths in
                                                                       src/sync/rules-sync-carveout-matrix.test.ts); agents in
                                                                       `CANARY_DELEGATED_AGENTS` go through `ai-rules generate`
@@ -95,9 +101,12 @@ shared-rules.md                  →  rules-sync.ts                →  Native w
 installed skills + opt-in dirs  →  skills-sync.ts               →  ~/.*/skills/* (symlinks — agents with readsFrom are skipped)
 ~/.config/agentbrew/agents/      →  agents-sync.ts               →  ~/.claude/agents/*.md, ~/.codex/agents/*.md, etc.
 templates/AGENTS.md              →  instructions-sync.ts         →  ~/.claude/CLAUDE.md, ~/.augment/guidelines.md, etc.
+  (aider: aider-read.ts)                                             ~/.aider.conf.yml read: (adds AGENTS.md + aiderReadSkills)
 templates/scripts/* +            →  helper-scripts.ts            →  ~/.config/agentbrew/scripts/* (only missing or
   scripts/check-pr-vision-trace.mjs                                   agentbrew-written files)
 Agentfile hooks                  →  hooks-sync.ts                →  ~/.claude/settings.json (hooks key)
+  (hooks/native-entry.ts)                                             deployed scripts and direct dotfiles hooks use agentbrew-hook when supported
+                                                                      when the binary is on PATH (Claude Code only)
 agent-perf.mjs statusline        →  statusline-sync.ts           →  ~/.claude/settings.json (statusLine; only absent or
   (called from hooks-sync.ts)                                         agentbrew-written values)
 Agentfile defaultModel/Effort    →  model-sync.ts                →  ~/.claude/settings.json (model, effortLevel),
@@ -110,7 +119,16 @@ These modules write `~/.claude/settings.json` through `src/core/json-text-edit.t
 It edits only the values that changed, so the person's own text keeps its exact bytes
 (escapes such as `\u000a`, one-line arrays, CRLF line ends).
 
+If a hook settings write fails, `agentbrew sync` records an error that names the
+file and exits with code 1. Other hook targets can still sync. The failed target
+keeps its previous managed hook keys and IDs so a retry can remove stale hooks.
+
 ### Deterministic hooks
+
+Before deployment, `hooks-sync.ts` calls `hooks/stale-runtime.ts` to compare
+a standalone runtime's hook IDs and script contents with a local checkout.
+The [stale runtime warning](hook-protocol.md#stale-runtime-warning) gives
+the command to deploy from source.
 
 Hook definitions live in `hooks/manifest.yaml`; executable checks live in `hooks/checks/`. The runtime contract is documented in [`docs/hook-protocol.md`](hook-protocol.md). When adding a hook, add a shell fixture next to it when the behavior is deterministic and register the script in the manifest.
 
@@ -127,6 +145,9 @@ Run `npm run dev -- lint` after editing it to validate syntax and catalog shorth
 ### Skill Sources
 
 Skills are collected from installed source selections plus opt-in `skillSourceDirs` in `state.yaml`. A tracked source in `state.sources` is an index of available skills; only names listed in that source's `skillsInstalled` are symlinked during `agentbrew sync`. Legacy/manual `skillSourceDirs` outside tracked source paths remain explicit opt-in directories and deploy every skill they contain. A `skillSourceDirs` path inside the source cache (`~/.cache/agentbrew/sources/`) that no tracked source owns gets a `state.yaml` warning on load, because it would silently deploy every skill in that cache. The field keeps its name: renaming it would force a state migration for no behavior gain.
+
+Skill sync counts failed links and target directory setup failures. The sync
+runner records one error for the skills module after it attempts all targets.
 
 To add a new skill source, edit `~/.config/agentbrew/state.yaml`:
 
@@ -158,11 +179,25 @@ Then run `agentbrew sync`. The source repo owns the skill files — agentbrew ju
 | `~/.gemini/` | **agentbrew** | commands/ |
 | `~/.copilot/` | **agentbrew** | skills/, AGENTS.md |
 | `~/Library/.../Claude/` | **agentbrew** | claude_desktop_config.json (mcpServers key only; Cowork reads rules/commands/agents from `~/.claude/`) |
-| `~/Library/.../Code/User/` | **agentbrew** | settings.json (mcpServers key only) |
+| `~/Library/Application Support/Code/User/mcp.json` (macOS), `~/.config/Code/User/mcp.json` (Linux) | **agentbrew** | MCP servers for the default VS Code profile under `servers` |
 | `~/Library/.../TeamDesktopApp/` | **agentbrew** | skills/, mcp-config.json |
 | `~/.config/agentbrew/` | **agentbrew** | state.yaml, shared rules, commands, backups, manifest |
 
+Agentbrew sync leaves VS Code's `settings.json` untouched. In VS Code, open
+**Chat: Open Customizations** and select **MCP Servers** to see the synced
+servers. [VS Code MCP configuration](https://code.visualstudio.com/docs/agents/reference/mcp-configuration#editor-forwarding-to-copilot)
+
 **Rule**: Never have both repos write to the same target path.
+
+## Claude marketplace ownership
+
+`src/plugins/claude-native.ts` builds the full marketplace.
+`src/plugins/claude-native-selected.ts` checks signed inputs and output
+receipts before a scoped repair. Hooks own declared hook groups and
+scripts. Rules own the generated SessionStart handler in the same JSON
+file. MCP owns server entries and launchers. The index and plugin
+metadata identify the shared source. A selected repair must leave
+activation settings and unrelated files alone.
 
 ## Codex native output
 
@@ -172,6 +207,10 @@ MCP, rules, and skills sync also use existing Orca directories on macOS.
 Terminal panes read the synced MCP entries. Orca's native chat uses its
 thread overrides. Sync skips a stdio entry only if Orca's bot tool list
 defines a URL tool with the same name.
+The doctor (`agentbrew status --ci`) reads `mcp-servers/.orca/bot-tools.json`
+under the detected Orca data directory. It compares server names with
+Agentbrew's registered MCP names and reports overlaps without changing either
+configuration.
 The MCP writer edits only the changed server definitions in each
 `config.toml`, so Orca's project trust and other settings keep their
 original bytes. The catalog pin sweep runs on managed TOML server entries
@@ -181,7 +220,9 @@ use formats other than Codex TOML. Rules update the managed section in
 
 Commands deploy as explicit native `agentbrew-command-<name>` skills under
 `~/.codex/skills/`; legacy clients also get `~/.codex/prompts/*.md`. The prompt transform keeps `description`, `argument-hint`, `$ARGUMENTS`,
-and positional placeholders. It removes Claude-only frontmatter. Codex custom
+and positional placeholders. It removes Claude-only frontmatter. A command whose
+frontmatter is not valid YAML is skipped for Codex only: the other commands and
+agents sync, and `sync` ends with an error that names the file. Codex custom
 agents deploy to `~/.codex/agents/*.toml`, with `name`, `description`, and
 `developer_instructions`. Model and tool frontmatter are not portable; the
 agent inherits Codex's model and permissions.

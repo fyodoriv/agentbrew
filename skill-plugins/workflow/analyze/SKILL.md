@@ -1,5 +1,6 @@
 ---
 name: analyze
+disallowed-tools: Write, Edit, MultiEdit, NotebookEdit
 description: >
   Read-only cross-artifact consistency checker. Compares spec, plan, and tasks
   against each other and flags drift with severity tiers. Never modifies files —

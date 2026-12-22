@@ -82,20 +82,33 @@ def private_pattern(home: Path) -> str:
     return r.stdout
 
 
+def run_grep(flags: str, pattern: str, text: str) -> subprocess.CompletedProcess:
+    """Run grep with the pattern on a pipe: a process list shows arguments."""
+    if "\n" in pattern:
+        raise PrivatePatternMissing("the private pattern must be one line")
+    read_fd, write_fd = os.pipe()
+    try:
+        with os.fdopen(write_fd, "w") as writer:  # one short line fits the pipe buffer
+            writer.write(pattern + "\n")
+        command = ["grep", flags, "-f", f"/dev/fd/{read_fd}"]
+        r = subprocess.run(command, input=text, capture_output=True, text=True, pass_fds=(read_fd,))
+    finally:
+        os.close(read_fd)
+    if r.returncode > 1:
+        raise PrivatePatternMissing(f"grep rejected the pattern: {r.stderr.strip()}")
+    return r
+
+
 def grep_matches(pattern: str, lines: list) -> set:
     """Substrings that `grep -oiE` finds in the lines."""
     if not lines:
         return set()
-    r = subprocess.run(["grep", "-oiE", "--", pattern], input="\n".join(lines) + "\n", capture_output=True, text=True)
-    if r.returncode > 1:
-        raise PrivatePatternMissing(f"grep rejected the pattern: {r.stderr.strip()}")
+    r = run_grep("-oiE", pattern, "\n".join(lines) + "\n")
     return {m for m in r.stdout.splitlines() if m}
 
 
 def grep_count(pattern: str, text: str) -> int:
-    r = subprocess.run(["grep", "-icE", "--", pattern], input=text, capture_output=True, text=True)
-    if r.returncode > 1:
-        raise PrivatePatternMissing(f"grep rejected the pattern: {r.stderr.strip()}")
+    r = run_grep("-icE", pattern, text)
     return int(r.stdout.strip() or 0)
 
 

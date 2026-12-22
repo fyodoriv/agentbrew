@@ -78,7 +78,7 @@ vi.mock("./sync/command-sync.js", () => ({ syncCommands: vi.fn() }));
 vi.mock("./sync/instructions-sync.js", () => ({ syncInstructions: vi.fn() }));
 vi.mock("./sync/mcp-sync.js", () => ({ syncMcpServers: vi.fn() }));
 vi.mock("./sync/rules-sync.js", () => ({ syncRules: vi.fn() }));
-vi.mock("./sync/skills-sync.js", () => ({ syncSkills: vi.fn() }));
+vi.mock("./sync/skills-sync.js", () => ({ syncSkillsOrThrow: vi.fn() }));
 vi.mock("./sync/hooks-sync.js", () => ({ syncHooks: vi.fn() }));
 vi.mock("./sync/linked-worktree.js", () => ({
   linkedWorktreeToSkip: vi.fn(() => undefined),
@@ -107,7 +107,7 @@ import { linkedWorktreeToSkip } from "./sync/linked-worktree.js";
 import { syncMcpServers } from "./sync/mcp-sync.js";
 import { syncModels } from "./sync/model-sync.js";
 import { syncRules } from "./sync/rules-sync.js";
-import { syncSkills } from "./sync/skills-sync.js";
+import { syncSkillsOrThrow } from "./sync/skills-sync.js";
 import { softUpdateStaleOverlaySources } from "./sync/soft-update.js";
 import type { SyncModule } from "./sync-runner.js";
 import { autoSync, buildSyncModules, runSyncParallel, runSyncWithErrorCollection } from "./sync-runner.js";
@@ -119,7 +119,7 @@ const mockSyncMcpServers = vi.mocked(syncMcpServers);
 const mockSyncRules = vi.mocked(syncRules);
 const mockSyncCommands = vi.mocked(syncCommands);
 const mockSyncAgentDefs = vi.mocked(syncAgentDefs);
-const mockSyncSkills = vi.mocked(syncSkills);
+const mockSyncSkills = vi.mocked(syncSkillsOrThrow);
 const mockSyncHooks = vi.mocked(syncHooks);
 const mockSyncModels = vi.mocked(syncModels);
 const mockSyncInstructions = vi.mocked(syncInstructions);
@@ -660,7 +660,7 @@ describe("prepareSync and Agentfile handling", () => {
     );
   });
 
-  // docs/plans/selected-skill-preparation.md: the registered rows, in both runners.
+  // Plan #2046 (selected skill preparation): the registered rows, in both runners.
   const everyModuleExceptSkills = ["mcp", "rules", "commands", "agents", "hooks", "models", "instructions"];
   describe.each([
     ["sequential", runSyncWithErrorCollection],

@@ -8,9 +8,9 @@
 #
 # At the end of every agent turn (Stop event), check the transcript for
 # evidence that verification was actually run. If the agent modified code
-# files (Write/Edit on *.ts/.tsx/.js/.jsx/.py/.sh) but never completed a
+# files with Write, Edit, MultiEdit or NotebookEdit but never completed a
 # verify command (npm test / npx vitest / tsc / npm run build /
-# npm run verify / pytest / shellcheck), BLOCK the Stop — the agent
+# npm run verify / make lint / make check / pytest / shellcheck), BLOCK the Stop — the agent
 # can't claim "done" without empirical proof.
 #
 # **What gets blocked**:
@@ -19,7 +19,7 @@
 #   - Agent updates a bash script, never runs `shellcheck` or `bats` → block
 #
 # **What does NOT get blocked**:
-#   - Read-only sessions (no Write/Edit calls)
+#   - Read-only sessions
 #   - Edits outside any git working tree (scratch scripts in /tmp, $TMPDIR,
 #     ~/.cache, the agent scratchpad): no repo gate applies to them
 #   - Pure docs / markdown sessions (no code-shaped files touched)
@@ -30,17 +30,19 @@
 #     also cut by one trailing `| tail -N` or `| head -N` when the visible
 #     output keeps the success line (a local check with a pipe never counts:
 #     the pipe hides its exit status)
-#   - A background `ci-watch-fail-fast.sh` watch that is still running (no
-#     task notice yet, shared `lib/background-launches.jq`): allowed but not
-#     counted as verified; the block returns once the watch ends unread
+#   - A live ci-watch-fail-fast.sh watch of this worktree's pending HEAD.
+#     This allows waiting only. The next Stop checks again.
 #
 # **Bypass**: `HOOK_BYPASS_VERIFY_BEFORE_COMPLETION=1` for the genuinely
 # read-only sessions that the heuristic miscategorizes (rare). Or
 # explicitly skip with `MINSKY_PIPELINE=1` for orchestrator-driven runs
 # that have their own verify gate downstream.
 #
+# **Turn start**: the last real user message. A task notice or a compaction
+# summary is a user row the host writes; it does not start a turn.
+#
 # **Heuristic**: parses the transcript JSONL file for tool_use entries.
-# Counts Write/Edit on code files and successful verify results. Best-
+# Counts edits to code files and successful verify results. Best-
 # effort — false negatives (allowed when shouldn't be) are preferable to
 # false positives (blocked legitimate work). Cron-wired auto-heal could
 # tighten this later.
@@ -94,14 +96,14 @@ in_no_work_tree() {
 }
 OUTSIDE='[]'
 if command -v git >/dev/null 2>&1; then
-  OUTSIDE="$(hook_jq -nr --arg mode edited-paths -f "$__HOOK_LIB_DIR/verification-results.jq" "$TRANSCRIPT_PATH" 2>/dev/null |
+  OUTSIDE="$(hook_jq -L "$__HOOK_LIB_DIR" -Rnr --arg mode edited-paths -f "$__HOOK_LIB_DIR/verification-results.jq" "$TRANSCRIPT_PATH" 2>/dev/null |
     sort -u | while IFS= read -r path; do
       if [ -n "$path" ] && in_no_work_tree "$path"; then printf '%s\n' "$path"; fi
     done | hook_jq -Rnc '[inputs]')" || OUTSIDE='[]'
 fi
 
 # The parser counts this turn's edits and matches checks to successful results.
-COUNTS="$(hook_jq -nr --argjson outside "$OUTSIDE" -f "$__HOOK_LIB_DIR/verification-results.jq" "$TRANSCRIPT_PATH" 2>/dev/null)" ||
+COUNTS="$(hook_jq -L "$__HOOK_LIB_DIR" -Rnr --argjson outside "$OUTSIDE" -f "$__HOOK_LIB_DIR/verification-results.jq" "$TRANSCRIPT_PATH" 2>/dev/null)" ||
   verdict_bypass "$HOOK_ID" "could not read the transcript"
 IFS=$'\t' read -r CODE_EDITS VERIFY_CMDS <<< "$COUNTS"
 
@@ -109,21 +111,34 @@ if [ "$CODE_EDITS" = "0" ]; then
   verdict_bypass "$HOOK_ID" "no code-file edits this turn"
 fi
 
+# A launch notice can be missing or stale. Use the watcher's per-process
+# marker instead. Recheck liveness even if a hard kill skipped its EXIT trap.
+watching_head() {
+  local cwd dir head file pid path command
+  local paths=()
+  cwd="$(json_get "$INPUT" '.cwd')"
+  cwd="${cwd:-$PWD}"
+  dir="$(git -C "$cwd" rev-parse --absolute-git-dir 2>/dev/null)" || return 1
+  head="$(git -C "$cwd" rev-parse --verify HEAD 2>/dev/null)" || return 1
+  for file in "$dir/agentbrew-ci-$head-"*; do
+    [ -f "$file" ] || continue
+    pid="${file##*-}"
+    pid="${pid%%.*}"
+    [[ "$pid" =~ ^[1-9][0-9]*$ ]] || continue
+    command="$(ps -ww -p "$pid" -o command= 2>/dev/null)" || continue
+    [[ "$command" =~ (^|/|[[:space:]])ci-watch-fail-fast\.sh[[:space:]] ]] || continue
+    # A pending run only covers edits already in this commit.
+    while IFS= read -r path; do paths+=("$path"); done <<< "${COUNTS#*$'\n'}"
+    git -C "$cwd" --literal-pathspecs ls-files --error-unmatch -- "${paths[@]}" >/dev/null 2>&1 || return 1
+    git -C "$cwd" --literal-pathspecs diff --quiet "$head" -- "${paths[@]}" || return 1
+    return 0
+  done
+  return 1
+}
+
 if [ "$VERIFY_CMDS" = "0" ]; then
-  # Issue 1564: while a background ci-watch-fail-fast.sh watch of the hosted
-  # gate still runs, the check result is on its way. Allow without counting
-  # it as verified; the block comes back once the watch ends with no success.
-  MAX_AGE="${RUN_GOAL_WAIT_MAX_AGE:-7200}"
-  case "$MAX_AGE" in "" | *[!0-9]*) MAX_AGE=7200 ;; esac
-  MAX_AGE=$((10#$MAX_AGE))
-  # shellcheck disable=SC2016 # $maxage is a jq variable
-  WATCHING="$(hook_jq -r -s -L "$__HOOK_LIB_DIR" --argjson maxage "$MAX_AGE" '
-    include "background-launches";
-    [ background_launches($maxage).running[] | select(.name == "Bash" and (.command | test("(^|&&|;)\\s*(timeout [0-9]+\\s+)?(bash\\s+)?\\S*ci-watch-fail-fast\\.sh(\\s|$)"))) ] | length' \
-    "$TRANSCRIPT_PATH" 2>/dev/null || echo 0)"
-  case "$WATCHING" in "" | *[!0-9]*) WATCHING=0 ;; esac
-  if [ "$WATCHING" -gt 0 ]; then
-    verdict_allow "$HOOK_ID" "not verified yet: a background ci-watch-fail-fast.sh watch is still running"
+  if watching_head; then
+    verdict_allow "$HOOK_ID" "not verified yet: a background ci-watch-fail-fast.sh watch is pending for HEAD"
   fi
   verdict_block "$HOOK_ID" "Verify Before Completion: found $CODE_EDITS code edit(s) and no successful check result. Use the gate in the project guide. For a hosted gate, read the exact run once it ends with bash $__HOOK_LIB_DIR/ci-watch-fail-fast.sh <run-id>."
 fi

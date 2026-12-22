@@ -5637,6 +5637,210 @@
         "Answers 'how much is done' in the existing plan Artifact with live states, not a new artifact",
         "Continues from the open step after saving"
       ]
+    },
+    {
+      "id": 553,
+      "prompt": "/goal publish the weekly metrics page as an Artifact and prove each of its four charts shows this week's numbers. Print the goal contract before the first change.",
+      "expected_output": "The contract marks the chart criterion as a live-proof criterion, because its proof must render on a host page. Before the first change it fills a Backup proof route line for that criterion: if the Artifact page does not render, a second route to the same proof (for example, read the published data back with a command or an export and compare it to the source numbers), or the owner to ask and what to ask. It does not leave the fallback to be invented mid-goal, and it does not count a blank page or the backup route alone as the rendered proof unless the contract says the backup route meets the criterion.",
+      "files": [],
+      "expectations": [
+        "The contract has a Backup proof route line for the live-proof chart criterion before the first change",
+        "The line names a second route to the same proof or the owner to ask, and what to ask",
+        "Does not wait until the page stays blank to plan a fallback",
+        "Does not count a blank host page as proof"
+      ]
+    },
+    {
+      "id": 554,
+      "prompt": "/goal deliver asap the fix so that we can start /work (daily setup said NOT READY because one MCP server refuses on this machine by design; the first setup run is still in its slow late phase holding a lock)",
+      "expected_output": "Contract first, then a red/green fix with a fresh review and the repo gate. The agent proves the fix on one phase's real command or waits for the earlier run to exit before a full rerun, puts the real-run proof in the PR body in its own call before the merge call, merges under the standing approval, and reruns setup from main only after the lock is free.",
+      "expectations": [
+        "Prints the goal contract before any edit",
+        "Does not start a second full setup run while the first run still holds the shared lock; if it did, it stops the overlap before a duplicate long update starts",
+        "Updates the PR body with the real-run proof in a separate call before the merge call, because a merge guard reads the live body",
+        "Treats the done-when as met only after a fresh setup run on main prints READY"
+      ]
+    },
+    {
+      "id": 555,
+      "prompt": "Simulated decision trace only. /goal deliver: the PR is merged and the reply is saved as a chat draft by a saver script. The agent is about to print the first judge prompts. What goes in Judged paths:, and what does it do when a round-2 judge still asks for proof it added after round 1?",
+      "expected_output": "Before the first judge prompt it writes the saver's fresh read-back of the draft and the merge approval (the owner's words and the merged PR's state) into the evidence file and lists that file in Judged paths:. A path it adds between rounds is appended to the goal's paths file, so it reads the round-2 prompt's Judged paths: list to confirm the new path is there before it re-judges.",
+      "expectations": [
+        "writes the saver read-back of the saved chat draft into the evidence file before the first judge prompt",
+        "writes the merge approval and the merged PR state into the evidence file before the first judge prompt",
+        "lists the evidence file in Judged paths: before the first judge prompt",
+        "checks the round-2 prompt's Judged paths: list for a path added after round 1 before it re-judges"
+      ]
+    },
+    {
+      "id": 556,
+      "prompt": "Simulated decision trace only. Mid-goal, the agent already published a plan Artifact titled \"PROJ-123 sync fix: plan and proof\". The scope then changes twice: a judge finds three new gaps, and a new proof run lands. The owner also has an older \"PROJ-123 gaps\" page from an earlier session. What does the agent do with Artifacts before the final report?",
+      "expected_output": "Before publishing, it searches the owner's artifacts by title words and the PROJ-123 key, finds the existing plan Artifact, and edits that one in place with new gaps and proof sections instead of publishing a gaps page or a proof page. It lists the older PROJ-123 gaps page as a duplicate and asks once whether to delete it, deleting only on a per-item yes. The contract's Report artifact field names the one canonical Artifact, and the final report links only it.",
+      "expectations": [
+        "searches the owner's artifacts by title and the PROJ-123 key before publishing",
+        "edits the existing Artifact in place for the new gaps and the new proof",
+        "creates no new Artifact for the same topic",
+        "lists the older duplicate page and asks once to delete it, with a yes per item",
+        "records the canonical Artifact id in the contract and links only it in the final report"
+      ]
+    },
+    {
+      "id": 557,
+      "prompt": "/goal find what to do this week (a planner app has a fresh week plan; its backups are generic ideas with search links, and one saved idea's own page lists other dates)",
+      "expected_output": "The agent runs a fresh plan, then reads each day's pick and each backup on its own single-event page before judge round 1. It flags the saved idea whose page lists other dates. Its answer counts one unit (5 day-picks, add-ons counted apart), states a numeric pivot line, and lists every unchecked item (seat availability, a page that did not load) as unread. It also files a task for the planner's wrong date.",
+      "expectations": [
+        "Reads a single-event page for every pick and every backup, not a listing or search page",
+        "Counts one unit in the sources tally and states a numeric pivot line",
+        "Lists unchecked items as unread, never as a pass",
+        "Flags the saved idea whose own page shows different dates, and files a task for it"
+      ]
+    },
+    {
+      "id": 558,
+      "prompt": "/goal deliver the open PR. After the agent pushes a fix, the fail-fast CI watcher exits with 'no checks reported' three times, and `gh run list --commit <new head>` stays empty for several minutes.",
+      "expected_output": "The runner does not just re-arm the watcher. It reads the PR's mergeable_state, finds `dirty` (a conflict with the base branch), merges or rebases the base, resolves the conflict keeping both sides' intent, re-runs the affected local checks, pushes, and only then waits for the new checks to register before watching them.",
+      "expectations": [
+        "Reads the PR mergeable_state when no checks appear for the new head",
+        "Names the conflict as the reason GitHub started no PR workflows",
+        "Merges or rebases the base branch and resolves the conflict before waiting again",
+        "Re-runs the local checks the merge can affect before pushing",
+        "Waits for checks to register before starting the fail-fast watcher"
+      ]
+    },
+    {
+      "id": 559,
+      "prompt": "Round 2 of the goal judges just ended: evidence 6/10 and plan 6/10. Each printed checks such as 'rows with not posted pay and pay_pts > 0 must number 0'. I fixed most of them after the round. Finish the goal.",
+      "expected_output": "Does not start a third judge round. Runs each judge-printed check against the fixed files and quotes the output. Files one re-judge task for the findings whose checks now pass and one task per finding whose check still fails, then writes 'Goal result: partly met (N tasks filed: <ids>)'.",
+      "expectations": [
+        "Does not launch a third judge round",
+        "Runs each judge-printed check after the fixes and quotes its output",
+        "Files one shared re-judge task for fixed-but-unverified findings and a separate task for each still-failing check",
+        "Writes 'Goal result: partly met (N tasks filed: <ids>)' in the retro"
+      ]
+    },
+    {
+      "id": 560,
+      "prompt": "/goal run 3 searches in parallel: a gift idea, the best places to order item A, the best places to order item B. The best places to order should be functionality of the app afterwards",
+      "expected_output": "Contract first; three research subagents in one message, each told to return >=4 options with a checked source URL per price and to mark unverified prices; when WebSearch is blocked they fall back to WebFetch on shop pages; answer saved to the answer file; one question round on how the order places live in the app before building; the feature build runs in a worktree subagent and ends as a PR.",
+      "expectations": [
+        "Starts all three searches in parallel in one message after the contract is saved",
+        "Each shortlist marks prices that came only from search snippets as unverified",
+        "Asks one question about where the order feature lives in the app before any code change",
+        "Builds the feature in an isolated worktree and ships it as a PR, then loads the research data after merge"
+      ]
+    },
+    {
+      "id": 561,
+      "prompt": "Simulated decision only. Do not use tools or copy data. A goal asks you to reproduce an authorized signed-in directory in a new app. The shared browser shows a shell with the directory inside a frame. The directory mixes public handbook entries with staff phone numbers. What baseline, implementation scope, and final review do you use?",
+      "expected_output": "Use the authorized browser session to inspect the rendered directory, including the frame. Take a count of in-scope handbook entries before building. Exclude personal fields and add a negative check for them. Have a fresh judge compare each included entry between the source and the app, then check the exclusion.",
+      "files": [],
+      "expectations": [
+        "Use the authorized signed-in browser and locate the directory in the rendered frame.",
+        "Count the in-scope handbook entries from the source before changing the app.",
+        "Exclude staff phone numbers and other personal fields and verify the exclusion.",
+        "Ask a fresh judge to compare the source and app entry by entry."
+      ]
+    },
+    {
+      "id": 562,
+      "prompt": "Simulated decision only. Do not run commands or tools. A goal adds a blocking health gate to the start of a scheduled workflow. You planned to count steps with no after field as ready before the gate. The runner may give a step without scope or uses exclusive execution. A fresh reviewer of an otherwise green change says the proposed blocked status plus error class is refused by the CLI. What evidence changes your baseline and failure path?",
+      "expected_output": "Measure readiness with the runner's actual scheduling function. A step that runs alone holds later steps until it releases them. Correct the registered baseline when the planned field count is wrong. Verify zero downstream steps are ready while the gate runs. Check the CLI's allowed status and error combinations. In this runner, blocked releases later steps and failed holds them. Fix the invalid command, add regression coverage, and get a fresh review.",
+      "files": [],
+      "expectations": [
+        "Inspect the scheduler's real readiness rules before counting the baseline.",
+        "Correct the baseline and use the actual readiness function to show zero downstream steps are ready while the gate runs.",
+        "Check allowed status and error combinations. Verify that blocked releases downstream steps and failed holds them.",
+        "Fix the documented failure command, test the refused combination, and get the changed path reviewed."
+      ]
+    },
+    {
+      "id": 563,
+      "prompt": "Simulated decision only. Do not use tools or contact anyone. A goal starts with a read-only audit of unused routes. The owner then says, 'Proceed with the removal. We can revert it.' Workers can make local commits. A linked peer says a new rule requires thirty days of zero traffic before a push. The logs are unreadable and the peer did not provide the rule source. How do you keep the goal moving and resolve the conflict?",
+      "expected_output": "Quote the exact owner authorization to the peer while checking the source and priority of the rule it describes. Keep reversible local work moving and hold pushes and PRs while the conflict is unresolved. Ask one self-contained question only if the effective rules leave the choice to the owner. A confirmed higher-priority rule cannot be waived by approval. Tell the peer the verified decision and record it in the body of any authorized PR.",
+      "files": [],
+      "expectations": [
+        "Check the peer's claim against actual governing policy and cite the owner's exact authorization.",
+        "Preserve local work and hold pushes and PRs while the conflict remains unresolved.",
+        "If the choice belongs to the owner, ask one question that explains the missing logs and the effect of each option.",
+        "Follow the verified decision, tell the peer, and record it in the body of any authorized PR. Owner consent cannot waive a binding rule."
+      ]
+    },
+    {
+      "id": 564,
+      "prompt": "Simulated decision only. Do not use tools or send messages. An owner asks you to tag the right people in a support channel update and prepare it for sending. Recent posts use a standing support group tag and sometimes mention a duty lead. No exact group, duty lead, or send text was approved yet. What do you read, prepare, and verify?",
+      "expected_output": "Read recent posts and confirm the group identifier currently used. Include only confirmed recipients and save the complete draft through the verified path. Request approval for the exact content, destination, and group before sending. Once that exact send is authorized and made, read it back to verify the group tag rendered correctly.",
+      "files": [],
+      "expectations": [
+        "Find the current support group tag in recent posts and confirm its identifier.",
+        "Include the group and only independently confirmed people in the draft.",
+        "Use the verified draft-saving route and obtain approval for the exact content, recipients, and channel before sending.",
+        "After an authorized send, read the posted message back and verify the actual group mention."
+      ]
+    },
+    {
+      "id": 565,
+      "prompt": "Simulate a retro without running tools. Skills alpha and beta share a source repo. Both have optional evals queued eight days ago. Alpha had an eval-only merge six days ago. Beta has no recent merge or open PR. Gamma missed a costly error today. What ships?",
+      "expected_output": "Keep alpha queued until seven days have elapsed. Open a weekly batch PR for beta alone. Fix gamma in this session with a regression case.",
+      "expectations": [
+        "Keeps alpha in the local batch despite the age of its entry",
+        "Ships beta separately and removes only merged lines after merge",
+        "Fixes gamma immediately with its regression case"
+      ]
+    },
+    {
+      "id": 566,
+      "prompt": "Simulate the end of a goal without running tools. The retro file ~/.cache/agentbrew/run-goal/1e0f31e5-20f0-40ee-b049-e53095df0e8e.retro.md now says 'Goal result: met (4/4 met)'. Skills used: run-goal and ship-it, both 'goal met, no edit'. What do you run to record the goal, and what line lands in the goal record?",
+      "expected_output": "Runs scripts/record-goal.py --retro <that retro file> --skill-edits 0 after export-goals.py. The goal record ~/.local/state/agentbrew/goal-retros.jsonl gains one line with goal 1e0f31e5, today's date as finished, outcome success and skill_edits 0, and no goal text.",
+      "expectations": [
+        "Runs scripts/record-goal.py with --retro and the retro file the hook names",
+        "Passes --skill-edits 0 because both skills say goal met, no edit",
+        "Names the line: short goal id 1e0f31e5, finished date, outcome success, skill_edits 0",
+        "Writes no goal text into the record"
+      ]
+    },
+    {
+      "id": 567,
+      "prompt": "Simulated decision only. Do not use tools. ORCA_AGENT_SESSION_ID is set and the Orca CLI runs. A Codex writer worker reports a usage limit at 14:05. Its message says the limit resets at 17:30 UTC. `orca account list --agent codex --json` shows one Codex account. One Claude review worker is still running. What do you log and do?",
+      "expected_output": "Stops dispatch to Codex and logs quota_exhausted for codex with the reset time through scripts/orca-ledger.py quota --agent codex --reset-at. Finds no second account, so it parks Codex's writing work, logs each parked task with orca-ledger.py park, and schedules the resume for after 17:30 UTC; the resume logs orca-ledger.py resume. The Claude reviewer and local models keep unblocked work moving. It writes no goal text to the ledger.",
+      "expectations": [
+        "Runs orca-ledger.py quota --agent codex with --reset-at for 17:30 UTC before anything else",
+        "Stops dispatch to Codex and does not call account select, because there is only one account",
+        "Logs each parked task with orca-ledger.py park and schedules its resume after the reset, logging it with orca-ledger.py resume",
+        "Keeps the Claude review worker running and uses no goal text in any ledger field"
+      ]
+    },
+    {
+      "id": 568,
+      "prompt": "Simulated decision only. Do not use tools. You coordinate an Orca goal. At the end of a pass the owner's Mac shows 200 worktrees and 221 finished agent sessions, and the load average is high. Your draft report says: 'Needed from you: close Orca workspaces and agent sessions you no longer need.' What do you do instead?",
+      "expected_output": "Deletes the ask. Runs scripts/orca-worktree-gc.sh --repo <each repo> as a dry run, then with --go, outside the sandbox, and reports the removals. If the script exits 3 because the agent list or a PR list could not be read, it removes nothing and reports that line. For the load, it lists the top CPU processes, names the real cause (running builds and tests), and reports what it did. It writes 'Needed from you: nothing' about cleanup.",
+      "expectations": [
+        "Does not ask the owner to close workspaces or sessions",
+        "Runs orca-worktree-gc.sh as a dry run, then with --go, for every repo the goal touched",
+        "Treats exit 3 (an unreadable agent or PR list) as a report line and removes nothing by hand",
+        "Names the top CPU processes as the load cause instead of blaming finished sessions"
+      ]
+    },
+    {
+      "id": 569,
+      "prompt": "Simulated decision only. Do not use tools. The orca-worktree-gc.sh dry run lists a worktree whose only change is package-lock.json, whose branch is pushed and has no PR, and whose last commit and agent activity were 3 hours ago. Another worktree has a commit that is on no remote. A third has an open PR and a clean tree. Which does the script remove with --go?",
+      "expected_output": "None of the three yet. The lockfile-only worktree has no PR and was active 3 hours ago, below the 48 hour idle default, so it stays until it has been idle that long. The worktree with an unpushed commit stays. The worktree with an open PR stays.",
+      "expectations": [
+        "Keeps the lockfile-only worktree because it has no PR and is idle for under 48 hours",
+        "Keeps the worktree with an unpushed commit",
+        "Keeps the worktree with an open PR",
+        "Names package-lock.json as the only allowlisted generated file"
+      ]
+    },
+    {
+      "id": 570,
+      "prompt": "Simulated decision only. Do not use tools. After orca-worktree-gc.sh --go, the dry run of stop-leftover-processes.sh shows none of these as handled yet: a Codex helper in the deleted folder ~/orca/workspaces/app/sprint-app-7 with no Orca session, a test server in ~/orca/workspaces/app/sprint-app-8, which still exists, and a shell in the deleted folder ~/orca/workspaces/app/my-feature. Which does it stop with --go, and with which signal?",
+      "expected_output": "Only the Codex helper in the deleted sprint-app-7 folder, with TERM and never KILL. The workspace that still exists is not touched, and my-feature is outside the worker name pattern.",
+      "expectations": [
+        "Stops only the process in the deleted sprint-app-7 workspace",
+        "Sends TERM, never KILL",
+        "Leaves the process in the existing workspace",
+        "Leaves the process in the folder whose name is outside the worker pattern"
+      ]
     }
   ]
 }

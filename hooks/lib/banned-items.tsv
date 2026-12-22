@@ -1,0 +1,10 @@
+# id	mode	scope regex	match regex or required flags	remedy
+banned-endpoint	endpoint	curl|wget|xh|http|https	(?:--url=)?(?:https?://)?api\.(?:x\.ai|x\.com|twitter\.com)(?::\d+)?(?:[/?#]\S*)?	Use an approved API host.
+banned-provider	config	(?:^|/)(?:Agentfile\.ya?ml|opencode\.jsonc?|config\.toml|\.mcp\.json)$	(?im)^\s*(?:[\[{,]\s*)*(?:["']?(?:xai|grok)["']?\s*[:=]|\[\s*(?:model_providers|providers)\.(?:xai|grok)\s*\]|["']?(?:provider|model_provider|model|defaultModel|baseURL|base_url)["']?\s*[:=]\s*["']?(?:(?:x-ai|xai|grok(?:-[a-z0-9.-]+)?)(?=[/"',\s]|$)|https?://api\.(?:x\.ai|x\.com|twitter\.com)(?=[/:"',\s]|$)))	Select an approved provider and API host.
+retired-agent-install	argument	brew install|brew reinstall|npm (?:install|i|add)|pnpm (?:install|i|add)|yarn add	(?:windsurf(?:-next)?|devin|@cognitionai/devin|@codeium/windsurf)(?:@[^\s]+)?	Choose a supported agent.
+retired-agent-target	config	(?:^|/)src/core/agents\.yaml$	(?im)^\s*-\s*name\s*:\s*["']?(?:windsurf|devin)["']?\s*(?:#.*)?$	Choose a supported agent target.
+frozen-agent-task	issue	gh issue create	(?i)augment|auggie	Keep the frozen agent out of the new task queue.
+second-model-engine	argument	brew install|brew reinstall|(?:pip[23]?|uv pip|python[23]? -m pip|pipx) install|uv tool install|uv add	(?:lm-studio|lmstudio|mlx[-_]lm)(?:[=<>!~\[].*)?	Use the existing Ollama engine.
+unsafe-chrome	requires	(?i)google chrome|google chrome for testing|google-chrome(?:-stable|-beta|-unstable)?|chrome|chromium(?:-browser)?	--use-mock-keychain --password-store=basic	Use the shared browser launcher or supply both keychain isolation flags.
+apple-ui-action	applescript	osascript	(?i)(?:^|;|\b(?:to|then)\s+)\s*(?:activate|keystroke|key\s+code)\b	Leave the current window and keyboard focus alone.
+unpinned-git-install	git-ref	agentbrew (?:add|install|mcp add)	--ref	Add --ref with a tag, branch, or full commit ID.

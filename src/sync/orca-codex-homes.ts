@@ -25,15 +25,25 @@ export function getOrcaCodexHomes(): Array<{ path: string; label: string }> {
   return homes;
 }
 
-/** Return names of URL tools without exposing the URLs or credentials. */
-export function readOrcaUrlToolNames(): Set<string> | undefined {
+/** Read only the name and transport metadata from Orca's registrations. */
+function readOrcaBotTools(userDataPath: string): Array<{ name: string; usesUrl: boolean }> | undefined {
   try {
-    const path = join(expandHome(ORCA_DIR), "mcp-servers", ".orca", "bot-tools.json");
+    const path = join(userDataPath, "mcp-servers", ".orca", "bot-tools.json");
     const { servers } = JSON.parse(readFileSync(path, "utf-8"));
     if (!Array.isArray(servers) || !servers.every((server) => typeof server?.name === "string")) return undefined;
-    return new Set(servers.filter(({ url }) => typeof url === "string").map(({ name }) => name));
+    return servers.map(({ name, url }) => ({ name, usesUrl: typeof url === "string" }));
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return new Set();
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
     return undefined;
   }
+}
+
+export function readOrcaToolNames(userDataPath: string): Set<string> | undefined {
+  const tools = readOrcaBotTools(userDataPath);
+  return tools && new Set(tools.map(({ name }) => name));
+}
+
+export function readOrcaUrlToolNames(): Set<string> | undefined {
+  const tools = readOrcaBotTools(expandHome(ORCA_DIR));
+  return tools && new Set(tools.filter(({ usesUrl }) => usesUrl).map(({ name }) => name));
 }

@@ -50,9 +50,16 @@ const STATE_KEYS_ON_INIT: Record<keyof AgentBrewState, "rebuild" | "keep"> = {
   autoRepair: "keep",
   scheduledRepairQueue: "keep",
   builtinCommands: "keep",
+  hookDispatcher: "keep",
+  plannerModel: "keep",
+  plannerEffort: "keep",
+  implementerModel: "keep",
+  implementerEffort: "keep",
+  implementerAgents: "keep",
   defaultModel: "keep",
   defaultEffort: "keep",
   modelOverrides: "keep",
+  aiderReadSkills: "keep",
 };
 
 function detectAndSave(previousState?: AgentBrewState): InitResult | undefined {

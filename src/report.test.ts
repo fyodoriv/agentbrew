@@ -1,9 +1,9 @@
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Runner, RunResult } from "./contribute.js";
-import { optOutFile, report, safetyChecklist, scrubReport } from "./report.js";
+import { loadPrivatePattern, optOutFile, report, safetyChecklist, scrubReport } from "./report.js";
 
 const HOME = "/Users/jdoe";
 // Built at runtime so secret scanners never see a literal key in this file.
@@ -31,6 +31,34 @@ function scratch(): { home: string; body: string } {
   writeFileSync(body, `Sync failed in ${HOME}/apps/x with token ${GH_TOKEN}.\nContact jdoe@example.com\n`);
   return { home, body };
 }
+
+function patternFile(home: string, content: string): string {
+  const file = join(home, ".config", "oss-readiness", "oss-readiness.env");
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, content);
+  return file;
+}
+
+describe("report private-pattern configuration", () => {
+  it("reads an appended private pattern", () => {
+    const { home } = scratch();
+    const key = "OSS_READINESS_INTERNAL_PATTERN";
+    patternFile(home, `export ${key}=fixture-one\nexport ${key}="\${${key}:-}|fixture-two"\n`);
+
+    expect(loadPrivatePattern(home)).toBe("fixture-one|fixture-two");
+  });
+
+  it("refuses to post when a configured file has no private pattern", () => {
+    const { home, body } = scratch();
+    const file = patternFile(home, "# no private pattern\n");
+    const { run, calls } = fakeGh();
+    const result = report({ title: "fixture", bodyFile: body, repo: "fyodoriv/agentbrew", yes: true, home, run });
+
+    expect(result.ok).toBe(false);
+    expect(result.error).toContain(file);
+    expect(calls.some((call) => call.startsWith("gh issue create"))).toBe(false);
+  });
+});
 
 describe("scrubReport", () => {
   it("replaces every kind of private detail and finds nothing left", () => {
@@ -157,6 +185,38 @@ describe("agentbrew report", () => {
     expect(create).toContain("--repo fyodoriv/agentbrew");
     expect(create).not.toContain(GH_TOKEN);
     expect(lines.join("\n")).toContain("Only with a second yes");
+  });
+
+  it("adds the label to the posted issue and shows it in the preview (issue 2469)", () => {
+    const { home, body } = scratch();
+    const { run, calls } = fakeGh();
+    const lines: string[] = [];
+    const result = report({
+      title: "Sync fails",
+      bodyFile: body,
+      repo: "fyodoriv/agentbrew",
+      label: "work-blocker",
+      yes: true,
+      home,
+      user: "jdoe",
+      run,
+      log: (l) => lines.push(l),
+    });
+    expect(result.mode).toBe("posted");
+    expect(calls.find((c) => c.startsWith("gh issue create"))).toContain("--label work-blocker");
+    expect(lines).toContain("Label: work-blocker");
+  });
+
+  it("posts without a label flag when none is given, and rejects a malformed label", () => {
+    const { home, body } = scratch();
+    const { run, calls } = fakeGh();
+    const base = { title: "t", bodyFile: body, repo: "fyodoriv/agentbrew", yes: true, home, user: "jdoe", run };
+    report({ ...base, log: () => {} });
+    expect(calls.find((c) => c.startsWith("gh issue create"))).not.toContain("--label");
+    const bad = report({ ...base, label: "-x\nbad", log: () => {} });
+    expect(bad.ok).toBe(false);
+    expect(bad.error).toContain("--label");
+    expect(calls.filter((c) => c.startsWith("gh issue create"))).toHaveLength(1);
   });
 
   it("dry run with --yes still posts nothing", () => {

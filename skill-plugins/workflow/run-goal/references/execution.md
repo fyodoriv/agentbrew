@@ -45,6 +45,10 @@ Contents: During execution · Skill discovery and command identity · Gate exit 
 - When a task's measurement names one object (a fixture, a generated file) and
   your run makes a new one, say so and measure the new one too. A rerun made a
   new output that the re-applied fix did not cover.
+- Never start a second full run of a command while an earlier run still holds
+  its shared lock. Prove the fix on one phase's real command, or wait for the
+  earlier run to exit. One overlapping setup rerun timed out in its apply
+  phase and replaced a good result.
 - Right before each commit, re-check the current branch and stage exact file
   paths, never a folder. Another session can switch a shared checkout
   mid-run, and a folder add sweeps in its untracked files.
@@ -220,16 +224,10 @@ commit and push only when it is 0:
 When the gate fails, the whole line also exits 1, so a background task reports the failure.
 One run piped a failing suite into `tail`, and its commit and push still ran.
 A subshell hides it the same way: `( gate > "$log"; echo "rc=$?"; tail "$log" ) && git push` pushes after a failed gate, because the subshell ends with `tail`. Keep `rc` outside the subshell and test it.
-A count check such as `grep -c` swaps the gate's 0 and 1: it exits 1 when
-the count is 0 (clean) and 0 when it finds a match; an error exits 2. So
-never put it in the gate slot above, and never chain the next step on it
-with `&&`: a clean check then skips the commit, and a check that finds a
-leak lets the commit run. Stage first. Then count matches in the staged
-diff, and commit only when the count is exactly 0:
-`git add …; n=; d="$(mktemp "${TMPDIR:-/tmp}/staged.XXXXXX")"; git diff --cached > "$d" && n=$(grep -icE -- "${pattern:?}" "$d"); echo "count=$n"; [ "$n" = 0 ] && git commit …`.
-Plain `git diff` skips staged and new files. Commit only what is staged: no `-a`, no paths after `git commit`.
-A failed `git diff` leaves the count empty, so the commit does not run. An empty count means the check
-did not finish (an unset pattern, a grep error, or a diff grep skipped as binary): find the cause first.
+Stage the intended paths first. Run the [documented leak check](../../../../docs/editing-rules.md#leak-check)
+with `--cached` in place of `origin/main` to scan the staged diff. Commit only
+when the check exits successfully and prints `0`. A failed diff or scan
+exits with no count. A positive count blocks the commit.
 
 ## Served output
 
@@ -242,6 +240,9 @@ capability before release. After approval and install, read back the
 installed version, hook files, and registration and exercise the installed hook.
 Keep an operator-only capability prompt open until the operator acts.
 Put the action only the operator can take under `Needed from you`.
+Give the exact update command and the reason only the operator can run it.
+When the host can open a terminal for the operator, open it there with that
+command and leave the prompt to the operator.
 
 For a managed-source deployment, retain each strict readback failure and its
 actual exit. If the source advanced, do not reset it or call the original
@@ -510,6 +511,14 @@ write a new draft for the user to review.
   cancels the run. Fix it, then run the same command with `--rest` to list
   every other failure, and fold them into one push
   ([external-waits.md](external-waits.md#act-on-the-first-failure)).
+- `--rest` lists other failed jobs, not later steps. A job that runs an
+  ordered step list stops at its first failed step, so every push can show
+  one new failure. Read the step list in the repo's gate script. Before the
+  first push, and again after a failure, run every step that the repo's rules
+  allow on this machine (docs, inventories, lint, types, generated files),
+  heavy ones through `heavy-run`. Read the code of the steps that must stay
+  hosted. In one goal, 4 hosted runs of 25 to 49 minutes failed one after
+  another before the pull request was green.
 - A test that fails only on the clean runner has a hidden need: a tool, a
   shell, a config file, or another operating system.
 - Read the job log first. `gh api repos/<o>/<r>/actions/jobs/<id>/logs`
@@ -518,6 +527,9 @@ write a new draft for the user to review.
   run's head SHA to the PR's head: rerunning an older head's run can make the
   workflow's concurrency group cancel the newer run. Its jobs then read
   `cancelled`, not failed; rerun them after that run completes.
+- Update the PR body in its own call, before the merge call. A merge guard
+  reads the live body before a chained `gh pr edit && gh pr merge` runs: one
+  chained merge was blocked once.
 - Reproduce it locally with `env -i` and a minimal `PATH` before a fix.
 - The runner also adds things. Read each `env:` block of the workflow (file,
   job and step level) and set every variable in the local run, plus the

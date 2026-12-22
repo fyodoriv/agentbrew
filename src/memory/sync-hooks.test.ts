@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { AgentBrewState } from "../types.js";
+import { probeMemoryToolsList } from "./mcp-client.js";
 import { prepareMemoryForMcpSync } from "./sync-hooks.js";
 
 function state(enabled: boolean): AgentBrewState {
@@ -66,6 +67,41 @@ describe("prepareMemoryForMcpSync", () => {
     expect(kickstart).not.toHaveBeenCalled();
   });
 
+  describe("when the job upgrade is blocked", () => {
+    const blocked = {
+      launchAgentSupported: () => true,
+      installLaunchAgents: () => ({
+        installed: false,
+        upgradeBlocked: true,
+        reason: "memory upgrade requires a protected backup and a verified job: unknown launchd property",
+      }),
+    };
+
+    it("returns the reason as a warning, not an error, when the running job answers", async () => {
+      const kickstart = vi.fn();
+      const warning = await prepareMemoryForMcpSync(state(true), {
+        ...blocked,
+        readinessHealthy: vi.fn(async () => true),
+        kickstart,
+      });
+      expect(warning).toContain("unknown launchd property");
+      expect(warning).toContain("The memory job was not changed");
+      expect(kickstart).not.toHaveBeenCalled();
+    });
+
+    it("still fails when the running job does not answer, and names the block", async () => {
+      const kickstart = vi.fn();
+      await expect(
+        prepareMemoryForMcpSync(state(true), {
+          ...blocked,
+          readinessHealthy: vi.fn(async () => false),
+          kickstart,
+        }),
+      ).rejects.toThrow("unknown launchd property");
+      expect(kickstart).not.toHaveBeenCalled();
+    });
+  });
+
   it("requires tools/list during unchanged-daemon readiness", async () => {
     const toolsListHealthy = vi.fn(async () => false);
     const kickstart = vi.fn();
@@ -85,6 +121,75 @@ describe("prepareMemoryForMcpSync", () => {
     expect(waitUntilHealthy).toHaveBeenCalledTimes(1);
   });
 
+  describe("after an upgrade restart", () => {
+    const upgraded = {
+      launchAgentSupported: () => true,
+      installLaunchAgents: () => ({ installed: true, changed: true, upgradeBackup: "/backups/pre-upgrade.plist" }),
+      waitUntilHealthy: vi.fn(async () => true),
+      roundTrip: vi.fn(async () => ({ ok: true }) as const),
+    };
+
+    it("fails with the failed step when the round trip fails, and asks for no profile (#2494)", async () => {
+      const bootstrapProbe = vi.fn(async () => ({ ok: true }) as const);
+      await expect(
+        prepareMemoryForMcpSync(state(true), {
+          ...upgraded,
+          bootstrapProbe,
+          roundTrip: async () => ({ ok: false, step: "recall", detail: "synthetic failure" }),
+        }),
+      ).rejects.toThrow("failed the recall check (synthetic failure)");
+      expect(bootstrapProbe).not.toHaveBeenCalled();
+    });
+
+    it("returns no warning when the upgraded job serves a bootstrap profile", async () => {
+      const bootstrapProbe = vi.fn(async () => ({ ok: true }) as const);
+      await expect(prepareMemoryForMcpSync(state(true), { ...upgraded, bootstrapProbe })).resolves.toBeUndefined();
+      expect(bootstrapProbe).toHaveBeenCalledTimes(1);
+    });
+
+    it("bounds each probe request to 15 s", async () => {
+      const bootstrapProbe = vi.fn(async (_options: { timeoutMs: number }) => ({ ok: true }) as const);
+      await prepareMemoryForMcpSync(state(true), { ...upgraded, bootstrapProbe });
+      expect(bootstrapProbe).toHaveBeenCalledWith({ timeoutMs: 15_000 });
+    });
+
+    it("keeps the upgraded job and warns with the server error and the next step", async () => {
+      const kickstart = vi.fn();
+      const bootstrapProbe = vi.fn(async () => ({ ok: false, reason: "profile-failed" }) as const);
+      const warning = await prepareMemoryForMcpSync(state(true), {
+        ...upgraded,
+        kickstart,
+        bootstrapProbe,
+        bootstrapServerError: () => "Unknown format code 'f' for object of type 'str'",
+      });
+      expect(warning).toContain("Unknown format code 'f' for object of type 'str'");
+      expect(warning).toContain("agentbrew memory repair-confidence");
+      expect(warning).toContain("The job stays upgraded");
+      expect(kickstart).not.toHaveBeenCalled();
+    });
+
+    it("names the doctor as the next step when the cause is unknown", async () => {
+      const warning = await prepareMemoryForMcpSync(state(true), {
+        ...upgraded,
+        bootstrapProbe: async () => ({ ok: false, reason: "unavailable" }),
+      });
+      expect(warning).toContain("agentbrew memory doctor");
+    });
+
+    it("does not ask for a profile when no upgrade happened", async () => {
+      const bootstrapProbe = vi.fn(async () => ({ ok: false, reason: "profile-failed" }) as const);
+      await expect(
+        prepareMemoryForMcpSync(state(true), {
+          launchAgentSupported: () => true,
+          installLaunchAgents: () => ({ installed: true, changed: true }),
+          waitUntilHealthy: vi.fn(async () => true),
+          bootstrapProbe,
+        }),
+      ).resolves.toBeUndefined();
+      expect(bootstrapProbe).not.toHaveBeenCalled();
+    });
+  });
+
   it("fails when the shared endpoint remains unavailable", async () => {
     await expect(
       prepareMemoryForMcpSync(state(true), {
@@ -96,4 +201,62 @@ describe("prepareMemoryForMcpSync", () => {
       }),
     ).rejects.toThrow("shared memory MCP unavailable");
   });
+
+  it("does not kickstart a daemon whose tools/list is slow twice and then answers", async () => {
+    const daemon = slowToolsListFetch(2);
+    const kickstart = vi.fn();
+
+    await prepareMemoryForMcpSync(state(true), {
+      launchAgentSupported: () => true,
+      installLaunchAgents: () => ({ installed: true, changed: false }),
+      initializeHealthy: vi.fn(async () => true),
+      toolsListHealthy: async () =>
+        (await probeMemoryToolsList({ fetchImpl: daemon.fetchImpl, timeoutMs: 20, sleep: async () => {} })).ok,
+      waitUntilHealthy: vi.fn(async () => true),
+      kickstart,
+    });
+
+    expect(daemon.toolsListCalls()).toBe(3);
+    expect(kickstart).toHaveBeenCalledTimes(0);
+  });
+
+  it("still kickstarts once when tools/list never answers", async () => {
+    const daemon = slowToolsListFetch(Number.POSITIVE_INFINITY);
+    const kickstart = vi.fn();
+
+    await prepareMemoryForMcpSync(state(true), {
+      launchAgentSupported: () => true,
+      installLaunchAgents: () => ({ installed: true, changed: false }),
+      initializeHealthy: vi.fn(async () => true),
+      toolsListHealthy: async () =>
+        (await probeMemoryToolsList({ fetchImpl: daemon.fetchImpl, timeoutMs: 20, sleep: async () => {} })).ok,
+      waitUntilHealthy: vi.fn(async () => true),
+      kickstart,
+    });
+
+    expect(daemon.toolsListCalls()).toBe(3);
+    expect(kickstart).toHaveBeenCalledTimes(1);
+  });
 });
+
+/** A daemon whose first `slowToolsLists` tools/list calls hang until the client aborts. */
+function slowToolsListFetch(slowToolsLists: number) {
+  let toolsListCalls = 0;
+  const fetchImpl: typeof fetch = async (_input, init) => {
+    const payload = JSON.parse(String(init?.body)) as { method: string };
+    if (payload.method === "initialize") {
+      return new Response('{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{}}}', {
+        status: 200,
+      });
+    }
+    if (payload.method === "notifications/initialized") return new Response("", { status: 202 });
+    toolsListCalls += 1;
+    if (toolsListCalls <= slowToolsLists) {
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+      });
+    }
+    return new Response('{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"memory_search"}]}}', { status: 200 });
+  };
+  return { fetchImpl, toolsListCalls: () => toolsListCalls };
+}

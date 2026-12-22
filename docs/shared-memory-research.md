@@ -97,6 +97,63 @@ installed Codex version. If the key is unsupported or policy still blocks the
 save, stop and report that boundary. Use an authorized interactive approval
 path when available; do not weaken policy or silently switch to another writer.
 
+## Doctor bootstrap check
+
+`agentbrew memory doctor` passes `bootstrap_profile` only when
+`get_bootstrap_profile` returns a real profile header (the upstream Claude or
+Kiro formatter). These answers fail the check, and doctor exits 1:
+
+- a tool result with `isError: true`;
+- an unknown-tool answer, such as `{"error": "Unknown tool: get_bootstrap_profile"}`;
+- error text or any other text without a profile header;
+- the "Bootstrap disabled" and "No data available yet." fallbacks.
+
+The doctor detail says which failure it is:
+
+- "Bootstrap disabled": the job has no `MCP_BOOTSTRAP_ENABLED=true`. Run `agentbrew sync`.
+- "No data available yet.": the server raised while it built the profile.
+  Upstream catches the error, logs `Error in get_bootstrap_profile: ...` and
+  hides it from the client. Doctor reads the newest such line from
+  `mcp-memory.err.log` in the agentbrew logs folder and prints it.
+- Anything else: `disabled or unavailable`.
+
+A known cause is data, not settings. Upstream formats each record's
+`confidence` metadata with `:.2f` (`server_impl.py`, pins 12.9.0 and 13.6.0).
+One stored record with a text value, such as `"0.8"`, fails the whole profile
+with `Unknown format code 'f' for object of type 'str'`. Store the value as a
+number to fix it.
+
+After an upgrade restart, sync asks for a profile once. Each request waits at
+most 15 s, so the probe can take up to twice that. If none comes, sync
+prints one warning with the server error and the next step. The upgraded job
+stays and sync does not fail, because the cause is a stored record and the old
+job would fail the same way.
+
+### Repair text confidence values
+
+`agentbrew memory repair-confidence` finds active records whose `confidence`
+metadata is text. It prints ids (content hashes) and counts, never record
+content. It is a dry run unless you pass `--apply`.
+
+With `--apply`, the command writes a new backup and verifies it. If that
+fails, nothing changes. It then stores each number from 0 to 1 that is held as
+text (such as `"0.8"`) as a number, in one transaction through the `sqlite3`
+CLI, with a 10 s busy wait so a running job is not stopped. The table's
+full-text index triggers fire on that update, as they do for upstream's own
+metadata updates. Text that is not a number (such as `"high"`) and numbers
+outside 0 to 1 (such as `"80"`) are listed and left as they are. If the count
+of changed records is lower than expected, the command exits 1, says that some
+changes are already committed, and gives the undo steps (stop the job, copy the
+backup over the database, start the job). If another writer holds the database
+for more than 10 s, the command exits 1 with `memory database is busy; nothing
+changed; backup kept at <path>; retry`. Upstream has no tool to edit metadata for many records, so this is a
+direct database update inside the protected-backup path. Daily backup rotation
+keeps only the newest few, so copy the repair backup if you want to keep it.
+
+The scan covers every memory type. Upstream's profile reads only some types,
+so a record of another type is listed even when it cannot fail the profile.
+Run the command again after you fix the writer that stored the text.
+
 ## Verification
 
 `src/sync/shared-memory-catalog-rule.test.ts` uses the real catalog install and

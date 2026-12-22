@@ -1,13 +1,13 @@
 import { basename } from "node:path";
 import {
+  describeMarkerPairing,
+  INSTRUCTIONS_END_MARKER as INSTRUCTIONS_END,
+  INSTRUCTIONS_START_MARKER as INSTRUCTIONS_START,
   indexOfMarkerAtLineStart,
   END_MARKER as MANAGED_END_MARKER,
   START_MARKER as MANAGED_START_MARKER,
 } from "./marker-utils.js";
 import { extractManagedSection, wrapManaged } from "./rules-sync.js";
-
-const INSTRUCTIONS_START = "<!-- agentbrew:instructions:start -->";
-const INSTRUCTIONS_END = "<!-- agentbrew:instructions:end -->";
 
 /**
  * Default token warning threshold (~8,000 tokens estimated as bytes/4).
@@ -220,6 +220,15 @@ export function deduplicateByHeading(instructions: string, managedRules: string)
 }
 
 /**
+ * The text sync writes between the instruction markers: the template minus
+ * sections whose headings the managed rules block repeats. The drift check
+ * compares against this same render, so a sync always clears its drift (#1426).
+ */
+function renderInstructionsBlock(instructionsContent: string, managed: string | undefined): string {
+  return (managed ? deduplicateByHeading(instructionsContent, managed) : instructionsContent).trimEnd();
+}
+
+/**
  * Build the target file content by merging the instructions template with any
  * existing content. Uses instruction markers to wrap the template section so
  * user content outside the markers is preserved. Also preserves any managed
@@ -228,7 +237,9 @@ export function deduplicateByHeading(instructions: string, managedRules: string)
 export function mergeInstructionsWithManagedSection(
   instructionsContent: string,
   existingFileContent: string | undefined,
+  sourcePath = "instructions file",
 ): string {
+  if (existingFileContent) assertMarkersPaired(existingFileContent, sourcePath);
   if (!existingFileContent) {
     const wrappedInstructions = `${INSTRUCTIONS_START}\n${instructionsContent.trimEnd()}\n${INSTRUCTIONS_END}`;
     return `${wrappedInstructions}\n`;
@@ -243,9 +254,7 @@ export function mergeInstructionsWithManagedSection(
   const managed = extractManagedSection(existingBody);
   const managedBlock = managed ? `\n\n${wrapManaged(managed)}` : "";
 
-  // Deduplicate: remove template sections whose headings also appear in managed rules
-  const dedupedContent = managed ? deduplicateByHeading(instructionsContent, managed) : instructionsContent;
-  const wrappedInstructions = `${INSTRUCTIONS_START}\n${dedupedContent.trimEnd()}\n${INSTRUCTIONS_END}`;
+  const wrappedInstructions = `${INSTRUCTIONS_START}\n${renderInstructionsBlock(instructionsContent, managed)}\n${INSTRUCTIONS_END}`;
 
   // If instruction markers already exist, replace only that section
   const startIdx = indexOfMarkerAtLineStart(existingBody, INSTRUCTIONS_START);
@@ -282,6 +291,18 @@ export function mergeInstructionsWithManagedSection(
   // Prepend the template and keep everything (minus the managed block, which
   // we re-append from `managedBlock` so its position stays canonical).
   return `${wrappedInstructions}\n\n${bodyWithoutManaged.trimEnd()}${managedBlock}${ending}`;
+}
+
+/**
+ * Refuse to merge into a file with a lone or misordered marker. The merge
+ * would pair it with the fresh block on the next run and drop the user text
+ * between them (#1906). The error names the file and the line.
+ */
+function assertMarkersPaired(fileContent: string, path: string): void {
+  const problem =
+    describeMarkerPairing(fileContent, MANAGED_START_MARKER, MANAGED_END_MARKER, path) ??
+    describeMarkerPairing(fileContent, INSTRUCTIONS_START, INSTRUCTIONS_END, path);
+  if (problem !== undefined) throw new Error(problem);
 }
 
 /**
@@ -331,10 +352,7 @@ export function isInstructionsUpToDate(deployed: string, instructionsContent: st
   const endIdx = indexOfMarkerAtLineStart(deployed, INSTRUCTIONS_END);
   if (startIdx !== -1 && endIdx !== -1) {
     const deployedInstructions = deployed.slice(startIdx + INSTRUCTIONS_START.length + 1, endIdx).trimEnd();
-    // Apply the same deduplication the sync applies when the file has a managed rules section.
-    const managed = extractManagedSection(deployed);
-    const expectedInstructions = managed ? deduplicateByHeading(instructionsContent, managed) : instructionsContent;
-    return deployedInstructions === expectedInstructions.trimEnd();
+    return deployedInstructions === renderInstructionsBlock(instructionsContent, extractManagedSection(deployed));
   }
   // Legacy format: template at start of file
   return deployed === instructionsContent || deployed.startsWith(instructionsContent.trimEnd());

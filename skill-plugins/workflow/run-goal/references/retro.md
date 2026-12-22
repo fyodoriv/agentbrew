@@ -95,12 +95,18 @@ file). It is machine-local. Add one line per learning:
 The `goal-retro-before-stop` hook accepts `<skill>: weekly batch` only while
 this file holds a line for that skill.
 
-Ship the batch once a week. At the end of a retro, when the oldest line is
-7 or more days old, ship every line as one branch and one PR per source
-repo (all skills in that repo together), through that repo's normal
-delivery flow. After the merge, delete the shipped lines. One batch PR a
-week replaces one commit per goal, so no skill gets more than one eval-only
-commit in a week.
+At the end of each retro, group lines by source repo and skill. Check
+each skill separately, even when skills share a repo.
+
+1. When that skill's oldest line is at least 7 days old, check for an open
+   batch PR. Add new cases to it if you own it. Never open a second one.
+2. Before opening a batch, fetch the default branch. If an eval-only change
+   for this skill landed in the past 7 days, keep its lines for a later
+   retro. A new calendar week does not reset the wait.
+3. Otherwise, deduplicate the prompts and ship one branch and one PR per
+   skill through its repo's delivery flow. In agentbrew, append with
+   `node scripts/add-eval.mjs` and run `node scripts/lint-eval-history.mjs`.
+   After merge, remove only the lines that landed. Keep pending lines.
 
 Follow the target repo's rules (`AGENTS.md`): tests, docs, commit style, and
 leak checks.
@@ -125,6 +131,31 @@ the loop. In a goal run:
   `python -m scripts.aggregate_benchmark` prints "No eval directories found",
   still exits 0, and writes a benchmark with 0% pass rates and "Delta +0.00".
   Treat that line or a run count of 0 as a failed benchmark, not a result.
+
+## Goal record
+
+Every finished goal leaves one line in the goal record,
+`~/.local/state/agentbrew/goal-retros.jsonl`. Revamp story S02 and the
+`goals_zero_skill_edits_28d` gauge read it: a good goal ends with no skill or
+eval edit. After the `Goal result:` line is in the retro file, run:
+
+`python3 <run-goal source>/scripts/record-goal.py --retro <retro file> --skill-edits N`
+
+- `N` counts the skills used whose retro line is a commit, a PR, a
+  `weekly batch` entry or a task. `goal met, no edit` and
+  `host-served, no source` lines count 0.
+- The script takes the goal id (first 8 characters of the session id) from
+  the file name and the outcome from `Goal result:`: `met` is `success`,
+  `partly met` is `partial`, `blocked` is `blocked`. It never writes the goal
+  text.
+- It writes nothing and exits 1 while the result is `in progress` or
+  missing. Run it again on a resumed goal: it replaces that goal's line.
+- Without a retro file (another agent host), pass
+  `--goal <short id> --outcome success|partial|blocked` instead of `--retro`.
+
+Inside Orca (or when you compare routes), also log the goal's wall time and
+its orphaned worktrees with `scripts/orca-ledger.py`. See the Ledger section of
+[orca-workers.md](orca-workers.md).
 
 ## 6. Remember
 

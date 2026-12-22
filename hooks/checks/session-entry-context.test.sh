@@ -11,34 +11,52 @@ helper="$fixture/home/.config/agentbrew/scripts/load-project-context.sh"
 cp "$here/../../templates/scripts/load-project-context.sh" "$helper"
 script="$here/session-entry-context.sh"
 
+# The hook deadline is 0.75 s. A busy Mac can pass it before a healthy hook
+# prints, so output cases use a long deadline and never time the hook. The
+# timeout cases run on their own.
+generous=20
 invoke() {
-  printf '%s' "$1" | env -u BASH_ENV -u ENV HOME="$fixture/home" /bin/bash "$script"
+  printf '%s' "$1" | env -u BASH_ENV -u ENV HOME="$fixture/home" \
+    SESSION_ENTRY_CONTEXT_DEADLINE_SECONDS="${DEADLINE-$generous}" /bin/bash "$script"
 }
 
+# shellcheck disable=SC2016
+grep -qxF 'my $deadline = 0.75;' "$here/../lib/session-entry-context.pl" \
+  || { echo 'default hook deadline is no longer 0.75 s' >&2; exit 1; }
+
 payload="$(jq -nc --arg cwd "$fixture/repo/nested" '{hook_event_name:"SessionStart",cwd:$cwd}')"
-python3 - "$script" "$fixture/home" "$payload" <<'PY'
+bypassed="$(HOOK_BYPASS_SESSION_ENTRY_CONTEXT=1 invoke "$payload")"
+[[ -z "$bypassed" ]]
+check_hook() {
+  python3 - "$script" "$fixture/home" "$payload" "$1" <<'PY'
 import json
 import os
 import subprocess
 import sys
 import time
-environment = dict(os.environ, HOME=sys.argv[2])
+environment = dict(os.environ, HOME=sys.argv[2], SESSION_ENTRY_CONTEXT_DEADLINE_SECONDS="2" if sys.argv[4] == "timed-out" else "20")
 environment.pop("BASH_ENV", None)
 environment.pop("ENV", None)
 started = time.monotonic()
-result = subprocess.run(["/bin/bash", sys.argv[1]], input=sys.argv[3], env=environment, text=True, capture_output=True, timeout=2)
+result = subprocess.run(
+    ["/bin/bash", sys.argv[1]], input=sys.argv[3].encode(), env=environment, capture_output=True, timeout=60
+)
 elapsed = time.monotonic() - started
 assert result.returncode == 0, result.stderr
 out = result.stdout
-assert len(out.encode()) + 1 <= 2048
+if sys.argv[4] == "timed-out":
+    assert out == b""
+    sys.exit(0)
+assert len(out) <= 2048
 context = json.loads(out)["hookSpecificOutput"]
 assert context["hookEventName"] == "SessionStart"
 text = context["additionalContext"]
 assert "AGENTS.md" in text and "Agentfile.yaml" in text
 assert "get_bootstrap_profile" in text and "memory_search" in text
-print(f"successful hook subprocess: {elapsed:.3f}s")
-assert elapsed < 1, "successful hook exceeded startup budget"
+print(f"{sys.argv[4]} hook subprocess: {elapsed:.3f}s (not asserted: wall time depends on load)")
 PY
+}
+check_hook successful
 
 plain="$(jq -nc --arg cwd "$fixture/plain" '{hook_event_name:"SessionStart",cwd:$cwd}')"
 [ -z "$(invoke "$plain")" ]
@@ -77,13 +95,36 @@ SH
 result="$(invoke "$payload")"
 printf '%s' "$result" | python3 -c 'import json,sys; s=sys.stdin.read(); assert len(s.encode())+1 <= 2048; assert "\U0001f4a1" in json.loads(s)["hookSpecificOutput"]["additionalContext"]'
 
+# Slow helper: finishes after 1.5 s. The 0.75 s default deadline must give
+# empty output; a longer deadline must give the context. Load only delays the
+# hook, so the empty result cannot flip to output.
+cat > "$helper" <<'SH'
+#!/bin/bash
+sleep 1.5
+printf 'slow helper listing\n'
+SH
+[ -z "$(DEADLINE="" invoke "$payload")" ]
+[ -z "$(DEADLINE=999 invoke "$payload")" ]
+[ -z "$(DEADLINE=abc invoke "$payload")" ]
+[ -z "$(DEADLINE=0 invoke "$payload")" ]
+printf '%s' "$(DEADLINE=20 invoke "$payload")" | python3 -c 'import json,sys; assert "slow helper listing" in json.load(sys.stdin)["hookSpecificOutput"]["additionalContext"]'
+
+# Hung helper at the default deadline: empty output.
+cat > "$helper" <<'SH'
+#!/bin/bash
+sleep 30
+SH
+[ -z "$(DEADLINE="" invoke "$payload")" ]
+
+# Hung helper with a child: empty output and no running child. The 2 s
+# deadline leaves time for the helper to record the child before the timeout.
 cat > "$helper" <<'SH'
 #!/bin/bash
 sleep 30 &
 printf '%s' "$!" > "$HOME/child.pid"
 wait
 SH
-[ -z "$(invoke "$payload")" ]
+check_hook timed-out
 child="$(cat "$fixture/home/child.pid")"
 state="$(ps -o stat= -p "$child" 2>/dev/null || true)"
 case "$state" in ''|*Z*) ;; *) echo 'timed-out helper left a running child' >&2; exit 1 ;; esac

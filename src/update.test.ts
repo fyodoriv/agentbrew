@@ -21,7 +21,7 @@ vi.mock("./sync/rules-sync.js", () => ({
 }));
 
 vi.mock("./sync/skills-sync.js", () => ({
-  syncSkills: vi.fn(),
+  syncSkillsOrThrow: vi.fn(),
 }));
 
 vi.mock("./sync/command-sync.js", () => ({
@@ -84,6 +84,10 @@ vi.mock("./manifest.js", () => ({
   saveManifest: vi.fn(),
 }));
 
+vi.mock("./ops.js", () => ({
+  snapshotAgentConfigs: vi.fn(),
+}));
+
 vi.mock("./core/errors.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./core/errors.js")>()),
   saveSyncErrors: vi.fn(),
@@ -98,6 +102,7 @@ import { loadCatalog } from "./catalog/types.js";
 import { clearSyncErrors, saveSyncErrors } from "./core/errors.js";
 import { readLock, updateLock } from "./lock.js";
 import { loadManifest, saveManifest } from "./manifest.js";
+import { snapshotAgentConfigs } from "./ops.js";
 import { loadState, saveState } from "./state.js";
 import { syncAgentDefs } from "./sync/agents-sync.js";
 import { syncCommands } from "./sync/command-sync.js";
@@ -106,7 +111,7 @@ import { syncInstructions } from "./sync/instructions-sync.js";
 import { syncMcpServers } from "./sync/mcp-sync.js";
 import { syncModels } from "./sync/model-sync.js";
 import { syncRules } from "./sync/rules-sync.js";
-import { syncSkills } from "./sync/skills-sync.js";
+import { syncSkillsOrThrow } from "./sync/skills-sync.js";
 import { clearMcpmBridgeAttemptedMissing, refreshInstalledSkills, update } from "./update.js";
 
 const mockExecFileSync = vi.mocked(execFileSync);
@@ -117,7 +122,7 @@ const mockSaveState = vi.mocked(saveState);
 const mockUpdateLock = vi.mocked(updateLock);
 const mockSyncMcpServers = vi.mocked(syncMcpServers);
 const mockSyncRules = vi.mocked(syncRules);
-const mockSyncSkills = vi.mocked(syncSkills);
+const mockSyncSkills = vi.mocked(syncSkillsOrThrow);
 const mockSyncCommands = vi.mocked(syncCommands);
 const mockSyncAgentDefs = vi.mocked(syncAgentDefs);
 const mockSyncInstructions = vi.mocked(syncInstructions);
@@ -224,6 +229,33 @@ describe("update", () => {
     expect(vi.mocked(syncModels)).toHaveBeenCalledOnce();
   });
 
+  it("snapshots agent configs before deploying, so --rollback has a matching point", async () => {
+    mockLoadState.mockReturnValue(makeState());
+    mockExecFileSync.mockReturnValue("up to date" as never);
+    await update();
+    expect(vi.mocked(snapshotAgentConfigs)).toHaveBeenCalledOnce();
+    const snapshotOrder = vi.mocked(snapshotAgentConfigs).mock.invocationCallOrder[0];
+    expect(snapshotOrder).toBeLessThan(mockSyncMcpServers.mock.invocationCallOrder[0]);
+    expect(snapshotOrder).toBeLessThan(mockSyncRules.mock.invocationCallOrder[0]);
+  });
+
+  it("takes no snapshot on a dry-run pull", async () => {
+    mockLoadState.mockReturnValue(makeState());
+    mockExecFileSync.mockReturnValue("up to date" as never);
+    await update({ dryRun: true });
+    expect(vi.mocked(snapshotAgentConfigs)).not.toHaveBeenCalled();
+  });
+
+  it("still deploys when the snapshot throws", async () => {
+    mockLoadState.mockReturnValue(makeState());
+    mockExecFileSync.mockReturnValue("up to date" as never);
+    vi.mocked(snapshotAgentConfigs).mockImplementationOnce(() => {
+      throw new Error("disk full");
+    });
+    await update();
+    expect(mockSyncMcpServers).toHaveBeenCalledOnce();
+  });
+
   it("records a clean sync so status shows the new last-sync time", async () => {
     mockLoadState.mockReturnValue(makeState());
     mockExecFileSync.mockReturnValue("up to date" as never);
@@ -252,11 +284,14 @@ describe("update", () => {
       expect(mockLoadState).not.toHaveBeenCalled();
       expect(mockExecFileSync).not.toHaveBeenCalled();
       expect(mockIndexAllSources).not.toHaveBeenCalled();
+      expect(mockRefreshRecommendedCatalogRules).not.toHaveBeenCalled();
+      expect(mockCopySkillFromCache).not.toHaveBeenCalled();
+      expect(mockUpdateLock).not.toHaveBeenCalled();
       expect(mockSaveState).not.toHaveBeenCalled();
       for (const engine of [
         syncMcpServers,
         syncRules,
-        syncSkills,
+        syncSkillsOrThrow,
         syncCommands,
         syncAgentDefs,
         syncHooks,

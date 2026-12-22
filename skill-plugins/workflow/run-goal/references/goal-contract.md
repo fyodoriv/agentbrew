@@ -13,6 +13,10 @@ every turn.
 1. <checkable criterion> — proof: `<command>` / <file> / <URL>
 2. ...
 
+**Backup proof route** (one per live-proof criterion): criterion <N> — if
+<host page> does not render, second route <command / file / other page> or the
+owner to ask <name, what to ask>
+
 **Metric** (Goal → Question → Metric)
 - Question: <what we need to know to call it done>
 - Primary: <metric>, baseline <value>, target <value>, command `<command>`
@@ -32,6 +36,7 @@ Judged paths: <worktrees and output files the judges grade>
 **Suggestions**: <one to three ways to make the goal better; put each one you adopt in Done when as a criterion>
 **Ambition**: <Altitude | Depth | Range: the one change it brings, or "none: <why>">
 **Review deliverable**: <what the user will review at the end: PR, report, demo>
+**Report artifact**: <id or link of the one canonical Artifact per topic; see goal-report.md "One artifact per topic">
 ```
 
 ## Rules for good criteria
@@ -52,6 +57,13 @@ Judged paths: <worktrees and output files the judges grade>
 - **Subjective goals get a proxy plus a review.** For "make the page nicer",
   use concrete proxies (zero console errors, Lighthouse score, a screenshot)
   and list "user review of the screenshot" as the last criterion.
+- **A live-proof criterion names a backup route.** When the proof must render
+  on a host page (an Artifact, a dashboard, a signed-in tab), fill one
+  **Backup proof route** line for it before the first change: a second route
+  to the same proof (a command, an export, another page), or the owner to ask
+  and what to ask. When the page stays blank, take that route; do not invent
+  one mid-goal. One goal's host page stayed blank and the proof was blocked,
+  because no fallback had been planned.
 - **A "file it as a task" criterion names both ways to meet it.** Write "has a
   task on the default branch, new or existing". Before you promise it, search
   the task queue. For an existing task, quote its line with `git grep` on

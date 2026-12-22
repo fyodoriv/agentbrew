@@ -8,6 +8,7 @@ import { createHash } from "node:crypto";
 import {
   appendFileSync,
   chmodSync,
+  cpSync,
   existsSync,
   linkSync,
   lstatSync,
@@ -23,7 +24,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
-import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { sync as atomicWrite } from "write-file-atomic";
 
 const { home, previousHome } = vi.hoisted(() => {
@@ -37,6 +38,13 @@ const { home, previousHome } = vi.hoisted(() => {
   process.env.GIT_CONFIG_NOSYSTEM = "1";
   return { home: dir, previousHome: previous };
 });
+
+vi.mock("../motd.js", () => ({ printMotd: vi.fn() }));
+vi.mock("../init.js", () => ({ init: vi.fn() }));
+vi.mock("../sync-runner.js", async (original) => ({
+  ...(await original<typeof import("../sync-runner.js")>()),
+  runSyncParallel: vi.fn(),
+}));
 
 vi.mock("./store.js", async (original) => {
   const store = await original<typeof import("./store.js")>();
@@ -57,7 +65,7 @@ import { readLock, writeLock } from "../lock.js";
 import { fixtureGit, fixtureKey, pluginFixture } from "../test-utils/plugin-fixture.js";
 import { emitClaudeNative, MARKETPLACE_NAME, marketplaceDir, policyFragment } from "./claude-native.js";
 import { launcherPath } from "./mcp-launcher.js";
-import { withNativePublicationLock } from "./native-publication-lock.js";
+import { releaseStaleNativePublication, withNativePublicationLock } from "./native-publication-lock.js";
 import { SignerCommitBusyError, withSignerCommitFence } from "./signer-commit-fence.js";
 import { allowedSignersPath, revokeSigner, signersFor } from "./signers.js";
 import { pluginSourceIdentity } from "./source-identity.js";
@@ -157,9 +165,15 @@ function settings(): Record<string, any> {
   return JSON.parse(readFileSync(SETTINGS(), "utf-8"));
 }
 
+const nativeHomeDirs = [".config", ".local", ".claude"];
+
+function resetNativeHome(): void {
+  for (const dir of nativeHomeDirs) rmSync(join(home, dir), { recursive: true, force: true });
+}
+
 beforeEach(() => {
   vi.spyOn(console, "log").mockImplementation(() => {});
-  for (const d of [".config", ".local", ".claude"]) rmSync(join(home, d), { recursive: true, force: true });
+  resetNativeHome();
 });
 
 afterAll(() => {
@@ -218,14 +232,21 @@ describe("native publisher admission", () => {
     expect(existsSync(owner)).toBe(false);
   });
 
-  it("retains an interrupted process's record and refuses entry", () => {
+  it("retains an interrupted process's record until recovery and then republishes", () => {
+    installFacetFixture();
     expect(attemptPublication(true)).toMatchObject({ status: 77, stdout: "", stderr: "" });
     try {
       const before = observeNativeFiles([owner]);
       expect(attemptPublication()).toMatchObject({ status: 75, stdout: "", stderr: "" });
       expect(observeNativeFiles([owner])).toEqual(before);
+      const archived = releaseStaleNativePublication();
+      expect(readFileSync(archived)).toEqual(before[0].bytes);
+      emitClaudeNative({ certifyFullOutput: true });
+      expect(existsSync(SETTINGS())).toBe(true);
+      expect(existsSync(owner)).toBe(false);
+      rmSync(archived);
     } finally {
-      rmSync(owner);
+      rmSync(owner, { force: true });
     }
   });
 
@@ -1079,13 +1100,49 @@ describe("certified native settings ownership", () => {
 });
 
 describe("scoped native facet publication", () => {
+  async function sync(facet?: string, expectedExit = 0) {
+    const { buildProgram } = await import("../cli.js");
+    const prior = process.exitCode;
+    vi.stubEnv("XDG_STATE_HOME", join(home, ".local", "state"));
+    try {
+      process.exitCode = undefined;
+      await buildProgram()
+        .exitOverride()
+        .parseAsync(["node", "test", "sync", "--no-recommended", ...(facet ? ["--only", facet] : [])]);
+      expect(process.exitCode ?? 0).toBe(expectedExit);
+    } finally {
+      vi.unstubAllEnvs();
+      process.exitCode = prior;
+    }
+  }
+
   const facets = ["hooks", "mcp", "rules"] as const;
 
-  it.each(facets)("publishes only the requested cold %s facet", (facet) => {
+  it("keeps both sync routes out of an interrupted publication", async () => {
+    installFacetFixture();
+    const owner = join(home, ".agentbrew-native-publication.lock");
+    writeFileSync(owner, "held", { mode: 0o600 });
+    const before = observeNativeFiles([owner]);
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await sync("hooks", 1);
+      await sync(undefined, 1);
+      expect(errors).toHaveBeenCalledWith(expect.stringContaining("native publication is busy"));
+      expect(observeNativeFiles([owner])).toEqual(before);
+      expect(existsSync(marketplaceDir())).toBe(false);
+      expect(existsSync(SETTINGS())).toBe(false);
+    } finally {
+      errors.mockRestore();
+      rmSync(owner, { force: true });
+    }
+  });
+
+  it.each(facets)("publishes only the requested cold %s facet through sync", async (facet) => {
     installFacetFixture();
     const paths = nativeFacetPaths();
 
-    emitClaudeNative({ modules: [facet] });
+    await sync(facet);
+    expect.soft(existsSync(paths.settings)).toBe(false);
 
     const hooks = existsSync(paths.hooks) ? JSON.parse(readFileSync(paths.hooks, "utf8")).hooks : {};
     expect(Boolean(hooks.PreToolUse)).toBe(facet === "hooks");
@@ -1097,9 +1154,9 @@ describe("scoped native facet publication", () => {
     expect(existsSync(paths.index)).toBe(true);
   });
 
-  it.each(facets)("repairs the requested warm %s facet and preserves its neighbors", (facet) => {
+  it.each(facets)("repairs the requested warm %s facet after full sync and preserves its neighbors", async (facet) => {
     installFacetFixture();
-    emitClaudeNative({ certifyFullOutput: true });
+    await sync();
     const paths = nativeFacetPaths();
     const hooksBefore = JSON.parse(readFileSync(paths.hooks, "utf8")).hooks;
     const frozen = [paths.envelope, paths.index, paths.settings];
@@ -1116,7 +1173,7 @@ describe("scoped native facet publication", () => {
     for (const path of frozen) utimesSync(path, 1, 1);
     const before = observeNativeFiles(frozen);
 
-    emitClaudeNative({ modules: [facet] });
+    await sync(facet);
 
     expect(readFileSync(paths.script, "utf8")).toBe("#!/bin/sh\nexit 0\n");
     expect(JSON.parse(readFileSync(paths.hooks, "utf8")).hooks).toEqual(hooksBefore);
@@ -1156,44 +1213,62 @@ describe("scoped native facet publication", () => {
     expect(observeNativeFiles(Object.values(paths))).toEqual(before);
   });
 
-  it.each(["direct", "physical-alias", "unrelated"] as const)("preserves a retained launcher reference: %s", (kind) => {
-    const overlap = kind !== "unrelated";
-    installFacetFixture();
-    emitClaudeNative({ certifyFullOutput: true });
-    const paths = nativeFacetPaths();
-    const retainedRoot = join(marketplaceDir(), "plugins", "fixture-retained");
-    const retainedConfig = join(retainedRoot, ".mcp.json");
-    const otherCommand = launcherPath("fixture-retained", "other");
-    let command = overlap ? paths.launcher : otherCommand;
-    mkdirSync(retainedRoot, { recursive: true });
-    if (kind === "physical-alias") {
-      const alias = join(retainedRoot, "launcher-directory");
-      symlinkSync(dirname(paths.launcher), alias, "dir");
-      command = join(alias, basename(paths.launcher));
-    }
-    writeFileSync(retainedConfig, JSON.stringify({ mcpServers: { retained: { command, args: [] } } }));
-    if (!overlap) writeFileSync(otherCommand, "Synthetic retained output.\n");
-    const registry = JSON.parse(readFileSync(paths.index, "utf8"));
-    registry.plugins.push({
-      name: "fixture-retained",
-      source: "./plugins/fixture-retained",
-      version: "1.0.0+abcd1234",
-      description: "Synthetic retained plugin",
-    });
-    writeFileSync(paths.index, JSON.stringify(registry));
-    rmSync(paths.mcp);
-    const frozen = [paths.index, paths.hooks, paths.script, paths.launcher, paths.settings, retainedConfig];
-    if (!overlap) frozen.push(otherCommand);
-    const before = observeNativeFiles(frozen);
+  describe("retained launcher references", () => {
+    const seed = join(home, "retained-launcher-seed");
 
-    if (overlap) {
-      expect(() => emitClaudeNative({ modules: ["mcp"] })).toThrow(/native output paths overlap/u);
-      expect(existsSync(paths.mcp)).toBe(false);
-    } else {
-      emitClaudeNative({ modules: ["mcp"] });
-      expect(existsSync(paths.mcp)).toBe(true);
-    }
-    expect(observeNativeFiles(frozen)).toEqual(before);
+    beforeAll(() => {
+      resetNativeHome();
+      installFacetFixture();
+      emitClaudeNative({ certifyFullOutput: true });
+      mkdirSync(seed);
+      for (const dir of nativeHomeDirs) renameSync(join(home, dir), join(seed, dir));
+    });
+
+    beforeEach(() => {
+      for (const dir of nativeHomeDirs) {
+        cpSync(join(seed, dir), join(home, dir), { recursive: true, verbatimSymlinks: true });
+      }
+    });
+
+    const references = ["direct", "physical-alias", "unrelated"] as const;
+
+    it.each(references)("preserves a retained launcher reference: %s", (kind) => {
+      const overlap = kind !== "unrelated";
+      const paths = nativeFacetPaths();
+      const retainedRoot = join(marketplaceDir(), "plugins", "fixture-retained");
+      const retainedConfig = join(retainedRoot, ".mcp.json");
+      const otherCommand = launcherPath("fixture-retained", "other");
+      let command = overlap ? paths.launcher : otherCommand;
+      mkdirSync(retainedRoot, { recursive: true });
+      if (kind === "physical-alias") {
+        const alias = join(retainedRoot, "launcher-directory");
+        symlinkSync(dirname(paths.launcher), alias, "dir");
+        command = join(alias, basename(paths.launcher));
+      }
+      writeFileSync(retainedConfig, JSON.stringify({ mcpServers: { retained: { command, args: [] } } }));
+      if (!overlap) writeFileSync(otherCommand, "Synthetic retained output.\n");
+      const registry = JSON.parse(readFileSync(paths.index, "utf8"));
+      registry.plugins.push({
+        name: "fixture-retained",
+        source: "./plugins/fixture-retained",
+        version: "1.0.0+abcd1234",
+        description: "Synthetic retained plugin",
+      });
+      writeFileSync(paths.index, JSON.stringify(registry));
+      rmSync(paths.mcp);
+      const frozen = [paths.index, paths.hooks, paths.script, paths.launcher, paths.settings, retainedConfig];
+      if (!overlap) frozen.push(otherCommand);
+      const before = observeNativeFiles(frozen);
+
+      if (overlap) {
+        expect(() => emitClaudeNative({ modules: ["mcp"] })).toThrow(/native output paths overlap/u);
+        expect(existsSync(paths.mcp)).toBe(false);
+      } else {
+        emitClaudeNative({ modules: ["mcp"] });
+        expect(existsSync(paths.mcp)).toBe(true);
+      }
+      expect(observeNativeFiles(frozen)).toEqual(before);
+    });
   });
 
   it.each(["hooks/Hooks.json", "hooks/HOOKS.JSON/note.md"])("refuses a hook alias at %s", (source) => {

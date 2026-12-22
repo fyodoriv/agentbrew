@@ -4,7 +4,7 @@ description: >
   Turn a goal the user sets into a measurable goal contract, ask at most one
   short round of questions, then work without interruptions until the goal is
   met (or hopelessly blocked), and finish with a review-ready report, a retro,
-  and updates to every skill used on the way. Use this skill every time a goal
+  and fixes for skills that caused or missed problems. Use this skill every time a goal
   is set: the user runs `/goal <condition>` (you see `<command-name>/goal` or
   "Goal set:" or a Stop hook goal condition), or says "work until done",
   "don't stop until", "keep going until", or "here is your goal". Use it even
@@ -38,7 +38,7 @@ What you will see:
 2. It prints a goal contract: done-criteria, a metric, and a pivot.
 3. It asks at most one round of questions. You can skip it.
 4. It works alone and prints a `Goal check` line per criterion.
-5. It ends with a published Artifact report, a retro, and updates to the skills it used.
+5. It ends with a published Artifact report, a retro, and any needed skill fixes.
 
 Tips: name an end state, not an activity. Add "and ship it" if a PR is approved. A filled-in example: [references/goal-contract.md](references/goal-contract.md). `/goal deliver` alone takes this session's work to merged, live, and proved, wherever you are: [shorthand goals](references/goal-intake.md#shorthand-goals).
 
@@ -58,14 +58,14 @@ Follow this order, even for a small goal:
    For a research or Q&A goal, print it as soon as the questions are known, before you gather evidence for any one answer.
 3. Ask the one question round, or record your defaults (Phase 3).
 4. Create a plan Artifact in the task outputs before execution. Update the same Artifact
-   at every milestone; on resume, find and reuse it. Verify visibility and follow the private fallback in the [goal report](references/goal-report.md).
+   at every milestone; on resume, find and reuse it. A goal owns one Artifact per topic: search before you publish, and edit in place ([one artifact per topic](references/goal-report.md#one-artifact-per-topic)). Verify visibility and follow the private fallback in the [goal report](references/goal-report.md).
    At creation and each milestone, request an independent review using the
    [plan artifact judge](references/plan-artifact-judge.md); on resume, review the existing artifact and its identity before continuing.
 5. Work, printing a `Goal check` line after each done-criterion (Phase 4).
 6. Verify with fresh evidence (Phase 5), then the retro, the final report, and the judges (Phase 6).
 
 A small goal gets a short contract, not none. Without it, the goal checker cannot verify done and the user cannot review your plan.
-**Research or choice goal** (pick between options, answer a question, no repo change): print a 3-line contract (`Done when:` the pick and why, `Metric:` sources checked per option, `Pivot:` what means "no clear winner") plus `Judges:` and `Judged paths: <state dir>/<session id>.answer.md`; save it if the hook names a file. Check each option's own source, then answer in chat with the pick and one source link per claim. Save the same answer to the answer file, then judge it ([references/goal-judges.md](references/goal-judges.md)). Skip the plan Artifact, HTML report, and skill PR; keep a one-line retro.
+**Research or choice goal** (pick between options, answer a question, no repo change): print a 3-line contract (`Done when:` the pick and why, `Metric:` sources checked per option, `Pivot:` a number that means "no clear winner", such as fewer than 4 of 5 picks with a page) plus `Judges:` and `Judged paths: <state dir>/<session id>.answer.md`; save it if the hook names a file. Check each option's own source page. Do this for backups too (the second choice for a day or slot). A source page shows one event or item, not a listing or search page. If a source shows a different date or fact than your input, flag it and file a task. Count one unit in the tally (one pick per day or option; count add-ons apart), and list every unchecked item as unread. Then answer in chat with the pick and one source link per claim. Save the same answer to the answer file, then judge it ([references/goal-judges.md](references/goal-judges.md)). Skip the plan Artifact, HTML report, and skill PR; keep a one-line retro.
 
 ## Why the transcript matters
 
@@ -346,9 +346,9 @@ with actuals and update the estimation method as described in
 3. **Skills used**: list every skill you loaded or followed in this session,
    including this one.
 4. **Route each of those skills by severity** (retro reference table): a
-   problem that cost time or changed the result gets the preventing edit,
-   shipped now. A low-severity learning (small wording fix, optional eval
-   case) goes into the weekly batch file, not its own commit. A met goal
+   skill gets an immediate fix only if it caused or missed a problem that
+   cost time or changed the result. Queue optional evals and small wording
+   fixes in the weekly batch file for one PR per skill. A met goal
    whose skill worked needs no edit: `<skill>: goal met, no edit`. For an
    eval case, list the existing prompts first; add a new angle, not a copy.
    Route the update by owner (retro reference): edit an owned source and
@@ -376,9 +376,10 @@ with actuals and update the estimation method as described in
    writable change in this session (gate, PR, merge, cite the PR); when a
    tried write is refused, cite the task with its error; never bypass it.
 6. **Remember**: store reusable lessons in memory, if the agent has memory.
-7. **Judge consensus** (every goal, last): met only when each contract judge, run fresh on the final state with the exact `goal-judge-prompt.sh` prompt on a cheap model only (`sonnet` or `haiku`, or an official `codex exec` judge run; never Opus or Fable), scores 8/10 or more within two rounds (only the owner raises the cap; never ask for another round). When round 2 ends below the bar, file each unmet finding as a task in the repo's backend, write `Goal result: partly met (N tasks filed: <ids>)`, and continue; the `goal-judges-before-stop` hook holds every Stop until then, and mid-goal Stops (a question, a wait) need `Goal result: in progress (<why>)` in the retro file first. Steps: [references/goal-judges.md](references/goal-judges.md).
+7. **Judge consensus** (every goal, last): met only when each contract judge, run fresh on the final state with the exact `goal-judge-prompt.sh` prompt on a cheap model only (`sonnet` or `haiku`, or an official `codex exec` judge run; never Opus or Fable), scores 8/10 or more within two rounds. Two settings tune that bar ([goal judges](references/goal-judges.md)): slack (`RUN_GOAL_JUDGE_SLACK`, default 1) lets one judge of three or more sit one point under 8 when every other judge meets it (8, 8, 7); focused re-judges (`RUN_GOAL_JUDGE_FOCUSED`, default 4 per goal) re-run only the failing judge after a fix without spending a full round, then finish that state with the other judges and the overseer (only the owner raises a cap; never ask for another round). When round 2 ends below the bar, file each unmet finding as a task in the repo's backend, write `Goal result: partly met (N tasks filed: <ids>)`, and continue; the `goal-judges-before-stop` hook holds every Stop until then, and mid-goal Stops (a question, a wait) need `Goal result: in progress (<why>)` in the retro file first. Steps: [references/goal-judges.md](references/goal-judges.md).
 8. **Goals dashboard**: put `Goal result: <met|partly met|blocked> (N/M met)` in the retro file,
    run `scripts/export-goals.py`, and refresh the one Goals dashboard: [references/dashboard.md](references/dashboard.md).
+   Then record the goal: `scripts/record-goal.py --retro <retro file> --skill-edits N` ([references/retro.md](references/retro.md) "Goal record").
 
 ## Final report
 

@@ -49,7 +49,7 @@ fails when a rule has no row or a named file is missing.
 | 10 | Advisory: `scripts/lint-tasks-stability.mjs` and the rule-9 lint check task fields, not outcome wording. |
 | 11 | Advisory: whether a PR scouted enough cannot be checked. |
 | 12 | Advisory: the rule only allows something (an optional ticket key). |
-| 13 | Hook `hooks/checks/git-commit-conventional.sh` and the global `commit-msg` git hook. |
+| 13 | Hook `dotfiles/git-hooks/commit-msg` runs commitlint on the header. |
 | 14 | Hook `hooks/checks/no-cross-workspace-publish.sh` (blocks a PR, fork, or push outside the workspace without approval). |
 | 15 | Advisory: an identity mock is legal when the code under test writes no files. |
 | 16 | Test `src/scripts/perf-gate.test.ts` pins the gate (`scripts/perf-gate.mjs`), which `npm run verify` and `npm run verify:changed` both run. |
@@ -115,6 +115,23 @@ The upload check blocks these direct calls without running them. Dynamic
 URLs need separate review. The local check reads tracked files in the
 working checkout. Hosted CI checks its own checkout of the change.
 
+### Leak check
+
+Run this check from the repo root before pushing. It must exit successfully and print `0`.
+
+```bash
+bash -c 'source ~/.config/oss-readiness/oss-readiness.env >/dev/null || exit 2
+[ -n "${OSS_READINESS_INTERNAL_PATTERN:-}" ] || exit 2
+diff=$(git diff "$@") || exit
+count=$(printf "%s" "$diff" | grep -icE -f <(printf "%s\n" "$OSS_READINESS_INTERNAL_PATTERN"))
+rc=$?
+[ "$rc" -le 1 ] || exit "$rc"
+printf "%s\n" "$count"
+[ "$count" = 0 ]' leak-check origin/main
+```
+
+A failed diff or scan exits with no count.
+
 ## Command and gotcha details
 
 `AGENTS.md` has a size limit, so it keeps these lines short. The full facts:
@@ -128,8 +145,9 @@ working checkout. Hosted CI checks its own checkout of the change.
 - **Repo checkup**: its speed step is the speed review of
   [`docs/agent-perf.md`](agent-perf.md).
 - **Fast gate order**: `git diff --check "$base"` runs first, then
-  the task lints (`@tasks-md/lint` runs only while a `TASKS.md` exists), before
-  the later checks.
+  the task lints, then the remaining checks. The file lint runs only when
+  `TASKS.md` exists. See [Task queues](shared-rules.md#task-queues) for the
+  command.
 - **`src/cli.test.ts` timeout under load**: re-run that file first, before you
   look for another cause.
 - **`jks-js` stub**: it stays until upstream fixes the `node-forge` dependency.

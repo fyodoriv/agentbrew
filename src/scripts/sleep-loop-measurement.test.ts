@@ -21,6 +21,18 @@ const cases = [
     mode: "unknown",
   },
   {
+    name: "sleep after the loop ends",
+    command: "while read -r f; do echo ready; done < list.txt; sleep 2",
+    signal: "not-observed-v1",
+    mode: "unknown",
+  },
+  {
+    name: "for sleep after a while ends",
+    command: "while read -r f; do echo ready; done; for n in 1 2; do sleep 1; done",
+    signal: "for-sleep-v1",
+    mode: "unknown",
+  },
+  {
     name: "for without sleep",
     command: "for n in 1 2; do echo ready; done",
     signal: "not-observed-v1",

@@ -3,7 +3,8 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { logSkipped } from "../core/logger.js";
 import { expandHome } from "../utils.js";
-import { canonicalManifestPath, loadManifestFile } from "./manifest.js";
+import { readRegularHookFile } from "./deploy.js";
+import { canonicalManifestPath, loadManifestFile, resolveScriptSource } from "./manifest.js";
 
 /** Source checkouts to compare with, in the order the dotfiles shim looks. */
 export function defaultSourceRepoCandidates(): string[] {
@@ -17,39 +18,82 @@ export function defaultSourceRepoCandidates(): string[] {
   ];
 }
 
-function hookIds(root: string): Set<string> | null {
+function hookScripts(root: string): Map<string, string> | null {
   try {
     const file = loadManifestFile(canonicalManifestPath(root));
-    return file ? new Set(file.hooks.map((hook) => hook.id)) : null;
+    return file ? new Map(file.hooks.map(({ id, script }) => [id, script])) : null;
   } catch (err) {
     logSkipped(`stale runtime: cannot read the hook manifest in ${root}`, err);
     return null;
   }
 }
 
+function readCheck(root: string, script: string): Buffer | undefined {
+  if (!/^checks\/[\w.-]+\.sh$/.test(script)) return;
+  try {
+    return readRegularHookFile(resolveScriptSource(root, script));
+  } catch (err) {
+    logSkipped("stale runtime: cannot read hook script", err);
+    return;
+  }
+}
+
+/** Only compare scripts the repair command can deploy from a clean checkout. */
+function differingScripts(
+  runtime: string,
+  runtimeScripts: Map<string, string>,
+  source: string,
+  sourceScripts: Map<string, string>,
+): string[] {
+  const different: string[] = [];
+  for (const [id, script] of sourceScripts) {
+    const installed = runtimeScripts.get(id);
+    if (!installed) continue;
+    const expected = readCheck(source, script);
+    if (expected && !readCheck(runtime, installed)?.equals(expected)) different.push(id);
+  }
+  if (!different.length) return [];
+  try {
+    const edited = new Set(
+      gitOutput(source, ["diff", "--no-ext-diff", "--name-only", "HEAD", "--", "hooks/checks"]).split("\n"),
+    );
+    return different.filter((id) => !edited.has(`hooks/${sourceScripts.get(id)}`)).sort();
+  } catch (err) {
+    logSkipped("stale runtime: cannot check source edits", err);
+    return [];
+  }
+}
+
 /**
- * Warn when sync runs from a copy of agentbrew (for example a runtime under
- * `~/.local/share/agentbrew-runtimes/`) whose hook manifest lacks hooks that
- * the source checkout has. Such a sync reports success but skips those hooks.
+ * Warn when a runtime copy lacks hook IDs or ships different scripts.
  * A git checkout (a clone or worktree) is a working copy, not a runtime copy:
  * its branch may remove hooks on purpose, so it never warns.
  * Returns the warning text, or null when the runtime is current.
  */
 export function staleRuntimeWarning(runtimeRoot: string, sourceRoots: string[]): string | null {
   if (existsSync(join(runtimeRoot, ".git"))) return null;
-  const runtimeIds = hookIds(runtimeRoot);
-  if (!runtimeIds) return null;
+  const runtimeScripts = hookScripts(runtimeRoot);
+  if (!runtimeScripts) return null;
   // Compare with the one source copy whose manifest was committed last, so an
   // old clone that still lists a removed hook cannot cause a false warning.
   // The runtime has no .git, so it can never be that source.
   const source = newestSource(sourceRoots);
   if (!source) return null;
-  const sourceIds = hookIds(source);
-  if (!sourceIds) return null;
-  const missing = [...sourceIds].filter((id) => !runtimeIds.has(id)).sort();
-  if (missing.length === 0) return null;
+  const sourceScripts = hookScripts(source);
+  if (!sourceScripts) return null;
+  const missing = [...sourceScripts.keys()].filter((id) => !runtimeScripts.has(id)).sort();
+  const different = differingScripts(runtimeRoot, runtimeScripts, source, sourceScripts);
+  if (!missing.length && !different.length) return null;
+  const warnings = [];
+  if (missing.length) {
+    warnings.push(
+      `This agentbrew runtime is older than the source repo, so sync skipped ${missing.length} hook(s): ${missing.join(", ")}.`,
+    );
+  }
+  if (different.length)
+    warnings.push(`Possibly stale runtime. Missing or different hook scripts: ${different.join(", ")}.`);
   return [
-    `This agentbrew runtime is older than the source repo, so sync skipped ${missing.length} hook(s): ${missing.join(", ")}.`,
+    ...warnings,
     `  Runtime: ${runtimeRoot}`,
     `  Source:  ${source}`,
     `  Repair:  cd ${source} && npm run build && node dist/cli.js sync`,
@@ -65,22 +109,26 @@ export function staleRuntimeWarning(runtimeRoot: string, sourceRoots: string[]):
  * `root` and not another repo.
  */
 function manifestCommittedAt(root: string): number | null | "unreadable" {
-  const env = { ...process.env };
-  delete env.GIT_DIR;
-  delete env.GIT_WORK_TREE;
-  delete env.GIT_INDEX_FILE;
   try {
-    const out = execFileSync("git", ["-C", root, "log", "-1", "--format=%ct", "--", "hooks/manifest.yaml"], {
-      encoding: "utf-8",
-      env,
-      stdio: ["ignore", "pipe", "ignore"],
-      timeout: 2000,
-    }).trim();
+    const out = gitOutput(root, ["log", "-1", "--format=%ct", "--", "hooks/manifest.yaml"]);
     return out ? Number(out) * 1000 : null;
   } catch (err) {
     logSkipped(`stale runtime: cannot read git history in ${root}`, err);
     return "unreadable";
   }
+}
+
+function gitOutput(root: string, args: string[]): string {
+  const env = { ...process.env };
+  delete env.GIT_DIR;
+  delete env.GIT_WORK_TREE;
+  delete env.GIT_INDEX_FILE;
+  return execFileSync("git", ["-C", root, ...args], {
+    encoding: "utf-8",
+    env,
+    stdio: ["ignore", "pipe", "ignore"],
+    timeout: 2000,
+  }).trim();
 }
 
 function newestSource(sourceRoots: string[]): string | null {

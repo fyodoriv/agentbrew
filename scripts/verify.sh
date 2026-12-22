@@ -5,8 +5,8 @@
 #
 # Cache key: a hash of every tracked and untracked (not ignored) file's path
 # and content, the node version, the step command, and origin/main's commit.
-# With a local installation, only steps independent of its contents use this
-# cache. Other steps run fresh because this key has no installation receipt.
+# With a local installation, only source-only steps use this cache. Hosted
+# test shards have a separate key qualified by the workflow's fresh install.
 # Files outside the repo are not in the key. NO_CACHE=1 always runs all steps.
 # A step named in step_inputs is keyed on its listed paths only (plus the node
 # version and its command), so it stays cached while other files change.
@@ -16,13 +16,32 @@
 # the same inputs in another (hook-fixtures, for example). Keys older than 14
 # days are pruned. AGENTBREW_GATE_CACHE_DIR overrides the location.
 #
-# Usage: bash scripts/verify.sh            (npm run verify)
-#        NO_CACHE=1 bash scripts/verify.sh
+# Usage: npm run verify
+#        NO_CACHE=1 npm run verify
 # Runs under macOS /bin/bash 3.2.
 # <!-- scope: human-approved task meet-new-project-requirements (TASKS.md); this file closes steps 7 and 8 -->
 set -uo pipefail
 
 cd "$(git rev-parse --show-toplevel)" || exit 1
+# An outer shell may already have sourced a startup file. Keep those runs out of the cache.
+startup_env="${VERIFY_STARTUP_ENV:-}${BASH_ENV:-}${ENV:-}"
+unset VERIFY_STARTUP_ENV BASH_ENV ENV
+read -r expected_node < .node-version || exit 1
+node_version="$(node --version)" || node_version=unavailable
+npm_version="$(npm --version)" || npm_version=unavailable
+case "$node_version:$npm_version" in
+  "v$expected_node":10.* | "v$expected_node".*:10.*)
+    printf 'verify: runtime Node %s, npm %s\n' "$node_version" "$npm_version"
+    ;;
+  *)
+    printf 'verify: expected Node %s and npm 10, found Node %s and npm %s.\n' \
+      "$expected_node" "$node_version" "$npm_version" >&2
+    printf 'Select the Node version in .node-version, then run env -u BASH_ENV -u ENV heavy-run --no-pause npm run verify.\n' >&2
+    exit 1
+    ;;
+esac
+# shellcheck source=scripts/verify-test-shards.sh
+source scripts/verify-test-shards.sh || exit 1
 # Gate runs call the CLI (skills:coverage); keep them out of the event log.
 export AGENTBREW_EVENTS=0
 metrics_dir="${AGENTBREW_METRICS_DIR:-.metrics}"
@@ -81,9 +100,28 @@ step_inputs() {
   # The fixtures run hook scripts, the perf helper, and the wrap-up skill's
   # open-work script, and the goal-judge claims test greps the run-goal judge
   # guide (src/scripts/verify-cache.test.ts checks this list).
-  hook-fixtures) echo "hooks templates/scripts skill-plugins/workflow/wrap-up skill-plugins/workflow/run-goal/references/goal-judges.md scripts/run-hook-fixtures.sh" ;;
+  hook-fixtures) echo "hooks src/core/agents.yaml templates/scripts skill-plugins/workflow/wrap-up skill-plugins/workflow/run-goal/references/goal-judges.md scripts/assert-warning-context.jq scripts/run-hook-fixtures.sh" ;;
+    test-runtime|test-skill-tools|test-supervisor)
+      local shard="${1#test-}"
+      echo "$(test_shard_files "$shard") $(test_shard_inputs "$shard") package.json package-lock.json .npmrc .node-version .gitignore tsconfig.json vitest.config.ts vitest.isolated-home.ts vitest.tasks-guard.ts scripts/stubs scripts/verify.sh scripts/verify-test-shards.sh .github/workflows/ci.yml"
+      ;;
   esac
 }
+
+# Key hosted shards on the tree entries (including executable bits) for their
+# inputs. A dirty or incomplete checkout must run the shard without reuse.
+test_shard_key() (
+  local paths="$1" dirty tree tools
+  [ -f node_modules/vitest/vitest.mjs ] && [ ! -L node_modules ] || return 1
+  # shellcheck disable=SC2086 # step_inputs defines a fixed space-delimited list.
+  dirty="$(git status --porcelain --untracked-files=all -- $paths)" || return 1
+  [ -z "$dirty" ] || return 1
+  # shellcheck disable=SC2086 # step_inputs defines a fixed space-delimited list.
+  tree="$(git ls-tree -r HEAD -- $paths)" || return 1
+  [ -n "$tree" ] || return 1
+  tools="$(node --version && npm --version && git --version && bash --version)" || return 1
+  printf '%s\n' "$AGENTBREW_GATE_CI_IMAGE" "$tools" "$tree" | git hash-object --stdin
+)
 
 cacheable_file() {
   [ -f "$1" ] && [ -r "$1" ] && [ ! -L "$1" ] || return 1
@@ -106,6 +144,7 @@ source_only_step() {
       local artifact
       artifact="$(/usr/bin/find . -maxdepth 1 -type f -name '=*' -print -quit)" || return 1
       [ -z "$artifact" ] || return 1
+      [ ! -e docs/plans ] && [ ! -L docs/plans ] || return 1
       tools="basename sed"
       ;;
     "lint-tasks node scripts/lint-tasks-stability.mjs TASKS.md")
@@ -144,7 +183,14 @@ source_only_step() {
 
 cache_scope() {
   local qualification=0
-  [ -z "${BASH_ENV:-}${ENV:-}${NODE_OPTIONS:-}${NODE_PATH:-}" ] || return 0
+  [ -z "$startup_env${NODE_OPTIONS:-}${NODE_PATH:-}" ] || return 0
+  case "$*" in
+    "test-runtime bash scripts/verify-test-shards.sh runtime"|"test-skill-tools bash scripts/verify-test-shards.sh skill-tools"|"test-supervisor bash scripts/verify-test-shards.sh supervisor")
+      if test_shard_ci; then printf '%s\n' hosted-test; fi
+      return 0
+      ;;
+    "test-all bash scripts/verify-test-shards.sh remainder") return 0 ;;
+  esac
   source_only_step "$@" || qualification=$?
   if [ "$qualification" = 0 ]; then
     printf '%s\n' source-only
@@ -174,12 +220,16 @@ step() {
   shift
   steps=$((steps + 1))
   trace_step start "$name"
-  local scope key="" base="$inputs" paths
+  local scope key="" base="$inputs" paths after
   scope="$(cache_scope "$name" "$@")"
   if [ -n "$scope" ]; then
     paths="$(step_inputs "$name")"
-    # shellcheck disable=SC2086 # the path list splits on spaces by design
-    if [ -n "$paths" ]; then base="$(input_hash $paths)" || base=""; fi
+    if [ "$scope" = hosted-test ]; then
+      base="$(test_shard_key "$paths")" || base=""
+    elif [ -n "$paths" ]; then
+      # shellcheck disable=SC2086 # the path list splits on spaces by design
+      base="$(input_hash $paths)" || base=""
+    fi
     if [ -n "$base" ]; then
       key="$(printf 'cache-v3\n%s\n%s\n%s\n' "$scope" "$base" "$*" | git hash-object --stdin)" || key=""
     fi
@@ -210,7 +260,9 @@ step() {
     exit "$rc"
   fi
   if [ -n "$key" ] && [ "$(cache_scope "$name" "$@")" = "$scope" ]; then
-    mkdir -p "$cache_dir/$name" && : >"$cache_dir/$name/$key"
+    after="$base"
+    if [ "$scope" = hosted-test ]; then after="$(test_shard_key "$paths")" || after=""; fi
+    if [ "$after" = "$base" ]; then mkdir -p "$cache_dir/$name" && : >"$cache_dir/$name/$key"; fi
   fi
   trace_step end "$name" ok
   echo "--- $name: ok in ${ms} ms"
@@ -244,7 +296,13 @@ skills-coverage npm run --silent skills:coverage
 playwright-install npm run --silent playwright:install
 chat-rule-controls bash scripts/run-chat-rule-controls.sh
 chat-rule-schema-controls bash scripts/run-chat-rule-schema-controls.sh
-test-all env VERIFY_BUILT_CLI_STATUS=1 npx vitest run
+PLAN
+  local shard
+  for shard in $(test_shards); do
+    printf 'test-%s bash scripts/verify-test-shards.sh %s\n' "$shard" "$shard"
+  done
+  cat <<'PLAN'
+test-all bash scripts/verify-test-shards.sh remainder
 install-e2e bash scripts/install-e2e-if-needed.sh
 PLAN
 }
@@ -253,7 +311,7 @@ plan_file="$metrics_dir/.gate-plan"
 if [ -n "${VERIFY_PLAN:-}" ]; then cp "$VERIFY_PLAN" "$plan_file"; else default_plan >"$plan_file"; fi
 while read -r -a line; do
   [ "${#line[@]}" -gt 1 ] || continue
-  # Hosted Linux runs the hook suite in the sibling job required by linux-gate.
+  # Hosted Linux runs the hook suite in its own job, "Linux hook fixtures".
   if [ "${1:-}" = --without-hook-fixtures ] && [ "${line[0]}" = hook-fixtures ]; then continue; fi
   step "${line[@]}" </dev/null
 done <"$plan_file"

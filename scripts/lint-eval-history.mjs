@@ -6,7 +6,7 @@
 // For each changed `evals/evals.json`, every base entry must stay at the same
 // index with the same `JSON.stringify` output: same keys, key order, and
 // values. New entries go at the end, and every id must be unique. Append with
-// `node scripts/add-eval.mjs`, which picks the next free id.
+// `node scripts/add-eval.mjs`. Separate run-goal cases are immutable once merged.
 //
 // The diff is the working tree (committed, staged, unstaged, and untracked
 // files) against the merge base with the base ref. Base ref: `--base <ref>`,
@@ -21,6 +21,11 @@ import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const EVALS_FILE = /(^|\/)evals\/evals\.json$/;
+const CASE_FILE = /(^|\/)run-goal\/evals\/cases\/[^/]+\.json$/;
+
+function historyPath(path) {
+  return CASE_FILE.test(path) ? path.replace(/cases\/[^/]+$/, "evals.json") : path;
+}
 
 function git(args) {
   return execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 1 << 28 });
@@ -90,6 +95,55 @@ export function compareHistory(baseText, currentText) {
   return problems;
 }
 
+// Count landed changes on the target branch, including those after the fork.
+// Limit both diffs to this skill so unrelated files cannot hide a repeat.
+function recentBatch(ref, path, files) {
+  const skill = path.slice(0, -"evals/evals.json".length);
+  if (!skill.startsWith("skill-plugins/") || files.some((file) => historyPath(file) !== path && file.startsWith(skill)))
+    return;
+  const since = Math.floor(Date.now() / 1000) - 7 * 24 * 3600 + 1;
+  const log = git([
+    "log",
+    "--first-parent",
+    `--since=@${since}`,
+    "--format=@%H",
+    "--name-only",
+    "--no-renames",
+    ref,
+    "--",
+    skill,
+  ]);
+  for (const commit of log.split(/^@/m)) {
+    const [sha, ...paths] = lines(commit);
+    if (paths.length > 0 && paths.every((file) => historyPath(file) === path)) return sha;
+  }
+}
+
+function checkCases(mergeBase, path, files, current) {
+  const cases = files.filter((file) => CASE_FILE.test(file) && historyPath(file) === path);
+  if (!cases.length) return [];
+  const problems = [];
+  const existing = new Set(lines(git(["ls-tree", "-r", "--name-only", mergeBase, "--", ...cases])));
+  const ids = new Set(evalEntries(current).map((item) => item?.id));
+  for (const file of cases) {
+    if (!existsSync(file) || existing.has(file)) {
+      problems.push(`${file} changed or was removed; keep old cases intact`);
+      continue;
+    }
+    try {
+      const { id } = JSON.parse(readFileSync(file, "utf8"));
+      if (typeof id !== "string" || !id || file.split("/").pop() !== `${id}.json`) {
+        problems.push(`${file} must contain an eval with a matching id`);
+      } else if (ids.has(id)) {
+        problems.push(`eval id ${id} is already in use`);
+      }
+    } catch (error) {
+      problems.push(`cannot parse ${file}: ${error.message}`);
+    }
+  }
+  return problems;
+}
+
 function main() {
   const ref = baseRef(process.argv.slice(2));
   let mergeBase;
@@ -99,19 +153,31 @@ function main() {
     console.log(`lint-eval-history: skipped (no merge base with ${ref})`);
     return 0;
   }
-  const changed = [
+  const files = [
     ...new Set([
       ...lines(git(["diff", "--name-only", "--no-renames", mergeBase])),
       ...lines(git(["ls-files", "--others", "--exclude-standard"])),
     ]),
-  ]
-    .filter((path) => EVALS_FILE.test(path))
-    .sort();
+  ];
+  const changed = new Set(
+    files
+      .map(historyPath)
+      .filter((path) => EVALS_FILE.test(path))
+      .sort(),
+  );
 
   let failed = 0;
   let checked = 0;
+  let blocked = false;
   for (const path of changed) {
     if (!existsSync(path)) continue;
+    const batch = recentBatch(ref, path, files);
+    if (batch) {
+      console.error(
+        `${path}: eval-only change ${batch} landed in the last 7 days. Hold these cases for the next weekly batch.`,
+      );
+      blocked = true;
+    }
     let baseText;
     try {
       baseText = git(["show", `${mergeBase}:${path}`]);
@@ -119,7 +185,9 @@ function main() {
       baseText = undefined;
     }
     checked += 1;
-    const problems = compareHistory(baseText, readFileSync(path, "utf8"));
+    const current = readFileSync(path, "utf8");
+    const problems = compareHistory(baseText, current);
+    if (!problems.length) problems.push(...checkCases(mergeBase, path, files, current));
     for (const problem of problems) console.error(`${path}: ${problem}`);
     failed += problems.length;
   }
@@ -129,6 +197,7 @@ function main() {
     );
     return 1;
   }
+  if (blocked) return 1;
   console.log(`lint-eval-history: ok (${checked} changed evals file(s) only append)`);
   return 0;
 }

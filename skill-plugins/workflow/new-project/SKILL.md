@@ -51,7 +51,7 @@ commands re-audit each repo once a month (`scripts/audit-due.sh`). Details:
 Common setup for every profile, beyond the table above: `AGENTS.md` (the
 agent-guide baseline sections) with a `CLAUDE.md` symlink, the
 `docs/README.md` map checked by `scripts/check-docs.sh`, `docs/decisions/`
-ADRs, `docs/plans/`, `Agentfile.yaml`, `.gitignore`, `.env.example`,
+ADRs, `Agentfile.yaml`, `.gitignore`, `.env.example`,
 `lefthook.yml` (secret scan, docs check, fast gate), and `scripts/check.sh`
 (`fast` per commit, full with e2e per PR).
 
@@ -94,11 +94,12 @@ Use the optional [fake marker check](references/requirements-map.md#7-optional-f
      --stack ts|python|rust|none --description "<one sentence>"
    ```
 
-   With Copier installed (or `uvx` on PATH), it renders the Copier template
-   and writes `.copier-answers.yml`. A versioned template keeps its source for
-   `copier update`. A local copy removes its absolute source path.
-   Without Copier, or into a non-empty dir,
-   it copies the same files and the repo cannot pull updates.
+   It hands the rendering to `copier copy` and writes `.copier-answers.yml`.
+   A versioned template keeps its source for `copier update`. A local copy
+   removes its absolute source path. In a non-empty dir, each existing file
+   is kept. Copier is required: install it with
+   `uv tool install copier==9.19.1`, or keep `uv` on PATH so
+   `uvx copier@9.19.1` runs. Without either, the script stops and writes nothing.
 
 5. **Run the stack generator** inside `<dir>` (table in `stacks.md`), add the
    lint, typecheck, and test entries, and add one smoke test. Then run
@@ -141,8 +142,7 @@ bash <this-skill>/scripts/check-setup.sh . --profile <profile>
 ```
 
 Resolve any conflict markers or `*.rej` files, then commit. Template paths use
-Jinja names, such as `{% if PROFILE == 'tool' %}LICENSE{% endif %}`; the copy
-fallback in `scaffold.sh` reads the same names.
+Jinja names, such as `{% if PROFILE == 'tool' %}LICENSE{% endif %}`.
 
 ## Defaults
 
@@ -187,5 +187,8 @@ fallback in `scaffold.sh` reads the same names.
 - An existing repo with a Rust core in a subfolder (`engine/Cargo.toml`) needs
   its own `cargo test --manifest-path …` step in `check.sh`; the template only
   detects a root `Cargo.toml`.
+- macOS bsdtar stops reading a `tar -cf - | tar -xf -` stream at the end-of-archive
+  marker, so the writing tar fails with `Write error` under `pipefail`. The US-01
+  e2e copy drains the rest with `cat >/dev/null`; keep that in any such copy.
 - `check-setup.sh` checks structure, not quality. After it passes, read VISION
   and the first user story with the user.

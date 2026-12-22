@@ -152,6 +152,45 @@ describe("syncSkills", () => {
     expect(lstatSync(join(claudeSkillsDir, "debug")).isSymbolicLink()).toBe(true);
   });
 
+  it("keeps a missing skipped-source link and installed copy while deploying healthy skills", async () => {
+    const checkout = join(testDir, "retained");
+    const source = join(checkout, "skills", "debug");
+    const target = join(claudeSkillsDir, "debug");
+    const copy = join(ampSkillsDir, "debug");
+    mkdirSync(claudeSkillsDir, { recursive: true });
+    symlinkSync(source, target);
+    const unrecordedTarget = join(claudeSkillsDir, "unrecorded");
+    const unrecordedSource = join(checkout, "skills", "unrecorded");
+    symlinkSync(unrecordedSource, unrecordedTarget);
+    createSkill(ampSkillsDir, "debug");
+    writeFileSync(join(copy, ".agentbrew-filtered"), "");
+    createSkill(minskySkillsDir, "debug");
+    createSkill(minskySkillsDir, "healthy");
+
+    const state = loadState();
+    if (!state) throw new Error("Fixture state missing");
+    state.sources = [
+      {
+        url: checkout,
+        type: "local",
+        skillsInstalled: ["debug"],
+        availableItems: [],
+        addedAt: "2026-12-21",
+        skippedCheckoutId: "fixture-checkout",
+      },
+    ];
+    state.skillSourceDirs?.unshift({ label: "retained", path: join(checkout, "skills") });
+
+    const manifest = { hashes: {}, localSkillLinks: { [target]: source } };
+    await syncSkills({ quiet: true }, { manifest });
+    expect(readlinkSync(target)).toBe(source);
+    expect(manifest.localSkillLinks[target]).toBe(source);
+    expect(readlinkSync(unrecordedTarget)).toBe(unrecordedSource);
+    expect(readFileSync(join(copy, "SKILL.md"), "utf-8")).toBe("# debug");
+    expect(lstatSync(copy).isDirectory()).toBe(true);
+    expect(existsSync(join(claudeSkillsDir, "healthy"))).toBe(true);
+  });
+
   it("deploys only selected skills from tracked sources", async () => {
     const sourceDir = join(testDir, "source", "skills");
     createSkill(sourceDir, "installed-skill");
@@ -567,7 +606,7 @@ describe("syncSkills", () => {
       chmodSync(claudeSkillsDir, 0o755);
     }
 
-    // skillCount still reflects source, even if deploy silently failed
+    // skillCount counts source skills even when a link fails.
     expect(result?.skillCount).toBe(1);
   });
 
@@ -632,30 +671,20 @@ describe("syncSkills", () => {
     expect(entries).not.toContain("vanishing-skill");
   });
 
-  it("logs a warning when symlinkSync fails for a specific skill (lines 236-251)", async () => {
+  it("counts and prints a failed link in compact mode while syncing other agents", async () => {
     createSkill(minskySkillsDir, "debug");
     mkdirSync(claudeSkillsDir, { recursive: true });
+    const blockedLink = join(claudeSkillsDir, "debug");
+    writeFileSync(blockedLink, "user file");
 
-    // Make the destination dir unwritable so symlinkSync throws EACCES
-    chmodSync(claudeSkillsDir, 0o444);
+    const result = await syncSkills({ compact: true });
 
-    const logCalls: string[] = [];
-    const origLog = console.log;
-    console.log = (...args: unknown[]) => {
-      logCalls.push(args.join(" "));
-    };
-
-    let result: SkillsSyncResult | undefined;
-    try {
-      result = await syncSkills({ quiet: false });
-    } finally {
-      chmodSync(claudeSkillsDir, 0o755);
-      console.log = origLog;
-    }
-
-    // Skill is still counted in source but a warning should have been emitted
-    expect(result?.skillCount).toBe(1);
-    expect(logCalls.some((msg) => msg.includes("debug"))).toBe(true);
+    expect(result).toMatchObject({ skillCount: 1, failed: 1 });
+    expect(console.error).toHaveBeenCalledWith(
+      expect.stringContaining(`Failed to deploy skill debug to ${blockedLink}`),
+    );
+    expect(readFileSync(blockedLink, "utf-8")).toBe("user file");
+    expect(readlinkSync(join(ampSkillsDir, "debug"))).toBe(join(minskySkillsDir, "debug"));
   });
 
   it("reserves Codex startup slots for requested and core skills", () => {
@@ -1056,6 +1085,7 @@ describe("catalog-installed skills (no tasks-md skillSourceDir)", () => {
 
     expect(result.agentCount).toBe(2);
     expect(result.skillCount).toBe(0);
+    expect(result.failed).toBe(0);
   });
 
   it("continues syncing other agents when one agent's skills dir cannot be created", async () => {
@@ -1077,7 +1107,7 @@ describe("catalog-installed skills (no tasks-md skillSourceDir)", () => {
     const result = await syncSkills({ quiet: false });
 
     // Claude should fail, but amp should still succeed
-    expect(result.skillCount).toBe(1);
+    expect(result).toMatchObject({ skillCount: 1, failed: 1 });
     expect(existsSync(join(ampSkillsDir, "test-skill"))).toBe(true);
 
     // Restore

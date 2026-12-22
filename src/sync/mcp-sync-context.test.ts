@@ -1,7 +1,11 @@
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { detectAgents } from "../agents.js";
 import { createTestContext } from "../core/context.js";
+import { MEMORY_MCP_URL } from "../memory/constants.js";
 import type { AgentBrewState, McpServer } from "../types.js";
-import { addMcpServer, removeMcpServer } from "./mcp-sync.js";
+import { expandHome } from "../utils.js";
+import { addMcpServer, removeMcpServer, syncMcpServers } from "./mcp-sync.js";
 
 function makeServer(overrides: Partial<McpServer> = {}): McpServer {
   return {
@@ -81,5 +85,37 @@ describe("mcp-sync with Context (zero mocks)", () => {
       expect(state?.mcpServers).toHaveLength(1);
       expect((state?.mcpServers ?? [])[0].name).toBe("keep-me");
     });
+  });
+});
+
+describe("global memory MCP sync", () => {
+  it.each([
+    ["openhands", "~/.openhands"],
+    ["kimi-cli", "~/.kimi-code"],
+  ])("detects %s and preserves manual servers across syncs", async (name, dir) => {
+    mkdirSync(expandHome(dir), { recursive: true });
+    const path = expandHome(`${dir}/mcp.json`);
+    const manual = { command: "local-tool" };
+    const agents = detectAgents().filter((agent) => agent.name === name);
+    const memory = makeServer({ name: "memory", command: "", args: [], url: MEMORY_MCP_URL });
+    const ctx = createTestContext(makeState({ agents, mcpServers: [memory] }));
+
+    const warnings: string[] = [];
+    ctx.logger.warn = (message) => {
+      warnings.push(message);
+    };
+    await syncMcpServers({}, ctx);
+    const initial = JSON.parse(readFileSync(path, "utf8"));
+    expect(initial).toEqual({ mcpServers: { memory: { url: MEMORY_MCP_URL } } });
+    expect(warnings.join("\n")).not.toContain("installed but not configured");
+
+    initial.mcpServers.manual = manual;
+    writeFileSync(path, JSON.stringify(initial));
+    for (let run = 0; run < 2; run++) {
+      await syncMcpServers({ quiet: true }, ctx);
+      expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({
+        mcpServers: { manual, memory: { url: MEMORY_MCP_URL } },
+      });
+    }
   });
 });

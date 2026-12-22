@@ -13,13 +13,15 @@ import { refreshRecommendedCatalogRules } from "./catalog/install-other.js";
 import { copySkillFromCache, isInstalledSkillCurrent } from "./catalog/install-skill.js";
 import { recordedSkillConversion } from "./catalog/skill-conversions.js";
 import { installedSkillOwners } from "./catalog/skill-owners.js";
-import { withSourceCheckoutLeases } from "./catalog/source-checkout-lease.js";
+import { SOURCE_LEASE_RECOVERY_URL, withSourceCheckoutLeases } from "./catalog/source-checkout-lease.js";
 import { loadCatalog } from "./catalog/types.js";
 import { filterSyncModules } from "./cli-helpers.js";
 import { clearSyncErrors, errorMessage, SyncError, SyncErrorCollector, saveSyncErrors } from "./core/errors.js";
+import { logSkipped } from "./core/logger.js";
 import { redactUrlCredentials } from "./core/redact-url.js";
 import { readLock, updateLock } from "./lock.js";
 import { loadManifest, saveManifest } from "./manifest.js";
+import { snapshotAgentConfigs } from "./ops.js";
 import { pruneDroppedAgentfileSkills, removeInstalledSkillStaging } from "./source-skill-prune.js";
 import { requireState, saveState } from "./state.js";
 import { syncAgentDefs } from "./sync/agents-sync.js";
@@ -30,7 +32,7 @@ import { syncMcpServers } from "./sync/mcp-sync.js";
 import { syncModels } from "./sync/model-sync.js";
 import { pullReadCheckouts } from "./sync/pull-source-caches.js";
 import { syncRules } from "./sync/rules-sync.js";
-import { syncSkills } from "./sync/skills-sync.js";
+import { syncSkillsOrThrow } from "./sync/skills-sync.js";
 import type { AgentBrewState, Source } from "./types.js";
 import { ICON_ERROR, ICON_SUCCESS } from "./ui/output.js";
 import { hasProtectedSkillOwner } from "./update-owner-preservation.js";
@@ -101,16 +103,18 @@ function refreshPlan(
   sources: Source[],
   dryRun: boolean,
   ownershipSources: Source[],
+  unavailableSources: ReadonlySet<string>,
 ): { cachePaths: Map<Source, string>; owners: Map<string, string> } {
   const cachePaths = new Map<Source, string>();
   for (const source of sources) {
-    if (source.skillsInstalled.length === 0) continue;
+    if (source.skillsInstalled.length === 0 || unavailableSources.has(source.url)) continue;
     const cachePath = refreshCachePath(source, dryRun);
     if (cachePath) cachePaths.set(source, cachePath);
   }
   const owners = installedSkillOwners(ownershipSources, (source, name) => {
     const cachePath = cachePaths.get(source);
     return (
+      unavailableSources.has(source.url) ||
       recordedSkillConversion(source, name) !== undefined ||
       (cachePath !== undefined && findSkillDirInCache(cachePath, name) !== undefined)
     );
@@ -146,7 +150,8 @@ export function refreshInstalledSkills(
   ownershipSources: Source[] = sources,
 ): RefreshResult[] {
   const results: RefreshResult[] = [];
-  const { cachePaths, owners } = refreshPlan(sources, options?.dryRun ?? false, ownershipSources);
+  const unavailableSources = new Set(outcomes.filter((outcome) => outcome.checkoutId).map((outcome) => outcome.source));
+  const { cachePaths, owners } = refreshPlan(sources, options?.dryRun ?? false, ownershipSources, unavailableSources);
   const checkouts = new Map(outcomes.map((outcome) => [outcome.source, outcome]));
   const remoteInstalled = new Set(
     ownershipSources.filter((source) => source.type !== "local").flatMap((source) => source.skillsInstalled),
@@ -298,7 +303,7 @@ const SYNC_ENGINES: ReadonlyArray<{
   {
     name: "skills",
     label: "Skills",
-    run: (requests) => (requests.length ? syncSkills({ requestedSkills: requests }) : syncSkills()),
+    run: (requests) => (requests.length ? syncSkillsOrThrow({ requestedSkills: requests }) : syncSkillsOrThrow()),
   },
   { name: "commands", label: "Commands", run: () => syncCommands() },
   { name: "agents", label: "Agents", run: () => syncAgentDefs() },
@@ -412,6 +417,17 @@ function selectedSyncEngines(options: UpdateOptions | undefined): typeof SYNC_EN
   return options?.only === undefined ? SYNC_ENGINES : filterSyncModules(SYNC_ENGINES, options.only);
 }
 
+/** Saves the rollback point `sync --rollback` restores. `--pull` skips runSyncParallel, where a plain sync snapshots. */
+function snapshotBeforePullDeploy(isDryRun: boolean): void {
+  if (isDryRun) return;
+  try {
+    snapshotAgentConfigs();
+  } catch (e) {
+    logSkipped("update/snapshotAgentConfigs", e);
+    /* non-fatal: a failed snapshot must not block the pull */
+  }
+}
+
 export async function update(options?: UpdateOptions): Promise<void> {
   const engines = selectedSyncEngines(options);
   if (!engines) return;
@@ -451,19 +467,19 @@ export async function update(options?: UpdateOptions): Promise<void> {
     : sources
         .filter((source) => source.type !== "local")
         .map((source) => ({ path: getSourceCacheDir(source), source: source.url }));
-  const skipped = isDryRun ? await refresh() : await withSourceCheckoutLeases(targets, refresh);
+  const refreshResult = isDryRun
+    ? await refresh()
+    : await withSourceCheckoutLeases(targets, refresh, { skipUnavailable: true });
 
   // 6. Refresh slimmed catalog rule bodies into shared-rules.md before deploy
   // (`sync --pull` exits before installRecommended; regular sync runs refresh there).
   if (selectedModules.has("rules")) refreshCatalogRulesIfNeeded(isDryRun);
 
   // 7. Re-sync all engines to all agents (skip in dry-run)
-  if (!isDryRun && !(await syncAllEngines(requestedSkills, engines))) {
-    console.log(chalk.bold.yellow("\n⚠ Update finished with sync errors — run `agentbrew status` for details.\n"));
-    return;
-  }
+  snapshotBeforePullDeploy(isDryRun);
+  const synced = isDryRun || (await syncAllEngines(requestedSkills, engines));
 
-  printUpdateCompletion(prefix, externalUpdaterWithheld, skipped > 0);
+  printUpdateCompletion(prefix, externalUpdaterWithheld, synced, refreshResult);
 }
 
 async function refreshSourceBytesAndReceipts(
@@ -472,11 +488,16 @@ async function refreshSourceBytesAndReceipts(
   options: UpdateOptions | undefined,
   prefix: string,
   selection: { isDryRun: boolean; selectedModules: ReadonlySet<string> },
-): Promise<number> {
+): Promise<{ skipped: number; checkoutIds: string[] }> {
   const { isDryRun, selectedModules } = selection;
   if (isDryRun) printSourcePullPlan(sources, prefix);
   const { shas: knownShas, outcomes } = await reindexSourcesIfNeeded(sources, state, isDryRun);
+  const unavailableSources = new Set(outcomes.filter((outcome) => outcome.checkoutId).map((outcome) => outcome.source));
+  const unavailablePaths = sources
+    .filter((source) => source.type !== "local" && unavailableSources.has(source.url))
+    .map(getSourceCacheDir);
   const checkouts = await pullReadCheckouts(state, outcomes, {
+    unavailablePaths,
     dryRun: isDryRun,
     includeMcpRuntimes: selectedModules.has("mcp"),
   });
@@ -491,17 +512,32 @@ async function refreshSourceBytesAndReceipts(
     printLockResults(sources, knownShas);
   }
 
-  return skipped;
+  const checkoutIds = [...new Set(outcomes.flatMap((outcome) => (outcome.checkoutId ? [outcome.checkoutId] : [])))];
+  return { skipped, checkoutIds };
 }
 
-function printUpdateCompletion(prefix: string, externalUpdaterWithheld: boolean, skipped: boolean): void {
-  console.log(
-    chalk.bold(
-      process.exitCode
-        ? "\nUpdate finished with refresh errors; review source outcomes above.\n"
-        : skipped
-          ? "\nUpdate finished with skipped sources or runtimes; review the reasons above.\n"
-          : `\n${prefix}✓ ${externalUpdaterWithheld ? "Managed updates complete; external skills updater withheld" : "Update complete"}.\n`,
-    ),
-  );
+function printUpdateCompletion(
+  prefix: string,
+  externalUpdaterWithheld: boolean,
+  synced: boolean,
+  { skipped, checkoutIds }: { skipped: number; checkoutIds: string[] },
+): void {
+  if (!synced) {
+    console.log(chalk.bold.yellow("\n⚠ Update finished with sync errors — run `agentbrew status` for details.\n"));
+  } else {
+    console.log(
+      chalk.bold(
+        process.exitCode
+          ? "\nUpdate finished with refresh errors; review source outcomes above.\n"
+          : skipped
+            ? "\nUpdate finished with skipped sources or runtimes; review the reasons above.\n"
+            : `\n${prefix}✓ ${externalUpdaterWithheld ? "Managed updates complete; external skills updater withheld" : "Update complete"}.\n`,
+      ),
+    );
+  }
+  if (checkoutIds.length) {
+    console.log(
+      `Skipped source checkout IDs: ${checkoutIds.join(", ")}. For agentbrew catalog release-stale recovery steps, see ${SOURCE_LEASE_RECOVERY_URL}`,
+    );
+  }
 }

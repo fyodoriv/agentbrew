@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -80,6 +80,31 @@ function run(f: { home: string; state: string; out: string }) {
 }
 
 describe("run-goal export-goals.py", () => {
+  it("keeps the private pattern off the grep command line", () => {
+    const g = fixture();
+    const bin = join(g.home, "bin");
+    const log = join(g.home, "grep-args");
+    mkdirSync(bin);
+    const realGrep = spawnSync("sh", ["-c", "command -v grep"], { encoding: "utf-8" }).stdout.trim();
+    const shim = `#!/bin/sh\nprintf "%s\\n" "$@" >>"$GREP_ARGS"\nexec ${realGrep} "$@"\n`;
+    writeFileSync(join(bin, "grep"), shim);
+    chmodSync(join(bin, "grep"), 0o755);
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      HOME: g.home,
+      PATH: `${bin}:${process.env.PATH}`,
+      GREP_ARGS: log,
+    };
+    delete env.RUN_GOAL_STATE_DIR;
+
+    const result = spawnSync("python3", ["-I", exporter, "--out", g.out], { env, encoding: "utf-8" });
+
+    expect(result.status, result.stderr).toBe(0);
+    const args = readFileSync(log, "utf-8");
+    expect(args).toContain("/dev/fd/");
+    expect(args).not.toContain("acme");
+  });
+
   const f = fixture();
   const r = run(f);
   const goals = JSON.parse(readFileSync(join(f.out, "goals.json"), "utf-8"));
@@ -178,7 +203,7 @@ describe("run-goal export-goals.py", () => {
       "bash",
       [
         "-c",
-        'source "$1" >/dev/null 2>&1; grep -icE -- "$OSS_READINESS_INTERNAL_PATTERN" "$2" "$3"',
+        `source "$1" >/dev/null 2>&1; grep -icE -f <(printf '%s\\n' "$OSS_READINESS_INTERNAL_PATTERN") "$2" "$3"`,
         "_",
         env,
         join(f.out, "goals.json"),

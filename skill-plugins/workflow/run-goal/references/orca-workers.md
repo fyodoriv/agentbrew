@@ -3,9 +3,9 @@
 Read this when a goal or a task runs inside Orca, a multi-agent IDE. Orca
 workers are agents in their own worktrees that report back to you.
 
-Contents: Pick the route first · Goals on the Orca route · Start recipes ·
-Fan-out lessons · Disagreement · Quota limits · Liveness, restarts, and
-other repos · Tasks (grind, watch-issues)
+Contents: Pick the route first · Goals on the Orca route · Worker models · Start recipes ·
+Fan-out lessons · Disagreement · Quota limits · Ledger · Finished worktrees ·
+Liveness, restarts, and other repos · Tasks (grind, watch-issues)
 
 ## Pick the route first
 
@@ -68,15 +68,57 @@ fi
   Codex writes and a Claude worker reviews. The writer never reviews its
   own work.
 
+## Worker models
+
+Planners plan, review and merge. Implementers write code. Both pairs of model
+and effort come from `agentbrew config`. Never write a model id in a brief or a
+script: run this block before the first start. It is the one copy of the
+lookup; other skills link here.
+
+```sh
+# orca-models: model_defaults=<quota-sprint source>/scripts/model-defaults.json, for missing keys only
+unset plannerModel plannerEffort implementerModel implementerEffort implementerAgents
+keys='["plannerModel","plannerEffort","implementerModel","implementerEffort","implementerAgents"]'
+models="$(agentbrew config --json 2>/dev/null | jq -c --argjson k "$keys" \
+  '[.settings[] | select(.key as $key | $k | index($key)) | {(.key): .value}] | add // {}' 2>/dev/null)"
+[ -n "$models" ] || models='{}'
+if ! printf '%s' "$models" | jq -e --argjson k "$keys" '$k - keys == []' >/dev/null; then
+  if [ -r "${model_defaults:-}" ]; then
+    models="$(jq -c --argjson set "$models" '. + $set' "$model_defaults")"
+    echo "agentbrew config is missing or too old: using the default worker models"
+  else
+    echo "agentbrew config is missing or too old and there is no fallback file: start no worker"
+  fi
+fi
+eval "$(printf '%s' "$models" | jq -r 'to_entries[] | "\(.key)=\(.value | @sh)"')"
+```
+
+`agentbrew config` needs no other file. With no value and no fallback file,
+the recipes below stop before a start, so no worker gets an empty or a wrong
+model.
+
+`$implementerAgents` names the agents that write, in order. The model and
+effort apply to `claude` only. For `kimi` or `codex`, drop `--model` and
+`--effort`: each keeps the model from its own config. Goal judges are not
+workers: they stay on cheap model families
+([goal judges](goal-judges.md)).
+
 ## Start recipes
 
 Write each brief to a file outside every worktree a worker may remove.
 A writer brief holds the task, the base commit, and the delivery rules.
+It also says: start a test server on a free port, never on the app's own
+port, and stop it before you report. One worker's server held the owner's
+app port with made-up data for 5 hours.
+Every recipe with a model or effort needs the `orca-models` block
+([Worker models](#worker-models)) in the same shell first. Without it, the
+recipe stops with `no worker model`.
 
 ```sh
-# orca-start-writer
+# orca-start-writer (run orca-models first)
 "$orca" orchestration worker-start --environment local --worktree new-child \
-  --agent codex --spec-file "$brief" --json
+  --agent claude --model "${implementerModel:?no worker model}" --effort "${implementerEffort:?no worker effort}" \
+  --spec-file "$brief" --json
 ```
 
 The reviewer reads the writer's worktree and does not edit it. Its brief
@@ -87,11 +129,29 @@ to diff (`git diff <base>..<head>`).
 # orca-start-reviewer
 "$orca" orchestration worker-start --environment local \
   --worktree "path:$writer_worktree" \
-  --agent claude --spec-file "$review_brief" --json
+  --agent codex --spec-file "$review_brief" --json
 ```
 
-Swap `codex` and `claude` when Claude writes. Use the `orchestration`
-skill's placement rules for folders and other repos.
+A planning worker, or a Claude reviewer of another agent's code, takes the
+planner pair:
+
+```sh
+# orca-start-planner (run orca-models first)
+"$orca" orchestration worker-start --environment local --worktree new-child \
+  --agent claude --model "${plannerModel:?no worker model}" --effort "${plannerEffort:?no worker effort}" \
+  --spec-file "$plan_brief" --json
+```
+
+An implementer in a worktree of its own, outside a Run:
+
+```sh
+# orca-create-implementer (run orca-models first)
+"$orca" worktree create --name "$worker_name" --agent claude \
+  --model "${implementerModel:?no worker model}" --effort "${implementerEffort:?no worker effort}" \
+  --prompt "$(cat "$brief")" --json
+```
+
+Use the `orchestration` skill's placement rules for folders and other repos.
 
 ## Fan-out lessons
 
@@ -123,7 +183,8 @@ cannot decide, and give both positions.
 
 When an agent reports a usage limit:
 
-1. Stop dispatch to the limited agent.
+1. Stop dispatch to the limited agent. Log it: `python3 <run-goal source>/scripts/orca-ledger.py
+   quota --agent <codex|claude> [--reset-at <ISO time from its message>]`.
 2. List its accounts: `"$orca" account list --agent <codex|claude> --json`.
 3. Each affected review gets exactly one live reviewer. Before you start a
    replacement, confirm with `worker-show` that the limited worker has
@@ -139,7 +200,90 @@ When an agent reports a usage limit:
      exception. The writer never reviews itself.
    - **No independent reviewer left:** park the review gate; do not merge.
 4. Without a second account, park the limited agent's writing work with the
-   reset time from the agent's own message, and schedule its resume.
+   reset time from the agent's own message, and schedule its resume. Log
+   each parked task with `orca-ledger.py park --task <id> --agent <agent>
+   [--reset-at <ISO time>]`, and each restart with `orca-ledger.py resume
+   --task <id>`. While parked, the other agent and local models keep the
+   unblocked work moving.
+
+## Ledger
+
+The Orca route records three numbers in a local file,
+`~/.local/state/agentbrew/orca-goals.jsonl`. It holds ids, agents, routes,
+and counts, never goal text, and it never leaves the machine. Use
+`scripts/orca-ledger.py`:
+
+- At the end of every goal, on either route:
+  `orca-ledger.py goal --goal <short id> --route <orca|native> --duration-s N`.
+- At wrap-up, count the goal's worktrees that nothing removed and no open PR
+  or dirty tree keeps: `orca-ledger.py orphans --goal <short id> --count N`.
+- `orca-ledger.py summary [--days 14]` prints the median goal time per
+  route, the change in percent, orphaned worktrees, quota hits per agent,
+  and the share of parked tasks that resumed.
+
+## Finished worktrees
+
+The coordinator removes finished worktrees itself. It never asks the owner to
+close workspaces or agent sessions. One Mac held 200 worktrees and 221 finished
+sessions, and 139 of those worktrees held nothing unique: 114 showed as
+changed only because npm had rewritten `package-lock.json`.
+
+- **Run the script on every pass and at goal end.** Preview first, then remove:
+  `bash <run-goal source>/scripts/orca-worktree-gc.sh --repo <repo> [--repo <repo> ...]`
+  and again with `--go`. Pass every repo the goal touched. Run it outside the
+  agent sandbox, because the Orca CLI cannot be reached inside it.
+- **What it removes:** a worktree that is not a main worktree, has no working
+  or waiting agent, has no rebase, merge or cherry-pick in progress, sits on a
+  branch (a detached HEAD stays), has every commit on origin (or equal to a PR
+  head), and has neither its branch nor its HEAD in an open PR. Its only
+  changes are the root `package-lock.json` (status ` M`, so the lockfile edit is
+  discarded) and rebuildable ignored files (`node_modules` at any depth; `dist`, `build`, caches at the repo top level). Any
+  other ignored file, such as `.env.local`, keeps it. With no PR at all it must
+  also be idle for 48 hours (`--idle-hours`). Just before each removal it reads
+  the agent list again and repeats every check.
+- **Trim build output from retained workers.** Under the Orca workspace root,
+  GC trims ignored, untracked `node_modules`, `.venv` and `target` directories
+  from worktrees with worker names. It uses the installed `wrap-up` skill's
+  trimmer and keeps the worktree, commits, and edits.
+  Only workers are eligible for this trim. The whole-worktree removal rules
+  above still apply to owner workspaces.
+  GC skips the trim during a Git operation, while an agent is working or
+  waiting, or when an agent or the top folder changed in the past three hours.
+  A build or test process, a process younger than three hours, or a heavy-run
+  check in the worktree also prevents trimming.
+  If heavy-run is absent, GC treats the queue as empty.
+  When Orca reports an idle or finished agent, old parked agents and
+  interactive shells do not prevent trimming. A resumed worker runs the repo
+  setup again to restore its build output.
+- **Cache maintenance.** A `--go` pass also runs `uv cache prune` at most once
+  per day when uv is installed. If uv cannot take its cache lock, the next pass
+  retries. See [uv cache safety](https://docs.astral.sh/uv/concepts/cache/#cache-safety).
+- **It fails closed.** When the agent list is unreadable, empty or truncated, a
+  process list or heavy-run queue is unreadable, a PR list is unreadable, the
+  open PR list is cut, origin cannot be fetched, or an agent points at a
+  worktree it cannot map, it removes nothing for that scope and exits 3.
+  Report that line. Do not remove by hand to get around it. A cut list of all
+  PRs (more than 1000) only warns and keeps any worktree with no PR found.
+- **Leftover processes:** `orca worktree rm` can leave a worker's agent and
+  helpers running. The same script ends each pass with
+  `scripts/stop-leftover-processes.sh`, which lists them in a dry run and stops
+  them with `--go`. It stops only your own processes whose working folder is in
+  a deleted `~/orca/workspaces/<repo>/<name>` folder, where `<name>` starts with
+  `sprint-`, `finish-`, `fin<N>-`, `audit-` or `review-`, and Orca lists no
+  session for it. It sends TERM, never KILL, and prints a count. An unreadable
+  agent list stops nothing. Run it alone for only this step; `--root` and
+  `--pattern` change the folder and the names. If it ever stops a live session,
+  run it without `--go` and report it.
+- **Never ask the owner to close workspaces or sessions.** When load is high,
+  list the top CPU processes (`ps -Ao pcpu,pid,command -r | head`), name the
+  real cause (usually running builds and tests), and report what you did.
+  Closing finished sessions did not lower the load in the 2026-12-21 check.
+- **A worker restores generated lockfile changes before it reports done:**
+  `git checkout -- package-lock.json` when it did not mean to change it.
+- Its log is `~/.local/state/agentbrew/orca-worktree-gc.log`. Each `trim` row
+  records the worktree and the estimated KiB it reclaimed. The goal check:
+  `bash <run-goal source>/scripts/orca-worktree-gc.sh --repo <repo> | grep -c '^would rm'`
+  prints 5 or fewer after a pass.
 
 ## Liveness, restarts, and other repos
 

@@ -57,15 +57,24 @@ contract_text() {
       print "(1 line removed by the prompt builder)"; next }
     { print }' "$1"
 }
+if [ "$#" -eq 0 ]; then
+  printf '%s\n' 'Usage: bash goal-judge-prompt.sh <contract path> <judge id> [judge dir]' >&2
+  exit 2
+fi
 if [ "${1:-}" = "--contract-text" ]; then contract_text "${2:-}"; exit 0; fi
 
 LIB="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CONTRACT="${1:-}"
 ID="${2:-}"
 JUDGE_DIR="${3:-${RUN_GOAL_JUDGE_DIR:-$HOME/.config/agentbrew/goal-judges}}"
+# The bar, as goal-judges-before-stop reads it: the "Path to" heading follows it.
+MIN="${RUN_GOAL_JUDGE_MIN:-8}"
+case "$MIN" in "" | *[!0-9.]*) MIN=8 ;; esac
 
 if [ ! -f "$CONTRACT" ]; then
-  printf '%s\n' 'goal-judge-prompt: create the contract with /goal. Pass the session contract path shown in its context or the Stop message. See the judge guide in the run-goal skill.' >&2
+  state_dir="${RUN_GOAL_STATE_DIR:-$HOME/.cache/agentbrew/run-goal}"
+  state_dir="${state_dir%/}"
+  printf '%s\n' "goal-judge-prompt: no contract file at '$CONTRACT'; create the contract with /goal in Claude Code: it writes $state_dir/<session id>.contract.md and names that path in its context and every Stop message (list recent ones with: ls -t $state_dir/*.contract.md). Outside Claude Code, write the contract from run-goal references/goal-contract.md. Pass that contract path as the first argument; guide: run-goal references/goal-judges.md." >&2
   exit 2
 fi
 
@@ -73,9 +82,27 @@ fi
 # A wrong token only yields a prompt the hook will not match.
 TOKEN="${GOAL_STATE_TOKEN:-}"
 [ -n "$TOKEN" ] || TOKEN="$(bash "$LIB/goal-state.sh" "$CONTRACT" "$JUDGE_DIR")" || exit 2
-JUDGES="$(sed -nE 's/^[-*_ ]*Judges:[*_ ]*(.*)$/\1/p' "$CONTRACT" | head -1 | tr ',' '\n' |
-  sed -E 's/^[[:space:]`]+//; s/[[:space:]`]+$//' | tr '[:upper:]' '[:lower:]')"
-grep -qxF -- "$ID" <<<"$JUDGES" ||
+# One awk pass reads the Judges: and Judged paths: lines (issue #1410: a
+# process per step made every Stop slow). It prints the judge ids in lower
+# case (empty items kept, so each judge keeps its place on the line), a \036
+# line, then each judged path with ~ expanded as "- <path>".
+LISTS="$(awk -v home="$HOME" '
+  function items(v, paths,  n, a, i, x, out) { n = split(v, a, ","); out = ""
+    for (i = 1; i <= n; i++) { x = a[i]; sub(/^[[:space:]`]+/, "", x); sub(/[[:space:]`]+$/, "", x)
+      if (!paths) x = tolower(x)
+      else if (x == "") continue
+      else { if (substr(x, 1, 1) == "~") x = home substr(x, 2); x = "- " x }
+      out = out x "\n" }
+    return out }
+  !jd && match($0, /^[-*_ ]*Judges:[*_ ]*/) { j = items(substr($0, RLENGTH + 1), 0); jd = 1 }
+  !pd && match($0, /^[-*_ ]*Judged paths:[*_ ]*/) { p = items(substr($0, RLENGTH + 1), 1); pd = 1 }
+  END { printf "%s\036\n%s", j, p }' "$CONTRACT")"
+JUDGES="${LISTS%%$'\036'*}"
+while [ "${JUDGES%$'\n'}" != "$JUDGES" ]; do JUDGES="${JUDGES%$'\n'}"; done
+POS=""
+n=0
+while IFS= read -r l; do n=$((n + 1)); [ "$l" = "$ID" ] && { POS="$n"; break; }; done <<<"$JUDGES"
+[ -n "$POS" ] ||
   { echo "goal-judge-prompt: '$ID' is not on the contract's Judges: line" >&2; exit 2; }
 
 FILE="$JUDGE_DIR/$ID.md"
@@ -88,7 +115,7 @@ CONTRACT_SHA="${GOAL_CONTRACT_SHA:-}"
 [ -n "$CONTRACT_SHA" ] || CONTRACT_SHA="$(bash "$LIB/goal-state.sh" --file-sha "$CONTRACT")" || exit 2
 OWNER_FILE="${CONTRACT%.contract.md}.owner.md"
 OWNER_TEXT="(no owner file; judge against the contract only)"
-[ "$OWNER_FILE" != "$CONTRACT" ] && [ -f "$OWNER_FILE" ] && OWNER_TEXT="$(cat "$OWNER_FILE")"
+[ "$OWNER_FILE" != "$CONTRACT" ] && [ -f "$OWNER_FILE" ] && OWNER_TEXT="$(<"$OWNER_FILE")"
 # A review role per judge, from the session id and the judge's place on the
 # Judges: line, so the three angles differ, the runner cannot pick them, and a
 # judge keeps one role for every round of the goal (re-judges compare like
@@ -96,27 +123,34 @@ OWNER_TEXT="(no owner file; judge against the contract only)"
 ROLES=("Refuter: assume the work is wrong; try to break each claim by running it, and score only what survives."
   "Spec auditor: check each owner word and each done-when criterion against the work, one by one, and score the gaps."
   "First-time user: follow the docs as a newcomer would, run each step, and score every step that fails or confuses.")
-POS="$(grep -nxF -- "$ID" <<<"$JUDGES" | head -1 | cut -d: -f1)"
-OFF="$(basename "$CONTRACT" .contract.md | cksum | cut -d' ' -f1)"
+NAME="${CONTRACT##*/}"
+[ "$NAME" = .contract.md ] || NAME="${NAME%.contract.md}"
+read -r OFF _ <<<"$(printf '%s\n' "$NAME" | cksum)"
 ROLE="${ROLES[$(((POS + OFF) % 3))]}"
-PATHS="$(sed -nE 's/^[-*_ ]*Judged paths:[*_ ]*(.*)$/\1/p' "$CONTRACT" | head -1 | tr ',' '\n' |
-  sed -E 's/^[[:space:]`]+//; s/[[:space:]`]+$//' | sed '/^$/d' | sed "s|^~|$HOME|; s/^/- /")"
-# The judged paths are fixed when the goal starts: the first prompt after the
-# /goal hook writes the owner file saves them next to it (goal-scoped state
-# file), and later prompts read that file, so a contract edited mid-goal
-# cannot narrow what is judged. With no owner file, the contract line is used.
+PATHS="${LISTS#*$'\036'}"
+PATHS="${PATHS#$'\n'}"
+# The judged paths can grow but never shrink during a goal: the first prompt
+# after the /goal hook writes the owner file saves them next to it
+# (goal-scoped state file). Each later prompt re-reads the contract line and
+# appends its new paths to that file, so evidence added between rounds
+# reaches the judges, while a path removed from the contract stays judged.
+# goal-state.sh and goal-overseer-prompt.sh build the same list. With no
+# owner file, the contract line is used.
 PATHS_FILE="${CONTRACT%.contract.md}.paths"
 if [ "$OWNER_FILE" != "$CONTRACT" ] && [ -f "$OWNER_FILE" ]; then
-  if [ -n "$PATHS" ] && { [ ! -f "$PATHS_FILE" ] || [ "$OWNER_FILE" -nt "$PATHS_FILE" ]; }; then
-    printf '%s\n' "$PATHS" >"$PATHS_FILE" 2>/dev/null || true
-  fi
+  contract_paths="$PATHS"
   if [ -s "$PATHS_FILE" ] && [ ! "$OWNER_FILE" -nt "$PATHS_FILE" ]; then
-    frozen_paths="$(cat "$PATHS_FILE")"
-    if [ "$PATHS" != "$frozen_paths" ]; then
+    PATHS="$(printf '%s\n%s\n' "$(<"$PATHS_FILE")" "$PATHS" | awk 'NF && !seen[$0]++')"
+    if [ "$PATHS" != "$contract_paths" ]; then
       printf 'goal-judge-prompt: using frozen judged paths from %s\n' "$PATHS_FILE" >&2
     fi
-    PATHS="$frozen_paths"
   fi
+  if [ ! -s "$PATHS_FILE" ]; then
+    sed 's/^- //' <<<"$PATHS" | perl "$LIB/goal-bash-scope.pl" prompt "${CONTRACT%.contract.md}.gitbase" 2>/dev/null || true
+  fi
+  saved=""
+  [ ! -f "$PATHS_FILE" ] || { saved="$(<"$PATHS_FILE")"; } 2>/dev/null
+  [ -z "$PATHS" ] || [ "$PATHS" = "$saved" ] || printf '%s\n' "$PATHS" >"$PATHS_FILE" 2>/dev/null || true
 fi
 
 cat <<EOF
@@ -149,7 +183,7 @@ Rules:
 - Label each reproduced defect Blocker or Follow-up. A blocker breaks a done-when criterion or the owner request; a defect that only misses your field's standard is a follow-up. A rule the owner set is never a blocker: that includes the pass rule, where one of three or more judges may sit one point under the bar. Give each blocker a severity: high when it lets a false result pass, loses a verdict, traps the agent with no exit, or leaves a done-when criterion unmet; low otherwise. Only a high-severity blocker caps a rubric line; list low blockers and follow-ups apart, as tasks to file. Every fix you list, at any score, names its severity (high or low, or follow-up) and a runnable check: a command and the output it must show.
 - A check you could not finish within your budget is unverified, not a deduction: name it and what would settle it.
 - Report the score per rubric line, the blockers worst first, the follow-ups, then the top three fixes, most valuable first.
-- When your score is under 8, end the report (before the verdict block) with a section headed "Path to 8:". List every fix that would raise your score to at least 8, numbered, each with the check that proves it: a command and the output it must show. This is a promise to the runner, so it must not be a guess: if every item is fixed, its check shows it, and nothing you already passed regresses, you score at least 8 next round. Next round, add a new deduction only for a regression or for code that changed since, and say which.
+- When your score is under $MIN, end the report (before the verdict block) with a section headed "Path to $MIN:". List every fix that would raise your score to at least $MIN, numbered, each with the check that proves it: a command and the output it must show. This is a promise to the runner, so it must not be a guess: if every item is fixed, its check shows it, and nothing you already passed regresses, you score at least $MIN next round. Next round, add a new deduction only for a regression or for code that changed since, and say which.
 - Budget: finish within 10 minutes and about 20 tool calls; send your report by minute 8. Time limits are hard: run every command as \`timeout 120 <command>\`, never start background jobs, monitors, or sleeps, and never wait for one. A check that needs longer is unverified: name it and the command that would settle it.
 - Do not re-run a long test suite. Use the runner's recorded result in the judged paths (command, exit code, last lines); spot-check it with the narrowest test that shows the defect.
 - An overseer agent reviews your report after you: report only defects you reproduced, in scope of the owner request and the contract.

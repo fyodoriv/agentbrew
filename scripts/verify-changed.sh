@@ -5,6 +5,8 @@
 # - A code diff (src/, scripts/, real-e2e/, templates/) also runs the
 #   typecheck and Biome when source files changed, and `vitest related` on the
 #   changed source files, instead of the whole suite.
+# - A diff that touches src/**/*.test.ts also runs the inline Vitest timeout
+#   check (scripts/check-vitest-timeouts.mjs) against the base ref.
 # - A change to the build or test setup (package files, tsconfig, vitest or
 #   Biome config) runs the full `npm run verify`.
 #
@@ -56,13 +58,6 @@ step() {
   "$@"
 }
 
-check_changed_task_predictions() {
-  local baseline
-  baseline="$(git show "$base:TASKS.md")"
-  node skill-plugins/workflow/pre-register/scripts/check-preregistration.mjs \
-    TASKS.md --baseline <(printf '%s\n' "$baseline")
-}
-
 # Files that every test or build depends on: only the full gate covers them.
 full_gate_paths='^(package\.json|package-lock\.json|\.npmrc|\.node-version|tsconfig[^/]*\.json|tsup\.config\.ts|vitest[^/]*\.ts|biome\.json|knip\.json)$'
 full="$(grep -E "$full_gate_paths" <<<"$changed" || true)"
@@ -70,7 +65,7 @@ if [[ -n "$full" ]]; then
   echo "verify:changed: these files need the full gate:"
   sed 's/^/  /' <<<"$full"
   if has '^TASKS\.md$'; then
-    step check_changed_task_predictions
+    step bash scripts/check-task-predictions.sh "$base"
   fi
   [[ "$dry_run" == 1 ]] && exit 0
   exec npm run verify
@@ -184,13 +179,17 @@ step git diff --check "$base"
 if [[ -e TASKS.md ]]; then
   step npx --yes @tasks-md/lint@0.10.2 --require-prereg TASKS.md
   if has '^TASKS\.md$'; then
-    step check_changed_task_predictions
+    step bash scripts/check-task-predictions.sh "$base"
   fi
 fi
 step node scripts/lint-tasks-stability.mjs TASKS.md
 step node scripts/check-rule-8-pattern-conformance.mjs
 step node scripts/check-rule-16-defaults.mjs
 step bash scripts/lint-repo-artifacts.sh
+# The full gate rejects a new inline Vitest timeout in its first minutes.
+if has '^src/.*\.test\.ts$'; then
+  step node scripts/check-vitest-timeouts.mjs "$base_ref"
+fi
 
 # Typecheck and Biome only when source files changed (tsc covers deletions).
 if has '^(src|scripts|real-e2e)/.*\.(ts|tsx|mts|cts)$'; then
@@ -210,7 +209,8 @@ if has '^hooks/'; then
     # Keep single-hook test decisions out of the real decision log.
     if [[ "$dry_run" == 0 ]]; then
       HOOK_DECISIONS_LOG="$(mktemp "${TMPDIR:-/tmp}/hook-decisions.XXXXXX")"
-      export HOOK_DECISIONS_LOG
+      # /dev/null: a local report-only week must not turn a test block into a pass.
+      export HOOK_DECISIONS_LOG HOOK_REPORT_ONLY_FILE=/dev/null
     fi
     while IFS= read -r id; do
       [[ -f "hooks/checks/$id.test.sh" ]] && step bash "hooks/checks/$id.test.sh"
@@ -250,10 +250,19 @@ fi
 if [[ -f "$HOME/.config/oss-readiness/oss-readiness.env" ]]; then
   # shellcheck disable=SC1091
   source "$HOME/.config/oss-readiness/oss-readiness.env"
-  leaks="$(git diff "$base" | grep -icE -- "$OSS_READINESS_INTERNAL_PATTERN" || true)"
   echo ""
+  # Read the diff first: a failed `git diff` in a pipe would count as zero matches.
+  diff="$(git diff "$base")" || {
+    echo "▶ leak check: could not run, git diff failed"
+    exit 1
+  }
+  # The pattern goes through a pipe: a process list shows arguments.
+  leaks="$(grep -icE -f <(printf '%s\n' "$OSS_READINESS_INTERNAL_PATTERN") <<<"$diff" || true)"
   echo "▶ leak check: $leaks match(es)"
   [[ "$leaks" == "0" ]] || exit 1
+else
+  echo ""
+  echo "▶ leak check: skipped, no local pattern file"
 fi
 
 verdict

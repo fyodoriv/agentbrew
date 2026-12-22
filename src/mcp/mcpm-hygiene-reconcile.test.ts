@@ -69,12 +69,28 @@ describe("reconcileIntersectionClientEntries", () => {
       [claudeCodeDefinition(home)],
       ["claude-code"],
       [tasksMcp, context7, memory],
+      { prune: true },
     );
 
     expect([...unreachable]).toEqual(["tasks-mcp"]);
     const written = JSON.parse(readFileSync(claudeJson, "utf-8"));
     expect(Object.keys(written.mcpServers).sort()).toEqual(["context7", "mcpm_memory"]);
     expect(written.theme).toBe("dark");
+  });
+
+  it("keeps a stale bare entry when prune is off, and the server stays reachable", () => {
+    const claudeJson = join(home, ".claude.json");
+    const original = JSON.stringify({
+      mcpServers: { "tasks-mcp": { command: "npx", args: ["-y", "tasks-mcp@0.5.0"] } },
+    });
+    writeFileSync(claudeJson, original);
+
+    const unreachable = reconcileIntersectionClientEntries([claudeCodeDefinition(home)], ["claude-code"], [tasksMcp], {
+      prune: false,
+    });
+
+    expect(unreachable.size).toBe(0);
+    expect(readFileSync(claudeJson, "utf-8")).toBe(original);
   });
 
   it("sweeps redundant mcpm wrappers with caller-supplied agent definitions", () => {
@@ -84,7 +100,11 @@ describe("reconcileIntersectionClientEntries", () => {
       JSON.stringify({ mcpServers: { playwright: { command: "npx" }, mcpm_playwright: { command: "mcpm" } } }),
     );
 
-    const results = sweepMcpmHygiene({ agentDefinitions: [claudeCodeDefinition(home)] });
+    const results = sweepMcpmHygiene({
+      agentDefinitions: [claudeCodeDefinition(home)],
+      prune: true,
+      managedNames: new Set(["playwright"]),
+    });
 
     expect(results.map((result) => result.removedKeys)).toEqual([["mcpm_playwright"]]);
     expect(Object.keys(JSON.parse(readFileSync(claudeJson, "utf-8")).mcpServers)).toEqual(["playwright"]);
@@ -99,6 +119,8 @@ describe("reconcileIntersectionClientEntries", () => {
 
     const results = sweepMcpmHygiene({
       agentDefinitions: [claudeCodeDefinition(home)],
+      prune: true,
+      managedNames: new Set(["example-remote"]),
       brokenRegistryServers: ["ask-human", "jira-mcp", "example-remote"],
     });
 
@@ -111,7 +133,9 @@ describe("reconcileIntersectionClientEntries", () => {
     const original = JSON.stringify({ mcpServers: { "tasks-mcp": { command: "npx", args: ["old"] } } });
     writeFileSync(claudeJson, original);
 
-    expect(reconcileIntersectionClientEntries([claudeCodeDefinition(home)], ["opencode"], [tasksMcp]).size).toBe(0);
+    expect(
+      reconcileIntersectionClientEntries([claudeCodeDefinition(home)], ["opencode"], [tasksMcp], { prune: true }).size,
+    ).toBe(0);
     expect(readFileSync(claudeJson, "utf-8")).toBe(original);
   });
 });

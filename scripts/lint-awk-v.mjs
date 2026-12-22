@@ -4,22 +4,41 @@
 // a line break written in the value, an inline command substitution, an array,
 // or a variable that the same file fills with a list.
 
+// The closer that the character at `i` opens, or undefined.
+function opens(text, i, top) {
+  const c = text[i];
+  if (c === "$" && text[i + 1] === "(") return ")";
+  if (c === "$" && text[i + 1] === "{") return "}";
+  if (c === '"' || (c === "'" && top !== '"')) return c;
+  return c === "(" && top === ")" ? ")" : undefined;
+}
+
+// Reads the character at `i`, keeps the stack of open quotes and brackets, and
+// returns the last index it used, or -1 where the word ends.
+function step(text, i, open) {
+  const c = text[i];
+  const top = open.at(-1);
+  if (c === "\\" && top !== "'") return i + 1;
+  if (c === top) open.pop();
+  else if (top !== "'") {
+    const closer = opens(text, i, top);
+    if (closer) {
+      open.push(closer);
+      return c === "$" ? i + 1 : i;
+    }
+    if (!top && /[\s;|&<>)]/.test(c)) return -1;
+  }
+  return i;
+}
+
 // One shell word from `start`, with quotes and nested $( ) kept whole.
 function word(text, start) {
   const open = [];
   let i = start;
-  for (; i < text.length; i += 1) {
-    const c = text[i];
-    const top = open.at(-1);
-    if (c === "\\" && top !== "'") i += 1;
-    else if (top === "'") {
-      if (c === "'") open.pop();
-    } else if (c === "$" && (text[i + 1] === "(" || text[i + 1] === "{")) {
-      open.push(text[i + 1] === "(" ? ")" : "}");
-      i += 1;
-    } else if (c === top) open.pop();
-    else if (c === '"' || (c === "'" && top !== '"') || (c === "(" && top === ")")) open.push(c === "(" ? ")" : c);
-    else if (open.length === 0 && /[\s;|&<>)]/.test(c)) break;
+  while (i < text.length) {
+    const used = step(text, i, open);
+    if (used < 0) break;
+    i = used + 1;
   }
   return text.slice(start, i);
 }

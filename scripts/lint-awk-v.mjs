@@ -120,17 +120,41 @@ function flagValue(text, match) {
   return quote + quoted.slice(quoted.indexOf("=") + 1);
 }
 
+// The simple command that the end of `line` belongs to: the text after the last
+// pipe or separator that is not in quotes, also inside $( ).
+function lastCommand(line) {
+  const open = [];
+  const outer = [];
+  let start = 0;
+  let i = 0;
+  while (i < line.length) {
+    const depth = open.length;
+    const code = depth === 0 || open.at(-1) === ")";
+    const used = step(line, i, open);
+    if (open.length > depth && open.at(-1) === ")") {
+      outer.push(start);
+      start = used + 1;
+    } else if (open.length < depth && line[i] === ")") start = outer.pop();
+    else if (code && /[|;&]/.test(line[i])) start = i + 1;
+    i = used < 0 ? i + 1 : used + 1;
+  }
+  return line.slice(start);
+}
+
 export function awkVFindings(source) {
   // Comment lines and line continuations go, but each line keeps its number.
-  const text = source.replace(/^[ \t]*#.*$/gm, "").replace(/\\\n/g, " \u0000");
+  const text = source
+    .replace(/\r/g, "")
+    .replace(/^[ \t]*#.*$/gm, "")
+    .replace(/\\\n/g, " \r");
   const lists = listVariables(text);
   const findings = [];
   for (const match of text.matchAll(/(?<=\s)-v\s*(["']?)([A-Za-z_]\w*)=/g)) {
     const before = text.slice(0, match.index);
     const command = before.slice(before.lastIndexOf("\n") + 1);
-    if (!/(^|[\s(|;&/])awk\s/.test(command)) continue;
+    if (!/(^|[\s(/])awk\s/.test(lastCommand(command))) continue;
     if (!breaksLine(flagValue(text, match), lists)) continue;
-    const line = before.split("\n").length + before.split("\u0000").length - 1;
+    const line = before.split("\n").length + before.split("\r").length - 1;
     findings.push(`${line}: awk -v ${match[2]}= can hold a line break; pass it through ENVIRON`);
   }
   return findings;

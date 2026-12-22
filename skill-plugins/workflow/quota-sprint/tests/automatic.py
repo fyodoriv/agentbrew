@@ -464,7 +464,10 @@ class Admission(unittest.TestCase):
         self.prior = {}
         self.active = 1
         self.work_error = None
-        self.models = ["claude-opus-5-5", "claude-sonnet-5-5"]
+        self.models = ["claude-opus-5-6", "claude-sonnet-5-6"]
+        self.config = {}
+        self.config_error = None
+        self.installed = True
         self.lifecycle_effect = None
 
     def check(self, dry=True):
@@ -485,7 +488,13 @@ class Admission(unittest.TestCase):
         }
         models = {"result": {"models": [{"id": i} for i in self.models]}}
 
+        rows = [{"key": k, "value": v} for k, v in self.config.items()]
+
         def fake(*args, **_):
+            if args[0] == "agentbrew":
+                if self.config_error:
+                    raise self.config_error
+                return json.dumps({"settings": rows})
             return json.dumps(models if "models" in args else agents)
         with (
             patch.object(pace, "STATE", self.root),
@@ -494,6 +503,7 @@ class Admission(unittest.TestCase):
             patch.object(pace, "jobs_per_push", return_value=0),
             patch.object(pace, "machine", return_value=self.system),
             patch.object(pace, "command", side_effect=fake),
+            patch.object(pace.shutil, "which", side_effect=lambda name: name if self.installed else None),
             patch.object(
                 pace,
                 "work",
@@ -776,55 +786,75 @@ class Admission(unittest.TestCase):
         self.conf["hosts"] = ["claude"]
         self.system["cost"] = {"claude": 10}
 
-    def test_claude_opus_when_behind_the_line(self):
-        self.claude(50)
-        self.assertIn("claude model=opus id=claude-opus-5-5 reason=behind", self.check())
+    def launched(self):
+        self.tasks = self.tasks[:1]
+        (self.root / "enabled").touch()
+        output = self.check(False)
+        return output, next((self.root / "runs").iterdir())
+
+    def test_claude_behind_pace_still_gets_the_implementer_model(self):
+        self.claude(10)
+        output, run = self.launched()
+        self.assertIn("claude model=claude-sonnet-5-6 effort=medium", output)
+        self.assertEqual((run / "model").read_text(), "claude-sonnet-5-6")
+        self.assertEqual((run / "effort").read_text(), "medium")
+
+    def test_claude_takes_the_configured_model_and_effort(self):
+        self.claude(10)
+        self.config = dict(implementerModel="claude-custom-1", implementerEffort="low")
+        self.models.append("claude-custom-1")
+        _, run = self.launched()
+        self.assertEqual((run / "model").read_text(), "claude-custom-1")
+        self.assertEqual((run / "effort").read_text(), "low")
+
+    def test_claude_start_beside_an_earlier_run_keeps_the_configured_pair(self):
+        # #2482 review: an earlier run's queue row overwrote the model settings.
+        self.claude(10)
+        self.config = dict(implementerModel="claude-custom-1", implementerEffort="low")
+        self.models.append("claude-custom-1")
+        old = self.due_run("sample@repo-999")
+        (old / "queue").write_text("sample/repo\trepo\t999\n")
+        (old / "reset").write_text(str(NOW + 3600))
+        (old / "host").write_text("claude")
         self.tasks = self.tasks[:1]
         (self.root / "enabled").touch()
         self.check(False)
-        run = next((self.root / "runs").iterdir())
-        self.assertEqual((run / "model").read_text(), "claude-opus-5-5")
+        new = self.root / "runs" / "sample@repo-1"
+        self.assertEqual((new / "model").read_text(), "claude-custom-1")
+        self.assertEqual((new / "effort").read_text(), "low")
 
-    def test_claude_sonnet_at_or_ahead_of_the_line(self):
-        self.claude(90)
-        self.assertIn("claude model=sonnet id=claude-sonnet-5-5 reason=ahead", self.check())
+    def test_missing_agentbrew_uses_the_defaults_and_says_so_once(self):
+        self.claude(10)
+        self.config_error = FileNotFoundError("agentbrew")
+        output, run = self.launched()
+        self.assertEqual(output.count("using the defaults"), 1)
+        self.assertEqual((run / "model").read_text(), "claude-sonnet-5-6")
 
-    def test_claude_model_choice(self):
-        weekly = dict(window="weekly", used=50, target=86)
-        fable = usage.window("claude", "Fable weekly", "fixture", 28, NOW + 57297, NOW)
-        ids = self.models
-        cases = (
-            ("behind", ids, [weekly], [fable], ("opus", "claude-opus-5-5", "behind")),
-            ("ahead", ids, [dict(weekly, used=90)], [], ("sonnet", "claude-sonnet-5-5", "ahead")),
-            ("equal", ids, [dict(weekly, used=86)], [], ("sonnet", "claude-sonnet-5-5", "ahead")),
-            ("unknown", ids, [dict(weekly, target=None)], [], ("sonnet", "claude-sonnet-5-5", "weekly-unknown")),
-            ("unlisted", ids[1:], [weekly], [], ("sonnet", "claude-sonnet-5-5", "opus-unlisted")),
-            ("fable bound", ids, [weekly], [dict(fable, used=90)], ("sonnet", "claude-sonnet-5-5", "model-limit")),
-            ("fable unknown", ids, [weekly], [dict(fable, reason="x")], ("sonnet", "claude-sonnet-5-5", "model-limit")),
-            ("none listed", [], [dict(weekly, used=90)], [], ("sonnet", None, "ahead")),
-        )
-        for name, listed, rows, special, expected in cases:
-            with self.subTest(name):
-                self.assertEqual(pace.choose_claude(listed, rows, special, NOW), expected)
+    def test_hosts_follow_implementer_agents_and_skip_unmetered_ones(self):
+        del self.conf["hosts"]
+        self.config = dict(implementerAgents="gemini,codex")
+        output = self.check()
+        self.assertIn("gemini skipped: quota-sprint has no usage reader for it", output)
+        self.assertIn("codex RSS=", output)
+        self.assertNotIn("claude ", output)
 
-    def test_codex_model_choice(self):
-        # Owner 2026-12-13: Codex workers use the newest listed astra model, not the CLI default.
-        cases = (
-            ("newest astra", ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra"], "gpt-6.3-astra"),
-            ("order ignored", ["gpt-6.2-astra", "gpt-6.10-astra", "gpt-6.3-astra"], "gpt-6.10-astra"),
-            ("whole version", ["gpt-6-astra", "gpt-6.1-sol"], "gpt-6-astra"),
-            ("no astra", ["gpt-6.2-sol"], None),
-            ("none listed", [], None),
-        )
-        for name, listed, expected in cases:
-            with self.subTest(name):
-                self.assertEqual(pace.choose_codex(listed), expected)
+    def test_host_that_is_not_installed_is_skipped(self):
+        self.installed = False
+        output = self.check()
+        self.assertEqual(output.count("codex skipped: not installed"), 1)
+        self.assertIn("workers=0", output)
+
+    def test_signed_out_host_is_skipped(self):
+        self.rows = [usage.window("codex", n, "fixture") for n in ("weekly", "5-hour")]
+        output = self.check()
+        self.assertEqual(output.count("codex skipped: not signed in"), 1)
+        self.assertIn("workers=0", output)
 
     def test_claude_without_a_listed_model_admits_nothing(self):
         self.claude(50)
         self.models = []
         output = self.check()
-        self.assertIn("claude model=sonnet id=unlisted reason=opus-unlisted", output)
+        self.assertIn("(not listed by Orca)", output)
         self.assertIn("binding=verified Claude model workers=0", output)
 
     def test_extra_billing(self):

@@ -1,34 +1,18 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { readOssReadinessEnv, requireOssPattern } from "./oss-readiness-env.js";
 import { listTrackedFiles } from "./tracked-files.js";
 
 const REPO_ROOT = resolve(import.meta.dirname, "..", "..");
 const BINARY_SNIFF_BYTES = 8000;
 
-function parseEnvValue(content: string, key: string): string | undefined {
-  for (const line of content.split("\n")) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith("#")) continue;
-    const prefix = `${key}=`;
-    if (!trimmed.startsWith(prefix)) continue;
-    const rawValue = trimmed.slice(prefix.length).trim();
-    if ((rawValue.startsWith("'") && rawValue.endsWith("'")) || (rawValue.startsWith('"') && rawValue.endsWith('"'))) {
-      return rawValue.slice(1, -1);
-    }
-    return rawValue;
-  }
-  return undefined;
-}
-
 function readEnvFile(path: string): string | undefined {
-  if (!existsSync(path)) return undefined;
-  const content = readFileSync(path, "utf-8");
-  const repo = parseEnvValue(content, "OSS_READINESS_REPO");
-  if (repo && repo !== "agentbrew") return undefined;
-  return parseEnvValue(content, "OSS_READINESS_INTERNAL_PATTERN");
+  const config = readOssReadinessEnv(path);
+  if (!config || (config.OSS_READINESS_REPO && config.OSS_READINESS_REPO !== "agentbrew")) return undefined;
+  return requireOssPattern(config, "OSS_READINESS_INTERNAL_PATTERN", path);
 }
 
 function findConfiguredPattern(): string | undefined {
@@ -139,6 +123,12 @@ describe("the configured private-pattern file", () => {
     const file = fixture(`# fixture comment\n${key}=""`);
     expect(() => readEnvFile(file)).toThrow(file);
   });
+
+  it("skips an absent file and a file for another repo", () => {
+    const other = fixture("export OSS_READINESS_REPO=example-repo\n");
+    expect(readEnvFile(other)).toBeUndefined();
+    expect(readEnvFile(`${other}.absent`)).toBeUndefined();
+  });
 });
 
 describe("joinSplitStringLiterals", () => {
@@ -166,7 +156,13 @@ describe("OSS-readiness: no configured private references", () => {
       return;
     }
 
-    const offenders = findOffenders(new RegExp(pattern, "i"));
+    let matcher: RegExp;
+    try {
+      matcher = new RegExp(pattern, "i");
+    } catch {
+      throw new Error("The configured private-reference pattern is not a valid regular expression.");
+    }
+    const offenders = findOffenders(matcher);
     if (offenders.length > 0) {
       throw new Error(
         [

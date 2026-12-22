@@ -558,6 +558,33 @@ describe("the private-email step of the OSS readiness workflow", () => {
     expect(result.status, result.stdout + result.stderr).toBe(status);
     expect(result.stdout).toContain(output);
   });
+
+  it.each([
+    { label: "rejects a configured file with no email pattern", content: "# fixture\n", diagnostic: "pattern" },
+    {
+      label: "blocks a match in an appended email pattern",
+      content:
+        'export OSS_READINESS_PRIVATE_EMAIL_PATTERN=fixture-only\nOSS_READINESS_PRIVATE_EMAIL_PATTERN="${OSS_READINESS_PRIVATE_EMAIL_PATTERN:-}|a@example"\n',
+      diagnostic: "Private emails",
+    },
+  ])("$label", ({ content, diagnostic }) => {
+    const cwd = repoWithChange("notes.txt");
+    const file = join(cwd, "fixture-pattern.env");
+    writeFileSync(file, content);
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      GITHUB_WORKSPACE: resolve(import.meta.dirname, ".."),
+      OSS_READINESS_ENV_FILE: file,
+    };
+    delete env.OSS_READINESS_PRIVATE_EMAIL_PATTERN;
+    delete env.BASH_ENV;
+    delete env.ENV;
+    const result = spawnSync("bash", ["-e", "-c", script ?? "exit 99"], { cwd, env, encoding: "utf8" });
+
+    expect(result.status, result.stderr + result.stdout).toBe(1);
+    expect(result.stdout + result.stderr).toContain(diagnostic);
+    if (diagnostic === "pattern") expect(result.stderr + result.stdout).toContain(file);
+  });
 });
 
 describe("the leak check of the fast gate", () => {

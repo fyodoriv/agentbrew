@@ -50,11 +50,26 @@ jobs:
         # author or committer on the branch may match it. Nothing rewrites
         # history after a merge, so a mapping can never make one safe.
         run: |
-          if [ -n "${OSS_READINESS_ENV_FILE:-}" ] && [ -f "$OSS_READINESS_ENV_FILE" ]; then
-            # shellcheck source=/dev/null
-            source "$OSS_READINESS_ENV_FILE"
+          private_pattern=${OSS_READINESS_PRIVATE_EMAIL_PATTERN:-}
+          if [ -n "${OSS_READINESS_ENV_FILE:-}" ]; then
+            private_pattern=$(node --experimental-strip-types --input-type=module - "$OSS_READINESS_ENV_FILE" <<'NODE'
+          import { join } from "node:path";
+          import { pathToFileURL } from "node:url";
+          const file = process.argv[2];
+          const key = "OSS_READINESS_PRIVATE_EMAIL_PATTERN";
+          try {
+            const reader = join(process.env.GITHUB_WORKSPACE ?? process.cwd(), "src/oss/oss-readiness-env.ts");
+            const { readOssReadinessEnv, requireOssPattern } = await import(pathToFileURL(reader).href);
+            const config = readOssReadinessEnv(file, { [key]: process.env[key] });
+            process.stdout.write(requireOssPattern(config, key, file));
+          } catch (error) {
+            console.error(`::error::${error instanceof Error ? error.message : "Could not load the private email pattern."}`);
+            process.exitCode = 1;
+          }
+          NODE
+            ) || exit 1
           fi
-          if [ -z "${OSS_READINESS_PRIVATE_EMAIL_PATTERN:-}" ]; then
+          if [ -z "$private_pattern" ]; then
             echo "No private email pattern configured; skipping private-email check."
             exit 0
           fi
@@ -64,7 +79,7 @@ jobs:
             [ -z "$email" ] && continue
             # The pattern goes through a pipe: a process list shows arguments.
             status=0
-            printf '%s\n' "$email" | grep -Eq -f <(printf '%s\n' "$OSS_READINESS_PRIVATE_EMAIL_PATTERN") || status=$?
+            printf '%s\n' "$email" | grep -Eq -f <(printf '%s\n' "$private_pattern") || status=$?
             case "$status" in
               0) private+=("$email") ;;
               1) ;;

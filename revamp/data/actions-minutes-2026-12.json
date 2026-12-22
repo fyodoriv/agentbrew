@@ -1,0 +1,29 @@
+{
+  "note": "December 2026 of issue #2531 with made-up repo names: little use, then a workflow change on 2026-12-20T00:00Z and 1,910 private minutes in two days.",
+  "repos": [
+    {
+      "name": "fixture/private-app",
+      "private": true,
+      "runs": [
+        {
+          "workflow": "Tests",
+          "jobs": [{ "name": "test", "labels": ["ubuntu-latest"], "started_at": "2026-12-01T09:00:00Z", "minutes": 4, "times": 18, "every_minutes": 1440 }]
+        },
+        {
+          "workflow": "Nightly build",
+          "jobs": [{ "name": "build", "labels": ["ubuntu-latest"], "started_at": "2026-12-20T00:00:00Z", "minutes": 10, "times": 191, "every_minutes": 15 }]
+        }
+      ]
+    },
+    {
+      "name": "fixture/private-tool",
+      "private": true,
+      "runs": [
+        {
+          "workflow": "CI",
+          "jobs": [{ "name": "check", "labels": ["self-hosted", "linux"], "started_at": "2026-12-02T10:00:00Z", "minutes": 30, "times": 19, "every_minutes": 1440 }]
+        }
+      ]
+    }
+  ]
+}

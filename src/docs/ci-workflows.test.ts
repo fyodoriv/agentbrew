@@ -425,13 +425,23 @@ describe("hosted workflows", () => {
     const ci = load(text) as {
       on: Record<string, { branches?: string[]; types?: string[] } | null>;
       concurrency: { group: string };
-      jobs: Record<string, { name?: string; needs?: unknown }>;
+      jobs: Record<string, { name?: string; if?: string; needs?: unknown }>;
     };
     expect(ci.on.pull_request?.branches).toEqual(["main"]);
     expect(ci.on.pull_request?.types).toContain("synchronize");
     expect(ci.on.push?.branches).toEqual(["main"]);
     expect(ci.on).toHaveProperty("schedule");
-    expect(Object.values(ci.jobs).map((job) => job.name)).toEqual(["Linux verification", "Linux hook fixtures"]);
+    // A draft runs neither job, under another name: a skipped required check counts as passed.
+    expect(ci.on.pull_request?.types).toContain("ready_for_review");
+    expect(Object.values(ci.jobs).map((job) => [job.name, job.if])).toEqual(
+      [
+        ["Draft, not run", "Linux verification"],
+        ["Draft, fixtures not run", "Linux hook fixtures"],
+      ].map(([draft, name]) => [
+        `\${{ github.event.pull_request.draft && '${draft}' || '${name}' }}`,
+        "${{ !github.event.pull_request.draft }}",
+      ]),
+    );
     expect(Object.values(ci.jobs).filter((job) => job.needs)).toEqual([]);
     // A main push must not cancel the nightly run, which shares main's ref.
     expect(ci.concurrency.group).toContain("github.event_name == 'schedule' && '-nightly'");

@@ -8,8 +8,9 @@ export HOME="$root" PATH="$root/bin:$PATH"
 unset BASH_ENV ENV DOTFILES_DIR AGENTBREW_TELEMETRY_SINK_FILE
 mkdir -p "$root/bin" "$root/.config/agentbrew" "$root/.config/oss-readiness" "$root/.codex"
 echo '{}' >"$root/.config/agentbrew/state.yaml"
-echo 'OSS_READINESS_INTERNAL_PATTERN=excluded-fixture' >"$root/.config/oss-readiness/oss-readiness.env"
-printf '#!/bin/bash\ngrep -Fxq "{}" "$3"\n' >"$root/bin/yq"
+echo 'export OSS_READINESS_INTERNAL_PATTERN=excluded-fixture' >"$root/.config/oss-readiness/oss-readiness.env"
+# No child of the judge may inherit the private pattern.
+printf '#!/bin/bash\n[ -z "${OSS_READINESS_INTERNAL_PATTERN:-}" ] || exit 1\ngrep -Fxq "{}" "$3"\n' >"$root/bin/yq"
 printf '#!/bin/bash\ncat >/dev/null\n' >"$root/bin/gitleaks"
 cat >"$root/bin/codex" <<'EOF'
 #!/bin/bash

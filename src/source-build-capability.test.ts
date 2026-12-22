@@ -122,7 +122,7 @@ afterEach(() => {
 });
 
 describe("native prebuilt Cargo selection", () => {
-  it("resolves the Homebrew Rustup proxy named cargo to the installed toolchain", () => {
+  it.each(["Homebrew wrapper", "Rustup symlink"])("resolves a %s to the installed Cargo toolchain", (layout) => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "ab-brew-rustup-")));
     roots.push(root);
     const bin = join(root, "bin");
@@ -131,13 +131,31 @@ describe("native prebuilt Cargo selection", () => {
     for (const dir of [bin, proxyDir, toolchainDir]) mkdirSync(dir, { recursive: true });
     const cargo = join(toolchainDir, "cargo");
     writeFileSync(cargo, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-    writeFileSync(join(proxyDir, "cargo"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
     writeFileSync(
       join(proxyDir, "rustup"),
       `#!/bin/sh\n[ "$*" = "which cargo" ] || exit 1\nprintf '%s\\n' "${cargo}"\n`,
       { mode: 0o755 },
     );
+    if (layout === "Homebrew wrapper") {
+      writeFileSync(join(proxyDir, "cargo"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    } else {
+      symlinkSync("rustup", join(proxyDir, "cargo"));
+    }
     symlinkSync(join(proxyDir, "cargo"), join(bin, "cargo"));
+
+    expect(builder.resolvePrebuiltCargo(join(bin, "cargo"))).toBe(cargo);
+  });
+
+  it("keeps standalone Cargo when rustup is only beside its PATH link", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "ab-standalone-cargo-")));
+    roots.push(root);
+    const bin = join(root, "bin");
+    const toolchainDir = join(root, "toolchain", "bin");
+    for (const dir of [bin, toolchainDir]) mkdirSync(dir, { recursive: true });
+    const cargo = join(toolchainDir, "cargo");
+    writeFileSync(cargo, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    writeFileSync(join(bin, "rustup"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    symlinkSync(cargo, join(bin, "cargo"));
 
     expect(builder.resolvePrebuiltCargo(join(bin, "cargo"))).toBe(cargo);
   });

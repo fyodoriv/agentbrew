@@ -114,14 +114,7 @@ jobs:
 
       - name: Gate (npm run verify)
         timeout-minutes: ${{ inputs.gate_timeout_probe && 1 || 40 }}
-        run: |
-          which -a sqlite3 cargo rustup || true
-          for b in $(which -a sqlite3); do echo "== $b"; "$b" --version; "$b" :memory: 'pragma compile_options' | grep -E 'FTS|TRUSTED' || true; done
-          ls -l "$HOME/.cargo/bin" || true
-          echo "cargo -> $(python3 -c 'import os,shutil;print(os.path.realpath(shutil.which("cargo")))')"
-          echo "RUSTUP_HOME=${RUSTUP_HOME:-unset} CARGO_HOME=${CARGO_HOME:-unset}"
-          cargo fetch --locked --manifest-path rust/checkup-run/Cargo.toml
-          npx vitest run src/memory/confidence-repair.test.ts src/memory/launchagent-upgrade-guard.test.ts src/source-build-capability.test.ts
+        run: npm run verify
 
       - name: Record an interrupted gate step
         if: always() && env.AGENTBREW_GATE_TRACE != ''
@@ -157,7 +150,7 @@ jobs:
     # After verify, pass or fail, so the nightly holds one of the account's
     # 5 macOS slots at a time (#2233).
     needs: verify
-    if: ${{ false }}
+    if: ${{ !cancelled() && !inputs.gate_timeout_probe }}
     runs-on: macos-latest
     timeout-minutes: 25
     steps:

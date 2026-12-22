@@ -3,7 +3,8 @@ import { dirname } from "node:path";
 import { parse as parseToml, stringify as stringifyToml } from "@iarna/toml";
 import yaml from "js-yaml";
 import { sync as writeFileSync } from "write-file-atomic";
-import { errorMessage } from "../core/errors.js";
+import { ConfigError, errorMessage } from "../core/errors.js";
+import { readJsonFileStrict } from "../core/json-strict-read.js";
 import { logSkipped } from "../core/logger.js";
 import type { McpJsonConfig, McpServer, McpServerEntry } from "../types.js";
 import { parseJsonc } from "../utils.js";
@@ -44,6 +45,21 @@ export function readMcpJson(path: string): McpJsonConfig {
   } catch (e) {
     logSkipped("mcp/mcp/readFileSync", e);
     return {};
+  }
+}
+
+/** Read for write paths: a parse error throws a ConfigError naming the file.
+ *  `readMcpJson` returns `{}` on error, which a round-trip would write back over the file. */
+export function readMcpJsonStrict(path: string): McpJsonConfig {
+  const parsed = readJsonFileStrict(path, { allowComments: true });
+  return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as McpJsonConfig) : {};
+}
+
+export function reportMcpConfigReadFailure(context: string, error: unknown): void {
+  if (error instanceof ConfigError) {
+    console.warn(errorMessage(error));
+  } else {
+    logSkipped(context, error);
   }
 }
 

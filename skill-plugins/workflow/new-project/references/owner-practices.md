@@ -1,6 +1,6 @@
 # Practices from the owner's repos
 
-Surveyed 2026-10-16: minsky, agentbrew, dotfiles, taskgrind, tasks.md (all
+Surveyed 2026-10-16: minsky, agentbrew, dotfiles, tasks.md (all
 public on github.com/fyodoriv), plus two private personal apps, cited here
 only as "a private app". Each adopted rule names the file that proved it and
 where the template enforces it. `check-setup.sh` tags each check with its
@@ -18,7 +18,7 @@ area in brackets.
 |---|---|---|---|
 | Vision | One-screen VISION with Problem, Success, Non-goals, Kill criteria, Prior art | agentbrew `docs/agent-guide-baseline.md`, `skill-plugins/dev/write-vision` | `[vision]` |
 | Metrics | Each metric has a goal, a pivot, and a command; missing data shows `(stub)`, never 0, also when a source answers 0 for something missing; the exact query is pinned | minsky `docs/METRICS.md`, `docs/metrics-discipline.md`; tasks.md `scripts/metrics.sh` | `[metrics]` |
-| Observability | Content-free JSONL events with an event table; errors name the story they break; external reporter behind one adapter, off by default; string fields allow-listed; tests turn the log off | minsky `scripts/lib/error-reporter.mjs`; private app event ledger and flow mapping; tasks.md `packages/cli/src/events.ts` | `[observability]` |
+| Observability | Content-free JSONL events with an event table; one event per top-level operation with `ok`, `seconds`, and `degraded`; errors name the story they break; external reporter behind one adapter, off by default; string fields allow-listed; tests turn the log off | minsky `scripts/lib/error-reporter.mjs`; private app event ledger and flow mapping; tasks.md `packages/cli/src/events.ts` | `[observability]` |
 | Health check | `scripts/doctor.sh`: one `ok`/`FAIL` line per check, each with its fix (a type or test makes the fix required) | dotfiles `bin/dotfiles-doctor`, minsky `doctor`, private app `doctor`; tasks.md `DoctorCheck` in `fleet.ts` | `[observability]` |
 | User stories | Each story names an outcome metric (not a passing-test count) and has an e2e test per case (happy, error; loading only where a user waits); each test names its story ID; a check fails on drift | minsky `user-stories/001-coverage-manifest.test.ts`; private app `tests/test_user_stories.py`; tasks.md `checkUserStories` | `[user-stories]`, `scripts/check-docs.sh` |
 | One-line setup | `scripts/setup.sh`: idempotent, no sudo, ends with the doctor; first line of the README quickstart | agentbrew `scripts/install.sh`, minsky `setup.sh`, dotfiles quickstart | `[setup]` |
@@ -36,6 +36,7 @@ area in brackets.
 | Every `docs/*.md` has a row in the docs map | agentbrew docs map test; private app `tests/test_docs.py` | `scripts/check-docs.sh` |
 | Fast gate per commit, full gate (with e2e) once per PR | agentbrew `verify:changed` vs `verify`; private app per-commit vs per-PR gates | `scripts/check.sh fast` |
 | Cheap and security checks first; pre-push kept short | minsky `lefthook.yml` and its pre-push budget | `lefthook.yml` |
+| Pre-push runs only changed files and stays under about 10 seconds; the full gate runs before merge | agentbrew `lefthook.yml` | `lefthook.yml`, `scripts/check.sh` |
 | Secret scan on staged files and in the gate | dotfiles `git-hooks/pre-commit`, minsky `scripts/scan-secrets.mjs` | `lefthook.yml`, `scripts/check.sh` |
 | A dated traps table for anything that cost time | private app agent guide "Traps"; agentbrew `## Gotchas` | `AGENTS.md` Gotchas |
 | A machine-checkable rule becomes a check, not prose | minsky vision §10 (every rule has a lint and a test) | `AGENTS.md` rule 9 |
@@ -48,6 +49,10 @@ area in brackets.
 Repos can push back on any of these: map an area to their own files, waive
 it with a reason, or propose a change to the requirement. See
 `requirements-map.md` (linked from SKILL.md).
+
+When the project is ready for first-time users, use the README skill's
+[first-run usability test](https://github.com/fyodoriv/agentbrew/blob/main/skill-plugins/workflow/readme/SKILL.md#first-run-usability-test)
+to measure the start flow with three people.
 
 ## 3. Rejected, and why
 

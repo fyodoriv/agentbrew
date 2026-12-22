@@ -13,10 +13,11 @@
 # raise the poll interval.
 #
 # **Hints on**: a loop keyword in command position (`until`/`while`) with a
-# `sleep` command after it, for example
+# `sleep` command before the loop's `done`, for example
 #   until test -f build.done; do sleep 10; done
 #
-# **Silent on**: loops without `sleep`, the words inside quoted strings,
+# **Silent on**: loops without `sleep`, a `sleep` after the loop's `done`,
+# the words inside quoted strings,
 # comments, or heredoc bodies (stripped by lib/shell-code-only.pl), and
 # calls with `run_in_background: true` (the agent already gets a notice).
 #
@@ -64,7 +65,7 @@ if [ "$SIGNAL" != "until-while-sleep-v1" ]; then
   verdict_allow "$HOOK_ID" "no sleep-based poll loop"
 fi
 
-HINT="This command polls with a sleep loop, which holds you until it ends or times out. Cheaper waits: (1) run the long command with run_in_background: true and wait for its completion notice; (2) use a blocking wait such as gh pr checks --watch, gh run watch, or wait <pid>; (3) if you must poll, raise the poll interval and cap the total time. Bypass: HOOK_BYPASS_POLL_LOOP_HINT=1."
+HINT="This command polls with a sleep loop, which holds you until it ends or times out. Cheaper waits: (1) run the long command with run_in_background: true and wait for its completion notice; (2) use a wait that ends on the first failure, such as bash $__HOOK_LIB_DIR/ci-watch-fail-fast.sh <run-id> on the CI run for your head commit, or wait <pid>; (3) if you must poll, raise the poll interval and cap the total time. Bypass: HOOK_BYPASS_POLL_LOOP_HINT=1."
 
 log_decision "$HOOK_ID" "warn" "sleep-based poll loop"
 hook_jq -nc --arg ctx "$HINT" \

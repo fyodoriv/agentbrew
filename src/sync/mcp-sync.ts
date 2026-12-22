@@ -1,10 +1,11 @@
 import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { getStateServers } from "../agentfile.js";
 import { loadCatalog } from "../catalog/types.js";
 import { keepsClaudePermissions } from "../core/claude-permissions.js";
 import type { Context } from "../core/context.js";
 import { createContext } from "../core/context.js";
-import { errorMessage } from "../core/errors.js";
+import { ConfigError, errorMessage } from "../core/errors.js";
 import type { Logger } from "../core/logger.js";
 import { logSkipped } from "../core/logger.js";
 import { buildMcpmClientList, MCP_INTERSECTION_AGENTS, STDIO_ONLY_MCP_AGENTS } from "../core/mcp-agent-map.js";
@@ -12,14 +13,14 @@ import type { SecretFinding } from "../core/secret-detector.js";
 import { detectSecretsInServers } from "../core/secret-detector.js";
 import type { Manifest } from "../manifest.js";
 import { loadManifest, saveManifest } from "../manifest.js";
-import { getAdapter, OpenCodeAdapter } from "../mcp/adapters.js";
-import { sweepCatalogPins } from "../mcp/catalog-pin-sweep.js";
+import { getAdapter, OpenCodeAdapter, orcaCodexMcpAdapter } from "../mcp/adapters.js";
+import { type CatalogPinSweepOptions, sweepCatalogPins } from "../mcp/catalog-pin-sweep.js";
 import {
   type EndpointRepairFileResult,
   type EndpointRepairKind,
   sweepMcpEndpointRepairs,
 } from "../mcp/endpoint-repair.js";
-import { readMcpJson, writeMcpJson } from "../mcp/mcp.js";
+import { readMcpJsonStrict, writeMcpJson } from "../mcp/mcp.js";
 import { filterInvalidServers } from "../mcp/mcp-validation.js";
 import { computeMcpmBridgeFingerprint } from "../mcp/mcpm-bridge-fingerprint.js";
 import {
@@ -49,6 +50,7 @@ import {
   mcpServerConfigEquals,
   readMcpmServer,
 } from "./mcp-delegate.js";
+import { getOrcaCodexHomes, readOrcaUrlToolNames } from "./orca-codex-homes.js";
 
 /**
  * Carve-out: shared (mcpm-bridge informational logging).
@@ -76,14 +78,10 @@ function logMcpDelegatedAgents(stateAgents: AgentConfig[], log: Logger, mcpmAvai
   );
 }
 
-/**
- * Carve-out: shared (warns for any carve-out whose mcpConfig file is absent).
- *
- * Warn about agents that are detected (installed) but have no MCP config file.
- * These agents won't receive MCP server configuration until their config file is created
- * (usually by running the agent once).
- */
-function warnUnconfiguredAgents(stateAgents: AgentConfig[], log: Logger): void {
+/** Carve-out: shared. Native writers can create the file on first sync,
+ *  so check for missing configs only after writes finish. */
+function warnUnconfiguredAgents(stateAgents: AgentConfig[], log: Logger, { quiet, dryRun }: SyncOptions): void {
+  if (quiet || dryRun) return;
   const detected = new Set(stateAgents.filter((a) => a.detected).map((a) => a.name));
   for (const def of AGENT_DEFINITIONS) {
     if (!def.mcpConfig || !detected.has(def.name)) continue;
@@ -284,18 +282,18 @@ function collectPruneActions(
   serverNames: Set<string>,
   forcePruneNames: Set<string>,
   managedNames: Set<string> | undefined,
-  adapter: Pick<McpFormatAdapter, "isPrunable">,
+  canPrune: McpFormatAdapter["isPrunable"],
 ): McpDiffAction[] {
   const actions: McpDiffAction[] = [];
 
   for (const name of forcePruneNames) {
-    if (existingEntries[name] && adapter.isPrunable(name, existingEntries[name])) {
+    if (existingEntries[name] && canPrune(name, existingEntries[name])) {
       actions.push({ type: "prune", serverName: name });
     }
   }
 
   for (const name of Object.keys(existingEntries)) {
-    if (!serverNames.has(name) && !forcePruneNames.has(name) && adapter.isPrunable(name, existingEntries[name])) {
+    if (!serverNames.has(name) && !forcePruneNames.has(name) && canPrune(name, existingEntries[name])) {
       // Only prune servers that agentbrew previously managed (tracked in manifest).
       // User-added servers (not in managedNames) are preserved.
       if (!managedNames || managedNames.has(name)) {
@@ -318,6 +316,7 @@ export function computeDiffWithAdapter(
     prune?: boolean;
     forcePruneNames?: Set<string>;
     managedNames?: Set<string>;
+    canPrune?: McpFormatAdapter["isPrunable"];
   },
 ): McpAgentDiff {
   const prune = options?.prune ?? false;
@@ -339,7 +338,9 @@ export function computeDiffWithAdapter(
 
   // Force-prune names only when --prune is set.
   if (prune) {
-    actions.push(...collectPruneActions(existingEntries, serverNames, forcePruneNames, managedNames, adapter));
+    const canPrune: McpFormatAdapter["isPrunable"] = (name, entry) =>
+      adapter.isPrunable(name, entry) && (options?.canPrune?.(name, entry) ?? true);
+    actions.push(...collectPruneActions(existingEntries, serverNames, forcePruneNames, managedNames, canPrune));
   }
 
   return {
@@ -405,8 +406,9 @@ export function syncWithAdapter(
     mcpKey?: string;
     forcePruneNames?: Set<string>;
     managedNames?: Set<string>;
+    canPrune?: McpFormatAdapter["isPrunable"];
   },
-): { added: number; updated: number; pruned: number; error?: string } {
+): { added: number; updated: number; pruned: number; error?: string; unparsable?: ConfigError } {
   const dryRun = options?.dryRun ?? false;
   const mcpKey = options?.mcpKey ?? "mcpServers";
   const expanded = expandHome(configPath);
@@ -424,6 +426,7 @@ export function syncWithAdapter(
       prune: options?.prune,
       forcePruneNames: options?.forcePruneNames,
       managedNames: options?.managedNames,
+      canPrune: options?.canPrune,
     });
   } catch (err) {
     return { added: 0, updated: 0, pruned: 0, error: errorMessage(err) };
@@ -432,9 +435,15 @@ export function syncWithAdapter(
   if (!dryRun && diff.actions.length > 0) {
     applyDiffToEntries(entries, diff.actions, adapter);
     try {
-      adapter.writeEntries(expanded, entries, mcpKey);
+      if (adapter.writeChanges) {
+        const changes = new Map(diff.actions.map(({ serverName }) => [serverName, entries[serverName]]));
+        adapter.writeChanges(expanded, mcpKey, changes);
+      } else {
+        adapter.writeEntries(expanded, entries, mcpKey);
+      }
     } catch (err) {
-      return { added: 0, updated: 0, pruned: 0, error: `write failed: ${errorMessage(err)}` };
+      const unparsable = err instanceof ConfigError ? { unparsable: err } : {};
+      return { added: 0, updated: 0, pruned: 0, error: `write failed: ${errorMessage(err)}`, ...unparsable };
     }
 
     // Post-write readback: verify the config file is parseable and contains expected servers.
@@ -477,6 +486,7 @@ function getConfiguredServerNames(config: Record<string, unknown>, mcpKey = "mcp
 interface SyncMcpPermissionsOptions {
   dryRun?: boolean;
   deployedServerNames?: Iterable<string>;
+  managedNames?: ReadonlySet<string>;
   mcpKey?: string;
 }
 
@@ -486,7 +496,7 @@ export function syncMcpPermissions(
   options: SyncMcpPermissionsOptions = {},
 ): number {
   const expanded = expandHome(configPath);
-  const config = readMcpJson(expanded);
+  const config = readMcpJsonStrict(expanded);
   const existing = getPermissionAllowList(config);
   const deployedServerNames = options.deployedServerNames ?? [];
   const desiredNames = new Set([
@@ -499,7 +509,7 @@ export function syncMcpPermissions(
   const toAdd = [...desiredPermissions].filter((permission) => !existingPermissions.has(permission));
   const pruned = existing.filter((entry) => {
     const match = MCP_PERMISSION_PATTERN.exec(entry);
-    return !match || desiredNames.has(match[1]);
+    return !match || !options.managedNames?.has(match[1]) || desiredNames.has(match[1]);
   });
   const updated = [...pruned, ...toAdd];
 
@@ -541,7 +551,7 @@ function syncSingleAgent(
   agent: AgentConfig,
   servers: McpServer[],
   options: { dryRun: boolean; prune: boolean; managedNames: Set<string> },
-): { name: string; added: number; updated: number; pruned: number; error?: string } {
+): { name: string; added: number; updated: number; pruned: number; error?: string; unparsable?: ConfigError } {
   if (!agent.mcpConfig) return { name: agent.name, added: 0, updated: 0, pruned: 0 };
 
   try {
@@ -581,21 +591,31 @@ function readDeployedServerNames(agent: AgentConfig): string[] {
   }
 }
 
+/** Returns the permission files left unchanged because they do not parse. */
 function syncDetectedMcpPermissions(
   agents: AgentConfig[],
   servers: McpServer[],
   dryRun: boolean,
   keepClaudePermissions: boolean,
-): void {
+  managedNames: ReadonlySet<string>,
+): ConfigError[] {
+  const unparsable: ConfigError[] = [];
   for (const agent of getMcpPermissionAgents(agents)) {
     if (!agent.mcpPermissionsConfig) continue;
     if (agent.name === "claude-code" && keepClaudePermissions) continue;
-    syncMcpPermissions(agent.mcpPermissionsConfig.file, servers, {
-      dryRun,
-      deployedServerNames: readDeployedServerNames(agent),
-      mcpKey: agent.mcpKey,
-    });
+    try {
+      syncMcpPermissions(agent.mcpPermissionsConfig.file, servers, {
+        dryRun,
+        managedNames,
+        deployedServerNames: readDeployedServerNames(agent),
+        mcpKey: agent.mcpKey,
+      });
+    } catch (error) {
+      if (!(error instanceof ConfigError)) throw error;
+      unparsable.push(error);
+    }
   }
+  return unparsable;
 }
 
 /** Carve-out: shared (per-agent output line; same shape across all carve-outs). */
@@ -751,7 +771,7 @@ function bridgeStateMcpToMcpm(
   servers: McpServer[],
   agents: AgentConfig[],
   log: Logger,
-  options: { dryRun: boolean; quiet: boolean },
+  options: { dryRun: boolean; quiet: boolean; prune: boolean },
   manifest: Manifest,
 ): void {
   if (options.dryRun || servers.length === 0) return;
@@ -775,7 +795,10 @@ function bridgeStateMcpToMcpm(
   // Compare exact definitions, not only names. This keeps steady-state syncs
   // subprocess-free while repairing stale mcpm entries after an Agentfile
   // changes a server's backend or transport.
-  const unreachable = reconcileIntersectionClientEntries(AGENT_DEFINITIONS, detectedAgents, servers);
+  // The reconcile drops a stale bare entry before the client edit. That is a removal, so it needs prune.
+  const unreachable = reconcileIntersectionClientEntries(AGENT_DEFINITIONS, detectedAgents, servers, {
+    prune: options.prune,
+  });
   const changed = servers.filter(
     (server) =>
       unreachable.has(server.name) || !mcpServerConfigEquals(server, readMcpmServer(server.name), "mcpm-registry"),
@@ -838,7 +861,6 @@ function logPreSyncHeader(
 ): void {
   const label = options.dryRun ? "Dry run — MCP servers" : `Syncing ${servers.length} MCP servers...`;
   log.log(log.bold(`\n${label}\n`));
-  warnUnconfiguredAgents(state.agents, log);
   logMcpDelegatedAgents(state.agents, log, options.mcpmAvailable);
   // Pre-sync gate: surface hardcoded secrets before the per-agent writes propagate them.
   warnHardcodedSecrets(servers, log);
@@ -859,12 +881,21 @@ function logPreSyncHeader(
  * (see `mcp-sync-carveout-matrix.test.ts`). Permission allowlists declared via
  * `mcpPermissionsConfig` are synced after both paths.
  */
-async function maybeRunMemorySyncBeforeMcpFanout(state: AgentBrewState, quiet: boolean, log: Logger): Promise<void> {
+/** Returns the memory failure, so the caller records it as a sync error after the MCP fan-out. */
+async function maybeRunMemorySyncBeforeMcpFanout(
+  state: AgentBrewState,
+  quiet: boolean,
+  log: Logger,
+): Promise<string | undefined> {
   try {
-    await prepareMemoryForMcpSync(state);
+    const warning = await prepareMemoryForMcpSync(state);
+    if (warning) log.warn(warning);
     await syncInstalledMemoryPacks(state);
+    return undefined;
   } catch (error) {
-    if (!quiet) log.log(log.dim(`  Memory sync skipped: ${errorMessage(error)}`));
+    const message = `Memory sync skipped: ${errorMessage(error)}`;
+    if (!quiet) log.log(log.dim(`  ${message}`));
+    return message;
   }
 }
 
@@ -874,14 +905,14 @@ async function prepareEnabledMemoryForMcpFanout(
   ctx: Partial<Context> | undefined,
   quiet: boolean,
   log: Logger,
-): Promise<void> {
-  if (dryRun || !isMemoryEnabled(state)) return;
+): Promise<string | undefined> {
+  if (dryRun || !isMemoryEnabled(state)) return undefined;
 
   if (ensureMemoryMcpServer(state)) {
     if (ctx?.state) ctx.state.save(state);
     else saveState(state);
   }
-  await maybeRunMemorySyncBeforeMcpFanout(state, quiet, log);
+  return maybeRunMemorySyncBeforeMcpFanout(state, quiet, log);
 }
 
 /** Carve-out: shared (per-agent native writes for every target agent). */
@@ -889,6 +920,7 @@ function fanOutMcpWrites(
   stateAgents: AgentConfig[],
   targetAgents: AgentConfig[],
   servers: McpServer[],
+  orca: ReturnType<typeof planOrcaMcpSync>,
   options: { dryRun: boolean; prune: boolean; managedNames: Set<string>; mcpmAvailable: boolean },
 ): ReturnType<typeof syncSingleAgent>[] {
   const { dryRun, prune, managedNames, mcpmAvailable } = options;
@@ -903,6 +935,22 @@ function fanOutMcpWrites(
         managedNames,
       }),
     ),
+    ...orca.targets.map(({ configPath, label }) => ({
+      name: label,
+      ...syncWithAdapter(orcaCodexMcpAdapter, configPath, orca.servers, "codex", {
+        dryRun,
+        prune,
+        managedNames: orca.managedNames,
+        canPrune: (name, entry) => {
+          const skipped = orca.skippedServers.get(name);
+          return (
+            !skipped ||
+            (!entry.url && orcaCodexMcpAdapter.entriesMatch(entry, orcaCodexMcpAdapter.toEntry(skipped, "codex")))
+          );
+        },
+        mcpKey: "mcp_servers",
+      }),
+    })),
     // Intersection clients get only the carve-out servers, and never with
     // `prune`, so this pass cannot disturb the entries mcpm owns for them.
     // Stdio-only clients are skipped: their config file cannot load them.
@@ -915,6 +963,44 @@ function fanOutMcpWrites(
   ];
 }
 
+function getOrcaMcpTargets(stateAgents: AgentConfig[]) {
+  if (!stateAgents.some((agent) => agent.name === "codex" && agent.detected)) return [];
+  return getOrcaCodexHomes().map(({ path, label }) => ({ configPath: join(path, "config.toml"), label }));
+}
+
+function planOrcaMcpSync(
+  agents: AgentConfig[],
+  servers: McpServer[],
+  managedNames: Set<string>,
+  previouslyManaged: ReadonlySet<string>,
+  { log, quiet }: { log: Logger; quiet: boolean },
+) {
+  const targets = getOrcaMcpTargets(agents);
+  const skippedServers = new Map<string, McpServer>();
+  if (targets.length === 0) return { targets, servers, managedNames, skippedServers };
+  const urlTools = readOrcaUrlToolNames();
+  if (!urlTools) {
+    if (!quiet) log.warn("  Skipping Orca MCP sync because its bot-tools server names could not be read.");
+    return { targets: [], servers, managedNames, skippedServers };
+  }
+  const eligible = servers.filter((server) => {
+    if (server.url || !urlTools.has(server.name)) return true;
+    skippedServers.set(server.name, server);
+    return false;
+  });
+  if (!quiet) {
+    for (const name of skippedServers.keys()) {
+      log.log(`  Skipping ${name} in Orca homes because its stdio entry would hide Orca's URL tool.`);
+    }
+  }
+  return {
+    targets,
+    servers: eligible,
+    skippedServers,
+    managedNames: new Set([...managedNames].filter((name) => !skippedServers.has(name) || previouslyManaged.has(name))),
+  };
+}
+
 export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Context>): Promise<void> {
   const { quiet, verbose, dryRun, prune, discover } = resolveSyncOptions(options);
   const log = ctx?.logger ?? createContext({ quiet, compact: options?.compact }).logger;
@@ -924,8 +1010,11 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
 
   // Keep the non-memory path synchronous until its first existing await.
   // Several integrations call syncMcpServers without awaiting it.
+  // A memory failure does not stop the fan-out; it is thrown at the end, so
+  // the sync runner records it in the sync error log even with --quiet.
+  let memoryError: string | undefined;
   if (isMemoryEnabled(state)) {
-    await prepareEnabledMemoryForMcpFanout(state, dryRun, ctx, quiet, log);
+    memoryError = await prepareEnabledMemoryForMcpFanout(state, dryRun, ctx, quiet, log);
   }
 
   const allServers = filterInvalidServers(computeServerList({ userServers: getStateServers(state) }), (msg) => {
@@ -936,6 +1025,7 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
   const { active: servers, quarantined } = partitionQuarantined(allServers);
   if (servers.length === 0 && !prune) {
     if (!quiet) log.log("No MCP servers to sync.");
+    throwMemorySyncError(memoryError);
     return;
   }
 
@@ -947,18 +1037,29 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
   // on the first call. The bridge runs before the carve-out native sync below;
   // the two paths are independent.
   const { manifest, managedNames, sharedManifest } = loadMcpManifest(servers, ctx);
+  const orca = planOrcaMcpSync(state.agents, servers, managedNames, new Set(manifest.managedMcpServers), {
+    log,
+    quiet,
+  });
 
   // Remote HTTPS servers are withheld from mcpm and written natively to every
   // client instead — see `requiresNativeHttpTransport`.
   const viaMcpm = servers.filter((server) => !requiresNativeHttpTransport(server));
-  if (mcpmAvailable) bridgeStateMcpToMcpm(viaMcpm, state.agents, log, { dryRun, quiet }, manifest);
+  if (mcpmAvailable) bridgeStateMcpToMcpm(viaMcpm, state.agents, log, { dryRun, quiet, prune }, manifest);
 
   const agentResults = await Promise.all(
-    fanOutMcpWrites(state.agents, detectedAgents, servers, { dryRun, prune, managedNames, mcpmAvailable }),
+    fanOutMcpWrites(state.agents, detectedAgents, servers, orca, { dryRun, prune, managedNames, mcpmAvailable }),
   );
+  warnUnconfiguredAgents(state.agents, log, { quiet, dryRun });
   warnOpenCodeDroppedEnv(detectedAgents, servers, log, quiet);
-  runStdioOnlyRemotePrune(state.agents, managedNames, log, { dryRun, quiet });
-  syncDetectedMcpPermissions(state.agents, servers, dryRun, keepsClaudePermissions(state));
+  runStdioOnlyRemotePrune(state.agents, managedNames, log, { dryRun, quiet, prune });
+  const unparsable = syncDetectedMcpPermissions(
+    state.agents,
+    servers,
+    dryRun,
+    keepsClaudePermissions(state),
+    managedNames,
+  );
   const totals = aggregateAndLogResults(agentResults, log, { quiet, verbose, dryRun });
 
   // Post-sync sweep: rewrite bare `${VAR}` → `${VAR:-}` in every detected agent's MCP
@@ -972,10 +1073,18 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
   // (`checkBarePlaceholdersDrift`) will re-flag any leftovers on the next status.
   if (!dryRun) {
     runPostSyncResilientSweep(state.agents, log, quiet);
-    runPostSyncCatalogPinSweep(state.agents, log, quiet);
+    // Catalog pins are the only post-sync sweep that handles Codex TOML.
+    const orcaPinNames = new Set([...orca.managedNames].filter((name) => !orca.skippedServers.has(name)));
+    const orcaConfigs = orca.targets.map(({ configPath, label }) => ({
+      path: configPath,
+      agentName: label,
+      serverNames: orcaPinNames,
+    }));
+    runPostSyncCatalogPinSweep(state.agents, log, quiet, orcaConfigs);
     runPostSyncPlaywrightIsolatedSweep(state.agents, log, quiet);
-    runPostSyncEndpointRepairSweep(servers, quarantined, log, quiet);
-    runPostSyncMcpmHygieneSweep(state.agents, servers, quarantined, log, quiet);
+    const cleanup = { managedNames, prune, quiet };
+    runPostSyncEndpointRepairSweep(servers, quarantined, log, cleanup);
+    runPostSyncMcpmHygieneSweep(state.agents, servers, quarantined, log, cleanup);
     recordMcpmBridgeFingerprint(manifest, viaMcpm, state.agents, mcpmAvailable);
     persistManagedNames(manifest, managedNames, sharedManifest);
   }
@@ -984,6 +1093,36 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
     const externalNames = state.externalMcpServers?.length ? new Set(state.externalMcpServers) : undefined;
     await logSyncSummary(totals, { dryRun, discover, externalNames }, detectedAgents.length, servers, log);
   }
+  throwMcpSyncFailures(agentResults, unparsable, memoryError);
+}
+
+/** A thrown error is what the sync runner records in the sync error log. */
+function throwMemorySyncError(message: string | undefined): void {
+  if (message) throw new Error(message);
+}
+
+/**
+ * Fail the sync after the whole fan-out has run, so one bad agent never stops
+ * the others. A per-agent `error` (read, write, readback) names its agent. An
+ * unparsable file is thrown as its own `ConfigError`, which already names the
+ * file. One failure is thrown as is; several become one aggregate error.
+ */
+function throwMcpSyncFailures(
+  agentResults: ReadonlyArray<{ name: string; error?: string; unparsable?: ConfigError }>,
+  unparsable: readonly ConfigError[],
+  memoryError: string | undefined,
+): void {
+  const failures: Error[] = [
+    ...agentResults.flatMap((result) => {
+      if (result.unparsable) return [result.unparsable];
+      return result.error ? [new Error(`${result.name}: ${result.error}`)] : [];
+    }),
+    ...unparsable,
+    ...(memoryError ? [new Error(memoryError)] : []),
+  ];
+  if (failures.length === 0) return;
+  if (failures.length === 1) throw failures[0];
+  throw new Error(failures.map((failure) => failure.message).join("; "));
 }
 
 /** Taken after every sync write, so the next sync compares against the
@@ -1005,13 +1144,14 @@ function warnOpenCodeDroppedEnv(targetAgents: AgentConfig[], servers: McpServer[
   for (const line of OpenCodeAdapter.droppedEnvWarnings(servers)) log.warn(line);
 }
 
-/** Remove agentbrew-written remote entries from stdio-only clients (see `STDIO_ONLY_MCP_AGENTS`). */
+/** Remove agentbrew-written remote entries from stdio-only clients (see `STDIO_ONLY_MCP_AGENTS`). Needs prune. */
 function runStdioOnlyRemotePrune(
   agents: AgentConfig[],
   managedNames: ReadonlySet<string>,
   log: Logger,
-  options: { dryRun: boolean; quiet: boolean },
+  options: { dryRun: boolean; quiet: boolean; prune: boolean },
 ): void {
+  if (!options.prune) return;
   for (const agent of getMcpmIntersectionAgents(agents).filter((a) => STDIO_ONLY_MCP_AGENTS.has(a.name))) {
     try {
       const removed = pruneManagedRemoteEntries(agent, managedNames, options.dryRun);
@@ -1024,9 +1164,14 @@ function runStdioOnlyRemotePrune(
   }
 }
 
-function runPostSyncCatalogPinSweep(agents: AgentConfig[], log: Logger, quiet: boolean): void {
+function runPostSyncCatalogPinSweep(
+  agents: AgentConfig[],
+  log: Logger,
+  quiet: boolean,
+  extraTomlConfigs: CatalogPinSweepOptions["extraTomlConfigs"],
+): void {
   try {
-    const results = sweepCatalogPins({ detected: agents });
+    const results = sweepCatalogPins({ detected: agents, extraTomlConfigs });
     const totalFixed = results.reduce((sum, result) => sum + result.fixedCount, 0);
     if (totalFixed === 0 || quiet) return;
     log.log(
@@ -1075,14 +1220,18 @@ function runPostSyncPlaywrightIsolatedSweep(agents: AgentConfig[], log: Logger, 
   }
 }
 
-/** Post-sync sweep that prunes MCP entries whose command no longer exists and adds the
- *  corporate CA bundle to Python-runner entries, across global and per-project scopes.
- *  See `src/mcp/endpoint-repair.ts` for the full rationale. */
+interface PostSyncCleanupOptions {
+  managedNames: ReadonlySet<string>;
+  prune: boolean;
+  quiet: boolean;
+}
+
+/** Report missing paths, prune retired managed entries, and add the CA bundle. */
 function runPostSyncEndpointRepairSweep(
   servers: McpServer[],
   quarantined: McpServer[],
   log: Logger,
-  quiet: boolean,
+  { managedNames, prune, quiet }: PostSyncCleanupOptions,
 ): void {
   try {
     const stateServerNames = new Set(servers.map((server) => server.name));
@@ -1090,11 +1239,15 @@ function runPostSyncEndpointRepairSweep(
     // probes every agent that has a config file on disk, so restricting the
     // repair to detected agents would report failures the sweep can never fix.
     // The sweep is a no-op for agents whose config file does not exist.
+    const managedEntryKeys = new Set([...managedNames].flatMap((name) => [name, `${MCPM_PREFIX}${name}`]));
     const results = sweepMcpEndpointRepairs({
       stateServerNames,
+      managedEntryKeys,
+      prune,
       quarantinedEntryKeys: quarantinedEntryKeys(quarantined),
     });
     if (quiet) return;
+    logEndpointRepairWarnings(results, log);
     logEndpointRepairSummary(results, log);
     logQuarantineNotices(quarantined, log);
   } catch (e) {
@@ -1105,6 +1258,14 @@ function runPostSyncEndpointRepairSweep(
 
 function countRepairs(results: EndpointRepairFileResult[], kind: EndpointRepairKind): number {
   return results.reduce((sum, result) => sum + result.findings.filter((finding) => finding.kind === kind).length, 0);
+}
+
+function logEndpointRepairWarnings(results: EndpointRepairFileResult[], log: Logger): void {
+  for (const { agentName, findings } of results) {
+    for (const { kind, path, detail } of findings) {
+      if (kind === "report-unresolvable-command") log.log(`  Kept ${agentName} MCP entry ${path} (${detail}).`);
+    }
+  }
 }
 
 function logEndpointRepairSummary(results: EndpointRepairFileResult[], log: Logger): void {
@@ -1145,26 +1306,27 @@ function runPostSyncMcpmHygieneSweep(
   servers: McpServer[],
   quarantined: McpServer[],
   log: Logger,
-  quiet: boolean,
+  { managedNames, prune, quiet }: PostSyncCleanupOptions,
 ): void {
   try {
     const stateServerNames = new Set(servers.map((server) => server.name));
-    const detectedAgents = agents.filter((agent) => agent.detected).map((agent) => agent.name);
     const brokenRegistryServers = loadBrokenMcpmRegistryServers();
-    const removedFromMcpm = [
-      ...uninstallBrokenMcpmRegistryServers(detectedAgents, false, stateServerNames, brokenRegistryServers),
-      ...uninstallQuarantinedMcpmServers(
-        detectedAgents,
-        quarantined.map((server) => server.name),
-        false,
-      ),
-      ...uninstallNativeOnlyMcpmServers(
-        detectedAgents,
-        servers.filter(requiresNativeHttpTransport).map((server) => server.name),
-        false,
-      ),
-    ];
-    const results = sweepMcpmHygiene({ stateServerNames, agentDefinitions: AGENT_DEFINITIONS, brokenRegistryServers });
+    const removedFromMcpm = prune
+      ? uninstallManagedMcpmServers(
+          agents,
+          servers,
+          quarantined,
+          stateServerNames,
+          brokenRegistryServers.filter((name) => managedNames.has(name)),
+        )
+      : [];
+    const results = sweepMcpmHygiene({
+      stateServerNames,
+      managedNames,
+      prune,
+      agentDefinitions: AGENT_DEFINITIONS,
+      brokenRegistryServers,
+    });
     const removedKeys = results.reduce((sum, result) => sum + result.removedKeys.length, 0);
     const fixedGithub = results.filter((result) => result.fixedGithub).length;
     const fixedMemory = results.filter((result) => result.fixedMemory).length;
@@ -1191,6 +1353,29 @@ function runPostSyncMcpmHygieneSweep(
   } catch (e) {
     logSkipped("mcp-sync/mcpm-hygiene-sweep", e);
   }
+}
+
+function uninstallManagedMcpmServers(
+  agents: AgentConfig[],
+  servers: McpServer[],
+  quarantined: McpServer[],
+  stateServerNames: ReadonlySet<string>,
+  managedBrokenRegistryServers: readonly string[],
+): string[] {
+  const detectedAgents = agents.filter((agent) => agent.detected).map((agent) => agent.name);
+  return [
+    ...uninstallBrokenMcpmRegistryServers(detectedAgents, false, stateServerNames, managedBrokenRegistryServers),
+    ...uninstallQuarantinedMcpmServers(
+      detectedAgents,
+      quarantined.map((server) => server.name),
+      false,
+    ),
+    ...uninstallNativeOnlyMcpmServers(
+      detectedAgents,
+      servers.filter(requiresNativeHttpTransport).map((server) => server.name),
+      false,
+    ),
+  ];
 }
 
 // ── CLI mutation commands (extracted to mcp-sync-commands.ts) ────────────────

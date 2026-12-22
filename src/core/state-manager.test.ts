@@ -32,9 +32,10 @@ function mockIO(state?: AgentBrewState): StateIO & { written: AgentBrewState[] }
     read() {
       return current;
     },
-    write(s: AgentBrewState) {
+    write(s: AgentBrewState): false | undefined {
       current = s;
       io.written.push(s);
+      return undefined;
     },
   };
   return io;
@@ -43,6 +44,53 @@ function mockIO(state?: AgentBrewState): StateIO & { written: AgentBrewState[] }
 beforeEach(() => {
   vi.clearAllMocks();
   resetStateManager();
+});
+
+describe("state manager rejected writes", () => {
+  function refusingFirstWrite() {
+    let stored = makeState();
+    const read = vi.fn(() => structuredClone(stored));
+    const write = vi.fn((next: AgentBrewState): false | undefined => {
+      stored = structuredClone(next);
+      return undefined;
+    });
+    write.mockReturnValueOnce(false);
+    return { manager: createStateManager({ read, write }), read, persisted: () => structuredClone(stored) };
+  }
+
+  it("reloads persisted state after a rejected save of a cached object", () => {
+    const { manager, read, persisted } = refusingFirstWrite();
+    const original = manager.load();
+    if (!original) throw new Error("Fixture state is missing.");
+    original.agents[0].detected = false;
+
+    expect(manager.save(original)).toBe(false);
+    expect(persisted().agents[0].detected).toBe(true);
+
+    const reloaded = manager.load();
+    expect(reloaded?.agents[0].detected).toBe(true);
+    expect(reloaded).not.toBe(original);
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not save a rejected update during a later successful update", () => {
+    const { manager, read, persisted } = refusingFirstWrite();
+    expect(
+      manager.update((state) => {
+        state.agents[0].detected = false;
+      }),
+    ).toBeUndefined();
+    expect(persisted().agents[0].detected).toBe(true);
+
+    manager.update((state) => {
+      state.catalogVersion = "accepted-fixture";
+    });
+
+    expect(persisted().catalogVersion).toBe("accepted-fixture");
+    expect(persisted().agents[0].detected).toBe(true);
+    expect(manager.load()?.agents[0].detected).toBe(true);
+    expect(read).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe("createStateManager", () => {
@@ -98,6 +146,19 @@ describe("createStateManager", () => {
     spy.mockRestore();
   });
 
+  it("require sends the hint to stderr, not stdout, when stderr is true", () => {
+    const io = mockIO();
+    const out = vi.spyOn(console, "log").mockImplementation(() => {});
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    const manager = createStateManager(io);
+    expect(manager.require({ stderr: true })).toBeUndefined();
+    expect(out).not.toHaveBeenCalled();
+    expect(err).toHaveBeenCalledTimes(1);
+    expect(err).toHaveBeenCalledWith(expect.stringContaining("agentbrew not initialized"));
+    out.mockRestore();
+    err.mockRestore();
+  });
+
   it("save delegates to io.write and sets schemaVersion", () => {
     const state = makeState();
     const io = mockIO();
@@ -137,6 +198,20 @@ describe("createStateManager", () => {
       s.catalogVersion = "2.0.0";
     });
     expect(io.written).toHaveLength(0);
+  });
+
+  it("keeps the loaded state when persistence fails", () => {
+    const original = makeState();
+    const io = mockIO(original);
+    const manager = createStateManager(io);
+    expect(manager.load()).toBe(original);
+    vi.spyOn(io, "write").mockReturnValueOnce(false);
+    const changed = { ...original, catalogVersion: "2.0.0" };
+
+    expect(manager.save(changed)).toBe(false);
+    expect(manager.load()).toBe(original);
+    manager.save(changed);
+    expect(manager.load()).toBe(changed);
   });
 
   it("invalidate forces re-read from io", () => {

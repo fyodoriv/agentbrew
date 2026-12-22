@@ -1,0 +1,669 @@
+#!/usr/bin/env python3
+"""Owner minutes on tooling per ISO week (story S21, #2059). Method: METRICS.md.
+
+  owner-time snapshot       save new app rows and one row per typed prompt
+  owner-time weeks --json   print the minutes of each week
+
+Saved rows hold times, the app bundle id and tooling/other. Never prompt text,
+titles, file names or session ids. REVAMP_HOME replaces the home folder and
+REVAMP_NOW_EPOCH the clock (fixtures).
+
+Exit codes: 0 done, 2 a source or the store could not be read (saved rows are
+kept), 64 bad argument.
+"""
+import calendar
+import fcntl
+import json
+import os
+import re
+import shlex
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import quote
+
+HOME = Path(os.environ.get("REVAMP_HOME") or Path.home())
+NOW = float(os.environ.get("REVAMP_NOW_EPOCH") or time.time())
+STATE = HOME / ".local/state/revamp"
+APP_STORE = STATE / "owner-app-time.tsv"
+PROMPT_STORE = STATE / "owner-typed-prompts.tsv"
+META = STATE / "owner-time-meta.json"
+LOCK = STATE / "owner-time.lock"
+CHATS = {"Claude": HOME / ".claude/projects", "Codex": HOME / ".codex/sessions"}
+KNOWLEDGE = HOME / "Library/Application Support/Knowledge/knowledgeC.db"
+ROLLOUT = Path(os.environ.get("REVAMP_ROLLOUT") or Path(__file__).resolve().parent.parent / "data/rollout.tsv")
+APPS = (
+    "com.stablyai.orca",
+    "com.anthropic.claudefordesktop",
+    "com.mitchellh.ghostty",
+    "com.apple.Terminal",
+)
+MAC_EPOCH = 978307200
+DAY = 86400
+WEEK = 7 * DAY
+
+
+def utc_day(text):
+    return calendar.timegm(time.strptime(text, "%Y-%m-%d"))
+
+
+# Fixed by the method: app time exists from APP_FROM on. The weeks from
+# ESTIMATE_FROM up to it are estimated from the two weeks after APP_FROM.
+ESTIMATE_FROM = utc_day("2026-11-09")
+APP_FROM = utc_day("2026-11-23")
+OVERLAP = (APP_FROM, APP_FROM + WEEK)
+RATIO_LIMIT = 0.30
+HOLE_LIMIT = DAY  # a baseline week missing more app time than this has no number
+APP_SLACK = 120  # a prompt may fall this far outside an app span
+JOIN_GAP = 900  # prompts this close are one stretch of prompt time
+
+WORKER = re.compile(r"(^|/)(sprint|port|revamp|verify)-[^/]*(/|$)")
+# The four repos and their worktrees. Group "careerbrew*" marks careerbrew paths.
+TOOLING = re.compile(
+    r"/(?:apps/tooling/(?:agentbrew(?:-wt-[^/]+)?|dotfiles|tasks\.md|wt(?:\.noindex|-[^/]+)?)"
+    r"|orca/workspaces/(?:agentbrew|dotfiles|tasks\.md)"
+    r"|(?P<cb>apps/careerbrew)|(?P<cbw>orca/workspaces/careerbrew/[^/]+))(?=/|$)"
+)
+GH_REPO = re.compile(r"(?:^|[/:=])(?:fyodoriv/(?:agentbrew|dotfiles|careerbrew)|tasksmd/tasks\.md)(?=$|[/?.])")
+GIT_OR_GH = re.compile(r"\bgit\b.*\b(?:commit|push)\b|\bgh\b", re.S)
+NOT_TYPED = ("──── From: ORCA_SESSION_ID:", "<local-command-stdout>", "<local-command-caveat>",
+             "<ci-monitor-event>", "<task-notification>", "[Request interrupted")
+CODEX_INJECTED = ("# AGENTS", "<environment_context>", "<codex_internal_context", "<turn_aborted>", "<user_instructions>")
+REMINDER = re.compile(r"^\s*<system-reminder>.*?</system-reminder>", re.S)
+
+
+class SourceError(Exception):
+    pass
+
+
+def epoch(stamp):
+    try:
+        return datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()
+    except (AttributeError, ValueError):
+        return None
+
+
+# ---------------------------------------------------------------- tooling
+
+_ignored = {}
+
+
+def careerbrew_ignored(rel):
+    """A file git ignores (job search data) is not a change to the repo."""
+    repo = os.environ.get("REVAMP_CAREERBREW") or Path(os.environ.get("REVAMP_APPS") or HOME / "apps") / "careerbrew"
+    if rel not in _ignored:
+        try:
+            done = subprocess.run(["git", "-C", str(repo), "check-ignore", "-q", "--no-index", "--", rel],
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20)
+            _ignored[rel] = done.returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            _ignored[rel] = False
+    return _ignored[rel]
+
+
+def resolve(path, cwd):
+    path = path.replace("${HOME}", str(HOME)).replace("$HOME", str(HOME))
+    if path == "~" or path.startswith("~/"):
+        path = str(HOME) + path[1:]
+    return os.path.normpath(os.path.join(cwd or "/", path))
+
+
+def tooling_file(path, cwd):
+    # ~/.claude/skills and ~/.config/agentbrew can link into a tooling repo.
+    full = os.path.realpath(resolve(path, cwd))
+    hit = TOOLING.search(full)
+    if not hit:
+        return False
+    if hit.group("cb") or hit.group("cbw"):
+        rel = full[hit.end():].lstrip("/")
+        return bool(rel) and not careerbrew_ignored(rel)
+    return True
+
+
+def tooling_command(command, cwd):
+    """git commit, git push or gh aimed at one of the four repos."""
+    if not GIT_OR_GH.search(command):
+        return False
+    here = cwd or "/"
+    for part in re.split(r"&&|\|\||[;|\n()]", command):
+        try:
+            words = shlex.split(part, comments=True)
+        except ValueError:
+            words = part.split()
+        while words and (re.match(r"^\w+=", words[0]) or words[0] in ("heavy-run", "time", "command", "--no-pause")):
+            words = words[1:]
+        if not words:
+            continue
+        if words[0] == "cd" and len(words) > 1:
+            here = resolve(words[1], here)
+        elif words[0] == "git":
+            where, i = here, 1
+            while i < len(words) and words[i].startswith("-"):
+                if words[i] == "-C" and i + 1 < len(words):
+                    where = resolve(words[i + 1], where)
+                i += 2 if words[i] in ("-C", "-c") else 1
+            if i < len(words) and words[i] in ("commit", "push") and TOOLING.search(os.path.realpath(where)):
+                return True
+        elif words[0] == "gh":
+            named = None
+            for i, word in enumerate(words):
+                if word in ("-R", "--repo") and i + 1 < len(words):
+                    named = words[i + 1]
+                elif word.startswith("--repo="):
+                    named = word[7:]
+            if named is None:
+                named = next((w for w in words if w.startswith("repos/")), None)
+            if GH_REPO.search(named) if named else TOOLING.search(os.path.realpath(here)):
+                return True
+    return False
+
+
+# ---------------------------------------------------------------- transcripts
+
+# A record of an unexpected shape is skipped and counted. Unlike an unreadable
+# file, it does not hold back prompts_through.
+BAD_RECORD = (AttributeError, TypeError, KeyError, ValueError)
+
+# Transcripts run to many gigabytes: parse only the lines that can matter.
+def claude_line(line):
+    return '"tool_use"' in line or "queued_command" in line or ('"user"' in line and '"tool_result"' not in line)
+
+
+CODEX_MARKS = ('"session_meta"', '"UserMessage"', '"CommandExecution"', '"FileChange"',
+               '"function_call"', '"custom_tool_call"', '"user"')
+
+
+def codex_line(line):
+    return any(mark in line for mark in CODEX_MARKS)
+
+
+def records(path, problems, wanted):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                if not wanted(line):
+                    continue
+                try:
+                    record = json.loads(line)
+                except (ValueError, RecursionError):
+                    continue
+                if isinstance(record, dict):
+                    yield record
+    except OSError:
+        problems.append("a transcript file")
+
+
+def jsonl_files(root, problems):
+    if not root.exists():
+        return []
+    found = []
+    for folder, _, names in os.walk(root, onerror=lambda _: problems.append("a transcript folder")):
+        found += [Path(folder) / n for n in names if n.endswith(".jsonl")]
+    return sorted(found)
+
+
+def oldest_chat(root):
+    """The last change of the oldest chat file, or None. Chat files are deleted
+    by age, so every chat from that time on is still there."""
+    changed = []
+    for path in jsonl_files(root, []):
+        try:
+            changed.append(path.stat().st_mtime)
+        except OSError:
+            pass  # the parse reports an unreadable file
+    return min(changed, default=None)
+
+
+def prompt_text(content):
+    """The text of a user message, or None for a tool result."""
+    if isinstance(content, str):
+        return content
+    if not isinstance(content, list):
+        return None
+    blocks = [b for b in content if isinstance(b, dict)]
+    if not blocks or any(b.get("type") == "tool_result" for b in blocks):
+        return None
+    return "\n".join(b.get("text", "") for b in blocks if "text" in b)
+
+
+def typed(text):
+    while True:
+        cut = REMINDER.sub("", text, count=1)
+        if cut == text:
+            break
+        text = cut
+    return not text.lstrip().startswith(NOT_TYPED)
+
+
+def claude_prompt(record):
+    """(ids, time, keep) for a main-thread prompt line, else None."""
+    if record.get("isSidechain"):
+        return None
+    if record.get("type") == "user":
+        meta = record.get("turnOrigin")
+        origin = record.get("origin")
+        content = (record.get("message") or {}).get("content")
+        if record.get("isMeta") or record.get("isCompactSummary"):
+            return None
+        ids = [record.get("uuid")]
+        flagged = any(record.get(k) for k in
+                      ("isVisibleInTranscriptOnly", "textNotTyped", "hostSaysNotTyped"))
+    else:
+        item = record.get("attachment") or {}
+        if record.get("type") != "attachment" or item.get("type") != "queued_command" or item.get("commandMode") != "prompt":
+            return None
+        meta, origin, content = None, item.get("origin"), item.get("prompt")
+        ids = [item.get("source_uuid"), record.get("uuid")]
+        flagged = bool(item.get("isMeta"))
+    text = prompt_text(content)
+    when = epoch(record.get("timestamp"))
+    if text is None or when is None:
+        return None
+    kind = origin.get("kind") if isinstance(origin, dict) else None
+    keep = not flagged and meta in (None, "human", "sdk") and kind in (None, "human") \
+        and (meta == "human" or typed(text))
+    return [i for i in ids if i and isinstance(i, str)], when, keep
+
+
+def claude_prompts(problems, bad):
+    """{time: tooling} for the typed prompts of every Claude Code session."""
+    root = CHATS["Claude"]
+    sessions = {}
+    for path in jsonl_files(root, problems):
+        parts = path.relative_to(root).parts
+        if len(parts) < 2:
+            continue
+        key = (parts[0], parts[1][:-6] if len(parts) == 2 else parts[1])
+        sessions.setdefault(key, []).append((len(parts) == 2, path))
+    prompts, skipped = {}, set()
+    for files in sessions.values():
+        tooling, mine, first = False, [], None
+        for is_main, path in files:
+            worker = None
+            if tooling and not is_main:
+                continue
+            for record in records(path, problems, claude_line):
+                try:
+                    cwd = record.get("cwd") or ""
+                    if is_main:
+                        if worker is None and cwd:
+                            worker = bool(WORKER.search(cwd))
+                        found = claude_prompt(record)
+                        if found:
+                            mine.append(found)
+                            if first is None:
+                                first = found if worker else False
+                    if record.get("type") != "assistant" or tooling:
+                        continue
+                    for block in (record.get("message") or {}).get("content") or []:
+                        if not isinstance(block, dict) or block.get("type") != "tool_use":
+                            continue
+                        given = block.get("input") or {}
+                        target = given.get("file_path") or given.get("notebook_path")
+                        if block.get("name") in ("Edit", "Write", "MultiEdit", "NotebookEdit") and target:
+                            tooling = tooling or tooling_file(target, cwd)
+                        elif block.get("name") == "Bash":
+                            tooling = tooling or tooling_command(given.get("command") or "", cwd)
+                except BAD_RECORD:
+                    bad.append(1)
+        if first:
+            skipped.update(first[0])
+        for ids, when, keep in mine:
+            if keep:
+                key = ids[0] if ids else when
+                old = prompts.get(key)
+                prompts[key] = (when, tooling or bool(old and old[1]), ids)
+    out = {}
+    for when, tooling, ids in prompts.values():
+        if not skipped.intersection(ids):
+            out[round(when, 3)] = tooling or out.get(round(when, 3), False)
+    return out
+
+
+def codex_calls(payload, cwd):
+    """(command, cwd) pairs and changed paths of one Codex record."""
+    item = payload.get("item") or {}
+    if payload.get("type") == "item_completed" and item.get("type") == "CommandExecution":
+        command = item.get("command") or []
+        if len(command) > 2 and command[-2] in ("-c", "-lc"):
+            return [(command[-1], item.get("cwd") or cwd)], []
+        return [(shlex.join(str(c) for c in command), item.get("cwd") or cwd)], []
+    if payload.get("type") == "item_completed" and item.get("type") == "FileChange":
+        changes = item.get("changes") or {}
+        moved = [c.get("move_path") for c in changes.values() if isinstance(c, dict) and c.get("move_path")]
+        return [], list(changes) + moved
+    if payload.get("type") == "function_call" and payload.get("name") == "exec_command":
+        try:
+            args = json.loads(payload.get("arguments") or "{}")
+            return [(args.get("cmd") or "", args.get("workdir") or cwd)], []
+        except (ValueError, AttributeError):
+            return [], []
+    if payload.get("type") == "custom_tool_call" and payload.get("name") == "apply_patch":
+        return [], re.findall(r"^\*\*\* (?:Add|Update|Delete) File: (.+)$", payload.get("input") or "", re.M)
+    return [], []
+
+
+def codex_prompts(problems, bad):
+    """{time: tooling}. Subagent threads add to their session's evidence only."""
+    tooling, prompts, workers = {}, [], {}
+    for path in jsonl_files(CHATS["Codex"], problems):
+        session, main, cwd = str(path), True, ""
+        items, plain = [], []
+        for record in records(path, problems, codex_line):
+            try:
+                payload = record.get("payload") or {}
+                if record.get("type") == "session_meta":
+                    session = str(payload.get("session_id") or payload.get("id") or session)
+                    main = payload.get("thread_source") in (None, "user")
+                    folder = payload.get("cwd") or ""
+                    if not isinstance(folder, str):
+                        raise TypeError("cwd is not text")  # counted below
+                    cwd = folder
+                    continue
+                commands, paths = codex_calls(payload, cwd)
+                if not tooling.get(session):
+                    tooling[session] = any(tooling_command(c, w) for c, w in commands) \
+                        or any(tooling_file(p, cwd) for p in paths)
+                when = epoch(record.get("timestamp"))
+                if not main or when is None:
+                    continue
+                item = payload.get("item") or {}
+                if payload.get("type") == "item_completed" and item.get("type") == "UserMessage":
+                    items.append((when, prompt_text(item.get("content")) or ""))
+                elif payload.get("type") == "message" and payload.get("role") == "user":
+                    text = prompt_text(payload.get("content")) or ""
+                    if not text.startswith(CODEX_INJECTED):
+                        plain.append((when, text))
+            except BAD_RECORD:
+                bad.append(1)
+        mine = items or plain
+        if mine and WORKER.search(cwd) and session not in workers:
+            workers[session] = mine[0][0]
+        prompts += [(session, when, text) for when, text in mine]
+    out = {}
+    for session, when, text in prompts:
+        if workers.get(session) != when and typed(text):
+            out[round(when, 3)] = bool(tooling.get(session)) or out.get(round(when, 3), False)
+    return out
+
+
+# ---------------------------------------------------------------- store
+
+def read_rows(path, header):
+    """Saved rows. A missing file is empty; a damaged one is an error."""
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        return []
+    except OSError:
+        raise SourceError(f"cannot read {path.name}")
+    if not lines or lines[0] != header:
+        raise SourceError(f"{path.name} has the wrong header")
+    rows = [line.split("\t") for line in lines[1:] if line]
+    if any(len(r) != len(header.split("\t")) for r in rows):
+        raise SourceError(f"{path.name} has a damaged row")
+    return rows
+
+
+def write_private(path, text):
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    handle, temp = tempfile.mkstemp(dir=path.parent, prefix=".owner-time.")  # mode 600
+    with os.fdopen(handle, "w", encoding="utf-8") as out:
+        out.write(text)
+    os.replace(temp, path)
+
+
+def app_rows():
+    try:
+        return {(int(s), a): int(e) for s, e, a in read_rows(APP_STORE, "start\tend\tapp")}
+    except ValueError:
+        raise SourceError(f"{APP_STORE.name} has a damaged row")
+
+
+def prompt_rows():
+    try:
+        return {round(float(t), 3): c == "tooling" for t, c in read_rows(PROMPT_STORE, "time\tclass")}
+    except ValueError:
+        raise SourceError(f"{PROMPT_STORE.name} has a damaged row")
+
+
+def read_meta():
+    try:
+        meta = json.loads(META.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError):
+        raise SourceError(f"cannot read {META.name}")
+    return meta
+
+
+def knowledge():
+    """(oldest start of any app, rows of the coding apps)."""
+    if not KNOWLEDGE.is_file():
+        raise SourceError("no app usage database (needs macOS and Full Disk Access)")
+    try:
+        db = sqlite3.connect(f"file:{quote(str(KNOWLEDGE))}?mode=ro", uri=True, timeout=10)
+        try:
+            usage = "FROM ZOBJECT WHERE ZSTREAMNAME = '/app/usage'"
+            oldest = db.execute(f"SELECT min(ZSTARTDATE) {usage}").fetchone()[0]
+            rows = db.execute(f"SELECT ZSTARTDATE, ZENDDATE, ZVALUESTRING {usage} AND ZVALUESTRING IN (?,?,?,?)",
+                              APPS).fetchall()
+        finally:
+            db.close()
+    except sqlite3.Error:
+        raise SourceError("cannot read the app usage database (needs Full Disk Access)")
+    if oldest is None:
+        raise SourceError("the app usage database has no rows")
+    return oldest + MAC_EPOCH, [(int(s + MAC_EPOCH), int(e + MAC_EPOCH), a) for s, e, a in rows
+                                if isinstance(s, (int, float)) and isinstance(e, (int, float))]
+
+
+def snapshot():
+    """One snapshot at a time: a second one waits, then adds to the first."""
+    STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with os.fdopen(os.open(LOCK, os.O_WRONLY | os.O_CREAT, 0o600), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return save_rows()
+
+
+def save_rows():
+    meta, saved_apps, saved_prompts = read_meta(), app_rows(), prompt_rows()
+    failed, added_apps, added_prompts = [], 0, 0
+
+    try:
+        oldest, rows = knowledge()
+        through = meta.get("app_through") or max(saved_apps.values(), default=None)
+        if through is not None and oldest > through:
+            # macOS dropped rows nobody saved: those weeks have no number.
+            meta.setdefault("holes", []).append([through, oldest])
+        for start, end, app in rows:
+            added_apps += (start, app) not in saved_apps
+            saved_apps[(start, app)] = max(end, saved_apps.get((start, app), end))
+        write_private(APP_STORE, "start\tend\tapp\n"
+                      + "".join(f"{s}\t{e}\t{a}\n" for (s, a), e in sorted(saved_apps.items())))
+        meta["app_through"] = NOW
+        # The first moment app usage is known from: the store's oldest row or
+        # the oldest saved one. Before it, app time is missing.
+        first_known = [meta.get("app_since"), oldest, min((s for s, _ in saved_apps), default=None)]
+        meta["app_since"] = min(t for t in first_known if t is not None)
+    except SourceError as error:
+        failed.append(str(error))
+
+    problems, bad = [], []
+    sources = set(meta.get("prompt_sources", []))
+    found, missing = {}, []
+    for name, read in (("Claude", claude_prompts), ("Codex", codex_prompts)):
+        rows = read(problems, bad)
+        if rows:
+            sources.add(name)
+        elif name in sources and not CHATS[name].exists():
+            missing.append(name)
+        for when, tooling in rows.items():
+            found[when] = tooling or found.get(when, False)
+    meta["prompt_sources"] = sorted(sources)
+    # Claude Code deletes old chats, so its folder sets the date. Codex sets it
+    # only on a machine that never had a Claude Code prompt.
+    since = oldest_chat(CHATS["Claude"])
+    if since is None and "Claude" not in sources:
+        since = oldest_chat(CHATS["Codex"])
+    if since is not None:
+        meta["prompts_since"] = min(since, meta.get("prompts_since", since))
+    for when, tooling in found.items():
+        added_prompts += when not in saved_prompts
+        saved_prompts[when] = tooling or saved_prompts.get(when, False)
+    if saved_prompts:
+        write_private(PROMPT_STORE, "time\tclass\n" + "".join(
+            f"{t:.3f}\t{'tooling' if c else 'other'}\n" for t, c in sorted(saved_prompts.items())))
+    if problems:
+        failed.append(f"could not read {len(problems)} transcript files or folders")
+    failed += [f"the {name} chat folder is missing; an earlier snapshot read prompts from it" for name in missing]
+    if found and not problems and not missing:
+        meta["prompts_through"] = NOW
+
+    write_private(META, json.dumps(meta) + "\n")
+    print(f"owner-time: added {added_apps} app rows and {added_prompts} prompt rows")
+    if bad:
+        print(f"owner-time: skipped {len(bad)} bad transcript records", file=sys.stderr)
+    for reason in failed:
+        print(f"owner-time: {reason}", file=sys.stderr)
+    return 2 if failed else 0
+
+
+# ---------------------------------------------------------------- weeks
+
+def merged(spans):
+    out = []
+    for start, end in sorted(spans):
+        if out and start <= out[-1][1]:
+            out[-1][1] = max(out[-1][1], end)
+        else:
+            out.append([start, end])
+    return out
+
+
+def measured_minutes(start, spans, prompts):
+    """App minutes of each day times the day's share of tooling prompts."""
+    def in_app(when):
+        return any(a - APP_SLACK <= when <= b + APP_SLACK for a, b in near)
+
+    near = [s for s in spans if s[1] > start - APP_SLACK and s[0] < start + WEEK + APP_SLACK]
+    days, shares = [], []
+    for day in range(start, start + WEEK, DAY):
+        days.append(sum(max(0, min(b, day + DAY) - max(a, day)) for a, b in near) / 60)
+        shares.append([c for t, c in prompts if day <= t < day + DAY and in_app(t)])
+    week = [c for day in shares for c in day]
+    if not any(days) or not week:
+        return None
+    return sum(m * (sum(s) / len(s) if s else sum(week) / len(week)) for m, s in zip(days, shares))
+
+
+def prompt_minutes(low, high, prompts):
+    """Tooling prompts from low up to high, joined when at most 15 minutes apart."""
+    total, last = 0.0, None
+    for when in sorted(t for t, c in prompts if c and low <= t < high):
+        if last is not None and when - last <= JOIN_GAP:
+            total += when - last
+        last = when
+    return total / 60
+
+
+def one_decimal(minutes):
+    """One decimal; a whole number prints without ".0" (jq 1.7+ keeps the source text)."""
+    value = round(float(minutes), 1)
+    return int(value) if value.is_integer() else value
+
+
+def rule_change():
+    """The day locked in rollout.tsv, or None: no week is a baseline week then."""
+    day = dict(read_rows(ROLLOUT, "change\tdate")).get("first_rule_change")
+    try:
+        return utc_day(day) if day else None
+    except ValueError:
+        raise SourceError(f"{ROLLOUT.name} has no valid first_rule_change date")
+
+
+def week_minutes():
+    meta = read_meta()
+    saved = app_rows()
+    spans = merged((s, e) for (s, _), e in saved.items() if e > s)
+    prompts = sorted(prompt_rows().items())
+    if not prompts:
+        return []
+    prompts_through = meta.get("prompts_through") or 0
+    app_through = meta.get("app_through") or 0
+    since = meta.get("app_since") or min((s for s, _ in saved), default=None)
+    lead = [[APP_FROM, since]] if since and since > APP_FROM else []
+    holes = merged(lead + meta.get("holes", []))
+    cutoff = rule_change()
+    prompts_since = meta.get("prompts_since")
+
+    def prompts_gone(start):
+        """Chats from the start of this week may be deleted."""
+        return prompts_since is not None and start < prompts_since
+    # The ratio comes from covered time only. Prompts are not filtered by app
+    # span: the November weeks cannot be, and both sides must be the same kind.
+    covered = [(t, c) for t, c in prompts if not any(a <= t < b for a, b in holes)]
+
+    def app_minutes(start):
+        if min(prompts_through, app_through) < start + WEEK:
+            return None
+        return measured_minutes(start, spans, prompts)
+
+    pairs = [(app_minutes(w), prompt_minutes(w, w + WEEK, covered)) for w in OVERLAP]
+    ratio = None
+    if not prompts_gone(OVERLAP[0]) and all(app and typed_time for app, typed_time in pairs):
+        each = [app / typed_time for app, typed_time in pairs]
+        if max(each) / min(each) - 1 <= RATIO_LIMIT:
+            ratio = sum(a for a, _ in pairs) / sum(p for _, p in pairs)
+
+    def app_week(start):
+        """(minutes, source) of a week from APP_FROM on."""
+        lost = [(max(a, start), min(b, start + WEEK)) for a, b in holes if a < start + WEEK and b > start]
+        part = app_minutes(start)
+        baseline = cutoff is not None and start + WEEK <= cutoff
+        if baseline and prompts_gone(start):
+            return None, None
+        if not lost:
+            return part, "measured"
+        if not baseline or part is None or not ratio or sum(b - a for a, b in lost) > HOLE_LIMIT:
+            return None, None
+        return part + sum(prompt_minutes(a, b, prompts) for a, b in lost) * ratio, "estimate"
+
+    first = int(prompts[0][0] // DAY * DAY)
+    first -= datetime.fromtimestamp(first, timezone.utc).weekday() * DAY
+    out = []
+    for start in range(min(first, ESTIMATE_FROM), int(NOW) - WEEK + 1, WEEK):
+        minutes, source = None, None
+        if start >= APP_FROM:
+            minutes, source = app_week(start)
+        elif (start >= ESTIMATE_FROM and ratio and prompts_through >= start + WEEK and not prompts_gone(start)
+              and any(start <= t < start + WEEK for t, _ in prompts)):
+            minutes, source = prompt_minutes(start, start + WEEK, prompts) * ratio, "estimate"
+        day = datetime.fromtimestamp(start, timezone.utc)
+        year, number, _ = day.isocalendar()
+        out.append({"week": f"{year}-W{number:02d}", "start": day.strftime("%Y-%m-%d"),
+                    "owner_minutes": None if minutes is None else one_decimal(minutes),
+                    "owner_minutes_source": None if minutes is None else source})
+    return out
+
+
+def main(argv):
+    try:
+        if argv == ["snapshot"]:
+            return snapshot()
+        if argv == ["weeks", "--json"]:
+            print(json.dumps(week_minutes()))
+            return 0
+    except (SourceError, OSError) as error:
+        print(f"owner-time: {error}", file=sys.stderr)
+        return 2
+    print("usage: owner-time snapshot | owner-time weeks --json", file=sys.stderr)
+    return 64
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

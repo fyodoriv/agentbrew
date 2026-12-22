@@ -8,9 +8,9 @@
 #
 # At the end of every agent turn (Stop event), check the transcript for
 # evidence that verification was actually run. If the agent modified code
-# files (Write/Edit on *.ts/.tsx/.js/.jsx/.py/.sh) but never invoked a
+# files with Write, Edit, MultiEdit or NotebookEdit but never completed a
 # verify command (npm test / npx vitest / tsc / npm run build /
-# npm run verify / pytest / shellcheck), BLOCK the Stop — the agent
+# npm run verify / make lint / make check / pytest / shellcheck), BLOCK the Stop — the agent
 # can't claim "done" without empirical proof.
 #
 # **What gets blocked**:
@@ -19,18 +19,30 @@
 #   - Agent updates a bash script, never runs `shellcheck` or `bats` → block
 #
 # **What does NOT get blocked**:
-#   - Read-only sessions (no Write/Edit calls)
+#   - Read-only sessions
+#   - Edits outside any git working tree (scratch scripts in /tmp, $TMPDIR,
+#     ~/.cache, the agent scratchpad): no repo gate applies to them
 #   - Pure docs / markdown sessions (no code-shaped files touched)
-#   - Sessions where the agent ran at least ONE verify command per modified
-#     file category
+#   - A successful foreground check after the latest code edit, also as
+#     `cd <path> && <check>` (one leading cd only) or `uv run pytest`,
+#     `uv run ruff check`, `uv run pyright`
+#   - An explicit hosted run watch that reports success for the same run ID,
+#     also cut by one trailing `| tail -N` or `| head -N` when the visible
+#     output keeps the success line (a local check with a pipe never counts:
+#     the pipe hides its exit status)
+#   - A live ci-watch-fail-fast.sh watch of this worktree's pending HEAD.
+#     This allows waiting only. The next Stop checks again.
 #
 # **Bypass**: `HOOK_BYPASS_VERIFY_BEFORE_COMPLETION=1` for the genuinely
 # read-only sessions that the heuristic miscategorizes (rare). Or
 # explicitly skip with `MINSKY_PIPELINE=1` for orchestrator-driven runs
 # that have their own verify gate downstream.
 #
+# **Turn start**: the last real user message. A task notice or a compaction
+# summary is a user row the host writes; it does not start a turn.
+#
 # **Heuristic**: parses the transcript JSONL file for tool_use entries.
-# Counts Write/Edit on code files vs verify command invocations. Best-
+# Counts edits to code files and successful verify results. Best-
 # effort — false negatives (allowed when shouldn't be) are preferable to
 # false positives (blocked legitimate work). Cron-wired auto-heal could
 # tighten this later.
@@ -67,31 +79,68 @@ if [ -z "$TRANSCRIPT_PATH" ] || [ ! -f "$TRANSCRIPT_PATH" ]; then
   verdict_bypass "$HOOK_ID" "no transcript path (best-effort)"
 fi
 
-# Count code-file edits in this turn. Transcript JSONL: each line is an
-# event; tool_use events for Edit/Write have tool_input.file_path. We
-# count files matching code-shaped extensions.
-CODE_EDITS=$(jq -r 'select(.message.content[]?.type == "tool_use" and (.message.content[].name == "Write" or .message.content[].name == "Edit"))
-  | .message.content[] | select(.type == "tool_use" and (.name == "Write" or .name == "Edit"))
-  | .input.file_path // empty' "$TRANSCRIPT_PATH" 2>/dev/null \
-  | grep -cE '\.(ts|tsx|js|jsx|py|sh|go|rs|java|rb|cpp|c|h)$' || true)
-
-if [ "$CODE_EDITS" = "0" ] || [ -z "$CODE_EDITS" ]; then
-  verdict_bypass "$HOOK_ID" "no code-file edits this turn (CODE_EDITS=$CODE_EDITS)"
+# An edit counts only inside a git working tree. A throwaway script in a
+# scratch folder (/tmp, $TMPDIR, ~/.cache, the agent scratchpad) has no gate.
+# A path that does not exist yet is judged by its nearest existing folder.
+# Only git's own "not a git repository" answer skips an edit. Without git,
+# for a relative path, or on any other git error, the edit still counts.
+in_no_work_tree() {
+  local dir answer
+  case "$1" in /*) ;; *) return 1 ;; esac
+  dir="$(dirname "$1")"
+  while [ ! -d "$dir" ]; do dir="$(dirname "$dir")"; done
+  if answer="$(env -u GIT_DIR -u GIT_WORK_TREE LC_ALL=C git -C "$dir" rev-parse --is-inside-work-tree 2>&1)"; then
+    return 1
+  fi
+  case "$answer" in *"not a git repository"*) return 0 ;; *) return 1 ;; esac
+}
+OUTSIDE='[]'
+if command -v git >/dev/null 2>&1; then
+  OUTSIDE="$(hook_jq -L "$__HOOK_LIB_DIR" -Rnr --arg mode edited-paths -f "$__HOOK_LIB_DIR/verification-results.jq" "$TRANSCRIPT_PATH" 2>/dev/null |
+    sort -u | while IFS= read -r path; do
+      if [ -n "$path" ] && in_no_work_tree "$path"; then printf '%s\n' "$path"; fi
+    done | hook_jq -Rnc '[inputs]')" || OUTSIDE='[]'
 fi
 
-# Count verify command invocations. tool_use Bash events with commands
-# matching test / typecheck / lint / build patterns.
-VERIFY_CMDS=$(jq -r 'select(.message.content[]?.type == "tool_use" and .message.content[].name == "Bash")
-  | .message.content[] | select(.type == "tool_use" and .name == "Bash")
-  | .input.command // empty' "$TRANSCRIPT_PATH" 2>/dev/null \
-  | grep -cE '\b(npm|yarn|pnpm)[[:space:]]+(test|run[[:space:]]+(test|verify|build|lint|typecheck))\b|\bnpx[[:space:]]+(vitest|jest|tsc|biome)\b|\btsc[[:space:]]*--noEmit\b|\bpytest\b|\bshellcheck\b|\bbats\b|\bgo[[:space:]]+test\b|\bcargo[[:space:]]+(test|check)\b' || true)
+# The parser counts this turn's edits and matches checks to successful results.
+COUNTS="$(hook_jq -L "$__HOOK_LIB_DIR" -Rnr --argjson outside "$OUTSIDE" -f "$__HOOK_LIB_DIR/verification-results.jq" "$TRANSCRIPT_PATH" 2>/dev/null)" ||
+  verdict_bypass "$HOOK_ID" "could not read the transcript"
+IFS=$'\t' read -r CODE_EDITS VERIFY_CMDS <<< "$COUNTS"
 
-if [ -z "$VERIFY_CMDS" ]; then
-  VERIFY_CMDS=0
+if [ "$CODE_EDITS" = "0" ]; then
+  verdict_bypass "$HOOK_ID" "no code-file edits this turn"
 fi
+
+# A launch notice can be missing or stale. Use the watcher's per-process
+# marker instead. Recheck liveness even if a hard kill skipped its EXIT trap.
+watching_head() {
+  local cwd dir head file pid path command
+  local paths=()
+  cwd="$(json_get "$INPUT" '.cwd')"
+  cwd="${cwd:-$PWD}"
+  dir="$(git -C "$cwd" rev-parse --absolute-git-dir 2>/dev/null)" || return 1
+  head="$(git -C "$cwd" rev-parse --verify HEAD 2>/dev/null)" || return 1
+  for file in "$dir/agentbrew-ci-$head-"*; do
+    [ -f "$file" ] || continue
+    pid="${file##*-}"
+    pid="${pid%%.*}"
+    [[ "$pid" =~ ^[1-9][0-9]*$ ]] || continue
+    command="$(ps -ww -p "$pid" -o command= 2>/dev/null)" || continue
+    [[ "$command" =~ (^|/|[[:space:]])ci-watch-fail-fast\.sh[[:space:]] ]] || continue
+    # A pending run only covers edits already in this commit.
+    while IFS= read -r path; do paths+=("$path"); done <<< "${COUNTS#*$'\n'}"
+    git -C "$cwd" --literal-pathspecs ls-files --error-unmatch -- "${paths[@]}" >/dev/null 2>&1 || return 1
+    git -C "$cwd" --literal-pathspecs diff --quiet "$head" -- "${paths[@]}" || return 1
+    return 0
+  done
+  return 1
+}
 
 if [ "$VERIFY_CMDS" = "0" ]; then
-  verdict_block "$HOOK_ID" "Verify Before Completion (IRON LAW): turn modified $CODE_EDITS code file(s) but ran ZERO verify commands. Run at least one of: \`npm test\`, \`npm run verify\`, \`npx vitest run\`, \`npx tsc --noEmit\`, \`pytest\`, \`shellcheck\` — whichever fits the project. The agent is probabilistic; deterministic checks are the only guarantee work doesn't regress. Bypass: HOOK_BYPASS_VERIFY_BEFORE_COMPLETION=1 (use sparingly — only for genuinely read-only turns the heuristic miscategorizes)."
+  if watching_head; then
+    verdict_allow "$HOOK_ID" "not verified yet: a background ci-watch-fail-fast.sh watch is pending for HEAD"
+  fi
+  verdict_block "$HOOK_ID" "Verify Before Completion: found $CODE_EDITS code edit(s) and no successful check result. Use the gate in the project guide. For a hosted gate, read the exact run once it ends with bash $__HOOK_LIB_DIR/ci-watch-fail-fast.sh <run-id>."
 fi
 
 verdict_allow "$HOOK_ID" "verified ($VERIFY_CMDS verify cmd(s) for $CODE_EDITS code edit(s))"

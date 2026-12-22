@@ -70,11 +70,44 @@ that is already installed; `sync --pull` also redeploys changed hook
 scripts). Then check that the installed copy shows the
 change. A merged edit that never reaches the agent helps nobody.
 
-Keep each edit small. Every skill used gets one update:
+Keep each edit small. Route each skill used by the severity of what you
+learned (issue 1626: one commit per goal retro made a quarter of all
+agentbrew commits):
 
-- It caused or missed a problem: the change that would have prevented it.
-- It worked as written: a new eval case built from this run's scenario, so
-  that behavior stays tested. This is a real update, not churn.
+| What you learned | Action | Retro line |
+|---|---|---|
+| The skill caused or missed a problem that cost time or changed the result | Edit it now and ship it in this session | `<skill>: <what changed>, PR #123` |
+| A low-severity learning: a small wording fix, or an optional eval case from a run that went as written | Add one line to the weekly batch file (below); no commit now | `<skill>: weekly batch` |
+| The goal is met and the skill worked as written | Nothing to edit | `<skill>: goal met, no edit` |
+
+`goal met, no edit` counts only after the retro holds `Goal result: met`
+(not `partly met`). A partly met or blocked goal still gets a real update or
+a batch entry per skill.
+
+### Weekly batch
+
+The batch file is `<state dir>/retro-batch.md` (in Claude Code with
+agentbrew, `~/.cache/agentbrew/run-goal/retro-batch.md`, next to the retro
+file). It is machine-local. Add one line per learning:
+
+`- YYYY-MM-DD <skill>: <the exact change> (<source repo and path>)`
+
+The `goal-retro-before-stop` hook accepts `<skill>: weekly batch` only while
+this file holds a line for that skill.
+
+At the end of each retro, group lines by source repo and skill. Check
+each skill separately, even when skills share a repo.
+
+1. When that skill's oldest line is at least 7 days old, check for an open
+   batch PR. Add new cases to it if you own it. Never open a second one.
+2. Before opening a batch, fetch the default branch. If an eval-only change
+   for this skill landed in the past 7 days, keep its lines for a later
+   retro. A new calendar week does not reset the wait.
+3. Otherwise, deduplicate the prompts and ship one branch and one PR per
+   skill through its repo's delivery flow. In agentbrew, append with
+   `node scripts/add-eval.mjs` and run `node scripts/lint-eval-history.mjs`.
+   After merge, remove only the lines that landed. Keep pending lines.
+
 Follow the target repo's rules (`AGENTS.md`): tests, docs, commit style, and
 leak checks.
 
@@ -99,6 +132,31 @@ the loop. In a goal run:
   still exits 0, and writes a benchmark with 0% pass rates and "Delta +0.00".
   Treat that line or a run count of 0 as a failed benchmark, not a result.
 
+## Goal record
+
+Every finished goal leaves one line in the goal record,
+`~/.local/state/agentbrew/goal-retros.jsonl`. Revamp story S02 and the
+`goals_zero_skill_edits_28d` gauge read it: a good goal ends with no skill or
+eval edit. After the `Goal result:` line is in the retro file, run:
+
+`python3 <run-goal source>/scripts/record-goal.py --retro <retro file> --skill-edits N`
+
+- `N` counts the skills used whose retro line is a commit, a PR, a
+  `weekly batch` entry or a task. `goal met, no edit` and
+  `host-served, no source` lines count 0.
+- The script takes the goal id (first 8 characters of the session id) from
+  the file name and the outcome from `Goal result:`: `met` is `success`,
+  `partly met` is `partial`, `blocked` is `blocked`. It never writes the goal
+  text.
+- It writes nothing and exits 1 while the result is `in progress` or
+  missing. Run it again on a resumed goal: it replaces that goal's line.
+- Without a retro file (another agent host), pass
+  `--goal <short id> --outcome success|partial|blocked` instead of `--retro`.
+
+Inside Orca (or when you compare routes), also log the goal's wall time and
+its orphaned worktrees with `scripts/orca-ledger.py`. See the Ledger section of
+[orca-workers.md](orca-workers.md).
+
 ## 6. Remember
 
 If the agent has a memory tool, store the reusable lessons: decisions with
@@ -118,10 +176,10 @@ When the user corrected how you work, or a standing rule turned out to be
 missing, update the source of the user's rules too: `AGENTS.md`, or the file
 that generates `CLAUDE.md`. Keep it short: each rule must change behavior.
 
-A skill that worked as written still gets an edit, such as a new eval case.
-An existing eval that already covers the run is not an update. The
-`goal-retro-before-stop` hook rejects retro lines that say "no change",
-"already covers", or "skipped". Write the real commit SHA or PR instead.
+A retro line must name a real update: a commit SHA or PR, a weekly batch
+entry, or `goal met, no edit` on a met goal. The `goal-retro-before-stop`
+hook rejects other lines that say "no change", "already covers", or
+"skipped".
 `commit_session_legacy` needs `session_id`, `agent_id`, `task_summary`, and
 `outcome` (`success`, `partial`, or `failure`). Load its schema first.
 

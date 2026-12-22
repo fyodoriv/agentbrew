@@ -3,7 +3,7 @@ import { basename, isAbsolute } from "node:path";
 import { logSkipped } from "../core/logger.js";
 import { AGENT_DEFINITIONS, type AgentConfig } from "../types.js";
 import { expandHome } from "../utils.js";
-import { readMcpJson, writeMcpJson } from "./mcp.js";
+import { readMcpJsonStrict, reportMcpConfigReadFailure, writeMcpJson } from "./mcp.js";
 
 /**
  * Why this exists
@@ -28,18 +28,10 @@ import { readMcpJson, writeMcpJson } from "./mcp.js";
  *    shell. Node-based runners are unaffected — `npx` reads the same trust
  *    store the launcher already configures.
  *
- * What it does
- * ------------
- * One pass over every JSON-format MCP config (global block plus every
- * per-project block) that prunes entries whose command cannot resolve, prunes
- * entries held back by quarantine, and injects the discovered CA bundle into
- * Python-runner entries. Every repair is idempotent, so a re-run on a clean
- * config writes nothing.
- *
- * Servers that agentbrew state defines are never pruned for an unresolvable
- * command. State is authoritative: the regular sync path rewrites those
- * entries with the correct command, and deleting them here would race that
- * write. Quarantine is the one exception — see `./quarantine.ts`.
+ * The sweep checks global and per-project JSON MCP entries. It reports missing
+ * paths and adds the CA bundle to Python runners. With pruning enabled it can
+ * remove retired managed entries and entries held back by quarantine. Current
+ * state definitions get their commands from regular sync.
  */
 
 /** Package runners that download dependencies over TLS when the server starts. */
@@ -57,7 +49,11 @@ const CA_BUNDLE_CANDIDATES = ["~/.config/ssl/corporate-combined-ca.pem", "~/.con
 /** Args ending in one of these are scripts the runner must be able to read. */
 const SCRIPT_EXTENSION = /\.(py|js|mjs|cjs|ts|sh)$/;
 
-export type EndpointRepairKind = "prune-unresolvable-command" | "inject-corporate-ca" | "prune-quarantined-server";
+export type EndpointRepairKind =
+  | "prune-unresolvable-command"
+  | "report-unresolvable-command"
+  | "inject-corporate-ca"
+  | "prune-quarantined-server";
 
 export interface EndpointRepairFinding {
   /** Dot-path to the entry, e.g. `projects./Users/me/app.mcpServers.atlassian`. */
@@ -80,9 +76,12 @@ export interface EndpointRepairFileResult {
 export interface EndpointRepairSweepOptions {
   dryRun?: boolean;
   detected?: AgentConfig[];
-  /** Server names agentbrew state owns — never pruned. */
+  prune?: boolean;
+  /** Config keys derived from current and previously managed server names. */
+  managedEntryKeys?: ReadonlySet<string>;
+  /** Active state names get their command from regular sync. */
   stateServerNames?: ReadonlySet<string>;
-  /** Config keys held back by quarantine — always pruned. See `./quarantine.ts`. */
+  /** Config keys held back by quarantine, derived from state. */
   quarantinedEntryKeys?: ReadonlySet<string>;
   /** Overrides CA discovery. Pass `null` to disable the CA repair outright. */
   caBundlePath?: string | null;
@@ -106,12 +105,16 @@ export function resolveCorporateCaBundle(exists: (path: string) => boolean = exi
   return undefined;
 }
 
+function isMissingEndpointPath(path: string, exists: (path: string) => boolean): boolean {
+  const resolved = path.startsWith("~/") ? expandHome(path) : path;
+  return isAbsolute(resolved) && !exists(resolved);
+}
+
 /**
- * Absolute paths in an entry that must exist for the server to launch.
+ * Paths in an entry that must exist for the server to launch.
  *
- * Only absolute paths are considered. A bare command such as `npx` or `uvx` is
- * resolved through PATH at spawn time, and PATH inside a GUI MCP host differs
- * from PATH here — treating a bare name as missing would prune working entries.
+ * Check absolute and home-relative paths. A GUI MCP host can have a different
+ * PATH, so leave bare commands for the host to resolve.
  */
 export function unresolvablePathsForEntry(
   entry: Record<string, unknown>,
@@ -121,7 +124,7 @@ export function unresolvablePathsForEntry(
   const missing: string[] = [];
 
   const command = typeof entry.command === "string" ? entry.command : "";
-  if (isAbsolute(command) && !exists(command)) missing.push(command);
+  if (isMissingEndpointPath(command, exists)) missing.push(command);
 
   // Args also carry flag values and URLs, so only two shapes are treated as
   // required paths: a script the runner executes, and the value of the
@@ -131,7 +134,7 @@ export function unresolvablePathsForEntry(
     const isScript = SCRIPT_EXTENSION.test(arg);
     const isProjectDir = index > 0 && args[index - 1] === "--directory";
     if (!isScript && !isProjectDir) continue;
-    if (isAbsolute(arg) && !exists(arg)) missing.push(arg);
+    if (isMissingEndpointPath(arg, exists)) missing.push(arg);
   }
 
   return missing;
@@ -212,62 +215,36 @@ export function collectMcpEntrySlices(config: Record<string, unknown>, mcpKey: s
 }
 
 interface RepairContext {
+  prune: boolean;
+  managedEntryKeys: ReadonlySet<string>;
   stateServerNames: ReadonlySet<string>;
   quarantinedEntryKeys: ReadonlySet<string>;
   caBundlePath?: string;
   exists: (path: string) => boolean;
 }
 
-function planRepairs(
-  slices: EntrySlice[],
-  ctx: RepairContext,
-): Array<{ slice: EntrySlice; finding: EndpointRepairFinding }> {
-  const planned: Array<{ slice: EntrySlice; finding: EndpointRepairFinding }> = [];
-
-  for (const slice of slices) {
-    // Checked before the state guard: a quarantined server is still defined in
-    // state, and state ownership is exactly what would otherwise protect it.
-    if (ctx.quarantinedEntryKeys.has(slice.server)) {
-      planned.push({
-        slice,
-        finding: {
-          path: slice.basePath,
-          server: slice.server,
-          kind: "prune-quarantined-server",
-          detail: "quarantined in agentbrew state",
-        },
-      });
-      continue;
-    }
-
-    const missing = ctx.stateServerNames.has(slice.server) ? [] : unresolvablePathsForEntry(slice.entry, ctx.exists);
-    if (missing.length > 0) {
-      planned.push({
-        slice,
-        finding: {
-          path: slice.basePath,
-          server: slice.server,
-          kind: "prune-unresolvable-command",
-          detail: `missing path: ${missing.join(", ")}`,
-        },
-      });
-      continue;
-    }
-
-    if (ctx.caBundlePath && needsCorporateCaBundle(slice.entry) && !hasCaBundle(slice.entry)) {
-      planned.push({
-        slice,
-        finding: {
-          path: slice.basePath,
-          server: slice.server,
-          kind: "inject-corporate-ca",
-          detail: `added CA bundle ${ctx.caBundlePath}`,
-        },
-      });
-    }
+function findRepair(slice: EntrySlice, ctx: RepairContext): EndpointRepairFinding | undefined {
+  const entry = { path: slice.basePath, server: slice.server };
+  if (ctx.quarantinedEntryKeys.has(slice.server)) {
+    if (!ctx.prune) return undefined;
+    return { ...entry, kind: "prune-quarantined-server", detail: "quarantined in agentbrew state" };
   }
 
-  return planned;
+  const missing = ctx.stateServerNames.has(slice.server) ? [] : unresolvablePathsForEntry(slice.entry, ctx.exists);
+  if (missing.length > 0) {
+    const canPrune = ctx.prune && ctx.managedEntryKeys.has(slice.server);
+    return {
+      ...entry,
+      kind: canPrune ? "prune-unresolvable-command" : "report-unresolvable-command",
+      detail: `missing path: ${missing.join(", ")}`,
+    };
+  }
+
+  if (ctx.caBundlePath && needsCorporateCaBundle(slice.entry) && !hasCaBundle(slice.entry)) {
+    return { ...entry, kind: "inject-corporate-ca", detail: `added CA bundle ${ctx.caBundlePath}` };
+  }
+
+  return undefined;
 }
 
 /**
@@ -279,38 +256,46 @@ function planRepairs(
 export function repairOneMcpConfig(
   path: string,
   mcpKey: string,
-  options: {
+  {
+    dryRun,
+    prune = false,
+    managedEntryKeys = new Set<string>(),
+    stateServerNames,
+    quarantinedEntryKeys = new Set<string>(),
+    caBundlePath,
+    exists = existsSync,
+  }: {
     dryRun: boolean;
+    prune?: boolean;
+    managedEntryKeys?: ReadonlySet<string>;
     stateServerNames: ReadonlySet<string>;
     quarantinedEntryKeys?: ReadonlySet<string>;
     caBundlePath?: string;
     exists?: (p: string) => boolean;
   },
 ): { fixedCount: number; findings: EndpointRepairFinding[] } {
-  const exists = options.exists ?? existsSync;
   if (!exists(path)) return { fixedCount: 0, findings: [] };
 
   let config: Record<string, unknown>;
   try {
-    config = readMcpJson(path) as Record<string, unknown>;
+    config = readMcpJsonStrict(path);
   } catch (e) {
-    logSkipped("mcp/endpoint-repair/read", e);
+    reportMcpConfigReadFailure("mcp/endpoint-repair/read", e);
     return { fixedCount: 0, findings: [] };
   }
 
-  const slices = collectMcpEntrySlices(config, mcpKey);
-  const planned = planRepairs(slices, {
-    stateServerNames: options.stateServerNames,
-    quarantinedEntryKeys: options.quarantinedEntryKeys ?? new Set<string>(),
-    caBundlePath: options.caBundlePath,
-    exists,
+  const context = { prune, managedEntryKeys, stateServerNames, quarantinedEntryKeys, caBundlePath, exists };
+  const planned = collectMcpEntrySlices(config, mcpKey).flatMap((slice) => {
+    const finding = findRepair(slice, context);
+    return finding ? [{ slice, finding }] : [];
   });
   const findings = planned.map((item) => item.finding);
-  if (findings.length === 0 || options.dryRun) return { fixedCount: 0, findings };
+  const repairs = planned.filter(({ finding }) => finding.kind !== "report-unresolvable-command");
+  if (repairs.length === 0 || dryRun) return { fixedCount: 0, findings };
 
-  for (const { slice, finding } of planned) {
+  for (const { slice, finding } of repairs) {
     if (finding.kind === "inject-corporate-ca") {
-      if (options.caBundlePath) injectCaBundle(slice.entry, options.caBundlePath);
+      if (caBundlePath) injectCaBundle(slice.entry, caBundlePath);
     } else {
       delete slice.container[slice.server];
     }
@@ -318,7 +303,7 @@ export function repairOneMcpConfig(
 
   try {
     writeMcpJson(path, config);
-    return { fixedCount: findings.length, findings };
+    return { fixedCount: repairs.length, findings };
   } catch (e) {
     logSkipped("mcp/endpoint-repair/write", e);
     return { fixedCount: 0, findings };
@@ -329,11 +314,13 @@ export function repairOneMcpConfig(
  * Sweep every detected agent's JSON-format MCP config in one pass.
  *
  * `dryRun: true` reports findings without writing — used by drift checks.
- * `dryRun: false` applies them, so one `agentbrew sync` clears both classes.
+ * A live run applies repairs and returns warnings for missing paths it kept.
  */
 export function sweepMcpEndpointRepairs(options: EndpointRepairSweepOptions = {}): EndpointRepairFileResult[] {
   const {
     dryRun = false,
+    prune = false,
+    managedEntryKeys,
     detected,
     stateServerNames = new Set<string>(),
     quarantinedEntryKeys = new Set<string>(),
@@ -349,6 +336,8 @@ export function sweepMcpEndpointRepairs(options: EndpointRepairSweepOptions = {}
     const path = expandHome(agent.mcpConfig);
     const { fixedCount, findings } = repairOneMcpConfig(path, agent.mcpKey ?? "mcpServers", {
       dryRun,
+      prune,
+      managedEntryKeys,
       stateServerNames,
       quarantinedEntryKeys,
       caBundlePath,

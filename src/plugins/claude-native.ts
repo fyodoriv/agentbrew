@@ -14,13 +14,15 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { sync as writeFileSync } from "write-file-atomic";
+import { hasRecordedEmptyPluginInventory, readStoredLock } from "../lock.js";
 import {
-  assertFullNativeHookCopyModes,
   certifyFullNativeOutput,
   type NativeFacet,
   nativePluginEntry,
   planNativeSettingsCheck,
   publishSelectedNativePlugins,
+  verifyFullNativeHookCopyMask,
+  withNativeFullSignerFence,
 } from "./claude-native-selected.js";
 import { type ActivePlugin, activePlugins } from "./contributions.js";
 import { launcherPath, readPluginMcpServers, renderLauncher } from "./mcp-launcher.js";
@@ -116,11 +118,51 @@ function updateSettings(names: string[], preserveDisabled = false): void {
   writeJson(claudeSettingsPath(), settings);
 }
 
+const supportsSignerFence = process.platform === "darwin" || process.platform === "linux";
+
+/** Keep the installed pin and its full publication under the same owner. */
+export function publishPluginChange<T>(apply: () => T, discard?: () => void): T {
+  if (!supportsSignerFence) {
+    const result = apply();
+    publishNative(activePlugins());
+    return result;
+  }
+  let admitted = false;
+  try {
+    return withNativePublicationLock((beginMutation) => {
+      admitted = true;
+      const result = apply();
+      publishCertified(beginMutation);
+      return result;
+    });
+  } finally {
+    if (!admitted) discard?.();
+  }
+}
+
+function publishCertified(beginMutation: () => void): void {
+  const plugins = activePlugins();
+  withNativeFullSignerFence(plugins, (assertLock) => publishNative(plugins, { beginMutation, assertLock }));
+}
+
 /** Regenerate the local marketplace and settings from the active plugins. */
-export function emitClaudeNative(options?: { modules?: readonly NativeFacet[]; certifyFullOutput?: boolean }): void {
+export function emitClaudeNative(options?: {
+  modules?: readonly NativeFacet[];
+  /** Refresh privacy patterns while plugin commands cannot change the pin. */
+  prepare?: () => void;
+  certifyFullOutput?: boolean;
+  skipEmptyPublication?: boolean;
+}): void {
   const modules = options?.modules;
+  if (!supportsSignerFence && (modules || options?.certifyFullOutput)) {
+    options?.prepare?.();
+    if (!modules) publishNative(activePlugins());
+    else if (activePlugins().length) throw new Error("Selected native plugin publication needs macOS or Linux.");
+    return;
+  }
   if (modules) {
     withNativePublicationLock((beginMutation) => {
+      options?.prepare?.();
       publishSelectedNativePlugins(activePlugins(), modules, {
         marketplace: marketplaceDir(),
         name: MARKETPLACE_NAME,
@@ -131,19 +173,29 @@ export function emitClaudeNative(options?: { modules?: readonly NativeFacet[]; c
     return;
   }
   if (options?.certifyFullOutput) {
-    withNativePublicationLock((beginMutation) => publishNative({ beginMutation }));
+    withNativePublicationLock((beginMutation) => {
+      options?.prepare?.();
+      publishCertified(beginMutation);
+    });
     return;
   }
-  publishNative();
+  if (options?.skipEmptyPublication) {
+    const lock = readStoredLock();
+    if (hasRecordedEmptyPluginInventory(lock)) return;
+    publishNative(activePlugins(lock?.plugins ?? []));
+    return;
+  }
+  publishNative(activePlugins());
 }
 
-function publishNative(certification?: { beginMutation: () => void }): void {
-  const plugins = activePlugins();
+function publishNative(
+  plugins: readonly ActivePlugin[],
+  certification?: { beginMutation: () => void; assertLock: () => void },
+): void {
   const checkSettings = certification && planNativeSettingsCheck(claudeSettingsPath());
-  if (certification) {
-    assertFullNativeHookCopyModes(plugins);
-    certification.beginMutation();
-  }
+  const hookCopyMask = certification ? verifyFullNativeHookCopyMask(plugins) : 0;
+  certification?.assertLock();
+  certification?.beginMutation();
   const entries = plugins.map(emitPlugin);
   pruneLaunchers(
     new Set(
@@ -166,11 +218,18 @@ function publishNative(certification?: { beginMutation: () => void }): void {
     rmSync(marketplaceDir(), { recursive: true, force: true });
   }
   const names = entries.map((entry) => entry.name);
-  if (checkSettings) {
-    certifyFullNativeOutput(plugins, marketplaceDir(), MARKETPLACE_NAME, RULES_HOOK, () => {
-      checkSettings();
-      updateSettings(names, true);
-    });
+  if (checkSettings && certification) {
+    certifyFullNativeOutput(
+      plugins,
+      { marketplace: marketplaceDir(), name: MARKETPLACE_NAME, rulesHook: RULES_HOOK, hookCopyMask },
+      {
+        assertLock: certification.assertLock,
+        applySettings: () => {
+          checkSettings();
+          updateSettings(names, true);
+        },
+      },
+    );
     return;
   }
   updateSettings(names);

@@ -242,6 +242,17 @@ describe("sync --pull requested owner policy", () => {
     expect(install).toHaveBeenCalledWith(undefined, { recommended: true });
   });
 
+  it("rejects an unknown plain selection before explicit Agentfile preparation", async () => {
+    await expect(
+      buildSilentProgram()
+        .exitOverride()
+        .parseAsync(["node", "test", "sync", "--only", "fixture-invalid", "--agentfile", "./Agentfile.yaml"]),
+    ).rejects.toMatchObject({ exitCode: 1 });
+    expect(mockApplyAgentfileAndInstall).not.toHaveBeenCalled();
+    expect(mockRunSyncParallel).not.toHaveBeenCalled();
+    expect(install).not.toHaveBeenCalled();
+  });
+
   it("rejects an invalid pull selection before applying or installing the Agentfile", async () => {
     await expect(
       buildSilentProgram()
@@ -256,7 +267,7 @@ describe("sync --pull requested owner policy", () => {
   it("forwards the selected sync modules on the pull route", async () => {
     vi.mocked(applyAgentfile).mockReturnValue(undefined);
     await buildSilentProgram().parseAsync(["node", "test", "sync", "--pull", "--only", "skills,hooks"]);
-    expect(update).toHaveBeenCalledWith({ dryRun: false, only: "skills,hooks" });
+    expect(update).toHaveBeenCalledWith({ pruneGlobalAgentfileSkills: false, dryRun: false, only: "skills,hooks" });
   });
 
   it("forwards requested skills even when additive application and installation have not recorded a selection", async () => {
@@ -274,7 +285,11 @@ describe("sync --pull requested owner policy", () => {
       "./Agentfile.yaml",
     ]);
     expect(install).toHaveBeenCalledWith("skill-creator", { skillOnly: true });
-    expect(update).toHaveBeenCalledWith({ dryRun: false, requestedSkills: ["skill-creator"] });
+    expect(update).toHaveBeenCalledWith({
+      pruneGlobalAgentfileSkills: false,
+      dryRun: false,
+      requestedSkills: ["skill-creator"],
+    });
   });
   it.each(["throw", "empty"])("aborts when present Agentfile application fails with %s", async (failure) => {
     const path = join(mkdtempSync(join(homedir(), "present-policy-")), "Agentfile.yaml");

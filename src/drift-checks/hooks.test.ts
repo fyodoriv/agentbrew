@@ -1,7 +1,17 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("node:fs", () => ({
+vi.mock("node:child_process", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("node:child_process")>()),
+  spawnSync: vi.fn(),
+}));
+
+vi.mock("node:fs", async (importOriginal) => ({
+  constants: (await importOriginal<typeof import("node:fs")>()).constants,
+  closeSync: vi.fn(),
   existsSync: vi.fn(),
+  fstatSync: vi.fn(),
+  openSync: vi.fn(),
   readFileSync: vi.fn(),
 }));
 
@@ -13,8 +23,14 @@ vi.mock("../state.js", () => ({
   loadState: vi.fn(),
 }));
 
-vi.mock("../hooks/manifest.js", () => ({
+vi.mock("../hooks/manifest.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../hooks/manifest.js")>()),
   loadManagedHooksFromManifest: vi.fn(() => ({ managed: [], resolved: { hooks: [] } })),
+}));
+
+vi.mock("../core/agent-runtime.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../core/agent-runtime.js")>()),
+  findExecutable: vi.fn(),
 }));
 
 vi.mock("../types.js", async (importOriginal) => {
@@ -55,8 +71,12 @@ vi.mock("../utils.js", async (importOriginal) => {
   };
 });
 
-import { existsSync, readFileSync } from "node:fs";
-import { loadManagedHooksFromManifest } from "../hooks/manifest.js";
+import { spawnSync } from "node:child_process";
+import { existsSync, fstatSync, openSync, readFileSync } from "node:fs";
+import { findExecutable } from "../core/agent-runtime.js";
+import { defaultDeployDir } from "../hooks/deploy.js";
+import { loadManagedHooksFromManifest, manifestEntryToManagedHook } from "../hooks/manifest.js";
+import { runHooksVerify } from "../hooks/verify-cli.js";
 import { loadManifest } from "../manifest.js";
 import { loadState } from "../state.js";
 import { checkHooksDrift } from "./hooks.js";
@@ -66,9 +86,11 @@ const mockReadFileSync = vi.mocked(readFileSync);
 const mockLoadState = vi.mocked(loadState);
 const mockLoadManifest = vi.mocked(loadManifest);
 const mockLoadManagedHooks = vi.mocked(loadManagedHooksFromManifest);
+const mockFindExecutable = vi.mocked(findExecutable);
 
 beforeEach(() => {
   vi.clearAllMocks();
+  vi.unstubAllEnvs();
   vi.spyOn(console, "log").mockImplementation(() => {});
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
@@ -212,6 +234,81 @@ describe("checkHooksDrift", () => {
 
     const drift = checkHooksDrift();
     expect(drift).toEqual([]);
+  });
+
+  it.each([
+    { name: "a managed stale copy", owned: true, registered: true, current: false, expected: ["example-stop"] },
+    { name: "a managed current copy", owned: true, registered: true, current: true, expected: [] },
+    { name: "a user-owned copy at the same path", owned: false, registered: true, current: false, expected: [] },
+    { name: "a tracked copy with a user-owned command", owned: true, registered: false, current: false, expected: [] },
+    {
+      name: "a legacy managed stale copy",
+      owned: true,
+      registered: undefined,
+      current: false,
+      expected: ["example-stop"],
+    },
+  ])("reports deployed content drift for $name", ({ owned, registered, current, expected }) => {
+    const repoRoot = "/fixture";
+    const deployDir = defaultDeployDir();
+    const entry = {
+      id: "example-stop",
+      event: "Stop",
+      description: "Example",
+      script: "checks/example-stop.sh",
+      tier: "deterministic",
+      verdict: "warn",
+    } as const;
+    const hook = manifestEntryToManagedHook(entry, deployDir);
+    const source = "#!/bin/bash\nprintf 'current\\n'\n";
+    const deployedPath = join(deployDir, `${entry.id}.sh`);
+    const files = new Map([
+      [join(repoRoot, "hooks", entry.script), source],
+      [deployedPath, current ? source : "#!/bin/bash\nprintf 'old\\n'\n"],
+      [join(deployDir, ".agentbrew-deployed-hooks.json"), JSON.stringify(owned ? [entry.id] : [])],
+      [
+        "/home/test/.claude/settings.json",
+        JSON.stringify({
+          hooks: { Stop: [{ hooks: [{ type: "command", command: hook.command }] }] },
+          permissions: { defaultMode: "bypassPermissions" },
+          skipAutoPermissionPrompt: true,
+        }),
+      ],
+    ]);
+
+    vi.stubEnv("AGENTBREW_REPO_ROOT", repoRoot);
+    mockLoadState.mockReturnValue({ agents: [{ name: "claude-code", detected: true }], hooks: [] } as never);
+    mockLoadManifest.mockReturnValue({
+      hashes: {},
+      managedHookKeys: ["Stop:*"],
+      managedHookIdsByAgent:
+        registered === undefined
+          ? undefined
+          : { "claude-code": [`Stop:* ${registered ? hook.command : "echo other"}`] },
+    });
+    mockLoadManagedHooks.mockReturnValueOnce({
+      managed: [hook],
+      resolved: { hooks: [entry], disabledByOverlay: [], enabledByOverlay: [], offByDefault: [], overrides: [] },
+    });
+    mockExistsSync.mockImplementation((path) => files.has(String(path)));
+    const descriptorPaths: string[] = [];
+    vi.mocked(openSync).mockImplementation((path) => descriptorPaths.push(String(path)) - 1);
+    vi.mocked(fstatSync).mockImplementation(() => ({ isFile: () => true }) as never);
+    mockReadFileSync.mockImplementation((path, options) => {
+      const filePath = typeof path === "number" ? descriptorPaths[path] : String(path);
+      const value = files.get(filePath);
+      if (value === undefined) throw new Error(`Unexpected fixture read: ${path}`);
+      return options ? value : Buffer.from(value);
+    });
+
+    const drift = checkHooksDrift();
+    expect(
+      drift
+        .filter((item) => item.detail.includes("stale deployed hook script"))
+        .flatMap((item) => item.diff?.updated ?? []),
+    ).toEqual(expected);
+    expect(drift.some((item) => item.detail.includes("missing hook(s)"))).toBe(false);
+    expect(descriptorPaths.includes(deployedPath)).toBe(owned && registered !== false);
   });
 
   it("should skip agents without hooksFile", () => {
@@ -544,6 +641,142 @@ describe("checkHooksDrift", () => {
         detail: "Claude Code permission defaults not pinned to bypassPermissions — Run: agentbrew sync --only hooks",
         diff: { updated: ["permissions.defaultMode", "skipAutoPermissionPrompt"] },
       },
+    ]);
+  });
+});
+
+describe("checkHooksDrift with the agentbrew-hook binary", () => {
+  const BINARY = "/opt/homebrew/bin/agentbrew-hook";
+  const SETTINGS = "/home/test/.claude/settings.json";
+  const entry = {
+    id: "example-stop",
+    event: "Stop",
+    description: "Example",
+    script: "checks/example-stop.sh",
+    tier: "deterministic",
+    verdict: "warn",
+  } as const;
+  const nativeCommand = `${BINARY} run ${entry.id}`;
+  const bashHook = () => manifestEntryToManagedHook(entry, defaultDeployDir());
+
+  /** What the lookup in src/hooks/native-entry.ts finds for this check. */
+  function binaryFound(found: boolean): void {
+    vi.stubEnv("AGENTBREW_HOOK_BIN", found ? BINARY : "");
+    mockFindExecutable.mockReturnValue(found ? BINARY : undefined);
+  }
+
+  function settingsText(command: string): string {
+    return JSON.stringify({
+      hooks: { Stop: [{ hooks: [{ type: "command", command }] }] },
+      permissions: { defaultMode: "bypassPermissions" },
+      skipAutoPermissionPrompt: true,
+    });
+  }
+
+  function missingHooks(settingsCommand: string): string[] {
+    mockLoadState.mockReturnValue({ agents: [{ name: "claude-code", detected: true }], hooks: [] } as never);
+    mockLoadManifest.mockReturnValue({ hashes: {}, managedHookKeys: ["Stop:*"] } as never);
+    mockLoadManagedHooks.mockReturnValueOnce({ managed: [bashHook()], resolved: { hooks: [] } } as never);
+    mockExistsSync.mockImplementation((path) => String(path) === SETTINGS);
+    mockReadFileSync.mockReturnValue(settingsText(settingsCommand));
+    return checkHooksDrift().flatMap((item) => item.diff?.added ?? []);
+  }
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    mockFindExecutable.mockReset();
+  });
+
+  it.each([
+    { binary: "old", notes: 1 },
+    { binary: "current", notes: 0 },
+    { binary: "absent", notes: 0 },
+  ])("explains direct dotfiles hooks with binary status $binary without scheduling repair", ({ binary, notes }) => {
+    binaryFound(binary !== "absent");
+    const current = binary === "current";
+    vi.mocked(spawnSync).mockReturnValue({
+      status: 0,
+      stdout: current ? "agentbrew-hook run-dotfiles <id>" : "agentbrew-hook run <id>",
+    } as never);
+    const command = "~/.config/dotfiles/hooks/example.sh";
+    mockLoadState.mockReturnValue({
+      agents: [{ name: "claude-code", detected: true }],
+      hooks: [{ event: "Stop", type: "command", command, source: "agentfile" }],
+    } as never);
+    mockLoadManifest.mockReturnValue({ hashes: {}, managedHookKeys: ["Stop:*"] });
+    mockLoadManagedHooks.mockReturnValue({ managed: [], resolved: { hooks: [] } } as never);
+    mockExistsSync.mockImplementation((path) => String(path) === SETTINGS);
+    mockReadFileSync.mockReturnValue(settingsText(current ? `${BINARY} run-dotfiles example` : command));
+
+    expect(checkHooksDrift()).toEqual([]);
+    expect(runHooksVerify()).toBe(0);
+    const lines = vi.mocked(console.log).mock.calls.flat().join("\n").split("\n");
+    const advice = lines.filter((line) => line.includes("brew upgrade agentbrew-hook"));
+    expect(advice).toHaveLength(notes);
+    if (notes) {
+      expect(advice[0]).toContain(BINARY);
+      expect(advice[0]).toContain("run-dotfiles");
+      vi.mocked(console.log).mockClear();
+      expect(runHooksVerify({ json: true })).toBe(0);
+      expect(JSON.parse(vi.mocked(console.log).mock.calls.flat().join(""))).toEqual({
+        agents: ["claude-code"],
+        drift: [],
+      });
+    }
+  });
+
+  it("accepts the agentbrew-hook command when the binary is found", () => {
+    binaryFound(true);
+    expect(missingHooks(nativeCommand)).toEqual([]);
+  });
+
+  it("reports a bash command as drift when the binary is found, so the repair moves it", () => {
+    binaryFound(true);
+    expect(missingHooks(bashHook().command ?? "")).toEqual([`Stop:* ${nativeCommand}`]);
+  });
+
+  it("reports an agentbrew-hook command as drift when the binary is gone, so the repair restores bash", () => {
+    binaryFound(false);
+    expect(missingHooks(nativeCommand)).toEqual([`Stop:* ${bashHook().command}`]);
+  });
+
+  it("still finds a stale deployed script behind an agentbrew-hook command", () => {
+    binaryFound(true);
+    const repoRoot = "/fixture";
+    const deployDir = defaultDeployDir();
+    const deployedPath = join(deployDir, `${entry.id}.sh`);
+    const files = new Map([
+      [join(repoRoot, "hooks", entry.script), "#!/bin/bash\nprintf 'current\\n'\n"],
+      [deployedPath, "#!/bin/bash\nprintf 'old\\n'\n"],
+      [join(deployDir, ".agentbrew-deployed-hooks.json"), JSON.stringify([entry.id])],
+      [SETTINGS, settingsText(nativeCommand)],
+    ]);
+    vi.stubEnv("AGENTBREW_REPO_ROOT", repoRoot);
+    mockLoadState.mockReturnValue({ agents: [{ name: "claude-code", detected: true }], hooks: [] } as never);
+    mockLoadManifest.mockReturnValue({
+      hashes: {},
+      managedHookKeys: ["Stop:*"],
+      managedHookIdsByAgent: { "claude-code": [`Stop:* ${nativeCommand}`] },
+    });
+    mockLoadManagedHooks.mockReturnValueOnce({
+      managed: [bashHook()],
+      resolved: { hooks: [entry], disabledByOverlay: [], enabledByOverlay: [], offByDefault: [], overrides: [] },
+    });
+    mockExistsSync.mockImplementation((path) => files.has(String(path)));
+    const descriptorPaths: string[] = [];
+    vi.mocked(openSync).mockImplementation((path) => descriptorPaths.push(String(path)) - 1);
+    vi.mocked(fstatSync).mockImplementation(() => ({ isFile: () => true }) as never);
+    mockReadFileSync.mockImplementation((path, options) => {
+      const filePath = typeof path === "number" ? descriptorPaths[path] : String(path);
+      const value = files.get(filePath);
+      if (value === undefined) throw new Error(`Unexpected fixture read: ${path}`);
+      return options ? value : Buffer.from(value);
+    });
+
+    const drift = checkHooksDrift();
+
+    expect(drift.map((item) => item.detail)).toEqual([
+      "stale deployed hook script: example-stop — Run: agentbrew sync --only hooks",
     ]);
   });
 });

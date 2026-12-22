@@ -14,9 +14,14 @@ Contents: During execution · Skill discovery and command identity · Gate exit 
   window, an agent, a build). Arm a background watchdog first: an until-loop
   on the expected output files with a hard cap (30 min). Give every
   background agent a time box and tell it to write each result file as soon
-  as it is done. A watchdog that times out with few files means a stalled
-  agent: stop it, keep what it wrote, and relaunch smaller.
-- A subagent that stops on a usage limit keeps its work. After the reset,
+  as it is done.
+- **Outside Orca or opted out:** a watchdog that times out with few files
+  means a stalled agent: stop it, keep what it wrote, and relaunch smaller.
+- **Orca route:** a watchdog timeout is not proof of a stall.
+  Read the dispatch with `worker-show` first and act only on its verified
+  state; never stop, restart, or relaunch a worker Orca still shows as running
+  ([orca-workers.md](orca-workers.md), Liveness, restarts, and other repos).
+- **Outside Orca or opted out:** a subagent that stops on a usage limit keeps its work. After the reset,
   resume it with `SendMessage`; do not redo its work or start a new agent.
 - Research subagents use web fetch and search only, never browser tools: a
   browser call can hang for hours. Give each fact two fetch attempts, then
@@ -40,12 +45,22 @@ Contents: During execution · Skill discovery and command identity · Gate exit 
 - When a task's measurement names one object (a fixture, a generated file) and
   your run makes a new one, say so and measure the new one too. A rerun made a
   new output that the re-applied fix did not cover.
+- Never start a second full run of a command while an earlier run still holds
+  its shared lock. Prove the fix on one phase's real command, or wait for the
+  earlier run to exit. One overlapping setup rerun timed out in its apply
+  phase and replaced a good result.
 - Right before each commit, re-check the current branch and stage exact file
   paths, never a folder. Another session can switch a shared checkout
   mid-run, and a folder add sweeps in its untracked files.
-- After a scripted edit, check that `git diff --stat` shows only the lines
-  you meant to change. A script that wrote a different indent turned a
-  one-panel change into a diff of thousands of lines.
+- For a scripted multi-line edit, require one exact whole-line anchor.
+  Before running tests, read the full `git diff` for each changed file and
+  compare it with the intended edit. Use `git diff --stat` to spot scope
+  changes. Restore unintended changes before testing.
+- For a writer under the home directory, ask the reviewer to check links at
+  the target and in its parent path, a directory or named pipe at the target,
+  and unset `HOME`. A new-file writer must publish without replacing a
+  destination that appears after validation. Check that status reads only a
+  verified regular file and returns promptly for a named pipe.
 - Never end a turn only to wait for a background agent. Do independent work,
   or read the code yourself, while it runs.
 - Verify every subagent claim you put in a deliverable. Check high-severity
@@ -60,7 +75,7 @@ Contents: During execution · Skill discovery and command identity · Gate exit 
   machine), not only in a quiet or exclusive slot. One gate had 0 false
   alarms in 5 quiet runs and 2 in 20 on the real path.
 - Log each non-obvious decision in one line: what you chose, and why.
-- Parallel workers (subagents): give them one shared brief file with the
+- **Outside Orca or opted out:** parallel workers (subagents): give them one shared brief file with the
   delivery rules, unique log names (`$TMPDIR` is shared), and the exact base
   commit (`git rev-parse HEAD` at spawn) with "do not move the base". Keep
   within the user's parallel cap. The cap also counts the review subagent each
@@ -75,6 +90,12 @@ Contents: During execution · Skill discovery and command identity · Gate exit 
   loop): read [references/parallel-workers.md](references/parallel-workers.md)
   first. It covers the base commit, the heavy-run queue, messages to running
   agents, session-owned files, merges, stacked PRs, and watch pollers.
+- When a session restarts, check which workers and scheduled jobs still
+  exist. Resume only missing owned work. For an explicitly requested
+  recurring job, check its schedule before restoring it. Verify the worker
+  state and that exactly one schedule exists after recovery. A handoff record
+  can complete the escalation step when it identifies the owner and the
+  observed ask. Keep the outside result open until the source confirms it.
 - A scheduled or recurring job that runs a repo's code builds from its own
   clean worktree of the default branch (`git worktree add --detach <state
   dir> origin/main`, refreshed each run), never from the user's main
@@ -86,14 +107,22 @@ Contents: During execution · Skill discovery and command identity · Gate exit 
   trace which process started it, log the process and its parent chain.
   Never kill processes that you or your workers did not start. Killing them
   broke another session's test run and this run's own gate.
-- A sandboxed Monitor may not see other processes: check a worker's pid
-  with the sandbox off before you restart it. A risky mode that breaks the
-  user's own limit is removed, not patched, with a test that it stays gone.
+- **Outside Orca or opted out:** a sandboxed Monitor may not see other
+  processes: check a worker's pid with the sandbox off before you restart it.
+- **Orca route:** a missing pid is not proof of a stall.
+  Read the dispatch with `worker-show` first and act only on its verified
+  state; never stop, restart, or relaunch a worker Orca still shows as running
+  ([orca-workers.md](orca-workers.md), Liveness, restarts, and other repos).
+- A risky mode that breaks the user's own limit is removed, not patched,
+  with a test that it stays gone.
 - After a session restart (`/goal continue …`, or workers reported as
   stopped): re-measure from `origin` first, then list every worktree with
-  its commits ahead, uncommitted files, and push state. Resume each stopped
-  worker with its saved context (`SendMessage` to its id) and give it that
-  state; never assume a stopped worker's PR landed.
+  its commits ahead, uncommitted files, and push state. Never assume a
+  stopped worker's PR landed. **Outside Orca or opted out:** resume each
+  stopped worker with its saved context (`SendMessage` to its id) and give
+  it that state. On the Orca route, read each dispatch with `worker-show`
+  and follow the Orca escalation; never retry on `unverifiable` liveness
+  ([orca-workers.md](orca-workers.md), Liveness, restarts, and other repos).
 - After a usage-limit gap, check that each step produced its output, not
   only that it exited 0. A judge step that scored 0 items failed; rerun
   only that step.
@@ -110,6 +139,11 @@ Contents: During execution · Skill discovery and command identity · Gate exit 
   keys), never print a value, even through a redaction filter. Count or
   test the values in a script that prints only pass/fail. A filter that
   hid strings of 20+ characters leaked 16-character lamp tokens.
+  Never trace a script that reads a secret (`bash -x`, `set -x`): the trace
+  prints the line that loads the key, and a later `grep -v` missed it and
+  leaked a PostHog key. Pipe the key straight into its consumer
+  (`security ... -w | sed 's/^/Authorization: Bearer /' | curl -H @-`),
+  never into a variable; the opt-in `no-shell-xtrace` hook blocks tracing.
 - Facts from the web (company processes, API terms, research claims): give
   a research subagent a written file to fill, a rule to open every URL it
   cites, and an "omit what you cannot verify" rule. Run it in parallel with
@@ -138,6 +172,12 @@ Contents: During execution · Skill discovery and command identity · Gate exit 
 - **Setup in a scratch copy can move a machine-wide pointer:** a repo's setup script may rewrite a launcher, a symlink or a registration that the whole machine uses. Before you run setup in a scratch clone, read what it writes outside the clone. After it, re-read where the live command points (its `where` or `which` output) and repair it. In one run a scratch-clone setup repointed the app's launcher, so the live command used an empty data folder for a day.
 - **Old work folders before a removal:** when uncommitted work must go, save it first (a patch and an archive of untracked files, plus any ignored folder its tests need), then compare it with the current main item by item. A larger file on main is not proof that the old work landed. Turn what did not land into a task that describes the work, because the saved copy is local.
 
+For a checkout migration, read the refs just before and after the script.
+Stop on unexplained ref movement. Compare the parked refs and verified
+bundle with the intake list. If a
+scheduled job moved a ref, preserve its old tip from the reflog. Verify
+that a recovery bundle contains that tip before continuing.
+
 ## Skill discovery and command identity
 
 After an install or refresh can change relevant skills, use only operations
@@ -156,6 +196,9 @@ account syncing/privacy to bypass that gap.
 For an intended slash command, compare matching live skills and commands.
 `agentbrew commands list --json` identifies the exact winning source and expected
 target readiness; it does not prove the requested current-session invocation.
+After sync, read the exact installed command file before claiming installation.
+If it is missing and the command comes from a plugin copy, refresh that copy,
+rerun sync, and check the installed path again.
 Record evidenced collisions or unknown precedence in Assumptions and Risks.
 Claude skill precedence is host-specific; do not apply it to Codex or cloud hosts.
 Use a real supported route or an authorized source correction, then verify the
@@ -181,18 +224,25 @@ commit and push only when it is 0:
 When the gate fails, the whole line also exits 1, so a background task reports the failure.
 One run piped a failing suite into `tail`, and its commit and push still ran.
 A subshell hides it the same way: `( gate > "$log"; echo "rc=$?"; tail "$log" ) && git push` pushes after a failed gate, because the subshell ends with `tail`. Keep `rc` outside the subshell and test it.
-A count check such as `grep -c` swaps the gate's 0 and 1: it exits 1 when
-the count is 0 (clean) and 0 when it finds a match; an error exits 2. So
-never put it in the gate slot above, and never chain the next step on it
-with `&&`: a clean check then skips the commit, and a check that finds a
-leak lets the commit run. Stage first. Then count matches in the staged
-diff, and commit only when the count is exactly 0:
-`git add …; n=; d="$(mktemp "${TMPDIR:-/tmp}/staged.XXXXXX")"; git diff --cached > "$d" && n=$(grep -icE -- "${pattern:?}" "$d"); echo "count=$n"; [ "$n" = 0 ] && git commit …`.
-Plain `git diff` skips staged and new files. Commit only what is staged: no `-a`, no paths after `git commit`.
-A failed `git diff` leaves the count empty, so the commit does not run. An empty count means the check
-did not finish (an unset pattern, a grep error, or a diff grep skipped as binary): find the cause first.
+Stage the intended paths first. Run the [documented leak check](../../../../docs/editing-rules.md#leak-check)
+with `--cached` in place of `origin/main` to scan the staged diff. Commit only
+when the check exits successfully and prints `0`. A failed diff or scan
+exits with no count. A positive count blocks the commit.
 
 ## Served output
+
+A criterion for a live hook, rule, or plugin stays open until you verify
+the installed copy. Record each required operator-only step in the goal
+contract as soon as you know it applies.
+
+For a plugin hook, check that each matcher in `hooks.json` has a manifest
+capability before release. After approval and install, read back the
+installed version, hook files, and registration and exercise the installed hook.
+Keep an operator-only capability prompt open until the operator acts.
+Put the action only the operator can take under `Needed from you`.
+Give the exact update command and the reason only the operator can run it.
+When the host can open a terminal for the operator, open it there with that
+command and leave the prompt to the operator.
 
 For a managed-source deployment, retain each strict readback failure and its
 actual exit. If the source advanced, do not reset it or call the original
@@ -214,9 +264,27 @@ served output after the deploy, not only the pipeline's output.
   main may never reach it, for example when a sync job deploys whatever branch
   the main checkout is on. Put the fix on that path without dropping that
   branch's own unshipped commits (cherry-pick, not a branch switch).
+- Before you send a hosted test build to a judge, read its release or build
+  record and match the recorded commit to the current PR head or other exact
+  revision in the goal contract. Give the judge both IDs. Keep an old or
+  unmapped build out of the review and obtain the current build first.
+- A deploy-status line that says "in sync" is a claim. During a canary, read
+  the rollout's stable and current pod hashes. Prove a live change only after
+  they match.
 - Then fetch the served output and read every entry for wrong content.
   In one run, the plan audit was 100%, but the live calendar feed still had old
   entries with wrong end times, from a path the audit never read.
+- If a cached response could hide a failure, retest the same served path with
+  a proven cache miss. Record the cache status or matching origin receipt,
+  serving revision, and test result. If you cannot prove a miss, leave that
+  check unverified. If the fresh result fails, leave the criterion open and
+  record the cause only when you can verify it. Keep release status and
+  approval fields tied to their own evidence.
+- When a dashboard or report must show current data, register the freshness
+  window and identify the live query or scheduled refresh that feeds it.
+  Verify the mechanism ran for the data viewers see. Read the deployed panel
+  values and record both the read time and the data's as-of time. Keep data
+  delivery open if the mechanism is missing or the data is stale.
 - For a dashboard or report goal, include a done-criterion that compares at
   least the headline numbers with source-of-truth data: raw events, the source
   channel, or the database. Use the same time window, filters, and counting unit.
@@ -224,9 +292,30 @@ served output after the deploy, not only the pipeline's output.
   Have an independent judge trace mismatches to source records. If source access
   or required fields are missing, keep the criterion unverified and name the gap.
   Do not invent requester names or change source data to make the totals agree.
+  If a green PR lists an unchecked live query, keep that check open and hold
+  the review request. Verify which environment contains the target data. Run the
+  current query read-only there, with approved access, and compare its rows
+  with the source for the same scope. Treat dropped eligible rows as a
+  defect. Record the environment and result. A passing test-environment
+  query cannot cover an unchecked target environment.
 - A self-built judge needs calibration first. Fix its false failures and call them
   judge bugs, not product wins. Then have a grader that did not write the code
   check a sample against the source.
+
+## Screenshot proof
+
+- In each before and after page, read the loaded build of the changed part.
+  Use its version shown by the app or its versioned asset. Use a page-level
+  version only when it identifies that part. Match the build to the release
+  record and put its ID next to the screenshot.
+  Keep a missing or mismatched build unverified. A requested override alone
+  does not identify the loaded build.
+- Write each capture to a new file. If the browser, capture, or write fails,
+  mark that capture incomplete. Open the new file before citing it.
+- Capture the changed state at its trigger or at an explicit page checkpoint.
+  Save the visible state label with the image. For an automatic flow, start
+  the capture when the state appears. If it already advanced, repeat the
+  trigger and capture the intended state.
 
 ## Pre-existing failures
 
@@ -264,6 +353,16 @@ start it again after the edits; never report its result for the new code.
   Mac on 2026-11-15, and the user had to force it off. While the queue
   waits (for example for a real-time app), push the branch for hosted CI,
   run only single-file checks directly, and say which steps wait.
+- Before `git commit` or `git push`, locate its hook with
+  `git rev-parse --git-path hooks/pre-commit` or
+  `git rev-parse --git-path hooks/pre-push`. Follow any launcher, such as
+  Husky, to the script it runs. If the hook starts heavy work with no
+  queue and local testing is allowed, run `heavy-run git commit …` or
+  `heavy-run git push …` from that checkout. If all heavy work queues, use the
+  usual Git command. If heavy steps mix queued and unqueued work, or the
+  hook would start a local heavy suite in a hosted-only repo, stop before the
+  Git command and use the supported delivery path. Keep the hook enabled.
+  Report the blocker if the repo has no supported path.
 - `git symbolic-ref HEAD refs/heads/NEW` leaves an unborn branch, so every
   file shows as staged. Follow it with `git reset --soft <base>`.
 - Fetch the base branch and diff it against your start point before the
@@ -292,8 +391,26 @@ start it again after the edits; never report its result for the new code.
   session (worktree, PR, merge), not filed as a task. A memory saying the
   sandbox blocks the repo is a claim: try the write first.
 
+## Outgoing message scope
+
+Send only when the governing rules allow it. Approval covers only the
+message, recipients, and destination the user named. Follow-ups, nudges, and
+pings need their own approval. A retry never expands that scope. If a retry
+follows an uncertain send result, verify what happened before attempting
+the same send again. If delivery is still unknown, keep the retry pending.
+If a sent message needs a correction, leave the sent message as it is and
+write a new draft for the user to review.
+
 ## Mid-goal changes
 
+- The user can set the same goal again mid-run, often with a question
+  added ("how much of that is done?"). The hook then starts fresh: the
+  contract file and the retro file are gone, and edits are blocked again.
+  Do not restart intake or the question round. Find the last saved
+  contract in the transcript, add the owner's answers and the new words to
+  it, print it, and save it. Then answer the question in the plan
+  Artifact (a short "How much is done" section with live PR and check
+  states), and continue from the open step.
 - A new request from the user mid-goal joins the goal: add it to the
   contract file as a done-criterion, say so in one line, and deliver it in
   this run. A request to drop something works the same way: mark the
@@ -301,9 +418,8 @@ start it again after the edits; never report its result for the new code.
   and stop all work on it.
   A request to remove something also gets a guard test that fails if it
   comes back (code, config and docs). Do not start a separate session for it unless the user asks.
-  A new rule mid-goal also covers what you already did in this run: fix
-  your past output too (for example, merge your back-to-back replies into
-  one).
+  Apply a new mid-goal rule to earlier work where the governing rules
+  permit edits. For sent messages, follow [Outgoing message scope](#outgoing-message-scope).
 - Your own measurement can disprove a suggestion you adopted in the
   contract (a what-if model shows it costs more). First check the model
   against a figure the app or tool itself prints. Then mark the suggestion
@@ -325,6 +441,10 @@ start it again after the edits; never report its result for the new code.
   filed tickets from its defaults, and then a mid-goal
   answer changed one of those defaults, so the tickets built on it no
   longer matched the answer.
+  After the edit, search the contract file for the old value and change
+  every line that still holds it: Metric, Success and Pivot often repeat a
+  target. One run noted "target moves from 22 to 24 weeks" in a new
+  section while its Metric and Success lines still said 22.
   Bind metric changes with [external-waits.md](external-waits.md): preserve
   the window, denominator, unit, comparator and threshold; print the revised
   criterion for the checker. Native condition synchronization needs a supported
@@ -342,6 +462,31 @@ start it again after the edits; never report its result for the new code.
   not solve it. Write by API, then read the value back.
 - A connector reconnect runs at turn end. Re-check its status next turn before
   you call it fixed.
+- Live browser probe: a 200 from the CDP `/json/version` endpoint is not a
+  probe. It only proves the debug port answers. Load one small static URL in
+  a tab and run one `Runtime.evaluate` on it, each with a 15 s timeout.
+  - If the load hangs, list the browser's child processes
+    (`pgrep -lf -P <browser pid>`). With no
+    `--utility-sub-type=network.mojom.NetworkService` helper, the browser has
+    no network. Record "browser needs restart and a new sign-in" as a human
+    step at once, keep the criterion unverified, and stop retrying.
+  - Open new tabs with `Target.createTarget {background: true}` over the
+    browser socket, not a Playwright `newPage()` in a short-lived script. When
+    that script dies, its tab stays paused for good.
+  - One goal trusted `/json/version` and spent many tool calls on a browser
+    whose every page load hung, even for a static JSON file.
+- A research row that says a tool is "in use" or "verified" quotes a
+  command from this session and its output, such as `<tool> --version`.
+  Memory or a config file that mentions the tool is not proof: one plan
+  marked mise "in use" and "Keep", and `mise --version` printed
+  `command not found`.
+- A claim that a tool cannot do something ("cannot take a custom rule",
+  "installs offline") is tested on that tool's released version before it
+  goes in a plan, with a made-up fixture and a control. Two judges disproved
+  "gitleaks cannot match a private pattern" in minutes with a custom rule.
+- A research page with an older pass and a newer one gets one "current
+  decisions" table that matches the plan, and the older verdicts are marked
+  historical. Judges read every row as an instruction.
 - Demo video: record the live, signed-in tab with CDP `Page.startScreencast`. A new
   `recordVideo` context loses the session.
 - Turn on the app's live refresh first, or the video shows stale state.
@@ -353,8 +498,27 @@ start it again after the edits; never report its result for the new code.
 
 ## Hosted checks
 
-- When hosted checks exist, they are the gate. Wait for every check. Never
-  merge on a pending or red one, also with a green local gate.
+- Record the full required check list for the target branch. Use branch rules
+  and workflow triggers as the source. The last merged pull request on that
+  branch can help identify check names. A watcher that sees only green checks
+  can exit before a required check registers. Keep the merge open until each
+  required check has registered and passed on the current head and the pull
+  request is up to date with its base. Wait for the other reported checks too.
+  A green local test does not clear a pending or failed hosted check. Stop your
+  own watchers after you confirm the merge.
+- Act on the first failed job, not the end of the run. Wait with
+  `ci-watch-fail-fast.sh <run-id>`: it exits on the first failure and never
+  cancels the run. Fix it, then run the same command with `--rest` to list
+  every other failure, and fold them into one push
+  ([external-waits.md](external-waits.md#act-on-the-first-failure)).
+- `--rest` lists other failed jobs, not later steps. A job that runs an
+  ordered step list stops at its first failed step, so every push can show
+  one new failure. Read the step list in the repo's gate script. Before the
+  first push, and again after a failure, run every step that the repo's rules
+  allow on this machine (docs, inventories, lint, types, generated files),
+  heavy ones through `heavy-run`. Read the code of the steps that must stay
+  hosted. In one goal, 4 hosted runs of 25 to 49 minutes failed one after
+  another before the pull request was green.
 - A test that fails only on the clean runner has a hidden need: a tool, a
   shell, a config file, or another operating system.
 - Read the job log first. `gh api repos/<o>/<r>/actions/jobs/<id>/logs`
@@ -363,6 +527,9 @@ start it again after the edits; never report its result for the new code.
   run's head SHA to the PR's head: rerunning an older head's run can make the
   workflow's concurrency group cancel the newer run. Its jobs then read
   `cancelled`, not failed; rerun them after that run completes.
+- Update the PR body in its own call, before the merge call. A merge guard
+  reads the live body before a chained `gh pr edit && gh pr merge` runs: one
+  chained merge was blocked once.
 - Reproduce it locally with `env -i` and a minimal `PATH` before a fix.
 - The runner also adds things. Read each `env:` block of the workflow (file,
   job and step level) and set every variable in the local run, plus the
@@ -387,6 +554,16 @@ start it again after the edits; never report its result for the new code.
   "not acquired by Runner" means the runner pool was full. That is not a
   test result and not a pass. Rerun the failed jobs once and read the real
   result: one goal's rerun then found a true perf-gate failure.
+- A green job is not proof that it made its outputs. Before you use a job's
+  result, list every output it must make (an artifact, a record, a file).
+  Check that each one exists, then read it. A missing output is a failure,
+  even when the job is green. One measurement job passed while a step's
+  records were missing: its script exited 1, and it built only one of the
+  two programs that the step needed.
+- A workflow step that pipes into `tee` hides the exit status of the
+  command before the pipe. The default `bash -e` shell of GitHub Actions has
+  no `pipefail`. Start such a step with `set -o pipefail`, or set
+  `shell: bash` (GitHub then adds `-o pipefail`).
 - A new part that a local health check covers (a hook the doctor scans, a
   file a lint rule reads) can pass CI and then fail that check after apply.
   Run the health check after apply, and add a CI test with the same rule in
@@ -406,6 +583,59 @@ start it again after the edits; never report its result for the new code.
   that whole gate. One leaked step filter made unit tests fail only in CI.
 - A test of one operating system's feature runs only there
   (`it.runIf(process.platform === "darwin")`). Never weaken its assertion.
+
+## Review before the long cycle
+
+- When one hosted cycle takes 20 minutes or more, start the fresh-context
+  diff review before the first push, or with it. Put its fixes and the
+  first CI fixes in one push. In one goal the review came after the push
+  and its 10 fixes cost a second 30-minute cycle.
+- The same holds for a local full gate: start the review in the same
+  message as the first gate run, not after it passes. In one goal the
+  review ran after a green gate and its 4 fixes cost a second full gate.
+- For a new command that prints data about private records, tell the
+  reviewer to list every field an agent can read and to name each one as
+  an id, a count, or owner text. One such review found a reading's value
+  and a success line printed to agents; the author's own check missed
+  both.
+- When one adapter serves several targets (banks, providers, sites),
+  test each hazard (drift, signed out, pop-up) on every real target, not
+  only on a fake one, before the first judge round. In one goal the
+  hazards ran on a fake site only; a judge scored 6, and the per-target
+  test then found a crash on 2 of 8 sites.
+- Before a judge round or a CI wait, merge the base branch and check the
+  PR is mergeable (`gh pr view N --json mergeable`). GitHub runs no CI on
+  a conflicting PR. In one goal that wait looked like slow CI for 35
+  minutes, and the late merge changed the judged state.
+- Give each subagent its own scratch file names. One session subagent
+  wrote its PR body to the lead's `pr-body.md` in the shared scratch
+  folder and replaced it.
+- Write a script file that holds git command text with the file tool, not
+  a shell heredoc. A command-guard hook reads the heredoc text as the
+  command and blocks it.
+
+## Live UX review
+
+When the goal changes the user interface, add a fresh UX reviewer to the
+goal's judges. Apply **Independent live UX review** under **Browser and web
+UI work** in the shared rules. Record the verdict, the deployment revision
+or immutable build ID, the changed states, and their screenshots. Confirm
+that the tested build contains the current change. If the build identity is
+missing or mismatched, record UNVERIFIED.
+
+Hold the review request and completion on FAIL, UNVERIFIED, or no verdict.
+Keep the PR in draft when making it ready would ask for review. Fix the
+failing states and get a fresh PASS on the latest change. Goals without a UI
+change use their existing review steps.
+
+## Required reviewer approvals
+
+Keep a merge criterion open while a required approval is missing. Check the
+current review requirement and name the pending reviewer or approval rule.
+An independent agent review can find defects. The repository still needs
+each required approval from an eligible reviewer. Use one quiet live wait
+for that review during this run. Finish other authorized work while you wait,
+and record the merge only after it happens.
 
 ## Proof inputs and decided measurements
 
@@ -493,3 +723,27 @@ cutover are proven.
 Timestamps, assumed replay, or an old backup alone are not proof. If that proof
 is absent, stop at read-only diagnosis; do not propose a speculative recovery.
 Do not treat a healthy long task as blocked or override an explicit deadline.
+
+## History cuts
+
+A goal that publishes a repo from one fresh root commit (the old history stays private):
+
+- Before the cut, list open PRs and linked sessions on the repo. Tell each to
+  stop merging into the old history and to port later with
+  `git rebase --onto <public>/main <old main tip> <branch>`.
+- Build the root in a fresh clone, then drop its remote and every ref but
+  `main`, expire the reflog and run `git gc --prune=now` before the history
+  leak check. A clone keeps `origin/*` refs, so the check still reads the old
+  history: one run reported 544 private-pattern hits on a 1-commit root.
+- Push the root to the new repo while it is still private, then make it
+  public only after the push allowlist and the history check pass.
+- Keep the old-history remote out of `origin` until every side branch has
+  moved: a guard that allows the public name also allows an old-history push.
+
+## Live writes
+
+- A write preview that grows between two runs with no new decision (24
+  deletes, then 216) is a stop. Break it down per target, read-only, and
+  compare it with an independent read-only check before any write. In one
+  run the growth was a planner bug: the independent check found 7 missing
+  rows, and the preview had planned 216 deletes to add them.

@@ -32,10 +32,10 @@ Checked values, not goals. Re-measure before you quote them.
 | Item | Value | How it was checked |
 |---|---|---|
 | Hosted CI time per job, median of the last 5 green `main` CI runs (2026-11-16) | `verify (ubuntu-24.04)`: 439 s (~7.3 min, range 418-540); `verify (macos-latest)`: 1117 s (~18.6 min, range 1000-1255) | `gh run list --branch main --workflow CI --status success --limit 5`, then the jobs API `completed_at - started_at` per job |
-| npm cache keep/drop check | Baseline with the npm cache, macOS `setup-node` + `Install` steps: median 38 s (n=5, the runs above). The cache was removed in #1029. The [ci.md cache table](ci.md#cache-measurements) shows 41 s: it is the warm median over 13 earlier runs, not these 5. **Success**: median ≤ 30 s over the next 5 green `main` runs. **Pivot**: median > 45 s, restore `cache: npm` | `for id in $(gh run list --branch main --workflow CI --status success --limit 5 --json databaseId -q '.[].databaseId'); do gh api repos/fyodoriv/agentbrew/actions/runs/$id/jobs -q '.jobs[]\|select(.name\|test("macos"))\|[.steps[]\|select(.name\|test("^Run actions/setup-node\|^Install$"))\|((.completed_at\|fromdate)-(.started_at\|fromdate))]\|add'; done` |
+| npm cache keep/drop check | Baseline with the npm cache, macOS `setup-node` + `Install` steps: median 38 s (n=5, the runs above). The cache was removed in #1029. The [ci.md cache table](ci.md#cache-measurements) shows 41 s: it is the warm median over 13 earlier runs, not these 5. **Success**: median ≤ 30 s over the next 5 green `main` runs. **Pivot**: median > 45 s, restore `cache: npm` | `for id in $(gh run list --branch main --workflow "macOS nightly" --status success --limit 5 --json databaseId -q '.[].databaseId'); do gh api repos/fyodoriv/agentbrew/actions/runs/$id/jobs -q '.jobs[]\|select(.name\|test("macos"))\|[.steps[]\|select(.name\|test("^Run actions/setup-node\|^Install$"))\|((.completed_at\|fromdate)-(.started_at\|fromdate))]\|add'; done` |
 | Telemetry last send | `agentbrew telemetry send` exited 0 and sent its batch on 2026-11-16; `agentbrew telemetry status` shows last send 2026-11-16 | `agentbrew telemetry status` |
-| Rust migration | Closed out 2026-11-16 (#1031): no port task is open; each remaining step is an exception with a reopen trigger; only `checkup-run` ships. A test checks that every native crate input is in `BUILD_INPUTS` | [`plans/rust-migration.md`](plans/rust-migration.md) |
-| Tests | Run on hosted CI only; the opt-in `block-local-tests` hook blocks them in a checkout | [`ci.md`](ci.md#tests-run-on-hosted-ci-only) |
+| Rust migration | Closed out 2026-11-16 (#1031): no port task is open; each remaining step is an exception with a reopen trigger; only `checkup-run` ships. A test checks that every native crate input is in `BUILD_INPUTS` | `scripts/build-native-prebuilt.mjs` (`BUILD_INPUTS`) |
+| Tests | Hosted CI runs the full gate on each PR (the merge check), each `main` push and nightly; `scripts/local-gate.sh` is optional; the opt-in `block-local-tests` hook blocks other runs in a checkout | [`ci.md`](ci.md#the-hosted-full-gate-is-the-merge-check) |
 
 ## Notes
 
@@ -48,6 +48,15 @@ Checked values, not goals. Re-measure before you quote them.
   salted hash (the salt stays in `~/.local/state/agentbrew/proof-salt`).
   Nothing is uploaded; how a second machine's totals reach the repo is open.
 
+- **Invariants for a rendered metrics file.** Reject four things: a value with
+  no `Updated` timestamp; a value older than its freshness budget (fixed before
+  the observation, never tuned after a failure); a section with no budget; and
+  drift between the rendered ids and the source list of metrics. A `(stub)` is
+  always allowed. It is the visible signal for "no data yet" (Helland, 2007).
+- **No-vanity guard.** A counter that only goes up is a vanity metric (Ries,
+  2011): it rewards activity and cannot fail. A metric that is monotonic by
+  design needs an explicit opt-in marker next to its definition. Adding a
+  second one needs the same-commit edit that acknowledges it.
 - Events are content-free: counts, times, and enum names only. The format and
   the privacy rules are in [`observability.md`](observability.md).
 - `source_lines` uses the same rule as the 30K-line kill trigger: every tracked

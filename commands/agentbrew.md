@@ -22,7 +22,23 @@ Then, answer first:
 
 To change a setting the user asks for, run `agentbrew config` (each setting, its value, its source, and the allowed values). Then run `agentbrew config set <key> <value>`: it checks the value and saves it. Never hand-edit `~/.config/agentbrew/state.yaml` or generated agent config under `~/.claude/`. If the user does not want this command, run `agentbrew config set builtinCommands off`.
 
+When the user asks to add Chrome's Modern Web Guidance, use `agentbrew install modern-web-guidance` for browser features and Chrome extensions.
+
+When the user asks to clear a stale command directory after removing its Agentfile entry, preview `agentbrew remove <registered-command-directory> --dry-run` and use the same command without `--dry-run` to remove the registration. The source files stay on disk.
+
+If your session lacks the project document list, run `agentbrew sync` and start a new Claude Code or Codex session. See the [startup hook guide](https://github.com/fyodoriv/agentbrew/blob/main/docs/hook-protocol.md#manifest-schema) for Codex hook trust and the manual command for other agents.
+
+When the user wants Claude Bash scripts to protect shared Git work, use the [Git script guard](https://github.com/fyodoriv/agentbrew/blob/main/docs/hook-protocol.md#guard-git-calls-from-scripts). Preview the opted-in hook with `agentbrew sync --dry-run`, then apply the approved setup with `agentbrew sync` and start a new session.
+
+When the user asks to send chat messages themselves, enable the optional rule with `agentbrew install chat-drafts-only`. Preview with `agentbrew sync --dry-run`, then run the approved sync.
+
+When the user asks to turn on a footer for running work, watched answers, and
+their next action, use `agentbrew install status-footer`, then
+`agentbrew sync --only rules`.
+
 Every other action: run `agentbrew actions --json`. It lists every command (generated from the CLI), its arguments, and three notes:
+
+If a source checkout stays busy after a refresh stopped, follow the [source lease recovery guide](https://github.com/fyodoriv/agentbrew/blob/main/docs/source-lease-recovery.md).
 
 - `terminal_only`: only the user can run it. Give them the exact command for their own terminal.
 - `confirm`: it is hard to undo. Say what it changes, and run it only after the user says yes.
@@ -30,7 +46,16 @@ Every other action: run `agentbrew actions --json`. It lists every command (gene
 
 When the user asks what agentbrew sends, or wants telemetry on or off ("does agentbrew phone home?", "stop the tracking"): run `agentbrew telemetry status` and `agentbrew telemetry send --dry-run` and show both. Run `agentbrew telemetry off` or `agentbrew telemetry on` only after the user gives that answer themselves; `on` prints one example event and the privacy promise, so show them. Nothing is sent unless the user said yes. PostHog sees the request IP address like any web server; the location lookup is off.
 
+When the user asks whether cached Git-backed MCP sources have fallen behind, run `agentbrew status --verbose` and show the known lag against saved upstream refs.
+
+When the user asks whether native Claude publication needs review, run
+`agentbrew status --verbose` and relay the publication status line. Leave
+the record in place and treat any writer activity as unknown. If status
+cannot load Agentbrew state, the record status is unknown.
+
 When the user asks how much agentbrew helps ("how much time does agentbrew save me?", "is agentbrew worth it?"): run `agentbrew metrics --days 30` and show the "Estimated time saved" line. Say that it is an estimate (3 seconds per detected agent for each sync, 5 seconds per drift item a repair fixed), modelled with the Keystroke-Level Model and not timed with people.
+
+When the user wants Claude to catch incomplete task entries during an edit, use the [task edit hook](https://github.com/fyodoriv/agentbrew/blob/main/docs/hook-protocol.md#check-task-files-after-an-edit). Preview the opted-in hook with `agentbrew sync --dry-run`, then apply the approved setup with `agentbrew sync`.
 
 If agentbrew fails, surprises you, or could clearly work better, offer once to report it (CONTRIBUTING.md "Report problems and ideas"). Show the user the exact text, and post only after they say yes.
 
@@ -38,5 +63,4 @@ If agentbrew fails, surprises you, or could clearly work better, offer once to r
 In Claude Code and ChatGPT Work/Codex, use the shared memory lifecycle in the
 loaded global instructions before context-dependent advice and at session end.
 When configured memory is unavailable, name the failed tool, report "shared
-memory unavailable", and block context-dependent work until `agentbrew memory
-doctor` and recall succeed. Deterministic local status remains usable.
+memory unavailable", and continue with current source documents. Retry a timed-out read once. Deterministic local status remains usable.

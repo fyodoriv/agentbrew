@@ -12,7 +12,7 @@ An honest assessment of agentbrew's instruction files — what they buy you, wha
 
 ## What Instructions Are
 
-AgentBrew deploys a canonical template (`templates/AGENTS.md`) to every agent that supports a global rules file. The template is wrapped in HTML comment markers so user content outside the markers is never touched.
+AgentBrew deploys a canonical template (`templates/AGENTS.md`) to every agent that supports a global rules file. The template is wrapped in HTML comment markers so user content outside the markers is never touched. That includes text you add below the rules block's `<!-- agentbrew:end -->` marker: every instructions merge keeps it byte for byte, in place.
 
 **Source:** `templates/AGENTS.md`
 
@@ -134,7 +134,7 @@ Without agentbrew, a user who adds a rule (e.g., "use `fd` instead of `find`") m
 
 Agents and their extensions frequently overwrite config files. Agentbrew detects drift (content mismatch between source and deployed file) and auto-repairs every 30 minutes. Without this, instructions silently disappear and agents revert to default behavior.
 
-The marker system (`<!-- agentbrew:instructions:start/end -->`) enables safe replacement of only the managed section. User content outside markers survives every sync.
+The marker system (`<!-- agentbrew:instructions:start/end -->`) enables safe replacement of only the managed section. User content outside markers survives every sync. A lone or misordered marker (for example a hand-deleted end marker) makes sync refuse to write that file and report its path and line, because a rewrite would pair the stray marker with the fresh block and drop the text between them.
 
 ### 4. Team Standardization (Moderate Value)
 

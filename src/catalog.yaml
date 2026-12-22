@@ -117,13 +117,6 @@ skills:
     recommended: true
     rationale: "Use the maintained upstream implementation instead of maintaining a local copy."
 
-  - name: minsky
-    description: "Observer for the Minsky autonomous runner: start it, watch its health, heal bounded failures, and report progress. Use when the user says run, watch, observe, or monitor minsky."
-    source: fyodoriv/minsky
-    category: productivity
-    recommended: false
-    rationale: "One install command replaces cloning Minsky and running its install script; the skill stays in the Minsky repo."
-
   - name: perf-review
     description: "Find the slowest recurring agent steps from the agentbrew perf log (agent-perf.mjs report) and turn real speedups into tasks. Use for a Time review or 'what took longest'. Don't use for tokens alone (use session-report)."
     source: fyodoriv/agentbrew
@@ -136,6 +129,20 @@ skills:
     category: productivity
     recommended: true
     rationale: "Sessions end mid-task (context limits, cloud containers reclaimed). Work left only in a session is lost; a draft PR plus a task is how the next session continues."
+
+  - name: browser-forms
+    description: "Drive web forms and setup flows yourself, stop only at the sensitive step (final click, secret, password, code), keep tabs open, and hand off numbered final steps per tab."
+    source: fyodoriv/agentbrew
+    category: productivity
+    recommended: true
+    rationale: "Written click-through steps waste the user's time when the browser can fill the form. Stopping at the sensitive step keeps secrets and final commits with the user."
+
+  - name: confirm-setup-works
+    description: "After any token, secret, routine, env var, or integration setup, run a real end-to-end check that never prints a secret, fix failures, then say done."
+    source: fyodoriv/agentbrew
+    category: productivity
+    recommended: true
+    rationale: "Setup that was never exercised fails later, far from its cause. One live check right after setup catches it while the context is fresh."
 
   - name: handoff
     description: "Compacts a long session into a mktemp handoff document for a fresh agent. References artifacts by path/SHA rather than duplicating content."
@@ -186,6 +193,41 @@ skills:
     recommended: false
     rationale: "Long sessions accumulate verbose overhead. The auto-suspend safety valve for destructive operations preserves safety without sacrificing efficiency. Adapted from mattpocock/skills."
 
+  - name: karpathy-disciplines
+    description: "Four disciplines before touching code: think before coding, simplicity first, surgical changes, and a goal-driven loop that runs a real check until it passes."
+    source: fyodoriv/agentbrew
+    category: development
+    recommended: false
+    rationale: "Agents fail the same four ways: silent assumptions, scope creep, vague 'done', and over-engineering. A short primer with a runnable success check counters each one. Adapted from Karpathy's 2024 notes on LLM coding failures."
+
+  - name: pre-register
+    description: "Pre-register a non-trivial change as an experiment: hypothesis, runnable measurement, success, pivot, and a primary-source anchor before code, then an honest self-grade after. Ships a checker for PR bodies and task blocks."
+    source: fyodoriv/agentbrew
+    category: quality
+    recommended: true
+    rationale: "A metric picked after the result lets every change succeed. Writing the prediction first, with a margin between success and pivot, keeps changes falsifiable. Adapted from minsky rule #9 and its experiment lints (Munafò et al. 2017)."
+
+  - name: split-roles
+    description: "Build one code change with three separate contexts: a builder writes the code, a fresh tester writes failing tests from the spec only, and a fresh judge blocks the merge on any open defect."
+    source: fyodoriv/agentbrew
+    category: testing
+    recommended: true
+    rationale: "Tests written by the context that wrote the code tend to mirror it, so a wrong implementation passes. Separate contexts make the tests and the grade independent. Adapted from minsky's developer, QA, and reviewer personas (Myers 1979)."
+
+  - name: failure-modes
+    description: "Write a tested failure-mode table for a new component, job, or service: steady state, blast radius, escape hatch, and one row per fault with the expected behavior and the test that reproduces it. Ships a checker."
+    source: fyodoriv/agentbrew
+    category: quality
+    recommended: true
+    rationale: "Unattended and I/O code fails in ways nobody planned for, and silent retries hide it. A table that names each fault, its expected behavior, and a real test makes failure behavior a design choice. Adapted from minsky rule #7 (Basiri et al. 2016)."
+
+  - name: rule-to-lint
+    description: "Turn a prose rule that keeps getting broken into a deterministic hook, lint, or test with red and allowed fixtures, then shrink the prose to one line that names the check."
+    source: fyodoriv/agentbrew
+    category: guardrails
+    recommended: false
+    rationale: "Prose rules cost context on every session and still get broken. A check enforces the rule and frees the context; an LLM judge may advise but never be the only gate. Adapted from minsky rule #10 (Bessey et al. 2010)."
+
   - name: verification-before-completion
     description: "Gate function before any completion claim — run verification command, read output, THEN claim. Evidence before assertions, always."
     source: obra/superpowers
@@ -195,10 +237,17 @@ skills:
 
   - name: next-task
     description: "Pick and work on the next task from TASKS.md — autonomous coding loop with claim/complete lifecycle."
-    source: built-in
+    source: tasksmd/tasks.md
     category: task-management
     recommended: true
     rationale: "Autonomous task loop — the core workflow for agent-driven development."
+
+  - name: task-ops
+    description: "Run one task operation (list, pick, claim, release, complete, add, enrich) on the repo's declared task backend (tasks.md /task-ops)."
+    source: tasksmd/tasks.md
+    category: task-management
+    recommended: true
+    rationale: "next-task hands its list, claim, and complete steps to task-ops on the GitHub issues backend, so the loop needs both."
 
   - name: review-tasks
     description: "Review every open task for truth, usefulness, and priority against the code and history, then clean the queue (tasks.md /review-tasks)."
@@ -206,6 +255,24 @@ skills:
     category: task-management
     recommended: false
     rationale: "Queues rot: shipped work lingers and priorities drift. Format lint cannot see that; an evidence-based review can."
+
+  - name: lint-tasks
+    description: "Validate the task queue against the tasks.md spec, on TASKS.md files or on GitHub issue bodies (tasks.md /lint-tasks)."
+    source: tasksmd/tasks.md
+    category: task-management
+    recommended: false
+
+  - name: setup
+    description: "Set up a tasks.md task queue in a repo (tasks.md /setup)."
+    source: tasksmd/tasks.md
+    category: task-management
+    recommended: false
+
+  - name: migrate
+    description: "Move a repo's TASKS.md queue to the collision-free git-native backend (tasks.md /migrate)."
+    source: tasksmd/tasks.md
+    category: task-management
+    recommended: false
 
   - name: context-budget
     description: "Metrics-driven context trim — read latest.json, run agentbrew lint, file TASKS.md trim work."
@@ -258,7 +325,7 @@ skills:
     recommended: false
 
   - name: project-audit
-    description: "Deep audit across four lenses: no-brainer fixes, stability gaps, dependency modernization, documentation drift."
+    description: "Deep audit across five lenses: no-brainer fixes, stability gaps, dependency modernization, documentation drift, and quality gaps (untested code, silent operations, untested failure behavior, unmeasured tasks)."
     source: fyodoriv/agentbrew
     category: quality
     recommended: true
@@ -277,20 +344,6 @@ skills:
     category: quality
     recommended: true
     rationale: "Architecture review — when to pivot, what to kill, build vs buy."
-
-  - name: aggressive-cut
-    description: "Brutal-honest moat audit + staged aggressive deletion of a codebase that has outgrown its 1-FTE maintenance budget. Codified from the 2026-05-24 Minsky Path A pivot (70K → 7K LOC)."
-    source: built-in
-    category: quality
-    recommended: false
-    rationale: |
-      Solo-maintained projects accumulate code faster than the operator can maintain it. The 1-FTE sustainable
-      LOC budget is ~5-10K; many projects pass that without realising. This skill operationalises the
-      "brutal-honest moat audit + staged deletion with parity-test-before-delete" pattern that shipped Minsky's
-      Path A pivot. Use it before any major rewrite — if 80%+ of the codebase is reproducible from existing OSS
-      composed with a thin shell, the rewrite is "delete + write the shell", not "build a v2 from scratch".
-      Sequels strategic-review (which decides whether to pivot) — once the answer is "yes, cut", this skill
-      runs the cut with parity-test-before-delete discipline.
 
   - name: iterate
     description: "Autonomous iterative improvement loop: modify → verify → keep/discard → repeat. Drives a measurable metric toward a target with atomic changes and auto-rollback."
@@ -332,26 +385,31 @@ skills:
     category: development
     recommended: false
 
-  - name: web-design-guidelines
-    description: "Deprecated — core rules absorbed into taste skill. 39-line stub that fetches external URL."
-    source: vercel-labs/agent-skills
-    category: design
-    recommended: false
+  - name: modern-web-guidance
+    description: >-
+      Implement browser behavior with HTML, CSS, and JavaScript.
+      Use for dialogs, popovers, native form controls, DOM APIs, and browser support or fallbacks.
+      Scan a codebase for legacy web patterns. Build Chrome extensions with Manifest V3.
+    source: fyodoriv/agentbrew
+    category: development
+    recommended: true
+    preserveExisting: true
+    rationale: "Use one up-to-date web platform source with browser fallbacks, focused retrieval, and extension references."
 
   - name: hallmark
-    description: "Design skill for new pages that look designed, not generated (MIT, by Together AI): fifty themes, a browser lint for AI tells at eight widths, a fresh-context review, and `/hallmark redesign|audit <path>` for existing pages. The recommended creative-direction skill; replaces frontend-design. For the technical WCAG/OKLCH/8pt layer, use effective-ui-design."
+    description: "Choose the visual direction of a page or app. Use it for art direction, typography, color, composition, and the look and feel of a new design or redesign. The recommended creative-direction skill."
     source: nutlope/hallmark
     category: design
     recommended: true
 
   - name: frontend-design
-    description: "Anthropic's official creative design guidance (the Frontend Design plugin, 760k+ installs on the official marketplace) — bold aesthetics for landing pages, artifacts, posters. Not recommended by default: hallmark covers the same job. For dashboard/app UI, use taste instead; for the technical WCAG/OKLCH/8pt layer, use effective-ui-design."
+    description: "Anthropic's Frontend Design guidance for landing pages, artifacts, and posters. Use it when explicitly requested. Hallmark is the default for creative direction."
     source: anthropics/skills
     category: design
     recommended: false
 
   - name: impeccable
-    description: "Chrome DevRel design vocabulary — 23 commands across brand+product modes, optional CLI scanner. Complementary to taste (rule-based) and frontend-design (aesthetic)."
+    description: "Design review commands for brand and product teams. Use Impeccable when the project uses its command set. Choose Hallmark for creative direction."
     source: pbakaus/impeccable
     category: design
     recommended: false
@@ -363,11 +421,11 @@ skills:
     recommended: false
 
   - name: code-smells-aware
-    description: "Write TS/React code that passes the code-smells static-analysis tool's 50+ audits across 8 categories (Component Health, Render Performance, Coupling, Type Safety, Security & Dependencies, Accessibility, Test Quality, Maintainability). Inlines audit thresholds with research-backed rationale and the verify command (`npx code-smells`). Auto-detects TS/React applicability — non-JS repos skip silently. Don't use for non-JS repos, pure styling work (use fix-styles), or PR review (use review)."
-    source: fyodoriv/code-smells
+    description: "Write TS/React code that passes the code-smells static-analysis tool's 50+ audits across 8 categories (Component Health, Render Performance, Coupling, Type Safety, Security & Dependencies, Accessibility, Test Quality, Maintainability). Inlines audit thresholds with research-backed rationale and the verify command (`npx code-smells@0.2.11`). Auto-detects TS/React applicability — non-JS repos skip silently. Don't use for non-JS repos, pure styling work (use ui-ux-rankings), or PR review (use requesting-code-review)."
+    source: fyodoriv/agentbrew
     category: quality
     recommended: true
-    rationale: "Every TS/React change risks regressing one of 50+ research-backed audits (LOC/function, cognitive complexity, hook overload, inline JSX props, fan-out coupling, type coverage, a11y, testing-library patterns). Inlining the thresholds plus a one-command verify gate (`npx code-smells`) means agents catch their own regressions before commit instead of waiting for CI or a reviewer."
+    rationale: "Every TS/React change risks regressing one of 50+ research-backed audits (LOC/function, cognitive complexity, hook overload, inline JSX props, fan-out coupling, type coverage, a11y, testing-library patterns). Inlining the thresholds plus a one-command verify gate (`npx code-smells@0.2.11`) means agents catch their own regressions before commit instead of waiting for CI or a reviewer."
 
   - name: actionbook
     description: "Pre-verified browser action manuals with DOM selectors — 10x faster site automation. Complements agent-browser with per-site knowledge."
@@ -447,6 +505,13 @@ skills:
   - name: executing-plans
     description: "Batch execution of plan files with checkpoints for human review between stages."
     source: obra/superpowers
+    category: workflow
+    recommended: false
+
+  # Tool hunt: measured 2026-12-04; qualified GitHub repository search hit 14/14 accepted tools.
+  - name: search-first
+    description: "Find an existing open-source tool, package, MCP server, or skill before writing custom code, then adopt, extend, or build. Use when the user asks to find a tool that does X or you are about to write a utility. Don't use for one-line local fixes."
+    source: affaan-m/ECC
     category: workflow
     recommended: false
 
@@ -558,6 +623,12 @@ skills:
     category: workflow
     recommended: false
 
+  - name: quota-sprint
+    description: "Pace Orca backlog workers against Codex, Claude and Kimi subscription limits. Checkpoint before reset and resume at lower effort."
+    source: fyodoriv/agentbrew
+    category: workflow
+    recommended: false
+
   - name: watch-issues
     description: "Keeps watching repos: each pass lists new issues, unblocked tasks, and red PRs, ships each fix, and repeats on a schedule (/loop)."
     source: fyodoriv/agentbrew
@@ -574,12 +645,6 @@ skills:
     description: "Review a GitHub PR: a fresh run folder per review, a correctness pass plus team checklists, a verify pass that drops unproven findings, re-review, CI triage, and a draft posted only on the user's yes. Don't use for your own work before merge (use requesting-code-review)."
     source: fyodoriv/agentbrew
     category: review
-    recommended: false
-
-  - name: grind-report
-    description: "Analyze taskgrind marathon logs, score each repo, find root causes, and file tasks. Don't use for live debugging of a running grind."
-    source: fyodoriv/agentbrew
-    category: workflow
     recommended: false
 
   - name: sweep
@@ -909,16 +974,16 @@ skills:
     recommended: false
 
   - name: web-quality-audit
-    description: "Measure a web page's UI and UX quality with Lighthouse (performance, accessibility, best practices, SEO), Core Web Vitals and WCAG 2.2, then fix the findings by severity. Use for \"audit my site\", \"UX efficiency\", \"a11y audit\". Don't use for visual design direction (use frontend-design or taste)."
+    description: "Run one live page audit with Lighthouse, Core Web Vitals, or WCAG 2.2. Use Hallmark for creative direction and Modern Web Guidance to implement browser feature and fallback fixes."
     source: addyosmani/web-quality-skills
     category: quality
     recommended: false
 
   - name: effective-ui-design
-    description: "Effective UI Design — the technical layer that Anthropic's frontend-design leaves open. WCAG 2.1 AA contrast, OKLCH palettes, light-dark(), 8pt spacing grid, fluid typography with clamp(), container queries, subgrid, form :user-valid/:user-invalid patterns, dark mode + reduced motion, SEO meta + JSON-LD, Core Web Vitals targets, favicon spec. Concrete values, not creative direction."
+    description: "Choose explicit design-system defaults such as spacing, type scale, palette, and icon conventions when the project has none. Use Modern Web Guidance for browser APIs, CSS support, and implementation."
     source: sebastian-software/effective-ui-design-skill
     category: design
-    recommended: true
+    recommended: false
 
   # ── MCP Apps (SEP-1865, stabilized 2026-01-26) ────────────────
   # Tools render interactive UI inside Claude, ChatGPT, VS Code, Goose,
@@ -1206,7 +1271,7 @@ skills:
     recommended: false
 
   - name: ce-work
-    description: "Execute a plan or concrete work prompt end-to-end from docs/plans, a spec path, or a clear build request."
+    description: "Execute a plan or concrete work prompt end-to-end from a plan issue, a spec path, or a clear build request."
     source: EveryInc/compound-engineering-plugin
     category: workflow
     recommended: false
@@ -1492,7 +1557,7 @@ mcp_servers:
   - name: context7
     description: "Live library/framework docs via @upstash/context7-mcp — works without an API key up to the free monthly quota; a free key from context7.com/dashboard raises it. Deploys to every MCP-capable agent through agentbrew sync."
     command: npx
-    args: ["-y", "@upstash/context7-mcp@latest"]
+    args: ["-y", "@upstash/context7-mcp@4.9.9"]
     category: docs
     recommended: true
     smokeCall:
@@ -1613,9 +1678,9 @@ mcp_servers:
     # start; the stable channel is faster and already present on dev machines.
     # Orthogonal to `--isolated` (which controls the profile, not the binary),
     # so the multi-agent collision fix above still holds.
-    args: ["-y", "@playwright/mcp@latest", "--isolated", "--browser", "chrome"]
+    args: ["-y", "@playwright/mcp@0.0.87", "--isolated", "--browser", "chrome"]
     category: browser
-    recommended: true
+    recommended: false
     smokeCall:
       tool: browser_console_messages
       arguments:
@@ -1627,9 +1692,9 @@ mcp_servers:
   - name: chrome-devtools
     description: "Google ChromeDevTools team's official MCP — Lighthouse audits, performance traces, accessibility tree, live DOM, console errors, network logs. Bundles MCP + Skills."
     command: npx
-    args: ["-y", "chrome-devtools-mcp@latest", "--isolated"]
+    args: ["-y", "chrome-devtools-mcp@1.16.0", "--isolated"]
     category: browser
-    recommended: true
+    recommended: false
     smokeCall:
       tool: list_pages
     probe: fast
@@ -1638,7 +1703,7 @@ mcp_servers:
   - name: shadcn-mcp
     description: "shadcn/ui MCP server (CLI 3.0, zero-config) — browse, search, view, and install components from any shadcn-compatible registry via natural language. May 2026 added registry include + validate."
     command: npx
-    args: ["-y", "shadcn@latest", "mcp"]
+    args: ["-y", "shadcn@4.24.1", "mcp"]
     category: design
     recommended: true
     smokeCall:
@@ -1683,14 +1748,14 @@ mcp_servers:
   - name: filesystem
     description: Sandboxed file read/write with security controls
     command: npx
-    args: ["-y", "@modelcontextprotocol/server-filesystem@latest", "${HOME}"]
+    args: ["-y", "@modelcontextprotocol/server-filesystem@2.4.3", "${HOME}"]
     category: development
     recommended: false
 
   - name: sentry
     description: "Error tracking and performance monitoring — issues, events, releases. 173★."
     command: npx
-    args: ["-y", "@sentry/mcp-server@latest"]
+    args: ["-y", "@sentry/mcp-server@4.8.0"]
     env:
       SENTRY_AUTH_TOKEN: "${SENTRY_AUTH_TOKEN}"
     category: observability
@@ -1708,7 +1773,7 @@ mcp_servers:
   - name: splunk
     description: "Official Splunk MCP — execute SPL queries, natural-language search, index metadata, knowledge objects. RBAC enforced."
     command: npx
-    args: ["-y", "mcp-remote@latest", "${SPLUNK_MCP_URL}", "--header", "Authorization: Bearer ${SPLUNK_TOKEN}"]
+    args: ["-y", "mcp-remote@0.18.1", "${SPLUNK_MCP_URL}", "--header", "Authorization: Bearer ${SPLUNK_TOKEN}"]
     env:
       NODE_TLS_REJECT_UNAUTHORIZED: "0"
     category: observability
@@ -1741,7 +1806,7 @@ mcp_servers:
   - name: jenkins
     description: "Jenkins CI/CD — trigger builds, check status, stream logs, manage pipelines. Enterprise-grade with caching and retry logic."
     command: npx
-    args: ["-y", "@ashwinighuge/jenkins-mcp-server@latest"]
+    args: ["-y", "@ashwinighuge/jenkins-mcp-server@1.0.7"]
     env:
       JENKINS_URL: "${JENKINS_URL}"
       JENKINS_USER: "${JENKINS_USER}"
@@ -1777,7 +1842,7 @@ mcp_servers:
   - name: postgres
     description: Direct Postgres database access — natural-language SQL queries, schema exploration
     command: npx
-    args: ["-y", "@modelcontextprotocol/server-postgres@latest"]
+    args: ["-y", "@modelcontextprotocol/server-postgres@0.6.2"]
     category: database
     recommended: false
 
@@ -1786,7 +1851,7 @@ mcp_servers:
   - name: brave-search
     description: "Privacy-first web search — current results without tracking"
     command: npx
-    args: ["-y", "@modelcontextprotocol/server-brave-search@latest"]
+    args: ["-y", "@modelcontextprotocol/server-brave-search@0.6.2"]
     env:
       BRAVE_API_KEY: "${BRAVE_API_KEY}"
     category: search
@@ -1806,7 +1871,7 @@ mcp_servers:
   - name: tinyfish
     description: "Live-web layer — Search/Fetch/Browser/Agent in one MCP. Stealth Chromium, anti-bot, structured outputs. Hosted SaaS; complementary to local playwright."
     command: npx
-    args: ["-y", "mcp-remote", "https://agent.tinyfish.ai/mcp"]
+    args: ["-y", "mcp-remote@0.18.1", "https://agent.tinyfish.ai/mcp"]
     env:
       TINYFISH_API_KEY: "${TINYFISH_API_KEY}"
     category: web
@@ -1847,14 +1912,14 @@ mcp_servers:
   - name: sequential-thinking
     description: Step-by-step reasoning for complex problem solving
     command: npx
-    args: ["-y", "@modelcontextprotocol/server-sequential-thinking@latest"]
+    args: ["-y", "@modelcontextprotocol/server-sequential-thinking@2.2.1"]
     category: reasoning
     recommended: false
 
   - name: memory
     description: "Local-first semantic memory for agents — SQLite-vec, ONNX embeddings, BM25/vector hybrid retrieval, RRF fusion, and autonomous consolidation."
     command: uvx
-    args: ["--system-certs", "--from", "mcp-memory-service[sqlite]", "memory", "server"]
+    args: ["--python", "3.13", "--system-certs", "--from", "mcp-memory-service[sqlite]==12.9.0", "--with", "tokenizers==0.23.3", "memory", "server"]
     env:
       MCP_MEMORY_STORAGE_BACKEND: sqlite_vec
       MCP_HYBRID_FUSION_METHOD: rrf
@@ -1886,7 +1951,7 @@ mcp_servers:
   - name: mempalace
     description: "Local-first AI memory MCP — verbatim conversation storage, ChromaDB semantic search, 29 tools. 49k★. Run `mempalace init <path>` before first use. Overlaps openviking; pick one."
     command: uvx
-    args: ["mempalace"]
+    args: ["mempalace@3.12.0"]
     category: memory
     recommended: false
     note: "Run `mempalace init ~/.mempalace` once before first use to seed the local store."
@@ -1974,8 +2039,8 @@ bundles:
     description: "Verification habits: check before claiming done, test first, debug systematically, doubt each decision, and keep code smells out."
     members: [verification-before-completion, test-driven-development, systematic-debugging, doubt-driven-development, code-smells-aware]
   - name: frontend-kit
-    description: "Build and check web UI: design guidance, shadcn components, web design rules, Lighthouse and WCAG audits, Playwright practices, and the Playwright MCP server."
-    members: [frontend-design, shadcn, web-design-guidelines, web-quality-audit, ui-ux-rankings, playwright-best-practices, playwright]
+    description: "Build and verify web UI with creative direction, component guidance, browser compatibility, quality reviews, and browser tests."
+    members: [hallmark, shadcn, modern-web-guidance, ui-ux-rankings, playwright-best-practices, playwright, chrome-devtools]
   - name: mcp-essentials
     description: "Common MCP servers: library docs (context7), browser control (playwright), GitHub, and step-by-step reasoning."
     members: [context7, playwright, github, sequential-thinking]
@@ -1992,6 +2057,8 @@ rules:
       subagent checks the exact text, live facts, conversation members and who must act.
       Save or show only after APPROVED; judge edits again. A review ask needs a
       functional judge PASS for every feature, with no FAIL.
+      If the draft describes or proposes a new test suite, manifest, script, or CI step,
+      reject it when an existing one can do the job.
       Use review-pr/references/draft-judge.md for the judge procedure.
 
   - name: recommended-option-first
@@ -2010,10 +2077,38 @@ rules:
     category: workflow
     recommended: false
     content: |
-      In a chat thread or channel, never post a second message in a row when
-      your own last message there is under 24 hours old. Edit that message to
-      merge the new content, or delete it and post one merged message. This is
-      the chat twin of one comment per place on a PR.
+      In a chat thread or channel, merge a same-day update into your own last
+      message under 24 hours old if readers have yet to act. This avoids a
+      second message in a row. When the rules allow direct editing and the
+      user authorized the exact change, make the approved edit yourself.
+      If an edit is unavailable and the user authorizes both actions, perform
+      the approved deletion and post one merged message yourself. Apply any
+      stricter draft rule.
+
+      Prepare a new draft for review if a reader already acted on the last
+      message, such as approving it, answering it, or completing the ask.
+      For a nudge or follow-up on a later calendar day in the user's timezone,
+      prepare a new draft even if the original is under 24 hours old. The draft judge
+      rejects an edit in either case. Verify the message date and reader
+      activity before choosing an edit. Use the existing send approval rules
+      for the new message.
+
+  - name: chat-drafts-only
+    description: "Keep chat sends with the user and save approved drafts for them."
+    category: workflow
+    recommended: false
+    content: |
+      Keep new chat messages and replies as drafts. The user sends the draft.
+      Run the independent draft judge before saving in the target chat service.
+      Read back the saved draft and show the exact text to the user. If the
+      service cannot save drafts, show the judged text and say it is unsaved.
+      A request from the user covers that exact message. It gives no approval
+      for follow-ups, replies, pings, or goal-loop retries.
+      For a correction to a sent message, draft the text and say whether it
+      fits as an edit or a new message.
+      This rule takes precedence over chat-merge-recent-message. Without the
+      user's explicit request for that exact edit, suggest a merged draft and
+      leave the sent message in place.
 
   - name: functional-judge
     description: "Run every feature with an independent judge before asking for review."
@@ -2027,6 +2122,7 @@ rules:
       nothing visible is a FAIL unless its stated behavior explains that result.
       Give PASS or FAIL per feature with a screenshot or transcript. Fix every FAIL
       and judge again. Green build checks alone do not prove functionality.
+      Reject a new test suite, manifest, script, or CI step when an existing one can do the job.
       Follow review-pr/references/feature-readiness.md.
 
   - name: pr-evidence-labels
@@ -2080,15 +2176,35 @@ rules:
     content: |
       For every feature, fix, POC, spike, or research result, follow this order:
       Gate 1: an independent functional judge checks live evidence for every feature.
+      The judge rejects a new test suite, manifest, script, or CI step when an existing one can do the job.
       Gate 2: show the user a proof page with actual screenshots, raw responses,
       console or log lines, PR and check links, a plain explanation, what is real or
       mocked, and what remains unproven. Verify subagent claims against raw proof;
       drop or mark unproven claims that the proof does not support.
+      Show the judge's check of any new test suite, manifest, script, or CI step on that page.
       Scrub secrets, credentials, and private payloads before sharing proof.
       Gate 3: only after the user approves in chat, involve other people. Save no draft
       message, review ask, demo, status report, ticket comment or post about results
       for other people before Gate 2 passes. Then follow the agreed audience order;
       each audience step needs the user's OK. A judged draft does not waive Gate 2.
+
+  - name: status-footer
+    description: "End messages with live work, watched answers, and the next user action."
+    category: workflow
+    recommended: false
+    content: |
+      End every message to the user with a status footer. Use the user's
+      configured footer when they have one. Otherwise use these lines:
+      Still running: name each active job and what it waits for.
+      Watching: name each thread, pull request, document, or person you watch.
+      Say how you check and when the next check runs. Examples include a
+      monitor, a scheduled check, and a per-turn check.
+      Needed from you: name the exact action, or say nothing is needed.
+      Use "nothing" for an empty line. Check each listed job and watch live.
+      For a pending answer, check replies and reactions on your request.
+      A clear reply or reaction from the person asked counts as an answer.
+      A status judge fails a missing footer, an invented watch, or a
+      blocker the person has already answered.
 
   - name: memory-first-research
     description: "Use shared recall and save dated research. Don't use for context-free deterministic CLI actions."
@@ -2100,8 +2216,8 @@ rules:
       with a non-empty semantic query. Prefer current, dated findings and source
       links over stale recall. If memory is unconfigured, state that scope.
 
-      If configured recall fails, report "shared memory unavailable", name the
-      failed tool, and block context-dependent work until memory is repaired.
+      On recall timeout, retry once. If recall fails, name the failed tool,
+      report "shared memory unavailable" and continue from current sources.
       A deterministic CLI action can still run locally without a model.
 
       After research, store dated, reusable findings with their source links.
@@ -2125,7 +2241,7 @@ rules:
     recommended: true
     rationale: "The single most effective quality gate. Prevents shipping broken code."
     content: |
-      Run tests before each commit; use red/green TDD for bugs. See shared-rules **## Verification**.
+      Run tests before each commit, or on hosted CI where the repo says so. Use red/green TDD for bugs. See shared-rules **## Verification**.
 
   - name: minimal-changes
     description: Prefer minimal, focused edits
@@ -2168,6 +2284,7 @@ rules:
     rationale: "Agents posting as the user without approval causes real confusion and real harm. Approval must be per-action, not per-session, and never carries over between sessions."
     content: |
       No public posts/comments/reviews as the user without per-action approval; `gh pr create`/`gh pr edit` require it, except `/ship-it` for approved tooling/oncall delivery. Approved PRs need a why-needed rationale and `agent-attribution-footer`.
+      Request only named reviewers. Use the approved delivery workflow to check automatic review assignments before opening a non-draft PR or marking one ready. Keep the PR in draft if a team could receive a request or the rules are unclear. Preserve existing review requests and requirements.
 
   - name: load-project-context
     description: "On entering any repo, scan for and load canonical project docs (vision, architecture, roadmap, user stories, competitors) into working context."
@@ -2189,14 +2306,14 @@ rules:
     description: "Add `## Vision trace` to PR bodies only when the repo has adopted the pr-vision-trace CI gate — never on enterprise GHE product repos."
     category: quality
     recommended: true
-    rationale: "The `load-project-context` rule loads VISION/user-story context for reasoning, but most repos — especially enterprise GHE product repos — do not run the pr-vision-trace CI gate. Agents were polluting those PRs with Vision trace sections copied from minsky-style templates. This rule scopes Vision trace to repos that explicitly adopted `scripts/check-pr-vision-trace.mjs` + `.github/workflows/pr-vision-trace.yml`."
+    rationale: "The `load-project-context` rule loads VISION/user-story context for reasoning, but most repos — especially enterprise GHE product repos — do not run the pr-vision-trace CI gate. Agents were polluting those PRs with Vision trace sections copied from other repos' templates. This rule scopes Vision trace to repos that explicitly adopted `scripts/check-pr-vision-trace.mjs` + `.github/workflows/pr-vision-trace.yml`."
     content: |
       Add `## Vision trace` only if root has pr-vision-trace CI gate (check script or workflow). Otherwise omit; enterprise GHE cites Jira. See shared-rules **## Session entry**.
   - name: agent-attribution-footer
     description: "Require a tool-neutral attribution footer on every agent-authored prose posted under the user's account"
     category: collaboration
     recommended: true
-    rationale: "Readers shouldn't have to guess whether a human or an agent wrote a Slack message, PR comment, commit, or Jira ticket posted under the user's name. A small tool-neutral footer disambiguates up-front without binding the user's identity to whichever specific agent happened to run the command (Devin, Windsurf, Claude, etc.)."
+    rationale: "Readers shouldn't have to guess whether a human or an agent wrote a Slack message, PR comment, commit, or Jira ticket posted under the user's name. A small tool-neutral footer disambiguates up-front without binding the user's identity to whichever specific agent happened to run the command."
     content: |
       Agent-authored public prose under the user's account ends with:
           ---
@@ -2204,5 +2321,5 @@ rules:
 
       Required on GitHub PR descriptions/comments/reviews, Jira/Slack/email, and commit message bodies; omit code, titles, subjects, local notes.
 
-      NO TOOL-SPECIFIC ATTRIBUTION: never `Generated with [Devin]`, `Co-Authored-By: Devin`, or any tool-specific footer.
+      No tool-specific attribution: this footer replaces `Generated with [<tool>]`, `Co-Authored-By: <model or tool>`, and any other tool footer, including ones a harness suggests.
 

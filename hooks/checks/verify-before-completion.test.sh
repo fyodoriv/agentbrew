@@ -9,7 +9,7 @@
 set -uo pipefail
 
 SCRIPT="$(dirname "$(readlink -f "$0" 2>/dev/null || realpath "$0")")/verify-before-completion.sh"
-TMP="$(mktemp -d)"
+TMP="$(mktemp -d "${TMPDIR:-/tmp}/vbc.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 PASS=0
 FAIL=0
@@ -32,13 +32,23 @@ run_hook() { # $1 = input json, rest = env assignments via caller
   printf '%s' "$rc" | tail -1
 }
 
+# Only edits inside a git working tree count, so the code edit lives in a
+# scratch repo. src/ does not exist yet: its nearest folder decides.
+REPO="$TMP/repo"
+git init -q "$REPO"
+SCRATCH="$TMP/scratchpad"
+mkdir -p "$SCRATCH"
+
 # Build transcript fixtures (JSONL — one tool_use event per line)
-EDIT_TS='{"message":{"content":[{"type":"tool_use","name":"Edit","input":{"file_path":"/repo/src/foo.ts","old_string":"a","new_string":"b"}}]}}'
-BASH_TEST='{"message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"npm test"}}]}}'
+EDIT_TS="$(jq -cn --arg path "$REPO/src/foo.ts" '{message:{content:[{type:"tool_use",name:"Edit",input:{file_path:$path,old_string:"a",new_string:"b"}}]}}')"
+EDIT_SCRATCH="$(jq -cn --arg path "$SCRATCH/lv.py" '{message:{content:[{type:"tool_use",name:"Write",input:{file_path:$path,content:"x"}}]}}')"
+EDIT_SCRATCH_NEW="$(jq -cn --arg path "$SCRATCH/new/dir/probe.sh" '{message:{content:[{type:"tool_use",name:"Write",input:{file_path:$path,content:"x"}}]}}')"
+BASH_TEST='{"message":{"content":[{"type":"tool_use","name":"Bash","id":"test","input":{"command":"npm test"}}]}}'
+BASH_OK='{"message":{"content":[{"type":"tool_result","tool_use_id":"test","is_error":false,"content":"All checks passed"}]}}'
 BASH_ECHO='{"message":{"content":[{"type":"tool_use","name":"Bash","input":{"command":"echo hello"}}]}}'
 
 CODE_NO_VERIFY="$TMP/code-no-verify.jsonl"; printf '%s\n' "$EDIT_TS" "$BASH_ECHO" > "$CODE_NO_VERIFY"
-CODE_WITH_VERIFY="$TMP/code-with-verify.jsonl"; printf '%s\n' "$EDIT_TS" "$BASH_TEST" > "$CODE_WITH_VERIFY"
+CODE_WITH_VERIFY="$TMP/code-with-verify.jsonl"; printf '%s\n' "$EDIT_TS" "$BASH_TEST" "$BASH_OK" > "$CODE_WITH_VERIFY"
 NO_CODE="$TMP/no-code.jsonl"; printf '%s\n' "$BASH_ECHO" > "$NO_CODE"
 
 # Test 1: code edits + NO verify command → block (exit 2)
@@ -72,6 +82,291 @@ assert_exit_code "Test 7 (HOOK_BYPASS env → allow)" 0 "$T7"
 # Test 8: MINSKY_PIPELINE set with a would-block transcript → bypass (allow)
 T8=$(MINSKY_PIPELINE=1 bash -c "printf '%s' '{\"hook_event_name\":\"Stop\",\"transcript_path\":\"$CODE_NO_VERIFY\"}' | bash '$SCRIPT' >/dev/null 2>&1; echo \$?" | tail -1)
 assert_exit_code "Test 8 (MINSKY_PIPELINE → bypass)" 0 "$T8"
+
+check_result() {
+  local label="$1" expected="$2" command="$3" result_id="${4:-}" error="${5:-false}" output="${6:-All checks passed}"
+  local transcript="$TMP/result.jsonl" call input
+  call="$(jq -cn --arg cmd "$command" '{message:{content:[{type:"tool_use",name:"Bash",id:"test",input:{command:$cmd}}]}}')"
+  printf '%s\n' "$EDIT_TS" "$call" > "$transcript"
+  if [ -n "$result_id" ]; then
+    jq -cn --arg id "$result_id" --argjson error "$error" --arg output "$output" \
+      '{message:{content:[{type:"tool_result",tool_use_id:$id,is_error:$error,content:$output}]}}' >> "$transcript"
+  fi
+  input="$(jq -cn --arg transcript "$transcript" '{hook_event_name:"Stop",transcript_path:$transcript}')"
+  assert_exit_code "$label" "$expected" "$(run_hook "$input")"
+}
+
+check_result "a refused test gives no verification" 2 "npx vitest run" test true "PreToolUse hook refused the command"
+check_result "a test with no result gives no verification" 2 "npx vitest run"
+check_result "a result for another call gives no verification" 2 "npx vitest run" other
+check_result "a printed command gives no verification" 2 "echo 'npm test'" test
+check_result "a command that suppresses its exit status gives no verification" 2 "npm test || true" test
+check_result "printing gate help gives no verification" 2 "npm test --help" test
+check_result "a dry run gives no verification" 2 "make check --dry-run" test
+check_result "a completed queued make check gives verification" 0 "heavy-run make check" test
+check_result "a completed queued yarn test gives verification" 0 "heavy-run yarn test" test
+check_result "a timeout inside the queue still gives verification" 0 "heavy-run timeout 180 npm test" test
+check_result "a no-pause queued gate gives verification" 0 "heavy-run --no-pause npm run verify" test
+check_result "a completed repository check script gives verification" 0 "scripts/check.sh" test
+check_result "foreground clippy gives verification" 0 "cargo clippy --workspace --all-targets -- -D warnings" test
+check_result "queued clippy gives verification" 0 "heavy-run cargo clippy" test
+check_result "clippy fix does not verify" 2 "cargo clippy --workspace --fix" test
+check_result "queued clippy fix does not verify" 2 "heavy-run cargo clippy --fix" test
+check_result "quoted clippy fix does not verify" 2 'cargo clippy "--fix"' test
+check_result "piped clippy does not verify" 2 "cargo clippy | tail -4" test
+check_result "failed clippy does not verify" 2 "cargo clippy" test false "Exit code 1"
+for command in "bash scripts/run-hook-fixtures.sh" "bash hooks/checks/foo.test.sh" \
+  "make test" "python -m pytest" "node --test" "python -m unittest discover" \
+  "python3 -m pytest -q" "bash ./scripts/run-hook-fixtures.sh" "node --test foo.js"; do
+  check_result "$command passed" 0 "$command" test false "42 passed, 0 failed"
+  check_result "$command failed" 2 "$command" test true "Exit code 1"
+done
+for command in "bash hooks/checks/foo.sh" "bash foo.test.sh.bak" "make test-data" \
+  "python -m unittest.mock" "node --test-reporter=spec" "make test --dry-run"; do
+  check_result "$command does not run a gate" 2 "$command" test
+done
+# Issue 1392: a repo's declared gate counts when it has a passing result.
+# The dotfiles gate is `make lint`; agentbrew declares scripts and npm names.
+for command in "heavy-run make lint" "make lint" "heavy-run make lint-full" "make verify" \
+  "make test-all" "heavy-run --no-pause make ci" "bash scripts/verify.sh" \
+  "bash scripts/verify-changed.sh" "bash scripts/local-gate.sh 2403" \
+  "npm run checkup" "heavy-run bash scripts/checkup.sh"; do
+  check_result "declared gate $command passed" 0 "$command" test false "ok"
+  check_result "declared gate $command failed" 2 "$command" test true "Exit code 2"
+  check_result "declared gate $command refused" 2 "$command" test true "PreToolUse hook refused the command"
+  check_result "declared gate $command has no result" 2 "$command"
+done
+for command in "make lint-tasks-freshness" "make linting" "make lint --dry-run" "make cicd" \
+  "bash scripts/verify-competition-claims.ts" "bash scripts/verify.sh.bak" "npm run checkup:report"; do
+  check_result "$command does not run a declared gate" 2 "$command" test
+done
+check_result "the existing changed gate still counts" 0 "npm run verify:changed" test
+check_result "a blocking hosted check gives verification" 0 "gh run watch 123 --exit-status" test false "Run CI (123) has already completed with 'success'"
+check_result "a hosted check must propagate failure" 2 "gh run watch 123" test false "Run CI (123) completed with 'success'"
+check_result "the fail-fast watcher gives hosted verification" 0 "bash ~/.claude/codeassist/hooks-scripts/lib/ci-watch-fail-fast.sh --repo o/r 46110246456" test false "Run CI (46110246456) completed with 'success'"
+check_result "a failed fail-fast watch gives no verification" 2 "bash hooks/lib/ci-watch-fail-fast.sh 46110246456" test true "FAILED: verify (ubuntu-latest)"
+check_result "a fail-fast watch of another run gives no verification" 2 "bash hooks/lib/ci-watch-fail-fast.sh 46110246456" test false "Run CI (46110246457) completed with 'success'"
+check_result "a PR fail-fast watch is not a run proof" 2 "bash hooks/lib/ci-watch-fail-fast.sh 1373" test false "All 2 checks on PR 1373 passed."
+check_result "a hosted error gives no verification" 2 "gh run watch 123 --exit-status" test false "error connecting to github.com"
+check_result "a hosted result must match the explicit run ID" 2 "gh run watch 123 --exit-status" test false "Run CI (321) completed with 'success'"
+check_result "a hosted check needs a run ID" 2 "gh run watch --repo example/repo --exit-status" test false "Run CI (123) completed with 'success'"
+check_result "a hosted check rejects disabled exit status" 2 "gh run watch 123 --exit-status --exit-status=false" test false "Run CI (123) completed with 'success'"
+
+# (b) one leading `cd <path> &&` before a gate.
+check_result "a gate after one leading cd gives verification" 0 "cd $REPO && npm test" test
+check_result "a cd before a failing command gives no verification" 2 "cd $REPO && false" test
+check_result "a cd joined with a semicolon gives no verification" 2 "cd $REPO; npm test" test
+check_result "two cd prefixes give no verification" 2 "cd $REPO && cd src && npm test" test
+check_result "a cd gate that suppresses failure gives no verification" 2 "cd $REPO && npm test || true" test
+check_result "a failing gate after cd gives no verification" 2 "cd $REPO && npm test" test true "Exit code 1"
+check_result "gate help after cd gives no verification" 2 "cd $REPO && npm test --help" test
+
+# (c) Python checks run through uv.
+check_result "uv run pytest gives verification" 0 "uv run pytest -q" test
+check_result "uv run ruff check gives verification" 0 "uv run ruff check ." test
+check_result "uv run pyright gives verification" 0 "uv run pyright" test
+check_result "uv run pytest after cd gives verification" 0 "cd $REPO && uv run pytest" test
+check_result "a failing uv run pytest gives no verification" 2 "uv run pytest" test true "Exit code 1"
+check_result "uv run pytest help gives no verification" 2 "uv run pytest --help" test
+check_result "uv run ruff format is not a check" 2 "uv run ruff format ." test
+
+# A hosted run watch cut by one trailing tail/head still proves the run
+# when the visible output keeps the success line.
+WATCH="timeout 590 bash ~/.claude/codeassist/hooks-scripts/lib/ci-watch-fail-fast.sh 46110246456 --repo o/r"
+check_result "a watch piped to tail with the success line gives verification" 0 "$WATCH 2>&1 | tail -4" test false "Run CI (46110246456) completed with 'success'"
+check_result "a watch piped to head with the success line gives verification" 0 "$WATCH | head -n 20" test false "Run CI (46110246456) completed with 'success'"
+check_result "a watch cut before its success line gives no verification" 2 "$WATCH 2>&1 | tail -4" test false "FAILED: verify (ubuntu-latest)"
+check_result "a local gate piped to tail gives no verification" 2 "npm test 2>&1 | tail -4" test
+check_result "a watch piped to grep gives no verification" 2 "$WATCH | grep success" test false "Run CI (46110246456) completed with 'success'"
+check_result "two trailing cuts give no verification" 2 "$WATCH | tail -9 | head -4" test false "Run CI (46110246456) completed with 'success'"
+
+run_transcript() { # $1 label, $2 expected exit, rest = JSONL rows
+  local label="$1" expected="$2" transcript="$TMP/rows.jsonl"
+  shift 2
+  printf '%s\n' "$@" > "$transcript"
+  assert_exit_code "$label" "$expected" \
+    "$(run_hook "$(jq -cn --arg t "$transcript" '{hook_event_name:"Stop",transcript_path:$t}')")"
+}
+
+# Each suffix must trigger verification on its own.
+for ext in mjs cjs mts cts swift kt kts scala php cs m mm; do
+  run_transcript "Edit .$ext needs a check" 2 "${EDIT_TS/foo.ts/foo.$ext}"
+done
+MULTI="$(jq -cn --arg path "$REPO/src/foo.ts" '{message:{content:[{type:"tool_use",name:"MultiEdit",input:{file_path:$path,edits:[{old_string:"a",new_string:"b"}]}}]}}')"
+NOTEBOOK="$(jq -cn --arg path "$REPO/demo.ipynb" '{message:{content:[{type:"tool_use",name:"NotebookEdit",input:{notebook_path:$path,new_source:"print(1)"}}]}}')"
+run_transcript "MultiEdit needs a check" 2 "$MULTI"
+run_transcript "MultiEdit on docs needs no check" 0 "${MULTI/foo.ts/foo.md}"
+run_transcript "NotebookEdit needs a check" 2 "$NOTEBOOK"
+run_transcript "a scratch notebook needs no check" 0 "${NOTEBOOK/$REPO/$SCRATCH}"
+run_transcript "a check after notebook and module edits verifies both" 0 "$NOTEBOOK" "${EDIT_TS/foo.ts/foo.mjs}" "$BASH_TEST" "$BASH_OK"
+
+BG_PYTEST='{"message":{"content":[{"type":"tool_use","name":"Bash","id":"test","input":{"command":"uv run pytest","run_in_background":true}}]}}'
+run_transcript "a scratch script edit needs no check" 0 "$EDIT_SCRATCH" "$BASH_ECHO"
+run_transcript "a new scratch folder edit needs no check" 0 "$EDIT_SCRATCH_NEW"
+run_transcript "a scratch edit beside a repo edit still needs a check" 2 "$EDIT_SCRATCH" "$EDIT_TS" "$BASH_ECHO"
+run_transcript "a repo edit after a scratch edit is verified by a check" 0 "$EDIT_SCRATCH" "$EDIT_TS" "$BASH_TEST" "$BASH_OK"
+run_transcript "a background uv run pytest gives no verification" 2 "$EDIT_TS" "$BG_PYTEST" "$BASH_OK"
+
+# A host can still be writing the last row when Stop reads the file.
+TORN='{"message":'
+run_transcript "a torn last row keeps an unverified edit" 2 "$EDIT_TS" "$TORN"
+run_transcript "an edit after a broken row still needs a check" 2 "$TORN" "$EDIT_TS"
+run_transcript "a check after a broken row still verifies" 0 "$EDIT_TS" "$TORN" "$BASH_TEST" "$BASH_OK"
+run_transcript "a torn last row keeps a scratch edit exempt" 0 "$EDIT_SCRATCH" "$TORN"
+
+# Any git error other than "not a git repository" keeps the edit counted.
+# A folder git cannot enter gives "Permission denied" (root can enter it).
+if [ "$(id -u)" != "0" ]; then
+  LOCKED="$TMP/locked"
+  mkdir -p "$LOCKED"
+  chmod 000 "$LOCKED"
+  EDIT_LOCKED="$(jq -cn --arg path "$LOCKED/x.py" '{message:{content:[{type:"tool_use",name:"Write",input:{file_path:$path,content:"x"}}]}}')"
+  run_transcript "a git error keeps an edit counted" 2 "$EDIT_LOCKED"
+  chmod 700 "$LOCKED"
+fi
+
+CHECK_TRANSCRIPT="$TMP/check-sequence.jsonl"
+CHECK_INPUT="{\"hook_event_name\":\"Stop\",\"transcript_path\":\"$CHECK_TRANSCRIPT\"}"
+USER_TEXT='{"type":"user","message":{"content":"Make another change."}}'
+BASH_FAILED="${BASH_OK/false/true}"
+
+QUEUED_CHECK='{"type":"assistant","timestamp":"2026-01-01T00:00:00Z","message":{"content":[{"type":"tool_use","name":"Bash","id":"test","input":{"command":"heavy-run cargo check --workspace"}}]}}'
+ORIGINAL_CHECK="$(jq -c --arg prefix "cd $REPO && " 'del(.timestamp) | .message.content[0].input.command |= ($prefix + .)' <<<"$QUEUED_CHECK")"
+DIFFERENT_CHECK="$(jq -c '.message.content[0].input.command += " --all-targets"' <<<"$ORIGINAL_CHECK")"
+BACKGROUND_CHECK="$(jq -c '.message.content[0].input.run_in_background = true' <<<"$ORIGINAL_CHECK")"
+run_transcript "a shortened and original queued check with the same id verify once" 0 \
+  "$EDIT_TS" "$QUEUED_CHECK" "$ORIGINAL_CHECK" "$BASH_OK"
+run_transcript "the original queued check can follow its result" 0 \
+  "$EDIT_TS" "$QUEUED_CHECK" "$BASH_OK" "$ORIGINAL_CHECK"
+run_transcript "different gates with the same id do not verify" 2 \
+  "$EDIT_TS" "$QUEUED_CHECK" "$DIFFERENT_CHECK" "$BASH_OK"
+run_transcript "a background copy with the same id does not verify" 2 \
+  "$EDIT_TS" "$QUEUED_CHECK" "$BACKGROUND_CHECK" "$BASH_OK"
+run_transcript "a later copy cannot verify an edit after the original check started" 2 \
+  "$EDIT_TS" "$QUEUED_CHECK" "$EDIT_TS" "$ORIGINAL_CHECK" "$BASH_OK"
+BG_CLIPPY='{"message":{"content":[{"type":"tool_use","name":"Bash","id":"test","input":{"command":"cargo clippy","run_in_background":true}}]}}'
+run_transcript "background clippy does not verify" 2 "$EDIT_TS" "$BG_CLIPPY" "$BASH_OK"
+
+printf '%s\n' "$BASH_TEST" "$BASH_OK" "$USER_TEXT" "$EDIT_TS" > "$CHECK_TRANSCRIPT"
+assert_exit_code "an earlier turn gives no verification" 2 "$(run_hook "$CHECK_INPUT")"
+printf '%s\n' "$EDIT_TS" "$BASH_TEST" "$BASH_OK" "$EDIT_TS" > "$CHECK_TRANSCRIPT"
+assert_exit_code "a result before the last edit gives no verification" 2 "$(run_hook "$CHECK_INPUT")"
+printf '%s\n' "$EDIT_TS" "$BASH_TEST" "$BASH_FAILED" "$BASH_TEST" "$BASH_OK" > "$CHECK_TRANSCRIPT"
+assert_exit_code "a replay cannot replace a refusal" 2 "$(run_hook "$CHECK_INPUT")"
+printf '%s\n' "$EDIT_TS" "$BASH_TEST" "$BASH_OK" "$BASH_FAILED" > "$CHECK_TRANSCRIPT"
+assert_exit_code "conflicting results give no verification" 2 "$(run_hook "$CHECK_INPUT")"
+
+# Issue 1564: a running background CI watch allows without verifying.
+WATCH_USE='{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu_watch","name":"Bash","input":{"command":"bash ~/.config/agentbrew/hooks/lib/ci-watch-fail-fast.sh 47118695931","run_in_background":true}}]}}'
+WATCH_RES='{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu_watch","content":"Command running in background with ID: bwatch1. Output is being written to: /x"}]}}'
+WATCH_DONE='{"type":"attachment","attachment":{"type":"queued_command","prompt":"<task-notification>\n<task-id>bwatch1</task-id>\n<tool-use-id>tu_watch</tool-use-id>\n<status>completed</status>\n</task-notification>"}}'
+SLEEP_USE='{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu_sleep","name":"Bash","input":{"command":"sleep 1200","run_in_background":true}}]}}'
+SLEEP_RES='{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu_sleep","content":"Command running in background with ID: bsleep. Output is being written to: /x"}]}}'
+printf '%s\n' "$EDIT_TS" "$WATCH_USE" "$WATCH_RES" "$WATCH_DONE" > "$CHECK_TRANSCRIPT"
+assert_exit_code "a finished watch with no success line blocks again" 2 "$(run_hook "$CHECK_INPUT")"
+printf '%s\n' "$EDIT_TS" "$SLEEP_USE" "$SLEEP_RES" > "$CHECK_TRANSCRIPT"
+assert_exit_code "a running background sleep (no CI watch) still blocks" 2 "$(run_hook "$CHECK_INPUT")"
+CAT_USE='{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu_cat","name":"Bash","input":{"command":"cat hooks/lib/ci-watch-fail-fast.sh; sleep 999","run_in_background":true}}]}}'
+CAT_RES='{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu_cat","content":"Command running in background with ID: bcat. Output is being written to: /x"}]}}'
+printf '%s\n' "$EDIT_TS" "$CAT_USE" "$CAT_RES" > "$CHECK_TRANSCRIPT"
+assert_exit_code "a command that only names the watcher still blocks" 2 "$(run_hook "$CHECK_INPUT")"
+CD_USE='{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tu_cd","name":"Bash","input":{"command":"cd /x && timeout 2700 bash lib/ci-watch-fail-fast.sh 47118695931","run_in_background":true}}]}}'
+CD_RES='{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu_cd","content":"Command running in background with ID: bcd. Output is being written to: /x"}]}}'
+# Issue 2077: exercise the actual watcher against a queued run with no jobs.
+# Hold it between snapshots until the fixture lets the run finish.
+mkdir -p "$TMP/bin" "$REPO/src"
+git -C "$REPO" remote add origin https://github.com/o/r.git
+echo edit > "$REPO/src/foo.ts"
+git -C "$REPO" add src/foo.ts
+fixture_commit() {
+  GIT_CONFIG_GLOBAL=/dev/null git -C "$REPO" -c user.name=Fixture -c user.email=test@example.com commit -qm edit
+}
+fixture_commit || exit 1
+cat > "$TMP/bin/gh" <<'FAKE'
+#!/bin/bash
+case "$*" in
+  "run view"*"--json jobs"*)
+    if [ -f "$FIX/finish" ]; then
+      printf 'run\tstatus\tcompleted\nverify\tpass\t1\turl\n'
+    else
+      printf '{"status":"queued","headSha":"%s","jobs":[]}\n' "$HEAD_SHA" | jq -r "${!#}"
+    fi ;;
+  "run view"*"--json workflowName,headSha,attempt"*) echo "workflow=CI head=$HEAD_SHA attempt=1" ;;
+  "run view"*) echo CI ;;
+  *) exit 1 ;;
+esac
+FAKE
+cat > "$TMP/bin/sleep" <<'FAKE'
+#!/bin/bash
+touch "$FIX/ready"
+for ((i=0; i<200; i++)); do
+  [ ! -f "$FIX/finish" ] || exit 0
+  /bin/sleep 0.1
+done
+FAKE
+chmod +x "$TMP/bin/"*
+(
+  cd "$REPO" || exit 1
+  exec env -u BASH_ENV -u ENV FIX="$TMP" HEAD_SHA="$(git rev-parse HEAD)" PATH="$TMP/bin:$PATH" \
+    bash "$(dirname "$SCRIPT")/../lib/ci-watch-fail-fast.sh" 47118695931 --repo o/r --timeout 20
+) > "$TMP/watch.log" 2>&1 &
+watch_pid=$!
+for ((i=0; i<100; i++)); do
+  [ ! -f "$TMP/ready" ] || break
+  sleep 0.1
+done
+[ -f "$TMP/ready" ] || { cat "$TMP/watch.log"; exit 1; }
+CHECK_INPUT="$(jq -c --arg cwd "$REPO" '.cwd=$cwd' <<<"$CHECK_INPUT")"
+printf '%s\n' "$EDIT_TS" > "$CHECK_TRANSCRIPT"
+for i in 1 2 3; do
+  assert_exit_code "queued head, Stop $i without launch text" 0 "$(run_hook "$CHECK_INPUT")"
+done
+printf '%s\n' "$EDIT_TS" "$WATCH_USE" "$WATCH_RES" > "$CHECK_TRANSCRIPT"
+assert_exit_code "a running background CI watch allows" 0 "$(run_hook "$CHECK_INPUT")"
+printf '%s\n' "$EDIT_TS" "$CD_USE" "$CD_RES" > "$CHECK_TRANSCRIPT"
+assert_exit_code "a watch after cd and timeout allows" 0 "$(run_hook "$CHECK_INPUT")"
+printf '%s\n' "${EDIT_TS/foo.ts/new.ts}" > "$CHECK_TRANSCRIPT"
+assert_exit_code "a watch cannot cover an untracked edit" 2 "$(run_hook "$CHECK_INPUT")"
+printf '%s\n' "$EDIT_TS" "$WATCH_USE" "$WATCH_RES" > "$CHECK_TRANSCRIPT"
+git -C "$REPO" switch -qc next
+echo changed >> "$REPO/src/foo.ts"
+assert_exit_code "new changes after push block" 2 "$(run_hook "$CHECK_INPUT")"
+git -C "$REPO" add src/foo.ts
+fixture_commit || exit 1
+assert_exit_code "a watch on the previous head blocks" 2 "$(run_hook "$CHECK_INPUT")"
+git -C "$REPO" switch -q -
+touch "$TMP/finish"
+wait "$watch_pid" || { cat "$TMP/watch.log"; exit 1; }
+assert_exit_code "a finished watch blocks even with a lost notice" 2 "$(run_hook "$CHECK_INPUT")"
+
+# Even a leftover marker cannot stand in for a live process.
+touch "$REPO/.git/agentbrew-ci-$(git -C "$REPO" rev-parse HEAD)-$watch_pid.stale"
+assert_exit_code "a dead watcher still blocks" 2 "$(run_hook "$CHECK_INPUT")"
+
+# Issue 1984: a task notice or a compaction summary is a user row with string
+# content, but it does not start a new turn. Edits before it still need a check.
+USER_PROMPT='{"type":"user","message":{"role":"user","content":"Fix foo.ts"}}'
+EDIT_RES='{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tu_edit","content":"The file was updated."}]}}'
+DONE='{"type":"assistant","message":{"content":[{"type":"text","text":"Done."}]}}'
+NOTICE_ORIGIN='{"type":"user","origin":{"kind":"task-notification"},"message":{"role":"user","content":"<task-notification>\n<task-id>bwatch1</task-id>\n<tool-use-id>tu_watch</tool-use-id>\n<status>failed</status>\n</task-notification>"}}'
+NOTICE_PLAIN='{"type":"user","message":{"role":"user","content":"\n<task-notification>\n<task-id>bwatch1</task-id>\n<tool-use-id>tu_watch</tool-use-id>\n<status>failed</status>\n</task-notification>"}}'
+NOTICE_KIND_ONLY='{"type":"user","origin":{"kind":"task-notification"},"message":{"role":"user","content":[{"type":"text","text":"Background task bwatch1 failed."}]}}'
+COMPACT='{"type":"user","isCompactSummary":true,"message":{"role":"user","content":"This session is being continued from a previous conversation that ran out of context."}}'
+run_transcript "a user-row task notice keeps earlier edits" 2 "$USER_PROMPT" "$EDIT_TS" "$EDIT_RES" "$NOTICE_ORIGIN" "$DONE"
+run_transcript "a notice with no origin keeps earlier edits" 2 "$USER_PROMPT" "$EDIT_TS" "$EDIT_RES" "$NOTICE_PLAIN" "$DONE"
+run_transcript "a notice marked only by origin keeps earlier edits" 2 "$USER_PROMPT" "$EDIT_TS" "$EDIT_RES" "$NOTICE_KIND_ONLY" "$DONE"
+run_transcript "a compaction summary keeps earlier edits" 2 "$USER_PROMPT" "$EDIT_TS" "$EDIT_RES" "$COMPACT" "$DONE"
+run_transcript "a check before a notice still verifies" 0 "$USER_PROMPT" "$EDIT_TS" "$BASH_TEST" "$BASH_OK" "$NOTICE_ORIGIN" "$DONE"
+run_transcript "a real prompt after a notice starts a new turn" 0 "$EDIT_TS" "$NOTICE_ORIGIN" "$USER_PROMPT" "$DONE"
+run_transcript "a finished watch with a user-row notice blocks again" 2 "$USER_PROMPT" "$EDIT_TS" "$WATCH_USE" "$WATCH_RES" "$NOTICE_ORIGIN" "$DONE"
+
+# Claude Code also writes copies of messages as api-request-blob rows (#2524).
+blob() { jq -c '{type:"api-request-blob",hash:"h",sessionId:"s",message:.message}' <<<"$1"; }
+run_transcript "a copied tool call keeps a passed check" 0 "$USER_PROMPT" "$EDIT_TS" "$BASH_TEST" "$BASH_OK" "$(blob "$BASH_TEST")" "$DONE"
+run_transcript "a copied tool result keeps a passed check" 0 "$USER_PROMPT" "$EDIT_TS" "$BASH_TEST" "$BASH_OK" "$(blob "$BASH_OK")" "$DONE"
+BASH_FAIL="$(jq -c '.message.content[0] |= (.is_error = true | .content = "Exit code 1")' <<<"$BASH_OK")"
+run_transcript "copied rows keep the block for a failed check" 2 "$USER_PROMPT" "$EDIT_TS" "$BASH_TEST" "$BASH_FAIL" "$(blob "$BASH_TEST")" "$(blob "$BASH_OK")" "$DONE"
+run_transcript "a copied edit does not count as a new edit" 0 "$USER_PROMPT" "$EDIT_TS" "$BASH_TEST" "$BASH_OK" "$(blob "$EDIT_TS")" "$DONE"
 
 echo ""
 echo "verify-before-completion.sh: $PASS passed, $FAIL failed"

@@ -11,7 +11,6 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")/.." && pwd)"
-tpl="$here/templates"
 
 usage() {
   echo "usage: scaffold.sh <repo-dir> --profile tool|assistant|side-project --name <name> [--stack ts|python|rust|none] [--description \"...\"] [--owner \"...\"]" >&2
@@ -135,11 +134,10 @@ collapse() {
   perl -0pi -e 's/\n{3,}/\n\n/g; s/\n+\z/\n/' "$1"
 }
 
-# Copier path: the repo records .copier-answers.yml and can pull template fixes
-# later with `copier update`. Used only for a new or empty dir, because copier
-# would ask before it touches an existing file.
+# Copier renders the template and records .copier-answers.yml, so the repo can
+# pull template fixes later with `copier update`. It renders into a scratch dir;
+# then each file moves in only when the target has no file of that name.
 copier_cmd() {
-  [ -z "${NEW_PROJECT_NO_COPIER:-}" ] || return 1
   if command -v copier >/dev/null 2>&1; then echo copier; return; fi
   if command -v uvx >/dev/null 2>&1 && uvx "copier@$COPIER_VERSION" --version >/dev/null 2>&1; then
     echo "uvx copier@$COPIER_VERSION"; return
@@ -151,19 +149,26 @@ COPIER_VERSION="${NEW_PROJECT_COPIER_VERSION:-9.19.1}"
 scaffold_with_copier() {
   # Template source: the git repo root when it carries copier.yml (versioned,
   # so `copier update` works), else this skill dir (copy only, no updates).
-  local mode=local
+  local mode=local out rel
   src="$here"
   root="$(git -C "$here" rev-parse --show-toplevel 2>/dev/null || true)"
   if [ -n "$root" ] && [ -f "$root/copier.yml" ]; then
     src="$root"
     mode=versioned
   fi
+  out="$(mktemp -d "${TMPDIR:-/tmp}/new-project.XXXXXX")"
+  # shellcheck disable=SC2064  # expand $out now
+  trap "rm -rf '$out'" EXIT
   set -- copy --defaults --quiet --vcs-ref HEAD
   for v in $VARS; do set -- "$@" --data "$v=$(printenv "$v")"; done
   # shellcheck disable=SC2086
-  $cmd "$@" "$src" "$dir" </dev/null >/dev/null || return 1
-  (cd "$dir" && find . \( -type f -o -type l \) ! -path './.git/*' | sed 's|^\./||' | sort) | while IFS= read -r rel; do
-    [ -L "$dir/$rel" ] || [ "$rel" = .copier-answers.yml ] || collapse "$dir/$rel"
+  $cmd "$@" "$src" "$out/r" </dev/null >/dev/null || return 1
+  mkdir -p "$dir"
+  (cd "$out/r" && find . \( -type f -o -type l \) | sed 's|^\./||' | sort) | while IFS= read -r rel; do
+    if [ -e "$dir/$rel" ] || [ -L "$dir/$rel" ]; then echo "kept    $rel"; continue; fi
+    mkdir -p "$(dirname "$dir/$rel")"
+    [ -L "$out/r/$rel" ] || [ "$rel" = .copier-answers.yml ] || collapse "$out/r/$rel"
+    mv "$out/r/$rel" "$dir/$rel"
     echo "created $rel"
   done
   [ "$mode" = local ] && echo "note: template is not in git; 'copier update' will not work for this repo"
@@ -184,46 +189,12 @@ portable_outputs() {
   fi
 }
 
-render_path() {
-  # Turn a Copier template path into the output path; print nothing to skip it.
-  # Supports {{ 'literal' }} and {% if PROFILE ==|!= 'x' %}name{% endif %}.
-  printf '%s\n' "$1" | perl -ne '
-    chomp; next if /_copier_/;
-    s/\{\{ \x27([^\x27]*)\x27 \}\}/$1/g;
-    s/\{% if PROFILE (==|!=) \x27([^\x27]*)\x27 %\}(.*?)\{% endif %\}/(($1 eq "==") == ($ENV{PROFILE} eq $2)) ? $3 : ""/ge;
-    next if m{(^|/)(/|$)};
-    print "$_\n";'
-}
-
-render() {
-  # render <src> <dest-rel>: substitute {{VAR}} from the environment; keep existing files.
-  src="$1" dest="$dir/$2"
-  if [ -e "$dest" ] || [ -L "$dest" ]; then echo "kept    $2"; return; fi
-  mkdir -p "$(dirname "$dest")"
-  perl -pe 's/\{\{([A-Z_]+)\}\}/exists $ENV{$1} ? $ENV{$1} : $&/ge' "$src" > "$dest"
-  collapse "$dest"
-  [ -x "$src" ] && chmod +x "$dest"
-  echo "created $2"
-}
-
-scaffold_with_copy() {
-  mkdir -p "$dir"
-  (cd "$tpl" && find . -type f | sed 's|^\./||' | sort) | while IFS= read -r rel; do
-    out="$(render_path "$rel")"
-    if [ -n "$out" ]; then render "$tpl/$rel" "$out"; fi
-  done
-  if [ ! -e "$dir/CLAUDE.md" ] && [ ! -L "$dir/CLAUDE.md" ]; then
-    ln -s AGENTS.md "$dir/CLAUDE.md"; echo "created CLAUDE.md -> AGENTS.md"
-  else
-    echo "kept    CLAUDE.md"
-  fi
-}
-
-if [ -z "$(ls -A "$dir" 2>/dev/null)" ] && cmd="$(copier_cmd)" && scaffold_with_copier; then
-  :
-else
-  scaffold_with_copy
+if ! cmd="$(copier_cmd)"; then
+  echo "scaffold.sh: Copier is not installed. Install it with 'uv tool install copier==$COPIER_VERSION'," >&2
+  echo "or put uv on PATH so 'uvx copier@$COPIER_VERSION' runs." >&2
+  exit 1
 fi
+scaffold_with_copier || { echo "scaffold.sh: copier copy failed" >&2; exit 1; }
 # The agent command is /<name>: the template ships commands/start.md.
 if [ -f "$dir/commands/start.md" ] && [ ! -e "$dir/commands/$name.md" ]; then mv "$dir/commands/start.md" "$dir/commands/$name.md"; echo "created commands/$name.md (/$name)"; fi
 [ -d "$dir/.git" ] || git -C "$dir" init -q -b main 2>/dev/null || echo "note: git init failed; run it yourself"

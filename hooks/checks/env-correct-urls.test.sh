@@ -36,7 +36,7 @@ assert_stderr_contains() {
   local label="$1"
   local needle="$2"
   local haystack="$3"
-  if printf '%s' "$haystack" | grep -q "$needle"; then
+  if grep -q "$needle" <<<"$haystack"; then
     PASS=$((PASS + 1))
   else
     FAIL=$((FAIL + 1))
@@ -46,8 +46,9 @@ assert_stderr_contains() {
 
 # Test 1: title mentions staging but body links a PROD URL → warn (exit 0 + stderr)
 TEST1_INPUT='{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"gh pr create --title \"staging rollback verification\" --body \"verify at https://app.example.com/foo\""}}'
-TEST1_EXIT=$(echo "$TEST1_INPUT" | bash "$SCRIPT" 2>/dev/null; echo $?)
-TEST1_EXIT=$(echo "$TEST1_EXIT" | tail -1)
+TEST1_OUT=$(bash "$SCRIPT" <<<"$TEST1_INPUT" 2>/dev/null)
+TEST1_EXIT=$?
+jq -se --arg event PreToolUse -f "${SCRIPT%/*}/../../scripts/assert-warning-context.jq" <<<"$TEST1_OUT" >/dev/null || exit 1
 assert_exit_code "Test 1 (staging title + PROD url) exit" 0 "$TEST1_EXIT"
 TEST1_STDERR=$(echo "$TEST1_INPUT" | bash "$SCRIPT" 2>&1 1>/dev/null)
 assert_stderr_contains "Test 1 (staging title + PROD url) warn fired" "Env-Correct URLs" "$TEST1_STDERR"
@@ -66,7 +67,7 @@ TEST3_EXIT=$(echo "$TEST3_INPUT" | bash "$SCRIPT" 2>/dev/null; echo $?)
 TEST3_EXIT=$(echo "$TEST3_EXIT" | tail -1)
 assert_exit_code "Test 3 (staging title + staging url) exit" 0 "$TEST3_EXIT"
 TEST3_STDERR=$(echo "$TEST3_INPUT" | bash "$SCRIPT" 2>&1 1>/dev/null)
-if printf '%s' "$TEST3_STDERR" | grep -q "WARN"; then
+if grep -q "WARN" <<<"$TEST3_STDERR"; then
   FAIL=$((FAIL + 1))
   FAIL_DETAILS+=("Test 3 (staging title + staging url): unexpectedly warned")
 else

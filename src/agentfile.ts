@@ -1,4 +1,5 @@
 // Pattern: Declarative desired-state configuration (Burgess 1995, "A site configuration engine" (CFEngine)). See VISION.md "Pattern conformance index".
+
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import chalk from "chalk";
@@ -6,6 +7,7 @@ import yaml from "js-yaml";
 import { sync as writeFileAtomicSync } from "write-file-atomic";
 import { LOCAL_SKILL_DIRECTORY_ORIGIN } from "./agentfile-skill-directories.js";
 import { loadCatalog } from "./catalog/types.js";
+import { AGENTFILE_NAMES } from "./core/agentfile-names.js";
 import { fixDeprecatedMemoryServerArgs } from "./mcp/mcpm-hygiene.js";
 import { MEMORY_MANAGED_SERVER_NAME, MEMORY_MANAGED_SOURCE } from "./memory/constants.js";
 import { SHARED_RULES_PATH } from "./paths.js";
@@ -83,26 +85,29 @@ export interface Agentfile {
   /** Default reasoning effort written next to `defaultModel` for agents whose
    *  `modelConfig` declares an `effortPath` (claude-code, codex today). */
   defaultEffort?: string;
-  /** Task backend declaration — "tasks-md" (default) or "github-issues".
-   *  When "github-issues", must also declare "repo" (owner/repo) and "project" (number).
+  /** Task backend declaration — "tasks-md" (default), "github-issues", or "jira".
    *  See docs/task-backend-contract.md for the full contract. */
-  task_backend?: "tasks-md" | "github-issues";
-  /** GitHub owner/repo for github-issues backend (required when task_backend is github-issues). */
+  task_backend?: "tasks-md" | "github-issues" | "jira";
+  /** GitHub owner/repo for the github-issues backend (optional; default is the current repo). */
   repo?: `${string}/${string}`;
-  /** GitHub Project number for github-issues backend (required when task_backend is github-issues). */
+  /** GitHub Project number for the github-issues backend (optional). */
   project?: number;
+  /** Jira project key for the jira backend (optional). */
+  jira_project?: string;
   /** Optional semantic memory runtime toggle from Agentfile. */
   memory?: { enabled?: boolean };
   /** Relative paths to memory pack directories (resolved at apply/team set). */
   memoryPacks?: string[];
   /** Workspace folders (paths or `tasks workspaces` names) whose per-repo Agentfiles `sync` folds in. See src/core/workspaces.ts. */
   workspaceRoots?: string[];
+  /** Skill names sync adds to aider's `read:` list (`~/.agents/skills/<name>/SKILL.md`). See src/sync/aider-read.ts. */
+  aiderReadSkills?: string[];
 }
 
 // ── Agentfile names (checked in priority order) ───────────────────────────────
 
 /** Agentfile names checked in priority order — .yaml first for tooling compatibility. */
-export const AGENTFILE_NAMES = ["Agentfile.yaml", "Agentfile.yml", "Agentfile"];
+export { AGENTFILE_NAMES } from "./core/agentfile-names.js";
 
 // ── Parsing ───────────────────────────────────────────────────────────────────
 
@@ -218,6 +223,9 @@ function mergeWorkStepEntries(
 }
 
 /** Parse an Agentfile YAML string into a typed structure. */
+/** A skill folder name: no path separators, so it cannot point outside `~/.agents/skills`. */
+const SKILL_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
 export function parseAgentfile(content: string): Agentfile {
   const raw = yaml.load(content) as Record<string, unknown> | undefined;
   if (!raw || typeof raw !== "object") return {};
@@ -248,8 +256,10 @@ export function parseAgentfile(content: string): Agentfile {
     task_backend: parseTaskBackend(raw.task_backend),
     repo: parseRepo(raw.repo),
     project: parseProject(raw.project),
+    jira_project: parseJiraProject(raw.jira_project),
     ...parseAgentfileMemoryFields(raw),
     workspaceRoots: parseStringList(raw.workspaceRoots),
+    aiderReadSkills: parseStringList(raw.aiderReadSkills)?.filter((name) => SKILL_NAME.test(name)),
   };
 }
 
@@ -268,11 +278,15 @@ function parseModelOverrides(value: unknown): Record<string, string | null> | un
   return Object.keys(overrides).length > 0 ? overrides : undefined;
 }
 
-function parseTaskBackend(value: unknown): "tasks-md" | "github-issues" | undefined {
-  if (value === "tasks-md" || value === "github-issues") {
+function parseTaskBackend(value: unknown): "tasks-md" | "github-issues" | "jira" | undefined {
+  if (value === "tasks-md" || value === "github-issues" || value === "jira") {
     return value;
   }
   return undefined;
+}
+
+function parseJiraProject(value: unknown): string | undefined {
+  return typeof value === "string" && /^[A-Z][A-Z0-9_]+$/.test(value) ? value : undefined;
 }
 
 function parseRepo(value: unknown): `${string}/${string}` | undefined {
@@ -454,6 +468,13 @@ function serializeSkillDirectories(agentfile: Agentfile, output: Record<string, 
   if (agentfile.skillDirectories?.length) output.skillDirectories = agentfile.skillDirectories;
 }
 
+function serializeTaskBackendFields(agentfile: Agentfile, output: Record<string, unknown>): void {
+  if (agentfile.task_backend) output.task_backend = agentfile.task_backend;
+  if (agentfile.repo) output.repo = agentfile.repo;
+  if (agentfile.project) output.project = agentfile.project;
+  if (agentfile.jira_project) output.jira_project = agentfile.jira_project;
+}
+
 function serializableAgentfile(agentfile: Agentfile): Record<string, unknown> {
   const output: Record<string, unknown> = {};
   if (agentfile.excludeAgents?.length) output.excludeAgents = agentfile.excludeAgents;
@@ -469,9 +490,8 @@ function serializableAgentfile(agentfile: Agentfile): Record<string, unknown> {
   if (agentfile.defaultModel) output.defaultModel = agentfile.defaultModel;
   if (agentfile.defaultEffort) output.defaultEffort = agentfile.defaultEffort;
   if (agentfile.modelOverrides) output.modelOverrides = agentfile.modelOverrides;
-  if (agentfile.task_backend) output.task_backend = agentfile.task_backend;
-  if (agentfile.repo) output.repo = agentfile.repo;
-  if (agentfile.project) output.project = agentfile.project;
+  if (agentfile.aiderReadSkills?.length) output.aiderReadSkills = agentfile.aiderReadSkills;
+  serializeTaskBackendFields(agentfile, output);
   serializeAgentfileMemoryFields(agentfile, output);
   serializeAgentfileWorkSteps(agentfile, output);
   return output;
@@ -506,6 +526,7 @@ export function mergeAgentfiles(filePaths: string[]): string {
       normalizeSourceDirEntry(value, baseDir),
     );
     merged.excludeAgents = mergeStringEntries(merged.excludeAgents, agentfile.excludeAgents);
+    merged.aiderReadSkills = mergeStringEntries(merged.aiderReadSkills, agentfile.aiderReadSkills);
     merged.workSteps = mergeWorkStepEntries(merged.workSteps, agentfile.workSteps);
     merged.hooks = mergeHookEntries(merged.hooks, agentfile.hooks);
     merged.rules = mergeRules(merged.rules, agentfile.rules, baseDir);
@@ -514,6 +535,7 @@ export function mergeAgentfiles(filePaths: string[]): string {
     if (agentfile.task_backend) merged.task_backend = agentfile.task_backend;
     if (agentfile.repo) merged.repo = agentfile.repo;
     if (agentfile.project) merged.project = agentfile.project;
+    if (agentfile.jira_project) merged.jira_project = agentfile.jira_project;
     if (agentfile.memory?.enabled) merged.memory = { enabled: true };
     merged.memoryPacks = mergeStringEntries(merged.memoryPacks, agentfile.memoryPacks, (value) =>
       normalizeSourceDirEntry(value, baseDir),

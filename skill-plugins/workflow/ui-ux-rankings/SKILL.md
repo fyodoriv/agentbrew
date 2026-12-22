@@ -5,7 +5,9 @@ description: >
   axe-core WCAG 2.2, the Vercel Web Interface Guidelines, target size, text and state contrast,
   keyboard, Reduce motion and dark scheme, readability, Nielsen's heuristics, task time (KLM),
   Lighthouse, performance at real scale, and a design panel that rates the look as ten design-award
-  sites would, plus a principal-engineer judge panel scored by issues. Use for "rate my UI", "judge this page", "UX audit", "make it look modern", "iterate on the UI until it
+  sites would, plus a principal-engineer judge panel scored by issues, and a whole-site usefulness
+  audit. Use for "rate my UI", "judge this page", "UX audit", "audit every page of my site for
+  usefulness", "make it look modern", "iterate on the UI until it
   scores N", before shipping a page, and before building or reshaping any UI (build to its comfort
   budget from the start). Don't use for one Lighthouse run alone (use web-quality-audit) or for
   creative direction from scratch (use hallmark).
@@ -14,8 +16,8 @@ description: >
 # UI and UX rankings
 
 Turn "is this page good?" into numbers, fix the worst ranking, re-measure, repeat. Built on the
-third-party audits it wraps (axe-core, Lighthouse via `web-quality-audit`, the Vercel guidelines via
-`web-design-guidelines`) and adds what they miss: touch targets and selected-state contrast in both
+third-party audits it wraps (axe-core, Lighthouse via `web-quality-audit`, and Vercel's audit
+checklist) and adds touch targets and selected-state contrast in both
 themes, focus hidden under sticky bars, Reduce motion, phone readability, task time, behavior at
 real scale, and a design rating.
 
@@ -27,8 +29,33 @@ at least 14 px, one add button everywhere, state-specific controls with rare act
 capped lists, friendly dates, and an accent picked by measured contrast in both themes. Pin the
 comfort budget as a test in the repo's gate: no serious axe problem, no touch target under 44 px,
 no text under 14 px, no text that spills out of its box, no raw ISO dates in app text,
-no sideways scroll, and a tap budget per everyday job. Then the rankings below confirm the work
+no sideways scroll, and a tap budget per everyday job.
+Every button and tappable control has a hover, active (pressed) and keyboard-focus state that
+changes over a short transition (about 120-200 ms; none under Reduce motion), built once in a
+shared adapter on a maintained library (React: Motion `whileHover`/`whileTap`/`whileFocus`, or
+shadcn/Radix), never one-off CSS per control. Pin it with a gate step that fails a raw `<button>`
+outside the adapter and a UI test that samples each state mid-transition and settled.
+**Judges fail a control whose state changes with no transition.** Then the rankings below confirm the work
 instead of finding all of it.
+
+## Read the brand doc first
+
+Before any UI work or judge round, look for the repo's brand doc (`docs/brand.md`, else
+`BRAND.md` or a "Brand" section in `docs/design.md`). Read it and build to it: the mark and its
+sizes, the color tokens, the type, the voice and its do/don't table. Give every judge panel the
+doc's rules and score **brand fit** as its own ranking (1-10): the mark is the repo's own component
+at a listed size, colors come from its tokens, and copy matches its voice (no jokes where the doc
+forbids them). A finding cites the doc line it breaks. When a repo has a visible brand but no doc,
+say so and offer to write one (mark rules, sizes, colors, voice, do/don't) before you judge.
+
+## Whole-site usefulness audit
+
+To audit every page of a site the owner owns, follow
+[references/site-audit.md](references/site-audit.md): inventory every page and element, take
+private local shots and page text on real data, run three blind panels (design, UX, usefulness)
+as separate subagents, merge them with `scripts/site-report.mjs` into a private `report.html`, then
+fix in waves of 6 or fewer until every page averages at least 80, or propose a cut or merge for a
+page that plateaus.
 
 ## 0. Serve the page with realistic, synthetic data
 

@@ -21,14 +21,14 @@ repos. Evidence and sources: [references/research.md](references/research.md)
 |---|---|
 | vision | `docs/VISION.md`: problem, success metric, non-goals, dated kill criteria, prior art |
 | metrics | metrics table with goal, pivot, and command (the exact query, pinned); `scripts/metrics.sh`; missing data, or a source that answers 0 for something that does not exist, shows `(stub)` |
-| observability | content-free JSONL events (string fields allow-listed, so free text cannot leak), errors captured locally and mapped to stories (an external reporter is optional, only where privacy allows), tests turn the log off; `scripts/doctor.sh` with a fix on every failing line |
+| observability | content-free JSONL events, one per top-level operation with `ok`, `seconds`, and `degraded` (string fields allow-listed, so free text cannot leak), errors captured locally and mapped to stories (an external reporter is optional, only where privacy allows), tests turn the log off; `scripts/doctor.sh` with a fix on every failing line |
 | user-stories | each story names an outcome metric (a rate users feel, not a count of passing tests; a test count may follow after `Guard:`) and its e2e test per case; each e2e file names its story ID |
 | setup | `scripts/setup.sh`: one idempotent command, first in the README, ending with the doctor; prompts only when the OS requires them; an optional step (git hooks) warns instead of failing |
 | e2e | `scripts/e2e.sh` and `tests/e2e/`; US-01 is a stranger-install test |
 | self-improving | timed gate steps in `.metrics/`, a speed review (weekly by default, monthly for quiet repos; it may live in the repo's checkup), `docs/learnings.md` |
 | tasks | `TASKS.md` with pre-registered Hypothesis, Measurement, Success, Pivot, Anchor |
-| start | one command starts the app: `<name>` with no arguments in the shell and `/<name>` in an agent (`commands/<name>.md`, declared in `Agentfile.yaml`); it sets up what is missing, starts long-running parts with sane defaults, refreshes, and prints what matters now; defaults live in one table and `<name> config` / `<name> config set <key> <value>` show and change them, so agents change settings the way people do (reference: careerbrew) |
-| actions | every action runs three ways (CLI, agents, UI) from one list generated from the CLI: `<name> actions --json` for agents, a generated form per action in the UI, terminal-only reasons for hidden-prompt actions, confirm for hard-to-undo ones, and a parity test that fails when a command misses a path (reference: careerbrew `actions.py`) |
+| start | one agent command starts the app: `/<name>` (`commands/<name>.md`, declared in `Agentfile.yaml`) opens its web UI; a shell `<name>` is optional, added only when it helps (for example as the scriptable entry point the agent runs); it sets up what is missing, starts long-running parts with sane defaults, refreshes, and shows what matters now; defaults live in one table, shown and changed in the UI and by agents through one validating setter (for example `<name> config set <key> <value>`), never by hand-edited files (reference: careerbrew) |
+| actions | every action runs in the web UI and through an agent, from one action registry: agents list it (`<name> actions --json` or `/api/actions`), the UI shows a generated form per action, browser-impossible actions give a reason, hard-to-undo ones confirm, and a parity test fails when an action misses the UI or agent path. A CLI verb is optional: add one only when it helps (agent scripting, a scheduled job, terminal-only work); the owner uses the web UI or agents, never the CLI directly (reference: careerbrew `actions.py`) |
 | checkup | `scripts/checkup.sh`: one repo-wide checkup (open PRs and branches first, health, cached gate, broken stories, speed, P0s, monthly audit); every app has one |
 | caching | checkup and tests run fast yet fully: gate steps cached by an input hash (like nx), every file a step reads is in its key (untracked contents too), affected-test selection includes tests that read a changed file, any change re-runs (prove it by editing one file and rerunning the same command), `NO_CACHE=1` forces all |
 | html-report | `scripts/checkup.sh` (and every long run) ends with one self-contained HTML page: the verdict, the blockers, and what to do next, then the next-action questions in chat; the page stays local (`.metrics/checkup.html`, written by `scripts/report-html.sh`) |
@@ -51,9 +51,29 @@ commands re-audit each repo once a month (`scripts/audit-due.sh`). Details:
 Common setup for every profile, beyond the table above: `AGENTS.md` (the
 agent-guide baseline sections) with a `CLAUDE.md` symlink, the
 `docs/README.md` map checked by `scripts/check-docs.sh`, `docs/decisions/`
-ADRs, `docs/plans/`, `Agentfile.yaml`, `.gitignore`, `.env.example`,
+ADRs, `Agentfile.yaml`, `.gitignore`, `.env.example`,
 `lefthook.yml` (secret scan, docs check, fast gate), and `scripts/check.sh`
 (`fast` per commit, full with e2e per PR).
+
+Pre-commit runs `scripts/check-toolchain.sh` before secret and docs checks.
+The check compares the major and optional minor in `.node-version`. It starts
+the local Biome and Lefthook launchers for declared dependencies. The
+repo-local hook checks that Lefthook can start before handing off. It uses
+the shared toolchain check when Lefthook is absent.
+
+To check documentation filename casing, run this command:
+
+```bash
+CHECK_FILENAME_CASE=1 scripts/check.sh fast
+```
+
+The check reads filenames on every run. See
+[requirements and conventions](references/requirements-map.md).
+
+JavaScript and TypeScript scaffolds can opt in to the
+[unit test import and placement checks](references/requirements-map.md#6-optional-unit-test-rules).
+
+Use the optional [fake marker check](references/requirements-map.md#7-optional-fake-marker-check) to track explicit stubs in source code.
 
 ## Steps
 
@@ -74,11 +94,12 @@ ADRs, `docs/plans/`, `Agentfile.yaml`, `.gitignore`, `.env.example`,
      --stack ts|python|rust|none --description "<one sentence>"
    ```
 
-   With Copier installed (or `uvx` on PATH), it renders the Copier template
-   and writes `.copier-answers.yml`. A versioned template keeps its source for
-   `copier update`. A local copy removes its absolute source path.
-   Without Copier, or into a non-empty dir,
-   it copies the same files and the repo cannot pull updates.
+   It hands the rendering to `copier copy` and writes `.copier-answers.yml`.
+   A versioned template keeps its source for `copier update`. A local copy
+   removes its absolute source path. In a non-empty dir, each existing file
+   is kept. Copier is required: install it with
+   `uv tool install copier==9.19.1`, or keep `uv` on PATH so
+   `uvx copier@9.19.1` runs. Without either, the script stops and writes nothing.
 
 5. **Run the stack generator** inside `<dir>` (table in `stacks.md`), add the
    lint, typecheck, and test entries, and add one smoke test. Then run
@@ -121,8 +142,7 @@ bash <this-skill>/scripts/check-setup.sh . --profile <profile>
 ```
 
 Resolve any conflict markers or `*.rej` files, then commit. Template paths use
-Jinja names, such as `{% if PROFILE == 'tool' %}LICENSE{% endif %}`; the copy
-fallback in `scaffold.sh` reads the same names.
+Jinja names, such as `{% if PROFILE == 'tool' %}LICENSE{% endif %}`.
 
 ## Defaults
 
@@ -167,5 +187,8 @@ fallback in `scaffold.sh` reads the same names.
 - An existing repo with a Rust core in a subfolder (`engine/Cargo.toml`) needs
   its own `cargo test --manifest-path …` step in `check.sh`; the template only
   detects a root `Cargo.toml`.
+- macOS bsdtar stops reading a `tar -cf - | tar -xf -` stream at the end-of-archive
+  marker, so the writing tar fails with `Write error` under `pipefail`. The US-01
+  e2e copy drains the rest with `cat >/dev/null`; keep that in any such copy.
 - `check-setup.sh` checks structure, not quality. After it passes, read VISION
   and the first user story with the user.

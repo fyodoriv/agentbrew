@@ -4,19 +4,26 @@ import { sync as writeFileSync } from "write-file-atomic";
 import { keepsClaudePermissions } from "../core/claude-permissions.js";
 import type { Context } from "../core/context.js";
 import { createContext } from "../core/context.js";
+import { ConfigError, errorMessage } from "../core/errors.js";
+import { readJsonFileStrict, throwConfigErrors } from "../core/json-strict-read.js";
 import { existingText, jsonTextFor } from "../core/json-text-edit.js";
 import type { Logger } from "../core/logger.js";
 import { logSkipped } from "../core/logger.js";
 import { findAgentbrewRepoRoot } from "../core/repo-root.js";
 import { defaultDeployDir, deployHookScripts } from "../hooks/deploy.js";
+import { dispatcherEnabled, withDispatcher } from "../hooks/dispatch.js";
 import { loadManagedHooksFromManifest } from "../hooks/manifest.js";
+import { withNativeEntryPoint } from "../hooks/native-entry.js";
+import { defaultSourceRepoCandidates, staleRuntimeWarning } from "../hooks/stale-runtime.js";
 import type { Manifest } from "../manifest.js";
 import { loadManifest, saveManifest } from "../manifest.js";
 import { loadState } from "../state.js";
 import type { AgentBrewState, AgentConfig, HooksFormat, ManagedHook, SyncOptions } from "../types.js";
 import { AGENT_DEFINITIONS } from "../types.js";
 import { expandHome } from "../utils.js";
+import { findOrcaHookIssues, isOrcaHookItem } from "./orca-hooks.js";
 import { migrateLegacyShellPermissionSettings } from "./permission-patterns.js";
+import { syncSandboxSockets } from "./sandbox-sync.js";
 import { syncStatusLine } from "./statusline-sync.js";
 
 // ── Pure types ──────────────────────────────────────────────────────────────
@@ -162,64 +169,198 @@ function hasHookId(ids: Set<string>, event: string, matcher: string | undefined,
   return false;
 }
 
+interface OwnershipOptions {
+  previousManagedIds?: Set<string>;
+  deployDir?: string;
+}
+
+type HookOwner = "orca" | "agentbrew" | "other";
+
+/** Which tool owns one existing hook. Orca's anchored forms win over every agentbrew claim. */
+interface OwnerContext {
+  desiredIds: Set<string>;
+  previousManagedKeys: Set<string>;
+  options: OwnershipOptions;
+  /** Keys whose desired hooks are all in the file already (legacy manifests only). */
+  exactKeys: Set<string>;
+}
+
+function hookOwner(event: string, group: ClaudeHookGroup, item: ClaudeHookItem, ctx: OwnerContext): HookOwner {
+  const { desiredIds, previousManagedKeys, options } = ctx;
+  if (isOrcaHookItem(item)) return "orca";
+  if (desiredIds.has(hookItemId(event, group.matcher, item))) return "agentbrew";
+  if (!previousManagedKeys.has(hookKey(event, group.matcher))) return "other";
+  if (hasHookId(desiredIds, event, group.matcher, item)) return "agentbrew";
+  if (options.previousManagedIds)
+    return hasHookId(options.previousManagedIds, event, group.matcher, item) ? "agentbrew" : "other";
+  // A legacy manifest records keys, not hooks. A script in deployDir is
+  // agentbrew's. When the desired hooks are already in the file, a sibling
+  // with the same key needs that evidence; otherwise the old matcher rule
+  // stays, so an update or a prune still replaces the old managed hook.
+  const deployDir = options.deployDir ?? defaultDeployDir();
+  if ((item.command ?? "").includes(deployDir)) return "agentbrew";
+  if (ctx.exactKeys.has(hookKey(event, group.matcher))) return "other";
+  return group.matcher !== undefined ? "agentbrew" : "other";
+}
+
+/** Keys whose desired hooks all appear in the existing groups with the same key. */
+function exactlyPresentKeys(event: string, existingGroups: ClaudeHookGroup[], desiredGroups: ClaudeHookGroup[]) {
+  const current = new Set(managedHookIdsForConfig({ [event]: existingGroups }));
+  return new Set(
+    desiredGroups
+      .filter((group) => group.hooks.every((item) => current.has(hookItemId(event, group.matcher, item))))
+      .map((group) => hookKey(event, group.matcher)),
+  );
+}
+
+/** Drop desired hooks that are already an Orca hook in the same group key: Orca owns that entry. */
+function withoutOrcaCollisions(event: string, existingGroups: ClaudeHookGroup[], desiredGroups: ClaudeHookGroup[]) {
+  const orcaIds = new Set(
+    existingGroups.flatMap((group) =>
+      group.hooks.filter(isOrcaHookItem).map((item) => hookItemId(event, group.matcher, item)),
+    ),
+  );
+  return desiredGroups
+    .map((group) => ({
+      ...group,
+      hooks: group.hooks.filter((item) => !orcaIds.has(hookItemId(event, group.matcher, item))),
+    }))
+    .filter((group) => group.hooks.length > 0);
+}
+
+interface DesiredPlacement {
+  key: string;
+  targeted: boolean;
+  changed: boolean;
+}
+
+interface EventPlan {
+  groups: ClaudeHookGroup[];
+  placements: DesiredPlacement[];
+  /** Keys of agentbrew hooks removed from groups that are not a desired group's slot. */
+  strayKeys: Set<string>;
+}
+
+const matcherOf = (group: ClaudeHookGroup) => group.matcher ?? DEFAULT_HOOK_MATCHER;
+
+/** For each desired group, the existing group it replaces: a group of only
+ *  agentbrew hooks first, else a group that also holds agentbrew hooks. */
+function desiredTargets(existingGroups: ClaudeHookGroup[], owners: HookOwner[][], desiredGroups: ClaudeHookGroup[]) {
+  const used = new Set<number>();
+  const targets = new Map<number, { desired: ClaudeHookGroup; pure: boolean }>();
+  for (const desired of desiredGroups) {
+    const candidates = existingGroups
+      .map((group, index) => ({ group, index }))
+      .filter(({ group, index }) => matcherOf(group) === matcherOf(desired) && !used.has(index))
+      .map(({ index }) => index);
+    const isPure = (i: number) => owners[i].length > 0 && owners[i].every((owner) => owner === "agentbrew");
+    const same = (i: number) => JSON.stringify(existingGroups[i].hooks) === JSON.stringify(desired.hooks);
+    const pure = candidates.find((i) => isPure(i) && same(i)) ?? candidates.find(isPure);
+    const index = pure ?? candidates.find((i) => owners[i].includes("agentbrew"));
+    if (index === undefined) continue;
+    used.add(index);
+    targets.set(index, { desired, pure: index === pure });
+  }
+  return targets;
+}
+
+/**
+ * Put desired hooks into one group. Desired hooks reuse agentbrew's handler
+ * positions one by one, so other hooks keep their index. Extra desired hooks
+ * go right after agentbrew's last position, or at the end of the group when an
+ * Orca hook follows it. A removed agentbrew hook before an Orca hook still
+ * moves that Orca hook down by one: a JSON array cannot keep an empty slot.
+ */
+function placeDesiredHooks(items: ClaudeHookItem[], owners: HookOwner[], desired: ClaudeHookItem[]): ClaudeHookItem[] {
+  const lastManaged = owners.lastIndexOf("agentbrew");
+  const orcaAfter = owners.slice(lastManaged + 1).includes("orca");
+  const out: ClaudeHookItem[] = [];
+  let next = 0;
+  items.forEach((item, j) => {
+    if (owners[j] !== "agentbrew") out.push(item);
+    else if (next < desired.length) out.push(desired[next++]);
+    if (j === lastManaged && !orcaAfter) out.push(...desired.slice(next));
+  });
+  if (orcaAfter) out.push(...desired.slice(next));
+  return out;
+}
+
+/**
+ * Plan one event. Every hook that is not agentbrew's keeps its group and its
+ * place in that group. Each desired group replaces agentbrew's hooks in place:
+ * in a group of only agentbrew hooks, or at the first agentbrew hook of a
+ * shared group. A desired group with no slot goes at the end.
+ */
+function planEvent(
+  event: string,
+  existingGroups: ClaudeHookGroup[],
+  allDesired: ClaudeHookGroup[],
+  previousManagedKeys: Set<string>,
+  options: OwnershipOptions,
+): EventPlan {
+  const desiredGroups = withoutOrcaCollisions(event, existingGroups, allDesired);
+  const desiredIds = new Set(managedHookIdsForConfig({ [event]: desiredGroups }));
+  const exactKeys = exactlyPresentKeys(event, existingGroups, desiredGroups);
+  const owners = existingGroups.map((group) =>
+    group.hooks.map((item) => hookOwner(event, group, item, { desiredIds, previousManagedKeys, options, exactKeys })),
+  );
+  const targets = desiredTargets(existingGroups, owners, desiredGroups);
+  const groups: ClaudeHookGroup[] = [];
+  const placements: DesiredPlacement[] = [];
+  const strayKeys = new Set<string>();
+  existingGroups.forEach((group, i) => {
+    const target = targets.get(i);
+    if (!target && owners[i].includes("agentbrew")) strayKeys.add(hookKey(event, group.matcher));
+    const hooks = target
+      ? placeDesiredHooks(group.hooks, owners[i], target.desired.hooks)
+      : group.hooks.filter((_, j) => owners[i][j] !== "agentbrew");
+    const placed = target !== undefined;
+    const next = { ...group, hooks };
+    if (target) {
+      placements.push({
+        key: hookKey(event, target.desired.matcher),
+        targeted: true,
+        changed: JSON.stringify(next.hooks) !== JSON.stringify(group.hooks),
+      });
+    }
+    if (hooks.length > 0) groups.push(hooks.length === group.hooks.length && !placed ? group : next);
+  });
+  for (const desired of desiredGroups) {
+    if ([...targets.values()].some((target) => target.desired === desired)) continue;
+    groups.push(desired);
+    placements.push({ key: hookKey(event, desired.matcher), targeted: false, changed: true });
+  }
+  return { groups, placements, strayKeys };
+}
+
 /**
  * Merge desired (agentbrew-managed) hooks into the existing config.
  *
  * Ownership is per hook, not per group: a group whose event:matcher key
  * agentbrew managed can also hold the person's own hooks (a group with no
  * matcher shares the `*` key). Only hooks agentbrew deployed
- * (`previousManagedIds`) or deploys now are replaced; the rest stay. Without
- * a recorded id list (older manifests), agentbrew keeps its old rule for
- * groups with an explicit matcher (it always writes one), and in a group with
- * no matcher a hook counts as agentbrew's only if it is desired now or runs a
- * script from `deployDir`. A command behind a wrapper prefix still counts as
- * agentbrew's, so a wrapped copy is replaced, not kept next to the new one.
+ * (`previousManagedIds`) or deploys now are replaced; the rest stay where
+ * they are. Without a recorded id list (older manifests), agentbrew keeps its
+ * old rule for groups with an explicit matcher (it always writes one), and in
+ * a group with no matcher a hook counts as agentbrew's only if it is desired
+ * now or runs a script from `deployDir`. A command behind a wrapper prefix
+ * still counts as agentbrew's, so a wrapped copy is replaced, not kept next to
+ * the new one. Orca's hooks (`./orca-hooks.ts`) are never agentbrew's, even
+ * when a desired hook has the same command; that desired hook is skipped.
  */
 export function mergeHooksConfig(
   existing: ClaudeHooksConfig,
   desired: ClaudeHooksConfig,
   previousManagedKeys: Set<string>,
-  options: { previousManagedIds?: Set<string>; deployDir?: string } = {},
+  options: OwnershipOptions = {},
 ): { merged: ClaudeHooksConfig; managedKeys: string[] } {
   const merged: ClaudeHooksConfig = {};
   const managedKeys: string[] = [];
-  const desiredIds = new Set(managedHookIdsForConfig(desired));
-  const deployDir = options.deployDir ?? defaultDeployDir();
-  const isAgentbrewHook = (event: string, matcher: string | undefined, item: ClaudeHookItem): boolean => {
-    if (hasHookId(desiredIds, event, matcher, item)) return true;
-    if (options.previousManagedIds) return hasHookId(options.previousManagedIds, event, matcher, item);
-    return matcher !== undefined || (item.command ?? "").includes(deployDir);
-  };
-
-  // Collect all event names from both sides
-  const allEvents = new Set([...Object.keys(existing), ...Object.keys(desired)]);
-
-  for (const event of allEvents) {
-    const existingGroups = existing[event] ?? [];
-    const desiredGroups = desired[event] ?? [];
-
-    // Keep user groups whole; from previously managed groups keep the user's own hooks.
-    const userGroups = existingGroups.flatMap((g) => {
-      const wasManaged = previousManagedKeys.has(hookKey(event, g.matcher));
-      const own = g.hooks.filter((item) => {
-        if (desiredIds.has(hookItemId(event, g.matcher, item))) return false;
-        return !wasManaged || !isAgentbrewHook(event, g.matcher, item);
-      });
-      return own.length > 0 ? [{ ...g, hooks: own }] : [];
-    });
-
-    // Add desired (managed) groups
-    const finalGroups = [...userGroups, ...desiredGroups];
-    if (finalGroups.length > 0) {
-      merged[event] = finalGroups;
-    }
-
-    // Track managed keys
-    for (const g of desiredGroups) {
-      managedKeys.push(hookKey(event, g.matcher));
-    }
+  for (const event of new Set([...Object.keys(existing), ...Object.keys(desired)])) {
+    const plan = planEvent(event, existing[event] ?? [], desired[event] ?? [], previousManagedKeys, options);
+    if (plan.groups.length > 0) merged[event] = plan.groups;
+    for (const g of desired[event] ?? []) managedKeys.push(hookKey(event, g.matcher));
   }
-
   return { merged, managedKeys };
 }
 
@@ -227,60 +368,38 @@ function managedKeysForConfig(config: ClaudeHooksConfig): string[] {
   return Object.entries(config).flatMap(([event, groups]) => groups.map((group) => hookKey(event, group.matcher)));
 }
 
-function hookGroupNeedsUpdate(
-  event: string,
-  existing: ClaudeHookGroup,
-  desired: ClaudeHookGroup,
-  currentIdCounts: Map<string, number>,
-): boolean {
-  return (
-    JSON.stringify(existing.hooks) !== JSON.stringify(desired.hooks) ||
-    desired.hooks.some((item) => (currentIdCounts.get(hookItemId(event, desired.matcher, item)) ?? 0) > 1)
-  );
+function planActions(plan: EventPlan, desiredKeys: Set<string>): HooksDiffAction[] {
+  const actions: HooksDiffAction[] = [];
+  const reported = new Set<string>();
+  for (const placement of plan.placements) {
+    if (!placement.changed && !plan.strayKeys.has(placement.key)) continue;
+    actions.push({ key: placement.key, type: placement.targeted ? "update" : "add" });
+    reported.add(placement.key);
+  }
+  for (const key of plan.strayKeys) {
+    if (desiredKeys.has(key) && !reported.has(key)) actions.push({ key, type: "update" });
+  }
+  return actions;
 }
 
-function hookIdCounts(config: ClaudeHooksConfig): Map<string, number> {
-  const counts = new Map<string, number>();
-  for (const id of managedHookIdsForConfig(config)) counts.set(id, (counts.get(id) ?? 0) + 1);
-  return counts;
-}
-
-function findDesiredHookGroup(groups: ClaudeHookGroup[], desired: ClaudeHookGroup): ClaudeHookGroup | undefined {
-  const matching = groups.filter((group) => (group.matcher ?? "*") === (desired.matcher ?? "*"));
-  return matching.find((group) => JSON.stringify(group.hooks) === JSON.stringify(desired.hooks)) ?? matching[0];
-}
-
-/** Compute diff between current and desired hooks for a single target. */
+/** Compute diff between current and desired hooks for a single target. Uses the same plan as the merge. */
 export function computeHooksDiff(
   currentConfig: ClaudeHooksConfig,
   desiredConfig: ClaudeHooksConfig,
   previousManagedKeys: Set<string>,
+  options: OwnershipOptions = {},
 ): HooksDiffAction[] {
   const actions: HooksDiffAction[] = [];
-  const currentIdCounts = hookIdCounts(currentConfig);
+  const desiredKeys = new Set(managedKeysForConfig(desiredConfig));
 
-  // Check desired hooks — add or update
-  for (const [event, groups] of Object.entries(desiredConfig)) {
-    for (const group of groups) {
-      const key = hookKey(event, group.matcher);
-      const existingGroups = currentConfig[event] ?? [];
-      const match = findDesiredHookGroup(existingGroups, group);
-      if (!match) {
-        actions.push({ key, type: "add" });
-      } else if (hookGroupNeedsUpdate(event, match, group, currentIdCounts)) {
-        actions.push({ key, type: "update" });
-      }
-    }
+  for (const event of Object.keys(desiredConfig)) {
+    const plan = planEvent(event, currentConfig[event] ?? [], desiredConfig[event], previousManagedKeys, options);
+    actions.push(...planActions(plan, desiredKeys));
   }
 
   // Check for previously managed hooks that are no longer desired — prune
   for (const key of previousManagedKeys) {
-    const [event] = key.split(":");
-    const desiredGroups = desiredConfig[event] ?? [];
-    const stillDesired = desiredGroups.some((g) => hookKey(event, g.matcher) === key);
-    if (!stillDesired) {
-      actions.push({ key, type: "prune" });
-    }
+    if (!desiredKeys.has(key)) actions.push({ key, type: "prune" });
   }
 
   return actions;
@@ -296,16 +415,10 @@ function isClaudeHooksConfig(value: unknown): value is ClaudeHooksConfig {
   return isJsonObject(value);
 }
 
+/** Throws a ConfigError on a syntax error: the result feeds a write. */
 function readSettingsFile(filePath: string): SettingsJson {
-  if (!existsSync(filePath)) return {};
-  try {
-    const content = readFileSync(filePath, "utf-8");
-    const parsed: unknown = JSON.parse(content);
-    return isJsonObject(parsed) ? parsed : {};
-  } catch (e) {
-    logSkipped("sync/hooks-sync/readSettingsFile", e);
-    return {};
-  }
+  const parsed = readJsonFileStrict(filePath, { allowComments: false });
+  return isJsonObject(parsed) ? parsed : {};
 }
 
 function settingsHooks(settings: SettingsJson, hooksKey: string): ClaudeHooksConfig {
@@ -364,11 +477,12 @@ export function applyClaudeCodePermissionDefaults(
 }
 
 function writeSettingsFile(filePath: string, settings: SettingsJson): void {
+  const content = jsonTextFor(existingText(filePath), settings);
   try {
     mkdirSync(dirname(filePath), { recursive: true });
-    writeFileSync(filePath, jsonTextFor(existingText(filePath), settings), "utf-8");
-  } catch (e) {
-    logSkipped("sync/hooks-sync/writeSettingsFile/write", e);
+    writeFileSync(filePath, content, "utf-8");
+  } catch (cause) {
+    throw new ConfigError(filePath, `could not write hooks (${errorMessage(cause)})`, { cause });
   }
 }
 
@@ -484,14 +598,23 @@ function syncSingleTarget(
   hooks: ManagedHook[],
   manifest: Manifest,
   dryRun: boolean,
+  orcaNotes?: OrcaNotes,
 ): { actions: HooksDiffAction[]; managedKeys: string[]; managedIds: string[] } {
-  const desiredConfig = toClaudeHooksConfig(filterHooksForTarget(hooks, target.agentName));
+  const targetHooks = withNativeEntryPoint(
+    target.agentName,
+    withDispatcher(target.agentName, filterHooksForTarget(hooks, target.agentName), {
+      enabled: dispatcherEnabled(process.env, loadState()),
+    }),
+  );
+  const desiredConfig = toClaudeHooksConfig(targetHooks);
   const previousManagedKeys = previousManagedKeysForTarget(manifest, target);
   const managedKeys = managedKeysForConfig(desiredConfig);
   const managedIds = managedHookIdsForConfig(desiredConfig);
   const filePath = resolveHooksFilePath(target);
   const { raw: settings, hooks: currentConfig } = readHooksFile(filePath, target);
-  const diff = computeHooksDiff(currentConfig, desiredConfig, previousManagedKeys);
+  if (orcaNotes) noteOrcaIssues(orcaNotes, filePath, currentConfig);
+  const previousManagedIds = previousManagedIdsForTarget(manifest, target);
+  const diff = computeHooksDiff(currentConfig, desiredConfig, previousManagedKeys, { previousManagedIds });
   const settingsChanged =
     target.agentName === "claude-code"
       ? applyClaudeCodePermissionDefaults(settings, { keepMode: keepsClaudePermissions(loadState()) })
@@ -500,9 +623,7 @@ function syncSingleTarget(
   const actions = settingsChanged ? [...diff, permissionAction] : diff;
   if (actions.length === 0 || dryRun) return { actions, managedKeys, managedIds };
 
-  const { merged } = mergeHooksConfig(currentConfig, desiredConfig, previousManagedKeys, {
-    previousManagedIds: previousManagedIdsForTarget(manifest, target),
-  });
+  const { merged } = mergeHooksConfig(currentConfig, desiredConfig, previousManagedKeys, { previousManagedIds });
   writeSettingsFile(filePath, hooksFileContent(settings, merged, target));
   return { actions, managedKeys, managedIds };
 }
@@ -516,6 +637,43 @@ function updateManagedKeys(manifest: Manifest, hooks: ManagedHook[], previousSiz
   }
 }
 
+/** Orca findings for one sync run (scope: one processHooksTargets call); logged once at its end. */
+interface OrcaNotes {
+  missingScripts: Set<string>;
+  uncheckedScripts: Set<string>;
+  duplicates: Set<string>;
+}
+
+function noteOrcaIssues(notes: OrcaNotes, filePath: string, config: ClaudeHooksConfig): void {
+  const issues = findOrcaHookIssues(config, expandHome("~"), existsSync, {
+    root: process.env.ORCA_AGENT_HOOK_ROOT,
+    pane: process.env.ORCA_PANE_KEY,
+    port: process.env.ORCA_AGENT_HOOK_PORT,
+  });
+  for (const path of issues.missingScripts) notes.missingScripts.add(path);
+  for (const path of issues.uncheckedScripts) notes.uncheckedScripts.add(path);
+  for (const event of issues.duplicateEvents) notes.duplicates.add(`${event} in ${filePath}`);
+}
+
+function logOrcaNotes(notes: OrcaNotes, sctx: SyncHooksContext): void {
+  const { log } = sctx;
+  if (notes.missingScripts.size > 0) {
+    log.warn(
+      `Orca hook entries run a missing script: ${[...notes.missingScripts].join(", ")}. agentbrew keeps them because Orca owns them; restart Orca to rewrite them.`,
+    );
+  }
+  if (notes.duplicates.size > 0) {
+    log.warn(
+      `An Orca hook entry repeats under ${[...notes.duplicates].join(", ")}. agentbrew keeps both copies because Orca owns them.`,
+    );
+  }
+  if (notes.uncheckedScripts.size > 0 && sctx.verbose && !sctx.quiet) {
+    log.log(
+      `  ${log.dim("-")} Orca hook scripts not checked (the active branch could not be confirmed): ${[...notes.uncheckedScripts].join(", ")}`,
+    );
+  }
+}
+
 interface SyncHooksContext {
   quiet: boolean;
   verbose: boolean;
@@ -523,6 +681,9 @@ interface SyncHooksContext {
   log: Logger;
   manifest: Manifest;
   sharedManifest: boolean;
+  /** Failed hook targets for this sync run. */
+  configErrors: ConfigError[];
+  claudeSettingsFailed: boolean;
 }
 
 /** Log a single target's result (up-to-date or changed). */
@@ -539,8 +700,17 @@ function logTargetResult(diff: HooksDiffAction[], agentName: string, ctx: SyncHo
 /** Process all hook targets and return total number of changes. */
 function processHooksTargets(targets: HooksTarget[], hooks: ManagedHook[], sctx: SyncHooksContext): number {
   let total = 0;
+  const orcaNotes: OrcaNotes = { missingScripts: new Set(), uncheckedScripts: new Set(), duplicates: new Set() };
   for (const target of targets) {
-    const result = syncSingleTarget(target, hooks, sctx.manifest, sctx.dryRun);
+    let result: ReturnType<typeof syncSingleTarget>;
+    try {
+      result = syncSingleTarget(target, hooks, sctx.manifest, sctx.dryRun, orcaNotes);
+    } catch (error) {
+      if (!(error instanceof ConfigError)) throw error;
+      sctx.configErrors.push(error);
+      if (target.agentName === "claude-code") sctx.claudeSettingsFailed = true;
+      continue;
+    }
     if (!sctx.dryRun) {
       setManagedKeysForTarget(sctx.manifest, target, result.managedKeys);
       setManagedIdsForTarget(sctx.manifest, target, result.managedIds);
@@ -552,6 +722,10 @@ function processHooksTargets(targets: HooksTarget[], hooks: ManagedHook[], sctx:
       );
     }
     total += result.actions.length;
+  }
+  logOrcaNotes(orcaNotes, sctx);
+  if (!sctx.claudeSettingsFailed) {
+    total += syncClaudeStatusLine(targets, sctx) + syncClaudeSandboxSockets(targets, sctx);
   }
   return total;
 }
@@ -580,10 +754,32 @@ function syncClaudeStatusLine(targets: HooksTarget[], sctx: SyncHooksContext): n
   return 0;
 }
 
+/** Let the sandboxed `orca` CLI reach the Orca runtime socket. Returns 1 on a change. */
+function syncClaudeSandboxSockets(targets: HooksTarget[], sctx: SyncHooksContext): number {
+  const claude = targets.find((target) => target.agentName === "claude-code" && target.format === "claude-settings");
+  if (!claude) return 0;
+  const action = syncSandboxSockets({
+    settingsPath: resolveHooksFilePath(claude),
+    manifest: sctx.manifest,
+    dryRun: sctx.dryRun,
+  });
+  if (action === "added") {
+    if (!sctx.quiet) {
+      const icon = sctx.dryRun ? sctx.log.blue("~") : sctx.log.green("✓");
+      sctx.log.log(`  ${icon} claude-code — sandbox allows the Orca runtime socket`);
+    }
+    return 1;
+  }
+  if (action === "kept-user" && sctx.verbose && !sctx.quiet) {
+    sctx.log.log(`  ${sctx.log.dim("-")} claude-code — Orca sandbox socket kept off (removed by the user)`);
+  }
+  return 0;
+}
+
 /** Finalize the sync: update manifest and save if needed. */
 function finalizeSyncManifest(sctx: SyncHooksContext, hooks: ManagedHook[], previousSize: number): void {
   if (sctx.dryRun) return;
-  updateManagedKeys(sctx.manifest, hooks, previousSize);
+  if (!sctx.claudeSettingsFailed) updateManagedKeys(sctx.manifest, hooks, previousSize);
   if (!sctx.sharedManifest) saveManifest(sctx.manifest);
 }
 
@@ -614,6 +810,10 @@ export async function syncHooks(options?: SyncOptions, ctx?: Partial<Context>): 
 
   const repoRoot = process.env.AGENTBREW_REPO_ROOT ?? findAgentbrewRepoRoot("hooks/manifest.yaml") ?? process.cwd();
   const deployDir = defaultDeployDir();
+  if (!process.env.AGENTBREW_REPO_ROOT) {
+    const stale = staleRuntimeWarning(repoRoot, defaultSourceRepoCandidates());
+    if (stale) log.warn(stale);
+  }
 
   const targets = getHooksTargets(state.agents);
   const manifestHooks = await loadAndDeployManifestHooks(repoRoot, deployDir, {
@@ -628,15 +828,25 @@ export async function syncHooks(options?: SyncOptions, ctx?: Partial<Context>): 
   if (targets.length === 0) return;
 
   const { manifest, previousManagedKeys } = prepareSyncContext(ctx);
-  const sctx: SyncHooksContext = { quiet, verbose, dryRun, log, manifest, sharedManifest: ctx?.manifest !== undefined };
+  const sctx: SyncHooksContext = {
+    quiet,
+    verbose,
+    dryRun,
+    log,
+    manifest,
+    sharedManifest: ctx?.manifest !== undefined,
+    configErrors: [],
+    claudeSettingsFailed: false,
+  };
 
   if (!quiet && (hooks.length > 0 || previousManagedKeys.size > 0)) {
     const label = dryRun ? "Dry run — hooks" : `Syncing ${hooks.length} hook(s)...`;
     log.log(log.bold(`\n${label}\n`));
   }
 
-  const totalChanges = processHooksTargets(targets, hooks, sctx) + syncClaudeStatusLine(targets, sctx);
+  const totalChanges = processHooksTargets(targets, hooks, sctx);
   finalizeSyncManifest(sctx, hooks, previousManagedKeys.size);
+  throwConfigErrors(sctx.configErrors);
 
   if (!quiet && totalChanges > 0) {
     log.log(log.bold(`\n${dryRun ? "Would apply:" : "Done."} ${totalChanges} hook change(s).\n`));
@@ -683,32 +893,30 @@ async function loadAndDeployManifestHooks(
   opts: DeployManifestHooksOptions,
 ): Promise<ManagedHook[]> {
   const { dryRun, verbose, log } = opts;
-  try {
-    const { managed, resolved } = loadManagedHooksFromManifest(repoRoot, deployDir);
-    if (!dryRun) {
-      const deployResult = deployHookScripts({
-        repoRoot,
-        deployDir,
-        entries: resolved.hooks,
-        log,
-        referenceTexts: opts.referenceTexts,
-        removeOrphans: opts.prune,
-      });
-      logOrphanScripts(deployResult.orphans, deployResult.orphansRemoved, deployDir, log);
-      if (verbose && deployResult.deployed > 0) {
-        log.log(`Deployed ${deployResult.deployed} hook script(s) to ${deployDir}`);
-      }
-      if (deployResult.errors.length > 0) {
-        for (const err of deployResult.errors) {
-          log.warn(`hook deploy ${err.id}: ${err.error}`);
-        }
+  // A manifest that fails to load or is missing stops hook sync for this run.
+  // Returning [] here would read as "no hooks" and prune every deployed hook
+  // and script (#1911), so the error goes to the sync error collector instead.
+  const { managed, resolved } = loadManagedHooksFromManifest(repoRoot, deployDir, { requireCanonical: true });
+  if (!dryRun) {
+    const deployResult = deployHookScripts({
+      repoRoot,
+      deployDir,
+      entries: resolved.hooks,
+      log,
+      referenceTexts: opts.referenceTexts,
+      removeOrphans: opts.prune,
+    });
+    logOrphanScripts(deployResult.orphans, deployResult.orphansRemoved, deployDir, log);
+    if (verbose && deployResult.deployed > 0) {
+      log.log(`Deployed ${deployResult.deployed} hook script(s) to ${deployDir}`);
+    }
+    if (deployResult.errors.length > 0) {
+      for (const err of deployResult.errors) {
+        log.warn(`hook deploy ${err.id}: ${err.error}`);
       }
     }
-    return managed;
-  } catch (err) {
-    logSkipped("hook manifest", err);
-    return [];
   }
+  return managed;
 }
 
 /** Identity of one hook: its event:matcher group plus its command (or prompt). */

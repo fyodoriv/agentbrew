@@ -34,6 +34,23 @@ describe("fresh-reader review", () => {
     );
   });
 
+  it("fails an ask that leaves a named term or the options unexplained", () => {
+    expect(rule).toMatch(
+      /When the artifact asks the user anything, also return FAIL if the ask does not say what each named term is, why it needs the user, each option and what it changes for the user, and where to do it/,
+    );
+  });
+
+  it("requires proof that the agent opened the exact item before asking the user to act", () => {
+    expect(rule).toMatch(/open the exact item as part of that reply, before you send the ask/);
+    expect(rule).toMatch(/Use the host's editor for a file and its browser for a page or PR/);
+    expect(rule).toMatch(
+      /Give the separate live judge who checks the closing ask the observed result of opening the item/,
+    );
+    expect(rule).toMatch(
+      /return FAIL if the item did not open\. If the host cannot open it, report the limitation and hold the ask/,
+    );
+  });
+
   it("rechecks each revision and holds unreviewed work", () => {
     expect(rule).toMatch(/Revise and judge again until the exact artifact gets PASS/);
     expect(rule).toMatch(/If a fresh subagent is unavailable or the artifact still fails, hold the artifact/);

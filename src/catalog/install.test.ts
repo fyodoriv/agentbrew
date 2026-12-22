@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentConfig, McpServer, SkillSourceDir, Source } from "../types.js";
 
 vi.mock("node:child_process", () => ({
@@ -69,6 +69,7 @@ vi.mock("./index-source.js", async (importOriginal) => {
   return {
     ...original,
     getSourceCachePath: vi.fn(),
+    isSourceFailed: vi.fn(original.isSourceFailed),
     scanDirectoryForSkills: vi.fn(original.scanDirectoryForSkills),
   };
 });
@@ -101,6 +102,7 @@ vi.mock("../agentfile.js", async (importOriginal) => {
     addToAgentfile: vi.fn(() => true),
     globalAgentfileDir: vi.fn(() => "/mock/config/agentbrew"),
     installSkillToProject: vi.fn(),
+    installToProject: vi.fn(),
     addSkillToAgentfile: vi.fn(() => true),
   };
 });
@@ -123,9 +125,10 @@ vi.mock("./types.js", async (importOriginal) => {
 });
 
 import { cpSync, mkdirSync, rmSync } from "node:fs";
+import { join } from "node:path";
 import { select } from "@inquirer/prompts";
 import { sync as writeFileAtomicSync } from "write-file-atomic";
-import { addToAgentfile, installSkillToProject } from "../agentfile.js";
+import { addToAgentfile, installSkillToProject, installToProject } from "../agentfile.js";
 import { lockSource } from "../lock.js";
 import { extractEnvVars, isEnvVarResolved } from "../mcp/mcp-setup.js";
 import { getSetupInstructions } from "../mcp/mcp-status.js";
@@ -134,7 +137,7 @@ import { formatSuggestion } from "../suggest.js";
 import { delegateMcpClientEdit, delegateMcpInstall, delegateMcpNew, readMcpmServer } from "../sync/mcp-delegate.js";
 import { addMcpServer } from "../sync/mcp-sync.js";
 import { isBuiltInSkill } from "./builtin-skill.js";
-import { getSourceCachePath, scanDirectoryForSkills } from "./index-source.js";
+import { getSourceCachePath, isSourceFailed, scanDirectoryForSkills } from "./index-source.js";
 import { flushInstallSummary, install, RULES_REFRESH_HINT_COMMAND } from "./install.js";
 import { resetSourceFallbackAnnounced } from "./install-skill.js";
 import { mockSkillCacheExists } from "./mock-skill-cache-exists.js";
@@ -157,6 +160,7 @@ const mockDelegateMcpNew = vi.mocked(delegateMcpNew);
 const mockReadMcpmServer = vi.mocked(readMcpmServer);
 const mockAddToAgentfile = vi.mocked(addToAgentfile);
 const mockInstallSkillToProject = vi.mocked(installSkillToProject);
+const mockInstallToProject = vi.mocked(installToProject);
 const mockLockSource = vi.mocked(lockSource);
 const mockExtractEnvVars = vi.mocked(extractEnvVars);
 const mockGetSetupInstructions = vi.mocked(getSetupInstructions);
@@ -1032,13 +1036,33 @@ describe("installSkill — built-in source", () => {
     expect(logs).toContain("already installed (skipped)");
   });
 
-  it("catalog next-task entry uses built-in source (not remote GitHub)", async () => {
-    // Restore real catalog to verify the actual catalog.yaml entry
+  it("checks that every built-in catalog skill has a shipped SKILL.md", async () => {
+    const { loadBaseCatalog } = await vi.importActual<typeof import("./types.js")>("./types.js");
+    const { readdirSync, statSync } = await vi.importActual<typeof import("node:fs")>("node:fs");
+    const skillsRoot = join(import.meta.dirname, "..", "..", "skill-plugins");
+    const pluginDirs = readdirSync(skillsRoot, { withFileTypes: true }).filter((entry) => entry.isDirectory());
+    const { skills } = loadBaseCatalog({ path: join(import.meta.dirname, "..", "catalog.yaml") });
+    const missingSkills = skills
+      .filter(({ source }) => source === "built-in")
+      .filter(
+        ({ name }) =>
+          !pluginDirs.some(({ name: plugin }) =>
+            statSync(join(skillsRoot, plugin, name, "SKILL.md"), { throwIfNoEntry: false })?.isFile(),
+          ),
+      )
+      .map(({ name }) => name);
+
+    expect(missingSkills).toEqual([]);
+  });
+
+  it("catalog lists every tasks.md skill from tasksmd/tasks.md, not as built-in (#2295)", async () => {
+    // A built-in entry with no skill-plugins copy installs nothing on a new Mac,
+    // and a skill with no entry is never offered: both left agents without it.
     const { loadCatalog: realLoadCatalog } = await vi.importActual<typeof import("./types.js")>("./types.js");
     const catalog = realLoadCatalog();
-    const nextTask = catalog.skills.find((s) => s.name === "next-task");
-    expect(nextTask).toBeDefined();
-    expect(nextTask?.source).toBe("built-in");
+    for (const name of ["lint-tasks", "migrate", "next-task", "review-tasks", "setup", "task-ops"]) {
+      expect(catalog.skills.find((s) => s.name === name)?.source, name).toBe("tasksmd/tasks.md");
+    }
   });
 });
 
@@ -1265,6 +1289,24 @@ describe("installSkill — state tracking for new source", () => {
     // Should still be exactly one source, not duplicated
     expect((savedState.sources ?? []).filter((s: Source) => s.url === "obra/superpowers")).toHaveLength(1);
     existsSpy.mockRestore();
+  });
+});
+
+describe("catalog install without state", () => {
+  it.each([false, true])("fails before catalog reads or writes (dry run: %s)", async (dryRun) => {
+    mockLoadState.mockReturnValue(undefined);
+    const previousExitCode = process.exitCode;
+    process.exitCode = 0;
+    try {
+      await install("conventional-commits", { dryRun });
+      expect(process.exitCode).toBe(1);
+      expect(mockLoadCatalog).not.toHaveBeenCalled();
+      expect(mockSaveState).not.toHaveBeenCalled();
+      const { saveSharedRules } = await import("../sync/rules-sync.js");
+      expect(saveSharedRules).not.toHaveBeenCalled();
+    } finally {
+      process.exitCode = previousExitCode;
+    }
   });
 });
 
@@ -1554,18 +1596,97 @@ describe("installRecommended", () => {
     existsSpy.mockRestore();
   });
 
-  it("installs recommended cli tools alongside skills and mcp servers", async () => {
-    mockLoadState.mockReturnValue(makeState());
-    const existsSpy = vi.spyOn(await import("node:fs"), "existsSync").mockReturnValue(false);
-    await install(undefined, { recommended: true });
-    const logs = [
-      ...(console.log as ReturnType<typeof vi.fn>).mock.calls,
-      ...(console.error as ReturnType<typeof vi.fn>).mock.calls,
-    ]
-      .flat()
-      .join(" ");
-    expect(logs).toContain("Recommended setup complete");
-    existsSpy.mockRestore();
+  describe("banner after a failed item (agentbrew#2025)", () => {
+    const recommendedSkill = (source: string) => ({
+      name: "fail-skill",
+      description: "Skill whose source fails",
+      category: "testing",
+      source,
+      recommended: true,
+    });
+    const recommendedTool = {
+      name: "fail-tool",
+      description: "CLI tool",
+      category: "testing",
+      commands: ["fail-cmd"],
+      recommended: true,
+    };
+
+    async function runRecommended(existsSync: (path: string) => boolean) {
+      mockLoadState.mockReturnValue(makeState());
+      const existsSpy = vi.spyOn(await import("node:fs"), "existsSync");
+      existsSpy.mockImplementation((path) => existsSync(String(path)));
+      const previousExitCode = process.exitCode;
+      process.exitCode = 0;
+      try {
+        await install(undefined, { recommended: true });
+        const logs = [
+          ...(console.log as ReturnType<typeof vi.fn>).mock.calls,
+          ...(console.error as ReturnType<typeof vi.fn>).mock.calls,
+        ]
+          .flat()
+          .join(" ");
+        return { logs, exitCode: process.exitCode };
+      } finally {
+        process.exitCode = previousExitCode;
+        existsSpy.mockRestore();
+      }
+    }
+
+    it("names the skill and exits 1 when its source fetch fails", async () => {
+      mockLoadCatalog.mockReturnValue({
+        skills: [recommendedSkill("owner/unreachable")],
+        mcp_servers: [],
+        rules: [],
+        cli_tools: [],
+      });
+      mockGetSourceCachePath.mockReturnValue(undefined);
+      const { logs, exitCode } = await runRecommended(() => false);
+      expect(logs).not.toContain("Recommended setup complete");
+      expect(logs).toContain("Recommended setup incomplete");
+      expect(logs).toContain("fail-skill");
+      expect(exitCode).toBe(1);
+    });
+
+    it("names the skill and exits 1 when its source already failed", async () => {
+      mockLoadCatalog.mockReturnValue({
+        skills: [recommendedSkill("owner/dead")],
+        mcp_servers: [],
+        rules: [],
+        cli_tools: [],
+      });
+      const realIsSourceFailed = vi.mocked(isSourceFailed).getMockImplementation();
+      vi.mocked(isSourceFailed).mockImplementation((url) => url === "owner/dead");
+      try {
+        const { logs, exitCode } = await runRecommended(() => false);
+        expect(logs).toContain("skipped (source unreachable)");
+        expect(logs).not.toContain("Recommended setup complete");
+        expect(logs).toContain("Recommended setup incomplete");
+        expect(logs).toContain("fail-skill");
+        expect(exitCode).toBe(1);
+      } finally {
+        if (realIsSourceFailed) vi.mocked(isSourceFailed).mockImplementation(realIsSourceFailed);
+      }
+    });
+
+    it("names the CLI tool and exits 1 when its command folder is missing", async () => {
+      mockLoadCatalog.mockReturnValue({ skills: [], mcp_servers: [], rules: [], cli_tools: [recommendedTool] });
+      const { logs, exitCode } = await runRecommended(() => false);
+      expect(logs).toContain("Command files not found for 'fail-tool'");
+      expect(logs).not.toContain("Recommended setup complete");
+      expect(logs).toContain("Recommended setup incomplete");
+      expect(logs).toContain("fail-tool");
+      expect(exitCode).toBe(1);
+    });
+
+    it("prints the banner and keeps exit 0 when every item installs", async () => {
+      mockLoadCatalog.mockReturnValue({ skills: [], mcp_servers: [], rules: [], cli_tools: [recommendedTool] });
+      const { logs, exitCode } = await runRecommended((path) => path.includes("cli-commands/fail-tool"));
+      expect(mockWriteFileAtomicSync).toHaveBeenCalled();
+      expect(logs).toContain("Recommended setup complete");
+      expect(logs).not.toContain("Recommended setup incomplete");
+      expect(exitCode).toBe(0);
+    });
   });
 
   it("installs recommended rules and reports status when shared-rules.md exists", async () => {
@@ -2252,19 +2373,21 @@ describe("concurrent installs — parallel Promise.all", () => {
 // ── installRule — no shared-rules.md (lines 349-351) ────────────────────────
 
 describe("installRule — no shared-rules.md path", () => {
-  it("shows raw rule content and instructions when no shared-rules.md exists", async () => {
+  it("fails with setup instructions when no shared-rules.md exists", async () => {
     mockLoadState.mockReturnValue(makeState());
-    const { loadSharedRules } = await import("../sync/rules-sync.js");
+    const { loadSharedRules, saveSharedRules } = await import("../sync/rules-sync.js");
     vi.mocked(loadSharedRules).mockReturnValue(undefined);
-    await install("conventional-commits");
-    const logs = [
-      ...(console.log as ReturnType<typeof vi.fn>).mock.calls,
-      ...(console.error as ReturnType<typeof vi.fn>).mock.calls,
-    ]
-      .flat()
-      .join(" ");
-    expect(logs).toContain("No shared rules file found");
-    expect(logs).toContain("agentbrew rules init");
+    const previousExitCode = process.exitCode;
+    process.exitCode = 0;
+    try {
+      await install("conventional-commits");
+      expect(process.exitCode).toBe(1);
+      expect(console.error).toHaveBeenCalledWith(expect.stringContaining("No shared rules file found"));
+      expect(console.error).toHaveBeenCalledWith(expect.stringContaining("agentbrew rules init"));
+      expect(saveSharedRules).not.toHaveBeenCalled();
+    } finally {
+      process.exitCode = previousExitCode;
+    }
   });
 
   it("adds rule separator and content when shared-rules.md exists but rule is absent", async () => {
@@ -3085,6 +3208,7 @@ describe("install — local scope (--local flag)", () => {
       "/my/project",
       "agent-browser",
       expect.stringContaining("agent-browser"),
+      undefined,
     );
     // Should NOT update global state
     expect(mockSaveState).not.toHaveBeenCalled();
@@ -3225,7 +3349,7 @@ describe("catalog — bundled authorship rules", () => {
 
   it("agent-attribution-footer rule forbids tool-specific attribution and covers commits", async () => {
     // Regression guard — the rule's whole point is tool-neutral attribution. If anyone
-    // ever re-adds a "Generated with [Devin]"-style carve-out or removes the commit-message
+    // ever re-adds a "Generated with [<tool>]"-style carve-out or removes the commit-message
     // coverage, this test fails before the change ships.
     const { loadCatalog: realLoadCatalog } = await vi.importActual<typeof import("./types.js")>("./types.js");
     const catalog = realLoadCatalog();
@@ -3234,10 +3358,11 @@ describe("catalog — bundled authorship rules", () => {
     // Required-on list must explicitly include commit messages.
     expect(rule?.content).toMatch(/commit message/i);
     // Rule must explicitly forbid tool-specific attribution.
-    expect(rule?.content).toMatch(/NO TOOL-SPECIFIC ATTRIBUTION/);
-    // Specific examples of forbidden forms the rule calls out.
-    expect(rule?.content).toContain("Generated with [Devin]");
-    expect(rule?.content).toContain("Co-Authored-By: Devin");
+    expect(rule?.content).toMatch(/No tool-specific attribution/);
+    // Specific forms the rule replaces, named without a retired tool.
+    expect(rule?.content).toContain("Generated with [<tool>]");
+    expect(rule?.content).toContain("Co-Authored-By: <model or tool>");
+    expect(rule?.content).toMatch(/harness suggests/);
     // Not-required-on list must NOT carve out commit messages.
     const notRequiredSection = rule?.content.split("Not required on:")[1]?.split("\n\n")[0] ?? "";
     expect(notRequiredSection).not.toMatch(/commit message bod/i);
@@ -3402,5 +3527,135 @@ describe("install — a rule and a built-in skill share a name", () => {
     const logs = (console.log as ReturnType<typeof vi.fn>).mock.calls.flat().join(" ");
     expect(logs).toContain("Installing rule set: load-project-context");
     expect(logs).toContain("is also a built-in skill");
+  });
+});
+
+// ── --local never installs globally (#2019) ─────────────────────────────────
+
+describe("install --local — every kind installs to the project or refuses", () => {
+  const PROJECT = "/work/project";
+  const plugin = {
+    name: "demo-guard",
+    description: "demo",
+    category: "guardrails",
+    recommended: false,
+    repo: "example/demo-guard",
+    commit: "0123456789abcdef0123456789abcdef01234567",
+    plugin: "demo-guard",
+    marketplace: "demo-market",
+  };
+  const localCatalog = {
+    skills: [{ name: "proj-skill", description: "s", source: "example/skills", category: "dev", recommended: false }],
+    mcp_servers: [
+      {
+        name: "context7",
+        description: "docs",
+        command: "npx",
+        args: ["-y", "@upstash/context7-mcp@latest"],
+        category: "docs",
+        recommended: false,
+      },
+    ],
+    rules: [{ name: "a-rule", description: "r", content: "Do X.", category: "dev", recommended: false }],
+    cli_tools: [{ name: "fake-tool", description: "t", category: "dev", recommended: false, commands: ["fake-cmd"] }],
+    claude_plugins: [plugin],
+    bundles: [
+      { name: "mcp-only", description: "", members: ["context7"] },
+      { name: "mixed", description: "", members: ["proj-skill", "fake-tool"] },
+    ],
+  };
+
+  function errors(): string {
+    return (console.error as ReturnType<typeof vi.fn>).mock.calls.flat().join(" ");
+  }
+
+  /** The global state and the global Agentfile stay untouched. */
+  function expectNoGlobalInstall(): void {
+    expect(mockAddMcpServer).not.toHaveBeenCalled();
+    expect(mockAddToAgentfile).not.toHaveBeenCalledWith("/mock/config/agentbrew", expect.anything(), expect.anything());
+    expect(mockSaveState).not.toHaveBeenCalled();
+    expect(mockWriteFileAtomicSync).not.toHaveBeenCalled();
+    expect(mockCpSync).not.toHaveBeenCalled();
+  }
+
+  beforeEach(() => {
+    process.exitCode = 0;
+    mockLoadState.mockReturnValue(
+      makeState({
+        sources: [
+          makeSource({
+            url: "a/repo",
+            availableItems: [{ name: "source-only-skill", description: "", type: "skill" }],
+          }),
+        ],
+      }),
+    );
+    mockLoadCatalog.mockReturnValue(localCatalog as unknown as ReturnType<typeof loadCatalog>);
+  });
+
+  afterEach(() => {
+    process.exitCode = 0;
+  });
+
+  it("adds a catalog MCP server to the project Agentfile only", async () => {
+    await install("context7", { local: PROJECT });
+    expect(mockInstallToProject).toHaveBeenCalledWith(
+      PROJECT,
+      expect.objectContaining({ name: "context7", command: "npx", source: "catalog" }),
+    );
+    expectNoGlobalInstall();
+    expect(process.exitCode).toBe(0);
+  });
+
+  it("adds an MCP-only bundle to the project Agentfile only", async () => {
+    await install("mcp-only", { local: PROJECT });
+    expect(mockInstallToProject).toHaveBeenCalledWith(PROJECT, expect.objectContaining({ name: "context7" }));
+    expectNoGlobalInstall();
+    expect(process.exitCode).toBe(0);
+  });
+
+  it("refuses a bundle with a global-only member before installing any member", async () => {
+    await install("mixed", { local: PROJECT });
+    expect(errors()).toContain("fake-tool");
+    expect(errors()).toContain("--local");
+    expect(mockInstallSkillToProject).not.toHaveBeenCalled();
+    expect(mockInstallToProject).not.toHaveBeenCalled();
+    expectNoGlobalInstall();
+    expect(process.exitCode).toBe(1);
+  });
+
+  it.each([
+    ["CLI tool", "fake-tool"],
+    ["Claude Code plugin", "demo-guard"],
+    ["rule", "a-rule"],
+  ])("refuses a %s with exit 1 and installs nothing", async (kind, name) => {
+    const { execFileSync } = await import("node:child_process");
+    vi.mocked(execFileSync).mockClear();
+    await install(name, { local: PROJECT });
+    expect(errors()).toContain(`Cannot install ${kind} '${name}' with --local`);
+    expect(vi.mocked(execFileSync)).not.toHaveBeenCalled();
+    expect(mockInstallToProject).not.toHaveBeenCalled();
+    expectNoGlobalInstall();
+    expect(process.exitCode).toBe(1);
+  });
+
+  it("refuses the dry run of a global-only kind too", async () => {
+    await install("fake-tool", { local: PROJECT, dryRun: true });
+    expect(errors()).toContain("Cannot install CLI tool 'fake-tool' with --local");
+    expect(process.exitCode).toBe(1);
+  });
+
+  it("refuses a skill found only in a registered source", async () => {
+    await install("source-only-skill", { local: PROJECT });
+    expect(errors()).toContain("Cannot install 'source-only-skill' from a registered source with --local");
+    expect(mockSelect).not.toHaveBeenCalled();
+    expectNoGlobalInstall();
+    expect(process.exitCode).toBe(1);
+  });
+
+  it("still reports an unknown name as not found", async () => {
+    await install("no-such-thing", { local: PROJECT });
+    expect(errors()).toContain("not found in catalog or sources");
+    expect(process.exitCode).toBe(1);
   });
 });

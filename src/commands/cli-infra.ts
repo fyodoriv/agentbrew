@@ -9,6 +9,7 @@ import {
   uninstallAutoSync,
   watchAndSync,
 } from "../sync/auto-sync.js";
+import { quotaSchedule } from "../sync/quota-schedule.js";
 import { ICON_SUCCESS } from "../ui/output.js";
 
 /**
@@ -62,6 +63,11 @@ export function registerInfraCommands(program: Command, _autoSync: () => Promise
   const autoSyncCmd = program
     .command("auto-sync")
     .description("Automatic sync via file watcher, LaunchAgent, systemd, or cron");
+
+  autoSyncCmd
+    .command("quota-sprint <mode> <state>", { hidden: true })
+    .description("Remove a previously installed quota-sprint timer")
+    .action(quotaSchedule);
 
   autoSyncCmd
     .command("watch")

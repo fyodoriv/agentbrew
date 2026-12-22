@@ -30,11 +30,18 @@ vi.mock("../utils.js", () => ({
   checkGitAvailable: vi.fn(() => true),
 }));
 
+// Git is faked here, so the origin check is too; pull-source-caches.test.ts runs it on real repos.
+vi.mock("./source-cache-origin.js", () => ({
+  cacheOriginMatches: vi.fn(() => true),
+}));
+
 import { execFile, execFileSync, execSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import type { Source } from "../types.js";
+import { checkGitAvailable } from "../utils.js";
 import {
   classifyGitError,
+  findSkillDirInCache,
   formatItemCounts,
   getSourceCachePath,
   indexAllSources,
@@ -45,6 +52,7 @@ import {
   resetSessionCache,
   scanDirectoryForSkills,
 } from "./index-source.js";
+import { cacheOriginMatches } from "./source-cache-origin.js";
 
 const mockExistsSync = vi.mocked(existsSync);
 const mockReaddirSync = vi.mocked(readdirSync);
@@ -112,6 +120,70 @@ name: partial
     const result = parseFrontmatter(content);
     expect(result.name).toBe("partial");
     expect(result.description).toBeUndefined();
+  });
+});
+
+describe("top-level .agents/skills sources", () => {
+  function mockLayout(
+    options: { rootCopy?: boolean; nameCollision?: boolean; linkedEntry?: ".agents" | "skills" } = {},
+  ) {
+    const directories = new Map([
+      ["/repo", [".agents", ".scratch", "commands", ...(options.rootCopy ? ["preferred"] : [])]],
+      ["/repo/.agents", ["skills"]],
+      ["/repo/.agents/skills", [...(options.nameCollision ? ["fixture-skill"] : []), "agent-directory"]],
+      ["/repo/.scratch", ["unrelated"]],
+    ]);
+    const files = new Map([
+      ["/repo/.agents/skills/agent-directory/SKILL.md", "---\nname: fixture-skill\ndescription: Agent layout\n---"],
+      ["/repo/.scratch/unrelated/SKILL.md", "---\nname: unrelated\n---"],
+    ]);
+    if (options.nameCollision) {
+      files.set("/repo/.agents/skills/fixture-skill/SKILL.md", "---\nname: separate-skill\n---");
+    }
+    if (options.rootCopy) {
+      files.set("/repo/preferred/SKILL.md", "---\nname: fixture-skill\ndescription: Root layout\n---");
+    }
+    mockExistsSync.mockImplementation((path) => directories.has(String(path)) || files.has(String(path)));
+    mockReaddirSync.mockImplementation(
+      (path) =>
+        (directories.get(String(path)) ?? []).map((name) => ({
+          name,
+          isDirectory: () => name !== options.linkedEntry,
+        })) as never,
+    );
+    mockReadFileSync.mockImplementation((path) => files.get(String(path)) ?? "");
+  }
+
+  it("indexes a skill stored only in .agents/skills", () => {
+    mockLayout();
+    expect(scanDirectoryForSkills("/repo")).toEqual([
+      { name: "fixture-skill", description: "Agent layout", type: "skill" },
+    ]);
+  });
+
+  it("finds the indexed skill by its frontmatter name", () => {
+    mockLayout();
+    expect(findSkillDirInCache("/repo", "fixture-skill")).toBe("/repo/.agents/skills/agent-directory");
+    mockLayout({ nameCollision: true });
+    expect(findSkillDirInCache("/repo", "fixture-skill")).toBe("/repo/.agents/skills/agent-directory");
+    expect(findSkillDirInCache("/repo", "separate-skill")).toBe("/repo/.agents/skills/fixture-skill");
+  });
+
+  it("preserves the existing skill when the names overlap", () => {
+    mockLayout({ rootCopy: true });
+    expect(scanDirectoryForSkills("/repo")).toEqual([
+      { name: "fixture-skill", description: "Root layout", type: "skill" },
+    ]);
+    expect(findSkillDirInCache("/repo", "fixture-skill")).toBe("/repo/preferred");
+  });
+
+  it("skips linked layout directories and other hidden directories", () => {
+    for (const linkedEntry of [".agents", "skills"] as const) {
+      mockLayout({ linkedEntry });
+      expect(scanDirectoryForSkills("/repo")).toEqual([]);
+      expect(findSkillDirInCache("/repo", "fixture-skill")).toBeUndefined();
+      expect(findSkillDirInCache("/repo", "unrelated")).toBeUndefined();
+    }
   });
 });
 
@@ -401,6 +473,35 @@ describe("indexSource", () => {
     expect(() => indexSource(source)).toThrow("git clone failed for bad/repo: clone failed");
   });
 
+  it("throws instead of returning no items when a local folder is missing", () => {
+    const source: Source = {
+      url: "/nonexistent/x",
+      type: "local",
+      skillsInstalled: [],
+      availableItems: [],
+      addedAt: "2026-01-01",
+      bootstrapScript: "setup.sh",
+    };
+    mockExistsSync.mockReturnValue(false);
+
+    expect(() => indexSource(source)).toThrow("local source folder not found: /nonexistent/x");
+    expect(source.bootstrapScript).toBe("setup.sh");
+  });
+
+  it("throws instead of returning no items when the git probe fails", () => {
+    const source: Source = {
+      url: "user/repo",
+      type: "github",
+      skillsInstalled: [],
+      availableItems: [],
+      addedAt: "2026-01-01",
+    };
+    vi.mocked(checkGitAvailable).mockReturnValueOnce(false);
+
+    expect(() => indexSource(source)).toThrow("git is not available");
+    expect(mockExecFileSync).not.toHaveBeenCalled();
+  });
+
   it("pulls when .git directory already exists", () => {
     const source: Source = {
       url: "user/repo",
@@ -622,6 +723,35 @@ describe("session cache", () => {
       (c) => c[1]?.includes("clone") || c[1]?.includes("pull") || c[1]?.includes("fetch"),
     ).length;
     expect(gitCalls).toBe(0);
+  });
+});
+
+describe("cache origin on the normal fetch (#2023)", () => {
+  const source: Source = {
+    url: "acme/skills_v2",
+    type: "github",
+    skillsInstalled: [],
+    availableItems: [],
+    addedAt: "2026-01-01",
+  };
+
+  it("checks the cached checkout's origin before it pulls", () => {
+    mockExistsSync.mockReturnValue(true);
+    mockExecFileSync.mockReturnValue("" as never);
+    expect(getSourceCachePath(source)).toBeDefined();
+    expect(vi.mocked(cacheOriginMatches)).toHaveBeenCalledWith(
+      expect.stringContaining("acme_skills_v2"),
+      "https://github.com/acme/skills_v2.git",
+    );
+  });
+
+  it("refuses a checkout another source cloned, without a pull, and remembers it", () => {
+    mockExistsSync.mockReturnValue(true);
+    mockExecFileSync.mockReturnValue("" as never);
+    vi.mocked(cacheOriginMatches).mockReturnValueOnce(false);
+    expect(() => indexSource(source)).toThrow(/is not a checkout of acme\/skills_v2/);
+    expect(mockExecFileSync.mock.calls.some((call) => call[1]?.includes("pull"))).toBe(false);
+    expect(isSourceFailed(source.url)).toBe(true);
   });
 });
 

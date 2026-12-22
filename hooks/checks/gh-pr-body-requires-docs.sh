@@ -51,13 +51,10 @@ if [ -z "$REPO_DIR" ]; then
   REPO_DIR="$(pwd -P)"
 fi
 
-BODY="$(gh_pr_body_text "$COMMAND" "$REPO_DIR" || true)"
+BODY="$(gh_pr_body_or_file "$COMMAND" "$REPO_DIR" || true)"
 if [ -z "$BODY" ]; then
   verdict_bypass "$HOOK_ID" "no --body or readable --body-file"
 fi
-
-# Inline --body from hook JSON often carries literal \n instead of newlines.
-BODY="$(printf '%b' "$BODY")"
 
 HAS_DOCS_SECTION=$(printf '%s' "$BODY" | grep -ciE '^##[[:space:]]+Docs[[:space:]]*$' || true)
 HAS_DOCS_NONE=$(printf '%s' "$BODY" | grep -ciE '^[[:space:]*_-]*Docs:[[:space:]]*none[[:space:]]*(—|--|-|:)[[:space:]]*[^[:space:]].{2,}' || true)

@@ -4,13 +4,15 @@ import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import chalk from "chalk";
 import { getGitTimeout, gitExec } from "../core/git-retry.js";
-import { realignDivergedCache } from "./cache-realign.js";
+import { checkoutRewrittenCache, realignDivergedCache } from "./cache-realign.js";
+import { cacheOriginMatches } from "./source-cache-origin.js";
 import {
   assertSourceCheckoutLease,
   isUnknownSourceGitTermination,
   noteSourceGitFailure,
   SourceCheckoutLeaseRefusal,
   sourceCheckoutKey,
+  sourceCheckoutSkip,
   sourceCheckoutTerminationUnknown,
   withSourceCheckoutLeaseSync,
   withSourceCheckoutLeases,
@@ -320,9 +322,28 @@ function findNestedSkillDir(cachePath: string, skillName: string, maxDepth: numb
   return undefined;
 }
 
+function rootAgentSkillsDirectory(repoPath: string): string | undefined {
+  if (!readDirEntries(repoPath).some((entry) => entry.name === ".agents" && entry.isDirectory())) return undefined;
+  const agentsDir = join(repoPath, ".agents");
+  return readDirEntries(agentsDir).some((entry) => entry.name === "skills" && entry.isDirectory())
+    ? join(agentsDir, "skills")
+    : undefined;
+}
+
 function findSkillDirInCache(cachePath: string, skillName: string, maxDepth = 8): string | undefined {
   if (!existsSync(cachePath)) return undefined;
-  return findDirectSkillDir(cachePath, skillName) ?? findNestedSkillDir(cachePath, skillName, maxDepth);
+  const existing = findDirectSkillDir(cachePath, skillName) ?? findNestedSkillDir(cachePath, skillName, maxDepth);
+  if (existing) return existing;
+  const agentSkills = rootAgentSkillsDirectory(cachePath);
+  if (!agentSkills) return undefined;
+  for (const entry of readDirEntries(agentSkills)) {
+    if (!isSearchableSkillDirectory(entry)) continue;
+    const definition = resolveDefinitionFile(agentSkills, entry.name);
+    if (definition && parseSkillFromFile(definition, entry.name).name === skillName) {
+      return join(agentSkills, entry.name);
+    }
+  }
+  return undefined;
 }
 
 /** Read directory entries safely — returns [] on any error (missing dir, permission denied, etc.). */
@@ -333,6 +354,16 @@ function readDirEntries(dir: string): { isDirectory(): boolean; name: string }[]
     logSkipped("catalog/index-source/readdirSync", e);
     return [];
   }
+}
+
+function appendRootAgentSkills(repoPath: string, items: SourceItem[]): SourceItem[] {
+  const agentSkills = rootAgentSkillsDirectory(repoPath);
+  if (!agentSkills) return items;
+  const seen = new Set(items.map((item) => item.name));
+  for (const entry of readDirEntries(agentSkills)) {
+    if (isSearchableSkillDirectory(entry)) collectSkillIfPresent(agentSkills, entry.name, seen, items);
+  }
+  return items;
 }
 
 /**
@@ -359,17 +390,17 @@ function scanDirectoryForSkills(dirPath: string): SourceItem[] {
       : existsSync(join(dirPath, "DESIGN.md"))
         ? join(dirPath, "DESIGN.md")
         : undefined;
-    if (rootFile) return [parseSkillFromFile(rootFile, basename(dirPath))];
+    if (rootFile) return appendRootAgentSkills(dirPath, [parseSkillFromFile(rootFile, basename(dirPath))]);
   }
 
   // Deep scan fallback: recursively search the entire tree for SKILL.md files
   // (e.g. obs-as-code with skills at src/scaffold/client/skills/)
   if (combined.length === 0) {
     const deepItems = deepScanForSkills(dirPath);
-    if (deepItems.length > 0) return deepItems;
+    if (deepItems.length > 0) return appendRootAgentSkills(dirPath, deepItems);
   }
 
-  return combined;
+  return appendRootAgentSkills(dirPath, combined);
 }
 
 function scanDirectoryForMcpServers(dirPath: string): SourceItem[] {
@@ -557,6 +588,10 @@ function pullLatest(cachePath: string, sourceUrl: string, cacheKey: string): voi
         ? ` Kept ${realigned.kept} local commit(s) on ${realigned.salvageBranch}.`
         : "";
       console.warn(`  ⚠ Realigned diverged cache for ${sourceUrl} to ${realigned.upstream}.${kept}`);
+    } else if (realigned.status === "dirty") {
+      console.warn(
+        `  ⚠ Could not refresh ${sourceUrl} — using cached data. ${cachePath} has uncommitted changes (${realigned.files.join(", ")}); commit or remove them to refresh.`,
+      );
     } else {
       const message = err instanceof Error ? err.message.split("\n")[0] : String(err);
       console.warn(`  ⚠ Could not refresh ${sourceUrl} — using cached data. (${message})`);
@@ -599,6 +634,19 @@ function cloneNew(source: Source, cachePath: string, targetSha: string | undefin
   return cachePath;
 }
 
+/**
+ * Refuse a cache that another source cloned. Two URLs can share one folder
+ * name (`acme/skills.v2` and `acme/skills_v2`), and a pull there would serve
+ * the other repo's skills. The failure is kept for this process.
+ */
+function assertSourceCacheOrigin(source: Source, cachePath: string): void {
+  if (cacheOriginMatches(cachePath, toGitUrl(source))) return;
+  const url = redactUrlCredentials(source.url);
+  const hint = `${cachePath} is not a checkout of ${url}. Another source may share this cache folder: remove one of the two sources, or delete ${cachePath} to clone ${url} again.`;
+  sessionFailed.set(source.url, hint);
+  throw new Error(`refusing cached checkout for ${url}: ${hint}`);
+}
+
 function cloneOrPull(source: Source, options?: { sha?: string }): string | undefined {
   return withSourceCheckoutLeaseSync({ path: getSourceCacheDir(source), source: source.url }, () =>
     cloneOrPullLeased(source, options),
@@ -619,6 +667,8 @@ function cloneOrPullLeased(source: Source, options?: { sha?: string }): string |
       }
       return cachePath;
     }
+
+    assertSourceCacheOrigin(source, cachePath);
 
     // Actual fetch — log once, before the network round-trip
     console.log(chalk.dim(`  Fetching ${redactUrlCredentials(source.url)}...`));
@@ -665,14 +715,20 @@ export function getSourceCachePath(source: Source, options?: { sha?: string }): 
   }
 }
 
+/**
+ * Index every item in a source. Throws when the source cannot be read (a
+ * missing local folder, or a git probe that fails or times out), so a caller
+ * never saves an empty index over the last good one.
+ */
 export function indexSource(source: Source, options?: { sha?: string }): SourceItem[] {
   if (source.type === "local") {
     const localPath = resolveLocalPath(source.url);
+    if (!existsSync(localPath)) throw new Error(`local source folder not found: ${localPath}`);
     applySourceManifest(source, localPath);
     return scanDirectoryForAllTypes(localPath);
   }
 
-  if (!checkGitAvailable()) return [];
+  if (!checkGitAvailable()) throw new Error("git is not available (`git --version` failed or timed out)");
   const cachePath = cloneOrPull(source, options);
   if (cachePath) {
     applySourceManifest(source, cachePath);
@@ -702,27 +758,31 @@ export function formatItemCounts(items: SourceItem[]): string {
 /** Most cached sources `prefetchCachedSources` pulls at once. */
 const PREFETCH_CONCURRENCY = 8;
 
-function pullAsync(cachePath: string, env: NodeJS.ProcessEnv, source?: string): Promise<boolean> {
+function sourceGitNetworkAsync(
+  cachePath: string,
+  args: string[],
+  env: NodeJS.ProcessEnv,
+  source?: string,
+): Promise<boolean> {
   return withSourceCheckoutLeases(
     [{ path: cachePath, source }],
     () =>
       new Promise((resolvePull, rejectPull) => {
         assertSourceCheckoutLease(cachePath);
-        execFile(
-          "git",
-          ["pull", "--ff-only", "--quiet"],
-          { cwd: cachePath, env, timeout: getGitTimeout(30_000) },
-          (error) => {
-            try {
-              if (error) noteSourceGitFailure(cachePath, error);
-              resolvePull(!error);
-            } catch (failure) {
-              rejectPull(failure);
-            }
-          },
-        );
+        execFile("git", args, { cwd: cachePath, env, timeout: getGitTimeout(30_000) }, (error) => {
+          try {
+            if (error) noteSourceGitFailure(cachePath, error);
+            resolvePull(!error);
+          } catch (failure) {
+            rejectPull(failure);
+          }
+        });
       }),
   );
+}
+
+function pullAsync(cachePath: string, env: NodeJS.ProcessEnv, source?: string): Promise<boolean> {
+  return sourceGitNetworkAsync(cachePath, ["pull", "--ff-only", "--quiet"], env, source);
 }
 
 async function settleSourceWorkers(workers: Promise<void>[]): Promise<void> {
@@ -747,6 +807,8 @@ async function prefetchCachedSources(sources: Source[]): Promise<void> {
     if (sessionFetched.has(`${source.url}:HEAD`)) return false;
     const dir = getSourceCacheDir(source);
     if (seenDirs.has(dir) || !existsSync(join(dir, ".git"))) return false;
+    // A cache another source cloned is left for the one-at-a-time path, which refuses it.
+    if (!cacheOriginMatches(dir, toGitUrl(source))) return false;
     seenDirs.add(dir);
     return true;
   });
@@ -771,9 +833,55 @@ export interface SourcePullOutcome {
   status: "refreshed" | "unchanged" | "skipped" | "failed";
   reason: string;
   sha?: string;
+  checkoutId?: string;
 }
 
 type PullGit = (path: string, ...args: string[]) => string;
+
+interface RewriteCandidate {
+  path: string;
+  branch: string;
+  upstream: string;
+  previousUpstream: string;
+  before: string;
+}
+
+async function findRewrittenTip(
+  candidate: RewriteCandidate,
+  source: Source,
+  env: NodeJS.ProcessEnv,
+  git: PullGit,
+): Promise<string | undefined> {
+  const { path, branch, upstream, previousUpstream, before } = candidate;
+  const tip = git(path, "rev-parse", upstream);
+  if (tip === before) return;
+  if (before !== previousUpstream) {
+    const history = git(path, "reflog", "show", "--format=%H", upstream);
+    if (!history) return;
+    const tips = history.split("\n");
+    // A fresh clone can create the tracking ref before its first reflog entry.
+    if (!tips.includes(before) && git(path, "rev-parse", `${upstream}@{${tips.length}}`) !== before) return;
+  }
+  try {
+    git(path, "merge-base", before, tip);
+    return;
+  } catch (error) {
+    if ((error as { status?: number }).status !== 1) throw error;
+  }
+  // The tracking ref may have moved during an earlier attempt. Confirm its
+  // exact configured branch before using the cached ref to move the checkout.
+  const name = branch.slice("refs/heads/".length);
+  const remote = git(path, "config", "--get-all", `branch.${name}.remote`);
+  const mergeRef = git(path, "config", "--get-all", `branch.${name}.merge`);
+  if (remote !== "origin" || !mergeRef.startsWith("refs/heads/") || mergeRef.includes("\n")) return;
+  const fetched = await sourceGitNetworkAsync(
+    path,
+    ["fetch", "--no-tags", "--quiet", "origin", mergeRef],
+    env,
+    source.url,
+  );
+  return fetched && git(path, "rev-parse", "FETCH_HEAD") === tip ? tip : undefined;
+}
 
 function recordCleanCheckoutReceipt(outcome: SourcePullOutcome, path: string, git: PullGit): boolean {
   delete outcome.sha;
@@ -815,10 +923,40 @@ async function refreshExistingSource(
   const upstream = git(path, "rev-parse", "--symbolic-full-name", "@{upstream}");
   if (!branch.startsWith("refs/heads/") || !upstream.startsWith("refs/remotes/origin/")) return;
   const before = outcome.sha;
-  if (!(await pullAsync(path, env, source.url))) throw new Error("Explicit source pull failed.");
+  const previousUpstream = git(path, "rev-parse", upstream);
+  if (!(await pullAsync(path, env, source.url)))
+    return refreshRewrittenCache(source, outcome, { path, branch, upstream, previousUpstream, before }, env, git);
   if (!recordCleanCheckoutReceipt(outcome, path, git)) return;
   outcome.status = before === outcome.sha ? "unchanged" : "refreshed";
   outcome.reason = "Verified source checkout HEAD after fast-forward refresh.";
+}
+
+async function refreshRewrittenCache(
+  source: Source,
+  outcome: SourcePullOutcome,
+  candidate: RewriteCandidate,
+  env: NodeJS.ProcessEnv,
+  git: PullGit,
+): Promise<void> {
+  const { path, branch, upstream, before } = candidate;
+  const target = await findRewrittenTip(candidate, source, env, git);
+  assertOwnRepo(path, env);
+  assertCacheOrigin(path, toGitUrl(source), env);
+  if (
+    !target ||
+    git(path, "symbolic-ref", "--quiet", "HEAD") !== branch ||
+    git(path, "rev-parse", "--symbolic-full-name", "@{upstream}") !== upstream ||
+    git(path, "rev-parse", upstream) !== target ||
+    git(path, "rev-parse", "HEAD") !== before ||
+    git(path, "status", "--porcelain", "--untracked-files=normal")
+  ) {
+    throw new Error("Explicit source pull failed.");
+  }
+  checkoutRewrittenCache(path, branch.slice("refs/heads/".length), before, target, env);
+  if (!recordCleanCheckoutReceipt(outcome, path, git)) return;
+  if (outcome.sha !== target) throw new Error("Cache rewrite produced an unexpected revision.");
+  outcome.status = "refreshed";
+  outcome.reason = "history rewritten upstream; cache realigned";
 }
 
 function recoverCheckoutReceipt(outcome: SourcePullOutcome, git: PullGit): void {
@@ -886,15 +1024,8 @@ async function refreshSourceForPull(source: Source): Promise<SourcePullOutcome> 
     }
     await refreshExistingSource(source, outcome, env, git);
   } catch {
-    if (sourceCheckoutTerminationUnknown(path)) {
-      delete outcome.path;
-      delete outcome.sha;
-      outcome.reason = "Git child termination is unknown; the checkout lease is retained for verification.";
-      return outcome;
-    }
-    recoverCheckoutReceipt(outcome, git);
-    outcome.reason =
-      "Fast-forward refresh failed; retained checkout. Check origin access and branch divergence, then retry sync --pull.";
+    if (!sourceCheckoutTerminationUnknown(path)) recoverCheckoutReceipt(outcome, git);
+    outcome.reason = "Source refresh failed. Check the checkout and origin before retrying sync --pull.";
   } finally {
     // Later skill copies must read this decision's bytes, never retry with realignment.
     sessionFetched.add(`${source.url}:HEAD`);
@@ -909,30 +1040,55 @@ function explicitCheckoutKey(source: Source): string {
 }
 
 function refreshCheckoutGroup(sources: Source[], group: number[], outcomes: SourcePullOutcome[]): Promise<void> {
-  const targets = group
-    .map((index) => sources[index] as Source)
+  const members = group.map((index) => sources[index] as Source);
+  const targets = members
     .filter((source) => source.type !== "local")
     .map((source) => ({ path: getSourceCacheDir(source), source: source.url }));
-  return withSourceCheckoutLeases(targets, async () => {
-    const identities = new Map<string, SourcePullOutcome>();
-    for (const index of group) {
-      const source = sources[index] as Source;
-      const identity = `${source.type}:${source.url}`;
-      const prior = identities.get(identity);
-      const outcome = prior ? { ...prior } : await refreshSourceForPull(source);
-      identities.set(identity, outcome);
-      outcomes[index] = outcome;
-      applyPullOutcome(source, outcome);
-    }
-  });
+  return withSourceCheckoutLeases(
+    targets,
+    async () => {
+      const identities = new Map<string, SourcePullOutcome>();
+      const checkout = targets[0]?.path;
+      for (const source of members) {
+        if (checkout && sourceCheckoutSkip(checkout)) break;
+        const identity = `${source.type}:${source.url}`;
+        if (!identities.has(identity)) identities.set(identity, await refreshSourceForPull(source));
+      }
+      // Aliases share the lease. A timeout invalidates all receipts for the checkout.
+      const skipped = checkout && sourceCheckoutSkip(checkout);
+      const refreshed = [...identities.values()].some(({ status }) => status === "refreshed" || status === "unchanged");
+      group.forEach((index) => {
+        const source = sources[index] as Source;
+        const outcome = skipped
+          ? {
+              source: source.url,
+              status: "skipped" as const,
+              reason: `${skipped.reason}.`,
+              checkoutId: skipped.checkoutId,
+            }
+          : identities.get(`${source.type}:${source.url}`);
+        if (!outcome) throw new Error("Source checkout group did not report an outcome.");
+        outcomes[index] = { ...outcome };
+        applyPullOutcome(source, outcome);
+        if (source.type === "local" && refreshed && !skipped) delete source.skippedCheckoutId;
+      });
+    },
+    { skipUnavailable: true },
+  );
 }
 
 function applyPullOutcome(source: Source, outcome: SourcePullOutcome): void {
   if (outcome.path) {
     source.availableItems = indexCachedSource(source, outcome.path);
-    if (outcome.status === "refreshed" || outcome.status === "unchanged") source.indexedAt = new Date().toISOString();
+    if (outcome.status === "refreshed" || outcome.status === "unchanged") {
+      source.indexedAt = new Date().toISOString();
+      delete source.skippedCheckoutId;
+    }
   }
-  if (outcome.sha) source.commitSha = outcome.sha;
+  if (outcome.checkoutId) {
+    source.skippedCheckoutId = outcome.checkoutId;
+    sessionFailed.set(source.url, "Source checkout lease needs verification.");
+  } else if (outcome.sha) source.commitSha = outcome.sha;
   else delete source.commitSha;
   console.log(`  ${redactUrlCredentials(source.url)} — ${outcome.status}: ${outcome.reason}`);
 }

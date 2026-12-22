@@ -84,6 +84,42 @@ Prove each claim. Be honest about how strong the proof is.
    wins over this skill: keep both green.
 6. In the PR, paste the checker output before and after.
 
+## First-run usability test
+
+When the user asks whether people can start from the README alone, use the
+[first-run protocol](references/human-first-run-test.md) and its run template.
+Measure three unfamiliar people on clean setups against a five-minute median.
+
+## Reader-priority tiers
+
+Use the tiers to judge "everything else". Tag each section, then sort by tier.
+
+| Tier | Reader question | Content |
+|---|---|---|
+| 1 | What is this? Does it solve my problem? | Hook plus 2-3 sentences of what it does, not what it competes with |
+| 2 | How do I try it? | Install and run in two commands or fewer |
+| 3 | What does it do? | Numbered walkthrough and one or two key terms |
+| 4 | Should I commit to it? | Honest capability table, known limits, error modes; positioning only here |
+| 5 | How do I use it daily? | web UI and agent commands, CLI reference (only when the app has a CLI), configuration, key files |
+| 6 | How do I maintain it? | Update, uninstall, contribute, license |
+
+Common bugs: maintenance (tier 6) right after the start block, a competitor
+table before the reader knows what the tool does, internals before behavior,
+and tracker IDs inside the install section. Move such content down or to
+`docs/`.
+
+## Cited paths and task IDs must exist
+
+Before you ship, check that every file path the README cites exists, and every
+task ID it cites is in the task backend (`TASKS.md` or the issue tracker):
+
+```bash
+grep -oE '`[A-Za-z0-9_./-]+\.[a-z]{1,4}`' README.md | tr -d '`' | sort -u \
+  | while read f; do test -e "$f" || echo "MISS $f"; done
+```
+
+A broken citation is debt. Fix it or remove it.
+
 ## The checker
 
 `scripts/check-readme.py` prints one line per problem and exits 1 when any
@@ -102,3 +138,18 @@ exist. It checks:
 
 It cannot judge usefulness order. Judge that yourself, by the default order
 above.
+
+### Project byte budget
+
+Run `python3 <skill-dir>/scripts/check-readme.py --budget README.md` for a
+project with a budget. Commit `.readme-budget.json` beside the README with
+`baseline_bytes`, `headroom_percent`, and a `reason`. Get the baseline with
+`wc -c < README.md`. A 100-byte baseline and 10% headroom permit 110 bytes.
+
+Use `--budget --staged README.md` in pre-commit to check the staged README
+and staged budget. Exit 1 identifies growth over the limit. Exit 2 means
+the README or budget needs a valid file. To raise the budget, update the
+baseline and reason in the same review as the README change.
+
+Agentbrew uses one repo-local hook for both native Lefthook and the Dotfiles
+dispatcher. It runs the budget check when the README or budget is staged.

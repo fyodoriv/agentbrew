@@ -29,10 +29,14 @@
 #   script          path relative to agentbrew/hooks/ (e.g. checks/code-no-timestamps.sh)
 #   tier            "deterministic" (the LLM "verifier" tier was retired; see docs/hook-protocol.md)
 #   verdict         "block" (exit 2) | "warn" (stderr only) | "mutate" (rewrite tool_input)
-#   bypassEnvVar    optional env var that disables this hook (default: HOOK_BYPASS_<ID_UPPERCASE>)
+#   bypassEnvVar    env var that disables this hook, or "none" to forbid bypass.
+#                   Default: HOOK_BYPASS_<ID_UPPERCASE> with hyphens replaced by underscores.
 #   sourceRule      reference to the original IRON LAW (file:line) the hook implements
 #   agents          which agents to deploy to.
 #   async           optional; true lets Claude Code run the hook in the background (the tool call does not wait).
+#   isolate         optional; true keeps the hook out of the hook dispatcher (docs/hook-protocol.md "Hook dispatcher"):
+#                   it runs as its own command in its own process. Use it for a script that reads "$0", execs
+#                   itself, or must not share an environment with other checks.
 #   defaultEnabled  optional; false makes the hook opt-in. Its script still deploys, but sync wires it into
 #                   agent hooks files only when the overlay lists its id under `enabled:`. Omit to keep it on.
 #
@@ -46,7 +50,7 @@ version: 1
 hooks:
   # ── Phase 0 golden-path proof (ships with foundation) ──────────────────
   - id: background-suite-fail-fast
-    description: Block a backgrounded test suite with no fail-fast limit (a broken setup fails unseen for hours)
+    description: Block a backgrounded test suite with no fail-fast limit, and a full-run CI wait (gh run watch, gh pr checks --watch); name lib/ci-watch-fail-fast.sh, which ends on the first failed job
     event: PreToolUse
     matcher: Bash
     script: checks/background-suite-fail-fast.sh
@@ -56,15 +60,70 @@ hooks:
     agents: ["claude-code"]
     defaultEnabled: false  # PreToolUse:Bash hooks are opt-in; enable via the overlay `enabled:`
 
+  - id: detached-start-needs-watch
+    description: Block a detached start (nohup, setsid, disown, trailing &) with no watch; use run_in_background or check the pid in the same call
+    event: PreToolUse
+    matcher: Bash
+    script: checks/detached-start-needs-watch.sh
+    tier: deterministic
+    verdict: block
+    sourceRule: shared-rules.md "Fast, safe iterations" — every long or background start has a working watch
+    agents: ["claude-code"]
+    defaultEnabled: false  # PreToolUse:Bash hooks are opt-in; enable via the overlay `enabled:`
+
+  - id: no-shell-xtrace
+    description: Block shell tracing (bash -x, set -x, set -o xtrace), which prints variable values and secrets into the transcript
+    event: PreToolUse
+    matcher: Bash
+    script: checks/no-shell-xtrace.sh
+    tier: deterministic
+    verdict: block
+    sourceRule: shared-rules.md "Security and secrets" — never expose secrets
+    agents: ["claude-code"]
+    defaultEnabled: false  # PreToolUse:Bash hooks are opt-in; enable via the overlay `enabled:`
+
+  - id: skill-scoped-limits
+    description: Enforce active skill limits and block shell watch flags, foreground npm dev servers, and direct credential output
+    event: PreToolUse
+    matcher: Bash|Write|Edit|MultiEdit|NotebookEdit|AskUserQuestion
+    script: checks/skill-scoped-limits.sh
+    tier: deterministic
+    verdict: block
+    sourceRule: GitHub issue 1393 — skill-scoped tool limits
+    agents: ["claude-code"]
+    defaultEnabled: false  # PreToolUse:Bash hooks are opt-in; enable via the overlay `enabled:`
+
+  - id: banned-items
+    description: Block owner-denied installs, API endpoints, config entries, and unsafe desktop commands
+    event: PreToolUse
+    matcher: Bash|Write|Edit
+    script: checks/banned-items.sh
+    tier: deterministic
+    verdict: block
+    sourceRule: 'Owner audit (https://github.com/fyodoriv/agentbrew/issues/1388)'
+    agents: ["claude-code"]
+    defaultEnabled: false
+
+  - id: start-refused-caught
+    description: After a start, stop the agent when the output says it was refused (lock held, already running)
+    event: PostToolUse
+    matcher: Bash
+    script: checks/start-refused-caught.sh
+    tier: deterministic
+    verdict: block
+    sourceRule: shared-rules.md "Fast, safe iterations" — confirm a start is alive before you report it
+    agents: ["claude-code"]
+    defaultEnabled: false  # Bash hooks are opt-in; enable via the overlay `enabled:`
+
   - id: block-local-tests
-    description: Block local test runs (vitest, npm test, npm run verify*) in an agentbrew checkout; tests run on hosted CI only
+    description: Block ad hoc local test runs (vitest, npm test, npm run verify*) in an agentbrew checkout; tests run on hosted CI (the merge check) or scripts/local-gate.sh
     event: PreToolUse
     matcher: Bash
     script: checks/block-local-tests.sh
     tier: deterministic
     verdict: block
     bypassEnvVar: AGENTBREW_ALLOW_LOCAL_TESTS
-    sourceRule: AGENTS.md "Tests run on hosted CI only" (docs/ci.md)
+    sourceRule: docs/ci.md "The hosted full gate is the merge check"
     agents: ["claude-code"]
     defaultEnabled: false  # PreToolUse:Bash hooks are opt-in; enable via the overlay `enabled:`
 
@@ -125,6 +184,17 @@ hooks:
     agents: ["claude-code", "codex"]
     defaultEnabled: false
 
+  - id: gh-pr-body-file-shared-tmp
+    description: Block shared temp files on GitHub posts. Suggest a literal scratchpad path or a fresh directory created and populated in the same command.
+    event: PreToolUse
+    matcher: Bash
+    script: checks/gh-pr-body-file-shared-tmp.sh
+    tier: deterministic
+    verdict: block
+    sourceRule: 'docs/hook-protocol.md "PR body files in a shared temp folder" (#2504)'
+    agents: ["claude-code", "codex"]
+    defaultEnabled: false
+
   - id: gh-pr-skill-requires-evals
     description: Block skill PRs that add SKILL.md without evals/evals.json and eval-result sections
     event: PreToolUse
@@ -148,17 +218,6 @@ hooks:
     agents: ["claude-code", "codex"]
     defaultEnabled: false
 
-  - id: git-commit-conventional
-    description: Block git commit -m with non-conventional-commit format (header type colon space)
-    event: PreToolUse
-    matcher: Bash
-    script: checks/git-commit-conventional.sh
-    tier: deterministic
-    verdict: block
-    sourceRule: dotfiles/git-hooks/commit-msg (formalized as hook 2026-05-27)
-    agents: ["claude-code", "codex"]
-    defaultEnabled: false
-
   - id: git-strip-agent-attribution
     description: Warn when git commit -m has foreign agent Co-Authored-By or Generated-with trailers (the dotfiles commit-msg hook strips them)
     event: PreToolUse
@@ -171,7 +230,7 @@ hooks:
     defaultEnabled: false
 
   - id: no-git-add-all
-    description: Block git add -A or git add . in multi-agent contexts (stages other agents' work)
+    description: Block broad staging by git add and git commit -a in shared checkouts
     event: PreToolUse
     matcher: Bash
     script: checks/no-git-add-all.sh
@@ -211,12 +270,24 @@ hooks:
     script: checks/no-commit-no-verify.sh
     tier: deterministic
     verdict: block
+    bypassEnvVar: none
     sourceRule: agentbrew/TASKS.md policy "do NOT bypass commit hooks (--no-verify)" + dotfiles/TASKS.md
     agents: ["claude-code", "codex"]
     defaultEnabled: false
 
+  - id: no-destructive-commands
+    description: Block direct stash discard, GitHub repository deletion, administrator merges, and npm publishing
+    event: PreToolUse
+    matcher: Bash
+    script: checks/no-destructive-commands.sh
+    tier: deterministic
+    verdict: block
+    sourceRule: TASKS.md#block-remaining-dangerous-commands
+    agents: ["claude-code", "codex"]
+    defaultEnabled: false
+
   - id: no-binary-screenshots
-    description: Block git add of PNG/JPG/GIF outside __storyshots__/favicon/fixtures paths
+    description: Block git add of PNG/JPG/GIF outside __storyshots__/__screenshots__/snapshots/favicon/fixtures paths
     event: PreToolUse
     matcher: Bash
     script: checks/no-binary-screenshots.sh
@@ -227,7 +298,7 @@ hooks:
     defaultEnabled: false
 
   - id: selectors-pure
-    description: Block Write/Edit to selector files that add Date.now/fetch/Math.random/network calls
+    description: Block Write/Edit to selector files that add Date.now/new Date()/performance.now/fetch()/Math.random/network calls
     event: PreToolUse
     matcher: Write|Edit
     script: checks/selectors-pure.sh
@@ -238,7 +309,7 @@ hooks:
     defaultEnabled: false  # owner workflow; opt in via the overlay `enabled:`
 
   - id: verify-before-completion
-    description: Block Stop event when turn edited code files but never ran verify commands
+    description: Block Stop event when turn edited code files in a git work tree but never ran verify commands
     event: Stop
     script: checks/verify-before-completion.sh
     tier: deterministic
@@ -247,7 +318,7 @@ hooks:
     agents: ["claude-code"]
 
   - id: a-pr-is-not-ready
-    description: Block Stop after gh pr create/ready/merge if PR has failing CI or is behind main
+    description: Block Stop after gh pr create/ready/merge/edit if PR has failing CI or is behind main
     event: Stop
     script: checks/a-pr-is-not-ready.sh
     tier: deterministic
@@ -255,8 +326,18 @@ hooks:
     sourceRule: shared-rules.md:645 "A PR Is Not Ready Until It's Rebased and Green (IRON LAW)"
     agents: ["claude-code"]
 
+  - id: pr-merge-preflight
+    description: Check the exact pull request head before an explicit Bash merge
+    event: PreToolUse
+    matcher: Bash
+    script: checks/pr-merge-preflight.sh
+    tier: deterministic
+    verdict: block
+    agents: ["claude-code"]
+    defaultEnabled: false
+
   - id: manual-test-steps-start-at-app-url
-    description: Block gh pr create when body has test-plan section but no app URL
+    description: Require an app URL in the first PR test-plan instruction
     event: PreToolUse
     matcher: Bash
     script: checks/manual-test-steps-start-at-app-url.sh
@@ -274,6 +355,72 @@ hooks:
     tier: deterministic
     verdict: warn
     sourceRule: shared-rules.md:1063 "Pending Internal Work Must Be Tracked (IRON LAW)"
+    agents: ["claude-code"]
+
+  - id: owner-text-warnings-stop
+    description: Warn when a final reply gives an issue, PR, or task number without its title
+    event: Stop
+    script: checks/owner-text-warnings.sh
+    tier: deterministic
+    verdict: warn
+    bypassEnvVar: HOOK_BYPASS_OWNER_TEXT_WARNINGS
+    sourceRule: 'Owner rules "IDs with names" (#1391 Warn on bare IDs and unnamed state scope)'
+    agents: ["claude-code"]
+    defaultEnabled: false
+
+  - id: owner-text-warnings
+    description: Warn when an edit adds an unnamed state scope or another runtime-wide registry owner
+    event: PostToolUse
+    matcher: Write|Edit
+    script: checks/owner-text-warnings.sh
+    tier: deterministic
+    verdict: warn
+    bypassEnvVar: HOOK_BYPASS_OWNER_TEXT_WARNINGS
+    sourceRule: 'Owner rules "Name the lifecycle scope of mutable state" (docs/hook-protocol.md)'
+    agents: ["claude-code"]
+    defaultEnabled: false
+
+  - id: tasks-md-lint-on-edit
+    description: Check a root TASKS.md after an edit and prompt the agent to fix invalid fields
+    event: PostToolUse
+    matcher: Write|Edit
+    script: checks/tasks-md-lint-on-edit.sh
+    tier: deterministic
+    verdict: block
+    sourceRule: shared-rules.md "Task queues"
+    agents: ["claude-code"]
+
+  - id: tasks-md-backend-guard
+    description: Block Write/Edit to TASKS.md in a repo whose declared task backend is github-issues or jira
+    event: PreToolUse
+    matcher: Write|Edit
+    script: checks/tasks-md-backend-guard.sh
+    tier: deterministic
+    verdict: block
+    bypassEnvVar: HOOK_BYPASS_TASKS_MD_BACKEND_GUARD
+    sourceRule: shared-rules.md "Task queues" (one task source per repo)
+    agents: ["claude-code"]
+
+  - id: generated-targets
+    description: Block Write/Edit to files agentbrew sync generates (rules files, generated hook entries) and name the source file
+    event: PreToolUse
+    matcher: Write|Edit
+    script: checks/generated-targets.sh
+    tier: deterministic
+    verdict: block
+    bypassEnvVar: HOOK_BYPASS_GENERATED_TARGETS
+    sourceRule: shared-rules.md "Edit the source, never the installed mirror"
+    agents: ["claude-code"]
+
+  - id: doc-hygiene
+    description: Warn after a markdown edit that adds a broken relative link, or a PR number, branch name or Status heading to a skill, rule or AGENTS.md
+    event: PostToolUse
+    matcher: Write|Edit
+    script: checks/doc-hygiene.sh
+    tier: deterministic
+    verdict: warn
+    bypassEnvVar: HOOK_BYPASS_DOC_HYGIENE
+    sourceRule: shared-rules.md "Timeless committed content (IRON LAW)"
     agents: ["claude-code"]
 
   - id: tests-adapt-to-production
@@ -428,6 +575,16 @@ hooks:
     agents: ["claude-code"]
     defaultEnabled: false
 
+  - id: git-script-guard
+    description: Put the managed Git argument guard first in the Claude Code Bash session
+    event: SessionStart
+    script: checks/git-script-guard.sh
+    tier: deterministic
+    verdict: allow
+    sourceRule: 'shared-rules.md#git-and-delivery'
+    agents: ["claude-code"]
+    defaultEnabled: false
+
   # ── Goal setting (UserPromptSubmit — loads run-goal on /goal) ───────────
 
   - id: goal-set-loads-run-goal
@@ -464,13 +621,33 @@ hooks:
     agents: ["claude-code"]
 
   - id: goal-retro-before-stop
-    description: After a /goal contract is saved, hold Stop until the retro file lists every skill used with its commit, PR, or task
+    description: After a /goal contract is saved, hold Stop until the retro file lists every skill used with its commit, PR, task, weekly batch entry, or (met goal) no edit
     event: Stop
     script: checks/goal-retro-before-stop.sh
     tier: deterministic
     verdict: block
     bypassEnvVar: HOOK_BYPASS_GOAL_RETRO_BEFORE_STOP
     sourceRule: 'skill-plugins/workflow/run-goal/SKILL.md Phase 6 (live retros skipped run-goal 1 of 2 times)'
+    agents: ["claude-code"]
+
+  - id: goal-wait-needs-background
+    description: During an active /goal, block a Stop whose last reply waits on CI while no background task runs, and point to one bounded background sleep (two blocks per wait)
+    event: Stop
+    script: checks/goal-wait-needs-background.sh
+    tier: deterministic
+    verdict: block
+    bypassEnvVar: HOOK_BYPASS_GOAL_WAIT_NEEDS_BACKGROUND
+    sourceRule: 'skill-plugins/workflow/run-goal/references/external-waits.md "Host forbids polling" (a live goal answered about 30 native Stop re-fires in chat while CI was queued, 2026-12-02)'
+    agents: ["claude-code"]
+
+  - id: goal-judges-before-stop
+    description: Success-gated - during an active /goal, hold Stop unless the retro says plainly it is not met or each contract judge has one subagent verdict for the current state token in the latest round, each 8/10 or more (with 3 or more judges one may sit RUN_GOAL_JUDGE_SLACK under, the 8, 8, 7 bar), from RUN_GOAL_JUDGE_MODELS (2) or more model families and none on the runner's own, then one overseer per state whose rulings (at most 2 points from each judge) set the effective scores, and each cached judge logs this session
+    event: Stop
+    script: checks/goal-judges-before-stop.sh
+    tier: deterministic
+    verdict: block
+    bypassEnvVar: HOOK_BYPASS_GOAL_JUDGES_BEFORE_STOP
+    sourceRule: 'skill-plugins/workflow/run-goal/references/goal-judges.md (owner request 2026-11-22: a goal succeeds only with a 3-judge consensus of 8/10 or more)'
     agents: ["claude-code"]
 
   - id: memory-sync-projects-session-end
@@ -482,6 +659,7 @@ hooks:
     bypassEnvVar: HOOK_BYPASS_MEMORY_SYNC_PROJECTS
     sourceRule: 'docs/user-stories/29-shared-memory-packs.md project-memory ingestion invariant'
     agents: ["claude-code"]
+    isolate: true  # starts itself again with "$0", so it needs its own process
 
   # ── Agent perf log (per-step timing; read with ~/.config/agentbrew/scripts/agent-perf.mjs) ──
   # One script, five events. Each ID deploys its own copy of checks/perf-record.sh.
@@ -551,6 +729,16 @@ hooks:
     sourceRule: 'issue #442 "daily update nudge"; dotfiles bin/dotfiles-updates-landed (#311)'
     agents: ["claude-code"]
 
+  - id: session-entry-context
+    description: List project documents and remind the agent to recall shared memory at session start
+    event: SessionStart
+    script: checks/session-entry-context.sh
+    tier: deterministic
+    verdict: allow
+    sourceRule: shared-rules.md "Session entry"
+    agents: ["claude-code", "codex"]
+    isolate: true
+
   - id: perf-brief
     description: At session start, give the agent the 7-day agent time brief for the project (silent without data)
     event: SessionStart
@@ -571,6 +759,61 @@ hooks:
     sourceRule: 'docs/agent-perf.md "Hooks that use the log"'
     agents: ["claude-code"]
     defaultEnabled: false  # owner workflow; opt in via the overlay `enabled:`
+
+  - id: always-on-watch-stop
+    description: Remind an enrolled watcher session once if it has no live watch before stop
+    event: Stop
+    script: checks/always-on-watch-stop.sh
+    tier: deterministic
+    verdict: block
+    bypassEnvVar: ALWAYS_ON_STOP_GUARD
+    sourceRule: 'docs/hook-protocol.md "Check for a live watch before stop"'
+    agents: ["claude-code"]
+    defaultEnabled: false  # owner workflow; opt in via the overlay `enabled:`
+
+  - id: closeout-before-stop
+    description: Remind the agent once per session about each missing closeout step
+    event: Stop
+    script: checks/closeout-before-stop.sh
+    tier: deterministic
+    verdict: block
+    bypassEnvVar: HOOK_BYPASS_CLOSEOUT_BEFORE_STOP
+    sourceRule: 'docs/hook-protocol.md "Check closeout before Stop"'
+    agents: ["claude-code"]
+    defaultEnabled: false
+
+  - id: retry-failed-before-stop
+    description: Remind the agent once to check unresolved tool failures and repeat only authorized actions that are safe to repeat
+    event: Stop
+    script: checks/retry-failed-before-stop.sh
+    tier: deterministic
+    verdict: block
+    bypassEnvVar: HOOK_BYPASS_RETRY_FAILED_BEFORE_STOP
+    sourceRule: 'docs/hook-protocol.md "Retry failed calls before stop"'
+    agents: ["claude-code"]
+    defaultEnabled: false  # owner workflow; opt in via the overlay `enabled:`
+
+  - id: owner-review-pr-needs-ask
+    description: Hold Stop until each PR this session marked for the owner's review was put to the owner (AskUserQuestion naming it, or the final Needed-from-you line), and until a final "ready for review" report comes with a one-tap merge-approval ask
+    event: Stop
+    script: checks/owner-review-pr-needs-ask.sh
+    tier: deterministic
+    verdict: block
+    bypassEnvVar: HOOK_BYPASS_OWNER_REVIEW_PR_NEEDS_ASK
+    sourceRule: 'docs/hook-protocol.md "Ask the owner about owner-review PRs" (15 owner-review drafts waited unasked)'
+    agents: ["claude-code"]
+
+  - id: review-ask-reminder
+    description: Remind, never block, after a plain `gh pr edit <n> --add-reviewer <login>` call to check the request and draft the chat review ask (no message is sent)
+    event: PostToolUse
+    matcher: Bash
+    script: checks/review-ask-reminder.sh
+    tier: deterministic
+    verdict: warn
+    bypassEnvVar: HOOK_BYPASS_REVIEW_ASK_REMINDER
+    sourceRule: 'docs/shared-rules.md "PR review recipients" (#822: reviewer requests alone are easy to miss)'
+    agents: ["claude-code"]
+    defaultEnabled: false  # opt in via the overlay `enabled:`
 
   - id: poll-loop-hint
     description: Hint, never block, when a Bash call polls with an until/while loop that sleeps; name background runs and blocking waits instead

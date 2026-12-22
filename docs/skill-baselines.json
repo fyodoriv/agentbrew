@@ -1,7 +1,7 @@
 {
   "agentbrew-add-catalog-source": {
-    "tokens": 1533,
-    "lines": 168
+    "tokens": 1733,
+    "lines": 182
   },
   "agentbrew-add-command": {
     "tokens": 710,
@@ -98,10 +98,6 @@
   "grind": {
     "tokens": 2950,
     "lines": 228
-  },
-  "grind-report": {
-    "tokens": 1604,
-    "lines": 189
   },
   "handoff": {
     "tokens": 252,

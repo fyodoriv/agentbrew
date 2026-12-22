@@ -71,7 +71,7 @@ COUNTS=$(printf '%s' "$CONTENT" | awk '
   END {
     nonblank = total - blank
     if (nonblank < 1) nonblank = 1
-    print nonblank, comments, code
+    print nonblank, comments + 0, code + 0
   }
 ')
 

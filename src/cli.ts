@@ -136,15 +136,15 @@ function configureProgramRoot(program: Command): void {
     })
     .hook("preSubcommand", (_thisCommand, subcommand) => {
       const isJson = process.argv.includes("--json");
+      const subcommandName = subcommand.name();
       const childToken = _thisCommand.args[1];
-      const nestedCommand =
-        subcommand.name() === "env"
-          ? subcommand.commands.find(
-              (command) => command.name() === childToken || command.aliases().includes(childToken),
-            )
-          : undefined;
-      if (!isJson && subcommand.name() !== "sync") {
-        printMotd(subcommand.name(), nestedCommand?.name() === "sanitize" ? console.error : console.log);
+      const nestedCommand = subcommand.commands.find(
+        (command) => command.name() === childToken || command.aliases().includes(childToken),
+      );
+      const route = `${subcommandName} ${nestedCommand?.name() ?? ""}`;
+      const dataOnStdout = route === "env sanitize" || route === "plugin migrate";
+      if (!isJson && subcommandName !== "sync") {
+        printMotd(subcommandName, dataOnStdout ? console.error : console.log);
       }
     })
     .configureHelp({
@@ -298,7 +298,7 @@ async function runPreparedSync(options: SyncCommandOptions, agentfileBaseDir?: s
   }
 
   const syncModules = options.only === undefined ? undefined : modules.map(({ name }) => name);
-  if (!options.dryRun) await emitNativePluginOutput(syncModules);
+  if (!options.dryRun && !(await emitNativePluginOutput(syncModules))) return false;
   await handleSyncFirstRun(options);
 
   const installAgentfileItems = shouldInstallAgentfileItems(options.only);
@@ -340,7 +340,7 @@ async function handleSyncWorkspaces(
 async function handleSyncEarlyExits(options: SyncCommandOptions): Promise<"deployed" | "stopped" | undefined> {
   if (options.rollback) {
     const { rollbackAgentConfigs } = await import("./ops.js");
-    await rollbackAgentConfigs();
+    if (!(await rollbackAgentConfigs())) process.exitCode = 1;
     return "stopped";
   }
   if (options.pull) {
@@ -352,6 +352,8 @@ async function handleSyncEarlyExits(options: SyncCommandOptions): Promise<"deplo
     // Agentfile newly requests.
     await installAgentfileItemsBeforePull(applied, options);
     await update({
+      // The apply step owns pruning for this pull, including workspace and explicit policies.
+      pruneGlobalAgentfileSkills: false,
       dryRun: options.dryRun ?? false,
       ...(options.only ? { only: options.only } : {}),
       ...(applied?.skillsToInstall.length ? { requestedSkills: applied.skillsToInstall } : {}),
@@ -408,17 +410,23 @@ async function refuseSyncOnLockDrift(): Promise<boolean> {
 }
 
 /** Publish the native marketplace when needed. Keep redaction current for every live sync. */
-async function emitNativePluginOutput(syncModules?: readonly string[]): Promise<void> {
+async function emitNativePluginOutput(syncModules?: readonly string[]): Promise<boolean> {
   try {
-    if (!syncModules || syncModules.some((name) => name === "hooks" || name === "mcp" || name === "rules")) {
-      const { emitClaudeNative } = await import("./plugins/claude-native.js");
-      emitClaudeNative();
-    }
     const { writeRedactPatterns } = await import("./plugins/leak-audit.js");
-    writeRedactPatterns();
+    const modules = syncModules?.filter((name) => name === "hooks" || name === "mcp" || name === "rules");
+    if (modules?.length === 0) {
+      writeRedactPatterns();
+    } else {
+      const { emitClaudeNative } = await import("./plugins/claude-native.js");
+      emitClaudeNative(
+        modules ? { modules, prepare: writeRedactPatterns } : { certifyFullOutput: true, prepare: writeRedactPatterns },
+      );
+    }
+    return true;
   } catch (e) {
     console.error(`✗ Native Claude Code plugin output failed: ${e instanceof Error ? e.message : String(e)}`);
     process.exitCode = 1;
+    return false;
   }
 }
 
@@ -463,7 +471,7 @@ function registerSyncCommand(program: Command): void {
     .description(
       "Detect agents (first run) + install recommended catalog items + deploy MCP, rules, commands, skills to every agent (repairs drift)",
     )
-    .option("--dry-run", "Preview changes without applying")
+    .addOption(new Option("--dry-run", "Preview changes without applying").conflicts("rollback"))
     .option("--no-prune", "Keep stale items in agent configs (default: prune)")
     .option(
       "--no-recommended",

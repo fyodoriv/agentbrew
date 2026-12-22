@@ -1,11 +1,14 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
+import { parse } from "@iarna/toml";
 import semver from "semver";
 import { sync as writeFileSync } from "write-file-atomic";
 import { type CatalogMcpServer, loadCatalog } from "../catalog/types.js";
 import { logSkipped } from "../core/logger.js";
 import { AGENT_DEFINITIONS, type AgentConfig } from "../types.js";
 import { expandHome } from "../utils.js";
-import { readGooseYaml, readMcpJson, readToml, writeGooseYaml, writeMcpJson } from "./mcp.js";
+import { readGooseYaml, readMcpJsonStrict, reportMcpConfigReadFailure, writeGooseYaml, writeMcpJson } from "./mcp.js";
+
+import { editTomlServers } from "./toml-server-edits.js";
 
 /** `pkg@1.2.3` or `@scope/pkg@1.2.3-rc.1`: an npm package pinned to an exact version. */
 const EXACT_VERSION_ARG = /^((?:@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*)@\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/i;
@@ -28,12 +31,13 @@ export interface CatalogPinFileResult {
 export interface CatalogPinSweepOptions {
   dryRun?: boolean;
   detected?: AgentConfig[];
+  extraTomlConfigs?: readonly { path: string; agentName: string; serverNames: ReadonlySet<string> }[];
 }
 
 interface CatalogPin {
   serverName: string;
   command: string;
-  args: string[];
+  packageArg: string;
   packageName: string;
   /** The exact version the catalog pins, for example 0.10.2. */
   version: string;
@@ -43,7 +47,7 @@ interface CatalogPinSlice {
   basePath: string;
   pin: CatalogPin;
   from: string;
-  replaceArgs(args: string[]): void;
+  apply(): void;
 }
 
 interface CatalogCommandShape {
@@ -95,7 +99,7 @@ export function pinsFromCatalog(servers: CatalogMcpServer[]): CatalogPin[] {
           {
             serverName: server.name,
             command: server.command,
-            args: server.args,
+            packageArg: pinned[0],
             packageName: pinned[1],
             version: pinned[0].slice(pinned[1].length + 1),
           },
@@ -134,38 +138,32 @@ function getCommandShape(entry: Record<string, unknown>): CatalogCommandShape | 
   return undefined;
 }
 
-function shapeNeedsPin(shape: CatalogCommandShape, pin: CatalogPin): boolean {
-  return shape.command === pin.command && shape.args.some((arg) => argNeedsPin(arg, pin));
-}
-
-function matchingPin(
-  serverName: string,
-  entry: unknown,
-  pins: CatalogPin[],
-): { pin: CatalogPin; shape: CatalogCommandShape } | undefined {
+function pinSlice(name: string, entry: unknown, basePath: string, pins: CatalogPin[]): CatalogPinSlice | undefined {
   if (!isRecord(entry)) return undefined;
   const shape = getCommandShape(entry);
   if (!shape) return undefined;
-  const pin = pins.find(
-    (candidate) =>
-      (serverName === candidate.serverName || shapeNeedsPin(shape, candidate)) && shapeNeedsPin(shape, candidate),
-  );
-  return pin ? { pin, shape } : undefined;
+  const index = shape.args.findIndex((arg) => arg !== "-y" && arg !== "--yes");
+  const from = shape.args[index];
+  if (!from) return undefined;
+  const pin = pins.find((candidate) => candidate.command === shape.command && argNeedsPin(from, candidate));
+  if (!pin) return undefined;
+  return {
+    basePath: `${basePath}.${name}`,
+    pin,
+    from,
+    apply: () => {
+      const args = [...shape.args];
+      args[index] = pin.packageArg;
+      shape.replaceArgs(args);
+    },
+  };
 }
 
 function collectServerSlices(servers: unknown, basePath: string, pins: CatalogPin[], slices: CatalogPinSlice[]): void {
   if (!isRecord(servers)) return;
-  for (const [serverName, entry] of Object.entries(servers)) {
-    if (!isRecord(entry)) continue;
-    const match = matchingPin(serverName, entry, pins);
-    const from = match?.shape.args.find((arg) => argNeedsPin(arg, match.pin));
-    if (match && from !== undefined)
-      slices.push({
-        basePath: `${basePath}.${serverName}`,
-        pin: match.pin,
-        from,
-        replaceArgs: match.shape.replaceArgs,
-      });
+  for (const [name, entry] of Object.entries(servers)) {
+    const slice = pinSlice(name, entry, basePath, pins);
+    if (slice) slices.push(slice);
   }
 }
 
@@ -214,19 +212,19 @@ function sweepOneObjectConfigForCatalogPins<T extends Record<string, unknown>>(
   try {
     config = handler.read(path);
   } catch (e) {
-    logSkipped(`${handler.logTag}/read`, e);
+    reportMcpConfigReadFailure(`${handler.logTag}/read`, e);
     return { fixedCount: 0, findings: [] };
   }
   const slices = collectCatalogPinSlices(config, mcpKey, pins);
   const findings = slices.map((slice) => ({
     path: slice.basePath,
     from: slice.from,
-    to: slice.pin.args.at(-1) ?? slice.pin.packageName,
+    to: slice.pin.packageArg,
   }));
   if (findings.length === 0 || dryRun) return { fixedCount: 0, findings };
 
   for (const slice of slices) {
-    slice.replaceArgs([...slice.pin.args]);
+    slice.apply();
   }
   try {
     handler.write(path, config);
@@ -238,7 +236,7 @@ function sweepOneObjectConfigForCatalogPins<T extends Record<string, unknown>>(
 }
 
 const JSON_HANDLER: CatalogPinFormatHandler<Record<string, unknown>> = {
-  read: (path) => ({ ...readMcpJson(path) }),
+  read: readMcpJsonStrict,
   write: writeMcpJson,
   logTag: "mcp/catalog-pin-sweep/json",
 };
@@ -253,52 +251,35 @@ export function sweepOneTomlConfigForCatalogPins(
   path: string,
   mcpKey: string,
   dryRun: boolean,
+  serverNames?: ReadonlySet<string>,
 ): { fixedCount: number; findings: CatalogPinFinding[] } {
   if (!existsSync(path)) return { fixedCount: 0, findings: [] };
   const pins = getCatalogPins();
-  const pin = pins.find((entry) => entry.serverName === "tasks-mcp");
-  if (!pin) return { fixedCount: 0, findings: [] };
-  const parsed = readToml(path);
-  const slices = collectCatalogPinSlices(parsed, mcpKey, [pin]);
-  const findings = slices.map((slice) => ({
-    path: slice.basePath,
-    from: slice.from,
-    to: slice.pin.args.at(-1) ?? slice.pin.packageName,
-  }));
-  if (findings.length === 0 || dryRun) return { fixedCount: 0, findings };
+  const findings: CatalogPinFinding[] = [];
   try {
     const before = readFileSync(path, "utf-8");
-    const after = replaceTomlServerArg(before, mcpKey, pin);
-    if (after === before) return { fixedCount: 0, findings };
-    writeFileSync(path, after, "utf-8");
-    return { fixedCount: findings.length, findings };
+    const servers = parse(before)[mcpKey];
+    if (!isRecord(servers)) return { fixedCount: 0, findings };
+    const changes = new Map<string, Record<string, unknown>>();
+    for (const [name, entry] of Object.entries(servers)) {
+      if (!isRecord(entry) || (serverNames && !serverNames.has(name))) continue;
+      const slice = pinSlice(name, entry, mcpKey, pins);
+      if (!slice) continue;
+      findings.push({ path: slice.basePath, from: slice.from, to: slice.pin.packageArg });
+      slice.apply();
+      changes.set(name, entry);
+    }
+    if (dryRun || !changes.size) return { fixedCount: 0, findings };
+    writeFileSync(path, editTomlServers(before, mcpKey, changes), "utf-8");
+    return { fixedCount: changes.size, findings };
   } catch (e) {
-    logSkipped("mcp/catalog-pin-sweep/toml/write", e);
+    logSkipped("mcp/catalog-pin-sweep/toml", e);
     return { fixedCount: 0, findings };
   }
 }
 
-function replaceTomlServerArg(content: string, mcpKey: string, pin: CatalogPin): string {
-  const blockPattern = new RegExp(
-    `(^\\[${escapeRegExp(mcpKey)}\\.(?:"${escapeRegExp(pin.serverName)}"|${escapeRegExp(pin.serverName)})\\]\\s*$)([\\s\\S]*?)(?=^\\[|(?![\\s\\S]))`,
-    "m",
-  );
-  return content.replace(blockPattern, (_match, header: string, body: string) => {
-    if (!new RegExp(`^command\\s*=\\s*"${escapeRegExp(pin.command)}"\\s*$`, "m").test(body)) return `${header}${body}`;
-    const nextBody = body.replace(
-      new RegExp(`"(${escapeRegExp(pin.packageName)}(?:@[^"]*)?)"`, "g"),
-      (quoted: string, arg: string) => (argNeedsPin(arg, pin) ? `"${pin.args.at(-1) ?? pin.packageName}"` : quoted),
-    );
-    return `${header}${nextBody}`;
-  });
-}
-
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
 export function sweepCatalogPins(options: CatalogPinSweepOptions = {}): CatalogPinFileResult[] {
-  const { dryRun = false, detected } = options;
+  const { dryRun = false, detected, extraTomlConfigs = [] } = options;
   const detectedNames = detected
     ? new Set(detected.filter((agent) => agent.detected).map((agent) => agent.name))
     : undefined;
@@ -313,6 +294,19 @@ export function sweepCatalogPins(options: CatalogPinSweepOptions = {}): CatalogP
     const { fixedCount, findings } = sweepFn(path, mcpKey, dryRun);
     if (findings.length === 0) continue;
     results.push({ path, agentName: agent.name, fixedCount, findings });
+  }
+  return results.concat(sweepExtraTomlConfigs(extraTomlConfigs, dryRun));
+}
+
+function sweepExtraTomlConfigs(
+  targets: NonNullable<CatalogPinSweepOptions["extraTomlConfigs"]>,
+  dryRun: boolean,
+): CatalogPinFileResult[] {
+  const results: CatalogPinFileResult[] = [];
+  for (const { path, agentName, serverNames } of targets) {
+    if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) continue;
+    const { fixedCount, findings } = sweepOneTomlConfigForCatalogPins(path, "mcp_servers", dryRun, serverNames);
+    if (findings.length > 0) results.push({ path, agentName, fixedCount, findings });
   }
   return results;
 }

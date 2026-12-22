@@ -57,17 +57,23 @@ export function reconcileLocalSkillLinks(
   manifest: Manifest,
   desired: ReadonlyMap<string, string>,
   declared: ReadonlySet<string>,
-  options: { dryRun: boolean; prune: boolean; activeDirectories: ReadonlySet<string> },
+  options: {
+    dryRun: boolean;
+    prune: boolean;
+    activeDirectories: ReadonlySet<string>;
+    preservePaths?: ReadonlySet<string>;
+  },
 ): Set<string> {
   const receipts = { ...manifest.localSkillLinks };
   const conflicts = new Set(
     (manifest.localSkillConflicts ?? []).filter((dest) => lstatSync(dest, { throwIfNoEntry: false })),
   );
-  const protectedPaths = new Set(conflicts);
+  const protectedPaths = new Set([...(options.preservePaths ?? []), ...conflicts]);
   for (const [dest, source] of Object.entries(receipts)) {
+    if (options.preservePaths?.has(dest)) continue;
     const result = reconcileReceipt(dest, source, { desired, declared, ...options });
     if (result === "owner") conflicts.add(dest);
-    if (result === "owner" || result === "defer") protectedPaths.add(dest);
+    if (result !== "remove") protectedPaths.add(dest);
     if (result !== "keep" && result !== "defer") delete receipts[dest];
   }
   // Opting into a source never adopts an existing owner's destination.

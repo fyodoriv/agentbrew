@@ -1,0 +1,5 @@
+id	upstream_repo	feature_regex	path_regex	declined_rule	declined_decision
+X07	dyoshikawa/rulesync	--strict|strict (mode|flag|option|output|staging)|fail.*(skipped|unsupported) target	^src/	-	-
+X08	jdx/mise	watch_?paths	^src/	https://github.com/jdx/mise/blob/b61ad3d60e26101932e6a1968fd49e5d70147ddf/CONTRIBUTING.md#L3-L4	D12
+X14	topgrade-rs/topgrade	(mas|app store).*(exclu|skip|ignor)|(exclu|skip|ignor).*(mas|app store)	^src/	https://github.com/topgrade-rs/topgrade/blob/8f08ff608d141f233fe675b047a3a128443ca554/CONTRIBUTING.md#L10-L20	D12
+X26	doobidoo/mcp-memory-service	install_macos_service|service_utils|macOS installer	^(scripts|src)/	-	-

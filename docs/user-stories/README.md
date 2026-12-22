@@ -4,9 +4,11 @@ AgentBrew syncs skills, MCP servers, rules, commands, and instructions across ev
 
 **Data safety guarantee:** AgentBrew never destroys data it didn't create. Your manual edits to agent config files — custom MCP servers, personal rules, edited commands — are preserved across every sync, update, and auto-repair cycle.
 
-**Lifecycle status.** Each user story below is one of three states: shipped-and-staying, shipped-being-removed (⚠ marked inline), or planned. The full lifecycle map lives in [`docs/VISION.md` § "What We're Building — Status"](../VISION.md#what-were-building--status); the queue of in-flight work is in [`TASKS.md`](../../TASKS.md). See [`VISION.md`](../VISION.md) for project direction.
+**Lifecycle status.** Each user story below is one of three states: shipped-and-staying, shipped-being-removed (⚠ marked inline), or planned. The full lifecycle map lives in [`docs/VISION.md` § "What We're Building — Status"](../VISION.md#what-were-building--status); the queue of in-flight work is in [GitHub issues](https://github.com/fyodoriv/agentbrew/issues?q=is%3Aissue+is%3Aopen+label%3Atasks.md). See [`VISION.md`](../VISION.md) for project direction.
 
 Each story names its outcome metric (`**Metric**:`, a row in [`metrics.md`](../metrics.md)) and the real end-to-end scenarios that prove it (`**E2E**:`, mapped in [`real-e2e/SCENARIO_MAP.md`](../../real-e2e/SCENARIO_MAP.md)). `src/docs/scenario-map.test.ts` fails when they drift.
+
+The [ranked feature guide](../feature-guide.md) helps you choose which flows to use.
 
 ## Flows
 
@@ -54,8 +56,8 @@ host API. A missing dependency must fail readiness or name the blocked step.
 When shared memory is configured, agent workflows use its bootstrap, ranked
 recall and session learning on both hosts. Local app records and private
 provider credentials stay with their existing owner. Missing shared memory
-must be reported with its failed tool; block context-dependent work until recall
-is repaired. Do not silently disable configured memory. Deterministic
+must be reported with its failed tool. Retry a timed-out read once, then continue
+from current source documents. Do not silently disable configured memory. Deterministic
 CLI actions still work without a model; tests use synthetic memory fixtures.
 Recall new saved findings before claiming persistence;
 an acknowledgment or counter is not proof. Keep deduplication enabled.

@@ -1,0 +1,267 @@
+import { spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { beforeEach, expect, it } from "vitest";
+
+const script = join(import.meta.dirname, "../../revamp/pr-review.mjs");
+const repo = "fyodoriv/agentbrew";
+const head = "a".repeat(40);
+let dir: string;
+
+const review = (id: string, over: { head?: string; author?: string; verdict?: string } = {}) => ({
+  author: { login: over.author ?? "fyodoriv" },
+  body: `PR-REVIEW v1\nHead: ${over.head ?? head}\nReviewer: model, fresh context\nReview id: ${id}\nVerdict: ${over.verdict ?? "approve"}\nRisk: normal\n\nNo findings.`,
+});
+
+function answer(over: Record<string, unknown> = {}, file = "pr") {
+  writeFileSync(
+    join(dir, file),
+    JSON.stringify({
+      number: 42,
+      title: "fix: thing",
+      author: { login: "fyodoriv", is_bot: false },
+      headRefOid: head,
+      headRefName: "fix/thing",
+      closingIssuesReferences: [{ number: 7, url: `https://github.com/${repo}/issues/7` }],
+      comments: [review("one")],
+      files: [{ path: "src/status.ts" }],
+      changedFiles: 1,
+      statusCheckRollup: [{ conclusion: "SUCCESS" }],
+      ...over,
+    }),
+  );
+}
+
+function run(args: string[], input?: string) {
+  return spawnSync(process.execPath, [script, ...args], {
+    encoding: "utf8",
+    input,
+    env: { PATH: `${dir}:/usr/bin:/bin`, HOME: dir, OSS_READINESS_INTERNAL_PATTERN: "made-up-private-name" },
+  });
+}
+
+const ready = () => run(["ready", repo, "42"]);
+const risky = { files: [{ path: "hooks/checks/x.sh" }] };
+
+beforeEach(() => {
+  dir = mkdtempSync(join(homedir(), "review-fixture-"));
+  // `pr view` answers from "pr". When "moved" exists, the second read answers from it.
+  // `api` prints "apifiles": the old and new paths of the REST file list.
+  writeFileSync(
+    join(dir, "gh"),
+    `#!/bin/sh
+cd "$(dirname "$0")"
+case "$1 $2" in
+'pr view') if [ -e moved ] && [ -e seen ]; then cat moved; else cat pr; fi; : >seen ;;
+'api --paginate') [ ! -e apifail ] || { echo 'API rate limit exceeded' >&2; exit 1; }; echo "$*" >>calls; cat apifiles 2>/dev/null || : ;;
+'pr comment') cat >comment; echo 'https://github.com/${repo}/pull/42#issuecomment-1' ;;
+*) exit 1 ;;
+esac
+`,
+  );
+  chmodSync(join(dir, "gh"), 0o755);
+  answer();
+});
+
+it("prints the merge head for a normal PR with one review", () => {
+  expect(ready()).toMatchObject({ status: 0, stdout: `${head}\n` });
+});
+
+it.each([
+  ["a review of an old head", { comments: [review("one", { head: "b".repeat(40) })] }, "no review of the merged head"],
+  ["a review by a stranger", { comments: [review("one", { author: "stranger" })] }, "no review of the merged head"],
+  ["a review that asks for changes", { comments: [review("one", { verdict: "changes" })] }, "does not approve"],
+  ["no issue", { closingIssuesReferences: [] }, "closes no issue"],
+  [
+    "an issue in another repo",
+    { closingIssuesReferences: [{ url: "https://github.com/x/y/issues/7" }] },
+    "closes no issue",
+  ],
+  ["a red check", { statusCheckRollup: [{ conclusion: "FAILURE" }] }, "a check did not pass"],
+  ["a pending check", { statusCheckRollup: [{ conclusion: "", status: "IN_PROGRESS" }] }, "a check did not pass"],
+  ["only skipped checks", { statusCheckRollup: [{ conclusion: "SKIPPED" }] }, "no check succeeded"],
+  ["a risky PR with one review", risky, "needs two reviews"],
+  ["two comments with the same id", { ...risky, comments: [review("one"), review("one")] }, "needs two reviews"],
+  ["a changed-file list cut short", { changedFiles: 101 }, "needs two reviews"],
+])("is not ready with %s", (_name, over, missing) => {
+  answer(over);
+  const result = ready();
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain(missing);
+});
+
+it("accepts a risky PR with two review ids, one from the bot account", () => {
+  answer({ ...risky, comments: [review("one"), review("two", { author: "github-actions" })] });
+  expect(ready().status).toBe(0);
+});
+
+it("lets a review id that asked for changes approve the same head later", () => {
+  answer({ comments: [review("one", { verdict: "changes" }), review("one")] });
+  expect(ready().status).toBe(0);
+});
+
+it("asks no written task of a merge train, and counts no bot PR", () => {
+  const train = {
+    title: "chore: merge train 2026-12-22-a",
+    headRefName: "train/2026-12-22-a",
+    isCrossRepository: false,
+  };
+  answer({ ...train, closingIssuesReferences: [] });
+  expect(ready().status).toBe(0);
+  answer({ author: { is_bot: true }, closingIssuesReferences: [], comments: [] });
+  expect(ready().status).toBe(0);
+  const list = JSON.stringify([JSON.parse(readFileSync(join(dir, "pr"), "utf8"))]);
+  expect(JSON.parse(run(["check", repo], list).stdout)).toMatchObject([{ number: 42, bot: true }]);
+});
+
+it.each([
+  "hooks/dispatch.sh",
+  "Hooks/dispatch.sh",
+  "src/core/secret-detector.ts",
+  "src/memory/backup.ts",
+  "src/clean.ts",
+  "src/source-skill-prune.ts",
+  "scripts/prune-merged-worktrees.sh",
+  "revamp/pr-review.mjs",
+])("needs two reviews for %s", (path) => {
+  answer({ files: [{ path }] });
+  expect(ready().stderr).toContain("needs two reviews");
+});
+
+it("needs two reviews for a file renamed out of a risky path", () => {
+  writeFileSync(join(dir, "apifiles"), "src/dispatch.sh\nhooks/dispatch.sh\n");
+  answer({ files: [{ path: "src/dispatch.sh" }] });
+  expect(ready().stderr).toContain("needs two reviews");
+  expect(readFileSync(join(dir, "calls"), "utf8")).toContain(`repos/${repo}/pulls/42/files`);
+});
+
+it("reads no REST file list when two reviews already approve", () => {
+  answer({ comments: [review("one"), review("two")] });
+  expect(ready().status).toBe(0);
+  expect(existsSync(join(dir, "calls"))).toBe(false);
+});
+
+it("keeps the rows of a repo spelled in another case", () => {
+  answer({ files: [{ path: "src/memory/backup.ts" }] });
+  expect(run(["ready", "FyodorIV/AgentBrew", "42"]).stderr).toContain("needs two reviews");
+});
+
+it("asks a written task of a train title on a branch outside train/", () => {
+  answer({ title: "chore: merge train 2026-12-22-a", closingIssuesReferences: [] });
+  expect(ready().stderr).toContain("closes no issue");
+});
+
+it.each([
+  ["a fork", { isCrossRepository: true }],
+  ["another author", { isCrossRepository: false, author: { login: "stranger", is_bot: false } }],
+])("asks a written task of a train title and branch from %s", (_name, over) => {
+  answer({ title: "chore: merge train x", headRefName: "train/x", closingIssuesReferences: [], ...over });
+  expect(ready().stderr).toContain("closes no issue");
+});
+
+it("refuses when the REST file list cannot be read", () => {
+  writeFileSync(join(dir, "apifail"), "");
+  const result = ready();
+  expect(result).toMatchObject({ status: 1, stdout: "" });
+  expect(result.stderr).toContain("API rate limit exceeded");
+});
+
+it("adds no path for an empty previous_filename", () => {
+  writeFileSync(join(dir, "apifiles"), "src/status.ts\n\n");
+  expect(ready().status).toBe(0);
+});
+
+it("needs two reviews of a bot PR that changes a risky path", () => {
+  answer({ author: { is_bot: true }, closingIssuesReferences: [], comments: [], ...risky });
+  expect(ready().stderr).toContain("needs two reviews");
+});
+
+it("needs two reviews for a workflow", () => {
+  answer({ files: [{ path: ".github/workflows/ci.yml" }] });
+  expect(ready().stderr).toContain("needs two reviews");
+});
+
+// One run of a check, as `gh` lists it in statusCheckRollup.
+const ran = (conclusion: string, minute: number | null, workflowName = "CI", name = "tests") => ({
+  workflowName,
+  name,
+  conclusion,
+  startedAt: minute === null ? "0001-01-01T00:00:00Z" : `2026-12-22T19:0${minute}:00Z`,
+});
+
+it.each([
+  ["an old cancelled run", [ran("CANCELLED", 1), ran("SUCCESS", 2)]],
+  ["an old failed run listed last", [ran("SUCCESS", 2), ran("FAILURE", 1)]],
+  ["a success after a failed run", [ran("FAILURE", 1), ran("SUCCESS", 2)]],
+  ["a skip after a cancelled run", [ran("CANCELLED", 1), ran("SKIPPED", 2), ran("SUCCESS", 1, "CI", "lint")]],
+  ["a skip after a success", [ran("SUCCESS", 1), ran("SKIPPED", 2)]],
+])("is ready with %s", (_name, statusCheckRollup) => {
+  answer({ statusCheckRollup });
+  expect(ready().stderr).toBe("");
+  expect(ready().status).toBe(0);
+});
+
+it.each([
+  ["cancelled", [ran("SUCCESS", 1), ran("CANCELLED", 2)]],
+  ["skipped after a failed one", [ran("FAILURE", 1), ran("SKIPPED", 2), ran("SUCCESS", 1, "CI", "lint")]],
+  ["neutral after a failed one", [ran("FAILURE", 1), ran("NEUTRAL", 2), ran("SUCCESS", 1, "CI", "lint")]],
+  ["failed", [ran("SUCCESS", 1), ran("FAILURE", 2)]],
+  ["still running", [ran("SUCCESS", 1), { ...ran("", 2), status: "IN_PROGRESS" }]],
+  ["queued with no start time", [ran("SUCCESS", 1), { ...ran("", null), status: "QUEUED" }]],
+  ["failed with no start time", [ran("FAILURE", null), ran("SUCCESS", 2)]],
+  ["started at the same time as a failed one", [ran("FAILURE", 2), ran("SUCCESS", 2)]],
+  ["of another workflow with the same name", [ran("FAILURE", 1, "Release"), ran("SUCCESS", 2)]],
+  ["of another check in the workflow", [ran("FAILURE", 1, "CI", "lint"), ran("SUCCESS", 2)]],
+  ["of a check with no workflow name", [ran("FAILURE", 1, ""), ran("SUCCESS", 2, "")]],
+])("is not ready when the run that counts is %s", (_name, statusCheckRollup) => {
+  answer({ statusCheckRollup });
+  expect(ready().stderr).toContain("a check did not pass");
+});
+
+it("asks a success when a skip sets a cancelled run aside", () => {
+  answer({ statusCheckRollup: [ran("CANCELLED", 1), ran("SKIPPED", 2)] });
+  expect(ready().stderr).toContain("no check succeeded");
+});
+
+it("reads the newest run in `check` as in `ready`", () => {
+  answer({ statusCheckRollup: [ran("CANCELLED", 1), ran("SUCCESS", 2)] });
+  answer({ statusCheckRollup: [ran("SUCCESS", 1), ran("CANCELLED", 2)] }, "second");
+  const list = JSON.stringify(["pr", "second"].map((file) => JSON.parse(readFileSync(join(dir, file), "utf8"))));
+  expect(JSON.parse(run(["check", repo], list).stdout)).toMatchObject([
+    { checks: null },
+    { checks: "a check did not pass" },
+  ]);
+});
+
+function record(findings = "No findings.") {
+  writeFileSync(join(dir, "findings"), findings);
+  const args = ["record", repo, "42", "--head", head, "--verdict", "approve", "--reviewer", "model"];
+  return run([...args, "--findings", join(dir, "findings")]);
+}
+
+it("records a comment that `ready` then accepts", () => {
+  answer({ ...risky, comments: [] });
+  expect(record().status).toBe(0);
+  const body = readFileSync(join(dir, "comment"), "utf8");
+  expect(body).toContain(`PR-REVIEW v1\nHead: ${head}\nReviewer: model, fresh context\nReview id: `);
+  expect(body).toContain("Verdict: approve\nRisk: risky\n\nNo findings.");
+  expect(body).toContain("Written by an agent, not Fyodor");
+  answer({ ...risky, comments: [{ author: { login: "fyodoriv" }, body }, review("second")] });
+  expect(ready().status).toBe(0);
+});
+
+it("posts nothing when the head moved before or during the record", () => {
+  answer({ headRefOid: "c".repeat(40) });
+  expect(record().stderr).toContain("The head moved");
+  answer();
+  rmSync(join(dir, "seen"));
+  answer({ headRefOid: "c".repeat(40) }, "moved");
+  expect(record().stderr).toContain("The head moved");
+  expect(existsSync(join(dir, "comment"))).toBe(false);
+});
+
+it("posts nothing when the leak check matches", () => {
+  expect(record("It names made-up-private-name.").stderr).toContain("leak check matched");
+  expect(existsSync(join(dir, "comment"))).toBe(false);
+});

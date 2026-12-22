@@ -34,6 +34,8 @@ const mockLoadState = vi.mocked(loadState);
 const mockShowSources = vi.mocked(showSources);
 const mockGetSourceSkills = vi.mocked(getSourceSkills);
 
+const printed = () => (console.log as ReturnType<typeof vi.fn>).mock.calls.flat().join("\n");
+
 function makeCliTool(overrides: Partial<CatalogCliTool> = {}): CatalogCliTool {
   return {
     name: "test-tool",
@@ -52,6 +54,7 @@ beforeEach(() => {
   mockLoadState.mockReturnValue(undefined);
   mockGetSourceSkills.mockReturnValue([]);
   mockLoadCatalog.mockReturnValue({ skills: [], mcp_servers: [], rules: [], cli_tools: [] });
+  mockShowSources.mockReturnValue(0);
 });
 
 // ── catalogToMarkdown — cliTools section (lines 150-156) ──────────────────────
@@ -191,18 +194,27 @@ describe("showCatalog — CLI Tools display", () => {
       .join("\n");
     expect(allCalls).toContain("matching-tool");
     expect(allCalls).not.toContain("other-tool");
+    expect(allCalls).not.toContain("No results");
   });
 
-  it("omits CLI Tools section when no tools match the search", async () => {
+  it("reports no results when the search only matches an excluded section", async () => {
     const tool = makeCliTool({ name: "some-tool", description: "tool description" });
     mockLoadCatalog.mockReturnValue({
       skills: [],
       mcp_servers: [],
-      rules: [],
+      rules: [
+        {
+          name: "matching-rule",
+          description: "A rule",
+          category: "testing",
+          recommended: false,
+          content: "Rule content",
+        },
+      ],
       cli_tools: [tool],
     });
 
-    await showCatalog({ cli: true, search: "zzz-no-match" });
+    await showCatalog({ cli: true, search: "matching" });
 
     const allCalls = [
       ...(console.log as ReturnType<typeof vi.fn>).mock.calls,
@@ -211,6 +223,8 @@ describe("showCatalog — CLI Tools display", () => {
       .flat()
       .join("\n");
     expect(allCalls).not.toContain("CLI Tools");
+    expect(allCalls).not.toContain("matching-rule");
+    expect(allCalls).toContain('No results for "matching".');
   });
 
   it("calls showSources when sources option is set", async () => {
@@ -398,5 +412,177 @@ describe("showCatalog — deprecation filter", () => {
     jsonOut = (console.log as ReturnType<typeof vi.fn>).mock.calls.flat().join("\n");
     expect(jsonOut).toContain("current-server");
     expect(jsonOut).toContain("old-server");
+  });
+});
+
+// ── showCatalog — "No results" line matches what the sections print ──────────
+
+describe("showCatalog — No results line", () => {
+  it("omits No results and keeps the footer when only a CLI tool matches", async () => {
+    mockLoadCatalog.mockReturnValue({
+      skills: [],
+      mcp_servers: [],
+      rules: [],
+      cli_tools: [makeCliTool({ name: "storybook-screenshot", description: "Capture Storybook screenshots" })],
+    });
+
+    await showCatalog({ search: "storybook-screenshot" });
+
+    const output = printed();
+    expect(output).toContain("storybook-screenshot");
+    expect(output).not.toContain('No results for "storybook-screenshot".');
+    expect(output).toContain("Install: agentbrew install <name>");
+  });
+
+  it("omits No results and keeps the footer when only a source skill's URL matches", async () => {
+    mockGetSourceSkills.mockReturnValue([
+      {
+        name: "special-skill",
+        description: "A very unique skill",
+        category: "custom",
+        source: "https://github.com/org/repo",
+        recommended: false,
+        installed: false,
+      },
+    ]);
+    mockLoadState.mockReturnValue({
+      agents: [],
+      sources: [
+        {
+          url: "https://github.com/org/repo",
+          type: "github" as const,
+          skillsInstalled: [],
+          availableItems: [],
+          addedAt: "",
+        },
+      ],
+      mcpServers: [],
+      catalogVersion: "0",
+    });
+
+    await showCatalog({ search: "org/repo" });
+
+    const output = printed();
+    expect(output).toContain("special-skill");
+    expect(output).not.toContain('No results for "org/repo".');
+    expect(output).toContain("Install: agentbrew install <name>");
+  });
+
+  it("prints No results and drops the footer when only deprecated entries match", async () => {
+    const deprecation = { since: "2026-05-26", reason: "Sunset" };
+    mockLoadCatalog.mockReturnValue({
+      skills: [
+        {
+          name: "old-skill",
+          description: "Sunset skill description",
+          source: "built-in",
+          category: "testing",
+          recommended: false,
+          deprecated: deprecation,
+        },
+      ],
+      mcp_servers: [
+        {
+          name: "old-mcp",
+          description: "Sunset MCP description",
+          category: "testing",
+          recommended: false,
+          deprecated: deprecation,
+        },
+      ],
+      rules: [
+        {
+          name: "old-rule",
+          description: "Sunset rule description",
+          category: "testing",
+          recommended: false,
+          content: "rule body",
+          deprecated: deprecation,
+        },
+      ],
+      cli_tools: [makeCliTool({ name: "old-cli", deprecated: deprecation })],
+      claude_plugins: [
+        {
+          name: "old-plugin",
+          description: "Sunset plugin description",
+          category: "testing",
+          recommended: false,
+          repo: "example/old-plugin",
+          commit: "0123456789abcdef0123456789abcdef01234567",
+          plugin: "old-plugin",
+          marketplace: "old-market",
+          deprecated: deprecation,
+        },
+      ],
+    });
+
+    await showCatalog({ search: "old-" });
+
+    const output = printed();
+    expect(output).not.toContain("Sunset");
+    expect(output).toContain('No results for "old-".');
+    expect(output).not.toContain("Install: agentbrew install <name>");
+  });
+
+  it("lists a deprecated plugin with --include-deprecated and omits No results", async () => {
+    mockLoadCatalog.mockReturnValue({
+      skills: [],
+      mcp_servers: [],
+      rules: [],
+      cli_tools: [],
+      claude_plugins: [
+        {
+          name: "old-plugin",
+          description: "Sunset plugin description",
+          category: "testing",
+          recommended: false,
+          repo: "example/old-plugin",
+          commit: "0123456789abcdef0123456789abcdef01234567",
+          plugin: "old-plugin",
+          marketplace: "old-market",
+          deprecated: { since: "2026-05-26", reason: "Sunset" },
+        },
+      ],
+    });
+
+    await showCatalog({ search: "old-plugin", includeDeprecated: true });
+
+    const output = printed();
+    expect(output).toContain("Sunset plugin description");
+    expect(output).not.toContain('No results for "old-plugin".');
+    expect(output).toContain("Install: agentbrew install <name>");
+  });
+
+  it("prints No results when the search matches only a disabled section", async () => {
+    mockLoadCatalog.mockReturnValue({
+      skills: [],
+      mcp_servers: [{ name: "context7", description: "Live docs", category: "docs", recommended: false }],
+      rules: [],
+      cli_tools: [],
+    });
+
+    await showCatalog({ cli: true, search: "context7" });
+
+    const output = printed();
+    expect(output).toContain('No results for "context7".');
+    expect(output).not.toContain("Install: agentbrew install <name>");
+  });
+
+  it("prints No results and drops the footer when nothing matches", async () => {
+    await showCatalog({ search: "zzz-no-match" });
+
+    const output = printed();
+    expect(output).toContain('No results for "zzz-no-match".');
+    expect(output).not.toContain("Install: agentbrew install <name>");
+  });
+
+  it("omits No results when the sources section prints a match", async () => {
+    mockShowSources.mockReturnValue(1);
+
+    await showCatalog({ sources: true, search: "anthropics/skills" });
+
+    const output = printed();
+    expect(output).not.toContain('No results for "anthropics/skills".');
+    expect(output).toContain("Install: agentbrew install <name>");
   });
 });

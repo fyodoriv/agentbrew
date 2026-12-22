@@ -8,6 +8,7 @@ import { type PluginLockEntry, readLock } from "../lock.js";
 import type { ActivePlugin } from "./contributions.js";
 import { capabilitiesHash, MANIFEST_FILE, parseManifest } from "./manifest.js";
 import { launcherContent, launcherPath, parsePluginMcpServers, validateMcpServers } from "./mcp-launcher.js";
+import type { NativeWriteIntent } from "./native-publication-lock.js";
 import { withSignerCommitFence } from "./signer-commit-fence.js";
 import { allowedSignersPath, readSigners } from "./signers.js";
 import { pluginSourceIdentity } from "./source-identity.js";
@@ -38,6 +39,7 @@ interface SelectedNativeReceiptPlan {
   root: string;
   facets: NativeFacet[];
   files: PlannedWrite[];
+  hookCopyMask: number;
   before?: NativeFileObservation;
 }
 
@@ -106,10 +108,31 @@ function assertNativeTargetsUnchanged(writes: readonly NativeTargetObservation[]
   }
 }
 
+function isNativeSettingsMap(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
 /** Verify the settings file before a certified publication and again before its write. */
 export function planNativeSettingsCheck(path: string): () => void {
-  const targets = [{ path, before: observeNativeTarget(path) }];
-  return () => assertNativeTargetsUnchanged(targets);
+  const before = observeNativeTarget(path);
+  if (before) {
+    let settings: unknown;
+    try {
+      const content = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(before.body);
+      settings = JSON.parse(content);
+    } catch {
+      refuse("invalid native settings");
+    }
+    if (
+      !isNativeSettingsMap(settings) ||
+      [settings.extraKnownMarketplaces, settings.enabledPlugins].some(
+        (value) => value !== undefined && !isNativeSettingsMap(value),
+      )
+    ) {
+      refuse("invalid native settings");
+    }
+  }
+  return () => assertNativeTargetsUnchanged([{ path, before }]);
 }
 
 function planMissingFile(writes: PlannedWrite[], path: string, body: Buffer, mode?: number): void {
@@ -191,7 +214,7 @@ function planHooks(
   plugin: ActivePlugin,
   root: string,
   selected: ReadonlySet<NativeFacet>,
-  rulesHook: unknown,
+  { rulesHook, hookCopyMask }: { rulesHook: unknown; hookCopyMask: number },
 ): void {
   const { declared, scripts } = readSignedHooks(plugin, selected.has("hooks"));
   if (declared.SessionStart?.some((group) => isDeepStrictEqual(group, rulesHook))) {
@@ -214,7 +237,7 @@ function planHooks(
   const desired = includeRules ? withRulesHook(retained, rulesHook) : retained;
   if (!isDeepStrictEqual(current, desired)) writes.push({ path, body: jsonBytes({ hooks: desired }), before });
   for (const script of scripts) {
-    planMissingFile(writes, join(dirname(path), script.path), script.body, script.mode);
+    planMissingFile(writes, join(dirname(path), script.path), script.body, script.mode & ~hookCopyMask);
   }
 }
 
@@ -331,6 +354,24 @@ function declaredNativeFacets(plugin: ActivePlugin, asked: Iterable<NativeFacet>
   return [...asked].filter((facet) => typeof facets[facet] === "string");
 }
 
+function readPluginOutputReceipt(
+  existing: ReturnType<typeof nativePluginEntry> | undefined,
+  entry: ReturnType<typeof nativePluginEntry>,
+  pin: PluginLockEntry,
+  root: string,
+): ObservedNativeReceipt | undefined {
+  const { source: _source, ...envelope } = entry;
+  const body = readOutput(join(root, ".claude-plugin", "plugin.json"));
+  if (!existing) {
+    if (body || existingOwnedPath(root, "directory")) refuse("the native directory has no verified marketplace entry");
+    return undefined;
+  }
+  if (!isDeepStrictEqual(existing, entry) || !body?.equals(jsonBytes(envelope))) {
+    refuse("the native envelope belongs to an unknown source version");
+  }
+  return readWarmReceipt(join(root, NATIVE_RECEIPT_FILE), pin);
+}
+
 function planPlugin(
   writes: PlannedWrite[],
   launcherClaims: Map<string, string>,
@@ -352,25 +393,18 @@ function planPlugin(
   const { source: _source, ...envelope } = entry;
   const envelopePath = join(root, ".claude-plugin", "plugin.json");
   const existing = registry.plugins.find(({ name }) => name === entry.name);
-  const body = readOutput(envelopePath);
-  if (existing) {
-    if (!isDeepStrictEqual(existing, entry) || !body?.equals(jsonBytes(envelope))) {
-      refuse("the native envelope belongs to an unknown source version");
-    }
-  } else if (body || existingOwnedPath(root, "directory")) {
-    refuse("the native directory has no verified marketplace entry");
-  }
-
+  const receiptPath = join(root, NATIVE_RECEIPT_FILE);
+  const receipt = readPluginOutputReceipt(existing, entry, plugin.entry, root);
+  const hookCopyMask = receipt?.hookCopyMask ?? (existing ? 0 : currentNativeHookMask());
+  if (receipt) options.observations.push({ path: receiptPath, before: receipt.before });
   const priorWrites = writes.length;
   if (selected.has("hooks") || selected.has("rules")) {
-    planHooks(writes, plugin, root, selected, options.rulesHook);
+    planHooks(writes, plugin, root, selected, { rulesHook: options.rulesHook, hookCopyMask });
   }
   if (selected.has("mcp")) planMcp(writes, launcherClaims, plugin, root);
   if (priorWrites === writes.length) return undefined;
   if (existing) {
-    const receiptPath = join(root, NATIVE_RECEIPT_FILE);
-    const receipt = readWarmReceipt(receiptPath, plugin.entry);
-    options.observations.push({ path: receiptPath, before: receipt.before });
+    if (!receipt) refuse("native receipt is missing");
     const changes = writes.slice(priorWrites);
     if (receipt.facets) {
       return planPartialExtension(plugin, root, receipt, changes, {
@@ -379,17 +413,17 @@ function planPlugin(
         observations: options.observations,
       });
     }
-    const expected = expectedFullOutput(plugin, options.marketplace, options.rulesHook);
+    const expected = expectedFullOutput(plugin, options.marketplace, options.rulesHook, hookCopyMask);
     assertWarmNativeReceipt(root, receipt.files, changes, expected.files, options.observations);
     return undefined;
   }
 
   writes.push({ path: envelopePath, body: jsonBytes(envelope) });
   const facets = [...selected].sort();
-  const files = expectedPartialOutput(plugin, root, facets, options.rulesHook);
+  const files = expectedPartialOutput(plugin, root, facets, options.rulesHook, hookCopyMask);
   assertPartialExtension([], files, writes.slice(priorWrites));
   registry.plugins.push(entry);
-  return { entry: plugin.entry, root, facets, files };
+  return { entry: plugin.entry, root, facets, files, hookCopyMask };
 }
 
 function assertCurrentNativeSources(planned: readonly PluginLockEntry[], complete = false): void {
@@ -427,13 +461,30 @@ interface ObservedNativeReceipt {
   before: NativeFileObservation;
   files: unknown[];
   facets?: NativeFacet[];
+  hookCopyMask: number;
 }
 
-function readWarmReceipt(path: string, entry: PluginLockEntry): ObservedNativeReceipt {
+const RECORDED_HOOK_MASK = 0o055;
+
+function currentNativeHookMask(): number {
+  // Recursive copy preserves the source mode on Linux.
+  if (process.platform !== "darwin") return 0;
+  const mask = process.umask();
+  if (mask & 0o700) refuse("the native hook copy would remove signed owner permissions");
+  return mask & RECORDED_HOOK_MASK;
+}
+
+function readWarmReceipt(path: string, entry: PluginLockEntry): ObservedNativeReceipt | undefined {
   const before = observeNativeTarget(path);
-  if (!before) refuse("native receipt is missing");
+  if (!before) return undefined;
   if ((before.mode & 0o777) !== 0o600) refuse("native receipt ownership differs");
-  let receipt: { schema?: unknown; sourceDigest?: unknown; files?: unknown; facets?: unknown } | null;
+  let receipt: {
+    schema?: unknown;
+    sourceDigest?: unknown;
+    files?: unknown;
+    facets?: unknown;
+    hookCopyMask?: unknown;
+  } | null;
   try {
     receipt = JSON.parse(before.body.toString("utf8"));
   } catch {
@@ -442,7 +493,15 @@ function readWarmReceipt(path: string, entry: PluginLockEntry): ObservedNativeRe
   if (receipt?.sourceDigest !== digest(JSON.stringify(pluginSourceIdentity(entry))) || !Array.isArray(receipt.files)) {
     refuse("native receipt does not match the source pin");
   }
-  if (receipt.schema === 1) return { before, files: receipt.files };
+  const hookCopyMask = receipt.hookCopyMask === undefined ? 0 : receipt.hookCopyMask;
+  if (
+    typeof hookCopyMask !== "number" ||
+    !Number.isInteger(hookCopyMask) ||
+    (hookCopyMask & RECORDED_HOOK_MASK) !== hookCopyMask
+  ) {
+    refuse("native receipt has an invalid hook copy mask");
+  }
+  if (receipt.schema === 1) return { before, files: receipt.files, hookCopyMask };
   const facets = receipt.facets;
   if (
     receipt.schema !== 2 ||
@@ -453,7 +512,7 @@ function readWarmReceipt(path: string, entry: PluginLockEntry): ObservedNativeRe
   ) {
     refuse("native receipt has unknown coverage");
   }
-  return { before, files: receipt.files, facets };
+  return { before, files: receipt.files, facets, hookCopyMask };
 }
 
 function checkedReceiptFile(raw: unknown): NativeReceiptFile {
@@ -533,6 +592,7 @@ function expectedPartialHooks(
   root: string,
   covered: ReadonlySet<NativeFacet>,
   rulesHook: unknown,
+  hookCopyMask: number,
 ): PlannedWrite[] {
   const includeHooks = covered.has("hooks");
   const includeRules = covered.has("rules");
@@ -541,7 +601,11 @@ function expectedPartialHooks(
   const hooks = includeHooks ? declared : {};
   const output = includeRules ? withRulesHook(hooks, rulesHook) : hooks;
   const hooksRoot = join(root, "hooks");
-  const files: PlannedWrite[] = scripts.map((file) => ({ ...file, path: join(hooksRoot, file.path) }));
+  const files: PlannedWrite[] = scripts.map((file) => ({
+    ...file,
+    path: join(hooksRoot, file.path),
+    mode: file.mode & ~hookCopyMask,
+  }));
   if (Object.keys(output).length > 0) {
     files.push({ path: join(hooksRoot, "hooks.json"), body: jsonBytes({ hooks: output }) });
   }
@@ -553,12 +617,13 @@ function expectedPartialOutput(
   root: string,
   facets: readonly NativeFacet[],
   rulesHook: unknown,
+  hookCopyMask: number,
 ): PlannedWrite[] {
   const covered = new Set(facets);
   const { source: _source, ...envelope } = nativePluginEntry(plugin);
   return [
     { path: join(root, ".claude-plugin", "plugin.json"), body: jsonBytes(envelope) },
-    ...expectedPartialHooks(plugin, root, covered, rulesHook),
+    ...expectedPartialHooks(plugin, root, covered, rulesHook, hookCopyMask),
     ...(covered.has("mcp") ? nativeMcpFiles(plugin, root) : []),
   ];
 }
@@ -600,16 +665,16 @@ function planPartialExtension(
   const earlier = receipt.facets ?? [];
   if (declaredNativeFacets(plugin, earlier).length !== earlier.length)
     refuse("native receipt coverage does not match the signed manifest");
-  const previous = expectedPartialOutput(plugin, root, earlier, rulesHook);
+  const previous = expectedPartialOutput(plugin, root, earlier, rulesHook, receipt.hookCopyMask);
   const facets = [...new Set([...earlier, ...selected])].sort();
   if (facets.length === earlier.length) {
     assertWarmNativeReceipt(root, receipt.files, writes, previous, observations);
     return undefined;
   }
   assertWarmNativeReceipt(root, receipt.files, [], previous, observations);
-  const files = expectedPartialOutput(plugin, root, facets, rulesHook);
+  const files = expectedPartialOutput(plugin, root, facets, rulesHook, receipt.hookCopyMask);
   assertPartialExtension(previous, files, writes);
-  return { root, facets, files, entry: plugin.entry, before: receipt.before };
+  return { root, facets, files, entry: plugin.entry, before: receipt.before, hookCopyMask: receipt.hookCopyMask };
 }
 
 function fullNativeHooks(plugin: ActivePlugin) {
@@ -620,9 +685,9 @@ function fullNativeHooks(plugin: ActivePlugin) {
 }
 
 /** Reject an incompatible legacy copy mode before starting certified publication. */
-export function assertFullNativeHookCopyModes(plugins: readonly ActivePlugin[]): void {
-  // Recursive copy applies the process mask on macOS and preserves the source mode on Linux.
-  const mask = process.platform === "darwin" ? process.umask() : 0;
+export function verifyFullNativeHookCopyMask(plugins: readonly ActivePlugin[]): number {
+  const mask = currentNativeHookMask();
+  const observedMask = process.platform === "darwin" ? process.umask() : 0;
   for (const installed of plugins) {
     const plugin = withPinnedManifest(installed);
     const source = plugin.manifest.contributes?.hooks;
@@ -630,14 +695,15 @@ export function assertFullNativeHookCopyModes(plugins: readonly ActivePlugin[]):
     const sourceDir = join(plugin.dir, posix.dirname(source));
     for (const file of fullNativeHooks(plugin).auxiliary) {
       const stat = lstatSync(join(sourceDir, file.path), { throwIfNoEntry: false });
-      if (!stat?.isFile() || (stat.mode & 0o777 & ~mask) !== file.mode) {
+      if (!stat?.isFile() || (stat.mode & 0o777 & ~observedMask) !== (file.mode & ~mask)) {
         refuse("signed hook copy mode cannot be reproduced");
       }
     }
   }
+  return mask;
 }
 
-function expectedFullOutput(plugin: ActivePlugin, marketplace: string, rulesHook: unknown) {
+function expectedFullOutput(plugin: ActivePlugin, marketplace: string, rulesHook: unknown, hookCopyMask: number) {
   const entry = nativePluginEntry(plugin);
   const root = join(marketplace, entry.source);
   const { source: _source, ...envelope } = entry;
@@ -647,7 +713,7 @@ function expectedFullOutput(plugin: ActivePlugin, marketplace: string, rulesHook
   const files: PlannedWrite[] = [
     { path: join(root, ".claude-plugin", "plugin.json"), body: jsonBytes(envelope) },
     { path: join(hooksRoot, "hooks.json"), body: jsonBytes({ hooks: withRulesHook(declared, rulesHook) }) },
-    ...auxiliary.map((file) => ({ ...file, path: join(hooksRoot, file.path) })),
+    ...auxiliary.map((file) => ({ ...file, path: join(hooksRoot, file.path), mode: file.mode & ~hookCopyMask })),
     ...mcp,
   ];
   return { entry, root, files, sourceDigest: digest(JSON.stringify(pluginSourceIdentity(plugin.entry))) };
@@ -684,56 +750,118 @@ function verifyFullFile({ path, body, mode }: PlannedWrite) {
   const content = readOutput(path);
   if (!content?.equals(body)) refuse("full native output bytes differ");
   const stat = lstatSync(path);
-  const actualMode = stat.mode & 0o777;
-  if (stat.nlink !== 1 || (mode !== undefined && actualMode !== mode))
+  const actualMode = stat.mode & 0o7777;
+  if (stat.nlink !== 1 || actualMode > 0o777 || (mode !== undefined && actualMode !== mode))
     refuse("full native output file identity differs");
   return { path: relative(homedir(), path), mode: actualMode, digest: digest(content) };
 }
 
-function verifiedReceiptFiles(files: readonly PlannedWrite[]) {
-  return files
-    .map(verifyFullFile)
-    .sort((left, right) => (left.path < right.path ? -1 : Number(left.path > right.path)));
+function verifiedReceiptFiles(files: readonly PlannedWrite[], verify = verifyFullFile) {
+  return files.map(verify).sort((left, right) => (left.path < right.path ? -1 : Number(left.path > right.path)));
 }
 
-function certifySelectedNativeOutput(plans: readonly SelectedNativeReceiptPlan[], assertLock: () => void): void {
-  const receipts = plans.map(({ entry, root, facets, files, before }) => {
-    const path = join(root, NATIVE_RECEIPT_FILE);
-    const localFiles = files.map(({ path }) => path).filter((path) => path.startsWith(`${root}${sep}`));
-    if (before) localFiles.push(path);
-    assertNativeTree(root, localFiles);
+function selectedReceiptWrite(
+  { entry, root, facets, files, before, hookCopyMask }: SelectedNativeReceiptPlan,
+  verify?: typeof verifyFullFile,
+): PlannedWrite {
+  return {
+    path: join(root, NATIVE_RECEIPT_FILE),
+    before,
+    mode: 0o600,
+    body: jsonBytes({
+      schema: 2,
+      ...(hookCopyMask ? { hookCopyMask } : {}),
+      facets,
+      sourceDigest: digest(JSON.stringify(pluginSourceIdentity(entry))),
+      files: verifiedReceiptFiles(files, verify),
+    }),
+  };
+}
+
+function assertSelectedReceipt(
+  { root, before, files, ...source }: SelectedNativeReceiptPlan,
+  expected: PlannedWrite,
+): void {
+  const localFiles = files.map(({ path }) => path).filter((path) => path.startsWith(`${root}${sep}`));
+  if (before) localFiles.push(expected.path);
+  assertNativeTree(root, localFiles);
+  const verified = selectedReceiptWrite({ root, before, files, ...source });
+  if (!verified.body.equals(expected.body)) refuse("native receipt differs from intent");
+}
+
+function materializeSelectedWrite(write: PlannedWrite): PlannedWrite & { mode: number } {
+  const priorMode = write.before ? write.before.mode & 0o7777 : undefined;
+  const mode = write.mode ?? priorMode ?? 0o666 & ~process.umask();
+  if ((priorMode ?? 0) > 0o777 || !Number.isInteger(mode) || mode <= 0 || mode > 0o777) {
+    refuse("native intent file mode is unknown");
+  }
+  return { ...write, mode };
+}
+
+function recordSelectedWrites(writes: readonly (PlannedWrite & { mode: number })[]): NativeWriteIntent[] {
+  const paths = new Set<string>();
+  return writes.map((write) => {
+    const path = relative(homedir(), write.path);
+    const spelling = physicalSpelling(path);
+    if (!path || isAbsolute(path) || path.split(sep)[0] === ".." || paths.has(spelling)) {
+      refuse("native intent paths are unknown or overlap");
+    }
+    paths.add(spelling);
     return {
       path,
-      body: jsonBytes({
-        schema: 2,
-        facets,
-        sourceDigest: digest(JSON.stringify(pluginSourceIdentity(entry))),
-        files: verifiedReceiptFiles(files),
-      }),
+      before: write.before ? { digest: digest(write.before.body), mode: write.before.mode & 0o777 } : null,
+      after: { digest: digest(write.body), mode: write.mode },
     };
   });
-  assertLock();
-  for (const { path, body } of receipts) writeFileSync(path, body, { mode: 0o600 });
 }
 
-function writeNativeOutput({ path, body, mode }: PlannedWrite): void {
+function writeNativeOutput(write: PlannedWrite, assertOwner: () => void): void {
+  const { path, body, mode } = write;
+  assertNativeTargetsUnchanged([write]);
+  assertOwner();
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, body, { mode });
+}
+
+/** Hold the signer descriptor from source admission through the last full output write. */
+export function withNativeFullSignerFence(
+  plugins: readonly ActivePlugin[],
+  publish: (assertLock: () => void) => void,
+): void {
+  if (plugins.length === 0 && (readLock().plugins ?? []).length === 0) {
+    publish(() => assertCurrentNativeSources([], true));
+    return;
+  }
+  const entries = plugins.map(({ entry }) => entry);
+  withSignerCommitFence(allowedSignersPath(), (_registry, _mode, assertLock) => {
+    assertCurrentNativeSources(entries, true);
+    publish(assertLock);
+  });
 }
 
 /** Verify full output before applying its settings while holding the signer descriptor. */
 export function certifyFullNativeOutput(
   plugins: readonly ActivePlugin[],
-  marketplace: string,
-  name: string,
-  rulesHook: unknown,
-  applySettings: () => void,
+  {
+    marketplace,
+    name,
+    rulesHook,
+    hookCopyMask,
+  }: {
+    marketplace: string;
+    name: string;
+    rulesHook: unknown;
+    hookCopyMask: number;
+  },
+  { assertLock, applySettings }: { assertLock: () => void; applySettings: () => void },
 ): void {
   if (plugins.length === 0 && (readLock().plugins ?? []).length === 0) {
     applySettings();
     return;
   }
-  const expected = plugins.map((plugin) => expectedFullOutput(withPinnedManifest(plugin), marketplace, rulesHook));
+  const expected = plugins.map((plugin) =>
+    expectedFullOutput(withPinnedManifest(plugin), marketplace, rulesHook, hookCopyMask),
+  );
   const launcherRoot = dirname(launcherPath("x", "y"));
   const index: PlannedWrite = {
     path: join(marketplace, ".claude-plugin", "marketplace.json"),
@@ -741,27 +869,26 @@ export function certifyFullNativeOutput(
   };
   const outputs = expected.flatMap(({ files }) => files.map(({ path }) => path));
   const launcherOutputs = outputs.filter((path) => dirname(path) === launcherRoot);
-  withSignerCommitFence(allowedSignersPath(), (_registry, _mode, assertLock) => {
-    assertCurrentNativeSources(
-      plugins.map(({ entry }) => entry),
-      true,
-    );
-    assertNativeTree(launcherRoot, launcherOutputs);
-    assertNativeTree(marketplace, [index.path, ...outputs.filter((path) => !launcherOutputs.includes(path))]);
-    verifyFullFile(index);
-    const receipts = expected.map(({ root, files, sourceDigest }) => ({
-      path: join(root, NATIVE_RECEIPT_FILE),
-      body: jsonBytes({
-        schema: 1,
-        sourceDigest,
-        files: verifiedReceiptFiles(files),
-      }),
-    }));
-    assertLock();
-    for (const { path, body } of receipts) writeFileSync(path, body, { mode: 0o600 });
-    assertLock();
-    applySettings();
-  });
+  assertCurrentNativeSources(
+    plugins.map(({ entry }) => entry),
+    true,
+  );
+  assertNativeTree(launcherRoot, launcherOutputs);
+  assertNativeTree(marketplace, [index.path, ...outputs.filter((path) => !launcherOutputs.includes(path))]);
+  verifyFullFile(index);
+  const receipts = expected.map(({ root, files, sourceDigest }) => ({
+    path: join(root, NATIVE_RECEIPT_FILE),
+    body: jsonBytes({
+      schema: 1,
+      ...(hookCopyMask ? { hookCopyMask } : {}),
+      sourceDigest,
+      files: verifiedReceiptFiles(files),
+    }),
+  }));
+  assertLock();
+  for (const { path, body } of receipts) writeFileSync(path, body, { mode: 0o600 });
+  assertLock();
+  applySettings();
 }
 
 /** Publish only proven payloads. Activation is outside this writer. */
@@ -777,7 +904,7 @@ export function publishSelectedNativePlugins(
     marketplace: string;
     name: string;
     rulesHook: unknown;
-    beginMutation: () => void;
+    beginMutation: (intent: readonly NativeWriteIntent[]) => () => void;
   },
 ): void {
   if (!modules.length || !plugins.length) return;
@@ -814,14 +941,35 @@ export function publishSelectedNativePlugins(
   const receiptTargets = receipts.map(({ root, before }) => ({ path: join(root, NATIVE_RECEIPT_FILE), before }));
   withSignerCommitFence(allowedSignersPath(), (_registry, _mode, assertLock) => {
     assertCurrentNativeSources(planned);
-    assertNativeTargetsUnchanged([...writes, ...receiptTargets, ...observations]);
+    const targets = [...writes, ...receiptTargets, ...observations];
+    assertNativeTargetsUnchanged(targets);
+    const payload = writes.map(materializeSelectedWrite);
+    const proposed = new Map(payload.map((write) => [write.path, write]));
+    const receiptPlans = receipts.map((receipt) => ({
+      receipt,
+      write: materializeSelectedWrite(
+        selectedReceiptWrite(receipt, (file) => {
+          const write = proposed.get(file.path);
+          if (!write) return verifyFullFile(file);
+          return { path: relative(homedir(), write.path), mode: write.mode, digest: digest(write.body) };
+        }),
+      ),
+    }));
+    const manifest = index ? materializeSelectedWrite(index) : undefined;
+    const allWrites = [...payload, ...receiptPlans.map(({ write }) => write), ...(manifest ? [manifest] : [])];
+    const intent = recordSelectedWrites(allWrites);
     assertLock();
-    beginMutation();
-    for (const write of writes) writeNativeOutput(write);
-    certifySelectedNativeOutput(receipts, assertLock);
-    if (index) {
+    const assertOwner = beginMutation(intent);
+    assertNativeTargetsUnchanged(targets);
+    for (const write of payload) writeNativeOutput(write, assertOwner);
+    for (const { receipt, write } of receiptPlans) assertSelectedReceipt(receipt, write);
+    assertLock();
+    assertNativeTargetsUnchanged(receiptTargets);
+    for (const { write } of receiptPlans) writeNativeOutput(write, assertOwner);
+    if (manifest) {
       assertLock();
-      writeNativeOutput(index);
+      writeNativeOutput(manifest, assertOwner);
     }
+    for (const write of allWrites) verifyFullFile(write);
   });
 }

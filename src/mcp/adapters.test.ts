@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { MEMORY_MANAGED_SERVER_NAME, MEMORY_MANAGED_SOURCE, MEMORY_MCP_URL } from "../memory/constants.js";
 import { syncWithAdapter } from "../sync/mcp-sync.js";
 import type { McpServer } from "../types.js";
 import { getAdapter, JsonAdapter, OpenCodeAdapter } from "./adapters.js";
@@ -91,6 +92,43 @@ describe("JsonAdapter", () => {
       const written = JSON.parse(readFileSync(configPath, "utf-8"));
       expect(written.otherKey).toBe("keep-me");
       expect(written.mcpServers).toEqual({ srv: { command: "node" } });
+    });
+
+    it("keeps comments allowed, like the lenient reader", () => {
+      const configPath = join(tmp, "mcp.json");
+      writeFileSync(configPath, '// user note\n{ "otherKey": "keep-me" }');
+
+      adapter.writeEntries(configPath, { srv: { command: "node" } }, "mcpServers");
+
+      expect(JSON.parse(readFileSync(configPath, "utf-8")).otherKey).toBe("keep-me");
+    });
+
+    it("never rewrites a file with a JSON syntax error", () => {
+      const configPath = join(tmp, "settings.json");
+      const before = '{"env":{"A":"1"},}';
+      writeFileSync(configPath, before);
+
+      expect(() => adapter.writeEntries(configPath, { srv: { command: "node" } }, "mcpServers")).toThrow(
+        `${configPath}: not valid JSON`,
+      );
+      expect(() => adapter.removeServer(configPath, "srv", "mcpServers")).toThrow("not valid JSON");
+      expect(readFileSync(configPath, "utf-8")).toBe(before);
+    });
+  });
+
+  describe("syncWithAdapter on an unparsable file", () => {
+    it("leaves the bytes unchanged and returns one error naming the file", () => {
+      const configPath = join(tmp, "settings.json");
+      const before = '{"env":{"A":"1"},}';
+      writeFileSync(configPath, before);
+
+      const result = syncWithAdapter(adapter, configPath, [makeServer()], "copilot");
+
+      expect(readFileSync(configPath, "utf-8")).toBe(before);
+      expect(result.error).toContain(configPath);
+      expect(result.error).not.toContain('"A"');
+      expect(result.unparsable?.filePath).toBe(configPath);
+      expect(result.added).toBe(0);
     });
   });
 
@@ -523,6 +561,61 @@ describe("OpenCodeAdapter", () => {
       expect(entries.srv.timeout).toBe(5000);
       expect(entries.srv.command).toEqual(["npx", "-y", "@test/server"]);
     });
+
+    it("keeps resolved env values and user env keys when the command changes", () => {
+      const entries: Record<string, Record<string, unknown>> = {
+        srv: {
+          type: "local",
+          command: ["npx", "-y", "@old/pkg"],
+          args: ["legacy"],
+          environment: { GITHUB_TOKEN: "resolved-value", MY_EXTRA: "1" },
+        },
+      };
+      const newEntry = adapter.toEntry(
+        makeServer({ name: "srv", env: { GITHUB_TOKEN: "${GITHUB_TOKEN}" } }),
+        "opencode",
+      );
+      adapter.applyUpdate(entries, "srv", newEntry);
+      expect(entries.srv).toEqual({
+        type: "local",
+        command: ["npx", "-y", "@test/server"],
+        environment: { GITHUB_TOKEN: "resolved-value", MY_EXTRA: "1" },
+      });
+    });
+
+    it("keeps oauth and user headers on a remote entry", () => {
+      const entries: Record<string, Record<string, unknown>> = {
+        srv: {
+          type: "remote",
+          url: "https://old.example.com/mcp",
+          headers: { "X-User": "mine", Authorization: "Bearer old" },
+          oauth: { clientId: "client-id" },
+          env: { LEGACY: "1" },
+        },
+      };
+      const newEntry = adapter.toEntry(
+        makeServer({ name: "srv", url: "https://new.example.com/mcp", headers: { Authorization: "Bearer ${TOKEN}" } }),
+        "opencode",
+      );
+      adapter.applyUpdate(entries, "srv", newEntry);
+      expect(entries.srv).toEqual({
+        type: "remote",
+        url: "https://new.example.com/mcp",
+        headers: { "X-User": "mine", Authorization: "Bearer ${TOKEN:-}" },
+        oauth: { clientId: "client-id" },
+      });
+    });
+
+    it("drops oauth and environment that do not fit the new shape", () => {
+      // opencode's local schema has no `oauth`, and its remote schema has no
+      // `environment`; either would block opencode-serve.
+      const entries: Record<string, Record<string, unknown>> = {
+        srv: { type: "remote", url: "https://old.example.com/mcp", oauth: { clientId: "c" }, environment: { K: "v" } },
+      };
+      const newEntry = adapter.toEntry(makeServer({ name: "srv", env: {} }), "opencode");
+      adapter.applyUpdate(entries, "srv", newEntry);
+      expect(entries.srv).toEqual({ type: "local", command: ["npx", "-y", "@test/server"] });
+    });
   });
 
   describe("discoverServers", () => {
@@ -691,6 +784,21 @@ describe("TomlAdapter (codex)", () => {
     expect(entry).toEqual({ url: "https://example.com/mcp" });
   });
 
+  it("bounds managed memory startup and tool calls on existing and fresh installs", () => {
+    const server = makeServer({
+      name: MEMORY_MANAGED_SERVER_NAME,
+      source: MEMORY_MANAGED_SOURCE,
+      url: MEMORY_MCP_URL,
+      command: "",
+      args: [],
+      env: {},
+    });
+    const desired = codex.toEntry(server, "codex");
+    expect(desired).toMatchObject({ startup_timeout_sec: 3, tool_timeout_sec: 3 });
+    expect(codex.entriesMatch({ url: MEMORY_MCP_URL }, desired)).toBe(false);
+    expect(codex.entriesMatch(desired, desired)).toBe(true);
+  });
+
   it("maps headers to Codex header fields", () => {
     const entry = codex.toEntry(
       remote({ Authorization: "Bearer ${API_TOKEN}", "X-Team": "${TEAM_ID}", "X-Client": "agentbrew" }),
@@ -811,24 +919,27 @@ describe.each(["kiro", "amp"])("shape switch clears stale fields for %s", (agent
   });
 });
 
-// Pin: only opencode gets the array-command shape. Other json-format agents
-// keep the standard `{command, args, env}` stdio shape and the `{url}` remote shape.
-describe.each(["copilot", "kiro", "amp"])("standard stdio shape is kept for %s", (agentName) => {
-  const adapter = getAdapter({ name: agentName, mcpFormat: undefined } as Parameters<typeof getAdapter>[0]);
+describe.each([
+  { agentName: "copilot", transportFields: { type: "stdio" } },
+  { agentName: "kiro", transportFields: {} },
+  { agentName: "amp", transportFields: {} },
+])("standard stdio shape for $agentName", ({ agentName, transportFields }) => {
+  const adapter = getAdapter({ name: agentName, mcpFormat: undefined });
 
   it("is not the OpenCodeAdapter", () => {
     expect(adapter).not.toBeInstanceOf(OpenCodeAdapter);
   });
 
-  it("emits { command, args, env } with a scalar command and no type key", () => {
+  it("uses a scalar command with the agent's transport fields", () => {
     const entry = adapter.toEntry(
       makeServer({ name: "srv", command: "npx", args: ["-y", "pkg"], env: { TOKEN: "abc" } }),
       agentName,
     );
-    expect(entry.command).toBe("npx");
-    expect(entry.args).toEqual(["-y", "pkg"]);
-    expect(entry).toHaveProperty("env");
-    expect(entry).not.toHaveProperty("environment");
-    expect(entry).not.toHaveProperty("type");
+    expect(entry).toEqual({
+      command: "npx",
+      args: ["-y", "pkg"],
+      env: { TOKEN: "abc" },
+      ...transportFields,
+    });
   });
 });

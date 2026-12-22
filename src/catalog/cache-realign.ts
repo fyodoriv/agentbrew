@@ -11,6 +11,7 @@ import {
 
 export type RealignResult =
   | { status: "realigned"; upstream: string; salvageBranch?: string; kept: number }
+  | { status: "dirty"; files: string[] }
   | { status: "failed"; reason: string };
 
 // Every git call here runs with repo-pointing variables (GIT_DIR, GIT_WORK_TREE,
@@ -34,21 +35,49 @@ function resolveUpstream(cachePath: string, env: NodeJS.ProcessEnv): string {
   }
 }
 
+/** Preserve the former tip before switching a verified, clean managed checkout. */
+export function checkoutRewrittenCache(
+  path: string,
+  branch: string,
+  before: string,
+  target: string,
+  env: NodeJS.ProcessEnv,
+): void {
+  const salvageRef = `refs/heads/salvage/upstream-rewrite-${before}`;
+  const saved = git(path, ["for-each-ref", "--format=%(objectname)", salvageRef], env);
+  if (saved !== before) {
+    git(path, ["update-ref", salvageRef, before, ""], env);
+  }
+  // Checkout refuses to overwrite conflicting files, including ignored paths.
+  git(path, ["checkout", "--quiet", "--no-overwrite-ignore", "-B", branch, target], env);
+}
+
 /**
  * Realign a source cache that cannot fast-forward, for example after the
  * upstream history was rewritten. The cache is disposable, so it is reset to
  * its upstream branch. Commits that exist only in the cache are kept on a
- * `salvage/<date>-<sha>` branch first. Returns `failed` when the remote cannot
- * be fetched (offline); the caller then keeps the cached data and warns.
+ * `salvage/<date>-<sha>` branch first. Returns `dirty` with the changed paths
+ * when the checkout has uncommitted edits, because the hard reset would discard
+ * them. Returns `failed` when the remote cannot be fetched (offline). In both
+ * cases the checkout is untouched; the caller keeps the cached data and warns.
  */
 export function realignDivergedCache(cachePath: string, now: Date = new Date()): RealignResult {
   return withSourceCheckoutLeaseSync({ path: cachePath }, () => realignLeasedCache(cachePath, now));
+}
+
+/** Paths with uncommitted changes, including untracked files a reset could overwrite. */
+function dirtyPaths(cachePath: string, env: NodeJS.ProcessEnv): string[] {
+  const changed = git(cachePath, ["diff", "--name-only", "HEAD"], env);
+  const untracked = git(cachePath, ["ls-files", "--others", "--exclude-standard", "--directory"], env);
+  return [changed, untracked].flatMap((out) => (out ? out.split("\n") : []));
 }
 
 function realignLeasedCache(cachePath: string, now: Date): RealignResult {
   const env = cacheGitEnv();
   try {
     assertSourceCheckoutLease(cachePath);
+    const files = dirtyPaths(cachePath, env);
+    if (files.length > 0) return { status: "dirty", files };
     gitExec(["fetch", "origin", "--quiet"], {
       cwd: cachePath,
       env,

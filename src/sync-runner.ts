@@ -17,7 +17,7 @@ import { linkedWorktreeToSkip, linkedWorktreeWarning } from "./sync/linked-workt
 import { syncMcpServers } from "./sync/mcp-sync.js";
 import { syncModels } from "./sync/model-sync.js";
 import { syncRules } from "./sync/rules-sync.js";
-import { syncSkills } from "./sync/skills-sync.js";
+import { syncSkillsOrThrow } from "./sync/skills-sync.js";
 import {
   formatSoftUpdateSummary,
   isAgentbrewProvidedSkillSource,
@@ -86,18 +86,36 @@ function softUpdateOverlaySourcesBeforeSync(dryRun: boolean): void {
   }
 }
 
-/** Re-copy installed skill files from refreshed caches for agentbrew-provided sources. */
+/**
+ * Re-copy installed skill files from refreshed caches for agentbrew-provided
+ * sources, and from local source folders, which need no network (#1494).
+ */
 function refreshManagedInstalledSkillsBeforeSync(dryRun: boolean): void {
   if (dryRun) return;
   try {
     const sources = loadState()?.sources ?? [];
-    const managedSources = sources.filter(isAgentbrewProvidedSkillSource);
+    const managedSources = sources.filter(
+      (source) => isAgentbrewProvidedSkillSource(source) || source.type === "local",
+    );
     if (managedSources.length === 0) return;
     refreshInstalledSkills(managedSources, undefined, [], sources);
   } catch (e) {
     logSkipped("sync-runner/refreshManagedInstalledSkills", e);
     /* non-fatal — stale installed copies must never abort sync */
   }
+}
+
+/**
+ * Soft-update stale agentbrew-provided skill sources (catalog, team overlay,
+ * global Agentfile) so managed skills stay current without `sync --pull`.
+ * Within the cache TTL (30 min) this is a cheap state scan + no network.
+ * See `src/sync/soft-update.ts` for the TTL and origin filter.
+ * Only the skills module reads these caches: a selection without it leaves them alone.
+ */
+function prepareSkillContentBeforeSync(syncModules: readonly string[] | undefined, dryRun: boolean): void {
+  if (syncModules && !syncModules.includes("skills")) return;
+  softUpdateOverlaySourcesBeforeSync(dryRun);
+  refreshManagedInstalledSkillsBeforeSync(dryRun);
 }
 
 function cloneStateForDryRun(state: AgentBrewState | undefined): AgentBrewState | undefined {
@@ -192,12 +210,7 @@ async function prepareSync(options?: SyncRunnerOptions): Promise<PreparedSync> {
   // Snapshot agent config files before sync so rollback is possible
   snapshotBeforeSync(dryRun);
 
-  // Soft-update stale agentbrew-provided skill sources (catalog, team overlay,
-  // global Agentfile) so managed skills stay current without `sync --pull`.
-  // Within the cache TTL (30 min) this is a cheap state scan + no network.
-  // See `src/sync/soft-update.ts` for the TTL and origin filter.
-  softUpdateOverlaySourcesBeforeSync(dryRun);
-  refreshManagedInstalledSkillsBeforeSync(dryRun);
+  prepareSkillContentBeforeSync(options?.syncModules, dryRun);
 
   return { virtualState };
 }
@@ -302,9 +315,19 @@ function reportPostSyncCompactSummary(elapsedMs: number): void {
   }
 }
 
+function reportSyncPreview(collector: SyncErrorCollector): void {
+  if (collector.hasErrors) {
+    console.error(chalk.yellow(`  ⚠ Sync preview found ${collector.count} error(s):`));
+    console.error(collector.summary());
+    process.exitCode = 1;
+    return;
+  }
+  console.log(chalk.green("  ✓ Sync preview complete"));
+}
+
 /**
  * Runs a list of sync modules sequentially, collecting errors so one failure
- * does not abort the rest. Persists errors so `agentbrew status` can report them.
+ * does not abort the rest. Real sync saves errors for `agentbrew status`.
  */
 export async function runSyncWithErrorCollection(modules: SyncModule[], options?: SyncRunnerOptions): Promise<void> {
   const startedAt = Date.now();
@@ -316,6 +339,10 @@ export async function runSyncWithErrorCollection(modules: SyncModule[], options?
       } catch (error) {
         collector.add(new SyncError(name, errorMessage(error), { cause: error }));
       }
+    }
+    if (options?.dryRun) {
+      reportSyncPreview(collector);
+      return;
     }
     saveSyncErrors(collector);
     if (collector.hasErrors) {
@@ -364,6 +391,11 @@ export async function runSyncParallel(modules: SyncModule[], options?: SyncRunne
     // can fire against the managed section rules-sync just wrote.
     await runSequentialFileShareModules(modules, sharedManifest, collector);
 
+    if (options?.dryRun) {
+      reportSyncPreview(collector);
+      return;
+    }
+
     // Save manifest once after all modules complete
     saveManifest(sharedManifest);
 
@@ -405,7 +437,7 @@ export function buildSyncModules(options: {
     { name: "rules", fn: (shared) => syncRules(options, shared) },
     { name: "commands", fn: (shared) => syncCommands(options, shared) },
     { name: "agents", fn: (shared) => syncAgentDefs(options, shared) },
-    { name: "skills", fn: (shared) => syncSkills(options, shared) },
+    { name: "skills", fn: (shared) => syncSkillsOrThrow(options, shared) },
     { name: "hooks", fn: (shared) => syncHooks(options, shared) },
     { name: "models", fn: (shared) => syncModels(options, shared) },
     { name: "instructions", fn: (shared) => syncInstructions(options, shared) },

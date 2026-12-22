@@ -1,0 +1,756 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016
+# SC2016: jq programs and gh search strings are single-quoted on purpose.
+# Turn a revamp acceptance run into PostHog events, so each end-state story
+# (STORIES.md) has a number over time. METRICS.md says which theory each number tests.
+#
+#   metrics.sh [--dry-run] [--results FILE] [--out FILE]
+#       Reads the run.sh result (default: last-run.tsv and its .receipt), collects
+#       the gauges below, writes one JSON event per line to --out (default: a temp
+#       file), and sends them to PostHog unless --dry-run or consent says no.
+#       A dry run reuses each GitHub read of a run that made it under 10 minutes
+#       ago (REVAMP_GH_CACHE_TTL seconds; 0 turns it off). A send always reads
+#       GitHub again. A merged-PR read that GitHub's per-minute limit refuses
+#       waits 60, 120, then 240 seconds and tries again (#2036).
+#   metrics.sh due [--days N]
+#       Prints when metrics were last sent and exits 1 when that is N days ago or
+#       more (default 7), or never. Agents use it to suggest a new run.
+#
+# Events: one `revamp.story` per story (story, status) and one `revamp.gauge` per
+# gauge (story, name, value, unit, direction, target, and success_met / pivot_met
+# computed from the unrounded reading). A gauge whose evidence
+# cannot be read is sent with readable=false and no value; it is never sent as 0.
+# Privacy: every property is a number, a boolean, or a short token of
+# [A-Za-z0-9_.:-]. Any other value drops the whole event and the run exits 5.
+# Reasons from run.sh are never sent: they can hold paths and names.
+#
+# Sending needs all of: agentbrew telemetry consent "yes" (telemetry.json), no
+# DO_NOT_TRACK=1 or AGENTBREW_TELEMETRY=0, no org sink policy file (corporate
+# machines route telemetry elsewhere and never reach PostHog), and a phc_ key.
+#
+# Exit codes: 0 ok (sent, or not sent because consent says no: it says why),
+# 2 no results file, 3 send failed, 5 a privacy check dropped an event.
+set -u
+here="$(cd "$(dirname "$0")" && pwd)"
+# The upkeep report (S03, S04, S21) ships in bin/. Appended, so a copy earlier
+# on PATH (an install or a test stub) still wins.
+export PATH="$PATH:$here/bin"
+# shellcheck source=tests/helpers.bash
+. "$here/tests/helpers.bash"
+
+LOGDIR="${REVAMP_TELEMETRY_DIR:-$HOME_DIR/.local/share/agentbrew/logs}"
+STATE_FILE="${AGENTBREW_TELEMETRY_STATE:-$LOGDIR/telemetry.json}"
+SINK_FILE="${AGENTBREW_TELEMETRY_SINK_FILE:-$HOME_DIR/.config/agentbrew/telemetry-sink.json}"
+KEY_FILE="${REVAMP_KEY_FILE:-$AGENTBREW/src/core/telemetry-default-key.txt}"
+URL="${REVAMP_POSTHOG_URL:-https://eu.i.posthog.com/batch/}"
+LAST_SYNC="${REVAMP_LAST_SYNC:-$HOME_DIR/.local/state/revamp/metrics-last-sync}"
+LAST_SENT="${REVAMP_LAST_SENT:-$(dirname "$LAST_SYNC")/metrics-last-sent.jsonl}"
+NOW_EPOCH="${REVAMP_NOW_EPOCH:-$(date +%s)}"
+GH_TIMEOUT="${REVAMP_GH_TIMEOUT:-60}"
+# GitHub reads kept between runs (file scope: one owner-only file per gh command
+# line, replaced by each run that makes the read, deleted after a day). They hold PR
+# and issue text, so they stay on this Mac.
+GH_STORE="${REVAMP_GH_CACHE_DIR:-$HOME_DIR/.cache/revamp/gh}"
+GH_TTL="${REVAMP_GH_CACHE_TTL:-600}"
+# A TTL that is not a whole number of seconds keeps and reuses nothing.
+[[ "$GH_TTL" =~ ^[0-9]+$ ]] || GH_TTL=0
+
+# date from epoch: BSD date takes -r, GNU date takes -d @.
+fmt_epoch() { date -u -r "$1" "$2" 2>/dev/null || date -u -d "@$1" "$2"; }
+# A calendar day like 2026-02-30 or 2026-99-99 is malformed, not "not overdue".
+valid_day() { is_day "$1"; }
+days_ago() { fmt_epoch "$((NOW_EPOCH - $1 * 86400))" +%Y-%m-%d; }
+count_lines() { awk 'NF' | wc -l | tr -d ' '; }
+# GNU timeout is not on a stock Mac; without it the command runs unbounded.
+to() { if command -v timeout >/dev/null 2>&1; then timeout "$GH_TIMEOUT" "$@"; else "$@"; fi; }
+gh_store_write() { # file key; the output on stdin. A failed write only costs the next run its speed.
+  local tmp
+  (umask 077; mkdir -p "$GH_STORE") 2>/dev/null && tmp="$(mktemp "$GH_STORE/.new.XXXXXX" 2>/dev/null)" || return 0
+  # Write beside the file, then rename: a run that stops half way leaves no cut-off read.
+  if jq -Rsc --arg key "$2" --argjson now "$NOW_EPOCH" '{key: $key, fetched: $now, out: rtrimstr("\n")}' >"$tmp" 2>/dev/null; then
+    mv -f "$tmp" "$1" 2>/dev/null || rm -f "$tmp"
+  else
+    rm -f "$tmp"
+  fi
+}
+# One GitHub read. The whole gh command line is the key (repo, dates, limit and
+# fields are all in it), so a kept read answers only the same question. Only a dry
+# run reuses one (GH_REUSE, set in main), and only at an age from 0 up to the TTL: a
+# read stamped in the future, or a file of another shape, is made again. A failed
+# read is never kept. Callers still check each page for a cut-off list.
+ghq() {
+  local out key f="" IFS=$'\037'
+  key="$*"
+  if [ "$GH_TTL" -gt 0 ]; then
+    f="$(printf '%s' "$key" | shasum -a 256 2>/dev/null | cut -d' ' -f1)"
+    f="${f:+$GH_STORE/$f.json}"
+  fi
+  if [ -n "$f" ] && [ "${GH_REUSE:-0}" = 1 ] && [ -r "$f" ] \
+    && out="$(jq -r -j -e --arg key "$key" --argjson now "$NOW_EPOCH" --argjson ttl "$GH_TTL" \
+      'select(type == "object" and .key == $key and (.fetched | type) == "number" and (.out | type) == "string"
+        and ($now - .fetched) >= 0 and ($now - .fetched) < $ttl) | .out' "$f" 2>/dev/null)"; then
+    [ -z "${RUN_TMP:-}" ] || echo >>"$RUN_TMP/reused"
+    printf '%s\n' "$out"
+    return 0
+  fi
+  out="$(to gh "$@" 2>"${GH_ERR:-/dev/null}")" || return
+  [ -z "$f" ] || gh_store_write "$f" "$key" <<<"$out"
+  printf '%s\n' "$out"
+}
+# GitHub's per-minute (secondary) limit can refuse a read while the hourly budget
+# still has thousands of points (#2036: about 6 minutes on 2026-12-13). ghq_patient
+# is ghq that waits out such a refusal: one more try after each wait. An empty hourly
+# GraphQL budget refills only on the hour, so it is not waited out. Exit 2: GitHub's
+# limit still refuses the read; exit 1: any other failure.
+GH_RETRY_WAITS=(60 120 240)
+ghq_patient() {
+  local out i=0 err="${RUN_TMP:+$RUN_TMP/gh.err}"
+  [ -n "$err" ] || { ghq "$@"; return; }
+  while :; do
+    out="$(GH_ERR="$err" ghq "$@")" && { printf '%s\n' "$out"; return 0; }
+    grep -qi 'rate limit' "$err" 2>/dev/null || return 1
+    [ "$i" -lt "${#GH_RETRY_WAITS[@]}" ] || return 2
+    [ "$(to gh api rate_limit --jq .resources.graphql.remaining 2>/dev/null)" != 0 ] || return 2
+    sleep "${GH_RETRY_WAITS[$i]}"
+    i=$((i + 1))
+  done
+}
+
+# ---- gauges -------------------------------------------------------------
+# Each g_<name> prints one number and returns 0, or returns non-zero when the
+# evidence cannot be read: a failed git or gh read, a missing repo or file, or a
+# page of results that may be cut off. Then it is sent as unreadable, never as 0.
+# A gauge that tests the same thing as a story calls the story's own helper.
+# name|story|unit|direction|target|pivot  (direction: up = higher is better; story "all" = the whole suite)
+# pivot: the stop line documented in METRICS.md. Every gauge has one; a test checks
+# that both numbers match the gauge's METRICS.md row.
+# Pass/pivot decisions are computed from the unrounded reading, never the display
+# value, and sent as success_met / pivot_met.
+GAUGES='stories_green|all|stories|up|25|1
+undo_tags_on_origin|S01|repos|up|4|4
+eval_only_commits_28d|S02|commits|down|1|3
+goals_zero_skill_edits_28d|S02|goals|up|1|1
+upkeep_weeks_reported|S03|weeks|up|12|1
+upkeep_baseline_weeks|S03|weeks|up|8|8
+net_upkeep_pct_of_baseline|S04|pct|down|25|60
+prs_merged_14d|S05|prs|up|1|1
+prs_14d_closing_issue_pct|S05|pct|up|100|90
+prs_14d_reviewed_pct|S05|pct|up|100|90
+tasks_md_files_in_tooling|S06|files|down|0|0
+open_task_issues|S06|issues|down|363|404
+task_issues_missing_fields|S06|issues|down|0|10
+apps_with_npm_tasks_md|S07|apps|down|0|1
+apps_on_issues|S07|apps|up|3|3
+agentbrew_hook_brew_installed|S08|bool|up|1|1
+npm_packages_deprecated|S09|packages|up|5|5
+claude_hook_commands|S10|commands|down|69|75
+claude_hook_commands_native|S10|commands|up|hook_total|35
+skills_missing_outside_claude|S11|skills|down|0|10
+sync_delegates_left|S12|files|down|0|3
+launchagents_installed|S13|plists|down|41|46
+ollama_launchagents_ours|S14|plists|down|0|1
+careerbrew_py_files|S15|files|down|0|540
+job_search_parity_pass|S16|features|up|25|25
+upstream_contributions_merged|S17|prs|up|2|2
+core_rows_old_path_left|S18|rows|down|0|13
+plan_files_in_repos|S19|files|down|0|518
+plan_issues|S19|issues|up|2|2
+daily_report_age_h|S20|hours|down|16|24
+daily_report_late_7d|S20|times|down|0|1
+owner_minutes_week_4w|S21|minutes|down|230|270
+agent_envs_passing|S22|agents|up|6|6
+restore_rehearsal_age_days|S23|days|down|30|30
+career_ops_pin_ok|S24|bool|up|1|1
+worker_hosts_active|S25|hosts|up|3|2
+prs_merged_7d|health|prs|up|135|111
+pr_lead_time_median_h|health|hours|down|24|48
+main_ci_success_pct|health|pct|up|95|90
+commits_7d_human|health|commits|down|133|223
+open_prs_older_7d|health|prs|down|0|16
+reverted_merges_14d_pct|health|pct|down|2|5
+ci_runner_min_per_merge_7d|health|minutes|down|739|923
+owner_decisions_open|health|decisions|down|3|6
+owner_decisions_overdue|health|decisions|down|0|0
+hook_false_blocks_7d|health|blocks|down|0|0'
+
+g_stories_green() { [ -r "$RESULTS" ] && awk -F'\t' 'NR > 1 && $2 == "green"' "$RESULTS" | count_lines; }
+g_undo_tags_on_origin() {
+  local r n=0 ok=0
+  for r in "${TOOL_REPOS[@]}"; do
+    [ -d "$r/.git" ] || [ -f "$r/.git" ] || continue
+    ok=1
+    to git -C "$r" ls-remote --exit-code --tags origin refs/tags/pre-revamp-2026-12 >/dev/null 2>&1 && n=$((n + 1))
+  done
+  [ "$ok" = 1 ] && echo "$n"
+}
+# One decimal, rounded down, so a value just over a pivot line never reads as on it.
+# Rounded gauges print two numbers: the display value and the full-precision value
+# the pass/pivot decision fields are computed from.
+dec1() { awk -v x="$1" 'BEGIN { printf "%.1f %s\n", int(x * 10) / 10, x }'; }
+# gh page that may be cut off (as many items as asked for) -> fail.
+# Two JSON arrays -> one. Read from stdin, not from an argument: a page list can pass
+# the 1 MB argument limit (three repos of merged PRs with comments and checks do).
+json_concat() { printf '%s\n%s\n' "$1" "$2" | jq -c -s '.[0] + .[1]'; }
+not_full() { jq -e --argjson lim "$GH_LIMIT" 'type == "array" and length < $lim' >/dev/null <<<"$1"; }
+g_eval_only_commits_28d() {
+  # The worst skill-week: most eval-only commits to one skill in one ISO week (S02 allows 1).
+  local log
+  need_repo "$AGENTBREW" 2>/dev/null || return 1
+  log="$(git -C "$AGENTBREW" log "$GIT_REF" --since="$(days_ago 28)" --date=format:%G-W%V --format='@%cd %H' --name-only 2>/dev/null)" || return 1
+  awk '
+    function flush() { if (h != "" && all && files == 1) n[wk " " skill]++ }
+    /^@/ { flush(); split(substr($0, 2), a, " "); wk = a[1]; h = a[2]; all = 1; files = 0; skill = ""; next }
+    NF { files++; if ($0 ~ /evals\/evals\.json$/) { skill = $0; sub(/\/evals\/evals\.json$/, "", skill) } else all = 0 }
+    END { flush(); m = 0; for (k in n) if (n[k] > m) m = n[k]; print m }' <<<"$log"
+}
+g_goals_zero_skill_edits_28d() { clean_goals_28d; }
+g_upkeep_weeks_reported() {
+  local out
+  out="$(upkeep_json 2>/dev/null)" || return 1
+  [ -z "$(week_problems <<<"$out")" ] || return 1
+  jq -e '[.weeks[] | select(.complete == true)] | length' <<<"$out"
+}
+g_upkeep_baseline_weeks() { upkeep_baseline_weeks; }
+g_net_upkeep_pct_of_baseline() {
+  # The same windows as story S04 (helpers upkeep_windows): an invalid report is unreadable.
+  local nums base now
+  nums="$(upkeep_windows 2>/dev/null)" || return 1
+  IFS=$'\t' read -r _ _ _ _ base now _ <<<"$nums"
+  awk -v b="$base" 'BEGIN { exit !(b > 0) }' || return 1
+  dec1 "$(awk -v n="$now" -v b="$base" 'BEGIN { print n * 100 / b }')"
+}
+merged_prs_json() {
+  local r out='[]' page cache="${RUN_TMP:+$RUN_TMP/merged-$1.json}"
+  # Several gauges read the same list; one run reads it from GitHub once.
+  if [ -n "$cache" ] && [ -s "$cache" ]; then cat "$cache"; return; fi
+  # GitHub's limit refused this list after every wait: the later gauges of this run do not wait again.
+  [ -z "$cache" ] || [ ! -e "$cache.refused" ] || return 1
+  for r in "${GH_REPOS[@]}"; do
+    page="$(ghq_patient pr list -R "$r" --state merged --search "merged:>=$(days_ago "$1")" --limit "$GH_LIMIT" \
+      --json "$MERGED_PR_FIELDS")" || { [ $? != 2 ] || [ -z "$cache" ] || : >"$cache.refused"; return 1; }
+    not_full "$page" || return 1
+    page="$(jq -c --arg repo "$r" 'map(. + {repo:$repo})' <<<"$page")" || return 1
+    out="$(json_concat "$out" "$page")" || return 1
+  done
+  [ -z "$cache" ] || printf '%s' "$out" >"$cache"
+  printf '%s' "$out"
+}
+g_prs_merged_14d() { merged_prs_json 14 | jq -e 'length'; }
+g_prs_merged_7d() { merged_prs_json 7 | jq -e 'length'; }
+# Story S05's own rule (revamp/pr-review.mjs) over the non-bot PRs merged since the
+# locked judge_gate_active time: the share with no problem in one part of the rule.
+s05_pct() { # task|review
+  local active prs repo rows all='[]' v
+  active="$(rollout_date judge_gate_active 2>/dev/null)" || return 1
+  prs="$(merged_prs_json 14)" || return 1
+  for repo in "${GH_REPOS[@]}"; do
+    rows="$(jq -c --arg repo "$repo" --arg since "$active" '[.[] | select(.repo == $repo and (.mergedAt // "") >= $since)]' <<<"$prs" | judge_prs "$repo")" || return 1
+    all="$(json_concat "$all" "$rows")" || return 1
+  done
+  v="$(jq -e --arg part "$1" '[.[] | select(.bot | not)] | if length == 0 then error("none")
+    else (map(select(.[$part] == null)) | length) * 100 / length end' <<<"$all")" || return 1
+  dec1 "$v"
+}
+g_prs_14d_closing_issue_pct() { s05_pct task; }
+g_prs_14d_reviewed_pct() { s05_pct review; }
+g_pr_lead_time_median_h() {
+  local v
+  v="$(merged_prs_json 14 | jq -e 'if length == 0 then error("none") else
+    [.[] | ((.mergedAt | fromdate) - (.createdAt | fromdate)) / 3600] | sort
+    | if length % 2 == 1 then .[length / 2 | floor] else (.[length / 2 - 1] + .[length / 2]) / 2 end end')" || return 1
+  dec1 "$v"
+}
+tree_files() { # repo [path] -> tracked file names at GIT_REF, or fails when git cannot read them
+  local out
+  out="$(git -C "$1" ls-tree -r --name-only "$GIT_REF" -- "${2:-.}" 2>/dev/null)" || return 1
+  printf '%s\n' "$out"
+}
+g_tasks_md_files_in_tooling() {
+  local r n=0 files
+  for r in "${TOOL_REPOS[@]}"; do
+    need_repo "$r" 2>/dev/null || return 1
+    files="$(tree_files "$r")" || return 1
+    grep -qx 'TASKS.md' <<<"$files" && n=$((n + 1))
+  done
+  echo "$n"
+}
+open_task_issues_json() {
+  local r out='[]' page
+  for r in "${GH_REPOS[@]}"; do
+    page="$(ghq issue list -R "$r" --state open --label tasks.md --limit "$GH_LIMIT" --json number,body)" || return 1
+    not_full "$page" || return 1
+    # Annotate the repo, so issue numbers stay repo-qualified when pages merge.
+    page="$(jq -c --arg r "$r" 'map(. + {repo: $r})' <<<"$page")" || return 1
+    out="$(json_concat "$out" "$page")" || return 1
+  done
+  printf '%s' "$out"
+}
+g_open_task_issues() { open_task_issues_json | jq -e 'length'; }
+# (open_task_issues_json fails on a page that may be cut off; see below.)
+g_task_issues_missing_fields() {
+  # The same field parser as story S06, so the gauge and the story agree.
+  # The identity is "repo#number": the same number in two repos counts twice.
+  local j
+  j="$(open_task_issues_json)" || return 1
+  jq -r "$FIELDS_JQ" <<<"$j" | cut -d' ' -f1 | sort -u | count_lines
+}
+# A pending app is still searchable. A broken migration invalidates both gauges.
+app_migration_status() {
+  git -C "$2" cat-file -e HEAD:TASKS.md 2>/dev/null && return 1
+  [ "$(app_backend "$2")" = github-issues ] || return 1
+  verified_task_rows "$1" >/dev/null 2>&1 || return 2
+}
+g_apps_with_npm_tasks_md() {
+  local a r rc n=0 seen=0
+  for a in "${TASKS_APPS[@]}"; do
+    [ -n "$RUN_TMP" ] || return 1
+    r="$(task_app_snapshot "$a" "$RUN_TMP")" || return 1
+    seen=1
+    app_migration_status "$a" "$r" || [ "$?" = 1 ] || return 1
+    rc=0
+    app_uses_npm_tasks "$r" || rc=$?
+    case "$rc" in
+      0) n=$((n + 1)) ;;
+      1) ;;
+      *) return 1 ;;
+    esac
+  done
+  [ "$seen" = 1 ] && echo "$n"
+}
+g_agentbrew_hook_brew_installed() {
+  command -v brew >/dev/null 2>&1 || return 1
+  brew list --formula fyodoriv/tap/agentbrew-hook >/dev/null 2>&1 && echo 1 || echo 0
+}
+g_npm_packages_deprecated() {
+  local pair pkg n=0 d
+  command -v npm >/dev/null 2>&1 || return 1
+  for pair in "${NPM_TO_BREW[@]}"; do
+    pkg="${pair%%=*}"
+    d="$(to npm view "$pkg" deprecated 2>/dev/null)" || return 1
+    [ -n "$d" ] && n=$((n + 1))
+  done
+  echo "$n"
+}
+g_claude_hook_commands() { local counts; counts="$(claude_hook_counts)" || return 1; cut -f1 <<<"$counts"; }
+g_claude_hook_commands_native() { local counts; counts="$(claude_hook_counts)" || return 1; cut -f2 <<<"$counts"; }
+# No eligible commands means no target, never a pass at zero.
+t_hook_total() {
+  local total
+  total="$(g_claude_hook_commands)" && [ "$total" -gt 0 ] && echo "$total"
+}
+g_skills_missing_outside_claude() {
+  [ -d "$HOME_DIR/.claude/skills" ] || return 1
+  skills_missing_by_agent | cut -d: -f2- | sort -u | grep -c . || true
+}
+g_sync_delegates_left() {
+  local files
+  need_repo "$AGENTBREW" 2>/dev/null || return 1
+  files="$(tree_files "$AGENTBREW" src/sync)" || return 1
+  grep -cE -- '-delegate\.ts$' <<<"$files" || true
+}
+g_launchagents_installed() { [ -d "$HOME_DIR/Library/LaunchAgents" ] || return 1; find "$HOME_DIR/Library/LaunchAgents" -maxdepth 1 -name '*.plist' | count_lines; }
+g_ollama_launchagents_ours() {
+  [ -d "$HOME_DIR/Library/LaunchAgents" ] || return 1
+  find "$HOME_DIR/Library/LaunchAgents" -maxdepth 1 -iname '*ollama*.plist' ! -name 'com.electron.ollama*' | count_lines
+}
+g_careerbrew_py_files() {
+  local files
+  need_repo "$CAREERBREW" 2>/dev/null || return 1
+  files="$(tree_files "$CAREERBREW")" || return 1
+  grep -c '\.py$' <<<"$files" || true
+}
+g_job_search_parity_pass() {
+  local rec passes
+  rec="$(job_search_parity_record)" || return 1
+  passes="$(job_search_passes "$rec")" || return 1
+  # Without an inventory the target stays unknown, but the record is still readable.
+  if [ -r "$JOB_FEATURES" ]; then
+    grep -Fix -f "$JOB_FEATURES" <<<"$passes" | grep -v '^[[:space:]]*#' | count_lines
+  else
+    count_lines <<<"$passes"
+  fi
+}
+# S16 passes when every listed feature is at parity, so the target is the inventory size.
+t_features_listed() {
+  local n
+  [ -r "$JOB_FEATURES" ] || return 1
+  n="$(grep -v '^[[:space:]]*#' "$JOB_FEATURES" | count_lines)"
+  [ "$n" -gt 0 ] && echo "$n"
+}
+g_upstream_contributions_merged() {
+  local id repo rx page text n=0
+  [ -r "$CONTRIBUTIONS" ] || return 1
+  while IFS=$'\t' read -r id repo rx _; do # the later columns (changed path, declined proof) are for story S17
+    [ "$id" = id ] && continue
+    # GitHub search has no regex, so match the row's regex here, as contribution_state does.
+    page="$(ghq pr list -R "$repo" --author fyodoriv --state merged --limit "$GH_LIMIT" --json number,title,body </dev/null)" || return 1
+    not_full "$page" || return 1
+    text="$(jq -r '.[] | (.title // "") + " " + (.body // "")' <<<"$page")" || return 1
+    grep -qiE -- "$rx" <<<"$text"
+    case "$?" in 0) n=$((n + 1)) ;; 1) ;; *) return 1 ;; esac # 2: a bad regex reads as unknown, not 0
+  done <"$CONTRIBUTIONS"
+  echo "$n"
+}
+g_core_rows_old_path_left() {
+  [ -r "$MANIFEST" ] || return 1
+  [ "$(head -1 "$MANIFEST")" = $'id\tverdict\trepo\tpath\tcheck\tupstream_pr\tkind\tfallback' ] || return 1
+  local n=0 id repo path upstream kind why rc
+  while IFS=$'\t' read -r id _ repo path _ upstream kind _; do
+    [ "$id" = id ] || [ "$kind" != core ] || [ "$path" = - ] && continue
+    # A repo that is not on this Mac cannot show that its old path is gone.
+    [ -d "$APPS/$repo" ] || return 1
+    [ -e "$APPS/$repo/$path" ] || continue
+    if [ "$upstream" != - ]; then
+      # Story S18's own rule: a row done by its fallback keeps its path on
+      # purpose. A row the story cannot decide makes the gauge unreadable.
+      why="$(set +u; row_eval "$id" </dev/null)"; rc=$?
+      [ "$rc" -ne 2 ] || return 1
+      [ "$rc" -eq 0 ] && done_by_fallback "$why" && continue
+    fi
+    n=$((n + 1))
+  done <"$MANIFEST"
+  echo "$n"
+}
+g_plan_files_in_repos() {
+  local r n=0
+  local files
+  for r in "$AGENTBREW" "$DOTFILES"; do
+    need_repo "$r" 2>/dev/null || return 1
+    files="$(tree_files "$r" docs/plans)" || return 1
+    n=$((n + $(count_lines <<<"$files")))
+  done
+  echo "$n"
+}
+g_plan_issues() {
+  local r n=0 c
+  for r in "${PLAN_REPOS[@]}"; do
+    c="$(ghq issue list -R "$r" --label plan --state all --limit 200 --json number --jq length)" || return 1
+    n=$((n + c))
+  done
+  echo "$n"
+}
+g_main_ci_success_pct() {
+  local r out='[]' page
+  for r in "${GH_REPOS[@]}"; do
+    page="$(ghq run list -R "$r" --branch main --limit 20 --json conclusion,status)" || return 1
+    out="$(json_concat "$out" "$page")" || return 1
+  done
+  # Every finished run counts, timed_out and startup_failure included; only skipped,
+  # cancelled (a newer push replaced it) and neutral runs are left out.
+  local v
+  v="$(jq -e '[.[] | select(.status == "completed" and ((.conclusion // "") | IN("skipped", "cancelled", "neutral") | not))]
+    | if length == 0 then error("none") else (map(select(.conclusion == "success")) | length) * 100 / length end' <<<"$out")" || return 1
+  dec1 "$v"
+}
+g_commits_7d_human() {
+  local r n=0
+  local log
+  for r in "${TOOL_REPOS[@]}"; do
+    need_repo "$r" 2>/dev/null || return 1
+    log="$(git -C "$r" log "$GIT_REF" --since="$(days_ago 7)" --format='%an' 2>/dev/null)" || return 1
+    n=$((n + $(grep -v '\[bot\]' <<<"$log" | count_lines)))
+  done
+  echo "$n"
+}
+
+g_apps_on_issues() {
+  local a r n=0 seen=0
+  for a in "${TASKS_APPS[@]}"; do
+    [ -n "$RUN_TMP" ] || return 1
+    r="$(task_app_snapshot "$a" "$RUN_TMP")" || return 1
+    seen=1
+    if app_migration_status "$a" "$r"; then
+      n=$((n + 1))
+    else
+      [ "$?" = 1 ] || return 1
+    fi
+  done
+  [ "$seen" = 1 ] && echo "$n"
+}
+g_daily_report_age_h() {
+  # The same receipt checks as story S20; one decimal, so 16 h 59 min reads 16.9, over 16.
+  local j age
+  j="$(report_receipt 2>/dev/null)" || return 1
+  age=$((STORY_NOW - $(jq -r '.published | fromdateiso8601' <<<"$j")))
+  [ "$age" -ge 0 ] || return 1
+  dec1 "$(awk -v a="$age" 'BEGIN { print a / 3600 }')"
+}
+g_daily_report_late_7d() {
+  local j
+  j="$(report_receipt 2>/dev/null)" || return 1
+  # A receipt from the future cannot say how late the report was: unreadable, never 0.
+  [ "$(jq -r '.published | fromdateiso8601' <<<"$j")" -le "$STORY_NOW" ] || return 1
+  report_slots <<<"$j"
+}
+g_owner_minutes_week_4w() { owner_minutes_mean; }
+g_agent_envs_passing() {
+  [ -r "$AGENT_MATRIX" ] && [ "$(head -1 "$AGENT_MATRIX")" = $'env\tresult\tdate\trevision\tevidence' ] || return 1
+  agent_envs_passing
+}
+g_restore_rehearsal_age_days() { restore_rehearsal_age; }
+# 1 when the S24 pin check passes, 0 when it is red; unreadable (never 0) when gh failed.
+g_career_ops_pin_ok() {
+  local rc
+  story_S24 >/dev/null 2>&1; rc=$?
+  case "$rc" in 0) echo 1 ;; 1) echo 0 ;; *) return 1 ;; esac
+}
+# Hosts whose newest worker row is working or done within 2 days (S25). No receipt
+# means no worker ran: 0. A receipt that cannot be read is unreadable, never 0.
+g_worker_hosts_active() {
+  local h n=0
+  [ -e "$WORKERS" ] || { echo 0; return; }
+  [ -r "$WORKERS" ] && [ "$(head -1 "$WORKERS")" = $'date\thost\ttask\tstate' ] || return 1
+  for h in "${WORKER_HOSTS[@]}"; do [ -n "$(worker_problem "$h")" ] || n=$((n + 1)); done
+  echo "$n"
+}
+g_open_prs_older_7d() {
+  local r n=0 page
+  for r in "${GH_REPOS[@]}"; do
+    page="$(ghq pr list -R "$r" --state open --limit "$GH_LIMIT" --json createdAt)" || return 1
+    not_full "$page" || return 1
+    n=$((n + $(jq --argjson cut "$((NOW_EPOCH - 7 * 86400))" '[.[] | select((.createdAt | fromdate) < $cut)] | length' <<<"$page")))
+  done
+  echo "$n"
+}
+g_reverted_merges_14d_pct() {
+  # Revert commits on the default branch per merged PR, 14 days (DORA change failure proxy).
+  # GitHub's revert button says "Revert ..."; our own commits use the conventional
+  # "revert:" header. Both count.
+  local r n=0 m log
+  for r in "${TOOL_REPOS[@]}"; do
+    need_repo "$r" 2>/dev/null || return 1
+    log="$(git -C "$r" log "$GIT_REF" --since="$(days_ago 14)" --format='%s' 2>/dev/null)" || return 1
+    n=$((n + $(grep -cE '^Revert |^revert:' <<<"$log" || true)))
+  done
+  m="$(g_prs_merged_14d)" || return 1
+  [ "${m:-0}" -gt 0 ] || return 1
+  dec1 "$(awk -v n="$n" -v m="$m" 'BEGIN { print n * 100 / m }')"
+}
+# CI runner minutes: the run time of every job (completed_at - started_at), every
+# attempt, so parallel jobs each count. A run's wall time is not this: it hides
+# parallel jobs and counts queue waits. GitHub lists jobs only per run, so each run
+# costs one API call (1,700 to 2,700 a week across the four repos). Sampling a few runs
+# per workflow missed by up to 60% (#1690: a few runs carry most minutes), so every
+# completed run is read. A completed run never changes, so its minutes are kept in
+# RUNNER_STORE (file scope: repo, run id and minutes only, owner-only, pruned to the
+# current 7 days by each run) and read from GitHub once.
+RUNNER_STORE="${REVAMP_RUNNER_STORE:-$HOME_DIR/.cache/revamp/runner-minutes.tsv}"
+# API calls left for other work: with fewer, the gauge is unreadable instead.
+RUNNER_RESERVE="${REVAMP_RUNNER_RESERVE:-1000}"
+RUNNER_PARALLEL="${REVAMP_RUNNER_PARALLEL:-4}"
+# repo run-id -> "repo<TAB>id<TAB>minutes" (two decimals); prints nothing when the read fails.
+runner_read() {
+  local secs err ms is5xx=1
+  err="$(mktemp "${TMPDIR:-/tmp}/revamp-jobs.XXXXXX")" || return 0
+  if secs="$(gh api --paginate "repos/$1/actions/runs/$2/jobs?filter=all&per_page=100" \
+    --jq '.jobs[] | select(.started_at != null and .completed_at != null)
+      | (.completed_at | fromdate) - (.started_at | fromdate)' 2>"$err")"; then
+    rm -f "$err"
+    awk -v r="$1" -v id="$2" '{ if ($1 > 0) s += $1 } END { printf "%s\t%s\t%.2f\n", r, id, s / 60 }' <<<"$secs"
+    return 0
+  fi
+  # GitHub answers the job list of some finished runs with a server error every time
+  # (a one-job careerbrew run, 2026-12-13). Such a run counts its own duration from the
+  # timing endpoint. Any other failure (a rate limit, say) leaves the run unread.
+  grep -q 'HTTP 5[0-9][0-9]' "$err" && is5xx=0
+  rm -f "$err"
+  [ "$is5xx" = 0 ] || return 0
+  ms="$(gh api "repos/$1/actions/runs/$2/timing" --jq '.run_duration_ms' 2>/dev/null)" || return 0
+  [[ "$ms" =~ ^[0-9]+$ ]] || return 0
+  awk -v r="$1" -v id="$2" -v ms="$ms" 'BEGIN { printf "%s\t%s\t%.2f\n", r, id, ms / 60000 }'
+}
+g_ci_runner_min_per_merge_7d() {
+  local r d page runs='' m todo need left new
+  for r in "${GH_REPOS[@]}"; do
+    # GitHub lists at most 1,000 runs per query, whatever the limit, and a busy repo
+    # starts more in a week (agentbrew and careerbrew in December 2026). So list one
+    # UTC day at a time: the same 8 days as ">= 7 days ago", each page checked whole.
+    for d in 7 6 5 4 3 2 1 0; do
+      page="$(ghq run list -R "$r" --created "$(days_ago "$d")" --limit "$GH_LIMIT" --json databaseId,status)" || return 1
+      not_full "$page" || return 1
+      runs+="$(jq -r --arg r "$r" '.[] | select(.status == "completed") | "\($r)\t\(.databaseId)"' <<<"$page")"$'\n' || return 1
+    done
+  done
+  runs="$(awk 'NF' <<<"$runs")"
+  [ -n "$runs" ] || return 1
+  m="$(g_prs_merged_7d)" || return 1
+  [ "${m:-0}" -gt 0 ] || return 1
+  (umask 077; mkdir -p "$(dirname "$RUNNER_STORE")" && touch "$RUNNER_STORE") 2>/dev/null || return 1
+  # Runs the store has no minutes for yet.
+  # (NR == FNR cannot tell the files apart when the store is empty: match the name.)
+  todo="$(awk -F'\t' -v store="$RUNNER_STORE" 'FILENAME == store { seen[$1 FS $2] = 1; next } !(($1 FS $2) in seen)' "$RUNNER_STORE" - <<<"$runs")"
+  need="$(count_lines <<<"$todo")"
+  if [ "$need" -gt 0 ]; then
+    left="$(to gh api rate_limit --jq .resources.core.remaining 2>/dev/null)" || return 1
+    [[ "$left" =~ ^[0-9]+$ ]] && [ "$left" -ge $((need + RUNNER_RESERVE)) ] || return 1
+    export -f runner_read
+    new="$(awk 'NF' <<<"$todo" | xargs -P "$RUNNER_PARALLEL" -n 2 bash -c 'runner_read "$0" "$1"')"
+    # Keep what was read, even when some reads failed: a later run reads only the rest.
+    [ -z "$new" ] || printf '%s\n' "$new" >>"$RUNNER_STORE"
+    [ "$(count_lines <<<"$new")" -eq "$need" ] || return 1
+  fi
+  # Prune the store to this window, then sum it: every listed run must have minutes.
+  local kept
+  kept="$(awk -F'\t' -v store="$RUNNER_STORE" 'FILENAME != store { want[$1 FS $2] = 1; next } (($1 FS $2) in want) && !(($1 FS $2) in seen) { seen[$1 FS $2] = 1; print }' - "$RUNNER_STORE" <<<"$runs")"
+  printf '%s\n' "$kept" >"$RUNNER_STORE"
+  [ "$(count_lines <<<"$kept")" -eq "$(count_lines <<<"$runs")" ] || return 1
+  dec1 "$(awk -F'\t' -v m="$m" '{ s += $3 } END { print s / m }' <<<"$kept")"
+}
+# Would-blocks marked wrong in 7 days, from each hook's report-only week (#1675).
+# Unreadable (never 0) before the first week starts, or while a row has no mark.
+g_hook_false_blocks_7d() { REVAMP_HOME="$HOME_DIR" REVAMP_NOW_EPOCH="$NOW_EPOCH" bash "$here/hook-false-blocks.sh" count; }
+# decisions.tsv: id answer source due trigger. A pending row (source starts with
+# "pending") waits on the owner; due is the date it must be answered by, or "on trigger"
+# for a wait that only starts when its trigger happens (a pivot fires, a rollback needs a package).
+decisions_ok() { [ -r "$DECISIONS" ] && [ "$(head -1 "$DECISIONS")" = $'id\tanswer\tsource\tdue\ttrigger' ]; }
+decisions_rows_ok() {
+  # Every register row is complete (5 fields). A truncated row is not evidence.
+  decisions_ok || return 1
+  awk -F'\t' 'NR > 1 && NF != 5 { bad = 1 } END { exit bad }' "$DECISIONS" || return 1
+}
+g_owner_decisions_open() {
+  decisions_rows_ok || return 1
+  awk -F'\t' 'NR > 1 && $3 ~ /^pending/' "$DECISIONS" | count_lines
+}
+g_owner_decisions_overdue() {
+  decisions_rows_ok || return 1
+  # A pending row without a calendar due date cannot be checked: unreadable, never 0.
+  awk -F'\t' 'NR > 1 && $3 ~ /^pending/ && $4 !~ /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/ { bad = 1 } END { exit bad }' "$DECISIONS" || return 1
+  # A due date that is not a real calendar day is malformed, never "not overdue".
+  local src due
+  while IFS=$'\t' read -r _ _ src due _; do
+    case "$src" in pending*) ;; *) continue ;; esac
+    [[ "$due" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || continue
+    valid_day "$due" || return 1
+  done <"$DECISIONS"
+  awk -F'\t' -v t="$TODAY" 'NR > 1 && $3 ~ /^pending/ && $4 ~ /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/ && $4 < t' "$DECISIONS" | count_lines
+}
+
+# ---- events -------------------------------------------------------------
+# Drop any event with a property that is not a number, a boolean or a short token.
+PRIVACY_FILTER='def ok: (type == "number") or (type == "boolean") or (type == "null")
+  or (type == "string" and test("^[A-Za-z0-9_.:$-]{1,64}$"));
+  select([.event, .distinct_id, (.properties | to_entries[] | .key, .value)] | all(ok))'
+
+consent_reason() {
+  [ "${DO_NOT_TRACK:-}" = 1 ] && { echo "DO_NOT_TRACK=1"; return; }
+  [ "${AGENTBREW_TELEMETRY:-}" = 0 ] && { echo "AGENTBREW_TELEMETRY=0"; return; }
+  [ -e "$SINK_FILE" ] && { echo "a telemetry sink policy is set (org machine); revamp metrics go only to the owner's PostHog"; return; }
+  [ "$(jq -r '.consent // "unset"' "$STATE_FILE" 2>/dev/null)" = yes ] || { echo "agentbrew telemetry consent is not yes"; return; }
+  grep -qE '^phc_[A-Za-z0-9]{20,}$' "$KEY_FILE" 2>/dev/null || { echo "no PostHog project key"; return; }
+}
+
+cmd_due() {
+  local days=7 last
+  [ "${1:-}" = --days ] && days="$2"
+  last="$(cat "$LAST_SYNC" 2>/dev/null)"
+  if ! [[ "$last" =~ ^[0-9]+$ ]]; then echo "revamp metrics: never sent; run: heavy-run bash revamp/run.sh && bash revamp/metrics.sh"; return 1; fi
+  local age=$(((NOW_EPOCH - last) / 86400))
+  echo "revamp metrics: last sent $(fmt_epoch "$last" '+%Y-%m-%d %H:%M UTC') ($age days ago)"
+  [ "$age" -lt "$days" ] || { echo "due: run heavy-run bash revamp/run.sh && bash revamp/metrics.sh, then read the dashboard"; return 1; }
+}
+
+main() {
+  local dry=0 results="$here/last-run.tsv" out=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      due) shift; cmd_due "$@"; return ;;
+      --dry-run) dry=1 ;;
+      --results) results="$2"; shift ;;
+      --out) out="$2"; shift ;;
+      *) echo "metrics.sh: unknown argument $1" >&2; return 64 ;;
+    esac
+    shift
+  done
+  RESULTS="$results"
+  # Save today's app and prompt rows first: macOS keeps about 28 days of app
+  # usage. A failed read keeps the saved rows and never stops the run (#2059).
+  # A dry run writes nothing.
+  [ "$dry" = 1 ] || "$here/bin/owner-time" snapshot >/dev/null 2>&1 \
+    || echo "metrics.sh: owner-time snapshot could not read every source; owner minutes may be null" >&2
+  [ -r "$results" ] || { echo "metrics.sh: no results file $results (a clean checkout has none); run heavy-run bash revamp/run.sh first" >&2; return 2; }
+  # macOS mktemp with no template ignores $TMPDIR; name the folder and stop on failure.
+  tmpf() { mktemp "${TMPDIR:-/tmp}/revamp-metrics.XXXXXX" 2>/dev/null || { echo "metrics.sh: cannot make a temp file in ${TMPDIR:-/tmp}" >&2; return 1; }; }
+  if [ -z "$out" ]; then out="$(tmpf)" || return 1; fi
+  local rev run_id distinct ts
+  rev="$(sed -n 's/^revision=//p' "$results.receipt" 2>/dev/null | head -1)"
+  rev="${rev/+uncommitted/-dirty}"
+  [[ "$rev" =~ ^[0-9a-f]{7,12}(-dirty)?$ ]] || rev=unknown
+  run_id="r$NOW_EPOCH"
+  distinct="$(jq -r '.installId // empty' "$STATE_FILE" 2>/dev/null)"
+  [[ "$distinct" =~ ^[A-Za-z0-9_.:-]{8,64}$ ]] || distinct="revamp-unknown"
+  ts="$(fmt_epoch "$NOW_EPOCH" +%Y-%m-%dT%H:%M:%SZ)"
+  local base
+  base="$(jq -nc --arg d "$distinct" --arg ts "$ts" --arg run "$run_id" --arg rev "$rev" \
+    '{distinct_id: $d, timestamp: $ts, properties: {run_id: $run, suite_rev: $rev, "$geoip_disable": true, "$process_person_profile": false}}')"
+
+  local raw
+  raw="$(tmpf)" || return 1
+  RUN_TMP="$(mktemp -d "${TMPDIR:-/tmp}/revamp-prs.XXXXXX" 2>/dev/null)" || RUN_TMP=""
+  # Only a dry run reuses a kept GitHub read. A send reads GitHub again, so the
+  # numbers in PostHog are as new as their timestamp.
+  GH_REUSE="$dry"
+  local story status
+  while IFS=$'\t' read -r story status _; do
+    [ "$story" = story ] && continue
+    jq -c --arg s "$story" --arg st "$status" '. + {event: "revamp.story"} | .properties += {story: $s, status: $st, green: ($st == "green")}' <<<"$base" >>"$raw"
+  done <"$results"
+
+  local name sid unit dir target pivot gout v precise tj
+  while IFS='|' read -r name sid unit dir target pivot; do
+    pivot="${pivot:--}"
+    # A label target becomes the number its t_<label> function reads. With no such
+    # function, or when the read fails, the label itself is sent: never a 0.
+    tj="$target"
+    if ! [[ "$target" =~ ^-?[0-9]+(\.[0-9]+)?$ ]]; then
+      tj="\"$target\""
+      if declare -F "t_$target" >/dev/null && gout="$("t_$target" 2>/dev/null)" && [[ "$gout" =~ ^[0-9]+$ ]]; then tj="$gout"; fi
+    fi
+    if gout="$("g_$name" 2>/dev/null)"; then
+      v="${gout%%[[:space:]]*}"
+      precise="${gout#*[[:space:]]}"
+      [ "$precise" = "$gout" ] && precise="$v"
+      if [[ "$v" =~ ^-?[0-9]+(\.[0-9]+)?$ && "$precise" =~ ^-?[0-9]+(\.[0-9]+)?$ ]]; then
+        # success_met / pivot_met use the unrounded reading: 25.09 reads 25.0
+        # and still fails a 25 line. Down: pass at or under target, pivot fires
+        # past it; up: pass at or over target, pivot fires under it.
+        jq -c --arg n "$name" --arg s "$sid" --arg u "$unit" --arg dr "$dir" --argjson t "$tj" --argjson v "$v" --argjson precise "$precise" --arg p "$pivot" \
+          '. + {event: "revamp.gauge"} | .properties += {story: $s, name: $n, value: $v, unit: $u, direction: $dr, target: $t, readable: true}
+          | (if ($t | type) == "number" then .properties.success_met = (if $dr == "up" then $precise >= $t else $precise <= $t end) else . end)
+          | (if $p == "-" then . else .properties.pivot_met = (if $dr == "up" then $precise < ($p | tonumber) else $precise > ($p | tonumber) end) end)' <<<"$base" >>"$raw"
+        continue
+      fi
+    fi
+    jq -c --arg n "$name" --arg s "$sid" --arg u "$unit" --arg dr "$dir" --argjson t "$tj" \
+      '. + {event: "revamp.gauge"} | .properties += {story: $s, name: $n, unit: $u, direction: $dr, target: $t, readable: false}' <<<"$base" >>"$raw"
+  done <<<"${REVAMP_GAUGES:-$GAUGES}"
+
+  jq -c "$PRIVACY_FILTER" "$raw" >"$out"
+  local before after
+  before="$(count_lines <"$raw")"; after="$(count_lines <"$out")"
+  rm -f "$raw"
+  local reused=0
+  [ -z "$RUN_TMP" ] || { [ ! -e "$RUN_TMP/reused" ] || reused="$(wc -l <"$RUN_TMP/reused" | tr -d ' ')"; rm -rf "$RUN_TMP"; }
+  [ "$reused" = 0 ] || echo "metrics.sh: $reused GitHub reads reuse an answer under $GH_TTL s old; REVAMP_GH_CACHE_TTL=0 reads GitHub again"
+  # Kept reads are named by their command line, which holds dates: drop day-old files.
+  [ "$GH_TTL" = 0 ] || find "$GH_STORE" -type f -mmin +1440 -delete 2>/dev/null
+  echo "metrics.sh: run $run_id, $after events ($(grep -c '"revamp.story"' "$out") stories, $(grep -c '"readable":true' "$out") readable gauges, $(grep -c '"readable":false' "$out") unreadable) in $out"
+  if [ "$after" -ne "$before" ]; then
+    echo "metrics.sh: privacy check dropped $((before - after)) event(s); nothing sent" >&2
+    return 5
+  fi
+  [ "$dry" = 1 ] && { echo "metrics.sh: dry run, nothing sent"; return 0; }
+  local why
+  why="$(consent_reason)"
+  [ -z "$why" ] || { echo "metrics.sh: not sent: $why"; return 0; }
+  local code
+  code="$(jq -sc --rawfile k "$KEY_FILE" '{api_key: ($k | rtrimstr("\n")), batch: .}' "$out" \
+    | curl -sS -o /dev/null -w '%{http_code}' --max-time 30 -H 'Content-Type: application/json' --data-binary @- "$URL")" || code=000
+  [ "$code" = 200 ] || { echo "metrics.sh: send failed (HTTP $code)" >&2; return 3; }
+  mkdir -p "$(dirname "$LAST_SYNC")" && echo "$NOW_EPOCH" >"$LAST_SYNC"
+  # posthog-dashboard.sh check compares PostHog with this copy of the send.
+  cp "$out" "$LAST_SENT"
+  echo "metrics.sh: sent $after events (HTTP 200); run_id $run_id"
+}
+
+[ "${REVAMP_METRICS_LIB:-0}" = 1 ] || main "$@"

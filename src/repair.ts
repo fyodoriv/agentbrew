@@ -173,11 +173,12 @@ async function runFix(started: number): Promise<void> {
   };
 
   await step("mcp", () => syncMcpServers());
-  // syncInstructions must run before syncRules so the managed rules section
-  // (appended by syncRules) is not overwritten by the raw AGENTS.md template.
-  await step("instructions", () => syncInstructions({ quiet: true }));
   // syncRules dedupes shared-rules.md before it deploys the rules.
   await step("rules", () => syncRules());
+  // Rules before instructions, as in `agentbrew sync` (runSequentialFileShareModules):
+  // instructions sync drops template sections whose headings the fresh rules
+  // block repeats. In the other order the drift check sees a stale block (#1426).
+  await step("instructions", () => syncInstructions({ quiet: true }));
   await step("commands", () => syncCommands());
   await step("skills", async () => {
     await syncSkills({ quiet: true });
@@ -220,7 +221,7 @@ async function runFix(started: number): Promise<void> {
   // run reported "Fixed N issue(s)" for those types indefinitely.
   const mcpDrift = checkMcpDrift();
   const mcpBarePlaceholdersDrift = checkBarePlaceholdersDrift();
-  const mcpPermissionsDrift = checkMcpPermissionDrift();
+  const mcpPermissionsDrift = checkMcpPermissionDrift().filter((item) => item.type === "mcp-permissions");
   const rulesDrift = checkRulesDrift();
   const skillsDrift = checkSkillsDrift();
   const brokenSymlinks = checkBrokenSymlinks();

@@ -1,3 +1,6 @@
+import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("./state.js", () => {
@@ -133,6 +136,65 @@ describe("fetchSources", () => {
     expect(results[0].error).toBe("git clone failed");
     expect(results[0].itemCount).toBe(0);
     expect(mockSaveState).toHaveBeenCalled();
+  });
+
+  describe("unreadable source keeps its previous index (#2008)", () => {
+    const previousItems = [{ name: "debug", description: "Debugging skill", type: "skill" as const }];
+    const previousIndexedAt = new Date(Date.now() - 25 * 60 * 60 * 1000).toISOString();
+
+    async function useRealIndexSource(): Promise<void> {
+      const actual = await vi.importActual<typeof import("./catalog/index-source.js")>("./catalog/index-source.js");
+      mockIndexSource.mockImplementation(actual.indexSource);
+    }
+
+    function expectUnchanged(source: Source, results: Awaited<ReturnType<typeof fetchSources>>): void {
+      expect(source.availableItems).toEqual(previousItems);
+      expect(source.indexedAt).toBe(previousIndexedAt);
+      expect(results).toHaveLength(1);
+      expect(results[0].source).toBe(source.url);
+      expect(results[0].error).toBeTruthy();
+    }
+
+    it("records an error when a local source folder is missing", async () => {
+      await useRealIndexSource();
+      const missing = join(mkdtempSync(join(tmpdir(), "fetch-missing-")), "moved-away");
+      const source = makeSource({
+        url: missing,
+        type: "local",
+        availableItems: [...previousItems],
+        indexedAt: previousIndexedAt,
+      });
+      mockRequireState.mockReturnValue(makeState([source]) as never);
+
+      const results = await fetchSources();
+      expectUnchanged(source, results);
+      expect(results[0].error).toContain(missing);
+    });
+
+    it("records an error when the git probe times out", async () => {
+      await useRealIndexSource();
+      const binDir = mkdtempSync(join(tmpdir(), "fetch-slow-git-"));
+      const fakeGit = join(binDir, "git");
+      writeFileSync(fakeGit, "#!/bin/sh\nexec sleep 30\n");
+      chmodSync(fakeGit, 0o755);
+      const saved = { PATH: process.env.PATH, BASH_ENV: process.env.BASH_ENV, ENV: process.env.ENV };
+      process.env.PATH = `${binDir}:/usr/bin:/bin`;
+      delete process.env.BASH_ENV;
+      delete process.env.ENV;
+      try {
+        const source = makeSource({ availableItems: [...previousItems], indexedAt: previousIndexedAt });
+        mockRequireState.mockReturnValue(makeState([source]) as never);
+
+        const results = await fetchSources();
+        expectUnchanged(source, results);
+        expect(results[0].error).toMatch(/git/);
+      } finally {
+        for (const [key, value] of Object.entries(saved)) {
+          if (value === undefined) delete process.env[key];
+          else process.env[key] = value;
+        }
+      }
+    });
   });
 
   it("adds registry sources to state if not already present", async () => {

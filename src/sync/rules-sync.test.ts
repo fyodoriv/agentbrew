@@ -27,6 +27,8 @@ vi.mock("./rules-delegate.js", () => ({
   delegateRulesGenerate: vi.fn(() => new Map()),
 }));
 
+vi.mock("./orca-codex-homes.js", () => ({ getOrcaCodexHomes: () => [] }));
+
 import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { sync as writeFileSync } from "write-file-atomic";
 import { saveManifest, writeIfChanged } from "../manifest.js";
@@ -141,6 +143,35 @@ describe("replaceManagedSection", () => {
     expect(result).toContain("new rules");
     expect(result).not.toContain("old rules");
     expect(result).toContain("after");
+  });
+});
+
+describe("computeRulesDiff — unpaired managed markers (#1906)", () => {
+  it("refuses to rewrite a file whose start marker has no end marker", () => {
+    const existing = `# Mine\n${START_MARKER}\nuser text A\n`;
+    const diffs = computeRulesDiff("new rules", [
+      { agentName: "agent-a", existingContent: existing, expandedPath: "~/CLAUDE.md" },
+    ]);
+    expect(diffs[0].action).toBe("error");
+    expect(diffs[0].newContent).toBeUndefined();
+    expect(diffs[0].error).toContain("~/CLAUDE.md:2");
+  });
+
+  it("keeps user text across two passes over an orphan start marker", () => {
+    const existing = `# Mine\n${START_MARKER}\nuser text A\n`;
+    for (let pass = 0; pass < 2; pass++) {
+      const [diff] = computeRulesDiff("new rules", [{ agentName: "a", existingContent: existing, expandedPath: "f" }]);
+      expect(diff.action).toBe("error");
+    }
+    expect(existing).toContain("user text A");
+  });
+
+  it("refuses an end marker without a start marker", () => {
+    const [diff] = computeRulesDiff("new", [
+      { agentName: "a", existingContent: `text\n${END_MARKER}\n`, expandedPath: "f" },
+    ]);
+    expect(diff.action).toBe("error");
+    expect(diff.error).toContain("f:2");
   });
 });
 

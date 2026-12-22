@@ -66,7 +66,7 @@ case "$HOOK_TOOL_NAME" in
 esac
 
 # Check the payload size + shape
-PAYLOAD_SIZE=$(printf '%s' "$INPUT" | jq -r '.tool_input | tostring | length' 2>/dev/null || echo 0)
+PAYLOAD_SIZE=$(printf '%s' "$INPUT" | hook_jq -r '.tool_input | tostring | length' 2>/dev/null || echo 0)
 REPLACE_MODE=$(json_get "$INPUT" '.tool_input.replaceMode // .tool_input.mode // ""')
 HAS_BODY=$(json_get "$INPUT" '.tool_input.body // ""')
 
@@ -85,7 +85,7 @@ fi
 # Detect replaceAllText with an empty search string (matches everything).
 # The Docs API shape is containsText: {text, matchCase}; a bare string is
 # accepted too.
-EMPTY_REPLACE_ALL=$(printf '%s' "$INPUT" | jq -r '[.tool_input | .. | objects | .replaceAllText? | objects | .containsText | if type == "object" then .text else . end | select(. == "")] | length > 0' 2>/dev/null || echo false)
+EMPTY_REPLACE_ALL=$(printf '%s' "$INPUT" | hook_jq -r '[.tool_input | .. | objects | .replaceAllText? | objects | .containsText | if type == "object" then .text else . end | select(. == "")] | length > 0' 2>/dev/null || echo false)
 if [ "$EMPTY_REPLACE_ALL" = "true" ]; then
   verdict_block "$HOOK_ID" "GDoc Surgical-Edit-Only (ABSOLUTE): replaceAllText with empty match pattern targets the entire doc. Use a specific search string. Bypass: HOOK_BYPASS_GDOC_SURGICAL_EDIT_ONLY=1."
 fi

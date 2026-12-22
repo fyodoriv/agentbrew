@@ -37,7 +37,7 @@ The codebase has three concentric layers; cross-layer reads are forbidden in the
 
 1. **CLI / commands layer** (`src/cli.ts`, `src/commands/`) — argv parsing, output formatting, exit codes. Stateless.
 2. **Engine layer** (`src/sync/`, `src/catalog/`, `src/mcp/`, `src/skills/`, `src/core/`) — pure functions where possible; isolated I/O at adapter boundaries. This is where business logic lives.
-3. **Adapter layer** (`src/sync/mcp-delegate.ts`, `rules-delegate.ts`, `commands-delegate.ts`, `src/adapters/rule-lint.minsky.ts`, per-agent maps in `src/core/agents.yaml`) — calls out to external tools (`mcpm`, `ai-rules`, `skills add`, Minsky's `scripts/check-rule-*.mjs`) or writes config files.
+3. **Adapter layer** (`src/sync/mcp-delegate.ts`, `rules-delegate.ts`, `commands-delegate.ts`, per-agent maps in `src/core/agents.yaml`) — calls out to external tools (`mcpm`, `ai-rules`, `skills add`) or writes config files.
 
 State lives only in `~/.config/agentbrew/` (manifest, state, backups). The repo itself is stateless.
 
@@ -54,7 +54,7 @@ Detailed table is in [`docs/repo-map.md` § "Data Flow"](docs/repo-map.md#data-f
 
 **Always-fresh managed skills.** Plain `agentbrew sync` (via `src/sync/soft-update.ts` + `refreshInstalledSkills` in `src/sync-runner.ts`) refetches stale caches and re-copies installed skills for agentbrew-managed sources only (`origin: catalog`, `team:<label>`, `global`). User/project/agentfile sources refresh on `agentbrew sync --pull` only. Built-in `skill-plugins/dev/` is read directly from the agentbrew checkout — no cache step.
 
-| `templates/AGENTS.md` | `instructions-sync.ts` | `~/.claude/CLAUDE.md`, etc. | merged with shared-rules.md |
+| `templates/AGENTS.md` | `instructions-sync.ts` | `~/.claude/CLAUDE.md`, etc. | merged with shared-rules.md; a `dist/` build inside a git checkout reads the checkout's `templates/`, not its build-time `dist/templates/` copy |
 | `templates/scripts/*`, `scripts/check-pr-vision-trace.mjs` | `helper-scripts.ts` (called by `instructions-sync.ts`) | `~/.config/agentbrew/scripts/*` | writes only missing files or files agentbrew wrote (manifest hash); keeps any other file |
 | Agentfile `hooks:` | `hooks-sync.ts` | `~/.claude/settings.json`, `~/.codex/hooks.json` | Per-agent native hook formats |
 
@@ -72,7 +72,10 @@ state.memory.enabled === true
 The managed entry uses source `agentbrew-memory`, an empty command/argument/env
 set, and `http://127.0.0.1:18765/mcp`. Apply, sync, and repair paths reconcile a
 missing or malformed entry before computing agent fan-out. An unchanged entry
-keeps its `addedAt` metadata, so healthy syncs remain no-ops.
+keeps its `addedAt` metadata, so healthy syncs remain no-ops. `memory maintain`
+and `memory fix` write `$XDG_STATE_HOME/agentbrew/memory-maintain.ok` (creating
+its parent folder); `memory doctor` reads the managed entry's `addedAt` to fail
+a missing marker once memory has been enabled for more than a day.
 
 `Agentfile` merge preserves `memory.enabled` and deduplicates pack paths after
 resolving each path relative to its declaring file. Agentfile generation emits
@@ -108,12 +111,11 @@ row names a file that does not exist.
 | Tool | Called from | Adapter |
 |---|---|---|
 | MCP Registry (`registry.modelcontextprotocol.io`) | `src/adapters/mcp-registry.ts` | adapter |
-| Minsky rule lints | `src/adapters/rule-lint.minsky.ts` (interface `src/adapters/rule-lint.ts`) | adapter |
 | skills CLI (`npx skills`) | `src/update.ts` | direct: two read-and-update calls in one function; the delegation layer is `npx` itself |
 | mcpm.sh | `src/sync/mcp-delegate.ts` | direct: the `*-delegate.ts` module is the boundary for this tool |
 | ai-rules | `src/sync/rules-delegate.ts`, `src/sync/commands-delegate.ts` | direct: same delegate-module boundary |
 | GitHub CLI (`gh`) | `src/integrations/gh-issues.ts` | direct: one integration module owns every call |
-| Ollama | `src/mcp/opencode-bootstrap.ts` | direct: optional local-model bootstrap, one module |
+| Ollama | `src/mcp/opencode-bootstrap.ts`, `src/mcp/ollama-app-owner.ts` | direct: optional local-model bootstrap; it defers to the Ollama app's login item when present |
 | git | `src/core/git-retry.ts`, `src/mcp/mcp-git.ts` | direct: a system tool, wrapped for retries only |
 
 ## Ownership boundary

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { MEMORY_UVX_ARGS } from "../memory/constants.js";
 import type { AgentConfig, McpServer, SkillSourceDir, Source } from "../types.js";
 
 vi.mock("node:child_process", () => ({
@@ -467,6 +468,11 @@ describe("skill source ownership", () => {
       analyze: "fyodoriv/agentbrew",
       "ubiquitous-language": "fyodoriv/agentbrew",
       caveman: "fyodoriv/agentbrew",
+      "karpathy-disciplines": "fyodoriv/agentbrew",
+      "pre-register": "fyodoriv/agentbrew",
+      "split-roles": "fyodoriv/agentbrew",
+      "failure-modes": "fyodoriv/agentbrew",
+      "rule-to-lint": "fyodoriv/agentbrew",
       "project-audit": "fyodoriv/agentbrew",
       "git-diagnose-codebase": "fyodoriv/agentbrew",
       "strategic-review": "fyodoriv/agentbrew",
@@ -483,7 +489,6 @@ describe("skill source ownership", () => {
       "companion-task-groom": "fyodoriv/agentbrew",
       "companion-test-gaps": "fyodoriv/agentbrew",
       grind: "fyodoriv/agentbrew",
-      "grind-report": "fyodoriv/agentbrew",
       sweep: "fyodoriv/agentbrew",
       "update-tooling": "fyodoriv/dotfiles",
       "tooling-checkup": "fyodoriv/dotfiles",
@@ -514,6 +519,21 @@ describe("catalog MCP smoke calls", () => {
       .map((server) => server.name);
 
     expect(missing).toEqual([]);
+  });
+
+  it("pins the npm package for each npx MCP server", () => {
+    mockLoadState.mockReturnValue(makeState());
+    for (const server of loadCatalog().mcp_servers.filter((entry) => entry.command === "npx")) {
+      const pkg = server.args?.find((arg) => !arg.startsWith("-"));
+      expect(pkg, server.name).toMatch(/@\d+\.\d+\.\d+$/u);
+    }
+  });
+
+  it("requires explicit selection for local browser servers", () => {
+    mockLoadState.mockReturnValue(makeState());
+    const recommended = loadCatalog().mcp_servers.filter((server) => server.recommended);
+    expect(recommended.map((server) => server.name)).not.toContain("playwright");
+    expect(recommended.map((server) => server.name)).not.toContain("chrome-devtools");
   });
 
   it("keeps profile-owning browser MCPs isolated for multi-agent probes", () => {
@@ -576,7 +596,7 @@ describe("code-context MCP catalog entries", () => {
 
     expect(context7?.recommended).toBe(true);
     expect(context7?.command).toBe("npx");
-    expect(context7?.args).toContain("@upstash/context7-mcp@latest");
+    expect(context7?.args).toContainEqual(expect.stringMatching(/^@upstash\/context7-mcp@/u));
     expect(context7?.smokeCall?.tool).toBe("resolve-library-id");
   });
 
@@ -627,7 +647,7 @@ describe("memory in catalog", () => {
     const memory = data.mcpServers.find((server) => server.name === "memory");
     expect(memory).toBeDefined();
     expect(memory!.command).toBe("uvx");
-    expect(memory!.args).toEqual(["--system-certs", "--from", "mcp-memory-service[sqlite]", "memory", "server"]);
+    expect(memory!.args).toEqual([...MEMORY_UVX_ARGS, "server"]);
     expect(memory!.env).toEqual({
       MCP_MEMORY_STORAGE_BACKEND: "sqlite_vec",
       MCP_HYBRID_FUSION_METHOD: "rrf",
@@ -747,25 +767,16 @@ describe("impeccable in catalog", () => {
     expect(impeccable).toBeDefined();
     expect(impeccable!.source).toBe("pbakaus/impeccable");
     expect(impeccable!.category).toBe("design");
-    // recommended: false stays — taste is already recommended in the same
-    // category, and design skills are per-taste choices.
     expect(impeccable!.recommended).toBe(false);
   });
 
-  it("disambiguates impeccable from taste / frontend-design / web-design-guidelines in the description", () => {
-    // Multiple design skills share the catalog. The description has to
-    // spell out the difference vs the other design skills in the catalog so users
-    // don't install all four expecting them to compose.
+  it("keeps Impeccable's command set distinct from Hallmark's creative route", () => {
     mockLoadState.mockReturnValue(makeState());
     const data = getCatalogData({ skills: true });
-    const impeccable = data.skills.find((s) => s.name === "impeccable");
-    expect(impeccable).toBeDefined();
-    // Description must reference at least one neighbour by name to be
-    // useful disambiguation text.
-    const description = impeccable!.description;
-    const mentionsNeighbour =
-      description.includes("taste") || description.includes("frontend-design") || description.includes("web-design");
-    expect(mentionsNeighbour).toBe(true);
+    const description = data.skills.find((skill) => skill.name === "impeccable")?.description ?? "";
+    expect(description).toContain("project uses its command set");
+    expect(description).toContain("Choose Hallmark for creative direction");
+    expect(description).not.toMatch(/\btaste\b|\bfrontend-design\b|\bweb-design-guidelines\b/iu);
   });
 });
 

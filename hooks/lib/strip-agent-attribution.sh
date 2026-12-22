@@ -11,7 +11,7 @@
 #
 # Behavior:
 #   1. Removes vendor-specific attribution lines that any AI agent
-#      (Devin, Claude, Windsurf, Copilot, Aider, Augment, …)
+#      (Devin, Claude, Cursor, Windsurf, Copilot, Aider, Augment, …)
 #      auto-inserts: `Generated with [<Agent>](<url>)` footers and
 #      `Co-Authored-By: <Agent> <bot@…>` trailers (case-insensitive
 #      header — catches both `Co-Authored-By:` and `Co-authored-by:`).
@@ -20,11 +20,10 @@
 #      was agent-authored.
 #      The footer goes before a trailing git trailer block (Task:,
 #      Signed-off-by:) so git still parses those trailers.
-#   3. Orchestrator pipelines (e.g. minsky) are exempt — set
+#   3. Orchestrator pipelines are exempt — set
 #      MINSKY_PIPELINE=1 to bypass entirely. Bypass mode preserves
 #      the caller's commit message as-is so the orchestrator stays
-#      in control of attribution. Minsky deliberately has no bot
-#      identity (see minsky user-story 012); the operator's own
+#      in control of attribution. The operator's own
 #      identity is the correct author for orchestrator-driven runs.
 #
 # Why a shared library: Husky overrides core.hooksPath (it points at
@@ -63,6 +62,15 @@ _agent_attr_combined_re() {
   printf '%s' "(${coauthor_name_re}|${coauthor_email_re}|${generated_re})"
 }
 
+# Internal: succeeds when text $3 has a line that matches regex $2 (grep flags $1).
+# Callers may set pipefail. Do not pipe into `grep -q`: grep stops at the first
+# match, printf gets SIGPIPE, and the pipe fails on a match (SC2337). grep -c
+# reads all input. POSIX sh has no `<<<`, so the input stays a pipe.
+_agent_attr_text_matches() {
+  _agent_attr_count=$(printf '%s\n' "$3" | grep -c "$1" -- "$2") || true
+  [ "${_agent_attr_count:-0}" -gt 0 ] 2>/dev/null
+}
+
 # Public: filter agent attribution from text on stdin, write the
 # cleaned text to stdout. Used by the `gh` wrapper to scrub
 # `--body` / `--body-file` content before it's posted to GitHub.
@@ -79,7 +87,7 @@ _strip_agent_attribution_in_stream() {
 
   input=$(cat)
   stripped_vendor_attribution=0
-  if printf '%s\n' "$input" | grep -iqE "$combined_re"; then  # pipefail-ok: printf never fails
+  if _agent_attr_text_matches -iE "$combined_re" "$input"; then
     stripped_vendor_attribution=1
   fi
 
@@ -93,7 +101,7 @@ _strip_agent_attribution_in_stream() {
   # If we stripped vendor attribution AND the result lacks the
   # footer, append it. Otherwise emit the input unchanged (modulo
   # trailing-blank trimming, which is invisible to GitHub).
-  if [ "$stripped_vendor_attribution" = "1" ] && ! printf '%s' "$filtered" | grep -qE "$footer_re"; then  # pipefail-ok: printf never fails
+  if [ "$stripped_vendor_attribution" = "1" ] && ! _agent_attr_text_matches -E "$footer_re" "$filtered"; then
     printf '%s\n\n---\n_🤖 Written by an agent, not %s. Ping me if this looks off._\n' "$filtered" "$(_agent_footer_name)"
   else
     printf '%s\n' "$filtered"
@@ -108,7 +116,7 @@ _strip_agent_attribution_in_file() {
     return 0
   fi
 
-  # Orchestrator pipelines (minsky etc.): pure bypass — leave the
+  # Orchestrator pipelines: pure bypass — leave the
   # message exactly as the orchestrator wrote it. The orchestrator is
   # responsible for any attribution it wants; this library stays out
   # of its way.
@@ -118,7 +126,7 @@ _strip_agent_attribution_in_file() {
 
   # Skip merge/fixup/squash/revert commits — they're tooling-generated
   # and the user can't control their format.
-  if head -1 "$msg_file" | grep -qE "^(Merge|fixup!|squash!|amend!|Revert)"; then  # pipefail-ok: file-fed, tiny
+  if _agent_attr_text_matches -E "^(Merge|fixup!|squash!|amend!|Revert)" "$(head -1 "$msg_file")"; then
     return 0
   fi
 
@@ -135,7 +143,7 @@ _strip_agent_attribution_in_file() {
     echo ""
     echo "🤖 Stripped tool-specific agent attribution line(s) (agent-attribution-footer rule)."
     echo "   The rule keeps your public authorship identity consistent across agents."
-    echo "   To preserve attribution (e.g., minsky orchestrator pipelines), export MINSKY_PIPELINE=1."
+    echo "   To preserve attribution (e.g., orchestrator pipelines), export MINSKY_PIPELINE=1."
     echo ""
   fi
 

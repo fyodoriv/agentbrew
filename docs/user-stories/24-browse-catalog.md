@@ -14,6 +14,7 @@ agentbrew catalog --search review         # keyword search across names + descri
 agentbrew catalog --skills                # skills only
 agentbrew catalog --mcp                   # MCP servers only
 agentbrew catalog --rules                 # rule sets only
+agentbrew catalog --cli                   # CLI tools only
 agentbrew catalog --sources               # skill source repos only
 agentbrew catalog show <name>             # full details for one item
 agentbrew catalog --json                  # machine-readable, for scripts
@@ -53,7 +54,7 @@ The ⭐ marks recommended entries. Everything else is installable on demand by n
 
 ## Finding things
 
-Search is a case-insensitive substring match across the entry's `name` and `description`:
+Search is a case-insensitive substring match across each entry's `name` and `description`, plus `category` for skills, CLI tools, plugins, and registry sources, and `source` for community skills. Deprecated entries stay hidden unless you pass `--include-deprecated`. When no enabled section has a match, `agentbrew catalog` prints `No results for "<term>".` instead of the footer.
 
 ```
 $ agentbrew catalog --search security
@@ -66,7 +67,9 @@ Skills:
 MCP servers: (no matches)
 ```
 
-Narrow by type with `--skills`, `--mcp`, `--rules`, or `--sources` — combine with `--search` for targeted lookups.
+Combine `--search` with a type flag such as `--skills`, `--mcp`, `--rules`, `--cli`, or `--sources`.
+For example, `agentbrew catalog --cli --search review` searches CLI tools.
+The terminal prints `No results` if no CLI tool matches. When you combine `--sources` with `--search`, the sources footer counts only the matching registry and personal sources; without `--search`, it reports the full totals.
 
 ## See full details for a single item
 
@@ -85,7 +88,7 @@ agentbrew catalog --json | jq '.skills[] | select(.recommended) | .name'
 agentbrew catalog --markdown >> README.md
 ```
 
-The JSON format is stable — fields are `name`, `description`, `source`, `category`, `recommended`, `type`. Safe to parse from CI or tooling.
+The JSON format is stable — an object with `skills`, `mcpServers`, `rules`, `cliTools`, and `claudePlugins` arrays. Every item has `name`, `description`, `category`, and `recommended`, plus type-specific fields such as `source` and `installed` on skills or `commands` on CLI tools. Safe to parse from CI or tooling.
 
 ## Once you've found something
 

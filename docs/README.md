@@ -15,6 +15,9 @@ New top-level `docs/*.md` file? Add a row here in the same PR.
 | Doc | Answers | Audience |
 |---|---|---|
 | [`../README.md`](../README.md) | What is agentbrew, how do I install it, which commands exist? | human |
+| [`feature-guide.md`](feature-guide.md) | Which features save the most work for the attention they need? | human |
+| [`worker-models.md`](worker-models.md) | Which model plans, which one writes code, and how do I change it? | human, agent |
+| [macOS background jobs](macos-background-jobs.md) | Which jobs can Agentbrew install, when should they run, and why does macOS show a different name? | human |
 | [`../AGENTS.md`](../AGENTS.md) | How do I change this repo fast and safely? Commands, routing table, gotchas. | agent |
 | [`user-stories/`](user-stories/) | What should a user be able to do, step by step? | both |
 
@@ -22,8 +25,10 @@ New top-level `docs/*.md` file? Add a row here in the same PR.
 
 | Doc | Answers | Audience |
 |---|---|---|
+| [`install-details.md`](install-details.md) | How do git installs, install env vars, and the skills CLI fallback work? | both |
+| [`drift-detection.md`](drift-detection.md) | How does scheduled repair work, and what does each drift line mean? | both |
 | [`skill-directories.md`](skill-directories.md) | How do I deploy every current and future local skill while preserving other owners? | both |
-| [`source-lease-recovery.md`](source-lease-recovery.md) | How do I investigate a busy source checkout safely? | both |
+| [`source-lease-recovery.md`](source-lease-recovery.md) | How do I recover a stale source checkout lease? | both |
 | [`shared-memory-research.md`](shared-memory-research.md) | How do I enable recall and dated updates for research? | both |
 | [`measure-context-budget.md`](measure-context-budget.md) | How do I measure how much context agentbrew adds to each session? | both |
 | [`observability.md`](observability.md) | Where are the logs, which events and errors are recorded, and how does the health check show each fix? | both |
@@ -45,6 +50,7 @@ New top-level `docs/*.md` file? Add a row here in the same PR.
 | [`hook-protocol.md`](hook-protocol.md) | How do deterministic hooks receive input and return a verdict? | agent |
 | [`task-backend-contract.md`](task-backend-contract.md) | Where does a repo keep its tasks (TASKS.md or GitHub Issues)? | both |
 | [`agent-bloat-lint.md`](agent-bloat-lint.md) | Which size and bloat checks does `agentbrew lint` run? | agent |
+| [`rule-ownership.md`](rule-ownership.md) | Where does each kind of rule live, and how does `agentbrew lint` keep one owner per rule? | agent |
 | [`cli-flags-audit.md`](cli-flags-audit.md) | Why is each CLI flag opt-in instead of the default (rule 16)? | agent |
 | [`shared-rules.md`](shared-rules.md) | What is the baseline shared rules file that sync deploys? | agent |
 | [`code-style-comment-examples.md`](code-style-comment-examples.md) | What do good and bad code comments look like? | agent |
@@ -66,11 +72,6 @@ New top-level `docs/*.md` file? Add a row here in the same PR.
 
 | Doc | Answers | Audience |
 |---|---|---|
-| [`plans/`](plans/) | Plans for non-trivial tasks, one file per task ID. | agent |
-| [`plans/org-overlay-update-plan.md`](plans/org-overlay-update-plan.md) | How must a company overlay adopt the November 2026 core? | agent |
-| [`plans/targeted-managed-skill-refresh.md`](plans/targeted-managed-skill-refresh.md) | How will a scoped skill refresh preserve ownership and recovery? | agent |
-| [`plans/rust-literal-adapter-registration-proposal-20261105.md`](plans/rust-literal-adapter-registration-proposal-20261105.md) | Which supplemental Rust writer experiment is registered before implementation? | agent |
-| [`plans/rust-literal-adapter-corpus-proposal-20261105.md`](plans/rust-literal-adapter-corpus-proposal-20261105.md) | What exact source, manifest and receipt controls define that experiment? | agent |
 | [`audits/`](audits/) | Drafts and audits for upstream contributions. | agent |
 | [`specs/`](specs/) | Proposed cross-tool conventions, such as managed-section markers. | both |
 | [`human-blocked-actions/`](human-blocked-actions/) | Steps that need a human (logins, approvals). | human |

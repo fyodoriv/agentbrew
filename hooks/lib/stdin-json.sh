@@ -26,7 +26,9 @@
 
 set -euo pipefail
 
-__STDIN_JSON_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+__STDIN_JSON_LIB_DIR="${BASH_SOURCE[0]%/*}"
+[[ "${BASH_SOURCE[0]}" == */* ]] || __STDIN_JSON_LIB_DIR=.
+__STDIN_JSON_LIB_DIR="$(CDPATH='' cd -- "${__STDIN_JSON_LIB_DIR:-/}" && pwd)"
 # shellcheck source=./bootstrap-endpoint-path.sh
 source "$__STDIN_JSON_LIB_DIR/bootstrap-endpoint-path.sh"
 
@@ -45,21 +47,51 @@ hook_jq() {
 # Read the full stdin into a variable. Hook callers should source this and
 # call read_hook_stdin at the top of their script.
 read_hook_stdin() {
-  local input
-  input="$(cat)"
+  local input=""
+  IFS= read -r -d '' input || true
   printf '%s' "$input"
+}
+
+# Use a configured interpreter or an installed macOS toolchain before PATH.
+hook_python() {
+  local interpreter="${HOOK_PYTHON:-}"
+  if [ -z "$interpreter" ]; then
+    for interpreter in /Library/Developer/CommandLineTools/usr/bin/python3 \
+      /Applications/Xcode.app/Contents/Developer/usr/bin/python3; do
+      [ -x "$interpreter" ] && break
+      interpreter=""
+    done
+  fi
+  "${interpreter:-python3}" -I "$@"
 }
 
 # Extract a value from the hook JSON via jq path expression.
 # Returns the raw value (no quotes for strings). Returns empty string on
 # missing path or invalid input — hooks should treat empty as "no match,
 # allow" rather than failing.
+# When jq cannot run or is killed on both attempts, it prints an error to
+# stderr and returns jq's exit status. A false empty value would send the
+# hook down its bypass path with no sign of the failure (#2095).
 #
 # Usage: json_get "$INPUT" '.tool_input.file_path'
 json_get() {
   local input="$1"
   local path="$2"
-  hook_jq -r "$path // empty" <<<"$input" 2>/dev/null || printf ''
+  local _ output status=0
+  for _ in 1 2; do
+    # The marker keeps command substitution from stripping jq's newlines.
+    if output="$(hook_jq -r "$path // empty" <<<"$input" 2>/dev/null && printf .)"; then
+      printf '%s' "${output%.}"
+      return 0
+    else
+      status=$?
+    fi
+    # Retry once if jq could not run or was killed (#1790).
+    [ "$status" -ge 126 ] || return 0
+  done
+  printf '[hook-lib json_get ERROR] jq failed twice (exit %s) reading %s\n' \
+    "$status" "$path" >&2
+  return "$status"
 }
 
 # Extract a value from the hook JSON, defaulting to the second arg if
@@ -72,7 +104,7 @@ json_get_default() {
   local path="$2"
   local default="$3"
   local val
-  val="$(json_get "$input" "$path")"
+  val="$(json_get "$input" "$path")" || return
   if [ -z "$val" ]; then
     printf '%s' "$default"
   else
@@ -88,6 +120,6 @@ json_has() {
   local input="$1"
   local path="$2"
   local val
-  val="$(hook_jq -r "$path // empty" <<<"$input" 2>/dev/null || true)"
+  val="$(json_get "$input" "$path")" || return
   [ -n "$val" ]
 }

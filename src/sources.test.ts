@@ -123,6 +123,83 @@ describe("showSources", () => {
     expect(output).toContain("anthropics/skills");
   });
 
+  it("returns the number of printed sources matching the search", () => {
+    mockLoadState.mockReturnValue(undefined);
+
+    const matched = showSources({ search: "anthropics/skills", showFooter: false });
+    const unmatched = showSources({ search: "zzz-no-such-source", showFooter: false });
+
+    expect(matched).toBe(1);
+    expect(unmatched).toBe(0);
+  });
+
+  it("reports matched registry and personal counts in the footer when searching", () => {
+    mockLoadState.mockReturnValue({
+      agents: [],
+      sources: [
+        {
+          url: "my-org/anthropic-helper",
+          type: "github" as const,
+          addedAt: "2025-06-01T00:00:00.000Z",
+          skillsInstalled: [],
+          availableItems: [],
+        },
+        {
+          url: "my-org/react-skills",
+          type: "github" as const,
+          addedAt: "2025-06-01T00:00:00.000Z",
+          skillsInstalled: [],
+          availableItems: [],
+        },
+      ],
+      mcpServers: [],
+      catalogVersion: "0.1.0",
+    });
+
+    showSources({ search: "anthropics/skills" });
+
+    const registrySearchOutput = vi.mocked(console.log).mock.calls.flat().join(" ");
+    expect(registrySearchOutput).toContain("1 registry, 0 personal");
+    expect(registrySearchOutput).not.toContain(`${loadSources().length} registry`);
+
+    vi.mocked(console.log).mockClear();
+    showSources({ search: "my-org" });
+
+    const personalSearchOutput = vi.mocked(console.log).mock.calls.flat().join(" ");
+    expect(personalSearchOutput).toContain("0 registry, 2 personal");
+  });
+
+  it("reports zero matches in the footer when search matches nothing", () => {
+    mockLoadState.mockReturnValue(undefined);
+
+    showSources({ search: "zzz-no-such-source" });
+
+    const output = vi.mocked(console.log).mock.calls.flat().join(" ");
+    expect(output).toContain("0 registry, 0 personal");
+  });
+
+  it("keeps full counts in the footer when search is not set", () => {
+    mockLoadState.mockReturnValue({
+      agents: [],
+      sources: [
+        {
+          url: "my-org/custom-skills",
+          type: "github" as const,
+          addedAt: "2025-06-01T00:00:00.000Z",
+          skillsInstalled: [],
+          availableItems: [],
+        },
+      ],
+      mcpServers: [],
+      catalogVersion: "0.1.0",
+    });
+
+    showSources();
+
+    const output = vi.mocked(console.log).mock.calls.flat().join(" ");
+    expect(output).toContain(`${loadSources().length} registry, 1 personal`);
+  });
+
   it("shows personal sources when state has custom sources", () => {
     mockLoadState.mockReturnValue({
       agents: [],

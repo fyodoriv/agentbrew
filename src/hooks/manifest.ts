@@ -48,6 +48,8 @@ const VALID_EVENTS = new Set([
 ]);
 
 const VALID_TIERS = new Set(["deterministic"]);
+/** `<deploy dir>/dispatch.sh` is the dispatcher (src/hooks/dispatch.ts); no hook may take that file name. */
+const RESERVED_ID = "dispatch";
 const VALID_VERDICTS = new Set(["allow", "block", "warn", "mutate"]);
 
 /**
@@ -71,6 +73,8 @@ export interface ManifestHookEntry {
   defaultEnabled?: boolean;
   /** `true` lets Claude Code run the hook in the background; the tool call does not wait for it. */
   async?: boolean;
+  /** `true` keeps the hook out of the hook dispatcher: it runs as its own command, in its own process. */
+  isolate?: boolean;
 }
 
 interface ManifestFile {
@@ -190,11 +194,24 @@ function validateEntry(entry: Record<string, unknown>, path: string, index: numb
   validateOptionalString({ where, id, field: "matcher" }, entry.matcher);
   validateOptionalString({ where, id, field: "bypassEnvVar" }, entry.bypassEnvVar);
   validateOptionalStringArray({ where, id, field: "agents" }, entry.agents);
-  for (const field of ["defaultEnabled", "async"] as const) {
+  if (entry.id === RESERVED_ID) {
+    throw new Error(`${where} (${id}): id '${RESERVED_ID}' is the hook dispatcher's own script name`);
+  }
+  for (const field of ["defaultEnabled", "async", "isolate"] as const) {
     if (entry[field] !== undefined && typeof entry[field] !== "boolean") {
       throw new Error(`${where} (${id}): ${field} must be a boolean or omitted`);
     }
   }
+}
+
+/** Load the canonical manifest; with `required`, a missing file throws. */
+function loadCanonicalManifest(repoRoot: string, required: boolean): ManifestFile | null {
+  const path = canonicalManifestPath(repoRoot);
+  const canonical = loadManifestFile(path);
+  if (!canonical && required) {
+    throw new Error(`hook manifest: ${path} not found (agentbrew repo root resolved to ${repoRoot})`);
+  }
+  return canonical;
 }
 
 /**
@@ -210,8 +227,11 @@ function validateEntry(entry: Record<string, unknown>, path: string, index: numb
  * Returns a `ResolvedManifest` with the final hook list + diagnostics
  * about what overlay actions fired (operator-visible drift surface).
  */
-export function resolveManifest(repoRoot: string, opts?: { overlayPath?: string }): ResolvedManifest {
-  const canonical = loadManifestFile(canonicalManifestPath(repoRoot));
+export function resolveManifest(
+  repoRoot: string,
+  opts?: { overlayPath?: string; requireCanonical?: boolean },
+): ResolvedManifest {
+  const canonical = loadCanonicalManifest(repoRoot, opts?.requireCanonical === true);
   const overlayPathResolved = opts?.overlayPath ?? overlayManifestPath();
   const overlay = loadManifestFile(overlayPathResolved);
 
@@ -274,12 +294,13 @@ export function manifestEntryToManagedHook(entry: ManifestHookEntry, deployScrip
     matcher: entry.matcher,
     type: "command",
     command: `bash ${deployedPath}`,
-    // 60s default Claude Code timeout is way too generous for our hooks.
-    timeout: 5,
+    // Leave room for process startup on endpoint-managed hosts.
+    timeout: 15,
     agents: entry.agents,
     source: "agentbrew-hooks-manifest",
   };
   if (entry.async) hook.async = true;
+  if (entry.isolate) hook.isolate = true;
   return hook;
 }
 
@@ -290,11 +311,13 @@ export function manifestEntryToManagedHook(entry: ManifestHookEntry, deployScrip
  * scripts deploy.
  *
  * Throws on schema-invalid manifest (operator wants immediate feedback).
+ * With `requireCanonical`, also throws when the canonical manifest is
+ * missing, so a caller that prunes never reads "no manifest" as "no hooks".
  */
 export function loadManagedHooksFromManifest(
   repoRoot: string,
   deployScriptDir: string,
-  opts?: { overlayPath?: string },
+  opts?: { overlayPath?: string; requireCanonical?: boolean },
 ): { managed: ManagedHook[]; resolved: ResolvedManifest } {
   const resolved = resolveManifest(repoRoot, opts);
   const offByDefault = new Set(resolved.offByDefault);

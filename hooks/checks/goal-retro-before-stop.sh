@@ -4,7 +4,9 @@
 # **Hook**: goal-retro-before-stop
 # **Event**: Stop
 # **Verdict**: block (gives up after three blocks per goal)
-# **Source rule**: skill-plugins/workflow/run-goal/SKILL.md Phase 6 "Update every one of those skills"
+# **Closeout**: a final Goal result also needs Accomplished:, Why useful:
+# and Next task: lines (see "Closeout" below).
+# **Source rule**: skill-plugins/workflow/run-goal/SKILL.md Phase 6 "Route each of those skills by severity"
 #
 # run-goal ends every goal with a retro that updates every skill used. Live
 # unattended runs fixed the task skill but skipped run-goal itself in one of
@@ -21,8 +23,9 @@
 # `/pull/` URL or `/issues/` URL), or `task` with the quoted error of a write
 # that failed (`write failed: <error>`). A bare task id does not count: a live
 # goal (2026-11-06) parked an approved retro update as a task from a stale
-# memory note without trying the write. A line that says it made no update ("not
-# updated", "no change", "no new edit", "did not", "already covers",
+# memory note without trying the write. A line that reports no update before
+# its first reference ("not updated", "no change", "no new edit",
+# "did not", "already covers",
 # "skipped", "duplicate") does not count, even if it cites an old commit:
 # a live retro once passed with "no new edit ... commit 1fcff84".
 #
@@ -49,12 +52,22 @@
 # still be listed. goal-set-loads-run-goal replaces both files on the next
 # /goal and deletes files older than seven days.
 #
+# **Goal end** (issue #2120, as #1982 in goal-judges-before-stop): the host
+# ends a native goal with a `goal_status` attachment whose `met` or `failed`
+# is true. Skills first used after the last such row (after the latest
+# `/goal`) belong to follow-up turns, not the goal, so they need no retro
+# line. Skills used before the row still do.
+#
 # **Waiting on workers** (issue #305): a goal that runs background workers
 # ends turns mid-goal while it waits for their notifications. The retro
 # belongs at the end, so the hook allows (and does not count a block) while
 # a background launch in the transcript has no `<tool-use-id>` completion
-# notification yet. A launch is a tool result that says "Async agent
-# launched" or "running in background with ID".
+# notification yet. Match each launch result to its original tool call.
+# Bash workers also need an explicit background request. The running list
+# comes from the shared `lib/background-launches.jq`: notices count in
+# `user`, `attachment` and `queue-operation` rows, a TaskStop ends a launch,
+# and a launch older than RUN_GOAL_WAIT_MAX_AGE (default 7200 s) counts as
+# finished (issue 1563).
 #
 # **Bypass**: `HOOK_BYPASS_GOAL_RETRO_BEFORE_STOP=1`
 #
@@ -114,9 +127,21 @@ esac
 
 TRANSCRIPT="$(json_get "$INPUT" '.transcript_path')"
 SKILLS=""
+# Goal end (see the header): count only skills used before the host's end row.
 if [ -n "$TRANSCRIPT" ] && [ -f "$TRANSCRIPT" ]; then
   SKILLS="$(hook_jq -r -s '
-    [ .[] | select(.type == "assistant") | .message.content[]? | select(.type == "tool_use")
+    length as $n
+    | ([ range(0; $n) as $i | .[$i] | select(.type == "user") | .message.content | strings
+       | select(test("^\\s*<command-name>/goal</command-name>"))
+       | select((capture("<command-args>(?<a>[\\s\\S]*?)</command-args>").a // ""
+                | gsub("^\\s+|\\s+$"; "") | ascii_downcase)
+                | IN("", "clear", "stop", "off", "reset", "none", "cancel") | not)
+       | $i ] | last // -1) as $start
+    | ([ range(0; $n) as $i | .[$i]
+         | select(.type == "attachment" and (.attachment | type) == "object" and .attachment.type == "goal_status"
+                  and (.attachment.met == true or .attachment.failed == true))
+         | select($i > $start) | $i ] | last // $n) as $end
+    | [ .[0:$end][] | select(.type == "assistant") | .message.content[]? | select(.type == "tool_use")
       | if .name == "Skill" then (.input.skill // empty)
         elif .name == "Read" then ((.input.file_path // "") | (capture("/skills/(?<n>[A-Za-z0-9_:-]+)/SKILL\\.md$").n)? // empty)
         else empty end ]
@@ -138,22 +163,22 @@ $(hook_jq -r -s '
 EOF_READS
 fi
 if [ -n "$TRANSCRIPT" ] && [ -f "$TRANSCRIPT" ]; then
-  RUNNING="$(hook_jq -r -s '
-    def texts: if type == "string" then . elif type == "array" then map(texts) | join("\n")
-      elif type == "object" then ((.text // .content // "") | texts) else "" end;
-    [ .[] | select(.type == "user") | .message.content ] as $c
-    | ([ $c[] | arrays | .[] | select(.type? == "tool_result")
-         | select((.content | texts) | test("Async agent launched|running in background with ID"))
-         | .tool_use_id ]) as $launched
-    | ([ $c[] | texts | scan("<tool-use-id>([^<]+)</tool-use-id>") | .[0] ]) as $done
-    | ($launched - $done) | length' "$TRANSCRIPT" 2>/dev/null || echo 0)"
+  # Shared with goal-wait-needs-background (issue 1563): notices in
+  # `attachment` and `queue-operation` rows finish a launch too.
+  MAX_AGE="${RUN_GOAL_WAIT_MAX_AGE:-7200}"
+  case "$MAX_AGE" in "" | *[!0-9]*) MAX_AGE=7200 ;; esac
+  MAX_AGE=$((10#$MAX_AGE))
+  RUNNING="$(hook_jq -r -s -L "$__HOOK_LIB_DIR" --argjson maxage "$MAX_AGE" '
+    include "background-launches"; background_launches($maxage).running | length' "$TRANSCRIPT" 2>/dev/null || echo 0)"
   case "$RUNNING" in "" | *[!0-9]*) RUNNING=0 ;; esac
   if [ "$RUNNING" -gt 0 ]; then
     verdict_allow "$HOOK_ID" "goal still waiting on $RUNNING background task(s); retro runs at the end"
   fi
 fi
 
-case "$SKILLS" in *run-goal*) ;; *) SKILLS="$(printf '%s\nrun-goal' "$SKILLS")" ;; esac
+if ! grep -Fxq run-goal <<<"$SKILLS"; then
+  SKILLS+=$'\nrun-goal'
+fi
 
 SESSION_CWD="$(json_get "$INPUT" '.cwd')"
 # Exit 0 when a local source exists for $1: a SKILL.md in any skills folder,
@@ -197,24 +222,55 @@ has_local_skill() {
   return 1
 }
 
+# **Met goal, no edit** (issue 1626): once the retro holds a final
+# `Goal result: met` line (not "partly met"), a skill line may say
+# "goal met, no edit". A goal that went as planned needs no skill commit.
+GOAL_MET=0
+if [ -f "$RETRO" ] && awk '{ l = tolower($0); gsub(/\*/, "", l) } l ~ /^[-[:space:]]*goal result:[[:space:]]*met([^a-z]|$)/ { f = 1 } END { exit !f }' "$RETRO"; then
+  GOAL_MET=1
+fi
+# **Weekly batch** (issue 1626): a low-severity learning waits in one
+# machine-local batch file, `<state dir>/retro-batch.md`, with lines
+# `- YYYY-MM-DD <skill>: <change> (<source>)`. A skill line that says
+# "weekly batch" counts only while that file holds an entry for the skill.
+# The retro ships the whole batch as one PR per repo once a week.
+BATCH="$STATE_DIR/retro-batch.md"
+
 MISSING=""
 for skill in $SKILLS; do
   [ -n "$skill" ] || continue
   ok=0
   if [ -f "$RETRO" ]; then
-    while IFS= read -r line; do
+    while IFS= read -r line || [ -n "$line" ]; do
+      # Match the whole label before looking for evidence in the update.
+      line="${line#[-*] }"
+      case "$line" in
+        "$skill:"*|"\`$skill\`:"*) line="${line#*:}" ;;
+        *) continue ;;
+      esac
       # The quoted error after "write failed:" is the tool's text, not ours:
       # judge only the part before it for "no update" words and evidence.
       head=$(sed -E 's/[Ww][Rr][Ii][Tt][Ee] [Ff][Aa][Ii][Ll][Ee][Dd]:.*//' <<<"$line")
-      # Drop the skill name ("- task-command-center: ..."), so only the
-      # update text is judged.
-      case "$head" in *:*) head="${head#*:}" ;; esac
-      grep -qiE 'not updated|no change|no new|no edit|did not|already cover|skipped|duplicate' <<<"$head" && continue
+      if [ "$GOAL_MET" = 1 ] && grep -qiE 'goal met, no edit' <<<"$head"; then
+        ok=1
+        continue
+      fi
+      if grep -qiE 'weekly batch' <<<"$head" && [ -f "$BATCH" ] &&
+        grep -qE "^- [0-9]{4}-[0-9]{2}-[0-9]{2} $skill:" "$BATCH"; then
+        ok=1
+        continue
+      fi
       # A task citation ("task <id>") is not evidence by itself: its id may
       # hold a date or a number. Judge the rest of the line without it.
       rest=$(sed -E 's/(^|[^A-Za-z])[Tt][Aa][Ss][Kk] +[^ ,;]+/\1/g' <<<"$head")
-      if grep -qE '\b[0-9a-f]{7,40}\b|#[0-9]+|/pull/[0-9]+|/issues/[0-9]+' <<<"$rest"; then
+      # After a reference, "did not" can describe the bug the update fixes.
+      no_update='not updated|no change|no new|no edit|did not|already cover|skipped|duplicate'
+      if refs=$(grep -oE '\b[0-9a-f]{7,40}\b|#[0-9]+|/pull/[0-9]+|/issues/[0-9]+' <<<"$rest"); then
+        first=${refs%%$'\n'*}
+        grep -qiE "$no_update" <<<"${rest%%"$first"*}" && continue
         ok=1
+      elif grep -qiE "$no_update" <<<"$head"; then
+        continue
       elif grep -qiE '(^|[^A-Za-z])host-served' <<<"$head" && ! has_local_skill "$skill"; then
         # No source on this Mac: nothing to update or write.
         ok=1
@@ -222,15 +278,31 @@ for skill in $SKILLS; do
         # A task is an update only with the error of a write that was tried.
         ok=1
       fi
-    done <<EOF_RETRO
-$(grep -F -- "$skill" "$RETRO")
-EOF_RETRO
+    done <"$RETRO"
   fi
   [ "$ok" = 1 ] && continue
   MISSING="$MISSING $skill"
 done
 
-if [ -z "$MISSING" ]; then
+# **Closeout** (every finished goal): once the retro holds a final Goal
+# result (any `Goal result:` line that is not `in progress`), it also needs
+# the closeout the owner reads first: `Accomplished:` (what exactly was done),
+# `Why useful:` (why it mattered), and `Next task:` (the one most useful next
+# task). Markdown bold and a leading list marker are fine. An empty value or
+# a placeholder (`<...>`, pending, TBD, none, nothing, n/a) does not count.
+CLOSEOUT_MISSING=""
+if [ -f "$RETRO" ] && awk '{ l = tolower($0); gsub(/\*/, "", l) } l ~ /^[-[:space:]]*goal result:/ && l !~ /^[-[:space:]]*goal result:[[:space:]]*in progress/ { f = 1 } END { exit !f }' "$RETRO"; then
+  for label in "Accomplished" "Why useful" "Next task"; do
+    value="$(sed -E 's/\*//g; s/^[-[:space:]]*//' "$RETRO" | sed -nE "s/^$label:[[:space:]]*//p" | head -n 1)"
+    value="$(sed -E 's/[[:space:].]*$//' <<<"$value")"
+    empty=0
+    [ -n "$value" ] || empty=1
+    if grep -qiE '^(<.*>|pending|tbd|none|nothing|n/a|-+|—+|–+)$' <<<"$value"; then empty=1; fi
+    [ "$empty" = 0 ] || CLOSEOUT_MISSING="$CLOSEOUT_MISSING $label:"
+  done
+fi
+
+if [ -z "$MISSING" ] && [ -z "$CLOSEOUT_MISSING" ]; then
   rm -f "$COUNTER"
   verdict_allow "$HOOK_ID" "retro lists every skill used"
 fi
@@ -244,4 +316,9 @@ if [ "$blocks" -ge "$MAX_BLOCKS" ]; then
 fi
 echo $((blocks + 1)) >"$COUNTER"
 
-verdict_block "$HOOK_ID" "The goal's retro is not done. Update every skill used (run-goal Phase 6), then save the Skills updated list with the Write tool to $RETRO (pre-approved): one line per skill with its commit SHA or PR (#123 or URL); a skill with no local SKILL.md may say <skill>: host-served, no source. A task counts only with the quoted error of a write you tried (task <id>, write failed: <error>): with a standing approval, ship the update instead. Still missing:$MISSING."
+if [ -z "$MISSING" ]; then
+  verdict_block "$HOOK_ID" "The goal is finished, but its closeout is missing. Add these lines to $RETRO (Write tool, pre-approved) and say the same in your closing chat message: Accomplished: <what exactly you did, with PRs or commits>; Why useful: <what it changes for the owner>; Next task: <the one most useful next task and why>. Still missing:$CLOSEOUT_MISSING"
+fi
+CLOSEOUT_NOTE=""
+[ -n "$CLOSEOUT_MISSING" ] && CLOSEOUT_NOTE=" The closeout lines are missing too (run-goal Final report):$CLOSEOUT_MISSING"
+verdict_block "$HOOK_ID" "The goal's retro is not done. Route every skill used (run-goal Phase 6), then save the Skills updated list with the Write tool to $RETRO (pre-approved): one line per skill starting with - <skill>: followed by its commit SHA or PR (#123 or URL). A met goal (Goal result: met) may say <skill>: goal met, no edit. A low-severity learning may say <skill>: weekly batch after you add its line to $BATCH (- YYYY-MM-DD <skill>: <change>). A skill with no local SKILL.md may say <skill>: host-served, no source. A task counts only with the quoted error of a write you tried (task <id>, write failed: <error>): with a standing approval, ship the update instead. Still missing:$MISSING.$CLOSEOUT_NOTE"

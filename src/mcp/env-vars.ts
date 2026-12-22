@@ -96,12 +96,13 @@ export function resolveEnvVar(varName: string): string | undefined {
  * "literal" resolves ${VAR} to the actual process.env value at sync time.
  * Use for agents whose MCP runtimes do not expand shell variables themselves.
  */
-type EnvVarFormat = "standard" | "opencode" | "codex" | "literal";
+type EnvVarFormat = "standard" | "opencode" | "vscode" | "codex" | "literal";
 
 const AGENT_ENV_FORMAT: Record<string, EnvVarFormat> = {
   "claude-code": "standard",
   augment: "standard",
   codex: "codex",
+  copilot: "vscode",
   "gemini-cli": "standard",
 };
 
@@ -142,6 +143,7 @@ export function fromCanonical(value: string, format: EnvVarFormat): string {
       // configs) don't crash when an env var is unset. See makeResilient docstring.
       return makeResilient(value);
     case "opencode":
+    case "vscode":
       // biome-ignore lint/suspicious/noTemplateCurlyInString: regex replacement string, not a template literal
       return value.replace(CANONICAL_PATTERN, "${env:$1}");
     case "codex":
@@ -243,7 +245,7 @@ export function applyResilientToValue<T>(value: T): T {
 }
 
 /**
- * Returns true when a string value contains at least one ${VAR} placeholder.
+ * Returns true when a string value contains an environment variable reference.
  * Used to distinguish agentbrew-managed placeholders from user-resolved values
  * so that sync does not overwrite real tokens with unresolved placeholders.
  */
@@ -251,7 +253,7 @@ export function containsPlaceholder(value: unknown): boolean {
   if (typeof value !== "string") return false;
   // Reset lastIndex since CANONICAL_PATTERN has the global flag
   CANONICAL_PATTERN.lastIndex = 0;
-  return CANONICAL_PATTERN.test(value);
+  return CANONICAL_PATTERN.test(toCanonical(value));
 }
 
 /**

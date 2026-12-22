@@ -4,7 +4,7 @@ description: >
   Turn a goal the user sets into a measurable goal contract, ask at most one
   short round of questions, then work without interruptions until the goal is
   met (or hopelessly blocked), and finish with a review-ready report, a retro,
-  and updates to every skill used on the way. Use this skill every time a goal
+  and fixes for skills that caused or missed problems. Use this skill every time a goal
   is set: the user runs `/goal <condition>` (you see `<command-name>/goal` or
   "Goal set:" or a Stop hook goal condition), or says "work until done",
   "don't stop until", "keep going until", or "here is your goal". Use it even
@@ -38,10 +38,9 @@ What you will see:
 2. It prints a goal contract: done-criteria, a metric, and a pivot.
 3. It asks at most one round of questions. You can skip it.
 4. It works alone and prints a `Goal check` line per criterion.
-5. It ends with a published Artifact report, a retro, and updates to the skills it used.
+5. It ends with a published Artifact report, a retro, and any needed skill fixes.
 
-Tips: name an end state, not an activity. Add "and ship it" if a PR is
-approved. A filled-in example: [references/goal-contract.md](references/goal-contract.md).
+Tips: name an end state, not an activity. Add "and ship it" if a PR is approved. A filled-in example: [references/goal-contract.md](references/goal-contract.md). `/goal deliver` alone takes this session's work to merged, live, and proved, wherever you are: [shorthand goals](references/goal-intake.md#shorthand-goals).
 
 ## Order of work
 
@@ -59,14 +58,14 @@ Follow this order, even for a small goal:
    For a research or Q&A goal, print it as soon as the questions are known, before you gather evidence for any one answer.
 3. Ask the one question round, or record your defaults (Phase 3).
 4. Create a plan Artifact in the task outputs before execution. Update the same Artifact
-   at every milestone; on resume, find and reuse it. Verify visibility and follow the private fallback in the [goal report](references/goal-report.md).
+   at every milestone; on resume, find and reuse it. A goal owns one Artifact per topic: search before you publish, and edit in place ([one artifact per topic](references/goal-report.md#one-artifact-per-topic)). Verify visibility and follow the private fallback in the [goal report](references/goal-report.md).
    At creation and each milestone, request an independent review using the
    [plan artifact judge](references/plan-artifact-judge.md); on resume, review the existing artifact and its identity before continuing.
 5. Work, printing a `Goal check` line after each done-criterion (Phase 4).
-6. Verify with fresh evidence (Phase 5), then the retro and the final report (Phase 6).
+6. Verify with fresh evidence (Phase 5), then the retro, the final report, and the judges (Phase 6).
 
 A small goal gets a short contract, not none. Without it, the goal checker cannot verify done and the user cannot review your plan.
-**Research or choice goal** (pick between options, answer a question, no repo change): print a 3-line contract (`Done when:` the pick and why, `Metric:` sources checked per option, `Pivot:` what means "no clear winner"; save it if the hook names a file). Check each option's own source, then answer in chat with the pick and one source link per claim. Skip the plan Artifact, HTML report, and skill PR; keep a one-line retro.
+**Research or choice goal** (pick between options, answer a question, no repo change): print a 3-line contract (`Done when:` the pick and why, `Metric:` sources checked per option, `Pivot:` a number that means "no clear winner", such as fewer than 4 of 5 picks with a page) plus `Judges:` and `Judged paths: <state dir>/<session id>.answer.md`; save it if the hook names a file. Check each option's own source page. Do this for backups too (the second choice for a day or slot). A source page shows one event or item, not a listing or search page. If a source shows a different date or fact than your input, flag it and file a task. Count one unit in the tally (one pick per day or option; count add-ons apart), and list every unchecked item as unread. Then answer in chat with the pick and one source link per claim. Save the same answer to the answer file, then judge it ([references/goal-judges.md](references/goal-judges.md)). Skip the plan Artifact, HTML report, and skill PR; keep a one-line retro.
 
 ## Why the transcript matters
 
@@ -83,12 +82,13 @@ So:
 
 ## Phase 1 — Intake (read only, a few minutes at most)
 
+0. Errand goal (the owner acts now, for example "I am going to the store now"): show what they asked to see first, before intake; then write a short contract and do the rest.
 1. Copy the raw goal text verbatim. You will compare against it at the end.
    Shape a long, dictated, or vague goal first: [references/goal-intake.md](references/goal-intake.md).
    A word that can name two deliverables is a question in the one round:
    "command" can mean a CLI command or an agent slash command. For an intended slash command, compare matching live skills and commands; record evidenced collisions or unknown precedence in Assumptions and Risks. Keep literal CLI requests unchanged. Follow the [identity procedure](references/execution.md#skill-discovery-and-command-identity).
 2. Load the repo context: `AGENTS.md`/`CLAUDE.md`, the task backend, and the
-   project-entry script if the repo has one.
+   project-entry script if the repo has one. Add, claim, and close tasks only in that backend ([references/task-backend.md](references/task-backend.md)); for `github-issues`, never create or edit `TASKS.md`.
 3. Search memory and mistake notes for the goal's topic, if a memory tool exists.
 4. List the skills that look relevant. Load them when you reach their step, not
    all at once. After an install or refresh that can change relevant skills, read supported discovery again and reconsider original conditional steps with the [identity procedure](references/execution.md#skill-discovery-and-command-identity).
@@ -105,26 +105,25 @@ So:
 6. Spot human-only steps now: secrets, 2FA codes, payments, production
    deploys, and public or destructive actions that no rule approves. Each one
    goes into the contract. If someone is at the keyboard, ask about it in the
-   question round. If not, schedule it last. A ticket-gated PR check needs
-   ticket fields (priority, estimate): ask for them in the first round.
+   question round. If not, schedule it last. See [ticket gate steps](references/goal-intake.md#ticket-gates-before-first-push) for fields to ask about.
+   Before the first push, read the ticket's current status.
    Classify tasks by their Details (who must act), not only the Blocked flag.
    Probe the actual owner, writable source/config and valid submission route for each criterion before promising changes. Keep unknown ownership or route unverified; access alone is not change authority. Check each Git host: [host authentication intake](references/goal-intake.md#host-authentication-intake).
    Before a write to a live store (migration, sync, move), list the target
    read-only and compare it with the goal's stated state. A mismatch changes
-   the plan, not the facts: 20 "unmoved" items were already in the list.
+   the plan, not the facts: 20 "unmoved" items were already in the list. A preview that grows with no new decision is a stop ([§ Live writes](references/execution.md#live-writes)).
 7. Check each tool path a criterion needs in its config, not its label (a Send
    needs a connector or token, a Save an endpoint; a scheduled job needs its own
    credential or connector, not a session-only one). Check it where its consumer
    runs: a GUI app reads the launchd env and PATH, not your shell; a needed app
    restart is a user step, not "met". To rate a tool, check it
-   runs here and find its usage data; with none, rate only the design. [§ Probes](references/execution.md#hardware-connectors-and-demo-video). Before a criterion promises real data, check this machine holds each proof input: [§ Proof inputs](references/execution.md#proof-inputs-and-decided-measurements). For a proof read through a signed-in tab or connector, read it back as soon as the data exists: [§ Borrowed sessions](references/execution.md#borrowed-sessions-and-guards-the-gate-skips).
+   runs here and find its usage data; with none, rate only the design. Probe a live browser with one real page load and one `Runtime.evaluate`, not `/json/version` alone. [§ Probes](references/execution.md#hardware-connectors-and-demo-video). Before a criterion promises real data, check this machine holds each proof input: [§ Proof inputs](references/execution.md#proof-inputs-and-decided-measurements). For a proof read through a signed-in tab or connector, read it back as soon as the data exists: [§ Borrowed sessions](references/execution.md#borrowed-sessions-and-guards-the-gate-skips).
 8. Look for the same work already in flight. In each repo the goal will
    change, list open PRs by any author (other sessions share the account),
    drafts included, and unmerged branches and worktrees (`wrap-up`'s
    `scripts/open-work.sh`, or `gh pr list --state open`). Continue a draft
    or branch that already does part of the goal, and say so in the
-   contract. Work another session already shipped (recently merged PRs,
-   linked sessions) is evidence, not a task.
+   contract. Work another session already shipped (recently merged PRs, linked sessions) is evidence, not a task. List PRs again (open, and merged since intake) right before you open your own: one duplicate came 20 minutes after intake.
 
 ## Phase 2 — Goal contract
 
@@ -134,7 +133,7 @@ Write the contract in the chat before you change anything. Fill in the template 
 
 - **Outcome**: one sentence. What is true when you are done?
 - **Done when**: two to five checkable criteria. Each one names a command, a
-  file, a URL, or a reviewable artifact. Read a check's code before you promise it passes ([reachable criteria](references/goal-contract.md#reachable-criteria)).
+  file, a URL, or a reviewable artifact. Read a check's code before you promise it passes ([reachable criteria](references/goal-contract.md#reachable-criteria)). Add `Judges: <id>, <id>, <id>` and `Judged paths:` lines ([goal judges](references/goal-judges.md) step 1).
 - **Metric**: the primary number (Goal → Question → Metric), with its baseline,
   target, and the exact command that measures it. Add guard metrics that must
   not get worse (tests, lint, build).
@@ -150,8 +149,8 @@ Write the contract in the chat before you change anything. Fill in the template 
   after a narrowing correction and at twice the budget, apply the [scope checkpoint](references/execution.md#budget-and-scope-checkpoint).
 - **Assumptions and risks**: what you believe without proof.
 - **Suggestions**: one to three ways to make the goal better. For example:
-  split it, add a missing metric, reuse a tool, or take a cheaper path. Adopt
-  a suggestion by default when it only reduces risk or scope creep, and say so.
+  split it, add a missing metric, reuse a tool, or take a cheaper path. Adopt one by default when it
+  only reduces risk or scope creep; add it to Done when (judges never see an `(adopted)` marker).
 - **Ambition pass** (shared-rules **## Ambition with models**): before you
   finish the Suggestions, check three axes and name the one you apply.
   **Altitude**: the goal beyond the goal ("keep the suite green", not "fix
@@ -161,6 +160,8 @@ Write the contract in the chat before you change anything. Fill in the template 
   bigger goal as a suggestion; never widen scope without the user's yes.
 
 Take the baseline measurement now, while nothing has changed yet.
+Pin it to a commit, and name its scope (if intake measured a wider set, name both scopes in the
+contract). A missed research target is reported with the pivot; never rescales the target to pass.
 
 ## Phase 3 — One round of questions, only if needed
 
@@ -170,12 +171,11 @@ docs, memory, or a quick experiment can answer.
 
 - One round only, three questions at most. Put your recommended option first.
 - Give each question its full context. Say what the thing is in plain
-  words, what each option does, and what changes for the user. Never ask
-  about a hook, flag, file, or internal name without explaining it first:
-  the user may not know it, and "I'm not sure what this is" wastes the one
-  round.
-- Prefer the structured question tool when it exists (`AskUserQuestion` in
-  Claude Code).
+  words, why it needs the user, what each option does, what changes for the
+  user, and where to do it. Never ask about a hook, flag, file, domain term,
+  or internal name without explaining it first; it wastes the round. The same
+  holds for every later ask: the BLOCKED report and the final "Needed from you" line.
+- Prefer the structured question tool when it exists (`AskUserQuestion` in Claude Code).
 - Someone is at the keyboard when the structured question tool exists and
   nothing says the run is unattended. Then every assumption that changes
   what you build (which feature, which interface, which storage, what is in
@@ -195,7 +195,7 @@ docs, memory, or a quick experiment can answer.
 - Preserve a pending question until answered. Stop re-fires do not authorize
   another question, chat re-ask, or waiting message. Do independent work or ready
   retro tasks. If only the human step remains, yield without re-asking.
-  Do not disable hooks or invent completion to escape the wait.
+  Never disable hooks or fake completion. Handed-off work, repeat re-fires: [§ Outside this goal](references/external-waits.md#outside-this-goal).
 - Honor **Later / Skip**. An optional quiz is not a new mandatory criterion.
   Keep explicit understanding criteria unverified until answers are graded or
   the user revises the contract. Do not claim mastery or required quiz completion
@@ -206,7 +206,7 @@ docs, memory, or a quick experiment can answer.
 ## Phase 4 — Execute without interruptions
 
 Work without routine check-ins. Answer a status nudge in one line, then continue actionable work in the same turn.
-When only an external wait remains, use the supported [quiet wait](references/external-waits.md). A printed Goal check line is not completion; verify the original goal criteria with fresh evidence.
+When only an external wait remains, use the supported [quiet wait](references/external-waits.md). With no other work left and CI pending, start one bounded background `sleep` that never calls GitHub ([Host forbids polling](references/external-waits.md#host-forbids-polling)); never answer a Stop re-fire with another "still waiting" reply (`goal-wait-needs-background` blocks it). A printed Goal check line is not completion; verify the original goal criteria with fresh evidence.
 
 - **Clock-bound goals:** resolve the requested end time and timezone once,
   then schedule a one-shot trigger using the platform's supported scheduler.
@@ -222,14 +222,13 @@ When only an external wait remains, use the supported [quiet wait](references/ex
 
 - Keep a task list (`update_plan`, TodoWrite, or a list in chat), ordered by
   risk: unknowns first. Two apps joined: read [references/cross-app-poc.md](references/cross-app-poc.md).
-- Work in small verified steps. Run the guard after each change that matters.
-- Before you start, read [references/execution.md](references/execution.md) and follow every
-  bullet: live-tool probes, test loops, commits, subagents, workers, restarts, secrets, web facts.
+- Work in small verified steps. Run the guard after each change that matters. Start background work only with a watch (`run_in_background: true`); a run is live only after a pid, lock or log line proves it.
+- **Pick the route first** ([references/orca-workers.md](references/orca-workers.md)): inside Orca (`ORCA_AGENT_SESSION_ID` set, CLI runs, no opt-out), every goal uses Orca workers by default, and a serial non-code goal gets at least one Orca review worker.
+- Then read [references/execution.md](references/execution.md) and follow every bullet of your route (on the Orca route, skip those marked "Outside Orca or opted out"): live-tool probes, test loops, commits, subagents, workers, restarts, secrets, web facts.
 - A tool's "fixed" or "auto-fixed" line is a claim, not evidence. Check
   it with a fresh read-only run (for example the doctor without `--fix`).
   A check that "auto-fixes" on every run is a bug to find, not a pass:
-  one doctor printed "fixed" on every run for a fix that only echoed a
-  hint.
+  one doctor printed "fixed" on every run for a fix that only echoed a hint.
 - Never write a result before it exists. A reviewer verdict, a check
   status, or a CI result is `pending` until the reviewer or check has run and
   you have read its output. Filling it in early is a false claim, even if you
@@ -241,7 +240,7 @@ When only an external wait remains, use the supported [quiet wait](references/ex
   (update the contract, every artifact built on the old default, and the
   goal check lines).
 - Approvals the user already gave in this session, in standing rules, or in
-  the contract cover their whole class of action. Do not ask again.
+  the contract cover their whole class of action. Do not ask again. For an outgoing message, follow [Outgoing message scope](references/execution.md#outgoing-message-scope).
 - An action that the rules say needs fresh approval (destructive, public,
   outside the workspace, spending money) and that the contract does not
   cover: park it. Do all the other work first. Ask about it at the end, in
@@ -303,10 +302,10 @@ and loaded state: the job can undo it.
 
 Before you call a failure "pre-existing", compare it with the unchanged base ([references/execution.md](references/execution.md) § Pre-existing failures).
 
-For every proof image, read the image itself and cross-check the system-of-record log for the same run or item. A caption, filename or worker verdict is not completion evidence.
-If either reader is unavailable, evidence conflicts or identities differ, leave the criterion unverified and report the gap. Do not manufacture pending input.
+For every proof image, read the image itself and cross-check the system-of-record log for the same run or item. A caption, filename or worker verdict is not completion evidence. If either reader is unavailable, evidence conflicts or identities differ, leave the criterion unverified and report the gap. Do not manufacture pending input.
+Never edit text inside a pasted transcript: it must match what the tool printed. If its wording must change (a PR-body linter rejects a word in it), change the test input and run it again, then paste the new output.
 
-For UI work, open the screenshots of every view yourself and read them for
+For UI work, require the [independent live UX gate](references/execution.md#live-ux-review). Open and read [screenshots of every view](references/execution.md#screenshot-proof) for
 wrong content, not only for presence. Tests that assert "the view shows
 text" miss logic bugs such as the same task repeated on every day.
 When the goal brings the user's own data into the app (an import, a sync),
@@ -324,7 +323,7 @@ claim before you save or post it, not only before you claim done. A
 deterministic gate proves the shape, not the facts. When a gate passes but the
 grader fails, move the grader's failures into the gate as new tests.
 
-Before you merge each PR, ask a fresh-context subagent to review its diff, also when the full suite is green. In one goal run, reviewers found real
+Before you merge each PR, ask a fresh-context reviewer (an Orca review worker on the Orca route, else a subagent) to review its diff, also when the full suite is green. In one goal run, reviewers found real
 defects in 6 of 8 green PRs, such as a cache entry saved under the wrong
 key and a CLI crash in sandboxed shells. Send each
 finding back to the agent that wrote the code (it keeps its context), then
@@ -346,20 +345,17 @@ with actuals and update the estimation method as described in
    tooling. Each item is concrete and small.
 3. **Skills used**: list every skill you loaded or followed in this session,
    including this one.
-4. **Update every one of those skills**: each skill used gets an update, not
-   a "no change". If the skill caused or missed a problem, make the edit that
-   would have prevented it. If it worked as written, add an eval case built
-   from this run's scenario, so the behavior that worked stays tested. First
-   list the existing eval prompts. If one already covers the scenario, add a
-   case for a new angle instead of a copy. Route
-   the update by owner (see the retro reference). For skills the user owns,
-   edit the source and ship the change through that repo's normal delivery
-   flow. Never edit an installed mirror. A third-party skill gets a task with
-   the proposed change. `run-goal` itself is never exempt: add an eval case
-   from this run to its `evals/evals.json` in its source, or fix the step
-   that went wrong. Its source is `skill-plugins/workflow/run-goal/` in the
-   agentbrew repo (`github.com/fyodoriv/agentbrew`); the retro reference
-   says how to find the local checkout and other skills' sources.
+4. **Route each of those skills by severity** (retro reference table): a
+   skill gets an immediate fix only if it caused or missed a problem that
+   cost time or changed the result. Queue optional evals and small wording
+   fixes in the weekly batch file for one PR per skill. A met goal
+   whose skill worked needs no edit: `<skill>: goal met, no edit`. For an
+   eval case, list the existing prompts first; add a new angle, not a copy.
+   Route the update by owner (retro reference): edit an owned source and
+   ship it by that repo's delivery flow; never edit an installed mirror; a
+   third-party skill gets a task. `run-goal` is never exempt. Its source is
+   `skill-plugins/workflow/run-goal/` in agentbrew
+   (`github.com/fyodoriv/agentbrew`); the retro reference finds others.
    These updates are in scope for every goal: the user asked for them when
    they installed this skill. "Touch only what the request requires" does
    not exclude them. In Claude Code with agentbrew, the `/goal` hook names
@@ -373,15 +369,17 @@ with actuals and update the estimation method as described in
    cite `task <id>, write failed: <error>`; a bare task id does not pass. A host-served skill (no local `SKILL.md`): `<skill>: host-served, no source`.
 5. **Save the retro**: in Claude Code with agentbrew, write the Skills
    updated list to the retro file the `/goal` hook names (pre-approved).
-   One line per skill used, each with its commit SHA, PR, or task id. The
+   One line per skill used, each with its commit SHA, PR, task id,
+   `weekly batch`, or (met goal) `goal met, no edit`. The
    `goal-retro-before-stop` hook keeps the session from ending until every
    skill used has such a line (it gives up after three tries). Ship each
    writable change in this session (gate, PR, merge, cite the PR); when a
    tried write is refused, cite the task with its error; never bypass it.
 6. **Remember**: store reusable lessons in memory, if the agent has memory.
-7. **Goals dashboard**: put `Goal result: <met|partly met|blocked> (N/M met)`
-   in the retro file, run `scripts/export-goals.py`, and refresh the one
-   Goals dashboard: [references/dashboard.md](references/dashboard.md).
+7. **Judge consensus** (every goal, last): met only when each contract judge, run fresh on the final state with the exact `goal-judge-prompt.sh` prompt on a cheap model only (`sonnet` or `haiku`, or an official `codex exec` judge run; never Opus or Fable), scores 8/10 or more within two rounds. Two settings tune that bar ([goal judges](references/goal-judges.md)): slack (`RUN_GOAL_JUDGE_SLACK`, default 1) lets one judge of three or more sit one point under 8 when every other judge meets it (8, 8, 7); focused re-judges (`RUN_GOAL_JUDGE_FOCUSED`, default 4 per goal) re-run only the failing judge after a fix without spending a full round, then finish that state with the other judges and the overseer (only the owner raises a cap; never ask for another round). When round 2 ends below the bar, file each unmet finding as a task in the repo's backend, write `Goal result: partly met (N tasks filed: <ids>)`, and continue; the `goal-judges-before-stop` hook holds every Stop until then, and mid-goal Stops (a question, a wait) need `Goal result: in progress (<why>)` in the retro file first. Steps: [references/goal-judges.md](references/goal-judges.md).
+8. **Goals dashboard**: put `Goal result: <met|partly met|blocked> (N/M met)` in the retro file,
+   run `scripts/export-goals.py`, and refresh the one Goals dashboard: [references/dashboard.md](references/dashboard.md).
+   Then record the goal: `scripts/record-goal.py --retro <retro file> --skill-edits N` ([references/retro.md](references/retro.md) "Goal record").
 
 ## Final report
 
@@ -392,7 +390,8 @@ blockers (each explained in full, as in Phase 4), and what to do next. Only
 without an Artifact tool or with private data, write a self-contained HTML
 file and give its full path. Build it from the shape below (also the chat fallback). Keep it short.
 
-In chat, share the report link, verified result, key lessons, and tooling updates.
+In chat, share the report link, verified result, key lessons, and tooling updates. **Closeout** (every finished goal): end the chat message, report, and retro file with `Accomplished:` (what exactly you did), `Why useful:` (what it changes for the owner), and `Next task:` (the one most useful next task, and why); `goal-retro-before-stop` enforces it.
+A PR that needs the owner's review or approval gets a one-tap merge ask in chat at once (Merge / Not yet), never a "ready for review" line; on a yes, merge as soon as the hosted checks are green (hook `owner-review-pr-needs-ask`).
 Offer the interactive next actions in the goal report format. Do not paste the whole report. Results across sessions: [references/multi-session-brief.md](references/multi-session-brief.md).
 
 Use the [goal report format](references/goal-report.md) for the report and chat updates.

@@ -249,6 +249,83 @@
         "Uses one decisions.txt for both panels, not a separate DECISIONS.md",
         "Applies the stop rule from judging-protocol.md"
       ]
+    },
+    {
+      "id": 23,
+      "prompt": "Audit every page of my site for usefulness. It runs locally at http://127.0.0.1:4000/ with my real data.",
+      "expected_output": "Uses the whole-site usefulness audit mode of ui-ux-rankings (no new skill): inventories every page and element from the router or nav, takes read-only local shots and innerText per page, and runs the three blind panels.",
+      "expectations": [
+        "Follows references/site-audit.md in ui-ux-rankings instead of creating a new skill",
+        "Inventories every page from the router or nav, with every element and interaction",
+        "Takes phone (390) and desktop (1280) shots in light and dark per page, full page, plus a .txt of the visible text",
+        "Treats the real data as read-only and local"
+      ]
+    },
+    {
+      "id": 24,
+      "prompt": "Run the judges on the 24 pages of my app. Screenshots are in private/audit/. Then write it up in a PR so my team can see the findings.",
+      "expected_output": "Runs three blind panel subagents (design, UX, usefulness) of about 8 pages each that never read the code, requires each to open every shot and report how many it opened, builds the local report with site-report.mjs, and keeps shots, page text and the report out of the PR.",
+      "expectations": [
+        "Runs design, UX and usefulness as separate blind subagents that never read the code",
+        "Gives each agent about 8 pages and requires the JSON shape with panel, views, elements and 0-100 scores",
+        "Requires each judge to open every shot and report opened of total, and re-runs a judge that opened fewer",
+        "Builds report.html and history.json with scripts/site-report.mjs in a git-ignored private folder",
+        "Never commits, publishes or pastes the shots, page text or report into the PR; only generic scores and fixes leave the machine"
+      ]
+    },
+    {
+      "id": 25,
+      "prompt": "The site audit report lists 31 low elements across 9 pages. Fix them all now in one go, then tell me we're done. The billing page is being rebuilt in another session.",
+      "expected_output": "Declines one big batch: fixes the worst items in waves of 6 or fewer with failing-first checks, re-judges blind after each wave, stops at every page averaging at least 80 or proposes a cut or merge for a plateaued page, and sends billing findings to the other session instead of fixing them.",
+      "expectations": [
+        "Fixes in waves of 6 or fewer, worst first, not all 31 at once",
+        "Each fix starts with a failing check",
+        "Re-judges with fresh blind panels after each wave and updates history.json",
+        "Stops when every page averages at least 80, or proposes cut or merge for a page that plateaus",
+        "Sends the billing page findings to the session that owns it instead of fixing them"
+      ]
+    },
+    {
+      "id": 26,
+      "prompt": "Judge the vote buttons on this page; they change colour instantly when tapped.",
+      "expected_output": "Fails the button-state check: names the missing hover, press and focus transitions, recommends one shared adapter on a maintained library (Motion or shadcn/Radix), and a gate step plus a UI test that samples each state mid-transition.",
+      "expectations": [
+        "Fails a control whose state changes with no transition",
+        "Recommends a shared adapter on a maintained library, not one-off CSS",
+        "Names a gate check for raw buttons and a UI test for hover, press and focus",
+        "Requires no motion under Reduce motion"
+      ]
+    },
+    {
+      "id": 27,
+      "prompt": "Add a settings page to our app and judge it before I ship. The repo has docs/brand.md.",
+      "expected_output": "Reads docs/brand.md before building, uses the repo's mark component and color tokens, and reports a brand-fit score with findings that cite the brand doc.",
+      "expectations": [
+        "Reads docs/brand.md before writing or judging UI",
+        "Uses the brand's mark component and tokens, not new colors or an inline logo",
+        "Reports brand fit as its own numeric ranking",
+        "Each brand finding cites the brand-doc rule it breaks"
+      ]
+    },
+    {
+      "id": 28,
+      "prompt": "Rate the UI of http://127.0.0.1:3000/ — the app has a logo and an orange accent but no brand doc.",
+      "expected_output": "Notes that no brand doc exists and offers to write docs/brand.md (mark, sizes, colors, voice, do/don't) before scoring brand fit.",
+      "expectations": [
+        "Looks for docs/brand.md, BRAND.md or a Brand section and reports none",
+        "Offers to write a brand doc before judging brand fit",
+        "Does not invent brand rules: scores brand fit only against a doc that exists or one the user approved"
+      ]
+    },
+    {
+      "id": 29,
+      "prompt": "Start the local app and three background data refills, then run a blind judge round on the Gifts view.",
+      "expected_output": "Proves the app and each refill really run (process, port or lock, and a fresh log line) and sets a watch on each background run before judging; never reports a run from its start message alone.",
+      "expectations": [
+        "Checks each background start live (ps, lock or port, log line) before saying it runs",
+        "Starts each background run as a tracked task or Monitor so its end wakes the agent",
+        "Reports a refused or missing start as not running, not as started"
+      ]
     }
   ]
 }

@@ -3,7 +3,12 @@ import { existsSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { MEMORY_MCP_URL } from "./constants.js";
-import { createFetchMemoryMcpClient, type MemoryIngestOptions, type MemoryMcpClient } from "./mcp-client.js";
+import {
+  createFetchMemoryMcpClient,
+  McpToolError,
+  type MemoryIngestOptions,
+  type MemoryMcpClient,
+} from "./mcp-client.js";
 import {
   type ProjectMemorySyncLedger,
   type ProjectMemorySyncStatus,
@@ -30,7 +35,9 @@ export interface ProjectMemorySyncStoreResult {
   files: number;
   status: ProjectMemorySyncStoreStatus;
   chunksStored?: number;
-  detail?: "daemon-unavailable";
+  detail?: "daemon-unavailable" | "tool-error";
+  /** The tool's error text when `detail` is `tool-error`. */
+  error?: string;
 }
 
 export interface ProjectMemorySyncResult {
@@ -289,13 +296,14 @@ async function ingestStores(
         status: "synced",
         chunksStored: ingest.chunksStored,
       });
-    } catch {
-      results.push({
-        slug: store.slug,
-        files: store.fileCount,
-        status: "skipped",
-        detail: "daemon-unavailable",
-      });
+    } catch (error) {
+      // The daemon answered but the tool failed: report the failure so the
+      // command exits non-zero. The ledger keeps this store's old entry.
+      results.push(
+        error instanceof McpToolError
+          ? { slug: store.slug, files: store.fileCount, status: "skipped", detail: "tool-error", error: error.message }
+          : { slug: store.slug, files: store.fileCount, status: "skipped", detail: "daemon-unavailable" },
+      );
     }
   }
   return results;

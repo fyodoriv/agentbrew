@@ -99,6 +99,20 @@ afterAll(() => {
 });
 
 describe("sync --pull applies the global Agentfile before pulling", () => {
+  it("rejects an empty pull selection before rewriting state or installing", async () => {
+    const path = join(home, ".config", "agentbrew", "state.yaml");
+    const before = readFileSync(path);
+    const program = buildProgram()
+      .exitOverride()
+      .configureOutput({ writeErr: () => {} });
+    await expect(program.parseAsync(["node", "test", "sync", "--pull", "--only", ""])).rejects.toMatchObject({
+      exitCode: 1,
+    });
+    expect(readFileSync(path)).toEqual(before);
+    expect(mockCatalogInstall).not.toHaveBeenCalled();
+    expect(mockUpdate).not.toHaveBeenCalled();
+  });
+
   it("pulls from the corrected source URL and prunes the stale entry in one run", async () => {
     let urlsSeenByPull: string[] = [];
     mockUpdate.mockImplementation(async () => {
@@ -142,13 +156,13 @@ describe("sync --pull dry-run", () => {
     await runSync("--pull", "--dry-run");
 
     expect(mockUpdate).toHaveBeenCalledTimes(1);
-    expect(mockUpdate).toHaveBeenCalledWith({ dryRun: true });
+    expect(mockUpdate).toHaveBeenCalledWith({ pruneGlobalAgentfileSkills: false, dryRun: true });
   });
 
   it("does not pass dry-run to update() on a real pull", async () => {
     await runSync("--pull");
 
-    expect(mockUpdate).toHaveBeenCalledWith({ dryRun: false });
+    expect(mockUpdate).toHaveBeenCalledWith({ pruneGlobalAgentfileSkills: false, dryRun: false });
   });
 });
 

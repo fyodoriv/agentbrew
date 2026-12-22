@@ -3,6 +3,7 @@ import { join } from "node:path";
 import chalk from "chalk";
 import { sync as writeFileAtomicSync } from "write-file-atomic";
 import { addToAgentfile, globalAgentfileDir } from "../agentfile.js";
+import { cliError } from "../core/cli-error.js";
 import { buildMcpmClientList } from "../core/mcp-agent-map.js";
 import { mcpmStdioEnv } from "../mcp/env-vars.js";
 import { extractEnvVars, isEnvVarResolved } from "../mcp/mcp-setup.js";
@@ -236,13 +237,38 @@ export function addRuleToSharedRules(rule: CatalogRule, vars?: TemplateVars): Ru
 
 type RuleRemoveStatus = "removed" | "not-installed" | "no-rules-file";
 
+/** True for a line that ends a catalog rule block: any Markdown heading or any `<!--` managed marker. */
+export function isRuleBlockBoundary(line: string): boolean {
+  return /^#{1,6}\s/.test(line) || /^\s*<!--/.test(line);
+}
+
+/**
+ * Line ranges `[start, end)` of every block owned by `<!-- rule: <name> -->`.
+ *
+ * A block starts at its marker line and ends before the next heading or
+ * `<!--` marker (another rule, `agentfile-rules`, any managed section), or at
+ * end of file. Extract, remove, and refresh all use these bounds, so they
+ * read and write the same block and never touch user text after it (#2007).
+ */
+function ruleBlockRanges(lines: string[], ruleName: string): Array<{ start: number; end: number }> {
+  const marker = ruleMarker(ruleName);
+  const ranges: Array<{ start: number; end: number }> = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (!lines[i].trimStart().startsWith(marker)) continue;
+    let end = i + 1;
+    while (end < lines.length && !isRuleBlockBoundary(lines[end])) end++;
+    ranges.push({ start: i, end });
+    i = end - 1;
+  }
+  return ranges;
+}
+
 /**
  * Remove a rule's marker and content block from shared-rules.md.
  *
- * The block is defined as "from the `<!-- rule: <name> -->` marker up to
- * (but not including) the next `<!-- rule: ... -->` marker, or end of file
- * if no later marker exists." This is the inverse of `addRuleToSharedRules`:
- * installing prepends a marker + content block; removing deletes both.
+ * The block bounds come from `ruleBlockRanges`. This is the inverse of
+ * `addRuleToSharedRules`: installing writes a marker + content block;
+ * removing deletes both and leaves the text after the block unchanged.
  *
  * The four edge cases from the original `rules remove` design (PR #735):
  * - Marker present → delete marker + block, return "removed".
@@ -258,63 +284,22 @@ export function removeRuleFromSharedRules(ruleName: string): RuleRemoveStatus {
   const existing = loadSharedRules();
   if (existing === undefined) return "no-rules-file";
 
-  const marker = ruleMarker(ruleName);
-  if (!existing.includes(marker)) return "not-installed";
+  const updated = removeRuleBlockFromText(existing, ruleName);
+  if (updated === undefined) return "not-installed";
 
-  const lines = existing.split("\n");
-  const kept: string[] = [];
-  let skipUntilNextMarker = false;
-
-  // Matches any `<!-- rule: <name> -->` opener so we know when a different
-  // rule's block starts (and we should stop skipping). Names may contain
-  // dashes (e.g. `conventional-commits`) — hence `\S+` not `[^-]+`.
-  const anyRuleMarker = /^\s*<!--\s*rule:\s*\S+\s*-->/;
-
-  for (const line of lines) {
-    const isOwnMarker = line.trimStart().startsWith(marker);
-    const isOtherRuleMarker = !isOwnMarker && anyRuleMarker.test(line);
-
-    if (isOwnMarker) {
-      skipUntilNextMarker = true;
-      continue;
-    }
-    if (isOtherRuleMarker) {
-      skipUntilNextMarker = false;
-    }
-    if (!skipUntilNextMarker) kept.push(line);
-  }
-
-  // Collapse trailing blank lines into a single newline so the file stays tidy.
-  while (kept.length > 1 && kept[kept.length - 1].trim() === "" && kept[kept.length - 2].trim() === "") {
-    kept.pop();
-  }
-
-  const updated = `${kept.join("\n").trimEnd()}\n`;
   saveSharedRules(updated);
   return "removed";
 }
 
 /** Remove a catalog rule block from text without persisting (inverse of addRuleToSharedRules). */
 export function removeRuleBlockFromText(existing: string, ruleName: string): string | undefined {
-  const marker = ruleMarker(ruleName);
-  if (!existing.includes(marker)) return undefined;
-
   const lines = existing.split("\n");
-  const kept: string[] = [];
-  let skipUntilNextMarker = false;
-  const anyRuleMarker = /^\s*<!--\s*rule:\s*\S+\s*-->/;
+  const ranges = ruleBlockRanges(lines, ruleName);
+  if (ranges.length === 0) return undefined;
 
-  for (const line of lines) {
-    const isOwnMarker = line.trimStart().startsWith(marker);
-    const isOtherRuleMarker = !isOwnMarker && anyRuleMarker.test(line);
-    if (isOwnMarker) {
-      skipUntilNextMarker = true;
-      continue;
-    }
-    if (isOtherRuleMarker) skipUntilNextMarker = false;
-    if (!skipUntilNextMarker) kept.push(line);
-  }
+  const kept = lines.filter((_, i) => !ranges.some((range) => i >= range.start && i < range.end));
 
+  // Collapse trailing blank lines into a single newline so the file stays tidy.
   while (kept.length > 1 && kept[kept.length - 1].trim() === "" && kept[kept.length - 2].trim() === "") {
     kept.pop();
   }
@@ -323,28 +308,41 @@ export function removeRuleBlockFromText(existing: string, ruleName: string): str
 
 /** Extract templated body text for an installed catalog rule (marker excluded). */
 export function extractRuleBlockContent(existing: string, ruleName: string): string | undefined {
-  const marker = ruleMarker(ruleName);
-  const markerIdx = existing.indexOf(marker);
-  if (markerIdx === -1) return undefined;
+  const lines = existing.split("\n");
+  const [range] = ruleBlockRanges(lines, ruleName);
+  if (range === undefined) return undefined;
+  return lines
+    .slice(range.start + 1, range.end)
+    .join("\n")
+    .trimEnd();
+}
 
-  const afterMarker = existing.slice(markerIdx + marker.length).replace(/^\n/, "");
-  const pullIdx = afterMarker.indexOf("\n## Pull/fetch latest workflow");
-  const agentfileIdx = afterMarker.search(/\n<!-- agentfile-rules:/);
-  let endIdx = afterMarker.length;
-  for (const idx of [pullIdx, agentfileIdx]) {
-    if (idx !== -1 && idx < endIdx) endIdx = idx;
+/**
+ * Replace the body of a catalog rule block in place. Text before and after the
+ * block, and the blank lines that separate the block from the next section,
+ * stay byte-identical. Duplicate blocks for the same rule are dropped.
+ */
+function replaceRuleBlockInText(existing: string, ruleName: string, templated: string): string | undefined {
+  const lines = existing.split("\n");
+  const ranges = ruleBlockRanges(lines, ruleName);
+  const [first, ...duplicates] = ranges;
+  if (first === undefined) return undefined;
+
+  let bodyEnd = first.end;
+  while (bodyEnd > first.start + 1 && lines[bodyEnd - 1].trim() === "") bodyEnd--;
+  const block = [lines[first.start], ...templated.trimEnd().split("\n"), ...lines.slice(bodyEnd, first.end)];
+
+  const out: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (i === first.start) {
+      out.push(...block);
+      i = first.end - 1;
+      continue;
+    }
+    if (duplicates.some((range) => i >= range.start && i < range.end)) continue;
+    out.push(lines[i]);
   }
-  const bodySection = endIdx === afterMarker.length ? afterMarker : afterMarker.slice(0, endIdx);
-  const lines = bodySection.split("\n");
-  const bodyLines: string[] = [];
-  const anyRuleMarker = /^\s*<!--\s*rule:\s*\S+\s*-->/;
-
-  for (const line of lines) {
-    if (anyRuleMarker.test(line)) break;
-    bodyLines.push(line);
-  }
-
-  return bodyLines.join("\n").trimEnd();
+  return out.join("\n");
 }
 
 export type RuleRefreshStatus =
@@ -395,10 +393,10 @@ export function refreshOwnedCatalogRuleBlockDetailed(
   if (!owned && !options.force) return { status: "preserved", before: currentBody, after: templated };
   if (options.dryRun) return { status: "would-refresh", before: currentBody, after: templated };
 
-  const without = removeRuleBlockFromText(existing, rule.name);
-  if (without === undefined) return { status: "not-installed" };
+  const updated = replaceRuleBlockInText(existing, rule.name, templated);
+  if (updated === undefined) return { status: "not-installed" };
 
-  saveSharedRules(insertCatalogRuleBlock(without, rule.name, templated));
+  saveSharedRules(updated);
   recordRuleHash(rule.name, templated);
   return { status: "refreshed", before: currentBody, after: templated };
 }
@@ -450,7 +448,7 @@ export function catalogRuleDrift(rules: CatalogRule[]): { kept: string[]; refres
 }
 
 /** Install a rule set from the catalog into shared-rules.md. */
-export function installRule(rule: CatalogRule): void {
+export function installRule(rule: CatalogRule): RuleAddStatus {
   console.log(chalk.bold(`\nInstalling rule set: ${rule.name}\n`));
 
   const status = addRuleToSharedRules(rule);
@@ -464,6 +462,7 @@ export function installRule(rule: CatalogRule): void {
     console.error(chalk.yellow("  No shared rules file found. Run `agentbrew rules init` first,"));
     console.error(chalk.yellow("  or create ~/.config/agentbrew/shared-rules.md manually."));
   }
+  return status;
 }
 
 /** Resolves the source directory for CLI tool command files.
@@ -532,7 +531,10 @@ export async function installCliTool(tool: CatalogCliTool): Promise<void> {
 
   const sourceDir = resolveCliCommandsDir(tool.name);
   if (!sourceDir) {
-    console.error(chalk.yellow(`  Command files not found for '${tool.name}'.`));
+    cliError(
+      `  Command files not found for '${tool.name}'.`,
+      "Reinstall agentbrew, or check that the catalog or overlay listing this tool ships its command folder.",
+    );
     return;
   }
 

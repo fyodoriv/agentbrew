@@ -1,7 +1,7 @@
 ---
 schema: vision-v1
 version: 1
-last_reviewed: 2026-10-02
+last_reviewed: 2026-12-03
 primary_agents:
   # The "main use case" agent set. Every sync surface that exists for ANY
   # agent must work for ALL of these. Auto-repair every 30 minutes verifies
@@ -42,6 +42,15 @@ goals:
       against any primary agent get filed as P0 tasks. The full matrix is enforced
       by `src/sync/per-agent-features.matrix.test.ts`; new sync surfaces must extend
       that test before merge.
+  - id: G7
+    name: Wrap the best tool that fits
+    description: |
+      agentbrew is always a wrapper on top of the best tool that fits each job, never a
+      rebuild. Each capability names the upstream tool it wraps, delegates to it, and adds
+      only what that tool lacks. Re-check each choice every quarter, or sooner when a
+      stronger tool appears. When a better tool fits, switch to it and delete our copy.
+      Code that duplicates the wrapped tool is a defect. See "Strategy: delegate,
+      contribute, absorb".
 non_goals:
   - id: NG1
     name: Not a per-agent config UI
@@ -114,6 +123,8 @@ that finds and fixes drift.
 
 **Pair every new feature with a "Replace? Relocate?" research task.** A follow-up TASKS.md entry that revisits the build/buy decision quarterly. Candidate hosts default to: the relevant upstream project, agentbrew, dotfiles, tasks.md. This is the ratchet that prevents drift back into IMPLEMENT-mode.
 
+**Always wrap the best tool that fits ([G7](#goals)).** For each job, pick the best existing tool that fits us, not the first one that works. Name it next to the capability, delegate to it, and add only what it lacks. The quarterly "Replace? Relocate?" check also asks: is there a better tool now? When one fits, switch to it and delete our copy in the same change. Code that duplicates the wrapped tool is a defect, not a feature.
+
 **Anti-pattern**: framing a task as "implement X" without first checking "does Y already do X?" is a constitutional violation. The reviewer must reject and ask for the GET/WRAP/CONTRIBUTE evidence before ABSORB is approved.
 
 **Practical consequence: agentbrew's codebase shrinks, not grows.** Every new-feature PR must answer *"Why is this in agentbrew instead of skills CLI / mcpm.sh / block-ai-rules / caliber?"* Valid answers: (a) delegation is blocked by a named constraint; (b) we contributed and upstream rejected/ignored 90+ days; (c) company plugin content; (d) multi-surface glue no upstream tool has.
@@ -157,7 +168,7 @@ All user stories live under [`docs/user-stories/`](user-stories/README.md) — e
 
 ## What We're Building — Status
 
-Every capability is in one of four lifecycle states. Changes of state track in [`TASKS.md`](../TASKS.md).
+Every capability is in one of four lifecycle states. Changes of state track in [GitHub issues](https://github.com/fyodoriv/agentbrew/issues?q=is%3Aissue+is%3Aopen+label%3Atasks.md).
 
 ### Shipped and staying
 
@@ -257,8 +268,6 @@ Each load-bearing artifact names the published pattern it follows. A new artifac
 | `src/catalog/source-checkout-lease.ts` | Scoped Locking | Schmidt et al. 2000, *Pattern-Oriented Software Architecture*, vol. 2 | partial | Async invocation scope acquires ordered leases; uncertain Git termination retains them. |
 | `src/sync/pull-source-caches.ts` | Adapter | Gamma et al. 1994, *Design Patterns* | full | Adapts registered readers and verified MCP update results to source-pull outcomes. |
 | `src/mcp/adapters.ts` | Adapter | Gamma et al. 1994, *Design Patterns* | full | `getAdapter()` picks one adapter per `mcpFormat`; each turns a server into one agent's config shape. |
-| `src/adapters/rule-lint.ts` | Ports and Adapters | Cockburn 2005, "Hexagonal Architecture" | full | `RuleLint` is the port; rule linters plug in behind it. |
-| `src/adapters/rule-lint.minsky.ts` | Ports and Adapters | Cockburn 2005, "Hexagonal Architecture" | full | Adapter that runs Minsky's rule scripts with `--repo`. |
 | `src/sync/commands-delegate.ts` | Gateway | Fowler 2002, *Patterns of Enterprise Application Architecture* | full | One object wraps the `ai-rules` subprocess; callers never spawn it. |
 | `src/core/transforms.ts` | Strategy | Gamma et al. 1994, *Design Patterns* | full | One command transform per agent, chosen by `commandTransform`. |
 | `src/core/agents.ts` | Table-Driven Methods | McConnell 2004, *Code Complete* 2nd ed., ch. 18 | full | Agent support is data in `agents.yaml`; adding an agent is a YAML edit. |

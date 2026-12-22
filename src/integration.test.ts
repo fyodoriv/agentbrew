@@ -129,7 +129,8 @@ vi.mock("./sync/mcp-delegate.js", () => ({
 }));
 
 // Prevent autoSync from running full sync during initForce
-vi.mock("./sync-runner.js", () => ({
+vi.mock("./sync-runner.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./sync-runner.js")>()),
   autoSync: vi.fn(async () => {}),
 }));
 
@@ -175,6 +176,7 @@ import { applyAgentfile } from "./agentfile.js";
 import { detectAgents, discoverAllSkills } from "./agents.js";
 import { getSourceCacheDir, getSourceCachePath, indexAllSources, indexSource } from "./catalog/index-source.js";
 import { flushInstallSummary, install } from "./catalog/install.js";
+import { loadSyncErrors } from "./core/errors.js";
 import { resetStateManager } from "./core/state-manager.js";
 import { healthCheck } from "./health.js";
 import { discoverUnmanagedServers } from "./import.js";
@@ -194,6 +196,7 @@ import { delegateMcpClientEdit, delegateMcpNew, mcpServerConfigEquals, readMcpmS
 import { addMcpServer, removeMcpServer, syncMcpServers } from "./sync/mcp-sync.js";
 import { initRules, loadSharedRules, saveSharedRules, showRules, syncRules } from "./sync/rules-sync.js";
 import { syncSkills } from "./sync/skills-sync.js";
+import { buildSyncModules, runSyncParallel, runSyncWithErrorCollection } from "./sync-runner.js";
 import type { AgentBrewState } from "./types.js";
 import { refreshInstalledSkills, update } from "./update.js";
 import { expandHome } from "./utils.js";
@@ -1342,6 +1345,54 @@ describe("add source → index → install lifecycle (US07)", () => {
     }
   });
 
+  it.each([
+    ["sequential", runSyncWithErrorCollection],
+    ["parallel", runSyncParallel],
+  ] as const)("records a failed skill link in %s sync", async (mode, run) => {
+    saveState(makeState({ skillSourceDirs: [{ label: "fixture", path: SOURCE_DIR }] }));
+    const skillName = `blocked-skill-${mode}`;
+    mkdirSync(join(SOURCE_DIR, skillName));
+    writeFileSync(join(SOURCE_DIR, skillName, "SKILL.md"), "# Synthetic skill");
+    const blockedLink = join(TEST_HOME, ".codex", "skills", skillName);
+    writeFileSync(blockedLink, "user file");
+    const modules = buildSyncModules({ compact: true }).filter(({ name }) => name === "skills");
+    const log = captureLog();
+    const exitCode = process.exitCode;
+    const options = {
+      compact: true,
+      syncModules: ["skills"],
+      skipGlobalAgentfile: true,
+      installAgentfileItems: false,
+    };
+    try {
+      process.exitCode = 0;
+      await run(modules, options);
+
+      expect(process.exitCode).toBe(1);
+      expect(loadSyncErrors()?.errors).toEqual([
+        expect.objectContaining({
+          module: "skills",
+          message: "[skills] Skill deployment failed. Failed operations (1).",
+        }),
+      ]);
+      expect(log.calls()).not.toContain("✓ Synced");
+      expect(readFileSync(blockedLink, "utf-8")).toBe("user file");
+      expect(log.calls()).toContain(`Failed to deploy skill ${skillName} to ${blockedLink}`);
+      expect(existsSync(join(TEST_HOME, ".kiro", "skills", skillName))).toBe(true);
+
+      unlinkSync(blockedLink);
+      process.exitCode = 0;
+      await run(modules, options);
+
+      expect(loadSyncErrors()?.errors, log.calls()).toEqual([]);
+      expect(process.exitCode, log.calls()).toBe(0);
+      expect(lstatSync(blockedLink).isSymbolicLink()).toBe(true);
+    } finally {
+      process.exitCode = exitCode ?? 0;
+      log.reset();
+    }
+  });
+
   it("install skill from registered source → skill copied to installed-skills", async () => {
     // Pre-register source with availableItems in state
     const state = makeState({
@@ -2110,9 +2161,9 @@ describe("install --recommended idempotent (US14)", { timeout: 30_000 }, () => {
 
     const state = loadState()!;
     const serverNames = (state.mcpServers ?? []).map((s) => s.name);
-    // Recommended MCP servers from catalog: context7, playwright, tasks-mcp
     expect(serverNames).toContain("context7");
-    expect(serverNames).toContain("playwright");
+    expect(serverNames).not.toContain("playwright");
+    expect(serverNames).not.toContain("chrome-devtools");
     expect(serverNames).toContain("tasks-mcp");
   });
 
@@ -2177,12 +2228,8 @@ describe("install --recommended idempotent (US14)", { timeout: 30_000 }, () => {
     // No duplicate MCP servers
     const stateAfterSecond = loadState()!;
     const serversAfterSecond = (stateAfterSecond.mcpServers ?? []).map((s) => s.name);
-    expect(serversAfterSecond.length).toBe(serversAfterFirst.length);
-
-    // Each server appears exactly once
-    for (const name of ["context7", "playwright", "tasks-mcp"]) {
-      expect(serversAfterSecond.filter((s) => s === name)).toHaveLength(1);
-    }
+    expect(serversAfterSecond).toEqual(serversAfterFirst);
+    expect(new Set(serversAfterSecond).size).toBe(serversAfterSecond.length);
   });
 
   it("manually added MCP servers survive install({ recommended: true })", async () => {
@@ -3326,4 +3373,101 @@ describe("applyAgentfileAndInstall — no-prune keeps pre-existing managed state
     expect((state?.mcpServers ?? []).map((s) => s.name)).not.toContain("kept-srv");
     expect((state?.sources ?? []).map((s) => s.url)).not.toContain("https://example.com/kept-skills.git");
   });
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Instructions drift that a sync can clear (#1426)
+// ═══════════════════════════════════════════════════════════════════════════
+//
+// `agentbrew status` must call the deployed instructions current exactly when
+// the sync would leave them alone. The fixture has shared rules plus an
+// Agentfile rule layer whose headings overlap the AGENTS.md template, so the
+// instructions block depends on the managed rules block (deduplicateByHeading).
+
+// Two sync passes plus a full `status --fix` repair pass.
+const SYNC_AND_REPAIR_TIMEOUT_MS = 30_000;
+
+describe("instructions drift after sync and fix (#1426)", () => {
+  const PROJECT_DIR = join(TEST_HOME, "projects", "rule-layers");
+  // OpenCode is detected in this fixture and gets its rules natively (no
+  // ai-rules CLI needed), through its link to the canonical AGENTS.md.
+  const OPENCODE_RULES = join(TEST_HOME, ".config", "opencode", "AGENTS.md");
+  const agentfileWithRules = (rules: string[]) =>
+    ["rules: |", ...rules.map((line) => (line ? `  ${line}` : ""))].join("\n");
+
+  afterEach(() => {
+    process.env.AGENTBREW_DIR = TEST_HOME;
+    rmSync(PROJECT_DIR, { recursive: true, force: true });
+    rmSync(OPENCODE_RULES, { force: true });
+  });
+
+  it(
+    "sync, then status --fix after a rule-layer change, leave 0 instructions drift; a real edit still drifts",
+    async () => {
+      cleanState();
+      setupAgentDirs();
+      rmSync(OPENCODE_RULES, { force: true });
+      process.env.AGENTBREW_DIR = scratchRepoRoot();
+      const state = makeState();
+      saveState(state);
+      expect(state.agents.find((a) => a.name === "opencode")?.detected).toBe(true);
+
+      saveSharedRules("## Project entry\n\n- Shared-rules version of project entry.\n");
+      mkdirSync(PROJECT_DIR, { recursive: true });
+      writeFileSync(
+        join(PROJECT_DIR, "Agentfile.yaml"),
+        agentfileWithRules(["## Team rules", "- Use conventional commits"]),
+      );
+      const log = captureLog();
+      try {
+        applyAgentfile(PROJECT_DIR);
+        // Two sync passes: the first links OpenCode to the canonical file, the
+        // second writes the managed rules block into it (rules sync skips a
+        // missing file).
+        for (let pass = 0; pass < 2; pass++) {
+          await syncRules({ quiet: true });
+          await syncInstructions({ quiet: true });
+        }
+        expect(readFileSync(OPENCODE_RULES, "utf-8")).toContain("- Use conventional commits");
+
+        const { checkInstructionsDrift } = await import("./drift-checks/instructions.js");
+        expect(checkInstructionsDrift()).toEqual([]);
+
+        // The Agentfile layer now adds a heading the template also has, so the
+        // instructions block must drop that section. `status --fix` runs one
+        // repair pass and must leave no instructions drift behind.
+        writeFileSync(
+          join(PROJECT_DIR, "Agentfile.yaml"),
+          agentfileWithRules([
+            "## Team rules",
+            "- Use conventional commits",
+            "",
+            "## Shared memory",
+            "- Team memory rule",
+          ]),
+        );
+        applyAgentfile(PROJECT_DIR);
+        await healthCheck({ autoFix: true });
+        expect(readFileSync(OPENCODE_RULES, "utf-8")).toContain("- Team memory rule");
+        expect(checkInstructionsDrift()).toEqual([]);
+
+        // A real edit inside the instructions block is still drift.
+        const deployed = readFileSync(OPENCODE_RULES, "utf-8");
+        writeFileSync(
+          OPENCODE_RULES,
+          deployed.replace("<!-- agentbrew:instructions:end -->", "Local edit\n<!-- agentbrew:instructions:end -->"),
+        );
+        expect(checkInstructionsDrift()).toEqual([
+          expect.objectContaining({
+            agent: "opencode",
+            type: "instructions",
+            detail: expect.stringContaining("out of date"),
+          }),
+        ]);
+      } finally {
+        log.reset();
+      }
+    },
+    SYNC_AND_REPAIR_TIMEOUT_MS,
+  );
 });

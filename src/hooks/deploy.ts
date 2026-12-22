@@ -27,9 +27,13 @@
 import { execFileSync } from "node:child_process";
 import {
   chmodSync,
+  closeSync,
+  constants,
   copyFileSync,
   existsSync,
+  fstatSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
   rmSync,
@@ -86,6 +90,9 @@ export interface DeployResult {
   orphansRemoved: boolean;
 }
 
+/** The hook dispatcher (`hooks/dispatch.sh`), deployed beside the check scripts. See src/hooks/dispatch.ts. */
+export const DISPATCHER_SCRIPT = "dispatch.sh";
+
 /** Deploy-dir file that lists the hook IDs agentbrew deployed. Pruning
  *  only removes IDs from this list, so hand-installed scripts stay. */
 const DEPLOYED_IDS_FILE = ".agentbrew-deployed-hooks.json";
@@ -105,9 +112,20 @@ const RETIRED_VERIFIER_IDS = [
   "stability-task-priority",
 ];
 
-function readDeployedIds(deployDir: string): string[] {
+export function readRegularHookFile(path: string): Buffer | undefined {
+  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
-    const parsed: unknown = JSON.parse(readFileSync(join(deployDir, DEPLOYED_IDS_FILE), "utf8"));
+    return fstatSync(fd).isFile() ? readFileSync(fd) : undefined;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+export function readDeployedHookIds(deployDir: string): string[] {
+  try {
+    const content = readRegularHookFile(join(deployDir, DEPLOYED_IDS_FILE));
+    if (!content) return [];
+    const parsed: unknown = JSON.parse(content.toString("utf8"));
     return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === "string") : [];
   } catch {
     return [];
@@ -118,7 +136,7 @@ function readDeployedIds(deployDir: string): string[] {
  *  then record the current IDs for the next run. */
 function pruneStaleScripts(deployDir: string, entries: ManifestHookEntry[]): string[] {
   const current = new Set(entries.map((entry) => entry.id));
-  const owned = new Set([...readDeployedIds(deployDir), ...RETIRED_VERIFIER_IDS]);
+  const owned = new Set([...readDeployedHookIds(deployDir), ...RETIRED_VERIFIER_IDS]);
   const pruned: string[] = [];
   for (const id of owned) {
     if (current.has(id)) continue;
@@ -136,7 +154,7 @@ function pruneStaleScripts(deployDir: string, entries: ManifestHookEntry[]): str
 function findOrphanScripts(deployDir: string, entries: ManifestHookEntry[], referenceTexts: string[]): string[] {
   const current = new Set(entries.map((entry) => `${entry.id}.sh`));
   return readdirSync(deployDir)
-    .filter((name) => name.endsWith(".sh") && !current.has(name))
+    .filter((name) => name.endsWith(".sh") && name !== DISPATCHER_SCRIPT && !current.has(name))
     .filter((name) => !referenceTexts.some((text) => text.includes(name)))
     .sort();
 }
@@ -167,7 +185,7 @@ function deployOneHook(
   deployDir: string,
   skipSyntaxCheck: boolean,
 ): { deployed: boolean; error?: string } {
-  const sourcePath = resolveSource(repoRoot, entry);
+  const sourcePath = resolveHookScriptSource(repoRoot, entry);
   if (!existsSync(sourcePath)) {
     return { deployed: false, error: `source not found: ${sourcePath}` };
   }
@@ -203,6 +221,7 @@ export function deployHookScripts(opts: DeployOptions): DeployResult {
 
   // Copy the lib/ directory wholesale (small flat directory under hooks/lib/).
   deployLibDir(opts.repoRoot, libDeployDir, opts.log);
+  deployDispatcher(opts, deployDir, result);
 
   // Copy each manifest-referenced script.
   for (const entry of opts.entries) {
@@ -233,6 +252,30 @@ function logDeployResult(result: DeployResult, log?: Logger): void {
   }
 }
 
+/** Copy the dispatcher beside the check scripts. A source that fails `bash -n` is an error in the
+ *  result and stays out of the deploy folder; a source that is missing only warns, like a missing lib/. */
+function deployDispatcher(opts: DeployOptions, deployDir: string, result: DeployResult): void {
+  const source = join(opts.repoRoot, "hooks", DISPATCHER_SCRIPT);
+  if (!existsSync(source)) {
+    opts.log?.warn(`hooks: dispatcher not found at ${source}; dispatcher commands won't run`);
+    return;
+  }
+  if (!(opts.skipSyntaxCheck ?? false)) {
+    try {
+      execFileSync("bash", ["-n", source], { stdio: "pipe" });
+    } catch (err) {
+      result.errors.push({
+        id: "dispatch",
+        error: `syntax check failed: ${err instanceof Error ? err.message : String(err)}`,
+      });
+      return;
+    }
+  }
+  const target = join(deployDir, DISPATCHER_SCRIPT);
+  copyFileSync(source, target);
+  chmodSync(target, 0o755);
+}
+
 /** Copy every file in the canonical lib/ dir to the deploy lib/ dir.
  *  Recursive copy is overkill — lib/ is a flat directory today. */
 function deployLibDir(repoRoot: string, libDeployDir: string, log?: Logger): void {
@@ -254,7 +297,7 @@ function deployLibDir(repoRoot: string, libDeployDir: string, log?: Logger): voi
 /** Resolve a manifest entry's `script` field to an absolute path. Tries
  *  canonical (agentbrew/hooks/) first, then overlay (~/.config/agentbrew/
  *  hooks-overlay/) — overlay entries reference overlay-local scripts. */
-function resolveSource(repoRoot: string, entry: ManifestHookEntry): string {
+export function resolveHookScriptSource(repoRoot: string, entry: ManifestHookEntry): string {
   const canonical = resolveScriptSource(repoRoot, entry.script);
   if (existsSync(canonical)) return canonical;
   return resolveOverlayScriptSource(entry.script);

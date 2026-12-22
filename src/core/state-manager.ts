@@ -16,8 +16,8 @@ export const CURRENT_SCHEMA_VERSION = 1;
 
 export interface StateManager {
   load(): AgentBrewState | undefined;
-  require(options?: { quiet?: boolean }): AgentBrewState | undefined;
-  save(state: AgentBrewState): void;
+  require(options?: { quiet?: boolean; stderr?: boolean }): AgentBrewState | undefined;
+  save(state: AgentBrewState): false | undefined;
   update(fn: (state: AgentBrewState) => void): void;
   invalidate(): void;
   agents(): AgentConfig[];
@@ -27,7 +27,7 @@ export interface StateManager {
 
 export interface StateIO {
   read(): AgentBrewState | undefined;
-  write(state: AgentBrewState): void;
+  write(state: AgentBrewState): false | undefined;
 }
 
 /** Validate loaded state for common misconfigurations.
@@ -194,6 +194,21 @@ export function createStateManager(io: StateIO): StateManager {
     return cached;
   }
 
+  function invalidate(): void {
+    cached = undefined;
+    loaded = false;
+  }
+
+  function save(state: AgentBrewState): false | undefined {
+    state.schemaVersion = CURRENT_SCHEMA_VERSION;
+    if (io.write(state) === false) {
+      invalidate();
+      return false;
+    }
+    cached = state;
+    loaded = true;
+  }
+
   return {
     load() {
       return ensureLoaded();
@@ -202,31 +217,24 @@ export function createStateManager(io: StateIO): StateManager {
     require(options) {
       const state = ensureLoaded();
       if (!state && !options?.quiet) {
-        console.log(chalk.yellow("agentbrew not initialized. Run `agentbrew init` first."));
+        const hint = chalk.yellow("agentbrew not initialized. Run `agentbrew init` first.");
+        // `stderr` keeps stdout clean for callers that print JSON.
+        if (options?.stderr) console.error(hint);
+        else console.log(hint);
       }
       return state;
     },
 
-    save(state: AgentBrewState) {
-      state.schemaVersion = CURRENT_SCHEMA_VERSION;
-      io.write(state);
-      cached = state;
-      loaded = true;
-    },
+    save,
 
     update(fn: (state: AgentBrewState) => void) {
       const state = ensureLoaded();
       if (!state) return;
       fn(state);
-      state.schemaVersion = CURRENT_SCHEMA_VERSION;
-      io.write(state);
-      cached = state;
+      save(state);
     },
 
-    invalidate() {
-      cached = undefined;
-      loaded = false;
-    },
+    invalidate,
 
     agents() {
       return ensureLoaded()?.agents ?? [];
@@ -263,13 +271,12 @@ export function createInMemoryStateManager(
       inner.invalidate();
       return inner.load();
     },
-    require(options?: { quiet?: boolean }) {
+    require(options?: { quiet?: boolean; stderr?: boolean }) {
       inner.invalidate();
       return inner.require({ quiet: true, ...options });
     },
     save(state: AgentBrewState) {
-      inner.save(state);
-      manager.current = state;
+      return inner.save(state);
     },
     update(fn: (state: AgentBrewState) => void) {
       inner.invalidate();

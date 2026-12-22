@@ -12,7 +12,7 @@ PASS=0
 FAIL=0
 FAIL_DETAILS=()
 
-ROOT="$(mktemp -d)"
+ROOT="$(mktemp -d "${TMPDIR:-/tmp}/grbs.XXXXXX")"
 trap 'rm -rf "$ROOT"' EXIT
 export RUN_GOAL_STATE_DIR="$ROOT/state"
 mkdir -p "$RUN_GOAL_STATE_DIR"
@@ -52,6 +52,17 @@ expect "counter removed on success" 0 "$(has s1.stopblocks)"
 expect "retro kept for review" 1 "$(has s1.retro.md)"
 expect "a later Stop with the same retro still allows" 0 "$(run s1)"
 expect "contract still kept after a second passing Stop" 1 "$(has s1.contract.md)"
+# Issue #1991: negative wording can describe the case the update covers.
+touch "$RUN_GOAL_STATE_DIR/description.contract.md"
+for update in 'PR #1890 adds the case where a judge did not report' \
+  'https://github.com/example/project/pull/1890 handles skipped checks' \
+  'commit 1fcff84 prevents duplicate reports'; do
+  printf -- '- write-changelog: fixed, commit 4a0ac04\n- run-goal: %s\n' "$update" >"$RUN_GOAL_STATE_DIR/description.retro.md"
+  expect "allow update: $update" 0 "$(run description)"
+done
+touch "$RUN_GOAL_STATE_DIR/skipped.contract.md"
+printf -- '- write-changelog: fixed, commit 4a0ac04\n- run-goal: did not update, PR #1890 already covers it\n' >"$RUN_GOAL_STATE_DIR/skipped.retro.md"
+expect "a skipped update citing an earlier PR blocks" 2 "$(run skipped)"
 touch "$RUN_GOAL_STATE_DIR/issueurl.contract.md"
 printf -- '- write-changelog: fixed, commit 4a0ac04\n- run-goal: new eval, https://github.com/example/project/issues/123\n' >"$RUN_GOAL_STATE_DIR/issueurl.retro.md"
 expect "numeric issue URL allows" 0 "$(run issueurl)"
@@ -107,16 +118,17 @@ TX_SAVE="$TX"
 TX="$ROOT/bg.jsonl"
 cp "$TX_SAVE" "$TX"
 touch "$RUN_GOAL_STATE_DIR/s4.contract.md"
-bg_launch() { # $1 tool_use id, $2 result text
-  jq -cn --arg i "$1" '{type:"assistant",message:{content:[{type:"tool_use",id:$i,name:"Agent",input:{prompt:"w"}}]}}' >>"$TX"
+bg_launch() { # id, result text, tool, background
+  jq -cn --arg i "$1" --arg tool "${3:-Agent}" --argjson bg "${4:-false}" \
+    '{type:"assistant",message:{content:[{type:"tool_use",id:$i,name:$tool,input:{prompt:"w",run_in_background:$bg}}]}}' >>"$TX"
   jq -cn --arg i "$1" --arg t "$2" '{type:"user",message:{content:[{type:"tool_result",tool_use_id:$i,content:[{type:"text",text:$t}]}]}}' >>"$TX"
 }
 bg_done() {
   jq -cn --arg i "$1" '{type:"user",message:{content:("<task-notification>\n<task-id>x</task-id>\n<tool-use-id>" + $i + "</tool-use-id>\n<status>completed</status>")}}' >>"$TX"
 }
 bg_launch toolu_a "Async agent launched successfully."
-bg_launch toolu_b "Async agent launched successfully."
-bg_launch toolu_c "Command running in background with ID: b1. Output is being written to: /x"
+bg_launch toolu_b "Async agent launched successfully." Task
+bg_launch toolu_c "Command running in background with ID: b1. Output is being written to: /x" Bash true
 expect "three running workers: no retro demanded" 0 "$(run s4)"
 expect "waiting does not count as a block" 0 "$(has s4.stopblocks)"
 bg_done toolu_a
@@ -124,6 +136,33 @@ bg_done toolu_b
 expect "one worker still running allows" 0 "$(run s4)"
 bg_done toolu_c
 expect "all workers done: retro demanded again" 2 "$(run s4)"
+touch "$RUN_GOAL_STATE_DIR/quoted_bash.contract.md"
+bg_launch toolu_quote "The source quotes Async agent launched successfully." Bash
+expect "a Bash result that quotes a launch still requires the retro" 2 "$(run quoted_bash)"
+bg_done toolu_quote
+touch "$RUN_GOAL_STATE_DIR/false_bash.contract.md"
+bg_launch toolu_false "Command running in background with ID: quoted" Bash
+expect "launch-like Bash output without a background request requires the retro" 2 "$(run false_bash)"
+# Issue 1563: current hosts write the notice as an `attachment` row or a
+# `queue-operation` row, not a `user` row.
+touch "$RUN_GOAL_STATE_DIR/attach.contract.md"
+bg_launch toolu_att "Async agent launched successfully."
+expect "a running launch allows (attachment case)" 0 "$(run attach)"
+jq -cn '{type:"attachment",attachment:{type:"queued_command",commandMode:"task-notification",prompt:"<task-notification>\n<task-id>x</task-id>\n<tool-use-id>toolu_att</tool-use-id>\n<status>completed</status>\n</task-notification>"}}' >>"$TX"
+expect "an attachment-row notice finishes the launch: retro demanded" 2 "$(run attach)"
+touch "$RUN_GOAL_STATE_DIR/queue.contract.md"
+bg_launch toolu_q "Command running in background with ID: b9. Output is being written to: /x" Bash true
+expect "a running launch allows (queue case)" 0 "$(run queue)"
+jq -cn '{type:"user",message:{content:[{type:"tool_result",tool_use_id:"toolu_other",content:"<task-notification><tool-use-id>toolu_q</tool-use-id>"}]}}' >>"$TX"
+expect "a quoted notice inside a tool result does not finish the launch" 0 "$(run queue)"
+jq -cn '{type:"queue-operation",operation:"enqueue",content:"<task-notification>\n<tool-use-id>toolu_q</tool-use-id>\n</task-notification>"}' >>"$TX"
+expect "a queue-operation notice finishes the launch: retro demanded" 2 "$(run queue)"
+touch "$RUN_GOAL_STATE_DIR/status.contract.md"
+bg_launch toolu_st "Command running in background with ID: bst1. Output is being written to: /x" Bash true
+jq -cn '{type:"attachment",attachment:{type:"task_status",taskId:"bst1",status:"running"}}' >>"$TX"
+expect "a task_status row that says running keeps the launch running" 0 "$(run status)"
+jq -cn '{type:"attachment",attachment:{type:"task_status",taskId:"bst1",status:"completed"}}' >>"$TX"
+expect "a newer task_status row that says completed finishes it: retro demanded" 2 "$(run status)"
 TX="$TX_SAVE"
 
 # Clock goals have a numeric deadline in the session contract. The draft
@@ -243,6 +282,186 @@ touch "$RUN_GOAL_STATE_DIR/host12.contract.md"
 printf -- '- run-goal: new eval, PR #130\n- lk: host-served, no source\n' >"$RUN_GOAL_STATE_DIR/host12.retro.md"
 expect "host-served claim blocks when a symlinked plugin folder ships the SKILL.md" 2 "$(run host12 HOME=$HOSTHOME)"
 rm -rf "$HOSTHOME/.claude/plugins"
+TX="$TX_SAVE"
+
+# Issue 1626: a met goal may close with zero skill edits, and a low-severity
+# learning waits in the weekly batch file instead of its own commit.
+CLOSE_OK='Accomplished: A\nWhy useful: B\nNext task: C\n'
+TX_SAVE="$TX"
+TX="$ROOT/met.jsonl"
+jq -cn '{type:"assistant",message:{content:[{type:"tool_use",name:"Skill",input:{skill:"run-goal"}}]}}' >"$TX"
+jq -cn '{type:"assistant",message:{content:[{type:"tool_use",name:"Skill",input:{skill:"write-changelog"}}]}}' >>"$TX"
+touch "$RUN_GOAL_STATE_DIR/met1.contract.md"
+printf -- '%b' "- write-changelog: goal met, no edit\n- run-goal: goal met, no edit\nGoal result: met (3/3 met)\n${CLOSE_OK}" >"$RUN_GOAL_STATE_DIR/met1.retro.md"
+expect "met goal with 'goal met, no edit' for every skill allows" 0 "$(run met1)"
+printf -- '%b' "- write-changelog: goal met, no edit\n- run-goal: goal met, no edit\n**Goal result:** Met (3/3)\n${CLOSE_OK}" >"$RUN_GOAL_STATE_DIR/met1.retro.md"
+expect "bold Met Goal result counts as met" 0 "$(run met1)"
+touch "$RUN_GOAL_STATE_DIR/met2.contract.md"
+printf -- '%b' "- write-changelog: goal met, no edit\n- run-goal: goal met, no edit\nGoal result: partly met (2/3, 1 task filed: #9)\n${CLOSE_OK}" >"$RUN_GOAL_STATE_DIR/met2.retro.md"
+expect "partly met goal still needs an update per skill" 2 "$(run met2)"
+touch "$RUN_GOAL_STATE_DIR/met3.contract.md"
+printf -- '%b' "- write-changelog: goal met, no edit\n- run-goal: goal met, no edit\nGoal result: in progress (waiting on CI)\n" >"$RUN_GOAL_STATE_DIR/met3.retro.md"
+expect "'goal met, no edit' before a met Goal result blocks" 2 "$(run met3)"
+touch "$RUN_GOAL_STATE_DIR/met4.contract.md"
+printf -- '%b' "- write-changelog: goal met, no edit\nGoal result: met\n${CLOSE_OK}" >"$RUN_GOAL_STATE_DIR/met4.retro.md"
+expect "met goal still lists every skill used (run-goal missing blocks)" 2 "$(run met4)"
+BATCH="$RUN_GOAL_STATE_DIR/retro-batch.md"
+rm -f "$BATCH"
+touch "$RUN_GOAL_STATE_DIR/batch1.contract.md"
+printf -- '%b' "- write-changelog: fixed, commit 4a0ac04\n- run-goal: weekly batch\n" >"$RUN_GOAL_STATE_DIR/batch1.retro.md"
+expect "weekly batch without a batch entry blocks" 2 "$(run batch1)"
+printf -- '- 2026-12-12 write-changelog: add an eval for X\n' >"$BATCH"
+expect "weekly batch with only another skill's entry blocks" 2 "$(run batch1)"
+printf -- '- 2026-12-12 run-goal: add an eval for the met-goal close (agentbrew skill-plugins/workflow/run-goal)\n' >>"$BATCH"
+expect "weekly batch with the skill's batch entry allows" 0 "$(run batch1)"
+touch "$RUN_GOAL_STATE_DIR/batch2.contract.md"
+printf -- '%b' "- write-changelog: fixed, commit 4a0ac04\n- run-goal: weekly batch\nGoal result: blocked (needs a token)\n${CLOSE_OK}" >"$RUN_GOAL_STATE_DIR/batch2.retro.md"
+expect "weekly batch also counts on a goal that is not met" 0 "$(run batch2)"
+rm -f "$BATCH"
+touch "$RUN_GOAL_STATE_DIR/met5.contract.md"
+printf -- '%b' "- write-changelog: goal met, no edit\n- run-goal: goal met, no edit\nGoal result: met\n" >"$RUN_GOAL_STATE_DIR/met5.retro.md"
+out="$(jq -cn --arg s met5 --arg p "$TX" '{hook_event_name:"Stop",session_id:$s,transcript_path:$p}' | bash "$SCRIPT" 2>&1)"
+case "$out" in *"closeout is missing"*) r=1 ;; *) r=0 ;; esac
+expect "met goal with no edits still needs the closeout" 1 "$r"
+touch "$RUN_GOAL_STATE_DIR/met6.contract.md"
+out="$(jq -cn --arg s met6 --arg p "$TX" '{hook_event_name:"Stop",session_id:$s,transcript_path:$p}' | bash "$SCRIPT" 2>&1)"
+case "$out" in *"goal met, no edit"*"weekly batch"*) r=1 ;; *) r=0 ;; esac
+expect "block message names both no-edit routes" 1 "$r"
+TX="$TX_SAVE"
+
+# Closeout: a finished goal (a final Goal result) also needs Accomplished:,
+# Why useful: and Next task: lines; a mid-goal "in progress" retro does not.
+SKILLS_OK='- write-changelog: fixed, commit 4a0ac04\n- run-goal: new eval, PR #130\n'
+TX_SAVE="$TX"
+TX="$ROOT/closeout.jsonl"
+jq -cn '{type:"assistant",message:{content:[{type:"tool_use",name:"Skill",input:{skill:"run-goal"}}]}}' >"$TX"
+touch "$RUN_GOAL_STATE_DIR/close1.contract.md"
+printf -- '%b' "${SKILLS_OK}Goal result: met (3/3 met)\n" >"$RUN_GOAL_STATE_DIR/close1.retro.md"
+expect "final Goal result without closeout blocks" 2 "$(run close1)"
+out="$(jq -cn --arg p "$TX" '{hook_event_name:"Stop",session_id:"close1",transcript_path:$p}' | bash "$SCRIPT" 2>&1)"
+case "$out" in *"Still missing: Accomplished: Why useful: Next task:"*) r=1 ;; *) r=0 ;; esac
+expect "closeout block names every missing line" 1 "$r"
+printf -- '%b' "${SKILLS_OK}Goal result: met (3/3 met)\nAccomplished: merged PR #9 that adds X\nWhy useful: the owner no longer does Y by hand\n" >"$RUN_GOAL_STATE_DIR/close1.retro.md"
+out="$(jq -cn --arg p "$TX" '{hook_event_name:"Stop",session_id:"close1",transcript_path:$p}' | bash "$SCRIPT" 2>&1)"
+case "$out" in *"missing: Next task:"*) r=1 ;; *) r=0 ;; esac
+expect "closeout without Next task blocks and names only it" 1 "$r"
+rm -f "$RUN_GOAL_STATE_DIR/close1.stopblocks"
+printf -- '%b' "${SKILLS_OK}Goal result: met (3/3 met)\n**Accomplished**: merged PR #9 that adds X\n- **Why useful:** the owner no longer does Y by hand\nNext task: Z, because it unblocks W\n" >"$RUN_GOAL_STATE_DIR/close1.retro.md"
+expect "closeout with bold labels and list markers allows" 0 "$(run close1)"
+for placeholder in "<the next task>" "pending" "TBD" "none" "nothing." "N/A" "-" "—" "–" "--"; do
+  touch "$RUN_GOAL_STATE_DIR/close2.contract.md"; rm -f "$RUN_GOAL_STATE_DIR/close2.stopblocks"
+  printf -- '%bNext task: %s\n' "${SKILLS_OK}Goal result: partly met (2/3)\nAccomplished: A\nWhy useful: B\n" "$placeholder" >"$RUN_GOAL_STATE_DIR/close2.retro.md"
+  expect "placeholder Next task '$placeholder' blocks" 2 "$(run close2)"
+done
+touch "$RUN_GOAL_STATE_DIR/close3.contract.md"
+printf -- '%b' "${SKILLS_OK}Goal result: in progress (waiting on CI)\n" >"$RUN_GOAL_STATE_DIR/close3.retro.md"
+expect "in-progress retro needs no closeout" 0 "$(run close3)"
+for variant in '**Goal result:** In progress (x)' 'Goal result: **in progress**' 'goal result: IN PROGRESS'; do
+  touch "$RUN_GOAL_STATE_DIR/close7.contract.md"; rm -f "$RUN_GOAL_STATE_DIR/close7.stopblocks"
+  printf -- '%b%s\n' "${SKILLS_OK}" "$variant" >"$RUN_GOAL_STATE_DIR/close7.retro.md"
+  expect "in-progress variant '$variant' needs no closeout" 0 "$(run close7)"
+done
+touch "$RUN_GOAL_STATE_DIR/close8.contract.md"; rm -f "$RUN_GOAL_STATE_DIR/close8.stopblocks"
+printf -- '%b' "${SKILLS_OK}**Goal result:** Met (3/3)\n" >"$RUN_GOAL_STATE_DIR/close8.retro.md"
+expect "bold final Goal result without closeout blocks" 2 "$(run close8)"
+for body in 'Accomplished:\nWhy useful: B\nNext task: C' 'Accomplished: A\nWhy useful: n/a\nNext task: C' 'Accomplished: TBD\nWhy useful: B\nNext task: C' 'Accomplished: A\nWhy useful: B\nNext tasks: C'; do
+  touch "$RUN_GOAL_STATE_DIR/close9.contract.md"; rm -f "$RUN_GOAL_STATE_DIR/close9.stopblocks"
+  printf -- '%bGoal result: met\n%b\n' "${SKILLS_OK}" "$body" >"$RUN_GOAL_STATE_DIR/close9.retro.md"
+  expect "empty, placeholder or near-miss closeout line blocks ($body)" 2 "$(run close9)"
+done
+touch "$RUN_GOAL_STATE_DIR/close10.contract.md"; rm -f "$RUN_GOAL_STATE_DIR/close10.stopblocks"
+printf -- 'Goal result: met\n' >"$RUN_GOAL_STATE_DIR/close10.retro.md"
+out="$(jq -cn --arg p "$TX" '{hook_event_name:"Stop",session_id:"close10",transcript_path:$p}' | bash "$SCRIPT" 2>&1)"
+case "$out" in *"closeout lines are missing too"*"Still missing:"*|*"Still missing:"*"closeout lines are missing too"*) r=1 ;; *) r=0 ;; esac
+expect "skills and closeout both missing names both" 1 "$r"
+touch "$RUN_GOAL_STATE_DIR/close11.contract.md"; rm -f "$RUN_GOAL_STATE_DIR/close11.stopblocks"
+printf -- '%b' "${SKILLS_OK}Goal result: in progress (waiting on CI)\nGoal result: met\n" >"$RUN_GOAL_STATE_DIR/close11.retro.md"
+expect "in progress then a final result still needs the closeout" 2 "$(run close11)"
+rm -f "$RUN_GOAL_STATE_DIR/close11.stopblocks"
+printf -- '%b' "${SKILLS_OK}Goal result: in progress (waiting on CI)\nGoal result: met\nAccomplished: A\nWhy useful: B\nNext task: C\n" >"$RUN_GOAL_STATE_DIR/close11.retro.md"
+expect "in progress then a final result with closeout allows" 0 "$(run close11)"
+touch "$RUN_GOAL_STATE_DIR/close4.contract.md"
+printf -- '%b' "${SKILLS_OK}" >"$RUN_GOAL_STATE_DIR/close4.retro.md"
+expect "retro with no Goal result line needs no closeout yet" 0 "$(run close4)"
+touch "$RUN_GOAL_STATE_DIR/close5.contract.md"
+printf -- '%b' "${SKILLS_OK}Goal result: blocked (needs a token)\nAccomplished: A\nWhy useful: B\nNext task: C\n" >"$RUN_GOAL_STATE_DIR/close5.retro.md"
+expect "blocked goal with full closeout allows" 0 "$(run close5)"
+touch "$RUN_GOAL_STATE_DIR/close6.contract.md"
+for _ in 1 2 3; do run close6 >/dev/null; done
+printf -- '%b' "${SKILLS_OK}Goal result: met\n" >"$RUN_GOAL_STATE_DIR/close6.retro.md"
+expect "closeout gives up after three blocks like the skills check" 0 "$(run close6)"
+TX="$TX_SAVE"
+
+# Issue #2120: the host ends a native goal with a goal_status row (met or
+# failed). Skills first used after that row belong to follow-up turns.
+TX_SAVE="$TX"
+skill_row() { jq -cn --arg s "$2" '{type:"assistant",message:{content:[{type:"tool_use",name:"Skill",input:{skill:$s}}]}}' >>"$1"; }
+goal_row() { jq -cn --arg a "$2" '{type:"user",message:{content:("<command-name>/goal</command-name>\n<command-args>" + $a + "</command-args>")}}' >>"$1"; }
+status_row() { # transcript, met|failed|open
+  jq -cn --arg k "$2" '{type:"attachment",attachment:({type:"goal_status",condition:"ship v2"}
+    + (if $k == "met" then {met:true,reason:"done"} elif $k == "failed" then {met:false,failed:true,reason:"gave up"}
+       else {met:false,sentinel:true} end))}' >>"$1"
+}
+ended_tx() { # name, end row kind; prints the transcript path
+  local t="$ROOT/$1.jsonl"
+  : >"$t"
+  goal_row "$t" "ship v2"
+  skill_row "$t" run-goal
+  skill_row "$t" write-changelog
+  status_row "$t" "$2"
+  skill_row "$t" later-skill
+  echo "$t"
+}
+END_OK='- write-changelog: fixed, commit 4a0ac04\n- run-goal: new eval, PR #130\nGoal result: met\nAccomplished: A\nWhy useful: B\nNext task: C\n'
+touch "$RUN_GOAL_STATE_DIR/gend.contract.md"
+printf -- '%b' "$END_OK" >"$RUN_GOAL_STATE_DIR/gend.retro.md"
+TX="$(ended_tx gend met)"
+expect "a skill first used after a met goal_status row needs no retro line" 0 "$(run gend)"
+touch "$RUN_GOAL_STATE_DIR/gfail.contract.md"
+printf -- '%b' "$END_OK" >"$RUN_GOAL_STATE_DIR/gfail.retro.md"
+TX="$(ended_tx gfail failed)"
+expect "a skill first used after a failed goal_status row needs no retro line" 0 "$(run gfail)"
+touch "$RUN_GOAL_STATE_DIR/gbefore.contract.md"
+printf -- '%b' '- run-goal: new eval, PR #130\nGoal result: met\nAccomplished: A\nWhy useful: B\nNext task: C\n' >"$RUN_GOAL_STATE_DIR/gbefore.retro.md"
+TX="$(ended_tx gbefore met)"
+expect "a skill used before the end row still needs its retro line" 2 "$(run gbefore)"
+touch "$RUN_GOAL_STATE_DIR/gopen.contract.md"
+printf -- '%b' "$END_OK" >"$RUN_GOAL_STATE_DIR/gopen.retro.md"
+TX="$(ended_tx gopen open)"
+expect "a goal_status row that is neither met nor failed does not end the goal" 2 "$(run gopen)"
+touch "$RUN_GOAL_STATE_DIR/gnew.contract.md"
+printf -- '%b' "$END_OK" >"$RUN_GOAL_STATE_DIR/gnew.retro.md"
+TX="$(ended_tx gnew met)"
+goal_row "$TX" $'\t ship v3 \n'
+skill_row "$TX" newer-skill
+expect "a new /goal with padded arguments gates skills again" 2 "$(run gnew)"
+touch "$RUN_GOAL_STATE_DIR/gclear.contract.md"
+printf -- '%b' "$END_OK" >"$RUN_GOAL_STATE_DIR/gclear.retro.md"
+TX="$(ended_tx gclear met)"
+goal_row "$TX" $'\t ClEaR \n'
+expect "a padded /goal clear leaves the end row in effect" 0 "$(run gclear)"
+TX="$TX_SAVE"
+
+# Issue #1992: only the label can supply evidence for a used skill.
+TX="$ROOT/labels.jsonl"
+skill_row "$TX" run-goal
+skill_row "$TX" review
+touch "$RUN_GOAL_STATE_DIR/labels.contract.md"
+retro="$RUN_GOAL_STATE_DIR/labels.retro.md"
+printf -- '- run-goal: PR #130\n- review-pr: PR #1891\n' >"$retro"
+expect "review-pr cannot cover review" 2 "$(run labels)"
+printf -- '- run-goal: added review: PR #130\n' >"$retro"
+expect "a mention in another update cannot cover review" 2 "$(run labels)"
+printf -- '- review: PR #1891' >>"$retro"
+expect "an exact review entry allows" 0 "$(run labels)"
+printf -- 'run-goal: PR #130\n* `review`: PR #1891\n' >"$retro"
+expect "plain and Markdown skill labels allow" 0 "$(run labels)"
+
+TX="$ROOT/implicit.jsonl"
+skill_row "$TX" run-goal-helper
+touch "$RUN_GOAL_STATE_DIR/implicit.contract.md"
+printf -- '- run-goal-helper: PR #130\n' >"$RUN_GOAL_STATE_DIR/implicit.retro.md"
+expect "run-goal-helper cannot replace the required run-goal" 2 "$(run implicit)"
 TX="$TX_SAVE"
 
 echo "goal-retro-before-stop.test.sh: $PASS passed, $FAIL failed"

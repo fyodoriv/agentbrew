@@ -5,6 +5,7 @@ import { sync as writeFileSync } from "write-file-atomic";
 import { filterReadsFromAgents } from "../core/agents.js";
 import type { Context } from "../core/context.js";
 import { createContext } from "../core/context.js";
+import { errorMessage, SyncError } from "../core/errors.js";
 import type { Logger } from "../core/logger.js";
 import { logSkipped } from "../core/logger.js";
 import type { Manifest } from "../manifest.js";
@@ -54,6 +55,8 @@ interface CommandTargetDiff {
   actions: CommandFileAction[];
   synced: number;
   pruned: number;
+  /** Commands this agent's transform could not convert (one line each, naming the source file). Set only when non-empty. */
+  errors?: string[];
 }
 
 // ── Pure functions (no I/O, trivially testable) ─────────────────────────────
@@ -115,9 +118,10 @@ function writeActions(
   target: TargetInput,
   sourceFiles: SourceFile[],
   delegatedForAgent: ReadonlyMap<string, string> | undefined,
-): { actions: CommandFileAction[]; targetFilenames: Set<string> } {
+): { actions: CommandFileAction[]; targetFilenames: Set<string>; errors: string[] } {
   const actions: CommandFileAction[] = [];
   const targetFilenames = new Set<string>();
+  const errors: string[] = [];
   for (const source of sourceFiles) {
     const targetFilename = remapFilename(source.filename, target.fileExt);
     targetFilenames.add(targetFilename);
@@ -127,12 +131,20 @@ function writeActions(
     // delegated content survives byte-for-byte.
     // Carve-outs (not in CANARY_DELEGATED_AGENTS) read source content + apply transform.
     const baseContent = delegatedForAgent?.get(source.filename) ?? source.content;
-    const transformed = target.transform(baseContent);
+    // A transform error (bad frontmatter YAML) skips only this command for this agent.
+    // The target name stays in `targetFilenames`, so a prune never deletes the older copy.
+    let transformed: string;
+    try {
+      transformed = target.transform(baseContent);
+    } catch (e) {
+      errors.push(`${target.agentName}: cannot convert ${source.filename}: ${errorMessage(e).split("\n")[0]}`);
+      continue;
+    }
     if (target.existingFiles.get(targetFilename) !== transformed) {
       actions.push({ filename: targetFilename, type: "write", content: transformed });
     }
   }
-  return { actions, targetFilenames };
+  return { actions, targetFilenames, errors };
 }
 
 function computeSingleTargetDiff(
@@ -157,7 +169,7 @@ function computeSingleTargetDiff(
     return { agentName: target.agentName, skipped: true, skipReason: "no-ai-rules", actions: [], synced: 0, pruned: 0 };
   }
 
-  const { actions, targetFilenames } = writeActions(target, sourceFiles, delegatedForAgent);
+  const { actions, targetFilenames, errors } = writeActions(target, sourceFiles, delegatedForAgent);
   const prune = pruneOptions.prune && !unavailableInventory;
   const unmatched = prune ? [...target.existingFiles.keys()].filter((filename) => !targetFilenames.has(filename)) : [];
   // Built-in commands turned off: remove the copies agentbrew deployed, even on a sync that does not prune.
@@ -166,7 +178,15 @@ function computeSingleTargetDiff(
   for (const filename of pruneNames) actions.push({ filename, type: "prune", retired: retiredNames.has(filename) });
 
   const synced = actions.filter((a) => a.type === "write").length;
-  return { agentName: target.agentName, skipped: false, actions, synced, pruned: pruneNames.size };
+  const diff: CommandTargetDiff = {
+    agentName: target.agentName,
+    skipped: false,
+    actions,
+    synced,
+    pruned: pruneNames.size,
+  };
+  if (errors.length > 0) diff.errors = errors;
+  return diff;
 }
 
 const identity: CommandTransform = (content) => content;
@@ -363,18 +383,18 @@ function keptCommandWarning(agentName: string, filename: string, filePath: strin
 
 function handleWriteAction(opts: WriteActionOpts): boolean {
   const { filePath, action, agentName, manifest, quiet, log } = opts;
-  // Skip user-modified files — the user's edits take priority, except in-place
-  // Exec/Shell → Bash permission migration when that is the only needed change.
+  // Skip user-modified files: the user's edits take priority. Only legacy
+  // Exec/Shell → Bash permission lines change in place, and the file stays
+  // the user's: no manifest hash, so a later sync never takes it over (#1924).
   if (isUserModified(filePath, manifest)) {
     try {
       const currentContent = readFileSync(filePath, "utf-8");
       const migratedContent = migrateLegacyShellPermissionMarkdown(currentContent);
       if (migratedContent !== currentContent) {
-        writeIfChanged(filePath, migratedContent, manifest);
+        writeIfChanged(filePath, migratedContent);
         if (!quiet) {
           log.log(`  ↻ ${agentName}: migrated permission patterns in user-modified ${action.filename}`);
         }
-        return false;
       }
     } catch (e) {
       logSkipped("sync/command-sync/inPlacePermissionMigration", e);
@@ -782,6 +802,12 @@ function syncEmptyCommandSkills(options: NativeCommandSkillOptions, sharedManife
   if (!options.dryRun && !sharedManifest) saveManifest(options.manifest);
 }
 
+/** Fail the commands step, naming each command an agent could not convert. */
+function throwTransformErrors(diffs: CommandTargetDiff[]): void {
+  const errors = diffs.flatMap((diff) => diff.errors ?? []);
+  if (errors.length > 0) throw new SyncError("commands", errors.join("; "));
+}
+
 export async function syncCommands(options?: SyncOptions, ctx?: Partial<Context>): Promise<void> {
   const { quiet, verbose, dryRun, prune } = resolveCmdSyncOptions(options);
   const log = resolveLogger(ctx, quiet, options?.compact);
@@ -856,6 +882,8 @@ export async function syncCommands(options?: SyncOptions, ctx?: Partial<Context>
 
   if (!dryRun && !sharedManifest) saveManifest(manifest);
   if (!quiet) logCmdSyncSummary(totals, dryRun, log);
+  // Raised last, so the other commands and agents are written and the manifest is saved first.
+  throwTransformErrors(diffs);
 }
 
 export async function initCommands(): Promise<void> {

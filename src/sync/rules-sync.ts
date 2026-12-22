@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
-import { dirname } from "node:path";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
+import { dirname, join } from "node:path";
 import chalk from "chalk";
 import { sync as writeFileSync } from "write-file-atomic";
 import { undetectedAgentNames } from "../agents.js";
@@ -19,7 +19,8 @@ import { ICON_INFO, ICON_SUCCESS } from "../ui/output.js";
 import { expandHome } from "../utils.js";
 import { refreshCatalogTemplateRules } from "./catalog-template-rules.js";
 import { compressSkillsListing } from "./instructions-sync.js";
-import { indexOfMarkerAtLineStart } from "./marker-utils.js";
+import { describeMarkerPairing, indexOfMarkerAtLineStart } from "./marker-utils.js";
+import { getOrcaCodexHomes } from "./orca-codex-homes.js";
 import { delegateRulesGenerate } from "./rules-delegate.js";
 import { cleanupStaleAgentfileArtifacts, refreshAgentfileRuleHashesAfterRewrite } from "./stale-agentfile-artifacts.js";
 
@@ -28,7 +29,7 @@ const END_MARKER = "<!-- agentbrew:end -->";
 
 /**
  * The agents whose rules go through `ai-rules generate` (rulesFile +
- * {@link getAllSyncTargets}). The native
+ * {@link getRulesFileTargets}). The native
  * carve-out (augment) plus claude-desktop transitively
  * stay on the native path — see `AGENTBREW_ONLY_RULES_RATIONALE` in
  * `src/core/rules-agent-map.ts`. If `ai-rules` is missing the delegated
@@ -57,12 +58,14 @@ interface RulesTarget {
   path: string;
 }
 
-type RulesDiffAction = "updated" | "up-to-date" | "skipped";
+type RulesDiffAction = "updated" | "up-to-date" | "skipped" | "error";
 
 interface RulesTargetDiff {
   agentName: string;
   action: RulesDiffAction;
   newContent?: string;
+  /** Set when action is "error": why the file was left untouched. */
+  error?: string;
 }
 
 // ── Pure functions (no I/O, trivially testable) ─────────────────────────────
@@ -73,13 +76,22 @@ interface RulesTargetDiff {
  *  fall back to native content silently). */
 export function computeRulesDiff(
   mergedRules: string,
-  targets: Array<{ agentName: string; existingContent: string | undefined }>,
+  targets: Array<{ agentName: string; existingContent: string | undefined; expandedPath?: string }>,
   delegated?: ReadonlyMap<string, string>,
 ): RulesTargetDiff[] {
   return targets.map((target) => {
     if (target.existingContent === undefined) {
       return { agentName: target.agentName, action: "skipped" as const };
     }
+    // A lone or misordered marker would pair with the fresh block on the next
+    // run and drop the user text between them (#1906): leave the file alone.
+    const unpaired = describeMarkerPairing(
+      target.existingContent,
+      START_MARKER,
+      END_MARKER,
+      target.expandedPath ?? target.agentName,
+    );
+    if (unpaired !== undefined) return { agentName: target.agentName, action: "error" as const, error: unpaired };
     const delegatedContent = delegated?.get(target.agentName);
     if (delegatedContent === undefined && CANARY_DELEGATED_AGENTS.has(target.agentName)) {
       return { agentName: target.agentName, action: "skipped" as const };
@@ -185,12 +197,14 @@ interface DiffTarget {
   agentName: string;
   expandedPath: string;
   existingContent: string | undefined;
+  label?: string;
 }
 
 interface RuleDiff {
   agentName: string;
   action: string;
   newContent?: string;
+  error?: string;
 }
 
 /** Carve-out: shared (per-target diff dispatcher; called for every carve-out
@@ -209,6 +223,11 @@ function processRuleDiff(
     // summary line in logRulesSyncSummary.
     if (!options.quiet && options.verbose) log.log(log.dim(`  - ${diff.agentName} — skipped (file not found)`));
     return { synced: 0, errors: 0, missingFile: 1 };
+  }
+  if (diff.action === "error") {
+    const message = diff.error ?? `${diff.agentName}: rules file left unchanged`;
+    if (!options.quiet) log.log(`  ${log.red("✗")} ${diff.agentName} — ${log.red(message)}`);
+    return { synced: 0, errors: 1, missingFile: 0 };
   }
   if (diff.action !== "updated") {
     if (options.verbose) log.log(`  ${log.green("✓")} ${diff.agentName} — up to date`);
@@ -231,7 +250,9 @@ function writeRuleDiff(
       writeIfChanged(target.expandedPath, diff.newContent ?? "", manifest);
     }
     const icon = options.dryRun ? log.blue("~") : log.green("✓");
-    if (!options.quiet) log.log(`  ${icon} ${diff.agentName} — ${options.dryRun ? "would update" : "updated"}`);
+    if (!options.quiet) {
+      log.log(`  ${icon} ${target.label ?? diff.agentName} — ${options.dryRun ? "would update" : "updated"}`);
+    }
     return { synced: 1, errors: 0 };
   } catch (err) {
     const message = errorMessage(err);
@@ -287,8 +308,10 @@ export function chooseRulesFileWriters<T extends { agentName: string; expandedPa
 
 /** Carve-out: shared (reads each carve-out's existing file content for the diff;
  *  absent stays undefined so the diff skips it). */
-function buildTargetInput(target: { agentName: string; expandedPath: string }): DiffTarget {
+function buildTargetInput(target: { agentName: string; expandedPath: string; label?: string }): DiffTarget {
   const { expandedPath } = target;
+  const stat = target.label && lstatSync(expandedPath, { throwIfNoEntry: false });
+  if (stat && !stat.isFile()) return { ...target, existingContent: undefined };
   let existingContent: string | undefined;
   if (existsSync(expandedPath)) {
     try {
@@ -296,8 +319,10 @@ function buildTargetInput(target: { agentName: string; expandedPath: string }): 
     } catch (e) {
       logSkipped("sync/rules-sync/buildTargetInput", e);
     }
+  } else if (target.label) {
+    existingContent = "";
   }
-  return { agentName: target.agentName, expandedPath, existingContent };
+  return { ...target, existingContent };
 }
 
 /** Carve-out: shared (final summary line covering carve-outs + delegated bridge). */
@@ -372,18 +397,32 @@ export function collectCanaryDelegation(
   deployRules: string | undefined,
 ): ReadonlyMap<string, string> {
   if (!deployRules) return new Map();
-  const canaryAgents = targets.map((t) => t.agentName).filter((name) => CANARY_DELEGATED_AGENTS.has(name));
+  const canaryAgents = [
+    ...new Set(targets.map((t) => t.agentName).filter((name) => CANARY_DELEGATED_AGENTS.has(name))),
+  ];
   if (canaryAgents.length === 0) return new Map();
   return delegateRulesGenerate({ agents: canaryAgents, sharedRules: deployRules });
 }
 
 /** Keep every eligible agent until writer selection checks the shared path. */
-function getAllSyncTargets(skip: ReadonlySet<string>): Array<{ agentName: string; expandedPath: string }> {
-  return AGENT_DEFINITIONS.flatMap((agent) =>
+export function getRulesFileTargets(
+  state: AgentBrewState | undefined,
+): Array<{ agentName: string; expandedPath: string; label?: string }> {
+  const skip = undetectedAgentNames(state);
+  const standard = AGENT_DEFINITIONS.flatMap((agent) =>
     agent.rulesFile === undefined || skip.has(agent.name)
       ? []
       : [{ agentName: agent.name, expandedPath: expandHome(agent.rulesFile) }],
   );
+  if (!state?.agents?.some((agent) => agent.name === "codex" && agent.detected)) return standard;
+  return [
+    ...standard,
+    ...getOrcaCodexHomes().map(({ path, label }) => ({
+      agentName: "codex",
+      expandedPath: join(path, "AGENTS.md"),
+      label,
+    })),
+  ];
 }
 
 function maybeDedupeSharedRules(dryRun: boolean, state: AgentBrewState, save: (state: AgentBrewState) => void): void {
@@ -445,8 +484,7 @@ export async function syncRules(options?: SyncOptions, ctx?: Partial<Context>): 
   if (deployRules === undefined) return;
 
   // Never write rules for an agent the state marks not detected.
-  const skip = undetectedAgentNames(state);
-  const targets = getAllSyncTargets(skip);
+  const targets = getRulesFileTargets(state);
   const delegated = collectCanaryDelegation(targets, deployRules);
   const targetInputs = chooseRulesFileWriters(targets, delegated).map(buildTargetInput);
   // Plugin rules never go into global rules files: they are repo-scoped and

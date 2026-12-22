@@ -55,7 +55,7 @@ assert_stderr_contains() {
   local label="$1"
   local needle="$2"
   local haystack="$3"
-  if printf '%s' "$haystack" | grep -q "$needle"; then
+  if grep -q "$needle" <<<"$haystack"; then
     PASS=$((PASS + 1))
   else
     FAIL=$((FAIL + 1))
@@ -66,7 +66,7 @@ assert_stderr_contains() {
 assert_no_warn() {
   local label="$1"
   local haystack="$2"
-  if printf '%s' "$haystack" | grep -q "WARN"; then
+  if grep -q "WARN" <<<"$haystack"; then
     FAIL=$((FAIL + 1))
     FAIL_DETAILS+=("$label: unexpectedly warned")
   else
@@ -115,7 +115,7 @@ run_hook_cwd() {
   local command="$2"
   local input out
   input="$(jq -n --arg command "$command" '{hook_event_name:"PreToolUse", tool_name:"Bash", tool_input:{command:$command}}')"
-  out="$( cd "$repo" && printf '%s' "$input" | bash "$SCRIPT" 2>"$repo/.hookerr"; echo $? )"
+  out="$( cd "$repo" && printf '%s' "$input" | bash "$SCRIPT" >"$repo/.hookout" 2>"$repo/.hookerr"; echo $? )"
   LAST_EXIT="$(printf '%s\n' "$out" | tail -1)"
   LAST_STDERR="$(cat "$repo/.hookerr" 2>/dev/null || true)"
 }
@@ -124,6 +124,7 @@ run_hook_cwd() {
 make_tmp
 make_two_team_repo "$LAST_TMP"
 run_hook_cwd "$LAST_TMP" 'gh pr create --title "fix release banner"'
+jq -se --arg event PreToolUse -f "${SCRIPT%/*}/../../scripts/assert-warning-context.jq" "$LAST_TMP/.hookout" >/dev/null || exit 1
 assert_exit_code "Test 1 (2 teams, no prefix) exit" 0 "$LAST_EXIT"
 assert_stderr_contains "Test 1 (2 teams, no prefix) warn fired" "Cross-Team Code Touches Batch" "$LAST_STDERR"
 

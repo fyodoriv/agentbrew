@@ -7,6 +7,9 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { isolatedScriptEnv } from "./test/isolated-script-env.js";
 
+// The validator spawns bash, node and grep per hit; under CI load that can pass 5s.
+const VALIDATOR_FIXTURE_TIMEOUT_MS = 15_000;
+
 describe("public release preflight repo check", () => {
   const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
   const temporaryDirectories: string[] = [];
@@ -50,11 +53,11 @@ describe("public release preflight repo check", () => {
     chmodSync(path, 0o755);
   }
 
-  function runPreflight(temporaryDirectory: string) {
+  function runPreflight(temporaryDirectory: string, extraEnv: NodeJS.ProcessEnv = {}) {
     return spawnSync("bash", [join(temporaryDirectory, "scripts", "preflight-public-release.sh")], {
       cwd: temporaryDirectory,
       encoding: "utf-8",
-      env: isolatedScriptEnv(join(temporaryDirectory, "bin")),
+      env: isolatedScriptEnv(join(temporaryDirectory, "bin"), extraEnv),
     });
   }
 
@@ -91,6 +94,66 @@ describe("public release preflight repo check", () => {
     expect(packageJson.repository.url).toBe("https://github.com/fyodoriv/agentbrew");
     expect(packageJson.homepage).toBe("https://github.com/fyodoriv/agentbrew#readme");
     expect(packageJson.bugs).toBe("https://github.com/fyodoriv/agentbrew/issues");
+  });
+
+  describe("validate-public-release scrub", () => {
+    const surfaceFiles = [
+      "README.md",
+      "SECURITY.md",
+      "CODE_OF_CONDUCT.md",
+      "scripts/release-on-need.mjs",
+      "package.json",
+    ];
+
+    function createValidatorFixture(): string {
+      const temporaryDirectory = createFixtureDirectory();
+      for (const file of surfaceFiles) {
+        cpSync(join(repoRoot, file), join(temporaryDirectory, file));
+      }
+      writeFakeCommand(temporaryDirectory, "npm", "#!/usr/bin/env bash\nexit 0\n");
+      return temporaryDirectory;
+    }
+
+    function runValidator(temporaryDirectory: string) {
+      return spawnSync("bash", [join(temporaryDirectory, "scripts", "validate-public-release.sh")], {
+        cwd: temporaryDirectory,
+        encoding: "utf-8",
+        env: isolatedScriptEnv(join(temporaryDirectory, "bin")),
+      });
+    }
+
+    function appendToReadme(temporaryDirectory: string, line: string) {
+      const readme = join(temporaryDirectory, "README.md");
+      writeFileSync(readme, `${readFileSync(readme, "utf-8")}\n${line}\n`);
+    }
+
+    it("passes on the current publish surface, which names C.UTF-8, SHA-256 and github.example.com", {
+      timeout: VALIDATOR_FIXTURE_TIMEOUT_MS,
+    }, () => {
+      const temporaryDirectory = createValidatorFixture();
+      appendToReadme(temporaryDirectory, "Set LANG=C.UTF-8, hash with SHA-256 or SHA-1, see github.example.com.");
+
+      const result = runValidator(temporaryDirectory);
+
+      expect(result.stdout + result.stderr).toContain("publish surface scrub checks passed");
+      expect(result.status).toBe(0);
+    });
+
+    it.each([
+      ["a ticket key", "Fixed in PROJ-123."],
+      ["a GitHub Enterprise host", "Clone from https://github.acme.test/acme/repo."],
+      ["a ticket key next to an allowed name", "Uses C.UTF-8 since PROJ-42."],
+      ["a ticket key shaped like a hash name", "See SHA-42."],
+    ])("still fails on %s", { timeout: VALIDATOR_FIXTURE_TIMEOUT_MS }, (_label, line) => {
+      const temporaryDirectory = createValidatorFixture();
+      appendToReadme(temporaryDirectory, line);
+
+      const result = runValidator(temporaryDirectory);
+
+      expect(result.status).toBe(1);
+      expect(result.stdout).toContain("public publish surface still contains internal URLs or ticket keys");
+      expect(result.stdout).toContain(line);
+    });
   });
 
   it("defaults the release validator to the configured public repo", () => {
@@ -130,6 +193,10 @@ EOF
 fi
 
 if [[ "$1" == "repo" && "$2" == "view" ]]; then
+  if [[ "\${FIXTURE_PUBLIC_REPO_FOUND:-0}" == "1" ]]; then
+    echo '{"url":"https://github.com/example/agentbrew"}'
+    exit 0
+  fi
   exit 1
 fi
 
@@ -160,11 +227,12 @@ exit 1
 set -euo pipefail
 
 if [[ "$1" == "whoami" ]]; then
+  [[ "\${FIXTURE_PUBLIC_REPO_FOUND:-0}" == "1" ]] && exit 0
   exit 1
 fi
 
-if [[ "$1" == "--prefix" ]]; then
-  exit 0
+if [[ "$1" == "--prefix" && "$2" -ef "$PWD" && "$3" == "run" && "$4" == "check:oss" ]]; then
+  exit "\${FIXTURE_OSS_EXIT:-37}"
 fi
 
 echo "unexpected npm args: $*" >&2
@@ -179,6 +247,15 @@ exit 1
     expect(result.stdout).toContain("viewerIsAMember: true");
     expect(result.stdout).toContain("viewerCanCreateRepositories: false");
     expect(result.stdout).toContain("repoExists: false");
+    expect(result.stdout).toContain("Public release privacy check failed.");
     expect(result.stdout).toContain("Create the public repo, then rerun this preflight.");
+
+    const privacyFailure = runPreflight(temporaryDirectory, { FIXTURE_PUBLIC_REPO_FOUND: "1" });
+    expect(privacyFailure.status).toBe(1);
+    expect(privacyFailure.stdout).toContain("Public release privacy check failed.");
+
+    const clean = runPreflight(temporaryDirectory, { FIXTURE_PUBLIC_REPO_FOUND: "1", FIXTURE_OSS_EXIT: "0" });
+    expect(clean.status).toBe(0);
+    expect(clean.stdout).toContain("Public release privacy check passed");
   });
 });

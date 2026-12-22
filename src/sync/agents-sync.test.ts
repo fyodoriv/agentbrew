@@ -271,12 +271,16 @@ You are a senior developer with custom edits.
 
     await syncAgentDefs();
 
+    // No manifest argument: the migrated file stays the user's (#1924).
     expect(mockWriteIfChanged).toHaveBeenCalledWith(
       expect.stringMatching(/\.md$/),
       expect.stringContaining("Bash(git *)"),
-      expect.objectContaining({ hashes: manifestHashes }),
     );
-    expect(console.log).not.toHaveBeenCalledWith(expect.stringContaining("claude-code: skipping"));
+    expect(mockWriteIfChanged).not.toHaveBeenCalledWith(
+      expect.stringMatching(/\.md$/),
+      expect.stringContaining("Bash(git *)"),
+      expect.anything(),
+    );
   });
 
   it("skips unreadable source files during sync and continues with remaining files", async () => {
@@ -349,6 +353,28 @@ You are a senior developer with custom edits.
 
     await syncAgentDefs({ prune: true });
     expect(mockUnlinkSync).toHaveBeenCalledWith(expect.stringContaining("old-agent.md"));
+  });
+
+  it("keeps a stale file the user edited since the last deploy", async () => {
+    mockExistsSync.mockReturnValue(true);
+    let callCount = 0;
+    mockReaddirSync.mockImplementation(() => {
+      callCount++;
+      if (callCount === 1) return ["developer.md"] as unknown as ReturnType<typeof readdirSync>;
+      return ["developer.md", "old-agent.md"] as unknown as ReturnType<typeof readdirSync>;
+    });
+    mockReadFileSync.mockReturnValue(AGENT_DEF);
+    mockLoadState.mockReturnValue(undefined);
+    // The manifest hash differs from the file content (mock-hash): the user edited it.
+    const editedHashes = new Proxy({} as Record<string, string>, {
+      get: (_target, key) => (typeof key === "string" && key.includes("old-agent") ? "older-deployed-hash" : undefined),
+    });
+    vi.mocked(loadManifest).mockImplementation(() => ({ hashes: editedHashes }));
+
+    await syncAgentDefs({ prune: true });
+
+    expect(mockUnlinkSync).not.toHaveBeenCalledWith(expect.stringContaining("old-agent.md"));
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining("keeping"));
   });
 
   it("syncs definitions from multiple source directories", async () => {
@@ -464,6 +490,36 @@ describe("syncAgentDefs — subdir format", () => {
       expect.stringContaining("old-agent"),
       expect.objectContaining({ recursive: true }),
     );
+  });
+  it("keeps a stale subdir whose AGENT.md the user edited", async () => {
+    const manifestHashes: Record<string, string> = {};
+    vi.mocked(loadManifest).mockImplementation(() => ({ hashes: manifestHashes }));
+
+    let callCount = 0;
+    mockExistsSync.mockImplementation((p) => {
+      const path = String(p);
+      // The manifest holds an older hash than the file content (mock-hash): the user edited it.
+      if (path.includes("old-agent") && path.endsWith("AGENT.md")) {
+        manifestHashes[path] = "older-deployed-hash";
+      }
+      if (path.includes("agentbrew/agents")) return true;
+      if (path.endsWith("AGENT.md")) return true;
+      if (/\/agents$/.test(path)) return true;
+      return false;
+    });
+    mockReaddirSync.mockImplementation(() => {
+      callCount++;
+      if (callCount === 1) return ["developer.md"] as unknown as ReturnType<typeof readdirSync>;
+      return ["developer", "old-agent"] as unknown as ReturnType<typeof readdirSync>;
+    });
+    mockReadFileSync.mockReturnValue(AGENT_DEF);
+    mockLoadState.mockReturnValue(undefined);
+
+    await syncAgentDefs({ prune: true });
+
+    expect(mockRmSync).not.toHaveBeenCalledWith(expect.stringContaining("old-agent"), expect.anything());
+    expect(mockUnlinkSync).not.toHaveBeenCalledWith(expect.stringContaining("old-agent"));
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining("keeping"));
   });
 });
 

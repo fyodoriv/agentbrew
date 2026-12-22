@@ -11,7 +11,7 @@
 
 set -uo pipefail
 
-export SKILL_NAMES_JARGON_TERMS="acme"
+unset SKILL_NAMES_JARGON_TERMS HOOK_BYPASS_SKILL_NAMES_USER_FACING_VERBS
 unset SKILL_NAMES_ORG_REPO_REGEX SKILL_NAMES_ENFORCE_IN_ORG_REPOS
 
 SCRIPT="$(dirname "$(readlink -f "$0" 2>/dev/null || realpath "$0")")/skill-names-user-facing-verbs.sh"
@@ -30,6 +30,15 @@ assert_exit_code() {
     FAIL_DETAILS+=("$label: expected exit $expected, got $actual")
   fi
 }
+
+# Check the built-in terms without any operator configuration.
+DEFAULT_WRITE='{"hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"file_path":"/x/skills/a b/SKILL.md","content":"---\nname: workspace-bridge-mod\n---\n"}}'
+bash "$SCRIPT" <<<"$DEFAULT_WRITE" >/dev/null 2>&1
+assert_exit_code "Write workspace-bridge-mod without extra terms" 2 "$?"
+bash "$SCRIPT" <<<"${DEFAULT_WRITE/workspace-bridge-mod/configure-workspace}" >/dev/null 2>&1
+assert_exit_code "Write configure-workspace without extra terms" 0 "$?"
+
+export SKILL_NAMES_JARGON_TERMS="acme"
 
 # Test 1: Write SKILL.md with a jargon-free verb name → allow (exit 0)
 TEST1_INPUT='{"hook_event_name":"PreToolUse","tool_name":"Write","tool_input":{"file_path":"/tmp/skills/configure-release/SKILL.md","content":"---\nname: configure-release\ndescription: Configure a release.\n---\n\n## Steps\n"}}'

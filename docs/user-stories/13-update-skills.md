@@ -31,7 +31,16 @@ agentbrew sync --pull               # equivalent — fetch latest from all sourc
 
 This pulls the latest from every tracked source (git pull for repos, rescan for local folders), **re-copies updated skill files** to the installed-skills staging directory, updates the lock file with new SHAs, and re-syncs to all agents.
 
+A skill you installed from a local folder (`agentbrew install <name> --from <dir>`) needs no pull: plain `agentbrew sync` re-copies it whenever the folder's files change.
+
 Your personal config is preserved — manual edits to agent configs, user-added MCP servers, and custom rules are never overwritten.
+
+If an interrupted refresh left a source checkout busy, follow the
+[lease recovery guide](../source-lease-recovery.md) before retrying.
+
+```bash
+agentbrew catalog release-stale "$lease_id" "$checkout" --confirm-git-stopped
+```
 
 ## Update a single skill
 
@@ -56,6 +65,12 @@ When you install a skill, agentbrew records the exact git commit SHA in `~/.conf
 - `agentbrew sync` (without `--pull`) deploys what's already installed — it does NOT fetch updates
 - `agentbrew sync --pull` fetches latest and updates the lock file
 - The lock file is human-readable YAML — you can inspect it to see what's pinned
+
+When a source replaces its history, `agentbrew sync --pull` can move a clean
+managed cache from a known former upstream tip to the verified new tip. It
+reports the switch and saves the previous commit on a local `salvage/` branch.
+If the cache has local changes or an unrelated local commit, preserve that
+work before retrying the pull.
 
 ## When a source goes offline
 

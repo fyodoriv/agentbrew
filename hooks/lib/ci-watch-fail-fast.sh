@@ -1,0 +1,313 @@
+#!/bin/bash
+# agentbrew/hooks/lib/ci-watch-fail-fast.sh
+#
+# Watch a CI run or a PR's checks and report the FIRST failed job at once.
+# It never cancels the run, so the other jobs keep going.
+#
+# The loop it supports:
+#   1. Default mode: exit 1 on the first failed job, with its failed log lines.
+#   2. Fix that failure locally (do not push yet).
+#   3. `--rest` mode on the same target: wait for the remaining jobs, then
+#      print every failure in one list. Fold them into the same fix, then push.
+#
+# Usage:
+#   ci-watch-fail-fast.sh [--repo OWNER/REPO] [--interval S] [--timeout S] [--rest] <run-id|pr-number|pr-url>
+#   A number with 6 or more digits is a run ID; a shorter number or a PR URL is a PR.
+#   Without --repo: GH_REPO, then the git origin of the current folder (no network).
+#
+# Exit codes: 0 passed; 1 failed; 2 missing flag value; 3 usage or gh error; 124 timeout.
+# A TLS or network error (as in an agent sandbox) exits 3 at once, with the cause.
+# gh stderr (hints, warnings) is kept apart from the receipt and the job rows.
+# With successful jobs, run mode prints "Run <workflow> (<id>) completed with 'success'",
+# the same line `gh run watch --exit-status` prints, so verify-before-completion
+# accepts it as hosted proof.
+# A job cancelled with 0 steps whose annotation says no hosted runner acquired
+# it prints "RUNNER CAPACITY: not a code failure; rerun with ..." in place of
+# "FAILED" (still exit 1: the check is red until the rerun passes).
+#
+# Runs under macOS /bin/bash 3.2. Test: bash ci-watch-fail-fast.test.sh
+
+set -uo pipefail
+
+REPO=""
+INTERVAL="${CI_WATCH_INTERVAL:-20}"
+TIMEOUT=2700
+REST=0
+TARGET=""
+LOG_LINES=40
+
+usage() { sed -n '13,16p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 3; }
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --repo|--interval|--timeout)
+      [ "$#" -ge 2 ] || { echo "ci-watch-fail-fast: $1 needs a value" >&2; exit 2; }
+      case "$1" in
+        --repo) REPO="$2" ;;
+        --interval) INTERVAL="$2" ;;
+        --timeout) TIMEOUT="$2" ;;
+      esac
+      shift 2 ;;
+    --repo=*) REPO="${1#--repo=}"; shift ;;
+    --interval=*) INTERVAL="${1#--interval=}"; shift ;;
+    --timeout=*) TIMEOUT="${1#--timeout=}"; shift ;;
+    --rest) REST=1; shift ;;
+    -h|--help) usage ;;
+    -*) echo "ci-watch-fail-fast: unknown flag $1" >&2; usage ;;
+    *) TARGET="$1"; shift ;;
+  esac
+done
+[ -n "$TARGET" ] || usage
+case "$INTERVAL$TIMEOUT" in *[!0-9]*) echo "ci-watch-fail-fast: --interval and --timeout take whole seconds" >&2; exit 3 ;; esac
+
+MODE="pr"
+if [[ "$TARGET" =~ ^[0-9]{6,}$ ]]; then MODE=run
+elif [[ "$TARGET" =~ /pull/([0-9]+) ]]; then TARGET="${BASH_REMATCH[1]}"
+elif ! [[ "$TARGET" =~ ^[0-9]+$ ]]; then echo "ci-watch-fail-fast: target must be a run ID, PR number or PR URL" >&2; exit 3
+fi
+
+# OWNER/REPO (HOST/OWNER/REPO off github.com) from the git origin URL.
+origin_repo() {
+  local url
+  url="$(git remote get-url origin 2>/dev/null)" || return 1
+  url="${url%/}"; url="${url%.git}"
+  [[ "$url" =~ [@/]([^/@:]+\.[^/@:]+)[:/]([^/:]+/[^/:]+)$ ]] || return 1
+  if [ "${BASH_REMATCH[1]}" = github.com ]; then echo "${BASH_REMATCH[2]}"
+  else echo "${BASH_REMATCH[1]}/${BASH_REMATCH[2]}"; fi
+}
+
+if [ -z "$REPO" ]; then
+  REPO="${GH_REPO:-$(origin_repo)}"
+  [ -n "$REPO" ] || REPO="$(gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null)" || true
+  [ -n "$REPO" ] || {
+    echo "ci-watch-fail-fast: no git origin here to read the repo from. Re-run with it:" >&2
+    echo "  bash $0 --repo OWNER/REPO $([ "$REST" = 1 ] && echo '--rest ')$TARGET" >&2
+    exit 3
+  }
+fi
+
+# A TLS or network error will not heal on retry: stop at once and name it.
+die_if_unreachable() { # gh-output
+  grep -qiE 'x509|tls:|certificate|dial tcp|no such host|could not resolve|connection refused|network is unreachable|i/o timeout' <<<"$1" || return 0
+  echo "ci-watch-fail-fast: gh cannot reach GitHub (TLS or network error): $(grep -m1 -iE 'x509|tls|certificate|dial|host|resolve|refused|network|timeout' <<<"$1")" >&2
+  echo "ci-watch-fail-fast: run this watcher outside the agent sandbox, where gh can verify GitHub's certificate." >&2
+  exit 3
+}
+
+# One snapshot as TSV lines: name <TAB> state <TAB> job-id <TAB> link.
+# Job states are pass | fail | pending | skip. Run mode adds a status row.
+# Use a placeholder for a missing SHA so read keeps the conclusion in column 5.
+snapshot() {
+  if [ "$MODE" = run ]; then
+    gh run view "$TARGET" --repo "$REPO" --json jobs,status,headSha,conclusion -q '
+      (["run", "status", .status, ((.headSha | select(. != "")) // "-"), .conclusion] | @tsv),
+      (.jobs[] |
+      [.name,
+       (if .status != "completed" then "pending"
+        elif (.conclusion == "success") then "pass"
+        elif (.conclusion == "skipped" or .conclusion == "neutral") then "skip"
+        else "fail" end),
+       (.databaseId|tostring), .url] | @tsv)'
+  else
+    gh pr checks "$TARGET" --repo "$REPO" --json name,bucket,link -q '.[] |
+      [.name,
+       (if .bucket == "pass" then "pass" elif .bucket == "pending" then "pending"
+        elif .bucket == "skipping" then "skip" else "fail" end),
+       ((.link // "") | capture("/job/(?<id>[0-9]+)").id // ""), (.link // "")] | @tsv'
+  fi
+}
+
+# A job that GitHub cancelled before any step ran, because no hosted runner
+# took it, is not a code failure. Print the rerun line and return 0 when the
+# job is cancelled with 0 steps and an annotation says no runner acquired it.
+CAPACITY=0
+runner_capacity() { # name job link
+  local info conclusion steps run notes
+  info="$(gh api "repos/$REPO/actions/jobs/$2" -q '[.conclusion, (.steps // [] | length), .run_id] | @tsv' 2>/dev/null)" || return 1
+  IFS=$'\t' read -r conclusion steps run <<<"$info"
+  [ "$conclusion" = cancelled ] && [ "$steps" = 0 ] || return 1
+  # An empty list (a concurrency or manual cancel) stays FAILED; only an
+  # unreadable list falls back to "cancelled with 0 steps" as the signal.
+  if ! notes="$(gh api "repos/$REPO/check-runs/$2/annotations" -q '.[].message' 2>/dev/null)"; then
+    echo "RUNNER CAPACITY (likely): cancelled with 0 steps, annotations unreadable; rerun with gh run rerun ${run:-<run-id>} --failed --repo $REPO"
+  elif grep -qi 'not acquired by runner' <<<"$notes"; then
+    echo "RUNNER CAPACITY: not a code failure; rerun with gh run rerun ${run:-<run-id>} --failed --repo $REPO"
+  else
+    return 1
+  fi
+  echo "  job: $1"
+  [ -n "$3" ] && echo "  $3"
+  CAPACITY=1
+  return 0
+}
+
+# Print the failed log lines of one job, trimmed to the errors.
+print_failure() {
+  local name="$1" job="$2" link="$3" log hits
+  [ -n "$job" ] && runner_capacity "$name" "$job" "$link" && return
+  echo "FAILED: $name"
+  [ -n "$link" ] && echo "  $link"
+  if [ -z "$job" ]; then echo "  (no job log: open the link)"; return; fi
+  # The jobs log endpoint works while the rest of the run goes on.
+  log="$(gh api --allow-escape-sequences "repos/$REPO/actions/jobs/$job/logs" 2>/dev/null | tr -d '\033\r' |
+    sed -E 's/\[[0-9;]*m//g; s/^[^0-9]*[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z //')" || log=""
+  if [ -z "$log" ]; then echo "  (log not ready: gh run view --job $job --repo $REPO --log-failed)"; return; fi
+  # Strict error lines first; broader words only when none match. Drop repeats.
+  hits="$(grep -E '##\[error\]|^ *FAIL |AssertionError|Traceback|^not ok|^ *× ' <<<"$log" | awk '!seen[$0]++' | head -n "$LOG_LINES")"
+  [ -n "$hits" ] || hits="$(grep -E 'Error:|FAIL|✗|[Ee]xpected|exit code [1-9]' <<<"$log" | awk '!seen[$0]++' | head -n "$LOG_LINES")"
+  [ -n "$hits" ] || hits="$(tail -n 30 <<<"$log")"
+  while IFS= read -r l; do echo "  $l"; done <<<"$hits"
+}
+
+# gh stderr (hints, warnings) goes to its own file, never into the receipt
+# or the job rows, so no stderr line can count as a job (#2030). It is read
+# only when gh fails. Lifecycle: one file per watcher process, removed on exit.
+GH_ERR="$(mktemp "${TMPDIR:-/tmp}/ci-watch-stderr.XXXXXX")" || { echo "ci-watch-fail-fast: mktemp failed" >&2; exit 3; }
+# A queued run can outlive the host's record of its background launch.
+# Only advertise a run of this origin. Keep concurrent watches independent.
+watch_dir=""
+watch_file=""
+clear_watch() {
+  if [ -n "$watch_file" ]; then
+    rm -f "$watch_file"
+    watch_file=""
+  fi
+}
+trap 'clear_watch; rm -f "$GH_ERR"' EXIT
+
+START=$SECONDS
+# Keep throttled reads out of the ordinary error count. Each successful
+# read starts the next one at GitHub's one-minute fallback again.
+read_with_backoff() {
+  local delay=60 wait_for remaining error retry_after
+  until GH_OUTPUT="$("$@" 2>"$GH_ERR")"; do
+    error="$(cat "$GH_ERR")${GH_OUTPUT:+$'\n'$GH_OUTPUT}"
+    die_if_unreachable "$error"
+    if ! grep -qiE 'HTTP(/[0-9.]+)?[[:space:]]+429([^0-9]|$)' <<<"$error" &&
+       ! { grep -qiE 'HTTP(/[0-9.]+)?[[:space:]]+403([^0-9]|$)' <<<"$error" &&
+           grep -qiE 'rate[ -]?limit|retry-after:' <<<"$error"; }; then
+      GH_OUTPUT="$error"
+      return 1
+    fi
+
+    wait_for=$delay
+    retry_after="$(awk 'match(tolower($0), /retry-after:[[:space:]]*[0-9]+/) {
+      value = substr($0, RSTART, RLENGTH); sub(/.*:/, "", value); print value + 0; exit
+    }' <<<"$error")"
+    if [ -n "$retry_after" ] && [ "$retry_after" -gt "$wait_for" ]; then wait_for=$retry_after; fi
+    remaining=$((TIMEOUT - (SECONDS - START)))
+    if [ "$remaining" -gt 0 ]; then
+      [ "$wait_for" -le "$remaining" ] || wait_for=$remaining
+      echo "ci-watch-fail-fast: GitHub rate limit, waiting ${wait_for}s" >&2
+      sleep "$wait_for"
+    fi
+    if [ "$wait_for" -ge "$remaining" ] || [ $((SECONDS - START)) -ge "$TIMEOUT" ]; then
+      echo "ci-watch-fail-fast: timed out after ${TIMEOUT}s waiting for GitHub rate limit" >&2
+      exit 124
+    fi
+    delay=$((delay * 2))
+    [ "$delay" -le 300 ] || delay=300
+  done
+}
+
+# Receipt: the target this watcher actually resolved. It is also the
+# preflight: a TLS or network error stops here, before the start line.
+if [ "$MODE" = run ]; then
+  read_with_backoff gh run view "$TARGET" --repo "$REPO" --json workflowName,headSha,attempt \
+    -q '"workflow=\(.workflowName) head=\(.headSha) attempt=\(.attempt)"' || GH_OUTPUT=""
+  RECEIPT="run=$TARGET $GH_OUTPUT"
+  if [ "$REST" = 0 ] && [ "$REPO" = "$(origin_repo)" ]; then
+    watch_dir="$(git rev-parse --absolute-git-dir 2>/dev/null)" || watch_dir=""
+  fi
+else
+  read_with_backoff gh pr view "$TARGET" --repo "$REPO" --json headRefOid -q .headRefOid || GH_OUTPUT=""
+  RECEIPT="pr=$TARGET head=$GH_OUTPUT"
+fi
+echo "ci-watch-fail-fast: repo=$REPO $RECEIPT mode=$([ "$REST" = 1 ] && echo rest || echo first-failure)"
+
+ERRORS=0
+LAST_ALL_PASS=""
+while :; do
+  if ! read_with_backoff snapshot; then
+    ERRORS=$((ERRORS + 1))
+    if [ "$ERRORS" -ge 3 ]; then echo "ci-watch-fail-fast: gh failed 3 times in a row: $GH_OUTPUT" >&2; exit 3; fi
+  else
+    ERRORS=0
+    total=0; pending=0; failed=""; run_status=""; run_head=""; run_conclusion=""
+    while IFS=$'\t' read -r name state job link conclusion; do
+      [ -n "$name" ] || continue
+      case "$state" in
+        status) run_status="$job"; run_head="$link"; run_conclusion="$conclusion"; continue ;;
+        pass|skip) ;;
+        pending) pending=$((pending + 1)) ;;
+        fail) failed="$failed$name"$'\t'"$job"$'\t'"$link"$'\n' ;;
+        *) continue ;; # Count only the known states.
+      esac
+      total=$((total + 1))
+    done <<<"$GH_OUTPUT"
+
+    # No jobs yet is normal in the queue. Never signal a failure or
+    # completion as pending, even while fetching the failed job's log.
+    if [ -n "$watch_dir" ] && [ -z "$failed" ] && [[ "$run_head" =~ ^[0-9a-f]{40}$ ]] &&
+       [[ "$run_status" =~ ^(requested|waiting|pending|queued|in_progress)$ ]]; then
+      if [ -z "$watch_file" ]; then
+        watch_file="$(mktemp "$watch_dir/agentbrew-ci-$run_head-$$.XXXXXX" 2>/dev/null)" || watch_file=""
+      fi
+    else
+      clear_watch
+    fi
+
+    # A workflow can end before creating jobs. Keep this distinct from
+    # the success receipt that verifies jobs ran.
+    if [ "$total" = 0 ] && [ "$run_status" = completed ] && [ -n "$run_conclusion" ]; then
+      echo "Run $TARGET ended with '$run_conclusion' (no jobs)"
+      [ "$run_conclusion" = success ] && exit 0
+      exit 1
+    fi
+
+    if [ -n "$failed" ] && [ "$REST" = 0 ]; then
+      IFS=$'\t' read -r name job link <<<"$(head -n 1 <<<"$failed")"
+      print_failure "$name" "$job" "$link"
+      n=$(grep -c . <<<"$failed")
+      [ "$n" -gt 1 ] && echo "($((n - 1)) more failed already; --rest lists them.)"
+      if [ "$CAPACITY" = 1 ]; then
+        echo "The run keeps going ($pending job(s) still running). No code fix is needed: rerun the job above once the run ends, then start a new watch."
+        exit 1
+      fi
+      echo "The run keeps going ($pending job(s) still running). Fix this failure, then run the same command with --rest in the background, with a background timeout of at least $TIMEOUT s (this watcher's --timeout), to collect the other failures before you push."
+      exit 1
+    fi
+
+    if [ "$total" -gt 0 ] && [ "$pending" = 0 ] &&
+       { [ "$MODE" = pr ] || [ "$run_status" = completed ]; }; then
+      if [ -n "$failed" ]; then
+        echo "All jobs finished. $(grep -c . <<<"$failed") failed:"
+        while IFS=$'\t' read -r name job link; do
+          [ -n "$name" ] && print_failure "$name" "$job" "$link"
+        done <<<"$failed"
+        [ "$CAPACITY" = 1 ] && echo "Each RUNNER CAPACITY job above needs a rerun, not a code fix."
+        echo "Fold every failure above into one fix, then push once."
+        exit 1
+      fi
+      # A PR can list only fast checks right after a push: require two
+      # all-pass reads with the same check count before calling it green.
+      if [ "$MODE" = run ] || [ "$LAST_ALL_PASS" = "$total" ]; then
+        if [ "$MODE" = run ]; then
+          wf="$(gh run view "$TARGET" --repo "$REPO" --json workflowName -q .workflowName 2>/dev/null)"
+          echo "Run ${wf:-CI} ($TARGET) completed with 'success'"
+        else
+          echo "All $total checks on PR $TARGET passed."
+        fi
+        exit 0
+      fi
+      LAST_ALL_PASS="$total"
+    else
+      LAST_ALL_PASS=""
+    fi
+  fi
+  if [ $((SECONDS - START)) -ge "$TIMEOUT" ]; then
+    echo "ci-watch-fail-fast: timed out after ${TIMEOUT}s; the run is still going. Re-read it, then start a new watch." >&2
+    exit 124
+  fi
+  sleep "$INTERVAL"
+done

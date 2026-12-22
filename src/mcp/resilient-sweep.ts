@@ -3,7 +3,7 @@ import { logSkipped } from "../core/logger.js";
 import { AGENT_DEFINITIONS, type AgentConfig } from "../types.js";
 import { expandHome } from "../utils.js";
 import { applyResilientToValue, type BarePlaceholderFinding, findBarePlaceholdersIn } from "./env-vars.js";
-import { readGooseYaml, readMcpJson, writeGooseYaml, writeMcpJson } from "./mcp.js";
+import { readGooseYaml, readMcpJsonStrict, reportMcpConfigReadFailure, writeGooseYaml, writeMcpJson } from "./mcp.js";
 
 /**
  * Why this exists
@@ -127,7 +127,7 @@ function sweepOneConfig<T extends Record<string, unknown>>(
   try {
     config = handler.read(path);
   } catch (e) {
-    logSkipped(`${handler.logTag}/read`, e);
+    reportMcpConfigReadFailure(`${handler.logTag}/read`, e);
     return { fixedCount: 0, findings: [] };
   }
   const slices = collectMcpSlices(config, mcpKey);
@@ -151,7 +151,7 @@ function sweepOneConfig<T extends Record<string, unknown>>(
 }
 
 const JSON_HANDLER: SweepFormatHandler<Record<string, unknown>> = {
-  read: (p) => readMcpJson(p) as Record<string, unknown>,
+  read: readMcpJsonStrict,
   write: writeMcpJson,
   logTag: "mcp/resilient-sweep/json",
 };

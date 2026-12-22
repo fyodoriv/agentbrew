@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { select } from "@inquirer/prompts";
 import chalk from "chalk";
 import { mcpRegistryEnabled, resolveRegistryServer } from "../adapters/mcp-registry.js";
-import { getStateSources } from "../agentfile.js";
+import { getStateSources, installToProject } from "../agentfile.js";
 import { cliNotFound } from "../core/cli-error.js";
 import { redactUrlCredentials } from "../core/redact-url.js";
 import { COMMANDS_DIR } from "../paths.js";
@@ -269,7 +269,12 @@ function showCatalogDryRun(catalog: ReturnType<typeof loadCatalog>, name: string
  * server name wins. Returns false when the registry has nothing to install,
  * so the caller continues with the source search.
  */
-async function tryInstallFromRegistry(catalog: Catalog, name: string, dryRun: boolean): Promise<boolean> {
+async function tryInstallFromRegistry(
+  catalog: Catalog,
+  name: string,
+  dryRun: boolean,
+  local?: string,
+): Promise<boolean> {
   if (!mcpRegistryEnabled()) return false;
   const resolved = await resolveRegistryServer(name);
   if (!resolved.ok) {
@@ -288,8 +293,62 @@ async function tryInstallFromRegistry(catalog: Catalog, name: string, dryRun: bo
     );
     return true;
   }
-  await installMcpServer(server);
+  await installMcpServerScoped(server, local);
   return true;
+}
+
+/**
+ * `--local` refusal for a kind that has no project scope yet. It installs
+ * nothing, so a project install never lands in the global state (#2019).
+ */
+export function refuseLocalInstall(what: string): void {
+  console.error(
+    chalk.red(
+      `Cannot install ${what} with --local yet: only skills and MCP servers install to a project. ` +
+        "Run the command without --local to install it globally.",
+    ),
+  );
+  process.exitCode = 1;
+}
+
+/** Install an MCP server globally, or with `local` to the project Agentfile only. */
+async function installMcpServerScoped(server: CatalogMcpServer, local?: string): Promise<void> {
+  if (!local) {
+    await installMcpServer(server);
+    return;
+  }
+  installToProject(local, {
+    name: server.name,
+    command: server.command ?? "",
+    args: server.args ?? [],
+    env: server.env ?? {},
+    source: "catalog",
+    ...(server.url ? { url: server.url } : {}),
+    ...(server.headers ? { headers: server.headers } : {}),
+  });
+}
+
+/** The kind label of a catalog item that `--local` cannot install, if `name` is one. */
+function globalOnlyCatalogKind(catalog: Catalog, name: string): string | undefined {
+  if (catalog.skills.some((s) => s.name === name)) return undefined;
+  if (catalog.mcp_servers.some((s) => s.name === name)) return undefined;
+  if (catalog.rules.some((r) => r.name === name)) return "rule";
+  if ((catalog.cli_tools ?? []).some((t) => t.name === name)) return "CLI tool";
+  if ((catalog.claude_plugins ?? []).some((p) => p.name === name)) return "Claude Code plugin";
+  return undefined;
+}
+
+/**
+ * Refuse a global-only catalog item under `--local`, or print the dry run.
+ * True when either one handled `name`, so nothing else must install it.
+ */
+function refusedOrPreviewed(catalog: Catalog, name: string, dryRun: boolean, local?: string): boolean {
+  const kind = local ? globalOnlyCatalogKind(catalog, name) : undefined;
+  if (kind) {
+    refuseLocalInstall(`${kind} '${name}'`);
+    return true;
+  }
+  return dryRun && showCatalogDryRun(catalog, name, local);
 }
 
 async function installFromCatalog(
@@ -308,10 +367,10 @@ async function installFromCatalog(
   }
   const bundle = findBundle(catalog, name);
   if (bundle) {
-    await installBundle(state, catalog, bundle, dryRun);
+    await installBundle(state, catalog, bundle, dryRun, local);
     return;
   }
-  if (dryRun && showCatalogDryRun(catalog, name, local)) return;
+  if (refusedOrPreviewed(catalog, name, dryRun, local)) return;
 
   const skill = catalog.skills.find((s) => s.name === name);
   if (skill) {
@@ -322,13 +381,16 @@ async function installFromCatalog(
   const mcpServer = catalog.mcp_servers.find((s) => s.name === name);
   if (mcpServer) {
     warnIfDeprecated(name, "MCP server", mcpServer);
-    await installMcpServer(mcpServer);
+    await installMcpServerScoped(mcpServer, local);
     return;
   }
   const rule = catalog.rules.find((r) => r.name === name);
   if (rule) {
     warnIfDeprecated(name, "rule", rule);
-    installRule(rule);
+    if (installRule(rule) === "no-rules-file") {
+      process.exitCode = 1;
+      return;
+    }
     if (isBuiltInSkill(name)) {
       console.log(
         chalk.dim(`  ${name} is also a built-in skill; agentbrew always deploys it, so only the rule was installed.`),
@@ -378,7 +440,11 @@ async function installSkillByName(
     installSummary.alreadyInstalled.push(name);
     return;
   }
-  if (await tryInstallFromRegistry(catalog, name, dryRun)) return;
+  if (await tryInstallFromRegistry(catalog, name, dryRun, local)) return;
+  if (local && findInAllSources(state, name).length > 0) {
+    refuseLocalInstall(`'${name}' from a registered source`);
+    return;
+  }
   await searchAndInstallFromSources(state, catalog, name);
 }
 
@@ -388,6 +454,7 @@ async function installBundle(
   catalog: ReturnType<typeof loadCatalog>,
   bundle: CatalogBundle,
   dryRun: boolean,
+  local?: string,
 ): Promise<void> {
   const missing = missingBundleMembers(catalog, bundle);
   if (missing.length > 0) {
@@ -399,9 +466,15 @@ async function installBundle(
     process.exitCode = 1;
     return;
   }
+  // Refuse before any member installs, so `--local` never leaves half a bundle.
+  const globalOnly = local ? bundle.members.filter((m) => globalOnlyCatalogKind(catalog, m)) : [];
+  if (globalOnly.length > 0) {
+    refuseLocalInstall(`bundle '${bundle.name}' (global-only members: ${globalOnly.join(", ")})`);
+    return;
+  }
   console.log(chalk.bold(`\nInstalling bundle: ${bundle.name}`) + chalk.dim(` (${bundle.members.join(", ")})`));
   for (const member of bundle.members) {
-    await installFromCatalog(state, catalog, member, dryRun);
+    await installFromCatalog(state, catalog, member, dryRun, { local });
   }
 }
 
@@ -423,7 +496,10 @@ export async function install(
 ): Promise<void> {
   resetInstallSummary();
   const state = requireState();
-  if (!state) return;
+  if (!state) {
+    process.exitCode = 1;
+    return;
+  }
 
   const catalog = loadCatalog();
 
@@ -587,15 +663,50 @@ function logPendingRecommended(pending: PendingRecommended): void {
   console.log();
 }
 
-async function installPendingRecommended(items: RecommendedItems, pending: PendingRecommended): Promise<void> {
-  for (const skill of items.skills) await installSkill(skill, installSummary);
-  for (const server of pending.mcp) await installMcpServer(server);
-  for (const tool of pending.cliTools) await installCliTool(tool);
+/** Total skills skipped in this run because their source already failed. */
+function failedSourceSkipCount(): number {
+  let total = 0;
+  for (const count of installSummary.failedSourceSkips.values()) total += count;
+  return total;
+}
+
+/**
+ * Run one recommended installer and return true when it failed.
+ *
+ * Installers report a failure in two ways: `cliError` sets
+ * `process.exitCode`, and a skill from an already-failed source only adds to
+ * `failedSourceSkips`. The exit code is cleared before the run so an earlier
+ * failure is not blamed on this item. It is restored (or set to 1) after.
+ */
+async function recommendedItemFailed(run: () => Promise<void>): Promise<boolean> {
+  const priorExitCode = process.exitCode;
+  const priorSkips = failedSourceSkipCount();
+  let failed = false;
+  process.exitCode = undefined;
+  try {
+    await run();
+    failed = Number(process.exitCode ?? 0) !== 0 || failedSourceSkipCount() > priorSkips;
+  } finally {
+    process.exitCode = failed ? 1 : priorExitCode;
+  }
+  return failed;
+}
+
+/** Install every pending recommended item. Returns the names of the items that failed. */
+async function installPendingRecommended(items: RecommendedItems, pending: PendingRecommended): Promise<string[]> {
+  const failed: string[] = [];
+  const track = async (name: string, run: () => Promise<void>): Promise<void> => {
+    if (await recommendedItemFailed(run)) failed.push(name);
+  };
+  for (const skill of items.skills) await track(skill.name, () => installSkill(skill, installSummary));
+  for (const server of pending.mcp) await track(server.name, () => installMcpServer(server));
+  for (const tool of pending.cliTools) await track(tool.name, () => installCliTool(tool));
 
   if (pending.rules.length > 0) {
     console.log(chalk.bold("\nRules\n"));
     for (const rule of pending.rules) logRuleStatus(rule, addRuleToSharedRules(rule));
   }
+  return failed;
 }
 
 function printRuleDiff(before: string, after: string): void {
@@ -655,8 +766,15 @@ async function installRecommended(catalog: Catalog, dryRun = false, refreshRules
   // the summary-line message ("N skills already installed") still fires.
   // MCP / CLI tools / rules only get invoked for pending entries because
   // the underlying installers are unconditionally chatty when called.
-  await installPendingRecommended(items, pending);
+  const failed = await installPendingRecommended(items, pending);
 
   flushInstallSummary();
+  if (failed.length > 0) {
+    // Never print the success banner after a failed item (agentbrew#2025).
+    process.exitCode = 1;
+    console.error(chalk.red(`\n✗ Recommended setup incomplete. ${failed.length} item(s) failed: ${failed.join(", ")}`));
+    console.log(chalk.dim("  Fix the errors above, then run `agentbrew install --recommended` again.\n"));
+    return;
+  }
   console.log(chalk.bold("\n✓ Recommended setup complete.\n"));
 }

@@ -1,5 +1,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { MEMORY_UVX_ARGS } from "./constants.js";
+import { acquireMemoryDbLock, MEMORY_DB_BUSY, memoryDbBlockReason } from "./db-guard.js";
+import { memoryChildEnvironment } from "./memory-environment.js";
 
 export interface MemoryInvokeOptions {
   memoryBin?: string;
@@ -28,19 +30,46 @@ export function resolveUvxBin(options?: MemoryInvokeOptions): string | undefined
   }
 }
 
-/** Invoke upstream `memory` CLI, falling back to pinned uvx spec. */
-export function invokeMemory(
-  args: string[],
-  options?: MemoryInvokeOptions,
-): {
+export interface MemoryInvokeResult {
   ok: boolean;
   status: number | null;
   stdout: string;
   stderr: string;
-} {
+  /** Set when the command did not run, so that the database stayed closed. */
+  blocked?: boolean;
+}
+
+const blockedResult = (stderr: string): MemoryInvokeResult => ({
+  ok: false,
+  status: null,
+  stdout: "",
+  stderr,
+  blocked: true,
+});
+
+/**
+ * Invoke upstream `memory` CLI, falling back to pinned uvx spec. Every
+ * subcommand except `stop-dashboard` can open the database, so it runs only
+ * when the installed job has the same pin and no other process holds the lock.
+ */
+export function invokeMemory(args: string[], options?: MemoryInvokeOptions): MemoryInvokeResult {
+  if (args[0] === "stop-dashboard") return spawnMemory(args, options);
+  const reason = memoryDbBlockReason();
+  if (reason) return blockedResult(reason);
+  const release = acquireMemoryDbLock();
+  if (!release) return blockedResult(MEMORY_DB_BUSY);
+  try {
+    return spawnMemory(args, options);
+  } finally {
+    release();
+  }
+}
+
+function spawnMemory(args: string[], options?: MemoryInvokeOptions): MemoryInvokeResult {
   const memoryBin = resolveMemoryBin(options);
   const uvxBin = resolveUvxBin(options);
-  const env = options?.env ?? process.env;
+  // The daemon runs without the caller's Python and database variables; so must this child.
+  const env = memoryChildEnvironment(options?.env ?? process.env);
 
   let result: ReturnType<typeof spawnSync>;
   if (memoryBin) {
@@ -64,13 +93,7 @@ export function invokeMemory(
 }
 
 /** Upstream 11.7.0 dropped `maintain`; fall back to read-only schema check. */
-export function invokeMemoryMaintenance(options?: MemoryInvokeOptions): {
-  ok: boolean;
-  status: number | null;
-  stdout: string;
-  stderr: string;
-  command: string;
-} {
+export function invokeMemoryMaintenance(options?: MemoryInvokeOptions): MemoryInvokeResult & { command: string } {
   const maintain = invokeMemory(["maintain"], options);
   if (maintain.ok) {
     return { ...maintain, command: "maintain" };

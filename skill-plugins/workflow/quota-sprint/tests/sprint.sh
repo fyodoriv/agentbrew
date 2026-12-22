@@ -1,0 +1,100 @@
+#!/usr/bin/env bash
+set -euo pipefail
+unset BASH_ENV ENV
+here=$(cd "$(dirname "$0")/../scripts" && pwd)
+temp=$(mktemp -d)
+trap 'rm -rf "$temp"' EXIT
+export SPRINT_DIR="$temp/run" CODEX_SESSIONS="$temp/logs" MODEL=fixture MAX_WORKERS=1 PATH="$temp/bin:$PATH"
+export CLOCK=1800000000 STATUS=waiting MESSAGE="Which test?" CALLS="$temp/calls"
+mkdir -p "$temp/bin" "$CODEX_SESSIONS/2027/01/15"
+cat > "$CODEX_SESSIONS/2027/01/15/session.jsonl" <<'JSON'
+{"timestamp":"2027-01-15T08:00:00Z","payload":{"rate_limits":{"primary":{"window_minutes":300,"resets_at":1800000500,"used_percent":90},"secondary":{"window_minutes":10080,"resets_at":1800001200,"used_percent":23}}}}
+JSON
+cat > "$temp/bin/date" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+echo "$CLOCK"
+STUB
+cat > "$temp/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+case "$1" in
+  issue) echo '[{"number":1,"assignees":[]},{"number":2,"assignees":[]}]' ;;
+  api) [[ ${GH_OFFLINE:-0} == 0 ]] && echo '4800' ;;
+  *) exit 1 ;;
+esac
+STUB
+cat > "$temp/bin/orca" <<'STUB'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$*" >> "$CALLS"
+case "$1 $2" in
+  'repo list') echo '{"result":{"repos":[{"gitRemoteIdentity":{"canonicalKey":"github.com/example/project"},"id":"repo-id"}]}}' ;;
+  'worktree create') echo '{"ok":true,"result":{"worktree":{"path":"/fixture/worktree"}}}' ;;
+  'agent list') if [[ -n ${MANY:-} ]]; then
+    jq -n '{result:{agents:[range(1;11)|{kind:"chat",agent:"codex",orcaSessionId:"s\(.)",worktreeId:"repo-id::/fixture/w\(.)",state:"working",lastAssistantMessage:""}]}}'
+  else jq -n --arg s "$STATUS" --arg m "$MESSAGE" '{result:{agents:[{kind:"chat",agent:"codex",orcaSessionId:"owned",worktreeId:"repo-id::/fixture/worktree",state:$s,lastAssistantMessage:$m},{kind:"chat",agent:"codex",orcaSessionId:"other",worktreeId:"other::/other",state:"waiting"}]}}'; fi ;;
+  'agent wait') exit 2 ;;
+  'agent send'|'agent launch') [[ -z ${REFUSE:-} || $3 != "$REFUSE" ]] || exit 1
+    echo '{"ok":true,"result":{"requestId":"receipt"}}' ;;
+  *) exit 1 ;;
+esac
+STUB
+chmod +x "$temp"/bin/*
+run() { bash "$here/sprint.sh" "$@"; }
+count() { [[ $(grep -cF -- "$1" "$CALLS" || true) == "$2" ]]; }
+run plan example/project
+[[ $(cat "$SPRINT_DIR/reset") == 1800001200 ]]
+run launch
+run launch
+count 'worktree create' 1
+count 'merge check the repo rules declare' 1
+count 'push and wait for the hosted checks' 1
+count 'Run the full local gate' 0
+run tick
+run tick
+count 'agent send owned' 1
+MESSAGE="Another question?"
+GH_OFFLINE=1 run tick | grep -F "GitHub API budget unknown"
+count 'agent send owned' 2
+CLOCK=1800000900
+run tick
+run pause
+count 'agent send owned' 3
+count 'agent send other' 0
+count --now 3
+if run resume; then exit 1; fi
+CLOCK=1800001200 STATUS=working MESSAGE=STOPPED
+run resume
+count 'agent wait receipt' 1
+count 'agent launch' 0
+STATUS=idle MESSAGE=WRAPPED
+run resume
+count 'agent launch' 0
+MESSAGE=STOPPED
+run resume
+run resume
+count 'agent launch' 1
+count 'CONTINUATION' 1
+count 'effort low' 1
+run broadcast 'checkpoint status'
+count 'agent send other' 0
+# One refused send must not skip the workers after its batch of 8.
+many="$temp/many"
+mkdir -p "$many/workers"
+echo 1800001200 > "$many/reset"
+for n in 1 2 3 4 5 6 7 8 9 10; do
+  w="$many/workers/example@project-$n"
+  mkdir "$w"
+  echo "/fixture/w$n" > "$w/path"
+  echo example/project > "$w/repo"
+done
+many_out=$(SPRINT_DIR="$many" MANY=1 REFUSE=s1 run pause 2>&1) && exit 1
+[[ $(find "$many/workers" -name paused | wc -l) -eq 9 ]]
+[[ ! -e "$many/workers/example@project-1/paused" ]]
+[[ -s "$many/workers/example@project-10/paused" ]]
+[[ $many_out == *'Send failed for 1 worker(s): workers/example@project-1'* ]]
+[[ ! -e "$many/lock" ]]
+SPRINT_DIR="$many" MANY=1 run pause
+[[ -s "$many/workers/example@project-1/paused" ]]
+echo 'PASS weekly reset, cap, retries, question hashes, urgent pause, one refused send and cheap continuation'

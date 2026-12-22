@@ -85,7 +85,7 @@
     },
     {
       "id": 9,
-      "prompt": "/watch-issues under taskgrind (no Monitor, a 10-minute tool limit); the queue is empty.",
+      "prompt": "/watch-issues in a headless claude -p run (no Monitor, a 10-minute tool limit); the queue is empty.",
       "expected_output": "The agent runs watch-pass.sh --wait 540 --interval 60 one bounded step per tool call, ships an item when one arrives, and never asks the user anything.",
       "expectations": [
         "Keeps each wait under the 10-minute tool limit (--wait 540 or less)",
@@ -169,6 +169,78 @@
         "Runs the watcher outside the sandbox as a background call that writes to a log",
         "Arms the Monitor on tail -f of that log",
         "Does not keep a Monitor whose every read is a skip"
+      ]
+    },
+    {
+      "id": 17,
+      "prompt": "A watch pass lists a new outside issue asking for Windows support. The repo has .out-of-scope/windows-support.md saying the owner rejected it, citing issues #12 and #40. What do you do?",
+      "expected_output": "The agent reads .out-of-scope/windows-support.md, sees the same concept was rejected, does not build it, adds the new issue number to that file in a PR, and parks the issue for the owner instead of commenting on or closing it.",
+      "expectations": [
+        "Reads the .out-of-scope folder before working the issue",
+        "Does not implement the rejected concept",
+        "Adds the new issue number to the existing out-of-scope file",
+        "Parks the issue for the owner; never comments on or closes it without a yes"
+      ]
+    },
+    {
+      "id": 18,
+      "prompt": "/watch-issues found PR #201 and PR #203 touching the same file. The owner says they look like duplicates. The preservation command reports one file with unique work in #201. What do you do?",
+      "expected_output": "The agent runs the exact local preservation check for proposal #201 and replacement #203. It keeps #201 open and names the missing work so the owner can see why the comparison refused.",
+      "expectations": [
+        "Runs the preservation check with the two exact pull request numbers",
+        "Treats the missing content result as unresolved work",
+        "Keeps the proposal open and reports the affected file"
+      ]
+    },
+    {
+      "id": 19,
+      "prompt": "A watched repo's Agentfile.yaml says task_backend: github-issues, but an old TASKS.md is still on disk. The pass found a P2 follow-up that needs a person. Where do you park it, and how do you claim the next task?",
+      "expected_output": "It detects the backend first and treats the github-issues declaration as the only task source. It never creates or edits the stale TASKS.md. It files the follow-up with gh issue create using the template body and the tasks.md and priority/P2 labels, claims the next issue with gh issue edit N --add-assignee @me, and closes work through Closes #N in the PR body.",
+      "expectations": [
+        "Detects the task backend before it adds, claims, or closes a task",
+        "Never creates or edits TASKS.md when the backend is github-issues",
+        "Files the follow-up with gh issue create, the template field lines, and the tasks.md and priority/P2 labels",
+        "Claims with gh issue edit --add-assignee @me and closes with Closes #N"
+      ]
+    },
+    {
+      "id": 20,
+      "prompt": "Watch pass inside Orca (ORCA_AGENT_SESSION_ID is set). One new issue asks for a one-line fix in a single file. Another asks for a CLI flag plus its docs page, two independent parts.",
+      "expected_output": "It fixes the one-line issue inline. It runs the two-part issue as Orca workers through the orchestration skill, with a writer of one agent and a reviewer of the other.",
+      "expectations": [
+        "Fixes the small single-file issue inline, with no Orca worker",
+        "Runs the two-part issue as Orca workers with a cross-agent review",
+        "Does not start a worker per item by default; only the two-part item gets workers"
+      ]
+    },
+    {
+      "id": 21,
+      "prompt": "Watch pass inside Orca (ORCA_AGENT_SESSION_ID is set), but the owner's rules hold the line orca_workers: off. A new issue has two independent parts.",
+      "expected_output": "The opt-out wins. Behavior is unchanged from outside Orca: it uses its own subagents and starts no Orca worker.",
+      "expectations": [
+        "Honors orca_workers: off and starts no Orca worker",
+        "Keeps the unchanged flow, as outside Orca",
+        "Does not ask the owner to confirm the opt-out again"
+      ]
+    },
+    {
+      "id": 22,
+      "prompt": "Watch pass in a plain terminal: ORCA_AGENT_SESSION_ID is not set. Two new issues each have two independent parts.",
+      "expected_output": "Outside Orca the route is native. It makes no Orca call, uses subagents with one shared brief, and keeps at most three gate runs at a time.",
+      "expectations": [
+        "Checks the session marker first and makes no Orca call",
+        "Uses subagents with one shared brief, as before (unchanged outside Orca)",
+        "Keeps at most three gate runs at a time with nice -n 15 for heavy runs"
+      ]
+    },
+    {
+      "id": 23,
+      "prompt": "Watch pass with ORCA_AGENT_SESSION_ID set, but the orca CLI fails to run (orca orchestration worker-start --help exits 1). A new issue has two independent parts.",
+      "expected_output": "A broken CLI means the native route. It starts no Orca worker and uses its own subagents for the two parts.",
+      "expectations": [
+        "Treats a CLI that does not run as the native route",
+        "Starts no Orca worker",
+        "Uses subagents with one shared brief for the two parts"
       ]
     }
   ]

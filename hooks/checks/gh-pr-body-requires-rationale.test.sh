@@ -112,6 +112,8 @@ assert_exit_code "heredoc body without rationale blocks" 2 "$(cp_exit "$CP_HERED
 # A readable --body-file is read through the shared parser, quoted or not.
 BODY_FILE="$(mktemp)"
 printf 'ship it\n' >"$BODY_FILE"
+assert_exit_code "cat without rationale blocks" 2 "$(cp_exit "gh pr create --body \"\$(cat $BODY_FILE)\"")"
+assert_exit_code "unknown variable passes" 0 "$(cp_exit 'gh pr edit 1 --body "$BODY"')"
 assert_exit_code "quoted --body-file without rationale blocks" 2 "$(cp_exit "gh pr create --title x --body-file \"$BODY_FILE\"")"
 assert_exit_code "unquoted --body-file without rationale blocks" 2 "$(cp_exit "gh pr create --title x --body-file $BODY_FILE")"
 printf '## Summary\nThis fixes the retry loop.\n' >"$BODY_FILE"
@@ -123,6 +125,9 @@ rm -f "$BODY_FILE"
 CP_HEREDOC_OK=$'gh pr create --title "x" --body "$(cat <<\'EOF\'\n## Summary\nThis fixes the retry loop.\nEOF\n)"'
 assert_exit_code "heredoc body with rationale passes" 0 "$(cp_exit "$CP_HEREDOC_OK")"
 assert_exit_code "missing body bypasses" 0 "$(cp_exit "gh pr create --title x --fill")"
+
+assert_exit_code "script heredoc is data" 0 "$(cp_exit $'cat > release.sh <<\'EOF\'\ngh pr create --body "hi"\nEOF')"
+assert_exit_code "stdin PR example is data" 0 "$(cp_exit $'gh pr create --body-file - <<\'EOF\'\n## Summary\nFix the retry loop because requests time out.\ngh pr create --body "hi"\nEOF')"
 
 echo ""
 echo "gh-pr-body-requires-rationale.sh: $PASS passed, $FAIL failed"

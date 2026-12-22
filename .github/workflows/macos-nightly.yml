@@ -1,0 +1,164 @@
+name: macOS nightly
+
+# All macOS coverage on hosted CI. The account shares a few macOS runner
+# slots across every repo, so no pull_request, push or merge_group job uses
+# one (src/docs/ci-workflows.test.ts fails if one does). On a pull request,
+# macOS coverage is the local gate on the owner's Mac. This workflow is never
+# a required check. GitHub Free runs at most 5 macOS jobs at once for the
+# whole account, so this repo holds at most 2 (one here, one release build)
+# and starts at 05:xx UTC; careerbrew uses 07:xx and dotfiles 09:xx. See
+# docs/ci.md.
+#
+# Safety: no secrets, read-only token, steps never print the environment.
+
+on:
+  schedule:
+    - cron: "27 5 * * *"
+  workflow_dispatch:
+    inputs:
+      gate_timeout_probe:
+        description: Run a macOS timeout probe that is expected to fail
+        type: boolean
+        default: false
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # Never send usage data or event logs from a runner.
+  DO_NOT_TRACK: "1"
+  AGENTBREW_EVENTS: "0"
+
+jobs:
+  verify:
+    name: verify (macos-latest)
+    if: ${{ !inputs.gate_timeout_probe }}
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps: &verify-steps
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The gate compares the branch with origin/main.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+
+      - name: Check lockfile integrity before install
+        if: ${{ !inputs.gate_timeout_probe }}
+        run: node scripts/check-lockfile-integrity.mjs --github-actions
+
+      - name: Install
+        if: ${{ !inputs.gate_timeout_probe }}
+        run: npm ci
+
+      - name: Install test tools
+        if: ${{ !inputs.gate_timeout_probe }}
+        # git-filter-repo: the test of scripts/sanitize-history.sh needs it.
+        # coreutils: quota-sprint exercises its real GNU timeout deadlines.
+        # copier: the new-project scaffold renders only through it.
+        run: HOMEBREW_NO_AUTO_UPDATE=1 brew install git-filter-repo coreutils copier
+
+      - name: Provision the Rust toolchain
+        if: ${{ !inputs.gate_timeout_probe }}
+        # The native Cargo cache tests run Cargo under a scratch HOME and pin
+        # Rustup to this toolchain, so the gate never reaches a Rust
+        # distribution host (#1398). Install it here, while the network is up.
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+
+      - name: Cache Playwright browsers
+        if: ${{ !inputs.gate_timeout_probe }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Caches/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Identify the gate cache runner image
+        if: ${{ !inputs.gate_timeout_probe }}
+        id: gate-image
+        run: |
+          if [ -z "${ImageOS:-}" ] || [ -z "${ImageVersion:-}" ] || [ -z "${RUNNER_ARCH:-}" ]; then
+            exit 0
+          fi
+          printf 'scope=gate-%s-%s-%s\n' "$ImageOS" "$ImageVersion" "$RUNNER_ARCH" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the gate step cache
+        # scripts/verify.sh skips a step whose inputs passed before, like nx.
+        if: steps.gate-image.outputs.scope != ''
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/gate-cache
+          key: ${{ steps.gate-image.outputs.scope }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ${{ steps.gate-image.outputs.scope }}-
+
+      - name: Prepare the gate trace and cache
+        run: |
+          printf 'AGENTBREW_GATE_TRACE=%s/gate-trace.tsv\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+          printf 'AGENTBREW_GATE_CACHE_DIR=%s/gate-cache\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+          : > "$RUNNER_TEMP/gate-trace.tsv"
+
+      - name: Prepare the timeout probe
+        if: inputs.gate_timeout_probe
+        run: |
+          printf 'probe-sleep sleep 75\n' > "$RUNNER_TEMP/gate-probe.plan"
+          printf 'VERIFY_PLAN=%s/gate-probe.plan\nNO_CACHE=1\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+      - name: Gate (npm run verify)
+        timeout-minutes: ${{ inputs.gate_timeout_probe && 1 || 40 }}
+        run: npm run verify
+
+      - name: Record an interrupted gate step
+        if: always() && env.AGENTBREW_GATE_TRACE != ''
+        run: |
+          step=$(awk -F '\t' 'END { if ($2 == "start" && $3 ~ /^[A-Za-z0-9_-]+$/) print $3 }' "$AGENTBREW_GATE_TRACE")
+          if [ -n "$step" ]; then
+            printf '%s\tend\t%s\tinterrupted\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$step" >> "$AGENTBREW_GATE_TRACE"
+          fi
+
+      - name: Upload the gate trace
+        if: always() && env.AGENTBREW_GATE_TRACE != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gate-log-macos-latest-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/gate-trace.tsv
+          if-no-files-found: error
+
+  timeout-probe:
+    name: verify timeout probe (macos-latest)
+    if: github.event_name == 'workflow_dispatch' && inputs.gate_timeout_probe
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps: *verify-steps
+
+  revamp-controls:
+    # The revamp negative controls (revamp/tests/acceptance-integrity.bats),
+    # the launchd handover cases included. Each story check runs against
+    # fixtures: stub commands first on PATH and small git repos. The scripts
+    # are macOS-only (BSD date -j, plutil, launchctl). The live story run
+    # (revamp/tests/stories.bats) reads this Mac and GitHub, so it stays
+    # local (bash revamp/run.sh).
+    name: Revamp negative controls
+    # After verify, pass or fail, so the nightly holds one of the account's
+    # 5 macOS slots at a time (#2233).
+    needs: verify
+    if: ${{ !cancelled() && !inputs.gate_timeout_probe }}
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install bats, ripgrep and chezmoi
+        run: HOMEBREW_NO_AUTO_UPDATE=1 brew install bats-core ripgrep chezmoi
+      - name: Run the negative controls
+        # Tests run in parallel inside the one file; GNU parallel is not needed.
+        run: bats --jobs 4 --no-parallelize-across-files --print-output-on-failure revamp/tests/acceptance-integrity.bats

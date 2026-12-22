@@ -13,11 +13,12 @@ import {
   symlinkSync,
   unlinkSync,
 } from "node:fs";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import yaml from "js-yaml";
 import { LOCAL_SKILL_DIRECTORY_ORIGIN } from "../agentfile-skill-directories.js";
 import { getSourceCacheDir } from "../catalog/index-source.js";
 import { recordedSkillConversion } from "../catalog/skill-conversions.js";
+import { sourceCheckoutKey } from "../catalog/source-checkout-lease.js";
 import { loadCatalog } from "../catalog/types.js";
 import { filterReadsFromAgents } from "../core/agents.js";
 import type { Context } from "../core/context.js";
@@ -26,7 +27,7 @@ import { errorMessage } from "../core/errors.js";
 import type { Logger } from "../core/logger.js";
 import { logSkipped } from "../core/logger.js";
 import { findAgentbrewRepoRoot } from "../core/repo-root.js";
-import { loadManifest, saveManifest } from "../manifest.js";
+import { loadManifest, type Manifest, saveManifest } from "../manifest.js";
 import { BACKUPS_DIR, INSTALLED_SKILLS_DIR } from "../paths.js";
 import { pluginSkillDirs } from "../plugins/contributions.js";
 import { loadState } from "../state.js";
@@ -35,6 +36,7 @@ import { AGENT_DEFINITIONS, DEFAULT_SUPPORTED_SKILL_FEATURES, VENDOR_NEUTRAL_SKI
 import { dormantCatalogOwnerPaths } from "../update-owner-preservation.js";
 import { expandHome } from "../utils.js";
 import { protectedLocalSkillPaths, reconcileLocalSkillLinks } from "./local-skill-links.js";
+import { getOrcaCodexHomes } from "./orca-codex-homes.js";
 
 interface SkillSource {
   label: string;
@@ -189,6 +191,26 @@ function sourceRootPath(source: Source): string {
   return source.type === "local" ? expandHome(source.url) : getSourceCacheDir(source);
 }
 
+function checkoutPathKey(path: string): string | undefined {
+  try {
+    return sourceCheckoutKey(path);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Compare registered paths even when a skill leaf is temporarily missing. */
+function unavailableSkillSourcePaths(state: AgentBrewState | undefined): (path: string) => boolean {
+  const roots = (state?.sources ?? []).filter((source) => source.skippedCheckoutId).map(sourceRootPath);
+  if (roots.length === 0) return () => false;
+  const keys = roots.map(checkoutPathKey).filter((root) => root !== undefined);
+  return (path) => {
+    if (roots.some((root) => isWithinPath(path, root))) return true;
+    const key = checkoutPathKey(path);
+    return key !== undefined && keys.some((root) => isWithinPath(key, root));
+  };
+}
+
 function buildSourceSkillFilters(sources: Source[]): SourceSkillFilter[] {
   return sources.map((source) => ({
     rootPath: sourceRootPath(source),
@@ -235,6 +257,7 @@ export function getSkillSources(): SkillSource[] {
   const state = loadState();
   const stateSources = state?.sources ?? [];
   const sourceFilters = buildSourceSkillFilters(stateSources);
+  const unavailable = unavailableSkillSourcePaths(state);
   const localSources: SkillSource[] = stateSources
     .filter((s) => s.type === "local")
     .map((s) => ({
@@ -268,7 +291,7 @@ export function getSkillSources(): SkillSource[] {
   const seen = new Set<string>();
   return [...localSources, ...uniqueLegacy, ...pluginSources, builtIn].flatMap((source) => {
     const path = resolve(source.path);
-    if (seen.has(path)) return [];
+    if (seen.has(path) || unavailable(path)) return [];
     seen.add(path);
     return [
       {
@@ -280,6 +303,22 @@ export function getSkillSources(): SkillSource[] {
   });
 }
 
+/** Where a symlink in `directory` points. The OS resolves a relative target
+ *  against the real folder, so when `directory` is itself a symlink (for
+ *  example `~/.claude/skills` -> `~/dotfiles/claude/skills`), resolve it
+ *  against `realpath(directory)`, not the link text (#1920). */
+function symlinkTargetPath(entryPath: string, directory: string): string {
+  const linkTarget = readlinkSync(entryPath);
+  if (isAbsolute(linkTarget)) return resolve(linkTarget);
+  let realDirectory = directory;
+  try {
+    realDirectory = realpathSync(directory);
+  } catch (e) {
+    logSkipped("sync/skills-sync/symlinkTargetPath/realpath", e);
+  }
+  return resolve(realDirectory, linkTarget);
+}
+
 /** Carve-out: shared (per-entry user-data preserver; isolating this keeps
  *  {@link cleanSymlinks} under biome's cognitive-complexity limit).
  *  Removes broken/agentbrew-managed symlinks and `.agentbrew-filtered`-marked
@@ -288,9 +327,8 @@ function cleanEntry(entryPath: string, directory: string, knownSourcePaths: Set<
   try {
     const stat = lstatSync(entryPath);
     if (stat.isSymbolicLink()) {
-      const linkTarget = readlinkSync(entryPath);
-      const resolvedTarget = isAbsolute(linkTarget) ? resolve(linkTarget) : resolve(join(directory, linkTarget));
-      if (knownSourcePaths.has(resolvedTarget) || !existsSync(resolvedTarget)) {
+      // Dangling only when following the link fails, as the OS would.
+      if (!existsSync(entryPath) || knownSourcePaths.has(symlinkTargetPath(entryPath, directory))) {
         unlinkSync(entryPath);
         return true;
       }
@@ -321,7 +359,11 @@ function cleanSymlinks(directory: string, knownSourcePaths: Set<string>, protect
 
 /** Carve-out: shared (single-dir broken-symlink sweeper; used by both detected
  *  carve-outs at apply time and the global post-sync sweep below). */
-function removeBrokenSymlinksFromDir(skillsDir: string, protectedPaths: ReadonlySet<string>): number {
+function removeBrokenSymlinksFromDir(
+  skillsDir: string,
+  protectedPaths: ReadonlySet<string>,
+  unavailable: (path: string) => boolean,
+): number {
   let removed = 0;
   try {
     for (const entry of readdirSync(skillsDir)) {
@@ -329,9 +371,9 @@ function removeBrokenSymlinksFromDir(skillsDir: string, protectedPaths: Readonly
       if (protectedPaths.has(entryPath)) continue;
       try {
         if (!lstatSync(entryPath).isSymbolicLink()) continue;
-        const linkTarget = readlinkSync(entryPath);
-        const resolvedTarget = isAbsolute(linkTarget) ? resolve(linkTarget) : resolve(join(skillsDir, linkTarget));
-        if (!existsSync(resolvedTarget)) {
+        // Follow the link itself, so a relative target resolves against the
+        // real folder even when `skillsDir` is a symlink (#1920).
+        if (!existsSync(entryPath) && !unavailable(symlinkTargetPath(entryPath, skillsDir))) {
           unlinkSync(entryPath);
           removed++;
         }
@@ -357,6 +399,7 @@ function removeBrokenSymlinksFromDir(skillsDir: string, protectedPaths: Readonly
  */
 export function cleanBrokenSymlinksGlobally(
   protectedPaths: ReadonlySet<string> = protectedLocalSkillPaths(loadManifest()),
+  unavailable = unavailableSkillSourcePaths(loadState()),
 ): number {
   const targets = AGENT_DEFINITIONS.filter((a) => existsSync(expandHome(a.skillsDir))).map((a) =>
     expandHome(a.skillsDir),
@@ -366,7 +409,7 @@ export function cleanBrokenSymlinksGlobally(
 
   let removed = 0;
   for (const skillsDir of targets) {
-    removed += removeBrokenSymlinksFromDir(skillsDir, protectedPaths);
+    removed += removeBrokenSymlinksFromDir(skillsDir, protectedPaths, unavailable);
   }
   return removed;
 }
@@ -419,6 +462,7 @@ export interface ReplacedSkillCopy extends SkillCopy {
 export interface SkillsSyncResult {
   agentCount: number;
   skillCount: number;
+  failed: number;
   bySource: Record<string, number>;
   vendorNeutral: boolean;
   /** Per-target skip lists — mirrors SkillTargetDiff.skipped. Empty when no
@@ -491,7 +535,8 @@ export function collectSkills(
  *  the target agent doesn't support are routed to `skipped` not `symlinks`). */
 export function computeSkillsDiff(
   filteredSkills: Map<string, CollectedSkill>,
-  targets: Array<{ label: string; skillsDir: string; supportedSkillFeatures?: SkillFeature[] }>,
+  targets: DeployTarget[],
+  requestedSkills: readonly string[] = [],
 ): SkillTargetDiff[] {
   return targets.map((target) => {
     const symlinks: Array<{ name: string; sourcePath: string }> = [];
@@ -507,6 +552,16 @@ export function computeSkillsDiff(
           reason: `unsupported ${suffix}: ${missing.join(", ")}`,
           missingFeatures: missing,
         });
+      }
+    }
+    if (target.startupSkillLimit !== undefined && symlinks.length > target.startupSkillLimit) {
+      const priorities = new Map([...new Set([...requestedSkills, ...CODEX_CORE_SKILLS])].map((name, i) => [name, i]));
+      symlinks.sort(
+        (a, b) =>
+          (priorities.get(a.name) ?? Infinity) - (priorities.get(b.name) ?? Infinity) || a.name.localeCompare(b.name),
+      );
+      for (const { name } of symlinks.splice(target.startupSkillLimit)) {
+        skipped.push({ name, reason: "startup skill limit", missingFeatures: [] });
       }
     }
     return { label: target.label, skillsDir: target.skillsDir, symlinks, skipped };
@@ -569,15 +624,16 @@ function resolveExistingDest(
   symlink: { name: string; sourcePath: string },
   skillsDir: string,
   knownSourcePaths: Set<string>,
-): "replaced" | "copy" | "skip-symlink" | "skip-directory" | "none" {
+  recordedSource?: string,
+): "replace" | "copy" | "skip-symlink" | "skip-directory" | "none" {
   if (!existsSync(dest)) return "none";
   const destStat = lstatSync(dest);
   if (destStat.isSymbolicLink()) {
-    const linkTarget = readlinkSync(dest);
-    const resolvedTarget = isAbsolute(linkTarget) ? resolve(linkTarget) : resolve(join(skillsDir, linkTarget));
-    if (knownSourcePaths.has(resolvedTarget)) {
-      unlinkSync(dest);
-      return "replaced";
+    const resolvedTarget = symlinkTargetPath(dest, skillsDir);
+    const builtInSuffix = join(sep, "skill-plugins", "dev", symlink.name);
+    const previousBuiltIn = resolvedTarget.endsWith(builtInSuffix) && symlink.sourcePath.endsWith(builtInSuffix);
+    if (knownSourcePaths.has(resolvedTarget) || resolvedTarget === recordedSource || previousBuiltIn) {
+      return "replace";
     }
     return "skip-symlink";
   }
@@ -593,7 +649,7 @@ function deploySymlinkEntry(
   diff: SkillTargetDiff,
   knownSourcePaths: Set<string>,
   backups: CopyBackups,
-  options: { verbose: boolean; log: Logger },
+  options: { verbose: boolean; log: Logger; dryRun: boolean; recordedSource?: string },
 ): "deployed" | "failed" | "skipped" {
   const { verbose, log } = options;
   const dest = join(diff.skillsDir, symlink.name);
@@ -604,7 +660,7 @@ function deploySymlinkEntry(
     return "skipped";
   }
   try {
-    const resolution = resolveExistingDest(dest, symlink, diff.skillsDir, knownSourcePaths);
+    const resolution = resolveExistingDest(dest, symlink, diff.skillsDir, knownSourcePaths, options.recordedSource);
     if (resolution === "skip-symlink" || resolution === "skip-directory") {
       if (verbose) {
         const reason = resolution === "skip-symlink" ? "user-created symlink" : "user-created directory";
@@ -612,6 +668,8 @@ function deploySymlinkEntry(
       }
       return "skipped";
     }
+    if (options.dryRun) return "deployed";
+    if (resolution === "replace") unlinkSync(dest);
     if (resolution === "copy") {
       const backupPath = join(backups.root, diff.label, symlink.name);
       backUpSkillCopy(dest, backupPath);
@@ -627,7 +685,7 @@ function deploySymlinkEntry(
     return "deployed";
   } catch (err) {
     const message = errorMessage(err);
-    log.log(`  ${log.red("✗")} Failed to deploy skill ${symlink.name} to ${dest}: ${message}`);
+    log.error(`  ✗ Failed to deploy skill ${symlink.name} to ${dest}: ${message}`);
     return "failed";
   }
 }
@@ -639,21 +697,22 @@ function deployDiffTarget(
   knownSourcePaths: Set<string>,
   backups: CopyBackups,
   options: {
-    quiet: boolean;
     verbose: boolean;
     dryRun: boolean;
     log: Logger;
     protectedPaths: ReadonlySet<string>;
+    preserveExisting: boolean;
+    linkReceipts?: Record<string, string>;
     onDeployed: (dest: string, source: string) => void;
   },
 ): { label: string; deployed: number; failed: number; skipped: number } {
-  const { quiet, verbose, dryRun, log } = options;
+  const { verbose, dryRun, log } = options;
   if (!dryRun) {
     try {
       mkdirSync(diff.skillsDir, { recursive: true });
-      cleanSymlinks(diff.skillsDir, knownSourcePaths, options.protectedPaths);
+      prepareSkillLinks(diff.skillsDir, knownSourcePaths, options);
     } catch (error) {
-      if (!quiet) log.log(`  ${log.red("✗")} ${diff.label}: cannot create skills dir — ${errorMessage(error)}`);
+      log.error(`  ✗ ${diff.label}: cannot prepare skills dir ${diff.skillsDir}: ${errorMessage(error)}`);
       return { label: diff.label, deployed: 0, failed: 1, skipped: 0 };
     }
   }
@@ -663,18 +722,27 @@ function deployDiffTarget(
   let skipped = diff.symlinks.length - available.length;
   for (const symlink of available) {
     const dest = join(diff.skillsDir, symlink.name);
-    if (dryRun) {
-      deployed++;
-      continue;
-    }
-    const result = deploySymlinkEntry(symlink, diff, knownSourcePaths, backups, { verbose, log });
+    const result = deploySymlinkEntry(symlink, diff, knownSourcePaths, backups, {
+      verbose,
+      log,
+      dryRun,
+      recordedSource: options.linkReceipts?.[dest],
+    });
     if (result === "deployed") {
       deployed++;
-      options.onDeployed(dest, symlink.sourcePath);
+      if (!dryRun) options.onDeployed(dest, symlink.sourcePath);
     } else if (result === "failed") failed++;
     else skipped++;
   }
   return { label: diff.label, deployed, failed, skipped };
+}
+
+function prepareSkillLinks(
+  directory: string,
+  knownSourcePaths: Set<string>,
+  options: { preserveExisting: boolean; protectedPaths: ReadonlySet<string> },
+): void {
+  if (!options.preserveExisting) cleanSymlinks(directory, knownSourcePaths, options.protectedPaths);
 }
 
 /** Carve-out: shared (per-carve-out summary line for the sync log). */
@@ -688,8 +756,8 @@ function formatTargetLine(
   if (!verbose && !hasChanges) return null;
   const failedSuffix = result.failed > 0 ? ` (${result.failed} failed)` : "";
   const skippedSuffix = result.skipped > 0 ? ` (${result.skipped} user-owned, skipped)` : "";
-  const incompatibleSuffix = (result.incompatible ?? 0) > 0 ? ` (${result.incompatible} incompatible, skipped)` : "";
-  const icon = dryRun ? log.blue("~") : log.green("✓");
+  const incompatibleSuffix = (result.incompatible ?? 0) > 0 ? ` (${result.incompatible} excluded from deployment)` : "";
+  const icon = result.failed > 0 ? log.red("✗") : dryRun ? log.blue("~") : log.green("✓");
   return `  ${icon} ${result.label}: ${result.deployed} skills${failedSuffix}${skippedSuffix}${incompatibleSuffix}`;
 }
 
@@ -725,7 +793,7 @@ function readSkillFeatures(skillPath: string): SkillFeature[] {
 /** Carve-out: shared (final summary line covering every carve-out + sources). */
 function logSyncSummary(
   bySource: Record<string, number>,
-  allSkillsSize: number,
+  deployedLinks: number,
   targetCount: number,
   dryRun: boolean,
   log: Logger,
@@ -735,13 +803,20 @@ function logSyncSummary(
     .join(", ");
   const summaryIcon = dryRun ? log.blue("~") : log.green("✓");
   const verb = dryRun ? "Would deploy" : "Deployed";
-  log.log(`\n${summaryIcon} ${verb} ${allSkillsSize} skills to ${targetCount} targets (${sourceBreakdown})`);
+  log.log(
+    `\n${summaryIcon} ${verb} ${deployedLinks} skill links across ${targetCount} targets (available: ${sourceBreakdown})`,
+  );
 }
 
+const CODEX_CORE_SKILLS = ["load-project-context", "task-command-center", "context-budget", "wrap-up"];
+const CODEX_STARTUP_SKILL_LIMIT = 24;
+
 interface DeployTarget {
+  startupSkillLimit?: number;
   label: string;
   skillsDir: string;
   supportedSkillFeatures?: SkillFeature[];
+  preserveExisting?: boolean;
 }
 
 /** Carve-out: shared (filters AGENT_DEFINITIONS to detected carve-outs +
@@ -768,9 +843,25 @@ function buildDeployTargets(
 ): DeployTarget[] {
   const targets: DeployTarget[] = filteredAgents.map((agent) => ({
     label: agent.name,
+    startupSkillLimit: agent.name === "codex" ? CODEX_STARTUP_SKILL_LIMIT : undefined,
     skillsDir: expandHome(agent.skillsDir),
     supportedSkillFeatures: agent.supportedSkillFeatures,
   }));
+  const codex = filteredAgents.find((agent) => agent.name === "codex");
+  if (codex) {
+    for (const { path, label } of getOrcaCodexHomes()) {
+      const skillsDir = join(path, "skills");
+      const stat = lstatSync(skillsDir, { throwIfNoEntry: false });
+      if (stat && !stat.isDirectory()) continue;
+      targets.push({
+        label,
+        skillsDir,
+        supportedSkillFeatures: codex.supportedSkillFeatures,
+        startupSkillLimit: CODEX_STARTUP_SKILL_LIMIT,
+        preserveExisting: true,
+      });
+    }
+  }
   if (vendorNeutralEnabled) {
     targets.push({
       label: ".agents",
@@ -795,9 +886,9 @@ interface SkillsPlan {
 /** Carve-out: shared (read and pure diff phases of {@link syncSkills};
  *  {@link findSkillCopies} reuses them, so `status` checks the same targets
  *  sync writes). Returns null when no agent is detected. */
-function planSkillsSync(stateAgents: Array<{ name: string; detected: boolean }>): SkillsPlan | null {
+function planSkillsSync(state: AgentBrewState | undefined, requestedSkills: readonly string[] = []): SkillsPlan | null {
   const sources = getSkillSources();
-  const detectedAgents = resolveDetectedAgents(stateAgents);
+  const detectedAgents = resolveDetectedAgents(state?.agents ?? []);
   if (detectedAgents.length === 0) return null;
 
   const rawScannedSources = sources.map((source) => ({
@@ -824,7 +915,7 @@ function planSkillsSync(stateAgents: Array<{ name: string; detected: boolean }>)
   const vendorNeutralEnabled = process.env.AGENTBREW_VENDOR_NEUTRAL !== "0";
   const deployTargets = buildDeployTargets(filteredAgents, vendorNeutralEnabled);
 
-  const diffs = computeSkillsDiff(allSkills, deployTargets);
+  const diffs = computeSkillsDiff(allSkills, deployTargets, [...requestedSkills, ...(state?.agentfileSkills ?? [])]);
 
   // Collect all known skill source paths so cleanSymlinks can identify agentbrew-managed symlinks
   const knownSourcePaths = new Set<string>();
@@ -857,7 +948,7 @@ function copiesInPlan(plan: SkillsPlan): SkillCopy[] {
  *  symlink, in every deploy target). `status` reports them as skills drift;
  *  `sync` moves them to the backups folder and links the source (#366). */
 export function findSkillCopies(): SkillCopy[] {
-  const plan = planSkillsSync(loadState()?.agents ?? []);
+  const plan = planSkillsSync(loadState());
   return plan ? copiesInPlan(plan) : [];
 }
 
@@ -895,6 +986,44 @@ function logSkillCopies(plan: SkillsPlan, backups: CopyBackups, dryRun: boolean,
   }
 }
 
+/** Keep receipts, dangling links, and legacy filtered copies for skipped checkouts. */
+function preserveUnavailableSkillPaths(
+  state: AgentBrewState | undefined,
+  manifest: Manifest,
+  dirs: ReadonlySet<string>,
+  unavailable: (path: string) => boolean,
+): Set<string> {
+  const skipped = (state?.sources ?? []).filter((source) => source.skippedCheckoutId);
+  if (skipped.length === 0) return new Set();
+  const names = new Set(skipped.flatMap((source) => source.skillsInstalled));
+  const paths = new Set(
+    Object.entries(manifest.localSkillLinks ?? {})
+      .filter(([, source]) => unavailable(source))
+      .map(([dest]) => dest),
+  );
+  for (const directory of dirs) protectUnavailableSkillEntries(paths, directory, unavailable, names);
+  return paths;
+}
+
+function protectUnavailableSkillEntries(
+  paths: Set<string>,
+  directory: string,
+  unavailable: (path: string) => boolean,
+  names: ReadonlySet<string>,
+): void {
+  if (!existsSync(directory)) return;
+  try {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const path = join(directory, entry.name);
+      const linked = entry.isSymbolicLink() && unavailable(symlinkTargetPath(path, directory));
+      const filtered = entry.isDirectory() && names.has(entry.name) && existsSync(join(path, ".agentbrew-filtered"));
+      if (linked || filtered) paths.add(path);
+    }
+  } catch (error) {
+    logSkipped("sync/skills-sync/protectUnavailableSkillEntries", error);
+  }
+}
+
 /** Carve-out: shared (entry-point orchestrator; per-carve-out branching is
  *  data-driven via {@link buildDeployTargets}). */
 export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>): Promise<SkillsSyncResult> {
@@ -902,14 +1031,25 @@ export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>):
 
   // ── Read and pure diff phases ───────────────────────────────────────────
   const _state = ctx?.state ? ctx.state.load() : loadState();
-  const plan = planSkillsSync(_state?.agents ?? []);
+  const plan = planSkillsSync(_state, options?.requestedSkills);
 
   if (!plan) {
     if (!quiet) log.warn("No agents detected — skipping skills sync.");
-    return { agentCount: 0, skillCount: 0, bySource: {}, vendorNeutral: false, skipped: {}, replacedCopies: [] };
+    return {
+      agentCount: 0,
+      skillCount: 0,
+      failed: 0,
+      bySource: {},
+      vendorNeutral: false,
+      skipped: {},
+      replacedCopies: [],
+    };
   }
   const { detectedAgents, allSkills, bySource, deployTargets, vendorNeutralEnabled, diffs, knownSourcePaths } = plan;
   const manifest = ctx?.manifest ?? loadManifest();
+  const ownerPreservingDirs = new Set(
+    deployTargets.filter((target) => target.preserveExisting).map((t) => t.skillsDir),
+  );
   const previousLinkReceipts = JSON.stringify([manifest.localSkillLinks, manifest.localSkillConflicts]);
   const declaredRoots = (_state?.skillSourceDirs ?? [])
     .filter((dir) => dir.origin === LOCAL_SKILL_DIRECTORY_ORIGIN)
@@ -923,17 +1063,22 @@ export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>):
   const declaredLinks = new Set([
     ...[...desiredLinks]
       .filter(
-        ([, source]) => preservedCatalogPaths.has(source) || declaredRoots.some((root) => isWithinPath(source, root)),
+        ([dest, source]) =>
+          ownerPreservingDirs.has(dirname(dest)) ||
+          preservedCatalogPaths.has(source) ||
+          declaredRoots.some((root) => isWithinPath(source, root)),
       )
       .map(([dest]) => dest),
     ...dormantCatalogOwnerPaths(_state, desiredLinks, options?.requestedSkills),
   ]);
+  const activeDirectories = new Set(diffs.map((diff) => diff.skillsDir));
+  const unavailable = unavailableSkillSourcePaths(_state);
   const protectedPaths = reconcileLocalSkillLinks(manifest, desiredLinks, declaredLinks, {
     dryRun,
     prune: options?.prune !== false,
-    activeDirectories: new Set(diffs.map((diff) => diff.skillsDir)),
+    activeDirectories,
+    preservePaths: preserveUnavailableSkillPaths(_state, manifest, activeDirectories, unavailable),
   });
-  for (const path of protectedLocalSkillPaths(manifest)) protectedPaths.add(path);
 
   // ── Apply phase ─────────────────────────────────────────────────────────
   if (!quiet) {
@@ -944,13 +1089,13 @@ export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>):
   const backups: CopyBackups = { root: join(expandHome(BACKUPS_DIR), "skill-copies", stamp), replaced: [] };
   const targetResults = diffs.map((diff) => {
     const base = deployDiffTarget(diff, knownSourcePaths, backups, {
-      quiet,
       verbose,
       dryRun,
       log,
       protectedPaths,
+      preserveExisting: ownerPreservingDirs.has(diff.skillsDir),
+      linkReceipts: manifest.localSkillLinks,
       onDeployed: (dest, source) => {
-        if (!declaredLinks.has(dest)) return;
         manifest.localSkillLinks ??= {};
         manifest.localSkillLinks[dest] = resolve(source);
       },
@@ -963,7 +1108,7 @@ export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>):
     if (diff.skipped.length > 0) skippedByTarget[diff.label] = diff.skipped;
   }
 
-  sweepBrokenSymlinksPostSync({ dryRun, verbose, log, protectedPaths });
+  sweepBrokenSymlinksPostSync({ dryRun, verbose, log, protectedPaths, unavailable });
   if (
     !dryRun &&
     !ctx?.manifest &&
@@ -978,8 +1123,6 @@ export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>):
       targetResults,
       diffs,
       bySource,
-      allSkillsSize: allSkills.size,
-      targetCount: deployTargets.length,
       verbose,
       dryRun,
       log,
@@ -989,6 +1132,7 @@ export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>):
   return {
     agentCount: detectedAgents.length,
     skillCount: allSkills.size,
+    failed: targetResults.reduce((count, target) => count + target.failed, 0),
     bySource,
     vendorNeutral: vendorNeutralEnabled,
     skipped: skippedByTarget,
@@ -996,12 +1140,16 @@ export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>):
   };
 }
 
+/** Report one module error after all skill targets have been tried. */
+export async function syncSkillsOrThrow(options?: SyncOptions, ctx?: Partial<Context>): Promise<void> {
+  const { failed } = await syncSkills(options, ctx);
+  if (failed > 0) throw new Error(`Skill deployment failed. Failed operations (${failed}).`);
+}
+
 interface LogSyncOutputOpts {
   targetResults: Array<{ deployed: number; failed: number; skipped: number; label: string; incompatible?: number }>;
   diffs: SkillTargetDiff[];
   bySource: Record<string, number>;
-  allSkillsSize: number;
-  targetCount: number;
   verbose: boolean;
   dryRun: boolean;
   log: Logger;
@@ -1010,7 +1158,7 @@ interface LogSyncOutputOpts {
 /** Carve-out: shared (verbose-aware sync output dispatcher; extracted to keep
  *  {@link syncSkills} under biome's cognitive-complexity limit). */
 function logSyncOutput(opts: LogSyncOutputOpts): void {
-  const { targetResults, diffs, bySource, allSkillsSize, targetCount, verbose, dryRun, log } = opts;
+  const { targetResults, diffs, bySource, verbose, dryRun, log } = opts;
   for (const result of targetResults) {
     const line = formatTargetLine(result, verbose, dryRun, log);
     if (line) log.log(line);
@@ -1022,7 +1170,8 @@ function logSyncOutput(opts: LogSyncOutputOpts): void {
       }
     }
   }
-  logSyncSummary(bySource, allSkillsSize, targetCount, dryRun, log);
+  const deployedLinks = targetResults.reduce((count, target) => count + target.deployed, 0);
+  logSyncSummary(bySource, deployedLinks, targetResults.length, dryRun, log);
 }
 
 /** Carve-out: shared (post-sync global broken-symlink sweep — issue 3/4 of
@@ -1033,9 +1182,10 @@ function sweepBrokenSymlinksPostSync(options: {
   verbose: boolean;
   log: Logger;
   protectedPaths: ReadonlySet<string>;
+  unavailable: (path: string) => boolean;
 }): void {
   if (options.dryRun) return;
-  const globallyRemoved = cleanBrokenSymlinksGlobally(options.protectedPaths);
+  const globallyRemoved = cleanBrokenSymlinksGlobally(options.protectedPaths, options.unavailable);
   if (globallyRemoved > 0 && options.verbose) {
     options.log.log(options.log.dim(`  ✓ cleaned ${globallyRemoved} broken symlink(s) from non-synced agent dirs`));
   }

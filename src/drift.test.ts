@@ -640,10 +640,11 @@ describe("checkBrokenSymlinks", () => {
     expect(checkBrokenSymlinks()).toEqual([]);
   });
 
-  it("reports broken symlink when target does not exist", () => {
+  it("reports broken symlink when following it fails", () => {
     mockExistsSync.mockImplementation((p) => {
       const path = String(p);
-      if (path === "/broken/target") return false;
+      // existsSync follows the link: false on the link path means dangling.
+      if (path.endsWith("/my-skill")) return false;
       return true; // skills dirs exist
     });
     mockReaddirSync.mockReturnValue(["my-skill"] as unknown as ReturnType<typeof readdirSync>);
@@ -686,18 +687,14 @@ describe("checkBrokenSymlinks", () => {
     expect(result).toEqual([]);
   });
 
-  it("correctly flags broken relative symlinks when the resolved target does not exist", () => {
-    // Complement to the previous test — a relative symlink whose
-    // resolved absolute target does NOT exist must still be flagged.
+  it("correctly flags broken relative symlinks when following them fails", () => {
+    // Complement to the previous test — a relative symlink that the OS
+    // cannot follow must still be flagged.
     mockExistsSync.mockImplementation((p) => {
       const path = String(p);
-      // Skills dirs exist
-      if (path.includes("~/.claude/skills") || path.includes("~/.codex/skills")) return true;
-      // The resolved absolute path for the broken symlink does NOT exist
-      if (path.endsWith("/.agents/skills/deleted")) return false;
-      // The literal relative string also does not exist
-      if (path === "../../.agents/skills/deleted") return false;
-      return true;
+      // The link itself: following it fails.
+      if (path.endsWith("/deleted")) return false;
+      return true; // skills dirs exist
     });
     mockReaddirSync.mockReturnValue(["deleted"] as unknown as ReturnType<typeof readdirSync>);
     mockLstatSync.mockReturnValue({ isSymbolicLink: () => true } as ReturnType<typeof lstatSync>);
@@ -920,6 +917,21 @@ describe("checkInstructionsDrift", () => {
     expect(result[0]).toMatchObject({ type: "instructions", detail: "instructions file unreadable" });
   });
 
+  it.each([false, true])("leaves separate Codex instructions outside repairable drift (symlink: %s)", (isLink) => {
+    mockLoadState.mockReturnValue(
+      makeState({
+        agents: [{ name: "codex", detected: true, skillsDir: "x", rulesFile: "~/.codex/AGENTS.md" }],
+      }),
+    );
+    mockLoadInstructions.mockReturnValue("# Shared instructions");
+    mockExistsSync.mockReturnValue(!isLink);
+    mockLstatSync.mockReturnValue({ isSymbolicLink: () => isLink } as ReturnType<typeof lstatSync>);
+    mockReadlinkSync.mockReturnValue("/tmp/owner-instructions.md" as unknown as ReturnType<typeof readlinkSync>);
+
+    expect(checkInstructionsDrift()).toEqual([]);
+    expect(mockReadFileSync).not.toHaveBeenCalled();
+  });
+
   it("skips non-detected agents", () => {
     mockLoadState.mockReturnValue(
       makeState({
@@ -1093,6 +1105,19 @@ describe("checkMcpPermissionDrift", () => {
     const result = checkMcpPermissionDrift();
     expect(result.some((r) => r.agent === "claude-code" && r.detail.includes("overlay-drive-mcp"))).toBe(true);
     expect(result.some((r) => r.agent === "claude-code" && r.detail.includes("atlassian"))).toBe(true);
+  });
+
+  it("reports an unknown grant for review only when ownership records are missing", () => {
+    mockLoadState.mockReturnValue(makeClaudeCodeState());
+    mockExistsSync.mockReturnValue(true);
+    mockGetAdapter.mockReturnValue({ readEntries: () => ({}) } as never);
+    mockReadFileSync.mockReturnValue(JSON.stringify({ permissions: { allow: ["mcp__github__*", "mcp__plugin__*"] } }));
+    mockLoadManifest.mockReturnValueOnce({ hashes: {} });
+    expect(checkMcpPermissionDrift()).toMatchObject([{ type: "mcp-user-added" }]);
+    mockLoadManifest.mockReturnValueOnce({ hashes: {}, managedMcpServers: [] });
+    expect(checkMcpPermissionDrift()).toEqual([]);
+    mockLoadManifest.mockReturnValueOnce({ hashes: {}, managedMcpServers: ["plugin"] });
+    expect(checkMcpPermissionDrift()).toMatchObject([{ type: "mcp-permissions" }]);
   });
 
   it("reports no Claude Code MCP permission drift when claudePermissions is keep", () => {
@@ -1502,7 +1527,8 @@ describe("checkBrokenSymlinks — vendor-neutral and IO errors", () => {
     mockExistsSync.mockImplementation((p) => {
       const s = String(p);
       if (s === vendorSkills) return true;
-      if (s === "/nonexistent/target") return false;
+      // existsSync follows the link: false on the link path means dangling.
+      if (s.endsWith("/bad-link")) return false;
       return true;
     });
 
@@ -1598,7 +1624,8 @@ describe("checkBrokenSymlinks — skips unreadable entries", () => {
     mockExistsSync.mockImplementation((p) => {
       const s = String(p);
       if (s === vendorSkills) return true;
-      if (s === "/nowhere") return false;
+      // existsSync follows the link: false on the link path means dangling.
+      if (s.endsWith("/bad-link")) return false;
       return true;
     });
 

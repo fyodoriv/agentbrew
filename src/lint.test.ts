@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("./sync/instructions-sync.js", () => ({
   getInstructionsSourcePath: vi.fn(),
+  getCanonicalInstructionsPath: vi.fn(() => "/nonexistent/agentbrew/AGENTS.md"),
+  inspectInstructionsPath: vi.fn(() => "missing"),
 }));
 
 vi.mock("./sync/skills-sync.js", () => ({
@@ -88,6 +90,67 @@ describe("lint", () => {
       .flat()
       .join(" ");
     expect(calls).toContain("All config valid");
+  });
+
+  it("lints the complete deployed global instructions in UTF-8 bytes", () => {
+    const template = join(testDir, "template.md");
+    writeFileSync(template, "# Short bootstrap");
+    vi.mocked(getInstructionsSourcePath).mockReturnValue(template);
+
+    const host = { name: "codex", rulesFile: "~/.codex/AGENTS.md", skillsDir: "", detected: true };
+    const definitions = AGENT_DEFINITIONS as AgentConfig[];
+    definitions.push(host);
+    try {
+      mkdirSync(join(mockHome, ".codex"));
+      const target = expandHome(host.rulesFile);
+      writeFileSync(target, "é".repeat(4096));
+      expect(lint()).toBe(true);
+      writeFileSync(target, `${"é".repeat(4096)}!`);
+      expect(lint()).toBe(false);
+      expect(console.error).toHaveBeenCalledWith(expect.stringContaining("8193 bytes"));
+    } finally {
+      definitions.pop();
+    }
+  });
+
+  it("names the owner file and the largest sections of oversized global instructions", () => {
+    const template = join(testDir, "template.md");
+    writeFileSync(template, "# Short bootstrap");
+    vi.mocked(getInstructionsSourcePath).mockReturnValue(template);
+
+    const hosts = [
+      { name: "claude-code", rulesFile: "~/.claude/CLAUDE.md", skillsDir: "", detected: true },
+      { name: "gemini-cli", rulesFile: "~/.gemini/GEMINI.md", skillsDir: "", detected: true },
+    ];
+    const definitions = AGENT_DEFINITIONS as AgentConfig[];
+    definitions.push(...hosts);
+    try {
+      const content = [
+        "<!-- agentbrew:instructions:start -->",
+        "# Short bootstrap",
+        "<!-- agentbrew:instructions:end -->",
+        "<!-- agentbrew:start -->",
+        "## Git and delivery",
+        "g".repeat(9000),
+        "<!-- agentbrew:end -->",
+        "",
+      ].join("\n");
+      for (const host of hosts) {
+        mkdirSync(join(mockHome, host.rulesFile.split("/")[1]));
+        writeFileSync(expandHome(host.rulesFile), content);
+      }
+
+      expect(lint()).toBe(false);
+
+      const errors = (console.error as ReturnType<typeof vi.fn>).mock.calls.flat().join("\n");
+      expect(errors).toContain(`shared rules: ${join(mockHome, ".config/agentbrew/shared-rules.md")}`);
+      expect(errors).toContain(`agentbrew template: ${template}`);
+      expect(errors).toMatch(/\d+ bytes {2}## Git and delivery \(shared rules\)/);
+      expect(errors).toContain("same text as claude-code");
+      expect(errors.match(/Largest sections/g)).toHaveLength(1);
+    } finally {
+      definitions.splice(-hosts.length);
+    }
   });
 
   it("returns false when AGENTS.md is missing", () => {
@@ -459,6 +522,36 @@ describe("lint", () => {
       .flat()
       .join(" ");
     expect(calls).toContain("unreadable");
+  });
+
+  it("names the baseline commit as the shared-rules growth fix, and TASKS.md only when it exists", () => {
+    const agentsMdPath = join(testDir, "AGENTS.md");
+    writeFileSync(agentsMdPath, "# Instructions");
+    vi.mocked(getInstructionsSourcePath).mockReturnValue(agentsMdPath);
+
+    const repoDir = process.env.AGENTBREW_DIR as string;
+    mkdirSync(join(repoDir, "docs"), { recursive: true });
+    writeFileSync(join(repoDir, "docs", "shared-rules.md"), "## Core\nshort\n");
+    const sharedRulesDir = join(mockHome, ".config", "agentbrew");
+    mkdirSync(sharedRulesDir, { recursive: true });
+    writeFileSync(join(sharedRulesDir, "shared-rules.md"), `## Core\n${"grown rule text ".repeat(200)}\n`);
+    const growthError = () =>
+      (console.error as ReturnType<typeof vi.fn>).mock.calls
+        .flat()
+        .map(String)
+        .find((line) => line.includes("shared-rules.md grew"));
+
+    expect(lint()).toBe(false);
+    const noTasksFile = growthError();
+    expect(noTasksFile).toContain(`copy ${join(sharedRulesDir, "shared-rules.md")} to docs/shared-rules.md`);
+    expect(noTasksFile).not.toContain("TASKS.md");
+
+    vi.mocked(console.error).mockClear();
+    writeFileSync(join(repoDir, "TASKS.md"), "# Tasks\n\n- [ ] unrelated task\n");
+    expect(lint()).toBe(false);
+    const tasksFile = growthError();
+    expect(tasksFile).toContain("docs/shared-rules.md");
+    expect(tasksFile).toContain("open trim/context-budget task in TASKS.md");
   });
 
   it("shows commands section when commands dir exists with valid files", () => {

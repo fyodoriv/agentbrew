@@ -1,0 +1,287 @@
+#!/bin/bash
+# Test fixture for checks/detached-start-needs-watch.sh. Run: bash detached-start-needs-watch.test.sh
+set -uo pipefail
+SCRIPT="$(dirname "$(readlink -f "$0" 2>/dev/null || realpath "$0")")/detached-start-needs-watch.sh"
+FAIL=0
+check() { # label expected-exit command background
+  local input; input=$(jq -nc --arg c "$3" --argjson b "$4" '{hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:$c,run_in_background:$b}}')
+  local got; echo "$input" | bash "$SCRIPT" >/dev/null 2>&1; got=$?
+  if [ "$got" != "$2" ]; then echo "FAIL $1: expected $2, got $got"; FAIL=1; fi
+}
+# A search or lookup can name a detach command without running it (#1995).
+check "search for nohup" 0 "rg -n nohup scripts/" false
+check "search for disown" 0 "grep -rn disown hooks/" false
+check "command lookup" 0 "command -v setsid" false
+check "path lookup" 0 "which setsid" false
+check "history search" 0 "git log -S nohup" false
+check "coproc argument" 0 "echo coproc" false
+check "wrapped lookup" 0 "sudo env X=1 command -V nohup" false
+check "path argument" 0 "ls /usr/bin/setsid" false
+check "watch before actual detach" 2 "rg nohup; wait; setsid job" false
+check "detach after search" 2 "rg nohup && nohup job" false
+check "sudo and env prefixes" 2 "sudo -u root env X=1 /usr/bin/setsid job" false
+check "command invocation" 2 "command nohup job" false
+check "leading redirection" 2 ">log nohup job" false
+check "shell options with a detach" 2 "sudo bash -o pipefail -c 'setsid job'" false
+check "wrapped search" 0 "env X=1 rg nohup" false
+check "plain disown" 2 "run; disown" false
+check "conditional coproc" 2 "if true; then coproc job; fi" false
+check "subshell" 2 "(nohup job)" false
+check "quoted shell start without ampersand" 2 "bash -lc 'nohup job'" false
+check "remote start without ampersand" 2 "ssh host 'setsid job'" false
+check "watch after wrapped start" 0 "X=1 nohup job; pgrep job" false
+check "nohup with no watch blocked" 2 "nohup sidequest gifts refill --for mom > log 2>&1 &" false
+check "trailing & blocked" 2 "scripts/ship.sh --title x &" false
+check "claude -p & blocked" 2 "claude -p 'refill' >out.txt 2>&1 & echo started" false
+check "setsid blocked" 2 "setsid node worker.js" false
+check "disown blocked" 2 "node worker.js & disown" false
+check "tracked run_in_background ok" 0 "sidequest gifts refill --for mom" true
+check "tracked bg nohup ok" 0 "nohup scripts/ship.sh" true
+check "detach with kill -0 check ok" 0 "node w.js >l 2>&1 & pid=\$!; sleep 3; kill -0 \$pid && tail -5 l" false
+check "watch after &&" 0 'node w.js >l 2>&1 & pid=$!; sleep 3 && kill -0 $pid && tail -5 l' false
+check "watch in if" 0 'node w.js >l 2>&1 & pid=$!; sleep 3; if kill -0 $pid; then tail -5 l; fi' false
+check "watch in while" 0 'w & while kill -0 $!; do sleep 1; done' false
+check "negated watch in until" 0 'w & until ! pgrep w; do sleep 1; done' false
+check "watch after then" 0 'w & if test -n "$!"; then wait; fi' false
+check "watch after do" 0 'w & for pid in $!; do wait "$pid"; done' false
+check "no watch after &&" 2 'w & sleep 3 && tail -5 l' false
+check "watch words as arguments" 2 'w & sleep 3 && echo if wait' false
+check "quoted && watch is text" 2 'w & echo "sleep 3 && wait"' false
+check "quoted shell command with a watch" 0 "bash -c 'w & sleep 3 && wait'" false
+check "commented watch after &&" 2 'w & sleep 3 # && wait' false
+check "detach with wait ok" 0 "a & b & wait" false
+check "&& is not a detach" 0 "pnpm install && pnpm build" false
+check "stderr pipe stays foreground" 0 "npm run build |& tail -20" false
+check "stderr pipe in quoted shell code" 0 "bash -c 'npm run build |& tail -20'" false
+check "background pipeline blocked" 2 "npm run build |& tail -20 &" false
+check "stderr pipe after a literal backslash" 0 'echo \\|& tail' false
+check "escaped pipe before a detach blocked" 2 'echo \|&' false
+check "2>&1 is not a detach" 0 "make test 2>&1 | tail" false
+check "&> is not a detach" 0 "make &> log.txt" false
+check "foreground ok" 0 "scripts/ship.sh --title x" false
+check "heredoc text is not a detach" 0 "cat > body.md <<'EOF'
+\$ nohup sleep 1 > /dev/null 2>&1 &
+EOF
+gh pr edit 1 --body-file body.md" false
+check "quoted text is not a detach" 0 "echo 'run nohup cmd &' && git commit -m \"use & and nohup\"" false
+check "detach after a heredoc blocked" 2 "cat > a <<EOF
+x
+EOF
+nohup node w.js &" false
+check "detach on a heredoc line blocked" 2 "cat <<'EOF' ; nohup sleep 1 &
+x
+EOF" false
+check "heredoc piped to setsid blocked" 2 "cat <<EOF | setsid foo
+x
+EOF" false
+check "apostrophes in words keep a detach" 2 "echo don't; nohup sleep 100 & echo can't" false
+check "apostrophes in comments keep a detach" 2 "git log # it's
+sleep 9 & # isn't" false
+check "bash -c detach blocked" 2 "bash -c 'nohup sleep 100 &'" false
+check "eval detach blocked" 2 "eval \"sleep 100 &\"" false
+check "ssh detach blocked" 2 "ssh host 'nohup x &'" false
+check "command substitution in quotes blocked" 2 "echo \"started \$(setsid foo &)\"" false
+check "backticks in quotes blocked" 2 "x=\"\`nohup a &\`\"" false
+check "bash -lc detach blocked" 2 "bash -lc 'sleep 1 &'" false
+check "bash --norc -c detach blocked" 2 "bash --norc -c 'sleep 1 &'" false
+check "dash -c detach blocked" 2 "dash -c 'sleep 1 &'" false
+check "source process substitution blocked" 2 "source <(echo 'sleep 1 &')" false
+check "python -c detach blocked" 2 "python3 -c 'import os; os.system(\"sleep 1 &\")'" false
+check "ssh and eval words in a message ok" 0 "git commit -m 'fix ssh & eval handling'" false
+check "absolute shell path blocked" 2 "/bin/bash -c 'sleep 1 &'" false
+check "env prefix blocked" 2 "/usr/bin/env FOO=1 bash -c 'sleep 1 &'" false
+check "sudo options blocked" 2 "sudo -u root bash -o pipefail -c 'sleep 1 &'" false
+check "then prefix blocked" 2 "if true; then bash -c 'sleep 1 &'; fi" false
+check "xargs sh blocked" 2 "echo x | xargs sh -c 'sleep 1 &'" false
+check "pipe into bash blocked" 2 "echo 'sleep 1 &' | bash" false
+check "heredoc into sh blocked" 2 "sh <<'EOF'
+nohup x &
+EOF" false
+check "awk system blocked" 2 "awk 'BEGIN{system(\"sleep 1 &\")}'" false
+check "tmux blocked" 2 "tmux new-session -d 'sleep 100 &'" false
+check "quoted nohup blocked" 2 "'nohup' sleep 100" false
+check "split-quoted nohup blocked" 2 "n'o'hup sleep 100" false
+check "quoted shell name blocked" 2 "\"bash\" -c 'sleep 1 &'" false
+check "shell in a variable blocked" 2 "\$SHELL -c 'sleep 1 &'" false
+check "here-string is not a heredoc" 2 "cat <<<EOF
+nohup a &
+EOF" false
+check "unknown runner blocked" 2 "pwsh -c 'sleep 1 &'" false
+check "git -c alias blocked" 2 "git -c alias.x='!sleep 1 &' x" false
+check "sed e blocked" 2 "sed '1e sleep 1 &' f" false
+check "gh pr body heredoc ok" 0 "cat > b.md <<'EOF'
+nohup x &
+EOF
+gh pr edit 1 --body-file b.md && echo done" false
+check "git -c joined blocked" 2 "git -calias.x='!sleep 1 &' x" false
+check "git rebase -x blocked" 2 "git rebase -x 'sleep 1 &' HEAD~1" false
+check "git config alias blocked" 2 "git config alias.x '!sleep 1 &' && git x" false
+check "env var command blocked" 2 "GIT_SSH_COMMAND='sleep 1 &' git ls-remote origin" false
+check "editor var blocked" 2 "EDITOR='sleep 1 &' git commit" false
+check "rg --pre blocked" 2 "rg --pre 'sleep 1 &' foo ." false
+check "gh extension blocked" 2 "gh extension exec foo 'sleep 1 &'" false
+check "path-named cat blocked" 2 "/tmp/x/cat 'nohup x &'" false
+check "git commit message ok" 0 "git commit -m 'run nohup x & check'" false
+check "git fetch upload-pack blocked" 2 "git fetch --upload-pack='sleep 1 &' /tmp/r" false
+check "git push receive-pack blocked" 2 "git push --receive-pack='sleep 1 &' /tmp/r" false
+check "git pull exec blocked" 2 "git pull -r -x 'sleep 1 &'" false
+check "gh passes git options blocked" 2 "gh repo clone o/r -- --upload-pack='sleep 1 &'" false
+check "quoted kill -0 is no watch" 2 "echo 'kill -0 1' ; nohup y &" false
+check "quoted pgrep is no watch" 2 "git commit -m 'pgrep'; nohup y &" false
+check "git push message ok" 0 "git commit -m 'stop nohup & co' && git push -u origin HEAD" false
+check "git option prefix blocked" 2 "git fetch --upload='sleep 1 &' /tmp/r" false
+check "git exec prefix blocked" 2 "git pull --rebase --ex 'sleep 1 &'" false
+check "wait as an argument is no watch" 2 "echo wait; nohup y &" false
+check "pgrep in a comment is no watch" 2 "nohup y & # pgrep" false
+check "kill -0 as an argument is no watch" 2 "echo kill -0 ; setsid y" false
+check "real wait after a detach ok" 0 "a & b & wait" false
+check "kill -0 after a detach ok" 0 "w & p=\$!; sleep 2; kill -0 \$p" false
+check "backslash nohup blocked" 2 "no\\hup sleep 100" false
+check "coproc blocked" 2 "coproc sleep 100" false
+check "wait before the detach is no watch" 2 "wait; nohup y &" false
+check "pgrep before the detach is no watch" 2 "pgrep foo; nohup y &" false
+# A quoted ampersand in a read-only search, or in a heredoc fed to an
+# interpreter's stdin script, is text, not a detach.
+check "grep with a quoted ampersand ok" 0 "grep -c '&gt;' file.txt" false
+check "rg with a quoted ampersand ok" 0 "rg -n 'a & b' src" false
+check "python stdin heredoc with an ampersand ok" 0 "python3 - <<'EOF'
+x = 1 & 2
+EOF" false
+check "python implicit stdin" 0 "python3 <<'EOF'
+print(5 & 3)
+EOF" false
+check "node implicit stdin before another script" 0 "node <<'EOF'
+console.log(5 & 3)
+EOF
+bash t.sh" false
+check "implicit stdin with an unquoted literal body" 0 "python3 <<EOF
+print(5 & 3)
+EOF" false
+check "unquoted stdin still expands shell commands" 2 "python3 <<EOF
+\$(sleep 9 &)
+EOF" false
+check "implicit stdin with a trailing detach" 2 "node <<'EOF' &
+console.log(5 & 3)
+EOF" false
+check "script path keeps the heredoc visible" 2 "python3 run.py <<'EOF'
+sleep 9 &
+EOF" false
+check "script path after the redirection still counts" 2 "python3 <<'EOF' run.py
+sleep 9 &
+EOF" false
+check "shell argument is not an interpreter command" 2 "sh -s python3 <<'EOF'
+sleep 9 &
+EOF" false
+check "python -c with an ampersand still blocked" 2 "python3 -c 'import os' &" false
+check "grep then a bare detach still blocked" 2 "grep -c 'x' f; nohup y &" false
+check "python heredoc then a detach still blocked" 2 "python3 - <<'EOF'
+x = 1
+EOF
+nohup y &" false
+# A quoted-tag heredoc fed to an interpreter's stdin stays text when another
+# command in the call is not data-only (#1763). A heredoc fed to a shell,
+# an unquoted tag, and an interpreter name used as an argument stay code.
+check "python stdin heredoc then a script run ok" 0 "python3 - <<'EOF'
+import re
+print(re.sub(r'a&b', 'x', 'a&b'))
+EOF
+git diff --stat; bash t.sh" false
+check "bash stdin heredoc that backgrounds a sleep, then a script, blocked" 2 "bash - <<'EOF'
+sleep 9 &
+EOF
+bash t.sh" false
+check "python heredoc, a script, then a detach still blocked" 2 "python3 - <<'EOF'
+x = 1 & 2
+EOF
+bash t.sh; nohup y &" false
+check "python heredoc with an unquoted tag next to a script blocked" 2 "python3 - <<EOF
+x = 1 & 2
+EOF
+bash t.sh" false
+check "interpreter name as a shell argument blocked" 2 "sh -s python3 - <<'EOF'
+sleep 9 &
+EOF
+bash t.sh" false
+check "detach on the python heredoc line blocked" 2 "python3 - <<'EOF' &
+x = 1
+EOF
+bash t.sh" false
+# Quoted ampersands in sed, jq, a piped curl, and after a bare assignment are text.
+check "sed with a quoted ampersand ok" 0 "sed -n 's/a&b/x/p' f" false
+check "jq with a quoted ampersand ok" 0 "jq -r \".a & .b\" f.json" false
+check "curl piped to jq with a quoted ampersand ok" 0 "curl -s \"https://e.example.com/?a=1&b=2\" | jq ." false
+check "bare assignment then a quoted ampersand ok" 0 "X=1; echo \"a & b\"" false
+check "sed e flag with an ampersand still blocked" 2 "sed 's/x/sleep 9 \&/e' f" false
+check "assignment prefix to a command still blocked" 2 "EDITOR='x &' git commit" false
+check "bash -c with a quoted detach still blocked" 2 "bash -c \"sleep 9 &\"" false
+check "bare sleep detach still blocked" 2 "sleep 100 &" false
+# Quoted data in unfamiliar commands and substitutions (#1994).
+check "browser query string" 0 'agent-browser open "https://example.com/search?q=a&page=2"' false
+check "query string inside substitution" 0 'x=$(curl -s "https://e.example.com/?a=1&b=2")' false
+check "attached awk separator" 0 "awk -F'&' '{print \$1}' f" false
+check "script argument" 0 'npx tsx s.ts "a & b"' false
+check "redirect and quoted pipeline argument" 0 'cmd 2>&1 | grep "a & b"' false
+check "unknown program with attached option" 0 "my-tool --query='a&b'" false
+check "real detach after a quoted query" 2 'my-tool "a&b" &' false
+check "detach inside substitution" 2 'x=$(my-tool "a&b" &)' false
+check "shell inside substitution" 2 "x=\$(bash -c 'sleep 1 &')" false
+check "node executes a command" 2 "node -e 'require(\"child_process\").exec(\"sleep 1 &\")'" false
+check "npx command string" 2 "npx -c 'sleep 1 &'" false
+check "wrapped shell command" 2 "docker exec box sh -c 'sleep 1 &'" false
+check "literal substitution text" 0 "my-tool '\$(a & b)'" false
+check "shell in a pipeline" 2 "my-tool 'a&b' | sh -c 'sleep 1 &'" false
+# GitHub CLI query parameters and Markdown in issue bodies (#2031).
+check "quoted API query" 0 'gh api "search/issues?q=bug&per_page=1"' false
+check "quoted API query with raw field" 0 'gh api "search/issues?q=bug&per_page=1" --raw-field sort=created' false
+check "issue body with a code span" 0 "gh issue create --body 'Run \`sleep 9 &\` here'" false
+check "issue body with a repo option" 0 'gh issue create --repo owner/repo --body "Run sleep 9 & here"' false
+check "detach after a quoted API query" 2 'gh api "search/issues?q=bug&per_page=1" &' false
+check "backticks run inside double quotes" 2 'gh issue create --body "Run `sleep 9 &` here"' false
+check "unquoted backticks still run" 2 'echo `sleep 9 &`' false
+# A cat heredoc that writes a text file (a PR body) is text, even with code
+# spans in it or a script run next to it (#1831). A body that can run code,
+# a file a later command runs, and a heredoc piped on stay code.
+check "unquoted heredoc to a file with a prose ampersand ok" 0 "cat > body.md <<EOF
+Thanks to Ann & Bob.
+EOF" false
+check "quoted heredoc body with code spans and an ampersand ok" 0 "cat > body.md <<'EOF'
+Ann & Bob fixed \`npm test\` and \$(x).
+EOF
+gh pr create --body-file body.md" false
+check "PR body heredoc then a script run ok" 0 "cat > \"\$TMPDIR/body.md\" <<EOF
+Ann & Bob
+EOF
+heavy-run npm test" false
+check "PR body heredoc then a command substitution ok" 0 "cat <<'EOF' > b.md
+Ann & Bob, see \`x\`.
+EOF
+gh pr create --body-file b.md --head \"\$(git branch --show-current)\"" false
+check "unquoted heredoc with a backtick detach blocked" 2 "cat > body.md <<EOF
+\`sleep 9 &\`
+EOF" false
+check "heredoc to a script that runs blocked" 2 "cat > t.sh <<'EOF'
+sleep 9 &
+EOF
+bash t.sh" false
+check "heredoc to a text file that runs blocked" 2 "cat > n.md <<'EOF'
+sleep 9 &
+EOF
+heavy-run true; bash n.md" false
+check "cat heredoc piped to a shell blocked" 2 "cat <<'EOF' | bash
+sleep 9 &
+EOF
+heavy-run true" false
+check "cat heredoc into a process substitution blocked" 2 "cat > >(sh) <<'EOF'
+sleep 9 &
+EOF
+heavy-run true" false
+check "text file piped to a shell later blocked" 2 "cat > n.md <<'EOF'
+sleep 9 &
+EOF
+heavy-run true; cat n.md | sh" false
+check "PR body heredoc then a real detach blocked" 2 "cat > body.md <<'EOF'
+Ann & Bob
+EOF
+nohup y &" false
+[ "$FAIL" = 0 ] && echo "detached-start-needs-watch: all passed"
+exit $FAIL

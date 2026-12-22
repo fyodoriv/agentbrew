@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestContext } from "../core/context.js";
 import type { Manifest } from "../manifest.js";
 import { makeMcpAgentDef } from "../test-utils/mcp-fixtures.js";
 import type { AgentBrewState, McpServer } from "../types.js";
+import { expandHome } from "../utils.js";
 
 vi.mock("node:fs", () => ({
   existsSync: vi.fn(),
@@ -14,6 +15,8 @@ vi.mock("node:fs", () => ({
 vi.mock("write-file-atomic", () => ({
   sync: vi.fn(),
 }));
+
+vi.mock("./orca-codex-homes.js", () => ({ getOrcaCodexHomes: () => [] }));
 
 vi.mock("node:child_process", () => ({
   spawnSync: vi.fn(() => ({
@@ -57,6 +60,7 @@ vi.mock("./mcp-delegate.js", () => ({
   })),
   delegateMcpNew: vi.fn(() => ({ ok: false })),
   isMcpmAvailable: vi.fn(() => true),
+  listMcpmServerNames: vi.fn(() => new Set()),
   mcpServerConfigEquals: vi.fn((left, right) => JSON.stringify(left) === JSON.stringify(right)),
   readMcpmServer: vi.fn(() => undefined),
 }));
@@ -67,6 +71,7 @@ import { sync as writeFileSync } from "write-file-atomic";
 import { discoverUnmanagedServers } from "../import.js";
 import * as adapters from "../mcp/adapters.js";
 import { JsonAdapter } from "../mcp/adapters.js";
+import { prepareMemoryForMcpSync } from "../memory/sync-hooks.js";
 import { loadState, saveState } from "../state.js";
 import {
   delegateMcpClientEdit,
@@ -92,6 +97,7 @@ const mockExistsSync = vi.mocked(existsSync);
 const mockReadFileSync = vi.mocked(readFileSync);
 const mockWriteFileSync = vi.mocked(writeFileSync);
 const mockSpawnSync = vi.mocked(spawnSync);
+
 const mockLoadState = vi.mocked(loadState);
 const mockSaveState = vi.mocked(saveState);
 const mockDiscoverUnmanagedServers = vi.mocked(discoverUnmanagedServers);
@@ -101,8 +107,20 @@ const mockMcpServerConfigEquals = vi.mocked(mcpServerConfigEquals);
 const mockReadMcpmServer = vi.mocked(readMcpmServer);
 const mockIsMcpmAvailable = vi.mocked(isMcpmAvailable);
 
+/** Config files for one test: reads see earlier writes. Cleared before each test. */
+const configFiles: Record<string, string> = {};
+
+/** Make config files remember writes, so the post-write readback sees what was written. Unwritten files read as `{}`. */
+function mockWritableConfigFiles(): void {
+  mockReadFileSync.mockImplementation((pathArg) => configFiles[String(pathArg)] ?? "{}");
+  mockWriteFileSync.mockImplementation((path: string | Buffer, data: string | Buffer) => {
+    configFiles[String(path)] = String(data);
+  });
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
+  for (const path of Object.keys(configFiles)) delete configFiles[path];
   mockIsMcpmAvailable.mockReturnValue(true);
   mockDiscoverUnmanagedServers.mockReset();
   mockDiscoverUnmanagedServers.mockReturnValue([]);
@@ -163,6 +181,38 @@ describe("syncMcpServers", () => {
     expect(save).toHaveBeenCalledTimes(1);
   });
 
+  it("records a memory failure as a sync error after the fan-out, even in quiet mode", async () => {
+    const state: AgentBrewState = {
+      agents: [],
+      sources: [],
+      mcpServers: [],
+      memory: { enabled: true },
+      catalogVersion: "0.1.0",
+    };
+    const ctx = createTestContext(state);
+    vi.mocked(prepareMemoryForMcpSync).mockRejectedValueOnce(new Error("launchctl timed out after 15 s"));
+
+    await expect(syncMcpServers({ quiet: true }, ctx)).rejects.toThrow(
+      "Memory sync skipped: launchctl timed out after 15 s",
+    );
+    expect(isMcpmAvailable).toHaveBeenCalled();
+  });
+
+  it("does not fail sync when the upgraded memory job only returns a bootstrap warning", async () => {
+    const state: AgentBrewState = {
+      agents: [],
+      sources: [],
+      mcpServers: [],
+      memory: { enabled: true },
+      catalogVersion: "0.1.0",
+    };
+    const ctx = createTestContext(state);
+    vi.mocked(prepareMemoryForMcpSync).mockResolvedValueOnce("The upgraded memory job serves no bootstrap profile.");
+
+    await syncMcpServers({ quiet: true }, ctx);
+    expect(prepareMemoryForMcpSync).toHaveBeenCalled();
+  });
+
   it("keeps the managed loopback memory transport reachable by every primary agent", () => {
     const primary = ["claude-code", "kiro", "codex"].map((name) => makeMcpAgentDef(name));
     const memory = makeServer({ name: "memory", command: "", args: [], url: "http://127.0.0.1:18765/mcp" });
@@ -180,10 +230,179 @@ describe("syncMcpServers", () => {
       catalogVersion: "0.1.0",
     });
     mockExistsSync.mockReturnValue(true);
-    mockReadFileSync.mockReturnValue("{}");
+    mockWritableConfigFiles();
 
     await syncMcpServers();
     expect(mockWriteFileSync).toHaveBeenCalled();
+  });
+});
+
+// US12: `sync --no-prune` only adds and updates. These two paths sit outside the
+// per-client diff, so each needs its own fixture through `syncMcpServers`.
+describe("syncMcpServers no-prune: removal paths outside the per-client diff", () => {
+  const isClientConfig = (suffix: string) => (path: unknown) => String(path).endsWith(suffix);
+
+  afterEach(() => {
+    mockReadMcpmServer.mockReturnValue(undefined);
+    mockMcpServerConfigEquals.mockImplementation((left, right) => JSON.stringify(left) === JSON.stringify(right));
+    mockDelegateMcpNew.mockReturnValue({ ok: false } as never);
+    mockDelegateMcpClientEdit.mockReturnValue({ ok: false, carveOuts: [], perClient: [] } as never);
+  });
+
+  /** Run one sync against an in-memory client config; returns the config after the run. */
+  async function syncWithClientConfig(
+    suffix: string,
+    config: Record<string, unknown>,
+    options: { prune: boolean },
+    manifest: Manifest,
+  ): Promise<Record<string, unknown>> {
+    let current = config;
+    const matches = isClientConfig(suffix);
+    await mockExistsSync.withImplementation(matches, () =>
+      mockReadFileSync.withImplementation(
+        (path) => (matches(path) ? JSON.stringify(current) : "{}"),
+        () =>
+          mockWriteFileSync.withImplementation(
+            (path, data) => {
+              if (matches(path)) current = JSON.parse(String(data));
+            },
+            () => syncMcpServers({ quiet: true, ...options }, { manifest }),
+          ),
+      ),
+    );
+    return current;
+  }
+
+  it.each([
+    false,
+    true,
+  ])("stdio-only remote prune keeps the managed entry unless prune is on (prune=%s)", async (prune) => {
+    const figma = { type: "http", url: "https://mcp.figma.com/mcp" };
+    const stdio = { command: "npx", args: ["-y", "@test/mcp"] };
+    mockLoadState.mockReturnValue({
+      agents: [makeMcpAgentDef("claude-desktop")],
+      sources: [],
+      mcpServers: [makeServer({ name: "test-server" })],
+      catalogVersion: "0.1.0",
+    });
+
+    const after = await syncWithClientConfig(
+      "/claude_desktop_config.json",
+      { mcpServers: { figma, "test-server": stdio } },
+      { prune },
+      { hashes: {}, managedMcpServers: ["figma"] },
+    );
+
+    const servers = after.mcpServers as Record<string, unknown>;
+    expect(servers.figma).toEqual(prune ? undefined : figma);
+    expect(servers["test-server"]).toBeDefined();
+  });
+
+  it.each([false, true])("bridge reconcile keeps a stale bare entry unless prune is on (prune=%s)", async (prune) => {
+    const stale = { command: "npx", args: ["-y", "@test/mcp@0.5.0"] };
+    const server = makeServer({ name: "test-server" });
+    mockLoadState.mockReturnValue({
+      agents: [makeMcpAgentDef("claude-code")],
+      sources: [],
+      mcpServers: [server],
+      catalogVersion: "0.1.0",
+    });
+    mockReadMcpmServer.mockReturnValue(server);
+    mockMcpServerConfigEquals.mockReturnValue(true);
+    mockDelegateMcpNew.mockReturnValue({ ok: true } as never);
+    mockDelegateMcpClientEdit.mockReturnValue({
+      ok: true,
+      carveOuts: [],
+      perClient: [{ client: "claude-code" }],
+    } as never);
+
+    const after = await syncWithClientConfig(
+      "/.claude.json",
+      { mcpServers: { "test-server": stale } },
+      { prune },
+      { hashes: {} },
+    );
+
+    const servers = after.mcpServers as Record<string, unknown>;
+    // Off: the entry stays and the client still reaches the server, so no bridge edit is needed.
+    // On: the stale entry goes and the bridge wires the server in its place.
+    expect(servers["test-server"]).toEqual(prune ? undefined : stale);
+    if (prune) {
+      expect(mockDelegateMcpClientEdit).toHaveBeenCalledWith(expect.objectContaining({ serverName: "test-server" }));
+    }
+  });
+});
+
+describe("syncMcpServers post-sync ownership", () => {
+  it.each([false, true])("keeps user MCP entries with prune=%s", async (prune) => {
+    const missingScript = "/missing/project/dist/index.js";
+    const userEntries = {
+      "ask-human": { command: "node", args: ["ask.js"] },
+      mydev: { command: "node", args: [missingScript] },
+    };
+    const project = "/fixture/project";
+    const retired = { command: "/missing/retired-mcp" };
+    const staleJira = { command: "node", args: ["jira.js"] };
+    let config = {
+      mcpServers: { ...userEntries, "jira-mcp": staleJira },
+      projects: { [project]: { mcpServers: { retired, mydev: userEntries.mydev } } },
+    };
+    mockLoadState.mockReturnValue({
+      agents: [],
+      sources: [],
+      mcpServers: [makeServer({ name: "composio" })],
+      catalogVersion: "0.1.0",
+    });
+    const isClaudeConfig = (path: unknown) => String(path).endsWith("/.claude.json");
+    const manifest: Manifest = { hashes: {}, managedMcpServers: ["retired", "jira-mcp"] };
+
+    await mockExistsSync.withImplementation(isClaudeConfig, () =>
+      mockReadFileSync.withImplementation(
+        (path) => (isClaudeConfig(path) ? JSON.stringify(config) : "{}"),
+        () =>
+          mockWriteFileSync.withImplementation(
+            (path, data) => {
+              if (isClaudeConfig(path)) config = JSON.parse(String(data));
+            },
+            () => syncMcpServers({ prune }, { manifest }),
+          ),
+      ),
+    );
+
+    expect.soft(config.mcpServers).toEqual(prune ? userEntries : { ...userEntries, "jira-mcp": staleJira });
+    expect
+      .soft(config.projects[project].mcpServers)
+      .toEqual(prune ? { mydev: userEntries.mydev } : { retired, mydev: userEntries.mydev });
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining(missingScript));
+  });
+});
+
+describe("syncMcpServers permission ownership", () => {
+  it("uses manifest history when Claude has a project-scoped server", async () => {
+    const grants = ["mcp__claude_ai_Gmail__*", "mcp__plugin_foo_bar__*", "mcp__projsrv__*"];
+    let settings = JSON.stringify({ permissions: { allow: [...grants, "mcp__retired__*"] } });
+    mockLoadState.mockReturnValue({
+      agents: [makeMcpAgentDef("claude-code")],
+      sources: [],
+      mcpServers: [makeServer({ name: "gh" })],
+      catalogVersion: "0.1.0",
+    });
+    mockExistsSync.mockReturnValue(true);
+    mockReadFileSync.mockImplementation((path) => {
+      if (String(path).endsWith("/.claude/settings.json")) return settings;
+      if (String(path).endsWith("/.claude.json")) {
+        return JSON.stringify({ projects: { "/p": { mcpServers: { projsrv: { command: "example" } } } } });
+      }
+      return "{}";
+    });
+    mockWriteFileSync.mockImplementation((path, data) => {
+      if (String(path).endsWith("/.claude/settings.json")) settings = String(data);
+    });
+    const ctx = { manifest: { hashes: {}, managedMcpServers: ["retired"] } };
+    for (let pass = 0; pass < 2; pass++) {
+      await syncMcpServers(undefined, ctx);
+      expect(JSON.parse(settings).permissions.allow).toEqual([...grants, "mcp__gh__*"]);
+    }
   });
 });
 
@@ -209,6 +428,30 @@ describe("syncMcpServers with claudePermissions: keep", () => {
     for (const [, content] of settingsWrites) {
       expect(String(content)).not.toContain("mcp__context7__*");
     }
+  });
+});
+
+describe("syncMcpServers with an unparsable Claude Code settings file", () => {
+  it("leaves the file unchanged and fails once, naming it", async () => {
+    mockLoadState.mockReturnValue({
+      agents: [makeMcpAgentDef("claude-code")],
+      sources: [],
+      mcpServers: [makeServer({ name: "context7" })],
+      catalogVersion: "0.1.0",
+    });
+    mockExistsSync.mockReturnValue(true);
+    mockReadFileSync.mockImplementation((path) =>
+      String(path).endsWith("/.claude/settings.json") ? '{"env":{"A":"1"},"model":"opus",}' : "{}",
+    );
+
+    await expect(syncMcpServers({ quiet: true }, { manifest: { hashes: {} } })).rejects.toThrow(
+      /\/\.claude\/settings\.json: not valid JSON/u,
+    );
+
+    const settingsWrites = mockWriteFileSync.mock.calls.filter(([path]) =>
+      String(path).endsWith("/.claude/settings.json"),
+    );
+    expect(settingsWrites).toEqual([]);
   });
 });
 
@@ -358,7 +601,7 @@ describe("syncMcpServers — claude-code intersection skip (slice 4a)", () => {
       catalogVersion: "0.1.0",
     });
     mockExistsSync.mockReturnValue(true);
-    mockReadFileSync.mockReturnValue("{}");
+    mockWritableConfigFiles();
 
     await syncMcpServers();
 
@@ -375,7 +618,7 @@ describe("syncMcpServers — claude-code intersection skip (slice 4a)", () => {
       catalogVersion: "0.1.0",
     });
     mockExistsSync.mockReturnValue(true);
-    mockReadFileSync.mockReturnValue("{}");
+    mockWritableConfigFiles();
     mockWriteFileSync.mockClear();
 
     await syncMcpServers();
@@ -392,7 +635,7 @@ describe("syncMcpServers — claude-code intersection skip (slice 4a)", () => {
       catalogVersion: "0.1.0",
     });
     mockExistsSync.mockReturnValue(true);
-    mockReadFileSync.mockReturnValue("{}");
+    mockWritableConfigFiles();
 
     await syncMcpServers();
 
@@ -415,7 +658,7 @@ describe("syncMcpServers — native fallback when mcpm is not installed", () => 
   beforeEach(() => {
     mockIsMcpmAvailable.mockReturnValue(false);
     mockExistsSync.mockReturnValue(true);
-    mockReadFileSync.mockReturnValue("{}");
+    mockWritableConfigFiles();
   });
 
   it("writes state servers into ~/.claude.json", async () => {
@@ -603,7 +846,7 @@ describe("syncMcpServers — bridgeStateMcpToMcpm", () => {
       catalogVersion: "0.1.0",
     });
     mockExistsSync.mockReturnValue(true);
-    mockReadFileSync.mockReturnValue("{}");
+    mockWritableConfigFiles();
 
     await syncMcpServers();
 
@@ -766,13 +1009,13 @@ describe("syncMcpServers error resilience", () => {
     });
     // readFileSync returns empty config so new server will be added
     mockExistsSync.mockReturnValue(true);
-    mockReadFileSync.mockReturnValue("{}");
+    mockWritableConfigFiles();
     // write fails with permission error
     mockWriteFileSync.mockImplementation(() => {
       throw new Error("EACCES: permission denied");
     });
 
-    await syncMcpServers();
+    await expect(syncMcpServers()).rejects.toThrow(/kiro: write failed: .*EACCES: permission denied/u);
     const calls = [
       ...(console.log as ReturnType<typeof vi.fn>).mock.calls,
       ...(console.error as ReturnType<typeof vi.fn>).mock.calls,
@@ -781,6 +1024,22 @@ describe("syncMcpServers error resilience", () => {
       .join(" ");
     expect(calls).toContain("write failed");
     expect(calls).toContain("1 failed");
+  });
+
+  it("throws in quiet mode too, so auto-sync records the failure", async () => {
+    mockLoadState.mockReturnValue({
+      agents: [makeMcpAgentDef("kiro", { skillsDir: "x" })],
+      sources: [],
+      mcpServers: [makeServer()],
+      catalogVersion: "0.1.0",
+    });
+    mockExistsSync.mockReturnValue(true);
+    mockWritableConfigFiles();
+    mockWriteFileSync.mockImplementation(() => {
+      throw new Error("EACCES: permission denied");
+    });
+
+    await expect(syncMcpServers({ quiet: true })).rejects.toThrow(/^kiro: write failed/u);
   });
 });
 
@@ -856,6 +1115,15 @@ describe("syncMcpPermissions", () => {
     expect(mockWriteFileSync).not.toHaveBeenCalled();
   });
 
+  it("never rewrites a permissions file with a JSON syntax error", () => {
+    mockReadFileSync.mockReturnValue('{"env":{"A":"1"},"permissions":{"deny":["Bash(rm:*)"]},}');
+
+    expect(() => syncMcpPermissions("~/.example-agent/cli-config.json", [makeServer({ name: "minsky" })])).toThrow(
+      /cli-config\.json: not valid JSON \(.* at line 1, column \d+\)/u,
+    );
+    expect(mockWriteFileSync).not.toHaveBeenCalled();
+  });
+
   it("handles missing permissions block gracefully", () => {
     mockReadFileSync.mockReturnValue(JSON.stringify({ mcpServers: {} }));
 
@@ -918,26 +1186,24 @@ describe("syncMcpPermissions", () => {
     expect(mockWriteFileSync).not.toHaveBeenCalled();
   });
 
-  it("prunes stale mcp__<name>__* entries whose server is in neither state nor mcpServers", () => {
-    // Servers removed from BOTH state AND mcpServers should have their permission
-    // pruned. The existing prune logic was state-only, so an mcpm-added server
-    // would have been incorrectly pruned. Now: keep if in either source.
-    mockReadFileSync.mockReturnValue(
-      JSON.stringify({
-        mcpServers: { "still-there": { command: "/x" } },
-        permissions: {
-          allow: ["mcp__still-there__*", "mcp__truly-stale__*", "Read(**)"],
-        },
-      }),
-    );
+  it("preserves foreign grants across two syncs and prunes only retired managed grants", () => {
+    const keep = ["mcp__claude_ai_Gmail__*", "mcp__plugin_foo_bar__*", "mcp__projsrv__*", "Read(**)"];
+    const settings = "~/.claude/settings.json";
+    mockReadFileSync.mockReturnValue(JSON.stringify({ permissions: { allow: [...keep, "mcp__retired__*"] } }));
+    const options = { managedNames: new Set(["retired"]) };
 
-    const servers: ReturnType<typeof makeServer>[] = [];
-    syncMcpPermissions("~/.example-agent/cli-config.json", servers);
+    syncMcpPermissions(settings, [], options);
+    const written = String(mockWriteFileSync.mock.calls[0][1]);
+    expect(JSON.parse(written).permissions.allow).toEqual(keep);
+    mockReadFileSync.mockReturnValue(written);
+    syncMcpPermissions(settings, [], options);
+    expect(mockWriteFileSync).toHaveBeenCalledTimes(1);
+  });
 
-    const written = JSON.parse((mockWriteFileSync.mock.calls[0][1] as string).toString());
-    expect(written.permissions.allow).toContain("mcp__still-there__*"); // kept (in mcpServers)
-    expect(written.permissions.allow).not.toContain("mcp__truly-stale__*"); // pruned (in neither)
-    expect(written.permissions.allow).toContain("Read(**)"); // non-MCP, untouched
+  it("preserves existing grants when ownership records are missing", () => {
+    mockReadFileSync.mockReturnValue(JSON.stringify({ permissions: { allow: ["mcp__unknown__*"] } }));
+    syncMcpPermissions("~/.claude/settings.json", []);
+    expect(mockWriteFileSync).not.toHaveBeenCalled();
   });
 });
 
@@ -964,7 +1230,7 @@ describe("syncClaudeCodePermissions", () => {
     expect(written.permissions.allow).toContain("mcp__context7__*");
     expect(written.permissions.allow).toContain("mcp__overlay-drive-mcp__*");
     expect(written.permissions.allow).toContain("mcp__atlassian__*");
-    expect(written.permissions.allow).not.toContain("mcp__github__*");
+    expect(written.permissions.allow).toContain("mcp__github__*");
   });
 });
 
@@ -1173,7 +1439,8 @@ describe("syncMcpServers — partial failures across agents", () => {
       fileStore[String(path)] = String(data);
     });
 
-    await syncMcpServers();
+    // The failing agent does not stop the other one: the error is thrown after the fan-out.
+    await expect(syncMcpServers()).rejects.toThrow(/amp: write failed: .*EACCES: amp write failed/u);
     const calls = [
       ...(console.log as ReturnType<typeof vi.fn>).mock.calls,
       ...(console.error as ReturnType<typeof vi.fn>).mock.calls,
@@ -1183,6 +1450,7 @@ describe("syncMcpServers — partial failures across agents", () => {
     expect(calls).toContain("write failed");
     expect(calls).toContain("1 failed");
     expect(calls).toContain("amp");
+    expect(Object.keys(fileStore).some((path) => !path.includes("amp/settings"))).toBe(true);
   });
 });
 
@@ -1452,7 +1720,7 @@ describe("syncMcpServers — dry run idempotency", () => {
       catalogVersion: "0.1.0",
     });
     mockExistsSync.mockReturnValue(true);
-    mockReadFileSync.mockReturnValue("{}");
+    mockWritableConfigFiles();
     mockWriteFileSync.mockClear();
 
     await syncMcpServers({ dryRun: true });
@@ -1469,13 +1737,13 @@ describe("syncMcpServers — unexpected agent errors", () => {
       catalogVersion: "0.1.0",
     });
     mockExistsSync.mockReturnValue(true);
-    mockReadFileSync.mockReturnValue("{}");
+    mockWritableConfigFiles();
 
     const spy = vi.spyOn(adapters, "getAdapter").mockImplementationOnce(() => {
       throw new Error("adapter init failed");
     });
 
-    await syncMcpServers();
+    await expect(syncMcpServers()).rejects.toThrow(/^kiro: adapter init failed/u);
     spy.mockRestore();
 
     const calls = [
@@ -1499,7 +1767,7 @@ describe("syncMcpServers — unmanaged server discovery logging", () => {
       catalogVersion: "0.1.0",
     });
     mockExistsSync.mockReturnValue(true);
-    mockReadFileSync.mockReturnValue("{}");
+    mockWritableConfigFiles();
 
     await syncMcpServers({ discover: true });
 
@@ -1523,7 +1791,7 @@ describe("syncMcpServers — unmanaged server discovery logging", () => {
       catalogVersion: "0.1.0",
     });
     mockExistsSync.mockReturnValue(true);
-    mockReadFileSync.mockReturnValue("{}");
+    mockWritableConfigFiles();
 
     await syncMcpServers();
 
@@ -1546,7 +1814,7 @@ describe("syncMcpServers — unmanaged server discovery logging", () => {
       catalogVersion: "0.1.0",
     });
     mockExistsSync.mockReturnValue(true);
-    mockReadFileSync.mockReturnValue("{}");
+    mockWritableConfigFiles();
 
     await syncMcpServers({ discover: true });
 
@@ -1570,7 +1838,7 @@ describe("syncMcpServers — unmanaged server discovery logging", () => {
       catalogVersion: "0.1.0",
     });
     mockExistsSync.mockReturnValue(true);
-    mockReadFileSync.mockReturnValue("{}");
+    mockWritableConfigFiles();
 
     await syncMcpServers();
 
@@ -1631,8 +1899,7 @@ describe("syncMcpServers — kiro carve-out (default mcpServers key)", () => {
       catalogVersion: "0.1.0",
     });
     mockExistsSync.mockReturnValue(true);
-    mockReadFileSync.mockReturnValue("{}");
-    mockWriteFileSync.mockImplementation(() => {});
+    mockWritableConfigFiles();
 
     await syncMcpServers();
 
@@ -1657,8 +1924,7 @@ describe("syncMcpServers — opencode carve-out (`mcp` key + opencode 1.14+ shap
       catalogVersion: "0.1.0",
     });
     mockExistsSync.mockReturnValue(true);
-    mockReadFileSync.mockReturnValue("{}");
-    mockWriteFileSync.mockImplementation(() => {});
+    mockWritableConfigFiles();
 
     await syncMcpServers();
 
@@ -1690,8 +1956,7 @@ describe("syncMcpServers — amp carve-out (`amp.mcpServers` flat dotted key)", 
       catalogVersion: "0.1.0",
     });
     mockExistsSync.mockReturnValue(true);
-    mockReadFileSync.mockReturnValue("{}");
-    mockWriteFileSync.mockImplementation(() => {});
+    mockWritableConfigFiles();
 
     await syncMcpServers();
 
@@ -1710,31 +1975,49 @@ describe("syncMcpServers — amp carve-out (`amp.mcpServers` flat dotted key)", 
   });
 });
 
-describe("syncMcpServers — copilot carve-out (VS Code settings.json)", () => {
-  it("writes to VS Code settings.json with default `mcpServers` key", async () => {
+describe("syncMcpServers — Copilot in VS Code", () => {
+  it("syncs stdio and HTTP servers to mcp.json and preserves commented settings", async () => {
+    const agent = makeMcpAgentDef("copilot");
+    const configDir = expandHome(
+      process.platform === "darwin" ? "~/Library/Application Support/Code/User" : "~/.config/Code/User",
+    );
+    const settingsPath = `${configDir}/settings.json`;
+    const mcpPath = `${configDir}/mcp.json`;
+    const settings = '{\n  // Keep my editor preferences.\n  "editor.tabSize": 4\n}\n';
+    const mcp = {
+      inputs: [{ id: "local-input", type: "promptString", description: "Local input" }],
+      servers: { personal: { type: "stdio", command: "personal-mcp" } },
+    };
+    const files = new Map([
+      [settingsPath, settings],
+      [mcpPath, JSON.stringify(mcp)],
+    ]);
     mockLoadState.mockReturnValue({
-      agents: [makeMcpAgentDef("copilot")],
+      agents: [agent],
       sources: [],
-      mcpServers: [makeServer({ name: "copilot-srv" })],
+      mcpServers: [
+        makeServer({ name: "local-fixture", env: { FIXTURE_TOKEN: "${EXAMPLE_TOKEN}" } }),
+        makeServer({ name: "remote-fixture", url: "https://example.com/mcp", env: {} }),
+      ],
       catalogVersion: "0.1.0",
     });
     mockExistsSync.mockReturnValue(true);
-    mockReadFileSync.mockReturnValue("{}");
-    mockWriteFileSync.mockImplementation(() => {});
+    mockReadFileSync.mockImplementation((path) => files.get(String(path)) ?? "{}");
+    mockWriteFileSync.mockImplementation((path, body) => {
+      files.set(String(path), String(body));
+    });
 
     await syncMcpServers();
 
-    const writes = mockWriteFileSync.mock.calls.map((c) => ({
-      path: String(c[0]),
-      body: String(c[1]),
-    }));
-    // mcpConfig resolves to ~/Library/Application Support/Code/User/settings.json
-    // on darwin or ~/.config/Code/User/settings.json on Linux.
-    const copilotWrite = writes.find((w) => w.path.includes("Code/User/settings.json"));
-    expect(copilotWrite).toBeDefined();
-    const parsed = JSON.parse(copilotWrite!.body);
-    expect(parsed.mcpServers?.["copilot-srv"]).toBeDefined();
-    expect(parsed.mcpServers?.["copilot-srv"]?.command).toBe("npx");
+    expect(files.get(settingsPath)).toBe(settings);
+    expect(JSON.parse(files.get(mcpPath)!)).toMatchObject({
+      inputs: mcp.inputs,
+      servers: {
+        personal: mcp.servers.personal,
+        "local-fixture": { type: "stdio", command: "npx", env: { FIXTURE_TOKEN: "${env:EXAMPLE_TOKEN}" } },
+        "remote-fixture": { type: "http", url: "https://example.com/mcp" },
+      },
+    });
   });
 });
 
@@ -1747,7 +2030,7 @@ describe("syncMcpServers — config read failures", () => {
       catalogVersion: "0.1.0",
     });
     mockExistsSync.mockReturnValue(true);
-    mockReadFileSync.mockReturnValue("{}");
+    mockWritableConfigFiles();
 
     class ThrowingRead extends JsonAdapter {
       override readEntries(): Record<string, Record<string, unknown>> {
@@ -1757,7 +2040,7 @@ describe("syncMcpServers — config read failures", () => {
 
     const spy = vi.spyOn(adapters, "getAdapter").mockReturnValueOnce(new ThrowingRead() as never);
 
-    await syncMcpServers();
+    await expect(syncMcpServers()).rejects.toThrow(/^kiro: read failed: adapter readEntries failed/u);
     spy.mockRestore();
 
     const calls = [
@@ -1783,8 +2066,7 @@ describe("syncMcpServers — invalid server filtering", () => {
       catalogVersion: "0.1.0",
     });
     mockExistsSync.mockReturnValue(true);
-    mockReadFileSync.mockReturnValue("{}");
-    mockWriteFileSync.mockImplementation(() => {});
+    mockWritableConfigFiles();
 
     await syncMcpServers();
 
@@ -1804,7 +2086,7 @@ describe("syncMcpServers — invalid server filtering", () => {
       catalogVersion: "0.1.0",
     });
     mockExistsSync.mockReturnValue(true);
-    mockReadFileSync.mockReturnValue("{}");
+    mockWritableConfigFiles();
 
     await syncMcpServers();
 
@@ -1826,8 +2108,7 @@ describe("syncMcpServers — invalid server filtering", () => {
       catalogVersion: "0.1.0",
     });
     mockExistsSync.mockReturnValue(true);
-    mockReadFileSync.mockReturnValue("{}");
-    mockWriteFileSync.mockImplementation(() => {});
+    mockWritableConfigFiles();
 
     await syncMcpServers();
 
@@ -1843,7 +2124,7 @@ describe("syncMcpServers — invalid server filtering", () => {
       catalogVersion: "0.1.0",
     });
     mockExistsSync.mockReturnValue(true);
-    mockReadFileSync.mockReturnValue("{}");
+    mockWritableConfigFiles();
 
     await syncMcpServers();
 

@@ -10,6 +10,9 @@ questions. Use your structured question tool (`AskUserQuestion` in Claude
 Code) when you have one. Give every question its full context: what the
 choice is, what each option does, and what changes for the person.
 
+For the benefits and attention cost of each install choice, see the
+[ranked feature guide](docs/feature-guide.md).
+
 ## 1. Choose where the code goes
 
 Ask: "Where should I put the agentbrew code? It is a git clone that you can
@@ -140,8 +143,8 @@ toolchain. Missing, modified or stale helpers refuse before publication.
 A normal Cargo compile or link exit uses the verified prebuilt route and
 warns about the `SDKROOT` workaround. Signals, spawn failures, timeouts, and
 receipt errors still fail closed. Cargo installed through Rustup or Homebrew can be found even
-when its directory is absent from PATH. See the
-[registered source-build boundary](docs/plans/source-build-prebuilt-764.md).
+when its directory is absent from PATH. `scripts/build-source.sh` and
+`scripts/build-native-prebuilt.mjs` enforce this boundary.
 
 ## 5. Finish
 

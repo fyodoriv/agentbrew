@@ -6,7 +6,7 @@
  * Repos, keys, and HOME are scratch. Git reads an empty global config file.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import yaml from "js-yaml";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -38,7 +38,7 @@ import { defaultState, saveState } from "../state.js";
 import { fixtureGit, fixtureKey, type PluginFixture, pluginFixture } from "../test-utils/plugin-fixture.js";
 import { marketplaceDir } from "./claude-native.js";
 import { registerPluginCommands } from "./cli-plugin.js";
-import { lifecycleObservation } from "./lifecycle-observation.js";
+import { completeMarketplaceWorkerOutput, marketplaceObservation } from "./lifecycle-observation-output.js";
 import { revokeSigner, trustSigner } from "./signers.js";
 import { addPlugin, applyAdd, planAdd, pluginDir, pluginsRoot } from "./store.js";
 
@@ -187,22 +187,6 @@ describe("planAdd and applyAdd", () => {
   });
 });
 
-function marketplaceObservation() {
-  const enabled = process.env.PLUGIN_LIFECYCLE_FIXTURE_OUTPUT === "1";
-  return lifecycleObservation(
-    "marketplace-copy",
-    (record) => {
-      if (!enabled) return;
-      const line = `lifecycle-stage ${record}\n`;
-      if (writeSync(2, line) !== Buffer.byteLength(line)) throw new Error("Incomplete lifecycle stage record");
-    },
-    undefined,
-    () => {
-      if (enabled) writeSync(1, "lifecycle-stage-recorder-failed\n");
-    },
-  );
-}
-
 it("plugin lifecycle observation output", async () => {
   const observe = marketplaceObservation();
   await expect(observe("add", () => true)).resolves.toBe(true);
@@ -217,6 +201,8 @@ it("plugin lifecycle observation output", async () => {
 });
 
 describe("plugin commands re-emit the Claude Code plugin copy (#447)", () => {
+  afterEach(completeMarketplaceWorkerOutput);
+
   const run = async (...args: string[]) => {
     const program = new Command().exitOverride();
     registerPluginCommands(program);
@@ -225,6 +211,31 @@ describe("plugin commands re-emit the Claude Code plugin copy (#447)", () => {
   const copy = () => join(marketplaceDir(), "plugins", "acme");
   const hook = JSON.stringify({
     hooks: { SessionStart: [{ hooks: [{ type: "command", command: "echo acme-v2-hook" }] }] },
+  });
+
+  it.each([
+    "add",
+    "update",
+    "rollback",
+    "remove",
+  ])("refuses %s before a pin change while a publisher owns the output", async (operation) => {
+    f.release("v2.0.0", { "README.md": "changed\n" });
+    if (operation !== "add") await add("--yes");
+    if (operation === "rollback") await run("update", "acme", "v2.0.0", "--yes");
+    const prior = readLock();
+    const owner = join(home, ".agentbrew-native-publication.lock");
+    writeFileSync(owner, "held", { mode: 0o600 });
+    try {
+      if (operation === "add") await add("--yes");
+      else if (operation === "update") await run(operation, "acme", "v2.0.0", "--yes");
+      else await run(operation, "acme");
+      expect(process.exitCode).toBe(1);
+      expect(readLock()).toEqual(prior);
+      expect(readFileSync(owner, "utf8")).toBe("held");
+      expect(staging()).toEqual([]);
+    } finally {
+      rmSync(owner, { force: true });
+    }
   });
 
   it("add, update, rollback, and remove keep the marketplace copy current", async () => {
@@ -291,6 +302,88 @@ describe("plugin update guidance", () => {
 });
 
 describe("plugin update duplicate skill source", () => {
+  it("does not warn when the actual winning skill copy is identical", async () => {
+    f = pluginFixture({ ...MANIFEST, contributes: { skills: "skills/" } }, KEY);
+    const text = "---\nname: greet\ndescription: greet\n---\nupdated body\n";
+    f.release("v1.0.0", { "skills/greet/SKILL.md": text.replace("updated", "prior") });
+    addPlugin(`${f.dir}@v1.0.0`, { yes: true, signer: KEY.pub });
+    const first = join(home, "first-skills");
+    const second = join(home, "second-skills");
+    for (const path of [first, second]) mkdirSync(join(path, "greet"), { recursive: true });
+    writeFileSync(join(first, "greet/SKILL.md"), text);
+    writeFileSync(join(second, "greet/SKILL.md"), text.replace("updated", "different"));
+    saveState({
+      ...defaultState(),
+      sources: [first, second].map((url) => ({
+        availableItems: [],
+        addedAt: "2026-11-01T00:00:00Z",
+        type: "local",
+        url,
+        skillsInstalled: ["greet"],
+      })),
+    });
+    f.release("v2.0.0", { "skills/greet/SKILL.md": text });
+    const warnings = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const program = new Command().exitOverride();
+      registerPluginCommands(program);
+      await program.parseAsync(["node", "agentbrew", "plugin", "update", "acme", "v2.0.0", "--yes"]);
+
+      expect(readLock().plugins?.[0]?.ref).toBe("v2.0.0");
+      expect(warnings.mock.calls.flat().join("\n")).not.toContain("higher-priority source");
+    } finally {
+      warnings.mockRestore();
+    }
+  });
+
+  it("summarizes two differing winning skill trees without changing their files", async () => {
+    f = pluginFixture({ ...MANIFEST, contributes: { skills: "skills/" } }, KEY);
+    const greet = "---\nname: greet\ndescription: greet\n---\nupdated body\n";
+    const review = "---\nname: review\ndescription: review\n---\nunchanged body\n";
+    f.release("v1.0.0", { "skills/greet/SKILL.md": greet.replace("updated", "prior") });
+    addPlugin(`${f.dir}@v1.0.0`, { yes: true, signer: KEY.pub });
+    const legacy = join(home, "summary-skills");
+    mkdirSync(join(legacy, "greet"), { recursive: true });
+    mkdirSync(join(legacy, "review"), { recursive: true });
+    const original = greet.replace("updated", "legacy");
+    writeFileSync(join(legacy, "greet/SKILL.md"), original);
+    writeFileSync(join(legacy, "review/SKILL.md"), review);
+    writeFileSync(join(legacy, "review/reference.md"), "legacy reference\n");
+    saveState({
+      ...defaultState(),
+      sources: [
+        {
+          availableItems: [],
+          addedAt: "2026-11-01T00:00:00Z",
+          type: "local",
+          url: legacy,
+          skillsInstalled: ["greet", "review"],
+        },
+      ],
+    });
+    f.release("v2.0.0", {
+      "skills/greet/SKILL.md": greet,
+      "skills/review/SKILL.md": review,
+      "skills/review/reference.md": "plugin reference\n",
+    });
+    const warnings = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const program = new Command().exitOverride();
+      registerPluginCommands(program);
+      await program.parseAsync(["node", "agentbrew", "plugin", "update", "acme", "v2.0.0", "--yes"]);
+
+      expect(readLock().plugins?.[0]?.ref).toBe("v2.0.0");
+      expect(readFileSync(join(legacy, "greet/SKILL.md"), "utf-8")).toBe(original);
+      expect(readFileSync(join(legacy, "review/reference.md"), "utf-8")).toBe("legacy reference\n");
+      const summaries = warnings.mock.calls.flat().filter((message) => message.includes("higher-priority source"));
+      expect(summaries).toHaveLength(1);
+      expect(summaries[0]).toContain("2 skills");
+      expect(summaries[0]).toContain("agentbrew status --verbose");
+    } finally {
+      warnings.mockRestore();
+    }
+  });
+
   it("updates the locked skills but warns instead of modifying an independent source", async () => {
     const warnings = vi.spyOn(console, "warn").mockImplementation(() => {});
     f = pluginFixture({ ...MANIFEST, contributes: { skills: "skills/" } }, KEY);
@@ -313,7 +406,9 @@ describe("plugin update duplicate skill source", () => {
     expect(process.exitCode).toBeUndefined();
     expect(readFileSync(join(pluginDir("acme"), "skills/greet/SKILL.md"), "utf-8")).toContain("new");
     expect(readFileSync(join(legacy, "greet/SKILL.md"), "utf-8")).toBe(oldText);
-    expect(warnings.mock.calls.flat().join("\n")).toContain("higher-priority source legacy-skills");
+    const warning = warnings.mock.calls.flat().join("\n");
+    expect(warning).toContain("1 skill");
+    expect(warning).toContain("agentbrew status --verbose");
     warnings.mockRestore();
   });
 });

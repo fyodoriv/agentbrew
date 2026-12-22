@@ -29,7 +29,9 @@ describe("AGENTBREW_TO_MCPM", () => {
 
 describe("AGENTBREW_ONLY_MCP_AGENTS", () => {
   it("matches AGENTBREW_ONLY_MCP_AGENTS", () => {
-    expect(new Set(AGENTBREW_ONLY_MCP_AGENTS)).toEqual(new Set(["copilot", "opencode", "kiro", "amp"]));
+    expect(new Set(AGENTBREW_ONLY_MCP_AGENTS)).toEqual(
+      new Set(["copilot", "opencode", "kiro", "amp", "openhands", "kimi-cli"]),
+    );
   });
 
   it("every carve-out exists in agents.yaml", () => {
@@ -50,7 +52,14 @@ describe("AGENTBREW_ONLY_MCP_AGENTS", () => {
 
 describe("AGENTBREW_ONLY_MCP_RATIONALE", () => {
   it("has a rationale for each AGENTBREW_ONLY_MCP_AGENTS entry", () => {
-    expect(Object.keys(AGENTBREW_ONLY_MCP_RATIONALE).sort()).toEqual(["amp", "copilot", "kiro", "opencode"]);
+    expect(Object.keys(AGENTBREW_ONLY_MCP_RATIONALE).sort()).toEqual([
+      "amp",
+      "copilot",
+      "kimi-cli",
+      "kiro",
+      "opencode",
+      "openhands",
+    ]);
   });
 
   it("every rationale is a non-empty single-sentence string", () => {
@@ -229,7 +238,7 @@ describe("coverage invariant — every MCP-capable agent in agents.yaml is class
     const defs = loadAgentDefinitions();
     // Filter to MCP-capable agents only. `loadAgentDefinitions()` collapses
     // all three input shapes (`mcpConfig`, `mcpConfigVscodeExt`,
-    // `mcpConfigVscodeSettings`) into the resolved `mcpConfig` string field
+    // `mcpConfigVscodeMcp`) into the resolved `mcpConfig` string field
     // on the loaded AgentConfig — so a single `d.mcpConfig !== undefined`
     // check covers all three cases.
     const mcpCapable = defs.filter((d) => d.mcpConfig !== undefined);

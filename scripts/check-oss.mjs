@@ -14,6 +14,12 @@ const prePush = hooks.status === 0 ? resolve(hooks.stdout.trimEnd(), "pre-push")
 const requirePattern =
   prePush && existsSync(prePush) && existsSync(join(dirname(realpathSync(prePush)), "..", "lib", "oss-readiness.sh"));
 
+const env = { ...process.env };
+if (requirePattern) {
+  delete env.OSS_READINESS_INTERNAL_PATTERN;
+  delete env.OSS_READINESS_PRIVATE_EMAIL_PATTERN;
+}
+
 const result = spawnSync(
   process.execPath,
   ["node_modules/vitest/vitest.mjs", "run", "src/oss/", ...process.argv.slice(2)],

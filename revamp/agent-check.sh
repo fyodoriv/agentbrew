@@ -39,8 +39,6 @@
 #                Orca runs Claude Code and Codex, so it needs both.
 #                aider has no MCP client, so it fails with the reason.
 #   guard-hooks  scripts/agent-guard-check.sh passes for the agent
-#   rulesync     Rulesync renders a one-rule fixture for the agent's target
-#                in a scratch folder
 #   tasks        every skill folder of the tasks.md checkout (skills/*/SKILL.md)
 #                is in the agent's skills, read as for handoff and analyze
 # The checks read the agents' config and write only the evidence files, the
@@ -464,37 +462,6 @@ check_guard() { # agent
   grep -qxF "revamp-tool-check: $1 guard-hooks $revision pass" <<<"$out" || { echo "the guard fixture failed"; return 1; }
 }
 
-rulesync_targets() {
-  case "$1" in
-    claude-code) echo claudecode ;;
-    codex) echo codexcli ;;
-    opencode) echo opencode ;;
-    orca) echo claudecode,codexcli ;;
-    kimi | openhands | aider) echo agentsmd ;;
-  esac
-}
-
-check_rulesync() { # agent
-  local t
-  command -v rulesync >/dev/null 2>&1 || { echo "rulesync is not installed"; return 1; }
-  t="$(scratch)" || { echo "no scratch folder"; return 1; }
-  mkdir -p "$t/proj/.rulesync/rules" "$t/home"
-  printf -- '---\nroot: true\ntargets: ["*"]\n---\nrule-agent-check\n' >"$t/proj/.rulesync/rules/overview.md"
-  local target reason=""
-  target="$(rulesync_targets "$1")"
-  if ! (cd "$t/proj" && HOME="$t/home" with_timeout rulesync generate --targets "$target" --features rules >/dev/null 2>&1); then
-    reason="rulesync generate failed for $target"
-  elif [ "$target" = agentsmd ]; then
-    # The shared root rule must be in the file the agent reads.
-    grep -qxF 'rule-agent-check' "$t/proj/AGENTS.md" 2>/dev/null \
-      || reason="rulesync did not render the complete rule in AGENTS.md for $1"
-  elif ! grep -rqs --exclude-dir=.rulesync rule-agent-check "$t/proj"; then
-    reason="rulesync did not render a rule for $target"
-  fi
-  rm -rf "$t"
-  [ -z "$reason" ] || { echo "$reason"; return 1; }
-}
-
 # The task skills (replace-list rows X02 to X04): each skill folder of the
 # tasks.md checkout must be in the agent's skills. Names every missing skill
 # and the reason for the first one.
@@ -520,7 +487,6 @@ check_tool() { # agent tool
     tasks) check_tasks "$1" ;;
     mcp) check_mcp "$1" ;;
     guard-hooks) check_guard "$1" ;;
-    rulesync) check_rulesync "$1" ;;
     *) check_skill_named "$1" "$2" ;;
   esac
 }

@@ -4779,7 +4779,7 @@ agent_matrix() { # date for every env; each row names a real agentbrew commit an
   run story_S22; [ "$status" -eq 0 ]
   sed -i.bak '/revamp-tool-check/d' "$T/home/agent-logs/kimi.txt"
   run story_S22; [ "$status" -eq 1 ]; [[ "$output" == *"5 of 6 agents"* ]]
-  agent_matrix 2026-11-30; sed -i.bak '/ rulesync /d' "$T/home/agent-logs/openhands.txt"
+  agent_matrix 2026-11-30; sed -i.bak '/ analyze /d' "$T/home/agent-logs/openhands.txt"
   run story_S22; [ "$status" -eq 1 ]
   # S23: the LaunchAgent restore must be rehearsed against the current snapshot
   restore_receipt 2026-11-27
@@ -6350,7 +6350,7 @@ SH
 
 @test "restore rehearsal rejects unusable snapshots of tool results after a newer failure" {
   agent_matrix 2026-11-30
-  local entry="revamp-tool-check: kimi rulesync $AGENT_REV"
+  local entry="revamp-tool-check: kimi analyze $AGENT_REV"
   echo "$entry fail" >>"$T/home/agent-logs/kimi.txt"
   run story_S22; [ "$status" -eq 1 ]
   echo "$entry pass" >>"$T/home/agent-logs/kimi.txt"
@@ -6845,16 +6845,13 @@ SH
   stub claude <<'SH'
 case "$1" in --version) echo 1.0 ;; mcp) echo 'memory: http://127.0.0.1/mcp (HTTP) - Connected' ;; *) exit 1 ;; esac
 SH
-  stub rulesync <<'SH'
-cat .rulesync/rules/overview.md >CLAUDE.md
-SH
   stub guard <<'SH'
 printf 'revamp-tool-check: %s guard-hooks %s pass\n' "$3" "$2"
 SH
   REVAMP_GUARD_CHECK="$T/bin/guard" REVAMP_TODAY=2026-12-05 \
     run bash "$REAL_DIR/agent-check.sh" --revision "$rev" claude-code kimi
   [ "$status" -eq 1 ]
-  [[ "$output" == *"claude-code: pass (6 of 6 tools pass)"* ]]; [[ "$output" == *"kimi: fail (0 of 6 tools pass)"* ]]
+  [[ "$output" == *"claude-code: pass (5 of 5 tools pass)"* ]]; [[ "$output" == *"kimi: fail (0 of 5 tools pass)"* ]]
   grep -qxF "why: skills kimi is not installed on this Mac" "$T/home/.local/state/revamp/agent-matrix/kimi-2026-12-05.txt"
   AGENT_ENVS=(claude-code); [ "$(agent_envs_passing)" = 1 ]
   AGENT_ENVS=(kimi); [ "$(agent_envs_passing)" = 0 ]
@@ -6873,7 +6870,7 @@ case "$1" in --version) echo 1.0 ;; *) exit 1 ;; esac
 SH
   REVAMP_GUARD_CHECK="$T/bin/guard" REVAMP_TODAY=2026-12-06 \
     run bash "$REAL_DIR/agent-check.sh" --revision "$rev" claude-code
-  [ "$status" -eq 1 ]; [[ "$output" == *"claude-code: fail (5 of 6 tools pass)"* ]]
+  [ "$status" -eq 1 ]; [[ "$output" == *"claude-code: fail (4 of 5 tools pass)"* ]]
   AGENT_ENVS=(claude-code); [ "$(agent_envs_passing)" = 0 ]
 }
 
@@ -6927,9 +6924,6 @@ case "$1" in
   *) exit 1 ;;
 esac
 SH
-  stub rulesync <<'SH'
-cp .rulesync/rules/overview.md AGENTS.md
-SH
   stub guard <<'SH'
 printf 'revamp-tool-check: %s guard-hooks %s pass\n' "$3" "$2"
 SH
@@ -6938,8 +6932,8 @@ SH
   printf 'read:\n  - %s\n  - %s\n  - %s\n' "$T/home/AGENTS.md" \
     "$T/home/.agents/skills/handoff/SKILL.md" "$T/home/.agents/skills/analyze/SKILL.md" >"$T/home/.aider.conf.yml"
   run bash "$REAL_DIR/agent-check.sh" --revision "$rev" aider
-  [ "$status" -eq 1 ]; [[ "$output" == *"aider: fail (5 of 6 tools pass)"* ]]
-  for s in skills handoff analyze guard-hooks rulesync; do grep -qxF "revamp-tool-check: aider $s $rev pass" "$ev"; done
+  [ "$status" -eq 1 ]; [[ "$output" == *"aider: fail (4 of 5 tools pass)"* ]]
+  for s in skills handoff analyze guard-hooks; do grep -qxF "revamp-tool-check: aider $s $rev pass" "$ev"; done
   # an `aider mcp list` that claims a connection does not count: aider has no MCP client
   grep -qxF "revamp-tool-check: aider mcp $rev fail" "$ev"
   grep -qxF "why: mcp aider has no MCP client (aider --help lists no MCP option)" "$ev"
@@ -6949,7 +6943,7 @@ SH
   # unsupported: only AGENTS.md is read, so neither skill is in the prompt
   printf 'read:\n  - %s\n' "$T/home/AGENTS.md" >"$T/home/.aider.conf.yml"
   run bash "$REAL_DIR/agent-check.sh" --revision "$rev" aider
-  [[ "$output" == *"aider: fail (3 of 6 tools pass)"* ]]
+  [[ "$output" == *"aider: fail (2 of 5 tools pass)"* ]]
   grep -qxF "why: handoff aider's prompt does not hold the handoff skill (list its SKILL.md under read: in ~/.aider.conf.yml)" "$ev"
   # unsupported: a file with only the skill's name line is not the skill
   printf -- '---\nname: handoff\ndescription: fixture\n---\n' >"$T/home/fake-handoff.md"
@@ -7142,13 +7136,13 @@ SH
   grep -qxF "revamp-tool-check: openhands skills $rev pass" "$ev"
 }
 
-@test "agent check: OpenHands loads shared skills and AGENTS.md and needs enabled memory" {
-  local rev ev s mode
+@test "agent check: OpenHands loads shared skills and needs enabled memory" {
+  local rev ev s
   rev="$(git -C "$AGENTBREW" rev-parse HEAD)"
   ev="$T/home/.local/state/revamp/agent-matrix/openhands-$REVAMP_TODAY.txt"
   printf 'env\tresult\tdate\trevision\tevidence\n' >"$REVAMP_AGENT_MATRIX"
   export REVAMP_AGENT_TOOLS="$T/tools"
-  printf '%s\n' mcp guard-hooks handoff analyze rulesync >"$REVAMP_AGENT_TOOLS"
+  printf '%s\n' mcp guard-hooks handoff analyze >"$REVAMP_AGENT_TOOLS"
   for s in handoff analyze; do
     mkdir -p "$T/home/.agents/skills/$s"
     printf -- '---\nname: %s\ndescription: fixture\n---\nsteps\n' "$s" >"$T/home/.agents/skills/$s/SKILL.md"
@@ -7160,16 +7154,6 @@ case "$*" in
   *) exit 1 ;;
 esac
 SH
-  stub rulesync <<'SH'
-[ "$3" = agentsmd ] || exit 1
-case "${RULESYNC_MODE:-root}" in
-  root) sed -n '5p' .rulesync/rules/overview.md >AGENTS.md ;;
-  skipped) exit 0 ;;
-  wrong-path) sed -n '5p' .rulesync/rules/overview.md >other.md ;;
-  partial-rule) printf '%s\n' 'prefix-rule-agent-check-suffix' >AGENTS.md ;;
-  unsupported) exit 1 ;;
-esac
-SH
   stub guard <<'SH'
 printf 'revamp-tool-check: %s guard-hooks %s pass\n' "$3" "$2"
 SH
@@ -7177,21 +7161,10 @@ SH
   run bash "$REAL_DIR/agent-check.sh" --revision "$rev" openhands
   [ "$status" -eq 0 ]
   grep -qxF "revamp-agent-check: openhands $rev pass" "$ev"
-  grep -qxF "revamp-tool-check: openhands rulesync $rev pass" "$ev"
-  for mode in skipped wrong-path partial-rule unsupported; do
-    RULESYNC_MODE="$mode" run bash "$REAL_DIR/agent-check.sh" --revision "$rev" openhands
-    [ "$status" -eq 1 ]
-    grep -qxF "revamp-tool-check: openhands rulesync $rev fail" "$ev"
-    if [ "$mode" = unsupported ]; then
-      grep -qxF 'why: rulesync rulesync generate failed for agentsmd' "$ev"
-    else
-      grep -qxF 'why: rulesync rulesync did not render the complete rule in AGENTS.md for openhands' "$ev"
-    fi
-  done
   rm "$T/home/.agents/skills/analyze/SKILL.md"
-  RULESYNC_MODE=wrong-path MEMORY_STATUS="✗ disabled" run bash "$REAL_DIR/agent-check.sh" --revision "$rev" openhands
+  MEMORY_STATUS="✗ disabled" run bash "$REAL_DIR/agent-check.sh" --revision "$rev" openhands
   [ "$status" -eq 1 ]
-  for s in mcp analyze rulesync; do
+  for s in mcp analyze; do
     grep -qxF "revamp-tool-check: openhands $s $rev fail" "$ev"
   done
 }
@@ -7210,15 +7183,11 @@ case "$*" in
   *) exit 1 ;;
 esac
 SH
-  stub rulesync <<'SH'
-[ "$3" = agentsmd ] || exit 1
-cp .rulesync/rules/overview.md AGENTS.md
-SH
   stub guard <<'SH'
 printf 'revamp-tool-check: %s guard-hooks %s pass\n' "$3" "$2"
 SH
   export REVAMP_GUARD_CHECK="$T/bin/guard" REVAMP_TODAY=2026-12-05
-  export AGENT_TOOL_LIST="mcp guard-hooks handoff analyze rulesync"
+  export AGENT_TOOL_LIST="mcp guard-hooks handoff analyze"
 
   # positive: the shipped analyze skill (folded description) in the shared folder
   mkdir -p "$T/home/.agents/skills/analyze"

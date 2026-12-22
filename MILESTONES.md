@@ -28,6 +28,17 @@ Valid answers (from VISION.md § "Strategy: delegate, contribute, absorb"):
 - (c) company plugin content
 - (d) Multi-surface glue no upstream tool has
 
+## Road to June 2027
+
+The floor rows that block, in [`VISION.md`](VISION.md#what-comes-next), come first. These milestones
+follow the AI quality track.
+
+| Date | Milestone | Number | What a visitor can see or run |
+|---|---|---|---|
+| 2027-02-28 | First scores, checked by a person | Three built-in skills scored with and without; 30 answers labelled by a person; agreement 85% or more | A results file, a short method page, one command |
+| 2027-04-30 | A skill change shows its effect | Every change to a scored skill carries a before and after score | The score in the pull request; a check that fails on a stale score |
+| 2027-06-30 | The score improves a skill | 60 cases; one weak skill raised by 5 points or more, or removed | The before and after entry, with its limits |
+
 ## Where work happens
 
 | Surface | Authoritative file | Cadence |

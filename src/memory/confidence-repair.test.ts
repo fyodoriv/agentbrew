@@ -154,11 +154,11 @@ describe.skipIf(!hasSqlite)("with a fixture database", () => {
     });
 
     it.each([
+      "two words",
       "some very private text",
       "a@b.example",
       "x".repeat(21),
       "two\nlines",
-      "token_abc",
     ])("names no unknown value such as %j, in the text or the JSON output", (value) => {
       sql(`UPDATE memories SET metadata = json_object('confidence', '${value}') WHERE content_hash = 'mmm333';`);
       const log = vi.spyOn(console, "log").mockImplementation(() => {});
@@ -168,11 +168,11 @@ describe.skipIf(!hasSqlite)("with a fixture database", () => {
       const text = log.mock.calls.flat().join("\n");
       log.mockRestore();
 
-      expect(result.otherLabels).toContainEqual({ label: "other text", count: 1 });
+      expect(result.otherLabels).toContainEqual({ label: "text value (hidden)", count: 1 });
       for (const output of [text, JSON.stringify(result)]) {
         expect(output).not.toContain(JSON.stringify(value).slice(1, -1));
       }
-      expect(text).toContain('"other text" (1)');
+      expect(text).toContain('"text value (hidden)" (1)');
     });
 
     it("counts only the rows that the write changed", () => {

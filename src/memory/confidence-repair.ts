@@ -13,7 +13,7 @@ import { defaultSqliteBin, type SqliteBackupOptions, verifySqliteBackup, writeMe
  *
  * It reads and writes the `metadata` JSON column of the `memories` table with
  * the `sqlite3` CLI, as the backup code does. It never selects or prints
- * record content: it reports ids (content hashes), counts and short plain
+ * record content: it reports ids (content hashes), counts and single-word
  * confidence values only.
  */
 
@@ -25,9 +25,9 @@ const LABEL_VALUES: ReadonlyMap<string, number> = new Map([
   ["medium", 0.6],
   ["low", 0.3],
 ]);
-/** Only such a value is printed. Any other text could hold something private. */
-const PRINTABLE_LABEL = /^[A-Za-z0-9 .%-]{1,20}$/;
-const HIDDEN_LABEL = "other text";
+/** Only a single short word is printed. A phrase could hold something private. */
+const PRINTABLE_LABEL = /^[A-Za-z0-9_-]{1,20}$/;
+const HIDDEN_LABEL = "text value (hidden)";
 const DATABASE_BUSY = /database is (?:locked|busy)|SQLITE_BUSY/i;
 // SQLite may evaluate AND terms in any order, so guard json_type with CASE.
 const IS_TEXT_CONFIDENCE =
@@ -38,7 +38,7 @@ export interface TextConfidenceScan {
   convertible: Array<{ id: string; value: number; text: string }>;
   /** Ids of records with any other text value. They are never changed. */
   other: string[];
-  /** Their values with the number of records for each. Only a short plain word or number is named. */
+  /** Their values with the number of records for each. Only a single short word is named. */
   otherLabels: Array<{ label: string; count: number }>;
   /** Deleted records with a text value. The profile does not read them, and they are never changed. */
   deletedText: number;

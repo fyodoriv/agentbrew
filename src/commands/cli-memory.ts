@@ -66,7 +66,7 @@ function idList(ids: string[]): string {
   return ids.length > REPAIR_IDS_SHOWN ? `${shown} (+${ids.length - REPAIR_IDS_SHOWN} more)` : shown;
 }
 
-/** Prints ids, counts and short plain confidence values, never record content. */
+/** Prints ids, counts and single-word confidence values, never record content. */
 export function presentConfidenceRepair(result: ConfidenceRepairResult, apply: boolean): void {
   const deleted = result.deletedText
     ? `Deleted records with a text value: ${result.deletedText}. The profile does not read them, so they are left.`

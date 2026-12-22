@@ -95,8 +95,25 @@ function taskProblem(pr, repo, owner) {
     : `closes no issue in ${repo} that GitHub resolved`;
 }
 
+// A re-run leaves its old result in the rollup. For each workflow and check name, only the run
+// that started last counts. When that run cannot be told (no name, a missing or a shared start
+// time), every run counts. A run that has not started can carry the year 1.
+function newestRuns(rollup) {
+  const pairs = new Map();
+  for (const [index, check] of rollup.entries()) {
+    const pair = check.workflowName && check.name ? JSON.stringify([check.workflowName, check.name]) : index;
+    pairs.set(pair, [...(pairs.get(pair) ?? []), check]);
+  }
+  return [...pairs.values()].flatMap((runs) => {
+    const starts = runs.map(({ startedAt }) => (startedAt?.startsWith("0001-") ? NaN : Date.parse(startedAt)));
+    const last = Math.max(...starts); // NaN when a time is missing, so no run equals it
+    const newest = runs.filter((_, i) => starts[i] === last);
+    return newest.length === 1 ? newest : runs;
+  });
+}
+
 function checkProblem(pr) {
-  const results = (pr.statusCheckRollup ?? []).map((c) => (c.conclusion || c.state || "").toUpperCase());
+  const results = newestRuns(pr.statusCheckRollup ?? []).map((c) => (c.conclusion || c.state || "").toUpperCase());
   if (!results.length) return "no check results";
   if (!results.every((r) => ["SUCCESS", "SKIPPED", "NEUTRAL"].includes(r))) return "a check did not pass";
   return results.includes("SUCCESS") ? null : "no check succeeded (all skipped or neutral)";

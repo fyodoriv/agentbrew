@@ -109,7 +109,7 @@ export function loadState(): AgentBrewState | undefined {
   return ensureSingleton().load();
 }
 
-export function requireState(options?: { quiet?: boolean }): AgentBrewState | undefined {
+export function requireState(options?: { quiet?: boolean; stderr?: boolean }): AgentBrewState | undefined {
   return ensureSingleton().require(options);
 }
 

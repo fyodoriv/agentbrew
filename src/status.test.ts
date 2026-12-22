@@ -804,6 +804,12 @@ describe("status --json", () => {
     mockLoadState.mockReturnValue(undefined);
     expect(collectStatusData()).toBeUndefined();
   });
+
+  it("collectStatusData sends the setup hint to stderr when asked", () => {
+    mockLoadState.mockReturnValue(undefined);
+    expect(collectStatusData({ stderr: true })).toBeUndefined();
+    expect(mockLoadState).toHaveBeenCalledWith({ stderr: true });
+  });
 });
 
 describe("status skill name clashes", () => {
@@ -875,10 +881,10 @@ describe("status outdated pins in unmanaged agents", () => {
     });
     vi.mocked(outdatedPinsInUnmanagedAgents).mockReturnValueOnce([
       {
-        path: "/Users/me/Library/Application Support/Code/User/settings.json",
+        path: "/Users/me/Library/Application Support/Code/User/mcp.json",
         agentName: "copilot",
         fixedCount: 0,
-        findings: [{ path: "mcpServers.tasks-mcp", from: "tasks-mcp@0.5.0", to: "tasks-mcp@0.10.2" }],
+        findings: [{ path: "servers.tasks-mcp", from: "tasks-mcp@0.5.0", to: "tasks-mcp@0.10.2" }],
       },
     ]);
     await status();
@@ -932,6 +938,32 @@ describe("status sync errors section", () => {
       catalogVersion: "0.1.0",
     });
     mockExistsSync.mockReturnValue(false);
+  });
+
+  it("shows a retained checkout as a warning in text and JSON until cleared", async () => {
+    const source = makeSource({ url: "example/fixture", skippedCheckoutId: "fixture-checkout" });
+    mockLoadState.mockReturnValue({ agents: [], sources: [source], mcpServers: [], catalogVersion: "0.1.0" });
+    mockLoadSyncErrors.mockReturnValue({ lastSyncAt: new Date().toISOString(), errors: [] });
+
+    await status();
+    expect(vi.mocked(console.log).mock.calls.flat().join("\n")).toContain(
+      'Source lease needs verification for "example/fixture". Checkout ID fixture-checkout.',
+    );
+    expect(vi.mocked(console.log).mock.calls.flat().join("\n")).toContain("source-lease-recovery.md");
+    await status({ json: true });
+    const skipped = JSON.parse(String(vi.mocked(console.log).mock.lastCall?.[0]));
+    expect(skipped.sourceWarnings).toEqual([
+      {
+        source: "example/fixture",
+        checkoutId: "fixture-checkout",
+        recoveryUrl: expect.stringContaining("source-lease-recovery.md"),
+      },
+    ]);
+    expect(skipped).not.toHaveProperty("syncErrors");
+
+    delete source.skippedCheckoutId;
+    await status({ json: true });
+    expect(JSON.parse(String(vi.mocked(console.log).mock.lastCall?.[0]))).not.toHaveProperty("sourceWarnings");
   });
 
   it("shows sync errors when errors exist", async () => {

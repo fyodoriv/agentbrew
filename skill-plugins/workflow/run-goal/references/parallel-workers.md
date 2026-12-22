@@ -60,6 +60,11 @@ Contents: Starting workers · Steering running agents · Files the main session 
   Read the dispatch with `worker-show` first and act only on its verified
   state; never stop, restart, or relaunch a worker Orca still shows as running
   ([orca-workers.md](orca-workers.md), Liveness, restarts, and other repos).
+- **Finished worktrees:** on the Orca route, run `scripts/orca-worktree-gc.sh`
+  with `--go` on every pass and at goal end, and never ask the owner to close
+  workspaces or sessions ([orca-workers.md](orca-workers.md), Finished
+  worktrees). Tell each worker to restore a lockfile that npm rewrote
+  (`git checkout -- package-lock.json`) before it reports done.
 - A new issue in a watch loop that touches files a running worker edits
   waits until that worker's PR merges. Start workers only on issues whose
   files do not overlap.

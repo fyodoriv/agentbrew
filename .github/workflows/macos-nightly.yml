@@ -65,6 +65,15 @@ jobs:
         # copier: the new-project scaffold renders only through it.
         run: HOMEBREW_NO_AUTO_UPDATE=1 brew install git-filter-repo coreutils copier
 
+      - name: Provision the Rust toolchain
+        if: ${{ !inputs.gate_timeout_probe }}
+        # The native Cargo cache tests run Cargo under a scratch HOME and pin
+        # Rustup to this toolchain, so the gate never reaches a Rust
+        # distribution host (#1398). Install it here, while the network is up.
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+
       - name: Cache Playwright browsers
         if: ${{ !inputs.gate_timeout_probe }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -121,6 +130,7 @@ jobs:
         with:
           name: gate-log-macos-latest-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/gate-trace.tsv
+          if-no-files-found: error
 
   timeout-probe:
     name: verify timeout probe (macos-latest)

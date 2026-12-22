@@ -146,6 +146,19 @@ describe("createStateManager", () => {
     spy.mockRestore();
   });
 
+  it("require sends the hint to stderr, not stdout, when stderr is true", () => {
+    const io = mockIO();
+    const out = vi.spyOn(console, "log").mockImplementation(() => {});
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    const manager = createStateManager(io);
+    expect(manager.require({ stderr: true })).toBeUndefined();
+    expect(out).not.toHaveBeenCalled();
+    expect(err).toHaveBeenCalledTimes(1);
+    expect(err).toHaveBeenCalledWith(expect.stringContaining("agentbrew not initialized"));
+    out.mockRestore();
+    err.mockRestore();
+  });
+
   it("save delegates to io.write and sets schemaVersion", () => {
     const state = makeState();
     const io = mockIO();

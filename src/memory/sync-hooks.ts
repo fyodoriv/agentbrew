@@ -1,29 +1,96 @@
 import type { AgentBrewState } from "../types.js";
+import { bootstrapFailureDetail, lastBootstrapServerError } from "./bootstrap-failure.js";
 import { isMemoryEnabled } from "./enable.js";
-import { installMemoryLaunchAgents, kickstartMemoryDaemon, memoryLaunchAgentSupported } from "./launchagent.js";
+import {
+  installMemoryLaunchAgents,
+  kickstartMemoryDaemon,
+  memoryLaunchAgentSupported,
+  rollbackMemoryDaemonUpgrade,
+} from "./launchagent.js";
 import {
   createFetchMemoryMcpClient,
+  type MemoryBootstrapProbe,
   mcpInitializeHealthy,
+  probeMemoryBootstrapProfile,
   probeMemoryToolsList,
   waitForMemoryMcpHealthy,
 } from "./mcp-client.js";
 import { reconcileAllInstalledPacks } from "./pack-reconcile.js";
 
+/** One bounded ask: the client default is 120 s per request, which would stall sync. */
+const BOOTSTRAP_PROBE_TIMEOUT_MS = 15_000;
+
 export interface PrepareMemoryDeps {
   launchAgentSupported?: () => boolean;
-  installLaunchAgents?: () => { installed: boolean; changed?: boolean; upgradeBlocked?: boolean; reason?: string };
+  installLaunchAgents?: () => {
+    installed: boolean;
+    changed?: boolean;
+    upgradeBlocked?: boolean;
+    upgradeBackup?: string;
+    reason?: string;
+  };
   initializeHealthy?: () => Promise<boolean>;
   toolsListHealthy?: () => Promise<boolean>;
   readinessHealthy?: () => Promise<boolean>;
   waitUntilHealthy?: () => Promise<boolean>;
   kickstart?: () => boolean | undefined;
+  /** Asked once after an upgrade restart: does `get_bootstrap_profile` serve a profile? */
+  bootstrapProbe?: (options: { timeoutMs: number }) => Promise<MemoryBootstrapProbe>;
+  bootstrapServerError?: () => string | undefined;
 }
 
-/** Ensure loopback memory daemon is reachable before MCP fanout when memory is enabled. */
-export async function prepareMemoryForMcpSync(state: AgentBrewState, deps: PrepareMemoryDeps = {}): Promise<void> {
-  if (!isMemoryEnabled(state)) return;
+/** After an upgrade the old plist is restored first; the message says what happened. */
+function unhealthyMessage(upgradeBackup: string | undefined): string {
+  if (!upgradeBackup) return "shared memory MCP unavailable after LaunchAgent reconciliation";
+  return rollbackMemoryDaemonUpgrade(upgradeBackup, "the upgraded memory job did not answer tools/list");
+}
+
+/**
+ * After an upgrade restart, ask once for a bootstrap profile, which `tools/list`
+ * does not show. A failure is a warning, not a sync error and not a rollback:
+ * the cause is a stored record, so the old job would fail the same way.
+ */
+async function bootstrapProfileWarning(
+  upgradeBackup: string | undefined,
+  deps: PrepareMemoryDeps,
+): Promise<string | undefined> {
+  if (!upgradeBackup) return undefined;
+  const probe = await (deps.bootstrapProbe ?? probeMemoryBootstrapProfile)({ timeoutMs: BOOTSTRAP_PROBE_TIMEOUT_MS });
+  if (probe.ok) return undefined;
+  const serverError =
+    probe.reason === "profile-failed" ? (deps.bootstrapServerError ?? lastBootstrapServerError)() : undefined;
+  const detail = bootstrapFailureDetail(probe, serverError);
+  const next = detail.includes("Next:") ? "" : " Next: run `agentbrew memory doctor`.";
+  return `The upgraded memory job serves no bootstrap profile: ${detail}.${next} The job stays upgraded.`;
+}
+
+/**
+ * The job was left as it is, so the block is only a failure when the job it
+ * left does not answer. A running job gives a warning (sync exits 0); a dead
+ * one throws with the block reason (sync exits 1). It never restarts the job:
+ * a block means the job may not be changed, and a restart changes it.
+ */
+async function blockedUpgradeWarning(
+  reason: string | undefined,
+  readinessHealthy: () => Promise<boolean>,
+): Promise<string> {
+  const why = reason ?? "memory upgrade is blocked pending a protected backup";
+  if (!(await readinessHealthy())) throw new Error(why);
+  return `${why.replace(/[.\s]+$/, "")}. The memory job was not changed and still answers.`;
+}
+
+/**
+ * Ensure loopback memory daemon is reachable before MCP fanout when memory is enabled.
+ * Returns a warning when the job was not upgraded (blocked, but still answering)
+ * or when the upgraded job serves no bootstrap profile.
+ */
+export async function prepareMemoryForMcpSync(
+  state: AgentBrewState,
+  deps: PrepareMemoryDeps = {},
+): Promise<string | undefined> {
+  if (!isMemoryEnabled(state)) return undefined;
   const supported = (deps.launchAgentSupported ?? memoryLaunchAgentSupported)();
-  const install = deps.installLaunchAgents ?? installMemoryLaunchAgents;
+  const install = deps.installLaunchAgents ?? (() => installMemoryLaunchAgents({ upgradeOlderShape: true }));
   const initializeHealthy = deps.initializeHealthy ?? (() => mcpInitializeHealthy());
   // Retries before the kickstart below: `kickstart -k` kills a busy but healthy daemon.
   const toolsListHealthy = deps.toolsListHealthy ?? (async () => (await probeMemoryToolsList()).ok);
@@ -36,16 +103,17 @@ export async function prepareMemoryForMcpSync(state: AgentBrewState, deps: Prepa
   const waitUntilHealthy = deps.waitUntilHealthy ?? (() => waitForMemoryMcpHealthy());
   const kickstart = deps.kickstart ?? kickstartMemoryDaemon;
 
-  const launchAgent = supported ? install() : { installed: false, changed: false, upgradeBlocked: false };
-  if (launchAgent.upgradeBlocked) {
-    throw new Error(launchAgent.reason ?? "memory upgrade is blocked pending a protected backup");
-  }
+  const launchAgent: ReturnType<typeof install> = supported
+    ? install()
+    : { installed: false, changed: false, upgradeBlocked: false };
+  if (launchAgent.upgradeBlocked) return blockedUpgradeWarning(launchAgent.reason, readinessHealthy);
   let healthy = launchAgent.changed ? await waitUntilHealthy() : await readinessHealthy();
   if (!healthy && supported) {
     kickstart();
     healthy = await waitUntilHealthy();
   }
-  if (!healthy) throw new Error("shared memory MCP unavailable after LaunchAgent reconciliation");
+  if (!healthy) throw new Error(unhealthyMessage(launchAgent.upgradeBackup));
+  return bootstrapProfileWarning(launchAgent.upgradeBackup, deps);
 }
 
 /** Reconcile only installed pack ledgers — never auto-installs discovered packs. */

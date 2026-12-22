@@ -35,6 +35,13 @@ A skill you installed from a local folder (`agentbrew install <name> --from <dir
 
 Your personal config is preserved — manual edits to agent configs, user-added MCP servers, and custom rules are never overwritten.
 
+If an interrupted refresh left a source checkout busy, follow the
+[lease recovery guide](../source-lease-recovery.md) before retrying.
+
+```bash
+agentbrew catalog release-stale "$lease_id" "$checkout" --confirm-git-stopped
+```
+
 ## Update a single skill
 
 ```bash

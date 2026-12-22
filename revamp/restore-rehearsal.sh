@@ -18,15 +18,16 @@
 #       target <TAB> identical (yes|no) <TAB> date <TAB> archive <TAB> sha256
 #     Exit 0 when every target is identical, 1 when one is not, 2 on an error.
 #
+#   restore-rehearsal.sh launchd-plan
+#     Prints the expected LaunchAgent state. Revoked rows stay off.
+#
 #   restore-rehearsal.sh launchd
-#     Takes the before-M7 LaunchAgent snapshot when it does not exist yet
-#     (labels: REVAMP_LAUNCHD_PREFIXES, plists and loaded jobs). Then rehearses
-#     its restore: the dotfiles undo bundle matches its receipt and clones into
-#     a scratch folder that holds a plist source for every com.dotfiles label
-#     in the snapshot, and launchd_rollback_ok passes against the snapshot.
-#     Appends "date <TAB> snapshot_sha256 <TAB> result" to
-#     LAUNCHD_RESTORE_RECEIPT (header written once).
-#     Exit 0 pass, 1 fail, 2 on an error.
+#     Rehearses against the before-M7 snapshot and any applicable policy.
+#     Requires the original snapshot on the personal profile. Other profiles
+#     can take a first snapshot of the configured prefixes when none exists.
+#     Restores the dotfiles undo bundle in scratch space and checks plist
+#     sources for allowed labels. Compares actual state without changing it.
+#     The personal profile appends a receipt separate from the historical one.
 #
 # Output names targets and counts only; paths that differ go to a log file
 # next to the archives. The archives hold credentials: they stay on this Mac,
@@ -196,31 +197,45 @@ undo_source_ok() {
     total=$((total + 1))
     [ -e "$t/dotfiles/launchagents/$label.plist.tmpl" ] || [ -e "$t/dotfiles/launchagents/$label.plist" ] \
       || missing=$((missing + 1))
-  done <"$LAUNCHD_SNAPSHOT"
+  done <<<"$1"
   rm -rf "$t"
   echo "undo source: $((total - missing)) of $total dotfiles jobs have a plist source"
   [ "$missing" -eq 0 ]
 }
 
 rehearse_launchd() {
-  local result=pass sum
-  [ -s "$LAUNCHD_SNAPSHOT" ] || take_snapshot
-  valid_launchd_snapshot "$LAUNCHD_SNAPSHOT" || die "the snapshot is malformed: $(tilde "$LAUNCHD_SNAPSHOT")"
-  undo_source_ok || result=fail
-  launchd_rollback_ok "$LAUNCHD_SNAPSHOT" 2>/dev/null || result=fail
+  local result=pass sum plan policy_hash row receipt="$LAUNCHD_RESTORE_RECEIPT"
+  local header=$'date\tsnapshot_sha256\tresult'
+  schedule_profile_ok || return
+  if [ "$MAC_PROFILE" != personal ] && [ ! -s "$LAUNCHD_SNAPSHOT" ]; then take_snapshot; fi
+  plan="$(launchd_restore_plan "$LAUNCHD_SNAPSHOT")" || return
   sum="$(shasum -a 256 "$LAUNCHD_SNAPSHOT" | cut -d' ' -f1)"
-  [ -s "$LAUNCHD_RESTORE_RECEIPT" ] || printf 'date\tsnapshot_sha256\tresult\n' >"$LAUNCHD_RESTORE_RECEIPT" \
-    || die "cannot write the receipt"
-  printf '%s\t%s\t%s\n' "$TODAY" "$sum" "$result" >>"$LAUNCHD_RESTORE_RECEIPT" || die "cannot write the receipt"
+  if [ "$MAC_PROFILE" = personal ]; then
+    policy_hash="$(launchd_policy_hash "$plan")" || die "cannot read the LaunchAgent policy"
+    receipt="$LAUNCHD_POLICY_RECEIPT"
+    if [ "$receipt" = "$LAUNCHD_RESTORE_RECEIPT" ] || [ "$receipt" -ef "$LAUNCHD_RESTORE_RECEIPT" ]; then
+      die "the policy receipt must be separate from the original rehearsal receipt"
+    fi
+    header+=$'\tpolicy_sha256'
+  fi
+  undo_source_ok "$plan" || result=fail
+  launchd_restore_matches "$plan" || result=fail
+  printf -v row '%s\t%s\t%s' "$TODAY" "$sum" "$result"
+  if [ "$MAC_PROFILE" = personal ]; then row+=$'\t'"$policy_hash"; fi
+  umask 077
+  [ -s "$receipt" ] || printf '%s\n' "$header" >"$receipt" || die "cannot write the receipt"
+  [ "$(head -1 "$receipt")" = "$header" ] || die "the existing receipt has the wrong header"
+  printf '%s\n' "$row" >>"$receipt" || die "cannot write the receipt"
   echo "launchd restore: $result"
   [ "$result" = pass ]
 }
 
-usage() { echo "usage: restore-rehearsal.sh config [--prune] | launchd" >&2; exit 64; }
+usage() { echo "usage: restore-rehearsal.sh config [--prune] | launchd | launchd-plan" >&2; exit 64; }
 case "${1:-}" in
   config)
     [ "$#" -eq 1 ] || { [ "$#" -eq 2 ] && [ "$2" = --prune ]; } || usage
     rehearse_config "${2:-}" ;;
   launchd) [ "$#" -eq 1 ] || usage; rehearse_launchd ;;
+  launchd-plan) [ "$#" -eq 1 ] || usage; launchd_restore_plan "$LAUNCHD_SNAPSHOT" ;;
   *) usage ;;
 esac

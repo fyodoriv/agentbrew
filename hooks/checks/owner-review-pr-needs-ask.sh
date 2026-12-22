@@ -70,11 +70,12 @@ NEG_RE="(does not|doesn.t|do not|don.t|no|not|never|without)( need| needs| requi
 # A final message that leaves work waiting on the owner's review or approval.
 READY_RE='ready for (your |the owner.s |owner )?(review|approval)|awaiting (your |the owner.s |owner )?(review|approval)|waiting (on|for) (your |the owner.s |owner )?(review|approval)'
 
-# Only a command that runs `gh pr create|edit` counts, not text inside quotes
-# or a heredoc body (test fixtures, printf strings). lib/shell-code-only.pl
-# drops that text; `gh` must then start a command: at the start, after ; & |
-# ( { or do/then/else, behind optional VAR=value words or `command`.
-GH_WRITE_RE='(^|[;&|({]|(^|[;[:space:]])(do|then|else)[[:space:]])[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:];&|]*[[:space:]]+)*(command[[:space:]]+)?gh[[:space:]]+pr[[:space:]]+(create|edit)([^A-Za-z0-9_-]|$)'
+# Only a command that runs `gh [global flags] pr create|edit` counts, not text
+# inside quotes or a heredoc body (test fixtures, printf strings).
+# lib/shell-code-only.pl drops that text; `gh` must then start a command: at
+# the start, after ; & | ( { or do/then/else, behind optional VAR=value words
+# or `command`. Global flags (-R X, --repo=X, ...) may sit before `pr` or its action.
+GH_WRITE_RE="(^|[;&|({]|(^|[;[:space:]])(do|then|else)[[:space:]])[[:space:]]*([A-Za-z_][A-Za-z0-9_]*=[^[:space:];&|]*[[:space:]]+)*(command[[:space:]]+)?gh([[:space:]]+$GH_GLOBAL_FLAGS_RE)*[[:space:]]+pr([[:space:]]+$GH_GLOBAL_FLAGS_RE)*[[:space:]]+(create|edit)([^A-Za-z0-9_-]|$)"
 CWD="$(json_get "$INPUT" '.cwd')"
 # "<tool_use id><TAB><body marked><TAB><shell code>" per accepted command; newlines become ";".
 TAB="$(printf '\t')"
@@ -92,16 +93,16 @@ while IFS= read -r -d '' id && IFS= read -r -d '' cmd; do
   fi
   CODES="$CODES$id$TAB$marked$TAB$code
 "
-done < <(grep -E 'gh[[:space:]]+pr[[:space:]]+(create|edit)' "$TRANSCRIPT" 2>/dev/null \
-  | hook_jq -j 'select(type == "object") | .message.content? | arrays | .[]
+done < <(grep -E "gh([[:space:]]+$GH_JSON_GLOBAL_FLAGS_RE)*[[:space:]]+pr([[:space:]]+$GH_JSON_GLOBAL_FLAGS_RE)*[[:space:]]+(create|edit)" "$TRANSCRIPT" 2>/dev/null \
+  | hook_jq -j --arg gflags "$GH_GLOBAL_FLAGS_RE" 'select(type == "object") | .message.content? | arrays | .[]
       | select(.type == "tool_use" and .name == "Bash")
       | (.input.command // "") as $cmd
-      | select($cmd | test("\\bgh\\s+pr\\s+(create|edit)\\b"))
+      | select($cmd | test("\\bgh(?:\\s+" + $gflags + ")*\\s+pr(?:\\s+" + $gflags + ")*\\s+(create|edit)\\b"))
       | (.id // "" | tostring) + "\u0000" + $cmd + "\u0000"' 2>/dev/null)
 
 # One row per candidate PR: "<n><TAB><asked 0|1><TAB><PR URL or n>".
 # shellcheck disable=SC2016
-ROWS="$(hook_jq -rs --arg mark "$MARK_RE" --arg neg "$NEG_RE" --arg ready "$READY_RE" --arg codes "$CODES" '
+ROWS="$(hook_jq -rs --arg mark "$MARK_RE" --arg neg "$NEG_RE" --arg ready "$READY_RE" --arg codes "$CODES" --arg gflags "$GH_GLOBAL_FLAGS_RE" '
   def text: if type == "string" then . elif type == "array" then map(.text? // "") | join(" ") else "" end;
   def marked: gsub($neg; ""; "i") | test($mark; "i");
   [ .[] | select(type == "object") ] as $rows
@@ -116,7 +117,7 @@ ROWS="$(hook_jq -rs --arg mark "$MARK_RE" --arg neg "$NEG_RE" --arg ready "$READ
       | select($run != null)
       | select($run.marked or ($cmd | marked))
       | [ ($results[.id // ""] // "") | scan("https?://[^\\s\"]+/pull/[0-9]+") ] as $urls
-      | ([ $run.code | scan("\\bgh\\s+pr\\s+edit\\s+([0-9]+)") | .[0] ]
+      | ([ $run.code | capture("\\bgh(?:\\s+" + $gflags + ")*\\s+pr(?:\\s+" + $gflags + ")*\\s+edit(?:\\s+" + $gflags + ")*\\s+(?<n>[0-9]+)\\b")? | .n ]
          + [ $urls[] | capture("/pull/(?<n>[0-9]+)$") | .n ])[]
       | . as $n
       | {n: $n, ref: ([ $urls[] | select(endswith("/pull/" + $n)) ] | first // $n)} ] as $prs

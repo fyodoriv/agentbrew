@@ -174,6 +174,13 @@ describe("cli entry point", () => {
     expect(stdout).toContain("--no-recommended");
   });
 
+  it("exits 1 when sync --rollback has no snapshot", async () => {
+    const { stderr, exitCode } = await cli("sync", "--rollback");
+
+    expect(stderr).toContain("No config snapshots");
+    expect(exitCode).toBe(1);
+  });
+
   it("does not echo an invalid sync argument", async () => {
     const input = "synthetic-invalid-input-canary";
     const { stderr, exitCode } = await cli("sync", "--only", input);

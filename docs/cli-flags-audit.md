@@ -21,6 +21,7 @@ Decision record: [`decisions/adopt-rule-16-default-by-default.md`](decisions/ado
 | `--agent` | knob | Picks one agent; the default already covers every agent. |
 | `--agentfile` | knob | Points at an Agentfile path; the default path is used without it. |
 | `--all` | knob | Widens `mcp` output to every server; the default is the managed set. On `setup`, runs the multi-repo chain, which clones and installs other repos; too wide for plain `setup`. |
+| `--apply` | disruptive | Rewrites record metadata in the memory database (`memory repair-confidence`). The default is a dry run that lists ids. It writes a verified backup first. |
 | `--args` | knob | Supplies server arguments; input, not behavior. |
 | `--base` | knob | Names the upstream base branch for a contribution PR; input, not behavior. |
 | `--body-file` | knob | Names the PR body file; input, not behavior. |
@@ -34,6 +35,7 @@ Decision record: [`decisions/adopt-rule-16-default-by-default.md`](decisions/ado
 | `--command` | knob | Supplies the server command; input, not behavior. |
 | `--commit` | knob | Supplies the repository and commit checked by the assessment. The recorder cannot infer them. |
 | `--confirm` | disruptive | Deletes memory; deletion must never be the default. |
+| `--confirm-git-stopped` | disruptive | Releases a stale source lease. The caller must first check that Git processes for the checkout have stopped. |
 | `--days` | knob | Time window for a report; the value is the knob. |
 | `--deep` | disruptive | Installs and calls each MCP server; too slow and side-effecting for every probe. |
 | `--discover` | debug | Prints user-added MCP servers found in agent configs; extra output for debugging. |
@@ -55,6 +57,7 @@ Decision record: [`decisions/adopt-rule-16-default-by-default.md`](decisions/ado
 | `--dir` | knob | Names the folder for `setup --all` repo clones; the default `~/apps` is used without it. |
 | `--into` | knob | Names the repo `audit-skills` proposes to adopt local items into; input, not behavior. |
 | `--json` | knob | Machine-readable output for scripts; humans get the table by default. |
+| `--label` | knob | Names one label for the posted report issue; input, not behavior. |
 | `--local` | knob | Scope choice for install (project folder). |
 | `--markdown` | knob | Output format for docs generation. |
 | `--mcp` | knob | Filters browse output to MCP servers. |

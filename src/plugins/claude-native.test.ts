@@ -64,7 +64,7 @@ import { readLock, writeLock } from "../lock.js";
 import { fixtureGit, fixtureKey, pluginFixture } from "../test-utils/plugin-fixture.js";
 import { emitClaudeNative, MARKETPLACE_NAME, marketplaceDir, policyFragment } from "./claude-native.js";
 import { launcherPath } from "./mcp-launcher.js";
-import { withNativePublicationLock } from "./native-publication-lock.js";
+import { releaseStaleNativePublication, withNativePublicationLock } from "./native-publication-lock.js";
 import { SignerCommitBusyError, withSignerCommitFence } from "./signer-commit-fence.js";
 import { allowedSignersPath, revokeSigner, signersFor } from "./signers.js";
 import { pluginSourceIdentity } from "./source-identity.js";
@@ -225,14 +225,21 @@ describe("native publisher admission", () => {
     expect(existsSync(owner)).toBe(false);
   });
 
-  it("retains an interrupted process's record and refuses entry", () => {
+  it("retains an interrupted process's record until recovery and then republishes", () => {
+    installFacetFixture();
     expect(attemptPublication(true)).toMatchObject({ status: 77, stdout: "", stderr: "" });
     try {
       const before = observeNativeFiles([owner]);
       expect(attemptPublication()).toMatchObject({ status: 75, stdout: "", stderr: "" });
       expect(observeNativeFiles([owner])).toEqual(before);
+      const archived = releaseStaleNativePublication();
+      expect(readFileSync(archived)).toEqual(before[0].bytes);
+      emitClaudeNative({ certifyFullOutput: true });
+      expect(existsSync(SETTINGS())).toBe(true);
+      expect(existsSync(owner)).toBe(false);
+      rmSync(archived);
     } finally {
-      rmSync(owner);
+      rmSync(owner, { force: true });
     }
   });
 

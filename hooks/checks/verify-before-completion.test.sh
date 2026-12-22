@@ -117,6 +117,21 @@ for command in "bash hooks/checks/foo.sh" "bash foo.test.sh.bak" "make test-data
   "python -m unittest.mock" "node --test-reporter=spec" "make test --dry-run"; do
   check_result "$command does not run a gate" 2 "$command" test
 done
+# Issue 1392: a repo's declared gate counts when it has a passing result.
+# The dotfiles gate is `make lint`; agentbrew declares scripts and npm names.
+for command in "heavy-run make lint" "make lint" "heavy-run make lint-full" "make verify" \
+  "make test-all" "heavy-run --no-pause make ci" "bash scripts/verify.sh" \
+  "bash scripts/verify-changed.sh" "bash scripts/local-gate.sh 2403" \
+  "npm run checkup" "heavy-run bash scripts/checkup.sh"; do
+  check_result "declared gate $command passed" 0 "$command" test false "ok"
+  check_result "declared gate $command failed" 2 "$command" test true "Exit code 2"
+  check_result "declared gate $command refused" 2 "$command" test true "PreToolUse hook refused the command"
+  check_result "declared gate $command has no result" 2 "$command"
+done
+for command in "make lint-tasks-freshness" "make linting" "make lint --dry-run" "make cicd" \
+  "bash scripts/verify-competition-claims.ts" "bash scripts/verify.sh.bak" "npm run checkup:report"; do
+  check_result "$command does not run a declared gate" 2 "$command" test
+done
 check_result "the existing changed gate still counts" 0 "npm run verify:changed" test
 check_result "a blocking hosted check gives verification" 0 "gh run watch 123 --exit-status" test false "Run CI (123) has already completed with 'success'"
 check_result "a hosted check must propagate failure" 2 "gh run watch 123" test false "Run CI (123) completed with 'success'"

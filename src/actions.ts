@@ -65,6 +65,8 @@ export const TERMINAL_ONLY: Readonly<Record<string, string>> = {
  * this machine. An agent says what the action changes and runs it only after the user says yes.
  */
 export const CONFIRM: Readonly<Record<string, string>> = {
+  "catalog.release-stale":
+    "verify all Git processes for the checkout have stopped before passing --confirm-git-stopped",
   sync: "rewrites every agent's config and prunes what agentbrew does not manage (preview: --dry-run; undo: --rollback)",
   init: "writes agent configs, downloads the recommended set, and schedules drift repair",
   install: "downloads skills or MCP servers that every agent will run (preview: --dry-run)",
@@ -77,11 +79,15 @@ export const CONFIRM: Readonly<Record<string, string>> = {
   bootstrap: "runs a source's bootstrap script on this machine (preview: --dry-run)",
   "plugin.add": "installs a plugin and grants its declared capabilities",
   "plugin.update": "applies a new plugin version",
+  "plugin.release-stale-publication":
+    "archives a dead owner's lock record with --confirm-output-unverified; prior Claude output may be incomplete",
   "plugin.trust": "changes which SSH keys may sign a plugin",
   "plugin.rollback": "re-pins an older plugin version",
   "plugin.remove": "deletes a plugin and everything it emitted",
   "memory.disable": "removes the memory wiring from every agent (the data stays)",
   "memory.pack.uninstall": "deletes the pack's memories",
+  "memory.repair-confidence":
+    "with --apply it rewrites record metadata in the memory database, after a verified backup (preview: no flag)",
   "rules.remove": "removes a rule block from shared-rules.md",
   "rules.dedupe": "rewrites shared-rules.md",
   contribute: "pushes this branch and opens a public pull request (preview: --dry-run)",
@@ -116,6 +122,7 @@ export const AGENT_NOTES: Readonly<Record<string, string>> = {
   "plugin.update": "show the diff first; a capability change needs the user's own terminal",
   "plugin.trust": "pass --yes only after the user says yes",
   report: "show the draft first; pass --yes only after the user says yes",
+  "memory.repair-confidence": "run it without --apply first and show the ids; add --apply only after the user says yes",
   "memory.pack.uninstall":
     "run it without --confirm first and show the list; add --confirm only after the user says yes",
   "metrics.share": "run --dry-run first and show what would leave this machine",
@@ -123,7 +130,7 @@ export const AGENT_NOTES: Readonly<Record<string, string>> = {
 
 /** Hidden commands that are not actions, and why. Hidden commands are not in the catalog. */
 export const NOT_ACTIONS: Readonly<Record<string, string>> = {
-  "auto-sync.quota-sprint": "internal LaunchAgent installer used by the quota-sprint skill through sprint.sh schedule",
+  "auto-sync.quota-sprint": "legacy removal path used by the quota-sprint skill through sprint.sh schedule off",
   fix: "the drift-repair scheduler's entry point (LaunchAgent, systemd, cron); people and agents run `agentbrew sync`",
   team: "removed in 1.0; it only prints a pointer to `agentbrew plugin`",
 };

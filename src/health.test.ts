@@ -22,38 +22,22 @@ vi.mock("./sync/mcp-sync.js", () => ({
 vi.mock("./sync/rules-sync.js", async (importOriginal) => {
   const real = await importOriginal<typeof import("./sync/rules-sync.js")>();
   return {
-    CANARY_DELEGATED_AGENTS: real.CANARY_DELEGATED_AGENTS,
     chooseRulesFileWriters: real.chooseRulesFileWriters,
     syncRules: vi.fn(),
     dedupeSharedRulesFile: vi.fn(() => ({ content: "", removedCount: 0, removed: [] })),
     loadSharedRules: vi.fn(() => undefined),
     extractManagedSection: vi.fn(() => undefined),
-    collectCanaryDelegation: vi.fn(() => new Map()),
   };
 });
 
-// Slice 4 of `delegate-commands-to-ai-rules`: mirror the rules-sync
-// pattern above for command-sync so healthCheck → checkCommandsDrift's
-// slice 4 canary skip sees the real CANARY_DELEGATED_AGENTS but stubs
-// the I/O-facing `syncCommands` and `collectCanaryDelegation`
-// (otherwise the real `collectCanaryDelegation` tries to spawn
-// `ai-rules` against a partial node:fs mock).
-vi.mock("./sync/command-sync.js", async (importOriginal) => {
-  const real = await importOriginal<typeof import("./sync/command-sync.js")>();
-  return {
-    ...real,
-    syncCommands: vi.fn(),
-    collectCanaryDelegation: vi.fn((targets: ReadonlyArray<{ agentName: string }>) => {
-      const result = new Map<string, Map<string, string>>();
-      for (const t of targets) {
-        if (real.CANARY_DELEGATED_AGENTS.has(t.agentName)) {
-          result.set(t.agentName, new Map());
-        }
-      }
-      return result;
-    }),
-  };
-});
+vi.mock("./sync/rulesync-render.js", () => ({
+  nativeRules: vi.fn(() => new Map()),
+}));
+
+vi.mock("./sync/command-sync.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./sync/command-sync.js")>()),
+  syncCommands: vi.fn(),
+}));
 
 vi.mock("./sync/agents-sync.js", () => ({
   syncAgentDefs: vi.fn(),
@@ -219,7 +203,7 @@ describe("healthCheck", () => {
     expect(process.exitCode).toBe(1);
   });
 
-  // Slice 4: canaries skip drift without ai-rules; target a carve-out
+  // Target a carve-out
   // (augment) so the "no managed section" path still fires for rulesFile.
   // `sync-and-drift-honor-detected-agents`: also seed augment as detected
   // — checkRulesDrift now filters by detection.
@@ -714,8 +698,7 @@ describe("checkInstructionsDrift", () => {
   });
 });
 
-// Slice 4 of `delegate-rules-to-ai-rules`: canaries skip drift when
-// delegation is empty; target a carve-out (augment) so the unreadable
+// Target augment so the unreadable
 // code path is still exercised.
 describe("checkRulesDrift hardening", () => {
   // `sync-and-drift-honor-detected-agents`: seed augment as detected so

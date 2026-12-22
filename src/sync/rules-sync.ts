@@ -21,35 +21,11 @@ import { refreshCatalogTemplateRules } from "./catalog-template-rules.js";
 import { compressSkillsListing } from "./instructions-sync.js";
 import { describeMarkerPairing, indexOfMarkerAtLineStart } from "./marker-utils.js";
 import { getOrcaCodexHomes } from "./orca-codex-homes.js";
-import { delegateRulesGenerate } from "./rules-delegate.js";
+import { renderRules } from "./rulesync-render.js";
 import { cleanupStaleAgentfileArtifacts, refreshAgentfileRuleHashesAfterRewrite } from "./stale-agentfile-artifacts.js";
 
 const START_MARKER = "<!-- agentbrew:start -->";
 const END_MARKER = "<!-- agentbrew:end -->";
-
-/**
- * The agents whose rules go through `ai-rules generate` (rulesFile +
- * {@link getRulesFileTargets}). The native
- * carve-out (augment) plus claude-desktop transitively
- * stay on the native path — see `AGENTBREW_ONLY_RULES_RATIONALE` in
- * `src/core/rules-agent-map.ts`. If `ai-rules` is missing the delegated
- * agents skip rather than silently fall back to native content.
- *
- * Exported so {@link checkRulesDrift} in `src/drift-checks/rules.ts`
- * applies the same skip semantics.
- */
-export const CANARY_DELEGATED_AGENTS: ReadonlySet<string> = new Set([
-  "claude-code",
-  "codex",
-  "gemini-cli",
-  "amp",
-  "cline",
-  "copilot",
-  "firebender",
-  "goose",
-  "kilo",
-  "roo-code",
-]);
 
 // ── Pure types ──────────────────────────────────────────────────────────────
 
@@ -70,14 +46,12 @@ interface RulesTargetDiff {
 
 // ── Pure functions (no I/O, trivially testable) ─────────────────────────────
 
-/** Carve-out: shared (diff for every carve-out + delegated bridge — augment
- *  goes through `mergedRules`; agents in `CANARY_DELEGATED_AGENTS`
- *  {@link CANARY_DELEGATED_AGENTS} go through `delegated` or skip — never
- *  fall back to native content silently). */
+/** One diff per target. `rendered` holds the agents with their own content
+ *  (see `renderRules`); every other agent gets the shared rules as they are. */
 export function computeRulesDiff(
   mergedRules: string,
   targets: Array<{ agentName: string; existingContent: string | undefined; expandedPath?: string }>,
-  delegated?: ReadonlyMap<string, string>,
+  rendered?: ReadonlyMap<string, string>,
 ): RulesTargetDiff[] {
   return targets.map((target) => {
     if (target.existingContent === undefined) {
@@ -92,11 +66,7 @@ export function computeRulesDiff(
       target.expandedPath ?? target.agentName,
     );
     if (unpaired !== undefined) return { agentName: target.agentName, action: "error" as const, error: unpaired };
-    const delegatedContent = delegated?.get(target.agentName);
-    if (delegatedContent === undefined && CANARY_DELEGATED_AGENTS.has(target.agentName)) {
-      return { agentName: target.agentName, action: "skipped" as const };
-    }
-    const merged = delegatedContent ?? mergedRules;
+    const merged = rendered?.get(target.agentName) ?? mergedRules;
     const updated = replaceManagedSection(target.existingContent, merged);
     if (updated !== target.existingContent) {
       return { agentName: target.agentName, action: "updated" as const, newContent: updated };
@@ -285,13 +255,10 @@ function applyRuleDiffs(
 /** Select one available writer when multiple agents share a resolved rules path. */
 export function chooseRulesFileWriters<T extends { agentName: string; expandedPath: string }>(
   targets: T[],
-  delegated: ReadonlyMap<string, string>,
+  rendered: ReadonlyMap<string, string>,
 ): T[] {
   const byResolved = new Map<string, T>();
-  const rank = (target: T): number => {
-    if (delegated.has(target.agentName)) return 2;
-    return CANARY_DELEGATED_AGENTS.has(target.agentName) ? 0 : 1;
-  };
+  const rank = (target: T): number => (rendered.has(target.agentName) ? 1 : 0);
   for (const target of targets) {
     const expanded = target.expandedPath;
     let resolved = expanded;
@@ -353,25 +320,6 @@ function logRulesHeader(log: Logger, dryRun: boolean): void {
   log.log(log.bold(`\n${label}\n`));
 }
 
-/** Carve-out: bridge (ai-rules-delegated diagnostic — silent for native
- *  carve-outs; warns once when every canary agent is missing from the
- *  delegation map, the signature of `ai-rules` being absent or failing). */
-function warnWhenDelegationEmpty(
-  delegated: ReadonlyMap<string, string>,
-  allTargets: ReadonlyArray<{ agentName: string }>,
-  log: Logger,
-): void {
-  const canaryTargets = allTargets.filter((t) => CANARY_DELEGATED_AGENTS.has(t.agentName));
-  if (canaryTargets.length === 0) return;
-  const anyDelegated = canaryTargets.some((t) => delegated.has(t.agentName));
-  if (anyDelegated) return;
-  log.warn(
-    `ai-rules produced no output for the ${canaryTargets.length} delegated agent(s) — ` +
-      "these will skip. Install ai-rules (https://github.com/block/ai-rules) " +
-      "or they will stay out of sync.",
-  );
-}
-
 /** Carve-out: shared (sync-options unpacker; runs once per `syncRules` invocation). */
 function parseSyncOpts(options?: SyncOptions, ctx?: Partial<Context>) {
   const quiet = options?.quiet ?? false;
@@ -379,29 +327,6 @@ function parseSyncOpts(options?: SyncOptions, ctx?: Partial<Context>) {
   const dryRun = options?.dryRun ?? false;
   const log = ctx?.logger ?? createContext({ quiet, compact: options?.compact }).logger;
   return { quiet, verbose, dryRun, log };
-}
-
-/**
- * Carve-out: bridge (ai-rules-delegated agents only — NOT a native carve-out).
- * Returns the delegated-content map; native carve-outs go through
- * {@link computeRulesDiff}'s `mergedRules` branch instead. Empty Map when
- * `ai-rules` is missing or no canary is in `targets` (see
- * {@link delegateRulesGenerate} contract).
- *
- * Exported so `src/drift-checks/rules.ts` can compute the SAME per-target
- * content `syncRules` writes — otherwise drift falsely reports delegated
- * agents as out-of-date right after a successful sync.
- */
-export function collectCanaryDelegation(
-  targets: ReadonlyArray<{ agentName: string }>,
-  deployRules: string | undefined,
-): ReadonlyMap<string, string> {
-  if (!deployRules) return new Map();
-  const canaryAgents = [
-    ...new Set(targets.map((t) => t.agentName).filter((name) => CANARY_DELEGATED_AGENTS.has(name))),
-  ];
-  if (canaryAgents.length === 0) return new Map();
-  return delegateRulesGenerate({ agents: canaryAgents, sharedRules: deployRules });
 }
 
 /** Keep every eligible agent until writer selection checks the shared path. */
@@ -454,11 +379,10 @@ function refreshRulesSafely(manifest: Manifest, dryRun: boolean): void {
 /** Carve-out: shared (entry-point orchestrator — runs the same diff/apply
  *  pipeline for every carve-out + the delegated bridge in one pass).
  *
- *  `deployRules` = shared rules + compressed skills listing. Used as ai-rules input AND as carve-out native-path content.
- *  Slice 4: delegated agents no longer fall back to native content silently;
- *  they skip when the delegation map is empty (see {@link computeRulesDiff}).
+ *  `deployRules` = shared rules + compressed skills listing: the renderer input
+ *  and the content of every agent without its own.
  *
- *  One target list, one delegation call, one apply pass. */
+ *  One target list, one render call, one apply pass. */
 export async function syncRules(options?: SyncOptions, ctx?: Partial<Context>): Promise<void> {
   const { quiet, verbose, dryRun, log } = parseSyncOpts(options, ctx);
   const state = ctx?.state?.require({ quiet }) ?? requireState({ quiet });
@@ -485,13 +409,14 @@ export async function syncRules(options?: SyncOptions, ctx?: Partial<Context>): 
 
   // Never write rules for an agent the state marks not detected.
   const targets = getRulesFileTargets(state);
-  const delegated = collectCanaryDelegation(targets, deployRules);
-  const targetInputs = chooseRulesFileWriters(targets, delegated).map(buildTargetInput);
+  const agentNames = targets.map((t) => t.agentName);
+  const { content: rendered, failure } = renderRules(agentNames, deployRules);
+  const targetInputs = chooseRulesFileWriters(targets, rendered).map(buildTargetInput);
   // Plugin rules never go into global rules files: they are repo-scoped and
   // served per session by `agentbrew plugin rules` (#208 step 7).
-  const diffs = computeRulesDiff(deployRules ?? "", targetInputs, delegated);
+  const diffs = computeRulesDiff(deployRules, targetInputs, rendered);
 
-  if (!quiet) warnWhenDelegationEmpty(delegated, targets, log);
+  if (!quiet && failure) log.warn(`Rulesync did not render the rules (${failure}); used the native writer.`);
   if (!quiet) logRulesHeader(log, dryRun);
 
   const sharedManifest = ctx?.manifest !== undefined;

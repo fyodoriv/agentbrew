@@ -3,11 +3,10 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("./rules-delegate.js", () => ({
-  delegateRulesGenerate: vi.fn(
-    ({ agents, sharedRules }: { agents: string[]; sharedRules: string }) =>
-      new Map(agents.map((agent) => [agent, sharedRules])),
-  ),
+vi.mock("./rulesync-render.js", () => ({
+  renderRules: vi.fn((agents: string[], sharedRules: string) => ({
+    content: new Map(agents.map((agent) => [agent, sharedRules])),
+  })),
 }));
 
 import { installRule } from "../catalog/install-other.js";

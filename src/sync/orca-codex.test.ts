@@ -25,8 +25,8 @@ vi.mock("./mcp-delegate.js", async (importOriginal) => ({
   isMcpmAvailable: () => false,
 }));
 
-vi.mock("./rules-delegate.js", () => ({
-  delegateRulesGenerate: () => new Map([["codex", "Generated rules."]]),
+vi.mock("./rulesync-render.js", () => ({
+  renderRules: () => ({ content: new Map([["codex", "Generated rules."]]) }),
 }));
 
 const config = readFileSync(new URL("./fixtures/orca-codex.toml", import.meta.url), "utf-8");

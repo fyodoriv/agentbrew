@@ -3,8 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// No ai-rules subprocess. opencode is not an ai-rules canary, so it takes the native write path.
-vi.mock("./commands-delegate.js", () => ({ delegateCommandsGenerate: vi.fn(() => new Map()) }));
+vi.mock("./rulesync-render.js", () => ({ renderCommands: vi.fn(() => ({ content: new Map() })) }));
 
 import { loadManifest } from "../manifest.js";
 import { defaultState, invalidateState, saveState } from "../state.js";

@@ -37,7 +37,7 @@ The codebase has three concentric layers; cross-layer reads are forbidden in the
 
 1. **CLI / commands layer** (`src/cli.ts`, `src/commands/`) — argv parsing, output formatting, exit codes. Stateless.
 2. **Engine layer** (`src/sync/`, `src/catalog/`, `src/mcp/`, `src/skills/`, `src/core/`) — pure functions where possible; isolated I/O at adapter boundaries. This is where business logic lives.
-3. **Adapter layer** (`src/sync/mcp-delegate.ts`, `rules-delegate.ts`, `commands-delegate.ts`, per-agent maps in `src/core/agents.yaml`) — calls out to external tools (`mcpm`, `ai-rules`, `skills add`) or writes config files.
+3. **Adapter layer** (`src/sync/mcp-delegate.ts`, `rulesync-render.ts`, per-agent maps in `src/core/agents.yaml`) — calls out to external tools (`mcpm`, `rulesync`, `skills add`) or writes config files.
 
 State lives only in `~/.config/agentbrew/` (manifest, state, backups). The repo itself is stateless.
 
@@ -48,8 +48,8 @@ Detailed table is in [`docs/repo-map.md` § "Data Flow"](docs/repo-map.md#data-f
 | Source | Engine | Target | Carve-outs vs delegated |
 |---|---|---|---|
 | `state.yaml` `mcpServers` | `mcp-sync.ts` | Native and delegated MCP configs | `AGENTBREW_ONLY_MCP_AGENTS` stay native; `MCP_INTERSECTION_AGENTS` flow through `mcpm` (matrix: `src/sync/mcp-sync-carveout-matrix.test.ts`) |
-| `shared-rules.md` | `rules-sync.ts` | Native carve-outs + ai-rules delegation | `AGENTBREW_ONLY_RULES_AGENTS` native; `CANARY_DELEGATED_AGENTS` delegate (matrix: `src/sync/rules-sync-carveout-matrix.test.ts`) |
-| `commands/*.md` | `command-sync.ts` | Native carve-outs + ai-rules delegation | carve-outs per `src/core/commands-agent-map.ts`; `CANARY_DELEGATED_AGENTS` delegate |
+| `shared-rules.md` | `rules-sync.ts` | Native writer; text from Rulesync for some agents | `RULE_TARGETS` in `rulesync-render.ts` (matrix: `src/sync/rules-sync-carveout-matrix.test.ts`) |
+| `commands/*.md` | `command-sync.ts` | Native writer; text from Rulesync for some agents | `COMMAND_TARGETS` in `rulesync-render.ts` |
 | installed skill selections + opt-in source dirs | `skills-sync.ts` | symlinks into `~/.*/skills/*` | agents with `readsFrom` skip duplicate |
 
 **Always-fresh managed skills.** Plain `agentbrew sync` (via `src/sync/soft-update.ts` + `refreshInstalledSkills` in `src/sync-runner.ts`) refetches stale caches and re-copies installed skills for agentbrew-managed sources only (`origin: catalog`, `team:<label>`, `global`). User/project/agentfile sources refresh on `agentbrew sync --pull` only. Built-in `skill-plugins/dev/` is read directly from the agentbrew checkout — no cache step.
@@ -113,7 +113,7 @@ row names a file that does not exist.
 | MCP Registry (`registry.modelcontextprotocol.io`) | `src/adapters/mcp-registry.ts` | adapter |
 | skills CLI (`npx skills`) | `src/update.ts` | direct: two read-and-update calls in one function; the delegation layer is `npx` itself |
 | mcpm.sh | `src/sync/mcp-delegate.ts` | direct: the `*-delegate.ts` module is the boundary for this tool |
-| ai-rules | `src/sync/rules-delegate.ts`, `src/sync/commands-delegate.ts` | direct: same delegate-module boundary |
+| Rulesync | `src/sync/rulesync-render.ts` | direct: one module owns the subprocess; the native text is the fallback |
 | GitHub CLI (`gh`) | `src/integrations/gh-issues.ts` | direct: one integration module owns every call |
 | Ollama | `src/mcp/opencode-bootstrap.ts`, `src/mcp/ollama-app-owner.ts` | direct: optional local-model bootstrap; it defers to the Ollama app's login item when present |
 | git | `src/core/git-retry.ts`, `src/mcp/mcp-git.ts` | direct: a system tool, wrapped for retries only |

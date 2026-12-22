@@ -2,8 +2,7 @@
  * Subprocess wrapper that delegates MCP-server registry-install to mcpm.sh.
  *
  * Slices 2, 3a, and 3b of `delegate-mcp-to-mcpm` (TASKS.md). Sibling of
- * `rules-delegate.ts` (rules-to-ai-rules slice 2 — `delegateRulesGenerate`)
- * and the `delegateRemoteSkill` integration in `add-source.ts` (skills CLI
+ * the `delegateRemoteSkill` integration in `add-source.ts` (skills CLI
  * slice 4). The boundary helper lives next to `mcp-sync.ts` because the
  * only caller is `installFromRegistry`; if a second caller appears the
  * file moves to `src/core/`.

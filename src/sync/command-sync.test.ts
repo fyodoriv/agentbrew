@@ -41,13 +41,6 @@ vi.mock("../manifest.js", async () => {
   };
 });
 
-// Slice 2 of `delegate-commands-to-ai-rules`: mock the subprocess
-// wrapper so `syncCommands` tests don't try to `mkdtempSync` against
-// the partially-mocked node:fs (which would throw "No mkdtempSync
-// export"). The real helper has its own dedicated test file
-// (`commands-delegate.test.ts`); here we just need a stub that returns
-// an empty Map so the canary integration falls back to the native
-// transform path under test.
 // Built-in commands (/agentbrew) have their own test (builtin-commands.test.ts); here only user and Agentfile sources.
 vi.mock("./builtin-commands.js", () => ({
   builtinCommandsDir: () => undefined,
@@ -55,8 +48,9 @@ vi.mock("./builtin-commands.js", () => ({
   SHIPPED_BUILTIN_COPY_HASHES: new Set(),
 }));
 
-vi.mock("./commands-delegate.js", () => ({
-  delegateCommandsGenerate: vi.fn(() => new Map()),
+// No renderer subprocess against the partially mocked node:fs.
+vi.mock("./rulesync-render.js", () => ({
+  renderCommands: vi.fn(() => ({ content: new Map() })),
 }));
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync } from "node:fs";
@@ -68,8 +62,6 @@ import { loadManifest, saveManifest, writeIfChanged } from "../manifest.js";
 import { loadState, saveState } from "../state.js";
 import {
   addCommand,
-  CANARY_DELEGATED_AGENTS,
-  collectCanaryDelegation,
   computeCommandsDiff,
   getCommandTargets,
   initCommands,
@@ -77,9 +69,6 @@ import {
   remapFilename,
   syncCommands,
 } from "./command-sync.js";
-import { delegateCommandsGenerate } from "./commands-delegate.js";
-
-const mockDelegateCommandsGenerate = vi.mocked(delegateCommandsGenerate);
 
 const mockExistsSync = vi.mocked(existsSync);
 const mockMkdirSync = vi.mocked(mkdirSync);
@@ -543,12 +532,6 @@ describe("syncCommands", () => {
     });
 
     it("reports the actual count when manifest-tracked files are pruned", async () => {
-      // Slice 4 of `delegate-commands-to-ai-rules` hardened the contract
-      // for canary agents (claude-code, amp, firebender): they skip when the
-      // delegation map is empty (the test-level `vi.mock("./commands-delegate.js")`
-      // returns an empty Map). Use a carve-out agent (opencode) here so
-      // the prune-count assertion exercises the native path that's
-      // unaffected by the slice 4 skip semantics.
       // opencode's commandsDir from agents.yaml is `~/.config/opencode/commands`.
       const trackedPath = `${homedir()}/.config/opencode/commands/old.md`;
       vi.mocked(loadManifest).mockReturnValue({ hashes: { [trackedPath]: "mock-hash" } });
@@ -1059,246 +1042,39 @@ describe("getCommandTargets — unsupported-agent skip coverage", () => {
   });
 });
 
-describe("computeCommandsDiff — delegated content", () => {
-  // Slice 2 of `delegate-commands-to-ai-rules`: when an agent is in
-  // `CANARY_DELEGATED_AGENTS` AND the delegated map has content for
-  // that filename, the delegated content overrides the native transform.
-  // For filenames not in the delegated map, the native transform still
-  // applies (additive — slice 4 will harden to "skip on missing").
-  it("uses delegated content for matching agents and filenames", () => {
-    const delegated = new Map<string, ReadonlyMap<string, string>>([
-      ["claude-code", new Map([["hello.md", "DELEGATED CONTENT"]])],
-    ]);
+describe("computeCommandsDiff — rendered content", () => {
+  const target = (agentName: string, transform = identityTransform) => ({
+    agentName,
+    exists: true,
+    transform,
+    fileExt: ".md",
+    existingFiles: new Map<string, string>(),
+  });
+
+  it("writes rendered content where it exists and the source text everywhere else", () => {
+    const rendered = new Map([["claude-code", new Map([["hello.md", "RENDERED"]])]]);
     const diffs = computeCommandsDiff(
-      [{ filename: "hello.md", content: "# Native source\n" }],
       [
-        {
-          agentName: "claude-code",
-          exists: true,
-          transform: identityTransform,
-          fileExt: ".md",
-          existingFiles: new Map(),
-        },
+        { filename: "hello.md", content: "# Source\n" },
+        { filename: "other.md", content: "# Other\n" },
       ],
+      [target("claude-code"), target("amp")],
       undefined,
-      delegated,
+      rendered,
     );
-    expect(diffs[0].synced).toBe(1);
-    expect(diffs[0].actions[0].content).toBe("DELEGATED CONTENT");
+    expect(diffs[0].actions.map((action) => action.content)).toEqual(["RENDERED", "# Other\n"]);
+    expect(diffs[1].actions.map((action) => action.content)).toEqual(["# Source\n", "# Other\n"]);
   });
 
-  it("skips delegated-only agents when their renderer inventory is missing", () => {
-    // AMP and Firebender require renderer output; Claude supports native Markdown.
-    const delegated = new Map<string, ReadonlyMap<string, string>>();
+  it("applies the target's transform to rendered content", () => {
+    const rendered = new Map([["amp", new Map([["run.md", "<!-- turbo -->"]])]]);
+    const transform = (content: string) => content.replace("<!-- turbo -->", "// turbo");
     const diffs = computeCommandsDiff(
-      [{ filename: "hello.md", content: "# Native\n" }],
-      [
-        {
-          agentName: "amp",
-          exists: true,
-          transform: identityTransform,
-          fileExt: ".md",
-          existingFiles: new Map(),
-        },
-      ],
+      [{ filename: "run.md", content: "# source\n" }],
+      [target("amp", transform)],
       undefined,
-      delegated,
+      rendered,
     );
-    expect(diffs[0].skipped).toBe(true);
-    expect(diffs[0].actions).toHaveLength(0);
-    expect(diffs[0].synced).toBe(0);
-  });
-
-  it.each(["amp", "firebender"])("skips %s when only part of its command inventory was rendered", (agentName) => {
-    const delegated = new Map([[agentName, new Map([["first.md", "Rendered first command."]])]]);
-    const diffs = computeCommandsDiff(
-      [
-        { filename: "first.md", content: "Native first." },
-        { filename: "missing.md", content: "Raw source must not count as rendered." },
-      ],
-      [
-        {
-          agentName,
-          exists: true,
-          transform: identityTransform,
-          fileExt: ".md",
-          existingFiles: new Map([["missing.md", "Raw source must not count as rendered."]]),
-        },
-      ],
-      { prune: true },
-      delegated,
-    );
-    expect(diffs[0].skipped).toBe(true);
-    expect(diffs[0].actions).toHaveLength(0);
-  });
-
-  it("non-canary agents still fall back to source content when delegation is missing", () => {
-    // Carve-outs (gemini-cli, claude-desktop, opencode)
-    // are not in CANARY_DELEGATED_AGENTS so the slice-4 hardening does
-    // NOT apply to them. They continue to read source + apply
-    // transform when the delegation map has no entry for them.
-    const delegated = new Map<string, ReadonlyMap<string, string>>();
-    const diffs = computeCommandsDiff(
-      [{ filename: "hello.md", content: "# Source\n" }],
-      [
-        {
-          agentName: "opencode",
-          exists: true,
-          transform: identityTransform,
-          fileExt: ".md",
-          existingFiles: new Map(),
-        },
-      ],
-      undefined,
-      delegated,
-    );
-    expect(diffs[0].skipped).toBe(false);
-    expect(diffs[0].actions[0].content).toBe("# Source\n");
-  });
-
-  it("Claude delegation with a missing filename uses native Markdown for that file", () => {
-    // Claude supports native Markdown for a missing rendered file. Strict targets skip incomplete inventories.
-    const delegated = new Map<string, ReadonlyMap<string, string>>([
-      ["claude-code", new Map([["other.md", "DELEGATED"]])],
-    ]);
-    const diffs = computeCommandsDiff(
-      [{ filename: "hello.md", content: "# Source fallback\n" }],
-      [
-        {
-          agentName: "claude-code",
-          exists: true,
-          transform: identityTransform,
-          fileExt: ".md",
-          existingFiles: new Map(),
-        },
-      ],
-      undefined,
-      delegated,
-    );
-    expect(diffs[0].skipped).toBe(false);
-    expect(diffs[0].actions[0].content).toBe("# Source fallback\n");
-  });
-
-  it("does not affect non-delegated agents", () => {
-    // Even if the delegation map carries content keyed by the agent,
-    // it should only override the transform for that agent — other
-    // agents in the same diff call see their native transform.
-    const delegated = new Map<string, ReadonlyMap<string, string>>([
-      ["claude-code", new Map([["hello.md", "DELEGATED"]])],
-    ]);
-    const diffs = computeCommandsDiff(
-      [{ filename: "hello.md", content: "# Source\n" }],
-      [
-        {
-          agentName: "claude-code",
-          exists: true,
-          transform: identityTransform,
-          fileExt: ".md",
-          existingFiles: new Map(),
-        },
-        {
-          agentName: "opencode",
-          exists: true,
-          transform: identityTransform,
-          fileExt: ".md",
-          existingFiles: new Map(),
-        },
-      ],
-      undefined,
-      delegated,
-    );
-    expect(diffs[0].actions[0].content).toBe("DELEGATED");
-    expect(diffs[1].actions[0].content).toBe("# Source\n");
-  });
-
-  it("applies the target's transform to delegated content", () => {
-    const delegated = new Map<string, ReadonlyMap<string, string>>([
-      ["amp", new Map([["run.md", "---\ndescription: Run\n---\n\n# Run\n\n<!-- turbo -->\n```bash\necho hi\n```\n"]])],
-    ]);
-    const diffs = computeCommandsDiff(
-      [{ filename: "run.md", content: "# original source — should be ignored when delegated\n" }],
-      [
-        {
-          agentName: "amp",
-          exists: true,
-          transform: (content: string) =>
-            content.replace(/^---\n[\s\S]*?\n---\n\n?/, "").replace(/<!--\s*turbo\s*-->/g, "// turbo"),
-          fileExt: ".md",
-          existingFiles: new Map(),
-        },
-      ],
-      undefined,
-      delegated,
-    );
-    const written = diffs[0].actions[0].content ?? "";
-    expect(written).not.toContain("---\ndescription:");
-    expect(written).not.toContain("<!-- turbo -->");
-    expect(written).toContain("// turbo");
-    expect(written).toContain("# Run");
-  });
-});
-
-describe("CANARY_DELEGATED_AGENTS — slice 2–5 invariants", () => {
-  it("includes claude-code (slice 2) and the slice 5 free-capability gains (amp, firebender)", () => {
-    expect(CANARY_DELEGATED_AGENTS.has("claude-code")).toBe(true);
-    expect(CANARY_DELEGATED_AGENTS.has("amp")).toBe(true);
-    expect(CANARY_DELEGATED_AGENTS.has("firebender")).toBe(true);
-  });
-
-  it("excludes AGENTBREW_ONLY_COMMANDS_AGENTS (gemini-cli, claude-desktop, opencode)", () => {
-    expect(CANARY_DELEGATED_AGENTS.has("gemini-cli")).toBe(false);
-    expect(CANARY_DELEGATED_AGENTS.has("claude-desktop")).toBe(false);
-    expect(CANARY_DELEGATED_AGENTS.has("opencode")).toBe(false);
-  });
-
-  it("matches the commands delegation canary set", () => {
-    expect([...CANARY_DELEGATED_AGENTS].sort()).toEqual(["claude-code", "amp", "firebender"].sort());
-  });
-});
-
-describe("collectCanaryDelegation — slice 2 boundary", () => {
-  it("returns explicit empty canary payloads when sources are empty so owned artifacts can be pruned", () => {
-    // Nothing to render; an explicit payload permits normal ownership-safe cleanup.
-    // Asserting the subprocess wrapper is NOT called means a missing
-    // binary doesn't surface a spurious warning when there's nothing
-    // to do.
-    mockDelegateCommandsGenerate.mockClear();
-    const result = collectCanaryDelegation([{ agentName: "claude-code" }], []);
-    expect(result.get("claude-code")?.size).toBe(0);
-    expect(mockDelegateCommandsGenerate).not.toHaveBeenCalled();
-  });
-
-  it("returns an empty Map when no canary appears in the targets list (helper is not invoked)", () => {
-    // Carve-outs only — delegation should not be invoked at all so that
-    // a missing `ai-rules` binary doesn't surface an unrelated warning
-    // on a user who isn't using any delegated agents.
-    mockDelegateCommandsGenerate.mockClear();
-    const result = collectCanaryDelegation(
-      [{ agentName: "opencode" }, { agentName: "gemini-cli" }],
-      [{ filename: "hello.md", content: "# Source\n" }],
-    );
-    expect(result.size).toBe(0);
-    expect(mockDelegateCommandsGenerate).not.toHaveBeenCalled();
-  });
-
-  it("invokes delegateCommandsGenerate with canary agents only and returns its result", () => {
-    // When canaries appear AND there are source files, the helper is
-    // called with the canary subset (not the full target list). Result
-    // is propagated as-is — this is just the boundary, not the diff.
-    // A mixed list of canary + carve-outs + canary gets filtered correctly.
-    const stub = new Map<string, Map<string, string>>([
-      ["claude-code", new Map([["hello.md", "ai-rules-stub"]])],
-      ["amp", new Map([["hello.md", "amp-stub"]])],
-    ]);
-    mockDelegateCommandsGenerate.mockReturnValueOnce(stub);
-    const result = collectCanaryDelegation(
-      [{ agentName: "opencode" }, { agentName: "claude-code" }, { agentName: "amp" }, { agentName: "gemini-cli" }],
-      [{ filename: "hello.md", content: "# Source\n" }],
-    );
-    expect(mockDelegateCommandsGenerate).toHaveBeenCalledWith({
-      agents: ["claude-code", "amp"],
-      sourceCommands: [{ filename: "hello.md", content: "# Source\n" }],
-    });
-    expect(result).toBe(stub);
+    expect(diffs[0].actions[0].content).toBe("// turbo");
   });
 });

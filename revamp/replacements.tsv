@@ -5,7 +5,7 @@ X03	REPLACE	tooling/tasks.md	packages/mcp	check_skill_folders && check_task_host
 X04	REPLACE	tooling/tasks.md	packages/cli/src/backend/github-issues.ts	check_skill_folders && check_task_hosts && check_skills_call_gh	-	core	-
 X05	REPLACE	tooling/tasks.md	packages/parser	test -e "$TASKSMD/spec.md"	-	bet	-
 X06	WRAP	tooling/tasks.md	packages/lint	check_issue_body_lint	-	core	-
-X07	WRAP	tooling/agentbrew	src/sync/rules-delegate.ts	check_rulesync_render && gone "$AGENTBREW" src/sync/commands-delegate.ts	pending	core	check_retained_renderer
+X07	WRAP	tooling/agentbrew	src/sync/rules-delegate.ts	check_rulesync_render && gone "$AGENTBREW" src/sync/commands-delegate.ts	https://github.com/dyoshikawa/rulesync/pull/4416	core	check_retained_renderer
 X08	CONTRIBUTE	tooling/dotfiles	bin/dotfiles-reload-launchagents	check_watchpaths	pending	core	test -x "$DOTFILES/bin/dotfiles-reload-launchagents" && check_watchpaths_kept
 X09	WRAP	careerbrew	src/careerbrew/backup.py	check_restic_roundtrip && check_careerbrew_uses_restic	-	core	-
 X10	REPLACE	tooling/dotfiles	-	check_enrollment_choice	-	core	-

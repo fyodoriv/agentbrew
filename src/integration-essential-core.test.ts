@@ -76,10 +76,9 @@ vi.mock("./sync/mcp-delegate.js", () => ({
   mcpServerConfigEquals: vi.fn(() => true),
 }));
 
-// Block the rules ai-rules delegation so syncRules exercises the native
-// shared-rules path the carve-outs rely on.
-vi.mock("./sync/rules-delegate.js", () => ({
-  delegateRulesGenerate: vi.fn(() => new Map()),
+// No renderer subprocess: syncRules writes the shared-rules path the carve-outs rely on.
+vi.mock("./sync/rulesync-render.js", () => ({
+  renderRules: vi.fn(() => ({ content: new Map() })),
 }));
 
 // Prevent network calls for source fetching.
@@ -255,9 +254,7 @@ describe("essential core: cross-agent sync (US 02–06, US 20)", () => {
     await syncRules();
 
     // Read the augment file and confirm the managed section now contains the
-    // shared-rules content (carve-out invariant: native shared-rules path
-    // is exercised; delegated agents would pick up `delegateRulesGenerate`
-    // payload but the mock returns an empty Map here).
+    // shared-rules content.
     const augmentRules = (await import("node:fs")).readFileSync(join(TEST_HOME, ".augment", "guidelines.md"), "utf-8");
     expect(augmentRules).toContain("Use conventional commits");
     expect(augmentRules).not.toContain("\nold\n");

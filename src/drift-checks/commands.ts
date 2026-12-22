@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { filterReadsFromAgents } from "../core/agents.js";
 import { logSkipped } from "../core/logger.js";
@@ -6,7 +6,7 @@ import { loadManifest } from "../manifest.js";
 import { COMMANDS_DIR } from "../paths.js";
 import { loadState } from "../state.js";
 import { codexCommandSkillDrift } from "../sync/codex-command-skills.js";
-import { CANARY_DELEGATED_AGENTS, collectCanaryDelegation, getAllSourceCommands } from "../sync/command-sync.js";
+import { getAllSourceCommands } from "../sync/command-sync.js";
 import { AGENT_DEFINITIONS } from "../types.js";
 import { expandHome } from "../utils.js";
 import type { DriftItem } from "./types.js";
@@ -55,26 +55,6 @@ function checkCommandsDriftForAgent(agent: (typeof AGENT_DEFINITIONS)[number], s
   return drift;
 }
 
-/** Read the source command file payload so the canary delegation
- *  invocation produces the same per-agent content `syncCommands`
- *  writes (otherwise drift reports false-positives right after a
- *  successful sync). Mirrors the same pattern in
- *  `checkRulesDrift` → `collectCanaryDelegation`. */
-function readSourceCommandPayloads(
-  commandsDir: string,
-  sourceFiles: string[],
-): Array<{ filename: string; content: string }> {
-  const payloads: Array<{ filename: string; content: string }> = [];
-  for (const filename of sourceFiles) {
-    try {
-      payloads.push({ filename, content: readFileSync(join(commandsDir, filename), "utf-8") });
-    } catch (e) {
-      logSkipped(`drift/commands/readSource(${filename})`, e);
-    }
-  }
-  return payloads;
-}
-
 export function checkCommandsDrift(): DriftItem[] {
   const state = loadState();
   if (!state) return [];
@@ -104,31 +84,7 @@ export function checkCommandsDrift(): DriftItem[] {
   const allTargets = AGENT_DEFINITIONS.filter((a) => a.commandsDir !== undefined && detectedNames.has(a.name));
   const targets = filterReadsFromAgents(allTargets, detectedNames);
 
-  // Slice 4 of `delegate-commands-to-ai-rules`: canary agents (claude-code,
-  // amp, firebender) skip sync when ai-rules isn't producing output for them. Drift
-  // must mirror the same skip semantics — otherwise it false-positives
-  // every "missing command" right after a successful sync against an
-  // ai-rules-less environment. The pattern matches `checkRulesDrift`
-  // (src/drift-checks/rules.ts) precedent.
-  const sourcePayloads = readSourceCommandPayloads(commandsDir, sourceFiles);
-  // collectCanaryDelegation takes `{ agentName }` shape; targets here
-  // use `name`. Translate at the boundary.
-  const delegated = collectCanaryDelegation(
-    targets.map((t) => ({ agentName: t.name })),
-    sourcePayloads,
-  );
-
-  return [
-    ...nativeDrift,
-    ...targets.flatMap((agent) => {
-      if (CANARY_DELEGATED_AGENTS.has(agent.name) && !delegated.has(agent.name)) {
-        // Canary agent that didn't receive delegated content — sync
-        // skipped it; drift must skip it too.
-        return [];
-      }
-      return checkCommandsDriftForAgent(agent, sourceFiles);
-    }),
-  ];
+  return [...nativeDrift, ...targets.flatMap((agent) => checkCommandsDriftForAgent(agent, sourceFiles))];
 }
 
 /** Scan a single agent's command dir for untracked (user-created) commands. */

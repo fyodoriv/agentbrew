@@ -7,7 +7,7 @@ import { codexCommandSkillName } from "./codex-command-skills.js";
 import { listCommands, syncCommands } from "./command-sync.js";
 
 vi.mock("./builtin-commands.js", () => ({ builtinCommandsDir: () => undefined, builtinCommandNames: () => [] }));
-vi.mock("./commands-delegate.js", () => ({ delegateCommandsGenerate: () => new Map() }));
+vi.mock("./rulesync-render.js", () => ({ renderCommands: vi.fn(() => ({ content: new Map() })) }));
 
 const body = "Synthetic command body must stay out of readiness JSON.\n";
 let lines: string[];

@@ -6,16 +6,10 @@ import { applyAgentfile } from "../agentfile-apply.js";
 import { loadState, saveState } from "../state.js";
 import { codexCommandSkillName } from "./codex-command-skills.js";
 import { getAllSourceCommands, syncCommands } from "./command-sync.js";
-import { delegateCommandsGenerate } from "./commands-delegate.js";
 import { commandNameClashes } from "./name-clashes.js";
 
 vi.mock("./builtin-commands.js", () => ({ builtinCommandsDir: () => undefined, builtinCommandNames: () => [] }));
-vi.mock("./commands-delegate.js", () => ({
-  delegateCommandsGenerate: vi.fn(
-    ({ sourceCommands: files }: { sourceCommands: Array<{ filename: string; content: string }> }) =>
-      new Map([["claude-code", new Map(files.map((file) => [file.filename, file.content]))]]),
-  ),
-}));
+vi.mock("./rulesync-render.js", () => ({ renderCommands: vi.fn(() => ({ content: new Map() })) }));
 
 function fixture() {
   const dir = mkdtempSync(join(homedir(), "selected-command-"));
@@ -147,9 +141,8 @@ describe("selected command sources", () => {
     expect(readFileSync(join(f.native, "references/command.md"), "utf-8")).toBe("Returned canonical command.\n");
   });
 
-  it("deploys and prunes both hosts with a missing renderer", async () => {
+  it("deploys and prunes both hosts without rendered content", async () => {
     const f = fixture();
-    vi.mocked(delegateCommandsGenerate).mockReturnValueOnce(new Map());
     await syncCommands({ quiet: true });
     expect(readFileSync(f.claude, "utf-8")).toBe(readFileSync(f.selected, "utf-8"));
     expect(readFileSync(join(f.native, "references/command.md"), "utf-8")).toBe(readFileSync(f.selected, "utf-8"));
@@ -159,9 +152,8 @@ describe("selected command sources", () => {
     expect(existsSync(join(f.native, "references/command.md"))).toBe(false);
   });
 
-  it("keeps owner edits on both hosts with a missing renderer", async () => {
+  it("keeps owner edits on both hosts without rendered content", async () => {
     const f = fixture();
-    vi.mocked(delegateCommandsGenerate).mockReturnValueOnce(new Map());
     await syncCommands({ quiet: true });
     const reference = join(f.native, "references/command.md");
     expect(readFileSync(f.claude, "utf-8")).toBe(readFileSync(f.selected, "utf-8"));

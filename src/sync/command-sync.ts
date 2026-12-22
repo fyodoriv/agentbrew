@@ -21,14 +21,9 @@ import { expandHome } from "../utils.js";
 import { builtinCommandNames, builtinCommandsDir, isAgentbrewCopy } from "./builtin-commands.js";
 import { syncCodexCommandSkills } from "./codex-command-skills.js";
 import { commandSourceFiles, isUnchangedOwnedCommand } from "./command-source-files.js";
-import { delegateCommandsGenerate } from "./commands-delegate.js";
 import { commandNameClashes, warnNameClashes } from "./name-clashes.js";
 import { migrateLegacyShellPermissionMarkdown } from "./permission-patterns.js";
-
-/** Prefer ai-rules output for these agents. Claude Code also accepts the native
- * identity transform; AMP and Firebender require delegated output. The other
- * native carve-outs remain in core/commands-agent-map.ts. */
-export const CANARY_DELEGATED_AGENTS: ReadonlySet<string> = new Set(["claude-code", "amp", "firebender"]);
+import { renderCommands } from "./rulesync-render.js";
 
 interface CommandTarget {
   agentName: string;
@@ -50,8 +45,6 @@ interface CommandFileAction {
 interface CommandTargetDiff {
   agentName: string;
   skipped: boolean;
-  /** Why the agent was skipped: its commands folder is missing, or it needs ai-rules for every command. */
-  skipReason?: "no-dir" | "no-ai-rules";
   actions: CommandFileAction[];
   synced: number;
   pruned: number;
@@ -70,9 +63,8 @@ export function remapFilename(sourceFilename: string, targetExt: string): string
 /**
  * Compute per-target diff: what files to write/prune given source commands and existing target state.
  *
- * Prefer delegated payloads when available. Claude Code can use its native
- * identity transform when the renderer is absent; other delegated targets skip.
- * Native carve-outs continue to use their existing transforms.
+ * `rendered` holds the renderer's content by agent and source filename; every
+ * other agent gets the source text. Each agent's transform applies on top.
  */
 export function computeCommandsDiff(
   sourceFiles: Array<{ filename: string; content: string; builtinName?: boolean }>,
@@ -84,15 +76,13 @@ export function computeCommandsDiff(
     existingFiles: Map<string, string>;
   }>,
   options?: { prune?: boolean; retiredBuiltins?: readonly string[] },
-  delegated?: ReadonlyMap<string, ReadonlyMap<string, string>>,
+  rendered?: ReadonlyMap<string, ReadonlyMap<string, string>>,
 ): CommandTargetDiff[] {
   const prune = options?.prune ?? false;
   const retired = options?.retiredBuiltins ?? [];
-  return targets.map((target) => {
-    const isCanary = CANARY_DELEGATED_AGENTS.has(target.agentName);
-    const delegatedForAgent = delegated?.get(target.agentName);
-    return computeSingleTargetDiff(target, sourceFiles, { prune, retired }, delegatedForAgent, isCanary);
-  });
+  return targets.map((target) =>
+    computeSingleTargetDiff(target, sourceFiles, { prune, retired }, rendered?.get(target.agentName)),
+  );
 }
 
 interface TargetInput {
@@ -117,7 +107,7 @@ function retiredPruneActions(target: TargetInput, retired: readonly string[]): C
 function writeActions(
   target: TargetInput,
   sourceFiles: SourceFile[],
-  delegatedForAgent: ReadonlyMap<string, string> | undefined,
+  renderedForAgent: ReadonlyMap<string, string> | undefined,
 ): { actions: CommandFileAction[]; targetFilenames: Set<string>; errors: string[] } {
   const actions: CommandFileAction[] = [];
   const targetFilenames = new Set<string>();
@@ -125,12 +115,7 @@ function writeActions(
   for (const source of sourceFiles) {
     const targetFilename = remapFilename(source.filename, target.fileExt);
     targetFilenames.add(targetFilename);
-    // Slices 2–4: prefer ai-rules-generated content as the source for
-    // delegated agents, then apply the agent's native transform on
-    // top. For claude-code (identity) the transform is a no-op so the
-    // delegated content survives byte-for-byte.
-    // Carve-outs (not in CANARY_DELEGATED_AGENTS) read source content + apply transform.
-    const baseContent = delegatedForAgent?.get(source.filename) ?? source.content;
+    const baseContent = renderedForAgent?.get(source.filename) ?? source.content;
     // A transform error (bad frontmatter YAML) skips only this command for this agent.
     // The target name stays in `targetFilenames`, so a prune never deletes the older copy.
     let transformed: string;
@@ -149,28 +134,17 @@ function writeActions(
 
 function computeSingleTargetDiff(
   target: TargetInput,
-  allSourceFiles: SourceFile[],
+  sourceFiles: SourceFile[],
   pruneOptions: { prune: boolean; retired: readonly string[] },
-  delegatedForAgent: ReadonlyMap<string, string> | undefined,
-  isCanary: boolean,
+  renderedForAgent: ReadonlyMap<string, string> | undefined,
 ): CommandTargetDiff {
   if (!target.exists) {
-    return { agentName: target.agentName, skipped: true, skipReason: "no-dir", actions: [], synced: 0, pruned: 0 };
+    return { agentName: target.agentName, skipped: true, actions: [], synced: 0, pruned: 0 };
   }
 
-  // Claude reads source Markdown directly. Other delegated formats need a complete renderer inventory.
   const retired = retiredPruneActions(target, pruneOptions.retired);
-  const unavailableInventory =
-    isCanary &&
-    !NATIVE_FALLBACK_AGENTS.has(target.agentName) &&
-    allSourceFiles.some((source) => !delegatedForAgent?.has(source.filename));
-  const sourceFiles = unavailableInventory ? [] : allSourceFiles;
-  if (unavailableInventory && sourceFiles.length === 0 && retired.length === 0) {
-    return { agentName: target.agentName, skipped: true, skipReason: "no-ai-rules", actions: [], synced: 0, pruned: 0 };
-  }
-
-  const { actions, targetFilenames, errors } = writeActions(target, sourceFiles, delegatedForAgent);
-  const prune = pruneOptions.prune && !unavailableInventory;
+  const { actions, targetFilenames, errors } = writeActions(target, sourceFiles, renderedForAgent);
+  const prune = pruneOptions.prune;
   const unmatched = prune ? [...target.existingFiles.keys()].filter((filename) => !targetFilenames.has(filename)) : [];
   // Built-in commands turned off: remove the copies agentbrew deployed, even on a sync that does not prune.
   const retiredNames = new Set(retired.map((action) => action.filename).filter((name) => !targetFilenames.has(name)));
@@ -190,9 +164,6 @@ function computeSingleTargetDiff(
 }
 
 const identity: CommandTransform = (content) => content;
-
-/** Delegated targets whose complete native command format is plain Markdown. */
-const NATIVE_FALLBACK_AGENTS: ReadonlySet<string> = new Set(["claude-code"]);
 
 export function getCommandTargets(): CommandTarget[] {
   const withCommands = AGENT_DEFINITIONS.filter((a) => a.commandsDir !== undefined);
@@ -629,10 +600,6 @@ function processSingleDiff(opts: ProcessDiffOpts): {
     // (many agents detected, most without a commands/ dir yet).
     // Verbose mode keeps the detail for debugging; non-verbose shows a
     // single collapsed summary line that names the mkdir fix.
-    if (diff.skipReason === "no-ai-rules") {
-      if (!quiet && verbose) log.log(log.dim(`  - ${diff.agentName} — skipped (needs ai-rules for these commands)`));
-      return { synced: 0, pruned: 0, skipped: 0, missingDir: 0 };
-    }
     if (!quiet && verbose) log.log(log.dim(`  - ${diff.agentName} — skipped (dir not found)`));
     return { synced: 0, pruned: 0, skipped: 0, missingDir: 1 };
   }
@@ -727,26 +694,16 @@ export function getAllSourceCommands(): Array<{ filename: string; content: strin
   return getCommandSourceInventory().map(({ filename, content, builtinName }) => ({ filename, content, builtinName }));
 }
 
-/**
- * Slice 2 of `delegate-commands-to-ai-rules`: invoke
- * {@link delegateCommandsGenerate} for the canary agents only. Returns
- * an empty Map when:
- *   - no canary appears in the targets list,
- *   - or the helper returned empty (binary missing / subprocess failure /
- *     unreadable output — see {@link delegateCommandsGenerate} contract).
- *
- * Exported so tests + future drift-checks can compute the SAME per-target
- * content `syncCommands` writes without re-deriving the canary list.
- */
-export function collectCanaryDelegation(
+/** Renderer content for the targets; logs one line when Rulesync did not render it. */
+function renderForTargets(
   targets: ReadonlyArray<{ agentName: string }>,
-  sourceFiles: ReadonlyArray<{ filename: string; content: string }>,
-): ReadonlyMap<string, ReadonlyMap<string, string>> {
-  const canaryAgents = targets.map((t) => t.agentName).filter((name) => CANARY_DELEGATED_AGENTS.has(name));
-  if (canaryAgents.length === 0) return new Map();
-  // No renderer is needed to remove unchanged owned artifacts when every source is gone.
-  if (sourceFiles.length === 0) return new Map(canaryAgents.map((agent) => [agent, new Map<string, string>()]));
-  return delegateCommandsGenerate({ agents: canaryAgents, sourceCommands: sourceFiles });
+  sources: SourceFile[],
+  out: { quiet: boolean; log: Logger },
+) {
+  const agentNames = targets.map((target) => target.agentName);
+  const { content, failure } = renderCommands(agentNames, sources);
+  if (failure && !out.quiet) out.log.warn(`Rulesync did not render the commands (${failure}); used the native writer.`);
+  return content;
 }
 
 /** Built-in command files to remove after `builtinCommands: off`; an explicit --no-prune keeps them. */
@@ -838,14 +795,10 @@ export async function syncCommands(options?: SyncOptions, ctx?: Partial<Context>
 
   const targetInputs = buildTargetInputs(getCommandTargets(), dryRun);
 
-  // Slice 2 of `delegate-commands-to-ai-rules`: invoke ai-rules for the
-  // canary agents only. Returns an empty Map when no canary appears in
-  // the targets list, the binary is missing, or the subprocess fails —
-  // every target then falls through to the native transform path.
-  const delegated = collectCanaryDelegation(targetInputs, sourceFiles);
+  const rendered = renderForTargets(targetInputs, sourceFiles, { quiet, log });
 
   // ── Pure diff phase ─────────────────────────────────────────────────────
-  const diffs = computeCommandsDiff(sourceFiles, targetInputs, { prune, retiredBuiltins }, delegated);
+  const diffs = computeCommandsDiff(sourceFiles, targetInputs, { prune, retiredBuiltins }, rendered);
 
   // ── Apply phase ─────────────────────────────────────────────────────────
   const label = getSyncLabel(dryRun, sourceFiles.length);

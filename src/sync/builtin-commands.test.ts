@@ -3,8 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// No ai-rules subprocess. opencode is not an ai-rules canary, so it takes the native write path.
-vi.mock("./commands-delegate.js", () => ({ delegateCommandsGenerate: vi.fn(() => new Map()) }));
+vi.mock("./rulesync-render.js", () => ({ renderCommands: vi.fn(() => ({ content: new Map() })) }));
 
 import { contentHash } from "../manifest.js";
 import { setSetting } from "../settings.js";
@@ -108,7 +107,7 @@ describe("built-in commands", () => {
     );
   });
 
-  it("deploys built-in and user commands to Claude Code without ai-rules", async () => {
+  it("deploys built-in and user commands to Claude Code without Rulesync", async () => {
     mkdirSync(join(homedir(), ".claude", "commands"), { recursive: true });
     mkdirSync(userDir(), { recursive: true });
     writeFileSync(join(userDir(), "mine.md"), "# mine\n");
@@ -182,7 +181,7 @@ describe("built-in commands", () => {
     expect(existsSync(join(userDir(), "agentbrew.md"))).toBe(false);
   });
 
-  it("a user override reaches Claude Code without ai-rules, replacing the built-in copy", async () => {
+  it("a user override reaches Claude Code without Rulesync, replacing the built-in copy", async () => {
     const claudeCopy = join(homedir(), ".claude", "commands", "agentbrew.md");
     mkdirSync(join(homedir(), ".claude", "commands"), { recursive: true });
     await syncCommands({ quiet: true });
@@ -195,19 +194,21 @@ describe("built-in commands", () => {
     expect(readFileSync(claudeCopy, "utf-8")).toBe("# my own agentbrew command\n");
   });
 
-  it("the no-ai-rules fallback is for Claude Code only (amp and firebender cannot read its format)", async () => {
-    mkdirSync(join(homedir(), ".config", "amp", "commands"), { recursive: true });
-    mkdirSync(join(homedir(), ".firebender", "commands"), { recursive: true });
+  it("amp and firebender get the source text without a renderer", async () => {
+    const amp = join(homedir(), ".config", "amp", "commands");
+    const firebender = join(homedir(), ".firebender", "commands");
+    mkdirSync(amp, { recursive: true });
+    mkdirSync(firebender, { recursive: true });
 
     await syncCommands({ quiet: true });
 
-    expect(readdirSync(join(homedir(), ".config", "amp", "commands"))).toEqual([]);
-    expect(readdirSync(join(homedir(), ".firebender", "commands"))).toEqual([]);
+    expect(readdirSync(amp)).toContain("agentbrew.md");
+    expect(readdirSync(firebender)).toContain("agentbrew.mdc");
     rmSync(join(homedir(), ".config", "amp"), { recursive: true, force: true });
     rmSync(join(homedir(), ".firebender"), { recursive: true, force: true });
   });
 
-  it("deploys user Claude commands without ai-rules when built-ins are disabled", async () => {
+  it("deploys user Claude commands without Rulesync when built-ins are disabled", async () => {
     expect(setSetting("builtinCommands", "off").ok).toBe(true);
     invalidateState();
     mkdirSync(join(homedir(), ".claude", "commands"), { recursive: true });

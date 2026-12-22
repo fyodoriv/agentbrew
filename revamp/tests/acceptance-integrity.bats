@@ -2286,6 +2286,147 @@ personal_maintenance_receipts() {
   [ "$status" -eq 1 ]; [[ "$output" == *"another policy plan"* ]]
 }
 
+# A personal Mac whose original rehearsal passed, then one kept job was retired.
+declared_change_fixture() {
+  personal_schedule_fixture
+  export REVAMP_LAUNCHD_CHANGES="$T/launchd-changes.tsv"
+  plist_job "$T/home/Library/LaunchAgents/com.example.kept.plist" com.example.kept "" /bin/true
+  load_job com.example.kept /bin/true
+  launchd_state com.agentbrew.mcp-memory com.example.kept >"$LAUNCHD_SNAPSHOT"
+  touch -t 202612010000 "$LAUNCHD_SNAPSHOT"
+  export REVAMP_TODAY=2026-12-30
+  restore_receipt 2026-12-30
+  rm "$T/home/Library/LaunchAgents/com.example.kept.plist" "$T/launchd/loaded/com.example.kept"
+  export REVAMP_DOTFILES_BUNDLE_RECEIPT="$T/dotfiles-bundle.tsv"
+  git -C "$DOTFILES" bundle create "$T/dotfiles.bundle" --all
+  printf 'date\tarchive\tsha256\thead\n2026-12-30\t%s\t%s\t%s\n' "$T/dotfiles.bundle" \
+    "$(shasum -a 256 <"$T/dotfiles.bundle" | cut -d' ' -f1)" \
+    "$(git -C "$DOTFILES" rev-parse HEAD)" >"$REVAMP_DOTFILES_BUNDLE_RECEIPT"
+}
+
+declare_changes() { # row...
+  { printf 'date\tlabel\tstate\tsource\n'; printf '%b\n' "$@"; } >"$REVAMP_LAUNCHD_CHANGES"
+}
+
+@test "S23 personal policy: a declared job change passes the rehearsal, and a later edit asks again" {
+  declared_change_fixture
+  declare_changes '2026-12-21\tcom.example.kept\tremoved\tdotfiles#1437'
+  run bash "$REAL_DIR/restore-rehearsal.sh" launchd
+  [ "$status" -eq 0 ]; [[ "$output" == *"declared change: com.example.kept removed (dotfiles#1437), no plist"* ]]
+  LAUNCHD_CHANGES="$REVAMP_LAUNCHD_CHANGES"
+  run story_S23
+  [ "$status" -eq 0 ]
+  run launchd_rollback_ok "$LAUNCHD_SNAPSHOT"
+  [ "$status" -eq 1 ]
+  declare_changes '2026-12-22\tcom.example.kept\tremoved\tdotfiles#1437'
+  run story_S23
+  [ "$status" -eq 1 ]; [[ "$output" == *"another policy plan"* ]]
+}
+
+@test "S23 personal policy: an undeclared job change fails and names the label" {
+  declared_change_fixture
+  run bash "$REAL_DIR/restore-rehearsal.sh" launchd
+  [ "$status" -eq 1 ]; [[ "$output" == *"undeclared LaunchAgent differences: com.example.kept"* ]]
+  [ "$(tail -1 "$REVAMP_LAUNCHD_POLICY_RECEIPT" | cut -f3)" = fail ]
+}
+
+@test "S23 personal policy: a declared change needs a passing original rehearsal" {
+  declared_change_fixture
+  declare_changes '2026-12-21\tcom.example.kept\tremoved\tdotfiles#1437'
+  sed -i.bak 's/pass$/fail/' "$REVAMP_LAUNCHD_RESTORE_RECEIPT"
+  run bash "$REAL_DIR/restore-rehearsal.sh" launchd
+  [ "$status" -eq 1 ]; [[ "$output" == *"no passing original rehearsal"* ]]
+}
+
+@test "S23 personal policy: a bad declared-changes file is incomplete" {
+  declared_change_fixture
+  local good='2026-12-21\tcom.example.kept\tremoved\tdotfiles#1437' bad
+  for bad in '2026-12-21\tcom.example.retired-1\tremoved\tdotfiles#1' '2026-11-30\tcom.example.other\tremoved\tdotfiles#1' \
+    '2026-12-21\tcom.example.kept\tremoved\tdotfiles#2' '2026-12-21\tcom.example.other\tremoved\tsomeone' \
+    '2026-13-40\tcom.example.other\tremoved\tdotfiles#1' '2026-12-21\tcom.example.other\tgone\tdotfiles#1'; do
+    declare_changes "$good" "$bad"
+    run bash "$REAL_DIR/restore-rehearsal.sh" launchd
+    echo "$bad: $output"
+    [ "$status" -eq 2 ]; [[ "$output" == *"declared LaunchAgent changes"* ]]
+    [ ! -e "$REVAMP_LAUNCHD_POLICY_RECEIPT" ]
+  done
+}
+
+kept_job_returns() {
+  plist_job "$T/home/Library/LaunchAgents/com.example.kept.plist" com.example.kept "" /bin/true
+  load_job com.example.kept /bin/true
+}
+
+@test "S23 personal policy: the receipt counts accepted changes and an old receipt reads as 0" {
+  declared_change_fixture
+  LAUNCHD_CHANGES="$REVAMP_LAUNCHD_CHANGES"
+  declare_changes '2026-12-21\tcom.example.kept\tremoved\tdotfiles#1437'
+  run bash "$REAL_DIR/restore-rehearsal.sh" launchd
+  [ "$status" -eq 0 ]
+  [ "$(tail -1 "$REVAMP_LAUNCHD_POLICY_RECEIPT" | cut -f5)" = 1 ]
+  run story_S23
+  [ "$status" -eq 0 ]; [[ "$output" == *"accepted by the last rehearsal: 1"* ]]
+  rm "$REVAMP_LAUNCHD_CHANGES" "$REVAMP_LAUNCHD_POLICY_RECEIPT"
+  kept_job_returns
+  run bash "$REAL_DIR/restore-rehearsal.sh" launchd
+  [ "$status" -eq 0 ]
+  cut -f1-4 "$REVAMP_LAUNCHD_POLICY_RECEIPT" >"$T/old" && cp "$T/old" "$REVAMP_LAUNCHD_POLICY_RECEIPT"
+  run story_S23
+  [ "$status" -eq 0 ]; [[ "$output" == *"accepted by the last rehearsal: 0"* ]]
+  run bash "$REAL_DIR/restore-rehearsal.sh" launchd
+  [ "$status" -eq 0 ]
+  [ "$(head -1 "$REVAMP_LAUNCHD_POLICY_RECEIPT" | cut -f5)" = declared ]
+}
+
+@test "S23 personal policy: a job declared removed that exists again fails" {
+  declared_change_fixture
+  declare_changes '2026-12-21\tcom.example.kept\tremoved\tdotfiles#1437'
+  kept_job_returns
+  run bash "$REAL_DIR/restore-rehearsal.sh" launchd
+  [ "$status" -eq 1 ]; [[ "$output" == *"declared removed, but it exists: com.example.kept"* ]]
+}
+
+@test "S23 personal policy: a job declared edited that is missing fails" {
+  declared_change_fixture
+  declare_changes '2026-12-21\tcom.example.kept\tedited\tdotfiles#1437'
+  run bash "$REAL_DIR/restore-rehearsal.sh" launchd
+  [ "$status" -eq 1 ]; [[ "$output" == *"declared edited, but it is missing: com.example.kept"* ]]
+}
+
+@test "S23 personal policy: a new job passes only when it is declared as added" {
+  declared_change_fixture
+  kept_job_returns
+  plist_job "$T/home/Library/LaunchAgents/com.agentbrew.new.plist" com.agentbrew.new "" /bin/true
+  run bash "$REAL_DIR/restore-rehearsal.sh" launchd
+  [ "$status" -eq 1 ]; [[ "$output" == *"undeclared LaunchAgent differences: com.agentbrew.new"* ]]
+  declare_changes '2026-12-21\tcom.agentbrew.new\tedited\tdotfiles#1'
+  run bash "$REAL_DIR/restore-rehearsal.sh" launchd
+  [ "$status" -eq 1 ]; [[ "$output" == *"declare it as added: com.agentbrew.new"* ]]
+  declare_changes '2026-12-21\tcom.agentbrew.new\tadded\tdotfiles#1'
+  run bash "$REAL_DIR/restore-rehearsal.sh" launchd
+  [ "$status" -eq 0 ]
+  local sum
+  sum="$(shasum -a 256 <"$T/home/Library/LaunchAgents/com.agentbrew.new.plist" | cut -c1-12)"
+  [[ "$output" == *"declared change: com.agentbrew.new added (dotfiles#1), plist sha256 $sum"* ]]
+}
+
+@test "S23 personal policy: a declared label with no difference is a note, not a failure" {
+  declared_change_fixture
+  kept_job_returns
+  declare_changes '2026-12-21\tcom.example.kept\tedited\tdotfiles#1437'
+  run bash "$REAL_DIR/restore-rehearsal.sh" launchd
+  [ "$status" -eq 0 ]; [[ "$output" == *"declared, but no difference: com.example.kept"* ]]
+  [ "$(tail -1 "$REVAMP_LAUNCHD_POLICY_RECEIPT" | cut -f5)" = 0 ]
+}
+
+@test "X01 personal policy: registrations in an included git config file count" {
+  personal_schedule_fixture; personal_maintenance_receipts
+  mv "$GIT_CONFIG_GLOBAL" "$T/gitconfig.local"
+  git config --file "$GIT_CONFIG_GLOBAL" include.path "$T/gitconfig.local"
+  run git_maintenance_registrations_ok
+  [ "$status" -eq 0 ]
+}
+
 @test "S23 personal policy: the shared service and daily backup cannot be revoked" {
   personal_schedule_fixture
   for label in com.agentbrew.mcp-memory com.agentbrew.mcp-memory-maintain; do

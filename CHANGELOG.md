@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `agentbrew config set plannerModel|plannerEffort|implementerModel|implementerEffort|implementerAgents`
+  names the worker models once. `quota-sprint` and the `run-goal` Orca recipes
+  read them. `quota-sprint` no longer moves Claude workers to Opus while usage
+  is behind pace, takes its hosts from `implementerAgents`, and no longer picks
+  a Codex model (#2482).
 - The `run-goal` skill ships `scripts/orca-worktree-gc.sh`. A coordinator runs
   it on every pass, so finished Orca worktrees leave without an ask to the
   owner. It removes a worktree only when no agent works in it, every commit is

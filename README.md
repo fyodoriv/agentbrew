@@ -227,7 +227,7 @@ agentbrew works the same way on both. What changes is what a company plugin adds
 
 ## Install a skill or MCP server
 
-Use `agentbrew install quota-sprint` to enable `/quota-sprint owner/repo` for a weekly Codex quota reset. For continuous pacing across Codex, Claude and Kimi, follow the [switch-on steps](skill-plugins/workflow/quota-sprint/SKILL.md#switch-on). The coordinator reclaims finished worktrees after merges and on a timer. See the [coordinator workflow](skill-plugins/workflow/quota-sprint/SKILL.md).
+`agentbrew install quota-sprint` adds [`/quota-sprint owner/repo`](skill-plugins/workflow/quota-sprint/SKILL.md), which paces Orca workers across subscription windows.
 
 ```bash
 agentbrew install debug                   # skill from the catalog (every agent)
@@ -375,6 +375,8 @@ On a new install, `bash scripts/install.sh run --yes --keep-claude-permissions` 
 **Claude Code transcripts.** `sync` keeps them 365 days, not 30, unless you set `cleanupPeriodDays`. Opt out: `agentbrew config set claudeTranscriptRetention keep`.
 
 **Hook commands.** By default, `sync` writes one Claude Code hook command per event and matcher; it runs every check of that group in one process. To get one command per check instead, run `agentbrew config set hookDispatcher off`, then `agentbrew sync`. See [Hook dispatcher](docs/hook-protocol.md#hook-dispatcher).
+
+**Worker models.** `agentbrew config set implementerModel <id>` changes which model writes code. See [worker models](docs/worker-models.md).
 
 **Scopes.** `install` is global by default (applies to every agent). Use `--local` / `--project` to install into the current repo's `.agentbrew/skills/` — ideal for project-specific conventions or team-shared skills. Skills go to `.agentbrew/skills/`; MCP servers (including `install <name> -- <cmd>` and `@scope/pkg`) go to the project `Agentfile.yaml`. Rules, CLI tools, Claude Code plugins, skills found only in a registered source, source repos, `--from`, and `--recommended` have no project scope yet: with `--local` they exit 1 and install nothing.
 

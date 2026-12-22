@@ -24,7 +24,49 @@ describe("settings table", () => {
   });
 
   it("has a default inside the allowed values for every key", () => {
-    for (const setting of SETTINGS) expect(setting.allowed).toContain(setting.default);
+    for (const setting of SETTINGS) {
+      expect(setting.accepts?.(setting.default) ?? setting.allowed.includes(setting.default), setting.key).toBe(true);
+    }
+  });
+
+  it("keeps the quota-sprint fallback file equal to the defaults here", () => {
+    const fallback = JSON.parse(
+      readFileSync("skill-plugins/workflow/quota-sprint/scripts/model-defaults.json", "utf-8"),
+    ) as Record<string, string>;
+    const defaults = Object.fromEntries(SETTINGS.map((s) => [s.key, s.default]));
+    for (const [key, value] of Object.entries(fallback)) expect(value, key).toBe(defaults[key]);
+    expect(Object.keys(fallback)).toEqual([
+      "plannerModel",
+      "plannerEffort",
+      "implementerModel",
+      "implementerEffort",
+      "implementerAgents",
+    ]);
+  });
+
+  it("saves a custom model id and agent list", () => {
+    expect(setSetting("implementerModel", "vendor/model-9[1m]").ok).toBe(true);
+    expect(setSetting("implementerAgents", "codex,claude").ok).toBe(true);
+    const rows = listSettings().filter((r) => r.source === "state.yaml");
+    expect(rows.map((r) => [r.key, r.value])).toEqual([
+      ["implementerModel", "vendor/model-9[1m]"],
+      ["implementerAgents", "codex,claude"],
+    ]);
+  });
+
+  it.each([
+    ["plannerModel", "-x"],
+    ["implementerModel", ""],
+    ["implementerModel", "model\n"],
+    ["implementerModel", "a".repeat(81)],
+    ["implementerEffort", "ultra"],
+    ["implementerAgents", ""],
+    ["implementerAgents", "claude,claude"],
+    ["implementerAgents", "claude,nobody"],
+    ["implementerAgents", "claude, kimi"],
+  ])("refuses %s=%j and writes nothing", (key, value) => {
+    expect(setSetting(key, value).ok).toBe(false);
+    expect(listSettings().every((r) => r.source === "default")).toBe(true);
   });
 
   it("shows defaults with source 'default' when state.yaml is missing", () => {
@@ -36,6 +78,11 @@ describe("settings table", () => {
       ["autoRepair", "on", "default"],
       ["builtinCommands", "on", "default"],
       ["hookDispatcher", "on", "default"],
+      ["plannerModel", "claude-opus-5-6", "default"],
+      ["plannerEffort", "xhigh", "default"],
+      ["implementerModel", "claude-sonnet-5-6", "default"],
+      ["implementerEffort", "medium", "default"],
+      ["implementerAgents", "claude,kimi,codex", "default"],
       ["claudeTranscriptRetention", "manage", "default"],
     ]);
   });

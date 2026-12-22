@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { loadAgentDefinitions } from "./core/agents.js";
 import { defaultState, getStatePath, invalidateState, loadState, saveState } from "./state.js";
 import type { AgentBrewState } from "./types.js";
 
@@ -7,10 +8,30 @@ interface Setting {
   key: keyof AgentBrewState;
   default: string;
   allowed: readonly string[];
+  /** Free-text settings only (`allowed` is empty): the check a value must pass, and one valid example. */
+  accepts?: (value: string) => boolean;
+  example?: string;
   /** What each value does, in one line. */
   help: string;
   /** When a new value takes effect. */
   appliesOn: string;
+}
+
+/** A provider model id. It reaches a command line, so it never starts with `-`. */
+const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:/[\]-]{0,79}$/;
+const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+const NEXT_WORKER = "the next worker a skill or script starts";
+
+/** Orca's id for an agent is its agents.yaml name without the `-code` or `-cli` suffix. */
+function isAgentList(value: string): boolean {
+  const known = new Set(loadAgentDefinitions().map((agent) => agent.name.replace(/-(code|cli)$/, "")));
+  const ids = value.split(",");
+  return new Set(ids).size === ids.length && ids.every((id) => known.has(id));
+}
+
+function modelSetting(key: "plannerModel" | "implementerModel", model: string, help: string): Setting {
+  const accepts = (value: string) => MODEL_ID.test(value);
+  return { key, default: model, allowed: [], accepts, example: model, help, appliesOn: NEXT_WORKER };
 }
 
 /**
@@ -63,6 +84,31 @@ export const SETTINGS: readonly Setting[] = [
     help: "on: sync writes one Claude Code hook command per event and matcher; it runs all that group's checks in one process. off: one command per check.",
     appliesOn: "the next `agentbrew sync`",
   },
+  modelSetting("plannerModel", "claude-opus-5-6", "Claude model for workers that plan, review and merge."),
+  {
+    key: "plannerEffort",
+    default: "xhigh",
+    allowed: EFFORTS,
+    help: "Reasoning effort for plannerModel.",
+    appliesOn: NEXT_WORKER,
+  },
+  modelSetting("implementerModel", "claude-sonnet-5-6", "Claude model for workers that write code."),
+  {
+    key: "implementerEffort",
+    default: "medium",
+    allowed: EFFORTS,
+    help: "Reasoning effort for implementerModel.",
+    appliesOn: NEXT_WORKER,
+  },
+  {
+    key: "implementerAgents",
+    default: "claude,kimi,codex",
+    allowed: [],
+    accepts: isAgentList,
+    example: "claude,kimi,codex",
+    help: "Agents that write code, in order. Kimi and Codex keep the model from their own config.",
+    appliesOn: NEXT_WORKER,
+  },
   {
     key: "claudeTranscriptRetention",
     default: "manage",
@@ -92,6 +138,8 @@ export interface SettingRow {
   source: "default" | "state.yaml";
   default: string;
   allowed: readonly string[];
+  /** Set for free-text settings, where `allowed` is empty. */
+  example?: string;
   help: string;
 }
 
@@ -108,6 +156,7 @@ function rowFor(setting: Setting, state: AgentBrewState | undefined): SettingRow
     source: isSet ? "state.yaml" : "default",
     default: setting.default,
     allowed: setting.allowed,
+    example: setting.example,
     help: setting.help,
   };
 }
@@ -119,7 +168,7 @@ export function listSettings(state: AgentBrewState | undefined = loadState()): S
 
 /**
  * Validate one setting and save it to state.yaml. Refuses an unknown key, a
- * value outside the allowed list, and a state.yaml that exists but cannot be
+ * value the setting does not accept, and a state.yaml that exists but cannot be
  * read (saving over it would lose the rest of the file).
  */
 export function setSetting(key: string, value: string): SetSettingResult {
@@ -131,11 +180,14 @@ export function setSetting(key: string, value: string): SetSettingResult {
       hint: `Settings: ${SETTINGS.map((s) => s.key).join(", ")}. See them with \`agentbrew config\`.`,
     };
   }
-  if (!setting.allowed.includes(value)) {
+  if (!(setting.accepts?.(value) ?? setting.allowed.includes(value))) {
+    const expected = setting.example
+      ? `Expected a value like ${setting.example}`
+      : `Allowed values: ${setting.allowed.join(", ")}`;
     return {
       ok: false,
       error: `Invalid value for ${key}: ${value}`,
-      hint: `Allowed values: ${setting.allowed.join(", ")} (default: ${setting.default}).`,
+      hint: `${expected} (default: ${setting.default}).`,
     };
   }
   const path = getStatePath();

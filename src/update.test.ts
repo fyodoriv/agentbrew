@@ -21,7 +21,7 @@ vi.mock("./sync/rules-sync.js", () => ({
 }));
 
 vi.mock("./sync/skills-sync.js", () => ({
-  syncSkills: vi.fn(),
+  syncSkillsOrThrow: vi.fn(),
 }));
 
 vi.mock("./sync/command-sync.js", () => ({
@@ -111,7 +111,7 @@ import { syncInstructions } from "./sync/instructions-sync.js";
 import { syncMcpServers } from "./sync/mcp-sync.js";
 import { syncModels } from "./sync/model-sync.js";
 import { syncRules } from "./sync/rules-sync.js";
-import { syncSkills } from "./sync/skills-sync.js";
+import { syncSkillsOrThrow } from "./sync/skills-sync.js";
 import { clearMcpmBridgeAttemptedMissing, refreshInstalledSkills, update } from "./update.js";
 
 const mockExecFileSync = vi.mocked(execFileSync);
@@ -122,7 +122,7 @@ const mockSaveState = vi.mocked(saveState);
 const mockUpdateLock = vi.mocked(updateLock);
 const mockSyncMcpServers = vi.mocked(syncMcpServers);
 const mockSyncRules = vi.mocked(syncRules);
-const mockSyncSkills = vi.mocked(syncSkills);
+const mockSyncSkills = vi.mocked(syncSkillsOrThrow);
 const mockSyncCommands = vi.mocked(syncCommands);
 const mockSyncAgentDefs = vi.mocked(syncAgentDefs);
 const mockSyncInstructions = vi.mocked(syncInstructions);
@@ -291,7 +291,7 @@ describe("update", () => {
       for (const engine of [
         syncMcpServers,
         syncRules,
-        syncSkills,
+        syncSkillsOrThrow,
         syncCommands,
         syncAgentDefs,
         syncHooks,

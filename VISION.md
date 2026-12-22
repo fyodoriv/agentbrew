@@ -299,7 +299,7 @@ Every new feature or change answers these in order:
 ## Success metrics
 
 Each measurable goal has a goal, a pivot, and an exact command in
-[`metrics.md`](metrics.md); `bash scripts/metrics.sh` prints them.
+[`metrics.md`](docs/metrics.md); `bash scripts/metrics.sh` prints them.
 
 - A new engineer on a team with a company plugin goes from zero to fully configured in under 2 minutes
 - `agentbrew plugin remove` leaves a fully functional generic tool

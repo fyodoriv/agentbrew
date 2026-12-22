@@ -45,7 +45,10 @@ describe("hosted workflows", () => {
     );
     // Event text (a PR title, a branch name) may steer a job, never a script.
     const eventLines = codeLines(text).filter((line) => line.includes("github.event."));
+    // A job name may pick one of two fixed texts by the draft flag, a boolean.
+    const draftName = /^name: \$\{\{ github\.event\.pull_request\.draft && '[^']+' \|\| '[^']+' \}\}$/;
     for (const line of eventLines) {
+      if (draftName.test(line.trim())) continue;
       expect(line.trim()).toMatch(/^(if|group|cancel-in-progress):/);
     }
     // The release workflow alone reads one secret, for the Homebrew tap. Its
@@ -406,8 +409,8 @@ describe("hosted workflows", () => {
     const { jobs } = load(text) as { jobs: Record<string, Job> };
     const hooks = jobs.hooks;
     expect(hooks?.["runs-on"]).toBe("ubuntu-latest");
-    // Drafts and ready PRs both run it.
-    expect(hooks?.if).toBeUndefined();
+    // Every ready PR runs it; only a draft does not.
+    expect(hooks?.if).toBe("${{ !github.event.pull_request.draft }}");
     const steps = hooks?.steps ?? [];
     expect(steps.map((step) => step.run)).toContain("bash scripts/run-hook-fixtures.sh");
     // A restored gate cache would let scripts/verify.sh print "cached" for a changed hook.

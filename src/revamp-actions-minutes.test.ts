@@ -30,7 +30,7 @@ else if (path === "graphql") {
 else if (timing) out({ run_duration_ms: 90000 });
 else if (runs && data.runs[runs[1]]) out({ total_count: data.runs[runs[1]].length, workflow_runs: data.runs[runs[1]] });
 else {
-  process.stderr.write("gh: Not Found (HTTP 404)\\n");
+  process.stderr.write("gh: Not Found (HTTP 404) " + path + "\\n");
   process.exit(1);
 }
 `;
@@ -114,9 +114,36 @@ describe("revamp/actions-minutes.mjs", () => {
     expect(second.calls.filter((c) => c.endsWith("/jobs"))).toEqual(["repos/fixture/secret/actions/runs/2/jobs"]);
   });
 
-  it("counts a run whose job list is a server error by its duration", () => {
-    const result = minutes({ ...privateData, broken: 1 });
-    expect(result.stdout).toContain("6 billed minutes");
+  it("counts a run whose job list is a server error by its duration, once", () => {
+    const first = minutes({ ...privateData, broken: 1 });
+    expect(first.stdout).toContain("at least 6 billed minutes");
+
+    const second = minutes(privateData);
+    expect(second.calls).toContain("repos/fixture/secret/actions/runs/1/jobs");
+    expect(second.stdout).toContain(": 45 billed minutes");
+    expect(second.stdout).not.toContain("at least");
+  });
+
+  it("prints a private repo name only with --names", () => {
+    const hidden = minutes(privateData, ["--free", "10"]);
+    expect(hidden.stdout).toContain('Most: private repo 1 "Release"');
+    const failed = minutes({ repos: privateData.repos, runs: {}, jobs: {} });
+    expect(failed.status).toBe(2);
+    for (const result of [hidden, failed]) expect(result.stdout + result.stderr).not.toContain("secret");
+    expect(minutes(privateData, ["--names"]).stdout).toContain("fixture/secret: ");
+  });
+
+  it("counts a job from the first second of the month, not before", () => {
+    const span = (from: string, to: string) =>
+      job("edge", "00:00:00", "00:00:00", undefined, { started_at: from, completed_at: to });
+    const result = minutes({
+      ...privateData,
+      runs: { "fixture/secret": [workflowRun(1, "Release")] },
+      jobs: {
+        1: [span("2026-11-30T23:59:00Z", "2026-12-01T00:04:00Z"), span("2026-12-01T00:00:00Z", "2026-12-01T00:02:00Z")],
+      },
+    });
+    expect(result.stdout).toContain(": 2 billed minutes");
   });
 
   it("never prints a number when GitHub cannot be read", () => {
@@ -147,7 +174,7 @@ describe("revamp/actions-minutes.mjs", () => {
   it("warns within 24 hours of the workflow change on the recorded December data", () => {
     const result = spawnSync(process.execPath, [script, "--replay", fixture], { encoding: "utf-8" });
     expect(result.stdout).toContain("First warning: 2026-12-20T08:00:00Z");
-    expect(result.stdout).toContain('Most: fixture/private-app "Nightly build"');
+    expect(result.stdout).toContain('Most: private repo 1 "Nightly build"');
     expect(result.status).toBe(1);
   });
 

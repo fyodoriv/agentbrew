@@ -2,10 +2,11 @@
 // Warn before the free GitHub Actions minutes run out (#2531). Part of the
 // daily report: see METRICS.md, "Daily report checks".
 //
-//   node revamp/actions-minutes.mjs [--free 2000] [--days 3] [--store FILE] [--now ISO]
+//   node revamp/actions-minutes.mjs [--free 2000] [--days 3] [--store FILE] [--now ISO] [--names]
 //     Reads the job times of every repo you own through `gh api`. Prints the
 //     billed minutes of private repos this month, the forecast for the end of
-//     the month, and the job minutes per day of public repos.
+//     the month, and the job minutes per day of public repos. Private repos print
+//     as "private repo 1", "private repo 2"; --names prints their names.
 //   node revamp/actions-minutes.mjs --replay FILE [--free 2000]
 //     Reads recorded jobs instead of GitHub, one step per hour, and prints the
 //     first warning.
@@ -62,8 +63,11 @@ function top(jobs, key, weight) {
 
 const sum = (jobs, weight) => jobs.reduce((total, j) => total + weight(j), 0);
 
-// jobs: {repo, private, workflow, name, os, start, end}, times in ms.
-export function report(jobs, { now, free = 2000, days = RECENT_DAYS }) {
+// A job counted by its run's duration (atLeast) can only count too low.
+const floor = (list) => (list.some((j) => j.atLeast) ? "at least " : "");
+
+// jobs: {repo, private, workflow, name, os, start, end, atLeast?}, times in ms.
+export function report(jobs, { now, free = 2000, days = RECENT_DAYS, names = false }) {
   const lines = [];
   const warnings = [];
   const from = monthStart(now);
@@ -82,14 +86,17 @@ export function report(jobs, { now, free = 2000, days = RECENT_DAYS }) {
   };
   const all = forecast(paid);
   lines.push(
-    `Private repos, ${day(now).slice(0, 7)}: ${fmt(all.used)} billed minutes of ${fmt(free)} free; forecast ${fmt(all.end)} at month end.`,
+    `Private repos, ${day(now).slice(0, 7)}: ${floor(paid)}${fmt(all.used)} billed minutes of ${fmt(free)} free; forecast ${fmt(all.end)} at month end.`,
   );
-  for (const repo of [...new Set(paid.map((j) => j.repo))].sort()) {
+  const privates = [...new Set(paid.map((j) => j.repo))].sort();
+  // The report can be shared, so a private repo name prints only on request.
+  const label = (repo) => (names ? repo : `private repo ${privates.indexOf(repo) + 1}`);
+  for (const repo of privates) {
     const one = forecast(paid.filter((j) => j.repo === repo));
-    lines.push(`  ${repo}: ${fmt(one.used)} used, forecast ${fmt(one.end)}`);
+    lines.push(`  ${label(repo)}: ${fmt(one.used)} used, forecast ${fmt(one.end)}`);
   }
   if (all.end > free * SHARE_WARN) {
-    const [name, minutes] = top(paid, (j) => `${j.repo} "${j.workflow}"`, billedMinutes);
+    const [name, minutes] = top(paid, (j) => `${label(j.repo)} "${j.workflow}"`, billedMinutes);
     warnings.push(
       `WARNING: private repos are forecast to use ${fmt(all.end)} of ${fmt(free)} free minutes (limit ${SHARE_WARN * 100}%). Most: ${name}, ${fmt(minutes)} minutes this month.`,
     );
@@ -108,7 +115,7 @@ export function report(jobs, { now, free = 2000, days = RECENT_DAYS }) {
     const mine = hosted.filter((j) => j.repo === repo);
     const sums = windows.map(([label, a, b]) => ({ label, a, b, minutes: sum(mine, inside(a, b)) }));
     if (sums.every((w) => w.minutes === 0)) continue;
-    lines.push(`  ${repo}: ${sums.map((w) => `${w.label} ${fmt(w.minutes)}`).join(", ")}`);
+    lines.push(`  ${repo}: ${floor(mine)}${sums.map((w) => `${w.label} ${fmt(w.minutes)}`).join(", ")}`);
     const worst = [...sums].sort((a, b) => b.minutes - a.minutes)[0];
     if (worst.minutes <= SLOT_WARN) continue;
     const [name, minutes] = top(mine, (j) => `"${j.workflow} / ${j.name}"`, inside(worst.a, worst.b));
@@ -181,7 +188,7 @@ async function listRuns(repo, from, to) {
       `page=${page}`,
     ]);
     if (body.total_count > RUN_CAP) {
-      if (to - from < MINUTE) throw new Error(`${repo} has over ${RUN_CAP} runs in one minute`);
+      if (to - from < MINUTE) throw new Error(`one repo has over ${RUN_CAP} runs in one minute`);
       const mid = dayStart(from) === from && to - from > DAY ? from + DAY : Math.floor((from + to) / 2000) * 1000;
       return [...(await listRuns(repo, from, mid - 1000)), ...(await listRuns(repo, mid, to))];
     }
@@ -190,7 +197,8 @@ async function listRuns(repo, from, to) {
   }
 }
 
-// One stored job: [name, os, start, end]. A job with no runner or no end is left out.
+// One stored job: [name, os, start, end]. A fifth value, true, marks a row read
+// from the run's duration instead of its job list; it is never stored. A job with no runner or no end is left out.
 function row(name, os, startedAt, completedAt) {
   const start = Date.parse(startedAt);
   const end = Date.parse(completedAt);
@@ -230,7 +238,7 @@ async function restJobs(repo, r) {
     const timing = await gh([`repos/${repo}/actions/runs/${r.id}/timing`]);
     const start = Date.parse(r.run_started_at);
     const ms = timing.run_duration_ms;
-    return ms > 0 ? [["(job list unreadable)", "linux", start, start + ms]] : [];
+    return ms > 0 ? [["(job list unreadable)", "linux", start, start + ms, true]] : [];
   }
 }
 
@@ -291,9 +299,10 @@ async function readGitHub({ now, days, store }) {
         (r) => !NO_JOBS.has(r.conclusion),
       );
       const keep = (r, rows) => {
-        if (r.status === "completed") listed[`${r.id}.${r.run_attempt}`] = rows;
-        for (const [name, os, start, end] of rows)
-          jobs.push({ repo: repo.full_name, private: repo.private, workflow: r.name, name, os, start, end });
+        // One server error must not fix a low number for the month: read it again.
+        if (r.status === "completed" && !rows.some((x) => x[4])) listed[`${r.id}.${r.run_attempt}`] = rows;
+        for (const [name, os, start, end, atLeast] of rows)
+          jobs.push({ repo: repo.full_name, private: repo.private, workflow: r.name, name, os, start, end, atLeast });
       };
       const unread = [];
       for (const r of runs) {
@@ -338,13 +347,13 @@ function recorded(file) {
   );
 }
 
-function replay(file, free) {
+function replay(file, { free, names }) {
   const jobs = recorded(file);
   const first = Math.min(...jobs.map((j) => j.start));
   const last = Math.max(...jobs.map((j) => j.end)) + DAY;
   for (let now = dayStart(first) + HOUR; now <= last; now += HOUR) {
     const seen = jobs.filter((j) => j.end <= now);
-    const { warnings } = report(seen, { now, free });
+    const { warnings } = report(seen, { now, free, names });
     if (warnings.length) {
       console.log([`First warning: ${iso(now)}`, ...warnings].join("\n"));
       return 1;
@@ -362,11 +371,16 @@ function parse(argv) {
     now: Date.now(),
     store: join(homedir(), ".cache", "revamp", "actions-jobs.json"),
     replay: "",
+    names: false,
   };
-  for (let i = 0; i < argv.length; i += 2) {
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === "--names") {
+      options.names = true;
+      continue;
+    }
     const key = argv[i].replace(/^--/, "");
-    const value = argv[i + 1];
-    if (!argv[i].startsWith("--") || !(key in options) || value === undefined) return null;
+    const value = argv[++i];
+    if (!argv[i - 1].startsWith("--") || !(key in options) || value === undefined) return null;
     if (key === "now") options.now = Date.parse(value);
     else options[key] = key === "free" || key === "days" ? Number(value) : value;
   }
@@ -377,10 +391,12 @@ function parse(argv) {
 async function main() {
   const options = parse(process.argv.slice(2));
   if (!options) {
-    console.error("usage: actions-minutes.mjs [--free N] [--days N] [--store FILE] [--now ISO] [--replay FILE]");
+    console.error(
+      "usage: actions-minutes.mjs [--free N] [--days N] [--store FILE] [--now ISO] [--names] [--replay FILE]",
+    );
     return 64;
   }
-  if (options.replay) return replay(options.replay, options.free);
+  if (options.replay) return replay(options.replay, options);
   const started = Date.now();
   const jobs = await readGitHub(options);
   const { lines, warnings } = report(jobs, options);
@@ -389,15 +405,21 @@ async function main() {
   return warnings.length ? 1 : 0;
 }
 
+// The command line of a failed call and gh's own text can hold a repo name:
+// print neither.
+function reason(error) {
+  if (error.stderr === undefined) return error.name === "SyntaxError" ? "gh gave no JSON" : error.message;
+  const status = String(error.stderr).match(/HTTP \d{3}/)?.[0];
+  if (status) return `a gh call failed (${status})`;
+  return error.killed ? "a gh call timed out" : "a gh call failed";
+}
+
 main().then(
   (code) => {
     process.exitCode = code;
   },
   (error) => {
-    const why = String(error.stderr || error.message)
-      .trim()
-      .split("\n")[0];
-    console.error(`actions-minutes: cannot read the Actions usage after ${calls} API calls: ${why}`);
+    console.error(`actions-minutes: cannot read the Actions usage after ${calls} API calls: ${reason(error)}`);
     process.exitCode = 2;
   },
 );

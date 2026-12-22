@@ -219,6 +219,8 @@ These rule checks go in the daily report, not to PostHog.
 
 - **Private repos:** billed minutes this month and the forecast for the month end. Each job rounds up to a full minute. Windows counts twice, macOS ten times, self-hosted is free. The forecast uses the faster of the month's pace and the last three days' pace.
 - **Public repos:** job minutes per day. They share 20 job slots.
+- **Names:** private repos print as `private repo 1`, `private repo 2`, so the output can be shared. `--names` prints the names.
+- **At least:** a run whose job list answers a server error counts its duration. The total then says `at least`, and the next run reads the job list again.
 - **Warnings:** the private forecast is above 80% of the free minutes (`--free`, default 2,000), with the workflow that uses most. Or one public repo used over 14,400 job minutes in a day (half of the slots), with the job.
 - **Cache:** `~/.cache/revamp/actions-jobs.json` (owner-only) keeps the job times of finished runs. The first run reads the whole month and takes the longest. The last output line gives the API calls and seconds.
 - **Check on recorded data:** `node revamp/actions-minutes.mjs --replay revamp/data/actions-minutes-2026-12.json` (made-up repo names).

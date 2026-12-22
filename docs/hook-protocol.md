@@ -314,7 +314,9 @@ prefixes). Global flags such as `-R owner/repo`, `-Rowner/repo`, `-R=owner/repo`
 sit between `gh` and `pr` (or `issue`), or between `pr` and its action;
 `GH_GLOBAL_FLAGS_RE` matches them for command-position checks, `--body-file`
 lookup, and the owner-review Stop hook. The shared temp guard uses the same
-file argument lookup before it classifies the path.
+file argument lookup with a command-position check before it classifies the
+path. The existing body lookup also finds wrapped calls such as `timeout 60 gh`
+and `env X=1 gh`.
 An `echo` or a Python string that mentions `gh pr create` does not match. Every
 `gh-pr-*` hook reads the body through this file; do not copy a `--body-file`
 parser into a hook. `gh_pr_body_file` finds a readable
@@ -1364,8 +1366,9 @@ Use a literal absolute path in the session scratchpad. For a scratchpad inside
 a temp root, the hook checks the literal session ID in its path.
 
 You can also create a fresh directory with `T=$(mktemp -d)`, write the file
-with an output redirect, and pass `"$T/body.md"` to `gh`
-in the same shell call. The hook matches the redirect to the file argument.
+with an output redirect, a pipe into `tee`, or a copy with `cp`, and pass
+`"$T/body.md"` to `gh` in the same shell call. The write must name the file
+that `gh` reads.
 On macOS, use a template such as `mktemp -d "${TMPDIR:-/tmp}/post.XXXXXXXX"`
 if the sandbox restricts the default temp folder.
 

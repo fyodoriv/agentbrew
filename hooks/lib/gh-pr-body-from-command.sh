@@ -162,14 +162,12 @@ gh_pr_body_from_command() {
   gh_pr_inline_body "$1" "${2:-$PWD}" expanded
 }
 
-# gh_file_argument COMMAND SUBCOMMAND_ERE FLAG_ERE
+# gh_file_argument COMMAND SUBCOMMAND_ERE FLAG_ERE [COMMAND_START_ERE]
 # Read one raw path word without expanding it or testing file existence. Keep
 # the command prefix so a caller can inspect writes before the post.
 gh_file_argument() {
-  local command="$1" subcommand="$2" options="$3"
+  local command="$1" subcommand="$2" options="$3" start="${4:-}"
   local gap="([[:blank:]]+$GH_GLOBAL_FLAGS_RE)*[[:blank:]]+"
-  local newline=$'\n'
-  local start="(^|[;&|($newline])[[:blank:]]*([A-Za-z_][A-Za-z0-9_]*=$GH_WORD_RE+[[:blank:]]+)*"
   subcommand="$(gh_subcommand_pattern "$subcommand" "$gap")"
   local prefix="${start}gh${gap}${subcommand}([[:blank:]]+$GH_WORD_RE+)*[[:blank:]]+"
   local flag="${prefix}${options}$GH_WORD_RE([[:space:];|&)<>]|$)"
@@ -195,6 +193,7 @@ gh_pr_body_file() {
     command="$(gh_command_without_heredocs "$command")"
   fi
   command="${command//\\$'\n'/}"
+  # Keep the lookup unanchored so wrappers such as time and env work.
   gh_file_argument "$command" 'pr[[:space:]]+(create|edit)' "$GH_BODY_FILE_FLAG_RE" || return 1
   file="$GH_FILE_WORD"
   case "$file" in

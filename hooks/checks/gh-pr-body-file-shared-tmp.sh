@@ -73,26 +73,30 @@ normalize_path() {
 HOOK_TMP="$(normalize_path "${TMPDIR:-/tmp}")"
 [ -n "$HOOK_TMP" ] || HOOK_TMP=/tmp
 
-# A fresh directory qualifies if a preceding output redirect writes the file.
+# A fresh directory qualifies if a preceding command writes the file.
 written_in_fresh_dir() {
-  local remaining="$1" name="$2" path="$3" target match
-  local write="(^|[;&$NL])([[:blank:]]*$GH_WORD_RE+)*([[:blank:]]*<<-?[[:blank:]]*$GH_WORD_RE)?[[:blank:]]*>>?[[:blank:]]*$GH_WORD_RE([[:space:];&<>]|$)"
+  local name="$2" path="$3" remaining target write match
+  local redirect="(^|[;&$NL])([[:blank:]]*$GH_WORD_RE+)*([[:blank:]]*<<-?[[:blank:]]*$GH_WORD_RE)?[[:blank:]]*>>?[[:blank:]]*$GH_WORD_RE([[:space:];&<>]|$)"
+  local copy="((^|[;&|$NL])[[:blank:]]*cp[[:blank:]]+$GH_WORD_RE|\|[[:blank:]]*tee)[[:blank:]]+$GH_WORD_RE[[:blank:]]*([;&|<>$NL]|$)"
   case "$path" in
     '' | */../* | */.. | *'$'* | *'`'*) return 1 ;;
   esac
-  while [[ "$remaining" =~ $write ]]; do
-    match="${BASH_REMATCH[0]}"
-    target="${BASH_REMATCH[${#BASH_REMATCH[@]}-2]}"
-    case "$target" in
-      \'*) ;;
-      *)
-        target="$(unquote_path "$target")"
-        if [ "$target" = "\$$name$path" ] || [ "$target" = "\${$name}$path" ]; then
-          return 0
-        fi
-        ;;
-    esac
-    remaining="${remaining#*"$match"}"
+  for write in "$redirect" "$copy"; do
+    remaining="$1"
+    while [[ "$remaining" =~ $write ]]; do
+      match="${BASH_REMATCH[0]}"
+      target="${BASH_REMATCH[${#BASH_REMATCH[@]}-2]}"
+      case "$target" in
+        \'*) ;;
+        *)
+          target="$(unquote_path "$target")"
+          if [ "$target" = "\$$name$path" ] || [ "$target" = "\${$name}$path" ]; then
+            return 0
+          fi
+          ;;
+      esac
+      remaining="${remaining#*"$match"}"
+    done
   done
   return 1
 }
@@ -161,8 +165,9 @@ Bypass: HOOK_BYPASS_GH_PR_BODY_FILE_SHARED_TMP=1."
 
 check_arguments() {
   local remaining="$COMMAND" prior="" subcommand="$1" options="$2"
+  local start="(^|[;&|($NL])[[:blank:]]*([A-Za-z_][A-Za-z0-9_]*=$GH_WORD_RE+[[:blank:]]+)*"
   gh_in_command_position "$SHELL_CODE" "$subcommand" || return 0
-  while gh_file_argument "$remaining" "$subcommand" "$options"; do
+  while gh_file_argument "$remaining" "$subcommand" "$options" "$start"; do
     check_path "$GH_FILE_WORD" "$prior$GH_FILE_BEFORE"
     prior="$prior${remaining%"$GH_FILE_REST"}"
     remaining="$GH_FILE_REST"

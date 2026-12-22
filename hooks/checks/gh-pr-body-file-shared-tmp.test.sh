@@ -93,6 +93,9 @@ check_in /tmp/session-8f3a2b1c9d "per-session TMPDIR does not authorize expansio
 check "absolute session scratchpad" 0 'gh pr create --body-file /example/scratchpad/agentbrew-2504-body.md'
 check "this session scratchpad under the system temp root" 0 'gh pr create --body-file /private/tmp/claude-501/-Users-me-repo/874813e7-477c-46b2-a8a9-7c6f463b6fe0/scratchpad/pr-body.md'
 check "same-call mktemp directory and write" 0 'T=$(mktemp -d); printf "%s\n" "## Summary" >"$T/b.md"; gh pr edit 12 --body-file "$T/b.md"'
+check "same-call mktemp directory and tee" 0 'T=$(mktemp -d); printf x | tee $T/b.md; gh pr edit 12 -F "$T/b.md"'
+check "same-call mktemp directory and cp" 0 'T=$(mktemp -d) && cp src $T/b.md && gh issue comment 12 -F "${T}/b.md"'
+check "cp must write the requested file" 2 'T=$(mktemp -d); cp "$T/b.md" other; gh pr edit 12 -F "$T/b.md"'
 check "same-call mktemp directory and heredoc" 0 'T="$(mktemp -d "${TMPDIR:-/tmp}/post.XXXXXXXX")" &&
 cat >"${T}/b.md" <<EOF
 ## Summary

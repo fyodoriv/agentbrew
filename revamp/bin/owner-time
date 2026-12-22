@@ -571,6 +571,12 @@ def prompt_minutes(low, high, prompts):
     return total / 60
 
 
+def one_decimal(minutes):
+    """One decimal; a whole number prints without ".0" (jq 1.7+ keeps the source text)."""
+    value = round(float(minutes), 1)
+    return int(value) if value.is_integer() else value
+
+
 def rule_change():
     """The day locked in rollout.tsv, or None: no week is a baseline week then."""
     day = dict(read_rows(ROLLOUT, "change\tdate")).get("first_rule_change")
@@ -640,7 +646,7 @@ def week_minutes():
         day = datetime.fromtimestamp(start, timezone.utc)
         year, number, _ = day.isocalendar()
         out.append({"week": f"{year}-W{number:02d}", "start": day.strftime("%Y-%m-%d"),
-                    "owner_minutes": None if minutes is None else round(minutes, 1),
+                    "owner_minutes": None if minutes is None else one_decimal(minutes),
                     "owner_minutes_source": None if minutes is None else source})
     return out
 

@@ -488,7 +488,10 @@ launchd_live_args() {
 }
 
 plist_args() { # plist -> ProgramArguments as one JSON array, or nothing
-  plutil -extract ProgramArguments json -o - "$1" 2>/dev/null | jq -c . 2>/dev/null
+  local out
+  # A failed plutil may print its error to stdout (macOS 15), so never pipe it to jq.
+  out="$(plutil -extract ProgramArguments json -o - "$1" 2>/dev/null)" || return 0
+  jq -c . 2>/dev/null <<<"$out"
 }
 
 # A label-map arguments cell -> one JSON array. A cell that starts with "[" is a JSON

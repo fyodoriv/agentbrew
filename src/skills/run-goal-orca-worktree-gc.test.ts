@@ -168,7 +168,7 @@ if [ -n "$FAKE_QUEUE_CHANGE" ]; then
   n=$((n + 1))
   echo "$n" > "$FAKE_QUEUE_CHANGE"
   if [ "$n" = "$FAKE_QUEUE_FAIL_AT" ]; then exit 1; fi
-  if [ "$n" -ge 3 ]; then
+  if [ "$n" -ge 3 ] && [ -n "$FAKE_QUEUE_PATH" ]; then
     echo "busy: 1/2 slots"
     echo "slot 1: cwd=$FAKE_QUEUE_PATH cmd=fixture"
     exit 0
@@ -401,8 +401,8 @@ describe("idle worker build output", () => {
     "FAKE_ORCA_WORKTREES_FAIL",
     "FAKE_ORCA_WORKTREES_EMPTY",
   ])("skips trims when the Orca worktree list is unavailable (%s)", (mode) => {
-    const worker = workerWithOutput("sprint-record-unavailable");
-    const finished = worktree("finished-without-records", { commit: OLD, push: true });
+    const worker = workerWithOutput(`sprint-record-unavailable-${mode}`);
+    const finished = worktree(`finished-without-records-${mode}`, { commit: OLD, push: true });
     prs([]);
     const result = run(["--agents-file", agentsFile([]), "--go"], { [mode]: "1" });
 
@@ -492,8 +492,9 @@ describe("idle worker build output", () => {
     const idle = workerWithOutput("sprint-recheck");
     const finished = worktree("finished-after-recheck", { commit: OLD, push: true });
     prs([]);
+    const probe = join(scratch, "queue-recheck");
     const result = run(["--agents-file", agentsFile([]), "--go"], {
-      FAKE_QUEUE_CHANGE: join(scratch, "queue-recheck"),
+      FAKE_QUEUE_CHANGE: probe,
       FAKE_QUEUE_FAIL_AT: "2",
     });
 
@@ -501,6 +502,7 @@ describe("idle worker build output", () => {
     expect(result.stderr).toContain("skipping build output trim");
     expect(existsSync(join(idle, "node_modules"))).toBe(true);
     expect(existsSync(finished)).toBe(false);
+    expect(readFileSync(probe, "utf8").trim()).toBe("3");
   });
 
   it("runs the daily uv prune when the trimmer safely keeps a worker", () => {

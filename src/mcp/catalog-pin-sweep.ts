@@ -6,7 +6,7 @@ import { type CatalogMcpServer, loadCatalog } from "../catalog/types.js";
 import { logSkipped } from "../core/logger.js";
 import { AGENT_DEFINITIONS, type AgentConfig } from "../types.js";
 import { expandHome } from "../utils.js";
-import { readGooseYaml, readMcpJson, writeGooseYaml, writeMcpJson } from "./mcp.js";
+import { readGooseYaml, readMcpJsonStrict, reportMcpConfigReadFailure, writeGooseYaml, writeMcpJson } from "./mcp.js";
 
 import { editTomlServers } from "./toml-server-edits.js";
 
@@ -212,7 +212,7 @@ function sweepOneObjectConfigForCatalogPins<T extends Record<string, unknown>>(
   try {
     config = handler.read(path);
   } catch (e) {
-    logSkipped(`${handler.logTag}/read`, e);
+    reportMcpConfigReadFailure(`${handler.logTag}/read`, e);
     return { fixedCount: 0, findings: [] };
   }
   const slices = collectCatalogPinSlices(config, mcpKey, pins);
@@ -236,7 +236,7 @@ function sweepOneObjectConfigForCatalogPins<T extends Record<string, unknown>>(
 }
 
 const JSON_HANDLER: CatalogPinFormatHandler<Record<string, unknown>> = {
-  read: (path) => ({ ...readMcpJson(path) }),
+  read: readMcpJsonStrict,
   write: writeMcpJson,
   logTag: "mcp/catalog-pin-sweep/json",
 };

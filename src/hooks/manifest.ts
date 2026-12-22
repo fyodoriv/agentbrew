@@ -48,6 +48,8 @@ const VALID_EVENTS = new Set([
 ]);
 
 const VALID_TIERS = new Set(["deterministic"]);
+/** `<deploy dir>/dispatch.sh` is the dispatcher (src/hooks/dispatch.ts); no hook may take that file name. */
+const RESERVED_ID = "dispatch";
 const VALID_VERDICTS = new Set(["allow", "block", "warn", "mutate"]);
 
 /**
@@ -71,6 +73,8 @@ export interface ManifestHookEntry {
   defaultEnabled?: boolean;
   /** `true` lets Claude Code run the hook in the background; the tool call does not wait for it. */
   async?: boolean;
+  /** `true` keeps the hook out of the hook dispatcher: it runs as its own command, in its own process. */
+  isolate?: boolean;
 }
 
 interface ManifestFile {
@@ -190,7 +194,10 @@ function validateEntry(entry: Record<string, unknown>, path: string, index: numb
   validateOptionalString({ where, id, field: "matcher" }, entry.matcher);
   validateOptionalString({ where, id, field: "bypassEnvVar" }, entry.bypassEnvVar);
   validateOptionalStringArray({ where, id, field: "agents" }, entry.agents);
-  for (const field of ["defaultEnabled", "async"] as const) {
+  if (entry.id === RESERVED_ID) {
+    throw new Error(`${where} (${id}): id '${RESERVED_ID}' is the hook dispatcher's own script name`);
+  }
+  for (const field of ["defaultEnabled", "async", "isolate"] as const) {
     if (entry[field] !== undefined && typeof entry[field] !== "boolean") {
       throw new Error(`${where} (${id}): ${field} must be a boolean or omitted`);
     }
@@ -293,6 +300,7 @@ export function manifestEntryToManagedHook(entry: ManifestHookEntry, deployScrip
     source: "agentbrew-hooks-manifest",
   };
   if (entry.async) hook.async = true;
+  if (entry.isolate) hook.isolate = true;
   return hook;
 }
 

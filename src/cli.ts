@@ -340,7 +340,7 @@ async function handleSyncWorkspaces(
 async function handleSyncEarlyExits(options: SyncCommandOptions): Promise<"deployed" | "stopped" | undefined> {
   if (options.rollback) {
     const { rollbackAgentConfigs } = await import("./ops.js");
-    await rollbackAgentConfigs();
+    if (!(await rollbackAgentConfigs())) process.exitCode = 1;
     return "stopped";
   }
   if (options.pull) {

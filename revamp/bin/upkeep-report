@@ -21,7 +21,10 @@
 #   ci_wall_minutes  wall minutes of completed workflow runs started that week,
 #                queue time included (the ci_minutes_per_merge_7d formula in
 #                metrics.sh); not billed runner minutes. --ci only; null without it
-# Owner minutes, owner-requested jobs and billed runner minutes have no data
+#   owner_minutes  the owner's own time on tooling, from bin/owner-time (#2059);
+#                null when this Mac has no saved number for the week
+#   owner_minutes_source  "measured" (app time) or "estimate" (typed prompts)
+# Owner-requested jobs and billed runner minutes have no data
 # source yet. The report names them under "gaps" and leaves them out, never as 0.
 # Owner jobs: agents file and label issues with the owner's token, so no author,
 # label event or body marker tells the owner's issues apart; the triaged and
@@ -44,7 +47,7 @@ while [ $# -gt 0 ]; do
     --json) json=1 ;;
     --ci) ci=1 ;;
     --weeks) weeks="${2:-}"; shift ;;
-    -h | --help) sed -n '4,35p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '4,38p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "upkeep-report: unknown argument $1" >&2; exit 64 ;;
   esac
   shift
@@ -155,18 +158,24 @@ if [ "$ci" = 1 ]; then
   done
 fi
 
+# Weekly owner minutes from the rows `owner-time snapshot` saved. A store that
+# cannot be read is no data (null and a named gap), never 0.
+owner="$("$here/bin/owner-time" weeks --json 2>/dev/null)" || owner='[]'
+
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/upkeep-report.XXXXXX")" || fail "cannot make a scratch folder"
 trap 'rm -rf "$tmp"' EXIT
 printf '%s\n' "$agent" >"$tmp/agent.json"
 printf '%s\n' "$runs" >"$tmp/runs.json"
+printf '%s\n' "$owner" >"$tmp/owner.json"
 report="$(jq -Rn --arg first "$first" --arg last "$last" --arg cut "$cutoff" --arg today "$TODAY" \
-  --argjson repos "$repos_json" --slurpfile agentf "$tmp/agent.json" --slurpfile runsf "$tmp/runs.json" --argjson ci "$ci" '
+  --argjson repos "$repos_json" --slurpfile agentf "$tmp/agent.json" --slurpfile runsf "$tmp/runs.json" --slurpfile ownerf "$tmp/owner.json" --argjson ci "$ci" '
   def day: strptime("%Y-%m-%d") | mktime;
   def monday: . - (((strftime("%u") | tonumber) - 1) * 86400);
   def iso: strftime("%Y-%m-%d");
   def wk: day | monday | iso;
   def r1: . * 10 | round / 10;
   $agentf[0] as $agent | $runsf[0] as $runs
+  | ($ownerf[0] | map({key: .start, value: .}) | from_entries) as $owner
   | [inputs | select(length > 0) | split("\t")] as $lines
   | [$lines[] | select(.[2] | IN("self", "bot", "revamp")) | {repo: .[0], start: (.[1] | wk), c: .[2]}] as $commits
   # A week counts only when every repo has history for all of it.
@@ -190,8 +199,7 @@ report="$(jq -Rn --arg first "$first" --arg last "$last" --arg cut "$cutoff" --a
   | {first_rule_change: (if $cut == "" then null else $cut end),
      today: $today,
      repos: $repos,
-     gaps: [{column: "owner_minutes", reason: "no source reads the owner session transcripts yet (#2059)"},
-            {column: "owner_jobs", reason: "agents file and label issues with the owner token, so only the triaged and owner-ask labels can mark owner jobs; they wait for #1633"},
+     gaps: [{column: "owner_jobs", reason: "agents file and label issues with the owner token, so only the triaged and owner-ask labels can mark owner jobs; they wait for #1633"},
             {column: "ci_runner_minutes", reason: "public repos bill no standard runner minutes, and the billing API needs the user token scope; ci_wall_minutes is the cost proxy (#2060)"}]
            + (if $ci == 1 then [] else [{column: "ci_wall_minutes", reason: "not read; run with --ci"}] end)
            + (if $covered > $first then [{column: "weeks", reason: "no full history before \($covered): "
@@ -203,9 +211,16 @@ report="$(jq -Rn --arg first "$first" --arg last "$last" --arg cut "$cutoff" --a
        | ([$ru[] | select(.start == $s)]) as $wr
        | {week: ($s | day | strftime("%G-W%V")), start: $s, complete: true}
          + counts($wc)
-         + {agent_hours: hours($wa; $s), ci_wall_minutes: minutes($wr),
+         + {owner_minutes: $owner[$s].owner_minutes, owner_minutes_source: $owner[$s].owner_minutes_source,
+            agent_hours: hours($wa; $s), ci_wall_minutes: minutes($wr),
             repos: ([$repos[] as $r | {key: $r, value: (counts([$wc[] | select(.repo == $r)])
               + {agent_hours: hours([$wa[] | select(.repo == $r)]; $s), ci_wall_minutes: minutes([$wr[] | select(.repo == $r)])})}] | from_entries)}]}
+  # owner_minutes is a gap until every week from the first of the 4 S21 baseline
+  # weeks on has a number (all reported weeks when no rule change is locked).
+  | (if $cut == "" then "" else ($cut | day) - 7 * 86400 | monday - 3 * 7 * 86400 | iso end) as $need
+  | [.weeks[] | select(.start >= $need and .owner_minutes == null) | .start] as $none
+  | (if ($none | length) == 0 then . else .gaps = [{column: "owner_minutes",
+      reason: "no number for \($none | length) week(s) from \($none[0]); owner-time snapshot reads this Mac only (#2059)"}] + .gaps end)
   | def window($w): {weeks: ($w | length), gross: ([$w[].gross] | add // 0), bot: ([$w[].bot] | add // 0),
       revamp: ([$w[].revamp] | add // 0), self_made: ([$w[].self_made] | add // 0)}
       | . + {net: (.gross - .bot)};
@@ -222,8 +237,8 @@ fi
 
 jq -r '"Upkeep report for \(.repos | join(", ")) on \(.today). First rule change: \(.first_rule_change // "not locked")\n"' <<<"$report"
 jq -r 'def cell: if . == null then "-" else tostring end;
-  (["week", "start", "gross", "bot", "revamp", "self_made", "agent_h", "ci_wall_min"] | @tsv),
-  (.weeks[] | [.week, .start, .gross, .bot, .revamp, .self_made, (.agent_hours | cell), (.ci_wall_minutes | cell)] | @tsv)' <<<"$report" \
+  (["week", "start", "gross", "bot", "revamp", "self_made", "agent_h", "ci_wall_min", "owner_min"] | @tsv),
+  (.weeks[] | [.week, .start, .gross, .bot, .revamp, .self_made, (.agent_hours | cell), (.ci_wall_minutes | cell), (.owner_minutes | cell)] | @tsv)' <<<"$report" \
   | column -t -s $'\t'
 jq -r '"",
   (if .baseline == null then "Baseline: none until data/rollout.tsv locks first_rule_change."

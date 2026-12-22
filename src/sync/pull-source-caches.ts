@@ -76,7 +76,7 @@ function reportReadPath(
   outcomes: readonly SourcePullOutcome[],
   runtimeRoots: RuntimeRoot[],
   seen: Set<string>,
-  options: { dryRun: boolean; includeMcpRuntimes: boolean },
+  options: { dryRun: boolean; includeMcpRuntimes: boolean; unavailablePaths: readonly string[] },
 ): ReadResult {
   const { dryRun, includeMcpRuntimes } = options;
   const result = { skipped: 0, failed: 0 };
@@ -86,6 +86,14 @@ function reportReadPath(
     return result;
   }
   try {
+    if (
+      options.unavailablePaths.length &&
+      options.unavailablePaths.some((checkout) => inside(checkout, realpathSync(path)))
+    ) {
+      result.skipped++;
+      console.log(`  Local read ${label} — skipped: source checkout lease needs verification.`);
+      return result;
+    }
     const env = cacheGitEnv({ unattended: true });
     const cwd = statSync(path).isDirectory() ? path : dirname(path);
     const root = execFileSync("git", ["rev-parse", "--show-toplevel"], {
@@ -128,7 +136,7 @@ function reportReadPath(
 export async function pullReadCheckouts(
   state: AgentBrewState,
   outcomes: readonly SourcePullOutcome[],
-  options: { dryRun: boolean; includeMcpRuntimes?: boolean },
+  options: { dryRun: boolean; includeMcpRuntimes?: boolean; unavailablePaths?: readonly string[] },
 ): Promise<ReadResult> {
   const result = { skipped: 0, failed: 0 };
   const runtimeRoots: RuntimeRoot[] = [];
@@ -143,9 +151,20 @@ export async function pullReadCheckouts(
     result.skipped += next.skipped;
     result.failed += next.failed;
   }
+  const unavailablePaths = (options.unavailablePaths ?? []).flatMap((path) => {
+    try {
+      return [realpathSync(path)];
+    } catch {
+      return [];
+    }
+  });
   const seen = new Set<string>();
   for (const path of readPaths(state)) {
-    const next = reportReadPath(path, outcomes, runtimeRoots, seen, { dryRun: options.dryRun, includeMcpRuntimes });
+    const next = reportReadPath(path, outcomes, runtimeRoots, seen, {
+      dryRun: options.dryRun,
+      includeMcpRuntimes,
+      unavailablePaths,
+    });
     result.skipped += next.skipped;
     result.failed += next.failed;
   }

@@ -6,7 +6,6 @@ import { keepsClaudePermissions } from "../core/claude-permissions.js";
 import type { Context } from "../core/context.js";
 import { createContext } from "../core/context.js";
 import { ConfigError, errorMessage } from "../core/errors.js";
-import { throwUnparsableFiles } from "../core/json-strict-read.js";
 import type { Logger } from "../core/logger.js";
 import { logSkipped } from "../core/logger.js";
 import { buildMcpmClientList, MCP_INTERSECTION_AGENTS, STDIO_ONLY_MCP_AGENTS } from "../core/mcp-agent-map.js";
@@ -772,7 +771,7 @@ function bridgeStateMcpToMcpm(
   servers: McpServer[],
   agents: AgentConfig[],
   log: Logger,
-  options: { dryRun: boolean; quiet: boolean },
+  options: { dryRun: boolean; quiet: boolean; prune: boolean },
   manifest: Manifest,
 ): void {
   if (options.dryRun || servers.length === 0) return;
@@ -796,7 +795,10 @@ function bridgeStateMcpToMcpm(
   // Compare exact definitions, not only names. This keeps steady-state syncs
   // subprocess-free while repairing stale mcpm entries after an Agentfile
   // changes a server's backend or transport.
-  const unreachable = reconcileIntersectionClientEntries(AGENT_DEFINITIONS, detectedAgents, servers);
+  // The reconcile drops a stale bare entry before the client edit. That is a removal, so it needs prune.
+  const unreachable = reconcileIntersectionClientEntries(AGENT_DEFINITIONS, detectedAgents, servers, {
+    prune: options.prune,
+  });
   const changed = servers.filter(
     (server) => unreachable.has(server.name) || !mcpServerConfigEquals(server, readMcpmServer(server.name)),
   );
@@ -885,7 +887,8 @@ async function maybeRunMemorySyncBeforeMcpFanout(
   log: Logger,
 ): Promise<string | undefined> {
   try {
-    await prepareMemoryForMcpSync(state);
+    const warning = await prepareMemoryForMcpSync(state);
+    if (warning) log.warn(warning);
     await syncInstalledMemoryPacks(state);
     return undefined;
   } catch (error) {
@@ -1041,14 +1044,14 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
   // Remote HTTPS servers are withheld from mcpm and written natively to every
   // client instead — see `requiresNativeHttpTransport`.
   const viaMcpm = servers.filter((server) => !requiresNativeHttpTransport(server));
-  if (mcpmAvailable) bridgeStateMcpToMcpm(viaMcpm, state.agents, log, { dryRun, quiet }, manifest);
+  if (mcpmAvailable) bridgeStateMcpToMcpm(viaMcpm, state.agents, log, { dryRun, quiet, prune }, manifest);
 
   const agentResults = await Promise.all(
     fanOutMcpWrites(state.agents, detectedAgents, servers, orca, { dryRun, prune, managedNames, mcpmAvailable }),
   );
   warnUnconfiguredAgents(state.agents, log, { quiet, dryRun });
   warnOpenCodeDroppedEnv(detectedAgents, servers, log, quiet);
-  runStdioOnlyRemotePrune(state.agents, managedNames, log, { dryRun, quiet });
+  runStdioOnlyRemotePrune(state.agents, managedNames, log, { dryRun, quiet, prune });
   const unparsable = syncDetectedMcpPermissions(
     state.agents,
     servers,
@@ -1078,8 +1081,9 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
     }));
     runPostSyncCatalogPinSweep(state.agents, log, quiet, orcaConfigs);
     runPostSyncPlaywrightIsolatedSweep(state.agents, log, quiet);
-    runPostSyncEndpointRepairSweep(servers, quarantined, log, quiet);
-    runPostSyncMcpmHygieneSweep(state.agents, servers, quarantined, log, quiet);
+    const cleanup = { managedNames, prune, quiet };
+    runPostSyncEndpointRepairSweep(servers, quarantined, log, cleanup);
+    runPostSyncMcpmHygieneSweep(state.agents, servers, quarantined, log, cleanup);
     recordMcpmBridgeFingerprint(manifest, viaMcpm, state.agents, mcpmAvailable);
     persistManagedNames(manifest, managedNames, sharedManifest);
   }
@@ -1088,16 +1092,36 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
     const externalNames = state.externalMcpServers?.length ? new Set(state.externalMcpServers) : undefined;
     await logSyncSummary(totals, { dryRun, discover, externalNames }, detectedAgents.length, servers, log);
   }
-  throwUnparsableFiles([
-    ...agentResults.flatMap((result) => (result.unparsable ? [result.unparsable] : [])),
-    ...unparsable,
-  ]);
-  throwMemorySyncError(memoryError);
+  throwMcpSyncFailures(agentResults, unparsable, memoryError);
 }
 
 /** A thrown error is what the sync runner records in the sync error log. */
 function throwMemorySyncError(message: string | undefined): void {
   if (message) throw new Error(message);
+}
+
+/**
+ * Fail the sync after the whole fan-out has run, so one bad agent never stops
+ * the others. A per-agent `error` (read, write, readback) names its agent. An
+ * unparsable file is thrown as its own `ConfigError`, which already names the
+ * file. One failure is thrown as is; several become one aggregate error.
+ */
+function throwMcpSyncFailures(
+  agentResults: ReadonlyArray<{ name: string; error?: string; unparsable?: ConfigError }>,
+  unparsable: readonly ConfigError[],
+  memoryError: string | undefined,
+): void {
+  const failures: Error[] = [
+    ...agentResults.flatMap((result) => {
+      if (result.unparsable) return [result.unparsable];
+      return result.error ? [new Error(`${result.name}: ${result.error}`)] : [];
+    }),
+    ...unparsable,
+    ...(memoryError ? [new Error(memoryError)] : []),
+  ];
+  if (failures.length === 0) return;
+  if (failures.length === 1) throw failures[0];
+  throw new Error(failures.map((failure) => failure.message).join("; "));
 }
 
 /** Taken after every sync write, so the next sync compares against the
@@ -1119,13 +1143,14 @@ function warnOpenCodeDroppedEnv(targetAgents: AgentConfig[], servers: McpServer[
   for (const line of OpenCodeAdapter.droppedEnvWarnings(servers)) log.warn(line);
 }
 
-/** Remove agentbrew-written remote entries from stdio-only clients (see `STDIO_ONLY_MCP_AGENTS`). */
+/** Remove agentbrew-written remote entries from stdio-only clients (see `STDIO_ONLY_MCP_AGENTS`). Needs prune. */
 function runStdioOnlyRemotePrune(
   agents: AgentConfig[],
   managedNames: ReadonlySet<string>,
   log: Logger,
-  options: { dryRun: boolean; quiet: boolean },
+  options: { dryRun: boolean; quiet: boolean; prune: boolean },
 ): void {
+  if (!options.prune) return;
   for (const agent of getMcpmIntersectionAgents(agents).filter((a) => STDIO_ONLY_MCP_AGENTS.has(a.name))) {
     try {
       const removed = pruneManagedRemoteEntries(agent, managedNames, options.dryRun);
@@ -1194,14 +1219,18 @@ function runPostSyncPlaywrightIsolatedSweep(agents: AgentConfig[], log: Logger, 
   }
 }
 
-/** Post-sync sweep that prunes MCP entries whose command no longer exists and adds the
- *  corporate CA bundle to Python-runner entries, across global and per-project scopes.
- *  See `src/mcp/endpoint-repair.ts` for the full rationale. */
+interface PostSyncCleanupOptions {
+  managedNames: ReadonlySet<string>;
+  prune: boolean;
+  quiet: boolean;
+}
+
+/** Report missing paths, prune retired managed entries, and add the CA bundle. */
 function runPostSyncEndpointRepairSweep(
   servers: McpServer[],
   quarantined: McpServer[],
   log: Logger,
-  quiet: boolean,
+  { managedNames, prune, quiet }: PostSyncCleanupOptions,
 ): void {
   try {
     const stateServerNames = new Set(servers.map((server) => server.name));
@@ -1209,11 +1238,15 @@ function runPostSyncEndpointRepairSweep(
     // probes every agent that has a config file on disk, so restricting the
     // repair to detected agents would report failures the sweep can never fix.
     // The sweep is a no-op for agents whose config file does not exist.
+    const managedEntryKeys = new Set([...managedNames].flatMap((name) => [name, `${MCPM_PREFIX}${name}`]));
     const results = sweepMcpEndpointRepairs({
       stateServerNames,
+      managedEntryKeys,
+      prune,
       quarantinedEntryKeys: quarantinedEntryKeys(quarantined),
     });
     if (quiet) return;
+    logEndpointRepairWarnings(results, log);
     logEndpointRepairSummary(results, log);
     logQuarantineNotices(quarantined, log);
   } catch (e) {
@@ -1224,6 +1257,14 @@ function runPostSyncEndpointRepairSweep(
 
 function countRepairs(results: EndpointRepairFileResult[], kind: EndpointRepairKind): number {
   return results.reduce((sum, result) => sum + result.findings.filter((finding) => finding.kind === kind).length, 0);
+}
+
+function logEndpointRepairWarnings(results: EndpointRepairFileResult[], log: Logger): void {
+  for (const { agentName, findings } of results) {
+    for (const { kind, path, detail } of findings) {
+      if (kind === "report-unresolvable-command") log.log(`  Kept ${agentName} MCP entry ${path} (${detail}).`);
+    }
+  }
 }
 
 function logEndpointRepairSummary(results: EndpointRepairFileResult[], log: Logger): void {
@@ -1264,26 +1305,27 @@ function runPostSyncMcpmHygieneSweep(
   servers: McpServer[],
   quarantined: McpServer[],
   log: Logger,
-  quiet: boolean,
+  { managedNames, prune, quiet }: PostSyncCleanupOptions,
 ): void {
   try {
     const stateServerNames = new Set(servers.map((server) => server.name));
-    const detectedAgents = agents.filter((agent) => agent.detected).map((agent) => agent.name);
     const brokenRegistryServers = loadBrokenMcpmRegistryServers();
-    const removedFromMcpm = [
-      ...uninstallBrokenMcpmRegistryServers(detectedAgents, false, stateServerNames, brokenRegistryServers),
-      ...uninstallQuarantinedMcpmServers(
-        detectedAgents,
-        quarantined.map((server) => server.name),
-        false,
-      ),
-      ...uninstallNativeOnlyMcpmServers(
-        detectedAgents,
-        servers.filter(requiresNativeHttpTransport).map((server) => server.name),
-        false,
-      ),
-    ];
-    const results = sweepMcpmHygiene({ stateServerNames, agentDefinitions: AGENT_DEFINITIONS, brokenRegistryServers });
+    const removedFromMcpm = prune
+      ? uninstallManagedMcpmServers(
+          agents,
+          servers,
+          quarantined,
+          stateServerNames,
+          brokenRegistryServers.filter((name) => managedNames.has(name)),
+        )
+      : [];
+    const results = sweepMcpmHygiene({
+      stateServerNames,
+      managedNames,
+      prune,
+      agentDefinitions: AGENT_DEFINITIONS,
+      brokenRegistryServers,
+    });
     const removedKeys = results.reduce((sum, result) => sum + result.removedKeys.length, 0);
     const fixedGithub = results.filter((result) => result.fixedGithub).length;
     const fixedMemory = results.filter((result) => result.fixedMemory).length;
@@ -1310,6 +1352,29 @@ function runPostSyncMcpmHygieneSweep(
   } catch (e) {
     logSkipped("mcp-sync/mcpm-hygiene-sweep", e);
   }
+}
+
+function uninstallManagedMcpmServers(
+  agents: AgentConfig[],
+  servers: McpServer[],
+  quarantined: McpServer[],
+  stateServerNames: ReadonlySet<string>,
+  managedBrokenRegistryServers: readonly string[],
+): string[] {
+  const detectedAgents = agents.filter((agent) => agent.detected).map((agent) => agent.name);
+  return [
+    ...uninstallBrokenMcpmRegistryServers(detectedAgents, false, stateServerNames, managedBrokenRegistryServers),
+    ...uninstallQuarantinedMcpmServers(
+      detectedAgents,
+      quarantined.map((server) => server.name),
+      false,
+    ),
+    ...uninstallNativeOnlyMcpmServers(
+      detectedAgents,
+      servers.filter(requiresNativeHttpTransport).map((server) => server.name),
+      false,
+    ),
+  ];
 }
 
 // ── CLI mutation commands (extracted to mcp-sync-commands.ts) ────────────────

@@ -31,7 +31,7 @@
  *
  * VS Code-globalStorage agents (cline, roo-code) and VS Code-settings agents
  * (copilot) are also excluded — their MCP config paths route through
- * `mcpConfigVscodeExt` / `mcpConfigVscodeSettings` and the resilient sweep
+ * `mcpConfigVscodeExt` / `mcpConfigVscodeMcp` and the resilient sweep
  * doesn't traverse those today. Filed as a separate scout task.
  *
  * The fixture's `relativePath` field is the path *under HOME* (no leading

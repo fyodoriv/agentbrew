@@ -566,7 +566,9 @@ describe("the leak check of the fast gate", () => {
   ])("$label", ({ pattern, status }) => {
     const root = executionRepo();
     writeFileSync(join(root, "TASKS.md"), `${emptyQueue}\n${completeTask}`);
-    const home = join(root, ".home");
+    // Outside the repo: the gate counts every untracked file there as a change.
+    const home = mkdtempSync(join(tmpdir(), "verify-changed-home-"));
+    roots.push(home);
     mkdirSync(join(home, ".config", "oss-readiness"), { recursive: true });
     writeFileSync(
       join(home, ".config", "oss-readiness", "oss-readiness.env"),

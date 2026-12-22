@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { filterHooksForTarget, toClaudeHooksConfig } from "../sync/hooks-sync.js";
+import { withDispatcher } from "./dispatch.js";
 
 import {
   loadManagedHooksFromManifest,
@@ -529,13 +530,7 @@ describe("canonical hook manifest", () => {
     expect(bashHookIds).toContain("no-shell-xtrace");
     expect(bashHookIds).toContain("gh-pr-body-file-shared-tmp");
     expect([...resolvedManifest.offByDefault].sort()).toEqual(
-      [
-        ...bashHookIds,
-        "context-budget-measure",
-        "session-entry-context",
-        "skill-scoped-limits",
-        ...OWNER_WORKFLOW_HOOK_IDS,
-      ].sort(),
+      [...bashHookIds, "context-budget-measure", "skill-scoped-limits", ...OWNER_WORKFLOW_HOOK_IDS].sort(),
     );
     expect(resolvedManifest.hooks.find((hook) => hook.id === "skill-scoped-limits")).toMatchObject({
       event: "PreToolUse",
@@ -545,17 +540,37 @@ describe("canonical hook manifest", () => {
     });
     expect(managed.find((hook) => hook.command?.includes("skill-scoped-limits.sh"))).toBeUndefined();
     expect(managed.filter((hook) => hook.matcher === "Bash")).toEqual([]);
-    expect(resolvedManifest.hooks.find((hook) => hook.id === "session-entry-context")).toMatchObject({
-      event: "SessionStart",
-      agents: ["claude-code"],
-    });
-    expect(managed.find((hook) => hook.command?.includes("session-entry-context.sh"))).toBeUndefined();
     expect(resolvedManifest.hooks.find((hook) => hook.id === "tasks-md-lint-on-edit")).toMatchObject({
       event: "PostToolUse",
       matcher: "Write|Edit",
       verdict: "block",
       agents: ["claude-code"],
     });
+  });
+
+  it.each(["claude-code", "codex"])("wires startup project context for %s unless disabled", (agent) => {
+    const repoRoot = resolve(import.meta.dirname, "../..");
+    const overlayPath = join(tempRoot(), "overlay.yaml");
+    const deployDir = "/tmp/deployed-hooks";
+    const startupContextHooks = () => {
+      const { managed } = loadManagedHooksFromManifest(repoRoot, deployDir, { overlayPath });
+      const dispatched = withDispatcher(agent, filterHooksForTarget(managed, agent), {
+        deployDir,
+        binary: null,
+        enabled: true,
+      });
+      const config = toClaudeHooksConfig(dispatched);
+      return (config.SessionStart ?? []).flatMap((group) =>
+        group.hooks.filter((hook) => hook.command?.includes("session-entry-context")),
+      );
+    };
+
+    expect(startupContextHooks()).toEqual([
+      expect.objectContaining({ command: `bash ${deployDir}/session-entry-context.sh` }),
+    ]);
+
+    writeManifest(overlayPath, "version: 1\ndisabled: [session-entry-context]\nhooks: []\n");
+    expect(startupContextHooks()).toEqual([]);
   });
 
   it("wires the TASKS.md backend guard by default, before Claude Code edits", () => {

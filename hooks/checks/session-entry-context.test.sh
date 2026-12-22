@@ -27,28 +27,36 @@ grep -qxF 'my $deadline = 0.75;' "$here/../lib/session-entry-context.pl" \
 payload="$(jq -nc --arg cwd "$fixture/repo/nested" '{hook_event_name:"SessionStart",cwd:$cwd}')"
 bypassed="$(HOOK_BYPASS_SESSION_ENTRY_CONTEXT=1 invoke "$payload")"
 [[ -z "$bypassed" ]]
-python3 - "$script" "$fixture/home" "$payload" <<'PY'
+check_hook() {
+  python3 - "$script" "$fixture/home" "$payload" "$1" <<'PY'
 import json
 import os
 import subprocess
 import sys
 import time
-environment = dict(os.environ, HOME=sys.argv[2], SESSION_ENTRY_CONTEXT_DEADLINE_SECONDS="20")
+environment = dict(os.environ, HOME=sys.argv[2], SESSION_ENTRY_CONTEXT_DEADLINE_SECONDS="2" if sys.argv[4] == "timed-out" else "20")
 environment.pop("BASH_ENV", None)
 environment.pop("ENV", None)
 started = time.monotonic()
-result = subprocess.run(["/bin/bash", sys.argv[1]], input=sys.argv[3], env=environment, text=True, capture_output=True, timeout=60)
+result = subprocess.run(
+    ["/bin/bash", sys.argv[1]], input=sys.argv[3].encode(), env=environment, capture_output=True, timeout=60
+)
 elapsed = time.monotonic() - started
 assert result.returncode == 0, result.stderr
 out = result.stdout
-assert len(out.encode()) + 1 <= 2048
+if sys.argv[4] == "timed-out":
+    assert out == b""
+    sys.exit(0)
+assert len(out) <= 2048
 context = json.loads(out)["hookSpecificOutput"]
 assert context["hookEventName"] == "SessionStart"
 text = context["additionalContext"]
 assert "AGENTS.md" in text and "Agentfile.yaml" in text
 assert "get_bootstrap_profile" in text and "memory_search" in text
-print(f"successful hook subprocess: {elapsed:.3f}s (not asserted: wall time depends on load)")
+print(f"{sys.argv[4]} hook subprocess: {elapsed:.3f}s (not asserted: wall time depends on load)")
 PY
+}
+check_hook successful
 
 plain="$(jq -nc --arg cwd "$fixture/plain" '{hook_event_name:"SessionStart",cwd:$cwd}')"
 [ -z "$(invoke "$plain")" ]
@@ -116,7 +124,7 @@ sleep 30 &
 printf '%s' "$!" > "$HOME/child.pid"
 wait
 SH
-[ -z "$(DEADLINE=2 invoke "$payload")" ]
+check_hook timed-out
 child="$(cat "$fixture/home/child.pid")"
 state="$(ps -o stat= -p "$child" 2>/dev/null || true)"
 case "$state" in ''|*Z*) ;; *) echo 'timed-out helper left a running child' >&2; exit 1 ;; esac

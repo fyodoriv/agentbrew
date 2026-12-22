@@ -1471,6 +1471,13 @@ that follows the commit as a separate command still needs its own check.
   empty `HOME`, and no other environment. So GNU tools, a newer jq, or the
   owner's dotfiles cannot hide a bash 3.2 or BSD bug. `HOOK_FIXTURES_HOST_ENV=1`
   runs with your own shell instead; `HOOK_FIXTURE_BASH` picks another bash.
+- The shim dir also holds a strict `awk`. It fails the run on a line break in
+  an `awk -v` value, even when the hook ignores the awk exit status: the one
+  true awk (macOS before 27) exits 2 there, and gawk and mawk do not. Pass such
+  a value through the environment and read `ENVIRON`. The check sees only the
+  awk calls that a fixture reaches with that `PATH`, so cover a new call with a
+  fixture. A hook that sets its own `PATH`, and `HOOK_FIXTURES_HOST_ENV=1`,
+  skip it.
 - Bash 3.2 traps that fixtures hit: a `case` pattern inside `"$(...)"` needs
   the leading `(` (`case "$x" in (*a*) ...`); a `{"a","b"}` JSON literal inside
   `"$(...)"` brace-expands, so build JSON with `jq -n --arg`; jq 1.7 cannot

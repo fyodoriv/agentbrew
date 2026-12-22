@@ -345,6 +345,39 @@ describe("watch-issues pass", () => {
     expect(out).not.toContain("skip");
   });
 
+  it("lists work-blocker issues first, above P0, and never holds them for triaged (issue 2469)", () => {
+    const root = mkdtempSync(join(tmpdir(), "watch-pass-"));
+    const footer = "Body.\n\n---\n_🤖 Written by an agent, not Fyodor. Ping me if this looks off._\n";
+    const issues = [
+      { number: 30, title: "ranked P0", author: { login: "me" }, labels: [{ name: "priority: P0" }] },
+      {
+        number: 31,
+        title: "blocks work, agent-filed, not triaged",
+        author: { login: "someone" },
+        body: footer,
+        labels: [{ name: "Work-Blocker" }],
+      },
+      {
+        number: 32,
+        title: "blocks work, P3",
+        author: { login: "me" },
+        labels: [{ name: "work-blocker" }, { name: "priority: P3" }],
+      },
+      { number: 33, title: "agent finding, no label", author: { login: "me" }, body: footer },
+    ];
+    const repo = fixtureRepo(root, "git@github.com:acme/demo.git", { tasks: null });
+    const out = pass(root, fakeGh(root, issues, []), ["--limit", "3", repo]);
+    const keys = out
+      .trim()
+      .split("\n")
+      .filter((l) => l.startsWith("new\t"))
+      .map((l) => l.split("\t")[1]);
+    expect(keys).toEqual(["issue acme/demo#31", "issue acme/demo#32", "issue acme/demo#30"]);
+    expect(out).toContain(line("issue acme/demo#31", "by someone (outside): blocks work, agent-filed, not triaged"));
+    expect(out).toContain("hold  demo: 1 agent-filed issue(s) wait for the weekly triaged label");
+    expect(out).not.toContain("#33");
+  });
+
   it("uses ranked work first and gives a remaining slot to a broken unranked PR", () => {
     const root = mkdtempSync(join(tmpdir(), "watch-pass-"));
     const out = pass(root, fakeGh(root, ISSUES, [PRS[0]]), ["--limit", "4", fixtureRepo(root)]);

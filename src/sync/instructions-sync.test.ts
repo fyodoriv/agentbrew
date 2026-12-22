@@ -973,6 +973,14 @@ describe("templates/AGENTS.md — public-write-approval-rule regression guard", 
     expect(browserSection).toMatch(/background/i);
     expect(REAL_SHARED_RULES).not.toMatch(/--remote-debugging-port=0/);
   });
+
+  it("requires every Chrome tab group to be named, with the detail in shared rules", () => {
+    const browserSection = REAL_TEMPLATE.match(/### Browser work[\s\S]*?(?=\n### Verification)/)?.[0] ?? "";
+
+    expect(browserSection).toMatch(/Name every Chrome tab group you make/);
+    expect(REAL_SHARED_RULES).toMatch(/Name every Chrome tab group[\s\S]*names the group at creation/);
+    expect(REAL_SHARED_RULES).toMatch(/agent and the task/);
+  });
 });
 
 // ── pipeline-managed-repos regression guard (TASKS.md task) ─────────────────

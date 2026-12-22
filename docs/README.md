@@ -16,6 +16,7 @@ New top-level `docs/*.md` file? Add a row here in the same PR.
 |---|---|---|
 | [`../README.md`](../README.md) | What is agentbrew, how do I install it, which commands exist? | human |
 | [`feature-guide.md`](feature-guide.md) | Which features save the most work for the attention they need? | human |
+| [`worker-models.md`](worker-models.md) | Which model plans, which one writes code, and how do I change it? | human, agent |
 | [macOS background jobs](macos-background-jobs.md) | Which jobs can Agentbrew install, when should they run, and why does macOS show a different name? | human |
 | [`../AGENTS.md`](../AGENTS.md) | How do I change this repo fast and safely? Commands, routing table, gotchas. | agent |
 | [`user-stories/`](user-stories/) | What should a user be able to do, step by step? | both |
@@ -24,8 +25,10 @@ New top-level `docs/*.md` file? Add a row here in the same PR.
 
 | Doc | Answers | Audience |
 |---|---|---|
+| [`install-details.md`](install-details.md) | How do git installs, install env vars, and the skills CLI fallback work? | both |
+| [`drift-detection.md`](drift-detection.md) | How does scheduled repair work, and what does each drift line mean? | both |
 | [`skill-directories.md`](skill-directories.md) | How do I deploy every current and future local skill while preserving other owners? | both |
-| [`source-lease-recovery.md`](source-lease-recovery.md) | How do I investigate a busy source checkout safely? | both |
+| [`source-lease-recovery.md`](source-lease-recovery.md) | How do I recover a stale source checkout lease? | both |
 | [`shared-memory-research.md`](shared-memory-research.md) | How do I enable recall and dated updates for research? | both |
 | [`measure-context-budget.md`](measure-context-budget.md) | How do I measure how much context agentbrew adds to each session? | both |
 | [`observability.md`](observability.md) | Where are the logs, which events and errors are recorded, and how does the health check show each fix? | both |

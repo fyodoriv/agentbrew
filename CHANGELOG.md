@@ -7,7 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.0.0] — Unreleased
 
+### Added
+
+- `agentbrew config set plannerModel|plannerEffort|implementerModel|implementerEffort|implementerAgents`
+  names the worker models once. `quota-sprint` and the `run-goal` Orca recipes
+  read them. `quota-sprint` no longer moves Claude workers to Opus while usage
+  is behind pace, takes its hosts from `implementerAgents`, and no longer picks
+  a Codex model (#2482).
+- The `run-goal` skill ships `scripts/orca-worktree-gc.sh`. A coordinator runs
+  it on every pass, so finished Orca worktrees leave without an ask to the
+  owner. It removes a worktree only when no agent works in it, every commit is
+  on a remote, only `package-lock.json` changed, and its branch has no open PR
+  (48 idle hours when there is no PR at all). It fails closed when the agent
+  list or a PR list cannot be read (#2472).
+
 ### Fixed
+
+- `agentbrew catalog --search` no longer prints `No results` after listing a
+  matching CLI tool, a community skill matched by its source URL, a matching
+  source, or a deprecated plugin shown with `--include-deprecated`. Searches
+  that match only hidden deprecated entries or only a section excluded by a
+  type filter now print `No results` instead of the footer (#2024).
 
 - `agentbrew sync` no longer skips memory when `~/.env` or
   `~/.mcp-memory/.env` exists and the memory job is already loaded, matches

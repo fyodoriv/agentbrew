@@ -9,7 +9,7 @@
 # 3. Posts `pending`, installs dependencies (scripts/worktree-deps.sh), and
 #    runs `npm run verify` through `heavy-run --no-pause` (the Mac-wide queue).
 # 4. Posts `success` or `failure` on the tested head SHA, with the gate
-#    summary as the description. A stopped run posts `error`.
+#    summary as the description. A paused or stopped run posts `error`.
 # 5. Reads the PR again. When the head moved during the run, the result stays
 #    on the tested SHA only and the script exits 3: run it again for the new head.
 # The scratch worktree is always removed. The gate log stays in the run folder.
@@ -21,13 +21,50 @@
 # removes run folders older than 14 days that hold no pid file.
 #
 # Usage: bash scripts/local-gate.sh <pr-number> [--repo owner/name]
-# Exit: 0 passed, 1 gate failed, 2 refused or usage error, 3 head moved.
+#        bash scripts/local-gate.sh --checkout
+# Exit: 0 passed, 1 gate failed, 2 refused or usage error, 3 head moved,
+#       4 inconclusive after a pause.
 # NO_CACHE=1 in the environment makes the gate run every step.
 # Never prints the environment or a token: gh reads its own credentials.
 # Runs under macOS /bin/bash 3.2.
 set -euo pipefail
 
-usage() { printf 'Usage: local-gate.sh <pr-number> [--repo owner/name]\n'; }
+usage() {
+  printf 'Usage: local-gate.sh <pr-number> [--repo owner/name]\n'
+  printf '       local-gate.sh --checkout\n'
+}
+
+run_checkout_gate() (
+  set +e
+  # Keep gate output out of the scheduler's stderr, where pause notices appear
+  # even while the gate's process tree is stopped.
+  {
+    heavy-run --no-pause /bin/sh -c 'exec npm run verify 2>&1' 2>&1 >&3 |
+      awk '
+        { print; fflush() }
+        /^heavy-run: paused: / { paused = 1 }
+        END { if (paused) exit 4 }
+      ' >&2
+    statuses=("${PIPESTATUS[@]}")
+  } 3>&1
+
+  case "${statuses[1]}" in
+    4)
+      echo "local-gate: inconclusive: heavy-run paused verify. Retry when the real-time app releases the queue." >&2
+      exit 4
+      ;;
+    0)
+      # Reserve 4 for a pause, even if the gate itself exits with that code.
+      if [ "${statuses[0]}" != 4 ]; then exit "${statuses[0]}"; fi
+      ;;
+  esac
+  exit 1
+)
+
+if [ "$#" = 1 ] && [ "$1" = --checkout ]; then
+  run_checkout_gate
+  exit 0
+fi
 
 pr=""
 repo="fyodoriv/agentbrew"
@@ -161,7 +198,7 @@ if [ "$rc" != 0 ]; then
 fi
 
 set +e
-(cd "$wt" && heavy-run --no-pause npm run verify) 2>&1 | tee -a "$log"
+(cd "$wt" && run_checkout_gate) 2>&1 | tee -a "$log"
 rc=${PIPESTATUS[0]}
 set -e
 
@@ -169,10 +206,16 @@ if [ "$rc" = 0 ]; then
   summary="$(grep -E '^verify: passed' "$log" | tail -1 | sed -E 's/\. Timings:.*$//')"
   post_status success "Mac: ${summary:-verify: passed}"
   result=pass
+  exit_code=0
+elif [ "$rc" = 4 ]; then
+  post_status error "Mac: verify inconclusive after heavy-run paused the gate; retry locally"
+  result=inconclusive
+  exit_code=4
 else
   step="$(grep -E '^--- [A-Za-z0-9_-]+: FAILED' "$log" | tail -1 | sed -E 's/^--- ([A-Za-z0-9_-]+): FAILED.*$/\1/')"
   post_status failure "Mac: verify failed at ${step:-an unknown step} (rc=$rc)"
   result=fail
+  exit_code=1
 fi
 posted=final
 echo "local-gate: $result; posted $context on ${head_sha:0:12}"
@@ -182,4 +225,4 @@ if [ "$now" != "$head_sha" ]; then
   echo "local-gate: the PR head moved to ${now:0:12} during the run; its status is not set. Run it again." >&2
   exit 3
 fi
-[ "$result" = pass ] || exit 1
+[ "$exit_code" = 0 ] || exit "$exit_code"

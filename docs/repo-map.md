@@ -44,7 +44,8 @@ A module's fetched-source memo is not a new explicit pull result. Test both
 
 Explicit pull uses invocation-owned source outcomes from `src/catalog/index-source.ts`.
 `src/catalog/source-checkout-lease.ts` owns the cross-process checkout leases.
-An invocation reserves its full sorted key set before starting work. Async local
+An invocation attempts to reserve its sorted key set before starting work.
+Explicit pull skips a key that stays busy after a bounded wait. Async local
 permission names exact canonical paths and a matching active token. It is cleared
 before release, so a queued callback cannot inherit permission from a finished
 invocation. A conservative folded collision key can serialize case-distinct paths
@@ -59,8 +60,10 @@ Mocked Git/filesystem unit suites mock the lease boundary; real ownership and
 process controls remain separate. Restore stubbed Git environment values in
 afterEach so an early assertion cannot hide the repository tree check.
 
-Unknown Git termination retains the lease; failed worker groups finish their
-settlement barrier before any other invocation-owned lease is released.
+Unknown Git termination retains the affected checkout lease. Explicit pull
+discards receipts for that checkout and its aliases and keeps the last saved
+index and revision. Healthy worker groups still supply receipts. All groups
+settle before any other invocation-owned lease is released.
 
 Only accepted clean checkout HEADs supply revision receipts. Ordinary source reads
 retain their process memo; that memo cannot suppress an explicit pull.
@@ -201,6 +204,10 @@ MCP, rules, and skills sync also use existing Orca directories on macOS.
 Terminal panes read the synced MCP entries. Orca's native chat uses its
 thread overrides. Sync skips a stdio entry only if Orca's bot tool list
 defines a URL tool with the same name.
+The doctor (`agentbrew status --ci`) reads `mcp-servers/.orca/bot-tools.json`
+under the detected Orca data directory. It compares server names with
+Agentbrew's registered MCP names and reports overlaps without changing either
+configuration.
 The MCP writer edits only the changed server definitions in each
 `config.toml`, so Orca's project trust and other settings keep their
 original bytes. The catalog pin sweep runs on managed TOML server entries

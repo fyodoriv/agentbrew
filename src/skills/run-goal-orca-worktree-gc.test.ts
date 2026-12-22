@@ -296,7 +296,7 @@ describe("idle worker build output", () => {
     expect(jq.status).toBe(0);
     symlinkSync(jq.stdout.trim(), join(noQueueBin, "jq"));
     const env = { PATH: `${noQueueBin}:/usr/bin:/bin` };
-    expect(spawnSync("/bin/sh", ["-c", "command -v heavy-run"], { env }).status).toBe(1);
+    expect(spawnSync("/bin/sh", ["-c", "! command -v heavy-run"], { env }).status).toBe(0);
 
     const idle = workerWithOutput("sprint-no-queue");
     const finished = worktree("finished-no-queue", { commit: OLD, push: true });

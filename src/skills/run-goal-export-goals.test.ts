@@ -203,7 +203,7 @@ describe("run-goal export-goals.py", () => {
       "bash",
       [
         "-c",
-        'source "$1" >/dev/null 2>&1; grep -icE -- "$OSS_READINESS_INTERNAL_PATTERN" "$2" "$3"',
+        `source "$1" >/dev/null 2>&1; grep -icE -f <(printf '%s\\n' "$OSS_READINESS_INTERNAL_PATTERN") "$2" "$3"`,
         "_",
         env,
         join(f.out, "goals.json"),

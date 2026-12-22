@@ -524,6 +524,7 @@ describe("leak check commands", () => {
     "scripts/verify-changed.sh",
     "AGENTS.md",
     ".github/workflows/oss-readiness.yml",
+    "src/skills/run-goal-export-goals.test.ts",
   ])("%s never passes a private pattern as an argument", (file) => {
     const text = readFileSync(resolve(import.meta.dirname, "..", file), "utf8");
 
@@ -560,23 +561,34 @@ describe("the private-email step of the OSS readiness workflow", () => {
 });
 
 describe("the leak check of the fast gate", () => {
-  it.each([
-    { label: "passes with a pattern that matches nothing", pattern: "zzfixtureword", status: 0 },
-    { label: "blocks on a broken pattern", pattern: "zz(unclosed", status: 1 },
-  ])("$label", ({ pattern, status }) => {
+  /** A repo with one finished change, run through the real script. `pattern` null means no pattern file. */
+  function runGate(pattern: string | null, { failDiff = false } = {}) {
     const root = executionRepo();
     writeFileSync(join(root, "TASKS.md"), `${emptyQueue}\n${completeTask}`);
     // Outside the repo: the gate counts every untracked file there as a change.
     const home = mkdtempSync(join(tmpdir(), "verify-changed-home-"));
     roots.push(home);
-    mkdirSync(join(home, ".config", "oss-readiness"), { recursive: true });
-    writeFileSync(
-      join(home, ".config", "oss-readiness", "oss-readiness.env"),
-      `OSS_READINESS_INTERNAL_PATTERN='${pattern}'\n`,
-    );
+    if (pattern !== null) {
+      mkdirSync(join(home, ".config", "oss-readiness"), { recursive: true });
+      writeFileSync(
+        join(home, ".config", "oss-readiness", "oss-readiness.env"),
+        `OSS_READINESS_INTERNAL_PATTERN='${pattern}'\n`,
+      );
+    }
+    const path = [join(root, ".fixture-bin"), process.env.PATH];
+    if (failDiff) {
+      // Only `git diff <base>`, the command of the leak check, fails.
+      const realGit = spawnSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).stdout.trim();
+      writeFileSync(
+        join(home, "git"),
+        `#!/bin/sh\nif [ "$#" = 2 ] && [ "$1" = diff ]; then exit 128; fi\nexec '${realGit}' "$@"\n`,
+      );
+      chmodSync(join(home, "git"), 0o755);
+      path.unshift(home);
+    }
     const env: NodeJS.ProcessEnv = {
       ...process.env,
-      PATH: `${join(root, ".fixture-bin")}:${process.env.PATH}`,
+      PATH: path.join(":"),
       HOME: home,
       GIT_CONFIG_GLOBAL: "/dev/null",
       GIT_CONFIG_NOSYSTEM: "1",
@@ -586,11 +598,35 @@ describe("the leak check of the fast gate", () => {
     };
     delete env.BASH_ENV;
     delete env.ENV;
+    delete env.OSS_READINESS_INTERNAL_PATTERN;
 
-    const result = spawnSync("bash", [SCRIPT, "HEAD"], { cwd: root, env, encoding: "utf8" });
+    return spawnSync("bash", [SCRIPT, "HEAD"], { cwd: root, env, encoding: "utf8" });
+  }
+
+  it.each([
+    { label: "passes with a pattern that matches nothing", pattern: "zzfixtureword", status: 0 },
+    { label: "blocks on a broken pattern", pattern: "zz(unclosed", status: 1 },
+  ])("$label", ({ pattern, status }) => {
+    const result = runGate(pattern);
 
     expect(result.status, result.stdout + result.stderr).toBe(status);
     expect(result.stdout).toContain("leak check:");
     expect(result.stdout.includes("verify:changed: merge-ready")).toBe(status === 0);
+  });
+
+  it("stops when the diff it must scan fails", () => {
+    const result = runGate("zzfixtureword", { failDiff: true });
+
+    expect(result.status, result.stdout + result.stderr).toBe(1);
+    expect(result.stdout).toContain("leak check: could not run, git diff failed");
+    expect(result.stdout).not.toContain("match(es)");
+    expect(result.stdout).not.toContain("merge-ready");
+  });
+
+  it("says that it skipped the check when there is no pattern file, and still passes", () => {
+    const result = runGate(null);
+
+    expect(result.status, result.stdout + result.stderr).toBe(0);
+    expect(result.stdout).toContain("leak check: skipped, no local pattern file");
   });
 });

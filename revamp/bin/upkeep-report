@@ -30,8 +30,11 @@
 #                receipt holds for those files, and the minutes spent reading apm
 #                releases. Paths: REVAMP_SYNC_ENGINE_PATHS (default src/sync).
 #                The receipt is REVAMP_SYNC_ENGINE_TIME (tab-separated, header
-#                date<TAB>kind<TAB>minutes, kind sync_engine or apm_watch). No receipt
-#                means null, not 0. The summary's verdict is success when the mean of
+#                date<TAB>kind<TAB>minutes, kind sync_engine or apm_watch). A tool
+#                writes it; nobody types it. No tool measures these minutes yet,
+#                so the values stay empty and the verdict stays incomplete until
+#                one does. A week with no row is null, not 0; a real zero is a row
+#                with 0 minutes. The summary's verdict is success when the mean of
 #                the latest 8 weeks is under 15 min, pivot when it is over 45, else
 #                hold; incomplete until 8 weeks since the first rule change have it.
 # Owner-requested jobs and billed runner minutes have no data
@@ -57,7 +60,7 @@ while [ $# -gt 0 ]; do
     --json) json=1 ;;
     --ci) ci=1 ;;
     --weeks) weeks="${2:-}"; shift ;;
-    -h | --help) sed -n '4,48p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '4,51p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "upkeep-report: unknown argument $1" >&2; exit 64 ;;
   esac
   shift
@@ -237,9 +240,8 @@ report="$(jq -Rn --arg first "$first" --arg last "$last" --arg cut "$cutoff" --a
       if $agent_from == null or $start < $agent_from then null
       else ([$rows[].ms] | add // 0) / 3600000 | r1 end;
     def sync_min($kind; $start):
-      [$st[] | select(.kind == $kind)] as $k
-      | if ($k | length) == 0 or $start < ($k | map(.start) | min) then null
-        else ([$k[] | select(.start == $start) | .min] | add // 0) end;
+      [$st[] | select(.kind == $kind and .start == $start) | .min]
+      | if length == 0 then null else add end;
     def minutes($rows): if $ci == 1 then ([$rows[].min] | add // 0) | round else null end;
     [range(([($first | day), ($covered | day)] | max); ($last | day) + 1; 604800) | iso] as $starts
   | {first_rule_change: (if $cut == "" then null else $cut end),
@@ -290,7 +292,8 @@ report="$(jq -Rn --arg first "$first" --arg last "$last" --arg cut "$cutoff" --a
          upkeep_commits_8w: ([$w[].sync_engine.upkeep_commits] | add // 0),
          verdict: (if $mean == null then "incomplete" elif $mean < 15 then "success" elif $mean > 45 then "pivot" else "hold" end),
          reason: (if $mean != null then null
-                  elif $window then "owner minutes on sync-engine files are missing for some of the latest 8 weeks"
+                  elif $window then "owner minutes on sync-engine files are missing for the week(s) from "
+                    + ([$w[] | select(.sync_engine.owner_minutes == null) | .start] | join(", "))
                   else "the latest 8 complete weeks do not all start on or after the first rule change" end)};
     . + {baseline: $baseline, last_4w: window(.weeks[-4:]), sync_engine: sync_summary}' <<<"$commits")" || fail "cannot build the report"
 

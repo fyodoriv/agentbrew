@@ -1192,6 +1192,23 @@ sync_time_receipt() { { printf 'date\tkind\tminutes\n'; cat; } >"$T/sync-time.ts
   jq -e '.sync_engine.verdict == "incomplete" and (.sync_engine.reason | test("on or after the first rule change"))' <<<"$output"
 }
 
+@test "upkeep-report sync engine: a missing week inside the 8 is null, never 0, and the reason names it (#1631)" {
+  upkeep_repos
+  export PATH="$PATH:$REAL_DIR/bin" REVAMP_TODAY=2026-12-07
+  # Week 4 (2026-11-02) has no row; the weeks before and after it do.
+  sync_time_rows sync_engine 5 | grep -v '^2026-11-03' | sync_time_receipt
+  run upkeep-report --json
+  [ "$status" -eq 0 ]
+  jq -e '.weeks[-5].start == "2026-11-02" and .weeks[-5].sync_engine.owner_minutes == null
+    and .sync_engine.verdict == "incomplete" and .sync_engine.owner_minutes_mean == null
+    and (.sync_engine.reason | endswith("week(s) from 2026-11-02"))' <<<"$output"
+  # An explicit 0 row is a real zero.
+  printf '2026-11-03\tsync_engine\t0\n' >>"$T/sync-time.tsv"
+  run upkeep-report --json
+  jq -e '.weeks[-5].sync_engine.owner_minutes == 0 and .sync_engine.verdict == "success"
+    and .sync_engine.owner_minutes_mean == 4.4' <<<"$output"
+}
+
 @test "upkeep-report sync engine: a bad receipt fails the report instead of reading as 0 minutes (#1631)" {
   upkeep_repos
   export PATH="$PATH:$REAL_DIR/bin" REVAMP_TODAY=2026-12-07 REVAMP_SYNC_ENGINE_TIME="$T/sync-time.tsv"

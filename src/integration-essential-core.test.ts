@@ -80,6 +80,7 @@ vi.mock("./sync/mcp-delegate.js", () => ({
 vi.mock("./sync/rulesync-render.js", () => ({
   nativeRules: vi.fn(() => new Map()),
   renderRules: vi.fn(() => ({ content: new Map() })),
+  renderCommands: vi.fn(() => ({ content: new Map() })),
 }));
 
 // Prevent network calls for source fetching.

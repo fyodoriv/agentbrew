@@ -1123,6 +1123,116 @@ upkeep_repos() {
   jq -e '[.weeks[] | select(.start == "2026-10-12") | .agent_hours, .repos.agentbrew.agent_hours] == [1, 1]' <<<"$output"
 }
 
+dated_file_commit() { # repo date subject path [author]: a commit on that UTC day that adds one file
+  local who="${5:-fixture}"
+  mkdir -p "$(dirname "$1/$4")"; echo "$2 $3" >>"$1/$4"; git -C "$1" add "$4"
+  GIT_AUTHOR_NAME="$who" GIT_COMMITTER_NAME="$who" GIT_AUTHOR_DATE="$2T12:00:00Z" GIT_COMMITTER_DATE="$2T12:00:00Z" \
+    git -C "$1" commit -q -m "$3"
+}
+# Eight weeks since the 2026-10-05 change: 2026-10-12 to 2026-11-30, today 2026-12-07.
+sync_time_rows() { # kind minutes: one row a week for those 8 weeks
+  local d
+  for d in 2026-10-13 2026-10-20 2026-10-27 2026-11-03 2026-11-10 2026-11-17 2026-11-24 2026-12-01; do printf '%s\t%s\t%s\n' "$d" "$1" "$2"; done
+}
+sync_time_receipt() { { printf 'date\tkind\tminutes\n'; cat; } >"$T/sync-time.tsv"; export REVAMP_SYNC_ENGINE_TIME="$T/sync-time.tsv"; }
+
+@test "upkeep-report sync engine: only non-bot upkeep commits on the sync paths count, and gross counts each once (#1631)" {
+  upkeep_repos
+  ab="$T/apps/tooling/agentbrew"
+  dated_file_commit "$ab" 2026-10-14 "fix(sync): one" src/sync/rules-sync.ts
+  dated_file_commit "$ab" 2026-10-15 "chore: two" src/sync/mcp-sync.ts
+  dated_file_commit "$ab" 2026-10-15 "chore: bot" src/sync/pins.ts "github-actions[bot]"
+  dated_file_commit "$ab" 2026-10-16 "feat: not upkeep" src/sync/new-sync.ts
+  dated_file_commit "$ab" 2026-10-16 "fix: other path" src/cli.ts
+  dated_file_commit "$T/apps/careerbrew" 2026-10-14 "fix: same path, other repo" src/sync/x.ts
+  export PATH="$PATH:$REAL_DIR/bin"
+  run upkeep-report --json
+  [ "$status" -eq 0 ]
+  jq -e '[.weeks[] | select(.start == "2026-10-12") | .sync_engine.upkeep_commits, .repos.agentbrew.gross] == [2, 5]
+    and ([.weeks[] | select(.start != "2026-10-12") | .sync_engine.upkeep_commits] | add) == 0
+    and .sync_engine.paths == ["src/sync"]' <<<"$output"
+  REVAMP_SYNC_ENGINE_PATHS="src/cli.ts src/sync/pins.ts" run upkeep-report --json
+  jq -e '[.weeks[] | select(.start == "2026-10-12") | .sync_engine.upkeep_commits] == [1] and .sync_engine.paths == ["src/cli.ts", "src/sync/pins.ts"]' <<<"$output"
+}
+
+@test "upkeep-report sync engine: no receipt is null and a named gap, never 0 minutes (#1631)" {
+  upkeep_repos
+  export PATH="$PATH:$REAL_DIR/bin" REVAMP_SYNC_ENGINE_TIME="$T/missing.tsv" REVAMP_TODAY=2026-12-07
+  run upkeep-report --json
+  [ "$status" -eq 0 ]
+  jq -e 'all(.weeks[]; .sync_engine.owner_minutes == null and .sync_engine.apm_watch_minutes == null)
+    and .sync_engine.verdict == "incomplete" and .sync_engine.owner_minutes_mean == null
+    and ([.gaps[] | select(.column == "sync_engine_owner_minutes") | .reason] | first | test("#2059"))' <<<"$output"
+}
+
+@test "upkeep-report sync engine: the verdict is success under 15, pivot over 45, else hold (#1631)" {
+  upkeep_repos
+  export PATH="$PATH:$REAL_DIR/bin" REVAMP_TODAY=2026-12-07
+  for case in "14.5:success" "15:hold" "45:hold" "45.5:pivot"; do
+    { sync_time_rows sync_engine "${case%%:*}"; sync_time_rows apm_watch 10; } | sync_time_receipt
+    run upkeep-report --json
+    [ "$status" -eq 0 ]
+    jq -e --arg v "${case##*:}" --argjson m "${case%%:*}" '.sync_engine.verdict == $v and .sync_engine.owner_minutes_mean == $m
+      and .sync_engine.apm_watch_minutes_mean == 10 and .sync_engine.reason == null
+      and ([.gaps[].column] | index("sync_engine_owner_minutes") == null)' <<<"$output"
+  done
+}
+
+@test "upkeep-report sync engine: one missing week, or a week before the rule change, keeps the verdict incomplete (#1631)" {
+  upkeep_repos
+  export PATH="$PATH:$REAL_DIR/bin" REVAMP_TODAY=2026-12-07
+  # The first row is in week 2 of the window: week 1 is before the log starts, so null.
+  sync_time_rows sync_engine 5 | tail -n +2 | sync_time_receipt
+  run upkeep-report --json
+  jq -e '.weeks[-8].sync_engine.owner_minutes == null and .weeks[-7].sync_engine.owner_minutes == 5
+    and .sync_engine.verdict == "incomplete" and (.sync_engine.reason | test("missing"))' <<<"$output"
+  # Only 7 weeks have passed since the change: the latest 8 reach back before it.
+  sync_time_rows sync_engine 5 | sync_time_receipt
+  REVAMP_TODAY=2026-11-23 run upkeep-report --json
+  jq -e '.sync_engine.verdict == "incomplete" and (.sync_engine.reason | test("on or after the first rule change"))' <<<"$output"
+}
+
+@test "upkeep-report sync engine: a missing week inside the 8 is null, never 0, and the reason names it (#1631)" {
+  upkeep_repos
+  export PATH="$PATH:$REAL_DIR/bin" REVAMP_TODAY=2026-12-07
+  # Week 4 (2026-11-02) has no row; the weeks before and after it do.
+  sync_time_rows sync_engine 5 | grep -v '^2026-11-03' | sync_time_receipt
+  run upkeep-report --json
+  [ "$status" -eq 0 ]
+  jq -e '.weeks[-5].start == "2026-11-02" and .weeks[-5].sync_engine.owner_minutes == null
+    and .sync_engine.verdict == "incomplete" and .sync_engine.owner_minutes_mean == null
+    and (.sync_engine.reason | endswith("week(s) from 2026-11-02"))' <<<"$output"
+  # An explicit 0 row is a real zero.
+  printf '2026-11-03\tsync_engine\t0\n' >>"$T/sync-time.tsv"
+  run upkeep-report --json
+  jq -e '.weeks[-5].sync_engine.owner_minutes == 0 and .sync_engine.verdict == "success"
+    and .sync_engine.owner_minutes_mean == 4.4' <<<"$output"
+}
+
+@test "upkeep-report sync engine: a bad receipt fails the report instead of reading as 0 minutes (#1631)" {
+  upkeep_repos
+  export PATH="$PATH:$REAL_DIR/bin" REVAMP_TODAY=2026-12-07 REVAMP_SYNC_ENGINE_TIME="$T/sync-time.tsv"
+  printf 'when\tkind\tminutes\n' >"$T/sync-time.tsv"
+  run upkeep-report --json
+  [ "$status" -eq 2 ]; [[ "$output" == *"needs the header date<TAB>kind<TAB>minutes"* ]]
+  for row in "2026-02-30\tsync_engine\t5" "2026-10-13\tother\t5" "2026-10-13\tsync_engine\tfive" "2026-10-13\tsync_engine\t-5" "2026-10-13\tsync_engine"; do
+    printf "date\tkind\tminutes\n$row\n" >"$T/sync-time.tsv"
+    run upkeep-report --json
+    [ "$status" -eq 2 ] || { echo "row accepted: $row"; return 1; }
+    [[ "$output" == *"has a row that is not a real date"* ]]
+  done
+}
+
+@test "upkeep-report sync engine: the table names the verdict and the minutes (#1631)" {
+  upkeep_repos
+  export PATH="$PATH:$REAL_DIR/bin" REVAMP_TODAY=2026-12-07
+  { sync_time_rows sync_engine 10; sync_time_rows apm_watch 20; } | sync_time_receipt
+  run upkeep-report
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"sync_commits"* ]]
+  [[ "$output" == *"Sync engine (#1631), latest 8 weeks: success; owner minutes a week 10 (success under 15, pivot over 45), apm release reading 20, upkeep commits 0."* ]]
+}
+
 @test "upkeep-report --ci: wall minutes per week from the run list; a list at its limit fails" {
   upkeep_repos
   stub gh <<'SH'

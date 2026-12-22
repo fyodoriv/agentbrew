@@ -1,10 +1,11 @@
 import { mkdirSync, writeFileSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Command } from "commander";
+import { type Command, Option } from "commander";
 import { newestBackupInDir, rotateMemoryBackup, verifySqliteBackup, writeMemoryBackup } from "../memory/backup.js";
 import { type ConfidenceRepairResult, repairTextConfidence } from "../memory/confidence-repair.js";
 import { MEMORY_BACKUP_KEEP, MEMORY_MAINTENANCE_TRACE_ENV, MEMORY_MCP_URL } from "../memory/constants.js";
+import { acquireMemoryDbLock, MEMORY_DB_BUSY, memoryDbBlockReason } from "../memory/db-guard.js";
 import {
   disableMemory,
   enableMemory,
@@ -49,6 +50,7 @@ import {
   writeProjectMemorySyncErrorReceipt,
   writeProjectMemorySyncResultReceipt,
 } from "../memory/project-sync-scheduler-receipt.js";
+import { probeMemoryRoundTrip } from "../memory/round-trip.js";
 import { loadState, requireState, saveState } from "../state.js";
 
 const builtinFixturePack = join(fileURLToPath(new URL(".", import.meta.url)), "../memory/fixtures/example-pack");
@@ -210,7 +212,21 @@ function logMaintenanceStage(stage: MaintenanceStage): void {
   }
 }
 
+/** One lock over the schema check and the backup, so an upgrade cannot start between them. */
 function performMemoryMaintenance() {
+  const release = acquireMemoryDbLock();
+  if (!release) {
+    const result = { ok: false, status: null, stdout: "", stderr: MEMORY_DB_BUSY, command: "", blocked: true };
+    return { result, backup: null };
+  }
+  try {
+    return runMemoryMaintenance();
+  } finally {
+    release();
+  }
+}
+
+function runMemoryMaintenance() {
   logMaintenanceStage("upstream");
   const result = invokeMemoryMaintenance();
   logMaintenanceStage(result.ok ? "backup" : "upstream-failed");
@@ -431,9 +447,12 @@ export function registerMemoryCommands(program: Command): void {
     .command("doctor")
     .description("Health checks for MCP initialize, tools/list discovery, schema, and backups")
     .option("--ready", "Check only the MCP discovery contract and behavioral bootstrap")
+    .addOption(new Option("--round-trip", "Also store, recall and delete one synthetic record").conflicts("ready"))
     .option("--json", "Output as JSON")
-    .action(async (options: { ready?: boolean; json?: boolean }) => {
-      const report = options.ready ? await runMemoryReadinessDoctor() : await runMemoryDoctor();
+    .action(async (options: { ready?: boolean; roundTrip?: boolean; json?: boolean }) => {
+      const report = options.ready
+        ? await runMemoryReadinessDoctor()
+        : await runMemoryDoctor(options.roundTrip ? { roundTrip: () => probeMemoryRoundTrip() } : {});
       presentMemoryDoctorReport(report, options);
     });
 
@@ -503,7 +522,15 @@ export function registerMemoryCommands(program: Command): void {
     .option("--json", "Output as JSON")
     .action((options: { apply?: boolean; json?: boolean }) => {
       const apply = options.apply === true;
+      const blocked = memoryDbBlockReason();
+      const release = blocked ? undefined : acquireMemoryDbLock();
+      if (!release) {
+        console.error(`Confidence repair did not run: ${blocked ?? MEMORY_DB_BUSY}`);
+        process.exitCode = 1;
+        return;
+      }
       const result = repairTextConfidence(resolveMemoryDbPath(), resolveMemoryBackupsDir(), { apply });
+      release();
       if (options.json) printJson(result);
       else if (result.ok) presentConfidenceRepair(result, apply);
       if (!result.ok) {
@@ -522,6 +549,11 @@ export function registerMemoryCommands(program: Command): void {
     .option("--json", "Output as JSON")
     .action((options: { deep?: boolean; json?: boolean }) => {
       const { result, backup } = performMemoryMaintenance();
+      // The scheduled job did the safe thing by not opening the database: log it and end cleanly.
+      if (result.blocked && process.env[MEMORY_MAINTENANCE_TRACE_ENV] === "1") {
+        console.error(`memory maintain skipped: ${result.stderr}`);
+        return;
+      }
       if (options.json) {
         printJson({
           ok: result.ok,

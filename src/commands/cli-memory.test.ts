@@ -30,6 +30,12 @@ vi.mock("../memory/backup.js", async (original) => {
   };
 });
 
+vi.mock("../memory/db-guard.js", () => ({
+  MEMORY_DB_BUSY: "database busy",
+  acquireMemoryDbLock: vi.fn(() => () => {}),
+  memoryDbBlockReason: vi.fn(() => undefined),
+}));
+
 vi.mock("../memory/enable.js", () => ({
   enableMemory: vi.fn(() => ({ enabled: true, launchAgent: { installed: false } })),
   disableMemory: vi.fn(),
@@ -62,6 +68,7 @@ vi.mock("../memory/launchagent.js", () => ({
   isMemoryLaunchAgentInstalled: vi.fn(() => false),
   kickstartMemoryDaemon: vi.fn(),
   memoryLaunchAgentSupported: vi.fn(() => false),
+  newestPreUpgradeRestore: vi.fn(),
 }));
 
 vi.mock("../memory/mcp-client.js", () => ({
@@ -128,6 +135,30 @@ beforeEach(() => {
 });
 
 afterEach(() => vi.unstubAllEnvs());
+
+describe("memory maintain with another installed pin (#2494)", () => {
+  it.each([
+    ["the scheduled job ends cleanly", "1", undefined],
+    ["a person gets exit 1", "0", 1],
+  ])("skips the backup and the marker: %s", async (_label, trace, exitCode) => {
+    vi.stubEnv("AGENTBREW_MEMORY_MAINTENANCE_TRACE", trace);
+    vi.mocked(invokeMemoryMaintenance).mockReturnValueOnce({
+      ok: false,
+      status: null,
+      stdout: "",
+      stderr: "Next: run `agentbrew sync`",
+      command: "maintain",
+      blocked: true,
+    });
+
+    await buildProgram().parseAsync(["node", "test", "memory", "maintain"]);
+
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("agentbrew sync"));
+    expect(rotateMemoryBackup).not.toHaveBeenCalled();
+    expect(writeFileSync).not.toHaveBeenCalled();
+    expect(process.exitCode).toBe(exitCode);
+  });
+});
 
 describe("memory maintenance stage logging", () => {
   it.each([

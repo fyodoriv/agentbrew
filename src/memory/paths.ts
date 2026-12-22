@@ -42,6 +42,11 @@ export function memoryMaintainMarkerPath(home = homedir()): string {
   return join(resolveStateHome(home, process.env.XDG_STATE_HOME), "agentbrew/memory-maintain.ok");
 }
 
+/** Held by the one process that may open the database: a memory command or an upgrade. */
+export function memoryDbLockPath(home = homedir()): string {
+  return join(resolveStateHome(home, process.env.XDG_STATE_HOME), "agentbrew/memory-db.lock");
+}
+
 /** Written by `memory disable` after it verified the managed job; lets `memory enable` reuse the database. */
 export function memoryDisableReceiptPath(home = homedir()): string {
   return join(resolveStateHome(home, process.env.XDG_STATE_HOME), "agentbrew/memory-disabled.json");

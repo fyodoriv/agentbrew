@@ -535,7 +535,8 @@ agentbrew memory enable       # wire the HTTP MCP and install/reconcile the macO
 agentbrew memory enable --adopt-existing # back up and verify a database agentbrew did not start, then use it
 agentbrew memory disable      # remove the wiring and the LaunchAgent; keep the database
 agentbrew memory doctor --ready # startup gate: initialize + initialized notification + non-empty tools/list + bootstrap
-agentbrew memory doctor       # verify full MCP discovery, behavioral bootstrap, schema, and backups
+agentbrew memory doctor       # verify full MCP discovery, behavioral bootstrap, package pin, schema, and backups
+agentbrew memory doctor --round-trip # also store, recall and delete one synthetic record
 agentbrew memory transport-report --json # read-only compatibility evidence before a security migration
 agentbrew memory fix          # repair the LaunchAgent, wait for discovery readiness, then maintain and back up the store
 agentbrew memory sync-projects # ingest Claude project-memory files through the managed MCP client
@@ -553,10 +554,19 @@ so run `agentbrew memory fix` after you clear the block.
 
 New installs use MCP Memory Service 12.9.0 with `tokenizers==0.23.3` and the
 [local-origin security fix](https://github.com/doobidoo/mcp-memory-service/security/advisories/GHSA-8p26-g7wp-65jw).
-If an existing managed job has a different or unreadable service version or
-launch settings, sync and repair leave it in place. A controlled upgrade with
-a verified recovery backup is required before changing the version. The
-configured `uvx` executable is trusted; this check does not verify its contents.
+A job with an older pin that agentbrew shipped (11.7.0) upgrades on
+`agentbrew sync` after `agentbrew memory backup`. Sync saves the old plist,
+restarts the job, then stores, recalls and deletes one synthetic record. When a
+step fails, sync restores the old job. Before the new service starts, sync
+waits for a quiet database (no maintenance run or memory command, and the old
+process gone within 20 s) and writes `backups/pre-upgrade-*.sqlite`, which
+rotation keeps. A copy with fewer rows stops the upgrade. A rollback does not
+restore the database; the error and `memory doctor` print the restore command. While the installed
+pin differs, `memory maintain`, `fix`, `dashboard`, `repair-confidence` and the
+doctor's schema check do not open the database. A job with any other or unreadable
+version, or with other launch settings, stays in place. `memory doctor` names
+the installed and expected pins. The configured `uvx` executable is trusted;
+this check does not verify its contents.
 
 `memory disable` keeps the database. When it removes a verified agentbrew job,
 it records that job's database path, so a later `memory enable` reuses the

@@ -62,11 +62,21 @@ describe("classifyMemoryDaemonPlist", () => {
     expect(shape(withArgs([...withoutTokenizers(), ...SERVER_ARGS]))).toBe("older");
   });
 
-  it("blocks a different package pin", () => {
-    const args = [...MEMORY_UVX_ARGS, ...SERVER_ARGS].map((arg) =>
-      arg === MEMORY_PINNED_SPEC ? "mcp-memory-service[sqlite]==11.7.0" : arg,
-    );
-    expect(shape(withArgs(args))).toEqual({ foreign: "the launch arguments or package pin differ" });
+  const withPin = (args: readonly string[], pin: string) =>
+    withArgs([...args, ...SERVER_ARGS].map((arg) => (arg === MEMORY_PINNED_SPEC ? pin : arg)));
+
+  it("accepts a pin agentbrew shipped before, with and without the tokenizers pin (#2494)", () => {
+    const pin = "mcp-memory-service[sqlite]==11.7.0";
+    expect(shape(withPin(MEMORY_UVX_ARGS, pin))).toBe("older");
+    expect(shape(withPin(withoutTokenizers(), pin))).toBe("older");
+  });
+
+  it.each([
+    "mcp-memory-service[sqlite]==0.0.1",
+    "mcp-memory-service[sqlite]==99.0.0",
+    "unknown-package",
+  ])("blocks a pin agentbrew never shipped: %s", (pin) => {
+    expect(shape(withPin(MEMORY_UVX_ARGS, pin))).toEqual({ foreign: "the package pin is not one agentbrew shipped" });
   });
 
   it("blocks a plist with no package pin", () => {

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { MEMORY_PINNED_SPEC } from "./constants.js";
 import { runMemoryDoctor, runMemoryReadinessDoctor } from "./health.js";
 
 describe("memory doctor", () => {
@@ -264,5 +265,59 @@ describe("memory doctor", () => {
     });
     expect(disabledOrUnknown.checks.some((check) => check.name === "maintain_marker")).toBe(false);
     expect(disabledOrUnknown.ok).toBe(true);
+  });
+});
+
+describe("memory doctor package pin and round trip (#2494)", () => {
+  const healthy = {
+    mcpHealthy: async () => true,
+    toolsListHealthy: async () => true,
+    bootstrapHealthy: async () => true,
+    checkDb: () => true,
+    newestBackup: () => "/tmp/memory-backup.db",
+    backupFresh: () => true,
+    verifyBackup: () => true,
+    launchAgentSupported: () => false,
+  };
+
+  it.each([
+    ["mcp-memory-service[sqlite]==11.7.0", "agentbrew memory backup"],
+    ["mcp-memory-service[sqlite]==99.0.0", "update agentbrew"],
+    [null, "pin cannot be read"],
+  ])("fails and names both pins for an installed pin of %s", async (pin, next) => {
+    const report = await runMemoryDoctor({ ...healthy, installedPin: () => pin });
+    const check = report.checks.find((entry) => entry.name === "package_pin");
+    expect(check?.ok).toBe(false);
+    expect(check?.detail).toContain(MEMORY_PINNED_SPEC);
+    expect(check?.detail).toContain(next);
+    expect(report.ok).toBe(false);
+  });
+
+  it("passes the expected pin and writes no record unless asked", async () => {
+    const report = await runMemoryDoctor({ ...healthy, installedPin: () => MEMORY_PINNED_SPEC });
+    expect(report.checks).toContainEqual({ name: "package_pin", ok: true, detail: MEMORY_PINNED_SPEC });
+    expect(report.checks.map((check) => check.name)).not.toContain("round_trip");
+  });
+
+  it("fails when the opt-in round trip fails", async () => {
+    const report = await runMemoryDoctor({
+      ...healthy,
+      installedPin: () => undefined,
+      roundTrip: async () => ({ ok: false, step: "store", detail: "synthetic failure" }),
+    });
+    expect(report.checks).toContainEqual({ name: "round_trip", ok: false, detail: "store failed: synthetic failure" });
+    expect(report.ok).toBe(false);
+  });
+
+  it("names the pre-upgrade backup and the restore command without failing (#2494)", async () => {
+    const report = await runMemoryDoctor({
+      ...healthy,
+      installedPin: () => undefined,
+      preUpgradeRestore: () => ({ dbBackup: "/fixture/pre-upgrade-x.sqlite", command: "synthetic restore" }),
+    });
+    const check = report.checks.find((entry) => entry.name === "pre_upgrade_backup");
+    expect(check).toMatchObject({ ok: true, severity: "advisory" });
+    expect(check?.detail).toContain("/fixture/pre-upgrade-x.sqlite");
+    expect(check?.detail).toContain("synthetic restore");
   });
 });

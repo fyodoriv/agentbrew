@@ -24,7 +24,7 @@ export function sqliteActiveCount(dbPath: string, options?: SqliteBackupOptions)
 
 export function verifySqliteBackup(
   backupPath: string,
-  options?: SqliteBackupOptions,
+  options?: SqliteBackupOptions & { minActiveCount?: number },
 ): {
   ok: boolean;
   activeCount?: number;
@@ -39,7 +39,7 @@ export function verifySqliteBackup(
       ?.trim();
     if (integrity !== "ok") return { ok: false };
     const activeCount = sqliteActiveCount(backupPath, options);
-    if (activeCount === undefined) return { ok: false };
+    if (activeCount === undefined || activeCount < (options?.minActiveCount ?? 0)) return { ok: false };
     return { ok: true, activeCount };
   } catch {
     return { ok: false };

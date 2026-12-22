@@ -47,12 +47,8 @@ if ! gh_in_command_position "$COMMAND" 'pr[[:space:]]+(create|edit)'; then
   verdict_bypass "$HOOK_ID" "not gh pr create/edit"
 fi
 
-BODY=""
-if ! BODY="$(gh_pr_body_from_command "$COMMAND" "$(json_get "$INPUT" '.cwd')")"; then
-  if grep -qE -e '--body-file' <<<"$COMMAND"; then
-    verdict_bypass "$HOOK_ID" "--body-file used (not scanned inline)"
-  fi
-  verdict_bypass "$HOOK_ID" "no --body arg detected"
+if ! BODY="$(gh_pr_body_or_file "$COMMAND" "$(json_get "$INPUT" '.cwd')")"; then
+  verdict_bypass "$HOOK_ID" "no readable PR body"
 fi
 
 MATCHED_PATTERN=""

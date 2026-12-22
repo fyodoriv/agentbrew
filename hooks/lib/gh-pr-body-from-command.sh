@@ -72,6 +72,45 @@ except ValueError:
 ' <<<"$command"
 }
 
+# gh_pr_inline_flag_body COMMAND
+# Prints the literal value of -b, -bTEXT, --body TEXT or --body=TEXT in the
+# first `gh pr create|edit` command. Fails for no body or a `$` expansion.
+gh_pr_inline_flag_body() {
+  hook_python -c '
+import re
+import shlex
+import sys
+
+command = sys.stdin.read().replace("\\\n", "")
+lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+lexer.whitespace_split = True
+lexer.commenters = ""
+try:
+    words = list(lexer)
+except ValueError:
+    sys.exit(1)
+start = next((i for i in range(len(words) - 1) if words[i] == "pr" and words[i + 1] in ("create", "edit")), None)
+if start is None:
+    sys.exit(1)
+rest = words[start + 2:]
+for i, word in enumerate(rest):
+    if word in (";", "&&", "||", "|", "&", ")"):
+        break
+    match = re.fullmatch(r"(?:--body=(.*)|-b=?(.+))", word, re.S)
+    if match:
+        value = match[1] if match[1] is not None else match[2]
+    elif word in ("-b", "--body") and i + 1 < len(rest):
+        value = rest[i + 1]
+    else:
+        continue
+    if value.startswith("$"):
+        sys.exit(1)
+    sys.stdout.write(value)
+    sys.exit(0)
+sys.exit(1)
+' <<<"$1"
+}
+
 # gh_pr_inline_body COMMAND REPO_DIR MODE
 # Return 1 for no body and 2 for an expansion we cannot inspect. Never
 # evaluate shell input. Single-quoted arguments are literal.
@@ -96,6 +135,11 @@ gh_pr_inline_body() {
   fi
   if [ -z "$body" ]; then
     body="$(printf '%s' "$command" | sed -nE "s/.*--body[[:space:]]+'([^']*)'.*/\1/p" | head -1)"
+  fi
+  # Short and equals forms (-b TEXT, -bTEXT, --body=TEXT) and a multi-line
+  # quoted value: read the shell word without running it.
+  if [ -z "$body" ]; then
+    body="$(gh_pr_inline_flag_body "$command")" || body=""
   fi
   # A multi-line body (such as a heredoc) is present in the command itself.
   if [ -z "$body" ] && [[ "$mode" == raw || "$command" == *$'\n'* ]] && grep -qE -- '--body([[:space:]]|=)' <<<"$command"; then

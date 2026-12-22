@@ -95,7 +95,11 @@
 # Codex plan, so the owner's Codex judges count. Judges use at least `RUN_GOAL_JUDGE_MODELS` (2)
 # families. When the runner's family is not cheap, a call with no `model`
 # counts as the runner's and blocks; a cheap runner may share its family with
-# judges, which still start with a fresh context.
+# judges, which still start with a fresh context. The overseer runs on a
+# family no judge used when an allowed Agent family (not `codex`) is free;
+# with judges on both `sonnet` and `haiku` none is, so it may share one.
+# Its verdict needs a `Blockers: N` line; N above 0 blocks a pass, whatever
+# the rulings.
 # Each judge gets a review role (refuter, spec auditor, first-time user) that
 # goal-judge-prompt.sh picks from the state token, so the runner cannot choose
 # it. Every counted verdict is appended to `<state dir>/goal-judge-history.tsv`
@@ -774,8 +778,25 @@ if [ -n "$TOKEN" ]; then
         add "the overseer's prompt is not the exact output of goal-overseer-prompt.sh for this state"
       [ "$otype" = 1 ] || add "the overseer ran as a fork or a custom agent type; leave subagent_type out, or set it to general-purpose"
       [ "$omsg" = 1 ] && add "the overseer got a SendMessage after launch (a message can steer it); change the work, then judge all again"
-      ostate="$(printf '%s\n' "$ROWS" | awk -F'\t' -v o="$OID" '$1=="W" && $2==o && !d {print $3; d=1}')"
+      read -r ostate oblockers <<<"$(printf '%s\n' "$ROWS" | awk -F'\t' -v o="$OID" '$1=="W" && $2==o && !d {print ($3 == "" ? "-" : $3), $4; d=1}')"
+      [ "$ostate" = "-" ] && ostate=""
       [ "$ostate" = "$TOKEN" ] || add "the overseer's verdict says State: ${ostate:-none}, not $TOKEN"
+      # Blockers: N counts the high-severity blockers the overseer listed. Any
+      # open blocker stops a pass, even when every ruling meets the bar.
+      case "${oblockers:--}" in
+        -) add "the overseer's verdict has no Blockers: N line (N = the high-severity blockers it listed)" ;;
+        0) ;;
+        *) add "the overseer listed $oblockers high-severity blocker(s); fix each one with a test that fails first, then judge all again" ;;
+      esac
+      # Independence: when an allowed Agent family (codex cannot host the
+      # overseer) is one no judge used, the overseer must run on such a family.
+      FREE=""
+      for f in $ALLOWED; do
+        [ "$f" = codex ] && continue
+        case " $USED_FAMILIES " in *" $f "*) ;; *) FREE="$FREE $f" ;; esac
+      done
+      [ -n "$FREE" ] && case " $USED_FAMILIES " in *" ${omodel:-?} "*)
+        add "the overseer ran on $omodel, a family a judge used, while${FREE} is free; set its Agent model to a family no judge used" ;; esac
       case "$ALLOWED" in *" ${omodel:-?} "*) ;; *) add "the overseer ran on ${omodel:-an unknown model}, an expensive model; set its Agent model to a cheap one ($ALLOWED)" ;; esac
       case "$ALLOWED" in *" ${RUNNER:-?} "*) ;; *) [ -n "$RUNNER" ] && [ "$omodel" = "$RUNNER" ] &&
         add "the overseer ran on the runner's own model family ($RUNNER); set a different Agent model on it" ;; esac

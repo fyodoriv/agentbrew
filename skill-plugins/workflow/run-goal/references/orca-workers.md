@@ -107,6 +107,9 @@ workers: they stay on cheap model families
 
 Write each brief to a file outside every worktree a worker may remove.
 A writer brief holds the task, the base commit, and the delivery rules.
+It also says: start a test server on a free port, never on the app's own
+port, and stop it before you report. One worker's server held the owner's
+app port with made-up data for 5 hours.
 Every recipe with a model or effort needs the `orca-models` block
 ([Worker models](#worker-models)) in the same shell first. Without it, the
 recipe stops with `no worker model`.

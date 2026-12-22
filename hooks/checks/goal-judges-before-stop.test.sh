@@ -933,6 +933,14 @@ printf -- '- 2026-11-20 session calf state %s: 9/10. Caught: x. Missed: y.\n' "$
 expect "calibration notes with no Rubric <sha> line after a round block" 2 "$(run calf)"
 check "that block names the floor" grep -q 'below the rubric floor' <(run_out calf)
 check "that block does not claim the contract or a rubric changed" bash -c '! grep -q "changed after" <<<"$1"' _ "$(run_out calf)"
+# An unreadable folder makes goal-state.sh exit with no message. That still blocks.
+if [ "$(id -u)" != 0 ]; then
+  goal silent "Goal result: met (3/3 met)"
+  mkdir -p "$ROOT/work-silent/locked"; chmod 000 "$ROOT/work-silent/locked"
+  expect "a state check that fails with no message blocks" 2 "$(run silent)"
+  check "that block says the state check failed" grep -q 'state check failed with no message' <(run_out silent)
+  chmod 755 "$ROOT/work-silent/locked"
+fi
 
 }
 

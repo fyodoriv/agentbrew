@@ -498,7 +498,9 @@ if [ ! -f "$CONTRACT" ]; then
 elif [ "$NJ" -lt "$NEED" ]; then
   add "the contract names $NJ of $NEED judges (add a 'Judges: <id>, <id>, <id>' line before judging)"
 elif ! TOKEN="$(RUN_GOAL_JUDGE_DIR="$JUDGE_DIR" bash "$__HOOK_LIB_DIR/goal-state.sh" "$CONTRACT" 2>&1)"; then
-  add "${TOKEN#goal-state: }"
+  TOKEN="${TOKEN#goal-state: }"
+  # An empty message would add no problem and let the Stop pass.
+  add "${TOKEN:-the state check failed with no message; run goal-state.sh on the contract}"
   TOKEN=""
 else
   # The host ended the goal while no judges block was pending: judge the

@@ -595,8 +595,8 @@ describe("idle worker build output", () => {
   it.each([
     ["an agent that lsof leaves out", "unseen-agent", "100 1 2-00:00:00 /bin/sh\n200 100 05:00:00 claude\n"],
     ["a command list that lacks a live process", "cut-command-list", "100 1 2-00:00:00 /bin/sh\n"],
-  ])("keeps a finished worktree with %s", (_name, rows) => {
-    const wt = worktree("cut-activity", { commit: OLD, push: true });
+  ])("keeps a finished worktree with %s", (_name, branch, rows) => {
+    const wt = worktree(branch, { commit: OLD, push: true });
     prs([]);
     writeFileSync(processRows, rows);
     writeFileSync(processLive, liveRow(100) + liveRow(200));

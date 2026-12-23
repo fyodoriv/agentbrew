@@ -17,6 +17,7 @@ import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import yaml from "js-yaml";
 import { LOCAL_SKILL_DIRECTORY_ORIGIN } from "../agentfile-skill-directories.js";
 import { getSourceCacheDir } from "../catalog/index-source.js";
+import { refreshOrcaSkills } from "../catalog/orca-skills.js";
 import { recordedSkillConversion } from "../catalog/skill-conversions.js";
 import { sourceCheckoutKey } from "../catalog/source-checkout-lease.js";
 import { loadCatalog } from "../catalog/types.js";
@@ -1061,6 +1062,7 @@ function protectUnavailableSkillEntries(
  *  data-driven via {@link buildDeployTargets}). */
 export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>): Promise<SkillsSyncResult> {
   const { quiet, verbose, dryRun, log } = parseSyncConfig(options, ctx);
+  if (!dryRun) await syncOrcaSkills(log, quiet);
 
   // ── Read and pure diff phases ───────────────────────────────────────────
   const _state = ctx?.state ? ctx.state.load() : loadState();
@@ -1183,6 +1185,20 @@ function warnSkillClashes(clashes: NameClash[], log: Logger, quiet: boolean, war
 export async function syncSkillsOrThrow(options?: SyncOptions, ctx?: Partial<Context>): Promise<void> {
   const { failed } = await syncSkills(options, ctx);
   if (failed > 0) throw new Error(`Skill deployment failed. Failed operations (${failed}).`);
+}
+
+async function syncOrcaSkills(log: Logger, quiet: boolean): Promise<void> {
+  const results = await refreshOrcaSkills();
+  const skippedScopes = results.filter(({ summary }) => !summary).map(({ scope }) => scope);
+  if (skippedScopes.length) {
+    log.warn(`Skipped Orca skill refresh (${skippedScopes.join(", ")}). Update Orca and rerun skills sync.`);
+  }
+  if (!quiet && results.some(({ summary }) => summary?.changedCount)) log.log("  Refreshed bundled Orca skills.");
+  if (results.some(({ summary }) => summary?.leftAloneCount)) {
+    log.warn(
+      "Orca kept existing skill copies. Use the Orca CLI with `skills update --all --dry-run` to inspect them. Add `--local` for project copies.",
+    );
+  }
 }
 
 interface LogSyncOutputOpts {

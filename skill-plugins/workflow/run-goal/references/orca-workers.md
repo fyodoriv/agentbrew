@@ -239,13 +239,20 @@ changed only because npm had rewritten `package-lock.json`.
   changes are the root `package-lock.json` (status ` M`, so the lockfile edit is
   discarded) and rebuildable ignored files (`node_modules` at any depth; `dist`, `build`, caches at the repo top level). Any
   other ignored file, such as `.env.local`, keeps it. With no PR at all it must
-  also be idle for 48 hours (`--idle-hours`). A `claude`, `codex`, `opencode`
-  or `kimi` process in a worktree for which Orca lists no agent keeps it. Just
-  before each removal it reads the agent and process lists again and repeats
-  every check.
+  also be idle for 48 hours (`--idle-hours`). Just before each removal it reads
+  the agent list again and repeats every check. A heavy-run job or independent
+  process rooted inside the worktree keeps it. When every Orca agent recorded
+  there is done, an interactive shell can close with the worktree. An agent
+  process and its descendants can close only when the agent at the top of that
+  process family is at least three hours old. Without an agent record, any
+  process keeps the worktree. An unreadable activity check gets one retry. If
+  it still fails, the worktree stays and the rest of the pass runs. After
+  checking activity, the script checks the files again before removal.
 - **Trim build output from retained workers.** Under the Orca workspace root,
   GC trims ignored, untracked `node_modules`, `.venv` and `target` directories
-  from worktrees with worker names. It uses the installed `wrap-up` skill's
+  from worktrees that Orca records as created for orchestration tasks. A legacy
+  worker name also qualifies when the Orca record shows a CLI-created worktree
+  with a startup agent. It uses the installed `wrap-up` skill's
   trimmer and keeps the worktree, commits, and edits.
   Only workers are eligible for this trim. The whole-worktree removal rules
   above still apply to owner workspaces.
@@ -254,22 +261,27 @@ changed only because npm had rewritten `package-lock.json`.
   A build or test process, a process younger than three hours, or a heavy-run
   check in the worktree also prevents trimming.
   If heavy-run is absent, GC treats the queue as empty.
+  If the process list or heavy-run queue cannot be read, GC warns once and
+  skips the trim for the pass. The finished-worktree checks still run.
+  An unreadable or empty Orca worktree list skips trims for that repo.
+  Orca records with a newline in the path are ignored.
   A helper whose parent has exited (parent pid 1) is printed as an `orphan`
   line with its pid and name. After 24 hours the script **ignores** it: it no
-  longer prevents trimming or removal. The script does not stop it. End it by
-  hand if nothing needs it. A build that you detach on purpose and that runs
-  longer than a day is ignored too.
+  longer prevents trimming or removal. A detached agent process and its
+  descendants are never ignored. A build that you detach on purpose and that
+  runs longer than a day is ignored too.
+  A process whose folder cannot be read counts for every path that its command
+  names. If it is an agent, GC keeps everything.
   When Orca reports an idle or finished agent, old parked agents and
   interactive shells do not prevent trimming. A resumed worker runs the repo
   setup again to restore its build output.
 - **Cache maintenance.** A `--go` pass also runs `uv cache prune` at most once
-  per day when uv is installed. If uv cannot take its cache lock, the next pass
+  per day when uv is installed. A protective `Keep` result from the trimmer
+  still allows the prune. Unreadable file lists and index reads count as
+  trim failures. If uv cannot take its cache lock, the next pass
   retries. See [uv cache safety](https://docs.astral.sh/uv/concepts/cache/#cache-safety).
 - **It fails closed.** When the agent list is unreadable, empty or truncated or
-  has a record with no worktree path, the process list is unreadable or leaves
-  out one of your processes, the heavy-run queue is unreadable or lists fewer
-  busy slots than it counts, a PR list is unreadable, the
-  open PR list is cut, origin cannot be fetched, or an agent points at a
+  has a record with no worktree path, a PR list is unreadable, the open PR list is cut, origin cannot be fetched, or an agent points at a
   worktree it cannot map, it removes nothing for that scope and exits 3.
   Report that line. Do not remove by hand to get around it. A cut list of all
   PRs (more than 1000) only warns and keeps any worktree with no PR found.

@@ -16,8 +16,8 @@
 #      Any other ignored file, such as .env.local, keeps the worktree.
 #   6. Neither its branch nor its HEAD is an open pull request.
 #   7. With no pull request at all, it has been idle for --idle-hours (default 48).
-#   8. No claude, codex, opencode or kimi process runs in it while Orca lists no
-#      agent for it.
+#   8. No independent process or heavy-run job uses it. Finished agent windows
+#      and their helpers can be closed with the worktree.
 #
 # Just before each removal it reads the agent list again and re-runs every check.
 # After the removals, stop-leftover-processes.sh stops (or, in a dry run, lists)
@@ -35,8 +35,9 @@
 # you want to keep.
 # Retained worker worktrees can lose only ignored build output. A worker
 # that has been active in the last three hours is skipped. A live pass also
-# prunes the shared uv cache at most once per day. A process whose parent has
-# exited is printed as "orphan". After a day it no longer keeps a worktree.
+# prunes the shared uv cache at most once per day. A helper whose parent has
+# exited is printed as "orphan". After a day it no longer keeps a worktree,
+# unless it belongs to a claude, codex, opencode or kimi process.
 #
 # Output (tab separated): "would rm" lines in a dry run, "rm" lines with --go,
 # "keep" lines with --verbose, and one summary line.
@@ -168,48 +169,70 @@ kept=0
 rc=""
 known="[]"
 
-# Read cwd and age separately: lsof supplies paths, ps supplies full commands
-# and elapsed time. A cwd with unknown process details is treated as busy.
-# ps also lists the live processes before and after lsof. One of this user's
-# that lsof leaves out has an unknown folder, so the whole list is unreadable.
-# Sets `process_dirs` rows: state, cwd, pid, agent|other, orphan 0|1, name.
+# Read cwd and process details separately: lsof supplies paths, ps supplies
+# parent IDs, full commands and ages. Unknown processes are treated as busy.
+# ps also lists the live processes before and after. A process in both lists
+# must be in the command list, or that list is cut. One that lsof leaves out has
+# an unknown folder: it counts for every path that its command names, and an
+# agent among them keeps everything.
 list_live() {
   LC_ALL=C ps -axww -o pid= -o ppid= -o uid= -o stat= 2>/dev/null
 }
 
+unseen_warned=false
 load_activity() {
-  local cwd cwds dir processes before after resolved status
+  local cwd cwds dir processes before after resolved status unseen
   local heavy_state="${HEAVY_RUN_DIR:-$HOME/.local/state/heavy-run}"
+  activity_error=""
   if ! before=$(list_live) ||
      ! cwds=$(lsof -a -u "$(id -u)" -d cwd -Fpn 2>/dev/null) ||
-     ! processes=$(LC_ALL=C ps -axww -o pid= -o etime= -o command= 2>/dev/null) ||
+     ! processes=$(LC_ALL=C ps -axww -o pid= -o ppid= -o etime= -o command= 2>/dev/null) ||
      ! after=$(list_live) ||
      ! process_dirs=$(awk -v idle="$worker_idle_seconds" -v uid="$(id -u)" '
-       FILENAME == "/dev/fd/3" || FILENAME == "/dev/fd/6" {
+       function old_agent_family(pid, remaining, top) {
+         for (remaining = seen; pid in parent && remaining > 0; remaining--) {
+           if (agent[pid]) top = pid
+           pid = parent[pid]
+         }
+         # A detached agent (parent 1) is not a finished window of a worker.
+         return top != "" && !(pid in parent) && elapsed[top] >= idle && parent[top] != 1
+       }
+       function in_agent_family(pid, remaining) {
+         for (remaining = seen; pid in parent && remaining > 0; remaining--) {
+           if (agent[pid]) return 1
+           pid = parent[pid]
+         }
+         return 0
+       }
+       FILENAME == "/dev/fd/5" || FILENAME == "/dev/fd/6" {
          if (NF < 4 || $1 !~ /^[0-9]+$/) { bad = 1; next }
-         mine = ($3 == uid && $4 !~ /^Z/)
-         if (FILENAME == "/dev/fd/3") { if (mine) live[$1] = 1; next }
-         parent[$1] = $2
-         if (mine && ($1 in live) && !($1 in listed)) bad = 1
+         if ($3 != uid || $4 ~ /^Z/) next
+         if (FILENAME == "/dev/fd/5") live[$1] = 1
+         else if ($1 in live) stayed[$1] = 1
          next
        }
-       FILENAME == "/dev/fd/4" {
-         if ($1 !~ /^[0-9]+$/ || $2 !~ /^([0-9]+-)?([0-9]+:)?[0-9]+:[0-9]+$/ || NF < 3) {
+       FILENAME == "/dev/fd/3" {
+         if ($1 !~ /^[0-9]+$/ || $2 !~ /^[0-9]+$/ || $3 !~ /^([0-9]+-)?([0-9]+:)?[0-9]+:[0-9]+$/ || NF < 4) {
            bad = 1; next
          }
-         n = split($2, time, "[-:]")
-         age[$1] = time[n] + 60*time[n-1]
-         if (n >= 3) age[$1] += 3600*time[n-2]
-         if (n == 4) age[$1] += 86400*time[1]
-         cmd = $3
+         n = split($3, time, "[-:]")
+         age = time[n] + 60*time[n-1]
+         if (n >= 3) age += 3600*time[n-2]
+         if (n == 4) age += 86400*time[1]
+         cmd = $4
          sub(/^.*\//, "", cmd)
          name[$1] = cmd
+         line[$1] = $0
+         parent[$1] = $2
+         elapsed[$1] = age
+         agent[$1] = cmd ~ /^(codex|claude|opencode|kimi)$/
+         shell = cmd ~ /^-?(bash|zsh|fish|sh)$/
+         plain_shell = shell && (NF == 4 || (NF == 5 && $5 == "-l"))
+         interactive[$1] = plain_shell || (shell && NF == 5 && $5 ~ /^-(i|il|li)$/)
          # A parked agent or interactive shell may stay in an idle workspace
          # for days. Its build/test children still get their own rows.
-         agent[$1] = cmd ~ /^(codex|claude|opencode|kimi)$/
-         parked[$1] = agent[$1] ||
-                      (cmd ~ /^-?(bash|zsh|fish|sh)$/ && (NF == 3 || (NF == 4 && $4 == "-l")))
-         seen = 1
+         state[$1] = (age >= idle && (agent[$1] || plain_shell)) ? "parked" : "busy"
+         seen++
          next
        }
        /^p[0-9]+$/ {
@@ -219,33 +242,44 @@ load_activity() {
        /^fcwd$/ { next }
        /^n\// && pid {
          cwd = 1
-         rows++; owner[rows] = pid; path[rows] = substr($0, 2)
+         now_state = (pid in state) ? state[pid] : "busy"
+         if (parent[pid] == 1) {
+           print "orphan\tpid " pid " " name[pid] "\t" substr($0, 2)
+           if (elapsed[pid] >= 86400 && !in_agent_family(pid)) now_state = "ignored"
+         }
+         print now_state "\t" \
+               ((interactive[pid] || old_agent_family(pid)) ? "worker" : "independent") "\t" substr($0, 2)
          next
        }
        { bad = 1 }
        END {
-         if (bad || !seen || !cwd) exit 1
-         for (i = 1; i <= rows; i++) {
-           p = owner[i]
-           orphan = (parent[p] == 1)
-           state = "busy"
-           if (p in age) {
-             if (age[p] >= idle && parked[p]) state = "parked"
-             if (orphan && age[p] >= 86400) state = "ignored"
-           }
-           printf "%s\t%s\t%s\t%s\t%d\t%s\n", state, path[i], p, (agent[p] ? "agent" : "other"), orphan, ((p in name) ? name[p] : "unknown")
+         for (p in stayed) {
+           if (!(p in parent)) { bad = 1; continue }
+           if (p in listed) continue
+           if (agent[p]) exit 2
+           unseen++
+           words = split(line[p], word, " ")
+           for (i = 4; i <= words; i++)
+             if (match(word[i], /\/.*/)) print "busy\tindependent\t" substr(word[i], RSTART)
          }
+         if (unseen) print "unseen\t" unseen "\t-"
+         if (bad || !seen || !cwd) exit 1
        }
-     ' /dev/fd/3 /dev/fd/4 /dev/fd/5 /dev/fd/6 3<<<"$before" 4<<<"$processes" 5<<<"$cwds" 6<<<"$after"); then
-    echo "error: process list unreadable; removing nothing" >&2
+     ' /dev/fd/3 /dev/fd/4 /dev/fd/5 /dev/fd/6 3<<<"$processes" 4<<<"$cwds" 5<<<"$before" 6<<<"$after"); then
+    activity_error="process list unreadable"
     return 1
+  fi
+  unseen=$(awk -F'\t' '$1 == "unseen" { print $2 }' <<<"$process_dirs")
+  if [ -n "$unseen" ] && ! $unseen_warned; then
+    echo "warning: $unseen process folders unreadable; a worktree that such a process names is kept" >&2
+    unseen_warned=true
   fi
   queue_dirs=""
   command -v heavy-run >/dev/null 2>&1 || return 0
   # Some versions of --status report free slots even if opendir(queue) fails.
   for dir in "$heavy_state" "$heavy_state/queue" "$heavy_state/slots"; do
     if [ -e "$dir" ] && { [ ! -d "$dir" ] || [ ! -r "$dir" ] || [ ! -x "$dir" ]; }; then
-      echo "error: heavy-run state unreadable; removing nothing" >&2
+      activity_error="heavy-run state unreadable"
       return 1
     fi
   done
@@ -266,11 +300,11 @@ load_activity() {
        }
        END { if (bad || !header || slots < want) exit 1 }
      ' <<<"$status" | while IFS= read -r cwd; do
-       printf 'busy\t%s\n' "$cwd"
+       printf 'busy\tindependent\t%s\n' "$cwd"
        resolved=$(realp "$cwd")
-       if [ "$resolved" != "$cwd" ]; then printf 'busy\t%s\n' "$resolved"; fi
+       if [ "$resolved" != "$cwd" ]; then printf 'busy\tindependent\t%s\n' "$resolved"; fi
      done); then
-    echo "error: heavy-run queue unreadable; removing nothing" >&2
+    activity_error="heavy-run queue unreadable"
     return 1
   fi
 }
@@ -283,12 +317,50 @@ orca_workspace_path() {
   case "$relative" in */*/*) return 1 ;; esac
 }
 
+load_worker_paths() {
+  local raw paths worker
+  worker_paths=""
+  [ -n "$orca" ] && [ -x "$orca" ] || return 0
+  raw=$("$orca" worktree list --repo "path:$repo" --json 2>/dev/null </dev/null) || return 1
+  paths=$(jq -er '
+    select(type == "object" and .ok != false and .truncated != true)
+    | (.result // .) | select(.truncated != true)
+    | .worktrees | select(type == "array" and length > 0)
+    | map(select(.path | type == "string" and (contains("\n") | not))
+      | select(
+          (.lineage.origin == "orchestration" and (.lineage.taskId | type == "string" and length > 0))
+          or (.cliProvenance.kind == "created-by-cli"
+              and (.cliProvenance.startupAgent | type == "string" and length > 0)
+              and (.path | test("/(sprint|finish|fin[0-9]+|audit|review)-[^/]+$"))))
+      | .path) | join("\n")
+  ' <<<"$raw" 2>/dev/null) || return 1
+  while IFS= read -r worker; do
+    [ -n "$worker" ] || continue
+    worker_paths="$worker_paths$(realp "$worker")"$'\n'
+  done <<<"$paths"
+}
+
 worker_path() {
-  orca_workspace_path && [[ "${path##*/}" =~ ^(sprint|finish|fin[0-9]+|audit|review)-.+$ ]]
+  orca_workspace_path && has_line "$(realp "$path")" "$worker_paths"
+}
+
+worktree_has_activity() {
+  local rp="$1" state="${2:-}" activity owner cwd
+  while IFS=$'\t' read -r activity owner cwd; do
+    [ -n "$cwd" ] || continue
+    case "$activity" in ignored|orphan|unseen) continue ;; esac
+    if [ "$activity" = parked ] && [ "$state" = idle ]; then continue; fi
+    if [ "$owner" = worker ] && [ "$state" = done ]; then continue; fi
+    case "$cwd/" in "$path"/*|"$rp"/*) return 0 ;; esac
+  done <<EOF
+$process_dirs
+$queue_dirs
+EOF
+  return 1
 }
 
 worker_busy() {
-  local activity cwd op rp stamp state rest
+  local op rp stamp state
   rp=$(realp "$path")
   case "$caller/" in "$path"/*|"$rp"/*) echo "caller is inside it"; return ;; esac
   op=$(op_in_progress)
@@ -305,44 +377,52 @@ worker_busy() {
     echo "agent working or recently active"
     return
   fi
-  while IFS=$'\t' read -r activity cwd rest; do
-    [ -n "$cwd" ] || continue
-    [ "$activity" != ignored ] || continue
-    if [ "$activity" = parked ] && [ "$state" = idle ]; then continue; fi
-    case "$cwd/" in "$path"/*|"$rp"/*) echo "process or heavy-run check uses it"; return ;; esac
-  done <<EOF
-$process_dirs
-$queue_dirs
-EOF
+  if worktree_has_activity "$rp" "$state"; then
+    echo "process or heavy-run check uses it"
+    return
+  fi
   stamp=$(stat -c %Y "$rp" 2>/dev/null || stat -f %m "$rp" 2>/dev/null) || stamp=""
   case "$stamp" in ''|*[!0-9]*) echo "worktree mtime unreadable"; return ;; esac
   if [ "$stamp" -gt $((now - worker_idle_seconds)) ]; then echo "worktree recently changed"; fi
 }
 
-load_activity || exit 3
-
-# Is an agent CLI, one that is not an old orphan, running in the worktree?
-agent_process() {
-  local activity cwd pid kind rest
-  while IFS=$'\t' read -r activity cwd pid kind rest; do
-    [ "$kind" = agent ] && [ "$activity" != ignored ] || continue
-    case "$cwd/" in "$path"/*|"$1"/*) return 0 ;; esac
-  done <<<"$process_dirs"
-  return 1
+trim_activity=true
+skip_trim_for_activity() {
+  echo "warning: $activity_error, skipping build output trim" >&2
+  trim_activity=false
 }
+load_activity || skip_trim_for_activity
 
 name_orphans() {
-  local activity cwd pid kind orphan name rp
+  local activity owner cwd rp
   rp=$(realp "$path")
-  while IFS=$'\t' read -r activity cwd pid kind orphan name; do
-    [ "$orphan" = 1 ] || continue
-    case "$cwd/" in "$path"/*|"$rp"/*) printf 'orphan\t%s\tpid %s %s\n' "$path" "$pid" "$name" ;; esac
+  while IFS=$'\t' read -r activity owner cwd; do
+    [ "$activity" = orphan ] || continue
+    case "$cwd/" in "$path"/*|"$rp"/*) printf 'orphan\t%s\t%s\n' "$path" "$owner" ;; esac
   done <<<"$process_dirs"
 }
 
 say_keep() {
   kept=$((kept + 1))
   if $verbose; then printf 'keep\t%s\t%s\n' "$path" "$1"; fi
+}
+
+removal_activity_clear() {
+  local reason="" state="" rp
+  rp=$(realp "$path")
+  if jq -e --arg p "$rp" 'map(select(.r == $p)) | length > 0 and all(.[]; .state == "done")' \
+      <<<"$agents" >/dev/null 2>&1; then
+    state=done
+  fi
+  if { $go || ! $trim_activity; } && ! load_activity && ! load_activity; then
+    reason="$activity_error after retry"
+  elif worktree_has_activity "$rp" "$state"; then
+    reason="process or heavy-run check uses it"
+  fi
+  [ -n "$reason" ] || return 0
+  say_keep "$reason"
+  if ! $verbose; then printf 'keep\t%s\t%s\n' "$path" "$reason"; fi
+  return 1
 }
 
 # Is $1 an allowlisted generated file at the repo root?
@@ -435,9 +515,6 @@ decide() {
   active=$(jq -r '.active' <<<"$info")
   last_agent=$(jq -r '.last' <<<"$info")
   [ "$active" = 0 ] || { printf 'keep\tagent working or waiting\n'; return; }
-  if ! jq -e --arg p "$rp" 'any(.[]; .r == $p)' <<<"$agents" >/dev/null && agent_process "$rp"; then
-    printf 'keep\tagent process that Orca does not list\n'; return
-  fi
 
   op=$(op_in_progress)
   [ -z "$op" ] || { printf 'keep\tgit operation in progress (%s)\n' "$op"; return; }
@@ -488,7 +565,7 @@ append_log() {
 }
 
 trim_worker() {
-  local result mode=""
+  local result mode="" trim_status=0
   [ "$main" = false ] && [ "$locked" = false ] && [ -d "$path" ] || return 0
   name_orphans
   [ -z "$(worker_busy)" ] || return 0
@@ -497,12 +574,20 @@ trim_worker() {
       echo "error: agent list unreadable or unmapped at trim; removing nothing further" >&2
       exit 3
     fi
-    load_activity || exit 3
+    if ! load_activity; then
+      skip_trim_for_activity
+      return
+    fi
     [ -z "$(worker_busy)" ] || return 0
   else
     mode=--dry-run
   fi
-  if ! result=$(bash "$trim_script" ${mode:+"$mode"} "$path" </dev/null); then
+  result=$(bash "$trim_script" ${mode:+"$mode"} "$path" </dev/null) || trim_status=$?
+  if [ "$trim_status" -ne 0 ]; then
+    if [ "$trim_status" = 1 ] && [[ "$result" == "Keep $path: "* ]]; then
+      printf '%s\n' "$result"
+      return
+    fi
     echo "warning: could not trim $path: $result" >&2
     errors=1
     return
@@ -519,13 +604,16 @@ trim_worker() {
 }
 
 act() { # $1 = outcome line from decide
-  local verdict=${1%%$'\t'*} why=${1#*$'\t'} again
+  local verdict=${1%%$'\t'*} why=${1#*$'\t'} again reason
   if [ "$verdict" = keep ]; then
     say_keep "$why"
-    if worker_path; then trim_worker; fi
+    if $trim_activity && worker_path; then trim_worker; fi
     return
   fi
-  if ! $go; then removable=$((removable + 1)); printf 'would rm\t%s\t%s\n' "$path" "$why"; return; fi
+  if ! $go; then
+    removal_activity_clear || return 0
+    removable=$((removable + 1)); printf 'would rm\t%s\t%s\n' "$path" "$why"; return
+  fi
 
   # Read the world again just before the removal: agents, HEAD, and every check.
   if ! load_agents || [ -n "$(unmapped_agent)" ]; then
@@ -535,9 +623,11 @@ act() { # $1 = outcome line from decide
   if [ "$(git -C "$path" rev-parse HEAD 2>/dev/null </dev/null || true)" != "$head" ]; then
     say_keep "HEAD changed during the check"; return
   fi
-  load_activity || exit 3
   again=$(decide)
   if [ "${again%%$'\t'*}" != rm ]; then say_keep "changed before removal: ${again#*$'\t'}"; return; fi
+  removal_activity_clear || return 0
+  reason=$(dirty_reason)
+  if [ -n "$reason" ]; then say_keep "changed before removal: $reason"; return; fi
 
   if remove_worktree; then
     removed=$((removed + 1))
@@ -607,6 +697,10 @@ for repo in "${repos[@]}"; do
   if [ -n "$unm" ]; then
     echo "error: an agent points at $unm, which is not a worktree of $repo; removing nothing from it" >&2
     errors=1; continue
+  fi
+
+  if $trim_activity && ! load_worker_paths; then
+    echo "warning: Orca worktree records unreadable or empty for $repo, skipping build output trim for it" >&2
   fi
 
   main=true

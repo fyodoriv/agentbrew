@@ -19,6 +19,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { homedir, tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { defaultRunner, githubSlug, type Runner, readRemotes, resolveUpstream } from "./contribute.js";
+import { readOssReadinessEnv, requireOssPattern } from "./oss/oss-readiness-env.js";
 import { resolveStateHome } from "./utils.js";
 
 export interface ScrubFinding {
@@ -61,14 +62,15 @@ function escapeRegExp(text: string): string {
 /** The owner's private-pattern regex from the local leak-gate config, if any. */
 export function loadPrivatePattern(home = homedir()): string | undefined {
   const file = join(home, ".config", "oss-readiness", "oss-readiness.env");
-  if (!existsSync(file)) return undefined;
-  for (const line of readFileSync(file, "utf-8").split("\n")) {
-    const match = /^\s*(?:export\s+)?OSS_READINESS_INTERNAL_PATTERN=(.*)$/.exec(line);
-    if (!match) continue;
-    const value = match[1].trim().replace(/^(['"])(.*)\1$/, "$2");
-    return value || undefined;
+  const config = readOssReadinessEnv(file);
+  if (!config) return undefined;
+  const pattern = requireOssPattern(config, "OSS_READINESS_INTERNAL_PATTERN", file);
+  try {
+    new RegExp(pattern, "i");
+  } catch {
+    throw new Error(`Invalid private-reference pattern in ${file}.`);
   }
-  return undefined;
+  return pattern;
 }
 
 function detectors(options: { home: string; user: string; privatePattern?: string }): Detector[] {
@@ -323,10 +325,19 @@ function buildDraft(options: ReportOptions, home: string, run: Runner, cwd: stri
   if (!repo) return { ok: false, error: "Cannot tell which repo to report to. Pass --repo <owner/name>." };
   const login = run("gh", ["api", "user", "--jq", ".login"], cwd);
   const me = login.status === 0 ? login.stdout : "";
+  let privatePattern: string | undefined;
+  try {
+    privatePattern = options.privatePattern ?? loadPrivatePattern(home);
+  } catch (error) {
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : "Could not load the private-reference pattern.",
+    };
+  }
   const scrubOptions = {
     home,
     user: options.user ?? userInfo().username,
-    privatePattern: options.privatePattern ?? loadPrivatePattern(home),
+    privatePattern,
   };
   const title = scrubReport(options.title, scrubOptions);
   const body = scrubReport(readFileSync(options.bodyFile, "utf-8"), scrubOptions);

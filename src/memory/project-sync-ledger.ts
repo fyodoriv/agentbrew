@@ -12,6 +12,10 @@ export interface ProjectMemorySyncStoreLedger {
   chunksStored: number;
   /** Absent in entries written before old-version cleanup. */
   files?: Record<string, string>;
+  /** Absent in entries written before removal and large-store reconciliation. */
+  reconciled?: true;
+  /** File-tree hash from the last check of removed files whose rows another file still uses. */
+  retainedRemovalFingerprint?: string;
 }
 
 export interface ProjectMemorySyncLedger {
@@ -33,6 +37,8 @@ function isStoreLedger(value: unknown): value is ProjectMemorySyncStoreLedger {
     typeof value.fileCount === "number" &&
     typeof value.lastSyncedAt === "string" &&
     typeof value.chunksStored === "number" &&
+    (value.reconciled === undefined || value.reconciled === true) &&
+    (value.retainedRemovalFingerprint === undefined || typeof value.retainedRemovalFingerprint === "string") &&
     (value.files === undefined ||
       (isRecord(value.files) && Object.values(value.files).every((file) => typeof file === "string")))
   );
@@ -197,7 +203,9 @@ function sameStore(a: ProjectMemorySyncStoreLedger | undefined, b: ProjectMemory
     a.fingerprint === b.fingerprint &&
     a.fileCount === b.fileCount &&
     a.lastSyncedAt === b.lastSyncedAt &&
-    a.chunksStored === b.chunksStored
+    a.chunksStored === b.chunksStored &&
+    a.reconciled === b.reconciled &&
+    a.retainedRemovalFingerprint === b.retainedRemovalFingerprint
   );
 }
 

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -136,6 +136,7 @@ describe("syncClaudeProjectMemories", () => {
     expect(ingest).toHaveBeenCalledWith({
       directoryPath: store,
       fileExtensions: ["md"],
+      maxFiles: 1,
       recursive: false,
       memoryType: "reference",
       chunkSize: 2_000,
@@ -455,8 +456,11 @@ describe("stale file versions", () => {
     };
     const memoryClient: MemoryMcpClient = {
       ...client(),
-      memoryIngest: async ({ directoryPath, tags }) => {
-        for (const name of readdirSync(directoryPath).filter((file) => file.endsWith(".md"))) {
+      memoryIngest: async ({ directoryPath, tags, maxFiles = 100 }) => {
+        const names = readdirSync(directoryPath)
+          .filter((file) => file.endsWith(".md"))
+          .sort();
+        for (const name of names.slice(0, maxFiles)) {
           save(directoryPath, name, tags);
         }
         return { chunksStored: rows.size };
@@ -531,9 +535,9 @@ describe("stale file versions", () => {
   });
 
   it.each([
-    ["zero chunks are saved", []],
-    ["only another file is saved", ["other.md"]],
-  ])("deletes nothing and stays stale when %s", async (_case, saved) => {
+    ["zero chunks are saved", [], []],
+    ["only another file is saved", ["other.md"], [[long("beta v1")]]],
+  ])("cleans only confirmed files and stays stale when %s", async (_case, saved, deleted) => {
     const { projects, store, service, first } = await edited({
       "fact.md": long("alpha v1"),
       "other.md": long("beta v1"),
@@ -549,7 +553,7 @@ describe("stale file versions", () => {
 
     const second = await sync(projects, partial, first.ledger);
 
-    expect(service.memoryClient.memoryDelete).not.toHaveBeenCalled();
+    expect(vi.mocked(service.memoryClient.memoryDelete).mock.calls).toEqual(deleted);
     expect(second.result.results[0]).toMatchObject({ status: "skipped", detail: "not-saved" });
     expect(second.result.results[0]?.unsaved).toContain("fact.md");
     expect(second.ledger.stores).toEqual(first.ledger.stores);
@@ -752,7 +756,184 @@ describe("stale file versions", () => {
     expect(service.memoryClient.memoryDelete).not.toHaveBeenCalled();
   });
 
-  it("does not advance the ledger when the list fails, and keeps rows of removed files", async () => {
+  it("reconciles removal of the last file from an existing memory directory", async () => {
+    const projects = join(fixtureRoot(), "projects");
+    const text = long("last fact");
+    const store = writeStore(projects, "-proj-alpha", { "fact.md": text });
+    const service = fakeService();
+    const first = await sync(projects, service.memoryClient);
+    rmSync(join(store, "fact.md"));
+    const options = { projectsDir: projects, ledger: first.ledger, client: service.memoryClient };
+    const writeLedger = vi.fn();
+
+    expect(checkProjectMemorySync(options)).toMatchObject({ stale: 1, status: "drifted" });
+    const preview = await syncClaudeProjectMemories({ ...options, dryRun: true, writeLedger });
+    expect(preview.results[0]?.wouldDelete).toEqual([`fact.md: ${text}`]);
+    expect(writeLedger).not.toHaveBeenCalled();
+    expect(contents(service.rows)).toEqual([text]);
+
+    const second = await sync(projects, service.memoryClient, first.ledger);
+
+    expect(second.result.results[0]).toMatchObject({ status: "synced", deleted: 1 });
+    expect(contents(service.rows)).toEqual([]);
+    expect(checkProjectMemorySync({ projectsDir: projects, ledger: second.ledger }).stale).toBe(0);
+  });
+
+  it("keeps rows when a known memory directory goes missing", async () => {
+    const projects = join(fixtureRoot(), "projects");
+    const text = long("last fact");
+    const store = writeStore(projects, "-proj-alpha", { "fact.md": text });
+    const service = fakeService();
+    const first = await sync(projects, service.memoryClient);
+    rmSync(store, { recursive: true });
+
+    const preview = await syncClaudeProjectMemories({
+      projectsDir: projects,
+      client: service.memoryClient,
+      ledger: first.ledger,
+      dryRun: true,
+    });
+    const second = await sync(projects, service.memoryClient, first.ledger);
+
+    expect(service.memoryClient.memoryDelete).not.toHaveBeenCalled();
+    expect(contents(service.rows)).toEqual([text]);
+    expect(second.result.results[0]).toMatchObject({ status: "skipped", detail: "directory-missing", notSure: 1 });
+    expect(second.ledger.stores).toEqual(first.ledger.stores);
+    expect(preview.results[0]).toMatchObject({ detail: "directory-missing", notSure: 1 });
+    expect(preview.results[0]?.wouldDelete).toBeUndefined();
+  });
+
+  it.each([false, true])("protects a removed file's row when another store has a link (broken: %s)", async (broken) => {
+    const root = fixtureRoot();
+    const projects = join(root, "projects");
+    const text = long("linked fact");
+    const store = writeStore(projects, "-proj-alpha", { "fact.md": text });
+    const other = writeStore(projects, "-proj-beta", {});
+    const service = fakeService();
+    const first = await sync(projects, service.memoryClient);
+    const target = join(root, "target.md");
+    if (!broken) writeFileSync(target, text, "utf-8");
+    symlinkSync(target, join(other, "copy.md"));
+    rmSync(join(store, "fact.md"));
+
+    const second = await sync(projects, service.memoryClient, first.ledger);
+
+    expect(contents(service.rows)).toEqual([text]);
+    expect(service.memoryClient.memoryDelete).not.toHaveBeenCalled();
+    expect(second.result.results[0]?.status).toBe(broken ? "skipped" : "synced");
+  });
+
+  it("rechecks a removed source before each row delete", async () => {
+    const projects = join(fixtureRoot(), "projects");
+    const text = long("first section");
+    const secondText = long("second section");
+    const store = writeStore(projects, "-proj-alpha", { "fact.md": text });
+    const service = fakeService();
+    const first = await sync(projects, service.memoryClient);
+    const row = service.rows.get(text)!;
+    service.rows.set(secondText, { ...row, id: secondText, content: secondText });
+    rmSync(join(store, "fact.md"));
+    const deleteRow = vi.fn(async (id: string) => {
+      writeFileSync(join(store, "fact.md"), secondText, "utf-8");
+      return service.memoryClient.memoryDelete(id);
+    });
+
+    const second = await sync(projects, { ...service.memoryClient, memoryDelete: deleteRow }, first.ledger);
+
+    expect(deleteRow.mock.calls).toEqual([[text]]);
+    expect(contents(service.rows)).toEqual([secondText]);
+    expect(second.result.results[0]).toMatchObject({ status: "skipped", deleted: 1, unsaved: ["fact.md"] });
+    expect(second.ledger.stores).toEqual(first.ledger.stores);
+  });
+
+  it("keeps a removed file's row while another project still uses it", async () => {
+    const projects = join(fixtureRoot(), "projects");
+    const text = long("shared fact");
+    const firstStore = writeStore(projects, "-proj-alpha", { "owned.md": text });
+    const secondStore = writeStore(projects, "-proj-beta", { "copy.md": text });
+    const service = fakeService();
+    // The duplicate is already current in the ledger when the source goes away.
+    const first = await sync(projects, service.memoryClient);
+    const beta = discoverClaudeProjectMemoryStores(projects).find((store) => store.directory === secondStore)!;
+    first.ledger.stores[beta.id] = {
+      fingerprint: beta.fingerprint,
+      fileCount: beta.fileCount,
+      files: beta.files,
+      reconciled: true,
+      lastSyncedAt: first.ledger.lastAttemptedAt,
+      chunksStored: 0,
+    };
+    rmSync(join(firstStore, "owned.md"));
+
+    const second = await sync(projects, service.memoryClient, first.ledger);
+
+    expect(contents(service.rows)).toEqual([text]);
+    expect(checkProjectMemorySync({ projectsDir: projects, ledger: second.ledger }).stale).toBe(0);
+    rmSync(join(secondStore, "copy.md"));
+
+    const third = await sync(projects, service.memoryClient, second.ledger);
+
+    expect(third.result.results[0]).toMatchObject({ status: "synced", deleted: 1 });
+    expect(contents(service.rows)).toEqual([]);
+  });
+
+  it("removes an obsolete row while an unrelated edit waits for confirmation", async () => {
+    const { projects, store, service, first } = await edited({
+      "fact.md": long("alpha v1"),
+      "gone.md": long("removed later"),
+    });
+    rmSync(join(store, "gone.md"));
+    const rejecting = { ...service.memoryClient, memoryIngest: async () => ({ chunksStored: 0 }) };
+
+    const second = await sync(projects, rejecting, first.ledger);
+
+    expect(contents(service.rows)).toEqual([long("alpha v1")]);
+    expect(second.result.results[0]).toMatchObject({ status: "skipped", unsaved: ["fact.md"], deleted: 1 });
+    expect(second.ledger.stores).toEqual(first.ledger.stores);
+  });
+
+  it("repairs a legacy capped store and replaces versions beyond the first 100 files", async () => {
+    const projects = join(fixtureRoot(), "projects");
+    const files = Object.fromEntries(
+      Array.from({ length: 102 }, (_, index) => [
+        `note-${String(index).padStart(3, "0")}.md`,
+        long(`v1 note ${index}`),
+      ]),
+    );
+    const store = writeStore(projects, "-proj-alpha", files);
+    const [discovered] = discoverClaudeProjectMemoryStores(projects);
+    const service = fakeService();
+    const tags = ["claude-project-memory", projectMemorySourceTag(discovered!), "project:proj-alpha"];
+    for (const name of Object.keys(files).slice(0, 100)) service.save(store, name, tags);
+    const legacy: ProjectMemorySyncLedger = {
+      version: 1,
+      status: "ok",
+      lastAttemptedAt: "2026-12-23T00:00:00Z",
+      stores: {
+        [discovered!.id]: {
+          fingerprint: discovered!.fingerprint,
+          fileCount: 102,
+          files: discovered!.files,
+          lastSyncedAt: "2026-12-23T00:00:00Z",
+          chunksStored: 100,
+        },
+      },
+    };
+
+    const repaired = await sync(projects, service.memoryClient, legacy);
+
+    expect(contents(service.rows)).toEqual(Object.values(files).sort());
+    expect(repaired.result.results[0]).toMatchObject({ status: "synced" });
+
+    files["note-101.md"] = long("v2 last note");
+    writeFileSync(join(store, "note-101.md"), files["note-101.md"], "utf-8");
+    const edited = await sync(projects, service.memoryClient, repaired.ledger);
+
+    expect(contents(service.rows)).toEqual(Object.values(files).sort());
+    expect(edited.result.results[0]).toMatchObject({ status: "synced", deleted: 1 });
+  });
+
+  it("keeps rows on list failure and removes obsolete rows on retry", async () => {
     const { projects, store, service, first } = await edited({
       "fact.md": long("alpha v1"),
       "gone.md": long("removed later"),
@@ -771,6 +952,6 @@ describe("stale file versions", () => {
     expect(failed.ledger.stores).toEqual(first.ledger.stores);
 
     await sync(projects, service.memoryClient, first.ledger);
-    expect(contents(service.rows)).toEqual([long("alpha v2"), long("removed later")]);
+    expect(contents(service.rows)).toEqual([long("alpha v2")]);
   });
 });

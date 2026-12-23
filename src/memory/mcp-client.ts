@@ -18,6 +18,7 @@ export interface MemoryMcpMemoryRow {
 export interface MemoryIngestOptions {
   directoryPath: string;
   fileExtensions: string[];
+  maxFiles?: number;
   recursive: boolean;
   memoryType: string;
   chunkSize: number;
@@ -932,6 +933,7 @@ export function createFetchMemoryMcpClient(
         arguments: {
           directory_path: options.directoryPath,
           file_extensions: options.fileExtensions,
+          max_files: options.maxFiles,
           recursive: options.recursive,
           memory_type: options.memoryType,
           chunk_size: options.chunkSize,

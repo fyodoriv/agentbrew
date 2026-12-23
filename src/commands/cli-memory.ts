@@ -129,18 +129,26 @@ function presentProjectMemoryCheck(result: ProjectMemorySyncCheck, options: Proj
   console.log("memory-sync: offline freshness check (daemon health unchecked)");
 }
 
+function presentProjectMemoryPreview(store: ProjectMemorySyncStoreResult): void {
+  const unread = store.detail ? " — rows not read, delete preview unavailable" : "";
+  console.log(`memory-sync: would sync ${store.slug} (${store.files} files)${unread}`);
+  for (const row of store.wouldDelete ?? []) console.log(`memory-sync:   likely delete ${row}`);
+}
+
 function presentProjectMemoryStore(store: ProjectMemorySyncStoreResult): void {
+  if (store.detail === "directory-missing") {
+    console.log(`memory-sync: ${store.slug} — memory folder missing, rows kept`);
+    return;
+  }
   if (store.status === "would-sync") {
-    const unread = store.detail ? " — rows not read, delete preview unavailable" : "";
-    console.log(`memory-sync: would sync ${store.slug} (${store.files} files)${unread}`);
-    for (const row of store.wouldDelete ?? []) console.log(`memory-sync:   likely delete ${row}`);
+    presentProjectMemoryPreview(store);
   } else if (store.status === "unchanged") {
     console.log(`memory-sync: ${store.slug} — up to date`);
   } else if (store.detail === "tool-error") {
     console.log(`memory-sync: ${store.slug} — failed: ${store.error ?? "tool error"}`);
   } else if (store.detail === "not-saved") {
     const files = store.unsaved?.join(", ") ?? "";
-    console.log(`memory-sync: ${store.slug} — new text not confirmed (${files}); nothing deleted, will retry`);
+    console.log(`memory-sync: ${store.slug} — could not confirm sync (${files}), will retry`);
   } else if (store.detail === "busy") {
     console.log(`memory-sync: ${store.slug} — another sync is running, skipped`);
   } else if (store.status === "skipped") {

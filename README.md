@@ -687,23 +687,30 @@ Each store is tagged `claude-project-memory` and `project:<slug>`, so all
 primary agents search the same managed daemon while Claude remains the only
 local-file source.
 
-When you edit a memory file, the next sync saves the new text and then deletes
-that file's old rows. It deletes nothing until every part of the new text is
-confirmed. The service drops sections under its minimum size, so a file with
-such a section keeps its old rows. The
-service can reject a small edit made within a day of the last save as a
-duplicate; the sync keeps the old row and retries later.
-The service keeps one row for identical text. So the sync keeps an old row while
-any other current memory file, in any store, still holds its text. If one of
-those files cannot be read, it deletes nothing.
-`sync-projects --dry-run` shows the likely deletes.
+When you edit a memory file, the next sync confirms the new text before it
+deletes that file's old rows. When you remove a memory file, sync removes rows
+that carry both project-memory tags and record that file's full source path.
+This also works when you remove the last file and leave its memory folder in
+place. Sync keeps the rows if the whole folder is missing.
 
-Normal syncs use ledger fingerprints to skip unchanged stores; `--force` is
-the deliberate recovery path when a full re-ingest is needed. Each new record
-also carries a stable `project-source:sha256:…` tag. The readable
+The service drops sections under its minimum size and can reject small edits
+as duplicates within a day of the last save. Sync keeps old rows for those
+edits and retries later.
+The service keeps one row for identical text. So the sync keeps an old row while
+any current memory file or linked file, in any store, still holds its text.
+If a current file or link cannot be read, sync keeps the rows. Sync rechecks rows it kept
+from removed files when the project file tree changes.
+`sync-projects --dry-run` shows the likely deletes without writing the ledger.
+
+Normal syncs use ledger fingerprints to skip unchanged stores. The first sync
+after an upgrade rechecks each store. It can ingest large stores and recover
+files that older syncs missed. Use `--force` for a full
+re-ingest on demand. Each new record also carries a stable
+`project-source:sha256:…` tag. The readable
 `project:<slug>` tag remains a hint and can collide. Recall remains global by
 default; callers can use the source tag when they intentionally need a
-project-scoped query.
+project-scoped query. Two machines with the same home path must use separate
+memory services.
 
 The command is safe for the daily Dotfiles job and delivery automation.
 

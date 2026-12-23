@@ -1,5 +1,7 @@
 /** run-goal: act on the first failed CI job, then collect the rest from the same run (PR 1373). */
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -23,23 +25,57 @@ describe("run-goal CI fail-fast loop", () => {
   });
 
   // agentbrew#1795: the example had no tool timeout, so the hook blocked every call that copied it.
-  it.each([
-    { name: "deployed watcher", doc: waits, source: watcher },
-    {
-      name: "watcher with a different default",
-      doc: waits.replaceAll("2700000 ms", "3600000 ms"),
-      source: watcher.replace(/^TIMEOUT=2700$/m, "TIMEOUT=3600"),
-    },
-  ])("names a Bash tool timeout the $name accepts, next to its example", ({ doc, source }) => {
-    const start = doc.slice(doc.indexOf("## Start or reuse an owned wait"), doc.indexOf("## Act on the first failure"));
+  it("names a Bash tool timeout the deployed watcher accepts, next to its example", () => {
+    const start = waits.slice(
+      waits.indexOf("## Start or reuse an owned wait"),
+      waits.indexOf("## Act on the first failure"),
+    );
     const stated =
       /ci-watch-fail-fast\.sh <run-id> --repo <OWNER\/REPO>`[\s\S]{0,200}?tool `timeout` to at least\s+(\d+) ms/.exec(
         start,
       );
     expect(stated).not.toBeNull();
-    const watcherDefault = /^TIMEOUT=(\d+)$/m.exec(source)?.[1];
+    const watcherDefault = /^TIMEOUT=(\d+)$/m.exec(watcher)?.[1];
     expect(Number(stated?.[1])).toBe(Number(watcherDefault) * 1000);
     expect(start).toMatch(/1800 s[\s\S]{0,80}background default/);
+  });
+
+  it("enforces the default from a copied watcher with a different timeout", ({ onTestFinished }) => {
+    const fixture = mkdtempSync(join(tmpdir(), "run-goal-watcher-"));
+    onTestFinished(() => rmSync(fixture, { recursive: true, force: true }));
+    const fixtureLib = join(fixture, "lib");
+    const fixtureHook = join(fixture, "background-suite-fail-fast.sh");
+    cpSync(join(ROOT, "hooks", "lib"), fixtureLib, { recursive: true });
+    writeFileSync(fixtureHook, hook);
+    const changedDefault = watcher.replace(/^TIMEOUT=\d+$/m, "TIMEOUT=3600");
+    expect(changedDefault).not.toBe(watcher);
+    writeFileSync(join(fixtureLib, "ci-watch-fail-fast.sh"), changedDefault);
+
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      HOOK_DECISIONS_LOG: join(fixture, "decisions.jsonl"),
+      HOOK_REPORT_ONLY_FILE: "/dev/null",
+    };
+    delete env.HOOK_BYPASS_BACKGROUND_SUITE_FAIL_FAST;
+    delete env.BASH_ENV;
+    delete env.ENV;
+    const invokeHook = (timeout: number) =>
+      spawnSync("/bin/bash", [fixtureHook], {
+        input: JSON.stringify({
+          hook_event_name: "PreToolUse",
+          tool_name: "Bash",
+          tool_input: { command: "bash hooks/lib/ci-watch-fail-fast.sh 1373", run_in_background: true, timeout },
+        }),
+        env,
+        encoding: "utf-8",
+        timeout: 10_000,
+      });
+
+    const tooShort = invokeHook(2_700_000);
+    expect(tooShort.status, tooShort.stderr).toBe(2);
+    expect(tooShort.stderr).toContain("may run 3600 s");
+    const enough = invokeHook(3_600_000);
+    expect(enough.status, enough.stderr).toBe(0);
   });
 
   it("has one eval that starts the watcher with the tool timeout", () => {

@@ -210,9 +210,10 @@ sub watcher_limit {
           }
         }
         my $duration = shift @args // '';
-        next CALL unless $duration =~ /\A(\d+)([smh]?)\z/;
-        my $seconds = $1 * $scale{$2};
-        $outer = $seconds if $seconds && (!defined($outer) || $seconds < $outer);
+        if ($duration =~ /\A(\d+)([smh]?)\z/) {
+          my $seconds = $1 * $scale{$2};
+          $outer = $seconds if $seconds && (!defined($outer) || $seconds < $outer);
+        }
       } else {
         last;
       }
@@ -223,11 +224,12 @@ sub watcher_limit {
         my $option = shift @args;
         last if $option eq '--';
         if ($option eq '-o' || $option eq '-O') {
-          next CALL unless defined shift @args;
+          my $setting = shift @args;
+          next CALL if !defined($setting) || $setting eq 'noexec';
         } else {
-          # The -c and -s forms read commands from a string or stdin.
+          # These forms do not run a script passed as the next argument.
           next CALL unless $option =~ /\A(?:-[A-Za-z]+|--noprofile|--norc|--posix)\z/;
-          next CALL if $option =~ /\A-[^-]*[cs]/;
+          next CALL if $option =~ /\A-[^-]*[cns]/;
         }
       }
     }
@@ -239,8 +241,7 @@ sub watcher_limit {
       next CALL if $arg eq '--help' || $arg eq '-h';
       if ($arg eq '--timeout' || $arg =~ /\A--timeout=(.*)\z/) {
         my $seconds = $arg eq '--timeout' ? shift @args : $1;
-        next CALL unless defined $seconds && $seconds =~ /\A\d+\z/;
-        $inner = $seconds;
+        $inner = defined($seconds) && $seconds =~ /\A\d+\z/ ? $seconds : $default;
       } elsif ($arg eq '--repo' || $arg eq '--interval') {
         next CALL unless defined shift @args;
       }

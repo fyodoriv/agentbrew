@@ -53,7 +53,10 @@ case "$*" in
   "pr checks"*)
     if [ -f "$FIX/hint" ]; then cat "$FIX/hint" >&2; fi
     next checks | jq -r "$q" ;;
-  "repo view"*) [ -f "$FIX/current-repo" ] || exit 1; cat "$FIX/current-repo" ;;
+  "repo view o/r "*)
+    [ -f "$FIX/origin-repo-url" ] || exit 1
+    cat "$FIX/origin-repo-url" ;;
+  "repo view"*) [ -f "$FIX/upstream-repo" ] || exit 1; cat "$FIX/upstream-repo" ;;
   "pr view"*)
     if [ -f "$FIX/hint" ]; then cat "$FIX/hint" >&2; fi
     echo '{"headRefOid":"abc123"}' | jq -r "$q" ;;
@@ -260,14 +263,30 @@ done
 for origin in ssh://git@alias.example.com/o/r.git git@alias.example.com:o/r.git; do
   fresh "alias-${origin%%:*}"
   git init -q "$FIX/repo" && git -C "$FIX/repo" remote add origin "$origin"
-  printf 'o/r\n' >"$FIX/current-repo"
+  git -C "$FIX/repo" remote add upstream https://github.com/other/project.git
+  printf 'other/project\n' >"$FIX/upstream-repo"
+  expected_repo=o/r
+  if [[ $origin == ssh:* ]]; then
+    printf 'https://github.com/o/r\n' >"$FIX/origin-repo-url"
+  else
+    printf 'https://github.example.com/o/r\n' >"$FIX/origin-repo-url"
+    expected_repo=github.example.com/o/r
+  fi
   cp "$ROOT/green/jobs-1.json" "$FIX/"
   BASH_MODE=(-e)
-  REPO_ARGS="" CWD="$FIX/repo" run_case "SSH alias $origin" 0 "repo=o/r run=1234567" -- 1234567
+  REPO_ARGS="" CWD="$FIX/repo" run_case "SSH alias $origin" 0 "repo=$expected_repo run=1234567" -- 1234567
   BASH_MODE=()
-  grep -q '^repo view ' "$FIX/calls" && grep -q '^run view 1234567 --repo o/r ' "$FIX/calls" ||
-    { echo "FAIL SSH alias: expected GitHub CLI repository resolution"; FAIL=1; }
+  grep -q '^repo view o/r ' "$FIX/calls" && grep -Fq "run view 1234567 --repo $expected_repo " "$FIX/calls" ||
+    { echo "FAIL SSH alias: expected resolution of the named origin repo"; FAIL=1; }
 done
+
+fresh alias_lookup_failed
+git init -q "$FIX/repo" && git -C "$FIX/repo" remote add origin git@alias.example.com:o/r.git
+git -C "$FIX/repo" remote add upstream https://github.com/other/project.git
+printf 'other/project\n' >"$FIX/upstream-repo"
+cp "$ROOT/green/jobs-1.json" "$FIX/"
+REPO_ARGS="" CWD="$FIX/repo" run_case "unresolved SSH alias" 3 "--repo OWNER/REPO" "!repo=other/project" -- 1234567
+if grep -q '^run view ' "$FIX/calls"; then echo "FAIL unresolved SSH alias: watched a run"; FAIL=1; fi
 
 fresh enterprise
 git init -q "$FIX/repo" && git -C "$FIX/repo" remote add origin git@github.example.com:o/r.git

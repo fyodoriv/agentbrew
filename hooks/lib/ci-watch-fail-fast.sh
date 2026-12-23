@@ -68,36 +68,51 @@ fi
 
 # SSH can use a host alias that is not a GitHub API hostname.
 origin_repo() {
-  local url host repo config
+  local url host repo config resolved
   url="$(git remote get-url origin 2>/dev/null)" || return 1
   url="${url%/}"
   url="${url%.git}"
-  [[ "$url" =~ [@/]([^/@:]+\.[^/@:]+)[:/]([^/:]+/[^/:]+)$ ]] || return 1
-  host="${BASH_REMATCH[1]}"
-  repo="${BASH_REMATCH[2]}"
-  case "$host" in github.com) printf '%s\n' "$repo"; return ;; esac
+  case "$url" in
+    *://*) ;;
+    *:*) url="ssh://${url/:/\/}" ;;
+    *) return 1 ;;
+  esac
+  [[ "$url" =~ ^(https?|ssh|git)://([^/@[:space:]]+@)?([[:alnum:]_.-]+(:[0-9]+)?)/([^/[:space:]]+/[^/[:space:]]+)$ ]] || return 1
+  host="${BASH_REMATCH[3]}"
+  repo="${BASH_REMATCH[5]}"
   case "$url" in
     https://* | http://*) ;;
     *)
       case "$host" in
-        *.github.com) ;;
+        github.com | *.github.com) ;;
         *)
           config="${GH_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/gh}/hosts.yml"
-          [ "$host" = "${GH_HOST:-}" ] ||
-            awk -v prefix="$host:" 'index($0, prefix) == 1 { found = 1; exit } END { exit !found }' "$config" 2>/dev/null ||
-            return 1
+          if [ "$host" != "${GH_HOST:-}" ] &&
+            ! awk -v prefix="$host:" 'index($0, prefix) == 1 { found = 1; exit } END { exit !found }' "$config" 2>/dev/null; then
+            [ "${1:-}" = resolve ] || return 1
+            resolved="$(gh repo view "$repo" --json url -q .url 2>/dev/null)" || return 2
+            [[ "$resolved" =~ ^https?://([[:alnum:].-]+(:[0-9]+)?)/([^/[:space:]]+/[^/[:space:]]+)/?$ ]] || return 2
+            host="${BASH_REMATCH[1]}"
+            repo="${BASH_REMATCH[3]}"
+          fi
           ;;
       esac
       ;;
   esac
-  printf '%s/%s\n' "$host" "$repo"
+  case "$host" in
+    github.com) printf '%s\n' "$repo" ;;
+    *) printf '%s/%s\n' "$host" "$repo" ;;
+  esac
 }
 
 if [ -z "$REPO" ]; then
-  REPO="${GH_REPO:-$(origin_repo)}" || REPO=""
-  [ -n "$REPO" ] || REPO="$(gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null)" || true
+  origin_status=0
+  REPO="${GH_REPO:-$(origin_repo resolve)}" || { origin_status=$?; REPO=""; }
+  if [ "$origin_status" = 1 ]; then
+    REPO="$(gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null)" || REPO=""
+  fi
   [ -n "$REPO" ] || {
-    echo "ci-watch-fail-fast: no git origin here to read the repo from. Re-run with it:" >&2
+    echo "ci-watch-fail-fast: could not resolve a GitHub repository. Re-run with --repo:" >&2
     echo "  bash $0 --repo OWNER/REPO $([ "$REST" = 1 ] && echo '--rest ')$TARGET" >&2
     exit 3
   }

@@ -1,7 +1,8 @@
 name: CI
 
 on:
-  workflow_dispatch:
+  push:
+    branches: [ci/prompt-gap-reproduction-2521]
 
 permissions:
   contents: read

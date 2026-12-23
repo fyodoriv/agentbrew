@@ -109,6 +109,21 @@ check_create_result() {
 
 result='{"type":"tool_result","tool_use_id":"create","content":"https://github.com/octo/repo/pull/123\n"}'
 check_create_result "create URL blocks a red PR" "$result" 2
+check_create_result "global repo flag on create preserves its target" "$result" 2 \
+  'gh -R octo/repo pr create --title x --body y'
+check_create_result "global repo flag on create rejects a different repository" "$result" 0 \
+  'gh -R other/repo pr create --title x --body y'
+for action in ready merge edit; do
+  transcript="$(mk_transcript flagged.jsonl "gh --repo=octo/repo pr $action 123")"
+  : > "$TMP/gh.args"
+  assert_exit_code "global repo flag on $action checks the exact PR" 2 \
+    "$(MOCK_GH_ARGS="$TMP/gh.args" run_mocked "$(stop_input "$transcript")" "$red")"
+  if ! grep -q '^pr view 123 --repo octo/repo --json ' "$TMP/gh.args"; then
+    FAIL=$((FAIL + 1)); FAIL_DETAILS+=("expected repository from the global flag on $action")
+  fi
+done
+transcript="$(mk_transcript flagged-checks.jsonl "$create" 'gh -Rocto/repo pr checks 123')"
+assert_exit_code "global repo flag on checks resolves a pending create" 2 "$(run_mocked "$(stop_input "$transcript")" "$red")"
 # A later prompt and read-only commands cannot hide the created PR's failure.
 printf '%s\n' '{"type":"user","message":{"role":"user","content":"Review another PR"}}' >> "$TMP/result.jsonl"
 cat "$(mk_transcript review.jsonl "$view" 'gh pr checks 10 -R octo/repo')" >> "$TMP/result.jsonl"

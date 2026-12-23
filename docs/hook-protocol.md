@@ -254,6 +254,11 @@ merge on github.com. Put the PR number first and use
 Supply the full head commit with
 `--match-head-commit`. The check reads GitHub once and stops the merge
 when the head changed, the PR is unready, or the checks are incomplete.
+The PR hooks recognize a repository flag before `pr` as well as after the
+action. Merge preflight still requires an explicit `github.com` target and
+the expected head SHA. CI polling with `pr checks --watch` remains blocked
+when a repository flag precedes `pr`.
+
 Add `pr-merge-preflight` to `enabled:` in the hooks overlay to include
 it at the next sync. GitHub still enforces the repository's branch rules.
 

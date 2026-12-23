@@ -33,6 +33,8 @@ if [ -d "$__HOOK_DIR/lib" ]; then __HOOK_LIB_DIR="$__HOOK_DIR/lib"; else __HOOK_
 source "$__HOOK_LIB_DIR/stdin-json.sh"
 # shellcheck source=../lib/verdict.sh
 source "$__HOOK_LIB_DIR/verdict.sh"
+# shellcheck source=../lib/gh-pr-body-from-command.sh
+source "$__HOOK_LIB_DIR/gh-pr-body-from-command.sh"
 
 readonly HOOK_ID="background-suite-fail-fast"
 if [ "${HOOK_BYPASS_BACKGROUND_SUITE_FAIL_FAST:-0}" = "1" ]; then
@@ -47,8 +49,10 @@ CMD="$(json_get "$INPUT" '.tool_input.command')"
 WATCHER="$__HOOK_LIB_DIR/ci-watch-fail-fast.sh"
 # Match shell code only, so a commit message or heredoc that names gh run watch is not a wait.
 CODE="$(printf '%s' "$CMD" | perl "$__HOOK_LIB_DIR/shell-code-only.pl" --suite 2>/dev/null)" || CODE="$CMD"
+gh_flag_gap="([[:space:]]+$GH_GLOBAL_FLAGS_RE)*[[:space:]]+"
+pr_checks="pr${gh_flag_gap}checks([[:space:]]+[^;&|]*)?[[:space:]]--watch"
 if ! grep -qE 'ci-watch-fail-fast' <<<"$CODE" &&
-  grep -qE '(^|[^[:alnum:]_-])gh[[:space:]]+(run[[:space:]]+watch|pr[[:space:]]+checks([[:space:]]+[^;&|]*)?[[:space:]]--watch)([^[:alnum:]_-]|$)' <<<"$CODE"; then
+  grep -qE "(^|[^[:alnum:]_-])gh([[:space:]]+run[[:space:]]+watch|${gh_flag_gap}${pr_checks})([^[:alnum:]_-]|$)" <<<"$CODE"; then
   verdict_block "$HOOK_ID" "this CI wait returns only when the whole run ends, so a failed job stays unseen for minutes. Use the fail-fast watcher (run_in_background: true, Bash tool timeout 2700000 ms for its default 2700 s limit): bash $WATCHER <run-id|pr-number> --repo OWNER/REPO. It exits on the first failed job with its log lines and never cancels the run. Fix that failure, then run the same command with --rest in the background, with a background timeout at least as long as the watcher's own limit (--timeout, default 2700 s): it waits for the other jobs and lists every failure, so one push fixes them all. It exits 0 only when every check passed."
 fi
 

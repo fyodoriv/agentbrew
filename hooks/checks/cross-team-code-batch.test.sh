@@ -128,6 +128,10 @@ jq -se --arg event PreToolUse -f "${SCRIPT%/*}/../../scripts/assert-warning-cont
 assert_exit_code "Test 1 (2 teams, no prefix) exit" 0 "$LAST_EXIT"
 assert_stderr_contains "Test 1 (2 teams, no prefix) warn fired" "Cross-Team Code Touches Batch" "$LAST_STDERR"
 
+run_hook_cwd "$LAST_TMP" 'gh -R "octo/repo" pr create --title "fix release banner"'
+assert_exit_code "Global repo flag exit" 0 "$LAST_EXIT"
+assert_stderr_contains "Global repo flag warns" "Cross-Team Code Touches Batch" "$LAST_STDERR"
+
 # Test 2: 2-team diff, but title has [BATCH] prefix → bypass (compliant), no warn
 make_tmp
 make_two_team_repo "$LAST_TMP"

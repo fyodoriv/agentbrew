@@ -676,6 +676,7 @@ for v in 1 2 3; do
   panel restart 9 7 9
   echo "v$v-edit" >"$ROOT/work-restart/app.txt"
 done
+goal_status_row restart failed "deliver the export"
 new_goal_row restart "deliver the export"
 expect "an unchanged contract still requires fresh verdicts after a restart" 2 "$(run restart)"
 panel restart 9 9 9
@@ -1385,8 +1386,8 @@ expect "two Codex runs of one judge on one state are a re-roll" 2 "$(run cx10)"
 
 # Issue #1982: the host writes a goal_status row (met or failed) when a native
 # goal ends. Follow-up edits after that row are outside the goal.
-goal_status_row() { # session, met|failed|open
-  jq -cn --arg k "$2" '{type:"attachment",attachment:({type:"goal_status",condition:"ship v2"}
+goal_status_row() { # session, met|failed|open, [condition]
+  jq -cn --arg k "$2" --arg c "${3:-ship v2}" '{type:"attachment",attachment:({type:"goal_status",condition:$c}
     + (if $k == "met" then {met:true,reason:"done"} elif $k == "failed" then {met:false,failed:true,reason:"gave up"}
        else {met:false,sentinel:true} end))}' >>"$ROOT/$1.jsonl"
 }
@@ -1581,6 +1582,22 @@ expect "a met row with no judging round still needs judges" 2 "$(run gnone)"
 goal gnew "Goal result: met (3/3 met)"; new_goal_row gnew "first goal"; panel gnew 9 9 9; goal_status_row gnew met
 new_goal_row gnew "second goal"; printf 'second goal\n' >"$RUN_GOAL_STATE_DIR/gnew.owner.md"
 expect "a met row before the latest /goal does not end the new goal" 2 "$(run gnew)"
+
+local terminal session path
+for terminal in met failed; do
+  session="restart-$terminal"
+  goal "$session" "Goal result: met"
+  new_goal_row "$session" "ship v2"
+  printf 'ship v2\n' >"$RUN_GOAL_STATE_DIR/$session.owner.md"
+  panel "$session" 9 9 9
+  expect "consensus before a $terminal end allows" 0 "$(run "$session")"
+  goal_status_row "$session" "$terminal"
+  new_goal_row "$session" "ship v2"
+  path="$ROOT/work-$session/app.txt"
+  printf 'v3\n' >"$path"
+  edit_row "$session" Edit "$path"
+  expect "restarting the same condition after $terminal needs fresh verdicts" 2 "$(run "$session")"
+done
 }
 
 # Issue #1405: each block names the right next step and the real pass bar.

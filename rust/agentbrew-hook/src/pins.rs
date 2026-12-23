@@ -77,7 +77,7 @@ pub const REVIEWED: &[(&str, u64)] = &[
     ("lib/goal-judge-hosted.sh", 0x5e8593740fdce117),
     ("lib/goal-judge-path.awk", 0x902e6514f2aa4e2e),
     ("lib/goal-judge-prompt.sh", 0x2f683f072dc58597),
-    ("lib/goal-judge-verdicts.jq", 0x77cec19d64673a04),
+    ("lib/goal-judge-verdicts.jq", 0xaa2c08f26aec7064),
     ("lib/goal-overseer-prompt.sh", 0x321d08569556c7c4),
     ("lib/goal-state.sh", 0x46ecc9f274a47914),
     ("lib/local-judge.pl", 0x73133b33a55a20fa),

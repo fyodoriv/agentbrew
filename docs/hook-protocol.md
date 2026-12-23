@@ -603,11 +603,12 @@ agent saves its contract there with Write. `goal-contract-before-edit`
 when it has "Done when", "Metric", and "Pivot", and blocks other file edits
 until it exists. A valid contract file, `/goal clear`, or a marker older
 than one day ends the block.
-Repeating the same goal condition keeps the saved contract and frozen paths.
+Repeating an active goal condition keeps the saved contract and frozen paths.
 Stop also keeps earlier judge verdicts, edits, and round approvals in scope.
-A different condition or a clear command starts a new scope and removes
-the saved contract and frozen paths. Starting a goal leaves other sessions'
-state in place, even when their saved contracts are older than seven days.
+Setting a different condition or clearing the goal removes the saved contract
+and frozen paths. Setting a goal after a clear command or a host end starts a
+new judging scope even when the condition matches. Starting a goal leaves
+other sessions' state in place, even when their contracts are older than seven days.
 
 `goal-judges-before-stop` ignores a native `/goal` unless `run-goal` is
 installed or the session has a `.pending` marker or a contract. Without

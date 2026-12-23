@@ -129,15 +129,22 @@ def goal_args:
   | capture("<command-args>(?<a>[\\s\\S]*?)</command-args>").a | trim
   | select(. != "");
 
-# A clear command closes the scope, even if the next condition is the
-# same. Status queries and exact repeats leave the boundary in place.
+def goal_ended:
+  .type == "attachment" and (.attachment | type) == "object" and .attachment.type == "goal_status"
+  and (.attachment.met == true or .attachment.failed == true);
+
+# A clear command or host end closes the goal. Keep its start so Stop can
+# check the finished goal until another condition is set.
 def goal_scope($all):
-  reduce (range(0; $all | length) as $i | $all[$i] | goal_args | {i: $i, args: .}) as $goal
-    ({condition: "", starts: []};
-     if ($goal.args | ascii_downcase | IN("clear", "stop", "off", "reset", "none", "cancel")) then
-       .condition = "" | .starts += [$goal.i]
-     elif .condition != $goal.args then
-       .condition = $goal.args | .starts += [$goal.i]
+  reduce (range(0; $all | length) as $i | $all[$i]
+          | if goal_ended then {end: $i} else {start: $i, args: goal_args} end) as $event
+    ({condition: "", starts: [], end: null};
+     if $event.end != null then
+       .end = $event.end
+     elif ($event.args | ascii_downcase | IN("clear", "stop", "off", "reset", "none", "cancel")) then
+       .condition = ""
+     elif .end != null or .condition != $event.args then
+       .condition = $event.args | .starts += [$event.start] | .end = null
      else . end);
 
 (if $mode == "g" then
@@ -157,10 +164,7 @@ elif $mode == "g" then
   # The host ends a native goal with a goal_status row whose met or failed is
   # true. The last such row after the latest goal start ends the goal; the
   # state of the last judge prompt before it is the goal's final judged state.
-  ([ range(0; $all | length) as $i | $all[$i]
-     | select(.type == "attachment" and (.attachment | type) == "object" and .attachment.type == "goal_status"
-              and (.attachment.met == true or .attachment.failed == true))
-     | select($i > ($goal_starts | last // -1)) | $i ] | last) as $end
+  $scope.end as $end
   | (if $end == null then "" else
       [ $all[$start:$end][] | select(.type == "assistant") | .message.content[]? | select(.type? == "tool_use")
         | if .name == "Agent" or .name == "Task" then (.input.prompt | strings) else codex_body end

@@ -215,7 +215,8 @@ cmd_apply() {
 cmd_check() {
   key_ok || return 1
   local defs n q resp rows name run fail=0 want_g want_s
-  run="${1:-r$(cat "${REVAMP_LAST_SYNC:-$HOME/.local/state/revamp/metrics-last-sync}" 2>/dev/null)}"
+  local last_sync="${REVAMP_LAST_SYNC:-${REVAMP_HOME:-$HOME}/.local/state/revamp/metrics-last-sync}"
+  run="${1:-r$(cat "$last_sync" 2>/dev/null)}"
   [[ "$run" =~ ^r[0-9]+$ ]] || { echo "posthog-dashboard.sh: no run to check (send with metrics.sh first, or pass --run rNNN)" >&2; return 4; }
   defs="$(cmd_tiles)"
   n="$(jq '.tiles | length' <<<"$defs")"
@@ -241,7 +242,7 @@ cmd_check() {
     if [ -n "$diff" ]; then printf 'saved dashboard: %s\n' "$diff" | head -5; fail=$((fail + 1)); else echo "saved dashboard $dash_id: all $(jq length <<<"$saved") tiles match"; fi
   fi
   # The run itself: PostHog must hold exactly what metrics.sh sent in that run, from a clean revision.
-  local sent="${REVAMP_LAST_SENT:-$HOME/.local/state/revamp/metrics-last-sent.jsonl}" local_rows ph_rows rev miss
+  local sent="${REVAMP_LAST_SENT:-$(dirname "$last_sync")/metrics-last-sent.jsonl}" local_rows ph_rows rev miss
   local_rows="$(jq -c --arg r "$run" 'select(.properties.run_id == $r) | .properties
     | if has("name") then [.name, (if .readable then (.value | tostring) else "unreadable" end)] else [.story, .status] end' "$sent" 2>/dev/null | sort)"
   if [ -z "$local_rows" ]; then echo "run $run: no local record of this send in $sent"; fail=$((fail + 1))

@@ -41,7 +41,13 @@ describe("deployHookScripts pruning", () => {
     deployHookScripts({ repoRoot, deployDir, entries: [entry("keep-me"), entry("drop-me")], skipSyntaxCheck: true });
     expect(existsSync(join(deployDir, "drop-me.sh"))).toBe(true);
 
-    const result = deployHookScripts({ repoRoot, deployDir, entries: [entry("keep-me")], skipSyntaxCheck: true });
+    const result = deployHookScripts({
+      repoRoot,
+      deployDir,
+      entries: [entry("keep-me")],
+      skipSyntaxCheck: true,
+      referenceTexts: [],
+    });
 
     expect(existsSync(join(deployDir, "keep-me.sh"))).toBe(true);
     expect(existsSync(join(deployDir, "drop-me.sh"))).toBe(false);
@@ -53,7 +59,13 @@ describe("deployHookScripts pruning", () => {
     writeFileSync(join(deployDir, "pr-body-explains-why.sh"), "#!/bin/bash\n");
     writeFileSync(join(deployDir, "comment-proportionality-verifier.sh"), "#!/bin/bash\n");
 
-    deployHookScripts({ repoRoot, deployDir, entries: [entry("keep-me")], skipSyntaxCheck: true });
+    deployHookScripts({
+      repoRoot,
+      deployDir,
+      entries: [entry("keep-me")],
+      skipSyntaxCheck: true,
+      referenceTexts: [],
+    });
 
     expect(existsSync(join(deployDir, "pr-body-explains-why.sh"))).toBe(false);
     expect(existsSync(join(deployDir, "comment-proportionality-verifier.sh"))).toBe(false);
@@ -83,7 +95,6 @@ describe("deployHookScripts pruning", () => {
     });
 
     expect(result.orphans).toEqual(["old-overlay-hook.sh"]);
-    expect(result.orphansRemoved).toBe(false);
     expect(existsSync(join(deployDir, "old-overlay-hook.sh"))).toBe(true);
   });
 
@@ -113,11 +124,10 @@ describe("deployHookScripts pruning", () => {
       entries: [entry("keep-me")],
       skipSyntaxCheck: true,
       referenceTexts: [settings],
-      removeOrphans: true,
+      prune: true,
     });
 
     expect(result.orphans).toEqual(["old-overlay-hook.sh"]);
-    expect(result.orphansRemoved).toBe(false);
     expect(existsSync(join(deployDir, "old-overlay-hook.sh"))).toBe(true);
     expect(existsSync(join(deployDir, "claude-code-audit-logger.sh"))).toBe(true);
     expect(existsSync(join(deployDir, "keep-me.sh"))).toBe(true);

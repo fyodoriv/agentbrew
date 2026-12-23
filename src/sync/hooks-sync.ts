@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { sync as writeFileSync } from "write-file-atomic";
 import { keepsClaudePermissions } from "../core/claude-permissions.js";
@@ -8,7 +8,6 @@ import { ConfigError, errorMessage } from "../core/errors.js";
 import { readJsonFileStrict, throwConfigErrors } from "../core/json-strict-read.js";
 import { existingText, jsonTextFor } from "../core/json-text-edit.js";
 import type { Logger } from "../core/logger.js";
-import { logSkipped } from "../core/logger.js";
 import { findAgentbrewRepoRoot } from "../core/repo-root.js";
 import { defaultDeployDir, deployHookScripts } from "../hooks/deploy.js";
 import { dispatcherEnabled, withDispatcher } from "../hooks/dispatch.js";
@@ -508,7 +507,7 @@ function getHooksTargets(agents: AgentConfig[]): HooksTarget[] {
   }));
 }
 
-function resolveHooksFilePath(target: HooksTarget): string {
+function resolveHooksFilePath(target: Pick<HooksTarget, "scope" | "hooksFile">): string {
   if (target.scope === "project" && !isAbsolute(target.hooksFile) && !target.hooksFile.startsWith("~")) {
     return join(process.cwd(), target.hooksFile);
   }
@@ -821,7 +820,7 @@ export async function syncHooks(options?: SyncOptions, ctx?: Partial<Context>): 
     verbose,
     log,
     prune,
-    referenceTexts: hookReferenceTexts(state, targets),
+    referenceTexts: dryRun ? undefined : hookReferenceTexts(state, log),
   });
   const hooks = mergeHooks(state, manifestHooks);
 
@@ -853,29 +852,76 @@ export async function syncHooks(options?: SyncOptions, ctx?: Partial<Context>): 
   }
 }
 
-/** Texts that may name a deployed hook script: every agent hook config file
- *  that exists, plus the state hook commands. */
-function hookReferenceTexts(state: AgentBrewState, targets: HooksTarget[]): string[] {
-  const texts = (state.hooks ?? []).map((hook) => hook.command ?? "").filter((command) => command !== "");
-  for (const target of targets) {
-    const filePath = resolveHooksFilePath(target);
-    try {
-      if (existsSync(filePath)) texts.push(readFileSync(filePath, "utf-8"));
-    } catch (e) {
-      logSkipped("sync/hooks-sync/hookReferenceTexts", e);
-    }
-  }
-  return texts;
+/** Missing optional settings are normal. A dangling link or failed read blocks pruning. */
+function missingSettingsPath(filePath: string, error: unknown): boolean {
+  return (
+    (error as NodeJS.ErrnoException).code === "ENOENT" && lstatSync(filePath, { throwIfNoEntry: false }) === undefined
+  );
 }
 
-function logOrphanScripts(orphans: string[], removed: boolean, deployDir: string, log: Logger): void {
-  if (orphans.length === 0) return;
-  if (removed) {
-    log.log(`Removed ${orphans.length} orphan hook script(s) from ${deployDir}: ${orphans.join(", ")}`);
-    return;
+function claudeManagedSettingsDir(): string | undefined {
+  switch (process.platform) {
+    case "darwin":
+      return "/Library/Application Support/ClaudeCode";
+    case "linux":
+      return "/etc/claude-code";
+    case "win32":
+      return join(process.env.ProgramFiles ?? "C:\\Program Files", "ClaudeCode");
+    default:
+      return undefined;
   }
+}
+
+/** Take a complete reference snapshot before changing settings or deleting scripts. */
+function hookReferenceTexts(state: AgentBrewState, log: Logger): string[] | undefined {
+  const texts = (state.hooks ?? []).map((hook) => hook.command ?? "");
+  const paths = new Set([expandHome("~/.claude/settings.json")]);
+  const projectPaths = [".claude/settings.json", ".claude/settings.local.json", ".codex/hooks.json"];
+  for (const agent of AGENT_DEFINITIONS) {
+    if (!agent.hooksFile) continue;
+    if (agent.hooksScope === "project" && !isAbsolute(agent.hooksFile) && !agent.hooksFile.startsWith("~")) {
+      projectPaths.push(agent.hooksFile);
+    } else {
+      paths.add(resolveHooksFilePath({ hooksFile: agent.hooksFile, scope: agent.hooksScope ?? "user" }));
+    }
+  }
+  for (let cwd = process.cwd(); ; cwd = dirname(cwd)) {
+    for (const relative of projectPaths) paths.add(join(cwd, relative));
+    if (dirname(cwd) === cwd) break;
+  }
+
+  const managedDir = claudeManagedSettingsDir();
+  try {
+    if (managedDir) {
+      paths.add(join(managedDir, "managed-settings.json"));
+      const dropIns = join(managedDir, "managed-settings.d");
+      try {
+        for (const name of readdirSync(dropIns)) {
+          if (name.endsWith(".json")) paths.add(join(dropIns, name));
+        }
+      } catch (error) {
+        if (!missingSettingsPath(dropIns, error)) throw error;
+      }
+    }
+    for (const filePath of paths) {
+      try {
+        const text = readFileSync(filePath, "utf-8");
+        if (text.trim() !== "") texts.push(JSON.stringify(JSON.parse(text)));
+      } catch (error) {
+        if (!missingSettingsPath(filePath, error)) throw error;
+      }
+    }
+    return texts;
+  } catch {
+    log.warn("Hook script pruning skipped because a settings file could not be read.");
+    return undefined;
+  }
+}
+
+function logOrphanScripts(orphans: string[], deployDir: string, log: Logger): void {
+  if (orphans.length === 0) return;
   log.warn(
-    `${orphans.length} hook script(s) in ${deployDir} are not agentbrew-deployed and no agent config uses them: ${orphans.join(", ")}. A plain \`agentbrew sync\` (without --no-prune) removes them.`,
+    `${orphans.length} hook script(s) in ${deployDir} are untracked and no known settings file names them: ${orphans.join(", ")}. They were kept.`,
   );
 }
 
@@ -884,7 +930,7 @@ interface DeployManifestHooksOptions {
   verbose: boolean;
   log: Logger;
   prune: boolean;
-  referenceTexts: string[];
+  referenceTexts: string[] | undefined;
 }
 
 async function loadAndDeployManifestHooks(
@@ -904,9 +950,9 @@ async function loadAndDeployManifestHooks(
       entries: resolved.hooks,
       log,
       referenceTexts: opts.referenceTexts,
-      removeOrphans: opts.prune,
+      prune: opts.prune,
     });
-    logOrphanScripts(deployResult.orphans, deployResult.orphansRemoved, deployDir, log);
+    logOrphanScripts(deployResult.orphans, deployDir, log);
     if (verbose && deployResult.deployed > 0) {
       log.log(`Deployed ${deployResult.deployed} hook script(s) to ${deployDir}`);
     }

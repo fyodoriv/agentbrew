@@ -10,6 +10,7 @@ vi.mock("node:fs", () => ({
   lstatSync: vi.fn(() => undefined),
   mkdirSync: vi.fn(),
   readFileSync: vi.fn(),
+  readdirSync: vi.fn(() => []),
 }));
 
 vi.mock("write-file-atomic", () => ({
@@ -47,7 +48,6 @@ vi.mock("../hooks/deploy.js", () => ({
     errors: [],
     pruned: [],
     orphans: [],
-    orphansRemoved: false,
   })),
 }));
 
@@ -591,6 +591,26 @@ describe("applyClaudeCodePermissionDefaults", () => {
 // ── Sync engine ─────────────────────────────────────────────────────────────
 
 describe("syncHooks", () => {
+  it.each([true, false])("scans undetected and project settings before pruning (readable: %s)", async (readable) => {
+    mockLoadState.mockReturnValue({
+      agents: [{ name: "codex", detected: false }],
+      hooks: [],
+    } as never);
+    const undetected = JSON.stringify({ hooks: { command: "bash /deploy/undetected.sh" } });
+    const local = JSON.stringify({ hooks: { command: "bash /deploy/project-local.sh" } });
+    const projectLocal = `${process.cwd()}/.claude/settings.local.json`;
+    mockReadFileSync.mockImplementation((path) => {
+      if (path === "/home/test/.codex/hooks.json") return undetected;
+      if (path === projectLocal && readable) return local;
+      throw Object.assign(new Error("fixture settings read"), { code: path === projectLocal ? "EACCES" : "ENOENT" });
+    });
+
+    await syncHooks();
+    const options = mockDeployHookScripts.mock.calls[0]?.[0];
+    expect(options?.referenceTexts).toEqual(readable ? expect.arrayContaining([undetected, local]) : undefined);
+    mockReadFileSync.mockReset();
+  });
+
   it("merges Codex hooks without dropping the existing endpoint hook or metadata", async () => {
     mockLoadState.mockReturnValue({
       agents: [{ name: "codex", detected: true }],

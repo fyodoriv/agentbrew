@@ -203,6 +203,8 @@ printf 'J\tcall\tja\t%s\t%s\n' "$paths_token" "$encoded_report" |
   GOAL_STATE_TOKEN="$paths_token" RUN_GOAL_JUDGE_DIR="$paths_root" bash "$OV" "$paths_root/frozen.contract.md" - \
     >"$paths_root/overseer.out"
 
+has "the judge prompt explains where to run GitHub readbacks" "$paths_root/judge.out" 'Run GitHub CLI (gh) readbacks outside the Bash sandbox'
+
 for prompt_file in "$paths_root/judge.out" "$paths_root/overseer.out"; do
   has "the prompt keeps the frozen path" "$prompt_file" "- $paths_root/original"
   if [ "$(grep -cF "$paths_root/edited" "$prompt_file")" = 1 ] && grep -qxF -- "- $paths_root/edited" "$prompt_file" &&

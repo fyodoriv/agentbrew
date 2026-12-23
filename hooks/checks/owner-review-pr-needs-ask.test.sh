@@ -277,6 +277,8 @@ flag_create long-repo '--repo o/r' 'Needs owner review (privacy).' 2
 flag_create repo-equals '--repo=o/r' 'Needs owner review (privacy).' 2
 flag_create other-flag '--hostname=github.com --repo=o/r' 'Needs owner review (privacy).' 2
 flag_create short-attached '-Ro/r' 'Needs owner review (privacy).' 2
+flag_create quoted-rule '-R o/r' "The rule asks for the owner's review or approval before merge." 0
+flag_create marker-line '-R o/r' $'## Summary\nRoutine update.\n\n**Needs owner review**: privacy.' 2
 flag_create unmarked '--repo=o/r' 'Routine fix.' 0
 flag_create negated '-R o/r' "This does not need the owner's review." 0
 

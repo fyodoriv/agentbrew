@@ -13,6 +13,7 @@ set -uo pipefail
 
 unset SKILL_NAMES_JARGON_TERMS HOOK_BYPASS_SKILL_NAMES_USER_FACING_VERBS
 unset SKILL_NAMES_ORG_REPO_REGEX SKILL_NAMES_ENFORCE_IN_ORG_REPOS
+export HOOK_DECISIONS_LOG="${HOOK_DECISIONS_LOG:-/dev/null}" HOOK_REPORT_ONLY_FILE=/dev/null
 
 SCRIPT="$(dirname "$(readlink -f "$0" 2>/dev/null || realpath "$0")")/skill-names-user-facing-verbs.sh"
 PASS=0
@@ -105,6 +106,25 @@ assert_exit_code "Test 10 (no org regex, jargon blocked)" 2 "$TEST10_EXIT"
 TEST11_EXIT=$(SKILL_NAMES_ORG_REPO_REGEX='/acme-app([/-][^/]*)?/' SKILL_NAMES_ENFORCE_IN_ORG_REPOS=1 bash -c "echo '$TEST9_INPUT' | bash '$SCRIPT' 2>/dev/null; echo \$?")
 TEST11_EXIT=$(echo "$TEST11_EXIT" | tail -1)
 assert_exit_code "Test 11 (enforce override re-enables in org repos)" 2 "$TEST11_EXIT"
+
+# A name with more than 64 KB of matches still gets the normal block verdict.
+large_skill=$(mktemp) || exit 1
+trap 'rm -f "$large_skill"' EXIT
+awk 'BEGIN {
+  printf "name: domain-jargon "
+  for (i = 0; i < 6500; i++) printf "workspace-bridge "
+  print ""
+}' >"$large_skill"
+large_input=$(jq -nc --rawfile content "$large_skill" \
+  '{hook_event_name:"PreToolUse",tool_name:"Write",tool_input:{file_path:"/fixture/skills/large/SKILL.md",content:$content}}') || exit 1
+for attempt in 1 2 3; do
+  bash "$SCRIPT" <<<"$large_input" >/dev/null 2>"$large_skill"
+  assert_exit_code "large skill name ($attempt)" 2 "$?"
+  if ! grep -Fq "contains internal jargon 'domain-jargon'" "$large_skill"; then
+    FAIL=$((FAIL + 1))
+    FAIL_DETAILS+=("large skill name ($attempt): missing first jargon match")
+  fi
+done
 
 # Report
 echo ""

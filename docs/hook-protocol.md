@@ -485,7 +485,8 @@ sets the `name:` field in `SKILL.md` to a name containing the whole term
 `workspace-bridge` or `domain-jargon`. For example, `workspace-bridge-mod`
 is blocked and `configure-workspace` is allowed. Set
 `SKILL_NAMES_JARGON_TERMS` to add terms separated by `|`. The defaults
-still apply.
+still apply. The block message names the first matching term, even when the
+name repeats flagged terms enough to fill a shell pipe.
 
 ## Skill-scoped limits
 

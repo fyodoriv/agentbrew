@@ -260,7 +260,9 @@ describe("hosted workflows", () => {
     expect(JSON.stringify(binaries)).not.toContain("secrets.");
   });
 
-  it("the macOS rerun watcher reruns a capacity-cancelled macOS job once, and nothing else", () => {
+  it("the macOS rerun watcher reruns a capacity-cancelled macOS job once, and nothing else", async () => {
+    // @ts-expect-error -- plain ESM script without type declarations
+    const { MACOS_RERUN_CHECK } = await import("../../scripts/release-on-need.mjs");
     const text = workflows.find((w) => w.name === RERUN_WATCHER)?.text ?? "";
     const code = codeLines(text).join("\n");
     type Workflow = {
@@ -295,6 +297,9 @@ describe("hosted workflows", () => {
     expect(job["runs-on"]).toBe("ubuntu-latest");
     expect(job["timeout-minutes"]).toBeDefined();
     expect(job.if).toContain("github.event.workflow_run.conclusion");
+    // The release gate skips exactly this check name; renaming the job
+    // without the constant breaks the pin below.
+    expect(job.name).toBe(MACOS_RERUN_CHECK);
     // It never builds the watched run's commit: no head SHA anywhere, and the
     // checkout takes the default-branch ref for the script alone.
     expect(code).not.toContain("workflow_run.head_sha");

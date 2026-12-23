@@ -8,10 +8,12 @@ name: macOS rerun
 #
 # This workflow watches the only two workflows that run a macOS job, pinned
 # with the reason in src/docs/ci-workflows.test.ts. It reruns each cancelled
-# with-0-steps macOS job once, by itself. Exactly once: a run already at
-# attempt 2 or later never qualifies, so a job cancelled again is never
-# retried a second time (the #1576 pivot), and a job with a failed step is
-# never rerun at all.
+# with-0-steps macOS job once, by itself, and only when the job's check-run
+# annotation says no runner acquired it — a deliberate cancel carries no such
+# annotation, so work someone stopped is never restarted. Exactly once: a run
+# already at attempt 2 or later never qualifies, so a job cancelled again is
+# never retried a second time (the #1576 pivot), and a job with a failed step
+# is never rerun at all.
 #
 # Safety: no secrets, no pull_request path. The token holds actions: write
 # and the only write is the rerun call on a completed run of the two pinned

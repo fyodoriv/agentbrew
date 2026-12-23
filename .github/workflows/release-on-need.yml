@@ -13,7 +13,11 @@ name: Release on need
 #   Without it each step prints a notice and the release still succeeds.
 #
 # Jobs after `release` are named "Release on need: ...". The safe gate skips
-# checks with that name, so a failed job here never blocks its own repair.
+# checks with that name, so a failed job here never blocks its own repair. It
+# also skips the macOS rerun watcher check ("Rerun a capacity-cancelled macOS
+# job once", pinned in scripts/release-on-need.mjs): that check lands on
+# main's head only when a watched run ends non-success, and nothing restarts
+# it, so it must never hold back a release.
 on:
   workflow_run:
     # Each push to main starts these; whichever finishes last releases.

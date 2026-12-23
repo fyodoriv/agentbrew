@@ -129,11 +129,11 @@ def shell_commands(source, shell, depth=0):
 
 def task_body_file(value, cwd):
     if not value or value == "-" or any(char in value for char in "$`*?[]"):
-        return ""
+        return None
     path = Path(value)
     if not path.is_absolute():
         if cwd is None:
-            return ""
+            return None
         path = cwd / path
     try:
         if path.is_file():
@@ -141,7 +141,7 @@ def task_body_file(value, cwd):
                 return stream.read(262_144)
     except (OSError, ValueError):
         pass
-    return ""
+    return None
 
 
 def has_task_field(body, field):
@@ -178,7 +178,13 @@ def missing_task_issue_fields(source, cwd):
             continue
         if body_file:
             body = task_body_file(body_file, cwd)
+        # A heredoc can supply the body only when the command runs. Inspect
+        # the submitted text without executing any shell expansion.
+        if body is None:
+            body = source
         missing = [field for field in TASK_FIELDS if not has_task_field(body, field)]
+        if missing and not body_file and any(char in body for char in "$`"):
+            missing = [field for field in TASK_FIELDS if not has_task_field(source, field)]
         if missing:
             return missing
     return []

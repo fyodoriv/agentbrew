@@ -79,6 +79,13 @@ run_case "Missing body with the new alias" Bash "$issues" 'gh issue new --label 
 run_case "Expanded body needs an inspectable file" Bash "$issues" 'gh issue create -l tasks.md --body "$(cat body.md)"' 2 \
   'Pass --body-file with the absolute path of an existing file containing Hypothesis, Measurement, Success, Pivot and Anchor.'
 run_case "Missing body file" Bash "$issues" 'gh issue create --label tasks.md -F missing.md' 2 'Pass --body-file with the absolute path of an existing file'
+file_heredoc="cat > '$issues/new-body.md' <<'EOF'"$'\n'"$complete"$'\nEOF\n'"gh issue create -l tasks.md -F '$issues/new-body.md'"
+run_case "Complete task from a file written by heredoc" Bash "$issues" "$file_heredoc" 0
+inline_heredoc='gh issue create -l tasks.md --body "$(cat <<'"'EOF'"$'\n'"$complete"$'\nEOF\n'')"'
+run_case "Complete inline task from a heredoc expansion" Bash "$issues" "$inline_heredoc" 0
+stdin_heredoc="gh issue create -l tasks.md --body-file - <<'EOF'"$'\n'
+run_case "Complete task from heredoc stdin" Bash "$issues" "$stdin_heredoc$complete"$'\nEOF' 0
+run_case "Heredoc stdin missing Anchor" Bash "$issues" "$stdin_heredoc${complete%$'\n'*}"$'\nEOF' 2 'Anchor'
 run_case "Second task is incomplete" Bash "$issues" "gh issue create --label tasks.md --body '$complete' && gh issue create --label tasks.md" 2 'Hypothesis'
 
 for field in "${fields[@]}"; do

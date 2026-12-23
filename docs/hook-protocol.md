@@ -1021,7 +1021,8 @@ Agentfile `task_backend:`, `.agents/tasks.config.yaml` or `.tasksmd.json`.
 
 In Claude Code and Codex it also checks `gh issue create` when `--label` or
 `-l` includes `tasks.md`. It reads literal `--body` values and existing
-`--body-file` paths. After changing directories in a command, use an absolute
+`--body-file` paths. When a heredoc or expansion supplies the body, it checks
+the text of the command. After changing directories in a command, use an absolute
 body file path. If a field is missing or blank, the hook asks for `--body-file`
 with the absolute path of an existing file that contains all five fields.
 Other issue labels pass. Bypass once with

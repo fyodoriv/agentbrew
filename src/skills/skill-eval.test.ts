@@ -277,6 +277,24 @@ describe("the command", () => {
     expect(JSON.parse(readFileSync(out, "utf-8")).summary).toBeNull();
   });
 
+  it("stops before any model call on a case id that is not an integer", () => {
+    const unsafe = skillFolder("unsafe-id", [{ id: "file:///x.js", prompt: "a", expectations: ["x"] }]);
+    const fake = fakeClaude("unsafe-id-claude");
+    vi.stubEnv("SKILL_EVAL_CLAUDE", fake.bin);
+    const promptfoo = vi.fn(() => []);
+    try {
+      expect(() => main(["--skill-dir", unsafe], { promptfoo })).toThrow(/integer/);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(promptfoo).not.toHaveBeenCalled();
+    expect(() => fake.calls()).toThrow(/ENOENT/);
+  });
+
+  it.each(["abc", "0", "-1", "1.5", ""])("refuses --repeat %j", (value) => {
+    expect(() => main(["--skill-dir", dir, "--repeat", value])).toThrow(/whole number/);
+  });
+
   it("fails when promptfoo writes no result file or exits wrong", () => {
     expect(() => runPromptfoo({}, { repeat: 1, dir: scratch, bin: "true" })).toThrow(/wrote no results/);
     expect(() => runPromptfoo({}, { repeat: 1, dir: scratch, bin: "false" })).toThrow(/exit 1/);

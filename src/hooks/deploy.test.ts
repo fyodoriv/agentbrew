@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -57,6 +57,23 @@ describe("deployHookScripts pruning", () => {
 
     expect(existsSync(join(deployDir, "pr-body-explains-why.sh"))).toBe(false);
     expect(existsSync(join(deployDir, "comment-proportionality-verifier.sh"))).toBe(false);
+  });
+
+  it("keeps unchanged scripts and replaces changed scripts with a new inode", () => {
+    const source = join(repoRoot, "hooks", "checks", "keep-me.sh");
+    const target = join(deployDir, "keep-me.sh");
+    const options = { repoRoot, deployDir, entries: [entry("keep-me")], skipSyntaxCheck: true };
+    deployHookScripts(options);
+    utimesSync(target, 946684800, 946684800);
+    const before = statSync(target);
+
+    expect(deployHookScripts(options).deployed).toBe(0);
+    expect(statSync(target).mtimeMs).toBe(before.mtimeMs);
+    expect(statSync(target).ino).toBe(before.ino);
+
+    writeFileSync(source, "#!/bin/bash\nexit 1\n");
+    expect(deployHookScripts(options).deployed).toBe(1);
+    expect(statSync(target).ino).not.toBe(before.ino);
   });
 
   it("keeps scripts that agentbrew did not deploy", () => {

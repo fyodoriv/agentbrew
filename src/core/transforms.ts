@@ -2,22 +2,31 @@
 import yaml from "js-yaml";
 import type { CommandTransform } from "../types.js";
 
-function stripFrontmatter(content: string): string {
-  const match = content.match(/^---\n[\s\S]*?\n---\n/);
-  if (!match) return content;
-  return content.slice(match[0].length);
+function splitCommandFrontmatter(content: string): { yamlSource?: string; body: string } {
+  const match = content.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
+  return match ? { yamlSource: match[1], body: content.slice(match[0].length) } : { body: content };
 }
 
-function extractFrontmatterField(content: string, field: string): string | undefined {
-  const match = content.match(/^---\n([\s\S]*?)\n---\n/);
-  if (!match) return undefined;
-  const fieldMatch = match[1].match(new RegExp(`^${field}:\\s*(.+)$`, "m"));
-  return fieldMatch?.[1]?.trim();
+function loadCommandFields(source: string): Record<string, unknown> | undefined {
+  return yaml.load(source) as Record<string, unknown> | undefined;
+}
+
+function geminiDescription(source: string | undefined): string {
+  if (source === undefined) return "";
+  try {
+    const value = loadCommandFields(source)?.description;
+    if (typeof value === "string") return value;
+  } catch (error) {
+    if (!(error instanceof yaml.YAMLException)) throw error;
+  }
+  // Gemini has accepted descriptions from command files with invalid YAML.
+  return (source.match(/^description:[ \t]*(.*)$/m)?.[1]?.trim() ?? "").replace(/^(["'])(.*)\1$/, "$2");
 }
 
 function toGeminiFormat(content: string): string {
-  const description = extractFrontmatterField(content, "description") ?? "";
-  let body = stripFrontmatter(content).trim();
+  const command = splitCommandFrontmatter(content);
+  const description = geminiDescription(command.yamlSource);
+  let body = command.body.replace(/\r\n/g, "\n").trim();
 
   // Strip markdown headings (Gemini prompt is plain text inside TOML)
   body = body.replace(/^#{1,6}\s+/gm, "");
@@ -37,20 +46,18 @@ function toGeminiFormat(content: string): string {
   // round-trip test in transforms.test.ts (gemini-cli-commandtransform-test).
   const escapeBodyForToml = (s: string): string => s.replace(/\\/g, "\\\\").replace(/"""/g, '\\"\\"\\"');
 
-  const escapedDesc = description.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
   const escapedBody = escapeBodyForToml(body.trim());
-  return `description = "${escapedDesc}"\n\nprompt = """\n${escapedBody}\n"""\n`;
+  return `description = ${JSON.stringify(description)}\n\nprompt = """\n${escapedBody}\n"""\n`;
 }
 
 function toCodexFormat(content: string): string {
-  const match = content.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
-  if (!match) return content;
-  const fields = yaml.load(match[1]) as Record<string, unknown> | undefined;
+  const { yamlSource, body } = splitCommandFrontmatter(content);
+  if (yamlSource === undefined) return content;
+  const fields = loadCommandFields(yamlSource);
   const metadata: Record<string, string> = {};
   for (const key of ["description", "argument-hint"]) {
     if (typeof fields?.[key] === "string") metadata[key] = fields[key];
   }
-  const body = content.slice(match[0].length);
   return Object.keys(metadata).length > 0 ? `---\n${yaml.dump(metadata)}---\n${body}` : body;
 }
 

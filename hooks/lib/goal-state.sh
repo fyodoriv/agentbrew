@@ -276,7 +276,7 @@ while (my $f = <STDIN>) { chomp $f;
   my $is_retro = $retro ne "" && $f =~ /\.retro\.md\z/ && (Cwd::abs_path($f) // "") eq $retro;
   my $o = $is_retro ? undef : $old{$f}; my ($sum, $body);
   if ($k ne "" && $o && $o->[0] eq $k) { ($sum, $body) = @$o[1,2]; }
-  else { open(my $h, "<:raw", $f) or next;
+  else { open(my $h, "<:raw", $f) or die "goal-state: cannot open judged file: $f: $!\n";
     my $c = do { local $/; <$h> }; close $h;
     $c =~ s/\r\n?/\n/g;
     $c = join "", grep { my $n = lc; $n =~ tr/*_`//d; $n =~ s/^[\s#>0-9.)-]*//; $n !~ /^goal result(?:[^a-z]|$)/ }
@@ -319,11 +319,14 @@ HASHES="$(
     if [ -d "$p" ] && git -C "$p" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
       # Tracked, untracked, and ignored files (an ignored folder counts by
       # name only: node_modules is too big to hash on every Stop).
-      (cd "$p" && { git ls-files -z -co --exclude-standard -- .
+      (cd "$p" && { git ls-files -z -co --exclude-standard -- . &&
         git ls-files -z -oi --exclude-standard --directory -- .; } 2>/dev/null | LC_ALL=C sort -zu | perl -e "$WS_HASH" "$(cache_for "$p")" "$RACY" "$RETRO_FILE")
     else
       find "$p" -type f -not -path '*/.git/*' -print0 2>/dev/null | LC_ALL=C sort -z | perl -e "$WS_HASH" "$(cache_for "$p")" "$RACY" "$RETRO_FILE"
-    fi
+    fi || {
+      printf 'goal-state: cannot read judged path: %s\n' "$p" >&2
+      exit 2
+    }
   done <<<"$PATHS"
 )" || exit 2
 CODE="$(printf '%s\n' "$HASHES" | cut -d' ' -f2 | sha16)" || exit 2

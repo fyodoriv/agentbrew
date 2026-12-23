@@ -251,6 +251,11 @@ merge on github.com. Put the PR number first and use
 Supply the full head commit with
 `--match-head-commit`. The check reads GitHub once and stops the merge
 when the head changed, the PR is unready, or the checks are incomplete.
+The PR hooks recognize a repository flag before `pr` as well as after the
+action. Merge preflight still requires an explicit `github.com` target and
+the expected head SHA. CI polling with `pr checks --watch` remains blocked
+when a repository flag precedes `pr`.
+
 Add `pr-merge-preflight` to `enabled:` in the hooks overlay to include
 it at the next sync. GitHub still enforces the repository's branch rules.
 
@@ -592,7 +597,9 @@ contract, each judge's rubric (its file up to `## Calibration`), and the
 LF line endings and trailing spaces and end-of-file blank lines cut), so any
 other edit by any tool, a space inside a line included, makes the verdicts
 stale, while a trailing-space edit or a commit keeps the state (judging it
-again is a re-roll).
+again is a re-roll). If a judged path cannot be listed or a judged file
+cannot be opened, Stop blocks and names the path or file. The state check
+produces no token.
 
 When a live goal uses Bash, Stop checks Git for changes outside the judged
 paths. The `/goal` hook saves the starting checkout's HEAD and existing
@@ -1296,7 +1303,10 @@ service or file permission error stays unresolved. Without a
 known user turn, the hook allows the stop. It shows validated tool names
 and prompts the agent to
 verify uncertain outcomes before repeating an authorized, safe action.
-The reminder runs once. `stop_hook_active` allows the next stop.
+The reminder runs once for each failed call. `stop_hook_active` allows the
+next stop, and later stops skip the calls already reported. A good result can
+exit non-zero (`grep -c` with no match), and no retry of it can succeed. The
+reported call IDs stay in `${XDG_STATE_HOME:-~/.local/state}/agentbrew/`.
 Use `HOOK_BYPASS_RETRY_FAILED_BEFORE_STOP=1` to bypass this reminder.
 
 ## Ask the owner about owner-review PRs

@@ -25,7 +25,7 @@ import type { Context } from "../core/context.js";
 import { createContext } from "../core/context.js";
 import { errorMessage } from "../core/errors.js";
 import type { Logger } from "../core/logger.js";
-import { logSkipped } from "../core/logger.js";
+import { createLogger, logSkipped } from "../core/logger.js";
 import { findAgentbrewRepoRoot } from "../core/repo-root.js";
 import { loadManifest, type Manifest, saveManifest } from "../manifest.js";
 import { BACKUPS_DIR, INSTALLED_SKILLS_DIR } from "../paths.js";
@@ -36,6 +36,7 @@ import { AGENT_DEFINITIONS, DEFAULT_SUPPORTED_SKILL_FEATURES, VENDOR_NEUTRAL_SKI
 import { dormantCatalogOwnerPaths } from "../update-owner-preservation.js";
 import { expandHome } from "../utils.js";
 import { protectedLocalSkillPaths, reconcileLocalSkillLinks } from "./local-skill-links.js";
+import { type NameClash, warnNameClashes } from "./name-clashes.js";
 import { getOrcaCodexHomes } from "./orca-codex-homes.js";
 
 interface SkillSource {
@@ -319,6 +320,26 @@ function symlinkTargetPath(entryPath: string, directory: string): string {
   return resolve(realDirectory, linkTarget);
 }
 
+function retireDanglingDeclaredSkillLink(
+  dest: string,
+  roots: readonly string[],
+  unavailable: (path: string) => boolean,
+  dryRun: boolean,
+): boolean {
+  if (roots.length === 0) return false;
+  try {
+    if (statSync(dest, { throwIfNoEntry: false })) return false;
+    const target = symlinkTargetPath(dest, dirname(dest));
+    if (basename(dest) !== basename(target)) return false;
+    if (!roots.some((root) => isWithinPath(target, root)) || unavailable(target)) return false;
+    if (!dryRun) unlinkSync(dest);
+    return true;
+  } catch (error) {
+    logSkipped("sync/skills-sync/retireDanglingDeclaredSkillLink", error);
+    return false;
+  }
+}
+
 /** Carve-out: shared (per-entry user-data preserver; isolating this keeps
  *  {@link cleanSymlinks} under biome's cognitive-complexity limit).
  *  Removes broken/agentbrew-managed symlinks and `.agentbrew-filtered`-marked
@@ -509,26 +530,37 @@ export function collectSkills(
 ): {
   skills: Map<string, CollectedSkill>;
   bySource: Record<string, number>;
+  clashes: NameClash[];
 } {
-  const skills = new Map<string, CollectedSkill>();
+  const winners = new Map<string, CollectedSkill>();
+  const clashes = new Map<string, NameClash>();
   const bySource: Record<string, number> = {};
 
   for (const source of scannedSources) {
     for (const skillPath of source.skillPaths) {
       const name = basename(skillPath);
-      if (!skills.has(name)) {
-        skills.set(name, {
-          name,
-          sourcePath: skillPath,
-          sourceLabel: source.label,
-          features: featuresByPath?.get(skillPath) ?? [],
-        });
-        bySource[source.label] = (bySource[source.label] ?? 0) + 1;
+      const key = name.toLowerCase();
+      const winner = winners.get(key);
+      if (winner) {
+        if (winner.name !== name) {
+          const clash: NameClash = clashes.get(key) ?? { name: winner.name, owner: winner.sourceLabel, skipped: [] };
+          clash.skipped = [...new Set([...clash.skipped, source.label])];
+          clashes.set(key, clash);
+        }
+        continue;
       }
+      winners.set(key, {
+        name,
+        sourcePath: skillPath,
+        sourceLabel: source.label,
+        features: featuresByPath?.get(skillPath) ?? [],
+      });
+      bySource[source.label] = (bySource[source.label] ?? 0) + 1;
     }
   }
 
-  return { skills, bySource };
+  const skills = new Map([...winners.values()].map((skill) => [skill.name, skill]));
+  return { skills, bySource, clashes: [...clashes.values()] };
 }
 
 /** Carve-out: shared (per-target symlink plan; skills declaring a feature
@@ -876,6 +908,7 @@ interface SkillsPlan {
   detectedAgents: Omit<AgentConfig, "detected">[];
   allSkills: Map<string, CollectedSkill>;
   bySource: Record<string, number>;
+  clashes: NameClash[];
   deployTargets: DeployTarget[];
   vendorNeutralEnabled: boolean;
   diffs: SkillTargetDiff[];
@@ -907,7 +940,7 @@ function planSkillsSync(state: AgentBrewState | undefined, requestedSkills: read
   // per the vercel-labs/skills compatibility matrix.
   const featuresByPath = buildFeatureMap(scannedSources);
 
-  const { skills: allSkills, bySource } = collectSkills(scannedSources, featuresByPath);
+  const { skills: allSkills, bySource, clashes } = collectSkills(scannedSources, featuresByPath);
 
   const filteredAgentNames = new Set(detectedAgents.map((a) => a.name));
   const filteredAgents = filterReadsFromAgents(detectedAgents, filteredAgentNames);
@@ -925,7 +958,7 @@ function planSkillsSync(state: AgentBrewState | undefined, requestedSkills: read
     }
   }
 
-  return { detectedAgents, allSkills, bySource, deployTargets, vendorNeutralEnabled, diffs, knownSourcePaths };
+  return { detectedAgents, allSkills, bySource, clashes, deployTargets, vendorNeutralEnabled, diffs, knownSourcePaths };
 }
 
 /** Carve-out: shared (every skill copy in the plan's deploy targets). */
@@ -1078,6 +1111,7 @@ export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>):
     prune: options?.prune !== false,
     activeDirectories,
     preservePaths: preserveUnavailableSkillPaths(_state, manifest, activeDirectories, unavailable),
+    retireDanglingDeclaredLink: (dest) => retireDanglingDeclaredSkillLink(dest, declaredRoots, unavailable, dryRun),
   });
 
   // ── Apply phase ─────────────────────────────────────────────────────────
@@ -1117,6 +1151,7 @@ export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>):
     saveManifest(manifest);
   }
 
+  warnSkillClashes(plan.clashes, log, quiet, options?.warnOnSkillNameClashes === true);
   if (!quiet) {
     logSkillCopies(plan, backups, dryRun, log);
     logSyncOutput({
@@ -1138,6 +1173,10 @@ export async function syncSkills(options?: SyncOptions, ctx?: Partial<Context>):
     skipped: skippedByTarget,
     replacedCopies: backups.replaced,
   };
+}
+
+function warnSkillClashes(clashes: NameClash[], log: Logger, quiet: boolean, warnWhenQuiet: boolean): void {
+  warnNameClashes("skill", clashes, quiet && !warnWhenQuiet, quiet && warnWhenQuiet ? createLogger(false, true) : log);
 }
 
 /** Report one module error after all skill targets have been tried. */

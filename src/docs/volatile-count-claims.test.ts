@@ -206,7 +206,7 @@ describe("volatile count claims guard — user-facing docs", () => {
     expect(paths).toContain("RECURRING.md");
     expect(paths).toContain("docs/user-stories/01-get-started.md");
     expect(paths.filter((p) => p.startsWith("docs/user-stories/") && p.endsWith(".md")).length).toBeGreaterThan(1);
-    expect(paths).toContain("skill-plugins/local-llm-warmup/SKILL.md");
+    expect(paths).toContain("skill-plugins/workflow/local-llm-warmup/SKILL.md");
     expect(paths.filter((p) => p.startsWith("skill-plugins/dev/") && p.endsWith("/SKILL.md")).length).toBeGreaterThan(
       10,
     );

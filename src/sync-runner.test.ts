@@ -387,10 +387,10 @@ describe("autoSync", () => {
     expect(mockSyncInstructions).toHaveBeenCalledOnce();
   });
 
-  it("passes quiet:true to every sync module", async () => {
+  it("keeps auto-sync quiet except for skill name clashes", async () => {
     await autoSync();
     expect(mockSyncMcpServers).toHaveBeenCalledWith({ quiet: true }, undefined);
-    expect(mockSyncSkills).toHaveBeenCalledWith({ quiet: true }, undefined);
+    expect(mockSyncSkills).toHaveBeenCalledWith({ quiet: true, warnOnSkillNameClashes: true }, undefined);
   });
 
   it("persists errors via saveSyncErrors", async () => {

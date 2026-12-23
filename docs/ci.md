@@ -408,6 +408,9 @@ Tests that drive a child process on a busy runner:
 - Prove a bounded wait with the child's own exit reason, not wall-clock time.
 - Wait until a signal file holds its expected text, not only until it exists.
   The writer creates the file before it writes the text.
+- Share readiness and release events between concurrent fixtures. Check a
+  deadline with a controlled clock and transport. For generated gates, keep
+  the stage under test real and stub unrelated package scripts.
 
 The hook startup tests give the real PreToolUse verdict cases a 15-second
 watchdog and use a separate one-second deadline to test timeout reporting.
@@ -511,7 +514,8 @@ Merge only when every hosted check on the pull request is green. Never merge on 
 `bash hooks/lib/ci-watch-fail-fast.sh <run-id> --repo fyodoriv/agentbrew` in the background,
 with a Bash tool timeout of at least 2700000 ms (deployed as `~/.claude/codeassist/hooks-scripts/lib/ci-watch-fail-fast.sh`). `--commit` needs the full
 SHA. Without `--repo`, the watcher uses `GH_REPO`, then the git origin of the current folder;
-it needs no network call for this. A TLS or network error (for example the x509 error
+it needs no network call for this. Long job logs still get a bounded excerpt of
+distinct failure lines. A TLS or network error (for example the x509 error
 `gh` gets in the agent sandbox) makes it exit 3 at once with the cause; run it outside the sandbox. If the list is empty, the run does not exist yet: wait and list again. Do not start
 `gh pr checks <n> --watch` right after a push: it can exit green while only the fast
 `OSS Readiness` check is listed and `CI` has not started. Before you merge, confirm with

@@ -358,6 +358,12 @@ skills:
     category: development
     rationale: "Makes goal-driven autonomous runs measurable and review-ready. The goal-set-loads-run-goal hook loads it on every /goal once it is installed."
 
+  - name: local-llm-warmup
+    description: "Sets up Ollama as the one local text engine for opencode on Apple Silicon, with a model that fits the memory and a warm start after a reboot. Don't use for cloud providers or other hardware."
+    source: fyodoriv/agentbrew
+    category: development
+    rationale: "Local model users get one engine, one tested opencode config and no cold start."
+
   - name: report-upstream
     description: "Offers to report a tool's failures and improvement ideas as an issue on its repo: scrubs private details, shows the exact text, posts only after a yes."
     source: fyodoriv/agentbrew

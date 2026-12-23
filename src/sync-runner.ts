@@ -23,7 +23,7 @@ import {
   isAgentbrewProvidedSkillSource,
   softUpdateStaleOverlaySources,
 } from "./sync/soft-update.js";
-import type { AgentBrewState } from "./types.js";
+import type { AgentBrewState, SyncOptions } from "./types.js";
 import { refreshInstalledSkills } from "./update.js";
 import { expandHome } from "./utils.js";
 
@@ -420,14 +420,17 @@ export async function runSyncParallel(modules: SyncModule[], options?: SyncRunne
  * Builds the full list of sync modules for a given set of options.
  * Shared between `sync` command and `autoSync`.
  */
-export function buildSyncModules(options: {
-  dryRun?: boolean;
-  prune?: boolean;
-  quiet?: boolean;
-  discover?: boolean;
-  verbose?: boolean;
-  compact?: boolean;
-}): SyncModule[] {
+export function buildSyncModules(
+  options: {
+    dryRun?: boolean;
+    prune?: boolean;
+    quiet?: boolean;
+    discover?: boolean;
+    verbose?: boolean;
+    compact?: boolean;
+  },
+  skillOptions?: Pick<SyncOptions, "warnOnSkillNameClashes">,
+): SyncModule[] {
   // Each module fn receives an optional shared context from the parallel runner.
   // When running in parallel, the runner pre-loads a shared manifest and passes it
   // so all modules read/write the same in-memory object instead of each loading
@@ -437,7 +440,7 @@ export function buildSyncModules(options: {
     { name: "rules", fn: (shared) => syncRules(options, shared) },
     { name: "commands", fn: (shared) => syncCommands(options, shared) },
     { name: "agents", fn: (shared) => syncAgentDefs(options, shared) },
-    { name: "skills", fn: (shared) => syncSkillsOrThrow(options, shared) },
+    { name: "skills", fn: (shared) => syncSkillsOrThrow({ ...options, ...skillOptions }, shared) },
     { name: "hooks", fn: (shared) => syncHooks(options, shared) },
     { name: "models", fn: (shared) => syncModels(options, shared) },
     { name: "instructions", fn: (shared) => syncInstructions(options, shared) },
@@ -450,7 +453,7 @@ export function buildSyncModules(options: {
  */
 export async function autoSync(options?: { installAgentfileItems?: boolean }): Promise<void> {
   console.log(chalk.dim("\n  Syncing to all agents..."));
-  await runSyncWithErrorCollection(buildSyncModules({ quiet: true }), {
+  await runSyncWithErrorCollection(buildSyncModules({ quiet: true }, { warnOnSkillNameClashes: true }), {
     installAgentfileItems: options?.installAgentfileItems ?? true,
   });
   console.log(chalk.dim("  ✓ Synced."));

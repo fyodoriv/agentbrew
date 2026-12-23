@@ -30,6 +30,8 @@ __HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [ -d "$__HOOK_DIR/lib" ]; then __HOOK_LIB_DIR="$__HOOK_DIR/lib"; else __HOOK_LIB_DIR="$__HOOK_DIR/../lib"; fi
 source "$__HOOK_LIB_DIR/stdin-json.sh"
 source "$__HOOK_LIB_DIR/verdict.sh"
+# shellcheck source=../lib/gh-pr-body-from-command.sh
+source "$__HOOK_LIB_DIR/gh-pr-body-from-command.sh"
 
 readonly HOOK_ID="cross-team-code-batch"
 
@@ -53,15 +55,19 @@ if [ -z "$COMMAND" ]; then
 fi
 
 # Only fire on gh pr create
-if ! grep -qE '\bgh[[:space:]]+pr[[:space:]]+create\b' <<<"$COMMAND"; then
+gh_flag_gap="([[:space:]]+$GH_GLOBAL_FLAGS_RE)*[[:space:]]+"
+if ! grep -qE "\bgh${gh_flag_gap}pr${gh_flag_gap}create\b" <<<"$COMMAND"; then
   verdict_bypass "$HOOK_ID" "not gh pr create"
 fi
 
 # Check if title has BATCH/CROSS-TEAM prefix — if so, the agent has
 # explicitly acknowledged cross-team, allow.
-TITLE=$(printf '%s' "$COMMAND" | sed -nE 's/.*--title[[:space:]]+"([^"]*)".*/\1/p' | head -1)
+first_title() {
+  sed -nE -e "s/$1/\\1/" -e 't found' -e 'b' -e ':found' -e 'p' -e 'q' <<<"$COMMAND"
+}
+TITLE=$(first_title '.*--title[[:space:]]+"([^"]*)".*')
 if [ -z "$TITLE" ]; then
-  TITLE=$(printf '%s' "$COMMAND" | sed -nE "s/.*--title[[:space:]]+'([^']*)'.*/\1/p" | head -1)
+  TITLE=$(first_title ".*--title[[:space:]]+'([^']*)'.*")
 fi
 if grep -qiE '^\[(BATCH|CROSS.TEAM)\]' <<<"$TITLE"; then
   verdict_bypass "$HOOK_ID" "title has explicit [BATCH]/[CROSS-TEAM] prefix"
@@ -82,10 +88,10 @@ if [ -z "$CODEOWNERS" ]; then
 fi
 
 # Get the staged diff file list (cheap)
-CHANGED_FILES=$(git diff --name-only HEAD 2>/dev/null | head -200)
+CHANGED_FILES=$(git diff --name-only HEAD 2>/dev/null | sed -n '1,200p')
 if [ -z "$CHANGED_FILES" ]; then
   # Maybe nothing staged — try diff against origin/main
-  CHANGED_FILES=$(git diff --name-only origin/main...HEAD 2>/dev/null | head -200 || true)
+  CHANGED_FILES=$(git diff --name-only origin/main...HEAD 2>/dev/null | sed -n '1,200p' || true)
 fi
 if [ -z "$CHANGED_FILES" ]; then
   verdict_bypass "$HOOK_ID" "no changed files detected"
@@ -97,7 +103,7 @@ fi
 TEAMS_TOUCHED=$(
   while IFS= read -r file; do
     # Find matching CODEOWNERS line — first matching pattern (last in file by spec, but we accept first as heuristic)
-    grep -E "$(printf '%s' "$file" | sed 's/[[:punct:]]/\\&/g')|\\*\\*|\\*" "$CODEOWNERS" 2>/dev/null | head -1 | grep -oE '@[a-zA-Z0-9_/-]+'
+    grep -m1 -E "$(printf '%s' "$file" | sed 's/[[:punct:]]/\\&/g')|\\*\\*|\\*" "$CODEOWNERS" 2>/dev/null | grep -oE '@[a-zA-Z0-9_/-]+'
   done <<<"$CHANGED_FILES" | sort -u
 )
 

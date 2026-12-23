@@ -820,7 +820,7 @@ export async function syncHooks(options?: SyncOptions, ctx?: Partial<Context>): 
     verbose,
     log,
     prune,
-    referenceTexts: dryRun ? undefined : hookReferenceTexts(state, log),
+    state,
   });
   const hooks = mergeHooks(state, manifestHooks);
 
@@ -872,9 +872,7 @@ function claudeManagedSettingsDir(): string | undefined {
   }
 }
 
-/** Take a complete reference snapshot before changing settings or deleting scripts. */
-function hookReferenceTexts(state: AgentBrewState, log: Logger): string[] | undefined {
-  const texts = (state.hooks ?? []).map((hook) => hook.command ?? "");
+function agentSettingsPaths(): Set<string> {
   const paths = new Set([expandHome("~/.claude/settings.json")]);
   const projectPaths = [".claude/settings.json", ".claude/settings.local.json", ".codex/hooks.json"];
   for (const agent of AGENT_DEFINITIONS) {
@@ -890,28 +888,39 @@ function hookReferenceTexts(state: AgentBrewState, log: Logger): string[] | unde
     if (dirname(cwd) === cwd) break;
   }
 
-  const managedDir = claudeManagedSettingsDir();
+  return paths;
+}
+
+function managedSettingsPaths(): string[] {
+  const directory = claudeManagedSettingsDir();
+  if (!directory) return [];
+  const mainFile = join(directory, "managed-settings.json");
+  const dropIns = join(directory, "managed-settings.d");
   try {
-    if (managedDir) {
-      paths.add(join(managedDir, "managed-settings.json"));
-      const dropIns = join(managedDir, "managed-settings.d");
-      try {
-        for (const name of readdirSync(dropIns)) {
-          if (name.endsWith(".json")) paths.add(join(dropIns, name));
-        }
-      } catch (error) {
-        if (!missingSettingsPath(dropIns, error)) throw error;
-      }
-    }
-    for (const filePath of paths) {
-      try {
-        const text = readFileSync(filePath, "utf-8");
-        if (text.trim() !== "") texts.push(JSON.stringify(JSON.parse(text)));
-      } catch (error) {
-        if (!missingSettingsPath(filePath, error)) throw error;
-      }
-    }
-    return texts;
+    const files = readdirSync(dropIns).filter((name) => name.endsWith(".json"));
+    return [mainFile, ...files.map((name) => join(dropIns, name))];
+  } catch (error) {
+    if (!missingSettingsPath(dropIns, error)) throw error;
+    return [mainFile];
+  }
+}
+
+function readSettingsReferenceText(filePath: string): string {
+  try {
+    const text = readFileSync(filePath, "utf-8");
+    return text.trim() === "" ? "" : JSON.stringify(JSON.parse(text));
+  } catch (error) {
+    if (!missingSettingsPath(filePath, error)) throw error;
+    return "";
+  }
+}
+
+/** Take a complete reference snapshot before changing settings or deleting scripts. */
+function hookReferenceTexts(state: AgentBrewState, log: Logger): string[] | undefined {
+  try {
+    const paths = new Set([...agentSettingsPaths(), ...managedSettingsPaths()]);
+    const commands = (state.hooks ?? []).map((hook) => hook.command ?? "");
+    return [...commands, ...Array.from(paths, readSettingsReferenceText)];
   } catch {
     log.warn("Hook script pruning skipped because a settings file could not be read.");
     return undefined;
@@ -930,7 +939,7 @@ interface DeployManifestHooksOptions {
   verbose: boolean;
   log: Logger;
   prune: boolean;
-  referenceTexts: string[] | undefined;
+  state: AgentBrewState;
 }
 
 async function loadAndDeployManifestHooks(
@@ -949,7 +958,7 @@ async function loadAndDeployManifestHooks(
       deployDir,
       entries: resolved.hooks,
       log,
-      referenceTexts: opts.referenceTexts,
+      referenceTexts: hookReferenceTexts(opts.state, log),
       prune: opts.prune,
     });
     logOrphanScripts(deployResult.orphans, deployDir, log);

@@ -10,6 +10,7 @@ function server(name: string, fields: Partial<McpServer>): McpServer {
 }
 
 const tasksMcp = server("tasks-mcp", { command: "npx", args: ["-y", "tasks-mcp@0.10.2"] });
+const staleTasksLaunch = { command: "npx", args: ["-y", "tasks-mcp@0.5.0", "--legacy"] };
 const context7 = server("context7", { command: "npx", args: ["-y", "@upstash/context7-mcp@latest"] });
 const memory = server("memory", { url: "http://127.0.0.1:18765/mcp" });
 
@@ -22,7 +23,7 @@ describe("findStaleBareKeys", () => {
     expect(
       findStaleBareKeys(
         {
-          "tasks-mcp": { command: "npx", args: ["-y", "tasks-mcp@0.5.0"] },
+          "tasks-mcp": staleTasksLaunch,
           context7: { command: "npx", args: ["-y", "@upstash/context7-mcp@latest"] },
         },
         [tasksMcp, context7],
@@ -58,7 +59,7 @@ describe("reconcileIntersectionClientEntries", () => {
       JSON.stringify({
         theme: "dark",
         mcpServers: {
-          "tasks-mcp": { command: "npx", args: ["-y", "tasks-mcp@0.5.0"] },
+          "tasks-mcp": staleTasksLaunch,
           context7: { command: "npx", args: ["-y", "@upstash/context7-mcp@latest"] },
           mcpm_memory: { command: "mcpm", args: ["run", "memory"] },
         },
@@ -81,7 +82,7 @@ describe("reconcileIntersectionClientEntries", () => {
   it("keeps a stale bare entry when prune is off, and the server stays reachable", () => {
     const claudeJson = join(home, ".claude.json");
     const original = JSON.stringify({
-      mcpServers: { "tasks-mcp": { command: "npx", args: ["-y", "tasks-mcp@0.5.0"] } },
+      mcpServers: { "tasks-mcp": staleTasksLaunch },
     });
     writeFileSync(claudeJson, original);
 

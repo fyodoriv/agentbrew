@@ -32,7 +32,8 @@ vi.mock("write-file-atomic", () => ({
   sync: vi.fn(),
 }));
 
-vi.mock("../utils.js", () => ({
+vi.mock("../utils.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../utils.js")>()),
   expandHome: vi.fn((p: string) => p.replace("~", "/home/user")),
 }));
 

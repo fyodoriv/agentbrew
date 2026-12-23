@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { parse as parseToml } from "@iarna/toml";
 import { describe, expect, it } from "vitest";
 
 // Pins the docs contract in docs/agent-guide-baseline.md: a short, routed agent
@@ -50,6 +51,10 @@ describe("agent guide contract", () => {
     for (const target of relativeLinks(guide)) {
       expect(existsSync(join(repoRoot, target)), `AGENTS.md links to missing ${target}`).toBe(true);
     }
+  });
+
+  it("keeps the automatic Codex skill catalog out of this trusted project", () => {
+    expect(parseToml(read(".codex/config.toml"))).toEqual({ skills: { include_instructions: false } });
   });
 });
 

@@ -16,6 +16,7 @@ function loadAgentDefinitionsForHygiene(): Omit<AgentConfig, "detected">[] {
   return loadAgentDefinitions();
 }
 
+import { matchesCatalogPinnedLaunch } from "./catalog-pin-sweep.js";
 import { readGooseYaml, readMcpJsonStrict, reportMcpConfigReadFailure, writeGooseYaml, writeMcpJson } from "./mcp.js";
 
 export const MCPM_PREFIX = "mcpm_";
@@ -420,7 +421,11 @@ export function uninstallNativeOnlyMcpmServers(
 
 function bareEntryMatches(entry: Record<string, unknown>, server: McpServer): boolean {
   if (server.url) return entry.url === server.url;
-  return entry.command === server.command && JSON.stringify(entry.args ?? []) === JSON.stringify(server.args ?? []);
+  return (
+    entry.command === server.command &&
+    (JSON.stringify(entry.args ?? []) === JSON.stringify(server.args ?? []) ||
+      matchesCatalogPinnedLaunch(server.command, entry.args, server.args ?? []))
+  );
 }
 
 /** Bare entries that shadow a state server with a different definition.

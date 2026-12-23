@@ -219,6 +219,9 @@ original bytes. The catalog pin sweep runs on managed TOML server entries
 in these homes, as it does for terminal Codex. It updates the package argument and preserves the configured endpoint and launch flags. The other post-sync sweeps
 use formats other than Codex TOML. Rules update the managed section in
 `AGENTS.md`. The deployment manifest records the skill links agentbrew adds.
+Both Codex targets connect to managed memory over loopback HTTP with the
+same optional startup policy and timeouts. Terminal Codex bypasses mcpm for
+this server so the native limits apply.
 
 The `orca-bundled` catalog source delegates to the local Orca CLI through
 `src/catalog/orca-skills.ts`. Orca owns those skill folders and links.

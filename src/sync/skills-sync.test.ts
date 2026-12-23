@@ -36,7 +36,8 @@ vi.mock("../types.js", () => ({
   DEFAULT_SUPPORTED_SKILL_FEATURES: ["allowed-tools"] as const,
 }));
 
-vi.mock("../utils.js", () => ({
+vi.mock("../utils.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../utils.js")>()),
   expandHome: (path: string) => path,
 }));
 

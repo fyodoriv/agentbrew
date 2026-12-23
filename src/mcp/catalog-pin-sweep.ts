@@ -3,8 +3,9 @@ import { parse } from "@iarna/toml";
 import semver from "semver";
 import { sync as writeFileSync } from "write-file-atomic";
 import { type CatalogMcpServer, loadCatalog } from "../catalog/types.js";
+import { loadAgentDefinitions } from "../core/agents.js";
 import { logSkipped } from "../core/logger.js";
-import { AGENT_DEFINITIONS, type AgentConfig } from "../types.js";
+import type { AgentConfig, McpServer } from "../types.js";
 import { expandHome } from "../utils.js";
 import { readGooseYaml, readMcpJsonStrict, reportMcpConfigReadFailure, writeGooseYaml, writeMcpJson } from "./mcp.js";
 
@@ -138,15 +139,54 @@ function getCommandShape(entry: Record<string, unknown>): CatalogCommandShape | 
   return undefined;
 }
 
+function findLaunchPin(shape: Pick<McpServer, "command" | "args">, pins: CatalogPin[]) {
+  // npm exec accepts the same package argument as npx, optionally after --.
+  const npmExec = shape.command === "npm" && shape.args[0] === "exec";
+  const command = npmExec ? "npx" : shape.command;
+  const index = shape.args.findIndex(
+    (arg, i) => arg !== "-y" && arg !== "--yes" && !(npmExec && (i === 0 || arg === "--")),
+  );
+  const from = shape.args[index];
+  if (!from) return undefined;
+  const pin = pins.find((candidate) => candidate.command === command && argNeedsPin(from, candidate));
+  return pin ? { index, from, pin } : undefined;
+}
+
+/** Apply the same policy to desired launches before writing any client config. */
+export function pinCatalogLaunches(servers: McpServer[]): McpServer[] {
+  if (servers.length === 0) return servers;
+  const pins = getCatalogPins();
+  return servers.map((server) => {
+    if (server.url || !isStringArray(server.args)) return server;
+    const change = findLaunchPin(server, pins);
+    if (!change) return server;
+    const args = [...server.args];
+    args[change.index] = change.pin.packageArg;
+    return { ...server, args };
+  });
+}
+
+/** True if applying the catalog pin makes the existing launch match the desired one. */
+export function matchesCatalogPinnedLaunch(
+  command: string,
+  existingArgs: unknown,
+  desiredArgs: readonly string[],
+): boolean {
+  if (!isStringArray(existingArgs) || existingArgs.length !== desiredArgs.length) return false;
+  const change = findLaunchPin({ command, args: existingArgs }, getCatalogPins());
+  return (
+    change !== undefined &&
+    existingArgs.every((arg, index) => desiredArgs[index] === (index === change.index ? change.pin.packageArg : arg))
+  );
+}
+
 function pinSlice(name: string, entry: unknown, basePath: string, pins: CatalogPin[]): CatalogPinSlice | undefined {
   if (!isRecord(entry)) return undefined;
   const shape = getCommandShape(entry);
   if (!shape) return undefined;
-  const index = shape.args.findIndex((arg) => arg !== "-y" && arg !== "--yes");
-  const from = shape.args[index];
-  if (!from) return undefined;
-  const pin = pins.find((candidate) => candidate.command === shape.command && argNeedsPin(from, candidate));
-  if (!pin) return undefined;
+  const change = findLaunchPin(shape, pins);
+  if (!change) return undefined;
+  const { index, from, pin } = change;
   return {
     basePath: `${basePath}.${name}`,
     pin,
@@ -284,7 +324,7 @@ export function sweepCatalogPins(options: CatalogPinSweepOptions = {}): CatalogP
     ? new Set(detected.filter((agent) => agent.detected).map((agent) => agent.name))
     : undefined;
   const results: CatalogPinFileResult[] = [];
-  for (const agent of AGENT_DEFINITIONS) {
+  for (const agent of loadAgentDefinitions()) {
     if (!agent.mcpConfig) continue;
     if (detectedNames && !detectedNames.has(agent.name)) continue;
     const path = expandHome(agent.mcpConfig);
@@ -337,7 +377,7 @@ export function outdatedPinsInUnmanagedAgents(
 ): CatalogPinFileResult[] {
   const unmanaged = new Set(agents.filter((agent) => agent.detected === false).map((agent) => agent.name));
   const results: CatalogPinFileResult[] = [];
-  for (const agent of AGENT_DEFINITIONS) {
+  for (const agent of loadAgentDefinitions()) {
     if (!agent.mcpConfig || !unmanaged.has(agent.name)) continue;
     const path = expandHome(agent.mcpConfig);
     if (!existsSync(path)) continue;

@@ -312,6 +312,16 @@ class YamlAdapter extends JsonAdapter {
 }
 
 const CODEX_REMOTE_FIELDS = ["http_headers", "env_http_headers", "bearer_token_env_var"] as const;
+const CODEX_REMOTE_DEFAULTS = ["startup_timeout_sec", "tool_timeout_sec", "required"] as const;
+
+function missingCodexRemoteDefaults(existing: JsonEntry, desired: JsonEntry) {
+  return CODEX_REMOTE_DEFAULTS.filter(
+    (key) =>
+      Object.hasOwn(desired, key) &&
+      !Object.hasOwn(existing, key) &&
+      (key !== "startup_timeout_sec" || !Object.hasOwn(existing, "startup_timeout_ms")),
+  );
+}
 const PLACEHOLDER = /\$\{[A-Z_][A-Z0-9_]*(?::-[^}]*)?\}/;
 const ENV_ONLY_VALUE = /^\$\{([A-Z_][A-Z0-9_]*)(?::-[^}]*)?\}$/;
 const BEARER_ENV_VALUE = /^Bearer \$\{([A-Z_][A-Z0-9_]*)(?::-[^}]*)?\}$/;
@@ -344,6 +354,7 @@ function toCodexRemoteEntry(server: McpServer, url: string): Record<string, unkn
   if (isManagedMemoryServer(server)) {
     entry.startup_timeout_sec = 3;
     entry.tool_timeout_sec = 3;
+    entry.required = false;
   }
   const httpHeaders: Record<string, string> = {};
   const envHttpHeaders: Record<string, string> = {};
@@ -391,8 +402,7 @@ class TomlAdapter extends JsonAdapter {
     const matches =
       "url" in desired
         ? existing.url === desired.url &&
-          (desired.startup_timeout_sec === undefined || existing.startup_timeout_sec === desired.startup_timeout_sec) &&
-          (desired.tool_timeout_sec === undefined || existing.tool_timeout_sec === desired.tool_timeout_sec) &&
+          missingCodexRemoteDefaults(existing, desired).length === 0 &&
           existing.command === undefined &&
           existing.bearer_token_env_var === desired.bearer_token_env_var &&
           desiredKeysMatch(existing.http_headers, desired.http_headers) &&
@@ -408,7 +418,14 @@ class TomlAdapter extends JsonAdapter {
     entry: Record<string, unknown>,
   ): void {
     const existing = entries[serverName];
-    if (existing) assertCodexHelperUpdateAllowed(existing, entry);
+    if (existing) {
+      assertCodexHelperUpdateAllowed(existing, entry);
+      const missing = missingCodexRemoteDefaults(existing, entry);
+      entry = { ...entry };
+      for (const key of CODEX_REMOTE_DEFAULTS) {
+        if (!missing.includes(key)) delete entry[key];
+      }
+    }
     super.applyUpdate(entries, serverName, entry);
     const updated = entries[serverName];
     for (const key of CODEX_REMOTE_FIELDS) {

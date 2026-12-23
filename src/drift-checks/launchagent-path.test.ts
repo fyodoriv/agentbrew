@@ -9,7 +9,8 @@ vi.mock("node:fs", () => ({
 
 vi.mock("../settings.js", () => ({ autoRepairOptedOut: vi.fn(() => false) }));
 
-vi.mock("../utils.js", () => ({
+vi.mock("../utils.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../utils.js")>()),
   expandHome: vi.fn((p: string) => p.replace("~", "/home/user")),
 }));
 

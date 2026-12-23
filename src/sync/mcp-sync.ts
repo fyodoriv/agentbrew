@@ -14,7 +14,7 @@ import { detectSecretsInServers } from "../core/secret-detector.js";
 import type { Manifest } from "../manifest.js";
 import { loadManifest, saveManifest } from "../manifest.js";
 import { getAdapter, OpenCodeAdapter, orcaCodexMcpAdapter } from "../mcp/adapters.js";
-import { type CatalogPinSweepOptions, sweepCatalogPins } from "../mcp/catalog-pin-sweep.js";
+import { type CatalogPinSweepOptions, pinCatalogLaunches, sweepCatalogPins } from "../mcp/catalog-pin-sweep.js";
 import {
   type EndpointRepairFileResult,
   type EndpointRepairKind,
@@ -37,7 +37,8 @@ import { sweepPlaywrightIsolated } from "../mcp/playwright-isolated-sweep.js";
 import { formatQuarantineNotice, partitionQuarantined, quarantinedEntryKeys } from "../mcp/quarantine.js";
 import { sweepMcpConfigs } from "../mcp/resilient-sweep.js";
 import { validateMcpEntriesAgainstSchema } from "../mcp/schema-contract.js";
-import { ensureMemoryMcpServer, isMemoryEnabled } from "../memory/enable.js";
+import { MEMORY_MANAGED_SERVER_NAME, MEMORY_MCP_URL } from "../memory/constants.js";
+import { ensureMemoryMcpServer, isManagedMemoryServer, isMemoryEnabled } from "../memory/enable.js";
 import { prepareMemoryForMcpSync, syncInstalledMemoryPacks } from "../memory/sync-hooks.js";
 import { requireState, saveState } from "../state.js";
 import type { AgentBrewState, AgentConfig, McpFormatAdapter, McpServer, SyncOptions } from "../types.js";
@@ -326,9 +327,17 @@ export function computeDiffWithAdapter(
   const serverNames = new Set(desiredServers.map((s) => s.name));
 
   for (const server of desiredServers) {
-    const entry = adapter.toEntry(server, agentName);
     const existing = existingEntries[server.name];
-
+    // A disabled legacy wrapper is an owner opt-out from native migration.
+    if (
+      !existing &&
+      agentName === "codex" &&
+      existingEntries[`${MCPM_PREFIX}${server.name}`]?.enabled === false &&
+      isManagedMemoryServer(server)
+    ) {
+      continue;
+    }
+    const entry = adapter.toEntry(server, agentName);
     if (!existing) {
       actions.push({ type: "add", serverName: server.name, entry });
     } else if (!adapter.entriesMatch(existing, entry)) {
@@ -550,19 +559,15 @@ export function warnHardcodedSecrets(servers: McpServer[], log: Logger): void {
 function syncSingleAgent(
   agent: AgentConfig,
   servers: McpServer[],
-  options: { dryRun: boolean; prune: boolean; managedNames: Set<string> },
+  options: NonNullable<Parameters<typeof syncWithAdapter>[4]>,
 ): { name: string; added: number; updated: number; pruned: number; error?: string; unparsable?: ConfigError } {
   if (!agent.mcpConfig) return { name: agent.name, added: 0, updated: 0, pruned: 0 };
 
   try {
-    // Only AGENTBREW_ONLY_MCP_AGENTS carve-outs (overlay-desktop, copilot, opencode, kiro,
-    // amp) reach this path — see `getMcpTargetAgents`.
     const adapter = getAdapter(agent);
     const result = syncWithAdapter(adapter, agent.mcpConfig, servers, agent.name, {
-      dryRun: options.dryRun,
-      prune: options.prune,
+      ...options,
       mcpKey: agent.mcpKey,
-      managedNames: options.managedNames,
     });
 
     return { name: agent.name, ...result };
@@ -806,7 +811,12 @@ function bridgeStateMcpToMcpm(
 
   const bridged: string[] = [];
   for (const server of changed) {
-    const outcome = bridgeOneServer(server, detectedAgents);
+    // Codex connects to the shared daemon directly so its native timeouts apply.
+    const clientsForServer = isManagedMemoryServer(server)
+      ? detectedAgents.filter((name) => name !== "codex" && MCP_INTERSECTION_AGENTS.has(name))
+      : detectedAgents;
+    if (clientsForServer.length === 0) continue;
+    const outcome = bridgeOneServer(server, clientsForServer);
     if (outcome === "bridged") bridged.push(server.name);
   }
   delete manifest.mcpmBridgeAttemptedMissing;
@@ -832,18 +842,18 @@ function resolveSyncOptions(options?: SyncOptions) {
 
 /** Carve-out: shared (manifest load + managedNames union; runs before bridge + native sync). */
 function loadMcpManifest(servers: McpServer[], ctx: Partial<Context> | undefined) {
-  const sharedManifest = ctx?.manifest !== undefined;
   const manifest = ctx?.manifest ?? loadManifest();
   const managedNames = new Set([...(manifest.managedMcpServers ?? []), ...servers.map((s) => s.name)]);
-  return { manifest, managedNames, sharedManifest };
+  const before = ctx?.manifest ? undefined : JSON.stringify(manifest);
+  return { manifest, managedNames, before };
 }
 
 /** Carve-out: shared (persists union of managed names across all carve-outs for prune
  *  safety). Manifest save is non-fatal — failure shouldn't block the sync result.
  *  Skipped when a parent context owns the manifest (it saves once at the end). */
-function persistManagedNames(manifest: Manifest, managedNames: Set<string>, sharedManifest: boolean): void {
+function persistManagedNames(manifest: Manifest, managedNames: Set<string>, before: string | undefined): void {
   manifest.managedMcpServers = [...managedNames];
-  if (sharedManifest) return;
+  if (before === undefined || before === JSON.stringify(manifest)) return;
   try {
     saveManifest(manifest);
   } catch (e) {
@@ -925,6 +935,12 @@ function fanOutMcpWrites(
   const { dryRun, prune, managedNames, mcpmAvailable } = options;
   const nativeOnly = servers.filter(requiresNativeHttpTransport);
   const stdioServers = servers.filter((server) => !requiresNativeHttpTransport(server));
+  const memory = servers.find(isManagedMemoryServer);
+  const pruneCodexMemory =
+    prune &&
+    managedNames.has(MEMORY_MANAGED_SERVER_NAME) &&
+    !servers.some((server) => server.name === MEMORY_MANAGED_SERVER_NAME);
+  const nativeHttpTargets = mcpmAvailable ? getNativeHttpTargetAgents(stateAgents) : [];
   return [
     // Stdio-only clients cannot load remote servers (see `STDIO_ONLY_MCP_AGENTS`).
     ...targetAgents.map((agent) =>
@@ -950,15 +966,26 @@ function fanOutMcpWrites(
         mcpKey: "mcp_servers",
       }),
     })),
-    // Intersection clients get only the carve-out servers, and never with
-    // `prune`, so this pass cannot disturb the entries mcpm owns for them.
-    // Stdio-only clients are skipped: their config file cannot load them.
-    // Without mcpm the main pass above already wrote these clients.
-    ...(nativeOnly.length === 0 || !mcpmAvailable
-      ? []
-      : getNativeHttpTargetAgents(stateAgents).map((agent) =>
-          syncSingleAgent(agent, nativeOnly, { dryRun, prune: false, managedNames }),
-        )),
+    // The other entries in intersection clients belong to mcpm.
+    ...nativeHttpTargets.flatMap((agent) => {
+      if (agent.name === "codex" && (memory || pruneCodexMemory)) {
+        const wrapper = `${MCPM_PREFIX}${MEMORY_MANAGED_SERVER_NAME}`;
+        return [
+          syncSingleAgent(agent, memory ? [...nativeOnly, memory] : nativeOnly, {
+            dryRun,
+            prune,
+            managedNames: new Set([MEMORY_MANAGED_SERVER_NAME, wrapper]),
+            canPrune: (name, entry) =>
+              name === MEMORY_MANAGED_SERVER_NAME
+                ? entry.url === MEMORY_MCP_URL
+                : entry.command === "mcpm" &&
+                  JSON.stringify(entry.args) === JSON.stringify(["run", MEMORY_MANAGED_SERVER_NAME]) &&
+                  Object.keys(entry).length === 2,
+          }),
+        ];
+      }
+      return nativeOnly.length > 0 ? [syncSingleAgent(agent, nativeOnly, { dryRun, prune: false, managedNames })] : [];
+    }),
   ];
 }
 
@@ -1011,13 +1038,14 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
   });
   // Quarantined endpoints are dropped before the fanout rather than filtered
   // per-agent, so no code path downstream can reintroduce them.
-  const { active: servers, quarantined } = partitionQuarantined(allServers);
-  if (servers.length === 0 && !prune) {
+  const { active, quarantined } = partitionQuarantined(allServers);
+  if (active.length === 0 && !prune) {
     if (!quiet) log.log("No MCP servers to sync.");
     throwMemorySyncError(memoryError);
     return;
   }
 
+  const servers = pinCatalogLaunches(active);
   const mcpmAvailable = isMcpmAvailable();
   const detectedAgents = getMcpTargetAgents(state.agents, { mcpmAvailable });
   if (!quiet) logPreSyncHeader(state, servers, log, { dryRun, mcpmAvailable });
@@ -1025,7 +1053,7 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
   // Load manifest before the bridge so the attempted-missing cache filter applies
   // on the first call. The bridge runs before the carve-out native sync below;
   // the two paths are independent.
-  const { manifest, managedNames, sharedManifest } = loadMcpManifest(servers, ctx);
+  const { manifest, managedNames, before } = loadMcpManifest(servers, ctx);
   const orca = planOrcaMcpSync(state.agents, servers, managedNames, new Set(manifest.managedMcpServers), {
     log,
     quiet,
@@ -1075,7 +1103,7 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
     runPostSyncEndpointRepairSweep(servers, quarantined, log, cleanup);
     runPostSyncMcpmHygieneSweep(state.agents, servers, quarantined, log, cleanup);
     recordMcpmBridgeFingerprint(manifest, viaMcpm, state.agents, mcpmAvailable);
-    persistManagedNames(manifest, managedNames, sharedManifest);
+    persistManagedNames(manifest, managedNames, before);
   }
 
   if (!quiet) {

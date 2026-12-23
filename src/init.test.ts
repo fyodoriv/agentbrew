@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("./utils.js", () => ({
+vi.mock("./utils.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./utils.js")>()),
   checkGitAvailable: vi.fn(() => true),
   checkPathConflicts: vi.fn(() => []),
   expandHome: vi.fn((p: string) => p),

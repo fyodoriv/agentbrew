@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as catalog from "../catalog/types.js";
 import { createTestContext } from "../core/context.js";
 import type { Manifest } from "../manifest.js";
 import { makeMcpAgentDef } from "../test-utils/mcp-fixtures.js";
@@ -70,6 +71,7 @@ import { sync as writeFileSync } from "write-file-atomic";
 import { discoverUnmanagedServers } from "../import.js";
 import * as adapters from "../mcp/adapters.js";
 import { JsonAdapter } from "../mcp/adapters.js";
+import { disableMemoryInState, enableMemoryInState } from "../memory/enable.js";
 import { prepareMemoryForMcpSync } from "../memory/sync-hooks.js";
 import { loadState, saveState } from "../state.js";
 import {
@@ -221,6 +223,94 @@ describe("syncMcpServers", () => {
     expect(getMcpmIntersectionAgents(primary).map((agent) => agent.name)).toEqual(["claude-code", "codex"]);
   });
 
+  it("writes optional, bounded Codex memory directly even when mcpm is available", async () => {
+    const state: AgentBrewState = {
+      agents: [makeMcpAgentDef("codex")],
+      sources: [],
+      mcpServers: [],
+      catalogVersion: "0.1.0",
+    };
+    const memory = enableMemoryInState(state);
+    const path = expandHome("~/.codex/config.toml");
+    configFiles[path] = [
+      "[mcp_servers.memory]",
+      `url = "${memory.url}"`,
+      "[mcp_servers.mcpm_memory]",
+      'command = "mcpm"',
+      'args = ["run", "memory"]',
+      "[mcp_servers.other]",
+      'command = "npm"',
+      'args = ["exec", "--", "example-mcp@1.0.0"]',
+      "",
+    ].join("\n");
+    mockExistsSync.mockReturnValue(true);
+    mockWritableConfigFiles();
+
+    const ctx = { ...createTestContext(state), manifest: { hashes: {} } satisfies Manifest };
+    await syncMcpServers({ quiet: true }, ctx);
+
+    expect(mockDelegateMcpNew).not.toHaveBeenCalled();
+    const adapter = adapters.getAdapter({ name: "codex", mcpFormat: "toml" });
+    const entries = adapter.readEntries(path, "mcp_servers");
+    expect(entries.memory).toEqual({ url: memory.url, required: false, startup_timeout_sec: 3, tool_timeout_sec: 3 });
+    expect(entries.mcpm_memory).toBeDefined();
+
+    await syncMcpServers({ quiet: true, prune: true, dryRun: true }, ctx);
+    expect(adapter.readEntries(path, "mcp_servers")).toEqual(entries);
+    await syncMcpServers({ quiet: true, prune: true }, ctx);
+    expect(adapter.readEntries(path, "mcp_servers")).toEqual({ memory: entries.memory, other: entries.other });
+
+    ctx.state.update(disableMemoryInState);
+    await syncMcpServers({ quiet: true, prune: true }, ctx);
+    expect(adapter.readEntries(path, "mcp_servers")).toEqual({ other: entries.other });
+  });
+
+  it("keeps the Codex opt-out from the legacy memory wrapper", async () => {
+    const state: AgentBrewState = {
+      agents: [makeMcpAgentDef("codex")],
+      sources: [],
+      mcpServers: [],
+      catalogVersion: "0.1.0",
+    };
+    enableMemoryInState(state);
+    const path = expandHome("~/.codex/config.toml");
+    const before = '[mcp_servers.mcpm_memory]\ncommand = "mcpm"\nargs = ["run", "memory"]\nenabled = false\n';
+    configFiles[path] = before;
+    mockExistsSync.mockReturnValue(true);
+    mockWritableConfigFiles();
+
+    await syncMcpServers({ quiet: true, prune: true }, { ...createTestContext(state), manifest: { hashes: {} } });
+
+    expect(configFiles[path]).toBe(before);
+  });
+
+  it("fills only missing Codex memory defaults and leaves manual settings in place", async () => {
+    const state: AgentBrewState = {
+      agents: [makeMcpAgentDef("codex")],
+      sources: [],
+      mcpServers: [],
+      catalogVersion: "0.1.0",
+    };
+    const memory = enableMemoryInState(state);
+    const path = expandHome("~/.codex/config.toml");
+    configFiles[path] = `[mcp_servers.memory]\nurl = "${memory.url}"\nrequired = true\nstartup_timeout_ms = 10000\n`;
+    mockExistsSync.mockReturnValue(true);
+    mockWritableConfigFiles();
+    const ctx = { ...createTestContext(state), manifest: { hashes: {} } };
+    await syncMcpServers({ quiet: true }, ctx);
+
+    const adapter = adapters.getAdapter({ name: "codex", mcpFormat: "toml" });
+    expect(adapter.readEntries(path, "mcp_servers").memory).toEqual({
+      url: memory.url,
+      required: true,
+      startup_timeout_ms: 10000,
+      tool_timeout_sec: 3,
+    });
+    mockWriteFileSync.mockClear();
+    await syncMcpServers({ quiet: true }, ctx);
+    expect(mockWriteFileSync).not.toHaveBeenCalled();
+  });
+
   it("syncs to non-claude agents via JSON", async () => {
     mockLoadState.mockReturnValue({
       agents: [makeMcpAgentDef("kiro")],
@@ -328,6 +418,49 @@ describe("syncMcpServers no-prune: removal paths outside the per-client diff", (
     expect(servers["test-server"]).toEqual(prune ? undefined : stale);
     if (prune) {
       expect(mockDelegateMcpClientEdit).toHaveBeenCalledWith(expect.objectContaining({ serverName: "test-server" }));
+    }
+  });
+
+  it("pins an owner-edited Claude Code launch in place when mcpm and pruning are enabled", async () => {
+    const args = ["exec", "--", "@playwright/mcp@latest", "--isolated"];
+    const server = makeServer({ name: "playwright", command: "npm", args, source: "agentfile" });
+    const ownerEntry = { command: "npm", args, type: "stdio", env: { PLAYWRIGHT_BROWSERS_PATH: "fixture-browsers" } };
+    mockLoadState.mockReturnValue({
+      agents: [makeMcpAgentDef("claude-code")],
+      sources: [],
+      mcpServers: [server],
+      catalogVersion: "0.1.0",
+    });
+    mockReadMcpmServer.mockReturnValue(server);
+    mockMcpServerConfigEquals.mockReturnValue(true);
+    const loadCatalog = vi.spyOn(catalog, "loadCatalog").mockReturnValue({
+      skills: [],
+      rules: [],
+      mcp_servers: [
+        {
+          name: "playwright",
+          description: "Fixture",
+          category: "browser",
+          recommended: false,
+          command: "npx",
+          args: ["-y", "@playwright/mcp@0.0.87", "--isolated"],
+        },
+      ],
+    });
+    try {
+      const after = await syncWithClientConfig(
+        "/.claude.json",
+        { mcpServers: { playwright: ownerEntry } },
+        { prune: true },
+        { hashes: {} },
+      );
+      expect(after.mcpServers).toEqual({
+        playwright: { ...ownerEntry, args: ["exec", "--", "@playwright/mcp@0.0.87", "--isolated"] },
+      });
+      expect(mockDelegateMcpNew).not.toHaveBeenCalled();
+      expect(mockDelegateMcpClientEdit).not.toHaveBeenCalled();
+    } finally {
+      loadCatalog.mockRestore();
     }
   });
 });

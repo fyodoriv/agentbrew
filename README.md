@@ -280,6 +280,16 @@ The first `agentbrew rules init` can seed shared rules from an existing agent’
 
 `remove` records the name only when the server is in agentbrew's registry; a server that is only in an agent config is not recorded. So remove it from that config, or `agentbrew install` it and then `agentbrew remove` it.
 
+For Codex workers, disable browser and computer-use servers in the user
+config. To opt in, set `enabled = true` in the matching server table in the
+trusted repo's `.codex/config.toml`. For Playwright, the table is
+`[mcp_servers.playwright]`. Keep the exact package version on the launch
+entry. Use the provider's settings for host plugin tools. Run
+`codex mcp list` to check the resulting configuration.
+
+SkillClaw ships a proxy CLI and an evolution service. Remove the old MCP
+registration with `agentbrew remove skillclaw`. [SkillClaw install guide](https://github.com/AMAP-ML/SkillClaw/blob/334ddf82856826b7a259470c6670fb0ef5ce2dc4/README.md)
+
 **Optional delivery safeguards:** install `judged-drafts`, `functional-judge`,
 `pr-evidence-labels`, `explain-before-showing`, `human-review-blockers`,
 `judge-operator-audience`, or `status-footer` with `agentbrew install <name>`,
@@ -334,7 +344,7 @@ Symptoms, causes, and fixes: [fallback failure modes](docs/install-details.md#fa
 
 ## Agentfile
 
-A declarative manifest — like `Brewfile` for Homebrew. Catalog items use shorthand names; custom servers use the full spec. Both sync identically. The built-in catalog pins npm server packages to exact versions.
+A declarative manifest — like `Brewfile` for Homebrew. Catalog items use shorthand names; custom servers use the full spec. Both sync identically. The built-in catalog pins npm server packages to exact versions. Sync applies catalog pins before writing known packages declared with `npx` or `npm exec` and repairs floating launches already in client configs. If a catalog pin is the only change to a launcher, sync keeps the other settings on that entry.
 
 ```yaml
 # Agentfile.yaml

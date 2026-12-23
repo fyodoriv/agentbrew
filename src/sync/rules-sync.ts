@@ -172,6 +172,7 @@ interface DiffTarget {
   expandedPath: string;
   existingContent: string | undefined;
   label?: string;
+  readError?: string;
 }
 
 interface RuleDiff {

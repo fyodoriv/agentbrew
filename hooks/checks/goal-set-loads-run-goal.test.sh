@@ -138,22 +138,24 @@ paths_check "goal clear clears the previous frozen paths" s.paths 0
 paths_check "goal clear preserves another active session's older frozen paths" peer.paths 1
 
 # Record actual transcript ownership before simulating a transcript deletion.
-transcripts="$FIXTURE_ROOT/transcripts"
-mkdir -p "$transcripts/original"
-for sid in abandoned live linked; do
+projects="$FIXTURE_ROOT/projects"
+transcripts="$projects/current"
+mkdir -p "$transcripts" "$projects/original" "$projects/destination"
+for sid in abandoned live linked relocated uncertain; do
   transcript="$transcripts/$sid.jsonl"
   : >"$transcript"
   check "associate $sid with its transcript" "/goal test $sid" 1 "$INSTALLED" "X=1" "$sid" "$transcript"
   printf 'contract\n' >"$RUN_GOAL_STATE_DIR/$sid.contract.md"
   printf 'cached rows\n' >"$RUN_GOAL_STATE_DIR/$sid.rowscache"
 done
-transcript="$transcripts/original/moved.jsonl"
+transcript="$projects/original/moved.jsonl"
 : >"$transcript"
 check "associate a session with a project folder" "/goal test moved" 1 "$INSTALLED" "X=1" moved "$transcript"
 printf 'contract\n' >"$RUN_GOAL_STATE_DIR/moved.contract.md"
-mv "$transcripts/original" "$transcripts/moved"
-mkdir "$transcripts/original"
+mv "$projects/original" "$projects/moved"
+mkdir "$projects/original"
 
+mv "$transcripts/relocated.jsonl" "$projects/destination/relocated.jsonl"
 rm "$transcripts/abandoned.jsonl" "$transcripts/linked.jsonl"
 ln -s "$transcripts/unknown.jsonl" "$transcripts/linked.jsonl"
 printf '\0%s' "$transcripts/malformed.jsonl" >"$RUN_GOAL_STATE_DIR/malformed.transcript"
@@ -164,11 +166,22 @@ paths_check "a confirmed missing transcript loses its contract" abandoned.contra
 paths_check "a confirmed missing transcript loses its marker" abandoned.pending 0
 paths_check "a confirmed missing transcript loses its cached rows" abandoned.rowscache 0
 paths_check "an existing transcript keeps its contract" live.contract.md 1
+paths_check "a transcript moved to another project keeps its contract" relocated.contract.md 1
+paths_check "a transcript moved to another project keeps its cached rows" relocated.rowscache 1
 paths_check "a replaced project folder keeps its contract" moved.contract.md 1
 paths_check "a dangling transcript symlink keeps its contract" linked.contract.md 1
 paths_check "a legacy contract with no recorded transcript stays" peer.contract.md 1
 paths_check "a malformed ownership record keeps its contract" malformed.contract.md 1
 paths_check "the sweep leaves shared judge history alone" goal-judge-history.tsv 1
+
+# A project folder that cannot be inspected makes absence uncertain.
+rm "$transcripts/uncertain.jsonl"
+ln -s inaccessible "$projects/inaccessible"
+check "a new goal encounters an unreadable project entry" "/goal incomplete sweep" 1
+paths_check "an uninspectable project keeps the old contract" uncertain.contract.md 1
+rm "$projects/inaccessible"
+check "a new goal can inspect all projects again" "/goal complete sweep" 1
+paths_check "the sweep removes the contract after confirming absence" uncertain.contract.md 0
 
 # Malformed stdin must not block the prompt.
 MALFORMED_CODE=$(printf 'not json' | RUN_GOAL_SKILL_DIR="$INSTALLED" bash "$SCRIPT" >/dev/null 2>&1; echo $?)

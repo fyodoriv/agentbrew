@@ -613,8 +613,9 @@ the goal and its judging scope in place.
 
 A goal hook records the transcript path after it sees the owning transcript
 on disk. When a new goal starts, the hook removes another session's goal
-state only if the recorded transcript is missing from the same project
-directory. An existing transcript, an inaccessible or replaced directory,
+state only if it confirms the transcript is absent from the recorded project
+folder and all its sibling project folders. A transcript moved to another
+project keeps its goal state. An inaccessible, replaced, or changing directory,
 or a missing ownership record keeps that session's state.
 
 `goal-judges-before-stop` ignores a native `/goal` unless `run-goal` is

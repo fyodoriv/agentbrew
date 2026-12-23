@@ -2,6 +2,7 @@
 use strict;
 use warnings;
 use Errno qw(ENOENT);
+use Fcntl qw(S_ISDIR);
 
 my ($action, $state, $session, $transcript) = @ARGV;
 exit 0 unless defined $session && $session =~ /\A[A-Za-z0-9_-]+\z/;
@@ -17,6 +18,46 @@ sub dir_identity {
   my @info = stat($dir);
   return unless @info && -d _ && -r $dir && -x $dir;
   return "$info[0]:$info[1]";
+}
+
+sub directory_stamp {
+  my ($dir, @info) = @_;
+  return unless @info && S_ISDIR($info[2]) && -r $dir && -x $dir;
+  return join(':', @info[0, 1, 9, 10]);
+}
+
+sub absent_from_projects {
+  my ($dir, $id) = @_;
+  my ($root) = $dir =~ m{\A(/.*)/[^/]+\z}s;
+  return unless defined $root;
+  require Time::HiRes;
+  my $root_stamp = directory_stamp($root, Time::HiRes::stat($root));
+  return unless defined $root_stamp;
+  opendir(my $projects, $root) or return;
+  my %checked;
+  while (1) {
+    $! = 0;
+    my $name = readdir($projects);
+    if (!defined $name) {
+      return if $!;
+      last;
+    }
+    next if $name eq '.' || $name eq '..';
+    my $project = "$root/$name";
+    my @info = Time::HiRes::stat($project);
+    return unless @info;
+    next unless S_ISDIR($info[2]);
+    my $stamp = directory_stamp($project, @info);
+    return unless defined $stamp;
+    return if lstat("$project/$id.jsonl") || $! != ENOENT;
+    $checked{$project} = $stamp;
+  }
+
+  # A transcript can move from one directory to another during the scan.
+  for my $project (keys %checked) {
+    return unless (directory_stamp($project, Time::HiRes::stat($project)) // '') eq $checked{$project};
+  }
+  return (directory_stamp($root, Time::HiRes::stat($root)) // '') eq $root_stamp;
 }
 
 sub read_record {
@@ -57,9 +98,10 @@ while (defined(my $entry = readdir($dh))) {
   my $dir = parent_dir($path, $id);
   next unless defined $dir && (dir_identity($dir) // '') eq $identity;
 
-  # ENOENT alone also covers a missing or replaced parent. Check the
-  # directory again before deleting, and reject all other stat errors.
+  # Most recorded transcripts still exist. Scan sibling projects only
+  # after the original path is missing.
   next if lstat($path) || $! != ENOENT;
+  next unless absent_from_projects($dir, $id);
   next unless (dir_identity($dir) // '') eq $identity && (read_record($file) // '') eq $record;
   my $removed = 1;
   for my $suffix (qw(pending contract.md retro.md answer.md stopblocks judgeblocks

@@ -13,6 +13,7 @@ CI is Linux only; macOS coverage is the local gate and the nightly job.
 - Why: the account shares a few macOS slots across every repo. On 2026-12-13, PR jobs waiting for them queued about 300 runs for hours.
 - `macos-nightly.yml` runs the macOS full gate and the revamp negative controls, the Mac launchd handover cases included. It runs every night and by hand (`gh workflow run macos-nightly.yml`). It is never a required check.
 - One more macOS job exists: the release builds the Apple silicon `agentbrew-hook` archive on `macos-latest`, because the build script runs the binary. It is one short job per release (`release-on-need.yml`), never on a pull request or push. It starts only when the release lacks an archive.
+- A macOS job that a run cancelled before any step ran (no runner ever acquired it) is rerun once by `macos-rerun.yml`. It watches the two workflows that own macOS jobs and calls `gh api -X POST .../jobs/{id}/rerun` for a job that is cancelled with 0 steps on a run still at attempt 1, and never reruns anything else. A run already at attempt 2 or later is never retried, so a job cancelled again stops there (#1576). The job names the count of those in its `retry_cancelled` output field for the pivot check.
 - On a PR, the optional local gate on the Mac is the macOS coverage.
 - GitHub Free runs at most 5 macOS jobs at once for the whole account ([limits](https://docs.github.com/en/actions/reference/limits#job-concurrency-limits-for-github-hosted-runners)). agentbrew, careerbrew and dotfiles share them, and the owner chose no paid runners. So this repo holds at most 2 macOS slots (#2233):
   - The nightly runs its macOS jobs one after another: the revamp controls wait for the full gate, pass or fail.
@@ -371,9 +372,9 @@ Re-measure after a lockfile or workflow change; drop a cache whose warm median i
 `src/docs/ci-workflows.test.ts` enforces these. Change the test in the same PR as a workflow.
 
 - No workflow reads a secret, with one exception: the release workflow gives `HOMEBREW_TAP_TOKEN` to its Homebrew tap steps only. A pull request from a fork gets a read-only token.
-- Every workflow sets `permissions`. Only the release workflow may write.
+- Every workflow sets `permissions`. Only the release workflow may write to the repository, and only `macos-rerun.yml` may write at all: it holds `actions: write` for the rerun call alone, pinned in `src/docs/ci-workflows.test.ts`.
 - Every action is GitHub-owned and pinned to a full commit SHA.
-- No `pull_request_target` or `issue_comment` trigger. Only the release workflow starts on `workflow_run`; it releases `main`'s head and never a pull request's run.
+- No `pull_request_target` or `issue_comment` trigger. Only `release-on-need.yml` and `macos-rerun.yml` start on `workflow_run`: the release releases `main`'s head and never a pull request's run, and the rerun watcher only reruns a completed run's cancelled macOS job — it never checks out or runs the watched run's code.
 - No job on a `pull_request`, `push` or `merge_group` trigger uses a macOS runner, a runner expression, or a reusable workflow.
 - No step prints the environment. The gate job sets `DO_NOT_TRACK=1`, so it sends no usage data.
 - The private-pattern file is never uploaded. The local gates stay the authority for leaks ([`SECURITY.md`](../SECURITY.md)).
@@ -584,7 +585,10 @@ says the job was not acquired by a runner, it prints
 `RUNNER CAPACITY: not a code failure; rerun with gh run rerun <run-id> --failed` in place
 of `FAILED`. Rerun the job; do not change code. A cancel with no annotation (a newer push
 or a manual cancel) stays `FAILED`. If the annotations cannot be read, it prints
-`RUNNER CAPACITY (likely)`. The exit code stays 1 until the rerun passes.
+`RUNNER CAPACITY (likely)`. The exit code stays 1 until the rerun passes. On the two
+workflows that own macOS jobs this rerun now happens once by itself: `macos-rerun.yml`
+reruns a macOS job cancelled with 0 steps on a run at attempt 1, and never reruns a run
+already at attempt 2 or later or a job with a failed step (#1576).
 
 ## Build, e2e and release checks
 

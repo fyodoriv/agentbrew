@@ -948,8 +948,8 @@ fn goal_judges_before_stop(cx: &Cx) -> Step<Decision> {
     if has_contract(cx, goal_session(&vars)?)? {
         return fallback();
     }
-    // With no contract file, the goal is active only when the transcript
-    // holds a /goal command or a goal status row.
+    // With no contract file, the script checks whether matching transcript
+    // rows came from a native goal command or status update.
     if let Some(path) = transcript_file(cx)? {
         let bytes = fs::read(&path).map_err(|_| Stop::Fallback)?;
         let text = std::str::from_utf8(&bytes).map_err(|_| Stop::Fallback)?;
@@ -1130,9 +1130,9 @@ pub const FRONTS: &[Front] = &[
     front!("gh-pr-skill-requires-evals", gh_pr_skill_requires_evals, ["gh-pr-body-from-command.sh", "shell-code-only.pl"]),
     front!("git-strip-agent-attribution", git_strip_agent_attribution, ["git-staging.py", "strip-agent-attribution.sh"]),
     front!("goal-contract-before-edit", goal_contract_before_edit),
-    front!("goal-judges-before-stop", goal_judges_before_stop, ["goal-bash-scope.pl", "goal-judge-hosted.py", "goal-judge-hosted.sh", "goal-judge-path.awk", "goal-judge-prompt.sh", "goal-judge-verdicts.jq", "goal-overseer-prompt.sh", "goal-state.sh"]),
-    front!("goal-retro-before-stop", goal_retro_before_stop, ["background-launches.jq"]),
-    front!("goal-set-loads-run-goal", goal_set_loads_run_goal, ["goal-bash-scope.pl", "goal-judge-hosted.py", "goal-judge-hosted.sh", "goal-judge-path.awk", "goal-judge-prompt.sh", "goal-judge-verdicts.jq", "goal-overseer-prompt.sh", "goal-state.sh"]),
+    front!("goal-judges-before-stop", goal_judges_before_stop, ["goal-bash-scope.pl", "goal-command.jq", "goal-judge-hosted.py", "goal-judge-hosted.sh", "goal-judge-path.awk", "goal-judge-prompt.sh", "goal-judge-verdicts.jq", "goal-overseer-prompt.sh", "goal-state.sh", "goal-transcript-state.pl"]),
+    front!("goal-retro-before-stop", goal_retro_before_stop, ["background-launches.jq", "goal-command.jq"]),
+    front!("goal-set-loads-run-goal", goal_set_loads_run_goal, ["goal-bash-scope.pl", "goal-command.jq", "goal-judge-hosted.py", "goal-judge-hosted.sh", "goal-judge-path.awk", "goal-judge-prompt.sh", "goal-judge-verdicts.jq", "goal-overseer-prompt.sh", "goal-state.sh", "goal-transcript-state.pl"]),
     front!("goal-wait-needs-background", goal_wait_needs_background, ["background-launches.jq"]),
     front!("jira-no-grandchildren", jira_no_grandchildren),
     front!("judge-draft-as-user", judge_draft_as_user, ["draft-post-command.py", "local-judge.sh", "local-judge.pl"]),

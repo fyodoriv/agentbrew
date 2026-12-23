@@ -75,7 +75,7 @@ fi
 if [ "$SRC" = "-" ]; then
   JROWS="$(cat)"
 elif [ -n "$SRC" ] && [ -f "$SRC" ]; then
-  JROWS="$(hook_jq -R -r -n --argjson canon '{}' --arg lib "$LIB" --arg contract "$CONTRACT" --arg mode all \
+  JROWS="$(hook_jq -L "$LIB" -R -r -n --argjson canon '{}' --arg lib "$LIB" --arg contract "$CONTRACT" --arg mode all \
     -f "$LIB/goal-judge-verdicts.jq" <"$SRC" 2>/dev/null | awk -F'\t' '$1=="J"')"
 else
   echo "goal-overseer-prompt: pass a transcript path, or - with J rows on stdin" >&2; exit 2

@@ -71,6 +71,8 @@
 # 1 when a SendMessage went to the judge's agent id (from its launch result)
 # or name: a message can steer a running judge.
 
+include "goal-command";
+
 def texts: if type == "string" then . elif type == "array" then map(texts) | join("\n")
   elif type == "object" then ((.text // .content // "") | texts) else "" end;
 def trim: gsub("^\\s+|\\s+$"; "");
@@ -122,12 +124,6 @@ def defect_rows($id):
       | select($title != "")
       | ["D", $id, ($title | @base64)] | @tsv
     end;
-
-def goal_args:
-  select(.type == "user") | .message.content | strings
-  | select(test("^\\s*<command-name>/goal</command-name>"))
-  | capture("<command-args>(?<a>[\\s\\S]*?)</command-args>").a | trim
-  | select(. != "");
 
 def goal_ended:
   .type == "attachment" and (.attachment | type) == "object" and .attachment.type == "goal_status"

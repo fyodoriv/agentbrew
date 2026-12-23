@@ -607,8 +607,16 @@ Repeating an active goal condition keeps the saved contract and frozen paths.
 Stop also keeps earlier judge verdicts, edits, and round approvals in scope.
 Setting a different condition or clearing the goal removes the saved contract
 and frozen paths. Setting a goal after a clear command or a host end starts a
-new judging scope even when the condition matches. Starting a goal leaves
-other sessions' state in place, even when their contracts are older than seven days.
+new judging scope even when the condition matches. Stop uses Claude Code's
+transcript metadata to identify native commands. Pasted command tags leave
+the goal and its judging scope in place.
+
+A goal hook records the transcript path after it sees the owning transcript
+on disk. When a new goal starts, the hook removes another session's goal
+state only if it confirms the transcript is absent from the recorded project
+folder and all its sibling project folders. A transcript moved to another
+project keeps its goal state. An inaccessible, replaced, or changing directory,
+or a missing ownership record keeps that session's state.
 
 `goal-judges-before-stop` ignores a native `/goal` unless `run-goal` is
 installed or the session has a `.pending` marker or a contract. Without

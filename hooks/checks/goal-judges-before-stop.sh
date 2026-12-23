@@ -318,6 +318,9 @@ HISTORY="$STATE_DIR/goal-judge-history.tsv"
 
 TRANSCRIPT="$(json_get "$INPUT" '.transcript_path')"
 [ -n "$TRANSCRIPT" ] && [ -f "$TRANSCRIPT" ] || TRANSCRIPT=""
+if [ -n "$TRANSCRIPT" ] && { [ -f "$CONTRACT" ] || [ -f "$STATE_DIR/$SESSION_ID.pending" ]; }; then
+  perl "$LIB_REAL/goal-transcript-state.pl" remember "$STATE_DIR" "$SESSION_ID" "$TRANSCRIPT" 2>/dev/null || true
+fi
 ROWS=""
 VJQ="$__HOOK_LIB_DIR/goal-judge-verdicts.jq"
 # Two reads per Stop: one grep selects the /goal lines (is a goal active,
@@ -358,7 +361,7 @@ print "$s\n"; print while <$c>; exit 0;'
 parse() {
   [ -n "$TRANSCRIPT" ] || return 0
   local out size key was t hit=1
-  out="$({ printf '%s\n' "$1" "$LIB_REAL" "$CONTRACT" "$NOW_CONTRACT"; cat "$VJQ" 2>/dev/null; } |
+  out="$({ printf '%s\n' "$1" "$LIB_REAL" "$CONTRACT" "$NOW_CONTRACT"; cat "$VJQ" "$LIB_REAL/goal-command.jq" 2>/dev/null; } |
     perl -e "$ROWS_PL" check "$ROWS_CACHE" "$TRANSCRIPT" 2>/dev/null)" || hit=0
   size="${out%%$'\n'*}"; out="${out#*$'\n'}"; key="${out%%$'\n'*}"
   case "$size" in "" | *[!0-9]*) return 0 ;; esac
@@ -366,10 +369,10 @@ parse() {
     out="${out#*$'\n'}"; was="${out%%$'\n'*}"; ROWS="${out#*$'\n'}"
     [ "$size" -gt "$was" ] || return 0
     t="$(tail -c +"$((was + 1))" "$TRANSCRIPT" 2>/dev/null | head -c "$((size - was))" |
-      hook_jq -R -r -n --argjson canon '{}' --arg lib "$LIB_REAL" --arg contract "$CONTRACT" --arg mode t -f "$VJQ" 2>/dev/null | cut -f2 || true)"
+      hook_jq -L "$LIB_REAL" -R -r -n --argjson canon '{}' --arg lib "$LIB_REAL" --arg contract "$CONTRACT" --arg mode t -f "$VJQ" 2>/dev/null | cut -f2 || true)"
     [ -z "$t" ] || ROWS="$(printf '%s\n' "$ROWS" | awk -F'\t' -v t="$t" '$1 == "T" { $0 = "T\t" t } { print }')"
   else
-    ROWS="$(head -c "$size" "$TRANSCRIPT" | hook_jq -R -r -n --argjson canon "$1" --arg lib "$LIB_REAL" \
+    ROWS="$(head -c "$size" "$TRANSCRIPT" | hook_jq -L "$LIB_REAL" -R -r -n --argjson canon "$1" --arg lib "$LIB_REAL" \
       --arg contract "$CONTRACT" --arg contract_sha "$NOW_CONTRACT" --arg mode all -f "$VJQ" 2>/dev/null || true)"
   fi
   [ -z "$ROWS" ] || printf '%s\n' "$ROWS" | perl -e "$ROWS_PL" save "$ROWS_CACHE" "$TRANSCRIPT" "$size" "$key" 2>/dev/null || true
@@ -388,7 +391,7 @@ case "$SEL" in *'"met":true'* | *'"failed":true'*)
   SEL="$(grep -nF -e '<command-name>/goal</command-name>' -e '"goal_status"' -e 'GOAL-JUDGE-PROMPT' "$TRANSCRIPT" 2>/dev/null || true)" ;;
 esac
 if [ -n "$SEL" ]; then
-  G_ROW="$(hook_jq -R -r -n --argjson canon '{}' --arg lib "$LIB_REAL" --arg contract "$CONTRACT" --arg mode g -f "$VJQ" <<<"$SEL" 2>/dev/null || true)"
+  G_ROW="$(hook_jq -L "$LIB_REAL" -R -r -n --argjson canon '{}' --arg lib "$LIB_REAL" --arg contract "$CONTRACT" --arg mode g -f "$VJQ" <<<"$SEL" 2>/dev/null || true)"
   G_ACTIVE="$(printf '%s\n' "$G_ROW" | awk -F'\t' '$1=="G" && !d {print $2; d=1}')"
   G_ENDED="$(printf '%s\n' "$G_ROW" | awk -F'\t' '$1=="G" && !d {print $4; d=1}')"
   G_FINAL="$(printf '%s\n' "$G_ROW" | awk -F'\t' '$1=="G" && !d {print $5; d=1}')"

@@ -396,7 +396,13 @@ TX="$TX_SAVE"
 # failed). Skills first used after that row belong to follow-up turns.
 TX_SAVE="$TX"
 skill_row() { jq -cn --arg s "$2" '{type:"assistant",message:{content:[{type:"tool_use",name:"Skill",input:{skill:$s}}]}}' >>"$1"; }
-goal_row() { jq -cn --arg a "$2" '{type:"user",message:{content:("<command-name>/goal</command-name>\n<command-args>" + $a + "</command-args>")}}' >>"$1"; }
+goal_row() {
+  jq -cn --arg a "$2" --arg source "${3:-local}" '
+    ("<command-name>/goal</command-name>\n            <command-message>goal</command-message>\n            <command-args>" + $a + "</command-args>") as $content
+    | if ($a | gsub("^\\s+|\\s+$"; "") | ascii_downcase) == "clear" then
+        {type:"system",subtype:"local_command",content:$content}
+      else {type:"user",rowSource:$source,message:{role:"user",content:$content}} end' >>"$1"
+}
 status_row() { # transcript, met|failed|open
   jq -cn --arg k "$2" '{type:"attachment",attachment:({type:"goal_status",condition:"ship v2"}
     + (if $k == "met" then {met:true,reason:"done"} elif $k == "failed" then {met:false,failed:true,reason:"gave up"}
@@ -440,6 +446,8 @@ printf -- '%b' "$END_OK" >"$RUN_GOAL_STATE_DIR/gclear.retro.md"
 TX="$(ended_tx gclear met)"
 goal_row "$TX" $'\t ClEaR \n'
 expect "a padded /goal clear leaves the end row in effect" 0 "$(run gclear)"
+goal_row "$TX" "pasted new goal" input
+expect "pasted goal tags leave the end row in effect" 0 "$(run gclear)"
 TX="$TX_SAVE"
 
 # Issue #1992: only the label can supply evidence for a used skill.

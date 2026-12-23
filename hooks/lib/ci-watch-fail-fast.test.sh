@@ -21,6 +21,12 @@ fi
 # FAKE_GH_FAIL makes every call fail with that stderr line (a TLS error, say).
 [ -n "${FAKE_GH_FAIL:-}" ] && { echo "$FAKE_GH_FAIL" >&2; exit 1; }
 # $FIX/snap-fail makes only the jobs or checks reads fail, with its text on stderr.
+# $FIX/no-checks is how many check reads answer like a PR with no check run yet.
+case "$*" in "pr checks"*)
+  if [ -f "$FIX/no-checks" ]; then
+    n=$(($(cat "$FIX/no-checks.n" 2>/dev/null || echo 0) + 1)); echo "$n" >"$FIX/no-checks.n"
+    [ "$n" -gt "$(cat "$FIX/no-checks")" ] || { echo "no checks reported on the 'feat/connection-refused' branch" >&2; exit 1; }
+  fi ;; esac
 case "$*" in "run view"*"--json jobs"*|"pr checks"*)
   [ -f "$FIX/snap-fail" ] && { cat "$FIX/snap-fail" >&2; exit 1; } ;; esac
 q=""; args=("$@")
@@ -114,7 +120,7 @@ fresh() { FIX="$ROOT/$1"; mkdir -p "$FIX"; }
 fresh missing
 env -u BASH_ENV -u ENV FIX="$FIX" PATH="$ROOT/bin:$PATH" node - "$SCRIPT" <<'JS' || FAIL=1
 const { spawnSync } = require("node:child_process");
-for (const flag of ["--repo", "--interval", "--timeout"]) {
+for (const flag of ["--repo", "--interval", "--timeout", "--no-checks-grace"]) {
   const result = spawnSync("bash", [process.argv[2], "1234", flag], { encoding: "utf8", timeout: 1000 });
   if (result.status !== 2 || !result.stderr.includes(flag + " needs a value")) {
     console.error("FAIL", flag, "expected exit 2 and a missing value error, got", result.error?.code ?? result.status, result.stderr);
@@ -368,6 +374,23 @@ echo '{"conclusion":"cancelled","steps":[{"name":"x"}],"run_id":1234567}' >"$FIX
 echo "$NOT_ACQUIRED" >"$FIX/annotations-11.json"
 run_case "cancel after steps" 1 "FAILED: A" "!RUNNER CAPACITY" -- 1234567
 grep -q annotations "$FIX/calls" && { echo "FAIL cancel after steps: read annotations for a job with steps"; FAIL=1; }
+
+# 15. A new PR has no check runs yet (#1603): wait, do not count a gh error.
+fresh nochecks
+echo 4 >"$FIX/no-checks"
+echo "[$(chk verify pass 22)]" >"$FIX/checks-1.json"
+run_case "no checks yet" 0 "All 1 checks on PR 1373 passed." "!gh failed" -- 1373
+
+# 16. After the grace period, a PR that still has no checks exits 3 and says why.
+fresh nochecksever
+echo 1000 >"$FIX/no-checks"
+run_case "no checks grace over" 3 "gh failed 3 times" "no checks reported" -- --no-checks-grace 0 1373
+[ "$(cat "$FIX/no-checks.n")" = 3 ] || { echo "FAIL no checks grace over: expected 3 reads"; FAIL=1; }
+
+# 17. --timeout still ends the wait inside the grace period.
+fresh nocheckstimeout
+echo 1000 >"$FIX/no-checks"
+run_case "no checks timeout" 124 "timed out" -- --no-checks-grace=600 --timeout 0 1373
 
 [ "$FAIL" = 0 ] && echo "ci-watch-fail-fast: all passed"
 exit $FAIL

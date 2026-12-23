@@ -523,7 +523,13 @@ Long job logs still get a bounded excerpt of distinct failure lines. A TLS or ne
 `OSS Readiness` check is listed and `CI` has not started. Before you merge, confirm with
 one `gh pr checks <n>` that no check is pending.
 
-If the command ends with `--repo`, `--interval` or `--timeout` without a
+A PR has no check runs for a short time after `gh pr create`. In PR mode the
+watcher counts `no checks reported` as pending for 600 seconds
+(`--no-checks-grace S` changes this). After that it counts it as a `gh` error
+and exits 3 after three in a row. `--timeout` still ends the wait.
+
+If the command ends with `--repo`, `--interval`, `--timeout` or
+`--no-checks-grace` without a
 value, the watcher names the flag on stderr and exits 2 before calling GitHub.
 
 When you watch a run ID, the watcher waits for GitHub to mark the run

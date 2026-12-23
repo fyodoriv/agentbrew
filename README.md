@@ -322,6 +322,8 @@ On a new install, `bash scripts/install.sh run --yes --keep-claude-permissions` 
 
 **Worker models.** `agentbrew config set implementerModel <id>` changes which model writes code. See [worker models](docs/worker-models.md).
 
+**Preview an install.** Add `--dry-run` to see what agentbrew would install without writing files or updating configuration. This also works for registered skills and MCP servers added with `install <name> -- <command>` or `@scope/package`.
+
 **Scopes.** `install` is global by default (applies to every agent). Use `--local` / `--project` to install into the current repo's `.agentbrew/skills/` — ideal for project-specific conventions or team-shared skills. Skills go to `.agentbrew/skills/`; MCP servers (including `install <name> -- <cmd>` and `@scope/pkg`) go to the project `Agentfile.yaml`. Rules, CLI tools, Claude Code plugins, skills found only in a registered source, source repos, `--from`, and `--recommended` have no project scope yet: with `--local` they exit 1 and install nothing.
 
 **Delegated skill install networking.** Remote skill sources install through Vercel's `skills` CLI. If a proxy blocks it, agentbrew falls back to its native scanner. See [skill install networking](docs/install-details.md#skill-install-networking).

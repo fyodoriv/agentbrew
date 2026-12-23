@@ -319,6 +319,15 @@ describe("registerInstallCommand", () => {
       expect(mockAutoSync).toHaveBeenCalledOnce();
     });
 
+    it("previews npm shorthand without writing configuration or syncing", async () => {
+      const program = buildInstallProgram();
+      await program.parseAsync(["node", "test", "install", "@demo/tool", "--from", "a/repo", "--dry-run"]);
+      expect(mockAddMcpServer).not.toHaveBeenCalled();
+      expect(mockAddToAgentfile).not.toHaveBeenCalled();
+      expect(mockAutoSync).not.toHaveBeenCalled();
+      expect(console.log).toHaveBeenCalledWith(expect.stringContaining("Would add MCP server tool"));
+    });
+
     it("falls through to legacy when --command is also set", async () => {
       const program = buildInstallProgram();
       await program.parseAsync(["node", "test", "install", "@my/pkg", "--command", "node"]);
@@ -651,6 +660,16 @@ describe("registerInstallCommand", () => {
         expect.objectContaining({ url: undefined }),
       );
       expect(mockAutoSync).toHaveBeenCalledOnce();
+    });
+
+    it("previews a double-dash MCP install without writing configuration or syncing", async () => {
+      process.argv = ["node", "test", "install", "debug", "--from", "a/repo", "--dry-run", "--", "node", "server.js"];
+      const program = buildInstallProgram();
+      await program.parseAsync(process.argv);
+      expect(mockAddMcpServer).not.toHaveBeenCalled();
+      expect(mockAddToAgentfile).not.toHaveBeenCalled();
+      expect(mockAutoSync).not.toHaveBeenCalled();
+      expect(console.log).toHaveBeenCalledWith(expect.stringContaining("Would add MCP server debug"));
     });
 
     it("installs to project with -- and --local", async () => {

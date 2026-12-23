@@ -64,6 +64,11 @@ vi.mock("../sync/rules-sync.js", () => ({
   saveSharedRules: vi.fn(),
 }));
 
+vi.mock("../sync/soft-update.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../sync/soft-update.js")>()),
+  indexSourceNow: vi.fn(() => true),
+}));
+
 vi.mock("./index-source.js", async (importOriginal) => {
   const original = await importOriginal<typeof import("./index-source.js")>();
   return {
@@ -136,6 +141,7 @@ import { loadState, saveState } from "../state.js";
 import { formatSuggestion } from "../suggest.js";
 import { delegateMcpClientEdit, delegateMcpInstall, delegateMcpNew, readMcpmServer } from "../sync/mcp-delegate.js";
 import { addMcpServer } from "../sync/mcp-sync.js";
+import { indexSourceNow } from "../sync/soft-update.js";
 import { isBuiltInSkill } from "./builtin-skill.js";
 import { getSourceCachePath, isSourceFailed, scanDirectoryForSkills } from "./index-source.js";
 import { flushInstallSummary, install, RULES_REFRESH_HINT_COMMAND } from "./install.js";
@@ -2562,6 +2568,76 @@ describe("install — dryRun option for catalog skill", () => {
     expect(logs).toContain("Would install skill");
     expect(mockCpSync).not.toHaveBeenCalled();
     expect(mockSaveState).not.toHaveBeenCalled();
+  });
+});
+
+describe("install — dryRun with --from", () => {
+  it("previews a registered source skill without changing files or state", async () => {
+    const source = makeSource({
+      url: "a/repo",
+      skillsInstalled: [],
+      availableItems: [{ name: "debug", description: "", type: "skill" }],
+    });
+    mockLoadState.mockReturnValue(makeState({ sources: [source] }));
+    mockGetSourceCachePath.mockReturnValue("/cache/a_repo");
+    const existsSpy = vi.spyOn(await import("node:fs"), "existsSync");
+    mockSkillCacheExists(existsSpy, "/cache/a_repo", "debug");
+
+    await install("debug", { from: "a/repo", dryRun: true });
+
+    expect(mockGetSourceCachePath).not.toHaveBeenCalled();
+    expect(mockCpSync).not.toHaveBeenCalled();
+    expect(mockMkdirSync).not.toHaveBeenCalled();
+    expect(mockRmSync).not.toHaveBeenCalled();
+    expect(mockSaveState).not.toHaveBeenCalled();
+    expect(mockLockSource).not.toHaveBeenCalled();
+    expect(source.skillsInstalled).toEqual([]);
+    const logs = vi.mocked(console.log).mock.calls.flat().join(" ");
+    expect(logs).toContain("Would install skill debug from a/repo");
+    existsSpy.mockRestore();
+  });
+});
+
+describe("install — dryRun source selection", () => {
+  it("refuses a rule-only source entry before any cache lookup", async () => {
+    const source = makeSource({
+      url: "a/repo",
+      availableItems: [{ name: "lint", description: "", type: "rule" }],
+    });
+    mockLoadState.mockReturnValue(makeState({ sources: [source] }));
+
+    await install("lint", { from: "a/repo", dryRun: true });
+
+    expect(process.exitCode).toBe(1);
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("'lint' not found"));
+    expect(mockGetSourceCachePath).not.toHaveBeenCalled();
+    expect(mockSaveState).not.toHaveBeenCalled();
+  });
+
+  it("previews an implicitly selected registered skill without fetching it", async () => {
+    const source = makeSource({
+      url: "a/repo",
+      availableItems: [{ name: "source-only-tool", description: "", type: "skill" }],
+    });
+    mockLoadState.mockReturnValue(makeState({ sources: [source] }));
+    mockGetSourceCachePath.mockReturnValue(undefined);
+
+    await install("source-only-tool", { dryRun: true });
+
+    expect(mockGetSourceCachePath).not.toHaveBeenCalled();
+    expect(mockSaveState).not.toHaveBeenCalled();
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining("Would install skill source-only-tool"));
+  });
+
+  it("previews a registered source URL without indexing or saving it", async () => {
+    const url = "ssh://git@git.example.com/team/skills";
+    mockLoadState.mockReturnValue(makeState({ sources: [makeSource({ url })] }));
+
+    await install(url, { dryRun: true });
+
+    expect(indexSourceNow).not.toHaveBeenCalled();
+    expect(mockSaveState).not.toHaveBeenCalled();
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining("Would index source"));
   });
 });
 

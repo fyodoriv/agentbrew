@@ -5,6 +5,7 @@ import { addSourceToAgentfile, addToAgentfile, globalAgentfileDir, installToProj
 import { install, refuseLocalInstall } from "../catalog/install.js";
 import { isLocalFolderPath, isNpxScopedPackage, isSourceRepoPath } from "../cli-helpers.js";
 import { cliMissingArg } from "../core/cli-error.js";
+import { redactUrlCredentials } from "../core/redact-url.js";
 import type { DriftItem } from "../drift.js";
 import { syncRules } from "../sync/rules-sync.js";
 import { autoSync } from "../sync-runner.js";
@@ -100,6 +101,10 @@ async function handleDashDashInstall(name: string | undefined, options: InstallO
   if (afterDash.length === 0 || !name) return false;
 
   const [serverCommand, ...serverArgs] = afterDash;
+  if (options.dryRun) {
+    printLegacyDryRun(name, { command: serverCommand, url: options.url }, serverArgs);
+    return true;
+  }
   const env = options.env ? parseKeyValuePairs(options.env) : {};
   const headers = options.headers ? parseKeyValuePairs(options.headers) : {};
   const { addMcpServer } = await import("../sync/mcp-sync-commands.js");
@@ -132,6 +137,10 @@ async function handleNpxShorthand(name: string, options: InstallOptions): Promis
   if (!isNpxScopedPackage(name) || options.command || options.url || options.git) return false;
 
   const shortName = name.split("/").pop() ?? name;
+  if (options.dryRun) {
+    printLegacyDryRun(shortName, { command: "npx" }, ["-y", name]);
+    return true;
+  }
   if (isLocalInstall(options)) {
     installToProject(process.cwd(), {
       name: shortName,
@@ -212,11 +221,12 @@ function printLegacyDryRun(name: string | undefined, options: InstallOptions, al
   console.log(chalk.bold("\nDry run — install\n"));
   const icon = chalk.blue("~");
   if (options.git) {
-    console.log(`  ${icon} Would install MCP server from git: ${chalk.cyan(options.git)}`);
+    console.log(`  ${icon} Would install MCP server from git: ${chalk.cyan(redactUrlCredentials(options.git))}`);
   } else if (options.url) {
-    console.log(`  ${icon} Would add MCP server ${chalk.cyan(name ?? "")} (URL: ${options.url})`);
+    console.log(`  ${icon} Would add MCP server ${chalk.cyan(name ?? "")} (URL: ${redactUrlCredentials(options.url)})`);
   } else {
-    console.log(`  ${icon} Would add MCP server ${chalk.cyan(name ?? "")} (${options.command} ${allArgs.join(" ")})`);
+    const command = redactUrlCredentials(`${options.command} ${allArgs.join(" ")}`);
+    console.log(`  ${icon} Would add MCP server ${chalk.cyan(name ?? "")} (${command})`);
   }
   console.log();
 }
@@ -277,7 +287,7 @@ async function handleSourceRepoInstall(name: string, options: InstallOptions): P
 
   if (options.dryRun) {
     console.log(chalk.bold("\nDry run — install\n"));
-    console.log(`  ${chalk.blue("~")} Would add source: ${chalk.cyan(name)}\n`);
+    console.log(`  ${chalk.blue("~")} Would add source: ${chalk.cyan(redactUrlCredentials(name))}\n`);
     return true;
   }
   await addSource(name, { yes: options.yes });

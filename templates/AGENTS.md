@@ -40,12 +40,12 @@ With `.worktrees/` or active orchestration, only the orchestrator may commit sou
 
 ### Browser work
 
-Follow explicit browser choices first.
+Explicit choice first.
 
-- In an Orca session (`ORCA_APP_VERSION` or `ORCA_USER_DATA_PATH` set), use `orca-cli`.
-- Outside Orca, use `agent-browser`.
+- In an Orca session (ORCA_APP_VERSION or ORCA_USER_DATA_PATH), `orca-cli`.
+- Outside Orca, `agent-browser`.
 
-For sign-ins, attach to shared Chrome (9223). Poll up to 120 s. Name each Chrome tab group you create.
+SSO uses shared Chrome 9223 (attach-first) or temp-browser. Poll 120 s. Background (sso-background-work). Name every Chrome tab group you make.
 
 ### Verification + security
 

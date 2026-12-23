@@ -1399,7 +1399,9 @@ group_scope() {
   git -C "$repo" init -q
   printf 'original\n' >"$repo/$outside"
   printf 'out/\n' >"$repo/.gitignore"
-  git -C "$repo" add app.txt "$outside" .gitignore
+  mkdir -p "$repo/rust/target"
+  printf 'tracked input\n' >"$repo/rust/target/input.txt"
+  git -C "$repo" add app.txt "$outside" .gitignore rust/target/input.txt
   git -C "$repo" -c user.name=Tester -c user.email=test@example.com commit -qm initial
   printf 'pre-existing\n' >"$repo/unrelated"
   mkdir -p "$ROOT/skill" "$repo/out"
@@ -1421,6 +1423,10 @@ group_scope() {
   printf 'worktree scratch\n' >"$repo/wt.noindex/scratch/log"
   expect "untracked worktree scratch output does not block consensus" 0 "$(run shell)"
   rm -f "$repo/wt.noindex/scratch/log"
+  printf 'edited input\n' >"$repo/rust/target/input.txt"
+  expect "an omitted tracked file under a build directory still blocks" 2 "$(run shell)"
+  printf 'tracked input\n' >"$repo/rust/target/input.txt"
+  expect "restoring the tracked input allows consensus again" 0 "$(run shell)"
   bash_call shell b2 "bash patch.sh"
   echo edited >"$repo/$outside"
   expect "a Bash-only edit outside judged paths blocks" 2 "$(run shell)"
@@ -1456,7 +1462,7 @@ group_scope() {
   panel reader 9 9 9
   bash -c 'printf "another session\n" > "$1"' _ "$incidental/peer.txt"
   expect "an unrelated edit in an incidental Bash checkout does not block" 0 "$(run reader)"
-  check "the advisory names the incidental edit" grep -Fq "/peer.txt" <(run_out reader)
+  check "the advisory names the incidental edit" grep -q 'Git cannot attribute changes.*\/peer\.txt' <(run_out reader)
 
   # Simulate a slow, large index. Keep the actual Git diff and path checks.
   mkdir "$ROOT/slow"

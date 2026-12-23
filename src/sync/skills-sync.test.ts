@@ -152,7 +152,10 @@ describe("syncSkills", () => {
     expect(lstatSync(join(claudeSkillsDir, "debug")).isSymbolicLink()).toBe(true);
   });
 
-  it("deploys the higher-ranked skill from a case-only name clash and warns once", async () => {
+  it.each([
+    ["normal sync", {}],
+    ["automatic sync", { quiet: true, warnOnSkillNameClashes: true }],
+  ] as const)("%s deploys the higher-ranked skill from a case-only name clash and warns once", async (_name, options) => {
     const lower = join(testDir, "lower");
     createSkill(minskySkillsDir, "Review");
     createSkill(lower, "review");
@@ -160,7 +163,7 @@ describe("syncSkills", () => {
     if (!state) throw new Error("Fixture state missing");
     state.skillSourceDirs?.push({ label: "lower", path: lower });
 
-    const result = await syncSkills();
+    const result = await syncSkills(options);
 
     expect(result.skillCount).toBe(1);
     expect(readdirSync(claudeSkillsDir)).toEqual(["Review"]);

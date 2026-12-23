@@ -16,7 +16,7 @@ Where this ledger and minsky `absorbed.md` disagree, this ledger wins. For examp
 | AGENTS.md hypothesis self-grade | `docs/shared-rules.md` Git and delivery: "Hypothesis self-grade" |
 | `docs/rule-11-flake-detection.md` | `docs/shared-rules.md` Verification: "A flaky check is not evidence" |
 | vision #13 item 4 (local bind) | `docs/shared-rules.md` Security and secrets: `127.0.0.1` default |
-| `docs/agents/working-tasks.md` tool-call discipline | `skill-plugins/local-llm-warmup/SKILL.md` anti-pattern 13 |
+| `docs/agents/working-tasks.md` tool-call discipline | `skill-plugins/workflow/local-llm-warmup/SKILL.md` anti-pattern 13 |
 | vision #19 operator-explicit-start | dotfiles `AGENTS.md`: heavy LaunchAgents are opt-in |
 | skill `experiment-validate`, `check-pivot-success-margin`, `check-anchor-primary-source`, `check-measurement-inspects-output` | tasks.md `packages/lint/src/rule9.ts` `qualityWarningsIn()` (tasksmd/tasks.md#53); the output-inspection check is reduced to "Measurement has a command in backticks" |
 | `check-orphan-tests.mjs` | task `check-tests-import-only-existing-exports` |
@@ -84,7 +84,7 @@ Where this ledger and minsky `absorbed.md` disagree, this ledger wins. For examp
 | docs/agents/operating-notes.md: vision size note, never-commit list | DROP / ALREADY-THERE | size note minsky-only; never-commit in shared-rules Security |
 | docs/agents/running-minsky.md | DROP | minsky CLI and ~/.minsky config |
 | docs/agents/working-tasks.md: Task hygiene | ALREADY-THERE | tasks.md linter + shared-rules "## Task queues" |
-| docs/agents/working-tasks.md: Tool-call discipline for non-Claude models | PORT | agentbrew/skill-plugins/local-llm-warmup/SKILL.md: "Local models in agent frameworks (OpenHands, opencode) must attach a tool call to every reply; a prose-only 'Let me check X' ends the run. Put this line in the system brief and pin it with a test." Observed 13/13 dead runs with qwen3-coder. |
+| docs/agents/working-tasks.md: Tool-call discipline for non-Claude models | PORT | agentbrew/skill-plugins/workflow/local-llm-warmup/SKILL.md: "Local models in agent frameworks (OpenHands, opencode) must attach a tool call to every reply; a prose-only 'Let me check X' ends the run. Put this line in the system brief and pin it with a test." Observed 13/13 dead runs with qwen3-coder. |
 | docs/agents/working-tasks.md: OMC modes, personas | DROP | minsky persona/mode routing |
 | docs/agents/working-tasks.md: UI is P0-P1 | PORT | `docs/shared-rules.md` Task queues: user-facing friction is P0 or P1; its sub-rules (one command per operation, sane no-args defaults) are already in the global "One command to start any app" and "Every action through CLI, agent, and UI" rules |
 | RECURRING.md | DROP | observer-dogfood and other minsky cadence loops; dotfiles LaunchAgents doc covers its own jobs |
@@ -167,7 +167,7 @@ Total rows: 61
 | docs/heal-class-coverage-matrix.md | DROP | generated daemon report |
 | docs/host-transformation-checklist.md | PORT (partial) | Empty-queue gap audit (tests, telemetry, failure modes, pre-registration) → project-audit Step 5b "Quality gaps"; adapter and pattern-index disciplines stay dropped |
 | docs/language-strategy.md | DROP | minsky language decision |
-| docs/local-llm-fallback.md | ALREADY-THERE | agentbrew/skill-plugins/local-llm-warmup/SKILL.md |
+| docs/local-llm-fallback.md | ALREADY-THERE | agentbrew/skill-plugins/workflow/local-llm-warmup/SKILL.md |
 | docs/machine-budget.md | ALREADY-THERE | dotfiles heavy-run queue + global rules |
 | docs/metrics-discipline.md | ALREADY-THERE | agentbrew/skill-plugins/workflow/new-project (metrics scaffold) + shared-rules "Measure in use" |
 | docs/metrics-last-run.json | DROP | data |

@@ -88,7 +88,7 @@ test("fails closed on transport, HTTP and malformed JSON failures", async () => 
 test("requires the same resolved model digest", async () => {
   const digest = "a".repeat(64);
   assert.equal(
-    await modelDigest(async () => ({ ok: true, json: async () => ({ models: [{ name: "qwen3:4b", digest }] }) })),
+    await modelDigest(async () => ({ ok: true, json: async () => ({ models: [{ name: "qwen3:32b", digest }] }) })),
     digest,
   );
   await assert.rejects(
@@ -181,7 +181,7 @@ globalThis.fetch = async (url) => {
   appendFileSync(process.env.FAKE_CHAT_REQUESTS, JSON.stringify({ kind }) + "\\n");
   if (process.env.FAKE_CHAT_DELAY) await new Promise((resolve) => setTimeout(resolve, 25));
   if (kind === "metadata" && process.env.FAKE_CHAT_NO_MODEL) return { ok: true, json: async () => ({ models: [] }) };
-  if (kind === "metadata") return { ok: true, json: async () => ({ models: [{ name: "qwen3:4b", digest: "a".repeat(64) }] }) };
+  if (kind === "metadata") return { ok: true, json: async () => ({ models: [{ name: "qwen3:32b", digest: "a".repeat(64) }] }) };
   generation += 1;
   if (generation === 1 && process.env.FAKE_CHAT_CLAIM_SIGNAL) {
     writeFileSync(process.env.FAKE_CHAT_CLAIM_SIGNAL, "claim reached");

@@ -5,6 +5,10 @@ import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import yaml from "js-yaml";
 
+const MODEL = "qwen3:32b";
+
+class ModelNotInstalled extends Error {}
+
 export const cases = [
   {
     name: "recent own message",
@@ -46,13 +50,13 @@ export async function requestModel(prompt, transport = fetch) {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
-      model: "qwen3:4b",
+      model: MODEL,
       stream: false,
       think: false,
       options: { temperature: 0 },
       messages: [{ role: "user", content: prompt }],
     }),
-    signal: AbortSignal.timeout(120000),
+    signal: AbortSignal.timeout(600_000),
   });
   if (!response.ok) throw new Error(`Local model returned HTTP ${response.status}`);
   return (await response.json()).message?.content;
@@ -65,11 +69,13 @@ function report(label, results) {
   return count;
 }
 
-export async function modelDigest(transport = fetch) {
+export async function modelDigest(transport = fetch, name = MODEL) {
   const response = await transport("http://127.0.0.1:11434/api/tags", { signal: AbortSignal.timeout(10000) });
   if (!response.ok) throw new Error(`Local model list returned HTTP ${response.status}`);
   const models = (await response.json()).models;
-  const digest = models?.find((model) => model.name === "qwen3:4b")?.digest;
+  const model = models?.find((entry) => entry.name === name);
+  if (models && !model) throw new ModelNotInstalled(`Local model digest unavailable: ${name} is not installed`);
+  const digest = model?.digest;
   if (!/^[a-f0-9]{64}$/.test(digest ?? "")) throw new Error("Local model digest unavailable");
   return digest;
 }
@@ -83,7 +89,7 @@ export async function stableCohort(rule, digest, request, readDigest) {
 export function makeReceipt(results, digest, harness) {
   return (
     JSON.stringify({
-      model: "qwen3:4b",
+      model: MODEL,
       digest,
       harness,
       temperature: 0,
@@ -98,7 +104,7 @@ export function readReceipt(text, expectedHash, digest, harness) {
   if (createHash("sha256").update(text).digest("hex") !== expectedHash) throw new Error("Baseline hash mismatch");
   const receipt = JSON.parse(text);
   if (
-    receipt.model !== "qwen3:4b" ||
+    receipt.model !== MODEL ||
     !/^[a-f0-9]{64}$/.test(digest ?? "") ||
     receipt.digest !== digest ||
     !/^[a-f0-9]{64}$/.test(harness ?? "") ||
@@ -189,6 +195,10 @@ async function main() {
       await reservation.writeFile(text);
       await reservation.sync();
       await publishFinalizationMarker(receiptPath, text);
+    } catch (error) {
+      // A skipped run measured nothing: leave no reservation behind.
+      if (error instanceof ModelNotInstalled) await rm(receiptPath, { force: true });
+      throw error;
     } finally {
       await reservation.close();
     }
@@ -206,6 +216,10 @@ async function main() {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main().catch((error) => {
+    if (error instanceof ModelNotInstalled) {
+      console.log(`skipped: local model ${MODEL} is not installed`);
+      return;
+    }
     console.error(error.message);
     process.exitCode = 1;
   });

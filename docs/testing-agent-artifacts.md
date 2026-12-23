@@ -73,7 +73,7 @@ npm run eval:skills -- --skill-dir ../other-repo/skills/my-skill --list
 `heavy-run` is optional: it queues the run on a busy machine.
 
 - **Wrapped tools.** promptfoo runs the matrix and grades each expectation.
-  The default grader is a local Ollama model, `qwen3:4b` (`--grader` changes it). Answers
+  The default grader is a local Ollama model, `qwen3:32b` (`--grader` changes it). Answers
   come from `claude -p` (`--model`, default `sonnet`), one call at a time.
 - **Not reused.** The skill-creator benchmark starts subagents inside an agent
   session, which load the person's own skills and rules.

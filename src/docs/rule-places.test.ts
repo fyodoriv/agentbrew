@@ -80,6 +80,41 @@ describe("docs name current rule places", () => {
     expect(differ.map((hook) => hook.id)).toEqual([]);
   });
 
+  it("keeps compact hook rules on one line and names installed hook IDs", () => {
+    const rules = read("docs/shared-rules.md");
+    const hookIds = new Set(hooks.map(({ id }) => id));
+    const cited = new Set<string>();
+
+    for (const paragraph of rules.split(/\n(?=- |\n|#)/)) {
+      const references = paragraph.matchAll(/\bhooks? `[a-z0-9-]+`(?:, `[a-z0-9-]+`)*/g);
+      for (const [reference] of references) {
+        expect(paragraph.trim().split("\n"), reference).toHaveLength(1);
+        for (const [, id] of reference.matchAll(/`([a-z0-9-]+)`/g)) {
+          expect(hookIds.has(id), reference).toBe(true);
+          cited.add(id);
+        }
+      }
+    }
+
+    for (const id of [
+      "session-entry-context",
+      "generated-targets",
+      "closeout-before-stop",
+      "tasks-md-lint-on-edit",
+      "tasks-md-backend-guard",
+      "no-git-add-all",
+      "no-force-push-protected",
+      "gh-pr-body-shared-tmp",
+      "gh-pr-body-requires-rationale",
+      "gh-pr-body-requires-docs",
+      "verify-before-completion",
+      "pr-merge-preflight",
+      "no-binary-screenshots",
+    ]) {
+      expect(cited.has(id), id).toBe(true);
+    }
+  });
+
   it("routes new rules as rule ownership does (#2410)", () => {
     const policy = read("docs/skill-routing-policy.md");
     expect(policy).not.toMatch(/always loaded|skill-plugins\/dev\/|~\/apps\/agentbrew/);

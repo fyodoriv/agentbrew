@@ -1,6 +1,6 @@
 # Global Agent Context
 
-Edit sources and skill symlink targets from `agentbrew status --verbose`. Preview with `agentbrew sync --dry-run`. Use shared rules for global policy, skills for workflows, overlays for teams, and repo guides for projects. Extend skills first. Link to the sole rule owner.
+Use `agentbrew status --verbose` to find sources and skill symlink targets (hook `generated-targets`). Preview with `agentbrew sync --dry-run`. Use shared rules for global policy, skills for workflows, overlays for teams, and repo guides for projects. Extend skills first. Link to the sole rule owner.
 
 ## Shared memory
 
@@ -10,9 +10,9 @@ Headless saves need explicit authorization and compatible owner policy. Use the 
 
 ## Project entry
 
-For non-trivial work run `bash ~/.config/agentbrew/scripts/load-project-context.sh` at the repo root. Follow links to depth 2. Use `agentfile-init` if needed. Inventory with `wrap-up`. Resume `## Pending` drafts first.
+For non-trivial work read the project docs listed by hook `session-entry-context` or `bash ~/.config/agentbrew/scripts/load-project-context.sh`. Follow links to depth 2. Use `agentfile-init` if needed. Inventory with `wrap-up` and resume `## Pending` drafts first.
 
-Read `task-command-center` before coding from TASKS.md, Jira, Slack, or multi-repo work. Use `detect-task-backend` for queues. Edit TASKS.md only for file backends.
+Read `task-command-center` before coding from TASKS.md, Jira, Slack, or multi-repo work. Use `detect-task-backend` for queues (hook `tasks-md-backend-guard`).
 
 - Every task carries its measurement: `Hypothesis`, `Measurement`, `Success`, `Pivot`, `Anchor`. For user-facing changes name the event, tile or metrics command. See shared-rules **## Task queues**.
 
@@ -26,13 +26,13 @@ If a tool with “Report problems and ideas” fails or surprises you, offer onc
 
 ### Fast, safe iterations
 
-Time slow steps. Run affected checks. Key reuse to all inputs and external state without exposing values or guessable hashes. Test invalidation. Unknown inputs need full checks. Keep the required final gate. Confirm background starts. Watch with fail-fast limits. Use the CI fail-fast watcher. Take the shortest safe path.
+Time slow steps. Run affected checks. Key reuse to all inputs and external state without exposing values or guessable hashes. Test invalidation. Unknown inputs need full checks. Keep the required final gate. Confirm and watch starts with fail-fast limits (hooks `detached-start-needs-watch`, `start-refused-caught`, `background-suite-fail-fast`). Use the CI fail-fast watcher. Take the shortest safe path.
 
 ### Git and delivery
 
-Do current-repo work locally. Salvage-first git hygiene: inventory, classify, preserve useful work. Get explicit confirmation before destructive operations (`reset --hard`, `clean -fd`, force-push), protected-branch pushes and public comments/reviews. No push/PR/issue/release/comment outside the current repo without request or standing approval.
+Do current-repo work locally. Salvage-first git hygiene: inventory, classify, preserve useful work. Get explicit confirmation before destructive operations (`reset --hard`, `clean -fd`, force-push), protected-branch pushes and public comments/reviews (hook `no-force-push-protected`). No push/PR/issue/release/comment outside the current repo without request or standing approval.
 
-Never publish under the user's identity without explicit approval for the exact action in the current session. For standing approvals see shared-rules **## Git and delivery**. PR bodies must open with `## Summary` and two or three plain-language sentences of rationale, then a `## Details` bullet list, `## Docs`, validation and attribution.
+Never publish under the user's identity without explicit approval for the exact action in the current session. See shared-rules **## Git and delivery** for standing approvals and PR format (hook `gh-pr-body-requires-rationale`).
 
 ### Pipeline-managed repos
 
@@ -44,6 +44,6 @@ Automate in shared Chrome (9223, attach-first) or one locked `temp-browser`. Lea
 
 ### Verification + security
 
-Verify with fresh proof. Test agent artifacts or give `Agent artifact test exemption: <reason>`. Defensive security only. Never expose secrets. Update docs in the PR. Deliver ready work at wrap-up. Log pending work in a leak-checked draft PR and task. For cloud work needing local access, push and file commands in the default-branch task backend.
+Verify with fresh proof (hook `verify-before-completion`). Test agent artifacts or give `Agent artifact test exemption: <reason>` (hook `gh-pr-agent-artifacts-require-tests`). Defensive security only. Never expose secrets. Update docs in the PR. Deliver ready work at wrap-up. Log pending work in a leak-checked draft PR and task. For cloud work needing local access, push and file commands in the default-branch task backend.
 
 Read `~/.config/agentbrew/shared-rules.md` for delivery, verification, and **## Ambition with models**. Reuse: GET → WRAP → CONTRIBUTE → ABSORB. Use `context-budget`, `perf-review`, and `agent-browser` for budgets, speed, and browsers.

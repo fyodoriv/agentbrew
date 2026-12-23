@@ -24,6 +24,19 @@ exceptions live in `docs/shared-rules.md`: the owner's style lock in
 **## Communication** and the default-browser choice in
 **## Browser and web UI work**.
 
+## Hook enforcement
+
+When a hook takes over a rule, keep one line in the always-loaded source
+that names the hook. Use the hook message for the instructions it enforces.
+Keep requirements the hook cannot check, including rules that apply on an
+agent where the hook is unavailable or off. Check the owner's dotfiles
+rule layer for duplicates when the hook also covers that workflow.
+
+After changing rule sources, compare the generated Claude instructions
+before and after sync. Run `agentbrew status` to check for drift. Use
+[hook decisions](hook-protocol.md#decision-log) to compare
+violations over equal windows. An inactive hook has no measurement.
+
 ## The check
 
 `agentbrew lint` runs the rule-ownership check on the deployed global

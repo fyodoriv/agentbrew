@@ -947,10 +947,8 @@ describe("templates/AGENTS.md — public-write-approval-rule regression guard", 
     expect(REAL_TEMPLATE).toMatch(/why needed|rationale/i);
   });
 
-  it("requires a plain-language PR summary before detailed bullets", () => {
-    expect(REAL_TEMPLATE).toMatch(
-      /PR bodies must open with `## Summary` and two or three plain-language sentences[\s\S]*`## Details` bullet list/i,
-    );
+  it("routes PR format to the shared rules and the rationale hook", () => {
+    expect(REAL_TEMPLATE).toMatch(/shared-rules .*PR format .*gh-pr-body-requires-rationale/i);
     expect(REAL_SHARED_RULES).toMatch(/PR opener[\s\S]*`## Summary`[\s\S]*`## Details`/i);
   });
 

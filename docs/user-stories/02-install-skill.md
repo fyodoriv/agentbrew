@@ -43,6 +43,9 @@ Local installs are ideal for:
 
 `agentbrew status` shows both scopes: global installed skills and project-local skills detected in `.agentbrew/skills/`.
 
+The [Orca catalog skills](../../README.md#install-a-skill-or-mcp-server) use
+Orca's own install paths and update with the installed Orca CLI.
+
 ## How it works
 
 For every current and future skill in a repo-owned folder, declare

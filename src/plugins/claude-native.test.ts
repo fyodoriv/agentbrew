@@ -24,7 +24,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { sync as atomicWrite } from "write-file-atomic";
 
 const { home, previousHome } = vi.hoisted(() => {
@@ -181,17 +181,17 @@ function resetNativeHome(): void {
 }
 
 let inheritedMask: number;
-beforeEach(() => {
+beforeAll(() => {
   inheritedMask = process.umask(0o022);
+});
+
+beforeEach(() => {
   vi.spyOn(console, "log").mockImplementation(() => {});
   resetNativeHome();
 });
 
-afterEach(() => {
-  process.umask(inheritedMask);
-});
-
 afterAll(() => {
+  process.umask(inheritedMask);
   process.env.HOME = previousHome;
   rmSync(home, { recursive: true, force: true });
 });

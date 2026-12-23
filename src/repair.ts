@@ -191,7 +191,7 @@ async function runFix(started: number): Promise<void> {
     }
   });
   // Record the failure, or drop an old rules error that this run fixed.
-  if (ruleErrors.hasErrors || loadSyncErrors()?.errors.some((error) => error.module === "rules")) {
+  if (ruleErrors.hasErrors || loadSyncErrors()?.errors?.some((error) => error.module === "rules")) {
     saveSyncErrors(ruleErrors, ["rules"]);
   }
   // Rules before instructions, as in `agentbrew sync` (runSequentialFileShareModules):

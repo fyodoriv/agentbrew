@@ -5,6 +5,8 @@ import { parse as parseToml } from "@iarna/toml";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { loadCatalog } from "../catalog/types.js";
 import {
+  matchesCatalogPinnedLaunch,
+  pinCatalogLaunches,
   pinsFromCatalog,
   sweepOneJsonConfigForCatalogPins,
   sweepOneTomlConfigForCatalogPins,
@@ -55,6 +57,13 @@ const NEWER = (() => {
   const [major = "0"] = version.split(".");
   return `${Number(major) + 1}.0.0`;
 })();
+
+function playwrightCatalogPackage(): string {
+  const packageArg = loadCatalog().mcp_servers.find(({ name }) => name === "playwright")?.args?.[1];
+  if (!packageArg) throw new Error("Missing Playwright package in the catalog");
+  expect(packageArg).toMatch(/^@playwright\/mcp@\d+\.\d+\.\d+/u);
+  return packageArg;
+}
 
 describe("sweepOneJsonConfigForCatalogPins", () => {
   let tmp: string;
@@ -234,13 +243,25 @@ describe("sweepOneJsonConfigForCatalogPins", () => {
     expect(after).toBe(before.replace("tasks-mcp@latest", "tasks-mcp@0.10.2"));
   });
 
-  it("pins the npm exec browser launch without changing the launcher or its arguments", () => {
+  it.each([
+    ["positional", ["exec", "--yes", "--"], ["--isolated"]],
+    ["inline package", ["exec", "--package="], ["--", "playwright-mcp", "--isolated"]],
+    ["separate package", ["--yes", "exec", "--package"], ["--", "playwright-mcp", "--isolated"]],
+    ["x alias", ["x", "--package="], ["--", "playwright-mcp", "--isolated"]],
+  ])("pins the npm exec %s launch without changing the command or its arguments", (_, prefix, suffix) => {
+    const floating = "@playwright/mcp@latest";
+    const catalogPackage = playwrightCatalogPackage();
+    const selectors = (pkg: string) =>
+      prefix.at(-1) === "--package=" ? [...prefix.slice(0, -1), `--package=${pkg}`] : [...prefix, pkg];
+    const args = [...selectors(floating), ...suffix, "--package=@playwright/mcp@latest"];
+    const pinnedArgs = [...selectors(catalogPackage), ...suffix, "--package=@playwright/mcp@latest"];
+    const server = { name: "playwright", command: "npm", args, env: {}, source: "agentfile" };
     const path = writeText(
       "config.toml",
       [
         "[mcp_servers.playwright]",
         'command = "npm"',
-        'args = ["exec", "--yes", "--", "@playwright/mcp@latest", "--isolated"]',
+        `args = ${JSON.stringify(args)}`,
         "[mcp_servers.other]",
         'command = "npm"',
         'args = ["exec", "--", "other-mcp@latest"]',
@@ -248,19 +269,43 @@ describe("sweepOneJsonConfigForCatalogPins", () => {
       ].join("\n"),
     );
     const preview = sweepOneTomlConfigForCatalogPins(path, "mcp_servers", true);
-    const afterPreview = readFileSync(path, "utf-8");
+    expect(preview.fixedCount).toBe(0);
     expect(preview.findings).toHaveLength(1);
-    expect(afterPreview).toContain('"@playwright/mcp@latest"');
+    expect(readFileSync(path, "utf-8")).toContain(JSON.stringify(args));
     const result = sweepOneTomlConfigForCatalogPins(path, "mcp_servers", false);
     expect(result.fixedCount).toBe(1);
     const after = readFileSync(path, "utf-8");
     expect(parseToml(after)).toMatchObject({
       mcp_servers: {
-        playwright: { command: "npm", args: ["exec", "--yes", "--", result.findings[0].to, "--isolated"] },
+        playwright: {
+          command: "npm",
+          args: pinnedArgs,
+        },
       },
     });
     expect(after).toContain('args = ["exec", "--", "other-mcp@latest"]');
     expect(sweepOneTomlConfigForCatalogPins(path, "mcp_servers", false).findings).toEqual([]);
+    expect(pinCatalogLaunches([server])).toEqual([{ ...server, args: pinnedArgs }]);
+    expect(matchesCatalogPinnedLaunch(server.command, args, pinnedArgs)).toBe(true);
+  });
+
+  it("pins repeatable npm exec package options in a single sweep", () => {
+    const before = [
+      "[mcp_servers.playwright]",
+      'command = "npm"',
+      'args = ["exec", "--package=other@latest", "--package=@playwright/mcp@latest", "--package", "tasks-mcp@latest",',
+      '  "--", "playwright-mcp", "tasks-mcp@latest"] # Keep the command args.',
+      "",
+    ].join("\n");
+    const path = writeText("multiple.toml", before);
+
+    expect(sweepOneTomlConfigForCatalogPins(path, "mcp_servers", false).fixedCount).toBe(2);
+    expect(readFileSync(path, "utf-8")).toBe(
+      before
+        .replace("--package=@playwright/mcp@latest", `--package=${playwrightCatalogPackage()}`)
+        .replace("tasks-mcp@latest", "tasks-mcp@0.10.2"),
+    );
+    expect(sweepOneTomlConfigForCatalogPins(path, "mcp_servers", false).fixedCount).toBe(0);
   });
 
   it("pins npm exec with a leading yes flag and preserves the argument separator", () => {
@@ -302,12 +347,22 @@ describe("sweepOneJsonConfigForCatalogPins", () => {
     expect(readFileSync(path, "utf-8")).toBe(before.replace("tasks-mcp@latest", "tasks-mcp@0.10.2"));
   });
 
+  it("pins the positional package after a value for --allow-scripts", () => {
+    const before = `[mcp_servers.tasks-mcp]\ncommand = "npm"\nargs = ["exec", "--allow-scripts", "tasks-mcp", "--", "tasks-mcp@latest"]\n`;
+    const path = writeText("options.toml", before);
+    expect(sweepOneTomlConfigForCatalogPins(path, "mcp_servers", false).fixedCount).toBe(1);
+    expect(readFileSync(path, "utf-8")).toBe(before.replace("tasks-mcp@latest", "tasks-mcp@0.10.2"));
+  });
+
   it.each([
     { args: ["--loglevel=warn", "run", "exec", "tasks-mcp@latest"] },
     { args: ["exec", "--package=other-package", "--", "tasks-mcp@latest"] },
     { args: ["--loglevel=warn", "exec", "tasks-mcp@latest", "--package=other-package"] },
     { args: ["exec", "tasks-mcp@latest", "--package", "other-package", "--", "--example"] },
-  ])("leaves non-package positional arguments alone for npm $args", ({ args }) => {
+    { args: ["exec", "--call", "tasks-mcp@latest"] },
+    { args: ["exec", "--package=tasks-mcp@latest", "--package", `tasks-mcp@${NEWER}`, "--", "tasks-mcp"] },
+    { args: ["--", "exec", "tasks-mcp@latest"] },
+  ])("leaves npm launch args unchanged for $args", ({ args }) => {
     const before = `[mcp_servers.tasks-mcp]\ncommand = "npm"\nargs = ${JSON.stringify(args)}\n`;
     const path = writeText("options.toml", before);
     expect(sweepOneTomlConfigForCatalogPins(path, "mcp_servers", false).findings).toEqual([]);

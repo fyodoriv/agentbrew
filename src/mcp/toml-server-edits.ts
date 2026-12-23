@@ -71,7 +71,7 @@ function collectArgPins(
   node: AST.TOMLKeyValue,
   parent: (string | number)[],
   key: string,
-  pins: ReadonlyMap<string, TomlArgPin>,
+  pins: ReadonlyMap<string, TomlArgPin[]>,
   edits: TomlEdit[],
 ): void {
   const path = [...parent, ...keyParts(node)];
@@ -80,14 +80,14 @@ function collectArgPins(
     for (const entry of node.value.body) collectArgPins(entry, path, key, pins, edits);
   }
   if (path.length !== 3 || typeof path[1] !== "string" || node.value.type !== "TOMLArray") return;
-  const pin = pins.get(path[1]);
-  if (!pin || path[2] !== pin.field) return;
-  const arg = node.value.elements[pin.index];
-  if (arg?.type !== "TOMLValue" || arg.kind !== "string" || arg.value !== pin.from) return;
-  edits.push({
-    range: arg.range,
-    replacement: arg.style === "literal" ? `'${pin.to}'` : JSON.stringify(pin.to),
-  });
+  for (const pin of pins.get(path[1]) ?? []) {
+    const arg = node.value.elements[pin.index];
+    if (path[2] !== pin.field || arg?.type !== "TOMLValue" || arg.kind !== "string" || arg.value !== pin.from) continue;
+    edits.push({
+      range: arg.range,
+      replacement: arg.style === "literal" ? `'${pin.to}'` : JSON.stringify(pin.to),
+    });
+  }
 }
 
 function applyEdits(text: string, edits: TomlEdit[]): string {
@@ -101,14 +101,15 @@ function applyEdits(text: string, edits: TomlEdit[]): string {
   return next;
 }
 
-/** Replace only the package string. Keep the array layout and comments. */
-export function pinTomlServerArgs(text: string, key: string, pins: ReadonlyMap<string, TomlArgPin>): string {
+/** Replace only the package arguments. Keep the array layout and comments. */
+export function pinTomlServerArgs(text: string, key: string, pins: ReadonlyMap<string, TomlArgPin[]>): string {
   const edits: TomlEdit[] = [];
   for (const node of parseTOML(text).body[0].body) {
     if (node.type === "TOMLKeyValue") collectArgPins(node, [], key, pins, edits);
     else for (const entry of node.body) collectArgPins(entry, node.resolvedKey, key, pins, edits);
   }
-  if (edits.length !== pins.size) throw new Error("Could not locate every Codex MCP package argument.");
+  const pinCount = [...pins.values()].reduce((count, args) => count + args.length, 0);
+  if (edits.length !== pinCount) throw new Error("Could not locate every Codex MCP package argument.");
   const next = applyEdits(text, edits);
   parse(next);
   return next;

@@ -952,6 +952,48 @@ describe("stale file versions", () => {
     expect(second.ledger.stores).toEqual(first.ledger.stores);
   });
 
+  it.each([
+    { project: "new", keepsShared: true },
+    { project: "returning", keepsShared: true },
+    { project: "symlink", keepsShared: false },
+    { project: "unchanged", keepsShared: false },
+  ])("rechecks whether a store appears during cleanup ($project)", async ({ project, keepsShared }) => {
+    const root = fixtureRoot();
+    const projects = join(root, "projects");
+    const stale = long("unrelated stale text");
+    const shared = long("shared text");
+    const store = writeStore(projects, "-proj-alpha", { "first.md": stale, "second.md": shared });
+    const other = join(projects, "-proj-beta");
+    if (project === "returning") mkdirSync(other);
+    const linkedProject = join(root, "linked", "-proj-beta");
+    if (project === "symlink") writeStore(join(root, "linked"), "-proj-beta", { "copy.md": shared });
+    const service = fakeService();
+    const first = await sync(projects, service.memoryClient);
+    rmSync(join(store, "first.md"));
+    rmSync(join(store, "second.md"));
+    const deleteRow = vi
+      .fn(async (id: string) => service.memoryClient.memoryDelete(id))
+      .mockImplementationOnce(async (id) => {
+        const deleted = await service.memoryClient.memoryDelete(id);
+        if (keepsShared) writeStore(projects, "-proj-beta", { "copy.md": shared });
+        if (project === "symlink") symlinkSync(linkedProject, other);
+        return deleted;
+      });
+
+    const second = await sync(projects, { ...service.memoryClient, memoryDelete: deleteRow }, first.ledger);
+
+    expect(deleteRow.mock.calls).toEqual(keepsShared ? [[stale]] : [[stale], [shared]]);
+    expect(contents(service.rows)).toEqual(keepsShared ? [shared] : []);
+    if (keepsShared) {
+      expect(second.result.results[0]).toMatchObject({ status: "skipped", deleted: 1, unsaved: ["second.md"] });
+      expect(second.ledger.stores).toEqual(first.ledger.stores);
+
+      const third = await sync(projects, service.memoryClient, second.ledger);
+      expect(third.result.results).toMatchObject([{ slug: "proj-alpha", status: "synced" }, { slug: "proj-beta" }]);
+      expect(contents(service.rows)).toEqual([shared]);
+    }
+  });
+
   it("keeps a removed file's row while another project still uses it", async () => {
     const projects = join(fixtureRoot(), "projects");
     const text = long("shared fact");

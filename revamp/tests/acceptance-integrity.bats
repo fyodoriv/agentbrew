@@ -1082,8 +1082,10 @@ line(path, {"type": "event_msg", "timestamp": at("2026-12-21", "09:20").isoforma
             "payload": {"type": "item_completed", "item": {"type": "UserMessage", "content": [{"type": "text", "text": "x"}]}}})
 '
   TZ=UTC touch -t 202701110900 "$chats/tool.jsonl" "$chats/other.jsonl"
-  export REVAMP_NOW_EPOCH=1800921600 # 25 January 2027 at 00:00 UTC
+  export REVAMP_NOW_EPOCH=1800835200 # 25 January 2027 at 00:00 UTC
   owner_time snapshot
+  owner_time snapshot
+  jq -e '.prompt_holes | length == 1' "$T/home/.local/state/revamp/owner-time-meta.json"
 
   run owner_weeks
   [ "$status" -eq 0 ]

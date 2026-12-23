@@ -3,7 +3,7 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import TOML from "@iarna/toml";
 import {
@@ -160,6 +160,19 @@ export function publishArtifacts(root, pair, manifest) {
   publishPair(root, ["native", "checkup-run", "darwin-arm64"], pair, manifest);
 }
 
+export function resolvePrebuiltCargo(cargo) {
+  const executable = fs.realpathSync(cargo);
+  // Homebrew wraps cargo and rustup as separate executables in the same directory.
+  const rustup = join(dirname(executable), "rustup");
+  if (!fs.statSync(rustup, { throwIfNoEntry: false })?.isFile()) return executable;
+  try {
+    fs.accessSync(rustup, fs.constants.X_OK);
+  } catch {
+    return executable;
+  }
+  return fs.realpathSync(run(rustup, ["which", "cargo"], { cwd: ROOT }).trim());
+}
+
 async function main() {
   if (
     process.platform !== "darwin" ||
@@ -167,11 +180,9 @@ async function main() {
     JSON.stringify(process.argv.slice(2)) !== '["--verify-reproducible"]'
   )
     throw new Error("Unsupported native builder invocation");
-  let cargo = resolveCargo();
-  if (!cargo) throw new Error("An existing Rust toolchain is required to prepare prebuilts");
-  if (basename(fs.realpathSync(cargo)) === "rustup")
-    cargo = run(join(dirname(cargo), "rustup"), ["which", "cargo"], { cwd: ROOT }).trim();
-  cargo = fs.realpathSync(cargo);
+  const installedCargo = resolveCargo();
+  if (!installedCargo) throw new Error("An existing Rust toolchain is required to prepare prebuilts");
+  const cargo = resolvePrebuiltCargo(installedCargo);
   const toolPath = `${dirname(cargo)}:/usr/bin:/bin:/usr/sbin:/sbin`;
   const version = (command, args) =>
     run(command, args, { env: { PATH: toolPath } })

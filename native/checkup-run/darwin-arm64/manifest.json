@@ -46,7 +46,7 @@
     },
     {
       "path": "scripts/build-native-prebuilt.mjs",
-      "sha256": "33ed4a589142e0f59aae247588ed082a00b119734b4107d270020c8eb83f3628"
+      "sha256": "a8f21fce01c05421c7c636af158ef62dfb2ac11cccd70268ada11c6d697758dc"
     },
     {
       "path": "scripts/native-build-tools.mjs",
@@ -54,21 +54,21 @@
     }
   ],
   "toolchain": {
-    "cargo": "cargo 1.99.1 (5f94df478 2026-08-27) (Homebrew)",
-    "rustc": "rustc 1.99.1 (58cf8f9c3 2026-10-13) (Homebrew)",
-    "clang": "Apple clang version 21.0.0 (clang-2100.4.1.1)",
-    "sdk": "27.2",
-    "ld": "27106.1"
+    "cargo": "cargo 1.100.1 (3acc79c0c 2026-11-05) (Homebrew)",
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25) (Homebrew)",
+    "clang": "Apple clang version 21.0.0 (clang-2100.5.3.3)",
+    "sdk": "27.3",
+    "ld": "27200"
   },
-  "sourceRevision": "81db7d001b89da1251f81ba69ae0889f73073a79",
+  "sourceRevision": "b021280605745db9bb6639f5c704b2846f59c4f3",
   "artifacts": {
     "checkup-run": {
-      "bytes": 497232,
-      "sha256": "cf8d059cee142fc6ff9fd68366ed7be9f51904ecf3c828cd72089b68ef488943"
+      "bytes": 497344,
+      "sha256": "d6e19c574578b87b6ab5d63cde7b6ff504f8e49910558862f7152583e2fc500c"
     },
     "publish-dist": {
-      "bytes": 396336,
-      "sha256": "f95c99814e3777c26a6a9f474cafb56c19339fe016b38972f0c083561b13f44a"
+      "bytes": 396464,
+      "sha256": "24ff7cc1b7a01a2930588aec041610125235d6577d282f3897f169651b41e5ba"
     }
   }
 }

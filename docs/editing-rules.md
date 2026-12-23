@@ -134,6 +134,12 @@ A failed diff or scan exits with no count.
 
 ## Command and gotcha details
 
+- **Checkout version**: `npm run build` records the reachable release tag
+  and commit distance, such as `1.22.0+3.a1b2c3d`. The CLI prints that
+  value without invoking Git. It uses the package version if no release tag
+  is reachable or the build has no checkout. Release jobs set
+  `AGENTBREW_BUILD_RELEASE=1` to use the version they set in `package.json`.
+
 `AGENTS.md` has a size limit, so it keeps these lines short. The full facts:
 
 - **Tests for the diff**: `npm test` runs `vitest related` on the changed

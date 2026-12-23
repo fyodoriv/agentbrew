@@ -88,3 +88,7 @@ jobs:
           node-version-file: .node-version
       - run: npm ci
       - run: node_modules/.bin/vitest run src/catalog/install.test.ts
+      - if: success() || failure()
+        run: node_modules/.bin/vitest run src/commands/cli-install.test.ts src/core/redact-url.test.ts
+      - if: success() || failure()
+        run: node_modules/.bin/biome check --max-diagnostics=100 src/commands/cli-install.ts src/commands/cli-install.test.ts src/catalog/install.ts src/catalog/install.test.ts src/core/redact-url.ts src/core/redact-url.test.ts

@@ -169,6 +169,7 @@ commits_7d_human|health|commits|down|133|223
 open_prs_older_7d|health|prs|down|0|16
 reverted_merges_14d_pct|health|pct|down|2|5
 ci_runner_min_per_merge_7d|health|minutes|down|739|923
+agent_hours_per_merge_7d|health|hours|down|baseline
 owner_decisions_open|health|decisions|down|3|6
 owner_decisions_overdue|health|decisions|down|0|0
 hook_false_blocks_7d|health|blocks|down|0|0'
@@ -596,6 +597,21 @@ g_ci_runner_min_per_merge_7d() {
   [ "$(count_lines <<<"$kept")" -eq "$(count_lines <<<"$runs")" ] || return 1
   dec1 "$(awk -F'\t' -v m="$m" '{ s += $3 } END { print s / m }' <<<"$kept")"
 }
+g_agent_hours_per_merge_7d() {
+  local prs merges hours since=$((NOW_EPOCH - 7 * 86400))
+  prs="$(merged_prs_json 7)" || return 1
+  merges="$(jq -er --argjson since "$since" --argjson now "$NOW_EPOCH" "$PERF_ROWS_JQ"'
+    [.[] | (.mergedAt | utc_seconds) | select(. >= $since and . < $now)] | length | select(. > 0)' <<<"$prs")" || return 1
+  hours="$(set -o pipefail; perf_rows | jq -en --argjson since "$since" --argjson now "$NOW_EPOCH" \
+    --args "$PERF_ROWS_JQ"'
+    ($ARGS.positional | map(split("/") | last)) as $repos
+    | [perf_rows | select(.time < $now)] as $all
+    | select(any($all[]; .time <= $since))
+    | [$all[] | select(.time >= $since) | tool_time | select(.project | IN($repos[]))]
+    | select(length > 0) | hours' "${GH_REPOS[@]}")" || return 1
+  awk -v h="$hours" -v m="$merges" 'BEGIN { printf "%.3f %.12f\n", h / m, h / m }'
+}
+
 # Would-blocks marked wrong in 7 days, from each hook's report-only week (#1675).
 # Unreadable (never 0) before the first week starts, or while a row has no mark.
 g_hook_false_blocks_7d() { REVAMP_HOME="$HOME_DIR" REVAMP_NOW_EPOCH="$NOW_EPOCH" bash "$here/hook-false-blocks.sh" count; }

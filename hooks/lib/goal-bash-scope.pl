@@ -1,11 +1,13 @@
 # Git evidence for goal-judges-before-stop. Never interpret a Bash command.
 # start: remember the initial checkout and its already dirty files.
 # prompt: freeze HEAD for additional judged trees, before later commits.
-# check: compare recorded trees to those commits. Git changes in incidental
+# check: compare recorded trees to those commits and account for pulls. Changes in incidental
 # Bash directories are advisory because a working directory proves no write.
 use strict;
 use warnings;
 use Cwd qw(abs_path);
+use Digest::SHA qw(sha256_hex);
+use Fcntl qw(S_ISLNK S_ISREG);
 use File::Basename qw(dirname);
 use JSON::PP qw(encode_json decode_json);
 use Time::HiRes qw(lstat time);
@@ -27,22 +29,93 @@ sub git {
     return close($fh) ? $out : undef;
 }
 
-sub changes {
-    my ($root, $head) = @_;
-    my $tracked = length $head
-        ? git($root, 'diff', '--no-ext-diff', '--no-renames', '--name-only', '-z', $head, '--')
-        : git($root, 'ls-files', '-z', '--cached');
-    my $new = git($root, 'ls-files', '-z', '--others', '--exclude-standard');
-    die "cannot read Git changes" unless defined $tracked && defined $new;
-    # Keep tracked edits even if they sit under one of these directories.
-    my @untracked = grep { !m{\A(?:rust/target|wt\.noindex)/} } split /\0/, $new;
-    return (split(/\0/, $tracked), @untracked);
+sub tracked_changes {
+    my ($root, @revs) = @_;
+    my $names = git($root, 'diff', '--no-ext-diff', '--no-renames', '--name-only', '-z', @revs, '--');
+    die "cannot read Git changes" unless defined $names;
+    return split /\0/, $names;
 }
 
-# A dirty path is exempt only while its original file is unchanged.
+sub changes {
+    my ($root, $head) = @_;
+    my @tracked;
+    if (length $head) {
+        @tracked = tracked_changes($root, $head);
+    } else {
+        my $cached = git($root, 'ls-files', '-z', '--cached');
+        die "cannot read Git changes" unless defined $cached;
+        @tracked = split /\0/, $cached;
+    }
+    my $new = git($root, 'ls-files', '-z', '--others', '--exclude-standard');
+    die "cannot read Git changes" unless defined $new;
+    # Keep tracked edits even if they sit under one of these directories.
+    my @untracked = grep { !m{\A(?:rust/target|wt\.noindex)/} } split /\0/, $new;
+    return (@tracked, @untracked);
+}
+
+# Use the worktree's HEAD reflog to separate pulls from other HEAD moves.
+# A remote ref alone cannot prove a pull: a local commit can reach it too.
+sub changes_after_pull {
+    my ($root, $base_head) = @_;
+    return unless length $base_head;
+    my $current = git($root, 'rev-parse', '--verify', '-q', 'HEAD') // '';
+    chomp $current;
+    return if !$current || $current eq $base_head;
+    my $log = git($root, 'reflog', 'show', '--format=%H%x09%gs', '-z', 'HEAD');
+    return unless defined $log;
+    my (@moves, $found, $pulled);
+    for my $row (split /\0/, $log) {
+        my ($head, $action) = split /\t/, $row, 2;
+        if ($head eq $base_head) { $found = 1; last }
+        my $pull = $action && $action =~ /\Apull(?: [^\n]*)?: Fast-forward\z/;
+        $pulled ||= $pull;
+        push @moves, [$head, $pull];
+    }
+    return unless $found && $pulled && $moves[0][0] eq $current;
+
+    # Keep staged and unstaged edits, and the net committed delta between pulls.
+    my %local = map { $_ => 1 } changes($root, $current);
+    my ($from, $previous) = ($base_head, $base_head);
+    for my $move (reverse @moves) {
+        my ($head, $pull) = @$move;
+        if ($pull) {
+            $local{$_} = 1 for $from eq $previous ? () : tracked_changes($root, $from, $previous);
+            $from = $head;
+        }
+        $previous = $head;
+    }
+    $local{$_} = 1 for $from eq $current ? () : tracked_changes($root, $from, $current);
+    return [sort keys %local];
+}
+
 sub stamp {
     my @s = lstat($_[0]);
     return @s ? join(':', @s[1,2,7,9,10]) : 'missing';
+}
+
+sub content {
+    my ($path) = @_;
+    my @s = lstat($path);
+    return unless @s;
+    if (S_ISLNK($s[2])) {
+        my $target = readlink $path;
+        return defined $target ? 'link:' . sha256_hex($target) : undef;
+    }
+    return unless S_ISREG($s[2]);
+    open my $fh, '<:raw', $path or return;
+    my $hash = eval { Digest::SHA->new(256)->addfile($fh)->hexdigest };
+    return defined $hash ? join(':', 'file', $s[2] & 0100, $hash) : undef;
+}
+
+sub unchanged {
+    my ($path, $before) = @_;
+    my $current_stamp = stamp($path);
+    # Baselines from earlier versions store only the stamp.
+    return $before eq $current_stamp unless ref $before;
+    return 1 if $before->{stamp} eq $current_stamp;
+    return unless defined $before->{content};
+    my $current_content = content($path);
+    return defined $current_content && $before->{content} eq $current_content;
 }
 
 my @paths = $mode eq 'start' ? () : <STDIN>;
@@ -65,7 +138,8 @@ for my $root (sort keys %roots) {
     chomp $head;
     my %dirty;
     if ($mode eq 'start') {
-        %dirty = map { $_ => stamp("$root/$_") } changes($root, $head);
+        %dirty = map { $_ => { stamp => stamp("$root/$_"), content => scalar content("$root/$_") } }
+            changes($root, $head);
     }
     $base->{$root} = { head => $head, dirty => \%dirty };
 }
@@ -85,10 +159,11 @@ for my $root (sort keys %$base) {
     push @scanned, $root if $recorded{$root};
     my $entry = $base->{$root};
     die "invalid baseline" unless $entry->{head} =~ /\A[0-9a-f]*\z/;
-    for my $name (changes($root, $entry->{head})) {
+    my $local = $recorded{$root} && changes_after_pull($root, $entry->{head});
+    for my $name ($local ? @$local : changes($root, $entry->{head})) {
         my $path = "$root/$name";
         next if grep { $path eq $_ || index($path, "$_/") == 0 } @covered;
-        next if exists $entry->{dirty}{$name} && $entry->{dirty}{$name} eq stamp($path);
+        next if exists $entry->{dirty}{$name} && unchanged($path, $entry->{dirty}{$name});
         $path =~ s/[[:cntrl:]]/?/g;
         push @$paths, $path;
         last if @$paths == 10;

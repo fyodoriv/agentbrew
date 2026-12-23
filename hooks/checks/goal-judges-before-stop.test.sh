@@ -1491,6 +1491,64 @@ SH
   expect "Bash after a host-ended goal leaves its final state alone" 0 "$(run finished)"
 }
 
+# Issue #2609: a neighboring job advances the tracked branch during the goal.
+group_scope_pull() {
+  set -e
+  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+  local peer="$ROOT/peer" repo="$ROOT/work-pulled" out
+  git init -q -b main "$peer"
+  printf 'judged\n' >"$peer/app.txt"
+  printf 'original\n' >"$peer/prior.txt"
+  git -C "$peer" add app.txt prior.txt
+  git -C "$peer" -c user.name=Tester -c user.email=test@example.com commit -qm initial
+  git clone -q "$peer" "$repo"
+  printf 'existing local edit\n' >"$repo/prior.txt"
+  mkdir -p "$ROOT/skill"
+  touch "$ROOT/skill/SKILL.md"
+  jq -cn --arg dir "$repo" '{session_id:"pulled",cwd:$dir,prompt:"/goal ship"}' |
+    RUN_GOAL_SKILL_DIR="$ROOT/skill" bash "$HERE/goal-set-loads-run-goal.sh" >/dev/null
+  goal pulled "Goal result: met (3/3 met)"
+  printf 'Judges: ja, jb, jc\nJudged paths: %s/app.txt\n' "$repo" >"$RUN_GOAL_STATE_DIR/pulled.contract.md"
+  new_goal_row pulled ship
+  bash_call pulled b1 "bash build.sh"
+  panel pulled 9 9 9
+  expect "the initial dirty file allows consensus" 0 "$(run pulled)"
+
+  printf 'upstream one\n' >"$peer/peer.txt"
+  git -C "$peer" add peer.txt
+  git -C "$peer" -c user.name=Tester -c user.email=test@example.com commit -qm peer
+  git -C "$repo" pull -q --ff-only
+  expect "a fast-forward pull outside judged paths allows consensus" 0 "$(run pulled)"
+
+  cp "$repo/prior.txt" "$repo/prior.tmp"
+  mv -f "$repo/prior.tmp" "$repo/prior.txt"
+  expect "rewriting an initially dirty file with the same content allows consensus" 0 "$(run pulled)"
+  printf 'new local edit\n' >"$repo/prior.txt"
+  check "new content in an initially dirty file still blocks" grep -Fq "/prior.txt" <(run_out pulled)
+  printf 'existing local edit\n' >"$repo/prior.txt"
+  # Start the next cases with a fresh Stop block budget.
+  rm -f "$RUN_GOAL_STATE_DIR/pulled.judgeblocks"
+
+  rm "$repo/peer.txt"
+  check "a goal edit that restores the pre-pull tree still blocks" grep -Fq "/peer.txt" <(run_out pulled)
+  printf 'goal edit to the pulled file\n' >"$repo/peer.txt"
+  check "an unstaged edit on a pulled path still blocks" grep -Fq "/peer.txt" <(run_out pulled)
+  git -C "$repo" add peer.txt
+  check "a staged edit on a pulled path still blocks" grep -Fq "/peer.txt" <(run_out pulled)
+  git -C "$repo" -c user.name=Tester -c user.email=test@example.com commit -qm goal
+  check "a committed edit on a pulled path still blocks" grep -Fq "/peer.txt" <(run_out pulled)
+
+  git -C "$peer" fetch -q "$repo" main
+  git -C "$peer" merge --ff-only -q FETCH_HEAD
+  printf 'upstream two\n' >"$peer/another-peer.txt"
+  git -C "$peer" add another-peer.txt
+  git -C "$peer" -c user.name=Tester -c user.email=test@example.com commit -qm 'peer again'
+  git -C "$repo" pull -q --ff-only
+  out="$(run_out pulled || true)"
+  check "a local commit still blocks after it reaches upstream" grep -Fq "/peer.txt" <<<"$out"
+  check "a later pull still omits upstream-only paths from the block" test "${out#*/another-peer.txt}" = "$out"
+}
+
 group_goalend() {
 goal gend "Goal result: met (3/3 met)"; new_goal_row gend "ship v2"; printf 'ship v2\n' >"$RUN_GOAL_STATE_DIR/gend.owner.md"
 panel gend 8 9 10
@@ -1777,7 +1835,7 @@ STUB
 }
 
 # Slowest groups first, so the last groups to start are short ones.
-ALL_GROUPS="scope path_read rounds giveup2 round10 round6 giveup models background_wait scores nextstep background notify cache rerolls rounds2 round10b round6b codex hosted retro goalend round4 verdicts round9 promise pathbar freeze round13 lastround optin editscope labels overseer"
+ALL_GROUPS="scope scope_pull path_read rounds giveup2 round10 round6 giveup models background_wait scores nextstep background notify cache rerolls rounds2 round10b round6b codex hosted retro goalend round4 verdicts round9 promise pathbar freeze round13 lastround optin editscope labels overseer"
 
 run_group() { # name; call in a subshell: it sets ROOT and the exported folders
   GROUP="$1"; ROOT="$BASE/$1"; PASS=0; FAIL=0; FAIL_DETAILS=()

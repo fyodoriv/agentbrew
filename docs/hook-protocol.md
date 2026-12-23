@@ -654,8 +654,13 @@ When a live goal uses Bash, Stop checks Git for changes outside the judged
 paths. The `/goal` hook saves the starting checkout's HEAD and existing
 changes in `<session id>.gitbase`. The first judge prompt records HEAD for
 other judged worktrees. An omitted path in those recorded trees blocks a
-success claim. Stop skips unchanged prior edits, ignored files, the state
-and judge folders, and untracked files under `rust/target/` and `wt.noindex/`.
+success claim. Stop uses the checkout's HEAD reflog to skip commits brought
+in by fast-forward pulls since the baseline. It still checks local commits,
+staged changes and working-tree edits, including edits to pulled files.
+When the reflog lacks the baseline, Stop compares with the saved HEAD.
+Stop skips prior edits with the same content and executable mode even
+after a file rewrite. It also skips ignored files, the state and judge
+folders, and untracked files under `rust/target/` and `wt.noindex/`.
 Tracked changes in those directories still count.
 
 When Stop learns about a worktree only from a working directory, it compares

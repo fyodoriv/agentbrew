@@ -454,7 +454,8 @@ function prepareCodexAuthPlan(
         if (typeof entry?.url !== "string") nextAuth.delete(serverName);
       }
       if (nextAuth.size > 0) {
-        (manifest.codexMcpAuth ??= {})[path] = Object.fromEntries(nextAuth);
+        manifest.codexMcpAuth ??= {};
+        manifest.codexMcpAuth[path] = Object.fromEntries(nextAuth);
       } else if (previousAuth) {
         delete manifest.codexMcpAuth?.[path];
       }

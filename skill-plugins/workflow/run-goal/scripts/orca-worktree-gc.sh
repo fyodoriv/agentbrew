@@ -578,7 +578,6 @@ trim_worker() {
       skip_trim_for_activity
       return
     fi
-    [ -z "$(worker_busy)" ] || return 0
   else
     mode=--dry-run
   fi

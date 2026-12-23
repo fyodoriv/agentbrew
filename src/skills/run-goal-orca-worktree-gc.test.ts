@@ -643,6 +643,18 @@ describe("idle worker build output", () => {
     expect(existsSync(wt)).toBe(true);
   });
 
+  it("does not trim when a build starts after the first idle read", () => {
+    const wt = workerWithOutput("sprint-late-build");
+    prs([]);
+    const later = join(scratch, "late-build");
+    writeFileSync(`${later}.rows`, "100 1 2-00:00:00 /bin/sh\n101 100 00:01 cargo build\n");
+    writeFileSync(`${later}.cwds`, `p100\nfcwd\nn${caller}\np101\nfcwd\nn${wt}\n`);
+
+    const result = run(["--agents-file", agentsFile([]), "--go"], { FAKE_LATER: later });
+    expect(result.status, result.stderr).toBe(0);
+    expect(existsSync(join(wt, "node_modules"))).toBe(true);
+  });
+
   it("names an orphaned helper, and stops counting it after a day", () => {
     const old = workerWithOutput("sprint-old-orphan");
     const young = workerWithOutput("sprint-young-orphan");

@@ -6,10 +6,15 @@ on:
         description: Exact source commit to check
         required: true
         type: string
+      suite:
+        description: Focused suite to run
+        default: sync
+        type: string
 permissions:
   contents: read
 jobs:
   lint-diagnostics:
+    if: inputs.suite == 'sync'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -30,3 +35,26 @@ jobs:
         run: |
           node_modules/.bin/tsc --noEmit
           node_modules/.bin/vitest run src/sync/skill-directories.test.ts src/sync/skills-sync.test.ts src/core/transforms.test.ts
+  gauge-regressions:
+    if: inputs.suite == 'gauges'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      DO_NOT_TRACK: "1"
+      AGENTBREW_TELEMETRY: "0"
+      REVAMP_POSTHOG_URL: http://127.0.0.1:1
+      REVAMP_POSTHOG_API: http://127.0.0.1:1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.ref }}
+      - name: Install fixture tools
+        run: |
+          if ! command -v bats >/dev/null || ! command -v rg >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y bats ripgrep
+          fi
+      - name: Run focused gauge fixtures with stubbed services
+        run: |
+          bats --filter 'gauge regression:|S07 npm gauge finds|plugin bundle trial: a failed marketplace' revamp/tests/acceptance-integrity.bats

@@ -222,7 +222,13 @@ describe("plugin lifecycle observation", () => {
     const { observe, records, fallback } = syntheticObserver([200]);
     let settled = false;
 
-    void observe("update", () => new Promise<never>(() => {})).then(
+    let recordedWhenRun: typeof records | undefined;
+    const action = vi.fn(() => {
+      recordedWhenRun = [...records];
+      return new Promise<never>(() => {});
+    });
+
+    void observe("update", action).then(
       () => {
         settled = true;
       },
@@ -232,7 +238,10 @@ describe("plugin lifecycle observation", () => {
     );
     await new Promise<void>((resolve) => setImmediate(resolve));
 
-    expect(records).toStrictEqual([{ invocation: "synthetic-lifecycle", stage: "update", state: "begin", time: 200 }]);
+    const begin = { invocation: "synthetic-lifecycle", stage: "update", state: "begin", time: 200 };
+    expect(action).toHaveBeenCalledOnce();
+    expect(recordedWhenRun).toStrictEqual([begin]);
+    expect(records).toStrictEqual([begin]);
     expect(settled).toBe(false);
     expect(fallback).toEqual([]);
     expect(observe.health()).toBe("pending");
@@ -245,6 +254,11 @@ describe("plugin lifecycle observation", () => {
       new Error(`PRIVATE_MARKER_MESSAGE ${privateArgs.join(" ")}`, { cause: "PRIVATE_MARKER_CAUSE" }),
       { code: "PRIVATE_MARKER_CODE", path: "/private/marker/checkout" },
     );
+    const consoles = (["log", "error", "warn", "info", "debug"] as const).map((name) =>
+      vi.spyOn(console, name).mockImplementation(() => {}),
+    );
+    // Earlier cases in this file leave their calls on the shared spies.
+    for (const spy of consoles) spy.mockClear();
 
     await expect(
       observe("rollback", () => {
@@ -258,14 +272,10 @@ describe("plugin lifecycle observation", () => {
     ]);
     expect(fallback).toEqual([]);
     expect(observe.health()).toBe("healthy");
-    const output = JSON.stringify({
-      records,
-      fallback,
-      consoleLogs: vi.mocked(console.log).mock.calls,
-      consoleErrors: vi.mocked(console.error).mock.calls,
-    });
-    expect(output).not.toMatch(/PRIVATE_MARKER|\/private\/marker/);
-    expect(output).not.toContain(privateArgs[0]);
+    for (const spy of consoles) {
+      expect(spy).not.toHaveBeenCalled();
+      spy.mockRestore();
+    }
   });
 });
 

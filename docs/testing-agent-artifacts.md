@@ -16,7 +16,7 @@ Use Vitest or shell fixtures when the invariant is structural or pure:
 These tests should run inside `npm run verify`.
 
 A Vitest `-t` filter matches name substrings. When a measurement selects
-controls by name, check the reported test list: a broader match such as
+controls by name, check the reported test list: a narrower match such as
 `plugin lifecycle observation output` can pass while the controls named by a
 shorter filter such as `plugin lifecycle observation` are still missing.
 

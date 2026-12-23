@@ -1044,12 +1044,12 @@ printf -- '- 2026-11-20 session calf state %s: 9/10. Caught: x. Missed: y.\n' "$
 expect "calibration notes with no Rubric <sha> line after a round block" 2 "$(run calf)"
 check "that block names the floor" grep -q 'below the rubric floor' <(run_out calf)
 check "that block does not claim the contract or a rubric changed" bash -c '! grep -q "changed after" <<<"$1"' _ "$(run_out calf)"
-# An unreadable folder makes goal-state.sh exit with no message. That still blocks.
+# An unreadable judged folder blocks and reports its path.
 if [ "$(id -u)" != 0 ]; then
   goal silent "Goal result: met (3/3 met)"
   mkdir -p "$ROOT/work-silent/locked"; chmod 000 "$ROOT/work-silent/locked"
-  expect "a state check that fails with no message blocks" 2 "$(run silent)"
-  check "that block says the state check failed" grep -q 'state check failed with no message' <(run_out silent)
+  expect "an unreadable judged folder blocks" 2 "$(run silent)"
+  check "that block names the unreadable judged path" grep -Fq "cannot read judged path: $ROOT/work-silent" <(run_out silent)
   chmod 755 "$ROOT/work-silent/locked"
 fi
 
@@ -1753,7 +1753,8 @@ fi
 exec "$REAL_FIND" "$@"
 STUB
   chmod +x "$fixture_bin/find"
-  check "two readable paths produce a token" bash "$STATE_SH" "$contract" >"$ROOT/readable"
+  bash "$STATE_SH" "$contract" >"$ROOT/readable"
+  check "two readable paths produce a token" grep -q '^gs3-' "$ROOT/readable"
   local path
   for path in "$first" "$second"; do
     rc=0

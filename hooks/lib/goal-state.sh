@@ -319,11 +319,14 @@ HASHES="$(
     if [ -d "$p" ] && git -C "$p" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
       # Tracked, untracked, and ignored files (an ignored folder counts by
       # name only: node_modules is too big to hash on every Stop).
-      (cd "$p" && { git ls-files -z -co --exclude-standard -- .
+      (cd "$p" && { git ls-files -z -co --exclude-standard -- . &&
         git ls-files -z -oi --exclude-standard --directory -- .; } 2>/dev/null | LC_ALL=C sort -zu | perl -e "$WS_HASH" "$(cache_for "$p")" "$RACY" "$RETRO_FILE")
     else
       find "$p" -type f -not -path '*/.git/*' -print0 2>/dev/null | LC_ALL=C sort -z | perl -e "$WS_HASH" "$(cache_for "$p")" "$RACY" "$RETRO_FILE"
-    fi
+    fi || {
+      printf 'goal-state: cannot read judged path: %s\n' "$p" >&2
+      exit 2
+    }
   done <<<"$PATHS"
 )" || exit 2
 CODE="$(printf '%s\n' "$HASHES" | cut -d' ' -f2 | sha16)" || exit 2

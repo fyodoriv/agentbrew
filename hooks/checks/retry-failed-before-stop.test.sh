@@ -273,11 +273,14 @@ OUT="$(run_hook "$T20" false)"
 printf '%s' "$OUT" | jq -es '.[0] | .decision=="block" and (.reason|contains("mcp__deploy__run"))' >/dev/null
 check "Test 20a failure before 2000 attachments → block ($OUT)" "$?"
 
+# Its own transcript: 20a's call is already reported for $T20.
+T20B="$TMP/long-turn-retried.jsonl"
+cp "$T20" "$T20B"
 {
   call q2 mcp__deploy__run '{}'
   result q2 false "ok"
-} >>"$T20"
-OUT="$(run_hook "$T20" false)" && [ -z "$OUT" ]
+} >>"$T20B"
+OUT="$(run_hook "$T20B" false)" && [ -z "$OUT" ]
 check "Test 20b matching retry after 2000 attachments → allow ($OUT)" "$?"
 
 T21="$TMP/no-prompt.jsonl"

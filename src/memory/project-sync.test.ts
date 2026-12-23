@@ -1,9 +1,10 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createFetchMemoryMcpClient,
+  McpToolError,
   type MemoryIngestOptions,
   type MemoryIngestResult,
   type MemoryMcpClient,
@@ -437,5 +438,99 @@ describe("syncClaudeProjectMemories", () => {
       );
       expect(Object.keys(ledger?.stores ?? {})).toHaveLength(2);
     }
+  });
+});
+
+describe("stale file versions", () => {
+  type Row = { id: string; content: string; tags: string[]; metadata: { source: string } };
+
+  /** A synthetic memory service: one row per distinct file text. Ingest never retires old rows. */
+  function fakeService() {
+    const rows = new Map<string, Row>();
+    const memoryClient: MemoryMcpClient = {
+      ...client(),
+      memoryIngest: async ({ directoryPath, tags }) => {
+        for (const name of readdirSync(directoryPath).filter((file) => file.endsWith(".md"))) {
+          const source = join(directoryPath, name);
+          const content = readFileSync(source, "utf-8");
+          if (!rows.has(content)) rows.set(content, { id: content, content, tags, metadata: { source } });
+        }
+        return { chunksStored: rows.size };
+      },
+      tagMatch: async (tags) => [...rows.values()].filter((row) => tags.every((tag) => row.tags.includes(tag))),
+      memoryDelete: vi.fn(async (id: string) => rows.delete(id)),
+    };
+    return { rows, memoryClient };
+  }
+
+  async function sync(projectsDir: string, memoryClient: MemoryMcpClient, ledger?: ProjectMemorySyncLedger) {
+    let next: ProjectMemorySyncLedger | undefined;
+    const result = await syncClaudeProjectMemories({
+      projectsDir,
+      client: memoryClient,
+      ...(ledger ? { ledger } : {}),
+      writeLedger: (written) => {
+        next = written;
+      },
+    });
+    return { result, ledger: next! };
+  }
+
+  function setup(files: Record<string, string>) {
+    const projects = join(fixtureRoot(), "projects");
+    const store = writeStore(projects, "-proj-alpha", files);
+    return { projects, store, service: fakeService() };
+  }
+
+  const contents = (rows: Map<string, Row>) => [...rows.keys()].sort();
+
+  it("leaves one version per file after an edit-and-ingest cycle", async () => {
+    const { projects, store, service } = setup({ "fact.md": "alpha v1", "other.md": "untouched" });
+    const first = await sync(projects, service.memoryClient);
+
+    writeFileSync(join(store, "fact.md"), "alpha v1 appended", "utf-8");
+    await sync(projects, service.memoryClient, first.ledger);
+
+    expect(contents(service.rows)).toEqual(["alpha v1 appended", "untouched"]);
+    expect(vi.mocked(service.memoryClient.memoryDelete).mock.calls).toEqual([["alpha v1"]]);
+  });
+
+  it("cleans old versions once when the ledger predates per-file evidence", async () => {
+    const { projects, store, service } = setup({ "fact.md": "alpha v1" });
+    const first = await sync(projects, service.memoryClient);
+    writeFileSync(join(store, "fact.md"), "alpha v2", "utf-8");
+    const tags = service.rows.get("alpha v1")!.tags;
+    service.rows.set("alpha v2", {
+      id: "alpha v2",
+      content: "alpha v2",
+      tags,
+      metadata: { source: join(store, "fact.md") },
+    });
+    for (const entry of Object.values(first.ledger.stores)) delete entry.files;
+
+    await sync(projects, service.memoryClient, first.ledger);
+
+    expect(contents(service.rows)).toEqual(["alpha v2"]);
+  });
+
+  it("does not advance the ledger when the cleanup fails, and keeps rows of removed files", async () => {
+    const { projects, store, service } = setup({ "fact.md": "alpha v1", "gone.md": "removed later" });
+    const first = await sync(projects, service.memoryClient);
+    rmSync(join(store, "gone.md"));
+    writeFileSync(join(store, "fact.md"), "alpha v2 longer", "utf-8");
+    const broken: MemoryMcpClient = {
+      ...service.memoryClient,
+      tagMatch: async () => {
+        throw new McpToolError("memory_list", "Error listing memories: boom");
+      },
+    };
+
+    const failed = await sync(projects, broken, first.ledger);
+
+    expect(failed.result.results[0]).toMatchObject({ status: "skipped", detail: "tool-error" });
+    expect(failed.ledger.stores).toEqual(first.ledger.stores);
+
+    await sync(projects, service.memoryClient, first.ledger);
+    expect(contents(service.rows)).toEqual(["alpha v2 longer", "removed later"]);
   });
 });

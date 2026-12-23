@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { MEMORY_MCP_URL } from "./constants.js";
 import {
   createFetchMemoryMcpClient,
@@ -19,6 +19,8 @@ import {
 const PROJECT_MEMORY_TAG = "claude-project-memory";
 const PROJECT_MEMORY_SOURCE_TAG_PREFIX = "project-source:";
 const DEFAULT_SYNC_TIMEOUT_MS = 120_000;
+/** The service's directory ingest stops at this many files. */
+const INGEST_FILE_LIMIT = 100;
 
 export interface ClaudeProjectMemoryStore {
   directory: string;
@@ -26,6 +28,8 @@ export interface ClaudeProjectMemoryStore {
   slug: string;
   fileCount: number;
   fingerprint: string;
+  /** Metadata fingerprint of each file, keyed by a hash of its name. */
+  files: Record<string, string>;
 }
 
 export type ProjectMemorySyncStoreStatus = "synced" | "skipped" | "unchanged" | "would-sync";
@@ -86,12 +90,18 @@ function storeId(directory: string): string {
   return fingerprint([resolve(directory)]);
 }
 
-function storeFingerprint(directory: string, filenames: string[]): string {
+function storeFingerprints(
+  directory: string,
+  filenames: string[],
+): { fingerprint: string; files: Record<string, string> } {
   const details = filenames.map((filename) => {
     const stats = statSync(join(directory, filename));
-    return `${filename}\u0000${stats.size}\u0000${stats.mtimeMs}`;
+    return { filename, detail: `${filename}\u0000${stats.size}\u0000${stats.mtimeMs}` };
   });
-  return fingerprint(details);
+  return {
+    fingerprint: fingerprint(details.map(({ detail }) => detail)),
+    files: Object.fromEntries(details.map(({ filename, detail }) => [fingerprint([filename]), fingerprint([detail])])),
+  };
 }
 
 function markdownFilenames(directory: string): string[] {
@@ -130,7 +140,7 @@ export function discoverClaudeProjectMemoryStores(projectsDir: string): ClaudePr
         id: storeId(directory),
         slug: claudeProjectDirToSlug(projectDir),
         fileCount: filenames.length,
-        fingerprint: storeFingerprint(directory, filenames),
+        ...storeFingerprints(directory, filenames),
       });
     } catch {
       // A concurrent Claude write can briefly race file metadata collection.
@@ -184,7 +194,8 @@ function ingestOptions(store: ClaudeProjectMemoryStore): MemoryIngestOptions {
 
 function isStoreStale(store: ClaudeProjectMemoryStore, ledger: ProjectMemorySyncLedger | undefined): boolean {
   const prior = ledger?.stores[store.id];
-  return prior?.fingerprint !== store.fingerprint || prior.fileCount !== store.fileCount;
+  // An entry without per-file evidence syncs once more, which clears old versions.
+  return prior?.fingerprint !== store.fingerprint || prior.fileCount !== store.fileCount || !prior.files;
 }
 
 function storesToSync(
@@ -274,6 +285,29 @@ function unavailableResults(stores: ClaudeProjectMemoryStore[]): ProjectMemorySy
   }));
 }
 
+/**
+ * Delete the rows of each file that changed since the last sync. Ingest only
+ * adds rows, so old versions would otherwise stay and conflict with the new
+ * one. This runs before ingest, so the service cannot reject the new text as a
+ * duplicate of the old one. The file stays the source of truth: ingest writes
+ * its current text back, and a failed run leaves the ledger stale for a retry.
+ */
+async function deleteOldVersions(
+  client: MemoryMcpClient,
+  store: ClaudeProjectMemoryStore,
+  syncedFiles: Record<string, string> = {},
+): Promise<void> {
+  // Past the limit, ingest might not write a deleted file's text back.
+  if (store.fileCount > INGEST_FILE_LIMIT) return;
+  const changed = new Set(Object.keys(store.files).filter((key) => store.files[key] !== syncedFiles[key]));
+  if (changed.size === 0) return;
+  const rows = await client.tagMatch([PROJECT_MEMORY_TAG, projectMemorySourceTag(store)], true);
+  for (const row of rows) {
+    const source = row.metadata?.source;
+    if (typeof source === "string" && changed.has(fingerprint([basename(source)]))) await client.memoryDelete(row.id);
+  }
+}
+
 async function ingestStores(
   client: MemoryMcpClient,
   stores: ClaudeProjectMemoryStore[],
@@ -283,10 +317,12 @@ async function ingestStores(
   const results: ProjectMemorySyncStoreResult[] = [];
   for (const store of stores) {
     try {
+      await deleteOldVersions(client, store, nextStores[store.id]?.files);
       const ingest = await client.memoryIngest(ingestOptions(store));
       nextStores[store.id] = {
         fingerprint: store.fingerprint,
         fileCount: store.fileCount,
+        files: store.files,
         lastSyncedAt: now().toISOString(),
         chunksStored: ingest.chunksStored,
       };

@@ -663,6 +663,8 @@ Each store is tagged `claude-project-memory` and `project:<slug>`, so all
 primary agents search the same managed daemon while Claude remains the only
 local-file source.
 
+When you edit a memory file, the next sync deletes that file's old rows and ingests the new text. Old versions no longer show up as conflicts.
+
 Normal syncs use ledger fingerprints to skip unchanged stores; `--force` is
 the deliberate recovery path when a full re-ingest is needed. Each new record
 also carries a stable `project-source:sha256:…` tag. The readable

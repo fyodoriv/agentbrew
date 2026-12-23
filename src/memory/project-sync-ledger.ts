@@ -10,6 +10,8 @@ export interface ProjectMemorySyncStoreLedger {
   fileCount: number;
   lastSyncedAt: string;
   chunksStored: number;
+  /** Absent in entries written before old-version cleanup. */
+  files?: Record<string, string>;
 }
 
 export interface ProjectMemorySyncLedger {
@@ -30,7 +32,9 @@ function isStoreLedger(value: unknown): value is ProjectMemorySyncStoreLedger {
     typeof value.fingerprint === "string" &&
     typeof value.fileCount === "number" &&
     typeof value.lastSyncedAt === "string" &&
-    typeof value.chunksStored === "number"
+    typeof value.chunksStored === "number" &&
+    (value.files === undefined ||
+      (isRecord(value.files) && Object.values(value.files).every((file) => typeof file === "string")))
   );
 }
 

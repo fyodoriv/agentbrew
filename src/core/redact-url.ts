@@ -9,10 +9,11 @@
 
 /** `http(s)://<userinfo>@`. No `\b`: chalk's color code before a URL ends in a letter. */
 // Greedy up to the last `@` before the path, so an unencoded `@` in a password is covered too.
-const HTTP_USERINFO = /(https?:\/\/)[^\s/'"`]+@/gi;
+// An apostrophe is valid in user info, even when a message quotes the URL.
+const HTTP_USERINFO = /(https?:\/\/)[^\s/"`]+@/gi;
 
 /** `<scheme>://<user>:<password>@` for any other scheme. */
-const OTHER_PASSWORD = /((?!https?:)[a-z][a-z0-9+.-]*:\/\/[^\s/:@'"`]+):[^\s/'"`]+@/gi;
+const OTHER_PASSWORD = /((?!https?:)[a-z][a-z0-9+.-]*:\/\/[^\s/:@'"`]+):[^\s/"`]+@/gi;
 
 /** `text` with every URL credential shown as `***`. Safe to print or log. */
 export function redactUrlCredentials(text: string): string {

@@ -214,7 +214,7 @@ describe("cloneOrUpdateRepo pins the exact ref (real git)", () => {
     let dir = "";
     try {
       dir = cloneOrUpdateRepo(source, "gitdir-env", "feature");
-      expect(head(dir)).toBe(feature);
+      expect(git(dir, "--git-dir=.git", "rev-parse", "HEAD")).toBe(feature);
       cloneOrUpdateRepo(source, "gitdir-env", "main");
       // No ref: `mcp update` runs fetch --tags and pull, which must stay in the cache too.
       cloneOrUpdateRepo(source, "gitdir-env");

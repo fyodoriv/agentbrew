@@ -1296,7 +1296,10 @@ service or file permission error stays unresolved. Without a
 known user turn, the hook allows the stop. It shows validated tool names
 and prompts the agent to
 verify uncertain outcomes before repeating an authorized, safe action.
-The reminder runs once. `stop_hook_active` allows the next stop.
+The reminder runs once for each failed call. `stop_hook_active` allows the
+next stop, and later stops skip the calls already reported. A good result can
+exit non-zero (`grep -c` with no match), and no retry of it can succeed. The
+reported call IDs stay in `${XDG_STATE_HOME:-~/.local/state}/agentbrew/`.
 Use `HOOK_BYPASS_RETRY_FAILED_BEFORE_STOP=1` to bypass this reminder.
 
 ## Ask the owner about owner-review PRs

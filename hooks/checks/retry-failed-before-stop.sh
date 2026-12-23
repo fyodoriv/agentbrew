@@ -3,7 +3,7 @@
 #
 # **Hook**: retry-failed-before-stop
 # **Event**: Stop
-# **Verdict**: block (once per turn)
+# **Verdict**: block (once per failed call)
 # **Bypass**: HOOK_BYPASS_RETRY_FAILED_BEFORE_STOP=1
 #
 # Reads the transcript and finds tool calls in this turn (since the last real
@@ -12,7 +12,9 @@
 # A later success or denial resolves the same tool and input.
 # The reminder names only the tools and asks the agent to check
 # the outcome before retrying safe, authorized actions. `stop_hook_active`
-# allows the stop after the one reminder.
+# allows the stop after the one reminder. A later Stop does not report the
+# same call again: a good result can exit non-zero (`grep -c` with no match),
+# and no retry of it can succeed (issue 2551).
 
 set -uo pipefail
 
@@ -59,9 +61,19 @@ with open(sys.argv[1], "rb") as transcript, mmap.mmap(
 PY
 }
 
-REASON="$(reverse_messages 2>/dev/null |
-  hook_jq -L "$__HOOK_LIB_DIR" -nr -f "$__HOOK_LIB_DIR/retry-failed-before-stop.jq" 2>/dev/null)"
-[ -n "$REASON" ] || verdict_allow "$HOOK_ID" "no unretried failures"
+# The call IDs already reported, one JSON string per line, per transcript.
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/agentbrew/$HOOK_ID"
+STATE_FILE="$STATE_DIR/$(printf '%s' "$TRANSCRIPT" | cksum | tr -c '0-9\n' '-')"
+REPORTED="$(hook_jq -nc '[inputs]' "$STATE_FILE" 2>/dev/null)"
+
+FOUND="$(reverse_messages 2>/dev/null |
+  hook_jq -L "$__HOOK_LIB_DIR" -nc --argjson reported "${REPORTED:-[]}" \
+    -f "$__HOOK_LIB_DIR/retry-failed-before-stop.jq" 2>/dev/null)"
+[ -n "$FOUND" ] || verdict_allow "$HOOK_ID" "no unreported failures"
+REASON="$(printf '%s' "$FOUND" | hook_jq -r '.reason')"
+# A state write failure only means one more reminder later.
+mkdir -p "$STATE_DIR" 2>/dev/null &&
+  printf '%s' "$FOUND" | hook_jq -c '.ids[]' >>"$STATE_FILE" 2>/dev/null
 
 # shellcheck disable=SC2016
 hook_jq -nc --arg reason "$REASON" '{decision: "block", reason: $reason}' || exit 0

@@ -297,6 +297,29 @@ T_BLOB="$TMP/blob.jsonl"
 OUT="$(run_hook "$T_BLOB" false)"
 check "copied rows keep the block for a failed call ($OUT)" "$(printf '%s' "$OUT" | jq -e '.decision=="block"' >/dev/null 2>&1 && echo 0 || echo 1)"
 
+# Issue 2551: a good result can exit non-zero. No retry of it can succeed, so
+# each failed call is reported once. A new failure still blocks.
+T22="$TMP/expected-nonzero.jsonl"
+{
+  user "run the leak check"
+  call s1 Bash '{"command":"grep -c secret diff.txt"}'
+  result s1 true "Exit code 1"
+} >"$T22"
+OUT="$(run_hook "$T22" false)"
+check "Test 22a first stop reports the failure ($OUT)" "$(printf '%s' "$OUT" | jq -e '.decision=="block"' >/dev/null 2>&1 && echo 0 || echo 1)"
+{
+  call s2 Bash '{"command":"grep -c secret diff.txt || true"}'
+  result s2 false "0"
+} >>"$T22"
+OUT="$(run_hook "$T22" false)" && [ -z "$OUT" ]
+check "Test 22b a later stop stays quiet about the same call ($OUT)" "$?"
+{
+  call s3 Query '{}'
+  result s3 true "connection refused"
+} >>"$T22"
+OUT="$(run_hook "$T22" false)"
+check "Test 22c a new failure blocks and names only itself ($OUT)" "$(printf '%s' "$OUT" | jq -e '.decision=="block" and (.reason|contains("Query") and (contains("Bash")|not))' >/dev/null 2>&1 && echo 0 || echo 1)"
+
 echo ""
 echo "retry-failed-before-stop.sh: $PASS passed, $FAIL failed"
 if [ "$FAIL" -gt 0 ]; then

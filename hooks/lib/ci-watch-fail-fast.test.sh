@@ -120,7 +120,7 @@ fresh() { FIX="$ROOT/$1"; mkdir -p "$FIX"; }
 fresh missing
 env -u BASH_ENV -u ENV FIX="$FIX" PATH="$ROOT/bin:$PATH" node - "$SCRIPT" <<'JS' || FAIL=1
 const { spawnSync } = require("node:child_process");
-for (const flag of ["--repo", "--interval", "--timeout", "--no-checks-grace"]) {
+for (const flag of ["--repo", "--interval", "--timeout", "--no-checks-grace", "--checks-settle"]) {
   const result = spawnSync("bash", [process.argv[2], "1234", flag], { encoding: "utf8", timeout: 1000 });
   if (result.status !== 2 || !result.stderr.includes(flag + " needs a value")) {
     console.error("FAIL", flag, "expected exit 2 and a missing value error, got", result.error?.code ?? result.status, result.stderr);
@@ -379,7 +379,7 @@ grep -q annotations "$FIX/calls" && { echo "FAIL cancel after steps: read annota
 fresh nochecks
 echo 4 >"$FIX/no-checks"
 echo "[$(chk verify pass 22)]" >"$FIX/checks-1.json"
-run_case "no checks yet" 0 "All 1 checks on PR 1373 passed." "!gh failed" -- 1373
+run_case "no checks yet" 0 "All 1 checks on PR 1373 passed." "!gh failed" -- --checks-settle 0 1373
 
 # 16. After the grace period, a PR that still has no checks exits 3 and says why.
 fresh nochecksever
@@ -391,6 +391,20 @@ run_case "no checks grace over" 3 "gh failed 3 times" "no checks reported" -- --
 fresh nocheckstimeout
 echo 1000 >"$FIX/no-checks"
 run_case "no checks timeout" 124 "timed out" -- --no-checks-grace=600 --timeout 0 1373
+
+# 18. After that wait, one small green check is not the set: CI registers later.
+fresh latecheck
+echo 3 >"$FIX/no-checks"
+echo "[$(chk 'OSS Readiness' pass 21)]" >"$FIX/checks-1.json"
+echo "[$(chk 'OSS Readiness' pass 21)]" >"$FIX/checks-2.json"
+echo "[$(chk 'OSS Readiness' pass 21),$(chk CI fail 22)]" >"$FIX/checks-3.json"
+run_case "late CI after wait" 1 "FAILED: CI" "!checks on PR 1373 passed" -- 1373
+
+# 19. The settle wait stays inside --timeout.
+fresh settletimeout
+echo 1 >"$FIX/no-checks"
+echo "[$(chk 'OSS Readiness' pass 21)]" >"$FIX/checks-1.json"
+run_case "settle timeout" 124 "timed out" "!checks on PR" -- --checks-settle=600 --timeout 1 1373
 
 [ "$FAIL" = 0 ] && echo "ci-watch-fail-fast: all passed"
 exit $FAIL

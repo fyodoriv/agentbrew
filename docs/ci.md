@@ -527,9 +527,13 @@ A PR has no check runs for a short time after `gh pr create`. In PR mode the
 watcher counts `no checks reported` as pending for 600 seconds
 (`--no-checks-grace S` changes this). After that it counts it as a `gh` error
 and exits 3 after three in a row. `--timeout` still ends the wait.
+The first check can register before `CI` does. So after such a wait the watcher
+reports green only when the PR listed no new check for 60 seconds
+(`--checks-settle S` changes this).
 
-If the command ends with `--repo`, `--interval`, `--timeout` or
-`--no-checks-grace` without a
+If the command ends with `--repo`, `--interval`, `--timeout`,
+`--no-checks-grace` or
+`--checks-settle` without a
 value, the watcher names the flag on stderr and exits 2 before calling GitHub.
 
 When you watch a run ID, the watcher waits for GitHub to mark the run

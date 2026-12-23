@@ -32,11 +32,11 @@ class ReviewRequestTests(unittest.TestCase):
             for guard in guards:
                 guard.assert_not_called()
 
-    def test_global_repo(self):
+    def test_positive_separate(self):
+        self.check_case("gh pr edit 123 --add-reviewer reviewer_marker_822", True)
         self.check_case("gh -R octo/repo pr edit 123 --add-reviewer reviewer_marker_822", True, "octo/repo")
 
 cases = {
-    "positive_separate": ("gh pr edit 123 --add-reviewer reviewer_marker_822", True),
     "positive_equals": ("gh pr edit 123 --add-reviewer=reviewer_marker_822", True),
     "view": ("gh pr view 123", False),
     "remove": ("gh pr edit 123 --remove-reviewer reviewer_marker_822", False),

@@ -30,6 +30,18 @@ export function sqliteActiveCount(dbPath: string, options?: SqliteBackupOptions)
   }
 }
 
+/**
+ * Older `sqlite3` versions skip the FTS5 index in `PRAGMA integrity_check`, so ask
+ * the index itself. Rank 0 checks the index alone, not against the content table:
+ * the memory service's triggers can leave old words in it. Throws when corrupt.
+ */
+function checkSearchIndex(sqliteBin: string, dbPath: string): void {
+  const run = (sql: string): string => execFileSync(sqliteBin, ["-bail", dbPath, sql], { encoding: "utf-8" }).trim();
+  if (run("SELECT count(*) FROM sqlite_master WHERE name = 'memory_content_fts' AND sql LIKE '%fts5%';") !== "1")
+    return;
+  run("INSERT INTO memory_content_fts(memory_content_fts, rank) VALUES('integrity-check', 0);");
+}
+
 export function verifySqliteBackup(
   backupPath: string,
   options?: SqliteBackupOptions & { minActiveCount?: number },
@@ -46,6 +58,7 @@ export function verifySqliteBackup(
       .split("\n")[0]
       ?.trim();
     if (integrity !== "ok") return { ok: false };
+    checkSearchIndex(sqliteBin, backupPath);
     const activeCount = sqliteActiveCount(backupPath, options);
     if (activeCount === undefined || activeCount < (options?.minActiveCount ?? 0)) return { ok: false };
     return { ok: true, activeCount };

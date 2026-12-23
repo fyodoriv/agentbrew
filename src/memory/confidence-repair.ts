@@ -190,14 +190,20 @@ function updateScript(
   busyTimeoutMs: number,
 ): string {
   // Only a row that still holds the text that was read: the memory job may have written a newer value.
+  const unchanged = ({ id, text }: TextConfidenceScan["convertible"][number]): string =>
+    `content_hash = '${id}' AND deleted_at IS NULL AND ${IS_TEXT_CONFIDENCE} AND json_extract(metadata, '$.confidence') = CAST(X'${Buffer.from(text).toString("hex")}' AS TEXT)`;
   const updates = records.map(
-    ({ id, value, text }) =>
-      `UPDATE memories SET metadata = json_set(metadata, '$.confidence', ${value}) WHERE content_hash = '${id}' AND deleted_at IS NULL AND ${IS_TEXT_CONFIDENCE} AND json_extract(metadata, '$.confidence') = CAST(X'${Buffer.from(text).toString("hex")}' AS TEXT); SELECT '${CHANGED}' || changes();`,
+    (record) =>
+      `UPDATE memories SET metadata = json_set(metadata, '$.confidence', ${record.value}) WHERE ${unchanged(record)}; SELECT '${CHANGED}' || changes();`,
+  );
+  // Before COMMIT, no record may still hold the text that was read. Else all roll back.
+  const checks = records.map((record) =>
+    requireInScript(`NOT EXISTS (SELECT 1 FROM memories WHERE ${unchanged(record)})`, "update_skipped"),
   );
   // The UPDATE fires triggers that write the FTS5 index. Some macOS `sqlite3` builds
   // refuse that ("unsafe use of virtual table") unless the schema is trusted.
   const setup = ["PRAGMA trusted_schema = ON;", REQUIRE_TRUSTED_SCHEMA, `PRAGMA busy_timeout = ${busyTimeoutMs};`];
-  return [...setup, "BEGIN IMMEDIATE;", requireSameSchema(schema), ...updates, "COMMIT;", ""].join("\n");
+  return [...setup, "BEGIN IMMEDIATE;", requireSameSchema(schema), ...updates, ...checks, "COMMIT;", ""].join("\n");
 }
 
 /** One transaction that returns how many rows it changed. A failure leaves the database as it was. */
@@ -224,6 +230,7 @@ function writeConversions(
     else if (stderr.join(" ").includes("trusted_schema")) why = "this sqlite3 does not turn on PRAGMA trusted_schema";
     else if (stderr.join(" ").includes("schema_changed"))
       why = "the triggers or the search index changed after the first check";
+    else if (stderr.join(" ").includes("update_skipped")) why = "an update did not apply and was rolled back";
     throw new Error(`${why}; nothing changed; backup kept at ${backup}; retry`);
   }
 }
@@ -280,17 +287,8 @@ export function repairTextConfidence(
     result.converted = writeConversions(dbPath, before.convertible, schema, backup, options);
     const after = scanTextConfidence(dbPath, options);
     result.applied = true;
-    const read = new Map(before.convertible.map((record) => [record.id, record.text]));
-    const left = after.convertible.filter((record) => read.has(record.id));
     result.otherIds = after.other;
     result.otherLabels = after.otherLabels;
-    // A record with a newer text stays for the next run. One that still holds the
-    // text that was read means the update did not apply.
-    if (left.some((record) => read.get(record.id) === record.text)) {
-      throw new Error(
-        `expected to convert ${before.convertible.length} records and ${result.converted} changed. Some changes are already committed. To undo them: stop the memory job, copy ${backup} over ${dbPath} and delete ${dbPath}-wal and ${dbPath}-shm if they exist, then start the job with \`agentbrew memory fix\`. To see what is left, run the dry run again`,
-      );
-    }
     return result;
   } catch (error) {
     return { ...result, ok: false, error: errorMessage(error) };

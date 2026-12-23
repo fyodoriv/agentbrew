@@ -366,20 +366,34 @@ describe.skipIf(!hasSqlite)("with a fixture database", () => {
       expect(readdirSync(backups)).toHaveLength(1);
     });
 
-    it("fails and names the backup when an update is skipped and the count falls short", () => {
-      // A write script without one row stands in for a write that did not apply.
-      const { sqliteBin } = wrappedSqlite("sed /bbb222/d");
+    it("changes no record when one update is skipped", () => {
+      const before = sql("SELECT group_concat(metadata) FROM memories;");
+      // A write script without one update stands in for a write that did not apply.
+      const { sqliteBin } = wrappedSqlite("sed '/^UPDATE.*bbb222/d'");
 
       const result = repairTextConfidence(db, backups, { apply: true, sqliteBin });
 
-      expect(result.ok).toBe(false);
-      expect(result.error).toContain("expected to convert 5 records and 4 changed");
-      expect(result.error).toContain("Some changes are already committed");
-      expect(result.error).toContain(`copy ${result.backup} over ${db}`);
-      expect(result.error).toContain("stop the memory job");
-      expect(result.converted).toBe(4);
-      expect(metadataOf("aaa111")).toEqual({ confidence: 0.8, keep: "yes" });
-      expect(metadataOf("bbb222")).toEqual({ confidence: " 1 " });
+      expect(result).toMatchObject({ ok: false, applied: false, converted: 0 });
+      expect(result.error).toContain("an update did not apply and was rolled back; nothing changed");
+      expect(sql("SELECT group_concat(metadata) FROM memories;")).toBe(before);
+    });
+
+    it("refuses a backup with a corrupt search index, also when PRAGMA integrity_check passes it", () => {
+      sql("DELETE FROM memory_content_fts_data WHERE id > 10;");
+      const before = sql("SELECT group_concat(metadata) FROM memories;");
+      // A sqlite3 whose integrity_check does not look inside the FTS5 index, as in old versions.
+      const sqliteBin = join(dir, "sqlite3-old");
+      writeFileSync(
+        sqliteBin,
+        `#!/bin/sh\ncase "$*" in *"PRAGMA integrity_check"*) echo ok ;; *) exec ${sqlite} "$@" ;; esac\n`,
+        { mode: 0o755 },
+      );
+
+      const result = repairTextConfidence(db, backups, { apply: true, sqliteBin });
+
+      expect(result).toMatchObject({ ok: false, applied: false });
+      expect(result.error).toContain("backup could not be verified");
+      expect(sql("SELECT group_concat(metadata) FROM memories;")).toBe(before);
     });
 
     it("says the database is busy, that nothing changed, and where the backup is", () => {

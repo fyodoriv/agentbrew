@@ -104,7 +104,7 @@ describe("docs name current rule places", () => {
       "tasks-md-backend-guard",
       "no-git-add-all",
       "no-force-push-protected",
-      "gh-pr-body-shared-tmp",
+      "gh-pr-body-file-shared-tmp",
       "gh-pr-body-requires-rationale",
       "gh-pr-body-requires-docs",
       "verify-before-completion",

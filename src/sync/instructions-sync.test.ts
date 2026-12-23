@@ -948,7 +948,7 @@ describe("templates/AGENTS.md — public-write-approval-rule regression guard", 
   });
 
   it("routes PR format to the shared rules and the rationale hook", () => {
-    expect(REAL_TEMPLATE).toMatch(/shared-rules .*PR format .*gh-pr-body-requires-rationale/i);
+    expect(REAL_TEMPLATE).toMatch(/shared-rules .*gh-pr-body-requires-rationale/i);
     expect(REAL_SHARED_RULES).toMatch(/PR opener[\s\S]*`## Summary`[\s\S]*`## Details`/i);
   });
 

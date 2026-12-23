@@ -1299,10 +1299,15 @@ Nunjucks 3.2.4 requires optional Chokidar `^3.3.0`, while Promptfoo declares
 reproduces the same optional extra-package reports and Chokidar peer conflict;
 the specific installer cause is unproved.
 
-The local jks stub, dependency overrides and Node floor remain unchanged.
+The OpenCode SDK override applies only to SDK 1.19.0, which pins
+cross-spawn 7.0.6. Remove the override when the locked SDK release uses a
+patched cross-spawn range.
+
+The locked Promptfoo and MCP filesystem packages still require Glob 13
+and Minimatch 10. The fixed releases require new parent ranges.
 The [dependency alert plan](https://github.com/fyodoriv/agentbrew/issues/2048)
-tracks the remaining peer work and requires full validation plus GitHub
-fixed-status confirmation before final completion.
+tracks those updates and the remaining peer work. Verify the full graph
+and check the alert states on GitHub after the fixes merge.
 
 ### How `main` health is checked
 

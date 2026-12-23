@@ -35,7 +35,9 @@
 # you want to keep.
 # Retained worker worktrees can lose only ignored build output. A worker
 # that has been active in the last three hours is skipped. A live pass also
-# prunes the shared uv cache at most once per day.
+# prunes the shared uv cache at most once per day. A helper whose parent has
+# exited is printed as "orphan". After a day it no longer keeps a worktree,
+# unless it belongs to a claude, codex, opencode or kimi process.
 #
 # Output (tab separated): "would rm" lines in a dry run, "rm" lines with --go,
 # "keep" lines with --verbose, and one summary line.
@@ -116,7 +118,8 @@ load_agents() {
     | (.result // .) as $r
     | select($r.truncated != true)
     | $r.agents
-    | select(type == "array" and length > 0)' 2>/dev/null) || return 1
+    | select(type == "array" and length > 0)
+    | select(all(.[]; (.worktreeId // "") | sub("^[^:]*::"; "") != ""))' 2>/dev/null) || return 1
   [ -n "$norm" ] || return 1
 
   missing=$(printf '%s' "$norm" | jq -r --argjson m "$pathmap" '
@@ -168,21 +171,47 @@ known="[]"
 
 # Read cwd and process details separately: lsof supplies paths, ps supplies
 # parent IDs, full commands and ages. Unknown processes are treated as busy.
+# ps also lists the live processes before and after. A process in both lists
+# must be in the command list, or that list is cut. One that lsof leaves out has
+# an unknown folder: it counts for every path that its command names, and an
+# agent among them keeps everything.
+list_live() {
+  LC_ALL=C ps -axww -o pid= -o ppid= -o uid= -o stat= 2>/dev/null
+}
+
+unseen_warned=false
 load_activity() {
-  local cwd cwds dir processes resolved status
+  local cwd cwds dir processes before after resolved status unseen
   local heavy_state="${HEAVY_RUN_DIR:-$HOME/.local/state/heavy-run}"
   activity_error=""
-  if ! cwds=$(lsof -a -u "$(id -u)" -d cwd -Fpn 2>/dev/null) ||
+  if ! before=$(list_live) ||
+     ! cwds=$(lsof -a -u "$(id -u)" -d cwd -Fpn 2>/dev/null) ||
      ! processes=$(LC_ALL=C ps -axww -o pid= -o ppid= -o etime= -o command= 2>/dev/null) ||
-     ! process_dirs=$(awk -v idle="$worker_idle_seconds" '
+     ! after=$(list_live) ||
+     ! process_dirs=$(awk -v idle="$worker_idle_seconds" -v uid="$(id -u)" '
        function old_agent_family(pid, remaining, top) {
          for (remaining = seen; pid in parent && remaining > 0; remaining--) {
            if (agent[pid]) top = pid
            pid = parent[pid]
          }
-         return top != "" && !(pid in parent) && elapsed[top] >= idle
+         # A detached agent (parent 1) is not a finished window of a worker.
+         return top != "" && !(pid in parent) && elapsed[top] >= idle && parent[top] != 1
        }
-       FNR == NR {
+       function in_agent_family(pid, remaining) {
+         for (remaining = seen; pid in parent && remaining > 0; remaining--) {
+           if (agent[pid]) return 1
+           pid = parent[pid]
+         }
+         return 0
+       }
+       FILENAME == "/dev/fd/5" || FILENAME == "/dev/fd/6" {
+         if (NF < 4 || $1 !~ /^[0-9]+$/) { bad = 1; next }
+         if ($3 != uid || $4 ~ /^Z/) next
+         if (FILENAME == "/dev/fd/5") live[$1] = 1
+         else if ($1 in live) stayed[$1] = 1
+         next
+       }
+       FILENAME == "/dev/fd/3" {
          if ($1 !~ /^[0-9]+$/ || $2 !~ /^[0-9]+$/ || $3 !~ /^([0-9]+-)?([0-9]+:)?[0-9]+:[0-9]+$/ || NF < 4) {
            bad = 1; next
          }
@@ -192,6 +221,8 @@ load_activity() {
          if (n == 4) age += 86400*time[1]
          cmd = $4
          sub(/^.*\//, "", cmd)
+         name[$1] = cmd
+         line[$1] = $0
          parent[$1] = $2
          elapsed[$1] = age
          agent[$1] = cmd ~ /^(codex|claude|opencode|kimi)$/
@@ -206,20 +237,42 @@ load_activity() {
        }
        /^p[0-9]+$/ {
          if (pid && !cwd) bad = 1
-         pid = substr($0, 2); cwd = 0; next
+         pid = substr($0, 2); cwd = 0; listed[pid] = 1; next
        }
        /^fcwd$/ { next }
        /^n\// && pid {
          cwd = 1
-         print ((pid in state) ? state[pid] : "busy") "\t" \
+         now_state = (pid in state) ? state[pid] : "busy"
+         if (parent[pid] == 1) {
+           print "orphan\tpid " pid " " name[pid] "\t" substr($0, 2)
+           if (elapsed[pid] >= 86400 && !in_agent_family(pid)) now_state = "ignored"
+         }
+         print now_state "\t" \
                ((interactive[pid] || old_agent_family(pid)) ? "worker" : "independent") "\t" substr($0, 2)
          next
        }
        { bad = 1 }
-       END { if (bad || !seen || !cwd) exit 1 }
-     ' /dev/fd/3 /dev/fd/4 3<<<"$processes" 4<<<"$cwds"); then
+       END {
+         for (p in stayed) {
+           if (!(p in parent)) { bad = 1; continue }
+           if (p in listed) continue
+           if (agent[p]) exit 2
+           unseen++
+           words = split(line[p], word, " ")
+           for (i = 4; i <= words; i++)
+             if (match(word[i], /\/.*/)) print "busy\tindependent\t" substr(word[i], RSTART)
+         }
+         if (unseen) print "unseen\t" unseen "\t-"
+         if (bad || !seen || !cwd) exit 1
+       }
+     ' /dev/fd/3 /dev/fd/4 /dev/fd/5 /dev/fd/6 3<<<"$processes" 4<<<"$cwds" 5<<<"$before" 6<<<"$after"); then
     activity_error="process list unreadable"
     return 1
+  fi
+  unseen=$(awk -F'\t' '$1 == "unseen" { print $2 }' <<<"$process_dirs")
+  if [ -n "$unseen" ] && ! $unseen_warned; then
+    echo "warning: $unseen process folders unreadable; a worktree that such a process names is kept" >&2
+    unseen_warned=true
   fi
   queue_dirs=""
   command -v heavy-run >/dev/null 2>&1 || return 0
@@ -233,13 +286,19 @@ load_activity() {
   if ! status=$(heavy-run --status 2>/dev/null) ||
      ! queue_dirs=$(awk '
        /^(free|busy|exclusive): / { header = 1 }
+       /^busy: [0-9]+\// { split($2, count, "/"); want = count[1] + 0 }
+       /^slot [0-9]+/ { slots++ }
        /^(slot [0-9]+|queue [0-9]+|exclusive:)/ {
          if (!match($0, / cwd=\/.* cmd=/)) { bad = 1; next }
-         path = substr($0, RSTART + 5)
-         sub(/ cmd=.*/, "", path)
-         print path
+         # A path or a command can hold " cmd=", so print every possible path.
+         rest = substr($0, RSTART + 5)
+         end = 0
+         while ((i = index(substr(rest, end + 1), " cmd=")) > 0) {
+           end += i
+           print substr(rest, 1, end - 1)
+         }
        }
-       END { if (bad || !header) exit 1 }
+       END { if (bad || !header || slots < want) exit 1 }
      ' <<<"$status" | while IFS= read -r cwd; do
        printf 'busy\tindependent\t%s\n' "$cwd"
        resolved=$(realp "$cwd")
@@ -289,6 +348,7 @@ worktree_has_activity() {
   local rp="$1" state="${2:-}" activity owner cwd
   while IFS=$'\t' read -r activity owner cwd; do
     [ -n "$cwd" ] || continue
+    case "$activity" in ignored|orphan|unseen) continue ;; esac
     if [ "$activity" = parked ] && [ "$state" = idle ]; then continue; fi
     if [ "$owner" = worker ] && [ "$state" = done ]; then continue; fi
     case "$cwd/" in "$path"/*|"$rp"/*) return 0 ;; esac
@@ -332,6 +392,15 @@ skip_trim_for_activity() {
   trim_activity=false
 }
 load_activity || skip_trim_for_activity
+
+name_orphans() {
+  local activity owner cwd rp
+  rp=$(realp "$path")
+  while IFS=$'\t' read -r activity owner cwd; do
+    [ "$activity" = orphan ] || continue
+    case "$cwd/" in "$path"/*|"$rp"/*) printf 'orphan\t%s\t%s\n' "$path" "$owner" ;; esac
+  done <<<"$process_dirs"
+}
 
 say_keep() {
   kept=$((kept + 1))
@@ -498,6 +567,7 @@ append_log() {
 trim_worker() {
   local result mode="" trim_status=0
   [ "$main" = false ] && [ "$locked" = false ] && [ -d "$path" ] || return 0
+  name_orphans
   [ -z "$(worker_busy)" ] || return 0
   if $go; then
     if ! load_agents || [ -n "$(unmapped_agent)" ]; then

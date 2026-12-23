@@ -372,7 +372,7 @@ Re-measure after a lockfile or workflow change; drop a cache whose warm median i
 `src/docs/ci-workflows.test.ts` enforces these. Change the test in the same PR as a workflow.
 
 - No workflow reads a secret, with one exception: the release workflow gives `HOMEBREW_TAP_TOKEN` to its Homebrew tap steps only. A pull request from a fork gets a read-only token.
-- Every workflow sets `permissions`. Only the release workflow may write to the repository, and only `macos-rerun.yml` may write at all: it holds `actions: write` for the rerun call alone, pinned in `src/docs/ci-workflows.test.ts`.
+- Every workflow sets `permissions`. Only the release workflow may write to the repository, and only `macos-rerun.yml` may write at all: it holds `actions: write` for the rerun call, with `checks: read` for the annotation lookup and `contents: read` for the checkout, pinned in `src/docs/ci-workflows.test.ts`.
 - Every action is GitHub-owned and pinned to a full commit SHA.
 - No `pull_request_target` or `issue_comment` trigger. Only `release-on-need.yml` and `macos-rerun.yml` start on `workflow_run`: the release releases `main`'s head and never a pull request's run, and the rerun watcher only reruns a completed run's cancelled macOS job — it never checks out or runs the watched run's code.
 - No job on a `pull_request`, `push` or `merge_group` trigger uses a macOS runner, a runner expression, or a reusable workflow.

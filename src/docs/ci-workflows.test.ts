@@ -285,9 +285,9 @@ describe("hosted workflows", () => {
     // the reason). A new macOS job owner is a decision: add it here too.
     expect(workflow.on.workflow_run.workflows).toEqual(["macOS nightly", "Release on need"]);
     expect(workflow.on.workflow_run.types).toEqual(["completed"]);
-    // actions: write is the only write, and the token holds nothing else.
-    expect(workflow.permissions).toEqual({ actions: "write" });
-    expect(JSON.stringify(workflow.permissions)).not.toMatch(/contents|packages|attestations/);
+    // actions: write is the only write; checks: read serves the annotation
+    // lookup, contents: read the checkout. Anything else fails this pin.
+    expect(workflow.permissions).toEqual({ actions: "write", checks: "read", contents: "read" });
     // A rerun in flight is never interrupted by a later event for the same run.
     expect(workflow.concurrency["cancel-in-progress"]).toBe(false);
     expect(workflow.concurrency.group).toContain("github.event.workflow_run.id");

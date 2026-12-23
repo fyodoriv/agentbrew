@@ -225,8 +225,9 @@ other than Codex TOML. Rules update the managed section in
 Both Codex targets connect to managed memory over loopback HTTP with the
 same optional startup policy and timeouts. Terminal Codex bypasses mcpm for
 this server so the native limits apply. If `mcpm_memory` is disabled or has
-tool restrictions, sync keeps the wrapper and removes a duplicate native
-`memory` entry at the managed endpoint.
+tool restrictions, sync keeps the wrapper. Sync removes a duplicate native
+`memory` entry when its settings match agentbrew's. Sync keeps customized
+native entries and warns.
 
 The `orca-bundled` catalog source delegates to the local Orca CLI through
 `src/catalog/orca-skills.ts`. Orca owns those skill folders and links.

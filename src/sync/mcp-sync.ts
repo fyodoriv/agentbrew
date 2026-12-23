@@ -346,6 +346,23 @@ function restrictsCodexMemory(wrapper: Record<string, unknown> | undefined): boo
   );
 }
 
+function planRestrictedCodexMemory(
+  existing: Record<string, unknown> | undefined,
+  managed: Record<string, unknown>,
+  warn?: Logger["warn"],
+): McpDiffAction | undefined {
+  if (!existing) return undefined;
+  // Older syncs wrote the URL without today's timeout and startup defaults.
+  const matchesManaged = Object.entries(existing).every(
+    ([key, value]) => Object.hasOwn(managed, key) && isDeepStrictEqual(value, managed[key]),
+  );
+  if (matchesManaged && existing.url === managed.url) {
+    return { type: "prune", serverName: MEMORY_MANAGED_SERVER_NAME };
+  }
+  warn?.('Codex MCP "memory" kept the customized native entry alongside the restricted "mcpm_memory" wrapper.');
+  return undefined;
+}
+
 /** Carve-out: shared (every carve-out runs through this diff via its adapter).
  *  Compute add/update/prune diff using adapter methods for format-specific comparison. */
 export function computeDiffWithAdapter(
@@ -359,10 +376,11 @@ export function computeDiffWithAdapter(
     managedNames?: Set<string>;
     canPrune?: McpFormatAdapter["isPrunable"];
     planCodexRemote?: PlanCodexRemote;
+    warn?: Logger["warn"];
   },
 ): McpAgentDiff {
   const prune = options?.prune ?? false;
-  const forcePruneNames = options?.forcePruneNames ?? new Set<string>();
+  const forcePruneNames = new Set(options?.forcePruneNames);
   const managedNames = options?.managedNames;
   const actions: McpDiffAction[] = [];
   const serverNames = new Set(desiredServers.map((s) => s.name));
@@ -370,14 +388,14 @@ export function computeDiffWithAdapter(
   for (const server of desiredServers) {
     const existing = existingEntries[server.name];
     const wrapper = existingEntries[`${MCPM_PREFIX}${server.name}`];
+    const entry = adapter.toEntry(server, agentName);
     // A disabled or tool-restricted wrapper is an owner opt-out from native migration.
     if (agentName === "codex" && restrictsCodexMemory(wrapper) && isManagedMemoryServer(server)) {
-      if (existing?.url === MEMORY_MCP_URL && !(prune && forcePruneNames.has(server.name))) {
-        actions.push({ type: "prune", serverName: server.name });
-      }
+      forcePruneNames.delete(server.name);
+      const action = planRestrictedCodexMemory(existing, entry, options?.warn);
+      if (action) actions.push(action);
       continue;
     }
-    const entry = adapter.toEntry(server, agentName);
     const action = planMcpEntryAction(server.name, existing, entry, adapter, options?.planCodexRemote);
     if (action) actions.push(action);
   }
@@ -512,6 +530,7 @@ export function syncWithAdapter(
       managedNames: options?.managedNames,
       canPrune: options?.canPrune,
       planCodexRemote: codexHeaders?.plan,
+      warn: options?.warn,
     });
     headerReceipts = codexHeaders?.receipts(diff.actions);
   } catch (err) {

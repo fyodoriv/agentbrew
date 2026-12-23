@@ -159,6 +159,13 @@ const NPM_VALUE_OPTIONS = new Set([
   "--workspace",
   "-w",
 ]);
+const NPM_EXPLICIT_COMMAND_OPTIONS = new Set(["--package", "-p", "--call", "-c"]);
+
+function npmUsesExplicitCommand(args: readonly string[]): boolean {
+  const separator = args.indexOf("--");
+  const options = args.slice(0, separator === -1 ? args.length : separator);
+  return options.some((arg) => NPM_EXPLICIT_COMMAND_OPTIONS.has(arg.split("=", 1)[0]));
+}
 
 function npmPositionalIndex(args: readonly string[], start: number): number {
   for (let index = start; index < args.length; index++) {
@@ -166,8 +173,6 @@ function npmPositionalIndex(args: readonly string[], start: number): number {
     if (arg === "--") return index + 1;
     if (!arg.startsWith("-")) return index;
     const option = arg.split("=", 1)[0];
-    // With --package or --call, the first positional is not the package to pin.
-    if (["--package", "-p", "--call", "-c"].includes(option)) return -1;
     if (arg === option && NPM_VALUE_OPTIONS.has(option)) index++;
   }
   return -1;
@@ -178,7 +183,7 @@ function findLaunchPin(shape: Pick<McpServer, "command" | "args">, pins: Catalog
   let index = shape.args.findIndex((arg) => arg !== "-y" && arg !== "--yes");
   if (command === "npm") {
     const subcommand = npmPositionalIndex(shape.args, 0);
-    if (shape.args[subcommand] !== "exec") return undefined;
+    if (shape.args[subcommand] !== "exec" || npmUsesExplicitCommand(shape.args)) return undefined;
     command = "npx";
     index = npmPositionalIndex(shape.args, subcommand + 1);
   }

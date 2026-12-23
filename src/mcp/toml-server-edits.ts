@@ -4,11 +4,19 @@ import type { CodexHeaderReceipts } from "../types.js";
 
 const RECEIPT_PREFIX = "# agentbrew MCP header receipts: ";
 
-/** The first line is outside all TOML values. */
+function headerReceiptComment(text: string): AST.Range | undefined {
+  if (!text.includes(RECEIPT_PREFIX)) return undefined;
+  return parseTOML(text).comments.find(
+    (comment) => comment.loc.start.column === 0 && text.startsWith(RECEIPT_PREFIX, comment.range[0]),
+  )?.range;
+}
+
 export function readTomlHeaderReceipts(text: string): CodexHeaderReceipts | undefined {
-  if (!text.startsWith(RECEIPT_PREFIX)) return undefined;
+  const range = headerReceiptComment(text);
+  if (!range) return undefined;
+  const [start, end] = range;
   try {
-    const value: unknown = JSON.parse(text.slice(RECEIPT_PREFIX.length).split("\n", 1)[0]);
+    const value: unknown = JSON.parse(text.slice(start + RECEIPT_PREFIX.length, end));
     if (
       isRecord(value) &&
       Object.values(value).every(
@@ -28,10 +36,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 export function writeTomlHeaderReceipts(text: string, receipts: CodexHeaderReceipts): string {
+  const line = `${RECEIPT_PREFIX}${JSON.stringify(receipts)}`;
+  const range = headerReceiptComment(text);
+  if (range) return applyEdits(text, [{ range, replacement: line }]);
   const eol = text.includes("\r\n") ? "\r\n" : "\n";
-  const end = text.indexOf("\n");
-  const rest = text.startsWith(RECEIPT_PREFIX) ? text.slice(end === -1 ? text.length : end + 1) : text;
-  return `${RECEIPT_PREFIX}${JSON.stringify(receipts)}${eol}${rest}`;
+  return `${line}${eol}${text}`;
 }
 
 function keyParts(node: AST.TOMLKeyValue): string[] {

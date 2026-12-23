@@ -269,7 +269,7 @@ describe("sweepOneJsonConfigForCatalogPins", () => {
       [
         "[mcp_servers.tasks-mcp]",
         'command = "npm"',
-        'args = ["--yes", "exec", "--", "tasks-mcp@latest", "--example"]',
+        'args = ["--yes", "exec", "--", "tasks-mcp@latest", "--package=server-option"]',
         "",
       ].join("\n"),
     );
@@ -280,7 +280,7 @@ describe("sweepOneJsonConfigForCatalogPins", () => {
     });
     expect(parseToml(readFileSync(path, "utf-8"))).toEqual({
       mcp_servers: {
-        "tasks-mcp": { command: "npm", args: ["--yes", "exec", "--", "tasks-mcp@0.10.2", "--example"] },
+        "tasks-mcp": { command: "npm", args: ["--yes", "exec", "--", "tasks-mcp@0.10.2", "--package=server-option"] },
       },
     });
   });
@@ -305,6 +305,8 @@ describe("sweepOneJsonConfigForCatalogPins", () => {
   it.each([
     { args: ["--loglevel=warn", "run", "exec", "tasks-mcp@latest"] },
     { args: ["exec", "--package=other-package", "--", "tasks-mcp@latest"] },
+    { args: ["--loglevel=warn", "exec", "tasks-mcp@latest", "--package=other-package"] },
+    { args: ["exec", "tasks-mcp@latest", "--package", "other-package", "--", "--example"] },
   ])("leaves non-package positional arguments alone for npm $args", ({ args }) => {
     const before = `[mcp_servers.tasks-mcp]\ncommand = "npm"\nargs = ${JSON.stringify(args)}\n`;
     const path = writeText("options.toml", before);

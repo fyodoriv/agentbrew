@@ -343,6 +343,43 @@ describe("syncMcpServers", () => {
     expect(configFiles[path]).toContain(before);
   });
 
+  it.each([
+    { setting: 'http_headers = { "X-Team" = "team-fixture" }' },
+    { setting: 'enabled_tools = ["search"]' },
+  ])("keeps a customized native memory entry with $setting", async ({ setting }) => {
+    const state: AgentBrewState = {
+      agents: [makeMcpAgentDef("codex")],
+      sources: [],
+      mcpServers: [],
+      catalogVersion: "0.1.0",
+    };
+    const memory = enableMemoryInState(state);
+    const path = expandHome("~/.codex/config.toml");
+    const before = [
+      "[mcp_servers.mcpm_memory]",
+      'command = "mcpm"',
+      'args = ["run", "memory"]',
+      "enabled = false",
+      "",
+      "[mcp_servers.memory]",
+      `url = "${memory.url}"`,
+      setting,
+      "",
+    ].join("\n");
+    configFiles[path] = before;
+    mockExistsSync.mockReturnValue(true);
+    mockWritableConfigFiles();
+    const ctx = createTestContext(state);
+    const warn = vi.fn();
+    ctx.logger.warn = warn;
+
+    await syncMcpServers({ quiet: true }, ctx);
+    expect(configFiles[path]).toBe(before);
+    expect(warn.mock.calls.flat()).toContain(
+      'Codex MCP "memory" kept the customized native entry alongside the restricted "mcpm_memory" wrapper.',
+    );
+  });
+
   it("keeps comments outside the updated terminal Codex table", async () => {
     const path = expandHome("~/.codex/config.toml");
     const before = [

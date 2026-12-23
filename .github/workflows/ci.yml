@@ -29,4 +29,5 @@ jobs:
             sudo apt-get update
             sudo apt-get install -y bats ripgrep
           fi
-      - run: bats --print-output-on-failure -f 'owner-time:|upkeep-report: owner_minutes' revamp/tests/acceptance-integrity.bats
+      - run: |
+          bats --print-output-on-failure -f 'owner-time:|upkeep-report: owner_minutes' revamp/tests/acceptance-integrity.bats

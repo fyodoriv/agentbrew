@@ -50,7 +50,7 @@ import {
   mcpServerConfigEquals,
   readMcpmServer,
 } from "./mcp-delegate.js";
-import { getOrcaCodexHomes, readOrcaUrlToolNames } from "./orca-codex-homes.js";
+import { getOrcaMcpHomes, readOrcaBotTools, selectOrcaMcpServers } from "./orca-codex-homes.js";
 
 /**
  * Carve-out: shared (mcpm-bridge informational logging).
@@ -962,11 +962,6 @@ function fanOutMcpWrites(
   ];
 }
 
-function getOrcaMcpTargets(stateAgents: AgentConfig[]) {
-  if (!stateAgents.some((agent) => agent.name === "codex" && agent.detected)) return [];
-  return getOrcaCodexHomes().map(({ path, label }) => ({ configPath: join(path, "config.toml"), label }));
-}
-
 function planOrcaMcpSync(
   agents: AgentConfig[],
   servers: McpServer[],
@@ -974,19 +969,14 @@ function planOrcaMcpSync(
   previouslyManaged: ReadonlySet<string>,
   { log, quiet }: { log: Logger; quiet: boolean },
 ) {
-  const targets = getOrcaMcpTargets(agents);
-  const skippedServers = new Map<string, McpServer>();
-  if (targets.length === 0) return { targets, servers, managedNames, skippedServers };
-  const urlTools = readOrcaUrlToolNames();
-  if (!urlTools) {
+  const targets = getOrcaMcpHomes(agents).map(({ path, label }) => ({ configPath: join(path, "config.toml"), label }));
+  if (targets.length === 0) return { targets, servers, managedNames, skippedServers: new Map<string, McpServer>() };
+  const tools = readOrcaBotTools();
+  if (!tools) {
     if (!quiet) log.warn("  Skipping Orca MCP sync because its bot-tools server names could not be read.");
-    return { targets: [], servers, managedNames, skippedServers };
+    return { targets: [], servers, managedNames, skippedServers: new Map<string, McpServer>() };
   }
-  const eligible = servers.filter((server) => {
-    if (server.url || !urlTools.has(server.name)) return true;
-    skippedServers.set(server.name, server);
-    return false;
-  });
+  const { eligible, skippedServers } = selectOrcaMcpServers(servers, tools.urlNames);
   if (!quiet) {
     for (const name of skippedServers.keys()) {
       log.log(`  Skipping ${name} in Orca homes because its stdio entry would hide Orca's URL tool.`);

@@ -32,6 +32,11 @@ vi.mock("./sync/name-clashes.js", async (importOriginal) => {
   return { ...actual, commandNameClashes: vi.fn(() => []), agentNameClashes: vi.fn(() => []) };
 });
 
+vi.mock("./sync/orca-codex-homes.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./sync/orca-codex-homes.js")>()),
+  getOrcaMcpHomes: () => [{ path: "/home/user/orca/home", label: "codex (Orca runtime)" }],
+}));
+
 vi.mock("./sync/skills-sync.js", async () => {
   // Keep `collectSkills` real — the cross-site consistency tests in this file
   // assert that `status` and the `collectSkills` helper agree on the canonical
@@ -1438,7 +1443,10 @@ describe("status Orca host", () => {
     vi.mocked(detectOrcaHost).mockReturnValueOnce(orcaHost);
     mockLoadState.mockReturnValue({
       ...state,
-      mcpServers: ["playwright", "memory"].map((name) => ({ ...registration, name })),
+      mcpServers: [
+        { ...registration, name: "playwright" },
+        { ...registration, name: "memory", url: "https://example.com/agentbrew-memory" },
+      ],
     });
     await mockReadFileSync.withImplementation(
       (path) =>

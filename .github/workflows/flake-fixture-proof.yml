@@ -8,7 +8,7 @@ env:
   AGENTBREW_EVENTS: '0'
   DO_NOT_TRACK: '1'
 jobs:
-  strict-umask:
+  cached-pull:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
@@ -17,7 +17,22 @@ jobs:
         with:
           node-version-file: .node-version
       - run: npm ci
-      - name: Run the native suite from a process with a strict umask
+      - name: Check the required pull and unchanged victim
+        run: npx vitest run src/mcp/mcp-git-ref.test.ts -t 'never acts on the repo'
+      - name: Confirm that leaving the cache at the old commit fails the test
         run: |
-          umask 077
-          npx vitest run src/plugins/claude-native.test.ts
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("src/mcp/mcp-git.ts")
+          source = path.read_text()
+          pull = 'execFileSync("git", ["pull"], { cwd: repoDir, env, stdio: "pipe", timeout: GIT_FAST_TIMEOUT_MS });'
+          assert source.count(pull) == 1
+          path.write_text(source.replace(pull, "return;"))
+          PY
+          status=0
+          npx vitest run src/mcp/mcp-git-ref.test.ts -t 'never acts on the repo' > pull-control.log 2>&1 || status=$?
+          cat pull-control.log
+          git restore -- src/mcp/mcp-git.ts
+          test "$status" -eq 1
+          grep -F 'expect(head(dir)).toBe(head(source))' pull-control.log
+          echo 'Confirmed red control when the cached checkout never pulls'

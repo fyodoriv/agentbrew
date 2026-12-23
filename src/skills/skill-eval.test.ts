@@ -216,6 +216,9 @@ describe("cases and summary", () => {
   });
 });
 
+/** The real promptfoo starts here, so the case outlasts the default limit on a busy runner. */
+const PROMPTFOO_RUN_LIMIT_MS = 180_000;
+
 describe("the command", () => {
   const dir = skillFolder("command", [
     { id: 1, prompt: "a", expectations: ["says BANANA"] },
@@ -249,14 +252,18 @@ describe("the command", () => {
     }
   }
 
-  it("runs promptfoo and keeps a grader failure and a score without pass apart", () => {
-    const out = join(scratch, "full.json");
-    const { code, printed } = run(["--skill-dir", dir, "--grader", `file://${grader}`, "--out", out]);
-    expect(code).toBe(0);
-    expect(printed).toContain("total: with 50% (1/2, 1/1 cases), without 50% (1/2, 1/1 cases)");
-    expect(printed).toContain("ungraded expectations: with 1, without 1");
-    expect(JSON.parse(readFileSync(out, "utf-8")).noScore).toEqual([]);
-  }, 180_000);
+  it(
+    "runs promptfoo and keeps a grader failure and a score without pass apart",
+    () => {
+      const out = join(scratch, "full.json");
+      const { code, printed } = run(["--skill-dir", dir, "--grader", `file://${grader}`, "--out", out]);
+      expect(code).toBe(0);
+      expect(printed).toContain("total: with 50% (1/2, 1/1 cases), without 50% (1/2, 1/1 cases)");
+      expect(printed).toContain("ungraded expectations: with 1, without 1");
+      expect(JSON.parse(readFileSync(out, "utf-8")).noScore).toEqual([]);
+    },
+    PROMPTFOO_RUN_LIMIT_MS,
+  );
 
   it("exits 1 with no score and names the missing pair when a result is partial", () => {
     const out = join(scratch, "partial.json");

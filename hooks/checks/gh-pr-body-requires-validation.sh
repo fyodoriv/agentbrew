@@ -4,8 +4,7 @@
 # **Hook**: gh-pr-body-requires-validation
 # **Event**: PreToolUse on Bash
 # **Verdict**: block
-# **Source rule**: task-command-center skill "PR validation block (IRON LAW)"
-#                  + templates/AGENTS.md PR validation sections
+# **Source rule**: task-command-center skill "PR validation block (IRON LAW)" + templates/AGENTS.md
 #
 # Blocks `gh pr create` / `gh pr edit` when the PR body lacks ANY of:
 #   - ## Requirements checklist (alias: ## What this change is about)

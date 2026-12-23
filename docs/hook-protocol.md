@@ -77,7 +77,7 @@ hooks:
     tier: deterministic
     verdict: block
     bypassEnvVar: HOOK_BYPASS_CODE_NO_TIMESTAMPS
-    sourceRule: shared-rules.md#code-has-no-time-stamps
+    sourceRule: docs/shared-rules.md "Verification"
     agents: [claude-code]
 ```
 

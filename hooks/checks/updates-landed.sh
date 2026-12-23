@@ -4,7 +4,7 @@
 # **Hook**: updates-landed
 # **Event**: SessionStart
 # **Verdict**: allow (adds context only; never blocks)
-# **Source rule**: issue #442 "daily update nudge"
+# **Source rule**: issue #442 "daily update nudge"; dotfiles bin/dotfiles-updates-landed (#311)
 #
 # When dotfiles' `dotfiles-updates-landed` is installed, run it and pass its
 # one line (background updates landed; run the checkup) to the agent, so the

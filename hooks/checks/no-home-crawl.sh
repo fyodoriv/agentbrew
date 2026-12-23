@@ -4,9 +4,7 @@
 # **Hook**: no-home-crawl
 # **Event**: PreToolUse on Bash, Grep, and Glob
 # **Verdict**: block
-# **Source rule**: owner request 2026-10-25 (load 322: recursive agent
-# searches over the home folder made Spotlight and file-provider importers
-# re-read files for hours)
+# **Source rule**: docs/hook-protocol.md "Home-folder searches" (owner request 2026-10-25: home-wide agent searches kept Spotlight and file importers busy, load 322)
 #
 # Blocks a recursive search whose root is too broad: `rg`, `grep -r/-R`,
 # `ag`, `ug`/`ugrep`, `fd`, and `find` (and the Grep and Glob tools) when the

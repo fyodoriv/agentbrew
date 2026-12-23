@@ -15,6 +15,18 @@ describe("redactUrlCredentials", () => {
     expect(redactUrlCredentials("https://u:p@ss@host/r")).toBe("https://***@host/r");
   });
 
+  it("hides apostrophes in credentials inside quoted URL messages", () => {
+    expect(redactUrlCredentials("fatal: 'https://user:sample'token@git.example.com/team/repo'")).toBe(
+      "fatal: 'https://***@git.example.com/team/repo'",
+    );
+    expect(redactUrlCredentials("ssh://git:sample'token@git.example.com/team/repo")).toBe(
+      "ssh://git:***@git.example.com/team/repo",
+    );
+    expect(stripUrlCredentials("https://user:sample'token@git.example.com/team/repo")).toBe(
+      "https://git.example.com/team/repo",
+    );
+  });
+
   it("hides credentials in a colored URL (an ANSI code right before it)", () => {
     expect(redactUrlCredentials("\x1b[36mhttps://tok123@h/x\x1b[39m")).toBe("\x1b[36mhttps://***@h/x\x1b[39m");
     expect(redactUrlCredentials("\x1b[36mssh://git:secret@h/x")).toBe("\x1b[36mssh://git:***@h/x");

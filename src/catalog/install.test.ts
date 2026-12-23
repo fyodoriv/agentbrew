@@ -69,6 +69,7 @@ vi.mock("./index-source.js", async (importOriginal) => {
   return {
     ...original,
     getSourceCachePath: vi.fn(),
+    indexSourceNow: vi.fn(() => true),
     isSourceFailed: vi.fn(original.isSourceFailed),
     scanDirectoryForSkills: vi.fn(original.scanDirectoryForSkills),
   };
@@ -137,7 +138,7 @@ import { formatSuggestion } from "../suggest.js";
 import { delegateMcpClientEdit, delegateMcpInstall, delegateMcpNew, readMcpmServer } from "../sync/mcp-delegate.js";
 import { addMcpServer } from "../sync/mcp-sync.js";
 import { isBuiltInSkill } from "./builtin-skill.js";
-import { getSourceCachePath, isSourceFailed, scanDirectoryForSkills } from "./index-source.js";
+import { getSourceCachePath, indexSourceNow, isSourceFailed, scanDirectoryForSkills } from "./index-source.js";
 import { flushInstallSummary, install, RULES_REFRESH_HINT_COMMAND } from "./install.js";
 import { resetSourceFallbackAnnounced } from "./install-skill.js";
 import { mockSkillCacheExists } from "./mock-skill-cache-exists.js";
@@ -2579,6 +2580,7 @@ describe("install — dryRun with --from", () => {
 
     await install("debug", { from: "a/repo", dryRun: true });
 
+    expect(mockGetSourceCachePath).not.toHaveBeenCalled();
     expect(mockCpSync).not.toHaveBeenCalled();
     expect(mockMkdirSync).not.toHaveBeenCalled();
     expect(mockRmSync).not.toHaveBeenCalled();
@@ -2588,6 +2590,49 @@ describe("install — dryRun with --from", () => {
     const logs = vi.mocked(console.log).mock.calls.flat().join(" ");
     expect(logs).toContain("Would install skill debug from a/repo");
     existsSpy.mockRestore();
+  });
+});
+
+describe("install — dryRun source selection", () => {
+  it("refuses a rule-only source entry before any cache lookup", async () => {
+    const source = makeSource({
+      url: "a/repo",
+      availableItems: [{ name: "lint", description: "", type: "rule" }],
+    });
+    mockLoadState.mockReturnValue(makeState({ sources: [source] }));
+
+    await install("lint", { from: "a/repo", dryRun: true });
+
+    expect(process.exitCode).toBe(1);
+    expect(console.error).toHaveBeenCalledWith(expect.stringContaining("'lint' not found"));
+    expect(mockGetSourceCachePath).not.toHaveBeenCalled();
+    expect(mockSaveState).not.toHaveBeenCalled();
+  });
+
+  it("previews an implicitly selected registered skill without fetching it", async () => {
+    const source = makeSource({
+      url: "a/repo",
+      availableItems: [{ name: "source-only-tool", description: "", type: "skill" }],
+    });
+    mockLoadState.mockReturnValue(makeState({ sources: [source] }));
+    mockGetSourceCachePath.mockReturnValue(undefined);
+
+    await install("source-only-tool", { dryRun: true });
+
+    expect(mockGetSourceCachePath).not.toHaveBeenCalled();
+    expect(mockSaveState).not.toHaveBeenCalled();
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining("Would install skill source-only-tool"));
+  });
+
+  it("previews a registered source URL without indexing or saving it", async () => {
+    const url = "ssh://git@git.example.com/team/skills";
+    mockLoadState.mockReturnValue(makeState({ sources: [makeSource({ url })] }));
+
+    await install(url, { dryRun: true });
+
+    expect(indexSourceNow).not.toHaveBeenCalled();
+    expect(mockSaveState).not.toHaveBeenCalled();
+    expect(console.log).toHaveBeenCalledWith(expect.stringContaining("Would index source"));
   });
 });
 

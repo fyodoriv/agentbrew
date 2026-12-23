@@ -207,10 +207,12 @@ MCP, rules, and skills sync also use existing Orca directories on macOS.
 Terminal panes read the synced MCP entries. Orca's native chat uses its
 thread overrides. Sync skips a stdio entry only if Orca's bot tool list
 defines a URL tool with the same name.
-The doctor (`agentbrew status --ci`) reads `mcp-servers/.orca/bot-tools.json`
-under the detected Orca data directory. It compares server names with
-Agentbrew's registered MCP names and reports overlaps without changing either
-configuration.
+`agentbrew status` and its health views read `mcp-servers/.orca/bot-tools.json`
+under the detected Orca data directory. They compare server names with
+entries eligible for sync to the existing Orca Codex homes. The check
+excludes quarantined servers and stdio entries that would hide Orca URL
+tools. The human-readable views name overlaps, and `agentbrew status --ci`
+gives the verification count.
 The MCP writer edits only the changed server definitions in each
 `config.toml`, so Orca's project trust and other settings keep their
 original bytes. The catalog pin sweep runs on managed TOML server entries

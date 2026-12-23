@@ -18,9 +18,9 @@ export interface Manifest {
   /** Set of MCP server names that agentbrew has deployed. Used by prune to
    *  distinguish agentbrew-managed servers from user-added ones. */
   managedMcpServers?: string[];
-  /** Codex config path → server → authentication fields last written by sync.
+  /** Codex config path → server → HTTP header fields last written by sync.
    * Each field stores a fingerprint of the endpoint and value. */
-  codexMcpAuth?: Record<string, Record<string, Record<string, string>>>;
+  codexMcpHeaders?: Record<string, Record<string, Record<string, string>>>;
   /** Set of "event:matcher" keys for hooks that agentbrew has deployed.
    *  Used to distinguish managed hooks from user-created ones. */
   managedHookKeys?: string[];

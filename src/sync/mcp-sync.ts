@@ -428,21 +428,21 @@ function validateReadback(
   return undefined;
 }
 
-function prepareCodexAuthPlan(
+function prepareCodexHeaderPlan(
   agentName: string,
   path: string,
   options?: { manifest?: Manifest; warn?: Logger["warn"]; dryRun?: boolean },
 ) {
   const manifest = options?.manifest;
   if (agentName !== "codex" || !manifest) return undefined;
-  const previousAuth = manifest.codexMcpAuth?.[path];
-  const nextAuth = new Map(Object.entries(previousAuth ?? {}));
+  const previousHeaders = manifest.codexMcpHeaders?.[path];
+  const nextHeaders = new Map(Object.entries(previousHeaders ?? {}));
   const plan: PlanCodexRemote = (name, existing, desired) => {
-    const { updated, receipt, uncertain } = planCodexRemoteUpdate(existing, desired, previousAuth?.[name]);
-    if (Object.keys(receipt).length > 0) nextAuth.set(name, receipt);
-    else nextAuth.delete(name);
+    const { updated, receipt, uncertain } = planCodexRemoteUpdate(existing, desired, previousHeaders?.[name]);
+    if (Object.keys(receipt).length > 0) nextHeaders.set(name, receipt);
+    else nextHeaders.delete(name);
     if (!options.dryRun && uncertain.size > 0) {
-      options.warn?.(`Codex MCP "${name}" kept authentication with unknown ownership in ${[...uncertain].join(", ")}.`);
+      options.warn?.(`Codex MCP "${name}" kept headers with unknown ownership in ${[...uncertain].join(", ")}.`);
     }
     return updated;
   };
@@ -451,13 +451,13 @@ function prepareCodexAuthPlan(
     commit(actions: readonly McpDiffAction[]) {
       if (options.dryRun) return;
       for (const { serverName, entry } of actions) {
-        if (typeof entry?.url !== "string") nextAuth.delete(serverName);
+        if (typeof entry?.url !== "string") nextHeaders.delete(serverName);
       }
-      if (nextAuth.size > 0) {
-        manifest.codexMcpAuth ??= {};
-        manifest.codexMcpAuth[path] = Object.fromEntries(nextAuth);
-      } else if (previousAuth) {
-        delete manifest.codexMcpAuth?.[path];
+      if (nextHeaders.size > 0) {
+        manifest.codexMcpHeaders ??= {};
+        manifest.codexMcpHeaders[path] = Object.fromEntries(nextHeaders);
+      } else if (previousHeaders) {
+        delete manifest.codexMcpHeaders?.[path];
       }
     },
   };
@@ -491,7 +491,7 @@ export function syncWithAdapter(
     return { added: 0, updated: 0, pruned: 0, error: `read failed: ${errorMessage(err)}` };
   }
 
-  const codexAuth = prepareCodexAuthPlan(agentName, expanded, options);
+  const codexHeaders = prepareCodexHeaderPlan(agentName, expanded, options);
   let diff: McpAgentDiff;
   try {
     diff = computeDiffWithAdapter(agentName, servers, entries, adapter, {
@@ -499,7 +499,7 @@ export function syncWithAdapter(
       forcePruneNames: options?.forcePruneNames,
       managedNames: options?.managedNames,
       canPrune: options?.canPrune,
-      planCodexRemote: codexAuth?.plan,
+      planCodexRemote: codexHeaders?.plan,
     });
   } catch (err) {
     return { added: 0, updated: 0, pruned: 0, error: errorMessage(err) };
@@ -528,7 +528,7 @@ export function syncWithAdapter(
     }
   }
 
-  codexAuth?.commit(diff.actions);
+  codexHeaders?.commit(diff.actions);
   return { added: diff.added, updated: diff.updated, pruned: diff.pruned };
 }
 

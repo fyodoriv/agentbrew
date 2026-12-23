@@ -358,12 +358,20 @@ function codexManagesAuthorization(entry: JsonEntry): boolean {
   );
 }
 
-function mergeCodexRemoteHeaders(existing: JsonEntry, desired: JsonEntry): JsonEntry {
-  const entry = { ...desired };
+function codexManagedHeaderNames(desired: JsonEntry): Set<string> {
   const managedHeaders = new Set(
     CODEX_HEADER_FIELDS.flatMap((field) => Object.keys(asRecord(desired[field])).map((name) => name.toLowerCase())),
   );
   if (Object.hasOwn(desired, "bearer_token_env_var")) managedHeaders.add("authorization");
+  return managedHeaders;
+}
+
+function mergeCodexRemoteHeaders(
+  existing: JsonEntry,
+  desired: JsonEntry,
+  managedHeaders = codexManagedHeaderNames(desired),
+): JsonEntry {
+  const entry = { ...desired };
   for (const field of CODEX_HEADER_FIELDS) {
     const ownerHeaders = Object.entries(asRecord(existing[field])).filter(
       ([name]) => !managedHeaders.has(name.toLowerCase()),
@@ -413,11 +421,13 @@ function applyCodexEntryUpdate(entries: Record<string, JsonEntry>, serverName: s
   }
 }
 
-function codexAuthFields(entry: JsonEntry) {
+function codexTrackedHeaderFields(entry: JsonEntry) {
   const fields = CODEX_HEADER_FIELDS.flatMap((field) =>
-    Object.entries(asRecord(entry[field]))
-      .filter(([name]) => name.toLowerCase() === "authorization")
-      .map(([name, value]) => ({ field, name, fingerprint: contentHash(JSON.stringify([entry.url, value])) })),
+    Object.entries(asRecord(entry[field])).map(([name, value]) => ({
+      field,
+      name,
+      fingerprint: contentHash(JSON.stringify([entry.url, value])),
+    })),
   );
   const bearer = "bearer_token_env_var" as const;
   return [
@@ -428,19 +438,22 @@ function codexAuthFields(entry: JsonEntry) {
   ];
 }
 
-function codexAuthKey(field: string, name: string): string {
+function codexHeaderKey(field: string, name: string): string {
   return name ? `${field}.${name}` : field;
 }
 
-function retireCodexAuth(
+function retireCodexHeaders(
   entry: JsonEntry,
-  current: ReturnType<typeof codexAuthFields>,
+  current: ReturnType<typeof codexTrackedHeaderFields>,
   previous: Record<string, string> | undefined,
+  managedHeaders: ReadonlySet<string>,
 ): Set<string> {
   const uncertain = new Set<string>();
   for (const { field, name, fingerprint } of current) {
-    if (previous?.[codexAuthKey(field, name)] !== fingerprint) {
-      uncertain.add(field);
+    if (managedHeaders.has(name.toLowerCase() || "authorization")) continue;
+    const key = codexHeaderKey(field, name);
+    if (previous?.[key] !== fingerprint) {
+      uncertain.add(key);
     } else if (field === "bearer_token_env_var") {
       delete entry[field];
     } else {
@@ -459,15 +472,16 @@ export function planCodexRemoteUpdate(
   previous: Record<string, string> | undefined,
 ) {
   const current = existing?.url === desired.url ? existing : undefined;
-  const entry = current ? mergeCodexRemoteHeaders(current, desired) : { ...desired };
-  const currentAuth = codexAuthFields(current ?? {});
-  const uncertain = codexManagesAuthorization(desired)
-    ? new Set<string>()
-    : retireCodexAuth(entry, currentAuth, previous);
-  const before = new Map(currentAuth.map(({ field, name, fingerprint }) => [codexAuthKey(field, name), fingerprint]));
+  const managedHeaders = codexManagedHeaderNames(desired);
+  const entry = current ? mergeCodexRemoteHeaders(current, desired, managedHeaders) : { ...desired };
+  const currentHeaders = codexTrackedHeaderFields(current ?? {});
+  const uncertain = retireCodexHeaders(entry, currentHeaders, previous, managedHeaders);
+  const before = new Map(
+    currentHeaders.map(({ field, name, fingerprint }) => [codexHeaderKey(field, name), fingerprint]),
+  );
   const receipt = Object.fromEntries(
-    codexAuthFields(desired).flatMap(({ field, name, fingerprint }) => {
-      const key = codexAuthKey(field, name);
+    codexTrackedHeaderFields(desired).flatMap(({ field, name, fingerprint }) => {
+      const key = codexHeaderKey(field, name);
       // An existing setting that already matched may have been written by the owner.
       return before.get(key) !== fingerprint || previous?.[key] === fingerprint ? [[key, fingerprint]] : [];
     }),

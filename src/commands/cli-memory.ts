@@ -41,6 +41,7 @@ import {
 import { memoryMaintainMarkerPath, resolveMemoryBackupsDir, resolveMemoryDbPath } from "../memory/paths.js";
 import {
   checkProjectMemorySync,
+  forgetMissingProjectMemoryStore,
   type ProjectMemorySyncCheck,
   type ProjectMemorySyncResult,
   type ProjectMemorySyncStoreResult,
@@ -111,6 +112,7 @@ interface ProjectMemorySyncCommandOptions {
   quiet?: boolean;
   json?: boolean;
   check?: boolean;
+  forgetMissing?: string;
 }
 
 function presentProjectMemoryCheck(result: ProjectMemorySyncCheck, options: ProjectMemorySyncCommandOptions): void {
@@ -135,9 +137,22 @@ function presentProjectMemoryPreview(store: ProjectMemorySyncStoreResult): void 
   for (const row of store.wouldDelete ?? []) console.log(`memory-sync:   likely delete ${row}`);
 }
 
+const FORGET_MISSING_WARNING = "The next sync can delete text that was also in the missing folder.";
+
+function projectMemoryForgetHint(store: ProjectMemorySyncStoreResult) {
+  if (store.missingProjectFolder === undefined) return undefined;
+  const folder = store.missingProjectFolder.replaceAll("'", `'\\''`);
+  return {
+    forgetCommand: `agentbrew memory sync-projects --forget-missing='${folder}'`,
+    forgetWarning: FORGET_MISSING_WARNING,
+  };
+}
+
 function presentProjectMemoryStore(store: ProjectMemorySyncStoreResult): void {
   if (store.detail === "directory-missing") {
     console.log(`memory-sync: ${store.slug} — memory folder missing, rows kept`);
+    const hint = projectMemoryForgetHint(store);
+    if (hint) console.log(`  If the folder is gone for good, run ${hint.forgetCommand}\n  ${hint.forgetWarning}`);
     return;
   }
   if (store.status === "would-sync") {
@@ -173,7 +188,7 @@ function presentProjectMemorySync(result: ProjectMemorySyncResult, options: Proj
   const toolErrors = result.results.filter((store) => store.detail === "tool-error");
   if (toolErrors.length > 0) process.exitCode = 1;
   if (options.json) {
-    printJson(result);
+    printJson({ ...result, results: result.results.map((store) => ({ ...store, ...projectMemoryForgetHint(store) })) });
     return;
   }
   if (!options.quiet) {
@@ -202,6 +217,12 @@ function presentProjectMemorySync(result: ProjectMemorySyncResult, options: Proj
 }
 
 async function runProjectMemorySyncCommand(options: ProjectMemorySyncCommandOptions): Promise<void> {
+  if (options.forgetMissing !== undefined) {
+    forgetMissingProjectMemoryStore(options.forgetMissing);
+    if (options.json) printJson({ forgotten: true });
+    else console.log("memory-sync: removed the missing store from the ledger. Run sync-projects to resume cleanup.");
+    return;
+  }
   if (options.check) {
     presentProjectMemoryCheck(checkProjectMemorySync({ force: options.force }), options);
     return;
@@ -621,6 +642,12 @@ export function registerMemoryCommands(program: Command): void {
     .option("--quiet", "Print only the summary")
     .option("--json", "Output result as JSON")
     .option("--check", "Check project-memory freshness offline without testing daemon health")
+    .addOption(
+      new Option(
+        "--forget-missing <project-folder>",
+        `Remove a missing store from the sync ledger. ${FORGET_MISSING_WARNING}`,
+      ).conflicts(["check", "dryRun", "force"]),
+    )
     .action(runProjectMemorySyncCommand);
 
   memory

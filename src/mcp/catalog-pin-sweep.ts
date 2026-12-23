@@ -4,7 +4,7 @@ import semver from "semver";
 import { sync as writeFileSync } from "write-file-atomic";
 import { type CatalogMcpServer, loadCatalog } from "../catalog/types.js";
 import { logSkipped } from "../core/logger.js";
-import { AGENT_DEFINITIONS, type AgentConfig } from "../types.js";
+import { AGENT_DEFINITIONS, type AgentConfig, type McpServer } from "../types.js";
 import { expandHome } from "../utils.js";
 import { readGooseYaml, readMcpJsonStrict, reportMcpConfigReadFailure, writeGooseYaml, writeMcpJson } from "./mcp.js";
 
@@ -138,10 +138,7 @@ function getCommandShape(entry: Record<string, unknown>): CatalogCommandShape | 
   return undefined;
 }
 
-function pinSlice(name: string, entry: unknown, basePath: string, pins: CatalogPin[]): CatalogPinSlice | undefined {
-  if (!isRecord(entry)) return undefined;
-  const shape = getCommandShape(entry);
-  if (!shape) return undefined;
+function findLaunchPin(shape: Pick<McpServer, "command" | "args">, pins: CatalogPin[]) {
   // npm exec accepts the same package argument as npx, optionally after --.
   const npmExec = shape.command === "npm" && shape.args[0] === "exec";
   const command = npmExec ? "npx" : shape.command;
@@ -151,7 +148,30 @@ function pinSlice(name: string, entry: unknown, basePath: string, pins: CatalogP
   const from = shape.args[index];
   if (!from) return undefined;
   const pin = pins.find((candidate) => candidate.command === command && argNeedsPin(from, candidate));
-  if (!pin) return undefined;
+  return pin ? { index, from, pin } : undefined;
+}
+
+/** Apply the same policy to desired launches before writing any client config. */
+export function pinCatalogLaunches(servers: McpServer[]): McpServer[] {
+  if (servers.length === 0) return servers;
+  const pins = getCatalogPins();
+  return servers.map((server) => {
+    if (server.url || !isStringArray(server.args)) return server;
+    const change = findLaunchPin(server, pins);
+    if (!change) return server;
+    const args = [...server.args];
+    args[change.index] = change.pin.packageArg;
+    return { ...server, args };
+  });
+}
+
+function pinSlice(name: string, entry: unknown, basePath: string, pins: CatalogPin[]): CatalogPinSlice | undefined {
+  if (!isRecord(entry)) return undefined;
+  const shape = getCommandShape(entry);
+  if (!shape) return undefined;
+  const change = findLaunchPin(shape, pins);
+  if (!change) return undefined;
+  const { index, from, pin } = change;
   return {
     basePath: `${basePath}.${name}`,
     pin,

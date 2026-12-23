@@ -82,11 +82,13 @@ and its content. It is an invocation-only exception, not a persistent setting:
    Check the actual tool result. Independent recall is needed before claiming
    durable retrieval. If configured bootstrap or recall also fails, report
    **shared memory unavailable** and continue with the current source documents.
-   Codex connects directly to the managed loopback daemon. Its connection and
-   tool-call limits are three seconds each. The server is optional at startup.
-   Retry bootstrap or recall once on timeout, then continue. Diagnose persistent
-   failures with `agentbrew memory doctor`. A pruned sync removes a legacy
-   Codex mcpm wrapper when it has only the generated command and args.
+   Codex connects directly to the managed loopback daemon. New entries have
+   three-second connection and tool-call limits and are optional at startup.
+   Sync fills missing defaults and preserves settings already in the Codex
+   config. A disabled legacy mcpm wrapper keeps Codex opted out. A pruned
+   sync removes a legacy wrapper when it has only the generated command
+   and args. Retry bootstrap or recall once on timeout, then continue.
+   Diagnose persistent failures with `agentbrew memory doctor`.
 
 `approve` explicitly approves this tool for the invocation. `auto` uses the
 runtime's normal approval behavior; it does not mean pre-approved. This grant

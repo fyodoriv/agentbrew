@@ -344,7 +344,7 @@ Symptoms, causes, and fixes: [fallback failure modes](docs/install-details.md#fa
 
 ## Agentfile
 
-A declarative manifest — like `Brewfile` for Homebrew. Catalog items use shorthand names; custom servers use the full spec. Both sync identically. The built-in catalog pins npm server packages to exact versions. Sync repairs floating launches of known packages declared with `npx` or `npm exec`.
+A declarative manifest — like `Brewfile` for Homebrew. Catalog items use shorthand names; custom servers use the full spec. Both sync identically. The built-in catalog pins npm server packages to exact versions. Sync applies catalog pins before writing known packages declared with `npx` or `npm exec` and repairs floating launches already in client configs.
 
 ```yaml
 # Agentfile.yaml

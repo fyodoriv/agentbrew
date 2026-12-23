@@ -240,13 +240,16 @@ describe("sync for Codex in Orca", () => {
   it("re-pins managed catalog entries in an Orca home without changing unrelated bytes", async () => {
     const { runtime } = homes();
     mkdirSync(runtime, { recursive: true });
+    const codex = join(homedir(), ".codex");
+    mkdirSync(codex, { recursive: true });
     const configPath = join(runtime, "config.toml");
+    const codexConfigPath = join(codex, "config.toml");
     writeFileSync(configPath, config);
     const state = loadState()!;
     state.mcpServers!.push({
-      name: "tasks-mcp",
-      command: "npx",
-      args: ["-y", "tasks-mcp@latest"],
+      name: "playwright",
+      command: "npm",
+      args: ["exec", "--", "@playwright/mcp@latest", "--isolated"],
       env: {},
       source: "user",
     });
@@ -254,6 +257,12 @@ describe("sync for Codex in Orca", () => {
     await syncMcpServers({ quiet: true });
     const updated = readFileSync(configPath, "utf-8");
     expect(updated).toContain(config);
-    expect(updated).toContain('"tasks-mcp@0.10.2"');
+    expect(updated).toContain('"@playwright/mcp@0.0.87"');
+    expect(readFileSync(codexConfigPath, "utf-8")).toContain('"@playwright/mcp@0.0.87"');
+    const manifest = join(homedir(), ".config", "agentbrew", "manifest.json");
+    const snapshot = () => [configPath, codexConfigPath, manifest].map((path) => [digest(path), lstatSync(path).ino]);
+    const first = snapshot();
+    await syncMcpServers({ quiet: true });
+    expect(snapshot()).toEqual(first);
   });
 });

@@ -234,8 +234,6 @@ describe("syncMcpServers", () => {
     configFiles[path] = [
       "[mcp_servers.memory]",
       `url = "${memory.url}"`,
-      "required = true",
-      "startup_timeout_ms = 10000",
       "[mcp_servers.mcpm_memory]",
       'command = "mcpm"',
       'args = ["run", "memory"]',
@@ -264,6 +262,52 @@ describe("syncMcpServers", () => {
     ctx.state.update(disableMemoryInState);
     await syncMcpServers({ quiet: true, prune: true }, ctx);
     expect(adapter.readEntries(path, "mcp_servers")).toEqual({ other: entries.other });
+  });
+
+  it("keeps the Codex opt-out from the legacy memory wrapper", async () => {
+    const state: AgentBrewState = {
+      agents: [makeMcpAgentDef("codex")],
+      sources: [],
+      mcpServers: [],
+      catalogVersion: "0.1.0",
+    };
+    enableMemoryInState(state);
+    const path = expandHome("~/.codex/config.toml");
+    const before = '[mcp_servers.mcpm_memory]\ncommand = "mcpm"\nargs = ["run", "memory"]\nenabled = false\n';
+    configFiles[path] = before;
+    mockExistsSync.mockReturnValue(true);
+    mockWritableConfigFiles();
+
+    await syncMcpServers({ quiet: true, prune: true }, { ...createTestContext(state), manifest: { hashes: {} } });
+
+    expect(configFiles[path]).toBe(before);
+  });
+
+  it("fills only missing Codex memory defaults and leaves manual settings in place", async () => {
+    const state: AgentBrewState = {
+      agents: [makeMcpAgentDef("codex")],
+      sources: [],
+      mcpServers: [],
+      catalogVersion: "0.1.0",
+    };
+    const memory = enableMemoryInState(state);
+    const path = expandHome("~/.codex/config.toml");
+    configFiles[path] = `[mcp_servers.memory]\nurl = "${memory.url}"\nrequired = true\nstartup_timeout_ms = 10000\n`;
+    mockExistsSync.mockReturnValue(true);
+    mockWritableConfigFiles();
+    const ctx = { ...createTestContext(state), manifest: { hashes: {} } };
+    await syncMcpServers({ quiet: true }, ctx);
+
+    const adapter = adapters.getAdapter({ name: "codex", mcpFormat: "toml" });
+    expect(adapter.readEntries(path, "mcp_servers").memory).toEqual({
+      url: memory.url,
+      required: true,
+      startup_timeout_ms: 10000,
+      tool_timeout_sec: 3,
+    });
+    mockWriteFileSync.mockClear();
+    await syncMcpServers({ quiet: true }, ctx);
+    expect(mockWriteFileSync).not.toHaveBeenCalled();
   });
 
   it("syncs to non-claude agents via JSON", async () => {

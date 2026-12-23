@@ -14,7 +14,7 @@ import { detectSecretsInServers } from "../core/secret-detector.js";
 import type { Manifest } from "../manifest.js";
 import { loadManifest, saveManifest } from "../manifest.js";
 import { getAdapter, OpenCodeAdapter, orcaCodexMcpAdapter } from "../mcp/adapters.js";
-import { type CatalogPinSweepOptions, sweepCatalogPins } from "../mcp/catalog-pin-sweep.js";
+import { type CatalogPinSweepOptions, pinCatalogLaunches, sweepCatalogPins } from "../mcp/catalog-pin-sweep.js";
 import {
   type EndpointRepairFileResult,
   type EndpointRepairKind,
@@ -327,9 +327,17 @@ export function computeDiffWithAdapter(
   const serverNames = new Set(desiredServers.map((s) => s.name));
 
   for (const server of desiredServers) {
-    const entry = adapter.toEntry(server, agentName);
     const existing = existingEntries[server.name];
-
+    // A disabled legacy wrapper is an owner opt-out from native migration.
+    if (
+      !existing &&
+      agentName === "codex" &&
+      existingEntries[`${MCPM_PREFIX}${server.name}`]?.enabled === false &&
+      isManagedMemoryServer(server)
+    ) {
+      continue;
+    }
+    const entry = adapter.toEntry(server, agentName);
     if (!existing) {
       actions.push({ type: "add", serverName: server.name, entry });
     } else if (!adapter.entriesMatch(existing, entry)) {
@@ -834,18 +842,18 @@ function resolveSyncOptions(options?: SyncOptions) {
 
 /** Carve-out: shared (manifest load + managedNames union; runs before bridge + native sync). */
 function loadMcpManifest(servers: McpServer[], ctx: Partial<Context> | undefined) {
-  const sharedManifest = ctx?.manifest !== undefined;
   const manifest = ctx?.manifest ?? loadManifest();
   const managedNames = new Set([...(manifest.managedMcpServers ?? []), ...servers.map((s) => s.name)]);
-  return { manifest, managedNames, sharedManifest };
+  const before = ctx?.manifest ? undefined : JSON.stringify(manifest);
+  return { manifest, managedNames, before };
 }
 
 /** Carve-out: shared (persists union of managed names across all carve-outs for prune
  *  safety). Manifest save is non-fatal — failure shouldn't block the sync result.
  *  Skipped when a parent context owns the manifest (it saves once at the end). */
-function persistManagedNames(manifest: Manifest, managedNames: Set<string>, sharedManifest: boolean): void {
+function persistManagedNames(manifest: Manifest, managedNames: Set<string>, before: string | undefined): void {
   manifest.managedMcpServers = [...managedNames];
-  if (sharedManifest) return;
+  if (before === undefined || before === JSON.stringify(manifest)) return;
   try {
     saveManifest(manifest);
   } catch (e) {
@@ -1040,13 +1048,14 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
   });
   // Quarantined endpoints are dropped before the fanout rather than filtered
   // per-agent, so no code path downstream can reintroduce them.
-  const { active: servers, quarantined } = partitionQuarantined(allServers);
-  if (servers.length === 0 && !prune) {
+  const { active, quarantined } = partitionQuarantined(allServers);
+  if (active.length === 0 && !prune) {
     if (!quiet) log.log("No MCP servers to sync.");
     throwMemorySyncError(memoryError);
     return;
   }
 
+  const servers = pinCatalogLaunches(active);
   const mcpmAvailable = isMcpmAvailable();
   const detectedAgents = getMcpTargetAgents(state.agents, { mcpmAvailable });
   if (!quiet) logPreSyncHeader(state, servers, log, { dryRun, mcpmAvailable });
@@ -1054,7 +1063,7 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
   // Load manifest before the bridge so the attempted-missing cache filter applies
   // on the first call. The bridge runs before the carve-out native sync below;
   // the two paths are independent.
-  const { manifest, managedNames, sharedManifest } = loadMcpManifest(servers, ctx);
+  const { manifest, managedNames, before } = loadMcpManifest(servers, ctx);
   const orca = planOrcaMcpSync(state.agents, servers, managedNames, new Set(manifest.managedMcpServers), {
     log,
     quiet,
@@ -1104,7 +1113,7 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
     runPostSyncEndpointRepairSweep(servers, quarantined, log, cleanup);
     runPostSyncMcpmHygieneSweep(state.agents, servers, quarantined, log, cleanup);
     recordMcpmBridgeFingerprint(manifest, viaMcpm, state.agents, mcpmAvailable);
-    persistManagedNames(manifest, managedNames, sharedManifest);
+    persistManagedNames(manifest, managedNames, before);
   }
 
   if (!quiet) {

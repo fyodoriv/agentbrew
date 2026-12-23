@@ -4,8 +4,7 @@
 # **Hook**: no-commit-no-verify
 # **Event**: PreToolUse on Bash
 # **Verdict**: block
-# **Source rule**: agentbrew/TASKS.md policy "do NOT bypass commit hooks
-#                  (--no-verify)" + dotfiles/TASKS.md
+# **Source rule**: docs/hook-protocol.md "Keep commit hooks enabled"
 #
 # Blocks commits that skip verification or override core.hooksPath. The pre-commit
 # hooks (conventional commits, shellcheck, biome, scan-secrets) exist

@@ -4,7 +4,7 @@
 # **Hook**: comment-proportionality
 # **Event**: PostToolUse on Write|Edit
 # **Verdict**: warn
-# **Source rule**: shared-rules.md:865 "Comment Proportionality (IRON LAW)"
+# **Source rule**: docs/hook-protocol.md "Comment ratio"
 #
 # Warns when a diff has an unusually high comment-to-code ratio in a
 # Write (full file). The rule's intent: comments should be proportional

@@ -4,7 +4,7 @@
 # **Hook**: async-human-comms-blocks
 # **Event**: PreToolUse (any tool)
 # **Verdict**: block
-# **Source rule**: shared-rules.md:135 "Async human comms — ask_human.md (ADOPTED CONVENTION, IRON LAW)"
+# **Source rule**: docs/hook-protocol.md "Pending questions for the owner"
 #
 # When the current repo has an `ask_human.md` file at root with a
 # pending status, block unrelated tool calls until the user answers.

@@ -4,7 +4,7 @@
 # **Hook**: next-task-open-work-first
 # **Event**: UserPromptSubmit
 # **Verdict**: warn (adds context; never blocks)
-# **Source rule**: templates/AGENTS.md "Open work first"; skill-plugins/workflow/wrap-up/SKILL.md
+# **Source rule**: docs/hook-protocol.md "Next task: open work first"
 #
 # `next-task` ships from tasksmd/tasks.md, so agentbrew cannot add a step to
 # it. This hook does it from outside: when a prompt starts `/next-task` (or

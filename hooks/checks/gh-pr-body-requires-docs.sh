@@ -4,8 +4,7 @@
 # **Hook**: gh-pr-body-requires-docs
 # **Event**: PreToolUse on Bash
 # **Verdict**: block
-# **Source rule**: docs/agent-guide-baseline.md "Docs With Every Change"
-#                  + templates/AGENTS.md
+# **Source rule**: docs/agent-guide-baseline.md "Docs With Every Change" + templates/AGENTS.md
 #
 # Blocks `gh pr create` / `gh pr edit` when the PR body has neither:
 #   - a `## Docs` section (the docs this PR changed), nor

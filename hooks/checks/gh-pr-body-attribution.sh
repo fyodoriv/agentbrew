@@ -6,8 +6,7 @@
 # **Verdict**: warn (Claude Code PreToolUse can't mutate tool_input cleanly;
 #              the dotfiles/bin/gh wrapper handles the actual mutation
 #              before the real gh CLI runs)
-# **Source rule**: shared-rules.md:1283 "Agent Attribution Footer (ABSOLUTE)"
-#                  + dotfiles/bin/gh wrapper logic
+# **Source rule**: docs/shared-rules.md "Git and delivery" + dotfiles/bin/gh
 #
 # Detects when `gh pr create/edit --body "..."` contains foreign agent
 # attribution (Co-Authored-By: Claude / Devin / etc., or

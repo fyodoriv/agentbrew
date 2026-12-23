@@ -4,7 +4,7 @@
 # **Hook**: comment-adjacency
 # **Event**: PostToolUse on Write|Edit
 # **Verdict**: warn (informational — false-positive risk too high to block)
-# **Source rule**: shared-rules.md:432 "Comment Adjacency (IRON LAW)"
+# **Source rule**: templates/rules/code-style.mdc "Comment Adjacency (IRON LAW)"
 #
 # Warns when a comment block in code is followed by BLANK LINES before
 # the function/const it documents. The rule: comments must be physically

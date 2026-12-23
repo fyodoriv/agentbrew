@@ -31,7 +31,7 @@
 #   verdict         "block" (exit 2) | "warn" (stderr only) | "mutate" (rewrite tool_input)
 #   bypassEnvVar    env var that disables this hook, or "none" to forbid bypass.
 #                   Default: HOOK_BYPASS_<ID_UPPERCASE> with hyphens replaced by underscores.
-#   sourceRule      reference to the original IRON LAW (file:line) the hook implements
+#   sourceRule      the rule the hook enforces: owning file and "heading", never a line number
 #   agents          which agents to deploy to.
 #   async           optional; true lets Claude Code run the hook in the background (the tool call does not wait).
 #   isolate         optional; true keeps the hook out of the hook dispatcher (docs/hook-protocol.md "Hook dispatcher"):
@@ -42,7 +42,7 @@
 #
 # **Adding a hook**: copy an existing entry below, change the id, write
 # the script under checks/, ship a .test.sh fixture, add
-# the corresponding rule-deletion follow-up task in TASKS.md per the
+# the rule-deletion follow-up as a GitHub issue per the
 # hooks-phase-1 / hooks-phase-2 discipline.
 
 version: 1
@@ -56,7 +56,7 @@ hooks:
     script: checks/background-suite-fail-fast.sh
     tier: deterministic
     verdict: block
-    sourceRule: shared-rules.md "Fast, safe iterations" — stuck or unwatched runs get a lasting fix
+    sourceRule: 'templates/AGENTS.md "Fast, safe iterations" — stuck or unwatched runs get a lasting fix'
     agents: ["claude-code"]
     defaultEnabled: false  # PreToolUse:Bash hooks are opt-in; enable via the overlay `enabled:`
 
@@ -67,7 +67,7 @@ hooks:
     script: checks/detached-start-needs-watch.sh
     tier: deterministic
     verdict: block
-    sourceRule: shared-rules.md "Fast, safe iterations" — every long or background start has a working watch
+    sourceRule: 'templates/AGENTS.md "Fast, safe iterations" — every long or background start has a working watch'
     agents: ["claude-code"]
     defaultEnabled: false  # PreToolUse:Bash hooks are opt-in; enable via the overlay `enabled:`
 
@@ -111,7 +111,7 @@ hooks:
     script: checks/start-refused-caught.sh
     tier: deterministic
     verdict: block
-    sourceRule: shared-rules.md "Fast, safe iterations" — confirm a start is alive before you report it
+    sourceRule: 'templates/AGENTS.md "Fast, safe iterations" — confirm a start is alive before you report it'
     agents: ["claude-code"]
     defaultEnabled: false  # Bash hooks are opt-in; enable via the overlay `enabled:`
 
@@ -134,7 +134,7 @@ hooks:
     script: checks/code-no-timestamps.sh
     tier: deterministic
     verdict: block
-    sourceRule: shared-rules.md:826 — "Code Has No Time Stamps (IRON LAW)"
+    sourceRule: 'no current rule text ("Code Has No Time Stamps"); this hook header states the rule'
     agents: ["claude-code"]
     defaultEnabled: false  # owner workflow; opt in via the overlay `enabled:`
 
@@ -147,7 +147,7 @@ hooks:
     script: checks/gh-pr-body-attribution.sh
     tier: deterministic
     verdict: warn
-    sourceRule: dotfiles/bin/gh (formalized as hook 2026-05-27) + shared-rules.md:1283 "Agent Attribution Footer (ABSOLUTE)"
+    sourceRule: 'docs/shared-rules.md "Git and delivery" + dotfiles/bin/gh'
     agents: ["claude-code", "codex"]
     defaultEnabled: false
 
@@ -158,7 +158,7 @@ hooks:
     script: checks/gh-pr-body-requires-rationale.sh
     tier: deterministic
     verdict: block
-    sourceRule: shared-rules.md:504 "PR Format (canonical structure + brevity is IRON LAW)" + dotfiles/bin/gh
+    sourceRule: 'docs/shared-rules.md "Git and delivery" + dotfiles/bin/gh'
     agents: ["claude-code", "codex"]
     defaultEnabled: false
 
@@ -202,7 +202,7 @@ hooks:
     script: checks/gh-pr-skill-requires-evals.sh
     tier: deterministic
     verdict: block
-    sourceRule: templates/AGENTS.md "Skill PRs Must Ship Evals (IRON LAW)" + Anthropic skill-creator / Superpowers writing-skills
+    sourceRule: 'docs/testing-agent-artifacts.md "Skill evals with and without the skill"'
     agents: ["claude-code", "codex"]
     defaultEnabled: false
 
@@ -214,7 +214,7 @@ hooks:
     tier: deterministic
     verdict: block
     bypassEnvVar: HOOK_BYPASS_GH_PR_AGENT_ARTIFACTS_REQUIRE_TESTS
-    sourceRule: templates/AGENTS.md "Agent Artifact PRs Need Evidence" + src/agent-artifacts/inventory.ts
+    sourceRule: 'templates/AGENTS.md "Verification + security" + src/agent-artifacts/inventory.ts'
     agents: ["claude-code", "codex"]
     defaultEnabled: false
 
@@ -236,7 +236,7 @@ hooks:
     script: checks/no-git-add-all.sh
     tier: deterministic
     verdict: block
-    sourceRule: shared-rules.md "Git Safety (Multi-Agent)" + agentbrew/AGENTS.md
+    sourceRule: 'docs/shared-rules.md "Git and delivery"'
     agents: ["claude-code", "codex"]
     defaultEnabled: false
 
@@ -247,7 +247,7 @@ hooks:
     script: checks/no-force-push-protected.sh
     tier: deterministic
     verdict: block
-    sourceRule: shared-rules.md "Git Safety (Multi-Agent)"
+    sourceRule: 'docs/shared-rules.md "Git and delivery"'
     agents: ["claude-code", "codex"]
     defaultEnabled: false
 
@@ -259,7 +259,7 @@ hooks:
     tier: deterministic
     verdict: block
     bypassEnvVar: HOOK_BYPASS_NO_CROSS_WORKSPACE_PUBLISH
-    sourceRule: templates/AGENTS.md "Cross-workspace publishing" + dotfiles bin/gh
+    sourceRule: 'docs/hook-protocol.md "Cross-workspace publishing" + dotfiles bin/gh'
     agents: ["claude-code", "codex"]
     defaultEnabled: false
 
@@ -271,7 +271,7 @@ hooks:
     tier: deterministic
     verdict: block
     bypassEnvVar: none
-    sourceRule: agentbrew/TASKS.md policy "do NOT bypass commit hooks (--no-verify)" + dotfiles/TASKS.md
+    sourceRule: 'docs/hook-protocol.md "Keep commit hooks enabled"'
     agents: ["claude-code", "codex"]
     defaultEnabled: false
 
@@ -282,7 +282,7 @@ hooks:
     script: checks/no-destructive-commands.sh
     tier: deterministic
     verdict: block
-    sourceRule: TASKS.md#block-remaining-dangerous-commands
+    sourceRule: 'docs/hook-protocol.md "Runtime contract"'
     agents: ["claude-code", "codex"]
     defaultEnabled: false
 
@@ -293,7 +293,7 @@ hooks:
     script: checks/no-binary-screenshots.sh
     tier: deterministic
     verdict: block
-    sourceRule: templates/AGENTS.md:370 "Never Commit Screenshots to Repos (IRON LAW)" + templates/AGENTS.md:396 "Don't Screenshot Test Output (IRON LAW)"
+    sourceRule: 'docs/hook-protocol.md "Keep screenshots out of Git"'
     agents: ["claude-code", "codex"]
     defaultEnabled: false
 
@@ -304,7 +304,7 @@ hooks:
     script: checks/selectors-pure.sh
     tier: deterministic
     verdict: block
-    sourceRule: shared-rules.md:368 "Selectors Must Be Pure (IRON LAW)"
+    sourceRule: 'no current rule text ("Selectors Must Be Pure"); this hook header states the rule'
     agents: ["claude-code"]
     defaultEnabled: false  # owner workflow; opt in via the overlay `enabled:`
 
@@ -314,7 +314,7 @@ hooks:
     script: checks/verify-before-completion.sh
     tier: deterministic
     verdict: block
-    sourceRule: shared-rules.md:231 "Verify Before Completion (IRON LAW)"
+    sourceRule: 'docs/shared-rules.md "Verification"'
     agents: ["claude-code"]
 
   - id: a-pr-is-not-ready
@@ -323,7 +323,7 @@ hooks:
     script: checks/a-pr-is-not-ready.sh
     tier: deterministic
     verdict: block
-    sourceRule: shared-rules.md:645 "A PR Is Not Ready Until It's Rebased and Green (IRON LAW)"
+    sourceRule: 'docs/hook-protocol.md "PR readiness lookup"'
     agents: ["claude-code"]
 
   - id: pr-merge-preflight
@@ -343,7 +343,7 @@ hooks:
     script: checks/manual-test-steps-start-at-app-url.sh
     tier: deterministic
     verdict: block
-    sourceRule: shared-rules.md:700 "Manual Test Steps Start at the App URL (IRON LAW)"
+    sourceRule: 'docs/hook-protocol.md "Manual test plan app URLs"'
     agents: ["claude-code", "codex"]
     defaultEnabled: false
 
@@ -354,7 +354,7 @@ hooks:
     script: checks/pending-internal-work-needs-ticket.sh
     tier: deterministic
     verdict: warn
-    sourceRule: shared-rules.md:1063 "Pending Internal Work Must Be Tracked (IRON LAW)"
+    sourceRule: 'no current rule text ("Pending Internal Work Must Be Tracked"); this hook header states the rule'
     agents: ["claude-code"]
 
   - id: owner-text-warnings-stop
@@ -409,7 +409,7 @@ hooks:
     tier: deterministic
     verdict: block
     bypassEnvVar: HOOK_BYPASS_GENERATED_TARGETS
-    sourceRule: shared-rules.md "Edit the source, never the installed mirror"
+    sourceRule: 'docs/hook-protocol.md "Edit the source, not the generated file"'
     agents: ["claude-code"]
 
   - id: doc-hygiene
@@ -430,7 +430,7 @@ hooks:
     script: checks/tests-adapt-to-production.sh
     tier: deterministic
     verdict: block
-    sourceRule: shared-rules.md:343 "Tests Adapt to Production, Not the Other Way Around (IRON LAW)"
+    sourceRule: 'templates/rules/code-style.mdc "TypeScript"'
     agents: ["claude-code"]
     defaultEnabled: false  # owner workflow; opt in via the overlay `enabled:`
 
@@ -441,7 +441,7 @@ hooks:
     script: checks/skill-names-user-facing-verbs.sh
     tier: deterministic
     verdict: block
-    sourceRule: shared-rules.md:759 "Skill Names Are User-Facing Verbs, Not Internal Jargon (IRON LAW)"
+    sourceRule: 'docs/hook-protocol.md "Skill names"'
     agents: ["claude-code"]
     defaultEnabled: false  # owner workflow; opt in via the overlay `enabled:`
 
@@ -452,7 +452,7 @@ hooks:
     script: checks/gh-pr-body-no-review-response.sh
     tier: deterministic
     verdict: block
-    sourceRule: shared-rules.md "PR bodies stay artifact-focused; reply to reviewers in comments, not the description"
+    sourceRule: 'no current rule text ("PR bodies stay artifact-focused"); this hook header states the rule'
     agents: ["claude-code", "codex"]
     defaultEnabled: false
 
@@ -463,7 +463,7 @@ hooks:
     script: checks/gh-pr-body-related-prs-not-first.sh
     tier: deterministic
     verdict: block
-    sourceRule: shared-rules.md "Never lead with cross-PR navigation; put Related PRs near the bottom"
+    sourceRule: 'no current rule text ("Never lead with cross-PR navigation"); this hook header states the rule'
     agents: ["claude-code", "codex"]
     defaultEnabled: false
 
@@ -473,7 +473,7 @@ hooks:
     script: checks/async-human-comms-blocks.sh
     tier: deterministic
     verdict: block
-    sourceRule: shared-rules.md:135 "Async human comms — ask_human.md (ADOPTED CONVENTION, IRON LAW)"
+    sourceRule: 'docs/hook-protocol.md "Pending questions for the owner"'
     agents: ["claude-code"]
     defaultEnabled: false  # owner workflow; opt in via the overlay `enabled:`
 
@@ -484,7 +484,7 @@ hooks:
     script: checks/comment-adjacency.sh
     tier: deterministic
     verdict: warn
-    sourceRule: shared-rules.md:432 "Comment Adjacency (IRON LAW)"
+    sourceRule: 'templates/rules/code-style.mdc "Comment Adjacency (IRON LAW)"'
     agents: ["claude-code"]
 
   - id: cross-team-code-batch
@@ -494,7 +494,7 @@ hooks:
     script: checks/cross-team-code-batch.sh
     tier: deterministic
     verdict: warn
-    sourceRule: shared-rules.md:311 "Cross-Team Code Touches Batch (HIGHEST PRIORITY IRON LAW)"
+    sourceRule: 'no current rule text ("Cross-Team Code Touches Batch"); this hook header states the rule'
     agents: ["claude-code", "codex"]
     defaultEnabled: false
 
@@ -505,7 +505,7 @@ hooks:
     script: checks/env-correct-urls.sh
     tier: deterministic
     verdict: warn
-    sourceRule: shared-rules.md:811 "Env-Correct URLs (IRON LAW)"
+    sourceRule: 'no current rule text ("Env-Correct URLs"); this hook header states the rule'
     agents: ["claude-code", "codex"]
     defaultEnabled: false
 
@@ -516,7 +516,7 @@ hooks:
     script: checks/comment-brevity-in-tests.sh
     tier: deterministic
     verdict: warn
-    sourceRule: 'shared-rules.md:419 Comment Brevity in Tests IRON LAW'
+    sourceRule: 'templates/rules/code-style.mdc "Comment Brevity (IRON LAW)"'
     agents: ["claude-code"]
 
   - id: comment-proportionality
@@ -526,7 +526,7 @@ hooks:
     script: checks/comment-proportionality.sh
     tier: deterministic
     verdict: warn
-    sourceRule: 'shared-rules.md:865 Comment Proportionality IRON LAW'
+    sourceRule: 'docs/hook-protocol.md "Comment ratio"'
     agents: ["claude-code"]
 
   - id: jira-no-grandchildren
@@ -536,7 +536,7 @@ hooks:
     script: checks/jira-no-grandchildren.sh
     tier: deterministic
     verdict: block
-    sourceRule: 'shared-rules.md:1044 Jira Hierarchy No Grandchildren IRON LAW'
+    sourceRule: 'no current rule text ("Jira Hierarchy: No Grandchildren of an Epic"); this hook header states the rule'
     agents: ["claude-code"]
     defaultEnabled: false  # owner workflow; opt in via the overlay `enabled:`
 
@@ -547,7 +547,7 @@ hooks:
     script: checks/gdoc-comment-preservation.sh
     tier: deterministic
     verdict: block
-    sourceRule: 'shared-rules.md:1528 GDoc Comment Preservation Rule ABSOLUTE'
+    sourceRule: 'templates/rules/gdoc-editing.mdc "Surgical edits only"'
     agents: ["claude-code"]
     defaultEnabled: false  # owner workflow; opt in via the overlay `enabled:`
 
@@ -558,7 +558,7 @@ hooks:
     script: checks/gdoc-surgical-edit-only.sh
     tier: deterministic
     verdict: block
-    sourceRule: 'shared-rules.md:1540 GDoc Surgical-Edit-Only Rule ABSOLUTE'
+    sourceRule: 'templates/rules/gdoc-editing.mdc "Surgical edits only"'
     agents: ["claude-code"]
     defaultEnabled: false  # owner workflow; opt in via the overlay `enabled:`
 
@@ -606,7 +606,7 @@ hooks:
     tier: deterministic
     verdict: warn
     bypassEnvVar: HOOK_BYPASS_NEXT_TASK_OPEN_WORK_FIRST
-    sourceRule: 'templates/AGENTS.md "Open work first" (owner request 2026-10-20: next-task observes open PRs and branches before starting a task)'
+    sourceRule: 'docs/hook-protocol.md "Next task: open work first"'
     agents: ["claude-code"]
 
   - id: goal-contract-before-edit

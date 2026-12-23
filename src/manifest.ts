@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { sync as writeFileSync } from "write-file-atomic";
 import { logSkipped } from "./core/logger.js";
+import type { CodexHeaderReceipts } from "./types.js";
 
 const MANIFEST_PATH = join(homedir(), ".config", "agentbrew", "manifest.json");
 
@@ -18,9 +19,8 @@ export interface Manifest {
   /** Set of MCP server names that agentbrew has deployed. Used by prune to
    *  distinguish agentbrew-managed servers from user-added ones. */
   managedMcpServers?: string[];
-  /** Codex config path → server → HTTP header fields last written by sync.
-   * Each field stores a fingerprint of the endpoint and value. */
-  codexMcpHeaders?: Record<string, Record<string, Record<string, string>>>;
+  /** Legacy receipts, read when the Codex config has no receipts of its own. */
+  codexMcpHeaders?: Record<string, CodexHeaderReceipts>;
   /** Set of "event:matcher" keys for hooks that agentbrew has deployed.
    *  Used to distinguish managed hooks from user-created ones. */
   managedHookKeys?: string[];

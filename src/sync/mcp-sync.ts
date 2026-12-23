@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { getStateServers } from "../agentfile.js";
 import { loadCatalog } from "../catalog/types.js";
 import { keepsClaudePermissions } from "../core/claude-permissions.js";
@@ -41,7 +42,14 @@ import { MEMORY_MANAGED_SERVER_NAME, MEMORY_MCP_URL } from "../memory/constants.
 import { ensureMemoryMcpServer, isManagedMemoryServer, isMemoryEnabled } from "../memory/enable.js";
 import { prepareMemoryForMcpSync, syncInstalledMemoryPacks } from "../memory/sync-hooks.js";
 import { requireState, saveState } from "../state.js";
-import type { AgentBrewState, AgentConfig, McpFormatAdapter, McpServer, SyncOptions } from "../types.js";
+import type {
+  AgentBrewState,
+  AgentConfig,
+  CodexHeaderReceipts,
+  McpFormatAdapter,
+  McpServer,
+  SyncOptions,
+} from "../types.js";
 import { AGENT_DEFINITIONS } from "../types.js";
 import { expandHome } from "../utils.js";
 import {
@@ -330,6 +338,31 @@ function planMcpEntryAction(
   return undefined;
 }
 
+function restrictsCodexMemory(wrapper: Record<string, unknown> | undefined): boolean {
+  return (
+    wrapper?.enabled === false ||
+    Array.isArray(wrapper?.enabled_tools) ||
+    (Array.isArray(wrapper?.disabled_tools) && wrapper.disabled_tools.length > 0)
+  );
+}
+
+function planRestrictedCodexMemory(
+  existing: Record<string, unknown> | undefined,
+  managed: Record<string, unknown>,
+  warn?: Logger["warn"],
+): McpDiffAction | undefined {
+  if (!existing) return undefined;
+  // Older syncs wrote the URL without today's timeout and startup defaults.
+  const matchesManaged = Object.entries(existing).every(
+    ([key, value]) => Object.hasOwn(managed, key) && isDeepStrictEqual(value, managed[key]),
+  );
+  if (matchesManaged && existing.url === managed.url) {
+    return { type: "prune", serverName: MEMORY_MANAGED_SERVER_NAME };
+  }
+  warn?.('Codex MCP "memory" kept the customized native entry alongside the restricted "mcpm_memory" wrapper.');
+  return undefined;
+}
+
 /** Carve-out: shared (every carve-out runs through this diff via its adapter).
  *  Compute add/update/prune diff using adapter methods for format-specific comparison. */
 export function computeDiffWithAdapter(
@@ -343,10 +376,11 @@ export function computeDiffWithAdapter(
     managedNames?: Set<string>;
     canPrune?: McpFormatAdapter["isPrunable"];
     planCodexRemote?: PlanCodexRemote;
+    warn?: Logger["warn"];
   },
 ): McpAgentDiff {
   const prune = options?.prune ?? false;
-  const forcePruneNames = options?.forcePruneNames ?? new Set<string>();
+  const forcePruneNames = new Set(options?.forcePruneNames);
   const managedNames = options?.managedNames;
   const actions: McpDiffAction[] = [];
   const serverNames = new Set(desiredServers.map((s) => s.name));
@@ -354,16 +388,14 @@ export function computeDiffWithAdapter(
   for (const server of desiredServers) {
     const existing = existingEntries[server.name];
     const wrapper = existingEntries[`${MCPM_PREFIX}${server.name}`];
+    const entry = adapter.toEntry(server, agentName);
     // A disabled or tool-restricted wrapper is an owner opt-out from native migration.
-    if (
-      !existing &&
-      agentName === "codex" &&
-      (wrapper?.enabled === false || Array.isArray(wrapper?.enabled_tools)) &&
-      isManagedMemoryServer(server)
-    ) {
+    if (agentName === "codex" && restrictsCodexMemory(wrapper) && isManagedMemoryServer(server)) {
+      forcePruneNames.delete(server.name);
+      const action = planRestrictedCodexMemory(existing, entry, options?.warn);
+      if (action) actions.push(action);
       continue;
     }
-    const entry = adapter.toEntry(server, agentName);
     const action = planMcpEntryAction(server.name, existing, entry, adapter, options?.planCodexRemote);
     if (action) actions.push(action);
   }
@@ -430,12 +462,13 @@ function validateReadback(
 
 function prepareCodexHeaderPlan(
   agentName: string,
+  adapter: McpFormatAdapter,
   path: string,
   options?: { manifest?: Manifest; warn?: Logger["warn"]; dryRun?: boolean },
 ) {
-  const manifest = options?.manifest;
-  if (agentName !== "codex" || !manifest) return undefined;
-  const previousHeaders = manifest.codexMcpHeaders?.[path];
+  if (agentName !== "codex" || !options?.manifest || !adapter.readHeaderReceipts) return undefined;
+  const stored = adapter.readHeaderReceipts(path);
+  const previousHeaders = stored ?? options.manifest.codexMcpHeaders?.[path];
   const nextHeaders = new Map(Object.entries(previousHeaders ?? {}));
   const plan: PlanCodexRemote = (name, existing, desired) => {
     const { updated, receipt, uncertain } = planCodexRemoteUpdate(existing, desired, previousHeaders?.[name]);
@@ -448,17 +481,13 @@ function prepareCodexHeaderPlan(
   };
   return {
     plan,
-    commit(actions: readonly McpDiffAction[]) {
-      if (options.dryRun) return;
+    receipts(actions: readonly McpDiffAction[]) {
       for (const { serverName, entry } of actions) {
         if (typeof entry?.url !== "string") nextHeaders.delete(serverName);
       }
-      if (nextHeaders.size > 0) {
-        manifest.codexMcpHeaders ??= {};
-        manifest.codexMcpHeaders[path] = Object.fromEntries(nextHeaders);
-      } else if (previousHeaders) {
-        delete manifest.codexMcpHeaders?.[path];
-      }
+      if (!previousHeaders && nextHeaders.size === 0) return undefined;
+      const next = Object.fromEntries(nextHeaders);
+      return isDeepStrictEqual(stored, next) ? undefined : next;
     },
   };
 }
@@ -491,26 +520,29 @@ export function syncWithAdapter(
     return { added: 0, updated: 0, pruned: 0, error: `read failed: ${errorMessage(err)}` };
   }
 
-  const codexHeaders = prepareCodexHeaderPlan(agentName, expanded, options);
   let diff: McpAgentDiff;
+  let headerReceipts: CodexHeaderReceipts | undefined;
   try {
+    const codexHeaders = prepareCodexHeaderPlan(agentName, adapter, expanded, options);
     diff = computeDiffWithAdapter(agentName, servers, entries, adapter, {
       prune: options?.prune,
       forcePruneNames: options?.forcePruneNames,
       managedNames: options?.managedNames,
       canPrune: options?.canPrune,
       planCodexRemote: codexHeaders?.plan,
+      warn: options?.warn,
     });
+    headerReceipts = codexHeaders?.receipts(diff.actions);
   } catch (err) {
     return { added: 0, updated: 0, pruned: 0, error: errorMessage(err) };
   }
 
-  if (!dryRun && diff.actions.length > 0) {
+  if (!dryRun && (diff.actions.length > 0 || headerReceipts)) {
     applyDiffToEntries(entries, diff.actions, adapter);
     try {
       if (adapter.writeChanges) {
         const changes = new Map(diff.actions.map(({ serverName }) => [serverName, entries[serverName]]));
-        adapter.writeChanges(expanded, mcpKey, changes);
+        adapter.writeChanges(expanded, mcpKey, changes, headerReceipts);
       } else {
         adapter.writeEntries(expanded, entries, mcpKey);
       }
@@ -528,7 +560,6 @@ export function syncWithAdapter(
     }
   }
 
-  codexHeaders?.commit(diff.actions);
   return { added: diff.added, updated: diff.updated, pruned: diff.pruned };
 }
 

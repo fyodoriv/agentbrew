@@ -162,6 +162,59 @@ describe("Agentfile skillDirectories", () => {
     await syncSkills({ quiet: true });
     for (const host of hosts) expect(existsSync(linked(host, "first-local-fixture"))).toBe(false);
   });
+  it("drops a conflict when a link into the declared folder loses its target", async () => {
+    const f = fixture();
+    const dest = linked(".codex", "first-local-fixture");
+    mkdirSync(join(homedir(), ".codex", "skills"), { recursive: true });
+    symlinkSync(f.first, dest);
+    declare(f.owner, [f.root]);
+
+    await syncSkills({ quiet: true });
+    expect(loadManifest().localSkillConflicts).toContain(dest);
+    rmSync(f.first, { recursive: true });
+
+    await syncSkills({ quiet: true });
+    await syncSkills({ quiet: true });
+    expect(lstatSync(dest, { throwIfNoEntry: false })).toBeUndefined();
+    expect(loadManifest().localSkillConflicts).toEqual([]);
+  });
+
+  it("retains an owner alias into a declared folder while its target is missing", async () => {
+    const f = fixture();
+    skill(f.root, "review");
+    const dest = linked(".codex", "review");
+    mkdirSync(join(homedir(), ".codex", "skills"), { recursive: true });
+    symlinkSync(f.first, dest);
+    declare(f.owner, [f.root]);
+    await syncSkills({ quiet: true });
+    expect(loadManifest().localSkillConflicts).toContain(dest);
+
+    rmSync(f.first, { recursive: true });
+    await syncSkills({ quiet: true });
+    expect(readlinkSync(dest)).toBe(f.first);
+    expect(loadManifest().localSkillConflicts).toContain(dest);
+  });
+
+  it("replaces a retired dangling conflict in an Orca Codex account before deployment", async () => {
+    const f = fixture();
+    const fallback = join(f.owner, "fallback");
+    const replacement = skill(fallback, "first-local-fixture");
+    const account = join(homedir(), "Library/Application Support/orca/codex-accounts/synthetic/home/skills");
+    const dest = join(account, "first-local-fixture");
+    mkdirSync(account, { recursive: true });
+    symlinkSync(f.first, dest);
+    declare(f.owner, [f.root, fallback]);
+
+    await syncSkills({ quiet: true });
+    expect(loadManifest().localSkillConflicts).toContain(dest);
+    rmSync(f.first, { recursive: true });
+
+    const result = await syncSkills({ quiet: true });
+    expect(result.failed).toBe(0);
+    expect(readlinkSync(dest)).toBe(replacement);
+    expect(loadManifest().localSkillConflicts).not.toContain(dest);
+  });
+
   it("clears owner conflict protection only after observing the destination absent", async () => {
     const f = fixture();
     declare(f.owner, [f.root]);

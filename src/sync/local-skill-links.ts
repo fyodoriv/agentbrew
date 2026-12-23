@@ -36,9 +36,10 @@ function protectExistingDestinations(
   declared: ReadonlySet<string>,
   conflicts: Set<string>,
   protectedPaths: Set<string>,
+  retainsConflict: (dest: string) => boolean,
 ): void {
   for (const dest of declared) {
-    if (!manifest.localSkillLinks?.[dest] && lstatSync(dest, { throwIfNoEntry: false })) {
+    if (!manifest.localSkillLinks?.[dest] && retainsConflict(dest)) {
       conflicts.add(dest);
       protectedPaths.add(dest);
     }
@@ -52,7 +53,8 @@ function saveLinkReceipts(manifest: Manifest, receipts: Record<string, string>, 
 
 /** Manifest-scoped receipts track exact deployed leaves, never whole host directories.
  * Conflicts protect changed or pre-existing owner destinations, including after
- * declaration removal. A conflict ends only when its destination is absent. */
+ * declaration removal. A conflict ends when its destination is absent or a
+ * normal sync can remove a dangling link into a declared source folder. */
 export function reconcileLocalSkillLinks(
   manifest: Manifest,
   desired: ReadonlyMap<string, string>,
@@ -62,22 +64,32 @@ export function reconcileLocalSkillLinks(
     prune: boolean;
     activeDirectories: ReadonlySet<string>;
     preservePaths?: ReadonlySet<string>;
+    retireDanglingDeclaredLink: (dest: string) => boolean;
   },
 ): Set<string> {
+  const retainsConflict = (dest: string): boolean => {
+    const entry = lstatSync(dest, { throwIfNoEntry: false });
+    if (!entry) return false;
+    return (
+      !entry.isSymbolicLink() ||
+      !options.prune ||
+      !options.activeDirectories.has(dirname(dest)) ||
+      options.preservePaths?.has(dest) === true ||
+      !options.retireDanglingDeclaredLink(dest)
+    );
+  };
   const receipts = { ...manifest.localSkillLinks };
-  const conflicts = new Set(
-    (manifest.localSkillConflicts ?? []).filter((dest) => lstatSync(dest, { throwIfNoEntry: false })),
-  );
+  const conflicts = new Set((manifest.localSkillConflicts ?? []).filter(retainsConflict));
   const protectedPaths = new Set([...(options.preservePaths ?? []), ...conflicts]);
   for (const [dest, source] of Object.entries(receipts)) {
     if (options.preservePaths?.has(dest)) continue;
     const result = reconcileReceipt(dest, source, { desired, declared, ...options });
-    if (result === "owner") conflicts.add(dest);
-    if (result !== "remove") protectedPaths.add(dest);
+    if (result === "owner" && retainsConflict(dest)) conflicts.add(dest);
+    if (result === "keep" || result === "defer" || conflicts.has(dest)) protectedPaths.add(dest);
     if (result !== "keep" && result !== "defer") delete receipts[dest];
   }
   // Opting into a source never adopts an existing owner's destination.
-  protectExistingDestinations(manifest, declared, conflicts, protectedPaths);
+  protectExistingDestinations(manifest, declared, conflicts, protectedPaths, retainsConflict);
   if (!options.dryRun) saveLinkReceipts(manifest, receipts, conflicts);
   return protectedPaths;
 }

@@ -152,9 +152,19 @@ print_failure() {
   log="$(gh api --allow-escape-sequences "repos/$REPO/actions/jobs/$job/logs" 2>/dev/null | tr -d '\033\r' |
     sed -E 's/\[[0-9;]*m//g; s/^[^0-9]*[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z //')" || log=""
   if [ -z "$log" ]; then echo "  (log not ready: gh run view --job $job --repo $REPO --log-failed)"; return; fi
-  # Strict error lines first; broader words only when none match. Drop repeats.
-  hits="$(grep -E '##\[error\]|^ *FAIL |AssertionError|Traceback|^not ok|^ *× ' <<<"$log" | awk '!seen[$0]++' | head -n "$LOG_LINES")"
-  [ -n "$hits" ] || hits="$(grep -E 'Error:|FAIL|✗|[Ee]xpected|exit code [1-9]' <<<"$log" | awk '!seen[$0]++' | head -n "$LOG_LINES")"
+  # Keep a bounded set of fallback lines while looking for strict errors.
+  hits="$(awk -v limit="$LOG_LINES" '
+    /##\[error\]|^ *FAIL |AssertionError|Traceback|^not ok|^ *× / && !seen_error[$0]++ {
+      print
+      if (++errors == limit) exit
+    }
+    !errors && fallback_count < limit && /Error:|FAIL|✗|[Ee]xpected|exit code [1-9]/ && !seen_fallback[$0]++ {
+      fallback[++fallback_count] = $0
+    }
+    END {
+      if (!errors) for (i = 1; i <= fallback_count; i++) print fallback[i]
+    }
+  ' <<<"$log")"
   [ -n "$hits" ] || hits="$(tail -n 30 <<<"$log")"
   while IFS= read -r l; do echo "  $l"; done <<<"$hits"
 }

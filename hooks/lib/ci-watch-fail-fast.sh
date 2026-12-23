@@ -107,7 +107,7 @@ fi
 die_if_unreachable() { # gh-output
   local message cause
   message="$(sed -E "s@https?://[^[:space:]\"'<>]+@@g" <<<"$1")"
-  cause="$(grep -mi1 -E 'x509:|tls:[[:space:]]|dial tcp([[:space:]:]|$)|certificate (signed by unknown authority|has expired)|(^|[[:space:]:])(no such host|could not resolve|connection refused|network is unreachable|i/o timeout)([[:space:][:punct:]]|$)' <<<"$message")" || return 0
+  cause="$(grep -i -m 1 -E 'x509:|tls:[[:space:]]|dial tcp([[:space:]:]|$)|certificate (signed by unknown authority|has expired)|(^|[[:space:]:])(no such host|could not resolve|connection refused|network is unreachable|i/o timeout)([[:space:][:punct:]]|$)' <<<"$message")" || return 0
   echo "ci-watch-fail-fast: gh cannot reach GitHub (TLS or network error): $cause" >&2
   echo "ci-watch-fail-fast: run this watcher outside the agent sandbox, where gh can verify GitHub's certificate." >&2
   exit 3

@@ -61,9 +61,9 @@ fi
 
 # Apply each watcher's own limits before comparing the longest with the tool timeout.
 if [[ "$CMD" == *ci-watch-fail-fast.sh* ]]; then
-  watcher_default="$(sed -n 's/^TIMEOUT=\([0-9][0-9]*\)$/\1/p' "$WATCHER" 2>/dev/null | head -n 1)"
+  watcher_default="$(awk -F= '/^TIMEOUT=[0-9]+$/ { print $2; exit }' "$WATCHER" 2>/dev/null)" || watcher_default=""
   [ -n "$watcher_default" ] || watcher_default=2700
-  inner="$(perl "$__HOOK_LIB_DIR/shell-code-only.pl" --watcher-limit "$watcher_default" <<<"$CMD")" || inner=0
+  inner="$(perl "$__HOOK_LIB_DIR/shell-code-only.pl" --watcher-limit "$watcher_default" "${WATCHER##*/}" <<<"$CMD")" || inner=0
   limit_ms="$(json_get "$INPUT" '.tool_input.timeout')"
   case "$limit_ms" in '' | *[!0-9]*) limit_ms="${HOOK_BACKGROUND_LIMIT_MS:-1800000}" ;; esac
   if [ $((inner * 1000)) -gt "$limit_ms" ]; then

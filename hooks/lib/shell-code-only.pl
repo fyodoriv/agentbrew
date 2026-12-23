@@ -19,8 +19,9 @@ $s = '' unless defined $s;
 my $skill_limits = @ARGV && $ARGV[0] eq '--skill-limits';
 my $suite = @ARGV && $ARGV[0] eq '--suite';
 my $watcher = @ARGV && $ARGV[0] eq '--watcher-limit';
+my $watcher_name = $watcher ? $ARGV[2] : '';
 my $shell_path = qr{(?:[^/\s]*/)*(?:bash|sh)};
-my $watcher_path = qr{(?:[\w./~\$\{\} -]*/)?ci-watch-fail-fast\.sh};
+my $watcher_path = qr{(?:[\w./~\$\{\} -]*/)?\Q$watcher_name\E};
 # PR hooks need the original quoted arguments and the stdin body separately.
 # Keep offsets in the input so example flags never enter the argument scan.
 my $gh_file = @ARGV && $ARGV[0] eq '--gh-file-body';
@@ -42,7 +43,7 @@ sub quoted {
     }
   }
   if ($watcher) {
-    return 'ci-watch-fail-fast.sh' if $word =~ /\A$watcher_path\z/;
+    return $watcher_name if $word =~ /\A$watcher_path\z/;
     return $word if $word =~ m{\A(?:$shell_path|--timeout(?:=\d+)?|--repo|--interval|--help|-h|\d+[smh]?)\z};
   }
   return $empty unless $suite;

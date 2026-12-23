@@ -31,10 +31,7 @@ describe("run-goal CI fail-fast loop", () => {
       source: watcher.replace(/^TIMEOUT=2700$/m, "TIMEOUT=3600"),
     },
   ])("names a Bash tool timeout the $name accepts, next to its example", ({ doc, source }) => {
-    const start = doc.slice(
-      doc.indexOf("## Start or reuse an owned wait"),
-      doc.indexOf("## Act on the first failure"),
-    );
+    const start = doc.slice(doc.indexOf("## Start or reuse an owned wait"), doc.indexOf("## Act on the first failure"));
     const stated =
       /ci-watch-fail-fast\.sh <run-id> --repo <OWNER\/REPO>`[\s\S]{0,200}?tool `timeout` to at least\s+(\d+) ms/.exec(
         start,

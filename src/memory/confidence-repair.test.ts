@@ -379,7 +379,13 @@ describe.skipIf(!hasSqlite)("with a fixture database", () => {
     });
 
     it("refuses a backup with a corrupt search index, also when PRAGMA integrity_check passes it", () => {
-      sql("DELETE FROM memory_content_fts_data WHERE id > 10;");
+      // A plain write to a shadow table needs defensive mode off, which Linux has on.
+      execFileSync(sqlite, [
+        "-cmd",
+        ".dbconfig defensive off",
+        db,
+        "DELETE FROM memory_content_fts_data WHERE id > 10;",
+      ]);
       const before = sql("SELECT group_concat(metadata) FROM memories;");
       // A sqlite3 whose integrity_check does not look inside the FTS5 index, as in old versions.
       const sqliteBin = join(dir, "sqlite3-old");

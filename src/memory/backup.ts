@@ -32,7 +32,7 @@ export function sqliteActiveCount(dbPath: string, options?: SqliteBackupOptions)
 
 /**
  * Older `sqlite3` versions skip the FTS5 index in `PRAGMA integrity_check`, so ask
- * the index itself. Rank 0 checks the index alone, not against the content table:
+ * the index itself. A rank of 0 looks at the index alone, not at the content table:
  * the memory service's triggers can leave old words in it. Throws when corrupt.
  */
 function checkSearchIndex(sqliteBin: string, dbPath: string): void {

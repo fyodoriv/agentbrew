@@ -1734,8 +1734,39 @@ check "the block says the judge prompts are not exact" grep -q "ja's prompt is n
 unset RUN_GOAL_STATE_RACY
 }
 
+group_path_read() {
+  local contract="$RUN_GOAL_STATE_DIR/read.contract.md"
+  local first="$ROOT/work-read" second="$ROOT/other-read" output rc
+  goal read "Fixture"
+  mkdir -p "$second" "$first/locked"
+  printf 'second\n' >"$second/other.txt"
+  printf 'Done when\nMetric\nPivot\nJudges: ja, jb, jc\nJudged paths: %s, %s\n' "$first" "$second" >"$contract"
+  # Use a failed traversal so this case is independent of the runner's UID.
+  local fixture_bin="$ROOT/bin"
+  mkdir -p "$fixture_bin"
+  cat >"$fixture_bin/find" <<'STUB'
+#!/bin/bash
+if [ "$1" = "$FAIL_FIND_PATH" ]; then
+  printf 'find: %s/locked: Permission denied\n' "$1" >&2
+  exit 1
+fi
+exec "$REAL_FIND" "$@"
+STUB
+  chmod +x "$fixture_bin/find"
+  check "two readable paths produce a token" bash "$STATE_SH" "$contract" >"$ROOT/readable"
+  local path
+  for path in "$first" "$second"; do
+    rc=0
+    output="$(env -u BASH_ENV -u ENV REAL_FIND="$(command -v find)" FAIL_FIND_PATH="$path" \
+      PATH="$fixture_bin:$PATH" bash "$STATE_SH" "$contract" 2>"$ROOT/find-error")" || rc=$?
+    expect "a failed judged directory read exits 2 ($path)" 2 "$rc"
+    expect "a failed judged directory read prints no token ($path)" "" "$output"
+    check "a failed judged directory read names its path ($path)" grep -Fq "$path" "$ROOT/find-error"
+  done
+}
+
 # Slowest groups first, so the last groups to start are short ones.
-ALL_GROUPS="scope rounds giveup2 round10 round6 giveup models background_wait scores nextstep background notify cache rerolls rounds2 round10b round6b codex hosted retro goalend round4 verdicts round9 promise pathbar freeze round13 lastround optin editscope labels overseer"
+ALL_GROUPS="scope path_read rounds giveup2 round10 round6 giveup models background_wait scores nextstep background notify cache rerolls rounds2 round10b round6b codex hosted retro goalend round4 verdicts round9 promise pathbar freeze round13 lastround optin editscope labels overseer"
 
 run_group() { # name; call in a subshell: it sets ROOT and the exported folders
   GROUP="$1"; ROOT="$BASE/$1"; PASS=0; FAIL=0; FAIL_DETAILS=()

@@ -53,6 +53,43 @@ for repeat in 0 1; do
   run_case "comment-brevity-in-tests ($tag)" comment-brevity-in-tests.sh /repo/src/foo.test.ts $'// a\n// b\n// c\n// d\nit("works", () => {});' "$repeat" 0 "Comment Brevity"
 done
 
+# Keep Git state and CODEOWNERS local to the fixture.
+repo="$(mktemp -d)"
+trap 'rm -rf "$repo"' EXIT
+mkdir -p "$repo/bin"
+cat >"$repo/bin/git" <<'FAKE'
+#!/bin/bash
+case "$*" in
+  'rev-parse --show-toplevel') pwd ;;
+  'diff --name-only HEAD') [ "$FIXTURE_DIFF" != fallback ] || exit 0; cat changed ;;
+  'diff --name-only origin/main...HEAD') cat changed ;;
+  *) exit 64 ;;
+esac
+FAKE
+chmod +x "$repo/bin/git"
+awk 'BEGIN {
+  print "one.txt"; print "two.txt"
+  for (i = 1; i <= 2500; i++) printf "src/file-%04d-%080d.txt\n", i, i
+}' >"$repo/changed"
+printf 'one.txt @example/team-one\ntwo.txt @example/team-two\n* @example/team-two\n' >"$repo/CODEOWNERS"
+input='{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"gh pr create --title \"fixture\""}}'
+for diff in staged fallback; do
+  for attempt in 1 2 3; do
+    rc=0
+    (cd "$repo" && env -u BASH_ENV -u ENV FIXTURE_DIFF="$diff" PATH="$repo/bin:$PATH" \
+      bash "$DIR/cross-team-code-batch.sh" <<<"$input" >"$repo/out" 2>"$repo/err") || rc=$?
+    if [ "$rc" -ne 0 ]; then
+      FAIL=$((FAIL + 1))
+      FAIL_DETAILS+=("cross-team $diff ($attempt): expected exit 0, got $rc")
+    elif ! grep -Fq 'PR diff touches 2 teams' "$repo/err"; then
+      FAIL=$((FAIL + 1))
+      FAIL_DETAILS+=("cross-team $diff ($attempt): expected a two-team warning")
+    else
+      PASS=$((PASS + 1))
+    fi
+  done
+done
+
 echo ""
 echo "hook-large-input-pipefail: $PASS passed, $FAIL failed"
 if [ "$FAIL" -gt 0 ]; then

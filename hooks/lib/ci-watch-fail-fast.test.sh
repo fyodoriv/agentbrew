@@ -31,7 +31,9 @@ next() { # kind
   cat "$FIX/$1-$n.json"
 }
 case "$*" in
-  "api "*"/logs"*) printf '2026-11-28T05:14:00.1Z \033[36;1mnpm run verify\033[0m\n2026-11-28T05:14:01.1Z  FAIL  src/a.test.ts > keeps it short\n2026-11-28T05:14:02.1Z AssertionError: expected 406 to be less than 400\n' ;;
+  "api "*"/logs"*)
+    if [ -f "$FIX/large-log" ]; then cat "$FIX/large-log"; exit; fi
+    printf '2026-11-28T05:14:00.1Z \033[36;1mnpm run verify\033[0m\n2026-11-28T05:14:01.1Z  FAIL  src/a.test.ts > keeps it short\n2026-11-28T05:14:02.1Z AssertionError: expected 406 to be less than 400\n' ;;
   # One job's details and its check-run annotations, from per-job fixtures:
   # a failed job with steps and no annotations unless the case writes one.
   "api "*"/actions/jobs/"*)
@@ -73,6 +75,7 @@ chk() { # name bucket id
 # REPO_ARGS and CWD let a case leave out --repo or run inside a git repo.
 REPO_ARGS="--repo o/r"
 CWD="$ROOT"
+BASH_MODE=()
 run_case() { # label expected-exit want-text... -- args...
   local label="$1" want_exit="$2"; shift 2
   local wants=()
@@ -80,7 +83,7 @@ run_case() { # label expected-exit want-text... -- args...
   local out got
   # shellcheck disable=SC2086 # REPO_ARGS is empty or two words.
   out="$(cd "$CWD" && env -u BASH_ENV -u ENV -u GH_REPO GIT_CONFIG_GLOBAL=/dev/null FIX="$FIX" PATH="$ROOT/bin:$PATH" \
-    bash "$SCRIPT" $REPO_ARGS --interval 0 "$@" 2>&1)"; got=$?
+    bash ${BASH_MODE[@]+"${BASH_MODE[@]}"} "$SCRIPT" $REPO_ARGS --interval 0 "$@" 2>&1)"; got=$?
   [ "$got" = "$want_exit" ] || { echo "FAIL $label: expected exit $want_exit, got $got"; echo "$out"; FAIL=1; }
   # A want that starts with "!" is text the output must not contain.
   for w in "${wants[@]}"; do
@@ -116,6 +119,22 @@ run_case "first failure" 1 "run=1234567 workflow=CI head=abc123 attempt=1" "FAIL
   "AssertionError: expected 406 to be less than 400" "FAIL  src/a.test.ts" "1 job(s) still running" "--rest in the background" \
   "background timeout of at least 2700 s" -- 1234567
 [ "$(cat "$FIX/jobs.n")" = 2 ] || { echo "FAIL first failure: expected 2 job reads, got $(cat "$FIX/jobs.n")"; FAIL=1; }
+
+# A caller that enables errexit must still receive the watcher's exit 1.
+# Use distinct lines so deduplication cannot shrink the input below a pipe buffer.
+for style in strict broad; do
+  for attempt in 1 2 3; do
+    fresh "large-$style-$attempt"
+    echo "{\"status\":\"in_progress\",\"jobs\":[$(job A completed failure 11),$(job B completed failure 12)]}" >"$FIX/jobs-1.json"
+    prefix='AssertionError:'
+    [ "$style" = strict ] || prefix='Error:'
+    awk -v prefix="$prefix" 'BEGIN { for (i = 1; i <= 2500; i++) printf "%s synthetic receipt %04d %080d\n", prefix, i, i }' >"$FIX/large-log"
+    BASH_MODE=(-e)
+    run_case "large $style log ($attempt)" 1 "FAILED: A" "$prefix synthetic receipt 0040" \
+      "!$prefix synthetic receipt 0041" "The run keeps going" -- 1234567
+  done
+done
+BASH_MODE=()
 
 # 2. --rest waits for every job, then lists all failures in one list.
 fresh rest

@@ -160,12 +160,16 @@ async function installFromSpecificSource(
 ): Promise<void> {
   const source = getStateSources(state).find((s) => s.url === from);
   if (!source) {
-    cliNotFound(from, "in registered sources", "Run `agentbrew status` to list available sources.");
+    cliNotFound(redactUrlCredentials(from), "in registered sources", "Run `agentbrew status` to list available sources.");
     return;
   }
-  const item = (source.availableItems ?? []).find((i) => i.name === name);
+  const item = (source.availableItems ?? []).find((i) => i.type === "skill" && i.name === name);
   if (!item) {
-    cliNotFound(name, `in source '${from}'`, "Run `agentbrew sync --pull` to refresh the source index.");
+    cliNotFound(
+      name,
+      `in source '${redactUrlCredentials(from)}'`,
+      "Run `agentbrew sync --pull` to refresh the source index.",
+    );
     return;
   }
   if (dryRun) {
@@ -200,8 +204,15 @@ async function searchAndInstallFromSources(
   state: NonNullable<ReturnType<typeof requireState>>,
   catalog: Catalog,
   name: string,
+  dryRun: boolean,
 ): Promise<void> {
   const matches = findInAllSources(state, name);
+  if (dryRun && matches.length > 0) {
+    for (const { source } of matches) {
+      showSimpleDryRun("skill", name, `from ${redactUrlCredentials(source.url)}`);
+    }
+    return;
+  }
   if (matches.length === 1) {
     await installFromSource(matches[0].source, name, installSummary);
     return;
@@ -450,7 +461,7 @@ async function installSkillByName(
     refuseLocalInstall(`'${name}' from a registered source`);
     return;
   }
-  await searchAndInstallFromSources(state, catalog, name);
+  await searchAndInstallFromSources(state, catalog, name, dryRun);
 }
 
 /** Install every member of a bundle; refuse the whole bundle when a member is not in the catalog. */
@@ -525,13 +536,13 @@ export async function install(
     return;
   }
 
+  if (await installKnownSourceUrl(state, name, options?.dryRun ?? false)) return;
+
   if (options?.from) {
     await installFromSpecificSource(state, name, options.from, options.dryRun ?? false);
     flushInstallSummary();
     return;
   }
-
-  if (await installKnownSourceUrl(state, name)) return;
 
   await installFromCatalog(state, catalog, name, options?.dryRun ?? false, {
     local: options?.local,
@@ -546,9 +557,13 @@ const normalizeSourceUrl = (url: string): string => url.replace(/\/+$/, "").repl
  * `agentbrew install <url>` for a source already in state (for example a team
  * overlay source): index it now and deploy with the sync rules (#295).
  */
-async function installKnownSourceUrl(state: AgentBrewState, name: string): Promise<boolean> {
+async function installKnownSourceUrl(state: AgentBrewState, name: string, dryRun: boolean): Promise<boolean> {
   const source = getStateSources(state).find((s) => normalizeSourceUrl(s.url) === normalizeSourceUrl(name));
   if (!source) return false;
+  if (dryRun) {
+    console.log(`Would index source ${redactUrlCredentials(source.url)}`);
+    return true;
+  }
   if (!indexSourceNow(state, source)) {
     console.error(chalk.red(`Could not fetch ${redactUrlCredentials(source.url)}.`));
     process.exitCode = 1;
@@ -584,7 +599,7 @@ export function findInAllSources(
 ): Array<{ source: Source; item: { name: string; description: string } }> {
   const matches: Array<{ source: Source; item: { name: string; description: string } }> = [];
   for (const source of state.sources ?? []) {
-    const item = (source.availableItems ?? []).find((i) => i.name === name);
+    const item = (source.availableItems ?? []).find((i) => i.type === "skill" && i.name === name);
     if (item) matches.push({ source, item });
   }
   return matches;

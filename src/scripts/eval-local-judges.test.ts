@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -54,7 +54,9 @@ printf '{"decision":"%s","reason":"%s","latencyMs":1}\\n' "$decision" "$reason" 
   const env = { ...process.env };
   delete env.BASH_ENV;
   delete env.ENV;
-  return spawnSync(process.execPath, [script, "--json"], { encoding: "utf8", env, timeout: 20000 });
+  // The missing-row case must reach the evaluator even on the old CLI entry check.
+  const entryPoint = missingDeadServerRow ? realpathSync(script) : script;
+  return spawnSync(process.execPath, [entryPoint, "--json"], { encoding: "utf8", env, timeout: 20000 });
 }
 
 describe("local judge evaluation CLI", () => {
@@ -68,5 +70,6 @@ describe("local judge evaluation CLI", () => {
   it("fails when the outage fixture writes no decision row", () => {
     const run = runEval("local-judge-eval-", true);
     expect(run.status, run.stderr).toBe(1);
+    expect(run.stderr).toContain("missing or invalid decision row");
   });
 });

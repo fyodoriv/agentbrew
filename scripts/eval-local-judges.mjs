@@ -16,7 +16,7 @@
 //   node scripts/eval-local-judges.mjs [--json]
 //   heavy-run node scripts/eval-local-judges.mjs --live [--model qwen3:4b]
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -313,7 +313,8 @@ async function evaluate({ live = false, model, json = false } = {}) {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+const entryPoint = process.argv[1];
+if (entryPoint && existsSync(entryPoint) && import.meta.url === pathToFileURL(realpathSync(entryPoint)).href) {
   const args = process.argv.slice(2);
   const modelIndex = args.indexOf("--model");
   const model = modelIndex >= 0 ? args[modelIndex + 1] : undefined;

@@ -2585,9 +2585,8 @@ describe("install — dryRun with --from", () => {
     expect(mockSaveState).not.toHaveBeenCalled();
     expect(mockLockSource).not.toHaveBeenCalled();
     expect(source.skillsInstalled).toEqual([]);
-    expect(vi.mocked(console.log).mock.calls.flat().join(" ")).toContain(
-      "Would install skill debug from a/repo",
-    );
+    const logs = vi.mocked(console.log).mock.calls.flat().join(" ");
+    expect(logs).toContain("Would install skill debug from a/repo");
     existsSpy.mockRestore();
   });
 });

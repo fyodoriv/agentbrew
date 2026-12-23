@@ -53,6 +53,13 @@ case "$*" in
   "pr checks"*)
     if [ -f "$FIX/hint" ]; then cat "$FIX/hint" >&2; fi
     next checks | jq -r "$q" ;;
+  "repo view github.com/fork/project "*|"repo view github.example.com/fork/project "*)
+    [ -f "$FIX/origin-repo-url" ] || exit 1
+    cat "$FIX/origin-repo-url" ;;
+  "repo view fork/project "*)
+    [ -f "$FIX/default-repo-url" ] || exit 1
+    cat "$FIX/default-repo-url" ;;
+  "repo view"*) [ -f "$FIX/upstream-repo" ] || exit 1; cat "$FIX/upstream-repo" ;;
   "pr view"*)
     if [ -f "$FIX/hint" ]; then cat "$FIX/hint" >&2; fi
     echo '{"headRefOid":"abc123"}' | jq -r "$q" ;;
@@ -63,7 +70,13 @@ cat >"$ROOT/bin/sleep" <<'FAKE'
 #!/bin/bash
 echo "$1" >>"$FIX/sleeps"
 FAKE
-chmod +x "$ROOT/bin/gh" "$ROOT/bin/sleep"
+cat >"$ROOT/bin/ssh" <<'FAKE'
+#!/bin/bash
+printf '%s\n' "$*" >>"$FIX/ssh-calls"
+[ "$*" = "-G -- alias.example.com" ] && [ -f "$FIX/ssh-config" ] || exit 1
+cat "$FIX/ssh-config"
+FAKE
+chmod +x "$ROOT/bin/gh" "$ROOT/bin/sleep" "$ROOT/bin/ssh"
 
 job() { # name status conclusion id
   printf '{"name":"%s","status":"%s","conclusion":"%s","databaseId":%s,"url":"https://github.com/o/r/actions/runs/1234567/job/%s"}' "$1" "$2" "$3" "$4" "$4"
@@ -82,7 +95,7 @@ run_case() { # label expected-exit want-text... -- args...
   while [ "$1" != "--" ]; do wants+=("$1"); shift; done; shift
   local out got
   # shellcheck disable=SC2086 # REPO_ARGS is empty or two words.
-  out="$(cd "$CWD" && env -u BASH_ENV -u ENV -u GH_REPO GIT_CONFIG_GLOBAL=/dev/null FIX="$FIX" PATH="$ROOT/bin:$PATH" \
+  out="$(cd "$CWD" && env -u BASH_ENV -u ENV -u GH_REPO -u GH_HOST GIT_CONFIG_GLOBAL=/dev/null GH_CONFIG_DIR="$FIX/gh-config" FIX="$FIX" PATH="$ROOT/bin:$PATH" \
     bash ${BASH_MODE[@]+"${BASH_MODE[@]}"} "$SCRIPT" $REPO_ARGS --interval 0 "$@" 2>&1)"; got=$?
   [ "$got" = "$want_exit" ] || { echo "FAIL $label: expected exit $want_exit, got $got"; echo "$out"; FAIL=1; }
   # A want that starts with "!" is text the output must not contain.
@@ -225,6 +238,13 @@ fresh forbidden
 echo 'HTTP 403: Resource not accessible' >"$FIX/snap-fail"
 run_case "permission denied" 3 "gh failed 3 times" -- 1234567
 
+fresh certificate_repo
+echo '[]' >"$FIX/checks-1.json"
+printf '%s\n' 'GET https://api.github.com/repos/o/certificate-service/pulls/1373: HTTP 502' >"$FIX/snap-fail"
+REPO_ARGS="--repo o/certificate-service" run_case "certificate in repo name" 3 \
+  "gh failed 3 times" "!TLS or network error" -- 1373
+[ "$(grep -c '^pr checks ' "$FIX/calls")" = 3 ] || { echo "FAIL certificate repo: expected three snapshot attempts"; FAIL=1; }
+
 fresh limitedtimeout
 echo 'HTTP 429' >"$FIX/snap-fail"
 run_case "rate limit timeout" 124 "timed out" "rate limit" -- --timeout 0 1234567
@@ -249,6 +269,54 @@ for origin in https://github.com/o/r.git git@github.com:o/r.git; do
   REPO_ARGS="" CWD="$FIX/repo" run_case "origin $origin" 0 "repo=o/r run=1234567" "completed with 'success'" -- 1234567
 done
 
+for origin in ssh://git@alias.example.com/fork/project.git git@alias.example.com:fork/project.git; do
+  fresh "alias-${origin%%:*}"
+  git init -q "$FIX/repo" && git -C "$FIX/repo" remote add origin "$origin"
+  git -C "$FIX/repo" remote add upstream https://github.com/other/project.git
+  printf 'other/project\n' >"$FIX/upstream-repo"
+  printf 'https://github.com/fork/project\n' >"$FIX/default-repo-url"
+  expected_host=github.com
+  expected_repo=fork/project
+  if [[ $origin != ssh:* ]]; then
+    expected_host=github.example.com
+    expected_repo="$expected_host/fork/project"
+  fi
+  printf 'user git\nhostname %s\nport 22\n' "$expected_host" >"$FIX/ssh-config"
+  printf 'https://%s/fork/project\n' "$expected_host" >"$FIX/origin-repo-url"
+  cp "$ROOT/green/jobs-1.json" "$FIX/"
+  BASH_MODE=(-e)
+  REPO_ARGS="" CWD="$FIX/repo" run_case "SSH alias $origin" 0 "repo=$expected_repo run=1234567" -- 1234567
+  BASH_MODE=()
+  grep -Fxq -- '-G -- alias.example.com' "$FIX/ssh-calls" &&
+    grep -Fq "repo view $expected_host/fork/project " "$FIX/calls" &&
+    grep -Fq "run view 1234567 --repo $expected_repo " "$FIX/calls" ||
+    { echo "FAIL SSH alias: expected resolution of the named repo on the SSH host"; FAIL=1; }
+done
+
+fresh alias_lookup_failed
+git init -q "$FIX/repo" && git -C "$FIX/repo" remote add origin git@alias.example.com:fork/project.git
+git -C "$FIX/repo" remote add upstream https://github.com/other/project.git
+printf 'other/project\n' >"$FIX/upstream-repo"
+printf 'hostname github.example.com\n' >"$FIX/ssh-config"
+cp "$ROOT/green/jobs-1.json" "$FIX/"
+REPO_ARGS="" CWD="$FIX/repo" run_case "unresolved SSH repository" 3 "--repo OWNER/REPO" "!repo=other/project" -- 1234567
+if grep -q '^run view ' "$FIX/calls"; then echo "FAIL unresolved SSH repository: watched a run"; FAIL=1; fi
+
+fresh ssh_lookup_failed
+git init -q "$FIX/repo" && git -C "$FIX/repo" remote add origin git@alias.example.com:fork/project.git
+printf 'https://github.com/fork/project\n' >"$FIX/default-repo-url"
+cp "$ROOT/green/jobs-1.json" "$FIX/"
+REPO_ARGS="" CWD="$FIX/repo" run_case "unresolved SSH hostname" 3 "--repo OWNER/REPO" -- 1234567
+if [ -s "$FIX/calls" ]; then echo "FAIL unresolved SSH hostname: invoked gh"; FAIL=1; fi
+
+fresh enterprise
+git init -q "$FIX/repo" && git -C "$FIX/repo" remote add origin git@github.example.com:o/r.git
+mkdir -p "$FIX/gh-config"
+printf 'github.example.com:\n    git_protocol: ssh\n' >"$FIX/gh-config/hosts.yml"
+cp "$ROOT/green/jobs-1.json" "$FIX/"
+REPO_ARGS="" CWD="$FIX/repo" run_case "configured enterprise origin" 0 "repo=github.example.com/o/r" -- 1234567
+if grep -q '^repo view ' "$FIX/calls"; then echo "FAIL enterprise: queried gh repo view"; FAIL=1; fi
+
 # 8. No --repo and no origin: exit 3 with the exact command to re-run.
 fresh norepo
 mkdir -p "$FIX/plain"
@@ -261,6 +329,7 @@ t0=$SECONDS
 FAKE_GH_FAIL='Post "https://api.github.com/graphql": tls: failed to verify certificate: x509: OSStatus -26276' \
   run_case "tls" 3 "cannot reach GitHub" "x509" "outside the agent sandbox" -- --interval 20 1234567
 [ $((SECONDS - t0)) -lt 10 ] || { echo "FAIL tls: took $((SECONDS - t0))s, want under 10s"; FAIL=1; }
+[ "$(grep -c '^run view ' "$FIX/calls")" = 1 ] || { echo "FAIL tls: expected one call"; FAIL=1; }
 
 # 10. Runner capacity: cancelled, 0 steps, and the "not acquired by Runner"
 #     annotation (runs 47372063215 and 47372139525) print RUNNER CAPACITY.

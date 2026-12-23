@@ -13,7 +13,7 @@
 # Usage:
 #   ci-watch-fail-fast.sh [--repo OWNER/REPO] [--interval S] [--timeout S] [--rest] <run-id|pr-number|pr-url>
 #   A number with 6 or more digits is a run ID; a shorter number or a PR URL is a PR.
-#   Without --repo: GH_REPO, then the git origin of the current folder (no network).
+#   Without --repo: GH_REPO, a recognized git origin, then gh repo view.
 #
 # Exit codes: 0 passed; 1 failed; 2 missing flag value; 3 usage or gh error; 124 timeout.
 # A TLS or network error (as in an agent sandbox) exits 3 at once, with the cause.
@@ -66,21 +66,58 @@ elif [[ "$TARGET" =~ /pull/([0-9]+) ]]; then TARGET="${BASH_REMATCH[1]}"
 elif ! [[ "$TARGET" =~ ^[0-9]+$ ]]; then echo "ci-watch-fail-fast: target must be a run ID, PR number or PR URL" >&2; exit 3
 fi
 
-# OWNER/REPO (HOST/OWNER/REPO off github.com) from the git origin URL.
+# SSH can use a host alias that is not a GitHub API hostname.
 origin_repo() {
-  local url
+  local url host repo config alias resolved
   url="$(git remote get-url origin 2>/dev/null)" || return 1
-  url="${url%/}"; url="${url%.git}"
-  [[ "$url" =~ [@/]([^/@:]+\.[^/@:]+)[:/]([^/:]+/[^/:]+)$ ]] || return 1
-  if [ "${BASH_REMATCH[1]}" = github.com ]; then echo "${BASH_REMATCH[2]}"
-  else echo "${BASH_REMATCH[1]}/${BASH_REMATCH[2]}"; fi
+  url="${url%/}"
+  url="${url%.git}"
+  case "$url" in
+    *://*) ;;
+    *:*) url="ssh://${url/:/\/}" ;;
+    *) return 1 ;;
+  esac
+  [[ "$url" =~ ^(https?|ssh|git)://([^/@[:space:]]+@)?([[:alnum:]_.-]+(:[0-9]+)?)/([^/[:space:]]+/[^/[:space:]]+)$ ]] || return 1
+  host="${BASH_REMATCH[3]}"
+  repo="${BASH_REMATCH[5]}"
+  case "$url" in
+    https://* | http://*) ;;
+    *)
+      case "$host" in
+        github.com | *.github.com) ;;
+        *)
+          config="${GH_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/gh}/hosts.yml"
+          if [ "$host" != "${GH_HOST:-}" ] &&
+            ! awk -v prefix="$host:" 'index($0, prefix) == 1 { found = 1; exit } END { exit !found }' "$config" 2>/dev/null; then
+            [ "${1:-}" = resolve ] || return 1
+            alias="${host%%:*}"
+            host="$(ssh -G -- "$alias" 2>/dev/null |
+              awk '$1 == "hostname" && !found { hostname = $2; found = 1 } END { if (!found) exit 1; print hostname }')" ||
+              return 2
+            [[ "$host" =~ ^[[:alnum:]][[:alnum:].-]*$ && "$host" != "$alias" ]] || return 2
+            resolved="$(gh repo view "$host/$repo" --json url -q .url 2>/dev/null)" || return 2
+            [[ "$resolved" =~ ^https?://([[:alnum:].-]+(:[0-9]+)?)/([^/[:space:]]+/[^/[:space:]]+)/?$ ]] || return 2
+            host="${BASH_REMATCH[1]}"
+            repo="${BASH_REMATCH[3]}"
+          fi
+          ;;
+      esac
+      ;;
+  esac
+  case "$host" in
+    github.com) printf '%s\n' "$repo" ;;
+    *) printf '%s/%s\n' "$host" "$repo" ;;
+  esac
 }
 
 if [ -z "$REPO" ]; then
-  REPO="${GH_REPO:-$(origin_repo)}"
-  [ -n "$REPO" ] || REPO="$(gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null)" || true
+  origin_status=0
+  REPO="${GH_REPO:-$(origin_repo resolve)}" || { origin_status=$?; REPO=""; }
+  if [ "$origin_status" = 1 ]; then
+    REPO="$(gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null)" || REPO=""
+  fi
   [ -n "$REPO" ] || {
-    echo "ci-watch-fail-fast: no git origin here to read the repo from. Re-run with it:" >&2
+    echo "ci-watch-fail-fast: could not resolve a GitHub repository. Re-run with --repo:" >&2
     echo "  bash $0 --repo OWNER/REPO $([ "$REST" = 1 ] && echo '--rest ')$TARGET" >&2
     exit 3
   }
@@ -88,8 +125,10 @@ fi
 
 # A TLS or network error will not heal on retry: stop at once and name it.
 die_if_unreachable() { # gh-output
-  grep -qiE 'x509|tls:|certificate|dial tcp|no such host|could not resolve|connection refused|network is unreachable|i/o timeout' <<<"$1" || return 0
-  echo "ci-watch-fail-fast: gh cannot reach GitHub (TLS or network error): $(grep -m1 -iE 'x509|tls|certificate|dial|host|resolve|refused|network|timeout' <<<"$1")" >&2
+  local message cause
+  message="$(sed -E "s@https?://[^[:space:]\"'<>]+@@g" <<<"$1")"
+  cause="$(grep -i -m 1 -E 'x509:|tls:[[:space:]]|dial tcp([[:space:]:]|$)|certificate (signed by unknown authority|has expired)|(^|[[:space:]:])(no such host|could not resolve|connection refused|network is unreachable|i/o timeout)([[:space:][:punct:]]|$)' <<<"$message")" || return 0
+  echo "ci-watch-fail-fast: gh cannot reach GitHub (TLS or network error): $cause" >&2
   echo "ci-watch-fail-fast: run this watcher outside the agent sandbox, where gh can verify GitHub's certificate." >&2
   exit 3
 }

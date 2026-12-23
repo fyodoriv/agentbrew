@@ -513,9 +513,11 @@ Merge only when every hosted check on the pull request is green. Never merge on 
 `gh run list --repo fyodoriv/agentbrew --workflow CI --commit "$(git rev-parse HEAD)"`, then
 `bash hooks/lib/ci-watch-fail-fast.sh <run-id> --repo fyodoriv/agentbrew` in the background,
 with a Bash tool timeout of at least 2700000 ms (deployed as `~/.claude/codeassist/hooks-scripts/lib/ci-watch-fail-fast.sh`). `--commit` needs the full
-SHA. Without `--repo`, the watcher uses `GH_REPO`, then the git origin of the current folder;
-it needs no network call for this. Long job logs still get a bounded excerpt of
-distinct failure lines. A TLS or network error (for example the x509 error
+SHA. Without `--repo`, the watcher uses `GH_REPO`, then a recognized Git
+origin. For an SSH alias it reads the hostname from `ssh -G` and passes the
+host, owner and repository to `gh repo view`. If resolution fails, pass
+`--repo` explicitly.
+Long job logs still get a bounded excerpt of distinct failure lines. A TLS or network error (for example the x509 error
 `gh` gets in the agent sandbox) makes it exit 3 at once with the cause; run it outside the sandbox. If the list is empty, the run does not exist yet: wait and list again. Do not start
 `gh pr checks <n> --watch` right after a push: it can exit green while only the fast
 `OSS Readiness` check is listed and `CI` has not started. Before you merge, confirm with

@@ -1,6 +1,13 @@
 import { join } from "node:path";
 import chalk from "chalk";
-import { AgentBrewError } from "./core/errors.js";
+import {
+  AgentBrewError,
+  errorMessage,
+  loadSyncErrors,
+  SyncError,
+  SyncErrorCollector,
+  saveSyncErrors,
+} from "./core/errors.js";
 import { recordEvent } from "./core/events.js";
 import { repairGain } from "./core/gains.js";
 import { logSkipped } from "./core/logger.js";
@@ -174,7 +181,19 @@ async function runFix(started: number): Promise<void> {
 
   await step("mcp", () => syncMcpServers());
   // syncRules dedupes shared-rules.md before it deploys the rules.
-  await step("rules", () => syncRules());
+  // A rules file it cannot read must not stop the other repairs (#1910).
+  const ruleErrors = new SyncErrorCollector();
+  await step("rules", async () => {
+    try {
+      await syncRules();
+    } catch (e) {
+      ruleErrors.add(new SyncError("rules", errorMessage(e)));
+    }
+  });
+  // Record the failure, or drop an old rules error that this run fixed.
+  if (ruleErrors.hasErrors || loadSyncErrors()?.errors.some((error) => error.module === "rules")) {
+    saveSyncErrors(ruleErrors, ["rules"]);
+  }
   // Rules before instructions, as in `agentbrew sync` (runSequentialFileShareModules):
   // instructions sync drops template sections whose headings the fresh rules
   // block repeats. In the other order the drift check sees a stale block (#1426).
@@ -254,7 +273,7 @@ async function runFix(started: number): Promise<void> {
   recordEvent({
     event: "repair",
     story: "US06",
-    ok: remainingItems.length === 0,
+    ok: remainingItems.length === 0 && !ruleErrors.hasErrors,
     ms: Date.now() - started,
     driftBefore: driftBefore.length,
     repaired: repaired.length,
@@ -274,7 +293,8 @@ async function runFix(started: number): Promise<void> {
   }
 
   reportRemainingDrift(remainingItems, driftBefore);
-  if (remainingItems.length > 0) process.exitCode = 1;
+  for (const error of ruleErrors.errors) console.error(chalk.red(`✗ ${error.message}`));
+  if (remainingItems.length > 0 || ruleErrors.hasErrors) process.exitCode = 1;
 
   // Opt-in weekly metrics share (#346). Off unless `metrics share --schedule weekly`.
   maybeScheduledShare();

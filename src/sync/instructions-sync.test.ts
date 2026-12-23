@@ -947,9 +947,18 @@ describe("templates/AGENTS.md — public-write-approval-rule regression guard", 
     expect(REAL_TEMPLATE).toMatch(/why needed|rationale/i);
   });
 
-  it("routes PR format to the shared rules and the rationale hook", () => {
-    expect(REAL_TEMPLATE).toMatch(/shared-rules .*gh-pr-body-requires-rationale/i);
-    expect(REAL_SHARED_RULES).toMatch(/PR opener[\s\S]*`## Summary`[\s\S]*`## Details`/i);
+  it("requires docs, validation and attribution without an enabled PR body hook", () => {
+    const templateRule = REAL_TEMPLATE.split("\n").find((line) => line.includes("PR bodies must open"));
+    const sharedRule = REAL_SHARED_RULES.split("\n").find((line) => line.startsWith("- **PR opener"));
+    for (const rule of [templateRule, sharedRule]) {
+      expect(rule).toMatch(/`## Docs`.*validation.*attribution/i);
+    }
+  });
+
+  it("requires a two- or three-sentence plain-language summary before a bulleted details section", () => {
+    for (const rule of [REAL_TEMPLATE, REAL_SHARED_RULES]) {
+      expect(rule).toMatch(/`## Summary`[^\n]*two or three plain-language sentences[^\n]*`## Details` bullet list/i);
+    }
   });
 
   it("routes detailed git and delivery policy to shared rules", () => {

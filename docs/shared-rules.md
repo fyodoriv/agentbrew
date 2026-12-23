@@ -53,7 +53,7 @@ These apply to skills, chains, and wizards that perform work (real edits), not r
 
 - **Clarify first:** before coding a task, list each open question as `[NEEDS CLARIFICATION: <question>]` in the task or plan. Answer it from the repo or ask; never guess silently.
 
-- **One task source per repo:** Use the declared backend. See the [backend contract](https://github.com/fyodoriv/agentbrew/blob/main/docs/task-backend-contract.md) and hook `tasks-md-backend-guard`.
+- **One task source per repo:** Use the declared backend. Edit `TASKS.md` only for file-backed queues. See the [backend contract](https://github.com/fyodoriv/agentbrew/blob/main/docs/task-backend-contract.md) and hook `tasks-md-backend-guard`.
 - Default task file format is tasks.md: `# Tasks`, `## P0`..`## P3`, checkbox tasks, metadata labels (`ID`, `Tags`, `Details`, `Files`, `Acceptance`).
 - Completed tasks are removed, not checked off.
 - Across task queues, work on the highest-priority runnable item. Compare P0,
@@ -62,7 +62,7 @@ These apply to skills, chains, and wizards that perform work (real edits), not r
   specific prerequisite.
 - Stability, regression-catching, observability, deployment-infra, auth-path, data-integrity, and CI-gate work is P0 unless a repo explicitly says otherwise.
 - User-facing friction is P0 or P1: a wrong or surprising default, or a workaround the user must remember, is P0; an inconsistency between entry points or missing `--help` is P1. P2 needs a written reason for the deferral.
-- **Measure every task (IRON LAW):** Record `Hypothesis`, `Measurement`, `Success`, `Pivot`, and `Anchor`. Hook `tasks-md-lint-on-edit` checks file-backed queues.
+- **Measure every task (IRON LAW):** Record `Hypothesis`, `Measurement`, `Success`, `Pivot`, and `Anchor` on every task, at every priority. Use a valid `ID` and a separate, nonempty `Success` field for file-backed tasks. Check with `npx @tasks-md/lint --require-prereg TASKS.md` (hook `tasks-md-lint-on-edit`).
 - **Measure in use, not only in tests:** a task that changes what a user gets also names where the effect shows after it ships: a telemetry event, a dashboard tile, or a metrics command. When that number does not exist, the task adds it, or a first task does. A change that adds or changes an event also updates the events doc and the dashboard tile, and reads the tile back when real data arrives. Never invent an event to fill a tile. Re-check the number 7 and 30 days after merge; call it a regression only when two checks in a row miss.
 - **Stances expire:** a standing decision ("we do not support X", "we defer Y") names the fact it rests on, the condition that ends it, and the action that unlocks it.
 - **Contract first:** land the interface (types, schema, CLI surface) and its tests before the runtime that fills it, so parallel work builds against a fixed shape.
@@ -88,12 +88,12 @@ A long task or a user-requested deadline remains valid.
 ## Git and delivery
 
 - **Git hygiene (salvage-first):** Inventory before any cut. Never `reset --hard`, `checkout .`, `clean -fd`, or stash first. Stage named paths (hook `no-git-add-all`). With explicit approval, preserve the remote head before guarded `--force-with-lease` (hook `no-force-push-protected`).
-- **Scope:** Only approved repo families use the standing /ship-it delivery approval. Never bypass someone else's PR.
+- **Scope:** Never bypass a required review outside approved repo families. Never bypass someone else's PR.
 - **Pushes:** agents push approved feature branches; on git-push guard retry with explicit repo path + `/bin/bash -lc`.
 - **GitHub post files:** Keep body files in a session-owned scratchpad (hook `gh-pr-body-file-shared-tmp`).
 - **PRs, stacks, Jira:** use `gh` for PRs and the Jira MCP server (or a team overlay's Jira skill) for tickets. No `Status:` lines or file inventories in PR bodies. Vision trace: **## Session entry**. E2E/automation non-blocking. Report **`Merged N/M PRs`**.
 - **PR review recipients.** Request only named reviewers. Use the approved delivery workflow to check automatic review assignments before opening a non-draft PR or marking one ready. Keep the PR in draft if a team could receive a request or the rules are unclear. Preserve existing review requests and requirements. A review ask has two parts: the reviewers on the PR and a chat message that asks them. After you add reviewers, draft that message for the user; send nothing without approval. Hook: `review-ask-reminder` (opt-in).
-- **PR opener (IRON LAW):** Open with `## Summary` in two or three plain sentences on what and why, then `## Details` as bullets. Hooks `gh-pr-body-requires-rationale`, `gh-pr-body-requires-docs`, `gh-pr-body-requires-validation`, `gh-pr-body-attribution` check the body. For test or prototype changes, use `## Real vs mocked` to list changed test groups and what each mock replaces. Date one-off observations. Label screenshot captions as real or simulated.
+- **PR opener (IRON LAW):** Open with `## Summary` and two or three plain-language sentences on what changed and why. Then add a `## Details` bullet list, `## Docs`, validation, and agent attribution. Hooks `gh-pr-body-requires-rationale`, `gh-pr-body-requires-docs`, `gh-pr-body-requires-validation`, `gh-pr-body-attribution` check parts of the body when enabled. Update the body from verified facts before merge. For test or prototype changes, use `## Real vs mocked` to list changed test groups and what each mock replaces. Date one-off observations. Label screenshot captions as real or simulated.
 - **Ask for merge approval at once (IRON LAW):** when a PR needs the owner's review or approval before merge, ask for it in chat right away, with a one-tap answer (AskUserQuestion with Merge / Not yet, or the app's next-step buttons). Never end with "ready for review". On a yes, merge as soon as the hosted checks are green (Merge gate below). Hook: `owner-review-pr-needs-ask`.
 - **Merge means merge (IRON LAW):** a PR is done when its commit lands on the default branch. Close a PR as superseded or duplicate only with mechanical proof that its diff is already on the base (an empty diff after a rebase onto it), posted on the PR, or when the owner says so. Try one rebase before closing a `CONFLICTING` PR. Never close PRs to drain a queue.
 - **Check a replacement PR.** During delivery, use `node scripts/verify-pr-closure-is-lossless.mjs --closed <proposal> --survivor <replacement>` from Agentbrew's checkout when both PRs are in Agentbrew. With another repository, run the same script by its absolute path from that repository. Use a checkout with an HTTPS or Git SSH origin. The command checks the replacement's exact open head or actual merge commit. When a closure needs proof on the base, verify that the replacement has merged into that base. Recheck the reported repository and revisions immediately before an authorized closure. Keep the proposal open if the check reports missing paths, a conflict, or an unknown revision.
@@ -115,7 +115,7 @@ A long task or a user-requested deadline remains valid.
   starts local heavy tests in a hosted-only repo, use its supported path.
 - **Browser tests:** run them through `heavy-run --browser <command>`, git hooks included, and locally only when their inputs change. Put `--browser` on the outer run: a nested one inside a slot does not count.
 - **Watch every start:** start long or background work with `run_in_background: true` (or check `kill -0 $!` in the same call), then confirm a pid, lock or fresh log line before you call it started; a "lock held" or "already running" line means it did not start (hooks `detached-start-needs-watch`, `start-refused-caught`).
-- Before claiming completion, quote fresh verification (hook `verify-before-completion`).
+- Run the relevant checks and quote fresh results before claiming completion (hook `verify-before-completion`).
 - **Live proof before presentation:** For a dashboard or tool, verify each claim
   in the version the reader will see. This applies to demos, proof pages, message
   drafts, and PR descriptions that present the dashboard or tool.
@@ -139,7 +139,7 @@ A long task or a user-requested deadline remains valid.
 
 ## Browser and web UI work
 
-- **Temporary screenshots (IRON LAW):** Save to `~/apps/agent-scratch/screenshots/` or `AGENT_SCREENSHOT_DIR` with absolute descriptive paths. Keep screenshots out of repos, the home-directory root, and `/tmp` (hook `no-binary-screenshots`).
+- **Temporary screenshots (IRON LAW):** Save verification PNGs to `~/apps/agent-scratch/screenshots/` or `AGENT_SCREENSHOT_DIR` with absolute descriptive paths. Keep screenshots out of repos, the home-directory root, and `/tmp` (hook `no-binary-screenshots`).
 - Do not ask the user to open/navigate/click web pages. Use browser automation.
 - For SSO-gated pages, attach to the one shared agents Chrome (`9223`) and work in your own tab. Use at most three browsers: the user's own (never, unless told; the user's pick of it as the agent app's default browser counts as told), the shared agents Chrome, and one temporary browser held through `temp-browser acquire|release` (fresh profile, one holder at a time; never take over a live lease). Never start another browser when the agents Chrome is down; report it.
 - Pin that tab: `agent-browser --session <agent>-<task> --pin-tab connect <port>`, then pass the same `--session` on every command, so agents that share one Chrome never drive each other's tabs.
@@ -283,9 +283,9 @@ Ollama is the one local model engine; never install a second one (LM Studio, mlx
 
 ## Agent rule/skill changes → sync + fix drift + commit
 
-**Ratchet:** When a hook starts enforcing a rule, replace the covered prose with one line naming the hook. See [rule ownership](https://github.com/fyodoriv/agentbrew/blob/main/docs/rule-ownership.md#hook-enforcement).
+**Ratchet:** Replace covered prose with one line naming the hook when it enforces the rule by default wherever the rule loads. Keep the instruction when the hook is optional or covers only part of the rule. See [rule ownership](https://github.com/fyodoriv/agentbrew/blob/main/docs/rule-ownership.md#hook-enforcement).
 
-After rule, skill, or config edits, sync (hook `closeout-before-stop`), fix any `agentbrew status` drift, and commit the sources.
+After rule, skill, or config edits, run `agentbrew sync` (hook `closeout-before-stop`), resolve any drift shown by `agentbrew status`, and commit the sources.
 
 ## Catalog rule markers
 

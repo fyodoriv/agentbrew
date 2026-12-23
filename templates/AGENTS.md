@@ -1,6 +1,6 @@
 # Global Agent Context
 
-Use `agentbrew status --verbose` to find sources and skill symlink targets (hook `generated-targets`). Preview with `agentbrew sync --dry-run`. Use shared rules for global policy, skills for workflows, overlays for teams, and repo guides for projects. Extend skills first. Link to the sole rule owner.
+Find sources and skill symlink targets with `agentbrew status --verbose` and edit them directly (hook `generated-targets`). Preview with `agentbrew sync --dry-run`. Use shared rules for global policy, skills for workflows, overlays for teams, and repo guides for projects. Extend skills first. Link to the sole rule owner.
 
 ## Shared memory
 
@@ -10,9 +10,11 @@ Headless saves need explicit authorization and compatible owner policy. Use the 
 
 ## Project entry
 
-For non-trivial work read the project docs listed by hook `session-entry-context` or `bash ~/.config/agentbrew/scripts/load-project-context.sh`. Follow links to depth 2. Use `agentfile-init` if needed. Inventory with `wrap-up` and resume `## Pending` drafts first.
+For non-trivial work read the project docs listed by hook `session-entry-context` or run `bash ~/.config/agentbrew/scripts/load-project-context.sh` at the repo root to get the list. Follow links to depth 2. Use `agentfile-init` if needed. Inventory with `wrap-up` and resume `## Pending` drafts first.
 
-Read `task-command-center` before coding from TASKS.md, Jira, Slack, or multi-repo work. Use `detect-task-backend` for queues (hook `tasks-md-backend-guard`). Record task measurements per shared-rules **## Task queues**.
+Read `task-command-center` before coding from TASKS.md, Jira, Slack, or multi-repo work. Use `detect-task-backend` for queues. Edit TASKS.md only for file backends (hook `tasks-md-backend-guard`).
+
+- Every task carries its measurement: `Hypothesis`, `Measurement`, `Success`, `Pivot`, `Anchor`. For user-facing changes name the event, tile or metrics command. See shared-rules **## Task queues**.
 
 ### User-facing language
 
@@ -30,7 +32,7 @@ Time slow steps. Run affected checks. Key reuse to all inputs and external state
 
 Do current-repo work locally. Salvage-first git hygiene: inventory, classify, preserve useful work. Get explicit confirmation before destructive operations (`reset --hard`, `clean -fd`, force-push), protected-branch pushes and public comments/reviews (hook `no-force-push-protected`). No push/PR/issue/release/comment outside the current repo without request or standing approval.
 
-Never publish under the user's identity without explicit approval for the exact action in the current session. See shared-rules **## Git and delivery** for standing approvals. Use its PR format (hook `gh-pr-body-requires-rationale`).
+Never publish under the user's identity without explicit approval for the exact action in the current session. See shared-rules **## Git and delivery** for standing approvals. PR bodies must open with `## Summary` and two or three plain-language sentences of rationale, then a `## Details` bullet list, `## Docs`, validation, and attribution (hook `gh-pr-body-requires-rationale`).
 
 ### Pipeline-managed repos
 

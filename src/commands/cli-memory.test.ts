@@ -96,6 +96,7 @@ vi.mock("../memory/pack-reconcile.js", () => ({
 
 vi.mock("../memory/project-sync.js", () => ({
   checkProjectMemorySync: vi.fn(() => ({ stores: 1, stale: 0, status: "ok" })),
+  forgetMissingProjectMemoryStore: vi.fn(),
   syncClaudeProjectMemories: vi.fn(async () => ({
     stores: 1,
     synced: 1,
@@ -120,7 +121,11 @@ import { invokeMemoryMaintenance } from "../memory/invoke.js";
 import { installMemoryLaunchAgents, kickstartMemoryDaemon, memoryLaunchAgentSupported } from "../memory/launchagent.js";
 import { probeMemoryToolsList } from "../memory/mcp-client.js";
 import { memoryMaintainMarkerPath } from "../memory/paths.js";
-import { checkProjectMemorySync, syncClaudeProjectMemories } from "../memory/project-sync.js";
+import {
+  checkProjectMemorySync,
+  forgetMissingProjectMemoryStore,
+  syncClaudeProjectMemories,
+} from "../memory/project-sync.js";
 import { saveState } from "../state.js";
 import { registerMemoryCommands } from "./cli-memory.js";
 import { buildTestProgram } from "./test-program.js";
@@ -514,6 +519,46 @@ describe("registerMemoryCommands", () => {
     expect(process.exitCode).toBeUndefined();
   });
 
+  it.each([false, true])("shows a copyable forget command and warning (JSON: %s)", async (json) => {
+    vi.mocked(syncClaudeProjectMemories).mockResolvedValueOnce({
+      stores: 1,
+      synced: 0,
+      skipped: 1,
+      unchanged: 0,
+      status: "degraded",
+      results: [
+        {
+          slug: "proj-beta's notes",
+          files: 0,
+          status: "skipped",
+          detail: "directory-missing",
+          missingProjectFolder: "-proj-beta's notes",
+        },
+      ],
+    });
+    const program = buildProgram();
+    await program.parseAsync(["node", "test", "memory", "sync-projects", ...(json ? ["--json"] : [])]);
+
+    const command = "agentbrew memory sync-projects --forget-missing='-proj-beta'\\''s notes'";
+    const warning = "The next sync can delete text that was also in the missing folder.";
+    if (json) {
+      const [output] = vi.mocked(console.log).mock.calls[0];
+      expect(JSON.parse(output).results[0]).toMatchObject({ forgetCommand: command, forgetWarning: warning });
+    } else {
+      expect(console.log).toHaveBeenCalledWith(expect.stringContaining(command));
+      expect(console.log).toHaveBeenCalledWith(expect.stringContaining(warning));
+    }
+  });
+
+  it("warns in sync help that forgetting can affect shared text", () => {
+    const sync = buildProgram()
+      .commands.find((command) => command.name() === "memory")
+      ?.commands.find((command) => command.name() === "sync-projects");
+    expect(sync?.helpInformation().replace(/\s+/gu, " ")).toContain(
+      "The next sync can delete text that was also in the missing folder.",
+    );
+  });
+
   it("reports degraded project-memory ingestion without failing the best-effort CLI", async () => {
     vi.mocked(syncClaudeProjectMemories).mockResolvedValueOnce({
       stores: 2,
@@ -585,6 +630,23 @@ describe("registerMemoryCommands", () => {
     await program.parseAsync(["node", "test", "memory", "sync-projects", "--force", "--quiet"]);
 
     expect(syncClaudeProjectMemories).toHaveBeenCalledWith({ dryRun: undefined, force: true });
+  });
+
+  it("forgets the named missing project without running a sync", async () => {
+    const program = buildProgram();
+    await program.parseAsync(["node", "test", "memory", "sync-projects", "--forget-missing=-proj-beta", "--json"]);
+
+    expect(forgetMissingProjectMemoryStore).toHaveBeenCalledWith("-proj-beta");
+    expect(syncClaudeProjectMemories).not.toHaveBeenCalled();
+    expect(console.log).toHaveBeenCalledWith(JSON.stringify({ forgotten: true }, null, 2));
+  });
+
+  it.each(["--dry-run", "--check", "--force"])("rejects forgetting a missing project with %s", async (flag) => {
+    const program = buildProgram();
+    await expect(
+      program.parseAsync(["node", "test", "memory", "sync-projects", "--forget-missing=-proj-beta", flag]),
+    ).rejects.toMatchObject({ code: "commander.conflictingOption" });
+    expect(forgetMissingProjectMemoryStore).not.toHaveBeenCalled();
   });
 
   it("returns a nonzero exit code when project-memory freshness has drifted", async () => {

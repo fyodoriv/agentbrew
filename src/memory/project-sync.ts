@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { type Dirent, lstatSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { MEMORY_MCP_URL } from "./constants.js";
 import {
   createFetchMemoryMcpClient,
@@ -57,6 +57,8 @@ export interface ProjectMemorySyncStoreResult {
   status: ProjectMemorySyncStoreStatus;
   chunksStored?: number;
   detail?: "daemon-unavailable" | "tool-error" | "not-saved" | "busy" | "directory-missing";
+  /** Exact Claude project folder name for the missing-store recovery command. */
+  missingProjectFolder?: string;
   /** Rows deleted after replacement or removal of their source file. */
   deleted?: number;
   /** Rows without a full source path, plus changed files not fully saved: nothing of theirs is deleted. */
@@ -224,6 +226,32 @@ export function resolveClaudeProjectsDir(env: NodeJS.ProcessEnv = process.env, h
   return env.AGENTBREW_CLAUDE_PROJECTS_DIR ?? env.DOTFILES_CLAUDE_PROJECTS_DIR ?? join(home, ".claude", "projects");
 }
 
+/** Forget a missing store's sync evidence without contacting the memory service. */
+export function forgetMissingProjectMemoryStore(
+  projectFolder: string,
+  { projectsDir = resolveClaudeProjectsDir() }: Pick<ProjectMemorySyncOptions, "projectsDir"> = {},
+): void {
+  if (!projectFolder || projectFolder !== basename(projectFolder) || [".", ".."].includes(projectFolder)) {
+    throw new Error("Use the exact project folder name, without its parent path or the memory subfolder.");
+  }
+  const directory = join(projectsDir, projectFolder, "memory");
+  const id = storeId(directory);
+  const release = acquireStoreSyncLock(id);
+  if (!release) throw new Error("Another sync is using this project. Try again when it finishes.");
+  try {
+    const base = readProjectMemorySyncLedger();
+    if (!base?.stores[id]) throw new Error("This project has no memory sync ledger entry.");
+    if (!isRemovedSource(directory)) {
+      throw new Error("The memory folder still exists or its absence could not be confirmed.");
+    }
+    const stores = { ...base.stores };
+    delete stores[id];
+    writeProjectMemorySyncLedger({ ...base, stores }, undefined, { base });
+  } finally {
+    release();
+  }
+}
+
 function resolveMcpUrl(env: NodeJS.ProcessEnv): string {
   return env.AGENTBREW_MEMORY_MCP_URL ?? env.DOTFILES_MEMORY_MCP_URL ?? MEMORY_MCP_URL;
 }
@@ -324,6 +352,10 @@ function noProjectStoresResult(): ProjectMemorySyncResult {
   return { stores: 0, synced: 0, skipped: 0, unchanged: 0, status: "none", results: [] };
 }
 
+function missingProjectDetails(store: ClaudeProjectMemoryStore) {
+  return { detail: "directory-missing" as const, missingProjectFolder: basename(dirname(store.directory)) };
+}
+
 /** What a real run would delete from one store. Reads rows; writes nothing. */
 async function previewStore(
   client: MemoryMcpClient | undefined,
@@ -344,7 +376,7 @@ async function previewStore(
     wouldDelete.push(...previewRemovedRows(rows.removed, inventory));
     return {
       ...result,
-      ...(store.directoryMissing ? { detail: "directory-missing" as const } : {}),
+      ...(store.directoryMissing ? missingProjectDetails(store) : {}),
       ...(wouldDelete.length > 0 ? { wouldDelete } : {}),
       ...(rows.notSure > 0 ? { notSure: rows.notSure } : {}),
     };
@@ -582,7 +614,7 @@ async function syncStore(
   try {
     if (store.directoryMissing) {
       const { notSure } = await storeRows(client, store);
-      return { ...base, status: "skipped", detail: "directory-missing", notSure };
+      return { ...base, status: "skipped", ...missingProjectDetails(store), notSure };
     }
     retainedRemoval = await replaceOldVersions(client, store, run, outcome);
   } catch (error) {

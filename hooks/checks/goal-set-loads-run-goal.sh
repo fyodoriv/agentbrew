@@ -18,6 +18,7 @@
 #
 # **What stays silent**:
 #   - `/goal` (status), `/goal clear|stop|off|reset|none|cancel`
+#   - the same condition when its contract is already saved
 #   - any prompt that does not start with `/goal`
 #   - machines without the run-goal skill installed (opt-in by installing it)
 #
@@ -87,6 +88,12 @@ esac
 SKILL_DIR="${RUN_GOAL_SKILL_DIR:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/run-goal}"
 if [ ! -f "$SKILL_DIR/SKILL.md" ]; then
   verdict_allow "$HOOK_ID" "run-goal skill not installed"
+fi
+
+if [ -n "$SESSION_ID" ] && [ -s "$STATE_DIR/$SESSION_ID.contract.md" ] &&
+  [ -r "$STATE_DIR/$SESSION_ID.owner.md" ] &&
+  [ "$(cat "$STATE_DIR/$SESSION_ID.owner.md")" = "$CONDITION" ]; then
+  verdict_allow "$HOOK_ID" "same goal condition with a saved contract"
 fi
 
 SAVE_STEP=""

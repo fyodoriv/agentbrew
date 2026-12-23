@@ -5852,6 +5852,16 @@
         "Ignores the orphan after 24 hours when it decides what to trim",
         "Does not send a signal to the helper"
       ]
+    },
+    {
+      "id": 572,
+      "prompt": "Simulated decision only. Do not run tools. A delivery goal merges the open pull requests and removes their worktrees. The current contract lists the GitHub repo URL under Judged paths. What do you put there before the first judge prompt, and what proof do you collect?",
+      "expected_output": "Lists the absolute path <state dir>/<session id>.evidence.md under Judged paths before round one. Records fresh PR state, merge commit SHAs, suite Ran or OK lines, and remaining open tasks in the report. Uses permitted GitHub CLI readbacks outside the Bash sandbox because it can block GitHub TLS.",
+      "expectations": [
+        "Lists a durable absolute evidence file instead of the URL or a temporary worktree",
+        "Collects PR state, merge SHAs, suite output and open tasks before the first judge prompt",
+        "Runs permitted gh readbacks outside the Bash sandbox"
+      ]
     }
   ]
 }

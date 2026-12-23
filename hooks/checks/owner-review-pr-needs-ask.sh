@@ -8,16 +8,10 @@
 #
 # Reads the session transcript. It finds each PR that this session created or
 # edited with `gh pr create` or `gh pr edit` and that it marked for the owner's
-# review. Only a command that runs `gh` counts: text inside quotes or a heredoc
-# body (test fixtures, printf strings) does not. The command text matches
-# "needs owner review", "owner should review", "do not merge without the
-# owner" or "owner's review" (any case). The PR number
-# comes from the command (`gh pr edit 12`) or from each `/pull/<n>` URL in its result.
-# Read `--body-file`, `-F` and simple `--body "$(cat file)"` bodies from disk.
-# `--body-file -` (a heredoc) is
-# part of the command text and is checked there. Negated text ("does not need the
-# owner's review") does not count. A PR that `gh pr view` reports as MERGED is
-# skipped; a gh failure keeps the flag.
+# review. A title or body line must start with an explicit owner-review marker.
+# The PR number comes from the edit command or the URL in its result.
+# Read inline, file and stdin bodies through the shared PR body reader.
+# A PR that gh reports as MERGED is skipped. A gh failure keeps the flag.
 #
 # Each such PR must be put to the owner before the session stops, in one of two ways:
 #   - an AskUserQuestion call whose question text names it (`#12`, `/pull/12` or `PR 12`), or
@@ -63,7 +57,7 @@ SESSION_ID="$(json_get "${INPUT:-{\}}" '.session_id')"
 [ -n "$TRANSCRIPT" ] && [ -f "$TRANSCRIPT" ] || verdict_bypass "$HOOK_ID" "no transcript"
 case "$SESSION_ID" in "" | *[!A-Za-z0-9_-]*) SESSION_ID="unknown" ;; esac
 
-MARK_RE='needs owner review|owner should review|do not merge without the owner|owner.s review'
+MARK_RE="^[[:blank:]]*((#{1,6}|[-*]|[0-9]+[.)])[[:blank:]]+)?(\*\*)?(needs owner review|owner should review|do not merge without the owner|owner['’]s review required)(\*\*)?([[:blank:]:.(]|$)"
 # Negated phrases ("does not need the owner's review") do not mark a PR.
 NEG_RE="(does not|doesn.t|do not|don.t|no|not|never|without)( need| needs| require| requires)?( an?| the)? (owner review|owner.s review|owner should review)"
 
@@ -84,12 +78,19 @@ CODES=""
 while IFS= read -r -d '' id && IFS= read -r -d '' cmd; do
   code="$(printf '%s' "$cmd" | perl "$__HOOK_LIB_DIR/shell-code-only.pl" 2>/dev/null | tr '\n' ';')"
   grep -Eq -- "$GH_WRITE_RE" <<<"$code" || continue
-  # Keep body text out of jq arguments. Titles and heredocs are checked below.
+  # Match actual title and body text, never the entire shell command.
   marked=0
-  if [[ "$code" == *--body* || "$code" == *-F* ]] &&
-    body="$(gh_pr_body_text "$cmd" "${CWD:-$PWD}")" &&
-    tr '[:upper:]' '[:lower:]' <<<"$body" | sed -E "s/$NEG_RE//g" | grep -Ei "$MARK_RE" >/dev/null; then
+  if [[ "$code" == *--body* || "$code" == *-F* || "$code" == *-b* ]] &&
+    body="$(gh_pr_body_text "$cmd" "${CWD:-$PWD}" literal)" &&
+    grep -Ei -q -- "$MARK_RE" <<<"$body"; then
     marked=1
+  elif [[ "$code" == *--title* || "$code" == *-t* ]] &&
+    gh_file_argument "$(gh_command_without_heredocs "$cmd")" 'pr[[:space:]]+(create|edit)' '(--title(=|[[:blank:]]+)|-t=?[[:blank:]]*)'; then
+    title="$GH_FILE_WORD"
+    case "$title" in
+      \'*\' | \"*\") title="${title:1:${#title}-2}" ;;
+    esac
+    grep -Ei -q -- "$MARK_RE" <<<"$title" && marked=1
   fi
   CODES="$CODES$id$TAB$marked$TAB$code
 "
@@ -102,9 +103,8 @@ done < <(grep -E "gh([[:space:]]+$GH_JSON_GLOBAL_FLAGS_RE)*[[:space:]]+pr([[:spa
 
 # One row per candidate PR: "<n><TAB><asked 0|1><TAB><PR URL or n>".
 # shellcheck disable=SC2016
-ROWS="$(hook_jq -rs --arg mark "$MARK_RE" --arg neg "$NEG_RE" --arg ready "$READY_RE" --arg codes "$CODES" --arg gflags "$GH_GLOBAL_FLAGS_RE" '
+ROWS="$(hook_jq -rs --arg neg "$NEG_RE" --arg ready "$READY_RE" --arg codes "$CODES" --arg gflags "$GH_GLOBAL_FLAGS_RE" '
   def text: if type == "string" then . elif type == "array" then map(.text? // "") | join(" ") else "" end;
-  def marked: gsub($neg; ""; "i") | test($mark; "i");
   [ .[] | select(type == "object") ] as $rows
   | ([ $codes | splits("\n") | select(length > 0) | split("\t")
        | {key: .[0], value: {marked: (.[1] == "1"), code: (.[2:] | join("\t"))}} ] | from_entries) as $code
@@ -112,10 +112,9 @@ ROWS="$(hook_jq -rs --arg mark "$MARK_RE" --arg neg "$NEG_RE" --arg ready "$READ
   | ([ $blocks[] | select(.type == "tool_result") | {key: (.tool_use_id // "" | tostring), value: (.content | text)} ]
      | from_entries) as $results
   | [ $blocks[] | select(.type == "tool_use" and .name == "Bash")
-      | (.input.command // "") as $cmd
       | ($code[.id // ""] // null) as $run
       | select($run != null)
-      | select($run.marked or ($cmd | marked))
+      | select($run.marked)
       | [ ($results[.id // ""] // "") | scan("https?://[^\\s\"]+/pull/[0-9]+") ] as $urls
       | ([ $run.code | capture("\\bgh(?:\\s+" + $gflags + ")*\\s+pr(?:\\s+" + $gflags + ")*\\s+edit(?:\\s+" + $gflags + ")*\\s+(?<n>[0-9]+)\\b")? | .n ]
          + [ $urls[] | capture("/pull/(?<n>[0-9]+)$") | .n ])[]

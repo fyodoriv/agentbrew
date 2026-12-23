@@ -104,6 +104,21 @@ paths_check() {
     FAIL=$((FAIL + 1)); FAIL_DETAILS+=("$label: expected file present=$expected, got $actual")
   fi
 }
+check "save a goal contract" $'/goal ship it\nwith proof' 1
+contract="$RUN_GOAL_STATE_DIR/s.contract.md"
+printf '%s\n' 'Done when: shipped' 'Metric: PR state' 'Pivot: 1 failure' >"$contract"
+cp "$contract" "$FIXTURE_ROOT/expected-contract"
+printf '%s\n' frozen >"$RUN_GOAL_STATE_DIR/s.paths"
+check "repeating the same condition stays silent" $'  /goal  ship it\nwith proof  ' 0
+if cmp -s "$contract" "$FIXTURE_ROOT/expected-contract" && [ "$(cat "$RUN_GOAL_STATE_DIR/s.paths")" = frozen ]; then
+  PASS=$((PASS + 1))
+else
+  FAIL=$((FAIL + 1)); FAIL_DETAILS+=("repeating the same condition preserves the saved contract and frozen paths")
+fi
+check "a different condition starts a new contract" "/goal ship something else" 1
+paths_check "a different condition clears the old contract" s.contract.md 0
+marker_check "the new goal requires a fresh contract" 1
+
 printf '%s\n' old >"$RUN_GOAL_STATE_DIR/s.paths"
 printf '%s\n' active >"$RUN_GOAL_STATE_DIR/peer.contract.md"
 printf '%s\n' active >"$RUN_GOAL_STATE_DIR/peer.paths"

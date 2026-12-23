@@ -1015,11 +1015,17 @@ A missing tool or timeout appears in hook diagnostics. The check keeps task
 text out of its output and logs. Use the project's commit check to enforce
 the task rules at delivery.
 
-`tasks-md-backend-guard` is on by default. It blocks a Write or Edit to any
-`TASKS.md` in a repo whose declared task backend is `github-issues` or `jira`
-(Agentfile `task_backend:`, then `.agents/tasks.config.yaml`, then
-`.tasksmd.json`). A repo has one task source. The block message names the
-`gh issue create` command to use instead. Bypass once with
+`tasks-md-backend-guard` is on by default. In Claude Code it blocks Write and
+Edit calls to `TASKS.md` when the repo declares `github-issues` or `jira` in
+Agentfile `task_backend:`, `.agents/tasks.config.yaml` or `.tasksmd.json`.
+
+In Claude Code and Codex it also checks `gh issue create` when `--label` or
+`-l` includes `tasks.md`. It reads literal `--body` values and existing
+`--body-file` paths. When a heredoc or expansion supplies the body, it checks
+the text of the command. After changing directories in a command, use an absolute
+body file path. If a field is missing or blank, the hook asks for `--body-file`
+with the absolute path of an existing file that contains all five fields.
+Other issue labels pass. Bypass once with
 `HOOK_BYPASS_TASKS_MD_BACKEND_GUARD=1`.
 
 

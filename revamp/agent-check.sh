@@ -26,10 +26,10 @@
 #                or a skills folder it reads holds skills with a name and a
 #                description (Codex reads ~/.agents/skills too). OpenHands
 #                must discover a valid user SKILL.md through its own SDK.
-#   handoff,     that skill is in the agent's skills (the same source); for
-#   analyze      OpenHands, its SKILL.md front matter also passes the strict
-#                AgentSkills rules its CLI loader enforces; for aider, its own
-#                `--show-prompts` holds every line of the skill
+#   handoff,     that skill is in the agent's skills (the same source); OpenHands
+#   analyze      must discover handoff through its SDK. Its analyze file must
+#                pass the strict AgentSkills front matter checks. For aider, its
+#                own `--show-prompts` holds every line of the skill.
 #   mcp          Kimi Code reports enabled global memory through its local API.
 #                Other clients show memory enabled or connected in `mcp list`.
 #                A fail names one fixed reason (command failed, timed out, no
@@ -79,10 +79,19 @@ while read -r tool; do tools+=("$tool"); done < <(agent_tools)
 # Stock macOS has no timeout(1); perl stops the command after CHECK_TIMEOUT seconds.
 with_timeout() { perl -e 'alarm shift; exec @ARGV or exit 127' "$CHECK_TIMEOUT" "$@"; }
 
+# OpenHands imports LiteLLM and configures its logger even for read-only commands.
+with_openhands_env() {
+  LITELLM_LOCAL_MODEL_COST_MAP=True LOG_TO_FILE=false "$@"
+}
+
 # Run with a time limit; print the output without color codes.
 run_cmd() {
   local out rc
-  out="$(with_timeout "$@" 2>&1 </dev/null)"; rc=$?
+  if [ "$1" = openhands ]; then
+    out="$(with_openhands_env with_timeout "$@" 2>&1 </dev/null)"; rc=$?
+  else
+    out="$(with_timeout "$@" 2>&1 </dev/null)"; rc=$?
+  fi
   printf '%s\n' "$out" | sed $'s/\x1b\\[[0-9;]*m//g'
   return "$rc"
 }
@@ -288,8 +297,8 @@ check_aider_skill() { # skill [prompt]
 
 # Use the launcher's interpreter to query the same SDK that OpenHands uses
 # for user skills. The SDK output can contain local paths, so keep it private.
-check_openhands_skills() {
-  local launcher interpreter argument extra rc=0
+check_openhands_skills() { # [skill]
+  local wanted="${1:-}" launcher interpreter argument extra rc=0
   launcher="$(command -v openhands)"
   read -r interpreter argument extra <"$launcher"
   case "$interpreter" in
@@ -301,23 +310,30 @@ check_openhands_skills() {
     echo "OpenHands skill discovery is unavailable for this launcher"; return 1
   fi
 
-  HOME="$HOME_DIR" with_timeout "$interpreter" -I -c '
+  HOME="$HOME_DIR" with_openhands_env with_timeout "$interpreter" -I -c '
+import sys
 from pathlib import Path
 
 from openhands.sdk.skills import load_user_skills
 
+wanted = sys.argv[1]
 roots = {Path.home() / config / "skills" for config in (".agents", ".openhands")}
 for skill in load_user_skills():
     if not (skill.is_agentskills_format and skill.name and skill.description and skill.source):
         continue
     source = Path(skill.source)
-    if source.name == "SKILL.md" and source.parent.parent in roots:
+    if source.name != "SKILL.md" or source.parent.parent not in roots:
+        continue
+    if not wanted or (skill.name == wanted and source.parent.name == wanted):
         raise SystemExit(0)
 raise SystemExit(3)
-' >/dev/null 2>&1 || rc=$?
+' "$wanted" >/dev/null 2>&1 || rc=$?
   case "$rc" in
     0) return 0 ;;
-    3) echo "OpenHands did not discover a valid user skill" ;;
+    3)
+      if [ -n "$wanted" ]; then echo "OpenHands did not discover the $wanted skill"
+      else echo "OpenHands did not discover a valid user skill"; fi
+      ;;
     142) echo "OpenHands user skill loader timed out after ${CHECK_TIMEOUT}s" ;;
     *) echo "OpenHands user skill loader failed with exit $rc" ;;
   esac
@@ -358,7 +374,10 @@ check_skill_named() { # agent skill [listing]
       grep -qE "^$2 \(" <<<"$out" || { echo "orca does not list $2"; return 1; }
       ;;
     aider) check_aider_skill "$2" ${3+"$3"} ;;
-    openhands) check_openhands_skill "$2" ;;
+    openhands)
+      if [ "$2" = handoff ]; then check_openhands_skills "$2"
+      else check_openhands_skill "$2"; fi
+      ;;
     *)
       while IFS= read -r dir; do
         valid_skill "$dir/$2/SKILL.md" "$2" && return 0

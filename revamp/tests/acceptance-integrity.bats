@@ -7405,17 +7405,132 @@ SH
   grep -qxF "revamp-tool-check: openhands skills $rev pass" "$ev"
 }
 
+@test "agent check: OpenHands handoff requires discovery by the CLI SDK" {
+  local rev ev root
+  rev="$(git -C "$AGENTBREW" rev-parse HEAD)"
+  ev="$T/home/.local/state/revamp/agent-matrix/openhands-$REVAMP_TODAY.txt"
+  printf 'env\tresult\tdate\trevision\tevidence\n' >"$REVAMP_AGENT_MATRIX"
+  export REVAMP_AGENT_TOOLS="$T/tools"
+  echo handoff >"$REVAMP_AGENT_TOOLS"
+  task_skill "$T/source" fixture-skill
+  cp -R "$REAL_DIR/../skill-plugins/workflow/handoff" "$T/source/"
+  mkdir -p "$T/home/.agents/skills" "$T/home/.openhands/skills"
+
+  # Run the probe code with synthetic skill records from the launcher SDK.
+  stub python <<'SH'
+if [ "${2:-}" = --version ]; then
+  printf '%s\n' "LITELLM_LOCAL_MODEL_COST_MAP=${LITELLM_LOCAL_MODEL_COST_MAP:-}" \
+    "LOG_TO_FILE=${LOG_TO_FILE:-}" >"$FIX/version-env"
+  echo 'OpenHands CLI fixture'
+  exit 0
+fi
+[ "$1" = -I ] && [ "$2" = -c ] && [ "$HOME" = "$FIX/home" ] || exit 9
+printf '%s\n' "LITELLM_LOCAL_MODEL_COST_MAP=${LITELLM_LOCAL_MODEL_COST_MAP:-}" \
+  "LOG_TO_FILE=${LOG_TO_FILE:-}" >"$FIX/probe-env"
+exec python3 -I -c '
+import os
+import sys
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
+
+def load_user_skills():
+    mode = os.environ.get("FIXTURE_DISCOVERY")
+    if mode == "error":
+        raise RuntimeError("fixture SDK diagnostic")
+    root = Path.home()
+    yield SimpleNamespace(
+        name="fixture-skill", description="fixture", is_agentskills_format=True,
+        source=root / ".agents/skills/fixture-skill/SKILL.md",
+    )
+    if mode == "legacy":
+        yield SimpleNamespace(
+            name="handoff", description="fixture", is_agentskills_format=False,
+            source=root / ".openhands/skills/handoff.md",
+        )
+    if mode == "discover":
+        for config in (".agents", ".openhands"):
+            source = root / config / "skills/handoff/SKILL.md"
+            if source.is_file() and "name: handoff" in source.read_text().splitlines():
+                yield SimpleNamespace(
+                    name="handoff", description="fixture", source=source,
+                    is_agentskills_format=True,
+                )
+
+sdk = ModuleType("openhands.sdk.skills")
+sdk.load_user_skills = load_user_skills
+sys.modules[sdk.__name__] = sdk
+probe = sys.argv[1]
+sys.argv = ["-c", *sys.argv[2:]]
+exec(probe)
+' "${3}" "${@:4}"
+SH
+  # macOS can run a shell fallback for a launcher with a scripted interpreter.
+  {
+    printf '#!%s\n' "$T/bin/python"
+    printf '%s\n' 'exec "$FIX/bin/python" "$0" "$@"'
+  } >"$T/bin/openhands"
+  chmod +x "$T/bin/openhands"
+  ln -s "$T/source/fixture-skill" "$T/home/.agents/skills/fixture-skill"
+
+  for root in .openhands .agents; do
+    ln -s "$T/source/handoff" "$T/home/$root/skills/handoff"
+    FIXTURE_DISCOVERY=omit run bash "$REAL_DIR/agent-check.sh" --revision "$rev" openhands
+    [ "$status" -eq 1 ]
+    grep -qxF "revamp-tool-check: openhands handoff $rev fail" "$ev"
+    grep -qxF "why: handoff OpenHands did not discover the handoff skill" "$ev"
+
+    FIXTURE_DISCOVERY=discover run bash "$REAL_DIR/agent-check.sh" --revision "$rev" openhands
+    [ "$status" -eq 0 ]
+    grep -qxF "revamp-tool-check: openhands handoff $rev pass" "$ev"
+    rm "$T/home/$root/skills/handoff"
+  done
+
+  mkdir -p "$T/home/.openhands/skills/handoff"
+  printf -- '---\nname: [handoff\ndescription: invalid YAML\n---\nsteps\n' >"$T/home/.openhands/skills/handoff/SKILL.md"
+  FIXTURE_DISCOVERY=discover run bash "$REAL_DIR/agent-check.sh" --revision "$rev" openhands
+  [ "$status" -eq 1 ]
+  grep -qxF "revamp-tool-check: openhands handoff $rev fail" "$ev"
+  grep -qxF "why: handoff OpenHands did not discover the handoff skill" "$ev"
+  rm "$T/home/.openhands/skills/handoff/SKILL.md"
+  rmdir "$T/home/.openhands/skills/handoff"
+
+  FIXTURE_DISCOVERY=discover run bash "$REAL_DIR/agent-check.sh" --revision "$rev" openhands
+  [ "$status" -eq 1 ]
+  grep -qxF "revamp-tool-check: openhands handoff $rev fail" "$ev"
+  grep -qxF "why: handoff OpenHands did not discover the handoff skill" "$ev"
+
+  FIXTURE_DISCOVERY=legacy run bash "$REAL_DIR/agent-check.sh" --revision "$rev" openhands
+  [ "$status" -eq 1 ]
+  grep -qxF "why: handoff OpenHands did not discover the handoff skill" "$ev"
+
+  FIXTURE_DISCOVERY=error run bash "$REAL_DIR/agent-check.sh" --revision "$rev" openhands
+  [ "$status" -eq 1 ]
+  grep -qxF "why: handoff OpenHands user skill loader failed with exit 1" "$ev"
+  ! grep -qF 'fixture SDK diagnostic' "$ev"
+
+  ln -s "$T/source/handoff" "$T/home/.openhands/skills/handoff"
+  LITELLM_LOCAL_MODEL_COST_MAP=False LOG_TO_FILE=true FIXTURE_DISCOVERY=discover \
+    run bash "$REAL_DIR/agent-check.sh" --revision "$rev" openhands
+  [ "$status" -eq 0 ]
+  diff -u <(printf '%s\n' 'LITELLM_LOCAL_MODEL_COST_MAP=True' 'LOG_TO_FILE=false') "$T/probe-env"
+  diff -u "$T/probe-env" "$T/version-env"
+
+  stub openhands <<'SH'
+[ "$1" = --version ] && echo 'OpenHands CLI fixture'
+SH
+  run bash "$REAL_DIR/agent-check.sh" --revision "$rev" openhands
+  grep -qxF "revamp-tool-check: openhands handoff $rev fail" "$ev"
+  grep -qxF "why: handoff OpenHands skill discovery is unavailable for this launcher" "$ev"
+}
+
 @test "agent check: OpenHands loads shared skills and needs enabled memory" {
   local rev ev s
   rev="$(git -C "$AGENTBREW" rev-parse HEAD)"
   ev="$T/home/.local/state/revamp/agent-matrix/openhands-$REVAMP_TODAY.txt"
   printf 'env\tresult\tdate\trevision\tevidence\n' >"$REVAMP_AGENT_MATRIX"
   export REVAMP_AGENT_TOOLS="$T/tools"
-  printf '%s\n' mcp guard-hooks handoff analyze >"$REVAMP_AGENT_TOOLS"
-  for s in handoff analyze; do
-    mkdir -p "$T/home/.agents/skills/$s"
-    printf -- '---\nname: %s\ndescription: fixture\n---\nsteps\n' "$s" >"$T/home/.agents/skills/$s/SKILL.md"
-  done
+  printf '%s\n' mcp guard-hooks analyze >"$REVAMP_AGENT_TOOLS"
+  task_skill "$T/home/.agents/skills" analyze
   stub openhands <<'SH'
 case "$*" in
   --version) echo 1.0 ;;
@@ -7443,8 +7558,6 @@ SH
   rev="$(git -C "$AGENTBREW" rev-parse HEAD)"
   ev="$T/home/.local/state/revamp/agent-matrix/openhands-2026-12-05.txt"
   printf 'env\tresult\tdate\trevision\tevidence\n' >"$REVAMP_AGENT_MATRIX"
-  mkdir -p "$T/home/.agents/skills/handoff"
-  printf -- '---\nname: handoff\ndescription: fixture\n---\nsteps\n' >"$T/home/.agents/skills/handoff/SKILL.md"
   stub openhands <<'SH'
 case "$*" in
   --version) echo 1.0 ;;
@@ -7456,7 +7569,7 @@ SH
 printf 'revamp-tool-check: %s guard-hooks %s pass\n' "$3" "$2"
 SH
   export REVAMP_GUARD_CHECK="$T/bin/guard" REVAMP_TODAY=2026-12-05
-  export AGENT_TOOL_LIST="mcp guard-hooks handoff analyze"
+  export AGENT_TOOL_LIST="mcp guard-hooks analyze"
 
   # positive: the shipped analyze skill (folded description) in the shared folder
   mkdir -p "$T/home/.agents/skills/analyze"

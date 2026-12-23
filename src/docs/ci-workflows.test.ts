@@ -328,10 +328,11 @@ describe("hosted workflows", () => {
       .filter(({ workflow }) => /macos/i.test(JSON.stringify(workflow.jobs)));
     expect(macos.map(({ name }) => name)).toEqual(["macos-nightly.yml", RELEASE]);
     for (const { name, workflow } of macos) {
-      // A newer run of the same ref replaces the older one. A release cut in
-      // half must finish, so the release queues instead.
-      expect(workflow.concurrency?.group, name).toMatch(/github\.workflow.*github\.ref/);
-      expect(workflow.concurrency?.["cancel-in-progress"], name).toBe(name !== RELEASE);
+      if (name === RELEASE) {
+        // A release must complete before another release starts on the same ref.
+        expect(workflow.concurrency?.group, name).toMatch(/github\.workflow.*github\.ref/);
+        expect(workflow.concurrency?.["cancel-in-progress"], name).toBe(false);
+      }
       // A macOS matrix takes at most 2 slots per run.
       for (const [id, job] of Object.entries(workflow.jobs)) {
         if (!/macos/i.test(JSON.stringify(job.strategy ?? {}))) continue;

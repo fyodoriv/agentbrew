@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -18,7 +18,8 @@ vi.mock("./state.js", () => ({
   getStatePath: vi.fn(() => "/nonexistent/state.yaml"),
 }));
 
-vi.mock("./utils.js", () => ({
+vi.mock("./utils.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./utils.js")>()),
   expandHome: vi.fn((p: string) => p),
 }));
 
@@ -907,6 +908,23 @@ describe("validateConfig", () => {
     expect(result.errors).toBe(0);
     expect(result.warnings).toBe(0);
     expect(result.details).toEqual([]);
+  });
+
+  it("checks catalog pins in the fixture home without writing the client config", () => {
+    const configPath = join(mockHome, ".claude.json");
+    const contents = JSON.stringify({
+      mcpServers: { "tasks-mcp": { command: "npx", args: ["-y", "tasks-mcp@latest"] } },
+    });
+    writeFileSync(configPath, contents);
+    vi.mocked(loadState).mockReturnValue({
+      agents: [{ name: "claude-code", skillsDir: "", detected: true }],
+      sources: [],
+      mcpServers: [],
+      catalogVersion: "0.1.0",
+    });
+
+    expect(validateConfig().details).toEqual(["claude-code: 1 outdated catalog MCP entry"]);
+    expect(readFileSync(configPath, "utf-8")).toBe(contents);
   });
 
   it("returns error when state.yaml fails to parse", () => {

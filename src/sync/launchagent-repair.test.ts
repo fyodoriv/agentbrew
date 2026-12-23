@@ -6,7 +6,10 @@ vi.mock("node:fs", async (importOriginal) => ({
   readFileSync: vi.fn(),
 }));
 vi.mock("write-file-atomic", () => ({ sync: vi.fn() }));
-vi.mock("../utils.js", () => ({ expandHome: vi.fn((p: string) => p.replace("~", "/home/user")) }));
+vi.mock("../utils.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../utils.js")>()),
+  expandHome: vi.fn((p: string) => p.replace("~", "/home/user")),
+}));
 vi.mock("../drift-checks/launchagent-path.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../drift-checks/launchagent-path.js")>()),
   listAgentbrewLaunchAgentPlists: () => [

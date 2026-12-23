@@ -5,7 +5,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 const home = vi.hoisted(() => `${process.env.TMPDIR ?? "/tmp"}/agentbrew-repair-node-dir-${process.pid}`);
 
 vi.mock("node:child_process", () => ({ execFileSync: vi.fn() }));
-vi.mock("../utils.js", () => ({
+vi.mock("../utils.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../utils.js")>()),
   expandHome: (p: string) => p.replace(/^~/, home),
 }));
 

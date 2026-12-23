@@ -26,7 +26,8 @@ vi.mock("./source-checkout-lease.js", async (importOriginal) => ({
   withSourceCheckoutLeases: async (_targets: unknown, work: () => Promise<unknown>) => work(),
 }));
 
-vi.mock("../utils.js", () => ({
+vi.mock("../utils.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../utils.js")>()),
   checkGitAvailable: vi.fn(() => true),
 }));
 

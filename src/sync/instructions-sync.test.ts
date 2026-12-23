@@ -22,7 +22,8 @@ vi.mock("../types.js", () => ({
   ],
 }));
 
-vi.mock("../utils.js", () => ({
+vi.mock("../utils.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../utils.js")>()),
   expandHome: (path: string) => {
     const home = process.env.INSTRUCTIONS_TEST_HOME ?? "/tmp/instructions-test-home";
     return path.startsWith("~/") ? join(home, path.slice(2)) : path;

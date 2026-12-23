@@ -4,7 +4,7 @@
 # **Hook**: start-refused-caught
 # **Event**: PostToolUse on Bash
 # **Verdict**: block (tells the agent; the command already ran)
-# **Source rule**: shared-rules.md "Fast, safe iterations": confirm a start is alive before you report it.
+# **Source rule**: shared-rules.md "Fast, safe iterations" — confirm a start is alive before you report it
 #
 # A launcher can refuse a start (a lock is held, a run is already going) and still print a success
 # line. On 2026-11-22 `sidequest gifts refill` refused 8 of 9 starts this way. This hook reads the

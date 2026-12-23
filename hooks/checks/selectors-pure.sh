@@ -4,7 +4,7 @@
 # **Hook**: selectors-pure
 # **Event**: PreToolUse on Write|Edit
 # **Verdict**: block
-# **Source rule**: shared-rules.md:368 "Selectors Must Be Pure (IRON LAW)"
+# **Source rule**: no current rule text ("Selectors Must Be Pure"); this hook header states the rule
 #
 # Blocks Write|Edit to Redux/RTK selector files (`*.selector.ts`,
 # `*.selectors.ts`, `userSelectors.ts`, the same in .tsx/.js/.jsx, and files

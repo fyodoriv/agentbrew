@@ -4,7 +4,7 @@
 # **Hook**: pending-internal-work-needs-ticket
 # **Event**: PostToolUse on Write|Edit
 # **Verdict**: warn (don't block — many TODOs are legitimately ad-hoc)
-# **Source rule**: shared-rules.md:1063 "Pending Internal Work Must Be Tracked (IRON LAW)"
+# **Source rule**: no current rule text ("Pending Internal Work Must Be Tracked"); this hook header states the rule
 #
 # When a Write/Edit adds a TODO/FIXME/HACK/XXX comment in code, warn if
 # the comment lacks a Jira-style ticket reference (PROJ-XXX). The rule's intent: every committed

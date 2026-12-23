@@ -4,7 +4,7 @@
 # **Hook**: tests-adapt-to-production
 # **Event**: PostToolUse on Write|Edit (production code only, NOT tests)
 # **Verdict**: block
-# **Source rule**: shared-rules.md:343 "Tests Adapt to Production, Not the Other Way Around (IRON LAW)"
+# **Source rule**: templates/rules/code-style.mdc "TypeScript"
 #
 # Blocks diffs that add test-accommodation wrappers in production code:
 # functions named `lookup*Spy`, `defer*Until`, `wrap*ForTest`, `*ForTesting`,

@@ -6,7 +6,7 @@
 # **Verdict**: block (gives up after three blocks per goal)
 # **Closeout**: a final Goal result also needs Accomplished:, Why useful:
 # and Next task: lines (see "Closeout" below).
-# **Source rule**: skill-plugins/workflow/run-goal/SKILL.md Phase 6 "Route each of those skills by severity"
+# **Source rule**: skill-plugins/workflow/run-goal/SKILL.md Phase 6 (live retros skipped run-goal 1 of 2 times)
 #
 # run-goal ends every goal with a retro that updates every skill used. Live
 # unattended runs fixed the task skill but skipped run-goal itself in one of

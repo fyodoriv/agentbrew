@@ -4,8 +4,7 @@
 # **Hook**: no-binary-screenshots
 # **Event**: PreToolUse on Bash
 # **Verdict**: block
-# **Source rule**: templates/AGENTS.md:370 "Never Commit Screenshots to Repos (IRON LAW)"
-#                  + templates/AGENTS.md:396 "Don't Screenshot Test Output (IRON LAW)"
+# **Source rule**: docs/hook-protocol.md "Keep screenshots out of Git"
 #
 # Blocks `git add` of PNG/JPG/JPEG/GIF/WEBP/BMP files outside the
 # `__storyshots__/` storybook visual-regression baseline directory.

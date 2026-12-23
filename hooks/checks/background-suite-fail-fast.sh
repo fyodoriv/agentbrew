@@ -4,7 +4,7 @@
 # **Hook**: background-suite-fail-fast
 # **Event**: PreToolUse on Bash
 # **Verdict**: block
-# **Source rule**: shared-rules.md "Fast, safe iterations": a stuck or unwatched run gets a lasting fix.
+# **Source rule**: shared-rules.md "Fast, safe iterations" — stuck or unwatched runs get a lasting fix
 #
 # A background test run reports only when it ends. A broken setup (a stale build, stale goldens)
 # then fails every test for hours before anyone looks: one full suite ran 1h52m with 4847 failures

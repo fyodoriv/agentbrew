@@ -1,79 +1,33 @@
 # Skill Routing Policy
 
-> Where new rules and skills belong, and when content should move OUT of an
-> always-loaded shared-rules.md file. Read this BEFORE adding any rule that's
-> longer than 5 lines to a shared instruction file.
+> Where a new rule or skill goes. Read this before you add a rule longer than
+> 5 lines to an instruction file.
 
-## TL;DR
+[Rule ownership](rule-ownership.md) is the one table of rule homes and of what
+loads when. In short:
 
-Every rule has one canonical home. The home is chosen by **who needs it, and when**:
+- `templates/AGENTS.md` is the bootstrap that every agent loads.
+- `~/.config/agentbrew/shared-rules.md` holds the user's own global rules.
+- `docs/shared-rules.md` is shared detail that loads on demand.
+- A workflow is a skill. A new one goes to its source repo or to
+  `skill-plugins/workflow/` (rule 8a in [editing rules](editing-rules.md)).
 
-| If the rule applies to... | Home | Example |
-|---|---|---|
-| Every task in every repo, every session | `shared-rules.md` inline (always-loaded) | Git Safety, Commit Format, Verify Before Completion |
-| A workflow that recurs across repos but isn't always relevant | An **agentbrew skill** in `skill-plugins/dev/` (lazy-loaded on description match) | Jira hygiene, code review, GDoc editing |
-| One team's stack or one product area | That team's **skill registry** (e.g. a `<team>-skills` repo) | Team-specific component patterns, internal experiment platform rules |
-| One specific tool, dashboard, or release process | That tool's **plugin skills folder** (e.g. `<tool>/.agents/skills/`) | Tool-specific deploy steps, dashboard navigation |
-| One specific repo | That repo's `AGENTS.md` / `CLAUDE.md` / `.agents/skills/` | Per-repo build commands, repo-specific MCP setup |
-| A language or file pattern | A **per-file rule** in `~/.config/agentbrew/rules/` with `globs:` metadata | TypeScript conventions, React patterns, test file rules |
+## Route a new rule
 
-## Why this matters: the token budget
+The first "yes" is the home.
 
-`shared-rules.md` is **always loaded into every agent's context, every session**.
-agentbrew's warning threshold is **8,000 tokens** (~32 KB of source text).
-A 47k-token shared-rules.md costs ~5.9% of a 200K context window before any
-work begins — and that's the per-session tax on every Claude /
-Codex / Gemini interaction.
-
-The fix isn't "delete rules" — it's "move them where they belong so they
-load on-demand, not always-on."
-
-## The decision tree
-
-Read top to bottom. The first "yes" is the home.
-
-```
-1. Does the rule apply to literally EVERY task in EVERY repo on EVERY agent
-   session? (Examples: Git Safety, Commit Format, "Verify Before Completion",
-   "Public Impersonation Ban", "Agent Attribution Footer".)
-   ─ yes  → shared-rules.md (always-loaded). Keep it under 1 paragraph.
-   ─ no   → continue.
-
-2. Is it a workflow that recurs across many repos but only when you're doing
-   that kind of work? (Examples: managing Jira tickets, reviewing PRs,
-   editing Google Docs, structuring RFCs, writing skills.)
-   ─ yes  → agentbrew skill in `skill-plugins/dev/`. The agent loads it
-            when the description matches the user's request.
-   ─ no   → continue.
-
-3. Is it about a team's specific stack, framework, or product area?
-   (Examples: a team's React component patterns, an internal experiment
-   platform's allocation rules, a custom feature-flag system.)
-   ─ yes  → That team's skill registry repo. Many orgs publish a
-            `<team>-skills` or `<team>-engineering-skills` repo with its own
-            registry pattern. Reference it as an agentbrew skill source.
-   ─ no   → continue.
-
-4. Is it about a specific tool's release process, dashboard navigation,
-   deploy pipeline, or admin UI?
-   ─ yes  → That tool's `.agents/skills/` folder (or equivalent). The tool's
-            repo owns the skill; agentbrew registers it as a skill source.
-   ─ no   → continue.
-
-5. Is it about ONE specific repository (build commands, repo-local MCP setup,
-   repo-specific testing conventions)?
-   ─ yes  → That repo's `AGENTS.md` (or `CLAUDE.md` if Claude Code only) or
-            `.agents/skills/<name>/SKILL.md`. Lives WITH the code.
-   ─ no   → continue.
-
-6. Is it triggered by a specific language or file pattern? (Examples:
-   TypeScript-only rules, React component rules, *.test.ts patterns.)
-   ─ yes  → Per-file rule in `~/.config/agentbrew/rules/<name>.md` with
-            `globs:` frontmatter. Agents with a per-file rules
-            directory load these only when editing matching files.
-   ─ no   → Reconsider. If the rule fits none of the above, it may be
-            documentation, not a rule. Move to a docs file (e.g. ARCHITECTURE.md).
-```
+1. Does a lint or hook enforce it? Keep one line that names the check, and
+   delete the prose copy in the same PR (the ratchet).
+2. Does every agent need it in every session? `templates/AGENTS.md` for all
+   users, `~/.config/agentbrew/shared-rules.md` for one user. Keep it short and
+   put the detail in an on-demand file.
+3. Is it a workflow that recurs across repos? A skill, as above.
+4. Is it one team's stack or product? That team's skill repo, registered as a
+   skill source.
+5. Is it one tool's release or dashboard? That tool's `.agents/skills/` folder.
+6. Is it one repository's? That repo's `AGENTS.md` or `.agents/skills/`.
+7. Is it for a file pattern? A per-file `.mdc` rule with `globs:`.
+8. None of these? It is documentation, not a rule.
 
 ## Before you create a new skill: GREP
 
@@ -82,16 +36,16 @@ in source repos, never duplicates them. Before authoring a new skill, search
 EVERY source for existing coverage:
 
 ```bash
-# 1. agentbrew's built-in dev skills
-ls ~/apps/agentbrew/skill-plugins/dev/ | grep -i <topic>
+# 1. Skills in your agentbrew checkout
+ls skill-plugins/*/ | grep -i <topic>
 
-# 2. Other skill sources registered in state.yaml
+# 2. Registered skill sources
 agentbrew catalog --sources list
 
-# 3. Locally checked-out skill registries
-fd SKILL.md ~/apps/ | xargs grep -l -i <topic>
+# 3. Installed skills
+grep -ril <topic> ~/.agents/skills/
 
-# 4. The agentbrew catalog (potential remote sources you could install)
+# 4. The catalog (sources you can install)
 agentbrew catalog | grep -i <topic>
 ```
 
@@ -113,7 +67,7 @@ fix.
 ### 1. Copy-pasted template content
 
 **Symptom**: Your `shared-rules.md` repeats rules that already exist in
-agentbrew's `templates/AGENTS.md` (Git Safety, Commit Format, TASKS.md spec).
+agentbrew's `templates/AGENTS.md` (Git Safety, Commit Format).
 **Cost**: ~250 tokens per duplicate section.
 **Fix**: Delete the copy; let the template handle it. Add only project-specific elaborations.
 
@@ -172,8 +126,8 @@ when the user actually deploys that service.
 **Symptom**: "Until version 2.x ships, do X" rules that stay long after 2.x
 shipped.
 **Cost**: Adds cognitive load and stale guidance.
-**Fix**: Set a calendar date or PR number for expiry. Add to TASKS.md a P3
-task to remove the rule after the trigger.
+**Fix**: Set a calendar date or PR number for expiry, and file a GitHub issue
+to remove the rule after the trigger.
 
 ## Concrete example: trimming a bloated shared-rules.md
 
@@ -244,6 +198,3 @@ shared-rules.md, the routing policy must be codified so:
 2. The decision is reviewable — there's a written-down "why" for every move.
 3. New rules that arrive in the future get routed correctly the first time
    instead of accumulating in shared-rules.md.
-
-See `templates/AGENTS.md` (the cross-agent baseline rule) for the short
-imperative pointer to this doc.

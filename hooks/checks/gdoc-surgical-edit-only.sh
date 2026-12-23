@@ -4,7 +4,7 @@
 # **Hook**: gdoc-surgical-edit-only
 # **Event**: PreToolUse on mcp__company-google-drive-mcp__* (GDoc update)
 # **Verdict**: block
-# **Source rule**: shared-rules.md:1540 "GDoc Surgical-Edit-Only Rule (ABSOLUTE)"
+# **Source rule**: templates/rules/gdoc-editing.mdc "Surgical edits only"
 #
 # Blocks Google Docs API calls that would replace the entire document
 # body in a single operation. The rule: edits must be surgical

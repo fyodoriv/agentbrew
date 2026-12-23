@@ -74,6 +74,14 @@ jobs:
             bash "hooks/checks/$fixture.test.sh" || failed=1
           done
           exit "$failed"
+      - name: Verify the delivery fixture detects missing readback guidance
+        run: |
+          sed -i '/^- Run GitHub CLI (gh) readbacks outside the Bash sandbox/d' hooks/lib/goal-judge-prompt.sh
+          log="$RUNNER_TEMP/delivery-guidance-fixture.log"
+          if bash hooks/checks/goal-judge-claims.test.sh >"$log" 2>&1; then
+            exit 1
+          fi
+          grep -F 'FAIL: the delivery prompt explains where to run GitHub readbacks' "$log"
   install-regressions:
     if: inputs.suite == 'install'
     runs-on: ubuntu-latest

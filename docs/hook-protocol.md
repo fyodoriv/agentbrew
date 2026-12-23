@@ -2007,7 +2007,9 @@ See the README "Releases" section.
    `ONLY` matches a literal part of each group name, including when you
    pass group names or `--list`. Each selected group uses the same setup
    and assertions as the full suite. A filter with no matches exits with
-   status 2.
+   status 2. Use `ONLY=notify bash hooks/checks/goal-judges-before-stop.test.sh
+   --list` to see which groups match before running them. The `selection`
+   group checks the filter in the hosted hook fixtures.
    The slowest group sets the run time, so keep the groups about equal: split
    a group that grows at a `goal <session>` line, and list the slowest groups
    first. Each process start costs about 10 ms on a Mac with the dotfiles

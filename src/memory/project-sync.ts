@@ -538,11 +538,9 @@ async function replaceOldVersions(
   return deleteUnusedRows(client, plans, run, outcome);
 }
 
-function readStableFiles({ inventory, projectsDir, nextStores }: SyncRun) {
-  if (!inventory.complete) return undefined;
-  const files = readKnownFiles(inventory.stores);
+function hasStableInventory({ inventory, projectsDir, nextStores }: SyncRun): boolean {
   const current = scanProjectMemoryStores(projectsDir, nextStores);
-  return current.complete && current.fingerprint === inventory.fingerprint ? files : undefined;
+  return current.complete && current.fingerprint === inventory.fingerprint;
 }
 
 function sourceStillRemoved(path: string, source: string): boolean {
@@ -559,8 +557,8 @@ async function deleteUnusedRows(
   const candidates = plans.filter((plan) => plan.stale.length > 0);
   if (candidates.length === 0) return false;
 
-  const files = readStableFiles(run);
-  if (!files) {
+  const files = run.inventory.complete ? readKnownFiles(run.inventory.stores) : undefined;
+  if (!files || !hasStableInventory(run)) {
     outcome.unsaved = [...new Set([...(outcome.unsaved ?? []), ...candidates.map((plan) => plan.name)])];
     return false;
   }
@@ -568,7 +566,7 @@ async function deleteUnusedRows(
   let retainedRemoval = false;
   for (const plan of candidates) {
     const others = files.filter((file) => file.path !== plan.path).map((file) => file.text);
-    if (await deleteFileRows(client, plan, others, outcome)) retainedRemoval = true;
+    if (await deleteFileRows(client, plan, others, run, outcome)) retainedRemoval = true;
   }
   return retainedRemoval;
 }
@@ -577,6 +575,7 @@ async function deleteFileRows(
   client: MemoryMcpClient,
   { path, name, stale, removed }: FileCleanup,
   others: string[],
+  run: SyncRun,
   outcome: StoreOutcome,
 ): Promise<boolean> {
   let retainedRemoval = false;
@@ -585,7 +584,8 @@ async function deleteFileRows(
       retainedRemoval ||= removed === true;
       continue;
     }
-    if (removed && !sourceStillRemoved(path, row.source)) {
+    // A store can appear while the previous delete is in flight.
+    if ((removed && !sourceStillRemoved(path, row.source)) || !hasStableInventory(run)) {
       outcome.unsaved = [...new Set([...(outcome.unsaved ?? []), name])];
       break;
     }

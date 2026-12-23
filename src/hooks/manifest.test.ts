@@ -87,6 +87,9 @@ const OWNER_WORKFLOW_HOOK_IDS = [
   "owner-text-warnings-stop",
   "git-script-guard",
   "review-ask-reminder",
+  "judge-plain-language-stop",
+  "judge-ask-full-context",
+  "judge-draft-as-user-mcp",
 ];
 
 describe("usage-tip retirement", () => {
@@ -231,6 +234,28 @@ describe("loadManifestFile", () => {
       `,
     );
     expect(() => loadManifestFile(path)).toThrow(/agents must be an array/u);
+  });
+
+  it("accepts the local-judge tier and rejects the retired verifier tier", () => {
+    const root = tempRoot();
+    const path = join(root, "manifest.yaml");
+    writeManifest(
+      path,
+      `
+      version: 1
+      hooks:
+        - id: local-check
+          description: Local model check
+          event: Stop
+          script: checks/local-check.sh
+          tier: local-judge
+          verdict: warn
+      `,
+    );
+    expect(loadManifestFile(path)?.hooks[0].tier).toBe("local-judge");
+
+    writeFileSync(path, readFileSync(path, "utf-8").replace("tier: local-judge", "tier: verifier"));
+    expect(() => loadManifestFile(path)).toThrow(/tier 'verifier' must be deterministic or local-judge/u);
   });
 
   it("rejects an invalid enabled list and a non-boolean defaultEnabled", () => {
@@ -524,11 +549,12 @@ describe("canonical hook manifest", () => {
       .filter((hook) => hook.event === "PreToolUse" && hook.matcher === "Bash")
       .map((hook) => hook.id);
 
-    expect(bashHookIds).toHaveLength(25);
+    expect(bashHookIds).toHaveLength(26);
     expect(bashHookIds).not.toContain("git-commit-conventional");
     expect(bashHookIds).toContain("no-destructive-commands");
     expect(bashHookIds).toContain("no-shell-xtrace");
     expect(bashHookIds).toContain("gh-pr-body-file-shared-tmp");
+    expect(bashHookIds).toContain("judge-draft-as-user");
     expect([...resolvedManifest.offByDefault].sort()).toEqual(
       [...bashHookIds, "context-budget-measure", "skill-scoped-limits", ...OWNER_WORKFLOW_HOOK_IDS].sort(),
     );

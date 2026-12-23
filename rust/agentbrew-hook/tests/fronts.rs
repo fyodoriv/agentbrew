@@ -206,7 +206,7 @@ fn bash_call(command: &str) -> String {
     )
 }
 
-const BASH_HOOKS: [&str; 27] = [
+const BASH_HOOKS: [&str; 28] = [
     "async-human-comms-blocks",
     "background-suite-fail-fast",
     "block-local-tests",
@@ -222,6 +222,7 @@ const BASH_HOOKS: [&str; 27] = [
     "gh-pr-body-requires-validation",
     "gh-pr-skill-requires-evals",
     "git-strip-agent-attribution",
+    "judge-draft-as-user",
     "manual-test-steps-start-at-app-url",
     "no-binary-screenshots",
     "no-commit-no-verify",
@@ -299,7 +300,7 @@ fn pending_human_comms_allows_questions_and_leaves_blocks_to_the_script() {
 /// Commands that can end in a block or a warning: the script must decide.
 #[test]
 fn a_command_a_hook_may_stop_reaches_its_script() {
-    let cases: [(&str, &[&str]); 16] = [
+    let cases: [(&str, &[&str]); 17] = [
         ("no-git-add-all", &["git add -A", "git add .", "git commit -am x", "git a\"d\"d -A", "git ad\\\nd -A"]),
         ("no-commit-no-verify", &["git commit --no-verify -m x", "git commit -n -m x", "git 'com'mit -n"]),
         ("no-force-push-protected", &["git push --force origin main", "git push -f origin main"]),
@@ -340,6 +341,7 @@ fn a_command_a_hook_may_stop_reaches_its_script() {
         ("no-cross-workspace-publish", &["git push origin x", "gh pr create", "gh repo fork"]),
         ("block-local-tests", &["npx vitest run", "npm run verify", "npm test", "npm run checkup"]),
         ("poll-loop-hint", &["until gh run view 1; do sleep 5; done", "while true; do sleep 1; done"]),
+        ("judge-draft-as-user", &["gh pr comment 1 --body 'hi'", "gh issue comment 2 -b 'hi'", "gh pr review 3 --approve"]),
     ];
     let hooks: Vec<&str> = cases.iter().map(|(id, _)| *id).collect();
     let cases_for = |id: &str, _: &Scratch| -> Vec<Case> {
@@ -347,6 +349,42 @@ fn a_command_a_hook_may_stop_reaches_its_script() {
         commands.iter().map(|command| case(Front::StepsAside, bash_call(command))).collect()
     };
     check_all(&hooks, &cases_for, &nothing);
+}
+
+fn assert_draft_reaches_runner(command: &str) {
+    let scratch = Scratch::new();
+    let checks = checks_dir();
+    let mut native = Command::new(BIN);
+    native.args(["run", "judge-draft-as-user"]);
+    let outcome = run(
+        native,
+        &scratch,
+        "draft.jsonl",
+        &[
+            ("AGENTBREW_HOOK_SCRIPTS_DIR", checks.to_str().unwrap()),
+            ("AGENTBREW_JUDGE_OLLAMA_URL", "fixture-disabled"),
+        ],
+        bash_call(command).as_bytes(),
+    );
+    assert_eq!(outcome.code, Some(0), "{command}: {outcome:?}");
+    // The runner produces an allow decision when it refuses the fixture URL.
+    // A bypass means the draft never reached it.
+    assert!(
+        outcome.rows.iter().any(|row| row.contains(r#""reason":"fail-open""#)),
+        "{command}: {outcome:?}"
+    );
+}
+
+#[test]
+fn a_draft_with_an_assignment_reaches_the_runner() {
+    assert_draft_reaches_runner("NO_COLOR=1 gh pr comment 12 --body=ABC-123");
+}
+
+#[test]
+fn a_draft_with_an_output_redirect_reaches_the_runner() {
+    for redirect in [">/dev/null", "2>&1", "2>/dev/null"] {
+        assert_draft_reaches_runner(&format!("gh pr comment 12 --body 'Fix ABC-123' {redirect}"));
+    }
 }
 
 fn edit_call(tool: &str, path: &str, text: &str) -> String {

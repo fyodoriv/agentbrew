@@ -206,15 +206,16 @@ def jsonl_files(root, problems):
     return sorted(found)
 
 
-def oldest_chat(root):
+def oldest_chat(root, problems=None):
     """The last change of the oldest chat file, or None. Chat files are deleted
     by age, so every chat from that time on is still there."""
     changed = []
-    for path in jsonl_files(root, []):
+    errors = problems if problems is not None else []
+    for path in jsonl_files(root, errors):
         try:
             changed.append(path.stat().st_mtime)
         except OSError:
-            pass  # the parse reports an unreadable file
+            errors.append("a transcript file")
     return min(changed, default=None)
 
 
@@ -494,12 +495,14 @@ def save_rows():
         failed.append(str(error))
 
     problems, bad = [], []
-    sources = set(meta.get("prompt_sources", []))
-    found, missing = {}, []
+    previous_sources = set(meta.get("prompt_sources", []))
+    sources = previous_sources.copy()
+    found, first_prompt, missing = {}, {}, []
     for name, read in (("Claude", claude_prompts), ("Codex", codex_prompts)):
         rows = read(problems, bad)
         if rows:
             sources.add(name)
+            first_prompt[name] = min(rows)
         elif name in sources and not CHATS[name].exists():
             missing.append(name)
         for when, tooling in rows.items():
@@ -518,10 +521,23 @@ def save_rows():
     if saved_prompts:
         write_private(PROMPT_STORE, "time\tclass\n" + "".join(
             f"{t:.3f}\t{'tooling' if c else 'other'}\n" for t, c in sorted(saved_prompts.items())))
+    previous = meta.get("prompts_through")
+    gaps = []
+    if found and not problems and not missing and previous is not None:
+        for name in previous_sources:
+            first = first_prompt.get(name, NOW)
+            if first <= previous:
+                continue
+            oldest = oldest_chat(CHATS[name], problems)
+            retained_from = min(first, oldest if oldest is not None else NOW, NOW)
+            if retained_from > previous:
+                gaps.append([previous, retained_from])
     if problems:
         failed.append(f"could not read {len(problems)} transcript files or folders")
     failed += [f"the {name} chat folder is missing; an earlier snapshot read prompts from it" for name in missing]
     if found and not problems and not missing:
+        if gaps:
+            meta["prompt_holes"] = merged(meta.get("prompt_holes", []) + gaps)
         meta["prompts_through"] = NOW
 
     write_private(META, json.dumps(meta) + "\n")
@@ -600,6 +616,10 @@ def week_minutes():
     holes = merged(lead + meta.get("holes", []))
     cutoff = rule_change()
     prompts_since = meta.get("prompts_since")
+    prompt_holes = meta.get("prompt_holes", [])
+
+    def prompt_gap(start):
+        return any(low < start + WEEK and high > start for low, high in prompt_holes)
 
     def prompts_gone(start):
         """Chats from the start of this week may be deleted."""
@@ -609,7 +629,7 @@ def week_minutes():
     covered = [(t, c) for t, c in prompts if not any(a <= t < b for a, b in holes)]
 
     def app_minutes(start):
-        if min(prompts_through, app_through) < start + WEEK:
+        if prompt_gap(start) or min(prompts_through, app_through) < start + WEEK:
             return None
         return measured_minutes(start, spans, prompts)
 
@@ -640,7 +660,8 @@ def week_minutes():
         minutes, source = None, None
         if start >= APP_FROM:
             minutes, source = app_week(start)
-        elif (start >= ESTIMATE_FROM and ratio and prompts_through >= start + WEEK and not prompts_gone(start)
+        elif (start >= ESTIMATE_FROM and ratio and prompts_through >= start + WEEK
+              and not prompts_gone(start) and not prompt_gap(start)
               and any(start <= t < start + WEEK for t, _ in prompts)):
             minutes, source = prompt_minutes(start, start + WEEK, prompts) * ratio, "estimate"
         day = datetime.fromtimestamp(start, timezone.utc)

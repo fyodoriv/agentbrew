@@ -1703,8 +1703,8 @@ SH
   [ "$status" -eq 1 ]; [[ "$output" == *"#22 Hypothesis"* ]]
 
   metrics_fixture
-  REVAMP_GAUGES='apps_on_issues|S07|apps|up|4' run_metrics --dry-run
-  gauge apps_on_issues | jq -e '.readable and .value == 1'
+  REVAMP_GAUGES="$(shipped_gauge apps_on_issues)" run_metrics --dry-run
+  gauge apps_on_issues | jq -e '.readable and .value == 1 and .target == 4'
 }
 
 @test "S07 public cashcast rejects a lost task or missing issue even with a valid seal" {
@@ -1718,12 +1718,31 @@ SH
   [ "$status" -eq 1 ]; [[ "$output" == *"#99 does not exist"* ]]
 }
 
-@test "S07 public cashcast rejects a new open task or an unmarked title mismatch" {
+@test "S07 public cashcast rejects every open task bullet" {
   public_cashcast_migration
-  printf '%s\n' '- [ ] synthetic private task' >>"$REVAMP_CASHCAST_PUBLIC/TASKS.md"
-  publish_app "$REVAMP_CASHCAST_PUBLIC" TASKS.md
+  local repo="$REVAMP_CASHCAST_PUBLIC" bullet
+  for bullet in '* [ ]' '+ [ ]' '  - [ ]' '- [ ]'; do
+    printf '%s synthetic private task\n' "$bullet" >>"$repo/TASKS.md"
+    publish_app "$repo" TASKS.md
+    run story_S07
+    [ "$status" -eq 1 ]; [[ "$output" == *"open task"* && "$output" != *"synthetic private task"* ]]
+    git -C "$repo" show HEAD^:TASKS.md >"$repo/TASKS.md"
+    publish_app "$repo" TASKS.md
+  done
+}
+
+@test "S07 public cashcast uses the sealed source after a pointer cleanup" {
+  public_cashcast_migration
+  local repo="$REVAMP_CASHCAST_PUBLIC"
+  printf '%s\n' '- [ ] synthetic stray task' >>"$repo/TASKS.md"
+  publish_app "$repo" TASKS.md
+  git -C "$repo" show HEAD^:TASKS.md >"$repo/TASKS.md"
+  publish_app "$repo" TASKS.md
   run story_S07
-  [ "$status" -eq 1 ]; [[ "$output" == *"open task"* && "$output" != *"synthetic private task"* ]]
+  [ "$status" -eq 0 ]
+}
+
+@test "S07 public cashcast rejects an unmarked title mismatch" {
   public_cashcast_migration
   migration_edit 'NR == 3 { NF = 4 } { print }' cashcast-public
   run story_S07

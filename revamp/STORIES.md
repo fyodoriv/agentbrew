@@ -414,7 +414,9 @@ sort its complete rows with `LC_ALL=C sort` and hash the bytes including each fi
 with `shasum -a 256`. Publish only the app name, row count and digest.
 For `cashcast-public`, use the first parent of the commit that emptied the queue.
 Include every line that starts with `- [ ] ` in that parent's `TASKS.md`.
-Later edits to the pointer can keep it green if the file has zero open task lines.
+The source must be on the default branch's first-parent history. The next commit that
+changes the file must empty the queue. The current pointer also needs zero open
+tasks, including indented checkboxes and checkboxes with `*` or `+` bullets.
 Both gauges report unreadable if a migrated app fails the count or digest check.
 The npm gauge scans tracked files, including nested packages and scripts, even without a root package manifest.
 Use `REVAMP_LOCAL_TASK_MIGRATION` to select a local record and `REVAMP_CASHCAST_PRIVATE`

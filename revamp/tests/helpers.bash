@@ -1882,10 +1882,10 @@ task_app_path() {
 
 # 0: ready for GitHub Issues, 1: file queue remains, 2: unreadable.
 task_file_migrated() {
-  local app="$1" r="$2" rc=0
-  git -C "$r" cat-file -e HEAD:TASKS.md 2>/dev/null || return 0
+  local app="$1" r="$2" ref="${3:-HEAD}" rc=0
+  git -C "$r" cat-file -e "$ref:TASKS.md" 2>/dev/null || return 0
   [ "$app" = cashcast-public ] || { red "$app still tracks TASKS.md"; return; }
-  git -C "$r" grep -q -e '^- \[ \] ' HEAD -- TASKS.md 2>/dev/null || rc=$?
+  git -C "$r" grep -qE -e '^[[:blank:]]*[-+*][[:blank:]]+\[ \]([[:blank:]]|$)' "$ref" -- TASKS.md 2>/dev/null || rc=$?
   case "$rc" in
     0) red "$app still has an open task in TASKS.md" ;;
     1) return 0 ;;
@@ -1971,18 +1971,24 @@ task_migration_ok() { # app repo -> 0 when every open task of the moved TASKS.md
   rev="$revs"
   [[ "$rev" =~ ^[a-f0-9]{4,40}$ ]] || { red "$app invalid source revision"; return; }
   src="$(git -C "$r" show "$rev:TASKS.md" 2>/dev/null)" || { red "$app source commit $rev has no TASKS.md"; return; }
-  local removal parent
+  local removal parent source history
+  source="$(git -C "$r" rev-parse --verify "$rev^{commit}")" || return
   if [ "$app" = cashcast-public ]; then
-    # Pointer edits leave the open-task lines untouched.
-    removal="$(git -C "$r" log --first-parent --diff-merges=first-parent --no-patch \
-      -1 --format=%H -G '^- \[ \] ' HEAD -- TASKS.md 2>/dev/null)" \
+    history="$(git -C "$r" rev-list --first-parent "$source..HEAD" 2>/dev/null)" \
       || { incomplete "cannot read task migration history for $app"; return; }
+    parent="$(git -C "$r" rev-parse --verify "${history##*$'\n'}^1" 2>/dev/null)"
+    [ "$parent" = "$source" ] || { red "$app source is not on the default branch's first-parent history before migration"; return; }
+    history="$(git -C "$r" log --first-parent --reverse --format=%H "$source..HEAD" -- TASKS.md 2>/dev/null)" \
+      || { incomplete "cannot read TASKS.md history for $app"; return; }
+    removal="${history%%$'\n'*}"
+    [ -n "$removal" ] || { red "$app source has no later TASKS.md change"; return; }
+    task_file_migrated "$app" "$r" "$removal" || return
   else
     removal="$(git -C "$r" log --first-parent --diff-filter=D --no-renames -1 --format=%H HEAD -- TASKS.md)"
+    parent="$(git -C "$r" rev-parse --verify "$removal^1" 2>/dev/null)"
+    [ -n "$removal" ] && [ "$parent" = "$source" ] \
+      || { red "$app source must be the commit before removal of the TASKS.md queue"; return; }
   fi
-  parent="$(git -C "$r" rev-parse --verify "$removal^1" 2>/dev/null)"
-  [ -n "$removal" ] && [ "$parent" = "$(git -C "$r" rev-parse --verify "$rev^{commit}")" ] \
-    || { red "$app source must be the commit before removal of the TASKS.md queue"; return; }
   src="$(sed -n 's/^- \[ \] //p' <<<"$src" | sort)"
   mapped="$(cut -f3 <<<"$rows" | sort)"
   lost="$(comm -23 <(printf '%s\n' "$src") <(printf '%s\n' "$mapped") | grep -c . || true)"

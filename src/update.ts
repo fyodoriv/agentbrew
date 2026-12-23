@@ -47,7 +47,7 @@ interface UpdateOptions {
   pruneGlobalAgentfileSkills?: boolean;
 }
 
-type RefreshStatus = "refreshed" | "unchanged" | "skipped" | "failed";
+type RefreshStatus = "refreshed" | "unchanged" | "skipped" | "failed" | "unverified";
 type RefreshResult = { source: string; skill: string } & (
   | { status: RefreshStatus }
   | { status: "migrated"; plugin: string; instructions: string }
@@ -81,6 +81,20 @@ function refreshSkillResult(
   }
   const destination = copySkillFromCache(cachePath, skillName);
   return { source: source.url, skill: skillName, status: destination ? "refreshed" : "failed" };
+}
+
+/**
+ * Sources whose skills this run must not copy: a checkout held by a lease, or a
+ * remote checkout with no verified revision, such as one with local edits. A
+ * local folder is the owner's to edit, so it is never held back.
+ */
+function unreadableSources(sources: Source[], outcomes: readonly SourcePullOutcome[]): Set<string> {
+  const local = new Set(sources.filter((source) => source.type === "local").map((source) => source.url));
+  return new Set(
+    outcomes
+      .filter((outcome) => outcome.checkoutId || (outcome.path && !outcome.sha && !local.has(outcome.source)))
+      .map((outcome) => outcome.source),
+  );
 }
 
 /**
@@ -150,7 +164,7 @@ export function refreshInstalledSkills(
   ownershipSources: Source[] = sources,
 ): RefreshResult[] {
   const results: RefreshResult[] = [];
-  const unavailableSources = new Set(outcomes.filter((outcome) => outcome.checkoutId).map((outcome) => outcome.source));
+  const unavailableSources = unreadableSources(ownershipSources, outcomes);
   const { cachePaths, owners } = refreshPlan(sources, options?.dryRun ?? false, ownershipSources, unavailableSources);
   const checkouts = new Map(outcomes.map((outcome) => [outcome.source, outcome]));
   const remoteInstalled = new Set(
@@ -174,7 +188,23 @@ export function refreshInstalledSkills(
     }
   }
 
-  return results;
+  return [...results, ...unverifiedResults(sources, unavailableSources, checkouts, options)];
+}
+
+/** One row for each skill held back for an unverified revision. A held lease is reported with its source. */
+function unverifiedResults(
+  sources: Source[],
+  unavailableSources: ReadonlySet<string>,
+  checkouts: ReadonlyMap<string, SourcePullOutcome>,
+  options?: UpdateOptions,
+): RefreshResult[] {
+  return sources
+    .filter((source) => unavailableSources.has(source.url) && !checkouts.get(source.url)?.checkoutId)
+    .flatMap((source) =>
+      source.skillsInstalled
+        .filter((skill) => !options?.skillName || options.skillName === skill)
+        .map((skill) => ({ source: source.url, skill, status: "unverified" as const })),
+    );
 }
 
 function isCliNotInstalled(error: unknown): boolean {
@@ -252,6 +282,7 @@ export function clearMcpmBridgeAttemptedMissing(): void {
 function printRefreshResults(refreshResults: RefreshResult[]): void {
   let refreshedCount = 0;
   let migratedCount = 0;
+  let notUpdated = 0;
   for (const result of refreshResults) {
     if (result.status === "refreshed") {
       refreshedCount++;
@@ -262,10 +293,18 @@ function printRefreshResults(refreshResults: RefreshResult[]): void {
         `  ${result.skill} moved to the ${result.plugin} plugin. Existing copies stay in place. Setup: ${result.instructions}`,
       );
     } else if (result.status === "failed") {
+      // The source no longer ships an installed skill, so the pull did not succeed.
+      notUpdated++;
+      process.exitCode = 1;
       console.error(`  ${ICON_ERROR} ${result.skill} ${chalk.dim(`not found in ${result.source}`)}`);
+    } else if (result.status === "unverified") {
+      notUpdated++;
+      console.log(
+        `  ${chalk.yellow("?")} ${result.skill} not copied from ${redactUrlCredentials(result.source)}: its checkout revision is unverified`,
+      );
     }
   }
-  if (refreshedCount === 0 && migratedCount === 0 && refreshResults.length > 0) {
+  if (refreshedCount === 0 && migratedCount === 0 && notUpdated === 0 && refreshResults.length > 0) {
     console.log(`  ${ICON_SUCCESS} All installed skills up to date`);
   } else if (refreshResults.length === 0) {
     console.log(chalk.dim("  No installed skills from remote sources"));

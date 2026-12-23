@@ -1625,7 +1625,7 @@ PERF_ROWS_JQ='def utc_seconds: sub("\\.[0-9]+Z$"; "Z") | fromdate;
   def perf_rows: inputs | objects | select(.ts | type == "string")
     | (try (.ts | utc_seconds) catch empty) as $time | . + {time: $time, day: (.ts[:10])};
   def tool_time: select(.ev == null and (.ms | type == "number") and .ms >= 0 and .ms < 1800000
-    and .agent == null and .bg != true);
+    and .agent == null and .bg != true and .shellMode != "background");
   def hours: (map(.ms) | add // 0) / 3600000;'
 
 upkeep_json() {

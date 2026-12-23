@@ -607,8 +607,8 @@ g_agent_hours_per_merge_7d() {
     ($ARGS.positional | map(split("/") | last)) as $repos
     | [perf_rows | select(.time < $now)] as $all
     | select(any($all[]; .time <= $since))
-    | [$all[] | select(.time >= $since)] | select(length > 0)
-    | [ .[] | tool_time | select(.project | IN($repos[])) ] | hours' "${GH_REPOS[@]}")" || return 1
+    | [$all[] | select(.time >= $since) | tool_time | select(.project | IN($repos[]))]
+    | select(length > 0) | hours' "${GH_REPOS[@]}")" || return 1
   awk -v h="$hours" -v m="$merges" 'BEGIN { printf "%.3f %.12f\n", h / m, h / m }'
 }
 

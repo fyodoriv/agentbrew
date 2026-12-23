@@ -8,7 +8,8 @@
 #   posthog-dashboard.sh apply      create or update the dashboard and every tile (idempotent, by tile name)
 #   posthog-dashboard.sh check [--run rNNN]   run every tile's query and print rows per tile;
 #                                   exit 4 on a failed or empty tile, a saved dashboard whose tiles
-#                                   differ from these definitions, or a run whose PostHog rows differ
+#                                   differ from these definitions, an unreadable agent-effort gauge,
+#                                   or a run whose PostHog rows differ
 #                                   from metrics.sh's local copy of that send (metrics-last-sent.jsonl)
 #                                   or that came from a dirty or unknown suite revision
 #
@@ -254,6 +255,10 @@ cmd_check() {
     ph_rows="$(jq -c '.results[]? | if (.[3] // "") != "" then [.[0], .[3]]
       elif ((.[2] | tostring) == "true" or (.[2] | tostring) == "1") then [.[0], (if .[1] == null then "null" else (.[1] | tostring | tonumber? // . | tostring) end)]
       else [.[0], "unreadable"] end' <<<"$resp" 2>/dev/null | sort)"
+    if grep -Fxq '["agent_hours_per_merge_7d","unreadable"]' <<<"$ph_rows"; then
+      echo "run $run: agent_hours_per_merge_7d is unreadable"
+      fail=$((fail + 1))
+    fi
     miss="$(comm -3 <(printf '%s\n' "$local_rows") <(printf '%s\n' "$ph_rows") | head -5 | tr -d '\t' | paste -sd ' ' -)"
     # Every row in PostHog must carry the sent revision, so a dirty or foreign run cannot pass.
     local ph_rev

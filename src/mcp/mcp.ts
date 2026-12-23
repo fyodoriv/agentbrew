@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { parse as parseToml, stringify as stringifyToml } from "@iarna/toml";
+import { parse as parseToml } from "@iarna/toml";
 import yaml from "js-yaml";
 import { sync as writeFileSync } from "write-file-atomic";
 import { ConfigError, errorMessage } from "../core/errors.js";
@@ -180,15 +180,6 @@ export function readToml(path: string): TomlConfig {
 export function readTomlStrict(path: string): TomlConfig {
   if (!existsSync(path)) return {};
   return parseToml(readFileSync(path, "utf-8")) as TomlConfig;
-}
-
-export function writeToml(path: string, config: TomlConfig): void {
-  try {
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, stringifyToml(config as Parameters<typeof stringifyToml>[0]), "utf-8");
-  } catch (error) {
-    throw new Error(`Failed to write MCP config to ${path}: ${errorMessage(error)}`);
-  }
 }
 
 /** Codex remote-server fields (`[mcp_servers.<name>]`), mapped back to the

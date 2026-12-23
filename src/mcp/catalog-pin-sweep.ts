@@ -9,7 +9,7 @@ import type { AgentConfig, McpServer } from "../types.js";
 import { expandHome } from "../utils.js";
 import { readGooseYaml, readMcpJsonStrict, reportMcpConfigReadFailure, writeGooseYaml, writeMcpJson } from "./mcp.js";
 
-import { editTomlServers } from "./toml-server-edits.js";
+import { pinTomlServerArgs, type TomlArgPin } from "./toml-server-edits.js";
 
 /** `pkg@1.2.3` or `@scope/pkg@1.2.3-rc.1`: an npm package pinned to an exact version. */
 const EXACT_VERSION_ARG = /^((?:@[a-z0-9][\w.-]*\/)?[a-z0-9][\w.-]*)@\d+\.\d+\.\d+(?:[-+][\w.-]+)?$/i;
@@ -54,6 +54,8 @@ interface CatalogPinSlice {
 interface CatalogCommandShape {
   command: string;
   args: string[];
+  tomlArgsKey: "args" | "command";
+  tomlArgsOffset: number;
   replaceArgs(args: string[]): void;
 }
 
@@ -122,30 +124,64 @@ function argNeedsPin(arg: string, pin: CatalogPin): boolean {
 }
 
 function getCommandShape(entry: Record<string, unknown>): CatalogCommandShape | undefined {
-  if (typeof entry.command === "string" && isStringArray(entry.args)) {
-    return { command: entry.command, args: entry.args, replaceArgs: (args) => (entry.args = args) };
-  }
-  if (typeof entry.cmd === "string" && isStringArray(entry.args)) {
-    return { command: entry.cmd, args: entry.args, replaceArgs: (args) => (entry.args = args) };
+  const launcher = typeof entry.command === "string" ? entry.command : entry.cmd;
+  if (typeof launcher === "string" && isStringArray(entry.args)) {
+    return {
+      command: launcher,
+      args: entry.args,
+      tomlArgsKey: "args",
+      tomlArgsOffset: 0,
+      replaceArgs: (args) => (entry.args = args),
+    };
   }
   const command = entry.command;
   if (isStringArray(command) && command.length > 0) {
     return {
       command: command[0],
       args: command.slice(1),
+      tomlArgsKey: "command",
+      tomlArgsOffset: 1,
       replaceArgs: (args) => (entry.command = [command[0], ...args]),
     };
   }
   return undefined;
 }
 
+const NPM_VALUE_OPTIONS = new Set([
+  "--cache",
+  "--globalconfig",
+  "--location",
+  "--loglevel",
+  "--prefix",
+  "--registry",
+  "--script-shell",
+  "--userconfig",
+  "--workspace",
+  "-w",
+]);
+
+function npmPositionalIndex(args: readonly string[], start: number): number {
+  for (let index = start; index < args.length; index++) {
+    const arg = args[index];
+    if (arg === "--") return index + 1;
+    if (!arg.startsWith("-")) return index;
+    const option = arg.split("=", 1)[0];
+    // With --package or --call, the first positional is not the package to pin.
+    if (["--package", "-p", "--call", "-c"].includes(option)) return -1;
+    if (arg === option && NPM_VALUE_OPTIONS.has(option)) index++;
+  }
+  return -1;
+}
+
 function findLaunchPin(shape: Pick<McpServer, "command" | "args">, pins: CatalogPin[]) {
-  // npm exec accepts the same package argument as npx, optionally after --.
-  const isLaunchArg = (arg: string) => arg !== "-y" && arg !== "--yes";
-  const firstArg = shape.args.findIndex(isLaunchArg);
-  const npmExec = shape.command === "npm" && shape.args[firstArg] === "exec";
-  const command = npmExec ? "npx" : shape.command;
-  const index = npmExec ? shape.args.findIndex((arg, i) => i > firstArg && arg !== "--" && isLaunchArg(arg)) : firstArg;
+  let command = shape.command;
+  let index = shape.args.findIndex((arg) => arg !== "-y" && arg !== "--yes");
+  if (command === "npm") {
+    const subcommand = npmPositionalIndex(shape.args, 0);
+    if (shape.args[subcommand] !== "exec") return undefined;
+    command = "npx";
+    index = npmPositionalIndex(shape.args, subcommand + 1);
+  }
   const from = shape.args[index];
   if (!from) return undefined;
   const pin = pins.find((candidate) => candidate.command === command && argNeedsPin(from, candidate));
@@ -300,17 +336,18 @@ export function sweepOneTomlConfigForCatalogPins(
     const before = readFileSync(path, "utf-8");
     const servers = parse(before)[mcpKey];
     if (!isRecord(servers)) return { fixedCount: 0, findings };
-    const changes = new Map<string, Record<string, unknown>>();
+    const changes = new Map<string, TomlArgPin>();
     for (const [name, entry] of Object.entries(servers)) {
       if (!isRecord(entry) || (serverNames && !serverNames.has(name))) continue;
-      const slice = pinSlice(name, entry, mcpKey, pins);
-      if (!slice) continue;
-      findings.push({ path: slice.basePath, from: slice.from, to: slice.pin.packageArg });
-      slice.apply();
-      changes.set(name, entry);
+      const shape = getCommandShape(entry);
+      const change = shape && findLaunchPin(shape, pins);
+      if (!shape || !change) continue;
+      const { index, from, pin } = change;
+      findings.push({ path: `${mcpKey}.${name}`, from, to: pin.packageArg });
+      changes.set(name, { field: shape.tomlArgsKey, index: index + shape.tomlArgsOffset, from, to: pin.packageArg });
     }
     if (dryRun || !changes.size) return { fixedCount: 0, findings };
-    writeFileSync(path, editTomlServers(before, mcpKey, changes), "utf-8");
+    writeFileSync(path, pinTomlServerArgs(before, mcpKey, changes), "utf-8");
     return { fixedCount: changes.size, findings };
   } catch (e) {
     logSkipped("mcp/catalog-pin-sweep/toml", e);

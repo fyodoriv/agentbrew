@@ -211,28 +211,27 @@ describe("sweepOneJsonConfigForCatalogPins", () => {
     expect(readFileSync(path, "utf-8")).toContain('"tasks-mcp@0.10.2"');
   });
 
-  it("pins codex toml tasks-mcp entries without rewriting other blocks", () => {
-    const path = writeText(
-      "config.toml",
-      [
-        "[mcpServers.tasks-mcp]",
-        'command = "npx"',
-        "args = [",
-        '    "-y",',
-        '    "tasks-mcp@latest",',
-        "]",
-        "",
-        "[mcpServers.unrelated]",
-        'command = "npx"',
-        'args = ["-y", "unrelated-example@latest"]',
-        "",
-      ].join("\n"),
-    );
+  it("pins just the package string in Codex TOML", () => {
+    const before = [
+      "# Keep the npx launch settings.",
+      '[mcpServers."tasks-mcp"] # Keep this heading.',
+      'command = "npx" # Keep this launcher.',
+      "args = [",
+      '    "-y",',
+      "    'tasks-mcp@latest', # Keep this argument comment.",
+      '    "--example",',
+      "]",
+      "",
+      "[mcpServers.unrelated]",
+      'command = "npx"',
+      'args = ["-y", "unrelated-example@latest"]',
+      "",
+    ].join("\r\n");
+    const path = writeText("config.toml", before);
     const result = sweepOneTomlConfigForCatalogPins(path, "mcpServers", false);
     const after = readFileSync(path, "utf-8");
     expect(result.fixedCount).toBe(1);
-    expect(after).toContain('"tasks-mcp@0.10.2"');
-    expect(after).toContain('"unrelated-example@latest"');
+    expect(after).toBe(before.replace("tasks-mcp@latest", "tasks-mcp@0.10.2"));
   });
 
   it("pins the npm exec browser launch without changing the launcher or its arguments", () => {
@@ -284,5 +283,32 @@ describe("sweepOneJsonConfigForCatalogPins", () => {
         "tasks-mcp": { command: "npm", args: ["--yes", "exec", "--", "tasks-mcp@0.10.2", "--example"] },
       },
     });
+  });
+
+  it.each([
+    { options: ["--loglevel=warn"] },
+    { options: ["--loglevel", "warn", "--yes"] },
+    { options: ["--prefix", "exec", "--loglevel=warn"] },
+  ])("pins npm exec after global options $options", ({ options }) => {
+    const before = [
+      "[mcp_servers.tasks-mcp]",
+      'command = "npm"',
+      `args = ${JSON.stringify([...options, "exec", "--", "tasks-mcp@latest", "tasks-mcp@latest"])}`,
+      "",
+    ].join("\n");
+    const path = writeText("options.toml", before);
+
+    expect(sweepOneTomlConfigForCatalogPins(path, "mcp_servers", false).fixedCount).toBe(1);
+    expect(readFileSync(path, "utf-8")).toBe(before.replace("tasks-mcp@latest", "tasks-mcp@0.10.2"));
+  });
+
+  it.each([
+    { args: ["--loglevel=warn", "run", "exec", "tasks-mcp@latest"] },
+    { args: ["exec", "--package=other-package", "--", "tasks-mcp@latest"] },
+  ])("leaves non-package positional arguments alone for npm $args", ({ args }) => {
+    const before = `[mcp_servers.tasks-mcp]\ncommand = "npm"\nargs = ${JSON.stringify(args)}\n`;
+    const path = writeText("options.toml", before);
+    expect(sweepOneTomlConfigForCatalogPins(path, "mcp_servers", false).findings).toEqual([]);
+    expect(readFileSync(path, "utf-8")).toBe(before);
   });
 });

@@ -58,3 +58,33 @@ jobs:
       - name: Run focused gauge fixtures with stubbed services
         run: |
           bats --filter 'gauge regression:|S07 npm gauge finds|plugin bundle trial: a failed marketplace' revamp/tests/acceptance-integrity.bats
+  stop-regressions:
+    if: inputs.suite == 'stop'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.ref }}
+      - name: Run Stop and goal fixtures
+        run: |
+          failed=0
+          for fixture in owner-review-pr-needs-ask goal-set-loads-run-goal goal-judge-claims verify-before-completion; do
+            bash "hooks/checks/$fixture.test.sh" || failed=1
+          done
+          exit "$failed"
+  install-regressions:
+    if: inputs.suite == 'install'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: .node-version
+      - run: npm ci
+      - run: node_modules/.bin/vitest run src/catalog/install.test.ts

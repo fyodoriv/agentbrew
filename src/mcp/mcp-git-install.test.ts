@@ -12,6 +12,7 @@ import {
   renameSync,
   rmSync,
   symlinkSync,
+  watch,
   writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -1121,6 +1122,34 @@ describe("isolated candidate boundary", { timeout: REAL_GIT_TIMEOUT_MS }, () => 
     }
   }
 
+  // Leave time within the suite's 120s limit to release and close both installers.
+  const overlapWatchdogMs = 45_000;
+
+  function waitForOverlap(path: string, run: ReturnType<typeof startNode>, allowExit = false): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const watcher = watch(dirname(path), check);
+      const timer = setTimeout(
+        () => finish(new Error(`fixture setup: no readiness signal at ${path}`)),
+        overlapWatchdogMs,
+      );
+      function finish(error?: unknown) {
+        clearTimeout(timer);
+        watcher.close();
+        if (error) reject(error);
+        else resolve();
+      }
+      function check() {
+        if (existsSync(path)) finish();
+      }
+      watcher.once("error", finish);
+      void run.closed.then(() => {
+        if (existsSync(path) || allowExit) finish();
+        else finish(new Error("fixture setup: child exited before ready"));
+      }, finish);
+      check();
+    });
+  }
+
   function startNode(code: string, args: string[], env: Record<string, string>) {
     const child = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "-e", code, ...args], {
       cwd: process.cwd(),
@@ -1134,13 +1163,13 @@ describe("isolated candidate boundary", { timeout: REAL_GIT_TIMEOUT_MS }, () => 
     return { child, closed };
   }
 
-  async function closedWithin(run: ReturnType<typeof startNode>): Promise<number | null> {
+  async function closedWithin(run: ReturnType<typeof startNode>, watchdogMs = 8_000): Promise<number | null> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       return await Promise.race([
         run.closed,
         new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new Error("fixture setup: child cleanup deadline")), 8_000);
+          timer = setTimeout(() => reject(new Error("fixture setup: child cleanup deadline")), watchdogMs);
         }),
       ]);
     } finally {
@@ -1491,10 +1520,23 @@ describe("isolated candidate boundary", { timeout: REAL_GIT_TIMEOUT_MS }, () => 
       const enteredB = join(home, "b.entered");
       const resultA = join(home, "a.result");
       const resultB = join(home, "b.result");
+      const waitForRelease = `
+        const release=process.env.BOUNDARY_RELEASE;
+        const watcher=fs.watch(require("path").dirname(release), check);
+        const watchdog=setTimeout(()=>process.exit(91), ${overlapWatchdogMs * 2});
+        function check() {
+          if (!fs.existsSync(release)) return;
+          watcher.close();
+          clearTimeout(watchdog);
+          ${outputScript}
+          fs.writeFileSync(process.env.BOUNDARY_DONE,"done");
+        }
+        check();
+      `;
       commitFixture(
         repo,
         "v2",
-        `const fs=require("fs");fs.writeFileSync(process.env.BOUNDARY_READY,process.cwd());${waitScript}${outputScript}fs.writeFileSync(process.env.BOUNDARY_DONE,"done");`,
+        `const fs=require("fs");fs.writeFileSync(process.env.BOUNDARY_READY,process.cwd());${waitForRelease}`,
       );
       const names = sameName ? ["overlap", "overlap"] : ["overlap-a", "overlap-b"];
       const envA = fixtureEnvironment(home, {
@@ -1515,17 +1557,13 @@ describe("isolated candidate boundary", { timeout: REAL_GIT_TIMEOUT_MS }, () => 
       let second: ReturnType<typeof startNode> | undefined;
       let codes: Array<number | null> = [];
       try {
-        await untilReady(readyA, first.child);
+        await waitForOverlap(readyA, first);
         second = startNode(installChild, [repo, names[1], "v2"], envB);
-        const end = Date.now() + 8_000;
-        while (!existsSync(readyB) && second.child.exitCode === null && second.child.signalCode === null) {
-          if (Date.now() > end) throw new Error("fixture setup: second installer readiness deadline");
-          await new Promise((done) => setTimeout(done, 10));
-        }
+        await waitForOverlap(readyB, second, true);
       } finally {
         writeFileSync(release, "release");
-        codes = [await closedWithin(first)];
-        if (second) codes.push(await closedWithin(second));
+        codes = [await closedWithin(first, overlapWatchdogMs)];
+        if (second) codes.push(await closedWithin(second, overlapWatchdogMs));
       }
       expect(codes.length, "both requested invocations have results").toBe(2);
       expect(

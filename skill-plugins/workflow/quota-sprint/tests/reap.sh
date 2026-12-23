@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+case ${1:-all} in all|selection|continuation) phase=${1:-all} ;; *) exit 64 ;; esac
 unset BASH_ENV ENV
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 here=$(cd "$(dirname "$0")/../scripts" && pwd)
@@ -97,6 +98,7 @@ reaped() {
   rm "$record/reaped"
 }
 build() { mkdir -p "$WT/node_modules/pkg" "$WT/sub/target"; echo x > "$WT/node_modules/pkg/index.js"; }
+if [[ $phase != continuation ]]; then
 build
 PR=MERGED AGENT=working; kept
 [[ -f $WT/node_modules/pkg/index.js ]]
@@ -131,6 +133,9 @@ kept
 echo instance-one > "$record/instance"
 reaped
 unset FILE_TASK
+echo 'PASS safe removal, build output trim of ended kept workers, active and open guards, dirty files, lockfile exception and repeat cleanup'
+fi
+if [[ $phase != selection ]]; then
 echo 1 > "$record/task"
 printf 'example/project\trepo-id\t1\nexample/project\trepo-id\t2\n' > "$SPRINT_DIR/queue"
 later_record="$SPRINT_DIR/workers/example@project-2"
@@ -165,4 +170,5 @@ REQUIRE_MASTER=1 reaped
 echo 'PASS master default and continuation after unknown state or failed removal'
 git -C "$WT" -c user.name=Fixture -c user.email=fixture@example.com -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -qm ahead --allow-empty
 kept
-echo 'PASS safe removal, build output trim of ended kept workers, active and open guards, ahead commits, dirty files, lockfile exception and repeat cleanup'
+echo 'PASS keeping ahead commits'
+fi

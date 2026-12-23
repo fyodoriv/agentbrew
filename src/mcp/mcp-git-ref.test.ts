@@ -200,25 +200,30 @@ describe("cloneOrUpdateRepo pins the exact ref (real git)", () => {
   });
 
   it("never acts on the repo that an exported GIT_DIR names", () => {
-    const victim = shadowRepo("victim");
-    git(victim.repo, "remote", "add", "origin", shadowRepo("victim-origin").repo);
-    git(victim.repo, "fetch", "--quiet", "origin");
-    const unpushed = commitFile(victim.repo, "unpushed");
-    const source = shadowRepo("gitdir-env");
+    const source = join(root, "gitdir-env");
+    git(root, "init", "--quiet", "--template=", "-b", "main", source);
+    const main = commitFile(source, "main");
+    git(source, "switch", "-q", "-c", "feature");
+    const feature = commitFile(source, "feature");
+    git(source, "switch", "-q", "main");
+    const victim = join(root, "victim");
+    git(root, "clone", "--quiet", "--template=", source, victim);
+    const unpushed = commitFile(victim, "unpushed");
     // git exports GIT_DIR to hooks; an agentbrew run from a hook inherits it.
-    process.env.GIT_DIR = join(victim.repo, ".git");
+    process.env.GIT_DIR = join(victim, ".git");
     let dir = "";
     try {
-      dir = cloneOrUpdateRepo(source.repo, "gitdir-env", "feature");
-      cloneOrUpdateRepo(source.repo, "gitdir-env", "main");
+      dir = cloneOrUpdateRepo(source, "gitdir-env", "feature");
+      expect(head(dir)).toBe(feature);
+      cloneOrUpdateRepo(source, "gitdir-env", "main");
       // No ref: `mcp update` runs fetch --tags and pull, which must stay in the cache too.
-      cloneOrUpdateRepo(source.repo, "gitdir-env");
+      cloneOrUpdateRepo(source, "gitdir-env");
     } finally {
       delete process.env.GIT_DIR;
     }
-    expect(head(dir)).toBe(git(source.repo, "rev-parse", "refs/heads/main"));
-    expect(git(victim.repo, "rev-parse", "refs/heads/main")).toBe(unpushed);
-    expect(git(victim.repo, "symbolic-ref", "HEAD")).toBe("refs/heads/main");
+    expect(head(dir)).toBe(main);
+    expect(git(victim, "rev-parse", "refs/heads/main")).toBe(unpushed);
+    expect(git(victim, "symbolic-ref", "HEAD")).toBe("refs/heads/main");
   });
 
   it("keeps git config set through the env, such as an insteadOf rewrite", () => {

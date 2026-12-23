@@ -4,6 +4,7 @@
 # **Hook**: judge-draft-as-user (also deployed as judge-draft-as-user-mcp)
 # **Event**: PreToolUse (Bash and selected MCP write tools)
 # **Verdict**: warn (warn-only first; never blocks a post)
+# **Source rule**: docs/shared-rules.md "Judge every draft sent as the user" and skill-plugins/workflow/review-pr/references/draft-judge.md (issue #1389)
 # **Bypass**: HOOK_BYPASS_JUDGE_DRAFT_AS_USER=1
 #
 # Checks a draft that will be posted as the user (a PR review, issue or PR
@@ -112,6 +113,8 @@ for i, word in enumerate(segment):
     elif word.startswith("-F") and len(word) > 2:
         body_file = word[2:]
 if body_file and body_file != "-" and not body_file.startswith("$"):
+    if not os.path.isabs(body_file) and len(segments) != 1:
+        sys.exit(0)
     path = body_file if os.path.isabs(body_file) else os.path.join(cwd, body_file)
     if os.path.isfile(path):
         with open(path, encoding="utf-8", errors="replace") as fh:
@@ -119,16 +122,20 @@ if body_file and body_file != "-" and not body_file.startswith("$"):
 if body and not body.startswith("$"):
     print(body[:32768], end="")
 ' "$CWD" <<<"$COMMAND" 2>/dev/null || true)"
-    elif [[ "$COMMAND" =~ (^|[\;\&\|[:space:]])(slack|chat|send-message)[[:space:]]+(send|post|reply) ]]; then
+    elif [[ "$COMMAND" =~ ^[[:space:]]*(slack|chat|send-message)[[:space:]]+(send|post|reply)([[:space:]]|$) ]]; then
       DRAFT="$(hook_python -c '
 import shlex
 import sys
 
 try:
-    words = shlex.split(sys.stdin.read())
+    lexer = shlex.shlex(sys.stdin.read(), posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    words = list(lexer)
 except ValueError:
     sys.exit(0)
-for i, word in enumerate(words):
+for i, word in enumerate(words[2:], start=2):
+    if word in (";", "&&", "||", "|", "&", "(", ")", ">", "<", ">>", "<<"):
+        break
     if word in ("--text", "--message", "-m") and i + 1 < len(words):
         print(words[i + 1][:32768], end="")
         break

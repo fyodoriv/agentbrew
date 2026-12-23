@@ -4,6 +4,7 @@
 # **Hook**: judge-plain-language-stop
 # **Event**: Stop
 # **Verdict**: warn (warn-only first; never blocks a Stop)
+# **Source rule**: docs/shared-rules.md "Communication" and "Fresh-reader review" (issue #1389)
 # **Bypass**: HOOK_BYPASS_JUDGE_PLAIN_LANGUAGE_STOP=1
 #
 # Runs the plain-language judge on the agent's last reply only after a cheap

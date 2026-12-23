@@ -97,8 +97,8 @@ local_judge_run() {
     return 0
   fi
 
-  row="$(hook_jq -nc --arg judge "$judge_id" --arg rubric "$rubric" --arg text "$text" \
-    '{judge:$judge, rubric:$rubric, text:$text}' 2>/dev/null \
+  row="$(printf '%s' "$text" | hook_jq -Rsc --arg judge "$judge_id" --arg rubric "$rubric" \
+    '{judge:$judge, rubric:$rubric, text:.}' 2>/dev/null \
     | /usr/bin/perl "$__LOCAL_JUDGE_LIB_DIR/local-judge.pl" 2>/dev/null || true)"
 
   if [ -n "$row" ]; then

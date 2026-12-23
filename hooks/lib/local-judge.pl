@@ -97,31 +97,49 @@ my $res = eval {
     my $http = HTTP::Tiny->new(
         timeout => $timeout_s,
         max_redirect => 0,
-        max_size => 65536,
+        max_size => 1048576,
         proxy => undef,
         http_proxy => undef,
         https_proxy => undef,
     );
-    # Always connect to 127.0.0.1 (never DNS or ::1) after the loopback check above.
-    my $reply = $http->post("http://127.0.0.1:$port/api/chat", {
-        headers => { 'Content-Type' => 'application/json' },
+    # Verify the model on the same server before sending any judged text.
+    my $base = "http://127.0.0.1:$port";
+    my $headers = { 'Content-Type' => 'application/json' };
+    my $show = $http->post("$base/api/show", {
+        headers => $headers,
+        content => encode_json({ model => $MODEL }),
+    });
+    die "model-check-failed\n" if !$show->{success};
+    my $metadata = eval { decode_json($show->{content}) };
+    die "model-check-failed\n" if $@ || ref($metadata) ne 'HASH';
+    for my $field (qw(remote_host remote_model)) {
+        die "remote-model\n" if length($metadata->{$field} // '');
+    }
+    die "model-check-failed\n"
+        if ref($metadata->{model_info}) ne 'HASH' || !keys(%{$metadata->{model_info}});
+
+    $http->max_size(65536);
+    my $reply = $http->post("$base/api/chat", {
+        headers => $headers,
         content => $body,
     });
-    if (!$reply->{success}) {
-        die "http-$reply->{status}\n";
-    }
+    die "request-failed\n" if !$reply->{success};
     $reply->{content};
 };
+my $request_error = $@;
 alarm 0;
 fail_open("timeout-${timeout_ms}ms") if $timed_out;
-fail_open('request-failed') if !defined $res;
+if (!defined $res) {
+    my ($reason) = $request_error =~ /\A(model-check-failed|remote-model)\n\z/;
+    fail_open($reason // 'request-failed');
+}
 
 my $outer = eval { decode_json($res) };
 fail_open('bad-envelope') if $@ || ref($outer) ne 'HASH' || ref($outer->{message}) ne 'HASH';
 my $content = $outer->{message}{content} // '';
 fail_open('empty-response') if ref($content) || !length($content);
 
-my $parsed = eval { decode_json($content) };
+my $parsed = eval { JSON::PP->new->decode($content) };
 if (!$@ && ref($parsed) eq 'HASH' &&
     defined($parsed->{verdict}) && $parsed->{verdict} =~ /\A(?:ALLOW|BLOCK)\z/ &&
     defined($parsed->{reason}) && !ref($parsed->{reason})) {

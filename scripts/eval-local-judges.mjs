@@ -20,6 +20,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 
 const MIN_ACCURACY = 0.9;
 const MAX_FALSE_ALARM_RATE = 0.1;
@@ -115,21 +116,20 @@ async function runHook(judge, example, index, env) {
     child.on("close", (status) => resolveRun({ output, status }));
     child.stdin.end(JSON.stringify(payload));
   });
-  let decision = "error";
-  let reason = "";
-  let latencyMs = 0;
+  let row;
   try {
-    const row = JSON.parse(readFileSync(log, "utf8").trim().split("\n").at(-1));
-    decision = row.decision;
-    reason = row.reason ?? "";
-    latencyMs = typeof row.latencyMs === "number" ? row.latencyMs : 0;
-  } catch {
-    // Missing decision row stays "error".
+    row = JSON.parse(readFileSync(log, "utf8").trim().split("\n").at(-1));
+  } catch (error) {
+    throw new Error(`${judge.id}/${example.id}: missing or invalid decision row`, { cause: error });
+  }
+  if (!["allow", "warn", "bypass"].includes(row?.decision)) {
+    throw new Error(`${judge.id}/${example.id}: invalid hook decision`);
   }
   const warned = run.output.includes(`[hook ${judge.hookId} WARN]`);
-  const failOpen = reason === "fail-open";
-  const got = decision === "error" || failOpen ? "FAIL-OPEN" : warned ? "BLOCK" : "ALLOW";
-  return { id: example.id, expect: example.expect, got, exitCode: run.status, latencyMs, reason };
+  const failOpen = row.decision === "allow" && row.reason === "fail-open" && !warned;
+  const got = failOpen ? "FAIL-OPEN" : warned ? "BLOCK" : "ALLOW";
+  const latencyMs = typeof row.latencyMs === "number" ? row.latencyMs : 0;
+  return { id: example.id, expect: example.expect, got, exitCode: run.status, latencyMs };
 }
 
 async function startRecordedStub(cases) {
@@ -141,6 +141,12 @@ async function startRecordedStub(cases) {
     }
   }
   const server = createServer((req, res) => {
+    if (req.url === "/api/show") {
+      req.resume();
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ model_info: { "general.architecture": "fixture" } }));
+      return;
+    }
     let body = "";
     req.on("data", (chunk) => {
       body += chunk;
@@ -307,7 +313,7 @@ async function evaluate({ live = false, model, json = false } = {}) {
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const args = process.argv.slice(2);
   const modelIndex = args.indexOf("--model");
   const model = modelIndex >= 0 ? args[modelIndex + 1] : undefined;

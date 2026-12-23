@@ -1,7 +1,7 @@
 #!/usr/bin/perl
 # Synthetic loopback Ollama stub for hook fixtures (#1389).
 # Usage: judge-ollama-stub.pl <port-file> <count-file> <allow|block|slow> [reason]
-# Serves POST /api/chat until killed. Writes its ephemeral port once, appends
+# Serves POST /api/show and /api/chat until killed. Writes its ephemeral port once, appends
 # one line per /api/chat call to <count-file>, and returns a recorded verdict.
 use strict;
 use warnings;
@@ -35,6 +35,12 @@ while (my $conn = $srv->accept()) {
         my $n = sysread($conn, my $chunk, $len - length($body));
         last unless $n;
         $body .= $chunk;
+    }
+    if ($headers =~ m{^POST /api/show\s}) {
+        my $metadata = '{"model_info":{"general.architecture":"fixture"}}';
+        print $conn "HTTP/1.1 200 OK\r\nContent-Length: " . length($metadata) . "\r\nConnection: close\r\n\r\n$metadata";
+        close $conn;
+        next;
     }
     if ($headers =~ m{^POST /api/chat\s}) {
         open my $cf, '>>', $count_file or die $!;

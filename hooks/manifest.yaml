@@ -877,7 +877,7 @@ hooks:
     tier: local-judge
     verdict: warn
     bypassEnvVar: HOOK_BYPASS_JUDGE_DRAFT_AS_USER
-    sourceRule: 'docs/shared-rules.md "Judge every draft sent as the user" and review-pr/references/draft-judge.md (issue #1389)'
+    sourceRule: 'docs/shared-rules.md "Judge every draft sent as the user" and skill-plugins/workflow/review-pr/references/draft-judge.md (issue #1389)'
     agents: ["claude-code"]
     defaultEnabled: false  # opt in via the overlay `enabled:` after `ollama pull qwen3:4b`
 
@@ -889,6 +889,6 @@ hooks:
     tier: local-judge
     verdict: warn
     bypassEnvVar: HOOK_BYPASS_JUDGE_DRAFT_AS_USER
-    sourceRule: 'docs/shared-rules.md "Judge every draft sent as the user" and review-pr/references/draft-judge.md (issue #1389)'
+    sourceRule: 'docs/shared-rules.md "Judge every draft sent as the user" and skill-plugins/workflow/review-pr/references/draft-judge.md (issue #1389)'
     agents: ["claude-code"]
     defaultEnabled: false  # opt in via the overlay `enabled:` after `ollama pull qwen3:4b`

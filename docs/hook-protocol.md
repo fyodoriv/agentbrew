@@ -129,7 +129,9 @@ Claude Code can use Ollama to check long Stop replies, questions from
 `AskUserQuestion`, and drafts sent as the user. Short replies skip the
 model. Edit calls and ordinary Bash commands skip it too. Draft checks cover
 literal `gh pr comment`, `gh issue comment`, and `gh pr review` bodies, chat
-send commands, and supported MCP message fields.
+send commands, and supported MCP message fields. If a compound Bash command
+uses a relative body file, the hook skips it because the posting command can
+run in a different directory.
 
 Enable the hooks in `~/.config/agentbrew/hooks-overlay/manifest.yaml`. Add these
 IDs to the existing `enabled:` list:
@@ -149,9 +151,11 @@ different loopback port and `AGENTBREW_JUDGE_MODEL` to select a local model.
 See [Ollama structured outputs](https://docs.ollama.com/capabilities/structured-outputs)
 and the [Claude Code hook reference](https://code.claude.com/docs/en/hooks).
 
-The hooks warn and preserve exit status 0. PreToolUse warnings add context
-to Claude. Stop warnings go to stderr. If the server fails, returns invalid
-JSON, or takes 3 seconds, the hook lets the action continue. The
+Before sending judged text, the runner checks model metadata through Ollama's
+`/api/show` endpoint. It skips remote models and models it cannot verify.
+PreToolUse warnings add context to Claude. Stop warnings go to stderr.
+The hooks preserve exit status 0. The model check and verdict share a
+3-second deadline. If either request fails, the hook lets the action continue. The
 `judge-perf/YYYY-MM.jsonl` log under `${XDG_STATE_HOME:-$HOME/.local/state}/agentbrew`
 records the model, outcome and latency in milliseconds. Set
 `AGENTBREW_JUDGE_PERF_LOG=0` to turn it off.

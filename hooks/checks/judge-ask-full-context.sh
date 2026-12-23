@@ -4,6 +4,7 @@
 # **Hook**: judge-ask-full-context
 # **Event**: PreToolUse (matcher: AskUserQuestion)
 # **Verdict**: warn (warn-only first; never blocks a question)
+# **Source rule**: docs/shared-rules.md "Asks carry full context" (issue #1389, builds on #1249)
 # **Bypass**: HOOK_BYPASS_JUDGE_ASK_FULL_CONTEXT=1
 #
 # Checks each AskUserQuestion call against the "Asks carry full context" rule

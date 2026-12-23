@@ -13,7 +13,7 @@ import type { SecretFinding } from "../core/secret-detector.js";
 import { detectSecretsInServers } from "../core/secret-detector.js";
 import type { Manifest } from "../manifest.js";
 import { loadManifest, saveManifest } from "../manifest.js";
-import { getAdapter, OpenCodeAdapter, orcaCodexMcpAdapter } from "../mcp/adapters.js";
+import { getAdapter, OpenCodeAdapter, orcaCodexMcpAdapter, planCodexRemoteUpdate } from "../mcp/adapters.js";
 import { type CatalogPinSweepOptions, pinCatalogLaunches, sweepCatalogPins } from "../mcp/catalog-pin-sweep.js";
 import {
   type EndpointRepairFileResult,
@@ -253,6 +253,7 @@ interface McpDiffAction {
   type: "add" | "update" | "prune";
   serverName: string;
   entry?: Record<string, unknown>;
+  replace?: boolean;
 }
 
 /**
@@ -306,6 +307,29 @@ function collectPruneActions(
   return actions;
 }
 
+type PlanCodexRemote = (
+  name: string,
+  existing: Record<string, unknown> | undefined,
+  desired: Record<string, unknown>,
+) => Record<string, unknown> | undefined;
+
+function planMcpEntryAction(
+  serverName: string,
+  existing: Record<string, unknown> | undefined,
+  entry: Record<string, unknown>,
+  adapter: Pick<McpFormatAdapter, "entriesMatch">,
+  planCodexRemote?: PlanCodexRemote,
+): McpDiffAction | undefined {
+  const type = existing ? "update" : "add";
+  if (planCodexRemote && typeof entry.url === "string") {
+    const updated = planCodexRemote(serverName, existing, entry);
+    if (updated) return { type, serverName, entry: updated, replace: true };
+  } else if (!existing || !adapter.entriesMatch(existing, entry)) {
+    return { type, serverName, entry };
+  }
+  return undefined;
+}
+
 /** Carve-out: shared (every carve-out runs through this diff via its adapter).
  *  Compute add/update/prune diff using adapter methods for format-specific comparison. */
 export function computeDiffWithAdapter(
@@ -318,6 +342,7 @@ export function computeDiffWithAdapter(
     forcePruneNames?: Set<string>;
     managedNames?: Set<string>;
     canPrune?: McpFormatAdapter["isPrunable"];
+    planCodexRemote?: PlanCodexRemote;
   },
 ): McpAgentDiff {
   const prune = options?.prune ?? false;
@@ -328,21 +353,19 @@ export function computeDiffWithAdapter(
 
   for (const server of desiredServers) {
     const existing = existingEntries[server.name];
-    // A disabled legacy wrapper is an owner opt-out from native migration.
+    const wrapper = existingEntries[`${MCPM_PREFIX}${server.name}`];
+    // A disabled or tool-restricted wrapper is an owner opt-out from native migration.
     if (
       !existing &&
       agentName === "codex" &&
-      existingEntries[`${MCPM_PREFIX}${server.name}`]?.enabled === false &&
+      (wrapper?.enabled === false || Array.isArray(wrapper?.enabled_tools)) &&
       isManagedMemoryServer(server)
     ) {
       continue;
     }
     const entry = adapter.toEntry(server, agentName);
-    if (!existing) {
-      actions.push({ type: "add", serverName: server.name, entry });
-    } else if (!adapter.entriesMatch(existing, entry)) {
-      actions.push({ type: "update", serverName: server.name, entry });
-    }
+    const action = planMcpEntryAction(server.name, existing, entry, adapter, options?.planCodexRemote);
+    if (action) actions.push(action);
   }
 
   // Force-prune names only when --prune is set.
@@ -372,6 +395,8 @@ function applyDiffToEntries(
   for (const action of actions) {
     if (action.type === "prune") {
       delete entries[action.serverName];
+    } else if (action.replace && action.entry) {
+      entries[action.serverName] = action.entry;
     } else {
       adapter.applyUpdate(entries, action.serverName, action.entry ?? {});
     }
@@ -403,6 +428,41 @@ function validateReadback(
   return undefined;
 }
 
+function prepareCodexHeaderPlan(
+  agentName: string,
+  path: string,
+  options?: { manifest?: Manifest; warn?: Logger["warn"]; dryRun?: boolean },
+) {
+  const manifest = options?.manifest;
+  if (agentName !== "codex" || !manifest) return undefined;
+  const previousHeaders = manifest.codexMcpHeaders?.[path];
+  const nextHeaders = new Map(Object.entries(previousHeaders ?? {}));
+  const plan: PlanCodexRemote = (name, existing, desired) => {
+    const { updated, receipt, uncertain } = planCodexRemoteUpdate(existing, desired, previousHeaders?.[name]);
+    if (Object.keys(receipt).length > 0) nextHeaders.set(name, receipt);
+    else nextHeaders.delete(name);
+    if (!options.dryRun && uncertain.size > 0) {
+      options.warn?.(`Codex MCP "${name}" kept headers with unknown ownership in ${[...uncertain].join(", ")}.`);
+    }
+    return updated;
+  };
+  return {
+    plan,
+    commit(actions: readonly McpDiffAction[]) {
+      if (options.dryRun) return;
+      for (const { serverName, entry } of actions) {
+        if (typeof entry?.url !== "string") nextHeaders.delete(serverName);
+      }
+      if (nextHeaders.size > 0) {
+        manifest.codexMcpHeaders ??= {};
+        manifest.codexMcpHeaders[path] = Object.fromEntries(nextHeaders);
+      } else if (previousHeaders) {
+        delete manifest.codexMcpHeaders?.[path];
+      }
+    },
+  };
+}
+
 /** Carve-out: shared (every carve-out's per-agent native write goes through this). */
 export function syncWithAdapter(
   adapter: McpFormatAdapter,
@@ -416,6 +476,8 @@ export function syncWithAdapter(
     forcePruneNames?: Set<string>;
     managedNames?: Set<string>;
     canPrune?: McpFormatAdapter["isPrunable"];
+    manifest?: Manifest;
+    warn?: Logger["warn"];
   },
 ): { added: number; updated: number; pruned: number; error?: string; unparsable?: ConfigError } {
   const dryRun = options?.dryRun ?? false;
@@ -429,6 +491,7 @@ export function syncWithAdapter(
     return { added: 0, updated: 0, pruned: 0, error: `read failed: ${errorMessage(err)}` };
   }
 
+  const codexHeaders = prepareCodexHeaderPlan(agentName, expanded, options);
   let diff: McpAgentDiff;
   try {
     diff = computeDiffWithAdapter(agentName, servers, entries, adapter, {
@@ -436,6 +499,7 @@ export function syncWithAdapter(
       forcePruneNames: options?.forcePruneNames,
       managedNames: options?.managedNames,
       canPrune: options?.canPrune,
+      planCodexRemote: codexHeaders?.plan,
     });
   } catch (err) {
     return { added: 0, updated: 0, pruned: 0, error: errorMessage(err) };
@@ -464,6 +528,7 @@ export function syncWithAdapter(
     }
   }
 
+  codexHeaders?.commit(diff.actions);
   return { added: diff.added, updated: diff.updated, pruned: diff.pruned };
 }
 
@@ -930,9 +995,16 @@ function fanOutMcpWrites(
   targetAgents: AgentConfig[],
   servers: McpServer[],
   orca: ReturnType<typeof planOrcaMcpSync>,
-  options: { dryRun: boolean; prune: boolean; managedNames: Set<string>; mcpmAvailable: boolean },
+  options: {
+    dryRun: boolean;
+    prune: boolean;
+    managedNames: Set<string>;
+    mcpmAvailable: boolean;
+    manifest: Manifest;
+    warn: Logger["warn"];
+  },
 ): ReturnType<typeof syncSingleAgent>[] {
-  const { dryRun, prune, managedNames, mcpmAvailable } = options;
+  const { dryRun, prune, managedNames, mcpmAvailable, manifest, warn } = options;
   const nativeOnly = servers.filter(requiresNativeHttpTransport);
   const stdioServers = servers.filter((server) => !requiresNativeHttpTransport(server));
   const memory = servers.find(isManagedMemoryServer);
@@ -948,6 +1020,8 @@ function fanOutMcpWrites(
         dryRun,
         prune,
         managedNames,
+        manifest,
+        warn,
       }),
     ),
     ...orca.targets.map(({ configPath, label }) => ({
@@ -956,6 +1030,8 @@ function fanOutMcpWrites(
         dryRun,
         prune,
         managedNames: orca.managedNames,
+        manifest,
+        warn,
         canPrune: (name, entry) => {
           const skipped = orca.skippedServers.get(name);
           return (
@@ -975,6 +1051,8 @@ function fanOutMcpWrites(
             dryRun,
             prune,
             managedNames: new Set([MEMORY_MANAGED_SERVER_NAME, wrapper]),
+            manifest,
+            warn,
             canPrune: (name, entry) =>
               name === MEMORY_MANAGED_SERVER_NAME
                 ? entry.url === MEMORY_MCP_URL
@@ -984,7 +1062,9 @@ function fanOutMcpWrites(
           }),
         ];
       }
-      return nativeOnly.length > 0 ? [syncSingleAgent(agent, nativeOnly, { dryRun, prune: false, managedNames })] : [];
+      return nativeOnly.length > 0
+        ? [syncSingleAgent(agent, nativeOnly, { dryRun, prune: false, managedNames, manifest, warn })]
+        : [];
     }),
   ];
 }
@@ -1065,7 +1145,14 @@ export async function syncMcpServers(options?: SyncOptions, ctx?: Partial<Contex
   if (mcpmAvailable) bridgeStateMcpToMcpm(viaMcpm, state.agents, log, { dryRun, quiet, prune }, manifest);
 
   const agentResults = await Promise.all(
-    fanOutMcpWrites(state.agents, detectedAgents, servers, orca, { dryRun, prune, managedNames, mcpmAvailable }),
+    fanOutMcpWrites(state.agents, detectedAgents, servers, orca, {
+      dryRun,
+      prune,
+      managedNames,
+      mcpmAvailable,
+      manifest,
+      warn: log.warn,
+    }),
   );
   warnUnconfiguredAgents(state.agents, log, { quiet, dryRun });
   warnOpenCodeDroppedEnv(detectedAgents, servers, log, quiet);

@@ -1,6 +1,8 @@
 // Pattern: Adapter (Gamma et al. 1994, Design Patterns). See VISION.md "Pattern conformance index".
 import { existsSync, lstatSync, readFileSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import { sync as writeFileSync } from "write-file-atomic";
+import { contentHash } from "../manifest.js";
 import { isManagedMemoryServer } from "../memory/enable.js";
 import type { AgentConfig, McpFormatAdapter, McpServer, McpServerEntry } from "../types.js";
 import { expandHome } from "../utils.js";
@@ -311,7 +313,8 @@ class YamlAdapter extends JsonAdapter {
   }
 }
 
-const CODEX_REMOTE_FIELDS = ["http_headers", "env_http_headers", "bearer_token_env_var"] as const;
+const CODEX_HEADER_FIELDS = ["http_headers", "env_http_headers"] as const;
+const CODEX_REMOTE_FIELDS = [...CODEX_HEADER_FIELDS, "bearer_token_env_var"] as const;
 const CODEX_REMOTE_DEFAULTS = ["startup_timeout_sec", "tool_timeout_sec", "required"] as const;
 
 function missingCodexRemoteDefaults(existing: JsonEntry, desired: JsonEntry) {
@@ -328,13 +331,69 @@ const BEARER_ENV_VALUE = /^Bearer \$\{([A-Z_][A-Z0-9_]*)(?::-[^}]*)?\}$/;
 
 function codexAuthorizationChanged(existing: JsonEntry, desired: JsonEntry): boolean {
   if (existing.bearer_token_env_var !== desired.bearer_token_env_var) return true;
-  return (["http_headers", "env_http_headers"] as const).some((field) => {
+  return CODEX_HEADER_FIELDS.some((field) => {
     const before = asRecord(existing[field]);
     const after = asRecord(desired[field]);
     return [...Object.keys(before), ...Object.keys(after)].some(
       (name) => name.toLowerCase() === "authorization" && before[name] !== after[name],
     );
   });
+}
+
+function codexRemoteFieldsMatch(existing: JsonEntry, desired: JsonEntry): boolean {
+  return (
+    existing.url === desired.url &&
+    existing.command === undefined &&
+    missingCodexRemoteDefaults(existing, desired).length === 0 &&
+    CODEX_HEADER_FIELDS.every((field) => desiredKeysMatch(existing[field], desired[field]))
+  );
+}
+
+function codexManagesAuthorization(entry: JsonEntry): boolean {
+  return (
+    Object.hasOwn(entry, "bearer_token_env_var") ||
+    CODEX_HEADER_FIELDS.some((field) =>
+      Object.keys(asRecord(entry[field])).some((name) => name.toLowerCase() === "authorization"),
+    )
+  );
+}
+
+function codexManagedHeaderNames(desired: JsonEntry): Set<string> {
+  const managedHeaders = new Set(
+    CODEX_HEADER_FIELDS.flatMap((field) => Object.keys(asRecord(desired[field])).map((name) => name.toLowerCase())),
+  );
+  if (Object.hasOwn(desired, "bearer_token_env_var")) managedHeaders.add("authorization");
+  return managedHeaders;
+}
+
+function mergeCodexRemoteHeaders(
+  existing: JsonEntry,
+  desired: JsonEntry,
+  managedHeaders = codexManagedHeaderNames(desired),
+): JsonEntry {
+  const entry = { ...desired };
+  for (const field of CODEX_HEADER_FIELDS) {
+    const ownerHeaders = Object.entries(asRecord(existing[field])).filter(
+      ([name]) => !managedHeaders.has(name.toLowerCase()),
+    );
+    if (ownerHeaders.length > 0) entry[field] = { ...Object.fromEntries(ownerHeaders), ...asRecord(desired[field]) };
+  }
+  if (!managedHeaders.has("authorization") && Object.hasOwn(existing, "bearer_token_env_var")) {
+    entry.bearer_token_env_var = existing.bearer_token_env_var;
+  }
+  return entry;
+}
+
+function preserveCodexRemoteHeaders(existing: JsonEntry, desired: JsonEntry): JsonEntry {
+  // Headers may contain credentials. Keep them on the same endpoint during another update.
+  if (
+    typeof desired.url !== "string" ||
+    existing.url !== desired.url ||
+    (codexRemoteFieldsMatch(existing, desired) && !codexManagesAuthorization(desired))
+  ) {
+    return desired;
+  }
+  return mergeCodexRemoteHeaders(existing, desired);
 }
 
 function assertCodexHelperUpdateAllowed(existing: JsonEntry, desired: JsonEntry): void {
@@ -344,6 +403,95 @@ function assertCodexHelperUpdateAllowed(existing: JsonEntry, desired: JsonEntry)
   ) {
     throw new Error("Codex MCP update refused to preserve native HTTP headers helper configuration.");
   }
+}
+
+function applyCodexEntryUpdate(entries: Record<string, JsonEntry>, serverName: string, entry: JsonEntry): void {
+  const existing = entries[serverName];
+  if (existing) {
+    const missing = missingCodexRemoteDefaults(existing, entry);
+    entry = { ...entry };
+    for (const key of CODEX_REMOTE_DEFAULTS) {
+      if (!missing.includes(key)) delete entry[key];
+    }
+  }
+  applyEntryUpdate(entries, serverName, entry);
+  const updated = entries[serverName];
+  for (const key of CODEX_REMOTE_FIELDS) {
+    if (!(key in entry)) delete updated[key];
+  }
+}
+
+function codexTrackedHeaderFields(entry: JsonEntry) {
+  const fields = CODEX_HEADER_FIELDS.flatMap((field) =>
+    Object.entries(asRecord(entry[field])).map(([name, value]) => ({
+      field,
+      name,
+      fingerprint: contentHash(JSON.stringify([entry.url, value])),
+    })),
+  );
+  const bearer = "bearer_token_env_var" as const;
+  return [
+    ...fields,
+    ...(Object.hasOwn(entry, bearer)
+      ? [{ field: bearer, name: "", fingerprint: contentHash(JSON.stringify([entry.url, entry[bearer]])) }]
+      : []),
+  ];
+}
+
+function codexHeaderKey(field: string, name: string): string {
+  return name ? `${field}.${name}` : field;
+}
+
+function retireCodexHeaders(
+  entry: JsonEntry,
+  current: ReturnType<typeof codexTrackedHeaderFields>,
+  previous: Record<string, string> | undefined,
+  managedHeaders: ReadonlySet<string>,
+): Set<string> {
+  const uncertain = new Set<string>();
+  for (const { field, name, fingerprint } of current) {
+    if (managedHeaders.has(name.toLowerCase() || "authorization")) continue;
+    const key = codexHeaderKey(field, name);
+    if (previous?.[key] !== fingerprint) {
+      uncertain.add(key);
+    } else if (field === "bearer_token_env_var") {
+      delete entry[field];
+    } else {
+      const headers = asRecord(entry[field]);
+      delete headers[name];
+      if (Object.keys(headers).length === 0) delete entry[field];
+    }
+  }
+  return uncertain;
+}
+
+/** Plan the Codex write and the ownership evidence to retain after it succeeds. */
+export function planCodexRemoteUpdate(
+  existing: JsonEntry | undefined,
+  desired: JsonEntry,
+  previous: Record<string, string> | undefined,
+) {
+  const current = existing?.url === desired.url ? existing : undefined;
+  const managedHeaders = codexManagedHeaderNames(desired);
+  const entry = current ? mergeCodexRemoteHeaders(current, desired, managedHeaders) : { ...desired };
+  const currentHeaders = codexTrackedHeaderFields(current ?? {});
+  const uncertain = retireCodexHeaders(entry, currentHeaders, previous, managedHeaders);
+  const before = new Map(
+    currentHeaders.map(({ field, name, fingerprint }) => [codexHeaderKey(field, name), fingerprint]),
+  );
+  const receipt = Object.fromEntries(
+    codexTrackedHeaderFields(desired).flatMap(({ field, name, fingerprint }) => {
+      const key = codexHeaderKey(field, name);
+      // An existing setting that already matched may have been written by the owner.
+      return before.get(key) !== fingerprint || previous?.[key] === fingerprint ? [[key, fingerprint]] : [];
+    }),
+  );
+  const entries: Record<string, JsonEntry> = existing ? { remote: { ...existing } } : {};
+  applyCodexEntryUpdate(entries, "remote", entry);
+  const updated = entries.remote;
+  const changed = !isDeepStrictEqual(existing, updated);
+  if (changed && existing) assertCodexHelperUpdateAllowed(existing, updated);
+  return { updated: changed ? updated : undefined, receipt, uncertain };
 }
 
 /** Codex rejects `env`, `args`, and `bearer_token` next to `url`, and never
@@ -401,14 +549,11 @@ class TomlAdapter extends JsonAdapter {
   override entriesMatch(existing: Record<string, unknown>, desired: Record<string, unknown>): boolean {
     const matches =
       "url" in desired
-        ? existing.url === desired.url &&
-          missingCodexRemoteDefaults(existing, desired).length === 0 &&
-          existing.command === undefined &&
-          existing.bearer_token_env_var === desired.bearer_token_env_var &&
-          desiredKeysMatch(existing.http_headers, desired.http_headers) &&
-          desiredKeysMatch(existing.env_http_headers, desired.env_http_headers)
+        ? codexRemoteFieldsMatch(existing, desired) &&
+          (existing.bearer_token_env_var === desired.bearer_token_env_var ||
+            (!Object.hasOwn(existing, "http_headers_helper") && !codexManagesAuthorization(desired)))
         : super.entriesMatch(existing, desired);
-    if (!matches) assertCodexHelperUpdateAllowed(existing, desired);
+    if (!matches) assertCodexHelperUpdateAllowed(existing, preserveCodexRemoteHeaders(existing, desired));
     return matches;
   }
 
@@ -419,18 +564,10 @@ class TomlAdapter extends JsonAdapter {
   ): void {
     const existing = entries[serverName];
     if (existing) {
+      entry = preserveCodexRemoteHeaders(existing, entry);
       assertCodexHelperUpdateAllowed(existing, entry);
-      const missing = missingCodexRemoteDefaults(existing, entry);
-      entry = { ...entry };
-      for (const key of CODEX_REMOTE_DEFAULTS) {
-        if (!missing.includes(key)) delete entry[key];
-      }
     }
-    super.applyUpdate(entries, serverName, entry);
-    const updated = entries[serverName];
-    for (const key of CODEX_REMOTE_FIELDS) {
-      if (!(key in entry) && key in updated) delete updated[key];
-    }
+    applyCodexEntryUpdate(entries, serverName, entry);
   }
 
   override discoverServers(configPath: string, mcpKey: string): McpServer[] {

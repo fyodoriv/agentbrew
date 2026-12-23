@@ -826,6 +826,42 @@ describe("TomlAdapter (codex)", () => {
     expect(codex.entriesMatch({ ...desired, bearer_token_env_var: "OTHER" }, desired)).toBe(false);
   });
 
+  it("keeps hand-set remote credentials and headers during a same-endpoint update", () => {
+    codex.writeEntries(
+      configPath,
+      {
+        remote: {
+          url: "https://example.com/mcp",
+          bearer_token_env_var: "OWNER_TOKEN",
+          env_http_headers: { "X-Team": "OWNER_TEAM" },
+          http_headers: { "X-Owner": "fixture", "X-Client": "old" },
+        },
+      },
+      "mcp_servers",
+    );
+    const desired = remote({ "X-Client": "new" });
+    const sync = () => syncWithAdapter(codex, configPath, [desired], "codex", { mcpKey: "mcp_servers" });
+    expect(sync()).toEqual({ added: 0, updated: 1, pruned: 0 });
+    expect(codex.readEntries(configPath, "mcp_servers").remote).toEqual({
+      url: "https://example.com/mcp",
+      bearer_token_env_var: "OWNER_TOKEN",
+      env_http_headers: { "X-Team": "OWNER_TEAM" },
+      http_headers: { "X-Owner": "fixture", "X-Client": "new" },
+    });
+    expect(sync()).toEqual({ added: 0, updated: 0, pruned: 0 });
+
+    const changed = { ...desired, url: "https://other.example.com/mcp" };
+    expect(syncWithAdapter(codex, configPath, [changed], "codex", { mcpKey: "mcp_servers" })).toEqual({
+      added: 0,
+      updated: 1,
+      pruned: 0,
+    });
+    expect(codex.readEntries(configPath, "mcp_servers").remote).toEqual({
+      url: changed.url,
+      http_headers: { "X-Client": "new" },
+    });
+  });
+
   it("drops Codex header fields the desired entry no longer declares", () => {
     const entries: Record<string, Record<string, unknown>> = {
       remote: { url: "https://example.com/mcp", bearer_token_env_var: "OLD", startup_timeout_sec: 20 },

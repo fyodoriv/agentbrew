@@ -1,6 +1,11 @@
 name: CI
 on:
   workflow_dispatch:
+    inputs:
+      ref:
+        description: Exact source commit to check
+        required: true
+        type: string
 permissions:
   contents: read
 jobs:
@@ -11,13 +16,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          ref: ${{ inputs.ref }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version-file: .node-version
       - run: npm ci
-      - name: Check hook sync lint, types and focused tests
+      - name: Show lint diagnostics for changed files
         run: |
-          files=(src/hooks/deploy.ts src/hooks/deploy.test.ts src/sync/hooks-sync.ts src/sync/hooks-sync.test.ts src/sync/orca-hooks.test.ts)
+          files=(src/core/transforms.ts src/core/transforms.test.ts src/sync/local-skill-links.ts src/sync/name-clashes.ts src/sync/skill-directories.test.ts src/sync/skills-sync.ts src/sync/skills-sync.test.ts)
           node_modules/.bin/biome check --max-diagnostics=100 "${files[@]}"
+      - name: Check types and sync regressions
+        if: success() || failure()
+        run: |
           node_modules/.bin/tsc --noEmit
-          node_modules/.bin/vitest run src/hooks/deploy.test.ts src/sync/hooks-sync.test.ts
+          node_modules/.bin/vitest run src/sync/skill-directories.test.ts src/sync/skills-sync.test.ts src/core/transforms.test.ts

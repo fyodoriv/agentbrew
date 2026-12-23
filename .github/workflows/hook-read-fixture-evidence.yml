@@ -1,0 +1,20 @@
+name: Hook read fixture evidence
+on:
+  push:
+    branches: [fix/hook-input-read-errors]
+permissions:
+  contents: read
+jobs:
+  large-input:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version-file: .node-version
+      - name: Cross-team large input
+        run: bash hooks/checks/hook-large-input-pipefail.test.sh
+      - name: CI watcher large input
+        if: always()
+        run: bash hooks/lib/ci-watch-fail-fast.test.sh

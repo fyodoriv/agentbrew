@@ -103,19 +103,31 @@ function oldVersionRows(text: string, before: FileRow[], after: FileRow[]): File
 
 /**
  * The old rows of one file that are safe to delete, or undefined when some part
- * of its current text, short or long, would be in no remaining row.
+ * of its current text, short or long, would be in no remaining row. `shared` are
+ * the rows of the store's other files: the service keeps one row for identical
+ * text, so such a row can be the only saved copy of this file's text.
  */
-export function safeOldRows(text: string, before: FileRow[], after: FileRow[]): FileRow[] | undefined {
-  // With no rows at all there is nothing to delete. Only a file too small for the service is done.
-  if (before.length === 0 && after.length === 0) {
-    return sections(text).every((section) => section.length < MIN_CHUNK_CHARS) ? [] : undefined;
-  }
+export function safeOldRows(
+  text: string,
+  before: FileRow[],
+  after: FileRow[],
+  shared: FileRow[],
+): FileRow[] | undefined {
+  // A new file too small for the service has no rows and nothing to delete.
+  const tooSmall = sections(text).every((section) => section.length < MIN_CHUNK_CHARS);
+  if (before.length === 0 && after.length === 0 && tooSmall) return [];
   const current = normalize(text);
   if (current === "") return undefined;
   const stale = oldVersionRows(text, before, after);
   const staleIds = new Set(stale.map((row) => row.id));
-  const remaining = after.filter((row) => !staleIds.has(row.id)).map((row) => normalize(row.content));
+  const remaining = [...after, ...shared].filter((row) => !staleIds.has(row.id)).map((row) => normalize(row.content));
   return isCovered(current, remaining.filter(Boolean)) ? stale : undefined;
+}
+
+/** True when the row's text is still in one of these texts, so deleting it would lose that copy. */
+export function isRowStillUsed(row: FileRow, texts: string[]): boolean {
+  const content = normalize(row.content);
+  return texts.some((text) => normalize(text).includes(content));
 }
 
 /** Dry-run estimate, made before the new text is saved: rows that are not a whole current section. */

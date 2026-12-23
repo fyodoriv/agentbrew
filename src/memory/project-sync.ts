@@ -16,7 +16,15 @@ import {
   readProjectMemorySyncLedger,
   writeProjectMemorySyncLedger,
 } from "./project-sync-ledger.js";
-import { likelyOldRows, listStoreRows, readMemoryFile, type StoreRows, safeOldRows } from "./project-sync-rows.js";
+import {
+  type FileRow,
+  isRowStillUsed,
+  likelyOldRows,
+  listStoreRows,
+  readMemoryFile,
+  type StoreRows,
+  safeOldRows,
+} from "./project-sync-rows.js";
 
 const PROJECT_MEMORY_TAG = "claude-project-memory";
 const PROJECT_MEMORY_SOURCE_TAG_PREFIX = "project-source:";
@@ -345,7 +353,27 @@ function storeRows(client: MemoryMcpClient, store: ClaudeProjectMemoryStore, cha
   return listStoreRows(client, store.directory, tags, changed);
 }
 
+/** What one sync run shares across stores. `known` also holds stores that did not change. */
+interface SyncRun {
+  nextStores: ProjectMemorySyncLedger["stores"];
+  now: () => Date;
+  known: ClaudeProjectMemoryStore[];
+}
+
 type StoreOutcome = Pick<ProjectMemorySyncStoreResult, "chunksStored" | "deleted" | "notSure" | "unsaved">;
+
+/** Every current file of every known store, or undefined when one cannot be read. */
+function readKnownFiles(stores: ClaudeProjectMemoryStore[]): Array<{ path: string; text: string }> | undefined {
+  const files: Array<{ path: string; text: string }> = [];
+  for (const { directory, filenames } of stores) {
+    for (const name of filenames) {
+      const text = readMemoryFile(directory, name);
+      if (text === undefined) return undefined;
+      files.push({ path: join(directory, name), text });
+    }
+  }
+  return files;
+}
 
 /**
  * Save first, delete after: list the old rows, ingest, read back, and delete
@@ -357,16 +385,19 @@ async function replaceOldVersions(
   store: ClaudeProjectMemoryStore,
   syncedFiles: Record<string, string> | undefined,
   outcome: StoreOutcome,
+  known: ClaudeProjectMemoryStore[],
 ): Promise<void> {
   const changed = changedFiles(store, syncedFiles);
-  const before = changed.length > 0 ? await storeRows(client, store, changed) : undefined;
+  const before = changed.length > 0 ? await storeRows(client, store, store.filenames) : undefined;
   outcome.chunksStored = (await client.memoryIngest(ingestOptions(store))).chunksStored;
   if (!before) return;
-  const after = await storeRows(client, store, changed);
+  const after = await storeRows(client, store, store.filenames);
   const plans = changed.map((name) => {
     const text = readMemoryFile(store.directory, name);
     const rows = (found: StoreRows) => found.byFile.get(name) ?? [];
-    return { name, stale: text === undefined ? undefined : safeOldRows(text, rows(before), rows(after)) };
+    const shared = [...after.byFile].flatMap(([file, found]) => (file === name ? [] : found));
+    const stale = text === undefined ? undefined : safeOldRows(text, rows(before), rows(after), shared);
+    return { path: join(store.directory, name), name, stale };
   });
   const unsaved = plans.filter((plan) => !plan.stale).map((plan) => plan.name);
   const notSure = after.notSure + unsaved.length;
@@ -375,7 +406,30 @@ async function replaceOldVersions(
     outcome.unsaved = unsaved;
     return;
   }
-  for (const row of plans.flatMap((plan) => plan.stale ?? [])) {
+  await deleteUnusedRows(client, plans, known, outcome);
+}
+
+/**
+ * Delete each old row unless another current file, in any known store, still
+ * holds its text. A kept row does not block the ledger. An unreadable file
+ * could hold any row, so then nothing is deleted.
+ */
+async function deleteUnusedRows(
+  client: MemoryMcpClient,
+  plans: Array<{ path: string; name: string; stale: FileRow[] | undefined }>,
+  known: ClaudeProjectMemoryStore[],
+  outcome: StoreOutcome,
+): Promise<void> {
+  const stale = plans.flatMap((plan) => (plan.stale ?? []).map((row) => ({ row, owner: plan.path })));
+  if (stale.length === 0) return;
+  const files = readKnownFiles(known);
+  if (!files) {
+    outcome.unsaved = plans.map((plan) => plan.name);
+    return;
+  }
+  for (const { row, owner } of stale) {
+    const others = files.filter((file) => file.path !== owner).map((file) => file.text);
+    if (isRowStillUsed(row, others)) continue;
     if (await client.memoryDelete(row.id)) outcome.deleted = (outcome.deleted ?? 0) + 1;
   }
 }
@@ -391,13 +445,12 @@ function failureDetail(error: unknown): Pick<ProjectMemorySyncStoreResult, "deta
 async function syncStore(
   client: MemoryMcpClient,
   store: ClaudeProjectMemoryStore,
-  nextStores: ProjectMemorySyncLedger["stores"],
-  now: () => Date,
+  { nextStores, now, known }: SyncRun,
 ): Promise<ProjectMemorySyncStoreResult> {
   const base = { slug: store.slug, files: store.fileCount };
   const outcome: StoreOutcome = {};
   try {
-    await replaceOldVersions(client, store, nextStores[store.id]?.files, outcome);
+    await replaceOldVersions(client, store, nextStores[store.id]?.files, outcome, known);
   } catch (error) {
     return { ...base, ...outcome, status: "skipped", ...failureDetail(error) };
   }
@@ -415,11 +468,10 @@ async function syncStore(
 async function ingestStores(
   client: MemoryMcpClient,
   stores: ClaudeProjectMemoryStore[],
-  nextStores: ProjectMemorySyncLedger["stores"],
-  now: () => Date,
+  run: SyncRun,
 ): Promise<ProjectMemorySyncStoreResult[]> {
   const results: ProjectMemorySyncStoreResult[] = [];
-  for (const store of stores) results.push(await syncStore(client, store, nextStores, now));
+  for (const store of stores) results.push(await syncStore(client, store, run));
   return results;
 }
 
@@ -492,14 +544,11 @@ async function syncStoreResults(
   options: ProjectMemorySyncOptions,
   env: NodeJS.ProcessEnv,
   stores: ClaudeProjectMemoryStore[],
-  nextStores: ProjectMemorySyncLedger["stores"],
-  now: () => Date,
+  run: SyncRun,
 ): Promise<ProjectMemorySyncStoreResult[]> {
   try {
     const client = createProjectMemoryClient(options, env);
-    return (await initializeClient(client))
-      ? await ingestStores(client, stores, nextStores, now)
-      : unavailableResults(stores);
+    return (await initializeClient(client)) ? await ingestStores(client, stores, run) : unavailableResults(stores);
   } catch {
     return unavailableResults(stores);
   }
@@ -558,7 +607,8 @@ export async function syncClaudeProjectMemories(
     const previous = readLedger();
     const nextStores = nextLedgerStores(stores, previous);
     const { locked, busy } = locks;
-    const synced = locked.length > 0 ? await syncStoreResults(options, env, locked, nextStores, now) : [];
+    const synced =
+      locked.length > 0 ? await syncStoreResults(options, env, locked, { nextStores, now, known: stores }) : [];
     const skippedAsBusy = targets.filter((store) => !locked.includes(store));
     const results = combineStoreResults(stores, [...locked, ...skippedAsBusy], [...synced, ...busy]);
     const result = resultFromStoreResults(stores, results);

@@ -683,6 +683,9 @@ confirmed. The service drops sections under its minimum size, so a file with
 such a section keeps its old rows. The
 service can reject a small edit made within a day of the last save as a
 duplicate; the sync keeps the old row and retries later.
+The service keeps one row for identical text. So the sync keeps an old row while
+any other current memory file, in any store, still holds its text. If one of
+those files cannot be read, it deletes nothing.
 `sync-projects --dry-run` shows the likely deletes.
 
 Normal syncs use ledger fingerprints to skip unchanged stores; `--force` is

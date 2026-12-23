@@ -262,7 +262,9 @@ for origin in ssh://git@alias.example.com/o/r.git git@alias.example.com:o/r.git;
   git init -q "$FIX/repo" && git -C "$FIX/repo" remote add origin "$origin"
   printf 'o/r\n' >"$FIX/current-repo"
   cp "$ROOT/green/jobs-1.json" "$FIX/"
+  BASH_MODE=(-e)
   REPO_ARGS="" CWD="$FIX/repo" run_case "SSH alias $origin" 0 "repo=o/r run=1234567" -- 1234567
+  BASH_MODE=()
   grep -q '^repo view ' "$FIX/calls" && grep -q '^run view 1234567 --repo o/r ' "$FIX/calls" ||
     { echo "FAIL SSH alias: expected GitHub CLI repository resolution"; FAIL=1; }
 done
@@ -287,6 +289,7 @@ t0=$SECONDS
 FAKE_GH_FAIL='Post "https://api.github.com/graphql": tls: failed to verify certificate: x509: OSStatus -26276' \
   run_case "tls" 3 "cannot reach GitHub" "x509" "outside the agent sandbox" -- --interval 20 1234567
 [ $((SECONDS - t0)) -lt 10 ] || { echo "FAIL tls: took $((SECONDS - t0))s, want under 10s"; FAIL=1; }
+[ "$(grep -c '^run view ' "$FIX/calls")" = 1 ] || { echo "FAIL tls: expected one call"; FAIL=1; }
 
 # 10. Runner capacity: cancelled, 0 steps, and the "not acquired by Runner"
 #     annotation (runs 47372063215 and 47372139525) print RUNNER CAPACITY.

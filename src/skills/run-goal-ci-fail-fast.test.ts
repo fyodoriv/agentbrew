@@ -30,7 +30,7 @@ describe("run-goal CI fail-fast loop", () => {
       doc: waits.replaceAll("2700000 ms", "3600000 ms"),
       source: watcher.replace(/^TIMEOUT=2700$/m, "TIMEOUT=3600"),
     },
-  ])("names a Bash tool timeout the $name accepts, next to its example", ({ doc }) => {
+  ])("names a Bash tool timeout the $name accepts, next to its example", ({ doc, source }) => {
     const start = doc.slice(
       doc.indexOf("## Start or reuse an owned wait"),
       doc.indexOf("## Act on the first failure"),
@@ -40,7 +40,7 @@ describe("run-goal CI fail-fast loop", () => {
         start,
       );
     expect(stated).not.toBeNull();
-    const watcherDefault = /inner=(\d+)\n/.exec(hook)?.[1];
+    const watcherDefault = /^TIMEOUT=(\d+)$/m.exec(source)?.[1];
     expect(Number(stated?.[1])).toBe(Number(watcherDefault) * 1000);
     expect(start).toMatch(/1800 s[\s\S]{0,80}background default/);
   });

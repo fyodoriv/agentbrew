@@ -59,25 +59,11 @@ fi
 
 [ "$(json_get "$INPUT" '.tool_input.run_in_background')" = "true" ] || verdict_allow "$HOOK_ID" "foreground"
 
-# A background watcher that may run longer than the tool lets a background command run is stopped
-# before CI ends. Its limit is the `timeout N` wrapper or --timeout, else the watcher's own default
-# (agentbrew#1791: the plain form ran past the tool's 1800 s default). A newline starts a command
-# too, and `env`, VAR=value words, and `(` may come before it (agentbrew#1803).
-RE_RUN='(^|&&|\|\||;|\()[[:space:]]*(env[[:space:]]+)?([[:alpha:]_][[:alnum:]_]*=[^[:space:]]*[[:space:]]+)*(timeout[[:space:]]+[0-9]+[smh]?[[:space:]]+)?(bash[[:space:]]+)?[^[:space:]]*ci-watch-fail-fast\.sh([[:space:];&|)]|$)'
-RE_WRAP='(^|[^[:alnum:]_-])timeout[[:space:]]+([0-9]+)([smh]?)[[:space:]][^;&|]*ci-watch-fail-fast'
-RE_FLAG='ci-watch-fail-fast[^;&|]*[[:space:]]--timeout[=[:space:]]+([0-9]+)'
-watcher_code="${CODE//$'\n'/;}"
-wrap=""; flag=""
-if [[ "$watcher_code" =~ $RE_WRAP ]]; then
-  wrap="${BASH_REMATCH[2]}"
-  case "${BASH_REMATCH[3]}" in m) wrap=$((wrap * 60)) ;; h) wrap=$((wrap * 3600)) ;; esac
-fi
-if [[ "$watcher_code" =~ $RE_FLAG ]]; then flag="${BASH_REMATCH[1]}"; fi
-if [ -n "$wrap$flag" ] || [[ "$watcher_code" =~ $RE_RUN ]]; then
-  inner="$flag"
-  [ -n "$inner" ] || inner="$(sed -n 's/^TIMEOUT=\([0-9][0-9]*\)$/\1/p' "$WATCHER" 2>/dev/null | head -n 1)"
-  [ -n "$inner" ] || inner=2700
-  if [ -n "$wrap" ] && [ "$wrap" -lt "$inner" ]; then inner="$wrap"; fi
+# Apply each watcher's own limits before comparing the longest with the tool timeout.
+if [[ "$CMD" == *ci-watch-fail-fast.sh* ]]; then
+  watcher_default="$(sed -n 's/^TIMEOUT=\([0-9][0-9]*\)$/\1/p' "$WATCHER" 2>/dev/null | head -n 1)"
+  [ -n "$watcher_default" ] || watcher_default=2700
+  inner="$(perl "$__HOOK_LIB_DIR/shell-code-only.pl" --watcher-limit "$watcher_default" <<<"$CMD")" || inner=0
   limit_ms="$(json_get "$INPUT" '.tool_input.timeout')"
   case "$limit_ms" in '' | *[!0-9]*) limit_ms="${HOOK_BACKGROUND_LIMIT_MS:-1800000}" ;; esac
   if [ $((inner * 1000)) -gt "$limit_ms" ]; then

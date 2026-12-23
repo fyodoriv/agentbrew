@@ -398,7 +398,8 @@ def pace_runs(dry, scheduled, failed, stop_requested=None):
     for repo, selector, number in tasks:
         if (repo, str(number)) in reserved:
             continue
-        if task_run(repo, number).exists():
+        run = task_run(repo, number)
+        if (run / "lock").exists() or any((run / "workers").glob("*")):
             print(f"Skipping {repo}#{number}: sprint run already exists")
             continue
         eligible.append((repo, selector, number))
@@ -511,23 +512,34 @@ def pace_runs(dry, scheduled, failed, stop_requested=None):
         )
     if dry:
         return
-    for host, (repo, selector, number) in zip(assignments, tasks):
+    slots = iter(assignments)
+    host = next(slots, None)
+    for repo, selector, number in tasks:
+        while host is not None and time.time() >= deadlines[host] - 300:
+            host = next(slots, None)
         admission_closed = stop_requested() if stop_requested is not None else not (STATE / "enabled").exists()
-        if admission_closed or time.time() >= deadlines[host] - 300:
-            continue
+        if host is None or admission_closed:
+            break
         run = task_run(repo, number)
-        run.mkdir(parents=True, exist_ok=False)
-        (run / "workers").mkdir()
-        (run / "answers").mkdir()
+        (run / "workers").mkdir(parents=True, exist_ok=True)
+        (run / "answers").mkdir(exist_ok=True)
         (run / "queue").write_text(f"{repo}\t{selector}\t{number}\n")
         (run / "host").write_text(host)
         if host == "claude":
             (run / "model").write_text(claude_model)
             (run / "effort").write_text(model_settings["implementerEffort"])
+        else:
+            (run / "model").unlink(missing_ok=True)
+            (run / "effort").unlink(missing_ok=True)
         (run / "reset").write_text(str(deadlines[host]))
-        samples["admitted"] = now
-        write(STATE / "samples.json", json.dumps(samples).encode())
-        lifecycle(run, "launch")
+        try:
+            lifecycle(run, "launch")
+        finally:
+            # A skipped issue leaves no reservation. An uncertain create keeps one.
+            if (run / "workers" / run.name).is_dir():
+                samples["admitted"] = now
+                write(STATE / "samples.json", json.dumps(samples).encode())
+                host = next(slots, None)
 
 
 def choose_claude(ids, model):

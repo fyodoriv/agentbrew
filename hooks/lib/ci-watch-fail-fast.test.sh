@@ -53,9 +53,12 @@ case "$*" in
   "pr checks"*)
     if [ -f "$FIX/hint" ]; then cat "$FIX/hint" >&2; fi
     next checks | jq -r "$q" ;;
-  "repo view o/r "*)
+  "repo view github.com/fork/project "*|"repo view github.example.com/fork/project "*)
     [ -f "$FIX/origin-repo-url" ] || exit 1
     cat "$FIX/origin-repo-url" ;;
+  "repo view fork/project "*)
+    [ -f "$FIX/default-repo-url" ] || exit 1
+    cat "$FIX/default-repo-url" ;;
   "repo view"*) [ -f "$FIX/upstream-repo" ] || exit 1; cat "$FIX/upstream-repo" ;;
   "pr view"*)
     if [ -f "$FIX/hint" ]; then cat "$FIX/hint" >&2; fi
@@ -67,7 +70,13 @@ cat >"$ROOT/bin/sleep" <<'FAKE'
 #!/bin/bash
 echo "$1" >>"$FIX/sleeps"
 FAKE
-chmod +x "$ROOT/bin/gh" "$ROOT/bin/sleep"
+cat >"$ROOT/bin/ssh" <<'FAKE'
+#!/bin/bash
+printf '%s\n' "$*" >>"$FIX/ssh-calls"
+[ "$*" = "-G -- alias.example.com" ] && [ -f "$FIX/ssh-config" ] || exit 1
+cat "$FIX/ssh-config"
+FAKE
+chmod +x "$ROOT/bin/gh" "$ROOT/bin/sleep" "$ROOT/bin/ssh"
 
 job() { # name status conclusion id
   printf '{"name":"%s","status":"%s","conclusion":"%s","databaseId":%s,"url":"https://github.com/o/r/actions/runs/1234567/job/%s"}' "$1" "$2" "$3" "$4" "$4"
@@ -260,33 +269,45 @@ for origin in https://github.com/o/r.git git@github.com:o/r.git; do
   REPO_ARGS="" CWD="$FIX/repo" run_case "origin $origin" 0 "repo=o/r run=1234567" "completed with 'success'" -- 1234567
 done
 
-for origin in ssh://git@alias.example.com/o/r.git git@alias.example.com:o/r.git; do
+for origin in ssh://git@alias.example.com/fork/project.git git@alias.example.com:fork/project.git; do
   fresh "alias-${origin%%:*}"
   git init -q "$FIX/repo" && git -C "$FIX/repo" remote add origin "$origin"
   git -C "$FIX/repo" remote add upstream https://github.com/other/project.git
   printf 'other/project\n' >"$FIX/upstream-repo"
-  expected_repo=o/r
-  if [[ $origin == ssh:* ]]; then
-    printf 'https://github.com/o/r\n' >"$FIX/origin-repo-url"
-  else
-    printf 'https://github.example.com/o/r\n' >"$FIX/origin-repo-url"
-    expected_repo=github.example.com/o/r
+  printf 'https://github.com/fork/project\n' >"$FIX/default-repo-url"
+  expected_host=github.com
+  expected_repo=fork/project
+  if [[ $origin != ssh:* ]]; then
+    expected_host=github.example.com
+    expected_repo="$expected_host/fork/project"
   fi
+  printf 'user git\nhostname %s\nport 22\n' "$expected_host" >"$FIX/ssh-config"
+  printf 'https://%s/fork/project\n' "$expected_host" >"$FIX/origin-repo-url"
   cp "$ROOT/green/jobs-1.json" "$FIX/"
   BASH_MODE=(-e)
   REPO_ARGS="" CWD="$FIX/repo" run_case "SSH alias $origin" 0 "repo=$expected_repo run=1234567" -- 1234567
   BASH_MODE=()
-  grep -q '^repo view o/r ' "$FIX/calls" && grep -Fq "run view 1234567 --repo $expected_repo " "$FIX/calls" ||
-    { echo "FAIL SSH alias: expected resolution of the named origin repo"; FAIL=1; }
+  grep -Fxq -- '-G -- alias.example.com' "$FIX/ssh-calls" &&
+    grep -Fq "repo view $expected_host/fork/project " "$FIX/calls" &&
+    grep -Fq "run view 1234567 --repo $expected_repo " "$FIX/calls" ||
+    { echo "FAIL SSH alias: expected resolution of the named repo on the SSH host"; FAIL=1; }
 done
 
 fresh alias_lookup_failed
-git init -q "$FIX/repo" && git -C "$FIX/repo" remote add origin git@alias.example.com:o/r.git
+git init -q "$FIX/repo" && git -C "$FIX/repo" remote add origin git@alias.example.com:fork/project.git
 git -C "$FIX/repo" remote add upstream https://github.com/other/project.git
 printf 'other/project\n' >"$FIX/upstream-repo"
+printf 'hostname github.example.com\n' >"$FIX/ssh-config"
 cp "$ROOT/green/jobs-1.json" "$FIX/"
-REPO_ARGS="" CWD="$FIX/repo" run_case "unresolved SSH alias" 3 "--repo OWNER/REPO" "!repo=other/project" -- 1234567
-if grep -q '^run view ' "$FIX/calls"; then echo "FAIL unresolved SSH alias: watched a run"; FAIL=1; fi
+REPO_ARGS="" CWD="$FIX/repo" run_case "unresolved SSH repository" 3 "--repo OWNER/REPO" "!repo=other/project" -- 1234567
+if grep -q '^run view ' "$FIX/calls"; then echo "FAIL unresolved SSH repository: watched a run"; FAIL=1; fi
+
+fresh ssh_lookup_failed
+git init -q "$FIX/repo" && git -C "$FIX/repo" remote add origin git@alias.example.com:fork/project.git
+printf 'https://github.com/fork/project\n' >"$FIX/default-repo-url"
+cp "$ROOT/green/jobs-1.json" "$FIX/"
+REPO_ARGS="" CWD="$FIX/repo" run_case "unresolved SSH hostname" 3 "--repo OWNER/REPO" -- 1234567
+if [ -s "$FIX/calls" ]; then echo "FAIL unresolved SSH hostname: invoked gh"; FAIL=1; fi
 
 fresh enterprise
 git init -q "$FIX/repo" && git -C "$FIX/repo" remote add origin git@github.example.com:o/r.git

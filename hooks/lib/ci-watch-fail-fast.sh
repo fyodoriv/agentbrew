@@ -68,7 +68,7 @@ fi
 
 # SSH can use a host alias that is not a GitHub API hostname.
 origin_repo() {
-  local url host repo config resolved
+  local url host repo config alias resolved
   url="$(git remote get-url origin 2>/dev/null)" || return 1
   url="${url%/}"
   url="${url%.git}"
@@ -90,7 +90,12 @@ origin_repo() {
           if [ "$host" != "${GH_HOST:-}" ] &&
             ! awk -v prefix="$host:" 'index($0, prefix) == 1 { found = 1; exit } END { exit !found }' "$config" 2>/dev/null; then
             [ "${1:-}" = resolve ] || return 1
-            resolved="$(gh repo view "$repo" --json url -q .url 2>/dev/null)" || return 2
+            alias="${host%%:*}"
+            host="$(ssh -G -- "$alias" 2>/dev/null |
+              awk '$1 == "hostname" && !found { hostname = $2; found = 1 } END { if (!found) exit 1; print hostname }')" ||
+              return 2
+            [[ "$host" =~ ^[[:alnum:]][[:alnum:].-]*$ && "$host" != "$alias" ]] || return 2
+            resolved="$(gh repo view "$host/$repo" --json url -q .url 2>/dev/null)" || return 2
             [[ "$resolved" =~ ^https?://([[:alnum:].-]+(:[0-9]+)?)/([^/[:space:]]+/[^/[:space:]]+)/?$ ]] || return 2
             host="${BASH_REMATCH[1]}"
             repo="${BASH_REMATCH[3]}"

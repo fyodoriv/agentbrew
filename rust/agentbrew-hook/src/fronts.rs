@@ -421,6 +421,28 @@ fn poll_loop_hint(cx: &Cx) -> Step<Decision> {
     fallback()
 }
 
+fn judge_draft_as_user(cx: &Cx) -> Step<Decision> {
+    cx.no_bypass("HOOK_BYPASS_JUDGE_DRAFT_AS_USER")?;
+    let mut vars = input_vars(cx)?;
+    vars.event = cx.s(&["hook_event_name"])?;
+    vars.tool = cx.s(&["tool_name"])?;
+    match vars.tool.as_str() {
+        "Bash" => {
+            let command = cx.s(&["tool_input", "command"])?;
+            if command.is_empty() {
+                return Ok(vars.bypass("no command"));
+            }
+            if !any_in(&command, &["comment", "review", "send", "post", "reply"])
+                || !(gh_then(&command, &["pr", "issue"]) || any_in(&command, &["slack", "chat", "send-message"])) {
+                return Ok(vars.bypass("not a post-as-user command"));
+            }
+            fallback()
+        }
+        tool if tool.starts_with("mcp__") => fallback(),
+        _ => Ok(vars.bypass("not Bash or MCP")),
+    }
+}
+
 /// True when a guarded pattern of no-destructive-commands can match.
 fn names_a_guarded_command(screen: &str) -> bool {
     const PAIRS: [&[&str]; 7] = [
@@ -1095,6 +1117,7 @@ pub const FRONTS: &[Front] = &[
     front!("goal-set-loads-run-goal", goal_set_loads_run_goal, ["goal-bash-scope.pl", "goal-judge-hosted.py", "goal-judge-hosted.sh", "goal-judge-path.awk", "goal-judge-prompt.sh", "goal-judge-verdicts.jq", "goal-overseer-prompt.sh", "goal-state.sh"]),
     front!("goal-wait-needs-background", goal_wait_needs_background, ["background-launches.jq"]),
     front!("jira-no-grandchildren", jira_no_grandchildren),
+    front!("judge-draft-as-user", judge_draft_as_user, ["gh-pr-body-from-command.sh", "local-judge.sh", "local-judge.pl", "shell-code-only.pl"]),
     front!("manual-test-steps-start-at-app-url", manual_test_steps_start_at_app_url, ["gh-pr-body-from-command.sh", "shell-code-only.pl"]),
     front!("next-task-open-work-first", next_task_open_work_first),
     front!("no-binary-screenshots", no_binary_screenshots, ["git-staging.py"]),
@@ -1490,6 +1513,35 @@ mod tests {
         }
         let allowed = decide("block-local-tests", &[("AGENTBREW_ALLOW_LOCAL_TESTS", "1")], &bash("npx vitest run")).unwrap();
         assert!(!allowed.log);
+    }
+
+    #[test]
+    fn judge_draft_as_user_bypasses_non_posts_and_steps_aside_for_posts() {
+        assert_eq!(
+            reason("judge-draft-as-user", &bash("git status")).as_deref(),
+            Some("not a post-as-user command")
+        );
+        assert_eq!(
+            decide("judge-draft-as-user", &[], &bash("gh pr view 5 --json comments")),
+            Err(Stop::Fallback)
+        );
+        for command in [
+            "gh pr comment 1 --body 'hi'",
+            "gh issue comment 2 -b 'hi'",
+            "gh pr review 3 --approve",
+            "slack send --text 'hi'",
+        ] {
+            assert_eq!(decide("judge-draft-as-user", &[], &bash(command)), Err(Stop::Fallback), "{command}");
+        }
+        let bypassed = decide("judge-draft-as-user", &[("HOOK_BYPASS_JUDGE_DRAFT_AS_USER", "1")], &bash("gh pr comment 1"));
+        assert_eq!(bypassed, Err(Stop::Fallback));
+        let mcp_read = r#"{"session_id":"s-1","hook_event_name":"PreToolUse","tool_name":"mcp__memory__memory_search","tool_input":{"query":"x"}}"#;
+        assert_eq!(
+            decide("judge-draft-as-user", &[], mcp_read),
+            Err(Stop::Fallback)
+        );
+        let mcp_post = r#"{"session_id":"s-1","hook_event_name":"PreToolUse","tool_name":"mcp__slack__send_message","tool_input":{"text":"hi"}}"#;
+        assert_eq!(decide("judge-draft-as-user", &[], mcp_post), Err(Stop::Fallback));
     }
 
     #[test]

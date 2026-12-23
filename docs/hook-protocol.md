@@ -142,8 +142,8 @@ enabled:
   - judge-draft-as-user-mcp
 ```
 
-On your Mac, set Ollama to local-only mode, install `qwen3:4b`, start the
-server, and run `agentbrew sync --only hooks`. The hooks connect to
+On your Mac, follow the [Ollama local-only setup](https://docs.ollama.com/faq#how-do-i-disable-ollamas-cloud-features).
+Install `qwen3:4b` and run `agentbrew sync --only hooks`. The hooks connect to
 `http://127.0.0.1:11434` by default. Set `AGENTBREW_JUDGE_OLLAMA_URL` for a
 different loopback port and `AGENTBREW_JUDGE_MODEL` to select a local model.
 See [Ollama structured outputs](https://docs.ollama.com/capabilities/structured-outputs)

@@ -18,9 +18,18 @@ STUB
 cat > "$temp/bin/gh" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
-case "$1" in
-  issue) echo '[{"number":1,"assignees":[]},{"number":2,"assignees":[]}]' ;;
-  api) [[ ${GH_OFFLINE:-0} == 0 ]] && echo '4800' ;;
+case "$1 $2" in
+  'issue list') echo '[{"number":1,"assignees":[]},{"number":2,"assignees":[]}]' ;;
+  'issue view')
+    [[ $4 == --repo && $5 == example/project && $6 == --json && $7 == state && $8 == --jq && $9 == .state ]]
+    case "$3" in
+      1) echo CLOSED ;;
+      2) echo OPEN ;;
+      3) exit 1 ;;
+      4) echo null ;;
+      *) exit 1 ;;
+    esac ;;
+  'api rate_limit') [[ ${GH_OFFLINE:-0} == 0 ]] && echo '4800' ;;
   *) exit 1 ;;
 esac
 STUB
@@ -30,7 +39,7 @@ set -euo pipefail
 printf '%s\n' "$*" >> "$CALLS"
 case "$1 $2" in
   'repo list') echo '{"result":{"repos":[{"gitRemoteIdentity":{"canonicalKey":"github.com/example/project"},"id":"repo-id"}]}}' ;;
-  'worktree create') echo '{"ok":true,"result":{"worktree":{"path":"/fixture/worktree"}}}' ;;
+  'worktree create') echo '{"ok":true,"result":{"worktree":{"path":"/fixture/worktree","instanceId":"fixture-id"}}}' ;;
   'agent list') if [[ -n ${MANY:-} ]]; then
     jq -n '{result:{agents:[range(1;11)|{kind:"chat",agent:"codex",orcaSessionId:"s\(.)",worktreeId:"repo-id::/fixture/w\(.)",state:"working",lastAssistantMessage:""}]}}'
   else jq -n --arg s "$STATUS" --arg m "$MESSAGE" '{result:{agents:[{kind:"chat",agent:"codex",orcaSessionId:"owned",worktreeId:"repo-id::/fixture/worktree",state:$s,lastAssistantMessage:$m},{kind:"chat",agent:"codex",orcaSessionId:"other",worktreeId:"other::/other",state:"waiting"}]}}'; fi ;;
@@ -45,8 +54,15 @@ run() { bash "$here/sprint.sh" "$@"; }
 count() { [[ $(grep -cF -- "$1" "$CALLS" || true) == "$2" ]]; }
 run plan example/project
 [[ $(cat "$SPRINT_DIR/reset") == 1800001200 ]]
+# The issue list saw both as open. Issue 1 closed while it was queued.
+grep -q $'example/project\trepo-id\t1$' "$SPRINT_DIR/queue"
 run launch
 run launch
+closed_creates=$(grep -cF -- '--issue 1 ' "$CALLS" || true)
+printf 'Closed issue worktree creates: %s\n' "$closed_creates"
+[[ $closed_creates == 0 ]]
+count '--issue 2 ' 1
+[[ ! -e "$SPRINT_DIR/workers/example@project-1" ]]
 count 'worktree create' 1
 count 'merge check the repo rules declare' 1
 count 'push and wait for the hosted checks' 1
@@ -79,6 +95,25 @@ count 'CONTINUATION' 1
 count 'effort low' 1
 run broadcast 'checkpoint status'
 count 'agent send other' 0
+# A failed or unreadable lookup leaves the slot free for an open issue.
+checks="$temp/checks"
+mkdir -p "$checks/workers"
+echo codex > "$checks/host"
+echo 1800002400 > "$checks/reset"
+printf 'example/project\trepo-id\t3\nexample/project\trepo-id\t4\nexample/project\trepo-id\t2\n' > "$checks/queue"
+launch_out=$(SPRINT_DIR="$checks" run launch 2>&1)
+[[ $launch_out == *'Skipping example/project#3: could not verify issue is open'* ]]
+[[ $launch_out == *'Skipping example/project#4: could not verify issue is open'* ]]
+[[ ! -e "$checks/workers/example@project-3" && ! -e "$checks/workers/example@project-4" ]]
+count '--issue 2 ' 2
+# File-backed tasks do not have a GitHub issue to look up.
+files="$temp/files"
+mkdir -p "$files/workers"
+echo codex > "$files/host"
+echo 1800002400 > "$files/reset"
+printf 'example/project\trepo-id\ttask-fix-example\n' > "$files/queue"
+SPRINT_DIR="$files" run launch
+[[ -s "$files/workers/example@project-task-fix-example/path" ]]
 # One refused send must not skip the workers after its batch of 8.
 many="$temp/many"
 mkdir -p "$many/workers"

@@ -78,6 +78,17 @@ if [[ $action == launch ]]; then
     fi
     key="${repo//\//@}-$issue"
     [[ ! -d workers/$key ]] || continue
+    if [[ ${#link[@]} -gt 0 ]]; then
+      if ! issue_state=$(gh_call issue view "$issue" --repo "$repo" --json state --jq .state); then
+        issue_state=
+      fi
+      case "$issue_state" in
+        OPEN) ;;
+        CLOSED) echo "Skipping $task: issue is closed"; continue ;;
+        *) echo "Skipping $task: could not verify issue is open" >&2; continue ;;
+      esac
+      (( $(now) < stop )) || break
+    fi
     [[ -f host ]] || : "${MODEL:?set MODEL}"
     mkdir "workers/$key"
     # Reserve before calling Orca. A lost receipt requires reconciliation.

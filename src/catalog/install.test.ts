@@ -2565,6 +2565,33 @@ describe("install — dryRun option for catalog skill", () => {
   });
 });
 
+describe("install — dryRun with --from", () => {
+  it("previews a registered source skill without changing files or state", async () => {
+    const source = makeSource({
+      url: "a/repo",
+      skillsInstalled: [],
+      availableItems: [{ name: "debug", description: "", type: "skill" }],
+    });
+    mockLoadState.mockReturnValue(makeState({ sources: [source] }));
+    mockGetSourceCachePath.mockReturnValue("/cache/a_repo");
+    const existsSpy = vi.spyOn(await import("node:fs"), "existsSync");
+    mockSkillCacheExists(existsSpy, "/cache/a_repo", "debug");
+
+    await install("debug", { from: "a/repo", dryRun: true });
+
+    expect(mockCpSync).not.toHaveBeenCalled();
+    expect(mockMkdirSync).not.toHaveBeenCalled();
+    expect(mockRmSync).not.toHaveBeenCalled();
+    expect(mockSaveState).not.toHaveBeenCalled();
+    expect(mockLockSource).not.toHaveBeenCalled();
+    expect(source.skillsInstalled).toEqual([]);
+    expect(vi.mocked(console.log).mock.calls.flat().join(" ")).toContain(
+      "Would install skill debug from a/repo",
+    );
+    existsSpy.mockRestore();
+  });
+});
+
 // ── install — dryRun for MCP server (lines 90-97) ────────────────────────────
 
 describe("install — dryRun option for MCP server", () => {

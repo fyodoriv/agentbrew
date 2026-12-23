@@ -122,6 +122,36 @@ describe("wrap-up trim-build-output.sh", () => {
     expect(existsSync(join(wt, "node_modules", "pkg", "f"))).toBe(true);
   });
 
+  it.each(["listing", "index"])("reports an unreadable %s as a failure", (stage) => {
+    heavyRun("busy: 0/1 slots");
+    const { wt } = worktree(`unreadable-${stage}`);
+    const realGit = execFileSync("sh", ["-c", "command -v git"], { env, encoding: "utf8" }).trim();
+    const stub = join(bin, "git");
+    writeFileSync(
+      stub,
+      `#!/bin/sh
+case "$FAKE_TRIM_STAGE:$*" in
+  listing:*" ls-files --others "*) printf 'node_modules/\\000'; exit 128 ;;
+  index:*" ls-files --cached "*) exit 128 ;;
+esac
+exec ${JSON.stringify(realGit)} "$@"
+`,
+      { mode: 0o755 },
+    );
+    try {
+      const result = spawnSync("bash", [trim, wt], {
+        env: { ...env, FAKE_TRIM_STAGE: stage },
+        encoding: "utf8",
+      });
+
+      expect(result.status).toBe(2);
+      expect(result.stdout).toContain(stage === "index" ? "index unreadable" : "ignored files unreadable");
+      expect(existsSync(join(wt, "node_modules", "pkg", "f"))).toBe(true);
+    } finally {
+      rmSync(stub);
+    }
+  });
+
   it("never trims the main checkout", () => {
     heavyRun("busy: 0/1 slots");
     const { main } = worktree("main");

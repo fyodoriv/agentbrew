@@ -152,6 +152,24 @@ describe("syncSkills", () => {
     expect(lstatSync(join(claudeSkillsDir, "debug")).isSymbolicLink()).toBe(true);
   });
 
+  it.each([false, true])("deploys one skill and warns once for a case clash (automatic: %s)", async (automatic) => {
+    const options = automatic ? { quiet: true, warnOnSkillNameClashes: true } : undefined;
+    const lower = join(testDir, "lower");
+    createSkill(minskySkillsDir, "Review");
+    createSkill(lower, "review");
+    const state = loadState();
+    if (!state) throw new Error("Fixture state missing");
+    state.skillSourceDirs?.push({ label: "lower", path: lower });
+
+    const result = await syncSkills(options);
+
+    expect(result.skillCount).toBe(1);
+    expect(readdirSync(claudeSkillsDir)).toEqual(["Review"]);
+    expect(readlinkSync(join(claudeSkillsDir, "Review"))).toBe(join(minskySkillsDir, "Review"));
+    const warnings = vi.mocked(console.error).mock.calls.filter(([message]) => /Name clash/.test(String(message)));
+    expect(warnings).toEqual([[expect.stringMatching(/Review.*minsky.*lower/)]]);
+  });
+
   it("keeps a missing skipped-source link and installed copy while deploying healthy skills", async () => {
     const checkout = join(testDir, "retained");
     const source = join(checkout, "skills", "debug");
